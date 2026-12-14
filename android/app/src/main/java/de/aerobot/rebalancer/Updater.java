@@ -66,6 +66,9 @@ final class Updater {
     private static volatile int progress;
     private static volatile String error;
     private static volatile String message;
+    /** When the installer got the APK: some installers never answer when closed, then a new try is allowed. */
+    private static volatile long installingSince;
+    private static final long INSTALLER_TIMEOUT_MS = 2 * 60_000L;
 
     private Updater() {}
 
@@ -95,7 +98,9 @@ final class Updater {
             long checked = prefs.getLong("checkedAt", 0);
             if (checked > 0) json.put("checkedAt", checked);
             json.put("available", latest > current && Build.VERSION.SDK_INT >= prefs.getInt("minSdk", 26));
-            json.put("state", state);
+            String shown = state;
+            if ("installing".equals(shown) && System.currentTimeMillis() - installingSince > INSTALLER_TIMEOUT_MS) shown = "idle";
+            json.put("state", shown);
             json.put("progress", progress);
             if (error != null) json.put("error", error);
             if (message != null) json.put("message", message);
@@ -126,17 +131,32 @@ final class Updater {
     /** "Jetzt aktualisieren" (any thread). */
     static void install(Context context) {
         Context app = context.getApplicationContext();
-        if (!"idle".equals(state) && !"permission".equals(state)) return;
+        if (!mayInstall()) return;
         WORKER.execute(() -> installNow(app));
     }
 
-    /** Back in the app: after the setting "Apps aus dieser Quelle installieren" the update goes on by itself. */
+    private static boolean mayInstall() {
+        String now = state;
+        return "idle".equals(now) || "permission".equals(now)
+                || ("installing".equals(now) && System.currentTimeMillis() - installingSince > INSTALLER_TIMEOUT_MS);
+    }
+
+    /**
+     * Back in the app: after the setting "Apps aus dieser Quelle installieren" the update goes on by itself. Some
+     * phones end the app when that setting changes, so the request is remembered for a few minutes.
+     */
     static void onResume(Context context) {
-        if (!"permission".equals(state)) return;
         Context app = context.getApplicationContext();
+        SharedPreferences prefs = prefs(app);
+        long asked = prefs.getLong("permissionAskedAt", 0);
+        long now = System.currentTimeMillis();
+        boolean waiting = "permission".equals(state) || (asked > 0 && now >= asked && now - asked < 10 * 60_000L);
+        if (!waiting) return;
+        prefs.edit().remove("permissionAskedAt").apply();
         if (app.getPackageManager().canRequestPackageInstalls()) {
+            state = "idle";
             install(app);
-        } else {
+        } else if ("permission".equals(state)) {
             state = "idle";
             error = "Ohne die Erlaubnis „Apps aus dieser Quelle installieren“ kann die App das Update nicht installieren.";
             changed(app);
@@ -210,6 +230,8 @@ final class Updater {
     // ---------------------------------------------------------------- download and install
 
     private static void installNow(Context context) {
+        // a second tap waited behind the first one in the queue
+        if (!mayInstall()) return;
         SharedPreferences prefs = prefs(context);
         long code = prefs.getLong("code", 0);
         String expected = prefs.getString("sha256", "");
@@ -226,6 +248,7 @@ final class Updater {
         if (!pm.canRequestPackageInstalls()) {
             // once: Android asks whether this app may install apps
             state = "permission";
+            prefs.edit().putLong("permissionAskedAt", System.currentTimeMillis()).apply();
             changed(context);
             MAIN.post(() -> openSettings(context, new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + context.getPackageName()))));
@@ -250,6 +273,7 @@ final class Updater {
                         + "Version manchmal noch die alte Datei aus: in ein paar Minuten noch einmal versuchen.");
             }
             checkPackage(context, apk, code);
+            installingSince = System.currentTimeMillis();
             state = "installing";
             changed(context);
             commit(context, apk);

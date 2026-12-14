@@ -1,12 +1,12 @@
 {
   "versionCode": 7,
   "versionName": "1.2.0",
-  "size": 1135288,
-  "sha256": "6e737f4b974aeef5d9dbaf6b5b370682763710ef3c2b774bc4ff0654ec8ff750",
+  "size": 1135952,
+  "sha256": "1b9b725bc12d224fb7d89896ecdf61074069410a05fad6060b6d75561df76fbb",
   "minSdk": 26,
   "notes": [
     "Reiter: Übersicht, Positionen, Verlauf und Einstellungen. Die Übersicht zeigt alle Positionen in einer Zeile und die letzten Rebalances.",
-    "Benachrichtigung nach jedem Rebalance mit klarem Titel, z. B. „✅ Rebalanced · WETH/USDC #13 · Base“. Die App fragt nach der Erlaubnis, sobald der Bot handelt.",
+    "Benachrichtigung nach jedem Rebalance mit klarem Titel, z. B. „✅ Rebalanced · WETH/USDC #13 · Base“. Die App fragt nach der Erlaubnis, sobald der Bot handelt. Einstellungen → „Test-Benachrichtigung senden“ prüft sie.",
     "Updates: Neue Versionen erscheinen in der App und als Benachrichtigung; „Jetzt aktualisieren“ installiert sie."
   ]
 }

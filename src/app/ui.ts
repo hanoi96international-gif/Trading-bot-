@@ -778,6 +778,28 @@ export class AppUi {
     const card = h('section', { class: 'card' }, h('h2', {}, 'Hintergrund und Berechtigungen'));
     if (background) {
       append(card, permissions.map((entry) => permissionRow(entry.label, entry.ok, entry.action, entry.run)));
+      card.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'small-button',
+            onclick: () => {
+              this.hooks.platform.notify(
+                '✅ Rebalanced · Test',
+                'So meldet sich die App nach einem Rebalance. Kommt diese Nachricht an, klappen die Benachrichtigungen.',
+              );
+              this.toast(
+                this.hooks.platform.backgroundStatus()?.notifications
+                  ? 'Test-Benachrichtigung gesendet. Schau in die Benachrichtigungsleiste.'
+                  : 'Benachrichtigungen sind aus: zuerst „Erlauben“ tippen.',
+                !this.hooks.platform.backgroundStatus()?.notifications,
+              );
+            },
+          },
+          'Test-Benachrichtigung senden',
+        ),
+      );
     }
     append(card, [
       switchRow('Handy wach halten', awake),

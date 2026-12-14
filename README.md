@@ -260,7 +260,8 @@ Die App meldet sich auf dem Handy, auch wenn sie geschlossen ist:
 
 Dafür braucht die App die Erlaubnis für Benachrichtigungen. Sie fragt danach, sobald du den Bot einschaltest
 oder eine Position auf „Automatisch“ stellst. Fehlt die Erlaubnis, steht auf der Übersicht ein Hinweis mit
-dem Knopf „Benachrichtigungen erlauben“. Mit Telegram kommen dieselben Meldungen zusätzlich dorthin.
+dem Knopf „Benachrichtigungen erlauben“. Ob alles klappt, zeigt Einstellungen → „Test-Benachrichtigung
+senden“. Telegram brauchst du dafür nicht; wer es einrichtet, bekommt dieselben Meldungen zusätzlich dort.
 
 ### Sicherheit
 
@@ -538,9 +539,10 @@ entfernen“. Dazu der Browser: Er spielt aero.xyz nach (Wallet per EIP-6963 fin
 wechseln, unbekannte Chain und `eth_sign` abgelehnt, Anfragen fremder Seiten abgewiesen), gibt Token frei
 und legt über den echten Position-Manager eine Position an. Die erste wird im Dialog abgelehnt und
 nicht gesendet, die zweite bestätigt. Danach muss die Position von selbst in der App stehen und nach dem
-Schließen des Browsers der Dialog „Neue Position“ kommen. Außerdem: der Titel der Benachrichtigung nach dem
+Schließen des Browsers der Dialog „Neue Position“ kommen. Anschließend wird sie im Browser gestaked
+(Freigabe für den Gauge, Einzahlen), und die App muss sie als gestaked zeigen und weiter verwalten. Außerdem: der Titel der Benachrichtigung nach dem
 Rebalance („✅ Rebalanced · …“), die vier Reiter mit Zurück-Taste, der Hinweis bei ausgeschalteten
-Benachrichtigungen und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
+Benachrichtigungen, die Test-Benachrichtigung und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
 Ordner aus `SCREENSHOTS`.
 
 Factory-Registry, Voter und Voting-Rewards stammen aus anderen Aero-Repositories und sind im Test durch

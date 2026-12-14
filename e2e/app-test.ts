@@ -702,6 +702,24 @@ assert.deepEqual(added.range, { art: 'manuell', unten: 0.5, oben: 0.5 });
 await until('zweite Karte', async () => (await page.locator('section.position').count()) === 2, 30);
 ok(`Zurück in der App: Dialog für #${mintedId}, ±0,5 %, Automatisch – der Bot verwaltet sie`);
 
+// on aero.xyz the new position is usually staked right away: approve for the gauge, then deposit
+const approveData = d.npm.interface.encodeFunctionData('approve', [gaugeAddress, mintedId]);
+await provider.waitForTransaction(await eth<string>('eth_sendTransaction', [{ from: bot.address, to: npmAddress, data: approveData }]));
+confirms = await page.evaluate(() => (window as any).__confirms);
+assert.equal(confirms[confirms.length - 1].lines[0], `Position #${mintedId} freigeben für ${gaugeAddress} (zum Staken)`);
+const depositData = gauge.interface.encodeFunctionData('deposit', [mintedId]);
+const depositReceipt = await provider.waitForTransaction(
+  await eth<string>('eth_sendTransaction', [{ from: bot.address, to: gaugeAddress, data: depositData }]),
+);
+assert.equal(depositReceipt?.status, 1, 'im Browser gestaked');
+confirms = await page.evaluate(() => (window as any).__confirms);
+assert.equal(confirms[confirms.length - 1].lines[0], `Position #${mintedId} staken`);
+assert.equal(getAddress(await d.npm.ownerOf(mintedId)), gaugeAddress);
+const mintedCard = page.locator('section.position', { hasText: `#${mintedId}` });
+await until('gestaked in der App', async () => (await mintedCard.innerText()).includes('ja (verdient AERO)'), 90);
+assert.ok(!(await mintedCard.innerText()).includes('Angehalten'), 'der Bot verwaltet sie gestaked weiter');
+ok(`Browser: Position #${mintedId} auf aero.xyz gestaked (Freigabe und Staken im Dialog), die App zeigt sie gestaked und verwaltet sie weiter`);
+
 // ================================================================== tabs
 console.log('\n=== Reiter ===');
 await gotoTab('Übersicht');
@@ -727,6 +745,11 @@ for (const label of ['Hintergrund und Berechtigungen', 'Bot und Telegram', 'Netz
   assert.ok((await page.locator('main').innerText()).includes(label), `Einstellungen: ${label}`);
 }
 await shot('10-einstellungen');
+await page.getByRole('button', { name: 'Test-Benachrichtigung senden' }).click();
+assert.ok(
+  ((await page.evaluate(() => (window as any).__notifications)) as string[]).some((note) => note.startsWith('✅ Rebalanced · Test: ')),
+  'Test-Benachrichtigung',
+);
 // notifications off: the overview says so and asks
 await page.evaluate(() => {
   (window as any).__notificationsOn = false;
@@ -741,7 +764,7 @@ await page.evaluate(() => {
   (window as any).aeroApp.onResume();
 });
 await until('Hinweis weg', async () => (await page.getByText('Benachrichtigungen sind aus').count()) === 0, 10);
-ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit allen Rebalances und Protokoll, Einstellungen; Zurück-Taste; Hinweis, wenn Benachrichtigungen aus sind');
+ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit allen Rebalances und Protokoll, Einstellungen mit Test-Benachrichtigung; Zurück-Taste; Hinweis, wenn Benachrichtigungen aus sind');
 
 // sign-in message (SIWE)
 const message = `aero.xyz wants you to sign in with your Ethereum account:\n${bot.address}\n\nNonce: 12345678`;
