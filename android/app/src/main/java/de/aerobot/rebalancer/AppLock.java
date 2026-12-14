@@ -106,7 +106,7 @@ final class AppLock {
 
     /** Opens the lock: the owner confirmed. */
     static void unlock(Activity activity, Result result) {
-        authenticate(activity, "Aero-Bot entsperren", ok -> {
+        authenticate(activity, "Conan Money entsperren", ok -> {
             if (ok) {
                 locked = false;
                 leftAt = 0;

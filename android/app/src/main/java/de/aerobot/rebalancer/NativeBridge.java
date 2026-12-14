@@ -242,7 +242,7 @@ final class NativeBridge {
     public void copyText(String text) {
         main.post(() -> {
             ClipboardManager clipboard = app.getSystemService(ClipboardManager.class);
-            clipboard.setPrimaryClip(ClipData.newPlainText("Aero-Bot", text));
+            clipboard.setPrimaryClip(ClipData.newPlainText("Conan Money", text));
         });
     }
 

@@ -6,7 +6,7 @@ aktualisieren.
 
 ## Projekt und Zusammenarbeit
 
-- „Aero-Bot“ ist eine Android-App und ein Rechner-Bot. Er verwaltet Liquiditätspositionen auf aero.xyz (Aerodrome Slipstream CL auf Base und den anderen Aero-Chains):
+- „Conan Money“ (bis 1.4.0 „Aero-Bot“) ist eine Android-App und ein Rechner-Bot. Er verwaltet Liquiditätspositionen auf aero.xyz (Aerodrome Slipstream CL auf Base und den anderen Aero-Chains):
   - Rebalance
   - Compound
   - Staken bzw. Entstaken
@@ -29,9 +29,26 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (14.12.2026, Version 1.4.0)
+## Stand und offene Punkte (14.12.2026, Version 1.5.0)
 
-Veröffentlicht ist **1.4.0** (versionCode 14). Vor dem Release waren alle Tests grün:
+Veröffentlicht ist **1.5.0** (versionCode 15): nur neuer Name und Logo, sonst wie 1.4.0.
+
+- **Name „Conan Money“** (Wunsch des Nutzers): App-Name, Texte, Benachrichtigungen, Wallet-Name nach EIP-6963,
+  Telegram-Präfix des Rechner-Bots. **Unverändert und bewusst so:** Paketname `de.aerobot.rebalancer` (sonst kein
+  Update über die alte App), APK-Dateinamen `aero-bot…apk` (`Updater.java` bis 1.4.0 lädt nur diese Namen),
+  Keystore-Name, User-Agent `AeroBot`, `isAeroBot`, interne Speicher-Schlüssel.
+- **Logo:** das Foto der Katze Conan des Nutzers (ohne Metadaten, Display-P3 nach sRGB umgerechnet). Dateien:
+  `src/assets/logo.webp` (Web-Kopf, EIP-6963-Icon, gebündelt als data:-URL), `res/mipmap-*/ic_launcher_photo.webp`
+  (adaptives Icon, Hintergrundebene; kein monochrome, Lint-Warnung `MonochromeLauncherIcon` ist bewusst),
+  `res/drawable-nodpi/intro_conan.webp` (Startbildschirm), `logo_conan.webp` (Sperrbildschirm).
+- **Startbildschirm** in `MainActivity.showIntro()`: Foto über den ganzen Bildschirm, „Conan Money“ unten, 1,6 s
+  oder bis Antippen, nur bei `onCreate` ohne gespeicherten Zustand. Liegt über dem Sperrbildschirm; der
+  Fingerabdruck-Dialog darf gleich darüber aufgehen.
+- Tests für 1.5.0: `npm test` (93), `tsc`, `npm run test:app`, `assembleRelease`/`lintRelease` (0 Fehler).
+  `e2e` und `e2e:uniswap` nicht erneut, der Bot-Kern ist unverändert. Startbildschirm und Icon nur als Vorschau
+  geprüft, nicht auf einem Gerät.
+
+Vor dem Release 1.4.0 waren alle Tests grün:
 
 - `npm test`: 93
 - `tsc`
@@ -66,7 +83,7 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.4.0 am Handy bestätigen:** App-Sperre (Fingerabdruck), Wallet-Karte mit echten Guthaben auf Base, Senden
+1. **1.5.0 am Handy bestätigen:** App-Icon und Startbildschirm mit Conan, Name „Conan Money“; dazu aus 1.4.0: App-Sperre (Fingerabdruck), Wallet-Karte mit echten Guthaben auf Base, Senden
    eines kleinen Betrags, Pool-Finder mit echten Daten. `Yields.java` und `AppLock.java` sind nur im Build und mit
    Platzhaltern geprüft, nicht auf einem echten Gerät.
 2. **Uniswap an einer echten Position prüfen** (zum Beispiel kleine Position auf Base). Lokal mit dem echten

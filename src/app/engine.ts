@@ -674,7 +674,7 @@ export class Engine {
     return sendTelegram(
       telegramToken,
       telegramChatId,
-      'Aero-Bot: Testnachricht aus der App ✅',
+      'Conan Money: Testnachricht aus der App ✅',
       (message) => this.appLog('warnung', message),
       this.opts.platform.post,
     );
@@ -832,7 +832,7 @@ export class Engine {
       `Wenig ${symbol} für Gas auf ${name} (${formatEther(conn.balance)} ${symbol}). ` +
       `Schick etwas ${symbol} auf ${name} an die Wallet, sonst kann der Bot dort bald nicht mehr rebalancen.`;
     this.appLog('meldung', message);
-    this.opts.platform.notify(`Aero-Bot: wenig ${symbol} auf ${name}`, message);
+    this.opts.platform.notify(`Conan Money: wenig ${symbol} auf ${name}`, message);
   }
 
   /** One position: acts on it, or (readOnly, mode "aus") only reads it. */
@@ -1208,5 +1208,5 @@ export function notificationKind(message: string): string {
   if (message.startsWith('🗑️')) return '🗑️ Entfernt';
   if (message.startsWith('⚠️') && message.includes('aus dem Bereich')) return '⚠️ Außerhalb der Range';
   if (message.startsWith('⚠️')) return '⚠️ Achtung';
-  return 'Aero-Bot';
+  return 'Conan Money';
 }

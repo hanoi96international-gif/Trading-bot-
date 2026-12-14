@@ -235,7 +235,7 @@ final class Updater {
         SharedPreferences prefs = prefs(context);
         if (prefs.getLong("notified", 0) >= code || EngineHost.get(context).visible()) return;
         prefs.edit().putLong("notified", code).apply();
-        Notifications.update(context, "Update verfügbar: Aero-Bot " + name,
+        Notifications.update(context, "Update verfügbar: Conan Money " + name,
                 "Zum Aktualisieren die App öffnen und oben „Jetzt aktualisieren“ tippen.", null);
     }
 
@@ -402,7 +402,7 @@ final class Updater {
             }
         } catch (ActivityNotFoundException | SecurityException e) {
             state = "idle";
-            error = "Die Einstellung „Apps aus dieser Quelle installieren“ ließ sich nicht öffnen. Bitte in den App-Infos von Aero-Bot erlauben.";
+            error = "Die Einstellung „Apps aus dieser Quelle installieren“ ließ sich nicht öffnen. Bitte in den App-Infos von Conan Money erlauben.";
             changed(context);
         }
     }

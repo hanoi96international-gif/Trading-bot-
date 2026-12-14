@@ -38,7 +38,7 @@ export function createNotifier(telegramToken?: string, telegramChatId?: string):
     async notify(message: string) {
       log(message);
       if (!telegramToken || !telegramChatId) return;
-      await sendTelegram(telegramToken, telegramChatId, `Aero-Bot: ${message}`, warn);
+      await sendTelegram(telegramToken, telegramChatId, `Conan Money: ${message}`, warn);
     },
   };
 }

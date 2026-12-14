@@ -44,7 +44,7 @@ function start(): void {
   root.textContent = '';
   const platform = nativePlatform();
   if (!platform) {
-    root.textContent = 'Diese Seite ist Teil der Android-App „Aero-Bot“ und läuft nur dort.';
+    root.textContent = 'Diese Seite ist Teil der Android-App „Conan Money“ und läuft nur dort.';
     return;
   }
   try {

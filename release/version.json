@@ -1,14 +1,13 @@
 {
-  "versionCode": 14,
-  "versionName": "1.4.0",
-  "apk": "aero-bot-1.4.0.apk",
-  "size": 1182288,
-  "sha256": "d3eed6f52befcf0878007e17ca553c91cd948eadb9c60ba6e358f8849c5a917e",
+  "versionCode": 15,
+  "versionName": "1.5.0",
+  "apk": "aero-bot-1.5.0.apk",
+  "size": 1566795,
+  "sha256": "355709dd162f87ffa1c5dc2a7b62ef1b5ba0511ee0e52b1e0f65a3140f822cd4",
   "minSdk": 26,
   "notes": [
-    "Wallet: Guthaben in Dollar, Empfangen mit QR-Code, Senden mit Prüfung",
-    "App-Sperre mit Fingerabdruck, Gesicht oder PIN; Überweisungen und Browser-Transaktionen werden damit bestätigt",
-    "Neuer Reiter DEXe: der Bot verwaltet jetzt auch Uniswap-V3-Positionen (Base, Ethereum, Arbitrum, OP)",
-    "Pool-Finder überarbeitet: mehr Pools mit hoher APR, Suche, Filter, Bot-fähige Pools von Aero und Uniswap"
+    "Neuer Name: Conan Money",
+    "Neues Logo: Conan als App-Icon, in der App und als Wallet-Icon im Browser",
+    "Startbildschirm mit Conan beim Öffnen der App"
   ]
 }

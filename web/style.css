@@ -73,6 +73,21 @@ header.top {
   padding: 8px 4px 12px;
 }
 
+h1.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  box-shadow: 0 0 0 2px var(--card, #1a1d24);
+}
+
 .sub {
   display: flex;
   flex-wrap: wrap;

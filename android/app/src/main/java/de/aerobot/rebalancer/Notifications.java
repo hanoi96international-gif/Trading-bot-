@@ -35,7 +35,7 @@ final class Notifications {
     static Notification service(Context context, String text) {
         Notification.Builder builder = new Notification.Builder(context, SERVICE)
                 .setSmallIcon(R.drawable.ic_stat_bot)
-                .setContentTitle("Aero-Bot läuft")
+                .setContentTitle("Conan Money läuft")
                 .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)

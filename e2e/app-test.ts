@@ -434,7 +434,7 @@ const storage = async (): Promise<Record<string, string>> => page.evaluate(() =>
 // ================================================================== setup
 console.log('\n=== Einrichtung ===');
 await page.goto(`${ORIGIN}/index.html`);
-await page.getByText('Aero-Bot einrichten').waitFor();
+await page.getByText('Conan Money einrichten').waitFor();
 assert.equal(await page.evaluate(() => (window as any).__secure), true, 'Einrichtung muss Screenshots sperren');
 assert.equal(await page.locator('select').count(), 0, 'keine Netzwerkwahl mehr bei der Einrichtung');
 await page.locator('textarea').first().fill('0x1234');
@@ -696,7 +696,7 @@ const wallets: string[] = await aero.evaluate(() => {
   window.dispatchEvent(new Event('eip6963:requestProvider'));
   return names;
 });
-assert.deepEqual(wallets, ['Aero-Bot'], 'Wallet wird nach EIP-6963 angemeldet');
+assert.deepEqual(wallets, ['Conan Money'], 'Wallet wird nach EIP-6963 angemeldet');
 const eth = <T>(method: string, params: unknown[] = []): Promise<T> =>
   aero.evaluate(([m, p]: readonly [string, unknown[]]) => (window as any).ethereum.request({ method: m, params: p }), [method, params] as const) as Promise<T>;
 const ethError = (method: string, params: unknown[] = []): Promise<{ code: number; message: string }> =>
@@ -733,7 +733,7 @@ const foreign = await page.evaluate(
     }),
 );
 assert.equal(JSON.parse(foreign).error.code, 4100, 'andere Seiten bekommen die Wallet nicht');
-ok('Browser: aero.xyz sieht die Wallet „Aero-Bot“ (EIP-6963), Konto der App, Chainwechsel auch auf Robinhood Chain, fremde Seiten und eth_sign abgelehnt');
+ok('Browser: aero.xyz sieht die Wallet „Conan Money“ (EIP-6963), Konto der App, Chainwechsel auch auf Robinhood Chain, fremde Seiten und eth_sign abgelehnt');
 
 // approvals and the new position, as aero.xyz would send them
 const tokens = [token0, token1];
@@ -1380,7 +1380,7 @@ await page.evaluate(() => {
 await page.getByRole('button', { name: 'Wallet entfernen' }).click();
 await page.getByText('Wallet aus der App entfernen?').waitFor();
 await page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click();
-await page.getByText('Aero-Bot einrichten').waitFor();
+await page.getByText('Conan Money einrichten').waitFor();
 assert.ok(((await page.evaluate(() => (window as any).__auths)) as string[]).includes('Wallet entfernen'));
 saved = await storage();
 assert.equal(saved.__tresor, undefined, 'Schlüssel gelöscht');

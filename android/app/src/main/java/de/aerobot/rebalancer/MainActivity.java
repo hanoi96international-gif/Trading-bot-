@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Insets;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -15,6 +16,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
@@ -28,6 +30,10 @@ public final class MainActivity extends Activity {
     private View cover;
     /** The fingerprint dialog opened by itself for this lock (after "Abbrechen" only the button opens it again). */
     private boolean autoAsked;
+    /** Start screen with the photo and the name of the app, over everything while the app starts. */
+    private View intro;
+    private static final long INTRO_MS = 1600L;
+    private final Runnable hideIntro = this::hideIntro;
     /** Android 13+: the back gesture comes here instead of {@link #onBackPressed()} (always from Android 16 on). */
     private OnBackInvokedCallback backCallback;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -61,11 +67,65 @@ public final class MainActivity extends Activity {
         host = EngineHost.get(this);
         host.attach(this, frame);
         coverIfLocked();
+        // only when the app really starts, not when Android recreates the screen (e.g. after a change of the language)
+        if (state == null) showIntro();
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = this::back;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * The start screen: the photo over the whole screen and the name at the bottom. It goes after a moment or on a
+     * tap. The fingerprint dialog of a locked app may open over it at once; the lock screen is under it.
+     */
+    private void showIntro() {
+        FrameLayout box = new FrameLayout(this);
+        box.setBackgroundColor(0xFF0E1015);
+        box.setClickable(true);
+        box.setElevation(2000f);
+        ImageView photo = new ImageView(this);
+        photo.setImageResource(R.drawable.intro_conan);
+        photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        photo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        box.addView(photo, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        // the bottom of the photo fades into the colour of the app, the name stands on it
+        View shade = new View(this);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {0x000E1015, 0xB30E1015, 0xFF0E1015}));
+        box.addView(shade, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(280), Gravity.BOTTOM));
+        TextView title = new TextView(this);
+        title.setText(R.string.intro_title);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42);
+        title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        title.setGravity(Gravity.CENTER);
+        title.setShadowLayer(16f, 0f, 2f, 0x99000000);
+        FrameLayout.LayoutParams titleAt = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        titleAt.bottomMargin = dp(80);
+        box.addView(title, titleAt);
+        box.setOnClickListener(v -> hideIntro());
+        frame.addView(box, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        intro = box;
+        main.postDelayed(hideIntro, INTRO_MS);
+    }
+
+    private void hideIntro() {
+        View view = intro;
+        if (view == null) return;
+        intro = null;
+        main.removeCallbacks(hideIntro);
+        view.setClickable(false);
+        view.animate().alpha(0f).setDuration(350L).withEndAction(() -> frame.removeView(view));
     }
 
     /** Shows the lock screen if the app is locked; the page under it keeps running. */
@@ -80,10 +140,15 @@ public final class MainActivity extends Activity {
         box.setClickable(true);
         box.setFocusable(true);
         box.setElevation(1000f);
-        TextView icon = new TextView(this);
-        icon.setText(R.string.lock_icon);
-        icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 48);
-        icon.setGravity(Gravity.CENTER);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo_conan);
+        logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        logo.setContentDescription(getString(R.string.logo_description));
+        GradientDrawable round = new GradientDrawable();
+        round.setShape(GradientDrawable.OVAL);
+        round.setColor(0xFF1A1D24);
+        logo.setBackground(round);
+        logo.setClipToOutline(true);
         TextView title = new TextView(this);
         title.setText(R.string.lock_title);
         title.setTextColor(0xFFE8EAF0);
@@ -100,7 +165,7 @@ public final class MainActivity extends Activity {
         Button unlock = new Button(this);
         unlock.setText(R.string.lock_unlock);
         unlock.setOnClickListener(v -> askToUnlock());
-        box.addView(icon);
+        box.addView(logo, new LinearLayout.LayoutParams(dp(112), dp(112)));
         box.addView(title);
         box.addView(note);
         box.addView(unlock);
@@ -191,6 +256,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacks(hideIntro);
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
         }

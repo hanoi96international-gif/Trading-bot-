@@ -1,7 +1,9 @@
-# 🔄 Aero-Rebalancer
+# Conan Money
 
-Ein Bot für deine Liquiditätspositionen auf **[aero.xyz](https://aero.xyz)** und (ab 1.4.0) auf
-**Uniswap V3**. Die Android-App ist zugleich eine eigene Wallet mit App-Sperre. Läuft der Preis aus deiner
+<img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
+
+**Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
+**[aero.xyz](https://aero.xyz)** und (ab 1.4.0) auf **Uniswap V3**. Die Android-App ist zugleich eine eigene Wallet mit App-Sperre. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -88,7 +90,7 @@ z. B. eine auf Base und zwei auf Robinhood Chain.
 Ein Bot kann nicht in MetaMask klicken. Er braucht den **privaten Schlüssel** des Kontos, um selbst
 Transaktionen zu unterschreiben. Wer diesen Schlüssel hat, hat volle Kontrolle über das Konto. Deshalb:
 
-1. **Leg in MetaMask ein eigenes Konto nur für den Bot an** (Kontoauswahl → „Konto hinzufügen“), z. B. „Aero-Bot“.
+1. **Leg in MetaMask ein eigenes Konto nur für den Bot an** (Kontoauswahl → „Konto hinzufügen“), z. B. „Conan Money“.
    Nimm nicht dein Hauptkonto.
 2. Bring die Position in dieses Konto. Am einfachsten: auf aero.xyz mit dem neuen Konto eine neue Position
    anlegen, in der App geht das direkt im Browser der App (siehe unten). (Eine bestehende Position müsstest
@@ -113,9 +115,10 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [aero-bot-1.4.0.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.4.0.apk).
+   [Conan Money herunterladen (aero-bot-1.5.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.5.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
-   (dort alte `aero-bot…apk` am besten vorher löschen). Im Repository liegt sie unter `release/`, zusammen mit
+   (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
+   Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
    `aero-bot.apk` (immer die neueste Version, gleiche Datei) und den Prüfsummen in `aero-bot.apk.sha256`.
    Oder per USB-Kabel, Google Drive o. ä. aufs Handy kopieren.
 2. Android fragt, ob die App, mit der du sie öffnest (Dateimanager oder Browser), Apps installieren darf:
@@ -134,14 +137,15 @@ alle 5 Minuten, solange sie offen ist, und jede Stunde, wenn der Bot im Hintergr
 **„Update verfügbar“** mit den Neuerungen, der Reiter Übersicht bekommt einen Punkt, und ist die App zu,
 kommt eine Benachrichtigung. „Jetzt aktualisieren“ lädt die neue APK,
 prüft Größe, Prüfsumme und dass sie mit demselben Schlüssel signiert ist, und öffnet den Android-Installer;
-dort „Aktualisieren“ tippen. Beim ersten Mal fragt Android, ob Aero-Bot Apps installieren darf: **„Aus dieser
+dort „Aktualisieren“ tippen. Beim ersten Mal fragt Android, ob Conan Money Apps installieren darf: **„Aus dieser
 Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Unter Einstellungen → App sucht
 „Nach Updates suchen“ sofort. Wer noch 1.1.0 oder älter hat, installiert die neue Version einmal von Hand,
 ältere Versionen kennen diese Funktion noch nicht.
 
 ### Aufbau der App
 
-Unten gibt es sechs Reiter:
+Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Conan Money“ (antippen
+überspringt das). Unten gibt es sechs Reiter:
 
 | Reiter | Was dort steht |
 |---|---|
@@ -184,7 +188,7 @@ steht, wenn die App ausweicht.
 
 Auf der Übersicht oder im Reiter „Aero“ bei **aero.xyz** auf „Öffnen“ tippen. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
-**Aero-Bot** (oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
+**Conan Money** (bis 1.4.0 „Aero-Bot“, oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
 aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
 
 - **Jede Transaktion und jede Signatur** zeigt die App vorher in einem eigenen Fenster an, in Klartext,
@@ -648,7 +652,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Nicht mehr da“ an einer Position in der App | Die Position wurde auf aero.xyz geschlossen, geleert oder an eine andere Wallet geschickt. Die App nimmt sie nach ein paar Minuten von selbst heraus; sofort geht es mit „Entfernen“. |
 | „gehört nicht zur Wallet“ | Der Schlüssel gehört zu einem anderen Konto als die Position. |
 | „Gas gerade zu teuer“ | Der Bot wartet. Ist das dauerhaft so, die Gas-Grenze erhöhen (`MAX_GASPREIS_GWEI` bzw. in der App unter Einstellungen → Netzwerke einstellen, je Chain). |
-| aero.xyz zeigt die Wallet nicht an | Auf aero.xyz „Connect“ antippen und „Aero-Bot“ oder „Browser Wallet“ wählen. Fehlt beides, den Browser mit ✕ schließen und neu öffnen. |
+| aero.xyz zeigt die Wallet nicht an | Auf aero.xyz „Connect“ antippen und „Conan Money“ oder „Browser Wallet“ wählen. Fehlt beides, den Browser mit ✕ schließen und neu öffnen. |
 | „Die Transaktion würde fehlschlagen“ | Die Chain lehnt sie ab, meist fehlt Gas-Guthaben auf dieser Chain oder ein Token. Es wurde nichts gesendet. |
 | Keine Benachrichtigung nach einem Rebalance | Auf der Übersicht steht dann „Benachrichtigungen sind aus“: „Benachrichtigungen erlauben“ tippen. Sonst in den Android-Einstellungen der App unter Benachrichtigungen „Meldungen“ einschalten. |
 | „Update fehlgeschlagen“ / Prüfsumme passt nicht | GitHub liefert kurz nach einer neuen Version manchmal noch die alte Datei aus. Ein paar Minuten warten und noch einmal „Jetzt aktualisieren“. |
@@ -687,6 +691,12 @@ plus `src/rebalancer.ts`) laufen in einer WebView ohne eigenen Netzzugang (Conte
 `connect-src 'none'`). Netzwerk, Speicher, Schlüssel-Tresor, Weckalarme und Hintergrunddienst kommen aus
 dem Java-Teil in `android/app/src/main/java/de/aerobot/rebalancer/`.
 
+Name und Logo (ab 1.5.0 „Conan Money“): Der Paketname bleibt `de.aerobot.rebalancer`, sonst ließe sich die App nicht
+über die alte installieren. Das Logo liegt als `src/assets/logo.webp` (Kopf der Oberfläche und Wallet-Icon nach
+EIP-6963; `scripts/build-web.mjs` bündelt es als data:-URL), als App-Icon in `res/mipmap-*/ic_launcher_photo.webp`
+(Hintergrundebene des adaptiven Icons), für den Startbildschirm in `res/drawable-nodpi/intro_conan.webp` und für den
+Sperrbildschirm in `res/drawable-nodpi/logo_conan.webp`. Die Bilder sind ohne Metadaten gespeichert.
+
 Mehrere DEXe: `src/dexes.ts` listet je DEX die Verträge je Chain, `src/dex-adapter.ts` kapselt, worin sie sich
 unterscheiden (Pool-Schlüssel Tick-Spacing bei Aero, Gebührenstufe bei Uniswap; Mint, Swap und Quote; Gauge ja/nein).
 Der Rebalancer ruft nur den Adapter. Ein weiterer DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der
@@ -697,8 +707,8 @@ unter der Nonce-Sperre der Chain); `AppLock.java` zeigt den Sperrbildschirm und 
 (Fingerabdruck, Gesicht oder PIN; Android 8 und 9: PIN-Bildschirm des Systems).
 
 Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz und app.uniswap.org. Vor jeder Seite setzt
-sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Aero-Bot“
-meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` mit Subdomains und
+sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Conan Money“
+(mit dem Logo) meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` mit Subdomains und
 `https://app.uniswap.org`)
 an die Bot-WebView, wo `src/app/browser-wallet.ts` sie beantwortet: Lesen geht unverändert an die RPC der
 gewählten Chain, Transaktionen und Signaturen erst nach dem Dialog, den der Java-Teil als eigenes

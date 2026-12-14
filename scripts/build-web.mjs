@@ -21,6 +21,7 @@ await build({
   minify: true,
   legalComments: 'none',
   outfile: join(out, 'app.js'),
+  loader: { '.webp': 'dataurl' },
   logLevel: 'warning',
 });
 // the wallet provider the app's browser puts into aero.xyz (read by BrowserPane.java)
@@ -33,6 +34,7 @@ await build({
   minify: true,
   legalComments: 'none',
   outfile: join(out, 'inpage.js'),
+  loader: { '.webp': 'dataurl' },
   logLevel: 'warning',
 });
 // esbuild lowers new syntax to the target, but not new built-in functions: older WebViews do not have these

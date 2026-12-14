@@ -1,6 +1,7 @@
 // The app's screens: wallet setup, overview of the positions with APR, range, compound and profit/loss,
 // dialogs for range and settings, log.
 import qrcode from 'qrcode-generator';
+import LOGO from '../assets/logo.webp';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import type { PnlValue } from '../pnl.ts';
 import {
@@ -241,7 +242,7 @@ export class AppUi {
     });
 
     append(this.main, [
-      h('header', { class: 'top' }, h('h1', {}, 'Aero-Bot einrichten')),
+      h('header', { class: 'top' }, brand('Conan Money einrichten')),
       h(
         'section',
         { class: 'card note' },
@@ -1266,7 +1267,7 @@ export class AppUi {
     return h(
       'header',
       { class: 'top' },
-      h('h1', {}, 'Aero-Bot'),
+      brand('Conan Money'),
       h(
         'div',
         { class: 'sub' },
@@ -1312,7 +1313,7 @@ export class AppUi {
       progress = h(
         'div',
         { class: 'progress small' },
-        'Einmalig: In den Einstellungen „Apps aus dieser Quelle installieren“ für Aero-Bot erlauben und zurück in die App. Dann geht das Update von selbst weiter.',
+        'Einmalig: In den Einstellungen „Apps aus dieser Quelle installieren“ für Conan Money erlauben und zurück in die App. Dann geht das Update von selbst weiter.',
       );
     }
     return h(
@@ -2977,4 +2978,9 @@ function near(a: number, b: number): boolean {
 export function errorText(error: unknown): string {
   if (error instanceof ValidationError || error instanceof WalletInputError) return error.message;
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The name of the app with its logo (the photo of Conan) as the heading of a screen. */
+function brand(text: string): HTMLElement {
+  return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }), text);
 }

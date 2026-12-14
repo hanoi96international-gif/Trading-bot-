@@ -2,6 +2,7 @@
 // The app puts this script into the page before the page's own scripts run. It only passes requests on: through
 // `window.aeroWallet` (a message channel the app offers only to aero.xyz) to the app, which shows every transaction
 // and signature to the user and answers. No key or secret is ever in the page.
+import LOGO from '../assets/logo.webp';
 
 interface Channel {
   postMessage(message: string): void;
@@ -17,14 +18,8 @@ interface Answer {
 
 type Listener = (...args: unknown[]) => void;
 
-// An icon for wallet lists: the bot's arrows on the app's colours.
-const ICON =
-  'data:image/svg+xml;base64,' +
-  btoa(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="20" fill="#0E1015"/>' +
-      '<path d="M30 40a20 20 0 0 1 34-10l6-6v18H52l7-7a12 12 0 0 0-21 5z" fill="#4F8BFF"/>' +
-      '<path d="M66 56a20 20 0 0 1-34 10l-6 6V54h18l-7 7a12 12 0 0 0 21-5z" fill="#3DDC97"/></svg>',
-  );
+// The icon for wallet lists: the app's logo (EIP-6963 wants a data: URL, the build makes one).
+const ICON = LOGO;
 
 (() => {
   const w = window as unknown as Record<string, unknown> & Window;
@@ -172,7 +167,7 @@ const ICON =
 
   const info = Object.freeze({
     uuid: typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : '6f1f5d3e-7b0c-4c8e-9a51-5a3c2e1d0b9f',
-    name: 'Aero-Bot',
+    name: 'Conan Money',
     icon: ICON,
     rdns: 'de.aerobot.rebalancer',
   });

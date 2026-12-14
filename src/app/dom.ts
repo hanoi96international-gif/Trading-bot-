@@ -12,6 +12,8 @@ export interface Attrs {
   value?: string;
   placeholder?: string;
   title?: string;
+  src?: string;
+  alt?: string;
   name?: string;
   for?: string;
   rows?: number;
