@@ -1,8 +1,9 @@
-// The wallet's own transactions from the app (transfers, swaps, bridges, new positions): kept on the phone, shown in the
-// wallet card with a link to the block explorer. The bot's rebalances and compounds stay in the protocol.
+// The wallet's own transactions from the app (transfers, swaps, bridges, new positions, vaults): kept on the
+// phone, shown in the wallet card with a link to the block explorer. The bot's rebalances and compounds stay in the
+// protocol.
 import type { KeyValueStorage } from './platform.ts';
 
-export type WalletTxKind = 'send' | 'swap' | 'position' | 'bridge';
+export type WalletTxKind = 'send' | 'swap' | 'position' | 'bridge' | 'vault';
 export type WalletTxStatus = 'pending' | 'ok' | 'failed';
 
 export interface WalletTx {
@@ -65,7 +66,7 @@ function isWalletTx(value: unknown): value is WalletTx {
     typeof tx.title === 'string' &&
     typeof tx.hash === 'string' &&
     /^0x[0-9a-fA-F]{64}$/.test(tx.hash) &&
-    (tx.kind === 'send' || tx.kind === 'swap' || tx.kind === 'position' || tx.kind === 'bridge') &&
+    (tx.kind === 'send' || tx.kind === 'swap' || tx.kind === 'position' || tx.kind === 'bridge' || tx.kind === 'vault') &&
     (tx.status === 'pending' || tx.status === 'ok' || tx.status === 'failed')
   );
 }

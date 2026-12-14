@@ -177,9 +177,10 @@ const USD = new Set([
 ]);
 const EUR = new Set(['EURC', 'EURE', 'EURA', 'AGEUR', 'EURS', 'EUROC', 'EURCV', 'EUROP', 'EURT', 'CEUR', 'EURR', 'EURI']);
 
-type Asset = 'BTC' | 'ETH' | 'XRP' | 'USD' | 'EUR' | 'other';
+export type Asset = 'BTC' | 'ETH' | 'XRP' | 'USD' | 'EUR' | 'other';
 
-function assetOf(symbol: string): Asset {
+/** What a token stands for (WETH, stETH -> ETH; USDC, DAI -> USD), by its symbol. */
+export function assetOf(symbol: string): Asset {
   const s = symbol.trim().toUpperCase();
   if (BTC.has(s)) return 'BTC';
   if (ETH.has(s)) return 'ETH';
@@ -199,7 +200,8 @@ export function tokensOf(symbol: string): string[] {
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
-function isEvm(pool: YieldPool): boolean {
+/** A pool on an EVM chain: known non-EVM chains and pools with other than 0x token addresses are left out. */
+export function isEvm(pool: YieldPool): boolean {
   if (NON_EVM.has(pool.chain)) return false;
   const tokens = pool.underlyingTokens;
   // without addresses the chain name decides: every chain of DefiLlama not known as non-EVM
@@ -234,6 +236,11 @@ export function dexName(project: string): string {
     .split('-')
     .map((part) => (/^v\d+(\.\d+)?$/i.test(part) ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
     .join(' ');
+}
+
+/** EVM chain id of DefiLlama's chain name, also of chains the app has no network for (logos). */
+export function networkIdOf(chain: string): string | undefined {
+  return NETWORK_IDS[chain];
 }
 
 /** Chain id of the app for DefiLlama's chain name. */

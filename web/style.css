@@ -2502,3 +2502,72 @@ body.modal .tabbar {
 .wallet-card .quick-label {
   font-size: 12px;
 }
+
+/* ------------------------------------------------------------------ vaults (1.9.0) */
+
+/* the switch of the tab "Pools": liquidity pools or vaults */
+.segmented.finder-modes {
+  margin: 0 0 12px;
+}
+
+.segmented.finder-modes button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 6px;
+  font-size: 15px;
+}
+
+.segmented.finder-modes button .small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.vault-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vault-list .vault {
+  background: var(--card2);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vault-list .token-avatar {
+  flex: none;
+}
+
+.pool-actions .vault-deposit {
+  background: var(--good);
+  color: #06210f;
+}
+
+.segmented.vault-groups {
+  margin-top: 12px;
+}
+
+/* "Meine Vaults": the buttons under each vault */
+.wallet-token.my-vault {
+  grid-template-columns: auto 1fr auto;
+}
+
+.my-vault-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.wallet-vault {
+  cursor: pointer;
+}

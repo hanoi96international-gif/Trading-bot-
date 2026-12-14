@@ -19,7 +19,8 @@
     "fork:anlegen": "tsx e2e/fork-anlegen.ts",
     "build:web": "node scripts/build-web.mjs",
     "test:app": "tsx e2e/app-test.ts",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "fork:vaults": "tsx e2e/fork-vaults.ts"
   },
   "dependencies": {
     "ethers": "6.17.0",

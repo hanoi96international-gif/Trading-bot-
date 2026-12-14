@@ -1,0 +1,373 @@
+// Deposits into vaults of the vault finder and withdrawals from them, for vaults that follow ERC-4626 (one token in,
+// shares out; Morpho, Euler, Yearn V3, Fluid, Spark, IPOR, ...). Everything is read and checked on chain first: the
+// token of the vault must be the one DefiLlama names, the vault must hold money, the preview of the shares must match
+// their price, and the deposit is simulated before it is sent. Approvals are for the amount only. ERC-4626 has no
+// minimum for the shares, so the simulation right before sending (in the same send lock) stands in for it.
+import { Contract, Interface, getAddress } from 'ethers';
+import { ERC20_ABI } from '../abis.ts';
+import { chainInfo, chainLabel } from '../chains.ts';
+import { knownWeth } from '../prices.ts';
+import type { SavedVault } from './my-vaults.ts';
+import { type Progress, TradeError, type TokenRef, parseAmount } from './trader.ts';
+import { sendAndWait } from './tx.ts';
+import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
+
+export const VAULT_ABI = [
+  'function asset() view returns (address)',
+  'function name() view returns (string)',
+  'function symbol() view returns (string)',
+  'function decimals() view returns (uint8)',
+  'function totalAssets() view returns (uint256)',
+  'function totalSupply() view returns (uint256)',
+  'function balanceOf(address account) view returns (uint256)',
+  'function convertToAssets(uint256 shares) view returns (uint256)',
+  'function convertToShares(uint256 assets) view returns (uint256)',
+  'function previewDeposit(uint256 assets) view returns (uint256)',
+  'function previewRedeem(uint256 shares) view returns (uint256)',
+  'function maxDeposit(address receiver) view returns (uint256)',
+  'function maxRedeem(address owner) view returns (uint256)',
+  'function maxWithdraw(address owner) view returns (uint256)',
+  'function deposit(uint256 assets, address receiver) returns (uint256 shares)',
+  'function redeem(uint256 shares, address receiver, address owner) returns (uint256 assets)',
+  'function withdraw(uint256 assets, address receiver, address owner) returns (uint256 shares)',
+] as const;
+
+const vaultIface = new Interface(VAULT_ABI);
+const erc20 = new Interface(ERC20_ABI);
+const weth9 = new Interface(['function deposit() payable', 'function withdraw(uint256 amount)']);
+/** Rough gas of each step (the "at most" line and the balance check). */
+const GAS = { wrap: 60_000n, approve: 70_000n, deposit: 450_000n, redeem: 450_000n, unwrap: 60_000n };
+/** The shares of a deposit may be this much below their price (entry fee, rounding) before the app refuses. */
+const MAX_DEPOSIT_LOSS_BPS = 200n;
+
+export interface VaultInfo {
+  chainId: string;
+  address: string;
+  name: string;
+  /** Symbol and decimals of the shares. */
+  symbol: string;
+  decimals: number;
+  asset: TokenRef;
+  totalAssets: bigint;
+  /** Shares of the wallet and what they are worth in the token now. */
+  shares: bigint;
+  assets: bigint;
+  /** The token in the wallet, and ETH that can be wrapped if the token is the chain's WETH. */
+  balance: bigint;
+  /** Gas coin available for wrapping (the balance minus gas for the steps), if the token is WETH. */
+  ethAvailable?: bigint;
+  /** Price of the token in dollars, if the app's oracle knows it. */
+  usd?: number;
+}
+
+export interface VaultDepositPlan {
+  info: VaultInfo;
+  amount: bigint;
+  /** ETH wrapped into WETH first. */
+  wrap: bigint;
+  /** Shares the vault says the deposit gives. */
+  shares: bigint;
+  lines: string[];
+  warnings: string[];
+}
+
+export interface VaultWithdrawPlan {
+  info: VaultInfo;
+  /** Redeem these shares (all), or withdraw `assets` of the token. */
+  shares?: bigint;
+  assets: bigint;
+  /** WETH back into ETH afterwards. */
+  unwrap: boolean;
+  lines: string[];
+  warnings: string[];
+}
+
+export interface VaultHolding {
+  vault: SavedVault;
+  shares: bigint;
+  assets: bigint;
+  usd?: number;
+  error?: string;
+}
+
+export class VaultTrader {
+  constructor(private readonly wallet: WalletHome) {}
+
+  /** Reads the vault and checks that it is an ERC-4626 vault of `expectedAsset` (if given) with money in it. */
+  async inspect(chainId: string, vaultAddress: string, expectedAsset?: string): Promise<VaultInfo> {
+    const engine = this.wallet.requireEngine();
+    const provider = this.wallet.provider(chainId);
+    const address = getAddress(vaultAddress);
+    if ((await provider.getCode(address)) === '0x') throw new TradeError(`Unter ${address} gibt es auf ${chainLabel(chainId)} keinen Vertrag.`);
+    const vault = new Contract(address, VAULT_ABI, provider);
+    let assetAddress: string;
+    let decimals: number;
+    let totalAssets: bigint;
+    let totalSupply: bigint;
+    try {
+      [assetAddress, decimals, totalAssets, totalSupply] = await Promise.all([
+        vault.asset().then((value: string) => getAddress(value)),
+        vault.decimals().then(Number),
+        vault.totalAssets() as Promise<bigint>,
+        vault.totalSupply() as Promise<bigint>,
+      ]);
+    } catch (error) {
+      // a revert: the contract has not these functions; anything else: the chain did not answer
+      if ((error as { code?: string }).code === 'CALL_EXCEPTION') {
+        throw new TradeError(`Das ist kein Vault nach ERC-4626, die App kann hier nicht selbst einzahlen (${shortError(error)}).`);
+      }
+      throw new TradeError(`Der Vault ist gerade nicht lesbar: ${shortError(error)}`);
+    }
+    if (expectedAsset && assetAddress.toLowerCase() !== expectedAsset.toLowerCase()) {
+      throw new TradeError(`Der Vault verwaltet ${assetAddress}, nicht den Token aus der Liste (${expectedAsset}). Die App zahlt nicht ein.`);
+    }
+    if (totalAssets === 0n || totalSupply === 0n) throw new TradeError('Der Vault ist leer: die App zahlt nicht als Erste ein.');
+    const [name, symbol] = await Promise.all([
+      (vault.name() as Promise<string>).catch(() => 'Vault'),
+      (vault.symbol() as Promise<string>).catch(() => 'Anteile'),
+    ]);
+    const meta = await this.wallet.token(chainId, assetAddress);
+    if (!meta) throw new TradeError(`Den Token ${assetAddress} des Vaults gibt es auf ${chainLabel(chainId)} nicht.`);
+    const asset: TokenRef = { address: assetAddress, ...meta };
+    const unit = 10n ** BigInt(decimals);
+    const perShare = (await vault.convertToAssets(unit)) as bigint;
+    if (perShare === 0n) throw new TradeError('Der Vault rechnet seine Anteile mit 0 – die App zahlt nicht ein.');
+    const shares = (await vault.balanceOf(engine.address)) as bigint;
+    const assets = shares > 0n ? await this.sharesWorth(vault, shares) : 0n;
+    const balance = (await new Contract(assetAddress, ERC20_ABI, provider).balanceOf(engine.address)) as bigint;
+    let ethAvailable: bigint | undefined;
+    if (await this.isWeth(chainId, assetAddress)) {
+      const native = await provider.getBalance(engine.address);
+      const { maxFee } = await this.wallet.fees(provider);
+      const reserve = ((GAS.wrap + GAS.approve + GAS.deposit + GAS.redeem) * maxFee * 3n) / 2n;
+      ethAvailable = native > reserve ? native - reserve : 0n;
+    }
+    return {
+      chainId,
+      address,
+      name,
+      symbol,
+      decimals,
+      asset,
+      totalAssets,
+      shares,
+      assets,
+      balance,
+      ethAvailable,
+      usd: await this.usd(chainId, assetAddress),
+    };
+  }
+
+  /** Works out a deposit of `amount` (typed) and checks it; nothing is sent. */
+  async planDeposit(info: VaultInfo, amountText: string): Promise<VaultDepositPlan> {
+    const engine = this.wallet.requireEngine();
+    const { chainId, asset } = info;
+    const provider = this.wallet.provider(chainId);
+    const vault = new Contract(info.address, VAULT_ABI, provider);
+    const amount = parseAmount(amountText, asset.decimals);
+    let wrap = 0n;
+    if (amount > info.balance) {
+      const missing = amount - info.balance;
+      if (info.ethAvailable === undefined || missing > info.ethAvailable) {
+        const most = info.balance + (info.ethAvailable ?? 0n);
+        throw new TradeError(`Zu wenig ${asset.symbol} im Wallet: höchstens ${formatAmount(most, asset.decimals)}${info.ethAvailable ? ` (${gasSymbol(chainId)} eingerechnet, etwas bleibt fürs Gas)` : ''}.`);
+      }
+      wrap = missing;
+    }
+    const warnings: string[] = [];
+    const max = (await (vault.maxDeposit(engine.address) as Promise<bigint>).catch(() => undefined)) as bigint | undefined;
+    // 0 is "no deposits" by the standard, but some vaults (Morpho V2) cannot tell and answer 0: the simulation decides
+    if (max !== undefined && max > 0n && max < amount) {
+      throw new TradeError(`Der Vault nimmt gerade höchstens ${formatAmount(max, asset.decimals)} ${asset.symbol}.`);
+    }
+    let shares: bigint;
+    let fair: bigint;
+    try {
+      [shares, fair] = await Promise.all([vault.previewDeposit(amount) as Promise<bigint>, vault.convertToShares(amount) as Promise<bigint>]);
+    } catch (error) {
+      throw new TradeError(`Der Vault nimmt gerade keine Einzahlung an: ${shortError(error)}`);
+    }
+    if (shares === 0n) throw new TradeError('Für diesen Betrag gäbe der Vault keine Anteile.');
+    if (shares * 10_000n < fair * (10_000n - MAX_DEPOSIT_LOSS_BPS)) {
+      throw new TradeError('Der Vault gäbe über 2 % weniger Anteile, als sie wert sind (Gebühr beim Einzahlen). Die App zahlt nicht ein.');
+    }
+    const { maxFee } = await this.wallet.fees(provider);
+    const gas = ((wrap > 0n ? GAS.wrap : 0n) + GAS.approve + GAS.deposit) * maxFee;
+    const native = await provider.getBalance(engine.address);
+    if (native < gas + wrap) throw new TradeError(`Zu wenig ${gasSymbol(chainId)} fürs Gas auf ${chainLabel(chainId)}.`);
+    const worth = info.usd !== undefined ? ` (≈ ${dollars(Number(amount) / 10 ** asset.decimals * info.usd)})` : '';
+    const lines = [
+      `${formatAmount(amount, asset.decimals)} ${asset.symbol}${worth} in ${info.name} einzahlen`,
+      wrap > 0n ? `Davon ${formatAmount(wrap, 18)} ${gasSymbol(chainId)} erst in ${asset.symbol} umwandeln` : '',
+      `Du bekommst etwa ${formatAmount(shares, info.decimals)} ${info.symbol} (Anteile am Vault, abhebbar mit Ertrag)`,
+      `Vault ${info.address} auf ${chainLabel(chainId)}`,
+      `Gas: höchstens etwa ${formatAmount(gas, 18)} ${gasSymbol(chainId)}`,
+    ].filter(Boolean);
+    if (max === 0n) warnings.push('Der Vault nennt keine Obergrenze für Einzahlungen; die App prüft vor dem Senden, ob er sie annimmt.');
+    return { info, amount, wrap, shares, lines, warnings };
+  }
+
+  /** Sends the deposit (after the user confirmed it): wrap, approve, simulate, deposit. */
+  async deposit(plan: VaultDepositPlan, progress: Progress): Promise<{ hashes: string[]; hash: string; shares: bigint }> {
+    const engine = this.wallet.requireEngine();
+    const { info, amount } = plan;
+    const { chainId, asset } = info;
+    const provider = this.wallet.provider(chainId);
+    const vault = new Contract(info.address, VAULT_ABI, provider);
+    const hashes: string[] = [];
+    return engine.sendLock(chainId).run(async () => {
+      if (plan.wrap > 0n) {
+        progress(`${gasSymbol(chainId)} in ${asset.symbol} umwandeln …`);
+        hashes.push(await this.send(chainId, asset.address, weth9.encodeFunctionData('deposit'), plan.wrap));
+      }
+      const allowance = (await new Contract(asset.address, ERC20_ABI, provider).allowance(engine.address, info.address)) as bigint;
+      if (allowance < amount) {
+        progress(`${asset.symbol} freigeben …`);
+        hashes.push(await this.send(chainId, asset.address, erc20.encodeFunctionData('approve', [info.address, amount])));
+      }
+      const data = vaultIface.encodeFunctionData('deposit', [amount, engine.address]);
+      // what the deposit gives right now: no fewer shares than shown, else nothing is sent
+      let simulated: bigint;
+      try {
+        const result = await provider.call({ from: engine.address, to: info.address, data });
+        simulated = vaultIface.decodeFunctionResult('deposit', result)[0] as bigint;
+      } catch (error) {
+        throw new TradeError(`Der Vault nimmt die Einzahlung nicht an: ${shortError(error)}`);
+      }
+      if (simulated * 10_000n < plan.shares * (10_000n - MAX_DEPOSIT_LOSS_BPS)) {
+        throw new TradeError(`Der Vault gäbe jetzt nur ${formatAmount(simulated, info.decimals)} statt ${formatAmount(plan.shares, info.decimals)} Anteile. Nichts eingezahlt.`);
+      }
+      const before = (await vault.balanceOf(engine.address)) as bigint;
+      progress(`Zahle ${formatAmount(amount, asset.decimals)} ${asset.symbol} ein …`);
+      const hash = await this.send(chainId, info.address, data);
+      hashes.push(hash);
+      const shares = ((await vault.balanceOf(engine.address)) as bigint) - before;
+      return { hashes, hash, shares };
+    });
+  }
+
+  /** Works out a withdrawal: everything (`all`, by shares) or `amountText` of the token. */
+  async planWithdraw(info: VaultInfo, all: boolean, amountText: string, unwrap: boolean): Promise<VaultWithdrawPlan> {
+    const engine = this.wallet.requireEngine();
+    const { chainId, asset } = info;
+    const provider = this.wallet.provider(chainId);
+    const vault = new Contract(info.address, VAULT_ABI, provider);
+    if (info.shares === 0n) throw new TradeError('Keine Anteile an diesem Vault im Wallet.');
+    const warnings: string[] = [];
+    let shares: bigint | undefined;
+    let assets: bigint;
+    // 0 from maxRedeem/maxWithdraw is "nothing" by the standard, but some vaults (Morpho V2) cannot tell and answer
+    // 0: then the simulation before sending decides
+    if (all) {
+      const max = (await (vault.maxRedeem(engine.address) as Promise<bigint>).catch(() => 0n)) as bigint;
+      shares = max > 0n && max < info.shares ? max : info.shares;
+      if (shares < info.shares) warnings.push('Der Vault gibt gerade nicht alles frei (verliehen): abgehoben wird, was geht, der Rest bleibt im Vault.');
+      assets = (await (vault.previewRedeem(shares) as Promise<bigint>).catch(() => vault.convertToAssets(shares))) as bigint;
+    } else {
+      assets = parseAmount(amountText, asset.decimals);
+      if (assets > info.assets) throw new TradeError(`Im Vault sind nur ${formatAmount(info.assets, asset.decimals)} ${asset.symbol}.`);
+      const max = (await (vault.maxWithdraw(engine.address) as Promise<bigint>).catch(() => 0n)) as bigint;
+      if (max > 0n && assets > max) throw new TradeError(`Gerade höchstens ${formatAmount(max, asset.decimals)} ${asset.symbol} abhebbar.`);
+    }
+    const weth = await this.isWeth(chainId, asset.address);
+    const { maxFee } = await this.wallet.fees(provider);
+    const gas = (GAS.redeem + (unwrap && weth ? GAS.unwrap : 0n)) * maxFee;
+    if ((await provider.getBalance(engine.address)) < gas) throw new TradeError(`Zu wenig ${gasSymbol(chainId)} fürs Gas auf ${chainLabel(chainId)}.`);
+    const worth = info.usd !== undefined ? ` (≈ ${dollars(Number(assets) / 10 ** asset.decimals * info.usd)})` : '';
+    const lines = [
+      `${shares !== undefined ? 'Alles' : formatAmount(assets, asset.decimals) + ' ' + asset.symbol} aus ${info.name} abheben`,
+      `Du bekommst etwa ${formatAmount(assets, asset.decimals)} ${asset.symbol}${worth}${unwrap && weth ? ` als ${gasSymbol(chainId)}` : ''}`,
+      `Gas: höchstens etwa ${formatAmount(gas, 18)} ${gasSymbol(chainId)}`,
+    ];
+    return { info, shares, assets, unwrap: unwrap && weth, lines, warnings };
+  }
+
+  /** Sends the withdrawal (after the user confirmed it), then WETH back into ETH if asked. */
+  async withdraw(plan: VaultWithdrawPlan, progress: Progress): Promise<{ hashes: string[]; hash: string; received: bigint }> {
+    const engine = this.wallet.requireEngine();
+    const { info } = plan;
+    const { chainId, asset } = info;
+    const token = new Contract(asset.address, ERC20_ABI, this.wallet.provider(chainId));
+    const hashes: string[] = [];
+    return engine.sendLock(chainId).run(async () => {
+      const before = (await token.balanceOf(engine.address)) as bigint;
+      progress(`Hebe ${plan.shares !== undefined ? 'alles' : `${formatAmount(plan.assets, asset.decimals)} ${asset.symbol}`} ab …`);
+      const data =
+        plan.shares !== undefined
+          ? vaultIface.encodeFunctionData('redeem', [plan.shares, engine.address, engine.address])
+          : vaultIface.encodeFunctionData('withdraw', [plan.assets, engine.address, engine.address]);
+      // the vault must pay out now (a vault that only queues the withdrawal is left to its own page)
+      try {
+        const result = await this.wallet.provider(chainId).call({ from: engine.address, to: info.address, data });
+        if (plan.shares !== undefined) {
+          const out = vaultIface.decodeFunctionResult('redeem', result)[0] as bigint;
+          if (out * 100n < plan.assets * 99n) throw new TradeError(`Der Vault zahlt jetzt nur ${formatAmount(out, asset.decimals)} ${asset.symbol} aus. Nichts abgehoben.`);
+        }
+      } catch (error) {
+        if (error instanceof TradeError) throw error;
+        throw new TradeError(`Der Vault zahlt gerade nicht aus (oft ist sein Geld verliehen): ${shortError(error)}`);
+      }
+      const hash = await this.send(chainId, info.address, data);
+      hashes.push(hash);
+      const received = ((await token.balanceOf(engine.address)) as bigint) - before;
+      if (received === 0n) throw new TradeError(`Der Vault hat nichts ausgezahlt (Tx ${hash}); die Auszahlung steht vielleicht in seiner Warteschlange, siehe Seite des Vaults.`);
+      if (plan.unwrap && received > 0n) {
+        progress(`${asset.symbol} in ${gasSymbol(chainId)} umwandeln …`);
+        hashes.push(await this.send(chainId, asset.address, weth9.encodeFunctionData('withdraw', [received])));
+      }
+      return { hashes, hash, received };
+    });
+  }
+
+  /** The saved vaults with the wallet's shares, their worth in the token and in dollars. */
+  async holdings(vaults: readonly SavedVault[]): Promise<VaultHolding[]> {
+    const engine = this.wallet.requireEngine();
+    return Promise.all(
+      vaults.map(async (saved): Promise<VaultHolding> => {
+        try {
+          const vault = new Contract(saved.address, VAULT_ABI, this.wallet.provider(saved.chainId));
+          const shares = (await vault.balanceOf(engine.address)) as bigint;
+          const assets = shares > 0n ? await this.sharesWorth(vault, shares) : 0n;
+          const price = assets > 0n ? await this.usd(saved.chainId, saved.asset) : undefined;
+          return { vault: saved, shares, assets, usd: price === undefined ? undefined : (Number(assets) / 10 ** saved.assetDecimals) * price };
+        } catch (error) {
+          return { vault: saved, shares: 0n, assets: 0n, error: shortError(error) };
+        }
+      }),
+    );
+  }
+
+  private async sharesWorth(vault: Contract, shares: bigint): Promise<bigint> {
+    try {
+      return (await vault.previewRedeem(shares)) as bigint;
+    } catch {
+      return (await vault.convertToAssets(shares)) as bigint;
+    }
+  }
+
+  private async isWeth(chainId: string, address: string): Promise<boolean> {
+    const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
+    const weth = oracle?.gasWethAddress ?? knownWeth(chainId);
+    return weth !== undefined && weth.toLowerCase() === address.toLowerCase();
+  }
+
+  private async usd(chainId: string, address: string): Promise<number | undefined> {
+    try {
+      return await (await this.wallet.oracle(chainId))?.usd(address);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async send(chainId: string, to: string, data: string, value = 0n): Promise<string> {
+    return (await sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message))).hash;
+  }
+}
+
+function gasSymbol(chainId: string): string {
+  return chainInfo(chainId)?.gasSymbol ?? 'ETH';
+}
+
+function dollars(value: number): string {
+  return `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+}

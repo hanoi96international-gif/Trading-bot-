@@ -29,7 +29,86 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.8.0)
+## Stand und offene Punkte (15.12.2026, Arbeit an 1.9.0, noch NICHT veröffentlicht)
+
+Die Session endete bei knappem Kontext mitten in 1.9.0. Alles ist auf dem Branch committet, **nicht** auf `main`.
+Die App beim Nutzer ist 1.8.0. Gebaut wird noch mit versionCode 19; für das Release auf 20 / '1.9.0' setzen.
+
+Letzte Wünsche des Nutzers (wörtlich zusammengefasst):
+- „Bei den Pools wird man immer auf die aero Startseite weitergeleitet nicht in den Pool selbst“ (**erledigt**)
+- „Funktioniert Position anlegen?“ (**ja**, Fork-Prüfung unten; dem Nutzer noch nicht geantwortet)
+- „Zusätzlich die besten verfügbaren vaults finden“ (**weitgehend fertig**, siehe unten)
+- „Was ist mit Uniswap V4? Es gibt doch noch viele weitere DEXe“ (offen)
+- „Man muss aus der App sich direkt mit DefiLlama verbinden und interagieren können“ (offen, Deutung siehe unten)
+- „Wir dürfen uns nicht nur auf die Base-Chain spezialisieren. Auch Robinhood, Avalanche, Polygon etc.“ (offen)
+- „Bereich Pools aufteilen in Pools und Vaults“ (**als Umschalter erledigt**, siehe unten)
+
+**Schon gemacht in 1.9.0 (Commits auf dem Branch):**
+- **„Zum Pool“** statt „Bei Aero öffnen“:
+  - `src/app/pool-details.ts` (`PoolDetailsClient`) fragt `https://yields.llama.fi/poolsEnriched?pool=<id>` ab. Die Antwort liefert `url` (die Seite des Pools bzw. Vaults) und `pool_old` (darin oft die Adresse; `addressIn` findet sie).
+  - Ohne Link baut die App für Aero `https://app.aero.xyz/pools/<chain>-<pool>`: Die Adresse kommt von der Chain über `Trader.poolAddress`/`findPool`.
+  - Wallet-Seiten öffnen sich im App-Browser (`openPage` → `isWalletOrigin`), andere im Handy-Browser.
+  - `Http.java` `API_HOSTS` enthält jetzt auch `yields.llama.fi`.
+  - Der Pool-Finder zeigt bei Aero-Pools eine Pille „CL50“.
+  - Test: `test/pool-details.test.ts`. Im App-Test beantwortet der Fake `poolsEnriched`: für `btc-aero` mit einem Link, für die übrigen leer, dann greift der Ausweg über die CL50-Adresse.
+- **Fork-Prüfung „Position anlegen“** (`npm run fork:anlegen`, `e2e/fork-anlegen.ts`, Base-Fork, Port 8601): bestanden.
+  - Ablauf: 1 ETH → USDC, dann je eine Position mit 300 USDC und ±5 %.
+  - Geprüft für Aero CL100 (gestaked), Uniswap V3 0,05 %, PancakeSwap V3 0,01 % und SushiSwap V3 0,05 %. Der Rest bleibt im Staub-Bereich.
+- **Vault-Finder:**
+  - `src/vaults.ts`:
+    - `finderVaults` liest Einträge aus DefiLlama mit `exposure: single`.
+    - `PROTOCOLS` ist eine Whitelist ohne KYC/RWA. Sie umfasst Lending (Aave, Compound, Fluid, Spark, Venus, Moonwell …), Vaults (Morpho, Euler, Yearn, IPOR, Harvest, Beefy, Lagoon …) und Festzins (nur Pendle PT).
+    - Filter: TVL ab 100 Tsd. $, APY zwischen 0,05 und 200 %.
+    - `rankVaults` und `vaultScore`: min(APY, Ø30) × log10(TVL)² × Historie.
+    - Gruppen: Stables/ETH/BTC/Andere. `keepBestVaults` legt fest, was gespeichert wird.
+  - `Yields.java`: behält jetzt auch `single`-Einträge mit TVL ≥ 100 Tsd. $ und apy > 0,05 (+0,7 MB).
+  - `PoolFinder.state().vaults`; gespeichert in `poolfinder2.vaults`.
+- **Reiter Pools geteilt:** Umschalter `.segmented.finder-modes` „Pools | Vaults“ (`finderMode` in ui.ts).
+  - Vaults: „Meine Vaults“ und `VaultView.finderCard()` (`src/app/vault-ui.ts`).
+  - Bedienelemente: Gruppen `.segmented.vault-groups`, Art-Chips `.vault-kinds`, Chain, Protokoll, „Nur in der App einzahlbar“.
+  - Liste: `ol.vault-list > li.vault`. Knöpfe: Einzahlen, „Zum Vault“ (poolsEnriched-Link), DefiLlama.
+- **Einzahlen/Abheben ERC-4626** (`src/app/vault-trader.ts`, `VaultTrader`):
+  - `inspect` prüft `asset()` gegen DefiLlamas Token und ob der Vault Geld hält.
+  - `planDeposit`: Bei `maxDeposit` = 0 gilt die Grenze als unbekannt (Morpho V2). Wenn previewDeposit mehr als 2 % unter convertToShares liegt, lehnt die App ab. ETH wird bei WETH gewrapped.
+  - `deposit`: Freigabe nur des Betrags, dann `eth_call`-Simulation und erst danach senden.
+  - `planWithdraw`/`withdraw`: alles (redeem) oder ein Betrag (withdraw). Vorher Simulation; wenn nichts ausgezahlt wird, kommt ein Fehler. Optional zurück in ETH.
+  - `holdings`: Wert der gespeicherten Vaults.
+  - „Meine Vaults“ liegt in `src/app/my-vaults.ts` (`VaultBook`, Speicher `myVaults`) und zählt im Gesamtguthaben mit (Wallet-Karte „In Vaults (n)“).
+  - Verlauf: Art `vault`, Symbol `vault` in icons.ts.
+  - In der App einzahlbar (`erc4626: true`): Fluid, Morpho, Euler, Yearn, Spark Savings, Sky, IPOR, Harvest.
+  - YO und Superform sind bewusst **nicht** einzahlbar: Abheben dort ist gesperrt bzw. asynchron.
+- **Fork-Prüfung Vaults** (`npm run fork:vaults`, `e2e/fork-vaults.ts`, Port 8602, die besten einzahlbaren auf Base):
+  - Erster Lauf grün für Harvest USDC, Fluid USDC, Yearn ysUSDC und IPOR cbETH Looper (WETH aus ETH, zurück als ETH).
+  - Morpho NOONECOUSDC scheiterte am Teil-Abheben (`maxWithdraw` = 0 bei Morpho V2). Das ist danach behoben (0 = unbekannt), aber **noch nicht erneut geprüft**.
+  - SIRLOINUSDC scheiterte an einem Speicherfehler des Fork-RPC, nicht an der App.
+  - Der zweite Lauf (Log `$S/fork-vaults2.log`) war beim Ende der Session noch nicht ausgewertet: neu laufen lassen.
+- `e2e/Mocks.sol` hat jetzt `MockVault` (minimales ERC-4626) und ist kompiliert (forge build). **Noch nicht** in `e2e/app-test.ts` eingebaut.
+
+**Nächste Schritte (in dieser Reihenfolge):**
+1. `npm run fork:vaults` neu laufen lassen (Morpho prüfen). Danach den App-Test für Vaults schreiben:
+   - `MockVault` mit USDC in `app-test.ts` deployen.
+   - Im Fake `yieldPools` einen `single`-Eintrag mit `project: 'morpho-blue'` anlegen.
+   - `poolsEnriched` soll die Adresse in `pool_old` liefern.
+   - Testablauf: Umschalter Vaults, Einzahlen, „Meine Vaults“, Abheben. Den Screenshot an den Nutzer schicken.
+   - Den App-Test komplett laufen lassen (mindestens die Pool-Finder-Schritte mit „Zum Pool“ sind neu).
+2. **Mehr Chains für den Bot:** Robinhood Chain (4663), Avalanche, Polygon, BNB.
+   - Wallet, Tauschen und Bridge haben diese Chains schon.
+   - Für Pools fehlen Verträge in `dexes.ts`: Uniswap V3 gibt es auf Avalanche, Polygon und BNB; PancakeSwap auf BNB, auf Robinhood ohne Quoter.
+   - Der Aero-Bot läuft nur, wo es Aero gibt.
+   - Prüfen, welche Chains in `appChainId` und `knownChainIds` stehen und ob „Im Bot anlegen“ und „Einzahlen“ dort erscheinen; die Chain muss unter Optionen → Netzwerke eingerichtet sein.
+3. **Uniswap V4 im Bot** (alter Punkt 3 unten), danach weitere DEXe: Aerodrome und Velodrome alt, Camelot, QuickSwap, Trader Joe; das sind teils Algebra-Forks mit eigenen Adaptern.
+4. **„Direkt mit DefiLlama verbinden und interagieren“:** Den Nutzer fragen, was genau gemeint ist. Mögliche Deutungen:
+   - Pool- und Vault-Seiten direkt aus DefiLlama: geht jetzt über poolsEnriched.
+   - Weitere Daten in der App: APY-Verlauf (`yields.llama.fi/chart/<id>`), Protokoll-TVL.
+   - Die DefiLlama-Seite im App-Browser mit Wallet; dafür bräuchte `defillama.com` eine Wallet-Freigabe in BrowserPane.
+5. Release 1.9.0:
+   - versionCode 20; Tests laufen lassen: `npm test`, `tsc`, `test:app`, `e2e` falls nötig.
+   - Bauen, `release.mjs`, Zertifikat prüfen, Branch und main pushen.
+   - README ergänzen (Vaults, „Zum Pool“) und diese Datei aktualisieren.
+
+Davor 1.8.0 (veröffentlicht):
+
+### 1.8.0 (15.12.2026)
 
 **1.8.0** (versionCode 19), Wünsche des Nutzers (mit Screenshots von KyberSwap „Earn“): gestakter Betrag im
 Guthaben, Uniswap V4, Reiter „Bridge“ mit relay.link, Pool-Finder wie KyberSwap, Tauschen und eigene Positionen,
@@ -325,6 +404,8 @@ PATH=$S/tools:$PATH npm run e2e        # lokale Chain mit echten Aero-Verträgen
 PATH=$S/tools:$PATH npm run e2e:uniswap   # lokale Chain mit dem echten Uniswap-V3-Bytecode (Port 8548)
 PATH=$S/tools:$PATH npm run e2e:pancake   # dasselbe mit PancakeSwap V3 (Port 8549)
 PATH=$S/tools:$PATH npm run e2e:sushi     # dasselbe als SushiSwap V3 (Uniswap-Bytecode, alter SwapRouter, Port 8550)
+NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:anlegen  # Base-Fork: Anlegen je DEX
+NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:vaults   # Base-Fork: Vaults
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
 cd android && /opt/gradle-8.14.3/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
 ```
@@ -359,6 +440,8 @@ Release:
   Verträge), ihre Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten kann.
   Slots mit `dex` (Id `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
 - `src/app/wallet-home.ts`: Guthaben, Preise (`oracle`), Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
+- `src/vaults.ts`, `src/app/vault-ui.ts`, `vault-trader.ts`, `my-vaults.ts`, `pool-details.ts`: Vault-Finder, ERC-4626
+  Einzahlen/Abheben, „Meine Vaults“, Links zu Pool/Vault-Seiten (DefiLlama poolsEnriched).
 - `src/app/trader.ts` (Tauschen, Anlegen), `aggregator.ts` (KyberSwap), `relay.ts`/`bridge.ts`/`bridge-ui.ts`
   (Bridge), `tx.ts` (`sendAndWait`), `logos.ts`/`logo-data.ts` (Logos), `wallet-history.ts` (Verlauf).
 - `src/app/browser-wallet.ts` und `src/inpage/provider.ts`: Wallet im eingebauten Browser (EIP-1193/6963).

@@ -1,0 +1,126 @@
+// Check against a fork of Base (real vaults, no real money): the vault finder's best vaults on Base that the app can
+// deposit into (ERC-4626), their addresses from DefiLlama's details, then deposit, part withdrawal and withdrawal of
+// everything with src/app/vault-trader.ts. USDC vaults get 100 USDC (swapped from ETH first), WETH vaults 0.05 ETH
+// (wrapped by the app). Needs anvil, a Base RPC (FORK_URL) and yields.llama.fi. npm run fork:vaults
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { JsonRpcProvider, Wallet, parseEther } from 'ethers';
+import type { Engine } from '../src/app/engine.ts';
+import { PoolDetailsClient } from '../src/app/pool-details.ts';
+import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
+import { Trader } from '../src/app/trader.ts';
+import { VaultTrader } from '../src/app/vault-trader.ts';
+import { WalletHome } from '../src/app/wallet-home.ts';
+import { type FinderVault, finderVaults, rankVaults } from '../src/vaults.ts';
+
+const FORK_URL = process.env.FORK_URL ?? 'https://base-rpc.publicnode.com';
+const ANVIL = process.env.ANVIL ?? 'anvil';
+const PORT = Number(process.env.E2E_PORT ?? 8602);
+const RPC = `http://127.0.0.1:${PORT}`;
+const WETH = '0x4200000000000000000000000000000000000006';
+const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const WANTED = Number(process.env.VAULTS ?? 8);
+
+// the vaults first (before the fork, so the fork's block is new)
+const response = await fetch('https://yields.llama.fi/pools');
+const list = ((await response.json()) as { data: unknown[] }).data;
+const vaults = rankVaults(finderVaults(list as never), { group: 'all', chain: 'Base', depositOnly: true, minTvlUsd: 1_000_000 }).filter(
+  (vault) => vault.asset && [USDC, WETH].includes(vault.asset.toLowerCase() === USDC.toLowerCase() ? USDC : vault.asset.toLowerCase() === WETH ? WETH : ''),
+);
+const chosen: FinderVault[] = [];
+for (const vault of vaults) {
+  // a few of each protocol, the best first
+  if (chosen.filter((other) => other.project === vault.project).length >= 2) continue;
+  chosen.push(vault);
+  if (chosen.length >= WANTED) break;
+}
+const details = new PoolDetailsClient(async (request) => {
+  const answer = await fetch(request.url);
+  return { status: answer.status, body: await answer.text() };
+});
+
+const anvil = spawn(ANVIL, ['--fork-url', FORK_URL, '--port', String(PORT), '--silent'], { stdio: 'ignore' });
+process.on('exit', () => anvil.kill());
+const provider = new JsonRpcProvider(RPC, 8453, { staticNetwork: true });
+for (let i = 0; ; i++) {
+  try {
+    await provider.getBlockNumber();
+    break;
+  } catch {
+    if (i > 300) throw new Error('anvil startet nicht (Fork)');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+const key = Wallet.createRandom();
+await provider.send('anvil_setBalance', [key.address, `0x${parseEther('5').toString(16)}`]);
+const settings = defaultSettings();
+settings.chains['8453'] = { rpcUrl: RPC };
+const engine = {
+  address: key.address,
+  signerOn: (p: JsonRpcProvider) => key.connect(p),
+  sendLock: () => ({ run: <T>(job: () => Promise<T>) => job() }),
+} as unknown as Engine;
+const wallet = new WalletHome({
+  engine: () => engine,
+  settings,
+  contracts: DEFAULT_CONTRACTS,
+  post: async (url, body) => {
+    if (url !== RPC) throw new Error(`nur der Fork: ${url}`);
+    const answer = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    return { status: answer.status, body: await answer.text() };
+  },
+});
+const trader = new Trader(wallet, DEFAULT_CONTRACTS);
+const vaultTrader = new VaultTrader(wallet);
+const log = (text: string) => console.log(`  … ${text}`);
+{
+  const plan = await trader.prepareSwap({ chainId: '8453', tokenOut: USDC, amount: '1.5', slippagePercent: 0.5 });
+  await trader.swap(plan, log);
+}
+
+const results: string[] = [];
+let worked = 0;
+for (const vault of chosen) {
+  console.log(`\n=== ${vault.name} (${vault.protocol}, APY ${vault.apy.toFixed(2)} %, TVL ${(vault.tvlUsd / 1e6).toFixed(1)} M$) ===`);
+  try {
+    const { address } = await details.details(vault.id);
+    if (!address) {
+      results.push(`– ${vault.protocol} ${vault.name}: DefiLlama nennt keine Adresse`);
+      continue;
+    }
+    const weth = vault.asset!.toLowerCase() === WETH;
+    let info = await vaultTrader.inspect('8453', address, vault.asset);
+    console.log(`${info.name} (${info.symbol}) ${address}, Token ${info.asset.symbol}`);
+    const plan = await vaultTrader.planDeposit(info, weth ? '0.05' : '100');
+    console.log(plan.lines.join('\n'));
+    for (const warning of plan.warnings) console.log(`⚠ ${warning}`);
+    const deposited = await vaultTrader.deposit(plan, log);
+    assert.ok(deposited.shares * 10_000n >= plan.shares * 9_800n, 'Anteile wie angezeigt');
+    info = await vaultTrader.inspect('8453', address, vault.asset);
+    const [holding] = await vaultTrader.holdings([
+      { chainId: '8453', address, name: info.name, protocol: vault.protocol, asset: info.asset.address, assetSymbol: info.asset.symbol, assetDecimals: info.asset.decimals, shareDecimals: info.decimals },
+    ]);
+    assert.equal(holding!.shares, info.shares);
+    const part = await vaultTrader.planWithdraw(info, false, weth ? '0.01' : '20', false);
+    const partResult = await vaultTrader.withdraw(part, log);
+    assert.ok(partResult.received >= part.assets - 2n, 'Teil abgehoben');
+    info = await vaultTrader.inspect('8453', address, vault.asset);
+    const nativeBefore = await provider.getBalance(key.address);
+    const all = await vaultTrader.planWithdraw(info, true, '', true);
+    for (const warning of all.warnings) console.log(`⚠ ${warning}`);
+    const allResult = await vaultTrader.withdraw(all, log);
+    const after = await vaultTrader.inspect('8453', address, vault.asset);
+    const back = Number(partResult.received + allResult.received) / 10 ** info.asset.decimals;
+    if (weth) assert.ok((await provider.getBalance(key.address)) > nativeBefore, 'als ETH zurück');
+    worked++;
+    results.push(
+      `✔ ${vault.protocol} ${info.name}: ${weth ? '0,05 WETH (aus ETH)' : '100 USDC'} eingezahlt → ${Number(deposited.shares) / 10 ** info.decimals} ${info.symbol}, zurück ${back.toFixed(6)} ${info.asset.symbol}${after.shares > 0n ? `, Rest ${after.shares} Anteile` : ''}`,
+    );
+  } catch (error) {
+    results.push(`✘ ${vault.protocol} ${vault.name}: ${(error as Error).message}`);
+  }
+}
+console.log(`\nFork-Prüfung Vaults (${chosen.length} der besten einzahlbaren auf Base):`);
+for (const line of results) console.log(line);
+assert.ok(worked >= Math.min(3, chosen.length), 'mindestens drei Vaults gehen');
+process.exit(0);

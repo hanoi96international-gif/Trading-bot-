@@ -2,6 +2,7 @@
 // on the button "Aktualisieren". The whole filtered list stays in memory for the search; the best pools of each
 // group are kept for the next start.
 import { type FinderPool, type YieldPool, finderPools, keepBest } from '../pools.ts';
+import { type FinderVault, finderVaults, keepBestVaults } from '../vaults.ts';
 import type { AppPlatform } from './device.ts';
 
 /** Version 1.4 keeps other fields than 1.3 ("poolfinder"), whose saved list is not read any more. */
@@ -17,6 +18,8 @@ const KEPT_PER_CATEGORY = 100;
 
 export interface PoolFinderState {
   pools: readonly FinderPool[];
+  /** Vaults and lending markets of one token (the vault finder). */
+  vaults: readonly FinderVault[];
   /** Time of the data shown (ms). */
   updatedAt?: number;
   /** Liquidity pools in the list that were looked at. */
@@ -31,10 +34,13 @@ interface Saved {
   updatedAt: number;
   checked: number;
   pools: FinderPool[];
+  /** Since 1.9.0. */
+  vaults?: FinderVault[];
 }
 
 export class PoolFinder {
   private pools: FinderPool[] = [];
+  private vaults: FinderVault[] = [];
   private updatedAt?: number;
   private checked?: number;
   private running?: Promise<void>;
@@ -56,6 +62,7 @@ export class PoolFinder {
         const saved = JSON.parse(text) as Saved;
         if (Array.isArray(saved.pools)) {
           this.pools = saved.pools;
+          this.vaults = Array.isArray(saved.vaults) ? saved.vaults : [];
           this.updatedAt = saved.updatedAt;
           this.checked = saved.checked;
         }
@@ -113,6 +120,7 @@ export class PoolFinder {
   state(): PoolFinderState {
     return {
       pools: this.withFavorites(this.pools),
+      vaults: this.vaults,
       updatedAt: this.updatedAt,
       checked: this.checked,
       loading: this.running !== undefined,
@@ -144,6 +152,7 @@ export class PoolFinder {
         if (!Array.isArray(list)) throw new Error('Unerwartete Antwort von DefiLlama.');
         const all = finderPools(list);
         this.pools = all;
+        this.vaults = finderVaults(list);
         // the stars keep the newest data of their pools
         let changed = false;
         for (const pool of all) {
@@ -156,7 +165,12 @@ export class PoolFinder {
         this.checked = list.length;
         this.updatedAt = Date.now();
         this.error = undefined;
-        const saved: Saved = { updatedAt: this.updatedAt, checked: this.checked, pools: keepBest(all, KEPT_PER_CATEGORY) };
+        const saved: Saved = {
+          updatedAt: this.updatedAt,
+          checked: this.checked,
+          pools: keepBest(all, KEPT_PER_CATEGORY),
+          vaults: keepBestVaults(this.vaults),
+        };
         try {
           this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
         } catch {

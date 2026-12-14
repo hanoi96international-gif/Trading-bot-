@@ -184,3 +184,72 @@ contract MockZap {
     return this.onERC721Received.selector;
   }
 }
+
+/// Minimal ERC-4626 vault for the app test (the vault finder's deposit and withdrawal): its assets are the token
+/// balance, a transfer of the token into the vault is its yield.
+contract MockVault is ERC20 {
+  IERC20 public immutable token;
+
+  constructor(IERC20 token_, string memory name, string memory symbol, uint8 decimals_) ERC20(name, symbol) {
+    token = token_;
+    _setupDecimals(decimals_);
+  }
+
+  function asset() external view returns (address) {
+    return address(token);
+  }
+
+  function totalAssets() public view returns (uint256) {
+    return token.balanceOf(address(this));
+  }
+
+  function convertToShares(uint256 assets) public view returns (uint256) {
+    uint256 supply = totalSupply();
+    return supply == 0 ? assets : (assets * supply) / totalAssets();
+  }
+
+  function convertToAssets(uint256 shares) public view returns (uint256) {
+    uint256 supply = totalSupply();
+    return supply == 0 ? shares : (shares * totalAssets()) / supply;
+  }
+
+  function previewDeposit(uint256 assets) external view returns (uint256) {
+    return convertToShares(assets);
+  }
+
+  function previewRedeem(uint256 shares) external view returns (uint256) {
+    return convertToAssets(shares);
+  }
+
+  function maxDeposit(address) external pure returns (uint256) {
+    return uint256(-1);
+  }
+
+  function maxRedeem(address owner) external view returns (uint256) {
+    return balanceOf(owner);
+  }
+
+  function maxWithdraw(address owner) external view returns (uint256) {
+    return convertToAssets(balanceOf(owner));
+  }
+
+  function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
+    shares = convertToShares(assets);
+    require(token.transferFrom(msg.sender, address(this), assets), 'transfer');
+    _mint(receiver, shares);
+  }
+
+  function redeem(uint256 shares, address receiver, address owner) external returns (uint256 assets) {
+    require(owner == msg.sender, 'owner');
+    assets = convertToAssets(shares);
+    _burn(owner, shares);
+    require(token.transfer(receiver, assets), 'transfer');
+  }
+
+  function withdraw(uint256 assets, address receiver, address owner) external returns (uint256 shares) {
+    require(owner == msg.sender, 'owner');
+    shares = (assets * totalSupply() + totalAssets() - 1) / totalAssets();
+    _burn(owner, shares);
+    require(token.transfer(receiver, assets), 'transfer');
+  }
+}

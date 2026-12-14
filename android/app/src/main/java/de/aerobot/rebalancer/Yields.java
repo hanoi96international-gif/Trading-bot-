@@ -15,15 +15,18 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 /**
- * The yields list of DefiLlama for the pool finder (src/pools.ts). The list has many thousands of pools (several
- * megabytes); it is read as a stream and only liquidity pools with some money in them go to the page, with the
- * fields the finder shows.
+ * The yields list of DefiLlama for the pool and vault finder (src/pools.ts, src/vaults.ts). The list has many
+ * thousands of pools (several megabytes); it is read as a stream and only liquidity pools with some money in them
+ * and single-token vaults and lending markets with more money and a yield go to the page, with the fields the finders
+ * show.
  */
 final class Yields {
     /** Same as YIELDS_URL in src/pools.ts. */
     private static final String URL_POOLS = "https://yields.llama.fi/pools";
     /** Same as MIN_TVL_USD in src/pools.ts. */
     private static final double MIN_TVL_USD = 10_000;
+    /** Same as MIN_VAULT_TVL_USD in src/vaults.ts. */
+    private static final double MIN_VAULT_TVL_USD = 100_000;
     private static final int MAX_POOLS = 20_000;
 
     private Yields() {}
@@ -77,7 +80,10 @@ final class Yields {
         return result;
     }
 
-    /** One pool, or null if it is no liquidity pool of two or more tokens with enough TVL. */
+    /**
+     * One pool, or null if it is neither a liquidity pool of two or more tokens with enough TVL nor a single-token
+     * vault or market with more TVL and a yield (without one it is collateral of a lending market).
+     */
     private static JSONObject pool(JsonReader reader) throws IOException, JSONException {
         if (reader.peek() != JsonToken.BEGIN_OBJECT) {
             reader.skipValue();
@@ -86,6 +92,7 @@ final class Yields {
         JSONObject pool = new JSONObject();
         String exposure = null;
         double tvl = -1;
+        double apy = -1;
         reader.beginObject();
         while (reader.hasNext()) {
             String name = reader.nextName();
@@ -104,6 +111,8 @@ final class Yields {
                     tvl = putNumber(reader, pool, name);
                     break;
                 case "apy":
+                    apy = putNumber(reader, pool, name);
+                    break;
                 case "apyBase":
                 case "apyReward":
                 case "apyMean30d":
@@ -134,8 +143,10 @@ final class Yields {
             }
         }
         reader.endObject();
+        if (!pool.has("pool") || !pool.has("symbol")) return null;
+        if ("single".equals(exposure)) return tvl >= MIN_VAULT_TVL_USD && apy > 0.05 ? pool : null;
         if (exposure != null && !"multi".equals(exposure)) return null;
-        if (tvl < MIN_TVL_USD || !pool.has("pool") || !pool.has("symbol")) return null;
+        if (tvl < MIN_TVL_USD) return null;
         return pool;
     }
 

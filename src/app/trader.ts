@@ -820,7 +820,8 @@ export function keyLabel(dex: DexId, key: number): string {
   return dex === 'aero' ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
 }
 
-function parseAmount(text: string, decimals: number): bigint {
+/** An amount typed by the user ("0,5" or "0.5") in units of the token; throws TradeError if it is none or not above 0. */
+export function parseAmount(text: string, decimals: number): bigint {
   let amount: bigint;
   try {
     amount = parseUnits(text.trim().replace(/\s/g, '').replace(',', '.'), decimals);

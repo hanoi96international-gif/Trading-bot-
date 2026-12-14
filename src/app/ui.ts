@@ -34,6 +34,9 @@ import type { ApiRequest, AppPlatform, LockStatus, UpdateStatus } from './device
 import { KyberClient } from './aggregator.ts';
 import { isWalletOrigin } from './browser-wallet.ts';
 import { PoolDetailsClient } from './pool-details.ts';
+import { VaultBook } from './my-vaults.ts';
+import { VaultTrader } from './vault-trader.ts';
+import { VaultView } from './vault-ui.ts';
 import {
   type Child,
   amount,
@@ -171,6 +174,10 @@ export class AppUi {
   private readonly bridgeView: BridgeView;
   /** Links to the pages of pools and vaults (DefiLlama's details). */
   private readonly poolDetails: PoolDetailsClient;
+  /** The vault finder and "Meine Vaults" (tab "Pools", switch "Vaults"). */
+  private readonly vaultView: VaultView;
+  /** What the tab "Pools" shows: liquidity pools or vaults. */
+  private finderMode: 'pools' | 'vaults' = 'pools';
   /** A swap or a new position is being sent (one at a time). */
   private trading = false;
   private balances?: WalletBalances;
@@ -202,6 +209,24 @@ export class AppUi {
     this.history = new WalletHistory(hooks.platform.storage);
     const relay = new RelayClient(requester, () => hooks.settings.relayApiKey);
     this.poolDetails = new PoolDetailsClient(requester);
+    this.vaultView = new VaultView({
+      finder: () => hooks.poolFinder.state(),
+      refresh: () => void hooks.poolFinder.refresh(),
+      trader: new VaultTrader(this.wallet),
+      book: new VaultBook(hooks.platform.storage),
+      poolDetails: this.poolDetails,
+      history: this.history,
+      log: hooks.log,
+      toast: (text, error) => this.toast(text, error),
+      openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
+      runTrade: (title, run) => this.runTrade(title, run),
+      openPage: (url) => this.openPage(url),
+      openUrl: (url) => platform.openUrl(url),
+      folded: (key, summary, ...content) => this.details(key, summary, ...content),
+      chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
+      changed: () => this.render(true),
+      errorText: (error) => tradeErrorText(error),
+    });
     this.bridgeView = new BridgeView({
       bridge: new Bridge(this.wallet, relay),
       history: this.history,
@@ -443,7 +468,10 @@ export class AppUi {
         break;
       }
       case 'pools':
-        content = [pageHeader('Pool-Finder'), this.poolFinderCard()];
+        content =
+          this.finderMode === 'vaults'
+            ? [pageHeader('Vault-Finder'), this.finderModes(), this.vaultView.myVaultsCard(), this.vaultView.finderCard()]
+            : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard()];
         break;
       case 'bridge':
         content = [pageHeader('Bridge'), ...this.bridgeView.page()];
@@ -525,7 +553,43 @@ export class AppUi {
 
   private poolSignature(): unknown {
     const state = this.hooks.poolFinder.state();
-    return [state.updatedAt, state.loading, state.error, state.pools.length, this.poolFilter, this.poolsShown, [...this.hooks.poolFinder.favorites()].join()];
+    return [
+      state.updatedAt,
+      state.loading,
+      state.error,
+      state.pools.length,
+      state.vaults.length,
+      this.poolFilter,
+      this.poolsShown,
+      [...this.hooks.poolFinder.favorites()].join(),
+      this.finderMode,
+      this.vaultView.version,
+    ];
+  }
+
+  /** Switch of the tab "Pools": liquidity pools (bot, fees) or vaults (one token, interest). */
+  private finderModes(): HTMLElement {
+    const mode = (id: 'pools' | 'vaults', label: string, sub: string) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: this.finderMode === id ? 'active' : '',
+          onclick: () => {
+            this.finderMode = id;
+            this.render(true);
+            window.scrollTo(0, 0);
+          },
+        },
+        h('strong', {}, label),
+        h('span', { class: 'small' }, sub),
+      );
+    return h(
+      'div',
+      { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Pools oder Vaults' },
+      mode('pools', 'Pools', 'Liquidität, Bot'),
+      mode('vaults', 'Vaults', 'Ein Token, Zinsen'),
+    );
   }
 
   /** Pool finder: the best pools across the EVM chains, with search, filters and the refresh button. */
@@ -1201,7 +1265,9 @@ export class AppUi {
       h('button', { type: 'button', class: 'quick', onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     // the positions belong to the wallet too: their tokens, open fees and rewards, staked or not
     const holdings = walletHoldings(status);
-    const total = balances ? balances.totalUsd + holdings.usd : undefined;
+    const vaults = this.vaultView.holdings();
+    const vaultUsd = this.vaultView.holdingsUsd();
+    const total = balances ? balances.totalUsd + holdings.usd + vaultUsd : undefined;
     const split = h(
       'div',
       { class: 'wallet-split' },
@@ -1212,7 +1278,39 @@ export class AppUi {
       holdings.stakedUsd > 0
         ? h('span', { class: 'split-part staked' }, h('span', { class: 'muted' }, 'davon gestaked '), h('strong', {}, money(holdings.stakedUsd)))
         : null,
+      vaults.length ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Vaults '), h('strong', {}, money(vaultUsd))) : null,
     );
+    const vaultRows = vaults.length
+      ? h(
+          'div',
+          { class: 'wallet-positions wallet-vaults' },
+          h('h3', {}, `In Vaults (${vaults.length})`),
+          h(
+            'ul',
+            { class: 'wallet-tokens' },
+            ...vaults.map(({ vault, assets, usd, error }) =>
+              h(
+                'li',
+                {
+                  class: 'wallet-token wallet-vault',
+                  onclick: () => {
+                    this.finderMode = 'vaults';
+                    this.showTab('pools');
+                  },
+                },
+                tokenAvatar(vault.assetSymbol, vault.chainId, vault.asset),
+                h('span', { class: 'wallet-symbol' }, h('strong', {}, vault.name), h('span', { class: 'small muted' }, `${vault.protocol} · ${chainLabel(vault.chainId)}`)),
+                h(
+                  'span',
+                  { class: 'wallet-values' },
+                  h('span', { class: 'wallet-usd' }, error ? '–' : usd === undefined ? '…' : money(usd)),
+                  h('span', { class: 'wallet-amount small muted' }, error ? 'nicht lesbar' : `${formatAmount(assets, vault.assetDecimals)} ${vault.assetSymbol}`),
+                ),
+              ),
+            ),
+          ),
+        )
+      : null;
     const positionRows = holdings.rows.length
       ? h(
           'div',
@@ -1264,7 +1362,8 @@ export class AppUi {
         quick('globe', 'aero.xyz', () => this.openBrowser()),
       ),
       positionRows,
-      holdings.rows.length && balances?.tokens.length ? h('h3', { class: 'wallet-section' }, 'Im Wallet') : null,
+      vaultRows,
+      (holdings.rows.length || vaults.length) && balances?.tokens.length ? h('h3', { class: 'wallet-section' }, 'Im Wallet') : null,
       balances && !balances.tokens.length && !this.balancesLoading
         ? h('p', { class: 'small muted' }, 'Kein Guthaben auf den gelesenen Chains.')
         : rows,
@@ -1298,7 +1397,7 @@ export class AppUi {
   private walletHistoryList(): HTMLElement | null {
     const list = this.history.list();
     if (!list.length) return null;
-    const icons: Record<WalletTx['kind'], IconName> = { send: 'up', swap: 'swap', position: 'plus', bridge: 'bridge' };
+    const icons: Record<WalletTx['kind'], IconName> = { send: 'up', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault' };
     const row = (tx: WalletTx) => {
       const explorer = chainInfo(tx.chainId)?.explorer;
       const state =
