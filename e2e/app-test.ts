@@ -1383,10 +1383,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   // the gas coin of the test chain has no wrapped ETH the app knows: it says so
   await from.selectOption({ index: fromOptions.findIndex((option) => option.startsWith('ETH · ')) });
   await dialog.getByLabel('Betrag', { exact: true }).fill('0,1');
+  const toOptions = async () => dialog.getByLabel('Zu').locator('option').allInnerTexts();
+  await until('Ziel-Token für ETH', async () => (await toOptions()).includes('USDC'), 10);
   await dialog.getByLabel('Zu').selectOption({ label: 'USDC' });
   await dialog.getByRole('button', { name: 'Weiter' }).click();
   await dialog.getByText('lässt sich auf Base hier nicht tauschen').waitFor();
   await from.selectOption({ index: fromOptions.findIndex((option) => option.startsWith('USDC · ')) });
+  await until('Ziel-Token für USDC', async () => (await toOptions()).includes('WETH'), 10);
   await dialog.getByLabel('Zu').selectOption({ label: 'WETH' });
   await dialog.getByLabel('Betrag', { exact: true }).fill('100000000');
   await dialog.getByRole('button', { name: 'Weiter' }).click();

@@ -1347,11 +1347,18 @@ export class AppUi {
       syncCustom();
     };
     const syncCustom = () => customField.classList.toggle('hidden', to.value !== 'custom');
-    from.addEventListener('change', () => {
+    // Android's WebView sends input, some pickers only change: rebuild the targets once per choice
+    let shownFrom = from.value;
+    const fromChanged = () => {
+      if (from.value === shownFrom) return;
+      shownFrom = from.value;
       amountInput.value = '';
       fillTargets();
-    });
+    };
+    from.addEventListener('change', fromChanged);
+    from.addEventListener('input', fromChanged);
     to.addEventListener('change', syncCustom);
+    to.addEventListener('input', syncCustom);
     const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
     max.addEventListener('click', async () => {
       const token = chosen();
