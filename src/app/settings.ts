@@ -380,7 +380,9 @@ export function applyChainPatch(settings: AppSettings, chainId: string, patch: R
 }
 
 export function applyGlobalPatch(settings: AppSettings, patch: Record<string, unknown>): void {
-  const next = copy(settings);
+  // only the changed values: the slots and chains stay the same objects (the engine holds them; a copy here would
+  // let later changes of a position go to the old objects and never be saved)
+  const next: Partial<AppSettings> = {};
   for (const [key, value] of Object.entries(patch)) {
     switch (key) {
       case 'telegramToken': {

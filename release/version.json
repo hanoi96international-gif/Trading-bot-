@@ -1,11 +1,16 @@
 {
-  "versionCode": 12,
-  "versionName": "1.2.5",
-  "apk": "aero-bot-1.2.5.apk",
-  "size": 1151016,
-  "sha256": "6dd00b086375a3bf36d15d972d05d9afb84ba772ebacc4072c7ac0941b5c7633",
+  "versionCode": 13,
+  "versionName": "1.3.0",
+  "apk": "aero-bot-1.3.0.apk",
+  "size": 1159356,
+  "sha256": "615d15283763baae51d72fcf57dc4cb31569ca63211e57a912cb726c35b7ad29",
   "minSdk": 26,
   "notes": [
-    "Nach einem Rebalance zeigt die App sofort die neue Position (Range, Bestand, APR), zusammen mit der Benachrichtigung. Vorher standen unter der neuen Nummer bis zur nächsten Prüfung noch die Zahlen der alten."
+    "Rebalance legt nach: Was beim Einzahlen nicht ins Verhältnis passt (bei sehr engen Ranges wie EURC/USDT bewegt sich der Kurs schon zwischen Tausch und Einzahlung), wird passend getauscht und in dieselbe Position nachgelegt, bis höchstens 1 % übrig bleibt.",
+    "Rest im Wallet wird angelegt: Liegt ein Rest des Bots von mindestens 3 % des Werts im Wallet, zahlt der Bot ihn von selbst in die Position ein, auch ohne Compound-Intervall.",
+    "Schalter Staken / Entstaken: An jeder Position wählst du zwischen AERO-Rewards (gestaked) und Handelsgebühren (entstaked). Der Bot sagt dir, was gerade mehr bringt.",
+    "Wert mit Aufteilung: Neben dem Wert stehen die Token in der Position, der Rest im Wallet und die offenen Rewards bzw. Gebühren, jeweils in Dollar.",
+    "Pool-Finder (neuer Reiter „Pools“): beste Pools für BTC, ETH, XRP und Stablecoins auf allen EVM-Chains und DEXen, nach APR, Ø 30 Tage oder TVL. Lädt bei jedem Start neu, dazu der Knopf „Aktualisieren“.",
+    "Fehler behoben: Änderungen an einer Position gingen nach einem Neustart verloren, wenn vorher eine allgemeine Einstellung geändert wurde."
   ]
 }

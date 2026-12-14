@@ -255,6 +255,35 @@ function fakeNative(contractsJson: string): void {
         (error: Error) => w.__aeroHttp(id, 0, null, String(error?.message ?? error)),
       );
     },
+    // Yields.java: a few pools of DefiLlama's list; every reading counts (the app reads it at each start)
+    yieldPools: (id: number) => {
+      const calls = Number(localStorage.getItem('__yieldCalls') ?? '0') + 1;
+      localStorage.setItem('__yieldCalls', String(calls));
+      const pool = (id: string, chain: string, project: string, symbol: string, apy: number, apy30: number, tvl: number) => ({
+        pool: id,
+        chain,
+        project,
+        symbol,
+        tvlUsd: tvl,
+        apy,
+        apyBase: apy / 4,
+        apyReward: (apy * 3) / 4,
+        apyMean30d: apy30,
+        volumeUsd1d: tvl / 3,
+        exposure: 'multi',
+      });
+      const list = [
+        pool('btc-aero', 'Base', 'aerodrome-slipstream', 'cbBTC-USDC', 40 + calls, 35, 12_000_000),
+        pool('btc-uni', 'Arbitrum', 'uniswap-v3', 'WBTC-WETH', 22, 18, 40_000_000),
+        pool('eth-aero', 'Base', 'aerodrome-slipstream', 'WETH-USDC', 55, 48, 30_000_000),
+        pool('xrp', 'BSC', 'pancakeswap-amm-v3', 'XRP-USDT', 12, 9, 900_000),
+        pool('eur', 'Base', 'aerodrome-slipstream', 'EURC-USDC', 9, 8, 3_000_000),
+        pool('usd', 'Ethereum', 'curve-dex', 'USDC-USDT', 3, 4, 200_000_000),
+        pool('sol', 'Solana', 'raydium-amm', 'cbBTC-USDC', 300, 200, 5_000_000),
+        { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single' },
+      ];
+      setTimeout(() => w.__aeroHttp(id, 200, JSON.stringify(list), null), 50);
+    },
     notify: (title: string, text: string) => w.__notifications.push(`${title}: ${text}`),
     backgroundStatus: () =>
       JSON.stringify({ notifications: w.__notificationsOn !== false, batteryOptimizationOff: false, exactAlarms: true, serviceRunning: w.__bot.enabled, sdk: 35 }),
@@ -581,6 +610,51 @@ assert.ok((await positionOf(compoundId)).liquidity > liquidityBefore, 'Liquidit�
 await until('Compound in der Karte', async () => (await card.innerText()).includes('letzter vor'), 30);
 ok(`Compound: Rewards entstaked, in Pool-Token getauscht, eingezahlt, wieder gestaked (#${compoundId})`);
 
+// ================================================================== stake switch, value breakdown
+console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
+{
+  const cardText = await card.innerText();
+  assert.ok(cardText.includes('In der Position'), 'Aufteilung des Werts');
+  assert.ok(/In der Position\s*[\d.,]+ (\$|USDC) · [\d,]+ %/.test(cardText), cardText);
+  assert.ok(!cardText.includes('Bestand'), 'kein unklarer „Bestand“ mehr');
+  await mine(10, 60); // past the minimum stake time
+  await card.getByRole('button', { name: 'Gebühren (entstaken)' }).click();
+  await page.getByText('Jetzt entstaken (Gebühren)?').waitFor();
+  await page.locator('.dialog').getByRole('button', { name: 'Entstaken' }).click();
+  await until(
+    'entstaked',
+    async () => {
+      const s = JSON.parse((await storage())[stateKey] ?? '{}');
+      return s.history?.length === 3 && !s.rebalance;
+    },
+    180,
+  );
+  let s = JSON.parse((await storage())[stateKey]!);
+  assert.equal(s.history[2].staking, 'entstaked');
+  assert.equal(getAddress(await d.npm.ownerOf(BigInt(s.tokenId))), bot.address, 'Position wieder im Wallet');
+  // saved, also after the switch "Bot im Hintergrund" was used (until 1.2.5 such changes were lost at a restart)
+  assert.equal(JSON.parse((await storage()).einstellungen!).slots[0].stake, 'nein', 'Einstellung folgt dem Schalter');
+  await until('Karte zeigt entstaked', async () => (await card.innerText()).includes('nein (verdient Gebühren)'), 30);
+  await shot('12-entstaked');
+  await card.getByRole('button', { name: 'AERO-Rewards (staken)' }).click();
+  await page.getByText('Jetzt staken (AERO-Rewards)?').waitFor();
+  await page.locator('.dialog').getByRole('button', { name: 'Staken' }).click();
+  await until(
+    'gestaked',
+    async () => {
+      const state = JSON.parse((await storage())[stateKey] ?? '{}');
+      return state.history?.length === 4 && !state.rebalance;
+    },
+    180,
+  );
+  s = JSON.parse((await storage())[stateKey]!);
+  assert.equal(s.history[3].staking, 'gestaked');
+  assert.equal(getAddress(await d.npm.ownerOf(BigInt(s.tokenId))), gaugeAddress, 'wieder im Gauge');
+  assert.equal(JSON.parse((await storage()).einstellungen!).slots[0].stake, 'ja');
+  await until('Karte zeigt gestaked', async () => (await card.innerText()).includes('ja (verdient AERO)'), 30);
+  ok('Schalter Erträge: per Tippen entstaked (Gebühren) und wieder gestaked (AERO), Einstellung folgt; Wert mit Aufteilung');
+}
+
 // ================================================================== browser: open a position on aero.xyz
 console.log('\n=== Browser: Position auf aero.xyz anlegen ===');
 await page.locator('section.aero').getByRole('button', { name: 'Öffnen' }).click();
@@ -837,6 +911,38 @@ await page.evaluate(() => {
 await until('Hinweis weg', async () => (await page.getByText('Benachrichtigungen sind aus').count()) === 0, 10);
 ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit allen Rebalances und Protokoll, Einstellungen mit Test-Benachrichtigung; Zurück-Taste; Hinweis, wenn Benachrichtigungen aus sind');
 
+// pool finder: read at the start of the app, again on the button
+{
+  const yieldCalls = async () => Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0'));
+  const callsAtStart = await yieldCalls();
+  assert.ok(callsAtStart >= 1, 'Pool-Liste beim Start gelesen');
+  await gotoTab('Übersicht');
+  const best = page.locator('section', { hasText: 'Beste Pools' });
+  await best.waitFor();
+  assert.equal(await best.locator('.best-pool').count(), 4, 'je Kategorie eine Zeile');
+  assert.ok((await best.innerText()).includes('cbBTC/USDC'), await best.innerText());
+  await gotoTab('Pools');
+  const finder = page.locator('section.pool-finder');
+  await until('Pools geladen', async () => (await finder.locator('li.pool').count()) > 0, 30);
+  let finderText = await finder.innerText();
+  assert.ok(finderText.includes('1. cbBTC/USDC') && finderText.includes('Bot-fähig'), finderText);
+  assert.ok(finderText.includes('WBTC/WETH'), 'auch andere DEXes (Uniswap)');
+  assert.ok(!finderText.includes('Solana') && !finderText.includes('Raydium'), 'nur EVM-Chains');
+  assert.ok(finderText.includes(`${40 + callsAtStart} % APR`), finderText);
+  await finder.getByRole('button', { name: 'Stables' }).click();
+  await until('Stables', async () => (await finder.innerText()).includes('EURC/USDC'), 10);
+  await shot('13-pool-finder');
+  await finder.getByRole('button', { name: 'BTC' }).click();
+  await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+  await until('neu gelesen', async () => (await yieldCalls()) === callsAtStart + 1, 10);
+  await until('neue Werte', async () => (await finder.innerText()).includes(`${41 + callsAtStart} % APR`), 10);
+  finderText = await finder.innerText();
+  assert.ok(finderText.includes('Stand '), finderText);
+  await finder.getByRole('button', { name: 'Details bei DefiLlama' }).first().click();
+  assert.equal(await page.evaluate(() => (window as any).__opened), 'https://defillama.com/yields/pool/btc-aero');
+  ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, BTC/ETH/XRP/Stables, nur EVM-DEX-Pools, Aero-Pools als „Bot-fähig“ markiert`);
+}
+
 // sign-in message (SIWE)
 const message = `aero.xyz wants you to sign in with your Ethereum account:\n${bot.address}\n\nNonce: 12345678`;
 const signature = await eth<string>('personal_sign', [`0x${Buffer.from(message).toString('hex')}`, bot.address]);
@@ -959,6 +1065,11 @@ await gotoTab('Positionen');
 await until('Position nach Neustart', async () => /APR live/i.test(await page.locator('section.position').first().innerText()), 60);
 await shot('5-nach-neustart');
 ok('Nach dem Neustart: Schlüssel aus dem Tresor, Position und Einstellungen da, Bot läuft weiter');
+{
+  const calls = Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0'));
+  assert.ok(calls >= 3, `Pool-Liste beim Neustart wieder gelesen (${calls})`);
+  ok('Pool-Finder: nach dem Neustart der App wieder gelesen');
+}
 
 // ================================================================== positions closed, emptied or sent away on aero.xyz
 console.log('\n=== Positionen auf aero.xyz geschlossen, geleert, weggeschickt ===');

@@ -45,6 +45,10 @@ export interface RebalanceState {
   /** Reward token (AERO) paid out on unstake that is still to be swapped into the pool's tokens. */
   rewardToken?: string;
   rewardAmount?: string;
+  /** Compound started by the stake switch in the app: stakeAfter is the new choice, not the setting. */
+  switchStake?: boolean;
+  /** Rounds that swapped what did not fit into the new position and paid it in as well. */
+  topUps?: number;
 }
 
 export interface HistoryEntry {
@@ -55,6 +59,8 @@ export interface HistoryEntry {
   tickLower: number;
   tickUpper: number;
   manual?: boolean;
+  /** Set when the compound also switched between staked (rewards) and unstaked (fees). */
+  staking?: 'gestaked' | 'entstaked';
 }
 
 /** The position the bot took over. Rebalances keep its ±percent unless a manual range is set. */

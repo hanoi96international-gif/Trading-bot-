@@ -1,0 +1,147 @@
+package de.aerobot.rebalancer;
+
+import android.util.JsonReader;
+import android.util.JsonToken;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * The yields list of DefiLlama for the pool finder (src/pools.ts). The list has many thousands of pools (several
+ * megabytes); it is read as a stream and only liquidity pools with some money in them go to the page, with the
+ * fields the finder shows.
+ */
+final class Yields {
+    /** Same as YIELDS_URL in src/pools.ts. */
+    private static final String URL_POOLS = "https://yields.llama.fi/pools";
+    /** Same as MIN_TVL_USD in src/pools.ts. */
+    private static final double MIN_TVL_USD = 50_000;
+    private static final int MAX_POOLS = 20_000;
+
+    private Yields() {}
+
+    static void load(EngineHost host, int id, int timeoutMs) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(URL_POOLS).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(Math.max(1000, Math.min(timeoutMs, 15_000)));
+            connection.setReadTimeout(Math.max(1000, timeoutMs));
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "AeroBot");
+            int status = connection.getResponseCode();
+            if (status != 200) {
+                connection.disconnect();
+                host.httpAnswer(id, status, "", null);
+                return;
+            }
+            JSONArray pools;
+            try (InputStream in = connection.getInputStream()) {
+                pools = read(in);
+            }
+            host.httpAnswer(id, 200, pools.toString(), null);
+        } catch (Exception e) {
+            if (connection != null) connection.disconnect();
+            host.httpAnswer(id, 0, null, Http.describe(e));
+        }
+    }
+
+    /** {"status": "success", "data": [pool, ...]}: the pools of the data array that the finder may show. */
+    private static JSONArray read(InputStream in) throws IOException, JSONException {
+        JSONArray result = new JSONArray();
+        try (JsonReader reader = new JsonReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            reader.beginObject();
+            while (reader.hasNext()) {
+                if (!"data".equals(reader.nextName()) || reader.peek() != JsonToken.BEGIN_ARRAY) {
+                    reader.skipValue();
+                    continue;
+                }
+                reader.beginArray();
+                while (reader.hasNext()) {
+                    JSONObject pool = pool(reader);
+                    if (pool != null && result.length() < MAX_POOLS) result.put(pool);
+                }
+                reader.endArray();
+            }
+            reader.endObject();
+        }
+        return result;
+    }
+
+    /** One pool, or null if it is no liquidity pool of two or more tokens with enough TVL. */
+    private static JSONObject pool(JsonReader reader) throws IOException, JSONException {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue();
+            return null;
+        }
+        JSONObject pool = new JSONObject();
+        String exposure = null;
+        double tvl = -1;
+        reader.beginObject();
+        while (reader.hasNext()) {
+            String name = reader.nextName();
+            switch (name) {
+                case "pool":
+                case "chain":
+                case "project":
+                case "symbol":
+                case "poolMeta":
+                    putString(reader, pool, name);
+                    break;
+                case "exposure":
+                    exposure = putString(reader, pool, name);
+                    break;
+                case "tvlUsd":
+                    tvl = putNumber(reader, pool, name);
+                    break;
+                case "apy":
+                case "apyBase":
+                case "apyReward":
+                case "apyMean30d":
+                case "volumeUsd1d":
+                    putNumber(reader, pool, name);
+                    break;
+                case "outlier":
+                    if (reader.peek() == JsonToken.BOOLEAN) pool.put(name, reader.nextBoolean());
+                    else reader.skipValue();
+                    break;
+                default:
+                    reader.skipValue();
+            }
+        }
+        reader.endObject();
+        if (exposure != null && !"multi".equals(exposure)) return null;
+        if (tvl < MIN_TVL_USD || !pool.has("pool") || !pool.has("symbol")) return null;
+        return pool;
+    }
+
+    private static String putString(JsonReader reader, JSONObject pool, String name) throws IOException, JSONException {
+        if (reader.peek() != JsonToken.STRING) {
+            reader.skipValue();
+            return null;
+        }
+        String value = reader.nextString();
+        pool.put(name, value);
+        return value;
+    }
+
+    private static double putNumber(JsonReader reader, JSONObject pool, String name) throws IOException, JSONException {
+        if (reader.peek() != JsonToken.NUMBER) {
+            reader.skipValue();
+            return -1;
+        }
+        double value = reader.nextDouble();
+        if (Double.isNaN(value) || Double.isInfinite(value)) return -1;
+        pool.put(name, value);
+        return value;
+    }
+}

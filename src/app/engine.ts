@@ -577,6 +577,33 @@ export class Engine {
       : 'Vorschau angefordert. Sie erscheint gleich im Protokoll, es wird nichts gesendet.';
   }
 
+  /**
+   * Stake switch on the position card: staked earns the gauge's reward token (AERO), unstaked the trading fees.
+   * A fixed choice in the settings ("staken" or "nicht staken") follows it, so the next rebalance keeps it.
+   */
+  requestStake(id: string, stake: boolean): string {
+    const slot = this.activeSlot(id);
+    const view = slot.bot!.status().position;
+    if (view && !view.hasGauge) throw new ValidationError('Für diesen Pool gibt es kein Gauge, die Position kann nicht gestaked werden.');
+    try {
+      slot.bot!.requestStake(stake);
+    } catch (error) {
+      throw new ValidationError((error as Error).message);
+    }
+    const live = slot.settings.mode === 'automatisch';
+    if (live && slot.settings.stake !== 'auto' && slot.settings.stake !== (stake ? 'ja' : 'nein')) {
+      applySlotPatch(slot.settings, { stake: stake ? 'ja' : 'nein' });
+      Object.assign(slot.cfg, slotConfig(this.opts.settings, slot.settings, this.opts.contracts));
+      this.saveSettings();
+      this.slotLog(slot, 'info', `Erträge beim Rebalance: ${stake ? 'staken (Rewards)' : 'nicht staken (Gebühren)'}.`);
+    }
+    this.wake();
+    if (!live) return 'Vorschau angefordert. Sie erscheint gleich im Protokoll, es wird nichts gesendet.';
+    return stake
+      ? 'Staken angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).'
+      : 'Entstaken angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).';
+  }
+
   /** APR of the position and of ranges for the next rebalance, read again now (also for typed-in ranges). */
   async refreshApr(id: string, extra: { below: number; above: number }[] = []): Promise<AprView | undefined> {
     const slot = this.slot(id);
@@ -880,7 +907,7 @@ export class Engine {
         history = (saved.history ?? [])
           .slice(-30)
           .reverse()
-          .map((entry) => ({ kind: entry.kind ?? 'rebalance', at: entry.at, oldTokenId: entry.oldTokenId, newTokenId: entry.newTokenId, manual: entry.manual ?? false }));
+          .map((entry) => ({ kind: entry.kind ?? 'rebalance', at: entry.at, oldTokenId: entry.oldTokenId, newTokenId: entry.newTokenId, manual: entry.manual ?? false, staking: entry.staking }));
       } catch {
         // unreadable: nothing to keep
       }

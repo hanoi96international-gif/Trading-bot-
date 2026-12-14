@@ -2,6 +2,7 @@
 // dialogs for range and settings, log.
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import type { PnlValue } from '../pnl.ts';
+import { CATEGORY_NAMES, type FinderPool, type PoolCategory, type PoolSort, rankPools } from '../pools.ts';
 import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import type { AppPlatform, UpdateStatus } from './device.ts';
@@ -24,6 +25,7 @@ import {
   time,
 } from './dom.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, SlotStatus } from './engine.ts';
+import type { PoolFinder } from './pool-finder.ts';
 import { type AppSettings, type RangeSetting, ValidationError, knownChainIds, maxGasOf } from './settings.ts';
 
 const STATUS_MS = 2000;
@@ -39,10 +41,11 @@ const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
 const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
 const AERO_URL = 'https://aero.xyz';
 
-type Tab = 'start' | 'positionen' | 'verlauf' | 'einstellungen';
+type Tab = 'start' | 'positionen' | 'pools' | 'verlauf' | 'einstellungen';
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'start', label: 'Übersicht', icon: '🏠' },
   { id: 'positionen', label: 'Positionen', icon: '💧' },
+  { id: 'pools', label: 'Pools', icon: '🔎' },
   { id: 'verlauf', label: 'Verlauf', icon: '🕘' },
   { id: 'einstellungen', label: 'Einstellungen', icon: '⚙️' },
 ];
@@ -63,6 +66,8 @@ export interface UiHooks {
   /** Applies changes of the app settings (throws ValidationError) and tells the background service. */
   updateAppSettings(patch: Record<string, unknown>): void;
   removeWallet(): Promise<void>;
+  /** Pool finder: best pools for BTC, ETH, XRP and stables (reads at every start of the app). */
+  poolFinder: PoolFinder;
 }
 
 export class AppUi {
@@ -93,6 +98,15 @@ export class AppUi {
   /** Positions opened in the browser whose settings the user has not chosen yet. */
   private readonly newPositions: string[] = [];
   private tab: Tab = 'start';
+  /** Filters of the pool finder (for this run of the app). */
+  private poolFilter: { category: PoolCategory; chain: string; minTvlUsd: number; sort: PoolSort; managedOnly: boolean } = {
+    category: 'btc',
+    chain: '',
+    minTvlUsd: 250_000,
+    sort: 'apy',
+    managedOnly: false,
+  };
+  private poolsShown = 25;
   /** Element to scroll to after the next render (a position card). */
   private scrollTarget?: string;
   /** The app asked for the notification permission once in this run. */
@@ -284,6 +298,7 @@ export class AppUi {
       settings.intervalSeconds,
       this.found,
       this.logShown,
+      this.poolSignature(),
       this.hooks.log.lastId(),
       Math.floor(Date.now() / 30_000), // relative times
     ]);
@@ -303,6 +318,9 @@ export class AppUi {
           this.addCard(),
         ];
         break;
+      case 'pools':
+        content = [pageHeader('Pool-Finder'), this.poolFinderCard()];
+        break;
       case 'verlauf':
         content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.logCard(status)];
         break;
@@ -319,6 +337,7 @@ export class AppUi {
           this.recentCard(status),
           this.aeroCard(status),
           this.totalCard(status),
+          this.bestPoolsCard(),
         ];
     }
     append(this.main, [...content, this.tabBar(status, update)]);
@@ -344,6 +363,7 @@ export class AppUi {
     const attention: Record<Tab, boolean> = {
       start: Boolean(update?.available), // the update card is at the top there
       positionen: status.slots.some((slot) => slot.error || slot.ending || slot.bot?.paused),
+      pools: false,
       verlauf: false,
       einstellungen: Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
     };
@@ -365,6 +385,189 @@ export class AppUi {
           attention[tab.id] ? h('span', { class: 'tab-dot' }) : null,
         ),
       ),
+    );
+  }
+
+  private poolSignature(): unknown {
+    const state = this.hooks.poolFinder.state();
+    return [state.updatedAt, state.loading, state.error, state.pools.length, this.poolFilter, this.poolsShown];
+  }
+
+  /** Pool finder: the best pools of a category across the EVM chains, with filters and the refresh button. */
+  private poolFinderCard(): HTMLElement {
+    const finder = this.hooks.poolFinder;
+    const state = finder.state();
+    const filter = this.poolFilter;
+    const set = (patch: Partial<typeof filter>) => {
+      Object.assign(filter, patch);
+      this.poolsShown = 25;
+      this.render(true);
+    };
+    const refresh = h(
+      'button',
+      { type: 'button', class: 'secondary', disabled: state.loading || !state.supported, onclick: () => void finder.refresh() },
+      state.loading ? 'Lädt …' : 'Aktualisieren',
+    );
+    const categories = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Kategorie' });
+    for (const category of Object.keys(CATEGORY_NAMES) as PoolCategory[]) {
+      categories.appendChild(
+        h(
+          'button',
+          { type: 'button', class: filter.category === category ? 'active' : '', onclick: () => set({ category }) },
+          CATEGORY_NAMES[category],
+        ),
+      );
+    }
+    const chains = [...new Set(state.pools.map((pool) => pool.chain))].sort((a, b) => a.localeCompare(b));
+    const chainSelect = h(
+      'select',
+      { onchange: (event: Event) => set({ chain: (event.target as HTMLSelectElement).value }) },
+      h('option', { value: '', selected: filter.chain === '' }, 'alle EVM-Chains'),
+      ...chains.map((chain) => h('option', { value: chain, selected: filter.chain === chain }, chain)),
+    );
+    const tvlSelect = h(
+      'select',
+      { onchange: (event: Event) => set({ minTvlUsd: Number((event.target as HTMLSelectElement).value) }) },
+      ...[50_000, 250_000, 1_000_000, 10_000_000].map((value) =>
+        h('option', { value: String(value), selected: filter.minTvlUsd === value }, `ab ${compactUsd(value)}`),
+      ),
+    );
+    const sortSelect = h(
+      'select',
+      { onchange: (event: Event) => set({ sort: (event.target as HTMLSelectElement).value as PoolSort }) },
+      h('option', { value: 'apy', selected: filter.sort === 'apy' }, 'APR jetzt'),
+      h('option', { value: 'apy30', selected: filter.sort === 'apy30' }, 'APR Ø 30 Tage'),
+      h('option', { value: 'tvl', selected: filter.sort === 'tvl' }, 'TVL'),
+    );
+    const managed = h('input', {
+      type: 'checkbox',
+      checked: filter.managedOnly,
+      onchange: (event: Event) => set({ managedOnly: (event.target as HTMLInputElement).checked }),
+    });
+    const ranked = rankPools(state.pools, { ...filter, chain: filter.chain || undefined });
+    const list = h('ol', { class: 'pool-list' });
+    ranked.slice(0, this.poolsShown).forEach((pool, index) => list.appendChild(this.poolRow(pool, index + 1)));
+    return h(
+      'section',
+      { class: 'card pool-finder' },
+      h(
+        'div',
+        { class: 'row space' },
+        h(
+          'span',
+          { class: 'small muted' },
+          state.updatedAt
+            ? `Stand ${dateTime(state.updatedAt)}${state.checked ? ` · ${num(state.checked, 0)} Pools geprüft` : ''}`
+            : state.loading
+              ? 'Die Pool-Liste wird geladen …'
+              : 'Noch keine Daten.',
+        ),
+        refresh,
+      ),
+      state.error ? h('p', { class: 'warning small' }, state.error) : null,
+      categories,
+      h(
+        'div',
+        { class: 'pool-filters' },
+        h('label', { class: 'field' }, 'Chain', chainSelect),
+        h('label', { class: 'field' }, 'TVL', tvlSelect),
+        h('label', { class: 'field' }, 'Sortieren nach', sortSelect),
+      ),
+      h('label', { class: 'check small' }, managed, ' nur Aero-Pools, die der Bot schon verwalten kann'),
+      ranked.length
+        ? list
+        : h('p', { class: 'muted' }, state.pools.length ? 'Keine Pools für diese Auswahl.' : state.loading ? 'Lädt …' : 'Noch keine Pools geladen.'),
+      ranked.length > this.poolsShown
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'secondary',
+              onclick: () => {
+                this.poolsShown += 25;
+                this.render(true);
+              },
+            },
+            `Mehr anzeigen (${ranked.length - this.poolsShown} weitere)`,
+          )
+        : null,
+      h(
+        'p',
+        { class: 'small muted' },
+        'Quelle: DefiLlama (Pools aller großen DEXes auf EVM-Chains). Die APR schwankt; sehr hohe Werte kleiner Pools halten ' +
+          'oft nicht lange, „APR Ø 30 Tage“ zeigt, was beständig ist. Gebühren-APR gilt für eine Position über die ganze ' +
+          'Preisspanne; eine engere Range verdient mehr, solange der Preis drin bleibt. Die Liste wird bei jedem Start der ' +
+          'App neu geladen.',
+      ),
+    );
+  }
+
+  private poolRow(pool: FinderPool, rank: number): HTMLElement {
+    const parts = [
+      pool.apyBase !== undefined ? `Gebühren ${percent(pool.apyBase)}` : '',
+      pool.apyReward ? `Rewards ${percent(pool.apyReward)}` : '',
+    ].filter(Boolean);
+    return h(
+      'li',
+      { class: 'pool' },
+      h(
+        'div',
+        { class: 'row space' },
+        h('strong', {}, `${rank}. ${pool.pair}`),
+        h('strong', { class: 'good' }, `${percent(pool.apy)} APR`),
+      ),
+      h(
+        'div',
+        { class: 'small muted' },
+        [pool.dex, pool.chain, pool.poolMeta, pool.kind].filter(Boolean).join(' · '),
+        pool.managed ? h('span', { class: 'badge ok' }, 'Bot-fähig') : null,
+      ),
+      h(
+        'div',
+        { class: 'small' },
+        [
+          parts.length ? parts.join(' + ') : '',
+          pool.apyMean30d !== undefined ? `Ø 30 T ${percent(pool.apyMean30d)}` : '',
+          `TVL ${compactUsd(pool.tvlUsd)}`,
+          pool.volumeUsd1d ? `Volumen 24 h ${compactUsd(pool.volumeUsd1d)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      ),
+      h(
+        'button',
+        { type: 'button', class: 'link', onclick: () => this.hooks.platform.openUrl(pool.url) },
+        'Details bei DefiLlama',
+      ),
+    );
+  }
+
+  /** The best pool of each category on the overview, a tap opens the finder. */
+  private bestPoolsCard(): HTMLElement | null {
+    const state = this.hooks.poolFinder.state();
+    if (!state.pools.length) return null;
+    const rows = (Object.keys(CATEGORY_NAMES) as PoolCategory[]).map((category) => {
+      const best = rankPools(state.pools, { category, minTvlUsd: 250_000, sort: 'apy30' })[0];
+      return h(
+        'button',
+        {
+          type: 'button',
+          class: 'best-pool',
+          onclick: () => {
+            this.poolFilter = { ...this.poolFilter, category, sort: 'apy30', minTvlUsd: 250_000 };
+            this.showTab('pools');
+          },
+        },
+        h('span', { class: 'summary-main' }, h('strong', {}, CATEGORY_NAMES[category]), h('span', { class: 'small muted' }, best ? `${best.pair} · ${best.dex} · ${best.chain}` : 'nichts gefunden')),
+        h('span', { class: 'summary-side' }, best ? h('strong', {}, `${percent(best.apyMean30d ?? best.apy)}`) : null),
+      );
+    });
+    return h(
+      'section',
+      { class: 'card' },
+      h('div', { class: 'row space' }, h('h2', {}, 'Beste Pools (Ø 30 Tage)'), h('span', { class: 'small muted' }, state.updatedAt ? clock(state.updatedAt) : '')),
+      ...rows,
+      h('p', { class: 'small muted' }, 'Ab 250 Tsd. $ TVL, alle EVM-Chains. Mehr im Reiter „Pools“.'),
     );
   }
 
@@ -439,7 +642,7 @@ export class AppUi {
       {},
       h('span', { class: 'when' }, dateTime(entry.at)),
       ' ',
-      h('strong', {}, `${entry.kind === 'compound' ? 'Compound' : 'Rebalance'}${entry.manual ? ' (von Hand)' : ''}`),
+      h('strong', {}, `${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}`),
       ` ${pair}${chainName}: `,
       entry.kind === 'compound' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`,
       entry.kind !== 'compound' && entry.priceLower !== undefined ? ` (${price(entry.priceLower)} – ${price(entry.priceUpper)})` : '',
@@ -1015,7 +1218,7 @@ export class AppUi {
         h(
           'p',
           { class: 'progress' },
-          `${rb.kind === 'compound' ? 'Compound' : 'Rebalance'} läuft seit ${time(rb.startedAt)}: ${rb.stepName}`,
+          `${rb.staking ? (rb.staking === 'staken' ? 'Staken' : 'Entstaken') : rb.kind === 'compound' ? 'Compound' : 'Rebalance'} läuft seit ${time(rb.startedAt)}: ${rb.stepName}`,
           rb.retryAt ? ` (Pause bis ${time(rb.retryAt)})` : '',
           rb.pendingTx?.startsWith('https://') ? this.linkButton(rb.pendingTx, 'Transaktion ansehen') : null,
         ),
@@ -1030,15 +1233,14 @@ export class AppUi {
           kv('Preis', `${price(view.price)} ${view.token1} je ${view.token0}`),
           kv('Range jetzt', `${price(view.range.priceLower)} – ${price(view.range.priceUpper)}`),
           kv('Status', view.empty ? 'leer' : view.inRange ? 'im Bereich' : 'außerhalb der Range'),
-          kv('Wert', view.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : `${amount(view.value)} ${view.token1}`),
-          kv('Bestand', `${amount(view.amount0)} ${view.token0} + ${amount(view.amount1)} ${view.token1}`),
-          view.staked
-            ? kv('Offene Rewards', view.rewards === undefined ? '–' : `${amount(view.rewards)} ${view.rewardSymbol ?? 'AERO'}`)
-            : kv('Offene Gebühren', `${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}`),
-          kv('Gestaked', view.staked ? 'ja (verdient AERO)' : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge'),
+          kv(
+            'Gestaked',
+            view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge',
+          ),
           view.penaltyEndBlock ? kv('Mindest-Stakezeit bis', `Block ${view.penaltyEndBlock}`) : null,
         ),
-        this.aprBlock(slot, view),
+        valueBlock(view),
+        this.aprBlock(slot, view, bot),
         this.rangeBlock(slot, view),
         this.compoundBlock(slot, bot),
         view.pnl?.length ? h('h3', {}, `Gewinn/Verlust (${view.unit === 'USD' ? 'US-Dollar' : view.unit})`) : null,
@@ -1108,7 +1310,7 @@ export class AppUi {
           h(
             'li',
             {},
-            `${dateTime(entry.at)} ${entry.kind === 'compound' ? 'Compound' : 'Rebalance'}${entry.manual ? ' (von Hand)' : ''}: `,
+            `${dateTime(entry.at)} ${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}: `,
             entry.kind === 'compound' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`,
             entry.kind !== 'compound' && entry.priceLower !== undefined ? ` (${price(entry.priceLower)} – ${price(entry.priceUpper)})` : '',
           ),
@@ -1119,7 +1321,7 @@ export class AppUi {
     return card;
   }
 
-  private aprBlock(slot: SlotStatus, view: PositionView): HTMLElement {
+  private aprBlock(slot: SlotStatus, view: PositionView, bot: BotStatus): HTMLElement {
     const apr = view.apr;
     const refresh = h('button', { type: 'button', class: 'icon', title: 'APR neu lesen', 'aria-label': 'APR neu lesen' }, '↻');
     refresh.addEventListener('click', async () => {
@@ -1133,7 +1335,13 @@ export class AppUi {
       this.render(true);
     });
     if (!apr) {
-      return h('div', { class: 'block apr' }, h('div', { class: 'row space' }, h('h3', {}, 'APR'), refresh), h('p', { class: 'muted' }, 'Wird gelesen …'));
+      return h(
+        'div',
+        { class: 'block apr' },
+        h('div', { class: 'row space' }, h('h3', {}, 'APR'), refresh),
+        h('p', { class: 'muted' }, 'Wird gelesen …'),
+        this.stakeSwitch(slot, view, bot),
+      );
     }
     const cell = (label: string, value: number | undefined, active: boolean) =>
       h(
@@ -1163,7 +1371,76 @@ export class AppUi {
               current.perDayUsd !== undefined ? `, etwa ${money(current.perDayUsd)} pro Tag` : ''
             }.${apr.windowHours ? ` Gemessen über die letzten ${num(apr.windowHours, 1)} h.` : ''}`,
       ),
+      this.stakeSwitch(slot, view, bot),
       ...apr.notes.map((note) => h('p', { class: 'small muted' }, note)),
+    );
+  }
+
+  /** Switch between staked (rewards of the gauge) and unstaked (trading fees). */
+  private stakeSwitch(slot: SlotStatus, view: PositionView, bot: BotStatus): HTMLElement {
+    const reward = view.rewardSymbol ?? 'AERO';
+    if (!view.hasGauge) {
+      return h('p', { class: 'small muted' }, 'Für diesen Pool gibt es kein Gauge: die Position verdient nur Handelsgebühren.');
+    }
+    const switching = bot.rebalance?.staking;
+    const wanted = switching ? switching === 'staken' : bot.stakeRequested;
+    const target = wanted ?? view.staked;
+    const live = slot.settings.mode === 'automatisch';
+    const group = h('div', { class: 'segmented stake-switch', role: 'group', 'aria-label': 'Erträge' });
+    for (const stake of [true, false]) {
+      const button = h(
+        'button',
+        {
+          type: 'button',
+          class: target === stake ? 'active' : '',
+          onclick: () => {
+            if (target === stake || bot.rebalance || wanted !== undefined) return;
+            if (slot.settings.mode === 'aus') {
+              this.toast('Die Position ist ausgeschaltet. Wähle erst einen Modus.', true);
+              return;
+            }
+            if (!this.botRunning()) return;
+            this.confirm(
+              stake ? `Jetzt staken (${reward}-Rewards)?` : 'Jetzt entstaken (Gebühren)?',
+              [
+                stake
+                  ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und staket die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
+                  : `Der Bot holt die Position aus dem Gauge. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position Handelsgebühren statt ${reward}-Rewards.`,
+                !stake && view.penaltyEndBlock
+                  ? ` Achtung: die Mindest-Stakezeit läuft bis Block ${view.penaltyEndBlock}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
+                  : '',
+                stake ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstaked, verliert die Rewards seitdem.' : '',
+                ' Dafür sind ein paar Transaktionen nötig (Gas).',
+                slot.settings.stake !== 'auto' ? ' Die Einstellung „Erträge“ für den nächsten Rebalance wird angepasst.' : '',
+                live ? '' : ' Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
+              ].join(''),
+              stake ? 'Staken' : 'Entstaken',
+              () => this.act(() => this.engine!.requestStake(slot.id, stake)),
+            );
+          },
+        },
+        stake ? `${reward}-Rewards (staken)` : 'Gebühren (entstaken)',
+      );
+      group.appendChild(button);
+    }
+    const current = view.apr?.current;
+    let hint = '';
+    if (switching || wanted !== undefined) {
+      hint = `${target ? 'Staken' : 'Entstaken'} ${switching ? 'läuft' : 'ist angefordert'} (Fortschritt im Protokoll).`;
+    } else if (current?.aero !== undefined && current.fees !== undefined) {
+      const better = current.aero >= current.fees;
+      if (better !== view.staked) {
+        hint =
+          `${better ? `${reward}-Rewards` : 'Gebühren'} bringen gerade mehr: ${percent(better ? current.aero : current.fees)} ` +
+          `statt ${percent(better ? current.fees : current.aero)} APR.`;
+      }
+    }
+    return h(
+      'div',
+      { class: 'stake-block' },
+      h('span', { class: 'label' }, 'Erträge'),
+      group,
+      hint ? h('p', { class: 'small muted' }, hint) : null,
     );
   }
 
@@ -2006,8 +2283,23 @@ function permissionRow(label: string, ok: boolean, action: string, onClick: () =
   );
 }
 
+/** "850 Tsd. $", "12,3 Mio. $", "1,2 Mrd. $". */
+function compactUsd(value: number): string {
+  const abs = Math.abs(value);
+  if (abs >= 1e9) return `${num(value / 1e9, 1)} Mrd. $`;
+  if (abs >= 1e6) return `${num(value / 1e6, 1)} Mio. $`;
+  if (abs >= 1e3) return `${num(value / 1e3, 0)} Tsd. $`;
+  return money(value);
+}
+
 function pageHeader(title: string): HTMLElement {
   return h('header', { class: 'top' }, h('h1', {}, title));
+}
+
+/** "Rebalance", "Compound" or, for a compound of the stake switch, "Gestaked"/"Entstaked". */
+function operationLabel(entry: { kind: 'rebalance' | 'compound'; staking?: 'gestaked' | 'entstaked' }): string {
+  if (entry.staking) return entry.staking === 'gestaked' ? 'Gestaked' : 'Entstaked';
+  return entry.kind === 'compound' ? 'Compound' : 'Rebalance';
 }
 
 function badge(slot: SlotStatus): HTMLElement {
@@ -2015,7 +2307,11 @@ function badge(slot: SlotStatus): HTMLElement {
   const view = bot?.position;
   if (slot.ending) return h('span', { class: 'badge warn' }, 'Nicht mehr da');
   if (slot.error || bot?.paused) return h('span', { class: 'badge bad' }, 'Angehalten');
-  if (bot?.rebalance) return h('span', { class: 'badge busy' }, bot.rebalance.kind === 'compound' ? 'Compound läuft' : 'Rebalance läuft');
+  if (bot?.rebalance) {
+    const rb = bot.rebalance;
+    const name = rb.staking ? (rb.staking === 'staken' ? 'Staken' : 'Entstaken') : rb.kind === 'compound' ? 'Compound' : 'Rebalance';
+    return h('span', { class: 'badge busy' }, `${name} läuft`);
+  }
   if (!view) return h('span', { class: 'badge' }, '…');
   if (view.empty) return h('span', { class: 'badge bad' }, 'Leer');
   return view.inRange ? h('span', { class: 'badge ok' }, 'Im Bereich') : h('span', { class: 'badge warn' }, 'Außerhalb');
@@ -2036,6 +2332,65 @@ interface HistoryItem {
   chainName: string;
   entry: BotStatus['history'][number];
   ended?: boolean;
+}
+
+/**
+ * Value of the position and what it is made of: tokens in the position, the bot's rest in the wallet (what did
+ * not fit yet) and open fees or rewards, each in dollars when prices are known.
+ */
+function valueBlock(view: PositionView): HTMLElement {
+  const usd = view.unit === 'USD' && view.usd0 !== undefined && view.usd1 !== undefined;
+  const unit = usd ? 'USD' : view.token1;
+  const worth = (amount0: number, amount1: number) =>
+    usd ? amount0 * view.usd0! + amount1 * view.usd1! : amount0 * view.price + amount1;
+  const tokens = (amount0: number, amount1: number) => {
+    const one = (value: number, symbol: string, price: number | undefined) =>
+      `${amount(value)} ${symbol}${usd && price !== undefined ? ` (${money(value * price)})` : ''}`;
+    return `${one(amount0, view.token0, view.usd0)} + ${one(amount1, view.token1, view.usd1)}`;
+  };
+  const inPosition = worth(view.amount0, view.amount1);
+  const rest = worth(view.leftover0, view.leftover1);
+  const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
+  const rewards = view.staked && usd && view.rewards !== undefined && view.rewardUsd !== undefined ? view.rewards * view.rewardUsd : undefined;
+  const total = view.totalValue !== undefined && view.unit === unit ? view.totalValue : inPosition + rest + fees + (rewards ?? 0);
+  const share = (value: number) => (total > 0 ? ` · ${percent((value / total) * 100)}` : '');
+  const row = (label: string, value: string, detail: string, note?: string) =>
+    h(
+      'div',
+      { class: 'part' },
+      h('span', { class: 'label' }, label),
+      h('strong', {}, value),
+      h('span', { class: 'small' }, detail),
+      note ? h('span', { class: 'small muted' }, note) : null,
+    );
+  const restShare = total > 0 ? rest / total : 0;
+  return h(
+    'div',
+    { class: 'block value' },
+    h('div', { class: 'row space' }, h('h3', {}, 'Wert'), h('strong', { class: 'total' }, money(total, unit))),
+    h(
+      'div',
+      { class: 'parts' },
+      row('In der Position', `${money(inPosition, unit)}${share(inPosition)}`, tokens(view.amount0, view.amount1)),
+      rest > 0
+        ? row(
+            'Rest im Wallet',
+            `${money(rest, unit)}${share(rest)}`,
+            tokens(view.leftover0, view.leftover1),
+            restShare >= 0.03
+              ? 'Hat beim Anlegen nicht ins Verhältnis gepasst. Der Bot zahlt ihn von selbst nach.'
+              : 'Kleiner Rest, kommt beim nächsten Compound oder Rebalance mit hinein.',
+          )
+        : null,
+      view.staked
+        ? row(
+            'Offene Rewards',
+            rewards !== undefined ? `${money(rewards)}${share(rewards)}` : '–',
+            view.rewards === undefined ? 'nicht lesbar' : `${amount(view.rewards)} ${view.rewardSymbol ?? 'AERO'}`,
+          )
+        : row('Offene Gebühren', `${money(fees, unit)}${share(fees)}`, tokens(view.fees0, view.fees1)),
+    ),
+  );
 }
 
 function kv(label: string, value: string): HTMLElement {

@@ -58,6 +58,8 @@ export interface AppPlatform extends Platform {
   /** Blocks screenshots and the preview in the app switcher (while a key is typed in). */
   setSecure(secure: boolean): void;
   openUrl(url: string): void;
+  /** Pool finder: DefiLlama's yields list, filtered by the Java side (JSON array); unset in old app versions. */
+  yieldPools?(timeoutMs: number): Promise<HttpResponse>;
   copyText(text: string): void;
   appVersion(): string;
   /** Opens the app's browser (aero.xyz) over the app. */
@@ -86,6 +88,8 @@ export interface AeroNativeBridge {
   vaultClear(): void;
   /** Answers later through window.__aeroHttp(id, status, body, error). */
   httpPost(id: number, url: string, body: string, timeoutMs: number): void;
+  /** The pools of DefiLlama's yields list for the pool finder (Yields.java), answered like httpPost. */
+  yieldPools?(id: number, timeoutMs: number): void;
   notify(title: string, text: string): void;
   backgroundStatus(): string;
   requestNotifications(): void;
@@ -153,7 +157,8 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     if (error !== null && error !== undefined) request.reject(new Error(error));
     else request.resolve({ status, body: body ?? '' });
   };
-  const post: PostFn = (url, body, timeoutMs) =>
+  /** A request of the Java side that answers through window.__aeroHttp. */
+  const call = (send: (id: number) => void, timeoutMs: number) =>
     new Promise<HttpResponse>((resolve, reject) => {
       const id = nextId++;
       // the Java side has its own timeouts; this one only guards against a lost answer
@@ -162,13 +167,14 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
       }, timeoutMs + 15_000);
       pending.set(id, { resolve, reject, timer });
       try {
-        bridge.httpPost(id, url, body, timeoutMs);
+        send(id);
       } catch (error) {
         pending.delete(id);
         clearTimeout(timer);
         reject(error as Error);
       }
     });
+  const post: PostFn = (url, body, timeoutMs) => call((id) => bridge.httpPost(id, url, body, timeoutMs), timeoutMs);
 
   const confirms = new Map<number, (approved: boolean) => void>();
   let nextConfirm = 1;
@@ -181,6 +187,9 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
   return {
     storage,
     post,
+    yieldPools: bridge.yieldPools
+      ? (timeoutMs) => call((id) => bridge.yieldPools!(id, timeoutMs), timeoutMs)
+      : undefined,
     notify: (title, text) => bridge.notify(title, text),
     vault: {
       load: () => bridge.vaultLoad() ?? undefined,

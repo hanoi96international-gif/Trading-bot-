@@ -5,6 +5,7 @@ import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
 import { type CycleHost, CycleDriver, Engine, LogBuffer } from './engine.ts';
 import { chainLabel } from '../chains.ts';
 import { type AppSettings, defaultSettings, knownChainIds, loadContracts, loadSettings, saveSettings, stateKey } from './settings.ts';
+import { PoolFinder } from './pool-finder.ts';
 import { AppUi, errorText } from './ui.ts';
 
 /** What the Java side calls on the page. */
@@ -31,6 +32,9 @@ declare global {
     __aeroStarted?: boolean;
   }
 }
+
+/** Coming back to the app after this long reads the pool list again. */
+const POOLS_ON_RESUME_MS = 5 * 60_000;
 
 function start(): void {
   window.__aeroStarted = true;
@@ -121,7 +125,10 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     return engine;
   };
 
+  // the pool finder reads its list at every start of the app (and when the app comes back after a while)
+  const poolFinder = new PoolFinder(platform, () => ui.update());
   const ui = new AppUi(root, {
+    poolFinder,
     platform,
     settings,
     log,
@@ -276,7 +283,10 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       if (settings.running) driver?.trigger();
       else syncBackground(); // the service should not run: tell it again
     },
-    onResume: () => ui.resumed(),
+    onResume: () => {
+      ui.resumed();
+      poolFinder.refreshIfOlder(POOLS_ON_RESUME_MS);
+    },
     onPause: () => ui.pausedByHost(),
     onBack: () => ui.back(),
     walletRequest,
@@ -289,6 +299,9 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   window.addEventListener('unhandledrejection', (event) => {
     log.push('warnung', undefined, `Fehler in der App: ${errorText(event.reason)}`);
   });
+
+  // not when an alarm starts the page in the background: the list is several megabytes
+  if (platform.backgroundStatus()?.appVisible !== false) void poolFinder.refresh();
 
   const privateKey = loadKey();
   log.flush();

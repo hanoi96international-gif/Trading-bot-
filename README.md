@@ -15,6 +15,8 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen | beliebig viele, auf allen Aero-Chains gleichzeitig | eine je Bot |
 | Positionen anlegen | im Browser der App direkt auf aero.xyz, die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
+| Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
+| Pool-Finder (beste Pools für BTC, ETH, XRP, Stables auf allen EVM-Chains) | ja | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
 
 ## Was der Bot genau macht
@@ -31,9 +33,14 @@ der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrec
 4. **Tauschen**, sodass das Verhältnis der beiden Tokens zur neuen Range passt. Getauscht wird im selben Pool.
 5. **Neue Position anlegen** um den aktuellen Preis: mit derselben ±-Spanne wie die Position, mit der du
    angefangen hast (z. B. −10 % / +10 %), oder mit der Spanne, die du von Hand eingestellt hast.
-6. **Neue Position staken**, wenn die alte gestaked war (einstellbar).
+6. **Nachlegen (ab 1.3.0):** Was beim Anlegen nicht ins Verhältnis gepasst hat, tauscht er passend und zahlt es
+   in dieselbe neue Position ein, bis höchstens 1 % des Werts übrig ist (bis zu 4 Runden, nur solange es mehr
+   bringt als das Gas kostet). Das ist vor allem bei sehr engen Ranges wichtig, z. B. ±0,035 % bei EURC/USDT:
+   Bewegt sich der Preis zwischen Tausch und Anlegen nur ein wenig, passt sonst nur ein Teil hinein. Bis 1.2.5
+   blieb der Rest bis zum nächsten Rebalance im Wallet liegen, im schlimmsten Fall der größte Teil.
+7. **Neue Position staken**, wenn die alte gestaked war (einstellbar).
 
-Gleich danach liest er die neue Position, und die offene App zeigt sie sofort mit Range, Bestand und APR, zusammen
+Gleich danach liest er die neue Position, und die offene App zeigt sie sofort mit Range, Wert und APR, zusammen
 mit der Benachrichtigung „✅ Rebalanced“ (ab 1.2.5; bis 1.2.4 standen unter der neuen Nummer bis zur nächsten
 Prüfung noch die Zahlen der alten Position). Kennt die Node die neue Position noch nicht, steht kurz „Daten werden
 gelesen …“, und der Bot schaut nach 15 Sekunden wieder.
@@ -42,6 +49,12 @@ gelesen …“, und der Bot schaut nach 15 Sekunden wieder.
 die Handelsgebühren ein und zahlt sie in dieselbe Position ein. Bei einer gestakten entstaked er sie,
 tauscht die AERO-Rewards in die Pool-Tokens, zahlt sie ein und staked sie wieder. Von selbst compoundet er
 nur, wenn die Erträge mindestens doppelt so viel wert sind wie das Gas dafür.
+
+**Rest im Wallet (ab 1.3.0):** Liegt vom Bot noch ein Rest im Wallet, der mindestens 3 % des Werts ausmacht
+(z. B. aus einem Rebalance mit Version 1.2.5 oder älter), zahlt er ihn ohne Rebalance in die Position ein, auch
+wenn Auto-Compound aus ist. Das läuft wie ein Compound: bei einer gestakten Position erst nach der
+Mindest-Stakezeit. Klappt es nicht ganz (z. B. weil der Preis gerade am Rand der Range steht), versucht er es
+nach einer Stunde wieder.
 
 Dabei gilt:
 
@@ -97,7 +110,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [aero-bot-1.2.5.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.5.apk).
+   [aero-bot-1.3.0.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.3.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Im Repository liegt sie unter `release/`, zusammen mit
    `aero-bot.apk` (immer die neueste Version, gleiche Datei) und den Prüfsummen in `aero-bot.apk.sha256`.
@@ -123,12 +136,13 @@ Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Un
 
 ### Aufbau der App
 
-Unten gibt es vier Reiter:
+Unten gibt es fünf Reiter:
 
 | Reiter | Was dort steht |
 |---|---|
-| **Übersicht** | Wallet und Gas-Guthaben je Chain, Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Status, Modus, Wert, APR; antippen öffnet die Position), die letzten Rebalances, aero.xyz öffnen, Gewinn/Verlust aller Positionen |
+| **Übersicht** | Wallet und Gas-Guthaben je Chain, Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Status, Modus, Wert, APR; antippen öffnet die Position), die letzten Rebalances, aero.xyz öffnen, Gewinn/Verlust aller Positionen, der beste Pool je Kategorie |
 | **Positionen** | jede Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
+| **Pools** | Pool-Finder: die Pools mit der besten APR für BTC, ETH, XRP und Stables auf allen EVM-Chains (siehe unten) |
 | **Verlauf** | alle Rebalances und Compounds aller Positionen, darunter das Protokoll mit jedem Schritt |
 | **Einstellungen** | Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
 
@@ -242,6 +256,57 @@ Einschränkungen“ wählen und „Autostart“ erlauben, falls es das gibt. Die
 oder mobile Daten. Ist die Verbindung weg, versucht sie es bei der nächsten Prüfung wieder. Ein
 angefangener Rebalance geht danach an derselben Stelle weiter.
 
+### Wert der Position (ab 1.3.0)
+
+Unter **„Wert“** steht, woraus er besteht, jeweils in Dollar und als Anteil:
+
+- **In der Position:** die beiden Tokens, die gerade in der Position (und gestaked im Gauge) stecken, z. B.
+  „0,31 EURC (0,33 $) + 0,80 USDT (0,80 $)“. Das ist dieselbe Zahl, die aero.xyz als „Total deposit“ zeigt.
+- **Rest im Wallet:** was der Bot beim letzten Rebalance oder Compound nicht unterbringen konnte. Er gehört zur
+  Position und zählt im Gewinn/Verlust mit. Ab 3 % zahlt der Bot ihn von selbst nach (siehe oben).
+- **Offene Rewards** (gestaked) bzw. **offene Gebühren** (ungestaked).
+
+Bis 1.2.5 stand dort „Bestand“ nur mit den Tokens der Position, während „Wert“ den Rest im Wallet mitzählte. Daher
+konnte z. B. „Wert 6,38 $“ neben „Bestand ≈ 1,13 $“ stehen.
+
+### Staken oder Gebühren (ab 1.3.0)
+
+Bei „APR live“ steht der Schalter **„Erträge“**: **AERO-Rewards (staken)** oder **Gebühren (entstaken)**. Daneben
+siehst du die APR beider Wege, und die App sagt, welcher gerade mehr bringt. Ein Tippen auf den anderen Weg fragt
+nach und stellt dann sofort um:
+
+- **Entstaken:** Der Bot holt die Position aus dem Gauge. Die AERO-Rewards gehen ans Wallet, er tauscht sie in die
+  Pool-Tokens und zahlt sie zusammen mit dem Rest im Wallet ein. Danach verdient die Position Handelsgebühren.
+  Läuft die Mindest-Stakezeit des Gauges noch, verfallen die Rewards seit dem Staken; die App warnt davor.
+- **Staken:** Er sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet ein und staked die Position.
+  Danach verdient sie AERO-Rewards, und die Mindest-Stakezeit beginnt.
+
+Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nicht staken), so bleibt die Wahl auch beim
+nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
+tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
+
+### Pool-Finder (ab 1.3.0)
+
+Der Reiter **„Pools“** sucht die Pools mit der besten APR für **BTC, ETH, XRP und Stables** (USD/USD wie USDC/USDT,
+EUR/USD wie EURC/USDC) auf **allen EVM-Chains** (Base, Arbitrum, Ethereum, OP, BNB Chain, Polygon, Avalanche, Linea …)
+und bei allen großen DEXes (Aerodrome/Velodrome, Uniswap, PancakeSwap, Curve, Balancer, Camelot …):
+
+- **Quelle:** die Pool-Liste von DefiLlama. Die App lädt sie **bei jedem Start** und wenn du sie nach mindestens
+  5 Minuten wieder öffnest, und jederzeit mit **„Aktualisieren“**. Die Liste ist einige Megabyte groß; die App behält
+  nur die besten Pools je Kategorie und zeigt bis zum nächsten Laden den letzten Stand („Stand …“). Wenn Android den
+  Bot nur kurz im Hintergrund weckt, lädt sie nichts.
+- **Filter:** Kategorie, Chain, Mindest-TVL (ab 50 Tsd. $ bis ab 10 Mio. $), Sortierung nach APR jetzt, **APR Ø 30
+  Tage** (zeigt beständige Pools statt kurzer Spitzen) oder TVL, und „nur Aero-Pools, die der Bot schon verwalten
+  kann“.
+- **Jeder Pool:** Paar, DEX, Chain, Gebührenstufe, APR aus Gebühren + Rewards, Ø 30 Tage, TVL, Volumen 24 h.
+  **„Bot-fähig“** heißt: ein Slipstream-Pool von Aero auf einer Chain der App, den der Bot heute schon verwalten kann.
+  „Details bei DefiLlama“ öffnet die Seite des Pools.
+- Auf der Übersicht steht der beste Pool je Kategorie (Ø 30 Tage, ab 250 Tsd. $ TVL).
+
+Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
+solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position). Pools anderer
+DEXes wie Uniswap zeigt der Finder schon, verwalten kann der Bot bisher nur Aero-Positionen.
+
 ### Range und APR
 
 In jeder Position zeigt **„APR live“** die APR wie auf aero.xyz: **AERO-Rewards** (gibt es nur gestaked) und
@@ -320,7 +385,8 @@ senden“. Telegram brauchst du dafür nicht; wer es einrichtet, bekommt dieselb
   App weder anzeigen noch exportieren. Die Seed-Phrase wird nie gespeichert.
 - Während der Eingabe sperrt die App Screenshots und Bildschirmaufnahmen.
 - Der Bot verbindet sich nur mit den RPC-Adressen der Chains deiner Positionen und, wenn eingerichtet, mit
-  Telegram. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz, der
+  Telegram. Der Pool-Finder lädt die öffentliche Pool-Liste von DefiLlama (`yields.llama.fi`, ohne Wallet-Adresse
+  oder andere Daten von dir). Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
 - Nach Updates fragt die App bei GitHub (`raw.githubusercontent.com`, Datei `release/version.json` dieses

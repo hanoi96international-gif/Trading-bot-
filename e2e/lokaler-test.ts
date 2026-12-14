@@ -14,7 +14,7 @@ import { symmetricPercent } from '../src/math.ts';
 import type { Notifier } from '../src/notify.ts';
 import { Rebalancer } from '../src/rebalancer.ts';
 import { type BotState, StateStore } from '../src/state.ts';
-import { KEYS, TestWallet, createPool, deployAero } from './deploy.ts';
+import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 
 const BOT = fileURLToPath(new URL('..', import.meta.url));
 const ANVIL = process.env.ANVIL ?? 'anvil';
@@ -202,12 +202,15 @@ class CrashProvider extends JsonRpcProvider {
   blockBroadcast = false;
   /** Runs once, right after the next transaction reached the chain: something the user does by hand meanwhile. */
   afterBroadcast?: () => Promise<void>;
+  /** Runs after every transaction that reached the chain: other traders in the same blocks. */
+  everyBroadcast?: () => Promise<void>;
   override async broadcastTransaction(signedTx: string) {
     if (this.blockBroadcast) throw new Error('simulierter Absturz vor dem Senden');
     const response = await super.broadcastTransaction(signedTx);
     const hook = this.afterBroadcast;
     this.afterBroadcast = undefined;
     await hook?.();
+    await this.everyBroadcast?.();
     return response;
   }
 }
@@ -233,12 +236,18 @@ async function inProcessBot(
   key: string,
   extraEnv: Record<string, string>,
   lines: string[],
-  options: { store?: StateStore; blockBroadcast?: boolean; afterBroadcast?: () => Promise<void> } = {},
+  options: {
+    store?: StateStore;
+    blockBroadcast?: boolean;
+    afterBroadcast?: () => Promise<void>;
+    everyBroadcast?: () => Promise<void>;
+  } = {},
 ): Promise<Rebalancer> {
   const cfg = readConfig(env({ PRIVATE_KEY: key, ...extraEnv }));
   const p = new CrashProvider(RPC, undefined, { staticNetwork: true, pollingInterval: 100, cacheTimeout: -1 });
   p.blockBroadcast = options.blockBroadcast ?? false;
   p.afterBroadcast = options.afterBroadcast;
+  p.everyBroadcast = options.everyBroadcast;
   const wallet = new Wallet(key, p);
   const out = notifier(prefix, lines);
   const store = options.store ?? new StateStore(fileDocument(cfg.stateFile));
@@ -654,6 +663,199 @@ async function closeByHand(id: bigint): Promise<void> {
   assert.equal(view?.inRange, true);
   assert.equal(view?.range.tickLower, Number(p.tickLower));
   ok(`I: alte Position nach dem Abziehen von Hand geschlossen: Rebalance läuft trotzdem fertig (#${positionI} -> #${newId}), Ansicht sofort neu`);
+}
+
+// ================================================================== S: stake switch of the app
+console.log('\n=== S: Schalter Staken (AERO-Rewards) / Entstaken (Gebühren) ===');
+{
+  const botS = new TestWallet(KEYS[6]!, provider);
+  await (await d.weth.mint(botS.address, weth('10'))).wait();
+  await (await d.usdc.mint(botS.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botS, base - 1000, base + 1000, amounts('1', '3000'));
+  const stateS = join(WORK, 's.json');
+  const lines: string[] = [];
+  const extra = { ZUSTAND_DATEI: stateS, POSITION_ID: id.toString() };
+
+  // observe mode: only a preview
+  const preview = await inProcessBot('S0', KEYS[6]!, { ...extra, TESTMODUS: 'ja' }, lines);
+  preview.requestStake(true);
+  await preview.tick();
+  assert.equal(getAddress(await d.npm.ownerOf(id)), botS.address, 'Vorschau sendet nichts');
+  assert.ok(lines.some((line) => line.includes('würde ich jetzt staken')));
+
+  const bot = await inProcessBot('S', KEYS[6]!, extra, lines);
+  await bot.tick();
+  const before = await positionOf(id);
+  bot.requestStake(true);
+  assert.equal(bot.status().stakeRequested, true);
+  await bot.tick();
+  let state = readState(stateS);
+  assert.equal(state.rebalance, undefined, 'Staken muss in einem Durchlauf fertig sein');
+  assert.equal(state.tokenId, id.toString(), 'Staken behält die Position');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'Position liegt im Gauge');
+  assert.ok(await gauge.stakedContains(botS.address, id));
+  assert.equal(state.history.at(-1)?.staking, 'gestaked');
+  assert.equal(bot.status().position?.staked, true, 'Ansicht zeigt sofort gestaked');
+  assert.equal(bot.status().stakeRequested, undefined);
+  assert.ok((await positionOf(id)).liquidity >= before.liquidity);
+  assert.ok(lines.some((line) => line.includes('ist gestaked und verdient jetzt AERO-Rewards')));
+  ok(`S: Position #${id} per Schalter gestaked (Gebühren eingezahlt), Ansicht sofort aktuell`);
+
+  await mine(1, 3600); // AERO emissions accrue
+  await mine(35); // past the minimum stake time of 30 blocks
+  const staked = await positionOf(id);
+  const aeroBefore: bigint = await d.aero.balanceOf(botS.address);
+  bot.requestStake(false);
+  await bot.tick();
+  state = readState(stateS);
+  assert.equal(state.rebalance, undefined, 'Entstaken muss in einem Durchlauf fertig sein');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), botS.address, 'Position wieder im Wallet');
+  assert.ok(!(await gauge.stakedContains(botS.address, id)));
+  assert.equal(state.history.at(-1)?.staking, 'entstaked');
+  assert.equal(bot.status().position?.staked, false, 'Ansicht zeigt sofort entstaked');
+  const after = await positionOf(id);
+  const aeroAfter: bigint = await d.aero.balanceOf(botS.address);
+  assert.ok(after.liquidity >= staked.liquidity);
+  assert.ok(after.liquidity > staked.liquidity || aeroAfter > aeroBefore, 'AERO eingezahlt oder im Wallet');
+  assert.ok(lines.some((line) => line.includes('ist entstaked und verdient jetzt Handelsgebühren')));
+  ok(`S: per Schalter entstaked, AERO-Rewards ausgezahlt (${aeroAfter > aeroBefore ? 'im Wallet' : 'eingezahlt'})`);
+
+  // with a fixed setting the next rebalance keeps the choice; "auto" follows the position
+  await moveTo(base + 1000 + 300);
+  await bot.tick();
+  state = readState(stateS);
+  assert.equal(state.history.length, 3, 'Rebalance nach dem Wechsel');
+  const newId = BigInt(state.tokenId!);
+  assert.equal(getAddress(await d.npm.ownerOf(newId)), botS.address, 'neue Position bleibt ungestaked (auto)');
+  ok(`S: Rebalance danach behält die Wahl (#${id} -> #${newId} ungestaked)`);
+}
+
+// ================================================================== T: very narrow stable range
+console.log('\n=== T: Stable-Pool mit ±0,035 %: was nicht passt, wird nachgelegt ===');
+{
+  const eurc = await deploy(d.deployer, 'Mocks', ['Euro Coin', 'EURC', 6], {}, 'TestToken');
+  const usdt = await deploy(d.deployer, 'Mocks', ['Tether USD', 'USDT', 6], {}, 'TestToken');
+  const stable = await createPool(d, eurc, usdt, 1, 1.0748);
+  const s0 = stable.token0;
+  const s1 = stable.token1;
+  const [s0Address, s1Address] = [await s0.getAddress(), await s1.getAddress()];
+  const stablePool = stable.pool;
+  const stableTick = async () => Number((await stablePool.slot0()).tick);
+  const botT = new TestWallet(KEYS[7]!, provider);
+  for (const wallet of [lp, trader, botT]) {
+    await (await eurc.mint(wallet.address, usdc(wallet === botT ? '100' : '1000000'))).wait();
+    await (await usdt.mint(wallet.address, usdc(wallet === botT ? '100' : '1000000'))).wait();
+    for (const token of [s0, s1]) {
+      await approveMax(token, wallet, npmAddress);
+      await approveMax(token, wallet, routerAddress);
+    }
+  }
+  const mintStable = async (signer: Wallet, tickLower: number, tickUpper: number, amount0: bigint, amount1: bigint) => {
+    const receipt = await (
+      await (d.npm.connect(signer) as Contract).mint({
+        token0: s0Address,
+        token1: s1Address,
+        tickSpacing: 1,
+        tickLower,
+        tickUpper,
+        amount0Desired: amount0,
+        amount1Desired: amount1,
+        amount0Min: 0n,
+        amount1Min: 0n,
+        recipient: signer.address,
+        deadline: 2n ** 40n,
+        sqrtPriceX96: 0n,
+      })
+    ).wait();
+    for (const log of receipt.logs) {
+      if (log.address === npmAddress && log.topics[0] === TRANSFER && log.topics.length === 4 && BigInt(log.topics[1]) === 0n) {
+        return BigInt(log.topics[3]);
+      }
+    }
+    throw new Error('keine Positions-ID');
+  };
+  /** Moves the stable pool to `target` (or as far as a small trade gets it). */
+  const moveStable = async (target: number, amount = '100000') => {
+    const current = await stableTick();
+    if (current === target) return;
+    const zeroForOne = target < current;
+    const params = {
+      tokenIn: zeroForOne ? s0Address : s1Address,
+      tokenOut: zeroForOne ? s1Address : s0Address,
+      tickSpacing: 1,
+      recipient: trader.address,
+      deadline: 2n ** 40n,
+      amountIn: usdc(amount),
+      amountOutMinimum: 0n,
+      sqrtPriceLimitX96: sqrtAtTick(zeroForOne ? target : target + 1) - (zeroForOne ? 0n : 1n),
+    };
+    await (await (d.router.connect(trader) as Contract).exactInputSingle(params)).wait();
+  };
+  const center = await stableTick();
+  // a thin market around the price, so that every swap moves it
+  await mintStable(lp, center - 30, center + 30, usdc('400'), usdc('400'));
+  const idT = await mintStable(botT, center - 3, center + 4, usdc('3'), usdc('3'));
+  const stateT = join(WORK, 't.json');
+  const lines: string[] = [];
+  const extra = { ZUSTAND_DATEI: stateT, POSITION_ID: idT.toString(), STAKEN: 'nein' };
+  const watcher = await inProcessBot('T0', KEYS[7]!, { ...extra, TESTMODUS: 'ja' }, lines);
+  await watcher.tick();
+  await moveStable(center + 6);
+  assert.ok((await stableTick()) >= center + 4, 'Preis über dem Bereich');
+
+  // another trader moves the price inside the new range right after the bot's swap: the mint takes only a part
+  let traded = false;
+  const bot = await inProcessBot('T', KEYS[7]!, extra, lines, {
+    everyBroadcast: async () => {
+      if (traded || readState(stateT).rebalance?.pendingTx?.kind !== 'swap') return;
+      traded = true;
+      const rb = readState(stateT).rebalance!;
+      await moveStable(rb.tickLower! + 1, '50');
+    },
+  });
+  await bot.tick();
+  const state = readState(stateT);
+  assert.ok(traded, 'fremder Trade zwischen Swap und Anlegen');
+  assert.equal(state.rebalance, undefined, 'Rebalance muss fertig sein');
+  const newT = BigInt(state.tokenId!);
+  assert.notEqual(newT, idT);
+  assert.ok(lines.some((line) => line.includes('werden passend getauscht und nachgelegt')), 'Rest wird nachgelegt');
+  // the top-up pays into the new position: exactly one new position, nothing else of the bot's in the wallet
+  const minted = lines.filter((line) => /^Neue Position #\d+:/.test(line));
+  assert.equal(minted.length, 1, `genau eine neue Position, nicht: ${minted.join(' | ')}`);
+  assert.ok(lines.some((line) => line.startsWith(`In Position #${newT} einzahlen`)), 'Nachlegen per Einzahlen');
+  assert.equal(await d.npm.balanceOf(botT.address), 2n, 'alte (leere) und neue Position, keine weitere');
+  const shareOfRest = async (id: bigint, rest0: bigint, rest1: bigint) => {
+    const p = await d.npm.positions(id);
+    const sp = Number((await stablePool.slot0()).sqrtPriceX96) / 2 ** 96;
+    const sa = Math.sqrt(1.0001 ** Number(p.tickLower));
+    const sb = Math.sqrt(1.0001 ** Number(p.tickUpper));
+    const sc = Math.min(Math.max(sp, sa), sb);
+    const held = (Number(p.liquidity) * (sb - sc)) / (sc * sb) * sp * sp + Number(p.liquidity) * (sc - sa);
+    const rest = Number(rest0) * sp * sp + Number(rest1);
+    return rest / (held + rest);
+  };
+  const share = await shareOfRest(newT, BigInt(state.leftover0), BigInt(state.leftover1));
+  console.log(`  Rest im Wallet nach dem Rebalance: ${(share * 100).toFixed(2)} % des Werts`);
+  assert.ok(share < 0.02, `Rest muss unter 2 % liegen, ist ${(share * 100).toFixed(2)} %`);
+  ok(`T: ±0,035 %-Range, fremder Trade zwischen Swap und Anlegen: Rest nachgelegt (#${idT} -> #${newT}, Rest ${(share * 100).toFixed(2)} %)`);
+
+  // leftovers lying in the wallet (as after older versions) go into the position without a rebalance
+  const saved = readState(stateT);
+  saved.leftover0 = (BigInt(saved.leftover0) + usdc('2')).toString();
+  saved.leftover1 = (BigInt(saved.leftover1) + usdc('1')).toString();
+  writeFileSync(stateT, JSON.stringify(saved, null, 2));
+  const before = await d.npm.positions(newT);
+  const again = await inProcessBot('T2', KEYS[7]!, { ...extra, AUTO_COMPOUND_STUNDEN: '0' }, lines);
+  await again.tick();
+  const after = readState(stateT);
+  assert.equal(after.rebalance, undefined);
+  assert.equal(after.tokenId, newT.toString(), 'gleiche Position');
+  assert.ok((await d.npm.positions(newT)).liquidity > before.liquidity, 'Rest eingezahlt');
+  const share2 = await shareOfRest(newT, BigInt(after.leftover0), BigInt(after.leftover1));
+  assert.ok(share2 < 0.03, `Rest muss unter 3 % liegen, ist ${(share2 * 100).toFixed(2)} %`);
+  ok(`T: Rest im Wallet ohne Rebalance eingezahlt (auch mit Auto-Compound aus), danach ${(share2 * 100).toFixed(2)} %`);
 }
 
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);

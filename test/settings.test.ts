@@ -76,6 +76,23 @@ test('global settings: Telegram and limits are validated', () => {
   assert.equal(settings.telegramToken, undefined);
 });
 
+test('a global change keeps the objects of the positions (later changes of a position are saved)', () => {
+  const settings = defaultSettings();
+  const slot = newSlot('8453', '7');
+  settings.slots.push(slot);
+  const slots = settings.slots;
+  const chains = settings.chains;
+  applyGlobalPatch(settings, { running: true, intervalSeconds: 120 });
+  assert.equal(settings.slots, slots);
+  assert.equal(settings.slots[0], slot);
+  assert.equal(settings.chains, chains);
+  applySlotPatch(slot, { stake: 'nein' });
+  assert.equal(JSON.parse(JSON.stringify(settings)).slots[0].stake, 'nein');
+  // a refused value changes nothing
+  assert.throws(() => applyGlobalPatch(settings, { running: false, intervalSeconds: 5 }), ValidationError);
+  assert.equal(settings.running, true);
+});
+
 test('every Aero chain has a public RPC; own RPC URL and gas limit per chain', () => {
   const settings = defaultSettings();
   assert.deepEqual(knownChainIds(settings), ['8453', '1', '4663', '42161', '10', '57073', '5042']);

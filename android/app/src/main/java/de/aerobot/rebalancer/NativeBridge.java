@@ -79,6 +79,12 @@ final class NativeBridge {
         HTTP.execute(() -> Http.post(host, id, url, body, timeoutMs));
     }
 
+    /** Pool finder: the filtered yields list of DefiLlama; answers through window.__aeroHttp like httpPost. */
+    @JavascriptInterface
+    public void yieldPools(int id, int timeoutMs) {
+        HTTP.execute(() -> Yields.load(host, id, timeoutMs));
+    }
+
     @JavascriptInterface
     public void notify(String title, String text) {
         Notifications.alert(app, title, text);

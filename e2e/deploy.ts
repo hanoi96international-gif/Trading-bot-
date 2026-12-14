@@ -19,7 +19,7 @@ const OUT = process.env.SLIPSTREAM_OUT ?? fileURLToPath(new URL('./metadex-slips
 
 // The test accounts anvil creates from its well-known default mnemonic (only for the local test chain).
 const ANVIL_MNEMONIC = 'test test test test test test test test test test test junk';
-export const KEYS = [0, 1, 2, 3, 4, 5].map(
+export const KEYS = [0, 1, 2, 3, 4, 5, 6, 7].map(
   (index) => HDNodeWallet.fromPhrase(ANVIL_MNEMONIC, undefined, `m/44'/60'/0'/0/${index}`).privateKey,
 );
 
