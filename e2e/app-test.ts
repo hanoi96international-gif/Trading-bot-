@@ -509,6 +509,7 @@ await until(
   },
   180,
 );
+const cyclesAtDone: number = await page.evaluate(() => (window as any).__cycles.end);
 saved = await storage();
 const state = JSON.parse(saved[stateKey]!);
 const newId = BigInt(state.tokenId);
@@ -519,6 +520,19 @@ const now = await tick();
 assert.ok(fresh.tickLower <= now && now < fresh.tickUpper, 'neue Range enthält den Preis');
 assert.ok(fresh.tickUpper - fresh.tickLower >= 200 && fresh.tickUpper - fresh.tickLower <= 400, 'Breite ±1,5 % (≈ 300 Ticks)');
 await until('Karte nach Rebalance', async () => (await card.innerText()).includes(`vorher #${firstId}`), 30);
+// the new position shows at once, not the old (out of range) one until the next check
+await until(
+  'neue Position sofort angezeigt',
+  async () => {
+    const text = await card.innerText();
+    return text.includes('Im Bereich') && !text.includes('Außerhalb');
+  },
+  10,
+);
+assert.ok(
+  (await page.evaluate(() => (window as any).__cycles.end)) <= cyclesAtDone + 1,
+  'ohne eine weitere Prüfung abzuwarten',
+);
 await page.locator('summary', { hasText: 'Verlauf' }).click();
 await shot('4-nach-rebalance');
 const notes: string[] = await page.evaluate(() => (window as any).__notifications);

@@ -33,6 +33,11 @@ der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrec
    angefangen hast (z. B. −10 % / +10 %), oder mit der Spanne, die du von Hand eingestellt hast.
 6. **Neue Position staken**, wenn die alte gestaked war (einstellbar).
 
+Gleich danach liest er die neue Position, und die offene App zeigt sie sofort mit Range, Bestand und APR, zusammen
+mit der Benachrichtigung „✅ Rebalanced“ (ab 1.2.5; bis 1.2.4 standen unter der neuen Nummer bis zur nächsten
+Prüfung noch die Zahlen der alten Position). Kennt die Node die neue Position noch nicht, steht kurz „Daten werden
+gelesen …“, und der Bot schaut nach 15 Sekunden wieder.
+
 **Auto-Compound** (spätestens alle 24 Stunden, einstellbar): Bei einer ungestakten Position sammelt der Bot
 die Handelsgebühren ein und zahlt sie in dieselbe Position ein. Bei einer gestakten entstaked er sie,
 tauscht die AERO-Rewards in die Pool-Tokens, zahlt sie ein und staked sie wieder. Von selbst compoundet er
@@ -92,7 +97,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [aero-bot-1.2.4.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.4.apk).
+   [aero-bot-1.2.5.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.5.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Im Repository liegt sie unter `release/`, zusammen mit
    `aero-bot.apk` (immer die neueste Version, gleiche Datei) und den Prüfsummen in `aero-bot.apk.sha256`.

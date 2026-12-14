@@ -33,7 +33,8 @@ test('near the edge of the range every 20 s, in the middle no limit', () => {
   // narrow stable range (0.07 %): from anywhere in it
   assert.equal(watchDelay(status(1.07567, 1.0753, 1.07605), 60, now), 20);
   assert.equal(watchDelay(status(1.0247, 1, 1.05), 60, now), Number.POSITIVE_INFINITY);
-  assert.equal(watchDelay({ manualRequested: false, compound: { hours: 24, requested: false }, history: [] }, 60, now), Number.POSITIVE_INFINITY);
+  // not read yet (new position after a rebalance): soon
+  assert.equal(watchDelay({ manualRequested: false, compound: { hours: 24, requested: false }, history: [] }, 60, now), 15);
 });
 
 test('waiting times as people say them', () => {

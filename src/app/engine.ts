@@ -232,6 +232,8 @@ export interface EngineOptions {
   receiptPollMs?: number;
   /** Called when something should be checked soon (a button in the app); the host starts a cycle. */
   onWake?: () => void;
+  /** Something the user should see happened (a message of a bot): the app shows the new state. */
+  onChange?: () => void;
 }
 
 export class Engine {
@@ -884,12 +886,12 @@ export class Engine {
       }
     }
     if (!stats && !history.length) return;
-    const view = bot?.status().position;
+    const pair = bot?.status().pair;
     this.ended.unshift({
       id: slot.settings.id,
       chainId: slot.settings.chainId,
       label: this.label(slot),
-      pair: view ? `${view.token0}/${view.token1}` : undefined,
+      pair,
       addedAt: slot.settings.addedAt,
       endedAt: Date.now(),
       reason,
@@ -953,11 +955,13 @@ export class Engine {
       notify: async (message) => {
         this.slotLog(slot, 'meldung', message);
         this.opts.log.flush();
-        const pair = slot.bot?.status().position;
-        const what = `${pair ? `${pair.token0}/${pair.token1} ` : ''}${this.label(slot)}`;
+        const pair = slot.bot?.status().pair;
+        const what = `${pair ? `${pair} ` : ''}${this.label(slot)}`;
         // the title says what happened, the position and the chain: "✅ Rebalanced · WETH/USDC #5 · Base"
         const title = `${notificationKind(message)} · ${what}${slot.settings.chainId ? ` · ${chainLabel(slot.settings.chainId)}` : ''}`;
         this.opts.platform.notify(title, message);
+        // the open app shows it at once (e.g. the new position after a rebalance), not only after the cycle
+        this.opts.onChange?.();
         const { telegramToken, telegramChatId } = this.opts.settings;
         if (telegramToken && telegramChatId) {
           await sendTelegram(

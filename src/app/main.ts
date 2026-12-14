@@ -112,7 +112,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
 
   const startEngine = (privateKey: string): Engine => {
     engine?.stop();
-    engine = new Engine(privateKey, { platform, settings, contracts, log, onWake: wake });
+    engine = new Engine(privateKey, { platform, settings, contracts, log, onWake: wake, onChange: () => ui.update() });
     driver = new CycleDriver(engine, host);
     syncBackground();
     if (settings.running) driver.trigger();

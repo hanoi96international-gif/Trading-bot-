@@ -210,7 +210,10 @@ export interface PositionView {
 
 export interface BotStatus {
   tokenId?: string;
+  /** Last reading of the position; unset until the position the bot manages now was read. */
   position?: PositionView;
+  /** "WETH/USDC": the pool's tokens (they stay the same across rebalances). */
+  pair?: string;
   outOfRangeSince?: number;
   rebalance?: {
     kind: 'rebalance' | 'compound';
@@ -676,7 +679,9 @@ export class Rebalancer {
     const last = this.state.lastCompoundAt;
     return {
       tokenId: this.state.tokenId,
-      position: this.view,
+      // after a rebalance the view of the old position is never shown under the number of the new one
+      position: this.view && (this.view.tokenId === this.state.tokenId || this.state.rebalance) ? this.view : undefined,
+      pair: this.view && `${this.view.token0}/${this.view.token1}`,
       outOfRangeSince: this.state.outOfRangeSince,
       rebalance: rb && {
         kind: rb.kind ?? 'rebalance',
@@ -1381,6 +1386,8 @@ export class Rebalancer {
       this.limitNotified = false;
     }
     this.save();
+    // the app shows the new position at once (with the message), not the old one until the next check
+    await this.readNewPosition();
     const rest = `${this.fmt(BigInt(this.state.leftover0), meta.token0)} und ${this.fmt(BigInt(this.state.leftover1), meta.token1)}`;
     if (rb.kind === 'compound') {
       await this.out.notify(
@@ -1821,6 +1828,19 @@ export class Rebalancer {
   }
 
   // ---------------------------------------------------------------- status for the app
+
+  /**
+   * Reads the position right after a rebalance or compound. A node that lags behind may not know the new
+   * position yet: then the app shows "being read" (status hides a view of another position) and the next check
+   * comes soon.
+   */
+  private async readNewPosition(): Promise<void> {
+    try {
+      await this.observe();
+    } catch (error) {
+      this.out.log(`Die neue Position wird gleich gelesen (${describeError(error)}).`);
+    }
+  }
 
   private async observe(): Promise<{ position: PositionData; meta: PoolMeta; pool: PoolView }> {
     const position = await this.readPosition(BigInt(this.state.tokenId!));
@@ -2394,7 +2414,9 @@ export function watchDelay(status: BotStatus, waitSeconds: number, now: number):
     return Math.max(2, Math.min(OUT_OF_RANGE_CHECK_SECONDS, left + 1));
   }
   const view = status.position;
-  if (!view || view.empty || !view.inWallet) return Number.POSITIVE_INFINITY;
+  // not read yet (right after a rebalance a lagging node may not know the new position): soon again
+  if (!view) return OUT_OF_RANGE_CHECK_SECONDS;
+  if (view.empty || !view.inWallet) return Number.POSITIVE_INFINITY;
   if (!view.inRange) return OUT_OF_RANGE_CHECK_SECONDS;
   const { priceLower, priceUpper } = view.range;
   if (!(priceLower > 0 && priceUpper > priceLower && view.price > 0)) return Number.POSITIVE_INFINITY;

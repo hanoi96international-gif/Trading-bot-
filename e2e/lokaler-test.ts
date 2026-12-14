@@ -648,7 +648,12 @@ async function closeByHand(id: bigint): Promise<void> {
   const now = await tick();
   assert.ok(p.liquidity > 0n && p.tickLower <= now && now < p.tickUpper, 'neue Position im Bereich');
   assert.ok(lines.some((line) => line.includes(`Position #${positionI} gibt es nicht mehr`)));
-  ok(`I: alte Position nach dem Abziehen von Hand geschlossen: Rebalance läuft trotzdem fertig (#${positionI} -> #${newId})`);
+  // right after the rebalance the bot shows the new position, not the old one until the next check
+  const view = run2.status().position;
+  assert.equal(view?.tokenId, newId.toString(), 'Ansicht zeigt sofort die neue Position');
+  assert.equal(view?.inRange, true);
+  assert.equal(view?.range.tickLower, Number(p.tickLower));
+  ok(`I: alte Position nach dem Abziehen von Hand geschlossen: Rebalance läuft trotzdem fertig (#${positionI} -> #${newId}), Ansicht sofort neu`);
 }
 
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);

@@ -1,15 +1,11 @@
 {
-  "versionCode": 11,
-  "versionName": "1.2.4",
-  "apk": "aero-bot-1.2.4.apk",
-  "size": 1150916,
-  "sha256": "5ed5a4e189937faedd4a0db3fa4eccb18765db9b266f05794b591493301b811d",
+  "versionCode": 12,
+  "versionName": "1.2.5",
+  "apk": "aero-bot-1.2.5.apk",
+  "size": 1151016,
+  "sha256": "6dd00b086375a3bf36d15d972d05d9afb84ba772ebacc4072c7ac0941b5c7633",
   "minSdk": 26,
   "notes": [
-    "Rebalance schon nach 60 Sekunden ohne Unterbrechung außerhalb der Range (bisher 5 Minuten). Nah am Rand prüft der Bot alle 20 s, außerhalb alle 15 s.",
-    "Begrenzt eine öffentliche RPC die Anfragen (HTTP 429), fragt die App sofort über eine Ersatz-RPC derselben Chain weiter.",
-    "Gewinn/Verlust genauer: kleine Beträge wie +0,0038 $ statt +0,00 $. Beendete Positionen bleiben mit ihrem Ergebnis erhalten und zählen in der Summe mit (Verlauf → Beendete Positionen).",
-    "Auf aero.xyz geschlossene, geleerte oder weggeschickte Positionen nimmt die App nach kurzer Prüfung von selbst heraus.",
-    "Die offene App liest alle Positionen alle 15 Sekunden neu."
+    "Nach einem Rebalance zeigt die App sofort die neue Position (Range, Bestand, APR), zusammen mit der Benachrichtigung. Vorher standen unter der neuen Nummer bis zur nächsten Prüfung noch die Zahlen der alten."
   ]
 }
