@@ -81,11 +81,13 @@ Letzte Wünsche des Nutzers (wörtlich zusammengefasst):
   - Erster Lauf grün für Harvest USDC, Fluid USDC, Yearn ysUSDC und IPOR cbETH Looper (WETH aus ETH, zurück als ETH).
   - Morpho NOONECOUSDC scheiterte am Teil-Abheben (`maxWithdraw` = 0 bei Morpho V2). Das ist danach behoben (0 = unbekannt), aber **noch nicht erneut geprüft**.
   - SIRLOINUSDC scheiterte an einem Speicherfehler des Fork-RPC, nicht an der App.
-  - Der zweite Lauf (Log `$S/fork-vaults2.log`) war beim Ende der Session noch nicht ausgewertet: neu laufen lassen.
+  - Zweiter Lauf (9 Vaults) nach der Morpho-Korrektur: grün für Harvest USDC, Morpho Noon und Steakhouse (sirloinUSDC), Fluid USDC, Yearn ysUSDC und Yearn True Yield Dollar.
+  - **IPOR Fusion (beide) und Harvest Autopilot (WETH):** Einzahlen ging, das Abheben direkt danach lehnte die Simulation ab, mit `custom error 0xa592703b(<Unix-Zeit>)`. Das ist eine Sperrfrist nach dem Einzahlen (Redemption Delay bis zu dieser Zeit). Es wurde nichts gesendet, das Geld bleibt abhebbar.
+  - **To-do:** den Fehler `0xa592703b` dekodieren und „abhebbar ab <Zeit>“ zeigen; vor dem Einzahlen bei IPOR/Harvest Autopilot auf die Sperrfrist hinweisen.
 - `e2e/Mocks.sol` hat jetzt `MockVault` (minimales ERC-4626) und ist kompiliert (forge build). **Noch nicht** in `e2e/app-test.ts` eingebaut.
 
 **Nächste Schritte (in dieser Reihenfolge):**
-1. `npm run fork:vaults` neu laufen lassen (Morpho prüfen). Danach den App-Test für Vaults schreiben:
+1. Sperrfrist (IPOR/Harvest Autopilot, siehe oben) im Text zeigen. Danach den App-Test für Vaults schreiben:
    - `MockVault` mit USDC in `app-test.ts` deployen.
    - Im Fake `yieldPools` einen `single`-Eintrag mit `project: 'morpho-blue'` anlegen.
    - `poolsEnriched` soll die Adresse in `pool_old` liefern.
