@@ -4,10 +4,17 @@
 import { Contract, Interface, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
-import { PriceOracle, factoryContract, knownTokens } from '../prices.ts';
+import { dexAdapter } from '../dex-adapter.ts';
+import { type DexId, dexContracts } from '../dexes.ts';
+import { PriceOracle, type PriceSource, factoryContract, knownTokens } from '../prices.ts';
 import type { Engine } from './engine.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+
+/** Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap and PancakeSwap. */
+const AERO_MARKETS = new Set(['8453', '10']);
+const PRICE_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3'];
+const aeroKeys = async (factory: Contract): Promise<number[]> => ((await factory.tickSpacings()) as bigint[]).map(Number);
 
 export interface WalletToken {
   chainId: string;
@@ -327,20 +334,46 @@ export class WalletHome {
     return meta;
   }
 
-  /** Dollar prices from the Aero pools of the chain (none where Aero has no position manager). */
+  /**
+   * Dollar prices from the pools of the chain: Aero's where Aero runs, and Uniswap V3 and PancakeSwap V3 where Aero
+   * is not the main market (chains without Aero, Ethereum, Arbitrum …). The first source must answer, the others
+   * are left out when they do not.
+   */
   oracle(chainId: string): Promise<PriceOracle | undefined> {
     let oracle = this.oracles.get(chainId);
     if (!oracle) {
       const provider = this.provider(chainId);
       oracle = (async () => {
-        try {
-          const npm = new Contract(this.hooks.contracts.positionManager, NPM_FACTORY_ABI, provider);
-          const factory = getAddress(await npm.factory());
-          return new PriceOracle(provider, factoryContract(factory, provider), BigInt(chainId));
-        } catch {
+        const sources: PriceSource[] = [];
+        if (chainInfo(chainId)?.aero !== false) {
+          try {
+            const npm = new Contract(this.hooks.contracts.positionManager, NPM_FACTORY_ABI, provider);
+            const factory = getAddress(await npm.factory());
+            sources.push({ factory: factoryContract(factory, provider), keys: aeroKeys });
+          } catch {
+            // no Aero position manager on this chain (or no answer): the other DEXes may still give prices
+          }
+        }
+        if (!AERO_MARKETS.has(chainId)) {
+          for (const dex of PRICE_DEX_IDS) {
+            const contracts = dexContracts(dex, chainId);
+            if (!contracts) continue;
+            try {
+              const npm = new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider);
+              const adapter = dexAdapter(dex);
+              const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
+              sources.push({ factory, keys: (f) => adapter.keys(f) });
+            } catch {
+              // left out
+            }
+          }
+        }
+        const [first, ...more] = sources;
+        if (!first) {
           this.oracles.delete(chainId);
           return undefined;
         }
+        return new PriceOracle(provider, first.factory, BigInt(chainId), first.keys, more);
       })();
       this.oracles.set(chainId, oracle);
     }

@@ -1632,14 +1632,112 @@ details[open] > summary::after {
 }
 
 .pool-stats {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 2px 14px;
   font-size: 13px;
 }
 
+/* quick selections of the pool finder (one line, scrolls sideways) */
+.tag-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 12px -2px 0;
+  padding: 2px 2px 4px;
+  scrollbar-width: none;
+}
+
+.tag-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.tag-chip {
+  flex: none;
+  min-height: 0;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card2);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tag-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tag-chip .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.main-filters {
+  margin-top: 4px;
+}
+
+.window-row {
+  align-items: center;
+  margin: 4px 0;
+}
+
+.segmented.windows {
+  flex: none;
+}
+
+.segmented.windows button {
+  flex: none;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+
+.fee-pill {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--card3);
+  color: var(--muted);
+  vertical-align: 2px;
+}
+
+.icon-button.star {
+  flex: none;
+  color: var(--muted);
+}
+
+.icon-button.star.on {
+  color: #f5c542;
+}
+
+.icon-button.star.on .icon-svg {
+  fill: #f5c542;
+}
+
+.badge.tag-highlight {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.badge.tag-farming {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.badge.tag-steady,
+.badge.tag-solid {
+  background: var(--card3);
+  color: var(--text);
+}
+
 .pool-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1880,7 +1978,7 @@ details[open] > summary::after {
 }
 
 .tab-icon {
-  width: 52px;
+  width: 44px;
   height: 30px;
   border-radius: 15px;
   display: inline-flex;
@@ -1895,7 +1993,7 @@ details[open] > summary::after {
 }
 
 .tab-label {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -2025,10 +2123,10 @@ body.modal .tabbar {
   margin-top: 4px;
 }
 
-/* ------------------------------------------------------------------ wallet: four quick actions, history, trades */
+/* ------------------------------------------------------------------ wallet: five quick actions, history, trades */
 
 .wallet-card .quick-actions {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
 }
 
 .wallet-history {
@@ -2086,6 +2184,11 @@ body.modal .tabbar {
   color: var(--good);
 }
 
+.tx-bridge {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .tx-main {
   display: flex;
   flex-direction: column;
@@ -2118,6 +2221,8 @@ body.modal .tabbar {
 }
 
 .token-logo {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   border-radius: 50%;
@@ -2254,4 +2359,146 @@ body.modal .tabbar {
 
 .field .logo-line .token-avatar::before {
   font-size: 11px;
+}
+
+/* ------------------------------------------------------------------ bridge (Relay) */
+
+.bridge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bridge-side {
+  background: var(--card2);
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bridge-side-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.bridge-pickers {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.bridge-pickers select {
+  min-width: 0;
+}
+
+.bridge-pickers > .token-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.bridge-chain-logo {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--card3);
+  display: inline-flex;
+}
+
+.bridge-chain-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.bridge-amount {
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.bridge-flip-row {
+  display: flex;
+  justify-content: center;
+  margin: -10px 0;
+  position: relative;
+  z-index: 1;
+}
+
+.bridge-flip {
+  background: var(--card3);
+  border: 3px solid var(--card);
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+}
+
+.bridge-flip .icon-svg {
+  transform: rotate(90deg);
+}
+
+.bridge-more {
+  margin: 4px 0;
+}
+
+.bridge-card button.primary {
+  margin-top: 6px;
+}
+
+.bridge-plan .big {
+  margin: 2px 0;
+}
+
+.muted-card {
+  background: transparent;
+  border: 1px dashed var(--line);
+}
+
+/* three DEXes side by side: logo above the name on narrow screens */
+.dex-picker button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.15;
+  min-height: 52px;
+}
+
+.dex-picker button .inline-logo {
+  margin-right: 0;
+  width: 20px;
+  height: 20px;
+}
+
+/* total of the wallet card: wallet / positions / staked side by side, wrapping on narrow screens */
+.wallet-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.wallet-split .split-part {
+  white-space: nowrap;
+}
+
+.wallet-split .split-part.staked strong {
+  color: var(--good);
+}
+
+/* five quick buttons in one row */
+.wallet-card .quick-icon {
+  width: 46px;
+  height: 46px;
+}
+
+.wallet-card .quick-label {
+  font-size: 12px;
 }

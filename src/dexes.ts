@@ -4,23 +4,40 @@
 // belong to the same factory). PancakeSwap V3 has the same addresses on Ethereum, Base and Arbitrum: factory, pool
 // deployer, position manager and QuoterV2 from its SDK (npm @pancakeswap/v3-sdk 3.10.4 and smart-router 7.8.1), the
 // V3 SwapRouter from deployments/eth.json and bscMainnet.json of github.com/pancakeswap/pancake-v3-contracts (one
-// deterministic deployment: every other contract has the same address on all these chains). The bot checks at the
-// start that router and position manager belong to the same factory.
+// deterministic deployment: every other contract has the same address on all these chains). SushiSwap V3 is a fork
+// of Uniswap V3 with the first SwapRouter (deadline in the parameters), addresses from github.com/sushiswap/sushiswap
+// (packages/sushi config). Uniswap V4 (one PoolManager per chain, positions at its PositionManager, swaps through the
+// UniversalRouter, approvals through Permit2) from docs.uniswap.org/contracts/v4/deployments. Every address here was
+// checked on-chain (December 2026): position manager, router and quoter answer with the same factory or pool
+// manager. The bot checks the same at the start.
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
-import { CHAINS } from './chains.ts';
+import { AERO_CHAINS } from './chains.ts';
 
-export type DexId = 'aero' | 'uniswap-v3' | 'pancake-v3';
+export type DexId = 'aero' | 'uniswap-v3' | 'uniswap-v4' | 'pancake-v3' | 'sushi-v3';
 
-export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3'];
+export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3'];
+
+/**
+ * The DEXes whose positions the bot manages (V3-style position managers). Uniswap V4 is known with its contracts,
+ * but its positions are not managed yet: its liquidity is reached through the swaps (KyberSwap).
+ */
+export const BOT_DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3', 'sushi-v3'];
 
 /** The DEXes besides Aero (tab "DEXe" of the app). */
-export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3'];
+export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3', 'sushi-v3'];
 
 export interface DexContracts {
   positionManager: string;
+  /** Uniswap V4: the UniversalRouter. */
   swapRouter: string;
   quoter: string;
+  /** Uniswap V4 only: the singleton that holds all pools, and the lens to read them. */
+  poolManager?: string;
+  stateView?: string;
 }
+
+/** Permit2 (Uniswap): the same address on every chain. */
+export const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 
 export interface DexInfo {
   id: DexId;
@@ -52,13 +69,20 @@ const PANCAKE_V3: DexContracts = {
   quoter: '0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997',
 };
 
+/** SushiSwap V3: QuoterV2 has the same address on most chains. */
+const SUSHI_QUOTER = '0xb1E835Dc2785b52265711e17fCCb0fd018226a6e';
+
+function v4(poolManager: string, positionManager: string, stateView: string, quoter: string, universalRouter: string): DexContracts {
+  return { poolManager, positionManager, stateView, quoter, swapRouter: universalRouter };
+}
+
 export const DEXES: Record<DexId, DexInfo> = {
   aero: {
     id: 'aero',
     name: 'Aero',
     url: 'https://aero.xyz',
     gauges: true,
-    chains: Object.fromEntries(CHAINS.map((chain) => [chain.id, AERO_CONTRACTS])),
+    chains: Object.fromEntries(AERO_CHAINS.map((chain) => [chain.id, AERO_CONTRACTS])),
   },
   'uniswap-v3': {
     id: 'uniswap-v3',
@@ -74,6 +98,81 @@ export const DEXES: Record<DexId, DexInfo> = {
       '1': UNISWAP_V3_MAIN,
       '42161': UNISWAP_V3_MAIN,
       '10': UNISWAP_V3_MAIN,
+      '137': UNISWAP_V3_MAIN,
+      '56': {
+        positionManager: '0x7b8A01B39D58278b5DE7e48c8449c9f4F5170613',
+        swapRouter: '0xB971eF87ede563556b2ED4b1C0b0019111Dd85d2',
+        quoter: '0x78D78E420Da98ad378D7799bE8f4AF69033EB077',
+      },
+      '43114': {
+        positionManager: '0x655C406EBFa14EE2006250925e54ec43AD184f8B',
+        swapRouter: '0xbb00FF08d01D300023C629E8fFfFcb65A5a578cE',
+        quoter: '0xbe0F5544EC67e9B3b2D979aaA43f18Fd87E6257F',
+      },
+    },
+  },
+  'uniswap-v4': {
+    id: 'uniswap-v4',
+    name: 'Uniswap V4',
+    url: 'https://app.uniswap.org',
+    gauges: false,
+    chains: {
+      '1': v4(
+        '0x000000000004444c5dc75cB358380D2e3dE08A90',
+        '0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e',
+        '0x7fFE42C4a5DEeA5b0feC41C94C136Cf115597227',
+        '0x52F0E24D1c21C8A0cB1e5a5dD6198556BD9E1203',
+        '0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af',
+      ),
+      '8453': v4(
+        '0x498581fF718922c3f8e6A244956aF099B2652b2b',
+        '0x7C5f5A4bBd8fD63184577525326123B519429bDc',
+        '0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71',
+        '0x0d5e0F971ED27FBfF6c2837bf31316121532048D',
+        '0x6fF5693b99212Da76ad316178A184AB56D299b43',
+      ),
+      '42161': v4(
+        '0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32',
+        '0xd88F38F930b7952f2DB2432Cb002E7abbF3dD869',
+        '0x76Fd297e2D437cd7f76d50F01AfE6160f86e9990',
+        '0x3972C00f7ed4885e145823eb7C655375d275A1C5',
+        '0xA51afAFe0263b40EdaEf0Df8781eA9aa03E381a3',
+      ),
+      '10': v4(
+        '0x9a13F98Cb987694C9F086b1F5eB990EeA8264Ec3',
+        '0x3C3Ea4B57a46241e54610e5f022E5c45859A1017',
+        '0xc18a3169788F4F75A170290584ECA6395C75Ecdb',
+        '0x1f3131A13296FB91C90870043742C3CDBFF1A8d7',
+        '0x851116D9223fabED8E56C0E6b8Ad0c31d98B3507',
+      ),
+      '56': v4(
+        '0x28e2Ea090877bF75740558f6BFB36A5ffeE9e9dF',
+        '0x7A4a5c919aE2541AeD11041A1AEeE68f1287f95b',
+        '0xd13Dd3D6E93f276FAfc9Db9E6BB47C1180aeE0c4',
+        '0x9F75dD27D6664c475B90e105573E550ff69437B0',
+        '0x1906c1d672b88cD1B9aC7593301cA990F94Eae07',
+      ),
+      '137': v4(
+        '0x67366782805870060151383F4BbFF9daB53e5cD6',
+        '0x1Ec2eBf4F37E7363FDfe3551602425af0B3ceef9',
+        '0x5eA1bD7974c8A611cBAB0bDCAFcB1D9CC9b3BA5a',
+        '0xb3d5c3Dfc3a7aEbFF71895A7191796BFFc2c81b9',
+        '0x1095692A6237d83C6a72F3F5eFEdb9A670C49223',
+      ),
+      '43114': v4(
+        '0x06380C0e0912312B5150364B9DC4542BA0DbBc85',
+        '0xB74b1F14d2754AcfcbBe1a221023a5cf50Ab8ACD',
+        '0xc3c9e198C735a4b97e3e683f391cCBDD60B69286',
+        '0xbE40675BB704506a3c2Ccfb762DCFd1e979845C2',
+        '0x94b75331AE8d42C1b61065089B7d48FE14aA73b7',
+      ),
+      '130': v4(
+        '0x1F98400000000000000000000000000000000004',
+        '0x4529A01c7A0410167c5740C487A8DE60232617bf',
+        '0x86e8631A016F9068C3f085fAF484Ee3F5fDee8f2',
+        '0x333E3C607B141b18fF6de9f258db6e77fE7491E0',
+        '0xEf740bf23aCaE26f6492B10de645D6B98dC8Eaf3',
+      ),
     },
   },
   'pancake-v3': {
@@ -81,7 +180,29 @@ export const DEXES: Record<DexId, DexInfo> = {
     name: 'PancakeSwap V3',
     url: 'https://pancakeswap.finance',
     gauges: false,
-    chains: { '8453': PANCAKE_V3, '1': PANCAKE_V3, '42161': PANCAKE_V3 },
+    chains: { '8453': PANCAKE_V3, '1': PANCAKE_V3, '42161': PANCAKE_V3, '56': PANCAKE_V3 },
+  },
+  'sushi-v3': {
+    id: 'sushi-v3',
+    name: 'SushiSwap V3',
+    url: 'https://www.sushi.com',
+    gauges: false,
+    chains: {
+      '8453': { positionManager: '0x80C7DD17B01855a6D2347444a0FCC36136a314de', swapRouter: '0xFB7eF66a7e61224DD6FcD0D7d9C3be5C8B049b9f', quoter: SUSHI_QUOTER },
+      '1': {
+        positionManager: '0x2214A42d8e2A1d20635c2cb0664422c528B6A432',
+        swapRouter: '0x2E6cd2d30aa43f40aa81619ff4b6E0a41479B13F',
+        quoter: '0x64e8802FE490fa7cc61d3463958199161Bb608A7',
+      },
+      '42161': {
+        positionManager: '0xF0cBce1942A68BEB3d1b73F0dd86C8DCc363eF49',
+        swapRouter: '0x8A21F6768C1f8075791D08546Dadf6daA0bE820c',
+        quoter: '0x0524E833cCD057e4d7A296e3aaAb9f7675964Ce1',
+      },
+      '10': { positionManager: '0x1af415a1EbA07a4986a52B6f2e7dE7003D82231e', swapRouter: '0x8c32Fd078B89Eccb06B40289A539D84A4aA9FDA6', quoter: SUSHI_QUOTER },
+      '137': { positionManager: '0xb7402ee99F0A008e461098AC3A27F4957Df89a40', swapRouter: '0x0aF89E1620b96170e2a9D0b68fEebb767eD044c3', quoter: SUSHI_QUOTER },
+      '56': { positionManager: '0xF70c086618dcf2b1A461311275e00D6B722ef914', swapRouter: '0x909662a99605382dB1E8d69cc1f182bb577d9038', quoter: SUSHI_QUOTER },
+    },
   },
 };
 

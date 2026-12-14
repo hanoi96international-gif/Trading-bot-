@@ -79,6 +79,12 @@ final class NativeBridge {
         HTTP.execute(() -> Http.post(host, id, url, body, timeoutMs));
     }
 
+    /** GET or POST to an API (bridge, swap routes), answered through window.__aeroHttp like httpPost. */
+    @JavascriptInterface
+    public void httpRequest(int id, String method, String url, String body, String headersJson, int timeoutMs) {
+        HTTP.execute(() -> Http.request(host, id, method, url, body, headersJson, timeoutMs));
+    }
+
     /** Pool finder: the filtered yields list of DefiLlama; answers through window.__aeroHttp like httpPost. */
     @JavascriptInterface
     public void yieldPools(int id, int timeoutMs) {

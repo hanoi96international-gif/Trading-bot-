@@ -1,5 +1,8 @@
-// Logos of tokens, chains and DEXes, bundled with the app (src/app/logo-data.ts, made by scripts/logos.mjs). The
-// page loads nothing from the internet; a token without a logo gets a round sign with its mark or first letter.
+// Logos of tokens, chains and DEXes. The common ones are bundled with the app (src/app/logo-data.ts, made by
+// scripts/logos.mjs); any other token is looked up by its address: the page asks its own origin for /logo?src=…,
+// the Java side (Logos.java) fetches the picture from DefiLlama, SmolDapp or Trust Wallet and keeps it. The page
+// itself still loads nothing from the internet. Without any logo a token gets a round sign with its first letter.
+import { getAddress } from 'ethers';
 import { chainInfo } from '../chains.ts';
 import { h } from './dom.ts';
 import { CHAIN_LOGOS, DEX_LOGOS, TOKEN_LOGOS } from './logo-data.ts';
@@ -39,9 +42,73 @@ const CHAIN_ALIASES: Record<string, string> = {
 
 const CHAIN_BY_LOWER = new Map(Object.entries(CHAIN_LOGOS).map(([name, url]) => [name.toLowerCase(), url]));
 
-export function tokenLogoUrl(symbol: string): string | undefined {
+/** Logos of tokens whose symbol says too little ("O" is the name of several tokens), by chain and address. */
+const ADDRESS_LOGOS: Record<string, string> = {
+  // o1.exchange (O) on Base, from DefiLlama's token icons
+  '8453:0x182fa643e5f29d5eca75e7b9cf9336a3fe4620b2':
+    'data:image/webp;base64,UklGRpYCAABXRUJQVlA4TIkCAAAvP8APAM18gSGi/3GbiOh/WCRv235Wzi/JMWpbqy67Mlbusl2by67srvu/2Fjbtm0dTVAkZ66k9lt9mbk6+apRfxWBpI3r3/lH0LZtnPGn/DcmoNEPr1AqEACTR4hylEBAHM0sPTIG/dLpK0CC5TqtiFk8GipZOjPLFwmhE2K/FlwK/9GAn8BnRpCwnHw8okKWT0QAgx4FFQCK6QLhkc1gqhx+IwnDo0p5hqe/n5FClNsfLAJ+JMggkREmiIIwIlDAo6qcHo2fsKisxKMr8R4EbxqUhir5IdUAgMkDjAaUggrcQIIrs5xUB7uDAqepdC/4PrkNtbunUhTLGd36S+KDJr2NquHvfTPfZ3KLI3QFsVBRBjL5bVEZs/x0EhLgFL0q/jG5BBhUsqB4MqONFQBUBghpX77BgyogACbsFGgHAOwzAGHkBfuAnJDH6Os/cFmCh7zLCid1/pNsVzcTo7yCryLP1u6TXuLgDuPvisLYyQu32F/TdILgEm05RhQv0S0yqockm+AulwMiNEjDbDjyEKBRWUGw5crwjWnMMM/84G1mgj2xFRBBhTz2LM8gAMonnKUilBvbnCqs4ofYHQIkQhQq7CIfO3AhcP6ofquagQkERG5QCbepjyTUo3DnkWzjh2mBk0XlbWVoCPu4ju8Gh5n2DhXhLkO+A72UfqrY1SUnBA4RTjHs1zQ6JG4bSXw3yk6wZTSsaPdl5telmGwIDGIbQE3uFg4BsYRgF8BRErGAEr1uOKkDxxAoUlw5ATBggau+D7B6kSaQTrZs6SEYCLwaoNSkmo1n5XnOqKPloGI4wsn7E4Y9xPIOo95BxTApBpSxrDwFfv//BoTiVd4zPM0alSgt4xVGAA==',
+};
+
+/** Trust Wallet's folder names of the chains (github.com/trustwallet/assets/blockchains). */
+const TRUSTWALLET_CHAINS: Record<string, string> = {
+  '1': 'ethereum',
+  '8453': 'base',
+  '42161': 'arbitrum',
+  '10': 'optimism',
+  '56': 'smartchain',
+  '137': 'polygon',
+  '43114': 'avalanchec',
+  '59144': 'linea',
+  '324': 'zksync',
+  '130': 'unichain',
+  '146': 'sonic',
+  '100': 'xdai',
+  '42220': 'celo',
+  '5000': 'mantle',
+  '81457': 'blast',
+  '534352': 'scroll',
+};
+
+/** The token stands for the gas coin (no contract): ETH, BNB … are known by their symbol. */
+function isNative(address: string | undefined): boolean {
+  return !address || /^0x0{40}$/i.test(address) || /^0xe{40}$/i.test(address);
+}
+
+export function tokenLogoUrl(symbol: string, chainId?: string, address?: string): string | undefined {
+  if (chainId && address && !isNative(address)) {
+    const own = ADDRESS_LOGOS[`${chainId}:${address.toLowerCase()}`];
+    if (own) return own;
+  }
   const upper = symbol.trim().toUpperCase();
   return TOKEN_LOGOS[upper] ?? TOKEN_LOGOS[TOKEN_ALIASES[upper] ?? ''];
+}
+
+/** Address of the page's logo service for a list of sources, the first that answers with a picture wins. */
+function logoService(sources: string[]): string {
+  return `/logo?${sources.map((source) => `src=${encodeURIComponent(source)}`).join('&')}`;
+}
+
+/** The logo of a token by its contract, fetched by the app (undefined for the gas coin or without a chain). */
+export function remoteTokenLogoUrl(chainId: string | undefined, address: string | undefined): string | undefined {
+  if (!chainId || !/^\d+$/.test(chainId) || isNative(address) || !/^0x[0-9a-fA-F]{40}$/.test(address!)) return undefined;
+  const lower = address!.toLowerCase();
+  const sources = [
+    `https://token-icons.llamao.fi/icons/tokens/${chainId}/${lower}?h=64&w=64`,
+    `https://raw.githubusercontent.com/SmolDapp/tokenAssets/main/tokens/${chainId}/${lower}/logo-128.png`,
+  ];
+  const trust = TRUSTWALLET_CHAINS[chainId];
+  if (trust) sources.push(`https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${trust}/assets/${getAddress(lower)}/logo.png`);
+  return logoService(sources);
+}
+
+/** A logo of another source (Relay's token list): only through the app's logo service. */
+export function remoteLogoUrl(url: string | undefined): string | undefined {
+  return url && /^https:\/\//.test(url) ? logoService([url]) : undefined;
+}
+
+/** DefiLlama's logo of a protocol by its slug ("sushiswap-v3"). */
+export function protocolLogoUrl(slug: string): string {
+  return logoService([`https://icons.llamao.fi/icons/protocols/${encodeURIComponent(slug.toLowerCase())}?w=48&h=48`]);
 }
 
 /** Logo of a chain by its id ("8453") or its name ("Base", DefiLlama's "Optimism" …). */
@@ -49,11 +116,17 @@ export function chainLogoUrl(chain: string): string | undefined {
   const name = /^\d+$/.test(chain) ? chainInfo(chain)?.name : chain;
   if (!name) return undefined;
   const lower = name.toLowerCase();
-  return CHAIN_BY_LOWER.get(lower) ?? CHAIN_LOGOS[CHAIN_ALIASES[lower] ?? ''];
+  const bundled = CHAIN_BY_LOWER.get(lower) ?? CHAIN_LOGOS[CHAIN_ALIASES[lower] ?? ''];
+  if (bundled) return bundled;
+  // other chains: DefiLlama's icon by the chain's name (fetched by the app, a letter if it has none)
+  return /^\d+$/.test(chain) ? undefined : logoService([`https://icons.llamao.fi/icons/chains/rsz_${encodeURIComponent(lower)}?w=48&h=48`]);
 }
 
-/** Logo of a DEX by the app's id ("aero", "uniswap-v3") or a name ("Aero Slipstream", "Uniswap V3" …). */
-export function dexLogoUrl(dex: string): string | undefined {
+/**
+ * Logo of a DEX by the app's id ("aero", "uniswap-v3"), a name ("Aero Slipstream", "Uniswap V3" …) or DefiLlama's
+ * slug; DEXes the app does not bundle come from DefiLlama when the slug is given.
+ */
+export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   const lower = dex.toLowerCase();
   if (lower === 'aero' || lower.startsWith('aero')) return TOKEN_LOGOS.AERO;
   if (lower.startsWith('velodrome')) return TOKEN_LOGOS.VELO;
@@ -62,36 +135,72 @@ export function dexLogoUrl(dex: string): string | undefined {
   if (lower.startsWith('balancer')) return DEX_LOGOS.balancer;
   if (lower.startsWith('sushi')) return DEX_LOGOS.sushiswap;
   if (lower.startsWith('curve')) return TOKEN_LOGOS.CRV;
-  return undefined;
+  return slug ? protocolLogoUrl(slug) : undefined;
 }
 
-function img(url: string, className: string): HTMLImageElement {
+function img(url: string, className: string, onMissing?: () => void): HTMLImageElement {
   const element = h('img', { class: className, src: url, alt: '', 'aria-hidden': 'true' });
   element.decoding = 'async';
+  if (url.startsWith('/logo?')) element.loading = 'lazy';
+  element.addEventListener('error', () => {
+    element.remove();
+    onMissing?.();
+  });
   return element;
 }
 
-/** Round sign of a token: its logo, else its usual mark (Ξ, $, ₿ …) or first letter; with the chain's logo small. */
-export function tokenAvatar(symbol: string, chainId?: string): HTMLElement {
-  const url = tokenLogoUrl(symbol);
+/** The round sign with the token's mark or first letter (also shown while its logo loads, and if it has none). */
+function initial(avatar: HTMLElement, symbol: string): void {
+  const mark = TOKEN_MARKS[symbol.toUpperCase()];
+  avatar.setAttribute('data-initial', mark ?? symbol.replace(/^(W|cb)(?=[A-Z])/, '').slice(0, 1).toUpperCase());
+  if (mark) avatar.classList.add('token-mark');
+  avatar.style.background = tokenColor(symbol);
+}
+
+/**
+ * Round sign of a token: its logo (bundled, else by its address on the chain), else its usual mark (Ξ, $, ₿ …) or
+ * first letter; with the chain's logo small.
+ */
+export function tokenAvatar(symbol: string, chainId?: string, address?: string, logoUrl?: string, chainBadge = true): HTMLElement {
+  const url = tokenLogoUrl(symbol, chainId, address) ?? remoteLogoUrl(logoUrl) ?? remoteTokenLogoUrl(chainId, address);
   const avatar = h('span', { class: `token-avatar${url ? ' has-logo' : ''}`, 'aria-hidden': 'true' });
   if (url) {
-    avatar.appendChild(img(url, 'token-logo'));
+    const remote = url.startsWith('/logo?');
+    // a logo that has to be fetched shows the letter until it is there (and stays so if there is none)
+    if (remote) initial(avatar, symbol);
+    const logo = img(url, 'token-logo', () => {
+      avatar.classList.remove('has-logo');
+      if (!remote) initial(avatar, symbol);
+    });
+    if (remote) {
+      logo.addEventListener('load', () => {
+        avatar.style.background = '';
+        avatar.removeAttribute('data-initial');
+      });
+    }
+    avatar.appendChild(logo);
   } else {
-    const mark = TOKEN_MARKS[symbol.toUpperCase()];
-    avatar.setAttribute('data-initial', mark ?? symbol.replace(/^(W|cb)(?=[A-Z])/, '').slice(0, 1).toUpperCase());
-    if (mark) avatar.classList.add('token-mark');
-    avatar.style.background = tokenColor(symbol);
+    initial(avatar, symbol);
   }
-  const chain = chainId ? chainLogoUrl(chainId) : undefined;
+  const chain = chainId && chainBadge ? chainLogoUrl(chainId) : undefined;
   if (chain) avatar.appendChild(img(chain, 'chain-badge'));
   return avatar;
 }
 
-/** Two (or three) token signs overlapping, like a pool on a DEX's page. */
-export function pairLogos(symbols: readonly string[], size: 'small' | 'normal' = 'normal'): HTMLElement {
+/**
+ * Two (or three) token signs overlapping, like a pool on a DEX's page. With the chain and the token addresses the
+ * logos of less known tokens are looked up too.
+ */
+export function pairLogos(
+  symbols: readonly string[],
+  size: 'small' | 'normal' = 'normal',
+  chainId?: string,
+  addresses?: readonly string[],
+): HTMLElement {
   const box = h('span', { class: `pair-logos ${size}`, 'aria-hidden': 'true' });
-  for (const symbol of symbols.slice(0, 3)) box.appendChild(tokenAvatar(symbol));
+  const sameCount = addresses?.length === symbols.length;
+  // the chain's badge belongs to the pair, not to each token
+  symbols.slice(0, 3).forEach((symbol, index) => box.appendChild(tokenAvatar(symbol, chainId, sameCount ? addresses![index] : undefined, undefined, false)));
   return box;
 }
 

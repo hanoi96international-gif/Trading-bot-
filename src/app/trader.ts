@@ -2,11 +2,11 @@
 // pool finder (swap to the ratio the range needs, mint, stake at Aero). Everything is worked out and shown first;
 // nothing is signed before the user confirmed it (and, with the app lock, gave the fingerprint or PIN). Every swap
 // and mint carries a minimum the chain enforces, approvals are for the amount needed only.
-import { Contract, Interface, Transaction, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
+import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter } from '../dex-adapter.ts';
-import { DEX_IDS, type DexId, dexInfo } from '../dexes.ts';
+import { BOT_DEX_IDS, type DexId, dexInfo } from '../dexes.ts';
 import {
   applySlippage,
   estimateSwap,
@@ -18,9 +18,10 @@ import {
   valueInToken1,
 } from '../math.ts';
 import { knownWeth } from '../prices.ts';
+import { type AggregatorRoute, type KyberClient, sourceName } from './aggregator.ts';
 import { mintedPositions } from './browser-wallet.ts';
-import type { PostRpcProvider } from './platform.ts';
 import { dexContractsOn } from './settings.ts';
+import { sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 
 export class TradeError extends Error {}
@@ -63,19 +64,31 @@ export interface SwapRequest {
 
 export interface SwapPlan {
   chainId: string;
-  dex: DexId;
-  pool: string;
-  key: number;
+  /** Through the app's direct pool, or KyberSwap's route over all DEXes of the chain. */
+  via: 'pool' | 'kyber';
+  /** The direct pool (via 'pool'). */
+  dex?: DexId;
+  pool?: string;
+  key?: number;
+  /** KyberSwap's route (via 'kyber'). */
+  route?: AggregatorRoute;
+  /** Token contracts; for the gas coin its wrapped form (direct pool) or the gas coin's own description. */
   tokenIn: TokenRef;
   tokenOut: TokenRef;
-  /** ETH in: wrap it first; ETH out: unwrap what the swap brings. */
+  /** The gas coin is sold or bought. */
+  nativeIn: boolean;
+  nativeOut: boolean;
+  /** ETH in: wrap it first; ETH out: unwrap what the swap brings (direct pool only). */
   wrapIn: boolean;
   unwrapOut: boolean;
   amountIn: bigint;
   quoteOut: bigint;
   minOut: bigint;
+  slippagePercent: number;
   symbolIn: string;
   symbolOut: string;
+  /** Short name of the way, for the history ("Aero CL100", "KyberSwap"). */
+  wayLabel: string;
   lines: string[];
   warnings: string[];
 }
@@ -161,75 +174,127 @@ export class Trader {
   constructor(
     private readonly wallet: WalletHome,
     private readonly contracts: Parameters<typeof dexContractsOn>[2],
+    /** KyberSwap: swaps over all DEXes of a chain where the direct pools give less. */
+    private readonly aggregator?: KyberClient,
   ) {}
 
   // ---------------------------------------------------------------- swap
 
-  /** Finds the pool with the best quote among the DEXes of the chain and works out the swap: nothing is sent. */
+  /**
+   * Finds the best way for a swap: the direct pool with the best quote among the app's DEXes of the chain, or
+   * KyberSwap's route over all DEXes if it brings more. Works out the swap: nothing is sent.
+   */
   async prepareSwap(request: SwapRequest): Promise<SwapPlan> {
     const engine = this.wallet.requireEngine();
     const { chainId } = request;
     const provider = this.wallet.provider(chainId);
     const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
     const weth = await this.wrappedGas(chainId);
-    if ((!request.tokenIn || !request.tokenOut) && !weth) {
-      throw new TradeError(`${gasSymbol} lässt sich auf ${chainLabel(chainId)} hier nicht tauschen. Nimm dafür W${gasSymbol}.`);
+    const inRef = request.tokenIn ? await this.tokenRef(chainId, request.tokenIn) : undefined;
+    const outRef = request.tokenOut ? await this.tokenRef(chainId, request.tokenOut) : undefined;
+    const directIn = inRef ?? weth;
+    const directOut = outRef ?? weth;
+    if (!inRef && !outRef) throw new TradeError('Das ist zweimal derselbe Token.');
+    if (inRef && outRef && inRef.address === outRef.address) throw new TradeError('Das ist zweimal derselbe Token.');
+    if (directIn && directOut && directIn.address === directOut.address) {
+      throw new TradeError(`${gasSymbol} und W${gasSymbol} sind gleich viel wert: dafür braucht es keinen Tausch.`);
     }
-    const tokenIn = request.tokenIn ? await this.tokenRef(chainId, request.tokenIn) : weth!;
-    const tokenOut = request.tokenOut ? await this.tokenRef(chainId, request.tokenOut) : weth!;
-    if (tokenIn.address === tokenOut.address) {
-      throw new TradeError(request.tokenIn && request.tokenOut ? 'Das ist zweimal derselbe Token.' : `${gasSymbol} und W${gasSymbol} sind gleich viel wert: dafür braucht es keinen Tausch.`);
-    }
-    const amountIn = parseAmount(request.amount, tokenIn.decimals);
+    const decimalsIn = inRef?.decimals ?? 18;
+    const amountIn = parseAmount(request.amount, decimalsIn);
     const slippage = request.slippagePercent ?? DEFAULT_SLIPPAGE;
     const [native, balanceIn, { maxFee }] = await Promise.all([
       provider.getBalance(engine.address),
-      request.tokenIn ? this.balanceOf(chainId, tokenIn.address, engine.address) : Promise.resolve(0n),
+      inRef ? this.balanceOf(chainId, inRef.address, engine.address) : Promise.resolve(0n),
       this.wallet.fees(provider),
     ]);
-    const gas = (request.tokenIn ? 0n : GAS.wrap) + GAS.approve + GAS.swap + (request.tokenOut ? 0n : GAS.unwrap);
+    const gas = (inRef ? 0n : GAS.wrap) + GAS.approve + GAS.swap + (outRef ? 0n : GAS.unwrap);
     const gasCost = gas * maxFee;
-    if (request.tokenIn) {
-      if (amountIn > balanceIn) throw new TradeError(`So viel ${tokenIn.symbol} hat die Wallet nicht (${formatAmount(balanceIn, tokenIn.decimals)}).`);
+    if (inRef) {
+      if (amountIn > balanceIn) throw new TradeError(`So viel ${inRef.symbol} hat die Wallet nicht (${formatAmount(balanceIn, inRef.decimals)}).`);
       if (gasCost > native) throw new TradeError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
     } else if (amountIn + gasCost > native) {
       throw new TradeError(`So viel ${gasSymbol} hat die Wallet nicht, mit Gas (${formatAmount(native, 18)} ${gasSymbol}).`);
     }
-    const best = await this.bestQuote(chainId, tokenIn.address, tokenOut.address, amountIn);
-    if (!best) {
-      throw new TradeError(`Kein Pool für ${tokenIn.symbol} → ${tokenOut.symbol} auf ${chainLabel(chainId)} gefunden (nur direkte Pools von Aero, Uniswap und PancakeSwap).`);
+    // both ways at once: the app's direct pools and KyberSwap
+    let aggregatorError: string | undefined;
+    const [direct, route] = await Promise.all([
+      directIn && directOut ? this.bestQuote(chainId, directIn.address, directOut.address, amountIn) : Promise.resolve(undefined),
+      this.aggregator?.supports(chainId)
+        ? this.aggregator.route(chainId, inRef?.address, outRef?.address, amountIn).catch((error: unknown) => {
+            aggregatorError = (error as Error).message;
+            return undefined;
+          })
+        : Promise.resolve(undefined),
+    ]);
+    const useRoute = route !== undefined && (!direct || route.amountOut > direct.amountOut);
+    if (!direct && !useRoute) {
+      if (!weth && (!inRef || !outRef)) {
+        throw new TradeError(`${gasSymbol} lässt sich auf ${chainLabel(chainId)} hier nicht tauschen. Nimm dafür W${gasSymbol}.`);
+      }
+      const symbols = `${inRef?.symbol ?? gasSymbol} → ${outRef?.symbol ?? gasSymbol}`;
+      throw new TradeError(
+        aggregatorError ?? `Kein Weg für ${symbols} auf ${chainLabel(chainId)} gefunden (weder ein direkter Pool noch über KyberSwap).`,
+      );
     }
-    const minOut = applySlippage(best.amountOut, slippage);
-    const symbolIn = request.tokenIn ? tokenIn.symbol : gasSymbol;
-    const symbolOut = request.tokenOut ? tokenOut.symbol : gasSymbol;
+    const gasRef = (address: string | undefined): TokenRef => ({ address: address ?? ZeroAddress, symbol: gasSymbol, decimals: 18 });
+    const tokenIn = useRoute ? (inRef ?? gasRef(weth?.address)) : directIn!;
+    const tokenOut = useRoute ? (outRef ?? gasRef(weth?.address)) : directOut!;
+    const quoteOut = useRoute ? route!.amountOut : direct!.amountOut;
+    const minOut = applySlippage(quoteOut, slippage);
+    const symbolIn = inRef ? inRef.symbol : gasSymbol;
+    const symbolOut = outRef ? outRef.symbol : gasSymbol;
     const warnings: string[] = [];
-    const [usdIn, usdOut] = await Promise.all([this.usd(chainId, tokenIn.address), this.usd(chainId, tokenOut.address)]);
+    const [usdIn, usdOut] = await Promise.all([
+      directIn ? this.usd(chainId, directIn.address) : Promise.resolve(undefined),
+      directOut ? this.usd(chainId, directOut.address) : Promise.resolve(undefined),
+    ]);
     if (usdIn !== undefined && usdOut !== undefined) {
-      const valueIn = Number(formatUnits(amountIn, tokenIn.decimals)) * usdIn;
-      const valueOut = Number(formatUnits(best.amountOut, tokenOut.decimals)) * usdOut;
+      const valueIn = Number(formatUnits(amountIn, decimalsIn)) * usdIn;
+      const valueOut = Number(formatUnits(quoteOut, tokenOut.decimals)) * usdOut;
       if (valueIn > 0 && valueOut < valueIn * 0.97) {
-        warnings.push(`Du bekommst etwa ${Math.round((1 - valueOut / valueIn) * 100)} % weniger Wert, als du gibst (wenig Liquidität im Pool oder ein großer Betrag).`);
+        warnings.push(`Du bekommst etwa ${Math.round((1 - valueOut / valueIn) * 100)} % weniger Wert, als du gibst (wenig Liquidität oder ein großer Betrag).`);
       }
     }
+    let way: string;
+    let wayLabel: string;
+    if (useRoute) {
+      const sources = route!.sources.map(sourceName);
+      const better =
+        direct && direct.amountOut > 0n
+          ? ` (${((Number(route!.amountOut) / Number(direct.amountOut) - 1) * 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })} % mehr als der beste direkte Pool)`
+          : '';
+      way = `Weg: KyberSwap über ${sources.slice(0, 4).join(', ') || 'mehrere Pools'}${sources.length > 4 ? ' …' : ''}${better}`;
+      wayLabel = 'KyberSwap';
+    } else {
+      way = `Pool: ${dexInfo(direct!.dex).name} ${keyLabel(direct!.dex, direct!.key)} auf ${chainLabel(chainId)}`;
+      wayLabel = `${dexInfo(direct!.dex).name} ${keyLabel(direct!.dex, direct!.key)}`;
+    }
+    const gasShown = useRoute ? ((route!.gas > 0n ? route!.gas : GAS.swap) + GAS.approve) * maxFee : gasCost;
     return {
       chainId,
-      dex: best.dex,
-      pool: best.pool,
-      key: best.key,
+      via: useRoute ? 'kyber' : 'pool',
+      dex: useRoute ? undefined : direct!.dex,
+      pool: useRoute ? undefined : direct!.pool,
+      key: useRoute ? undefined : direct!.key,
+      route: useRoute ? route : undefined,
       tokenIn,
       tokenOut,
-      wrapIn: !request.tokenIn,
-      unwrapOut: !request.tokenOut,
+      nativeIn: !inRef,
+      nativeOut: !outRef,
+      wrapIn: !useRoute && !inRef,
+      unwrapOut: !useRoute && !outRef,
       amountIn,
-      quoteOut: best.amountOut,
+      quoteOut,
       minOut,
+      slippagePercent: slippage,
       symbolIn,
       symbolOut,
+      wayLabel,
       lines: [
-        `${formatAmount(amountIn, tokenIn.decimals)} ${symbolIn} tauschen`,
-        `Du bekommst etwa ${formatAmount(best.amountOut, tokenOut.decimals)} ${symbolOut}, mindestens ${formatAmount(minOut, tokenOut.decimals)} (Slippage ${slippage.toLocaleString('de-DE')} %)`,
-        `Pool: ${dexInfo(best.dex).name} ${keyLabel(best.dex, best.key)} auf ${chainLabel(chainId)}`,
-        `Gas: höchstens etwa ${formatAmount(gasCost, 18)} ${gasSymbol}`,
+        `${formatAmount(amountIn, decimalsIn)} ${symbolIn} tauschen`,
+        `Du bekommst etwa ${formatAmount(quoteOut, tokenOut.decimals)} ${symbolOut}, mindestens ${formatAmount(minOut, tokenOut.decimals)} (Slippage ${slippage.toLocaleString('de-DE')} %)`,
+        way,
+        `Gas: höchstens etwa ${formatAmount(gasShown, 18)} ${gasSymbol}`,
       ],
       warnings,
     };
@@ -237,10 +302,12 @@ export class Trader {
 
   /** Sends the swap (after the user confirmed it): wrap, approve, swap, unwrap, one after the other. */
   async swap(plan: SwapPlan, progress: Progress): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
+    if (plan.via === 'kyber') return this.swapViaAggregator(plan, progress);
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
-    const contracts = dexContractsOn(plan.dex, chainId, this.contracts);
-    const adapter = dexAdapter(plan.dex);
+    const dex = plan.dex!;
+    const contracts = dexContractsOn(dex, chainId, this.contracts);
+    const adapter = dexAdapter(dex);
     const hashes: string[] = [];
     return engine.sendLock(chainId).run(async () => {
       if (plan.wrapIn) {
@@ -254,7 +321,7 @@ export class Trader {
       const data = adapter.swapData({
         tokenIn: plan.tokenIn.address,
         tokenOut: plan.tokenOut.address,
-        key: plan.key,
+        key: plan.key!,
         recipient: engine.address,
         deadline: await this.deadline(chainId),
         amountIn: plan.amountIn,
@@ -268,6 +335,49 @@ export class Trader {
         hashes.push(await this.send(chainId, plan.tokenOut.address, weth9.encodeFunctionData('withdraw', [received])));
       }
       return { hashes, swapHash, received };
+    });
+  }
+
+  /** KyberSwap: the transaction is built now and checked (receiver, amount, minimum), then approve and swap. */
+  private async swapViaAggregator(plan: SwapPlan, progress: Progress): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
+    const engine = this.wallet.requireEngine();
+    const { chainId } = plan;
+    if (!this.aggregator || !plan.route) throw new TradeError('KyberSwap ist nicht verfügbar.');
+    const aggregator = this.aggregator;
+    const hashes: string[] = [];
+    const provider = this.wallet.provider(chainId);
+    return engine.sendLock(chainId).run(async () => {
+      progress('Hole die Transaktion von KyberSwap …');
+      let tx;
+      try {
+        tx = await aggregator.build(
+          plan.route!,
+          {
+            tokenIn: plan.nativeIn ? undefined : plan.tokenIn.address,
+            tokenOut: plan.nativeOut ? undefined : plan.tokenOut.address,
+            amountIn: plan.amountIn,
+            recipient: engine.address,
+            minOut: plan.minOut,
+          },
+          plan.slippagePercent,
+          await this.deadline(chainId),
+        );
+      } catch (error) {
+        throw new TradeError((error as Error).message);
+      }
+      if (!plan.nativeIn) {
+        const approve = await this.approve(chainId, plan.tokenIn, tx.to, plan.amountIn, progress);
+        if (approve) hashes.push(approve);
+      }
+      const balance = () => (plan.nativeOut ? provider.getBalance(engine.address) : this.balanceOf(chainId, plan.tokenOut.address, engine.address));
+      const before = await balance();
+      progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} über KyberSwap …`);
+      const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value);
+      hashes.push(receipt.hash);
+      // the gas coin bought: the fee of the swap itself came out of the same balance
+      const fee = plan.nativeOut ? receipt.gasUsed * receipt.gasPrice : 0n;
+      const received = (await balance()) - before + fee;
+      return { hashes, swapHash: receipt.hash, received };
     });
   }
 
@@ -290,7 +400,7 @@ export class Trader {
     const provider = this.wallet.provider(chainId);
     const from = this.wallet.requireEngine().address;
     let best: { dex: DexId; pool: string; key: number; amountOut: bigint } | undefined;
-    for (const dex of DEX_IDS) {
+    for (const dex of BOT_DEX_IDS) {
       const contracts = dexContractsOn(dex, chainId, this.contracts);
       if (!contracts.positionManager || !contracts.quoter) continue;
       const adapter = dexAdapter(dex);
@@ -687,47 +797,8 @@ export class Trader {
   }
 
   /** Signs and sends one transaction and waits until it is mined; throws if it failed. Inside the send lock. */
-  private async sendForReceipt(chainId: string, to: string, data: string, value = 0n) {
-    const engine = this.wallet.requireEngine();
-    const provider: PostRpcProvider = this.wallet.provider(chainId);
-    let gasLimit: bigint;
-    try {
-      const estimate = BigInt(
-        await provider.send('eth_estimateGas', [{ from: engine.address, to, data, value: `0x${value.toString(16)}` }]),
-      );
-      gasLimit = (estimate * 13n) / 10n + 20_000n;
-    } catch (error) {
-      throw new TradeError(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
-    }
-    const { tip, maxFee } = await this.wallet.fees(provider);
-    const nonce = await provider.getTransactionCount(engine.address, 'pending');
-    const raw = await engine.signerOn(provider).signTransaction({
-      type: 2,
-      chainId: BigInt(chainId),
-      nonce,
-      to,
-      value,
-      data,
-      gasLimit,
-      maxFeePerGas: maxFee,
-      maxPriorityFeePerGas: tip,
-    });
-    const hash = Transaction.from(raw).hash!;
-    try {
-      await provider.send('eth_sendRawTransaction', [raw]);
-    } catch (error) {
-      if (!/already known|known transaction/i.test(shortError(error))) throw new TradeError(`Senden fehlgeschlagen: ${shortError(error)}`);
-    }
-    const end = Date.now() + 10 * 60_000;
-    while (Date.now() < end) {
-      const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
-      if (receipt) {
-        if (receipt.status !== 1) throw new TradeError(`Transaktion fehlgeschlagen: ${hash}`);
-        return receipt;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-    }
-    throw new TradeError(`Keine Bestätigung nach 10 Minuten: ${hash}`);
+  private sendForReceipt(chainId: string, to: string, data: string, value = 0n) {
+    return sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message));
   }
 }
 

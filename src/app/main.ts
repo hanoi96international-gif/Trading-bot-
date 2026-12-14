@@ -163,7 +163,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     },
   });
 
-  // ---------------------------------------------------------------- browser (aero.xyz, app.uniswap.org, pancakeswap.finance)
+  // ---------------------------------------------------------------- browser (aero.xyz, app.uniswap.org, pancakeswap.finance, www.sushi.com)
 
   /** A position the user opened in the browser: into the app, then the dialog asks how the bot should manage it. */
   const adoptMinted = async (chainId: string, tokenId: string, dex: DexId) => {

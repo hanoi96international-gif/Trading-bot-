@@ -14,7 +14,7 @@ const ME = '0x00000000000000000000000000000000000000c3';
 test('DEX list: Aero on every app chain, Uniswap V3 with its own contracts per chain', () => {
   assert.equal(dexAdapter('aero'), AERO_ADAPTER);
   assert.equal(dexAdapter('uniswap-v3'), UNISWAP_V3_ADAPTER);
-  assert.deepEqual(dexChainIds('uniswap-v3').sort(), ['1', '10', '42161', '8453']);
+  assert.deepEqual(dexChainIds('uniswap-v3').sort(), ['1', '10', '137', '42161', '43114', '56', '8453']);
   assert.ok(dexChainIds('aero').includes('8453'));
   assert.equal(dexContracts('uniswap-v3', '8453')?.swapRouter, '0x2626664c2603336E57B271c5C0b26F421741e481');
   assert.equal(dexContracts('uniswap-v3', '42161')?.positionManager, '0xC36442b4a4522E871399CD717aBDD847Ab11FE88');
@@ -63,10 +63,10 @@ test('Uniswap V3: mint by fee tier without start price, swap inside a multicall 
   assert.equal(UNISWAP_V3_ADAPTER.gauges, false);
 });
 
-test('PancakeSwap V3: same contracts on Base, Ethereum and Arbitrum, swap with the deadline in its parameters', async () => {
+test('PancakeSwap V3: same contracts on Base, Ethereum, Arbitrum and BNB Chain, swap with the deadline in its parameters', async () => {
   assert.equal(dexAdapter('pancake-v3'), PANCAKE_V3_ADAPTER);
-  assert.deepEqual(dexChainIds('pancake-v3').sort(), ['1', '42161', '8453']);
-  for (const chain of ['1', '8453', '42161']) {
+  assert.deepEqual(dexChainIds('pancake-v3').sort(), ['1', '42161', '56', '8453']);
+  for (const chain of ['1', '8453', '42161', '56']) {
     assert.deepEqual(dexContracts('pancake-v3', chain), {
       positionManager: '0x46A15B0b27311cedF172AB29E4f4766fbE7F4364',
       swapRouter: '0x1b81D678ffb9C0263b24A97847620C99d213eB14',

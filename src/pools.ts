@@ -31,7 +31,19 @@ export interface YieldPool {
   apyBase?: number | null;
   apyReward?: number | null;
   apyMean30d?: number | null;
+  /** Fee APY of the last 7 days. */
+  apyBase7d?: number | null;
+  /** Change of the APY in points over 1, 7 and 30 days. */
+  apyPct1D?: number | null;
+  apyPct7D?: number | null;
+  apyPct30D?: number | null;
   volumeUsd1d?: number | null;
+  volumeUsd7d?: number | null;
+  /** How much the APY varies from day to day (DefiLlama's standard deviation; below 0.1 is very steady). */
+  sigma?: number | null;
+  /** "yes" if the pool's tokens can move apart (impermanent loss), "no" for pairs of the same value. */
+  ilRisk?: string | null;
+  stablecoin?: boolean | null;
   /** "multi" for a pool of two or more tokens, "single" for lending and staking. */
   exposure?: string | null;
   /** Fee tier or kind of pool, e.g. "0.05%" or "CL100 - dynamic fee". */
@@ -82,7 +94,17 @@ export interface FinderPool {
   apyBase?: number;
   apyReward?: number;
   apyMean30d?: number;
+  apyBase7d?: number;
+  /** Change of the APY in points over 7 days. */
+  apyPct7D?: number;
   volumeUsd1d?: number;
+  volumeUsd7d?: number;
+  /** Day-to-day variation of the APY (see YieldPool.sigma). */
+  sigma?: number;
+  /** The tokens can move apart in price (impermanent loss). */
+  ilRisk?: boolean;
+  /** EVM chain id of the chain, also for chains the app has no network for (logos). */
+  networkId?: string;
   /** Days of history at DefiLlama. */
   days?: number;
   /** The bot can manage a position in this pool (DEX and chain of the app). */
@@ -106,6 +128,21 @@ const APP_CHAIN_IDS: Record<string, string> = {
   ...Object.fromEntries(CHAINS.map((chain) => [chain.name, chain.id])),
   Optimism: '10',
   'OP Mainnet': '10',
+  BSC: '56',
+  Binance: '56',
+};
+
+/** EVM chain ids of DefiLlama's chain names (for the logos of the tokens on chains the app has no network for). */
+const NETWORK_IDS: Record<string, string> = {
+  Ethereum: '1', BSC: '56', Base: '8453', 'Hyperliquid L1': '999', Ink: '57073', 'Robinhood Chain': '4663',
+  Arbitrum: '42161', Avalanche: '43114', Sei: '1329', Stable: '988', Plasma: '9745', Arc: '5042', Linea: '59144',
+  Monad: '143', Xlayer: '196', Polygon: '137', Tempo: '4217', 'Plume Mainnet': '98866', Gnosis: '100', 'OP Mainnet': '10',
+  Optimism: '10', Bob: '60808', Cronos: '25', Berachain: '80094', Flare: '14', Fraxtal: '252', Mantle: '5000',
+  Katana: '747474', Etherlink: '42793', Sonic: '146', Celo: '42220', MegaETH: '4326', Unichain: '130', Kava: '2222',
+  Flow: '747', Fantom: '250', Rootstock: '30', RSK: '30', CORE: '1116', Scroll: '534352', 'ZKsync Era': '324',
+  Conflux: '1030', Boba: '288', Astar: '592', Hemi: '43111', 'Cronos zkEVM': '388', 'World Chain': '480', Manta: '169',
+  Metis: '1088', Telos: '40', Shape: '360', Rollux: '570', Opbnb: '204', Taiko: '167000', Soneium: '1868',
+  'XRPL EVM': '1440000', Mode: '34443', Blast: '81457', Zora: '7777777', Abstract: '2741', Lisk: '1135', Moonbeam: '1284',
 };
 
 /** Slug starts of DEXes (pools to provide liquidity to); vaults, lending and yield aggregators are left out. */
@@ -186,6 +223,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'aero-slipstream': 'aero',
   'uniswap-v3': 'uniswap-v3',
   'pancakeswap-amm-v3': 'pancake-v3',
+  'sushiswap-v3': 'sushi-v3',
 };
 
 /** "aero-slipstream" -> "Aero Slipstream", "uniswap-v3" -> "Uniswap V3". */
@@ -206,7 +244,7 @@ export function appChainId(chain: string): string | undefined {
 /**
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
  * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
- * Uniswap V3 and PancakeSwap V3, each on the chains the app has its contracts for.
+ * Uniswap V3, PancakeSwap V3 and SushiSwap V3, each on the chains the app has its contracts for.
  */
 export function botDex(pool: Pick<YieldPool, 'project' | 'chain'>): DexId | undefined {
   const chainId = appChainId(pool.chain);
@@ -275,6 +313,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       ? pool.underlyingTokens
       : undefined;
     const days = finite(pool.count);
+    const sigma = finite(pool.sigma);
     result.push({
       id: pool.pool,
       chain: pool.chain === 'Optimism' ? 'OP Mainnet' : pool.chain,
@@ -292,7 +331,13 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       apyBase,
       apyReward,
       apyMean30d: finite(pool.apyMean30d),
+      apyBase7d: finite(pool.apyBase7d),
+      apyPct7D: finite(pool.apyPct7D),
       volumeUsd1d: finite(pool.volumeUsd1d),
+      volumeUsd7d: finite(pool.volumeUsd7d),
+      sigma: sigma === undefined ? undefined : Math.round(sigma * 1000) / 1000,
+      ilRisk: pool.ilRisk === 'yes' ? true : pool.ilRisk === 'no' ? false : undefined,
+      networkId: NETWORK_IDS[pool.chain],
       days,
       bot: botDex(pool),
       url: `https://defillama.com/yields/pool/${encodeURIComponent(pool.pool)}`,
@@ -314,10 +359,69 @@ export function isSpike(pool: FinderPool): boolean {
   return mean !== undefined && pool.apy > 2 * mean + 10;
 }
 
-export type PoolSort = 'apy' | 'apy30' | 'fees' | 'tvl' | 'volume';
+/** Over which time the APR is shown and sorted: now (24 h), the last 7 days or the 30-day mean. */
+export type ApyWindow = '24h' | '7d' | '30d';
+
+export const WINDOW_NAMES: Record<ApyWindow, string> = { '24h': '24 h', '7d': '7 T', '30d': '30 T' };
+
+/** The APR over a window, as far as DefiLlama has it (otherwise the APR now). */
+export function windowApy(pool: FinderPool, window: ApyWindow | undefined): number {
+  if (window === '30d') return steadyApy(pool) ?? pool.apy;
+  if (window === '7d' && pool.apyBase7d !== undefined) return pool.apyBase7d + (pool.apyReward ?? 0);
+  return pool.apy;
+}
+
+/** Fees of a day for 1,000 $ in the pool at the APR of the window (average of the whole pool). */
+export function dailyPer1000(pool: FinderPool, window?: ApyWindow): number {
+  return (windowApy(pool, window) / 100) * 1000 / 365;
+}
+
+/** Quick selections like on KyberSwap's pool list. */
+export type PoolTag = 'highlight' | 'high' | 'solid' | 'steady' | 'farming';
+
+export const TAG_NAMES: Record<PoolTag, string> = {
+  highlight: 'Hervorgehoben',
+  high: 'Hohe APR',
+  solid: 'Solide Erträge',
+  steady: 'Geringe Schwankung',
+  farming: 'Farming',
+};
+
+/**
+ * Which quick selections a pool belongs to. Hervorgehoben: much money, a good steady APR and real trading;
+ * Hohe APR: 50 % and more; Solide Erträge: a month of history and at least 8 % without a spike; Geringe Schwankung:
+ * an APR that hardly moves (DefiLlama's sigma at most 0.1) over two weeks; Farming: pays rewards on top of the fees.
+ */
+export function poolTags(pool: FinderPool): PoolTag[] {
+  const tags: PoolTag[] = [];
+  const steady = comparableApy(pool);
+  const days = pool.days ?? 0;
+  if (pool.tvlUsd >= 1_000_000 && steady >= 15 && !isSpike(pool) && days >= 7 && (pool.volumeUsd1d ?? 0) >= 100_000) tags.push('highlight');
+  if (pool.apy >= 50 && pool.tvlUsd >= 50_000) tags.push('high');
+  if (pool.tvlUsd >= 1_000_000 && days >= 30 && steady >= 8 && !isSpike(pool)) tags.push('solid');
+  if (pool.sigma !== undefined && pool.sigma <= 0.1 && days >= 14 && pool.tvlUsd >= 100_000) tags.push('steady');
+  if ((pool.apyReward ?? 0) > 0) tags.push('farming');
+  return tags;
+}
+
+/** For "Empfohlen": steady APR weighed with the money in the pool; spikes count with their mean only. */
+export function poolScore(pool: FinderPool): number {
+  const apy = Math.min(comparableApy(pool), 500);
+  const days = pool.days ?? 0;
+  const history = days >= 30 ? 1 : days >= 7 ? 0.8 : 0.5;
+  return apy * Math.log10(Math.max(pool.tvlUsd, 10_000)) * history;
+}
+
+export type PoolSort = 'score' | 'apy' | 'apy30' | 'fees' | 'tvl' | 'volume';
 
 export interface PoolFilter {
   group: PoolGroup;
+  /** A quick selection, or the pools marked as favourites. */
+  tag?: PoolTag | 'favorites';
+  /** Ids of the favourite pools (for tag "favorites"). */
+  favorites?: ReadonlySet<string>;
+  /** Window of the APR shown and sorted by ("apy"); default: now. */
+  window?: ApyWindow;
   /** DefiLlama name of the chain; undefined: all EVM chains. */
   chain?: string;
   /** Name of the DEX (FinderPool.dex); undefined: all. */
@@ -330,8 +434,10 @@ export interface PoolFilter {
   sort?: PoolSort;
 }
 
-function sortKey(pool: FinderPool, sort: PoolSort | undefined): number {
+function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindow): number {
   switch (sort) {
+    case 'score':
+      return poolScore(pool);
     case 'tvl':
       return pool.tvlUsd;
     case 'apy30':
@@ -341,15 +447,21 @@ function sortKey(pool: FinderPool, sort: PoolSort | undefined): number {
     case 'volume':
       return pool.volumeUsd1d ?? 0;
     default:
-      return pool.apy;
+      return windowApy(pool, window);
   }
 }
 
 function matches(pool: FinderPool, words: string[]): boolean {
   if (!words.length) return true;
   const tokens = pool.pair.toUpperCase().split('/');
-  const text = `${pool.dex} ${pool.chain} ${pool.kind}`.toUpperCase();
-  return words.every((word) => tokens.some((token) => token.includes(word)) || text.includes(word));
+  const text = `${pool.dex} ${pool.chain} ${pool.kind} ${pool.poolMeta ?? ''}`.toUpperCase();
+  const addresses = (pool.tokens ?? []).map((address) => address.toUpperCase());
+  return words.every((word) =>
+    // a token address (or its start, at least 0x and 6 characters)
+    /^0X[0-9A-F]{6,40}$/.test(word)
+      ? addresses.some((address) => address.startsWith(word))
+      : tokens.some((token) => token.includes(word)) || text.includes(word),
+  );
 }
 
 /** The pools of a group, best first. Sorting by the 30-day mean puts steady pools before short spikes. */
@@ -362,16 +474,18 @@ export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): Fin
     .filter(
       (pool) =>
         (filter.group === 'all' || pool.categories.includes(filter.group)) &&
+        (!filter.tag ||
+          (filter.tag === 'favorites' ? Boolean(filter.favorites?.has(pool.id)) : poolTags(pool).includes(filter.tag))) &&
         (!filter.chain || pool.chain === filter.chain) &&
         (!filter.dex || pool.dex === filter.dex) &&
         pool.tvlUsd >= (filter.minTvlUsd ?? 0) &&
         (!filter.botOnly || pool.bot !== undefined) &&
         matches(pool, words),
     )
-    .sort((a, b) => sortKey(b, filter.sort) - sortKey(a, filter.sort) || b.tvlUsd - a.tvlUsd);
+    .sort((a, b) => sortKey(b, filter.sort, filter.window) - sortKey(a, filter.sort, filter.window) || b.tvlUsd - a.tvlUsd);
 }
 
-const SORTS: PoolSort[] = ['apy', 'apy30', 'fees', 'tvl', 'volume'];
+const SORTS: PoolSort[] = ['score', 'apy', 'apy30', 'fees', 'tvl', 'volume'];
 
 /**
  * What the app keeps between starts: the best pools of each group for every sort order, and the pools the bot can
@@ -384,6 +498,9 @@ export function keepBest(pools: readonly FinderPool[], perGroup = 100): FinderPo
       for (const pool of rankPools(pools, { group, sort }).slice(0, perGroup)) kept.set(pool.id, pool);
     }
     for (const pool of rankPools(pools, { group, botOnly: true }).slice(0, perGroup)) kept.set(pool.id, pool);
+  }
+  for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) {
+    for (const pool of rankPools(pools, { group: 'all', tag, sort: 'score' }).slice(0, perGroup)) kept.set(pool.id, pool);
   }
   return [...kept.values()];
 }

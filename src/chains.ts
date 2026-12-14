@@ -1,4 +1,5 @@
-// The chains Aero (aero.xyz) runs on. Position manager, router and quoter have the same address on all of them
+// The chains of the app: those Aero (aero.xyz) runs on, and further EVM chains of the other DEXes (Uniswap,
+// PancakeSwap, SushiSwap). Aero's position manager, router and quoter have the same address on all of its chains
 // (see config.ts); deployment-addresses/cl-*.json and leaf-*.json of github.com/dromos-labs/metadex-slipstream-public
 // and github.com/dromos-labs/metadex-public. Chain ids, public RPCs and explorers from github.com/ethereum-lists/chains.
 
@@ -21,6 +22,8 @@ export interface ChainInfo {
   lowBalance: string;
   /** Highest base fee in gwei for a rebalance by default (0: no limit). */
   maxGasGwei: number;
+  /** Aero runs on the chain (default); false for chains of the other DEXes only. */
+  aero?: boolean;
 }
 
 export const CHAINS: readonly ChainInfo[] = [
@@ -84,6 +87,50 @@ export const CHAINS: readonly ChainInfo[] = [
     maxGasGwei: 1,
   },
   {
+    id: '56',
+    name: 'BNB Chain',
+    rpcUrl: 'https://bsc-rpc.publicnode.com',
+    fallbackRpcUrls: ['https://bsc-dataseed.bnbchain.org', 'https://1rpc.io/bnb'],
+    explorer: 'https://bscscan.com',
+    gasSymbol: 'BNB',
+    lowBalance: '0.003',
+    maxGasGwei: 3,
+    aero: false,
+  },
+  {
+    id: '137',
+    name: 'Polygon',
+    rpcUrl: 'https://polygon-bor-rpc.publicnode.com',
+    fallbackRpcUrls: ['https://polygon-rpc.com', 'https://1rpc.io/matic'],
+    explorer: 'https://polygonscan.com',
+    gasSymbol: 'POL',
+    lowBalance: '2',
+    maxGasGwei: 500,
+    aero: false,
+  },
+  {
+    id: '43114',
+    name: 'Avalanche',
+    rpcUrl: 'https://avalanche-c-chain-rpc.publicnode.com',
+    fallbackRpcUrls: ['https://api.avax.network/ext/bc/C/rpc', 'https://1rpc.io/avax/c'],
+    explorer: 'https://snowtrace.io',
+    gasSymbol: 'AVAX',
+    lowBalance: '0.02',
+    maxGasGwei: 25,
+    aero: false,
+  },
+  {
+    id: '130',
+    name: 'Unichain',
+    rpcUrl: 'https://mainnet.unichain.org',
+    fallbackRpcUrls: ['https://unichain-rpc.publicnode.com'],
+    explorer: 'https://uniscan.xyz',
+    gasSymbol: 'ETH',
+    lowBalance: '0.0005',
+    maxGasGwei: 1,
+    aero: false,
+  },
+  {
     // gas is paid in USDC; its base fee is not comparable with the gwei of the ETH chains
     id: '5042',
     name: 'Arc',
@@ -95,7 +142,10 @@ export const CHAINS: readonly ChainInfo[] = [
   },
 ];
 
-/** The chain with this id, or undefined for chains Aero does not run on (local test chains). */
+/** The chains Aero runs on. */
+export const AERO_CHAINS: readonly ChainInfo[] = CHAINS.filter((chain) => chain.aero !== false);
+
+/** The chain with this id, or undefined for chains the app does not know (local test chains). */
 export function chainInfo(id: bigint | string): ChainInfo | undefined {
   const key = id.toString();
   return CHAINS.find((chain) => chain.id === key);

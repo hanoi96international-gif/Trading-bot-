@@ -27,6 +27,8 @@ const PATHS = {
   info: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 11v6M12 7.5h.01',
   gift: 'M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7C10.5 4 7 3.5 7 5.8 7 7 9.5 7 12 7zM12 7c1.5-3 5-3.5 5-1.2C17 7 14.5 7 12 7z',
   swap: 'M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',
+  star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z',
+  bridge: 'M2 16h20M4 16v4M20 16v4M3 13c3.5 0 5.5-5 9-5s5.5 5 9 5M8 16v-5.3M12 16V8M16 16v-5.3',
 } as const;
 
 export type IconName = keyof typeof PATHS;

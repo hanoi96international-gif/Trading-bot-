@@ -1,17 +1,19 @@
-// Dollar prices from the pools of the Aero factory (spot prices, for display and cost estimates only).
+// Dollar prices from the pools of a DEX factory, the Aero factory by default, and further factories of the chain
+// (Uniswap V3 …) where Aero has no pool of a token (spot prices, for display and cost estimates only).
 import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI } from './abis.ts';
 import { isDefinite } from './apr.ts';
 
-const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD']);
+const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'USD₮0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD', 'USD1']);
 const WETH_SYMBOLS = new Set(['WETH']);
 const PRICE_TTL_MS = 60_000;
 
 /**
- * Wrapped ETH and dollar stablecoins per chain (the anvil test chain finds its tokens by symbol). All of these
- * chains pay gas in ETH; elsewhere (Arc pays gas in USDC) gas is not valued with the ETH price.
+ * The wrapped gas coin (WETH, WBNB, WPOL, WAVAX), dollar stablecoins and a few more common tokens per chain, for
+ * prices and the wallet's balance list (the anvil test chain finds its tokens by symbol). Arc pays gas in USDC: its
+ * gas is not valued with a wrapped coin.
  */
-const KNOWN: Record<string, { weth: string; stables: string[] }> = {
+const KNOWN: Record<string, { weth: string; stables: string[]; others?: string[] }> = {
   '1': {
     weth: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
     stables: [
@@ -19,34 +21,64 @@ const KNOWN: Record<string, { weth: string; stables: string[] }> = {
       '0xdAC17F958D2ee523a2206206994597C13D831ec7',
       '0x6B175474E89094C44Da98b954EedeAC495271d0F',
     ],
+    others: ['0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599', '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf', '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0'],
   },
   '10': {
     weth: '0x4200000000000000000000000000000000000006',
-    stables: ['0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', '0x7F5c764cBc14f9669B88837ca1490cCa17c31607'],
+    stables: ['0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', '0x7F5c764cBc14f9669B88837ca1490cCa17c31607', '0x94b008aA00579c1307B0EF2c499aD98a8ce58e58'],
+    others: ['0x4200000000000000000000000000000000000042', '0x68f180fcCe6836688e9084f035309E29Bf0A2095'],
   },
   '8453': {
     weth: '0x4200000000000000000000000000000000000006',
-    stables: ['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', '0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA'],
+    stables: ['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', '0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA', '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2'],
+    others: ['0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf', '0x940181a94A35A4569E4529A3CDfB74e38FD98631', '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42'],
   },
   '42161': {
     weth: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
-    stables: ['0xaf88d065e77c8cC2239327C5EDb3A432268e5831', '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8'],
+    stables: ['0xaf88d065e77c8cC2239327C5EDb3A432268e5831', '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'],
+    others: ['0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f', '0x912CE59144191C1204E64559FE8253a0e49E6548'],
   },
   '57073': { weth: '0x4200000000000000000000000000000000000006', stables: [] },
   // Robinhood Chain: WETH9 of the Aero router; its stablecoins are found by symbol in the managed pools
   '4663': { weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', stables: [] },
+  '56': {
+    weth: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c', // WBNB
+    stables: ['0x55d398326f99059fF775485246999027B3197955', '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', '0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d'],
+    others: ['0x2170Ed0880ac9A755fd29B2688956BD959F933F8', '0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c', '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82'],
+  },
+  '137': {
+    weth: '0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270', // WPOL
+    stables: ['0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', '0xc2132D05D31c914a87C6611C10748AEb04B58e8F', '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174'],
+    others: ['0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619', '0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6'],
+  },
+  '43114': {
+    weth: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7', // WAVAX
+    stables: ['0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7'],
+    others: ['0x49D5c2BdFfac6CE2BFdB6640F4F80f226bc10bAB', '0x152b9d0FdC40C096757F570A51E494bd4b943E50'],
+  },
+  '130': {
+    weth: '0x4200000000000000000000000000000000000006',
+    stables: ['0x078D782b760474a361dDA0AF3839290b0EF57AD6', '0x9151434b16b9763660705744891fA906F660EcC5'],
+    others: ['0x8f187aA05619a017077f5308904739877ce9eA21'],
+  },
 };
 
-/** Wrapped ETH of a chain the app knows (also where Aero has no pools for prices). */
+/** The wrapped gas coin of a chain the app knows (WETH, WBNB …; also where Aero has no pools for prices). */
 export function knownWeth(chainId: string): string | undefined {
   const known = KNOWN[chainId];
   return known ? getAddress(known.weth) : undefined;
 }
 
-/** Wrapped ETH and the dollar stablecoins the app knows on a chain (for the wallet's balance list). */
+/** Wrapped gas coin, dollar stablecoins and common tokens the app knows on a chain (the wallet's balance list). */
 export function knownTokens(chainId: string): string[] {
   const known = KNOWN[chainId];
-  return known ? [getAddress(known.weth), ...known.stables.map((address) => getAddress(address))] : [];
+  return known ? [known.weth, ...known.stables, ...(known.others ?? [])].map((address) => getAddress(address)) : [];
+}
+
+/** A further DEX factory to find prices in, with the keys of its pools. */
+export interface PriceSource {
+  factory: Contract;
+  keys: (factory: Contract) => Promise<number[]>;
 }
 
 interface Token {
@@ -62,19 +94,20 @@ export class PriceOracle {
   private readonly stables = new Set<string>();
   private weth?: string;
   private readonly gasInEth: boolean;
-  private keys?: number[];
+  private readonly sources: { factory: Contract; keys: (factory: Contract) => Promise<number[]>; list?: number[] }[];
 
   /**
    * `factory` finds pools by pair and key: tick spacing (Aero) or fee (Uniswap V3); `poolKeys` lists the keys
-   * (Aero's factory by default).
+   * (Aero's factory by default). `more` are further factories of the chain, asked in the same way.
    */
   constructor(
     private readonly provider: Provider,
-    private readonly factory: Contract,
+    factory: Contract,
     chainId: bigint,
-    private readonly poolKeys: (factory: Contract) => Promise<number[]> = async (f) =>
-      ((await f.tickSpacings()) as bigint[]).map(Number),
+    poolKeys: (factory: Contract) => Promise<number[]> = async (f) => ((await f.tickSpacings()) as bigint[]).map(Number),
+    more: readonly PriceSource[] = [],
   ) {
+    this.sources = [{ factory, keys: poolKeys }, ...more];
     const known = KNOWN[chainId.toString()];
     this.gasInEth = known !== undefined;
     if (known) {
@@ -149,11 +182,18 @@ export class PriceOracle {
     const key = [a, b].sort().join('/');
     const cached = this.pools.get(key);
     if (cached) return cached;
-    this.keys ??= await this.poolKeys(this.factory);
     const found: string[] = [];
-    for (const key of this.keys) {
-      const pool = getAddress(await this.factory.getPool(a, b, key));
-      if (pool !== ZeroAddress) found.push(pool);
+    for (const [index, source] of this.sources.entries()) {
+      try {
+        source.list ??= await source.keys(source.factory);
+        for (const key of source.list) {
+          const pool = getAddress(await source.factory.getPool(a, b, key));
+          if (pool !== ZeroAddress) found.push(pool);
+        }
+      } catch (error) {
+        // a further source that does not answer is left out; the first one must
+        if (index === 0) throw error;
+      }
     }
     this.pools.set(key, found);
     return found;

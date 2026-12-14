@@ -1,4 +1,4 @@
-// Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz, app.uniswap.org and pancakeswap.finance with the
+// Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz, app.uniswap.org, pancakeswap.finance and www.sushi.com with the
 // app's key, so the user can connect, open positions and stake there. Every transaction and signature needs the user's OK in a dialog of
 // the app itself (the page cannot draw over it). Positions minted this way are added to the app.
 import {
@@ -20,7 +20,7 @@ import { ERC20_ABI, GAUGE_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITIO
 import { TRANSFER_TOPIC } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
-import { DEX_IDS, type DexId, dexInfo } from '../dexes.ts';
+import { BOT_DEX_IDS, type DexId, dexInfo } from '../dexes.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import type { Engine } from './engine.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
@@ -117,12 +117,12 @@ export function isAeroOrigin(origin: string): boolean {
 }
 
 /**
- * The sites that get the wallet: aero.xyz (with subdomains), app.uniswap.org and pancakeswap.finance, over https
- * (BrowserPane.isWalletSite).
+ * The sites that get the wallet: aero.xyz (with subdomains), app.uniswap.org, pancakeswap.finance and www.sushi.com,
+ * over https (BrowserPane.isWalletSite).
  */
 export function isWalletOrigin(origin: string): boolean {
   const host = httpsHost(origin);
-  return isAeroOrigin(origin) || host === 'app.uniswap.org' || host === 'pancakeswap.finance';
+  return isAeroOrigin(origin) || host === 'app.uniswap.org' || host === 'pancakeswap.finance' || host === 'www.sushi.com';
 }
 
 /** Permit2 of Uniswap: same address on every chain. */
@@ -180,7 +180,7 @@ export class BrowserWallet {
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
       if (!isWalletOrigin(origin)) {
-        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org und pancakeswap.finance.');
+        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, pancakeswap.finance und sushi.com.');
       }
       return await this.dispatch(method, Array.isArray(params) ? params : params === undefined ? [] : [params], origin);
     } catch (error) {
@@ -425,7 +425,7 @@ export class BrowserWallet {
       this.hooks.log(`Browser: Transaktion ${hash} auf ${chainLabel(chainId)} ist fehlgeschlagen.`, true);
       return;
     }
-    for (const dex of DEX_IDS) {
+    for (const dex of BOT_DEX_IDS) {
       const npm = dexContractsOn(dex, chainId, this.hooks.contracts).positionManager;
       if (!npm) continue;
       const ids = mintedPositions(receipt.logs, npm, account);

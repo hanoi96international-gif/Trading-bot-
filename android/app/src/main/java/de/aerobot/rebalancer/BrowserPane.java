@@ -49,7 +49,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The app's browser for aero.xyz, app.uniswap.org and pancakeswap.finance, drawn over the app. Pages of these sites get a wallet
+ * The app's browser for aero.xyz, app.uniswap.org, pancakeswap.finance and www.sushi.com, drawn over the app. Pages of these sites get a wallet
  * provider (inpage.js) that passes
  * their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn here,
  * outside of the web page. Other sites open in the phone's browser and get no wallet. Main thread only.
@@ -59,7 +59,8 @@ final class BrowserPane {
     /** The wallet exists only in frames of these origins. */
     private static final Set<String> ORIGINS = Collections.unmodifiableSet(
             new HashSet<>(java.util.Arrays.asList(
-                    "https://aero.xyz", "https://*.aero.xyz", "https://app.uniswap.org", "https://pancakeswap.finance")));
+                    "https://aero.xyz", "https://*.aero.xyz", "https://app.uniswap.org", "https://pancakeswap.finance",
+                    "https://www.sushi.com")));
     private static final int BACKGROUND = 0xFF0E1015;
     private static final int BAR = 0xFF161A22;
     private static final int TEXT = 0xFFE8EAF0;
@@ -96,7 +97,7 @@ final class BrowserPane {
         if (!"https".equals(url.getScheme()) || host == null) return false;
         host = host.toLowerCase(java.util.Locale.ROOT);
         return host.equals("aero.xyz") || host.endsWith(".aero.xyz") || host.equals("app.uniswap.org")
-                || host.equals("pancakeswap.finance");
+                || host.equals("pancakeswap.finance") || host.equals("www.sushi.com");
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"})
@@ -228,7 +229,7 @@ final class BrowserPane {
         String data = message.getData();
         if (data == null || view != web) return;
         if (!mainFrame || !isWalletSite(origin)) {
-            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org und pancakeswap.finance selbst."));
+            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, pancakeswap.finance und sushi.com selbst."));
             return;
         }
         int id = nextRequest++;

@@ -71,7 +71,7 @@ test('accounts: the wallet of the app, none before it is set up', async () => {
   assert.equal((await empty.handle(AERO, 'eth_requestAccounts', [])).error?.code, 4100);
 });
 
-test('chain switch: known Aero chains only, with chainChanged', async () => {
+test('chain switch: known app chains only, with chainChanged', async () => {
   const { wallet } = setup();
   assert.equal((await wallet.handle(AERO, 'eth_chainId', [])).result, '0x2105');
   const robinhood = await wallet.handle(AERO, 'wallet_switchEthereumChain', [{ chainId: '0x1237' }]);
@@ -81,7 +81,7 @@ test('chain switch: known Aero chains only, with chainChanged', async () => {
   assert.equal((await wallet.handle(AERO, 'net_version', [])).result, '4663');
   // the same chain again: no event
   assert.equal((await wallet.handle(AERO, 'wallet_switchEthereumChain', [{ chainId: '0x1237' }])).events, undefined);
-  assert.equal((await wallet.handle(AERO, 'wallet_switchEthereumChain', [{ chainId: '0x89' }])).error?.code, 4902);
+  assert.equal((await wallet.handle(AERO, 'wallet_switchEthereumChain', [{ chainId: '0xfa' }])).error?.code, 4902);
   assert.equal((await wallet.handle(AERO, 'wallet_switchEthereumChain', [{}])).error?.code, -32602);
   assert.equal(wallet.currentChainId, '4663');
 });
@@ -176,6 +176,8 @@ test('app.uniswap.org gets the wallet too; a sign-in counts for the site that as
   assert.equal(isWalletOrigin('https://uniswap.org'), false, 'only the app, not the info site');
   assert.equal(isWalletOrigin('http://app.uniswap.org'), false);
   assert.equal(isWalletOrigin('https://app.uniswap.org.evil.com'), false);
+  assert.equal(isWalletOrigin('https://www.sushi.com'), true);
+  assert.equal(isWalletOrigin('https://sushi.com.evil.com'), false);
   assert.equal(isAeroOrigin(UNISWAP), false);
 
   const { wallet, asked } = setup();

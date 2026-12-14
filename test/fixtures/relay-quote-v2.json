@@ -1,0 +1,214 @@
+{
+ "steps": [
+  {
+   "id": "approve",
+   "action": "Confirm transaction in your wallet",
+   "description": "Sign an approval for USDC",
+   "kind": "transaction",
+   "requestId": "0x1797286970d63076c4c22870ad7c7aaf4c72d894489e5cf687702111bf4b8a7f",
+   "items": [
+    {
+     "status": "incomplete",
+     "data": {
+      "from": "0x03508bb71268bba25ecacc8f620e01866650532c",
+      "to": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      "data": "0x095ea7b30000000000000000000000004cd00e387622c35bddb9b4c962c136462338bc3100000000000000000000000000000000000000000000000000000000004c4b40",
+      "value": "0",
+      "chainId": 8453,
+      "gas": "73112",
+      "maxFeePerGas": "6650000",
+      "maxPriorityFeePerGas": "1150000"
+     }
+    }
+   ]
+  },
+  {
+   "id": "deposit",
+   "action": "Confirm transaction in your wallet",
+   "description": "Depositing funds to the relayer to execute the swap for ETH",
+   "kind": "transaction",
+   "requestId": "0x1797286970d63076c4c22870ad7c7aaf4c72d894489e5cf687702111bf4b8a7f",
+   "items": [
+    {
+     "status": "incomplete",
+     "data": {
+      "from": "0x03508bb71268bba25ecacc8f620e01866650532c",
+      "to": "0x4cd00e387622c35bddb9b4c962c136462338bc31",
+      "data": "0xe801795200000000000000000000000003508bb71268bba25ecacc8f620e01866650532c000000000000000000000000833589fcd6edb6e08f4c7c32d4f71b54bda0291300000000000000000000000000000000000000000000000000000000004c4b40221bc0d1dbf5422aa5df9bb1bf5a909043cabddb15a73ddc2199a52eb25e6966",
+      "value": "0",
+      "chainId": 8453,
+      "gas": "76195",
+      "maxFeePerGas": "6650000",
+      "maxPriorityFeePerGas": "1150000"
+     },
+     "check": {
+      "endpoint": "/intents/status/v3?requestId=0x1797286970d63076c4c22870ad7c7aaf4c72d894489e5cf687702111bf4b8a7f",
+      "method": "GET"
+     }
+    }
+   ]
+  }
+ ],
+ "fees": {
+  "gas": {
+   "currency": {
+    "chainId": 8453,
+    "address": "0x0000000000000000000000000000000000000000",
+    "symbol": "ETH",
+    "name": "Ether",
+    "decimals": 18,
+    "metadata": {
+     "logoURI": "https://assets.relay.link/icons/1/light.png",
+     "verified": true
+    }
+   },
+   "amount": "514155026642",
+   "amountFormatted": "0.000000514155026642",
+   "amountUsd": "0.000730",
+   "minimumAmount": "514155026642"
+  },
+  "relayer": {
+   "currency": {
+    "chainId": 8453,
+    "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "symbol": "USDC",
+    "name": "USD Coin",
+    "decimals": 6,
+    "metadata": {
+     "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+     "verified": true
+    }
+   },
+   "amount": "24343",
+   "amountFormatted": "0.024343",
+   "amountUsd": "0.024338",
+   "minimumAmount": "24343"
+  },
+  "relayerGas": {
+   "currency": {
+    "chainId": 8453,
+    "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "symbol": "USDC",
+    "name": "USD Coin",
+    "decimals": 6,
+    "metadata": {
+     "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+     "verified": true
+    }
+   },
+   "amount": "842",
+   "amountFormatted": "0.000842",
+   "amountUsd": "0.000842",
+   "minimumAmount": "842"
+  },
+  "relayerService": {
+   "currency": {
+    "chainId": 8453,
+    "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "symbol": "USDC",
+    "name": "USD Coin",
+    "decimals": 6,
+    "metadata": {
+     "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+     "verified": true
+    }
+   },
+   "amount": "23501",
+   "amountFormatted": "0.023501",
+   "amountUsd": "0.023497",
+   "minimumAmount": "23501"
+  },
+  "app": {
+   "currency": {
+    "chainId": 8453,
+    "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "symbol": "USDC",
+    "name": "USD Coin",
+    "decimals": 6,
+    "metadata": {
+     "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+     "verified": true
+    }
+   },
+   "amount": "0",
+   "amountFormatted": "0.0",
+   "amountUsd": "0",
+   "minimumAmount": "0"
+  },
+  "subsidized": {
+   "currency": {
+    "chainId": 8453,
+    "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "symbol": "USDC",
+    "name": "USD Coin",
+    "decimals": 6,
+    "metadata": {
+     "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+     "verified": true
+    }
+   },
+   "amount": "0",
+   "amountFormatted": "0.0",
+   "amountUsd": "0",
+   "minimumAmount": "0"
+  }
+ },
+ "details": {
+  "operation": "swap",
+  "sender": "0x03508bb71268bba25ecacc8f620e01866650532c",
+  "recipient": "0x03508bb71268bba25ecacc8f620e01866650532c",
+  "currencyIn": {
+   "currency": {
+    "chainId": 8453,
+    "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "symbol": "USDC",
+    "name": "USD Coin",
+    "decimals": 6,
+    "metadata": {
+     "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+     "verified": true
+    }
+   },
+   "amount": "5000000",
+   "amountFormatted": "5.0",
+   "amountUsd": "4.999060",
+   "minimumAmount": "5000000"
+  },
+  "currencyOut": {
+   "currency": {
+    "chainId": 42161,
+    "address": "0x0000000000000000000000000000000000000000",
+    "symbol": "ETH",
+    "name": "Ether",
+    "decimals": 18,
+    "metadata": {
+     "logoURI": "https://assets.relay.link/icons/1/light.png",
+     "verified": true
+    }
+   },
+   "amount": "3491238224713952",
+   "amountFormatted": "0.003491238224713952",
+   "amountUsd": "4.957929",
+   "minimumAmount": "3421413460219673"
+  },
+  "totalImpact": {
+   "usd": "-0.041131",
+   "percent": "-0.82"
+  },
+  "rate": "0.0006982476449427904",
+  "slippageTolerance": {
+   "total": "200",
+   "origin": {
+    "usd": "0.000000",
+    "value": "0",
+    "percent": "0.00"
+   },
+   "destination": {
+    "usd": "0.098663",
+    "value": "69824764494279",
+    "percent": "1.99"
+   }
+  },
+  "timeEstimate": 1
+ }
+}

@@ -1,0 +1,443 @@
+// Bridge and cross-chain swaps through Relay (relay.link): chains and tokens, a quote with the transactions to
+// send, and the status of the transfer. The quote is checked before anything is shown: only plain transactions
+// on the chain the money leaves from, sent from this wallet, an approval of exactly the amount to the contract the
+// deposit goes to, no more coin than the amount, and the money arrives at the address the user chose.
+import { Interface, formatUnits, getAddress, isAddress } from 'ethers';
+import type { ApiRequest } from './device.ts';
+import type { HttpResponse } from './platform.ts';
+
+export const RELAY_API = 'https://api.relay.link';
+/** Relay names the gas coin of every chain with the zero address. */
+export const NATIVE = '0x0000000000000000000000000000000000000000';
+const TIMEOUT_MS = 25_000;
+const CHAINS_TTL_MS = 6 * 3600_000;
+const approveIface = new Interface(['function approve(address spender, uint256 amount)']);
+const APPROVE_SELECTOR = approveIface.getFunction('approve')!.selector;
+
+export class RelayError extends Error {}
+
+export type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
+
+export interface RelayToken {
+  chainId: string;
+  /** Contract, or NATIVE for the gas coin. */
+  address: string;
+  symbol: string;
+  name?: string;
+  decimals: number;
+  logoUrl?: string;
+  verified?: boolean;
+}
+
+export interface RelayChain {
+  id: string;
+  name: string;
+  gas: RelayToken;
+  iconUrl?: string;
+  explorerUrl?: string;
+  /** Money can leave from this chain (Relay takes deposits there). */
+  depositEnabled: boolean;
+  /** Tokens Relay shows first on this chain. */
+  featured: RelayToken[];
+}
+
+export interface BridgeRequest {
+  user: string;
+  recipient: string;
+  fromChainId: string;
+  toChainId: string;
+  /** NATIVE for the gas coin. */
+  fromToken: string;
+  toToken: string;
+  /** In the smallest unit of the token. */
+  amount: bigint;
+  /** Percent; undefined: Relay chooses. */
+  slippagePercent?: number;
+}
+
+export interface BridgeTx {
+  kind: 'approve' | 'deposit' | 'swap' | 'other';
+  description: string;
+  chainId: string;
+  to: string;
+  data: string;
+  value: bigint;
+  /** For approvals: whom and how much. */
+  approve?: { token: string; spender: string; amount: bigint };
+}
+
+export interface BridgeFee {
+  label: string;
+  amount: string;
+  symbol: string;
+  usd?: number;
+}
+
+export interface BridgeQuote {
+  request: BridgeRequest;
+  requestId?: string;
+  /** Relay's word for the kind: bridge, swap, wrap … */
+  operation: string;
+  tokenIn: RelayToken;
+  tokenOut: RelayToken;
+  amountIn: bigint;
+  amountOut: bigint;
+  /** Least amount that arrives (Relay refunds otherwise). */
+  minOut: bigint;
+  usdIn?: number;
+  usdOut?: number;
+  /** Total effect on the value in percent (negative: you get less). */
+  impactPercent?: number;
+  seconds?: number;
+  fees: BridgeFee[];
+  txs: BridgeTx[];
+  /** Status endpoint (path on the Relay API). */
+  statusPath?: string;
+}
+
+export type BridgeState = 'waiting' | 'depositing' | 'pending' | 'submitted' | 'success' | 'failure' | 'refund' | 'unknown';
+
+export interface BridgeStatus {
+  state: BridgeState;
+  inTxHashes: string[];
+  txHashes: string[];
+  details?: string;
+  failReason?: string;
+}
+
+/** Talks to the Relay API through the device (the page itself may not connect anywhere). */
+export class RelayClient {
+  private chainList?: { at: number; chains: Promise<RelayChain[]> };
+
+  constructor(
+    private readonly requester: Requester | undefined,
+    private readonly apiKey: () => string | undefined,
+  ) {}
+
+  get available(): boolean {
+    return this.requester !== undefined;
+  }
+
+  /** EVM chains Relay serves (cached for hours). */
+  chains(): Promise<RelayChain[]> {
+    if (!this.chainList || Date.now() - this.chainList.at > CHAINS_TTL_MS) {
+      const chains = this.get('/chains').then((raw) => parseChains(raw));
+      chains.catch(() => {
+        if (this.chainList?.chains === chains) this.chainList = undefined;
+      });
+      this.chainList = { at: Date.now(), chains };
+    }
+    return this.chainList.chains;
+  }
+
+  /** Tokens on a chain: Relay's list, or those matching a name, symbol or address. */
+  async currencies(chainId: string, term = ''): Promise<RelayToken[]> {
+    const text = term.trim();
+    const body: Record<string, unknown> = { chainIds: [Number(chainId)], limit: 30 };
+    if (isAddress(text)) body.address = text.toLowerCase();
+    else if (text) body.term = text;
+    else body.defaultList = true;
+    const raw = await this.post('/currencies/v2', body);
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap((entry) => {
+      const token = parseToken(entry);
+      return token && token.chainId === chainId ? [token] : [];
+    });
+  }
+
+  /** A checked quote with the transactions to send. */
+  async quote(request: BridgeRequest): Promise<BridgeQuote> {
+    const key = this.apiKey();
+    const body: Record<string, unknown> = {
+      user: request.user,
+      recipient: request.recipient,
+      originChainId: Number(request.fromChainId),
+      destinationChainId: Number(request.toChainId),
+      originCurrency: request.fromToken,
+      destinationCurrency: request.toToken,
+      amount: request.amount.toString(),
+      tradeType: 'EXACT_INPUT',
+      refundTo: request.user,
+    };
+    if (request.slippagePercent !== undefined) body.slippageTolerance = String(Math.round(request.slippagePercent * 100));
+    // v2 works without a key until Relay switches it off; v3 needs one
+    const raw = await this.post(key ? '/quote/v3' : '/quote/v2', body);
+    return parseQuote(raw, request);
+  }
+
+  async status(quote: Pick<BridgeQuote, 'statusPath' | 'requestId'>): Promise<BridgeStatus> {
+    const path = quote.statusPath ?? (quote.requestId ? `/intents/status/v3?requestId=${encodeURIComponent(quote.requestId)}` : undefined);
+    if (!path) throw new RelayError('Relay hat keine Kennung für den Auftrag geschickt.');
+    return parseStatus(await this.get(path));
+  }
+
+  private get(path: string): Promise<unknown> {
+    return this.call({ method: 'GET', url: RELAY_API + path });
+  }
+
+  private post(path: string, body: unknown): Promise<unknown> {
+    return this.call({ method: 'POST', url: RELAY_API + path, body: JSON.stringify(body) });
+  }
+
+  private async call(request: ApiRequest): Promise<unknown> {
+    if (!this.requester) throw new RelayError('Diese Version der App kann Relay nicht erreichen. Bitte die App aktualisieren.');
+    const key = this.apiKey();
+    const headers: Record<string, string> = { accept: 'application/json' };
+    if (key) headers['x-api-key'] = key;
+    let response: HttpResponse;
+    try {
+      response = await this.requester({ ...request, headers }, TIMEOUT_MS);
+    } catch (error) {
+      throw new RelayError(`Relay ist gerade nicht erreichbar (${(error as Error).message ?? error}).`);
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(response.body);
+    } catch {
+      json = undefined;
+    }
+    if (response.status < 200 || response.status >= 300) throw new RelayError(relayMessage(response.status, json));
+    if (json === undefined) throw new RelayError('Relay hat keine lesbare Antwort geschickt.');
+    return json;
+  }
+}
+
+/** German text for an error answer of the API. */
+export function relayMessage(status: number, json: unknown): string {
+  const body = (json ?? {}) as { message?: unknown; errorCode?: unknown };
+  const message = typeof body.message === 'string' ? body.message : '';
+  const code = typeof body.errorCode === 'string' ? body.errorCode : '';
+  if (status === 401 || status === 403) {
+    return 'Relay verlangt einen API-Schlüssel. Trag ihn unter Optionen → Bridge ein (kostenlos bei relay.link).';
+  }
+  if (status === 429) return 'Relay bekommt gerade zu viele Anfragen. Bitte gleich noch einmal versuchen.';
+  if (/AMOUNT_TOO_LOW|too low/i.test(code + message)) return 'Der Betrag ist zu klein für diesen Weg (die Gebühren wären höher).';
+  if (/INSUFFICIENT_FUNDS|insufficient/i.test(code + message)) return 'Dafür reicht das Guthaben nicht (mit Gebühren).';
+  if (/NO_SWAP_ROUTES|NO_QUOTES|ROUTE|no routes/i.test(code + message)) return 'Für dieses Paar hat Relay gerade keinen Weg.';
+  if (/UNSUPPORTED|not supported/i.test(code + message)) return `Das unterstützt Relay nicht: ${message || code}`;
+  return `Relay: ${message || code || `Fehler ${status}`}`;
+}
+
+export function parseChains(raw: unknown): RelayChain[] {
+  const list = (raw as { chains?: unknown })?.chains;
+  if (!Array.isArray(list)) throw new RelayError('Relay hat keine Liste der Chains geschickt.');
+  const out: RelayChain[] = [];
+  for (const entry of list as Record<string, unknown>[]) {
+    if (entry?.vmType !== 'evm' || entry.disabled === true || typeof entry.id !== 'number') continue;
+    const id = String(entry.id);
+    const currency = (entry.currency ?? {}) as Record<string, unknown>;
+    const gas: RelayToken = {
+      chainId: id,
+      address: NATIVE,
+      symbol: typeof currency.symbol === 'string' ? currency.symbol : 'ETH',
+      name: typeof currency.name === 'string' ? currency.name : undefined,
+      decimals: typeof currency.decimals === 'number' ? currency.decimals : 18,
+    };
+    const featured = Array.isArray(entry.featuredTokens)
+      ? (entry.featuredTokens as unknown[]).flatMap((token) => {
+          const parsed = parseToken({ ...(token as object), chainId: entry.id });
+          return parsed ? [parsed] : [];
+        })
+      : [];
+    out.push({
+      id,
+      name: String(entry.displayName ?? entry.name ?? id),
+      gas: featured.find((token) => token.address === NATIVE) ?? gas,
+      iconUrl: typeof entry.iconUrl === 'string' ? entry.iconUrl : undefined,
+      explorerUrl: typeof entry.explorerUrl === 'string' ? entry.explorerUrl : undefined,
+      depositEnabled: entry.depositEnabled !== false,
+      featured,
+    });
+  }
+  return out;
+}
+
+export function parseToken(raw: unknown): RelayToken | undefined {
+  const entry = raw as Record<string, unknown> | undefined;
+  if (!entry || typeof entry.symbol !== 'string' || typeof entry.decimals !== 'number') return undefined;
+  const address = typeof entry.address === 'string' ? entry.address : '';
+  if (!isAddress(address)) return undefined;
+  const metadata = (entry.metadata ?? {}) as Record<string, unknown>;
+  return {
+    chainId: String(entry.chainId),
+    address: address.toLowerCase() === NATIVE ? NATIVE : getAddress(address.toLowerCase()),
+    symbol: entry.symbol,
+    name: typeof entry.name === 'string' ? entry.name : undefined,
+    decimals: entry.decimals,
+    logoUrl: typeof metadata.logoURI === 'string' ? metadata.logoURI : undefined,
+    verified: typeof metadata.verified === 'boolean' ? metadata.verified : undefined,
+  };
+}
+
+function sameAddress(a: unknown, b: string): boolean {
+  return typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
+}
+
+function bigintOf(value: unknown, what: string): bigint {
+  if (value === undefined || value === null || value === '') return 0n;
+  try {
+    const parsed = BigInt(value as string);
+    if (parsed < 0n) throw new Error('negative');
+    return parsed;
+  } catch {
+    throw new RelayError(`Relay hat einen ungültigen Wert geschickt (${what}).`);
+  }
+}
+
+function numberOf(value: unknown): number | undefined {
+  const number = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  return Number.isFinite(number) ? number : undefined;
+}
+
+const FEE_LABELS: Record<string, string> = {
+  gas: 'Gas auf der Start-Chain',
+  relayer: 'Relay (gesamt)',
+  relayerGas: 'davon Gas am Ziel',
+  relayerService: 'davon Relay-Gebühr',
+  app: 'App-Gebühr',
+};
+
+/**
+ * Reads and checks a quote of /quote/v2 (steps with items) or /quote/v3 (data on the step). Throws a RelayError
+ * when something does not match the request: then nothing is offered for signing.
+ */
+export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
+  const quote = raw as Record<string, unknown>;
+  const details = (quote?.details ?? {}) as Record<string, unknown>;
+  const steps = quote?.steps;
+  if (!Array.isArray(steps) || steps.length === 0) throw new RelayError('Relay hat keinen Weg geschickt.');
+  const currencyIn = (details.currencyIn ?? {}) as Record<string, unknown>;
+  const currencyOut = (details.currencyOut ?? {}) as Record<string, unknown>;
+  const tokenIn = parseToken(currencyIn.currency);
+  const tokenOut = parseToken(currencyOut.currency);
+  if (!tokenIn || !tokenOut) throw new RelayError('Relay hat die Token des Auftrags nicht genannt.');
+  if (tokenIn.chainId !== request.fromChainId || !sameAddress(tokenIn.address, request.fromToken)) {
+    throw new RelayError('Relay nennt einen anderen Token als den, der gesendet werden soll.');
+  }
+  if (tokenOut.chainId !== request.toChainId || !sameAddress(tokenOut.address, request.toToken)) {
+    throw new RelayError('Relay nennt einen anderen Ziel-Token als den gewählten.');
+  }
+  const amountIn = bigintOf(currencyIn.amount, 'Betrag');
+  if (amountIn !== request.amount) throw new RelayError('Relay hat mit einem anderen Betrag gerechnet.');
+  const recipient = details.recipient;
+  if (recipient !== undefined && !sameAddress(recipient, request.recipient)) {
+    throw new RelayError('Relay würde an eine andere Adresse auszahlen als die gewählte. Abgebrochen.');
+  }
+  const amountOut = bigintOf(currencyOut.amount, 'Ziel-Betrag');
+  const minOut = bigintOf(currencyOut.minimumAmount ?? currencyOut.amount, 'Mindestbetrag');
+
+  const txs: BridgeTx[] = [];
+  let statusPath: string | undefined;
+  let requestId: string | undefined;
+  for (const step of steps as Record<string, unknown>[]) {
+    if (typeof step?.requestId === 'string') requestId ??= step.requestId;
+    if (step?.kind !== 'transaction') {
+      throw new RelayError('Für diesen Weg verlangt Relay eine Signatur statt einer Transaktion. Das kann die App noch nicht; nimm einen anderen Token.');
+    }
+    const items = Array.isArray(step.items) ? (step.items as Record<string, unknown>[]) : [{ data: step.data, check: step.check, status: 'incomplete' }];
+    for (const item of items) {
+      if (item?.status === 'complete') continue;
+      const data = (item?.data ?? {}) as Record<string, unknown>;
+      if (!sameAddress(data.from ?? request.user, request.user)) throw new RelayError('Relay hat eine Transaktion eines anderen Absenders geschickt.');
+      if (String(data.chainId ?? request.fromChainId) !== request.fromChainId) {
+        throw new RelayError('Relay hat eine Transaktion auf einer anderen Chain geschickt.');
+      }
+      if (typeof data.to !== 'string' || !isAddress(data.to)) throw new RelayError('Relay hat eine Transaktion ohne Ziel geschickt.');
+      const calldata = typeof data.data === 'string' && /^0x([0-9a-fA-F]{2})*$/.test(data.data) ? data.data : undefined;
+      if (calldata === undefined) throw new RelayError('Relay hat eine Transaktion ohne lesbare Daten geschickt.');
+      const id = typeof step.id === 'string' ? step.id : '';
+      const tx: BridgeTx = {
+        kind: id === 'approve' ? 'approve' : id === 'deposit' ? 'deposit' : id === 'swap' ? 'swap' : 'other',
+        description: typeof step.description === 'string' ? step.description : id,
+        chainId: request.fromChainId,
+        to: getAddress(data.to.toLowerCase()),
+        data: calldata,
+        value: bigintOf(data.value, 'Wert'),
+      };
+      if (calldata.slice(0, 10).toLowerCase() === APPROVE_SELECTOR) {
+        const [spender, amount] = approveIface.decodeFunctionData('approve', calldata) as unknown as [string, bigint];
+        if (!sameAddress(tx.to, request.fromToken)) throw new RelayError('Relay will einen anderen Token freigeben lassen. Abgebrochen.');
+        if (amount > request.amount) throw new RelayError('Relay will mehr freigeben lassen als den Betrag. Abgebrochen.');
+        tx.kind = 'approve';
+        tx.approve = { token: tx.to, spender: getAddress(spender), amount };
+      } else if (tx.kind === 'approve') {
+        throw new RelayError('Relay hat eine Freigabe in unbekannter Form geschickt. Abgebrochen.');
+      }
+      const check = item?.check as { endpoint?: unknown } | undefined;
+      if (typeof check?.endpoint === 'string' && /^\/intents\/status(\/v\d)?\?requestId=0x[0-9a-fA-F]+$/.test(check.endpoint)) {
+        statusPath = check.endpoint;
+      }
+      txs.push(tx);
+    }
+  }
+  if (txs.length === 0) throw new RelayError('Relay hat keine Transaktion geschickt.');
+  // an approval only for a contract the money then goes to, and no more coin than the amount
+  for (const tx of txs) {
+    if (tx.approve && !txs.some((other) => other !== tx && other.kind !== 'approve' && sameAddress(other.to, tx.approve!.spender))) {
+      throw new RelayError('Relay will für einen Vertrag freigeben lassen, an den dann nichts geht. Abgebrochen.');
+    }
+  }
+  const coin = txs.reduce((sum, tx) => sum + tx.value, 0n);
+  if (coin > (request.fromToken === NATIVE ? request.amount : 0n)) {
+    throw new RelayError('Relay will mehr Coin senden lassen als den Betrag. Abgebrochen.');
+  }
+
+  const fees: BridgeFee[] = [];
+  const rawFees = (quote.fees ?? {}) as Record<string, Record<string, unknown>>;
+  for (const [key, label] of Object.entries(FEE_LABELS)) {
+    const fee = rawFees[key];
+    const currency = parseToken(fee?.currency);
+    if (!fee || !currency) continue;
+    const amount = bigintOf(fee.amount, 'Gebühr');
+    if (amount === 0n) continue;
+    fees.push({ label, amount: formatUnits(amount, currency.decimals), symbol: currency.symbol, usd: numberOf(fee.amountUsd) });
+  }
+  const impact = (details.totalImpact ?? {}) as Record<string, unknown>;
+  return {
+    request,
+    requestId,
+    operation: typeof details.operation === 'string' ? details.operation : 'bridge',
+    tokenIn,
+    tokenOut,
+    amountIn,
+    amountOut,
+    minOut,
+    usdIn: numberOf(currencyIn.amountUsd),
+    usdOut: numberOf(currencyOut.amountUsd),
+    impactPercent: numberOf(impact.percent),
+    seconds: numberOf(details.timeEstimate),
+    fees,
+    txs,
+    statusPath,
+  };
+}
+
+export function parseStatus(raw: unknown): BridgeStatus {
+  const status = (raw ?? {}) as Record<string, unknown>;
+  const known: BridgeState[] = ['waiting', 'depositing', 'pending', 'submitted', 'success', 'failure', 'refund'];
+  const state = known.includes(status.status as BridgeState) ? (status.status as BridgeState) : 'unknown';
+  const hashes = (value: unknown) => (Array.isArray(value) ? value.filter((hash): hash is string => typeof hash === 'string') : []);
+  return {
+    state,
+    inTxHashes: hashes(status.inTxHashes),
+    txHashes: hashes(status.txHashes),
+    details: typeof status.details === 'string' ? status.details : undefined,
+    failReason: typeof status.failReason === 'string' ? status.failReason : undefined,
+  };
+}
+
+/** The transfer is over (arrived, failed or refunded). */
+export function isFinal(state: BridgeState): boolean {
+  return state === 'success' || state === 'failure' || state === 'refund';
+}
+
+export const STATE_TEXT: Record<BridgeState, string> = {
+  waiting: 'Relay wartet auf die Einzahlung',
+  depositing: 'Einzahlung wird erkannt',
+  pending: 'Relay zahlt am Ziel aus',
+  submitted: 'Auszahlung gesendet',
+  success: 'Angekommen',
+  failure: 'Fehlgeschlagen',
+  refund: 'Zurückerstattet',
+  unknown: 'Stand unbekannt',
+};

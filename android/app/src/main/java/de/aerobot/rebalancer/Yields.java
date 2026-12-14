@@ -107,13 +107,24 @@ final class Yields {
                 case "apyBase":
                 case "apyReward":
                 case "apyMean30d":
+                case "apyBase7d":
+                case "apyPct1D":
+                case "apyPct7D":
+                case "apyPct30D":
                 case "volumeUsd1d":
+                case "volumeUsd7d":
+                case "sigma":
+                case "il7d":
                 case "count":
                     putNumber(reader, pool, name);
                     break;
                 case "underlyingTokens":
                     putStrings(reader, pool, name);
                     break;
+                case "ilRisk":
+                    putString(reader, pool, name);
+                    break;
+                case "stablecoin":
                 case "outlier":
                     if (reader.peek() == JsonToken.BOOLEAN) pool.put(name, reader.nextBoolean());
                     else reader.skipValue();

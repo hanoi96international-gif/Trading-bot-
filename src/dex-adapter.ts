@@ -242,12 +242,21 @@ export const PANCAKE_V3_ADAPTER: DexAdapter = feeKeyedAdapter('pancake-v3', 'Pan
   staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
 });
 
+/** SushiSwap V3: Uniswap V3's fee tiers, the first SwapRouter (deadline in the parameters, like PancakeSwap's). */
+export const SUSHI_V3_ADAPTER: DexAdapter = feeKeyedAdapter('sushi-v3', 'SushiSwap V3', UNISWAP_FEE_TIERS, {
+  abi: PANCAKE_ROUTER_ABI,
+  data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
+  staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
+});
+
 export function dexAdapter(id: DexId | undefined): DexAdapter {
   switch (dexInfo(id).id) {
     case 'uniswap-v3':
       return UNISWAP_V3_ADAPTER;
     case 'pancake-v3':
       return PANCAKE_V3_ADAPTER;
+    case 'sushi-v3':
+      return SUSHI_V3_ADAPTER;
     default:
       return AERO_ADAPTER;
   }

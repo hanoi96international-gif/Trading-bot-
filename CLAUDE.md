@@ -29,9 +29,70 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (14.12.2026, Version 1.7.1)
+## Stand und offene Punkte (15.12.2026, Version 1.8.0)
 
-**1.7.1** (versionCode 18): Logos (Wunsch des Nutzers: „Alle Logos müssen eingearbeitet werden“). Token-, Chain-
+**1.8.0** (versionCode 19), Wünsche des Nutzers (mit Screenshots von KyberSwap „Earn“): gestakter Betrag im
+Guthaben, Uniswap V4, Reiter „Bridge“ mit relay.link, Pool-Finder wie KyberSwap, Tauschen und eigene Positionen,
+die rebalanced werden, Logos (der Token „O“ des Nutzers hatte keins), „DEXe weiter ausweiten, alles was geht, die
+App muss ein kompletter Allrounder sein“.
+
+- **Wallet-Karte:** „Gesamtguthaben“ = Wallet + Positionen, darunter `.wallet-split` (Wallet / Positionen / davon
+  gestaked) und „In Positionen (n)“ (`walletHoldings`, `positionWorthUsd`). Schnellknöpfe Empfangen, Senden,
+  Tauschen, Bridge, aero.xyz.
+- **Logos aus dem Netz** (zusätzlich zu `logo-data.ts`): Die Oberfläche fragt `/logo?src=…&src=…` an,
+  `Logos.java` holt die erste Quelle (nur Hosts raw.githubusercontent.com, token-icons.llamao.fi, icons.llamao.fi,
+  assets.relay.link, coin-images.coingecko.com, assets.coingecko.com; max. 400 KB, Cache 30 Tage, „fehlt“ 24 h).
+  `logos.ts`: `remoteTokenLogoUrl(chainId, address)` (llamao, SmolDapp, Trust Wallet), `ADDRESS_LOGOS` (u. a. O),
+  `chainLogoUrl` fällt auf DefiLlama-Chain-Icons zurück, `protocolLogoUrl`. `tokenAvatar(symbol, chainId?,
+  address?, logoUrl?, chainBadge)`, `pairLogos(symbols, size, chainId?, addresses?)`: überall Adressen mitgeben.
+- **Neue Chains** (`src/chains.ts`, `aero: false`): BNB Chain 56, Polygon 137, Avalanche 43114, Unichain 130.
+  `AERO_CHAINS` = Chains mit Aero. Preise in der Wallet (`WalletHome.oracle`): Aero-Factory, dazu Uniswap V3 und
+  PancakeSwap V3 als `PriceSource` außer auf Base/OP (`AERO_MARKETS`); auf Unichain keine Preise.
+- **SushiSwap V3** (`sushi-v3`, Base/Ethereum/Arbitrum/OP/BNB/Polygon): Uniswap-Kopie, alter V3-SwapRouter (auf
+  Base on-chain geprüft: kein `factoryV2`, Factory = die des NPM), `SUSHI_V3_ADAPTER`. Browser lässt www.sushi.com zu.
+  Rechner-Bot `DEX=sushi-v3`, lokaler Test `npm run e2e:sushi` (Port 8550, Uniswap-Artefakte + v3-periphery
+  SwapRouter). Uniswap V3 jetzt auch auf BNB/Polygon/Avalanche, PancakeSwap auf BNB.
+- **`BOT_DEX_IDS`** (`src/dexes.ts`) = aero, uniswap-v3, pancake-v3, sushi-v3: nur diese in Schleifen
+  (Trader, Browser-Wallet, Positionssuche). **`dexAdapter()` fällt sonst still auf den Aero-Adapter zurück**, deshalb
+  darf `uniswap-v4` dort nie hinkommen. `OTHER_DEX_IDS` (Reiter DEXe) ohne V4.
+- **Uniswap V4:** Verträge in `dexes.ts` (PositionManager, StateView, PoolManager, UniversalRouter, Permit2), Pools
+  im Pool-Finder (nicht Bot-fähig), beim Tauschen über KyberSwap nutzbar. **Bot-Verwaltung fehlt** (geplant 1.9.0,
+  siehe Offen).
+- **Tauschen über KyberSwap** (`src/app/aggregator.ts`, `KyberClient`): `GET /{chain}/api/v1/routes`, dann
+  `POST …/route/build`, Header `x-client-id: conan-money`, ohne Schlüssel. `Trader.prepareSwap` fragt direkte Pools
+  (alle `BOT_DEX_IDS`) und KyberSwap parallel, nimmt das Bessere; ohne Antwort von KyberSwap nur direkt.
+  `checkRouterCall` dekodiert `swap`/`swapSimpleMode` und prüft Router `0x6131…37b5`, Token, Betrag, Empfänger,
+  keine Fee-Receiver, value, minReturn ≥ angezeigtes Minimum. `build` verengt die Slippage bis zu 2-mal, weil Build
+  manchmal etwas weniger liefert als die Route. Auf einem Base-Fork mit echten Routen ausgeführt (ETH→USDC,
+  USDC→O). Chains: 1, 10, 56, 130, 137, 8453, 42161, 43114.
+- **Zap:** im Dialog „Position anlegen“ unter „Mit einem anderen Token bezahlen“: erst tauschen (bester Weg), dann
+  `planCreate` mit der eingetragenen plus der getauschten Menge (`confirmZap`, `afterCreate`).
+- **Bridge** (Reiter `bridge`, `src/app/relay.ts`, `bridge.ts`, `bridge-ui.ts`): Relay `/chains` (6 h Cache),
+  `/currencies/v2`, `/quote/v2` ohne Schlüssel bzw. `/quote/v3` mit `x-api-key` (Optionen → „Bridge (Relay)“,
+  `settings.relayApiKey`), `/intents/status/v3`. `parseQuote` prüft alles vor dem Signieren (Token/Chains/Betrag/
+  Empfänger wie angefragt, nur `kind: transaction`, `from` = Wallet, Chain = Start, Freigabe nur des Tokens, ≤ Betrag,
+  Spender = `to` einer späteren Einzahlung; value ≤ Betrag bei ETH, sonst 0; Status-Pfad nach Muster). Der
+  Einzahlungsvertrag `0x4cD0…BC31` steht nicht in `/chains`, deshalb die Spender-Regel. Angebot älter als 45 s →
+  neu holen. **`/quote/v2` wird ab 9.1.2027 gedrosselt und am 23.2.2027 abgeschaltet** (siehe Offen).
+- **Pool-Finder wie KyberSwap:** Auswahl-Chips (`PoolTag`: Hervorgehoben, Hohe APR, Solide Erträge, Geringe
+  Schwankung, Farming) und Favoriten (Stern, Speicher `poolFavorites`, max. 100), „APR über“ 24 h/7 T/30 T
+  (`windowApy`, `dailyPer1000`), Sortierung „Empfohlen“ (`poolScore` = APR × log10(TVL) × Historie, Standard),
+  Chain/Protokoll sichtbar, Suche auch nach Token-Adresse, Zeile mit Logos, Gebühren-Pille, je 1.000 $/Tag.
+  DefiLlama-Felder in `Yields.java` dazu: apyBase7d, apyPct1D/7D/30D, volumeUsd7d, sigma, ilRisk, stablecoin.
+- **Java:** `Http.request` (GET/POST mit Headern, nur `api.relay.link` und `aggregator-api.kyberswap.com`),
+  `NativeBridge.httpRequest`, `device.ts` `platform.request`. Neue Version nötig, sonst „App aktualisieren“.
+- **App-Test:** `fakeNative.httpRequest` → `__apiRequest` im Test: Relay aus `test/fixtures` (Adressen auf die
+  lokale Chain umgeschrieben, Einzahlung an `0x4cD0…` ohne Code), KyberSwap antwortet 503 (Ausweg direkt im Pool).
+  Der alte Fehler „Im Bot anlegen“ aus dem Finder war ein Wettlauf im Test: Die Suche ersetzt die Liste 250 ms nach
+  dem Tippen, der Klick traf die alte Liste. Der Test wartet jetzt auf die gefilterte Liste.
+
+Tests für 1.8.0 (alle grün): `npm test` (116), `tsc`, `npm run e2e` (A–I, S, T), `e2e:uniswap`, `e2e:pancake`,
+`e2e:sushi` (U1–U3), `npm run test:app` (72 ✔, erstmals seit 1.7.0 komplett inkl. Bridge, Tresor, Wallet entfernen),
+`assembleRelease`/`lintRelease`, Zertifikat geprüft. Live gegen die echten APIs aus der Sandbox: Relay (Chains,
+Token, Angebote v2), KyberSwap (Routen und Build, auf einem Base-Fork ausgeführt), Preise auf BNB/Polygon/Arbitrum
+über Uniswap/PancakeSwap. Nur in Chromium (412 px) geprüft, nicht am Gerät.
+
+Davor **1.7.1** (versionCode 18): Logos (Wunsch des Nutzers: „Alle Logos müssen eingearbeitet werden“). Token-, Chain-
 und DEX-Logos als data:-URLs in `src/app/logo-data.ts` (erzeugt von `scripts/logos.mjs` aus `@web3icons/core`
 4.0.62, Variante „background“, und WebP-Logos per Token-Adresse; alle Quellen MIT, Details unten).
 `src/app/logos.ts`: `tokenAvatar(symbol, chainId?)` (Logo mit Chain-Abzeichen, sonst Zeichen/Buchstabe),
@@ -42,16 +103,16 @@ Auf Wunsch „Mehr Logos, gerade für Token“: 394 Token (230 von web3icons, di
 DefiLlama-Daten von trustwallet/assets bzw. SmolDapp/tokenAssets, 72-px-WebP; Liste in `scripts/logo-tokens.json`).
 `logo-data.ts` ist 1,3 MB groß, `app.js` 1,9 MB, APK 2,2 MB. Logos auch in Tauschen/Anlegen-Dialog und bei Rewards.
 Behoben: Suchfeld im Pool-Finder zeichnete beim Verlassen (`change`) die Liste neu, der erste Tipp ging verloren.
-**Offen:** Im kompletten `npm run test:app` scheitert weiter der Schritt „Im Bot anlegen“ aus der Finder-Zeile
-(Dialog zeigt nach 60 s nicht „Preis jetzt“), einzeln (frische App, Suche, Klick) öffnet er korrekt. Vermutlich
-Zustand nach den vorherigen Schritten (z. B. `this.trading`, offene Toasts, Neuzeichnen); mit Screenshot an der
-Stelle untersuchen. Die Schritte danach (DEXe, Tresor, Wallet entfernen) liefen in 1.7.x noch nicht.
+Der in 1.7.1 offene Fehler im App-Test („Im Bot anlegen“ aus der Finder-Zeile) ist in 1.8.0 gelöst (Wettlauf im
+Test, siehe oben).
 Logos neu erzeugen: `@web3icons/core` von npm entpacken, fehlende Logos als `<SYMBOL>.webp` in einen Ordner, dann
 `node scripts/logos.mjs <paket> <ordner>`.
 
-**Update-Hinweis:** `raw.githubusercontent.com` hält `version.json` bis zu 5 min im Cache (`max-age=300`). Direkt
-nach dem Push meldet die App deshalb noch „neueste Version“ (so beim Nutzer nach 1.7.0). Dem Nutzer sagen: nach
-5 min „Nach Updates suchen“. Verbesserung möglich: `Updater.java` hängt `?t=<Zeit>` an die URL.
+**Update-Hinweis:** Direkt nach dem Push meldet die App oft noch „neueste Version“ (so beim Nutzer nach 1.7.0).
+`Updater.java` hängt schon seit 1.2.0 `?t=<Zeit>` an (der CDN-Cache wird damit umgangen, `x-cache: MISS`), trotzdem
+liefert raw.githubusercontent.com den Stand von `main` noch einige Minuten alt. Dem Nutzer sagen: nach 5 min „Nach
+Updates suchen“. Abhilfe wäre, über `api.github.com` erst den Commit von `main` zu lesen und `version.json` per
+Commit-Hash zu laden (Limit 60 Anfragen/h ohne Token).
 
 
 Davor **1.7.0** (versionCode 17): die offenen Punkte 3 und 5 aus 1.6.0 (Wallet ausbauen, Pool-Finder
@@ -168,33 +229,42 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.7.1 am Handy bestätigen** (vorher `test:app` reparieren und fertig laufen lassen, siehe oben): Logos (fehlt
-   eins?), „Im Bot anlegen“ im Pool-Finder, Rewards-Anzeige (sticht sie ins Auge?), Tauschen eines kleinen Betrags auf Base,
-   „Im Bot anlegen“ mit einem kleinen Betrag, Verlauf der Wallet; dazu weiter offen aus 1.4.0–1.6.0: neue Optik
-   (Rückmeldung, was noch unübersichtlich ist), App-Icon und Startbildschirm, App-Sperre (Fingerabdruck),
-   Wallet-Karte mit echten Guthaben, Senden, Pool-Finder mit echten Daten. `Yields.java` und `AppLock.java` sind nur
-   im Build und mit Platzhaltern geprüft, nicht auf einem echten Gerät.
-2. **Uniswap und PancakeSwap an einer echten Position prüfen** (zum Beispiel kleine Position auf Base). Lokal mit
-   dem echten Bytecode getestet (Uniswap: veröffentlichte Artefakte; PancakeSwap: aus dem Quelltext mit passendem
-   Init-Code-Hash), aber nicht mit Mainnet-Liquidität. Das Preisorakel nutzt Aero-Pools (für den Dollarwert); auf
-   Ethereum und Arbitrum gibt es keine Aero-Pools, dort fehlen Dollarwerte (Tauschen geht trotzdem, WETH über
-   `knownWeth`).
-3. **„Die App soll wie meine neue Wallet-App werden“:** Token-Zeichen, Verlauf, Tauschen sind da. Screenshots der
-   Wallet-App des Nutzers fehlen weiter; damit Aussehen angleichen. Noch nicht: echte Token-Logos (Bilder aus dem
-   Netz will die Oberfläche nicht laden, CSP `connect-src 'none'`), Tausch über mehrere Pools (nur direkte Pools),
-   Verlauf eingehender Überweisungen (bräuchte einen Indexer), weitere Chains (BNB Chain usw.).
-4. **Play Protect:** Wenn der Nutzer ein Konto in der Android Developer Console anlegt, Paketname
+1. **1.8.0 am Handy bestätigen:** Gesamtguthaben mit Positionen und gestaktem Anteil, Logos (Token „O“, fehlt noch
+   eins?), Bridge mit einem kleinen Betrag (z. B. 2 USDC Base → Arbitrum), Tauschen eines kleinen Betrags (Weg
+   „KyberSwap“ oder Pool), „Im Bot anlegen“ mit „Mit einem anderen Token bezahlen“, Pool-Finder (Auswahl-Chips,
+   Favoriten, APR über 7 T/30 T), SushiSwap im Reiter DEXe, Wallet auf BNB Chain/Polygon. Dazu weiter offen aus
+   1.4.0–1.7.1: Optik (Rückmeldung), App-Icon und Startbildschirm, App-Sperre, Senden, Rewards-Anzeige.
+   `Logos.java`, `Http.request`, `Yields.java` und `AppLock.java` sind nur im Build, im App-Test (mit Platzhaltern)
+   und gegen die echten APIs aus der Sandbox geprüft, nicht auf einem Gerät.
+2. **Relay-Schlüssel vor dem 23.2.2027:** `/quote/v2` (ohne Schlüssel) wird ab 9.1.2027 gedrosselt und am 23.2.2027
+   abgeschaltet. Der Nutzer muss bei relay.link einen API-Schlüssel beantragen und unter Optionen → „Bridge (Relay)“
+   eintragen (die App nutzt dann `/quote/v3`). `/quote/v3` ist nur mit Fixture-Format getestet (Schritte mit
+   `data`/`check` direkt am Schritt), nicht mit echtem Schlüssel.
+3. **Uniswap V4 im Bot (1.9.0):** Adapter und Rebalancer-Weg für den PositionManager (`modifyLiquidities` mit
+   Actions, `StateView` statt `slot0`/`positions`, Permit2, natives ETH, Positionen nicht aufzählbar → über
+   Transfer-Logs finden), zunächst nur Pools ohne Hooks; lokaler Test mit den V4-Artefakten. Danach `uniswap-v4` in
+   `BOT_SLUGS`, `BOT_DEX_IDS`, `OTHER_DEX_IDS`.
+4. **Uniswap, PancakeSwap und SushiSwap an einer echten Position prüfen** (kleine Position auf Base). Lokal mit
+   echtem Bytecode getestet, nicht mit Mainnet-Liquidität.
+5. **„Die App soll wie meine neue Wallet-App werden“:** Screenshots der Wallet-App des Nutzers fehlen weiter. Noch
+   nicht: Verlauf eingehender Überweisungen (bräuchte einen Indexer), weitere Chains (Linea, Scroll, Mantle …: Relay
+   und KyberSwap kennen sie, die App noch nicht).
+6. **Play Protect:** Wenn der Nutzer ein Konto in der Android Developer Console anlegt, Paketname
    `de.aerobot.rebalancer` und das Zertifikat (SHA-256 unten) registrieren lassen.
-5. **Pool-Finder:** Hinweis auf einen besseren Pool zeigt nur Pools derselben Chain; über Chains hinweg vergleichen
-   wäre möglich, bräuchte aber eine Brücke. PancakeSwap auf Robinhood Chain (4663) hat laut SDK Verträge, der
-   QuoterV2 dort ist nicht bekannt, deshalb fehlt die Chain.
+7. **Pool-Finder:** „Besserer Pool“ zeigt nur Pools derselben Chain; mit der Bridge wäre „auf anderer Chain anlegen“
+   jetzt möglich (Bridge, dann Anlegen). PancakeSwap auf Robinhood Chain (4663): QuoterV2 dort unbekannt.
 
 ## Umgebung einrichten (Cloud-Sandbox)
 
-Hinweis: Für die Session wurde eine eigene Umgebung „Trading-bot-“ angelegt (erlaubt zusätzlich dl.google.com für
-das Android-SDK, mainnet.base.org, ethereum-rpc.publicnode.com, arb1.arbitrum.io, yields.llama.fi). Node-`fetch`
-braucht in der Sandbox `NODE_USE_ENV_PROXY=1`. `e2e/vorbereiten.sh` holt jetzt auch PancakeSwap (Quelltext,
-kompiliert mit solc 0.7.6 über `e2e/pancake-kompilieren.mjs`).
+Hinweis: Für die Session gibt es eine eigene Umgebung „Trading-bot-“. Sie erlaubt zusätzlich dl.google.com
+(Android-SDK), die RPCs mainnet.base.org, base-rpc.publicnode.com, ethereum-rpc.publicnode.com, arb1.arbitrum.io,
+mainnet.optimism.io, bsc/polygon/avalanche-*.publicnode.com, mainnet.unichain.org, dazu yields.llama.fi,
+api.relay.link, aggregator-api.kyberswap.com und die Logo-Seiten (token-icons.llamao.fi, icons.llamao.fi,
+assets.smold.app, coin-images.coingecko.com, assets.relay.link). Node-`fetch` braucht in der Sandbox
+`NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork geht mit
+`anvil --fork-url https://base-rpc.publicnode.com` (mainnet.base.org antwortete beim Fork einmal „block not found“).
+tsx-Skripte, die `src/` importieren, müssen im Repo liegen (aus dem Scratchpad: TransformError), danach löschen.
+`e2e/vorbereiten.sh` holt auch PancakeSwap (Quelltext, kompiliert mit solc 0.7.6 über `e2e/pancake-kompilieren.mjs`).
 
 In der Sandbox sind vorhanden:
 
@@ -253,6 +323,8 @@ npx tsc --noEmit -p .        # prüft src und test, nicht e2e
 npm run build:web            # dist/web/app.js
 PATH=$S/tools:$PATH npm run e2e        # lokale Chain mit echten Aero-Verträgen (mehrere Minuten)
 PATH=$S/tools:$PATH npm run e2e:uniswap   # lokale Chain mit dem echten Uniswap-V3-Bytecode (Port 8548)
+PATH=$S/tools:$PATH npm run e2e:pancake   # dasselbe mit PancakeSwap V3 (Port 8549)
+PATH=$S/tools:$PATH npm run e2e:sushi     # dasselbe als SushiSwap V3 (Uniswap-Bytecode, alter SwapRouter, Port 8550)
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
 cd android && /opt/gradle-8.14.3/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
 ```
@@ -278,22 +350,28 @@ Release:
   - `state.leftover0/1` ist der eigene Rest des Bots.
   - Jeder Schritt wird gespeichert, ein Absturz mitten im Ablauf ist sicher.
 - `src/app/engine.ts`: mehrere Positionen (Slots), Stake-Schalter (`requestStake`), Compound von Hand, Verlauf.
-- `src/app/ui.ts`: Oberfläche mit 6 Reitern: Übersicht, Aero, DEXe, Pools, Verlauf, Optionen. Dazu `icons.ts`
+- `src/app/ui.ts`: Oberfläche mit 7 Reitern: Übersicht, Aero, DEXe, Pools, Bridge, Verlauf, Optionen. Dazu `icons.ts`
   (SVG-Symbole), `log-text.ts` (Protokolltext) und `web/style.css` (Design-System).
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
-- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3), ihre Verträge je Chain und die Unterschiede.
+- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3, PancakeSwap V3, SushiSwap V3; Uniswap V4 nur
+  Verträge), ihre Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten kann.
   Slots mit `dex` (Id `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
-- `src/app/wallet-home.ts`: Guthaben, Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
+- `src/app/wallet-home.ts`: Guthaben, Preise (`oracle`), Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
+- `src/app/trader.ts` (Tauschen, Anlegen), `aggregator.ts` (KyberSwap), `relay.ts`/`bridge.ts`/`bridge-ui.ts`
+  (Bridge), `tx.ts` (`sendAndWait`), `logos.ts`/`logo-data.ts` (Logos), `wallet-history.ts` (Verlauf).
 - `src/app/browser-wallet.ts` und `src/inpage/provider.ts`: Wallet im eingebauten Browser (EIP-1193/6963).
 - `android/app/src/main/java/de/aerobot/rebalancer/`:
-  - NativeBridge, Http, Yields (DefiLlama), AppLock (Sperre, Fingerabdruck/PIN),
+  - NativeBridge, Http (RPC, Telegram, `request` für Relay/KyberSwap), Yields (DefiLlama), Logos (Logo-Dienst),
+    AppLock (Sperre, Fingerabdruck/PIN),
   - Updater, KeyVault, BotService,
   - BrowserPane, EngineHost, Storage, Notifications.
 - `e2e/lokaler-test.ts`: Szenarien gegen echte Aero-Verträge auf anvil. Dazu gehören S (Stake-Schalter) und T (enge Stable-Range, fremder Trade zwischen Swap und Mint → Nachlegen, Rest ohne Rebalance eingezahlt).
-- `e2e/uniswap-test.ts`: Uniswap V3 auf anvil (U1 Rebalance über das Startkommando, U2 Compound, U3 Status).
-- `e2e/app-test.ts`: die App in Playwright mit `fakeNative` (dort auch `lockStatus`, `setLock`, `authenticate`).
+- `e2e/uniswap-test.ts`: Uniswap V3 auf anvil (U1 Rebalance über das Startkommando, U2 Compound, U3 Status), mit
+  `E2E_DEX=pancake-v3` bzw. `sushi-v3` dieselben Szenarien für PancakeSwap und SushiSwap.
+- `e2e/app-test.ts`: die App in Playwright mit `fakeNative` (dort auch `lockStatus`, `setLock`, `authenticate`,
+  `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
 ## Stolpersteine
 
@@ -307,4 +385,12 @@ Release:
   (braucht die Aero-Kompilate und die Uniswap-Artefakte aus `e2e/vorbereiten.sh`).
 - **Eigene CSS-Klassen für neue Listen im App-Test** (zum Beispiel `.best-pool`), sonst zählen Selektoren falsch.
 - **Nur `gh api` (REST) funktioniert.** GraphQL, `gh pr` und `gh issue` gehen nicht.
+- **Suchfeld im App-Test:** Der Pool-Finder filtert 250 ms nach dem Tippen und ersetzt dann die Liste. Erst auf die
+  gefilterte Liste warten (`until(… count() === n)`), dann klicken, sonst trifft der Klick die alte Liste.
+- **Pool-Finder-Selektoren:** Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips
+  `.tag-chips` (aria-label = Name, auch „Favoriten“).
+- **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`), `pools.ts` (`BOT_SLUGS`),
+  `settings.ts` (`testContracts`), `config.ts` (Liste der DEXe des Rechner-Bots), Browser-Freigabe
+  (`BrowserPane.java`, `browser-wallet.ts`), e2e-Test. Vorher Router-Typ on-chain prüfen (SwapRouter02 hat
+  `factoryV2()`, der alte nicht).
 - **Der Nutzer arbeitet am Handy.** Screenshots aus `dist/screenshots` zuschneiden und schicken.

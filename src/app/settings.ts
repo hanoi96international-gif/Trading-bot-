@@ -47,6 +47,8 @@ export interface AppSettings {
   running: boolean;
   telegramToken?: string;
   telegramChatId?: string;
+  /** Key of the Relay API (bridge): with it the app asks /quote/v3, without it the older /quote/v2. */
+  relayApiKey?: string;
   intervalSeconds: number;
   maxRebalancesPerDay: number;
   /** Android: keep the processor awake while the bot runs (reacts at once even in deep sleep, uses more battery). */
@@ -73,6 +75,9 @@ export interface ContractSettings {
   uniswap?: DexContracts;
   /** Only for tests: PancakeSwap V3 contracts of the local chain. */
   pancake?: DexContracts;
+  /** Only for tests: SushiSwap V3 and Uniswap V4 contracts of the local chain. */
+  sushi?: DexContracts;
+  uniswapV4?: DexContracts;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {
@@ -282,12 +287,24 @@ export function dexContractsOn(dex: DexId, chainId: string, contracts: ContractS
 }
 
 function testContracts(dex: DexId, contracts: ContractSettings): DexContracts | undefined {
-  return dex === 'uniswap-v3' ? contracts.uniswap : dex === 'pancake-v3' ? contracts.pancake : undefined;
+  switch (dex) {
+    case 'uniswap-v3':
+      return contracts.uniswap;
+    case 'pancake-v3':
+      return contracts.pancake;
+    case 'sushi-v3':
+      return contracts.sushi;
+    case 'uniswap-v4':
+      return contracts.uniswapV4;
+    default:
+      return undefined;
+  }
 }
 
 /** Chains on which the app can manage positions of this DEX (all chains for a test chain's own contracts). */
 export function dexChainIds(settings: AppSettings, dex: DexId, contracts: ContractSettings): string[] {
-  if (dex === 'aero') return knownChainIds(settings);
+  // Aero on its own chains (and a test chain), the others where dexes.ts has their contracts
+  if (dex === 'aero') return knownChainIds(settings).filter((id) => chainInfo(id)?.aero !== false);
   return knownChainIds(settings).filter(
     (id) => dexInfo(dex).chains[id] !== undefined || testContracts(dex, contracts) !== undefined,
   );
@@ -440,6 +457,12 @@ export function applyGlobalPatch(settings: AppSettings, patch: Record<string, un
         const chatId = String(value ?? '').trim();
         if (chatId && !/^-?\d{1,20}$/.test(chatId)) throw new ValidationError('Die Telegram-Chat-ID besteht aus Ziffern.');
         next.telegramChatId = chatId || undefined;
+        break;
+      }
+      case 'relayApiKey': {
+        const key = String(value ?? '').trim();
+        if (key && !/^[\w.-]{8,200}$/.test(key)) throw new ValidationError('Der Relay-API-Schlüssel enthält Zeichen, die nicht passen.');
+        next.relayApiKey = key || undefined;
         break;
       }
       case 'running':

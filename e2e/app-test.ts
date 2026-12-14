@@ -261,6 +261,13 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
         (error: Error) => w.__aeroHttp(id, 0, null, String(error?.message ?? error)),
       );
     },
+    // Http.request (NativeBridge.httpRequest): Relay and KyberSwap, played by the test (see __apiRequest)
+    httpRequest: (id: number, method: string, url: string, body: string) => {
+      w.__apiRequest(method, url, body).then(
+        (response: { status: number; body: string }) => w.__aeroHttp(id, response.status, response.body, null),
+        (error: Error) => w.__aeroHttp(id, 0, null, String(error?.message ?? error)),
+      );
+    },
     // Yields.java: a few pools of DefiLlama's list; every reading counts (the app reads it at each start)
     yieldPools: (id: number) => {
       const calls = Number(localStorage.getItem('__yieldCalls') ?? '0') + 1;
@@ -408,6 +415,36 @@ await context.route(`${AERO}/**`, (route: any) =>
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
   return { status: response.status, body: await response.text() };
+});
+// the APIs the app reaches through Java (Http.request): KyberSwap does not answer (the app then swaps in a pool
+// directly), Relay answers with a recorded quote (USDC on Base to ETH on Arbitrum) made for the local chain: the
+// approval and the deposit really go out on anvil (the deposit contract has no code there), the status says arrived
+const apiCalls: { method: string; url: string; body: string }[] = [];
+const usdcAddress = await d.usdc.getAddress();
+const RELAY_USER = '03508bb71268bba25ecacc8f620e01866650532c';
+const RELAY_USDC = '833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const RELAY_DEPOSIT = '0x4cD00E387622C35bDDB9b4c962C136462338BC31';
+let relayStatusCalls = 0;
+await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string) => {
+  apiCalls.push({ method, url, body });
+  const fixture = (name: string) => readFileSync(join(ROOT, 'test', 'fixtures', name), 'utf8');
+  const local = (text: string) =>
+    text
+      .replaceAll(RELAY_USER, bot.address.slice(2).toLowerCase())
+      .replaceAll(RELAY_USDC, usdcAddress.slice(2).toLowerCase());
+  const { pathname } = new URL(url);
+  if (url.startsWith('https://api.relay.link/')) {
+    if (pathname === '/chains') return { status: 200, body: fixture('relay-chains.json') };
+    if (pathname === '/currencies/v2') return { status: 200, body: '[]' };
+    if (pathname === '/quote/v2') return { status: 200, body: local(fixture('relay-quote-v2.json')) };
+    if (pathname.startsWith('/intents/status')) {
+      relayStatusCalls++;
+      const done = relayStatusCalls > 1;
+      return { status: 200, body: JSON.stringify({ status: done ? 'success' : 'pending', inTxHashes: [], txHashes: done ? [`0x${'ab'.repeat(32)}`] : [] }) };
+    }
+    return { status: 404, body: '{"message":"not found"}' };
+  }
+  return { status: 503, body: '{"message":"Test: kein Netz"}' };
 });
 // tsx keeps function names with a helper (__name) that the page does not have
 await context.addInitScript('window.__name = (target) => target;');
@@ -965,8 +1002,29 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await old.count(), 1);
   assert.ok(!(await old.innerText()).includes('Bot-fähig'), 'altes Aerodrome-Slipstream: nicht Bot-fähig');
   // groups
-  const groups = finder.locator('.segmented button');
+  const groups = finder.locator('.segmented.groups button');
   assert.deepEqual(await groups.allInnerTexts(), ['Alle', 'BTC', 'ETH', 'XRP', 'Stables']);
+  // quick selections like on KyberSwap: a second tap shows all again
+  const chip = (name: string) => finder.locator('.tag-chips').getByRole('button', { name, exact: true });
+  await chip('Hervorgehoben').click();
+  await until('Hervorgehoben', async () => (await rows.count()) > 0 && (await rows.count()) < 8, 10);
+  for (const text of await rows.allInnerTexts()) assert.ok(text.includes('Hervorgehoben'), text);
+  await chip('Hervorgehoben').click();
+  await until('alle wieder', async () => (await rows.count()) === 8, 10);
+  // favourites: the star keeps a pool, the chip shows only those
+  await rows.first().getByRole('button', { name: 'Zu den Favoriten' }).click();
+  await chip('Favoriten').click();
+  await until('Favoriten', async () => (await rows.count()) === 1, 10);
+  assert.ok((await rows.first().innerText()).includes('WETH/USDC'));
+  assert.ok((await storage()).poolFavorites?.includes('eth-aero-50'), 'Favorit gespeichert');
+  await rows.first().getByRole('button', { name: 'Aus den Favoriten nehmen' }).click();
+  await until('kein Favorit', async () => (await rows.count()) === 0, 10);
+  await chip('Favoriten').click();
+  await until('alle wieder', async () => (await rows.count()) === 8, 10);
+  // APR over 30 days: the average instead of the last day
+  await finder.locator('.segmented.windows').getByRole('button', { name: '30 T' }).click();
+  await until('Ø 30 Tage', async () => (await rows.first().locator('.pool-apr').innerText()).includes('APR 30 T'), 10);
+  await finder.locator('.segmented.windows').getByRole('button', { name: '24 h' }).click();
   await finder.getByRole('button', { name: 'Stables' }).click();
   await until('Stables', async () => (await finder.innerText()).includes('EURC/USDC') && (await rows.count()) === 2, 10);
   await finder.getByRole('button', { name: 'BTC' }).click();
@@ -981,7 +1039,9 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('Suche leer', async () => (await rows.count()) === 8, 10);
   // only pools the bot can manage
   await finder.locator('label.switch', { hasText: 'Nur Pools, die der Bot' }).click();
-  await until('nur Bot-fähige', async () => (await rows.count()) === 5, 10);
+  // Aero (3), Uniswap on Arbitrum, PancakeSwap on BNB Chain (a chain of the app since 1.8), EURC on Aero
+  await until('nur Bot-fähige', async () => (await rows.count()) === 6, 10);
+  assert.ok((await rows.filter({ hasText: 'XRP/USDT' }).innerText()).includes('Bot-fähig'), 'PancakeSwap auf BNB Chain: Bot-fähig');
   for (const text of await rows.allInnerTexts()) assert.ok(text.includes('Bot-fähig'), text);
   await shot('13-pool-finder');
   await finder.locator('label.switch', { hasText: 'Nur Pools, die der Bot' }).click();
@@ -996,7 +1056,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await rows.first().getByRole('button', { name: 'Bei Aero öffnen' }).click();
   assert.equal(await page.evaluate(() => (window as any).__browser), 'https://aero.xyz');
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
-  ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Alle/BTC/ETH/XRP/Stables, Suche, nur EVM-DEX-Pools, Aero (aero-slipstream) und Uniswap V3 „Bot-fähig“, altes Aerodrome nicht`);
+  ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Alle/BTC/ETH/XRP/Stables, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, Aero (aero-slipstream) und Uniswap V3 „Bot-fähig“, altes Aerodrome nicht`);
 }
 
 // sign-in message (SIWE)
@@ -1408,7 +1468,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.ok(gotWeth > 0.005 && gotWeth < 0.02, `etwa 0,01 WETH für 30 USDC: ${gotWeth}`);
   assert.equal(await authCount('Tausch bestätigen'), 1, 'Tausch mit Fingerabdruck/PIN');
   await until('im Wallet-Verlauf', async () => (await card.locator('.wallet-tx').first().innerText().catch(() => '')).includes('30 USDC →'), 30);
-  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH im Pool mit dem besten Kurs, mit Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt`);
+  assert.ok(apiCalls.some((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/base/api/v1/routes')), 'KyberSwap gefragt');
+  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH im Pool mit dem besten Kurs, mit Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt; ohne Antwort von KyberSwap direkt im Pool`);
 
   // the position card points to a pool of the same tokens that paid clearly more
   await gotoTab('Aero');
@@ -1466,13 +1527,20 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   const finder = page.locator('section.pool-finder');
   await finder.getByRole('button', { name: 'Alle' }).click();
   await finder.getByLabel('Pools suchen').fill('weth usdc');
+  // the list is filtered 250 ms after typing and then replaced: tap only after that, or the tap hits the old list
+  await until('gefiltert', async () => (await finder.locator('li.pool').count()) === 3, 10);
   const ethRow = finder.locator('li.pool', { hasText: 'CL100' }).first();
   await ethRow.getByRole('button', { name: 'Im Bot anlegen' }).click();
   dialog = page.locator('.dialog', { hasText: 'Position anlegen · WETH/USDC' });
-  await dialog.getByText('Preis jetzt').waitFor({ timeout: 60_000 });
+  await dialog.getByText('Preis jetzt').waitFor({ timeout: 60_000 }).catch(async (error: Error) => {
+    await shot('fehler-finder-anlegen');
+    console.log(await page.locator('.dialog').allInnerTexts().catch(() => []));
+    throw error;
+  });
   assert.ok((await dialog.innerText()).includes('Pool CL100'), await dialog.innerText());
   await dialog.getByRole('button', { name: 'Abbrechen' }).click();
   await finder.getByLabel('Pools suchen').fill('');
+  await until('alle Pools', async () => (await finder.locator('li.pool').count()) === 8, 10);
   assert.equal(await finder.locator('li.pool', { hasText: 'Arbitrum' }).getByRole('button', { name: 'Im Bot anlegen' }).count(), 1, 'Uniswap auf Arbitrum auch');
   ok('Pool-Finder: „Im Bot anlegen“ an Bot-fähigen Pools öffnet den Dialog für genau diesen Pool');
 
@@ -1482,8 +1550,44 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('PancakeSwap', async () => (await text()).includes('pancakeswap.finance'), 10);
   assert.ok((await text()).includes('CAKE-Farming'), 'Hinweis: kein CAKE-Farming');
   await shot('23-dexe-pancakeswap');
+  await page.locator('.dex-picker').getByRole('button', { name: 'SushiSwap V3' }).click();
+  await until('SushiSwap', async () => (await text()).includes('www.sushi.com'), 10);
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
-  ok('Reiter DEXe: Uniswap V3 und PancakeSwap V3 zur Auswahl');
+  await until('Uniswap', async () => (await text()).includes('app.uniswap.org'), 10);
+  assert.ok((await text()).includes('Uniswap V4'), 'Hinweis: V4 beim Tauschen');
+  ok('Reiter DEXe: Uniswap V3, PancakeSwap V3 und SushiSwap V3 zur Auswahl');
+}
+
+// ================================================================== bridge with Relay (played)
+console.log('\n=== Bridge (Relay, gespielt) ===');
+{
+  await gotoTab('Bridge');
+  const fromChain = page.getByLabel('Von Chain');
+  await fromChain.waitFor({ timeout: 30_000 });
+  await fromChain.selectOption('8453');
+  await until('USDC zum Senden', async () => (await page.getByLabel('Token senden').locator(`option[value="${usdcAddress}"]`).count()) === 1, 30);
+  await page.getByLabel('Token senden').selectOption(usdcAddress);
+  await page.getByLabel('Nach Chain').selectOption('42161');
+  await page.getByLabel('Token erhalten').selectOption('0x0000000000000000000000000000000000000000');
+  await page.getByLabel('Betrag', { exact: true }).fill('5');
+  await page.getByRole('button', { name: 'Angebot holen' }).click();
+  const offer = page.locator('section.bridge-plan');
+  await offer.waitFor({ timeout: 30_000 });
+  const offerText = await offer.innerText();
+  assert.ok(/5 USDC auf Base/.test(offerText) && /etwa 0,00349\d* ETH auf Arbitrum/.test(offerText) && offerText.includes('2 Transaktionen (Freigabe, Einzahlung)'), offerText);
+  const quoteCall = apiCalls.findLast((call) => call.url.endsWith('/quote/v2'))!;
+  const quoteBody = JSON.parse(quoteCall.body);
+  assert.equal(quoteBody.user.toLowerCase(), bot.address.toLowerCase());
+  assert.equal(quoteBody.recipient.toLowerCase(), bot.address.toLowerCase(), 'an die eigene Adresse');
+  assert.equal(String(quoteBody.amount), '5000000');
+  assert.equal(String(quoteBody.destinationChainId), '42161');
+  await shot('24-bridge-angebot');
+  await offer.getByRole('button', { name: 'Jetzt senden' }).click();
+  await until('Freigabe für Relay', async () => ((await d.usdc.allowance(bot.address, RELAY_DEPOSIT)) as bigint) === usdc('5'), 60);
+  await until('angekommen', async () => (await text()).includes('Angekommen'), 60);
+  assert.equal(((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === 'Bridge bestätigen').length, 1, 'Bridge mit Fingerabdruck/PIN');
+  await shot('25-bridge-angekommen');
+  ok('Bridge: Angebot von Relay geprüft (Token, Betrag, Empfänger, Freigabe nur für den Einzahlungsvertrag), Freigabe genau 5 USDC und Einzahlung gesendet, Status „Angekommen“');
 }
 
 // ================================================================== key vault not readable at the start

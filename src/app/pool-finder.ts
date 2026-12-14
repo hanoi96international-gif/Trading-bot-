@@ -6,6 +6,9 @@ import type { AppPlatform } from './device.ts';
 
 /** Version 1.4 keeps other fields than 1.3 ("poolfinder"), whose saved list is not read any more. */
 const STORAGE_KEY = 'poolfinder2';
+/** The pools marked with a star (kept with their last data, so they show even when they drop out of the list). */
+const FAVORITES_KEY = 'poolFavorites';
+const MAX_FAVORITES = 100;
 const OLD_STORAGE_KEY = 'poolfinder';
 /** The list is several megabytes: on a slow mobile connection it takes a while. */
 const TIMEOUT_MS = 90_000;
@@ -36,6 +39,7 @@ export class PoolFinder {
   private checked?: number;
   private running?: Promise<void>;
   private error?: string;
+  private favoritePools = new Map<string, FinderPool>();
 
   constructor(
     private readonly platform: AppPlatform,
@@ -59,11 +63,56 @@ export class PoolFinder {
     } catch {
       // nothing usable saved: the next refresh reads it again
     }
+    try {
+      const list = JSON.parse(platform.storage.get(FAVORITES_KEY) ?? '[]') as FinderPool[];
+      if (Array.isArray(list)) for (const pool of list) if (pool && typeof pool.id === 'string') this.favoritePools.set(pool.id, pool);
+    } catch {
+      // no favourites
+    }
+  }
+
+  /** Ids of the pools with a star. */
+  favorites(): ReadonlySet<string> {
+    return new Set(this.favoritePools.keys());
+  }
+
+  isFavorite(id: string): boolean {
+    return this.favoritePools.has(id);
+  }
+
+  /** Star on or off; true if the pool is a favourite now. */
+  toggleFavorite(pool: FinderPool): boolean {
+    const on = !this.favoritePools.has(pool.id);
+    if (on) {
+      if (this.favoritePools.size >= MAX_FAVORITES) return false;
+      this.favoritePools.set(pool.id, pool);
+    } else {
+      this.favoritePools.delete(pool.id);
+    }
+    this.saveFavorites();
+    this.onChange();
+    return on;
+  }
+
+  private saveFavorites(): void {
+    try {
+      this.platform.storage.set(FAVORITES_KEY, JSON.stringify([...this.favoritePools.values()]));
+    } catch {
+      // kept for this run of the app
+    }
+  }
+
+  /** The list with the favourites that are not in it (any more) at their last known data. */
+  private withFavorites(pools: readonly FinderPool[]): readonly FinderPool[] {
+    if (!this.favoritePools.size) return pools;
+    const ids = new Set(pools.map((pool) => pool.id));
+    const missing = [...this.favoritePools.values()].filter((pool) => !ids.has(pool.id));
+    return missing.length ? [...pools, ...missing] : pools;
   }
 
   state(): PoolFinderState {
     return {
-      pools: this.pools,
+      pools: this.withFavorites(this.pools),
       updatedAt: this.updatedAt,
       checked: this.checked,
       loading: this.running !== undefined,
@@ -95,6 +144,15 @@ export class PoolFinder {
         if (!Array.isArray(list)) throw new Error('Unerwartete Antwort von DefiLlama.');
         const all = finderPools(list);
         this.pools = all;
+        // the stars keep the newest data of their pools
+        let changed = false;
+        for (const pool of all) {
+          if (this.favoritePools.has(pool.id)) {
+            this.favoritePools.set(pool.id, pool);
+            changed = true;
+          }
+        }
+        if (changed) this.saveFavorites();
         this.checked = list.length;
         this.updatedAt = Date.now();
         this.error = undefined;

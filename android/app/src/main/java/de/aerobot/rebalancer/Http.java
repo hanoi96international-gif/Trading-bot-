@@ -13,8 +13,18 @@ import java.nio.charset.StandardCharsets;
 
 import javax.net.ssl.SSLException;
 
-/** JSON-RPC and Telegram requests of the page (on a worker thread). */
+import org.json.JSONObject;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Set;
+
+/** JSON-RPC, Telegram and API requests of the page (on a worker thread). */
 final class Http {
+    /** The APIs request() may reach: Relay (bridge) and KyberSwap (swap routes). */
+    private static final Set<String> API_HOSTS = new HashSet<>(Arrays.asList("api.relay.link", "aggregator-api.kyberswap.com"));
+
     private static final int MAX_BODY = 32 * 1024 * 1024;
 
     private Http() {}
@@ -44,6 +54,53 @@ final class Http {
             int status = connection.getResponseCode();
             InputStream in = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             // read to the end and closed: the connection goes back to the pool (no new TLS handshake each time)
+            String text = in == null ? "" : read(in);
+            host.httpAnswer(id, status, text, null);
+        } catch (Exception e) {
+            if (connection != null) connection.disconnect();
+            host.httpAnswer(id, 0, null, describe(e));
+        }
+    }
+
+    /**
+     * GET or POST with JSON to an API of the app (bridge quotes, swap routes): https only, only the hosts in
+     * API_HOSTS, the headers the page gives (an API key, a client id), no cookies, no redirects.
+     */
+    static void request(EngineHost host, int id, String method, String url, String body, String headersJson, int timeoutMs) {
+        HttpURLConnection connection = null;
+        try {
+            URL target = new URL(url);
+            if (!"https".equals(target.getProtocol())) throw new IOException("nur https-Adressen");
+            if (!API_HOSTS.contains(target.getHost())) throw new IOException("Adresse nicht erlaubt: " + target.getHost());
+            boolean post = "POST".equals(method);
+            if (!post && !"GET".equals(method)) throw new IOException("nur GET und POST");
+            connection = (HttpURLConnection) target.openConnection();
+            connection.setRequestMethod(method);
+            connection.setConnectTimeout(Math.max(1000, Math.min(timeoutMs, 15_000)));
+            connection.setReadTimeout(Math.max(1000, timeoutMs));
+            connection.setUseCaches(false);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "AeroBot");
+            if (headersJson != null && !headersJson.isEmpty()) {
+                JSONObject headers = new JSONObject(headersJson);
+                for (Iterator<String> keys = headers.keys(); keys.hasNext(); ) {
+                    String key = keys.next();
+                    // only plain names: no way to smuggle a second header line
+                    if (key.matches("[A-Za-z0-9-]{1,40}")) connection.setRequestProperty(key, headers.optString(key).replaceAll("[\\r\\n]", ""));
+                }
+            }
+            if (post) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                byte[] bytes = (body == null ? "" : body).getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream out = connection.getOutputStream()) {
+                    out.write(bytes);
+                }
+            }
+            int status = connection.getResponseCode();
+            InputStream in = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String text = in == null ? "" : read(in);
             host.httpAnswer(id, status, text, null);
         } catch (Exception e) {

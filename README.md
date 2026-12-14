@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0) und **PancakeSwap V3** (ab 1.7.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **PancakeSwap V3** (ab 1.7.0) und **SushiSwap V3** (ab 1.8.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (KyberSwap), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -19,8 +19,9 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet) und PancakeSwap V3 (Base, Ethereum, Arbitrum) | Aero, Uniswap V3 oder PancakeSwap V3 über `DEX` |
-| Wallet: Guthaben, Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain) und SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon) | Aero, Uniswap V3, PancakeSwap V3 oder SushiSwap V3 über `DEX` |
+| Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
+| Bridge zwischen Chains (Relay) | ja (ab 1.8.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
 
@@ -145,14 +146,15 @@ Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Un
 ### Aufbau der App
 
 Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Conan Money“ (antippen
-überspringt das). Unten gibt es sechs Reiter:
+überspringt das). Unten gibt es sieben Reiter:
 
 | Reiter | Was dort steht |
 |---|---|
-| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Guthaben in Dollar, Empfangen, Senden, Tauschen, aero.xyz, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
+| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, aero.xyz, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
 | **Aero** | jede Aero-Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
-| **DEXe** | Positionen auf anderen DEXen, Uniswap V3 und PancakeSwap V3 (oben auswählen): anlegen auf deren Seite im Browser der App, hinzufügen, suchen (siehe unten) |
-| **Pools** | Pool-Finder: die Pools mit der höchsten APR auf allen EVM-Chains, mit Suche, Filtern und „Bot-fähig“ (siehe unten) |
+| **DEXe** | Positionen auf anderen DEXen, Uniswap V3, PancakeSwap V3 und SushiSwap V3 (oben auswählen): anlegen auf deren Seite im Browser der App, hinzufügen, suchen (siehe unten) |
+| **Pools** | Pool-Finder: die Pools mit der höchsten APR auf allen EVM-Chains, mit Auswahl wie bei KyberSwap (Hervorgehoben, Hohe APR, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Suche, Filtern und „Bot-fähig“ (siehe unten) |
+| **Bridge** | Token von einer Chain auf eine andere bringen, über Relay (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
 | **Optionen** (Einstellungen) | Sicherheit (App-Sperre), Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
 
@@ -308,7 +310,7 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0 und 1.8.0)
 
 Der Reiter **„Pools“** zeigt die Pools mit der höchsten APR auf **allen EVM-Chains** (Base, Arbitrum, Ethereum,
 OP Mainnet, BNB Chain, Polygon, Avalanche, Linea …) und bei allen großen DEXen (Aero, Uniswap, PancakeSwap, Curve,
@@ -320,15 +322,24 @@ Balancer, Camelot …):
 - **Neu in 1.4.0:** Die App behält jetzt auch die Pools, die DefiLlama als „Ausreißer“ markiert. Darunter waren die
   größten und besten Pools (zum Beispiel WETH/USDC auf Aero), deshalb fehlten vorher Pools mit mehr APR. Pools auf
   OP Mainnet fehlten ganz, weil DefiLlama die Chain umbenannt hat. Ab 10 Tsd. $ TVL kommt alles in die Liste.
-- **Suche** nach Token, DEX oder Chain (z. B. „EURC“, „cbBTC“, „Uniswap“), **Gruppen** Alle, BTC, ETH, XRP und
-  Stables, **Filter** Chain, DEX und Mindest-TVL (ab 10 Tsd. $ bis ab 10 Mio. $), **Sortierung** nach APR jetzt,
+- **Auswahl wie bei KyberSwap** (ab 1.8.0), oben als Chips, ein zweites Tippen zeigt wieder alle:
+  **Hervorgehoben** (ab 1 Mio. $ TVL, Ø-APR ab 15 %, echter Handel), **Hohe APR** (ab 50 %), **Solide Erträge**
+  (mindestens 30 Tage Daten, Ø-APR ab 8 % ohne Ausreißer), **Geringe Schwankung** (die APR ändert sich von Tag zu
+  Tag kaum), **Farming** (zahlt Rewards zusätzlich zu den Gebühren) und **Favoriten** (der Stern an jedem Pool,
+  bleibt auf dem Handy gespeichert).
+- **APR über** 24 h, 7 Tage oder 30 Tage (ab 1.8.0); die Liste zeigt dann diese APR und „je 1.000 $ ≈ x $/Tag“.
+- **Suche** nach Token, Token-Adresse (ab 1.8.0), DEX oder Chain (z. B. „EURC“, „cbBTC“, „Uniswap“, „0x833589…“),
+  **Gruppen** Alle, BTC, ETH, XRP und Stables, **Chain** und **Protokoll** direkt sichtbar, unter „Weitere Filter“
+  Mindest-TVL (ab 10 Tsd. $ bis ab 10 Mio. $) und **Sortierung**: „Empfohlen“ (APR mal TVL, Standard), APR,
   **Ø 30 Tage** (beständige Pools statt kurzer Spitzen), Gebühren-APR, TVL oder Volumen, und der Schalter
   „Nur Pools, die der Bot verwalten kann“.
-- **Jeder Pool:** Rang, Paar, DEX, Chain, Gebührenstufe, APR, Ø 30 Tage (oder „erst N T Daten“ bei neuen Pools),
-  TVL, Volumen 24 h, Aufteilung in Gebühren und Rewards. **„gerade hoch“** heißt: die APR liegt gerade weit über dem
-  30-Tage-Schnitt. **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3 oder (ab 1.7.0)
-  PancakeSwap V3 auf einer Chain der App. Alte Aerodrome- und Velodrome-Pools laufen über andere Verträge und sind
-  nicht Bot-fähig.
+- **Jeder Pool:** Rang, Logos der Token, Paar, DEX und Chain mit Logo, Gebührenstufe, APR, Ø 30 Tage (oder „erst
+  N T Daten“ bei neuen Pools), TVL, Volumen 24 h, Ertrag je 1.000 $ am Tag, Aufteilung in Gebühren und Rewards, die
+  passenden Auswahl-Abzeichen. **„gerade hoch“** heißt: die APR liegt gerade weit über dem 30-Tage-Schnitt.
+  **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, PancakeSwap V3 (ab 1.7.0) oder
+  SushiSwap V3 (ab 1.8.0) auf einer Chain der App. Alte Aerodrome- und Velodrome-Pools laufen über andere Verträge
+  und sind nicht Bot-fähig. Pools von Uniswap V4 stehen in der Liste, der Bot verwaltet sie noch nicht (geplant);
+  beim Tauschen nutzt die App sie schon (über KyberSwap).
 - **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden
   Token. Du trägst ein, wie viel du einsetzen willst (ein Token reicht, „Max“ nimmt alles; ist einer der Token WETH,
   zählt auch ETH mit und wird vorher umgewandelt), wählst die Range (±0,5 bis ±10 % oder eigene) und bei Aero, ob
@@ -336,6 +347,9 @@ Balancer, Camelot …):
   Gas. Nach **„Jetzt anlegen“** und Fingerabdruck/PIN gibt die App genau die nötigen Beträge frei, tauscht im selben
   Pool, legt die Position an (mit Mindestmengen gegen Preissprünge) und stakt sie. Danach steht sie im Bot und der
   Dialog „Neue Position“ fragt nach dem Modus. Bricht ein Schritt ab, bleiben die Token im Wallet.
+  **Mit einem anderen Token bezahlen** (ab 1.8.0): Unter dem Abschnitt dieses Namens wählst du einen Token der
+  Wallet, der nicht im Pool ist (z. B. USDT für einen WETH/USDC-Pool). Die App tauscht ihn zuerst (über KyberSwap oder
+  einen Pool) in einen der beiden Pool-Token und legt dann die Position mit allem an, was du eingetragen hast.
 - **Hinweis „Besserer Pool“** (ab 1.7.0): Zahlt ein anderer Pool derselben zwei Token auf derselben Chain im
   30-Tage-Schnitt deutlich mehr (mindestens ein Viertel und 5 Prozentpunkte, ab 250 Tsd. $ TVL), steht das an der
   Position, mit „Dort anlegen“ und „Im Pool-Finder vergleichen“. Das ist der Schnitt aller Positionen im Pool, nicht
@@ -348,8 +362,8 @@ solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & 
 
 ### Uniswap V3 (Reiter „DEXe“, ab 1.4.0)
 
-Der Bot verwaltet jetzt auch **Uniswap-V3-Positionen** auf Base, Ethereum, Arbitrum und OP Mainnet: Rebalance,
-Compound, Rest nachlegen, wie bei Aero.
+Der Bot verwaltet jetzt auch **Uniswap-V3-Positionen** auf Base, Ethereum, Arbitrum und OP Mainnet, ab 1.8.0 auch
+auf BNB Chain, Polygon und Avalanche: Rebalance, Compound, Rest nachlegen, wie bei Aero.
 
 - **Anlegen:** Im Reiter „DEXe“ auf „Öffnen“ bei Uniswap tippen. app.uniswap.org öffnet sich im Browser der App,
   angemeldet mit der Wallet der App. Eine neue V3-Position erscheint danach von selbst in der App.
@@ -363,14 +377,29 @@ Compound, Rest nachlegen, wie bei Aero.
 
 ### PancakeSwap V3 (Reiter „DEXe“, ab 1.7.0)
 
-Wie Uniswap V3, auf **Base, Ethereum und Arbitrum** (BNB Chain liest die App nicht). Oben im Reiter „DEXe“
+Wie Uniswap V3, auf **Base, Ethereum, Arbitrum** und (ab 1.8.0) **BNB Chain**. Oben im Reiter „DEXe“
 PancakeSwap V3 wählen: anlegen auf pancakeswap.finance im Browser der App, hinzufügen per Nummer oder suchen.
 
 - **Gebührenstufen** 0,01 %, 0,05 %, 0,25 % und 1 %. Der Bot verdient mit PancakeSwap-Positionen die
   Handelsgebühren. **CAKE-Farming** (MasterChef) macht er nicht: eine dort eingezahlte Position liegt nicht mehr in
   der Wallet, und der Bot kann sie nicht umstellen.
 - **Verträge:** NonfungiblePositionManager, SwapRouter (V3) und QuoterV2 von PancakeSwap (Adressen in
-  `src/dexes.ts`, auf den drei Chains geprüft: dieselbe Factory, derselbe Deployer, WETH der Chain).
+  `src/dexes.ts`, auf den Chains geprüft: dieselbe Factory, derselbe Deployer, WETH bzw. WBNB der Chain).
+
+### SushiSwap V3 (Reiter „DEXe“, ab 1.8.0)
+
+Wie Uniswap V3 (SushiSwap V3 ist eine Kopie davon), auf **Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain und
+Polygon**. Oben im Reiter „DEXe“ SushiSwap V3 wählen: anlegen auf www.sushi.com im Browser der App, hinzufügen per
+Nummer, suchen oder direkt aus dem Pool-Finder. Gebührenstufen wie Uniswap (0,01 %, 0,05 %, 0,3 %, 1 %); getauscht
+wird über den ersten V3-SwapRouter (wie bei PancakeSwap). Kein Gauge, die Position verdient Handelsgebühren.
+
+### Weitere Chains (ab 1.8.0)
+
+Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
+Tauschen, Positionen von Uniswap, PancakeSwap und SushiSwap, je nachdem, wer dort Verträge hat). Die Dollarpreise
+kommen dort aus den Pools von Uniswap V3 und PancakeSwap V3 (auf Ethereum und Arbitrum zusätzlich zu Aero; auf
+Unichain gibt es noch keine). Gas
+bezahlt man mit BNB, POL bzw. AVAX.
 
 ### Range und APR
 
@@ -443,14 +472,16 @@ oder eine Position auf „Automatisch“ stellst. Fehlt die Erlaubnis, steht auf
 dem Knopf „Benachrichtigungen erlauben“. Ob alles klappt, zeigt Einstellungen → „Test-Benachrichtigung
 senden“. Telegram brauchst du dafür nicht; wer es einrichtet, bekommt dieselben Meldungen zusätzlich dort.
 
-### Wallet: Guthaben, Empfangen, Senden (ab 1.4.0)
+### Wallet: Guthaben, Empfangen, Senden, Tauschen (ab 1.4.0)
 
 Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 
 - **Guthaben** in Dollar: ETH (bzw. das Gas-Token der Chain), WETH, die bekannten Stablecoins und die Token deiner
   Positionen, auf Base und allen Chains mit Positionen. „Alle Chains lesen“ schaut einmal auf allen Chains der App
-  nach. Die Dollarwerte kommen aus den Aero-Pools der Chain; ohne Preis steht „–“. Das Guthaben in den Positionen
-  zählt hier nicht mit, das steht bei den Positionen.
+  nach. Die Dollarwerte kommen aus den Pools der Chain (Aero, auf anderen Chains Uniswap und PancakeSwap); ohne
+  Preis steht „–“. Ab 1.8.0 zählt das **Gesamtguthaben** auch die Positionen mit: darunter steht die Aufteilung
+  Wallet / Positionen / davon gestaked, und „In Positionen“ listet jede Position mit Wert und Token (antippen öffnet
+  sie). So sieht man auch, was gestaked im Gauge liegt.
 - **Empfangen:** Adresse als **QR-Code** und in Vierergruppen zum Vergleichen, „Adresse kopieren“. Dieselbe Adresse
   gilt auf allen EVM-Chains.
 - **Senden:** Token und Chain wählen, Empfänger und Betrag eintragen („Max“ lässt beim Gas-Token das Gas übrig),
@@ -459,17 +490,44 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Empfänger (Börse, Smart-Wallet) bekommt einen Hinweis. Danach kommt eine Zusammenfassung mit dem höchsten Gas, und
   erst nach **„Jetzt senden“** und Fingerabdruck/PIN wird signiert. Im Verlauf steht jede Überweisung mit Hash.
 - **Tauschen** (ab 1.7.0): Token und Chain wählen, Betrag, Ziel-Token (Liste der Chain oder eigene Adresse) und die
-  höchste Slippage. Die App fragt bei Aero, Uniswap V3 und PancakeSwap V3 den direkten Pool des Paares mit dem besten
-  Kurs ab und zeigt, was du etwa und mindestens bekommst, welcher Pool und das höchste Gas; bei deutlich weniger Wert
-  als eingesetzt kommt eine Warnung. Freigegeben wird nur der getauschte Betrag. ETH wird vorher in WETH
-  umgewandelt bzw. danach zurück. Gibt der Pool weniger als das Minimum, bricht die Chain den Tausch ab.
+  höchste Slippage. Die App fragt bei Aero, Uniswap V3, PancakeSwap V3 und SushiSwap V3 den direkten Pool des Paares
+  mit dem besten Kurs ab und, ab 1.8.0, gleichzeitig **KyberSwap**: Der Aggregator sucht den besten Weg über alle
+  DEXe der Chain (auch über mehrere Pools, auch Uniswap V4, Curve usw.). Genommen wird, was mehr bringt. Die App
+  zeigt, was du etwa und mindestens bekommst, auf welchem Weg und das höchste Gas; bei deutlich weniger Wert als
+  eingesetzt kommt eine Warnung. Den Auftrag von KyberSwap prüft die App vor dem Signieren selbst: Router von
+  KyberSwap, richtige Token und Betrag, diese Wallet als Empfänger, keine Gebühr an Dritte, Mindestbetrag nicht
+  kleiner als angezeigt. Freigegeben wird nur der getauschte Betrag. Gibt der Tausch weniger als das Minimum,
+  bricht die Chain ihn ab. KyberSwap gibt es auf Ethereum, OP Mainnet, BNB Chain, Unichain, Polygon, Base, Arbitrum
+  und Avalanche; sonst und ohne Antwort tauscht die App direkt im Pool.
 - **Logos** (ab 1.7.1): Token (ETH, USDC, USDT, DAI, EURC, cbBTC, WBTC, AERO, CAKE, UNI, OP, ARB, XRP und weitere),
   Chains (Base, Ethereum, Arbitrum, OP Mainnet, Ink, Robinhood Chain, Arc und die übrigen Chains des Pool-Finders) und
   DEXe (Aero, Uniswap, PancakeSwap …) stehen in der Wallet (mit kleinem Chain-Logo am Token), bei den Positionen, im
-  Pool-Finder und im Reiter DEXe. Die Logos sind in der App enthalten, sie lädt dafür nichts aus dem Netz. Ein Token
-  ohne Logo bekommt ein Zeichen (Ξ, $, ₮, ◈, €, ₿) oder seinen Anfangsbuchstaben.
-- **Letzte Transaktionen** (ab 1.7.0): Überweisungen, Tausche und neue Positionen aus der App mit Status;
+  Pool-Finder, in der Bridge und im Reiter DEXe. Rund 400 Logos sind in der App enthalten. Ab 1.8.0 holt die App
+  fehlende Logos nach der **Adresse des Tokens** (so auch für Token wie „O“) bzw. für Chains und Protokolle bei
+  DefiLlama (llamao.fi), SmolDapp/Trust Wallet (GitHub), CoinGecko und Relay und speichert sie auf dem Handy. Ein
+  Token ohne Logo bekommt ein Zeichen (Ξ, $, ₮, ◈, €, ₿) oder seinen Anfangsbuchstaben.
+- **Letzte Transaktionen** (ab 1.7.0): Überweisungen, Tausche, Bridges und neue Positionen aus der App mit Status;
   antippen öffnet den Block-Explorer. Sie liegen nur auf dem Handy (höchstens 50).
+
+### Bridge (Reiter „Bridge“, ab 1.8.0)
+
+Token von einer Chain auf eine andere bringen (z. B. USDC von Base nach Arbitrum, ETH von Base nach BNB Chain als
+BNB), über **[Relay](https://relay.link)**. Relay kennt rund 50 EVM-Chains; die Chains der App stehen oben in der
+Auswahl.
+
+- **So geht's:** „Von“ Chain und Token (die Token der Wallet stehen oben, dazu die bekannten der Chain), „Nach“ Chain
+  und Token (mit Suche nach Name oder Adresse), Betrag („Max“ lässt Gas übrig), unter „Empfänger und Slippage“
+  wahlweise eine andere Adresse und die höchste Slippage. **„Angebot holen“** fragt Relay: Was etwa und mindestens
+  ankommt, Dauer, Gebühren (aufgeklappt einzeln) und die Transaktionen (Freigabe, Einzahlung). Nach **„Jetzt
+  senden“** und Fingerabdruck/PIN sendet die App sie (ist das Angebot älter als 45 Sekunden, holt sie vorher ein neues
+  und fragt noch einmal, wenn es schlechter ist). Danach steht der Auftrag unter „Unterwegs“, bis Relay „Angekommen“
+  meldet; im Verlauf steht jede Bridge mit Status.
+- **Geprüft vor dem Signieren:** Token, Chains, Betrag und Empfänger wie eingegeben; nur Transaktionen von dieser
+  Wallet auf der Start-Chain; eine Freigabe nur für den Token, höchstens für den Betrag und nur für den Vertrag, an
+  den die Einzahlung geht; nicht mehr ETH als eingegeben. Signaturen ohne Transaktion lehnt die App ab.
+- **Schlüssel:** Ohne Schlüssel nutzt die App die freie Schnittstelle von Relay (`/quote/v2`). Relay stellt sie
+  im Februar 2027 ab; dann braucht es einen eigenen API-Schlüssel von Relay (bei relay.link zu beantragen),
+  den du unter **Optionen → Bridge (Relay)** einträgst. Er bleibt auf dem Handy.
 
 ### Sicherheit
 
@@ -478,8 +536,8 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Handys**. Der Bot läuft gesperrt weiter. Dazu muss am Handy eine Displaysperre eingerichtet sein, sonst weist
   Optionen → Sicherheit darauf hin. Bei eingeschalteter Sperre zeigt Android in der Übersicht der zuletzt benutzten
   Apps kein Bild der App (ab Android 13).
-- **Bestätigen mit Fingerabdruck/PIN:** Überweisungen, Transaktionen und Signaturen im Browser der App und „Wallet
-  entfernen“ brauchen zusätzlich Fingerabdruck, Gesicht oder PIN. App-Sperre und diese Bestätigung lassen sich nur
+- **Bestätigen mit Fingerabdruck/PIN:** Überweisungen, Tausche, Bridges, neue Positionen, Transaktionen und
+  Signaturen im Browser der App und „Wallet entfernen“ brauchen zusätzlich Fingerabdruck, Gesicht oder PIN. App-Sperre und diese Bestätigung lassen sich nur
   mit Fingerabdruck/PIN abschalten oder abschwächen.
 - Der private Schlüssel liegt **verschlüsselt** auf dem Handy: AES-256 mit einem Schlüssel im
   Android-Keystore, der das Gerät nicht verlassen kann. Er ist von Backups ausgenommen und lässt sich in der
@@ -487,8 +545,10 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 - Während der Eingabe sperrt die App Screenshots und Bildschirmaufnahmen.
 - Der Bot verbindet sich nur mit den RPC-Adressen der Chains deiner Positionen und, wenn eingerichtet, mit
   Telegram. Der Pool-Finder lädt die öffentliche Pool-Liste von DefiLlama (`yields.llama.fi`, ohne Wallet-Adresse
-  oder andere Daten von dir). Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz,
-  app.uniswap.org und pancakeswap.finance, der
+  oder andere Daten von dir). Tauschen fragt KyberSwap (`aggregator-api.kyberswap.com`), die Bridge Relay
+  (`api.relay.link`); beide bekommen dafür die Adresse der Wallet, Token und Betrag. Fehlende Logos kommen von den
+  oben genannten Logo-Seiten. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz,
+  app.uniswap.org, pancakeswap.finance und www.sushi.com, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
 - Nach Updates fragt die App bei GitHub (`raw.githubusercontent.com`, Datei `release/version.json` dieses
@@ -653,7 +713,7 @@ Rebalance offen ist.
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | `1` | bei höherer Base-Fee wartet der Bot (`0` = egal); auf Ethereum höher setzen |
 | `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung) |
-| `DEX` | `aero` | `aero`, `uniswap-v3` oder `pancake-v3`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap: Base, Ethereum, Arbitrum, OP Mainnet; PancakeSwap: Base, Ethereum, Arbitrum) |
+| `DEX` | `aero` | `aero`, `uniswap-v3`, `pancake-v3` oder `sushi-v3`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |
@@ -745,9 +805,11 @@ EIP-6963; `scripts/build-web.mjs` bündelt es als data:-URL), als App-Icon in `r
 Sperrbildschirm in `res/drawable-nodpi/logo_conan.webp`. Die Bilder sind ohne Metadaten gespeichert.
 
 Mehrere DEXe: `src/dexes.ts` listet je DEX die Verträge je Chain, `src/dex-adapter.ts` kapselt, worin sie sich
-unterscheiden (Pool-Schlüssel Tick-Spacing bei Aero, Gebührenstufe bei Uniswap und PancakeSwap; Mint, Swap und Quote;
-Gauge ja/nein). PancakeSwap V3 ist ein Uniswap-Fork; anders sind nur die Gebührenstufen (2500 statt 3000) und der
-Router (der alte V3-SwapRouter mit `deadline` in den Parametern statt SwapRouter02 mit `multicall(deadline, …)`).
+unterscheiden (Pool-Schlüssel Tick-Spacing bei Aero, Gebührenstufe bei Uniswap, PancakeSwap und SushiSwap; Mint, Swap
+und Quote; Gauge ja/nein). PancakeSwap V3 ist ein Uniswap-Fork; anders sind nur die Gebührenstufen (2500 statt 3000)
+und der Router (der alte V3-SwapRouter mit `deadline` in den Parametern statt SwapRouter02 mit
+`multicall(deadline, …)`). SushiSwap V3 ist Uniswap V3 mit dem alten V3-SwapRouter. `BOT_DEX_IDS` in `src/dexes.ts`
+sind die DEXe, die der Bot verwalten kann; Uniswap V4 hat Einträge (Verträge), aber noch keinen Adapter.
 Der Rebalancer ruft nur den Adapter. Ein weiterer DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der
 Signaturen in `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
 
@@ -756,13 +818,18 @@ unter der Nonce-Sperre der Chain); `src/app/trader.ts` tauscht (bester direkter 
 aus dem Pool-Finder an (Verhältnis-Tausch wie beim Rebalance, Mint mit Mindestmengen, Staken), beides unter derselben
 Sperre; `src/app/wallet-history.ts` hält die letzten Transaktionen der Wallet; `src/app/logos.ts` zeigt die Logos aus
 `src/app/logo-data.ts`. Die Datei erzeugt `scripts/logos.mjs` aus dem npm-Paket `@web3icons/core` und einigen Logos
-von github.com/trustwallet/assets (beide MIT), als data:-URLs (die Oberfläche lädt keine Bilder aus dem Netz); `AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
+von github.com/trustwallet/assets (beide MIT), als data:-URLs; fehlende Logos fragt die Oberfläche als
+`/logo?src=…` an, `Logos.java` holt sie nur von festen Logo-Seiten und speichert sie im Cache der App.
+`src/app/aggregator.ts` (KyberSwap: Route, Build, Prüfung der Router-Daten), `src/app/relay.ts` und
+`src/app/bridge.ts` / `bridge-ui.ts` (Relay: Chains, Token, Angebot mit Prüfung, Senden, Status) erreichen ihre APIs
+über `Http.request` (nur diese beiden Hosts); `src/app/tx.ts` sendet eine Transaktion und wartet auf die Quittung.
+`AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
 (Fingerabdruck, Gesicht oder PIN; Android 8 und 9: PIN-Bildschirm des Systems).
 
-Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz, app.uniswap.org und pancakeswap.finance. Vor jeder Seite setzt
+Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz, app.uniswap.org, pancakeswap.finance und www.sushi.com. Vor jeder Seite setzt
 sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Conan Money“
 (mit dem Logo) meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` mit Subdomains und
-`https://app.uniswap.org` und `https://pancakeswap.finance`)
+`https://app.uniswap.org`, `https://pancakeswap.finance` und `https://www.sushi.com`)
 an die Bot-WebView, wo `src/app/browser-wallet.ts` sie beantwortet: Lesen geht unverändert an die RPC der
 gewählten Chain, Transaktionen und Signaturen erst nach dem Dialog, den der Java-Teil als eigenes
 Android-Fenster zeigt. Gesendet wird unter derselben Nonce-Sperre je Chain wie beim Bot.
@@ -804,6 +871,9 @@ holt dafür den Quelltext von [pancake-v3-contracts](https://github.com/pancakes
 Commit) und kompiliert PoolDeployer, Factory, NonfungiblePositionManager, SwapRouter und QuoterV2 mit solc 0.7.6
 (`e2e/pancake-kompilieren.mjs`, prüft den Init-Code-Hash der Pools gegen den der echten Chains).
 
+**Test gegen SushiSwap V3** (`npm run e2e:sushi`): dieselben Szenarien mit `DEX=sushi-v3`, mit den Uniswap-Verträgen
+und dem ersten V3-SwapRouter aus `@uniswap/v3-periphery` (wie SushiSwap ihn auf den echten Chains nutzt).
+
 **Test der App** (`npm run test:app`, braucht zusätzlich Playwright mit Chromium): Die gebaute Oberfläche
 läuft in Chromium, der Java-Teil wird durch einen Platzhalter ersetzt, die Chain ist dieselbe lokale wie oben.
 Durchgespielt werden Einrichtung mit falschem Schlüssel und mit Seed-Phrase (Konto 3), Position hinzufügen
@@ -826,7 +896,9 @@ für Aero und Uniswap V3, nicht für altes Aerodrome), die Wallet (Guthaben, QR-
 Prüfungen und Fingerabdruck/PIN; abgelehnt wird nichts gesendet), Tauschen von USDC gegen WETH im Pool mit dem besten
 Kurs, die immer sichtbaren Rewards, der Hinweis auf einen besseren Pool (zweiter WETH/USDC-Pool mit CL50) mit
 „Dort anlegen“ (nur USDC eingesetzt, Tausch ins Verhältnis, Anlegen, Staken, danach im Bot), „Im Bot anlegen“ im
-Pool-Finder, der Verlauf der Wallet und PancakeSwap im Reiter DEXe, die Sicherheits-Einstellungen, der Hinweis bei ausgeschalteten
+Pool-Finder, die Auswahl „Hervorgehoben“, Favoriten und APR über 30 Tage im Pool-Finder, die Bridge mit einem
+nachgespielten Relay (Angebot geprüft, Freigabe genau des Betrags, Einzahlung gesendet, Status „Angekommen“), der
+Ausweg ohne Antwort von KyberSwap (direkt im Pool), der Verlauf der Wallet und PancakeSwap im Reiter DEXe, die Sicherheits-Einstellungen, der Hinweis bei ausgeschalteten
 Benachrichtigungen, die Test-Benachrichtigung und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
 Ordner aus `SCREENSHOTS`.
 

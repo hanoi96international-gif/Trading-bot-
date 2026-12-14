@@ -2,7 +2,9 @@
 // the published, compiled Uniswap V3 artifacts (npm packages @uniswap/v3-core, v3-periphery, swap-router-contracts),
 // the same bytecode as on the real chains. With E2E_DEX=pancake-v3 the same scenarios run against PancakeSwap V3,
 // compiled from its sources by vorbereiten.sh (the pool byte for byte as deployed, its V3 SwapRouter and QuoterV2).
-// Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap and npm run e2e:pancake
+// With E2E_DEX=sushi-v3 against SushiSwap V3: a copy of Uniswap V3 (same factory, pool and position manager), but
+// with the first V3 SwapRouter (deadline in the parameters) instead of SwapRouter02.
+// Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap, npm run e2e:pancake and npm run e2e:sushi
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -21,11 +23,14 @@ import { KEYS, TestWallet, deploy } from './deploy.ts';
 const BOT = fileURLToPath(new URL('..', import.meta.url));
 const UNI = fileURLToPath(new URL('./.soldeps/node_modules/@uniswap', import.meta.url));
 const PANCAKE = fileURLToPath(new URL('./pancake-artefakte', import.meta.url));
-const DEX = process.env.E2E_DEX === 'pancake-v3' ? 'pancake-v3' : 'uniswap-v3';
+const DEX = process.env.E2E_DEX === 'pancake-v3' || process.env.E2E_DEX === 'sushi-v3' ? process.env.E2E_DEX : 'uniswap-v3';
 const PANCAKE_DEX = DEX === 'pancake-v3';
-const DEX_NAME = PANCAKE_DEX ? 'PancakeSwap' : 'Uniswap';
+const SUSHI_DEX = DEX === 'sushi-v3';
+/** The first V3 SwapRouter: the deadline is a field of the swap parameters. */
+const OLD_ROUTER = PANCAKE_DEX || SUSHI_DEX;
+const DEX_NAME = PANCAKE_DEX ? 'PancakeSwap' : SUSHI_DEX ? 'SushiSwap' : 'Uniswap';
 const ANVIL = process.env.ANVIL ?? 'anvil';
-const PORT = Number(process.env.E2E_PORT ?? (PANCAKE_DEX ? 8549 : 8548));
+const PORT = Number(process.env.E2E_PORT ?? (PANCAKE_DEX ? 8549 : SUSHI_DEX ? 8550 : 8548));
 const RPC = `http://127.0.0.1:${PORT}`;
 const WORK = mkdtempSync(join(tmpdir(), 'uniswap-e2e-'));
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -100,12 +105,15 @@ if (PANCAKE_DEX) {
     'v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json',
     [factoryAddress, wethAddress, me],
   );
-  // SwapRouter02 also routes Uniswap V2; there is no V2 factory here, the bot only uses the V3 part
-  router = await deployUniswap(
-    deployer,
-    'swap-router-contracts/artifacts/contracts/SwapRouter02.sol/SwapRouter02.json',
-    [me, factoryAddress, await npm.getAddress(), wethAddress],
-  );
+  // SwapRouter02 also routes Uniswap V2; there is no V2 factory here, the bot only uses the V3 part.
+  // SushiSwap V3 runs the first SwapRouter of v3-periphery.
+  router = SUSHI_DEX
+    ? await deployUniswap(deployer, 'v3-periphery/artifacts/contracts/SwapRouter.sol/SwapRouter.json', [factoryAddress, wethAddress])
+    : await deployUniswap(
+        deployer,
+        'swap-router-contracts/artifacts/contracts/SwapRouter02.sol/SwapRouter02.json',
+        [me, factoryAddress, await npm.getAddress(), wethAddress],
+      );
   quoter = await deployUniswap(deployer, 'v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json', [factoryAddress, wethAddress]);
 }
 const npmAddress = await npm.getAddress();
@@ -198,7 +206,7 @@ async function moveTo(target: number): Promise<void> {
     sqrtPriceLimitX96: sqrtAtTick(target),
   };
   // PancakeSwap's V3 SwapRouter takes the deadline in the parameters, SwapRouter02 does not
-  await (await (router.connect(trader) as Contract).exactInputSingle(PANCAKE_DEX ? { ...params, deadline: 2n ** 40n } : params)).wait();
+  await (await (router.connect(trader) as Contract).exactInputSingle(OLD_ROUTER ? { ...params, deadline: 2n ** 40n } : params)).wait();
   console.log(`Preis bewegt: Tick ${current} -> ${await tick()}`);
 }
 
@@ -354,7 +362,7 @@ let current: bigint;
   assert.ok(rest / total < 0.01, 'Rest unter 1 %');
   assert.ok(run.output.includes(DEX_NAME), `Meldungen nennen ${DEX_NAME}`);
   ok(
-    `U1: abziehen, einsammeln, über ${PANCAKE_DEX ? 'den V3 SwapRouter' : 'SwapRouter02'} tauschen, neu anlegen ` +
+    `U1: abziehen, einsammeln, über ${OLD_ROUTER ? 'den V3 SwapRouter' : 'SwapRouter02'} tauschen, neu anlegen ` +
       `(${PANCAKE_DEX ? '0,25' : '0,3'} %): #${id} -> #${current}, Rest unter 1 %`,
   );
   ok(`U1: Startkommando mit DEX=${DEX}, fremdes Guthaben unangetastet, sauberes Beenden`);

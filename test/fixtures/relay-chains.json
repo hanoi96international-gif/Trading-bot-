@@ -1,0 +1,332 @@
+{
+ "chains": [
+  {
+   "id": 1,
+   "name": "ethereum",
+   "displayName": "Ethereum",
+   "vmType": "evm",
+   "disabled": false,
+   "depositEnabled": true,
+   "iconUrl": "https://assets.relay.link/icons/1/light.png",
+   "explorerUrl": "https://etherscan.io",
+   "currency": {
+    "id": "eth",
+    "symbol": "ETH",
+    "name": "Ether",
+    "address": "0x0000000000000000000000000000000000000000",
+    "decimals": 18,
+    "supportsBridging": true
+   },
+   "featuredTokens": [
+    {
+     "id": "eth",
+     "symbol": "ETH",
+     "name": "Ether",
+     "address": "0x0000000000000000000000000000000000000000",
+     "decimals": 18,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png"
+     }
+    },
+    {
+     "id": "usdc",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+     "decimals": 6,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694"
+     }
+    },
+    {
+     "id": "usdt",
+     "symbol": "USDT",
+     "name": "Tether USD",
+     "address": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+     "decimals": 6,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731"
+     }
+    },
+    {
+     "id": "weth",
+     "symbol": "WETH",
+     "name": "Wrapped Ether",
+     "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+     "decimals": 18,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/39810/large/weth.png"
+     }
+    },
+    {
+     "id": "dai",
+     "symbol": "DAI",
+     "name": "Dai Stablecoin",
+     "address": "0x6b175474e89094c44da98b954eedeac495271d0f",
+     "decimals": 18,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/9956/large/Badge_Dai.png?1696509996"
+     }
+    }
+   ]
+  },
+  {
+   "id": 1337,
+   "name": "hyperliquid",
+   "displayName": "Hyperliquid",
+   "vmType": "hypevm",
+   "disabled": false,
+   "depositEnabled": true,
+   "iconUrl": "https://assets.relay.link/icons/1337/light.png",
+   "explorerUrl": "https://app.hyperliquid.xyz/explorer",
+   "currency": {
+    "id": "usdc",
+    "symbol": "USDC",
+    "name": "USDC (Perps)",
+    "address": "0x00000000000000000000000000000000",
+    "decimals": 8,
+    "supportsBridging": true
+   },
+   "featuredTokens": [
+    {
+     "id": "usdc",
+     "symbol": "USDC",
+     "name": "USDC (Perps)",
+     "address": "0x00000000000000000000000000000000",
+     "decimals": 8,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png"
+     }
+    },
+    {
+     "id": "usde",
+     "symbol": "USDe",
+     "name": "USDe (Spot)",
+     "address": "0x2e6d84f2d7ca82e6581e03523e4389f7",
+     "decimals": 2,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://assets.coingecko.com/coins/images/33613/standard/usde.png?1733810059"
+     }
+    },
+    {
+     "symbol": "USDC",
+     "name": "USDC (Spot)",
+     "address": "0x6d1e7cde53ba9467b783cb7c530ce054",
+     "decimals": 8,
+     "supportsBridging": false,
+     "metadata": {
+      "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png"
+     }
+    }
+   ]
+  },
+  {
+   "id": 8453,
+   "name": "base",
+   "displayName": "Base",
+   "vmType": "evm",
+   "disabled": false,
+   "depositEnabled": true,
+   "iconUrl": "https://assets.relay.link/icons/8453/light.png",
+   "explorerUrl": "https://basescan.org",
+   "currency": {
+    "id": "eth",
+    "symbol": "ETH",
+    "name": "Ether",
+    "address": "0x0000000000000000000000000000000000000000",
+    "decimals": 18,
+    "supportsBridging": true
+   },
+   "featuredTokens": [
+    {
+     "id": "eth",
+     "symbol": "ETH",
+     "name": "Ether",
+     "address": "0x0000000000000000000000000000000000000000",
+     "decimals": 18,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png"
+     }
+    },
+    {
+     "id": "usdc",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+     "decimals": 6,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694"
+     }
+    },
+    {
+     "id": "usdt",
+     "symbol": "USDT",
+     "name": "Tether USD",
+     "address": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",
+     "decimals": 6,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731"
+     }
+    },
+    {
+     "id": "weth",
+     "symbol": "WETH",
+     "name": "Wrapped Ether",
+     "address": "0x4200000000000000000000000000000000000006",
+     "decimals": 18,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/39810/large/weth.png"
+     }
+    },
+    {
+     "id": "degen",
+     "symbol": "DEGEN",
+     "name": "Degen",
+     "address": "0x4ed4e862860bed51a9570b96d89af5e1b0efefed",
+     "decimals": 18,
+     "supportsBridging": false,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/34515/large/android-chrome-512x512.png?1706198225"
+     }
+    }
+   ]
+  },
+  {
+   "id": 33003,
+   "name": "atlas",
+   "displayName": "Zero / Atlas",
+   "vmType": "atlasvm",
+   "disabled": false,
+   "depositEnabled": true,
+   "iconUrl": "https://assets.relay.link/icons/33003/light.png",
+   "explorerUrl": "https://explorer.atlas.layerzero.network",
+   "currency": {
+    "id": "usdt",
+    "symbol": "USDT",
+    "name": "Tether USD",
+    "address": "1",
+    "decimals": 8,
+    "supportsBridging": true
+   },
+   "featuredTokens": [
+    {
+     "id": "usdt",
+     "symbol": "USDT",
+     "name": "Tether USD",
+     "address": "1",
+     "decimals": 8,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731"
+     }
+    }
+   ]
+  },
+  {
+   "id": 42161,
+   "name": "arbitrum",
+   "displayName": "Arbitrum",
+   "vmType": "evm",
+   "disabled": false,
+   "depositEnabled": true,
+   "iconUrl": "https://assets.relay.link/icons/42161/light.png",
+   "explorerUrl": "https://arbiscan.io",
+   "currency": {
+    "id": "eth",
+    "symbol": "ETH",
+    "name": "Ether",
+    "address": "0x0000000000000000000000000000000000000000",
+    "decimals": 18,
+    "supportsBridging": true
+   },
+   "featuredTokens": [
+    {
+     "id": "eth",
+     "symbol": "ETH",
+     "name": "Ether",
+     "address": "0x0000000000000000000000000000000000000000",
+     "decimals": 18,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png"
+     }
+    },
+    {
+     "id": "usdc",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "address": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+     "decimals": 6,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png"
+     }
+    },
+    {
+     "id": "usdt",
+     "symbol": "USDT",
+     "name": "Tether USD",
+     "address": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
+     "decimals": 6,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731"
+     }
+    },
+    {
+     "id": "weth",
+     "symbol": "WETH",
+     "name": "Wrapped Ether",
+     "address": "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+     "decimals": 18,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/39810/large/weth.png"
+     }
+    }
+   ]
+  },
+  {
+   "id": 537724,
+   "name": "xrp",
+   "displayName": "XRP",
+   "vmType": "xrpvm",
+   "disabled": false,
+   "depositEnabled": true,
+   "iconUrl": "https://assets.relay.link/icons/537724/light.png",
+   "explorerUrl": "https://xrpscan.com",
+   "currency": {
+    "id": "xrp",
+    "symbol": "XRP",
+    "name": "XRP",
+    "address": "xrp",
+    "decimals": 6,
+    "supportsBridging": true
+   },
+   "featuredTokens": [
+    {
+     "id": "xrp",
+     "symbol": "XRP",
+     "name": "XRP",
+     "address": "xrp",
+     "decimals": 6,
+     "supportsBridging": true,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/currencies/xrp.png"
+     }
+    }
+   ]
+  }
+ ]
+}
