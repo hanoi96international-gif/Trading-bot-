@@ -84,9 +84,11 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 ### Installieren
 
-1. Die Datei `aero-bot.apk` aufs Handy bringen und antippen. Sie liegt im Repository unter
-   `release/aero-bot.apk`: auf GitHub im Handy-Browser öffnen → „Download raw file“ (⋯-Menü oder
-   Download-Symbol). Oder per USB-Kabel, Google Drive o. ä. aufs Handy kopieren.
+1. Die Datei `aero-bot.apk` aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link
+   öffnen, dann lädt sie direkt herunter:
+   [aero-bot.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot.apk).
+   Sie liegt im Repository unter `release/aero-bot.apk`, die Prüfsumme daneben in `aero-bot.apk.sha256`.
+   Oder per USB-Kabel, Google Drive o. ä. aufs Handy kopieren.
 2. Android fragt, ob die App, mit der du sie öffnest (Dateimanager oder Browser), Apps installieren darf:
    **„Aus dieser Quelle zulassen“** einschalten, zurück, „Installieren“.
 3. Google Play Protect warnt eventuell, weil die App nicht aus dem Play Store kommt:
@@ -220,7 +222,8 @@ Ein Sternchen heißt: Die Position ist jünger als der Zeitraum, gezählt wird s
 Voraussetzungen: Node.js 20.12 oder neuer, JDK 17 und das Android-SDK (Plattform 35, Build-Tools 35).
 
 ```bash
-cd aero_rebalancer
+git clone https://github.com/hanoi96international-gif/Trading-bot-.git
+cd Trading-bot-
 npm ci
 cd android
 echo "sdk.dir=/pfad/zum/android-sdk" > local.properties
@@ -228,11 +231,12 @@ echo "sdk.dir=/pfad/zum/android-sdk" > local.properties
 ```
 
 Die APK liegt dann in `android/app/build/outputs/apk/release/`. Die Oberfläche (`npm run build:web`) wird
-dabei mitgebaut. Zum Signieren eine Datei `android/keystore.properties` anlegen. Sie gehört nicht ins
-Repository:
+dabei mitgebaut. Zum Signieren eine Datei `android/keystore.properties` anlegen und den Keystore
+daneben legen (`android/aero-bot-release.jks`). Beide gehören nicht ins Repository, `.gitignore` hält sie
+heraus. Ein relativer Pfad bei `storeFile` zählt ab `android/app/`:
 
 ```properties
-storeFile=/pfad/zu/aero-bot-release.jks
+storeFile=../aero-bot-release.jks
 storePassword=…
 keyAlias=aerobot
 keyPassword=…
@@ -257,8 +261,8 @@ und neu eingerichtet werden.
 
 ```bash
 # 1. Repository herunterladen (oder als ZIP von GitHub) und in den Bot-Ordner wechseln
-git clone https://github.com/hanoi96international-gif/Test.git
-cd Test/aero_rebalancer
+git clone https://github.com/hanoi96international-gif/Trading-bot-.git
+cd Trading-bot-
 
 # 2. Abhängigkeiten installieren
 npm install
