@@ -32,13 +32,13 @@ aktualisieren.
 ## Stand und offene Punkte (14.12.2026, Version 1.7.1)
 
 **1.7.1** (versionCode 18): Logos (Wunsch des Nutzers: „Alle Logos müssen eingearbeitet werden“). Token-, Chain-
-und DEX-Logos als data:-URLs in `src/app/logo-data.ts` (147 KB, erzeugt von `scripts/logos.mjs` aus `@web3icons/core`
-4.0.62, Variante „background“, und AERO/VIRTUAL/MORPHO von trustwallet/assets als 64-px-WebP; beide MIT).
+und DEX-Logos als data:-URLs in `src/app/logo-data.ts` (erzeugt von `scripts/logos.mjs` aus `@web3icons/core`
+4.0.62, Variante „background“, und WebP-Logos per Token-Adresse; alle Quellen MIT, Details unten).
 `src/app/logos.ts`: `tokenAvatar(symbol, chainId?)` (Logo mit Chain-Abzeichen, sonst Zeichen/Buchstabe),
 `pairLogos`, `inlineLogo(chainLogoUrl|dexLogoUrl)`. Eingebaut in Wallet-Liste, Kurzliste, Positionskarte (Kopf),
 Pool-Finder-Zeilen, beste Pools, Chain-Pillen im Kopf, DEXe-Auswahl und -Karten, aero.xyz-Karte. Logos werden nach
 **Symbol** gewählt (Aliase wie WETH→ETH, USDbC→USDC); ein fremder Token mit Symbol „USDC“ bekäme das USDC-Logo.
-Später erweitert („Mehr Logos, gerade für Token“): 394 Token (230 von web3icons, die übrigen per Adresse aus den
+Auf Wunsch „Mehr Logos, gerade für Token“: 394 Token (230 von web3icons, die übrigen per Adresse aus den
 DefiLlama-Daten von trustwallet/assets bzw. SmolDapp/tokenAssets, 72-px-WebP; Liste in `scripts/logo-tokens.json`).
 `logo-data.ts` ist 1,3 MB groß, `app.js` 1,9 MB, APK 2,2 MB. Logos auch in Tauschen/Anlegen-Dialog und bei Rewards.
 Behoben: Suchfeld im Pool-Finder zeichnete beim Verlassen (`change`) die Liste neu, der erste Tipp ging verloren.
@@ -46,9 +46,15 @@ Behoben: Suchfeld im Pool-Finder zeichnete beim Verlassen (`change`) die Liste n
 (Dialog zeigt nach 60 s nicht „Preis jetzt“), einzeln (frische App, Suche, Klick) öffnet er korrekt. Vermutlich
 Zustand nach den vorherigen Schritten (z. B. `this.trading`, offene Toasts, Neuzeichnen); mit Screenshot an der
 Stelle untersuchen. Die Schritte danach (DEXe, Tresor, Wallet entfernen) liefen in 1.7.x noch nicht.
+Logos neu erzeugen: `@web3icons/core` von npm entpacken, fehlende Logos als `<SYMBOL>.webp` in einen Ordner, dann
+`node scripts/logos.mjs <paket> <ordner>`.
+
+**Update-Hinweis:** `raw.githubusercontent.com` hält `version.json` bis zu 5 min im Cache (`max-age=300`). Direkt
+nach dem Push meldet die App deshalb noch „neueste Version“ (so beim Nutzer nach 1.7.0). Dem Nutzer sagen: nach
+5 min „Nach Updates suchen“. Verbesserung möglich: `Updater.java` hängt `?t=<Zeit>` an die URL.
 
 
-Veröffentlicht ist **1.7.0** (versionCode 17): die offenen Punkte 3 und 5 aus 1.6.0 (Wallet ausbauen, Pool-Finder
+Davor **1.7.0** (versionCode 17): die offenen Punkte 3 und 5 aus 1.6.0 (Wallet ausbauen, Pool-Finder
 ausbauen) und der Wunsch des Nutzers „Die Rewards müssen immer direkt ins Auge stechen und nicht zusammengeklappt“.
 
 Tests für 1.7.0: `npm test` (103), `tsc`, `npm run e2e:uniswap` und `npm run e2e:pancake` (grün),
@@ -56,9 +62,8 @@ Tests für 1.7.0: `npm test` (103), `tsc`, `npm run e2e:uniswap` und `npm run e2
 Session **nicht** gelaufen (Bot-Kern nur über den Adapter für PancakeSwap erweitert). `npm run test:app`: grün bis
 einschließlich „Tauschen“, „Hinweis besserer Pool“ und „Position aus dem Hinweis angelegt“ (#10 im CL50-Pool,
 gestaked). Danach brach der Lauf bei „Im Bot anlegen“ aus der Pool-Finder-Zeile ab (Dialog zeigte nach 30 s nicht
-„Pool CL100“); der Test wartet jetzt auf „Preis jetzt“ und gibt den Dialogtext aus. **Als Erstes `npm run test:app`
-neu laufen lassen** und die restlichen Schritte prüfen (Pool-Finder-Zeile, DEXe/PancakeSwap, Tresor, Wallet
-entfernen inkl. Löschen von `walletHistory`). Behoben in 1.7.0 während des Tests: Guthaben wurden bis zu 2 min
+„Pool CL100“); Stand siehe 1.7.1 „Offen“. Restliche Schritte prüfen (Pool-Finder-Zeile, DEXe/PancakeSwap,
+Tresor, Wallet entfernen inkl. Löschen von `walletHistory`). Behoben in 1.7.0 während des Tests: Guthaben wurden bis zu 2 min
 zwischengespeichert, auch wenn neue Positions-Token dazukamen (`balancesKey` in `loadBalances`); „Tauschen“ bietet
 die Token der Positionen an (`positionTokens()`). Gradle: `maven-mirror.gradle` setzt die Spiegel jetzt an den
 Anfang (`addFirst`), sonst 429 von repo.maven.apache.org über das Plugin-Portal.
@@ -163,7 +168,8 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.7.0 am Handy bestätigen** (vorher `test:app` fertig laufen lassen, siehe oben): Rewards-Anzeige (sticht sie ins Auge?), Tauschen eines kleinen Betrags auf Base,
+1. **1.7.1 am Handy bestätigen** (vorher `test:app` reparieren und fertig laufen lassen, siehe oben): Logos (fehlt
+   eins?), „Im Bot anlegen“ im Pool-Finder, Rewards-Anzeige (sticht sie ins Auge?), Tauschen eines kleinen Betrags auf Base,
    „Im Bot anlegen“ mit einem kleinen Betrag, Verlauf der Wallet; dazu weiter offen aus 1.4.0–1.6.0: neue Optik
    (Rückmeldung, was noch unübersichtlich ist), App-Icon und Startbildschirm, App-Sperre (Fingerabdruck),
    Wallet-Karte mit echten Guthaben, Senden, Pool-Finder mit echten Daten. `Yields.java` und `AppLock.java` sind nur
