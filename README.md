@@ -100,16 +100,39 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 Für ein Update die neue APK einfach darüber installieren; Einstellungen und Schlüssel bleiben erhalten. Das
 klappt nur, wenn die neue APK mit demselben Schlüssel signiert ist wie die alte (siehe „Selbst bauen“).
 
+**Updates in der App (ab Version 1.2.0):** Die App schaut beim Öffnen und, wenn der Bot läuft, alle 6 Stunden
+auf GitHub nach einer neuen Version. Gibt es eine, steht auf der Übersicht oben **„Update verfügbar“** mit
+den Neuerungen, und ist die App zu, kommt eine Benachrichtigung. „Jetzt aktualisieren“ lädt die neue APK,
+prüft Größe, Prüfsumme und dass sie mit demselben Schlüssel signiert ist, und öffnet den Android-Installer;
+dort „Aktualisieren“ tippen. Beim ersten Mal fragt Android, ob Aero-Bot Apps installieren darf: **„Aus dieser
+Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Unter Einstellungen → App sucht
+„Nach Updates suchen“ sofort. Version 1.2.0 selbst muss man noch einmal von Hand installieren, ältere
+Versionen kennen diese Funktion noch nicht.
+
+### Aufbau der App
+
+Unten gibt es vier Reiter:
+
+| Reiter | Was dort steht |
+|---|---|
+| **Übersicht** | Wallet und Gas-Guthaben je Chain, Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Status, Modus, Wert, APR; antippen öffnet die Position), die letzten Rebalances, aero.xyz öffnen, Gewinn/Verlust aller Positionen |
+| **Positionen** | jede Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
+| **Verlauf** | alle Rebalances und Compounds aller Positionen, darunter das Protokoll mit jedem Schritt |
+| **Einstellungen** | Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
+
+Ein Punkt an einem Reiter zeigt, dass dort etwas zu tun ist (eine angehaltene Position, ein Update, eine
+fehlende Berechtigung). Die Zurück-Taste des Handys führt zur Übersicht.
+
 ### Einrichten
 
 1. **Privaten Schlüssel** des Bot-Kontos einfügen. Oder unter „Seed-Phrase“ die Wörter eingeben,
    „Konten anzeigen“ tippen und das Konto wählen. Die Adressen stehen dabei, vergleiche sie mit MetaMask.
 2. „Speichern und weiter“.
 
-Ein Netzwerk musst du nicht wählen: Jede Position merkt sich ihre Chain. Oben in der App steht für jede
+Ein Netzwerk musst du nicht wählen: Jede Position merkt sich ihre Chain. Auf der Übersicht steht für jede
 Chain mit Position, ob die Verbindung steht und wie viel Gas-Guthaben das Konto dort hat.
 
-**Netzwerke einstellen** (Einstellungen → „Netzwerke einstellen“): Für jede Chain lässt sich eine eigene
+**Netzwerke einstellen** (Reiter Einstellungen → „Netzwerke einstellen“): Für jede Chain lässt sich eine eigene
 RPC-URL und die höchste Base-Fee eintragen, leer heißt Standard. Ein eigener Zugang von Alchemy, QuickNode
 o. ä. ist zuverlässiger als die öffentlichen. Eigene Adressen müssen mit `https://` beginnen. `http://`
 nimmt die App nur für eine eigene Node im Heimnetz an (z. B. `http://192.168.1.20:8545`), weil sonst jemand
@@ -118,7 +141,7 @@ die App das, statt mit ihr zu arbeiten.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
-Oben in der App bei **aero.xyz** auf „Öffnen“ tippen. Es öffnet sich aero.xyz in einem Browser innerhalb
+Auf der Übersicht oder unter „Positionen“ bei **aero.xyz** auf „Öffnen“ tippen. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
 **Aero-Bot** (oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
 aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
@@ -165,13 +188,13 @@ dann stehen, und die schon abgezogenen Tokens liegen im Wallet, bis der Bot wied
 
 ### Im Hintergrund laufen lassen
 
-Oben in der App **„Bot im Hintergrund“** einschalten. Dann läuft ein Hintergrunddienst mit einer festen
+Auf der Übersicht **„Bot im Hintergrund“** einschalten. Dann läuft ein Hintergrunddienst mit einer festen
 Benachrichtigung, und Android weckt den Bot im eingestellten Intervall: bei geschlossener App, bei
 gesperrtem Bildschirm und nach einem Neustart des Handys. Die Benachrichtigung zeigt nach jeder Prüfung den
 Stand, z. B. „2 Positionen · alle im Bereich · APR 383 % · geprüft 14:05“.
 
-Unter dem Schalter stehen die Berechtigungen, die der Bot dafür braucht, jeweils mit einem Knopf, der direkt
-zur passenden Einstellung führt:
+Die Berechtigungen, die der Bot dafür braucht, stehen unter Einstellungen, jeweils mit einem Knopf, der
+direkt zur passenden Einstellung führt. Fehlt eine, zeigt die Übersicht sie auch unter dem Schalter:
 
 | Berechtigung | Wozu |
 |---|---|
@@ -220,7 +243,24 @@ In den Einstellungen der Position stehen auch die Wartezeit vor dem Rebalance un
 Für jede Position und für alle zusammen: **1 Tag, 1 Woche, 1 Monat, 1 Jahr und gesamt**, in Dollar und
 Prozent. Gerechnet wird die Wertänderung einschließlich Kursänderung, Gebühren und Rewards, abzüglich Gas.
 Ein Sternchen heißt: Die Position ist jünger als der Zeitraum, gezählt wird seit Beginn der Aufzeichnung.
-„Verlauf“ listet die letzten Rebalances und Compounds, das „Protokoll“ jeden Schritt.
+Der Reiter „Verlauf“ listet alle Rebalances und Compounds, darunter das Protokoll mit jedem Schritt. Bei
+jeder Position gibt es zusätzlich ihren eigenen „Verlauf“.
+
+### Benachrichtigungen
+
+Die App meldet sich auf dem Handy, auch wenn sie geschlossen ist:
+
+| Titel | Wann |
+|---|---|
+| ⚠️ Außerhalb der Range · WETH/USDC #12 · Base | Der Preis hat die Range verlassen. |
+| 🔄 Rebalance startet · … | Der Bot fängt an, die Position neu aufzustellen. |
+| ✅ Rebalanced · WETH/USDC #13 (vorher #12) · Base | Fertig, mit der neuen Range und dem Rest im Wallet. |
+| 🔁 Compound startet / ✅ Compound fertig · … | Erträge werden wieder eingezahlt. |
+| ❌ Angehalten · … / ⚠️ Achtung · … | Etwas klappt nicht, z. B. kein Gas mehr. |
+
+Dafür braucht die App die Erlaubnis für Benachrichtigungen. Sie fragt danach, sobald du den Bot einschaltest
+oder eine Position auf „Automatisch“ stellst. Fehlt die Erlaubnis, steht auf der Übersicht ein Hinweis mit
+dem Knopf „Benachrichtigungen erlauben“. Mit Telegram kommen dieselben Meldungen zusätzlich dorthin.
 
 ### Sicherheit
 
@@ -232,7 +272,11 @@ Ein Sternchen heißt: Die Position ist jünger als der Zeitraum, gezählt wird s
   Telegram. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
-- **Einstellungen → „Wallet entfernen“** löscht Schlüssel, Positionsdaten und Protokoll vom Handy. Die
+- Nach Updates fragt die App bei GitHub (`raw.githubusercontent.com`, Datei `release/version.json` dieses
+  Repositorys). Installiert wird nur, was du im Android-Installer bestätigst, und Android nimmt ein Update
+  nur an, wenn es mit demselben Schlüssel signiert ist wie die installierte App. Wer den Keystore nicht
+  hat, kann also kein Update unterschieben.
+- **Einstellungen → Wallet → „Wallet entfernen“** löscht Schlüssel, Positionsdaten und Protokoll vom Handy. Die
   Positionen auf der Chain bleiben, wie sie sind.
 - Ist der Schlüssel beim Start einmal nicht lesbar (das Android-Keystore ist z. B. direkt nach einem Update
   noch nicht bereit), bleibt der Bot eingeschaltet und versucht es alle 5 Minuten erneut. Klappt es dauerhaft
@@ -385,7 +429,8 @@ Rebalance offen ist.
 2. Deinem neuen Bot irgendeine Nachricht schicken.
 3. Im Browser `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen (`<TOKEN>` ersetzen).
    Dort steht `"chat":{"id":123456789,...`. Das ist deine **Chat-ID**.
-4. App: Einstellungen → Token und Chat-ID eintragen → „Speichern und Telegram testen“.
+4. App: Reiter Einstellungen → „Bot und Telegram einstellen“ → Token und Chat-ID eintragen → „Speichern und
+   Telegram testen“.
    Rechner: beides in die `.env` eintragen (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) und neu starten.
 
 Du bekommst dann Meldungen, wenn die Position aus dem Bereich läuft, wenn ein Rebalance oder Compound
@@ -419,12 +464,14 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Gas gerade zu teuer“ | Der Bot wartet. Ist das dauerhaft so, die Gas-Grenze erhöhen (`MAX_GASPREIS_GWEI` bzw. in der App unter Einstellungen → Netzwerke einstellen, je Chain). |
 | aero.xyz zeigt die Wallet nicht an | Auf aero.xyz „Connect“ antippen und „Aero-Bot“ oder „Browser Wallet“ wählen. Fehlt beides, den Browser mit ✕ schließen und neu öffnen. |
 | „Die Transaktion würde fehlschlagen“ | Die Chain lehnt sie ab, meist fehlt Gas-Guthaben auf dieser Chain oder ein Token. Es wurde nichts gesendet. |
+| Keine Benachrichtigung nach einem Rebalance | Auf der Übersicht steht dann „Benachrichtigungen sind aus“: „Benachrichtigungen erlauben“ tippen. Sonst in den Android-Einstellungen der App unter Benachrichtigungen „Meldungen“ einschalten. |
+| „Update fehlgeschlagen“ / Prüfsumme passt nicht | GitHub liefert kurz nach einer neuen Version manchmal noch die alte Datei aus. Ein paar Minuten warten und noch einmal „Jetzt aktualisieren“. |
 | Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. |
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
 | „Rebalance angehalten“ | Nach 5 Fehlern in Folge stoppt der Bot (fehlgeschlagene Transaktionen, Ablehnungen der Chain). Häufigste Ursache: kein ETH mehr für Gas. Ursache beheben und neu starten bzw. in der App „Fortsetzen“, er macht an derselben Stelle weiter. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „Der Bot läuft schon“ | Es läuft bereits ein Bot mit derselben Zustandsdatei. |
-| App prüft im Standby nicht | Berechtigungen oben in der App prüfen; bei Xiaomi, Samsung & Co. den Hersteller-Hinweis befolgen. |
+| App prüft im Standby nicht | Berechtigungen im Reiter Einstellungen prüfen; bei Xiaomi, Samsung & Co. den Hersteller-Hinweis befolgen. |
 | Update lässt sich nicht installieren | Die neue APK ist mit einem anderen Schlüssel signiert. Alte App deinstallieren (löscht Schlüssel und Einstellungen) und neu einrichten. |
 | „Rebalance offen, der zu Wallet … gehört“ | Ein angefangener Rebalance stammt von einer anderen Wallet oder einem anderen Netzwerk. Zurückwechseln und fertig laufen lassen, oder die Position entfernen und neu hinzufügen. |
 
@@ -437,7 +484,13 @@ gerade kein Rebalance offen ist.
 npm test            # Unit-Tests (Range-, Swap-, APR- und Gewinn/Verlust-Rechnung, Einstellungen, Browser-Wallet, ABI-Abgleich)
 npm run check       # TypeScript-Typprüfung
 npm run build:web   # Oberfläche der App bauen (dist/web, wird ins Android-Projekt kopiert)
+npm run release -- "Was neu ist" "Noch etwas"   # nach ./gradlew assembleRelease: release/ mit APK, Prüfsumme, version.json
 ```
+
+Eine neue Version veröffentlichen: in `android/app/build.gradle` `versionCode` erhöhen und `versionName`
+setzen, in `android/` `./gradlew assembleRelease`, dann `npm run release -- "…"` mit den Neuerungen. Das
+Skript prüft die Signatur und schreibt `release/aero-bot.apk`, `aero-bot.apk.sha256` und `version.json`.
+Sobald das in `main` ist, zeigen die installierten Apps „Update verfügbar“.
 
 Aufbau der App: Oberfläche und Bot-Kern (dieselben TypeScript-Dateien wie beim Rechner-Bot, `src/app/`
 plus `src/rebalancer.ts`) laufen in einer WebView ohne eigenen Netzzugang (Content-Security-Policy
@@ -485,7 +538,10 @@ entfernen“. Dazu der Browser: Er spielt aero.xyz nach (Wallet per EIP-6963 fin
 wechseln, unbekannte Chain und `eth_sign` abgelehnt, Anfragen fremder Seiten abgewiesen), gibt Token frei
 und legt über den echten Position-Manager eine Position an. Die erste wird im Dialog abgelehnt und
 nicht gesendet, die zweite bestätigt. Danach muss die Position von selbst in der App stehen und nach dem
-Schließen des Browsers der Dialog „Neue Position“ kommen. Screenshots landen im Ordner aus `SCREENSHOTS`.
+Schließen des Browsers der Dialog „Neue Position“ kommen. Außerdem: der Titel der Benachrichtigung nach dem
+Rebalance („✅ Rebalanced · …“), die vier Reiter mit Zurück-Taste, der Hinweis bei ausgeschalteten
+Benachrichtigungen und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
+Ordner aus `SCREENSHOTS`.
 
 Factory-Registry, Voter und Voting-Rewards stammen aus anderen Aero-Repositories und sind im Test durch
 einfache Platzhalter (`e2e/Mocks.sol`) ersetzt, ebenso das Pool-Tape, dessen Quelltext nicht öffentlich ist.

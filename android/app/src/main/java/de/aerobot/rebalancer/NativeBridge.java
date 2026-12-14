@@ -173,6 +173,24 @@ final class NativeBridge {
         if (Prefs.enabled(app)) Alarms.schedule(app, seconds);
         BotService.updateText(summary);
         WakeLocks.releaseCycle();
+        Updater.checkIfDue(app, Updater.CHECK_IN_BACKGROUND_MS);
+    }
+
+    // ---------------------------------------------------------------- updates of the app
+
+    @JavascriptInterface
+    public String updateStatus() {
+        return Updater.status(app);
+    }
+
+    @JavascriptInterface
+    public void updateCheck() {
+        Updater.checkNow(app);
+    }
+
+    @JavascriptInterface
+    public void updateInstall() {
+        Updater.install(app);
     }
 
     // ---------------------------------------------------------------- small things

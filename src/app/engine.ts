@@ -758,7 +758,9 @@ export class Engine {
         this.slotLog(slot, 'meldung', message);
         this.opts.log.flush();
         const pair = slot.bot?.status().position;
-        const title = `Aero-Bot ${this.label(slot)}${pair ? ` ${pair.token0}/${pair.token1}` : ''}${this.chainSuffix(slot)}`;
+        const what = `${pair ? `${pair.token0}/${pair.token1} ` : ''}${this.label(slot)}`;
+        // the title says what happened, the position and the chain: "✅ Rebalanced · WETH/USDC #5 · Base"
+        const title = `${notificationKind(message)} · ${what}${slot.settings.chainId ? ` · ${chainLabel(slot.settings.chainId)}` : ''}`;
         this.opts.platform.notify(title, message);
         const { telegramToken, telegramChatId } = this.opts.settings;
         if (telegramToken && telegramChatId) {
@@ -915,4 +917,16 @@ const MODE_NAMES = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Aut
 
 function formatNumber(value: number): string {
   return value.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+}
+
+/** First words of a notification: what happened (the bot's messages start with these signs). */
+export function notificationKind(message: string): string {
+  if (message.startsWith('✅ Rebalance')) return '✅ Rebalanced';
+  if (message.startsWith('✅ Compound')) return '✅ Compound fertig';
+  if (message.startsWith('🔄')) return '🔄 Rebalance startet';
+  if (message.startsWith('🔁')) return '🔁 Compound startet';
+  if (message.startsWith('❌')) return '❌ Angehalten';
+  if (message.startsWith('⚠️') && message.includes('aus dem Bereich')) return '⚠️ Außerhalb der Range';
+  if (message.startsWith('⚠️')) return '⚠️ Achtung';
+  return 'Aero-Bot';
 }

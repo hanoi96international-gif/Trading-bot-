@@ -219,6 +219,8 @@ function fakeNative(contractsJson: string): void {
   w.__notifications = [];
   w.__cycles = { begin: 0, end: 0, summary: '' };
   w.__bot = { enabled: false, keepAwake: false };
+  // Updater.java: no update until the test looks for one
+  w.__update = { currentCode: 7, currentName: '1.0.0-test', notes: [], available: false, state: 'idle', progress: 0 };
   w.AeroNative = {
     storageGet: (key: string) => (key in store ? store[key] : null),
     storageSet: (key: string, value: string) => {
@@ -252,8 +254,10 @@ function fakeNative(contractsJson: string): void {
     },
     notify: (title: string, text: string) => w.__notifications.push(`${title}: ${text}`),
     backgroundStatus: () =>
-      JSON.stringify({ notifications: true, batteryOptimizationOff: false, exactAlarms: true, serviceRunning: w.__bot.enabled, sdk: 35 }),
-    requestNotifications: () => undefined,
+      JSON.stringify({ notifications: w.__notificationsOn !== false, batteryOptimizationOff: false, exactAlarms: true, serviceRunning: w.__bot.enabled, sdk: 35 }),
+    requestNotifications: () => {
+      w.__asked = 'benachrichtigungen';
+    },
     requestBatteryExemption: () => {
       w.__asked = 'akku';
     },
@@ -299,6 +303,28 @@ function fakeNative(contractsJson: string): void {
     toast: (text: string) => {
       w.__toasts = [...(w.__toasts ?? []), text];
     },
+    updateStatus: () => JSON.stringify(w.__update),
+    updateCheck: () => {
+      w.__update = { ...w.__update, state: 'checking' };
+      setTimeout(() => {
+        w.__update = {
+          ...w.__update,
+          state: 'idle',
+          available: true,
+          latestCode: 99,
+          latestName: '9.9.0',
+          size: 1_200_000,
+          notes: ['Neu: Update-Anzeige in der App', 'Fehler behoben'],
+          checkedAt: Date.now(),
+        };
+        w.aeroApp?.onUpdate?.();
+      }, 100);
+    },
+    updateInstall: () => {
+      w.__updateInstalls = (w.__updateInstalls ?? 0) + 1;
+      w.__update = { ...w.__update, state: 'downloading', progress: 40 };
+      setTimeout(() => w.aeroApp?.onUpdate?.(), 20);
+    },
   };
 }
 
@@ -339,6 +365,11 @@ page.on('console', (message: any) => {
   if (message.type() === 'error') pageErrors.push(message.text());
 });
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
+/** The tabs at the bottom of the app. */
+const gotoTab = async (label: string) => {
+  await page.locator('nav.tabbar').getByRole('tab', { name: label }).click();
+  await page.locator('nav.tabbar [aria-selected="true"]', { hasText: label }).waitFor();
+};
 const text = () => page.locator('main').innerText();
 async function until(what: string, check: () => Promise<boolean>, seconds = 120): Promise<void> {
   const started = Date.now();
@@ -382,7 +413,7 @@ assert.ok((await text()).includes('noch keine Position'));
 ok('Einrichtung über Seed-Phrase: Konto 3 gewählt, nur dessen Schlüssel gespeichert, Seed-Phrase nicht');
 
 // the local chain stands in for Base: its RPC URL goes into the network settings
-await page.getByRole('button', { name: 'Einstellungen' }).last().click();
+await gotoTab('Einstellungen');
 await page.getByRole('button', { name: 'Netzwerke einstellen' }).click();
 const networks = page.locator('.dialog');
 for (const name of ['Base', 'Ethereum', 'Robinhood Chain', 'Arbitrum', 'OP Mainnet', 'Ink', 'Arc']) {
@@ -399,6 +430,7 @@ ok('Netzwerke: alle Aero-Chains (auch Robinhood Chain und Arc), eigene RPC-URL j
 
 // ================================================================== position, APR, range
 console.log('\n=== Position hinzufügen, APR, Range ===');
+await gotoTab('Positionen');
 await page.getByPlaceholder('Nummer, z. B. 12345').fill(firstId.toString());
 await page.getByRole('button', { name: 'Hinzufügen' }).click();
 await page.getByText('Position hinzugefügt').waitFor({ timeout: 60_000 });
@@ -451,16 +483,18 @@ await dialog.getByRole('button', { name: 'Speichern' }).click();
 await card.getByRole('button', { name: 'Automatisch' }).click();
 await page.getByText('Automatisch handeln?').waitFor();
 await page.getByRole('button', { name: 'Ja, automatisch' }).click();
-await page.getByText('Schalte oben noch').waitFor();
+await page.getByText('Schalte unter „Übersicht“ noch').waitFor();
 ok('Einstellungen der Position gespeichert, Modus Automatisch erst nach Bestätigung');
 
 // ================================================================== bot on, out of range, rebalance
 console.log('\n=== Bot an, Preis verlässt die Range, Rebalance ===');
+await gotoTab('Übersicht');
 await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
 await until('erster Durchlauf', async () => (await page.evaluate(() => (window as any).__cycles.end)) > 0, 60);
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), true);
 assert.match(await page.evaluate(() => (window as any).__cycles.summary), /^1 Position · alle im Bereich · APR \d/, 'APR in der Benachrichtigung');
 assert.ok((await page.locator('header').innerText()).includes('Base'), 'Chain mit Guthaben im Kopf');
+await gotoTab('Positionen');
 const old = await positionOf(firstId);
 await moveTo(old.tickUpper + 300);
 const stateKey = `position/pos-8453-${firstId}`;
@@ -482,12 +516,14 @@ const now = await tick();
 assert.ok(fresh.tickLower <= now && now < fresh.tickUpper, 'neue Range enthält den Preis');
 assert.ok(fresh.tickUpper - fresh.tickLower >= 200 && fresh.tickUpper - fresh.tickLower <= 400, 'Breite ±1,5 % (≈ 300 Ticks)');
 await until('Karte nach Rebalance', async () => (await card.innerText()).includes(`vorher #${firstId}`), 30);
-await page.getByRole('button', { name: 'Verlauf' }).click().catch(() => undefined);
 await page.locator('summary', { hasText: 'Verlauf' }).click();
 await shot('4-nach-rebalance');
 const notes: string[] = await page.evaluate(() => (window as any).__notifications);
-assert.ok(notes.some((note) => note.includes('Rebalance')), 'Benachrichtigung zum Rebalance');
-ok(`Automatischer Rebalance aus der App: #${firstId} -> #${newId}, ±1,5 %, gestaked, Benachrichtigung`);
+const done = notes.find((note) => note.startsWith('✅ Rebalanced · '));
+assert.ok(done, `Benachrichtigung „Rebalanced“ (${notes.join(' | ')})`);
+assert.ok(done!.includes(`#${newId}`) && done!.includes('· Base: ✅ Rebalance fertig.'), done);
+assert.ok(notes.some((note) => note.startsWith('🔄 Rebalance startet · ')), 'Benachrichtigung beim Start');
+ok(`Automatischer Rebalance aus der App: #${firstId} -> #${newId}, ±1,5 %, gestaked, Benachrichtigung „${done!.split(':')[0]}“`);
 
 // ================================================================== compound
 console.log('\n=== Compound (gestaked: AERO -> Pool-Token) ===');
@@ -498,11 +534,13 @@ await provider.send('evm_setAutomine', [false]);
 await card.getByRole('button', { name: 'Jetzt compounden' }).click();
 await until('Compound offen', async () => Boolean(JSON.parse((await storage())[stateKey] ?? '{}').rebalance?.pendingTx), 60);
 await until('Compound in der Karte', async () => (await card.innerText()).includes('Compound läuft'), 30);
+await gotoTab('Übersicht');
 await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
 await page.getByText('Bot ausschalten?').waitFor();
 await page.locator('.dialog').getByRole('button', { name: 'Abbrechen' }).click();
 assert.equal(await page.locator('label.switch input').first().isChecked(), true, 'ohne Bestätigung bleibt der Bot an');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), true, 'Hintergrunddienst bleibt an');
+await gotoTab('Positionen');
 await card.getByRole('button', { name: 'Nur beobachten' }).click();
 await page.getByText('Auf „Nur beobachten“ stellen?').waitFor();
 await page.locator('.dialog').getByRole('button', { name: 'Abbrechen' }).click();
@@ -664,6 +702,47 @@ assert.deepEqual(added.range, { art: 'manuell', unten: 0.5, oben: 0.5 });
 await until('zweite Karte', async () => (await page.locator('section.position').count()) === 2, 30);
 ok(`Zurück in der App: Dialog für #${mintedId}, ±0,5 %, Automatisch – der Bot verwaltet sie`);
 
+// ================================================================== tabs
+console.log('\n=== Reiter ===');
+await gotoTab('Übersicht');
+const summary = page.locator('.summary-row');
+await until('Kurzliste', async () => (await summary.count()) === 2, 10);
+const overview = await page.locator('main').innerText();
+assert.ok(overview.includes('Zuletzt') && overview.includes('Compound'), 'die letzten Rebalances/Compounds auf der Übersicht');
+assert.equal(await page.locator('section.position').count(), 0, 'Positionskarten nur im Reiter „Positionen“');
+await shot('8-uebersicht');
+await summary.nth(1).click();
+await page.locator('nav.tabbar [aria-selected="true"]', { hasText: 'Positionen' }).waitFor();
+assert.equal(await page.evaluate(() => (window as any).aeroApp.onBack()), true, 'Zurück-Taste führt zur Übersicht');
+await summary.first().waitFor();
+assert.equal(await page.evaluate(() => (window as any).aeroApp.onBack()), false, 'auf der Übersicht schließt Zurück die App');
+await gotoTab('Verlauf');
+const history = page.locator('section', { hasText: 'Rebalances und Compounds' });
+const historyText = await history.innerText();
+assert.ok(historyText.includes(`#${firstId} → #${newId}`) && historyText.includes('Compound'), historyText);
+assert.ok((await page.locator('main').innerText()).includes('Protokoll'), 'Protokoll im Reiter Verlauf');
+await shot('9-verlauf');
+await gotoTab('Einstellungen');
+for (const label of ['Hintergrund und Berechtigungen', 'Bot und Telegram', 'Netzwerke', 'App', 'Wallet']) {
+  assert.ok((await page.locator('main').innerText()).includes(label), `Einstellungen: ${label}`);
+}
+await shot('10-einstellungen');
+// notifications off: the overview says so and asks
+await page.evaluate(() => {
+  (window as any).__notificationsOn = false;
+  (window as any).aeroApp.onResume();
+});
+await gotoTab('Übersicht');
+await page.getByText('Benachrichtigungen sind aus').waitFor();
+await page.getByRole('button', { name: 'Benachrichtigungen erlauben' }).click();
+assert.equal(await page.evaluate(() => (window as any).__asked), 'benachrichtigungen');
+await page.evaluate(() => {
+  (window as any).__notificationsOn = true;
+  (window as any).aeroApp.onResume();
+});
+await until('Hinweis weg', async () => (await page.getByText('Benachrichtigungen sind aus').count()) === 0, 10);
+ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit allen Rebalances und Protokoll, Einstellungen; Zurück-Taste; Hinweis, wenn Benachrichtigungen aus sind');
+
 // sign-in message (SIWE)
 const message = `aero.xyz wants you to sign in with your Ethereum account:\n${bot.address}\n\nNonce: 12345678`;
 const signature = await eth<string>('personal_sign', [`0x${Buffer.from(message).toString('hex')}`, bot.address]);
@@ -674,12 +753,40 @@ assert.ok(confirms[confirms.length - 1].lines[0].startsWith('aero.xyz wants you 
 await aero.close();
 ok('Anmelde-Nachricht: lesbar im Dialog, mit dem Schlüssel der App signiert');
 
+// ================================================================== update of the app
+console.log('\n=== Update der App ===');
+await gotoTab('Einstellungen');
+await page.getByRole('button', { name: 'Nach Updates suchen' }).click();
+await page.getByText('Version 9.9.0 ist da.', { exact: true }).waitFor({ timeout: 10_000 });
+assert.equal(await page.locator('nav.tabbar .tab-dot').count(), 1, 'Punkt am Reiter Einstellungen');
+await page.getByRole('button', { name: 'Zum Update' }).click();
+const updateCard = page.locator('section.update');
+await updateCard.waitFor();
+const updateText = await updateCard.innerText();
+assert.ok(updateText.includes('Version 9.9.0 ist da, du hast 1.0.0-test.'), updateText);
+assert.ok(updateText.includes('Neu: Update-Anzeige in der App'), 'Neuerungen in der Karte');
+await updateCard.getByRole('button', { name: 'Jetzt aktualisieren' }).click();
+const rebalanceOpen = page.getByRole('button', { name: 'Trotzdem aktualisieren' });
+if (await rebalanceOpen.isVisible()) await rebalanceOpen.click();
+await until('Download in der Karte', async () => (await updateCard.innerText()).includes('Lädt … 40 %'), 10);
+assert.equal(await page.evaluate(() => (window as any).__updateInstalls), 1, 'ein Download gestartet');
+assert.equal(await updateCard.getByRole('button', { name: 'Jetzt aktualisieren' }).isDisabled(), true, 'kein zweiter Download');
+await shot('7-update');
+await page.evaluate(() => {
+  const w = window as any;
+  w.__update = { ...w.__update, available: false, state: 'idle', progress: 0 };
+  w.aeroApp.onUpdate();
+});
+await until('Karte weg', async () => (await updateCard.count()) === 0, 10);
+ok('Update: „Nach Updates suchen“ findet Version 9.9.0, Karte mit Neuerungen, „Jetzt aktualisieren“ startet den Download');
+
 // ================================================================== restart of the app
 console.log('\n=== Neustart der App (Prozess beendet, Alarm startet sie neu) ===');
 await page.reload();
 await page.getByText('Bot im Hintergrund').waitFor();
-await until('Position nach Neustart', async () => /APR live/i.test(await page.locator('section.position').first().innerText()), 60);
 assert.equal(await page.locator('label.switch input').first().isChecked(), true, 'Bot läuft nach dem Neustart weiter');
+await gotoTab('Positionen');
+await until('Position nach Neustart', async () => /APR live/i.test(await page.locator('section.position').first().innerText()), 60);
 await shot('5-nach-neustart');
 ok('Nach dem Neustart: Schlüssel aus dem Tresor, Position und Einstellungen da, Bot läuft weiter');
 
@@ -696,12 +803,13 @@ assert.equal(await page.evaluate(() => (window as any).__bot.enabled), true, 'de
 await page.evaluate(() => localStorage.removeItem('__tresorKaputt'));
 await page.evaluate(() => (window as any).aeroApp.onAlarm());
 await page.getByText('Bot im Hintergrund').waitFor();
+await gotoTab('Positionen');
 await until('Position nach Erholung', async () => /APR live/i.test(await page.locator('section.position').first().innerText()), 60);
 ok('Tresor beim Start nicht lesbar: Bot bleibt an, der nächste Weckruf lädt den Schlüssel und macht weiter');
 
 // ================================================================== remove the wallet
 console.log('\n=== Wallet entfernen ===');
-await page.getByRole('button', { name: 'Einstellungen' }).last().click();
+await gotoTab('Einstellungen');
 await page.getByRole('button', { name: 'Wallet entfernen' }).click();
 await page.getByText('Wallet aus der App entfernen?').waitFor();
 await page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click();

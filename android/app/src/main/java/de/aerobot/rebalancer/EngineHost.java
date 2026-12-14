@@ -42,6 +42,8 @@ final class EngineHost {
     private MutableContextWrapper context;
     private WebView webView;
     private volatile Activity activity;
+    /** The app is on the screen (between onResume and onPause). */
+    private volatile boolean visible;
     private volatile boolean secure;
     /** The frame of the visible activity; the browser is drawn over the page in it. */
     private ViewGroup frame;
@@ -70,9 +72,18 @@ final class EngineHost {
         return vault;
     }
 
-    /** The visible activity, or null (any thread). */
+    /** The activity of the app, or null (any thread); it may be in the background, see {@link #visible()}. */
     Activity activity() {
         return activity;
+    }
+
+    /** True while the app is on the screen (any thread). */
+    boolean visible() {
+        return visible && activity != null;
+    }
+
+    void setVisible(boolean visible) {
+        this.visible = visible;
     }
 
     /** Creates and loads the page if it does not exist. */

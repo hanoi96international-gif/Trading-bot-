@@ -26,6 +26,7 @@ export interface Attrs {
   spellcheck?: boolean;
   role?: string;
   'aria-label'?: string;
+  'aria-selected'?: string;
   'data-id'?: string;
   onclick?: Handler<MouseEvent>;
   oninput?: Handler;

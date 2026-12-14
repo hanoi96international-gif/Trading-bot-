@@ -4,7 +4,7 @@ import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import type { PnlValue } from '../pnl.ts';
 import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
-import type { AppPlatform } from './device.ts';
+import type { AppPlatform, UpdateStatus } from './device.ts';
 import {
   type Child,
   amount,
@@ -37,6 +37,14 @@ const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Au
 const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
 const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
 const AERO_URL = 'https://aero.xyz';
+
+type Tab = 'start' | 'positionen' | 'verlauf' | 'einstellungen';
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: 'start', label: 'Übersicht', icon: '🏠' },
+  { id: 'positionen', label: 'Positionen', icon: '💧' },
+  { id: 'verlauf', label: 'Verlauf', icon: '🕘' },
+  { id: 'einstellungen', label: 'Einstellungen', icon: '⚙️' },
+];
 /** Start of the warning before something stops an open rebalance or compound; the caller says until when. */
 const OPEN_OPERATION_WARNING =
   'Gerade läuft ein Rebalance oder Compound. Er bleibt dann an dieser Stelle stehen: schon abgezogene Token liegen im Wallet,';
@@ -72,8 +80,16 @@ export class AppUi {
   private adding = false;
   /** The app's browser covers the page: dialogs wait until it is closed. */
   private browserOpen = false;
+  /** "Nach Updates suchen" was tapped: its answer comes as a message. */
+  private checkingUpdate = false;
+  private lastUpdateMessage?: string;
   /** Positions opened in the browser whose settings the user has not chosen yet. */
   private readonly newPositions: string[] = [];
+  private tab: Tab = 'start';
+  /** Element to scroll to after the next render (a position card). */
+  private scrollTarget?: string;
+  /** The app asked for the notification permission once in this run. */
+  private notificationsAsked = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -87,6 +103,8 @@ export class AppUi {
 
   showSetup(): void {
     this.stopTimers();
+    this.tab = 'start';
+    this.main.classList.remove('with-tabs');
     this.closeDialog(false);
     this.engine = undefined;
     this.hooks.platform.setSecure(true);
@@ -219,10 +237,13 @@ export class AppUi {
     if (!engine || isEditing(document.activeElement, this.main)) return;
     const status = engine.status();
     const background = this.hooks.platform.backgroundStatus();
+    const update = this.hooks.platform.updateStatus();
     const settings = this.hooks.settings;
     const signature = JSON.stringify([
+      this.tab,
       status,
       background,
+      update,
       settings.running,
       settings.keepAwake,
       settings.intervalSeconds,
@@ -235,22 +256,313 @@ export class AppUi {
     this.signature = signature;
     const scroll = window.scrollY;
     clear(this.main);
-    append(this.main, [
-      this.header(status),
-      this.aeroCard(status),
-      this.backgroundCard(status),
-      this.totalCard(status),
-      ...status.slots.map((slot) => this.slotCard(slot)),
-      this.addCard(),
-      this.logCard(status),
+    this.main.classList.add('with-tabs');
+    let content: Child[];
+    switch (this.tab) {
+      case 'positionen':
+        content = [
+          pageHeader('Positionen'),
+          ...status.slots.map((slot) => this.slotCard(slot)),
+          this.aeroCard(status),
+          this.addCard(),
+        ];
+        break;
+      case 'verlauf':
+        content = [pageHeader('Verlauf'), this.historyCard(status), this.logCard(status)];
+        break;
+      case 'einstellungen':
+        content = [pageHeader('Einstellungen'), this.backgroundCard(status, false), ...this.settingsCards(status, update)];
+        break;
+      default:
+        content = [
+          this.header(status),
+          update ? this.updateCard(update, status) : null,
+          this.notificationCard(),
+          this.backgroundCard(status, true),
+          this.positionsSummary(status),
+          this.recentCard(status),
+          this.aeroCard(status),
+          this.totalCard(status),
+        ];
+    }
+    append(this.main, [...content, this.tabBar(status, update)]);
+    const target = this.scrollTarget ? document.getElementById(this.scrollTarget) : null;
+    this.scrollTarget = undefined;
+    if (target) target.scrollIntoView();
+    else window.scrollTo(0, scroll);
+  }
+
+  /** Switches to a tab (from its button, the overview or after a new position). */
+  private showTab(tab: Tab, scrollTo?: string): void {
+    const changed = tab !== this.tab;
+    this.tab = tab;
+    this.scrollTarget = scrollTo;
+    if (changed && !scrollTo) window.scrollTo(0, 0);
+    this.render(true);
+    if (changed && !scrollTo) window.scrollTo(0, 0);
+  }
+
+  private tabBar(status: EngineStatus, update: UpdateStatus | undefined): HTMLElement {
+    const background = this.hooks.platform.backgroundStatus();
+    // a dot where something needs a look: a position with a problem, an update or a missing permission
+    const attention: Record<Tab, boolean> = {
+      start: false,
+      positionen: status.slots.some((slot) => slot.error || slot.bot?.paused),
+      verlauf: false,
+      einstellungen:
+        Boolean(update?.available) ||
+        Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
+    };
+    return h(
+      'nav',
+      { class: 'tabbar', role: 'tablist', 'aria-label': 'Bereiche' },
+      ...TABS.map((tab) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            class: tab.id === this.tab ? 'active' : '',
+            'aria-selected': String(tab.id === this.tab),
+            onclick: () => this.showTab(tab.id),
+          },
+          h('span', { class: 'tab-icon' }, tab.icon),
+          h('span', { class: 'tab-label' }, tab.label),
+          attention[tab.id] ? h('span', { class: 'tab-dot' }) : null,
+        ),
+      ),
+    );
+  }
+
+  /** All positions in short: tap one to see it in the tab "Positionen". */
+  private positionsSummary(status: EngineStatus): HTMLElement {
+    const card = h(
+      'section',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'row space' },
+        h('h2', {}, 'Positionen'),
+        status.slots.length ? h('button', { type: 'button', class: 'link', onclick: () => this.showTab('positionen') }, 'Alle ansehen') : null,
+      ),
+    );
+    if (!status.slots.length) {
+      card.appendChild(
+        h(
+          'p',
+          { class: 'small muted' },
+          'Noch keine Position. Lege eine im Browser auf aero.xyz an (unten „Öffnen“) oder füge unter „Positionen“ eine vorhandene hinzu.',
+        ),
+      );
+      return card;
+    }
+    for (const slot of status.slots) {
+      const view = slot.bot?.position;
+      const current = view?.apr?.current;
+      const apr = current?.earning === 'aero' ? current.aero : current?.earning === 'gebuehren' ? current.fees : undefined;
+      const value = view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : '';
+      card.appendChild(
+        h(
+          'button',
+          { type: 'button', class: 'summary-row', onclick: () => this.showTab('positionen', `slot-${slot.id}`) },
+          h(
+            'span',
+            { class: 'summary-main' },
+            h('strong', {}, view ? `${view.token0}/${view.token1} ${slot.label}` : slot.label),
+            h('span', { class: 'small muted' }, `${slot.chainName} · ${MODE_LABELS[slot.settings.mode]}`),
+          ),
+          h(
+            'span',
+            { class: 'summary-side' },
+            badge(slot),
+            h('span', { class: 'small muted' }, [value, apr !== undefined ? `APR ${percent(apr)}` : ''].filter(Boolean).join(' · ')),
+          ),
+        ),
+      );
+    }
+    return card;
+  }
+
+  /** Rebalances and compounds of all positions, newest first. */
+  private historyEntries(status: EngineStatus): { slot: SlotStatus; entry: BotStatus['history'][number] }[] {
+    const all: { slot: SlotStatus; entry: BotStatus['history'][number] }[] = [];
+    for (const slot of status.slots) for (const entry of slot.bot?.history ?? []) all.push({ slot, entry });
+    return all.sort((a, b) => b.entry.at - a.entry.at);
+  }
+
+  private historyLine(slot: SlotStatus, entry: BotStatus['history'][number]): HTMLElement {
+    const pair = slot.bot?.position ? `${slot.bot.position.token0}/${slot.bot.position.token1} · ` : '';
+    return h(
+      'li',
+      {},
+      h('span', { class: 'when' }, dateTime(entry.at)),
+      ' ',
+      h('strong', {}, `${entry.kind === 'compound' ? 'Compound' : 'Rebalance'}${entry.manual ? ' (von Hand)' : ''}`),
+      ` ${pair}${slot.chainName}: `,
+      entry.kind === 'compound' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`,
+      entry.kind !== 'compound' && entry.priceLower !== undefined ? ` (${price(entry.priceLower)} – ${price(entry.priceUpper)})` : '',
+    );
+  }
+
+  /** The last three on the overview. */
+  private recentCard(status: EngineStatus): HTMLElement | null {
+    const entries = this.historyEntries(status).slice(0, 3);
+    if (!entries.length) return null;
+    return h(
+      'section',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'row space' },
+        h('h2', {}, 'Zuletzt'),
+        h('button', { type: 'button', class: 'link', onclick: () => this.showTab('verlauf') }, 'Ganzer Verlauf'),
+      ),
+      h('ul', { class: 'history' }, ...entries.map(({ slot, entry }) => this.historyLine(slot, entry))),
+    );
+  }
+
+  private historyCard(status: EngineStatus): HTMLElement {
+    const entries = this.historyEntries(status);
+    return h(
+      'section',
+      { class: 'card' },
+      h('h2', {}, 'Rebalances und Compounds'),
+      entries.length
+        ? h('ul', { class: 'history' }, ...entries.slice(0, 100).map(({ slot, entry }) => this.historyLine(slot, entry)))
+        : h(
+            'p',
+            { class: 'small muted' },
+            'Noch keine. Sobald der Bot eine Position rebalanced oder compoundet, steht es hier, und du bekommst eine Benachrichtigung aufs Handy.',
+          ),
+    );
+  }
+
+  /** Without notifications the user does not learn that a position was rebalanced. */
+  private notificationCard(): HTMLElement | null {
+    const background = this.hooks.platform.backgroundStatus();
+    if (!background || background.notifications) return null;
+    return h(
+      'section',
+      { class: 'card warn-card' },
+      h('h2', {}, 'Benachrichtigungen sind aus'),
+      h(
+        'p',
+        { class: 'small' },
+        'Ohne sie erfährst du nicht, wenn der Bot rebalanced, compoundet oder ein Problem hat.',
+      ),
+      h('button', { type: 'button', class: 'primary', onclick: () => this.hooks.platform.requestNotifications() }, 'Benachrichtigungen erlauben'),
+    );
+  }
+
+  /** Once per run, when the bot starts to act: the system question for notifications (or their settings). */
+  private askNotifications(): void {
+    const background = this.hooks.platform.backgroundStatus();
+    if (!background || background.notifications || this.notificationsAsked) return;
+    this.notificationsAsked = true;
+    this.hooks.platform.requestNotifications();
+  }
+
+  /** Tab "Einstellungen": bot and Telegram, networks, app version and updates, wallet. */
+  private settingsCards(status: EngineStatus, update: UpdateStatus | undefined): HTMLElement[] {
+    const settings = this.hooks.settings;
+    const removeWallet = h('button', { type: 'button', class: 'danger' }, 'Wallet entfernen');
+    removeWallet.addEventListener('click', () => {
+      const open = this.engine?.rebalanceOpen();
+      this.confirm(
+        'Wallet aus der App entfernen?',
+        'Der Schlüssel wird von diesem Handy gelöscht und alle Positionen werden aus der App entfernt. Positionen und Guthaben auf der Chain bleiben, wie sie sind.' +
+          (open ? ' Achtung: Gerade läuft ein Rebalance oder Compound. Was schon abgezogen ist, bleibt dann in der Wallet, bis du es selbst wieder einzahlst.' : ''),
+        'Entfernen',
+        async () => {
+          try {
+            await this.hooks.removeWallet();
+            this.toast('Wallet entfernt.');
+          } catch (error) {
+            this.toast(errorText(error), true);
+          }
+        },
+      );
+    });
+    const checked = update?.checkedAt ? ` · zuletzt geprüft ${dateTime(update.checkedAt)}` : '';
+    return [
       h(
         'section',
-        { class: 'card row space' },
-        h('button', { type: 'button', class: 'secondary', onclick: () => this.settingsDialog() }, 'Einstellungen'),
-        h('span', { class: 'small muted' }, `Version ${this.hooks.platform.appVersion()}`),
+        { class: 'card' },
+        h('h2', {}, 'Bot und Telegram'),
+        h(
+          'p',
+          { class: 'small muted' },
+          `Prüft alle ${num(settings.intervalSeconds, 0)} s, höchstens ${settings.maxRebalancesPerDay || 'beliebig viele'} Rebalances in 24 h. Telegram: ${
+            settings.telegramToken && settings.telegramChatId ? 'eingerichtet' : 'aus'
+          }.`,
+        ),
+        h('button', { type: 'button', class: 'secondary', onclick: () => this.settingsDialog() }, 'Bot und Telegram einstellen'),
       ),
-    ]);
-    window.scrollTo(0, scroll);
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', {}, 'Netzwerke'),
+        h(
+          'p',
+          { class: 'small muted' },
+          'RPC-URL und höchste Gasgebühr je Chain. Eine eigene RPC-URL (Alchemy, QuickNode o. ä.) ist zuverlässiger als die öffentliche.',
+        ),
+        h('button', { type: 'button', class: 'secondary', onclick: () => this.networksDialog() }, 'Netzwerke einstellen'),
+      ),
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', {}, 'App'),
+        h(
+          'p',
+          { class: 'small muted' },
+          `Version ${this.hooks.platform.appVersion()}${update?.available ? ` · Version ${update.latestName ?? ''} ist da` : ''}${checked}`,
+        ),
+        update
+          ? h(
+              'div',
+              { class: 'actions' },
+              update.available
+                ? h('button', { type: 'button', class: 'primary', onclick: () => this.showTab('start') }, 'Zum Update')
+                : null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'secondary',
+                  disabled: update.state !== 'idle' && update.state !== 'permission',
+                  onclick: () => {
+                    this.checkingUpdate = true;
+                    this.hooks.platform.updateCheck();
+                    this.toast('Suche nach Updates …');
+                  },
+                },
+                update.state === 'checking' ? 'Suche …' : 'Nach Updates suchen',
+              ),
+            )
+          : null,
+      ),
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', {}, 'Wallet'),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'link break',
+            title: 'Adresse kopieren',
+            onclick: () => {
+              this.hooks.platform.copyText(status.address);
+              this.toast('Adresse kopiert.');
+            },
+          },
+          status.address,
+        ),
+        h('p', { class: 'small muted' }, 'Tippen kopiert die Adresse. Der Schlüssel lässt sich nicht anzeigen.'),
+        removeWallet,
+      ),
+    ];
   }
 
   private header(status: EngineStatus): HTMLElement {
@@ -293,6 +605,91 @@ export class AppUi {
     );
   }
 
+  /** A new version of the app: what is new and one button; download, checks and installer come from Updater.java. */
+  private updateCard(update: UpdateStatus, status: EngineStatus): HTMLElement | null {
+    if (!update.available) return null;
+    const busy = update.state === 'checking' || update.state === 'downloading' || update.state === 'installing';
+    const notes = update.notes.length ? h('ul', { class: 'notes small' }, ...update.notes.map((note) => h('li', {}, note))) : null;
+    let progress: HTMLElement | null = null;
+    if (update.state === 'downloading') {
+      const fill = h('div', { class: 'fill' });
+      // CSSOM, not a style attribute: the page's CSP allows no inline styles
+      fill.style.width = `${Math.max(2, Math.min(100, update.progress))}%`;
+      progress = h(
+        'div',
+        { class: 'progress small' },
+        `Lädt … ${update.progress} %${update.size ? ` von ${(update.size / 1_048_576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB` : ''}`,
+        h('div', { class: 'bar' }, fill),
+      );
+    } else if (update.state === 'installing') {
+      progress = h('div', { class: 'progress small' }, 'Geprüft. Android fragt jetzt, ob die App aktualisiert werden soll: „Aktualisieren“ bzw. „Installieren“ tippen.');
+    } else if (update.state === 'permission') {
+      progress = h(
+        'div',
+        { class: 'progress small' },
+        'Einmalig: In den Einstellungen „Apps aus dieser Quelle installieren“ für Aero-Bot erlauben und zurück in die App. Dann geht das Update von selbst weiter.',
+      );
+    }
+    return h(
+      'section',
+      { class: 'card update' },
+      h(
+        'div',
+        { class: 'row space' },
+        h('h2', {}, 'Update verfügbar'),
+        h(
+          'button',
+          { type: 'button', class: 'primary', disabled: busy, onclick: () => this.installUpdate(status) },
+          'Jetzt aktualisieren',
+        ),
+      ),
+      h('p', {}, `Version ${update.latestName ?? '?'} ist da, du hast ${update.currentName}.`),
+      notes,
+      progress,
+      update.error ? h('p', { class: 'error small' }, update.error) : null,
+      h(
+        'p',
+        { class: 'small muted' },
+        'Die App lädt die neue Version von GitHub, prüft Prüfsumme und Signatur und übergibt sie an Android. Einstellungen, Schlüssel und Positionen bleiben; die App startet neu und der Bot läuft danach von selbst weiter.',
+      ),
+    );
+  }
+
+  private installUpdate(status: EngineStatus): void {
+    const open = status.slots.filter((slot) => this.engine?.positionRebalanceOpen(slot.id)).map((slot) => slot.label);
+    const go = () => {
+      this.hooks.platform.updateInstall();
+      this.update(true);
+    };
+    if (!open.length) {
+      go();
+      return;
+    }
+    this.confirm(
+      'Gerade läuft ein Rebalance',
+      `Bei ${open.join(', ')} ist ein Rebalance oder Compound noch nicht fertig. Das Update startet die App neu; der Bot macht danach an derselben Stelle weiter. Sicherer ist es, ihn erst fertig laufen zu lassen.`,
+      'Trotzdem aktualisieren',
+      go,
+    );
+  }
+
+  /** Updater.java changed something: show it; the answer to "Nach Updates suchen" as a message. */
+  updateChanged(): void {
+    const update = this.hooks.platform.updateStatus();
+    if (update && update.state === 'idle') {
+      if (this.checkingUpdate) {
+        this.checkingUpdate = false;
+        if (update.error) this.toast(update.error, true);
+        else if (update.available) this.toast(`Version ${update.latestName ?? ''} ist da.`);
+        else if (update.message) this.toast(update.message);
+      } else if (update.message && update.message !== this.lastUpdateMessage) {
+        this.toast(update.message);
+      }
+      this.lastUpdateMessage = update.message;
+    }
+    this.update(true);
+  }
+
   /** The way to aero.xyz: open positions there with this wallet, they come into the app by themselves. */
   private aeroCard(status: EngineStatus): HTMLElement {
     return h(
@@ -319,13 +716,15 @@ export class AppUi {
     this.hooks.platform.openBrowser(url);
   }
 
-  private backgroundCard(status: EngineStatus): HTMLElement {
+  /** Overview (`compact`): the switch and what is missing. Settings: permissions, keep awake, manufacturer hint. */
+  private backgroundCard(status: EngineStatus, compact: boolean): HTMLElement {
     const settings = this.hooks.settings;
     const background = this.hooks.platform.backgroundStatus();
     const running = h('input', { type: 'checkbox', checked: settings.running, 'aria-label': 'Bot im Hintergrund' });
     const setRunning = (on: boolean) =>
       this.act(() => {
         this.hooks.setRunning(on);
+        if (on) this.askNotifications();
         return on
           ? 'Der Bot läuft jetzt im Hintergrund, auch wenn die App geschlossen ist.'
           : 'Bot ist aus: es wird nichts mehr geprüft oder gesendet.';
@@ -347,26 +746,38 @@ export class AppUi {
         return awake.checked ? 'Das Handy bleibt wach, solange der Bot läuft.' : 'Das Handy darf wieder schlafen.';
       });
     });
-    const card = h(
-      'section',
-      { class: 'card' },
-      switchRow('Bot im Hintergrund', running),
-      h(
-        'p',
-        { class: 'small muted' },
-        settings.running
-          ? `Prüft alle ${num(settings.intervalSeconds, 0)} s über WLAN oder mobile Daten, auch bei geschlossener App. Letzte Prüfung: ${time(status.lastCycleAt)}.`
-          : 'Aus: es wird nichts geprüft und nichts gesendet. Die Anzeige liest nur die Daten.',
-      ),
-    );
-    if (background) {
-      append(card, [
-        permissionRow('Benachrichtigungen', background.notifications, 'Erlauben', () => this.hooks.platform.requestNotifications()),
-        permissionRow('Akku-Optimierung aus (läuft auch im Standby)', background.batteryOptimizationOff, 'Ausschalten', () =>
-          this.hooks.platform.requestBatteryExemption(),
+    const permissions = background
+      ? [
+          { label: 'Benachrichtigungen', ok: background.notifications, action: 'Erlauben', run: () => this.hooks.platform.requestNotifications() },
+          {
+            label: 'Akku-Optimierung aus (läuft auch im Standby)',
+            ok: background.batteryOptimizationOff,
+            action: 'Ausschalten',
+            run: () => this.hooks.platform.requestBatteryExemption(),
+          },
+          { label: 'Genaue Weckzeiten', ok: background.exactAlarms, action: 'Erlauben', run: () => this.hooks.platform.requestExactAlarms() },
+        ]
+      : [];
+    if (compact) {
+      // the notifications have their own card above
+      const missing = permissions.filter((entry) => !entry.ok && entry.label !== 'Benachrichtigungen');
+      return h(
+        'section',
+        { class: 'card' },
+        switchRow('Bot im Hintergrund', running),
+        h(
+          'p',
+          { class: 'small muted' },
+          settings.running
+            ? `Prüft alle ${num(settings.intervalSeconds, 0)} s über WLAN oder mobile Daten, auch bei geschlossener App. Letzte Prüfung: ${time(status.lastCycleAt)}.`
+            : 'Aus: es wird nichts geprüft und nichts gesendet. Die Anzeige liest nur die Daten.',
         ),
-        permissionRow('Genaue Weckzeiten', background.exactAlarms, 'Erlauben', () => this.hooks.platform.requestExactAlarms()),
-      ]);
+        ...missing.map((entry) => permissionRow(entry.label, entry.ok, entry.action, entry.run)),
+      );
+    }
+    const card = h('section', { class: 'card' }, h('h2', {}, 'Hintergrund und Berechtigungen'));
+    if (background) {
+      append(card, permissions.map((entry) => permissionRow(entry.label, entry.ok, entry.action, entry.run)));
     }
     append(card, [
       switchRow('Handy wach halten', awake),
@@ -408,7 +819,7 @@ export class AppUi {
     const title = view ? `${slot.label} · ${view.token0}/${view.token1}` : slot.label;
     const card = h(
       'section',
-      { class: 'card position' },
+      { class: 'card position', id: `slot-${slot.id}` },
       h('div', { class: 'row space' }, h('h2', {}, title), badge(slot)),
       h('p', { class: 'small muted chain-name' }, slot.chainName),
     );
@@ -860,6 +1271,9 @@ export class AppUi {
           }
           const mode = auto.checked ? 'automatisch' : 'beobachten';
           engine.updatePosition(slot.id, { range, stake: stake.value, compoundHours: Number(compound.value), mode });
+          this.tab = 'positionen';
+          this.scrollTarget = `slot-${slot.id}`;
+          if (mode === 'automatisch') this.askNotifications();
           if (mode === 'automatisch' && !this.hooks.settings.running) {
             this.hooks.setRunning(true);
             this.toast('Gespeichert. Der Bot läuft jetzt im Hintergrund und kümmert sich um die Position.');
@@ -880,26 +1294,23 @@ export class AppUi {
     const several = status.chains.length > 1;
     const labels = new Map(status.slots.map((slot) => [slot.id, several ? `${slot.label} (${slot.chainName})` : slot.label]));
     const entries = this.hooks.log.since(0).slice(-this.logShown).reverse();
-    const list = h('ul', { class: 'log' }, ...entries.map((entry) => logLine(entry, labels)));
     return h(
       'section',
       { class: 'card' },
-      this.details(
-        'protokoll',
-        'Protokoll',
-        list,
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'link',
-            onclick: () => {
-              this.logShown += 100;
-              this.render(true);
-            },
+      h('h2', {}, 'Protokoll'),
+      h('p', { class: 'small muted' }, 'Jeder Schritt des Bots und des Browsers, das Neueste oben.'),
+      h('ul', { class: 'log' }, ...entries.map((entry) => logLine(entry, labels))),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'link',
+          onclick: () => {
+            this.logShown += 100;
+            this.render(true);
           },
-          'Ältere Einträge',
-        ),
+        },
+        'Ältere Einträge',
       ),
     );
   }
@@ -1189,26 +1600,8 @@ export class AppUi {
         message.textContent = errorText(error);
       }
     });
-    const removeWallet = h('button', { type: 'button', class: 'danger' }, 'Wallet entfernen');
-    removeWallet.addEventListener('click', () => {
-      const open = this.engine?.rebalanceOpen();
-      this.confirm(
-        'Wallet aus der App entfernen?',
-        'Der Schlüssel wird von diesem Handy gelöscht und alle Positionen werden aus der App entfernt. Positionen und Guthaben auf der Chain bleiben, wie sie sind.' +
-          (open ? ' Achtung: Gerade läuft ein Rebalance oder Compound. Was schon abgezogen ist, bleibt dann in der Wallet, bis du es selbst wieder einzahlst.' : ''),
-        'Entfernen',
-        async () => {
-          try {
-            await this.hooks.removeWallet();
-            this.toast('Wallet entfernt.');
-          } catch (error) {
-            this.toast(errorText(error), true);
-          }
-        },
-      );
-    });
     this.openDialog(
-      'Einstellungen',
+      'Bot und Telegram',
       [
         h('label', { class: 'field' }, 'Prüfintervall in Sekunden (30 bis 3600)', interval),
         h('label', { class: 'field' }, 'Höchstens Rebalances in 24 h (0 = kein Limit)', perDay),
@@ -1216,12 +1609,6 @@ export class AppUi {
         h('label', { class: 'field' }, 'Telegram-Chat-ID (optional)', chat),
         h('div', { class: 'actions' }, test),
         message,
-        h('h3', {}, 'Netzwerke'),
-        h('p', { class: 'small muted' }, 'RPC-URL und höchste Gasgebühr je Chain. Eine eigene RPC-URL (Alchemy, QuickNode o. ä.) ist zuverlässiger als die öffentliche.'),
-        h('button', { type: 'button', class: 'secondary', onclick: () => this.networksDialog() }, 'Netzwerke einstellen'),
-        h('h3', {}, 'Wallet'),
-        h('p', { class: 'small muted break' }, this.engine?.address ?? ''),
-        removeWallet,
       ],
       'Speichern',
       () => {
@@ -1346,9 +1733,15 @@ export class AppUi {
 
   /** Back button of the phone: closes an open dialog. True if there was one. */
   back(): boolean {
-    if (!this.dialog) return false;
-    this.closeDialog(true);
-    return true;
+    if (this.dialog) {
+      this.closeDialog(true);
+      return true;
+    }
+    if (this.engine && this.tab !== 'start') {
+      this.showTab('start');
+      return true;
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------- helpers
@@ -1356,7 +1749,8 @@ export class AppUi {
   private setMode(id: string, mode: string): void {
     this.act(() => {
       this.engine!.updatePosition(id, { mode });
-      if (mode === 'automatisch' && !this.hooks.settings.running) return 'Modus gespeichert. Schalte oben noch „Bot im Hintergrund“ ein.';
+      if (mode === 'automatisch') this.askNotifications();
+      if (mode === 'automatisch' && !this.hooks.settings.running) return 'Modus gespeichert. Schalte unter „Übersicht“ noch „Bot im Hintergrund“ ein.';
       return 'Modus gespeichert.';
     });
   }
@@ -1364,7 +1758,7 @@ export class AppUi {
   /** Actions that send transactions need the running bot. */
   private botRunning(): boolean {
     if (this.hooks.settings.running) return true;
-    this.toast('Schalte zuerst oben „Bot im Hintergrund“ ein.', true);
+    this.toast('Schalte zuerst unter „Übersicht“ „Bot im Hintergrund“ ein.', true);
     return false;
   }
 
@@ -1463,6 +1857,10 @@ function permissionRow(label: string, ok: boolean, action: string, onClick: () =
     h('span', {}, label),
     ok ? null : h('button', { type: 'button', class: 'small-button', onclick: onClick }, action),
   );
+}
+
+function pageHeader(title: string): HTMLElement {
+  return h('header', { class: 'top' }, h('h1', {}, title));
 }
 
 function badge(slot: SlotStatus): HTMLElement {

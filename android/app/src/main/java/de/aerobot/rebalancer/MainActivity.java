@@ -34,7 +34,16 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        host.setVisible(true);
         host.onResume();
+        Updater.onResume(this);
+        Updater.checkIfDue(this, Updater.CHECK_ON_OPEN_MS);
+    }
+
+    @Override
+    protected void onPause() {
+        host.setVisible(false);
+        super.onPause();
     }
 
     @Override

@@ -18,6 +18,8 @@ interface AppApi {
   walletRequest?(id: number, origin: string, request: string): void;
   /** The browser was closed (back to the app). */
   onBrowserClosed?(): void;
+  /** Updater.java: new version found, download progress, installer answer. */
+  onUpdate?(): void;
 }
 
 declare global {
@@ -212,6 +214,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     onBack: () => ui.back(),
     walletRequest,
     onBrowserClosed: () => ui.browserClosed(),
+    onUpdate: () => ui.updateChanged(),
   };
   window.addEventListener('error', (event) => {
     log.push('warnung', undefined, `Fehler in der App: ${event.message}`);

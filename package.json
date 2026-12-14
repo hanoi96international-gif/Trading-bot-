@@ -14,7 +14,8 @@
     "test": "tsx --test test/*.test.ts",
     "e2e": "tsx e2e/lokaler-test.ts",
     "build:web": "node scripts/build-web.mjs",
-    "test:app": "tsx e2e/app-test.ts"
+    "test:app": "tsx e2e/app-test.ts",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "ethers": "6.17.0",

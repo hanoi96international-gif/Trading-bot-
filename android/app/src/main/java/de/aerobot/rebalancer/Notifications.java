@@ -12,6 +12,8 @@ import android.os.Build;
 final class Notifications {
     private static final String SERVICE = "dienst";
     private static final String ALERTS = "meldungen";
+    private static final String UPDATES = "updates";
+    private static final int UPDATE_ID = 50;
     private static int nextId = 100;
 
     private Notifications() {}
@@ -23,8 +25,11 @@ final class Notifications {
         service.setShowBadge(false);
         NotificationChannel alerts = new NotificationChannel(ALERTS, "Meldungen", NotificationManager.IMPORTANCE_HIGH);
         alerts.setDescription("Rebalance, Compound, Warnungen und Fehler");
+        NotificationChannel updates = new NotificationChannel(UPDATES, "Updates", NotificationManager.IMPORTANCE_DEFAULT);
+        updates.setDescription("Neue Version der App verfügbar");
         manager.createNotificationChannel(service);
         manager.createNotificationChannel(alerts);
+        manager.createNotificationChannel(updates);
     }
 
     static Notification service(Context context, String text) {
@@ -54,6 +59,20 @@ final class Notifications {
                 .build();
         context.getSystemService(NotificationManager.class).notify(nextId++, notification);
         if (nextId > 10_000) nextId = 100;
+    }
+
+    /** New version of the app; tapping opens the app (or `action`, e.g. the installer). One at a time. */
+    static void update(Context context, String title, String text, PendingIntent action) {
+        createChannels(context);
+        Notification notification = new Notification.Builder(context, UPDATES)
+                .setSmallIcon(R.drawable.ic_stat_bot)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setCategory(Notification.CATEGORY_RECOMMENDATION)
+                .setContentIntent(action != null ? action : openApp(context))
+                .build();
+        context.getSystemService(NotificationManager.class).notify(UPDATE_ID, notification);
     }
 
     private static PendingIntent openApp(Context context) {

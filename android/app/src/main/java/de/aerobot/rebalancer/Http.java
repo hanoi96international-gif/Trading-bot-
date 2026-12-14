@@ -66,7 +66,7 @@ final class Http {
         }
     }
 
-    private static String describe(Exception e) {
+    static String describe(Exception e) {
         if (e instanceof UnknownHostException) return "Adresse nicht gefunden (kein Internet?)";
         if (e instanceof SocketTimeoutException) return "Zeitüberschreitung";
         if (e instanceof ConnectException) return "Verbindung abgelehnt";

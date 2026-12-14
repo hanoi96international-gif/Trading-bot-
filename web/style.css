@@ -620,7 +620,8 @@ summary {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  z-index: 10;
+  /* above the tab bar */
+  z-index: 30;
 }
 
 .dialog {
@@ -733,7 +734,7 @@ summary {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 16px;
+  bottom: 84px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -756,4 +757,141 @@ summary {
 .toast.bad {
   background: #4a1f24;
   color: #ffd1d1;
+}
+
+.card.update {
+  border-color: var(--accent);
+}
+
+.notes {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.notes li {
+  margin: 2px 0;
+}
+
+.progress .bar {
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.progress .fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.version {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+/* tabs at the bottom */
+.screen.with-tabs {
+  padding-bottom: 96px;
+}
+
+.tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  background: #12151b;
+  border-top: 1px solid var(--line);
+}
+
+.tabbar button {
+  position: relative;
+  flex: 1;
+  max-width: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 2px;
+  min-height: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.tabbar button.active {
+  color: var(--text);
+  background: rgba(79, 140, 255, 0.16);
+}
+
+/* a dialog covers everything; the tab bar would only be in the way */
+body.modal .tabbar {
+  display: none;
+}
+
+.tab-icon {
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.tab-dot {
+  position: absolute;
+  top: 4px;
+  right: calc(50% - 20px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+/* positions in short on the overview */
+.summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 0;
+  min-height: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+}
+
+.summary-main,
+.summary-side {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.summary-side {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.history .when {
+  color: var(--muted);
+}
+
+.card.warn-card {
+  border-color: var(--warn);
+}
+
+.summary-side .small {
+  white-space: nowrap;
 }

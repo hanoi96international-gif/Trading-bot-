@@ -11,6 +11,28 @@ export interface BackgroundStatus {
   sdk: number;
 }
 
+/** Update of the app from GitHub (Updater.java). */
+export interface UpdateStatus {
+  currentCode: number;
+  currentName: string;
+  latestCode?: number;
+  latestName?: string;
+  /** What is new, a few lines. */
+  notes: string[];
+  /** Size of the APK in bytes. */
+  size?: number;
+  /** Last successful look (ms). */
+  checkedAt?: number;
+  /** A newer version for this phone is there. */
+  available: boolean;
+  /** permission: waits for "Apps aus dieser Quelle installieren"; installing: the Android installer has it. */
+  state: 'idle' | 'checking' | 'downloading' | 'installing' | 'permission';
+  /** Download in percent. */
+  progress: number;
+  error?: string;
+  message?: string;
+}
+
 /** The private key of the bot wallet, encrypted on the phone. */
 export interface KeyVault {
   load(): string | undefined;
@@ -44,6 +66,12 @@ export interface AppPlatform extends Platform {
   walletConfirm(request: ConfirmRequest): Promise<boolean>;
   /** Short message at the bottom of the screen (also over the browser). */
   toast(text: string): void;
+  /** Update state, undefined where the app cannot update itself. */
+  updateStatus(): UpdateStatus | undefined;
+  /** Looks for a new version now; the answer comes through aeroApp.onUpdate. */
+  updateCheck(): void;
+  /** Downloads, checks and installs the new version (the user confirms in the Android installer). */
+  updateInstall(): void;
 }
 
 /** What the Java side offers (android/app/src/main/java/.../NativeBridge.java). */
@@ -74,6 +102,9 @@ export interface AeroNativeBridge {
   /** Answers later through window.__aeroConfirm(id, approved). */
   walletConfirm(id: number, request: string): void;
   toast(text: string): void;
+  updateStatus?(): string;
+  updateCheck?(): void;
+  updateInstall?(): void;
 }
 
 type HttpCallback = (id: number, status: number, body: string | null, error: string | null) => void;
@@ -192,5 +223,15 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
         }
       }),
     toast: (text) => bridge.toast(text),
+    updateStatus: () => {
+      if (typeof bridge.updateStatus !== 'function') return undefined;
+      try {
+        return JSON.parse(bridge.updateStatus()) as UpdateStatus;
+      } catch {
+        return undefined;
+      }
+    },
+    updateCheck: () => bridge.updateCheck?.(),
+    updateInstall: () => bridge.updateInstall?.(),
   };
 }
