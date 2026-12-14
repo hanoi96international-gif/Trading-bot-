@@ -29,7 +29,17 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (14.12.2026, Version 1.7.0)
+## Stand und offene Punkte (14.12.2026, Version 1.7.1)
+
+**1.7.1** (versionCode 18): Logos (Wunsch des Nutzers: „Alle Logos müssen eingearbeitet werden“). Token-, Chain-
+und DEX-Logos als data:-URLs in `src/app/logo-data.ts` (147 KB, erzeugt von `scripts/logos.mjs` aus `@web3icons/core`
+4.0.62, Variante „background“, und AERO/VIRTUAL/MORPHO von trustwallet/assets als 64-px-WebP; beide MIT).
+`src/app/logos.ts`: `tokenAvatar(symbol, chainId?)` (Logo mit Chain-Abzeichen, sonst Zeichen/Buchstabe),
+`pairLogos`, `inlineLogo(chainLogoUrl|dexLogoUrl)`. Eingebaut in Wallet-Liste, Kurzliste, Positionskarte (Kopf),
+Pool-Finder-Zeilen, beste Pools, Chain-Pillen im Kopf, DEXe-Auswahl und -Karten, aero.xyz-Karte. Logos werden nach
+**Symbol** gewählt (Aliase wie WETH→ETH, USDbC→USDC); ein fremder Token mit Symbol „USDC“ bekäme das USDC-Logo.
+Fehlende Logos (z. B. wstETH, weETH, LBTC, ZORA) in `scripts/logos.mjs` ergänzen, wenn eine Quelle da ist.
+
 
 Veröffentlicht ist **1.7.0** (versionCode 17): die offenen Punkte 3 und 5 aus 1.6.0 (Wallet ausbauen, Pool-Finder
 ausbauen) und der Wunsch des Nutzers „Die Rewards müssen immer direkt ins Auge stechen und nicht zusammengeklappt“.

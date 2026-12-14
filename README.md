@@ -463,7 +463,11 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Kurs ab und zeigt, was du etwa und mindestens bekommst, welcher Pool und das höchste Gas; bei deutlich weniger Wert
   als eingesetzt kommt eine Warnung. Freigegeben wird nur der getauschte Betrag. ETH wird vorher in WETH
   umgewandelt bzw. danach zurück. Gibt der Pool weniger als das Minimum, bricht die Chain den Tausch ab.
-- **Token-Zeichen:** ETH Ξ, Dollar-Stablecoins $, USDT ₮, DAI ◈, EURC €, BTC ₿ in ihren üblichen Farben.
+- **Logos** (ab 1.7.1): Token (ETH, USDC, USDT, DAI, EURC, cbBTC, WBTC, AERO, CAKE, UNI, OP, ARB, XRP und weitere),
+  Chains (Base, Ethereum, Arbitrum, OP Mainnet, Ink, Robinhood Chain, Arc und die übrigen Chains des Pool-Finders) und
+  DEXe (Aero, Uniswap, PancakeSwap …) stehen in der Wallet (mit kleinem Chain-Logo am Token), bei den Positionen, im
+  Pool-Finder und im Reiter DEXe. Die Logos sind in der App enthalten, sie lädt dafür nichts aus dem Netz. Ein Token
+  ohne Logo bekommt ein Zeichen (Ξ, $, ₮, ◈, €, ₿) oder seinen Anfangsbuchstaben.
 - **Letzte Transaktionen** (ab 1.7.0): Überweisungen, Tausche und neue Positionen aus der App mit Status;
   antippen öffnet den Block-Explorer. Sie liegen nur auf dem Handy (höchstens 50).
 
@@ -750,7 +754,9 @@ Signaturen in `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test
 Wallet und App-Sperre: `src/app/wallet-home.ts` liest Guthaben und baut Überweisungen (Prüfungen, Gas, Signieren
 unter der Nonce-Sperre der Chain); `src/app/trader.ts` tauscht (bester direkter Pool aller DEXe) und legt Positionen
 aus dem Pool-Finder an (Verhältnis-Tausch wie beim Rebalance, Mint mit Mindestmengen, Staken), beides unter derselben
-Sperre; `src/app/wallet-history.ts` hält die letzten Transaktionen der Wallet; `AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
+Sperre; `src/app/wallet-history.ts` hält die letzten Transaktionen der Wallet; `src/app/logos.ts` zeigt die Logos aus
+`src/app/logo-data.ts`. Die Datei erzeugt `scripts/logos.mjs` aus dem npm-Paket `@web3icons/core` und einigen Logos
+von github.com/trustwallet/assets (beide MIT), als data:-URLs (die Oberfläche lädt keine Bilder aus dem Netz); `AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
 (Fingerabdruck, Gesicht oder PIN; Android 8 und 9: PIN-Bildschirm des Systems).
 
 Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz, app.uniswap.org und pancakeswap.finance. Vor jeder Seite setzt

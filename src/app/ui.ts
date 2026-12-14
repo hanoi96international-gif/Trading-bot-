@@ -44,6 +44,7 @@ import {
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, SlotStatus } from './engine.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts } from './log-text.ts';
+import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
 import { DEFAULT_SLIPPAGE, type CreatePlan, type PoolInfo, type SwapPlan, TradeError, Trader, keyLabel } from './trader.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount } from './wallet-home.ts';
@@ -522,7 +523,11 @@ export class AppUi {
         if (list) list.replaceWith(this.poolResults(state.pools));
       }, 250);
     });
-    search.addEventListener('change', () => set({ query: search.value }));
+    // leaving the field fires change: redraw only if the typing has not been applied yet, else the button the user
+    // just tapped would be replaced under the finger and the tap lost
+    search.addEventListener('change', () => {
+      if (search.value !== filter.query) set({ query: search.value });
+    });
     const chains = [...new Set(state.pools.map((pool) => pool.chain))].sort((a, b) => a.localeCompare(b));
     const dexes = [...new Set(state.pools.map((pool) => pool.dex))].sort((a, b) => a.localeCompare(b));
     const select = (label: string, value: string, options: [string, string][], onPick: (value: string) => void) =>
@@ -675,7 +680,13 @@ export class AppUi {
         'div',
         { class: 'pool-head' },
         h('span', { class: 'pool-rank' }, `${rank}`),
-        h('div', { class: 'pool-name' }, h('strong', {}, pool.pair), h('span', { class: 'small muted' }, `${pool.dex} · ${pool.chain}`)),
+        pairLogos(pairSymbols(pool.pair)),
+        h(
+          'div',
+          { class: 'pool-name' },
+          h('strong', {}, pool.pair),
+          h('span', { class: 'small muted logo-line' }, inlineLogo(dexLogoUrl(pool.dex)), inlineLogo(chainLogoUrl(pool.chain)), `${pool.dex} · ${pool.chain}`),
+        ),
         h('div', { class: 'pool-apr' }, h('strong', { class: 'good' }, percent(pool.apy)), h('span', { class: 'small muted' }, 'APR')),
       ),
       h(
@@ -729,6 +740,7 @@ export class AppUi {
             this.showTab('pools');
           },
         },
+        best ? pairLogos(pairSymbols(best.pair), 'small') : null,
         h('span', { class: 'summary-main' }, h('strong', {}, CATEGORY_NAMES[category]), h('span', { class: 'small muted' }, best ? `${best.pair} · ${best.dex} · ${best.chain}` : 'nichts gefunden')),
         h('span', { class: 'summary-side' }, steady !== undefined ? h('strong', {}, percent(steady)) : null),
       );
@@ -778,6 +790,7 @@ export class AppUi {
         h(
           'button',
           { type: 'button', class: 'summary-row', onclick: () => this.showTab(tabOf(slot), `slot-${slot.id}`) },
+          view ? pairLogos([view.token0, view.token1], 'small') : null,
           h(
             'span',
             { class: 'summary-main' },
@@ -787,7 +800,7 @@ export class AppUi {
               ? h(
                   'span',
                   { class: 'summary-rewards' },
-                  icon('gift'),
+                  view?.staked && tokenLogoUrl(view.rewardSymbol ?? 'AERO') ? inlineLogo(tokenLogoUrl(view.rewardSymbol ?? 'AERO')) : icon('gift'),
                   `${open.label} ${open.value !== undefined ? money(open.value, open.unit) : 'nicht lesbar'}`,
                 )
               : null,
@@ -1040,7 +1053,7 @@ export class AppUi {
     const balances = this.balances;
     const rows = h('ul', { class: 'wallet-tokens' });
     for (const token of balances?.tokens ?? []) {
-      const avatar = tokenAvatar(token.symbol);
+      const avatar = tokenAvatar(token.symbol, token.chainId);
       rows.appendChild(
         h(
           'li',
@@ -1326,6 +1339,19 @@ export class AppUi {
     );
     const message = h('p', { class: 'error small' });
     const chosen = () => tokens[Number(from.value)]!;
+    // logos of the two tokens above the fields (a select cannot show pictures)
+    const preview = h('div', { class: 'trade-preview' });
+    const showPreview = () => {
+      clear(preview);
+      const token = chosen();
+      const target = to.selectedOptions[0];
+      const targetSymbol = to.value === 'custom' ? '?' : (target?.textContent ?? '');
+      append(preview, [
+        h('span', { class: 'trade-token' }, tokenAvatar(token.symbol, token.chainId), h('strong', {}, token.symbol)),
+        h('span', { class: 'trade-arrow', 'aria-hidden': 'true' }, icon('chevron')),
+        h('span', { class: 'trade-token' }, tokenAvatar(targetSymbol, token.chainId), h('strong', {}, targetSymbol)),
+      ]);
+    };
     const fillTargets = () => {
       const token = chosen();
       const chainId = token.chainId;
@@ -1348,6 +1374,7 @@ export class AppUi {
             const option = [...to.options].find((entry) => entry.value === address);
             if (option && meta) option.textContent = meta.symbol;
             else option?.remove();
+            showPreview();
           })
           .catch(() => undefined);
       }
@@ -1356,6 +1383,7 @@ export class AppUi {
       const preferred = [...to.options].find((option) => option.value !== 'native' && option.value !== 'custom') ?? to.options[0];
       if (preferred) to.value = preferred.value;
       syncCustom();
+      showPreview();
     };
     const syncCustom = () => customField.classList.toggle('hidden', to.value !== 'custom');
     // Android's WebView sends input, some pickers only change: rebuild the targets once per choice
@@ -1368,8 +1396,12 @@ export class AppUi {
     };
     from.addEventListener('change', fromChanged);
     from.addEventListener('input', fromChanged);
-    to.addEventListener('change', syncCustom);
-    to.addEventListener('input', syncCustom);
+    for (const event of ['change', 'input']) {
+      to.addEventListener(event, () => {
+        syncCustom();
+        showPreview();
+      });
+    }
     const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
     max.addEventListener('click', async () => {
       const token = chosen();
@@ -1386,6 +1418,7 @@ export class AppUi {
     this.openDialog(
       'Tauschen',
       [
+        preview,
         h('label', { class: 'field' }, h('span', {}, 'Von (Token und Chain)'), from),
         h('div', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row-input' }, amountInput, max)),
         h('label', { class: 'field' }, h('span', {}, 'Zu'), to),
@@ -1520,7 +1553,7 @@ export class AppUi {
       return h(
         'div',
         { class: 'field' },
-        h('span', {}, `${symbol} (im Wallet ${formatAmount(balance, decimals)})`),
+        h('span', { class: 'logo-line' }, tokenAvatar(symbol), `${symbol} (im Wallet ${formatAmount(balance, decimals)})`),
         h('div', { class: 'row-input' }, input, max),
       );
     };
@@ -1528,6 +1561,7 @@ export class AppUi {
     this.openDialog(
       `Position anlegen · ${pool.pair}`,
       [
+        h('div', { class: 'trade-preview' }, pairLogos(pairSymbols(pool.pair)), h('span', { class: 'logo-line small muted' }, inlineLogo(dexLogoUrl(pool.dex)), inlineLogo(chainLogoUrl(pool.chain)), `${pool.dex} · ${pool.chain}`)),
         h(
           'p',
           { class: 'small muted' },
@@ -1732,6 +1766,7 @@ export class AppUi {
           'span',
           { class: `chain ${state}`, title: `${chain.error ?? (chain.connected ? 'verbunden' : 'verbindet …')}${gas}` },
           h('span', { class: `dot ${state}` }),
+          inlineLogo(chainLogoUrl(chain.id)),
           chain.name,
         ),
       );
@@ -1867,6 +1902,7 @@ export class AppUi {
               this.render(true);
             },
           },
+          inlineLogo(dexLogoUrl(dex)),
           dexInfo(dex).name,
         ),
       );
@@ -1885,7 +1921,7 @@ export class AppUi {
       h(
         'div',
         { class: 'row space' },
-        h('h2', {}, info.name),
+        h('h2', { class: 'logo-title' }, inlineLogo(dexLogoUrl(dex)), info.name),
         h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser(info.url) }, 'Öffnen'),
       ),
       h(
@@ -1913,7 +1949,7 @@ export class AppUi {
       h(
         'div',
         { class: 'row space' },
-        h('h2', {}, 'aero.xyz'),
+        h('h2', { class: 'logo-title' }, inlineLogo(dexLogoUrl('aero')), 'aero.xyz'),
         h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser() }, 'Öffnen'),
       ),
       h(
@@ -2150,11 +2186,18 @@ export class AppUi {
       h(
         'div',
         { class: 'position-head' },
+        view ? pairLogos([view.token0, view.token1]) : null,
         h(
           'div',
           { class: 'position-title' },
           h('h2', {}, view ? `${view.token0}/${view.token1}` : slot.label),
-          h('span', { class: 'small muted' }, [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`].filter(Boolean).join(' · ')),
+          h(
+            'span',
+            { class: 'small muted logo-line' },
+            inlineLogo(dexLogoUrl(slotDex(slot.settings))),
+            inlineLogo(chainLogoUrl(slot.chainId)),
+            [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`].filter(Boolean).join(' · '),
+          ),
         ),
         badge(slot),
       ),
@@ -3633,7 +3676,11 @@ function rewardsHero(view: PositionView): HTMLElement | null {
   return h(
     'div',
     { class: 'rewards-hero' },
-    h('span', { class: 'rewards-icon', 'aria-hidden': 'true' }, icon('gift')),
+    view.staked && tokenLogoUrl(view.rewardSymbol ?? 'AERO')
+      ? tokenAvatar(view.rewardSymbol ?? 'AERO')
+      : !view.staked
+        ? pairLogos([view.token0, view.token1], 'small')
+        : h('span', { class: 'rewards-icon', 'aria-hidden': 'true' }, icon('gift')),
     h(
       'div',
       { class: 'rewards-main' },
@@ -3733,54 +3780,3 @@ function brand(text: string): HTMLElement {
   return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }), text);
 }
 
-/** Round sign of a token: its usual colour and mark (Ξ for ETH, $ for USDC …), else its first letter. */
-function tokenAvatar(symbol: string): HTMLElement {
-  const marks: Record<string, string> = {
-    ETH: 'Ξ',
-    WETH: 'Ξ',
-    USDC: '$',
-    USDBC: '$',
-    'USDC.E': '$',
-    USDT: '₮',
-    USDT0: '₮',
-    DAI: '◈',
-    USDS: '$',
-    EURC: '€',
-    BTC: '₿',
-    WBTC: '₿',
-    CBBTC: '₿',
-    TBTC: '₿',
-    XRP: '✕',
-  };
-  const mark = marks[symbol.toUpperCase()] ?? symbol.replace(/^(W|cb)(?=[A-Z])/, '').slice(0, 1).toUpperCase();
-  const avatar = h('span', { class: `token-avatar${marks[symbol.toUpperCase()] ? ' token-mark' : ''}`, 'data-initial': mark, 'aria-hidden': 'true' });
-  avatar.style.background = tokenColor(symbol);
-  return avatar;
-}
-
-/** Colour of a token's round sign in the wallet list (the usual colours of the big tokens, others from the name). */
-function tokenColor(symbol: string): string {
-  const known: Record<string, string> = {
-    ETH: '#627eea',
-    WETH: '#627eea',
-    USDC: '#2775ca',
-    USDT: '#26a17b',
-    EURC: '#3b6fd8',
-    DAI: '#f4b731',
-    CBBTC: '#f7931a',
-    WBTC: '#f7931a',
-    BTC: '#f7931a',
-    AERO: '#1a5cff',
-    VELO: '#e3342f',
-    OP: '#ff0420',
-    ARB: '#28a0f0',
-    XRP: '#4b5563',
-    POL: '#8247e5',
-    BNB: '#f0b90b',
-  };
-  const hit = known[symbol.toUpperCase()];
-  if (hit) return hit;
-  let hash = 0;
-  for (const char of symbol) hash = (hash * 31 + char.charCodeAt(0)) % 360;
-  return `hsl(${hash}, 45%, 42%)`;
-}
