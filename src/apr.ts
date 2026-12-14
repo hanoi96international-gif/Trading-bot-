@@ -33,6 +33,8 @@ export const REWARD_TOKENS: Record<string, string> = {
   '42161': '0x436a085B2751cB87db270FFa66f8d698F87bEC82',
   '1': '0x9e148C5716b5aAdCFD3B71cEAE9EE7a9e22C29E2',
   '57073': '0x9e148C5716b5aAdCFD3B71cEAE9EE7a9e22C29E2',
+  '4663': '0x9e148C5716b5aAdCFD3B71cEAE9EE7a9e22C29E2',
+  '5042': '0x20077cC0d5E385A0Fe9C91bbC7DC744f51559307',
 };
 
 /** Emission and fee rates of a pool, raw token units per second. */

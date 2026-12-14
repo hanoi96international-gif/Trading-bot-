@@ -3,12 +3,18 @@ import { test } from 'node:test';
 import { memoryStorage } from '../src/app/platform.ts';
 import {
   ValidationError,
+  applyChainPatch,
   applyGlobalPatch,
   applySlotPatch,
   defaultSettings,
+  knownChainIds,
   loadSettings,
+  maxGasOf,
   newSlot,
+  parseChainId,
   parsePositionId,
+  resolveLegacyChain,
+  rpcUrlOf,
   saveSettings,
   slotConfig,
 } from '../src/app/settings.ts';
@@ -21,7 +27,8 @@ const CONTRACTS = {
 };
 
 test('new positions start in observe mode, with the start range and daily compounding', () => {
-  const slot = newSlot('123');
+  const slot = newSlot('8453', '123');
+  assert.equal(slot.id, 'pos-8453-123');
   assert.equal(slot.mode, 'beobachten');
   assert.deepEqual(slot.range, { art: 'start' });
   assert.equal(slot.compoundHours, 24);
@@ -30,10 +37,12 @@ test('new positions start in observe mode, with the start range and daily compou
   assert.equal(cfg.range, undefined);
   assert.equal(cfg.compoundHours, 24);
   assert.equal(cfg.positionId, 123n);
+  assert.equal(cfg.rpcUrl, 'https://mainnet.base.org');
+  assert.equal(cfg.maxGasGwei, 1);
 });
 
 test('slot changes are checked and applied all or nothing', () => {
-  const slot = newSlot('7');
+  const slot = newSlot('4663', '7');
   applySlotPatch(slot, { mode: 'automatisch', range: { art: 'manuell', unten: '0,5', oben: 0.5 }, compoundHours: 12 });
   assert.equal(slot.mode, 'automatisch');
   assert.deepEqual(slot.range, { art: 'manuell', unten: 0.5, oben: 0.5 });
@@ -53,20 +62,12 @@ test('slot changes are checked and applied all or nothing', () => {
   assert.deepEqual(slot.range, { art: 'start' });
 });
 
-test('global settings: RPC URL, Telegram and limits are validated', () => {
+test('global settings: Telegram and limits are validated', () => {
   const settings = defaultSettings();
-  applyGlobalPatch(settings, { rpcUrl: ' https://mainnet.optimism.io ', intervalSeconds: '90', running: true });
-  assert.equal(settings.rpcUrl, 'https://mainnet.optimism.io');
+  applyGlobalPatch(settings, { intervalSeconds: '90', running: true });
   assert.equal(settings.intervalSeconds, 90);
   assert.equal(settings.running, true);
-  assert.throws(() => applyGlobalPatch(settings, { rpcUrl: 'javascript:alert(1)' }), ValidationError);
-  // unencrypted only to an own node at home
-  assert.throws(() => applyGlobalPatch(settings, { rpcUrl: 'http://mainnet.base.org' }), /Heimnetz/);
-  assert.throws(() => applyGlobalPatch(settings, { rpcUrl: 'http://8.8.8.8:8545' }), /Heimnetz/);
-  for (const local of ['http://127.0.0.1:8545', 'http://192.168.1.20:8545', 'http://node.local:8545', 'http://[::1]:8545']) {
-    applyGlobalPatch(settings, { rpcUrl: local });
-    assert.equal(settings.rpcUrl, local);
-  }
+  assert.throws(() => applyGlobalPatch(settings, { rpcUrl: 'https://mainnet.optimism.io' }), ValidationError);
   assert.throws(() => applyGlobalPatch(settings, { intervalSeconds: 5 }), ValidationError);
   assert.throws(() => applyGlobalPatch(settings, { telegramToken: 'abc' }), ValidationError);
   applyGlobalPatch(settings, { telegramToken: '123456:AAHabcdefghijklmnopqrstuv', telegramChatId: '-1001' });
@@ -75,10 +76,79 @@ test('global settings: RPC URL, Telegram and limits are validated', () => {
   assert.equal(settings.telegramToken, undefined);
 });
 
+test('every Aero chain has a public RPC; own RPC URL and gas limit per chain', () => {
+  const settings = defaultSettings();
+  assert.deepEqual(knownChainIds(settings), ['8453', '1', '4663', '42161', '10', '57073', '5042']);
+  assert.equal(rpcUrlOf(settings, '4663'), 'https://rpc.mainnet.chain.robinhood.com');
+  assert.equal(maxGasOf(settings, '1'), 5);
+  assert.equal(maxGasOf(settings, '5042'), 0);
+
+  applyChainPatch(settings, '4663', { rpcUrl: ' https://robinhood.example.com/v1/key ', maxGasGwei: '0,5' });
+  assert.equal(rpcUrlOf(settings, '4663'), 'https://robinhood.example.com/v1/key');
+  assert.equal(maxGasOf(settings, '4663'), 0.5);
+  assert.equal(rpcUrlOf(settings, '8453'), 'https://mainnet.base.org');
+  assert.throws(() => applyChainPatch(settings, '4663', { rpcUrl: 'javascript:alert(1)' }), ValidationError);
+  // unencrypted only to an own node at home
+  assert.throws(() => applyChainPatch(settings, '8453', { rpcUrl: 'http://mainnet.base.org' }), /Heimnetz/);
+  assert.throws(() => applyChainPatch(settings, '8453', { rpcUrl: 'http://8.8.8.8:8545' }), /Heimnetz/);
+  for (const local of ['http://127.0.0.1:8545', 'http://192.168.1.20:8545', 'http://node.local:8545', 'http://[::1]:8545']) {
+    applyChainPatch(settings, '8453', { rpcUrl: local });
+    assert.equal(rpcUrlOf(settings, '8453'), local);
+  }
+  // empty: back to the defaults, nothing stored
+  applyChainPatch(settings, '4663', { rpcUrl: '', maxGasGwei: '' });
+  applyChainPatch(settings, '8453', { rpcUrl: '' });
+  assert.deepEqual(settings.chains, {});
+
+  // a local test chain is known once it has an RPC URL
+  assert.throws(() => parseChainId(settings, '31337'), ValidationError);
+  applyChainPatch(settings, '31337', { rpcUrl: 'http://127.0.0.1:8545' });
+  assert.equal(parseChainId(settings, '31337'), '31337');
+  assert.throws(() => applyChainPatch(settings, '31337', { rpcUrl: '' }), ValidationError);
+  assert.equal(parseChainId(settings, ' 4663'), '4663');
+});
+
+test('settings of version 1 (one network for everything) are taken over', () => {
+  const v1 = {
+    version: 1,
+    running: true,
+    rpcUrl: 'https://mainnet.optimism.io',
+    intervalSeconds: 120,
+    maxGasGwei: 2,
+    maxRebalancesPerDay: 3,
+    keepAwake: false,
+    telegramChatId: '42',
+    slots: [{ id: 'pos-77', positionId: '77', mode: 'automatisch', range: { art: 'manuell', unten: 1, oben: 2 }, stake: 'ja', compoundHours: 6, waitMinutes: 5, slippagePercent: 0.5, addedAt: 1 }],
+  };
+  const storage = memoryStorage({ einstellungen: JSON.stringify(v1) });
+  const loaded = loadSettings(storage);
+  assert.equal(loaded.version, 2);
+  assert.equal(loaded.running, true);
+  assert.equal(loaded.intervalSeconds, 120);
+  assert.equal(loaded.telegramChatId, '42');
+  assert.deepEqual(loaded.chains, { '10': { maxGasGwei: 2 } });
+  // the id stays, the bot state stored under it stays the position's
+  assert.equal(loaded.slots[0]!.id, 'pos-77');
+  assert.equal(loaded.slots[0]!.chainId, '10');
+  assert.equal(loaded.slots[0]!.mode, 'automatisch');
+  assert.equal(loaded.legacyRpcUrl, undefined);
+
+  // an own RPC URL: its chain is asked later
+  const own = loadSettings(memoryStorage({ einstellungen: JSON.stringify({ ...v1, rpcUrl: 'https://base.example.com/key', maxGasGwei: 1 }) }));
+  assert.equal(own.slots[0]!.chainId, '');
+  assert.equal(own.legacyRpcUrl, 'https://base.example.com/key');
+  assert.equal(slotConfig(own, own.slots[0]!, CONTRACTS).rpcUrl, 'https://base.example.com/key');
+  resolveLegacyChain(own, '8453');
+  assert.equal(own.slots[0]!.chainId, '8453');
+  assert.deepEqual(own.chains, { '8453': { rpcUrl: 'https://base.example.com/key' } });
+  assert.equal(own.legacyRpcUrl, undefined);
+  assert.equal(slotConfig(own, own.slots[0]!, CONTRACTS).rpcUrl, 'https://base.example.com/key');
+});
+
 test('stored settings of an older version get the new fields', () => {
   const storage = memoryStorage();
   const settings = defaultSettings();
-  settings.slots.push(newSlot('5'));
+  settings.slots.push(newSlot('8453', '5'));
   saveSettings(storage, settings);
   const stored = JSON.parse(storage.get('einstellungen')!);
   delete stored.slots[0].compoundHours;

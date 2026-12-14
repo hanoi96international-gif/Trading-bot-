@@ -1,4 +1,5 @@
-// Settings of the app: network, notifications, limits and one entry per managed position.
+// Settings of the app: networks, notifications, limits and one entry per managed position.
+import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER, type Config, type StakeMode } from '../config.ts';
 import { parseDecimal } from '../numbers.ts';
 import type { KeyValueStorage } from './platform.ts';
@@ -14,6 +15,8 @@ export type RangeSetting = { art: 'start' } | { art: 'manuell'; unten: number; o
 
 export interface SlotSettings {
   id: string;
+  /** Chain of the position (decimal chain id); '' for a position of version 1 until its chain is known. */
+  chainId: string;
   /** Number of the position the user added. After rebalances the bot manages its successors. */
   positionId: string;
   mode: SlotMode;
@@ -26,18 +29,29 @@ export interface SlotSettings {
   addedAt: number;
 }
 
+/** Own settings for one chain; unset values are the chain's defaults (chains.ts). */
+export interface ChainSettings {
+  /** Own RPC URL instead of the public one. */
+  rpcUrl?: string;
+  /** Highest base fee in gwei for a rebalance or compound (0: no limit). */
+  maxGasGwei?: number;
+}
+
 export interface AppSettings {
-  version: 1;
+  version: 2;
   /** The bot runs in the background (Android: foreground service and alarms). */
   running: boolean;
-  rpcUrl: string;
   telegramToken?: string;
   telegramChatId?: string;
   intervalSeconds: number;
-  maxGasGwei: number;
   maxRebalancesPerDay: number;
   /** Android: keep the processor awake while the bot runs (reacts at once even in deep sleep, uses more battery). */
   keepAwake: boolean;
+  /** By chain id. Positions can be on several chains at once. */
+  chains: Record<string, ChainSettings>;
+  /** Own RPC URL of version 1 (one network for everything): its chain is asked at the next connection. */
+  legacyRpcUrl?: string;
+  legacyMaxGasGwei?: number;
   slots: SlotSettings[];
 }
 
@@ -67,30 +81,23 @@ export function loadContracts(storage: KeyValueStorage): ContractSettings {
 
 export class ValidationError extends Error {}
 
-export const NETWORKS = [
-  { name: 'Base', rpcUrl: 'https://mainnet.base.org' },
-  { name: 'OP Mainnet', rpcUrl: 'https://mainnet.optimism.io' },
-  { name: 'Arbitrum', rpcUrl: 'https://arb1.arbitrum.io/rpc' },
-  { name: 'Ethereum', rpcUrl: 'https://ethereum-rpc.publicnode.com' },
-  { name: 'Ink', rpcUrl: 'https://rpc-gel.inkonchain.com' },
-];
-
 export function defaultSettings(): AppSettings {
   return {
-    version: 1,
+    version: 2,
     running: false,
-    rpcUrl: NETWORKS[0]!.rpcUrl,
     intervalSeconds: 60,
-    maxGasGwei: 1,
     maxRebalancesPerDay: 6,
     keepAwake: false,
+    chains: {},
     slots: [],
   };
 }
 
-export function newSlot(positionId: string): SlotSettings {
+export function newSlot(chainId: string, positionId: string): SlotSettings {
   return {
-    id: `pos-${positionId}`,
+    // position numbers repeat across chains (every chain has its own position manager)
+    id: `pos-${chainId}-${positionId}`,
+    chainId,
     positionId,
     mode: 'beobachten',
     range: { art: 'start' },
@@ -106,11 +113,91 @@ export function loadSettings(storage: KeyValueStorage): AppSettings {
   const text = storage.get(SETTINGS_KEY);
   if (text === undefined) return defaultSettings();
   const parsed = JSON.parse(text) as Partial<AppSettings>;
-  if (parsed.version !== 1) throw new Error('Unbekanntes Format der gespeicherten Einstellungen.');
+  const version = (parsed as { version?: unknown }).version;
+  if (version === 1) return fromVersion1(parsed as unknown as SettingsV1);
+  if (version !== 2) throw new Error('Unbekanntes Format der gespeicherten Einstellungen.');
   const settings = { ...defaultSettings(), ...parsed } as AppSettings;
   // positions saved by an older version lack newer fields
-  settings.slots = settings.slots.map((slot) => ({ ...newSlot(slot.positionId), ...slot }));
+  settings.slots = settings.slots.map((slot) => ({ ...newSlot(slot.chainId, slot.positionId), ...slot }));
   return settings;
+}
+
+/** Settings of app version 1.0: one network (RPC URL) and one gas limit for all positions. */
+interface SettingsV1 {
+  running?: boolean;
+  rpcUrl?: string;
+  telegramToken?: string;
+  telegramChatId?: string;
+  intervalSeconds?: number;
+  maxGasGwei?: number;
+  maxRebalancesPerDay?: number;
+  keepAwake?: boolean;
+  slots?: (Partial<SlotSettings> & { id: string; positionId: string })[];
+}
+
+function fromVersion1(old: SettingsV1): AppSettings {
+  const settings = defaultSettings();
+  for (const key of ['running', 'telegramToken', 'telegramChatId', 'intervalSeconds', 'maxRebalancesPerDay', 'keepAwake'] as const) {
+    if (old[key] !== undefined) (settings as unknown as Record<string, unknown>)[key] = old[key];
+  }
+  const known = CHAINS.find((chain) => sameUrl(chain.rpcUrl, old.rpcUrl));
+  let chainId = '';
+  if (known) {
+    chainId = known.id;
+    if (old.maxGasGwei !== undefined && old.maxGasGwei !== known.maxGasGwei) settings.chains[chainId] = { maxGasGwei: old.maxGasGwei };
+  } else if (old.rpcUrl) {
+    // an own RPC URL: which chain it serves is asked when the app connects (resolveLegacyChain)
+    settings.legacyRpcUrl = old.rpcUrl;
+    settings.legacyMaxGasGwei = old.maxGasGwei;
+  }
+  // the slots keep their ids, so their bot state (stored under the id) stays theirs
+  settings.slots = (old.slots ?? []).map((slot) => ({ ...newSlot(chainId, slot.positionId), ...slot, chainId }));
+  return settings;
+}
+
+/** The own RPC URL of version 1 serves `chainId`: it becomes that chain's RPC, its positions get the chain. */
+export function resolveLegacyChain(settings: AppSettings, chainId: string): void {
+  const url = settings.legacyRpcUrl;
+  if (!url) return;
+  const own: ChainSettings = { ...settings.chains[chainId] };
+  if (!sameUrl(url, chainInfo(chainId)?.rpcUrl)) own.rpcUrl = url;
+  const maxGas = settings.legacyMaxGasGwei;
+  if (maxGas !== undefined && maxGas !== chainInfo(chainId)?.maxGasGwei) own.maxGasGwei = maxGas;
+  if (own.rpcUrl !== undefined || own.maxGasGwei !== undefined) settings.chains[chainId] = own;
+  for (const slot of settings.slots) if (!slot.chainId) slot.chainId = chainId;
+  delete settings.legacyRpcUrl;
+  delete settings.legacyMaxGasGwei;
+}
+
+function sameUrl(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return false;
+  return a.trim().replace(/\/+$/, '').toLowerCase() === b.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+/** RPC URL for a chain: the own one, or the chain's public one. */
+export function rpcUrlOf(settings: AppSettings, chainId: string): string {
+  const url = settings.chains[chainId]?.rpcUrl ?? chainInfo(chainId)?.rpcUrl;
+  if (!url) throw new ValidationError(`Für ${chainLabel(chainId)} ist keine RPC-URL eingestellt.`);
+  return url;
+}
+
+export function maxGasOf(settings: AppSettings, chainId: string): number {
+  return settings.chains[chainId]?.maxGasGwei ?? chainInfo(chainId)?.maxGasGwei ?? 0;
+}
+
+/** Aero's chains and the ones with an own RPC URL (a local test chain). */
+export function knownChainIds(settings: AppSettings): string[] {
+  const ids = CHAINS.map((chain) => chain.id);
+  for (const [id, own] of Object.entries(settings.chains)) if (own.rpcUrl && !ids.includes(id)) ids.push(id);
+  return ids;
+}
+
+export function parseChainId(settings: AppSettings, value: unknown): string {
+  const text = String(value ?? '').trim();
+  if (!/^\d{1,12}$/.test(text) || !knownChainIds(settings).includes(BigInt(text).toString())) {
+    throw new ValidationError('Wähle das Netzwerk, auf dem die Position liegt.');
+  }
+  return BigInt(text).toString();
 }
 
 export function saveSettings(storage: KeyValueStorage, settings: AppSettings): void {
@@ -120,7 +207,7 @@ export function saveSettings(storage: KeyValueStorage, settings: AppSettings): v
 /** Bot configuration for one position, built from the app settings. */
 export function slotConfig(app: AppSettings, slot: SlotSettings, contracts: ContractSettings): Config {
   return {
-    rpcUrl: app.rpcUrl,
+    rpcUrl: slot.chainId ? rpcUrlOrEmpty(app, slot.chainId) : app.legacyRpcUrl ?? '',
     positionId: BigInt(slot.positionId),
     range: slot.range.art === 'manuell' ? { below: slot.range.unten, above: slot.range.oben } : undefined,
     compoundHours: slot.compoundHours,
@@ -128,7 +215,7 @@ export function slotConfig(app: AppSettings, slot: SlotSettings, contracts: Cont
     waitMinutes: slot.waitMinutes,
     intervalSeconds: app.intervalSeconds,
     maxRebalancesPerDay: app.maxRebalancesPerDay,
-    maxGasGwei: app.maxGasGwei,
+    maxGasGwei: slot.chainId ? maxGasOf(app, slot.chainId) : app.legacyMaxGasGwei ?? 1,
     stake: slot.stake,
     testMode: slot.mode !== 'automatisch',
     stateFile: stateKey(slot.id),
@@ -138,6 +225,14 @@ export function slotConfig(app: AppSettings, slot: SlotSettings, contracts: Cont
     swapPriorityFeeGwei: contracts.swapPriorityFeeGwei,
     rewardToken: contracts.rewardToken,
   };
+}
+
+function rpcUrlOrEmpty(app: AppSettings, chainId: string): string {
+  try {
+    return rpcUrlOf(app, chainId);
+  } catch {
+    return '';
+  }
 }
 
 /** Storage key of the bot state of one position. */
@@ -233,13 +328,37 @@ function parseRange(value: unknown): RangeSetting {
   throw new ValidationError('Range: „wie beim Start“ oder „manuell“.');
 }
 
+/** Own RPC URL and gas limit of one chain; an empty value goes back to the chain's default. */
+export function applyChainPatch(settings: AppSettings, chainId: string, patch: Record<string, unknown>): void {
+  const own: ChainSettings = { ...settings.chains[chainId] };
+  for (const [key, value] of Object.entries(patch)) {
+    const empty = String(value ?? '').trim() === '';
+    switch (key) {
+      case 'rpcUrl':
+        if (empty || sameUrl(String(value), chainInfo(chainId)?.rpcUrl)) {
+          if (!chainInfo(chainId)) throw new ValidationError('Diese Chain braucht eine eigene RPC-URL.');
+          delete own.rpcUrl;
+        } else {
+          own.rpcUrl = parseRpcUrl(value);
+        }
+        break;
+      case 'maxGasGwei':
+        if (empty) delete own.maxGasGwei;
+        else own.maxGasGwei = numberIn(value, 0, 10_000, 'Der maximale Gaspreis muss zwischen 0 und 10000 gwei liegen.');
+        if (own.maxGasGwei === chainInfo(chainId)?.maxGasGwei) delete own.maxGasGwei;
+        break;
+      default:
+        throw new ValidationError(`Unbekannte Einstellung: ${key}`);
+    }
+  }
+  if (own.rpcUrl === undefined && own.maxGasGwei === undefined) delete settings.chains[chainId];
+  else settings.chains[chainId] = own;
+}
+
 export function applyGlobalPatch(settings: AppSettings, patch: Record<string, unknown>): void {
   const next = copy(settings);
   for (const [key, value] of Object.entries(patch)) {
     switch (key) {
-      case 'rpcUrl':
-        next.rpcUrl = parseRpcUrl(value);
-        break;
       case 'telegramToken': {
         // undefined keeps the stored token, '' deletes it
         const token = String(value ?? '').trim();
@@ -265,9 +384,6 @@ export function applyGlobalPatch(settings: AppSettings, patch: Record<string, un
         break;
       case 'intervalSeconds':
         next.intervalSeconds = numberIn(value, 30, 3600, 'Das Prüfintervall muss zwischen 30 und 3600 Sekunden liegen.');
-        break;
-      case 'maxGasGwei':
-        next.maxGasGwei = numberIn(value, 0, 10_000, 'Der maximale Gaspreis muss zwischen 0 und 10000 gwei liegen.');
         break;
       case 'maxRebalancesPerDay':
         next.maxRebalancesPerDay = Math.floor(

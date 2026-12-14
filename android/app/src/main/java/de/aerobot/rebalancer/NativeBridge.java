@@ -196,6 +196,30 @@ final class NativeBridge {
         });
     }
 
+    // ---------------------------------------------------------------- browser (aero.xyz)
+
+    @JavascriptInterface
+    public void openBrowser(String url) {
+        if (url == null || !url.startsWith("https://")) return;
+        host.openBrowser(url);
+    }
+
+    @JavascriptInterface
+    public void walletRespond(int id, String answer) {
+        if (answer != null) host.walletRespond(id, answer);
+    }
+
+    @JavascriptInterface
+    public void walletConfirm(int id, String request) {
+        if (request != null) host.walletConfirm(id, request);
+    }
+
+    @JavascriptInterface
+    public void toast(String text) {
+        if (text == null) return;
+        main.post(() -> android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_LONG).show());
+    }
+
     @JavascriptInterface
     public String appVersion() {
         try {

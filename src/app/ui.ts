@@ -1,5 +1,6 @@
 // The app's screens: wallet setup, overview of the positions with APR, range, compound and profit/loss,
 // dialogs for range and settings, log.
+import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import type { PnlValue } from '../pnl.ts';
 import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
@@ -22,8 +23,8 @@ import {
   shortAddress,
   time,
 } from './dom.ts';
-import type { Engine, EngineStatus, LogBuffer, LogEntry, SlotStatus } from './engine.ts';
-import { type AppSettings, NETWORKS, type RangeSetting, ValidationError, applyGlobalPatch } from './settings.ts';
+import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, SlotStatus } from './engine.ts';
+import { type AppSettings, type RangeSetting, ValidationError, knownChainIds, maxGasOf } from './settings.ts';
 
 const STATUS_MS = 2000;
 const APR_MS = 30_000;
@@ -35,6 +36,7 @@ const READ_MS = 60_000;
 const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
 const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
+const AERO_URL = 'https://aero.xyz';
 /** Start of the warning before something stops an open rebalance or compound; the caller says until when. */
 const OPEN_OPERATION_WARNING =
   'Gerade läuft ein Rebalance oder Compound. Er bleibt dann an dieser Stelle stehen: schon abgezogene Token liegen im Wallet,';
@@ -65,8 +67,13 @@ export class AppUi {
   private logShown = 40;
   private readonly openDetails = new Set<string>();
   private addValue = '';
-  private found?: { id: string; pair: string; inRange: boolean }[];
+  private addChain = CHAINS[0]!.id;
+  private found?: FoundPosition[];
   private adding = false;
+  /** The app's browser covers the page: dialogs wait until it is closed. */
+  private browserOpen = false;
+  /** Positions opened in the browser whose settings the user has not chosen yet. */
+  private readonly newPositions: string[] = [];
 
   constructor(
     private readonly root: HTMLElement,
@@ -84,20 +91,6 @@ export class AppUi {
     this.engine = undefined;
     this.hooks.platform.setSecure(true);
     clear(this.main);
-    const settings = this.hooks.settings;
-    const known = NETWORKS.some((entry) => entry.rpcUrl === settings.rpcUrl);
-    const network = h(
-      'select',
-      { 'aria-label': 'Netzwerk' },
-      ...NETWORKS.map((entry) => h('option', { value: entry.rpcUrl, selected: entry.rpcUrl === settings.rpcUrl }, entry.name)),
-      h('option', { value: '', selected: !known }, 'Eigene RPC-URL …'),
-    );
-    const customRpc = h('input', { type: 'url', placeholder: 'https://…', value: known ? '' : settings.rpcUrl, autocomplete: 'off' });
-    const customRow = h('label', { class: 'field' }, 'RPC-URL', customRpc);
-    const syncCustom = () => customRow.classList.toggle('hidden', network.value !== '');
-    network.addEventListener('change', syncCustom);
-    syncCustom();
-
     const keyInput = secretField(3, 'Privater Schlüssel (64 Zeichen, mit oder ohne 0x)', 'Privater Schlüssel');
     const seedInput = secretField(4, '12 oder 24 Wörter, durch Leerzeichen getrennt', 'Seed-Phrase');
     const accounts = h('div', { class: 'accounts' });
@@ -173,8 +166,6 @@ export class AppUi {
       try {
         const account = mode === 'key' ? accountFromPrivateKey(keyInput.value) : chosen;
         if (!account) throw new WalletInputError('Lass dir die Konten anzeigen und wähle eins aus.');
-        applyGlobalPatch(settings, { rpcUrl: network.value || customRpc.value });
-        this.hooks.saveSettings();
         this.hooks.platform.vault.save(account.privateKey);
         keyInput.value = '';
         seedInput.value = '';
@@ -192,14 +183,17 @@ export class AppUi {
       h(
         'section',
         { class: 'card note' },
-        h('p', {}, 'Nimm am besten ein eigenes MetaMask-Konto nur für den Bot: mit den Positionen, die er verwalten soll, und etwas ETH für Gas.'),
         h(
           'p',
           {},
-          'Der Schlüssel bleibt verschlüsselt auf diesem Handy (Android-Keystore). Die App kann weder Geld an fremde Adressen senden noch den Schlüssel wieder anzeigen. Von einer Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert, nicht die Phrase.',
+          'Nimm am besten ein eigenes Konto nur für den Bot: mit den Positionen, die er verwalten soll, und etwas ETH (auf Arc USDC) für Gas auf jeder Chain, auf der du Positionen hast.',
+        ),
+        h(
+          'p',
+          {},
+          'Der Schlüssel bleibt verschlüsselt auf diesem Handy (Android-Keystore) und lässt sich nicht wieder anzeigen. Von einer Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert, nicht die Phrase. Der Bot sendet von sich aus nur Transaktionen für deine Positionen; alles, was du im Browser der App auf aero.xyz machst, bestätigst du selbst.',
         ),
       ),
-      h('section', { class: 'card' }, h('label', { class: 'field' }, 'Netzwerk', network), customRow),
       h('section', { class: 'card' }, h('div', { class: 'tabs' }, tabKey, tabSeed), keyPane, seedPane, message, save),
     ]);
   }
@@ -243,6 +237,7 @@ export class AppUi {
     clear(this.main);
     append(this.main, [
       this.header(status),
+      this.aeroCard(status),
       this.backgroundCard(status),
       this.totalCard(status),
       ...status.slots.map((slot) => this.slotCard(slot)),
@@ -259,7 +254,18 @@ export class AppUi {
   }
 
   private header(status: EngineStatus): HTMLElement {
-    const state = status.connected ? 'ok' : status.networkError ? 'bad' : 'idle';
+    const chains = h('div', { class: 'chains' });
+    for (const chain of status.chains) {
+      const state = chain.connected ? 'ok' : chain.error ? 'bad' : 'idle';
+      chains.appendChild(
+        h(
+          'span',
+          { class: 'chain', title: chain.error ?? (chain.connected ? 'verbunden' : 'verbindet …') },
+          h('span', { class: `dot ${state}` }),
+          `${chain.name}${chain.balance === undefined ? '' : ` · ${amount(Number(chain.balance))} ${chain.gasSymbol}`}`,
+        ),
+      );
+    }
     return h(
       'header',
       { class: 'top' },
@@ -267,8 +273,6 @@ export class AppUi {
       h(
         'div',
         { class: 'sub' },
-        h('span', { class: `dot ${state}`, title: status.connected ? 'verbunden' : 'nicht verbunden' }),
-        h('span', {}, status.chainName ?? 'verbindet …'),
         h(
           'button',
           {
@@ -282,10 +286,37 @@ export class AppUi {
           },
           shortAddress(status.address),
         ),
-        status.ethBalance === undefined ? null : h('span', {}, `${amount(Number(status.ethBalance))} ETH`),
+        status.chains.length ? null : h('span', { class: 'muted' }, 'noch keine Position'),
       ),
+      status.chains.length ? chains : null,
       status.networkError ? h('p', { class: 'error small' }, `Netzwerk: ${status.networkError}`) : null,
     );
+  }
+
+  /** The way to aero.xyz: open positions there with this wallet, they come into the app by themselves. */
+  private aeroCard(status: EngineStatus): HTMLElement {
+    return h(
+      'section',
+      { class: 'card aero' },
+      h(
+        'div',
+        { class: 'row space' },
+        h('h2', {}, 'aero.xyz'),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser() }, 'Öffnen'),
+      ),
+      h(
+        'p',
+        { class: 'small muted' },
+        status.slots.length
+          ? 'Im Browser der App bist du mit dieser Wallet angemeldet. Neue Positionen, die du dort anlegst, erscheinen hier von selbst.'
+          : 'Lege deine Position im Browser der App auf aero.xyz an (Base, Ethereum, Robinhood Chain und alle anderen Aero-Chains). Du bist dort mit dieser Wallet angemeldet; die Position erscheint danach hier und du stellst ein, wie der Bot sie rebalanced.',
+      ),
+    );
+  }
+
+  private openBrowser(url = AERO_URL): void {
+    this.browserOpen = true;
+    this.hooks.platform.openBrowser(url);
   }
 
   private backgroundCard(status: EngineStatus): HTMLElement {
@@ -375,7 +406,12 @@ export class AppUi {
     const bot = slot.bot;
     const view = bot?.position;
     const title = view ? `${slot.label} · ${view.token0}/${view.token1}` : slot.label;
-    const card = h('section', { class: 'card position' }, h('div', { class: 'row space' }, h('h2', {}, title), badge(slot)));
+    const card = h(
+      'section',
+      { class: 'card position' },
+      h('div', { class: 'row space' }, h('h2', {}, title), badge(slot)),
+      h('p', { class: 'small muted chain-name' }, slot.chainName),
+    );
 
     const modes = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Modus' });
     for (const mode of ['aus', 'beobachten', 'automatisch'] as const) {
@@ -623,7 +659,7 @@ export class AppUi {
             ),
       ),
       h('p', {}, text),
-      bot.gasEth ? h('p', { class: 'small muted' }, `Gas bisher: ${amount(bot.gasEth)} ETH`) : null,
+      bot.gasEth ? h('p', { class: 'small muted' }, `Gas bisher: ${amount(bot.gasEth)} ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}`) : null,
     );
   }
 
@@ -639,13 +675,26 @@ export class AppUi {
     input.addEventListener('input', () => {
       this.addValue = input.value;
     });
+    const chain = h(
+      'select',
+      { 'aria-label': 'Netzwerk der Position' },
+      ...knownChainIds(this.hooks.settings).map((id) => h('option', { value: id, selected: id === this.addChain }, chainLabel(id))),
+    );
+    chain.addEventListener('change', () => {
+      this.addChain = chain.value;
+    });
     const card = h(
       'section',
       { class: 'card' },
-      h('h2', {}, 'Position hinzufügen'),
-      h('p', { class: 'small muted' }, 'Die Nummer steht auf aero.xyz bei der Position. Gestakte Positionen findet die Suche nicht, die gehen nur mit Nummer.'),
-      h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.add(input.value) }, 'Hinzufügen')),
-      h('button', { type: 'button', class: 'link', onclick: () => void this.search() }, 'Ungestakte Positionen der Wallet suchen'),
+      h('h2', {}, 'Vorhandene Position hinzufügen'),
+      h(
+        'p',
+        { class: 'small muted' },
+        'Für Positionen, die du nicht im Browser der App angelegt hast. Die Nummer steht auf aero.xyz bei der Position. Gestakte Positionen findet die Suche nicht, die gehen nur mit Nummer.',
+      ),
+      h('label', { class: 'field' }, 'Netzwerk', chain),
+      h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.add(chain.value, input.value) }, 'Hinzufügen')),
+      h('button', { type: 'button', class: 'link', onclick: () => void this.search() }, 'Ungestakte Positionen der Wallet auf allen Chains suchen'),
     );
     if (this.found?.length) {
       const list = h('div', { class: 'found' });
@@ -653,8 +702,8 @@ export class AppUi {
         list.appendChild(
           h(
             'button',
-            { type: 'button', class: 'secondary', onclick: () => void this.add(entry.id) },
-            `#${entry.id} ${entry.pair} ${entry.inRange ? '(im Bereich)' : '(außerhalb)'}`,
+            { type: 'button', class: 'secondary', onclick: () => void this.add(entry.chainId, entry.id) },
+            `${entry.chainName} #${entry.id} ${entry.pair} ${entry.inRange ? '(im Bereich)' : '(außerhalb)'}`,
           ),
         );
       }
@@ -663,16 +712,17 @@ export class AppUi {
     return card;
   }
 
-  private async add(id: string): Promise<void> {
+  private async add(chainId: string, id: string): Promise<void> {
     if (this.adding || !this.engine) return;
     this.adding = true;
     this.toast('Position wird geladen …');
     try {
-      await this.engine.addPosition(id);
+      const slot = await this.engine.addPosition(chainId, id);
       this.addValue = '';
-      this.found = this.found?.filter((entry) => entry.id !== id);
-      this.toast('Position hinzugefügt. Sie startet im Modus „Nur beobachten“.');
+      this.found = this.found?.filter((entry) => entry.id !== id || entry.chainId !== chainId);
+      this.toast('Position hinzugefügt.');
       void this.refreshAprAll();
+      this.newPosition(slot.id);
     } catch (error) {
       this.toast(errorText(error), true);
     } finally {
@@ -683,18 +733,152 @@ export class AppUi {
 
   private async search(): Promise<void> {
     if (!this.engine) return;
-    this.toast('Suche Positionen der Wallet …');
+    this.toast('Suche Positionen der Wallet auf allen Chains …');
     try {
-      this.found = await this.engine.findPositions();
-      if (!this.found.length) this.toast('Keine weiteren ungestakten Positionen gefunden.');
+      const { found, failed } = await this.engine.findPositions();
+      this.found = found;
+      if (failed.length) this.toast(`Nicht erreichbar: ${failed.join(', ')}.`, true);
+      else if (!found.length) this.toast('Keine weiteren ungestakten Positionen gefunden.');
     } catch (error) {
       this.toast(errorText(error), true);
     }
     this.render(true);
   }
 
+  // ---------------------------------------------------------------- new positions
+
+  /** A position came into the app: ask how the bot should manage it (once the browser is closed). */
+  newPosition(slotId: string): void {
+    if (!this.newPositions.includes(slotId)) this.newPositions.push(slotId);
+    this.showNextNewPosition();
+  }
+
+  /** Back from the browser to the app. */
+  browserClosed(): void {
+    this.browserOpen = false;
+    this.update(true);
+    this.showNextNewPosition();
+  }
+
+  private showNextNewPosition(): void {
+    if (this.browserOpen || this.dialog || !this.engine) return;
+    for (;;) {
+      const id = this.newPositions.shift();
+      if (!id) return;
+      const slot = this.engine.status().slots.find((entry) => entry.id === id);
+      if (slot) {
+        this.newPositionDialog(slot);
+        return;
+      }
+    }
+  }
+
+  private newPositionDialog(slot: SlotStatus): void {
+    const engine = this.engine!;
+    const view = slot.bot?.position;
+    const auto = h('input', { type: 'radio', name: 'modus', checked: true });
+    const watch = h('input', { type: 'radio', name: 'modus' });
+    const startRadio = h('input', { type: 'radio', name: 'range', checked: true });
+    const manualRadio = h('input', { type: 'radio', name: 'range' });
+    const below = h('input', { type: 'text', inputmode: 'decimal', value: '', 'aria-label': 'Abstand nach unten in Prozent' });
+    const above = h('input', { type: 'text', inputmode: 'decimal', value: '', 'aria-label': 'Abstand nach oben in Prozent' });
+    const manualFields = h('div', { class: 'row' }, h('label', { class: 'field' }, 'unten −%', below), h('label', { class: 'field' }, 'oben +%', above));
+    const syncFields = () => manualFields.classList.toggle('disabled', !manualRadio.checked);
+    for (const input of [startRadio, manualRadio]) input.addEventListener('change', syncFields);
+    for (const input of [below, above]) {
+      input.addEventListener('input', () => {
+        manualRadio.checked = true;
+        syncFields();
+      });
+    }
+    syncFields();
+    const chips = h(
+      'div',
+      { class: 'chips' },
+      ...RANGE_CHIPS.map((p) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'chip',
+            onclick: () => {
+              manualRadio.checked = true;
+              below.value = numInput(p);
+              above.value = numInput(p);
+              syncFields();
+            },
+          },
+          `±${num(p)} %`,
+        ),
+      ),
+    );
+    const stake = h(
+      'select',
+      { 'aria-label': 'Erträge' },
+      h('option', { value: 'auto', selected: true }, 'wie jetzt (gestaked bleibt gestaked)'),
+      h('option', { value: 'ja' }, `${view?.rewardSymbol ?? 'AERO'}-Rewards (staken)`),
+      h('option', { value: 'nein' }, 'Handelsgebühren (nicht staken)'),
+    );
+    const compound = h(
+      'select',
+      { 'aria-label': 'Auto-Compound' },
+      ...COMPOUND_CHOICES.map((hours) => h('option', { value: String(hours), selected: hours === 24 }, hours === 0 ? 'aus' : `spätestens alle ${hours} h`)),
+    );
+    const message = h('p', { class: 'error' });
+    const start = view?.start;
+    const pair = view ? ` · ${view.token0}/${view.token1}` : '';
+    this.openDialog(
+      `Neue Position ${slot.label}${pair}`,
+      [
+        h('p', { class: 'small muted' }, `${slot.chainName}. Wie soll der Bot sie verwalten?`),
+        h('h3', {}, 'Modus'),
+        h('label', { class: 'option' }, auto, h('span', {}, 'Automatisch: der Bot rebalanced und compoundet selbst')),
+        h('label', { class: 'option' }, watch, h('span', {}, 'Nur beobachten: zeigt im Protokoll, was er tun würde')),
+        h('h3', {}, 'Range beim Rebalance'),
+        h('label', { class: 'option' }, startRadio, h('span', {}, `Wie jetzt: ${start ? `±${num(start.percent)} %` : 'gleiche Breite wie die Position'}`)),
+        h('label', { class: 'option' }, manualRadio, h('span', {}, 'Andere Breite um den Preis')),
+        manualFields,
+        chips,
+        h('label', { class: 'field' }, 'Erträge', stake),
+        h('label', { class: 'field' }, 'Auto-Compound (Erträge wieder einzahlen)', compound),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Läuft die Position aus der Range, zieht der Bot die Liquidität ab, tauscht passend und legt sie mit dieser Breite um den aktuellen Preis neu an. Alles lässt sich später unter „Range & APR“ und „Einstellungen“ ändern.',
+        ),
+        message,
+      ],
+      'Übernehmen',
+      () => {
+        try {
+          let range: RangeSetting = { art: 'start' };
+          if (manualRadio.checked) {
+            const b = parseNumber(below.value);
+            const a = parseNumber(above.value);
+            if (!(b > 0 && b < 90 && a > 0 && a <= 1000)) throw new ValidationError('Trag unten und oben den Abstand vom Preis in % ein, z. B. 1,5 und 1,5.');
+            range = { art: 'manuell', unten: b, oben: a };
+          }
+          const mode = auto.checked ? 'automatisch' : 'beobachten';
+          engine.updatePosition(slot.id, { range, stake: stake.value, compoundHours: Number(compound.value), mode });
+          if (mode === 'automatisch' && !this.hooks.settings.running) {
+            this.hooks.setRunning(true);
+            this.toast('Gespeichert. Der Bot läuft jetzt im Hintergrund und kümmert sich um die Position.');
+          } else {
+            this.toast(mode === 'automatisch' ? 'Gespeichert. Der Bot kümmert sich jetzt um die Position.' : 'Gespeichert. Der Bot beobachtet die Position.');
+          }
+          return true;
+        } catch (error) {
+          message.textContent = errorText(error);
+          return false;
+        }
+      },
+      () => setTimeout(() => this.showNextNewPosition(), 0),
+    );
+  }
+
   private logCard(status: EngineStatus): HTMLElement {
-    const labels = new Map(status.slots.map((slot) => [slot.id, slot.label]));
+    const several = status.chains.length > 1;
+    const labels = new Map(status.slots.map((slot) => [slot.id, several ? `${slot.label} (${slot.chainName})` : slot.label]));
     const entries = this.hooks.log.since(0).slice(-this.logShown).reverse();
     const list = h('ul', { class: 'log' }, ...entries.map((entry) => logLine(entry, labels)));
     return h(
@@ -976,19 +1160,7 @@ export class AppUi {
 
   private settingsDialog(): void {
     const settings = this.hooks.settings;
-    const known = NETWORKS.some((entry) => entry.rpcUrl === settings.rpcUrl);
-    const rpc = h('input', { type: 'url', value: settings.rpcUrl, autocomplete: 'off' });
-    const network = h(
-      'select',
-      { 'aria-label': 'Netzwerk' },
-      ...NETWORKS.map((entry) => h('option', { value: entry.rpcUrl, selected: entry.rpcUrl === settings.rpcUrl }, entry.name)),
-      h('option', { value: '', selected: !known }, 'Eigene RPC-URL'),
-    );
-    network.addEventListener('change', () => {
-      if (network.value) rpc.value = network.value;
-    });
     const interval = h('input', { type: 'number', min: '30', max: '3600', value: String(settings.intervalSeconds), inputmode: 'numeric' });
-    const gas = h('input', { type: 'text', inputmode: 'decimal', value: numInput(settings.maxGasGwei, 4) });
     const perDay = h('input', { type: 'number', min: '0', max: '1000', value: String(settings.maxRebalancesPerDay), inputmode: 'numeric' });
     const token = h('input', {
       type: 'password',
@@ -999,9 +1171,7 @@ export class AppUi {
     const message = h('p', { class: 'error' });
     const apply = () => {
       const values: Record<string, unknown> = {
-        rpcUrl: rpc.value,
         intervalSeconds: interval.value,
-        maxGasGwei: gas.value,
         maxRebalancesPerDay: perDay.value,
         telegramChatId: chat.value,
       };
@@ -1040,15 +1210,15 @@ export class AppUi {
     this.openDialog(
       'Einstellungen',
       [
-        h('label', { class: 'field' }, 'Netzwerk', network),
-        h('label', { class: 'field' }, 'RPC-URL (eine eigene von Alchemy, QuickNode o. ä. ist zuverlässiger)', rpc),
         h('label', { class: 'field' }, 'Prüfintervall in Sekunden (30 bis 3600)', interval),
-        h('label', { class: 'field' }, 'Höchste Base-Fee in gwei (0 = egal)', gas),
         h('label', { class: 'field' }, 'Höchstens Rebalances in 24 h (0 = kein Limit)', perDay),
         h('label', { class: 'field' }, 'Telegram-Bot-Token (optional)', token),
         h('label', { class: 'field' }, 'Telegram-Chat-ID (optional)', chat),
         h('div', { class: 'actions' }, test),
         message,
+        h('h3', {}, 'Netzwerke'),
+        h('p', { class: 'small muted' }, 'RPC-URL und höchste Gasgebühr je Chain. Eine eigene RPC-URL (Alchemy, QuickNode o. ä.) ist zuverlässiger als die öffentliche.'),
+        h('button', { type: 'button', class: 'secondary', onclick: () => this.networksDialog() }, 'Netzwerke einstellen'),
         h('h3', {}, 'Wallet'),
         h('p', { class: 'small muted break' }, this.engine?.address ?? ''),
         removeWallet,
@@ -1065,6 +1235,61 @@ export class AppUi {
         }
       },
     );
+  }
+
+  private networksDialog(): void {
+    const settings = this.hooks.settings;
+    const rows: { id: string; rpc: HTMLInputElement; gas: HTMLInputElement }[] = [];
+    const content: HTMLElement[] = [
+      h('p', { class: 'small muted' }, 'Leer lassen für die Voreinstellung. Höchste Base-Fee: 0 = keine Grenze.'),
+    ];
+    for (const id of knownChainIds(settings)) {
+      const info = chainInfo(id);
+      const own = settings.chains[id];
+      const rpc = h('input', { type: 'url', value: own?.rpcUrl ?? '', placeholder: info?.rpcUrl ?? 'https://…', autocomplete: 'off', 'aria-label': `RPC-URL ${chainLabel(id)}` });
+      const gas = h('input', {
+        type: 'text',
+        inputmode: 'decimal',
+        value: own?.maxGasGwei === undefined ? '' : numInput(own.maxGasGwei, 4),
+        placeholder: numInput(maxGasOf({ ...settings, chains: {} }, id), 4),
+        'aria-label': `Höchste Base-Fee ${chainLabel(id)} in gwei`,
+      });
+      rows.push({ id, rpc, gas });
+      content.push(
+        h(
+          'div',
+          { class: 'network' },
+          h('h3', {}, chainLabel(id)),
+          h('label', { class: 'field' }, 'RPC-URL', rpc),
+          h('label', { class: 'field' }, 'Höchste Base-Fee (gwei)', gas),
+        ),
+      );
+    }
+    const message = h('p', { class: 'error' });
+    content.push(message);
+    this.openDialog('Netzwerke', content, 'Speichern', () => {
+      try {
+        for (const row of rows) {
+          const own = settings.chains[row.id];
+          const rpcChanged = row.rpc.value.trim() !== (own?.rpcUrl ?? '');
+          const gasChanged = row.gas.value.trim() !== (own?.maxGasGwei === undefined ? '' : numInput(own.maxGasGwei, 4));
+          if (!rpcChanged && !gasChanged) continue;
+          const patch: Record<string, unknown> = {};
+          if (rpcChanged) patch.rpcUrl = row.rpc.value;
+          if (gasChanged) patch.maxGasGwei = row.gas.value;
+          try {
+            this.engine!.updateChainSettings(row.id, patch);
+          } catch (error) {
+            throw new ValidationError(`${chainLabel(row.id)}: ${errorText(error)}`);
+          }
+        }
+        this.toast('Gespeichert.');
+        return true;
+      } catch (error) {
+        message.textContent = errorText(error);
+        return false;
+      }
+    });
   }
 
   private confirm(title: string, text: string, action: string, onConfirm: () => void | Promise<void>): void {

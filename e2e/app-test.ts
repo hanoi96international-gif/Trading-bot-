@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, MaxUint256, type Signer, type Wallet, getAddress, parseUnits } from 'ethers';
+import { Contract, JsonRpcProvider, MaxUint256, type Signer, type Wallet, getAddress, parseUnits, verifyMessage } from 'ethers';
 import { KEYS, TestWallet, createPool, deployAero } from './deploy.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -17,6 +17,7 @@ const ANVIL = process.env.ANVIL ?? 'anvil';
 const PORT = Number(process.env.E2E_PORT ?? 8547);
 const RPC = `http://127.0.0.1:${PORT}`;
 const ORIGIN = 'https://appassets.androidplatform.net';
+const AERO = 'https://aero.xyz';
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const SEED = 'test test test test test test test test test test test junk';
 
@@ -282,6 +283,22 @@ function fakeNative(contractsJson: string): void {
       w.__copied = text;
     },
     appVersion: () => '1.0.0-test',
+    // the browser (BrowserPane.java): the test drives a second page as aero.xyz
+    openBrowser: (url: string) => {
+      w.__browser = url;
+    },
+    walletRespond: (id: number, answer: string) => {
+      if (w.__walletIntercept) w.__walletIntercept(id, answer);
+      else w.__walletRespond(id, answer);
+    },
+    walletConfirm: (id: number, request: string) => {
+      w.__confirms = [...(w.__confirms ?? []), JSON.parse(request)];
+      const approved = w.__confirmAnswer !== false;
+      setTimeout(() => w.__aeroConfirm(id, approved), 20);
+    },
+    toast: (text: string) => {
+      w.__toasts = [...(w.__toasts ?? []), text];
+    },
   };
 }
 
@@ -303,6 +320,10 @@ await context.route(`${ORIGIN}/**`, (route: any) => {
   const type = file.endsWith('.html') ? 'text/html' : file.endsWith('.js') ? 'text/javascript' : 'text/css';
   return route.fulfill({ status: 200, body: readFileSync(file), contentType: type });
 });
+// aero.xyz in the app's browser: an empty page; the test sends the requests a real dApp would send
+await context.route(`${AERO}/**`, (route: any) =>
+  route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body><h1>aero.xyz (Test)</h1></body></html>' }),
+);
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
   return { status: response.status, body: await response.text() };
@@ -336,8 +357,7 @@ console.log('\n=== Einrichtung ===');
 await page.goto(`${ORIGIN}/index.html`);
 await page.getByText('Aero-Bot einrichten').waitFor();
 assert.equal(await page.evaluate(() => (window as any).__secure), true, 'Einrichtung muss Screenshots sperren');
-await page.locator('select').first().selectOption('');
-await page.locator('input[type=url]').fill(RPC);
+assert.equal(await page.locator('select').count(), 0, 'keine Netzwerkwahl mehr bei der Einrichtung');
 await page.locator('textarea').first().fill('0x1234');
 await page.getByRole('button', { name: 'Speichern und weiter' }).click();
 await page.getByText('falsche Format').waitFor();
@@ -358,14 +378,34 @@ let saved = await storage();
 assert.equal(saved.__tresor, KEYS[2], 'nur der Schlüssel des gewählten Kontos im Tresor');
 assert.ok(!JSON.stringify(saved).includes('junk'), 'Seed-Phrase darf nirgends gespeichert sein');
 assert.equal(await page.evaluate(() => (window as any).__secure), false);
-await until('Verbindung', async () => (await text()).includes('Base'), 30);
+assert.ok((await text()).includes('noch keine Position'));
 ok('Einrichtung über Seed-Phrase: Konto 3 gewählt, nur dessen Schlüssel gespeichert, Seed-Phrase nicht');
+
+// the local chain stands in for Base: its RPC URL goes into the network settings
+await page.getByRole('button', { name: 'Einstellungen' }).last().click();
+await page.getByRole('button', { name: 'Netzwerke einstellen' }).click();
+const networks = page.locator('.dialog');
+for (const name of ['Base', 'Ethereum', 'Robinhood Chain', 'Arbitrum', 'OP Mainnet', 'Ink', 'Arc']) {
+  assert.ok(((await networks.textContent()) ?? '').includes(name), `Netzwerk ${name}`);
+}
+await networks.getByLabel('RPC-URL Base').fill('http://8.8.8.8:8545');
+await networks.getByRole('button', { name: 'Speichern' }).click();
+await networks.getByText(/Base: .*Heimnetz/).waitFor();
+await networks.getByLabel('RPC-URL Base').fill(RPC);
+await networks.getByRole('button', { name: 'Speichern' }).click();
+await page.getByText('Gespeichert.', { exact: true }).waitFor();
+assert.deepEqual(JSON.parse((await storage()).einstellungen!).chains, { '8453': { rpcUrl: RPC } });
+ok('Netzwerke: alle Aero-Chains (auch Robinhood Chain und Arc), eigene RPC-URL je Chain, unverschlüsseltes http nur im Heimnetz');
 
 // ================================================================== position, APR, range
 console.log('\n=== Position hinzufügen, APR, Range ===');
 await page.getByPlaceholder('Nummer, z. B. 12345').fill(firstId.toString());
 await page.getByRole('button', { name: 'Hinzufügen' }).click();
 await page.getByText('Position hinzugefügt').waitFor({ timeout: 60_000 });
+// asked right away how the bot should manage it; here: only watch for now
+await page.getByText(`Neue Position #${firstId}`).waitFor();
+await page.locator('.dialog label.option', { hasText: 'Nur beobachten' }).click();
+await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
 const card = page.locator('section.position').first();
 await until('Positionskarte', async () => (await card.innerText()).includes('Im Bereich'));
 await until('APR', async () => /APR live/i.test(await card.innerText()));
@@ -420,9 +460,10 @@ await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
 await until('erster Durchlauf', async () => (await page.evaluate(() => (window as any).__cycles.end)) > 0, 60);
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), true);
 assert.match(await page.evaluate(() => (window as any).__cycles.summary), /^1 Position · alle im Bereich · APR \d/, 'APR in der Benachrichtigung');
+assert.ok((await page.locator('header').innerText()).includes('Base'), 'Chain mit Guthaben im Kopf');
 const old = await positionOf(firstId);
 await moveTo(old.tickUpper + 300);
-const stateKey = `position/pos-${firstId}`;
+const stateKey = `position/pos-8453-${firstId}`;
 await until(
   'Rebalance fertig',
   async () => {
@@ -484,6 +525,154 @@ assert.equal(getAddress(await d.npm.ownerOf(compoundId)), gaugeAddress, 'nach de
 assert.ok((await positionOf(compoundId)).liquidity > liquidityBefore, 'Liquidität gestiegen');
 await until('Compound in der Karte', async () => (await card.innerText()).includes('letzter vor'), 30);
 ok(`Compound: Rewards entstaked, in Pool-Token getauscht, eingezahlt, wieder gestaked (#${compoundId})`);
+
+// ================================================================== browser: open a position on aero.xyz
+console.log('\n=== Browser: Position auf aero.xyz anlegen ===');
+await page.locator('section.aero').getByRole('button', { name: 'Öffnen' }).click();
+assert.equal(await page.evaluate(() => (window as any).__browser), AERO);
+const aero = await context.newPage();
+aero.on('pageerror', (error: Error) => pageErrors.push(`aero.xyz: ${error.message}`));
+let nextRequest = 1;
+// the message channel of BrowserPane.java: requests to the app page, its answers back to aero.xyz
+await aero.exposeFunction('__toApp', async (message: string) => {
+  const id = nextRequest++;
+  await page.evaluate(([i, m]: readonly [number, string]) => (window as any).aeroApp.walletRequest(i, 'https://aero.xyz', m), [id, message] as const);
+});
+await page.exposeFunction('__walletRespond', async (_id: number, answer: string) => {
+  await aero.evaluate((a: string) => (window as any).aeroWallet.onmessage({ data: a }), answer);
+});
+await aero.addInitScript(
+  `window.aeroWallet = { postMessage: (m) => window.__toApp(m), onmessage: null };\n${readFileSync(join(WEB, 'inpage.js'), 'utf8')}`,
+);
+await aero.goto(`${AERO}/`);
+const wallets: string[] = await aero.evaluate(() => {
+  const names: string[] = [];
+  window.addEventListener('eip6963:announceProvider', (event: any) => names.push(event.detail.info.name));
+  window.dispatchEvent(new Event('eip6963:requestProvider'));
+  return names;
+});
+assert.deepEqual(wallets, ['Aero-Bot'], 'Wallet wird nach EIP-6963 angemeldet');
+const eth = <T>(method: string, params: unknown[] = []): Promise<T> =>
+  aero.evaluate(([m, p]: readonly [string, unknown[]]) => (window as any).ethereum.request({ method: m, params: p }), [method, params] as const) as Promise<T>;
+const ethError = (method: string, params: unknown[] = []): Promise<{ code: number; message: string }> =>
+  aero.evaluate(
+    ([m, p]: readonly [string, unknown[]]) =>
+      (window as any).ethereum
+        .request({ method: m, params: p })
+        .then(() => ({ code: 0, message: 'kein Fehler' }), (e: any) => ({ code: e.code, message: e.message })),
+    [method, params] as const,
+  );
+assert.deepEqual(await eth('eth_requestAccounts'), [bot.address], 'angemeldet mit der Wallet der App');
+assert.equal(await eth('eth_chainId'), '0x2105');
+assert.ok(/^0x[0-9a-f]+$/.test(await eth<string>('eth_blockNumber')), 'Lesen über die RPC der App');
+await aero.evaluate(() => {
+  (window as any).__chainChanges = [];
+  (window as any).ethereum.on('chainChanged', (id: string) => (window as any).__chainChanges.push(id));
+});
+await eth('wallet_switchEthereumChain', [{ chainId: '0x1237' }]); // Robinhood Chain (4663)
+assert.equal(await eth('eth_chainId'), '0x1237');
+assert.equal((await ethError('wallet_switchEthereumChain', [{ chainId: '0x539' }])).code, 4902, 'unbekannte Chain abgelehnt');
+await eth('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
+assert.deepEqual(await aero.evaluate(() => (window as any).__chainChanges), ['0x1237', '0x2105'], 'chainChanged an die Seite');
+assert.equal((await ethError('eth_sign', [bot.address, '0x1234'])).code, 4200, 'eth_sign gesperrt');
+// only aero.xyz gets the wallet
+const foreign = await page.evaluate(
+  () =>
+    new Promise<string>((resolve) => {
+      const w = window as any;
+      w.__walletIntercept = (_id: number, answer: string) => {
+        w.__walletIntercept = undefined;
+        resolve(answer);
+      };
+      w.aeroApp.walletRequest(999, 'https://evil.example', JSON.stringify({ id: 1, method: 'eth_requestAccounts', params: [] }));
+    }),
+);
+assert.equal(JSON.parse(foreign).error.code, 4100, 'andere Seiten bekommen die Wallet nicht');
+ok('Browser: aero.xyz sieht die Wallet „Aero-Bot“ (EIP-6963), Konto der App, Chainwechsel auch auf Robinhood Chain, fremde Seiten und eth_sign abgelehnt');
+
+// approvals and the new position, as aero.xyz would send them
+const tokens = [token0, token1];
+for (const token of tokens) {
+  await eth('eth_sendTransaction', [
+    { from: bot.address, to: await token.getAddress(), data: token.interface.encodeFunctionData('approve', [npmAddress, MaxUint256]) },
+  ]);
+}
+let confirms: any[] = await page.evaluate(() => (window as any).__confirms);
+assert.equal(confirms.length, 2);
+assert.match(confirms[0].lines[0], /^Freigabe: unbegrenzt (WETH|USDC) für den Positionsmanager von Aero$/);
+assert.ok(confirms[0].lines.some((line: string) => line === 'Netzwerk: Base'));
+const spot = await tick();
+const lowerTick = Math.floor((spot - 1000) / 100) * 100;
+const upperTick = Math.floor((spot + 1000) / 100) * 100;
+const [want0, want1] = amounts('0.5', '1500');
+const mintData = d.npm.interface.encodeFunctionData('mint', [
+  {
+    token0: await token0.getAddress(),
+    token1: await token1.getAddress(),
+    tickSpacing: 100,
+    tickLower: lowerTick,
+    tickUpper: upperTick,
+    amount0Desired: want0,
+    amount1Desired: want1,
+    amount0Min: 0n,
+    amount1Min: 0n,
+    recipient: bot.address,
+    deadline: 2n ** 40n,
+    sqrtPriceX96: 0n,
+  },
+]);
+// first the user says no
+await page.evaluate(() => ((window as any).__confirmAnswer = false));
+assert.equal((await ethError('eth_sendTransaction', [{ from: bot.address, to: npmAddress, data: mintData }])).code, 4001, 'abgelehnt');
+await page.evaluate(() => ((window as any).__confirmAnswer = true));
+const managedBefore = JSON.parse((await storage()).einstellungen!).slots.length;
+const mintHash = await eth<string>('eth_sendTransaction', [{ from: bot.address, to: npmAddress, data: mintData }]);
+confirms = await page.evaluate(() => (window as any).__confirms);
+const mintConfirm = confirms[confirms.length - 1];
+assert.equal(mintConfirm.title, 'Transaktion senden?');
+assert.match(mintConfirm.lines[0], /^Neue Position (WETH\/USDC|USDC\/WETH)$/);
+assert.ok(mintConfirm.lines.some((line: string) => line.startsWith('Range: ')), 'Range im Dialog');
+assert.equal(mintConfirm.warning, undefined, 'keine Warnung beim Positionsmanager');
+const mintReceipt = await provider.waitForTransaction(mintHash);
+assert.equal(mintReceipt?.status, 1);
+let mintedId = 0n;
+for (const log of mintReceipt!.logs) {
+  if (log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n) mintedId = BigInt(log.topics[3]!);
+}
+await until(
+  'neue Position in der App',
+  async () => JSON.parse((await storage()).einstellungen!).slots.length === managedBefore + 1,
+  60,
+);
+const toasts: string[] = await page.evaluate(() => (window as any).__toasts ?? []);
+assert.ok(toasts.some((toast) => toast.includes(`Position #${mintedId} (Base) ist jetzt in der App`)), 'Hinweis über dem Browser');
+assert.equal(await page.locator('.dialog').count(), 0, 'kein Dialog, solange der Browser offen ist');
+ok(`Browser: Freigaben und neue Position #${mintedId} nur nach Bestätigung (Ablehnen → 4001), Position automatisch in der App`);
+
+// back in the app: how should the bot manage it?
+await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
+await page.getByText(`Neue Position #${mintedId}`).waitFor();
+const setup = page.locator('.dialog');
+assert.ok((await setup.innerText()).includes('Base. Wie soll der Bot sie verwalten?'));
+await shot('6-neue-position-aus-browser');
+await setup.getByRole('button', { name: '±0,5 %' }).click();
+await setup.getByRole('button', { name: 'Übernehmen' }).click();
+const added = JSON.parse((await storage()).einstellungen!).slots.find((slot: any) => slot.positionId === mintedId.toString());
+assert.equal(added.chainId, '8453');
+assert.equal(added.mode, 'automatisch');
+assert.deepEqual(added.range, { art: 'manuell', unten: 0.5, oben: 0.5 });
+await until('zweite Karte', async () => (await page.locator('section.position').count()) === 2, 30);
+ok(`Zurück in der App: Dialog für #${mintedId}, ±0,5 %, Automatisch – der Bot verwaltet sie`);
+
+// sign-in message (SIWE)
+const message = `aero.xyz wants you to sign in with your Ethereum account:\n${bot.address}\n\nNonce: 12345678`;
+const signature = await eth<string>('personal_sign', [`0x${Buffer.from(message).toString('hex')}`, bot.address]);
+assert.equal(verifyMessage(message, signature), bot.address, 'Signatur der App-Wallet');
+confirms = await page.evaluate(() => (window as any).__confirms);
+assert.equal(confirms[confirms.length - 1].title, 'Nachricht signieren?');
+assert.ok(confirms[confirms.length - 1].lines[0].startsWith('aero.xyz wants you to sign in'));
+await aero.close();
+ok('Anmelde-Nachricht: lesbar im Dialog, mit dem Schlüssel der App signiert');
 
 // ================================================================== restart of the app
 console.log('\n=== Neustart der App (Prozess beendet, Alarm startet sie neu) ===');

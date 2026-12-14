@@ -11,24 +11,26 @@ import {
   parseUnits,
 } from 'ethers';
 import { isDefinite } from './apr.ts';
+import { CHAINS, chainInfo, chainLabel } from './chains.ts';
 
 export const TRANSFER_TOPIC = id('Transfer(address,address,uint256)');
 
-const EXPLORERS: Record<string, string> = {
-  '1': 'https://etherscan.io/tx/',
-  '10': 'https://optimistic.etherscan.io/tx/',
-  '8453': 'https://basescan.org/tx/',
-  '42161': 'https://arbiscan.io/tx/',
-  '57073': 'https://explorer.inkonchain.com/tx/',
-};
+/** Name of each Aero chain by id. */
+export const CHAIN_NAMES: Record<string, string> = Object.fromEntries(CHAINS.map((chain) => [chain.id, chain.name]));
 
-export const CHAIN_NAMES: Record<string, string> = {
-  '1': 'Ethereum',
-  '10': 'OP Mainnet',
-  '8453': 'Base',
-  '42161': 'Arbitrum',
-  '57073': 'Ink',
-};
+/**
+ * One transaction at a time per wallet and chain from fetching the nonce until the node has it: the bot and the
+ * browser of the app share the wallet, two senders must never take the same nonce.
+ */
+export class SendLock {
+  private tail: Promise<unknown> = Promise.resolve();
+
+  run<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(task, task);
+    this.tail = result.catch(() => undefined);
+    return result;
+  }
+}
 
 export interface SignedTx {
   hash: string;
@@ -82,15 +84,16 @@ export class Chain {
     private readonly log: (message: string) => void,
     /** How often to ask for the receipt of a sent transaction. */
     private readonly pollMs = 2000,
+    /** Shared with everything else that sends from this wallet on this chain. */
+    readonly sendLock = new SendLock(),
   ) {}
 
   get chainName(): string {
-    return CHAIN_NAMES[this.chainId.toString()] ?? `Chain ${this.chainId}`;
+    return chainLabel(this.chainId);
   }
 
   txLink(hash: string): string {
-    const explorer = EXPLORERS[this.chainId.toString()];
-    return explorer ? `${explorer}${hash}` : hash;
+    return txLink(this.chainId, hash);
   }
 
   async baseFee(): Promise<bigint> {
@@ -108,44 +111,49 @@ export class Chain {
 
   async send(request: TransactionRequest, options: SendOptions): Promise<TransactionReceipt> {
     const wallet = this.requireWallet();
-    const baseFee = await this.baseFee();
-    const tip = options.priorityFeeWei ?? (await this.suggestedPriorityFee());
-    const nonce = await this.provider.getTransactionCount(wallet.address, 'pending');
-    const tx: TransactionRequest = {
-      ...request,
-      from: wallet.address,
-      chainId: this.chainId,
-      type: 2,
-      nonce,
-      maxPriorityFeePerGas: tip,
-      maxFeePerGas: baseFee * 2n + tip,
-    };
-    const estimate = await this.provider.estimateGas(tx);
-    tx.gasLimit = (estimate * 13n) / 10n + 20_000n + (options.extraGas ?? 0n);
-    const raw = await wallet.signTransaction(tx);
-    const hash = Transaction.from(raw).hash;
-    if (!hash) throw new Error('Signierte Transaktion hat keinen Hash.');
-    options.onSigned({
-      hash,
-      raw,
-      nonce,
-      maxFeePerGas: (baseFee * 2n + tip).toString(),
-      maxPriorityFeePerGas: tip.toString(),
-    });
-    try {
-      await this.provider.broadcastTransaction(raw);
-    } catch (error) {
-      if (!isAlreadyKnown(error)) {
-        if (isDefiniteRejection(error)) {
-          options.onBroadcastFailed();
-          throw error;
+    const hash = await this.sendLock.run(async () => {
+      const baseFee = await this.baseFee();
+      const tip = options.priorityFeeWei ?? (await this.suggestedPriorityFee());
+      const nonce = await this.provider.getTransactionCount(wallet.address, 'pending');
+      const tx: TransactionRequest = {
+        ...request,
+        from: wallet.address,
+        chainId: this.chainId,
+        type: 2,
+        nonce,
+        maxPriorityFeePerGas: tip,
+        maxFeePerGas: baseFee * 2n + tip,
+      };
+      const estimate = await this.provider.estimateGas(tx);
+      tx.gasLimit = (estimate * 13n) / 10n + 20_000n + (options.extraGas ?? 0n);
+      const raw = await wallet.signTransaction(tx);
+      const signedHash = Transaction.from(raw).hash;
+      if (!signedHash) throw new Error('Signierte Transaktion hat keinen Hash.');
+      options.onSigned({
+        hash: signedHash,
+        raw,
+        nonce,
+        maxFeePerGas: (baseFee * 2n + tip).toString(),
+        maxPriorityFeePerGas: tip.toString(),
+      });
+      try {
+        await this.provider.broadcastTransaction(raw);
+      } catch (error) {
+        if (!isAlreadyKnown(error)) {
+          if (isDefiniteRejection(error)) {
+            options.onBroadcastFailed();
+            throw error;
+          }
+          // No clear answer (timeout, connection lost, gateway error): the transaction may have reached the node.
+          // It stays recorded; the next round looks for its receipt and nonce and sends it again if it is unknown.
+          this.log(
+            `${options.label}: keine klare Antwort beim Senden (${describeError(error)}), ich prüfe ${this.txLink(signedHash)} beim nächsten Durchlauf.`,
+          );
+          throw new PendingError(signedHash);
         }
-        // No clear answer (timeout, connection lost, gateway error): the transaction may have reached the node.
-        // It stays recorded; the next round looks for its receipt and nonce and sends it again if it is unknown.
-        this.log(`${options.label}: keine klare Antwort beim Senden (${describeError(error)}), ich prüfe ${this.txLink(hash)} beim nächsten Durchlauf.`);
-        throw new PendingError(hash);
       }
-    }
+      return signedHash;
+    });
     this.log(`${options.label}: gesendet ${this.txLink(hash)}`);
     const receipt = await this.waitForReceipt(hash, 3 * 60_000);
     if (!receipt) throw new PendingError(hash);
@@ -217,6 +225,12 @@ export class Chain {
     if (!this.wallet) throw new Error('Für Transaktionen wird PRIVATE_KEY benötigt.');
     return this.wallet;
   }
+}
+
+/** Link to the transaction in the chain's block explorer (the bare hash on chains without one). */
+export function txLink(chainId: bigint | string, hash: string): string {
+  const chain = chainInfo(chainId);
+  return chain ? `${chain.explorer}/tx/${hash}` : hash;
 }
 
 function topicToAddress(topic: string): string {

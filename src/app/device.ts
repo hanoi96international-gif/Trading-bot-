@@ -1,5 +1,6 @@
 // The phone side of the app. On Android the Java part offers the object `AeroNative` to the page: storage in
 // app files, the key vault (Android Keystore), HTTP requests, notifications and the background service.
+import type { ConfirmRequest } from './browser-wallet.ts';
 import type { HttpResponse, KeyValueStorage, Platform, PostFn } from './platform.ts';
 
 export interface BackgroundStatus {
@@ -35,6 +36,14 @@ export interface AppPlatform extends Platform {
   openUrl(url: string): void;
   copyText(text: string): void;
   appVersion(): string;
+  /** Opens the app's browser (aero.xyz) over the app. */
+  openBrowser(url: string): void;
+  /** Answer to a wallet request of the browser (JSON of a WalletAnswer). */
+  walletRespond(id: number, answer: string): void;
+  /** Dialog of the app over the browser; resolves true if the user agreed. */
+  walletConfirm(request: ConfirmRequest): Promise<boolean>;
+  /** Short message at the bottom of the screen (also over the browser). */
+  toast(text: string): void;
 }
 
 /** What the Java side offers (android/app/src/main/java/.../NativeBridge.java). */
@@ -60,6 +69,11 @@ export interface AeroNativeBridge {
   openUrl(url: string): void;
   copyText(text: string): void;
   appVersion(): string;
+  openBrowser(url: string): void;
+  walletRespond(id: number, answer: string): void;
+  /** Answers later through window.__aeroConfirm(id, approved). */
+  walletConfirm(id: number, request: string): void;
+  toast(text: string): void;
 }
 
 type HttpCallback = (id: number, status: number, body: string | null, error: string | null) => void;
@@ -68,6 +82,7 @@ declare global {
   interface Window {
     AeroNative?: AeroNativeBridge;
     __aeroHttp?: HttpCallback;
+    __aeroConfirm?: (id: number, approved: boolean) => void;
   }
 }
 
@@ -122,6 +137,14 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
       }
     });
 
+  const confirms = new Map<number, (approved: boolean) => void>();
+  let nextConfirm = 1;
+  window.__aeroConfirm = (id, approved) => {
+    const done = confirms.get(id);
+    confirms.delete(id);
+    done?.(approved === true);
+  };
+
   return {
     storage,
     post,
@@ -153,5 +176,21 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     },
     copyText: (text) => bridge.copyText(text),
     appVersion: () => bridge.appVersion(),
+    openBrowser: (url) => {
+      if (/^https:\/\//.test(url)) bridge.openBrowser(url);
+    },
+    walletRespond: (id, answer) => bridge.walletRespond(id, answer),
+    walletConfirm: (request) =>
+      new Promise<boolean>((resolve) => {
+        const id = nextConfirm++;
+        confirms.set(id, resolve);
+        try {
+          bridge.walletConfirm(id, JSON.stringify(request));
+        } catch {
+          confirms.delete(id);
+          resolve(false);
+        }
+      }),
+    toast: (text) => bridge.toast(text),
   };
 }

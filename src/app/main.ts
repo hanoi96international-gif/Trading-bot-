@@ -1,5 +1,6 @@
 // Start of the app page: loads settings and key, shows the setup or the overview and runs the bot.
 // On Android the page lives in a background service, so the bot keeps running when the app is closed.
+import { BrowserWallet } from './browser-wallet.ts';
 import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
 import { type CycleHost, CycleDriver, Engine, LogBuffer } from './engine.ts';
 import { type AppSettings, defaultSettings, loadContracts, loadSettings, saveSettings, stateKey } from './settings.ts';
@@ -13,6 +14,10 @@ interface AppApi {
   onResume(): void;
   /** Back button: true if the page closed a dialog. */
   onBack(): boolean;
+  /** Wallet request of aero.xyz in the app's browser; answered with AeroNative.walletRespond(id, …). */
+  walletRequest?(id: number, origin: string, request: string): void;
+  /** The browser was closed (back to the app). */
+  onBrowserClosed?(): void;
 }
 
 declare global {
@@ -121,6 +126,56 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     },
   });
 
+  // ---------------------------------------------------------------- browser (aero.xyz)
+
+  /** A position the user opened in the browser: into the app, then the dialog asks how the bot should manage it. */
+  const adoptMinted = async (chainId: string, tokenId: string) => {
+    for (let attempt = 1; ; attempt++) {
+      const current = engine;
+      if (!current || current.manages(chainId, tokenId)) return;
+      try {
+        const slot = await current.addPosition(chainId, tokenId);
+        platform.toast(`Position #${tokenId} (${slot.chainName}) ist jetzt in der App. Lege dort fest, wie sie rebalanced wird.`);
+        ui.newPosition(slot.id);
+        return;
+      } catch (error) {
+        // the node of the app may not know the new block yet
+        if (attempt >= 4) {
+          log.push('warnung', undefined, `Neue Position #${tokenId} konnte nicht übernommen werden: ${errorText(error)}`);
+          log.flush();
+          platform.toast(`Position #${tokenId} konnte nicht übernommen werden. Füge sie in der App von Hand hinzu.`);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+      }
+    }
+  };
+
+  const wallet = new BrowserWallet({
+    engine: () => engine,
+    settings,
+    contracts,
+    post: platform.post,
+    confirm: (request) => platform.walletConfirm(request),
+    minted: (chainId, tokenId) => void adoptMinted(chainId, tokenId),
+    log: (text, warning) => {
+      log.push(warning ? 'warnung' : 'info', undefined, text);
+      log.flush();
+    },
+  });
+
+  const walletRequest = (id: number, origin: string, text: string) => {
+    let request: { id?: unknown; method?: unknown; params?: unknown } = {};
+    try {
+      request = JSON.parse(text) as typeof request;
+    } catch {
+      // answered with an error below
+    }
+    void wallet.handle(origin, String(request.method ?? ''), request.params).then((answer) => {
+      platform.walletRespond(id, JSON.stringify({ ...answer, id: request.id }));
+    });
+  };
+
   /** The key from the vault; `vaultFailed` if it exists but cannot be read now (Keystore not ready, broken). */
   let vaultFailed = false;
   const loadKey = (): string | undefined => {
@@ -155,6 +210,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     },
     onResume: () => ui.update(true),
     onBack: () => ui.back(),
+    walletRequest,
+    onBrowserClosed: () => ui.browserClosed(),
   };
   window.addEventListener('error', (event) => {
     log.push('warnung', undefined, `Fehler in der App: ${event.message}`);

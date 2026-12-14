@@ -98,6 +98,38 @@ header.top {
   background: var(--bad);
 }
 
+.chains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.chain-name {
+  margin-top: -2px;
+}
+
+.card.aero {
+  border-color: #3b4a6b;
+}
+
+.network {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
 .card {
   background: var(--card);
   border: 1px solid var(--line);

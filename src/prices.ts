@@ -33,6 +33,8 @@ const KNOWN: Record<string, { weth: string; stables: string[] }> = {
     stables: ['0xaf88d065e77c8cC2239327C5EDb3A432268e5831', '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8'],
   },
   '57073': { weth: '0x4200000000000000000000000000000000000006', stables: [] },
+  // Robinhood Chain: WETH9 of the Aero router; its stablecoins are found by symbol in the managed pools
+  '4663': { weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', stables: [] },
 };
 
 interface Token {

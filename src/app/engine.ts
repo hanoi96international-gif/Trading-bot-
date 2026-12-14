@@ -1,8 +1,10 @@
-// Runs the rebalancer for every position of the app, one after the other (one wallet, so one nonce sequence).
+// Runs the rebalancer for every position of the app, one after the other. The positions can be on several chains;
+// each chain has its own connection and its own nonce sequence of the one wallet.
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
-import { Contract, Wallet, formatEther, getAddress, parseEther } from 'ethers';
+import { Contract, type JsonRpcApiProvider, Wallet, formatEther, getAddress, parseEther } from 'ethers';
 import { ERC20_ABI, FACTORY_ABI, POOL_ABI, POSITION_MANAGER_ABI } from '../abis.ts';
-import { CHAIN_NAMES, Chain, describeError } from '../chain.ts';
+import { Chain, SendLock, describeError } from '../chain.ts';
+import { chainInfo, chainLabel } from '../chains.ts';
 import { type Config, ConfigError } from '../config.ts';
 import { isInRange } from '../math.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
@@ -15,10 +17,15 @@ import {
   type ContractSettings,
   type SlotSettings,
   ValidationError,
+  applyChainPatch,
   applyGlobalPatch,
   applySlotPatch,
+  knownChainIds,
   newSlot,
+  parseChainId,
   parsePositionId,
+  resolveLegacyChain,
+  rpcUrlOf,
   saveSettings,
   slotConfig,
   stateKey,
@@ -36,8 +43,6 @@ export interface LogEntry {
 }
 
 const LOG_KEY = 'protokoll';
-/** Below this the wallet may not pay the gas of a rebalance much longer. */
-const LOW_GAS_BALANCE = parseEther('0.0005');
 
 /** The last messages for the app's log view, kept across restarts. */
 export class LogBuffer {
@@ -107,6 +112,8 @@ interface Slot {
 
 export interface SlotStatus {
   id: string;
+  chainId: string;
+  chainName: string;
   label: string;
   settings: SlotSettings;
   busy: boolean;
@@ -115,12 +122,24 @@ export interface SlotStatus {
   bot?: BotStatus;
 }
 
+/** One chain with positions of the app. */
+export interface ChainStatus {
+  id: string;
+  name: string;
+  gasSymbol: string;
+  connected: boolean;
+  error?: string;
+  /** Gas balance of the wallet, whole tokens. */
+  balance?: string;
+  positions: number;
+}
+
 export interface EngineStatus {
   address: string;
-  chainId?: string;
-  chainName?: string;
-  ethBalance?: string;
+  chains: ChainStatus[];
+  /** Every chain with positions is reachable. */
   connected: boolean;
+  /** Problem of the first chain that cannot be reached (with its name). */
   networkError?: string;
   lastCycleAt?: number;
   slots: SlotStatus[];
@@ -129,9 +148,25 @@ export interface EngineStatus {
 }
 
 export interface FoundPosition {
+  chainId: string;
+  chainName: string;
   id: string;
   pair: string;
   inRange: boolean;
+}
+
+/** Connection to one chain. Created on first use, connected when a check needs it. */
+interface Connection {
+  id: string;
+  chainId: bigint;
+  provider?: PostRpcProvider;
+  /** Shared by the bots and the app's browser: one transaction at a time from fetching the nonce to sending. */
+  readonly lock: SendLock;
+  balance?: bigint;
+  error?: string;
+  lastError: string;
+  lowBalanceWarned: boolean;
+  reconnect: boolean;
 }
 
 export interface EngineOptions {
@@ -146,14 +181,10 @@ export interface EngineOptions {
 }
 
 export class Engine {
-  private provider?: PostRpcProvider;
-  private chainId?: bigint;
+  private readonly connections = new Map<string, Connection>();
   private readonly slots = new Map<string, Slot>();
-  private reconnectRequested = false;
-  private ethBalance?: bigint;
-  private lowBalanceWarned = false;
-  private networkError?: string;
-  private lastNetworkError = '';
+  /** Problem with the own RPC URL of version 1 whose chain is not known yet. */
+  private legacyError?: string;
   private lastCycleAt?: number;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly signer: Wallet;
@@ -178,47 +209,69 @@ export class Engine {
   /** Reads all positions without acting on them (bot switched off, app open). */
   refreshAll(): Promise<void> {
     return this.exclusive(async () => {
-      try {
-        if (this.reconnectRequested || !this.provider) await this.connect();
-        this.ethBalance = await this.provider!.getBalance(this.address);
-        this.networkError = undefined;
-        this.lastNetworkError = '';
-        for (const slot of [...this.slots.values()]) {
-          if (slot.error || !this.slots.has(slot.settings.id)) continue;
+      await this.resolveLegacy();
+      for (const conn of this.chainsInUse()) {
+        if (!(await this.prepare(conn, false))) continue;
+        for (const slot of this.slotsOn(conn.id)) {
+          if (slot.error || !this.slots.has(slot.settings.id) || conn.reconnect) continue;
           await this.check(slot, true);
         }
-      } catch (error) {
-        this.reportNetworkError(error);
       }
       this.opts.log.flush();
     });
   }
 
   private async cycle(): Promise<number> {
-    try {
-      if (this.reconnectRequested || !this.provider) await this.connect();
-      this.ethBalance = await this.provider!.getBalance(this.address);
-      this.networkError = undefined;
-      this.lastNetworkError = '';
-      await this.checkGasBalance();
-      for (const slot of [...this.slots.values()]) {
-        if (this.reconnectRequested) break;
+    await this.resolveLegacy();
+    for (const conn of this.chainsInUse()) {
+      if (!(await this.prepare(conn, true))) continue;
+      for (const slot of this.slotsOn(conn.id)) {
+        if (conn.reconnect) break;
         if (!this.slots.has(slot.settings.id)) continue; // removed meanwhile
         await this.check(slot);
       }
-    } catch (error) {
-      this.reportNetworkError(error);
     }
     this.lastCycleAt = Date.now();
     this.opts.log.flush();
     return this.nextDelay();
   }
 
-  private reportNetworkError(error: unknown): void {
-    const message = describeError(error);
-    this.networkError = message;
-    if (message !== this.lastNetworkError) this.appLog('warnung', `Keine Verbindung zum Netzwerk: ${message}`);
-    this.lastNetworkError = message;
+  /** Connects if needed and reads the gas balance. False (and reported) if the chain cannot be reached. */
+  private async prepare(conn: Connection, warnGas: boolean): Promise<boolean> {
+    try {
+      if (conn.reconnect || !conn.provider) await this.connect(conn);
+      conn.balance = await conn.provider!.getBalance(this.address);
+      conn.error = undefined;
+      conn.lastError = '';
+      if (warnGas) this.checkGasBalance(conn);
+      return true;
+    } catch (error) {
+      const message = describeError(error);
+      conn.error = message;
+      if (message !== conn.lastError) this.appLog('warnung', `Keine Verbindung zu ${chainLabel(conn.chainId)}: ${message}`);
+      conn.lastError = message;
+      return false;
+    }
+  }
+
+  /** Version 1 had one own RPC URL for everything: ask it which chain it serves, then its positions are on it. */
+  private async resolveLegacy(): Promise<void> {
+    const url = this.opts.settings.legacyRpcUrl;
+    if (!url) return;
+    let chainId: bigint;
+    try {
+      chainId = await fetchChainId(url, this.opts.platform.post);
+    } catch (error) {
+      const message = describeError(error);
+      if (message !== this.legacyError) this.appLog('warnung', `Keine Verbindung zum Netzwerk: ${message}`);
+      this.legacyError = message;
+      return;
+    }
+    this.legacyError = undefined;
+    resolveLegacyChain(this.opts.settings, chainId.toString());
+    for (const slot of this.slots.values()) Object.assign(slot.cfg, slotConfig(this.opts.settings, slot.settings, this.opts.contracts));
+    this.saveSettings();
+    this.appLog('info', `Die eigene RPC-URL (${hostOf(url)}) gehört zu ${chainLabel(chainId)}. Sie gilt jetzt für diese Chain.`);
   }
 
   /** Cycles, reads and new positions run one after the other: two bots for one position must never exist. */
@@ -231,7 +284,10 @@ export class Engine {
   /** Short text for the notification of the background service. */
   summary(): string {
     const slots = [...this.slots.values()].filter((slot) => slot.settings.mode !== 'aus');
-    if (this.networkError) return 'Keine Verbindung zum Netzwerk, neuer Versuch läuft';
+    const offline = this.chainsInUse().filter((conn) => conn.error).map((conn) => chainLabel(conn.chainId));
+    if (this.legacyError || (offline.length && offline.length === this.chainsInUse().length)) {
+      return 'Keine Verbindung zum Netzwerk, neuer Versuch läuft';
+    }
     if (!slots.length) return 'Keine aktive Position';
     const out = slots.filter((slot) => slot.bot?.status().position?.inRange === false).length;
     const busy = slots.filter((slot) => slot.bot?.rebalanceOpen).length;
@@ -251,6 +307,7 @@ export class Engine {
       const apr = ((perDay * 365) / value) * 100;
       parts.push(`APR ${apr.toLocaleString('de-DE', { maximumFractionDigits: apr < 10 ? 1 : 0 })} %`);
     }
+    if (offline.length) parts.push(`keine Verbindung zu ${offline.join(', ')}`);
     if (this.lastCycleAt) parts.push(`geprüft ${new Date(this.lastCycleAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`);
     return parts.join(' · ');
   }
@@ -258,6 +315,8 @@ export class Engine {
   status(): EngineStatus {
     const slots = [...this.slots.values()].map((slot) => ({
       id: slot.settings.id,
+      chainId: slot.settings.chainId,
+      chainName: slot.settings.chainId ? chainLabel(slot.settings.chainId) : 'Netzwerk wird ermittelt',
       label: this.label(slot),
       settings: slot.settings,
       busy: slot.busy,
@@ -265,13 +324,21 @@ export class Engine {
       lastError: slot.lastError,
       bot: slot.bot?.status(),
     }));
+    const chains = this.chainsInUse().map((conn) => ({
+      id: conn.id,
+      name: chainLabel(conn.chainId),
+      gasSymbol: chainInfo(conn.chainId)?.gasSymbol ?? 'ETH',
+      connected: conn.provider !== undefined && !conn.error,
+      error: conn.error,
+      balance: conn.balance === undefined ? undefined : formatEther(conn.balance),
+      positions: this.slotsOn(conn.id).length,
+    }));
+    const failed = chains.find((chain) => chain.error);
     return {
       address: this.address,
-      chainId: this.chainId?.toString(),
-      chainName: this.chainId === undefined ? undefined : chainName(this.chainId),
-      ethBalance: this.ethBalance === undefined ? undefined : formatEther(this.ethBalance),
-      connected: this.provider !== undefined && !this.networkError,
-      networkError: this.networkError,
+      chains,
+      connected: !this.legacyError && chains.every((chain) => chain.connected),
+      networkError: this.legacyError ?? (failed ? `${failed.name}: ${failed.error}` : undefined),
       lastCycleAt: this.lastCycleAt,
       slots,
       total: total(slots),
@@ -284,31 +351,50 @@ export class Engine {
   }
 
   stop(): void {
-    this.provider?.destroy();
-    this.provider = undefined;
+    for (const conn of this.connections.values()) {
+      conn.provider?.destroy();
+      conn.provider = undefined;
+    }
     for (const slot of this.slots.values()) slot.bot = undefined;
     this.opts.log.flush();
   }
 
-  // ---------------------------------------------------------------- actions from the app
+  // ---------------------------------------------------------------- for the app's browser
 
-  addPosition(input: unknown): Promise<SlotStatus> {
-    const positionId = parsePositionId(input);
-    return this.exclusive(() => this.add(positionId));
+  /** The wallet on this provider (the browser has its own providers). */
+  signerOn(provider: JsonRpcApiProvider): Wallet {
+    return this.signer.connect(provider);
   }
 
-  private async add(positionId: string): Promise<SlotStatus> {
-    for (const slot of this.slots.values()) {
-      if (this.slotTokenIds(slot).includes(positionId)) {
-        throw new ValidationError(`Position #${positionId} wird schon verwaltet.`);
-      }
+  /** The lock every transaction of this wallet on this chain goes through (also those of the browser). */
+  sendLock(chainId: string): SendLock {
+    return this.connection(chainId).lock;
+  }
+
+  /** True if the app manages this position (or a successor of it) on this chain. */
+  manages(chainId: string, positionId: string): boolean {
+    return [...this.slots.values()].some((slot) => slot.settings.chainId === chainId && this.slotTokenIds(slot).includes(positionId));
+  }
+
+  // ---------------------------------------------------------------- actions from the app
+
+  addPosition(chainInput: unknown, input: unknown): Promise<SlotStatus> {
+    const chainId = parseChainId(this.opts.settings, chainInput);
+    const positionId = parsePositionId(input);
+    return this.exclusive(() => this.add(chainId, positionId));
+  }
+
+  private async add(chainId: string, positionId: string): Promise<SlotStatus> {
+    if (this.manages(chainId, positionId)) {
+      throw new ValidationError(`Position #${positionId} auf ${chainLabel(chainId)} wird schon verwaltet.`);
     }
-    if (!this.provider || !this.chainId) {
-      await this.connect().catch((error) => {
-        throw new ValidationError(`Keine Verbindung zum Netzwerk (${describeError(error)}). Prüfe die RPC-URL.`);
+    const conn = this.connection(chainId);
+    if (!conn.provider || conn.reconnect) {
+      await this.connect(conn).catch((error) => {
+        throw new ValidationError(`Keine Verbindung zu ${chainLabel(chainId)} (${describeError(error)}). Prüfe die RPC-URL.`);
       });
     }
-    const settings = newSlot(positionId);
+    const settings = newSlot(chainId, positionId);
     const storage = this.opts.platform.storage;
     storage.remove(stateKey(settings.id)); // left over from an earlier entry of the same position
     const slot = this.createSlot(settings);
@@ -402,9 +488,10 @@ export class Engine {
   /** APR of the position and of ranges for the next rebalance, read again now (also for typed-in ranges). */
   async refreshApr(id: string, extra: { below: number; above: number }[] = []): Promise<AprView | undefined> {
     const slot = this.slot(id);
-    if (!slot.bot && !slot.error) {
+    if (!slot.bot && !slot.error && slot.settings.chainId) {
       await this.exclusive(async () => {
-        if (!this.provider) await this.connect();
+        const conn = this.connection(slot.settings.chainId);
+        if (!conn.provider) await this.connect(conn);
         if (!slot.bot) await this.check(slot, true);
       });
     }
@@ -427,15 +514,25 @@ export class Engine {
   }
 
   updateSettings(patch: Record<string, unknown>): void {
-    const oldUrl = this.opts.settings.rpcUrl;
     applyGlobalPatch(this.opts.settings, patch);
     for (const slot of this.slots.values()) {
       Object.assign(slot.cfg, slotConfig(this.opts.settings, slot.settings, this.opts.contracts));
     }
     this.saveSettings();
-    if (this.opts.settings.rpcUrl !== oldUrl) {
-      this.reconnectRequested = true;
-      this.appLog('info', `Neue RPC-URL (${hostOf(this.opts.settings.rpcUrl)}), ich verbinde neu.`);
+  }
+
+  /** Own RPC URL and gas limit of one chain (empty: the chain's default). */
+  updateChainSettings(chainInput: unknown, patch: Record<string, unknown>): void {
+    const chainId = parseChainId(this.opts.settings, chainInput);
+    const oldUrl = rpcUrlOf(this.opts.settings, chainId);
+    applyChainPatch(this.opts.settings, chainId, patch);
+    for (const slot of this.slotsOn(chainId)) Object.assign(slot.cfg, slotConfig(this.opts.settings, slot.settings, this.opts.contracts));
+    this.saveSettings();
+    const url = rpcUrlOf(this.opts.settings, chainId);
+    if (url !== oldUrl) {
+      const conn = this.connections.get(chainId);
+      if (conn) conn.reconnect = true;
+      this.appLog('info', `${chainLabel(chainId)}: neue RPC-URL (${hostOf(url)}), ich verbinde neu.`);
       this.wake();
     }
   }
@@ -452,19 +549,36 @@ export class Engine {
     );
   }
 
-  /** Positions of the wallet with liquidity that are not staked (staked ones belong to the gauge). */
-  async findPositions(): Promise<FoundPosition[]> {
+  /**
+   * Positions of the wallet with liquidity that are not staked (staked ones belong to the gauge), on all chains.
+   * `failed`: chains that could not be asked.
+   */
+  async findPositions(): Promise<{ found: FoundPosition[]; failed: string[] }> {
+    const found: FoundPosition[] = [];
+    const failed: string[] = [];
+    for (const chainId of knownChainIds(this.opts.settings)) {
+      try {
+        found.push(...(await this.findOn(chainId)));
+      } catch {
+        failed.push(chainLabel(chainId));
+      }
+    }
+    return { found, failed };
+  }
+
+  private async findOn(chainId: string): Promise<FoundPosition[]> {
+    const conn = this.connection(chainId);
     // connecting replaces the provider of the bots: never in the middle of a cycle
-    if (!this.provider) {
+    if (!conn.provider) {
       await this.exclusive(async () => {
-        if (!this.provider) await this.connect();
+        if (!conn.provider) await this.connect(conn);
       });
     }
-    const provider = this.provider!;
+    const provider = conn.provider!;
     const npm = new Contract(this.opts.contracts.positionManager, POSITION_MANAGER_ABI, provider);
+    const count = Number(await npm.balanceOf(this.address));
+    if (!count) return [];
     const factory = new Contract(getAddress(await npm.factory()), FACTORY_ABI, provider);
-    const managed = new Set<string>();
-    for (const slot of this.slots.values()) for (const tokenId of this.slotTokenIds(slot)) managed.add(tokenId);
     const symbols = new Map<string, string>();
     const symbol = async (address: string) => {
       if (!symbols.has(address)) {
@@ -479,11 +593,10 @@ export class Engine {
       return symbols.get(address)!;
     };
     const found: FoundPosition[] = [];
-    const count = Number(await npm.balanceOf(this.address));
     // every rebalance leaves an empty NFT behind: look at the newest first (they are appended at the end)
     for (let index = count - 1; index >= Math.max(0, count - 100); index--) {
       const tokenId: bigint = await npm.tokenOfOwnerByIndex(this.address, index);
-      if (managed.has(tokenId.toString())) continue;
+      if (this.manages(chainId, tokenId.toString())) continue;
       const position = await npm.positions(tokenId);
       if (position.liquidity === 0n) continue;
       const pool = new Contract(
@@ -493,6 +606,8 @@ export class Engine {
       );
       const slot0 = await pool.slot0();
       found.push({
+        chainId,
+        chainName: chainLabel(chainId),
         id: tokenId.toString(),
         pair: `${await symbol(getAddress(position.token0))}/${await symbol(getAddress(position.token1))}`,
         inRange: isInRange(Number(slot0.tick), Number(position.tickLower), Number(position.tickUpper)),
@@ -510,37 +625,63 @@ export class Engine {
     return open ? Math.min(interval, 20) : interval;
   }
 
-  private async connect(): Promise<void> {
-    this.reconnectRequested = false;
-    this.provider?.destroy();
-    this.provider = undefined;
-    for (const slot of this.slots.values()) slot.bot = undefined;
-    const url = this.opts.settings.rpcUrl;
-    const chainId = await fetchChainId(url, this.opts.platform.post);
-    this.provider = new PostRpcProvider(url, this.opts.platform.post, chainId);
-    this.chainId = chainId;
-    this.appLog('info', `Verbunden mit ${chainName(chainId)} über ${hostOf(url)}.`);
+  private connection(chainId: string): Connection {
+    let conn = this.connections.get(chainId);
+    if (!conn) {
+      conn = { id: chainId, chainId: BigInt(chainId), lock: new SendLock(), lastError: '', lowBalanceWarned: false, reconnect: false };
+      this.connections.set(chainId, conn);
+    }
+    return conn;
   }
 
-  private async checkGasBalance(): Promise<void> {
-    if (this.ethBalance === undefined) return;
-    const active = [...this.slots.values()].some((slot) => slot.settings.mode === 'automatisch');
-    if (!active || this.ethBalance >= LOW_GAS_BALANCE) {
-      this.lowBalanceWarned = false;
+  /** Chains with positions of the app, in the order the positions were added. */
+  private chainsInUse(): Connection[] {
+    const ids: string[] = [];
+    for (const slot of this.slots.values()) if (slot.settings.chainId && !ids.includes(slot.settings.chainId)) ids.push(slot.settings.chainId);
+    return ids.map((id) => this.connection(id));
+  }
+
+  private slotsOn(chainId: string): Slot[] {
+    return [...this.slots.values()].filter((slot) => slot.settings.chainId === chainId);
+  }
+
+  private async connect(conn: Connection): Promise<void> {
+    conn.reconnect = false;
+    conn.provider?.destroy();
+    conn.provider = undefined;
+    for (const slot of this.slotsOn(conn.id)) slot.bot = undefined;
+    const url = rpcUrlOf(this.opts.settings, conn.id);
+    const actual = await fetchChainId(url, this.opts.platform.post);
+    if (actual !== conn.chainId) {
+      throw new Error(`Die RPC-URL ${hostOf(url)} gehört zu ${chainLabel(actual)}, nicht zu ${chainLabel(conn.chainId)}. Prüfe sie in den Einstellungen.`);
+    }
+    conn.provider = new PostRpcProvider(url, this.opts.platform.post, conn.chainId);
+    this.appLog('info', `Verbunden mit ${chainLabel(conn.chainId)} über ${hostOf(url)}.`);
+  }
+
+  private checkGasBalance(conn: Connection): void {
+    if (conn.balance === undefined) return;
+    const info = chainInfo(conn.chainId);
+    const low = parseEther(info?.lowBalance ?? '0.0005');
+    const active = this.slotsOn(conn.id).some((slot) => slot.settings.mode === 'automatisch');
+    if (!active || conn.balance >= low) {
+      conn.lowBalanceWarned = false;
       return;
     }
-    if (this.lowBalanceWarned) return;
-    this.lowBalanceWarned = true;
+    if (conn.lowBalanceWarned) return;
+    conn.lowBalanceWarned = true;
+    const symbol = info?.gasSymbol ?? 'ETH';
+    const name = chainLabel(conn.chainId);
     const message =
-      `Wenig ETH für Gas in der Wallet (${formatEther(this.ethBalance)} ETH). ` +
-      'Schick etwas ETH an die Wallet, sonst kann der Bot bald nicht mehr rebalancen.';
+      `Wenig ${symbol} für Gas auf ${name} (${formatEther(conn.balance)} ${symbol}). ` +
+      `Schick etwas ${symbol} auf ${name} an die Wallet, sonst kann der Bot dort bald nicht mehr rebalancen.`;
     this.appLog('meldung', message);
-    this.opts.platform.notify('Aero-Bot: wenig ETH für Gas', message);
+    this.opts.platform.notify(`Aero-Bot: wenig ${symbol} auf ${name}`, message);
   }
 
   /** One position: acts on it, or (readOnly, mode "aus") only reads it. */
   private async check(slot: Slot, readOnly = false): Promise<void> {
-    if (slot.error) return;
+    if (slot.error || !slot.settings.chainId || !this.connection(slot.settings.chainId).provider) return;
     slot.busy = true;
     try {
       if (!slot.bot) {
@@ -599,9 +740,10 @@ export class Engine {
   }
 
   private createBot(slot: Slot): Rebalancer {
-    const provider = this.provider!;
+    const conn = this.connection(slot.settings.chainId);
+    const provider = conn.provider!;
     const out = this.notifier(slot);
-    const chain = new Chain(provider, this.signer.connect(provider), this.chainId!, out.log, this.opts.receiptPollMs);
+    const chain = new Chain(provider, this.signer.connect(provider), conn.chainId, out.log, this.opts.receiptPollMs, conn.lock);
     const storage = this.opts.platform.storage;
     const key = stateKey(slot.settings.id);
     const store = new StateStore({ read: () => storage.get(key), write: (text) => storage.set(key, text) });
@@ -616,7 +758,7 @@ export class Engine {
         this.slotLog(slot, 'meldung', message);
         this.opts.log.flush();
         const pair = slot.bot?.status().position;
-        const title = `Aero-Bot ${this.label(slot)}${pair ? ` ${pair.token0}/${pair.token1}` : ''}`;
+        const title = `Aero-Bot ${this.label(slot)}${pair ? ` ${pair.token0}/${pair.token1}` : ''}${this.chainSuffix(slot)}`;
         this.opts.platform.notify(title, message);
         const { telegramToken, telegramChatId } = this.opts.settings;
         if (telegramToken && telegramChatId) {
@@ -637,9 +779,14 @@ export class Engine {
     return current === slot.settings.positionId ? `#${current}` : `#${current} (vorher #${slot.settings.positionId})`;
   }
 
+  /** " (Base)" when positions are on more than one chain. */
+  private chainSuffix(slot: Slot): string {
+    return this.chainsInUse().length > 1 && slot.settings.chainId ? ` (${chainLabel(slot.settings.chainId)})` : '';
+  }
+
   private slotLog(slot: Slot, level: LogLevel, text: string): void {
     this.opts.log.push(level, slot.settings.id, text);
-    const line = `[${timestamp()}] [${this.label(slot)}] ${level === 'warnung' ? '⚠️  ' : ''}${text}`;
+    const line = `[${timestamp()}] [${this.label(slot)}${this.chainSuffix(slot)}] ${level === 'warnung' ? '⚠️  ' : ''}${text}`;
     if (level === 'warnung') console.warn(line);
     else console.log(line);
   }
@@ -765,10 +912,6 @@ function total(slots: SlotStatus[]): EngineStatus['total'] {
 }
 
 const MODE_NAMES = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
-
-function chainName(chainId: bigint): string {
-  return CHAIN_NAMES[chainId.toString()] ?? `Chain ${chainId}`;
-}
 
 function formatNumber(value: number): string {
   return value.toLocaleString('de-DE', { maximumFractionDigits: 2 });

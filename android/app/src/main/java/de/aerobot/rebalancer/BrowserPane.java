@@ -1,0 +1,404 @@
+package de.aerobot.rebalancer;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The app's browser for aero.xyz, drawn over the app. Pages of aero.xyz get a wallet provider (inpage.js) that passes
+ * their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn here,
+ * outside of the web page. Other sites open in the phone's browser and get no wallet. Main thread only.
+ */
+final class BrowserPane {
+    static final String HOME = "https://aero.xyz";
+    /** The wallet exists only in frames of these origins. */
+    private static final Set<String> ORIGINS = Collections.unmodifiableSet(
+            new HashSet<>(java.util.Arrays.asList("https://aero.xyz", "https://*.aero.xyz")));
+    private static final int BACKGROUND = 0xFF0E1015;
+    private static final int BAR = 0xFF161A22;
+    private static final int TEXT = 0xFFE8EAF0;
+    private static final int MUTED = 0xFF9AA3B2;
+    private static final int WARNING = 0xFFFFB648;
+
+    private final EngineHost host;
+    private LinearLayout root;
+    private WebView web;
+    private TextView address;
+    private ProgressBar progress;
+    private final Map<Integer, JavaScriptReplyProxy> replies = new HashMap<>();
+    private int nextRequest = 1;
+    private AlertDialog dialog;
+    private int dialogId;
+    private String inpage;
+
+    BrowserPane(EngineHost host) {
+        this.host = host;
+    }
+
+    boolean isOpen() {
+        return root != null;
+    }
+
+    static boolean supported() {
+        return WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+                && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+    }
+
+    static boolean isAero(Uri url) {
+        String host = url.getHost();
+        if (!"https".equals(url.getScheme()) || host == null) return false;
+        host = host.toLowerCase(java.util.Locale.ROOT);
+        return host.equals("aero.xyz") || host.endsWith(".aero.xyz");
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"})
+    void open(Activity activity, ViewGroup parent, String url) {
+        Uri target = Uri.parse(url);
+        if (!isAero(target)) {
+            openOutside(activity, target);
+            return;
+        }
+        if (root != null) {
+            web.loadUrl(url);
+            return;
+        }
+        if (!supported()) {
+            Toast.makeText(activity, "Der Browser braucht eine neuere „Android System WebView“. Bitte im Play Store aktualisieren.",
+                    Toast.LENGTH_LONG).show();
+            host.evaluate("window.aeroApp&&window.aeroApp.onBrowserClosed&&window.aeroApp.onBrowserClosed()");
+            return;
+        }
+        String script = inpageScript(activity);
+        if (script == null) return;
+
+        root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BACKGROUND);
+        root.setClickable(true); // nothing reaches the app page below
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(BAR);
+        bar.setPadding(dp(activity, 4), 0, dp(activity, 4), 0);
+        Button close = barButton(activity, "✕", "Browser schließen");
+        close.setOnClickListener(v -> close());
+        Button back = barButton(activity, "←", "Zurück");
+        back.setOnClickListener(v -> {
+            if (web != null && web.canGoBack()) web.goBack();
+        });
+        Button reload = barButton(activity, "↻", "Neu laden");
+        reload.setOnClickListener(v -> {
+            if (web != null) web.reload();
+        });
+        address = new TextView(activity);
+        address.setTextColor(TEXT);
+        address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        address.setSingleLine(true);
+        address.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        address.setText("🔒 aero.xyz · Wallet der App");
+        LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        fill.leftMargin = dp(activity, 6);
+        bar.addView(close);
+        bar.addView(address, fill);
+        bar.addView(back);
+        bar.addView(reload);
+        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 52)));
+
+        progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        root.addView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 3)));
+
+        web = new WebView(activity);
+        web.setBackgroundColor(BACKGROUND);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true); // aero.xyz keeps the connection to the wallet in localStorage
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setGeolocationEnabled(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSafeBrowsingEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        WebViewCompat.addWebMessageListener(web, "aeroWallet", ORIGINS, this::onMessage);
+        WebViewCompat.addDocumentStartJavaScript(web, script, ORIGINS);
+        web.setWebViewClient(new Client());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int value) {
+                if (progress == null) return;
+                progress.setProgress(value);
+                progress.setVisibility(value >= 100 ? View.INVISIBLE : View.VISIBLE);
+            }
+        });
+        root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        parent.addView(root, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        web.requestFocus();
+        web.loadUrl(url);
+    }
+
+    /** Closes the browser; open requests of the page are not answered any more. */
+    void close() {
+        if (root == null) return;
+        answerDialog(false);
+        replies.clear();
+        ViewParent parent = root.getParent();
+        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(root);
+        WebView view = web;
+        root = null;
+        web = null;
+        address = null;
+        progress = null;
+        if (view != null) {
+            view.stopLoading();
+            view.destroy();
+        }
+        host.evaluate("window.aeroApp&&window.aeroApp.onBrowserClosed&&window.aeroApp.onBrowserClosed()");
+    }
+
+    /** Back button: closes a dialog, goes back a page or closes the browser. False if the browser is not open. */
+    boolean back() {
+        if (root == null) return false;
+        if (dialog != null) {
+            answerDialog(false);
+        } else if (web != null && web.canGoBack()) {
+            web.goBack();
+        } else {
+            close();
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------- wallet requests
+
+    private void onMessage(WebView view, WebMessageCompat message, Uri origin, boolean mainFrame, JavaScriptReplyProxy reply) {
+        String data = message.getData();
+        if (data == null || view != web) return;
+        if (!mainFrame || !isAero(origin)) {
+            reply.postMessage(error(data, 4100, "Die Wallet gibt es nur auf der Seite von aero.xyz selbst."));
+            return;
+        }
+        int id = nextRequest++;
+        replies.put(id, reply);
+        host.walletRequest(id, origin.toString(), data, error(data, 4900, "Die App ist noch nicht bereit. Versuch es gleich noch mal."));
+    }
+
+    /** Answer of the app page to request `id`. */
+    void respond(int id, String answer) {
+        JavaScriptReplyProxy reply = replies.remove(id);
+        if (reply != null && web != null) reply.postMessage(answer);
+    }
+
+    /** Asks the user about a transaction or signature; the page cannot draw over this dialog. */
+    void confirm(Activity activity, int id, String json) {
+        if (activity == null || root == null) {
+            host.confirmAnswer(id, false);
+            return;
+        }
+        answerDialog(false);
+        String title;
+        String action;
+        String warning;
+        JSONArray lines;
+        try {
+            JSONObject request = new JSONObject(json);
+            title = request.optString("title", "Bestätigen?");
+            action = request.optString("action", "OK");
+            warning = request.optString("warning", "");
+            lines = request.optJSONArray("lines");
+        } catch (JSONException e) {
+            host.confirmAnswer(id, false);
+            return;
+        }
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(activity, 20);
+        content.setPadding(pad, dp(activity, 8), pad, dp(activity, 4));
+        if (lines != null) {
+            for (int i = 0; i < lines.length(); i++) {
+                TextView line = new TextView(activity);
+                line.setText(lines.optString(i));
+                line.setTextColor(i == 0 ? TEXT : MUTED);
+                line.setTextSize(TypedValue.COMPLEX_UNIT_SP, i == 0 ? 16 : 14);
+                if (i == 0) line.setTypeface(Typeface.DEFAULT_BOLD);
+                line.setTextIsSelectable(true);
+                line.setPadding(0, dp(activity, 3), 0, dp(activity, 3));
+                content.addView(line);
+            }
+        }
+        if (!warning.isEmpty()) {
+            TextView line = new TextView(activity);
+            line.setText("⚠ " + warning);
+            line.setTextColor(WARNING);
+            line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            line.setPadding(0, dp(activity, 10), 0, 0);
+            content.addView(line);
+        }
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(content);
+        dialogId = id;
+        dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title)
+                .setView(scroll)
+                .setPositiveButton(action, (d, which) -> finishDialog(id, true))
+                .setNegativeButton("Ablehnen", (d, which) -> finishDialog(id, false))
+                .setOnCancelListener(d -> finishDialog(id, false))
+                .create();
+        dialog.show();
+    }
+
+    private void finishDialog(int id, boolean approved) {
+        if (dialog == null || dialogId != id) return;
+        dialog = null;
+        host.confirmAnswer(id, approved);
+    }
+
+    private void answerDialog(boolean approved) {
+        AlertDialog open = dialog;
+        if (open == null) return;
+        int id = dialogId;
+        dialog = null;
+        open.dismiss();
+        host.confirmAnswer(id, approved);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private String inpageScript(Activity activity) {
+        if (inpage != null) return inpage;
+        try (InputStream in = activity.getAssets().open("web/inpage.js")) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            inpage = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            return inpage;
+        } catch (IOException e) {
+            Log.e(EngineHost.TAG, "inpage.js fehlt", e);
+            return null;
+        }
+    }
+
+    private static String error(String request, int code, String message) {
+        JSONObject answer = new JSONObject();
+        try {
+            answer.put("id", new JSONObject(request).opt("id"));
+            answer.put("error", new JSONObject().put("code", code).put("message", message));
+        } catch (JSONException e) {
+            return "{}";
+        }
+        return answer.toString();
+    }
+
+    private void openOutside(Activity activity, Uri url) {
+        if (!"https".equals(url.getScheme()) && !"http".equals(url.getScheme())) return;
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, url));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(activity, "Kein Browser zum Öffnen des Links gefunden.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static Button barButton(Activity activity, String text, String description) {
+        Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
+        button.setText(text);
+        button.setTextColor(TEXT);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        button.setContentDescription(description);
+        button.setMinWidth(dp(activity, 44));
+        button.setMinimumWidth(dp(activity, 44));
+        button.setPadding(0, 0, 0, 0);
+        button.setAllCaps(false);
+        button.setBackgroundColor(Color.TRANSPARENT);
+        return button;
+    }
+
+    private static int dp(Activity activity, int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    }
+
+    private final class Client extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            if (!request.isForMainFrame()) return false;
+            if (isAero(url)) return false;
+            // other sites (docs, explorers, socials) in the phone's browser, without the wallet
+            Activity activity = host.activity();
+            if (activity != null) openOutside(activity, url);
+            return true;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            if (address != null && url != null) {
+                Uri uri = Uri.parse(url);
+                address.setText((isAero(uri) ? "🔒 " : "") + uri.getHost() + " · Wallet der App");
+            }
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            Log.w(EngineHost.TAG, "Browser: WebView-Prozess beendet");
+            if (view == web) {
+                web = null;
+                ViewParent parent = view.getParent();
+                if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
+                view.destroy();
+                close();
+            } else {
+                view.destroy();
+            }
+            return true;
+        }
+    }
+}

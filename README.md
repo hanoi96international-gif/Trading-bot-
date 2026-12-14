@@ -12,7 +12,8 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 |---|---|---|
 | Läuft auf | Android-Handy (ab Android 8) im Hintergrund, über WLAN oder mobile Daten | Server, Raspberry Pi oder PC mit Node.js |
 | Bedienung | App zum Antippen | Datei `.env`, Log und Telegram |
-| Positionen | beliebig viele | eine je Bot |
+| Positionen | beliebig viele, auf allen Aero-Chains gleichzeitig | eine je Bot |
+| Positionen anlegen | im Browser der App direkt auf aero.xyz, die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
 
@@ -55,7 +56,8 @@ Robinhood Chain, Arc): Die Aero-Verträge haben überall dieselben Adressen. Fü
 Ethereum und Ink kennt er zusätzlich den Reward-Token und die Dollar-Stablecoins. Auf Robinhood Chain und Arc
 lernt er den Reward-Token erst beim ersten Entstaken (bis dahin fehlt die AERO-APR), und das Gas zählt dort
 weder im Gewinn/Verlust noch bei der „Lohnt-sich“-Prüfung des Compounds mit (auf Arc wird Gas in USDC
-bezahlt). Compoundet wird dort nach Plan.
+bezahlt). Compoundet wird dort nach Plan. Die App verwaltet Positionen auf mehreren Chains gleichzeitig,
+z. B. eine auf Base und zwei auf Robinhood Chain.
 
 ## Wichtig: MetaMask und der private Schlüssel
 
@@ -65,10 +67,11 @@ Transaktionen zu unterschreiben. Wer diesen Schlüssel hat, hat volle Kontrolle 
 1. **Leg in MetaMask ein eigenes Konto nur für den Bot an** (Kontoauswahl → „Konto hinzufügen“), z. B. „Aero-Bot“.
    Nimm nicht dein Hauptkonto.
 2. Bring die Position in dieses Konto. Am einfachsten: auf aero.xyz mit dem neuen Konto eine neue Position
-   anlegen. (Eine bestehende Position müsstest du erst entstaken und kannst sie dann als NFT ins neue Konto
-   senden.)
-3. Schick etwas ETH für Gas auf das Bot-Konto. Auf Base reichen 0,002 ETH für sehr viele Rebalances;
-   auf Ethereum kostet jeder Rebalance ein Vielfaches.
+   anlegen, in der App geht das direkt im Browser der App (siehe unten). (Eine bestehende Position müsstest
+   du erst entstaken und kannst sie dann als NFT ins neue Konto senden.)
+3. Schick etwas ETH für Gas auf das Bot-Konto, und zwar auf jeder Chain, auf der eine Position liegt. Auf
+   Base reichen 0,002 ETH für sehr viele Rebalances; auf Ethereum kostet jeder Rebalance ein Vielfaches. Auf
+   Arc zahlt man Gas in USDC.
 4. Privaten Schlüssel exportieren: in MetaMask das Bot-Konto wählen → Kontomenü (⋮) → **Kontodetails** →
    **Privaten Schlüssel anzeigen** → Passwort eingeben → kopieren. (Je nach MetaMask-Version heißen die
    Menüpunkte leicht anders.)
@@ -99,24 +102,55 @@ klappt nur, wenn die neue APK mit demselben Schlüssel signiert ist wie die alte
 
 ### Einrichten
 
-1. **Netzwerk** wählen, auf dem deine Position liegt (Base, OP Mainnet, Arbitrum, Ethereum, Ink oder eine
-   eigene RPC-URL). Ein eigener Zugang von Alchemy, QuickNode o. ä. ist zuverlässiger als die öffentlichen.
-   Eigene Adressen müssen mit `https://` beginnen. `http://` nimmt die App nur für eine eigene Node im
-   Heimnetz an (z. B. `http://192.168.1.20:8545`), weil sonst jemand im selben WLAN dem Bot falsche Preise
-   unterschieben könnte.
-2. **Privaten Schlüssel** des Bot-Kontos einfügen. Oder unter „Seed-Phrase“ die Wörter eingeben,
+1. **Privaten Schlüssel** des Bot-Kontos einfügen. Oder unter „Seed-Phrase“ die Wörter eingeben,
    „Konten anzeigen“ tippen und das Konto wählen. Die Adressen stehen dabei, vergleiche sie mit MetaMask.
-3. „Speichern und weiter“.
+2. „Speichern und weiter“.
+
+Ein Netzwerk musst du nicht wählen: Jede Position merkt sich ihre Chain. Oben in der App steht für jede
+Chain mit Position, ob die Verbindung steht und wie viel Gas-Guthaben das Konto dort hat.
+
+**Netzwerke einstellen** (Einstellungen → „Netzwerke einstellen“): Für jede Chain lässt sich eine eigene
+RPC-URL und die höchste Base-Fee eintragen, leer heißt Standard. Ein eigener Zugang von Alchemy, QuickNode
+o. ä. ist zuverlässiger als die öffentlichen. Eigene Adressen müssen mit `https://` beginnen. `http://`
+nimmt die App nur für eine eigene Node im Heimnetz an (z. B. `http://192.168.1.20:8545`), weil sonst jemand
+im selben WLAN dem Bot falsche Preise unterschieben könnte. Gehört die RPC zu einer anderen Chain, meldet
+die App das, statt mit ihr zu arbeiten.
+
+### Positionen auf aero.xyz anlegen (Browser der App)
+
+Oben in der App bei **aero.xyz** auf „Öffnen“ tippen. Es öffnet sich aero.xyz in einem Browser innerhalb
+der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
+**Aero-Bot** (oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
+aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
+
+- **Jede Transaktion und jede Signatur** zeigt die App vorher in einem eigenen Fenster an, in Klartext,
+  z. B. „Neue Position WETH/USDC, Einsatz bis zu 0,5 WETH + 1.500 USDC, Range 2.900 – 3.300“ oder
+  „Freigabe: unbegrenzt USDC für den Positionsmanager von Aero“, mit Netzwerk und höchsten Gaskosten. Erst
+  nach „Senden“ bzw. „Signieren“ geht etwas raus, „Ablehnen“ bricht ab. Ungewöhnliches ist gelb markiert:
+  ein Vertrag, den die App nicht kennt, Geld an eine andere Adresse, eine Anmeldung für eine andere Seite.
+  Dieses Fenster zeichnet die App selbst, die Webseite kann es nicht nachmachen oder verdecken.
+- Transaktionen, die fehlschlagen würden, bietet die App gar nicht erst an.
+- **Neue Position:** Sobald die Transaktion bestätigt ist, nimmt die App die Position von selbst auf. Nach dem
+  Schließen des Browsers (✕ oder Zurück) fragt sie, wie der Bot die Position verwalten soll: **Automatisch**
+  oder **Nur beobachten**, Range beim Rebalance **wie jetzt** oder eine andere Breite (±0,5 / 1,5 / 3,5 / 10 %
+  oder eigene Werte), Erträge staken oder nicht, wie oft compoundet wird. „Übernehmen“, und bei
+  „Automatisch“ schaltet die App den Bot im Hintergrund gleich mit ein. Ab dann läuft alles von selbst.
+- Bot und Browser senden über dieselbe Wallet nacheinander, nie gleichzeitig, damit sich ihre
+  Transaktionen nicht in die Quere kommen.
+- Der Browser öffnet nur aero.xyz. Links zu anderen Seiten (X, Discord, Docs) öffnen sich im normalen
+  Browser des Handys, und andere Seiten bekommen die Wallet nie.
 
 ### Positionen und Modus
 
-Die Nummer einer Position steht auf aero.xyz bei der Position (z. B. `#12345`). Eintragen und
-„Hinzufügen“. Ungestakte Positionen findet auch „Ungestakte Positionen der Wallet suchen“. Du kannst
-beliebig viele Positionen hinzufügen. Jede hat einen eigenen **Modus**:
+Positionen, die du im Browser der App anlegst, kommen von selbst (siehe oben). Ältere Positionen oder solche,
+die du mit MetaMask angelegt hast, fügst du unter **„Vorhandene Position hinzufügen“** hinzu: Netzwerk wählen,
+die Nummer eintragen (sie steht auf aero.xyz bei der Position, z. B. `#12345`) und „Hinzufügen“. Danach
+fragt die App wie oben, wie der Bot sie verwalten soll. Ungestakte Positionen findet auch „Ungestakte
+Positionen der Wallet auf allen Chains suchen“. Du kannst beliebig viele Positionen hinzufügen, auch auf
+verschiedenen Chains. Jede hat einen eigenen **Modus**:
 
 - **Aus:** Der Bot lässt sie in Ruhe.
-- **Nur beobachten** (so startet jede Position): Der Bot prüft und schreibt ins Protokoll, was er tun würde,
-  sendet aber nichts.
+- **Nur beobachten:** Der Bot prüft und schreibt ins Protokoll, was er tun würde, sendet aber nichts.
 - **Automatisch:** Der Bot rebalanced und compoundet selbst. Lass ihn vorher eine Weile beobachten.
 
 „Jetzt neu aufstellen“ rebalanced sofort, auch wenn die Position gerade im Bereich ist.
@@ -194,8 +228,10 @@ Ein Sternchen heißt: Die Position ist jünger als der Zeitraum, gezählt wird s
   Android-Keystore, der das Gerät nicht verlassen kann. Er ist von Backups ausgenommen und lässt sich in der
   App weder anzeigen noch exportieren. Die Seed-Phrase wird nie gespeichert.
 - Während der Eingabe sperrt die App Screenshots und Bildschirmaufnahmen.
-- Die App verbindet sich nur mit der RPC-Adresse deines Netzwerks und, wenn eingerichtet, mit Telegram.
-  Die Oberfläche selbst hat keinen Internetzugang.
+- Der Bot verbindet sich nur mit den RPC-Adressen der Chains deiner Positionen und, wenn eingerichtet, mit
+  Telegram. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz, der
+  Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
+  Signaturen, die du bestätigt hast.
 - **Einstellungen → „Wallet entfernen“** löscht Schlüssel, Positionsdaten und Protokoll vom Handy. Die
   Positionen auf der Chain bleiben, wie sie sind.
 - Ist der Schlüssel beim Start einmal nicht lesbar (das Android-Keystore ist z. B. direkt nach einem Update
@@ -204,8 +240,9 @@ Ein Sternchen heißt: Die Position ist jünger als der Zeitraum, gezählt wird s
 - Ein offener Rebalance gehört zu genau einer Wallet und einem Netzwerk. Trägst du mittendrin eine andere
   Wallet oder ein anderes Netzwerk ein, hält der Bot die Position mit einem Hinweis an, statt fremde Schritte
   weiterzuführen.
-- Wer dein entsperrtes Handy hat, kann den Bot bedienen, aber weder den Schlüssel auslesen noch Geld an
-  andere Adressen schicken. Nimm trotzdem ein eigenes Konto nur für den Bot.
+- Wer dein entsperrtes Handy hat, kann den Bot bedienen und im Browser der App auf aero.xyz alles tun, was
+  du dort auch kannst, aber den Schlüssel nicht auslesen. Sperr das Handy mit PIN oder Fingerabdruck, und
+  nimm ein eigenes Konto nur für den Bot.
 
 ### Grenzen
 
@@ -216,6 +253,11 @@ Ein Sternchen heißt: Die Position ist jünger als der Zeitraum, gezählt wird s
   halten“ sofort.
 - Ist das Handy aus oder ohne Netz, passiert nichts. Wer es völlig ausfallsicher braucht, nimmt den Bot auf
   einem Server.
+- Der Browser der App braucht eine aktuelle „Android System WebView“ (über den Play Store). Ist sie zu alt,
+  sagt die App das beim Öffnen.
+- Signaturen für Sammel-Aufrufe (`wallet_sendCalls`, „Smart Account“) und Signaturen ohne lesbaren Inhalt
+  (`eth_sign`) lehnt die App ab. Will aero.xyz so etwas, zeigt die Seite einen Fehler, und es wird nichts
+  gesendet.
 
 ### Selbst bauen
 
@@ -374,7 +416,10 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Mehrere Positionen gefunden“ | Die gewünschte Nummer als `POSITION_ID` eintragen. |
 | „Position … gibt es im Aero-Position-Manager nicht“ | Alte Aerodrome-/Velodrome-Position: zuerst auf aero.xyz migrieren. Oder das Netzwerk bzw. die `RPC_URL` gehört zur falschen Chain. |
 | „gehört nicht zur Wallet“ | Der Schlüssel gehört zu einem anderen Konto als die Position. |
-| „Gas gerade zu teuer“ | Der Bot wartet. Ist das dauerhaft so, die Gas-Grenze erhöhen (`MAX_GASPREIS_GWEI` bzw. App-Einstellungen). |
+| „Gas gerade zu teuer“ | Der Bot wartet. Ist das dauerhaft so, die Gas-Grenze erhöhen (`MAX_GASPREIS_GWEI` bzw. in der App unter Einstellungen → Netzwerke einstellen, je Chain). |
+| aero.xyz zeigt die Wallet nicht an | Auf aero.xyz „Connect“ antippen und „Aero-Bot“ oder „Browser Wallet“ wählen. Fehlt beides, den Browser mit ✕ schließen und neu öffnen. |
+| „Die Transaktion würde fehlschlagen“ | Die Chain lehnt sie ab, meist fehlt Gas-Guthaben auf dieser Chain oder ein Token. Es wurde nichts gesendet. |
+| Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. |
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
 | „Rebalance angehalten“ | Nach 5 Fehlern in Folge stoppt der Bot (fehlgeschlagene Transaktionen, Ablehnungen der Chain). Häufigste Ursache: kein ETH mehr für Gas. Ursache beheben und neu starten bzw. in der App „Fortsetzen“, er macht an derselben Stelle weiter. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
@@ -389,7 +434,7 @@ gerade kein Rebalance offen ist.
 ## Für Entwickler
 
 ```bash
-npm test            # Unit-Tests (Range-, Swap-, APR- und Gewinn/Verlust-Rechnung, Einstellungen, ABI-Abgleich)
+npm test            # Unit-Tests (Range-, Swap-, APR- und Gewinn/Verlust-Rechnung, Einstellungen, Browser-Wallet, ABI-Abgleich)
 npm run check       # TypeScript-Typprüfung
 npm run build:web   # Oberfläche der App bauen (dist/web, wird ins Android-Projekt kopiert)
 ```
@@ -398,6 +443,13 @@ Aufbau der App: Oberfläche und Bot-Kern (dieselben TypeScript-Dateien wie beim 
 plus `src/rebalancer.ts`) laufen in einer WebView ohne eigenen Netzzugang (Content-Security-Policy
 `connect-src 'none'`). Netzwerk, Speicher, Schlüssel-Tresor, Weckalarme und Hintergrunddienst kommen aus
 dem Java-Teil in `android/app/src/main/java/de/aerobot/rebalancer/`.
+
+Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz. Vor jeder Seite setzt
+sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Aero-Bot“
+meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` und Subdomains)
+an die Bot-WebView, wo `src/app/browser-wallet.ts` sie beantwortet: Lesen geht unverändert an die RPC der
+gewählten Chain, Transaktionen und Signaturen erst nach dem Dialog, den der Java-Teil als eigenes
+Android-Fenster zeigt. Gesendet wird unter derselben Nonce-Sperre je Chain wie beim Bot.
 
 `test/aero-abi-snapshot.json` enthält die Funktionssignaturen aus den kompilierten Aero-Verträgen;
 `test/abi.test.ts` prüft, dass der Bot genau diese aufruft. Neu erzeugen (nach `e2e/vorbereiten.sh`):
@@ -428,8 +480,12 @@ Geprüft wird jeweils auch, dass fremdes Guthaben im Wallet unangetastet bleibt 
 läuft in Chromium, der Java-Teil wird durch einen Platzhalter ersetzt, die Chain ist dieselbe lokale wie oben.
 Durchgespielt werden Einrichtung mit falschem Schlüssel und mit Seed-Phrase (Konto 3), Position hinzufügen
 mit APR live, Range-Dialog mit APR je Range und eigener Eingabe, Modus „Automatisch“, ein automatischer
-Rebalance mit Staken, ein Compound mit AERO-Tausch, Neustart der App und „Wallet entfernen“.
-Screenshots landen im Ordner aus `SCREENSHOTS`.
+Rebalance mit Staken, ein Compound mit AERO-Tausch, Netzwerke einstellen, Neustart der App und „Wallet
+entfernen“. Dazu der Browser: Er spielt aero.xyz nach (Wallet per EIP-6963 finden, verbinden, Chain
+wechseln, unbekannte Chain und `eth_sign` abgelehnt, Anfragen fremder Seiten abgewiesen), gibt Token frei
+und legt über den echten Position-Manager eine Position an. Die erste wird im Dialog abgelehnt und
+nicht gesendet, die zweite bestätigt. Danach muss die Position von selbst in der App stehen und nach dem
+Schließen des Browsers der Dialog „Neue Position“ kommen. Screenshots landen im Ordner aus `SCREENSHOTS`.
 
 Factory-Registry, Voter und Voting-Rewards stammen aus anderen Aero-Repositories und sind im Test durch
 einfache Platzhalter (`e2e/Mocks.sol`) ersetzt, ebenso das Pool-Tape, dessen Quelltext nicht öffentlich ist.

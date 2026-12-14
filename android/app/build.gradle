@@ -17,8 +17,8 @@ android {
         applicationId 'de.aerobot.rebalancer'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '1.0.4'
+        versionCode 6
+        versionName '1.1.0'
     }
 
     signingConfigs {
@@ -48,6 +48,11 @@ android {
         abortOnError false
         checkReleaseBuilds false
     }
+}
+
+dependencies {
+    // message channel and start script for the wallet in the browser (aero.xyz)
+    implementation 'androidx.webkit:webkit:1.15.0'
 }
 
 // The page (engine and screens) is built from the TypeScript sources: npm run build:web

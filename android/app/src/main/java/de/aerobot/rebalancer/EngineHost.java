@@ -43,6 +43,9 @@ final class EngineHost {
     private WebView webView;
     private volatile Activity activity;
     private volatile boolean secure;
+    /** The frame of the visible activity; the browser is drawn over the page in it. */
+    private ViewGroup frame;
+    private final BrowserPane browser = new BrowserPane(this);
 
     static synchronized EngineHost get(Context context) {
         if (instance == null) instance = new EngineHost(context.getApplicationContext());
@@ -112,6 +115,7 @@ final class EngineHost {
 
     void attach(Activity activity, ViewGroup parent) {
         this.activity = activity;
+        this.frame = parent;
         WebView view = ensure();
         context.setBaseContext(activity);
         ViewParent old = view.getParent();
@@ -124,7 +128,9 @@ final class EngineHost {
 
     void detach(Activity activity) {
         if (this.activity != activity) return;
+        browser.close();
         this.activity = null;
+        this.frame = null;
         if (webView != null) {
             ViewParent parent = webView.getParent();
             if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(webView);
@@ -163,6 +169,10 @@ final class EngineHost {
     }
 
     void back(BackResult result) {
+        if (browser.back()) {
+            result.done(true);
+            return;
+        }
         if (webView == null) {
             result.done(false);
             return;
@@ -184,6 +194,41 @@ final class EngineHost {
         evaluate("window.__aeroHttp&&window.__aeroHttp(" + id + "," + status + ","
                 + (body == null ? "null" : JSONObject.quote(body)) + ","
                 + (error == null ? "null" : JSONObject.quote(error)) + ")");
+    }
+
+    // ---------------------------------------------------------------- browser (aero.xyz)
+
+    /** Any thread. */
+    void openBrowser(String url) {
+        main.post(() -> {
+            Activity visible = activity;
+            if (visible == null || frame == null) return;
+            browser.open(visible, frame, url);
+        });
+    }
+
+    /** A wallet request of the browser goes to the app page; `fallback` answers it if the page cannot. */
+    void walletRequest(int id, String origin, String request, String fallback) {
+        WebView view = ensure();
+        String script = "(window.aeroApp&&window.aeroApp.walletRequest)?(window.aeroApp.walletRequest(" + id + ","
+                + JSONObject.quote(origin) + "," + JSONObject.quote(request) + "),'ok'):'no'";
+        view.evaluateJavascript(script, value -> {
+            if (!"\"ok\"".equals(value)) browser.respond(id, fallback);
+        });
+    }
+
+    /** Answer of the app page to a wallet request (any thread). */
+    void walletRespond(int id, String answer) {
+        main.post(() -> browser.respond(id, answer));
+    }
+
+    /** The app page asks the user about a transaction or signature (any thread). */
+    void walletConfirm(int id, String request) {
+        main.post(() -> browser.confirm(activity, id, request));
+    }
+
+    void confirmAnswer(int id, boolean approved) {
+        evaluate("window.__aeroConfirm&&window.__aeroConfirm(" + id + "," + approved + ")");
     }
 
     /** Blocks screenshots while the page shows the key input (any thread). */
