@@ -32,6 +32,8 @@ import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.t
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import type { ApiRequest, AppPlatform, LockStatus, UpdateStatus } from './device.ts';
 import { KyberClient } from './aggregator.ts';
+import { isWalletOrigin } from './browser-wallet.ts';
+import { PoolDetailsClient } from './pool-details.ts';
 import {
   type Child,
   amount,
@@ -167,6 +169,8 @@ export class AppUi {
   private readonly history: WalletHistory;
   /** The tab "Bridge" (Relay). */
   private readonly bridgeView: BridgeView;
+  /** Links to the pages of pools and vaults (DefiLlama's details). */
+  private readonly poolDetails: PoolDetailsClient;
   /** A swap or a new position is being sent (one at a time). */
   private trading = false;
   private balances?: WalletBalances;
@@ -197,6 +201,7 @@ export class AppUi {
     this.trader = new Trader(this.wallet, hooks.contracts, new KyberClient(requester));
     this.history = new WalletHistory(hooks.platform.storage);
     const relay = new RelayClient(requester, () => hooks.settings.relayApiKey);
+    this.poolDetails = new PoolDetailsClient(requester);
     this.bridgeView = new BridgeView({
       bridge: new Bridge(this.wallet, relay),
       history: this.history,
@@ -784,7 +789,16 @@ export class AppUi {
         h(
           'div',
           { class: 'pool-name' },
-          h('strong', {}, pool.pair, pool.fee !== undefined && !pool.tickSpacing ? h('span', { class: 'fee-pill' }, `${num(pool.fee / 10_000, 2)} %`) : null),
+          h(
+            'strong',
+            {},
+            pool.pair,
+            pool.tickSpacing
+              ? h('span', { class: 'fee-pill' }, `CL${pool.tickSpacing}`)
+              : pool.fee !== undefined
+                ? h('span', { class: 'fee-pill' }, `${num(pool.fee / 10_000, 2)} %`)
+                : null,
+          ),
           h('span', { class: 'small muted logo-line' }, inlineLogo(dexLogoUrl(pool.dex, pool.project)), inlineLogo(chainLogoUrl(pool.chain)), `${pool.dex} · ${pool.chain}`),
         ),
         h('div', { class: 'pool-apr' }, h('strong', { class: 'good' }, percent(windowApy(pool, window))), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[window]}`)),
@@ -814,13 +828,16 @@ export class AppUi {
         pool.bot && pool.chainId && pool.tokens?.length === 2
           ? h('button', { type: 'button', class: 'small-button create-position', onclick: () => this.createDialog(pool) }, 'Im Bot anlegen')
           : null,
-        dex
-          ? h(
-              'button',
-              { type: 'button', class: 'secondary small-button', onclick: () => this.openBrowser(dex.url) },
-              `Bei ${dex.name.replace(/ V\d+$/, '')} öffnen`,
-            )
-          : null,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary small-button open-pool',
+            'aria-label': `Pool bei ${(dex?.name ?? pool.dex).replace(/ V\d+$/, '')} öffnen`,
+            onclick: (event: Event) => void this.openPoolPage(pool, event.currentTarget as HTMLButtonElement),
+          },
+          'Zum Pool',
+        ),
         h('button', { type: 'button', class: 'link', onclick: () => this.hooks.platform.openUrl(pool.url) }, 'DefiLlama'),
       ),
     );
@@ -2227,6 +2244,68 @@ export class AppUi {
   private openBrowser(url = AERO_URL): void {
     this.browserOpen = true;
     this.hooks.platform.openBrowser(url);
+  }
+
+  /** A page: wallet sites (aero.xyz, Uniswap, PancakeSwap, SushiSwap) in the app's browser, others in the phone's. */
+  private openPage(url: string): void {
+    let origin = '';
+    try {
+      origin = new URL(url).origin;
+    } catch {
+      return;
+    }
+    if (isWalletOrigin(origin)) this.openBrowser(url);
+    else this.hooks.platform.openUrl(url);
+  }
+
+  /**
+   * The page of the pool itself at its DEX (not the start page): DefiLlama's link to it, for an Aero pool without
+   * one the pool page built from the pool's address on chain, at last the DEX's start page.
+   */
+  private async openPoolPage(pool: FinderPool, button?: HTMLButtonElement): Promise<void> {
+    const label = button?.textContent ?? '';
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Öffnet …';
+    }
+    try {
+      let url: string | undefined;
+      try {
+        url = (await this.poolDetails.details(pool.id)).url;
+      } catch {
+        url = undefined;
+      }
+      // a bare start page is no better than the one built below
+      if (url && new URL(url).pathname.replace(/\/+$/, '') === '' && pool.bot === 'aero') url = undefined;
+      if (!url) url = await this.aeroPoolUrl(pool);
+      if (url) {
+        this.openPage(url);
+        return;
+      }
+      const start = pool.bot ? dexInfo(pool.bot).url : undefined;
+      if (start) {
+        this.toast('Kein direkter Link zum Pool gefunden, die Startseite des DEX ist offen.');
+        this.openPage(start);
+      } else {
+        this.hooks.platform.openUrl(pool.url);
+      }
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    }
+  }
+
+  /** app.aero.xyz/pools/<chain>-<pool> of an Aero pool, the pool's address read on chain. */
+  private async aeroPoolUrl(pool: FinderPool): Promise<string | undefined> {
+    if (pool.bot !== 'aero' || !pool.chainId || pool.tokens?.length !== 2) return undefined;
+    try {
+      const address = await this.trader.poolAddress({ chainId: pool.chainId, dex: 'aero', tokens: pool.tokens, tickSpacing: pool.tickSpacing });
+      return `https://app.aero.xyz/pools/${pool.chainId}-${address}`;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Overview (`compact`): the switch and what is missing. Settings: permissions, keep awake, manufacturer hint. */

@@ -22,8 +22,9 @@ import java.util.Set;
 
 /** JSON-RPC, Telegram and API requests of the page (on a worker thread). */
 final class Http {
-    /** The APIs request() may reach: Relay (bridge) and KyberSwap (swap routes). */
-    private static final Set<String> API_HOSTS = new HashSet<>(Arrays.asList("api.relay.link", "aggregator-api.kyberswap.com"));
+    /** The APIs request() may reach: Relay (bridge), KyberSwap (swap routes), DefiLlama (pool and vault details). */
+    private static final Set<String> API_HOSTS = new HashSet<>(Arrays.asList(
+            "api.relay.link", "aggregator-api.kyberswap.com", "yields.llama.fi"));
 
     private static final int MAX_BODY = 32 * 1024 * 1024;
 
@@ -63,7 +64,7 @@ final class Http {
     }
 
     /**
-     * GET or POST with JSON to an API of the app (bridge quotes, swap routes): https only, only the hosts in
+     * GET or POST with JSON to an API of the app (bridge quotes, swap routes, pool links): https only, only the hosts in
      * API_HOSTS, the headers the page gives (an API key, a client id), no cookies, no redirects.
      */
     static void request(EngineHost host, int id, String method, String url, String body, String headersJson, int timeoutMs) {

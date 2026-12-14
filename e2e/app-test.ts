@@ -18,6 +18,8 @@ const PORT = Number(process.env.E2E_PORT ?? 8547);
 const RPC = `http://127.0.0.1:${PORT}`;
 const ORIGIN = 'https://appassets.androidplatform.net';
 const AERO = 'https://aero.xyz';
+/** Page of the BTC pool of the finder, as DefiLlama's details give it (see __apiRequest). */
+const BTC_POOL_PAGE = `https://app.aero.xyz/pools/8453-0x${'11'.repeat(20)}`;
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const SEED = 'test test test test test test test test test test test junk';
 
@@ -443,6 +445,12 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       return { status: 200, body: JSON.stringify({ status: done ? 'success' : 'pending', inTxHashes: [], txHashes: done ? [`0x${'ab'.repeat(32)}`] : [] }) };
     }
     return { status: 404, body: '{"message":"not found"}' };
+  }
+  if (url.startsWith('https://yields.llama.fi/poolsEnriched?pool=')) {
+    // DefiLlama's details: a link for the BTC pool, none for the others
+    const id = new URL(url).searchParams.get('pool');
+    const data = id === 'btc-aero' ? [{ pool: id, url: BTC_POOL_PAGE, pool_old: `${'0x'}${'11'.repeat(20)}-base` }] : [];
+    return { status: 200, body: JSON.stringify({ status: 'success', data }) };
   }
   return { status: 503, body: '{"message":"Test: kein Netz"}' };
 });
@@ -1053,9 +1061,17 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.ok(finderText.includes('Stand '), finderText);
   await rows.first().getByRole('button', { name: 'DefiLlama' }).click();
   assert.equal(await page.evaluate(() => (window as any).__opened), 'https://defillama.com/yields/pool/btc-aero');
-  await rows.first().getByRole('button', { name: 'Bei Aero öffnen' }).click();
-  assert.equal(await page.evaluate(() => (window as any).__browser), 'https://aero.xyz');
+  // "Zum Pool": the pool's own page (DefiLlama's link), not the start page of aero.xyz
+  await rows.first().getByRole('button', { name: 'Pool bei Aero öffnen' }).click();
+  await until('Seite des Pools', async () => (await page.evaluate(() => (window as any).__browser)) === BTC_POOL_PAGE, 10);
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
+  // without DefiLlama's link: the Aero pool page from the pool's address on chain
+  await finder.locator('.segmented.groups button', { hasText: 'ETH' }).click();
+  await rows.filter({ hasText: 'CL50' }).first().getByRole('button', { name: 'Pool bei Aero öffnen' }).click();
+  const pool50Page = `https://app.aero.xyz/pools/8453-${await pool50.pool.getAddress()}`;
+  await until('Aero-Seite aus der Adresse', async () => (await page.evaluate(() => (window as any).__browser)) === pool50Page, 10);
+  await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
+  assert.ok(apiCalls.some((call) => call.url === 'https://yields.llama.fi/poolsEnriched?pool=eth-aero-50'), 'DefiLlama gefragt');
   ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Alle/BTC/ETH/XRP/Stables, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, Aero (aero-slipstream) und Uniswap V3 „Bot-fähig“, altes Aerodrome nicht`);
 }
 

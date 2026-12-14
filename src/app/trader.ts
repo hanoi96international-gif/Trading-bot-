@@ -433,8 +433,12 @@ export class Trader {
   // ---------------------------------------------------------------- new position
 
   /** Reads the pool of a finder entry and what the wallet holds of its tokens. */
-  async poolInfo(target: PoolTarget): Promise<PoolInfo> {
-    const engine = this.wallet.requireEngine();
+  /** Address of the pool (with the most liquidity, if the key is not known); for the link to its page. */
+  async poolAddress(target: PoolTarget): Promise<string> {
+    return (await this.findPool(target)).pool;
+  }
+
+  private async findPool(target: PoolTarget): Promise<{ pool: string; key: number; liquidity: bigint }> {
     const { chainId, dex } = target;
     const contracts = dexContractsOn(dex, chainId, this.contracts);
     if (!contracts.positionManager) throw new TradeError(`${dexInfo(dex).name} gibt es für den Bot auf ${chainLabel(chainId)} nicht.`);
@@ -457,6 +461,15 @@ export class Trader {
       if (!found || liquidity > found.liquidity) found = { pool, key, liquidity };
     }
     if (!found) throw new TradeError('Den Pool gibt es auf der Chain nicht (mehr).');
+    return found;
+  }
+
+  async poolInfo(target: PoolTarget): Promise<PoolInfo> {
+    const engine = this.wallet.requireEngine();
+    const { chainId, dex } = target;
+    const provider = this.wallet.provider(chainId);
+    const adapter = dexAdapter(dex);
+    const found = await this.findPool(target);
     const poolContract = new Contract(found.pool, COMMON_POOL_ABI, provider);
     const [slot0, fee, spacing, address0, address1] = await Promise.all([
       poolContract.slot0(),

@@ -16,6 +16,7 @@
     "e2e:uniswap": "tsx e2e/uniswap-test.ts",
     "e2e:pancake": "E2E_DEX=pancake-v3 tsx e2e/uniswap-test.ts",
     "e2e:sushi": "E2E_DEX=sushi-v3 tsx e2e/uniswap-test.ts",
+    "fork:anlegen": "tsx e2e/fork-anlegen.ts",
     "build:web": "node scripts/build-web.mjs",
     "test:app": "tsx e2e/app-test.ts",
     "release": "node scripts/release.mjs"
