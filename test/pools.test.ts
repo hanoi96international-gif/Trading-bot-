@@ -94,7 +94,7 @@ test('only DEX pools on EVM chains with enough TVL and a sane APY; DefiLlama out
   assert.equal(uni.url, 'https://defillama.com/yields/pool/uni');
 });
 
-test('pools the bot can manage: the new Aero, Uniswap V3 and PancakeSwap V3 on chains of the app', () => {
+test('pools the bot can manage: the new Aero, Uniswap V3/V4 and PancakeSwap V3 on chains of the app', () => {
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'Base' }), 'aero');
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'Robinhood Chain' }), 'aero');
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'OP Mainnet' }), 'aero');
@@ -111,7 +111,11 @@ test('pools the bot can manage: the new Aero, Uniswap V3 and PancakeSwap V3 on c
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Polygon' }), 'uniswap-v3');
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Celo' }), undefined, 'Chain nicht in der App');
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Robinhood Chain' }), undefined, 'kein Uniswap dort');
-  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base' }), undefined);
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base', poolMeta: '0.05%' }), 'uniswap-v4');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Unichain', poolMeta: '0.30%' }), 'uniswap-v4');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Ethereum', poolMeta: 'Dynamic fee (hook)' }), undefined, 'Pool mit Hook');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base', poolMeta: '0.30% (hook)' }), undefined, 'Pool mit Hook');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Celo', poolMeta: '0.05%' }), undefined, 'Chain nicht in der App');
 });
 
 test('30-day mean only with enough history, spikes are marked', () => {

@@ -526,3 +526,103 @@ export function candidateKeys(a: string, b: string, weth?: string): PoolKey[] {
   for (const [x, y] of variants) for (const { fee, tickSpacing } of UNISWAP_V4_KEYS) keys.push(pairKey(x, y, fee, tickSpacing));
   return keys;
 }
+
+/**
+ * Hook-less pools of a pair a pool list names (DefiLlama writes the native coin as address 0): the native coin and
+ * its wrapped token both, and for a fee outside the usual four the tick spacing the Uniswap app gives it
+ * (fee / 50, at least 1). ETH/WETH itself is no pair.
+ */
+export function keysForPair(a: string, b: string, weth: string | undefined, fee?: number): PoolKey[] {
+  const w = weth ? getAddress(weth) : undefined;
+  const sides = (token: string): string[] => {
+    if (isNativeCurrency(token)) return w ? [ZeroAddress, w] : [ZeroAddress];
+    const address = getAddress(token);
+    return address === w ? [w, ZeroAddress] : [address];
+  };
+  const tiers =
+    fee === undefined
+      ? UNISWAP_V4_KEYS
+      : [...UNISWAP_V4_KEYS.filter((key) => key.fee === fee), { fee, tickSpacing: Math.max(1, Math.round(fee / 50)) }];
+  const keys: PoolKey[] = [];
+  const seen = new Set<string>();
+  for (const x of sides(a)) {
+    for (const y of sides(b)) {
+      const pair = new Set([x, y]);
+      if (pair.size < 2 || (w && pair.has(w) && pair.has(ZeroAddress))) continue;
+      for (const { fee: f, tickSpacing } of tiers) {
+        const key = pairKey(x, y, f, tickSpacing);
+        const id = poolIdOf(key);
+        if (!seen.has(id)) keys.push(key);
+        seen.add(id);
+      }
+    }
+  }
+  return keys;
+}
+
+// ---------------------------------------------------------------- Permit2
+
+/** Permit2 allowances for Uniswap V4 last this long (only the amount of the step, used up by it). */
+export const PERMIT2_EXPIRY_SECONDS = 7 * 24 * 3600;
+const permit2Iface = new Contract(ZeroAddress, PERMIT2_ABI).interface;
+
+/** Permit2.approve: `spender` may take `amount` of `token` from the caller until `expiration` (unix seconds). */
+export function permit2ApproveData(token: string, spender: string, amount: bigint, expiration: number): string {
+  return permit2Iface.encodeFunctionData('approve', [token, spender, amount, expiration]);
+}
+
+// ---------------------------------------------------------------- finding positions
+
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+
+export interface OwnedPositions {
+  /** Positions the owner holds now, newest first. */
+  ids: bigint[];
+  /** All of them found (as many as the PositionManager counts for the owner). */
+  complete: boolean;
+}
+
+/**
+ * Positions of `owner` in a V4 PositionManager, found through its Transfer logs (V4 positions cannot be listed by
+ * index). Public RPCs answer log requests only for short block ranges and recent blocks: the search goes back
+ * `maxRequests` ranges, narrows a range the RPC refuses, and says whether it found everything.
+ */
+export async function findOwnedPositions(
+  provider: Provider,
+  positionManager: string,
+  owner: string,
+  options: { maxRequests?: number; span?: number } = {},
+): Promise<OwnedPositions> {
+  const npm = new Contract(positionManager, V4_POSITION_MANAGER_ABI, provider);
+  const me = getAddress(owner);
+  const count = Number(await npm.balanceOf(me));
+  if (count === 0) return { ids: [], complete: true };
+  const ids: bigint[] = [];
+  const seen = new Set<bigint>();
+  let span = options.span ?? 10_000;
+  let to = await provider.getBlockNumber();
+  for (let request = 0; request < (options.maxRequests ?? 12) && to >= 0 && ids.length < count; request++) {
+    const from = Math.max(0, to - span + 1);
+    let logs: readonly { topics: readonly string[] }[];
+    try {
+      logs = await provider.getLogs({ address: positionManager, topics: [TRANSFER_TOPIC, null, zeroPadValue(me, 32)], fromBlock: from, toBlock: to });
+    } catch {
+      // a range the RPC does not answer: try a tenth of it, below 1000 blocks give up
+      if (span <= 1000) break;
+      span = Math.floor(span / 10);
+      continue;
+    }
+    for (const log of [...logs].reverse()) {
+      const id = BigInt(log.topics[3]!);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      try {
+        if (getAddress(await npm.ownerOf(id)) === me) ids.push(id);
+      } catch {
+        // burned
+      }
+    }
+    to = from - 1;
+  }
+  return { ids, complete: ids.length >= count };
+}

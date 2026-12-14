@@ -15,7 +15,6 @@ import {
   ERC20_ABI,
   GAUGE_ABI,
   GAUGE_FACTORY_ABI,
-  PERMIT2_ABI,
   POSITION_MANAGER_ABI,
   UNISWAP_FACTORY_ABI,
   UNISWAP_POSITION_MANAGER_ABI,
@@ -68,8 +67,10 @@ import {
   UniswapV4,
   amountsForLiquidityExact,
   depositData,
+  PERMIT2_EXPIRY_SECONDS,
   isNativeCurrency,
   liquidityForAmounts,
+  permit2ApproveData,
   sqrtPriceX96AtTick,
   swapData as v4SwapData,
   withdrawData,
@@ -80,9 +81,6 @@ import {
 const npmIface = new Interface(POSITION_MANAGER_ABI);
 const gaugeIface = new Interface(GAUGE_ABI);
 const erc20Iface = new Interface(ERC20_ABI);
-const permit2Iface = new Interface(PERMIT2_ABI);
-/** Permit2 allowances the bot gives to Uniswap V4 last this long (only the amount of the step, used up by it). */
-const PERMIT2_EXPIRY_SECONDS = 7 * 24 * 3600;
 
 const MAX_UINT128 = (1n << 128n) - 1n;
 const DEADLINE_SECONDS = 600;
@@ -2118,7 +2116,7 @@ export class Rebalancer {
     if (current.amount >= amount && current.expiration > now + DEADLINE_SECONDS) return;
     const receipt = await this.send(rb, 'approve', `${token.symbol} über Permit2 für den ${spenderName} freigeben`, {
       to: PERMIT2,
-      data: permit2Iface.encodeFunctionData('approve', [token.address, spender, amount, now + PERMIT2_EXPIRY_SECONDS]),
+      data: permit2ApproveData(token.address, spender, amount, now + PERMIT2_EXPIRY_SECONDS),
     });
     await this.complete(rb, 'approve', receipt);
   }

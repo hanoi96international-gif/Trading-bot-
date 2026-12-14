@@ -222,6 +222,7 @@ const DEX_NAMES: Record<string, string> = {
 const BOT_SLUGS: Record<string, DexId> = {
   'aero-slipstream': 'aero',
   'uniswap-v3': 'uniswap-v3',
+  'uniswap-v4': 'uniswap-v4',
   'pancakeswap-amm-v3': 'pancake-v3',
   'sushiswap-v3': 'sushi-v3',
 };
@@ -244,12 +245,14 @@ export function appChainId(chain: string): string | undefined {
 /**
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
  * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
- * Uniswap V3, PancakeSwap V3 and SushiSwap V3, each on the chains the app has its contracts for.
+ * Uniswap V3 and V4, PancakeSwap V3 and SushiSwap V3, each on the chains the app has its contracts for. Uniswap V4
+ * pools with a hook (DefiLlama: "Dynamic fee (hook)", "… (hook)") are not for the bot.
  */
-export function botDex(pool: Pick<YieldPool, 'project' | 'chain'>): DexId | undefined {
+export function botDex(pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?: string | null }): DexId | undefined {
   const chainId = appChainId(pool.chain);
   if (!chainId) return undefined;
   const dex = BOT_SLUGS[pool.project.toLowerCase()];
+  if (dex === 'uniswap-v4' && /hook|dynamic/i.test(pool.poolMeta ?? '')) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;
 }
 

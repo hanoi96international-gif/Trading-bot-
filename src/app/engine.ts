@@ -13,6 +13,7 @@ import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, StateStore, type Stats } from '../state.ts';
+import { UniswapV4, findOwnedPositions, isNativeCurrency } from '../uniswap-v4.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
   type AppSettings,
@@ -682,22 +683,26 @@ export class Engine {
 
   /**
    * Positions of the wallet with liquidity that are not staked (staked ones belong to the gauge), on all chains.
-   * `failed`: chains that could not be asked.
+   * `failed`: chains that could not be asked. `partial`: chains where not all were found (Uniswap V4: only the
+   * recent blocks can be searched, older positions go by number).
    */
-  async findPositions(dex: DexId = 'aero'): Promise<{ found: FoundPosition[]; failed: string[] }> {
+  async findPositions(dex: DexId = 'aero'): Promise<{ found: FoundPosition[]; failed: string[]; partial: string[] }> {
     const found: FoundPosition[] = [];
     const failed: string[] = [];
+    const partial: string[] = [];
     for (const chainId of dexChainIds(this.opts.settings, dex, this.opts.contracts)) {
       try {
-        found.push(...(await this.findOn(chainId, dex)));
+        const result = await this.findOn(chainId, dex);
+        found.push(...result.found);
+        if (!result.complete) partial.push(chainLabel(chainId));
       } catch {
         failed.push(chainLabel(chainId));
       }
     }
-    return { found, failed };
+    return { found, failed, partial };
   }
 
-  private async findOn(chainId: string, dex: DexId): Promise<FoundPosition[]> {
+  private async findOn(chainId: string, dex: DexId): Promise<{ found: FoundPosition[]; complete: boolean }> {
     const conn = this.connection(chainId);
     // connecting replaces the provider of the bots: never in the middle of a cycle
     if (!conn.provider) {
@@ -706,15 +711,12 @@ export class Engine {
       });
     }
     const provider = conn.provider!;
-    const adapter = dexAdapter(dex);
-    const npmAddress = dexContractsOn(dex, chainId, this.opts.contracts).positionManager;
-    if (!npmAddress || (await provider.getCode(npmAddress)) === '0x') return [];
-    const npm = new Contract(npmAddress, adapter.positionManagerAbi, provider);
-    const count = Number(await npm.balanceOf(this.address));
-    if (!count) return [];
-    const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
+    const contracts = dexContractsOn(dex, chainId, this.opts.contracts);
+    const npmAddress = contracts.positionManager;
+    if (!npmAddress || (await provider.getCode(npmAddress)) === '0x') return { found: [], complete: true };
     const symbols = new Map<string, string>();
     const symbol = async (address: string) => {
+      if (isNativeCurrency(address)) return chainInfo(chainId)?.gasSymbol ?? 'ETH';
       if (!symbols.has(address)) {
         let text = `${address.slice(0, 6)}…`;
         try {
@@ -726,6 +728,37 @@ export class Engine {
       }
       return symbols.get(address)!;
     };
+    if (dex === 'uniswap-v4') {
+      // V4 positions cannot be listed by index: the Transfer logs of the recent blocks show them
+      if (!contracts.stateView) return { found: [], complete: true };
+      const v4 = new UniswapV4(
+        { positionManager: npmAddress, stateView: contracts.stateView, quoter: contracts.quoter, swapRouter: contracts.swapRouter },
+        provider,
+      );
+      const { ids, complete } = await findOwnedPositions(provider, npmAddress, this.address);
+      const found: FoundPosition[] = [];
+      for (const tokenId of ids) {
+        if (this.manages(chainId, tokenId.toString(), dex)) continue;
+        const position = await v4.position(tokenId);
+        // pools with a hook are not for the bot
+        if (!position || position.liquidity === 0n || BigInt(position.key.hooks) !== 0n) continue;
+        const slot0 = await v4.slot0(position.poolId);
+        found.push({
+          dex,
+          chainId,
+          chainName: chainLabel(chainId),
+          id: tokenId.toString(),
+          pair: `${await symbol(position.key.currency0)}/${await symbol(getAddress(position.key.currency1))}`,
+          inRange: isInRange(slot0.tick, position.tickLower, position.tickUpper),
+        });
+      }
+      return { found, complete };
+    }
+    const adapter = dexAdapter(dex);
+    const npm = new Contract(npmAddress, adapter.positionManagerAbi, provider);
+    const count = Number(await npm.balanceOf(this.address));
+    if (!count) return { found: [], complete: true };
+    const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
     const found: FoundPosition[] = [];
     // every rebalance leaves an empty NFT behind: look at the newest first (they are appended at the end)
     for (let index = count - 1; index >= Math.max(0, count - 100); index--) {
@@ -748,7 +781,7 @@ export class Engine {
         inRange: isInRange(Number(slot0.tick), Number(position.tickLower), Number(position.tickUpper)),
       });
     }
-    return found;
+    return { found, complete: true };
   }
 
   // ---------------------------------------------------------------- cycle

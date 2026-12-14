@@ -1884,7 +1884,14 @@ export class AppUi {
           // the amounts typed plus what the swap brought, with the pool and the wallet read again
           const add = (typed: string, token: TokenRef) =>
             token.address === target.address ? addAmounts(typed, swapped.received, token.decimals) : typed;
-          const fresh = await this.trader.poolInfo({ chainId: info.chainId, dex: info.dex, tokens: [info.token0.address, info.token1.address], fee: info.key, tickSpacing: info.key });
+          const fresh = await this.trader.poolInfo({
+            chainId: info.chainId,
+            dex: info.dex,
+            tokens: [info.token0.address, info.token1.address],
+            fee: info.key,
+            tickSpacing: info.key,
+            v4Key: info.v4Key,
+          });
           progress('Plane die Position …');
           const plan = await this.trader.planCreate({ ...request, info: fresh, amount0: add(request.amount0, info.token0), amount1: add(request.amount1, info.token1) });
           await this.afterCreate(plan, await this.trader.create(plan, progress));
@@ -2188,8 +2195,8 @@ export class AppUi {
         'p',
         { class: 'small muted' },
         hasPositions
-          ? 'Neue V3-Positionen, die du dort mit dieser Wallet anlegst, erscheinen hier von selbst.'
-          : `Lege im Browser der App auf ${host} eine V3-Position an (${chains.join(', ')}) oder direkt aus dem Pool-Finder. Sie erscheint danach hier, und der Bot rebalanced und compoundet sie wie bei Aero.`,
+          ? `Neue ${info.name}-Positionen, die du dort mit dieser Wallet anlegst, erscheinen hier von selbst.`
+          : `Lege im Browser der App auf ${host} eine ${info.name}-Position an (${chains.join(', ')}) oder direkt aus dem Pool-Finder. Sie erscheint danach hier, und der Bot rebalanced und compoundet sie wie bei Aero.`,
       ),
       h(
         'p',
@@ -2198,7 +2205,9 @@ export class AppUi {
           ? 'Kein Gauge: der Bot verdient mit PancakeSwap-Positionen Handelsgebühren. CAKE-Farming (MasterChef) macht er nicht, eine dort gestakte Position liegt nicht mehr im Wallet.'
           : dex === 'sushi-v3'
             ? 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.'
-            : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren. Der Bot verwaltet V3-Positionen; die Pools von Uniswap V4 nutzt die App beim Tauschen (über KyberSwap).',
+            : dex === 'uniswap-v4'
+              ? 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook. Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts.'
+              : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.',
       ),
     );
   }
@@ -2905,7 +2914,9 @@ export class AppUi {
         { class: 'small muted' },
         dex === 'aero'
           ? 'Für Positionen, die du nicht im Browser der App angelegt hast. Die Nummer steht auf aero.xyz bei der Position. Gestakte Positionen findet die Suche nicht, die gehen nur mit Nummer.'
-          : `Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse).`,
+          : dex === 'uniswap-v4'
+            ? `Für V4-Positionen dieser Wallet, die du nicht in der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse). Die Suche reicht nur einige Tage zurück, V4-Positionen lassen sich nicht auflisten.`
+            : `Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse).`,
       ),
       h('label', { class: 'field' }, 'Netzwerk', chain),
       h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.add(chain.value, input.value, dex) }, 'Hinzufügen')),
@@ -2955,10 +2966,15 @@ export class AppUi {
     if (!this.engine) return;
     this.toast('Suche Positionen der Wallet auf allen Chains …');
     try {
-      const { found, failed } = await this.engine.findPositions(dex);
+      const { found, failed, partial } = await this.engine.findPositions(dex);
       this.found = [...(this.found ?? []).filter((entry) => entry.dex !== dex), ...found];
       if (failed.length) this.toast(`Nicht erreichbar: ${failed.join(', ')}.`, true);
-      else if (!found.length) this.toast('Keine weiteren ungestakten Positionen gefunden.');
+      else if (partial.length) {
+        this.toast(
+          `Auf ${partial.join(', ')} nur die letzten Tage durchsucht (das RPC liefert nicht mehr): ältere Positionen bitte mit Nummer hinzufügen.`,
+          true,
+        );
+      } else if (!found.length) this.toast('Keine weiteren ungestakten Positionen gefunden.');
     } catch (error) {
       this.toast(errorText(error), true);
     }

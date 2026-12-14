@@ -27,7 +27,9 @@ import {
   parseUnits,
   type Signer,
 } from 'ethers';
-import { PERMIT2_ABI } from '../src/abis.ts';
+import { ERC20_ABI, PERMIT2_ABI } from '../src/abis.ts';
+import { Trader } from '../src/app/trader.ts';
+import type { WalletHome } from '../src/app/wallet-home.ts';
 import { Chain } from '../src/chain.ts';
 import { readConfig } from '../src/config.ts';
 import { PERMIT2 } from '../src/dexes.ts';
@@ -496,6 +498,90 @@ console.log('\n=== V4: Statusabfrage mit POSITION_ID; POOL_ADRESSE allein wird a
   assert.notEqual(byPool.code, 0, 'ohne POSITION_ID kein Start');
   assert.ok(byPool.output.includes('POSITION_ID'), 'Hinweis auf POSITION_ID');
   ok('V4: Statusabfrage zeigt Position und Plan, sendet nichts; ohne POSITION_ID ein klarer Hinweis');
+}
+
+// ================================================================== V5: the app's trades in V4 pools
+console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pools (Trader, Permit2, natives ETH) ===');
+{
+  const user = new Wallet(KEYS[6]!, provider);
+  await (await usdcToken.mint(user.address, usdc('10000'))).wait();
+  // the parts of the app's wallet the trades use: this chain, its keys, WETH, token data
+  const wallet = {
+    provider: () => provider,
+    requireEngine: () => ({ address: user.address, sendLock: () => ({ run: <T>(fn: () => Promise<T>) => fn() }), signerOn: () => user }),
+    fees: async () => ({ tip: 1_000_000n, maxFee: 5_000_000_000n }),
+    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined }),
+    token: async (_chain: string, address: string) => {
+      const token = new Contract(address, ERC20_ABI, provider);
+      return { symbol: (await token.symbol()) as string, decimals: Number(await token.decimals()) };
+    },
+  } as unknown as WalletHome;
+  const trader = new Trader(wallet, {
+    positionManager: ZeroAddress,
+    swapRouter: ZeroAddress,
+    quoter: ZeroAddress,
+    swapPriorityFeeGwei: 0,
+    uniswapV4: { positionManager: posmAddress, stateView: stateViewAddress, quoter: quoterAddress, swapRouter: routerAddress },
+  });
+  const progress = (text: string) => console.log(`  [V5] ${text}`);
+  const ethOf = () => provider.getBalance(user.address);
+
+  // ETH -> USDC: the direct V4 pool (native coin), wrapped first, the router unwraps it
+  const plan = await trader.prepareSwap({ chainId: '8453', amount: '0,2', tokenOut: usdcAddress });
+  assert.equal(plan.via, 'pool');
+  assert.equal(plan.dex, 'uniswap-v4');
+  assert.equal(plan.v4Key?.currency0, ZeroAddress, 'der ETH-Pool');
+  const usdcBefore = await balanceOf(usdcAddress, user.address);
+  const swapped = await trader.swap(plan, progress);
+  assert.equal((await balanceOf(usdcAddress, user.address)) - usdcBefore, swapped.received);
+  assert.ok(swapped.received >= plan.minOut, 'mindestens der angezeigte Betrag');
+  assert.equal(await balanceOf(wethAddress, user.address), 0n, 'kein WETH bleibt liegen');
+
+  // USDC -> ETH: the router wraps what the pool pays, the app unwraps it
+  const back = await trader.prepareSwap({ chainId: '8453', amount: '100', tokenIn: usdcAddress });
+  assert.equal(back.dex, 'uniswap-v4');
+  assert.ok(back.unwrapOut);
+  const ethBefore = await ethOf();
+  const returned = await trader.swap(back, progress);
+  assert.ok(returned.received >= back.minOut);
+  assert.ok((await ethOf()) > ethBefore, 'ETH angekommen');
+  assert.equal(await balanceOf(wethAddress, user.address), 0n);
+
+  // new position from the pool finder: ETH/USDC 0.3 % as DefiLlama lists it (native coin = address 0)
+  const info = await trader.poolInfo({ chainId: '8453', dex: 'uniswap-v4', tokens: [ZeroAddress, usdcAddress], fee: 3000 });
+  assert.equal(info.pool, poolIdOf(keyA));
+  assert.equal(info.token0.address, wethAddress, 'natives ETH als WETH');
+  assert.equal(info.ethFor, 0, 'ETH der Wallet zählt mit');
+  const create = await trader.planCreate({ info, amount0: '0,5', amount1: '', rangePercent: 5, stake: false });
+  assert.ok(create.wrap > 0n && create.swap?.zeroForOne === true, 'ETH umwandeln, halb in USDC tauschen');
+  const created = await trader.create(create, progress);
+  const position = await positionOf(BigInt(created.tokenId));
+  assert.equal(getAddress(await posm.ownerOf(BigInt(created.tokenId))), user.address);
+  const now = await tick(keyA);
+  assert.ok(position.tickLower < now && now < position.tickUpper && position.liquidity > 0n, 'Position um den Preis');
+  const restValue = await value(keyA, undefined, created.rest0, created.rest1);
+  const posValue = await value(keyA, BigInt(created.tokenId), 0n, 0n);
+  assert.ok(restValue / (restValue + posValue) < 0.02, `Rest klein (${((restValue / (restValue + posValue)) * 100).toFixed(2)} %)`);
+  await assertNoStandingAllowances(user.address, [wethAddress, usdcAddress]);
+
+  // ERC-20 pool by the finder's fee tier
+  const infoB = await trader.poolInfo({ chainId: '8453', dex: 'uniswap-v4', tokens: [usdcAddress, otherAddress], fee: 500 });
+  assert.equal(infoB.pool, poolIdOf(keyB));
+  const createB = await trader.planCreate({
+    info: infoB,
+    amount0: usdcIs0InB ? '1000' : '',
+    amount1: usdcIs0InB ? '' : '1000',
+    rangePercent: 3,
+    stake: false,
+  });
+  const createdB = await trader.create(createB, progress);
+  assert.ok((await positionOf(BigInt(createdB.tokenId))).liquidity > 0n);
+  ok(`V5: App tauscht ETH ↔ USDC direkt im V4-Pool und legt Positionen an (#${created.tokenId} ETH/USDC, #${createdB.tokenId} USDC/TKN)`);
+
+  // a position the app could take over: the bot reads it like any other
+  const lines: string[] = [];
+  const bot = await inProcessBot('V5', KEYS[6]!, { ZUSTAND_DATEI: join(WORK, 'v5.json'), POSITION_ID: created.tokenId }, lines);
+  assert.equal(bot.status().position?.feeTier, 3000);
 }
 
 console.log(`\nAlle Uniswap-V4-Szenarien bestanden:\n${results.join('\n')}`);

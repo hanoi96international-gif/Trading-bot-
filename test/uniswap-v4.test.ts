@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AbiCoder, Interface, ZeroAddress, keccak256 } from 'ethers';
+import { AbiCoder, Interface, ZeroAddress, keccak256, toBeHex, zeroPadValue } from 'ethers';
 import { UNIVERSAL_ROUTER_ABI, V4_POSITION_MANAGER_ABI } from '../src/abis.ts';
 import { UNISWAP_V4_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
 import { sqrtPriceAtTick } from '../src/math.ts';
@@ -18,6 +18,8 @@ import {
   decodePositionInfo,
   depositData,
   feesEarned,
+  findOwnedPositions,
+  keysForPair,
   liquidityForAmounts,
   pairKey,
   poolIdOf,
@@ -35,6 +37,7 @@ const WETH = '0x4200000000000000000000000000000000000006';
 const TOKEN = '0x00000000000000000000000000000000000000A1';
 const ME = '0x00000000000000000000000000000000000000C3';
 const KEY_TYPE = 'tuple(address,address,uint24,int24,address)';
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
 /** Actions and their parameters of modifyLiquidities calldata. */
 function unlock(data: string): { actions: number[]; params: string[]; deadline: bigint } {
@@ -206,4 +209,68 @@ test('price after a quoted swap and other small things', () => {
   assert.equal(UNISWAP_V4_ADAPTER.gauges, false);
   assert.throws(() => UNISWAP_V4_ADAPTER.mintData({} as never), /uniswap-v4\.ts/);
   assert.throws(() => dexAdapter('nope' as never), /Unbekannter DEX/);
+});
+
+test('pool keys of a finder pair: native coin and WETH both, usual and custom fee tiers, never ETH/WETH', () => {
+  const weth = '0x4200000000000000000000000000000000000006';
+  const usdc = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const fromNative = keysForPair(ZeroAddress, usdc, weth, 500);
+  assert.deepEqual(
+    fromNative.map((key) => [key.currency0, key.fee, key.tickSpacing]),
+    [
+      [ZeroAddress, 500, 10],
+      [weth, 500, 10],
+    ],
+    'DefiLlama schreibt natives ETH als Adresse 0: beide Pools probieren',
+  );
+  assert.equal(keysForPair(weth, usdc, weth).length, 8, 'ohne Gebühr die vier üblichen Stufen, je mit ETH und WETH');
+  assert.deepEqual(
+    keysForPair(usdc, TOKEN, undefined, 200).map((key) => [key.fee, key.tickSpacing]),
+    [[200, 4]],
+    'eigene Gebührenstufe: Tick-Spacing wie die Uniswap-App (Gebühr / 50)',
+  );
+  assert.deepEqual(keysForPair(ZeroAddress, weth, weth), [], 'ETH/WETH ist kein Paar');
+  for (const key of fromNative) assert.ok(BigInt(key.currency0) < BigInt(key.currency1) && key.hooks === ZeroAddress);
+});
+
+test('positions found through the Transfer logs: newest first, still owned, narrower ranges when refused', async () => {
+  const npm = '0x7C5f5A4bBd8fD63184577525326123B519429bDc';
+  const owners = new Map<bigint, string>([
+    [10n, ME],
+    [11n, TOKEN], // sold since
+    [12n, ME],
+  ]);
+  const transfers = [
+    { block: 95_000, id: 10n },
+    { block: 99_000, id: 11n },
+    { block: 99_500, id: 12n },
+  ];
+  const ranges: [number, number][] = [];
+  const provider = {
+    getBlockNumber: async () => 100_000,
+    getLogs: async (filter: { fromBlock: number; toBlock: number; topics: (string | null)[] }) => {
+      ranges.push([filter.fromBlock, filter.toBlock]);
+      if (filter.toBlock - filter.fromBlock >= 5000) throw new Error('exceed maximum block range: 5000');
+      assert.equal(BigInt(filter.topics[2]!), BigInt(ME), 'nur Transfers an die Wallet');
+      return transfers
+        .filter((t) => t.block >= filter.fromBlock && t.block <= filter.toBlock)
+        .map((t) => ({ topics: [TRANSFER, zeroPadValue(TOKEN, 32), zeroPadValue(ME, 32), zeroPadValue(toBeHex(t.id), 32)] }));
+    },
+    call: async (tx: { data: string }) => {
+      const iface = new Interface(V4_POSITION_MANAGER_ABI);
+      const call = iface.parseTransaction({ data: tx.data })!;
+      if (call.name === 'balanceOf') return iface.encodeFunctionResult('balanceOf', [2n]);
+      const owner = owners.get(call.args[0] as bigint);
+      return iface.encodeFunctionResult('ownerOf', [owner]);
+    },
+  };
+  const result = await findOwnedPositions(provider as never, npm, ME, { span: 10_000, maxRequests: 12 });
+  assert.deepEqual(result.ids, [12n, 10n]);
+  assert.equal(result.complete, true);
+  assert.deepEqual(ranges[0], [90_001, 100_000], 'erst 10.000 Blöcke');
+  assert.deepEqual(ranges[1], [99_001, 100_000], 'abgelehnt: ein Zehntel');
+
+  const short = await findOwnedPositions(provider as never, npm, ME, { span: 1000, maxRequests: 2 });
+  assert.deepEqual(short.ids, [12n]);
+  assert.equal(short.complete, false, 'nicht alle gefunden: ältere mit Nummer');
 });

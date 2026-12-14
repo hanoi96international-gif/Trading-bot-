@@ -1552,10 +1552,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await shot('23-dexe-pancakeswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'SushiSwap V3' }).click();
   await until('SushiSwap', async () => (await text()).includes('www.sushi.com'), 10);
+  await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V4' }).click();
+  await until('Uniswap V4', async () => (await text()).includes('Pools ohne Hook'), 10);
+  assert.ok((await text()).includes('Permit2') && (await text()).includes('Vorhandene Uniswap V4-Position hinzufügen'), await text());
+  await shot('23b-dexe-uniswap-v4');
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
-  await until('Uniswap', async () => (await text()).includes('app.uniswap.org'), 10);
-  assert.ok((await text()).includes('Uniswap V4'), 'Hinweis: V4 beim Tauschen');
-  ok('Reiter DEXe: Uniswap V3, PancakeSwap V3 und SushiSwap V3 zur Auswahl');
+  await until('Uniswap', async () => (await text()).includes('app.uniswap.org') && !(await text()).includes('Pools ohne Hook'), 10);
+  ok('Reiter DEXe: Uniswap V3 und V4, PancakeSwap V3 und SushiSwap V3 zur Auswahl');
 }
 
 // ================================================================== bridge with Relay (played)
