@@ -9,6 +9,8 @@ export interface BackgroundStatus {
   exactAlarms: boolean;
   serviceRunning: boolean;
   sdk: number;
+  /** The app is on the screen (from version 1.2.4 on; older Java sides leave it out). */
+  appVisible?: boolean;
 }
 
 /** Update of the app from GitHub (Updater.java). */

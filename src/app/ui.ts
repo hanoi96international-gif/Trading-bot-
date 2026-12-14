@@ -31,7 +31,8 @@ const APR_MS = 30_000;
 /** APR younger than this is not read again by the timer (each check reads it anyway). */
 const APR_FRESH_MS = 25_000;
 const DIALOG_APR_MS = 20_000;
-const READ_MS = 60_000;
+/** While the app is on the screen, the positions are read again this often (also when the bot runs). */
+const LIVE_MS = 15_000;
 
 const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
@@ -57,6 +58,8 @@ export interface UiHooks {
   /** Creates the engine for a key (after the setup or at the start). */
   startEngine(privateKey: string): Engine;
   setRunning(running: boolean): void;
+  /** Read all positions now: a check of the bot if it runs, otherwise reading only (skipped while one runs). */
+  checkNow(): void;
   /** Applies changes of the app settings (throws ValidationError) and tells the background service. */
   updateAppSettings(patch: Record<string, unknown>): void;
   removeWallet(): Promise<void>;
@@ -70,7 +73,9 @@ export class AppUi {
   private dialogClosed?: () => void;
   private statusTimer?: ReturnType<typeof setInterval>;
   private aprTimer?: ReturnType<typeof setInterval>;
-  private readTimer?: ReturnType<typeof setInterval>;
+  private liveTimer?: ReturnType<typeof setInterval>;
+  /** The app went to the background (Android onPause): no reading and no rendering until it is back. */
+  private paused = false;
   private signature = '';
   private logShown = 40;
   private readonly openDetails = new Set<string>();
@@ -226,12 +231,40 @@ export class AppUi {
     this.render(true);
     this.startTimers();
     void this.refreshAprAll();
-    void this.readAll();
+    this.refreshLive(0);
   }
 
   /** Shows the current state (after each check, every few seconds and when the app comes to the front). */
   update(force = false): void {
-    if (this.engine && document.visibilityState !== 'hidden' && !this.dialog) this.render(force);
+    if (this.engine && !this.hidden() && !this.dialog) this.render(force);
+  }
+
+  /** The app came to the front again (Android onResume, also after a permission dialog): show and read now. */
+  resumed(): void {
+    this.paused = false;
+    this.onVisible();
+  }
+
+  /** The app went to the background. */
+  pausedByHost(): void {
+    this.paused = true;
+  }
+
+  private hidden(): boolean {
+    return this.paused || document.visibilityState === 'hidden' || this.hooks.platform.backgroundStatus()?.appVisible === false;
+  }
+
+  /**
+   * Reads the positions again if the last reading is older than `maxAgeMs`: every few seconds while the app is on
+   * the screen, at once when it comes to the front. Not while the browser covers the app (aero.xyz reads over the same
+   * connection), it reads again when the browser is closed.
+   */
+  private refreshLive(maxAgeMs = LIVE_MS - 2000): void {
+    const engine = this.engine;
+    if (!engine || this.hidden() || this.browserOpen) return;
+    const last = engine.lastRead;
+    if (last !== undefined && Date.now() - last < maxAgeMs) return;
+    this.hooks.checkNow();
   }
 
   private render(force = false): void {
@@ -264,6 +297,7 @@ export class AppUi {
       case 'positionen':
         content = [
           pageHeader('Positionen'),
+          status.slots.length ? readAt(status) : null,
           ...status.slots.map((slot) => this.slotCard(slot)),
           this.aeroCard(status),
           this.addCard(),
@@ -309,7 +343,7 @@ export class AppUi {
     // a dot where something needs a look: a position with a problem, an update or a missing permission
     const attention: Record<Tab, boolean> = {
       start: Boolean(update?.available), // the update card is at the top there
-      positionen: status.slots.some((slot) => slot.error || slot.bot?.paused),
+      positionen: status.slots.some((slot) => slot.error || slot.ending || slot.bot?.paused),
       verlauf: false,
       einstellungen: Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
     };
@@ -345,6 +379,7 @@ export class AppUi {
         h('h2', {}, 'Positionen'),
         status.slots.length ? h('button', { type: 'button', class: 'link', onclick: () => this.showTab('positionen') }, 'Alle ansehen') : null,
       ),
+      status.slots.length ? readAt(status) : null,
     );
     if (!status.slots.length) {
       card.appendChild(
@@ -886,6 +921,16 @@ export class AppUi {
     }
     card.appendChild(modes);
 
+    if (slot.ending) {
+      card.appendChild(
+        h(
+          'p',
+          { class: 'warning' },
+          `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus (frühestens ${time(slot.ending.removeAfter)}). ` +
+            `Auf der Chain ändert das nichts.${view ? ' Die Zahlen unten sind der letzte bekannte Stand.' : ''}`,
+        ),
+      );
+    }
     if (slot.error) card.appendChild(h('p', { class: 'error' }, slot.error));
     if (bot?.paused) card.appendChild(h('p', { class: 'error' }, `Angehalten: ${bot.paused}`));
     if (slot.lastError) card.appendChild(h('p', { class: 'warning small' }, slot.lastError));
@@ -924,7 +969,7 @@ export class AppUi {
         view.pnl?.length ? h('h3', {}, `Gewinn/Verlust (${view.unit === 'USD' ? 'US-Dollar' : view.unit})`) : null,
         view.pnl?.length ? pnlTable(view.pnl, view.unit) : null,
       ]);
-    } else if (!slot.error) {
+    } else if (!slot.error && !slot.ending) {
       card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
     }
 
@@ -934,7 +979,7 @@ export class AppUi {
         h('button', { type: 'button', class: 'primary', onclick: () => this.act(() => this.engine!.resume(slot.id), 'Fortgesetzt.') }, 'Fortsetzen'),
       );
     }
-    if (view && !bot?.rebalance) {
+    if (view && !bot?.rebalance && !slot.ending) {
       actions.appendChild(
         h(
           'button',
@@ -1194,6 +1239,7 @@ export class AppUi {
   browserClosed(): void {
     this.browserOpen = false;
     this.update(true);
+    this.refreshLive(5000);
     this.showNextNewPosition();
   }
 
@@ -1319,6 +1365,7 @@ export class AppUi {
   private logCard(status: EngineStatus): HTMLElement {
     const several = status.chains.length > 1;
     const labels = new Map(status.slots.map((slot) => [slot.id, several ? `${slot.label} (${slot.chainName})` : slot.label]));
+    // entries of positions that are no longer in the app keep the name they had when written
     const entries = this.hooks.log.since(0).slice(-this.logShown).reverse();
     return h(
       'section',
@@ -1507,7 +1554,7 @@ export class AppUi {
       ),
     );
     const timer = setInterval(() => {
-      if (!loading && document.visibilityState !== 'hidden') void loadApr();
+      if (!loading && !this.hidden()) void loadApr();
     }, DIALOG_APR_MS);
     const start = slot.bot?.position?.start;
     this.openDialog(
@@ -1823,7 +1870,7 @@ export class AppUi {
 
   private async refreshAprAll(): Promise<void> {
     const engine = this.engine;
-    if (!engine || document.visibilityState === 'hidden') return;
+    if (!engine || this.hidden()) return;
     for (const slot of engine.status().slots) {
       const apr = slot.bot?.position?.apr;
       if (slot.error || (apr && Date.now() - apr.updatedAt < APR_FRESH_MS)) continue;
@@ -1836,30 +1883,24 @@ export class AppUi {
     this.update();
   }
 
-  private async readAll(): Promise<void> {
-    if (!this.engine || this.hooks.settings.running || document.visibilityState === 'hidden') return;
-    await this.engine.refreshAll();
-    this.update();
-  }
-
   private startTimers(): void {
     this.stopTimers();
     this.statusTimer = setInterval(() => this.update(), STATUS_MS);
     this.aprTimer = setInterval(() => void this.refreshAprAll(), APR_MS);
-    this.readTimer = setInterval(() => void this.readAll(), READ_MS);
+    this.liveTimer = setInterval(() => this.refreshLive(), LIVE_MS);
   }
 
   private stopTimers(): void {
     clearInterval(this.statusTimer);
     clearInterval(this.aprTimer);
-    clearInterval(this.readTimer);
+    clearInterval(this.liveTimer);
   }
 
   private onVisible(): void {
-    if (document.visibilityState === 'hidden' || !this.engine) return;
+    if (this.hidden() || !this.engine) return;
     this.update(true);
+    this.refreshLive(5000);
     void this.refreshAprAll();
-    void this.readAll();
   }
 }
 
@@ -1892,11 +1933,21 @@ function pageHeader(title: string): HTMLElement {
 function badge(slot: SlotStatus): HTMLElement {
   const bot = slot.bot;
   const view = bot?.position;
+  if (slot.ending) return h('span', { class: 'badge warn' }, 'Nicht mehr da');
   if (slot.error || bot?.paused) return h('span', { class: 'badge bad' }, 'Angehalten');
   if (bot?.rebalance) return h('span', { class: 'badge busy' }, bot.rebalance.kind === 'compound' ? 'Compound läuft' : 'Rebalance läuft');
   if (!view) return h('span', { class: 'badge' }, '…');
   if (view.empty) return h('span', { class: 'badge bad' }, 'Leer');
   return view.inRange ? h('span', { class: 'badge ok' }, 'Im Bereich') : h('span', { class: 'badge warn' }, 'Außerhalb');
+}
+
+/** When the positions were read last (they are read again every few seconds while the app is open). */
+function readAt(status: EngineStatus): HTMLElement {
+  return h(
+    'p',
+    { class: 'small muted' },
+    status.lastReadAt ? `Stand ${clock(status.lastReadAt)} · liest alle ${LIVE_MS / 1000} s neu, solange die App offen ist` : 'Wird gelesen …',
+  );
 }
 
 function kv(label: string, value: string): HTMLElement {
@@ -1923,7 +1974,7 @@ function pnlTable(list: PnlValue[] | undefined, unit: string | undefined): HTMLE
 }
 
 function logLine(entry: LogEntry, labels: Map<string, string>): HTMLElement {
-  const who = entry.slot ? labels.get(entry.slot) ?? entry.slot : undefined;
+  const who = entry.slot ? labels.get(entry.slot) ?? entry.label ?? entry.slot : undefined;
   return h('li', { class: entry.level }, h('time', {}, dateTime(entry.at)), ' ', who ? h('strong', {}, `${who} `) : null, entry.text);
 }
 

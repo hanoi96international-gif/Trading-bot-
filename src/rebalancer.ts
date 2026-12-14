@@ -179,6 +179,8 @@ export interface PositionView {
   range: RangeView;
   inRange: boolean;
   empty: boolean;
+  /** In this wallet or staked in the gauge for it; false: sent to another address (or staked for another one). */
+  inWallet: boolean;
   staked: boolean;
   hasGauge: boolean;
   amount0: number;
@@ -271,7 +273,26 @@ interface PositionData {
 }
 
 /** The position manager does not know the position (any more): never minted here, or burned on aero.xyz. */
-class PositionGoneError extends ConfigError {}
+export class PositionGoneError extends ConfigError {
+  constructor(
+    message: string,
+    readonly tokenId: string,
+    /** What became of an open operation that needed the position (it ended, its tokens are in the wallet). */
+    readonly note?: string,
+  ) {
+    super(note ? `${message} ${note}` : message);
+  }
+}
+
+/** The position belongs to another wallet (sent away, or staked for another address). */
+export class NotInWalletError extends ConfigError {
+  constructor(
+    message: string,
+    readonly tokenId: string,
+  ) {
+    super(message);
+  }
+}
 
 interface SwapDecision {
   zeroForOne: boolean;
@@ -1387,7 +1408,9 @@ export class Rebalancer {
     this.state.outOfRangeSince = undefined;
     this.save();
     throw new PositionGoneError(
-      `${error.message} Der offene ${this.operationName(rb)} ist abgebrochen, seine Tokens liegen in deinem Wallet.`,
+      error.message,
+      error.tokenId,
+      `Der offene ${this.operationName(rb)} ist abgebrochen, seine Tokens liegen in deinem Wallet.`,
     );
   }
 
@@ -1896,6 +1919,7 @@ export class Rebalancer {
       range: rangeView(position.tickLower, position.tickUpper),
       inRange: isInRange(pool.tick, position.tickLower, position.tickUpper),
       empty: position.liquidity === 0n,
+      inWallet: position.mine,
       staked: position.staked,
       hasGauge: position.gauge !== ZeroAddress,
       amount0,
@@ -2108,6 +2132,7 @@ export class Rebalancer {
         `Position #${tokenId} gibt es im Aero-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
           'Nummer, auf aero.xyz aufgelöst, oder eine alte Aerodrome-/Velodrome-Position, die du zuerst auf aero.xyz ' +
           'migrieren musst.',
+        tokenId.toString(),
       );
     }
     const pool = getAddress(await this.factory!.getPool(position.token0, position.token1, position.tickSpacing));
@@ -2134,7 +2159,9 @@ export class Rebalancer {
   }
 
   private async assertOwnership(position: PositionData): Promise<void> {
-    if (!position.mine) throw new ConfigError(`Position #${position.tokenId} gehört nicht zur Wallet ${this.account}.`);
+    if (!position.mine) {
+      throw new NotInWalletError(`Position #${position.tokenId} gehört nicht zur Wallet ${this.account}.`, position.tokenId.toString());
+    }
   }
 
   private async readPool(address: string): Promise<PoolView> {

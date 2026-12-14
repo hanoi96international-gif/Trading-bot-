@@ -9,7 +9,7 @@ import { type Config, ConfigError } from '../config.ts';
 import { isInRange } from '../math.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlValue, sumProfitAndLoss } from '../pnl.ts';
-import { type AprView, type BotStatus, Rebalancer } from '../rebalancer.ts';
+import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer } from '../rebalancer.ts';
 import { StateStore } from '../state.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
@@ -39,6 +39,8 @@ export interface LogEntry {
   level: LogLevel;
   /** Slot id, or undefined for messages about the app itself. */
   slot?: string;
+  /** Name of the position when the entry was written (shown once the position is no longer in the app). */
+  label?: string;
   text: string;
 }
 
@@ -70,8 +72,8 @@ export class LogBuffer {
     }
   }
 
-  push(level: LogLevel, slot: string | undefined, text: string): void {
-    this.entries.push({ id: this.nextId++, at: Date.now(), level, slot, text });
+  push(level: LogLevel, slot: string | undefined, text: string, label?: string): void {
+    this.entries.push({ id: this.nextId++, at: Date.now(), level, slot, label, text });
     if (this.entries.length > this.max) this.entries.splice(0, this.entries.length - this.max);
     this.dirty = true;
   }
@@ -107,8 +109,24 @@ interface Slot {
   error?: string;
   /** Last error of a check (network hiccups); reported once. */
   lastError?: string;
+  /** The position seems to be gone from the wallet; the slot is removed once that is confirmed. */
+  ending?: Ending;
   busy: boolean;
 }
+
+/** A position that is no longer the wallet's to manage: burned, emptied or sent away (seen in `checks` checks). */
+interface Ending {
+  since: number;
+  checks: number;
+  reason: string;
+}
+
+/**
+ * A position that seems gone is removed only after this many checks in a row over at least this long: right after a
+ * rebalance a node that lags behind may not know the new position yet, and a hiccup must never remove a position.
+ */
+const ENDING_CHECKS = 3;
+const ENDING_CONFIRM_SECONDS = 180;
 
 export interface SlotStatus {
   id: string;
@@ -119,6 +137,8 @@ export interface SlotStatus {
   busy: boolean;
   error?: string;
   lastError?: string;
+  /** The position seems to be gone (why, since when); the app removes it on its own once confirmed (not before `removeAfter`). */
+  ending?: { reason: string; since: number; removeAfter: number };
   bot?: BotStatus;
 }
 
@@ -142,6 +162,8 @@ export interface EngineStatus {
   /** Problem of the first chain that cannot be reached (with its name). */
   networkError?: string;
   lastCycleAt?: number;
+  /** Last time all positions were read (cycle of the bot, or reading only). */
+  lastReadAt?: number;
   slots: SlotStatus[];
   /** Profit and loss of all positions together (only positions valued in dollars). */
   total?: { unit: string; pnl: PnlValue[]; value: number; positions: number; skipped: number };
@@ -186,6 +208,7 @@ export class Engine {
   /** Problem with the own RPC URL of version 1 whose chain is not known yet. */
   private legacyError?: string;
   private lastCycleAt?: number;
+  private lastReadAt?: number;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly signer: Wallet;
 
@@ -199,6 +222,15 @@ export class Engine {
 
   get address(): string {
     return this.signer.address;
+  }
+
+  private get endingConfirmMs(): number {
+    return (this.opts.contracts.endingConfirmSeconds ?? ENDING_CONFIRM_SECONDS) * 1000;
+  }
+
+  /** Last time all positions were read (by a cycle or by reading only). */
+  get lastRead(): number | undefined {
+    return this.lastReadAt;
   }
 
   /** One pass over all positions. Returns the seconds until the next pass should start. */
@@ -217,6 +249,7 @@ export class Engine {
           await this.check(slot, true);
         }
       }
+      this.lastReadAt = Date.now();
       this.opts.log.flush();
     });
   }
@@ -232,6 +265,7 @@ export class Engine {
       }
     }
     this.lastCycleAt = Date.now();
+    this.lastReadAt = this.lastCycleAt;
     this.opts.log.flush();
     return this.nextDelay();
   }
@@ -322,6 +356,11 @@ export class Engine {
       busy: slot.busy,
       error: slot.error,
       lastError: slot.lastError,
+      ending: slot.ending && {
+        reason: slot.ending.reason,
+        since: slot.ending.since,
+        removeAfter: slot.ending.since + this.endingConfirmMs,
+      },
       bot: slot.bot?.status(),
     }));
     const chains = this.chainsInUse().map((conn) => ({
@@ -340,6 +379,7 @@ export class Engine {
       connected: !this.legacyError && chains.every((chain) => chain.connected),
       networkError: this.legacyError ?? (failed ? `${failed.name}: ${failed.error}` : undefined),
       lastCycleAt: this.lastCycleAt,
+      lastReadAt: this.lastReadAt,
       slots,
       total: total(slots),
     };
@@ -451,12 +491,18 @@ export class Engine {
     if (!force && this.slotRebalanceOpen(slot)) {
       throw new ValidationError('Während eines Rebalance oder Compound kann die Position nicht entfernt werden. Lass ihn erst fertig laufen.');
     }
+    this.forget(slot);
+    this.appLog('info', `${this.label(slot)} wird nicht mehr verwaltet.`);
+    this.opts.log.flush();
+  }
+
+  /** Takes the position out of the app (settings and saved state); on the chain nothing changes. */
+  private forget(slot: Slot): void {
+    const id = slot.settings.id;
     this.slots.delete(id);
     this.opts.settings.slots = this.opts.settings.slots.filter((entry) => entry.id !== id);
     this.saveSettings();
     this.opts.platform.storage.remove(stateKey(id));
-    this.appLog('info', `${this.label(slot)} wird nicht mehr verwaltet.`);
-    this.opts.log.flush();
   }
 
   requestRebalance(id: string): string {
@@ -622,7 +668,10 @@ export class Engine {
     const interval = this.opts.settings.intervalSeconds;
     // an open rebalance waits for a transaction or a calmer price: look again soon
     const open = [...this.slots.values()].some((slot) => slot.bot?.rebalanceOpen && !slot.error);
-    return open ? Math.min(interval, 20) : interval;
+    if (open) return Math.min(interval, 20);
+    // a position that seems gone is confirmed (or found again) within minutes, not after a long interval
+    if ([...this.slots.values()].some((slot) => slot.ending)) return Math.min(interval, 60);
+    return interval;
   }
 
   private connection(chainId: string): Connection {
@@ -683,6 +732,9 @@ export class Engine {
   private async check(slot: Slot, readOnly = false): Promise<void> {
     if (slot.error || !slot.settings.chainId || !this.connection(slot.settings.chainId).provider) return;
     slot.busy = true;
+    const started = Date.now();
+    /** The chain answered: the position is there (no `ended`) or no longer the wallet's (why, and what else happened). */
+    let answer: { ended?: string; note?: string } | undefined;
     try {
       if (!slot.bot) {
         const bot = this.createBot(slot);
@@ -692,9 +744,17 @@ export class Engine {
       if (readOnly || slot.settings.mode === 'aus') await slot.bot.refresh();
       else await slot.bot.tick();
       slot.lastError = undefined;
+      answer = { ended: endedReason(slot.bot, started) };
     } catch (error) {
       const message = describeError(error);
-      if (error instanceof ConfigError) {
+      const chain = chainLabel(slot.settings.chainId);
+      if (error instanceof PositionGoneError) {
+        slot.lastError = undefined;
+        answer = { ended: `Position #${error.tokenId} gibt es auf ${chain} nicht mehr (auf aero.xyz geschlossen).`, note: error.note };
+      } else if (error instanceof NotInWalletError) {
+        slot.lastError = undefined;
+        answer = { ended: notInWallet(error.tokenId) };
+      } else if (error instanceof ConfigError) {
         slot.error = message;
         await this.notifier(slot).notify(`Position angehalten: ${message}`);
       } else {
@@ -704,6 +764,39 @@ export class Engine {
     } finally {
       slot.busy = false;
     }
+    if (answer) await this.watchEnding(slot, answer.ended, answer.note);
+  }
+
+  /**
+   * A position that was closed, emptied or sent away on aero.xyz leaves the app on its own: once the chain says so in
+   * several checks over a few minutes, never during an open rebalance or compound. Found again: nothing happens.
+   */
+  private async watchEnding(slot: Slot, reason: string | undefined, note?: string): Promise<void> {
+    if (!reason || this.slotRebalanceOpen(slot)) {
+      if (slot.ending) {
+        slot.ending = undefined;
+        this.slotLog(slot, 'info', 'Die Position ist wieder da, der Bot verwaltet sie weiter.');
+      }
+      return;
+    }
+    const now = Date.now();
+    const ending = slot.ending;
+    if (!ending) {
+      slot.ending = { since: now, checks: 1, reason };
+      this.slotLog(
+        slot,
+        'warnung',
+        `${reason}${note ? ` ${note}` : ''} Ich prüfe das noch ein paar Minuten. Bestätigt es sich, nehme ich die Position aus der App.`,
+      );
+      return;
+    }
+    ending.checks++;
+    ending.reason = reason;
+    if (ending.checks < ENDING_CHECKS || now - ending.since < this.endingConfirmMs) return;
+    this.forget(slot);
+    await this.notifier(slot).notify(
+      `🗑️ ${reason} Ich habe sie aus der App genommen. Tokens in deinem Wallet bleiben, wie sie sind.`,
+    );
   }
 
   private wake(): void {
@@ -787,7 +880,7 @@ export class Engine {
   }
 
   private slotLog(slot: Slot, level: LogLevel, text: string): void {
-    this.opts.log.push(level, slot.settings.id, text);
+    this.opts.log.push(level, slot.settings.id, text, `${this.label(slot)}${slot.settings.chainId ? ` (${chainLabel(slot.settings.chainId)})` : ''}`);
     const line = `[${timestamp()}] [${this.label(slot)}${this.chainSuffix(slot)}] ${level === 'warnung' ? '⚠️  ' : ''}${text}`;
     if (level === 'warnung') console.warn(line);
     else console.log(line);
@@ -915,6 +1008,23 @@ function total(slots: SlotStatus[]): EngineStatus['total'] {
 
 const MODE_NAMES = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 
+function notInWallet(tokenId: string): string {
+  return `Position #${tokenId} liegt nicht mehr in deiner Wallet (an eine andere Adresse geschickt oder für eine andere gestaked).`;
+}
+
+/**
+ * Why the position the check just read (after `since`) is no longer the bot's to manage: emptied by hand, or in
+ * another wallet. Undefined while a rebalance or compound is open or if the check did not read it.
+ */
+export function endedReason(bot: Rebalancer, since: number): string | undefined {
+  if (bot.rebalanceOpen) return undefined;
+  const view = bot.status().position;
+  if (!view || view.tokenId !== bot.currentTokenId || view.updatedAt < since) return undefined;
+  if (!view.inWallet) return notInWallet(view.tokenId);
+  if (view.empty) return `Position #${view.tokenId} ist leer: ihre ganze Liquidität wurde abgezogen (z. B. auf aero.xyz geschlossen).`;
+  return undefined;
+}
+
 function formatNumber(value: number): string {
   return value.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 }
@@ -926,6 +1036,7 @@ export function notificationKind(message: string): string {
   if (message.startsWith('🔄')) return '🔄 Rebalance startet';
   if (message.startsWith('🔁')) return '🔁 Compound startet';
   if (message.startsWith('❌')) return '❌ Angehalten';
+  if (message.startsWith('🗑️')) return '🗑️ Entfernt';
   if (message.startsWith('⚠️') && message.includes('aus dem Bereich')) return '⚠️ Außerhalb der Range';
   if (message.startsWith('⚠️')) return '⚠️ Achtung';
   return 'Aero-Bot';

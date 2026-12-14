@@ -178,6 +178,11 @@ final class EngineHost {
         evaluate("window.aeroApp&&window.aeroApp.onResume()");
     }
 
+    /** The app left the screen: the page stops reading and drawing for the screen (the bot keeps running). */
+    void onPause() {
+        evaluate("window.aeroApp&&window.aeroApp.onPause&&window.aeroApp.onPause()");
+    }
+
     void back(BackResult result) {
         if (browser.back()) {
             result.done(true);

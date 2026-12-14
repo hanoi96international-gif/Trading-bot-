@@ -73,6 +73,7 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         main.removeCallbacks(updateCheck);
         host.setVisible(false);
+        host.onPause();
         super.onPause();
     }
 

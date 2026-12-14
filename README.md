@@ -47,7 +47,8 @@ Dabei gilt:
   wenn sie mitten in einem Rebalance oder Compound das Wallet verlässt (an eine andere Adresse geschickt,
   auf aero.xyz gestaked oder geschlossen): Er zahlt nie in eine Position ein, die nicht mehr deinem Wallet
   gehört. Nur wenn die alte Position schon geleert war und erst danach geschlossen wurde, legt er die neue
-  trotzdem fertig an.
+  trotzdem fertig an. Die App nimmt eine geschlossene, geleerte oder weggeschickte Position nach ein paar
+  Minuten von selbst heraus (siehe „Positionen und Modus“).
 - Schutz vor Preissprüngen (Slippage), Tageslimit für Rebalances und Gaspreis-Grenze sind eingebaut.
 - Auf Wunsch meldet er jeden wichtigen Schritt per Telegram, die App zusätzlich als Benachrichtigung.
 
@@ -185,6 +186,15 @@ verschiedenen Chains. Jede hat einen eigenen **Modus**:
 
 „Jetzt neu aufstellen“ rebalanced sofort, auch wenn die Position gerade im Bereich ist.
 
+**Geschlossene Positionen verschwinden von selbst (ab 1.2.4):** Schließt du eine Position auf aero.xyz, ziehst du
+ihre ganze Liquidität ab oder schickst du sie an eine andere Wallet, merkt die App das bei der nächsten Prüfung. Die
+Position bekommt den Hinweis **„Nicht mehr da“** mit dem Grund. Bestätigt sich das über mindestens 3 Minuten und
+3 Prüfungen, nimmt die App sie aus Übersicht und Positionen, und es kommt eine Benachrichtigung („🗑️ Entfernt · …“).
+So lange wartet sie, weil eine Node, die ein paar Blöcke hinterherhinkt, eine gerade erst angelegte Position noch
+nicht kennen kann. Taucht die Position in der Zeit wieder auf, bleibt alles, wie es ist. Während eines Rebalance
+oder Compound entfernt die App nie etwas. Auf der Chain ändert das Entfernen nichts, Tokens im Wallet bleiben, wo sie
+sind. Bis 1.2.3 blieb so eine Position mit „Angehalten“ und alten Zahlen stehen.
+
 „Position entfernen“ nimmt sie nur aus der App, auf der Chain bleibt sie, wie sie ist. Ist bei ihr gerade
 ein Rebalance oder Compound nicht fertig, warnt die App: Wer dann „Trotzdem entfernen“ wählt, findet die schon
 abgezogenen Tokens im Wallet, der Bot kümmert sich nicht mehr darum. Besser erst fertig laufen lassen.
@@ -220,7 +230,13 @@ angefangener Rebalance geht danach an derselben Stelle weiter.
 
 In jeder Position zeigt **„APR live“** die APR wie auf aero.xyz: **AERO-Rewards** (gibt es nur gestaked) und
 **Gebühren** (gibt es nur ungestaked). Was die Position gerade verdient, ist hervorgehoben, dazu etwa der
-Betrag pro Tag. Die Werte werden alle 30 Sekunden neu gelesen, solange die App offen ist, und sofort mit ↻.
+Betrag pro Tag. Die Werte werden mit jeder Prüfung neu gelesen und sofort mit ↻.
+
+**Aktualisierung (ab 1.2.4):** Solange die App offen ist, liest sie alle Positionen alle 15 Sekunden neu, auch wenn
+der Bot im Hintergrund aus ist, und beim Öffnen der App sofort. Wann zuletzt gelesen wurde, steht auf der Übersicht
+und unter „Positionen“ („Stand 17:37:05“). Ist der Browser der App offen, wartet sie, bis er wieder zu ist. Im
+Hintergrund prüft nur der Bot, im eingestellten Intervall. Bis 1.2.3 las die offene App nur im Intervall des Bots
+(Standard 60 Sekunden) bzw. jede Minute.
 
 „Range & APR“ öffnet die Range-Einstellung:
 
@@ -468,7 +484,8 @@ startet und fertig ist, und wenn etwas schiefgeht.
 |---|---|
 | „Keine Position gefunden“ | Nummer der Position angeben. Gestakte Positionen findet die automatische Suche nicht (am Rechner nur mit `POOL_ADRESSE`). |
 | „Mehrere Positionen gefunden“ | Die gewünschte Nummer als `POSITION_ID` eintragen. |
-| „Position … gibt es im Aero-Position-Manager nicht“ | Alte Aerodrome-/Velodrome-Position: zuerst auf aero.xyz migrieren. Oder das Netzwerk bzw. die `RPC_URL` gehört zur falschen Chain. |
+| „Position … gibt es im Aero-Position-Manager nicht“ | Beim Hinzufügen: alte Aerodrome-/Velodrome-Position, zuerst auf aero.xyz migrieren. Oder das Netzwerk bzw. die `RPC_URL` gehört zur falschen Chain. Am Rechner: die Position wurde auf aero.xyz geschlossen, `POSITION_ID` ändern. |
+| „Nicht mehr da“ an einer Position in der App | Die Position wurde auf aero.xyz geschlossen, geleert oder an eine andere Wallet geschickt. Die App nimmt sie nach ein paar Minuten von selbst heraus; sofort geht es mit „Entfernen“. |
 | „gehört nicht zur Wallet“ | Der Schlüssel gehört zu einem anderen Konto als die Position. |
 | „Gas gerade zu teuer“ | Der Bot wartet. Ist das dauerhaft so, die Gas-Grenze erhöhen (`MAX_GASPREIS_GWEI` bzw. in der App unter Einstellungen → Netzwerke einstellen, je Chain). |
 | aero.xyz zeigt die Wallet nicht an | Auf aero.xyz „Connect“ antippen und „Aero-Bot“ oder „Browser Wallet“ wählen. Fehlt beides, den Browser mit ✕ schließen und neu öffnen. |
@@ -554,7 +571,10 @@ Schließen des Browsers der Dialog „Neue Position“ kommen. Anschließend wir
 (Freigabe für den Gauge, Einzahlen), und die App muss sie als gestaked zeigen und weiter verwalten. Eine
 weitere Position legt ein Hilfsvertrag an und stakt sie im selben Schritt für die Wallet (wie „Deposit“ auf
 aero.xyz); auch sie muss von selbst in die App kommen. Beim Neustart muss die App eine solche Position, die
-sie verpasst hat, aus dem Protokoll nachholen. Außerdem: der Titel der Benachrichtigung nach dem
+sie verpasst hat, aus dem Protokoll nachholen. Danach wird je eine Position auf der Chain geschlossen, geleert und an
+eine andere Wallet geschickt: Die App muss sie als „Nicht mehr da“ zeigen und nach der Bestätigung von selbst
+entfernen, mit Benachrichtigung, die übrigen bleiben. Und ohne Bot muss die offene App alle 15 Sekunden neu lesen, im
+Hintergrund gar nicht und beim Öffnen sofort. Außerdem: der Titel der Benachrichtigung nach dem
 Rebalance („✅ Rebalanced · …“), die vier Reiter mit Zurück-Taste, der Hinweis bei ausgeschalteten
 Benachrichtigungen, die Test-Benachrichtigung und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
 Ordner aus `SCREENSHOTS`.

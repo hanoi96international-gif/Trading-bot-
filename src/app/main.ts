@@ -13,6 +13,8 @@ interface AppApi {
   onAlarm(): void;
   /** The app came to the front again (or a permission changed). */
   onResume(): void;
+  /** The app went to the background (from version 1.2.4 on). */
+  onPause?(): void;
   /** Back button: true if the page closed a dialog. */
   onBack(): boolean;
   /** Wallet request of aero.xyz in the app's browser; answered with AeroNative.walletRespond(id, …). */
@@ -88,6 +90,26 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     else void engine?.refreshAll().then(() => ui.update());
   };
 
+  /** The open app reads the positions again: like wake, but never a second pass while one runs or waits. */
+  let reading = false;
+  const checkNow = () => {
+    const current = engine;
+    if (!current) return;
+    if (settings.running) {
+      if (!driver?.busy) driver?.trigger();
+      return;
+    }
+    if (reading) return;
+    reading = true;
+    void current
+      .refreshAll()
+      .catch(() => undefined) // each position reports its own problem
+      .finally(() => {
+        reading = false;
+        ui.update();
+      });
+  };
+
   const startEngine = (privateKey: string): Engine => {
     engine?.stop();
     engine = new Engine(privateKey, { platform, settings, contracts, log, onWake: wake });
@@ -110,6 +132,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       syncBackground();
       if (running) driver?.trigger();
     },
+    checkNow,
     updateAppSettings: (patch) => {
       engine?.updateSettings(patch);
       syncBackground();
@@ -253,7 +276,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       if (settings.running) driver?.trigger();
       else syncBackground(); // the service should not run: tell it again
     },
-    onResume: () => ui.update(true),
+    onResume: () => ui.resumed(),
+    onPause: () => ui.pausedByHost(),
     onBack: () => ui.back(),
     walletRequest,
     onBrowserClosed: () => ui.browserClosed(),

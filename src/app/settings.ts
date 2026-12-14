@@ -63,6 +63,8 @@ export interface ContractSettings {
   swapPriorityFeeGwei: number;
   /** Token the gauges pay out; known per chain, only needed for test chains. */
   rewardToken?: string;
+  /** Only for tests: how long a position must look gone before the app removes it (default 180 s). */
+  endingConfirmSeconds?: number;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {

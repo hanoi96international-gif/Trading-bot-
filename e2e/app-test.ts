@@ -205,6 +205,8 @@ const contracts = JSON.stringify({
   quoter: await d.quoter.getAddress(),
   swapPriorityFeeGwei: 0,
   rewardToken: await d.aero.getAddress(),
+  // a position that looks gone leaves the app after a few seconds here (3 minutes in the app)
+  endingConfirmSeconds: 4,
 });
 
 /** Stand-in for the Java side (NativeBridge.java); runs in the page before the app. */
@@ -247,6 +249,7 @@ function fakeNative(contractsJson: string): void {
       save();
     },
     httpPost: (id: number, url: string, body: string) => {
+      w.__posts = (w.__posts ?? 0) + 1;
       w.__nodePost(url, body).then(
         (response: { status: number; body: string }) => w.__aeroHttp(id, response.status, response.body, null),
         (error: Error) => w.__aeroHttp(id, 0, null, String(error?.message ?? error)),
@@ -942,6 +945,110 @@ await gotoTab('Positionen');
 await until('Position nach Neustart', async () => /APR live/i.test(await page.locator('section.position').first().innerText()), 60);
 await shot('5-nach-neustart');
 ok('Nach dem Neustart: Schlüssel aus dem Tresor, Position und Einstellungen da, Bot läuft weiter');
+
+// ================================================================== positions closed, emptied or sent away on aero.xyz
+console.log('\n=== Positionen auf aero.xyz geschlossen, geleert, weggeschickt ===');
+{
+  const settingsNow = async () => JSON.parse((await storage()).einstellungen!) as { slots: { id: string; positionId: string; mode: string }[] };
+  const slotOf = async (id: bigint) => (await settingsNow()).slots.find((slot) => slot.positionId === id.toString())!;
+  const stateOf = async (slotId: string) => JSON.parse((await storage())[`position/${slotId}`] ?? '{}');
+  const [closed, sent, emptied] = await Promise.all([slotOf(missedId), slotOf(zapId), slotOf(mintedId)]);
+  for (const slot of [closed, sent, emptied]) {
+    assert.ok(slot, 'Position in der App');
+    await until(`kein offener Vorgang bei ${slot.id}`, async () => !(await stateOf(slot.id)).rebalance, 180);
+  }
+  // the narrow one could start a rebalance of its own meanwhile: switched off ("Aus" only reads, also that path)
+  const emptiedCard = page.locator('section.position', { hasText: `#${mintedId}` });
+  await emptiedCard.getByRole('button', { name: 'Aus', exact: true }).click();
+  await until('Modus Aus', async () => (await slotOf(mintedId)).mode === 'aus', 10);
+  const current = async (slot: { id: string }) => BigInt((await stateOf(slot.id)).tokenId);
+  const closedId = await current(closed);
+  const sentId = await current(sent);
+  const emptiedId = await current(emptied);
+  const slotsBefore = (await settingsNow()).slots.length;
+  const cardsBefore = await page.locator('section.position').count();
+  const gaugeBot = gauge.connect(bot) as Contract;
+  const npmBot = d.npm.connect(bot) as Contract;
+  const unstake = async (id: bigint) => {
+    if (getAddress(await d.npm.ownerOf(id)) === gaugeAddress) await (await gaugeBot.withdraw(id)).wait();
+  };
+  const withdrawAll = async (id: bigint, burn: boolean) => {
+    const calls = [
+      npmBot.interface.encodeFunctionData('decreaseLiquidity', [
+        { tokenId: id, liquidity: (await positionOf(id)).liquidity, amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n },
+      ]),
+      npmBot.interface.encodeFunctionData('collect', [
+        { tokenId: id, recipient: bot.address, amount0Max: 2n ** 128n - 1n, amount1Max: 2n ** 128n - 1n },
+      ]),
+    ];
+    if (burn) calls.push(npmBot.interface.encodeFunctionData('burn', [id]));
+    await (await npmBot.multicall(calls)).wait();
+  };
+  // closed on aero.xyz: unstaked, emptied and burned
+  await unstake(closedId);
+  await withdrawAll(closedId, true);
+  await assert.rejects(d.npm.ownerOf(closedId), 'verbrannt');
+  // sent to another wallet
+  await unstake(sentId);
+  await (await npmBot.transferFrom(bot.address, trader.address, sentId)).wait();
+  // emptied, the empty position stays in the wallet
+  await unstake(emptiedId);
+  await withdrawAll(emptiedId, false);
+  assert.equal((await positionOf(emptiedId)).liquidity, 0n);
+
+  const closedCard = page.locator('section.position', { hasText: `#${closedId}` });
+  await until('Hinweis „Nicht mehr da“', async () => (await closedCard.count()) === 1 && (await closedCard.innerText()).includes('Nicht mehr da'), 60);
+  assert.ok((await closedCard.innerText()).includes('nimmt die App sie von selbst heraus'), await closedCard.innerText());
+  await shot('10-position-verschwunden');
+  await until('alle drei entfernt', async () => (await settingsNow()).slots.length === slotsBefore - 3, 90);
+  saved = await storage();
+  for (const slot of [closed, sent, emptied]) assert.equal(saved[`position/${slot.id}`], undefined, `Daten von ${slot.id} gelöscht`);
+  await until('Karten entfernt', async () => (await page.locator('section.position').count()) === cardsBefore - 3, 10);
+  const removedNotes: string[] = (await page.evaluate(() => (window as any).__notifications)).filter((note: string) =>
+    note.startsWith('🗑️ Entfernt · '),
+  );
+  const noteFor = (id: bigint) => removedNotes.find((note) => note.includes(`#${id}`)) ?? '';
+  assert.ok(noteFor(closedId).includes(`Position #${closedId} gibt es auf Base nicht mehr`), removedNotes.join(' | '));
+  assert.ok(noteFor(sentId).includes(`Position #${sentId} liegt nicht mehr in deiner Wallet`), removedNotes.join(' | '));
+  assert.ok(noteFor(emptiedId).includes(`Position #${emptiedId} ist leer`), removedNotes.join(' | '));
+  assert.ok(removedNotes.every((note) => note.includes('· Base: ') && note.includes('aus der App genommen')), removedNotes.join(' | '));
+  // the first position is untouched and still managed
+  assert.ok((await settingsNow()).slots.some((slot) => slot.positionId === firstId.toString()), 'erste Position bleibt');
+  await gotoTab('Verlauf');
+  const logText = await page.locator('section', { hasText: 'Protokoll' }).last().innerText();
+  assert.ok(logText.includes(`#${closedId}`) && logText.includes('aus der App genommen'), 'Protokoll nennt die entfernte Position');
+  assert.ok(!/pos-8453-/.test(logText), 'keine internen Kennungen im Protokoll');
+  await gotoTab('Positionen');
+  ok(
+    `Auf aero.xyz geschlossen (#${closedId}), an eine andere Wallet geschickt (#${sentId}) und geleert (#${emptiedId}): ` +
+      'Hinweis an der Position, nach der Bestätigung von selbst aus der App entfernt, mit Benachrichtigung',
+  );
+}
+
+// ================================================================== the open app reads again by itself
+console.log('\n=== Live-Aktualisierung ===');
+{
+  await gotoTab('Übersicht');
+  await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
+  await until('Bot aus', async () => !(await page.evaluate(() => (window as any).__bot.enabled)), 10);
+  const stand = async () => /Stand (\d\d:\d\d:\d\d)/.exec(await page.locator('section', { hasText: 'Alle ansehen' }).innerText())?.[1];
+  const first = await stand();
+  assert.ok(first, 'Stand der Daten auf der Übersicht');
+  // without the bot the app reads every 15 s while it is open
+  await until('neu gelesen ohne Bot', async () => (await stand()) !== first, 25);
+  // in the background it does not read (the bot is off); back on the screen it reads at once
+  // (the reading just ended: the time shown is that of its end)
+  await page.evaluate(() => (window as any).aeroApp.onPause());
+  const postsPaused = await page.evaluate(() => (window as any).__posts as number);
+  await sleep(17_000);
+  assert.equal(await page.evaluate(() => (window as any).__posts as number), postsPaused, 'im Hintergrund keine Abfragen');
+  const before = await stand();
+  await page.evaluate(() => (window as any).aeroApp.onResume());
+  await until('gleich nach dem Öffnen gelesen', async () => (await stand()) !== before, 8);
+  await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
+  await until('Bot wieder an', async () => Boolean(await page.evaluate(() => (window as any).__bot.enabled)), 10);
+  ok('Offene App liest die Positionen alle 15 s neu, auch ohne Bot; im Hintergrund nicht, beim Öffnen sofort');
+}
 
 // ================================================================== key vault not readable at the start
 console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) ===');
