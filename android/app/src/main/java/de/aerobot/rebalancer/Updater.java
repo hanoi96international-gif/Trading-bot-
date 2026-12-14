@@ -49,10 +49,12 @@ final class Updater {
     private static final String BASE = "https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/main/release/";
     private static final String INFO_URL = BASE + "version.json";
     private static final String APK_URL = BASE + "aero-bot.apk";
-    /** While the bot runs in the background. */
-    static final long CHECK_IN_BACKGROUND_MS = 6 * 60 * 60_000L;
-    /** When the app is opened. */
-    static final long CHECK_ON_OPEN_MS = 30 * 60_000L;
+    /** While the bot runs in the background (after its checks). */
+    static final long CHECK_IN_BACKGROUND_MS = 60 * 60_000L;
+    /** When the app is opened, and as long as it is on the screen. */
+    static final long CHECK_ON_OPEN_MS = 5 * 60_000L;
+    /** A failed look (no internet, GitHub busy) is repeated this soon, not only after the times above. */
+    private static final long RETRY_MS = 60_000L;
     private static final int MAX_INFO = 64 * 1024;
     private static final long MAX_APK = 64L * 1024 * 1024;
     private static final String PREFS = "update";
@@ -110,13 +112,19 @@ final class Updater {
         return json.toString();
     }
 
-    /** Looks for a new version if the last look is older than `maxAgeMs` (any thread). */
-    static void checkIfDue(Context context, long maxAgeMs) {
+    /**
+     * Looks for a new version if the last successful look is older than `maxAgeMs`; after a failed one again after a
+     * minute (any thread).
+     */
+    static synchronized void checkIfDue(Context context, long maxAgeMs) {
         Context app = context.getApplicationContext();
         SharedPreferences prefs = prefs(app);
-        long last = Math.max(prefs.getLong("checkedAt", 0), prefs.getLong("triedAt", 0));
+        long checked = prefs.getLong("checkedAt", 0);
+        long tried = prefs.getLong("triedAt", 0);
         long now = System.currentTimeMillis();
-        if (!"idle".equals(state) || (now >= last && now - last < maxAgeMs)) return;
+        if (!"idle".equals(state)) return;
+        if (now >= checked && now - checked < maxAgeMs) return;
+        if (now >= tried && now - tried < RETRY_MS) return;
         prefs.edit().putLong("triedAt", now).apply();
         WORKER.execute(() -> check(app, false));
     }

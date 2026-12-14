@@ -100,9 +100,11 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 Für ein Update die neue APK einfach darüber installieren; Einstellungen und Schlüssel bleiben erhalten. Das
 klappt nur, wenn die neue APK mit demselben Schlüssel signiert ist wie die alte (siehe „Selbst bauen“).
 
-**Updates in der App (ab Version 1.2.0):** Die App schaut beim Öffnen und, wenn der Bot läuft, alle 6 Stunden
-auf GitHub nach einer neuen Version. Gibt es eine, steht auf der Übersicht oben **„Update verfügbar“** mit
-den Neuerungen, und ist die App zu, kommt eine Benachrichtigung. „Jetzt aktualisieren“ lädt die neue APK,
+**Updates in der App (ab Version 1.2.0):** Die App schaut auf GitHub nach einer neuen Version: beim Öffnen,
+alle 5 Minuten, solange sie offen ist, und jede Stunde, wenn der Bot im Hintergrund läuft (bis 1.2.1: beim
+Öffnen höchstens alle 30 Minuten, im Hintergrund alle 6 Stunden). Gibt es eine, steht auf der Übersicht oben
+**„Update verfügbar“** mit den Neuerungen, der Reiter Übersicht bekommt einen Punkt, und ist die App zu,
+kommt eine Benachrichtigung. „Jetzt aktualisieren“ lädt die neue APK,
 prüft Größe, Prüfsumme und dass sie mit demselben Schlüssel signiert ist, und öffnet den Android-Installer;
 dort „Aktualisieren“ tippen. Beim ersten Mal fragt Android, ob Aero-Bot Apps installieren darf: **„Aus dieser
 Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Unter Einstellungen → App sucht
@@ -474,6 +476,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „Der Bot läuft schon“ | Es läuft bereits ein Bot mit derselben Zustandsdatei. |
 | App prüft im Standby nicht | Berechtigungen im Reiter Einstellungen prüfen; bei Xiaomi, Samsung & Co. den Hersteller-Hinweis befolgen. |
+| Update wird nicht angezeigt | Keine Reiter unten in der App? Dann ist 1.1.0 oder älter installiert, die kennt keine Updates: die neue APK einmal von Hand installieren (siehe oben). Sonst Einstellungen → App → „Nach Updates suchen“; dort steht auch die installierte Version. |
 | Update lässt sich nicht installieren | Die neue APK ist mit einem anderen Schlüssel signiert. Alte App deinstallieren (löscht Schlüssel und Einstellungen) und neu einrichten. |
 | „Rebalance offen, der zu Wallet … gehört“ | Ein angefangener Rebalance stammt von einer anderen Wallet oder einem anderen Netzwerk. Zurückwechseln und fertig laufen lassen, oder die Position entfernen und neu hinzufügen. |
 

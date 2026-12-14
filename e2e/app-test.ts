@@ -781,7 +781,11 @@ console.log('\n=== Update der App ===');
 await gotoTab('Einstellungen');
 await page.getByRole('button', { name: 'Nach Updates suchen' }).click();
 await page.getByText('Version 9.9.0 ist da.', { exact: true }).waitFor({ timeout: 10_000 });
-assert.equal(await page.locator('nav.tabbar .tab-dot').count(), 1, 'Punkt am Reiter Einstellungen');
+assert.equal(
+  await page.locator('nav.tabbar button', { hasText: 'Übersicht' }).locator('.tab-dot').count(),
+  1,
+  'Punkt am Reiter Übersicht, wo die Update-Karte ist',
+);
 await page.getByRole('button', { name: 'Zum Update' }).click();
 const updateCard = page.locator('section.update');
 await updateCard.waitFor();
@@ -801,7 +805,32 @@ await page.evaluate(() => {
   w.aeroApp.onUpdate();
 });
 await until('Karte weg', async () => (await updateCard.count()) === 0, 10);
-ok('Update: „Nach Updates suchen“ findet Version 9.9.0, Karte mit Neuerungen, „Jetzt aktualisieren“ startet den Download');
+
+// the automatic look finds a version while the app is open (another tab): one message, dot at Übersicht
+await gotoTab('Verlauf');
+await page.evaluate(() => {
+  const w = window as any;
+  w.__update = { ...w.__update, available: true, latestCode: 100, latestName: '9.9.1', state: 'idle' };
+  w.aeroApp.onUpdate();
+  w.aeroApp.onUpdate();
+});
+const found = 'Update verfügbar: Version 9.9.1. In der Übersicht oben „Jetzt aktualisieren“.';
+await page.getByText(found, { exact: true }).first().waitFor({ timeout: 10_000 });
+assert.equal(await page.getByText(found, { exact: true }).count(), 1, 'nur eine Meldung je Version');
+assert.equal(
+  await page.locator('nav.tabbar button', { hasText: 'Übersicht' }).locator('.tab-dot').count(),
+  1,
+  'Punkt am Reiter Übersicht',
+);
+await gotoTab('Übersicht');
+assert.ok((await updateCard.innerText()).includes('Version 9.9.1 ist da'), 'Karte oben in der Übersicht');
+await page.evaluate(() => {
+  const w = window as any;
+  w.__update = { ...w.__update, available: false, state: 'idle', progress: 0 };
+  w.aeroApp.onUpdate();
+});
+await until('Karte weg', async () => (await updateCard.count()) === 0, 10);
+ok('Update: „Nach Updates suchen“ findet Version 9.9.0, Karte mit Neuerungen, „Jetzt aktualisieren“ startet den Download; von selbst gefunden: Meldung und Punkt an der Übersicht');
 
 // ================================================================== restart of the app
 console.log('\n=== Neustart der App (Prozess beendet, Alarm startet sie neu) ===');

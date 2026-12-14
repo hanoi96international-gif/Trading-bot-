@@ -83,6 +83,8 @@ export class AppUi {
   /** "Nach Updates suchen" was tapped: its answer comes as a message. */
   private checkingUpdate = false;
   private lastUpdateMessage?: string;
+  /** The new version a message was shown for while the app was open (once per version). */
+  private announcedUpdate?: number;
   /** Positions opened in the browser whose settings the user has not chosen yet. */
   private readonly newPositions: string[] = [];
   private tab: Tab = 'start';
@@ -306,12 +308,10 @@ export class AppUi {
     const background = this.hooks.platform.backgroundStatus();
     // a dot where something needs a look: a position with a problem, an update or a missing permission
     const attention: Record<Tab, boolean> = {
-      start: false,
+      start: Boolean(update?.available), // the update card is at the top there
       positionen: status.slots.some((slot) => slot.error || slot.bot?.paused),
       verlauf: false,
-      einstellungen:
-        Boolean(update?.available) ||
-        Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
+      einstellungen: Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
     };
     return h(
       'nav',
@@ -682,9 +682,13 @@ export class AppUi {
         if (update.error) this.toast(update.error, true);
         else if (update.available) this.toast(`Version ${update.latestName ?? ''} ist da.`);
         else if (update.message) this.toast(update.message);
+      } else if (update.available && update.latestCode !== this.announcedUpdate) {
+        // found by the automatic look while the app is open
+        this.toast(`Update verfügbar: Version ${update.latestName ?? ''}. In der Übersicht oben „Jetzt aktualisieren“.`);
       } else if (update.message && update.message !== this.lastUpdateMessage) {
         this.toast(update.message);
       }
+      if (update.available) this.announcedUpdate = update.latestCode;
       this.lastUpdateMessage = update.message;
     }
     this.update(true);

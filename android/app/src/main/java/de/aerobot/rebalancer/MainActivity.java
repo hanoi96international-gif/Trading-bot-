@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.window.OnBackInvokedCallback;
@@ -15,6 +17,15 @@ public final class MainActivity extends Activity {
     private EngineHost host;
     /** Android 13+: the back gesture comes here instead of {@link #onBackPressed()} (always from Android 16 on). */
     private OnBackInvokedCallback backCallback;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    /** While the app is on the screen it looks for updates too, not only when it is opened. */
+    private final Runnable updateCheck = new Runnable() {
+        @Override
+        public void run() {
+            Updater.checkIfDue(MainActivity.this, Updater.CHECK_ON_OPEN_MS);
+            main.postDelayed(this, 60_000L);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -54,11 +65,13 @@ public final class MainActivity extends Activity {
         host.setVisible(true);
         host.onResume();
         Updater.onResume(this);
-        Updater.checkIfDue(this, Updater.CHECK_ON_OPEN_MS);
+        main.removeCallbacks(updateCheck);
+        updateCheck.run();
     }
 
     @Override
     protected void onPause() {
+        main.removeCallbacks(updateCheck);
         host.setVisible(false);
         super.onPause();
     }
