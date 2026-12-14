@@ -1,6 +1,7 @@
 // Settings of the app: networks, notifications, limits and one entry per managed position.
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER, type Config, type StakeMode } from '../config.ts';
+import { type DexContracts, type DexId, dexContracts, dexInfo, isDexId } from '../dexes.ts';
 import { parseDecimal } from '../numbers.ts';
 import type { KeyValueStorage } from './platform.ts';
 
@@ -15,6 +16,8 @@ export type RangeSetting = { art: 'start' } | { art: 'manuell'; unten: number; o
 
 export interface SlotSettings {
   id: string;
+  /** DEX of the position; unset (positions of 1.3 and older): Aero. */
+  dex?: DexId;
   /** Chain of the position (decimal chain id); '' for a position of version 1 until its chain is known. */
   chainId: string;
   /** Number of the position the user added. After rebalances the bot manages its successors. */
@@ -66,6 +69,8 @@ export interface ContractSettings {
   rewardToken?: string;
   /** Only for tests: how long a position must look gone before the app removes it (default 180 s). */
   endingConfirmSeconds?: number;
+  /** Only for tests: Uniswap V3 contracts of the local chain (otherwise the ones of dexes.ts per chain). */
+  uniswap?: DexContracts;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {
@@ -99,10 +104,12 @@ export function defaultSettings(): AppSettings {
   };
 }
 
-export function newSlot(chainId: string, positionId: string): SlotSettings {
+export function newSlot(chainId: string, positionId: string, dex: DexId = 'aero'): SlotSettings {
   return {
-    // position numbers repeat across chains (every chain has its own position manager)
-    id: `pos-${chainId}-${positionId}`,
+    // position numbers repeat across chains and DEXes (every one has its own position manager); Aero keeps the
+    // ids of older versions
+    id: dex === 'aero' ? `pos-${chainId}-${positionId}` : `pos-${dex}-${chainId}-${positionId}`,
+    ...(dex === 'aero' ? {} : { dex }),
     chainId,
     positionId,
     mode: 'beobachten',
@@ -124,7 +131,9 @@ export function loadSettings(storage: KeyValueStorage): AppSettings {
   if (version !== 2) throw new Error('Unbekanntes Format der gespeicherten Einstellungen.');
   const settings = { ...defaultSettings(), ...parsed } as AppSettings;
   // positions saved by an older version lack newer fields
-  settings.slots = settings.slots.map((slot) => upgradeSlot({ ...newSlot(slot.chainId, slot.positionId), ...slot }));
+  settings.slots = settings.slots.map((slot) =>
+    upgradeSlot({ ...newSlot(slot.chainId, slot.positionId, isDexId(slot.dex) ? slot.dex : 'aero'), ...slot }),
+  );
   return settings;
 }
 
@@ -243,12 +252,39 @@ export function slotConfig(app: AppSettings, slot: SlotSettings, contracts: Cont
     stake: slot.stake,
     testMode: slot.mode !== 'automatisch',
     stateFile: stateKey(slot.id),
-    positionManager: contracts.positionManager,
-    swapRouter: contracts.swapRouter,
-    quoter: contracts.quoter,
+    ...slotContracts(slot, contracts),
     swapPriorityFeeGwei: contracts.swapPriorityFeeGwei,
     rewardToken: contracts.rewardToken,
+    dex: slotDex(slot),
   };
+}
+
+export function slotDex(slot: Pick<SlotSettings, 'dex'>): DexId {
+  return isDexId(slot.dex) ? slot.dex : 'aero';
+}
+
+/**
+ * Position manager, router and quoter of the slot's DEX on its chain. A chain without the DEX gets empty addresses:
+ * the bot then says that there is no position manager.
+ */
+export function slotContracts(slot: Pick<SlotSettings, 'dex' | 'chainId'>, contracts: ContractSettings): DexContracts {
+  return dexContractsOn(slotDex(slot), slot.chainId, contracts);
+}
+
+/** Contracts of a DEX on a chain, or the ones a test stored for its local chain. */
+export function dexContractsOn(dex: DexId, chainId: string, contracts: ContractSettings): DexContracts {
+  if (dex === 'aero') {
+    return { positionManager: contracts.positionManager, swapRouter: contracts.swapRouter, quoter: contracts.quoter };
+  }
+  return contracts.uniswap ?? dexContracts(dex, chainId) ?? { positionManager: '', swapRouter: '', quoter: '' };
+}
+
+/** Chains on which the app can manage positions of this DEX (all chains for a test chain's own contracts). */
+export function dexChainIds(settings: AppSettings, dex: DexId, contracts: ContractSettings): string[] {
+  if (dex === 'aero') return knownChainIds(settings);
+  return knownChainIds(settings).filter(
+    (id) => dexInfo(dex).chains[id] !== undefined || (dex === 'uniswap-v3' && contracts.uniswap !== undefined),
+  );
 }
 
 function rpcUrlOrEmpty(app: AppSettings, chainId: string): string {

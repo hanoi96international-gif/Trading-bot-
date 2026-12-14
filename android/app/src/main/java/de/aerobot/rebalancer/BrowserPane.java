@@ -49,7 +49,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The app's browser for aero.xyz, drawn over the app. Pages of aero.xyz get a wallet provider (inpage.js) that passes
+ * The app's browser for aero.xyz and app.uniswap.org, drawn over the app. Pages of these two sites get a wallet
+ * provider (inpage.js) that passes
  * their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn here,
  * outside of the web page. Other sites open in the phone's browser and get no wallet. Main thread only.
  */
@@ -57,7 +58,7 @@ final class BrowserPane {
     static final String HOME = "https://aero.xyz";
     /** The wallet exists only in frames of these origins. */
     private static final Set<String> ORIGINS = Collections.unmodifiableSet(
-            new HashSet<>(java.util.Arrays.asList("https://aero.xyz", "https://*.aero.xyz")));
+            new HashSet<>(java.util.Arrays.asList("https://aero.xyz", "https://*.aero.xyz", "https://app.uniswap.org")));
     private static final int BACKGROUND = 0xFF0E1015;
     private static final int BAR = 0xFF161A22;
     private static final int TEXT = 0xFFE8EAF0;
@@ -88,17 +89,18 @@ final class BrowserPane {
                 && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
     }
 
-    static boolean isAero(Uri url) {
+    /** Sites that get the wallet (same list as isWalletOrigin in src/app/browser-wallet.ts). */
+    static boolean isWalletSite(Uri url) {
         String host = url.getHost();
         if (!"https".equals(url.getScheme()) || host == null) return false;
         host = host.toLowerCase(java.util.Locale.ROOT);
-        return host.equals("aero.xyz") || host.endsWith(".aero.xyz");
+        return host.equals("aero.xyz") || host.endsWith(".aero.xyz") || host.equals("app.uniswap.org");
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"})
     void open(Activity activity, ViewGroup parent, String url) {
         Uri target = Uri.parse(url);
-        if (!isAero(target)) {
+        if (!isWalletSite(target)) {
             openOutside(activity, target);
             return;
         }
@@ -140,7 +142,7 @@ final class BrowserPane {
         address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         address.setSingleLine(true);
         address.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        address.setText(activity.getString(R.string.browser_address_secure, "aero.xyz"));
+        address.setText(activity.getString(R.string.browser_address_secure, target.getHost()));
         LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         fill.leftMargin = dp(activity, 6);
         bar.addView(close);
@@ -223,8 +225,8 @@ final class BrowserPane {
     private void onMessage(WebView view, WebMessageCompat message, Uri origin, boolean mainFrame, JavaScriptReplyProxy reply) {
         String data = message.getData();
         if (data == null || view != web) return;
-        if (!mainFrame || !isAero(origin)) {
-            post(reply, error(data, 4100, "Die Wallet gibt es nur auf der Seite von aero.xyz selbst."));
+        if (!mainFrame || !isWalletSite(origin)) {
+            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz und app.uniswap.org selbst."));
             return;
         }
         int id = nextRequest++;
@@ -290,11 +292,19 @@ final class BrowserPane {
         }
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(content);
+        final String heading = title;
         dialogId = id;
         dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(title)
                 .setView(scroll)
-                .setPositiveButton(action, (d, which) -> finishDialog(id, true))
+                .setPositiveButton(action, (d, which) -> {
+                    // the app lock confirms transactions and signatures with fingerprint or PIN as well
+                    if (AppLock.confirmTransactions(activity)) {
+                        AppLock.authenticate(activity, heading, ok -> finishDialog(id, ok));
+                    } else {
+                        finishDialog(id, true);
+                    }
+                })
                 .setNegativeButton("Ablehnen", (d, which) -> finishDialog(id, false))
                 .setOnCancelListener(d -> finishDialog(id, false))
                 .create();
@@ -376,7 +386,7 @@ final class BrowserPane {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
             if (!request.isForMainFrame()) return false;
-            if (isAero(url)) return false;
+            if (isWalletSite(url)) return false;
             // other sites (docs, explorers, socials) in the phone's browser, without the wallet
             Activity activity = host.activity();
             if (activity != null) openOutside(activity, url);
@@ -389,7 +399,7 @@ final class BrowserPane {
                 Uri uri = Uri.parse(url);
                 String site = uri.getHost() == null ? url : uri.getHost();
                 address.setText(view.getContext().getString(
-                        isAero(uri) ? R.string.browser_address_secure : R.string.browser_address, site));
+                        isWalletSite(uri) ? R.string.browser_address_secure : R.string.browser_address, site));
             }
         }
 

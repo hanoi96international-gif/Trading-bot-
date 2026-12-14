@@ -228,6 +228,65 @@ export class AprReader {
   }
 }
 
+const FEE_GROWTH_ABI = [
+  'function liquidity() view returns (uint128)',
+  'function feeGrowthGlobal0X128() view returns (uint256)',
+  'function feeGrowthGlobal1X128() view returns (uint256)',
+];
+/** Fee growth is measured over at least this long before a fee APR is shown (seconds). */
+const FEE_GROWTH_MIN_WINDOW = 600;
+const FEE_GROWTH_MAX_WINDOW = 86_400;
+const Q128 = 2 ** 128;
+
+interface FeeGrowthSample {
+  at: number;
+  growth0: bigint;
+  growth1: bigint;
+}
+
+/**
+ * Fee rates of pools without tapes (Uniswap V3): the pool's fee growth per unit of liquidity (feeGrowthGlobal) is
+ * sampled at every reading; the rate is the growth between the oldest sample of the last 24 hours and now, times
+ * the active liquidity. The first rate comes after FEE_GROWTH_MIN_WINDOW. Samples live in memory (a restart of the
+ * app starts measuring again).
+ */
+export class FeeGrowthReader {
+  private readonly samples = new Map<string, FeeGrowthSample[]>();
+
+  constructor(
+    private readonly provider: Provider,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  async rates(poolAddress: string): Promise<PoolRates> {
+    const pool = new Contract(poolAddress, FEE_GROWTH_ABI, this.provider);
+    const [liquidity, growth0, growth1] = (await Promise.all([
+      pool.liquidity(),
+      pool.feeGrowthGlobal0X128(),
+      pool.feeGrowthGlobal1X128(),
+    ])) as [bigint, bigint, bigint];
+    const at = this.now() / 1000;
+    const list = this.samples.get(poolAddress) ?? [];
+    while (list.length > 1 && at - list[1]!.at >= FEE_GROWTH_MAX_WINDOW) list.shift();
+    const last = list[list.length - 1];
+    // one sample a minute is plenty; the oldest one decides the window
+    if (!last || at - last.at >= 60) list.push({ at, growth0, growth1 });
+    this.samples.set(poolAddress, list);
+    const rates: PoolRates = { liquidity: Number(liquidity), stakedLiquidity: 0, unstakedFee: 0 };
+    const first = list[0]!;
+    const seconds = at - first.at;
+    if (seconds >= FEE_GROWTH_MIN_WINDOW) {
+      // fee growth wraps around in the contract (unchecked arithmetic): a negative difference is a wrap
+      const delta = (now: bigint, then: bigint) => (now >= then ? now - then : now + (1n << 256n) - then);
+      const active = Number(liquidity);
+      rates.fees0PerSecond = (Number(delta(growth0, first.growth0)) / Q128 / seconds) * active;
+      rates.fees1PerSecond = (Number(delta(growth1, first.growth1)) / Q128 / seconds) * active;
+      rates.feeWindow = Math.round(seconds);
+    }
+    return rates;
+  }
+}
+
 /**
  * A pool without the function counts as 0. A network error is passed on: with 0 staked liquidity in its place, the
  * whole emission of the gauge would look like it went to this one position (an APR far too high).

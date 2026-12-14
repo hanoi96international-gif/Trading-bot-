@@ -23,7 +23,7 @@ final class Yields {
     /** Same as YIELDS_URL in src/pools.ts. */
     private static final String URL_POOLS = "https://yields.llama.fi/pools";
     /** Same as MIN_TVL_USD in src/pools.ts. */
-    private static final double MIN_TVL_USD = 50_000;
+    private static final double MIN_TVL_USD = 10_000;
     private static final int MAX_POOLS = 20_000;
 
     private Yields() {}
@@ -108,7 +108,11 @@ final class Yields {
                 case "apyReward":
                 case "apyMean30d":
                 case "volumeUsd1d":
+                case "count":
                     putNumber(reader, pool, name);
+                    break;
+                case "underlyingTokens":
+                    putStrings(reader, pool, name);
                     break;
                 case "outlier":
                     if (reader.peek() == JsonToken.BOOLEAN) pool.put(name, reader.nextBoolean());
@@ -132,6 +136,22 @@ final class Yields {
         String value = reader.nextString();
         pool.put(name, value);
         return value;
+    }
+
+    /** An array of strings (token addresses); anything else in it is left out. */
+    private static void putStrings(JsonReader reader, JSONObject pool, String name) throws IOException, JSONException {
+        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+            reader.skipValue();
+            return;
+        }
+        JSONArray values = new JSONArray();
+        reader.beginArray();
+        while (reader.hasNext()) {
+            if (reader.peek() == JsonToken.STRING && values.length() < 8) values.put(reader.nextString());
+            else reader.skipValue();
+        }
+        reader.endArray();
+        pool.put(name, values);
     }
 
     private static double putNumber(JsonReader reader, JSONObject pool, String name) throws IOException, JSONException {

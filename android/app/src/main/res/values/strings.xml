@@ -6,4 +6,9 @@
     <string name="browser_address_secure">🔒 %1$s · Wallet der App</string>
     <!-- warning line in the confirm dialog of the browser wallet -->
     <string name="browser_warning">⚠ %1$s</string>
+    <!-- lock screen of the app (AppLock) -->
+    <string name="lock_icon" translatable="false">🔒</string>
+    <string name="lock_title">Aero-Bot ist gesperrt</string>
+    <string name="lock_note">Der Bot läuft im Hintergrund weiter.</string>
+    <string name="lock_unlock">Entsperren</string>
 </resources>

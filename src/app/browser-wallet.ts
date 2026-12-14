@@ -1,5 +1,5 @@
-// Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz with the app's key, so the user
-// can connect, open positions and stake there. Every transaction and signature needs the user's OK in a dialog of
+// Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz and app.uniswap.org with the
+// app's key, so the user can connect, open positions and stake there. Every transaction and signature needs the user's OK in a dialog of
 // the app itself (the page cannot draw over it). Positions minted this way are added to the app.
 import {
   Contract,
@@ -16,14 +16,15 @@ import {
   isHexString,
   toUtf8String,
 } from 'ethers';
-import { ERC20_ABI, GAUGE_ABI, POSITION_MANAGER_ABI, ROUTER_ABI } from '../abis.ts';
+import { ERC20_ABI, GAUGE_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
 import { TRANSFER_TOPIC } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
+import type { DexId } from '../dexes.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import type { Engine } from './engine.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
-import { type AppSettings, type ContractSettings, knownChainIds, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
 /** What the dialog of the app shows before a transaction or signature. */
 export interface ConfirmRequest {
@@ -43,7 +44,7 @@ export interface WalletHooks {
   /** Shows the dialog over the browser; true if the user agreed. */
   confirm(request: ConfirmRequest): Promise<boolean>;
   /** A transaction of the browser minted a position to the wallet. */
-  minted(chainId: string, tokenId: string): void;
+  minted(chainId: string, tokenId: string, dex: DexId): void;
   /** The outcome of a transaction of the browser was looked at (it need not be looked at again). */
   checked?(hash: string): void;
   log(text: string, warning?: boolean): void;
@@ -99,18 +100,41 @@ const READ_METHODS = new Set([
   'web3_clientVersion',
 ]);
 
-/** Only aero.xyz and its subdomains, over https, get the wallet. */
-export function isAeroOrigin(origin: string): boolean {
+function httpsHost(origin: string): string | undefined {
   let url: URL;
   try {
     url = new URL(origin);
   } catch {
-    return false;
+    return undefined;
   }
-  const host = url.hostname.toLowerCase();
-  return url.protocol === 'https:' && (host === 'aero.xyz' || host.endsWith('.aero.xyz'));
+  return url.protocol === 'https:' ? url.hostname.toLowerCase() : undefined;
 }
 
+/** aero.xyz and its subdomains, over https. */
+export function isAeroOrigin(origin: string): boolean {
+  const host = httpsHost(origin);
+  return host !== undefined && (host === 'aero.xyz' || host.endsWith('.aero.xyz'));
+}
+
+/** The sites that get the wallet: aero.xyz (with subdomains) and app.uniswap.org, over https (BrowserPane.isWalletSite). */
+export function isWalletOrigin(origin: string): boolean {
+  return isAeroOrigin(origin) || httpsHost(origin) === 'app.uniswap.org';
+}
+
+/** Permit2 of Uniswap: same address on every chain. */
+const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+
+const NPM_EXTRA = [
+  'function burn(uint256 tokenId) payable',
+  'function transferFrom(address from, address to, uint256 tokenId)',
+  'function safeTransferFrom(address from, address to, uint256 tokenId)',
+  'function safeTransferFrom(address from, address to, uint256 tokenId, bytes data)',
+  'function setApprovalForAll(address operator, bool approved)',
+  'function refundETH() payable',
+  'function unwrapWETH9(uint256 amountMinimum, address recipient) payable',
+  'function sweepToken(address token, uint256 amountMinimum, address recipient) payable',
+];
+const UNI_NPM = new Interface([...UNISWAP_POSITION_MANAGER_ABI, ...NPM_EXTRA] as InterfaceAbi);
 const NPM = new Interface([
   ...POSITION_MANAGER_ABI,
   'function burn(uint256 tokenId) payable',
@@ -151,15 +175,17 @@ export class BrowserWallet {
   /** Answers one request of the page; never throws. */
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
-      if (!isAeroOrigin(origin)) throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz.');
-      return await this.dispatch(method, Array.isArray(params) ? params : params === undefined ? [] : [params]);
+      if (!isWalletOrigin(origin)) {
+        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz und app.uniswap.org.');
+      }
+      return await this.dispatch(method, Array.isArray(params) ? params : params === undefined ? [] : [params], origin);
     } catch (error) {
       if (error instanceof WalletError) return { error: { code: error.code, message: error.message, data: error.data } };
       return { error: { code: INTERNAL, message: error instanceof Error ? error.message : String(error) } };
     }
   }
 
-  private async dispatch(method: string, params: unknown[]): Promise<WalletAnswer> {
+  private async dispatch(method: string, params: unknown[], origin: string): Promise<WalletAnswer> {
     const hex = `0x${BigInt(this.chainId).toString(16)}`;
     switch (method) {
       case 'eth_chainId':
@@ -174,7 +200,7 @@ export class BrowserWallet {
         return { result: [this.requireEngine().address] };
       case 'wallet_requestPermissions':
       case 'wallet_getPermissions':
-        return { result: this.hooks.engine() ? [{ parentCapability: 'eth_accounts', invoker: 'https://aero.xyz' }] : [] };
+        return { result: this.hooks.engine() ? [{ parentCapability: 'eth_accounts', invoker: new URL(origin).origin }] : [] };
       case 'wallet_revokePermissions':
         return { result: null };
       case 'wallet_switchEthereumChain':
@@ -185,7 +211,7 @@ export class BrowserWallet {
       case 'eth_sendTransaction':
         return { result: await this.sendTransaction(params[0]) };
       case 'personal_sign':
-        return { result: await this.personalSign(params) };
+        return { result: await this.personalSign(params, origin) };
       case 'eth_signTypedData_v4':
       case 'eth_signTypedData_v3':
         return { result: await this.signTypedData(params) };
@@ -395,12 +421,19 @@ export class BrowserWallet {
       this.hooks.log(`Browser: Transaktion ${hash} auf ${chainLabel(chainId)} ist fehlgeschlagen.`, true);
       return;
     }
-    const ids = mintedPositions(receipt.logs, this.hooks.contracts.positionManager, account);
-    if (ids.length) this.hooks.log(`Browser: neue Position ${ids.map((tokenId) => `#${tokenId}`).join(', ')} auf ${chainLabel(chainId)} erkannt.`);
-    for (const tokenId of ids) this.hooks.minted(chainId, tokenId);
+    for (const dex of ['aero', 'uniswap-v3'] as const) {
+      const npm = dexContractsOn(dex, chainId, this.hooks.contracts).positionManager;
+      if (!npm) continue;
+      const ids = mintedPositions(receipt.logs, npm, account);
+      if (ids.length) {
+        const name = dex === 'aero' ? 'Position' : 'Uniswap-Position';
+        this.hooks.log(`Browser: neue ${name} ${ids.map((tokenId) => `#${tokenId}`).join(', ')} auf ${chainLabel(chainId)} erkannt.`);
+      }
+      for (const tokenId of ids) this.hooks.minted(chainId, tokenId, dex);
+    }
   }
 
-  /** Plain words for a call to the contracts aero.xyz uses; warnings for everything unusual. */
+  /** Plain words for a call to the contracts aero.xyz and Uniswap use; warnings for everything unusual. */
   private async describe(
     provider: JsonRpcApiProvider,
     account: string,
@@ -410,6 +443,8 @@ export class BrowserWallet {
   ): Promise<Described> {
     const out: Described = { lines: [], warnings: [] };
     const npm = getAddress(this.hooks.contracts.positionManager);
+    const uniswap = dexContractsOn('uniswap-v3', this.chainId, this.hooks.contracts);
+    const uniNpm = uniswap.positionManager ? getAddress(uniswap.positionManager) : undefined;
     if (data === '0x') {
       out.lines.push(`Überweisung an ${to}`);
       out.warnings.push('Das Geld verlässt die Wallet.');
@@ -419,11 +454,17 @@ export class BrowserWallet {
       await this.describeNpm(provider, account, data, out);
       return out;
     }
+    if (uniNpm && to === uniNpm) {
+      await this.describeNpm(provider, account, data, out, 0, UNI_NPM, 'Uniswap');
+      return out;
+    }
     const names: Record<string, string> = {
       [getAddress(this.hooks.contracts.swapRouter)]: 'Aero-Router',
       [getAddress(AERO_SWAP_ROUTER)]: 'Aero-Router',
       [getAddress(AERO_METAQUOTER)]: 'Aero-Quoter',
+      [getAddress(PERMIT2)]: 'Permit2 von Uniswap',
     };
+    if (uniswap.swapRouter) names[getAddress(uniswap.swapRouter)] = 'Uniswap-Router';
     let parsed;
     try {
       parsed = ROUTER.parseTransaction({ data, value });
@@ -449,12 +490,19 @@ export class BrowserWallet {
       const token = await this.token(provider, to);
       const spender = getAddress(parsed.args[0]);
       const amount: bigint = parsed.args[1];
-      const spenderName = spender === npm ? 'den Positionsmanager von Aero' : names[spender] ? `den ${names[spender]}` : spender;
+      const spenderName =
+        spender === npm
+          ? 'den Positionsmanager von Aero'
+          : spender === uniNpm
+            ? 'den Positionsmanager von Uniswap'
+            : names[spender]
+              ? `den ${names[spender]}`
+              : spender;
       out.lines.push(
         `Freigabe: ${amount >= UNLIMITED ? 'unbegrenzt' : `${formatAmount(amount, token.decimals)}`} ${token.symbol} für ${spenderName}`,
       );
-      if (spender !== npm && !names[spender]) {
-        out.warnings.push(`Freigabe für einen Vertrag, den die App nicht kennt (${spender}). Nur bestätigen, wenn du das gerade auf aero.xyz ausgelöst hast.`);
+      if (spender !== npm && spender !== uniNpm && !names[spender]) {
+        out.warnings.push(`Freigabe für einen Vertrag, den die App nicht kennt (${spender}). Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.`);
       }
       return out;
     }
@@ -475,33 +523,51 @@ export class BrowserWallet {
     }
     const known = names[to];
     out.lines.push(`Aufruf an ${known ?? 'einen Vertrag'} (Funktion ${data.slice(0, 10)})`);
-    if (!known) out.warnings.push('Die App kennt diesen Vertrag nicht. Nur bestätigen, wenn du diese Aktion gerade auf aero.xyz ausgelöst hast.');
+    if (!known) out.warnings.push('Die App kennt diesen Vertrag nicht. Nur bestätigen, wenn du diese Aktion gerade auf der Seite ausgelöst hast.');
     return out;
   }
 
-  private async describeNpm(provider: JsonRpcApiProvider, account: string, data: string, out: Described, depth = 0): Promise<void> {
+  private async describeNpm(
+    provider: JsonRpcApiProvider,
+    account: string,
+    data: string,
+    out: Described,
+    depth = 0,
+    iface: Interface = NPM,
+    dexName = 'Aero',
+  ): Promise<void> {
     let call;
     try {
-      call = NPM.parseTransaction({ data });
+      call = iface.parseTransaction({ data });
     } catch {
       call = null;
     }
     if (!call) {
-      out.lines.push(`Aufruf an den Positionsmanager (Funktion ${data.slice(0, 10)})`);
+      out.lines.push(`Aufruf an den Positionsmanager von ${dexName} (Funktion ${data.slice(0, 10)})`);
       return;
     }
     const p = call.args[0];
     switch (call.name) {
       case 'multicall':
         if (depth > 0) break;
-        for (const inner of call.args[0] as string[]) await this.describeNpm(provider, account, inner, out, depth + 1);
+        for (const inner of call.args[0] as string[]) await this.describeNpm(provider, account, inner, out, depth + 1, iface, dexName);
+        return;
+      case 'refundETH':
+        out.lines.push('Übriges ETH zurück an die Wallet');
+        return;
+      case 'unwrapWETH9':
+      case 'sweepToken':
+        out.lines.push('Restbetrag auszahlen');
+        if (getAddress(call.args[call.args.length - 1]) !== account) {
+          out.warnings.push(`Der Restbetrag geht an eine andere Adresse (${call.args[call.args.length - 1]}).`);
+        }
         return;
       case 'mint': {
         const [t0, t1] = [await this.token(provider, p.token0), await this.token(provider, p.token1)];
         const lower = priceAt(Number(p.tickLower), t0.decimals, t1.decimals);
         const upper = priceAt(Number(p.tickUpper), t0.decimals, t1.decimals);
         out.lines.push(
-          `Neue Position ${t0.symbol}/${t1.symbol}`,
+          `Neue ${dexName === 'Aero' ? '' : `${dexName}-`}Position ${t0.symbol}/${t1.symbol}`,
           `Einsatz bis zu ${formatAmount(p.amount0Desired, t0.decimals)} ${t0.symbol} + ${formatAmount(p.amount1Desired, t1.decimals)} ${t1.symbol}`,
           `Range: ${formatPrice(lower)} – ${formatPrice(upper)} ${t1.symbol} je ${t0.symbol}`,
         );
@@ -557,7 +623,7 @@ export class BrowserWallet {
 
   // ---------------------------------------------------------------- signatures
 
-  private async personalSign(params: unknown[]): Promise<string> {
+  private async personalSign(params: unknown[], origin: string): Promise<string> {
     const engine = this.requireEngine();
     // [message, address]; some pages send them the other way round
     const [first, second] = params;
@@ -570,8 +636,13 @@ export class BrowserWallet {
     const lines = text !== undefined ? clip(text, 900).split('\n') : [`Daten: ${clip(message, 200)}`];
     let warning: string | undefined;
     const signIn = text?.match(/^(\S+) wants you to sign in/);
-    if (signIn && !isAeroOrigin(`https://${signIn[1]}`)) warning = `Die Anmeldung gilt einer anderen Seite (${signIn[1]}).`;
-    if (text === undefined) warning = 'Unlesbare Daten. Nur bestätigen, wenn du das gerade auf aero.xyz ausgelöst hast.';
+    // a sign-in (SIWE) must name the page that asks for it, not another site
+    const signInSite = `https://${signIn?.[1] ?? ''}`;
+    const sameSite = httpsHost(signInSite) === httpsHost(origin) || (isAeroOrigin(signInSite) && isAeroOrigin(origin));
+    if (signIn && !sameSite) {
+      warning = `Die Anmeldung gilt einer anderen Seite (${signIn[1]}).`;
+    }
+    if (text === undefined) warning = 'Unlesbare Daten. Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.';
     await this.ask({ title: 'Nachricht signieren?', lines, warning, action: 'Signieren' });
     return engine.signerOn(this.provider(this.chainId)).signMessage(bytes);
   }

@@ -1,19 +1,28 @@
-// Pool finder: the pools with the best yield for BTC, ETH, XRP and stablecoins on EVM chains. The data is the
-// yields list of DefiLlama (yields.llama.fi/pools: one entry per pool of most DEXes, with TVL and APY), read and
+// Pool finder: the pools with the best yield on EVM chains, for BTC, ETH, XRP, stablecoins or any pair. The data is
+// the yields list of DefiLlama (yields.llama.fi/pools: one entry per pool of most DEXes, with TVL and APY), read and
 // filtered on the phone.
 import { CHAINS } from './chains.ts';
+import { type DexId, dexContracts } from './dexes.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
 export const YIELDS_URL = 'https://yields.llama.fi/pools';
 /** Pools with less money in them are left out (Yields.java filters the same). */
-export const MIN_TVL_USD = 50_000;
+export const MIN_TVL_USD = 10_000;
+/**
+ * Higher APYs are left out: pools that pay that much for more than a moment are broken or about to be drained.
+ * DefiLlama's own "outlier" flag is not used: it also marks the biggest pools of new deployments (one day of
+ * history), exactly the ones with the best yields.
+ */
+export const MAX_APY = 5_000;
+/** With less history than this (days), the 30-day mean says little. */
+export const MIN_DAYS_FOR_MEAN = 7;
 
 /** One entry of the yields list, only the fields the finder uses (Yields.java keeps just these). */
 export interface YieldPool {
   /** DefiLlama's id of the pool (its page: defillama.com/yields/pool/<id>). */
   pool: string;
   chain: string;
-  /** Slug of the protocol, e.g. "aerodrome-slipstream", "uniswap-v3". */
+  /** Slug of the protocol, e.g. "aero-slipstream", "uniswap-v3". */
   project: string;
   /** Tokens joined with "-", e.g. "WETH-USDC". */
   symbol: string;
@@ -25,12 +34,18 @@ export interface YieldPool {
   volumeUsd1d?: number | null;
   /** "multi" for a pool of two or more tokens, "single" for lending and staking. */
   exposure?: string | null;
-  /** Fee tier or kind of pool, e.g. "0.05%" or "CL100". */
+  /** Fee tier or kind of pool, e.g. "0.05%" or "CL100 - dynamic fee". */
   poolMeta?: string | null;
   outlier?: boolean | null;
+  /** Days of history DefiLlama has of the pool. */
+  count?: number | null;
+  /** Addresses of the tokens, in the order of the symbol. */
+  underlyingTokens?: string[] | null;
 }
 
 export type PoolCategory = 'btc' | 'eth' | 'xrp' | 'stable';
+/** What the finder can show: one category or every pair. */
+export type PoolGroup = 'all' | PoolCategory;
 
 export const CATEGORY_NAMES: Record<PoolCategory, string> = {
   btc: 'BTC',
@@ -39,15 +54,25 @@ export const CATEGORY_NAMES: Record<PoolCategory, string> = {
   stable: 'Stables',
 };
 
+export const GROUP_NAMES: Record<PoolGroup, string> = { all: 'Alle', ...CATEGORY_NAMES };
+
 export interface FinderPool {
   id: string;
   chain: string;
+  /** Chain id (decimal) if the app knows the chain. */
+  chainId?: string;
   project: string;
-  /** Name of the DEX for people, e.g. "Aerodrome Slipstream". */
+  /** Name of the DEX for people, e.g. "Aero Slipstream". */
   dex: string;
   /** Tokens joined with "/". */
   pair: string;
+  /** Token addresses (EVM), in the order of the pair. */
+  tokens?: string[];
   poolMeta?: string;
+  /** Fee tier in millionths (Uniswap style: 500 = 0.05 %), if the pool has a fixed one. */
+  fee?: number;
+  /** Tick spacing of Aero pools ("CL50"). */
+  tickSpacing?: number;
   categories: PoolCategory[];
   /** E.g. "BTC/Stable", "ETH/ETH", "USD/EUR". */
   kind: string;
@@ -58,125 +83,47 @@ export interface FinderPool {
   apyReward?: number;
   apyMean30d?: number;
   volumeUsd1d?: number;
-  /** An Aero pool (aero.xyz, Slipstream) on a chain of the app: the bot can manage a position there today. */
-  managed: boolean;
+  /** Days of history at DefiLlama. */
+  days?: number;
+  /** The bot can manage a position in this pool (DEX and chain of the app). */
+  bot?: DexId;
   /** Page of the pool at DefiLlama. */
   url: string;
 }
 
-/** EVM chains as DefiLlama names them. */
-const EVM_CHAINS = new Set([
-  'Ethereum',
-  'Base',
-  'Arbitrum',
-  'Optimism',
-  'Polygon',
-  'Polygon zkEVM',
-  'BSC',
-  'Avalanche',
-  'Linea',
-  'Scroll',
-  'zkSync Era',
-  'Blast',
-  'Mantle',
-  'Mode',
-  'Sonic',
-  'Unichain',
-  'Ink',
-  'Gnosis',
-  'xDai',
-  'Celo',
-  'Fraxtal',
-  'Berachain',
-  'Sei',
-  'Hyperliquid L1',
-  'HyperEVM',
-  'Taiko',
-  'Lisk',
-  'Soneium',
-  'Abstract',
-  'Katana',
-  'Plasma',
-  'Monad',
-  'MegaETH',
-  'Flare',
-  'Kava',
-  'Fantom',
-  'Cronos',
-  'Metis',
-  'Manta',
-  'Zircuit',
-  'Swellchain',
-  'World Chain',
-  'Corn',
-  'Core',
-  'Rootstock',
-  'Moonbeam',
-  'Arbitrum Nova',
-  'Boba',
-  'Zora',
-  'Robinhood Chain',
-  'Arc',
+/** Chains that are surely no EVM chains (their token addresses are no 0x addresses, or no EVM wallet works). */
+const NON_EVM = new Set([
+  'Solana', 'Sui', 'TON', 'Starknet', 'Osmosis', 'Cardano', 'Aptos', 'MultiversX', 'ICP', 'Polkadot', 'XRPL',
+  'Aleo', 'Neo', 'Proton', 'Algorand', 'Obyte', 'Move', 'Alephium', 'Stellar', 'Near', 'Waves', 'Bitcoincash',
+  'Tron', 'Bitcoin', 'Tezos', 'Fuel', 'Radix', 'Cosmos', 'Injective', 'Sei Cosmos', 'Hydration', 'Dexalot',
+  'Hedera', 'Kasplex', 'Igra', 'Eclipse', 'Sonic SVM', 'Bifrost', 'Mixin', 'EOS', 'Wax', 'Vechain', 'Ergo',
+  'Kadena', 'Zilliqa', 'Elrond', 'Terra', 'Terra2', 'Secret', 'Juno', 'Neutron', 'Archway', 'Kujira', 'Thorchain',
+  'Mayachain', 'Ripple', 'Hyperliquid', 'Aptos Move',
 ]);
 
-/** Chain names of the app (chains.ts) by DefiLlama's name, where they differ. */
-const APP_CHAIN_NAMES: Record<string, string> = { Optimism: 'OP Mainnet' };
+/** Chain ids of the app by DefiLlama's chain name. */
+const APP_CHAIN_IDS: Record<string, string> = {
+  ...Object.fromEntries(CHAINS.map((chain) => [chain.name, chain.id])),
+  Optimism: '10',
+  'OP Mainnet': '10',
+};
 
 /** Slug starts of DEXes (pools to provide liquidity to); vaults, lending and yield aggregators are left out. */
 const DEX_PREFIXES = [
-  'uniswap',
-  'aerodrome',
-  'velodrome',
-  'aero-',
-  'pancakeswap',
-  'sushiswap',
-  'sushi-',
-  'camelot',
-  'curve',
-  'balancer',
-  'trader-joe',
-  'joe-',
-  'ramses',
-  'pharaoh',
-  'thena',
-  'quickswap',
-  'kodiak',
-  'shadow',
-  'algebra',
-  'maverick',
-  'fluid-dex',
-  'ekubo',
-  'solidly',
-  'equalizer',
-  'lynex',
-  'nile',
-  'nuri',
-  'etherex',
-  'blackhole',
-  'hyperswap',
-  'project-x',
-  'swapx',
-  'beets',
-  'wagmi',
-  'baseswap',
-  'alienbase',
-  'swapbased',
-  'kim-',
-  'syncswap',
-  'izumi',
-  'iziswap',
-  'dackieswap',
-  'spookyswap',
-  'zyberswap',
-  'hydrex',
-  'katana',
-  'woofi',
+  'uniswap', 'aerodrome', 'velodrome', 'aero-', 'pancakeswap', 'sushiswap', 'sushi-', 'camelot', 'curve-dex',
+  'balancer', 'trader-joe', 'joe-', 'ramses', 'pharaoh', 'thena', 'quickswap', 'kodiak', 'shadow', 'algebra',
+  'maverick', 'fluid-dex', 'ekubo', 'solidly', 'equalizer', 'lynex', 'nile', 'nuri', 'etherex', 'blackhole',
+  'hyperswap', 'project-x', 'swapx', 'beets-dex', 'wagmi', 'baseswap', 'alienbase', 'alien-base', 'swapbased',
+  'kim-', 'syncswap', 'izumi', 'iziswap', 'dackieswap', 'spookyswap', 'zyberswap', 'hydrex', 'katana', 'woofi',
+  'vvs-', 'fluxion', 'sparkdex', 'hybra', 'supernova', 'kittenswap', 'hercules', 'icarus', 'shapeswap', 'smardex',
+  'oswap', 'zkswap', 'pangolin', 'mdex', 'kyberswap', 'nest-', 'satsuma', 'metropolis', 'sovryn', 'clipper',
+  'velocore', 'swapr', 'honeyswap', 'spiritswap', 'beamswap', 'stellaswap', 'ubeswap', 'mento',
 ];
 
 const BTC = new Set([
   'BTC', 'WBTC', 'CBBTC', 'TBTC', 'BTCB', 'BTC.B', 'LBTC', 'SOLVBTC', 'XSOLVBTC', 'UNIBTC', 'EBTC', 'FBTC',
   'PUMPBTC', 'ENZOBTC', 'UBTC', 'KBTC', 'MBTC', 'IBTC', 'SBTC', 'BTCN', 'STBTC', 'OBTC', 'WBTC.E', 'TBTC.E',
-  'BTC.E', 'LOMBARDBTC', 'BBTC', 'HBTC', 'WRBTC', 'RBTC',
+  'BTC.E', 'LOMBARDBTC', 'BBTC', 'HBTC', 'WRBTC', 'RBTC', 'CBTC',
 ]);
 const ETH = new Set([
   'ETH', 'WETH', 'STETH', 'WSTETH', 'WEETH', 'EETH', 'CBETH', 'RETH', 'EZETH', 'RSETH', 'WRSETH', 'METH', 'CMETH',
@@ -187,9 +134,9 @@ const XRP = new Set(['XRP', 'WXRP', 'UXRP', 'CBXRP', 'XRPL', 'AXLXRP', 'FXRP']);
 const USD = new Set([
   'USDC', 'USDT', 'DAI', 'USDBC', 'USDC.E', 'USDT.E', 'USDT0', 'USD₮0', 'USD₮', 'USDE', 'SUSDE', 'USDS', 'SUSDS',
   'CRVUSD', 'GHO', 'LUSD', 'BOLD', 'FRAX', 'FRXUSD', 'SFRXUSD', 'PYUSD', 'USD0', 'USD0++', 'RLUSD', 'USDG', 'USDX',
-  'FDUSD', 'TUSD', 'USDP', 'MIM', 'DOLA', 'MUSD', 'USDZ', 'USDA', 'USD+', 'USDBC', 'AXLUSDC', 'BUSD', 'EUSD', 'MSUSD',
+  'FDUSD', 'TUSD', 'USDP', 'MIM', 'DOLA', 'MUSD', 'USDZ', 'USDA', 'USD+', 'AXLUSDC', 'BUSD', 'EUSD', 'MSUSD',
   'SCUSD', 'USDF', 'USDH', 'USDTB', 'AUSD', 'WUSDM', 'USDM', 'DEUSD', 'SDEUSD', 'RUSD', 'USR', 'USDO', 'CUSD',
-  'USDL', 'YUSD', 'APXUSD', 'USDAI', 'SUSDAI', 'USDHL', 'FEUSD', 'USOL',
+  'USDL', 'YUSD', 'APXUSD', 'USDAI', 'SUSDAI', 'USDHL', 'FEUSD', 'USOL', 'USDB', 'USDBC', 'USD1',
 ]);
 const EUR = new Set(['EURC', 'EURE', 'EURA', 'AGEUR', 'EURS', 'EUROC', 'EURCV', 'EUROP', 'EURT', 'CEUR', 'EURR', 'EURI']);
 
@@ -213,8 +160,13 @@ export function tokensOf(symbol: string): string[] {
     .filter(Boolean);
 }
 
-function isEvm(chain: string): boolean {
-  return EVM_CHAINS.has(chain);
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+function isEvm(pool: YieldPool): boolean {
+  if (NON_EVM.has(pool.chain)) return false;
+  const tokens = pool.underlyingTokens;
+  // without addresses the chain name decides: every chain of DefiLlama not known as non-EVM
+  return !Array.isArray(tokens) || tokens.length === 0 || tokens.every((token) => typeof token === 'string' && EVM_ADDRESS.test(token));
 }
 
 function isDex(project: string): boolean {
@@ -222,27 +174,47 @@ function isDex(project: string): boolean {
   return DEX_PREFIXES.some((prefix) => slug.startsWith(prefix) || slug === prefix.replace(/-$/, ''));
 }
 
-/** "aerodrome-slipstream" -> "Aerodrome Slipstream", "uniswap-v3" -> "Uniswap V3". */
+/** "aero-slipstream" -> "Aero Slipstream", "uniswap-v3" -> "Uniswap V3". */
 export function dexName(project: string): string {
   return project
     .split('-')
-    .map((part) => (/^v\d+$/i.test(part) ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
+    .map((part) => (/^v\d+(\.\d+)?$/i.test(part) ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
     .join(' ');
 }
 
-function isAeroPool(pool: YieldPool): boolean {
+/** Chain id of the app for DefiLlama's chain name. */
+export function appChainId(chain: string): string | undefined {
+  return APP_CHAIN_IDS[chain];
+}
+
+/**
+ * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
+ * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts) and
+ * Uniswap V3, each on the chains the app has its contracts for.
+ */
+export function botDex(pool: Pick<YieldPool, 'project' | 'chain'>): DexId | undefined {
+  const chainId = appChainId(pool.chain);
+  if (!chainId) return undefined;
   const slug = pool.project.toLowerCase();
-  const aero = slug.startsWith('aerodrome') || slug.startsWith('velodrome') || slug === 'aero' || slug.startsWith('aero-');
-  // only the concentrated pools (Slipstream): the bot manages ranges, not the old full-range pools
-  const concentrated = /slipstream|-cl\b|-v3\b|-v4\b/.test(slug) || /^CL\d/i.test(pool.poolMeta ?? '');
-  const appChain = APP_CHAIN_NAMES[pool.chain] ?? pool.chain;
-  return aero && concentrated && CHAINS.some((chain) => chain.name === appChain);
+  const dex: DexId | undefined = slug === 'aero-slipstream' ? 'aero' : slug === 'uniswap-v3' ? 'uniswap-v3' : undefined;
+  return dex && dexContracts(dex, chainId) ? dex : undefined;
+}
+
+/** Fee tier ("0.05%" -> 500) and tick spacing ("CL50 - dynamic fee" -> 50) from DefiLlama's poolMeta. */
+export function poolKeyOf(poolMeta: string | null | undefined): { fee?: number; tickSpacing?: number } {
+  const meta = poolMeta ?? '';
+  const key: { fee?: number; tickSpacing?: number } = {};
+  const spacing = /\bCL\s*-?\s*(\d+)\b/i.exec(meta);
+  if (spacing) key.tickSpacing = Number(spacing[1]);
+  const fee = /(\d+(?:\.\d+)?)\s*%/.exec(meta);
+  if (fee) key.fee = Math.round(Number(fee[1]) * 10_000);
+  return key;
 }
 
 const finite = (value: number | null | undefined): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-/** Category of a pool and a short description of its pair; undefined if it fits none of the categories. */
+/** Categories of a pool and a short description of its pair; undefined for a single token. */
 export function classify(symbol: string): { categories: PoolCategory[]; kind: string } | undefined {
   const tokens = tokensOf(symbol);
   if (tokens.length < 2) return undefined;
@@ -252,7 +224,6 @@ export function classify(symbol: string): { categories: PoolCategory[]; kind: st
   if (assets.includes('ETH')) categories.push('eth');
   if (assets.includes('XRP')) categories.push('xrp');
   if (assets.every((asset) => asset === 'USD' || asset === 'EUR')) categories.push('stable');
-  if (!categories.length) return undefined;
   const label = (asset: Asset): string => {
     if (asset === 'USD' || asset === 'EUR') return categories.includes('stable') ? asset : 'Stable';
     return asset === 'other' ? 'Andere' : asset;
@@ -267,30 +238,38 @@ function kindOrder(a: string, b: string): number {
 }
 
 /**
- * The pools of the yields list the finder shows: liquidity pools of DEXes on EVM chains in one of the categories,
- * with at least MIN_TVL_USD and a known APY; DefiLlama's outliers (absurd APYs of tiny or broken pools) are left out.
+ * The pools of the yields list the finder shows: liquidity pools of DEXes on EVM chains with at least MIN_TVL_USD
+ * and a known APY of at most MAX_APY.
  */
 export function finderPools(list: readonly YieldPool[]): FinderPool[] {
   const result: FinderPool[] = [];
   for (const pool of list) {
     if (!pool || typeof pool.pool !== 'string' || typeof pool.symbol !== 'string' || typeof pool.project !== 'string') continue;
+    if (typeof pool.chain !== 'string') continue;
     if (pool.exposure && pool.exposure !== 'multi') continue;
-    if (!isEvm(pool.chain) || !isDex(pool.project) || pool.outlier) continue;
+    if (!isEvm(pool) || !isDex(pool.project)) continue;
     const tvl = finite(pool.tvlUsd);
     if (tvl === undefined || tvl < MIN_TVL_USD) continue;
     const apyBase = finite(pool.apyBase);
     const apyReward = finite(pool.apyReward);
     const apy = finite(pool.apy) ?? (apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined);
-    if (apy === undefined || apy < 0) continue;
+    if (apy === undefined || apy < 0 || apy > MAX_APY) continue;
     const kind = classify(pool.symbol);
     if (!kind) continue;
+    const tokens = Array.isArray(pool.underlyingTokens) && pool.underlyingTokens.every((t) => typeof t === 'string' && EVM_ADDRESS.test(t))
+      ? pool.underlyingTokens
+      : undefined;
+    const days = finite(pool.count);
     result.push({
       id: pool.pool,
-      chain: pool.chain,
+      chain: pool.chain === 'Optimism' ? 'OP Mainnet' : pool.chain,
+      chainId: appChainId(pool.chain),
       project: pool.project,
       dex: dexName(pool.project),
       pair: tokensOf(pool.symbol).join('/'),
+      tokens,
       poolMeta: pool.poolMeta ?? undefined,
+      ...poolKeyOf(pool.poolMeta),
       categories: kind.categories,
       kind: kind.kind,
       tvlUsd: tvl,
@@ -299,49 +278,97 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       apyReward,
       apyMean30d: finite(pool.apyMean30d),
       volumeUsd1d: finite(pool.volumeUsd1d),
-      managed: isAeroPool(pool),
+      days,
+      bot: botDex(pool),
       url: `https://defillama.com/yields/pool/${encodeURIComponent(pool.pool)}`,
     });
   }
   return result;
 }
 
-export type PoolSort = 'apy' | 'apy30' | 'tvl';
+/** The 30-day mean, if there is enough history for it to mean something. */
+export function steadyApy(pool: FinderPool): number | undefined {
+  if (pool.apyMean30d === undefined) return undefined;
+  if (pool.days !== undefined && pool.days < MIN_DAYS_FOR_MEAN) return undefined;
+  return pool.apyMean30d;
+}
+
+/** The APY now is far above the 30-day mean: often a short spike (a big trade, a new reward round). */
+export function isSpike(pool: FinderPool): boolean {
+  const mean = steadyApy(pool);
+  return mean !== undefined && pool.apy > 2 * mean + 10;
+}
+
+export type PoolSort = 'apy' | 'apy30' | 'fees' | 'tvl' | 'volume';
 
 export interface PoolFilter {
-  category: PoolCategory;
+  group: PoolGroup;
   /** DefiLlama name of the chain; undefined: all EVM chains. */
   chain?: string;
+  /** Name of the DEX (FinderPool.dex); undefined: all. */
+  dex?: string;
   minTvlUsd?: number;
-  /** Only Aero pools the bot can manage today. */
-  managedOnly?: boolean;
+  /** Only pools the bot can manage. */
+  botOnly?: boolean;
+  /** Words that must each be found in the pair, the DEX or the chain (e.g. "eurc usdc"). */
+  query?: string;
   sort?: PoolSort;
 }
 
-/** The pools of a category, best first. Sorting by the 30-day mean puts steady pools before short spikes. */
+function sortKey(pool: FinderPool, sort: PoolSort | undefined): number {
+  switch (sort) {
+    case 'tvl':
+      return pool.tvlUsd;
+    case 'apy30':
+      return steadyApy(pool) ?? pool.apy;
+    case 'fees':
+      return pool.apyBase ?? 0;
+    case 'volume':
+      return pool.volumeUsd1d ?? 0;
+    default:
+      return pool.apy;
+  }
+}
+
+function matches(pool: FinderPool, words: string[]): boolean {
+  if (!words.length) return true;
+  const tokens = pool.pair.toUpperCase().split('/');
+  const text = `${pool.dex} ${pool.chain} ${pool.kind}`.toUpperCase();
+  return words.every((word) => tokens.some((token) => token.includes(word)) || text.includes(word));
+}
+
+/** The pools of a group, best first. Sorting by the 30-day mean puts steady pools before short spikes. */
 export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): FinderPool[] {
-  const key = (pool: FinderPool) =>
-    filter.sort === 'tvl' ? pool.tvlUsd : filter.sort === 'apy30' ? (pool.apyMean30d ?? pool.apy) : pool.apy;
+  const words = (filter.query ?? '')
+    .toUpperCase()
+    .split(/[\s/,-]+/)
+    .filter(Boolean);
   return pools
     .filter(
       (pool) =>
-        pool.categories.includes(filter.category) &&
+        (filter.group === 'all' || pool.categories.includes(filter.group)) &&
         (!filter.chain || pool.chain === filter.chain) &&
+        (!filter.dex || pool.dex === filter.dex) &&
         pool.tvlUsd >= (filter.minTvlUsd ?? 0) &&
-        (!filter.managedOnly || pool.managed),
+        (!filter.botOnly || pool.bot !== undefined) &&
+        matches(pool, words),
     )
-    .sort((a, b) => key(b) - key(a) || b.tvlUsd - a.tvlUsd);
+    .sort((a, b) => sortKey(b, filter.sort) - sortKey(a, filter.sort) || b.tvlUsd - a.tvlUsd);
 }
 
-/** What the app keeps between starts: the best pools of each category (enough for every filter). */
-export function keepBest(pools: readonly FinderPool[], perCategory = 150): FinderPool[] {
+const SORTS: PoolSort[] = ['apy', 'apy30', 'fees', 'tvl', 'volume'];
+
+/**
+ * What the app keeps between starts: the best pools of each group for every sort order, and the pools the bot can
+ * manage. Until the next reading (at every start), filters and the search work on this part of the list.
+ */
+export function keepBest(pools: readonly FinderPool[], perGroup = 100): FinderPool[] {
   const kept = new Map<string, FinderPool>();
-  for (const category of Object.keys(CATEGORY_NAMES) as PoolCategory[]) {
-    for (const sort of ['apy', 'apy30', 'tvl'] as const) {
-      for (const pool of rankPools(pools, { category, sort }).slice(0, perCategory)) kept.set(pool.id, pool);
+  for (const group of Object.keys(GROUP_NAMES) as PoolGroup[]) {
+    for (const sort of SORTS) {
+      for (const pool of rankPools(pools, { group, sort }).slice(0, perGroup)) kept.set(pool.id, pool);
     }
-    // the Aero pools of the category in any case: the bot can use them
-    for (const pool of rankPools(pools, { category, managedOnly: true }).slice(0, perCategory)) kept.set(pool.id, pool);
+    for (const pool of rankPools(pools, { group, botOnly: true }).slice(0, perGroup)) kept.set(pool.id, pool);
   }
   return [...kept.values()];
 }

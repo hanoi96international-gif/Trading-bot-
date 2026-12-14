@@ -10,16 +10,7 @@ import {
   isError,
   parseUnits,
 } from 'ethers';
-import {
-  ERC20_ABI,
-  FACTORY_ABI,
-  GAUGE_ABI,
-  GAUGE_FACTORY_ABI,
-  POOL_ABI,
-  POSITION_MANAGER_ABI,
-  QUOTER_ABI,
-  ROUTER_ABI,
-} from './abis.ts';
+import { COMMON_POOL_ABI, ERC20_ABI, GAUGE_ABI, GAUGE_FACTORY_ABI, POSITION_MANAGER_ABI } from './abis.ts';
 import {
   type Chain,
   PendingError,
@@ -30,8 +21,19 @@ import {
   mintedTokenId,
   netTokenFlow,
 } from './chain.ts';
-import { type Apr, AprReader, type Prices, REWARD_TOKENS, aprOf, isDefinite, liquidityUnitValue } from './apr.ts';
+import {
+  type Apr,
+  AprReader,
+  FeeGrowthReader,
+  type PoolRates,
+  type Prices,
+  REWARD_TOKENS,
+  aprOf,
+  isDefinite,
+  liquidityUnitValue,
+} from './apr.ts';
 import { type Config, ConfigError } from './config.ts';
+import { type DexAdapter, dexAdapter } from './dex-adapter.ts';
 import {
   amountsForLiquidity,
   applySlippage,
@@ -52,9 +54,10 @@ import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
 import { PriceOracle } from './prices.ts';
 import { type BotState, type RebalanceState, type StateStore, type Stats, type Step, type TxKind, emptyState } from './state.ts';
 
+// decreaseLiquidity, collect, increaseLiquidity, multicall and approve are the same at Aero and Uniswap V3; mint,
+// swaps and quotes go through the DEX adapter
 const npmIface = new Interface(POSITION_MANAGER_ABI);
 const gaugeIface = new Interface(GAUGE_ABI);
-const routerIface = new Interface(ROUTER_ABI);
 const erc20Iface = new Interface(ERC20_ABI);
 
 const MAX_UINT128 = (1n << 128n) - 1n;
@@ -177,6 +180,8 @@ export interface AprView {
   referenceUsd?: number;
   /** Length of the measuring window of emissions and fees in hours. */
   windowHours?: number;
+  /** The DEX has no gauges (Uniswap): only fees, no staking. */
+  feesOnly?: boolean;
   notes: string[];
 }
 
@@ -186,6 +191,8 @@ export interface PositionView {
   pool: string;
   token0: string;
   token1: string;
+  /** Addresses of the two tokens and of the reward token (for the wallet's balance list). */
+  tokenAddresses?: string[];
   tickSpacing: number;
   price: number;
   range: RangeView;
@@ -195,6 +202,8 @@ export interface PositionView {
   inWallet: boolean;
   staked: boolean;
   hasGauge: boolean;
+  /** Fee tier of a Uniswap pool (millionths, 500 = 0.05 %); unset for Aero (its fees change). */
+  feeTier?: number;
   amount0: number;
   amount1: number;
   /** Trading fees not collected yet (unstaked positions). */
@@ -278,6 +287,8 @@ interface PoolMeta {
   token0: TokenInfo;
   token1: TokenInfo;
   tickSpacing: number;
+  /** Key of the pool at the factory and the router: tick spacing (Aero) or fee (Uniswap V3). */
+  key: number;
 }
 
 interface PoolView {
@@ -338,7 +349,9 @@ export class Rebalancer {
   private factory?: Contract;
   private oracle?: PriceOracle;
   private aprReader?: AprReader;
-  private spacings?: number[];
+  private feeReader?: FeeGrowthReader;
+  private keyList?: number[];
+  private readonly dex: DexAdapter;
   private readonly tokens = new Map<string, TokenInfo>();
   private readonly pools = new Map<string, PoolMeta>();
   private failures = 0;
@@ -375,25 +388,27 @@ export class Rebalancer {
   ) {
     this.oneShot = options.oneShot ?? false;
     this.hints = HINTS[options.ui ?? 'cli'];
-    this.npm = new Contract(cfg.positionManager, POSITION_MANAGER_ABI, chain.provider);
-    this.router = new Contract(cfg.swapRouter, ROUTER_ABI, chain.provider);
-    this.quoter = new Contract(cfg.quoter, QUOTER_ABI, chain.provider);
+    this.dex = dexAdapter(cfg.dex);
+    this.npm = new Contract(cfg.positionManager, this.dex.positionManagerAbi, chain.provider);
+    this.router = new Contract(cfg.swapRouter, this.dex.routerAbi, chain.provider);
+    this.quoter = new Contract(cfg.quoter, this.dex.quoterAbi, chain.provider);
   }
 
   async init(): Promise<void> {
     const provider = this.chain.provider;
     if ((await provider.getCode(this.cfg.positionManager)) === '0x') {
       throw new ConfigError(
-        `Auf ${this.chain.chainName} gibt es unter ${this.cfg.positionManager} keinen Aero-Position-Manager. Stimmt die RPC-URL?`,
+        `Auf ${this.chain.chainName} gibt es unter ${this.cfg.positionManager} keinen ${this.dex.name}-Position-Manager. Stimmt die RPC-URL?`,
       );
     }
     const factoryAddress = getAddress(await this.npm.factory());
     if (getAddress(await this.router.factory()) !== factoryAddress) {
       throw new ConfigError('Router und Position-Manager gehören zu verschiedenen Factories. Prüfe ROUTER_ADRESSE.');
     }
-    this.factory = new Contract(factoryAddress, FACTORY_ABI, provider);
-    this.oracle = new PriceOracle(provider, this.factory, this.chain.chainId);
-    this.aprReader = new AprReader(provider, factoryAddress);
+    this.factory = new Contract(factoryAddress, this.dex.factoryAbi, provider);
+    this.oracle = new PriceOracle(provider, this.factory, this.chain.chainId, (factory) => this.dex.keys(factory));
+    if (this.dex.gauges) this.aprReader = new AprReader(provider, factoryAddress);
+    else this.feeReader = new FeeGrowthReader(provider);
 
     this.state = this.store.load();
     const chainId = this.chain.chainId.toString();
@@ -460,12 +475,14 @@ export class Rebalancer {
 
     const balance = await provider.getBalance(this.account);
     this.out.log(
-      `Aero-Rebalancer auf ${this.chain.chainName} | Wallet ${this.account} | ` +
+      `${this.dex.name}-Rebalancer auf ${this.chain.chainName} | Wallet ${this.account} | ` +
         (this.cfg.testMode ? `${this.hints.observeMode}: es werden keine Transaktionen gesendet` : 'LIVE: der Bot handelt selbst'),
     );
     this.out.log(
-      `Position #${position.tokenId}: ${meta.token0.symbol}/${meta.token1.symbol}, Tick-Spacing ${meta.tickSpacing}, ` +
-        `${position.staked ? 'im Gauge gestaked' : 'nicht gestaked'}`,
+      `Position #${position.tokenId}: ${meta.token0.symbol}/${meta.token1.symbol}, ` +
+        (this.dex.gauges
+          ? `Tick-Spacing ${meta.tickSpacing}, ${position.staked ? 'im Gauge gestaked' : 'nicht gestaked'}`
+          : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %, Tick-Spacing ${meta.tickSpacing}`),
     );
     this.out.log(this.describeRange(meta, pool, position.tickLower, position.tickUpper));
     this.out.log(`Range beim Rebalance: ${this.describeRangeSetting()}`);
@@ -1152,15 +1169,14 @@ export class Rebalancer {
     const params = {
       tokenIn: reward.address,
       tokenOut: route.tokenOut.address,
-      tickSpacing: route.tickSpacing,
+      key: route.key,
       recipient: this.account,
       deadline: await this.deadline(),
       amountIn: amount,
       amountOutMinimum: applySlippage(route.amountOut, this.cfg.slippagePercent),
-      sqrtPriceLimitX96: 0n,
     };
     const label = `Tausche ${this.fmt(amount, reward)} gegen mindestens ${this.fmt(params.amountOutMinimum, route.tokenOut)}`;
-    const request = { to: this.cfg.swapRouter, data: routerIface.encodeFunctionData('exactInputSingle', [params]) };
+    const request = { to: this.cfg.swapRouter, data: this.dex.swapData(params) };
     const receipt = await this.sendSwap(rb, 'swapReward', label, request);
     await this.complete(rb, 'swapReward', receipt);
   }
@@ -1214,18 +1230,16 @@ export class Rebalancer {
     const params = {
       tokenIn: tokenIn.address,
       tokenOut: tokenOut.address,
-      tickSpacing: meta.tickSpacing,
+      key: meta.key,
       recipient: this.account,
       deadline: await this.deadline(),
       amountIn: swap.amountIn,
       amountOutMinimum: 0n,
-      sqrtPriceLimitX96: 0n,
     };
-    const expectedOut: bigint =
-      swap.amountOut ?? (await this.router.exactInputSingle.staticCall(params, { from: this.account }));
+    const expectedOut: bigint = swap.amountOut ?? (await this.dex.swapStatic(this.router, params, this.account));
     params.amountOutMinimum = applySlippage(expectedOut, this.cfg.slippagePercent);
     const label = `Tausche ${this.fmt(swap.amountIn, tokenIn)} gegen mindestens ${this.fmt(params.amountOutMinimum, tokenOut)}`;
-    const request = { to: this.cfg.swapRouter, data: routerIface.encodeFunctionData('exactInputSingle', [params]) };
+    const request = { to: this.cfg.swapRouter, data: this.dex.swapData(params) };
     const receipt = await this.sendSwap(rb, 'swap', label, request);
     await this.complete(rb, 'swap', receipt);
   }
@@ -1279,7 +1293,7 @@ export class Rebalancer {
     const params = {
       token0: meta.token0.address,
       token1: meta.token1.address,
-      tickSpacing: meta.tickSpacing,
+      key: meta.key,
       tickLower: rb.tickLower,
       tickUpper: rb.tickUpper,
       amount0Desired: amount0,
@@ -1288,16 +1302,15 @@ export class Rebalancer {
       amount1Min: 0n,
       recipient: this.account,
       deadline: await this.deadline(),
-      sqrtPriceX96: 0n,
     };
-    const expected = await this.npm.mint.staticCall(params, { from: this.account });
+    const expected = await this.dex.mintStatic(this.npm, params, this.account);
     params.amount0Min = applySlippage(expected.amount0, this.cfg.slippagePercent);
     params.amount1Min = applySlippage(expected.amount1, this.cfg.slippagePercent);
     const receipt = await this.send(
       rb,
       'mint',
       `Neue Position anlegen: ${this.describeTicks(meta, rb.tickLower, rb.tickUpper)}`,
-      { to: this.cfg.positionManager, data: npmIface.encodeFunctionData('mint', [params]) },
+      { to: this.cfg.positionManager, data: this.dex.mintData(params) },
     );
     await this.complete(rb, 'mint', receipt);
   }
@@ -1889,7 +1902,7 @@ export class Rebalancer {
     let quoted: bigint | undefined;
     for (let round = 0; round < 6; round++) {
       if (isDust(amountIn)) return null;
-      const quote = await this.quote(meta.address, plan.zeroForOne ? meta.token0.address : meta.token1.address, amountIn);
+      const quote = await this.quote(meta, plan.zeroForOne, amountIn);
       if (!quote) return { zeroForOne: plan.zeroForOne, amountIn };
       quoted = quote.amountOut;
       const next = refineSwap(
@@ -1909,8 +1922,7 @@ export class Rebalancer {
     }
     if (isDust(amountIn)) return null;
     if (quoted === undefined) {
-      quoted = (await this.quote(meta.address, plan.zeroForOne ? meta.token0.address : meta.token1.address, amountIn))
-        ?.amountOut;
+      quoted = (await this.quote(meta, plan.zeroForOne, amountIn))?.amountOut;
     }
     return { zeroForOne: plan.zeroForOne, amountIn, amountOut: quoted };
   }
@@ -1920,38 +1932,48 @@ export class Rebalancer {
     reward: TokenInfo,
     amount: bigint,
     meta: PoolMeta,
-  ): Promise<{ tokenOut: TokenInfo; tickSpacing: number; amountOut: bigint } | undefined> {
+  ): Promise<{ tokenOut: TokenInfo; key: number; amountOut: bigint } | undefined> {
     const pool = await this.readPool(meta.address);
     const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
-    let best: { tokenOut: TokenInfo; tickSpacing: number; amountOut: bigint; value: number } | undefined;
+    let best: { tokenOut: TokenInfo; key: number; amountOut: bigint; value: number } | undefined;
     for (const tokenOut of [meta.token0, meta.token1]) {
-      for (const tickSpacing of await this.tickSpacings()) {
-        const address = getAddress(await this.factory!.getPool(reward.address, tokenOut.address, tickSpacing));
+      for (const key of await this.poolKeys()) {
+        const address = getAddress(await this.factory!.getPool(reward.address, tokenOut.address, key));
         if (address === ZeroAddress) continue;
-        const quote = await this.quote(address, reward.address, amount);
+        const quote = await this.quoteIn({ pool: address, tokenIn: reward.address, tokenOut: tokenOut.address, key, amountIn: amount });
         if (!quote || quote.amountOut === 0n) continue;
         const value = tokenOut === meta.token1 ? Number(quote.amountOut) : Number(quote.amountOut) * sqrtP * sqrtP;
-        if (!best || value > best.value) best = { tokenOut, tickSpacing, amountOut: quote.amountOut, value };
+        if (!best || value > best.value) best = { tokenOut, key, amountOut: quote.amountOut, value };
       }
     }
     return best;
   }
 
-  private async tickSpacings(): Promise<number[]> {
-    this.spacings ??= ((await this.factory!.tickSpacings()) as bigint[]).map(Number);
-    return this.spacings;
+  /** Tick spacings (Aero) or fee tiers (Uniswap) the factory has pools for. */
+  private async poolKeys(): Promise<number[]> {
+    this.keyList ??= await this.dex.keys(this.factory!);
+    return this.keyList;
   }
 
-  private async quote(
-    pool: string,
-    tokenIn: string,
-    amountIn: bigint,
-  ): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint } | undefined> {
+  private quote(meta: PoolMeta, zeroForOne: boolean, amountIn: bigint) {
+    return this.quoteIn({
+      pool: meta.address,
+      tokenIn: zeroForOne ? meta.token0.address : meta.token1.address,
+      tokenOut: zeroForOne ? meta.token1.address : meta.token0.address,
+      key: meta.key,
+      amountIn,
+    });
+  }
+
+  private async quoteIn(input: {
+    pool: string;
+    tokenIn: string;
+    tokenOut: string;
+    key: number;
+    amountIn: bigint;
+  }): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint } | undefined> {
     try {
-      const result = await this.quoter.quoteExactInputSingleV3.staticCall(pool, tokenIn, amountIn, 0n, {
-        from: this.account,
-      });
-      return { amountOut: result.amountOut, sqrtPriceX96After: result.sqrtPriceX96After };
+      return await this.dex.quote(this.quoter, input, this.account);
     } catch (error) {
       // without an answer the step is tried again: "no quote" would skip the pool (AERO left unswapped)
       if (isNoAnswer(error)) throw error;
@@ -2178,6 +2200,7 @@ export class Rebalancer {
       pool: position.pool,
       token0: meta.token0.symbol,
       token1: meta.token1.symbol,
+      tokenAddresses: [meta.token0.address, meta.token1.address, ...(this.dex.gauges && this.rewardTokenAddress() ? [getAddress(this.rewardTokenAddress()!)] : [])],
       tickSpacing: meta.tickSpacing,
       price,
       range: rangeView(position.tickLower, position.tickUpper),
@@ -2186,6 +2209,7 @@ export class Rebalancer {
       inWallet: position.mine,
       staked: position.staked,
       hasGauge: position.gauge !== ZeroAddress,
+      feeTier: this.dex.gauges ? undefined : meta.key,
       amount0,
       amount1,
       fees0,
@@ -2228,7 +2252,7 @@ export class Rebalancer {
     const rewardAddress = this.rewardTokenAddress();
     const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
     const [rates, usd0, usd1, rewardUsd] = await Promise.all([
-      this.aprReader!.rates(position.pool, position.gauge),
+      this.poolRates(position),
       oracle.usd(meta.token0.address),
       oracle.usd(meta.token1.address),
       reward ? oracle.usd(reward.address).catch(() => undefined) : Promise.resolve(undefined),
@@ -2240,10 +2264,17 @@ export class Rebalancer {
       ranges: [],
       notes,
     };
-    if (position.gauge === ZeroAddress) notes.push('Der Pool hat kein Gauge: keine AERO-Rewards, nur Handelsgebühren.');
-    else if (rates.emissionsPerSecond === undefined) notes.push('AERO-APR: das Gauge-Tape liefert für diesen Pool noch keine Daten.');
-    else if (rewardUsd === undefined) notes.push(`AERO-APR: kein Dollarpreis für ${view.rewardSymbol} auf dieser Chain.`);
-    if (rates.fees0PerSecond === undefined) notes.push('Gebühren-APR: das Pool-Tape liefert für diesen Pool keine Daten.');
+    if (!this.dex.gauges) {
+      view.feesOnly = true;
+      if (rates.fees0PerSecond === undefined) {
+        notes.push('Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).');
+      }
+    } else {
+      if (position.gauge === ZeroAddress) notes.push('Der Pool hat kein Gauge: keine AERO-Rewards, nur Handelsgebühren.');
+      else if (rates.emissionsPerSecond === undefined) notes.push('AERO-APR: das Gauge-Tape liefert für diesen Pool noch keine Daten.');
+      else if (rewardUsd === undefined) notes.push(`AERO-APR: kein Dollarpreis für ${view.rewardSymbol} auf dieser Chain.`);
+      if (rates.fees0PerSecond === undefined) notes.push('Gebühren-APR: das Pool-Tape liefert für diesen Pool keine Daten.');
+    }
     if (usd0 === undefined || usd1 === undefined) {
       notes.push(`Kein Dollarpreis für ${meta.token0.symbol}/${meta.token1.symbol}: APR nicht berechenbar.`);
       return view;
@@ -2307,6 +2338,12 @@ export class Rebalancer {
     return view;
   }
 
+  /** Emission and fee rates of the position's pool: Aero's tapes, or measured fee growth at Uniswap. */
+  private poolRates(position: PositionData): Promise<PoolRates> {
+    if (this.feeReader) return this.feeReader.rates(position.pool);
+    return this.aprReader!.rates(position.pool, position.gauge);
+  }
+
   private rangeView(meta: PoolMeta, tickLower: number, tickUpper: number): RangeView {
     return {
       tickLower,
@@ -2365,13 +2402,13 @@ export class Rebalancer {
       const position = await this.npm.positions(tokenId);
       if (position.liquidity === 0n) continue;
       if (this.cfg.poolAddress) {
-        const pool = getAddress(await this.factory!.getPool(position.token0, position.token1, position.tickSpacing));
+        const pool = getAddress(await this.factory!.getPool(position.token0, position.token1, this.dex.positionKey(position)));
         if (pool !== this.cfg.poolAddress) continue;
       }
       candidates.push(tokenId);
     }
     if (this.cfg.poolAddress) {
-      const gauge = getAddress(await new Contract(this.cfg.poolAddress, POOL_ABI, this.chain.provider).gauge());
+      const gauge = await this.dex.gaugeOf(this.cfg.poolAddress, this.chain.provider);
       if (gauge !== ZeroAddress) {
         const staked: bigint[] = await new Contract(gauge, GAUGE_ABI, this.chain.provider).stakedValues(this.account);
         candidates.push(...staked);
@@ -2380,7 +2417,7 @@ export class Rebalancer {
     if (candidates.length === 1) return candidates[0]!;
     if (candidates.length === 0) {
       throw new ConfigError(
-        'Keine Position gefunden. Trage POSITION_ID ein (die Nummer der Position auf aero.xyz). ' +
+        `Keine Position gefunden. Trage POSITION_ID ein (die Nummer der Position bei ${this.dex.name}). ` +
           'Gestakte Positionen findet der Bot nur mit POSITION_ID oder POOL_ADRESSE.',
       );
     }
@@ -2398,14 +2435,17 @@ export class Rebalancer {
       // that failed without that reason (rate limit, timeout, node out of sync) is an ordinary error: retried.
       if (!isError(error, 'CALL_EXCEPTION') || !isInvalidTokenRevert(error.reason)) throw error;
       throw new PositionGoneError(
-        `Position #${tokenId} gibt es im Aero-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
-          'Nummer, auf aero.xyz aufgelöst, oder eine alte Aerodrome-/Velodrome-Position, die du zuerst auf aero.xyz ' +
-          'migrieren musst.',
+        this.dex.gauges
+          ? `Position #${tokenId} gibt es im Aero-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
+              'Nummer, auf aero.xyz aufgelöst, oder eine alte Aerodrome-/Velodrome-Position, die du zuerst auf aero.xyz ' +
+              'migrieren musst.'
+          : `Position #${tokenId} gibt es im ${this.dex.name}-Position-Manager auf ${this.chain.chainName} nicht (mehr): ` +
+              'falsche Nummer, oder bei Uniswap aufgelöst.',
         tokenId.toString(),
       );
     }
-    const pool = getAddress(await this.factory!.getPool(position.token0, position.token1, position.tickSpacing));
-    const gauge = getAddress(await new Contract(pool, POOL_ABI, this.chain.provider).gauge());
+    const pool = getAddress(await this.factory!.getPool(position.token0, position.token1, this.dex.positionKey(position)));
+    const gauge = await this.dex.gaugeOf(pool, this.chain.provider);
     const owner = getAddress(await this.npm.ownerOf(tokenId));
     const staked = gauge !== ZeroAddress && owner === gauge;
     return {
@@ -2434,7 +2474,7 @@ export class Rebalancer {
   }
 
   private async readPool(address: string): Promise<PoolView> {
-    const pool = new Contract(address, POOL_ABI, this.chain.provider);
+    const pool = new Contract(address, COMMON_POOL_ABI, this.chain.provider);
     const [slot0, fee] = await Promise.all([pool.slot0(), pool.fee()]);
     return { sqrtPriceX96: slot0.sqrtPriceX96, tick: Number(slot0.tick), fee: Number(fee) };
   }
@@ -2442,13 +2482,19 @@ export class Rebalancer {
   private async poolMeta(address: string): Promise<PoolMeta> {
     const cached = this.pools.get(address);
     if (cached) return cached;
-    const pool = new Contract(address, POOL_ABI, this.chain.provider);
-    const [token0, token1, tickSpacing] = await Promise.all([pool.token0(), pool.token1(), pool.tickSpacing()]);
+    const pool = new Contract(address, COMMON_POOL_ABI, this.chain.provider);
+    const [token0, token1, tickSpacing, key] = await Promise.all([
+      pool.token0(),
+      pool.token1(),
+      pool.tickSpacing(),
+      this.dex.poolKey(address, this.chain.provider),
+    ]);
     const meta: PoolMeta = {
       address,
       token0: await this.tokenInfo(getAddress(token0)),
       token1: await this.tokenInfo(getAddress(token1)),
       tickSpacing: Number(tickSpacing),
+      key,
     };
     this.pools.set(address, meta);
     return meta;

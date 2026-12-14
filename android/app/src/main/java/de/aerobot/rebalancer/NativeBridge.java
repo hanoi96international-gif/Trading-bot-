@@ -200,6 +200,31 @@ final class NativeBridge {
         Updater.install(app);
     }
 
+    // ---------------------------------------------------------------- app lock
+
+    @JavascriptInterface
+    public String lockStatus() {
+        return AppLock.status(app);
+    }
+
+    @JavascriptInterface
+    public void setLock(boolean enabled, int timeoutSeconds, boolean confirmTransactions) {
+        main.post(() -> AppLock.set(app, enabled, timeoutSeconds, confirmTransactions));
+    }
+
+    /** Fingerprint, face or PIN before a transfer or removing the wallet; the answer goes to __aeroConfirm. */
+    @JavascriptInterface
+    public void authenticate(int id, String title) {
+        main.post(() -> {
+            Activity activity = host.activity();
+            if (activity == null || !host.visible()) {
+                host.confirmAnswer(id, false);
+                return;
+            }
+            AppLock.authenticate(activity, title == null ? "Bestätigen" : title, ok -> host.confirmAnswer(id, ok));
+        });
+    }
+
     // ---------------------------------------------------------------- small things
 
     @JavascriptInterface

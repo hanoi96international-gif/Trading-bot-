@@ -20,12 +20,15 @@ export interface Attrs {
   step?: string;
   inputmode?: string;
   autocomplete?: string;
+  autocapitalize?: string;
+  enterkeyhint?: string;
   disabled?: boolean;
   checked?: boolean;
   selected?: boolean;
   spellcheck?: boolean;
   role?: string;
   'aria-label'?: string;
+  'aria-hidden'?: string;
   'aria-selected'?: string;
   'data-id'?: string;
   onclick?: Handler<MouseEvent>;

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { JsonRpcProvider, Wallet, getAddress } from 'ethers';
 import { Chain, describeError } from './chain.ts';
 import { ConfigError, readConfig } from './config.ts';
+import { dexContracts, dexInfo } from './dexes.ts';
 import { fileDocument } from './files.ts';
 import { acquireLock } from './lock.ts';
 import { createNotifier } from './notify.ts';
@@ -32,6 +33,16 @@ async function main(): Promise<void> {
     out.warn(`WALLET_ADRESSE passt nicht zum PRIVATE_KEY. Ich nutze die Adresse des Schlüssels: ${wallet.address}`);
   }
 
+  if (cfg.dex && cfg.dex !== 'aero') {
+    const own = dexContracts(cfg.dex, network.chainId.toString());
+    if (own) {
+      cfg.positionManager ||= own.positionManager;
+      cfg.swapRouter ||= own.swapRouter;
+      cfg.quoter ||= own.quoter;
+    } else if (!cfg.positionManager || !cfg.swapRouter || !cfg.quoter) {
+      throw new ConfigError(`${dexInfo(cfg.dex).name} kennt der Bot auf Chain ${network.chainId} nicht. Setze POSITION_MANAGER_ADRESSE, ROUTER_ADRESSE und QUOTER_ADRESSE.`);
+    }
+  }
   const chain = new Chain(provider, wallet, network.chainId, out.log);
   if (!oneShot) acquireLock(`${cfg.stateFile}.lock`, 'Der Bot');
   const bot = new Rebalancer(cfg, chain, new StateStore(fileDocument(cfg.stateFile), oneShot), out, account, { oneShot });

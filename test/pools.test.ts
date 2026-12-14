@@ -1,17 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type YieldPool, classify, dexName, finderPools, keepBest, rankPools, tokensOf } from '../src/pools.ts';
+import {
+  type YieldPool,
+  botDex,
+  classify,
+  dexName,
+  finderPools,
+  isSpike,
+  keepBest,
+  poolKeyOf,
+  rankPools,
+  steadyApy,
+  tokensOf,
+} from '../src/pools.ts';
 
 const base = (overrides: Partial<YieldPool>): YieldPool => ({
   pool: 'id',
   chain: 'Base',
-  project: 'aerodrome-slipstream',
+  project: 'aero-slipstream',
   symbol: 'WETH-USDC',
   tvlUsd: 1_000_000,
   apy: 20,
   apyBase: 5,
   apyReward: 15,
   exposure: 'multi',
+  count: 100,
   ...overrides,
 });
 
@@ -25,72 +38,109 @@ test('tokens and categories of a symbol', () => {
   assert.deepEqual(classify('EURC-USDC'), { categories: ['stable'], kind: 'EUR/USD' });
   assert.deepEqual(classify('DAI-USDC-USDT'), { categories: ['stable'], kind: 'USD/USD' });
   assert.deepEqual(classify('XRP-USDC'), { categories: ['xrp'], kind: 'XRP/Stable' });
-  assert.equal(classify('AERO-USDC'), undefined, 'keine der Kategorien');
+  assert.deepEqual(classify('AERO-USDC'), { categories: [], kind: 'Stable/Andere' }, 'nur unter „Alle“');
   assert.equal(classify('USDC'), undefined, 'ein einzelner Token ist kein Pool');
   assert.deepEqual(classify('WETH-AERO'), { categories: ['eth'], kind: 'ETH/Andere' });
 });
 
-test('DEX names', () => {
-  assert.equal(dexName('aerodrome-slipstream'), 'Aerodrome Slipstream');
+test('DEX names, fee tiers and tick spacings', () => {
+  assert.equal(dexName('aero-slipstream'), 'Aero Slipstream');
   assert.equal(dexName('uniswap-v3'), 'Uniswap V3');
+  assert.equal(dexName('joe-v2.2'), 'Joe V2.2');
+  assert.deepEqual(poolKeyOf('0.05%'), { fee: 500 });
+  assert.deepEqual(poolKeyOf('1.00%'), { fee: 10_000 });
+  assert.deepEqual(poolKeyOf('CL50 - dynamic fee'), { tickSpacing: 50 });
+  assert.deepEqual(poolKeyOf('CL100 - 0.0169%'), { tickSpacing: 100, fee: 169 });
+  assert.deepEqual(poolKeyOf(null), {});
 });
 
-test('only DEX pools on EVM chains with enough TVL and a sane APY', () => {
+test('only DEX pools on EVM chains with enough TVL and a sane APY; DefiLlama outliers stay', () => {
   const list: YieldPool[] = [
     base({ pool: 'ok' }),
     base({ pool: 'solana', chain: 'Solana', project: 'raydium-amm' }),
     base({ pool: 'tron', chain: 'Tron', project: 'sunswap-v2' }),
+    base({ pool: 'nonevm', chain: 'Somewhere', project: 'uniswap-v3', underlyingTokens: ['So11111111111111111111111111111111111111112', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'] }),
     base({ pool: 'vault', project: 'beefy' }),
     base({ pool: 'lending', project: 'aave-v3', exposure: 'single', symbol: 'USDC' }),
-    base({ pool: 'small', tvlUsd: 10_000 }),
-    base({ pool: 'outlier', outlier: true }),
+    base({ pool: 'small', tvlUsd: 9_000 }),
+    base({ pool: 'outlier', outlier: true, apy: 230 }),
+    base({ pool: 'absurd', apy: 155_174 }),
     base({ pool: 'noapy', apy: null, apyBase: null, apyReward: null }),
     base({ pool: 'other', symbol: 'AERO-VIRTUAL' }),
     base({ pool: 'sum', apy: null, apyBase: 3, apyReward: 4 }),
+    base({ pool: 'op', chain: 'OP Mainnet', project: 'velodrome-v3' }),
     base({ pool: 'uni', chain: 'Arbitrum', project: 'uniswap-v3', symbol: 'WBTC-WETH', poolMeta: '0.05%' }),
   ];
   const pools = finderPools(list);
   assert.deepEqual(
     pools.map((pool) => pool.id),
-    ['ok', 'sum', 'uni'],
+    ['ok', 'outlier', 'other', 'sum', 'op', 'uni'],
   );
   assert.equal(pools.find((pool) => pool.id === 'sum')?.apy, 7, 'APY aus Gebühren und Rewards');
   const uni = pools.find((pool) => pool.id === 'uni')!;
   assert.equal(uni.pair, 'WBTC/WETH');
   assert.equal(uni.dex, 'Uniswap V3');
+  assert.equal(uni.fee, 500);
+  assert.equal(uni.chainId, '42161');
   assert.deepEqual(uni.categories, ['btc', 'eth']);
-  assert.equal(uni.managed, false);
+  assert.equal(uni.bot, 'uniswap-v3');
   assert.equal(uni.url, 'https://defillama.com/yields/pool/uni');
 });
 
-test('Aero pools on chains of the app are marked as usable by the bot', () => {
-  const pools = finderPools([
-    base({ pool: 'cl' }),
-    base({ pool: 'v1', project: 'aerodrome-v1' }),
-    base({ pool: 'op', chain: 'Optimism', project: 'velodrome-slipstream' }),
-    base({ pool: 'poly', chain: 'Polygon', project: 'aerodrome-slipstream' }),
-    base({ pool: 'meta', project: 'aerodrome-v1', poolMeta: 'CL100' }),
-  ]);
-  const managed = Object.fromEntries(pools.map((pool) => [pool.id, pool.managed]));
-  assert.deepEqual(managed, { cl: true, v1: false, op: true, poly: false, meta: true });
+test('pools the bot can manage: the new Aero and Uniswap V3 on chains of the app', () => {
+  assert.equal(botDex({ project: 'aero-slipstream', chain: 'Base' }), 'aero');
+  assert.equal(botDex({ project: 'aero-slipstream', chain: 'Robinhood Chain' }), 'aero');
+  assert.equal(botDex({ project: 'aero-slipstream', chain: 'OP Mainnet' }), 'aero');
+  assert.equal(botDex({ project: 'aerodrome-slipstream', chain: 'Base' }), undefined, 'alte Aerodrome-Verträge');
+  assert.equal(botDex({ project: 'velodrome-v3', chain: 'OP Mainnet' }), undefined);
+  assert.equal(botDex({ project: 'aerodrome-v1', chain: 'Base' }), undefined);
+  assert.equal(botDex({ project: 'uniswap-v3', chain: 'Base' }), 'uniswap-v3');
+  assert.equal(botDex({ project: 'uniswap-v3', chain: 'Optimism' }), 'uniswap-v3');
+  assert.equal(botDex({ project: 'uniswap-v3', chain: 'Polygon' }), undefined, 'Chain nicht in der App');
+  assert.equal(botDex({ project: 'uniswap-v3', chain: 'Robinhood Chain' }), undefined, 'kein Uniswap dort');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base' }), undefined);
 });
 
-test('ranking per category and filter, the kept list covers every filter', () => {
+test('30-day mean only with enough history, spikes are marked', () => {
+  const [young, steady, spike] = finderPools([
+    base({ pool: 'young', count: 1, apy: 230, apyMean30d: 230 }),
+    base({ pool: 'steady', apy: 30, apyMean30d: 28 }),
+    base({ pool: 'spike', apy: 300, apyMean30d: 40 }),
+  ]);
+  assert.equal(steadyApy(young!), undefined);
+  assert.equal(steadyApy(steady!), 28);
+  assert.equal(isSpike(steady!), false);
+  assert.equal(isSpike(spike!), true);
+  assert.equal(isSpike(young!), false, 'ohne Verlauf kein Ausschlag');
+});
+
+test('ranking per group, filter and search; the kept list covers every filter', () => {
   const list: YieldPool[] = [
-    base({ pool: 'a', symbol: 'cbBTC-USDC', apy: 40, apyMean30d: 10, tvlUsd: 200_000 }),
-    base({ pool: 'b', symbol: 'cbBTC-WETH', apy: 30, apyMean30d: 28, tvlUsd: 5_000_000 }),
-    base({ pool: 'c', symbol: 'WBTC-USDC', chain: 'Arbitrum', project: 'uniswap-v3', apy: 50, tvlUsd: 80_000 }),
+    base({ pool: 'a', symbol: 'cbBTC-USDC', apy: 40, apyMean30d: 10, apyBase: 2, tvlUsd: 200_000, volumeUsd1d: 10 }),
+    base({ pool: 'b', symbol: 'cbBTC-WETH', apy: 30, apyMean30d: 28, apyBase: 25, tvlUsd: 5_000_000, volumeUsd1d: 30 }),
+    base({ pool: 'c', symbol: 'WBTC-USDC', chain: 'Arbitrum', project: 'uniswap-v3', apy: 50, apyBase: 50, apyReward: null, tvlUsd: 80_000, volumeUsd1d: 20 }),
     base({ pool: 'd', symbol: 'USDC-USDT', apy: 8 }),
+    base({ pool: 'e', symbol: 'EURC-USDC', project: 'pancakeswap-amm-v3', apy: 27 }),
+    base({ pool: 'f', symbol: 'VIRTUAL-USDC', apy: 90 }),
   ];
   const pools = finderPools(list);
-  assert.deepEqual(rankPools(pools, { category: 'btc' }).map((pool) => pool.id), ['c', 'a', 'b']);
-  assert.deepEqual(rankPools(pools, { category: 'btc', sort: 'apy30' }).map((pool) => pool.id), ['c', 'b', 'a']);
-  assert.deepEqual(rankPools(pools, { category: 'btc', sort: 'tvl' }).map((pool) => pool.id), ['b', 'a', 'c']);
-  assert.deepEqual(rankPools(pools, { category: 'btc', chain: 'Base' }).map((pool) => pool.id), ['a', 'b']);
-  assert.deepEqual(rankPools(pools, { category: 'btc', minTvlUsd: 100_000 }).map((pool) => pool.id), ['a', 'b']);
-  assert.deepEqual(rankPools(pools, { category: 'btc', managedOnly: true }).map((pool) => pool.id), ['a', 'b']);
-  assert.deepEqual(rankPools(pools, { category: 'eth' }).map((pool) => pool.id), ['b']);
-  assert.deepEqual(rankPools(pools, { category: 'stable' }).map((pool) => pool.id), ['d']);
-  assert.deepEqual(rankPools(pools, { category: 'xrp' }), []);
-  assert.equal(keepBest(pools, 1).length, 4);
+  const ids = (filter: Parameters<typeof rankPools>[1]) => rankPools(pools, filter).map((pool) => pool.id);
+  assert.deepEqual(ids({ group: 'btc' }), ['c', 'a', 'b']);
+  assert.deepEqual(ids({ group: 'btc', sort: 'apy30' }), ['c', 'b', 'a']);
+  assert.deepEqual(ids({ group: 'btc', sort: 'tvl' }), ['b', 'a', 'c']);
+  assert.deepEqual(ids({ group: 'btc', sort: 'fees' }), ['c', 'b', 'a']);
+  assert.deepEqual(ids({ group: 'btc', sort: 'volume' }), ['b', 'c', 'a']);
+  assert.deepEqual(ids({ group: 'btc', chain: 'Base' }), ['a', 'b']);
+  assert.deepEqual(ids({ group: 'btc', dex: 'Uniswap V3' }), ['c']);
+  assert.deepEqual(ids({ group: 'btc', minTvlUsd: 100_000 }), ['a', 'b']);
+  assert.deepEqual(ids({ group: 'all', botOnly: true }), ['f', 'c', 'a', 'b', 'd']);
+  assert.deepEqual(ids({ group: 'eth' }), ['b']);
+  assert.deepEqual(ids({ group: 'stable' }), ['e', 'd']);
+  assert.deepEqual(ids({ group: 'xrp' }), []);
+  assert.deepEqual(ids({ group: 'all' }), ['f', 'c', 'a', 'b', 'e', 'd']);
+  assert.deepEqual(ids({ group: 'all', query: 'eurc' }), ['e']);
+  assert.deepEqual(ids({ group: 'all', query: ' usdc  pancake' }), ['e']);
+  assert.deepEqual(ids({ group: 'all', query: 'arbitrum' }), ['c']);
+  assert.deepEqual(ids({ group: 'all', query: 'btc/usdc' }), ['c', 'a']);
+  assert.deepEqual(keepBest(pools, 1).map((pool) => pool.id).sort(), ['b', 'c', 'd', 'e', 'f']);
 });

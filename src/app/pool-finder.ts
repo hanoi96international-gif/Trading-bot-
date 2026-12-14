@@ -1,9 +1,12 @@
 // The pool finder of the app: reads DefiLlama's yields list (through the Java side) at every start of the app and
-// on the button "Aktualisieren", keeps the best pools of each category for the next start.
+// on the button "Aktualisieren". The whole filtered list stays in memory for the search; the best pools of each
+// group are kept for the next start.
 import { type FinderPool, type YieldPool, finderPools, keepBest } from '../pools.ts';
 import type { AppPlatform } from './device.ts';
 
-const STORAGE_KEY = 'poolfinder';
+/** Version 1.4 keeps other fields than 1.3 ("poolfinder"), whose saved list is not read any more. */
+const STORAGE_KEY = 'poolfinder2';
+const OLD_STORAGE_KEY = 'poolfinder';
 /** The list is several megabytes: on a slow mobile connection it takes a while. */
 const TIMEOUT_MS = 90_000;
 /** Pools kept per category and sort order between starts. */
@@ -38,6 +41,11 @@ export class PoolFinder {
     private readonly platform: AppPlatform,
     private readonly onChange: () => void,
   ) {
+    try {
+      if (platform.storage.get(OLD_STORAGE_KEY) !== undefined) platform.storage.remove(OLD_STORAGE_KEY);
+    } catch {
+      // the old list only takes room
+    }
     try {
       const text = platform.storage.get(STORAGE_KEY);
       if (text) {
@@ -86,11 +94,11 @@ export class PoolFinder {
         const list = JSON.parse(response.body) as YieldPool[];
         if (!Array.isArray(list)) throw new Error('Unerwartete Antwort von DefiLlama.');
         const all = finderPools(list);
-        this.pools = keepBest(all, KEPT_PER_CATEGORY);
+        this.pools = all;
         this.checked = list.length;
         this.updatedAt = Date.now();
         this.error = undefined;
-        const saved: Saved = { updatedAt: this.updatedAt, checked: this.checked, pools: this.pools };
+        const saved: Saved = { updatedAt: this.updatedAt, checked: this.checked, pools: keepBest(all, KEPT_PER_CATEGORY) };
         try {
           this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
         } catch {

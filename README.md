@@ -1,6 +1,7 @@
 # 🔄 Aero-Rebalancer
 
-Ein Bot für deine Liquiditätspositionen auf **[aero.xyz](https://aero.xyz)**. Läuft der Preis aus deiner
+Ein Bot für deine Liquiditätspositionen auf **[aero.xyz](https://aero.xyz)** und (ab 1.4.0) auf
+**Uniswap V3**. Die Android-App ist zugleich eine eigene Wallet mit App-Sperre. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -16,7 +17,9 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | im Browser der App direkt auf aero.xyz, die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| Pool-Finder (beste Pools für BTC, ETH, XRP, Stables auf allen EVM-Chains) | ja | nein |
+| DEXe | Aero und Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet) | Aero oder Uniswap V3 über `DEX` |
+| Wallet: Guthaben, Empfangen (QR-Code), Senden | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
+| Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern) | ja | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
 
 ## Was der Bot genau macht
@@ -110,15 +113,17 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [aero-bot-1.3.0.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.3.0.apk).
+   [aero-bot-1.4.0.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.4.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Im Repository liegt sie unter `release/`, zusammen mit
    `aero-bot.apk` (immer die neueste Version, gleiche Datei) und den Prüfsummen in `aero-bot.apk.sha256`.
    Oder per USB-Kabel, Google Drive o. ä. aufs Handy kopieren.
 2. Android fragt, ob die App, mit der du sie öffnest (Dateimanager oder Browser), Apps installieren darf:
    **„Aus dieser Quelle zulassen“** einschalten, zurück, „Installieren“.
-3. Google Play Protect warnt eventuell, weil die App nicht aus dem Play Store kommt:
-   „Weitere Details“ → **„Trotzdem installieren“**.
+3. Google Play Protect warnt eventuell, weil die App nicht aus dem Play Store kommt und Google sie nicht
+   kennt: „Weitere Details“ → **„Trotzdem installieren“**. Bietet der Dialog **„App scannen“** bzw. „App zur
+   Sicherheitsprüfung senden“ an, kann man das tippen: Google prüft die APK dann und kennt sie danach. Ganz
+   abschalten lässt sich die Warnung nicht durch den Code der App (siehe „Play-Protect-Warnung“ unten).
 
 Für ein Update die neue APK einfach darüber installieren; Einstellungen und Schlüssel bleiben erhalten. Das
 klappt nur, wenn die neue APK mit demselben Schlüssel signiert ist wie die alte (siehe „Selbst bauen“).
@@ -136,15 +141,16 @@ Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Un
 
 ### Aufbau der App
 
-Unten gibt es fünf Reiter:
+Unten gibt es sechs Reiter:
 
 | Reiter | Was dort steht |
 |---|---|
-| **Übersicht** | Wallet und Gas-Guthaben je Chain, Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Status, Modus, Wert, APR; antippen öffnet die Position), die letzten Rebalances, aero.xyz öffnen, Gewinn/Verlust aller Positionen, der beste Pool je Kategorie |
-| **Positionen** | jede Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
-| **Pools** | Pool-Finder: die Pools mit der besten APR für BTC, ETH, XRP und Stables auf allen EVM-Chains (siehe unten) |
-| **Verlauf** | alle Rebalances und Compounds aller Positionen, darunter das Protokoll mit jedem Schritt |
-| **Einstellungen** | Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
+| **Übersicht** | Wallet (Guthaben in Dollar, Empfangen, Senden), Gas-Guthaben je Chain, Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Status, Modus, Wert, APR; antippen öffnet die Position), die letzten Rebalances, aero.xyz öffnen, Gewinn/Verlust aller Positionen, der beste Pool je Kategorie |
+| **Aero** | jede Aero-Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
+| **DEXe** | Positionen auf anderen DEXen, zuerst Uniswap V3: anlegen auf app.uniswap.org im Browser der App, hinzufügen, suchen (siehe unten) |
+| **Pools** | Pool-Finder: die Pools mit der höchsten APR auf allen EVM-Chains, mit Suche, Filtern und „Bot-fähig“ (siehe unten) |
+| **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
+| **Optionen** (Einstellungen) | Sicherheit (App-Sperre), Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
 
 Ein Punkt an einem Reiter zeigt, dass dort etwas zu tun ist (eine angehaltene Position, ein Update, eine
 fehlende Berechtigung). Die Zurück-Taste des Handys führt zur Übersicht.
@@ -176,7 +182,7 @@ steht, wenn die App ausweicht.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
-Auf der Übersicht oder unter „Positionen“ bei **aero.xyz** auf „Öffnen“ tippen. Es öffnet sich aero.xyz in einem Browser innerhalb
+Auf der Übersicht oder im Reiter „Aero“ bei **aero.xyz** auf „Öffnen“ tippen. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
 **Aero-Bot** (oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
 aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
@@ -285,27 +291,47 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0)
 
-Der Reiter **„Pools“** sucht die Pools mit der besten APR für **BTC, ETH, XRP und Stables** (USD/USD wie USDC/USDT,
-EUR/USD wie EURC/USDC) auf **allen EVM-Chains** (Base, Arbitrum, Ethereum, OP, BNB Chain, Polygon, Avalanche, Linea …)
-und bei allen großen DEXes (Aerodrome/Velodrome, Uniswap, PancakeSwap, Curve, Balancer, Camelot …):
+Der Reiter **„Pools“** zeigt die Pools mit der höchsten APR auf **allen EVM-Chains** (Base, Arbitrum, Ethereum,
+OP Mainnet, BNB Chain, Polygon, Avalanche, Linea …) und bei allen großen DEXen (Aero, Uniswap, PancakeSwap, Curve,
+Balancer, Camelot …):
 
 - **Quelle:** die Pool-Liste von DefiLlama. Die App lädt sie **bei jedem Start** und wenn du sie nach mindestens
-  5 Minuten wieder öffnest, und jederzeit mit **„Aktualisieren“**. Die Liste ist einige Megabyte groß; die App behält
-  nur die besten Pools je Kategorie und zeigt bis zum nächsten Laden den letzten Stand („Stand …“). Wenn Android den
-  Bot nur kurz im Hintergrund weckt, lädt sie nichts.
-- **Filter:** Kategorie, Chain, Mindest-TVL (ab 50 Tsd. $ bis ab 10 Mio. $), Sortierung nach APR jetzt, **APR Ø 30
-  Tage** (zeigt beständige Pools statt kurzer Spitzen) oder TVL, und „nur Aero-Pools, die der Bot schon verwalten
-  kann“.
-- **Jeder Pool:** Paar, DEX, Chain, Gebührenstufe, APR aus Gebühren + Rewards, Ø 30 Tage, TVL, Volumen 24 h.
-  **„Bot-fähig“** heißt: ein Slipstream-Pool von Aero auf einer Chain der App, den der Bot heute schon verwalten kann.
-  „Details bei DefiLlama“ öffnet die Seite des Pools.
+  5 Minuten wieder öffnest, und jederzeit mit **„Aktualisieren“**. Wenn Android den Bot nur kurz im Hintergrund
+  weckt, lädt sie nichts.
+- **Neu in 1.4.0:** Die App behält jetzt auch die Pools, die DefiLlama als „Ausreißer“ markiert. Darunter waren die
+  größten und besten Pools (zum Beispiel WETH/USDC auf Aero), deshalb fehlten vorher Pools mit mehr APR. Pools auf
+  OP Mainnet fehlten ganz, weil DefiLlama die Chain umbenannt hat. Ab 10 Tsd. $ TVL kommt alles in die Liste.
+- **Suche** nach Token, DEX oder Chain (z. B. „EURC“, „cbBTC“, „Uniswap“), **Gruppen** Alle, BTC, ETH, XRP und
+  Stables, **Filter** Chain, DEX und Mindest-TVL (ab 10 Tsd. $ bis ab 10 Mio. $), **Sortierung** nach APR jetzt,
+  **Ø 30 Tage** (beständige Pools statt kurzer Spitzen), Gebühren-APR, TVL oder Volumen, und der Schalter
+  „Nur Pools, die der Bot verwalten kann“.
+- **Jeder Pool:** Rang, Paar, DEX, Chain, Gebührenstufe, APR, Ø 30 Tage (oder „erst N T Daten“ bei neuen Pools),
+  TVL, Volumen 24 h, Aufteilung in Gebühren und Rewards. **„gerade hoch“** heißt: die APR liegt gerade weit über dem
+  30-Tage-Schnitt. **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz) oder Uniswap V3 auf einer Chain
+  der App. Alte Aerodrome- und Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig.
+- **„Bei Aero anlegen“** bzw. **„Bei Uniswap V3 anlegen“** öffnet die Seite im Browser der App, „DefiLlama“ die Seite
+  des Pools.
 - Auf der Übersicht steht der beste Pool je Kategorie (Ø 30 Tage, ab 250 Tsd. $ TVL).
 
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
-solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position). Pools anderer
-DEXes wie Uniswap zeigt der Finder schon, verwalten kann der Bot bisher nur Aero-Positionen.
+solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
+
+### Uniswap V3 (Reiter „DEXe“, ab 1.4.0)
+
+Der Bot verwaltet jetzt auch **Uniswap-V3-Positionen** auf Base, Ethereum, Arbitrum und OP Mainnet: Rebalance,
+Compound, Rest nachlegen, wie bei Aero.
+
+- **Anlegen:** Im Reiter „DEXe“ auf „Öffnen“ bei Uniswap tippen. app.uniswap.org öffnet sich im Browser der App,
+  angemeldet mit der Wallet der App. Eine neue V3-Position erscheint danach von selbst in der App.
+- **Hinzufügen:** Positionsnummer und Chain eintragen, oder „Uniswap-Positionen der Wallet auf allen Chains suchen“.
+- **Unterschiede zu Aero:** Uniswap hat kein Gauge, also kein Staken und keine AERO-Rewards; die Position verdient
+  Handelsgebühren. Pools haben eine **Gebührenstufe** (0,01 %, 0,05 %, 0,3 %, 1 %) statt Tick-Spacing; die Karte
+  zeigt sie an. Die Gebühren-APR misst die App selbst aus dem Pool (feeGrowthGlobal), der erste Wert kommt nach etwa
+  10 Minuten, solange die App läuft.
+- **Verträge:** NonfungiblePositionManager, SwapRouter02 und QuoterV2 von Uniswap (Adressen in `src/dexes.ts`).
+  Getauscht wird nur im Pool der Position bzw. in einem Uniswap-Pool derselben Token.
 
 ### Range und APR
 
@@ -315,7 +341,7 @@ Betrag pro Tag. Die Werte werden mit jeder Prüfung neu gelesen und sofort mit �
 
 **Aktualisierung (ab 1.2.4):** Solange die App offen ist, liest sie alle Positionen alle 15 Sekunden neu, auch wenn
 der Bot im Hintergrund aus ist, und beim Öffnen der App sofort. Wann zuletzt gelesen wurde, steht auf der Übersicht
-und unter „Positionen“ („Stand 17:37:05“). Ist der Browser der App offen, wartet sie, bis er wieder zu ist. Im
+und in den Reitern „Aero“ und „DEXe“ („Stand 17:37:05“). Ist der Browser der App offen, wartet sie, bis er wieder zu ist. Im
 Hintergrund prüft nur der Bot, im eingestellten Intervall. Bis 1.2.3 las die offene App nur im Intervall des Bots
 (Standard 60 Sekunden) bzw. jede Minute.
 
@@ -378,22 +404,47 @@ oder eine Position auf „Automatisch“ stellst. Fehlt die Erlaubnis, steht auf
 dem Knopf „Benachrichtigungen erlauben“. Ob alles klappt, zeigt Einstellungen → „Test-Benachrichtigung
 senden“. Telegram brauchst du dafür nicht; wer es einrichtet, bekommt dieselben Meldungen zusätzlich dort.
 
+### Wallet: Guthaben, Empfangen, Senden (ab 1.4.0)
+
+Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
+
+- **Guthaben** in Dollar: ETH (bzw. das Gas-Token der Chain), WETH, die bekannten Stablecoins und die Token deiner
+  Positionen, auf Base und allen Chains mit Positionen. „Alle Chains lesen“ schaut einmal auf allen Chains der App
+  nach. Die Dollarwerte kommen aus den Aero-Pools der Chain; ohne Preis steht „–“. Das Guthaben in den Positionen
+  zählt hier nicht mit, das steht bei den Positionen.
+- **Empfangen:** Adresse als **QR-Code** und in Vierergruppen zum Vergleichen, „Adresse kopieren“. Dieselbe Adresse
+  gilt auf allen EVM-Chains.
+- **Senden:** Token und Chain wählen, Empfänger und Betrag eintragen („Max“ lässt beim Gas-Token das Gas übrig),
+  „Weiter“. Die App prüft vorher: gültige Adresse mit Prüfsumme, nicht die Null-Adresse, nicht die eigene, nicht die
+  Adresse des Tokens selbst (dorthin gesendete Token wären verloren), genug Guthaben und Gas. Ein Vertrag als
+  Empfänger (Börse, Smart-Wallet) bekommt einen Hinweis. Danach kommt eine Zusammenfassung mit dem höchsten Gas, und
+  erst nach **„Jetzt senden“** und Fingerabdruck/PIN wird signiert. Im Verlauf steht jede Überweisung mit Hash.
+
 ### Sicherheit
 
+- **App-Sperre (ab 1.4.0):** Die App fragt beim Öffnen und nach einer wählbaren Zeit im Hintergrund (sofort,
+  1 Minute, 5 Minuten, 15 Minuten, 1 Stunde; Standard 1 Minute) nach **Fingerabdruck, Gesicht oder der PIN des
+  Handys**. Der Bot läuft gesperrt weiter. Dazu muss am Handy eine Displaysperre eingerichtet sein, sonst weist
+  Optionen → Sicherheit darauf hin. Bei eingeschalteter Sperre zeigt Android in der Übersicht der zuletzt benutzten
+  Apps kein Bild der App (ab Android 13).
+- **Bestätigen mit Fingerabdruck/PIN:** Überweisungen, Transaktionen und Signaturen im Browser der App und „Wallet
+  entfernen“ brauchen zusätzlich Fingerabdruck, Gesicht oder PIN. App-Sperre und diese Bestätigung lassen sich nur
+  mit Fingerabdruck/PIN abschalten oder abschwächen.
 - Der private Schlüssel liegt **verschlüsselt** auf dem Handy: AES-256 mit einem Schlüssel im
   Android-Keystore, der das Gerät nicht verlassen kann. Er ist von Backups ausgenommen und lässt sich in der
   App weder anzeigen noch exportieren. Die Seed-Phrase wird nie gespeichert.
 - Während der Eingabe sperrt die App Screenshots und Bildschirmaufnahmen.
 - Der Bot verbindet sich nur mit den RPC-Adressen der Chains deiner Positionen und, wenn eingerichtet, mit
   Telegram. Der Pool-Finder lädt die öffentliche Pool-Liste von DefiLlama (`yields.llama.fi`, ohne Wallet-Adresse
-  oder andere Daten von dir). Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz, der
+  oder andere Daten von dir). Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz
+und app.uniswap.org, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
 - Nach Updates fragt die App bei GitHub (`raw.githubusercontent.com`, Datei `release/version.json` dieses
   Repositorys). Installiert wird nur, was du im Android-Installer bestätigst, und Android nimmt ein Update
   nur an, wenn es mit demselben Schlüssel signiert ist wie die installierte App. Wer den Keystore nicht
   hat, kann also kein Update unterschieben.
-- **Einstellungen → Wallet → „Wallet entfernen“** löscht Schlüssel, Positionsdaten und Protokoll vom Handy. Die
+- **Optionen → Wallet → „Wallet entfernen“** löscht Schlüssel, Positionsdaten und Protokoll vom Handy. Die
   Positionen auf der Chain bleiben, wie sie sind.
 - Ist der Schlüssel beim Start einmal nicht lesbar (das Android-Keystore ist z. B. direkt nach einem Update
   noch nicht bereit), bleibt der Bot eingeschaltet und versucht es alle 5 Minuten erneut. Klappt es dauerhaft
@@ -401,9 +452,25 @@ senden“. Telegram brauchst du dafür nicht; wer es einrichtet, bekommt dieselb
 - Ein offener Rebalance gehört zu genau einer Wallet und einem Netzwerk. Trägst du mittendrin eine andere
   Wallet oder ein anderes Netzwerk ein, hält der Bot die Position mit einem Hinweis an, statt fremde Schritte
   weiterzuführen.
-- Wer dein entsperrtes Handy hat, kann den Bot bedienen und im Browser der App auf aero.xyz alles tun, was
-  du dort auch kannst, aber den Schlüssel nicht auslesen. Sperr das Handy mit PIN oder Fingerabdruck, und
-  nimm ein eigenes Konto nur für den Bot.
+- Wer dein entsperrtes Handy hat, kommt mit eingeschalteter App-Sperre trotzdem nicht in die App, und den
+  Schlüssel kann niemand auslesen. Nimm trotzdem ein eigenes Konto nur für den Bot und lass dort nicht mehr
+  liegen als nötig.
+
+### Play-Protect-Warnung beim Installieren
+
+Google Play Protect warnt bei Apps, die nicht aus dem Play Store kommen und die Google nicht kennt (Meldungen wie
+„Diese App ist Play Protect unbekannt“ oder „Play Protect hat diese App noch nie gesehen“). **Diese Warnung kommt
+von Google und lässt sich nicht im Code der App abschalten.** Die App vermeidet aber alles, was Google zum
+Blockieren bringt: kein Zugriff auf SMS, keine Bedienungshilfen, kein Benachrichtigungszugriff, Ziel-Android-Version
+aktuell (API 36). Was hilft:
+
+1. Beim Installieren „App scannen“ bzw. „App zur Sicherheitsprüfung senden“ tippen, wenn der Dialog es anbietet.
+2. Der Entwickler kann die App bei Google bekannt machen: Ab 2026/2027 verlangt Android für Apps außerhalb des Play
+   Stores ohnehin eine **Entwickler-Verifizierung**. Für Hobby-Projekte gibt es ein kostenloses Konto „limited
+   distribution“ (bis 20 Geräte, ohne Ausweis) in der Android Developer Console; dort werden Paketname
+   `de.aerobot.rebalancer` und das Signaturzertifikat registriert.
+3. Wird die App fälschlich als schädlich eingestuft, kann man bei Google Einspruch einlegen (Formular „Play Protect
+   appeal“); dafür braucht es die SHA-256 der APK, sie steht in `release/aero-bot.apk.sha256`.
 
 ### Grenzen
 
@@ -534,7 +601,8 @@ Rebalance offen ist.
 | `PRUEF_INTERVALL_SEKUNDEN` | `30` | wie oft der Preis geprüft wird |
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | `1` | bei höherer Base-Fee wartet der Bot (`0` = egal); auf Ethereum höher setzen |
-| `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie |
+| `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung) |
+| `DEX` | `aero` | `aero` oder `uniswap-v3`; bei Uniswap nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Base, Ethereum, Arbitrum, OP Mainnet) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |
@@ -619,14 +687,25 @@ plus `src/rebalancer.ts`) laufen in einer WebView ohne eigenen Netzzugang (Conte
 `connect-src 'none'`). Netzwerk, Speicher, Schlüssel-Tresor, Weckalarme und Hintergrunddienst kommen aus
 dem Java-Teil in `android/app/src/main/java/de/aerobot/rebalancer/`.
 
-Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz. Vor jeder Seite setzt
+Mehrere DEXe: `src/dexes.ts` listet je DEX die Verträge je Chain, `src/dex-adapter.ts` kapselt, worin sie sich
+unterscheiden (Pool-Schlüssel Tick-Spacing bei Aero, Gebührenstufe bei Uniswap; Mint, Swap und Quote; Gauge ja/nein).
+Der Rebalancer ruft nur den Adapter. Ein weiterer DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der
+Signaturen in `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
+
+Wallet und App-Sperre: `src/app/wallet-home.ts` liest Guthaben und baut Überweisungen (Prüfungen, Gas, Signieren
+unter der Nonce-Sperre der Chain); `AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
+(Fingerabdruck, Gesicht oder PIN; Android 8 und 9: PIN-Bildschirm des Systems).
+
+Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz und app.uniswap.org. Vor jeder Seite setzt
 sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Aero-Bot“
-meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` und Subdomains)
+meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` mit Subdomains und
+`https://app.uniswap.org`)
 an die Bot-WebView, wo `src/app/browser-wallet.ts` sie beantwortet: Lesen geht unverändert an die RPC der
 gewählten Chain, Transaktionen und Signaturen erst nach dem Dialog, den der Java-Teil als eigenes
 Android-Fenster zeigt. Gesendet wird unter derselben Nonce-Sperre je Chain wie beim Bot.
 
-`test/aero-abi-snapshot.json` enthält die Funktionssignaturen aus den kompilierten Aero-Verträgen;
+`test/aero-abi-snapshot.json` enthält die Funktionssignaturen aus den kompilierten Aero-Verträgen und den
+veröffentlichten Uniswap-V3-Artefakten (npm-Pakete `@uniswap/v3-core`, `v3-periphery`, `swap-router-contracts`);
 `test/abi.test.ts` prüft, dass der Bot genau diese aufruft. Neu erzeugen (nach `e2e/vorbereiten.sh`):
 `npx tsx e2e/abi-snapshot.ts`.
 
@@ -651,6 +730,12 @@ lokale Chain mit Pool, Gauge, Gauge-Tape, Position-Manager, Router und Quoter un
 
 Geprüft wird jeweils auch, dass fremdes Guthaben im Wallet unangetastet bleibt und die Reste stimmen.
 
+**Test gegen Uniswap V3** (`npm run e2e:uniswap`, nach `e2e/vorbereiten.sh`): Die lokale Chain bekommt die
+veröffentlichten, kompilierten Uniswap-V3-Verträge (Factory, NonfungiblePositionManager, SwapRouter02, QuoterV2;
+derselbe Bytecode wie auf den echten Chains). Durchgespielt werden ein Rebalance über das echte Startkommando mit
+`DEX=uniswap-v3` (gleiche Gebührenstufe, Ticks auf deren Raster, Rest unter 1 %), ein Compound und die
+Statusabfrage, die die Position über `POOL_ADRESSE` findet.
+
 **Test der App** (`npm run test:app`, braucht zusätzlich Playwright mit Chromium): Die gebaute Oberfläche
 läuft in Chromium, der Java-Teil wird durch einen Platzhalter ersetzt, die Chain ist dieselbe lokale wie oben.
 Durchgespielt werden Einrichtung mit falschem Schlüssel und mit Seed-Phrase (Konto 3), Position hinzufügen
@@ -668,7 +753,9 @@ sie verpasst hat, aus dem Protokoll nachholen. Danach wird je eine Position auf 
 eine andere Wallet geschickt: Die App muss sie als „Nicht mehr da“ zeigen und nach der Bestätigung von selbst
 entfernen, mit Benachrichtigung, die übrigen bleiben. Und ohne Bot muss die offene App alle 15 Sekunden neu lesen, im
 Hintergrund gar nicht und beim Öffnen sofort. Außerdem: der Titel der Benachrichtigung nach dem
-Rebalance („✅ Rebalanced · …“), die vier Reiter mit Zurück-Taste, der Hinweis bei ausgeschalteten
+Rebalance („✅ Rebalanced · …“), die Reiter mit Zurück-Taste, der Pool-Finder (Gruppen, Suche, „Bot-fähig“
+für Aero und Uniswap V3, nicht für altes Aerodrome), die Wallet (Guthaben, QR-Code, Senden von USDC und ETH mit
+Prüfungen und Fingerabdruck/PIN; abgelehnt wird nichts gesendet), die Sicherheits-Einstellungen, der Hinweis bei ausgeschalteten
 Benachrichtigungen, die Test-Benachrichtigung und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
 Ordner aus `SCREENSHOTS`.
 

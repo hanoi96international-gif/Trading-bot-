@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Wallet, toBeHex, verifyMessage, zeroPadValue } from 'ethers';
 import { TRANSFER_TOPIC } from '../src/chain.ts';
-import { BrowserWallet, type ConfirmRequest, GAUGE_DEPOSIT_TOPIC, isAeroOrigin, mintedPositions } from '../src/app/browser-wallet.ts';
+import {
+  BrowserWallet,
+  type ConfirmRequest,
+  GAUGE_DEPOSIT_TOPIC,
+  isAeroOrigin,
+  isWalletOrigin,
+  mintedPositions,
+} from '../src/app/browser-wallet.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { defaultSettings } from '../src/app/settings.ts';
 
@@ -160,4 +167,26 @@ test('new positions: minted to the wallet, passed on to it or staked for it in o
     { address: NPM, topics: [TRANSFER_TOPIC, topic(gauge), topic(signer.address), topic(85n)] },
   ];
   assert.deepEqual(mintedPositions(existing, NPM, signer.address), []);
+});
+
+test('app.uniswap.org gets the wallet too; a sign-in counts for the site that asks, not for the other one', async () => {
+  const UNISWAP = 'https://app.uniswap.org';
+  assert.equal(isWalletOrigin(UNISWAP), true);
+  assert.equal(isWalletOrigin(AERO), true);
+  assert.equal(isWalletOrigin('https://uniswap.org'), false, 'only the app, not the info site');
+  assert.equal(isWalletOrigin('http://app.uniswap.org'), false);
+  assert.equal(isWalletOrigin('https://app.uniswap.org.evil.com'), false);
+  assert.equal(isAeroOrigin(UNISWAP), false);
+
+  const { wallet, asked } = setup();
+  assert.deepEqual((await wallet.handle(UNISWAP, 'eth_requestAccounts', [])).result, [signer.address]);
+  const own = 'app.uniswap.org wants you to sign in with your Ethereum account:\n' + signer.address;
+  await wallet.handle(UNISWAP, 'personal_sign', [own, signer.address]);
+  assert.equal(asked.at(-1)!.warning, undefined);
+  // aero.xyz asking for a Uniswap sign-in (or the other way round) is flagged
+  await wallet.handle(AERO, 'personal_sign', [own, signer.address]);
+  assert.match(asked.at(-1)!.warning ?? '', /anderen Seite/);
+  const aero = 'aero.xyz wants you to sign in with your Ethereum account:\n' + signer.address;
+  await wallet.handle(UNISWAP, 'personal_sign', [aero, signer.address]);
+  assert.match(asked.at(-1)!.warning ?? '', /anderen Seite/);
 });

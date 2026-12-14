@@ -29,42 +29,57 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (14.12.2026, Version 1.3.0)
+## Stand und offene Punkte (14.12.2026, Version 1.4.0)
 
-Veröffentlicht ist **1.3.0** (versionCode 13). Vor dem Release waren alle Tests grün:
+Veröffentlicht ist **1.4.0** (versionCode 14). Vor dem Release waren alle Tests grün:
 
-- `npm test`: 81
+- `npm test`: 93
 - `tsc`
 - `npm run e2e`: Szenarien A–I, S, T
-- `npm run test:app`
-- `assembleRelease` und `lintRelease`
+- `npm run e2e:uniswap`: U1–U3 (neu)
+- `npm run test:app` (mit Wallet, Senden, Sicherheit, neuem Pool-Finder)
+- `assembleRelease` und `lintRelease` (0 Fehler)
 
-Neu in 1.3.0:
+Bestätigt: 1.3.0 zahlt den Rest im Wallet an einer echten Position ein (Screenshot des Nutzers, Rest fast 0).
 
-- **Nachlegen:** Was nach dem Mint bzw. Increase nicht ins Verhältnis passt (≥ 1 %), wird getauscht und in dieselbe Position nachgezahlt, höchstens 4 Runden.
-- **Rest im Wallet:** Ab 3 % des Werts wird er von selbst eingezahlt. Ein Fehlversuch wird erst nach 1 h wiederholt.
-- **Schalter „Erträge“:** AERO-Rewards (staken) oder Gebühren (entstaken).
-- **Wert mit Aufteilung:** In der Position, Rest im Wallet, offene Erträge.
-- **Pool-Finder** mit DefiLlama-Daten: lädt beim Start, beim Zurückkehren (wenn älter als 5 min) und über den Knopf „Aktualisieren“.
-- **Fehler behoben:** Positions-Einstellungen gingen nach einer globalen Änderung verloren.
+Neu in 1.4.0:
+
+- **Pool-Finder überarbeitet:** Der DefiLlama-Filter `outlier` wird nicht mehr benutzt (er warf die größten und
+  besten Pools raus, deshalb sah der Nutzer anderswo mehr APR). „OP Mainnet“ ist als Chain-Name dazu, Mindest-TVL
+  10 Tsd. $. Gruppen Alle/BTC/ETH/XRP/Stables, Suche, Filter Chain/DEX/TVL, Sortierungen, „gerade hoch“.
+  „Bot-fähig“ nur für `aero-slipstream` (das alte `aerodrome-slipstream` sind andere Verträge) und `uniswap-v3`
+  auf Chains der App. Mit echten DefiLlama-Daten geprüft (15.301 Pools, `yields.llama.fi` war diesmal erreichbar).
+- **Mehrere DEXe, zuerst Uniswap V3** (Reiter „DEXe“): `src/dexes.ts` (Verträge je Chain, on-chain geprüft),
+  `src/dex-adapter.ts` (Pool-Schlüssel tickSpacing bzw. fee, Mint, Swap über SwapRouter02 in `multicall(deadline,…)`,
+  QuoterV2, kein Gauge). Gebühren-APR für Uniswap misst `FeeGrowthReader` (`src/apr.ts`) aus feeGrowthGlobal.
+  Rechner-Bot: env `DEX=uniswap-v3`. Browser der App lässt app.uniswap.org zu.
+- **Wallet:** Karte oben auf der Übersicht (`src/app/wallet-home.ts`): Guthaben mit Dollarwert, Empfangen mit
+  QR-Code (npm `qrcode-generator`), Senden mit Prüfungen, Zusammenfassung und Fingerabdruck/PIN.
+- **App-Sperre** (`AppLock.java`): Sperrbildschirm beim Öffnen und nach wählbarer Zeit, BiometricPrompt
+  (Fingerabdruck, Gesicht oder PIN; Android 8/9 PIN-Bildschirm). Bestätigt auch Überweisungen, Transaktionen im
+  Browser und „Wallet entfernen“. Abschalten nur mit Fingerabdruck/PIN. Kein Bild in der App-Übersicht (Android 13+).
+- **Play-Protect-Warnung:** lässt sich nicht per Code abschalten (Google kennt die App nicht). Die App hat keine
+  Berechtigungen, die zum Blockieren führen (SMS, Bedienungshilfen, Benachrichtigungszugriff), targetSdk 36.
+  Was hilft, steht in der README unter „Play-Protect-Warnung beim Installieren“: beim Installieren „App scannen“,
+  Entwickler-Verifizierung (kostenloses Konto „limited distribution“, bis 20 Geräte; global ab 2027 Pflicht),
+  Einspruchsformular mit der SHA-256 der APK. Das muss der Nutzer selbst tun (Google-Konto).
 
 Offen, in dieser Reihenfolge:
 
-1. **1.3.0 an einer echten Position bestätigen.** Bei sehr engen Ranges (Stablecoin-Paar, ±0,03 %) blieb vor 1.3.0 ein großer Rest im Wallet.
-   - Nach dem Update soll der Bot den Rest von selbst einzahlen.
-   - Der Nutzer schickt dazu einen Screenshot der Positionskarte.
-   - Falls der Rest nicht eingezahlt wird, im Protokoll und im Code nachsehen: `compoundDue`, `leftoversDue`, `compoundWorth`, `afterDeposit`, `topUpDue` in `src/rebalancer.ts`.
-   - Beachten: Der Bot zählt nur seinen **eigenen** Rest (`state.leftover0/1`), fremdes Guthaben fasst er nicht an.
-2. **Pool-Finder an echten Daten prüfen.** `yields.llama.fi` war aus der Sandbox nicht erreichbar. `Yields.java` ist nur mit Beispieldaten aus dem App-Test geprüft. Bei Fehlern kommen Feldnamen, Format, Größe oder der Timeout (90 s) in Frage.
-3. **Mehrere DEXe, zuerst Uniswap.** Der Kern ist heute Aero-spezifisch: Slipstream-NonfungiblePositionManager, Pools über tickSpacing, CLGauge, Aero-Router und -Quoter.
-   - Vorschlag: eine DEX-Adapter-Schnittstelle mit
-     - Position-Manager und Factory (Pool-Schlüssel fee **oder** tickSpacing),
-     - Router und Quoter,
-     - optional Gauge,
-     - Chains.
-   - Danach `isAeroPool` in `src/pools.ts` zu „Bot-fähig je DEX“ erweitern.
-4. **„Die App soll wie meine neue Wallet-App werden“:** Screenshots der Wallet-App sind erbeten, aber noch nicht da. Danach sinnvolle Funktionen vorschlagen.
-5. **Pool-Finder ausbauen**, zum Beispiel aus dem Finder direkt eine Position anlegen (für Aero über den eingebauten Browser) oder auf einen besseren Pool für dieselben Token hinweisen.
+1. **1.4.0 am Handy bestätigen:** App-Sperre (Fingerabdruck), Wallet-Karte mit echten Guthaben auf Base, Senden
+   eines kleinen Betrags, Pool-Finder mit echten Daten. `Yields.java` und `AppLock.java` sind nur im Build und mit
+   Platzhaltern geprüft, nicht auf einem echten Gerät.
+2. **Uniswap an einer echten Position prüfen** (zum Beispiel kleine Position auf Base). Lokal mit dem echten
+   Uniswap-Bytecode getestet, aber nicht mit Mainnet-Liquidität. Das Preisorakel nutzt Aero-Pools (für den
+   Dollarwert), getauscht wird nur im Uniswap-Pool.
+3. **„Die App soll wie meine neue Wallet-App werden“:** Die Grundfunktionen sind da. Screenshots der Wallet-App
+   des Nutzers fehlen weiter; damit Aussehen und fehlende Funktionen angleichen (zum Beispiel Token-Liste mit
+   Logos, Verlauf der Überweisungen, Swap in der Wallet, weitere Chains).
+4. **Play Protect:** Wenn der Nutzer ein Konto in der Android Developer Console anlegt, Paketname
+   `de.aerobot.rebalancer` und das Zertifikat (SHA-256 unten) registrieren lassen.
+5. **Pool-Finder ausbauen:** aus dem Finder direkt eine Position im Bot anlegen (heute öffnet er nur die Seite
+   des DEX), Hinweis auf einen besseren Pool für dieselben Token, weitere DEXe (PancakeSwap V3 und Velodrome
+   ließen sich über `src/dex-adapter.ts` ergänzen).
 
 ## Umgebung einrichten (Cloud-Sandbox)
 
@@ -74,7 +89,8 @@ In der Sandbox sind vorhanden:
 - Gradle unter `/opt/gradle-8.14.3/bin/gradle`
 - Playwright mit Chromium
 
-`repo.maven.apache.org` kann dort mit 429 antworten, deshalb gibt es das Init-Skript unten.
+`repo.maven.apache.org` und auch `repo1.maven.org` können dort mit 429 antworten, deshalb gibt es das Init-Skript
+unten (zuerst Googles Spiegel von Maven Central).
 
 ```bash
 S=<scratchpad>            # Werkzeuge außerhalb des Repos
@@ -92,6 +108,7 @@ cat > $S/maven-mirror.gradle <<'EOF'
 settingsEvaluated { settings ->
     [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories].each { repos ->
         repos.removeIf { it instanceof MavenArtifactRepository && it.url.toString().contains('repo.maven.apache.org') }
+        repos.maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         repos.maven { url 'https://repo1.maven.org/maven2/' }
     }
 }
@@ -101,7 +118,7 @@ EOF
 mkdir -p $S/tools && cd $S/tools
 curl -sSfL -o foundry.tgz https://github.com/foundry-rs/foundry/releases/download/stable/foundry_stable_linux_amd64.tar.gz && tar xzf foundry.tgz
 curl -sSfL -o solc-0.7.6 https://github.com/ethereum/solidity/releases/download/v0.7.6/solc-static-linux && chmod +x solc-0.7.6
-cd <repo> && PATH=$S/tools:$PATH SOLC=$S/tools/solc-0.7.6 bash e2e/vorbereiten.sh   # Aero-CL-Verträge holen und kompilieren
+cd <repo> && PATH=$S/tools:$PATH SOLC=$S/tools/solc-0.7.6 bash e2e/vorbereiten.sh   # Aero-CL-Verträge kompilieren, Uniswap-Artefakte holen
 ```
 
 **Signierschlüssel:**
@@ -120,6 +137,7 @@ npm test                     # Unit-Tests
 npx tsc --noEmit -p .        # prüft src und test, nicht e2e
 npm run build:web            # dist/web/app.js
 PATH=$S/tools:$PATH npm run e2e        # lokale Chain mit echten Aero-Verträgen (mehrere Minuten)
+PATH=$S/tools:$PATH npm run e2e:uniswap   # lokale Chain mit dem echten Uniswap-V3-Bytecode (Port 8548)
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
 cd android && /opt/gradle-8.14.3/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
 ```
@@ -149,18 +167,26 @@ Release:
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
+- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3), ihre Verträge je Chain und die Unterschiede.
+  Slots mit `dex` (Id `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/app/wallet-home.ts`: Guthaben, Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
 - `src/app/browser-wallet.ts` und `src/inpage/provider.ts`: Wallet im eingebauten Browser (EIP-1193/6963).
 - `android/app/src/main/java/de/aerobot/rebalancer/`:
-  - NativeBridge, Http, Yields (DefiLlama),
+  - NativeBridge, Http, Yields (DefiLlama), AppLock (Sperre, Fingerabdruck/PIN),
   - Updater, KeyVault, BotService,
   - BrowserPane, EngineHost, Storage, Notifications.
 - `e2e/lokaler-test.ts`: Szenarien gegen echte Aero-Verträge auf anvil. Dazu gehören S (Stake-Schalter) und T (enge Stable-Range, fremder Trade zwischen Swap und Mint → Nachlegen, Rest ohne Rebalance eingezahlt).
-- `e2e/app-test.ts`: die App in Playwright mit `fakeNative`.
+- `e2e/uniswap-test.ts`: Uniswap V3 auf anvil (U1 Rebalance über das Startkommando, U2 Compound, U3 Status).
+- `e2e/app-test.ts`: die App in Playwright mit `fakeNative` (dort auch `lockStatus`, `setLock`, `authenticate`).
 
 ## Stolpersteine
 
 - **Kein `increaseStakedLiquidity` beim Aero CLGauge.** Für eine gestakte Position braucht es den Ablauf: entstaken → increase → staken. Beim Entstaken in der Mindest-Stakezeit verfallen Rewards, deshalb wird vorher gewartet.
 - **Nachlegen darf keine zweite Position minten.** `complete('swap')` geht bei `topUps !== undefined` zu `increase`. In `stepMint` gibt es zusätzlich einen Schutz.
+- **Reiter im App-Test über ihren Namen** (`aria-label`): Der Reiter Einstellungen zeigt sichtbar „Optionen“, der
+  Positionen-Reiter heißt „Aero“. `gotoTab('Einstellungen')` und `gotoTab('Aero')`.
+- **`test/aero-abi-snapshot.json` neu erzeugen** nach Änderungen an `src/abis.ts`: `npx tsx e2e/abi-snapshot.ts`
+  (braucht die Aero-Kompilate und die Uniswap-Artefakte aus `e2e/vorbereiten.sh`).
 - **Eigene CSS-Klassen für neue Listen im App-Test** (zum Beispiel `.best-pool`), sonst zählen Selektoren falsch.
 - **Nur `gh api` (REST) funktioniert.** GraphQL, `gh pr` und `gh issue` gehen nicht.
 - **Der Nutzer arbeitet am Handy.** Screenshots aus `dist/screenshots` zuschneiden und schicken.

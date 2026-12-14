@@ -1,16 +1,14 @@
 {
-  "versionCode": 13,
-  "versionName": "1.3.0",
-  "apk": "aero-bot-1.3.0.apk",
-  "size": 1159356,
-  "sha256": "615d15283763baae51d72fcf57dc4cb31569ca63211e57a912cb726c35b7ad29",
+  "versionCode": 14,
+  "versionName": "1.4.0",
+  "apk": "aero-bot-1.4.0.apk",
+  "size": 1182288,
+  "sha256": "d3eed6f52befcf0878007e17ca553c91cd948eadb9c60ba6e358f8849c5a917e",
   "minSdk": 26,
   "notes": [
-    "Rebalance legt nach: Was beim Einzahlen nicht ins Verhältnis passt (bei sehr engen Ranges wie EURC/USDT bewegt sich der Kurs schon zwischen Tausch und Einzahlung), wird passend getauscht und in dieselbe Position nachgelegt, bis höchstens 1 % übrig bleibt.",
-    "Rest im Wallet wird angelegt: Liegt ein Rest des Bots von mindestens 3 % des Werts im Wallet, zahlt der Bot ihn von selbst in die Position ein, auch ohne Compound-Intervall.",
-    "Schalter Staken / Entstaken: An jeder Position wählst du zwischen AERO-Rewards (gestaked) und Handelsgebühren (entstaked). Der Bot sagt dir, was gerade mehr bringt.",
-    "Wert mit Aufteilung: Neben dem Wert stehen die Token in der Position, der Rest im Wallet und die offenen Rewards bzw. Gebühren, jeweils in Dollar.",
-    "Pool-Finder (neuer Reiter „Pools“): beste Pools für BTC, ETH, XRP und Stablecoins auf allen EVM-Chains und DEXen, nach APR, Ø 30 Tage oder TVL. Lädt bei jedem Start neu, dazu der Knopf „Aktualisieren“.",
-    "Fehler behoben: Änderungen an einer Position gingen nach einem Neustart verloren, wenn vorher eine allgemeine Einstellung geändert wurde."
+    "Wallet: Guthaben in Dollar, Empfangen mit QR-Code, Senden mit Prüfung",
+    "App-Sperre mit Fingerabdruck, Gesicht oder PIN; Überweisungen und Browser-Transaktionen werden damit bestätigt",
+    "Neuer Reiter DEXe: der Bot verwaltet jetzt auch Uniswap-V3-Positionen (Base, Ethereum, Arbitrum, OP)",
+    "Pool-Finder überarbeitet: mehr Pools mit hoher APR, Suche, Filter, Bot-fähige Pools von Aero und Uniswap"
   ]
 }

@@ -13,12 +13,14 @@
     "check": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
     "e2e": "tsx e2e/lokaler-test.ts",
+    "e2e:uniswap": "tsx e2e/uniswap-test.ts",
     "build:web": "node scripts/build-web.mjs",
     "test:app": "tsx e2e/app-test.ts",
     "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "ethers": "6.17.0",
+    "qrcode-generator": "2.0.4",
     "tsx": "4.23.16"
   },
   "devDependencies": {

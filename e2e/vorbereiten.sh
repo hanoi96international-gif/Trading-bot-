@@ -14,11 +14,13 @@ if [ ! -d metadex-slipstream-public/.git ]; then
   git -C metadex-slipstream-public checkout -q FETCH_HEAD
 fi
 
-# Solidity libraries the contracts import (installed outside the repo, its own package.json pulls in much more)
-if [ ! -d .soldeps/node_modules ]; then
+# Solidity libraries the contracts import (installed outside the repo, its own package.json pulls in much more),
+# and the published Uniswap V3 contracts (compiled artifacts) for uniswap-test.ts and the ABI snapshot
+if [ ! -d .soldeps/node_modules/@nomad-xyz ] || [ ! -d .soldeps/node_modules/@uniswap/swap-router-contracts/artifacts ]; then
   npm install --prefix .soldeps --no-save --no-package-lock --ignore-scripts \
     @openzeppelin/contracts@3.4.2-solc-0.7 @uniswap/lib@4.0.1-alpha base64-sol@1.1.0 \
-    @nomad-xyz/excessively-safe-call@0.0.1-rc.1
+    @nomad-xyz/excessively-safe-call@0.0.1-rc.1 \
+    @uniswap/v3-core@1.0.1 @uniswap/v3-periphery@1.4.4 @uniswap/swap-router-contracts@1.3.1
 fi
 ln -sfn ../.soldeps/node_modules metadex-slipstream-public/node_modules
 
@@ -27,4 +29,4 @@ cp Mocks.sol metadex-slipstream-public/contracts/e2e/Mocks.sol
 
 cd metadex-slipstream-public
 forge build --skip test --skip script ${SOLC:+--offline --use "$SOLC"}
-echo "Fertig. Test starten mit: npm run e2e"
+echo "Fertig. Tests starten mit: npm run e2e (Aero) und npm run e2e:uniswap"

@@ -35,6 +35,17 @@ export interface UpdateStatus {
   message?: string;
 }
 
+/** App lock (AppLock.java): fingerprint, face or the screen lock PIN of the phone. */
+export interface LockStatus {
+  /** The phone has a screen lock (without one Android cannot check who uses the app). */
+  available: boolean;
+  /** The app asks at the start and after `timeoutSeconds` in the background. */
+  enabled: boolean;
+  timeoutSeconds: number;
+  /** Transfers, transactions of the browser and removing the wallet need fingerprint or PIN too. */
+  confirmTransactions: boolean;
+}
+
 /** The private key of the bot wallet, encrypted on the phone. */
 export interface KeyVault {
   load(): string | undefined;
@@ -72,6 +83,14 @@ export interface AppPlatform extends Platform {
   toast(text: string): void;
   /** Update state, undefined where the app cannot update itself. */
   updateStatus(): UpdateStatus | undefined;
+  /** App lock; undefined in app versions without it. */
+  lockStatus(): LockStatus | undefined;
+  setLock(lock: Omit<LockStatus, 'available'>): void;
+  /**
+   * Asks for fingerprint, face or PIN (true: the owner confirmed). True without asking when the phone has no
+   * screen lock: Android has nothing to check then.
+   */
+  authenticate(title: string): Promise<boolean>;
   /** Looks for a new version now; the answer comes through aeroApp.onUpdate. */
   updateCheck(): void;
   /** Downloads, checks and installs the new version (the user confirms in the Android installer). */
@@ -111,6 +130,10 @@ export interface AeroNativeBridge {
   updateStatus?(): string;
   updateCheck?(): void;
   updateInstall?(): void;
+  lockStatus?(): string;
+  setLock?(enabled: boolean, timeoutSeconds: number, confirmTransactions: boolean): void;
+  /** Answers later through window.__aeroConfirm(id, approved). */
+  authenticate?(id: number, title: string): void;
 }
 
 type HttpCallback = (id: number, status: number, body: string | null, error: string | null) => void;
@@ -244,5 +267,29 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     },
     updateCheck: () => bridge.updateCheck?.(),
     updateInstall: () => bridge.updateInstall?.(),
+    lockStatus: () => {
+      if (typeof bridge.lockStatus !== 'function') return undefined;
+      try {
+        return JSON.parse(bridge.lockStatus()) as LockStatus;
+      } catch {
+        return undefined;
+      }
+    },
+    setLock: (lock) => bridge.setLock?.(lock.enabled, Math.max(0, Math.round(lock.timeoutSeconds)), lock.confirmTransactions),
+    authenticate: (title) =>
+      new Promise<boolean>((resolve) => {
+        if (typeof bridge.authenticate !== 'function') {
+          resolve(true);
+          return;
+        }
+        const id = nextConfirm++;
+        confirms.set(id, resolve);
+        try {
+          bridge.authenticate(id, title);
+        } catch {
+          confirms.delete(id);
+          resolve(false);
+        }
+      }),
   };
 }

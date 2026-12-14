@@ -1,0 +1,378 @@
+// End-to-end test of the bot with Uniswap V3 positions on a local anvil chain (no real money). The contracts are
+// the published, compiled Uniswap V3 artifacts (npm packages @uniswap/v3-core, v3-periphery, swap-router-contracts),
+// the same bytecode as on the real chains. Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Contract, ContractFactory, JsonRpcProvider, MaxUint256, NonceManager, Wallet, getAddress, parseUnits, type Signer } from 'ethers';
+import { Chain } from '../src/chain.ts';
+import { readConfig } from '../src/config.ts';
+import { fileDocument } from '../src/files.ts';
+import type { Notifier } from '../src/notify.ts';
+import { Rebalancer } from '../src/rebalancer.ts';
+import { type BotState, StateStore } from '../src/state.ts';
+import { KEYS, TestWallet, deploy } from './deploy.ts';
+
+const BOT = fileURLToPath(new URL('..', import.meta.url));
+const UNI = fileURLToPath(new URL('./.soldeps/node_modules/@uniswap', import.meta.url));
+const ANVIL = process.env.ANVIL ?? 'anvil';
+const PORT = Number(process.env.E2E_PORT ?? 8548);
+const RPC = `http://127.0.0.1:${PORT}`;
+const WORK = mkdtempSync(join(tmpdir(), 'uniswap-e2e-'));
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const FEE = 3000; // 0.3 %, tick spacing 60
+const SPACING = 60;
+
+function uniswapArtifact(path: string): { abi: unknown[]; bytecode: string } {
+  const file = `${UNI}/${path}`;
+  if (!existsSync(file)) throw new Error(`${file} fehlt. Zuerst e2e/vorbereiten.sh ausführen.`);
+  const json = JSON.parse(readFileSync(file, 'utf8'));
+  return { abi: json.abi, bytecode: json.bytecode };
+}
+
+async function deployUniswap(signer: Signer, path: string, args: unknown[]): Promise<Contract> {
+  const art = uniswapArtifact(path);
+  const contract = await new ContractFactory(art.abi as never, art.bytecode, signer).deploy(...args);
+  await contract.waitForDeployment();
+  return contract as unknown as Contract;
+}
+
+// ------------------------------------------------------------------ chain with the Uniswap contracts
+const anvil = spawn(ANVIL, ['--chain-id', '8453', '--port', String(PORT), '--silent'], { stdio: 'ignore' });
+anvil.on('error', (error) => {
+  console.error(`anvil konnte nicht gestartet werden (${error.message}). Ist Foundry installiert?`);
+  process.exit(1);
+});
+process.on('exit', () => anvil.kill());
+const provider = new JsonRpcProvider(RPC, undefined, { staticNetwork: true, pollingInterval: 200, cacheTimeout: -1 });
+for (let i = 0; ; i++) {
+  try {
+    await new JsonRpcProvider(RPC, 8453, { staticNetwork: true }).getBlockNumber();
+    break;
+  } catch {
+    if (i > 100) throw new Error('anvil startet nicht');
+    await sleep(100);
+  }
+}
+
+const deployerWallet = new TestWallet(KEYS[0]!, provider);
+const deployer = new NonceManager(deployerWallet);
+const me = deployerWallet.address;
+const wethToken = await deploy(deployer, 'Mocks', ['Wrapped Ether', 'WETH', 18], {}, 'TestToken');
+const usdcToken = await deploy(deployer, 'Mocks', ['USD Coin', 'USDC', 6], {}, 'TestToken');
+const factory = await deployUniswap(deployer, 'v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json', []);
+const factoryAddress = await factory.getAddress();
+const wethAddress = await wethToken.getAddress();
+// the token descriptor only renders the NFT picture (tokenURI), which the bot never asks for
+const npm = await deployUniswap(
+  deployer,
+  'v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json',
+  [factoryAddress, wethAddress, me],
+);
+const npmAddress = await npm.getAddress();
+// SwapRouter02 also routes Uniswap V2; there is no V2 factory here, the bot only uses the V3 part
+const router = await deployUniswap(
+  deployer,
+  'swap-router-contracts/artifacts/contracts/SwapRouter02.sol/SwapRouter02.json',
+  [me, factoryAddress, npmAddress, wethAddress],
+);
+const routerAddress = await router.getAddress();
+const quoter = await deployUniswap(deployer, 'v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json', [
+  factoryAddress,
+  wethAddress,
+]);
+const quoterAddress = await quoter.getAddress();
+
+// pool WETH/USDC 0.3 % at 3000 USDC per WETH
+const isWethToken0 = BigInt(wethAddress) < BigInt(await usdcToken.getAddress());
+const [token0, token1] = isWethToken0 ? [wethToken, usdcToken] : [usdcToken, wethToken];
+{
+  const human1per0 = isWethToken0 ? 3000 : 1 / 3000;
+  const raw = human1per0 * 10 ** (isWethToken0 ? 6 - 18 : 18 - 6);
+  const sqrtPriceX96 = BigInt(Math.floor(Math.sqrt(raw) * 2 ** 48)) * 2n ** 48n;
+  await (
+    await npm.createAndInitializePoolIfNecessary(await token0.getAddress(), await token1.getAddress(), FEE, sqrtPriceX96)
+  ).wait();
+}
+const poolAddress: string = await factory.getPool(await token0.getAddress(), await token1.getAddress(), FEE);
+const pool = new Contract(
+  poolAddress,
+  uniswapArtifact('v3-core/artifacts/contracts/UniswapV3Pool.sol/UniswapV3Pool.json').abi as never,
+  provider,
+);
+
+const lp = new TestWallet(KEYS[1]!, provider);
+const botA = new TestWallet(KEYS[2]!, provider);
+const trader = new TestWallet(KEYS[3]!, provider);
+const weth = (value: string) => parseUnits(value, 18);
+const usdc = (value: string) => parseUnits(value, 6);
+const amounts = (wethAmount: string, usdcAmount: string): [bigint, bigint] =>
+  isWethToken0 ? [weth(wethAmount), usdc(usdcAmount)] : [usdc(usdcAmount), weth(wethAmount)];
+for (const wallet of [lp, botA, trader]) {
+  const big = wallet !== botA;
+  await (await wethToken.mint(wallet.address, weth(big ? '100000' : '10'))).wait();
+  await (await usdcToken.mint(wallet.address, usdc(big ? '300000000' : '50000'))).wait();
+}
+
+// ------------------------------------------------------------------ helpers
+async function tick(): Promise<number> {
+  return Number((await pool.slot0()).tick);
+}
+
+async function approveMax(token: Contract, signer: Signer, spender: string): Promise<void> {
+  await (await (token.connect(signer) as Contract).approve(spender, MaxUint256)).wait();
+}
+
+async function mintPosition(signer: Wallet, tickLower: number, tickUpper: number, [amount0, amount1]: [bigint, bigint]) {
+  await approveMax(token0, signer, npmAddress);
+  await approveMax(token1, signer, npmAddress);
+  const receipt = await (
+    await (npm.connect(signer) as Contract).mint({
+      token0: await token0.getAddress(),
+      token1: await token1.getAddress(),
+      fee: FEE,
+      tickLower,
+      tickUpper,
+      amount0Desired: amount0,
+      amount1Desired: amount1,
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: signer.address,
+      deadline: 2n ** 40n,
+    })
+  ).wait();
+  for (const log of receipt.logs) {
+    if (log.address === npmAddress && log.topics[0] === TRANSFER && log.topics.length === 4 && BigInt(log.topics[1]) === 0n) {
+      return BigInt(log.topics[3]);
+    }
+  }
+  throw new Error('keine Positions-ID');
+}
+
+function sqrtAtTick(t: number): bigint {
+  return BigInt(Math.floor(Math.sqrt(1.0001 ** t) * 2 ** 48)) * 2n ** 48n;
+}
+
+/** Moves the pool price to `target` with one big trade through SwapRouter02 (the price limit stops it there). */
+async function moveTo(target: number): Promise<void> {
+  const current = await tick();
+  const zeroForOne = target < current;
+  const [tokenIn, tokenOut] = zeroForOne ? [token0, token1] : [token1, token0];
+  await approveMax(tokenIn, trader, routerAddress);
+  const params = {
+    tokenIn: await tokenIn.getAddress(),
+    tokenOut: await tokenOut.getAddress(),
+    fee: FEE,
+    recipient: trader.address,
+    amountIn: (await tokenIn.symbol()) === 'WETH' ? weth('50000') : usdc('150000000'),
+    amountOutMinimum: 0n,
+    sqrtPriceLimitX96: sqrtAtTick(target),
+  };
+  await (await (router.connect(trader) as Contract).exactInputSingle(params)).wait();
+  console.log(`Preis bewegt: Tick ${current} -> ${await tick()}`);
+}
+
+async function balances(address: string): Promise<[bigint, bigint]> {
+  return [await token0.balanceOf(address), await token1.balanceOf(address)];
+}
+
+async function positionOf(id: bigint) {
+  const p = await npm.positions(id);
+  return { fee: Number(p.fee), tickLower: Number(p.tickLower), tickUpper: Number(p.tickUpper), liquidity: p.liquidity as bigint };
+}
+
+/** Value of a position plus extra tokens, in token1 units at the current price (floats). */
+async function value(id: bigint | undefined, extra0: bigint, extra1: bigint): Promise<number> {
+  const sp = Number((await pool.slot0()).sqrtPriceX96) / 2 ** 96;
+  let amount0 = Number(extra0);
+  let amount1 = Number(extra1);
+  if (id !== undefined) {
+    const p = await positionOf(id);
+    const sa = Math.sqrt(1.0001 ** p.tickLower);
+    const sb = Math.sqrt(1.0001 ** p.tickUpper);
+    const s = Math.min(Math.max(sp, sa), sb);
+    amount0 += (Number(p.liquidity) * (sb - s)) / (s * sb);
+    amount1 += Number(p.liquidity) * (s - sa);
+  }
+  return amount0 * sp * sp + amount1;
+}
+
+function readState(file: string): BotState {
+  return JSON.parse(readFileSync(file, 'utf8')) as BotState;
+}
+
+function env(extra: Record<string, string>): Record<string, string> {
+  return {
+    RPC_URL: RPC,
+    DEX: 'uniswap-v3',
+    TESTMODUS: 'nein',
+    WARTEZEIT_SEKUNDEN: '0',
+    PRUEF_INTERVALL_SEKUNDEN: '5',
+    POSITION_MANAGER_ADRESSE: npmAddress,
+    ROUTER_ADRESSE: routerAddress,
+    QUOTER_ADRESSE: quoterAddress,
+    ENV_DATEI: join(WORK, 'keine.env'),
+    ...extra,
+  };
+}
+
+function notifier(prefix: string, lines: string[]): Notifier {
+  const push = (kind: string, message: string) => {
+    lines.push(message);
+    console.log(`  [${prefix}${kind}] ${message.replace(/\n/g, '\n    ')}`);
+  };
+  return { log: (m) => push('', m), warn: (m) => push(' WARNUNG', m), notify: async (m) => push(' MELDUNG', m) };
+}
+
+async function inProcessBot(prefix: string, key: string, extraEnv: Record<string, string>, lines: string[]): Promise<Rebalancer> {
+  const cfg = readConfig(env({ PRIVATE_KEY: key, ...extraEnv }));
+  const p = new JsonRpcProvider(RPC, undefined, { staticNetwork: true, pollingInterval: 100, cacheTimeout: -1 });
+  const wallet = new Wallet(key, p);
+  const out = notifier(prefix, lines);
+  const bot = new Rebalancer(cfg, new Chain(p, wallet, 8453n, out.log), new StateStore(fileDocument(cfg.stateFile)), out, wallet.address);
+  await bot.init();
+  return bot;
+}
+
+/** Runs the real start command (npm start / npm run status) as a separate process. */
+async function runCli(prefix: string, args: string[], extraEnv: Record<string, string>, until?: () => boolean) {
+  const child = spawn(join(BOT, 'node_modules', '.bin', 'tsx'), ['src/index.ts', ...args], {
+    cwd: BOT,
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env(extraEnv) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  const onData = (chunk: Buffer) => {
+    output += chunk.toString();
+    for (const line of chunk.toString().split('\n')) if (line.trim()) console.log(`  [${prefix}] ${line}`);
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  if (until) {
+    const started = Date.now();
+    while (!until() && child.exitCode === null) {
+      if (Date.now() - started > 180_000) {
+        child.kill('SIGKILL');
+        throw new Error(`${prefix}: Zeitüberschreitung`);
+      }
+      await sleep(250);
+    }
+    child.kill('SIGINT');
+  }
+  return { code: await exited, output };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const results: string[] = [];
+function ok(message: string): void {
+  results.push(`✔ ${message}`);
+  console.log(`✔ ${message}`);
+}
+
+// ------------------------------------------------------------------ market liquidity
+{
+  const start = await tick();
+  const [lower, upper] = [Math.floor((start - 30_000) / SPACING) * SPACING, Math.floor((start + 30_000) / SPACING) * SPACING];
+  await mintPosition(lp, lower, upper, amounts('2000', '6000000'));
+}
+
+// ================================================================== U1: rebalance with the real start command
+console.log('\n=== U1: Uniswap-Position, Preis steigt über den Bereich (echtes Startkommando) ===');
+const stateFile = join(WORK, 'u.json');
+let foreign: [bigint, bigint];
+let current: bigint;
+{
+  const base = Math.floor((await tick()) / SPACING) * SPACING;
+  const id = await mintPosition(botA, base - 600, base + 600, amounts('1', '3000'));
+  foreign = await balances(botA.address);
+  // trading fees for the position while it is in range
+  for (let i = 0; i < 2; i++) {
+    await moveTo(base + 500);
+    await moveTo(base - 500);
+  }
+  await moveTo(base + 600 + 300);
+
+  const extra = { ZUSTAND_DATEI: stateFile, POSITION_ID: id.toString() };
+  const run = await runCli('U1-start', [], { ...extra, PRIVATE_KEY: KEYS[2]! }, () => {
+    const state = existsSync(stateFile) ? readState(stateFile) : undefined;
+    return state?.history.length === 1 && !state.rebalance;
+  });
+  assert.equal(run.code, 0, 'Bot muss nach Strg+C sauber beenden');
+  assert.ok(!run.output.includes('Quoter nicht verfügbar'), 'QuoterV2 muss antworten');
+
+  const state = readState(stateFile);
+  current = BigInt(state.tokenId!);
+  assert.notEqual(current, id);
+  assert.equal((await positionOf(id)).liquidity, 0n, 'alte Position muss leer sein');
+  assert.equal(getAddress(await npm.ownerOf(current)), botA.address, 'neue Position liegt im Wallet (kein Gauge)');
+  const p = await positionOf(current);
+  assert.equal(p.fee, FEE, 'gleiche Gebührenstufe, gleicher Pool');
+  const now = await tick();
+  assert.ok(p.tickLower <= now && now < p.tickUpper, 'neuer Bereich muss den Preis enthalten');
+  assert.equal(p.tickUpper - p.tickLower, 1200, 'Breite bleibt gleich');
+  assert.equal(Math.abs(p.tickLower % SPACING), 0, 'Ticks auf dem Raster der Gebührenstufe');
+  const after = await balances(botA.address);
+  assert.equal(after[0] - foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+  assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+  const rest = await value(undefined, BigInt(state.leftover0), BigInt(state.leftover1));
+  const total = await value(current, BigInt(state.leftover0), BigInt(state.leftover1));
+  console.log(`  Rest im Wallet: ${((rest / total) * 100).toFixed(3)} % des Werts`);
+  assert.ok(rest / total < 0.01, 'Rest unter 1 %');
+  assert.ok(run.output.includes('Uniswap'), 'Meldungen nennen Uniswap');
+  ok(`U1: abziehen, einsammeln, über SwapRouter02 tauschen, neu anlegen (0,3 %): #${id} -> #${current}, Rest unter 1 %`);
+  ok('U1: Startkommando mit DEX=uniswap-v3, fremdes Guthaben unangetastet, sauberes Beenden');
+}
+
+// ================================================================== U2: compound
+console.log('\n=== U2: Compound einer Uniswap-Position (Gebühren wieder einzahlen) ===');
+{
+  const before = await positionOf(current);
+  const mid = Math.round((before.tickLower + before.tickUpper) / 2);
+  for (let i = 0; i < 3; i++) {
+    await moveTo(mid + 400);
+    await moveTo(mid - 400);
+  }
+  await moveTo(mid);
+  const lines: string[] = [];
+  const bot = await inProcessBot('U2', KEYS[2]!, { ZUSTAND_DATEI: stateFile }, lines);
+  bot.requestCompound();
+  await bot.tick();
+  const state = readState(stateFile);
+  assert.equal(state.rebalance, undefined, 'Compound muss in einem Durchlauf fertig sein');
+  assert.equal(state.tokenId, current.toString(), 'Compound behält die Position');
+  assert.equal(state.history.at(-1)?.kind, 'compound');
+  const after = await positionOf(current);
+  assert.ok(after.liquidity > before.liquidity, 'Liquidität muss gestiegen sein');
+  assert.equal(after.tickLower, before.tickLower);
+  assert.equal(after.tickUpper, before.tickUpper);
+  const wallet = await balances(botA.address);
+  assert.equal(wallet[0] - foreign[0], BigInt(state.leftover0), 'Reste stimmen (token0)');
+  assert.equal(wallet[1] - foreign[1], BigInt(state.leftover1), 'Reste stimmen (token1)');
+  const view = bot.status().position!;
+  assert.equal(view.feeTier, FEE, 'Ansicht zeigt die Gebührenstufe');
+  assert.equal(view.hasGauge, false);
+  assert.equal(view.apr?.feesOnly, true, 'APR nur aus Gebühren');
+  ok(`U2: Gebühren eingesammelt, getauscht und in #${current} eingezahlt (Liquidität +${((Number(after.liquidity) / Number(before.liquidity) - 1) * 100).toFixed(3)} %)`);
+}
+
+// ================================================================== U3: status, position found by pool
+console.log('\n=== U3: Statusabfrage, Position über POOL_ADRESSE gefunden ===');
+{
+  await moveTo((await positionOf(current)).tickLower - 200);
+  const other = join(WORK, 'u3.json');
+  const run = await runCli('U3-status', ['--einmal'], { ZUSTAND_DATEI: other, POOL_ADRESSE: poolAddress, PRIVATE_KEY: KEYS[2]! });
+  assert.equal(run.code, 0);
+  assert.ok(run.output.includes(`#${current}`), 'findet die Position über den Pool');
+  assert.ok(run.output.includes('TESTMODUS') && run.output.includes('Liquidität abziehen'), 'zeigt den Plan');
+  ok('U3: Statusabfrage findet die Uniswap-Position über den Pool und zeigt den Plan, sendet nichts');
+}
+
+console.log(`\nAlle Uniswap-Szenarien bestanden:\n${results.join('\n')}`);
+process.exit(0);

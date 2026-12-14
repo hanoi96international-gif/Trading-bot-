@@ -7,6 +7,7 @@ import {
   applyGlobalPatch,
   applySlotPatch,
   defaultSettings,
+  dexChainIds,
   knownChainIds,
   loadSettings,
   maxGasOf,
@@ -17,6 +18,8 @@ import {
   rpcUrlOf,
   saveSettings,
   slotConfig,
+  slotContracts,
+  slotDex,
 } from '../src/app/settings.ts';
 
 const CONTRACTS = {
@@ -206,4 +209,25 @@ test('waiting time: minutes of 1.2.3 become seconds, the old default 5 min becom
   assert.equal(slot.waitSeconds, 45);
   assert.throws(() => applySlotPatch(slot, { waitSeconds: '-1' }), ValidationError);
   assert.throws(() => applySlotPatch(slot, { waitMinutes: '5' }), ValidationError);
+});
+
+test('Uniswap positions: own slot id per DEX, the contracts of the DEX on the slot chain', () => {
+  const aero = newSlot('8453', '7');
+  const uni = newSlot('8453', '7', 'uniswap-v3');
+  assert.equal(aero.id, 'pos-8453-7', 'Aero keeps the ids of older versions');
+  assert.equal(uni.id, 'pos-uniswap-v3-8453-7');
+  assert.equal(slotDex(aero), 'aero');
+  assert.equal(slotDex(uni), 'uniswap-v3');
+  assert.equal(slotContracts(aero, CONTRACTS).positionManager, CONTRACTS.positionManager);
+  assert.equal(slotContracts(uni, CONTRACTS).positionManager, '0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1');
+  assert.equal(slotContracts({ ...uni, chainId: '1' }, CONTRACTS).swapRouter, '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45');
+  // a chain without Uniswap in the app: no contracts, the bot then reports a missing position manager
+  assert.equal(slotContracts({ ...uni, chainId: '57073' }, CONTRACTS).positionManager, '');
+  const settings = defaultSettings();
+  assert.deepEqual(dexChainIds(settings, 'uniswap-v3', CONTRACTS).sort(), ['1', '10', '42161', '8453']);
+  assert.deepEqual(dexChainIds(settings, 'aero', CONTRACTS), knownChainIds(settings));
+  const config = slotConfig(settings, uni, CONTRACTS);
+  assert.equal(config.dex, 'uniswap-v3');
+  assert.equal(config.positionManager, '0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1');
+  assert.equal(config.quoter, '0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a');
 });

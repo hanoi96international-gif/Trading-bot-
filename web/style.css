@@ -941,14 +941,23 @@ body.modal .tabbar {
 }
 
 /* pool finder */
+.pool-search {
+  margin: 10px 0 2px;
+}
+
 .pool-filters {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 10px;
+}
+
+.pool-filters .field {
+  margin: 6px 0;
 }
 
 .pool-filters select {
   width: 100%;
+  min-width: 0;
 }
 
 .check {
@@ -956,6 +965,11 @@ body.modal .tabbar {
   align-items: center;
   gap: 8px;
   margin: 8px 0;
+}
+
+.check input {
+  width: auto;
+  flex: none;
 }
 
 .pool-list {
@@ -969,13 +983,186 @@ body.modal .tabbar {
 
 .pool-list .pool {
   background: var(--card2);
-  border-radius: 10px;
-  padding: 8px 10px;
+  border-radius: 12px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 6px;
 }
 
-.pool-list .badge {
-  margin-left: 6px;
+.pool-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pool-rank {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pool-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.pool-apr {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 18px;
+  line-height: 1.15;
+}
+
+.pool-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pool-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  font-size: 13px;
+}
+
+.pool-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pool-actions .link {
+  margin-left: auto;
+}
+
+.small-button {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------------ wallet */
+
+.tab-label {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.wallet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wallet-head h2 {
+  margin: 0;
+}
+
+.wallet-total {
+  margin-top: 8px;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+}
+
+.wallet-total + p {
+  margin-top: 0;
+}
+
+.wallet-actions button {
+  flex: 1;
+}
+
+.wallet-tokens {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.wallet-token {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.wallet-amount,
+.wallet-usd {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-usd {
+  min-width: 64px;
+}
+
+.wallet-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.qr {
+  width: min(240px, 70vw);
+  margin: 4px auto 8px;
+  background: #ffffff;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.mono {
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+}
+
+.center {
+  text-align: center;
+}
+
+.address-groups {
+  font-size: 15px;
+  line-height: 1.6;
+  word-spacing: 2px;
+}
+
+.row-input {
+  display: flex;
+  gap: 8px;
+}
+
+.row-input input {
+  flex: 1;
+}
+
+.dialog p.big {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
 }

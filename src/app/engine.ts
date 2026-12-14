@@ -2,7 +2,9 @@
 // each chain has its own connection and its own nonce sequence of the one wallet.
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
 import { Contract, type JsonRpcApiProvider, Wallet, formatEther, getAddress, parseEther } from 'ethers';
-import { ERC20_ABI, FACTORY_ABI, POOL_ABI, POSITION_MANAGER_ABI } from '../abis.ts';
+import { COMMON_POOL_ABI, ERC20_ABI } from '../abis.ts';
+import { dexAdapter } from '../dex-adapter.ts';
+import { type DexId, dexInfo, isDexId } from '../dexes.ts';
 import { Chain, SendLock, describeError } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { type Config, ConfigError } from '../config.ts';
@@ -20,7 +22,8 @@ import {
   applyChainPatch,
   applyGlobalPatch,
   applySlotPatch,
-  knownChainIds,
+  dexChainIds,
+  dexContractsOn,
   newSlot,
   parseChainId,
   parsePositionId,
@@ -29,6 +32,7 @@ import {
   rpcUrlOf,
   saveSettings,
   slotConfig,
+  slotDex,
   stateKey,
 } from './settings.ts';
 
@@ -202,6 +206,7 @@ const ENDED_KEY = 'beendet';
 const MAX_ENDED = 100;
 
 export interface FoundPosition {
+  dex: DexId;
   chainId: string;
   chainName: string;
   id: string;
@@ -453,21 +458,28 @@ export class Engine {
     return this.connection(chainId).lock;
   }
 
-  /** True if the app manages this position (or a successor of it) on this chain. */
-  manages(chainId: string, positionId: string): boolean {
-    return [...this.slots.values()].some((slot) => slot.settings.chainId === chainId && this.slotTokenIds(slot).includes(positionId));
+  /** True if the app manages this position (or a successor of it) of this DEX on this chain. */
+  manages(chainId: string, positionId: string, dex: DexId = 'aero'): boolean {
+    return [...this.slots.values()].some(
+      (slot) => slotDex(slot.settings) === dex && slot.settings.chainId === chainId && this.slotTokenIds(slot).includes(positionId),
+    );
   }
 
   // ---------------------------------------------------------------- actions from the app
 
-  addPosition(chainInput: unknown, input: unknown): Promise<SlotStatus> {
+  addPosition(chainInput: unknown, input: unknown, dexInput: unknown = 'aero'): Promise<SlotStatus> {
     const chainId = parseChainId(this.opts.settings, chainInput);
     const positionId = parsePositionId(input);
-    return this.exclusive(() => this.add(chainId, positionId));
+    if (!isDexId(dexInput)) throw new ValidationError('Unbekannte DEX.');
+    const dex = dexInput;
+    if (!dexChainIds(this.opts.settings, dex, this.opts.contracts).includes(chainId)) {
+      throw new ValidationError(`${dexInfo(dex).name} unterstützt die App auf ${chainLabel(chainId)} nicht.`);
+    }
+    return this.exclusive(() => this.add(chainId, positionId, dex));
   }
 
-  private async add(chainId: string, positionId: string): Promise<SlotStatus> {
-    if (this.manages(chainId, positionId)) {
+  private async add(chainId: string, positionId: string, dex: DexId): Promise<SlotStatus> {
+    if (this.manages(chainId, positionId, dex)) {
       throw new ValidationError(`Position #${positionId} auf ${chainLabel(chainId)} wird schon verwaltet.`);
     }
     const conn = this.connection(chainId);
@@ -476,7 +488,7 @@ export class Engine {
         throw new ValidationError(`Keine Verbindung zu ${chainLabel(chainId)} (${describeError(error)}). Prüfe die RPC-URL.`);
       });
     }
-    const settings = newSlot(chainId, positionId);
+    const settings = newSlot(chainId, positionId, dex);
     const storage = this.opts.platform.storage;
     storage.remove(stateKey(settings.id)); // left over from an earlier entry of the same position
     const slot = this.createSlot(settings);
@@ -672,12 +684,12 @@ export class Engine {
    * Positions of the wallet with liquidity that are not staked (staked ones belong to the gauge), on all chains.
    * `failed`: chains that could not be asked.
    */
-  async findPositions(): Promise<{ found: FoundPosition[]; failed: string[] }> {
+  async findPositions(dex: DexId = 'aero'): Promise<{ found: FoundPosition[]; failed: string[] }> {
     const found: FoundPosition[] = [];
     const failed: string[] = [];
-    for (const chainId of knownChainIds(this.opts.settings)) {
+    for (const chainId of dexChainIds(this.opts.settings, dex, this.opts.contracts)) {
       try {
-        found.push(...(await this.findOn(chainId)));
+        found.push(...(await this.findOn(chainId, dex)));
       } catch {
         failed.push(chainLabel(chainId));
       }
@@ -685,7 +697,7 @@ export class Engine {
     return { found, failed };
   }
 
-  private async findOn(chainId: string): Promise<FoundPosition[]> {
+  private async findOn(chainId: string, dex: DexId): Promise<FoundPosition[]> {
     const conn = this.connection(chainId);
     // connecting replaces the provider of the bots: never in the middle of a cycle
     if (!conn.provider) {
@@ -694,10 +706,13 @@ export class Engine {
       });
     }
     const provider = conn.provider!;
-    const npm = new Contract(this.opts.contracts.positionManager, POSITION_MANAGER_ABI, provider);
+    const adapter = dexAdapter(dex);
+    const npmAddress = dexContractsOn(dex, chainId, this.opts.contracts).positionManager;
+    if (!npmAddress || (await provider.getCode(npmAddress)) === '0x') return [];
+    const npm = new Contract(npmAddress, adapter.positionManagerAbi, provider);
     const count = Number(await npm.balanceOf(this.address));
     if (!count) return [];
-    const factory = new Contract(getAddress(await npm.factory()), FACTORY_ABI, provider);
+    const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
     const symbols = new Map<string, string>();
     const symbol = async (address: string) => {
       if (!symbols.has(address)) {
@@ -715,16 +730,17 @@ export class Engine {
     // every rebalance leaves an empty NFT behind: look at the newest first (they are appended at the end)
     for (let index = count - 1; index >= Math.max(0, count - 100); index--) {
       const tokenId: bigint = await npm.tokenOfOwnerByIndex(this.address, index);
-      if (this.manages(chainId, tokenId.toString())) continue;
+      if (this.manages(chainId, tokenId.toString(), dex)) continue;
       const position = await npm.positions(tokenId);
       if (position.liquidity === 0n) continue;
       const pool = new Contract(
-        getAddress(await factory.getPool(position.token0, position.token1, position.tickSpacing)),
-        POOL_ABI,
+        getAddress(await factory.getPool(position.token0, position.token1, adapter.positionKey(position))),
+        COMMON_POOL_ABI,
         provider,
       );
       const slot0 = await pool.slot0();
       found.push({
+        dex,
         chainId,
         chainName: chainLabel(chainId),
         id: tokenId.toString(),

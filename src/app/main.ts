@@ -4,6 +4,7 @@ import { BrowserWallet } from './browser-wallet.ts';
 import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
 import { type CycleHost, CycleDriver, Engine, LogBuffer } from './engine.ts';
 import { chainLabel } from '../chains.ts';
+import type { DexId } from '../dexes.ts';
 import { type AppSettings, defaultSettings, knownChainIds, loadContracts, loadSettings, saveSettings, stateKey } from './settings.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { AppUi, errorText } from './ui.ts';
@@ -129,6 +130,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const poolFinder = new PoolFinder(platform, () => ui.update());
   const ui = new AppUi(root, {
     poolFinder,
+    contracts,
     platform,
     settings,
     log,
@@ -161,15 +163,15 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     },
   });
 
-  // ---------------------------------------------------------------- browser (aero.xyz)
+  // ---------------------------------------------------------------- browser (aero.xyz, app.uniswap.org)
 
   /** A position the user opened in the browser: into the app, then the dialog asks how the bot should manage it. */
-  const adoptMinted = async (chainId: string, tokenId: string) => {
+  const adoptMinted = async (chainId: string, tokenId: string, dex: DexId) => {
     for (let attempt = 1; ; attempt++) {
       const current = engine;
-      if (!current || current.manages(chainId, tokenId)) return;
+      if (!current || current.manages(chainId, tokenId, dex)) return;
       try {
-        const slot = await current.addPosition(chainId, tokenId);
+        const slot = await current.addPosition(chainId, tokenId, dex);
         platform.toast(`Position #${tokenId} (${slot.chainName}) ist jetzt in der App. Lege dort fest, wie sie rebalanced wird.`);
         ui.newPosition(slot.id);
         return;
@@ -210,7 +212,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     contracts,
     post: platform.post,
     confirm: (request) => platform.walletConfirm(request),
-    minted: (chainId, tokenId) => void adoptMinted(chainId, tokenId),
+    minted: (chainId, tokenId, dex) => void adoptMinted(chainId, tokenId, dex),
     checked: markChecked,
     log: (text, warning) => {
       log.push(warning ? 'warnung' : 'info', undefined, text);

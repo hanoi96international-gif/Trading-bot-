@@ -1,0 +1,368 @@
+// The wallet part of the app: balances on all chains, and sending coins or tokens to another address. Every
+// transfer is shown in full and confirmed by the user (and, with the app lock, by fingerprint or PIN) before it
+// is signed.
+import { Contract, Interface, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
+import { ERC20_ABI } from '../abis.ts';
+import { chainInfo, chainLabel } from '../chains.ts';
+import { PriceOracle, factoryContract, knownTokens } from '../prices.ts';
+import type { Engine } from './engine.ts';
+import { type PostFn, PostRpcProvider } from './platform.ts';
+import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+
+export interface WalletToken {
+  chainId: string;
+  /** Contract of the token; undefined for the coin the chain pays gas in. */
+  address?: string;
+  symbol: string;
+  decimals: number;
+  amount: bigint;
+  /** Dollar value, if a price is known. */
+  usd?: number;
+}
+
+export interface WalletBalances {
+  /** Tokens with a balance, the most valuable first. */
+  tokens: WalletToken[];
+  totalUsd: number;
+  /** Chains that could not be read (names). */
+  failed: string[];
+  updatedAt: number;
+}
+
+export interface SendRequest {
+  chainId: string;
+  /** Token contract, or undefined for the gas coin. */
+  token?: string;
+  to: string;
+  /** Amount in whole tokens, as typed ("0,5" or "0.5"). */
+  amount: string;
+}
+
+export interface SendPlan {
+  chainId: string;
+  token?: string;
+  symbol: string;
+  decimals: number;
+  to: string;
+  amount: bigint;
+  gasLimit: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  /** Lines for the confirmation: what is sent where, and the highest gas cost. */
+  lines: string[];
+  warnings: string[];
+}
+
+export class SendError extends Error {}
+
+interface Hooks {
+  engine(): Engine | undefined;
+  settings: AppSettings;
+  contracts: ContractSettings;
+  post: PostFn;
+}
+
+const erc20 = new Interface(ERC20_ABI);
+const TRANSFER_ABI = ['function transfer(address to, uint256 amount) returns (bool)'];
+const transferIface = new Interface(TRANSFER_ABI);
+const NPM_FACTORY_ABI = ['function factory() view returns (address)'];
+
+export class WalletHome {
+  private readonly providers = new Map<string, { url: string; provider: PostRpcProvider }>();
+  private readonly oracles = new Map<string, Promise<PriceOracle | undefined>>();
+  private readonly tokenInfo = new Map<string, { symbol: string; decimals: number } | null>();
+
+  constructor(private readonly hooks: Hooks) {}
+
+  /**
+   * Balances of the wallet: the gas coin, wrapped ETH and the stablecoins the app knows, and the tokens of the
+   * positions (`extra`, per chain). Tokens with nothing in the wallet are left out.
+   */
+  async balances(chainIds: string[], extra: Map<string, string[]> = new Map()): Promise<WalletBalances> {
+    const engine = this.requireEngine();
+    const failed: string[] = [];
+    const lists = await Promise.all(
+      chainIds.map(async (chainId) => {
+        try {
+          return await this.chainBalances(engine.address, chainId, extra.get(chainId) ?? []);
+        } catch {
+          failed.push(chainLabel(chainId));
+          return [];
+        }
+      }),
+    );
+    const tokens = lists.flat().sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
+    return { tokens, totalUsd: tokens.reduce((sum, token) => sum + (token.usd ?? 0), 0), failed, updatedAt: Date.now() };
+  }
+
+  private async chainBalances(account: string, chainId: string, extra: string[]): Promise<WalletToken[]> {
+    const provider = this.provider(chainId);
+    const info = chainInfo(chainId);
+    const out: WalletToken[] = [];
+    const native = await provider.getBalance(account);
+    const oracle = await this.oracle(chainId);
+    if (native > 0n) {
+      const weth = oracle?.gasWethAddress;
+      const price = weth ? await oracle!.usd(weth).catch(() => undefined) : undefined;
+      out.push({
+        chainId,
+        symbol: info?.gasSymbol ?? 'ETH',
+        decimals: 18,
+        amount: native,
+        usd: price === undefined ? undefined : Number(formatUnits(native, 18)) * price,
+      });
+    }
+    const addresses = [...new Set([...knownTokens(chainId), ...extra.map((address) => getAddress(address))])];
+    // a token that does not exist on this chain (or answers strangely) is skipped
+    const metas = await Promise.all(addresses.map((address) => this.token(chainId, address).catch(() => null)));
+    const known = addresses.flatMap((address, index) => (metas[index] ? [{ address, ...metas[index]! }] : []));
+    // stablecoins and WETH among them are price anchors (test chains have their own tokens)
+    oracle?.learn(known);
+    const found = await Promise.all(
+      known.map(async ({ address, symbol, decimals }) => {
+        try {
+          const amount = (await new Contract(address, ERC20_ABI, provider).balanceOf(account)) as bigint;
+          if (amount === 0n) return undefined;
+          const price = oracle ? await oracle.usd(address).catch(() => undefined) : undefined;
+          const token: WalletToken = { chainId, address, symbol, decimals, amount };
+          if (price !== undefined) token.usd = Number(formatUnits(amount, decimals)) * price;
+          return token;
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    for (const token of found) if (token) out.push(token);
+    return out;
+  }
+
+  /**
+   * Checks a transfer and works out its gas: nothing is signed yet. Refuses what would lose the tokens (to the
+   * zero address or to the token contract itself) and what the wallet cannot pay.
+   */
+  async prepareSend(request: SendRequest): Promise<SendPlan> {
+    const engine = this.requireEngine();
+    const { chainId } = request;
+    const provider = this.provider(chainId);
+    const info = chainInfo(chainId);
+    const gasSymbol = info?.gasSymbol ?? 'ETH';
+    const text = request.to.trim();
+    if (!isAddress(text)) throw new SendError('Die Empfängeradresse ist ungültig (0x und 40 Zeichen).');
+    let to: string;
+    try {
+      to = getAddress(text);
+    } catch {
+      throw new SendError('Die Prüfsumme der Empfängeradresse stimmt nicht (Groß-/Kleinschreibung). Bitte die Adresse neu kopieren.');
+    }
+    if (to === ZeroAddress) throw new SendError('An die Null-Adresse gesendete Token sind verloren.');
+    if (to === engine.address) throw new SendError('Das ist die eigene Adresse der Wallet.');
+    const token = request.token ? getAddress(request.token) : undefined;
+    if (token && to === token) throw new SendError('Das ist die Adresse des Tokens selbst: dorthin gesendete Token sind verloren.');
+    const meta = token ? await this.token(chainId, token) : { symbol: gasSymbol, decimals: 18 };
+    if (!meta) throw new SendError('Den Token kennt die Chain nicht.');
+    let amount: bigint;
+    try {
+      amount = parseUnits(request.amount.trim().replace(/\s/g, '').replace(',', '.'), meta.decimals);
+    } catch {
+      throw new SendError(`Der Betrag ist keine Zahl mit höchstens ${meta.decimals} Nachkommastellen.`);
+    }
+    if (amount <= 0n) throw new SendError('Der Betrag muss größer als 0 sein.');
+
+    const [native, { tip, maxFee }, code] = await Promise.all([
+      provider.getBalance(engine.address),
+      this.fees(provider),
+      provider.getCode(to),
+    ]);
+    let gasLimit: bigint;
+    if (token) {
+      const balance = (await new Contract(token, ERC20_ABI, provider).balanceOf(engine.address)) as bigint;
+      if (amount > balance) {
+        throw new SendError(`So viel ${meta.symbol} hat die Wallet nicht (${formatAmount(balance, meta.decimals)} ${meta.symbol}).`);
+      }
+      const data = transferIface.encodeFunctionData('transfer', [to, amount]);
+      try {
+        gasLimit = (BigInt(await provider.send('eth_estimateGas', [{ from: engine.address, to: token, data }])) * 13n) / 10n;
+      } catch (error) {
+        throw new SendError(`Die Überweisung würde fehlschlagen: ${shortError(error)}`);
+      }
+      if (gasLimit * maxFee > native) {
+        throw new SendError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
+      }
+    } else {
+      gasLimit = await this.nativeGas(provider, engine.address, to, code, amount);
+      if (amount + gasLimit * maxFee > native) {
+        throw new SendError(
+          `So viel ${gasSymbol} hat die Wallet nicht, mit Gas (${formatAmount(native, 18)} ${gasSymbol}; „Max“ zieht das Gas ab).`,
+        );
+      }
+    }
+    const warnings: string[] = [];
+    if (code !== '0x') {
+      warnings.push(
+        `Der Empfänger ist ein Vertrag (zum Beispiel eine Börse oder ein Smart-Wallet). Prüfe, ob er ${meta.symbol} auf ${chainLabel(chainId)} annimmt.`,
+      );
+    }
+    return {
+      chainId,
+      token,
+      symbol: meta.symbol,
+      decimals: meta.decimals,
+      to,
+      amount,
+      gasLimit,
+      maxFeePerGas: maxFee,
+      maxPriorityFeePerGas: tip,
+      lines: [
+        `${formatAmount(amount, meta.decimals)} ${meta.symbol} senden`,
+        `An: ${to}`,
+        `Netzwerk: ${chainLabel(chainId)}`,
+        `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`,
+      ],
+      warnings,
+    };
+  }
+
+  /**
+   * Largest amount of the gas coin that can be sent to `to` (an address typed so far, or empty): the balance minus
+   * the highest gas of the transfer as prepareSend works it out, plus a quarter for a rising base fee.
+   */
+  async maxNative(chainId: string, to = ''): Promise<string> {
+    const engine = this.requireEngine();
+    const provider = this.provider(chainId);
+    const target = isAddress(to.trim()) ? getAddress(to.trim().toLowerCase()) : undefined;
+    const [native, { maxFee }, code] = await Promise.all([
+      provider.getBalance(engine.address),
+      this.fees(provider),
+      target ? provider.getCode(target) : Promise.resolve('0x'),
+    ]);
+    const gas = target ? await this.nativeGas(provider, engine.address, target, code, 1n).catch(() => 21_000n) : 21_000n;
+    const reserve = (gas * maxFee * 5n) / 4n;
+    return formatUnits(native > reserve ? native - reserve : 0n, 18);
+  }
+
+  /** Tip and highest fee per gas: twice the base fee of the last block plus the tip the node suggests. */
+  private async fees(provider: PostRpcProvider): Promise<{ tip: bigint; maxFee: bigint }> {
+    const block = await provider.getBlock('latest');
+    let tip: bigint;
+    try {
+      tip = BigInt(await provider.send('eth_maxPriorityFeePerGas', []));
+    } catch {
+      tip = 1_000_000n; // 0.001 gwei
+    }
+    return { tip, maxFee: (block?.baseFeePerGas ?? 0n) * 2n + tip };
+  }
+
+  /** Gas of sending the coin: 21,000 to a wallet, the estimate with room to a contract (smart wallet, exchange). */
+  private async nativeGas(provider: PostRpcProvider, from: string, to: string, code: string, amount: bigint): Promise<bigint> {
+    if (code === '0x') return 21_000n;
+    try {
+      const estimate = BigInt(await provider.send('eth_estimateGas', [{ from, to, value: `0x${amount.toString(16)}` }]));
+      return (estimate * 13n) / 10n;
+    } catch (error) {
+      throw new SendError(`Der Vertrag nimmt die Überweisung nicht an: ${shortError(error)}`);
+    }
+  }
+
+  /** Signs and sends a prepared transfer (after the user confirmed it). Returns the hash. */
+  async send(plan: SendPlan): Promise<string> {
+    const engine = this.requireEngine();
+    const provider = this.provider(plan.chainId);
+    const signer = engine.signerOn(provider);
+    return engine.sendLock(plan.chainId).run(async () => {
+      const nonce = await provider.getTransactionCount(engine.address, 'pending');
+      const raw = await signer.signTransaction({
+        type: 2,
+        chainId: BigInt(plan.chainId),
+        nonce,
+        to: plan.token ?? plan.to,
+        value: plan.token ? 0n : plan.amount,
+        data: plan.token ? transferIface.encodeFunctionData('transfer', [plan.to, plan.amount]) : '0x',
+        gasLimit: plan.gasLimit,
+        maxFeePerGas: plan.maxFeePerGas,
+        maxPriorityFeePerGas: plan.maxPriorityFeePerGas,
+      });
+      const hash = Transaction.from(raw).hash!;
+      try {
+        await provider.send('eth_sendRawTransaction', [raw]);
+      } catch (error) {
+        if (!/already known|known transaction/i.test(shortError(error))) throw new SendError(`Senden fehlgeschlagen: ${shortError(error)}`);
+      }
+      return hash;
+    });
+  }
+
+  /** Waits for the transfer to be mined: true if it went through. */
+  async confirmed(chainId: string, hash: string, timeoutMs = 10 * 60_000): Promise<boolean | undefined> {
+    const provider = this.provider(chainId);
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
+      if (receipt) return receipt.status === 1;
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+    return undefined;
+  }
+
+  private async token(chainId: string, address: string): Promise<{ symbol: string; decimals: number } | null> {
+    const key = `${chainId}:${address}`;
+    if (this.tokenInfo.has(key)) return this.tokenInfo.get(key)!;
+    const provider = this.provider(chainId);
+    if ((await provider.getCode(address)) === '0x') {
+      this.tokenInfo.set(key, null);
+      return null;
+    }
+    const contract = new Contract(address, erc20.fragments, provider);
+    const [symbol, decimals] = await Promise.all([contract.symbol(), contract.decimals()]);
+    const meta = { symbol: String(symbol), decimals: Number(decimals) };
+    this.tokenInfo.set(key, meta);
+    return meta;
+  }
+
+  /** Dollar prices from the Aero pools of the chain (none where Aero has no position manager). */
+  private oracle(chainId: string): Promise<PriceOracle | undefined> {
+    let oracle = this.oracles.get(chainId);
+    if (!oracle) {
+      const provider = this.provider(chainId);
+      oracle = (async () => {
+        try {
+          const npm = new Contract(this.hooks.contracts.positionManager, NPM_FACTORY_ABI, provider);
+          const factory = getAddress(await npm.factory());
+          return new PriceOracle(provider, factoryContract(factory, provider), BigInt(chainId));
+        } catch {
+          this.oracles.delete(chainId);
+          return undefined;
+        }
+      })();
+      this.oracles.set(chainId, oracle);
+    }
+    return oracle;
+  }
+
+  private provider(chainId: string): PostRpcProvider {
+    const url = rpcUrlOf(this.hooks.settings, chainId);
+    const known = this.providers.get(chainId);
+    if (known && known.url === url) return known.provider;
+    known?.provider.destroy();
+    this.oracles.delete(chainId);
+    const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), { fallbacks: rpcFallbacksOf(this.hooks.settings, chainId) });
+    this.providers.set(chainId, { url, provider });
+    return provider;
+  }
+
+  private requireEngine(): Engine {
+    const engine = this.hooks.engine();
+    if (!engine) throw new SendError('Richte zuerst die Wallet in der App ein.');
+    return engine;
+  }
+}
+
+export function formatAmount(value: bigint, decimals: number): string {
+  const number = Number(formatUnits(value, decimals));
+  if (number !== 0 && Math.abs(number) < 0.000001) return '< 0,000001';
+  return number.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
+}
+
+function shortError(error: unknown): string {
+  const e = error as { shortMessage?: string; message?: string; info?: { error?: { message?: string } }; error?: { message?: string } };
+  return e?.info?.error?.message ?? e?.error?.message ?? e?.shortMessage ?? e?.message ?? String(error);
+}

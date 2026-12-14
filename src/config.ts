@@ -1,4 +1,5 @@
 import { getAddress, isAddress } from 'ethers';
+import type { DexId } from './dexes.ts';
 import { parseDecimal } from './numbers.ts';
 
 // Same addresses on every Aero chain (Base, OP Mainnet, Arbitrum, Ethereum, Ink, Robinhood Chain, Arc),
@@ -42,6 +43,8 @@ export interface Config {
   swapPriorityFeeGwei: number;
   /** Token the gauges pay out; known per chain, only needed for test chains. */
   rewardToken?: string;
+  /** DEX of the position (default Aero); position manager, router and quoter above must be its contracts. */
+  dex?: DexId;
 }
 
 export class ConfigError extends Error {}
@@ -80,6 +83,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError('SLIPPAGE_PROZENT muss zwischen 0 und 5 liegen.');
   }
 
+  const dexText = (text(env.DEX) ?? 'aero').toLowerCase();
+  if (dexText !== 'aero' && dexText !== 'uniswap-v3') throw new ConfigError('DEX muss aero oder uniswap-v3 sein.');
+
   const stakeText = (text(env.STAKEN) ?? 'auto').toLowerCase();
   if (stakeText !== 'auto' && stakeText !== 'ja' && stakeText !== 'nein') {
     throw new ConfigError('STAKEN muss auto, ja oder nein sein.');
@@ -103,9 +109,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     telegramToken: text(env.TELEGRAM_BOT_TOKEN),
     telegramChatId: text(env.TELEGRAM_CHAT_ID),
     stateFile: text(env.ZUSTAND_DATEI) ?? 'zustand.json',
-    positionManager: optionalAddress(env.POSITION_MANAGER_ADRESSE, 'POSITION_MANAGER_ADRESSE') ?? AERO_POSITION_MANAGER,
-    swapRouter: optionalAddress(env.ROUTER_ADRESSE, 'ROUTER_ADRESSE') ?? AERO_SWAP_ROUTER,
-    quoter: optionalAddress(env.QUOTER_ADRESSE, 'QUOTER_ADRESSE') ?? AERO_METAQUOTER,
+    // Uniswap's contracts differ per chain: unset, index.ts takes the ones of dexes.ts for the chain of the RPC
+    positionManager:
+      optionalAddress(env.POSITION_MANAGER_ADRESSE, 'POSITION_MANAGER_ADRESSE') ?? (dexText === 'aero' ? AERO_POSITION_MANAGER : ''),
+    swapRouter: optionalAddress(env.ROUTER_ADRESSE, 'ROUTER_ADRESSE') ?? (dexText === 'aero' ? AERO_SWAP_ROUTER : ''),
+    quoter: optionalAddress(env.QUOTER_ADRESSE, 'QUOTER_ADRESSE') ?? (dexText === 'aero' ? AERO_METAQUOTER : ''),
+    dex: dexText,
     swapPriorityFeeGwei: nonNegative(env.SWAP_PRIORITY_FEE_GWEI, 0, 'SWAP_PRIORITY_FEE_GWEI'),
     rewardToken: optionalAddress(env.AERO_TOKEN_ADRESSE, 'AERO_TOKEN_ADRESSE'),
   };

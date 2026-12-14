@@ -1,6 +1,6 @@
 // Dollar prices from the pools of the Aero factory (spot prices, for display and cost estimates only).
 import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
-import { ERC20_ABI, FACTORY_ABI, POOL_ABI } from './abis.ts';
+import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI } from './abis.ts';
 import { isDefinite } from './apr.ts';
 
 const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD']);
@@ -37,6 +37,12 @@ const KNOWN: Record<string, { weth: string; stables: string[] }> = {
   '4663': { weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', stables: [] },
 };
 
+/** Wrapped ETH and the dollar stablecoins the app knows on a chain (for the wallet's balance list). */
+export function knownTokens(chainId: string): string[] {
+  const known = KNOWN[chainId];
+  return known ? [getAddress(known.weth), ...known.stables.map((address) => getAddress(address))] : [];
+}
+
 interface Token {
   address: string;
   symbol: string;
@@ -50,12 +56,18 @@ export class PriceOracle {
   private readonly stables = new Set<string>();
   private weth?: string;
   private readonly gasInEth: boolean;
-  private spacings?: number[];
+  private keys?: number[];
 
+  /**
+   * `factory` finds pools by pair and key: tick spacing (Aero) or fee (Uniswap V3); `poolKeys` lists the keys
+   * (Aero's factory by default).
+   */
   constructor(
     private readonly provider: Provider,
     private readonly factory: Contract,
     chainId: bigint,
+    private readonly poolKeys: (factory: Contract) => Promise<number[]> = async (f) =>
+      ((await f.tickSpacings()) as bigint[]).map(Number),
   ) {
     const known = KNOWN[chainId.toString()];
     this.gasInEth = known !== undefined;
@@ -113,7 +125,7 @@ export class PriceOracle {
     if (!base || !other) return undefined;
     let best: { price: number; liquidity: bigint } | undefined;
     for (const address of await this.poolsOf(token, quote)) {
-      const pool = new Contract(address, POOL_ABI, this.provider);
+      const pool = new Contract(address, COMMON_POOL_ABI, this.provider);
       const [slot0, liquidity, token0] = await Promise.all([pool.slot0(), pool.liquidity(), pool.token0()]);
       if (liquidity === 0n || (best && liquidity <= best.liquidity)) continue;
       const sqrt = Number(slot0.sqrtPriceX96) / 2 ** 96;
@@ -131,10 +143,10 @@ export class PriceOracle {
     const key = [a, b].sort().join('/');
     const cached = this.pools.get(key);
     if (cached) return cached;
-    this.spacings ??= ((await this.factory.tickSpacings()) as bigint[]).map(Number);
+    this.keys ??= await this.poolKeys(this.factory);
     const found: string[] = [];
-    for (const spacing of this.spacings) {
-      const pool = getAddress(await this.factory.getPool(a, b, spacing));
+    for (const key of this.keys) {
+      const pool = getAddress(await this.factory.getPool(a, b, key));
       if (pool !== ZeroAddress) found.push(pool);
     }
     this.pools.set(key, found);
