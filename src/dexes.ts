@@ -1,13 +1,20 @@
 // The DEXes the bot can manage positions on, and their contracts per chain. Aero (aero.xyz, Metadex Slipstream)
 // has the same addresses on all of its chains (config.ts); Uniswap V3 has its own per chain
 // (docs.uniswap.org/contracts/v3/reference/deployments, checked on-chain: position manager, router and quoter
-// belong to the same factory).
+// belong to the same factory). PancakeSwap V3 has the same addresses on Ethereum, Base and Arbitrum: factory, pool
+// deployer, position manager and QuoterV2 from its SDK (npm @pancakeswap/v3-sdk 3.10.4 and smart-router 7.8.1), the
+// V3 SwapRouter from deployments/eth.json and bscMainnet.json of github.com/pancakeswap/pancake-v3-contracts (one
+// deterministic deployment: every other contract has the same address on all these chains). The bot checks at the
+// start that router and position manager belong to the same factory.
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { CHAINS } from './chains.ts';
 
-export type DexId = 'aero' | 'uniswap-v3';
+export type DexId = 'aero' | 'uniswap-v3' | 'pancake-v3';
 
-export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3'];
+export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3'];
+
+/** The DEXes besides Aero (tab "DEXe" of the app). */
+export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3'];
 
 export interface DexContracts {
   positionManager: string;
@@ -39,6 +46,12 @@ const UNISWAP_V3_MAIN: DexContracts = {
   quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e', // QuoterV2
 };
 
+const PANCAKE_V3: DexContracts = {
+  positionManager: '0x46A15B0b27311cedF172AB29E4f4766fbE7F4364',
+  swapRouter: '0x1b81D678ffb9C0263b24A97847620C99d213eB14',
+  quoter: '0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997',
+};
+
 export const DEXES: Record<DexId, DexInfo> = {
   aero: {
     id: 'aero',
@@ -62,6 +75,13 @@ export const DEXES: Record<DexId, DexInfo> = {
       '42161': UNISWAP_V3_MAIN,
       '10': UNISWAP_V3_MAIN,
     },
+  },
+  'pancake-v3': {
+    id: 'pancake-v3',
+    name: 'PancakeSwap V3',
+    url: 'https://pancakeswap.finance',
+    gauges: false,
+    chains: { '8453': PANCAKE_V3, '1': PANCAKE_V3, '42161': PANCAKE_V3 },
   },
 };
 

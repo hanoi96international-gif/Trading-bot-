@@ -51,6 +51,8 @@ const provider = d.provider;
 const { pool, gauge, token0, token1 } = await createPool(d, d.weth, d.usdc, 100, 3000);
 // AERO/USDC pool, so the bot can swap rewards when it compounds
 const aeroPool = await createPool(d, d.aero, d.usdc, 200, 1);
+// a second WETH/USDC pool (CL50): the pool finder shows it as the better pool, the app opens a position there
+const pool50 = await createPool(d, d.weth, d.usdc, 50, 3000);
 const npmAddress = await d.npm.getAddress();
 const routerAddress = await d.router.getAddress();
 const gaugeAddress = await gauge.getAddress();
@@ -181,6 +183,8 @@ function ok(message: string): void {
     Math.floor((aeroTick + 40_000) / 200) * 200,
     aeroIsToken0 ? [weth('1000000'), usdc('1000000')] : [usdc('1000000'), weth('1000000')],
   );
+  const tick50 = Number((await pool50.pool.slot0()).tick);
+  await mint(lp, [token0, token1], 50, Math.floor((tick50 - 20_000) / 50) * 50, Math.floor((tick50 + 20_000) / 50) * 50, amounts('500', '1500000'));
 }
 const base = Math.floor((await tick()) / 100) * 100;
 const firstId = await mint(bot, [token0, token1], 100, base - 300, base + 300, amounts('1', '3000'));
@@ -210,7 +214,7 @@ const contracts = JSON.stringify({
 });
 
 /** Stand-in for the Java side (NativeBridge.java); runs in the page before the app. */
-function fakeNative(contractsJson: string): void {
+function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string; finderTokensJson: string }): void {
   const w = window as any;
   const store: Record<string, string> = JSON.parse(localStorage.getItem('__fake') ?? '{}');
   const save = () => localStorage.setItem('__fake', JSON.stringify(store));
@@ -276,10 +280,13 @@ function fakeNative(contractsJson: string): void {
         volumeUsd1d: tvl / 3,
         exposure: 'multi',
       });
+      // the WETH/USDC pools of the local chain (standing in for Base): their real token addresses and keys
+      const local = JSON.parse(finderTokensJson) as string[];
       const list = [
         pool('btc-aero', 'Base', 'aero-slipstream', 'cbBTC-USDC', 40 + calls, 35, 12_000_000),
         pool('btc-uni', 'Arbitrum', 'uniswap-v3', 'WBTC-WETH', 22, 18, 40_000_000),
-        pool('eth-aero', 'Base', 'aero-slipstream', 'WETH-USDC', 55, 48, 30_000_000),
+        { ...pool('eth-aero', 'Base', 'aero-slipstream', 'WETH-USDC', 55, 48, 30_000_000), underlyingTokens: local, poolMeta: 'CL100 - dynamic fee' },
+        { ...pool('eth-aero-50', 'Base', 'aero-slipstream', 'WETH-USDC', 84, 75, 20_000_000), underlyingTokens: local, poolMeta: 'CL50 - dynamic fee' },
         pool('xrp', 'BSC', 'pancakeswap-amm-v3', 'XRP-USDT', 12, 9, 900_000),
         pool('eur', 'Base', 'aero-slipstream', 'EURC-USDC', 9, 8, 3_000_000),
         pool('usd', 'Ethereum', 'curve-dex', 'USDC-USDT', 3, 4, 200_000_000),
@@ -404,7 +411,10 @@ await context.exposeFunction('__nodePost', async (url: string, body: string) => 
 });
 // tsx keeps function names with a helper (__name) that the page does not have
 await context.addInitScript('window.__name = (target) => target;');
-await context.addInitScript(fakeNative, contracts);
+await context.addInitScript(fakeNative, {
+  contractsJson: contracts,
+  finderTokensJson: JSON.stringify([await d.weth.getAddress(), await d.usdc.getAddress()]),
+});
 
 const page = await context.newPage();
 const pageErrors: string[] = [];
@@ -944,7 +954,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('Pools geladen', async () => (await finder.locator('li.pool').count()) > 0, 30);
   const rows = finder.locator('li.pool');
   // all groups: every EVM DEX pool, the highest APR first; not Solana, not lending
-  assert.equal(await rows.count(), 7, await finder.innerText());
+  assert.equal(await rows.count(), 8, await finder.innerText());
   let finderText = await finder.innerText();
   assert.ok(!finderText.includes('Solana') && !finderText.includes('Raydium') && !finderText.includes('Aave'), 'nur EVM-DEX-Pools');
   assert.ok((await rows.first().innerText()).includes('WETH/USDC'), await rows.first().innerText());
@@ -968,10 +978,10 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await finder.getByLabel('Pools suchen').fill('eurc');
   await until('Suche', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('EURC/USDC'), 10);
   await finder.getByLabel('Pools suchen').fill('');
-  await until('Suche leer', async () => (await rows.count()) === 7, 10);
+  await until('Suche leer', async () => (await rows.count()) === 8, 10);
   // only pools the bot can manage
   await finder.locator('label.switch', { hasText: 'Nur Pools, die der Bot' }).click();
-  await until('nur Bot-fähige', async () => (await rows.count()) === 4, 10);
+  await until('nur Bot-fähige', async () => (await rows.count()) === 5, 10);
   for (const text of await rows.allInnerTexts()) assert.ok(text.includes('Bot-fähig'), text);
   await shot('13-pool-finder');
   await finder.locator('label.switch', { hasText: 'Nur Pools, die der Bot' }).click();
@@ -983,7 +993,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.ok(finderText.includes('Stand '), finderText);
   await rows.first().getByRole('button', { name: 'DefiLlama' }).click();
   assert.equal(await page.evaluate(() => (window as any).__opened), 'https://defillama.com/yields/pool/btc-aero');
-  await rows.first().getByRole('button', { name: 'Bei Aero anlegen' }).click();
+  await rows.first().getByRole('button', { name: 'Bei Aero öffnen' }).click();
   assert.equal(await page.evaluate(() => (window as any).__browser), 'https://aero.xyz');
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
   ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Alle/BTC/ETH/XRP/Stables, Suche, nur EVM-DEX-Pools, Aero (aero-slipstream) und Uniswap V3 „Bot-fähig“, altes Aerodrome nicht`);
@@ -1345,6 +1355,131 @@ console.log('\n=== Live-Aktualisierung ===');
   await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
   await until('Bot wieder an', async () => Boolean(await page.evaluate(() => (window as any).__bot.enabled)), 10);
   ok('Offene App liest die Positionen alle 15 s neu, auch ohne Bot; im Hintergrund nicht, beim Öffnen sofort');
+}
+
+// ================================================================== swap, better pool, new position from the finder
+console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
+{
+  const settingsNow = async () => JSON.parse((await storage()).einstellungen!) as { slots: { id: string; positionId: string; mode: string }[] };
+  const authCount = async (title: string) => ((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === title).length;
+  // rewards and fees are never folded away: on every position card and in the overview list
+  await gotoTab('Aero');
+  const firstCard = page.locator('section.position', { hasText: `#${firstId}` }).first();
+  await firstCard.waitFor();
+  await until('Rewards sichtbar', async () => /Offene (AERO-Rewards|Gebühren)/.test(await firstCard.locator('.rewards-hero').innerText().catch(() => '')), 60);
+  await gotoTab('Übersicht');
+  await until('Rewards in der Kurzliste', async () => (await page.locator('.summary-row .summary-rewards').count()) >= 1, 30);
+  assert.match(await page.locator('main').innerText(), /Offene Rewards und Gebühren/);
+  ok('Rewards und Gebühren immer sichtbar: auf jeder Positionskarte, in der Kurzliste und als Summe auf der Übersicht');
+
+  // swap in the wallet: USDC -> WETH in the pool with the best quote
+  const card = page.locator('section.wallet-card');
+  const wethBefore = (await d.weth.balanceOf(bot.address)) as bigint;
+  const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
+  await card.getByRole('button', { name: /Tauschen/ }).click();
+  let dialog = page.locator('.dialog', { hasText: 'Von (Token und Chain)' });
+  const from = dialog.getByLabel('Von');
+  const fromOptions = await from.locator('option').allInnerTexts();
+  // the gas coin of the test chain has no wrapped ETH the app knows: it says so
+  await from.selectOption({ index: fromOptions.findIndex((option) => option.startsWith('ETH · ')) });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('0,1');
+  await dialog.getByLabel('Zu').selectOption({ label: 'USDC' });
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await dialog.getByText('lässt sich auf Base hier nicht tauschen').waitFor();
+  await from.selectOption({ index: fromOptions.findIndex((option) => option.startsWith('USDC · ')) });
+  await dialog.getByLabel('Zu').selectOption({ label: 'WETH' });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('100000000');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await dialog.getByText('So viel USDC hat die Wallet nicht').waitFor();
+  await dialog.getByLabel('Betrag', { exact: true }).fill('30');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const swapBox = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
+  await swapBox.waitFor();
+  const swapText = await swapBox.innerText();
+  assert.ok(swapText.includes('30 USDC tauschen') && /mindestens [\d,.]+/.test(swapText) && /Pool: Aero CL(50|100) auf Base/.test(swapText), swapText);
+  await shot('18-tauschen');
+  await swapBox.getByRole('button', { name: 'Jetzt tauschen' }).click();
+  await until('getauscht', async () => ((await d.weth.balanceOf(bot.address)) as bigint) > wethBefore, 60);
+  assert.equal((await d.usdc.balanceOf(bot.address)) as bigint, usdcBefore - usdc('30'), 'genau 30 USDC getauscht');
+  const gotWeth = Number(((await d.weth.balanceOf(bot.address)) as bigint) - wethBefore) / 1e18;
+  assert.ok(gotWeth > 0.005 && gotWeth < 0.02, `etwa 0,01 WETH für 30 USDC: ${gotWeth}`);
+  assert.equal(await authCount('Tausch bestätigen'), 1, 'Tausch mit Fingerabdruck/PIN');
+  await until('im Wallet-Verlauf', async () => (await card.locator('.wallet-tx').first().innerText().catch(() => '')).includes('30 USDC →'), 30);
+  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH im Pool mit dem besten Kurs, mit Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt`);
+
+  // the position card points to a pool of the same tokens that paid clearly more
+  await gotoTab('Aero');
+  const hint = firstCard.locator('.pool-hint');
+  await until('Hinweis besserer Pool', async () => (await hint.count()) === 1, 30);
+  const hintText = await hint.innerText();
+  assert.ok(hintText.includes('Besserer Pool für WETH/USDC') && hintText.includes('75 %') && hintText.includes('48 %'), hintText);
+  await hint.scrollIntoViewIfNeeded();
+  await shot('19-besserer-pool');
+  ok('Positionskarte: Hinweis auf einen besseren Pool derselben Token (Ø 30 Tage 75 % statt 48 %)');
+
+  // open a position there: only USDC in, the app swaps the right part, mints and stakes
+  const slotsBefore = (await settingsNow()).slots.length;
+  const usdcStart = (await d.usdc.balanceOf(bot.address)) as bigint;
+  const wethStart = (await d.weth.balanceOf(bot.address)) as bigint;
+  await hint.getByRole('button', { name: 'Dort anlegen' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Position anlegen · WETH/USDC' });
+  await dialog.getByText('Preis jetzt').waitFor({ timeout: 30_000 });
+  assert.ok((await dialog.innerText()).includes('Pool CL50'), await dialog.innerText());
+  await dialog.locator('.field', { hasText: 'USDC (im Wallet' }).locator('input').fill('200');
+  await dialog.getByRole('button', { name: '±10 %' }).click();
+  await shot('20-position-anlegen');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const createBox = page.locator('.dialog', { hasText: 'Position anlegen?' });
+  await createBox.waitFor({ timeout: 30_000 });
+  const createText = await createBox.innerText();
+  assert.ok(createText.includes('Range ±10 %') && createText.includes('Ins Verhältnis tauschen') && createText.includes('im Gauge staken'), createText);
+  await shot('21-position-bestaetigen');
+  await createBox.getByRole('button', { name: 'Jetzt anlegen' }).click();
+  const newDialog = page.locator('.dialog', { hasText: 'Wie soll der Bot sie verwalten?' });
+  await newDialog.waitFor({ timeout: 90_000 });
+  await newDialog.locator('label.option', { hasText: 'Nur beobachten' }).click();
+  await newDialog.getByRole('button', { name: 'Übernehmen' }).click();
+  await until('Position in der App', async () => (await settingsNow()).slots.length === slotsBefore + 1, 10);
+  const created = (await settingsNow()).slots.at(-1)!;
+  assert.equal(created.mode, 'beobachten');
+  const createdId = BigInt(created.positionId);
+  assert.equal(getAddress(await d.npm.ownerOf(createdId)), getAddress(await pool50.gauge.getAddress()), 'gestaked im Gauge des CL50-Pools');
+  const createdPos = await d.npm.positions(createdId);
+  assert.equal(Number(createdPos.tickSpacing), 50);
+  assert.ok((createdPos.liquidity as bigint) > 0n);
+  const usdcUsed = Number(usdcStart - ((await d.usdc.balanceOf(bot.address)) as bigint)) / 1e6;
+  const wethDiff = Number(((await d.weth.balanceOf(bot.address)) as bigint) - wethStart) / 1e18;
+  assert.ok(usdcUsed > 199 && usdcUsed <= 200, `USDC eingesetzt: ${usdcUsed}`);
+  assert.ok(Math.abs(wethDiff) * 3000 < 2, `WETH der Wallet kaum verändert (Rest < 1 %): ${wethDiff}`);
+  assert.equal(await authCount('Position anlegen'), 1, 'neue Position mit Fingerabdruck/PIN');
+  await gotoTab('Übersicht');
+  await until('Position im Wallet-Verlauf', async () => (await card.locator('.wallet-tx').first().innerText().catch(() => '')).includes(`Position #${createdId} WETH/USDC angelegt`), 30);
+  await card.scrollIntoViewIfNeeded();
+  await shot('22-wallet-verlauf');
+  ok(`Position aus dem Hinweis angelegt: #${createdId} im CL50-Pool mit 200 USDC (davon ein Teil getauscht), ±10 %, gestaked, im Bot (nur beobachten)`);
+
+  // from the pool finder: every pool the bot can manage has „Im Bot anlegen“
+  await gotoTab('Pools');
+  const finder = page.locator('section.pool-finder');
+  await finder.getByRole('button', { name: 'Alle' }).click();
+  await finder.getByLabel('Pools suchen').fill('weth usdc');
+  const ethRow = finder.locator('li.pool', { hasText: 'CL100' }).first();
+  await ethRow.getByRole('button', { name: 'Im Bot anlegen' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Position anlegen · WETH/USDC' });
+  await dialog.getByText('Pool CL100').waitFor({ timeout: 30_000 });
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+  await finder.getByLabel('Pools suchen').fill('');
+  assert.equal(await finder.locator('li.pool', { hasText: 'Arbitrum' }).getByRole('button', { name: 'Im Bot anlegen' }).count(), 1, 'Uniswap auf Arbitrum auch');
+  ok('Pool-Finder: „Im Bot anlegen“ an Bot-fähigen Pools öffnet den Dialog für genau diesen Pool');
+
+  // DEXe: PancakeSwap V3 next to Uniswap V3
+  await gotoTab('DEXe');
+  await page.locator('.dex-picker').getByRole('button', { name: 'PancakeSwap V3' }).click();
+  await until('PancakeSwap', async () => (await text()).includes('pancakeswap.finance'), 10);
+  assert.ok((await text()).includes('CAKE-Farming'), 'Hinweis: kein CAKE-Farming');
+  await shot('23-dexe-pancakeswap');
+  await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
+  ok('Reiter DEXe: Uniswap V3 und PancakeSwap V3 zur Auswahl');
 }
 
 // ================================================================== key vault not readable at the start

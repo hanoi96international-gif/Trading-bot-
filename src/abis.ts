@@ -113,3 +113,16 @@ export const UNISWAP_QUOTER_ABI = [
 
 /** Fee tiers of Uniswap V3 (millionths), for price lookups. */
 export const UNISWAP_FEE_TIERS = [100, 500, 3000, 10_000] as const;
+
+// PancakeSwap V3 (github.com/pancakeswap/pancake-v3-contracts): a fork of Uniswap V3. Position manager, factory and
+// QuoterV2 have Uniswap's functions; pools are created by a separate pool deployer (the factory still answers
+// getPool). The plain V3 SwapRouter of its periphery takes the deadline inside the swap parameters (like Aero's
+// router, but keyed by fee). e2e/uniswap-test.ts (E2E_DEX=pancake-v3) runs the bot against the compiled sources.
+
+export const PANCAKE_ROUTER_ABI = [
+  'function factory() view returns (address)',
+  'function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)',
+] as const;
+
+/** Fee tiers of PancakeSwap V3 (millionths): 0.01, 0.05, 0.25 and 1 %. */
+export const PANCAKE_FEE_TIERS = [100, 500, 2500, 10_000] as const;

@@ -1,0 +1,66 @@
+// The wallet's own transactions from the app (transfers, swaps, new positions): kept on the phone, shown in the
+// wallet card with a link to the block explorer. The bot's rebalances and compounds stay in the protocol.
+import type { KeyValueStorage } from './platform.ts';
+
+export type WalletTxKind = 'send' | 'swap' | 'position';
+export type WalletTxStatus = 'pending' | 'ok' | 'failed';
+
+export interface WalletTx {
+  at: number;
+  chainId: string;
+  kind: WalletTxKind;
+  /** E.g. "0,5 USDC gesendet". */
+  title: string;
+  /** E.g. "an 0x12…ab" or "über Uniswap V3 0,05 %". */
+  detail?: string;
+  hash: string;
+  status: WalletTxStatus;
+}
+
+const KEY = 'walletHistory';
+const MAX_ENTRIES = 50;
+
+export class WalletHistory {
+  constructor(private readonly storage: KeyValueStorage) {}
+
+  /** Newest first. */
+  list(): WalletTx[] {
+    try {
+      const data = JSON.parse(this.storage.get(KEY) ?? '[]') as unknown;
+      return Array.isArray(data) ? data.filter(isWalletTx) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  add(tx: WalletTx): void {
+    const list = this.list().filter((entry) => entry.hash !== tx.hash || entry.chainId !== tx.chainId);
+    list.unshift(tx);
+    this.save(list);
+  }
+
+  setStatus(chainId: string, hash: string, status: WalletTxStatus): void {
+    const list = this.list();
+    const entry = list.find((item) => item.hash === hash && item.chainId === chainId);
+    if (!entry || entry.status === status) return;
+    entry.status = status;
+    this.save(list);
+  }
+
+  private save(list: WalletTx[]): void {
+    this.storage.set(KEY, JSON.stringify(list.slice(0, MAX_ENTRIES)));
+  }
+}
+
+function isWalletTx(value: unknown): value is WalletTx {
+  const tx = value as Partial<WalletTx> | null;
+  return (
+    typeof tx?.at === 'number' &&
+    typeof tx.chainId === 'string' &&
+    typeof tx.title === 'string' &&
+    typeof tx.hash === 'string' &&
+    /^0x[0-9a-fA-F]{64}$/.test(tx.hash) &&
+    (tx.kind === 'send' || tx.kind === 'swap' || tx.kind === 'position') &&
+    (tx.status === 'pending' || tx.status === 'ok' || tx.status === 'failed')
+  );
+}

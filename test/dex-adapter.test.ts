@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AbiCoder, Interface, id } from 'ethers';
-import { UNISWAP_POSITION_MANAGER_ABI, UNISWAP_ROUTER_ABI } from '../src/abis.ts';
+import { PANCAKE_ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI, UNISWAP_ROUTER_ABI } from '../src/abis.ts';
 import { FeeGrowthReader } from '../src/apr.ts';
 import { PostRpcProvider } from '../src/app/platform.ts';
-import { AERO_ADAPTER, UNISWAP_V3_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
+import { AERO_ADAPTER, PANCAKE_V3_ADAPTER, UNISWAP_V3_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
 import { dexChainIds, dexContracts } from '../src/dexes.ts';
 
 const A = '0x00000000000000000000000000000000000000a1';
@@ -61,6 +61,57 @@ test('Uniswap V3: mint by fee tier without start price, swap inside a multicall 
   assert.equal(inner.args[0].fee, 3000n);
   assert.equal(inner.args[0].amountOutMinimum, 9n);
   assert.equal(UNISWAP_V3_ADAPTER.gauges, false);
+});
+
+test('PancakeSwap V3: same contracts on Base, Ethereum and Arbitrum, swap with the deadline in its parameters', async () => {
+  assert.equal(dexAdapter('pancake-v3'), PANCAKE_V3_ADAPTER);
+  assert.deepEqual(dexChainIds('pancake-v3').sort(), ['1', '42161', '8453']);
+  for (const chain of ['1', '8453', '42161']) {
+    assert.deepEqual(dexContracts('pancake-v3', chain), {
+      positionManager: '0x46A15B0b27311cedF172AB29E4f4766fbE7F4364',
+      swapRouter: '0x1b81D678ffb9C0263b24A97847620C99d213eB14',
+      quoter: '0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997',
+    });
+  }
+  assert.equal(dexContracts('pancake-v3', '10'), undefined);
+  assert.equal(PANCAKE_V3_ADAPTER.gauges, false);
+
+  const router = new Interface(PANCAKE_ROUTER_ABI);
+  const data = PANCAKE_V3_ADAPTER.swapData({
+    tokenIn: A,
+    tokenOut: B,
+    key: 2500,
+    recipient: ME,
+    deadline: 777n,
+    amountIn: 10n,
+    amountOutMinimum: 9n,
+  });
+  const call = router.parseTransaction({ data })!;
+  assert.equal(call.name, 'exactInputSingle', 'no multicall: the V3 SwapRouter checks the deadline itself');
+  assert.equal(call.args[0].fee, 2500n);
+  assert.equal(call.args[0].deadline, 777n);
+  assert.equal(call.args[0].amountOutMinimum, 9n);
+  // mint as at Uniswap (same position manager)
+  const npm = new Interface(UNISWAP_POSITION_MANAGER_ABI);
+  const mintInput = {
+    token0: A,
+    token1: B,
+    key: 2500,
+    tickLower: -50,
+    tickUpper: 50,
+    amount0Desired: 5n,
+    amount1Desired: 6n,
+    amount0Min: 1n,
+    amount1Min: 2n,
+    recipient: ME,
+    deadline: 1n,
+  };
+  assert.equal(npm.decodeFunctionData('mint', PANCAKE_V3_ADAPTER.mintData(mintInput))[0].fee, 2500n);
+  // the four fee tiers of PancakeSwap (0.25 % instead of Uniswap's 0.3 %)
+  const asked: number[] = [];
+  const factory = { feeAmountTickSpacing: async (fee: number) => (asked.push(fee), fee === 100 ? 0n : 10n) };
+  assert.deepEqual(await PANCAKE_V3_ADAPTER.keys(factory as never), [500, 2500, 10_000]);
+  assert.deepEqual(asked, [100, 500, 2500, 10_000]);
 });
 
 test('fee APR of pools without tapes: from the growth of feeGrowthGlobal, only after 10 minutes', async () => {

@@ -174,8 +174,24 @@ function isDex(project: string): boolean {
   return DEX_PREFIXES.some((prefix) => slug.startsWith(prefix) || slug === prefix.replace(/-$/, ''));
 }
 
+/** Names of DEXes whose slug does not read well. */
+const DEX_NAMES: Record<string, string> = {
+  'pancakeswap-amm-v3': 'PancakeSwap V3',
+  'pancakeswap-amm': 'PancakeSwap V2',
+  'pancakeswap-amm-v4': 'PancakeSwap Infinity',
+};
+
+/** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
+const BOT_SLUGS: Record<string, DexId> = {
+  'aero-slipstream': 'aero',
+  'uniswap-v3': 'uniswap-v3',
+  'pancakeswap-amm-v3': 'pancake-v3',
+};
+
 /** "aero-slipstream" -> "Aero Slipstream", "uniswap-v3" -> "Uniswap V3". */
 export function dexName(project: string): string {
+  const known = DEX_NAMES[project.toLowerCase()];
+  if (known) return known;
   return project
     .split('-')
     .map((part) => (/^v\d+(\.\d+)?$/i.test(part) ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
@@ -189,14 +205,13 @@ export function appChainId(chain: string): string | undefined {
 
 /**
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
- * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts) and
- * Uniswap V3, each on the chains the app has its contracts for.
+ * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
+ * Uniswap V3 and PancakeSwap V3, each on the chains the app has its contracts for.
  */
 export function botDex(pool: Pick<YieldPool, 'project' | 'chain'>): DexId | undefined {
   const chainId = appChainId(pool.chain);
   if (!chainId) return undefined;
-  const slug = pool.project.toLowerCase();
-  const dex: DexId | undefined = slug === 'aero-slipstream' ? 'aero' : slug === 'uniswap-v3' ? 'uniswap-v3' : undefined;
+  const dex = BOT_SLUGS[pool.project.toLowerCase()];
   return dex && dexContracts(dex, chainId) ? dex : undefined;
 }
 
@@ -371,4 +386,62 @@ export function keepBest(pools: readonly FinderPool[], perGroup = 100): FinderPo
     for (const pool of rankPools(pools, { group, botOnly: true }).slice(0, perGroup)) kept.set(pool.id, pool);
   }
   return [...kept.values()];
+}
+
+/** A pool the bot manages, as the finder can recognise it. */
+export interface PoolRef {
+  /** Chain id (decimal). */
+  chainId: string;
+  /** Addresses of its two tokens (any order, any case). */
+  tokens: readonly string[];
+  dex: DexId;
+  /** Fee tier (Uniswap, PancakeSwap) or tick spacing (Aero): what tells pools of the same pair apart. */
+  fee?: number;
+  tickSpacing?: number;
+}
+
+/** APR for comparing pools: the 30-day mean where there is enough history, else the APR now. */
+export function comparableApy(pool: FinderPool): number {
+  return steadyApy(pool) ?? pool.apy;
+}
+
+function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]): boolean {
+  if (pool.chainId !== chainId || pool.tokens?.length !== 2 || tokens.length < 2) return false;
+  const want = tokens.slice(0, 2).map((token) => token.toLowerCase()).sort();
+  const have = pool.tokens.map((token) => token.toLowerCase()).sort();
+  return want[0] === have[0] && want[1] === have[1];
+}
+
+/** The finder's entry of a pool: same chain, DEX, token pair and fee tier or tick spacing. */
+export function findPool(pools: readonly FinderPool[], ref: PoolRef): FinderPool | undefined {
+  return pools.find(
+    (pool) =>
+      pool.bot === ref.dex &&
+      samePair(pool, ref.chainId, ref.tokens) &&
+      (ref.dex === 'aero' ? pool.tickSpacing === ref.tickSpacing : pool.fee === ref.fee),
+  );
+}
+
+/**
+ * A pool of the same two tokens on the same chain that the bot can manage too, and that paid clearly more:
+ * at least a quarter and 5 points more APR (30-day mean), with at least `minTvlUsd` in it. Undefined when the
+ * finder does not know the position's own pool (nothing to compare with) or none is better.
+ */
+export function betterPool(
+  pools: readonly FinderPool[],
+  ref: PoolRef,
+  minTvlUsd = 250_000,
+): { current: FinderPool; better: FinderPool } | undefined {
+  const current = findPool(pools, ref);
+  if (!current) return undefined;
+  const base = comparableApy(current);
+  let best: FinderPool | undefined;
+  for (const pool of pools) {
+    if (pool.id === current.id || pool.bot === undefined || pool.tvlUsd < minTvlUsd) continue;
+    if (!samePair(pool, ref.chainId, ref.tokens)) continue;
+    const apy = comparableApy(pool);
+    if (apy < base * 1.25 || apy < base + 5) continue;
+    if (!best || apy > comparableApy(best)) best = pool;
+  }
+  return best ? { current, better: best } : undefined;
 }

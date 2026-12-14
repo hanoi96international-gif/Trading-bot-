@@ -3,6 +3,7 @@
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
+import { knownTokens } from '../prices.ts';
 import type { PnlValue } from '../pnl.ts';
 import {
   CATEGORY_NAMES,
@@ -12,11 +13,13 @@ import {
   type PoolFilter,
   type PoolGroup,
   type PoolSort,
+  betterPool,
+  comparableApy,
   isSpike,
   rankPools,
   steadyApy,
 } from '../pools.ts';
-import { type DexId, dexInfo } from '../dexes.ts';
+import { type DexId, OTHER_DEX_IDS, dexInfo } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import type { AppPlatform, LockStatus, UpdateStatus } from './device.ts';
@@ -42,7 +45,9 @@ import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, SlotStat
 import { type IconName, icon } from './icons.ts';
 import { logParts } from './log-text.ts';
 import type { PoolFinder } from './pool-finder.ts';
+import { DEFAULT_SLIPPAGE, type CreatePlan, type PoolInfo, type SwapPlan, TradeError, Trader, keyLabel } from './trader.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount } from './wallet-home.ts';
+import { type WalletTx, WalletHistory } from './wallet-history.ts';
 import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
 const STATUS_MS = 2000;
@@ -120,6 +125,8 @@ export class AppUi {
   /** Positions opened in the browser whose settings the user has not chosen yet. */
   private readonly newPositions: string[] = [];
   private tab: Tab = 'start';
+  /** DEX shown in the tab "DEXe" (its browser card and the form to add a position). */
+  private otherDex: DexId = 'uniswap-v3';
   /** Filters of the pool finder (for this run of the app). */
   private poolFilter: PoolFilter = { group: 'all', minTvlUsd: 50_000, sort: 'apy', botOnly: false, query: '' };
   private poolsShown = 25;
@@ -129,6 +136,12 @@ export class AppUi {
   private notificationsAsked = false;
   /** Wallet part: balances, receiving and sending. */
   private readonly wallet: WalletHome;
+  /** Swaps and new positions from the wallet. */
+  private readonly trader: Trader;
+  /** The wallet's own transactions (transfers, swaps, new positions). */
+  private readonly history: WalletHistory;
+  /** A swap or a new position is being sent (one at a time). */
+  private trading = false;
   private balances?: WalletBalances;
   private balancesLoading = false;
   /** Chains whose balances the overview reads (those with positions, Base, and every chain a balance was found on). */
@@ -150,6 +163,8 @@ export class AppUi {
       contracts: hooks.contracts,
       post: hooks.platform.post,
     });
+    this.trader = new Trader(this.wallet, hooks.contracts);
+    this.history = new WalletHistory(hooks.platform.storage);
   }
 
   // ---------------------------------------------------------------- setup
@@ -332,6 +347,7 @@ export class AppUi {
       this.logShown,
       this.logImportant,
       this.pnlPeriod,
+      this.otherDex,
       this.poolSignature(),
       this.balancesSignature(),
       this.hooks.platform.lockStatus(),
@@ -362,8 +378,9 @@ export class AppUi {
           pageHeader('Andere DEXe'),
           slots.length ? readAt(status) : null,
           ...slots.map((slot) => this.slotCard(slot)),
-          this.uniswapCard(slots.length > 0),
-          this.addCard('uniswap-v3'),
+          this.dexPicker(),
+          this.dexCard(this.otherDex, slots.some((slot) => slotDex(slot.settings) === this.otherDex)),
+          this.addCard(this.otherDex),
         ];
         break;
       }
@@ -591,7 +608,8 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           '„gerade hoch“: die APR liegt weit über dem 30-Tage-Schnitt, oft nur kurz (ein großer Trade, eine neue ' +
-            'Reward-Runde). „Bot-fähig“: Aero (neue Pools) und Uniswap V3 auf Base, Ethereum, Arbitrum und OP Mainnet.',
+            'Reward-Runde). „Bot-fähig“: Aero (neue Pools), Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet) und ' +
+            'PancakeSwap V3 (Base, Ethereum, Arbitrum). Bei Uniswap und PancakeSwap verdient der Bot nur die Gebühren-APR.',
         ),
       ),
     );
@@ -677,11 +695,14 @@ export class AppUi {
       h(
         'div',
         { class: 'pool-actions' },
+        pool.bot && pool.chainId && pool.tokens?.length === 2
+          ? h('button', { type: 'button', class: 'small-button create-position', onclick: () => this.createDialog(pool) }, 'Im Bot anlegen')
+          : null,
         dex
           ? h(
               'button',
               { type: 'button', class: 'secondary small-button', onclick: () => this.openBrowser(dex.url) },
-              `Bei ${dex.name} anlegen`,
+              `Bei ${dex.name} öffnen`,
             )
           : null,
         h('button', { type: 'button', class: 'link', onclick: () => this.hooks.platform.openUrl(pool.url) }, 'DefiLlama'),
@@ -733,6 +754,7 @@ export class AppUi {
           : null,
       ),
       status.slots.length ? readAt(status) : null,
+      openTotal(status),
     );
     if (!status.slots.length) {
       card.appendChild(
@@ -749,6 +771,7 @@ export class AppUi {
       const current = view?.apr?.current;
       const apr = current?.earning === 'aero' ? current.aero : current?.earning === 'gebuehren' ? current.fees : undefined;
       const value = view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : '–';
+      const open = view ? openEarnings(view) : undefined;
       card.appendChild(
         h(
           'button',
@@ -758,6 +781,14 @@ export class AppUi {
             { class: 'summary-main' },
             h('strong', {}, view ? `${view.token0}/${view.token1}` : slot.label),
             h('span', { class: 'small muted' }, [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`, MODE_LABELS[slot.settings.mode]].filter(Boolean).join(' · ')),
+            open
+              ? h(
+                  'span',
+                  { class: 'summary-rewards' },
+                  icon('gift'),
+                  `${open.label} ${open.value !== undefined ? money(open.value, open.unit) : 'nicht lesbar'}`,
+                )
+              : null,
           ),
           h(
             'span',
@@ -1009,8 +1040,7 @@ export class AppUi {
     const balances = this.balances;
     const rows = h('ul', { class: 'wallet-tokens' });
     for (const token of balances?.tokens ?? []) {
-      const avatar = h('span', { class: 'token-avatar', 'data-initial': token.symbol.replace(/^(W|cb)(?=[A-Z])/, '').slice(0, 1), 'aria-hidden': 'true' });
-      avatar.style.background = tokenColor(token.symbol);
+      const avatar = tokenAvatar(token.symbol);
       rows.appendChild(
         h(
           'li',
@@ -1040,6 +1070,7 @@ export class AppUi {
         { class: 'quick-actions' },
         quick('down', 'Empfangen', () => this.receiveDialog(status.address)),
         quick('up', 'Senden', () => this.sendDialog()),
+        quick('swap', 'Tauschen', () => this.swapDialog()),
         quick('globe', 'aero.xyz', () => this.openBrowser()),
       ),
       balances && !balances.tokens.length && !this.balancesLoading
@@ -1056,6 +1087,56 @@ export class AppUi {
         },
         'Alle Chains lesen',
       ),
+      this.walletHistoryList(),
+    );
+  }
+
+  /** Transfers, swaps and new positions of this wallet from the app, the newest first; a tap opens the explorer. */
+  private walletHistoryList(): HTMLElement | null {
+    const list = this.history.list();
+    if (!list.length) return null;
+    const icons: Record<WalletTx['kind'], IconName> = { send: 'up', swap: 'swap', position: 'plus' };
+    const row = (tx: WalletTx) => {
+      const explorer = chainInfo(tx.chainId)?.explorer;
+      const state =
+        tx.status === 'pending'
+          ? h('span', { class: 'badge warn' }, 'läuft')
+          : tx.status === 'failed'
+            ? h('span', { class: 'badge bad' }, 'fehlgeschlagen')
+            : null;
+      return h(
+        'li',
+        { class: `wallet-tx${tx.status === 'failed' ? ' failed' : ''}` },
+        h('span', { class: `tx-icon tx-${tx.kind}`, 'aria-hidden': 'true' }, icon(icons[tx.kind])),
+        h(
+          'span',
+          { class: 'tx-main' },
+          h('strong', {}, tx.title),
+          h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · ')),
+        ),
+        state,
+        explorer
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'icon-button',
+                'aria-label': 'Im Explorer öffnen',
+                onclick: () => this.hooks.platform.openUrl(`${explorer}/tx/${tx.hash}`),
+              },
+              icon('external'),
+            )
+          : null,
+      );
+    };
+    const shown = list.slice(0, 4);
+    const rest = list.slice(4);
+    return h(
+      'div',
+      { class: 'wallet-history' },
+      h('h3', {}, 'Letzte Transaktionen'),
+      h('ul', { class: 'wallet-txs' }, ...shown.map(row)),
+      rest.length ? this.details('wallet-history', `${rest.length} ältere`, h('ul', { class: 'wallet-txs' }, ...rest.map(row))) : null,
     );
   }
 
@@ -1172,11 +1253,22 @@ export class AppUi {
           }
           try {
             const hash = await this.wallet.send(plan);
+            this.history.add({
+              at: Date.now(),
+              chainId: plan.chainId,
+              kind: 'send',
+              title: `${formatAmount(plan.amount, plan.decimals)} ${plan.symbol} gesendet`,
+              detail: `an ${shortAddress(plan.to)}`,
+              hash,
+              status: 'pending',
+            });
+            this.render(true);
             const text = `Gesendet: ${formatAmount(plan.amount, plan.decimals)} ${plan.symbol} auf ${chainLabel(plan.chainId)} an ${plan.to}: ${hash}`;
             this.hooks.log.push('meldung', undefined, text);
             this.hooks.log.flush();
             this.toast(`${formatAmount(plan.amount, plan.decimals)} ${plan.symbol} gesendet. Warte auf die Bestätigung …`);
             const ok = await this.wallet.confirmed(plan.chainId, hash);
+            if (ok !== undefined) this.history.setStatus(plan.chainId, hash, ok ? 'ok' : 'failed');
             if (ok === false) this.toast('Die Überweisung ist fehlgeschlagen (siehe Verlauf).', true);
             else if (ok) this.toast(`${formatAmount(plan.amount, plan.decimals)} ${plan.symbol} sind angekommen.`);
             this.hooks.log.push(ok === false ? 'warnung' : 'info', undefined, ok === false ? `Überweisung fehlgeschlagen: ${hash}` : `Überweisung bestätigt: ${hash}`);
@@ -1189,6 +1281,359 @@ export class AppUi {
         return true;
       },
     );
+  }
+
+  // ---------------------------------------------------------------- swap and new position
+
+  /** Swaps one token of the wallet for another, in the direct pool with the best quote (Aero, Uniswap, PancakeSwap). */
+  private swapDialog(): void {
+    const tokens = (this.balances?.tokens ?? []).filter((token) => token.amount > 0n);
+    if (!tokens.length) {
+      this.toast(this.balances ? 'Kein Guthaben zum Tauschen.' : 'Guthaben wird noch gelesen …', true);
+      this.loadBalances(0);
+      return;
+    }
+    const from = h('select', { 'aria-label': 'Von' });
+    tokens.forEach((token, index) => {
+      from.appendChild(h('option', { value: String(index) }, `${token.symbol} · ${chainLabel(token.chainId)} (${formatAmount(token.amount, token.decimals)})`));
+    });
+    const to = h('select', { 'aria-label': 'Zu' });
+    const custom = h('input', {
+      type: 'text',
+      placeholder: '0x… Adresse des Tokens',
+      'aria-label': 'Token-Adresse',
+      autocomplete: 'off',
+      spellcheck: false,
+      autocapitalize: 'off',
+    });
+    const customField = h('label', { class: 'field' }, h('span', {}, 'Token-Adresse'), custom);
+    const amountInput = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'Betrag', 'aria-label': 'Betrag', autocomplete: 'off' });
+    const slippage = h(
+      'select',
+      { 'aria-label': 'Slippage' },
+      ...[0.1, 0.5, 1, 3].map((value) => h('option', { value: String(value), selected: value === DEFAULT_SLIPPAGE }, `${num(value)} %`)),
+    );
+    const message = h('p', { class: 'error small' });
+    const chosen = () => tokens[Number(from.value)]!;
+    const fillTargets = () => {
+      const token = chosen();
+      const chainId = token.chainId;
+      const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+      const seen = new Set<string>();
+      clear(to);
+      const add = (value: string, label: string) => {
+        if (seen.has(value) || value === (token.address ?? 'native')) return;
+        seen.add(value);
+        to.appendChild(h('option', { value }, label));
+      };
+      add('native', gasSymbol);
+      for (const other of this.balances?.tokens ?? []) if (other.chainId === chainId && other.address) add(other.address, other.symbol);
+      for (const address of knownTokens(chainId)) {
+        if (seen.has(address) || address === token.address) continue;
+        add(address, shortAddress(address));
+        void this.wallet
+          .token(chainId, address)
+          .then((meta) => {
+            const option = [...to.options].find((entry) => entry.value === address);
+            if (option && meta) option.textContent = meta.symbol;
+            else option?.remove();
+          })
+          .catch(() => undefined);
+      }
+      add('custom', 'Anderer Token (Adresse) …');
+      // a stablecoin is the usual counterpart of ETH and the other way round
+      const preferred = [...to.options].find((option) => option.value !== 'native' && option.value !== 'custom') ?? to.options[0];
+      if (preferred) to.value = preferred.value;
+      syncCustom();
+    };
+    const syncCustom = () => customField.classList.toggle('hidden', to.value !== 'custom');
+    from.addEventListener('change', () => {
+      amountInput.value = '';
+      fillTargets();
+    });
+    to.addEventListener('change', syncCustom);
+    const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
+    max.addEventListener('click', async () => {
+      const token = chosen();
+      try {
+        amountInput.value = token.address
+          ? formatUnitsPlain(token.amount, token.decimals)
+          : formatUnitsPlain(await this.trader.maxNative(token.chainId), 18);
+      } catch (error) {
+        message.textContent = errorText(error);
+      }
+    });
+    fillTargets();
+    let busy = false;
+    this.openDialog(
+      'Tauschen',
+      [
+        h('label', { class: 'field' }, h('span', {}, 'Von (Token und Chain)'), from),
+        h('div', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row-input' }, amountInput, max)),
+        h('label', { class: 'field' }, h('span', {}, 'Zu'), to),
+        customField,
+        h('label', { class: 'field' }, h('span', {}, 'Höchste Slippage'), slippage),
+        message,
+        h(
+          'p',
+          { class: 'small muted' },
+          'Getauscht wird im direkten Pool des Paares mit dem besten Kurs (Aero, Uniswap V3 oder PancakeSwap V3). Im nächsten Schritt siehst du, was du mindestens bekommst.',
+        ),
+      ],
+      'Weiter',
+      () => {
+        if (busy) return false;
+        busy = true;
+        message.textContent = '';
+        const token = chosen();
+        const target = to.value === 'native' ? undefined : to.value === 'custom' ? custom.value.trim() : to.value;
+        void this.trader
+          .prepareSwap({
+            chainId: token.chainId,
+            tokenIn: token.address,
+            tokenOut: target,
+            amount: amountInput.value,
+            slippagePercent: Number(slippage.value),
+          })
+          .then((plan) => this.confirmSwap(plan))
+          .catch((error) => {
+            message.textContent = tradeErrorText(error);
+          })
+          .finally(() => {
+            busy = false;
+          });
+        return false;
+      },
+    );
+  }
+
+  private confirmSwap(plan: SwapPlan): void {
+    this.openDialog(
+      'Tausch bestätigen',
+      [
+        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
+        ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+        h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als das Minimum, bricht die Chain ihn ab: dann kostet er nur das Gas.'),
+      ],
+      'Jetzt tauschen',
+      () => {
+        void this.runTrade('Tausch bestätigen', async (progress) => {
+          const result = await this.trader.swap(plan, progress);
+          const title = `${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(result.received, plan.tokenOut.decimals)} ${plan.symbolOut}`;
+          this.history.add({
+            at: Date.now(),
+            chainId: plan.chainId,
+            kind: 'swap',
+            title,
+            detail: `${dexInfo(plan.dex).name} ${keyLabel(plan.dex, plan.key)}`,
+            hash: result.swapHash,
+            status: 'ok',
+          });
+          this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(plan.chainId)}: ${title} (${dexInfo(plan.dex).name}): ${result.swapHash}`);
+          this.toast(`Getauscht: ${title}.`);
+        });
+        return true;
+      },
+    );
+  }
+
+  /** Opens a position in a pool of the pool finder: amounts, range and staking, then the bot manages it. */
+  private createDialog(pool: FinderPool): void {
+    if (!this.engine) return;
+    const dex = pool.bot;
+    const chainId = pool.chainId;
+    if (!dex || !chainId || pool.tokens?.length !== 2) {
+      this.toast('Für diesen Pool fehlen Angaben (DEX, Chain oder Token-Adressen). Leg die Position auf der Seite des DEX an.', true);
+      return;
+    }
+    if (!dexChainIds(this.hooks.settings, dex, this.hooks.contracts).includes(chainId)) {
+      this.toast(`${chainLabel(chainId)} ist in der App nicht eingerichtet (Optionen → Netzwerke).`, true);
+      return;
+    }
+    const status = h('p', { class: 'small muted' }, 'Lese Pool und Guthaben …');
+    const body = h('div', { class: 'create-body' });
+    const message = h('p', { class: 'error small' });
+    let info: PoolInfo | undefined;
+    let range = 3.5;
+    const amount0 = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag Token 0', autocomplete: 'off' });
+    const amount1 = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag Token 1', autocomplete: 'off' });
+    const value = h('p', { class: 'small muted create-value' });
+    const rangeInput = h('input', { type: 'text', inputmode: 'decimal', value: numInput(range), 'aria-label': 'Range in Prozent' });
+    const stake = h('input', { type: 'checkbox', checked: true });
+    const showValue = () => {
+      if (!info || info.usd0 === undefined || info.usd1 === undefined) return;
+      const v0 = parseNumber(amount0.value || '0');
+      const v1 = parseNumber(amount1.value || '0');
+      value.textContent = Number.isFinite(v0) && Number.isFinite(v1) ? `Einsatz ≈ ${money(v0 * info.usd0 + v1 * info.usd1)}` : '';
+    };
+    for (const input of [amount0, amount1]) input.addEventListener('input', showValue);
+    const chips = h('div', { class: 'chips' });
+    const drawChips = () => {
+      clear(chips);
+      for (const p of RANGE_CHIPS) {
+        chips.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              class: `chip${p === range ? ' selected' : ''}`,
+              onclick: () => {
+                range = p;
+                rangeInput.value = numInput(p);
+                drawChips();
+              },
+            },
+            `±${num(p)} %`,
+          ),
+        );
+      }
+    };
+    rangeInput.addEventListener('input', () => {
+      range = parseNumber(rangeInput.value);
+      drawChips();
+    });
+    drawChips();
+    const tokenField = (input: HTMLInputElement, symbol: string, balance: bigint, decimals: number) => {
+      const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
+      max.addEventListener('click', () => {
+        input.value = formatUnitsPlain(balance, decimals);
+        showValue();
+      });
+      return h(
+        'div',
+        { class: 'field' },
+        h('span', {}, `${symbol} (im Wallet ${formatAmount(balance, decimals)})`),
+        h('div', { class: 'row-input' }, input, max),
+      );
+    };
+    const steady = steadyApy(pool);
+    this.openDialog(
+      `Position anlegen · ${pool.pair}`,
+      [
+        h(
+          'p',
+          { class: 'small muted' },
+          `${pool.dex}${pool.poolMeta ? ` ${pool.poolMeta}` : ''} auf ${pool.chain}. APR ${percent(pool.apy)}${steady !== undefined ? `, Ø 30 Tage ${percent(steady)}` : ''} (Durchschnitt aller Positionen im Pool).`,
+        ),
+        status,
+        body,
+        message,
+      ],
+      'Weiter',
+      () => {
+        if (!info) return false;
+        message.textContent = '';
+        const chosen = info;
+        void this.trader
+          .planCreate({ info: chosen, amount0: amount0.value, amount1: amount1.value, rangePercent: range, stake: stake.checked })
+          .then((plan) => this.confirmCreate(plan))
+          .catch((error) => {
+            message.textContent = tradeErrorText(error);
+          });
+        return false;
+      },
+    );
+    void this.trader
+      .poolInfo({ chainId, dex, tokens: pool.tokens, fee: pool.fee, tickSpacing: pool.tickSpacing })
+      .then((read) => {
+        info = read;
+        status.textContent = `Preis jetzt: ${price(read.price)} ${read.token1.symbol} je ${read.token0.symbol} · Pool ${keyLabel(read.dex, read.key)}`;
+        append(body, [
+          tokenField(amount0, read.token0.symbol, read.balance0, read.token0.decimals),
+          tokenField(amount1, read.token1.symbol, read.balance1, read.token1.decimals),
+          value,
+          read.ethFor !== undefined && read.ethAvailable > 0n
+            ? h('p', { class: 'small muted' }, `Im Wallet-Betrag von ${read.ethFor === 0 ? read.token0.symbol : read.token1.symbol} ist ETH enthalten: die App wandelt es vorher um (etwas bleibt fürs Gas).`)
+            : null,
+          h('h3', {}, 'Range um den Preis'),
+          chips,
+          h('label', { class: 'field' }, h('span', {}, '± Prozent'), rangeInput),
+          read.gauge
+            ? switchRow('Staken (Rewards statt Handelsgebühren)', stake, 'Aero zahlt die Rewards nur für gestakte Positionen.')
+            : h('p', { class: 'small muted' }, `${dexInfo(read.dex).name}: die Position verdient Handelsgebühren, solange der Preis in der Range ist.`),
+          h(
+            'p',
+            { class: 'small muted' },
+            'Ein Token reicht: die App tauscht den passenden Teil im selben Pool. Danach wählst du, wie der Bot die Position verwaltet.',
+          ),
+        ]);
+      })
+      .catch((error) => {
+        status.textContent = '';
+        message.textContent = tradeErrorText(error);
+      });
+  }
+
+  private confirmCreate(plan: CreatePlan): void {
+    const { info } = plan;
+    this.openDialog(
+      'Position anlegen?',
+      [
+        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
+        ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Es folgen mehrere Transaktionen (Freigaben, Tausch, Anlegen, Staken). Bricht eine ab, bleiben die Token im Wallet.',
+        ),
+      ],
+      'Jetzt anlegen',
+      () => {
+        void this.runTrade('Position anlegen', async (progress) => {
+          const result = await this.trader.create(plan, progress);
+          const pair = `${info.token0.symbol}/${info.token1.symbol}`;
+          this.history.add({
+            at: Date.now(),
+            chainId: info.chainId,
+            kind: 'position',
+            title: `Position #${result.tokenId} ${pair} angelegt`,
+            detail: `${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}${result.staked ? ', gestaked' : ''}`,
+            hash: result.hash,
+            status: 'ok',
+          });
+          this.hooks.log.push(
+            'meldung',
+            undefined,
+            `Neue Position #${result.tokenId} ${pair} (${dexInfo(info.dex).name}, ${chainLabel(info.chainId)}) aus dem Pool-Finder angelegt${result.staked ? ' und gestaked' : ''}: ${result.hash}`,
+          );
+          const rest = [
+            result.rest0 > 0n ? `${formatAmount(result.rest0, info.token0.decimals)} ${info.token0.symbol}` : '',
+            result.rest1 > 0n ? `${formatAmount(result.rest1, info.token1.decimals)} ${info.token1.symbol}` : '',
+          ].filter(Boolean);
+          this.toast(`Position #${result.tokenId} angelegt${result.staked ? ' und gestaked' : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
+          const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex);
+          void this.refreshAprAll();
+          this.walletChains.add(info.chainId);
+          this.newPosition(slot.id);
+        });
+        return true;
+      },
+    );
+  }
+
+  /** Runs a swap or a new position after fingerprint/PIN: one at a time, each step as a message. */
+  private async runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void> {
+    if (this.trading) {
+      this.toast('Es läuft schon ein Tausch oder eine neue Position.', true);
+      return;
+    }
+    if (!(await this.authenticate(title))) {
+      this.toast('Nicht bestätigt: nichts gesendet.', true);
+      return;
+    }
+    this.trading = true;
+    try {
+      await run((text) => this.toast(text));
+    } catch (error) {
+      const text = tradeErrorText(error);
+      this.toast(text, true);
+      this.hooks.log.push('warnung', undefined, `${title}: ${text}`);
+    } finally {
+      this.trading = false;
+      this.hooks.log.flush();
+      this.loadBalances(0);
+      this.render(true);
+    }
   }
 
   /**
@@ -1389,30 +1834,60 @@ export class AppUi {
     this.update(true);
   }
 
-  /** The way to aero.xyz: open positions there with this wallet, they come into the app by themselves. */
-  /** Uniswap V3 in the browser of the app (the wallet of the app works there), and what the bot does with it. */
-  private uniswapCard(hasPositions: boolean): HTMLElement {
-    const chains = dexChainIds(this.hooks.settings, 'uniswap-v3', this.hooks.contracts).map((id) => chainLabel(id));
+  /** Choice of the DEX in the tab "DEXe". */
+  private dexPicker(): HTMLElement {
+    const group = h('div', { class: 'segmented dex-picker', role: 'group', 'aria-label': 'DEX' });
+    for (const dex of OTHER_DEX_IDS) {
+      group.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: dex === this.otherDex ? 'active' : '',
+            onclick: () => {
+              this.otherDex = dex;
+              this.render(true);
+            },
+          },
+          dexInfo(dex).name,
+        ),
+      );
+    }
+    return group;
+  }
+
+  /** A DEX in the browser of the app (the wallet of the app works there), and what the bot does with it. */
+  private dexCard(dex: DexId, hasPositions: boolean): HTMLElement {
+    const info = dexInfo(dex);
+    const host = new URL(info.url).hostname;
+    const chains = dexChainIds(this.hooks.settings, dex, this.hooks.contracts).map((id) => chainLabel(id));
     return h(
       'section',
       { class: 'card aero' },
       h(
         'div',
         { class: 'row space' },
-        h('h2', {}, 'Uniswap V3'),
-        h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser(dexInfo('uniswap-v3').url) }, 'Öffnen'),
+        h('h2', {}, info.name),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser(info.url) }, 'Öffnen'),
       ),
       h(
         'p',
         { class: 'small muted' },
         hasPositions
           ? 'Neue V3-Positionen, die du dort mit dieser Wallet anlegst, erscheinen hier von selbst.'
-          : `Lege im Browser der App auf app.uniswap.org eine V3-Position an (${chains.join(', ')}). Sie erscheint danach hier, und der Bot rebalanced und compoundet sie wie bei Aero.`,
+          : `Lege im Browser der App auf ${host} eine V3-Position an (${chains.join(', ')}) oder direkt aus dem Pool-Finder. Sie erscheint danach hier, und der Bot rebalanced und compoundet sie wie bei Aero.`,
       ),
-      h('p', { class: 'small muted' }, 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren. Nur V3, V4 kommt später.'),
+      h(
+        'p',
+        { class: 'small muted' },
+        dex === 'pancake-v3'
+          ? 'Kein Gauge: der Bot verdient mit PancakeSwap-Positionen Handelsgebühren. CAKE-Farming (MasterChef) macht er nicht, eine dort gestakte Position liegt nicht mehr im Wallet.'
+          : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren. Nur V3, V4 kommt später.',
+      ),
     );
   }
 
+  /** The way to aero.xyz: open positions there with this wallet, they come into the app by themselves. */
   private aeroCard(hasPositions: boolean): HTMLElement {
     return h(
       'section',
@@ -1713,6 +2188,7 @@ export class AppUi {
               : null,
           ),
         ),
+        rewardsHero(view),
         this.rangeBox(slot, view),
       ]);
     } else if (!slot.error && !slot.ending) {
@@ -1759,6 +2235,7 @@ export class AppUi {
       append(card, [
         this.earningsBox(slot, view, bot),
         this.compoundRow(slot, bot),
+        this.betterPoolHint(slot, view),
         h(
           'div',
           { class: 'sections' },
@@ -1994,6 +2471,59 @@ export class AppUi {
     );
   }
 
+  /**
+   * A pool of the same two tokens on the same chain that paid clearly more over 30 days (pool finder), with the way
+   * to it: the finder, or a new position there straight from the app.
+   */
+  private betterPoolHint(slot: SlotStatus, view: PositionView): HTMLElement | null {
+    const tokens = view.tokenAddresses?.slice(0, 2);
+    if (!tokens || tokens.length < 2) return null;
+    const dex = slotDex(slot.settings);
+    const hint = betterPool(this.hooks.poolFinder.state().pools, {
+      chainId: slot.chainId,
+      tokens,
+      dex,
+      fee: view.feeTier,
+      tickSpacing: view.tickSpacing,
+    });
+    if (!hint) return null;
+    const { current, better } = hint;
+    const name = `${better.dex}${better.poolMeta ? ` ${better.poolMeta.replace(/\s*-\s*dynamic fee$/i, '')}` : ''}`;
+    return h(
+      'div',
+      { class: 'pool-hint' },
+      h('span', { class: 'pool-hint-icon', 'aria-hidden': 'true' }, icon('info')),
+      h(
+        'div',
+        { class: 'pool-hint-main' },
+        h('strong', {}, `Besserer Pool für ${better.pair}`),
+        h(
+          'span',
+          { class: 'small' },
+          `${name} auf ${better.chain}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} ` +
+            `in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). Durchschnitt aller Positionen im Pool, nicht deine Range.`,
+        ),
+        h(
+          'div',
+          { class: 'pool-hint-actions' },
+          h('button', { type: 'button', class: 'small-button', onclick: () => this.createDialog(better) }, 'Dort anlegen'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'link small',
+              onclick: () => {
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, query: better.pair.replace('/', ' '), sort: 'apy30', botOnly: true };
+                this.showTab('pools');
+              },
+            },
+            'Im Pool-Finder vergleichen',
+          ),
+        ),
+      ),
+    );
+  }
+
   private compoundRow(slot: SlotStatus, bot: BotStatus): HTMLElement {
     const compound = bot.compound;
     const next = compound.next && compound.next > Date.now() ? relative(compound.next) : 'fällig';
@@ -2046,20 +2576,20 @@ export class AppUi {
     const card = h(
       'section',
       { class: 'card' },
-      h('h2', {}, dex === 'aero' ? 'Vorhandene Position hinzufügen' : 'Vorhandene Uniswap-V3-Position hinzufügen'),
+      h('h2', {}, dex === 'aero' ? 'Vorhandene Position hinzufügen' : `Vorhandene ${dexInfo(dex).name}-Position hinzufügen`),
       h(
         'p',
         { class: 'small muted' },
         dex === 'aero'
           ? 'Für Positionen, die du nicht im Browser der App angelegt hast. Die Nummer steht auf aero.xyz bei der Position. Gestakte Positionen findet die Suche nicht, die gehen nur mit Nummer.'
-          : 'Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf app.uniswap.org bei der Position (und in deren Adresse).',
+          : `Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse).`,
       ),
       h('label', { class: 'field' }, 'Netzwerk', chain),
       h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.add(chain.value, input.value, dex) }, 'Hinzufügen')),
       h(
         'button',
         { type: 'button', class: 'link', onclick: () => void this.search(dex) },
-        dex === 'aero' ? 'Ungestakte Positionen der Wallet auf allen Chains suchen' : 'Uniswap-Positionen der Wallet auf allen Chains suchen',
+        dex === 'aero' ? 'Ungestakte Positionen der Wallet auf allen Chains suchen' : `${dexInfo(dex).name}-Positionen der Wallet auf allen Chains suchen`,
       ),
     );
     const found = this.found?.filter((entry) => entry.dex === dex);
@@ -3059,6 +3589,65 @@ function valueBlock(view: PositionView): HTMLElement {
   );
 }
 
+/**
+ * Rewards (staked) or trading fees (unstaked) the position earned and has not paid out yet: their value in the
+ * unit of the position, and the token amounts.
+ */
+function openEarnings(view: PositionView): { label: string; value?: number; unit: string; detail: string } | undefined {
+  if (view.empty && !view.staked && view.fees0 === 0 && view.fees1 === 0) return undefined;
+  const usd = view.unit === 'USD' && view.usd0 !== undefined && view.usd1 !== undefined;
+  const unit = usd ? 'USD' : view.token1;
+  if (view.staked) {
+    const symbol = view.rewardSymbol ?? 'AERO';
+    if (view.rewards === undefined || view.earningsUnknown) return { label: `${symbol}-Rewards`, unit, detail: 'gerade nicht lesbar' };
+    const value = usd && view.rewardUsd !== undefined ? view.rewards * view.rewardUsd : undefined;
+    return { label: `${symbol}-Rewards`, value, unit: 'USD', detail: `${amount(view.rewards)} ${symbol}` };
+  }
+  if (view.earningsUnknown) return { label: 'Gebühren', unit, detail: 'gerade nicht lesbar' };
+  const value = usd ? view.fees0 * view.usd0! + view.fees1 * view.usd1! : view.fees0 * view.price + view.fees1;
+  return { label: 'Gebühren', value, unit, detail: `${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}` };
+}
+
+/** The open rewards or fees, big and always open at the top of the position card. */
+function rewardsHero(view: PositionView): HTMLElement | null {
+  const open = openEarnings(view);
+  if (!open) return null;
+  return h(
+    'div',
+    { class: 'rewards-hero' },
+    h('span', { class: 'rewards-icon', 'aria-hidden': 'true' }, icon('gift')),
+    h(
+      'div',
+      { class: 'rewards-main' },
+      h('span', { class: 'label' }, view.staked ? `Offene ${open.label}` : 'Offene Gebühren'),
+      h('span', { class: 'small' }, open.detail),
+    ),
+    h('strong', { class: 'rewards-value' }, open.value !== undefined ? money(open.value, open.unit) : '–'),
+  );
+}
+
+/** Sum of the open rewards and fees of all positions (in dollars, where a price is known). */
+function openTotal(status: EngineStatus): HTMLElement | null {
+  let sum = 0;
+  let count = 0;
+  for (const slot of status.slots) {
+    const view = slot.bot?.position;
+    const open = view ? openEarnings(view) : undefined;
+    if (open?.value !== undefined && open.unit === 'USD') {
+      sum += open.value;
+      count++;
+    }
+  }
+  if (!count) return null;
+  return h(
+    'div',
+    { class: 'rewards-hero total' },
+    h('span', { class: 'rewards-icon', 'aria-hidden': 'true' }, icon('gift')),
+    h('div', { class: 'rewards-main' }, h('span', { class: 'label' }, 'Offene Rewards und Gebühren'), h('span', { class: 'small' }, 'aller Positionen, noch nicht ausgezahlt')),
+    h('strong', { class: 'rewards-value' }, money(sum)),
+  );
+}
+
 function kv(label: string, value: string): HTMLElement {
   return h('div', { class: 'kv' }, h('span', { class: 'label' }, label), h('span', {}, value));
 }
@@ -3112,6 +3701,10 @@ function near(a: number, b: number): boolean {
   return Math.abs(a - b) < 1e-6;
 }
 
+function tradeErrorText(error: unknown): string {
+  return error instanceof TradeError || error instanceof SendError ? error.message : errorText(error);
+}
+
 export function errorText(error: unknown): string {
   if (error instanceof ValidationError || error instanceof WalletInputError) return error.message;
   return error instanceof Error ? error.message : String(error);
@@ -3120,6 +3713,31 @@ export function errorText(error: unknown): string {
 /** The name of the app with its logo (the photo of Conan) as the heading of a screen. */
 function brand(text: string): HTMLElement {
   return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }), text);
+}
+
+/** Round sign of a token: its usual colour and mark (Ξ for ETH, $ for USDC …), else its first letter. */
+function tokenAvatar(symbol: string): HTMLElement {
+  const marks: Record<string, string> = {
+    ETH: 'Ξ',
+    WETH: 'Ξ',
+    USDC: '$',
+    USDBC: '$',
+    'USDC.E': '$',
+    USDT: '₮',
+    USDT0: '₮',
+    DAI: '◈',
+    USDS: '$',
+    EURC: '€',
+    BTC: '₿',
+    WBTC: '₿',
+    CBBTC: '₿',
+    TBTC: '₿',
+    XRP: '✕',
+  };
+  const mark = marks[symbol.toUpperCase()] ?? symbol.replace(/^(W|cb)(?=[A-Z])/, '').slice(0, 1).toUpperCase();
+  const avatar = h('span', { class: `token-avatar${marks[symbol.toUpperCase()] ? ' token-mark' : ''}`, 'data-initial': mark, 'aria-hidden': 'true' });
+  avatar.style.background = tokenColor(symbol);
+  return avatar;
 }
 
 /** Colour of a token's round sign in the wallet list (the usual colours of the big tokens, others from the name). */

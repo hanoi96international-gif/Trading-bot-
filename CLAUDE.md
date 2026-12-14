@@ -29,10 +29,59 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (14.12.2026, Version 1.6.0)
+## Stand und offene Punkte (14.12.2026, 1.7.0 in Arbeit, veröffentlicht ist 1.6.0)
 
-Veröffentlicht ist **1.6.0** (versionCode 16): neue Optik der ganzen App (Wunsch des Nutzers: „Optik stark
-überarbeiten, teilweise unübersichtlich“). Bot-Kern und Engine unverändert.
+**1.7.0 ist NICHT veröffentlicht** (Session-Limit). Der Code liegt auf dem Branch `claude/busy-mayer-5ci8vi`,
+`main` ist noch 1.6.0 (versionCode 16, `build.gradle` unverändert). Inhalt: die offenen Punkte 3 und 5 aus 1.6.0
+(Wallet ausbauen, Pool-Finder ausbauen) und der Wunsch des Nutzers „Die Rewards müssen immer direkt ins Auge
+stechen und nicht zusammengeklappt“.
+
+**Nächste Schritte für 1.7.0:**
+
+1. App-Test reparieren: `npm run test:app` bricht im neuen Abschnitt „Tauschen, besserer Pool, Position aus dem
+   Pool-Finder“ ab (`e2e/app-test.ts`, etwa Zeile 1386): `getByLabel('Zu').selectOption({ label: 'USDC' })` findet
+   die Option nicht, nachdem „Von“ auf ETH gestellt wurde. Ursache noch unklar: `fillTargets()` in
+   `swapDialog()` (`src/app/ui.ts`) prüfen (wird es beim `change` von „Von“ ausgeführt? Stehen die lokalen Token
+   in `this.balances.tokens`?). Zum Untersuchen: Anfang von `app-test.ts` bis zur Netzwerk-Einrichtung kopieren,
+   Position hinzufügen, Tauschen-Dialog öffnen und die Optionen ausgeben. Alles davor im App-Test ist grün
+   (inkl. „Rewards immer sichtbar“). Die Schritte danach (Tausch, Hinweis, „Dort anlegen“, „Im Bot anlegen“,
+   DEXe) sind noch nie gelaufen.
+2. Danach: `npm test` (zuletzt 103 grün), `tsc` (grün), `npm run e2e` (Aero, in dieser Session nicht gelaufen),
+   `e2e:uniswap` und `e2e:pancake` (grün), `build:web`, `test:app`, Screenshots 18–23 zuschneiden und dem Nutzer
+   schicken, `versionCode 17` / `versionName '1.7.0'`, `assembleRelease lintRelease`, `node scripts/release.mjs
+   "…"`, Zertifikat prüfen, Branch und main pushen. README ist für 1.7.0 schon geschrieben.
+3. Kurz bei „Nicht erreichbar: Base“ im Screenshot `8-uebersicht` nachsehen (Guthaben einmal nicht lesbar,
+   beim nächsten Lesen ging es; vermutlich vorübergehend, der Wallet-Test war grün).
+
+- **Rewards immer sichtbar:** `rewardsHero(view)` in der Positionskarte direkt unter dem Wert (grün, groß:
+  „Offene AERO-Rewards“ gestaked, „Offene Gebühren“ ungestaked), `openEarnings(view)` in jeder Zeile der Kurzliste
+  (`.summary-rewards`), `openTotal(status)` als Summe aller Positionen auf der Übersicht. **Nie in `<details>`.**
+- **PancakeSwap V3** als dritter DEX (`pancake-v3`, Base/Ethereum/Arbitrum): Verträge in `src/dexes.ts` (on-chain
+  geprüft: dieselbe Factory `0x0BFb…1865` und derselbe Deployer `0x41ff…71c9` auf allen drei, WETH der Chain),
+  `PANCAKE_V3_ADAPTER` in `src/dex-adapter.ts` (Gebührenstufen 100/500/2500/10000, alter V3-SwapRouter mit
+  `deadline` in den Parametern, `PANCAKE_ROUTER_ABI`). Kein Gauge, kein CAKE-Farming (MasterChef nimmt das NFT aus
+  der Wallet). Reiter „DEXe“ mit Auswahl Uniswap/PancakeSwap (`dexPicker`, `dexCard`), Browser lässt
+  pancakeswap.finance zu (`BrowserPane.java`, `isWalletOrigin`). DefiLlama-Slug `pancakeswap-amm-v3` ist Bot-fähig.
+  Rechner-Bot: `DEX=pancake-v3`. Lokaler Test `npm run e2e:pancake` (U1–U3 wie Uniswap, Port 8549).
+- **Velodrome nicht ergänzt:** Auf OP Mainnet ist Aero der Nachfolger (die App kann OP schon über Aero); die alten
+  Velodrome-Slipstream-Verträge sind andere (wie `aerodrome-slipstream`) und bleiben „nicht Bot-fähig“.
+- **Tauschen in der Wallet** (`src/app/trader.ts`, `Trader.prepareSwap`/`swap`): bester direkter Pool über alle
+  DEXe der Chain (Quote je Gebührenstufe/Tick-Spacing), Mindestbetrag mit Slippage, Freigabe nur des Betrags,
+  ETH über WETH `deposit`/`withdraw` (WETH aus dem Orakel oder `knownWeth`). Alles unter `engine.sendLock(chainId)`.
+- **Position aus dem Pool-Finder anlegen** (`Trader.poolInfo`/`planCreate`/`create`): Knopf „Im Bot anlegen“ an
+  jedem Bot-fähigen Pool mit Chain und Token-Adressen, Dialog `createDialog(pool)` (Beträge mit Max, ETH zählt bei
+  WETH mit, Range-Chips, Staken bei Gauge), Verhältnis-Tausch wie `planSwap` im Rebalancer (estimateSwap +
+  refineSwap mit Quotes), `mintStatic` → Mindestmengen, Mint, `mintedPositions` → Nummer, Staken, dann
+  `engine.addPosition` und der Dialog „Neue Position“ (Modus). Fingerabdruck/PIN vorher (`runTrade`).
+- **Hinweis „Besserer Pool“** (`betterPool` in `src/pools.ts`, `betterPoolHint` in der Positionskarte): gleiche
+  Chain und Token, Bot-fähig, Ø 30 Tage ≥ 1,25 × und ≥ +5 Punkte, TVL ≥ 250 Tsd. $; „Dort anlegen“ öffnet
+  `createDialog`, „Im Pool-Finder vergleichen“ setzt den Filter. Braucht den eigenen Pool im Finder (sonst nichts).
+- **Wallet:** Schnellknopf „Tauschen“ (vier Knöpfe), Token-Zeichen (`tokenAvatar`: Ξ, $, ₮, ◈, €, ₿), „Letzte
+  Transaktionen“ (`src/app/wallet-history.ts`, Speicher-Schlüssel `walletHistory`, max. 50, Explorer-Link).
+- Tests: `test/wallet-history.test.ts` (Verlauf, `keyLabel`), `test/dex-adapter.test.ts` (Pancake),
+  `test/pools.test.ts` (`betterPool`), App-Test-Szenarien im neuen Abschnitt (noch nicht grün, siehe oben).
+
+Aus 1.6.0: neue Optik der ganzen App (Wunsch des Nutzers: „Optik stark überarbeiten, teilweise unübersichtlich“).
 
 - **Design-System** in `web/style.css` (komplett neu): Variablen `--bg`, `--card`, `--card2`, `--card3`, `--accent`,
   `--good`/`--bad`/`--warn` mit `-soft`, Radius 18/12. Symbole als Inline-SVG aus `src/app/icons.ts` (`icon(name)`),
@@ -104,23 +153,32 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.6.0 am Handy bestätigen:** neue Optik (Rückmeldung des Nutzers einholen, was noch unübersichtlich ist),
-   App-Icon und Startbildschirm mit Conan, Name „Conan Money“; dazu aus 1.4.0: App-Sperre (Fingerabdruck), Wallet-Karte mit echten Guthaben auf Base, Senden
-   eines kleinen Betrags, Pool-Finder mit echten Daten. `Yields.java` und `AppLock.java` sind nur im Build und mit
-   Platzhaltern geprüft, nicht auf einem echten Gerät.
-2. **Uniswap an einer echten Position prüfen** (zum Beispiel kleine Position auf Base). Lokal mit dem echten
-   Uniswap-Bytecode getestet, aber nicht mit Mainnet-Liquidität. Das Preisorakel nutzt Aero-Pools (für den
-   Dollarwert), getauscht wird nur im Uniswap-Pool.
-3. **„Die App soll wie meine neue Wallet-App werden“:** Die Grundfunktionen sind da. Screenshots der Wallet-App
-   des Nutzers fehlen weiter; damit Aussehen und fehlende Funktionen angleichen (zum Beispiel Token-Liste mit
-   Logos, Verlauf der Überweisungen, Swap in der Wallet, weitere Chains).
+1. **1.7.0 fertigstellen (siehe oben), dann am Handy bestätigen:** Rewards-Anzeige (sticht sie ins Auge?), Tauschen eines kleinen Betrags auf Base,
+   „Im Bot anlegen“ mit einem kleinen Betrag, Verlauf der Wallet; dazu weiter offen aus 1.4.0–1.6.0: neue Optik
+   (Rückmeldung, was noch unübersichtlich ist), App-Icon und Startbildschirm, App-Sperre (Fingerabdruck),
+   Wallet-Karte mit echten Guthaben, Senden, Pool-Finder mit echten Daten. `Yields.java` und `AppLock.java` sind nur
+   im Build und mit Platzhaltern geprüft, nicht auf einem echten Gerät.
+2. **Uniswap und PancakeSwap an einer echten Position prüfen** (zum Beispiel kleine Position auf Base). Lokal mit
+   dem echten Bytecode getestet (Uniswap: veröffentlichte Artefakte; PancakeSwap: aus dem Quelltext mit passendem
+   Init-Code-Hash), aber nicht mit Mainnet-Liquidität. Das Preisorakel nutzt Aero-Pools (für den Dollarwert); auf
+   Ethereum und Arbitrum gibt es keine Aero-Pools, dort fehlen Dollarwerte (Tauschen geht trotzdem, WETH über
+   `knownWeth`).
+3. **„Die App soll wie meine neue Wallet-App werden“:** Token-Zeichen, Verlauf, Tauschen sind da. Screenshots der
+   Wallet-App des Nutzers fehlen weiter; damit Aussehen angleichen. Noch nicht: echte Token-Logos (Bilder aus dem
+   Netz will die Oberfläche nicht laden, CSP `connect-src 'none'`), Tausch über mehrere Pools (nur direkte Pools),
+   Verlauf eingehender Überweisungen (bräuchte einen Indexer), weitere Chains (BNB Chain usw.).
 4. **Play Protect:** Wenn der Nutzer ein Konto in der Android Developer Console anlegt, Paketname
    `de.aerobot.rebalancer` und das Zertifikat (SHA-256 unten) registrieren lassen.
-5. **Pool-Finder ausbauen:** aus dem Finder direkt eine Position im Bot anlegen (heute öffnet er nur die Seite
-   des DEX), Hinweis auf einen besseren Pool für dieselben Token, weitere DEXe (PancakeSwap V3 und Velodrome
-   ließen sich über `src/dex-adapter.ts` ergänzen).
+5. **Pool-Finder:** Hinweis auf einen besseren Pool zeigt nur Pools derselben Chain; über Chains hinweg vergleichen
+   wäre möglich, bräuchte aber eine Brücke. PancakeSwap auf Robinhood Chain (4663) hat laut SDK Verträge, der
+   QuoterV2 dort ist nicht bekannt, deshalb fehlt die Chain.
 
 ## Umgebung einrichten (Cloud-Sandbox)
+
+Hinweis: Für die Session wurde eine eigene Umgebung „Trading-bot-“ angelegt (erlaubt zusätzlich dl.google.com für
+das Android-SDK, mainnet.base.org, ethereum-rpc.publicnode.com, arb1.arbitrum.io, yields.llama.fi). Node-`fetch`
+braucht in der Sandbox `NODE_USE_ENV_PROXY=1`. `e2e/vorbereiten.sh` holt jetzt auch PancakeSwap (Quelltext,
+kompiliert mit solc 0.7.6 über `e2e/pancake-kompilieren.mjs`).
 
 In der Sandbox sind vorhanden:
 

@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)** und (ab 1.4.0) auf **Uniswap V3**. Die Android-App ist zugleich eine eigene Wallet mit App-Sperre. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0) und **PancakeSwap V3** (ab 1.7.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -16,12 +16,12 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Läuft auf | Android-Handy (ab Android 8) im Hintergrund, über WLAN oder mobile Daten | Server, Raspberry Pi oder PC mit Node.js |
 | Bedienung | App zum Antippen | Datei `.env`, Log und Telegram |
 | Positionen | beliebig viele, auf allen Aero-Chains gleichzeitig | eine je Bot |
-| Positionen anlegen | im Browser der App direkt auf aero.xyz, die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
+| Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero und Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet) | Aero oder Uniswap V3 über `DEX` |
-| Wallet: Guthaben, Empfangen (QR-Code), Senden | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
-| Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern) | ja | nein |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet) und PancakeSwap V3 (Base, Ethereum, Arbitrum) | Aero, Uniswap V3 oder PancakeSwap V3 über `DEX` |
+| Wallet: Guthaben, Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
+| Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
 
 ## Was der Bot genau macht
@@ -149,9 +149,9 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 
 | Reiter | Was dort steht |
 |---|---|
-| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Guthaben in Dollar, Empfangen, Senden, aero.xyz), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, Status; antippen öffnet die Position), Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
+| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Guthaben in Dollar, Empfangen, Senden, Tauschen, aero.xyz, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
 | **Aero** | jede Aero-Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
-| **DEXe** | Positionen auf anderen DEXen, zuerst Uniswap V3: anlegen auf app.uniswap.org im Browser der App, hinzufügen, suchen (siehe unten) |
+| **DEXe** | Positionen auf anderen DEXen, Uniswap V3 und PancakeSwap V3 (oben auswählen): anlegen auf deren Seite im Browser der App, hinzufügen, suchen (siehe unten) |
 | **Pools** | Pool-Finder: die Pools mit der höchsten APR auf allen EVM-Chains, mit Suche, Filtern und „Bot-fähig“ (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
 | **Optionen** (Einstellungen) | Sicherheit (App-Sperre), Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
@@ -167,6 +167,10 @@ zugeklappt: „Zusammensetzung des Werts“ (Preis, Status, Mindest-Stakezeit, G
 Infozeilen aus. Transaktionen erscheinen als kurzer Link („Tx 0x1234…abcd“, antippen öffnet den Block-Explorer),
 lange Zahlen sind gerundet. Im **Pool-Finder** sind die Filter eingeklappt, oben stehen Suche, Gruppen und
 „Nur Pools, die der Bot verwalten kann“.
+
+Seit 1.7.0 stehen die **offenen Rewards** (gestaked, z. B. AERO) bzw. die **offenen Gebühren** (nicht gestaked) jeder
+Position groß und grün direkt unter Wert und APR, nie eingeklappt. Die Übersicht zeigt sie in jeder
+Positionszeile und als Summe über allen Positionen („Offene Rewards und Gebühren“).
 
 ### Einrichten
 
@@ -322,10 +326,21 @@ Balancer, Camelot …):
   „Nur Pools, die der Bot verwalten kann“.
 - **Jeder Pool:** Rang, Paar, DEX, Chain, Gebührenstufe, APR, Ø 30 Tage (oder „erst N T Daten“ bei neuen Pools),
   TVL, Volumen 24 h, Aufteilung in Gebühren und Rewards. **„gerade hoch“** heißt: die APR liegt gerade weit über dem
-  30-Tage-Schnitt. **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz) oder Uniswap V3 auf einer Chain
-  der App. Alte Aerodrome- und Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig.
-- **„Bei Aero anlegen“** bzw. **„Bei Uniswap V3 anlegen“** öffnet die Seite im Browser der App, „DefiLlama“ die Seite
-  des Pools.
+  30-Tage-Schnitt. **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3 oder (ab 1.7.0)
+  PancakeSwap V3 auf einer Chain der App. Alte Aerodrome- und Velodrome-Pools laufen über andere Verträge und sind
+  nicht Bot-fähig.
+- **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden
+  Token. Du trägst ein, wie viel du einsetzen willst (ein Token reicht, „Max“ nimmt alles; ist einer der Token WETH,
+  zählt auch ETH mit und wird vorher umgewandelt), wählst die Range (±0,5 bis ±10 % oder eigene) und bei Aero, ob
+  gestaked wird. „Weiter“ zeigt alles: Range in Preisen, den Tausch ins Verhältnis mit Mindestbetrag, das höchste
+  Gas. Nach **„Jetzt anlegen“** und Fingerabdruck/PIN gibt die App genau die nötigen Beträge frei, tauscht im selben
+  Pool, legt die Position an (mit Mindestmengen gegen Preissprünge) und stakt sie. Danach steht sie im Bot und der
+  Dialog „Neue Position“ fragt nach dem Modus. Bricht ein Schritt ab, bleiben die Token im Wallet.
+- **Hinweis „Besserer Pool“** (ab 1.7.0): Zahlt ein anderer Pool derselben zwei Token auf derselben Chain im
+  30-Tage-Schnitt deutlich mehr (mindestens ein Viertel und 5 Prozentpunkte, ab 250 Tsd. $ TVL), steht das an der
+  Position, mit „Dort anlegen“ und „Im Pool-Finder vergleichen“. Das ist der Schnitt aller Positionen im Pool, nicht
+  deine Range.
+- **„Bei Aero öffnen“** usw. öffnet die Seite des DEX im Browser der App, „DefiLlama“ die Seite des Pools.
 - Auf der Übersicht steht der beste Pool je Kategorie (Ø 30 Tage, ab 250 Tsd. $ TVL).
 
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
@@ -345,6 +360,17 @@ Compound, Rest nachlegen, wie bei Aero.
   10 Minuten, solange die App läuft.
 - **Verträge:** NonfungiblePositionManager, SwapRouter02 und QuoterV2 von Uniswap (Adressen in `src/dexes.ts`).
   Getauscht wird nur im Pool der Position bzw. in einem Uniswap-Pool derselben Token.
+
+### PancakeSwap V3 (Reiter „DEXe“, ab 1.7.0)
+
+Wie Uniswap V3, auf **Base, Ethereum und Arbitrum** (BNB Chain liest die App nicht). Oben im Reiter „DEXe“
+PancakeSwap V3 wählen: anlegen auf pancakeswap.finance im Browser der App, hinzufügen per Nummer oder suchen.
+
+- **Gebührenstufen** 0,01 %, 0,05 %, 0,25 % und 1 %. Der Bot verdient mit PancakeSwap-Positionen die
+  Handelsgebühren. **CAKE-Farming** (MasterChef) macht er nicht: eine dort eingezahlte Position liegt nicht mehr in
+  der Wallet, und der Bot kann sie nicht umstellen.
+- **Verträge:** NonfungiblePositionManager, SwapRouter (V3) und QuoterV2 von PancakeSwap (Adressen in
+  `src/dexes.ts`, auf den drei Chains geprüft: dieselbe Factory, derselbe Deployer, WETH der Chain).
 
 ### Range und APR
 
@@ -432,6 +458,14 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Adresse des Tokens selbst (dorthin gesendete Token wären verloren), genug Guthaben und Gas. Ein Vertrag als
   Empfänger (Börse, Smart-Wallet) bekommt einen Hinweis. Danach kommt eine Zusammenfassung mit dem höchsten Gas, und
   erst nach **„Jetzt senden“** und Fingerabdruck/PIN wird signiert. Im Verlauf steht jede Überweisung mit Hash.
+- **Tauschen** (ab 1.7.0): Token und Chain wählen, Betrag, Ziel-Token (Liste der Chain oder eigene Adresse) und die
+  höchste Slippage. Die App fragt bei Aero, Uniswap V3 und PancakeSwap V3 den direkten Pool des Paares mit dem besten
+  Kurs ab und zeigt, was du etwa und mindestens bekommst, welcher Pool und das höchste Gas; bei deutlich weniger Wert
+  als eingesetzt kommt eine Warnung. Freigegeben wird nur der getauschte Betrag. ETH wird vorher in WETH
+  umgewandelt bzw. danach zurück. Gibt der Pool weniger als das Minimum, bricht die Chain den Tausch ab.
+- **Token-Zeichen:** ETH Ξ, Dollar-Stablecoins $, USDT ₮, DAI ◈, EURC €, BTC ₿ in ihren üblichen Farben.
+- **Letzte Transaktionen** (ab 1.7.0): Überweisungen, Tausche und neue Positionen aus der App mit Status;
+  antippen öffnet den Block-Explorer. Sie liegen nur auf dem Handy (höchstens 50).
 
 ### Sicherheit
 
@@ -449,8 +483,8 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 - Während der Eingabe sperrt die App Screenshots und Bildschirmaufnahmen.
 - Der Bot verbindet sich nur mit den RPC-Adressen der Chains deiner Positionen und, wenn eingerichtet, mit
   Telegram. Der Pool-Finder lädt die öffentliche Pool-Liste von DefiLlama (`yields.llama.fi`, ohne Wallet-Adresse
-  oder andere Daten von dir). Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz
-und app.uniswap.org, der
+  oder andere Daten von dir). Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz,
+  app.uniswap.org und pancakeswap.finance, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
 - Nach Updates fragt die App bei GitHub (`raw.githubusercontent.com`, Datei `release/version.json` dieses
@@ -615,7 +649,7 @@ Rebalance offen ist.
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | `1` | bei höherer Base-Fee wartet der Bot (`0` = egal); auf Ethereum höher setzen |
 | `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung) |
-| `DEX` | `aero` | `aero` oder `uniswap-v3`; bei Uniswap nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Base, Ethereum, Arbitrum, OP Mainnet) |
+| `DEX` | `aero` | `aero`, `uniswap-v3` oder `pancake-v3`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap: Base, Ethereum, Arbitrum, OP Mainnet; PancakeSwap: Base, Ethereum, Arbitrum) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |
@@ -707,18 +741,22 @@ EIP-6963; `scripts/build-web.mjs` bündelt es als data:-URL), als App-Icon in `r
 Sperrbildschirm in `res/drawable-nodpi/logo_conan.webp`. Die Bilder sind ohne Metadaten gespeichert.
 
 Mehrere DEXe: `src/dexes.ts` listet je DEX die Verträge je Chain, `src/dex-adapter.ts` kapselt, worin sie sich
-unterscheiden (Pool-Schlüssel Tick-Spacing bei Aero, Gebührenstufe bei Uniswap; Mint, Swap und Quote; Gauge ja/nein).
+unterscheiden (Pool-Schlüssel Tick-Spacing bei Aero, Gebührenstufe bei Uniswap und PancakeSwap; Mint, Swap und Quote;
+Gauge ja/nein). PancakeSwap V3 ist ein Uniswap-Fork; anders sind nur die Gebührenstufen (2500 statt 3000) und der
+Router (der alte V3-SwapRouter mit `deadline` in den Parametern statt SwapRouter02 mit `multicall(deadline, …)`).
 Der Rebalancer ruft nur den Adapter. Ein weiterer DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der
 Signaturen in `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
 
 Wallet und App-Sperre: `src/app/wallet-home.ts` liest Guthaben und baut Überweisungen (Prüfungen, Gas, Signieren
-unter der Nonce-Sperre der Chain); `AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
+unter der Nonce-Sperre der Chain); `src/app/trader.ts` tauscht (bester direkter Pool aller DEXe) und legt Positionen
+aus dem Pool-Finder an (Verhältnis-Tausch wie beim Rebalance, Mint mit Mindestmengen, Staken), beides unter derselben
+Sperre; `src/app/wallet-history.ts` hält die letzten Transaktionen der Wallet; `AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
 (Fingerabdruck, Gesicht oder PIN; Android 8 und 9: PIN-Bildschirm des Systems).
 
-Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz und app.uniswap.org. Vor jeder Seite setzt
+Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz, app.uniswap.org und pancakeswap.finance. Vor jeder Seite setzt
 sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Conan Money“
 (mit dem Logo) meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` mit Subdomains und
-`https://app.uniswap.org`)
+`https://app.uniswap.org` und `https://pancakeswap.finance`)
 an die Bot-WebView, wo `src/app/browser-wallet.ts` sie beantwortet: Lesen geht unverändert an die RPC der
 gewählten Chain, Transaktionen und Signaturen erst nach dem Dialog, den der Java-Teil als eigenes
 Android-Fenster zeigt. Gesendet wird unter derselben Nonce-Sperre je Chain wie beim Bot.
@@ -755,6 +793,11 @@ derselbe Bytecode wie auf den echten Chains). Durchgespielt werden ein Rebalance
 `DEX=uniswap-v3` (gleiche Gebührenstufe, Ticks auf deren Raster, Rest unter 1 %), ein Compound und die
 Statusabfrage, die die Position über `POOL_ADRESSE` findet.
 
+**Test gegen PancakeSwap V3** (`npm run e2e:pancake`): dieselben Szenarien mit `DEX=pancake-v3`. `e2e/vorbereiten.sh`
+holt dafür den Quelltext von [pancake-v3-contracts](https://github.com/pancakeswap/pancake-v3-contracts) (fester
+Commit) und kompiliert PoolDeployer, Factory, NonfungiblePositionManager, SwapRouter und QuoterV2 mit solc 0.7.6
+(`e2e/pancake-kompilieren.mjs`, prüft den Init-Code-Hash der Pools gegen den der echten Chains).
+
 **Test der App** (`npm run test:app`, braucht zusätzlich Playwright mit Chromium): Die gebaute Oberfläche
 läuft in Chromium, der Java-Teil wird durch einen Platzhalter ersetzt, die Chain ist dieselbe lokale wie oben.
 Durchgespielt werden Einrichtung mit falschem Schlüssel und mit Seed-Phrase (Konto 3), Position hinzufügen
@@ -774,7 +817,10 @@ entfernen, mit Benachrichtigung, die übrigen bleiben. Und ohne Bot muss die off
 Hintergrund gar nicht und beim Öffnen sofort. Außerdem: der Titel der Benachrichtigung nach dem
 Rebalance („✅ Rebalanced · …“), die Reiter mit Zurück-Taste, der Pool-Finder (Gruppen, Suche, „Bot-fähig“
 für Aero und Uniswap V3, nicht für altes Aerodrome), die Wallet (Guthaben, QR-Code, Senden von USDC und ETH mit
-Prüfungen und Fingerabdruck/PIN; abgelehnt wird nichts gesendet), die Sicherheits-Einstellungen, der Hinweis bei ausgeschalteten
+Prüfungen und Fingerabdruck/PIN; abgelehnt wird nichts gesendet), Tauschen von USDC gegen WETH im Pool mit dem besten
+Kurs, die immer sichtbaren Rewards, der Hinweis auf einen besseren Pool (zweiter WETH/USDC-Pool mit CL50) mit
+„Dort anlegen“ (nur USDC eingesetzt, Tausch ins Verhältnis, Anlegen, Staken, danach im Bot), „Im Bot anlegen“ im
+Pool-Finder, der Verlauf der Wallet und PancakeSwap im Reiter DEXe, die Sicherheits-Einstellungen, der Hinweis bei ausgeschalteten
 Benachrichtigungen, die Test-Benachrichtigung und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
 Ordner aus `SCREENSHOTS`.
 

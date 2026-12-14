@@ -616,6 +616,13 @@ button.icon-button.spin .icon-svg {
   font-size: 13px;
 }
 
+.chip.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* ------------------------------------------------------------------ switches, permissions, lists */
 
 .switch {
@@ -1008,6 +1015,10 @@ details[open] > summary::after {
   align-items: center;
   justify-content: center;
   background: var(--card3);
+}
+
+.token-avatar.token-mark::before {
+  font-size: 18px;
 }
 
 .token-avatar::before {
@@ -1916,4 +1927,181 @@ body.modal .tabbar {
   border-radius: 50%;
   background: var(--warn);
   box-shadow: 0 0 0 2px var(--bg);
+}
+
+/* ------------------------------------------------------------------ open rewards: always in view */
+.rewards-hero {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--good-soft);
+  border: 1px solid rgba(60, 207, 142, 0.35);
+}
+
+.rewards-hero .rewards-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--good);
+  color: #06281a;
+}
+
+.rewards-hero .rewards-icon .icon-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.rewards-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rewards-main .small {
+  overflow-wrap: anywhere;
+}
+
+.rewards-value {
+  font-size: 22px;
+  font-weight: 750;
+  color: var(--good);
+  white-space: nowrap;
+}
+
+.summary-rewards {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--good);
+}
+
+.summary-rewards .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ------------------------------------------------------------------ hint: a better pool for the same tokens */
+.pool-hint {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.pool-hint-icon {
+  color: var(--accent);
+}
+
+.pool-hint-icon .icon-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.pool-hint-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pool-hint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* ------------------------------------------------------------------ wallet: four quick actions, history, trades */
+
+.wallet-card .quick-actions {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.wallet-history {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.wallet-history h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.wallet-txs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.wallet-tx {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+}
+
+.wallet-tx + .wallet-tx {
+  border-top: 1px solid var(--line);
+}
+
+.wallet-tx.failed .tx-main strong {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.tx-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card3);
+  color: var(--accent);
+}
+
+.tx-icon .icon-svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tx-position {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.tx-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tx-main strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.pool-actions .create-position {
+  flex: 0 0 auto;
+}
+
+.create-value {
+  margin: -4px 0 8px;
 }

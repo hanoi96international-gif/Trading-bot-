@@ -5,6 +5,8 @@
 import { Contract, Interface, type Provider, type Result, ZeroAddress, getAddress } from 'ethers';
 import {
   FACTORY_ABI,
+  PANCAKE_FEE_TIERS,
+  PANCAKE_ROUTER_ABI,
   POOL_ABI,
   POSITION_MANAGER_ABI,
   QUOTER_ABI,
@@ -85,6 +87,7 @@ const aeroNpm = new Interface(POSITION_MANAGER_ABI);
 const aeroRouter = new Interface(ROUTER_ABI);
 const uniNpm = new Interface(UNISWAP_POSITION_MANAGER_ABI);
 const uniRouter = new Interface(UNISWAP_ROUTER_ABI);
+const pancakeRouter = new Interface(PANCAKE_ROUTER_ABI);
 
 function aeroMintParams(input: MintInput) {
   return {
@@ -169,50 +172,83 @@ function uniSwapParams(input: SwapInput) {
   };
 }
 
-export const UNISWAP_V3_ADAPTER: DexAdapter = {
-  id: 'uniswap-v3',
-  name: 'Uniswap V3',
-  positionManagerAbi: UNISWAP_POSITION_MANAGER_ABI,
-  factoryAbi: UNISWAP_FACTORY_ABI,
-  routerAbi: UNISWAP_ROUTER_ABI,
-  quoterAbi: UNISWAP_QUOTER_ABI,
-  gauges: false,
-  positionKey: (position) => Number(position.fee),
-  poolKey: async (pool, provider) => Number(await new Contract(pool, POOL_ABI, provider).fee()),
-  keys: async (factory) => {
-    // the four standard tiers plus any the factory enabled later is not listable: the standard ones suffice
-    const keys: number[] = [];
-    for (const fee of UNISWAP_FEE_TIERS) {
-      try {
-        if (Number(await factory.feeAmountTickSpacing(fee)) > 0) keys.push(fee);
-      } catch (error) {
-        if (!isDefinite(error)) throw error;
-      }
+/** Fee tiers the factory has enabled among the standard ones (more cannot be listed). */
+async function enabledFees(factory: Contract, tiers: readonly number[]): Promise<number[]> {
+  const keys: number[] = [];
+  for (const fee of tiers) {
+    try {
+      if (Number(await factory.feeAmountTickSpacing(fee)) > 0) keys.push(fee);
+    } catch (error) {
+      if (!isDefinite(error)) throw error;
     }
-    return keys;
-  },
-  gaugeOf: async () => ZeroAddress,
-  mintData: (input) => uniNpm.encodeFunctionData('mint', [uniMintParams(input)]),
-  mintStatic: async (npm, input, from) => {
-    const result = await npm.mint.staticCall(uniMintParams(input), { from });
-    return { amount0: result.amount0 as bigint, amount1: result.amount1 as bigint };
-  },
+  }
+  return keys;
+}
+
+/** Uniswap V3 and its forks: positions and pools keyed by fee, no gauges, QuoterV2. */
+function feeKeyedAdapter(
+  id: DexId,
+  name: string,
+  tiers: readonly number[],
+  router: { abi: readonly string[]; data(input: SwapInput): string; staticCall(router: Contract, input: SwapInput, from: string): Promise<bigint> },
+): DexAdapter {
+  return {
+    id,
+    name,
+    positionManagerAbi: UNISWAP_POSITION_MANAGER_ABI,
+    factoryAbi: UNISWAP_FACTORY_ABI,
+    routerAbi: router.abi,
+    quoterAbi: UNISWAP_QUOTER_ABI,
+    gauges: false,
+    positionKey: (position) => Number(position.fee),
+    poolKey: async (pool, provider) => Number(await new Contract(pool, POOL_ABI, provider).fee()),
+    keys: (factory) => enabledFees(factory, tiers),
+    gaugeOf: async () => ZeroAddress,
+    mintData: (input) => uniNpm.encodeFunctionData('mint', [uniMintParams(input)]),
+    mintStatic: async (npm, input, from) => {
+      const result = await npm.mint.staticCall(uniMintParams(input), { from });
+      return { amount0: result.amount0 as bigint, amount1: result.amount1 as bigint };
+    },
+    swapData: router.data,
+    swapStatic: router.staticCall,
+    quote: async (quoter, input, from) => {
+      const result = await quoter.quoteExactInputSingle.staticCall(
+        { tokenIn: input.tokenIn, tokenOut: input.tokenOut, amountIn: input.amountIn, fee: input.key, sqrtPriceLimitX96: 0n },
+        { from },
+      );
+      return { amountOut: result.amountOut as bigint, sqrtPriceX96After: result.sqrtPriceX96After as bigint };
+    },
+  };
+}
+
+export const UNISWAP_V3_ADAPTER: DexAdapter = feeKeyedAdapter('uniswap-v3', 'Uniswap V3', UNISWAP_FEE_TIERS, {
+  abi: UNISWAP_ROUTER_ABI,
   // SwapRouter02's exactInputSingle has no deadline: multicall(deadline, [swap]) reverts after it
-  swapData: (input) =>
+  data: (input) =>
     uniRouter.encodeFunctionData('multicall(uint256,bytes[])', [
       input.deadline,
       [uniRouter.encodeFunctionData('exactInputSingle', [uniSwapParams(input)])],
     ]),
-  swapStatic: async (router, input, from) => (await router.exactInputSingle.staticCall(uniSwapParams(input), { from })) as bigint,
-  quote: async (quoter, input, from) => {
-    const result = await quoter.quoteExactInputSingle.staticCall(
-      { tokenIn: input.tokenIn, tokenOut: input.tokenOut, amountIn: input.amountIn, fee: input.key, sqrtPriceLimitX96: 0n },
-      { from },
-    );
-    return { amountOut: result.amountOut as bigint, sqrtPriceX96After: result.sqrtPriceX96After as bigint };
-  },
-};
+  staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(uniSwapParams(input), { from })) as bigint,
+});
+
+function pancakeSwapParams(input: SwapInput) {
+  return { ...uniSwapParams(input), deadline: input.deadline };
+}
+
+export const PANCAKE_V3_ADAPTER: DexAdapter = feeKeyedAdapter('pancake-v3', 'PancakeSwap V3', PANCAKE_FEE_TIERS, {
+  abi: PANCAKE_ROUTER_ABI,
+  data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
+  staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
+});
 
 export function dexAdapter(id: DexId | undefined): DexAdapter {
-  return dexInfo(id).id === 'uniswap-v3' ? UNISWAP_V3_ADAPTER : AERO_ADAPTER;
+  switch (dexInfo(id).id) {
+    case 'uniswap-v3':
+      return UNISWAP_V3_ADAPTER;
+    case 'pancake-v3':
+      return PANCAKE_V3_ADAPTER;
+    default:
+      return AERO_ADAPTER;
+  }
 }

@@ -84,7 +84,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   const dexText = (text(env.DEX) ?? 'aero').toLowerCase();
-  if (dexText !== 'aero' && dexText !== 'uniswap-v3') throw new ConfigError('DEX muss aero oder uniswap-v3 sein.');
+  // the list of dexes.ts (not imported: dexes.ts needs this module's Aero addresses)
+  const dexes: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3'];
+  if (!(dexes as readonly string[]).includes(dexText)) throw new ConfigError(`DEX muss ${dexes.join(', ')} sein.`);
 
   const stakeText = (text(env.STAKEN) ?? 'auto').toLowerCase();
   if (stakeText !== 'auto' && stakeText !== 'ja' && stakeText !== 'nein') {
@@ -109,12 +111,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     telegramToken: text(env.TELEGRAM_BOT_TOKEN),
     telegramChatId: text(env.TELEGRAM_CHAT_ID),
     stateFile: text(env.ZUSTAND_DATEI) ?? 'zustand.json',
-    // Uniswap's contracts differ per chain: unset, index.ts takes the ones of dexes.ts for the chain of the RPC
+    // the other DEXes' contracts differ per chain: unset, index.ts takes the ones of dexes.ts for the chain of the RPC
     positionManager:
       optionalAddress(env.POSITION_MANAGER_ADRESSE, 'POSITION_MANAGER_ADRESSE') ?? (dexText === 'aero' ? AERO_POSITION_MANAGER : ''),
     swapRouter: optionalAddress(env.ROUTER_ADRESSE, 'ROUTER_ADRESSE') ?? (dexText === 'aero' ? AERO_SWAP_ROUTER : ''),
     quoter: optionalAddress(env.QUOTER_ADRESSE, 'QUOTER_ADRESSE') ?? (dexText === 'aero' ? AERO_METAQUOTER : ''),
-    dex: dexText,
+    dex: dexText as DexId,
     swapPriorityFeeGwei: nonNegative(env.SWAP_PRIORITY_FEE_GWEI, 0, 'SWAP_PRIORITY_FEE_GWEI'),
     rewardToken: optionalAddress(env.AERO_TOKEN_ADRESSE, 'AERO_TOKEN_ADRESSE'),
   };

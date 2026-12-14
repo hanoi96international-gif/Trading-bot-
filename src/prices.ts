@@ -37,6 +37,12 @@ const KNOWN: Record<string, { weth: string; stables: string[] }> = {
   '4663': { weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', stables: [] },
 };
 
+/** Wrapped ETH of a chain the app knows (also where Aero has no pools for prices). */
+export function knownWeth(chainId: string): string | undefined {
+  const known = KNOWN[chainId];
+  return known ? getAddress(known.weth) : undefined;
+}
+
 /** Wrapped ETH and the dollar stablecoins the app knows on a chain (for the wallet's balance list). */
 export function knownTokens(chainId: string): string[] {
   const known = KNOWN[chainId];

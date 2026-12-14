@@ -1,6 +1,8 @@
 // End-to-end test of the bot with Uniswap V3 positions on a local anvil chain (no real money). The contracts are
 // the published, compiled Uniswap V3 artifacts (npm packages @uniswap/v3-core, v3-periphery, swap-router-contracts),
-// the same bytecode as on the real chains. Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap
+// the same bytecode as on the real chains. With E2E_DEX=pancake-v3 the same scenarios run against PancakeSwap V3,
+// compiled from its sources by vorbereiten.sh (the pool byte for byte as deployed, its V3 SwapRouter and QuoterV2).
+// Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap and npm run e2e:pancake
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -18,13 +20,18 @@ import { KEYS, TestWallet, deploy } from './deploy.ts';
 
 const BOT = fileURLToPath(new URL('..', import.meta.url));
 const UNI = fileURLToPath(new URL('./.soldeps/node_modules/@uniswap', import.meta.url));
+const PANCAKE = fileURLToPath(new URL('./pancake-artefakte', import.meta.url));
+const DEX = process.env.E2E_DEX === 'pancake-v3' ? 'pancake-v3' : 'uniswap-v3';
+const PANCAKE_DEX = DEX === 'pancake-v3';
+const DEX_NAME = PANCAKE_DEX ? 'PancakeSwap' : 'Uniswap';
 const ANVIL = process.env.ANVIL ?? 'anvil';
-const PORT = Number(process.env.E2E_PORT ?? 8548);
+const PORT = Number(process.env.E2E_PORT ?? (PANCAKE_DEX ? 8549 : 8548));
 const RPC = `http://127.0.0.1:${PORT}`;
 const WORK = mkdtempSync(join(tmpdir(), 'uniswap-e2e-'));
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-const FEE = 3000; // 0.3 %, tick spacing 60
-const SPACING = 60;
+// Uniswap: 0.3 %, tick spacing 60; PancakeSwap: 0.25 %, tick spacing 50
+const FEE = PANCAKE_DEX ? 2500 : 3000;
+const SPACING = PANCAKE_DEX ? 50 : 60;
 
 function uniswapArtifact(path: string): { abi: unknown[]; bytecode: string } {
   const file = `${UNI}/${path}`;
@@ -33,8 +40,14 @@ function uniswapArtifact(path: string): { abi: unknown[]; bytecode: string } {
   return { abi: json.abi, bytecode: json.bytecode };
 }
 
+function pancakeArtifact(name: string): { abi: unknown[]; bytecode: string } {
+  const file = `${PANCAKE}/${name}.json`;
+  if (!existsSync(file)) throw new Error(`${file} fehlt. Zuerst e2e/vorbereiten.sh ausführen.`);
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
 async function deployUniswap(signer: Signer, path: string, args: unknown[]): Promise<Contract> {
-  const art = uniswapArtifact(path);
+  const art = PANCAKE_DEX && !path.includes('/') ? pancakeArtifact(path) : uniswapArtifact(path);
   const contract = await new ContractFactory(art.abi as never, art.bytecode, signer).deploy(...args);
   await contract.waitForDeployment();
   return contract as unknown as Contract;
@@ -63,27 +76,40 @@ const deployer = new NonceManager(deployerWallet);
 const me = deployerWallet.address;
 const wethToken = await deploy(deployer, 'Mocks', ['Wrapped Ether', 'WETH', 18], {}, 'TestToken');
 const usdcToken = await deploy(deployer, 'Mocks', ['USD Coin', 'USDC', 6], {}, 'TestToken');
-const factory = await deployUniswap(deployer, 'v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json', []);
-const factoryAddress = await factory.getAddress();
 const wethAddress = await wethToken.getAddress();
-// the token descriptor only renders the NFT picture (tokenURI), which the bot never asks for
-const npm = await deployUniswap(
-  deployer,
-  'v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json',
-  [factoryAddress, wethAddress, me],
-);
+let factory: Contract;
+let npm: Contract;
+let router: Contract;
+let quoter: Contract;
+if (PANCAKE_DEX) {
+  // PancakeSwap creates pools in a separate deployer; position manager, router and quoter know both
+  const poolDeployer = await deployUniswap(deployer, 'PancakeV3PoolDeployer', []);
+  const poolDeployerAddress = await poolDeployer.getAddress();
+  factory = await deployUniswap(deployer, 'PancakeV3Factory', [poolDeployerAddress]);
+  await (await poolDeployer.setFactoryAddress(await factory.getAddress())).wait();
+  const core = [poolDeployerAddress, await factory.getAddress(), wethAddress];
+  npm = await deployUniswap(deployer, 'NonfungiblePositionManager', [...core, me]);
+  router = await deployUniswap(deployer, 'SwapRouter', core);
+  quoter = await deployUniswap(deployer, 'QuoterV2', core);
+} else {
+  factory = await deployUniswap(deployer, 'v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json', []);
+  const factoryAddress = await factory.getAddress();
+  // the token descriptor only renders the NFT picture (tokenURI), which the bot never asks for
+  npm = await deployUniswap(
+    deployer,
+    'v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json',
+    [factoryAddress, wethAddress, me],
+  );
+  // SwapRouter02 also routes Uniswap V2; there is no V2 factory here, the bot only uses the V3 part
+  router = await deployUniswap(
+    deployer,
+    'swap-router-contracts/artifacts/contracts/SwapRouter02.sol/SwapRouter02.json',
+    [me, factoryAddress, await npm.getAddress(), wethAddress],
+  );
+  quoter = await deployUniswap(deployer, 'v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json', [factoryAddress, wethAddress]);
+}
 const npmAddress = await npm.getAddress();
-// SwapRouter02 also routes Uniswap V2; there is no V2 factory here, the bot only uses the V3 part
-const router = await deployUniswap(
-  deployer,
-  'swap-router-contracts/artifacts/contracts/SwapRouter02.sol/SwapRouter02.json',
-  [me, factoryAddress, npmAddress, wethAddress],
-);
 const routerAddress = await router.getAddress();
-const quoter = await deployUniswap(deployer, 'v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json', [
-  factoryAddress,
-  wethAddress,
-]);
 const quoterAddress = await quoter.getAddress();
 
 // pool WETH/USDC 0.3 % at 3000 USDC per WETH
@@ -100,7 +126,7 @@ const [token0, token1] = isWethToken0 ? [wethToken, usdcToken] : [usdcToken, wet
 const poolAddress: string = await factory.getPool(await token0.getAddress(), await token1.getAddress(), FEE);
 const pool = new Contract(
   poolAddress,
-  uniswapArtifact('v3-core/artifacts/contracts/UniswapV3Pool.sol/UniswapV3Pool.json').abi as never,
+  (PANCAKE_DEX ? pancakeArtifact('PancakeV3Pool') : uniswapArtifact('v3-core/artifacts/contracts/UniswapV3Pool.sol/UniswapV3Pool.json')).abi as never,
   provider,
 );
 
@@ -156,7 +182,7 @@ function sqrtAtTick(t: number): bigint {
   return BigInt(Math.floor(Math.sqrt(1.0001 ** t) * 2 ** 48)) * 2n ** 48n;
 }
 
-/** Moves the pool price to `target` with one big trade through SwapRouter02 (the price limit stops it there). */
+/** Moves the pool price to `target` with one big trade through the router (the price limit stops it there). */
 async function moveTo(target: number): Promise<void> {
   const current = await tick();
   const zeroForOne = target < current;
@@ -171,7 +197,8 @@ async function moveTo(target: number): Promise<void> {
     amountOutMinimum: 0n,
     sqrtPriceLimitX96: sqrtAtTick(target),
   };
-  await (await (router.connect(trader) as Contract).exactInputSingle(params)).wait();
+  // PancakeSwap's V3 SwapRouter takes the deadline in the parameters, SwapRouter02 does not
+  await (await (router.connect(trader) as Contract).exactInputSingle(PANCAKE_DEX ? { ...params, deadline: 2n ** 40n } : params)).wait();
   console.log(`Preis bewegt: Tick ${current} -> ${await tick()}`);
 }
 
@@ -207,7 +234,7 @@ function readState(file: string): BotState {
 function env(extra: Record<string, string>): Record<string, string> {
   return {
     RPC_URL: RPC,
-    DEX: 'uniswap-v3',
+    DEX,
     TESTMODUS: 'nein',
     WARTEZEIT_SEKUNDEN: '0',
     PRUEF_INTERVALL_SEKUNDEN: '5',
@@ -284,7 +311,7 @@ function ok(message: string): void {
 }
 
 // ================================================================== U1: rebalance with the real start command
-console.log('\n=== U1: Uniswap-Position, Preis steigt über den Bereich (echtes Startkommando) ===');
+console.log(`\n=== U1: ${DEX_NAME}-Position, Preis steigt über den Bereich (echtes Startkommando) ===`);
 const stateFile = join(WORK, 'u.json');
 let foreign: [bigint, bigint];
 let current: bigint;
@@ -325,13 +352,16 @@ let current: bigint;
   const total = await value(current, BigInt(state.leftover0), BigInt(state.leftover1));
   console.log(`  Rest im Wallet: ${((rest / total) * 100).toFixed(3)} % des Werts`);
   assert.ok(rest / total < 0.01, 'Rest unter 1 %');
-  assert.ok(run.output.includes('Uniswap'), 'Meldungen nennen Uniswap');
-  ok(`U1: abziehen, einsammeln, über SwapRouter02 tauschen, neu anlegen (0,3 %): #${id} -> #${current}, Rest unter 1 %`);
-  ok('U1: Startkommando mit DEX=uniswap-v3, fremdes Guthaben unangetastet, sauberes Beenden');
+  assert.ok(run.output.includes(DEX_NAME), `Meldungen nennen ${DEX_NAME}`);
+  ok(
+    `U1: abziehen, einsammeln, über ${PANCAKE_DEX ? 'den V3 SwapRouter' : 'SwapRouter02'} tauschen, neu anlegen ` +
+      `(${PANCAKE_DEX ? '0,25' : '0,3'} %): #${id} -> #${current}, Rest unter 1 %`,
+  );
+  ok(`U1: Startkommando mit DEX=${DEX}, fremdes Guthaben unangetastet, sauberes Beenden`);
 }
 
 // ================================================================== U2: compound
-console.log('\n=== U2: Compound einer Uniswap-Position (Gebühren wieder einzahlen) ===');
+console.log(`\n=== U2: Compound einer ${DEX_NAME}-Position (Gebühren wieder einzahlen) ===`);
 {
   const before = await positionOf(current);
   const mid = Math.round((before.tickLower + before.tickUpper) / 2);
@@ -371,8 +401,8 @@ console.log('\n=== U3: Statusabfrage, Position über POOL_ADRESSE gefunden ===')
   assert.equal(run.code, 0);
   assert.ok(run.output.includes(`#${current}`), 'findet die Position über den Pool');
   assert.ok(run.output.includes('TESTMODUS') && run.output.includes('Liquidität abziehen'), 'zeigt den Plan');
-  ok('U3: Statusabfrage findet die Uniswap-Position über den Pool und zeigt den Plan, sendet nichts');
+  ok(`U3: Statusabfrage findet die ${DEX_NAME}-Position über den Pool und zeigt den Plan, sendet nichts`);
 }
 
-console.log(`\nAlle Uniswap-Szenarien bestanden:\n${results.join('\n')}`);
+console.log(`\nAlle ${DEX_NAME}-Szenarien bestanden:\n${results.join('\n')}`);
 process.exit(0);

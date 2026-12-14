@@ -250,7 +250,7 @@ export class WalletHome {
   }
 
   /** Tip and highest fee per gas: twice the base fee of the last block plus the tip the node suggests. */
-  private async fees(provider: PostRpcProvider): Promise<{ tip: bigint; maxFee: bigint }> {
+  async fees(provider: PostRpcProvider): Promise<{ tip: bigint; maxFee: bigint }> {
     const block = await provider.getBlock('latest');
     let tip: bigint;
     try {
@@ -312,7 +312,7 @@ export class WalletHome {
     return undefined;
   }
 
-  private async token(chainId: string, address: string): Promise<{ symbol: string; decimals: number } | null> {
+  async token(chainId: string, address: string): Promise<{ symbol: string; decimals: number } | null> {
     const key = `${chainId}:${address}`;
     if (this.tokenInfo.has(key)) return this.tokenInfo.get(key)!;
     const provider = this.provider(chainId);
@@ -328,7 +328,7 @@ export class WalletHome {
   }
 
   /** Dollar prices from the Aero pools of the chain (none where Aero has no position manager). */
-  private oracle(chainId: string): Promise<PriceOracle | undefined> {
+  oracle(chainId: string): Promise<PriceOracle | undefined> {
     let oracle = this.oracles.get(chainId);
     if (!oracle) {
       const provider = this.provider(chainId);
@@ -347,7 +347,7 @@ export class WalletHome {
     return oracle;
   }
 
-  private provider(chainId: string): PostRpcProvider {
+  provider(chainId: string): PostRpcProvider {
     const url = rpcUrlOf(this.hooks.settings, chainId);
     const known = this.providers.get(chainId);
     if (known && known.url === url) return known.provider;
@@ -358,7 +358,7 @@ export class WalletHome {
     return provider;
   }
 
-  private requireEngine(): Engine {
+  requireEngine(): Engine {
     const engine = this.hooks.engine();
     if (!engine) throw new SendError('Richte zuerst die Wallet in der App ein.');
     return engine;
@@ -371,7 +371,7 @@ export function formatAmount(value: bigint, decimals: number): string {
   return number.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
 }
 
-function shortError(error: unknown): string {
+export function shortError(error: unknown): string {
   const e = error as { shortMessage?: string; message?: string; info?: { error?: { message?: string } }; error?: { message?: string } };
   return e?.info?.error?.message ?? e?.error?.message ?? e?.shortMessage ?? e?.message ?? String(error);
 }

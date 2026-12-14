@@ -71,6 +71,8 @@ export interface ContractSettings {
   endingConfirmSeconds?: number;
   /** Only for tests: Uniswap V3 contracts of the local chain (otherwise the ones of dexes.ts per chain). */
   uniswap?: DexContracts;
+  /** Only for tests: PancakeSwap V3 contracts of the local chain. */
+  pancake?: DexContracts;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {
@@ -276,14 +278,18 @@ export function dexContractsOn(dex: DexId, chainId: string, contracts: ContractS
   if (dex === 'aero') {
     return { positionManager: contracts.positionManager, swapRouter: contracts.swapRouter, quoter: contracts.quoter };
   }
-  return contracts.uniswap ?? dexContracts(dex, chainId) ?? { positionManager: '', swapRouter: '', quoter: '' };
+  return testContracts(dex, contracts) ?? dexContracts(dex, chainId) ?? { positionManager: '', swapRouter: '', quoter: '' };
+}
+
+function testContracts(dex: DexId, contracts: ContractSettings): DexContracts | undefined {
+  return dex === 'uniswap-v3' ? contracts.uniswap : dex === 'pancake-v3' ? contracts.pancake : undefined;
 }
 
 /** Chains on which the app can manage positions of this DEX (all chains for a test chain's own contracts). */
 export function dexChainIds(settings: AppSettings, dex: DexId, contracts: ContractSettings): string[] {
   if (dex === 'aero') return knownChainIds(settings);
   return knownChainIds(settings).filter(
-    (id) => dexInfo(dex).chains[id] !== undefined || (dex === 'uniswap-v3' && contracts.uniswap !== undefined),
+    (id) => dexInfo(dex).chains[id] !== undefined || testContracts(dex, contracts) !== undefined,
   );
 }
 

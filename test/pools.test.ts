@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   type YieldPool,
+  betterPool,
   botDex,
+  comparableApy,
   classify,
   dexName,
+  findPool,
   finderPools,
   isSpike,
   keepBest,
@@ -46,6 +49,7 @@ test('tokens and categories of a symbol', () => {
 test('DEX names, fee tiers and tick spacings', () => {
   assert.equal(dexName('aero-slipstream'), 'Aero Slipstream');
   assert.equal(dexName('uniswap-v3'), 'Uniswap V3');
+  assert.equal(dexName('pancakeswap-amm-v3'), 'PancakeSwap V3');
   assert.equal(dexName('joe-v2.2'), 'Joe V2.2');
   assert.deepEqual(poolKeyOf('0.05%'), { fee: 500 });
   assert.deepEqual(poolKeyOf('1.00%'), { fee: 10_000 });
@@ -87,12 +91,16 @@ test('only DEX pools on EVM chains with enough TVL and a sane APY; DefiLlama out
   assert.equal(uni.url, 'https://defillama.com/yields/pool/uni');
 });
 
-test('pools the bot can manage: the new Aero and Uniswap V3 on chains of the app', () => {
+test('pools the bot can manage: the new Aero, Uniswap V3 and PancakeSwap V3 on chains of the app', () => {
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'Base' }), 'aero');
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'Robinhood Chain' }), 'aero');
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'OP Mainnet' }), 'aero');
   assert.equal(botDex({ project: 'aerodrome-slipstream', chain: 'Base' }), undefined, 'alte Aerodrome-Verträge');
   assert.equal(botDex({ project: 'velodrome-v3', chain: 'OP Mainnet' }), undefined);
+  assert.equal(botDex({ project: 'pancakeswap-amm-v3', chain: 'Base' }), 'pancake-v3');
+  assert.equal(botDex({ project: 'pancakeswap-amm-v3', chain: 'Arbitrum' }), 'pancake-v3');
+  assert.equal(botDex({ project: 'pancakeswap-amm-v3', chain: 'OP Mainnet' }), undefined, 'PancakeSwap V3 gibt es dort nicht');
+  assert.equal(botDex({ project: 'pancakeswap-amm-v3', chain: 'BSC' }), undefined, 'keine Chain der App');
   assert.equal(botDex({ project: 'aerodrome-v1', chain: 'Base' }), undefined);
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Base' }), 'uniswap-v3');
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Optimism' }), 'uniswap-v3');
@@ -133,7 +141,7 @@ test('ranking per group, filter and search; the kept list covers every filter', 
   assert.deepEqual(ids({ group: 'btc', chain: 'Base' }), ['a', 'b']);
   assert.deepEqual(ids({ group: 'btc', dex: 'Uniswap V3' }), ['c']);
   assert.deepEqual(ids({ group: 'btc', minTvlUsd: 100_000 }), ['a', 'b']);
-  assert.deepEqual(ids({ group: 'all', botOnly: true }), ['f', 'c', 'a', 'b', 'd']);
+  assert.deepEqual(ids({ group: 'all', botOnly: true }), ['f', 'c', 'a', 'b', 'e', 'd'], 'PancakeSwap V3 auf Base ist bot-fähig');
   assert.deepEqual(ids({ group: 'eth' }), ['b']);
   assert.deepEqual(ids({ group: 'stable' }), ['e', 'd']);
   assert.deepEqual(ids({ group: 'xrp' }), []);
@@ -143,4 +151,39 @@ test('ranking per group, filter and search; the kept list covers every filter', 
   assert.deepEqual(ids({ group: 'all', query: 'arbitrum' }), ['c']);
   assert.deepEqual(ids({ group: 'all', query: 'btc/usdc' }), ['c', 'a']);
   assert.deepEqual(keepBest(pools, 1).map((pool) => pool.id).sort(), ['b', 'c', 'd', 'e', 'f']);
+});
+
+test('better pool for the same two tokens: same chain, bot-capable, clearly more over 30 days', () => {
+  const WETH = '0x4200000000000000000000000000000000000006';
+  const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const pair = [WETH, USDC.toLowerCase()];
+  const pools = finderPools([
+    base({ pool: 'uni', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.3%', apy: 48, apyMean30d: 103, underlyingTokens: pair }),
+    base({ pool: 'aero50', project: 'aero-slipstream', symbol: 'WETH-USDC', poolMeta: 'CL50 - dynamic fee', apy: 146, apyMean30d: 168, underlyingTokens: pair }),
+    base({ pool: 'aero100', project: 'aero-slipstream', symbol: 'WETH-USDC', poolMeta: 'CL100 - dynamic fee', apy: 60, apyMean30d: 110, underlyingTokens: pair }),
+    // more APR, but too little money in it
+    base({ pool: 'thin', project: 'pancakeswap-amm-v3', symbol: 'WETH-USDC', poolMeta: '0.01%', apy: 400, apyMean30d: 390, tvlUsd: 50_000, underlyingTokens: pair }),
+    // the same tokens on another chain do not count
+    base({ pool: 'arb', chain: 'Arbitrum', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.05%', apy: 500, apyMean30d: 500, underlyingTokens: pair }),
+    // an old Aerodrome pool: not for the bot
+    base({ pool: 'old', project: 'aerodrome-slipstream', symbol: 'WETH-USDC', poolMeta: 'CL100', apy: 900, apyMean30d: 900, underlyingTokens: pair }),
+  ]);
+  const uni = { chainId: '8453', tokens: [USDC, WETH], dex: 'uniswap-v3' as const, fee: 3000 };
+  assert.equal(findPool(pools, uni)?.id, 'uni', 'Reihenfolge und Groß-/Kleinschreibung der Adressen egal');
+  const hint = betterPool(pools, uni);
+  assert.equal(hint?.current.id, 'uni');
+  assert.equal(hint?.better.id, 'aero50', 'der beste genug große Pool derselben Chain');
+  assert.equal(comparableApy(hint!.better), 168);
+  // from CL50 nothing is clearly better
+  assert.equal(betterPool(pools, { chainId: '8453', tokens: pair, dex: 'aero', tickSpacing: 50 }), undefined);
+  // CL100 (110 %): CL50 (168 %) is clearly better
+  assert.equal(betterPool(pools, { chainId: '8453', tokens: pair, dex: 'aero', tickSpacing: 100 })?.better.id, 'aero50');
+  // the finder does not know the pool: nothing to compare with
+  assert.equal(betterPool(pools, { chainId: '8453', tokens: pair, dex: 'aero', tickSpacing: 200 }), undefined);
+  // a quarter more is not enough when it is less than 5 points
+  const small = finderPools([
+    base({ pool: 'a', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.05%', apy: 4, apyMean30d: 4, underlyingTokens: pair }),
+    base({ pool: 'b', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.3%', apy: 8, apyMean30d: 8, underlyingTokens: pair }),
+  ]);
+  assert.equal(betterPool(small, { chainId: '8453', tokens: pair, dex: 'uniswap-v3', fee: 500 }), undefined);
 });

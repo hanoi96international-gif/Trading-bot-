@@ -1,4 +1,4 @@
-// Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz and app.uniswap.org with the
+// Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz, app.uniswap.org and pancakeswap.finance with the
 // app's key, so the user can connect, open positions and stake there. Every transaction and signature needs the user's OK in a dialog of
 // the app itself (the page cannot draw over it). Positions minted this way are added to the app.
 import {
@@ -20,7 +20,7 @@ import { ERC20_ABI, GAUGE_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITIO
 import { TRANSFER_TOPIC } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
-import type { DexId } from '../dexes.ts';
+import { DEX_IDS, type DexId, dexInfo } from '../dexes.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import type { Engine } from './engine.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
@@ -116,9 +116,13 @@ export function isAeroOrigin(origin: string): boolean {
   return host !== undefined && (host === 'aero.xyz' || host.endsWith('.aero.xyz'));
 }
 
-/** The sites that get the wallet: aero.xyz (with subdomains) and app.uniswap.org, over https (BrowserPane.isWalletSite). */
+/**
+ * The sites that get the wallet: aero.xyz (with subdomains), app.uniswap.org and pancakeswap.finance, over https
+ * (BrowserPane.isWalletSite).
+ */
 export function isWalletOrigin(origin: string): boolean {
-  return isAeroOrigin(origin) || httpsHost(origin) === 'app.uniswap.org';
+  const host = httpsHost(origin);
+  return isAeroOrigin(origin) || host === 'app.uniswap.org' || host === 'pancakeswap.finance';
 }
 
 /** Permit2 of Uniswap: same address on every chain. */
@@ -176,7 +180,7 @@ export class BrowserWallet {
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
       if (!isWalletOrigin(origin)) {
-        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz und app.uniswap.org.');
+        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org und pancakeswap.finance.');
       }
       return await this.dispatch(method, Array.isArray(params) ? params : params === undefined ? [] : [params], origin);
     } catch (error) {
@@ -421,12 +425,12 @@ export class BrowserWallet {
       this.hooks.log(`Browser: Transaktion ${hash} auf ${chainLabel(chainId)} ist fehlgeschlagen.`, true);
       return;
     }
-    for (const dex of ['aero', 'uniswap-v3'] as const) {
+    for (const dex of DEX_IDS) {
       const npm = dexContractsOn(dex, chainId, this.hooks.contracts).positionManager;
       if (!npm) continue;
       const ids = mintedPositions(receipt.logs, npm, account);
       if (ids.length) {
-        const name = dex === 'aero' ? 'Position' : 'Uniswap-Position';
+        const name = dex === 'aero' ? 'Position' : `${dexInfo(dex).name}-Position`;
         this.hooks.log(`Browser: neue ${name} ${ids.map((tokenId) => `#${tokenId}`).join(', ')} auf ${chainLabel(chainId)} erkannt.`);
       }
       for (const tokenId of ids) this.hooks.minted(chainId, tokenId, dex);
@@ -445,6 +449,8 @@ export class BrowserWallet {
     const npm = getAddress(this.hooks.contracts.positionManager);
     const uniswap = dexContractsOn('uniswap-v3', this.chainId, this.hooks.contracts);
     const uniNpm = uniswap.positionManager ? getAddress(uniswap.positionManager) : undefined;
+    const pancake = dexContractsOn('pancake-v3', this.chainId, this.hooks.contracts);
+    const pancakeNpm = pancake.positionManager ? getAddress(pancake.positionManager) : undefined;
     if (data === '0x') {
       out.lines.push(`Überweisung an ${to}`);
       out.warnings.push('Das Geld verlässt die Wallet.');
@@ -458,6 +464,11 @@ export class BrowserWallet {
       await this.describeNpm(provider, account, data, out, 0, UNI_NPM, 'Uniswap');
       return out;
     }
+    if (pancakeNpm && to === pancakeNpm) {
+      // PancakeSwap's position manager is Uniswap's (a fork): the same calls
+      await this.describeNpm(provider, account, data, out, 0, UNI_NPM, 'PancakeSwap');
+      return out;
+    }
     const names: Record<string, string> = {
       [getAddress(this.hooks.contracts.swapRouter)]: 'Aero-Router',
       [getAddress(AERO_SWAP_ROUTER)]: 'Aero-Router',
@@ -465,6 +476,7 @@ export class BrowserWallet {
       [getAddress(PERMIT2)]: 'Permit2 von Uniswap',
     };
     if (uniswap.swapRouter) names[getAddress(uniswap.swapRouter)] = 'Uniswap-Router';
+    if (pancake.swapRouter) names[getAddress(pancake.swapRouter)] = 'PancakeSwap-Router';
     let parsed;
     try {
       parsed = ROUTER.parseTransaction({ data, value });
@@ -495,13 +507,15 @@ export class BrowserWallet {
           ? 'den Positionsmanager von Aero'
           : spender === uniNpm
             ? 'den Positionsmanager von Uniswap'
-            : names[spender]
+            : spender === pancakeNpm
+              ? 'den Positionsmanager von PancakeSwap'
+              : names[spender]
               ? `den ${names[spender]}`
               : spender;
       out.lines.push(
         `Freigabe: ${amount >= UNLIMITED ? 'unbegrenzt' : `${formatAmount(amount, token.decimals)}`} ${token.symbol} für ${spenderName}`,
       );
-      if (spender !== npm && spender !== uniNpm && !names[spender]) {
+      if (spender !== npm && spender !== uniNpm && spender !== pancakeNpm && !names[spender]) {
         out.warnings.push(`Freigabe für einen Vertrag, den die App nicht kennt (${spender}). Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.`);
       }
       return out;

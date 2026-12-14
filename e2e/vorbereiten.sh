@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prepares the local end-to-end test: fetches the Aero CL contracts (metadex-slipstream-public, the version
 # deployed on 21 Oct 2026), adds the test mocks and compiles everything with Foundry.
-# Needs: git, npm, Foundry (forge, anvil). Optional: SOLC=/path/to/solc-0.7.6 for an offline compiler.
+# Also fetches and compiles the PancakeSwap V3 contracts. Needs: git, npm, node, Foundry (forge, anvil).
+# Optional: SOLC=/path/to/solc-0.7.6 for an offline compiler.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -29,4 +30,18 @@ cp Mocks.sol metadex-slipstream-public/contracts/e2e/Mocks.sol
 
 cd metadex-slipstream-public
 forge build --skip test --skip script ${SOLC:+--offline --use "$SOLC"}
-echo "Fertig. Tests starten mit: npm run e2e (Aero) und npm run e2e:uniswap"
+cd ..
+
+# PancakeSwap V3 (uniswap-test.ts with E2E_DEX=pancake-v3): the sources of the deployed contracts, compiled with
+# solc 0.7.6 and the settings of their hardhat configs (pancake-kompilieren.mjs checks the pool's init code hash)
+PANCAKE_COMMIT=986847948755cba528324d41be19480731c36c2a
+if [ ! -e pancake-v3-contracts/projects/v3-periphery/contracts/SwapRouter.sol ]; then
+  rm -rf pancake-v3-contracts
+  git init -q pancake-v3-contracts
+  git -C pancake-v3-contracts sparse-checkout set --no-cone /projects/v3-core/contracts/ /projects/v3-periphery/contracts/ /projects/v3-lm-pool/contracts/
+  git -C pancake-v3-contracts fetch -q --depth 1 --filter=blob:none https://github.com/pancakeswap/pancake-v3-contracts.git "$PANCAKE_COMMIT"
+  git -C pancake-v3-contracts checkout -q FETCH_HEAD
+fi
+SOLC_076="${SOLC:-$HOME/.svm/0.7.6/solc-0.7.6}"
+node pancake-kompilieren.mjs "$SOLC_076" pancake-v3-contracts .soldeps/node_modules pancake-artefakte
+echo "Fertig. Tests starten mit: npm run e2e (Aero), npm run e2e:uniswap und npm run e2e:pancake"
