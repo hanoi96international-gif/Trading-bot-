@@ -11,6 +11,7 @@ import {
   formatUnits,
   getAddress,
   getBytes,
+  id,
   isAddress,
   isHexString,
   toUtf8String,
@@ -43,6 +44,8 @@ export interface WalletHooks {
   confirm(request: ConfirmRequest): Promise<boolean>;
   /** A transaction of the browser minted a position to the wallet. */
   minted(chainId: string, tokenId: string): void;
+  /** The outcome of a transaction of the browser was looked at (it need not be looked at again). */
+  checked?(hash: string): void;
   log(text: string, warning?: boolean): void;
 }
 
@@ -362,17 +365,40 @@ export class BrowserWallet {
         receipt = null; // network hiccup: ask again
       }
       if (receipt) {
-        if (receipt.status !== 1) {
-          this.hooks.log(`Browser: Transaktion ${hash} auf ${chainLabel(chainId)} ist fehlgeschlagen.`, true);
-          return;
-        }
-        for (const tokenId of mintedPositions(receipt.logs, this.hooks.contracts.positionManager, account)) {
-          this.hooks.minted(chainId, tokenId);
-        }
+        this.outcome(chainId, hash, receipt, account);
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 3000));
     }
+  }
+
+  /**
+   * Looks at a transaction of the browser again whose outcome the app did not see (closed in the meantime, or an
+   * older version of the app): positions it created for the wallet go to the app. False if it is not mined.
+   */
+  async recheck(chainId: string, hash: string): Promise<boolean> {
+    const engine = this.hooks.engine();
+    if (!engine) return false;
+    const receipt = await this.provider(chainId).getTransactionReceipt(hash);
+    if (!receipt) return false;
+    this.outcome(chainId, hash, receipt, engine.address);
+    return true;
+  }
+
+  private outcome(
+    chainId: string,
+    hash: string,
+    receipt: { status: number | null; logs: readonly { address: string; topics: readonly string[] }[] },
+    account: string,
+  ): void {
+    this.hooks.checked?.(hash);
+    if (receipt.status !== 1) {
+      this.hooks.log(`Browser: Transaktion ${hash} auf ${chainLabel(chainId)} ist fehlgeschlagen.`, true);
+      return;
+    }
+    const ids = mintedPositions(receipt.logs, this.hooks.contracts.positionManager, account);
+    if (ids.length) this.hooks.log(`Browser: neue Position ${ids.map((tokenId) => `#${tokenId}`).join(', ')} auf ${chainLabel(chainId)} erkannt.`);
+    for (const tokenId of ids) this.hooks.minted(chainId, tokenId);
   }
 
   /** Plain words for a call to the contracts aero.xyz uses; warnings for everything unusual. */
@@ -615,21 +641,35 @@ export class BrowserWallet {
   }
 }
 
-/** Ids of the positions minted to `account` in these logs (Transfer from the zero address on the position manager). */
+/** Event of the CL gauge when a position is staked: caller, owner of the stake, position. */
+export const GAUGE_DEPOSIT_TOPIC = id('Deposit(address,address,uint256,uint128)');
+
+/**
+ * Ids of the positions a transaction created for `account`: minted on the position manager (Transfer from the
+ * zero address) and then either in the wallet (minted to it or passed on to it) or staked for it in a gauge.
+ * aero.xyz can mint and stake in one step through a helper contract; the position then never reaches the
+ * wallet, only the gauge's Deposit event names the wallet as owner.
+ */
 export function mintedPositions(
   logs: readonly { address: string; topics: readonly string[] }[],
   positionManager: string,
   account: string,
 ): string[] {
-  const ids: string[] = [];
+  const npm = positionManager.toLowerCase();
+  const me = BigInt(account);
+  const minted = new Set<string>();
+  const mine = new Set<string>();
   for (const log of logs) {
-    if (log.address.toLowerCase() !== positionManager.toLowerCase()) continue;
-    if (log.topics[0] !== TRANSFER_TOPIC || log.topics.length !== 4) continue;
-    if (BigInt(log.topics[1]!) !== 0n) continue;
-    if (BigInt(log.topics[2]!) !== BigInt(account)) continue;
-    ids.push(BigInt(log.topics[3]!).toString());
+    if (log.address.toLowerCase() !== npm || log.topics[0] !== TRANSFER_TOPIC || log.topics.length !== 4) continue;
+    const tokenId = BigInt(log.topics[3]!).toString();
+    if (BigInt(log.topics[1]!) === 0n) minted.add(tokenId);
+    if (BigInt(log.topics[2]!) === me) mine.add(tokenId);
   }
-  return ids;
+  for (const log of logs) {
+    if (log.topics[0] !== GAUGE_DEPOSIT_TOPIC || log.topics.length !== 4) continue;
+    if (BigInt(log.topics[2]!) === me) mine.add(BigInt(log.topics[3]!).toString());
+  }
+  return [...minted].filter((tokenId) => mine.has(tokenId));
 }
 
 function toHex(value: bigint): string {

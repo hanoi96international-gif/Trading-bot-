@@ -3,7 +3,8 @@
 import { BrowserWallet } from './browser-wallet.ts';
 import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
 import { type CycleHost, CycleDriver, Engine, LogBuffer } from './engine.ts';
-import { type AppSettings, defaultSettings, loadContracts, loadSettings, saveSettings, stateKey } from './settings.ts';
+import { chainLabel } from '../chains.ts';
+import { type AppSettings, defaultSettings, knownChainIds, loadContracts, loadSettings, saveSettings, stateKey } from './settings.ts';
 import { AppUi, errorText } from './ui.ts';
 
 /** What the Java side calls on the page. */
@@ -93,6 +94,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     driver = new CycleDriver(engine, host);
     syncBackground();
     if (settings.running) driver.trigger();
+    // after the first check has the chains connected
+    setTimeout(() => void recheckBrowserTransactions(), 5000);
     return engine;
   };
 
@@ -153,6 +156,24 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     }
   };
 
+  // transactions of the browser whose outcome was looked at: not again after a restart
+  const CHECKED_KEY = 'browser-geprueft';
+  const checkedTx: string[] = (() => {
+    try {
+      const list = JSON.parse(platform.storage.get(CHECKED_KEY) ?? '[]') as unknown;
+      return Array.isArray(list) ? list.filter((hash): hash is string => typeof hash === 'string') : [];
+    } catch {
+      return [];
+    }
+  })();
+  const markChecked = (hash: string) => {
+    const key = hash.toLowerCase();
+    if (checkedTx.includes(key)) return;
+    checkedTx.push(key);
+    if (checkedTx.length > 200) checkedTx.splice(0, checkedTx.length - 200);
+    platform.storage.set(CHECKED_KEY, JSON.stringify(checkedTx));
+  };
+
   const wallet = new BrowserWallet({
     engine: () => engine,
     settings,
@@ -160,11 +181,33 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     post: platform.post,
     confirm: (request) => platform.walletConfirm(request),
     minted: (chainId, tokenId) => void adoptMinted(chainId, tokenId),
+    checked: markChecked,
     log: (text, warning) => {
       log.push(warning ? 'warnung' : 'info', undefined, text);
       log.flush();
     },
   });
+
+  /**
+   * Transactions of the browser from the log of the last days whose outcome the app did not see (it was closed
+   * while they were mined, or an older version missed positions staked in the same step): positions they created
+   * come into the app now.
+   */
+  const recheckBrowserTransactions = async () => {
+    const since = Date.now() - 7 * 24 * 60 * 60_000;
+    for (const entry of log.since(0)) {
+      if (entry.at < since) continue;
+      const match = /^Browser: Transaktion auf (.+) gesendet \(.*\): (0x[0-9a-fA-F]{64})$/s.exec(entry.text);
+      if (!match || checkedTx.includes(match[2]!.toLowerCase())) continue;
+      const chainId = knownChainIds(settings).find((id) => chainLabel(id) === match[1]);
+      if (!chainId) continue;
+      try {
+        await wallet.recheck(chainId, match[2]!);
+      } catch {
+        // network: again at the next start
+      }
+    }
+  };
 
   const walletRequest = (id: number, origin: string, text: string) => {
     let request: { id?: unknown; method?: unknown; params?: unknown } = {};

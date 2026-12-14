@@ -89,7 +89,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [aero-bot-1.2.2.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.2.apk).
+   [aero-bot-1.2.3.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.3.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Im Repository liegt sie unter `release/`, zusammen mit
    `aero-bot.apk` (immer die neueste Version, gleiche Datei) und den Prüfsummen in `aero-bot.apk.sha256`.
@@ -157,7 +157,10 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
   ein Vertrag, den die App nicht kennt, Geld an eine andere Adresse, eine Anmeldung für eine andere Seite.
   Dieses Fenster zeichnet die App selbst, die Webseite kann es nicht nachmachen oder verdecken.
 - Transaktionen, die fehlschlagen würden, bietet die App gar nicht erst an.
-- **Neue Position:** Sobald die Transaktion bestätigt ist, nimmt die App die Position von selbst auf. Nach dem
+- **Neue Position:** Sobald die Transaktion bestätigt ist, nimmt die App die Position von selbst auf, auch
+  wenn aero.xyz sie im selben Schritt stakt (dann liegt sie nie in der Wallet, sondern gleich im Gauge). War
+  die App zu, bevor die Transaktion bestätigt war, schaut sie beim nächsten Start noch einmal nach (die
+  Browser-Transaktionen der letzten 7 Tage aus dem Protokoll). Nach dem
   Schließen des Browsers (✕ oder Zurück) fragt sie, wie der Bot die Position verwalten soll: **Automatisch**
   oder **Nur beobachten**, Range beim Rebalance **wie jetzt** oder eine andere Breite (±0,5 / 1,5 / 3,5 / 10 %
   oder eigene Werte), Erträge staken oder nicht, wie oft compoundet wird. „Übernehmen“, und bei
@@ -472,7 +475,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Die Transaktion würde fehlschlagen“ | Die Chain lehnt sie ab, meist fehlt Gas-Guthaben auf dieser Chain oder ein Token. Es wurde nichts gesendet. |
 | Keine Benachrichtigung nach einem Rebalance | Auf der Übersicht steht dann „Benachrichtigungen sind aus“: „Benachrichtigungen erlauben“ tippen. Sonst in den Android-Einstellungen der App unter Benachrichtigungen „Meldungen“ einschalten. |
 | „Update fehlgeschlagen“ / Prüfsumme passt nicht | GitHub liefert kurz nach einer neuen Version manchmal noch die alte Datei aus. Ein paar Minuten warten und noch einmal „Jetzt aktualisieren“. |
-| Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. |
+| Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, die App einmal ganz schließen und neu öffnen (sie prüft dann die Browser-Transaktionen nochmal), sonst unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. Bis Version 1.2.2 erkannte die App Positionen nicht, die aero.xyz beim Anlegen gleich stakt; ab 1.2.3 holt sie die der letzten 7 Tage nach. |
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
 | „Rebalance angehalten“ | Nach 5 Fehlern in Folge stoppt der Bot (fehlgeschlagene Transaktionen, Ablehnungen der Chain). Häufigste Ursache: kein ETH mehr für Gas. Ursache beheben und neu starten bzw. in der App „Fortsetzen“, er macht an derselben Stelle weiter. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
@@ -548,7 +551,10 @@ wechseln, unbekannte Chain und `eth_sign` abgelehnt, Anfragen fremder Seiten abg
 und legt über den echten Position-Manager eine Position an. Die erste wird im Dialog abgelehnt und
 nicht gesendet, die zweite bestätigt. Danach muss die Position von selbst in der App stehen und nach dem
 Schließen des Browsers der Dialog „Neue Position“ kommen. Anschließend wird sie im Browser gestaked
-(Freigabe für den Gauge, Einzahlen), und die App muss sie als gestaked zeigen und weiter verwalten. Außerdem: der Titel der Benachrichtigung nach dem
+(Freigabe für den Gauge, Einzahlen), und die App muss sie als gestaked zeigen und weiter verwalten. Eine
+weitere Position legt ein Hilfsvertrag an und stakt sie im selben Schritt für die Wallet (wie „Deposit“ auf
+aero.xyz); auch sie muss von selbst in die App kommen. Beim Neustart muss die App eine solche Position, die
+sie verpasst hat, aus dem Protokoll nachholen. Außerdem: der Titel der Benachrichtigung nach dem
 Rebalance („✅ Rebalanced · …“), die vier Reiter mit Zurück-Taste, der Hinweis bei ausgeschalteten
 Benachrichtigungen, die Test-Benachrichtigung und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
 Ordner aus `SCREENSHOTS`.

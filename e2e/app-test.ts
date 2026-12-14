@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Contract, JsonRpcProvider, MaxUint256, type Signer, type Wallet, getAddress, parseUnits, verifyMessage } from 'ethers';
-import { KEYS, TestWallet, createPool, deployAero } from './deploy.ts';
+import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WEB = join(ROOT, 'dist', 'web');
@@ -720,11 +720,65 @@ await until('gestaked in der App', async () => (await mintedCard.innerText()).in
 assert.ok(!(await mintedCard.innerText()).includes('Angehalten'), 'der Bot verwaltet sie gestaked weiter');
 ok(`Browser: Position #${mintedId} auf aero.xyz gestaked (Freigabe und Staken im Dialog), die App zeigt sie gestaked und verwaltet sie weiter`);
 
+// aero.xyz "deposit and stake" in one step through a helper contract: the position never reaches the wallet,
+// only the gauge's Deposit event names it as owner
+const zap = await deploy(d.deployer, 'Mocks', [npmAddress], {}, 'MockZap');
+const zapAddress = await zap.getAddress();
+for (const token of [token0, token1]) {
+  const approveZap = token.interface.encodeFunctionData('approve', [zapAddress, MaxUint256]);
+  await provider.waitForTransaction(await eth<string>('eth_sendTransaction', [{ from: bot.address, to: await token.getAddress(), data: approveZap }]));
+}
+const zapSpot = await tick();
+const [zap0, zap1] = amounts('0.2', '600');
+const zapData = zap.interface.encodeFunctionData('mintAndStake', [
+  {
+    token0: await token0.getAddress(),
+    token1: await token1.getAddress(),
+    tickSpacing: 100,
+    tickLower: Math.floor((zapSpot - 2000) / 100) * 100,
+    tickUpper: Math.floor((zapSpot + 2000) / 100) * 100,
+    amount0Desired: zap0,
+    amount1Desired: zap1,
+    amount0Min: 0n,
+    amount1Min: 0n,
+    recipient: bot.address,
+    deadline: 2n ** 40n,
+    sqrtPriceX96: 0n,
+  },
+  gaugeAddress,
+]);
+const slotsBeforeZap = JSON.parse((await storage()).einstellungen!).slots.length;
+const zapReceipt = await provider.waitForTransaction(
+  await eth<string>('eth_sendTransaction', [{ from: bot.address, to: zapAddress, data: zapData }]),
+);
+assert.equal(zapReceipt?.status, 1, 'angelegt und gestaked in einer Transaktion');
+let zapId = 0n;
+for (const log of zapReceipt!.logs) {
+  if (log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n) zapId = BigInt(log.topics[3]!);
+}
+assert.equal(getAddress(await d.npm.ownerOf(zapId)), gaugeAddress, 'die Position liegt im Gauge');
+assert.equal(await gauge.stakedContains(bot.address, zapId), true, 'gestaked für die Wallet');
+await until(
+  'gestakte neue Position in der App',
+  async () => JSON.parse((await storage()).einstellungen!).slots.length === slotsBeforeZap + 1,
+  60,
+);
+const zapToasts: string[] = await page.evaluate(() => (window as any).__toasts ?? []);
+assert.ok(zapToasts.some((toast) => toast.includes(`Position #${zapId} (Base) ist jetzt in der App`)), 'Hinweis über dem Browser');
+await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
+await page.getByText(`Neue Position #${zapId}`).waitFor();
+await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
+const zapCard = page.locator('section.position', { hasText: `#${zapId}` });
+await until('gestaked in der App', async () => (await zapCard.count()) === 1 && (await zapCard.innerText()).includes('ja (verdient AERO)'), 90);
+const zapSlot = JSON.parse((await storage()).einstellungen!).slots.find((slot: any) => slot.positionId === zapId.toString());
+assert.equal(zapSlot.mode, 'automatisch');
+ok(`Browser: Position #${zapId} auf aero.xyz in einem Schritt angelegt und gestaked (über einen Hilfsvertrag): die App erkennt sie und verwaltet sie`);
+
 // ================================================================== tabs
 console.log('\n=== Reiter ===');
 await gotoTab('Übersicht');
 const summary = page.locator('.summary-row');
-await until('Kurzliste', async () => (await summary.count()) === 2, 10);
+await until('Kurzliste', async () => (await summary.count()) === 3, 10);
 const overview = await page.locator('main').innerText();
 assert.ok(overview.includes('Zuletzt') && overview.includes('Compound'), 'die letzten Rebalances/Compounds auf der Übersicht');
 assert.equal(await page.locator('section.position').count(), 0, 'Positionskarten nur im Reiter „Positionen“');
@@ -834,7 +888,54 @@ ok('Update: „Nach Updates suchen“ findet Version 9.9.0, Karte mit Neuerungen
 
 // ================================================================== restart of the app
 console.log('\n=== Neustart der App (Prozess beendet, Alarm startet sie neu) ===');
-await page.reload();
+// meanwhile aero.xyz minted and staked a position in one step, and the app missed it (an older version, or the
+// app was closed before the transaction was mined): only its log knows the transaction
+const missedSpot = await tick();
+const missedParams = {
+  token0: await token0.getAddress(),
+  token1: await token1.getAddress(),
+  tickSpacing: 100,
+  tickLower: Math.floor((missedSpot - 3000) / 100) * 100,
+  tickUpper: Math.floor((missedSpot + 3000) / 100) * 100,
+  amount0Desired: amounts('0.1', '300')[0],
+  amount1Desired: amounts('0.1', '300')[1],
+  amount0Min: 0n,
+  amount1Min: 0n,
+  recipient: bot.address,
+  deadline: 2n ** 40n,
+  sqrtPriceX96: 0n,
+};
+const missedReceipt = await (await (zap.connect(bot) as Contract).mintAndStake(missedParams, gaugeAddress)).wait();
+let missedId = 0n;
+for (const log of missedReceipt!.logs) {
+  if (log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n) missedId = BigInt(log.topics[3]!);
+}
+assert.equal(await gauge.stakedContains(bot.address, missedId), true);
+const slotsBeforeRestart = JSON.parse((await storage()).einstellungen!).slots.length;
+assert.ok((await storage()).protokoll, 'Protokoll im Speicher');
+// the log line as the browser writes it, then the app process ends
+await page
+  .evaluate((hash) => {
+    const fake = JSON.parse(localStorage.getItem('__fake') ?? '{}');
+    const entries = JSON.parse(fake.protokoll ?? '[]');
+    entries.push({
+      id: (entries[entries.length - 1]?.id ?? 0) + 1,
+      at: Date.now(),
+      level: 'info',
+      text: `Browser: Transaktion auf Base gesendet (Aufruf an einen Vertrag): ${hash}`,
+    });
+    fake.protokoll = JSON.stringify(entries);
+    localStorage.setItem('__fake', JSON.stringify(fake));
+    location.reload();
+  }, missedReceipt!.hash)
+  .catch(() => undefined);
+await page.waitForLoadState();
+await page.getByText(`Neue Position #${missedId}`).waitFor({ timeout: 60_000 });
+assert.equal(JSON.parse((await storage()).einstellungen!).slots.length, slotsBeforeRestart + 1, 'verpasste Position übernommen');
+await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
+assert.ok(JSON.parse((await storage())['browser-geprueft']!).includes(missedReceipt!.hash.toLowerCase()), 'nur einmal ausgewertet');
+ok(`Nach dem Neustart: die verpasste, in einem Schritt angelegte und gestakte Position #${missedId} aus dem Protokoll erkannt und übernommen`);
+await gotoTab('Übersicht');
 await page.getByText('Bot im Hintergrund').waitFor();
 assert.equal(await page.locator('label.switch input').first().isChecked(), true, 'Bot läuft nach dem Neustart weiter');
 await gotoTab('Positionen');

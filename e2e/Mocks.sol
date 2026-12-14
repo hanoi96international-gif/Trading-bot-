@@ -129,3 +129,58 @@ contract MockPoolTape {
     }
   }
 }
+
+interface IZapPositionManager {
+  struct MintParams {
+    address token0;
+    address token1;
+    int24 tickSpacing;
+    int24 tickLower;
+    int24 tickUpper;
+    uint256 amount0Desired;
+    uint256 amount1Desired;
+    uint256 amount0Min;
+    uint256 amount1Min;
+    address recipient;
+    uint256 deadline;
+    uint160 sqrtPriceX96;
+  }
+
+  function mint(MintParams calldata params)
+    external
+    payable
+    returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
+
+  function approve(address to, uint256 tokenId) external;
+}
+
+interface IZapGauge {
+  function depositFor(uint256 tokenId, address owner) external;
+}
+
+/// Like the helper aero.xyz uses for "deposit and stake": mints the position to itself and stakes it for the
+/// caller in the same transaction, so the position never reaches the caller's wallet.
+contract MockZap {
+  IZapPositionManager public immutable nft;
+
+  constructor(IZapPositionManager _nft) {
+    nft = _nft;
+  }
+
+  function mintAndStake(IZapPositionManager.MintParams memory params, address gauge) external returns (uint256 tokenId) {
+    IERC20(params.token0).transferFrom(msg.sender, address(this), params.amount0Desired);
+    IERC20(params.token1).transferFrom(msg.sender, address(this), params.amount1Desired);
+    IERC20(params.token0).approve(address(nft), params.amount0Desired);
+    IERC20(params.token1).approve(address(nft), params.amount1Desired);
+    params.recipient = address(this);
+    (tokenId,,,) = nft.mint(params);
+    nft.approve(gauge, tokenId);
+    IZapGauge(gauge).depositFor(tokenId, msg.sender);
+    IERC20(params.token0).transfer(msg.sender, IERC20(params.token0).balanceOf(address(this)));
+    IERC20(params.token1).transfer(msg.sender, IERC20(params.token1).balanceOf(address(this)));
+  }
+
+  function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+    return this.onERC721Received.selector;
+  }
+}

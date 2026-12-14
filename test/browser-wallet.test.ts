@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Wallet, toBeHex, verifyMessage, zeroPadValue } from 'ethers';
 import { TRANSFER_TOPIC } from '../src/chain.ts';
-import { BrowserWallet, type ConfirmRequest, isAeroOrigin, mintedPositions } from '../src/app/browser-wallet.ts';
+import { BrowserWallet, type ConfirmRequest, GAUGE_DEPOSIT_TOPIC, isAeroOrigin, mintedPositions } from '../src/app/browser-wallet.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { defaultSettings } from '../src/app/settings.ts';
 
@@ -120,7 +120,7 @@ test('personal_sign: only after the OK, only for the own address, sign-in for ot
   assert.equal((await wallet.handle(AERO, 'personal_sign', [message, foreign])).error?.code, 4100);
 });
 
-test('minted positions: transfers of the position manager from 0x0 to the wallet only', () => {
+test('new positions: minted to the wallet, passed on to it or staked for it in one transaction', () => {
   const topic = (value: bigint | string) => zeroPadValue(toBeHex(BigInt(value)), 32);
   const other = Wallet.createRandom().address;
   const logs = [
@@ -134,4 +134,30 @@ test('minted positions: transfers of the position manager from 0x0 to the wallet
     { address: other, topics: [TRANSFER_TOPIC, topic(0n), topic(signer.address), topic(80n)] },
   ];
   assert.deepEqual(mintedPositions(logs, NPM, signer.address), ['77']);
+
+  // aero.xyz "deposit and stake" through a helper: minted to the helper, staked for the wallet in the gauge
+  const helper = Wallet.createRandom().address;
+  const gauge = Wallet.createRandom().address;
+  const zapLogs = [
+    { address: NPM, topics: [TRANSFER_TOPIC, topic(0n), topic(helper), topic(81n)] },
+    { address: NPM, topics: [TRANSFER_TOPIC, topic(helper), topic(gauge), topic(81n)] },
+    { address: gauge, topics: [GAUGE_DEPOSIT_TOPIC, topic(helper), topic(signer.address), topic(81n)] },
+    // staked for someone else
+    { address: NPM, topics: [TRANSFER_TOPIC, topic(0n), topic(helper), topic(82n)] },
+    { address: gauge, topics: [GAUGE_DEPOSIT_TOPIC, topic(helper), topic(other), topic(82n)] },
+  ];
+  assert.deepEqual(mintedPositions(zapLogs, NPM, signer.address), ['81']);
+  // minted to a helper that passes it on to the wallet
+  const passed = [
+    { address: NPM, topics: [TRANSFER_TOPIC, topic(0n), topic(helper), topic(83n)] },
+    { address: NPM, topics: [TRANSFER_TOPIC, topic(helper), topic(signer.address), topic(83n)] },
+  ];
+  assert.deepEqual(mintedPositions(passed, NPM, signer.address), ['83']);
+  // an existing position staked or unstaked: not new
+  const existing = [
+    { address: NPM, topics: [TRANSFER_TOPIC, topic(signer.address), topic(gauge), topic(84n)] },
+    { address: gauge, topics: [GAUGE_DEPOSIT_TOPIC, topic(signer.address), topic(signer.address), topic(84n)] },
+    { address: NPM, topics: [TRANSFER_TOPIC, topic(gauge), topic(signer.address), topic(85n)] },
+  ];
+  assert.deepEqual(mintedPositions(existing, NPM, signer.address), []);
 });
