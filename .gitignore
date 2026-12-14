@@ -18,3 +18,4 @@ android/app/src/main/assets/web/
 
 # the released app is kept in the repository for download
 !release/aero-bot.apk
+!release/aero-bot-*.apk

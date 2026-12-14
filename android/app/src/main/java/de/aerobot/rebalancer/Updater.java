@@ -48,7 +48,8 @@ import java.util.concurrent.Executors;
 final class Updater {
     private static final String BASE = "https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/main/release/";
     private static final String INFO_URL = BASE + "version.json";
-    private static final String APK_URL = BASE + "aero-bot.apk";
+    /** The APK under a fixed name; version.json names the same file with the version in its name ("apk"). */
+    private static final String APK_FILE = "aero-bot.apk";
     /** While the bot runs in the background (after its checks). */
     static final long CHECK_IN_BACKGROUND_MS = 60 * 60_000L;
     /** When the app is opened, and as long as it is on the screen. */
@@ -186,6 +187,8 @@ final class Updater {
             String sha256 = json.getString("sha256").toLowerCase(Locale.ROOT);
             long size = json.getLong("size");
             int minSdk = json.optInt("minSdk", 26);
+            String apk = json.optString("apk", APK_FILE);
+            if (!apk.matches("aero-bot(-[0-9A-Za-z.-]{1,30})?\\.apk")) apk = APK_FILE;
             JSONArray notes = json.optJSONArray("notes");
             if (code <= 0 || name.isEmpty() || name.length() > 40 || !sha256.matches("[0-9a-f]{64}") || size <= 0 || size > MAX_APK) {
                 throw new IOException("Update-Info unvollständig");
@@ -203,6 +206,7 @@ final class Updater {
                     .putString("sha256", sha256)
                     .putLong("size", size)
                     .putInt("minSdk", minSdk)
+                    .putString("apk", apk)
                     .putString("notes", cleanNotes.toString())
                     .putLong("checkedAt", System.currentTimeMillis())
                     .apply();
@@ -273,7 +277,8 @@ final class Updater {
             apk = new File(dir, "aero-bot-" + code + ".apk");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (OutputStream out = new FileOutputStream(apk)) {
-                download(APK_URL + "?v=" + code + "&t=" + System.currentTimeMillis(), size, new Sink(out, digest, size, context), size);
+                String file = prefs.getString("apk", APK_FILE);
+                download(BASE + file + "?v=" + code + "&t=" + System.currentTimeMillis(), size, new Sink(out, digest, size, context), size);
             }
             String actual = hex(digest.digest());
             if (apk.length() != size || !actual.equals(expected)) {

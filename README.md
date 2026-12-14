@@ -87,10 +87,12 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 ### Installieren
 
-1. Die Datei `aero-bot.apk` aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link
-   öffnen, dann lädt sie direkt herunter:
-   [aero-bot.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot.apk).
-   Sie liegt im Repository unter `release/aero-bot.apk`, die Prüfsumme daneben in `aero-bot.apk.sha256`.
+1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
+   sie direkt herunter:
+   [aero-bot-1.2.2.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.2.apk).
+   Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
+   (dort alte `aero-bot…apk` am besten vorher löschen). Im Repository liegt sie unter `release/`, zusammen mit
+   `aero-bot.apk` (immer die neueste Version, gleiche Datei) und den Prüfsummen in `aero-bot.apk.sha256`.
    Oder per USB-Kabel, Google Drive o. ä. aufs Handy kopieren.
 2. Android fragt, ob die App, mit der du sie öffnest (Dateimanager oder Browser), Apps installieren darf:
    **„Aus dieser Quelle zulassen“** einschalten, zurück, „Installieren“.
@@ -494,7 +496,9 @@ npm run release -- "Was neu ist" "Noch etwas"   # nach ./gradlew assembleRelease
 
 Eine neue Version veröffentlichen: in `android/app/build.gradle` `versionCode` erhöhen und `versionName`
 setzen, in `android/` `./gradlew assembleRelease`, dann `npm run release -- "…"` mit den Neuerungen. Das
-Skript prüft die Signatur und schreibt `release/aero-bot.apk`, `aero-bot.apk.sha256` und `version.json`.
+Skript prüft die Signatur und schreibt `release/aero-bot-<Version>.apk` (ältere davon löscht es),
+`aero-bot.apk`, `aero-bot.apk.sha256` und `version.json`, und setzt den Download-Link oben in dieser README
+auf die neue Datei.
 Sobald das in `main` ist, zeigen die installierten Apps „Update verfügbar“.
 
 Aufbau der App: Oberfläche und Bot-Kern (dieselben TypeScript-Dateien wie beim Rechner-Bot, `src/app/`

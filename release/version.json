@@ -1,13 +1,14 @@
 {
-  "versionCode": 8,
-  "versionName": "1.2.1",
-  "size": 1146264,
-  "sha256": "0454cedae68e93c22e201e7d35c2d59806d6a2a713b0f211c72741d83ff160be",
+  "versionCode": 9,
+  "versionName": "1.2.2",
+  "apk": "aero-bot-1.2.2.apk",
+  "size": 1146544,
+  "sha256": "479f50f19cf584e67aaf5ee87746eaf08366963f473fe24bf1f2d9f23f27af49",
   "minSdk": 26,
   "notes": [
-    "Reiter: Übersicht, Positionen, Verlauf und Einstellungen. Die Übersicht zeigt alle Positionen in einer Zeile und die letzten Rebalances.",
-    "Benachrichtigung nach jedem Rebalance mit klarem Titel, z. B. „✅ Rebalanced · WETH/USDC #13 · Base“. Die App fragt nach der Erlaubnis, sobald der Bot handelt. Einstellungen → „Test-Benachrichtigung senden“ prüft sie.",
-    "Updates: Neue Versionen erscheinen in der App und als Benachrichtigung; „Jetzt aktualisieren“ installiert sie.",
+    "Sucht häufiger nach Updates: beim Öffnen, alle 5 Minuten solange die App offen ist, und jede Stunde, wenn der Bot im Hintergrund läuft. Nach einem Fehlschlag schon nach einer Minute wieder.",
+    "Ein gefundenes Update meldet die App sofort, und der Reiter Übersicht bekommt einen Punkt.",
+    "Die APK trägt die Version im Namen (z. B. aero-bot-1.2.2.apk), damit man sie nicht mit einer älteren Datei verwechselt.",
     "Für Android 16 angepasst (Zurück-Geste). „Handy wach halten“ gibt das Handy wieder frei, wenn der Bot 2 Stunden nicht geprüft hat."
   ]
 }
