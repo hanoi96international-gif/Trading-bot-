@@ -92,23 +92,34 @@ export function amount(value: number | undefined): string {
   return value.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
 }
 
+/**
+ * Amount of money: dollars with cents; below 1 $ with two significant digits more (0,0038 $), so small profits of a
+ * young or small position do not show as 0,00 $.
+ */
 export function money(value: number | undefined, unit = 'USD', signed = false): string {
   if (value === undefined || !Number.isFinite(value)) return '–';
-  const sign = signed && value > 0 ? '+' : value < 0 ? '−' : '';
   const abs = Math.abs(value);
-  const text = abs.toLocaleString('de-DE', {
-    minimumFractionDigits: unit === 'USD' ? 2 : 0,
-    maximumFractionDigits: unit === 'USD' ? 2 : 6,
-  });
-  return unit === 'USD' ? `${sign}${text} $` : `${sign}${text} ${unit}`;
+  const usd = unit === 'USD';
+  const digits = usd ? smallDigits(abs, 2, 6) : 6;
+  const text = abs.toLocaleString('de-DE', { minimumFractionDigits: usd ? 2 : 0, maximumFractionDigits: digits });
+  const shown = Number(abs.toFixed(digits));
+  const sign = shown === 0 ? '' : signed && value > 0 ? '+' : value < 0 ? '−' : '';
+  return usd ? `${sign}${text} $` : `${sign}${text} ${unit}`;
 }
 
 export function percent(value: number | undefined, signed = false): string {
   if (value === undefined || !Number.isFinite(value)) return '–';
-  const sign = signed && value > 0 ? '+' : value < 0 ? '−' : '';
   const abs = Math.abs(value);
-  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : smallDigits(abs, 2, 4);
+  const shown = Number(abs.toFixed(digits));
+  const sign = shown === 0 ? '' : signed && value > 0 ? '+' : value < 0 ? '−' : '';
   return `${sign}${abs.toLocaleString('de-DE', { maximumFractionDigits: digits })} %`;
+}
+
+/** Decimals for two significant digits of a value below 1 (0,0038), at least `min`, at most `max`. */
+function smallDigits(abs: number, min: number, max: number): number {
+  if (abs >= 1 || abs === 0) return min;
+  return Math.min(max, Math.max(min, 1 - Math.floor(Math.log10(abs))));
 }
 
 export function time(at: number | undefined): string {

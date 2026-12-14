@@ -19,8 +19,10 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 
 ## Was der Bot genau macht
 
-Er prüft regelmäßig den Preis (Standard: alle 30 Sekunden auf dem Rechner, alle 60 Sekunden in der App).
-Ist die Position länger als die Wartezeit (Standard: 5 Minuten) außerhalb der Range:
+Er prüft regelmäßig den Preis (Standard: alle 30 Sekunden auf dem Rechner, alle 60 Sekunden in der App). Liegt der
+Preis nah am Rand der Range (im äußeren Viertel, bei Ranges unter 0,5 % immer), prüft er alle 20 Sekunden, außerhalb
+der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrechung** außerhalb der Range
+(Standard: 60 Sekunden, bis 1.2.3: 5 Minuten; kommt der Preis vorher zurück, beginnt die Zeit neu), legt er los:
 
 1. **Aus dem Gauge holen**, falls gestaked. Die bis dahin verdienten AERO-Rewards gehen an dein Wallet.
 2. **Liquidität abziehen** und die angefallenen Handelsgebühren einsammeln.
@@ -90,7 +92,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [aero-bot-1.2.3.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.3.apk).
+   [aero-bot-1.2.4.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.4.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Im Repository liegt sie unter `release/`, zusammen mit
    `aero-bot.apk` (immer die neueste Version, gleiche Datei) und den Prüfsummen in `aero-bot.apk.sha256`.
@@ -143,6 +145,15 @@ o. ä. ist zuverlässiger als die öffentlichen. Eigene Adressen müssen mit `ht
 nimmt die App nur für eine eigene Node im Heimnetz an (z. B. `http://192.168.1.20:8545`), weil sonst jemand
 im selben WLAN dem Bot falsche Preise unterschieben könnte. Gehört die RPC zu einer anderen Chain, meldet
 die App das, statt mit ihr zu arbeiten.
+
+**Ersatz-RPCs (ab 1.2.4):** Öffentliche RPCs wie `mainnet.base.org` begrenzen die Anfragen pro Minute und
+antworten dann mit „HTTP 429“. Dann fragt die App sofort über eine Ersatz-RPC derselben Chain weiter
+(Base: publicnode.com, drpc.org, 1rpc.io; Arbitrum, OP Mainnet und Ethereum ebenso, Ink über die zweite
+offizielle RPC) und nach zwei Minuten wieder über die eigentliche. Vorher prüft sie, ob die Ersatz-RPC wirklich
+zur Chain gehört. Ist eine eigene RPC eingetragen, ist die öffentliche der Chain die erste Ersatz-RPC. Eine
+signierte Transaktion schickt die App nur nach einem eindeutigen 429 noch einmal über eine andere RPC; nach
+einem Timeout könnte sie schon angekommen sein, dann prüft der Bot das in der nächsten Runde. Im Protokoll
+steht, wenn die App ausweicht.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
@@ -260,13 +271,23 @@ die Tokens keinen Dollarkurs, compoundet er nach Plan. „Jetzt compounden“ ma
 Beträgen. Verlässt der Preis während des Compounds die Range, zahlt der Bot ohne Tausch ein, was passt; der
 Rest bleibt im Wallet und fließt in den nächsten Rebalance.
 Bei gestakten Positionen wartet er das Ende der Mindest-Stakezeit ab, sonst würden die Rewards verfallen.
-In den Einstellungen der Position stehen auch die Wartezeit vor dem Rebalance und die Slippage.
+In den Einstellungen der Position stehen auch die Wartezeit vor dem Rebalance (in Sekunden) und die Slippage.
 
 ### Gewinn und Verlust
 
 Für jede Position und für alle zusammen: **1 Tag, 1 Woche, 1 Monat, 1 Jahr und gesamt**, in Dollar und
 Prozent. Gerechnet wird die Wertänderung einschließlich Kursänderung, Gebühren und Rewards, abzüglich Gas.
-Ein Sternchen heißt: Die Position ist jünger als der Zeitraum, gezählt wird seit Beginn der Aufzeichnung.
+Ein Sternchen heißt: Die Aufzeichnung ist jünger als der Zeitraum, gezählt wird seit ihrem Beginn (also seit
+die Position in der App ist). Beträge unter 1 $ zeigt die App genauer (z. B. „+0,0038 $“ statt „+0,00 $“).
+
+**Beendete Positionen (ab 1.2.4):** Verlässt eine Position die App (auf aero.xyz geschlossen, geleert, an eine
+andere Wallet geschickt oder mit „Entfernen“ herausgenommen), bleibt ihr Ergebnis erhalten: Im Reiter „Verlauf“
+steht sie unter „Beendete Positionen“ mit Gewinn/Verlust vom ersten bis zum letzten gelesenen Wert, ihre
+Rebalances bleiben im Verlauf. In „Gewinn/Verlust aller Positionen“ zählt sie in jedem Zeitraum mit, in den
+ihre Laufzeit fällt. Die Prozentangabe der Summe bezieht sich auf das Geld, das im Zeitraum in den Positionen
+steckte: Geld, das aus einer beendeten in eine neue Position gewandert ist, zählt dabei einmal, nicht doppelt.
+Mit „Löschen“ nimmst du eine beendete Position aus Liste und Summe. Bis 1.2.3 löschte die App mit einer Position
+auch ihre Aufzeichnung; was damals entfernt wurde, lässt sich aus der App heraus nicht wiederherstellen.
 Der Reiter „Verlauf“ listet alle Rebalances und Compounds, darunter das Protokoll mit jedem Schritt. Bei
 jeder Position gibt es zusätzlich ihren eigenen „Verlauf“.
 
@@ -437,7 +458,7 @@ Rebalance offen ist.
 | `POOL_ADRESSE` | leer | grenzt die automatische Suche auf einen Pool ein (findet dann auch gestakte Positionen) |
 | `RANGE_BREITE_PROZENT` | leer | Range beim Rebalance: ±x % um den Preis; leer = dieselbe ±-Spanne wie beim Start |
 | `AUTO_COMPOUND_STUNDEN` | `24` | spätestens so oft Erträge wieder einzahlen (`0` = aus) |
-| `WARTEZEIT_MINUTEN` | `5` | so lange muss die Position aus dem Bereich sein, bevor der Bot handelt |
+| `WARTEZEIT_SEKUNDEN` | `60` | so lange muss die Position ohne Unterbrechung aus dem Bereich sein, bevor der Bot handelt (das alte `WARTEZEIT_MINUTEN` gilt weiter) |
 | `SLIPPAGE_PROZENT` | `0,5` | erlaubte Preisabweichung beim Tauschen und Ein-/Auszahlen |
 | `PRUEF_INTERVALL_SEKUNDEN` | `30` | wie oft der Preis geprüft wird |
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
@@ -495,6 +516,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, die App einmal ganz schließen und neu öffnen (sie prüft dann die Browser-Transaktionen nochmal), sonst unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. Bis Version 1.2.2 erkannte die App Positionen nicht, die aero.xyz beim Anlegen gleich stakt; ab 1.2.3 holt sie die der letzten 7 Tage nach. |
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
 | „Rebalance angehalten“ | Nach 5 Fehlern in Folge stoppt der Bot (fehlgeschlagene Transaktionen, Ablehnungen der Chain). Häufigste Ursache: kein ETH mehr für Gas. Ursache beheben und neu starten bzw. in der App „Fortsetzen“, er macht an derselben Stelle weiter. |
+| „RPC … antwortet mit HTTP 429“ | Die öffentliche RPC begrenzt die Anfragen. Ab 1.2.4 weicht die App von selbst auf eine Ersatz-RPC aus. Kommt die Meldung trotzdem oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „Der Bot läuft schon“ | Es läuft bereits ein Bot mit derselben Zustandsdatei. |
 | App prüft im Standby nicht | Berechtigungen im Reiter Einstellungen prüfen; bei Xiaomi, Samsung & Co. den Hersteller-Hinweis befolgen. |

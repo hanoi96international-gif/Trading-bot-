@@ -50,7 +50,7 @@ import {
 import type { Notifier } from './notify.ts';
 import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
 import { PriceOracle } from './prices.ts';
-import { type BotState, type RebalanceState, type StateStore, type Step, type TxKind, emptyState } from './state.ts';
+import { type BotState, type RebalanceState, type StateStore, type Stats, type Step, type TxKind, emptyState } from './state.ts';
 
 const npmIface = new Interface(POSITION_MANAGER_ABI);
 const gaugeIface = new Interface(GAUGE_ABI);
@@ -126,7 +126,7 @@ const HINTS = {
 } as const;
 
 export interface RebalancerOptions {
-  /** Single status check: shows the plan at once instead of waiting WARTEZEIT_MINUTEN. */
+  /** Single status check: shows the plan at once instead of waiting WARTEZEIT_SEKUNDEN. */
   oneShot?: boolean;
   /** Where the user changes settings (command line or app); only changes the wording of hints. */
   ui?: 'cli' | 'app';
@@ -227,6 +227,8 @@ export interface BotStatus {
   leftover0?: number;
   leftover1?: number;
   gasEth?: number;
+  /** Value samples for profit and loss (read only). */
+  stats?: Readonly<Stats>;
   history: {
     kind: 'rebalance' | 'compound';
     at: number;
@@ -326,6 +328,8 @@ export class Rebalancer {
   private manualRequested = false;
   private compoundRequested = false;
   private view?: PositionView;
+  /** Value read last while the position held liquidity (samples are kept only once an hour). */
+  private lastValue?: Stats['samples'][number];
   private readonly gasRecorded = new Set<string>();
   private readonly oneShot: boolean;
   private readonly hints: (typeof HINTS)['cli' | 'app'];
@@ -531,11 +535,11 @@ export class Rebalancer {
         }
       }
     } else {
-      const waitedMinutes = (now - this.state.outOfRangeSince!) / 60_000;
-      if (waitedMinutes < this.cfg.waitMinutes && !this.oneShot) {
+      const waitedSeconds = (now - this.state.outOfRangeSince!) / 1000;
+      if (waitedSeconds < this.cfg.waitSeconds && !this.oneShot) {
         this.throttledLog(
-          `Aus dem Bereich seit ${waitedMinutes.toFixed(1)} min. Rebalance nach ${this.cfg.waitMinutes} min, ` +
-            'falls der Preis nicht zurückkommt.',
+          `Aus dem Bereich seit ${durationText(waitedSeconds)}. Rebalance nach ${durationText(this.cfg.waitSeconds)} ` +
+            'ohne Unterbrechung, falls der Preis nicht zurückkommt.',
           'out-of-range-wait',
         );
         return;
@@ -649,6 +653,19 @@ export class Rebalancer {
     return this.state.tokenId;
   }
 
+  /**
+   * Value history for the list of ended positions, when the position leaves the app: the samples up to the last
+   * value read while the position still held liquidity (closing it on aero.xyz leaves an empty one behind).
+   */
+  finalStats(): Stats | undefined {
+    const stats = this.state.stats;
+    if (!stats?.samples.length) return undefined;
+    const copy = JSON.parse(JSON.stringify(stats)) as Stats;
+    const last = copy.samples[copy.samples.length - 1]!;
+    if (this.lastValue && this.lastValue.t > last.t) copy.samples.push({ ...this.lastValue });
+    return copy;
+  }
+
   status(): BotStatus {
     const rb = this.state.rebalance;
     const meta = this.state.pool ? this.pools.get(this.state.pool) : undefined;
@@ -681,6 +698,7 @@ export class Rebalancer {
       leftover0: meta && human(this.state.leftover0, meta.token0),
       leftover1: meta && human(this.state.leftover1, meta.token1),
       gasEth: this.state.stats?.gasEth,
+      stats: this.state.stats,
       history: this.state.history
         .slice(-30)
         .reverse()
@@ -1764,7 +1782,7 @@ export class Rebalancer {
     const headline = manual
       ? `${this.hints.observeMode}: Vorschau für Position #${position.tokenId}, es wird nichts gesendet.`
       : `${this.hints.observeMode}: Position #${position.tokenId} ist ` +
-        `${this.oneShot ? '' : `seit über ${this.cfg.waitMinutes} min `}aus dem Bereich.`;
+        `${this.oneShot ? '' : `seit über ${durationText(this.cfg.waitSeconds)} `}aus dem Bereich.`;
     await this.out.notify(
       [
         `${headline} Ein echter Lauf würde jetzt:`,
@@ -1891,6 +1909,7 @@ export class Rebalancer {
       if (totalValue !== undefined && !busy) {
         // a value without the fees or rewards that could not be read is too low: shown, but not recorded
         if (!earningsUnknown) {
+          this.lastValue = { t: now, v: totalValue, g: stats.gas, p: stats.payout };
           const count = stats.samples.length;
           addSample(stats, totalValue, now);
           if (stats.samples.length !== count || stats.samples[stats.samples.length - 1]?.t === now) this.save();
@@ -2346,4 +2365,43 @@ function max0(value: bigint): bigint {
  */
 export function isInvalidTokenRevert(reason: string | null | undefined): boolean {
   return reason === 'ID' || /invalid token|nonexistent token/i.test(reason ?? '');
+}
+
+/** "45 s", "5 min", "1,5 min": a waiting time as people say it. */
+export function durationText(seconds: number): string {
+  if (seconds < 120) return `${Math.round(seconds)} s`;
+  return `${(seconds / 60).toLocaleString('de-DE', { maximumFractionDigits: 1 })} min`;
+}
+
+/** Checks while a position is out of range: it must stay out without a break for the whole waiting time. */
+const OUT_OF_RANGE_CHECK_SECONDS = 15;
+/** Checks while the price is close to the edge of the range, so leaving it is noticed within seconds. */
+const NEAR_EDGE_CHECK_SECONDS = 20;
+/** Close to the edge: within this share of the range width. */
+const NEAR_EDGE_SHARE = 0.25;
+/** Ranges narrower than 0.5 % count as close to the edge everywhere. */
+const NARROW_RANGE = Math.log(1.005);
+
+/**
+ * Longest wait until the next check of an automatic position: out of range, the bot looks every 15 s and exactly
+ * when the waiting time is over; near the edge every 20 s. Otherwise no limit (Infinity).
+ */
+export function watchDelay(status: BotStatus, waitSeconds: number, now: number): number {
+  if (status.outOfRangeSince !== undefined) {
+    const left = waitSeconds - (now - status.outOfRangeSince) / 1000;
+    // waited long enough but no rebalance yet (daily limit, gas price, stake time): no hurry, but not too long
+    if (left <= 0) return 2 * OUT_OF_RANGE_CHECK_SECONDS;
+    return Math.max(2, Math.min(OUT_OF_RANGE_CHECK_SECONDS, left + 1));
+  }
+  const view = status.position;
+  if (!view || view.empty || !view.inWallet) return Number.POSITIVE_INFINITY;
+  if (!view.inRange) return OUT_OF_RANGE_CHECK_SECONDS;
+  const { priceLower, priceUpper } = view.range;
+  if (!(priceLower > 0 && priceUpper > priceLower && view.price > 0)) return Number.POSITIVE_INFINITY;
+  // distances in ratios: the same for both directions of the price
+  const width = Math.log(priceUpper / priceLower);
+  const margin = Math.min(Math.log(view.price / priceLower), Math.log(priceUpper / view.price));
+  // a narrow range (stable pairs) can be left within seconds from anywhere in it
+  if (width < NARROW_RANGE || margin < width * NEAR_EDGE_SHARE) return NEAR_EDGE_CHECK_SECONDS;
+  return Number.POSITIVE_INFINITY;
 }

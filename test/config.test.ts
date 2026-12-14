@@ -4,11 +4,11 @@ import { AERO_POSITION_MANAGER, ConfigError, readConfig } from '../src/config.ts
 
 const KEY = 'ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 
-test('defaults are safe: test mode on, 0.5 % slippage, 5 minutes waiting time', () => {
+test('defaults are safe: test mode on, 0.5 % slippage, 60 seconds waiting time', () => {
   const cfg = readConfig({ RPC_URL: 'https://mainnet.base.org', PRIVATE_KEY: KEY });
   assert.equal(cfg.testMode, true);
   assert.equal(cfg.slippagePercent, 0.5);
-  assert.equal(cfg.waitMinutes, 5);
+  assert.equal(cfg.waitSeconds, 60);
   assert.equal(cfg.stake, 'auto');
   assert.equal(cfg.range, undefined, 'without a setting every rebalance keeps the start width');
   assert.equal(cfg.positionManager, AERO_POSITION_MANAGER);
@@ -47,4 +47,12 @@ test('test mode works with a wallet address instead of a key', () => {
   const cfg = readConfig({ RPC_URL: 'x', WALLET_ADRESSE: '0x00000000000000000000000000000000000000aa' });
   assert.equal(cfg.privateKey, undefined);
   assert.equal(cfg.walletAddress, '0x00000000000000000000000000000000000000AA');
+});
+
+test('waiting time in seconds; WARTEZEIT_MINUTEN of older .env files still counts', () => {
+  const base = { RPC_URL: 'https://mainnet.base.org', PRIVATE_KEY: KEY };
+  assert.equal(readConfig({ ...base, WARTEZEIT_SEKUNDEN: '90' }).waitSeconds, 90);
+  assert.equal(readConfig({ ...base, WARTEZEIT_MINUTEN: '5' }).waitSeconds, 300);
+  assert.equal(readConfig({ ...base, WARTEZEIT_MINUTEN: '0' }).waitSeconds, 0);
+  assert.equal(readConfig({ ...base, WARTEZEIT_SEKUNDEN: '30', WARTEZEIT_MINUTEN: '5' }).waitSeconds, 30);
 });

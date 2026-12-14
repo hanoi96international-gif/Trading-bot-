@@ -304,7 +304,7 @@ export class AppUi {
         ];
         break;
       case 'verlauf':
-        content = [pageHeader('Verlauf'), this.historyCard(status), this.logCard(status)];
+        content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.logCard(status)];
         break;
       case 'einstellungen':
         content = [pageHeader('Einstellungen'), this.backgroundCard(status, false), ...this.settingsCards(status, update)];
@@ -418,24 +418,32 @@ export class AppUi {
     return card;
   }
 
-  /** Rebalances and compounds of all positions, newest first. */
-  private historyEntries(status: EngineStatus): { slot: SlotStatus; entry: BotStatus['history'][number] }[] {
-    const all: { slot: SlotStatus; entry: BotStatus['history'][number] }[] = [];
-    for (const slot of status.slots) for (const entry of slot.bot?.history ?? []) all.push({ slot, entry });
+  /** Rebalances and compounds of all positions, also of ended ones, newest first. */
+  private historyEntries(status: EngineStatus): HistoryItem[] {
+    const all: HistoryItem[] = [];
+    for (const slot of status.slots) {
+      const view = slot.bot?.position;
+      const pair = view ? `${view.token0}/${view.token1}` : undefined;
+      for (const entry of slot.bot?.history ?? []) all.push({ pair, chainName: slot.chainName, entry });
+    }
+    for (const ended of status.ended) {
+      for (const entry of ended.history) all.push({ pair: ended.pair, chainName: ended.chainName, entry, ended: true });
+    }
     return all.sort((a, b) => b.entry.at - a.entry.at);
   }
 
-  private historyLine(slot: SlotStatus, entry: BotStatus['history'][number]): HTMLElement {
-    const pair = slot.bot?.position ? `${slot.bot.position.token0}/${slot.bot.position.token1} · ` : '';
+  private historyLine({ pair: pairName, chainName, entry, ended }: HistoryItem): HTMLElement {
+    const pair = pairName ? `${pairName} · ` : '';
     return h(
       'li',
       {},
       h('span', { class: 'when' }, dateTime(entry.at)),
       ' ',
       h('strong', {}, `${entry.kind === 'compound' ? 'Compound' : 'Rebalance'}${entry.manual ? ' (von Hand)' : ''}`),
-      ` ${pair}${slot.chainName}: `,
+      ` ${pair}${chainName}: `,
       entry.kind === 'compound' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`,
       entry.kind !== 'compound' && entry.priceLower !== undefined ? ` (${price(entry.priceLower)} – ${price(entry.priceUpper)})` : '',
+      ended ? h('span', { class: 'muted' }, ' · beendet') : null,
     );
   }
 
@@ -452,7 +460,7 @@ export class AppUi {
         h('h2', {}, 'Zuletzt'),
         h('button', { type: 'button', class: 'link', onclick: () => this.showTab('verlauf') }, 'Ganzer Verlauf'),
       ),
-      h('ul', { class: 'history' }, ...entries.map(({ slot, entry }) => this.historyLine(slot, entry))),
+      h('ul', { class: 'history' }, ...entries.map((item) => this.historyLine(item))),
     );
   }
 
@@ -463,7 +471,7 @@ export class AppUi {
       { class: 'card' },
       h('h2', {}, 'Rebalances und Compounds'),
       entries.length
-        ? h('ul', { class: 'history' }, ...entries.slice(0, 100).map(({ slot, entry }) => this.historyLine(slot, entry)))
+        ? h('ul', { class: 'history' }, ...entries.slice(0, 100).map((item) => this.historyLine(item)))
         : h(
             'p',
             { class: 'small muted' },
@@ -864,13 +872,80 @@ export class AppUi {
   private totalCard(status: EngineStatus): HTMLElement | null {
     const total = status.total;
     if (!total) return null;
+    const parts = [
+      `Wert jetzt ${money(total.value)}`,
+      `${total.positions} ${total.positions === 1 ? 'Position' : 'Positionen'}`,
+      total.ended ? `dazu ${total.ended} beendete` : '',
+    ].filter(Boolean);
     return h(
       'section',
       { class: 'card' },
       h('h2', {}, 'Gewinn/Verlust aller Positionen'),
-      h('p', { class: 'small muted' }, `Wert jetzt ${money(total.value)} · ${total.positions} ${total.positions === 1 ? 'Position' : 'Positionen'}`),
-      pnlTable(total.pnl, total.unit),
+      h('p', { class: 'small muted' }, parts.join(' · ')),
+      pnlTable(total.pnl, total.unit, total.ended > 0),
+      total.ended
+        ? h(
+            'button',
+            { type: 'button', class: 'link', onclick: () => this.showTab('verlauf', 'beendet') },
+            'Beendete Positionen ansehen',
+          )
+        : null,
       total.skipped ? h('p', { class: 'small muted' }, `${total.skipped} Position(en) ohne Dollarkurs sind nicht enthalten.`) : null,
+    );
+  }
+
+  /** Positions that left the app, with their result: it stays in the total. */
+  private endedCard(status: EngineStatus): HTMLElement | null {
+    if (!status.ended.length) return null;
+    return h(
+      'section',
+      { class: 'card', id: 'beendet' },
+      h('h2', {}, 'Beendete Positionen'),
+      h(
+        'p',
+        { class: 'small muted' },
+        'Ihr Ergebnis zählt weiter in „Gewinn/Verlust aller Positionen“: vom ersten bis zum letzten gelesenen Wert, inkl. Gebühren und Rewards, abzüglich Gas.',
+      ),
+      h(
+        'ul',
+        { class: 'history' },
+        ...status.ended.map((entry) => {
+          const result = entry.result;
+          const cls = result ? (result.amount > 0 ? 'good' : result.amount < 0 ? 'bad' : '') : '';
+          return h(
+            'li',
+            {},
+            h('strong', {}, `${entry.pair ? `${entry.pair} ` : ''}${entry.label}`),
+            ` · ${entry.chainName}`,
+            h('br'),
+            result
+              ? h('span', { class: cls }, `${money(result.amount, entry.unit ?? 'USD', true)} (${percent(result.percent, true)})`)
+              : h('span', { class: 'muted' }, 'kein Wert aufgezeichnet'),
+            result ? ` · ${dateTime(result.from)} bis ${dateTime(result.to)}` : '',
+            h('br'),
+            h('span', { class: 'small muted' }, `Beendet ${dateTime(entry.endedAt)}: ${entry.reason}`),
+            ' ',
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'link small',
+                onclick: () =>
+                  this.confirm(
+                    'Aus der Liste löschen?',
+                    `${entry.pair ? `${entry.pair} ` : ''}${entry.label} verschwindet aus dieser Liste und zählt nicht mehr im Gewinn/Verlust aller Positionen.`,
+                    'Löschen',
+                    () => {
+                      this.engine?.removeEnded(entry.id, entry.endedAt);
+                      this.update(true);
+                    },
+                  ),
+              },
+              'Löschen',
+            ),
+          );
+        }),
+      ),
     );
   }
 
@@ -1608,7 +1683,7 @@ export class AppUi {
     if (!COMPOUND_CHOICES.includes(s.compoundHours)) {
       compound.appendChild(h('option', { value: String(s.compoundHours), selected: true }, `spätestens alle ${s.compoundHours} h`));
     }
-    const wait = h('input', { type: 'number', min: '0', max: '1440', value: String(s.waitMinutes), inputmode: 'numeric' });
+    const wait = h('input', { type: 'number', min: '0', max: '86400', value: String(s.waitSeconds), inputmode: 'numeric' });
     const slippage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(s.slippagePercent, 2) });
     const message = h('p', { class: 'error' });
     this.openDialog(
@@ -1620,7 +1695,12 @@ export class AppUi {
           { class: 'small muted' },
           'Nach der eingestellten Zeit zahlt der Bot die Erträge wieder ein, sobald sie mindestens doppelt so viel wert sind wie das Gas. „Jetzt compounden“ ignoriert diese Grenze.',
         ),
-        h('label', { class: 'field' }, 'Wartezeit außerhalb der Range vor dem Rebalance (Minuten)', wait),
+        h('label', { class: 'field' }, 'Wartezeit außerhalb der Range vor dem Rebalance (Sekunden)', wait),
+        h(
+          'p',
+          { class: 'small muted' },
+          'So lange muss der Preis ohne Unterbrechung außerhalb der Range liegen. Kommt er vorher zurück, beginnt die Zeit neu. Standard: 60 s.',
+        ),
         h('label', { class: 'field' }, 'Slippage (%)', slippage),
         message,
       ],
@@ -1629,7 +1709,7 @@ export class AppUi {
         try {
           this.engine!.updatePosition(slot.id, {
             compoundHours: Number(compound.value),
-            waitMinutes: wait.value,
+            waitSeconds: wait.value,
             slippagePercent: slippage.value,
           });
           this.toast('Gespeichert.');
@@ -1950,11 +2030,19 @@ function readAt(status: EngineStatus): HTMLElement {
   );
 }
 
+/** A rebalance or compound in the history, of a managed or an ended position. */
+interface HistoryItem {
+  pair?: string;
+  chainName: string;
+  entry: BotStatus['history'][number];
+  ended?: boolean;
+}
+
 function kv(label: string, value: string): HTMLElement {
   return h('div', { class: 'kv' }, h('span', { class: 'label' }, label), h('span', {}, value));
 }
 
-function pnlTable(list: PnlValue[] | undefined, unit: string | undefined): HTMLElement {
+function pnlTable(list: PnlValue[] | undefined, unit: string | undefined, withEnded = false): HTMLElement {
   const table = h('div', { class: 'pnl' });
   for (const entry of list ?? []) {
     const cls = entry.amount > 0 ? 'good' : entry.amount < 0 ? 'bad' : '';
@@ -1968,8 +2056,16 @@ function pnlTable(list: PnlValue[] | undefined, unit: string | undefined): HTMLE
       ),
     );
   }
-  if (list?.some((entry) => entry.partial)) table.appendChild(h('p', { class: 'small muted' }, '* Position ist jünger: seit Beginn der Aufzeichnung.'));
-  table.appendChild(h('p', { class: 'small muted' }, 'Wertänderung inkl. Kursänderung, Gebühren und Rewards, abzüglich Gas.'));
+  if (list?.some((entry) => entry.partial)) {
+    table.appendChild(h('p', { class: 'small muted' }, '* Aufzeichnung ist jünger als der Zeitraum: seit Beginn der Aufzeichnung.'));
+  }
+  table.appendChild(
+    h(
+      'p',
+      { class: 'small muted' },
+      `Wertänderung inkl. Kursänderung, Gebühren und Rewards, abzüglich Gas${withEnded ? ', mit den beendeten Positionen' : ''}.`,
+    ),
+  );
   return table;
 }
 

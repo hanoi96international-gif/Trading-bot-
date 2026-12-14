@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addSample, emptyStats, profitAndLoss, sumProfitAndLoss } from '../src/pnl.ts';
+import { addSample, emptyStats, finalResult, profitAndLoss, totalProfitAndLoss } from '../src/pnl.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -63,16 +63,41 @@ test('after years of samples the cap still keeps the first one (base of "Gesamt"
   assert.equal(gesamt.amount, 2000);
 });
 
-test('sum over positions adds amounts and bases', () => {
+test('total over positions adds amounts and bases', () => {
   const a = emptyStats('USD', 0);
   addSample(a, 100, 0);
   const b = emptyStats('USD', 0);
   addSample(b, 300, 0);
   const now = 2 * DAY;
-  const total = sumProfitAndLoss([profitAndLoss(a, 110, now), profitAndLoss(b, 290, now)]);
+  const total = totalProfitAndLoss([{ stats: a, current: 110 }, { stats: b, current: 290 }], now);
   const all = total.find((entry) => entry.key === 'gesamt')!;
   assert.equal(all.amount, 0);
   assert.equal(all.base, 400);
   assert.equal(total.find((entry) => entry.key === 'woche')!.partial, true);
+  assert.equal(total.find((entry) => entry.key === 'tag')!.partial, false);
   assert.deepEqual(profitAndLoss(emptyStats('USD', 0), 5, now), []);
+  assert.deepEqual(totalProfitAndLoss([{ stats: emptyStats('USD', 0), current: 5 }], now), []);
+});
+
+test('ended positions keep counting: their result stays in the intervals it falls into', () => {
+  // A: 100 $ from day 0, ended on day 10 at 110 $ (2 $ gas); B: the money went on into B on day 10, now 115 $
+  const a = emptyStats('USD', 0);
+  addSample(a, 100, 0);
+  a.gas = 2;
+  addSample(a, 110, 10 * DAY);
+  const b = emptyStats('USD', 10 * DAY);
+  addSample(b, 110, 10 * DAY);
+  const now = 20 * DAY;
+  const total = Object.fromEntries(totalProfitAndLoss([{ stats: a }, { stats: b, current: 115 }], now).map((entry) => [entry.key, entry]));
+  // all: +10 − 2 (A) + 5 (B)
+  assert.equal(total.gesamt!.amount, 13);
+  // the money counts once: 100 $ for the first half, 110 $ for the second (Modified Dietz)
+  assert.ok(Math.abs(total.gesamt!.percent! - (13 / (100 - 110 * 0.5 + 110 * 0.5)) * 100) < 1e-9, String(total.gesamt!.percent));
+  // last week: only B (A ended before)
+  assert.equal(total.woche!.amount, 5);
+  assert.equal(total.tag!.amount, 5);
+  assert.equal(total.monat!.amount, 13);
+  assert.equal(total.monat!.partial, true);
+  assert.deepEqual(finalResult(a), { amount: 8, percent: 8, from: 0, to: 10 * DAY });
+  assert.equal(finalResult(emptyStats('USD', 0)), undefined);
 });

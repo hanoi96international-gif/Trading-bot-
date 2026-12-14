@@ -1018,10 +1018,33 @@ console.log('\n=== Positionen auf aero.xyz geschlossen, geleert, weggeschickt ==
   const logText = await page.locator('section', { hasText: 'Protokoll' }).last().innerText();
   assert.ok(logText.includes(`#${closedId}`) && logText.includes('aus der App genommen'), 'Protokoll nennt die entfernte Position');
   assert.ok(!/pos-8453-/.test(logText), 'keine internen Kennungen im Protokoll');
+  // their value history stays: listed as ended, counted in the total
+  const ended = JSON.parse((await storage()).beendet ?? '[]') as { id: string; reason: string; stats?: { unit: string; samples: unknown[] } }[];
+  for (const slot of [closed, sent, emptied]) {
+    const entry = ended.find((each) => each.id === slot.id);
+    assert.ok(entry, `${slot.id} unter den beendeten Positionen`);
+    assert.ok(entry.stats?.samples.length, `${slot.id}: Werte aufbewahrt`);
+    assert.equal(entry.stats?.unit, 'USD');
+  }
+  assert.match(ended.find((each) => each.id === closed.id)!.reason, /gibt es auf Base nicht mehr/);
+  const endedCard = page.locator('section#beendet');
+  const endedText = await endedCard.innerText();
+  for (const id of [closedId, sentId, emptiedId]) assert.ok(endedText.includes(`#${id}`), `#${id} in „Beendete Positionen“: ${endedText}`);
+  assert.match(endedText, /[+−]?\d+,\d+ \$ \([+−]?[\d,.]+ %\)/, endedText);
+  if ((ended as { history?: unknown[] }[]).some((entry) => entry.history?.length)) {
+    const historyText = await page.locator('section', { hasText: 'Rebalances und Compounds' }).first().innerText();
+    assert.ok(historyText.includes('beendet'), 'Rebalances beendeter Positionen bleiben im Verlauf');
+  }
+  await shot('11-beendete-positionen');
+  await gotoTab('Übersicht');
+  const totalText = await page.locator('section', { hasText: 'Gewinn/Verlust aller Positionen' }).innerText();
+  assert.match(totalText, /dazu \d+ beendete/, totalText);
+  assert.ok(!/(^|\s)[+−]0,00 \$/.test(totalText), `keine „+0,00 $“ bei kleinen Beträgen: ${totalText}`);
   await gotoTab('Positionen');
   ok(
     `Auf aero.xyz geschlossen (#${closedId}), an eine andere Wallet geschickt (#${sentId}) und geleert (#${emptiedId}): ` +
-      'Hinweis an der Position, nach der Bestätigung von selbst aus der App entfernt, mit Benachrichtigung',
+      'Hinweis an der Position, nach der Bestätigung von selbst aus der App entfernt, mit Benachrichtigung; ' +
+      'ihr Ergebnis bleibt unter „Beendete Positionen“ und im Gewinn/Verlust aller Positionen',
   );
 }
 

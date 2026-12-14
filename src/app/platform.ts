@@ -37,23 +37,77 @@ export function memoryStorage(initial: Record<string, string> = {}): KeyValueSto
   };
 }
 
+/** How long an RPC that limited the requests (HTTP 429) is left alone, and one that failed otherwise. */
+const RATE_LIMIT_PAUSE_MS = 2 * 60_000;
+const FAILURE_PAUSE_MS = 30_000;
+/** A backup RPC that answered with another chain (or not at all when it was checked) is not asked for so long. */
+const WRONG_CHAIN_PAUSE_MS = 30 * 60_000;
+/** With no other RPC to ask, one more try after this pause. */
+const RETRY_PAUSE_MS = 1000;
+/** A switch to the same backup RPC is reported at most this often. */
+const SWITCH_NOTE_MS = 30 * 60_000;
+
+export interface RpcOptions {
+  timeoutMs?: number;
+  /** Backup RPCs of the same chain, in order; their chain id is checked before the first use. */
+  fallbacks?: readonly string[];
+  /** Told when the requests go to another RPC for a while (for the log of the app). */
+  onSwitch?: (message: string) => void;
+  /** Pause before the one retry when there is no other RPC (tests). */
+  retryPauseMs?: number;
+  /** False: the chain id of the first URL is not known yet either (it did not answer when the app connected). */
+  firstChecked?: boolean;
+}
+
+interface Endpoint {
+  url: string;
+  /** The chain id is known to be right (the first URL is checked by whoever creates the provider). */
+  checked: boolean;
+  pausedUntil: number;
+  noteAt?: number;
+}
+
+/** Why the request was not answered: the error, and whether asking again (here or elsewhere) is safe. */
+class Unanswered {
+  constructor(
+    readonly error: Error,
+    readonly status?: number,
+  ) {}
+}
+
 /**
  * JSON-RPC over a PostFn. Each request is sent at once: the standard provider collects requests with a timer
  * first, and timers of a page in the background can be slowed down to once a second or less.
+ *
+ * Public RPCs limit the requests per minute (HTTP 429). Then, and when the RPC fails, the request goes to the next
+ * backup RPC of the same chain at once, and the RPC that failed is left alone for a while. A signed transaction is
+ * sent again only after a clear 429: after a timeout or a gateway error it may have arrived, and the bot finds out
+ * what happened to it in its next round.
  */
 export class PostRpcProvider extends JsonRpcApiProvider {
   private nextRequestId = 1;
+  private readonly endpoints: Endpoint[];
+  private readonly timeoutMs: number;
 
   constructor(
-    private readonly url: string,
+    url: string,
     private readonly post: PostFn,
-    chainId: bigint,
-    private readonly timeoutMs = 30_000,
+    private readonly chainIdValue: bigint,
+    private readonly options: RpcOptions = {},
   ) {
-    const network = Network.from(chainId);
+    const network = Network.from(chainIdValue);
     // cacheTimeout -1: no 250 ms answer cache (nonce and pool price must be fresh)
     super(network, { staticNetwork: network, cacheTimeout: -1, batchMaxCount: 1 });
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+    const urls = [url, ...(options.fallbacks ?? []).filter((other) => !sameRpc(other, url))];
+    const firstChecked = options.firstChecked ?? true;
+    this.endpoints = urls.map((each, index) => ({ url: each, checked: index === 0 && firstChecked, pausedUntil: 0 }));
     this._start();
+  }
+
+  /** The RPC the next request goes to (host only in messages: a URL can hold an API key). */
+  get currentUrl(): string {
+    return this.pick(Date.now())?.url ?? this.endpoints[0]!.url;
   }
 
   override async send(method: string, params: unknown[] | Record<string, unknown>): Promise<any> {
@@ -70,29 +124,116 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   }
 
   override async _send(payload: JsonRpcPayload | JsonRpcPayload[]): Promise<(JsonRpcResult | JsonRpcError)[]> {
-    let response: HttpResponse;
-    try {
-      response = await this.post(this.url, JSON.stringify(payload), this.timeoutMs);
-    } catch (error) {
-      throw makeError(`RPC ${hostOf(this.url)} nicht erreichbar: ${redact((error as Error).message, this.url)}`, 'NETWORK_ERROR', {
-        event: 'request',
-      });
-    }
-    if (response.status < 200 || response.status >= 300) {
-      throw makeError(`RPC ${hostOf(this.url)} antwortet mit HTTP ${response.status}`, 'SERVER_ERROR', {
-        request: undefined as never,
-        response: undefined as never,
-        info: { status: response.status },
-      });
-    }
+    const single = Array.isArray(payload) ? undefined : payload;
+    const response = await this.postRaw(JSON.stringify(payload), single?.method === 'eth_sendRawTransaction');
+    if (response.status < 200 || response.status >= 300) throw httpError(response.url, response.status);
     let parsed: unknown;
     try {
       parsed = JSON.parse(response.body);
     } catch {
-      throw makeError(`RPC ${hostOf(this.url)} liefert kein JSON`, 'BAD_DATA', { value: response.body.slice(0, 200) });
+      throw makeError(`RPC ${hostOf(response.url)} liefert kein JSON`, 'BAD_DATA', { value: response.body.slice(0, 200) });
     }
     return (Array.isArray(parsed) ? parsed : [parsed]) as (JsonRpcResult | JsonRpcError)[];
   }
+
+  /**
+   * Posts a JSON-RPC body to this RPC or, if it limits the requests or fails, to a backup. Returns the first answer
+   * that is not such a failure (also HTTP 4xx: the request itself is wrong, another RPC would say the same).
+   * `sending`: the body holds a signed transaction (sent again only after a clear 429).
+   */
+  async postRaw(body: string, sending = false): Promise<HttpResponse & { url: string }> {
+    let last: Unanswered | undefined;
+    let failed: Endpoint | undefined;
+    let retried = false;
+    for (let attempt = 0; attempt <= this.endpoints.length; attempt++) {
+      const now = Date.now();
+      let endpoint = this.pick(now);
+      if (!endpoint) {
+        // every RPC failed a moment ago: one more try (after a short pause if this request failed already) with
+        // the one that is free again first
+        if (retried) break;
+        retried = true;
+        if (last) await pause(this.options.retryPauseMs ?? RETRY_PAUSE_MS);
+        endpoint = this.endpoints.filter((each) => each.checked).sort((a, b) => a.pausedUntil - b.pausedUntil)[0];
+        if (!endpoint) break;
+      }
+      if (!endpoint.checked && !(await this.check(endpoint))) continue;
+      const result = await this.postTo(endpoint, body);
+      if (!(result instanceof Unanswered)) {
+        if (failed && last && failed !== endpoint) this.note(failed, endpoint, last);
+        return { ...result, url: endpoint.url };
+      }
+      last = result;
+      failed ??= endpoint;
+      endpoint.pausedUntil = Date.now() + (result.status === 429 ? RATE_LIMIT_PAUSE_MS : FAILURE_PAUSE_MS);
+      // a transaction that may have reached the node is not sent again (the next round checks it)
+      if (sending && result.status !== 429) break;
+    }
+    throw last?.error ?? makeError(`RPC ${hostOf(this.endpoints[0]!.url)} nicht erreichbar`, 'NETWORK_ERROR', { event: 'request' });
+  }
+
+  /** The first RPC (in the given order) that is not paused. */
+  private pick(now: number): Endpoint | undefined {
+    return this.endpoints.find((endpoint) => endpoint.pausedUntil <= now);
+  }
+
+  private async postTo(endpoint: Endpoint, body: string): Promise<HttpResponse | Unanswered> {
+    let response: HttpResponse;
+    try {
+      response = await this.post(endpoint.url, body, this.timeoutMs);
+    } catch (error) {
+      return new Unanswered(
+        makeError(`RPC ${hostOf(endpoint.url)} nicht erreichbar: ${redact((error as Error).message, endpoint.url)}`, 'NETWORK_ERROR', {
+          event: 'request',
+        }),
+      );
+    }
+    // rate limit, timeout of a gateway, overloaded or broken node: another RPC may answer
+    if (response.status === 429 || response.status === 408 || response.status >= 500) {
+      return new Unanswered(httpError(endpoint.url, response.status), response.status);
+    }
+    return response;
+  }
+
+  /** A backup RPC (or the first one, if it did not answer when the app connected) is used only for the same chain. */
+  private async check(endpoint: Endpoint): Promise<boolean> {
+    let actual: bigint;
+    try {
+      actual = await fetchChainId(endpoint.url, this.post);
+    } catch {
+      endpoint.pausedUntil = Date.now() + FAILURE_PAUSE_MS;
+      return false;
+    }
+    endpoint.checked = actual === this.chainIdValue;
+    if (!endpoint.checked) endpoint.pausedUntil = Date.now() + WRONG_CHAIN_PAUSE_MS;
+    return endpoint.checked;
+  }
+
+  private note(from: Endpoint, to: Endpoint, why: Unanswered): void {
+    const now = Date.now();
+    if (to.noteAt !== undefined && now - to.noteAt < SWITCH_NOTE_MS) return;
+    to.noteAt = now;
+    const reason = why.status === 429 ? 'begrenzt die Anfragen (HTTP 429)' : why.status ? `antwortet mit HTTP ${why.status}` : 'antwortet nicht';
+    this.options.onSwitch?.(
+      `RPC ${hostOf(from.url)} ${reason}: Ich frage vorübergehend über ${hostOf(to.url)} und später wieder über ${hostOf(from.url)}.`,
+    );
+  }
+}
+
+function httpError(url: string, status: number): Error {
+  return makeError(`RPC ${hostOf(url)} antwortet mit HTTP ${status}`, 'SERVER_ERROR', {
+    request: undefined as never,
+    response: undefined as never,
+    info: { status },
+  });
+}
+
+function sameRpc(a: string, b: string): boolean {
+  return a.trim().replace(/\/+$/, '').toLowerCase() === b.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Asks the RPC for its chain id with a plain request, so a wrong URL fails fast and quietly. */

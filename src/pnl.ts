@@ -76,22 +76,71 @@ export function profitAndLoss(stats: Stats, current: number, now: number): PnlVa
   });
 }
 
-/** Sum over several positions (same unit only). */
-export function sumProfitAndLoss(lists: PnlValue[][]): PnlValue[] {
+/** A position for the total: one the bot manages now (with its value now) or one that ended (its last sample). */
+export interface PnlSource {
+  stats: Stats;
+  /** Value now; unset for a position that ended (its last sample is its final value). */
+  current?: number;
+}
+
+/**
+ * Profit and loss of several positions together (same unit), also of positions that ended. The amount is the sum
+ * of the positions' amounts within the interval. The percent relates it to the money that was in the positions
+ * during the interval (Modified Dietz): value at the start of the interval, plus positions added later and minus
+ * positions that ended, each weighted by the share of the interval it was in. So money that moved from an ended
+ * position into a new one counts once, not twice.
+ */
+export function totalProfitAndLoss(sources: PnlSource[], now: number): PnlValue[] {
+  const used = sources.filter((source) => source.stats.samples.length > 0);
+  if (!used.length) return [];
+  const firstAt = Math.min(...used.map((source) => source.stats.samples[0]!.t));
   const result: PnlValue[] = [];
-  for (const { key, label } of INTERVALS) {
-    const entries = lists.map((list) => list.find((entry) => entry.key === key)).filter((entry) => entry !== undefined);
-    if (!entries.length) continue;
-    const amount = entries.reduce((sum, entry) => sum + entry.amount, 0);
-    const base = entries.reduce((sum, entry) => sum + entry.base, 0);
+  for (const { key, label, ms } of INTERVALS) {
+    const start = Number.isFinite(ms) ? now - ms : firstAt;
+    const length = Math.max(1, now - start);
+    let amount = 0;
+    let base = 0;
+    let invested = 0;
+    let counted = 0;
+    for (const { stats, current } of used) {
+      const samples = stats.samples;
+      const first = samples[0]!;
+      const end = current === undefined ? samples[samples.length - 1]! : { t: now, v: current, g: stats.gas, p: stats.payout };
+      if (end.t <= start && current === undefined) continue; // ended before the interval
+      let from = first;
+      if (first.t <= start) {
+        for (const sample of samples) {
+          if (sample.t <= start) from = sample;
+          else break;
+        }
+        base += from.v;
+        invested += from.v;
+      } else {
+        // added during the interval: its money counts for the part of the interval it was in
+        invested += (from.v * (now - from.t)) / length;
+      }
+      if (current === undefined) invested -= (end.v * (now - end.t)) / length;
+      amount += end.v - from.v + (end.p - from.p) - (end.g - from.g);
+      counted++;
+    }
+    if (!counted) continue;
     result.push({
       key,
       label,
       amount,
       base,
-      percent: base > 0 ? (amount / base) * 100 : undefined,
-      partial: entries.some((entry) => entry.partial),
+      percent: invested > 0 ? (amount / invested) * 100 : undefined,
+      partial: Number.isFinite(ms) && firstAt > start,
     });
   }
   return result;
+}
+
+/** Result of a position that ended: from its first to its last sample. */
+export function finalResult(stats: Stats): { amount: number; percent?: number; from: number; to: number } | undefined {
+  const first = stats.samples[0];
+  const last = stats.samples[stats.samples.length - 1];
+  if (!first || !last) return undefined;
+  const amount = last.v - first.v + (last.p - first.p) - (last.g - first.g);
+  return { amount, percent: first.v > 0 ? (amount / first.v) * 100 : undefined, from: first.t, to: last.t };
 }

@@ -23,7 +23,7 @@ import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import type { Engine } from './engine.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
-import { type AppSettings, type ContractSettings, knownChainIds, rpcUrlOf } from './settings.ts';
+import { type AppSettings, type ContractSettings, knownChainIds, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
 /** What the dialog of the app shows before a transaction or signature. */
 export interface ConfirmRequest {
@@ -218,18 +218,17 @@ export class BrowserWallet {
 
   /** The request goes to the chain as it is; its answer (also an error with revert data) comes back as it is. */
   private async read(method: string, params: unknown[]): Promise<WalletAnswer> {
-    const url = rpcUrlOf(this.hooks.settings, this.chainId);
     let response;
     try {
-      response = await this.hooks.post(url, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), 30_000);
+      response = await this.provider(this.chainId).postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }));
     } catch (error) {
-      throw new WalletError(INTERNAL, `RPC ${hostOf(url)} nicht erreichbar.`, (error as Error).message);
+      throw new WalletError(INTERNAL, (error as { shortMessage?: string }).shortMessage ?? (error as Error).message);
     }
     let body: { result?: unknown; error?: { code?: unknown; message?: unknown; data?: unknown } };
     try {
       body = JSON.parse(response.body);
     } catch {
-      throw new WalletError(INTERNAL, `RPC ${hostOf(url)} antwortet mit HTTP ${response.status}.`);
+      throw new WalletError(INTERNAL, `RPC ${hostOf(response.url)} antwortet mit HTTP ${response.status}.`);
     }
     if (body.error) {
       const code = typeof body.error.code === 'number' ? body.error.code : INTERNAL;
@@ -243,7 +242,7 @@ export class BrowserWallet {
     const known = this.providers.get(chainId);
     if (known && known.url === url) return known.provider;
     known?.provider.destroy();
-    const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId));
+    const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), { fallbacks: rpcFallbacksOf(this.hooks.settings, chainId) });
     this.providers.set(chainId, { url, provider });
     return provider;
   }

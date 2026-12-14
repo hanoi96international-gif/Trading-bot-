@@ -24,7 +24,8 @@ export interface SlotSettings {
   stake: StakeMode;
   /** Fees and rewards go back into the position at least this often (hours); 0: off. */
   compoundHours: number;
-  waitMinutes: number;
+  /** Seconds out of range without a break before a rebalance (up to 1.2.3: waitMinutes). */
+  waitSeconds: number;
   slippagePercent: number;
   addedAt: number;
 }
@@ -83,6 +84,9 @@ export function loadContracts(storage: KeyValueStorage): ContractSettings {
 
 export class ValidationError extends Error {}
 
+/** A position must stay out of range this long without a break before the bot rebalances it. */
+export const DEFAULT_WAIT_SECONDS = 60;
+
 export function defaultSettings(): AppSettings {
   return {
     version: 2,
@@ -105,7 +109,7 @@ export function newSlot(chainId: string, positionId: string): SlotSettings {
     range: { art: 'start' },
     stake: 'auto',
     compoundHours: 24,
-    waitMinutes: 5,
+    waitSeconds: DEFAULT_WAIT_SECONDS,
     slippagePercent: 0.5,
     addedAt: Date.now(),
   };
@@ -120,8 +124,18 @@ export function loadSettings(storage: KeyValueStorage): AppSettings {
   if (version !== 2) throw new Error('Unbekanntes Format der gespeicherten Einstellungen.');
   const settings = { ...defaultSettings(), ...parsed } as AppSettings;
   // positions saved by an older version lack newer fields
-  settings.slots = settings.slots.map((slot) => ({ ...newSlot(slot.chainId, slot.positionId), ...slot }));
+  settings.slots = settings.slots.map((slot) => upgradeSlot({ ...newSlot(slot.chainId, slot.positionId), ...slot }));
   return settings;
+}
+
+/**
+ * Up to 1.2.3 the waiting time was in minutes, 5 by default. The old default becomes the new one (60 s: a position
+ * out of range earns nothing), a waiting time the user chose stays as long as it was.
+ */
+function upgradeSlot(slot: SlotSettings & { waitMinutes?: number }): SlotSettings {
+  const { waitMinutes, ...rest } = slot;
+  if (waitMinutes === undefined) return rest;
+  return { ...rest, waitSeconds: waitMinutes === 5 ? DEFAULT_WAIT_SECONDS : Math.round(waitMinutes * 60) };
 }
 
 /** Settings of app version 1.0: one network (RPC URL) and one gas limit for all positions. */
@@ -153,7 +167,7 @@ function fromVersion1(old: SettingsV1): AppSettings {
     settings.legacyMaxGasGwei = old.maxGasGwei;
   }
   // the slots keep their ids, so their bot state (stored under the id) stays theirs
-  settings.slots = (old.slots ?? []).map((slot) => ({ ...newSlot(chainId, slot.positionId), ...slot, chainId }));
+  settings.slots = (old.slots ?? []).map((slot) => upgradeSlot({ ...newSlot(chainId, slot.positionId), ...slot, chainId }));
   return settings;
 }
 
@@ -181,6 +195,14 @@ export function rpcUrlOf(settings: AppSettings, chainId: string): string {
   const url = settings.chains[chainId]?.rpcUrl ?? chainInfo(chainId)?.rpcUrl;
   if (!url) throw new ValidationError(`Für ${chainLabel(chainId)} ist keine RPC-URL eingestellt.`);
   return url;
+}
+
+/** Backup RPCs of a chain: with an own RPC also the public one, then the chain's further public RPCs. */
+export function rpcFallbacksOf(settings: AppSettings, chainId: string): string[] {
+  const info = chainInfo(chainId);
+  if (!info) return [];
+  const own = settings.chains[chainId]?.rpcUrl;
+  return [...(own ? [info.rpcUrl] : []), ...(info.fallbackRpcUrls ?? [])].filter((url) => !sameUrl(url, own));
 }
 
 export function maxGasOf(settings: AppSettings, chainId: string): number {
@@ -214,7 +236,7 @@ export function slotConfig(app: AppSettings, slot: SlotSettings, contracts: Cont
     range: slot.range.art === 'manuell' ? { below: slot.range.unten, above: slot.range.oben } : undefined,
     compoundHours: slot.compoundHours,
     slippagePercent: slot.slippagePercent,
-    waitMinutes: slot.waitMinutes,
+    waitSeconds: slot.waitSeconds,
     intervalSeconds: app.intervalSeconds,
     maxRebalancesPerDay: app.maxRebalancesPerDay,
     maxGasGwei: slot.chainId ? maxGasOf(app, slot.chainId) : app.legacyMaxGasGwei ?? 1,
@@ -304,8 +326,8 @@ export function applySlotPatch(slot: SlotSettings, patch: Record<string, unknown
           numberIn(value, 0, 168, 'Auto-Compound: 0 (aus) oder 1 bis 168 Stunden.'),
         );
         break;
-      case 'waitMinutes':
-        next.waitMinutes = numberIn(value, 0, 1440, 'Die Wartezeit muss zwischen 0 und 1440 Minuten liegen.');
+      case 'waitSeconds':
+        next.waitSeconds = Math.round(numberIn(value, 0, 86_400, 'Die Wartezeit muss zwischen 0 und 86400 Sekunden (1 Tag) liegen.'));
         break;
       case 'slippagePercent':
         next.slippagePercent = numberIn(value, 0.01, 5, 'Die Slippage muss zwischen 0,01 und 5 % liegen.');

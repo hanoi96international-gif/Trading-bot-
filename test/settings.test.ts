@@ -131,6 +131,9 @@ test('settings of version 1 (one network for everything) are taken over', () => 
   assert.equal(loaded.slots[0]!.id, 'pos-77');
   assert.equal(loaded.slots[0]!.chainId, '10');
   assert.equal(loaded.slots[0]!.mode, 'automatisch');
+  // 5 minutes were the old default: now 60 s
+  assert.equal(loaded.slots[0]!.waitSeconds, 60);
+  assert.equal('waitMinutes' in loaded.slots[0]!, false);
   assert.equal(loaded.legacyRpcUrl, undefined);
 
   // an own RPC URL: its chain is asked later
@@ -164,4 +167,26 @@ test('position numbers', () => {
   assert.equal(parsePositionId(' #00123 '), '123');
   assert.throws(() => parsePositionId('12a'), ValidationError);
   assert.throws(() => parsePositionId(''), ValidationError);
+});
+
+test('waiting time: minutes of 1.2.3 become seconds, the old default 5 min becomes 60 s', () => {
+  const settings = defaultSettings();
+  settings.slots.push(newSlot('8453', '5'), newSlot('8453', '6'), newSlot('8453', '7'));
+  const stored = JSON.parse(JSON.stringify(settings));
+  for (const [index, minutes] of [5, 10, 0].entries()) {
+    delete stored.slots[index].waitSeconds;
+    stored.slots[index].waitMinutes = minutes;
+  }
+  const loaded = loadSettings(memoryStorage({ einstellungen: JSON.stringify(stored) }));
+  assert.deepEqual(
+    loaded.slots.map((slot) => slot.waitSeconds),
+    [60, 600, 0],
+  );
+  assert.equal(newSlot('8453', '8').waitSeconds, 60);
+  assert.equal(slotConfig(loaded, loaded.slots[1]!, CONTRACTS).waitSeconds, 600);
+  const slot = loaded.slots[0]!;
+  applySlotPatch(slot, { waitSeconds: '45' });
+  assert.equal(slot.waitSeconds, 45);
+  assert.throws(() => applySlotPatch(slot, { waitSeconds: '-1' }), ValidationError);
+  assert.throws(() => applySlotPatch(slot, { waitMinutes: '5' }), ValidationError);
 });

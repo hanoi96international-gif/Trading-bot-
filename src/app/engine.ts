@@ -8,9 +8,9 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { type Config, ConfigError } from '../config.ts';
 import { isInRange } from '../math.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
-import { type PnlValue, sumProfitAndLoss } from '../pnl.ts';
-import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer } from '../rebalancer.ts';
-import { StateStore } from '../state.ts';
+import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
+import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
+import { type HistoryEntry, StateStore, type Stats } from '../state.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
   type AppSettings,
@@ -25,6 +25,7 @@ import {
   parseChainId,
   parsePositionId,
   resolveLegacyChain,
+  rpcFallbacksOf,
   rpcUrlOf,
   saveSettings,
   slotConfig,
@@ -165,9 +166,40 @@ export interface EngineStatus {
   /** Last time all positions were read (cycle of the bot, or reading only). */
   lastReadAt?: number;
   slots: SlotStatus[];
-  /** Profit and loss of all positions together (only positions valued in dollars). */
-  total?: { unit: string; pnl: PnlValue[]; value: number; positions: number; skipped: number };
+  /** Positions that left the app (closed, sent away or removed by hand), newest first. */
+  ended: EndedStatus[];
+  /**
+   * Profit and loss of all positions together, also of the ones that ended (only positions valued in dollars).
+   * `positions`: managed now, `ended`: ended positions in it.
+   */
+  total?: { unit: string; pnl: PnlValue[]; value: number; positions: number; ended: number; skipped: number };
 }
+
+/** A position that left the app, kept for profit and loss and the history ("beendet" in the storage). */
+export interface EndedPosition {
+  id: string;
+  chainId: string;
+  label: string;
+  /** "USDC/ORCLc", if the bot had read the position. */
+  pair?: string;
+  addedAt: number;
+  endedAt: number;
+  reason: string;
+  /** Value samples up to the last value read with liquidity in the position. */
+  stats?: Stats;
+  history: BotStatus['history'];
+}
+
+export interface EndedStatus extends Omit<EndedPosition, 'stats'> {
+  chainName: string;
+  unit?: string;
+  /** From the first to the last value read (plus payouts, minus gas). */
+  result?: { amount: number; percent?: number; from: number; to: number };
+}
+
+const ENDED_KEY = 'beendet';
+/** Ended positions kept (the oldest go first). */
+const MAX_ENDED = 100;
 
 export interface FoundPosition {
   chainId: string;
@@ -211,6 +243,7 @@ export class Engine {
   private lastReadAt?: number;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly signer: Wallet;
+  private ended: EndedPosition[];
 
   constructor(
     privateKey: string,
@@ -218,6 +251,7 @@ export class Engine {
   ) {
     this.signer = new Wallet(privateKey);
     for (const settings of opts.settings.slots) this.slots.set(settings.id, this.createSlot(settings));
+    this.ended = loadEnded(opts.platform.storage);
   }
 
   get address(): string {
@@ -381,7 +415,13 @@ export class Engine {
       lastCycleAt: this.lastCycleAt,
       lastReadAt: this.lastReadAt,
       slots,
-      total: total(slots),
+      ended: this.ended.map(({ stats, ...entry }) => ({
+        ...entry,
+        chainName: chainLabel(entry.chainId || '0'),
+        unit: stats?.unit,
+        result: stats && finalResult(stats),
+      })),
+      total: total(slots, this.ended, Date.now()),
     };
   }
 
@@ -491,14 +531,18 @@ export class Engine {
     if (!force && this.slotRebalanceOpen(slot)) {
       throw new ValidationError('Während eines Rebalance oder Compound kann die Position nicht entfernt werden. Lass ihn erst fertig laufen.');
     }
-    this.forget(slot);
+    this.forget(slot, 'von Hand aus der App entfernt');
     this.appLog('info', `${this.label(slot)} wird nicht mehr verwaltet.`);
     this.opts.log.flush();
   }
 
-  /** Takes the position out of the app (settings and saved state); on the chain nothing changes. */
-  private forget(slot: Slot): void {
+  /**
+   * Takes the position out of the app (settings and saved state); on the chain nothing changes. Its value history
+   * and rebalances move to the ended positions: their profit or loss stays in the total.
+   */
+  private forget(slot: Slot, reason: string): void {
     const id = slot.settings.id;
+    this.archive(slot, reason);
     this.slots.delete(id);
     this.opts.settings.slots = this.opts.settings.slots.filter((entry) => entry.id !== id);
     this.saveSettings();
@@ -664,14 +708,19 @@ export class Engine {
 
   // ---------------------------------------------------------------- cycle
 
-  private nextDelay(): number {
-    const interval = this.opts.settings.intervalSeconds;
-    // an open rebalance waits for a transaction or a calmer price: look again soon
-    const open = [...this.slots.values()].some((slot) => slot.bot?.rebalanceOpen && !slot.error);
-    if (open) return Math.min(interval, 20);
-    // a position that seems gone is confirmed (or found again) within minutes, not after a long interval
-    if ([...this.slots.values()].some((slot) => slot.ending)) return Math.min(interval, 60);
-    return interval;
+  private nextDelay(now = Date.now()): number {
+    let delay = this.opts.settings.intervalSeconds;
+    for (const slot of this.slots.values()) {
+      if (slot.error) continue;
+      // an open rebalance waits for a transaction or a calmer price: look again soon
+      if (slot.bot?.rebalanceOpen) delay = Math.min(delay, 20);
+      // a position that seems gone is confirmed (or found again) within minutes, not after a long interval
+      else if (slot.ending) delay = Math.min(delay, 60);
+      else if (slot.bot && slot.settings.mode === 'automatisch') {
+        delay = Math.min(delay, watchDelay(slot.bot.status(), slot.settings.waitSeconds, now));
+      }
+    }
+    return Math.max(1, Math.ceil(delay));
   }
 
   private connection(chainId: string): Connection {
@@ -700,12 +749,25 @@ export class Engine {
     conn.provider = undefined;
     for (const slot of this.slotsOn(conn.id)) slot.bot = undefined;
     const url = rpcUrlOf(this.opts.settings, conn.id);
-    const actual = await fetchChainId(url, this.opts.platform.post);
-    if (actual !== conn.chainId) {
+    const fallbacks = rpcFallbacksOf(this.opts.settings, conn.id);
+    let actual: bigint | undefined;
+    try {
+      actual = await fetchChainId(url, this.opts.platform.post);
+    } catch (error) {
+      // no answer now (rate limit, outage): the backup RPCs can serve until it is back
+      if (!fallbacks.length) throw error;
+      this.appLog('info', `${chainLabel(conn.chainId)}: ${describeError(error)} Ich nutze vorübergehend eine Ersatz-RPC.`);
+    }
+    if (actual !== undefined && actual !== conn.chainId) {
       throw new Error(`Die RPC-URL ${hostOf(url)} gehört zu ${chainLabel(actual)}, nicht zu ${chainLabel(conn.chainId)}. Prüfe sie in den Einstellungen.`);
     }
-    conn.provider = new PostRpcProvider(url, this.opts.platform.post, conn.chainId);
-    this.appLog('info', `Verbunden mit ${chainLabel(conn.chainId)} über ${hostOf(url)}.`);
+    const chain = chainLabel(conn.chainId);
+    conn.provider = new PostRpcProvider(url, this.opts.platform.post, conn.chainId, {
+      fallbacks,
+      firstChecked: actual !== undefined,
+      onSwitch: (message) => this.appLog('info', `${chain}: ${message}`),
+    });
+    if (actual !== undefined) this.appLog('info', `Verbunden mit ${chain} über ${hostOf(url)}.`);
   }
 
   private checkGasBalance(conn: Connection): void {
@@ -793,7 +855,7 @@ export class Engine {
     ending.checks++;
     ending.reason = reason;
     if (ending.checks < ENDING_CHECKS || now - ending.since < this.endingConfirmMs) return;
-    this.forget(slot);
+    this.forget(slot, reason);
     await this.notifier(slot).notify(
       `🗑️ ${reason} Ich habe sie aus der App genommen. Tokens in deinem Wallet bleiben, wie sie sind.`,
     );
@@ -801,6 +863,47 @@ export class Engine {
 
   private wake(): void {
     this.opts.onWake?.();
+  }
+
+  private archive(slot: Slot, reason: string): void {
+    const bot = slot.bot;
+    let stats = bot?.finalStats();
+    let history = bot?.status().history ?? [];
+    if (!bot) {
+      // bot not loaded (no network, error at start): what is saved
+      try {
+        const text = this.opts.platform.storage.get(stateKey(slot.settings.id));
+        const saved = text ? (JSON.parse(text) as { stats?: Stats; history?: HistoryEntry[] }) : {};
+        stats = saved.stats?.samples?.length ? saved.stats : undefined;
+        history = (saved.history ?? [])
+          .slice(-30)
+          .reverse()
+          .map((entry) => ({ kind: entry.kind ?? 'rebalance', at: entry.at, oldTokenId: entry.oldTokenId, newTokenId: entry.newTokenId, manual: entry.manual ?? false }));
+      } catch {
+        // unreadable: nothing to keep
+      }
+    }
+    if (!stats && !history.length) return;
+    const view = bot?.status().position;
+    this.ended.unshift({
+      id: slot.settings.id,
+      chainId: slot.settings.chainId,
+      label: this.label(slot),
+      pair: view ? `${view.token0}/${view.token1}` : undefined,
+      addedAt: slot.settings.addedAt,
+      endedAt: Date.now(),
+      reason,
+      stats,
+      history,
+    });
+    this.ended = this.ended.slice(0, MAX_ENDED);
+    this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));
+  }
+
+  /** Takes an ended position out of the list (and out of the total). */
+  removeEnded(id: string, endedAt: number): void {
+    this.ended = this.ended.filter((entry) => !(entry.id === id && entry.endedAt === endedAt));
+    this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));
   }
 
   // ---------------------------------------------------------------- helpers
@@ -989,21 +1092,40 @@ export class TimerHost implements CycleHost {
   }
 }
 
-function total(slots: SlotStatus[]): EngineStatus['total'] {
-  const lists: PnlValue[][] = [];
+function total(slots: SlotStatus[], ended: EndedPosition[], now: number): EngineStatus['total'] {
+  const sources: PnlSource[] = [];
   let value = 0;
+  let positions = 0;
   let skipped = 0;
   for (const slot of slots) {
     const position = slot.bot?.position;
-    if (!position?.pnl?.length || position.unit !== 'USD' || position.totalValue === undefined) {
+    const stats = slot.bot?.stats;
+    if (!position?.pnl?.length || position.unit !== 'USD' || position.totalValue === undefined || !stats) {
       if (slot.bot?.position) skipped++;
       continue;
     }
-    lists.push(position.pnl);
+    sources.push({ stats, current: position.totalValue });
     value += position.totalValue;
+    positions++;
   }
-  if (!lists.length) return undefined;
-  return { unit: 'USD', pnl: sumProfitAndLoss(lists), value, positions: lists.length, skipped };
+  let endedCount = 0;
+  for (const entry of ended) {
+    if (entry.stats?.unit !== 'USD' || !entry.stats.samples.length) continue;
+    sources.push({ stats: entry.stats });
+    endedCount++;
+  }
+  const pnl = totalProfitAndLoss(sources, now);
+  if (!pnl.length) return undefined;
+  return { unit: 'USD', pnl, value, positions, ended: endedCount, skipped };
+}
+
+function loadEnded(storage: KeyValueStorage): EndedPosition[] {
+  try {
+    const parsed = JSON.parse(storage.get(ENDED_KEY) ?? '[]') as unknown;
+    return Array.isArray(parsed) ? (parsed as EndedPosition[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 const MODE_NAMES = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;

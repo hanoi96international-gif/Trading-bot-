@@ -26,7 +26,8 @@ export interface Config {
   /** Fees and rewards go back into the position at least this often (hours); 0 switches it off. */
   compoundHours: number;
   slippagePercent: number;
-  waitMinutes: number;
+  /** Seconds the position must stay out of range without a break before the bot acts. */
+  waitSeconds: number;
   intervalSeconds: number;
   maxRebalancesPerDay: number;
   maxGasGwei: number;
@@ -93,7 +94,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     range: rangePercent === undefined ? undefined : { below: rangePercent, above: rangePercent },
     compoundHours,
     slippagePercent,
-    waitMinutes: nonNegative(env.WARTEZEIT_MINUTEN, 5, 'WARTEZEIT_MINUTEN'),
+    waitSeconds: waitSeconds(env),
     intervalSeconds: Math.max(5, nonNegative(env.PRUEF_INTERVALL_SEKUNDEN, 30, 'PRUEF_INTERVALL_SEKUNDEN')),
     maxRebalancesPerDay: Math.floor(nonNegative(env.MAX_REBALANCES_PRO_TAG, 6, 'MAX_REBALANCES_PRO_TAG')),
     maxGasGwei: nonNegative(env.MAX_GASPREIS_GWEI, 1, 'MAX_GASPREIS_GWEI'),
@@ -137,6 +138,13 @@ function optionalNumber(value: string | undefined, name: string): number | undef
   const parsed = raw.startsWith('-') ? -parseDecimal(raw.slice(1)) : parseDecimal(raw);
   if (!Number.isFinite(parsed)) throw new ConfigError(`${name} ist keine Zahl: ${raw}`);
   return parsed;
+}
+
+/** WARTEZEIT_SEKUNDEN (default 60); WARTEZEIT_MINUTEN of older .env files still counts. */
+function waitSeconds(env: Record<string, string | undefined>): number {
+  if (env.WARTEZEIT_SEKUNDEN?.trim()) return nonNegative(env.WARTEZEIT_SEKUNDEN, 60, 'WARTEZEIT_SEKUNDEN');
+  if (env.WARTEZEIT_MINUTEN?.trim()) return nonNegative(env.WARTEZEIT_MINUTEN, 1, 'WARTEZEIT_MINUTEN') * 60;
+  return 60;
 }
 
 function number(value: string | undefined, fallback: number, name: string): number {

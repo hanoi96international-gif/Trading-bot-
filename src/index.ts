@@ -5,7 +5,7 @@ import { ConfigError, readConfig } from './config.ts';
 import { fileDocument } from './files.ts';
 import { acquireLock } from './lock.ts';
 import { createNotifier } from './notify.ts';
-import { Rebalancer } from './rebalancer.ts';
+import { Rebalancer, watchDelay } from './rebalancer.ts';
 import { StateStore } from './state.ts';
 
 function loadEnvFile(path = process.env.ENV_DATEI ?? '.env'): void {
@@ -76,8 +76,10 @@ async function main(): Promise<void> {
       lastError = message;
     }
     if (stopping) break;
+    // out of range or close to its edge an automatic bot looks more often (see watchDelay)
+    const seconds = started && !cfg.testMode ? Math.min(cfg.intervalSeconds, watchDelay(bot.status(), cfg.waitSeconds, Date.now())) : cfg.intervalSeconds;
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, cfg.intervalSeconds * 1000);
+      const timer = setTimeout(resolve, seconds * 1000);
       wake = () => {
         clearTimeout(timer);
         resolve();
