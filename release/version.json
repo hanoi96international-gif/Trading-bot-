@@ -1,15 +1,13 @@
 {
-  "versionCode": 17,
-  "versionName": "1.7.0",
-  "apk": "aero-bot-1.7.0.apk",
-  "size": 1582163,
-  "sha256": "bccb8b58e12cad8ae3fe4223de0c5d8a70c93b175b84e0bbcae8ee021fa5c8c1",
+  "versionCode": 18,
+  "versionName": "1.7.1",
+  "apk": "aero-bot-1.7.1.apk",
+  "size": 2171207,
+  "sha256": "9b879029bc548869c5b4867708d0a114608a808fea6cf929a3fb4c9553100d59",
   "minSdk": 26,
   "notes": [
-    "Offene Rewards und Gebühren groß auf jeder Position und als Summe, nie mehr eingeklappt",
-    "Tauschen in der Wallet (bester Kurs bei Aero, Uniswap und PancakeSwap)",
-    "Pool-Finder: Position direkt im Bot anlegen, Hinweis auf einen besseren Pool",
-    "PancakeSwap V3 als weiterer DEX (Base, Ethereum, Arbitrum)",
-    "Wallet: Token-Zeichen und letzte Transaktionen"
+    "Logos für fast 400 Token, alle Chains und DEXe (Wallet, Positionen, Pool-Finder, Tauschen)",
+    "Rewards mit dem Logo des Reward-Tokens",
+    "Pool-Finder: nach der Suche geht das erste Antippen nicht mehr verloren"
   ]
 }

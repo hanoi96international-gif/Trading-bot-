@@ -38,7 +38,14 @@ und DEX-Logos als data:-URLs in `src/app/logo-data.ts` (147 KB, erzeugt von `scr
 `pairLogos`, `inlineLogo(chainLogoUrl|dexLogoUrl)`. Eingebaut in Wallet-Liste, Kurzliste, Positionskarte (Kopf),
 Pool-Finder-Zeilen, beste Pools, Chain-Pillen im Kopf, DEXe-Auswahl und -Karten, aero.xyz-Karte. Logos werden nach
 **Symbol** gewählt (Aliase wie WETH→ETH, USDbC→USDC); ein fremder Token mit Symbol „USDC“ bekäme das USDC-Logo.
-Fehlende Logos (z. B. wstETH, weETH, LBTC, ZORA) in `scripts/logos.mjs` ergänzen, wenn eine Quelle da ist.
+Später erweitert („Mehr Logos, gerade für Token“): 394 Token (230 von web3icons, die übrigen per Adresse aus den
+DefiLlama-Daten von trustwallet/assets bzw. SmolDapp/tokenAssets, 72-px-WebP; Liste in `scripts/logo-tokens.json`).
+`logo-data.ts` ist 1,3 MB groß, `app.js` 1,9 MB, APK 2,2 MB. Logos auch in Tauschen/Anlegen-Dialog und bei Rewards.
+Behoben: Suchfeld im Pool-Finder zeichnete beim Verlassen (`change`) die Liste neu, der erste Tipp ging verloren.
+**Offen:** Im kompletten `npm run test:app` scheitert weiter der Schritt „Im Bot anlegen“ aus der Finder-Zeile
+(Dialog zeigt nach 60 s nicht „Preis jetzt“), einzeln (frische App, Suche, Klick) öffnet er korrekt. Vermutlich
+Zustand nach den vorherigen Schritten (z. B. `this.trading`, offene Toasts, Neuzeichnen); mit Screenshot an der
+Stelle untersuchen. Die Schritte danach (DEXe, Tresor, Wallet entfernen) liefen in 1.7.x noch nicht.
 
 
 Veröffentlicht ist **1.7.0** (versionCode 17): die offenen Punkte 3 und 5 aus 1.6.0 (Wallet ausbauen, Pool-Finder
