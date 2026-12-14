@@ -910,6 +910,7 @@ export class AppUi {
           if (!(await this.authenticate('Wallet entfernen'))) return;
           try {
             await this.hooks.removeWallet();
+            this.history.clear();
             this.toast('Wallet entfernt.');
           } catch (error) {
             this.toast(errorText(error), true);

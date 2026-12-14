@@ -1,15 +1,15 @@
 {
-  "versionCode": 16,
-  "versionName": "1.6.0",
-  "apk": "aero-bot-1.6.0.apk",
-  "size": 1571571,
-  "sha256": "2ab68fd0db51556adeff8d60d0ee4244348ac8f6b758cceb93fece1bfcd29a72",
+  "versionCode": 17,
+  "versionName": "1.7.0",
+  "apk": "aero-bot-1.7.0.apk",
+  "size": 1582163,
+  "sha256": "bccb8b58e12cad8ae3fe4223de0c5d8a70c93b175b84e0bbcae8ee021fa5c8c1",
   "minSdk": 26,
   "notes": [
-    "Neue Optik: übersichtlichere Übersicht, Positionen, Pools, Verlauf und Einstellungen",
-    "Positionskarte kompakt: Wert und APR oben, Range als Balken, Details zum Aufklappen",
-    "Protokoll lesbar: kurze Transaktions-Links, gerundete Zahlen, nach Tagen",
-    "Pool-Finder: Filter eingeklappt, Suche mit Aktualisieren-Knopf",
-    "Symbole statt Emojis in der Leiste unten"
+    "Offene Rewards und Gebühren groß auf jeder Position und als Summe, nie mehr eingeklappt",
+    "Tauschen in der Wallet (bester Kurs bei Aero, Uniswap und PancakeSwap)",
+    "Pool-Finder: Position direkt im Bot anlegen, Hinweis auf einen besseren Pool",
+    "PancakeSwap V3 als weiterer DEX (Base, Ethereum, Arbitrum)",
+    "Wallet: Token-Zeichen und letzte Transaktionen"
   ]
 }

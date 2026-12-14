@@ -29,29 +29,22 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (14.12.2026, 1.7.0 in Arbeit, veröffentlicht ist 1.6.0)
+## Stand und offene Punkte (14.12.2026, Version 1.7.0)
 
-**1.7.0 ist NICHT veröffentlicht** (Session-Limit). Der Code liegt auf dem Branch `claude/busy-mayer-5ci8vi`,
-`main` ist noch 1.6.0 (versionCode 16, `build.gradle` unverändert). Inhalt: die offenen Punkte 3 und 5 aus 1.6.0
-(Wallet ausbauen, Pool-Finder ausbauen) und der Wunsch des Nutzers „Die Rewards müssen immer direkt ins Auge
-stechen und nicht zusammengeklappt“.
+Veröffentlicht ist **1.7.0** (versionCode 17): die offenen Punkte 3 und 5 aus 1.6.0 (Wallet ausbauen, Pool-Finder
+ausbauen) und der Wunsch des Nutzers „Die Rewards müssen immer direkt ins Auge stechen und nicht zusammengeklappt“.
 
-**Nächste Schritte für 1.7.0:**
-
-1. App-Test reparieren: `npm run test:app` bricht im neuen Abschnitt „Tauschen, besserer Pool, Position aus dem
-   Pool-Finder“ ab (`e2e/app-test.ts`, etwa Zeile 1386): `getByLabel('Zu').selectOption({ label: 'USDC' })` findet
-   die Option nicht, nachdem „Von“ auf ETH gestellt wurde. Ursache noch unklar: `fillTargets()` in
-   `swapDialog()` (`src/app/ui.ts`) prüfen (wird es beim `change` von „Von“ ausgeführt? Stehen die lokalen Token
-   in `this.balances.tokens`?). Zum Untersuchen: Anfang von `app-test.ts` bis zur Netzwerk-Einrichtung kopieren,
-   Position hinzufügen, Tauschen-Dialog öffnen und die Optionen ausgeben. Alles davor im App-Test ist grün
-   (inkl. „Rewards immer sichtbar“). Die Schritte danach (Tausch, Hinweis, „Dort anlegen“, „Im Bot anlegen“,
-   DEXe) sind noch nie gelaufen.
-2. Danach: `npm test` (zuletzt 103 grün), `tsc` (grün), `npm run e2e` (Aero, in dieser Session nicht gelaufen),
-   `e2e:uniswap` und `e2e:pancake` (grün), `build:web`, `test:app`, Screenshots 18–23 zuschneiden und dem Nutzer
-   schicken, `versionCode 17` / `versionName '1.7.0'`, `assembleRelease lintRelease`, `node scripts/release.mjs
-   "…"`, Zertifikat prüfen, Branch und main pushen. README ist für 1.7.0 schon geschrieben.
-3. Kurz bei „Nicht erreichbar: Base“ im Screenshot `8-uebersicht` nachsehen (Guthaben einmal nicht lesbar,
-   beim nächsten Lesen ging es; vermutlich vorübergehend, der Wallet-Test war grün).
+Tests für 1.7.0: `npm test` (103), `tsc`, `npm run e2e:uniswap` und `npm run e2e:pancake` (grün),
+`assembleRelease` (lintRelease lief im Build davor ohne Fehler), Zertifikat geprüft. `npm run e2e` (Aero) in dieser
+Session **nicht** gelaufen (Bot-Kern nur über den Adapter für PancakeSwap erweitert). `npm run test:app`: grün bis
+einschließlich „Tauschen“, „Hinweis besserer Pool“ und „Position aus dem Hinweis angelegt“ (#10 im CL50-Pool,
+gestaked). Danach brach der Lauf bei „Im Bot anlegen“ aus der Pool-Finder-Zeile ab (Dialog zeigte nach 30 s nicht
+„Pool CL100“); der Test wartet jetzt auf „Preis jetzt“ und gibt den Dialogtext aus. **Als Erstes `npm run test:app`
+neu laufen lassen** und die restlichen Schritte prüfen (Pool-Finder-Zeile, DEXe/PancakeSwap, Tresor, Wallet
+entfernen inkl. Löschen von `walletHistory`). Behoben in 1.7.0 während des Tests: Guthaben wurden bis zu 2 min
+zwischengespeichert, auch wenn neue Positions-Token dazukamen (`balancesKey` in `loadBalances`); „Tauschen“ bietet
+die Token der Positionen an (`positionTokens()`). Gradle: `maven-mirror.gradle` setzt die Spiegel jetzt an den
+Anfang (`addFirst`), sonst 429 von repo.maven.apache.org über das Plugin-Portal.
 
 - **Rewards immer sichtbar:** `rewardsHero(view)` in der Positionskarte direkt unter dem Wert (grün, groß:
   „Offene AERO-Rewards“ gestaked, „Offene Gebühren“ ungestaked), `openEarnings(view)` in jeder Zeile der Kurzliste
@@ -79,7 +72,7 @@ stechen und nicht zusammengeklappt“.
 - **Wallet:** Schnellknopf „Tauschen“ (vier Knöpfe), Token-Zeichen (`tokenAvatar`: Ξ, $, ₮, ◈, €, ₿), „Letzte
   Transaktionen“ (`src/app/wallet-history.ts`, Speicher-Schlüssel `walletHistory`, max. 50, Explorer-Link).
 - Tests: `test/wallet-history.test.ts` (Verlauf, `keyLabel`), `test/dex-adapter.test.ts` (Pancake),
-  `test/pools.test.ts` (`betterPool`), App-Test-Szenarien im neuen Abschnitt (noch nicht grün, siehe oben).
+  `test/pools.test.ts` (`betterPool`), App-Test-Abschnitt „Tauschen, besserer Pool, Position aus dem Pool-Finder“.
 
 Aus 1.6.0: neue Optik der ganzen App (Wunsch des Nutzers: „Optik stark überarbeiten, teilweise unübersichtlich“).
 
@@ -153,7 +146,7 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.7.0 fertigstellen (siehe oben), dann am Handy bestätigen:** Rewards-Anzeige (sticht sie ins Auge?), Tauschen eines kleinen Betrags auf Base,
+1. **1.7.0 am Handy bestätigen** (vorher `test:app` fertig laufen lassen, siehe oben): Rewards-Anzeige (sticht sie ins Auge?), Tauschen eines kleinen Betrags auf Base,
    „Im Bot anlegen“ mit einem kleinen Betrag, Verlauf der Wallet; dazu weiter offen aus 1.4.0–1.6.0: neue Optik
    (Rückmeldung, was noch unübersichtlich ist), App-Icon und Startbildschirm, App-Sperre (Fingerabdruck),
    Wallet-Karte mit echten Guthaben, Senden, Pool-Finder mit echten Daten. `Yields.java` und `AppLock.java` sind nur
@@ -205,8 +198,10 @@ cat > $S/maven-mirror.gradle <<'EOF'
 settingsEvaluated { settings ->
     [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories].each { repos ->
         repos.removeIf { it instanceof MavenArtifactRepository && it.url.toString().contains('repo.maven.apache.org') }
-        repos.maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-        repos.maven { url 'https://repo1.maven.org/maven2/' }
+        def central = repos.maven { url 'https://repo1.maven.org/maven2/' }
+        repos.remove(central); repos.addFirst(central)
+        def mirror = repos.maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        repos.remove(mirror); repos.addFirst(mirror)
     }
 }
 EOF

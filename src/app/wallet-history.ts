@@ -47,6 +47,11 @@ export class WalletHistory {
     this.save(list);
   }
 
+  /** Forgets everything (the wallet was removed from the app). */
+  clear(): void {
+    this.storage.remove(KEY);
+  }
+
   private save(list: WalletTx[]): void {
     this.storage.set(KEY, JSON.stringify(list.slice(0, MAX_ENTRIES)));
   }

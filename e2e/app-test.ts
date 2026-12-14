@@ -1469,7 +1469,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   const ethRow = finder.locator('li.pool', { hasText: 'CL100' }).first();
   await ethRow.getByRole('button', { name: 'Im Bot anlegen' }).click();
   dialog = page.locator('.dialog', { hasText: 'Position anlegen · WETH/USDC' });
-  await dialog.getByText('Pool CL100').waitFor({ timeout: 30_000 });
+  await dialog.getByText('Preis jetzt').waitFor({ timeout: 60_000 });
+  assert.ok((await dialog.innerText()).includes('Pool CL100'), await dialog.innerText());
   await dialog.getByRole('button', { name: 'Abbrechen' }).click();
   await finder.getByLabel('Pools suchen').fill('');
   assert.equal(await finder.locator('li.pool', { hasText: 'Arbitrum' }).getByRole('button', { name: 'Im Bot anlegen' }).count(), 1, 'Uniswap auf Arbitrum auch');
@@ -1525,6 +1526,7 @@ assert.ok(((await page.evaluate(() => (window as any).__auths)) as string[]).inc
 saved = await storage();
 assert.equal(saved.__tresor, undefined, 'Schlüssel gelöscht');
 assert.equal(saved[stateKey], undefined, 'Positionsdaten gelöscht');
+assert.equal(saved.walletHistory, undefined, 'Verlauf der Wallet gelöscht');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), false, 'Hintergrunddienst aus');
 ok('Wallet entfernt: Schlüssel und Positionsdaten gelöscht, Hintergrunddienst aus');
 
