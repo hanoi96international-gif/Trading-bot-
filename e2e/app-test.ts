@@ -1416,7 +1416,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('Hinweis besserer Pool', async () => (await hint.count()) === 1, 30);
   const hintText = await hint.innerText();
   assert.ok(hintText.includes('Besserer Pool für WETH/USDC') && hintText.includes('75 %') && hintText.includes('48 %'), hintText);
-  await hint.scrollIntoViewIfNeeded();
+  await hint.scrollIntoViewIfNeeded().catch(() => undefined); // the card may be redrawn meanwhile
   await shot('19-besserer-pool');
   ok('Positionskarte: Hinweis auf einen besseren Pool derselben Token (Ø 30 Tage 75 % statt 48 %)');
 
@@ -1457,7 +1457,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.equal(await authCount('Position anlegen'), 1, 'neue Position mit Fingerabdruck/PIN');
   await gotoTab('Übersicht');
   await until('Position im Wallet-Verlauf', async () => (await card.locator('.wallet-tx').first().innerText().catch(() => '')).includes(`Position #${createdId} WETH/USDC angelegt`), 30);
-  await card.scrollIntoViewIfNeeded();
+  await card.scrollIntoViewIfNeeded().catch(() => undefined);
   await shot('22-wallet-verlauf');
   ok(`Position aus dem Hinweis angelegt: #${createdId} im CL50-Pool mit 200 USDC (davon ein Teil getauscht), ±10 %, gestaked, im Bot (nur beobachten)`);
 
