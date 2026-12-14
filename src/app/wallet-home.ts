@@ -367,13 +367,15 @@ export class WalletHome {
               // left out
             }
           }
+          // Uniswap V4 last: the only DEX of some chains (Unichain), elsewhere often the deepest ETH pools
+          const v4 = dexContracts('uniswap-v4', chainId);
+          if (v4?.stateView) sources.push({ v4: { stateView: v4.stateView } });
         }
-        const [first, ...more] = sources;
-        if (!first) {
+        if (!sources.length) {
           this.oracles.delete(chainId);
           return undefined;
         }
-        return new PriceOracle(provider, first.factory, BigInt(chainId), first.keys, more);
+        return new PriceOracle(provider, undefined, BigInt(chainId), undefined, sources);
       })();
       this.oracles.set(chainId, oracle);
     }

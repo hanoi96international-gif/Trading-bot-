@@ -1,8 +1,9 @@
 // Dollar prices from the pools of a DEX factory, the Aero factory by default, and further factories of the chain
 // (Uniswap V3 …) where Aero has no pool of a token (spot prices, for display and cost estimates only).
 import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
-import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI } from './abis.ts';
+import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
 import { isDefinite } from './apr.ts';
+import { candidateKeys, isNativeCurrency, poolIdOf } from './uniswap-v4.ts';
 
 const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'USD₮0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD', 'USD1']);
 const WETH_SYMBOLS = new Set(['WETH']);
@@ -76,10 +77,22 @@ export function knownTokens(chainId: string): string[] {
 }
 
 /** A further DEX factory to find prices in, with the keys of its pools. */
-export interface PriceSource {
+export interface FactorySource {
   factory: Contract;
   keys: (factory: Contract) => Promise<number[]>;
 }
+
+/** Uniswap V4: the hook-less pools of the usual fee tiers, read through StateView; native coin = the wrapped one. */
+export interface V4Source {
+  stateView: string;
+  /** Wrapped native coin: its pools with the native coin count for it. */
+  weth?: string;
+}
+
+export type PriceSource = FactorySource | { v4: V4Source };
+
+/** A pool found for a pair: a V3-style pool contract, or a V4 pool id with its first token (WETH for native). */
+type FoundPool = { address: string } | { v4: string; token0: string; stateView: Contract };
 
 interface Token {
   address: string;
@@ -89,25 +102,27 @@ interface Token {
 
 export class PriceOracle {
   private readonly tokens = new Map<string, Token | null>();
-  private readonly pools = new Map<string, string[]>();
+  private readonly pools = new Map<string, FoundPool[]>();
   private readonly prices = new Map<string, { usd: number | undefined; at: number }>();
   private readonly stables = new Set<string>();
   private weth?: string;
   private readonly gasInEth: boolean;
-  private readonly sources: { factory: Contract; keys: (factory: Contract) => Promise<number[]>; list?: number[] }[];
+  private readonly sources: ((FactorySource & { list?: number[] }) | { v4: V4Source; view: Contract })[];
 
   /**
    * `factory` finds pools by pair and key: tick spacing (Aero) or fee (Uniswap V3); `poolKeys` lists the keys
-   * (Aero's factory by default). `more` are further factories of the chain, asked in the same way.
+   * (Aero's factory by default). `more` are further factories of the chain (or Uniswap V4), asked in the same way.
+   * Without `factory` the first of `more` is the one that must answer.
    */
   constructor(
     private readonly provider: Provider,
-    factory: Contract,
+    factory: Contract | undefined,
     chainId: bigint,
     poolKeys: (factory: Contract) => Promise<number[]> = async (f) => ((await f.tickSpacings()) as bigint[]).map(Number),
     more: readonly PriceSource[] = [],
   ) {
-    this.sources = [{ factory, keys: poolKeys }, ...more];
+    const rest = more.map((source) => ('v4' in source ? { v4: source.v4, view: new Contract(source.v4.stateView, V4_STATE_VIEW_ABI, provider) } : source));
+    this.sources = factory ? [{ factory, keys: poolKeys }, ...rest] : rest;
     const known = KNOWN[chainId.toString()];
     this.gasInEth = known !== undefined;
     if (known) {
@@ -163,11 +178,20 @@ export class PriceOracle {
     const [base, other] = await Promise.all([this.token(token), this.token(quote)]);
     if (!base || !other) return undefined;
     let best: { price: number; liquidity: bigint } | undefined;
-    for (const address of await this.poolsOf(token, quote)) {
-      const pool = new Contract(address, COMMON_POOL_ABI, this.provider);
-      const [slot0, liquidity, token0] = await Promise.all([pool.slot0(), pool.liquidity(), pool.token0()]);
+    for (const found of await this.poolsOf(token, quote)) {
+      let sqrtPriceX96: bigint;
+      let liquidity: bigint;
+      let token0: string;
+      if ('v4' in found) {
+        const [slot0, active] = await Promise.all([found.stateView.getSlot0(found.v4), found.stateView.getLiquidity(found.v4)]);
+        [sqrtPriceX96, liquidity, token0] = [slot0.sqrtPriceX96 as bigint, active as bigint, found.token0];
+      } else {
+        const pool = new Contract(found.address, COMMON_POOL_ABI, this.provider);
+        const [slot0, active, first] = await Promise.all([pool.slot0(), pool.liquidity(), pool.token0()]);
+        [sqrtPriceX96, liquidity, token0] = [slot0.sqrtPriceX96 as bigint, active as bigint, first as string];
+      }
       if (liquidity === 0n || (best && liquidity <= best.liquidity)) continue;
-      const sqrt = Number(slot0.sqrtPriceX96) / 2 ** 96;
+      const sqrt = Number(sqrtPriceX96) / 2 ** 96;
       const raw = sqrt * sqrt; // token1 per token0 in raw units
       const baseIs0 = getAddress(token0) === base.address;
       const price = baseIs0
@@ -178,17 +202,28 @@ export class PriceOracle {
     return best?.price;
   }
 
-  private async poolsOf(a: string, b: string): Promise<string[]> {
+  private async poolsOf(a: string, b: string): Promise<FoundPool[]> {
     const key = [a, b].sort().join('/');
     const cached = this.pools.get(key);
     if (cached) return cached;
-    const found: string[] = [];
+    const found: FoundPool[] = [];
     for (const [index, source] of this.sources.entries()) {
       try {
+        if ('v4' in source) {
+          const weth = source.v4.weth ?? this.weth;
+          const keys = candidateKeys(a, b, weth);
+          const slots = await Promise.all(keys.map((k) => source.view.getSlot0(poolIdOf(k))));
+          keys.forEach((k, i) => {
+            if ((slots[i]!.sqrtPriceX96 as bigint) === 0n) return;
+            const token0 = isNativeCurrency(k.currency0) ? getAddress(weth!) : k.currency0;
+            found.push({ v4: poolIdOf(k), token0, stateView: source.view });
+          });
+          continue;
+        }
         source.list ??= await source.keys(source.factory);
         for (const key of source.list) {
           const pool = getAddress(await source.factory.getPool(a, b, key));
-          if (pool !== ZeroAddress) found.push(pool);
+          if (pool !== ZeroAddress) found.push({ address: pool });
         }
       } catch (error) {
         // a further source that does not answer is left out; the first one must

@@ -253,18 +253,23 @@ interface FeeGrowthSample {
 export class FeeGrowthReader {
   private readonly samples = new Map<string, FeeGrowthSample[]>();
 
+  /**
+   * `read` gives active liquidity and global fee growth of a pool by its key; by default it asks the pool contract
+   * at that address (Uniswap V3 and its forks). Uniswap V4 passes its StateView reader (pools keyed by id).
+   */
   constructor(
     private readonly provider: Provider,
     private readonly now: () => number = () => Date.now(),
+    private readonly read?: (pool: string) => Promise<[bigint, bigint, bigint]>,
   ) {}
 
   async rates(poolAddress: string): Promise<PoolRates> {
-    const pool = new Contract(poolAddress, FEE_GROWTH_ABI, this.provider);
-    const [liquidity, growth0, growth1] = (await Promise.all([
-      pool.liquidity(),
-      pool.feeGrowthGlobal0X128(),
-      pool.feeGrowthGlobal1X128(),
-    ])) as [bigint, bigint, bigint];
+    const [liquidity, growth0, growth1] = this.read
+      ? await this.read(poolAddress)
+      : await (() => {
+          const pool = new Contract(poolAddress, FEE_GROWTH_ABI, this.provider);
+          return Promise.all([pool.liquidity(), pool.feeGrowthGlobal0X128(), pool.feeGrowthGlobal1X128()]) as Promise<[bigint, bigint, bigint]>;
+        })();
     const at = this.now() / 1000;
     const list = this.samples.get(poolAddress) ?? [];
     while (list.length > 1 && at - list[1]!.at >= FEE_GROWTH_MAX_WINDOW) list.shift();

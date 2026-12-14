@@ -10,7 +10,16 @@ import {
   isError,
   parseUnits,
 } from 'ethers';
-import { COMMON_POOL_ABI, ERC20_ABI, GAUGE_ABI, GAUGE_FACTORY_ABI, POSITION_MANAGER_ABI } from './abis.ts';
+import {
+  COMMON_POOL_ABI,
+  ERC20_ABI,
+  GAUGE_ABI,
+  GAUGE_FACTORY_ABI,
+  PERMIT2_ABI,
+  POSITION_MANAGER_ABI,
+  UNISWAP_FACTORY_ABI,
+  UNISWAP_POSITION_MANAGER_ABI,
+} from './abis.ts';
 import {
   type Chain,
   PendingError,
@@ -33,7 +42,8 @@ import {
   liquidityUnitValue,
 } from './apr.ts';
 import { type Config, ConfigError } from './config.ts';
-import { type DexAdapter, dexAdapter } from './dex-adapter.ts';
+import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter } from './dex-adapter.ts';
+import { PERMIT2, dexContracts } from './dexes.ts';
 import {
   amountsForLiquidity,
   applySlippage,
@@ -51,14 +61,28 @@ import {
 } from './math.ts';
 import type { Notifier } from './notify.ts';
 import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
-import { PriceOracle } from './prices.ts';
+import { PriceOracle, type PriceSource } from './prices.ts';
 import { type BotState, type RebalanceState, type StateStore, type Stats, type Step, type TxKind, emptyState } from './state.ts';
+import {
+  type PoolKey,
+  UniswapV4,
+  amountsForLiquidityExact,
+  depositData,
+  isNativeCurrency,
+  liquidityForAmounts,
+  sqrtPriceX96AtTick,
+  swapData as v4SwapData,
+  withdrawData,
+} from './uniswap-v4.ts';
 
 // decreaseLiquidity, collect, increaseLiquidity, multicall and approve are the same at Aero and Uniswap V3; mint,
 // swaps and quotes go through the DEX adapter
 const npmIface = new Interface(POSITION_MANAGER_ABI);
 const gaugeIface = new Interface(GAUGE_ABI);
 const erc20Iface = new Interface(ERC20_ABI);
+const permit2Iface = new Interface(PERMIT2_ABI);
+/** Permit2 allowances the bot gives to Uniswap V4 last this long (only the amount of the step, used up by it). */
+const PERMIT2_EXPIRY_SECONDS = 7 * 24 * 3600;
 
 const MAX_UINT128 = (1n << 128n) - 1n;
 const DEADLINE_SECONDS = 600;
@@ -289,6 +313,8 @@ interface PoolMeta {
   tickSpacing: number;
   /** Key of the pool at the factory and the router: tick spacing (Aero) or fee (Uniswap V3). */
   key: number;
+  /** Uniswap V4: the pool's key (`address` is its id; a native coin is token0 as its wrapped token). */
+  v4?: PoolKey;
 }
 
 interface PoolView {
@@ -352,6 +378,8 @@ export class Rebalancer {
   private feeReader?: FeeGrowthReader;
   private keyList?: number[];
   private readonly dex: DexAdapter;
+  /** Uniswap V4: its contracts and calls (positions, pools and swaps work differently from the V3-style DEXes). */
+  private readonly v4?: UniswapV4;
   private readonly tokens = new Map<string, TokenInfo>();
   private readonly pools = new Map<string, PoolMeta>();
   private failures = 0;
@@ -389,12 +417,32 @@ export class Rebalancer {
     this.oneShot = options.oneShot ?? false;
     this.hints = HINTS[options.ui ?? 'cli'];
     this.dex = dexAdapter(cfg.dex);
+    if (cfg.dex === 'uniswap-v4') {
+      this.v4 = new UniswapV4(
+        { positionManager: cfg.positionManager, stateView: cfg.stateView ?? '', quoter: cfg.quoter, swapRouter: cfg.swapRouter },
+        chain.provider,
+      );
+    }
     this.npm = new Contract(cfg.positionManager, this.dex.positionManagerAbi, chain.provider);
     this.router = new Contract(cfg.swapRouter, this.dex.routerAbi, chain.provider);
     this.quoter = new Contract(cfg.quoter, this.dex.quoterAbi, chain.provider);
   }
 
   async init(): Promise<void> {
+    const provider = this.chain.provider;
+    if (this.v4) {
+      const problem = await this.v4.init();
+      if (problem) throw new ConfigError(problem);
+      this.oracle = await this.v4Oracle();
+      this.feeReader = new FeeGrowthReader(provider, undefined, (poolId) => this.v4!.feeGrowth(poolId));
+    } else {
+      await this.initV3();
+    }
+    await this.initState();
+  }
+
+  /** Aero, Uniswap V3 and their forks: position manager and router of one factory, prices from that factory. */
+  private async initV3(): Promise<void> {
     const provider = this.chain.provider;
     if ((await provider.getCode(this.cfg.positionManager)) === '0x') {
       throw new ConfigError(
@@ -409,7 +457,30 @@ export class Rebalancer {
     this.oracle = new PriceOracle(provider, this.factory, this.chain.chainId, (factory) => this.dex.keys(factory));
     if (this.dex.gauges) this.aprReader = new AprReader(provider, factoryAddress);
     else this.feeReader = new FeeGrowthReader(provider);
+  }
 
+  /**
+   * Prices for a Uniswap V4 position: its own hook-less pools (the native coin stands for WETH), then Uniswap V3 of
+   * the chain where there is one.
+   */
+  private async v4Oracle(): Promise<PriceOracle> {
+    const provider = this.chain.provider;
+    const sources: PriceSource[] = [{ v4: { stateView: this.cfg.stateView!, weth: this.v4!.weth } }];
+    const v3 = dexContracts('uniswap-v3', this.chain.chainId.toString());
+    if (v3) {
+      try {
+        const factory = getAddress(await new Contract(v3.positionManager, UNISWAP_POSITION_MANAGER_ABI, provider).factory());
+        sources.push({ factory: new Contract(factory, UNISWAP_FACTORY_ABI, provider), keys: (f) => UNISWAP_V3_ADAPTER.keys(f) });
+      } catch (error) {
+        if (isNoAnswer(error)) throw error;
+      }
+    }
+    return new PriceOracle(provider, undefined, this.chain.chainId, undefined, sources);
+  }
+
+  private async initState(): Promise<void> {
+    const provider = this.chain.provider;
+    const oracle = this.oracle!;
     this.state = this.store.load();
     const chainId = this.chain.chainId.toString();
     const account = getAddress(this.account);
@@ -466,9 +537,9 @@ export class Rebalancer {
 
     const meta = await this.poolMeta(position.pool);
     const pool = await this.readPool(position.pool);
-    this.oracle.learn([meta.token0, meta.token1]);
+    oracle.learn([meta.token0, meta.token1]);
     if (!this.state.stats) {
-      const dollars = (await this.oracle.usd(meta.token1.address)) !== undefined;
+      const dollars = (await oracle.usd(meta.token1.address)) !== undefined;
       this.state.stats = emptyStats(dollars ? 'USD' : meta.token1.symbol, Date.now());
     }
     this.save();
@@ -485,6 +556,12 @@ export class Rebalancer {
           : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %, Tick-Spacing ${meta.tickSpacing}`),
     );
     this.out.log(this.describeRange(meta, pool, position.tickLower, position.tickUpper));
+    if (meta.v4 && isNativeCurrency(meta.v4.currency0)) {
+      this.out.log(
+        `Der Pool enthält natives ${nativeSymbol(meta.token0.symbol)}: der Bot zahlt es aus ${meta.token0.symbol} ein und bekommt es als ` +
+          `${meta.token0.symbol} zurück (dein ${nativeSymbol(meta.token0.symbol)} für Gas bleibt unberührt).`,
+      );
+    }
     this.out.log(`Range beim Rebalance: ${this.describeRangeSetting()}`);
     this.out.log(
       this.cfg.compoundHours > 0
@@ -1090,6 +1167,10 @@ export class Rebalancer {
   private async stepWithdraw(rb: RebalanceState): Promise<void> {
     const tokenId = BigInt(rb.oldTokenId);
     if (await this.abortIfGone(rb, tokenId, await this.holderOf(tokenId))) return;
+    if (this.v4) {
+      await this.withdrawV4(rb, tokenId);
+      return;
+    }
     const position = await this.npm.positions(tokenId);
     const liquidity: bigint = position.liquidity;
     if (liquidity === 0n && position.tokensOwed0 === 0n && position.tokensOwed1 === 0n) {
@@ -1134,8 +1215,61 @@ export class Rebalancer {
     await this.complete(rb, 'withdraw', receipt);
   }
 
+  /** Uniswap V4: decrease to 0 and take both tokens (the fees come with it); the native coin comes as WETH. */
+  private async withdrawV4(rb: RebalanceState, tokenId: bigint): Promise<void> {
+    const v4 = this.v4!;
+    const position = await v4.position(tokenId);
+    if (!position || position.liquidity === 0n) {
+      // emptied outside the bot (by hand on app.uniswap.org): V4 pays fees with every change, nothing is left
+      this.state.rebalance = undefined;
+      this.state.outOfRangeSince = undefined;
+      this.save();
+      await this.out.notify(
+        `Position #${tokenId} ist leer, sie wurde wohl von Hand aufgelöst. Ich breche den Rebalance ab und ` +
+          `rühre die Tokens im Wallet nicht an. ${this.hints.newPosition}`,
+      );
+      return;
+    }
+    const meta = await this.poolMeta(rb.pool);
+    const pool = await this.readPool(rb.pool);
+    const expected = amountsForLiquidityExact(
+      position.liquidity,
+      pool.sqrtPriceX96,
+      sqrtPriceX96AtTick(position.tickLower),
+      sqrtPriceX96AtTick(position.tickUpper),
+      false,
+    );
+    const data = withdrawData({
+      tokenId,
+      liquidity: position.liquidity,
+      amount0Min: applySlippage(expected.amount0, this.cfg.slippagePercent),
+      amount1Min: applySlippage(expected.amount1, this.cfg.slippagePercent),
+      key: meta.v4!,
+      weth: v4.weth,
+      deadline: await this.deadline(),
+    });
+    const receipt = await this.send(rb, 'withdraw', 'Liquidität abziehen und Gebühren einsammeln', { to: this.cfg.positionManager, data });
+    await this.complete(rb, 'withdraw', receipt);
+  }
+
   private async stepCollect(rb: RebalanceState): Promise<void> {
     if (await this.abortIfGone(rb, BigInt(rb.oldTokenId), await this.holderOf(BigInt(rb.oldTokenId)))) return;
+    if (this.v4) {
+      // a change of 0 liquidity pays out the fees
+      const meta = await this.poolMeta(rb.pool);
+      const data = withdrawData({
+        tokenId: BigInt(rb.oldTokenId),
+        liquidity: 0n,
+        amount0Min: 0n,
+        amount1Min: 0n,
+        key: meta.v4!,
+        weth: this.v4.weth,
+        deadline: await this.deadline(),
+      });
+      const receipt = await this.send(rb, 'collect', 'Gebühren einsammeln', { to: this.cfg.positionManager, data });
+      await this.complete(rb, 'collect', receipt);
+      return;
+    }
     const receipt = await this.send(rb, 'collect', 'Gebühren einsammeln', {
       to: this.cfg.positionManager,
       data: npmIface.encodeFunctionData('collect', [
@@ -1194,8 +1328,7 @@ export class Rebalancer {
       // be gone by now (burned by hand on aero.xyz)
       let old = { tickLower: 0, tickUpper: 0 };
       if (!this.cfg.range && this.state.start?.percent === undefined) {
-        const position = await this.npm.positions(BigInt(rb.oldTokenId));
-        old = { tickLower: Number(position.tickLower), tickUpper: Number(position.tickUpper) };
+        old = await this.positionTicks(BigInt(rb.oldTokenId));
       }
       range = this.targetRange(pool.tick, meta, old.tickLower, old.tickUpper);
       rb.tickLower = range.tickLower;
@@ -1226,7 +1359,7 @@ export class Rebalancer {
     }
     const tokenIn = swap.zeroForOne ? meta.token0 : meta.token1;
     const tokenOut = swap.zeroForOne ? meta.token1 : meta.token0;
-    await this.ensureAllowance(rb, tokenIn, this.cfg.swapRouter, swap.amountIn, 'Router');
+    await this.ensureSpender(rb, tokenIn, this.cfg.swapRouter, swap.amountIn, 'Router');
     const params = {
       tokenIn: tokenIn.address,
       tokenOut: tokenOut.address,
@@ -1236,10 +1369,24 @@ export class Rebalancer {
       amountIn: swap.amountIn,
       amountOutMinimum: 0n,
     };
-    const expectedOut: bigint = swap.amountOut ?? (await this.dex.swapStatic(this.router, params, this.account));
+    const expectedOut: bigint =
+      swap.amountOut ??
+      (this.v4 ? this.spotEstimate(pool, swap.zeroForOne, swap.amountIn) : await this.dex.swapStatic(this.router, params, this.account));
     params.amountOutMinimum = applySlippage(expectedOut, this.cfg.slippagePercent);
     const label = `Tausche ${this.fmt(swap.amountIn, tokenIn)} gegen mindestens ${this.fmt(params.amountOutMinimum, tokenOut)}`;
-    const request = { to: this.cfg.swapRouter, data: this.dex.swapData(params) };
+    const request = {
+      to: this.cfg.swapRouter,
+      data: this.v4
+        ? v4SwapData({
+            key: meta.v4!,
+            zeroForOne: swap.zeroForOne,
+            amountIn: swap.amountIn,
+            amountOutMinimum: params.amountOutMinimum,
+            weth: this.v4.weth,
+            deadline: params.deadline,
+          })
+        : this.dex.swapData(params),
+    };
     const receipt = await this.sendSwap(rb, 'swap', label, request);
     await this.complete(rb, 'swap', receipt);
   }
@@ -1288,6 +1435,10 @@ export class Rebalancer {
     const amount0 = min(BigInt(rb.budget0), balance0);
     const amount1 = min(BigInt(rb.budget1), balance1);
     if (amount0 === 0n && amount1 === 0n) throw new Error('Im Wallet liegen keine Tokens für die neue Position.');
+    if (this.v4) {
+      await this.depositV4(rb, meta, pool, amount0, amount1, 'mint');
+      return;
+    }
     await this.ensureAllowance(rb, meta.token0, this.cfg.positionManager, amount0, 'Position-Manager');
     await this.ensureAllowance(rb, meta.token1, this.cfg.positionManager, amount1, 'Position-Manager');
     const params = {
@@ -1333,6 +1484,12 @@ export class Rebalancer {
       amount1Min: 0n,
       deadline: await this.deadline(),
     };
+    if (this.v4) {
+      const pool = await this.readPool(rb.pool);
+      if (await this.depositV4(rb, meta, pool, amount0, amount1, 'increase', tokenId)) return;
+      await this.keepAsLeftovers(rb);
+      return;
+    }
     let expected: { amount0: bigint; amount1: bigint } | undefined;
     if (amount0 > 0n || amount1 > 0n) {
       await this.ensureAllowance(rb, meta.token0, this.cfg.positionManager, amount0, 'Position-Manager');
@@ -1347,16 +1504,7 @@ export class Rebalancer {
       }
     }
     if (!expected) {
-      this.state.leftover0 = (BigInt(this.state.leftover0) + BigInt(rb.budget0)).toString();
-      this.state.leftover1 = (BigInt(this.state.leftover1) + BigInt(rb.budget1)).toString();
-      rb.budget0 = '0';
-      rb.budget1 = '0';
-      if (rb.stakeAfter) {
-        rb.step = 'stake';
-        this.save();
-        return;
-      }
-      await this.finish(rb, false);
+      await this.keepAsLeftovers(rb);
       return;
     }
     params.amount0Min = applySlippage(expected.amount0, this.cfg.slippagePercent);
@@ -1368,6 +1516,80 @@ export class Rebalancer {
       { to: this.cfg.positionManager, data: npmIface.encodeFunctionData('increaseLiquidity', [params]) },
     );
     await this.complete(rb, 'increase', receipt);
+  }
+
+  /** The budget did not fit into the position (price out of range): it stays in the wallet for the next rebalance. */
+  private async keepAsLeftovers(rb: RebalanceState): Promise<void> {
+    this.state.leftover0 = (BigInt(this.state.leftover0) + BigInt(rb.budget0)).toString();
+    this.state.leftover1 = (BigInt(this.state.leftover1) + BigInt(rb.budget1)).toString();
+    rb.budget0 = '0';
+    rb.budget1 = '0';
+    if (rb.stakeAfter) {
+      rb.step = 'stake';
+      this.save();
+      return;
+    }
+    await this.finish(rb, false);
+  }
+
+  /**
+   * Uniswap V4 mint or increase: V4 takes liquidity, not amounts. The liquidity the amounts pay for at the current
+   * price, less the slippage, goes in; the amounts are the most it may take (a price that moved further makes the
+   * transaction fail instead of paying in at a bad price). Returns false if nothing fits (increase only).
+   */
+  private async depositV4(
+    rb: RebalanceState,
+    meta: PoolMeta,
+    pool: PoolView,
+    amount0: bigint,
+    amount1: bigint,
+    kind: 'mint' | 'increase',
+    tokenId?: bigint,
+  ): Promise<boolean> {
+    const v4 = this.v4!;
+    if (amount0 === 0n && amount1 === 0n) return false;
+    const sqrtA = sqrtPriceX96AtTick(rb.tickLower!);
+    const sqrtB = sqrtPriceX96AtTick(rb.tickUpper!);
+    const full = liquidityForAmounts(pool.sqrtPriceX96, sqrtA, sqrtB, amount0, amount1);
+    const liquidity = applySlippage(full, this.cfg.slippagePercent);
+    if (liquidity === 0n) {
+      if (kind === 'mint') throw new Error('Die Tokens im Wallet reichen nicht für die neue Position.');
+      this.out.warn('Der Preis hat den Bereich verlassen, die Tokens bleiben für den Rebalance im Wallet.');
+      return false;
+    }
+    await this.ensureSpender(rb, meta.token0, this.cfg.positionManager, amount0, 'Position-Manager');
+    await this.ensureSpender(rb, meta.token1, this.cfg.positionManager, amount1, 'Position-Manager');
+    const expected = amountsForLiquidityExact(liquidity, pool.sqrtPriceX96, sqrtA, sqrtB, true);
+    const request = {
+      to: this.cfg.positionManager,
+      data: depositData({
+        key: meta.v4!,
+        liquidity,
+        amount0Max: amount0,
+        amount1Max: amount1,
+        weth: v4.weth,
+        deadline: await this.deadline(),
+        ...(kind === 'mint' ? { mint: { tickLower: rb.tickLower!, tickUpper: rb.tickUpper!, owner: this.account } } : { tokenId }),
+      }),
+    };
+    if (kind === 'increase') {
+      try {
+        await this.chain.provider.call({ ...request, from: this.account });
+      } catch (error) {
+        if (isNoAnswer(error)) throw error;
+        const now = await this.readPool(rb.pool);
+        if (isInRange(now.tick, rb.tickLower!, rb.tickUpper!)) throw error;
+        this.out.warn('Der Preis hat den Bereich verlassen, die Tokens bleiben für den Rebalance im Wallet.');
+        return false;
+      }
+    }
+    const label =
+      kind === 'mint'
+        ? `Neue Position anlegen: ${this.describeTicks(meta, rb.tickLower!, rb.tickUpper!)}`
+        : `In Position #${tokenId} einzahlen: ${this.fmt(expected.amount0, meta.token0)} und ${this.fmt(expected.amount1, meta.token1)}`;
+    const receipt = await this.send(rb, kind, label, request);
+    await this.complete(rb, kind, receipt);
+    return true;
   }
 
   private async stepStake(rb: RebalanceState): Promise<void> {
@@ -1403,8 +1625,8 @@ export class Rebalancer {
       case 'unstake': {
         // fees still owed to the NFT are paid out on unstake, rewards come from elsewhere (minted by the voter)
         rb.pendingTx = undefined;
-        rb.budget0 = (BigInt(rb.budget0) + netTokenFlow(receipt, token0, this.account, rb.pool)).toString();
-        rb.budget1 = (BigInt(rb.budget1) + netTokenFlow(receipt, token1, this.account, rb.pool)).toString();
+        rb.budget0 = (BigInt(rb.budget0) + netTokenFlow(receipt, token0, this.account, this.flowSource(rb))).toString();
+        rb.budget1 = (BigInt(rb.budget1) + netTokenFlow(receipt, token1, this.account, this.flowSource(rb))).toString();
         for (const [token, amount] of incomingTransfers(receipt, this.account, [rb.pool])) {
           this.state.rewardToken = token;
           if (token === token0) rb.budget0 = (BigInt(rb.budget0) + amount).toString();
@@ -1419,8 +1641,8 @@ export class Rebalancer {
         break;
       }
       case 'withdraw': {
-        const got0 = netTokenFlow(receipt, token0, this.account, rb.pool);
-        const got1 = netTokenFlow(receipt, token1, this.account, rb.pool);
+        const got0 = netTokenFlow(receipt, token0, this.account, this.flowSource(rb));
+        const got1 = netTokenFlow(receipt, token1, this.account, this.flowSource(rb));
         const balances = await this.balances(meta);
         rb.pendingTx = undefined;
         this.addWithdrawn(rb, got0, got1, balances);
@@ -1428,8 +1650,8 @@ export class Rebalancer {
         return;
       }
       case 'collect': {
-        const got0 = netTokenFlow(receipt, token0, this.account, rb.pool);
-        const got1 = netTokenFlow(receipt, token1, this.account, rb.pool);
+        const got0 = netTokenFlow(receipt, token0, this.account, this.flowSource(rb));
+        const got1 = netTokenFlow(receipt, token1, this.account, this.flowSource(rb));
         rb.pendingTx = undefined;
         rb.budget0 = (BigInt(rb.budget0) + got0).toString();
         rb.budget1 = (BigInt(rb.budget1) + got1).toString();
@@ -1539,10 +1761,10 @@ export class Rebalancer {
     const pool = await this.readPool(rb.pool);
     // out of range already: the coming rebalance takes the leftovers
     if (!isInRange(pool.tick, rb.tickLower, rb.tickUpper)) return false;
-    const position = await this.npm.positions(BigInt(rb.newTokenId ?? rb.oldTokenId));
+    const liquidity = await this.positionLiquidity(BigInt(rb.newTokenId ?? rb.oldTokenId));
     const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
     const held = amountsForLiquidity(
-      Number(position.liquidity),
+      Number(liquidity),
       sqrtP,
       sqrtPriceAtTick(rb.tickLower),
       sqrtPriceAtTick(rb.tickUpper),
@@ -1874,6 +2096,59 @@ export class Rebalancer {
     await this.complete(rb, 'approve', receipt);
   }
 
+  /**
+   * Lets `spender` take `amount` of the token. Uniswap V4 takes tokens through Permit2: the token allows Permit2,
+   * Permit2 allows the spender (both only for this amount).
+   */
+  private async ensureSpender(
+    rb: RebalanceState,
+    token: TokenInfo,
+    spender: string,
+    amount: bigint,
+    spenderName: string,
+  ): Promise<void> {
+    if (!this.v4) {
+      await this.ensureAllowance(rb, token, spender, amount, spenderName);
+      return;
+    }
+    if (amount === 0n) return;
+    await this.ensureAllowance(rb, token, PERMIT2, amount, 'Permit2-Vertrag');
+    const now = Number(await this.deadline()) - DEADLINE_SECONDS;
+    const current = await this.v4.permit2Allowance(this.account, token.address, spender);
+    if (current.amount >= amount && current.expiration > now + DEADLINE_SECONDS) return;
+    const receipt = await this.send(rb, 'approve', `${token.symbol} über Permit2 für den ${spenderName} freigeben`, {
+      to: PERMIT2,
+      data: permit2Iface.encodeFunctionData('approve', [token.address, spender, amount, now + PERMIT2_EXPIRY_SECONDS]),
+    });
+    await this.complete(rb, 'approve', receipt);
+  }
+
+  /** Where the withdrawn tokens of a V3-style pool come from; Uniswap V4 pays from the PoolManager and its PositionManager. */
+  private flowSource(rb: RebalanceState): string | undefined {
+    return this.v4 ? undefined : rb.pool;
+  }
+
+  /** Output of a swap at the current price less the pool fee (no price impact): only when the quoter fails. */
+  private spotEstimate(pool: PoolView, zeroForOne: boolean, amountIn: bigint): bigint {
+    const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+    const rate = zeroForOne ? sqrtP * sqrtP : 1 / (sqrtP * sqrtP);
+    return toBigIntFloor(Number(amountIn) * rate * (1 - pool.fee / 1_000_000), 1n << 255n);
+  }
+
+  private async positionTicks(tokenId: bigint): Promise<{ tickLower: number; tickUpper: number }> {
+    if (this.v4) {
+      const position = await this.v4.position(tokenId);
+      return position ? { tickLower: position.tickLower, tickUpper: position.tickUpper } : { tickLower: 0, tickUpper: 0 };
+    }
+    const position = await this.npm.positions(tokenId);
+    return { tickLower: Number(position.tickLower), tickUpper: Number(position.tickUpper) };
+  }
+
+  private async positionLiquidity(tokenId: bigint): Promise<bigint> {
+    if (this.v4) return (await this.npm.getPositionLiquidity(tokenId)) as bigint;
+    return (await this.npm.positions(tokenId)).liquidity as bigint;
+  }
+
   // ---------------------------------------------------------------- swap planning
 
   /** Decides direction and size of the swap so the budget matches the new range. Null if no swap is needed. */
@@ -1956,23 +2231,33 @@ export class Rebalancer {
   }
 
   private quote(meta: PoolMeta, zeroForOne: boolean, amountIn: bigint) {
-    return this.quoteIn({
-      pool: meta.address,
-      tokenIn: zeroForOne ? meta.token0.address : meta.token1.address,
-      tokenOut: zeroForOne ? meta.token1.address : meta.token0.address,
-      key: meta.key,
-      amountIn,
-    });
+    return this.quoteIn(
+      {
+        pool: meta.address,
+        tokenIn: zeroForOne ? meta.token0.address : meta.token1.address,
+        tokenOut: zeroForOne ? meta.token1.address : meta.token0.address,
+        key: meta.key,
+        amountIn,
+      },
+      meta.v4 && { key: meta.v4, zeroForOne },
+    );
   }
 
-  private async quoteIn(input: {
-    pool: string;
-    tokenIn: string;
-    tokenOut: string;
-    key: number;
-    amountIn: bigint;
-  }): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint } | undefined> {
+  private async quoteIn(
+    input: {
+      pool: string;
+      tokenIn: string;
+      tokenOut: string;
+      key: number;
+      amountIn: bigint;
+    },
+    v4?: { key: PoolKey; zeroForOne: boolean },
+  ): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint } | undefined> {
     try {
+      if (this.v4) {
+        if (!v4) return undefined;
+        return await this.v4.quote(v4.key, v4.zeroForOne, input.amountIn, this.account);
+      }
       return await this.dex.quote(this.quoter, input, this.account);
     } catch (error) {
       // without an answer the step is tried again: "no quote" would skip the pool (AERO left unswapped)
@@ -2120,10 +2405,12 @@ export class Rebalancer {
     let earningsUnknown = false;
     if (!position.staked && position.liquidity > 0n && position.owner === this.account) {
       try {
-        const owed = await this.npm.collect.staticCall(
-          { tokenId: position.tokenId, recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
-          { from: this.account },
-        );
+        const owed = this.v4
+          ? await this.v4.feesOwed({ tokenId: position.tokenId, poolId: position.pool, tickLower: position.tickLower, tickUpper: position.tickUpper })
+          : await this.npm.collect.staticCall(
+              { tokenId: position.tokenId, recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
+              { from: this.account },
+            );
         fees0 = Number(formatUnits(owed.amount0, dec0));
         fees1 = Number(formatUnits(owed.amount1, dec1));
       } catch {
@@ -2394,6 +2681,12 @@ export class Rebalancer {
   // ---------------------------------------------------------------- reading
 
   private async findPosition(): Promise<bigint> {
+    if (this.v4) {
+      throw new ConfigError(
+        'Uniswap-V4-Positionen lassen sich nicht über das Wallet aufzählen. Trage POSITION_ID ein: die Nummer steht ' +
+          'auf app.uniswap.org bei der Position (und in deren Adresse).',
+      );
+    }
     const candidates: bigint[] = [];
     const count = Number(await this.npm.balanceOf(this.account));
     // every rebalance leaves an empty NFT behind: look at the newest first (they are appended at the end)
@@ -2427,6 +2720,7 @@ export class Rebalancer {
   }
 
   private async readPosition(tokenId: bigint): Promise<PositionData> {
+    if (this.v4) return this.readPositionV4(tokenId);
     let position;
     try {
       position = await this.npm.positions(tokenId);
@@ -2463,6 +2757,44 @@ export class Rebalancer {
     };
   }
 
+  private async readPositionV4(tokenId: bigint): Promise<PositionData> {
+    const v4 = this.v4!;
+    const position = await v4.position(tokenId);
+    if (!position) {
+      throw new PositionGoneError(
+        `Position #${tokenId} gibt es im Uniswap-V4-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
+          'Nummer, oder bei Uniswap aufgelöst.',
+        tokenId.toString(),
+      );
+    }
+    const { key } = position;
+    if (BigInt(key.hooks) !== 0n) {
+      throw new ConfigError(
+        `Position #${tokenId} liegt in einem Uniswap-V4-Pool mit Hook (${key.hooks}). Ein Hook kann Ein- und Auszahlungen ` +
+          'verändern, solche Pools verwaltet der Bot nicht.',
+      );
+    }
+    if (isNativeCurrency(key.currency0) && getAddress(key.currency1) === v4.weth) {
+      // the bot keeps the native coin as its wrapped token: both sides would be the same token in the wallet
+      const wrapped = await this.tokenInfo(v4.weth);
+      throw new ConfigError(`Position #${tokenId} liegt im Pool ${nativeSymbol(wrapped.symbol)}/${wrapped.symbol}: den verwaltet der Bot nicht.`);
+    }
+    const owner = getAddress(await this.npm.ownerOf(tokenId));
+    return {
+      tokenId,
+      tickLower: position.tickLower,
+      tickUpper: position.tickUpper,
+      liquidity: position.liquidity,
+      tokensOwed0: 0n,
+      tokensOwed1: 0n,
+      pool: position.poolId,
+      gauge: ZeroAddress,
+      owner,
+      staked: false,
+      mine: owner === this.account,
+    };
+  }
+
   private async stakedForMe(gauge: string, tokenId: bigint): Promise<boolean> {
     return new Contract(gauge, GAUGE_ABI, this.chain.provider).stakedContains(this.account, tokenId);
   }
@@ -2474,6 +2806,7 @@ export class Rebalancer {
   }
 
   private async readPool(address: string): Promise<PoolView> {
+    if (this.v4) return this.v4.slot0(address);
     const pool = new Contract(address, COMMON_POOL_ABI, this.chain.provider);
     const [slot0, fee] = await Promise.all([pool.slot0(), pool.fee()]);
     return { sqrtPriceX96: slot0.sqrtPriceX96, tick: Number(slot0.tick), fee: Number(fee) };
@@ -2482,6 +2815,19 @@ export class Rebalancer {
   private async poolMeta(address: string): Promise<PoolMeta> {
     const cached = this.pools.get(address);
     if (cached) return cached;
+    if (this.v4) {
+      const key = await this.v4.poolKey(address);
+      const meta: PoolMeta = {
+        address,
+        token0: await this.tokenInfo(this.v4.bookToken(key.currency0)),
+        token1: await this.tokenInfo(this.v4.bookToken(key.currency1)),
+        tickSpacing: key.tickSpacing,
+        key: key.fee,
+        v4: key,
+      };
+      this.pools.set(address, meta);
+      return meta;
+    }
     const pool = new Contract(address, COMMON_POOL_ABI, this.chain.provider);
     const [token0, token1, tickSpacing, key] = await Promise.all([
       pool.token0(),
@@ -2661,7 +3007,12 @@ function max0(value: bigint): bigint {
  * "Invalid token ID"), "ERC721: owner query for nonexistent token" from ownerOf().
  */
 export function isInvalidTokenRevert(reason: string | null | undefined): boolean {
-  return reason === 'ID' || /invalid token|nonexistent token/i.test(reason ?? '');
+  return reason === 'ID' || reason === 'NOT_MINTED' || /invalid token|nonexistent token/i.test(reason ?? '');
+}
+
+/** "WETH" -> "ETH", "WBNB" -> "BNB": the native coin behind its wrapped token. */
+export function nativeSymbol(wrapped: string): string {
+  return /^W[A-Z]{2,}$/.test(wrapped) ? wrapped.slice(1) : wrapped;
 }
 
 /** "45 s", "5 min", "1,5 min": a waiting time as people say it. */
