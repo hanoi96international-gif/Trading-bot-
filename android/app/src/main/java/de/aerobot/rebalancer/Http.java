@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
 
 import javax.net.ssl.SSLException;
 
-/** JSON-RPC and Telegram requests of the page (on a worker thread). */
+/** JSON-RPC, Telegram and Relay requests of the page (on a worker thread). */
 final class Http {
     private static final int MAX_BODY = 32 * 1024 * 1024;
 
@@ -44,6 +44,55 @@ final class Http {
             int status = connection.getResponseCode();
             InputStream in = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             // read to the end and closed: the connection goes back to the pool (no new TLS handshake each time)
+            String text = in == null ? "" : read(in);
+            host.httpAnswer(id, status, text, null);
+        } catch (Exception e) {
+            if (connection != null) connection.disconnect();
+            host.httpAnswer(id, 0, null, describe(e));
+        }
+    }
+
+    /**
+     * GET or POST with extra headers (Relay's API for the bridge: GET for chains and status, an optional API key of
+     * the user in a header). Answers through window.__aeroHttp like post.
+     */
+    static void request(EngineHost host, int id, String method, String url, String body, String headersJson, int timeoutMs) {
+        HttpURLConnection connection = null;
+        try {
+            if (!"GET".equals(method) && !"POST".equals(method)) throw new IOException("nur GET und POST");
+            URL target = new URL(url);
+            if (!"https".equals(target.getProtocol())) throw new IOException("nur https-Adressen");
+            connection = (HttpURLConnection) target.openConnection();
+            connection.setRequestMethod(method);
+            connection.setConnectTimeout(Math.max(1000, Math.min(timeoutMs, 15_000)));
+            connection.setReadTimeout(Math.max(1000, timeoutMs));
+            connection.setUseCaches(false);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "AeroBot");
+            if (headersJson != null && !headersJson.isEmpty()) {
+                org.json.JSONObject headers = new org.json.JSONObject(headersJson);
+                java.util.Iterator<String> names = headers.keys();
+                while (names.hasNext()) {
+                    String name = names.next();
+                    // only plain header names: nothing that could split the request
+                    if (!name.matches("[A-Za-z0-9-]{1,40}")) throw new IOException("ungültiger Header");
+                    String value = headers.getString(name);
+                    if (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) throw new IOException("ungültiger Header");
+                    connection.setRequestProperty(name, value);
+                }
+            }
+            if ("POST".equals(method)) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                byte[] bytes = (body == null ? "" : body).getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream out = connection.getOutputStream()) {
+                    out.write(bytes);
+                }
+            }
+            int status = connection.getResponseCode();
+            InputStream in = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String text = in == null ? "" : read(in);
             host.httpAnswer(id, status, text, null);
         } catch (Exception e) {

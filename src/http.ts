@@ -8,6 +8,26 @@ export interface HttpResponse {
 /** HTTP POST with a JSON body. */
 export type PostFn = (url: string, body: string, timeoutMs: number) => Promise<HttpResponse>;
 
+/** GET or POST with headers (Relay's API for the bridge). */
+export type RequestFn = (
+  method: 'GET' | 'POST',
+  url: string,
+  body: string | undefined,
+  headers: Record<string, string>,
+  timeoutMs: number,
+) => Promise<HttpResponse>;
+
+/** GET or POST via fetch (command line, tests). */
+export const fetchRequest: RequestFn = async (method, url, body, headers, timeoutMs) => {
+  const response = await fetch(url, {
+    method,
+    headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return { status: response.status, body: await response.text() };
+};
+
 /** POST via fetch (command line, tests). */
 export const fetchPost: PostFn = async (url, body, timeoutMs) => {
   const response = await fetch(url, {

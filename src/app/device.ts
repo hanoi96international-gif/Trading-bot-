@@ -1,7 +1,7 @@
 // The phone side of the app. On Android the Java part offers the object `AeroNative` to the page: storage in
 // app files, the key vault (Android Keystore), HTTP requests, notifications and the background service.
 import type { ConfirmRequest } from './browser-wallet.ts';
-import type { HttpResponse, KeyValueStorage, Platform, PostFn } from './platform.ts';
+import type { HttpResponse, KeyValueStorage, Platform, PostFn, RequestFn } from './platform.ts';
 
 export interface BackgroundStatus {
   notifications: boolean;
@@ -71,6 +71,8 @@ export interface AppPlatform extends Platform {
   openUrl(url: string): void;
   /** Pool finder: DefiLlama's yields list, filtered by the Java side (JSON array); unset in old app versions. */
   yieldPools?(timeoutMs: number): Promise<HttpResponse>;
+  /** GET or POST with headers (Relay's API for the bridge); unset where the Java side cannot (old versions). */
+  request?: RequestFn;
   copyText(text: string): void;
   appVersion(): string;
   /** Opens the app's browser (aero.xyz) over the app. */
@@ -109,6 +111,8 @@ export interface AeroNativeBridge {
   httpPost(id: number, url: string, body: string, timeoutMs: number): void;
   /** The pools of DefiLlama's yields list for the pool finder (Yields.java), answered like httpPost. */
   yieldPools?(id: number, timeoutMs: number): void;
+  /** GET or POST with headers (JSON object), answered like httpPost. */
+  httpRequest?(id: number, method: string, url: string, body: string, headersJson: string, timeoutMs: number): void;
   notify(title: string, text: string): void;
   backgroundStatus(): string;
   requestNotifications(): void;
@@ -212,6 +216,10 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     post,
     yieldPools: bridge.yieldPools
       ? (timeoutMs) => call((id) => bridge.yieldPools!(id, timeoutMs), timeoutMs)
+      : undefined,
+    request: bridge.httpRequest
+      ? (method, url, body, headers, timeoutMs) =>
+          call((id) => bridge.httpRequest!(id, method, url, body ?? '', JSON.stringify(headers), timeoutMs), timeoutMs)
       : undefined,
     notify: (title, text) => bridge.notify(title, text),
     vault: {

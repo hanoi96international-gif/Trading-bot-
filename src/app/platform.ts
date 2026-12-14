@@ -10,7 +10,7 @@ import {
 } from 'ethers';
 import { type HttpResponse, type PostFn, hostOf, redact } from '../http.ts';
 
-export { type HttpResponse, type PostFn, fetchPost, hostOf } from '../http.ts';
+export { type HttpResponse, type PostFn, type RequestFn, fetchPost, fetchRequest, hostOf } from '../http.ts';
 
 export interface KeyValueStorage {
   get(key: string): string | undefined;

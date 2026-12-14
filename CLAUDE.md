@@ -29,6 +29,81 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
+## IN ARBEIT (Übergabe 14.12.2026, Session voll): Bridge, Uniswap V4, weitere DEXe, Wallet-Logos
+
+Aufträge des Nutzers (noch offen, alle in die nächste Version 1.7.0):
+1. „Uniswap v4 und weitere DEXe müssen verfügbar sein“
+2. „relay.link als Bridge als extra Reiter in der App, damit Bridgen einfach über die App geht“
+3. „In der Wallet sollen die richtigen Logos implementiert werden“ (Token-Logos statt Buchstaben-Avatar in
+   `walletCard`/`.token-avatar`; Logos z. B. aus Relay `/chains` → `featuredTokens[].metadata.logoURI`, aber CSP
+   `img-src 'self' data:` erlaubt keine fremden URLs: Logos als kleine WebP-Dateien in `src/assets/tokens/` bündeln
+   (dataurl-Loader) für ETH, WETH, USDC, USDT, cbBTC, AERO, DAI, EURC …; sonst Buchstabe wie bisher)
+
+Schon gemacht (Commit „WIP“ auf dem Branch, nicht auf main, kompiliert mit tsc, Java nicht gebaut):
+- `Http.request` + `NativeBridge.httpRequest(id, method, url, body, headersJson, timeoutMs)` (GET/POST, nur https,
+  Header-Prüfung); TS: `RequestFn`/`fetchRequest` in `src/http.ts`, `AppPlatform.request` in `src/app/device.ts`.
+  Im App-Test fehlt `httpRequest` in `fakeNative` noch (dort Relay-Antworten nachbauen).
+
+**Relay (Ergebnisse der Recherche, docs.relay.link/llms.txt ist erreichbar):**
+- `GET https://api.relay.link/chains`: ohne Schlüssel. Alle App-Chains dabei (Base, Ethereum, Arbitrum, OP, Ink,
+  Robinhood 4663, Arc 5042). `protocol.v2.depository` überall `0x4cd00e387622c35bddb9b4c962c136462338bc31`,
+  `protocol.v2.chainId` Namen wie "base"/"arbitrum", `contracts` (auch verschachtelt `v3`, teils leere Strings).
+- `POST /quote` (alt) geht OHNE Schlüssel, aber seit 11.12.2026 gedrosselt, ab 9.1.2027 stärker, **abgeschaltet
+  23.02.2027**. `POST /quote/v3` braucht `x-api-key` (Schlüssel gehört NICHT ins Repo; Plan: Nutzer trägt eigenen
+  kostenlosen Schlüssel von dashboard.relay.link in der App ein, gespeichert lokal wie der Telegram-Token).
+  v3-Body zusätzlich `includeProtocolData: true`; v3-Steps flach (`step.data`), alt `step.items[].data`.
+- Body: `{user, originChainId, destinationChainId, originCurrency, destinationCurrency, amount, tradeType:
+  'EXACT_INPUT'}` (nativ = 0x000…0). Antwort: ETH → ein Step `deposit` an Depository, `depositNative(address
+  depositor, bytes32 id)` = 0x49290c1c, value = amount. USDC → Step `approve` (Token, Spender = Depository) +
+  `depositErc20(address,address,uint256,bytes32)` = 0xe8017952. `details.currencyOut.amount/minimumAmount`,
+  `details.timeEstimate` (s), `details.totalImpact.usd`, `protocol.v2.orderId` (= letzte bytes32 des Deposits),
+  `protocol.v2.orderData.output.payments[0].{recipient,currency,minimumAmount}`.
+- Prüfen vor dem Signieren (geplant): jede Tx chainId = Start-Chain, from = Wallet; nur approve an Spender aus
+  Relays Verträgen und Deposit an die Depository aus `/chains` (nicht aus dem Angebot); depositor = Wallet, Betrag
+  und Token wie angefragt, id = orderId; Empfänger = eigene Adresse; Signatur-Steps ablehnen → relay.link im Browser.
+- Status: `GET /intents/status/v3?requestId=` ohne Schlüssel; final nur `success` und `refund` (`failure` weiter
+  abfragen). relay.link selbst antwortet curl mit 429 (Cloudflare), im Browser geht es.
+- Reiter „Bridge“ (7. Reiter, Tabbar prüfen): Formular Von/Nach/Token/Betrag/Max → Angebot → Bestätigung mit
+  Fingerabdruck → Txs nacheinander (Allowance vorher prüfen) → Status-Liste (Speicher-Schlüssel z. B. `bridges`).
+  Dazu Knopf „relay.link öffnen“: `relay.link` in `BrowserPane.ORIGINS`/`isWalletSite` und `isWalletOrigin`
+  (`browser-wallet.ts`) aufnehmen; dort Depository-Aufrufe lesbar beschreiben.
+
+**Uniswap V4 (Plan, Quellen per npm: @uniswap/v4-periphery 1.0.3, v4-core, universal-router; github raw = 403):**
+- Adressen (developers.uniswap.org/docs/protocols/v4/deployments), on-chain noch prüfen (POSM.poolManager(),
+  permit2()): Base PM 0x498581ff718922c3f8e6a244956af099b2652b2b, POSM 0x7c5f5a4bbd8fd63184577525326123b519429bdc,
+  StateView 0xa3c0c9b65bad0b08107aa264b0f3db444b867a71, Quoter 0xE1A6C5803e3c44368b171BD680c7D32dfc92CA47,
+  UR 0x6ff5693b99212da76ad316178a184ab56d299b43; Ethereum PM 0x000000000004444c5dc75cB358380D2e3dE08A90, POSM
+  0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e, StateView 0x7ffe42c4a5deea5b0fec41c94c136cf115597227, Quoter
+  0x99bd42B2B22e531f283b7F8a86dFf631EB16A9D1, UR 0x66a9893cc07d91d95644aedd05d03f95e1dba8af; Arbitrum PM
+  0x360e68faccca8ca495c1b759fd9eee466db9fb32, POSM 0xd88f38f930b7952f2db2432cb002e7abbf3dd869, StateView
+  0x76fd297e2d437cd7f76d50f01afe6160f86e9990, Quoter 0x8928074CA1b241D8Ec02815881c1Af11E8bC5219, UR
+  0xa51afafe0263b40edaef0df8781ea9aa03e381a3; OP PM 0x9a13f98cb987694c9f086b1f5eb990eea8264ec3, POSM
+  0x3c3ea4b57a46241e54610e5f022e5c45859a1017, StateView 0xc18a3169788f4f75a170290584eca6395c75ecdb, Quoter
+  0xd673F731EDFe5AaF1bDa7FD43D13Bbb5150B87Ca, UR 0x851116d9223fabed8e56c0e6b8ad0c31d98b3507; Ink PM
+  0x360e68…, POSM 0x1b35d13a2e2528f192637f14b05f0dc0e7deb566, StateView 0x76fd29…, Quoter 0x892807…, UR
+  0x112908dac86e20e7241b0927479ea3bf935d1fa0. Permit2 überall 0x000000000022D473030F116dDEE9F6B43aC78BA3.
+- POSM `modifyLiquidities(bytes unlockData, uint256 deadline)`, unlockData = abi.encode(bytes actions, bytes[]
+  params). Actions: INCREASE 0x00, DECREASE 0x01, MINT 0x02 (Liquidität statt Beträge! + amount0Max/1Max), BURN
+  0x03, SETTLE 0x0b, SETTLE_PAIR 0x0d, TAKE 0x0e, TAKE_PAIR 0x11, CLOSE_CURRENCY 0x12, SWEEP 0x14, WRAP 0x15,
+  UNWRAP 0x16; Konstanten OPEN_DELTA 0, CONTRACT_BALANCE 1<<255, MSG_SENDER address(1), ADDRESS_THIS address(2).
+  Decrease sammelt Gebühren mit (Collect = Decrease mit 0). Increase: CLOSE_CURRENCY statt SETTLE_PAIR (Gebühren
+  können Delta positiv machen). POSM ist NICHT enumerable (Positionen nur per Nummer/Browser-Erkennung).
+- Nur Pools ohne Hook (hooks = 0x0). Natives ETH: im Wallet als WETH führen, damit alle Flüsse Transfer-Logs sind
+  (Abziehen: TAKE nativ an ADDRESS_THIS → WRAP(CONTRACT_BALANCE) → SWEEP(WETH, MSG_SENDER); Einzahlen: SETTLE(WETH,
+  Betrag, payerIsUser) → TAKE(WETH, ADDRESS_THIS) → UNWRAP → MINT → SETTLE(nativ, OPEN_DELTA, false) → Rest WRAP+
+  SWEEP). Gegenpartei in `netTokenFlow` = PoolManager und POSM statt Pool-Adresse. Swap über Universal Router
+  (V4_SWAP), Freigaben über Permit2 (token.approve(Permit2) + Permit2.approve(token, UR/POSM, amount, expiration)).
+- V4Quoter liefert keinen Preis danach: √P1 = (amountOut/amountInNetto)/√P0 (zeroForOne) bzw. (amountInNetto/
+  amountOut)/√P0 (oneForZero), amountInNetto = amountIn·(1−fee).
+- Bot-Kern: ~56 Stellen in `src/rebalancer.ts` nutzen NPM/Pool/Factory direkt (positions, decreaseLiquidity,
+  collect, increaseLiquidity, getPool, slot0, readPosition, poolMeta, readPool, findPosition, planSwap/quote,
+  complete(): netTokenFlow mit rb.pool). Plan: Schnittstelle „Positions-Backend“ (V3-artig vs. V4) einziehen; V3-Pfad
+  muss sich identisch verhalten (e2e A–I, S, T, U1–U3). Test für V4 gegen Fork: `anvil --fork-url
+  https://mainnet.base.org` (erreichbar).
+- **Weitere DEXe zuerst (einfach, V3-Forks über `src/dex-adapter.ts`):** PancakeSwap V3 (Router SmartRouter mit
+  multicall(deadline), slot0 mit uint32 feeProtocol), SushiSwap V3 (alter SwapRouter mit deadline im Struct →
+  eigener swapData). Adressen je Chain on-chain prüfen (npm.factory() == router.factory()).
+
 ## Stand und offene Punkte (14.12.2026, Version 1.6.0)
 
 Veröffentlicht ist **1.6.0** (versionCode 16): neue Optik der ganzen App (Wunsch des Nutzers: „Optik stark
