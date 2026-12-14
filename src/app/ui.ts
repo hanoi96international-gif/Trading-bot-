@@ -144,6 +144,8 @@ export class AppUi {
   private trading = false;
   private balances?: WalletBalances;
   private balancesLoading = false;
+  /** Chains and position tokens the balances were read for: a new position's tokens are read at once. */
+  private balancesKey = '';
   /** Chains whose balances the overview reads (those with positions, Base, and every chain a balance was found on). */
   private readonly walletChains = new Set<string>(['8453']);
   /** Period of the profit/loss of all positions on the overview. */
@@ -1010,16 +1012,13 @@ export class AppUi {
   private loadBalances(maxAgeMs = 120_000, chains?: string[]): void {
     const engine = this.engine;
     if (!engine || this.balancesLoading || this.hidden()) return;
-    if (!chains && this.balances && Date.now() - this.balances.updatedAt < maxAgeMs) return;
     const status = engine.status();
     for (const chain of status.chains) this.walletChains.add(chain.id);
-    const extra = new Map<string, string[]>();
-    for (const slot of status.slots) {
-      const addresses = slot.bot?.position?.tokenAddresses;
-      if (!addresses || !slot.chainId) continue;
-      extra.set(slot.chainId, [...(extra.get(slot.chainId) ?? []), ...addresses]);
-    }
+    const extra = this.positionTokens();
     const ids = (chains ?? [...this.walletChains]).filter((id) => knownChainIds(this.hooks.settings).includes(id));
+    const key = JSON.stringify([ids, [...extra.entries()].map(([id, list]) => [id, [...new Set(list)].sort()]).sort()]);
+    if (!chains && this.balances && key === this.balancesKey && Date.now() - this.balances.updatedAt < maxAgeMs) return;
+    this.balancesKey = key;
     this.balancesLoading = true;
     this.update();
     void this.wallet
@@ -1089,6 +1088,17 @@ export class AppUi {
       ),
       this.walletHistoryList(),
     );
+  }
+
+  /** Token addresses of the positions per chain (the wallet lists them, the swap offers them). */
+  private positionTokens(): Map<string, string[]> {
+    const extra = new Map<string, string[]>();
+    for (const slot of this.engine?.status().slots ?? []) {
+      const addresses = slot.bot?.position?.tokenAddresses;
+      if (!addresses || !slot.chainId) continue;
+      extra.set(slot.chainId, [...(extra.get(slot.chainId) ?? []), ...addresses]);
+    }
+    return extra;
   }
 
   /** Transfers, swaps and new positions of this wallet from the app, the newest first; a tap opens the explorer. */
@@ -1328,7 +1338,7 @@ export class AppUi {
       };
       add('native', gasSymbol);
       for (const other of this.balances?.tokens ?? []) if (other.chainId === chainId && other.address) add(other.address, other.symbol);
-      for (const address of knownTokens(chainId)) {
+      for (const address of [...(this.positionTokens().get(chainId) ?? []), ...knownTokens(chainId)]) {
         if (seen.has(address) || address === token.address) continue;
         add(address, shortAddress(address));
         void this.wallet
