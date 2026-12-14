@@ -1,14 +1,13 @@
 {
-  "versionCode": 10,
-  "versionName": "1.2.3",
-  "apk": "aero-bot-1.2.3.apk",
-  "size": 1147032,
-  "sha256": "40ca345f6b522f1171b38b84a04ee93f7d69c5a6fa12478cba1593ce3e5a156b",
+  "versionCode": 11,
+  "versionName": "1.2.4",
+  "apk": "aero-bot-1.2.4.apk",
+  "size": 1148788,
+  "sha256": "3775798ae9e7688f98cd2fec051cc3cd8ef8b9911675a36d19354093421c2f6f",
   "minSdk": 26,
   "notes": [
-    "Neue Positionen, die aero.xyz beim Anlegen gleich stakt, erkennt die App jetzt (vorher nur ungestakte).",
-    "Solche Positionen der letzten 7 Tage, die eine ältere Version verpasst hat, holt die App beim Start nach. Ebenso, wenn die App zu war, bevor die Transaktion bestätigt war.",
-    "Sucht häufiger nach Updates: beim Öffnen, alle 5 Minuten solange die App offen ist, und jede Stunde im Hintergrund.",
-    "Die APK trägt die Version im Namen (z. B. aero-bot-1.2.3.apk), damit man sie nicht mit einer älteren Datei verwechselt."
+    "Findet beim Start alle offenen Positionen der Wallet auf allen Chains, gestakte und ungestakte, egal wie alt",
+    "Sucht auch nach dem Schließen des Browsers und übernimmt neue Positionen gleich in die App",
+    "Aus der App entfernte Positionen bleiben draußen, die Suche von Hand zeigt sie trotzdem"
   ]
 }

@@ -1127,11 +1127,11 @@ export class AppUi {
       h(
         'p',
         { class: 'small muted' },
-        'Für Positionen, die du nicht im Browser der App angelegt hast. Die Nummer steht auf aero.xyz bei der Position. Gestakte Positionen findet die Suche nicht, die gehen nur mit Nummer.',
+        'Die App sucht beim Start von selbst alle offenen Positionen der Wallet auf allen Chains, gestakte und ungestakte. Hier geht es von Hand: mit der Nummer von aero.xyz oder über die Suche (sie zeigt auch Positionen, die du aus der App entfernt hast).',
       ),
       h('label', { class: 'field' }, 'Netzwerk', chain),
       h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.add(chain.value, input.value) }, 'Hinzufügen')),
-      h('button', { type: 'button', class: 'link', onclick: () => void this.search() }, 'Ungestakte Positionen der Wallet auf allen Chains suchen'),
+      h('button', { type: 'button', class: 'link', onclick: () => void this.search() }, 'Alle offenen Positionen der Wallet suchen (auch gestakte)'),
     );
     if (this.found?.length) {
       const list = h('div', { class: 'found' });
@@ -1140,7 +1140,7 @@ export class AppUi {
           h(
             'button',
             { type: 'button', class: 'secondary', onclick: () => void this.add(entry.chainId, entry.id) },
-            `${entry.chainName} #${entry.id} ${entry.pair} ${entry.inRange ? '(im Bereich)' : '(außerhalb)'}`,
+            `${entry.chainName} #${entry.id} ${entry.pair} ${entry.inRange ? '(im Bereich)' : '(außerhalb)'}${entry.staked ? ' · gestaked' : ''}`,
           ),
         );
       }
@@ -1170,12 +1170,12 @@ export class AppUi {
 
   private async search(): Promise<void> {
     if (!this.engine) return;
-    this.toast('Suche Positionen der Wallet auf allen Chains …');
+    this.toast('Suche alle offenen Positionen der Wallet auf allen Chains, auch gestakte …');
     try {
       const { found, failed } = await this.engine.findPositions();
       this.found = found;
       if (failed.length) this.toast(`Nicht erreichbar: ${failed.join(', ')}.`, true);
-      else if (!found.length) this.toast('Keine weiteren ungestakten Positionen gefunden.');
+      else if (!found.length) this.toast('Keine weiteren offenen Positionen gefunden.');
     } catch (error) {
       this.toast(errorText(error), true);
     }

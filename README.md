@@ -89,7 +89,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [aero-bot-1.2.3.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.3.apk).
+   [aero-bot-1.2.4.apk herunterladen](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.2.4.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Im Repository liegt sie unter `release/`, zusammen mit
    `aero-bot.apk` (immer die neueste Version, gleiche Datei) und den Prüfsummen in `aero-bot.apk.sha256`.
@@ -159,8 +159,8 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
 - Transaktionen, die fehlschlagen würden, bietet die App gar nicht erst an.
 - **Neue Position:** Sobald die Transaktion bestätigt ist, nimmt die App die Position von selbst auf, auch
   wenn aero.xyz sie im selben Schritt stakt (dann liegt sie nie in der Wallet, sondern gleich im Gauge). War
-  die App zu, bevor die Transaktion bestätigt war, schaut sie beim nächsten Start noch einmal nach (die
-  Browser-Transaktionen der letzten 7 Tage aus dem Protokoll). Nach dem
+  die App zu, bevor die Transaktion bestätigt war, findet sie die Position beim nächsten Start über die
+  Suche nach allen offenen Positionen (siehe unten). Nach dem
   Schließen des Browsers (✕ oder Zurück) fragt sie, wie der Bot die Position verwalten soll: **Automatisch**
   oder **Nur beobachten**, Range beim Rebalance **wie jetzt** oder eine andere Breite (±0,5 / 1,5 / 3,5 / 10 %
   oder eigene Werte), Erträge staken oder nicht, wie oft compoundet wird. „Übernehmen“, und bei
@@ -172,11 +172,22 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
 
 ### Positionen und Modus
 
-Positionen, die du im Browser der App anlegst, kommen von selbst (siehe oben). Ältere Positionen oder solche,
-die du mit MetaMask angelegt hast, fügst du unter **„Vorhandene Position hinzufügen“** hinzu: Netzwerk wählen,
-die Nummer eintragen (sie steht auf aero.xyz bei der Position, z. B. `#12345`) und „Hinzufügen“. Danach
-fragt die App wie oben, wie der Bot sie verwalten soll. Ungestakte Positionen findet auch „Ungestakte
-Positionen der Wallet auf allen Chains suchen“. Du kannst beliebig viele Positionen hinzufügen, auch auf
+Die App sucht bei jedem Start und nach dem Schließen des Browsers **alle offenen Positionen der Wallet auf
+allen Chains**, egal wie alt und egal, wo sie angelegt wurden (im Browser der App, mit MetaMask, mit einer
+anderen Wallet derselben Seed-Phrase): die ungestakten in der Wallet und die gestakten in den Gauges aller
+Aero-Pools. Positionen ohne Liquidität (geschlossen) zeigt sie nicht. Jede neue Position übernimmt sie in
+die App, im Modus „Nur beobachten“, und fragt wie oben, wie der Bot sie verwalten soll.
+
+- Entfernst du eine Position aus der App, bleibt sie draußen und kommt beim nächsten Start nicht wieder.
+  „Alle offenen Positionen der Wallet suchen (auch gestakte)“ listet sie trotzdem, zum erneuten Hinzufügen.
+- Von Hand geht es unter **„Vorhandene Position hinzufügen“**: Netzwerk wählen, die Nummer eintragen (sie
+  steht auf aero.xyz bei der Position, z. B. `#12345`) und „Hinzufügen“.
+- Ist eine Chain beim Suchen nicht erreichbar, steht das im Protokoll, und die App sucht beim nächsten Start
+  dort noch einmal. Die erste Suche auf einer Chain dauert etwas länger, danach merkt sich die App die Pools.
+- Alte Aerodrome- oder Velodrome-Positionen (nicht der neue Aero-Vertrag) findet die App nicht. Sie lassen
+  sich auf aero.xyz migrieren, danach findet die App sie.
+
+Du kannst beliebig viele Positionen hinzufügen, auch auf
 verschiedenen Chains. Jede hat einen eigenen **Modus**:
 
 - **Aus:** Der Bot lässt sie in Ruhe.
@@ -466,7 +477,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 
 | Meldung | Was tun |
 |---|---|
-| „Keine Position gefunden“ | Nummer der Position angeben. Gestakte Positionen findet die automatische Suche nicht (am Rechner nur mit `POOL_ADRESSE`). |
+| „Keine Position gefunden“ | Nummer der Position angeben. In der App findet die Suche alle offenen Positionen, auch gestakte. Am Rechner findet die automatische Suche gestakte nur mit `POOL_ADRESSE`. |
 | „Mehrere Positionen gefunden“ | Die gewünschte Nummer als `POSITION_ID` eintragen. |
 | „Position … gibt es im Aero-Position-Manager nicht“ | Alte Aerodrome-/Velodrome-Position: zuerst auf aero.xyz migrieren. Oder das Netzwerk bzw. die `RPC_URL` gehört zur falschen Chain. |
 | „gehört nicht zur Wallet“ | Der Schlüssel gehört zu einem anderen Konto als die Position. |
@@ -475,7 +486,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Die Transaktion würde fehlschlagen“ | Die Chain lehnt sie ab, meist fehlt Gas-Guthaben auf dieser Chain oder ein Token. Es wurde nichts gesendet. |
 | Keine Benachrichtigung nach einem Rebalance | Auf der Übersicht steht dann „Benachrichtigungen sind aus“: „Benachrichtigungen erlauben“ tippen. Sonst in den Android-Einstellungen der App unter Benachrichtigungen „Meldungen“ einschalten. |
 | „Update fehlgeschlagen“ / Prüfsumme passt nicht | GitHub liefert kurz nach einer neuen Version manchmal noch die alte Datei aus. Ein paar Minuten warten und noch einmal „Jetzt aktualisieren“. |
-| Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, die App einmal ganz schließen und neu öffnen (sie prüft dann die Browser-Transaktionen nochmal), sonst unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. Bis Version 1.2.2 erkannte die App Positionen nicht, die aero.xyz beim Anlegen gleich stakt; ab 1.2.3 holt sie die der letzten 7 Tage nach. |
+| Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, die App einmal ganz schließen und neu öffnen (sie prüft dann die Browser-Transaktionen nochmal), sonst unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. Ab Version 1.2.4 findet die App beim Start alle offenen Positionen der Wallet, gestakte und ungestakte, egal wie alt. Fehlt eine trotzdem: im Protokoll nach „Positionssuche“ schauen (RPC der Chain unter Einstellungen → Netzwerke einstellen ändern). |
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
 | „Rebalance angehalten“ | Nach 5 Fehlern in Folge stoppt der Bot (fehlgeschlagene Transaktionen, Ablehnungen der Chain). Häufigste Ursache: kein ETH mehr für Gas. Ursache beheben und neu starten bzw. in der App „Fortsetzen“, er macht an derselben Stelle weiter. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |

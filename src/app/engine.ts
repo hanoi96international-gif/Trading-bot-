@@ -2,16 +2,16 @@
 // each chain has its own connection and its own nonce sequence of the one wallet.
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
 import { Contract, type JsonRpcApiProvider, Wallet, formatEther, getAddress, parseEther } from 'ethers';
-import { ERC20_ABI, FACTORY_ABI, POOL_ABI, POSITION_MANAGER_ABI } from '../abis.ts';
+import { POSITION_MANAGER_ABI } from '../abis.ts';
 import { Chain, SendLock, describeError } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { type Config, ConfigError } from '../config.ts';
-import { isInRange } from '../math.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlValue, sumProfitAndLoss } from '../pnl.ts';
 import { type AprView, type BotStatus, Rebalancer } from '../rebalancer.ts';
 import { StateStore } from '../state.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
+import { type ScanCache, scanOpenPositions } from './scan.ts';
 import {
   type AppSettings,
   type ContractSettings,
@@ -153,7 +153,13 @@ export interface FoundPosition {
   id: string;
   pair: string;
   inRange: boolean;
+  /** In a gauge (earns AERO) instead of in the wallet. */
+  staked: boolean;
 }
+
+/** Positions the user removed from the app: the search at the start does not bring them back. */
+const HIDDEN_KEY = 'ausgeblendet';
+const scanKey = (chainId: string) => `positionssuche-${chainId}`;
 
 /** Connection to one chain. Created on first use, connected when a check needs it. */
 interface Connection {
@@ -409,6 +415,7 @@ export class Engine {
     this.slots.set(settings.id, slot);
     this.opts.settings.slots.push(settings);
     this.saveSettings();
+    this.setHidden([`${chainId}:${positionId}`], false);
     this.opts.log.flush();
     this.wake();
     return this.status().slots.find((entry) => entry.id === settings.id)!;
@@ -451,6 +458,10 @@ export class Engine {
     if (!force && this.slotRebalanceOpen(slot)) {
       throw new ValidationError('Während eines Rebalance oder Compound kann die Position nicht entfernt werden. Lass ihn erst fertig laufen.');
     }
+    this.setHidden(
+      this.slotTokenIds(slot).map((tokenId) => `${slot.settings.chainId}:${tokenId}`),
+      true,
+    );
     this.slots.delete(id);
     this.opts.settings.slots = this.opts.settings.slots.filter((entry) => entry.id !== id);
     this.saveSettings();
@@ -550,15 +561,17 @@ export class Engine {
   }
 
   /**
-   * Positions of the wallet with liquidity that are not staked (staked ones belong to the gauge), on all chains.
-   * `failed`: chains that could not be asked.
+   * All open positions of the wallet (with liquidity) that the app does not manage yet, on all chains, however
+   * old: in the wallet and staked in any gauge of Aero. `failed`: chains that could not be read completely.
    */
   async findPositions(): Promise<{ found: FoundPosition[]; failed: string[] }> {
     const found: FoundPosition[] = [];
     const failed: string[] = [];
     for (const chainId of knownChainIds(this.opts.settings)) {
       try {
-        found.push(...(await this.findOn(chainId)));
+        const { positions, unread } = await this.findOn(chainId);
+        found.push(...positions);
+        if (unread) failed.push(chainLabel(chainId));
       } catch {
         failed.push(chainLabel(chainId));
       }
@@ -566,7 +579,7 @@ export class Engine {
     return { found, failed };
   }
 
-  private async findOn(chainId: string): Promise<FoundPosition[]> {
+  private async findOn(chainId: string): Promise<{ positions: FoundPosition[]; unread: number }> {
     const conn = this.connection(chainId);
     // connecting replaces the provider of the bots: never in the middle of a cycle
     if (!conn.provider) {
@@ -574,46 +587,50 @@ export class Engine {
         if (!conn.provider) await this.connect(conn);
       });
     }
-    const provider = conn.provider!;
-    const npm = new Contract(this.opts.contracts.positionManager, POSITION_MANAGER_ABI, provider);
-    const count = Number(await npm.balanceOf(this.address));
-    if (!count) return [];
-    const factory = new Contract(getAddress(await npm.factory()), FACTORY_ABI, provider);
-    const symbols = new Map<string, string>();
-    const symbol = async (address: string) => {
-      if (!symbols.has(address)) {
-        let text = `${address.slice(0, 6)}…`;
-        try {
-          text = await new Contract(address, ERC20_ABI, provider).symbol();
-        } catch {
-          // token without string symbol
-        }
-        symbols.set(address, text);
-      }
-      return symbols.get(address)!;
-    };
-    const found: FoundPosition[] = [];
-    // every rebalance leaves an empty NFT behind: look at the newest first (they are appended at the end)
-    for (let index = count - 1; index >= Math.max(0, count - 100); index--) {
-      const tokenId: bigint = await npm.tokenOfOwnerByIndex(this.address, index);
-      if (this.manages(chainId, tokenId.toString())) continue;
-      const position = await npm.positions(tokenId);
-      if (position.liquidity === 0n) continue;
-      const pool = new Contract(
-        getAddress(await factory.getPool(position.token0, position.token1, position.tickSpacing)),
-        POOL_ABI,
-        provider,
-      );
-      const slot0 = await pool.slot0();
-      found.push({
+    const storage = this.opts.platform.storage;
+    let cache: ScanCache | undefined;
+    try {
+      cache = JSON.parse(storage.get(scanKey(chainId)) ?? 'null') ?? undefined;
+    } catch {
+      cache = undefined;
+    }
+    const result = await scanOpenPositions(conn.provider!, this.opts.contracts.positionManager, this.address, (id) => this.manages(chainId, id), cache);
+    try {
+      storage.set(scanKey(chainId), JSON.stringify(result.cache));
+    } catch {
+      // only a cache
+    }
+    return {
+      positions: result.positions.map((position) => ({
         chainId,
         chainName: chainLabel(chainId),
-        id: tokenId.toString(),
-        pair: `${await symbol(getAddress(position.token0))}/${await symbol(getAddress(position.token1))}`,
-        inRange: isInRange(Number(slot0.tick), Number(position.tickLower), Number(position.tickUpper)),
-      });
+        id: position.tokenId,
+        pair: position.pair,
+        inRange: position.inRange,
+        staked: position.staked,
+      })),
+      unread: result.unread,
+    };
+  }
+
+  /** True if the user removed this position from the app (the search at the start leaves it out). */
+  isHidden(chainId: string, positionId: string): boolean {
+    return this.hidden().includes(`${chainId}:${positionId}`);
+  }
+
+  private hidden(): string[] {
+    try {
+      const list = JSON.parse(this.opts.platform.storage.get(HIDDEN_KEY) ?? '[]') as unknown;
+      return Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : [];
+    } catch {
+      return [];
     }
-    return found;
+  }
+
+  private setHidden(keys: string[], hide: boolean): void {
+    const list = this.hidden().filter((entry) => !keys.includes(entry));
+    if (hide) list.push(...keys);
+    this.opts.platform.storage.set(HIDDEN_KEY, JSON.stringify(list.slice(-500)));
   }
 
   // ---------------------------------------------------------------- cycle

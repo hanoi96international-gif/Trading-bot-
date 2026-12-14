@@ -95,7 +95,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     syncBackground();
     if (settings.running) driver.trigger();
     // after the first check has the chains connected
-    setTimeout(() => void recheckBrowserTransactions(), 5000);
+    setTimeout(() => void recheckBrowserTransactions().then(() => findAndAdopt()), 5000);
     return engine;
   };
 
@@ -121,6 +121,10 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       await driver?.stop();
       engine?.stop();
       for (const slot of settings.slots) platform.storage.remove(stateKey(slot.id));
+      // what belonged to this wallet: removed positions, looked-at browser transactions
+      platform.storage.remove('ausgeblendet');
+      platform.storage.remove(CHECKED_KEY);
+      checkedTx.length = 0;
       settings.slots = [];
       save();
       log.clear();
@@ -209,6 +213,61 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     }
   };
 
+  /**
+   * All open positions of the wallet on all chains, staked or not, however old: the ones the app does not
+   * manage yet come in (mode "Nur beobachten") and the dialog asks how the bot should manage them. Positions
+   * the user removed from the app stay out (the search on the tab "Positionen" still lists them).
+   */
+  let finding: Promise<void> | undefined;
+  let findAgain = false;
+  const findAndAdopt = (): Promise<void> => {
+    if (finding) {
+      // asked again while a search runs (the browser was closed meanwhile): once more afterwards
+      findAgain = true;
+      return finding;
+    }
+    finding = (async () => {
+      const current = engine;
+      if (!current) return;
+      const { found, failed } = await current.findPositions();
+      const added: string[] = [];
+      for (const entry of found) {
+        if (engine !== current || current.isHidden(entry.chainId, entry.id) || current.manages(entry.chainId, entry.id)) continue;
+        try {
+          const slot = await current.addPosition(entry.chainId, entry.id);
+          added.push(`${entry.pair} #${entry.id} (${entry.chainName}${entry.staked ? ', gestaked' : ''})`);
+          ui.newPosition(slot.id);
+        } catch (error) {
+          log.push('warnung', undefined, `Gefundene Position #${entry.id} (${entry.chainName}) nicht übernommen: ${errorText(error)}`);
+        }
+      }
+      if (added.length) {
+        log.push('info', undefined, `Positionen der Wallet gefunden und übernommen: ${added.join(', ')}.`);
+        platform.toast(
+          added.length === 1
+            ? `Position ${added[0]} gefunden und in die App übernommen.`
+            : `${added.length} Positionen gefunden und in die App übernommen.`,
+        );
+      }
+      if (failed.length) {
+        log.push('warnung', undefined, `Positionssuche: ${failed.join(', ')} nicht vollständig erreichbar. Nächster Versuch beim nächsten Start.`);
+      }
+      log.flush();
+    })()
+      .catch((error) => {
+        log.push('warnung', undefined, `Positionssuche fehlgeschlagen: ${errorText(error)}`);
+        log.flush();
+      })
+      .finally(() => {
+        finding = undefined;
+        if (findAgain) {
+          findAgain = false;
+          void findAndAdopt();
+        }
+      });
+    return finding;
+  };
+
   const walletRequest = (id: number, origin: string, text: string) => {
     let request: { id?: unknown; method?: unknown; params?: unknown } = {};
     try {
@@ -256,7 +315,11 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     onResume: () => ui.update(true),
     onBack: () => ui.back(),
     walletRequest,
-    onBrowserClosed: () => ui.browserClosed(),
+    onBrowserClosed: () => {
+      ui.browserClosed();
+      // whatever was opened or staked on aero.xyz, however it got there
+      void findAndAdopt();
+    },
     onUpdate: () => ui.updateChanged(),
   };
   window.addEventListener('error', (event) => {

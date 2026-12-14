@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Contract, JsonRpcProvider, MaxUint256, type Signer, type Wallet, getAddress, parseUnits, verifyMessage } from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
+import { MULTICALL3_CREATION_CODE } from './multicall3.ts';
+import { MULTICALL3 } from '../src/app/scan.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WEB = join(ROOT, 'dist', 'web');
@@ -48,6 +50,12 @@ for (let i = 0; ; i++) {
 
 const d = await deployAero(RPC);
 const provider = d.provider;
+// Multicall3 at its usual address, as on the real chains: the app's search reads in bundles through it
+{
+  const created = await (await d.deployer.sendTransaction({ data: MULTICALL3_CREATION_CODE })).wait();
+  await provider.send('anvil_setCode', [MULTICALL3, await provider.getCode(created!.contractAddress!)]);
+  assert.notEqual(await provider.getCode(MULTICALL3), '0x', 'Multicall3 da');
+}
 const { pool, gauge, token0, token1 } = await createPool(d, d.weth, d.usdc, 100, 3000);
 // AERO/USDC pool, so the bot can swap rewards when it compounds
 const aeroPool = await createPool(d, d.aero, d.usdc, 200, 1);
@@ -888,15 +896,18 @@ ok('Update: „Nach Updates suchen“ findet Version 9.9.0, Karte mit Neuerungen
 
 // ================================================================== restart of the app
 console.log('\n=== Neustart der App (Prozess beendet, Alarm startet sie neu) ===');
-// meanwhile aero.xyz minted and staked a position in one step, and the app missed it (an older version, or the
-// app was closed before the transaction was mined): only its log knows the transaction
-const missedSpot = await tick();
-const missedParams = {
-  token0: await token0.getAddress(),
-  token1: await token1.getAddress(),
+// meanwhile, out of the app's sight:
+// - aero.xyz minted and staked a position in one step and the app missed it: only its log knows the transaction
+// - a position minted and staked for the wallet long ago, not in the log (e.g. with MetaMask)
+// - an old unstaked position of the wallet
+// - and the user removes position #zapId from the app: it must not come back by itself
+const restartSpot = await tick();
+const zapParams = (width: number) => ({
+  token0: zapToken0,
+  token1: zapToken1,
   tickSpacing: 100,
-  tickLower: Math.floor((missedSpot - 3000) / 100) * 100,
-  tickUpper: Math.floor((missedSpot + 3000) / 100) * 100,
+  tickLower: Math.floor((restartSpot - width) / 100) * 100,
+  tickUpper: Math.floor((restartSpot + width) / 100) * 100,
   amount0Desired: amounts('0.1', '300')[0],
   amount1Desired: amounts('0.1', '300')[1],
   amount0Min: 0n,
@@ -904,13 +915,36 @@ const missedParams = {
   recipient: bot.address,
   deadline: 2n ** 40n,
   sqrtPriceX96: 0n,
+});
+const zapToken0 = await token0.getAddress();
+const zapToken1 = await token1.getAddress();
+const zapMint = async (width: number) => {
+  const receipt = await (await (zap.connect(bot) as Contract).mintAndStake(zapParams(width), gaugeAddress)).wait();
+  for (const log of receipt!.logs) {
+    if (log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n) {
+      return { id: BigInt(log.topics[3]!), hash: receipt!.hash as string };
+    }
+  }
+  throw new Error('keine Position angelegt');
 };
-const missedReceipt = await (await (zap.connect(bot) as Contract).mintAndStake(missedParams, gaugeAddress)).wait();
-let missedId = 0n;
-for (const log of missedReceipt!.logs) {
-  if (log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n) missedId = BigInt(log.topics[3]!);
-}
-assert.equal(await gauge.stakedContains(bot.address, missedId), true);
+const missed = await zapMint(3000);
+const oldStaked = await zapMint(4000);
+const oldUnstaked = await mint(
+  bot,
+  [token0, token1],
+  100,
+  Math.floor((restartSpot - 5000) / 100) * 100,
+  Math.floor((restartSpot + 5000) / 100) * 100,
+  amounts('0.1', '300'),
+);
+for (const id of [missed.id, oldStaked.id]) assert.equal(await gauge.stakedContains(bot.address, id), true);
+assert.equal(getAddress(await d.npm.ownerOf(oldUnstaked)), bot.address);
+
+await gotoTab('Positionen');
+const removedCard = page.locator('section.position', { hasText: `#${zapId}` });
+await removedCard.getByRole('button', { name: 'Entfernen' }).click();
+await page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click();
+await until('entfernt', async () => !JSON.parse((await storage()).einstellungen!).slots.some((slot: any) => slot.positionId === zapId.toString()), 30);
 const slotsBeforeRestart = JSON.parse((await storage()).einstellungen!).slots.length;
 assert.ok((await storage()).protokoll, 'Protokoll im Speicher');
 // the log line as the browser writes it, then the app process ends
@@ -927,14 +961,29 @@ await page
     fake.protokoll = JSON.stringify(entries);
     localStorage.setItem('__fake', JSON.stringify(fake));
     location.reload();
-  }, missedReceipt!.hash)
+  }, missed.hash)
   .catch(() => undefined);
 await page.waitForLoadState();
-await page.getByText(`Neue Position #${missedId}`).waitFor({ timeout: 60_000 });
-assert.equal(JSON.parse((await storage()).einstellungen!).slots.length, slotsBeforeRestart + 1, 'verpasste Position übernommen');
-await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
-assert.ok(JSON.parse((await storage())['browser-geprueft']!).includes(missedReceipt!.hash.toLowerCase()), 'nur einmal ausgewertet');
-ok(`Nach dem Neustart: die verpasste, in einem Schritt angelegte und gestakte Position #${missedId} aus dem Protokoll erkannt und übernommen`);
+// one dialog after the other for every position the app found
+const asked: string[] = [];
+for (let i = 0; i < 3; i++) {
+  const setupDialog = page.locator('.dialog', { hasText: 'Wie soll der Bot sie verwalten?' });
+  await setupDialog.waitFor({ timeout: 90_000 });
+  const match = /Neue Position #(\d+)/.exec(await setupDialog.innerText());
+  assert.ok(match, 'Dialog nennt die Nummer');
+  asked.push(match![1]!);
+  await setupDialog.getByRole('button', { name: 'Übernehmen' }).click();
+  await until('Dialog zu', async () => !(await page.locator('.dialog', { hasText: `Neue Position #${match![1]}` }).count()), 10);
+}
+assert.deepEqual(asked.sort(), [missed.id, oldStaked.id, oldUnstaked].map(String).sort(), 'alle drei gefunden');
+const slotsAfterRestart = JSON.parse((await storage()).einstellungen!).slots;
+assert.equal(slotsAfterRestart.length, slotsBeforeRestart + 3, 'gefundene Positionen übernommen');
+assert.ok(!slotsAfterRestart.some((slot: any) => slot.positionId === zapId.toString()), 'die entfernte Position kommt nicht wieder');
+assert.ok(JSON.parse((await storage())['browser-geprueft']!).includes(missed.hash.toLowerCase()), 'Transaktion nur einmal ausgewertet');
+ok(
+  `Nach dem Neustart: alle offenen Positionen der Wallet gefunden und übernommen – die verpasste aus dem Browser (#${missed.id}), ` +
+    `eine alte gestakte (#${oldStaked.id}) und eine alte ungestakte (#${oldUnstaked}); die entfernte #${zapId} bleibt draußen`,
+);
 await gotoTab('Übersicht');
 await page.getByText('Bot im Hintergrund').waitFor();
 assert.equal(await page.locator('label.switch input').first().isChecked(), true, 'Bot läuft nach dem Neustart weiter');
