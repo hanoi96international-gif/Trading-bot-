@@ -39,6 +39,8 @@ import {
   time,
 } from './dom.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, SlotStatus } from './engine.ts';
+import { type IconName, icon } from './icons.ts';
+import { logParts } from './log-text.ts';
 import type { PoolFinder } from './pool-finder.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount } from './wallet-home.ts';
 import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
@@ -57,14 +59,16 @@ const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
 const AERO_URL = 'https://aero.xyz';
 
 type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'verlauf' | 'einstellungen';
-const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
-  { id: 'start', label: 'Übersicht', icon: '🏠' },
-  { id: 'positionen', label: 'Aero', icon: '💧' },
-  { id: 'dexe', label: 'DEXe', icon: '🦄' },
-  { id: 'pools', label: 'Pools', icon: '🔎' },
-  { id: 'verlauf', label: 'Verlauf', icon: '🕘' },
-  { id: 'einstellungen', label: 'Einstellungen', short: 'Optionen', icon: '⚙️' },
+const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
+  { id: 'start', label: 'Übersicht', icon: 'home' },
+  { id: 'positionen', label: 'Aero', icon: 'drop' },
+  { id: 'dexe', label: 'DEXe', icon: 'layers' },
+  { id: 'pools', label: 'Pools', icon: 'search' },
+  { id: 'verlauf', label: 'Verlauf', icon: 'clock' },
+  { id: 'einstellungen', label: 'Einstellungen', short: 'Optionen', icon: 'sliders' },
 ];
+/** Periods of the profit/loss, short for the switch (the engine names them "1 Tag" … "Gesamt"). */
+const PNL_SHORT: Record<string, string> = { '1 Tag': '1T', '1 Woche': '1W', '1 Monat': '1M', '1 Jahr': '1J', Gesamt: 'Gesamt' };
 /** Start of the warning before something stops an open rebalance or compound; the caller says until when. */
 const OPEN_OPERATION_WARNING =
   'Gerade läuft ein Rebalance oder Compound. Er bleibt dann an dieser Stelle stehen: schon abgezogene Token liegen im Wallet,';
@@ -129,6 +133,10 @@ export class AppUi {
   private balancesLoading = false;
   /** Chains whose balances the overview reads (those with positions, Base, and every chain a balance was found on). */
   private readonly walletChains = new Set<string>(['8453']);
+  /** Period of the profit/loss of all positions on the overview. */
+  private pnlPeriod = 'Gesamt';
+  /** Protocol: everything, or only messages and warnings. */
+  private logImportant = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -322,6 +330,8 @@ export class AppUi {
       settings.intervalSeconds,
       this.found,
       this.logShown,
+      this.logImportant,
+      this.pnlPeriod,
       this.poolSignature(),
       this.balancesSignature(),
       this.hooks.platform.lockStatus(),
@@ -379,9 +389,8 @@ export class AppUi {
           this.notificationCard(),
           this.backgroundCard(status, true),
           this.positionsSummary(status),
-          this.recentCard(status),
-          this.aeroCard(status.slots.length > 0),
           this.totalCard(status),
+          this.recentCard(status),
           this.bestPoolsCard(),
         ];
     }
@@ -427,7 +436,7 @@ export class AppUi {
             'aria-label': tab.label,
             onclick: () => this.showTab(tab.id),
           },
-          h('span', { class: 'tab-icon', 'aria-hidden': 'true' }, tab.icon),
+          h('span', { class: 'tab-icon', 'aria-hidden': 'true' }, icon(tab.icon)),
           h('span', { class: 'tab-label', 'aria-hidden': 'true' }, tab.short ?? tab.label),
           attention[tab.id] ? h('span', { class: 'tab-dot' }) : null,
         ),
@@ -452,10 +461,17 @@ export class AppUi {
     };
     const refresh = h(
       'button',
-      { type: 'button', class: 'secondary', disabled: state.loading || !state.supported, onclick: () => void finder.refresh() },
-      state.loading ? 'Lädt …' : 'Aktualisieren',
+      {
+        type: 'button',
+        class: `icon-button${state.loading ? ' spin' : ''}`,
+        title: 'Aktualisieren',
+        'aria-label': 'Aktualisieren',
+        disabled: state.loading || !state.supported,
+        onclick: () => void finder.refresh(),
+      },
+      icon('refresh'),
     );
-    const groups = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Kategorie' });
+    const groups = h('div', { class: 'segmented groups', role: 'group', 'aria-label': 'Kategorie' });
     for (const group of Object.keys(GROUP_NAMES) as PoolGroup[]) {
       groups.appendChild(
         h(
@@ -503,27 +519,30 @@ export class AppUi {
       );
     const botOnly = h('input', { type: 'checkbox', checked: Boolean(filter.botOnly), 'aria-label': 'Nur Pools für den Bot' }) as HTMLInputElement;
     botOnly.addEventListener('change', () => set({ botOnly: botOnly.checked }));
+    const sortNames: Record<PoolSort, string> = {
+      apy: 'APR jetzt',
+      apy30: 'APR Ø 30 Tage',
+      fees: 'nur Gebühren-APR',
+      tvl: 'TVL',
+      volume: 'Volumen 24 h',
+    };
+    const chosen = [
+      filter.chain ?? 'alle Chains',
+      filter.dex ?? 'alle DEXe',
+      `TVL ab ${compactUsd(filter.minTvlUsd ?? 0)}`,
+      `nach ${sortNames[filter.sort ?? 'apy']}`,
+    ].join(' · ');
     return h(
       'section',
       { class: 'card pool-finder' },
-      h(
-        'div',
-        { class: 'row space' },
-        h(
-          'span',
-          { class: 'small muted' },
-          state.updatedAt
-            ? `Stand ${dateTime(state.updatedAt)}${state.checked ? ` · ${num(state.checked, 0)} Pools geprüft` : ''}`
-            : state.loading
-              ? 'Die Pool-Liste wird geladen …'
-              : 'Noch keine Daten.',
-        ),
-        refresh,
-      ),
-      state.error ? h('p', { class: 'warning small' }, state.error) : null,
-      search,
+      h('div', { class: 'finder-top' }, search, refresh),
+      state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
       groups,
-      h(
+      switchRow('Nur Pools, die der Bot verwalten kann', botOnly),
+      this.details(
+        'pool-filter',
+        `Filter: ${chosen}`,
+        h(
         'div',
         { class: 'pool-filters' },
         select('Chain', filter.chain ?? '', [['', 'alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])], (chain) =>
@@ -541,18 +560,21 @@ export class AppUi {
         select(
           'Sortieren',
           filter.sort ?? 'apy',
-          [
-            ['apy', 'APR jetzt'],
-            ['apy30', 'APR Ø 30 Tage'],
-            ['fees', 'nur Gebühren-APR'],
-            ['tvl', 'TVL'],
-            ['volume', 'Volumen 24 h'],
-          ],
+          Object.entries(sortNames) as [string, string][],
           (sort) => set({ sort: sort as PoolSort }),
         ),
+        ),
       ),
-      switchRow('Nur Pools, die der Bot verwalten kann', botOnly),
       this.poolResults(state.pools),
+      h(
+        'p',
+        { class: 'small muted finder-state' },
+        state.updatedAt
+          ? `Stand ${dateTime(state.updatedAt)}${state.checked ? ` · ${num(state.checked, 0)} Pools geprüft · Quelle DefiLlama` : ''}`
+          : state.loading
+            ? 'Die Pool-Liste wird geladen …'
+            : 'Noch keine Daten.',
+      ),
       h(
         'details',
         {},
@@ -704,7 +726,7 @@ export class AppUi {
       { class: 'card' },
       h(
         'div',
-        { class: 'row space' },
+        { class: 'card-head' },
         h('h2', {}, 'Positionen'),
         status.slots.length
           ? h('button', { type: 'button', class: 'link', onclick: () => this.showTab(status.slots.every((slot) => slotDex(slot.settings) !== 'aero') ? 'dexe' : 'positionen') }, 'Alle ansehen')
@@ -717,7 +739,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Noch keine Position. Lege eine im Browser auf aero.xyz an (unten „Öffnen“) oder füge unter „Positionen“ eine vorhandene hinzu.',
+          'Noch keine Position. Lege eine im Browser auf aero.xyz an (oben „aero.xyz“) oder füge im Reiter „Aero“ eine vorhandene hinzu.',
         ),
       );
       return card;
@@ -726,7 +748,7 @@ export class AppUi {
       const view = slot.bot?.position;
       const current = view?.apr?.current;
       const apr = current?.earning === 'aero' ? current.aero : current?.earning === 'gebuehren' ? current.fees : undefined;
-      const value = view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : '';
+      const value = view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : '–';
       card.appendChild(
         h(
           'button',
@@ -734,14 +756,14 @@ export class AppUi {
           h(
             'span',
             { class: 'summary-main' },
-            h('strong', {}, view ? `${view.token0}/${view.token1} ${slot.label}` : slot.label),
-            h('span', { class: 'small muted' }, `${dexLabel(slot)}${slot.chainName} · ${MODE_LABELS[slot.settings.mode]}`),
+            h('strong', {}, view ? `${view.token0}/${view.token1}` : slot.label),
+            h('span', { class: 'small muted' }, [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`, MODE_LABELS[slot.settings.mode]].filter(Boolean).join(' · ')),
           ),
           h(
             'span',
             { class: 'summary-side' },
-            badge(slot),
-            h('span', { class: 'small muted' }, [value, apr !== undefined ? `APR ${percent(apr)}` : ''].filter(Boolean).join(' · ')),
+            h('strong', {}, value),
+            h('span', { class: 'summary-meta' }, apr !== undefined ? h('span', { class: 'small good' }, `APR ${percent(apr)}`) : null, badge(slot)),
           ),
         ),
       );
@@ -764,17 +786,21 @@ export class AppUi {
   }
 
   private historyLine({ pair: pairName, chainName, entry, ended }: HistoryItem): HTMLElement {
-    const pair = pairName ? `${pairName} · ` : '';
+    const kind = entry.staking ? 'stake' : entry.kind;
+    const sign: IconName = entry.staking ? (entry.staking === 'gestaked' ? 'lock' : 'unlock') : entry.kind === 'compound' ? 'plus' : 'rebalance';
+    const ids = entry.kind === 'compound' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`;
+    const range = entry.kind !== 'compound' && entry.priceLower !== undefined ? ` · ${price(entry.priceLower)} – ${price(entry.priceUpper)}` : '';
     return h(
       'li',
-      {},
-      h('span', { class: 'when' }, dateTime(entry.at)),
-      ' ',
-      h('strong', {}, `${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}`),
-      ` ${pair}${chainName}: `,
-      entry.kind === 'compound' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`,
-      entry.kind !== 'compound' && entry.priceLower !== undefined ? ` (${price(entry.priceLower)} – ${price(entry.priceUpper)})` : '',
-      ended ? h('span', { class: 'muted' }, ' · beendet') : null,
+      { class: 'event' },
+      h('span', { class: `event-icon ${kind}` }, icon(sign)),
+      h(
+        'span',
+        { class: 'event-main' },
+        h('strong', {}, `${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}`, pairName ? h('span', { class: 'muted' }, ` · ${pairName}`) : null),
+        h('span', { class: 'small muted' }, `${chainName} · ${ids}${range}${ended ? ' · beendet' : ''}`),
+      ),
+      h('span', { class: 'event-when small muted' }, dateTime(entry.at)),
     );
   }
 
@@ -787,11 +813,11 @@ export class AppUi {
       { class: 'card' },
       h(
         'div',
-        { class: 'row space' },
+        { class: 'card-head' },
         h('h2', {}, 'Zuletzt'),
         h('button', { type: 'button', class: 'link', onclick: () => this.showTab('verlauf') }, 'Ganzer Verlauf'),
       ),
-      h('ul', { class: 'history' }, ...entries.map((item) => this.historyLine(item))),
+      h('ul', { class: 'events' }, ...entries.map((item) => this.historyLine(item))),
     );
   }
 
@@ -802,7 +828,7 @@ export class AppUi {
       { class: 'card' },
       h('h2', {}, 'Rebalances und Compounds'),
       entries.length
-        ? h('ul', { class: 'history' }, ...entries.slice(0, 100).map((item) => this.historyLine(item)))
+        ? h('ul', { class: 'events' }, ...entries.slice(0, 100).map((item) => this.historyLine(item)))
         : h(
             'p',
             { class: 'small muted' },
@@ -858,40 +884,41 @@ export class AppUi {
         },
       );
     });
-    const checked = update?.checkedAt ? ` · zuletzt geprüft ${dateTime(update.checkedAt)}` : '';
+    const checked = update?.checkedAt ? ` · geprüft ${dateTime(update.checkedAt)}` : '';
     return [
       h(
         'section',
-        { class: 'card' },
-        h('h2', {}, 'Bot und Telegram'),
-        h(
-          'p',
-          { class: 'small muted' },
-          `Prüft alle ${num(settings.intervalSeconds, 0)} s, höchstens ${settings.maxRebalancesPerDay || 'beliebig viele'} Rebalances in 24 h. Telegram: ${
-            settings.telegramToken && settings.telegramChatId ? 'eingerichtet' : 'aus'
-          }.`,
+        { class: 'card list-card' },
+        navRow(
+          'bot',
+          'Bot und Telegram',
+          `Prüft alle ${num(settings.intervalSeconds, 0)} s · höchstens ${settings.maxRebalancesPerDay || 'beliebig viele'} Rebalances in 24 h · Telegram ${
+            settings.telegramToken && settings.telegramChatId ? 'an' : 'aus'
+          }`,
+          'Bot und Telegram einstellen',
+          () => this.settingsDialog(),
         ),
-        h('button', { type: 'button', class: 'secondary', onclick: () => this.settingsDialog() }, 'Bot und Telegram einstellen'),
+        navRow(
+          'network',
+          'Netzwerke',
+          'RPC-URL und höchste Gasgebühr je Chain. Eine eigene RPC-URL ist zuverlässiger.',
+          'Netzwerke einstellen',
+          () => this.networksDialog(),
+        ),
       ),
       h(
         'section',
         { class: 'card' },
-        h('h2', {}, 'Netzwerke'),
         h(
-          'p',
-          { class: 'small muted' },
-          'RPC-URL und höchste Gasgebühr je Chain. Eine eigene RPC-URL (Alchemy, QuickNode o. ä.) ist zuverlässiger als die öffentliche.',
+          'div',
+          { class: 'card-head' },
+          h('h2', {}, 'App'),
+          h('span', { class: 'small muted' }, `Version ${this.hooks.platform.appVersion()}`),
         ),
-        h('button', { type: 'button', class: 'secondary', onclick: () => this.networksDialog() }, 'Netzwerke einstellen'),
-      ),
-      h(
-        'section',
-        { class: 'card' },
-        h('h2', {}, 'App'),
         h(
           'p',
           { class: 'small muted' },
-          `Version ${this.hooks.platform.appVersion()}${update?.available ? ` · Version ${update.latestName ?? ''} ist da` : ''}${checked}`,
+          `${update?.available ? `Version ${update.latestName ?? ''} ist da` : 'Updates kommen von GitHub'}${checked}`,
         ),
         update
           ? h(
@@ -925,17 +952,18 @@ export class AppUi {
           'button',
           {
             type: 'button',
-            class: 'link break',
+            class: 'address-row',
             title: 'Adresse kopieren',
             onclick: () => {
               this.hooks.platform.copyText(status.address);
               this.toast('Adresse kopiert.');
             },
           },
-          status.address,
+          h('span', { class: 'mono' }, status.address),
+          icon('copy'),
         ),
-        h('p', { class: 'small muted' }, 'Tippen kopiert die Adresse. Der Schlüssel lässt sich nicht anzeigen.'),
-        removeWallet,
+        h('p', { class: 'small muted' }, 'Tippen kopiert die Adresse. Der Schlüssel liegt verschlüsselt im Android-Keystore und lässt sich nicht anzeigen.'),
+        h('div', { class: 'actions' }, removeWallet),
       ),
     ];
   }
@@ -981,67 +1009,52 @@ export class AppUi {
     const balances = this.balances;
     const rows = h('ul', { class: 'wallet-tokens' });
     for (const token of balances?.tokens ?? []) {
+      const avatar = h('span', { class: 'token-avatar', 'data-initial': token.symbol.replace(/^(W|cb)(?=[A-Z])/, '').slice(0, 1), 'aria-hidden': 'true' });
+      avatar.style.background = tokenColor(token.symbol);
       rows.appendChild(
         h(
           'li',
           { class: 'wallet-token' },
-          h('span', { class: 'wallet-symbol' }, token.symbol, h('span', { class: 'muted small' }, ` · ${chainLabel(token.chainId)}`)),
-          h('span', { class: 'wallet-amount' }, formatAmount(token.amount, token.decimals)),
-          h('span', { class: 'wallet-usd muted' }, token.usd === undefined ? '–' : money(token.usd)),
+          avatar,
+          h('span', { class: 'wallet-symbol' }, h('strong', {}, token.symbol), h('span', { class: 'small muted' }, chainLabel(token.chainId))),
+          h(
+            'span',
+            { class: 'wallet-values' },
+            h('span', { class: 'wallet-usd' }, token.usd === undefined ? '–' : money(token.usd)),
+            h('span', { class: 'wallet-amount small muted' }, formatAmount(token.amount, token.decimals)),
+          ),
         ),
       );
     }
-    const state = this.balancesLoading
-      ? 'Lese Guthaben …'
-      : balances
-        ? `Stand ${time(balances.updatedAt)}${balances.failed.length ? ` · nicht erreichbar: ${balances.failed.join(', ')}` : ''}`
-        : '';
+    const state = this.balancesLoading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : '';
+    const quick = (name: IconName, label: string, onclick: () => void) =>
+      h('button', { type: 'button', class: 'quick', onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     return h(
       'section',
       { class: 'card wallet-card' },
-      h(
-        'div',
-        { class: 'wallet-head' },
-        h('h2', {}, 'Wallet'),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'link',
-            title: 'Adresse kopieren',
-            onclick: () => {
-              this.hooks.platform.copyText(status.address);
-              this.toast('Adresse kopiert.');
-            },
-          },
-          shortAddress(status.address),
-        ),
-      ),
+      h('div', { class: 'wallet-head' }, h('span', { class: 'label' }, 'Guthaben im Wallet'), h('span', { class: 'small muted' }, state)),
       h('div', { class: 'wallet-total' }, balances ? money(balances.totalUsd) : '…'),
-      h('p', { class: 'small muted' }, 'Guthaben im Wallet, ohne die Positionen.'),
+      h('p', { class: 'small muted wallet-note' }, 'ohne die Positionen'),
       h(
         'div',
-        { class: 'actions wallet-actions' },
-        h('button', { type: 'button', class: 'primary', onclick: () => this.receiveDialog(status.address) }, '⬇ Empfangen'),
-        h('button', { type: 'button', class: 'primary', onclick: () => this.sendDialog() }, '⬆ Senden'),
+        { class: 'quick-actions' },
+        quick('down', 'Empfangen', () => this.receiveDialog(status.address)),
+        quick('up', 'Senden', () => this.sendDialog()),
+        quick('globe', 'aero.xyz', () => this.openBrowser()),
       ),
       balances && !balances.tokens.length && !this.balancesLoading
         ? h('p', { class: 'small muted' }, 'Kein Guthaben auf den gelesenen Chains.')
         : rows,
+      balances?.failed.length ? h('p', { class: 'small warning' }, `Nicht erreichbar: ${balances.failed.join(', ')}`) : null,
       h(
-        'div',
-        { class: 'wallet-foot' },
-        h('span', { class: 'small muted' }, state),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'link small',
-            disabled: this.balancesLoading,
-            onclick: () => this.loadBalances(0, knownChainIds(this.hooks.settings)),
-          },
-          'Alle Chains lesen',
-        ),
+        'button',
+        {
+          type: 'button',
+          class: 'link small wallet-more',
+          disabled: this.balancesLoading,
+          onclick: () => this.loadBalances(0, knownChainIds(this.hooks.settings)),
+        },
+        'Alle Chains lesen',
       ),
     );
   }
@@ -1240,14 +1253,9 @@ export class AppUi {
             { class: 'warning small' },
             '⚠ Auf dem Handy ist keine Displaysperre eingerichtet. Richte in den Android-Einstellungen eine PIN, ein Muster oder einen Fingerabdruck ein: erst dann kann die App sich sperren und Überweisungen absichern.',
           ),
-      switchRow('App-Sperre (Fingerabdruck, Gesicht oder PIN)', enabled),
-      h('label', { class: 'field' }, h('span', {}, 'Sperren nach'), timeout),
-      switchRow('Überweisungen, Transaktionen im Browser und „Wallet entfernen“ bestätigen', confirmTx),
-      h(
-        'p',
-        { class: 'small muted' },
-        'Die App sperrt sich beim Öffnen und nach der gewählten Zeit im Hintergrund; der Bot läuft gesperrt weiter. In der Übersicht der zuletzt benutzten Apps zeigt Android bei eingeschalteter Sperre kein Bild der App. Der Schlüssel liegt verschlüsselt im Android-Keystore und lässt sich nicht anzeigen.',
-      ),
+      switchRow('App-Sperre', enabled, 'Fingerabdruck, Gesicht oder PIN beim Öffnen. Der Bot läuft gesperrt weiter.'),
+      h('label', { class: 'field inline' }, h('span', {}, 'Sperren nach'), timeout),
+      switchRow('Transaktionen bestätigen', confirmTx, 'Überweisungen, Transaktionen im Browser und „Wallet entfernen“ nur mit Fingerabdruck oder PIN.'),
     );
   }
 
@@ -1255,26 +1263,27 @@ export class AppUi {
     const chains = h('div', { class: 'chains' });
     for (const chain of status.chains) {
       const state = chain.connected ? 'ok' : chain.error ? 'bad' : 'idle';
+      const gas = chain.balance === undefined ? '' : `, ${amount(Number(chain.balance))} ${chain.gasSymbol} für Gas`;
       chains.appendChild(
         h(
           'span',
-          { class: 'chain', title: chain.error ?? (chain.connected ? 'verbunden' : 'verbindet …') },
+          { class: `chain ${state}`, title: `${chain.error ?? (chain.connected ? 'verbunden' : 'verbindet …')}${gas}` },
           h('span', { class: `dot ${state}` }),
-          `${chain.name}${chain.balance === undefined ? '' : ` · ${amount(Number(chain.balance))} ${chain.gasSymbol}`}`,
+          chain.name,
         ),
       );
     }
     return h(
       'header',
-      { class: 'top' },
-      brand('Conan Money'),
+      { class: 'top home' },
       h(
         'div',
-        { class: 'sub' },
+        { class: 'top-row' },
+        brand('Conan Money'),
         h(
           'button',
           {
-            class: 'link',
+            class: 'address-pill',
             type: 'button',
             title: 'Adresse kopieren',
             onclick: () => {
@@ -1283,10 +1292,10 @@ export class AppUi {
             },
           },
           shortAddress(status.address),
+          icon('copy'),
         ),
-        status.chains.length ? null : h('span', { class: 'muted' }, 'noch keine Position'),
       ),
-      status.chains.length ? chains : null,
+      status.chains.length ? chains : h('p', { class: 'small muted' }, 'noch keine Position'),
       status.networkError ? h('p', { class: 'error small' }, `Netzwerk: ${status.networkError}`) : null,
     );
   }
@@ -1397,14 +1406,10 @@ export class AppUi {
         'p',
         { class: 'small muted' },
         hasPositions
-          ? 'Im Browser der App bist du auf app.uniswap.org mit dieser Wallet angemeldet. Neue V3-Positionen, die du dort anlegst, erscheinen hier von selbst.'
-          : `Lege im Browser der App auf app.uniswap.org eine V3-Position an (${chains.join(', ')}). Du bist dort mit dieser Wallet angemeldet; die Position erscheint danach hier und der Bot rebalanced und compoundet sie wie bei Aero.`,
+          ? 'Neue V3-Positionen, die du dort mit dieser Wallet anlegst, erscheinen hier von selbst.'
+          : `Lege im Browser der App auf app.uniswap.org eine V3-Position an (${chains.join(', ')}). Sie erscheint danach hier, und der Bot rebalanced und compoundet sie wie bei Aero.`,
       ),
-      h(
-        'p',
-        { class: 'small muted' },
-        'Uniswap-Pools haben kein Gauge: die Position verdient Handelsgebühren, Staken gibt es nicht. Nur V3-Positionen; V4 kommt später.',
-      ),
+      h('p', { class: 'small muted' }, 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren. Nur V3, V4 kommt später.'),
     );
   }
 
@@ -1422,8 +1427,8 @@ export class AppUi {
         'p',
         { class: 'small muted' },
         hasPositions
-          ? 'Im Browser der App bist du mit dieser Wallet angemeldet. Neue Positionen, die du dort anlegst, erscheinen hier von selbst.'
-          : 'Lege deine Position im Browser der App auf aero.xyz an (Base, Ethereum, Robinhood Chain und alle anderen Aero-Chains). Du bist dort mit dieser Wallet angemeldet; die Position erscheint danach hier und du stellst ein, wie der Bot sie rebalanced.',
+          ? 'Neue Positionen, die du dort mit dieser Wallet anlegst, erscheinen hier von selbst.'
+          : 'Lege deine Position im Browser der App auf aero.xyz an (Base und alle anderen Aero-Chains). Sie erscheint danach hier, und du stellst ein, wie der Bot sie verwaltet.',
       ),
     );
   }
@@ -1480,14 +1485,13 @@ export class AppUi {
       const missing = permissions.filter((entry) => !entry.ok && entry.label !== 'Benachrichtigungen');
       return h(
         'section',
-        { class: 'card' },
-        switchRow('Bot im Hintergrund', running),
-        h(
-          'p',
-          { class: 'small muted' },
+        { class: `card bot-card${settings.running ? ' on' : ''}` },
+        switchRow(
+          'Bot im Hintergrund',
+          running,
           settings.running
-            ? `Prüft alle ${num(settings.intervalSeconds, 0)} s über WLAN oder mobile Daten, auch bei geschlossener App. Letzte Prüfung: ${time(status.lastCycleAt)}.`
-            : 'Aus: es wird nichts geprüft und nichts gesendet. Die Anzeige liest nur die Daten.',
+            ? `Aktiv, auch bei geschlossener App · prüft alle ${num(settings.intervalSeconds, 0)} s · zuletzt ${time(status.lastCycleAt)}`
+            : 'Aus: es wird nichts geprüft und nichts gesendet.',
         ),
         ...missing.map((entry) => permissionRow(entry.label, entry.ok, entry.action, entry.run)),
       );
@@ -1519,12 +1523,7 @@ export class AppUi {
       );
     }
     append(card, [
-      switchRow('Handy wach halten', awake),
-      h(
-        'p',
-        { class: 'small muted' },
-        'Reagiert auch im Tiefschlaf sofort, braucht aber deutlich mehr Akku. Ohne: im Tiefschlaf prüft Android eventuell nur alle 10–15 Minuten.',
-      ),
+      switchRow('Handy wach halten', awake, 'Reagiert auch im Tiefschlaf sofort, braucht aber mehr Akku. Ohne: im Tiefschlaf prüft Android eventuell nur alle 10–15 Minuten.'),
       this.details(
         'hersteller',
         'Hinweis für Xiaomi, Samsung, Huawei, Oppo …',
@@ -1542,21 +1541,51 @@ export class AppUi {
   private totalCard(status: EngineStatus): HTMLElement | null {
     const total = status.total;
     if (!total) return null;
+    const list = total.pnl ?? [];
+    const chosen = list.find((entry) => entry.label === this.pnlPeriod) ?? list[list.length - 1];
+    const cls = chosen ? (chosen.amount > 0 ? 'good' : chosen.amount < 0 ? 'bad' : '') : '';
     const parts = [
       `Wert jetzt ${money(total.value)}`,
       `${total.positions} ${total.positions === 1 ? 'Position' : 'Positionen'}`,
       total.ended ? `dazu ${total.ended} beendete` : '',
     ].filter(Boolean);
+    const periods = h('div', { class: 'segmented pnl-periods', role: 'group', 'aria-label': 'Zeitraum' });
+    for (const entry of list) {
+      periods.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: entry === chosen ? 'active' : '',
+            'aria-label': entry.label,
+            onclick: () => {
+              this.pnlPeriod = entry.label;
+              this.render(true);
+            },
+          },
+          PNL_SHORT[entry.label] ?? entry.label,
+        ),
+      );
+    }
     return h(
       'section',
-      { class: 'card' },
-      h('h2', {}, 'Gewinn/Verlust aller Positionen'),
-      h('p', { class: 'small muted' }, parts.join(' · ')),
-      pnlTable(total.pnl, total.unit, total.ended > 0),
+      { class: 'card pnl-card' },
+      h('div', { class: 'card-head' }, h('h2', {}, 'Gewinn/Verlust'), h('span', { class: 'small muted' }, 'aller Positionen')),
+      chosen
+        ? h(
+            'div',
+            { class: 'pnl-hero' },
+            h('span', { class: `pnl-big ${cls}` }, money(chosen.amount, total.unit ?? 'USD', true)),
+            h('span', { class: `pnl-pct ${cls}` }, percent(chosen.percent, true)),
+          )
+        : h('p', { class: 'muted' }, 'Noch keine Werte aufgezeichnet.'),
+      chosen?.partial ? h('p', { class: 'small muted' }, `${chosen.label}: die Aufzeichnung ist jünger, also seit ihrem Beginn.`) : null,
+      list.length > 1 ? periods : null,
+      h('p', { class: 'small muted' }, `${parts.join(' · ')}. Mit Kursänderung, Gebühren und Rewards, abzüglich Gas.`),
       total.ended
         ? h(
             'button',
-            { type: 'button', class: 'link', onclick: () => this.showTab('verlauf', 'beendet') },
+            { type: 'button', class: 'link small', onclick: () => this.showTab('verlauf', 'beendet') },
             'Beendete Positionen ansehen',
           )
         : null,
@@ -1622,13 +1651,73 @@ export class AppUi {
   private slotCard(slot: SlotStatus): HTMLElement {
     const bot = slot.bot;
     const view = bot?.position;
-    const title = view ? `${slot.label} · ${view.token0}/${view.token1}` : slot.label;
     const card = h(
       'section',
       { class: 'card position', id: `slot-${slot.id}` },
-      h('div', { class: 'row space' }, h('h2', {}, title), badge(slot)),
-      h('p', { class: 'small muted chain-name' }, `${dexLabel(slot)}${slot.chainName}`),
+      h(
+        'div',
+        { class: 'position-head' },
+        h(
+          'div',
+          { class: 'position-title' },
+          h('h2', {}, view ? `${view.token0}/${view.token1}` : slot.label),
+          h('span', { class: 'small muted' }, [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`].filter(Boolean).join(' · ')),
+        ),
+        badge(slot),
+      ),
     );
+
+    if (slot.ending) {
+      card.appendChild(
+        h(
+          'p',
+          { class: 'alert warn' },
+          `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus (frühestens ${time(slot.ending.removeAfter)}). ` +
+            `Auf der Chain ändert das nichts.${view ? ' Die Zahlen unten sind der letzte bekannte Stand.' : ''}`,
+        ),
+      );
+    }
+    if (slot.error) card.appendChild(h('p', { class: 'alert bad' }, slot.error));
+    if (bot?.paused) card.appendChild(h('p', { class: 'alert bad' }, `Angehalten: ${bot.paused}`));
+    if (slot.lastError) card.appendChild(h('p', { class: 'alert warn small' }, slot.lastError));
+    if (bot?.rebalance) {
+      const rb = bot.rebalance;
+      card.appendChild(
+        h(
+          'p',
+          { class: 'progress' },
+          `${rb.staking ? (rb.staking === 'staken' ? 'Staken' : 'Entstaken') : rb.kind === 'compound' ? 'Compound' : 'Rebalance'} läuft seit ${time(rb.startedAt)}: ${rb.stepName}`,
+          rb.retryAt ? ` (Pause bis ${time(rb.retryAt)})` : '',
+          rb.pendingTx?.startsWith('https://') ? this.linkButton(rb.pendingTx, 'Transaktion ansehen') : null,
+        ),
+      );
+    }
+
+    if (view && bot) {
+      const worth = valueOf(view);
+      const apr = view.apr;
+      const current = apr?.current;
+      const earning = current?.earning === 'aero' ? current.aero : current?.earning === 'gebuehren' ? current.fees : current ? 0 : undefined;
+      append(card, [
+        h(
+          'div',
+          { class: 'position-hero' },
+          h('div', { class: 'stat' }, h('span', { class: 'label' }, 'Wert'), h('strong', { class: 'stat-big' }, money(worth.total, worth.unit))),
+          h(
+            'div',
+            { class: 'stat end' },
+            h('span', { class: 'label' }, apr ? 'APR live' : 'APR'),
+            h('strong', { class: `stat-big${earning ? ' good' : ''}` }, apr ? percent(earning) : '…'),
+            current?.perDayUsd !== undefined && current.earning !== 'nichts'
+              ? h('span', { class: 'small muted' }, `≈ ${money(current.perDayUsd)} pro Tag`)
+              : null,
+          ),
+        ),
+        this.rangeBox(slot, view),
+      ]);
+    } else if (!slot.error && !slot.ending) {
+      card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
+    }
 
     const modes = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Modus' });
     for (const mode of ['aus', 'beobachten', 'automatisch'] as const) {
@@ -1664,62 +1753,46 @@ export class AppUi {
         ),
       );
     }
-    card.appendChild(modes);
-
-    if (slot.ending) {
-      card.appendChild(
-        h(
-          'p',
-          { class: 'warning' },
-          `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus (frühestens ${time(slot.ending.removeAfter)}). ` +
-            `Auf der Chain ändert das nichts.${view ? ' Die Zahlen unten sind der letzte bekannte Stand.' : ''}`,
-        ),
-      );
-    }
-    if (slot.error) card.appendChild(h('p', { class: 'error' }, slot.error));
-    if (bot?.paused) card.appendChild(h('p', { class: 'error' }, `Angehalten: ${bot.paused}`));
-    if (slot.lastError) card.appendChild(h('p', { class: 'warning small' }, slot.lastError));
-    if (bot?.rebalance) {
-      const rb = bot.rebalance;
-      card.appendChild(
-        h(
-          'p',
-          { class: 'progress' },
-          `${rb.staking ? (rb.staking === 'staken' ? 'Staken' : 'Entstaken') : rb.kind === 'compound' ? 'Compound' : 'Rebalance'} läuft seit ${time(rb.startedAt)}: ${rb.stepName}`,
-          rb.retryAt ? ` (Pause bis ${time(rb.retryAt)})` : '',
-          rb.pendingTx?.startsWith('https://') ? this.linkButton(rb.pendingTx, 'Transaktion ansehen') : null,
-        ),
-      );
-    }
+    card.appendChild(h('div', { class: 'position-section' }, h('span', { class: 'label' }, 'Modus'), modes));
 
     if (view && bot) {
       append(card, [
+        this.earningsBox(slot, view, bot),
+        this.compoundRow(slot, bot),
         h(
           'div',
-          { class: 'grid' },
-          kv('Preis', `${price(view.price)} ${view.token1} je ${view.token0}`),
-          kv('Range jetzt', `${price(view.range.priceLower)} – ${price(view.range.priceUpper)}`),
-          kv('Status', view.empty ? 'leer' : view.inRange ? 'im Bereich' : 'außerhalb der Range'),
-          dexInfo(slotDex(slot.settings)).gauges
-            ? kv(
-                'Gestaked',
-                view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge',
+          { class: 'sections' },
+          this.details(
+            `wert-${slot.id}`,
+            'Zusammensetzung des Werts',
+            valueBlock(view),
+            h(
+              'div',
+              { class: 'grid' },
+              kv('Preis', `${price(view.price)} ${view.token1} je ${view.token0}`),
+              kv('Status', view.empty ? 'leer' : view.inRange ? 'im Bereich' : 'außerhalb der Range'),
+              dexInfo(slotDex(slot.settings)).gauges
+                ? kv('Gestaked', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge')
+                : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
+              view.penaltyEndBlock ? kv('Mindest-Stakezeit bis', `Block ${view.penaltyEndBlock}`) : null,
+              bot.gasEth ? kv('Gas bisher', `${amount(bot.gasEth)} ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}`) : null,
+            ),
+          ),
+          view.pnl?.length
+            ? this.details(`pnl-${slot.id}`, `Gewinn/Verlust (${view.unit === 'USD' ? 'US-Dollar' : view.unit})`, pnlTable(view.pnl, view.unit))
+            : null,
+          bot.history.length
+            ? this.details(
+                `verlauf-${slot.id}`,
+                'Verlauf',
+                h('ul', { class: 'events' }, ...bot.history.slice(0, 10).map((entry) => this.historyLine({ chainName: slot.chainName, entry }))),
               )
-            : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
-          view.penaltyEndBlock ? kv('Mindest-Stakezeit bis', `Block ${view.penaltyEndBlock}`) : null,
+            : null,
         ),
-        valueBlock(view),
-        this.aprBlock(slot, view, bot),
-        this.rangeBlock(slot, view),
-        this.compoundBlock(slot, bot),
-        view.pnl?.length ? h('h3', {}, `Gewinn/Verlust (${view.unit === 'USD' ? 'US-Dollar' : view.unit})`) : null,
-        view.pnl?.length ? pnlTable(view.pnl, view.unit) : null,
       ]);
-    } else if (!slot.error && !slot.ending) {
-      card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
     }
 
-    const actions = h('div', { class: 'actions' });
+    const actions = h('div', { class: 'actions position-actions' });
     if (slot.error || bot?.paused) {
       actions.appendChild(
         h('button', { type: 'button', class: 'primary', onclick: () => this.act(() => this.engine!.resume(slot.id), 'Fortgesetzt.') }, 'Fortsetzen'),
@@ -1771,28 +1844,53 @@ export class AppUi {
       ),
     );
     card.appendChild(actions);
-
-    if (bot?.history.length) {
-      const list = h('ul', { class: 'history' });
-      for (const entry of bot.history.slice(0, 10)) {
-        list.appendChild(
-          h(
-            'li',
-            {},
-            `${dateTime(entry.at)} ${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}: `,
-            entry.kind === 'compound' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`,
-            entry.kind !== 'compound' && entry.priceLower !== undefined ? ` (${price(entry.priceLower)} – ${price(entry.priceUpper)})` : '',
-          ),
-        );
-      }
-      card.appendChild(this.details(`verlauf-${slot.id}`, 'Verlauf', list));
-    }
     return card;
   }
 
-  private aprBlock(slot: SlotStatus, view: PositionView, bot: BotStatus): HTMLElement {
+  /** The range as a bar: where the price is between the bounds, and the range the bot uses at the next rebalance. */
+  private rangeBox(slot: SlotStatus, view: PositionView): HTMLElement {
+    const lower = view.range.priceLower;
+    const upper = view.range.priceUpper;
+    const where = upper > lower ? (view.price - lower) / (upper - lower) : 0.5;
+    const marker = h('span', { class: 'range-marker' });
+    // CSSOM, not a style attribute: the page's CSP allows no inline styles
+    marker.style.left = `${Math.min(100, Math.max(0, where * 100))}%`;
+    const state = view.empty ? 'empty' : view.inRange ? 'in' : 'out';
+    const range = slot.settings.range;
+    const next =
+      range.art === 'manuell'
+        ? `manuell: −${num(range.unten)} % / +${num(range.oben)} % um den Preis`
+        : `wie beim Start: ±${num(view.start?.percent ?? view.next.below)} % um den Preis`;
+    return h(
+      'div',
+      { class: 'range-box' },
+      h(
+        'div',
+        { class: 'range-head' },
+        h('span', { class: 'label' }, 'Range'),
+        h('span', { class: 'small' }, `${price(view.price)} ${view.token1} je ${view.token0}`),
+      ),
+      h('div', { class: `range-track ${state}`, role: 'img', 'aria-label': `Preis ${price(view.price)} in der Range ${price(lower)} bis ${price(upper)}` }, marker),
+      h('div', { class: 'range-ends small muted' }, h('span', {}, price(lower)), h('span', {}, price(upper))),
+      h(
+        'div',
+        { class: 'range-next' },
+        h(
+          'span',
+          { class: 'small' },
+          h('span', { class: 'muted' }, 'Beim Rebalance: '),
+          next,
+          h('span', { class: 'muted' }, ` (jetzt ${price(view.next.priceLower)} – ${price(view.next.priceUpper)})`),
+        ),
+        h('button', { type: 'button', class: 'small-button', onclick: () => this.rangeDialog(slot) }, 'Range & APR'),
+      ),
+    );
+  }
+
+  /** What the position earns: AERO rewards when staked or trading fees, both APRs on the switch between them. */
+  private earningsBox(slot: SlotStatus, view: PositionView, bot: BotStatus): HTMLElement | null {
     const apr = view.apr;
-    const refresh = h('button', { type: 'button', class: 'icon', title: 'APR neu lesen', 'aria-label': 'APR neu lesen' }, '↻');
+    const refresh = h('button', { type: 'button', class: 'icon', title: 'APR neu lesen', 'aria-label': 'APR neu lesen' }, icon('refresh'));
     refresh.addEventListener('click', async () => {
       refresh.disabled = true;
       refresh.classList.add('spin');
@@ -1803,55 +1901,36 @@ export class AppUi {
       }
       this.render(true);
     });
-    if (!apr) {
-      return h(
-        'div',
-        { class: 'block apr' },
-        h('div', { class: 'row space' }, h('h3', {}, 'APR'), refresh),
-        h('p', { class: 'muted' }, 'Wird gelesen …'),
-        apr === undefined && !dexInfo(slotDex(slot.settings)).gauges ? null : this.stakeSwitch(slot, view, bot),
-      );
-    }
-    const cell = (label: string, value: number | undefined, active: boolean) =>
-      h(
-        'div',
-        { class: `apr-cell${active ? ' active' : ''}` },
-        h('span', { class: 'label' }, label),
-        h('strong', {}, value === undefined ? '–' : percent(value)),
-        active ? h('span', { class: 'label' }, 'verdient gerade') : null,
-      );
-    const current = apr.current;
-    return h(
+    const current = apr?.current;
+    const foot = h(
       'div',
-      { class: 'block apr' },
-      h('div', { class: 'row space' }, h('h3', {}, 'APR live'), h('span', { class: 'small muted row' }, `Stand ${clock(apr.updatedAt)}`, refresh)),
-      apr.feesOnly
-        ? h('div', { class: 'apr-cells' }, cell('Handelsgebühren', current.fees, current.earning === 'gebuehren'))
-        : h(
-            'div',
-            { class: 'apr-cells' },
-            cell(`${apr.rewardSymbol}-Rewards (gestaked)`, current.aero, current.earning === 'aero'),
-            cell('Gebühren (ungestaked)', current.fees, current.earning === 'gebuehren'),
-          ),
+      { class: 'apr-foot' },
       h(
-        'p',
+        'span',
         { class: 'small muted' },
-        current.earning === 'nichts'
-          ? 'Die Position verdient gerade nichts (außerhalb der Range oder leer).'
-          : `Verdient gerade ${current.earning === 'aero' ? `${apr.rewardSymbol}-Rewards` : 'Handelsgebühren'}${
-              current.perDayUsd !== undefined ? `, etwa ${money(current.perDayUsd)} pro Tag` : ''
-            }.${apr.windowHours ? ` Gemessen über die letzten ${num(apr.windowHours, 1)} h.` : ''}`,
+        !apr
+          ? 'APR wird gelesen …'
+          : current?.earning === 'nichts'
+            ? 'Verdient gerade nichts (außerhalb der Range oder leer).'
+            : `${apr.windowHours ? `Gemessen über ${num(apr.windowHours, 1)} h · ` : ''}Stand ${clock(apr.updatedAt)}`,
       ),
-      apr.feesOnly ? null : this.stakeSwitch(slot, view, bot),
-      ...apr.notes.map((note) => h('p', { class: 'small muted' }, note)),
+      refresh,
     );
-  }
-
-  /** Switch between staked (rewards of the gauge) and unstaked (trading fees). */
-  private stakeSwitch(slot: SlotStatus, view: PositionView, bot: BotStatus): HTMLElement {
+    const notes = (apr?.notes ?? []).map((note) => h('p', { class: 'small muted' }, note));
+    const gauges = dexInfo(slotDex(slot.settings)).gauges;
+    if (!gauges || apr?.feesOnly) {
+      return h('div', { class: 'position-section' }, h('span', { class: 'label' }, 'Erträge: Handelsgebühren'), foot, ...notes);
+    }
     const reward = view.rewardSymbol ?? 'AERO';
     if (!view.hasGauge) {
-      return h('p', { class: 'small muted' }, 'Für diesen Pool gibt es kein Gauge: die Position verdient nur Handelsgebühren.');
+      return h(
+        'div',
+        { class: 'position-section' },
+        h('span', { class: 'label' }, 'Erträge'),
+        h('p', { class: 'small muted' }, 'Für diesen Pool gibt es kein Gauge: die Position verdient nur Handelsgebühren.'),
+        foot,
+        ...notes,
+      );
     }
     const switching = bot.rebalance?.staking;
     const wanted = switching ? switching === 'staken' : bot.stakeRequested;
@@ -1859,83 +1938,63 @@ export class AppUi {
     const live = slot.settings.mode === 'automatisch';
     const group = h('div', { class: 'segmented stake-switch', role: 'group', 'aria-label': 'Erträge' });
     for (const stake of [true, false]) {
-      const button = h(
-        'button',
-        {
-          type: 'button',
-          class: target === stake ? 'active' : '',
-          onclick: () => {
-            if (target === stake || bot.rebalance || wanted !== undefined) return;
-            if (slot.settings.mode === 'aus') {
-              this.toast('Die Position ist ausgeschaltet. Wähle erst einen Modus.', true);
-              return;
-            }
-            if (!this.botRunning()) return;
-            this.confirm(
-              stake ? `Jetzt staken (${reward}-Rewards)?` : 'Jetzt entstaken (Gebühren)?',
-              [
-                stake
-                  ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und staket die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
-                  : `Der Bot holt die Position aus dem Gauge. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position Handelsgebühren statt ${reward}-Rewards.`,
-                !stake && view.penaltyEndBlock
-                  ? ` Achtung: die Mindest-Stakezeit läuft bis Block ${view.penaltyEndBlock}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
-                  : '',
-                stake ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstaked, verliert die Rewards seitdem.' : '',
-                ' Dafür sind ein paar Transaktionen nötig (Gas).',
-                slot.settings.stake !== 'auto' ? ' Die Einstellung „Erträge“ für den nächsten Rebalance wird angepasst.' : '',
-                live ? '' : ' Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
-              ].join(''),
-              stake ? 'Staken' : 'Entstaken',
-              () => this.act(() => this.engine!.requestStake(slot.id, stake)),
-            );
+      const value = stake ? current?.aero : current?.fees;
+      group.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `apr-cell${target === stake ? ' active' : ''}`,
+            onclick: () => {
+              if (target === stake || bot.rebalance || wanted !== undefined) return;
+              if (slot.settings.mode === 'aus') {
+                this.toast('Die Position ist ausgeschaltet. Wähle erst einen Modus.', true);
+                return;
+              }
+              if (!this.botRunning()) return;
+              this.confirm(
+                stake ? `Jetzt staken (${reward}-Rewards)?` : 'Jetzt entstaken (Gebühren)?',
+                [
+                  stake
+                    ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und staket die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
+                    : `Der Bot holt die Position aus dem Gauge. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position Handelsgebühren statt ${reward}-Rewards.`,
+                  !stake && view.penaltyEndBlock
+                    ? ` Achtung: die Mindest-Stakezeit läuft bis Block ${view.penaltyEndBlock}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
+                    : '',
+                  stake ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstaked, verliert die Rewards seitdem.' : '',
+                  ' Dafür sind ein paar Transaktionen nötig (Gas).',
+                  slot.settings.stake !== 'auto' ? ' Die Einstellung „Erträge“ für den nächsten Rebalance wird angepasst.' : '',
+                  live ? '' : ' Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
+                ].join(''),
+                stake ? 'Staken' : 'Entstaken',
+                () => this.act(() => this.engine!.requestStake(slot.id, stake)),
+              );
+            },
           },
-        },
-        stake ? `${reward}-Rewards (staken)` : 'Gebühren (entstaken)',
+          h('span', { class: 'apr-name' }, stake ? `${reward}-Rewards (staken)` : 'Gebühren (entstaken)'),
+          h('strong', {}, apr ? percent(value) : '…'),
+        ),
       );
-      group.appendChild(button);
     }
-    const current = view.apr?.current;
-    let hint = '';
+    let state = view.staked ? `Gestaked · verdient ${reward}` : 'Nicht gestaked · verdient Gebühren';
     if (switching || wanted !== undefined) {
-      hint = `${target ? 'Staken' : 'Entstaken'} ${switching ? 'läuft' : 'ist angefordert'} (Fortschritt im Protokoll).`;
+      state = `${target ? 'Staken' : 'Entstaken'} ${switching ? 'läuft' : 'ist angefordert'} (Fortschritt im Protokoll).`;
     } else if (current?.aero !== undefined && current.fees !== undefined) {
       const better = current.aero >= current.fees;
-      if (better !== view.staked) {
-        hint =
-          `${better ? `${reward}-Rewards` : 'Gebühren'} bringen gerade mehr: ${percent(better ? current.aero : current.fees)} ` +
-          `statt ${percent(better ? current.fees : current.aero)} APR.`;
-      }
+      if (better !== view.staked) state += ` · ${better ? `${reward}-Rewards` : 'Gebühren'} bringen gerade mehr`;
     }
     return h(
       'div',
-      { class: 'stake-block' },
+      { class: 'position-section' },
       h('span', { class: 'label' }, 'Erträge'),
       group,
-      hint ? h('p', { class: 'small muted' }, hint) : null,
+      h('p', { class: 'small stake-state' }, state),
+      foot,
+      ...notes,
     );
   }
 
-  private rangeBlock(slot: SlotStatus, view: PositionView): HTMLElement {
-    const range = slot.settings.range;
-    const text =
-      range.art === 'manuell'
-        ? `manuell: −${num(range.unten)} % / +${num(range.oben)} % um den Preis`
-        : `wie beim Start: ±${num(view.start?.percent ?? view.next.below)} % um den Preis`;
-    return h(
-      'div',
-      { class: 'block' },
-      h(
-        'div',
-        { class: 'row space' },
-        h('h3', {}, 'Range beim Rebalance'),
-        h('button', { type: 'button', class: 'small-button', onclick: () => this.rangeDialog(slot) }, 'Range & APR'),
-      ),
-      h('p', {}, text),
-      h('p', { class: 'small muted' }, `Neue Range beim aktuellen Preis: ${price(view.next.priceLower)} – ${price(view.next.priceUpper)} ${view.token1}`),
-    );
-  }
-
-  private compoundBlock(slot: SlotStatus, bot: BotStatus): HTMLElement {
+  private compoundRow(slot: SlotStatus, bot: BotStatus): HTMLElement {
     const compound = bot.compound;
     const next = compound.next && compound.next > Date.now() ? relative(compound.next) : 'fällig';
     const text =
@@ -1944,27 +2003,21 @@ export class AppUi {
         : 'aus';
     return h(
       'div',
-      { class: 'block' },
-      h(
-        'div',
-        { class: 'row space' },
-        h('h3', {}, 'Auto-Compound'),
-        bot.rebalance
-          ? null
-          : h(
-              'button',
-              {
-                type: 'button',
-                class: 'small-button',
-                onclick: () => {
-                  if (this.botRunning()) this.act(() => this.engine!.requestCompound(slot.id));
-                },
+      { class: 'info-row' },
+      h('span', { class: 'info-main' }, h('span', { class: 'label' }, 'Auto-Compound'), h('span', { class: 'small' }, text)),
+      bot.rebalance
+        ? null
+        : h(
+            'button',
+            {
+              type: 'button',
+              class: 'small-button',
+              onclick: () => {
+                if (this.botRunning()) this.act(() => this.engine!.requestCompound(slot.id));
               },
-              'Jetzt compounden',
-            ),
-      ),
-      h('p', {}, text),
-      bot.gasEth ? h('p', { class: 'small muted' }, `Gas bisher: ${amount(bot.gasEth)} ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}`) : null,
+            },
+            'Jetzt compounden',
+          ),
     );
   }
 
@@ -2198,25 +2251,76 @@ export class AppUi {
     const several = status.chains.length > 1;
     const labels = new Map(status.slots.map((slot) => [slot.id, several ? `${slot.label} (${slot.chainName})` : slot.label]));
     // entries of positions that are no longer in the app keep the name they had when written
-    const entries = this.hooks.log.since(0).slice(-this.logShown).reverse();
+    const all = this.hooks.log.since(0);
+    const picked = this.logImportant ? all.filter((entry) => entry.level !== 'info') : all;
+    const entries = picked.slice(-this.logShown).reverse();
+    const filter = h('div', { class: 'segmented compact', role: 'group', 'aria-label': 'Protokoll filtern' });
+    for (const [important, label] of [
+      [false, 'Alles'],
+      [true, 'Wichtiges'],
+    ] as const) {
+      filter.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: this.logImportant === important ? 'active' : '',
+            onclick: () => {
+              this.logImportant = important;
+              this.render(true);
+            },
+          },
+          label,
+        ),
+      );
+    }
+    const list = h('ul', { class: 'log' });
+    let day = '';
+    for (const entry of entries) {
+      const label = dayLabel(entry.at);
+      if (label !== day) {
+        day = label;
+        list.appendChild(h('li', { class: 'log-day' }, label));
+      }
+      list.appendChild(this.logLine(entry, labels));
+    }
     return h(
       'section',
       { class: 'card' },
-      h('h2', {}, 'Protokoll'),
-      h('p', { class: 'small muted' }, 'Jeder Schritt des Bots und des Browsers, das Neueste oben.'),
-      h('ul', { class: 'log' }, ...entries.map((entry) => logLine(entry, labels))),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'link',
-          onclick: () => {
-            this.logShown += 100;
-            this.render(true);
-          },
-        },
-        'Ältere Einträge',
-      ),
+      h('div', { class: 'card-head' }, h('h2', {}, 'Protokoll'), filter),
+      h('p', { class: 'small muted' }, 'Jeder Schritt des Bots und des Browsers, das Neueste oben. Links öffnen die Transaktion im Block-Explorer.'),
+      entries.length ? list : h('p', { class: 'small muted' }, 'Noch keine Einträge.'),
+      picked.length > entries.length
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'link',
+              onclick: () => {
+                this.logShown += 100;
+                this.render(true);
+              },
+            },
+            'Ältere Einträge',
+          )
+        : null,
+    );
+  }
+
+  private logLine(entry: LogEntry, labels: Map<string, string>): HTMLElement {
+    const who = entry.slot ? labels.get(entry.slot) ?? entry.label ?? entry.slot : undefined;
+    const parts = logParts(entry.text).map((part) =>
+      part.kind === 'text'
+        ? part.text
+        : part.kind === 'link'
+          ? h('button', { type: 'button', class: 'link inline', title: part.url, onclick: () => this.hooks.platform.openUrl(part.url) }, part.text, icon('external'))
+          : h('span', { class: 'mono hash', title: part.full }, part.text),
+    );
+    return h(
+      'li',
+      { class: entry.level },
+      h('time', {}, time(entry.at)),
+      h('span', { class: 'log-text' }, who ? h('strong', {}, `${who} `) : null, ...parts),
     );
   }
 
@@ -2793,8 +2897,25 @@ function formatUnitsPlain(value: bigint, decimals: number): string {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
-function switchRow(label: string, input: HTMLInputElement): HTMLElement {
-  return h('label', { class: 'switch' }, h('span', { class: 'big' }, label), input, h('span', { class: 'slider' }));
+/** A row of a settings list that opens a dialog: sign, name, a line about the current setting, arrow. */
+function navRow(name: IconName, title: string, sub: string, label: string, onclick: () => void): HTMLElement {
+  return h(
+    'button',
+    { type: 'button', class: 'nav-row', 'aria-label': label, onclick },
+    h('span', { class: 'nav-icon' }, icon(name)),
+    h('span', { class: 'nav-main' }, h('strong', {}, title), h('span', { class: 'small muted' }, sub)),
+    h('span', { class: 'nav-chevron' }, icon('chevron')),
+  );
+}
+
+function switchRow(label: string, input: HTMLInputElement, sub?: string): HTMLElement {
+  return h(
+    'label',
+    { class: 'switch' },
+    h('span', { class: 'big' }, label, sub ? h('span', { class: 'switch-sub' }, sub) : null),
+    input,
+    h('span', { class: 'slider' }),
+  );
 }
 
 function permissionRow(label: string, ok: boolean, action: string, onClick: () => void): HTMLElement {
@@ -2856,8 +2977,8 @@ function badge(slot: SlotStatus): HTMLElement {
 function readAt(status: EngineStatus): HTMLElement {
   return h(
     'p',
-    { class: 'small muted' },
-    status.lastReadAt ? `Stand ${clock(status.lastReadAt)} · liest alle ${LIVE_MS / 1000} s neu, solange die App offen ist` : 'Wird gelesen …',
+    { class: 'small muted read-at', title: `Liest alle ${LIVE_MS / 1000} s neu, solange die App offen ist.` },
+    status.lastReadAt ? `Stand ${clock(status.lastReadAt)}` : 'Wird gelesen …',
   );
 }
 
@@ -2873,6 +2994,17 @@ interface HistoryItem {
  * Value of the position and what it is made of: tokens in the position, the bot's rest in the wallet (what did
  * not fit yet) and open fees or rewards, each in dollars when prices are known.
  */
+/** Value of the position with the rest in the wallet and the open fees or rewards, in dollars when prices are known. */
+function valueOf(view: PositionView): { total: number; unit: string } {
+  const usd = view.unit === 'USD' && view.usd0 !== undefined && view.usd1 !== undefined;
+  const unit = usd ? 'USD' : view.token1;
+  if (view.totalValue !== undefined && view.unit === unit) return { total: view.totalValue, unit };
+  const worth = (amount0: number, amount1: number) => (usd ? amount0 * view.usd0! + amount1 * view.usd1! : amount0 * view.price + amount1);
+  const rewards = view.staked && usd && view.rewards !== undefined && view.rewardUsd !== undefined ? view.rewards * view.rewardUsd : 0;
+  const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
+  return { total: worth(view.amount0, view.amount1) + worth(view.leftover0, view.leftover1) + fees + rewards, unit };
+}
+
 function valueBlock(view: PositionView): HTMLElement {
   const usd = view.unit === 'USD' && view.usd0 !== undefined && view.usd1 !== undefined;
   const unit = usd ? 'USD' : view.token1;
@@ -2887,7 +3019,7 @@ function valueBlock(view: PositionView): HTMLElement {
   const rest = worth(view.leftover0, view.leftover1);
   const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
   const rewards = view.staked && usd && view.rewards !== undefined && view.rewardUsd !== undefined ? view.rewards * view.rewardUsd : undefined;
-  const total = view.totalValue !== undefined && view.unit === unit ? view.totalValue : inPosition + rest + fees + (rewards ?? 0);
+  const total = valueOf(view).total;
   const share = (value: number) => (total > 0 ? ` · ${percent((value / total) * 100)}` : '');
   const row = (label: string, value: string, detail: string, note?: string) =>
     h(
@@ -2901,8 +3033,7 @@ function valueBlock(view: PositionView): HTMLElement {
   const restShare = total > 0 ? rest / total : 0;
   return h(
     'div',
-    { class: 'block value' },
-    h('div', { class: 'row space' }, h('h3', {}, 'Wert'), h('strong', { class: 'total' }, money(total, unit))),
+    { class: 'value' },
     h(
       'div',
       { class: 'parts' },
@@ -2959,9 +3090,15 @@ function pnlTable(list: PnlValue[] | undefined, unit: string | undefined, withEn
   return table;
 }
 
-function logLine(entry: LogEntry, labels: Map<string, string>): HTMLElement {
-  const who = entry.slot ? labels.get(entry.slot) ?? entry.label ?? entry.slot : undefined;
-  return h('li', { class: entry.level }, h('time', {}, dateTime(entry.at)), ' ', who ? h('strong', {}, `${who} `) : null, entry.text);
+/** "Heute", "Gestern" or the date, above the entries of a day in the protocol. */
+function dayLabel(at: number): string {
+  const day = new Date(at);
+  const today = new Date();
+  const start = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diff = Math.round((start(today) - start(day)) / 86_400_000);
+  if (diff === 0) return 'Heute';
+  if (diff === 1) return 'Gestern';
+  return day.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 /** True while the user types in a field of the page (a new rendering would throw the input away). */
@@ -2983,4 +3120,31 @@ export function errorText(error: unknown): string {
 /** The name of the app with its logo (the photo of Conan) as the heading of a screen. */
 function brand(text: string): HTMLElement {
   return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }), text);
+}
+
+/** Colour of a token's round sign in the wallet list (the usual colours of the big tokens, others from the name). */
+function tokenColor(symbol: string): string {
+  const known: Record<string, string> = {
+    ETH: '#627eea',
+    WETH: '#627eea',
+    USDC: '#2775ca',
+    USDT: '#26a17b',
+    EURC: '#3b6fd8',
+    DAI: '#f4b731',
+    CBBTC: '#f7931a',
+    WBTC: '#f7931a',
+    BTC: '#f7931a',
+    AERO: '#1a5cff',
+    VELO: '#e3342f',
+    OP: '#ff0420',
+    ARB: '#28a0f0',
+    XRP: '#4b5563',
+    POL: '#8247e5',
+    BNB: '#f0b90b',
+  };
+  const hit = known[symbol.toUpperCase()];
+  if (hit) return hit;
+  let hash = 0;
+  for (const char of symbol) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  return `hsl(${hash}, 45%, 42%)`;
 }

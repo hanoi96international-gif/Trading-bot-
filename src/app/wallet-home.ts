@@ -133,6 +133,15 @@ export class WalletHome {
       }),
     );
     for (const token of found) if (token) out.push(token);
+    // the gas token is worth what wrapped ETH is worth, where the oracle could not price it directly
+    const gas = out[0];
+    if (gas && gas.address === undefined && gas.usd === undefined) {
+      const wrapped = out.find((token) => token.address && token.usd !== undefined && token.symbol === `W${gas.symbol}`);
+      if (wrapped?.usd !== undefined && wrapped.amount > 0n) {
+        const unit = wrapped.usd / Number(formatUnits(wrapped.amount, wrapped.decimals));
+        gas.usd = Number(formatUnits(gas.amount, 18)) * unit;
+      }
+    }
     return out;
   }
 

@@ -29,9 +29,30 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (14.12.2026, Version 1.5.0)
+## Stand und offene Punkte (14.12.2026, Version 1.6.0)
 
-Veröffentlicht ist **1.5.0** (versionCode 15): nur neuer Name und Logo, sonst wie 1.4.0.
+Veröffentlicht ist **1.6.0** (versionCode 16): neue Optik der ganzen App (Wunsch des Nutzers: „Optik stark
+überarbeiten, teilweise unübersichtlich“). Bot-Kern und Engine unverändert.
+
+- **Design-System** in `web/style.css` (komplett neu): Variablen `--bg`, `--card`, `--card2`, `--card3`, `--accent`,
+  `--good`/`--bad`/`--warn` mit `-soft`, Radius 18/12. Symbole als Inline-SVG aus `src/app/icons.ts` (`icon(name)`),
+  keine Emojis mehr in Leiste und Listen.
+- **Übersicht:** Kopf mit Logo und Adress-Pille (kopiert), Wallet-Karte mit Schnellknöpfen (Empfangen, Senden,
+  aero.xyz) und Token-Avataren, Positionen als Zeilen, Gewinn/Verlust mit Zeitraum-Umschalter (`pnlPeriod`),
+  Verlauf mit Symbolen (`ul.events`). Die aero.xyz-Karte ist nicht mehr auf der Übersicht, nur im Reiter „Aero“.
+- **Positionskarte** (`slotCard`): Kopf, Wert/APR-live-Block, Range-Balken mit Marker (`rangeBox`), Modus,
+  Erträge-Schalter (`earningsBox`), Auto-Compound-Zeile, darunter zugeklappte `<details>`: „Zusammensetzung des
+  Werts“, „Gewinn/Verlust“, „Verlauf“.
+- **Protokoll** (`logCard`/`logLine`): Tage als Überschrift, Filter Alles/Wichtiges (`logImportant`), Text über
+  `src/app/log-text.ts` (Links als „Tx 0x…“, Hashes gekürzt, lange Zahlen gerundet; Tests in `test/log-text.test.ts`).
+- **Pool-Finder:** Suche mit Aktualisieren-Knopf, Gruppen, Schalter „Bot-fähig“ sichtbar, übrige Filter in
+  `details('pool-filter', …)`. **Optionen:** Navigationszeilen „Bot und Telegram“ / „Netzwerke“ (aria-label mit
+  „… einstellen“), Schalter mit Untertitel (`switchRow(label, input, sub)`).
+- Wallet: ETH bekommt den Dollarpreis von WETH, wenn das Orakel das Gas-Token nicht direkt bewerten kann.
+- Tests für 1.6.0: `npm test` (98), `tsc`, `npm run test:app` (58 ✔), `assembleRelease`/`lintRelease` (0 Fehler).
+  `e2e` und `e2e:uniswap` nicht erneut (Bot-Kern unverändert). Nur in Chromium (412 px) geprüft, nicht am Gerät.
+
+Aus 1.5.0: neuer Name und Logo.
 
 - **Name „Conan Money“** (Wunsch des Nutzers): App-Name, Texte, Benachrichtigungen, Wallet-Name nach EIP-6963,
   Telegram-Präfix des Rechner-Bots. **Unverändert und bewusst so:** Paketname `de.aerobot.rebalancer` (sonst kein
@@ -83,7 +104,8 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.5.0 am Handy bestätigen:** App-Icon und Startbildschirm mit Conan, Name „Conan Money“; dazu aus 1.4.0: App-Sperre (Fingerabdruck), Wallet-Karte mit echten Guthaben auf Base, Senden
+1. **1.6.0 am Handy bestätigen:** neue Optik (Rückmeldung des Nutzers einholen, was noch unübersichtlich ist),
+   App-Icon und Startbildschirm mit Conan, Name „Conan Money“; dazu aus 1.4.0: App-Sperre (Fingerabdruck), Wallet-Karte mit echten Guthaben auf Base, Senden
    eines kleinen Betrags, Pool-Finder mit echten Daten. `Yields.java` und `AppLock.java` sind nur im Build und mit
    Platzhaltern geprüft, nicht auf einem echten Gerät.
 2. **Uniswap an einer echten Position prüfen** (zum Beispiel kleine Position auf Base). Lokal mit dem echten
@@ -180,7 +202,8 @@ Release:
   - `state.leftover0/1` ist der eigene Rest des Bots.
   - Jeder Schritt wird gespeichert, ein Absturz mitten im Ablauf ist sicher.
 - `src/app/engine.ts`: mehrere Positionen (Slots), Stake-Schalter (`requestStake`), Compound von Hand, Verlauf.
-- `src/app/ui.ts`: Oberfläche mit 5 Reitern: Übersicht, Positionen, Pools, Verlauf, Einstellungen.
+- `src/app/ui.ts`: Oberfläche mit 6 Reitern: Übersicht, Aero, DEXe, Pools, Verlauf, Optionen. Dazu `icons.ts`
+  (SVG-Symbole), `log-text.ts` (Protokolltext) und `web/style.css` (Design-System).
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
@@ -200,6 +223,8 @@ Release:
 
 - **Kein `increaseStakedLiquidity` beim Aero CLGauge.** Für eine gestakte Position braucht es den Ablauf: entstaken → increase → staken. Beim Entstaken in der Mindest-Stakezeit verfallen Rewards, deshalb wird vorher gewartet.
 - **Nachlegen darf keine zweite Position minten.** `complete('swap')` geht bei `topUps !== undefined` zu `increase`. In `stepMint` gibt es zusätzlich einen Schutz.
+- **Aufgeklappte Abschnitte im App-Test:** Details der Positionskarte (zum Beispiel „Zusammensetzung des Werts“)
+  sind zugeklappte `<details>`. `innerText` enthält ihren Inhalt erst nach `summary` anklicken.
 - **Reiter im App-Test über ihren Namen** (`aria-label`): Der Reiter Einstellungen zeigt sichtbar „Optionen“, der
   Positionen-Reiter heißt „Aero“. `gotoTab('Einstellungen')` und `gotoTab('Aero')`.
 - **`test/aero-abi-snapshot.json` neu erzeugen** nach Änderungen an `src/abis.ts`: `npx tsx e2e/abi-snapshot.ts`

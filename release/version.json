@@ -1,13 +1,15 @@
 {
-  "versionCode": 15,
-  "versionName": "1.5.0",
-  "apk": "aero-bot-1.5.0.apk",
-  "size": 1566795,
-  "sha256": "355709dd162f87ffa1c5dc2a7b62ef1b5ba0511ee0e52b1e0f65a3140f822cd4",
+  "versionCode": 16,
+  "versionName": "1.6.0",
+  "apk": "aero-bot-1.6.0.apk",
+  "size": 1571571,
+  "sha256": "2ab68fd0db51556adeff8d60d0ee4244348ac8f6b758cceb93fece1bfcd29a72",
   "minSdk": 26,
   "notes": [
-    "Neuer Name: Conan Money",
-    "Neues Logo: Conan als App-Icon, in der App und als Wallet-Icon im Browser",
-    "Startbildschirm mit Conan beim Öffnen der App"
+    "Neue Optik: übersichtlichere Übersicht, Positionen, Pools, Verlauf und Einstellungen",
+    "Positionskarte kompakt: Wert und APR oben, Range als Balken, Details zum Aufklappen",
+    "Protokoll lesbar: kurze Transaktions-Links, gerundete Zahlen, nach Tagen",
+    "Pool-Finder: Filter eingeklappt, Suche mit Aktualisieren-Knopf",
+    "Symbole statt Emojis in der Leiste unten"
   ]
 }

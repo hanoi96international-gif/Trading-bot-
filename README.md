@@ -115,7 +115,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.5.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.5.0.apk).
+   [Conan Money herunterladen (aero-bot-1.6.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.6.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -149,7 +149,7 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 
 | Reiter | Was dort steht |
 |---|---|
-| **Übersicht** | Wallet (Guthaben in Dollar, Empfangen, Senden), Gas-Guthaben je Chain, Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Status, Modus, Wert, APR; antippen öffnet die Position), die letzten Rebalances, aero.xyz öffnen, Gewinn/Verlust aller Positionen, der beste Pool je Kategorie |
+| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Guthaben in Dollar, Empfangen, Senden, aero.xyz), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, Status; antippen öffnet die Position), Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
 | **Aero** | jede Aero-Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
 | **DEXe** | Positionen auf anderen DEXen, zuerst Uniswap V3: anlegen auf app.uniswap.org im Browser der App, hinzufügen, suchen (siehe unten) |
 | **Pools** | Pool-Finder: die Pools mit der höchsten APR auf allen EVM-Chains, mit Suche, Filtern und „Bot-fähig“ (siehe unten) |
@@ -158,6 +158,15 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 
 Ein Punkt an einem Reiter zeigt, dass dort etwas zu tun ist (eine angehaltene Position, ein Update, eine
 fehlende Berechtigung). Die Zurück-Taste des Handys führt zur Übersicht.
+
+Seit 1.6.0 ist die Oberfläche aufgeräumt. Jede **Position** zeigt oben das Wichtigste: Wert, APR (grün die, die
+gerade verdient) und ungefähr den Ertrag pro Tag. Darunter steht die Range als Balken mit dem aktuellen Preis,
+dann der Modus, die Wahl zwischen Staken und Gebühren mit beiden APRs und Auto-Compound. Alles Weitere ist
+zugeklappt: „Zusammensetzung des Werts“ (Preis, Status, Mindest-Stakezeit, Gas bisher), „Gewinn/Verlust“ und
+„Verlauf“. Das **Protokoll** im Reiter „Verlauf“ ist nach Tagen gegliedert. „Wichtiges“ blendet die reinen
+Infozeilen aus. Transaktionen erscheinen als kurzer Link („Tx 0x1234…abcd“, antippen öffnet den Block-Explorer),
+lange Zahlen sind gerundet. Im **Pool-Finder** sind die Filter eingeklappt, oben stehen Suche, Gruppen und
+„Nur Pools, die der Bot verwalten kann“.
 
 ### Einrichten
 
@@ -168,7 +177,7 @@ fehlende Berechtigung). Die Zurück-Taste des Handys führt zur Übersicht.
 Ein Netzwerk musst du nicht wählen: Jede Position merkt sich ihre Chain. Auf der Übersicht steht für jede
 Chain mit Position, ob die Verbindung steht und wie viel Gas-Guthaben das Konto dort hat.
 
-**Netzwerke einstellen** (Reiter Einstellungen → „Netzwerke einstellen“): Für jede Chain lässt sich eine eigene
+**Netzwerke einstellen** (Reiter Optionen → „Netzwerke“): Für jede Chain lässt sich eine eigene
 RPC-URL und die höchste Base-Fee eintragen, leer heißt Standard. Ein eigener Zugang von Alchemy, QuickNode
 o. ä. ist zuverlässiger als die öffentlichen. Eigene Adressen müssen mit `https://` beginnen. `http://`
 nimmt die App nur für eine eigene Node im Heimnetz an (z. B. `http://192.168.1.20:8545`), weil sonst jemand
@@ -186,7 +195,7 @@ steht, wenn die App ausweicht.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
-Auf der Übersicht oder im Reiter „Aero“ bei **aero.xyz** auf „Öffnen“ tippen. Es öffnet sich aero.xyz in einem Browser innerhalb
+Auf der Übersicht in der Wallet-Karte auf **aero.xyz** tippen oder im Reiter „Aero“ bei aero.xyz auf „Öffnen“. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
 **Conan Money** (bis 1.4.0 „Aero-Bot“, oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
 aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
@@ -281,7 +290,7 @@ konnte z. B. „Wert 6,38 $“ neben „Bestand ≈ 1,13 $“ stehen.
 
 ### Staken oder Gebühren (ab 1.3.0)
 
-Bei „APR live“ steht der Schalter **„Erträge“**: **AERO-Rewards (staken)** oder **Gebühren (entstaken)**. Daneben
+Unter dem Range-Balken steht der Schalter **„Erträge“**: **AERO-Rewards (staken)** oder **Gebühren (entstaken)**. Daneben
 siehst du die APR beider Wege, und die App sagt, welcher gerade mehr bringt. Ein Tippen auf den anderen Weg fragt
 nach und stellt dann sofort um:
 
@@ -618,7 +627,7 @@ Rebalance offen ist.
 2. Deinem neuen Bot irgendeine Nachricht schicken.
 3. Im Browser `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen (`<TOKEN>` ersetzen).
    Dort steht `"chat":{"id":123456789,...`. Das ist deine **Chat-ID**.
-4. App: Reiter Einstellungen → „Bot und Telegram einstellen“ → Token und Chat-ID eintragen → „Speichern und
+4. App: Reiter Optionen → „Bot und Telegram“ → Token und Chat-ID eintragen → „Speichern und
    Telegram testen“.
    Rechner: beides in die `.env` eintragen (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) und neu starten.
 
@@ -651,7 +660,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Position … gibt es im Aero-Position-Manager nicht“ | Beim Hinzufügen: alte Aerodrome-/Velodrome-Position, zuerst auf aero.xyz migrieren. Oder das Netzwerk bzw. die `RPC_URL` gehört zur falschen Chain. Am Rechner: die Position wurde auf aero.xyz geschlossen, `POSITION_ID` ändern. |
 | „Nicht mehr da“ an einer Position in der App | Die Position wurde auf aero.xyz geschlossen, geleert oder an eine andere Wallet geschickt. Die App nimmt sie nach ein paar Minuten von selbst heraus; sofort geht es mit „Entfernen“. |
 | „gehört nicht zur Wallet“ | Der Schlüssel gehört zu einem anderen Konto als die Position. |
-| „Gas gerade zu teuer“ | Der Bot wartet. Ist das dauerhaft so, die Gas-Grenze erhöhen (`MAX_GASPREIS_GWEI` bzw. in der App unter Einstellungen → Netzwerke einstellen, je Chain). |
+| „Gas gerade zu teuer“ | Der Bot wartet. Ist das dauerhaft so, die Gas-Grenze erhöhen (`MAX_GASPREIS_GWEI` bzw. in der App unter Optionen → Netzwerke, je Chain). |
 | aero.xyz zeigt die Wallet nicht an | Auf aero.xyz „Connect“ antippen und „Conan Money“ oder „Browser Wallet“ wählen. Fehlt beides, den Browser mit ✕ schließen und neu öffnen. |
 | „Die Transaktion würde fehlschlagen“ | Die Chain lehnt sie ab, meist fehlt Gas-Guthaben auf dieser Chain oder ein Token. Es wurde nichts gesendet. |
 | Keine Benachrichtigung nach einem Rebalance | Auf der Übersicht steht dann „Benachrichtigungen sind aus“: „Benachrichtigungen erlauben“ tippen. Sonst in den Android-Einstellungen der App unter Benachrichtigungen „Meldungen“ einschalten. |

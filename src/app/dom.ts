@@ -33,6 +33,7 @@ export interface Attrs {
   'aria-hidden'?: string;
   'aria-selected'?: string;
   'data-id'?: string;
+  'data-initial'?: string;
   onclick?: Handler<MouseEvent>;
   oninput?: Handler;
   onchange?: Handler;

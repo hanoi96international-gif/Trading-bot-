@@ -629,6 +629,8 @@ ok(`Compound: Rewards entstaked, in Pool-Token getauscht, eingezahlt, wieder ges
 // ================================================================== stake switch, value breakdown
 console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
 {
+  // the breakdown of the value opens below the card's key figures
+  await card.locator('summary', { hasText: 'Zusammensetzung des Werts' }).click();
   const cardText = await card.innerText();
   assert.ok(cardText.includes('In der Position'), 'Aufteilung des Werts');
   assert.ok(/In der Position\s*[\d.,]+ (\$|USDC) · [\d,]+ %/.test(cardText), cardText);
@@ -650,7 +652,7 @@ console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
   assert.equal(getAddress(await d.npm.ownerOf(BigInt(s.tokenId))), bot.address, 'Position wieder im Wallet');
   // saved, also after the switch "Bot im Hintergrund" was used (until 1.2.5 such changes were lost at a restart)
   assert.equal(JSON.parse((await storage()).einstellungen!).slots[0].stake, 'nein', 'Einstellung folgt dem Schalter');
-  await until('Karte zeigt entstaked', async () => (await card.innerText()).includes('nein (verdient Gebühren)'), 30);
+  await until('Karte zeigt entstaked', async () => (await card.innerText()).includes('Nicht gestaked · verdient Gebühren'), 30);
   await shot('12-entstaked');
   await card.getByRole('button', { name: 'AERO-Rewards (staken)' }).click();
   await page.getByText('Jetzt staken (AERO-Rewards)?').waitFor();
@@ -667,7 +669,7 @@ console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
   assert.equal(s.history[3].staking, 'gestaked');
   assert.equal(getAddress(await d.npm.ownerOf(BigInt(s.tokenId))), gaugeAddress, 'wieder im Gauge');
   assert.equal(JSON.parse((await storage()).einstellungen!).slots[0].stake, 'ja');
-  await until('Karte zeigt gestaked', async () => (await card.innerText()).includes('ja (verdient AERO)'), 30);
+  await until('Karte zeigt gestaked', async () => (await card.innerText()).includes('Gestaked · verdient AERO'), 30);
   ok('Schalter Erträge: per Tippen entstaked (Gebühren) und wieder gestaked (AERO), Einstellung folgt; Wert mit Aufteilung');
 }
 
@@ -823,7 +825,7 @@ confirms = await page.evaluate(() => (window as any).__confirms);
 assert.equal(confirms[confirms.length - 1].lines[0], `Position #${mintedId} staken`);
 assert.equal(getAddress(await d.npm.ownerOf(mintedId)), gaugeAddress);
 const mintedCard = page.locator('section.position', { hasText: `#${mintedId}` });
-await until('gestaked in der App', async () => (await mintedCard.innerText()).includes('ja (verdient AERO)'), 90);
+await until('gestaked in der App', async () => (await mintedCard.innerText()).includes('Gestaked · verdient AERO'), 90);
 assert.ok(!(await mintedCard.innerText()).includes('Angehalten'), 'der Bot verwaltet sie gestaked weiter');
 ok(`Browser: Position #${mintedId} auf aero.xyz gestaked (Freigabe und Staken im Dialog), die App zeigt sie gestaked und verwaltet sie weiter`);
 
@@ -876,7 +878,7 @@ await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
 await page.getByText(`Neue Position #${zapId}`).waitFor();
 await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
 const zapCard = page.locator('section.position', { hasText: `#${zapId}` });
-await until('gestaked in der App', async () => (await zapCard.count()) === 1 && (await zapCard.innerText()).includes('ja (verdient AERO)'), 90);
+await until('gestaked in der App', async () => (await zapCard.count()) === 1 && (await zapCard.innerText()).includes('Gestaked · verdient AERO'), 90);
 const zapSlot = JSON.parse((await storage()).einstellungen!).slots.find((slot: any) => slot.positionId === zapId.toString());
 assert.equal(zapSlot.mode, 'automatisch');
 ok(`Browser: Position #${zapId} auf aero.xyz in einem Schritt angelegt und gestaked (über einen Hilfsvertrag): die App erkennt sie und verwaltet sie`);
@@ -1309,7 +1311,7 @@ console.log('\n=== Positionen auf aero.xyz geschlossen, geleert, weggeschickt ==
   }
   await shot('11-beendete-positionen');
   await gotoTab('Übersicht');
-  const totalText = await page.locator('section', { hasText: 'Gewinn/Verlust aller Positionen' }).innerText();
+  const totalText = await page.locator('section.pnl-card').innerText();
   assert.match(totalText, /dazu \d+ beendete/, totalText);
   assert.ok(!/(^|\s)[+−]0,00 \$/.test(totalText), `keine „+0,00 $“ bei kleinen Beträgen: ${totalText}`);
   await gotoTab('Aero');
