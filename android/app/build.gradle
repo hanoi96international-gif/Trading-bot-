@@ -11,14 +11,14 @@ if (signingFile.exists()) {
 
 android {
     namespace 'de.aerobot.rebalancer'
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         applicationId 'de.aerobot.rebalancer'
         minSdk 26
-        targetSdk 35
-        versionCode 7
-        versionName '1.2.0'
+        targetSdk 36
+        versionCode 8
+        versionName '1.2.1'
     }
 
     signingConfigs {
@@ -52,7 +52,7 @@ android {
 
 dependencies {
     // message channel and start script for the wallet in the browser (aero.xyz)
-    implementation 'androidx.webkit:webkit:1.15.0'
+    implementation 'androidx.webkit:webkit:1.18.0'
 }
 
 // The page (engine and screens) is built from the TypeScript sources: npm run build:web

@@ -22,7 +22,7 @@ final class Prefs {
     }
 
     static void set(Context context, boolean enabled, boolean keepAwake) {
-        prefs(context).edit().putBoolean("an", enabled).putBoolean("wach", keepAwake).commit();
+        prefs(context).edit().putBoolean("an", enabled).putBoolean("wach", keepAwake).apply();
     }
 
     static boolean notificationsAsked(Context context) {

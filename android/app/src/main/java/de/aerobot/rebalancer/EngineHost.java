@@ -29,7 +29,6 @@ import org.json.JSONObject;
 final class EngineHost {
     static final String TAG = "AeroBot";
     private static final String START_URL = Assets.ORIGIN + "/index.html";
-    private static EngineHost instance;
 
     interface BackResult {
         void done(boolean handled);
@@ -49,12 +48,12 @@ final class EngineHost {
     private ViewGroup frame;
     private final BrowserPane browser = new BrowserPane(this);
 
-    static synchronized EngineHost get(Context context) {
-        if (instance == null) instance = new EngineHost(context.getApplicationContext());
-        return instance;
+    /** The host of the app process (any thread), see {@link AeroApp}. */
+    static EngineHost get(Context context) {
+        return AeroApp.of(context).host();
     }
 
-    private EngineHost(Context app) {
+    EngineHost(Context app) {
         this.app = app;
         storage = new Storage(app);
         vault = new KeyVault(app);

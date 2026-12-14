@@ -140,7 +140,7 @@ final class BrowserPane {
         address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         address.setSingleLine(true);
         address.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        address.setText("🔒 aero.xyz · Wallet der App");
+        address.setText(activity.getString(R.string.browser_address_secure, "aero.xyz"));
         LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         fill.leftMargin = dp(activity, 6);
         bar.addView(close);
@@ -224,7 +224,7 @@ final class BrowserPane {
         String data = message.getData();
         if (data == null || view != web) return;
         if (!mainFrame || !isAero(origin)) {
-            reply.postMessage(error(data, 4100, "Die Wallet gibt es nur auf der Seite von aero.xyz selbst."));
+            post(reply, error(data, 4100, "Die Wallet gibt es nur auf der Seite von aero.xyz selbst."));
             return;
         }
         int id = nextRequest++;
@@ -235,7 +235,12 @@ final class BrowserPane {
     /** Answer of the app page to request `id`. */
     void respond(int id, String answer) {
         JavaScriptReplyProxy reply = replies.remove(id);
-        if (reply != null && web != null) reply.postMessage(answer);
+        if (reply != null && web != null) post(reply, answer);
+    }
+
+    /** The reply channel exists only where the browser is offered at all (see {@link #supported()}). */
+    private static void post(JavaScriptReplyProxy reply, String message) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) reply.postMessage(message);
     }
 
     /** Asks the user about a transaction or signature; the page cannot draw over this dialog. */
@@ -277,7 +282,7 @@ final class BrowserPane {
         }
         if (!warning.isEmpty()) {
             TextView line = new TextView(activity);
-            line.setText("⚠ " + warning);
+            line.setText(activity.getString(R.string.browser_warning, warning));
             line.setTextColor(WARNING);
             line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             line.setPadding(0, dp(activity, 10), 0, 0);
@@ -382,7 +387,9 @@ final class BrowserPane {
         public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
             if (address != null && url != null) {
                 Uri uri = Uri.parse(url);
-                address.setText((isAero(uri) ? "🔒 " : "") + uri.getHost() + " · Wallet der App");
+                String site = uri.getHost() == null ? url : uri.getHost();
+                address.setText(view.getContext().getString(
+                        isAero(uri) ? R.string.browser_address_secure : R.string.browser_address, site));
             }
         }
 

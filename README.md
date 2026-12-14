@@ -106,8 +106,8 @@ den Neuerungen, und ist die App zu, kommt eine Benachrichtigung. „Jetzt aktual
 prüft Größe, Prüfsumme und dass sie mit demselben Schlüssel signiert ist, und öffnet den Android-Installer;
 dort „Aktualisieren“ tippen. Beim ersten Mal fragt Android, ob Aero-Bot Apps installieren darf: **„Aus dieser
 Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Unter Einstellungen → App sucht
-„Nach Updates suchen“ sofort. Version 1.2.0 selbst muss man noch einmal von Hand installieren, ältere
-Versionen kennen diese Funktion noch nicht.
+„Nach Updates suchen“ sofort. Wer noch 1.1.0 oder älter hat, installiert die neue Version einmal von Hand,
+ältere Versionen kennen diese Funktion noch nicht.
 
 ### Aufbau der App
 
@@ -201,7 +201,8 @@ direkt zur passenden Einstellung führt. Fehlt eine, zeigt die Übersicht sie au
 | Benachrichtigungen | Meldungen zu Rebalance, Compound und Fehlern, und die Anzeige des laufenden Dienstes |
 | Akku-Optimierung aus | sonst beendet Android den Bot im Standby |
 | Genaue Weckzeiten | Prüfung pünktlich im Intervall |
-| Handy wach halten (optional) | reagiert auch im Tiefschlaf sofort, braucht aber deutlich mehr Akku |
+| Handy wach halten (optional) | reagiert auch im Tiefschlaf sofort, braucht aber deutlich mehr Akku. Jede Prüfung verlängert es um 2 Stunden: Prüft der Bot nicht mehr, darf das Handy von selbst wieder schlafen |
+| Apps aus dieser Quelle installieren | nur für Updates in der App; Android fragt beim ersten „Jetzt aktualisieren“ |
 
 Bei Xiaomi, Samsung, Huawei, Oppo & Co. zusätzlich in den App-Einstellungen unter Akku „Keine
 Einschränkungen“ wählen und „Autostart“ erlauben, falls es das gibt. Die App braucht Internet über WLAN
@@ -306,7 +307,7 @@ senden“. Telegram brauchst du dafür nicht; wer es einrichtet, bekommt dieselb
 
 ### Selbst bauen
 
-Voraussetzungen: Node.js 20.12 oder neuer, JDK 17 und das Android-SDK (Plattform 35, Build-Tools 35).
+Voraussetzungen: Node.js 20.12 oder neuer, JDK 17 und das Android-SDK (Plattform 36, Build-Tools 35).
 
 ```bash
 git clone https://github.com/hanoi96international-gif/Trading-bot-.git

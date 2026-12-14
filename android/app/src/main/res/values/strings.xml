@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Aero-Bot</string>
+    <!-- address line of the browser: the site, and that the app's wallet answers there -->
+    <string name="browser_address">%1$s · Wallet der App</string>
+    <string name="browser_address_secure">🔒 %1$s · Wallet der App</string>
+    <!-- warning line in the confirm dialog of the browser wallet -->
+    <string name="browser_warning">⚠ %1$s</string>
 </resources>

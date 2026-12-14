@@ -22,6 +22,11 @@ public final class BotService extends Service {
     private static final Object LOCK = new Object();
     private static volatile BotService running;
     private static volatile String text = "Wird gestartet …";
+    /**
+     * "Handy wach halten" holds the processor for this long and renews it after each check (at most every hour):
+     * if the bot stops checking, the phone may sleep again by itself.
+     */
+    private static final long AWAKE_MS = 2 * 60 * 60 * 1000L;
     private PowerManager.WakeLock awake;
     private volatile boolean foreground;
 
@@ -69,6 +74,8 @@ public final class BotService extends Service {
                         .notify(NOTIFICATION_ID, Notifications.service(service, text));
             }
         }
+        BotService service = running;
+        if (service != null) service.applySettings();
     }
 
     @Override
@@ -93,16 +100,22 @@ public final class BotService extends Service {
         return START_STICKY;
     }
 
-    /** "Handy wach halten": the processor stays awake while the bot runs. */
-    void applySettings() {
-        if (Prefs.keepAwake(this)) {
+    /** "Handy wach halten": the processor stays awake while the bot runs (any thread; renews the time). */
+    synchronized void applySettings() {
+        if (Prefs.keepAwake(this) && running == this) {
             if (awake == null) {
                 awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aerobot:wach");
                 awake.setReferenceCounted(false);
-                awake.acquire();
             }
-        } else if (awake != null) {
-            awake.release();
+            awake.acquire(AWAKE_MS);
+        } else {
+            releaseAwake();
+        }
+    }
+
+    private synchronized void releaseAwake() {
+        if (awake != null) {
+            if (awake.isHeld()) awake.release();
             awake = null;
         }
     }
@@ -129,10 +142,7 @@ public final class BotService extends Service {
             running = null;
         }
         getSystemService(NotificationManager.class).cancel(NOTIFICATION_ID);
-        if (awake != null) {
-            awake.release();
-            awake = null;
-        }
+        releaseAwake();
         EngineHost.get(this).destroyIfIdle();
         super.onDestroy();
     }
