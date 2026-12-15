@@ -31,9 +31,15 @@ aktualisieren.
 
 ## Stand und offene Punkte (15.12.2026, Version 1.11.2)
 
-**1.11.2** (versionCode 27) ist auf `main`. Frage des Nutzers mit Screenshot einer gestakten Aero-Position (volatiles
-Paar auf Base, ±1,5 %, frisch rebalanced): „Warum keine Rewards? AERO bleibt 0“. **Vor jedem Push auf main prüfen, ob main
-weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
+**1.11.2** (versionCode 27) ist das aktuelle Release auf `main` (Commit 60d1a21). Danach kamen auf `main` nur
+Commits **ohne neue Version**: efb8a22 („Warnungen beheben“, nur Java-Code) und diese Übergabe.
+`release/version.json` zeigt weiter 1.11.2, die installierten Apps bekommen kein Update; das nächste Release nimmt
+die Änderungen mit. Alles ist gepusht. **Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
+
+Verlauf dieser Session: 1.11.0 („Alles was offen ist umsetzen“), 1.11.1 (Rebalance hing im Hintergrund), 1.11.2
+(Frage mit Screenshot einer gestakten Aero-Position, volatiles Paar auf Base, ±1,5 %, frisch rebalanced: „Warum keine
+Rewards? AERO bleibt 0“), danach „Warnungen beheben“. Dabei hat der Nutzer eine einfarbige Icon-Ebene abgelehnt:
+**„Ich will weiter meine Katze haben“** (siehe Stolpersteine).
 
 ### Inhalt von 1.11.2 (AERO in der Mindest-Stakezeit)
 
@@ -67,22 +73,33 @@ bei kurzlebigen Positionen jedes Mal alles: Auch die neue Position verlässt die
 
 ### Tests für 1.11.2
 
-- `npm test` (182), `tsc`, `npm run e2e` (A–I, S, T, L), `npm run test:app`, `assembleRelease`/`lintRelease`,
-  Zertifikat geprüft. Base-Fork-Vergleich mit `earned()` (Skript danach gelöscht). Nicht am Gerät geprüft.
-- Danach (Auftrag „Warnungen beheben“, ohne neue Version, nur Code): Lint und `javac -Xlint:all` ohne Warnung.
-  `Logos.java` `toLowerCase(Locale.ROOT)`/`String.format(Locale.ROOT, …)`, `AppLock.java` ohne `@TargetApi`
-  (SDK-Prüfung im Helfer) und `createConfirmDeviceCredentialIntent` in einem Helfer mit
-  `@SuppressWarnings("deprecation")`, `Updater.UpdateError` mit `serialVersionUID`, `MonochromeLauncherIcon` per
-  `tools:ignore` (siehe Stolpersteine). Prüfen: Init-Skript im Scratchpad mit
-  `allprojects { tasks.withType(JavaCompile).configureEach { options.compilerArgs += ['-Xlint:all'] } }` dazu nehmen.
+- `npm test` (182), `tsc`, `npm run e2e` (A–I, S, T, L, 44 ✔), `npm run test:app` (86 ✔, Screenshot
+  `4b-gesperrte-rewards.png`), `assembleRelease`/`lintRelease`, Zertifikat geprüft. Base-Fork-Vergleich mit `earned()`
+  (Skript danach gelöscht). Nicht am Gerät geprüft.
+
+### Nach 1.11.2 auf main (Commit efb8a22, ohne neue Version)
+
+Auftrag „Warnungen beheben“: `lintRelease` meldet **0 Warnungen**, `javac -Xlint:all` ebenfalls 0. So halten.
+
+- `Logos.java`: `toLowerCase(Locale.ROOT)` (MIME-Typ) und `String.format(Locale.ROOT, "%02x", …)`.
+- `AppLock.java`: kein `@TargetApi` mehr (`setDeviceCredentialAllowed` prüft `SDK_INT >= 29` selbst);
+  `createConfirmDeviceCredentialIntent` (Android 8/9) im Helfer `confirmCredentialIntent` mit
+  `@SuppressWarnings("deprecation")`.
+- `Updater.UpdateError`: `serialVersionUID`.
+- `MonochromeLauncherIcon`: per `tools:ignore` in `mipmap-anydpi/ic_launcher.xml`, **keine** monochrome Ebene
+  (eine Katzen-Silhouette war kurz drin und ist auf Wunsch des Nutzers wieder raus, nie released).
+- Geprüft: `assembleRelease`/`lintRelease` mit `-Xlint:all` (Init-Skript `xlint.gradle`, siehe „Umgebung
+  einrichten“). Die übrigen Tests nicht erneut (nur Java-Code ohne Verhaltensänderung).
 
 ### Offen nach 1.11.2
 
 0. **Am Handy prüfen (nur der Nutzer):** Karte zeigt nach einem Rebalance „frei ab …“ statt 0 AERO; Protokoll auf
-   „Mindest-Stakezeit … Warten kostet weniger“ bzw. „verfallen beim Rebalance (ca. … AERO)“ achten. Dem Nutzer eine
-   breitere Range für volatile Paare nahelegen (±1,5 % hält dort oft keine 50 min).
+   „Mindest-Stakezeit … Warten kostet weniger“ bzw. „verfallen beim Rebalance (ca. … AERO)“ achten. Dem Nutzer wurde
+   eine breitere Range für das volatile Paar empfohlen (±3 % oder mehr; ±1,5 % hält dort oft keine 50 min).
 1. Aus 1.11.1: Rebalance mit gesperrtem Bildschirm; Protokoll auf „Prüflauf kam seit … nicht weiter“ und „pausiert
    bis …“ achten; ein Protokoll eines Hängers auswerten.
+2. Beim nächsten Release kommt efb8a22 (Warnungen) mit; vorher wie immer alle Tests.
+3. Weiter mit der Liste „Offen, in dieser Reihenfolge“ (unter 1.11.0), sie gilt unverändert.
 
 ### Inhalt von 1.11.1 (Hintergrund)
 
@@ -747,6 +764,13 @@ settingsEvaluated { settings ->
 }
 EOF
 
+# Optional: alle Java-Compiler-Warnungen zeigen (Gradle-Init-Skript, nur im Scratchpad)
+cat > $S/xlint.gradle <<'EOF'
+allprojects {
+    tasks.withType(JavaCompile).configureEach { options.compilerArgs += ['-Xlint:all'] }
+}
+EOF
+
 # Foundry (anvil, forge) und solc 0.7.6 für die lokalen Tests
 mkdir -p $S/tools && cd $S/tools
 curl -sSfL -o foundry.tgz https://github.com/foundry-rs/foundry/releases/download/stable/foundry_stable_linux_amd64.tar.gz && tar xzf foundry.tgz
@@ -779,6 +803,8 @@ FORK_CHAIN=8453 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:vaults   # Base-Fork: Vaults
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
 cd android && /opt/gradle-8.14.3/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
+# Warnungen: android/app/build/reports/lint-results-release.xml muss ohne <issue sein (Stand: 0); javac-Warnungen
+# zusätzlich mit -I $S/xlint.gradle --rerun-tasks (Stand: 0)
 ```
 
 Release:
@@ -812,6 +838,8 @@ Release:
   kann, `isV3Style(dex)` = Pool-Vertrag und V3-Router, `onePoolPerPair(dex)` = Algebra. Pools und Factory **nur über
   `adapter.poolOf`/`adapter.pool`** lesen (Algebra hat `poolByPair` und `globalState`). Slots mit `dex` (Id
   `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/gauge-rewards.ts`: AERO einer gestakten Position ohne die Strafe der Mindest-Stakezeit (`grossRewards`) und
+  die Regel, ob Warten bis zum Ende der Frist lohnt (`penaltyWaitPaysOff`).
 - `src/uniswap-v4.ts`: alles Uniswap-V4-Eigene (PoolKey, Mathe, Calldata für PositionManager und UniversalRouter,
   Lesen über StateView, Permit2, Positionssuche über Transfer-Logs).
 - `src/app/wallet-home.ts`: Guthaben, Preise (`oracle`), Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
@@ -839,6 +867,9 @@ Release:
   („Ich will weiter meine Katze haben“). Die Lint-Warnung `MonochromeLauncherIcon` ist in
   `mipmap-anydpi/ic_launcher.xml` per `tools:ignore` abgeschaltet.
 
+- **`earned()` des Aero-Gauges ist in der Mindest-Stakezeit 0** (zieht die Strafe schon ab). Für die Anzeige und
+  den Betrag, der verfallen würde, `grossRewards` aus `src/gauge-rewards.ts` nehmen; als „lohnt sich“-Prüfung
+  taugt `earned()` dort nicht.
 - **Kein `increaseStakedLiquidity` beim Aero CLGauge.** Für eine gestakte Position braucht es den Ablauf: entstaken → increase → staken. Beim Entstaken in der Mindest-Stakezeit verfallen Rewards, deshalb wird vorher gewartet.
 - **Nachlegen darf keine zweite Position minten.** `complete('swap')` geht bei `topUps !== undefined` zu `increase`. In `stepMint` gibt es zusätzlich einen Schutz.
 - **Aufgeklappte Abschnitte im App-Test:** Details der Positionskarte (zum Beispiel „Zusammensetzung des Werts“)
