@@ -19,6 +19,7 @@ import {
   type AppSettings,
   type ContractSettings,
   type SlotSettings,
+  UnmanageableError,
   ValidationError,
   applyChainPatch,
   applyGlobalPatch,
@@ -498,7 +499,7 @@ export class Engine {
       await slot.bot.init();
     } catch (error) {
       storage.remove(stateKey(settings.id));
-      if (error instanceof ConfigError) throw new ValidationError(error.message);
+      if (error instanceof ConfigError) throw new UnmanageableError(error.message);
       throw new ValidationError(`Position konnte nicht geladen werden: ${describeError(error)}`);
     }
     this.slots.set(settings.id, slot);

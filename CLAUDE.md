@@ -29,9 +29,56 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.8.0)
+## Stand und offene Punkte (15.12.2026, Version 1.9.0)
 
-**1.8.0** (versionCode 19), Wünsche des Nutzers (mit Screenshots von KyberSwap „Earn“): gestakter Betrag im
+**1.9.0** (versionCode 20): Offen #3 aus 1.8.0, **Uniswap V4 im Bot**, dazu die Update-Suche über den neuesten Commit.
+Auftrag des Nutzers: „Alles perfekt implementieren und optimieren“.
+
+- **Kern `src/uniswap-v4.ts`:** PoolKey/`poolIdOf`, TickMath und Liquiditätsrechnung (exakt wie die Verträge),
+  `withdrawData`/`depositData` (PositionManager `modifyLiquidities` mit Actions DECREASE/MINT/INCREASE/SETTLE_PAIR/
+  TAKE_PAIR/CLOSE_CURRENCY/SWEEP/WRAP/UNWRAP), `swapData` (UniversalRouter `execute`: PERMIT2_TRANSFER_FROM/WRAP_ETH/
+  V4_SWAP/UNWRAP_WETH), Klasse `UniswapV4` (StateView `getSlot0`/`getLiquidity`/`getFeeGrowthInside`/
+  `getPositionInfo`, V4Quoter), `candidateKeys`/`keysForPair` (übliche Stufen, eigene Gebühr mit Tick-Spacing
+  Gebühr/50 wie die Uniswap-App), `permit2ApproveData` (Ablauf 7 Tage), `findOwnedPositions`.
+- **Natives ETH wird als WETH gebucht:** WRAP/UNWRAP in derselben Transaktion, jeder Fluss ist ein ERC-20-Transfer,
+  die Buchhaltung des Rebalancers (Rest, Gebühren) bleibt wie bei V3. **Nur Pools ohne Hook**; ETH/WETH-Pools abgelehnt.
+- **Freigaben über Permit2** (`ensureSpender` im Rebalancer, `approveV4` im Trader): Token → Permit2 und Permit2 →
+  PositionManager/UniversalRouter, beides nur in Höhe des Betrags. Der e2e-Test prüft, dass keine Freigabe stehen bleibt.
+- **Rebalancer** (`src/rebalancer.ts`): Zweige `withdrawV4`, `depositV4`, `readPositionV4`, `v4Oracle`; Rechner-Bot
+  `DEX=uniswap-v4`, braucht `POSITION_ID` (V4-Positionen lassen sich nicht über das Wallet aufzählen) und
+  `STATEVIEW_ADRESSE` (in `dexes.ts` für alle Chains hinterlegt). Gebühren-APR über den `FeeGrowthReader`.
+- **`dexAdapter()` wirft jetzt bei unbekanntem DEX** (vorher stiller Rückfall auf Aero). `BOT_DEX_IDS` = aero,
+  uniswap-v3, uniswap-v4, pancake-v3, sushi-v3; `OTHER_DEX_IDS` (Reiter DEXe) mit V4; `BOT_SLUGS` mit `uniswap-v4`.
+  `isV3Style(dex)` trennt V3-Wege (Pool-Vertrag, Router) vom V4-Weg.
+- **App:** Engine findet V4-Positionen über Transfer-Logs (`findOwnedPositions`: erst 500.000 Blöcke, dann die
+  Grenze, die das RPC in seiner Ablehnung nennt, `namedLogLimit`, sonst die nächste kleinere Spanne; 16 Antworten bei
+  weiten, 40 bei engen Spannen; Besitz per `ownerOf` parallel). `findPositions` meldet `partial` → Hinweis „nur die
+  letzten Tage durchsucht … mit Nummer hinzufügen“. Live geprüft: Base 50.000 (über publicnode, mainnet.base.org gibt
+  429 und die App weicht aus), Polygon/OP/BNB 10.000, Arbitrum ≥ 500.000, Unichain 1.000 (≈ 11 h zurück).
+  `PostRpcProvider` übernimmt bei HTTP-4xx die Meldung des RPCs in den Fehler (`rpcErrorMessage`, ohne URL-Pfad).
+- **Trader:** Tauschen direkt in V4-Pools (Quote aller `candidateKeys`, `v4SwapCall` über den UniversalRouter),
+  „Im Bot anlegen“ mit V4 (`locateV4` nimmt den Pool mit der meisten Liquidität, `mintV4` simuliert vor dem Senden),
+  Zap. Pool-Finder: V4 Bot-fähig außer `poolMeta` mit „hook“/„dynamic“; `samePair` setzt natives 0x0 = WETH, damit
+  „Besserer Pool“ auch ETH-Pools von V4 vergleicht. Reiter DEXe: Uniswap V4 mit Hinweis (ohne Hook, ETH, Permit2).
+  Browser-Wallet benennt V4-PositionManager, UniversalRouter und dekodiert `Permit2.approve`.
+- **Updater:** liest erst `api.github.com/repos/…/commits/main` (Accept `application/vnd.github.sha`, 60 Anfragen/h
+  ohne Token), dann `version.json` und APK unter diesem Commit (`raw…/<sha>/release/`, Muster geprüft); ohne Antwort
+  wie bisher `main`. Gilt ab der installierten 1.9.0, das Update auf 1.9.0 selbst kommt noch über den alten Weg.
+- **Tests:** `test/uniswap-v4.test.ts` (Mathe, Calldata, Schlüssel, Suche, `namedLogLimit`), `test/pools.test.ts`
+  (V4 Bot-fähig, Hook nicht, besserer Pool mit nativem ETH), `test/http.test.ts` (4xx-Meldung), ABI-Snapshot mit
+  V4 PositionManager, StateView, V4Quoter, UniversalRouter. `npm run e2e:uniswap-v4` (Port 8551, echte Artefakte aus
+  npm: v4-core 1.0.2, v4-periphery 1.0.3, universal-router 2.0.0, Permit2-Code per `anvil_setCode`): V1 Rebalance mit
+  nativem ETH über das Startkommando, V2 Compound, V3 ERC-20-Pool, V4 Status und Ablehnung ohne POSITION_ID, V5
+  Trader (Tauschen ETH↔USDC, Anlegen in beiden Pools). `npm run e2e:uniswap-v4-fork` (Port 8552, Base-Fork,
+  `E2E_FORK_URL`, Standard mainnet.base.org): echte Verträge und echter ETH/USDC-0,05-%-Pool, Rebalance in einem
+  Lauf, Gas ≈ 0,0008 ETH.
+
+Tests für 1.9.0 (alle grün): `npm test` (132), `tsc`, `npm run e2e` (A–I, S, T), `e2e:uniswap`, `e2e:pancake`,
+`e2e:sushi`, `e2e:uniswap-v4` (V1–V5), `e2e:uniswap-v4-fork`, `npm run test:app` (mit Uniswap V4 im Reiter DEXe),
+`assembleRelease`/`lintRelease` (0 Fehler), Zertifikat geprüft. V4-Adressen auf allen 8 Chains on-chain geprüft
+(PoolManager, WETH, Quotes). Nicht am Gerät und nicht mit einer echten Position des Nutzers geprüft.
+
+Davor **1.8.0** (versionCode 19), Wünsche des Nutzers (mit Screenshots von KyberSwap „Earn“): gestakter Betrag im
 Guthaben, Uniswap V4, Reiter „Bridge“ mit relay.link, Pool-Finder wie KyberSwap, Tauschen und eigene Positionen,
 die rebalanced werden, Logos (der Token „O“ des Nutzers hatte keins), „DEXe weiter ausweiten, alles was geht, die
 App muss ein kompletter Allrounder sein“.
@@ -52,12 +99,10 @@ App muss ein kompletter Allrounder sein“.
   Base on-chain geprüft: kein `factoryV2`, Factory = die des NPM), `SUSHI_V3_ADAPTER`. Browser lässt www.sushi.com zu.
   Rechner-Bot `DEX=sushi-v3`, lokaler Test `npm run e2e:sushi` (Port 8550, Uniswap-Artefakte + v3-periphery
   SwapRouter). Uniswap V3 jetzt auch auf BNB/Polygon/Avalanche, PancakeSwap auf BNB.
-- **`BOT_DEX_IDS`** (`src/dexes.ts`) = aero, uniswap-v3, pancake-v3, sushi-v3: nur diese in Schleifen
-  (Trader, Browser-Wallet, Positionssuche). **`dexAdapter()` fällt sonst still auf den Aero-Adapter zurück**, deshalb
-  darf `uniswap-v4` dort nie hinkommen. `OTHER_DEX_IDS` (Reiter DEXe) ohne V4.
-- **Uniswap V4:** Verträge in `dexes.ts` (PositionManager, StateView, PoolManager, UniversalRouter, Permit2), Pools
-  im Pool-Finder (nicht Bot-fähig), beim Tauschen über KyberSwap nutzbar. **Bot-Verwaltung fehlt** (geplant 1.9.0,
-  siehe Offen).
+- **`BOT_DEX_IDS`** (`src/dexes.ts`): nur diese DEXe in Schleifen (Trader, Browser-Wallet, Positionssuche); seit
+  1.9.0 mit `uniswap-v4`.
+- **Uniswap V4:** Verträge in `dexes.ts` (PositionManager, StateView, PoolManager, UniversalRouter, Permit2); seit
+  1.9.0 im Bot (siehe oben).
 - **Tauschen über KyberSwap** (`src/app/aggregator.ts`, `KyberClient`): `GET /{chain}/api/v1/routes`, dann
   `POST …/route/build`, Header `x-client-id: conan-money`, ohne Schlüssel. `Trader.prepareSwap` fragt direkte Pools
   (alle `BOT_DEX_IDS`) und KyberSwap parallel, nimmt das Bessere; ohne Antwort von KyberSwap nur direkt.
@@ -108,11 +153,10 @@ Test, siehe oben).
 Logos neu erzeugen: `@web3icons/core` von npm entpacken, fehlende Logos als `<SYMBOL>.webp` in einen Ordner, dann
 `node scripts/logos.mjs <paket> <ordner>`.
 
-**Update-Hinweis:** Direkt nach dem Push meldet die App oft noch „neueste Version“ (so beim Nutzer nach 1.7.0).
-`Updater.java` hängt schon seit 1.2.0 `?t=<Zeit>` an (der CDN-Cache wird damit umgangen, `x-cache: MISS`), trotzdem
-liefert raw.githubusercontent.com den Stand von `main` noch einige Minuten alt. Dem Nutzer sagen: nach 5 min „Nach
-Updates suchen“. Abhilfe wäre, über `api.github.com` erst den Commit von `main` zu lesen und `version.json` per
-Commit-Hash zu laden (Limit 60 Anfragen/h ohne Token).
+**Update-Hinweis:** Bis 1.8.0 meldete die App direkt nach dem Push oft noch „neueste Version“, weil
+raw.githubusercontent.com den Stand von `main` einige Minuten alt liefert (trotz `?t=<Zeit>`). Ab 1.9.0 liest der
+Updater erst den Commit von `main` über `api.github.com` und lädt `version.json` und APK unter dem Commit-Hash (siehe
+1.9.0). Für Nutzer mit 1.8.0 oder älter gilt noch: nach 5 min „Nach Updates suchen“.
 
 
 Davor **1.7.0** (versionCode 17): die offenen Punkte 3 und 5 aus 1.6.0 (Wallet ausbauen, Pool-Finder
@@ -229,7 +273,10 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.8.0 am Handy bestätigen:** Gesamtguthaben mit Positionen und gestaktem Anteil, Logos (Token „O“, fehlt noch
+1. **1.9.0 und 1.8.0 am Handy bestätigen:** Uniswap V4: vorhandene V4-Position über „Suchen“ oder die Nummer
+   hinzufügen, eine kleine V4-Position mit „Im Bot anlegen“ (z. B. ETH/USDC 0,05 % auf Base), Rebalance/Compound
+   beobachten, Freigaben (Permit2) im Browser-Dialog; Update-Suche über den Commit (1.9.0 → nächste Version sofort
+   sichtbar?). Aus 1.8.0: Gesamtguthaben mit Positionen und gestaktem Anteil, Logos (Token „O“, fehlt noch
    eins?), Bridge mit einem kleinen Betrag (z. B. 2 USDC Base → Arbitrum), Tauschen eines kleinen Betrags (Weg
    „KyberSwap“ oder Pool), „Im Bot anlegen“ mit „Mit einem anderen Token bezahlen“, Pool-Finder (Auswahl-Chips,
    Favoriten, APR über 7 T/30 T), SushiSwap im Reiter DEXe, Wallet auf BNB Chain/Polygon. Dazu weiter offen aus
@@ -240,12 +287,13 @@ Offen, in dieser Reihenfolge:
    abgeschaltet. Der Nutzer muss bei relay.link einen API-Schlüssel beantragen und unter Optionen → „Bridge (Relay)“
    eintragen (die App nutzt dann `/quote/v3`). `/quote/v3` ist nur mit Fixture-Format getestet (Schritte mit
    `data`/`check` direkt am Schritt), nicht mit echtem Schlüssel.
-3. **Uniswap V4 im Bot (1.9.0):** Adapter und Rebalancer-Weg für den PositionManager (`modifyLiquidities` mit
-   Actions, `StateView` statt `slot0`/`positions`, Permit2, natives ETH, Positionen nicht aufzählbar → über
-   Transfer-Logs finden), zunächst nur Pools ohne Hooks; lokaler Test mit den V4-Artefakten. Danach `uniswap-v4` in
-   `BOT_SLUGS`, `BOT_DEX_IDS`, `OTHER_DEX_IDS`.
-4. **Uniswap, PancakeSwap und SushiSwap an einer echten Position prüfen** (kleine Position auf Base). Lokal mit
-   echtem Bytecode getestet, nicht mit Mainnet-Liquidität.
+3. **Uniswap (V3 und V4), PancakeSwap und SushiSwap an einer echten Position prüfen** (kleine Position auf Base).
+   Lokal mit echtem Bytecode getestet, V4 zusätzlich auf einem Base-Fork im echten Pool, nicht mit dem Wallet des
+   Nutzers.
+4. **Uniswap V4 ausbauen:** Pools mit Hook (nur bekannte, geprüfte Hooks; Hook-Daten und Rückgaben beachten),
+   ETH/WETH-Pools, Permit2-Signaturen (`permit`/`permitBatch` über `multicall` des PositionManagers) statt eigener
+   Freigabe-Transaktionen (spart Gas), Positionssuche über einen Indexer (die öffentlichen RPCs erlauben auf Unichain
+   und Ethereum nur kurze Zeiträume, auf Base etwa zwei Wochen).
 5. **„Die App soll wie meine neue Wallet-App werden“:** Screenshots der Wallet-App des Nutzers fehlen weiter. Noch
    nicht: Verlauf eingehender Überweisungen (bräuchte einen Indexer), weitere Chains (Linea, Scroll, Mantle …: Relay
    und KyberSwap kennen sie, die App noch nicht).
@@ -261,10 +309,13 @@ Hinweis: Für die Session gibt es eine eigene Umgebung „Trading-bot-“. Sie e
 mainnet.optimism.io, bsc/polygon/avalanche-*.publicnode.com, mainnet.unichain.org, dazu yields.llama.fi,
 api.relay.link, aggregator-api.kyberswap.com und die Logo-Seiten (token-icons.llamao.fi, icons.llamao.fi,
 assets.smold.app, coin-images.coingecko.com, assets.relay.link). Node-`fetch` braucht in der Sandbox
-`NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork geht mit
-`anvil --fork-url https://base-rpc.publicnode.com` (mainnet.base.org antwortete beim Fork einmal „block not found“).
+`NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork ging zuletzt nur mit
+`anvil --fork-url https://mainnet.base.org` (publicnode verlangt für ältere Blöcke inzwischen einen Token: „Archive
+requests require a personal token“; früher war es umgekehrt, mainnet.base.org meldete einmal „block not found“).
 tsx-Skripte, die `src/` importieren, müssen im Repo liegen (aus dem Scratchpad: TransformError), danach löschen.
-`e2e/vorbereiten.sh` holt auch PancakeSwap (Quelltext, kompiliert mit solc 0.7.6 über `e2e/pancake-kompilieren.mjs`).
+`e2e/vorbereiten.sh` holt auch PancakeSwap (Quelltext, kompiliert mit solc 0.7.6 über `e2e/pancake-kompilieren.mjs`)
+und die Uniswap-V4-Artefakte (`npm pack` von v4-core, v4-periphery, universal-router; `e2e/uniswap-v4-artefakte.mjs`
+schreibt `e2e/uniswap-v4-artefakte/`, gitignored).
 
 In der Sandbox sind vorhanden:
 
@@ -325,6 +376,8 @@ PATH=$S/tools:$PATH npm run e2e        # lokale Chain mit echten Aero-Verträgen
 PATH=$S/tools:$PATH npm run e2e:uniswap   # lokale Chain mit dem echten Uniswap-V3-Bytecode (Port 8548)
 PATH=$S/tools:$PATH npm run e2e:pancake   # dasselbe mit PancakeSwap V3 (Port 8549)
 PATH=$S/tools:$PATH npm run e2e:sushi     # dasselbe als SushiSwap V3 (Uniswap-Bytecode, alter SwapRouter, Port 8550)
+PATH=$S/tools:$PATH npm run e2e:uniswap-v4   # Uniswap V4 mit echten Artefakten (V1–V5, Port 8551)
+NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:uniswap-v4-fork   # Base-Fork, Port 8552
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
 cd android && /opt/gradle-8.14.3/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
 ```
@@ -355,9 +408,11 @@ Release:
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
-- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3, PancakeSwap V3, SushiSwap V3; Uniswap V4 nur
-  Verträge), ihre Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten kann.
-  Slots mit `dex` (Id `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3), ihre
+  Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten kann, `isV3Style(dex)` = Pool-Vertrag
+  und V3-Router. Slots mit `dex` (Id `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/uniswap-v4.ts`: alles Uniswap-V4-Eigene (PoolKey, Mathe, Calldata für PositionManager und UniversalRouter,
+  Lesen über StateView, Permit2, Positionssuche über Transfer-Logs).
 - `src/app/wallet-home.ts`: Guthaben, Preise (`oracle`), Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
 - `src/app/trader.ts` (Tauschen, Anlegen), `aggregator.ts` (KyberSwap), `relay.ts`/`bridge.ts`/`bridge-ui.ts`
   (Bridge), `tx.ts` (`sendAndWait`), `logos.ts`/`logo-data.ts` (Logos), `wallet-history.ts` (Verlauf).
@@ -370,6 +425,7 @@ Release:
 - `e2e/lokaler-test.ts`: Szenarien gegen echte Aero-Verträge auf anvil. Dazu gehören S (Stake-Schalter) und T (enge Stable-Range, fremder Trade zwischen Swap und Mint → Nachlegen, Rest ohne Rebalance eingezahlt).
 - `e2e/uniswap-test.ts`: Uniswap V3 auf anvil (U1 Rebalance über das Startkommando, U2 Compound, U3 Status), mit
   `E2E_DEX=pancake-v3` bzw. `sushi-v3` dieselben Szenarien für PancakeSwap und SushiSwap.
+- `e2e/uniswap-v4-test.ts` (V1–V5 auf anvil mit echten V4-Artefakten) und `e2e/uniswap-v4-fork.ts` (Base-Fork).
 - `e2e/app-test.ts`: die App in Playwright mit `fakeNative` (dort auch `lockStatus`, `setLock`, `authenticate`,
   `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
@@ -389,8 +445,12 @@ Release:
   gefilterte Liste warten (`until(… count() === n)`), dann klicken, sonst trifft der Klick die alte Liste.
 - **Pool-Finder-Selektoren:** Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips
   `.tag-chips` (aria-label = Name, auch „Favoriten“).
-- **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`), `pools.ts` (`BOT_SLUGS`),
+- **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`, wirft bei unbekannten), `pools.ts` (`BOT_SLUGS`),
   `settings.ts` (`testContracts`), `config.ts` (Liste der DEXe des Rechner-Bots), Browser-Freigabe
   (`BrowserPane.java`, `browser-wallet.ts`), e2e-Test. Vorher Router-Typ on-chain prüfen (SwapRouter02 hat
   `factoryV2()`, der alte nicht).
+- **Uniswap V4:** Tokens fließen über den PoolManager, nicht über einen Pool-Vertrag (`flowSource` ist dort
+  `undefined`); natives ETH immer als WETH buchen. Im e2e-Test gibt der eigene Mint-Helfer unbegrenzte Freigaben:
+  danach `revokeTestAllowances`, sonst schlägt die Prüfung „keine unbegrenzte Freigabe“ an. `eth_getLogs` der
+  öffentlichen RPCs ist begrenzt (siehe 1.9.0); mainnet.base.org antwortet darauf mit 429.
 - **Der Nutzer arbeitet am Handy.** Screenshots aus `dist/screenshots` zuschneiden und schicken.

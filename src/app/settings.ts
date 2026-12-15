@@ -96,6 +96,9 @@ export function loadContracts(storage: KeyValueStorage): ContractSettings {
 
 export class ValidationError extends Error {}
 
+/** A position the bot does not manage at all (e.g. a Uniswap V4 pool with a hook): trying again does not help. */
+export class UnmanageableError extends ValidationError {}
+
 /** A position must stay out of range this long without a break before the bot rebalances it. */
 export const DEFAULT_WAIT_SECONDS = 60;
 

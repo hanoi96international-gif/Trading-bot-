@@ -20,6 +20,7 @@ import {
   feesEarned,
   findOwnedPositions,
   keysForPair,
+  namedLogLimit,
   liquidityForAmounts,
   pairKey,
   poolIdOf,
@@ -264,13 +265,37 @@ test('positions found through the Transfer logs: newest first, still owned, narr
       return iface.encodeFunctionResult('ownerOf', [owner]);
     },
   };
-  const result = await findOwnedPositions(provider as never, npm, ME, { span: 10_000, maxRequests: 12 });
+  const result = await findOwnedPositions(provider as never, npm, ME);
   assert.deepEqual(result.ids, [12n, 10n]);
   assert.equal(result.complete, true);
-  assert.deepEqual(ranges[0], [90_001, 100_000], 'erst 10.000 Blöcke');
-  assert.deepEqual(ranges[1], [99_001, 100_000], 'abgelehnt: ein Zehntel');
+  assert.deepEqual(ranges[0], [0, 100_000], 'erst weit (500.000 Blöcke, ab Block 0)');
+  assert.deepEqual(ranges[1], [95_001, 100_000], 'abgelehnt: die genannte Grenze von 5.000 Blöcken');
+  assert.deepEqual(ranges[2], [90_001, 95_000]);
 
+  ranges.length = 0;
   const short = await findOwnedPositions(provider as never, npm, ME, { span: 1000, maxRequests: 2 });
   assert.deepEqual(short.ids, [12n]);
   assert.equal(short.complete, false, 'nicht alle gefunden: ältere mit Nummer');
+  assert.equal(ranges.length, 2, 'Ablehnungen zählen nicht, Antworten schon');
+
+  // an RPC that answers only recent blocks: smaller ranges, then the search ends with what it found
+  const recent = { ...provider, getLogs: async (filter: { fromBlock: number; toBlock: number; topics: (string | null)[] }) => {
+    if (filter.fromBlock < 99_000) throw new Error('Archive requests require a personal token');
+    return provider.getLogs(filter);
+  } };
+  const partial = await findOwnedPositions(recent as never, npm, ME);
+  assert.deepEqual(partial.ids, [12n]);
+  assert.equal(partial.complete, false);
+});
+
+test('block range limits named by public RPCs', () => {
+  const rpc = (message: string) => ({ message: 'could not coalesce error', error: { code: -32701, message } });
+  assert.equal(namedLogLimit(rpc('exceed maximum block range: 50000'), 500_000), 50_000);
+  assert.equal(namedLogLimit(rpc('query exceeds max block range 10000'), 50_000), 10_000);
+  assert.equal(namedLogLimit(rpc('eth_getLogs is limited to a 10,000 range'), 50_000), 10_000);
+  assert.equal(namedLogLimit(rpc('block range greater than 1000 max'), 500_000), 1000);
+  assert.equal(namedLogLimit(new Error('exceed maximum block range: 5000'), 10_000), 5000, 'auch in der Meldung selbst');
+  assert.equal(namedLogLimit(rpc('exceed maximum block range: 50000'), 50_000), undefined, 'nicht kleiner: nichts gelernt');
+  assert.equal(namedLogLimit(rpc('Archive requests require a personal token'), 50_000), undefined);
+  assert.equal(namedLogLimit(rpc('ranges over 100 blocks are not supported on free plan'), 50_000), 100);
 });

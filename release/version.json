@@ -1,15 +1,15 @@
 {
-  "versionCode": 19,
-  "versionName": "1.8.0",
-  "apk": "aero-bot-1.8.0.apk",
-  "size": 2195823,
-  "sha256": "33bb0fdd3f289de7cba82f58015a8c630d94a39e800d9d0aff379fde8f69b9a7",
+  "versionCode": 20,
+  "versionName": "1.9.0",
+  "apk": "aero-bot-1.9.0.apk",
+  "size": 2205079,
+  "sha256": "4e4c5827c3b857f244c6ade1deeffdf1eab52dbd1ebf5e17803fd91f8a1fda70",
   "minSdk": 26,
   "notes": [
-    "Neuer Reiter Bridge: Token zwischen Chains senden (Relay)",
-    "Tauschen über alle DEXe einer Chain (KyberSwap), Position mit einem anderen Token anlegen",
-    "SushiSwap V3 und neue Chains: BNB Chain, Polygon, Avalanche, Unichain",
-    "Pool-Finder wie KyberSwap: Auswahl, Favoriten, APR über 24 h / 7 T / 30 T",
-    "Gesamtguthaben mit Positionen und gestaktem Anteil, mehr Logos (auch Token O)"
+    "Uniswap V4: Der Bot rebalanced und compoundet V4-Positionen (Pools ohne Hook, natives ETH, Freigaben über Permit2)",
+    "Im Bot anlegen, Tauschen und Zap direkt in Uniswap-V4-Pools",
+    "Vorhandene V4-Positionen werden gefunden oder per Nummer hinzugefügt",
+    "Update-Suche über den neuesten Commit: neue Versionen sind sofort sichtbar",
+    "Besserer Pool vergleicht auch ETH-Pools von V4"
   ]
 }

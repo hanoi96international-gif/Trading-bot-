@@ -3,6 +3,7 @@
 // filtered on the phone.
 import { CHAINS } from './chains.ts';
 import { type DexId, dexContracts } from './dexes.ts';
+import { knownWeth } from './prices.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
 export const YIELDS_URL = 'https://yields.llama.fi/pools';
@@ -525,10 +526,19 @@ export function comparableApy(pool: FinderPool): number {
   return steadyApy(pool) ?? pool.apy;
 }
 
+/**
+ * Same chain and token pair. The native coin (address 0 at DefiLlama, in Uniswap V4 pools) counts as the chain's
+ * wrapped coin: the bot keeps it as WETH, so an ETH/USDC pool of V4 compares with WETH/USDC elsewhere.
+ */
 function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]): boolean {
   if (pool.chainId !== chainId || pool.tokens?.length !== 2 || tokens.length < 2) return false;
-  const want = tokens.slice(0, 2).map((token) => token.toLowerCase()).sort();
-  const have = pool.tokens.map((token) => token.toLowerCase()).sort();
+  const weth = knownWeth(chainId)?.toLowerCase();
+  const norm = (token: string) => {
+    const lower = token.toLowerCase();
+    return weth && BigInt(lower) === 0n ? weth : lower;
+  };
+  const want = tokens.slice(0, 2).map(norm).sort();
+  const have = pool.tokens.map(norm).sort();
   return want[0] === have[0] && want[1] === have[1];
 }
 

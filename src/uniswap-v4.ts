@@ -582,16 +582,34 @@ export interface OwnedPositions {
   complete: boolean;
 }
 
+/** Block ranges a log search tries, largest first, when an RPC refuses a range without naming its limit. */
+const LOG_SPANS = [500_000, 100_000, 50_000, 10_000, 5_000, 1_000] as const;
+
+/**
+ * The largest block range an RPC names in its refusal ("exceed maximum block range: 50000", "limited to a 10,000
+ * range", "block range greater than 1000 max"), if it is smaller than the refused one.
+ */
+export function namedLogLimit(error: unknown, refused: number): number | undefined {
+  const inner = (error as { error?: { message?: unknown }; info?: { error?: { message?: unknown } } } | undefined) ?? {};
+  const message = String(inner.error?.message ?? inner.info?.error?.message ?? (error as Error | undefined)?.message ?? '');
+  if (!/range/i.test(message)) return undefined;
+  const limits = (message.match(/\d[\d,]*/g) ?? [])
+    .map((text) => Number(text.replace(/,/g, '')))
+    .filter((value) => value >= 100 && value < refused);
+  return limits.length ? Math.max(...limits) : undefined;
+}
+
 /**
  * Positions of `owner` in a V4 PositionManager, found through its Transfer logs (V4 positions cannot be listed by
- * index). Public RPCs answer log requests only for short block ranges and recent blocks: the search goes back
- * `maxRequests` ranges, narrows a range the RPC refuses, and says whether it found everything.
+ * index). Public RPCs answer log requests only for limited block ranges (1.000 to over 100.000 blocks) and some only
+ * for recent blocks: the search starts wide, takes the limit an RPC names (or the next smaller range), goes back
+ * `maxRequests` answered ranges and says whether it found everything.
  */
 export async function findOwnedPositions(
   provider: Provider,
   positionManager: string,
   owner: string,
-  options: { maxRequests?: number; span?: number } = {},
+  options: { maxRequests?: number; span?: number; maxRefusals?: number } = {},
 ): Promise<OwnedPositions> {
   const npm = new Contract(positionManager, V4_POSITION_MANAGER_ABI, provider);
   const me = getAddress(owner);
@@ -599,29 +617,34 @@ export async function findOwnedPositions(
   if (count === 0) return { ids: [], complete: true };
   const ids: bigint[] = [];
   const seen = new Set<bigint>();
-  let span = options.span ?? 10_000;
+  let span = options.span ?? LOG_SPANS[0];
   let to = await provider.getBlockNumber();
-  for (let request = 0; request < (options.maxRequests ?? 12) && to >= 0 && ids.length < count; request++) {
+  let answered = 0;
+  let refused = 0;
+  // wide ranges: 16 answers go back far enough; narrow ones (1.000 blocks on Unichain) get more requests
+  while (answered < (options.maxRequests ?? (span >= 50_000 ? 16 : 40)) && to >= 0 && ids.length < count) {
     const from = Math.max(0, to - span + 1);
     let logs: readonly { topics: readonly string[] }[];
     try {
       logs = await provider.getLogs({ address: positionManager, topics: [TRANSFER_TOPIC, null, zeroPadValue(me, 32)], fromBlock: from, toBlock: to });
-    } catch {
-      // a range the RPC does not answer: try a tenth of it, below 1000 blocks give up
-      if (span <= 1000) break;
-      span = Math.floor(span / 10);
+    } catch (error) {
+      // a range the RPC does not answer: its named limit or the next smaller range; older blocks may be refused
+      // whatever the range (no archive), so the refusals are limited too
+      const next = namedLogLimit(error, span) ?? LOG_SPANS.find((each) => each < span);
+      if (next === undefined || ++refused > (options.maxRefusals ?? 6)) break;
+      span = next;
       continue;
     }
+    answered++;
+    const fresh: bigint[] = [];
     for (const log of [...logs].reverse()) {
       const id = BigInt(log.topics[3]!);
-      if (seen.has(id)) continue;
+      if (!seen.has(id)) fresh.push(id);
       seen.add(id);
-      try {
-        if (getAddress(await npm.ownerOf(id)) === me) ids.push(id);
-      } catch {
-        // burned
-      }
     }
+    // still the owner's (not sold or burned since), asked together
+    const owners = await Promise.all(fresh.map((id) => npm.ownerOf(id).then(getAddress, () => undefined)));
+    fresh.forEach((id, index) => owners[index] === me && ids.push(id));
     to = from - 1;
   }
   return { ids, complete: ids.length >= count };

@@ -126,7 +126,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   override async _send(payload: JsonRpcPayload | JsonRpcPayload[]): Promise<(JsonRpcResult | JsonRpcError)[]> {
     const single = Array.isArray(payload) ? undefined : payload;
     const response = await this.postRaw(JSON.stringify(payload), single?.method === 'eth_sendRawTransaction');
-    if (response.status < 200 || response.status >= 300) throw httpError(response.url, response.status);
+    if (response.status < 200 || response.status >= 300) throw httpError(response.url, response.status, rpcErrorMessage(response.body, response.url));
     let parsed: unknown;
     try {
       parsed = JSON.parse(response.body);
@@ -220,12 +220,25 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   }
 }
 
-function httpError(url: string, status: number): Error {
-  return makeError(`RPC ${hostOf(url)} antwortet mit HTTP ${status}`, 'SERVER_ERROR', {
+function httpError(url: string, status: number, rpcMessage?: string): Error {
+  return makeError(`RPC ${hostOf(url)} antwortet mit HTTP ${status}${rpcMessage ? `: ${rpcMessage}` : ''}`, 'SERVER_ERROR', {
     request: undefined as never,
     response: undefined as never,
-    info: { status },
+    info: rpcMessage ? { status, error: { message: rpcMessage } } : { status },
   });
+}
+
+/**
+ * The JSON-RPC error message some RPCs send with an HTTP error ("block range greater than 1000 max"), shortened and
+ * without the URL's path (it may hold a key).
+ */
+function rpcErrorMessage(body: string, url: string): string | undefined {
+  try {
+    const message = (JSON.parse(body) as { error?: { message?: unknown } } | null)?.error?.message;
+    return typeof message === 'string' && message.trim() ? redact(message.trim().slice(0, 200), url) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function sameRpc(a: string, b: string): boolean {

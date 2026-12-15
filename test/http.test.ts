@@ -119,3 +119,27 @@ test('one RPC only: one more try after a short pause, then the error; HTTP 4xx i
   assert.equal(asked, 1);
   bad.destroy();
 });
+
+test('HTTP 4xx with a JSON-RPC error: its message is kept (without the key in the URL)', async () => {
+  const provider = new PostRpcProvider(
+    RPC,
+    async (_url, body) => {
+      const { id } = JSON.parse(body) as { id: number };
+      const message = body.includes('eth_getLogs') ? 'block range greater than 1000 max' : `bad key ${new URL(RPC).pathname}`;
+      return { status: 400, body: JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message } }) };
+    },
+    8453n,
+  );
+  const error = (await provider.getLogs({ fromBlock: 0, toBlock: 5000 }).then(
+    () => assert.fail('keine Ablehnung'),
+    (e: unknown) => e,
+  )) as Error & { info?: { error?: { message?: string } } };
+  assert.match(error.message, /HTTP 400: block range greater than 1000 max/);
+  assert.equal(error.info?.error?.message, 'block range greater than 1000 max');
+  const other = (await provider.getBlockNumber().then(
+    () => assert.fail('keine Ablehnung'),
+    (e: unknown) => e,
+  )) as Error;
+  assert.ok(!other.message.includes('geheimer-api-key'), other.message);
+  provider.destroy();
+});

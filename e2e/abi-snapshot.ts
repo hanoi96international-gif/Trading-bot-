@@ -1,5 +1,5 @@
 // Writes test/aero-abi-snapshot.json from the compiled Aero contracts (run e2e/vorbereiten.sh first) and the
-// published Uniswap V3 artifacts (npm packages, installed by vorbereiten.sh): for every function the bot calls,
+// published Uniswap V3 and V4 artifacts (npm packages, installed by vorbereiten.sh): for every function the bot calls,
 // the full signature as compiled. test/abi.test.ts compares against it.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import * as abis from '../src/abis.ts';
 
 const out = process.env.SLIPSTREAM_OUT ?? fileURLToPath(new URL('./metadex-slipstream-public/out', import.meta.url));
 const uni = fileURLToPath(new URL('./.soldeps/node_modules/@uniswap', import.meta.url));
+const v4 = fileURLToPath(new URL('./uniswap-v4-artefakte', import.meta.url));
 const target = fileURLToPath(new URL('../test/aero-abi-snapshot.json', import.meta.url));
 
 /** ABI name in src/abis.ts → compiled contract name and its artifact file. */
@@ -27,6 +28,10 @@ const contracts: Record<string, [string, string]> = {
   UNISWAP_POOL: ['UniswapV3Pool', `${uni}/v3-core/artifacts/contracts/UniswapV3Pool.sol/UniswapV3Pool.json`],
   UNISWAP_ROUTER_ABI: ['SwapRouter02', `${uni}/swap-router-contracts/artifacts/contracts/SwapRouter02.sol/SwapRouter02.json`],
   UNISWAP_QUOTER_ABI: ['QuoterV2', `${uni}/v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json`],
+  V4_POSITION_MANAGER_ABI: ['V4 PositionManager', `${v4}/PositionManager.json`],
+  V4_STATE_VIEW_ABI: ['StateView', `${v4}/StateView.json`],
+  V4_QUOTER_ABI: ['V4Quoter', `${v4}/V4Quoter.json`],
+  UNIVERSAL_ROUTER_ABI: ['UniversalRouter', `${v4}/UniversalRouter.json`],
 };
 // COMMON_POOL_ABI is read from both pool kinds: its functions are recorded for CLPool and UniswapV3Pool
 const used: Record<string, readonly string[]> = {
