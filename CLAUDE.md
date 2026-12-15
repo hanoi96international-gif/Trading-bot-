@@ -221,15 +221,20 @@ auf **Algebra Integral 1.2** mit **Eternal Farming**.
   WAVAX/USDC CL200) und Thena (`FORK_CHAIN=56`, USDT/WBNB). Eine Position kommt in die echte Farm, nach einer Stunde
   sind Rewards offen, ein Verkauf mit Grenzpreis schiebt den Preis raus. Der Bot holt die Position aus der Farm und
   die Rewards in einer Transaktion, tauscht sie, legt neu an und bringt die Position wieder in die Farm. Danach
-  Beobachten: APR-Zeile mit Reward-APR > 0 und Gebühren 0 %.
+  Beobachten: APR-Zeile mit Reward-APR > 0 und Gebühren 0 %. Dann eine weitere Stunde und Auto-Compound
+  (`AUTO_COMPOUND_STUNDEN` 0.001): Die Rewards werden abgeholt, ohne die Farm zu verlassen (Blackhole: 2.753 BLACK),
+  getauscht und in dieselbe Position eingezahlt (Liquidität +1,8 %); sie bleibt in der Farm. Die späteren Läufe
+  starten mit der ersten `POSITION_ID`: Eine neue setzt den Zustand zurück, wie eine geänderte `.env`. Scheitert ein
+  Lauf an „anvil startet nicht“, hat das öffentliche RPC zu langsam geantwortet; dann neu starten.
 - `FORK_CHAIN=43114 FORK_DEAL=1 FORK_DEXES=blackhole-clmm npm run fork:anlegen`: Der Trader legt 300 USDC an und
   bringt sie in die Farm (Rest ≈ 0).
 
 - `FORK_CHAIN=56 npm run fork:anlegen` mit Thena (`FORK_DEXES=thena-integral`): 3 BNB → USDT, Position mit 300 USDT
   (USDT/WBNB, ±5 %) in der Farm, Rest ≈ 0,09 USDT.
-- Für das Release: `npm run e2e` (Aero, A–I, S, T, L), `npm run test:app`, `assembleRelease`/`lintRelease` mit
+- Für das Release: `npm run e2e` (Aero, A–I, S, T, L), `npm run test:app` (86 ✔), `assembleRelease`/`lintRelease` mit
   `-Xlint:all` (0 Lint-Hinweise, 0 javac-Warnungen), signiert, Zertifikat geprüft. README mit Abschnitt „Blackhole
-  CLMM und Thena Integral“. Nicht am Gerät geprüft.
+  CLMM und Thena Integral“. Nicht am Gerät geprüft. Der Compound-Teil des Fork-Tests lief für Blackhole grün; der Lauf
+  für Thena war beim Sichern noch nicht fertig (bei Bedarf `FORK_CHAIN=56 npm run e2e:integral-fork` wiederholen).
 
 **Beobachtungen und spätere Punkte:**
 
@@ -931,7 +936,8 @@ In der Sandbox sind vorhanden:
 - Playwright mit Chromium
 
 `repo.maven.apache.org` und auch `repo1.maven.org` können dort mit 429 antworten, deshalb gibt es das Init-Skript
-unten (zuerst Googles Spiegel von Maven Central).
+unten (zuerst Googles Spiegel von Maven Central, repo1 als letzter Ausweg; mit repo1 vor `google()` scheiterte der
+Build für 1.13.0 einmal an `androidx.annotation:annotation-experimental`).
 
 ```bash
 S=<scratchpad>            # Werkzeuge außerhalb des Repos
