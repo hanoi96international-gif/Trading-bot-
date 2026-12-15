@@ -38,6 +38,7 @@ import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhra
 import type { ApiRequest, AppPlatform, LockStatus, UpdateStatus } from './device.ts';
 import { KyberClient } from './aggregator.ts';
 import { VeloraClient } from './velora.ts';
+import { tokenSafety } from './token-safety.ts';
 import { dexPoolUrl, kyberPoolUrl, parseKyberV4Key } from '../pool-sources.ts';
 import { isWalletOrigin } from './browser-wallet.ts';
 import { PoolDetailsClient } from './pool-details.ts';
@@ -2044,6 +2045,9 @@ export class AppUi {
       );
     };
     const steady = steadyApy(pool);
+    // tokens the app does not know (gambles, new tokens): GoPlus is asked for traps; a honeypot is refused
+    const safety = h('div', { class: 'token-safety' });
+    let unsafe: string | undefined;
     this.openDialog(
       `Position anlegen · ${pool.pair}`,
       [
@@ -2054,6 +2058,7 @@ export class AppUi {
           `${pool.dex}${pool.poolMeta ? ` ${pool.poolMeta}` : ''} auf ${pool.chain}. APR ${percent(pool.apy)}${steady !== undefined ? `, Ø 30 Tage ${percent(steady)}` : ''} (Durchschnitt aller Positionen im Pool).`,
         ),
         status,
+        safety,
         body,
         message,
       ],
@@ -2061,6 +2066,10 @@ export class AppUi {
       () => {
         if (!info) return false;
         message.textContent = '';
+        if (unsafe) {
+          message.textContent = unsafe;
+          return false;
+        }
         const chosen = info;
         const pay = payChoices[Number(payToken.value)];
         if (pay && payAmount.value.trim() && parseNumber(payAmount.value) > 0) {
@@ -2089,6 +2098,18 @@ export class AppUi {
       .then((read) => {
         info = read;
         status.textContent = `Preis jetzt: ${price(read.price)} ${read.token1.symbol} je ${read.token0.symbol} · Pool ${keyLabel(read.dex, read.key)}`;
+        const known = new Set(knownTokens(read.chainId));
+        const request = this.hooks.platform.request;
+        for (const token of [read.token0, read.token1]) {
+          if (known.has(token.address) || !request) continue;
+          void tokenSafety((req, ms) => request(req, ms), read.chainId, token.address, token.symbol).then((verdict) => {
+            if (!verdict) return;
+            if (verdict.block) unsafe ??= `${verdict.block} Die App legt hier keine Position an.`;
+            for (const line of [verdict.block, ...verdict.warnings].filter(Boolean)) {
+              safety.appendChild(h('p', { class: verdict.block === line ? 'error small' : 'warning small' }, `⚠ ${line}`));
+            }
+          });
+        }
         payChoices = (this.balances?.tokens ?? []).filter(
           (token) =>
             token.chainId === read.chainId &&
