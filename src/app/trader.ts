@@ -9,7 +9,9 @@ import { dexAdapter, isV3Style } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
 import {
   applySlippage,
+  depositMinimums,
   estimateSwap,
+  minimumAmounts,
   rangeFromPercent,
   refineSwap,
   sqrtPriceAtTick,
@@ -25,7 +27,8 @@ import {
   candidateKeys,
   depositData,
   keysForPair,
-  liquidityForAmounts,
+  DEPOSIT_PRICE_TOLERANCE_PERCENT,
+  liquidityWithinBand,
   permit2ApproveData,
   poolIdOf,
   sqrtPriceX96AtTick,
@@ -411,7 +414,10 @@ export class Trader {
         const approve = await this.approve(chainId, plan.tokenIn, tx.to, plan.amountIn, progress);
         if (approve) hashes.push(approve);
       }
-      const balance = () => (plan.nativeOut ? provider.getBalance(engine.address) : this.balanceOf(chainId, plan.tokenOut.address, engine.address));
+      const balance = () =>
+        plan.nativeOut
+          ? provider.getBalance(engine.address, engine.sendLock(chainId).readTag)
+          : this.balanceOf(chainId, plan.tokenOut.address, engine.address);
       const before = await balance();
       progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} über KyberSwap …`);
       const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value);
@@ -890,13 +896,25 @@ export class Trader {
       deadline: await this.deadline(chainId),
     };
     let expected: { amount0: bigint; amount1: bigint };
+    const slot0 = new Contract(info.pool, COMMON_POOL_ABI, this.wallet.provider(chainId)).slot0() as Promise<{ sqrtPriceX96: bigint }>;
     try {
       expected = await adapter.mintStatic(npm, params, me);
     } catch (error) {
       throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
     }
-    params.amount0Min = applySlippage(expected.amount0, plan.slippagePercent);
-    params.amount1Min = applySlippage(expected.amount1, plan.slippagePercent);
+    // a narrow range takes a different share of the tokens at the slightest price move: the minimums allow a price
+    // move up to the slippage, not only that much less of each token
+    const worst = depositMinimums(
+      Number(amount0),
+      Number(amount1),
+      sqrtPriceX96ToNumber((await slot0).sqrtPriceX96),
+      sqrtPriceAtTick(plan.tickLower),
+      sqrtPriceAtTick(plan.tickUpper),
+      plan.slippagePercent,
+    );
+    const mins = minimumAmounts(expected, worst, plan.slippagePercent);
+    params.amount0Min = mins.amount0;
+    params.amount1Min = mins.amount1;
     progress('Position anlegen …');
     return this.sendForReceipt(chainId, contracts.positionManager, adapter.mintData(params));
   }
@@ -917,8 +935,15 @@ export class Trader {
     await this.approveV4(chainId, info.token0, contracts.positionManager, amount0, progress);
     await this.approveV4(chainId, info.token1, contracts.positionManager, amount1, progress);
     const { sqrtPriceX96 } = await v4.slot0(info.pool);
-    const full = liquidityForAmounts(sqrtPriceX96, sqrtPriceX96AtTick(plan.tickLower), sqrtPriceX96AtTick(plan.tickUpper), amount0, amount1);
-    const liquidity = applySlippage(full, plan.slippagePercent);
+    // fits the amounts within a small price band (see liquidityWithinBand); beyond it the mint fails
+    const liquidity = liquidityWithinBand(
+      sqrtPriceX96,
+      sqrtPriceX96AtTick(plan.tickLower),
+      sqrtPriceX96AtTick(plan.tickUpper),
+      amount0,
+      amount1,
+      Math.min(plan.slippagePercent, DEPOSIT_PRICE_TOLERANCE_PERCENT),
+    );
     if (liquidity === 0n) throw new TradeError('Die Beträge reichen für diese Range nicht.');
     const data = depositData({
       key,
@@ -1017,8 +1042,10 @@ export class Trader {
     }
   }
 
+  /** At the block of the wallet's last transaction while it is recent: a lagging node would show the amount before it. */
   private async balanceOf(chainId: string, token: string, account: string): Promise<bigint> {
-    return (await new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(account)) as bigint;
+    const blockTag = this.wallet.requireEngine().sendLock(chainId).readTag;
+    return (await new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(account, { blockTag })) as bigint;
   }
 
   /** Approval of exactly what the next step needs (none if enough is approved already). */

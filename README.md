@@ -78,6 +78,38 @@ Dabei gilt:
 - Schutz vor Preissprüngen (Slippage), Tageslimit für Rebalances und Gaspreis-Grenze sind eingebaut.
 - Auf Wunsch meldet er jeden wichtigen Schritt per Telegram, die App zusätzlich als Benachrichtigung.
 
+**Zuverlässiger Rebalance (ab 1.9.3):**
+
+- **In einem Zug:** Ein Rebalance läuft in einem Durchgang durch alle Schritte (Entstaken, Abziehen, Tauschen,
+  Anlegen, Nachlegen, Staken). Bisher wartete der Bot nach jedem Problem auf die nächste Prüfung, im Hintergrund
+  oft Minuten.
+- **Fehler:** Ein fehlgeschlagener Schritt wird nach 2, 4, 8 und 15 s gleich noch einmal versucht. Nach 5 Fehlern
+  in Folge hält er nicht mehr ganz an: Er pausiert 5 min, beim nächsten Mal 15, 30 und 60 min, und macht dann von
+  selbst weiter. „Jetzt weiter“ an der Position startet sofort.
+- **Nachhinkende Knoten:** Öffentliche RPCs antworten aus mehreren Knoten, und einer kann ein, zwei Blöcke hinter dem
+  sein, der die Bestätigung geliefert hat. Bisher konnte der Bot dann direkt nach dem Entstaken glauben, die Position
+  liege noch im Gauge, und den Rebalance abbrechen. Oder er sah nach dem Abziehen das alte, kleinere Guthaben und
+  legte die neue Position mit weniger an. Jetzt liest er Guthaben und Besitz der Position am Block seiner letzten
+  Transaktion, wartet vor jedem Schritt, bis die RPC diesen Block kennt, und nimmt nie eine schon benutzte Nonce.
+- **Enge Ranges:** Die Mindestbeträge beim Anlegen, Einzahlen und Abziehen hingen bisher an den Beträgen. In einer
+  Range von ±1 % ändert aber schon 0,01 % Preisbewegung den Anteil eines Tokens um 1 %. So scheiterte das Anlegen
+  oft mit „Price slippage check“. Jetzt scheitert es nur, wenn sich der **Preis** um mehr als die Slippage bewegt.
+- **Volle Summe:** Was nicht in die neue Position passt, tauscht der Bot passend und legt es nach, schon ab 0,3 %
+  des Werts (bisher 1 %). Die neue Range wird um den Preis **nach** dem eigenen Tausch gelegt. In dünnen Pools
+  verschiebt der Tausch den Preis, und die Range wäre sonst gleich schief. Bei Uniswap V4 steht die Menge beim
+  Anlegen fest. Der Bot nimmt so viel, wie bei 0,05 % Preisbewegung noch passt (bisher: alles minus Slippage, das
+  scheiterte in engen Ranges schon bei kleinsten Bewegungen), und legt den Rest gleich nach.
+- **Weniger Transaktionen beim Nachlegen und Compound:** Ein Tausch lohnt sich dort erst ab 0,1 % des Werts der
+  ganzen Position (bisher 0,1 % des kleinen Rests). Ein kleineres Ungleichgewicht bleibt als Rest im Wallet und
+  spart Tausch und Freigaben.
+- **Speichern klappt nicht:** Dann hält der Durchlauf sofort an und sendet nichts weiter, damit der Stand nach einem
+  Neustart stimmt.
+- **Mindest-Stakezeit:** Der Bot wartet nur, wenn die Position seit dem Staken länger **im Bereich** war (und AERO
+  verdient hat), als das Warten noch dauert. Die Zeit außerhalb des Bereichs zählt nicht mehr mit. Bei manchen
+  Gauges auf Base dauert die Frist 1.500 Blöcke, also 50 Minuten. Im Protokoll steht, bis etwa wann er wartet.
+- **Preis springt aus dem neuen Bereich:** Die Pause ist erst 3 min lang, bei Wiederholung 8 und 15 min (bisher
+  immer 15 min).
+
 Der Bot funktioniert auf allen Chains, auf denen Aero läuft (Base, OP Mainnet, Arbitrum, Ethereum, Ink,
 Robinhood Chain, Arc): Die Aero-Verträge haben überall dieselben Adressen. Für Base, OP Mainnet, Arbitrum,
 Ethereum und Ink kennt er zusätzlich den Reward-Token und die Dollar-Stablecoins. Auf Robinhood Chain und Arc
@@ -399,7 +431,9 @@ wählen.
 - **Freigaben über Permit2:** V4 nimmt Token über den Permit2-Vertrag von Uniswap. Der Bot gibt dem Permit2-Vertrag
   und darüber dem Position-Manager bzw. dem Universal Router nur den Betrag des jeweiligen Schritts frei, die
   Permit2-Freigabe läuft außerdem nach einer Woche ab. Dafür braucht ein Schritt manchmal zwei kleine
-  Freigabe-Transaktionen mehr als bei V3.
+  Freigabe-Transaktionen mehr als bei V3. Ausnahme ab 1.9.3: Beim Anlegen in einem Pool mit ETH gibt er den Rest,
+  der dabei voraussichtlich übrig bleibt, gleich mit frei (etwas mehr als den Betrag), damit das Nachlegen danach
+  ohne neue Freigaben auskommt.
 - **Anlegen:** aus dem Pool-Finder („Im Bot anlegen“, auch mit ETH) oder auf app.uniswap.org im Browser der App; die
   neue Position erscheint von selbst in der App.
 - **Hinzufügen:** mit Nummer und Chain (die Nummer steht auf app.uniswap.org bei der Position). V4-Positionen lassen
@@ -779,11 +813,12 @@ startet und fertig ist, und wenn etwas schiefgeht.
   die AERO beim Rebalance und beim Compound in die Pool-Tokens und legt sie wieder an. AERO, das vorher
   schon im Wallet lag, fasst er nicht an.
 - **Mindest-Stakezeit:** Wer kurz nach dem Staken wieder entstaked, verliert die bis dahin verdienten AERO.
-  Der Bot wartet das Ende dieser Frist ab, wenn sich das Warten lohnt.
+  Der Bot wartet das Ende dieser Frist ab, wenn sich das Warten lohnt: wenn die Position seit dem Staken länger im
+  Bereich war, als die Frist noch läuft (siehe „Zuverlässiger Rebalance“).
 - **MEV-Steuer:** Aero kann auf Swaps mit hoher Priority-Fee eine Zusatzgebühr erheben. Der Bot sendet
   Swaps deshalb mit 1 wei Priority-Fee. Wird so ein Swap nicht aufgenommen, nimmt er beim nächsten Mal
   die übliche Fee.
-- **Kleine Reste** (meist weit unter 1 % der Position) bleiben im Wallet und fließen in den nächsten Rebalance.
+- **Kleine Reste** (unter 0,3 % der Position) bleiben im Wallet und fließen in den nächsten Rebalance.
 - **Keine Garantie.** Smart Contracts, Börsen und dieser Bot können Fehler haben. Nutze nur Geld, dessen
   Verlust du verkraften kannst, und lass ihn zuerst nur beobachten.
 
@@ -803,7 +838,8 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Update fehlgeschlagen“ / Prüfsumme passt nicht | GitHub liefert kurz nach einer neuen Version manchmal noch die alte Datei aus. Ein paar Minuten warten und noch einmal „Jetzt aktualisieren“. |
 | Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, die App einmal ganz schließen und neu öffnen (sie prüft dann die Browser-Transaktionen nochmal), sonst unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. Bis Version 1.2.2 erkannte die App Positionen nicht, die aero.xyz beim Anlegen gleich stakt; ab 1.2.3 holt sie die der letzten 7 Tage nach. |
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
-| „Rebalance angehalten“ | Nach 5 Fehlern in Folge stoppt der Bot (fehlgeschlagene Transaktionen, Ablehnungen der Chain). Häufigste Ursache: kein ETH mehr für Gas. Ursache beheben und neu starten bzw. in der App „Fortsetzen“, er macht an derselben Stelle weiter. |
+| „Rebalance pausiert: 5 Fehler …“ | Nach 5 Fehlern in Folge (fehlgeschlagene Transaktionen, Ablehnungen der Chain) pausiert der Bot 5 min, bei Wiederholung länger (bis 60 min), und macht dann von selbst an derselben Stelle weiter. Häufigste Ursache: kein ETH mehr für Gas. Nach dem Beheben in der App „Jetzt weiter“ tippen bzw. am Rechner neu starten. Bis 1.9.2 hieß das „angehalten“ und blieb stehen. |
+| „Mindest-Stakezeit … Warten kostet weniger“ | Kein Fehler: Ein Rebalance jetzt ließe die AERO-Rewards seit dem Staken verfallen. Der Bot fängt an, sobald die Frist vorbei ist (die Uhrzeit steht dabei). |
 | „RPC … antwortet mit HTTP 429“ | Die öffentliche RPC begrenzt die Anfragen. Ab 1.2.4 weicht die App von selbst auf eine Ersatz-RPC aus. Kommt die Meldung trotzdem oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „Der Bot läuft schon“ | Es läuft bereits ein Bot mit derselben Zustandsdatei. |

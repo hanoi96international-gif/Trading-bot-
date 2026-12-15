@@ -17,7 +17,7 @@ import {
   toUtf8String,
 } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI, PERMIT2_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
-import { TRANSFER_TOPIC } from '../chain.ts';
+import { TRANSFER_TOPIC, nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
@@ -354,8 +354,9 @@ export class BrowserWallet {
     });
 
     const signer = engine.signerOn(provider);
-    const hash = await engine.sendLock(chainId).run(async () => {
-      const nonce = await provider.getTransactionCount(engine.address, 'pending');
+    const lock = engine.sendLock(chainId);
+    const hash = await lock.run(async () => {
+      const nonce = await nextNonce(provider, engine.address, lock);
       const raw = await signer.signTransaction({
         type: 2,
         chainId: BigInt(chainId),

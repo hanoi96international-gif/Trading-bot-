@@ -29,9 +29,58 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.9.2)
+## Stand und offene Punkte (15.12.2026, Version 1.9.3)
 
-**1.9.2** (versionCode 22): Auftrag „Weiter mit Optimierung“. Die Prüfung einer Position ist billiger. Sie läuft im
+**1.9.3** (versionCode 23): Meldung des Nutzers: „Manchmal stürzt der Rebalance ab, der letzte hat mehr als 20 Minuten
+gedauert, manchmal nimmt er nicht die volle Summe. Das muss drastisch optimiert werden.“ Ohne Protokoll des Nutzers
+aus dem Code hergeleitet. Gefundene Ursachen:
+
+- **Nachhinkende RPC-Knoten:** Öffentliche RPCs antworten aus mehreren Knoten, die App weicht bei 429 auf andere aus.
+  Nach dem Entstaken lieferte `holderOf` noch den Gauge → `abortIfGone` meldete „von Hand gestaked“ und brach ab.
+  Nach dem Abziehen deckelte `addWithdrawn` das Budget mit dem alten Guthaben → neue Position zu klein. Alte Nonce
+  oder Schätzung → Fehler; nach 5 Fehlern hielt der Bot **für immer** an.
+- **Mindestbeträge an Beträgen:** In ±1 % ändert 0,01 % Preis den Anteil eines Tokens um ~1 % → „Price slippage
+  check“ beim Anlegen/Einzahlen/Abziehen. V4 zahlte L × (1 − Slippage) ein: scheiterte schon bei kleinsten Bewegungen.
+- **Warten je Fehler:** Jeder Fehler wartete auf die nächste Prüfung (20 s offen, im Hintergrund Minuten).
+- **Mindest-Stakezeit:** Echte Aero-Gauges auf Base: `minStakeBlocks` meist 70 (≈ 140 s), bei manchen **1500
+  (≈ 50 min)**, `penaltyRate` 1e6 (100 %). Die alte Regel wartete, wenn `blocksLeft <= blocksStaked`, und zählte die
+  Zeit außerhalb des Bereichs mit → über 20 min Warten möglich. **`earned()` des Gauges ist in der Frist 0** (zieht die
+  Strafe schon ab), taugt also nicht als „lohnt sich“-Prüfung.
+- Feste 15 min Pause nach 4 Neuplanungen.
+
+Änderungen:
+
+- `src/chain.ts`: `SendLock` merkt `minBlock`/`minNonce` (`settled`), `readTag` (Block der letzten Transaktion, 60 s
+  lang), `nextNonce` (nie eine benutzte Nonce), `waitForBlock`, `Chain.caughtUp()` vor jedem Schritt und jedem Senden,
+  `LaggingNodeError` (zählt als „keine Antwort“), „header/block not found“ als Knotenproblem. Auch in `tx.ts`,
+  `wallet-home.ts`, `browser-wallet.ts` und den Guthaben im Trader.
+- Rebalancer: Guthaben, `ownerOf`, Liquidität am `readTag`; `abortIfGone` liest bei fremdem Besitzer am Block nach
+  und wirft sonst `LaggingNodeError`. `runRebalance` läuft in einem Zug durch alle Schritte (`RUN_BUDGET_MS` 6 min,
+  `MAX_ROUNDS` 40), Fehler werden nach 2/4/8/15 s im selben Lauf wiederholt. Eine offene Transaktion: `settlePending`
+  wartet bis 60 s, dann endet der Lauf (andere Positionen kommen dran). Nach 5 Fehlern **Pause** 5/15/30/60 min
+  (`retryAt`, `retryReason`, `failurePauses`) statt Anhalten; „Jetzt weiter“ in der App (`engine.resume`), die Engine
+  plant die nächste Prüfung auf `retryAt`. Neuplanung: Pausen 3/8/15 min. `SaveError`: klappt das Speichern nicht,
+  endet der Lauf sofort (sonst sendet er Schritte, die nach einem Neustart fehlen).
+- Mindest-Stakezeit (`penaltyWait`): wartet nur, wenn die Zeit **im Bereich** seit dem Staken ≥ Restzeit (Blockzeit
+  aus `depositBlock`, Cache `blockTimes`), Protokoll mit Uhrzeit.
+- Mindestbeträge am **Preis** (`src/math.ts`: `depositMinimums`, `withdrawMinimums`, `minimumAmounts`): Beträge bei
+  Preis ± Slippage, höchstens so streng wie bisher. V4: `liquidityWithinBand` (L, die bei ±0,05 % Preis noch passt,
+  `DEPOSIT_PRICE_TOLERANCE_PERCENT`), auch im Trader (`mintV3`/`mintV4`).
+- Volle Summe: `TOP_UP_SHARE` 0,3 % (vorher 1 %); neue Range um den Preis **nach** dem eigenen Tausch
+  (`sqrtPriceX96After`, exaktes `tickAtSqrtPriceX96` in `uniswap-v4.ts`). Bei Compound/Nachlegen zählt die
+  Tausch-Schwelle `DUST_FRACTION` gegen den Wert der ganzen Position (`heldValue`): Nachlegen bei V4 braucht dann nur
+  die Einzahlung, keine Mini-Tausche und Freigaben. Pools mit nativem ETH nehmen beim Anlegen alles WETH und geben den
+  Rest als WETH zurück: `depositV4` gibt beim Mint den erwarteten Rest (+¼) mit frei (`spare0`), sonst bräuchte das
+  Nachlegen zwei neue Freigaben (Fork-Test: Gas 0,00111 statt < 0,001 ETH). Freigaben werden am `readTag` gelesen.
+- Wakelock eines Durchlaufs in `NativeBridge.cycleBegin` 12 statt 10 min.
+- Tests: `test/rebalance-robust.test.ts` (9), Szenario **L** in `e2e/lokaler-test.ts`: `CrashProvider.lagMs` liefert
+  nach jeder Bestätigung 2,5 s lang Zustand vom Block davor (Lesen an späterem Block → „header not found“,
+  `eth_blockNumber` aktuell), gestakte Position wird in einem Durchlauf rebalanced. Der V4-e2e nutzt einen echten
+  `SendLock` im Wallet-Gerüst.
+
+Tests für 1.9.3: siehe unten bei „Offen“ Punkt 1 und den Release-Commit.
+
+Davor **1.9.2** (versionCode 22): Auftrag „Weiter mit Optimierung“. Die Prüfung einer Position ist billiger. Sie läuft im
 Hintergrund standardmäßig jede Minute (`intervalSeconds` 60), bei offener App alle 15 s.
 
 - **Gemessen** an öffentlichen Positionen auf Base, nur lesend, im Modus Beobachten:
@@ -374,7 +423,9 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.9.2, 1.9.1, 1.9.0 und 1.8.0 am Handy bestätigen:** Aus 1.9.2: APR der Positionen weiter plausibel, Hinweis
+1. **1.9.3, 1.9.2, 1.9.1, 1.9.0 und 1.8.0 am Handy bestätigen:** Aus 1.9.3: Rebalance läuft in einem Zug durch
+   (Dauer im Protokoll), kein Abbruch „von Hand gestaked“, Rest nach dem Rebalance klein, bei 5 Fehlern „pausiert bis
+   …“ mit „Jetzt weiter“. Am besten Protokoll-Screenshots eines Rebalance vom Nutzer. Aus 1.9.2: APR der Positionen weiter plausibel, Hinweis
    zur Mindest-Stakezeit nach einem Rebalance (gestaked) richtig, Rebalance einer V4-Position ohne „Nicht alles hat
    gepasst … nachgelegt“. Aus 1.9.1: Guthaben, Positionen und Suche schneller, keine neuen
    Fehler oder fehlenden Werte, seltener „Ich nutze vorübergehend eine Ersatz-RPC“ im Protokoll. Aus 1.9.0:
@@ -561,4 +612,7 @@ Release:
   Aufrufe, die vom Absender abhängen (Quotes, Simulationen, `staticCall` im Namen der Wallet), brauchen ein `from`,
   dann gehen sie einzeln. Neue lokale App-Tests brauchen Multicall3 per `anvil_setCode` (`e2e/multicall3.runtime.hex`).
   Ohne Multicall3 fragt der Provider einzeln: Das funktioniert, prüft die Bündelung aber nicht.
+- **Lesen nach eigenen Transaktionen:** Was die letzte Transaktion zeigen muss (Guthaben, Besitz, Liquidität), am
+  `chain.readTag` lesen; vor Schätzen/Senden `caughtUp()` bzw. `waitForBlock(lock.minBlock)`; Nonce nur über
+  `nextNonce`. Ein neues Wallet-Gerüst im Test braucht einen echten `SendLock`.
 - **Der Nutzer arbeitet am Handy.** Screenshots aus `dist/screenshots` zuschneiden und schicken.

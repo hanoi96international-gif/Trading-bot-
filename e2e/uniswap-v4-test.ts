@@ -30,7 +30,7 @@ import {
 import { ERC20_ABI, PERMIT2_ABI } from '../src/abis.ts';
 import { Trader } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
-import { Chain } from '../src/chain.ts';
+import { Chain, SendLock } from '../src/chain.ts';
 import { readConfig } from '../src/config.ts';
 import { PERMIT2 } from '../src/dexes.ts';
 import { fileDocument } from '../src/files.ts';
@@ -505,10 +505,11 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
 {
   const user = new Wallet(KEYS[6]!, provider);
   await (await usdcToken.mint(user.address, usdc('10000'))).wait();
-  // the parts of the app's wallet the trades use: this chain, its keys, WETH, token data
+  // the parts of the app's wallet the trades use: this chain, its keys (with the engine's send lock), WETH, token data
+  const lock = new SendLock();
   const wallet = {
     provider: () => provider,
-    requireEngine: () => ({ address: user.address, sendLock: () => ({ run: <T>(fn: () => Promise<T>) => fn() }), signerOn: () => user }),
+    requireEngine: () => ({ address: user.address, sendLock: () => lock, signerOn: () => user }),
     fees: async () => ({ tip: 1_000_000n, maxFee: 5_000_000_000n }),
     oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined }),
     token: async (_chain: string, address: string) => {

@@ -83,6 +83,15 @@ export const MIN_SQRT_PRICE = 4295128739n;
 export const MAX_SQRT_PRICE = 1461446703485210103287273052203988822378723970342n;
 
 /** TickMath.getSqrtPriceAtTick: the exact sqrt price (Q64.96) of a tick, as the pools compute it. */
+/** TickMath.getTickAtSqrtPrice: the tick at or below a Q64.96 sqrt price (exact; the float estimate is corrected). */
+export function tickAtSqrtPriceX96(sqrtPriceX96: bigint): number {
+  const estimate = Math.floor((2 * Math.log(Number(sqrtPriceX96) / 2 ** 96)) / Math.log(1.0001));
+  let tick = Math.min(Math.max(estimate, -887272), 887271);
+  while (tick < 887271 && sqrtPriceX96AtTick(tick + 1) <= sqrtPriceX96) tick++;
+  while (tick > -887272 && sqrtPriceX96AtTick(tick) > sqrtPriceX96) tick--;
+  return tick;
+}
+
 export function sqrtPriceX96AtTick(tick: number): bigint {
   if (!Number.isInteger(tick) || Math.abs(tick) > 887272) throw new Error(`Tick ${tick} außerhalb des gültigen Bereichs`);
   const abs = BigInt(Math.abs(tick));
@@ -134,6 +143,36 @@ export function liquidityForAmounts(sqrtP: bigint, sqrtA: bigint, sqrtB: bigint,
     return l0 < l1 ? l0 : l1;
   }
   return for1(sqrtA, sqrtB);
+}
+
+/**
+ * Price move a deposit at Uniswap V4 allows before it fails (in percent, at most the slippage setting). V4 takes
+ * liquidity, not amounts: the liquidity must fit the amounts at every price the pool may have when the deposit is
+ * mined. In a narrow range a tiny price move changes the share of each token a lot (0.01 % of price can mean 1 % of
+ * a token), so this band costs a little of the amounts (paid in by a top-up), and a price beyond it stops the deposit.
+ */
+export const DEPOSIT_PRICE_TOLERANCE_PERCENT = 0.05;
+
+/** The most liquidity the amounts pay for at every price within ±tolerancePercent of sqrtP. */
+export function liquidityWithinBand(
+  sqrtP: bigint,
+  sqrtA: bigint,
+  sqrtB: bigint,
+  amount0: bigint,
+  amount1: bigint,
+  tolerancePercent: number,
+): bigint {
+  const share = Math.min(Math.max(tolerancePercent, 0), 50) / 100;
+  const scale = 10n ** 12n;
+  const low = (sqrtP * BigInt(Math.floor(Math.sqrt(1 - share) * 1e12))) / scale;
+  const high = (sqrtP * BigInt(Math.ceil(Math.sqrt(1 + share) * 1e12)) + scale - 1n) / scale;
+  // the liquidity for token0 grows with the price, the one for token1 shrinks: the ends of the band are the worst
+  const atLow = liquidityForAmounts(low, sqrtA, sqrtB, amount0, amount1);
+  const atHigh = liquidityForAmounts(high, sqrtA, sqrtB, amount0, amount1);
+  const atPrice = liquidityForAmounts(sqrtP, sqrtA, sqrtB, amount0, amount1);
+  let result = atLow < atHigh ? atLow : atHigh;
+  if (atPrice < result) result = atPrice;
+  return result;
 }
 
 /**
@@ -524,8 +563,13 @@ export class UniswapV4 {
   }
 
   /** Permit2 allowance of `owner` for `token` to `spender`, 0 once expired. */
-  async permit2Allowance(owner: string, token: string, spender: string): Promise<{ amount: bigint; expiration: number }> {
-    const result = await this.permit2.allowance(owner, token, spender);
+  async permit2Allowance(
+    owner: string,
+    token: string,
+    spender: string,
+    blockTag: number | 'latest' = 'latest',
+  ): Promise<{ amount: bigint; expiration: number }> {
+    const result = await this.permit2.allowance(owner, token, spender, { blockTag });
     return { amount: result.amount as bigint, expiration: Number(result.expiration) };
   }
 }

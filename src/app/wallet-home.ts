@@ -4,6 +4,7 @@
 import { Contract, Interface, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { isDefinite } from '../apr.ts';
+import { nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -289,8 +290,9 @@ export class WalletHome {
     const engine = this.requireEngine();
     const provider = this.provider(plan.chainId);
     const signer = engine.signerOn(provider);
-    return engine.sendLock(plan.chainId).run(async () => {
-      const nonce = await provider.getTransactionCount(engine.address, 'pending');
+    const lock = engine.sendLock(plan.chainId);
+    return lock.run(async () => {
+      const nonce = await nextNonce(provider, engine.address, lock);
       const raw = await signer.signTransaction({
         type: 2,
         chainId: BigInt(plan.chainId),

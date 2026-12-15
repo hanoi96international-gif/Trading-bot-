@@ -21,6 +21,7 @@ import {
 } from './abis.ts';
 import {
   type Chain,
+  LaggingNodeError,
   PendingError,
   RevertedError,
   describeError,
@@ -46,9 +47,11 @@ import { PERMIT2, dexContracts } from './dexes.ts';
 import {
   amountsForLiquidity,
   applySlippage,
+  depositMinimums,
   estimateSwap,
   humanPrice,
   isInRange,
+  minimumAmounts,
   rangeFromPercent,
   rangeWidthPercent,
   refineSwap,
@@ -57,6 +60,7 @@ import {
   symmetricPercent,
   toBigIntFloor,
   valueInToken1,
+  withdrawMinimums,
 } from './math.ts';
 import type { Notifier } from './notify.ts';
 import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
@@ -69,8 +73,10 @@ import {
   depositData,
   PERMIT2_EXPIRY_SECONDS,
   isNativeCurrency,
-  liquidityForAmounts,
+  DEPOSIT_PRICE_TOLERANCE_PERCENT,
+  liquidityWithinBand,
   permit2ApproveData,
+  tickAtSqrtPriceX96,
   sqrtPriceX96AtTick,
   swapData as v4SwapData,
   withdrawData,
@@ -85,11 +91,25 @@ const erc20Iface = new Interface(ERC20_ABI);
 const MAX_UINT128 = (1n << 128n) - 1n;
 const DEADLINE_SECONDS = 600;
 const MAX_FAILURES = 5;
+/**
+ * One run of an operation goes on through all its steps (approvals, top-ups, a few retries) instead of waiting for
+ * the next check after each problem: in the background the next check can come late. It ends after this time (the
+ * app keeps the phone awake for a check for 12 minutes; a transaction can take 3 minutes more).
+ */
+const RUN_BUDGET_MS = 6 * 60_000;
+const MAX_ROUNDS = 40;
+/** Pauses before a failed step is tried again in the same run; after these the next check goes on. */
+const RETRY_PAUSES_MS = [2_000, 4_000, 8_000, 15_000];
+/** After MAX_FAILURES in a row the operation waits, each time longer, and then goes on by itself. */
+const FAILURE_PAUSES_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
 /** After so many tries in a row without an answer from the network the user hears that an operation hangs. */
 const NO_ANSWER_NOTIFY = 15;
 const MAX_REPLANS = 3;
-/** Pause after the price left the planned range several times in a row (avoids swapping back and forth). */
-const REPLAN_PAUSE_MS = 15 * 60_000;
+/**
+ * Pause after the price left the planned range several times in a row (avoids swapping back and forth); a short
+ * one first, longer ones if the price stays this jumpy.
+ */
+const REPLAN_PAUSES_MS = [3 * 60_000, 8 * 60_000, 15 * 60_000];
 const STUCK_MS = 15 * 60_000;
 /**
  * A transaction counts as replaced only if it still looks so this long after the first time: a node behind a
@@ -100,13 +120,16 @@ const DROPPED_CONFIRM_MS = 60_000;
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 const HEARTBEAT_MS = 10 * 60_000;
-/** Swaps smaller than this share of the position value are skipped (the rest stays in the wallet). */
+/**
+ * Swaps smaller than this share of the position value are skipped (the rest stays in the wallet). For a compound or
+ * top-up the value of the position it adds to counts too.
+ */
 const DUST_FRACTION = 0.001;
 /**
  * What does not fit into a new position (the ratio changes with every bit the price moves, a lot in narrow
  * ranges) is swapped and paid in again while it is at least this share of the value, up to MAX_TOP_UPS rounds.
  */
-const TOP_UP_SHARE = 0.01;
+const TOP_UP_SHARE = 0.003;
 const MAX_TOP_UPS = 4;
 /** Leftovers in the wallet of at least this share of the value go into the position without waiting. */
 const LEFTOVER_SHARE = 0.03;
@@ -149,6 +172,7 @@ const HINTS = {
     resume: 'Behebe die Ursache und starte den Bot neu, er macht an derselben Stelle weiter.',
     widerRange: 'wähle eine größere RANGE_BREITE_PROZENT',
     openInObserveMode: 'Im TESTMODUS wird er nicht fortgesetzt.',
+    goOnNow: 'Ein Neustart des Bots macht sofort weiter.',
   },
   app: {
     observeMode: 'Nur beobachten',
@@ -159,6 +183,7 @@ const HINTS = {
     resume: 'Behebe die Ursache und tippe in der App auf „Fortsetzen“, der Bot macht an derselben Stelle weiter.',
     widerRange: 'stelle eine breitere Range ein',
     openInObserveMode: 'Er läuft nur im Modus „Automatisch“ weiter.',
+    goOnNow: '„Jetzt weiter“ an der Position macht sofort weiter.',
   },
 } as const;
 
@@ -363,6 +388,8 @@ interface SwapDecision {
   amountIn: bigint;
   /** Quoted output; undefined if the quoter was not available. */
   amountOut?: bigint;
+  /** Price of the pool after the swap, by the quote (undefined without one). */
+  sqrtPriceX96After?: bigint;
 }
 
 export class Rebalancer {
@@ -385,6 +412,8 @@ export class Rebalancer {
   private readonly positionGauges = new Map<bigint, string>();
   /** Factory of each gauge (fixed for a gauge). */
   private readonly gaugeFactories = new Map<string, Promise<string>>();
+  /** Timestamps of blocks (stake times for the minimum stake time). */
+  private readonly blockTimes = new Map<string, Promise<number>>();
   /** Highest block number read: a minimum stake time that ended before it has ended for good. */
   private knownBlock = 0n;
   /** Pool of each position read (fixed for a position). */
@@ -709,18 +738,25 @@ export class Rebalancer {
       if (position.staked) {
         const window = await this.penaltyWindow(position);
         if (window && window.blocksLeft > 0n) {
-          // Unstaking inside the window forfeits the AERO earned since staking. Waiting pays off only if the
-          // rest of the window is shorter than the time the position has been staked (and earning) so far.
-          if (window.blocksLeft <= window.blocksStaked) {
+          const wait = await this.penaltyWait(window, now);
+          const left = wait.leftSeconds === undefined ? `bis Block ${window.endBlock}` : `noch ca. ${durationText(wait.leftSeconds)}`;
+          if (wait.worth) {
             this.throttledLog(
-              `Mindest-Stakezeit des Gauges läuft bis Block ${window.endBlock}. Vorher würden die AERO-Rewards ` +
-                'seit dem Staken verfallen, ich warte so lange.',
+              `Die Mindest-Stakezeit des Gauges läuft ${left}` +
+                (wait.leftSeconds === undefined ? '' : ` (bis etwa ${clockTime(now + wait.leftSeconds * 1000)})`) +
+                `. Ein Rebalance jetzt ließe die AERO-Rewards seit dem Staken verfallen` +
+                (wait.earningSeconds === undefined ? '' : ` (ca. ${durationText(wait.earningSeconds)} Ertrag im Bereich)`) +
+                '. Warten kostet weniger, danach geht es sofort los.',
+              'penalty-wait',
             );
             return;
           }
           this.throttledLog(
-            `Die Mindest-Stakezeit des Gauges (bis Block ${window.endBlock}) ist länger als die bisherige Stakezeit. ` +
-              'Warten lohnt nicht: die seit dem Staken verdienten AERO-Rewards verfallen beim Rebalance.',
+            `Die Mindest-Stakezeit des Gauges läuft ${left}. Warten lohnt nicht: die seit dem Staken verdienten ` +
+              'AERO-Rewards' +
+              (wait.earningSeconds === undefined ? '' : ` (ca. ${durationText(wait.earningSeconds)} Ertrag im Bereich)`) +
+              ' sind weniger, als die neue Position in der Wartezeit verdient. Sie verfallen beim Rebalance.',
+            'penalty-skip',
           );
         }
       }
@@ -805,6 +841,11 @@ export class Rebalancer {
 
   get rebalanceOpen(): boolean {
     return this.state.rebalance !== undefined;
+  }
+
+  /** The open operation waits until then (after replans or failures). */
+  get rebalanceRetryAt(): number | undefined {
+    return this.state.rebalance?.retryAt;
   }
 
   get currentTokenId(): string | undefined {
@@ -1104,23 +1145,38 @@ export class Rebalancer {
   // ---------------------------------------------------------------- rebalance steps
 
   private async runRebalance(): Promise<void> {
-    for (let round = 0; round < 14; round++) {
+    const started = Date.now();
+    let retries = 0;
+    for (let round = 0; round < MAX_ROUNDS; round++) {
       const rb = this.state.rebalance;
       if (!rb || this.paused) return;
       if (rb.retryAt) {
         if (Date.now() < rb.retryAt) {
-          this.throttledLog(`Rebalance pausiert bis ${new Date(rb.retryAt).toLocaleTimeString('de-DE')} (Preis zu unruhig).`);
+          this.throttledLog(
+            `${this.operationName(rb)} pausiert bis ${clockTime(rb.retryAt)} (${rb.retryReason ?? 'Preis zu unruhig'}). ` +
+              `${this.hints.goOnNow}`,
+            'retry-at',
+          );
           return;
         }
         rb.retryAt = undefined;
+        rb.retryReason = undefined;
         this.save();
+      }
+      if (Date.now() - started > RUN_BUDGET_MS) {
+        this.out.log(`${this.operationName(rb)} läuft schon ${durationText((Date.now() - started) / 1000)}, ich mache gleich weiter.`);
+        return;
       }
       try {
         if (rb.pendingTx) {
+          // still open after settlePending waited a minute for it: the next run looks again (in 20 s with the app
+          // open), so the other positions are checked in between
           if (!(await this.settlePending(rb))) return;
           continue;
         }
         if (!(await this.gasAcceptable())) return;
+        // the next step reads what the last transaction changed: an RPC that lags behind is waited for first
+        await this.chain.caughtUp();
         switch (rb.step) {
           case 'unstake':
             await this.stepUnstake(rb);
@@ -1149,13 +1205,22 @@ export class Rebalancer {
         }
         this.failures = 0;
         this.noAnswer = 0;
+        rb.failurePauses = undefined;
       } catch (error) {
         if (error instanceof PendingError) {
-          this.out.log('Transaktion noch nicht bestätigt, ich prüfe beim nächsten Durchlauf weiter.');
+          // sent, but no receipt yet (or no clear answer when sending): settlePending finds out what happened
+          this.out.log('Transaktion noch nicht bestätigt, ich prüfe gleich weiter.');
+          continue;
+        }
+        if (error instanceof SaveError) {
+          this.out.warn(`${error.message}. Ich halte hier an und versuche es beim nächsten Durchlauf wieder.`);
           return;
         }
-        await this.handleFailure(rb, error);
-        return;
+        const pause = RETRY_PAUSES_MS[retries];
+        await this.handleFailure(rb, error, pause);
+        if (pause === undefined || this.paused || this.state.rebalance !== rb || rb.retryAt) return;
+        retries++;
+        await sleep(pause);
       }
     }
   }
@@ -1205,19 +1270,17 @@ export class Rebalancer {
     const deadline = await this.deadline();
     const calls: string[] = [];
     if (liquidity > 0n) {
-      const expected = await this.npm.decreaseLiquidity.staticCall(
-        { tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline },
-        { from: this.account },
-      );
+      const [expected, pool] = await Promise.all([
+        this.npm.decreaseLiquidity.staticCall(
+          { tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline },
+          { from: this.account },
+        ) as Promise<{ amount0: bigint; amount1: bigint }>,
+        this.readPool(rb.pool),
+      ]);
+      const mins = this.withdrawMins(expected, liquidity, pool, Number(position.tickLower), Number(position.tickUpper));
       calls.push(
         npmIface.encodeFunctionData('decreaseLiquidity', [
-          {
-            tokenId,
-            liquidity,
-            amount0Min: applySlippage(expected.amount0, this.cfg.slippagePercent),
-            amount1Min: applySlippage(expected.amount1, this.cfg.slippagePercent),
-            deadline,
-          },
+          { tokenId, liquidity, amount0Min: mins.amount0, amount1Min: mins.amount1, deadline },
         ]),
       );
     }
@@ -1257,11 +1320,12 @@ export class Rebalancer {
       sqrtPriceX96AtTick(position.tickUpper),
       false,
     );
+    const mins = this.withdrawMins(expected, position.liquidity, pool, position.tickLower, position.tickUpper);
     const data = withdrawData({
       tokenId,
       liquidity: position.liquidity,
-      amount0Min: applySlippage(expected.amount0, this.cfg.slippagePercent),
-      amount1Min: applySlippage(expected.amount1, this.cfg.slippagePercent),
+      amount0Min: mins.amount0,
+      amount1Min: mins.amount1,
       key: meta.v4!,
       weth: v4.weth,
       deadline: await this.deadline(),
@@ -1301,7 +1365,9 @@ export class Rebalancer {
   private async stepSwapReward(rb: RebalanceState): Promise<void> {
     const meta = await this.poolMeta(rb.pool);
     const reward = await this.tokenInfo(getAddress(rb.rewardToken!));
-    const balance: bigint = await new Contract(reward.address, ERC20_ABI, this.chain.provider).balanceOf(this.account);
+    const balance: bigint = await new Contract(reward.address, ERC20_ABI, this.chain.provider).balanceOf(this.account, {
+      blockTag: this.chain.readTag,
+    });
     const amount = min(BigInt(rb.rewardAmount ?? '0'), balance);
     const route = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
     if (!route) {
@@ -1339,12 +1405,12 @@ export class Rebalancer {
     let range: { tickLower: number; tickUpper: number };
     // a compound and a top-up of the new position keep the range
     const fixed = rb.kind === 'compound' || rb.topUps !== undefined;
+    let old = { tickLower: 0, tickUpper: 0 };
     if (fixed) {
       range = { tickLower: rb.tickLower!, tickUpper: rb.tickUpper! };
     } else {
       // the old position only counts without a start or manual range; this rebalance emptied it, and it may even
       // be gone by now (burned by hand on aero.xyz)
-      let old = { tickLower: 0, tickUpper: 0 };
       if (!this.cfg.range && this.state.start?.percent === undefined) {
         old = await this.positionTicks(BigInt(rb.oldTokenId));
       }
@@ -1368,7 +1434,29 @@ export class Rebalancer {
       return;
     }
 
-    const swap = await this.planSwap(meta, pool, range.tickLower, range.tickUpper, BigInt(rb.budget0), BigInt(rb.budget1));
+    // a compound or top-up adds a little to a position: a swap is worth its gas (and the approvals it needs) only
+    // if it is noticeable against the whole position, not just against the little that is added
+    const held = fixed ? await this.heldValue(rb, pool) : 0;
+    let swap = await this.planSwap(meta, pool, range.tickLower, range.tickUpper, BigInt(rb.budget0), BigInt(rb.budget1), held);
+    if (!fixed && swap?.sqrtPriceX96After) {
+      // The swap itself moves the price (a lot in a thin pool). A range around the price before it would start
+      // off centre, or even miss the price, and the mint would have to plan again: centred on the price after it.
+      const tickAfter = tickAtSqrtPriceX96(swap.sqrtPriceX96After);
+      const centred = this.targetRange(tickAfter, meta, old.tickLower, old.tickUpper);
+      if (
+        (centred.tickLower !== range.tickLower || centred.tickUpper !== range.tickUpper) &&
+        isInRange(pool.tick, centred.tickLower, centred.tickUpper)
+      ) {
+        const again = await this.planSwap(meta, pool, centred.tickLower, centred.tickUpper, BigInt(rb.budget0), BigInt(rb.budget1));
+        if (again) {
+          range = centred;
+          swap = again;
+          rb.tickLower = range.tickLower;
+          rb.tickUpper = range.tickUpper;
+          this.save();
+        }
+      }
+    }
     if (!swap) {
       this.out.log('Kein Swap nötig, das Verhältnis passt schon.');
       rb.step = next;
@@ -1436,11 +1524,14 @@ export class Rebalancer {
       rb.replans = (rb.replans ?? 0) + 1;
       rb.step = 'swap';
       if (rb.replans > MAX_REPLANS) {
+        const pause = REPLAN_PAUSES_MS[Math.min(rb.replanPauses ?? 0, REPLAN_PAUSES_MS.length - 1)]!;
         rb.replans = 0;
-        rb.retryAt = Date.now() + REPLAN_PAUSE_MS;
+        rb.replanPauses = (rb.replanPauses ?? 0) + 1;
+        rb.retryAt = Date.now() + pause;
+        rb.retryReason = 'Preis zu unruhig';
         this.save();
         await this.out.notify(
-          'Der Preis springt ständig aus dem neuen Bereich. Ich warte 15 Minuten und plane dann neu ' +
+          `Der Preis springt ständig aus dem neuen Bereich. Ich warte ${durationText(pause / 1000)} und plane dann neu ` +
             `(die Tokens liegen so lange im Wallet). Passiert das oft, ${this.hints.widerRange}.`,
         );
         return;
@@ -1473,8 +1564,9 @@ export class Rebalancer {
       deadline: await this.deadline(),
     };
     const expected = await this.dex.mintStatic(this.npm, params, this.account);
-    params.amount0Min = applySlippage(expected.amount0, this.cfg.slippagePercent);
-    params.amount1Min = applySlippage(expected.amount1, this.cfg.slippagePercent);
+    const mins = this.depositMins(expected, amount0, amount1, pool, rb.tickLower, rb.tickUpper);
+    params.amount0Min = mins.amount0;
+    params.amount1Min = mins.amount1;
     const receipt = await this.send(
       rb,
       'mint',
@@ -1525,8 +1617,9 @@ export class Rebalancer {
       await this.keepAsLeftovers(rb);
       return;
     }
-    params.amount0Min = applySlippage(expected.amount0, this.cfg.slippagePercent);
-    params.amount1Min = applySlippage(expected.amount1, this.cfg.slippagePercent);
+    const mins = this.depositMins(expected, amount0, amount1, await this.readPool(rb.pool), rb.tickLower!, rb.tickUpper!);
+    params.amount0Min = mins.amount0;
+    params.amount1Min = mins.amount1;
     const receipt = await this.send(
       rb,
       'increase',
@@ -1551,9 +1644,10 @@ export class Rebalancer {
   }
 
   /**
-   * Uniswap V4 mint or increase: V4 takes liquidity, not amounts. The liquidity the amounts pay for at the current
-   * price, less the slippage, goes in; the amounts are the most it may take (a price that moved further makes the
-   * transaction fail instead of paying in at a bad price). Returns false if nothing fits (increase only).
+   * Uniswap V4 mint or increase: V4 takes liquidity, not amounts. The liquidity the amounts pay for at every price
+   * within a small band around the current one goes in (liquidityWithinBand); the amounts are the most it may take
+   * (a price that moved further makes the transaction fail instead of paying in at a bad price). What the band
+   * leaves over is paid in by a top-up. Returns false if nothing fits (increase only).
    */
   private async depositV4(
     rb: RebalanceState,
@@ -1568,16 +1662,26 @@ export class Rebalancer {
     if (amount0 === 0n && amount1 === 0n) return false;
     const sqrtA = sqrtPriceX96AtTick(rb.tickLower!);
     const sqrtB = sqrtPriceX96AtTick(rb.tickUpper!);
-    const full = liquidityForAmounts(pool.sqrtPriceX96, sqrtA, sqrtB, amount0, amount1);
-    const liquidity = applySlippage(full, this.cfg.slippagePercent);
+    const liquidity = liquidityWithinBand(
+      pool.sqrtPriceX96,
+      sqrtA,
+      sqrtB,
+      amount0,
+      amount1,
+      Math.min(this.cfg.slippagePercent, DEPOSIT_PRICE_TOLERANCE_PERCENT),
+    );
     if (liquidity === 0n) {
       if (kind === 'mint') throw new Error('Die Tokens im Wallet reichen nicht für die neue Position.');
       this.out.warn('Der Preis hat den Bereich verlassen, die Tokens bleiben für den Rebalance im Wallet.');
       return false;
     }
-    await this.ensureSpender(rb, meta.token0, this.cfg.positionManager, amount0, 'Position-Manager');
-    await this.ensureSpender(rb, meta.token1, this.cfg.positionManager, amount1, 'Position-Manager');
     const expected = amountsForLiquidityExact(liquidity, pool.sqrtPriceX96, sqrtA, sqrtB, true);
+    // A pool with the native coin takes all of amount0 as WETH and gives back as WETH what the position did not need
+    // (the price tolerance leaves some): allowing that rest (and a quarter more) now saves the top-up right after it
+    // two approvals. ERC-20 tokens are only taken as needed, their allowance stays for the rest anyway.
+    const spare0 = kind === 'mint' && isNativeCurrency(meta.v4!.currency0) && amount0 > expected.amount0 ? amount0 - expected.amount0 : 0n;
+    await this.ensureSpender(rb, meta.token0, this.cfg.positionManager, amount0 + spare0 + spare0 / 4n, 'Position-Manager');
+    await this.ensureSpender(rb, meta.token1, this.cfg.positionManager, amount1, 'Position-Manager');
     const request = {
       to: this.cfg.positionManager,
       data: depositData({
@@ -1612,11 +1716,13 @@ export class Rebalancer {
 
   private async stepStake(rb: RebalanceState): Promise<void> {
     const tokenId = BigInt(rb.newTokenId!);
-    if (getAddress(await this.npm.ownerOf(tokenId)) === rb.gauge) {
+    // at the block of the mint (or approval) at least: a lagging node does not know the new position yet
+    const blockTag = this.chain.readTag;
+    if (getAddress(await this.npm.ownerOf(tokenId, { blockTag })) === rb.gauge) {
       await this.finish(rb, true);
       return;
     }
-    if (getAddress(await this.npm.getApproved(tokenId)) !== rb.gauge) {
+    if (getAddress(await this.npm.getApproved(tokenId, { blockTag })) !== rb.gauge) {
       const approval = await this.send(rb, 'approve', 'Position für das Gauge freigeben', {
         to: this.cfg.positionManager,
         data: npmIface.encodeFunctionData('approve', [rb.gauge, tokenId]),
@@ -1794,6 +1900,20 @@ export class Rebalancer {
     return !worth || worth.value >= 2 * worth.gas;
   }
 
+  /** Value (in token1 units) of what the position of this operation holds now; 0 if it cannot be read. */
+  private async heldValue(rb: RebalanceState, pool: PoolView): Promise<number> {
+    if (rb.tickLower === undefined || rb.tickUpper === undefined) return 0;
+    try {
+      const liquidity = await this.positionLiquidity(BigInt(rb.newTokenId ?? rb.oldTokenId));
+      const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+      const held = amountsForLiquidity(Number(liquidity), sqrtP, sqrtPriceAtTick(rb.tickLower), sqrtPriceAtTick(rb.tickUpper));
+      return valueInToken1(held.amount0, held.amount1, sqrtP);
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      return 0;
+    }
+  }
+
   /** Dollar value of leftovers and the gas to pay them in; undefined without prices. */
   private async leftoverWorth(
     meta: PoolMeta,
@@ -1915,9 +2035,9 @@ export class Rebalancer {
   }
 
   /** Who holds the position now; undefined if it no longer exists (emptied and burned by hand on aero.xyz). */
-  private async holderOf(tokenId: bigint): Promise<string | undefined> {
+  private async holderOf(tokenId: bigint, blockTag: number | 'latest' = 'latest'): Promise<string | undefined> {
     try {
-      return getAddress(await this.npm.ownerOf(tokenId));
+      return getAddress(await this.npm.ownerOf(tokenId, { blockTag }));
     } catch (error) {
       if (isError(error, 'CALL_EXCEPTION') && isInvalidTokenRevert(error.reason)) return undefined;
       throw error;
@@ -1936,6 +2056,12 @@ export class Rebalancer {
     stakedElsewhere = false,
   ): Promise<boolean> {
     if (holder === this.account) return false;
+    // right after the wallet's own transaction (unstake, mint) a node that lags behind still shows the state
+    // before it: the position in the gauge or not there at all. Checked at the block of that transaction first.
+    const pinned = this.chain.readTag;
+    if (pinned !== 'latest' && (await this.holderOf(tokenId, pinned)) === this.account) {
+      throw new LaggingNodeError(`Die Node kennt den Stand nach Block ${pinned} noch nicht.`);
+    }
     this.state.leftover0 = (BigInt(this.state.leftover0) + BigInt(rb.budget0)).toString();
     this.state.leftover1 = (BigInt(this.state.leftover1) + BigInt(rb.budget1)).toString();
     this.state.rebalance = undefined;
@@ -1957,8 +2083,10 @@ export class Rebalancer {
     return true;
   }
 
-  private async handleFailure(rb: RebalanceState, error: unknown): Promise<void> {
+  /** Counts a failed step; `retryInMs`: it is tried again in this run after that pause (else at the next check). */
+  private async handleFailure(rb: RebalanceState, error: unknown, retryInMs?: number): Promise<void> {
     const message = describeError(error);
+    const again = retryInMs === undefined ? 'Neuer Versuch beim nächsten Durchlauf.' : `Neuer Versuch in ${Math.round(retryInMs / 1000)} s.`;
     if (isNoAnswer(error)) {
       // no answer from the network costs nothing and is no reason to stop: the step is simply tried again
       this.noAnswer++;
@@ -1968,10 +2096,7 @@ export class Rebalancer {
             `(${message}). Ich versuche es weiter. Die Tokens liegen so lange im Wallet bzw. noch in der Position.`,
         );
       } else {
-        this.throttledLog(
-          `Schritt „${STEP_NAMES[rb.step]}“: keine Antwort vom Netzwerk (${message}). Neuer Versuch beim nächsten Durchlauf.`,
-          'no-answer',
-        );
+        this.throttledLog(`Schritt „${STEP_NAMES[rb.step]}“: keine Antwort vom Netzwerk (${message}). ${again}`, 'no-answer');
       }
       return;
     }
@@ -1985,17 +2110,21 @@ export class Rebalancer {
       return;
     }
     if (this.failures >= MAX_FAILURES) {
-      this.paused = `${this.failures} Fehler beim Schritt „${STEP_NAMES[rb.step]}“`;
+      // no stop for good: the cause (a jumpy price, a node in trouble, too little ETH for gas) often goes away by
+      // itself, and the tokens earn nothing in the wallet. The pauses grow, so a lasting cause costs little.
+      const index = Math.min(rb.failurePauses ?? 0, FAILURE_PAUSES_MS.length - 1);
+      rb.failurePauses = (rb.failurePauses ?? 0) + 1;
+      rb.retryAt = Date.now() + FAILURE_PAUSES_MS[index]!;
+      rb.retryReason = `${this.failures} Fehler beim Schritt „${STEP_NAMES[rb.step]}“`;
+      this.failures = 0;
+      this.save();
       await this.out.notify(
-        `❌ ${this.operationName(rb)} angehalten: ${this.paused}. Letzter Fehler: ${message}. Die Tokens liegen in deinem ` +
-          `Wallet bzw. noch in der Position. ${this.hints.resume}`,
+        `❌ ${this.operationName(rb)} pausiert: ${rb.retryReason}. Letzter Fehler: ${message}. Die Tokens liegen in deinem ` +
+          `Wallet bzw. noch in der Position. Ich versuche es um ${clockTime(rb.retryAt)} von selbst weiter. ${this.hints.goOnNow}`,
       );
       return;
     }
-    this.out.warn(
-      `Schritt „${STEP_NAMES[rb.step]}“ fehlgeschlagen (${this.failures}/${MAX_FAILURES}): ${message}. ` +
-        'Neuer Versuch beim nächsten Durchlauf.',
-    );
+    this.out.warn(`Schritt „${STEP_NAMES[rb.step]}“ fehlgeschlagen (${this.failures}/${MAX_FAILURES}): ${message}. ${again}`);
   }
 
   /** Looks up a transaction that was signed earlier (before a restart or a timeout). */
@@ -2096,7 +2225,8 @@ export class Rebalancer {
   ): Promise<void> {
     if (amount === 0n) return;
     const erc20 = new Contract(token.address, ERC20_ABI, this.chain.provider);
-    const current: bigint = await erc20.allowance(this.account, spender);
+    // at the block of the last transaction: a lagging node would show the allowance before it and cost another one
+    const current: bigint = await erc20.allowance(this.account, spender, { blockTag: this.chain.readTag });
     if (current >= amount) return;
     const approve = (value: bigint) => ({ to: token.address, data: erc20Iface.encodeFunctionData('approve', [spender, value]) });
     if (current > 0n) {
@@ -2132,13 +2262,54 @@ export class Rebalancer {
     if (amount === 0n) return;
     await this.ensureAllowance(rb, token, PERMIT2, amount, 'Permit2-Vertrag');
     const now = Number(await this.deadline()) - DEADLINE_SECONDS;
-    const current = await this.v4.permit2Allowance(this.account, token.address, spender);
+    const current = await this.v4.permit2Allowance(this.account, token.address, spender, this.chain.readTag);
     if (current.amount >= amount && current.expiration > now + DEADLINE_SECONDS) return;
     const receipt = await this.send(rb, 'approve', `${token.symbol} über Permit2 für den ${spenderName} freigeben`, {
       to: PERMIT2,
       data: permit2ApproveData(token.address, spender, amount, now + PERMIT2_EXPIRY_SECONDS),
     });
     await this.complete(rb, 'approve', receipt);
+  }
+
+  /**
+   * Minimums of a mint or increase: fail only if the price moved by more than the slippage, not when a narrow
+   * range takes a slightly different share of the tokens (see depositMinimums).
+   */
+  private depositMins(
+    expected: { amount0: bigint; amount1: bigint },
+    desired0: bigint,
+    desired1: bigint,
+    pool: PoolView,
+    tickLower: number,
+    tickUpper: number,
+  ): { amount0: bigint; amount1: bigint } {
+    const worst = depositMinimums(
+      Number(desired0),
+      Number(desired1),
+      sqrtPriceX96ToNumber(pool.sqrtPriceX96),
+      sqrtPriceAtTick(tickLower),
+      sqrtPriceAtTick(tickUpper),
+      this.cfg.slippagePercent,
+    );
+    return minimumAmounts(expected, worst, this.cfg.slippagePercent);
+  }
+
+  /** Minimums of taking liquidity out, in the same way. */
+  private withdrawMins(
+    expected: { amount0: bigint; amount1: bigint },
+    liquidity: bigint,
+    pool: PoolView,
+    tickLower: number,
+    tickUpper: number,
+  ): { amount0: bigint; amount1: bigint } {
+    const worst = withdrawMinimums(
+      Number(liquidity),
+      sqrtPriceX96ToNumber(pool.sqrtPriceX96),
+      sqrtPriceAtTick(tickLower),
+      sqrtPriceAtTick(tickUpper),
+      this.cfg.slippagePercent,
+    );
+    return minimumAmounts(expected, worst, this.cfg.slippagePercent);
   }
 
   /** Where the withdrawn tokens of a V3-style pool come from; Uniswap V4 pays from the PoolManager and its PositionManager. */
@@ -2163,8 +2334,9 @@ export class Rebalancer {
   }
 
   private async positionLiquidity(tokenId: bigint): Promise<bigint> {
-    if (this.v4) return (await this.npm.getPositionLiquidity(tokenId)) as bigint;
-    return (await this.npm.positions(tokenId)).liquidity as bigint;
+    const blockTag = this.chain.readTag;
+    if (this.v4) return (await this.npm.getPositionLiquidity(tokenId, { blockTag })) as bigint;
+    return (await this.npm.positions(tokenId, { blockTag })).liquidity as bigint;
   }
 
   // ---------------------------------------------------------------- swap planning
@@ -2177,6 +2349,8 @@ export class Rebalancer {
     tickUpper: number,
     budget0: bigint,
     budget1: bigint,
+    /** Value (in token1) already in the position the budget is added to. */
+    held = 0,
   ): Promise<SwapDecision | null> {
     const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
     const sqrtA = sqrtPriceAtTick(tickLower);
@@ -2188,16 +2362,19 @@ export class Rebalancer {
 
     const plan = estimateSwap(x0, x1, sqrtP, sqrtA, sqrtB, pool.fee / 1_000_000);
     const available = plan.zeroForOne ? budget0 : budget1;
+    const dust = (total + (held > 0 ? held : 0)) * DUST_FRACTION;
     const isDust = (amount: bigint) =>
-      amount === 0n || (plan.zeroForOne ? Number(amount) * sqrtP * sqrtP : Number(amount)) < total * DUST_FRACTION;
+      amount === 0n || (plan.zeroForOne ? Number(amount) * sqrtP * sqrtP : Number(amount)) < dust;
 
     let amountIn = toBigIntFloor(plan.amountIn, available);
     let quoted: bigint | undefined;
+    let priceAfter: bigint | undefined;
     for (let round = 0; round < 6; round++) {
       if (isDust(amountIn)) return null;
       const quote = await this.quote(meta, plan.zeroForOne, amountIn);
       if (!quote) return { zeroForOne: plan.zeroForOne, amountIn };
       quoted = quote.amountOut;
+      priceAfter = quote.sqrtPriceX96After;
       const next = refineSwap(
         x0,
         x1,
@@ -2212,12 +2389,15 @@ export class Rebalancer {
       if (diff * 2000n <= amountIn) break; // less than 0.05 % change
       amountIn = nextAmount;
       quoted = undefined;
+      priceAfter = undefined;
     }
     if (isDust(amountIn)) return null;
     if (quoted === undefined) {
-      quoted = (await this.quote(meta, plan.zeroForOne, amountIn))?.amountOut;
+      const quote = await this.quote(meta, plan.zeroForOne, amountIn);
+      quoted = quote?.amountOut;
+      priceAfter = quote?.sqrtPriceX96After;
     }
-    return { zeroForOne: plan.zeroForOne, amountIn, amountOut: quoted };
+    return { zeroForOne: plan.zeroForOne, amountIn, amountOut: quoted, sqrtPriceX96After: priceAfter || undefined };
   }
 
   /** Best direct pool from the reward token to token0 or token1, compared by value in token1. */
@@ -2957,9 +3137,11 @@ export class Rebalancer {
     return info;
   }
 
+  /** Balances of both tokens; right after a transaction of the wallet at its block (see Chain.readTag). */
   private async balances(meta: PoolMeta): Promise<[bigint, bigint]> {
+    const blockTag = this.chain.readTag;
     const read = (token: TokenInfo) =>
-      new Contract(token.address, ERC20_ABI, this.chain.provider).balanceOf(this.account) as Promise<bigint>;
+      new Contract(token.address, ERC20_ABI, this.chain.provider).balanceOf(this.account, { blockTag }) as Promise<bigint>;
     return Promise.all([read(meta.token0), read(meta.token1)]);
   }
 
@@ -2967,7 +3149,7 @@ export class Rebalancer {
   private async penaltyWindow(
     position: PositionData,
     quiet = false,
-  ): Promise<{ blocksLeft: bigint; blocksStaked: bigint; endBlock: bigint } | undefined> {
+  ): Promise<{ blocksLeft: bigint; blocksStaked: bigint; endBlock: bigint; depositBlock: bigint } | undefined> {
     try {
       const provider = this.chain.provider;
       const gauge = new Contract(position.gauge, GAUGE_ABI, provider);
@@ -2991,13 +3173,61 @@ export class Rebalancer {
         if (blockNumber > this.knownBlock) this.knownBlock = blockNumber;
       }
       const now = this.knownBlock;
-      return { blocksLeft: now < endBlock ? endBlock - now : 0n, blocksStaked: now - BigInt(depositBlock), endBlock };
+      return {
+        blocksLeft: now < endBlock ? endBlock - now : 0n,
+        blocksStaked: now - BigInt(depositBlock),
+        endBlock,
+        depositBlock: BigInt(depositBlock),
+      };
     } catch (error) {
       // a network error is no "no minimum stake time": unstaking now could forfeit the rewards, so try again later
       if (!quiet && !isDefinite(error)) throw error;
       if (!quiet) this.throttledLog(`Mindest-Stakezeit konnte nicht geprüft werden: ${describeError(error)}`, 'penalty-unknown');
       return undefined;
     }
+  }
+
+  /**
+   * Whether waiting for the end of the minimum stake time pays off. Unstaking earlier forfeits the AERO earned
+   * since staking; the position earned them only while it was in range. Waiting costs what the new position would
+   * earn meanwhile, at about the same rate. So it pays off if the position was in range for longer than the wait.
+   */
+  private async penaltyWait(
+    window: { blocksLeft: bigint; blocksStaked: bigint; depositBlock: bigint },
+    now: number,
+  ): Promise<{ worth: boolean; leftSeconds?: number; earningSeconds?: number }> {
+    // (the gauge's earned() says 0 inside the window: it counts the penalty already, so it tells nothing here)
+    let stakedAt: number | undefined;
+    try {
+      stakedAt = await this.blockTime(window.depositBlock);
+    } catch (error) {
+      if (!isNoAnswer(error) && !isDefinite(error)) throw error;
+    }
+    const blocksStaked = Number(window.blocksStaked);
+    const stakedSeconds = stakedAt === undefined ? undefined : Math.max(0, now / 1000 - stakedAt);
+    if (stakedSeconds === undefined || !(blocksStaked > 0) || !(stakedSeconds > 0)) {
+      // without the time of the stake: the whole stake time counts as earning (the rule before 1.9.3)
+      return { worth: window.blocksLeft <= window.blocksStaked };
+    }
+    const leftSeconds = (Number(window.blocksLeft) * stakedSeconds) / blocksStaked;
+    const outSeconds = this.state.outOfRangeSince === undefined ? 0 : Math.max(0, (now - this.state.outOfRangeSince) / 1000);
+    const earningSeconds = Math.max(0, stakedSeconds - outSeconds);
+    return { worth: earningSeconds >= leftSeconds, leftSeconds, earningSeconds };
+  }
+
+  /** Timestamp (s) of a block; kept, blocks do not change. */
+  private blockTime(block: bigint): Promise<number> {
+    const key = block.toString();
+    let time = this.blockTimes.get(key);
+    if (!time) {
+      time = this.chain.provider.getBlock(block).then((found) => {
+        if (!found) throw new LaggingNodeError(`Block ${block} ist der Node noch nicht bekannt.`);
+        return found.timestamp;
+      });
+      this.blockTimes.set(key, time);
+      time.catch(() => this.blockTimes.delete(key));
+    }
+    return time;
   }
 
   private gaugeFactoryOf(gaugeAddress: string): Promise<string> {
@@ -3080,7 +3310,21 @@ export class Rebalancer {
   }
 
   private save(): void {
-    this.store.save(this.state);
+    try {
+      this.store.save(this.state);
+    } catch (error) {
+      throw new SaveError(error);
+    }
+  }
+}
+
+/**
+ * The state could not be saved. The run stops at once: a transaction sent after it would be missing from the state
+ * after a restart (the bot would send a step twice or lose track of tokens).
+ */
+class SaveError extends Error {
+  constructor(readonly reason: unknown) {
+    super(`Zustand nicht gespeichert: ${describeError(reason)}`);
   }
 }
 
@@ -3132,6 +3376,15 @@ export function nativeSymbol(wrapped: string): string {
 }
 
 /** "45 s", "5 min", "1,5 min": a waiting time as people say it. */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Time of day as people read it (14:05). */
+function clockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+}
+
 export function durationText(seconds: number): string {
   if (seconds < 120) return `${Math.round(seconds)} s`;
   return `${(seconds / 60).toLocaleString('de-DE', { maximumFractionDigits: 1 })} min`;

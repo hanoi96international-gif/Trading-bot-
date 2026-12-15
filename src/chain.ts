@@ -15,6 +15,9 @@ import { CHAINS, chainInfo, chainLabel } from './chains.ts';
 
 export const TRANSFER_TOPIC = id('Transfer(address,address,uint256)');
 
+/** Reads are made at the block of the wallet's last transaction for so long after it was mined. */
+const READ_PIN_MS = 60_000;
+
 /** Name of each Aero chain by id. */
 export const CHAIN_NAMES: Record<string, string> = Object.fromEntries(CHAINS.map((chain) => [chain.id, chain.name]));
 
@@ -24,11 +27,65 @@ export const CHAIN_NAMES: Record<string, string> = Object.fromEntries(CHAINS.map
  */
 export class SendLock {
   private tail: Promise<unknown> = Promise.resolve();
+  /**
+   * Highest block with a mined transaction of this wallet. Public RPCs answer from several nodes, and one of them
+   * can lag a block or two behind the one that served the receipt: reads that must show the effect of the
+   * transaction wait for this block or are made at it.
+   */
+  minBlock = 0;
+  /** When minBlock was last raised (ms). */
+  minBlockAt = 0;
+  /** The next transaction needs at least this nonce: the nonce of a mined transaction is used for good. */
+  minNonce = 0;
 
   run<T>(task: () => Promise<T>): Promise<T> {
     const result = this.tail.then(task, task);
     this.tail = result.catch(() => undefined);
     return result;
+  }
+
+  /**
+   * Block tag for reads that must show the wallet's last transaction (balances, owner of a position): its block
+   * while it is recent, so a node that lags behind cannot answer with the state before it (it fails instead and
+   * the read is tried again). Later the latest state.
+   */
+  get readTag(): number | 'latest' {
+    return this.minBlock > 0 && Date.now() - this.minBlockAt < READ_PIN_MS ? this.minBlock : 'latest';
+  }
+
+  /** A transaction of this wallet with this nonce was mined in this block. */
+  settled(blockNumber: number, nonce?: number): void {
+    if (blockNumber >= this.minBlock) {
+      this.minBlock = blockNumber;
+      this.minBlockAt = Date.now();
+    }
+    if (nonce !== undefined && nonce + 1 > this.minNonce) this.minNonce = nonce + 1;
+  }
+}
+
+/** Nonce for the next transaction: the node's count, but never one that a mined transaction used already. */
+export async function nextNonce(provider: JsonRpcApiProvider, address: string, lock: SendLock): Promise<number> {
+  const count = await provider.getTransactionCount(address, 'pending');
+  return Math.max(count, lock.minNonce);
+}
+
+/**
+ * Waits (at most `timeoutMs`) until the RPC knows `block`, so the next reads and estimates see the wallet's last
+ * transaction. Returns false if it did not catch up in time; reads that must be right are then made at the block.
+ */
+export async function waitForBlock(provider: JsonRpcApiProvider, block: number, timeoutMs = 20_000, pollMs = 1000): Promise<boolean> {
+  if (block <= 0) return true;
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    let head = -1;
+    try {
+      head = await provider.getBlockNumber();
+    } catch (error) {
+      if (!isNoAnswer(error)) throw error;
+    }
+    if (head >= block) return true;
+    if (Date.now() + pollMs > end) return false;
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 
@@ -56,6 +113,9 @@ export class PendingError extends Error {
     super(`Transaktion ${hash} ist noch nicht bestätigt.`);
   }
 }
+
+/** The RPC answered with a state from before the wallet's last transaction: asking again shortly will do. */
+export class LaggingNodeError extends Error {}
 
 export class RevertedError extends Error {
   constructor(
@@ -111,10 +171,13 @@ export class Chain {
 
   async send(request: TransactionRequest, options: SendOptions): Promise<TransactionReceipt> {
     const wallet = this.requireWallet();
+    let nonce = 0;
     const hash = await this.sendLock.run(async () => {
+      // an estimate on a node that has not seen the last transaction yet would fail (tokens not there yet)
+      await this.caughtUp();
       const baseFee = await this.baseFee();
       const tip = options.priorityFeeWei ?? (await this.suggestedPriorityFee());
-      const nonce = await this.provider.getTransactionCount(wallet.address, 'pending');
+      nonce = await nextNonce(this.provider, wallet.address, this.sendLock);
       const tx: TransactionRequest = {
         ...request,
         from: wallet.address,
@@ -157,8 +220,28 @@ export class Chain {
     this.log(`${options.label}: gesendet ${this.txLink(hash)}`);
     const receipt = await this.waitForReceipt(hash, 3 * 60_000);
     if (!receipt) throw new PendingError(hash);
+    this.sendLock.settled(receipt.blockNumber, nonce);
     if (receipt.status !== 1) throw new RevertedError(hash, this.txLink(hash), receipt);
     return receipt;
+  }
+
+  /** Highest block with a mined transaction of this wallet (0: none yet). */
+  get minBlock(): number {
+    return this.sendLock.minBlock;
+  }
+
+  /**
+   * Block tag for reads that must show the wallet's own last transaction (balances, owner of a position): its
+   * block while it is recent, so a node that lags behind cannot answer with the state before it (it fails instead
+   * and the read is tried again). Long after, the latest state.
+   */
+  get readTag(): number | 'latest' {
+    return this.sendLock.readTag;
+  }
+
+  /** Waits until the RPC knows the block of the wallet's last mined transaction (false: not within the time). */
+  caughtUp(timeoutMs = 20_000): Promise<boolean> {
+    return waitForBlock(this.provider, this.sendLock.minBlock, timeoutMs, Math.min(this.pollMs, 1000));
   }
 
   /** Polls for the receipt (plain requests only, no block subscriptions that keep timers running). */
@@ -176,13 +259,17 @@ export class Chain {
   /** Finds out what happened to a transaction that was signed before a restart or timeout. */
   async checkPending(tx: { hash: string; raw: string; nonce: number }): Promise<PendingStatus> {
     const wallet = this.requireWallet();
+    const mined = (receipt: TransactionReceipt): PendingStatus => {
+      this.sendLock.settled(receipt.blockNumber, tx.nonce);
+      return { status: receipt.status === 1 ? 'success' : 'reverted', receipt };
+    };
     let receipt = await this.provider.getTransactionReceipt(tx.hash);
-    if (receipt) return { status: receipt.status === 1 ? 'success' : 'reverted', receipt };
+    if (receipt) return mined(receipt);
     const latestNonce = await this.provider.getTransactionCount(wallet.address, 'latest');
     if (latestNonce > tx.nonce) {
       // The nonce is used. Either by this transaction (receipt not indexed yet) or by another one.
       receipt = await this.waitForReceipt(tx.hash, 15_000);
-      if (receipt) return { status: receipt.status === 1 ? 'success' : 'reverted', receipt };
+      if (receipt) return mined(receipt);
       const known = await this.provider.getTransaction(tx.hash);
       if (known?.blockNumber != null) return { status: 'unconfirmed' };
       return { status: 'dropped' };
@@ -193,7 +280,7 @@ export class Chain {
       // already known to the node, or not accepted; both are fine here
     }
     receipt = await this.waitForReceipt(tx.hash, 60_000);
-    if (receipt) return { status: receipt.status === 1 ? 'success' : 'reverted', receipt };
+    if (receipt) return mined(receipt);
     return { status: 'pending' };
   }
 
@@ -319,7 +406,7 @@ export function isDefiniteRejection(error: unknown): boolean {
 
 /** What nodes and gateways say when they have trouble themselves (overloaded, rate limit, not synced). */
 const NODE_TROUBLE =
-  /time ?out|timed out|upstream|gateway|unavailable|temporar|try again|rate|too many|limit exceeded|busy|overload|capacity|internal|header not found|missing trie node|syncing|not synced|connection/i;
+  /time ?out|timed out|upstream|gateway|unavailable|temporar|try again|rate|too many|limit exceeded|busy|overload|capacity|internal|header not found|block not found|unknown block|block .{0,40}not (?:found|available)|missing trie node|syncing|not synced|connection/i;
 
 /**
  * The network gave no usable answer: no connection, timeout, HTTP error, rate limit, a broken reply or a node in
@@ -327,6 +414,7 @@ const NODE_TROUBLE =
  * the node (e.g. "gas required exceeds allowance" for a wallet without ETH) is not such a case.
  */
 export function isNoAnswer(error: unknown): boolean {
+  if (error instanceof LaggingNodeError) return true;
   if (isError(error, 'NETWORK_ERROR') || isError(error, 'TIMEOUT') || isError(error, 'SERVER_ERROR')) return true;
   if (isError(error, 'BAD_DATA')) return !isDefinite(error);
   if (isError(error, 'CALL_EXCEPTION') || isError(error, 'UNKNOWN_ERROR')) {

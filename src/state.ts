@@ -34,8 +34,14 @@ export interface RebalanceState {
   tickUpper?: number;
   /** How often the range had to be planned again because the price moved between swap and mint. */
   replans?: number;
-  /** No further step before this time (ms), set after too many replans in a row. */
+  /** No further step before this time (ms): after too many replans or failures in a row. */
   retryAt?: number;
+  /** Why the operation waits until retryAt (for the log). */
+  retryReason?: string;
+  /** Pauses after repeated replans (each one longer). */
+  replanPauses?: number;
+  /** Pauses after repeated failures in a row (each one longer). */
+  failurePauses?: number;
   /** The swap did not get in with the minimal priority fee, use the node's suggestion. */
   normalSwapTip?: boolean;
   newTokenId?: string;

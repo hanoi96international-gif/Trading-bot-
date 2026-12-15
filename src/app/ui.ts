@@ -2606,6 +2606,10 @@ export class AppUi {
       actions.appendChild(
         h('button', { type: 'button', class: 'primary', onclick: () => this.act(() => this.engine!.resume(slot.id), 'Fortgesetzt.') }, 'Fortsetzen'),
       );
+    } else if (bot?.rebalance?.retryAt) {
+      actions.appendChild(
+        h('button', { type: 'button', class: 'primary', onclick: () => this.act(() => this.engine!.resume(slot.id), 'Geht weiter.') }, 'Jetzt weiter'),
+      );
     }
     if (view && !bot?.rebalance && !slot.ending) {
       actions.appendChild(

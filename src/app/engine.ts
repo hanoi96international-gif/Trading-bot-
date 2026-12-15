@@ -800,8 +800,11 @@ export class Engine {
     let delay = this.opts.settings.intervalSeconds;
     for (const slot of this.slots.values()) {
       if (slot.error) continue;
-      // an open rebalance waits for a transaction or a calmer price: look again soon
-      if (slot.bot?.rebalanceOpen) delay = Math.min(delay, 20);
+      // an open rebalance waits for a transaction or a calmer price: look again soon (or when its pause ends)
+      if (slot.bot?.rebalanceOpen) {
+        const retryAt = slot.bot.rebalanceRetryAt;
+        delay = Math.min(delay, retryAt && retryAt > now ? Math.max(20, (retryAt - now) / 1000 + 1) : 20);
+      }
       // a position that seems gone is confirmed (or found again) within minutes, not after a long interval
       else if (slot.ending) delay = Math.min(delay, 60);
       else if (slot.bot && slot.settings.mode === 'automatisch') {

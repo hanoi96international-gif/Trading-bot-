@@ -2,6 +2,7 @@
 // position), the bridge and the aggregator swaps. The caller holds the chain's send lock (engine.sendLock), so the
 // nonce cannot clash with the bot or a transfer.
 import { Transaction, type TransactionReceipt } from 'ethers';
+import { nextNonce, waitForBlock } from '../chain.ts';
 import type { PostRpcProvider } from './platform.ts';
 import { type WalletHome, shortError } from './wallet-home.ts';
 
@@ -21,7 +22,10 @@ export async function sendAndWait(
 ): Promise<TransactionReceipt> {
   const engine = wallet.requireEngine();
   const provider: PostRpcProvider = wallet.provider(chainId);
+  const lock = engine.sendLock(chainId);
   const value = tx.value ?? 0n;
+  // the step before (an approval, a swap) must be visible to the estimate, or it fails on a node that lags behind
+  await waitForBlock(provider, lock.minBlock);
   let gasLimit: bigint;
   try {
     const estimate = BigInt(
@@ -32,7 +36,7 @@ export async function sendAndWait(
     throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
   }
   const { tip, maxFee } = await wallet.fees(provider);
-  const nonce = await provider.getTransactionCount(engine.address, 'pending');
+  const nonce = await nextNonce(provider, engine.address, lock);
   const raw = await engine.signerOn(provider).signTransaction({
     type: 2,
     chainId: BigInt(chainId),
@@ -54,6 +58,7 @@ export async function sendAndWait(
   while (Date.now() < end) {
     const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
     if (receipt) {
+      lock.settled(receipt.blockNumber, nonce);
       if (receipt.status !== 1) throw fail(`Transaktion fehlgeschlagen: ${hash}`);
       return receipt;
     }
