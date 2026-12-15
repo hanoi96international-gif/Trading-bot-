@@ -29,26 +29,111 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.10.0)
+## Stand und offene Punkte (15.12.2026, Version 1.11.0)
 
-**1.10.0** (versionCode 24) ist auf `main`. Entstanden auf einem eigenen Branch parallel zu 1.9.0–1.9.3 (Uniswap V4
-im Bot, Multicall, robusterer Rebalance, siehe unten „Frühere Versionen“); vor dem Release wurde `main` in den Branch
-zusammengeführt (`trader.ts`: `poolAddress` nutzt jetzt `locateV3`/`locateV4`). **Vor jedem Push auf main prüfen,
-ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`), sonst erst zusammenführen und die
-Version über die von main setzen.
+**1.11.0** (versionCode 25) ist auf `main`. Auftrag des Nutzers: „Alles was offen ist umsetzen“ (die Liste von
+1.10.0, unten unter „Frühere Versionen“). **Vor jedem Push auf main prüfen, ob main weitergelaufen ist**
+(`git merge-base --is-ancestor origin/main HEAD`), sonst erst zusammenführen und die Version über die von main setzen.
 
-Wünsche des Nutzers dazu (zusammengefasst) und ihr Stand:
-- „Bei den Pools wird man immer auf die aero Startseite weitergeleitet nicht in den Pool selbst“: **erledigt** („Zum Pool“).
-- „Funktioniert Position anlegen?“: **ja**, auf Forks von sechs Chains geprüft (siehe unten).
-- „Zusätzlich die besten verfügbaren vaults finden“ und „Bereich Pools aufteilen in Pools und Vaults“: **erledigt**.
-- „Wir dürfen uns nicht nur auf die Base-Chain spezialisieren. Auch Robinhood, Avalanche, Polygon etc.“: **erledigt**
-  für Uniswap V3 (neu: Robinhood Chain, Unichain), alles auf Forks geprüft.
-- „Was ist mit Uniswap V4? Es gibt doch noch viele weitere DEXe“: V4 im Bot seit 1.9.0 (andere Session), in 1.10.0
-  auch auf Robinhood Chain; weitere DEXe **offen** (Punkt 1 unten).
-- „Man muss aus der App sich direkt mit DefiLlama verbinden und interagieren können“: **offen**, Deutung beim
-  Nutzer erfragt (Punkt 3 unten).
+Stand der Punkte von 1.10.0:
+- Weitere DEXe: **QuickSwap V3** (Polygon) und **Camelot V3** (Arbitrum) auf Algebra, im Bot und in der App, auf
+  Forks geprüft. Pharaoh, Blackhole, Trader Joe, Thena **offen** (Gründe unten).
+- „Direkt mit DefiLlama verbinden und interagieren“: **umgesetzt** ohne Antwort des Nutzers auf die Rückfrage, in
+  allen drei Deutungen: APY/TVL-Verlauf in der App, defillama.com und LlamaSwap im App-Browser mit Wallet, Links.
+- Schutz vor zu dünnen Pools im Rebalancer: **erledigt**.
+- Relay-Schlüssel: **Hinweis in der App**; beantragen muss der Nutzer.
+- Uniswap V4: **Pools mit Hooks ohne Delta-Rechte** erledigt; ETH/WETH-Pools, Permit2-Signaturen, Indexer offen.
+- Besserer Pool auf anderen Chains (mit „Zur Bridge“): **erledigt**. Vaults auf Arbitrum per Fork: **erledigt**;
+  `MockVault` mit Sperrfrist: **erledigt**.
 
-### Inhalt von 1.10.0
+### Inhalt von 1.11.0
+
+- **Schutz vor zu dünnen Pools im Rebalancer** (`src/rebalancer.ts` `limitSwap`, nach dem Zentrieren in
+  `stepSwap`): bewertet den Tausch mit `sqrtPriceX96After` des Quoters. `deposited` = Liquidität der Beträge nach
+  dem Tausch zum Preis danach, bewertet zum Preis davor (`amountsForLiquidity` am alten sqrtP; Arbitrage holt den
+  Preis zurück), 0 wenn der Preis danach außerhalb der Range liegt. Ab `MIN_RANGE_SHARE` 0,9 bleibt der Tausch,
+  sonst goldener Schnitt (8 Quotes) über [0, max(Tausch, `estimateSwap` ohne Preiswirkung)], gedeckelt aufs Budget.
+  Meldung einmal je Rebalance (`rb.thinPool`): „Der Pool ist zu dünn für den ganzen Tausch …“, sonst nur Protokoll
+  „Tausch an die Liquidität des Pools angepasst“. `rangeShare` liegt jetzt in `src/math.ts`. Szenario **U4** in
+  `e2e/uniswap-test.ts` (auch Pancake/Sushi): dünner Pool, Preis +800 Ticks; alt (MIN_RANGE_SHARE 0): drei Tausche,
+  zwei Neuplanungen, Preis +31 %; neu: ein Tausch, 0,6 % Verlust, 98,8 % in der Position.
+- **DefiLlama:** `src/app/apy-chart.ts` (`parseHistory`, `historyStats`, `historyView`: Umschalter 30 T/90 T/1 J/
+  Alles, zwei SVG-Kurven APY und TVL, Fadenkreuz mit Ablesewert; Klasse `apy-history`, weil `.history` belegt ist;
+  kein `.at()`, das lehnt `build-web.mjs` ab), `PoolDetailsClient.history(id)` (`yields.llama.fi/chart/<id>`, 3 h
+  Cache). Knopf „Verlauf“ an Pools (`.pool-history`) und Vaults (`.vault-history`), Dialog mit „Auf DefiLlama“.
+  Karte „DefiLlama“ (`.llama-card`: Yields, LlamaSwap). `defillama.com` und `swap.defillama.com` bekommen die
+  Wallet (`isWalletOrigin`, `BrowserPane.java`).
+- **Relay:** `bridge-ui.ts` `relayKeyNotice` (ab 9.1.2027 gedrosselt, ab 23.2.2027 nur mit Schlüssel), Karte mit
+  „Schlüssel eintragen“; `relayMessage` erklärt 410 und 429.
+- **Besserer Pool auf anderen Chains:** `pools.ts` `assetPair`/`SAME_ASSET` (WETH=ETH, USDC.e=USDC, cbBTC=WBTC …),
+  `betterPoolElsewhere` (Bot-fähig, ≥ 1,5× und +10 Punkte, ab 1 Mio. $ TVL), Knopf „Zur Bridge“.
+- **Algebra** (`src/dex-adapter.ts` `algebraAdapter`, ABIs `ALGEBRA_*` in `abis.ts`): `onePoolPerPair` (Schlüssel
+  immer 0, `keyLabel` „dyn. Gebühr“, `findPool` ohne Gebührenvergleich), `poolOf` (`poolByPair`), `pool` (Schicht mit
+  den Namen eines V3-Pools: `globalState` → `slot0`/`fee`, `totalFeeGrowth*` → `feeGrowthGlobal*`), Mint ohne
+  `fee`, Router `exactInputSingle` mit `deadline` und `limitSqrtPrice`, Quoter `(amountOut, fee)` ohne Preis danach:
+  zweite Quote für 0,1 % mehr, `marginalPriceAfter` aus `uniswap-v4.ts` (`MARGINAL_PART` exportiert). **Alle
+  Pool-/Factory-Zugriffe** in Rebalancer, Trader, Engine, Wallet und `PriceOracle` laufen jetzt über
+  `adapter.poolOf`/`adapter.pool` (`FactorySource.dex`); der `FeeGrowthReader` des Rebalancers liest über den
+  Adapter. Verträge on-chain geprüft (NPM, Router, Quoter melden dieselbe Factory): QuickSwap V3 Factory
+  `0x411b…3A28`, Camelot V3 Factory `0x1a3c…d35B` (Adressen in `dexes.ts`). Camelot: `globalState` hat zwei
+  Gebühren (je Richtung), gelesen wird die erste. DefiLlama führt nur `camelot-v3` (QuickSwap V3 fehlt dort,
+  `quickswap-dex` sind V2-Pools) → `BOT_SLUGS` nur Camelot. Browser mit Wallet: quickswap.exchange,
+  app.camelot.exchange. Anzeige „dynamische Gebühr (gerade x %)“ (`PositionView.dynamicFee`).
+- **Uniswap V4 mit Hooks** (`uniswap-v4.ts` `hookProblem`): Ein Hook ohne die vier „returns delta“-Bits (niedrigste
+  4 Bits der Adresse) kann Beträge nicht ändern, nur ablehnen → der Bot verwaltet den Pool (Rebalance bleibt im Pool
+  mit Hook, Protokoll „Hook … ohne Rechte an den Beträgen“); mit Delta-Rechten `ConfigError`. Die Engine findet solche
+  Positionen. Neue Positionen aus dem Pool-Finder bleiben ohne Hook (DefiLlama nennt die Hook-Adresse nicht).
+- **Rechner-Bot:** ohne `MAX_GASPREIS_GWEI` die Grenze der App je Chain (`chainInfo().maxGasGwei`, Polygon 500).
+  Vorher 1 gwei überall: auf Polygon hätte der Bot nie gehandelt.
+- `e2e/Mocks.sol` `MockVault`: `setLock`, `authority()`/`REDEMPTION_DELAY_IN_SECONDS()`, `AccountIsLocked`.
+
+### Tests für 1.11.0 (alle grün)
+
+- `npm test` (168), `tsc`, `npm run e2e` (A–I, S, T, L), `e2e:uniswap`, `e2e:pancake`, `e2e:sushi` (je U1–U4),
+  `e2e:uniswap-v4` (V1–V6, neu V6: Hook `0x…0ac0` per `anvil_setCode` mit Code, der den Selektor und Nullen
+  zurückgibt; `0x…0ac4` abgelehnt), `npm run test:app` (Verlauf/DefiLlama/LlamaSwap, Sperrfrist des Vaults,
+  QuickSwap/Camelot im Reiter DEXe), `assembleRelease`/`lintRelease`, Zertifikat geprüft.
+- Forks mit echten Verträgen: `FORK_DEAL=1 FORK_CHAIN=137|42161 FORK_DEXES=quickswap-v3|camelot-v3 npm run
+  fork:anlegen` (300 USDC, Rest < 0,05 USDC); `FORK_CHAIN=137|42161 npm run e2e:algebra-fork` (Startkommando
+  `DEX=quickswap-v3|camelot-v3`, Position über dem Preis → ein Rebalance, ein Tausch, Rest 0,05 % bzw. 0,01 %);
+  `FORK_CHAIN=42161 npm run fork:vaults` (Fluid USDC).
+- **Fork-Hinweise:** publicnode verlangt für ältere Blöcke einen Token (der Fork wird nach wenigen Minuten „alt“),
+  drosselt bei 1200 Anfragen/min und beantwortet unbekannte Quittungen mit 403. Deshalb: `FORK_DEAL=1` (USDC per
+  Speicher, Slot 9 bei Circle-USDC, statt Tausch über alle DEXe), anvil mit `--retries 20 --fork-retry-backoff
+  2000` (kein `--compute-units-per-second`, das macht den Fork zu langsam), Quittungen im Test selbst abfragen
+  (`mined`). ethers fragt für Chain 137 die Polygon-Gas-Station (in der Sandbox gesperrt): eigenes `Network` ohne
+  Plugins. Arbitrum über `arb1.arbitrum.io` ging diesmal.
+- Nicht am Gerät geprüft. `e2e:uniswap-v4-fork` nicht erneut (V4-Pfad unverändert bis auf `hookProblem`).
+
+### Offen, in dieser Reihenfolge
+
+1. **Am Handy bestätigen** (nur der Nutzer): aus 1.11.0 „Verlauf“ an Pools/Vaults, DefiLlama und LlamaSwap im
+   App-Browser (Verbinden, eine kleine Transaktion), Hinweis „Besserer Pool“ mit „Zur Bridge“, eine QuickSwap- oder
+   Camelot-Position (anlegen aus dem Pool-Finder bzw. auf deren Seite, Rebalance), Rechner-Bot auf Polygon; aus
+   1.10.0 Vaults, „Zum Pool“, Uniswap V3 auf Robinhood Chain; aus 1.9.x Rebalance-Protokoll, V4, Multicall.
+2. **Relay-Schlüssel vor dem 23.2.2027** (nur der Nutzer): bei relay.link beantragen, unter Optionen → „Bridge
+   (Relay)“ eintragen. `/quote/v3` ist nur mit dem Fixture-Format getestet.
+3. **Weitere DEXe:** Pharaoh V3 (Avalanche, 11 Mio. $; Erträge fast nur Rewards, `apyBase` ≈ 0, NPM ohne
+   `factory()` (`deployer()`), `positions` ohne nonce/operator, Pools nach Tick-Spacing wie Aero/Ramses, Quoter
+   unbekannt, Router vermutlich `0xc8b8…915c`); Thena Integral (BSC) und andere Algebra-Integral-DEXe (`positions`
+   und `mint` mit `deployer`, Plugins); Blackhole CLMM; Trader Joe (Liquidity Book, ganz anderes Modell);
+   Aerodrome/Velodrome alt. Farming-Rewards von QuickSwap/Camelot holt der Bot nicht ab.
+4. **Uniswap V4 weiter:** ETH/WETH-Pools, Permit2-Signaturen statt Freigabe-Transaktionen, Positionssuche über einen
+   Indexer; im Pool-Finder V4-Pools mit Hook (DefiLlama nennt die Hook-Adresse nicht, man müsste sie über den Pool
+   nachschlagen).
+5. **Uniswap, PancakeSwap, SushiSwap, QuickSwap, Camelot an einer echten Position prüfen** (Forks zeigen Anlegen und
+   Rebalance mit echten Verträgen).
+6. **„Die App soll wie meine neue Wallet-App werden“:** Screenshots fehlen weiter. Weitere Chains (Linea, Scroll,
+   Mantle …) bräuchten ihre RPCs in der Umgebung der Sandbox, um die Adressen on-chain zu prüfen.
+7. **Play Protect** (nur der Nutzer): Konto in der Android Developer Console, Paketname `de.aerobot.rebalancer` und
+   Zertifikat (SHA-256 unten) registrieren.
+8. PancakeSwap auf Robinhood Chain: QuoterV2 dort unbekannt. Vaults: Fork-Prüfung auf Ethereum/OP fehlt
+   (`FORK_CHAIN=1|10 npm run fork:vaults`).
+
+## Frühere Versionen (1.10.0 und davor)
+
+**1.10.0** (versionCode 24, Wünsche: „Zum Pool“ statt Startseite, „Funktioniert Position anlegen?“, beste Vaults,
+Pools und Vaults trennen, mehr Chains). Inhalt:
 
 - **„Zum Pool“** statt „Bei Aero öffnen“:
   - `src/app/pool-details.ts` (`PoolDetailsClient`) fragt `https://yields.llama.fi/poolsEnriched?pool=<id>` ab. Die
@@ -86,7 +171,7 @@ Wünsche des Nutzers dazu (zusammengefasst) und ihr Stand:
   Prüfung noch nicht** (siehe Offen).
 - `.break` in `web/style.css` ist jetzt `overflow-wrap: anywhere` (vorher brach `break-all` normale Wörter mitten).
 
-### Tests für 1.10.0 (alle grün)
+Tests für 1.10.0 (alle grün):
 
 - Nach dem Zusammenführen mit main: `npm test` (162), `tsc`, `npm run test:app` (82 ✔, neu: „Zum Pool“, Vaults mit `MockVault` aus `e2e/Mocks.sol`,
   Einzahlen 1.000 USDC, „In Vaults (1)“, Abheben 400 USDC, `myVaults` gelöscht; `/logo` wird im Test wie von
@@ -105,35 +190,8 @@ Wünsche des Nutzers dazu (zusammengefasst) und ihr Stand:
 - `npm run e2e`/`e2e:uniswap`/`e2e:pancake`/`e2e:sushi` nicht erneut (Bot-Kern unverändert).
 - Nur in Chromium (412 px) geprüft, nicht am Gerät.
 
-### Offen, in dieser Reihenfolge
-
-1. **Weitere DEXe** (DefiLlama-TVL, Dezember 2026): QuickSwap auf Polygon (Algebra, 14 Mio. $), Pharaoh V3 auf
-   Avalanche (11 Mio. $), Blackhole CLMM, Trader Joe, Camelot, Aerodrome/Velodrome alt. Algebra-Forks brauchen
-   eigene Adapter (kein Fee-Tier, `globalState` statt `slot0`). Neuer DEX: Checkliste unter „Stolpersteine“.
-2. **„Direkt mit DefiLlama verbinden und interagieren“:** Den Nutzer gefragt, was gemeint ist (Antwort abwarten).
-   Möglich: APY-Verlauf (`yields.llama.fi/chart/<id>`), Protokoll-TVL, defillama.com im App-Browser mit Wallet
-   (bräuchte eine Wallet-Freigabe in BrowserPane und `isWalletOrigin`).
-3. **Schutz vor zu dünnen Pools auch im Rebalancer:** wie in `planCreate` (`sqrtPriceX96After` außerhalb der neuen
-   Range oder `rangeShare` < 90 % → nicht tauschen, melden). Bot-Kern, braucht `npm run e2e`.
-4. **Am Handy bestätigen:** aus 1.10.0 Vaults (kleiner Betrag in einen Morpho- oder Fluid-Vault, Abheben), „Zum
-   Pool“, Uniswap V3 auf Robinhood Chain; dazu alles aus Punkt 1 der Liste von 1.9.3 unten (Rebalance-Protokoll,
-   V4, Multicall, 1.8.0 …).
-5. **Relay-Schlüssel vor dem 23.2.2027:** `/quote/v2` (ohne Schlüssel) wird ab 9.1.2027 gedrosselt und am 23.2.2027
-   abgeschaltet. Der Nutzer muss bei relay.link einen API-Schlüssel beantragen und unter Optionen → „Bridge (Relay)“
-   eintragen (die App nutzt dann `/quote/v3`, nur mit Fixture-Format getestet).
-6. **Uniswap (V3 und V4), PancakeSwap und SushiSwap an einer echten Position prüfen** (die Forks zeigen Anlegen;
-   Rebalance und Compound sind lokal mit echtem Bytecode bzw. V4 auf einem Base-Fork getestet).
-7. **Uniswap V4 ausbauen:** Pools mit Hook (nur bekannte, geprüfte Hooks), ETH/WETH-Pools, Permit2-Signaturen statt
-   Freigabe-Transaktionen, Positionssuche über einen Indexer.
-8. **„Die App soll wie meine neue Wallet-App werden“:** Screenshots der Wallet-App des Nutzers fehlen weiter. Noch
-   nicht: Verlauf eingehender Überweisungen (bräuchte einen Indexer), weitere Chains (Linea, Scroll, Mantle …).
-9. **Play Protect:** Wenn der Nutzer ein Konto in der Android Developer Console anlegt, Paketname
-   `de.aerobot.rebalancer` und das Zertifikat (SHA-256 unten) registrieren lassen.
-10. **Pool-Finder:** „Besserer Pool“ zeigt nur Pools derselben Chain; mit der Bridge wäre „auf anderer Chain
-    anlegen“ möglich. PancakeSwap auf Robinhood Chain: QuoterV2 dort unbekannt.
-11. Vaults: Fork-Prüfung auf anderen Chains als Base fehlt; `MockVault` im App-Test hat keine Sperrfrist.
-
-## Frühere Versionen (1.9.3 und davor)
+Offen nach 1.10.0 (in 1.11.0 abgearbeitet, siehe oben): weitere DEXe, DefiLlama, Schutz vor dünnen Pools im
+Rebalancer, Relay-Hinweis, V4 mit Hooks, besserer Pool über Chains, Vaults auf anderen Chains.
 
 **1.9.3** (versionCode 23): Meldung des Nutzers: „Manchmal stürzt der Rebalance ab, der letzte hat mehr als 20 Minuten
 gedauert, manchmal nimmt er nicht die volle Summe. Das muss drastisch optimiert werden.“ Ohne Protokoll des Nutzers
@@ -661,9 +719,11 @@ Release:
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
-- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3), ihre
-  Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten kann, `isV3Style(dex)` = Pool-Vertrag
-  und V3-Router. Slots mit `dex` (Id `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3
+  und Camelot V3 auf Algebra), ihre Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten
+  kann, `isV3Style(dex)` = Pool-Vertrag und V3-Router, `onePoolPerPair(dex)` = Algebra. Pools und Factory **nur über
+  `adapter.poolOf`/`adapter.pool`** lesen (Algebra hat `poolByPair` und `globalState`). Slots mit `dex` (Id
+  `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
 - `src/uniswap-v4.ts`: alles Uniswap-V4-Eigene (PoolKey, Mathe, Calldata für PositionManager und UniversalRouter,
   Lesen über StateView, Permit2, Positionssuche über Transfer-Logs).
 - `src/app/wallet-home.ts`: Guthaben, Preise (`oracle`), Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
@@ -700,7 +760,8 @@ Release:
   gefilterte Liste warten (`until(… count() === n)`), dann klicken, sonst trifft der Klick die alte Liste.
 - **Pool-Finder-Selektoren:** Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips
   `.tag-chips` (aria-label = Name, auch „Favoriten“).
-- **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`, wirft bei unbekannten), `pools.ts` (`BOT_SLUGS`),
+- **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`, wirft bei unbekannten; `poolOf`,
+  `pool`, Quote mit Preis danach), `pools.ts` (`BOT_SLUGS`), `logos.ts` (`dexLogoUrl`), Text im Reiter DEXe (`ui.ts` `dexCard`),
   `settings.ts` (`testContracts`), `config.ts` (Liste der DEXe des Rechner-Bots), Browser-Freigabe
   (`BrowserPane.java`, `browser-wallet.ts`), e2e-Test. Vorher Router-Typ on-chain prüfen (SwapRouter02 hat
   `factoryV2()`, der alte nicht).
@@ -716,3 +777,8 @@ Release:
   `chain.readTag` lesen; vor Schätzen/Senden `caughtUp()` bzw. `waitForBlock(lock.minBlock)`; Nonce nur über
   `nextNonce`. Ein neues Wallet-Gerüst im Test braucht einen echten `SendLock`.
 - **Der Nutzer arbeitet am Handy.** Screenshots aus `dist/screenshots` zuschneiden und schicken.
+- **Uniswap-V4-Hooks:** Die Rechte stehen in den niedrigsten 14 Bits der Hook-Adresse, die vier „returns delta“-Rechte
+  in den niedrigsten 4 (`hookProblem` in `uniswap-v4.ts`). Im e2e-Test braucht ein Hook eine Adresse mit passenden
+  Bits und Code, der den Selektor zurückgibt (`anvil_setCode`).
+- **Forks gegen öffentliche RPCs:** siehe „Fork-Hinweise“ unter den Tests von 1.11.0 (`FORK_DEAL`, `--retries`,
+  `mined()`, eigenes `Network` für Polygon).

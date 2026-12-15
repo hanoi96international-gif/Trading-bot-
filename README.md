@@ -19,7 +19,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon) und Camelot V3 (Arbitrum) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3 oder Camelot V3 über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon) und Camelot V3 (Arbitrum) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3 oder Camelot V3 über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
@@ -160,7 +160,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.10.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.10.0.apk).
+   [Conan Money herunterladen (aero-bot-1.11.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.11.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -393,8 +393,9 @@ Balancer, Camelot …):
   **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 ohne Hook (ab 1.9.0),
   PancakeSwap V3 (ab 1.7.0), SushiSwap V3 (ab 1.8.0) oder Camelot V3 (ab 1.11.0) auf einer Chain der App
   (QuickSwap V3 führt DefiLlama nicht in seiner Liste; seine Positionen findet „Suchen“ im Reiter „DEXe“). Alte Aerodrome- und
-  Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig, V4-Pools mit Hook („Dynamic fee (hook)“)
-  auch nicht.
+  Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig. V4-Pools mit Hook („Dynamic fee (hook)“)
+  zeigt der Pool-Finder nicht als Bot-fähig, weil DefiLlama die Adresse des Hooks nicht nennt; eine Position in einem
+  solchen Pool kann der Bot trotzdem verwalten, wenn der Hook keine Beträge ändern darf (siehe Uniswap V4).
 - **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden
   Token. Du trägst ein, wie viel du einsetzen willst (ein Token reicht, „Max“ nimmt alles; ist einer der Token WETH,
   zählt auch ETH mit und wird vorher umgewandelt), wählst die Range (±0,5 bis ±10 % oder eigene) und bei Aero, ob
@@ -482,8 +483,12 @@ Der Bot verwaltet auch **Uniswap-V4-Positionen** auf Base, Ethereum, Arbitrum, O
 Avalanche und Unichain, ab 1.10.0 auch auf Robinhood Chain: Rebalance, Compound, Rest nachlegen, wie bei Uniswap V3. Oben im Reiter „DEXe“ Uniswap V4
 wählen.
 
-- **Nur Pools ohne Hook.** Ein Hook ist ein Zusatzvertrag, der Ein- und Auszahlungen und Gebühren verändern kann;
-  solche Pools nimmt der Bot nicht an (im Pool-Finder nicht „Bot-fähig“, beim Hinzufügen eine klare Meldung).
+- **Pools mit Hook (ab 1.11.0):** Ein Hook ist ein Zusatzvertrag, den der Pool bei Tauschen, Ein- und Auszahlungen
+  aufruft. Welche Rechte er hat, steht in den letzten Stellen seiner Adresse. Darf er die Beträge nicht verändern
+  (keines der vier „returns delta“-Rechte), kann er einen Schritt höchstens ablehnen, aber keine Token einbehalten:
+  solche Pools verwaltet der Bot wie Pools ohne Hook, das Protokoll nennt den Hook. Darf der Hook Beträge verändern,
+  lehnt der Bot die Position mit einer Meldung ab, die die Rechte nennt. Neue Positionen aus dem Pool-Finder legt die
+  App nur in Pools ohne Hook an.
 - **Natives ETH:** Viele V4-Pools enthalten ETH direkt statt WETH. Der Bot bucht es als **WETH**: Beim Auszahlen
   wird das ETH in derselben Transaktion in WETH umgewandelt, beim Einzahlen aus WETH. Dein ETH für Gas bleibt
   unberührt, der Rest liegt als WETH im Wallet und zählt beim nächsten Rebalance mit. Pools ETH/WETH nimmt er nicht.
@@ -499,7 +504,8 @@ wählen.
   sich nicht auflisten; „Uniswap V4-Positionen der Wallet auf allen Chains suchen“ liest die Überweisungen der
   Positionen, so weit das öffentliche RPC es erlaubt (auf Base, Arbitrum und Avalanche etwa zwei Wochen, auf OP,
   Polygon und BNB Chain einige Tage, auf Unichain und Ethereum höchstens etwa einen Tag). Ältere mit Nummer hinzufügen.
-- **Pool mit Hook im Browser angelegt:** Die App übernimmt die Position nicht und sagt gleich, warum.
+- **Pool mit Hook im Browser angelegt:** Hat der Hook keine Rechte an den Beträgen, übernimmt die App die Position
+  wie jede andere; sonst nicht, und sie sagt gleich, warum.
 - **Verträge:** PositionManager, StateView, V4Quoter, UniversalRouter und Permit2 von Uniswap (Adressen in
   `src/dexes.ts`, auf allen acht Chains geprüft: derselbe PoolManager, WETH der Chain). Getauscht wird im Pool der
   Position. Beim Tauschen in der Wallet fragt die App die V4-Pools des Paares direkt (wie die anderen DEXe) und

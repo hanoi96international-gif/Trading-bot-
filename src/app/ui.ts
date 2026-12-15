@@ -796,8 +796,8 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          '„Bot-fähig“: Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3 und SushiSwap V3 auf den Chains ' +
-            'der App. Bei Uniswap, PancakeSwap und SushiSwap verdient der Bot nur die Gebühren-APR.',
+          '„Bot-fähig“: Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3 und Camelot V3 auf ' +
+            'den Chains der App. Außer bei Aero verdient der Bot nur die Gebühren-APR.',
         ),
       ),
     );
