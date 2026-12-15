@@ -109,6 +109,19 @@ export const DEXES: Record<DexId, DexInfo> = {
         swapRouter: '0xbb00FF08d01D300023C629E8fFfFcb65A5a578cE',
         quoter: '0xbe0F5544EC67e9B3b2D979aaA43f18Fd87E6257F',
       },
+      // Robinhood Chain (Uniswap's deployments list, checked on-chain: factory 0x1f7d…2EfA for all three,
+      // SwapRouter02 with factoryV2, WETH9 0x0Bd7…AD73)
+      '4663': {
+        positionManager: '0x73991a25C818Bf1f1128dEAaB1492D45638DE0D3',
+        swapRouter: '0xCaf681a66D020601342297493863E78C959E5cb2',
+        quoter: '0x33e885eD0Ec9bF04EcfB19341582aADCb4c8A9E7',
+      },
+      // Unichain (checked on-chain: factory 0x1F98…0003 for all three, SwapRouter02 with factoryV2, WETH9 0x4200…0006)
+      '130': {
+        positionManager: '0x943e6e07a7E8E791dAFC44083e54041D743C46E9',
+        swapRouter: '0x73855d06DE49d0fe4A9c42636Ba96c62da12FF9C',
+        quoter: '0x385A5cf5F83e99f7BB2852b6A19C3538b9FA7658',
+      },
     },
   },
   'uniswap-v4': {
@@ -165,6 +178,14 @@ export const DEXES: Record<DexId, DexInfo> = {
         '0xc3c9e198C735a4b97e3e683f391cCBDD60B69286',
         '0xbE40675BB704506a3c2Ccfb762DCFd1e979845C2',
         '0x94b75331AE8d42C1b61065089B7d48FE14aA73b7',
+      ),
+      // Robinhood Chain (checked on-chain: PositionManager and StateView point to this PoolManager)
+      '4663': v4(
+        '0x8366a39CC670B4001A1121B8F6A443A643e40951',
+        '0x58daec3116aae6D93017bAAea7749052E8a04fA7',
+        '0xF3334192D15450CdD385c8B70e03f9A6bD9E673b',
+        '0x8Dc178eFB8111BB0973Dd9d722ebeFF267c98F94',
+        '0x204FAca1764B154221e35c0d20aBb3c525710498',
       ),
       '130': v4(
         '0x1F98400000000000000000000000000000000004',

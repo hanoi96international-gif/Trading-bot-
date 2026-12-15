@@ -120,8 +120,9 @@ p {
   color: var(--warn);
 }
 
+/* long addresses and hashes wrap anywhere; ordinary words stay whole */
 .break {
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .mono {

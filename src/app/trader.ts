@@ -542,7 +542,17 @@ export class Trader {
     const sqrtB = sqrtPriceAtTick(range.tickUpper);
     const slippage = request.slippagePercent ?? DEFAULT_SLIPPAGE;
     const ratio = await this.planRatio(fresh, budget0, budget1, sqrtP, sqrtA, sqrtB);
-    const swap = ratio ? { ...ratio, minOut: applySlippage(ratio.quoteOut, slippage) } : undefined;
+    // the swap runs in this pool: in a thin pool it moves the price, past the range the position would take only
+    // one token and the other would stay in the wallet
+    const impact = ratio ? Math.abs((ratio.sqrtPriceAfter / sqrtP) ** 2 - 1) * 100 : 0;
+    if (ratio && !(ratio.sqrtPriceAfter > sqrtA && ratio.sqrtPriceAfter < sqrtB)) {
+      throw new TradeError(
+        `Der Pool hat zu wenig Liquidität für diesen Betrag: Der Tausch ins Verhältnis schöbe den Preis um etwa ${formatPercent(impact)} aus der Range. Weniger einsetzen, eine breitere Range wählen, beide Token mitbringen oder einen größeren Pool nehmen.`,
+      );
+    }
+    const swap = ratio
+      ? { zeroForOne: ratio.zeroForOne, amountIn: ratio.amountIn, quoteOut: ratio.quoteOut, minOut: applySlippage(ratio.quoteOut, slippage) }
+      : undefined;
     const stake = request.stake && fresh.gauge !== undefined;
     const { maxFee } = await this.wallet.fees(provider);
     const gas =
@@ -574,6 +584,9 @@ export class Trader {
     lines.push(`Gas: höchstens etwa ${formatAmount(gas * maxFee, 18)} ${gasSymbol}`);
     const warnings: string[] = [];
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
+    if (impact >= 1) {
+      warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool um etwa ${formatPercent(impact)}; das kostet entsprechend.`);
+    }
     return {
       info: fresh,
       tickLower: range.tickLower,
@@ -599,7 +612,7 @@ export class Trader {
     sqrtP: number,
     sqrtA: number,
     sqrtB: number,
-  ): Promise<{ zeroForOne: boolean; amountIn: bigint; quoteOut: bigint } | undefined> {
+  ): Promise<{ zeroForOne: boolean; amountIn: bigint; quoteOut: bigint; sqrtPriceAfter: number } | undefined> {
     const x0 = Number(budget0);
     const x1 = Number(budget1);
     const total = valueInToken1(x0, x1, sqrtP);
@@ -608,11 +621,11 @@ export class Trader {
     const isDust = (amount: bigint) =>
       amount === 0n || (plan.zeroForOne ? Number(amount) * sqrtP * sqrtP : Number(amount)) < total * DUST_FRACTION;
     let amountIn = toBigIntFloor(plan.amountIn, available);
-    let quoteOut: bigint | undefined;
+    let quoted: { amountOut: bigint; sqrtPriceX96After: bigint } | undefined;
     for (let round = 0; round < 6; round++) {
       if (isDust(amountIn)) return undefined;
       const quote = await this.quotePool(info, plan.zeroForOne, amountIn);
-      quoteOut = quote.amountOut;
+      quoted = quote;
       const next = refineSwap(
         x0,
         x1,
@@ -626,11 +639,16 @@ export class Trader {
       const diff = nextAmount > amountIn ? nextAmount - amountIn : amountIn - nextAmount;
       if (diff * 2000n <= amountIn) break;
       amountIn = nextAmount;
-      quoteOut = undefined;
+      quoted = undefined;
     }
     if (isDust(amountIn)) return undefined;
-    quoteOut ??= (await this.quotePool(info, plan.zeroForOne, amountIn)).amountOut;
-    return { zeroForOne: plan.zeroForOne, amountIn, quoteOut };
+    quoted ??= await this.quotePool(info, plan.zeroForOne, amountIn);
+    return {
+      zeroForOne: plan.zeroForOne,
+      amountIn,
+      quoteOut: quoted.amountOut,
+      sqrtPriceAfter: sqrtPriceX96ToNumber(quoted.sqrtPriceX96After),
+    };
   }
 
   private async quotePool(info: PoolInfo, zeroForOne: boolean, amountIn: bigint) {
@@ -842,4 +860,9 @@ function max0(value: bigint): bigint {
 
 function min(a: bigint, b: bigint): bigint {
   return a < b ? a : b;
+}
+
+/** 1.234 -> "1,2 %". */
+function formatPercent(value: number): string {
+  return `${value.toLocaleString('de-DE', { maximumFractionDigits: value < 10 ? 1 : 0 })} %`;
 }

@@ -39,8 +39,9 @@ const KNOWN: Record<string, { weth: string; stables: string[]; others?: string[]
     others: ['0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f', '0x912CE59144191C1204E64559FE8253a0e49E6548'],
   },
   '57073': { weth: '0x4200000000000000000000000000000000000006', stables: [] },
-  // Robinhood Chain: WETH9 of the Aero router; its stablecoins are found by symbol in the managed pools
-  '4663': { weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', stables: [] },
+  // Robinhood Chain: WETH9 of the Aero router and USDG (Global Dollar, the quote token of the stock pools there);
+  // other stablecoins are found by symbol in the managed pools
+  '4663': { weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', stables: ['0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168'] },
   '56': {
     weth: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c', // WBNB
     stables: ['0x55d398326f99059fF775485246999027B3197955', '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', '0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d'],

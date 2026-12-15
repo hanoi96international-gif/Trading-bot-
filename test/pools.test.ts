@@ -110,7 +110,8 @@ test('pools the bot can manage: the new Aero, Uniswap V3 and PancakeSwap V3 on c
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Optimism' }), 'uniswap-v3');
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Polygon' }), 'uniswap-v3');
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Celo' }), undefined, 'Chain nicht in der App');
-  assert.equal(botDex({ project: 'uniswap-v3', chain: 'Robinhood Chain' }), undefined, 'kein Uniswap dort');
+  assert.equal(botDex({ project: 'uniswap-v3', chain: 'Robinhood Chain' }), 'uniswap-v3', 'Uniswap V3 auf Robinhood Chain');
+  assert.equal(botDex({ project: 'pancakeswap-amm-v3', chain: 'Robinhood Chain' }), undefined, 'kein PancakeSwap dort');
   assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base' }), undefined);
 });
 

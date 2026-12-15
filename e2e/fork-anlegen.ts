@@ -1,26 +1,111 @@
-// Check against a fork of Base (real pools and contracts, no real money): the app's swap and „Position anlegen“
-// (src/app/trader.ts) for Aero, Uniswap V3, PancakeSwap V3 and SushiSwap V3, each WETH/USDC with only USDC in (the
-// app swaps the right part), Aero staked in its gauge. A fresh random wallet gets ETH from anvil.
-// Needs anvil and a Base RPC: FORK_URL=https://… (default: base-rpc.publicnode.com). npm run fork:anlegen
+// Check against a fork of a chain (real pools and contracts, no real money): the app's swap and „Position anlegen“
+// (src/app/trader.ts) for each DEX of the bot there, wrapped gas coin/stablecoin pools with only the stablecoin in
+// (the app swaps the right part), Aero staked in its gauge. A fresh random wallet gets the gas coin from anvil.
+// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 43114 (Avalanche), 4663 (Robinhood Chain) or
+// 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { Contract, JsonRpcProvider, Wallet, getAddress, parseEther, parseUnits } from 'ethers';
+import { Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, parseEther, parseUnits } from 'ethers';
 import { type DexId, dexContracts } from '../src/dexes.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
-import { type PoolInfo, Trader } from '../src/app/trader.ts';
+import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
 import { WalletHome } from '../src/app/wallet-home.ts';
+import { chainLabel } from '../src/chains.ts';
 
-const FORK_URL = process.env.FORK_URL ?? 'https://base-rpc.publicnode.com';
+interface ForkChain {
+  rpc: string;
+  /** Wrapped gas coin and the stablecoin of the pools. */
+  wrapped: string;
+  stable: string;
+  stableSymbol: string;
+  /** Gas coins swapped to the stablecoin at the start (worth well over 300 $ per DEX). */
+  swapIn: string;
+  /** Pools of each DEX to try in turn; `other` is the second token (default: the wrapped gas coin). */
+  targets: { dex: DexId; keys: number[]; other?: string }[];
+}
+
+const FORK_CHAINS: Record<string, ForkChain> = {
+  '8453': {
+    rpc: 'https://base-rpc.publicnode.com',
+    wrapped: '0x4200000000000000000000000000000000000006',
+    stable: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    stableSymbol: 'USDC',
+    swapIn: '1',
+    targets: [
+      { dex: 'aero', keys: [100] },
+      { dex: 'uniswap-v3', keys: [500, 3000, 100] },
+      { dex: 'pancake-v3', keys: [100, 500, 2500] },
+      { dex: 'sushi-v3', keys: [500, 3000, 100] },
+    ],
+  },
+  '56': {
+    rpc: 'https://bsc-rpc.publicnode.com',
+    wrapped: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c',
+    stable: '0x55d398326f99059fF775485246999027B3197955',
+    stableSymbol: 'USDT',
+    swapIn: '3',
+    targets: [
+      { dex: 'uniswap-v3', keys: [500, 3000, 100] },
+      { dex: 'pancake-v3', keys: [100, 500, 2500] },
+      { dex: 'sushi-v3', keys: [500, 3000, 100] },
+    ],
+  },
+  '137': {
+    rpc: 'https://polygon-bor-rpc.publicnode.com',
+    wrapped: '0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270',
+    stable: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
+    stableSymbol: 'USDC',
+    swapIn: '25000',
+    targets: [
+      { dex: 'uniswap-v3', keys: [500, 3000, 100] },
+      { dex: 'sushi-v3', keys: [500, 3000, 100] },
+    ],
+  },
+  '43114': {
+    rpc: 'https://avalanche-c-chain-rpc.publicnode.com',
+    wrapped: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7',
+    stable: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E',
+    stableSymbol: 'USDC',
+    swapIn: '80',
+    targets: [{ dex: 'uniswap-v3', keys: [500, 3000, 100] }],
+  },
+  // Robinhood Chain: tokenized stocks against USDG (Global Dollar); Uniswap V3 has no WETH/USDG pool of size there
+  '4663': {
+    rpc: 'https://rpc.mainnet.chain.robinhood.com',
+    wrapped: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73',
+    stable: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168',
+    stableSymbol: 'USDG',
+    swapIn: '0.8',
+    targets: [
+      { dex: 'aero', keys: [50, 100] },
+      { dex: 'uniswap-v3', keys: [500, 3000], other: '0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec' },
+    ],
+  },
+  '130': {
+    rpc: 'https://mainnet.unichain.org',
+    wrapped: '0x4200000000000000000000000000000000000006',
+    stable: '0x078D782b760474a361dDA0AF3839290b0EF57AD6',
+    stableSymbol: 'USDC',
+    swapIn: '0.5',
+    targets: [{ dex: 'uniswap-v3', keys: [500, 3000, 100] }],
+  },
+};
+
+const CHAIN_ID = process.env.FORK_CHAIN ?? '8453';
+const chain = FORK_CHAINS[CHAIN_ID];
+if (!chain) throw new Error(`FORK_CHAIN ${CHAIN_ID}: nur ${Object.keys(FORK_CHAINS).join(', ')}`);
+const FORK_URL = process.env.FORK_URL ?? chain.rpc;
 const ANVIL = process.env.ANVIL ?? 'anvil';
 const PORT = Number(process.env.E2E_PORT ?? 8601);
 const RPC = `http://127.0.0.1:${PORT}`;
-const WETH = '0x4200000000000000000000000000000000000006';
-const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const WRAPPED = chain.wrapped;
+const STABLE = chain.stable;
+const NAME = chainLabel(CHAIN_ID);
 
 const anvil = spawn(ANVIL, ['--fork-url', FORK_URL, '--port', String(PORT), '--silent'], { stdio: 'ignore' });
 process.on('exit', () => anvil.kill());
-const provider = new JsonRpcProvider(RPC, 8453, { staticNetwork: true });
+const provider = new JsonRpcProvider(RPC, Number(CHAIN_ID), { staticNetwork: true });
 for (let i = 0; ; i++) {
   try {
     await provider.getBlockNumber();
@@ -33,11 +118,11 @@ for (let i = 0; ; i++) {
 
 const key = Wallet.createRandom();
 const me = key.address;
-await provider.send('anvil_setBalance', [me, `0x${parseEther('5').toString(16)}`]);
+await provider.send('anvil_setBalance', [me, `0x${(parseEther(chain.swapIn) + parseEther('5')).toString(16)}`]);
 
 // the app's wallet part, with an engine that only signs; every request goes to the fork, never to the real chain
 const settings = defaultSettings();
-settings.chains['8453'] = { rpcUrl: RPC };
+settings.chains[CHAIN_ID] = { rpcUrl: RPC };
 const engine = {
   address: me,
   signerOn: (p: JsonRpcProvider) => key.connect(p),
@@ -56,63 +141,75 @@ const wallet = new WalletHome({
 const trader = new Trader(wallet, DEFAULT_CONTRACTS);
 const erc20 = (address: string) => new Contract(address, ['function balanceOf(address) view returns (uint256)'], provider);
 const results: string[] = [];
+/** Pools the app refused as too thin for the amount (shown at the end). */
+const refused: string[] = [];
 const log = (text: string) => console.log(`  … ${text}`);
 
-// ------------------------------------------------------------------ swap: 1 ETH to USDC (the best direct pool)
+// ------------------------------------------------------------------ swap: gas coin to the stablecoin (the best way)
+const stableDecimals = Number(await new Contract(STABLE, ['function decimals() view returns (uint8)'], provider).decimals());
+const stableUnits = (value: string) => parseUnits(value, stableDecimals);
 {
-  const plan = await trader.prepareSwap({ chainId: '8453', tokenOut: USDC, amount: '1', slippagePercent: 0.5 });
-  console.log(plan.lines.join('\n'));
+  const plan = await trader.prepareSwap({ chainId: CHAIN_ID, tokenOut: STABLE, amount: chain.swapIn, slippagePercent: 0.5 });
+  console.log(`=== ${NAME} ===\n${plan.lines.join('\n')}`);
   const { received } = await trader.swap(plan, log);
   assert.ok(received >= plan.minOut, 'mindestens der Mindestbetrag');
-  results.push(`Tausch 1 ETH → ${Number(received) / 1e6} USDC (${plan.wayLabel})`);
+  results.push(`${NAME}: Tausch ${chain.swapIn} Gas-Coin → ${formatUnits(received, stableDecimals)} ${chain.stableSymbol} (${plan.wayLabel})`);
 }
 
-// ------------------------------------------------------------------ positions: 300 USDC each, ±5 %
-const targets: { dex: DexId; keys: number[] }[] = [
-  { dex: 'aero', keys: [100] },
-  { dex: 'uniswap-v3', keys: [500, 3000, 100] },
-  { dex: 'pancake-v3', keys: [100, 500, 2500] },
-  { dex: 'sushi-v3', keys: [500, 3000, 100] },
-];
-for (const { dex, keys } of targets) {
+// ------------------------------------------------------------------ positions: 300 of the stablecoin each, ±5 %
+const targets = (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
+for (const { dex, keys, other } of targets) {
+  // the first pool of the list that exists and takes 300 of the stablecoin (the app refuses a pool too thin for it)
   let info: PoolInfo | undefined;
+  let plan: CreatePlan | undefined;
   for (const key of keys) {
     try {
-      info = await trader.poolInfo(dex === 'aero' ? { chainId: '8453', dex, tokens: [WETH, USDC], tickSpacing: key } : { chainId: '8453', dex, tokens: [WETH, USDC], fee: key });
+      const tokens: [string, string] = [getAddress(other ?? WRAPPED), STABLE];
+      const found = await trader.poolInfo(dex === 'aero' ? { chainId: CHAIN_ID, dex, tokens, tickSpacing: key } : { chainId: CHAIN_ID, dex, tokens, fee: key });
+      const stableIs0 = getAddress(found.token0.address) === getAddress(STABLE);
+      plan = await trader.planCreate({
+        info: found,
+        amount0: stableIs0 ? '300' : '',
+        amount1: stableIs0 ? '' : '300',
+        rangePercent: 5,
+        stake: dex === 'aero',
+      });
+      info = found;
       break;
     } catch (error) {
       log(`${dex} ${key}: ${(error as Error).message}`);
+      if (/zu wenig Liquidität/.test((error as Error).message)) refused.push(`${NAME} ${dex} ${key}: ${(error as Error).message}`);
     }
   }
-  if (!info) {
-    results.push(`${dex}: kein WETH/USDC-Pool auf Base gefunden`);
+  if (!info || !plan) {
+    results.push(`${dex}: kein passender Pool Gas-Coin/${chain.stableSymbol} auf ${NAME}`);
     continue;
   }
-  const usdcIs0 = getAddress(info.token0.address) === getAddress(USDC);
-  const plan = await trader.planCreate({
-    info,
-    amount0: usdcIs0 ? '300' : '',
-    amount1: usdcIs0 ? '' : '300',
-    rangePercent: 5,
-    stake: dex === 'aero',
-  });
   console.log(`\n=== ${dex} (Schlüssel ${info.key}) ===\n${plan.lines.join('\n')}`);
-  const usdcBefore = (await erc20(USDC).balanceOf(me)) as bigint;
+  const stableBefore = (await erc20(STABLE).balanceOf(me)) as bigint;
   const result = await trader.create(plan, log);
-  const used = usdcBefore - ((await erc20(USDC).balanceOf(me)) as bigint);
-  assert.ok(used > parseUnits('299', 6) && used <= parseUnits('300', 6), `${dex}: USDC eingesetzt ${used}`);
+  const used = stableBefore - ((await erc20(STABLE).balanceOf(me)) as bigint);
+  assert.ok(used > stableUnits('299') && used <= stableUnits('300'), `${dex}: ${chain.stableSymbol} eingesetzt ${used}`);
   const npm = new Contract(
-    info.dex === 'aero' ? DEFAULT_CONTRACTS.positionManager : dexContracts(info.dex, '8453')!.positionManager,
+    info.dex === 'aero' ? DEFAULT_CONTRACTS.positionManager : dexContracts(info.dex, CHAIN_ID)!.positionManager,
     ['function ownerOf(uint256) view returns (address)'],
     provider,
   );
   const owner = getAddress(await npm.ownerOf(BigInt(result.tokenId)));
   if (dex === 'aero') assert.equal(owner, getAddress(info.gauge!), 'Aero: im Gauge gestaked');
   else assert.equal(owner, me, `${dex}: Position in der Wallet`);
+  // what the position did not take, in the stablecoin (price = token1 per token0): a few cents to dollars
+  const t0 = plan.info.token0;
+  const t1 = plan.info.token1;
+  const rest0 = Number(formatUnits(result.rest0, t0.decimals));
+  const rest1 = Number(formatUnits(result.rest1, t1.decimals));
+  const restValue = getAddress(t0.address) === getAddress(STABLE) ? rest0 + rest1 / plan.info.price : rest1 + rest0 * plan.info.price;
+  assert.ok(restValue < 9, `${dex}: Rest ${restValue.toFixed(2)} ${chain.stableSymbol} (über 3 %)`);
   results.push(
-    `${dex}: Position #${result.tokenId} (Pool ${info.key}) mit 300 USDC, ±5 %${result.staked ? ', gestaked' : ''}, Rest ${Number(result.rest0)} / ${Number(result.rest1)} (Roheinheiten)`,
+    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit 300 ${chain.stableSymbol}, ±5 %${result.staked ? ', gestaked' : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
   );
 }
 
 console.log(`\nFork-Prüfung bestanden:\n${results.map((line) => `✔ ${line}`).join('\n')}`);
+if (refused.length) console.log(`Abgelehnt (zu dünn):\n${refused.map((line) => `• ${line}`).join('\n')}`);
 process.exit(0);

@@ -224,7 +224,7 @@ test('Uniswap positions: own slot id per DEX, the contracts of the DEX on the sl
   // a chain without Uniswap in the app: no contracts, the bot then reports a missing position manager
   assert.equal(slotContracts({ ...uni, chainId: '57073' }, CONTRACTS).positionManager, '');
   const settings = defaultSettings();
-  assert.deepEqual(dexChainIds(settings, 'uniswap-v3', CONTRACTS).sort(), ['1', '10', '137', '42161', '43114', '56', '8453']);
+  assert.deepEqual(dexChainIds(settings, 'uniswap-v3', CONTRACTS).sort(), ['1', '10', '130', '137', '42161', '43114', '4663', '56', '8453']);
   // Aero only where it has its own contracts (not on BNB Chain, Polygon, Avalanche, Unichain)
   assert.deepEqual(dexChainIds(settings, 'aero', CONTRACTS), ['8453', '1', '4663', '42161', '10', '57073', '5042']);
   const config = slotConfig(settings, uni, CONTRACTS);

@@ -303,6 +303,15 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
         pool('old', 'Base', 'aerodrome-slipstream', 'WETH-USDC', 20, 19, 8_000_000),
         pool('sol', 'Solana', 'raydium-amm', 'cbBTC-USDC', 300, 200, 5_000_000),
         { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single' },
+        // a vault of the local USDC, depositable in the app (Morpho is ERC-4626)
+        {
+          ...pool('vault-usdc', 'Base', 'morpho-blue', 'STEAKUSDC', 7.5, 6.8, 50_000_000),
+          exposure: 'single',
+          underlyingTokens: [local[1]],
+          poolMeta: 'Steakhouse USDC',
+          apyBase: 7.5,
+          apyReward: 0,
+        },
       ];
       setTimeout(() => w.__aeroHttp(id, 200, JSON.stringify(list), null), 50);
     },
@@ -403,8 +412,15 @@ const context = await browser.newContext({
 });
 // like the Android app: only the page's own files, nothing from the internet
 await context.route('**/*', (route: any) => route.abort());
+// a grey round picture: stands in for the logo Logos.java fetches for /logo?src=… (protocols, tokens from the net)
+const LOGO_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAA5klEQVR42u2aQQ6EIAxF6T+uC08wS0/gYq47riaZTBQLFvnFdqvS9+ATE1SSYc2v90dz37pMYtVT7oJuJSM9oC1lwAJfO7YwgF9ZDTDCl/QEI3xJb7DCaxnADK9hATv8GRM8wOfYkJwXvMz+ESM8we+xjhUhtwKe4vMfo4hQ7xKP8Rn3RRYCIRACIRACzxOwPGi9u9ZlkogQhYDHGH2ZI0I0Ap5i9MuKowse4MfcA8yrsMcG7Y2M8NkIMUnkWFD7IAO8ahP3lND0htVAPeBTqvhS3/ogrHSy0LpB67Gf+bPHVRnLVdwA5cVx2qDMFasAAAAASUVORK5CYII=', 'base64');
+const logoRequests: string[] = [];
 await context.route(`${ORIGIN}/**`, (route: any) => {
   const path = new URL(route.request().url()).pathname;
+  if (path === '/logo') {
+    logoRequests.push(route.request().url());
+    return route.fulfill({ status: 200, body: LOGO_PNG, contentType: 'image/png' });
+  }
   const file = join(WEB, path === '/' ? 'index.html' : path.slice(1));
   if (!existsSync(file) || path.includes('..')) return route.fulfill({ status: 404, body: '' });
   const type = file.endsWith('.html') ? 'text/html' : file.endsWith('.js') ? 'text/javascript' : 'text/css';
@@ -427,6 +443,12 @@ const RELAY_USER = '03508bb71268bba25ecacc8f620e01866650532c';
 const RELAY_USDC = '833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const RELAY_DEPOSIT = '0x4cD00E387622C35bDDB9b4c962C136462338BC31';
 let relayStatusCalls = 0;
+// an ERC-4626 vault of USDC (stands in for a Morpho vault on Base), with money of the market in it
+const vault = await deploy(d.deployer, 'Mocks', [usdcAddress, 'Steakhouse USDC', 'steakUSDC', 6], {}, 'MockVault');
+const vaultAddress = await vault.getAddress();
+await approveMax(d.usdc, lp, vaultAddress);
+await (await (vault.connect(lp) as Contract).deposit(usdc('2000000'), lp.address)).wait();
+const VAULT_PAGE = `https://app.morpho.org/base/vault/${vaultAddress}`;
 await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string) => {
   apiCalls.push({ method, url, body });
   const fixture = (name: string) => readFileSync(join(ROOT, 'test', 'fixtures', name), 'utf8');
@@ -449,7 +471,12 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   if (url.startsWith('https://yields.llama.fi/poolsEnriched?pool=')) {
     // DefiLlama's details: a link for the BTC pool, none for the others
     const id = new URL(url).searchParams.get('pool');
-    const data = id === 'btc-aero' ? [{ pool: id, url: BTC_POOL_PAGE, pool_old: `${'0x'}${'11'.repeat(20)}-base` }] : [];
+    const data =
+      id === 'btc-aero'
+        ? [{ pool: id, url: BTC_POOL_PAGE, pool_old: `${'0x'}${'11'.repeat(20)}-base` }]
+        : id === 'vault-usdc'
+          ? [{ pool: id, url: VAULT_PAGE, pool_old: `${vaultAddress.toLowerCase()}-base` }]
+          : [];
     return { status: 200, body: JSON.stringify({ status: 'success', data }) };
   }
   return { status: 503, body: '{"message":"Test: kein Netz"}' };
@@ -1606,6 +1633,96 @@ console.log('\n=== Bridge (Relay, gespielt) ===');
   ok('Bridge: Angebot von Relay geprüft (Token, Betrag, Empfänger, Freigabe nur für den Einzahlungsvertrag), Freigabe genau 5 USDC und Einzahlung gesendet, Status „Angekommen“');
 }
 
+// ================================================================== vaults
+console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
+{
+  const authCount = async (title: string) => ((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === title).length;
+  const shares = async () => (await vault.balanceOf(bot.address)) as bigint;
+  await gotoTab('Pools');
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /Vaults/ }).click();
+  const finder = page.locator('section.vault-finder');
+  await finder.waitFor();
+  await until('Vaults geladen', async () => (await finder.locator('li.vault').count()) >= 2, 30);
+  const rows = finder.locator('li.vault');
+  const row = rows.filter({ hasText: 'Steakhouse USDC' });
+  const lending = rows.filter({ hasText: 'Aave' });
+  assert.equal(await row.count(), 1, await finder.innerText());
+  assert.ok((await row.innerText()).includes('Morpho'), await row.innerText());
+  assert.equal(await row.locator('.vault-deposit').count(), 1, 'Morpho-Vault in der App einzahlbar');
+  assert.equal(await lending.locator('.vault-deposit').count(), 0, 'Aave nicht in der App einzahlbar');
+  // the vault's own page from DefiLlama's details, outside the app's browser (no wallet site)
+  await row.getByRole('button', { name: 'Vault bei Morpho öffnen' }).click();
+  await until('Seite des Vaults geöffnet', async () => (await page.evaluate(() => (window as any).__opened)) === VAULT_PAGE, 10);
+  // the group "BTC" has none of them, "Stables" both
+  await finder.locator('.segmented.vault-groups').getByRole('button', { name: 'BTC' }).click();
+  await until('Gruppe BTC', async () => (await finder.locator('li.vault').count()) === 0, 10);
+  await finder.locator('.segmented.vault-groups').getByRole('button', { name: 'Stables' }).click();
+  await until('Gruppe Stables', async () => (await finder.locator('li.vault').count()) >= 2, 10);
+  assert.ok(logoRequests.some((url) => url.includes('morpho-blue')), 'Logo des Protokolls über /logo (Logos.java)');
+  await shot('26-vault-finder');
+  ok('Vault-Finder: Umschalter Pools | Vaults, Morpho-Vault einzahlbar, Aave nur als Link, „Zum Vault“ öffnet die Seite aus DefiLlamas Details, Gruppen');
+
+  // deposit 1,000 USDC: the address comes from DefiLlama's details (pool_old)
+  const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
+  await finder.locator('li.vault', { hasText: 'Steakhouse USDC' }).locator('.vault-deposit').click();
+  let dialog = page.locator('.dialog', { hasText: 'Einzahlen · Steakhouse USDC' });
+  await dialog.getByText(/steakUSDC/).waitFor();
+  await dialog.getByLabel('Betrag', { exact: true }).fill('100000000');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await dialog.getByText(/Zu wenig USDC im Wallet/).waitFor();
+  await dialog.getByLabel('Betrag', { exact: true }).fill('1000');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const confirm = page.locator('.dialog', { hasText: 'In den Vault einzahlen?' });
+  await confirm.waitFor();
+  assert.ok((await confirm.innerText()).includes('1.000 USDC'), await confirm.innerText());
+  await shot('27-vault-einzahlen');
+  await confirm.getByRole('button', { name: 'Jetzt einzahlen' }).click();
+  await until('Anteile im Vault', async () => (await shares()) > 0n, 60);
+  assert.equal(usdcBefore - ((await d.usdc.balanceOf(bot.address)) as bigint), usdc('1000'), 'genau 1.000 USDC eingezahlt');
+  assert.equal((await d.usdc.allowance(bot.address, vaultAddress)) as bigint, 0n, 'Freigabe nur für den Betrag');
+  assert.equal(await authCount('In Vault einzahlen'), 1, 'Einzahlen mit Fingerabdruck/PIN');
+  const mine = page.locator('section.my-vaults');
+  await until('Meine Vaults', async () => /Steakhouse USDC[\s\S]*1\.000/.test(await mine.innerText().catch(() => '')), 30);
+  let saved = await storage();
+  assert.equal(JSON.parse(saved.myVaults!)[0].address, vaultAddress, 'Vault unter „Meine Vaults“ gespeichert');
+  assert.ok(/eingezahlt/.test(saved.walletHistory ?? ''), 'im Verlauf der Wallet');
+  await shot('28-meine-vaults');
+  ok('Einzahlen: 1.000 USDC in den Vault (Adresse aus DefiLlamas Details, Freigabe genau für den Betrag, Fingerabdruck/PIN), „Meine Vaults“ zeigt den Wert');
+
+  // the vault counts in the wallet's total
+  await gotoTab('Übersicht');
+  const walletCard = page.locator('section.wallet-card');
+  await until('In Vaults (1)', async () => /In Vaults \(1\)/i.test(await walletCard.innerText()), 30);
+  assert.match(await walletCard.innerText(), /Vaults\s+1\.000,00 \$/, 'Vault im Gesamtguthaben aufgeteilt');
+  ok('Wallet-Karte: „In Vaults (1)“ zählt im Gesamtguthaben mit');
+
+  // withdraw 400 USDC (not everything): the vault stays in the list
+  await gotoTab('Pools');
+  await mine.waitFor();
+  await mine.getByRole('button', { name: 'Abheben' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Abheben · Steakhouse USDC' });
+  await dialog.getByText(/Im Vault: 1\.000/).waitFor();
+  await dialog.locator('label.switch', { hasText: 'Alles abheben' }).click();
+  await dialog.getByLabel('Betrag', { exact: true }).fill('5000');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await dialog.getByText(/Im Vault sind nur 1\.000 USDC/).waitFor();
+  await dialog.getByLabel('Betrag', { exact: true }).fill('400');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const out = page.locator('.dialog', { hasText: 'Aus dem Vault abheben?' });
+  await out.waitFor();
+  const usdcMid = (await d.usdc.balanceOf(bot.address)) as bigint;
+  await out.getByRole('button', { name: 'Jetzt abheben' }).click();
+  await until('abgehoben', async () => ((await d.usdc.balanceOf(bot.address)) as bigint) - usdcMid === usdc('400'), 60);
+  assert.equal(await authCount('Aus Vault abheben'), 1, 'Abheben mit Fingerabdruck/PIN');
+  await until('Rest im Vault', async () => /600/.test(await mine.innerText().catch(() => '')), 30);
+  saved = await storage();
+  assert.equal(JSON.parse(saved.myVaults!).length, 1, 'Vault bleibt unter „Meine Vaults“');
+  await shot('29-vault-abgehoben');
+  ok('Abheben: zu viel abgelehnt, 400 USDC abgehoben (Fingerabdruck/PIN), 600 USDC bleiben im Vault und unter „Meine Vaults“');
+
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
+}
+
 // ================================================================== key vault not readable at the start
 console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) ===');
 await page.evaluate(() => localStorage.setItem('__tresorKaputt', '1'));
@@ -1647,6 +1764,7 @@ saved = await storage();
 assert.equal(saved.__tresor, undefined, 'Schlüssel gelöscht');
 assert.equal(saved[stateKey], undefined, 'Positionsdaten gelöscht');
 assert.equal(saved.walletHistory, undefined, 'Verlauf der Wallet gelöscht');
+assert.equal(saved.myVaults, undefined, '„Meine Vaults“ gelöscht');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), false, 'Hintergrunddienst aus');
 ok('Wallet entfernt: Schlüssel und Positionsdaten gelöscht, Hintergrunddienst aus');
 
