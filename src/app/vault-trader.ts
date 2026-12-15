@@ -204,6 +204,8 @@ export class VaultTrader {
       `Gas: höchstens etwa ${formatAmount(gas, 18)} ${gasSymbol(chainId)}`,
     ].filter(Boolean);
     if (max === 0n) warnings.push('Der Vault nennt keine Obergrenze für Einzahlungen; die App prüft vor dem Senden, ob er sie annimmt.');
+    const delay = await this.redemptionDelay(chainId, info.address);
+    if (delay !== undefined && delay >= 60) warnings.push(`Nach dem Einzahlen ist Abheben ${duration(delay)} gesperrt (Sperrfrist des Vaults).`);
     return { info, amount, wrap, shares, lines, warnings };
   }
 
@@ -269,6 +271,15 @@ export class VaultTrader {
       const max = (await (vault.maxWithdraw(engine.address) as Promise<bigint>).catch(() => 0n)) as bigint;
       if (max > 0n && assets > max) throw new TradeError(`Gerade höchstens ${formatAmount(max, asset.decimals)} ${asset.symbol} abhebbar.`);
     }
+    const data =
+      shares !== undefined
+        ? vaultIface.encodeFunctionData('redeem', [shares, engine.address, engine.address])
+        : vaultIface.encodeFunctionData('withdraw', [assets, engine.address, engine.address]);
+    try {
+      await provider.call({ from: engine.address, to: info.address, data });
+    } catch (error) {
+      throw withdrawError(error);
+    }
     const weth = await this.isWeth(chainId, asset.address);
     const { maxFee } = await this.wallet.fees(provider);
     const gas = (GAS.redeem + (unwrap && weth ? GAS.unwrap : 0n)) * maxFee;
@@ -305,7 +316,7 @@ export class VaultTrader {
         }
       } catch (error) {
         if (error instanceof TradeError) throw error;
-        throw new TradeError(`Der Vault zahlt gerade nicht aus (oft ist sein Geld verliehen): ${shortError(error)}`);
+        throw withdrawError(error);
       }
       const hash = await this.send(chainId, info.address, data);
       hashes.push(hash);
@@ -345,6 +356,21 @@ export class VaultTrader {
     }
   }
 
+  /**
+   * Lock after a deposit in seconds, where the vault has one: IPOR Fusion vaults (Harvest's Autopilot too) ask
+   * their access manager, which refuses withdrawals for REDEMPTION_DELAY_IN_SECONDS after each deposit.
+   */
+  private async redemptionDelay(chainId: string, vault: string): Promise<number | undefined> {
+    try {
+      const provider = this.wallet.provider(chainId);
+      const authority = (await new Contract(vault, ['function authority() view returns (address)'], provider).authority()) as string;
+      const manager = new Contract(authority, ['function REDEMPTION_DELAY_IN_SECONDS() view returns (uint256)'], provider);
+      return Number(await manager.REDEMPTION_DELAY_IN_SECONDS());
+    } catch {
+      return undefined;
+    }
+  }
+
   private async isWeth(chainId: string, address: string): Promise<boolean> {
     const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
     const weth = oracle?.gasWethAddress ?? knownWeth(chainId);
@@ -362,6 +388,33 @@ export class VaultTrader {
   private async send(chainId: string, to: string, data: string, value = 0n): Promise<string> {
     return (await sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message))).hash;
   }
+}
+
+/** IPOR Fusion's access manager: AccountIsLocked(uint256 unlockTime). */
+const ACCOUNT_IS_LOCKED = '0xa592703b';
+
+/** Why a withdrawal would fail, readable: a lock after the deposit with its end, else the vault's own reason. */
+export function withdrawError(error: unknown): TradeError {
+  const e = error as { data?: unknown; info?: { error?: { data?: unknown } }; error?: { data?: unknown } };
+  const data = [e?.data, e?.info?.error?.data, e?.error?.data].find((value): value is string => typeof value === 'string');
+  const text = shortError(error);
+  const locked = data?.startsWith(ACCOUNT_IS_LOCKED)
+    ? data.slice(10, 74)
+    : new RegExp(`${ACCOUNT_IS_LOCKED}[^0-9a-fA-F]*([0-9a-fA-F]{64})`).exec(text)?.[1];
+  if (locked && /^[0-9a-fA-F]{64}$/.test(locked)) {
+    const until = Number(BigInt(`0x${locked}`)) * 1000;
+    const when = new Date(until).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return new TradeError(`Der Vault sperrt das Abheben nach dem Einzahlen noch bis ${when} (Sperrfrist). Danach noch einmal versuchen.`);
+  }
+  return new TradeError(`Der Vault zahlt gerade nicht aus (oft ist sein Geld verliehen): ${text}`);
+}
+
+/** 90 -> "1,5 Minuten", 86400 -> "1 Tag". */
+function duration(seconds: number): string {
+  const unit = (value: number, one: string, many: string) => `${value.toLocaleString('de-DE', { maximumFractionDigits: 1 })} ${value === 1 ? one : many}`;
+  if (seconds >= 86_400) return unit(seconds / 86_400, 'Tag', 'Tage');
+  if (seconds >= 3_600) return unit(seconds / 3_600, 'Stunde', 'Stunden');
+  return unit(seconds / 60, 'Minute', 'Minuten');
 }
 
 function gasSymbol(chainId: string): string {

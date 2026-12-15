@@ -48,6 +48,11 @@ export class VaultBook {
     this.save(this.list().filter((saved) => !same(saved, { chainId, address })));
   }
 
+  /** Everything (when the wallet is removed from the app). */
+  clear(): void {
+    this.storage.remove(KEY);
+  }
+
   private save(list: SavedVault[]): void {
     this.storage.set(KEY, JSON.stringify(list));
   }

@@ -78,6 +78,14 @@ export class VaultView {
 
   // ---------------------------------------------------------------- holdings
 
+  /** Forgets the saved vaults (the wallet was removed). */
+  clear(): void {
+    this.hooks.book.clear();
+    this.holdingsList = undefined;
+    this.holdingsAt = 0;
+    this.version++;
+  }
+
   /** The saved vaults with their value (read again when older than two minutes). */
   holdings(): readonly VaultHolding[] {
     const saved = this.hooks.book.list();

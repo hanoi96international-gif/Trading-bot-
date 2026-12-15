@@ -1108,6 +1108,7 @@ export class AppUi {
           try {
             await this.hooks.removeWallet();
             this.history.clear();
+            this.vaultView.clear();
             this.toast('Wallet entfernt.');
           } catch (error) {
             this.toast(errorText(error), true);
