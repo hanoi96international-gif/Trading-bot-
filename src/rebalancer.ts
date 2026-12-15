@@ -1884,10 +1884,19 @@ export class Rebalancer {
   private async afterDeposit(rb: RebalanceState): Promise<void> {
     this.save();
     let topUp = false;
-    try {
-      topUp = await this.topUpDue(rb);
-    } catch (error) {
-      this.out.warn(`Der Rest im Wallet ließ sich nicht prüfen (${describeError(error)}). Er bleibt für später.`);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        topUp = await this.topUpDue(rb);
+        break;
+      } catch (error) {
+        // a node just behind the deposit: asked again in a few seconds, or the rest would stay out of the position
+        if (isNoAnswer(error) && attempt <= 3) {
+          await sleep(2000 * attempt);
+          continue;
+        }
+        this.out.warn(`Der Rest im Wallet ließ sich nicht prüfen (${describeError(error)}). Er bleibt für später.`);
+        break;
+      }
     }
     if (topUp) {
       const meta = await this.poolMeta(rb.pool);
