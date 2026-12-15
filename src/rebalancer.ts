@@ -66,6 +66,7 @@ import type { Notifier } from './notify.ts';
 import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import { type BotState, type RebalanceState, type StateStore, type Stats, type Step, type TxKind, emptyState } from './state.ts';
+import { sleep } from './timers.ts';
 import {
   type PoolKey,
   UniswapV4,
@@ -3569,16 +3570,12 @@ export function nativeSymbol(wrapped: string): string {
   return /^W[A-Z]{2,}$/.test(wrapped) ? wrapped.slice(1) : wrapped;
 }
 
-/** "45 s", "5 min", "1,5 min": a waiting time as people say it. */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /** Time of day as people read it (14:05). */
 function clockTime(ms: number): string {
   return new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 }
 
+/** "45 s", "5 min", "1,5 min": a waiting time as people say it. */
 export function durationText(seconds: number): string {
   if (seconds < 120) return `${Math.round(seconds)} s`;
   return `${(seconds / 60).toLocaleString('de-DE', { maximumFractionDigits: 1 })} min`;

@@ -17,6 +17,7 @@ import {
 } from './settings.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { AppUi, errorText } from './ui.ts';
+import { useDelay } from '../timers.ts';
 
 /** What the Java side calls on the page. */
 interface AppApi {
@@ -82,7 +83,17 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     log.push('warnung', undefined, startProblem);
   }
   const contracts = loadContracts(platform.storage);
+  // the bot waits on the phone's clock: the WebView throttles the page's timers while the app is closed
+  useDelay(platform.delay);
   log.push('info', undefined, `App gestartet (Version ${platform.appVersion()}).`);
+  const restartNote = platform.takeRestartNote?.();
+  if (restartNote) {
+    log.push(
+      'warnung',
+      undefined,
+      `${restartNote}. Die App hat die Seite des Bots neu gestartet; ein offener Rebalance geht vom gespeicherten Stand aus weiter.`,
+    );
+  }
   log.flush();
 
   let engine: Engine | undefined;

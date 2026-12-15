@@ -3,6 +3,7 @@
 // nonce cannot clash with the bot or a transfer.
 import { Transaction, type TransactionReceipt } from 'ethers';
 import { nextNonce, waitForBlock } from '../chain.ts';
+import { sleep } from '../timers.ts';
 import type { PostRpcProvider } from './platform.ts';
 import { type WalletHome, shortError } from './wallet-home.ts';
 
@@ -62,7 +63,7 @@ export async function sendAndWait(
       if (receipt.status !== 1) throw fail(`Transaktion fehlgeschlagen: ${hash}`);
       return receipt;
     }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await sleep(1500);
   }
   throw fail(`Keine Bestätigung nach ${Math.round(timeoutMs / 60_000)} Minuten: ${hash}`);
 }

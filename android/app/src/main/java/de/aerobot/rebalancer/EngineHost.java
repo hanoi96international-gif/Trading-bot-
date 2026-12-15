@@ -47,6 +47,8 @@ final class EngineHost {
     /** The frame of the visible activity; the browser is drawn over the page in it. */
     private ViewGroup frame;
     private final BrowserPane browser = new BrowserPane(this);
+    /** Why the page was started again (a check that hung): the new page writes it into its log. */
+    private volatile String restartNote;
 
     /** The host of the app process (any thread), see {@link AeroApp}. */
     static EngineHost get(Context context) {
@@ -130,7 +132,8 @@ final class EngineHost {
         context.setBaseContext(activity);
         ViewParent old = view.getParent();
         if (old instanceof ViewGroup) ((ViewGroup) old).removeView(view);
-        parent.addView(view, new FrameLayout.LayoutParams(
+        // at the bottom: the browser, the lock screen and the start screen lie over the page
+        parent.addView(view, 0, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         applySecure();
         view.requestFocus();
@@ -175,7 +178,41 @@ final class EngineHost {
     }
 
     void onResume() {
+        // a check that hung in the background: the opened app starts the page again (it carries on from the saved state)
+        String stuck = CycleWatch.stuck();
+        if (stuck != null) {
+            restartPage(stuck);
+            return;
+        }
         evaluate("window.aeroApp&&window.aeroApp.onResume()");
+    }
+
+    /**
+     * Starts the page again (main thread): the check of the old page hangs. The bot saves each step before it
+     * sends it, so the new page finds an open rebalance and carries on, like after a restart of the phone.
+     */
+    void restartPage(String reason) {
+        Log.w(TAG, "Seite wird neu gestartet: " + reason);
+        restartNote = reason;
+        CycleWatch.end();
+        WebView view = webView;
+        webView = null;
+        if (view != null) {
+            ViewParent parent = view.getParent();
+            if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
+            view.stopLoading();
+            view.destroy();
+        }
+        Activity visible = activity;
+        if (visible != null && frame != null) attach(visible, frame);
+        else if (Prefs.enabled(app)) ensure();
+    }
+
+    /** Any thread. */
+    String takeRestartNote() {
+        String note = restartNote;
+        restartNote = null;
+        return note;
     }
 
     /** The app left the screen: the page stops reading and drawing for the screen (the bot keeps running). */
@@ -277,6 +314,8 @@ final class EngineHost {
             ViewParent parent = view.getParent();
             if (view == webView) {
                 webView = null;
+                // its check died with it; the new page starts its own
+                CycleWatch.end();
                 if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
                 view.destroy();
                 Activity visible = activity;

@@ -9,6 +9,7 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
 import { PriceOracle, type PriceSource, factoryContract, knownTokens } from '../prices.ts';
+import { sleep } from '../timers.ts';
 import type { Engine } from './engine.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
@@ -321,7 +322,7 @@ export class WalletHome {
     while (Date.now() < end) {
       const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
       if (receipt) return receipt.status === 1;
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await sleep(3000);
     }
     return undefined;
   }

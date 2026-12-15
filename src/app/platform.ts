@@ -11,6 +11,7 @@ import {
 import { isNoAnswer } from '../chain.ts';
 import { type HttpResponse, type PostFn, hostOf, redact } from '../http.ts';
 import { type BatchCall, MULTICALL3, aggregate3Data, decodeAggregate3 } from '../multicall.ts';
+import { sleep } from '../timers.ts';
 
 export { type HttpResponse, type PostFn, fetchPost, hostOf } from '../http.ts';
 
@@ -180,7 +181,13 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   private flush(): void {
     const calls = this.queue;
     this.queue = [];
-    for (let start = 0; start < calls.length; start += MAX_BATCH) void this.sendBatch(calls.slice(start, start + MAX_BATCH));
+    for (let start = 0; start < calls.length; start += MAX_BATCH) {
+      const batch = calls.slice(start, start + MAX_BATCH);
+      // whatever goes wrong, every call gets an answer: a call left open would hold the bot's check for good
+      this.sendBatch(batch).catch((error: unknown) => {
+        for (const call of batch) call.reject(error);
+      });
+    }
   }
 
   private async sendBatch(calls: QueuedCall[]): Promise<void> {
@@ -259,7 +266,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
         // the one that is free again first
         if (retried) break;
         retried = true;
-        if (last) await pause(this.options.retryPauseMs ?? RETRY_PAUSE_MS);
+        if (last) await sleep(this.options.retryPauseMs ?? RETRY_PAUSE_MS);
         endpoint = this.endpoints.filter((each) => each.checked).sort((a, b) => a.pausedUntil - b.pausedUntil)[0];
         if (!endpoint) break;
       }
@@ -351,9 +358,6 @@ function sameRpc(a: string, b: string): boolean {
   return a.trim().replace(/\/+$/, '').toLowerCase() === b.trim().replace(/\/+$/, '').toLowerCase();
 }
 
-function pause(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** Asks the RPC for its chain id with a plain request, so a wrong URL fails fast and quietly. */
 export async function fetchChainId(url: string, post: PostFn): Promise<bigint> {

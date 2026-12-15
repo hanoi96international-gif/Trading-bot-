@@ -49,6 +49,7 @@ final class NativeBridge {
 
     @JavascriptInterface
     public boolean storageSet(String key, String value) {
+        CycleWatch.beat(app);
         return host.storage().set(key, value);
     }
 
@@ -76,12 +77,14 @@ final class NativeBridge {
 
     @JavascriptInterface
     public void httpPost(int id, String url, String body, int timeoutMs) {
+        CycleWatch.beat(app);
         HTTP.execute(() -> Http.post(host, id, url, body, timeoutMs));
     }
 
     /** GET or POST to an API (bridge, swap routes), answered through window.__aeroHttp like httpPost. */
     @JavascriptInterface
     public void httpRequest(int id, String method, String url, String body, String headersJson, int timeoutMs) {
+        CycleWatch.beat(app);
         HTTP.execute(() -> Http.request(host, id, method, url, body, headersJson, timeoutMs));
     }
 
@@ -89,6 +92,16 @@ final class NativeBridge {
     @JavascriptInterface
     public void yieldPools(int id, int timeoutMs) {
         HTTP.execute(() -> Yields.load(host, id, timeoutMs));
+    }
+
+    /**
+     * A timer of the page, answered through window.__aeroTimer(id). The WebView throttles the page's own timers
+     * while it is not on the screen; this one runs on the phone's clock (the running check keeps it awake).
+     */
+    @JavascriptInterface
+    public void timer(int id, int ms) {
+        CycleWatch.beat(app);
+        main.postDelayed(() -> host.evaluate("window.__aeroTimer&&window.__aeroTimer(" + id + ")"), Math.max(0, ms));
     }
 
     @JavascriptInterface
@@ -168,7 +181,7 @@ final class NativeBridge {
                 BotService.start(app);
             } else {
                 Alarms.cancel(app);
-                WakeLocks.releaseCycle();
+                CycleWatch.end();
                 BotService.stop(app);
             }
         });
@@ -176,18 +189,24 @@ final class NativeBridge {
 
     @JavascriptInterface
     public void cycleBegin() {
-        // a rebalance runs through in one check (up to about 9 minutes with a slow transaction)
-        WakeLocks.acquireCycle(app, 12 * 60_000L);
-        // in case the check never ends (the page broke down): look again in a while
-        if (Prefs.enabled(app)) Alarms.schedule(app, 15 * 60);
+        // awake for as long as the check makes progress (a rebalance runs through in one check)
+        CycleWatch.begin(app);
+        // in case the check hangs: the alarm looks after it and starts the page again
+        if (Prefs.enabled(app)) Alarms.schedule(app, CycleWatch.nextLookSeconds());
     }
 
     @JavascriptInterface
     public void cycleEnd(int seconds, String summary) {
         if (Prefs.enabled(app)) Alarms.schedule(app, seconds);
         BotService.updateText(summary);
-        WakeLocks.releaseCycle();
+        CycleWatch.end();
         Updater.checkIfDue(app, Updater.CHECK_IN_BACKGROUND_MS);
+    }
+
+    /** Why the app started the page again (a check that hung), once; null if it did not. */
+    @JavascriptInterface
+    public String takeRestartNote() {
+        return host.takeRestartNote();
     }
 
     // ---------------------------------------------------------------- updates of the app

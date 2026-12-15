@@ -29,24 +29,70 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.11.0)
+## Stand und offene Punkte (15.12.2026, Version 1.11.1)
 
-**1.11.0** (versionCode 25) ist auf `main`. Auftrag des Nutzers: „Alles was offen ist umsetzen“ (die Liste von
-1.10.0, unten unter „Frühere Versionen“). **Vor jedem Push auf main prüfen, ob main weitergelaufen ist**
-(`git merge-base --is-ancestor origin/main HEAD`), sonst erst zusammenführen und die Version über die von main setzen.
+**1.11.1** (versionCode 26) ist auf `main`. Meldung des Nutzers: „Das Rebalancing klappt manchmal nicht richtig,
+hakt manchmal 2 Stunden. Manchmal geht es weiter, wenn ich die App starte, manchmal passiert nichts. Es muss im
+Hintergrund automatisch klappen.“ Ohne Protokoll des Nutzers aus dem Code hergeleitet. **Vor jedem Push auf main
+prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
 
-Stand der Punkte von 1.10.0:
-- Weitere DEXe: **QuickSwap V3** (Polygon) und **Camelot V3** (Arbitrum) auf Algebra, im Bot und in der App, auf
-  Forks geprüft. Pharaoh, Blackhole, Trader Joe, Thena **offen** (Gründe unten).
-- „Direkt mit DefiLlama verbinden und interagieren“: **umgesetzt** ohne Antwort des Nutzers auf die Rückfrage, in
-  allen drei Deutungen: APY/TVL-Verlauf in der App, defillama.com und LlamaSwap im App-Browser mit Wallet, Links.
-- Schutz vor zu dünnen Pools im Rebalancer: **erledigt**.
-- Relay-Schlüssel: **Hinweis in der App**; beantragen muss der Nutzer.
-- Uniswap V4: **Pools mit Hooks ohne Delta-Rechte** erledigt; ETH/WETH-Pools, Permit2-Signaturen, Indexer offen.
-- Besserer Pool auf anderen Chains (mit „Zur Bridge“): **erledigt**. Vaults auf Arbitrum per Fork: **erledigt**;
-  `MockVault` mit Sperrfrist: **erledigt**.
+### Inhalt von 1.11.1 (Hintergrund)
+
+Gefundene Ursachen (alle im Hintergrundablauf, nicht im Rebalance-Kern):
+
+- **Wakelock 12 min fest** (`NativeBridge.cycleBegin`): Ein längerer Lauf schlief mitten im Rebalance ein. Der
+  Rückfall-Weckruf (15 min) und `AlarmReceiver` riefen `WakeLocks.acquireCycle(60 s)` auf **demselben** nicht
+  gezählten Wakelock auf: Das setzte die Restzeit eines laufenden Laufs auf eine Minute. Der Lauf kam danach nur
+  noch eine Minute je Weckruf (alle 5 min) voran.
+- **Der hängende Lauf blockierte alles:** `CycleDriver.trigger()` setzt bei laufendem Lauf nur `again`, jeder Weckruf
+  und das Öffnen der App (`checkNow` bei `busy`) verpufften. Hing ein Promise, half nur ein Neustart des Prozesses
+  („manchmal passiert nichts“). Der zweite Durchgang über `again` lief zudem ohne `host.begin()`.
+- **Timer der Seite im Hintergrund gedrosselt:** Die WebView drosselt `setTimeout` einer nicht sichtbaren Seite
+  (bis zu einer Minute je Wartezeit). Jede Wartezeit des Bots (Wiederholung, Quittung, `caughtUp`) wurde lang; das
+  verlängert Läufe und macht Fehlschläge wahrscheinlicher (Preis zwischen Quote und Senden weitergelaufen →
+  Fehlerpausen 5/15/30/60 min, zusammen ≈ 2 h).
+- `PostRpcProvider.flush`: Warf `sendBatch` unerwartet, blieben die Aufrufe des Bündels für immer offen.
+
+Änderungen:
+
+- **`CycleWatch.java`** (neu): `begin` (Wakelock `HOLD_MS` 5 min), `beat` (jede Anfrage `httpPost`/`httpRequest`,
+  jeder Timer, jedes `storageSet` verlängert, höchstens alle 30 s neu), `end`, `stuck()` (kein Lebenszeichen seit
+  `STALL_MS` 5 min oder Lauf länger als `MAX_MS` 45 min), `nextLookSeconds()` (Weckruf kurz nach dem Zeitpunkt, an
+  dem der Lauf als hängend gälte). `WakeLocks` hat getrennte Sperren `aerobot:pruefung` (Lauf) und `aerobot:weckruf`
+  (60 s vom Weckruf bis zum Start der Seite).
+- **`AlarmReceiver`:** hängt der Lauf → `EngineHost.restartPage(Grund)` (WebView zerstören, neu laden, an die
+  Activity hängen, falls sichtbar; Seite ganz unten im Frame, Index 0); läuft er noch → nur Weckruf neu planen,
+  kein `onAlarm`; sonst wie bisher. `EngineHost.onResume` prüft ebenfalls `stuck()`. Die neue Seite liest
+  `takeRestartNote()` und schreibt „… Die App hat die Seite des Bots neu gestartet; ein offener Rebalance geht vom
+  gespeicherten Stand aus weiter.“ ins Protokoll (Warnung). Der Rebalancer speichert jeden Schritt vor dem Senden,
+  ein Neustart ist wie ein Absturz sicher.
+- **Timer des Handys:** `src/timers.ts` (`sleep`, `useDelay`); alle Wartezeiten in `rebalancer.ts`, `chain.ts`
+  (`waitForBlock`, `waitForReceipt`), `platform.ts`, `tx.ts`, `wallet-home.ts`, `browser-wallet.ts`, `bridge.ts`
+  nutzen `sleep`. In der App setzt `main.ts` `useDelay(platform.delay)`: `NativeBridge.timer(id, ms)` →
+  `Handler.postDelayed` → `window.__aeroTimer(id)`, zusammen mit dem eigenen `setTimeout` (was zuerst kommt). Der
+  Rechner-Bot nimmt den normalen Timer.
+- `CycleDriver` ruft `host.begin()` vor **jedem** Durchgang. `PostRpcProvider.flush` lehnt bei einem Fehler von
+  `sendBatch` alle Aufrufe des Bündels ab.
+- Tests: `test/background.test.ts` (Timer des Handys gewinnt, Rückfall auf den Seiten-Timer, alte App ohne `timer`,
+  `useDelay`, Neustart-Hinweis einmal, `begin` je Durchgang), `test/multicall.test.ts` (Bündel antwortet auch bei
+  einem Fehler; mit dem alten Code hängt der Test). App-Test: `fakeNative.timer`/`takeRestartNote`, geprüft: Hinweis
+  im Protokoll, Warten der Bridge über den Timer des Handys.
+
+### Tests für 1.11.1
+
+- `npm test` (174), `tsc`, `npm run test:app` (grün), `e2e:uniswap`, `e2e` (Aero), `assembleRelease`/`lintRelease`,
+  Zertifikat geprüft. **Nicht am Gerät geprüft**: Wakelock, Weckrufe und Neustart der Seite laufen nur auf Android.
+
+### Offen nach 1.11.1
+
+0. **Am Handy prüfen (nur der Nutzer):** Rebalance mit gesperrtem Bildschirm; Protokoll auf „Prüflauf kam seit …
+   nicht weiter“ und „pausiert bis …“ achten. Schickt der Nutzer das Protokoll eines Hängers, die genaue Ursache
+   daraus ablesen (Zeitstempel der Schritte, Fehlermeldungen). Weiter wie unten (1.11.0).
 
 ### Inhalt von 1.11.0
+
+1.11.0 (versionCode 25), Auftrag „Alles was offen ist umsetzen“ (Liste von 1.10.0). DefiLlama-Anbindung ohne Antwort
+des Nutzers auf die Rückfrage in allen drei Deutungen umgesetzt (Verlauf, defillama.com/LlamaSwap mit Wallet, Links).
 
 - **Schutz vor zu dünnen Pools im Rebalancer** (`src/rebalancer.ts` `limitSwap`, nach dem Zentrieren in
   `stepSwap`): bewertet den Tausch mit `sqrtPriceX96After` des Quoters. `deposited` = Liquidität der Beträge nach
@@ -782,3 +828,6 @@ Release:
   Bits und Code, der den Selektor zurückgibt (`anvil_setCode`).
 - **Forks gegen öffentliche RPCs:** siehe „Fork-Hinweise“ unter den Tests von 1.11.0 (`FORK_DEAL`, `--retries`,
   `mined()`, eigenes `Network` für Polygon).
+- **Warten im Bot nur über `sleep` aus `src/timers.ts`**, nie `setTimeout` direkt: In der App läuft es über den Timer
+  des Handys (die WebView drosselt Timer im Hintergrund). Jede Anfrage und jeder Timer ist zugleich ein Lebenszeichen
+  für `CycleWatch.java`; ein Lauf ohne Lebenszeichen für 5 min gilt als hängend und die Seite wird neu gestartet.

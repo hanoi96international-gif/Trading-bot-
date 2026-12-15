@@ -13,6 +13,7 @@ import {
 } from 'ethers';
 import { isDefinite } from './apr.ts';
 import { CHAINS, chainInfo, chainLabel } from './chains.ts';
+import { sleep } from './timers.ts';
 
 export const TRANSFER_TOPIC = id('Transfer(address,address,uint256)');
 
@@ -86,7 +87,7 @@ export async function waitForBlock(provider: JsonRpcApiProvider, block: number, 
     }
     if (head >= block) return true;
     if (Date.now() + pollMs > end) return false;
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    await sleep(pollMs);
   }
 }
 
@@ -283,7 +284,7 @@ export class Chain {
       if (receipt) return receipt;
       const left = end - Date.now();
       if (left <= 0) return null;
-      await new Promise((resolve) => setTimeout(resolve, Math.min(this.pollMs, left)));
+      await sleep(Math.min(this.pollMs, left));
     }
   }
 

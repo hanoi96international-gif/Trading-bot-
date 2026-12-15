@@ -22,6 +22,7 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
 import { sqrtPriceAtTick } from '../math.ts';
+import { sleep } from '../timers.ts';
 import type { Engine } from './engine.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
 import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
@@ -409,7 +410,7 @@ export class BrowserWallet {
         this.outcome(chainId, hash, receipt, account);
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await sleep(3000);
     }
   }
 

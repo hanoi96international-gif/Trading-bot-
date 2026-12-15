@@ -158,3 +158,18 @@ test('batchCalls: false sends every read alone', async () => {
   assert.deepEqual(requests, [A, B]);
   provider.destroy();
 });
+
+test('a batch that fails in an unexpected way still answers every call (an open call held the bot for good)', async () => {
+  const { provider, balance } = chain();
+  // a bug while answering a revert: before 1.11.1 the calls of the batch stayed open forever
+  (provider as unknown as { getRpcError: () => never }).getRpcError = () => {
+    throw new Error('kaputt');
+  };
+  const timeout = new Promise<'offen'>((resolve) => setTimeout(() => resolve('offen'), 2000).unref());
+  const results = await Promise.race([Promise.allSettled([balance(A), balance(B)]), timeout]);
+  assert.notEqual(results, 'offen', 'jeder Aufruf bekommt eine Antwort');
+  const [a, b] = results as PromiseSettledResult<bigint>[];
+  assert.equal(a!.status, 'fulfilled');
+  assert.equal(b!.status, 'rejected');
+  assert.match(String((b as PromiseRejectedResult).reason), /kaputt/);
+});

@@ -160,7 +160,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.11.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.11.0.apk).
+   [Conan Money herunterladen (aero-bot-1.11.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.11.1.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -329,6 +329,21 @@ direkt zur passenden Einstellung führt. Fehlt eine, zeigt die Übersicht sie au
 | Genaue Weckzeiten | Prüfung pünktlich im Intervall |
 | Handy wach halten (optional) | reagiert auch im Tiefschlaf sofort, braucht aber deutlich mehr Akku. Jede Prüfung verlängert es um 2 Stunden: Prüft der Bot nicht mehr, darf das Handy von selbst wieder schlafen |
 | Apps aus dieser Quelle installieren | nur für Updates in der App; Android fragt beim ersten „Jetzt aktualisieren“ |
+
+**Rebalance mit geschlossener App (ab 1.11.1):** Ein Rebalance läuft auch bei ausgeschaltetem Bildschirm in einem
+Zug durch.
+
+- **Wach während des ganzen Laufs:** Das Handy bleibt wach, solange der Lauf vorankommt; jede Anfrage ans Netz
+  verlängert die Zeit. Bis 1.11.0 hielt die App das Handy fest 12 Minuten wach. Ein längerer Lauf schlief mitten im
+  Rebalance ein, und jeder Weckruf dazwischen kürzte die Zeit auf eine Minute. Der Rebalance kam dann nur noch eine
+  Minute in fünf voran, bis jemand die App öffnete.
+- **Wartezeiten auf der Uhr des Handys:** Ist die App zu, verzögert Android die Wartezeiten der Seite, auf der der
+  Bot läuft (z. B. „in 2 s noch einmal versuchen“ oder „auf die Bestätigung warten“), oft auf eine Minute. Die
+  App wartet deshalb über einen Timer des Handys.
+- **Hängt ein Lauf, startet die App den Bot neu:** Kommt ein Lauf 5 Minuten lang nicht weiter oder dauert er über
+  45 Minuten, startet der nächste Weckruf (oder das Öffnen der App) die Seite des Bots neu. Er macht dann am
+  gespeicherten Stand weiter; das Protokoll nennt den Grund. Bis 1.11.0 überging die App jeden Weckruf, solange ein
+  hängender Lauf „beschäftigt“ war.
 
 Bei Xiaomi, Samsung, Huawei, Oppo & Co. zusätzlich in den App-Einstellungen unter Akku „Keine
 Einschränkungen“ wählen und „Autostart“ erlauben, falls es das gibt. Die App braucht Internet über WLAN
@@ -1006,7 +1021,8 @@ Tauschs enthält die Protokollgebühr von Uniswap, wo sie eingeschaltet ist (`sw
 
 RPC der App: `PostRpcProvider` (`src/app/platform.ts`) sammelt einfache `eth_call` (nur `to`/`data`, Block
 `latest`, kein `from`, `value`, `gas` oder State-Override) einige Microtasks lang (kein Timer, Hintergrundseiten
-laufen verspätet) und schickt bis zu 50 davon als ein `Multicall3.aggregate3` (`src/multicall.ts`). Ein Revert mit
+laufen verspätet; Wartezeiten des Bots laufen ab 1.11.1 über `sleep` aus `src/timers.ts`, das in der App den Timer
+des Handys nimmt, `NativeBridge.timer`, und `CycleWatch.java` hält das Handy wach, solange ein Lauf vorankommt) und schickt bis zu 50 davon als ein `Multicall3.aggregate3` (`src/multicall.ts`). Ein Revert mit
 Daten wird wie die Antwort der Node zum `CALL_EXCEPTION`; ein Revert ohne Daten (könnte Gas im Bündel gewesen sein)
 und eine abgelehnte Bündelung gehen einzeln noch einmal; keine Antwort des Netzes lehnt alle Aufrufe des Bündels mit
 diesem Fehler ab; antwortet Multicall3 nicht (leere Antwort), fragt der Provider auf der Chain nur noch einzeln. Im

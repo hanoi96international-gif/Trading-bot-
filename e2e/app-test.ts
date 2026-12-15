@@ -239,7 +239,10 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
   if (!store.vertraege) {
     store.vertraege = contractsJson;
     save();
+    // CycleWatch.java started the page again because a check hung: the new page writes it into its log
+    w.__restartNote = 'Der Prüflauf kam seit 7 min nicht weiter';
   }
+  w.__timers = 0;
   w.__notifications = [];
   w.__cycles = { begin: 0, end: 0, summary: '' };
   w.__lock = { available: true, enabled: true, timeoutSeconds: 60, confirmTransactions: true };
@@ -348,6 +351,16 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
     },
     cycleBegin: () => {
       w.__cycles.begin++;
+    },
+    // the phone's timer (NativeBridge.timer): here the page's own, so the waits stay as long as asked
+    timer: (id: number, ms: number) => {
+      w.__timers++;
+      setTimeout(() => w.__aeroTimer?.(id), ms);
+    },
+    takeRestartNote: () => {
+      const note = w.__restartNote ?? null;
+      w.__restartNote = null;
+      return note;
     },
     cycleEnd: (seconds: number, summary: string) => {
       w.__cycles.end++;
@@ -684,6 +697,12 @@ await until(
   180,
 );
 const cyclesAtDone: number = await page.evaluate(() => (window as any).__cycles.end);
+assert.ok(
+  (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ text?: string }>).some((entry) =>
+    /kam seit 7 min nicht weiter\. Die App hat die Seite des Bots neu gestartet/.test(entry.text ?? ''),
+  ),
+  'Neustart nach einem hängenden Prüflauf im Protokoll',
+);
 saved = await storage();
 const state = JSON.parse(saved[stateKey]!);
 const newId = BigInt(state.tokenId);
@@ -1708,6 +1727,8 @@ console.log('\n=== Bridge (Relay, gespielt) ===');
   await offer.getByRole('button', { name: 'Jetzt senden' }).click();
   await until('Freigabe für Relay', async () => ((await d.usdc.allowance(bot.address, RELAY_DEPOSIT)) as bigint) === usdc('5'), 60);
   await until('angekommen', async () => (await text()).includes('Angekommen'), 60);
+  // Relay said "pending" first: the app waited, on the phone's timer (the page's own is throttled in the background)
+  assert.ok((await page.evaluate(() => (window as any).__timers)) > 0, 'Warten über den Timer des Handys');
   assert.equal(((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === 'Bridge bestätigen').length, 1, 'Bridge mit Fingerabdruck/PIN');
   await shot('25-bridge-angekommen');
   ok('Bridge: Angebot von Relay geprüft (Token, Betrag, Empfänger, Freigabe nur für den Einzahlungsvertrag), Freigabe genau 5 USDC und Einzahlung gesendet, Status „Angekommen“');

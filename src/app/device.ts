@@ -74,6 +74,13 @@ export interface AppPlatform extends Platform {
   cycleBegin(): void;
   /** A check ended: wake the app again in `seconds`, show `summary` in the notification. */
   cycleEnd(seconds: number, summary: string): void;
+  /**
+   * Waits on the phone's clock as well as the page's (whichever ends first): the WebView throttles the page's
+   * timers while the app is closed. Unset in app versions without it.
+   */
+  delay?(ms: number): Promise<void>;
+  /** Why the app started the page again (a check that hung), once. */
+  takeRestartNote?(): string | undefined;
   /** Blocks screenshots and the preview in the app switcher (while a key is typed in). */
   setSecure(secure: boolean): void;
   openUrl(url: string): void;
@@ -130,6 +137,9 @@ export interface AeroNativeBridge {
   setBotEnabled(enabled: boolean, keepAwake: boolean): void;
   cycleBegin(): void;
   cycleEnd(seconds: number, summary: string): void;
+  /** Answers through window.__aeroTimer(id) after `ms` (from version 1.11.1 on). */
+  timer?(id: number, ms: number): void;
+  takeRestartNote?(): string | null;
   setSecure(secure: boolean): void;
   openUrl(url: string): void;
   copyText(text: string): void;
@@ -155,6 +165,7 @@ declare global {
     AeroNative?: AeroNativeBridge;
     __aeroHttp?: HttpCallback;
     __aeroConfirm?: (id: number, approved: boolean) => void;
+    __aeroTimer?: (id: number) => void;
   }
 }
 
@@ -211,6 +222,27 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     });
   const post: PostFn = (url, body, timeoutMs) => call((id) => bridge.httpPost(id, url, body, timeoutMs), timeoutMs);
 
+  const timers = new Map<number, () => void>();
+  let nextTimer = 1;
+  window.__aeroTimer = (id) => timers.get(id)?.();
+  /** The phone's timer and the page's, whichever ends first (the page's alone if the app has no timer). */
+  const delay = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const id = nextTimer++;
+      const done = () => {
+        if (!timers.delete(id)) return;
+        clearTimeout(own);
+        resolve();
+      };
+      const own = setTimeout(done, ms);
+      timers.set(id, done);
+      try {
+        bridge.timer!(id, ms);
+      } catch {
+        // the page's timer still ends the wait
+      }
+    });
+
   const confirms = new Map<number, (approved: boolean) => void>();
   let nextConfirm = 1;
   window.__aeroConfirm = (id, approved) => {
@@ -254,6 +286,15 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     setBotEnabled: (enabled, keepAwake) => bridge.setBotEnabled(enabled, keepAwake),
     cycleBegin: () => bridge.cycleBegin(),
     cycleEnd: (seconds, summary) => bridge.cycleEnd(Math.max(5, Math.round(seconds)), summary),
+    delay: typeof bridge.timer === 'function' ? delay : undefined,
+    takeRestartNote: () => {
+      if (typeof bridge.takeRestartNote !== 'function') return undefined;
+      try {
+        return bridge.takeRestartNote() ?? undefined;
+      } catch {
+        return undefined;
+      }
+    },
     setSecure: (secure) => bridge.setSecure(secure),
     openUrl: (url) => {
       if (/^https:\/\//.test(url)) bridge.openUrl(url);

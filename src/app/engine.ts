@@ -1149,11 +1149,12 @@ export class CycleDriver {
 
   private async run(): Promise<void> {
     this.running = true;
-    this.host.begin();
     let next = 60;
     try {
       do {
         this.again = false;
+        // each pass anew: the host keeps the phone awake and looks after this pass (not the one before it)
+        this.host.begin();
         next = await this.engine.runCycle();
       } while (this.again && !this.stopped);
     } catch (error) {

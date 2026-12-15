@@ -4,6 +4,7 @@
 import { Contract, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
+import { sleep } from '../timers.ts';
 import { type BridgeQuote, type BridgeStatus, NATIVE, RelayClient, RelayError, type RelayToken, isFinal } from './relay.ts';
 import { sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount } from './wallet-home.ts';
@@ -152,7 +153,7 @@ export class Bridge {
       } catch {
         // the status API may not know the request for a moment; keep asking
       }
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      await sleep(wait);
       wait = Math.min(wait + 1000, 10_000);
     }
     return last;
