@@ -1,20 +1,50 @@
-// The pool finder of the app: reads DefiLlama's yields list (through the Java side) at every start of the app and
-// on the button "Aktualisieren". The whole filtered list stays in memory for the search; the best pools of each
-// group are kept for the next start.
-import { type FinderPool, type YieldPool, finderPools, keepBest } from '../pools.ts';
+// The pool finder of the app: reads DefiLlama's yields list (through the Java side) and the lists of KyberSwap, Merkl
+// and GeckoTerminal at every start of the app and on the button "Aktualisieren". The merged list (only pools the bot
+// can deposit into) stays in memory for the search; the best pools of each group are kept for the next start.
+import { type FinderPool, type PoolSource, type YieldPool, SOURCE_NAMES, finderPools, keepBest } from '../pools.ts';
+import {
+  type TrendingMark,
+  geckoUrls,
+  kyberListUrls,
+  kyberPoolUrl,
+  mergePools,
+  merklUrl,
+  parseGeckoPools,
+  parseKyberPools,
+  parseKyberV4Key,
+  parseMerklPools,
+} from '../pool-sources.ts';
 import { type FinderVault, finderVaults, keepBestVaults } from '../vaults.ts';
-import type { AppPlatform } from './device.ts';
+import type { AppPlatform, ApiRequest } from './device.ts';
+import type { HttpResponse } from './platform.ts';
 
-/** Version 1.4 keeps other fields than 1.3 ("poolfinder"), whose saved list is not read any more. */
-const STORAGE_KEY = 'poolfinder2';
+/** Version 1.13 keeps pools of more sources than DefiLlama and only those for the bot ("poolfinder2" is not read). */
+const STORAGE_KEY = 'poolfinder3';
+const OLD_STORAGE_KEYS = ['poolfinder', 'poolfinder2'];
 /** The pools marked with a star (kept with their last data, so they show even when they drop out of the list). */
 const FAVORITES_KEY = 'poolFavorites';
 const MAX_FAVORITES = 100;
-const OLD_STORAGE_KEY = 'poolfinder';
-/** The list is several megabytes: on a slow mobile connection it takes a while. */
+/** DefiLlama's list is several megabytes: on a slow mobile connection it takes a while. */
 const TIMEOUT_MS = 90_000;
+/** The other sources answer in a few hundred kilobytes. */
+const SOURCE_TIMEOUT_MS = 30_000;
 /** Pools kept per category and sort order between starts. */
 const KEPT_PER_CATEGORY = 100;
+/** Uniswap V4 pools of Merkl whose hook is looked up at KyberSwap, at most. */
+const MAX_HOOK_LOOKUPS = 25;
+const ZERO = '0x0000000000000000000000000000000000000000';
+
+export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal'];
+
+/** How a source did at the last reading. */
+export interface SourceStatus {
+  source: PoolSource;
+  /** Pools of the source in the list (for the bot). */
+  count?: number;
+  /** Still being read. */
+  loading?: boolean;
+  error?: string;
+}
 
 export interface PoolFinderState {
   pools: readonly FinderPool[];
@@ -22,11 +52,14 @@ export interface PoolFinderState {
   vaults: readonly FinderVault[];
   /** Time of the data shown (ms). */
   updatedAt?: number;
-  /** Liquidity pools in the list that were looked at. */
+  /** Entries of DefiLlama's list that were looked at. */
   checked?: number;
   loading: boolean;
+  /** Nothing could be read (or this app version cannot read the lists). */
   error?: string;
-  /** False in an app whose Java side cannot read the list yet. */
+  /** Each source: how many pools, or why none. */
+  sources: readonly SourceStatus[];
+  /** False in an app whose Java side cannot read the lists yet. */
   supported: boolean;
 }
 
@@ -34,9 +67,20 @@ interface Saved {
   updatedAt: number;
   checked: number;
   pools: FinderPool[];
-  /** Since 1.9.0. */
   vaults?: FinderVault[];
+  sources?: SourceStatus[];
 }
+
+/** What the sources brought in this reading so far. */
+interface Got {
+  llama?: FinderPool[];
+  kyber?: FinderPool[];
+  merkl?: FinderPool[];
+  gecko?: FinderPool[];
+  trending?: TrendingMark[];
+}
+
+type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
 
 export class PoolFinder {
   private pools: FinderPool[] = [];
@@ -45,16 +89,19 @@ export class PoolFinder {
   private checked?: number;
   private running?: Promise<void>;
   private error?: string;
+  private sources: SourceStatus[] = [];
   private favoritePools = new Map<string, FinderPool>();
 
   constructor(
     private readonly platform: AppPlatform,
     private readonly onChange: () => void,
   ) {
-    try {
-      if (platform.storage.get(OLD_STORAGE_KEY) !== undefined) platform.storage.remove(OLD_STORAGE_KEY);
-    } catch {
-      // the old list only takes room
+    for (const key of OLD_STORAGE_KEYS) {
+      try {
+        if (platform.storage.get(key) !== undefined) platform.storage.remove(key);
+      } catch {
+        // the old list only takes room
+      }
     }
     try {
       const text = platform.storage.get(STORAGE_KEY);
@@ -65,6 +112,7 @@ export class PoolFinder {
           this.vaults = Array.isArray(saved.vaults) ? saved.vaults : [];
           this.updatedAt = saved.updatedAt;
           this.checked = saved.checked;
+          this.sources = Array.isArray(saved.sources) ? saved.sources : [];
         }
       }
     } catch {
@@ -113,7 +161,7 @@ export class PoolFinder {
   private withFavorites(pools: readonly FinderPool[]): readonly FinderPool[] {
     if (!this.favoritePools.size) return pools;
     const ids = new Set(pools.map((pool) => pool.id));
-    const missing = [...this.favoritePools.values()].filter((pool) => !ids.has(pool.id));
+    const missing = [...this.favoritePools.values()].filter((pool) => !ids.has(pool.id) && pool.bot !== undefined);
     return missing.length ? [...pools, ...missing] : pools;
   }
 
@@ -125,59 +173,126 @@ export class PoolFinder {
       checked: this.checked,
       loading: this.running !== undefined,
       error: this.error,
-      supported: this.platform.yieldPools !== undefined,
+      sources: this.sources,
+      supported: this.platform.yieldPools !== undefined || this.platform.request !== undefined,
     };
   }
 
-  /** Reads the list again unless the data is younger than `maxAgeMs`. */
+  /** Reads the lists again unless the data is younger than `maxAgeMs`. */
   refreshIfOlder(maxAgeMs: number): void {
     if (this.updatedAt !== undefined && Date.now() - this.updatedAt < maxAgeMs) return;
     void this.refresh();
   }
 
-  /** Reads the list now; a second call while it runs waits for the same reading. */
+  /** Reads all sources now; a second call while it runs waits for the same reading. */
   refresh(): Promise<void> {
     if (this.running) return this.running;
     const load = this.platform.yieldPools;
-    if (!load) {
-      this.error = 'Diese App-Version kann die Pool-Liste noch nicht laden. Bitte die App aktualisieren.';
+    const request = this.platform.request ? (call: ApiRequest, timeoutMs: number) => this.platform.request!(call, timeoutMs) : undefined;
+    if (!load && !request) {
+      this.error = 'Diese App-Version kann die Pool-Listen noch nicht laden. Bitte die App aktualisieren.';
       this.onChange();
       return Promise.resolve();
     }
+    const previous = this.pools;
+    const got: Got = {};
+    const statuses = new Map<PoolSource, SourceStatus>(POOL_SOURCES.map((source) => [source, { source, loading: true }]));
+    const missing = (source: PoolSource, message: string) => statuses.set(source, { source, error: message });
+    // what has come in so far, shown at once (the sources still loading keep their pools of the last reading)
+    const show = () => {
+      this.pools = compose(got, previous);
+      this.sources = POOL_SOURCES.map((source) => {
+        const status = statuses.get(source)!;
+        return status.loading || status.error ? status : { source, count: this.pools.filter((pool) => pool.sources?.includes(source)).length };
+      });
+      this.onChange();
+    };
+    const llama = load
+      ? (async () => {
+          try {
+            const response = await load(TIMEOUT_MS);
+            if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+            const list = JSON.parse(response.body) as YieldPool[];
+            if (!Array.isArray(list)) throw new Error('unerwartete Antwort');
+            got.llama = finderPools(list);
+            this.vaults = finderVaults(list);
+            this.checked = list.length;
+            statuses.set('defillama', { source: 'defillama' });
+          } catch (error) {
+            missing('defillama', reason(error));
+          }
+          show();
+        })()
+      : Promise.resolve(missing('defillama', 'braucht eine neuere App-Version')).then(() => undefined);
+    const kyber = request
+      ? (async () => {
+          try {
+            got.kyber = await this.loadKyber(request);
+            statuses.set('kyberswap', { source: 'kyberswap' });
+          } catch (error) {
+            missing('kyberswap', reason(error));
+          }
+          show();
+        })()
+      : Promise.resolve(missing('kyberswap', 'braucht eine neuere App-Version')).then(() => undefined);
+    const merkl = request
+      ? (async () => {
+          try {
+            const pools = await this.loadMerkl(request);
+            // Uniswap V4: only pools without a hook; KyberSwap's list has none with one, the others are looked up
+            await kyber;
+            got.merkl = await this.withoutHooks(request, pools, got.kyber ?? []);
+            statuses.set('merkl', { source: 'merkl' });
+          } catch (error) {
+            missing('merkl', reason(error));
+          }
+          show();
+        })()
+      : Promise.resolve(missing('merkl', 'braucht eine neuere App-Version')).then(() => undefined);
+    const gecko = request
+      ? (async () => {
+          try {
+            const { pools, trending } = await this.loadGecko(request);
+            got.gecko = pools;
+            got.trending = trending;
+            statuses.set('geckoterminal', { source: 'geckoterminal' });
+          } catch (error) {
+            missing('geckoterminal', reason(error));
+          }
+          show();
+        })()
+      : Promise.resolve(missing('geckoterminal', 'braucht eine neuere App-Version')).then(() => undefined);
     this.running = (async () => {
       try {
-        const response = await load(TIMEOUT_MS);
-        if (response.status !== 200) throw new Error(`DefiLlama antwortet mit HTTP ${response.status}.`);
-        const list = JSON.parse(response.body) as YieldPool[];
-        if (!Array.isArray(list)) throw new Error('Unerwartete Antwort von DefiLlama.');
-        const all = finderPools(list);
-        this.pools = all;
-        this.vaults = finderVaults(list);
+        await Promise.all([llama, kyber, merkl, gecko]);
+        const answered = POOL_SOURCES.filter((source) => !statuses.get(source)?.error);
+        if (!answered.length) {
+          this.error = `Pool-Listen nicht geladen: ${POOL_SOURCES.map((source) => `${SOURCE_NAMES[source]} ${statuses.get(source)?.error}`).join(', ')}.`;
+          return;
+        }
+        this.error = undefined;
+        this.updatedAt = Date.now();
         // the stars keep the newest data of their pools
         let changed = false;
-        for (const pool of all) {
+        for (const pool of this.pools) {
           if (this.favoritePools.has(pool.id)) {
             this.favoritePools.set(pool.id, pool);
             changed = true;
           }
         }
         if (changed) this.saveFavorites();
-        this.checked = list.length;
-        this.updatedAt = Date.now();
-        this.error = undefined;
         const saved: Saved = {
           updatedAt: this.updatedAt,
-          checked: this.checked,
-          pools: keepBest(all, KEPT_PER_CATEGORY),
+          checked: this.checked ?? 0,
+          pools: keepBest(this.pools, KEPT_PER_CATEGORY),
           vaults: keepBestVaults(this.vaults),
+          sources: this.sources,
         };
         try {
           this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
         } catch {
           // shown now, read again at the next start
         }
-      } catch (error) {
-        this.error = `Pool-Liste nicht geladen: ${error instanceof Error ? error.message : String(error)}`;
       } finally {
         this.running = undefined;
         this.onChange();
@@ -186,4 +301,85 @@ export class PoolFinder {
     this.onChange();
     return this.running;
   }
+
+  /** KyberSwap's lists: an answer that fails is left out, only none at all is an error. */
+  private async loadKyber(request: Requester): Promise<FinderPool[]> {
+    const lists = await Promise.allSettled(kyberListUrls().map((url) => getJson(request, url).then(parseKyberPools)));
+    const pools = new Map<string, FinderPool>();
+    for (const list of lists) if (list.status === 'fulfilled') for (const pool of list.value) pools.set(pool.id, pool);
+    if (!pools.size) {
+      const failed = lists.find((list): list is PromiseRejectedResult => list.status === 'rejected');
+      throw failed ? failed.reason : new Error('keine Pools');
+    }
+    return [...pools.values()];
+  }
+
+  private async loadMerkl(request: Requester): Promise<FinderPool[]> {
+    return parseMerklPools(await getJson(request, merklUrl()));
+  }
+
+  private async loadGecko(request: Requester): Promise<{ pools: FinderPool[]; trending: TrendingMark[] }> {
+    const lists = await Promise.allSettled(geckoUrls().map(({ network, url }) => getJson(request, url).then((raw) => parseGeckoPools(raw, network))));
+    const pools: FinderPool[] = [];
+    const trending: TrendingMark[] = [];
+    for (const list of lists) {
+      if (list.status !== 'fulfilled') continue;
+      pools.push(...list.value.pools);
+      trending.push(...list.value.trending);
+    }
+    if (!trending.length) {
+      const failed = lists.find((list): list is PromiseRejectedResult => list.status === 'rejected');
+      throw failed ? failed.reason : new Error('keine Pools');
+    }
+    return { pools, trending };
+  }
+
+  /**
+   * Merkl's Uniswap V4 pools without a hook: those in KyberSwap's list (it lists V4 pools without hook only), the
+   * others looked up at KyberSwap; a pool that cannot be looked up is left out (the bot manages no pool with a hook).
+   */
+  private async withoutHooks(request: Requester, pools: FinderPool[], kyber: readonly FinderPool[]): Promise<FinderPool[]> {
+    const known = new Set(kyber.map((pool) => pool.id));
+    let lookups = 0;
+    const checked = await Promise.all(
+      pools.map(async (pool) => {
+        if (pool.bot !== 'uniswap-v4' || known.has(pool.id)) return pool;
+        if (!pool.chainId || !pool.address || ++lookups > MAX_HOOK_LOOKUPS) return undefined;
+        try {
+          const key = parseKyberV4Key(await getJson(request, kyberPoolUrl(pool.chainId, pool.address)));
+          return key && key.hooks === ZERO ? pool : undefined;
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    return checked.filter((pool): pool is FinderPool => pool !== undefined);
+  }
+}
+
+/** The merged list; sources that did not answer (yet) keep their pools of the last reading. */
+function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
+  const have = new Set<PoolSource>();
+  if (got.llama) have.add('defillama');
+  if (got.kyber) have.add('kyberswap');
+  if (got.merkl) have.add('merkl');
+  if (got.gecko) have.add('geckoterminal');
+  const merged = mergePools(got.llama ?? [], [got.kyber ?? [], got.gecko ?? [], got.merkl ?? []], got.trending ?? []);
+  const ids = new Set(merged.map((pool) => pool.id));
+  const carried = previous.filter((pool) => !ids.has(pool.id) && pool.bot !== undefined && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
+  return carried.length ? [...merged, ...carried] : merged;
+}
+
+async function getJson(request: Requester, url: string): Promise<unknown> {
+  const response = await request({ method: 'GET', url }, SOURCE_TIMEOUT_MS);
+  if (response.status !== 200) throw new Error(response.status === 429 ? 'zu viele Anfragen, später noch einmal' : `HTTP ${response.status || 'ohne Antwort'}`);
+  try {
+    return JSON.parse(response.body);
+  } catch {
+    throw new Error('unlesbare Antwort');
+  }
+}
+
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

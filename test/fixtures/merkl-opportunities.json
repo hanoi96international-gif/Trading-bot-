@@ -1,0 +1,200 @@
+[
+ {
+  "chainId": 1,
+  "type": "UNISWAP_V4",
+  "identifier": "0x5d0ed52610c76d7bf729130ce7ddc0488b2f4bd0a0db1f12adbe6a32deaff893",
+  "name": "Provide liquidity to UniswapV4 BOLD-USDC 0.05%",
+  "status": "LIVE",
+  "action": "POOL",
+  "tvl": 389993.50534846814,
+  "apr": 24.587884397733543,
+  "dailyRewards": 262.7154856267127,
+  "latestCampaignEnd": "1797465600",
+  "depositUrl": "https://app.uniswap.org/explore/pools/ethereum/0x5d0ed52610c76d7bf729130ce7ddc0488b2f4bd0a0db1f12adbe6a32deaff893",
+  "tokens": [
+   {
+    "address": "0x6440f144b7e50D6a8439336510312d2F54beB01D",
+    "symbol": "BOLD",
+    "displaySymbol": "BOLD",
+    "decimals": 18,
+    "isNative": false
+   },
+   {
+    "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "symbol": "USDC",
+    "displaySymbol": "USDC",
+    "decimals": 6,
+    "isNative": false
+   }
+  ],
+  "chain": {
+   "id": 1,
+   "name": "Ethereum"
+  }
+ },
+ {
+  "chainId": 1,
+  "type": "SUSHI_SWAP",
+  "identifier": "0x54a52448772fd6eD92bCeE6598d0719bCE333f5C",
+  "name": "Provide liquidity to SushiSwap SPC-USDC 0.3%",
+  "status": "LIVE",
+  "action": "POOL",
+  "tvl": 55843.32864705719,
+  "apr": 154.01906655894942,
+  "dailyRewards": 235.6421192264216,
+  "latestCampaignEnd": "1799124300",
+  "depositUrl": "https://www.sushi.com/ethereum/pool/v3/0x54a52448772fd6eD92bCeE6598d0719bCE333f5C",
+  "tokens": [
+   {
+    "address": "0x86ed939B500E121C0C5f493F399084Db596dAd20",
+    "symbol": "SPC",
+    "displaySymbol": "SPC",
+    "decimals": 18,
+    "isNative": false
+   },
+   {
+    "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "symbol": "USDC",
+    "displaySymbol": "USDC",
+    "decimals": 6,
+    "isNative": false
+   }
+  ],
+  "chain": {
+   "id": 1,
+   "name": "Ethereum"
+  }
+ },
+ {
+  "chainId": 8453,
+  "type": "PANCAKESWAP",
+  "identifier": "0x57Db0333fD91E67ebE9B8B21919024f3a297cc2c",
+  "name": "Provide liquidity to PancakeSwap USDC-PAXG 0.05%",
+  "status": "LIVE",
+  "action": "POOL",
+  "tvl": 921103.9708115405,
+  "apr": 7.8472041341128955,
+  "dailyRewards": 198.02988733425,
+  "latestCampaignEnd": "1798113600",
+  "depositUrl": "https://pancakeswap.finance/add/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913/0xe904AEA5E1b110c9174728fA2efFc8aeD19E98Ef/5000000?chain=base",
+  "tokens": [
+   {
+    "address": "0xe904AEA5E1b110c9174728fA2efFc8aeD19E98Ef",
+    "symbol": "PAXG",
+    "displaySymbol": "PAXG",
+    "decimals": 18,
+    "isNative": false
+   },
+   {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC",
+    "displaySymbol": "USDC",
+    "decimals": 6,
+    "isNative": false
+   }
+  ],
+  "chain": {
+   "id": 8453,
+   "name": "Base"
+  }
+ },
+ {
+  "chainId": 1,
+  "type": "UNISWAP_V4",
+  "identifier": "0x5fb5c7c820435b24362f90474ea933fef03ffbe2e727a446c7bc95c449f87956",
+  "name": "Provide liquidity to UniswapV4 ETH-BWLK 1%",
+  "status": "LIVE",
+  "action": "POOL",
+  "tvl": 97.9443019363261,
+  "apr": 412.7650190235912,
+  "dailyRewards": 1.107615935671233,
+  "latestCampaignEnd": "1816794000",
+  "depositUrl": "https://app.uniswap.org/explore/pools/ethereum/0x5fb5c7c820435b24362f90474ea933fef03ffbe2e727a446c7bc95c449f87956",
+  "tokens": [
+   {
+    "address": "0x0000000000000000000000000000000000000000",
+    "symbol": "ETH",
+    "displaySymbol": "ETH",
+    "decimals": 18,
+    "isNative": true
+   },
+   {
+    "address": "0xF9a352b7C7B62a852e5C8A64A455246Dd9596461",
+    "symbol": "BWLK",
+    "displaySymbol": "BWLK",
+    "decimals": 18,
+    "isNative": false
+   }
+  ],
+  "chain": {
+   "id": 1,
+   "name": "Ethereum"
+  }
+ },
+ {
+  "chainId": 1,
+  "type": "UNISWAP_V4",
+  "identifier": "0xc41ab7da3d68aee076df71ef0f7a4665abdb8d5a9bc72c17ac86b61fadb89846",
+  "name": "Provide liquidity to UniswapV4 ETH-AUTO 0.3%",
+  "status": "LIVE",
+  "action": "POOL",
+  "tvl": 17418.764117730294,
+  "apr": 38.11780985630253,
+  "dailyRewards": 18.190825714285715,
+  "latestCampaignEnd": "1800298800",
+  "depositUrl": "https://app.uniswap.org/explore/pools/ethereum/0xc41ab7da3d68aee076df71ef0f7a4665abdb8d5a9bc72c17ac86b61fadb89846",
+  "tokens": [
+   {
+    "address": "0x0000000000000000000000000000000000000000",
+    "symbol": "ETH",
+    "displaySymbol": "ETH",
+    "decimals": 18,
+    "isNative": true
+   },
+   {
+    "address": "0x1Ec8eaa3f68261e793C48486b12092336A03c479",
+    "symbol": "AUTO",
+    "displaySymbol": "AUTO",
+    "decimals": 18,
+    "isNative": false
+   }
+  ],
+  "chain": {
+   "id": 1,
+   "name": "Ethereum"
+  }
+ },
+ {
+  "chainId": 143,
+  "type": "SUSHI_SWAP",
+  "identifier": "0x54a52448772fd6eD92bCeE6598d0719bCE333f5C",
+  "name": "Provide liquidity to SushiSwap SPC-USDC 0.3%",
+  "status": "LIVE",
+  "action": "POOL",
+  "tvl": 55843.32864705719,
+  "apr": 154.01906655894942,
+  "dailyRewards": 235.6421192264216,
+  "latestCampaignEnd": "1799124300",
+  "depositUrl": "https://www.sushi.com/ethereum/pool/v3/0x54a52448772fd6eD92bCeE6598d0719bCE333f5C",
+  "tokens": [
+   {
+    "address": "0x86ed939B500E121C0C5f493F399084Db596dAd20",
+    "symbol": "SPC",
+    "displaySymbol": "SPC",
+    "decimals": 18,
+    "isNative": false
+   },
+   {
+    "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "symbol": "USDC",
+    "displaySymbol": "USDC",
+    "decimals": 6,
+    "isNative": false
+   }
+  ],
+  "chain": {
+   "id": 143,
+   "name": "Monad"
+  }
+ }
+]

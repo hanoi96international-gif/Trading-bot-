@@ -1,0 +1,555 @@
+// More sources for the pool finder than DefiLlama's yields list: KyberSwap's pool explorer (KyberSwap Earn: the pools
+// with the highest APR, the most volume, the most fees, the steadiest and those with reward campaigns), Merkl (pools
+// with reward campaigns, paid on top of the fees) and GeckoTerminal (the pools with the most trading right now). They
+// name each pool's address; DefiLlama does not, its entries are matched by chain, DEX, tokens and fee tier. All of
+// them are read without a key; only pools the bot can deposit into are kept.
+import { getAddress, isAddress } from 'ethers';
+import { chainInfo } from './chains.ts';
+import { type DexId, dexContracts, onePoolPerPair } from './dexes.ts';
+import {
+  type FinderPool,
+  type MerklRewards,
+  type PoolSource,
+  MAX_APY,
+  classify,
+  depositable,
+  dexName,
+} from './pools.ts';
+import { knownWeth } from './prices.ts';
+
+const ZERO = '0x0000000000000000000000000000000000000000';
+/** How KyberSwap and others write the native coin. */
+const NATIVE_E = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const POOL_ID = /^0x[0-9a-fA-F]{64}$/;
+/** Pools with less money in them are left out: their APR says nothing (DefiLlama's list starts at 10,000 $). */
+export const MIN_SOURCE_TVL_USD = 100;
+
+// ------------------------------------------------------------------ chains
+
+/** DefiLlama's name of an app chain (the finder filters by it). */
+export function llamaChainName(chainId: string): string | undefined {
+  if (chainId === '56') return 'BSC';
+  return chainInfo(chainId)?.name;
+}
+
+/** A source pool on an app chain, in a DEX the bot has contracts for there. */
+function botOn(dex: DexId, chainId: string): boolean {
+  return dexContracts(dex, chainId) !== undefined;
+}
+
+const finite = (value: unknown): number | undefined => {
+  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
+};
+
+/** A token address as the finder keeps it: lower case, the native coin as address 0. */
+function tokenAddress(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !ADDRESS.test(value)) return undefined;
+  const lower = value.toLowerCase();
+  return lower === NATIVE_E ? ZERO : lower;
+}
+
+/**
+ * The tokens of a V3-style pool are ERC-20 tokens: where a list writes the native coin, the pool holds the wrapped one.
+ * Uniswap V4 pools keep the native coin (address 0).
+ */
+function poolTokens(dex: DexId, chainId: string, tokens: string[]): string[] | undefined {
+  if (dex === 'uniswap-v4') return tokens;
+  const weth = knownWeth(chainId)?.toLowerCase();
+  const mapped = tokens.map((token) => (token === ZERO ? weth : token));
+  return mapped.every((token): token is string => token !== undefined) ? mapped : undefined;
+}
+
+/** "0.05%" in a pool's name -> 500 (millionths). */
+export function feeInName(name: string): number | undefined {
+  const match = /(\d+(?:[.,]\d+)?)\s*%/.exec(name);
+  if (!match) return undefined;
+  const fee = Math.round(Number(match[1]!.replace(',', '.')) * 10_000);
+  return Number.isFinite(fee) ? fee : undefined;
+}
+
+/** The finder's entry of a pool a source names by its address. */
+function entry(fields: {
+  source: PoolSource;
+  chainId: string;
+  dex: DexId;
+  project: string;
+  address: string;
+  symbols: string[];
+  tokens: string[];
+  fee?: number;
+  tvlUsd: number;
+  apy: number;
+  apyBase?: number;
+  apyReward?: number;
+  apyBase7d?: number;
+  volumeUsd1d?: number;
+  volumeUsd7d?: number;
+  feesUsd1d?: number;
+  merkl?: MerklRewards;
+  createdAt?: number;
+  trending?: boolean;
+  url: string;
+}): FinderPool | undefined {
+  const chain = llamaChainName(fields.chainId);
+  const kind = classify(fields.symbols.join('-'));
+  if (!chain || !kind || !(fields.tvlUsd >= MIN_SOURCE_TVL_USD) || !(fields.apy <= MAX_APY)) return undefined;
+  return {
+    // the same id whichever source names the pool (favourites keep their pool)
+    id: `${fields.chainId}:${fields.address.toLowerCase()}`,
+    chain,
+    chainId: fields.chainId,
+    project: fields.project,
+    dex: dexName(fields.project),
+    pair: fields.symbols.join('/'),
+    tokens: fields.tokens,
+    fee: onePoolPerPair(fields.dex) ? undefined : fields.fee,
+    categories: kind.categories,
+    kind: kind.kind,
+    tvlUsd: fields.tvlUsd,
+    apy: fields.apy,
+    apyBase: fields.apyBase,
+    apyReward: fields.apyReward,
+    apyBase7d: fields.apyBase7d,
+    volumeUsd1d: fields.volumeUsd1d,
+    volumeUsd7d: fields.volumeUsd7d,
+    networkId: fields.chainId,
+    bot: fields.dex,
+    url: fields.url,
+    address: fields.address.toLowerCase(),
+    sources: [fields.source],
+    feesUsd1d: fields.feesUsd1d,
+    merkl: fields.merkl,
+    createdAt: fields.createdAt,
+    trending: fields.trending,
+  };
+}
+
+// ------------------------------------------------------------------ pages of a pool
+
+const UNISWAP_SLUGS: Record<string, string> = {
+  '1': 'ethereum', '10': 'optimism', '56': 'bnb', '130': 'unichain', '137': 'polygon', '4663': 'robinhood', '8453': 'base',
+  '42161': 'arbitrum', '43114': 'avalanche',
+};
+const SUSHI_SLUGS: Record<string, string> = {
+  '1': 'ethereum', '10': 'optimism', '56': 'bsc', '137': 'polygon', '8453': 'base', '42161': 'arbitrum', '43114': 'avalanche',
+};
+
+/** The pool's own page at its DEX, where its address is known and the DEX has pages by address. */
+export function dexPoolUrl(pool: Pick<FinderPool, 'bot' | 'chainId' | 'address'>): string | undefined {
+  const { bot, chainId, address } = pool;
+  if (!bot || !chainId || !address) return undefined;
+  switch (bot) {
+    case 'uniswap-v3':
+    case 'uniswap-v4':
+      return UNISWAP_SLUGS[chainId] ? `https://app.uniswap.org/explore/pools/${UNISWAP_SLUGS[chainId]}/${address}` : undefined;
+    case 'sushi-v3':
+      return SUSHI_SLUGS[chainId] ? `https://www.sushi.com/${SUSHI_SLUGS[chainId]}/pool/v3/${address}` : undefined;
+    case 'pancake-v3':
+      return chainId === '56' ? `https://pancakeswap.finance/info/v3/pairs/${address}` : undefined;
+    case 'aero':
+      return `https://app.aero.xyz/pools/${chainId}-${address}`;
+    default:
+      return undefined;
+  }
+}
+
+// ------------------------------------------------------------------ KyberSwap Earn
+
+export const KYBER_EARN_API = 'https://earn-service.kyberswap.com/api/v1';
+
+/** KyberSwap's exchanges of the DEXes the bot can manage, with DefiLlama's slug of each (names, logos). */
+const KYBER_EXCHANGES: Record<string, { dex: DexId; project: string }> = {
+  uniswapv3: { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'uniswap-v4': { dex: 'uniswap-v4', project: 'uniswap-v4' },
+  'pancake-v3': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
+  'sushiswap-v3': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'camelot-v3': { dex: 'camelot-v3', project: 'camelot-v3' },
+  'quickswap-v3': { dex: 'quickswap-v3', project: 'quickswap-v3' },
+};
+/** App chains KyberSwap Earn lists pools of. */
+const KYBER_CHAINS = ['1', '10', '56', '137', '8453', '42161', '43114', '4663'];
+
+/**
+ * The lists read from KyberSwap at each refresh: the highest APR (three pages, the gambles), the most fees and the
+ * most volume (the big pools), the steadiest and those with reward campaigns. Each answer holds at most 100 pools.
+ */
+export function kyberListUrls(): string[] {
+  const list = (params: Record<string, string>) =>
+    `${KYBER_EARN_API}/explorer/pools?${new URLSearchParams({
+      chainIds: KYBER_CHAINS.join(','),
+      protocol: Object.keys(KYBER_EXCHANGES).join(','),
+      limit: '100',
+      interval: '24h',
+      tag: '',
+      sortBy: '',
+      orderBy: 'DESC',
+      page: '1',
+      ...params,
+    })}`;
+  return [
+    list({ sortBy: 'apr' }),
+    list({ sortBy: 'apr', page: '2' }),
+    list({ sortBy: 'apr', page: '3' }),
+    list({ sortBy: 'earn_fee' }),
+    list({ sortBy: 'volume' }),
+    list({ tag: 'low_volatility' }),
+    list({ tag: 'farming_pool' }),
+  ];
+}
+
+/** The pools of one of KyberSwap's lists the bot can deposit into. */
+export function parseKyberPools(raw: unknown): FinderPool[] {
+  const list = (raw as { data?: { pools?: unknown } } | undefined)?.data?.pools;
+  if (!Array.isArray(list)) throw new Error('unerwartete Antwort');
+  const result: FinderPool[] = [];
+  for (const item of list as Record<string, unknown>[]) {
+    const exchange = KYBER_EXCHANGES[String(item?.exchange)];
+    const chainId = String((item?.chain as { id?: unknown } | undefined)?.id ?? '');
+    const address = typeof item?.address === 'string' ? item.address : '';
+    if (!exchange || !KYBER_CHAINS.includes(chainId) || !botOn(exchange.dex, chainId)) continue;
+    if (!(exchange.dex === 'uniswap-v4' ? POOL_ID : ADDRESS).test(address)) continue;
+    const rawTokens = Array.isArray(item.tokens) ? (item.tokens as { address?: unknown; symbol?: unknown }[]) : [];
+    if (rawTokens.length !== 2) continue;
+    const addresses = rawTokens.map((token) => tokenAddress(token?.address));
+    const symbols = rawTokens.map((token) => (typeof token?.symbol === 'string' ? token.symbol.trim() : ''));
+    if (addresses.some((token) => !token) || symbols.some((symbol) => !symbol)) continue;
+    const tokens = poolTokens(exchange.dex, chainId, addresses as string[]);
+    const tvl = finite(item.tvl);
+    const all = finite(item.allApr1d) ?? finite(item.allApr) ?? finite(item.apr);
+    const lp = finite(item.lpApr);
+    if (!tokens || tvl === undefined || tvl <= 0 || all === undefined || all < 0) continue;
+    // KyberSwap's APR holds the fees and the rewards of campaigns (Merkl)
+    const reward = lp !== undefined && all > lp + 0.005 ? all - lp : undefined;
+    const week = finite(item.allApr7d);
+    const pool = entry({
+      source: 'kyberswap',
+      chainId,
+      dex: exchange.dex,
+      project: exchange.project,
+      address,
+      symbols,
+      tokens,
+      fee: finite(item.feeTier) !== undefined ? Math.round(finite(item.feeTier)! * 10_000) : undefined,
+      tvlUsd: tvl,
+      apy: all,
+      apyBase: lp ?? all,
+      apyReward: reward,
+      apyBase7d: week !== undefined ? Math.max(0, week - (reward ?? 0)) : undefined,
+      volumeUsd1d: finite(item.volume1d) ?? finite(item.volume),
+      volumeUsd7d: finite(item.volume7d),
+      feesUsd1d: finite(item.earnFee),
+      url: 'https://kyberswap.com/earn/pools',
+    });
+    if (pool) result.push(pool);
+  }
+  return result;
+}
+
+/** KyberSwap's details of one pool: for Uniswap V4 the parts of its key (fee, tick spacing, hook). */
+export function kyberPoolUrl(chainId: string, address: string): string {
+  return `${KYBER_EARN_API}/pools?${new URLSearchParams({ chainId, address })}`;
+}
+
+export interface V4KeyParts {
+  fee: number;
+  tickSpacing: number;
+  hooks: string;
+}
+
+/** The fee, tick spacing and hook of a Uniswap V4 pool from KyberSwap's details; undefined if they are missing. */
+export function parseKyberV4Key(raw: unknown): V4KeyParts | undefined {
+  const data = (raw as { data?: { staticExtra?: unknown } } | undefined)?.data;
+  let extra: Record<string, unknown> | undefined;
+  try {
+    extra = typeof data?.staticExtra === 'string' ? (JSON.parse(data.staticExtra) as Record<string, unknown>) : undefined;
+  } catch {
+    extra = undefined;
+  }
+  const fee = finite(extra?.fee);
+  const tickSpacing = finite(extra?.tS);
+  const hooks = typeof extra?.hooks === 'string' && isAddress(extra.hooks) ? getAddress(extra.hooks) : undefined;
+  if (fee === undefined || tickSpacing === undefined || !hooks) return undefined;
+  return { fee, tickSpacing, hooks };
+}
+
+// ------------------------------------------------------------------ Merkl
+
+const MERKL_TYPES: Record<string, { dex: DexId; project: string }> = {
+  UNISWAP_V3: { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  UNISWAP_V4: { dex: 'uniswap-v4', project: 'uniswap-v4' },
+  PANCAKESWAP: { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
+  SUSHI_SWAP: { dex: 'sushi-v3', project: 'sushiswap-v3' },
+};
+const MERKL_CHAINS = ['1', '10', '56', '130', '137', '4663', '8453', '42161', '43114'];
+
+/** Merkl's running campaigns on pools of the DEXes the bot can manage. */
+export function merklUrl(): string {
+  return `https://api.merkl.xyz/v4/opportunities?${new URLSearchParams({
+    status: 'LIVE',
+    action: 'POOL',
+    chainId: MERKL_CHAINS.join(','),
+    type: Object.keys(MERKL_TYPES).join(','),
+    items: '100',
+    page: '0',
+  })}`;
+}
+
+/** Merkl's campaigns as pools: the APR of the rewards, on top of the fees (which Merkl does not count). */
+export function parseMerklPools(raw: unknown): FinderPool[] {
+  if (!Array.isArray(raw)) throw new Error('unerwartete Antwort');
+  const result: FinderPool[] = [];
+  for (const item of raw as Record<string, unknown>[]) {
+    const type = MERKL_TYPES[String(item?.type)];
+    const chainId = String(item?.chainId ?? '');
+    const address = typeof item?.identifier === 'string' ? item.identifier : '';
+    if (!type || !MERKL_CHAINS.includes(chainId) || !botOn(type.dex, chainId)) continue;
+    if (!(type.dex === 'uniswap-v4' ? POOL_ID : ADDRESS).test(address)) continue;
+    const rawTokens = Array.isArray(item.tokens) ? (item.tokens as Record<string, unknown>[]) : [];
+    if (rawTokens.length !== 2) continue;
+    const addresses = rawTokens.map((token) => (token?.isNative === true ? ZERO : tokenAddress(token?.address)));
+    const symbols = rawTokens.map((token) => {
+      const symbol = token?.displaySymbol ?? token?.symbol;
+      return typeof symbol === 'string' ? symbol.trim() : '';
+    });
+    if (addresses.some((token) => !token) || symbols.some((symbol) => !symbol)) continue;
+    const tokens = poolTokens(type.dex, chainId, addresses as string[]);
+    const tvl = finite(item.tvl);
+    const apr = finite(item.apr);
+    if (!tokens || tvl === undefined || tvl <= 0 || apr === undefined || apr <= 0) continue;
+    const end = finite(item.latestCampaignEnd);
+    const name = typeof item.name === 'string' ? item.name : '';
+    const merkl: MerklRewards = { apr, dailyUsd: finite(item.dailyRewards), endsAt: end !== undefined ? end * 1000 : undefined };
+    const pool = entry({
+      source: 'merkl',
+      chainId,
+      dex: type.dex,
+      project: type.project,
+      address,
+      symbols,
+      tokens,
+      fee: feeInName(name),
+      tvlUsd: tvl,
+      apy: apr,
+      apyReward: apr,
+      merkl,
+      url: `https://app.merkl.xyz/opportunities/${chainSlug(item.chain) ?? chainId}/${String(item.type)}/${address}`,
+    });
+    if (pool) result.push(pool);
+  }
+  return result;
+}
+
+function chainSlug(chain: unknown): string | undefined {
+  const name = (chain as { name?: unknown } | undefined)?.name;
+  return typeof name === 'string' && /^[\w -]+$/.test(name) ? name.toLowerCase().replace(/\s+/g, '') : undefined;
+}
+
+// ------------------------------------------------------------------ GeckoTerminal
+
+/** GeckoTerminal's networks of the app chains. */
+const GECKO_NETWORKS: Record<string, string> = {
+  eth: '1',
+  optimism: '10',
+  bsc: '56',
+  polygon_pos: '137',
+  base: '8453',
+  arbitrum: '42161',
+  avax: '43114',
+};
+
+/**
+ * GeckoTerminal's ids of the DEXes the bot can manage, with DefiLlama's slug of each. Not Aero (its pools are told
+ * apart by tick spacing, which GeckoTerminal does not name, and staked positions earn AERO, not the fees) and not
+ * Uniswap V4 (no fee in the name): their trending pools only mark the entries of the other sources.
+ */
+const GECKO_DEXES: Record<string, { dex: DexId; project: string }> = {
+  uniswap_v3: { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'uniswap-v3-base': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  uniswap_v3_optimism: { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  uniswap_v3_arbitrum: { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  uniswap_v3_polygon_pos: { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'uniswap-v3-avalanche': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'uniswap-bsc': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'pancakeswap-v3-ethereum': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
+  'pancakeswap-v3-bsc': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
+  'pancakeswap-v3-arbitrum': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
+  'pancakeswap-v3-base': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
+  'sushiswap-v3-ethereum': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'sushiswap-v3-optimism': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'sushiswap-v3-bsc': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'sushiswap-v3-polygon': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'sushiswap-v3-base': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'sushiswap-v3-arbitrum': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'sushiswap-v3-avalanche': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'camelot-v3': { dex: 'camelot-v3', project: 'camelot-v3' },
+  quickswap_v3: { dex: 'quickswap-v3', project: 'quickswap-v3' },
+};
+
+export const GECKO_API = 'https://api.geckoterminal.com/api/v2';
+
+/** The trending pools of each network (20 a page, the API allows 30 calls a minute). */
+export function geckoUrls(): { network: string; url: string }[] {
+  return Object.keys(GECKO_NETWORKS).map((network) => ({ network, url: `${GECKO_API}/networks/${network}/trending_pools?page=1` }));
+}
+
+/** A trending pool, also of a DEX the finder does not take it from (it marks the entry of another source). */
+export interface TrendingMark {
+  chainId: string;
+  address: string;
+}
+
+/**
+ * GeckoTerminal's trending pools of one network: pools of the DEXes the bot can manage with the fee in their name,
+ * with the APR of the fees of the last 24 hours (volume × fee / TVL), and the addresses of all trending pools.
+ */
+export function parseGeckoPools(raw: unknown, network: string): { pools: FinderPool[]; trending: TrendingMark[] } {
+  const list = (raw as { data?: unknown } | undefined)?.data;
+  if (!Array.isArray(list)) throw new Error('unerwartete Antwort');
+  const chainId = GECKO_NETWORKS[network];
+  const pools: FinderPool[] = [];
+  const trending: TrendingMark[] = [];
+  if (!chainId) return { pools, trending };
+  for (const item of list as { attributes?: Record<string, unknown>; relationships?: Record<string, { data?: { id?: unknown } }> }[]) {
+    const attributes = item?.attributes ?? {};
+    const address = typeof attributes.address === 'string' ? attributes.address : '';
+    if (ADDRESS.test(address) || POOL_ID.test(address)) trending.push({ chainId, address: address.toLowerCase() });
+    const dex = GECKO_DEXES[String(item?.relationships?.dex?.data?.id ?? '')];
+    if (!dex || !ADDRESS.test(address) || !botOn(dex.dex, chainId)) continue;
+    const name = typeof attributes.name === 'string' ? attributes.name : '';
+    const fee = feeInName(name);
+    const symbols = name
+      .replace(/\s+\d+(?:[.,]\d+)?\s*%\s*$/, '')
+      .split(/\s+\/\s+/)
+      .map((symbol) => symbol.trim());
+    const ids = ['base_token', 'quote_token'].map((side) => {
+      const id = item?.relationships?.[side]?.data?.id;
+      return typeof id === 'string' ? tokenAddress(id.slice(id.indexOf('_') + 1)) : undefined;
+    });
+    if (symbols.length !== 2 || symbols.some((symbol) => !symbol) || ids.some((token) => !token)) continue;
+    if (fee === undefined && !onePoolPerPair(dex.dex)) continue;
+    const tokens = poolTokens(dex.dex, chainId, ids as string[]);
+    const tvl = finite(attributes.reserve_in_usd);
+    const volume = finite((attributes.volume_usd as Record<string, unknown> | undefined)?.h24);
+    if (!tokens || tvl === undefined || tvl <= 0 || volume === undefined || fee === undefined) continue;
+    const apy = ((volume * fee) / 1_000_000 / tvl) * 365 * 100;
+    const created = typeof attributes.pool_created_at === 'string' ? Date.parse(attributes.pool_created_at) : NaN;
+    const pool = entry({
+      source: 'geckoterminal',
+      chainId,
+      dex: dex.dex,
+      project: dex.project,
+      address,
+      symbols,
+      tokens,
+      fee,
+      tvlUsd: tvl,
+      apy,
+      apyBase: apy,
+      volumeUsd1d: volume,
+      feesUsd1d: (volume * fee) / 1_000_000,
+      createdAt: Number.isFinite(created) ? created : undefined,
+      trending: true,
+      url: `https://www.geckoterminal.com/${network}/pools/${address.toLowerCase()}`,
+    });
+    if (pool) pools.push(pool);
+  }
+  return { pools, trending };
+}
+
+// ------------------------------------------------------------------ merge
+
+/** What tells pools apart: chain, DEX and the tokens (any order). */
+function pairKey(pool: FinderPool): string | undefined {
+  if (!pool.chainId || !pool.bot || pool.tokens?.length !== 2) return undefined;
+  return `${pool.chainId}|${pool.bot}|${pool.tokens.map((token) => token.toLowerCase()).sort().join('|')}`;
+}
+
+/**
+ * The DefiLlama entry of a pool a source names by address: same chain, DEX and tokens, and the same fee tier (Aero
+ * and Pharaoh: tick spacing, which only DefiLlama names; one pool per pair at Algebra). KyberSwap counts Uniswap's
+ * protocol fee into a V4 pool's fee, which is at most 0.1 % more than the pool's own.
+ */
+function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): FinderPool | undefined {
+  if (!candidates?.length || !pool.bot) return undefined;
+  if (onePoolPerPair(pool.bot)) return candidates.length === 1 ? candidates[0] : undefined;
+  if (pool.fee === undefined || pool.bot === 'aero' || pool.bot === 'pharaoh-v3') return undefined;
+  if (pool.bot === 'uniswap-v4') {
+    let best: FinderPool | undefined;
+    for (const candidate of candidates) {
+      if (candidate.fee === undefined || candidate.fee > pool.fee || pool.fee > candidate.fee + 1000) continue;
+      if (!best || candidate.fee > best.fee!) best = candidate;
+    }
+    return best;
+  }
+  return candidates.find((candidate) => candidate.fee === pool.fee);
+}
+
+/** Adds what another source knows of the same pool; the numbers of the first source stay. */
+function enrich(target: FinderPool, other: FinderPool): void {
+  const source = other.sources?.[0];
+  if (source && !target.sources?.includes(source)) target.sources = [...(target.sources ?? ['defillama']), source];
+  target.address ??= other.address;
+  target.feesUsd1d ??= other.feesUsd1d;
+  target.volumeUsd1d ??= other.volumeUsd1d;
+  target.volumeUsd7d ??= other.volumeUsd7d;
+  target.createdAt ??= other.createdAt;
+  if (other.trending) target.trending = true;
+  if (other.merkl) target.merkl = other.merkl;
+}
+
+/**
+ * One list of all sources: DefiLlama's pools (history, 30-day mean) first, the pools of the other sources matched to
+ * them by address or by chain, DEX, tokens and fee tier, the rest as entries of their own (give `others` with the
+ * sources of fee APRs before Merkl, whose entries have only the rewards). Rewards of a Merkl campaign
+ * are added to the APR of an entry whose source does not count them (DefiLlama, GeckoTerminal). Trending marks of
+ * GeckoTerminal mark the entries with the same address. Only pools the bot can deposit into are kept.
+ */
+export function mergePools(llama: readonly FinderPool[], others: readonly FinderPool[][], trending: readonly TrendingMark[] = []): FinderPool[] {
+  const result: FinderPool[] = [];
+  const byAddress = new Map<string, FinderPool>();
+  const byPair = new Map<string, FinderPool[]>();
+  const addressKey = (chainId: string | undefined, address: string | undefined) =>
+    chainId && address ? `${chainId}|${address.toLowerCase()}` : undefined;
+  for (const pool of llama) {
+    if (!depositable(pool)) continue;
+    const copy: FinderPool = { ...pool, sources: pool.sources ?? ['defillama'] };
+    result.push(copy);
+    const key = pairKey(copy);
+    if (key) byPair.set(key, [...(byPair.get(key) ?? []), copy]);
+  }
+  for (const list of others) {
+    for (const pool of list) {
+      if (!depositable(pool)) continue;
+      const key = addressKey(pool.chainId, pool.address);
+      let target = key ? byAddress.get(key) : undefined;
+      if (!target) {
+        const pair = pairKey(pool);
+        const llamaPool = pair ? matchLlama(byPair.get(pair), pool) : undefined;
+        // a DefiLlama entry stands for one pool: the first address that matches it
+        if (llamaPool && (llamaPool.address === undefined || llamaPool.address === pool.address)) target = llamaPool;
+      }
+      if (target) {
+        enrich(target, pool);
+      } else {
+        target = { ...pool, sources: [...(pool.sources ?? [])] };
+        result.push(target);
+      }
+      if (key) byAddress.set(key, target);
+    }
+  }
+  for (const mark of trending) {
+    const pool = byAddress.get(`${mark.chainId}|${mark.address}`);
+    if (pool) pool.trending = true;
+  }
+  // Merkl's rewards on top where the shown numbers do not have them yet
+  for (const pool of result) {
+    const primary = pool.sources?.[0] ?? 'defillama';
+    if (!pool.merkl || primary === 'merkl' || primary === 'kyberswap') continue;
+    if (primary === 'defillama' && (pool.apyReward ?? 0) > 0) continue;
+    pool.apyReward = (pool.apyReward ?? 0) + pool.merkl.apr;
+    pool.apy += pool.merkl.apr;
+  }
+  return result;
+}
