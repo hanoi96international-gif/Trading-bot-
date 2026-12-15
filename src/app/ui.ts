@@ -100,13 +100,13 @@ const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
 const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
 const AERO_URL = 'https://aero.xyz';
 
-type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'bridge' | 'verlauf' | 'einstellungen';
+type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'swap' | 'verlauf' | 'einstellungen';
 const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
   { id: 'start', label: 'Übersicht', icon: 'home' },
-  { id: 'positionen', label: 'Aero', icon: 'drop' },
+  { id: 'positionen', label: 'Positionen', icon: 'drop' },
   { id: 'dexe', label: 'DEXe', icon: 'layers' },
   { id: 'pools', label: 'Pools', icon: 'search' },
-  { id: 'bridge', label: 'Bridge', icon: 'bridge' },
+  { id: 'swap', label: 'Swap', icon: 'swap' },
   { id: 'verlauf', label: 'Verlauf', icon: 'clock' },
   { id: 'einstellungen', label: 'Einstellungen', short: 'Optionen', icon: 'sliders' },
 ];
@@ -164,7 +164,11 @@ export class AppUi {
   private readonly newPositions: string[] = [];
   private tab: Tab = 'start';
   /** DEX shown in the tab "DEXe" (its browser card and the form to add a position). */
-  private otherDex: DexId = 'uniswap-v3';
+  private otherDex: DexId = 'aero';
+  /** Tab "Swap": swapping on a chain or bridging to another. */
+  private swapMode: 'swap' | 'bridge' = 'swap';
+  /** The swap card of the tab, kept across redraws while the balances stay the same (else the inputs were lost). */
+  private swapCard?: { element: HTMLElement; balances: string };
   /** Filters of the pool finder (for this run of the app). */
   private poolFilter: PoolFilter = { group: 'all', minTvlUsd: 10_000, sort: 'score', window: '24h', query: '' };
   private poolsShown = 25;
@@ -254,7 +258,7 @@ export class AppUi {
       authenticate: (title) => this.authenticate(title),
       openUrl: (url) => platform.openUrl(url),
       changed: () => {
-        if (this.tab === 'bridge') this.render();
+        if (this.tab === 'swap' && this.swapMode === 'bridge') this.render();
       },
       reloadBalances: (chainIds) => {
         for (const chainId of chainIds) if (chainInfo(chainId)) this.walletChains.add(chainId);
@@ -465,24 +469,21 @@ export class AppUi {
     let content: Child[];
     switch (this.tab) {
       case 'positionen': {
-        const slots = status.slots.filter((slot) => slotDex(slot.settings) === 'aero');
+        // all positions of all DEXes
         content = [
-          pageHeader('Aero-Positionen'),
-          slots.length ? readAt(status) : null,
-          ...slots.map((slot) => this.slotCard(slot)),
-          this.aeroCard(slots.length > 0),
-          this.addCard('aero'),
+          pageHeader('Positionen'),
+          status.slots.length ? readAt(status) : null,
+          ...status.slots.map((slot) => this.slotCard(slot)),
+          status.slots.length ? null : this.noPositionsCard(),
         ];
         break;
       }
       case 'dexe': {
-        const slots = status.slots.filter((slot) => slotDex(slot.settings) !== 'aero');
+        const has = status.slots.some((slot) => slotDex(slot.settings) === this.otherDex);
         content = [
-          pageHeader('Andere DEXe'),
-          slots.length ? readAt(status) : null,
-          ...slots.map((slot) => this.slotCard(slot)),
+          pageHeader('DEXe'),
           this.dexPicker(),
-          this.dexCard(this.otherDex, slots.some((slot) => slotDex(slot.settings) === this.otherDex)),
+          this.otherDex === 'aero' ? this.aeroCard(has) : this.dexCard(this.otherDex, has),
           this.addCard(this.otherDex),
         ];
         break;
@@ -493,8 +494,12 @@ export class AppUi {
             ? [pageHeader('Vault-Finder'), this.finderModes(), this.vaultView.myVaultsCard(), this.vaultView.finderCard(), this.llamaCard()]
             : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard(), this.llamaCard()];
         break;
-      case 'bridge':
-        content = [pageHeader('Bridge'), ...this.bridgeView.page()];
+      case 'swap':
+        content = [
+          pageHeader(this.swapMode === 'bridge' ? 'Bridge' : 'Tauschen'),
+          this.swapModes(),
+          ...(this.swapMode === 'bridge' ? this.bridgeView.page() : [this.swapTabCard()]),
+        ];
         break;
       case 'verlauf':
         content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.logCard(status)];
@@ -542,10 +547,10 @@ export class AppUi {
     // a dot where something needs a look: a position with a problem, an update or a missing permission
     const attention: Record<Tab, boolean> = {
       start: Boolean(update?.available), // the update card is at the top there
-      positionen: status.slots.some((slot) => slotDex(slot.settings) === 'aero' && (slot.error || slot.ending || slot.bot?.paused)),
-      dexe: status.slots.some((slot) => slotDex(slot.settings) !== 'aero' && (slot.error || slot.ending || slot.bot?.paused)),
+      positionen: status.slots.some((slot) => slot.error || slot.ending || slot.bot?.paused),
+      dexe: false,
       pools: false,
-      bridge: false,
+      swap: false,
       verlauf: false,
       einstellungen: Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
     };
@@ -585,6 +590,73 @@ export class AppUi {
       this.finderMode,
       this.vaultView.version,
     ];
+  }
+
+  /** Switch of the tab "Swap": swapping on a chain or bridging to another. */
+  private swapModes(): HTMLElement {
+    const mode = (id: 'swap' | 'bridge', label: string) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: this.swapMode === id ? 'active' : '',
+          onclick: () => {
+            this.swapMode = id;
+            this.render(true);
+          },
+        },
+        label,
+      );
+    return h('div', { class: 'segmented swap-modes', role: 'group', 'aria-label': 'Tauschen oder Bridge' }, mode('swap', 'Tauschen'), mode('bridge', 'Bridge'));
+  }
+
+  /** Opens the tab "Swap" at swapping or bridging. */
+  private openSwapTab(mode: 'swap' | 'bridge'): void {
+    this.swapMode = mode;
+    this.showTab('swap');
+  }
+
+  /** Swapping in the tab "Swap": the same form as the wallet's, the best way is found for every swap. */
+  private swapTabCard(): HTMLElement {
+    const balances = JSON.stringify(this.balancesSignature());
+    if (this.swapCard && this.swapCard.balances === balances) return this.swapCard.element;
+    const form = this.swapForm();
+    if (!form) {
+      if (!this.balances) this.loadBalances(0);
+      return h(
+        'section',
+        { class: 'card swap-card' },
+        h('p', { class: 'muted' }, this.balances ? 'Kein Guthaben zum Tauschen auf den Chains der App.' : 'Guthaben wird gelesen …'),
+      );
+    }
+    const element = h(
+      'section',
+      { class: 'card swap-card' },
+      ...form.content,
+      h('button', { type: 'button', class: 'primary swap-next', onclick: () => void form.submit() }, 'Weiter'),
+    );
+    this.swapCard = { element, balances };
+    return element;
+  }
+
+  /** The tab "Positionen" without a position: where one comes from. */
+  private noPositionsCard(): HTMLElement {
+    return h(
+      'section',
+      { class: 'card' },
+      h('p', {}, 'Noch keine Position.'),
+      h(
+        'p',
+        { class: 'small muted' },
+        'Leg eine im Pool-Finder an („Im Bot anlegen“) oder auf der Seite eines DEX im Reiter DEXe; dort lässt sich auch eine bestehende Position mit ihrer Nummer hinzufügen.',
+      ),
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { type: 'button', class: 'primary', onclick: () => this.showTab('pools') }, 'Zum Pool-Finder'),
+        h('button', { type: 'button', class: 'secondary', onclick: () => this.showTab('dexe') }, 'Zu den DEXen'),
+      ),
+    );
   }
 
   /** Switch of the tab "Pools": liquidity pools (bot, fees) or vaults (one token, interest). */
@@ -1068,7 +1140,7 @@ export class AppUi {
         { class: 'card-head' },
         h('h2', {}, 'Positionen'),
         status.slots.length
-          ? h('button', { type: 'button', class: 'link', onclick: () => this.showTab(status.slots.every((slot) => slotDex(slot.settings) !== 'aero') ? 'dexe' : 'positionen') }, 'Alle ansehen')
+          ? h('button', { type: 'button', class: 'link', onclick: () => this.showTab('positionen') }, 'Alle ansehen')
           : null,
       ),
       status.slots.length ? readAt(status) : null,
@@ -1478,8 +1550,8 @@ export class AppUi {
         { class: 'quick-actions' },
         quick('down', 'Empfangen', () => this.receiveDialog(status.address)),
         quick('up', 'Senden', () => this.sendDialog()),
-        quick('swap', 'Tauschen', () => this.swapDialog()),
-        quick('bridge', 'Bridge', () => this.showTab('bridge')),
+        quick('swap', 'Tauschen', () => this.openSwapTab('swap')),
+        quick('bridge', 'Bridge', () => this.openSwapTab('bridge')),
         quick('globe', 'aero.xyz', () => this.openBrowser()),
       ),
       positionRows,
@@ -1710,12 +1782,19 @@ export class AppUi {
 
   /** Swaps one token of the wallet for another, in the direct pool with the best quote (Aero, Uniswap, PancakeSwap). */
   private swapDialog(): void {
-    const tokens = (this.balances?.tokens ?? []).filter((token) => token.amount > 0n);
-    if (!tokens.length) {
+    const form = this.swapForm();
+    if (!form) {
       this.toast(this.balances ? 'Kein Guthaben zum Tauschen.' : 'Guthaben wird noch gelesen …', true);
       this.loadBalances(0);
       return;
     }
+    this.openDialog('Tauschen', form.content, 'Weiter', form.submit);
+  }
+
+  /** The swap form (dialog and the tab "Swap"); undefined without a balance to swap. */
+  private swapForm(): { content: Child[]; submit: () => boolean } | undefined {
+    const tokens = (this.balances?.tokens ?? []).filter((token) => token.amount > 0n);
+    if (!tokens.length) return undefined;
     const from = h('select', { 'aria-label': 'Von' });
     tokens.forEach((token, index) => {
       from.appendChild(h('option', { value: String(index) }, `${token.symbol} · ${chainLabel(token.chainId)} (${formatAmount(token.amount, token.decimals)})`));
@@ -1819,9 +1898,8 @@ export class AppUi {
     });
     fillTargets();
     let busy = false;
-    this.openDialog(
-      'Tauschen',
-      [
+    return {
+      content: [
         preview,
         h('label', { class: 'field' }, h('span', {}, 'Von (Token und Chain)'), from),
         h('div', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row-input' }, amountInput, max)),
@@ -1832,11 +1910,10 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Die App vergleicht die direkten Pools (Aero, Uniswap, PancakeSwap, SushiSwap) mit KyberSwap, das über alle DEXe der Chain sucht, und nimmt den besten Kurs. Im nächsten Schritt siehst du den Weg und was du mindestens bekommst.',
+          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Im nächsten Schritt siehst du den Weg, den Vergleich und was du mindestens bekommst.',
         ),
       ],
-      'Weiter',
-      () => {
+      submit: () => {
         if (busy) return false;
         busy = true;
         message.textContent = '';
@@ -1859,7 +1936,7 @@ export class AppUi {
           });
         return false;
       },
-    );
+    };
   }
 
   private confirmSwap(plan: SwapPlan): void {
@@ -2394,7 +2471,7 @@ export class AppUi {
   /** Choice of the DEX in the tab "DEXe". */
   private dexPicker(): HTMLElement {
     const group = h('div', { class: 'segmented dex-picker', role: 'group', 'aria-label': 'DEX' });
-    for (const dex of OTHER_DEX_IDS) {
+    for (const dex of ['aero', ...OTHER_DEX_IDS] as DexId[]) {
       group.appendChild(
         h(
           'button',
@@ -3158,7 +3235,7 @@ export class AppUi {
           'div',
           { class: 'pool-hint-actions' },
           elsewhere
-            ? h('button', { type: 'button', class: 'small-button pool-hint-bridge', onclick: () => this.showTab('bridge') }, 'Zur Bridge')
+            ? h('button', { type: 'button', class: 'small-button pool-hint-bridge', onclick: () => this.openSwapTab('bridge') }, 'Zur Bridge')
             : null,
           h('button', { type: 'button', class: `${elsewhere ? 'secondary ' : ''}small-button`, onclick: () => this.createDialog(better) }, 'Dort anlegen'),
           h(
@@ -4189,8 +4266,8 @@ function permissionRow(label: string, ok: boolean, action: string, onClick: () =
 
 /** "850 Tsd. $", "12,3 Mio. $", "1,2 Mrd. $". */
 /** The tab a position is shown in. */
-function tabOf(slot: SlotStatus): Tab {
-  return slotDex(slot.settings) === 'aero' ? 'positionen' : 'dexe';
+function tabOf(_slot: SlotStatus): Tab {
+  return 'positionen';
 }
 
 /** "Uniswap V3 · " before the chain of positions that are not Aero's. */
