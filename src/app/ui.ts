@@ -2371,8 +2371,10 @@ export class AppUi {
           : dex === 'sushi-v3'
             ? 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.'
             : dex === 'uniswap-v4'
-              ? 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook. Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts.'
-              : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.',
+              ? 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und mit Hooks, die keine Beträge verändern dürfen (ab 1.11.0; Hooks mit solchen Rechten lehnt er ab). Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts.'
+              : dex === 'quickswap-v3' || dex === 'camelot-v3'
+                ? `Kein Gauge: ${info.name}-Positionen verdienen Handelsgebühren. ${info.name} läuft auf Algebra: ein Pool je Paar mit wechselnder Gebühr, die sich nach der Schwankung richtet. Farming-Belohnungen (Incentives) holt der Bot nicht ab.`
+                : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.',
       ),
     );
   }
@@ -2809,7 +2811,9 @@ export class AppUi {
               kv('Status', view.empty ? 'leer' : view.inRange ? 'im Bereich' : 'außerhalb der Range'),
               dexInfo(slotDex(slot.settings)).gauges
                 ? kv('Gestaked', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge')
-                : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
+                : view.dynamicFee
+                  ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
+                  : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
               view.penaltyEndBlock ? kv('Mindest-Stakezeit bis', `Block ${view.penaltyEndBlock}`) : null,
               bot.gasEth ? kv('Gas bisher', `${amount(bot.gasEth)} ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}`) : null,
             ),

@@ -1,11 +1,12 @@
 // Check against a fork of a chain (real pools and contracts, no real money): the app's swap and „Position anlegen“
 // (src/app/trader.ts) for each DEX of the bot there, wrapped gas coin/stablecoin pools with only the stablecoin in
 // (the app swaps the right part), Aero staked in its gauge. A fresh random wallet gets the gas coin from anvil.
-// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 43114 (Avalanche), 4663 (Robinhood Chain) or
-// 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
+// FORK_DEAL=1 puts 2000 USDC into the wallet instead of swapping (fewer requests to the public RPC).
+// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 4663
+// (Robinhood Chain) or 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, parseEther, parseUnits } from 'ethers';
+import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { type DexId, dexContracts } from '../src/dexes.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
@@ -61,6 +62,19 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     targets: [
       { dex: 'uniswap-v3', keys: [500, 3000, 100] },
       { dex: 'sushi-v3', keys: [500, 3000, 100] },
+      // Algebra: one pool per pair, the key is always 0
+      { dex: 'quickswap-v3', keys: [0] },
+    ],
+  },
+  '42161': {
+    rpc: 'https://arb1.arbitrum.io/rpc',
+    wrapped: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
+    stable: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    stableSymbol: 'USDC',
+    swapIn: '1',
+    targets: [
+      { dex: 'camelot-v3', keys: [0] },
+      { dex: 'uniswap-v3', keys: [500, 3000, 100] },
     ],
   },
   '43114': {
@@ -104,7 +118,10 @@ const WRAPPED = chain.wrapped;
 const STABLE = chain.stable;
 const NAME = chainLabel(CHAIN_ID);
 
-const anvil = spawn(ANVIL, ['--fork-url', FORK_URL, '--port', String(PORT), '--silent'], { stdio: 'ignore' });
+// public RPCs limit the requests (publicnode: 1200 a minute, and older blocks only with a token): anvil retries a
+// refused request after a pause instead of failing
+const throttle = ['--retries', '20', '--fork-retry-backoff', '2000'];
+const anvil = spawn(ANVIL, ['--fork-url', FORK_URL, '--port', String(PORT), '--silent', ...throttle], { stdio: 'ignore' });
 process.on('exit', () => anvil.kill());
 const provider = new JsonRpcProvider(RPC, Number(CHAIN_ID), { staticNetwork: true });
 for (let i = 0; ; i++) {
@@ -151,7 +168,14 @@ const log = (text: string) => console.log(`  … ${text}`);
 // ------------------------------------------------------------------ swap: gas coin to the stablecoin (the best way)
 const stableDecimals = Number(await new Contract(STABLE, ['function decimals() view returns (uint8)'], provider).decimals());
 const stableUnits = (value: string) => parseUnits(value, stableDecimals);
-{
+if (process.env.FORK_DEAL) {
+  // fewer requests to the public RPC: the stablecoin straight into the wallet (Circle's USDC keeps balances in the
+  // mapping at slot 9, the top bit is its blacklist flag), no swap first
+  const slot = keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'uint256'], [me, 9]));
+  await provider.send('anvil_setStorageAt', [STABLE, slot, zeroPadValue(toBeHex(stableUnits('2000')), 32)]);
+  assert.equal((await erc20(STABLE).balanceOf(me)) as bigint, stableUnits('2000'), 'USDC per Speicher gesetzt (Slot 9)');
+  results.push(`${NAME}: 2.000 ${chain.stableSymbol} per Speicher ins Wallet (ohne Tausch)`);
+} else {
   const plan = await trader.prepareSwap({ chainId: CHAIN_ID, tokenOut: STABLE, amount: chain.swapIn, slippagePercent: 0.5 });
   console.log(`=== ${NAME} ===\n${plan.lines.join('\n')}`);
   const { received } = await trader.swap(plan, log);

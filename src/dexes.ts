@@ -9,22 +9,24 @@
 // (packages/sushi config). Uniswap V4 (one PoolManager per chain, positions at its PositionManager, swaps through the
 // UniversalRouter, approvals through Permit2) from docs.uniswap.org/contracts/v4/deployments. Every address here was
 // checked on-chain (December 2026): position manager, router and quoter answer with the same factory or pool
-// manager. The bot checks the same at the start.
+// manager. The bot checks the same at the start. QuickSwap V3 (Polygon) and Camelot V3 (Arbitrum) run on Algebra:
+// one pool per pair with a dynamic fee (src/dex-adapter.ts); addresses from their docs and the Algebra deployments,
+// checked on-chain the same way (December 2026).
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 
-export type DexId = 'aero' | 'uniswap-v3' | 'uniswap-v4' | 'pancake-v3' | 'sushi-v3';
+export type DexId = 'aero' | 'uniswap-v3' | 'uniswap-v4' | 'pancake-v3' | 'sushi-v3' | 'quickswap-v3' | 'camelot-v3';
 
-export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3'];
+export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3'];
 
 /**
  * The DEXes whose positions the bot manages: the V3-style position managers and Uniswap V4 (pools without hook;
  * src/uniswap-v4.ts).
  */
-export const BOT_DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3'];
+export const BOT_DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3'];
 
 /** The DEXes besides Aero (tab "DEXe" of the app). */
-export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3'];
+export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3'];
 
 export interface DexContracts {
   positionManager: string;
@@ -225,7 +227,40 @@ export const DEXES: Record<DexId, DexInfo> = {
       '56': { positionManager: '0xF70c086618dcf2b1A461311275e00D6B722ef914', swapRouter: '0x909662a99605382dB1E8d69cc1f182bb577d9038', quoter: SUSHI_QUOTER },
     },
   },
+  'quickswap-v3': {
+    id: 'quickswap-v3',
+    name: 'QuickSwap V3',
+    url: 'https://quickswap.exchange',
+    gauges: false,
+    chains: {
+      // factory 0x411b…3A28 for all three, WNativeToken WPOL
+      '137': {
+        positionManager: '0x8eF88E4c7CfbbaC1C163f7eddd4B578792201de6',
+        swapRouter: '0xf5b509bB0909a69B1c207E495f687a596C168E12',
+        quoter: '0xa15F0D7377B2A0C0c10db057f641beD21028FC89',
+      },
+    },
+  },
+  'camelot-v3': {
+    id: 'camelot-v3',
+    name: 'Camelot V3',
+    url: 'https://app.camelot.exchange',
+    gauges: false,
+    chains: {
+      // factory 0x1a3c…d35B for all three, WNativeToken WETH
+      '42161': {
+        positionManager: '0x00c7f3082833e796A5b3e4Bd59f6642FF44DCD15',
+        swapRouter: '0x1F721E2E82F6676FCE4eA07A5958cF098D339e18',
+        quoter: '0x0Fc73040b26E9bC8514fA028D998E73A254Fa76E',
+      },
+    },
+  },
 };
+
+/** Algebra DEXes: one pool per pair (no fee tier or tick spacing), its fee changes with the volatility. */
+export function onePoolPerPair(id: DexId | undefined): boolean {
+  return id === 'quickswap-v3' || id === 'camelot-v3';
+}
 
 export function dexInfo(id: DexId | undefined): DexInfo {
   return DEXES[id ?? 'aero'] ?? DEXES.aero;

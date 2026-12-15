@@ -127,6 +127,49 @@ export const PANCAKE_ROUTER_ABI = [
 /** Fee tiers of PancakeSwap V3 (millionths): 0.01, 0.05, 0.25 and 1 %. */
 export const PANCAKE_FEE_TIERS = [100, 500, 2500, 10_000] as const;
 
+// Algebra (QuickSwap V3 on Polygon: Algebra 1.0, Camelot V3 on Arbitrum: Algebra 1.9): one pool per pair (factory
+// poolByPair), a dynamic fee, the price in globalState instead of slot0 (Camelot has two fees there, by direction;
+// both read the first three values alike), fee growth as totalFeeGrowth. Position manager, router and quoter like
+// Uniswap's without the fee in their parameters; the router takes the deadline in them (like the first SwapRouter),
+// the quoter gives no price after the swap. Checked on-chain (December 2026).
+
+export const ALGEBRA_POSITION_MANAGER_ABI = [
+  'function factory() view returns (address)',
+  'function ownerOf(uint256 tokenId) view returns (address)',
+  'function balanceOf(address owner) view returns (uint256)',
+  'function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)',
+  'function getApproved(uint256 tokenId) view returns (address)',
+  'function approve(address to, uint256 tokenId)',
+  'function positions(uint256 tokenId) view returns (uint96 nonce, address operator, address token0, address token1, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)',
+  'function mint((address token0, address token1, int24 tickLower, int24 tickUpper, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, address recipient, uint256 deadline) params) payable returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)',
+  'function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)',
+  'function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)',
+  'function increaseLiquidity((uint256 tokenId, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint128 liquidity, uint256 amount0, uint256 amount1)',
+  'function multicall(bytes[] data) payable returns (bytes[] results)',
+] as const;
+
+export const ALGEBRA_FACTORY_ABI = ['function poolByPair(address tokenA, address tokenB) view returns (address)'] as const;
+
+export const ALGEBRA_POOL_ABI = [
+  'function globalState() view returns (uint160 price, int24 tick, uint16 fee)',
+  'function liquidity() view returns (uint128)',
+  'function token0() view returns (address)',
+  'function token1() view returns (address)',
+  'function tickSpacing() view returns (int24)',
+  'function totalFeeGrowth0Token() view returns (uint256)',
+  'function totalFeeGrowth1Token() view returns (uint256)',
+] as const;
+
+export const ALGEBRA_ROUTER_ABI = [
+  'function factory() view returns (address)',
+  'function exactInputSingle((address tokenIn, address tokenOut, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 limitSqrtPrice) params) payable returns (uint256 amountOut)',
+] as const;
+
+export const ALGEBRA_QUOTER_ABI = [
+  'function factory() view returns (address)',
+  'function quoteExactInputSingle(address tokenIn, address tokenOut, uint256 amountIn, uint160 limitSqrtPrice) returns (uint256 amountOut, uint16 fee)',
+] as const;
+
 // Uniswap V4 (github.com/Uniswap/v4-core 1.0.2, v4-periphery 1.0.3, universal-router 2.0.0, permit2): one
 // PoolManager holds all pools, keyed by their PoolKey; positions are NFTs of the PositionManager, changed with
 // modifyLiquidities (a list of actions); StateView reads the pools, V4Quoter quotes, the UniversalRouter swaps

@@ -75,9 +75,10 @@ export interface ContractSettings {
   uniswap?: DexContracts;
   /** Only for tests: PancakeSwap V3 contracts of the local chain. */
   pancake?: DexContracts;
-  /** Only for tests: SushiSwap V3 and Uniswap V4 contracts of the local chain. */
+  /** Only for tests: SushiSwap V3, Uniswap V4 and Algebra (QuickSwap V3) contracts of the local chain. */
   sushi?: DexContracts;
   uniswapV4?: DexContracts;
+  algebra?: DexContracts;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {
@@ -299,6 +300,8 @@ function testContracts(dex: DexId, contracts: ContractSettings): DexContracts | 
       return contracts.sushi;
     case 'uniswap-v4':
       return contracts.uniswapV4;
+    case 'quickswap-v3':
+      return contracts.algebra;
     default:
       return undefined;
   }

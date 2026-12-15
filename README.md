@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0) und **SushiSwap V3** (ab 1.8.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (KyberSwap), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (KyberSwap), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -19,7 +19,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain) und SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3 oder SushiSwap V3 über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon) und Camelot V3 (Arbitrum) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3 oder Camelot V3 über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
@@ -112,6 +112,16 @@ Dabei gilt:
 - **Preis springt aus dem neuen Bereich:** Die Pause ist erst 3 min lang, bei Wiederholung 8 und 15 min (bisher
   immer 15 min).
 
+**Zu dünne Pools beim Rebalance (ab 1.11.0):** In einem Pool mit wenig Liquidität kann schon der Tausch ins
+Verhältnis den Preis weit verschieben. Bisher tauschte der Bot dann trotzdem alles: Der Preis lief aus der neuen
+Range, er tauschte zurück, plante neu, und am Ende war ein Teil des Betrags durch die Preiswirkung verloren. Jetzt
+rechnet er vor dem Tausch mit dem Quoter (Preis nach dem Tausch), wie viel in der Position landet, bewertet zu dem
+Preis, der vorher galt (Arbitrage holt ihn zurück). Kommen mit dem ganzen Tausch weniger als 90 % hinein, sucht er
+die Tauschmenge, bei der am meisten hineinkommt, tauscht nur so viel und sagt einmal Bescheid: „Der Pool ist zu dünn
+für den ganzen Tausch …“, mit dem Hinweis auf eine breitere Range oder einen größeren Pool. Der Rest bleibt im
+Wallet und wird nachgelegt, sobald es passt. Im Test (Uniswap-Pool mit wenig Liquidität, Preis 25 % aus der Range)
+verlor der alte Ablauf 31 % Preiswirkung mit drei Tauschen, der neue 0,6 % mit einem.
+
 Der Bot funktioniert auf allen Chains, auf denen Aero läuft (Base, OP Mainnet, Arbitrum, Ethereum, Ink,
 Robinhood Chain, Arc): Die Aero-Verträge haben überall dieselben Adressen. Für Base, OP Mainnet, Arbitrum,
 Ethereum und Ink kennt er zusätzlich den Reward-Token und die Dollar-Stablecoins. Auf Robinhood Chain und Arc
@@ -186,7 +196,7 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 |---|---|
 | **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, aero.xyz, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
 | **Aero** | jede Aero-Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
-| **DEXe** | Positionen auf anderen DEXen, Uniswap V3, Uniswap V4, PancakeSwap V3 und SushiSwap V3 (oben auswählen): anlegen auf deren Seite im Browser der App, hinzufügen, suchen (siehe unten) |
+| **DEXe** | Positionen auf anderen DEXen, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3 und Camelot V3 (oben auswählen): anlegen auf deren Seite im Browser der App, hinzufügen, suchen (siehe unten) |
 | **Pools** | Pool-Finder: die Pools mit der höchsten APR auf allen EVM-Chains, mit Auswahl wie bei KyberSwap (Hervorgehoben, Hohe APR, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Suche, Filtern und „Bot-fähig“ (siehe unten) |
 | **Bridge** | Token von einer Chain auf eine andere bringen, über Relay (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
@@ -381,7 +391,8 @@ Balancer, Camelot …):
   N T Daten“ bei neuen Pools), TVL, Volumen 24 h, Ertrag je 1.000 $ am Tag, Aufteilung in Gebühren und Rewards, die
   passenden Auswahl-Abzeichen. **„gerade hoch“** heißt: die APR liegt gerade weit über dem 30-Tage-Schnitt.
   **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 ohne Hook (ab 1.9.0),
-  PancakeSwap V3 (ab 1.7.0) oder SushiSwap V3 (ab 1.8.0) auf einer Chain der App. Alte Aerodrome- und
+  PancakeSwap V3 (ab 1.7.0), SushiSwap V3 (ab 1.8.0) oder Camelot V3 (ab 1.11.0) auf einer Chain der App
+  (QuickSwap V3 führt DefiLlama nicht in seiner Liste; seine Positionen findet „Suchen“ im Reiter „DEXe“). Alte Aerodrome- und
   Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig, V4-Pools mit Hook („Dynamic fee (hook)“)
   auch nicht.
 - **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden
@@ -401,11 +412,21 @@ Balancer, Camelot …):
 - **Hinweis „Besserer Pool“** (ab 1.7.0): Zahlt ein anderer Pool derselben zwei Token auf derselben Chain im
   30-Tage-Schnitt deutlich mehr (mindestens ein Viertel und 5 Prozentpunkte, ab 250 Tsd. $ TVL), steht das an der
   Position, mit „Dort anlegen“ und „Im Pool-Finder vergleichen“. Das ist der Schnitt aller Positionen im Pool, nicht
-  deine Range.
+  deine Range. **Ab 1.11.0 auch auf anderen Chains:** Gibt es auf derselben Chain nichts Besseres, aber auf einer
+  anderen Chain der App einen Bot-fähigen Pool derselben Werte (WETH zählt wie ETH, USDC.e wie USDC, cbBTC wie WBTC)
+  mit mindestens 1,5-fachem 30-Tage-Schnitt und 10 Prozentpunkten mehr (ab 1 Mio. $ TVL), steht er an der Position,
+  mit **„Zur Bridge“**, um die Token dorthin zu bringen.
 - **„Zum Pool“** (ab 1.10.0) öffnet die Seite **dieses Pools** beim DEX (vorher nur die Startseite). Den Link
   liefert DefiLlama (Details des Pools); für Aero-Pools ohne Link sucht die App die Adresse des Pools auf der Chain
-  und öffnet `app.aero.xyz/pools/<chain>-<adresse>`. Seiten von Aero, Uniswap, PancakeSwap und SushiSwap öffnen sich
-  im Browser der App (mit der Wallet), andere im Browser des Handys. „DefiLlama“ öffnet die Seite des Pools dort.
+  und öffnet `app.aero.xyz/pools/<chain>-<adresse>`. Seiten von Aero, Uniswap, PancakeSwap, SushiSwap, QuickSwap,
+  Camelot und DefiLlama öffnen sich im Browser der App (mit der Wallet), andere im Browser des Handys.
+- **„Verlauf“** (ab 1.11.0, an jedem Pool und Vault): APY und TVL der letzten 30 Tage, 90 Tage, eines Jahres oder
+  seit Beginn, als zwei Kurven (nie zwei Skalen in einem Bild), mit Ø, Spanne und Änderung des TVL. Antippen oder
+  darüberwischen zeigt den Wert eines Tages. Die Daten kommen von DefiLlama (`yields.llama.fi/chart`).
+- **DefiLlama mit Wallet** (ab 1.11.0): „DefiLlama“ an jedem Pool öffnet dessen Seite auf defillama.com im Browser
+  der App, die Karte „DefiLlama“ unter den Pools und Vaults öffnet **Yields** (alle Pools und Vaults mit Filtern) und
+  **LlamaSwap** (tauscht über alle Aggregatoren). Beide Seiten bekommen die Wallet der App: Verbinden und jede
+  Transaktion bestätigst du wie auf aero.xyz im Dialog der App (Fingerabdruck/PIN).
 - Auf der Übersicht steht der beste Pool je Kategorie (Ø 30 Tage, ab 250 Tsd. $ TVL).
 
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
@@ -435,7 +456,9 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
 - **Meine Vaults** (oben in „Vaults“ und als „In Vaults (n)“ auf der Wallet-Karte, zählt im Gesamtguthaben mit):
   Wert jedes Vaults, „Einzahlen“ und **„Abheben“** (alles oder ein Betrag, bei WETH auf Wunsch als ETH). Die App
   spielt das Abheben vorher durch; zahlt der Vault gerade nichts aus (Geld verliehen) oder gilt eine **Sperrfrist**
-  nach dem Einzahlen (IPOR Fusion, Harvest Autopilot), sagt sie das und bis wann, und sendet nichts.
+  nach dem Einzahlen (IPOR Fusion, Harvest Autopilot), sagt sie das und bis wann, und sendet nichts. Vor dem
+  Einzahlen in einen solchen Vault warnt die Zusammenfassung („Abheben 1 h gesperrt“).
+- **„Verlauf“** (ab 1.11.0): APY und TVL des Vaults über die Zeit, wie bei den Pools.
 
 ### Uniswap V3 (Reiter „DEXe“, ab 1.4.0)
 
@@ -500,6 +523,27 @@ Polygon**. Oben im Reiter „DEXe“ SushiSwap V3 wählen: anlegen auf www.sushi
 Nummer, suchen oder direkt aus dem Pool-Finder. Gebührenstufen wie Uniswap (0,01 %, 0,05 %, 0,3 %, 1 %); getauscht
 wird über den ersten V3-SwapRouter (wie bei PancakeSwap). Kein Gauge, die Position verdient Handelsgebühren.
 
+### QuickSwap V3 und Camelot V3 (Reiter „DEXe“, ab 1.11.0)
+
+Zwei DEXe auf **Algebra**, einer anderen Weiterentwicklung von Uniswap V3: **QuickSwap V3** auf **Polygon** (der
+größte DEX dort nach Uniswap) und **Camelot V3** auf **Arbitrum**. Rebalance, Compound, Nachlegen, Tauschen und
+„Position anlegen“ wie bei Uniswap V3. Die Unterschiede, um die sich die App kümmert:
+
+- **Ein Pool je Paar**, ohne Gebührenstufen. Die Gebühr ändert sich mit der Schwankung des Preises
+  (**dynamische Gebühr**); an der Position steht die Gebühr, die der Pool gerade nimmt.
+- Der Abstand der Ticks steht im Pool (QuickSwap meist 60, Camelot je Pool, z. B. 10); die Range wird daran
+  ausgerichtet.
+- Der Quoter nennt keinen Preis nach dem Tausch. Die App fragt deshalb zweimal (die Menge und 0,1 % mehr) und
+  liest daraus den Preis am Ende des Tauschs, wie bei Uniswap V4. Das braucht der Schutz vor zu dünnen Pools.
+- Farming-Belohnungen (Incentives) von QuickSwap und Camelot holt der Bot nicht ab, die Position verdient die
+  Handelsgebühren.
+
+Oben im Reiter „DEXe“ QuickSwap V3 oder Camelot V3 wählen: anlegen auf quickswap.exchange bzw. app.camelot.exchange
+im Browser der App (mit der Wallet), hinzufügen per Nummer, suchen oder (Camelot) direkt aus dem Pool-Finder.
+Geprüft auf Kopien von Polygon und Arbitrum mit den echten Verträgen und Pools: Anlegen mit 300 USDC (Rest unter
+0,05 USDC) und ein Rebalance durch den Bot in einem Zug (ein Tausch, neue Range um den Preis, Rest 0,07 % bzw.
+0,01 %).
+
 ### Weitere Chains (ab 1.8.0)
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
@@ -512,17 +556,19 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Chain | DEXe für den Bot |
 |---|---|
 | Base | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
-| Ethereum, Arbitrum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
+| Ethereum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
+| Arbitrum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (neu in 1.11.0) |
 | OP Mainnet | Aero, Uniswap V3 und V4, SushiSwap V3 |
 | Robinhood Chain | Aero, Uniswap V3 und V4 (neu in 1.10.0) |
 | BNB Chain | Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
-| Polygon | Uniswap V3 und V4, SushiSwap V3 |
+| Polygon | Uniswap V3 und V4, SushiSwap V3, QuickSwap V3 (neu in 1.11.0) |
 | Avalanche | Uniswap V3 und V4 |
 | Unichain | Uniswap V3 (neu in 1.10.0) und V4 |
 | Ink, Arc | Aero |
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
-BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, Aero), ohne echtes Geld.
+BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
+Camelot, Aero), ohne echtes Geld.
 
 ### Range und APR
 
@@ -650,7 +696,10 @@ Auswahl.
   den die Einzahlung geht; nicht mehr ETH als eingegeben. Signaturen ohne Transaktion lehnt die App ab.
 - **Schlüssel:** Ohne Schlüssel nutzt die App die freie Schnittstelle von Relay (`/quote/v2`). Relay stellt sie
   im Februar 2027 ab; dann braucht es einen eigenen API-Schlüssel von Relay (bei relay.link zu beantragen),
-  den du unter **Optionen → Bridge (Relay)** einträgst. Er bleibt auf dem Handy.
+  den du unter **Optionen → Bridge (Relay)** einträgst. Er bleibt auf dem Handy. **Ab 1.11.0** erinnert der Reiter
+  „Bridge“ daran, solange kein Schlüssel eingetragen ist: ab dem 9. Januar 2027 gedrosselt, ab dem 23. Februar 2027
+  ohne Schlüssel keine Angebote mehr. „Schlüssel eintragen“ führt direkt zur Einstellung. Antwortet Relay mit
+  „gedrosselt“ (429) oder „abgeschaltet“ (410), sagt die App, dass der Schlüssel hilft.
 
 ### Sicherheit
 
@@ -835,9 +884,9 @@ Rebalance offen ist.
 | `SLIPPAGE_PROZENT` | `0,5` | erlaubte Preisabweichung beim Tauschen und Ein-/Auszahlen |
 | `PRUEF_INTERVALL_SEKUNDEN` | `30` | wie oft der Preis geprüft wird |
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
-| `MAX_GASPREIS_GWEI` | `1` | bei höherer Base-Fee wartet der Bot (`0` = egal); auf Ethereum höher setzen |
+| `MAX_GASPREIS_GWEI` | je Chain wie in der App | bei höherer Base-Fee wartet der Bot (`0` = egal). Ohne Eintrag ab 1.11.0 die Grenze der App für die Chain: 1 gwei auf Base und den anderen Aero-Chains, 5 auf Ethereum, 3 auf BNB Chain, 25 auf Avalanche, 500 auf Polygon (vorher überall 1) |
 | `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung) |
-| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3` oder `sushi-v3`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden) |
+| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3` oder `camelot-v3`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |

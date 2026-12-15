@@ -19,6 +19,7 @@ import {
   depositData,
   feesEarned,
   findOwnedPositions,
+  hookProblem,
   keysForPair,
   namedLogLimit,
   liquidityForAmounts,
@@ -332,4 +333,14 @@ test('V4 price after a swap from the marginal rate of two quotes', () => {
   const raw = 1374e-12;
   const eth = marginalPriceAfter(sqrtOf(raw * 1.01), true, 10n ** 15n, 1_374_000n * 9995n / 10_000n, 500)!;
   assert.ok(Math.abs(priceOf(eth) / raw - 1) < 1e-6, `price ${priceOf(eth)}`);
+});
+
+test('hooks: managed without "returns delta" rights (lowest 4 bits of the address), refused with them', () => {
+  assert.equal(hookProblem(ZeroAddress), undefined, 'no hook');
+  // before add and remove liquidity, before and after swap: may only refuse, not change amounts
+  assert.equal(hookProblem('0x1000000000000000000000000000000000000ac0'), undefined);
+  const delta = hookProblem('0x1000000000000000000000000000000000000ac4');
+  assert.ok(delta && /Beträge verändern/.test(delta) && /Tausche \(nachher\)/.test(delta), delta);
+  const all = hookProblem('0x000000000000000000000000000000000000000f')!;
+  assert.ok(/Einzahlungen/.test(all) && /Auszahlungen/.test(all) && /Tausche \(vorher\)/.test(all), all);
 });

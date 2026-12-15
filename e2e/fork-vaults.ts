@@ -51,7 +51,10 @@ const details = new PoolDetailsClient(async (request) => {
   return { status: answer.status, body: await answer.text() };
 });
 
-const anvil = spawn(ANVIL, ['--fork-url', FORK_URL, '--port', String(PORT), '--silent'], { stdio: 'ignore' });
+// public RPCs limit the requests: anvil retries a refused one after a pause instead of failing
+const anvil = spawn(ANVIL, ['--fork-url', FORK_URL, '--port', String(PORT), '--silent', '--retries', '20', '--fork-retry-backoff', '2000'], {
+  stdio: 'ignore',
+});
 process.on('exit', () => anvil.kill());
 const provider = new JsonRpcProvider(RPC, Number(CHAIN), { staticNetwork: true });
 for (let i = 0; ; i++) {

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { JsonRpcProvider, Wallet, getAddress } from 'ethers';
 import { Chain, describeError } from './chain.ts';
+import { chainInfo } from './chains.ts';
 import { ConfigError, readConfig } from './config.ts';
 import { dexContracts, dexInfo } from './dexes.ts';
 import { fileDocument } from './files.ts';
@@ -32,6 +33,10 @@ async function main(): Promise<void> {
   if (wallet && cfg.walletAddress && cfg.walletAddress !== wallet.address) {
     out.warn(`WALLET_ADRESSE passt nicht zum PRIVATE_KEY. Ich nutze die Adresse des Schlüssels: ${wallet.address}`);
   }
+
+  // without MAX_GASPREIS_GWEI the limit the app uses for the chain (Polygon 500 gwei, Ethereum 5, Avalanche 25 …;
+  // the same 1 gwei as before on Base and the other Aero chains)
+  if (!process.env.MAX_GASPREIS_GWEI?.trim()) cfg.maxGasGwei = chainInfo(network.chainId.toString())?.maxGasGwei ?? cfg.maxGasGwei;
 
   if (cfg.dex && cfg.dex !== 'aero') {
     const own = dexContracts(cfg.dex, network.chainId.toString());

@@ -3,6 +3,7 @@
 import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
 import { isDefinite } from './apr.ts';
+import type { DexAdapter } from './dex-adapter.ts';
 import { candidateKeys, isNativeCurrency, poolIdOf } from './uniswap-v4.ts';
 
 const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'USD₮0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD', 'USD1']);
@@ -81,6 +82,8 @@ export function knownTokens(chainId: string): string[] {
 export interface FactorySource {
   factory: Contract;
   keys: (factory: Contract) => Promise<number[]>;
+  /** How the DEX finds and reads its pools (Algebra: poolByPair and globalState); Uniswap V3's way by default. */
+  dex?: Pick<DexAdapter, 'poolOf' | 'pool'>;
 }
 
 /** Uniswap V4: the hook-less pools of the usual fee tiers, read through StateView; native coin = the wrapped one. */
@@ -96,7 +99,9 @@ export type PriceSource = FactorySource | { v4: V4Source };
  * A pool found for a pair with its first token: a V3-style pool contract (its factory sorts the two tokens), or a V4
  * pool id (WETH for the native coin).
  */
-type FoundPool = { address: string; token0: string } | { v4: string; token0: string; stateView: Contract };
+type FoundPool =
+  | { address: string; token0: string; dex?: Pick<DexAdapter, 'pool'> }
+  | { v4: string; token0: string; stateView: Contract };
 
 interface Token {
   address: string;
@@ -202,7 +207,7 @@ export class PriceOracle {
           const [slot0, active] = await Promise.all([found.stateView.getSlot0(found.v4), found.stateView.getLiquidity(found.v4)]);
           return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, token0: found.token0 };
         }
-        const pool = new Contract(found.address, COMMON_POOL_ABI, this.provider);
+        const pool = found.dex ? found.dex.pool(found.address, this.provider) : new Contract(found.address, COMMON_POOL_ABI, this.provider);
         const [slot0, active] = await Promise.all([pool.slot0(), pool.liquidity()]);
         return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, token0: found.token0 };
       }),
@@ -256,8 +261,11 @@ export class PriceOracle {
           source.list = undefined; // asked again next time
           throw error;
         }
-        const pools = await Promise.all(list.map(async (k) => getAddress(await source.factory.getPool(a, b, k))));
-        return pools.filter((pool) => pool !== ZeroAddress).map((address) => ({ address, token0 }));
+        const { dex } = source;
+        const pools = await Promise.all(
+          list.map(async (k) => (dex ? dex.poolOf(source.factory, a, b, k) : getAddress(await source.factory.getPool(a, b, k)))),
+        );
+        return pools.filter((pool) => pool !== ZeroAddress).map((address) => ({ address, token0, dex }));
       }),
     );
     // a further source that does not answer is left out; the first one must

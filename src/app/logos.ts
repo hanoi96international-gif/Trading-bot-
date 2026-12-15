@@ -135,6 +135,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('balancer')) return DEX_LOGOS.balancer;
   if (lower.startsWith('sushi')) return DEX_LOGOS.sushiswap;
   if (lower.startsWith('curve')) return TOKEN_LOGOS.CRV;
+  if (lower.startsWith('quickswap')) return protocolLogoUrl('quickswap');
+  if (lower.startsWith('camelot')) return protocolLogoUrl('camelot');
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

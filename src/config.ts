@@ -87,7 +87,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const dexText = (text(env.DEX) ?? 'aero').toLowerCase();
   // the list of dexes.ts (not imported: dexes.ts needs this module's Aero addresses)
-  const dexes: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3', 'sushi-v3', 'uniswap-v4'];
+  const dexes: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3', 'sushi-v3', 'uniswap-v4', 'quickswap-v3', 'camelot-v3'];
   if (!(dexes as readonly string[]).includes(dexText)) throw new ConfigError(`DEX muss ${dexes.join(', ')} sein.`);
 
   const stakeText = (text(env.STAKEN) ?? 'auto').toLowerCase();

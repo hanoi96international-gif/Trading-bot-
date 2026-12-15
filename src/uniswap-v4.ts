@@ -57,6 +57,35 @@ export function keyFromResult(value: { currency0: string; currency1: string; fee
   };
 }
 
+/**
+ * The rights of a hook are the lowest 14 bits of its address (v4-core Hooks.sol). The lowest four are the "returns
+ * delta" rights: with them a hook takes or adds tokens on every swap or liquidity change of the pool (beforeSwap,
+ * afterSwap, afterAddLiquidity, afterRemoveLiquidity). Without them it can only run alongside or refuse (revert):
+ * the amounts of the bot's deposits, withdrawals and swaps stay those of the pool, which the bot checks itself
+ * (quotes, minimum amounts).
+ */
+const HOOK_RETURNS_DELTA_FLAGS = 0xfn;
+const HOOK_FLAG_NAMES: [bigint, string][] = [
+  [1n << 3n, 'Tausche (vorher)'],
+  [1n << 2n, 'Tausche (nachher)'],
+  [1n << 1n, 'Einzahlungen'],
+  [1n << 0n, 'Auszahlungen'],
+];
+
+/**
+ * Why the bot does not manage a pool with this hook, undefined if it may: no hook, or one without the rights to
+ * change amounts.
+ */
+export function hookProblem(hooks: string): string | undefined {
+  const bits = BigInt(hooks);
+  if ((bits & HOOK_RETURNS_DELTA_FLAGS) === 0n) return undefined;
+  const rights = HOOK_FLAG_NAMES.filter(([flag]) => (bits & flag) !== 0n).map(([, name]) => name);
+  return (
+    `Der Pool hat einen Hook (${getAddress(hooks)}), der die Beträge verändern darf (${rights.join(', ')}). ` +
+    'Solche Pools verwaltet der Bot nicht: der Hook könnte bei jedem Schritt Token einbehalten.'
+  );
+}
+
 /** PositionInfo of the PositionManager: 200 bits pool id prefix | 24 bits tickUpper | 24 bits tickLower | 8 bits subscriber. */
 export function decodePositionInfo(info: bigint): { tickLower: number; tickUpper: number; hasSubscriber: boolean; poolIdPrefix: string } {
   const int24 = (value: bigint) => {
@@ -575,7 +604,7 @@ export class UniswapV4 {
 }
 
 /** The second quote asks for this part more (1/1000 = 0.1 %). */
-const MARGINAL_PART = 1000n;
+export const MARGINAL_PART = 1000n;
 /** Below this many units of output difference the marginal rate is too coarse. */
 const MARGINAL_MIN_OUT = 10_000n;
 const PIPS = 1_000_000n;

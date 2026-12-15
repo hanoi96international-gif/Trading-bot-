@@ -11,7 +11,6 @@ import {
   parseUnits,
 } from 'ethers';
 import {
-  COMMON_POOL_ABI,
   ERC20_ABI,
   GAUGE_ABI,
   GAUGE_FACTORY_ABI,
@@ -72,6 +71,7 @@ import {
   UniswapV4,
   amountsForLiquidityExact,
   depositData,
+  hookProblem,
   PERMIT2_EXPIRY_SECONDS,
   isNativeCurrency,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
@@ -254,6 +254,8 @@ export interface PositionView {
   hasGauge: boolean;
   /** Fee tier of a Uniswap pool (millionths, 500 = 0.05 %); unset for Aero (its fees change). */
   feeTier?: number;
+  /** The fee changes (Algebra): feeTier is the current one. */
+  dynamicFee?: boolean;
   amount0: number;
   amount1: number;
   /** Trading fees not collected yet (unstaked positions). */
@@ -502,9 +504,17 @@ export class Rebalancer {
       throw new ConfigError('Router und Position-Manager gehören zu verschiedenen Factories. Prüfe ROUTER_ADRESSE.');
     }
     this.factory = new Contract(factoryAddress, this.dex.factoryAbi, provider);
-    this.oracle = new PriceOracle(provider, this.factory, this.chain.chainId, (factory) => this.dex.keys(factory));
+    this.oracle = new PriceOracle(provider, undefined, this.chain.chainId, undefined, [
+      { factory: this.factory, keys: (factory) => this.dex.keys(factory), dex: this.dex },
+    ]);
     if (this.dex.gauges) this.aprReader = new AprReader(provider, factoryAddress);
-    else this.feeReader = new FeeGrowthReader(provider);
+    else {
+      const dex = this.dex;
+      this.feeReader = new FeeGrowthReader(provider, undefined, (address) => {
+        const pool = dex.pool(address, provider);
+        return Promise.all([pool.liquidity(), pool.feeGrowthGlobal0X128(), pool.feeGrowthGlobal1X128()]);
+      });
+    }
   }
 
   /**
@@ -603,9 +613,17 @@ export class Rebalancer {
       `Position #${position.tokenId}: ${meta.token0.symbol}/${meta.token1.symbol}, ` +
         (this.dex.gauges
           ? `Tick-Spacing ${meta.tickSpacing}, ${position.staked ? 'im Gauge gestaked' : 'nicht gestaked'}`
-          : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %, Tick-Spacing ${meta.tickSpacing}`),
+          : this.dex.onePoolPerPair
+            ? `dynamische Gebühr (gerade ${formatNumber(pool.fee / 10_000)} %), Tick-Spacing ${meta.tickSpacing}`
+            : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %, Tick-Spacing ${meta.tickSpacing}`),
     );
     this.out.log(this.describeRange(meta, pool, position.tickLower, position.tickUpper));
+    if (meta.v4 && BigInt(meta.v4.hooks) !== 0n) {
+      this.out.log(
+        `Der Pool hat einen Hook (${meta.v4.hooks}) ohne Rechte an den Beträgen: er kann Ein- und Auszahlungen oder Tausche ` +
+          'nur ablehnen, nicht verändern. Gebühr, Preis und Mindestbeträge prüft der Bot wie immer.',
+      );
+    }
     if (meta.v4 && isNativeCurrency(meta.v4.currency0)) {
       this.out.log(
         `Der Pool enthält natives ${nativeSymbol(meta.token0.symbol)}: der Bot zahlt es aus ${meta.token0.symbol} ein und bekommt es als ` +
@@ -2591,7 +2609,7 @@ export class Rebalancer {
     const routes = await Promise.all(
       [meta.token0, meta.token1].flatMap((tokenOut) =>
         keys.map(async (key) => {
-          const address = getAddress(await this.factory!.getPool(reward.address, tokenOut.address, key));
+          const address = await this.dex.poolOf(this.factory!, reward.address, tokenOut.address, key);
           if (address === ZeroAddress) return undefined;
           const quote = await this.quoteIn({ pool: address, tokenIn: reward.address, tokenOut: tokenOut.address, key, amountIn: amount });
           if (!quote || quote.amountOut === 0n) return undefined;
@@ -2906,7 +2924,9 @@ export class Rebalancer {
       inWallet: position.mine,
       staked: position.staked,
       hasGauge: position.gauge !== ZeroAddress,
-      feeTier: this.dex.gauges ? undefined : meta.key,
+      // Algebra: the fee the pool takes right now (it follows the volatility)
+      feeTier: this.dex.gauges ? undefined : this.dex.onePoolPerPair ? pool.fee : meta.key,
+      dynamicFee: this.dex.onePoolPerPair || undefined,
       amount0,
       amount1,
       fees0,
@@ -3105,7 +3125,7 @@ export class Rebalancer {
       const position = await this.npm.positions(tokenId);
       if (position.liquidity === 0n) continue;
       if (this.cfg.poolAddress) {
-        const pool = getAddress(await this.factory!.getPool(position.token0, position.token1, this.dex.positionKey(position)));
+        const pool = await this.dex.poolOf(this.factory!, position.token0, position.token1, this.dex.positionKey(position));
         if (pool !== this.cfg.poolAddress) continue;
       }
       candidates.push(tokenId);
@@ -3160,7 +3180,7 @@ export class Rebalancer {
       );
     }
     // the pool of a position never changes (its tokens and key are fixed)
-    const pool = knownPool ?? getAddress(await this.factory!.getPool(position.token0, position.token1, this.dex.positionKey(position)));
+    const pool = knownPool ?? await this.dex.poolOf(this.factory!, position.token0, position.token1, this.dex.positionKey(position));
     if (pool !== ZeroAddress) this.positionPools.set(tokenId, pool);
     if (gaugeRead.status === 'rejected') throw gaugeRead.reason;
     const gauge = gaugeRead.value ?? (await this.dex.gaugeOf(pool, this.chain.provider));
@@ -3205,12 +3225,8 @@ export class Rebalancer {
       );
     }
     const { key } = position;
-    if (BigInt(key.hooks) !== 0n) {
-      throw new ConfigError(
-        `Position #${tokenId} liegt in einem Uniswap-V4-Pool mit Hook (${key.hooks}). Ein Hook kann Ein- und Auszahlungen ` +
-          'verändern, solche Pools verwaltet der Bot nicht.',
-      );
-    }
+    const hookRefused = hookProblem(key.hooks);
+    if (hookRefused) throw new ConfigError(`Position #${tokenId}: ${hookRefused}`);
     if (isNativeCurrency(key.currency0) && getAddress(key.currency1) === v4.weth) {
       // the bot keeps the native coin as its wrapped token: both sides would be the same token in the wallet
       const wrapped = await this.tokenInfo(v4.weth);
@@ -3246,7 +3262,7 @@ export class Rebalancer {
 
   private async readPool(address: string): Promise<PoolView> {
     if (this.v4) return this.v4.slot0(address);
-    const pool = new Contract(address, COMMON_POOL_ABI, this.chain.provider);
+    const pool = this.dex.pool(address, this.chain.provider);
     const [slot0, fee] = await Promise.all([pool.slot0(), pool.fee()]);
     return { sqrtPriceX96: slot0.sqrtPriceX96, tick: Number(slot0.tick), fee: Number(fee) };
   }
@@ -3271,7 +3287,7 @@ export class Rebalancer {
       this.pools.set(address, meta);
       return meta;
     }
-    const pool = new Contract(address, COMMON_POOL_ABI, this.chain.provider);
+    const pool = this.dex.pool(address, this.chain.provider);
     const [token0, token1, tickSpacing, key] = await Promise.all([
       pool.token0(),
       pool.token1(),

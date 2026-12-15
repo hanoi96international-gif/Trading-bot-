@@ -373,7 +373,7 @@ export class WalletHome {
                 const npm = new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider);
                 const adapter = dexAdapter(dex);
                 const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
-                return { factory, keys: (f) => adapter.keys(f) };
+                return { factory, keys: (f) => adapter.keys(f), dex: adapter };
               } catch {
                 return undefined;
               }

@@ -2,7 +2,7 @@
 // each chain has its own connection and its own nonce sequence of the one wallet.
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
 import { Contract, type JsonRpcApiProvider, Wallet, formatEther, getAddress, parseEther } from 'ethers';
-import { COMMON_POOL_ABI, ERC20_ABI } from '../abis.ts';
+import { ERC20_ABI } from '../abis.ts';
 import { dexAdapter } from '../dex-adapter.ts';
 import { type DexId, dexInfo, isDexId } from '../dexes.ts';
 import { Chain, SendLock, describeError } from '../chain.ts';
@@ -13,7 +13,7 @@ import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, StateStore, type Stats } from '../state.ts';
-import { UniswapV4, findOwnedPositions, isNativeCurrency } from '../uniswap-v4.ts';
+import { UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
   type AppSettings,
@@ -740,8 +740,8 @@ export class Engine {
       const { ids, complete } = await findOwnedPositions(provider, npmAddress, this.address);
       const open = ids.filter((tokenId) => !this.manages(chainId, tokenId.toString(), dex));
       const positions = await Promise.all(open.map((tokenId) => v4.position(tokenId)));
-      // pools with a hook are not for the bot
-      const live = positions.filter((position) => position && position.liquidity > 0n && BigInt(position.key.hooks) === 0n);
+      // pools with a hook that may change amounts are not for the bot
+      const live = positions.filter((position) => position && position.liquidity > 0n && !hookProblem(position.key.hooks));
       const found = await Promise.all(
         live.map(async (position): Promise<FoundPosition> => {
           const [slot0, symbol0, symbol1] = await Promise.all([
@@ -775,9 +775,9 @@ export class Engine {
     const live = open.flatMap((tokenId, i) => (positions[i].liquidity === 0n ? [] : [{ tokenId, position: positions[i] }]));
     const found = await Promise.all(
       live.map(async ({ tokenId, position }): Promise<FoundPosition> => {
-        const poolAddress = getAddress(await factory.getPool(position.token0, position.token1, adapter.positionKey(position)));
+        const poolAddress = await adapter.poolOf(factory, position.token0, position.token1, adapter.positionKey(position));
         const [slot0, symbol0, symbol1] = await Promise.all([
-          new Contract(poolAddress, COMMON_POOL_ABI, provider).slot0(),
+          adapter.pool(poolAddress, provider).slot0(),
           symbol(getAddress(position.token0)),
           symbol(getAddress(position.token1)),
         ]);

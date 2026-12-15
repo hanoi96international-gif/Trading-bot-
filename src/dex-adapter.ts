@@ -4,6 +4,12 @@
 // router and quoter, and the gauges (only Aero pools have one).
 import { Contract, Interface, type Provider, type Result, ZeroAddress, getAddress } from 'ethers';
 import {
+  ALGEBRA_FACTORY_ABI,
+  ALGEBRA_POOL_ABI,
+  ALGEBRA_POSITION_MANAGER_ABI,
+  ALGEBRA_QUOTER_ABI,
+  ALGEBRA_ROUTER_ABI,
+  COMMON_POOL_ABI,
   FACTORY_ABI,
   PANCAKE_FEE_TIERS,
   PANCAKE_ROUTER_ABI,
@@ -22,6 +28,7 @@ import {
 } from './abis.ts';
 import { isDefinite } from './apr.ts';
 import type { DexId } from './dexes.ts';
+import { marginalPriceAfter, MARGINAL_PART, priceAfter } from './uniswap-v4.ts';
 
 export interface MintInput {
   token0: string;
@@ -57,6 +64,19 @@ export interface QuoteInput {
   amountIn: bigint;
 }
 
+/** The view functions of a V3-style pool the bot reads (Algebra's are mapped onto these names). */
+export interface PoolContract {
+  slot0(): Promise<{ sqrtPriceX96: bigint; tick: bigint }>;
+  /** Fee of a swap in millionths (Algebra: the current dynamic fee). */
+  fee(): Promise<bigint>;
+  liquidity(): Promise<bigint>;
+  token0(): Promise<string>;
+  token1(): Promise<string>;
+  tickSpacing(): Promise<bigint>;
+  feeGrowthGlobal0X128(): Promise<bigint>;
+  feeGrowthGlobal1X128(): Promise<bigint>;
+}
+
 export interface DexAdapter {
   readonly id: DexId;
   /** Name for messages, e.g. "Aero" or "Uniswap V3". */
@@ -67,6 +87,12 @@ export interface DexAdapter {
   readonly quoterAbi: readonly string[];
   /** Pools can have a gauge (staking for the reward token). */
   readonly gauges: boolean;
+  /** One pool per pair (Algebra): no fee tier or tick spacing tells pools apart, the key is always 0. */
+  readonly onePoolPerPair?: boolean;
+  /** The pool of a pair and key at the factory (ZeroAddress: none). */
+  poolOf(factory: Contract, tokenA: string, tokenB: string, key: number): Promise<string>;
+  /** The pool contract with the view functions of a Uniswap V3 pool. */
+  pool(address: string, provider: Provider): PoolContract;
   /** The pool key of a position read from the position manager: tick spacing (Aero) or fee (Uniswap). */
   positionKey(position: Result): number;
   /** The key of a pool, read from the pool. */
@@ -84,6 +110,14 @@ export interface DexAdapter {
   /** Static call of the swap (expected output). */
   swapStatic(router: Contract, input: SwapInput, from: string): Promise<bigint>;
   quote(quoter: Contract, input: QuoteInput, from: string): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint }>;
+}
+
+async function v3PoolOf(factory: Contract, tokenA: string, tokenB: string, key: number): Promise<string> {
+  return getAddress(await factory.getPool(tokenA, tokenB, key));
+}
+
+function v3Pool(address: string, provider: Provider): PoolContract {
+  return new Contract(address, COMMON_POOL_ABI, provider) as unknown as PoolContract;
 }
 
 const aeroNpm = new Interface(POSITION_MANAGER_ABI);
@@ -130,6 +164,8 @@ export const AERO_ADAPTER: DexAdapter = {
   routerAbi: ROUTER_ABI,
   quoterAbi: QUOTER_ABI,
   gauges: true,
+  poolOf: v3PoolOf,
+  pool: v3Pool,
   positionKey: (position) => Number(position.tickSpacing),
   poolKey: async (pool, provider) => Number(await new Contract(pool, POOL_ABI, provider).tickSpacing()),
   keys: async (factory) => ((await factory.tickSpacings()) as bigint[]).map(Number),
@@ -205,6 +241,8 @@ function feeKeyedAdapter(
     routerAbi: router.abi,
     quoterAbi: UNISWAP_QUOTER_ABI,
     gauges: false,
+    poolOf: v3PoolOf,
+    pool: v3Pool,
     positionKey: (position) => Number(position.fee),
     poolKey: async (pool, provider) => Number(await new Contract(pool, POOL_ABI, provider).fee()),
     keys: (factory) => enabledFees(factory, tiers),
@@ -254,6 +292,119 @@ export const SUSHI_V3_ADAPTER: DexAdapter = feeKeyedAdapter('sushi-v3', 'SushiSw
   staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
 });
 
+const algebraNpm = new Interface(ALGEBRA_POSITION_MANAGER_ABI);
+const algebraRouter = new Interface(ALGEBRA_ROUTER_ABI);
+
+/**
+ * An Algebra pool behind the names of a Uniswap V3 pool: globalState holds price, tick and the current fee (Camelot:
+ * the fee of the swap token0 → token1 first, the other direction after it), totalFeeGrowth is the fee growth.
+ */
+function algebraPool(address: string, provider: Provider): PoolContract {
+  const pool = new Contract(address, ALGEBRA_POOL_ABI, provider);
+  const state = () => pool.globalState() as Promise<{ price: bigint; tick: bigint; fee: bigint }>;
+  return {
+    slot0: async () => {
+      const { price, tick } = await state();
+      return { sqrtPriceX96: price, tick };
+    },
+    fee: async () => (await state()).fee,
+    liquidity: () => pool.liquidity(),
+    token0: () => pool.token0(),
+    token1: () => pool.token1(),
+    tickSpacing: () => pool.tickSpacing(),
+    feeGrowthGlobal0X128: () => pool.totalFeeGrowth0Token(),
+    feeGrowthGlobal1X128: () => pool.totalFeeGrowth1Token(),
+  };
+}
+
+function algebraMintParams(input: MintInput) {
+  return {
+    token0: input.token0,
+    token1: input.token1,
+    tickLower: input.tickLower,
+    tickUpper: input.tickUpper,
+    amount0Desired: input.amount0Desired,
+    amount1Desired: input.amount1Desired,
+    amount0Min: input.amount0Min,
+    amount1Min: input.amount1Min,
+    recipient: input.recipient,
+    deadline: input.deadline,
+  };
+}
+
+function algebraSwapParams(input: SwapInput) {
+  return {
+    tokenIn: input.tokenIn,
+    tokenOut: input.tokenOut,
+    recipient: input.recipient,
+    deadline: input.deadline,
+    amountIn: input.amountIn,
+    amountOutMinimum: input.amountOutMinimum,
+    limitSqrtPrice: 0n,
+  };
+}
+
+/**
+ * Algebra (QuickSwap V3, Camelot V3): one pool per pair with a dynamic fee, no gauges. Its quoter gives no price
+ * after the swap: like Uniswap V4's, a second quote for 0.1 % more gives the marginal price at the end of the swap
+ * (the estimate from the liquidity in range where that is too coarse).
+ */
+function algebraAdapter(id: DexId, name: string): DexAdapter {
+  return {
+    id,
+    name,
+    positionManagerAbi: ALGEBRA_POSITION_MANAGER_ABI,
+    factoryAbi: ALGEBRA_FACTORY_ABI,
+    routerAbi: ALGEBRA_ROUTER_ABI,
+    quoterAbi: ALGEBRA_QUOTER_ABI,
+    gauges: false,
+    onePoolPerPair: true,
+    poolOf: async (factory, tokenA, tokenB) => getAddress(await factory.poolByPair(tokenA, tokenB)),
+    pool: algebraPool,
+    positionKey: () => 0,
+    poolKey: async () => 0,
+    keys: async () => [0],
+    gaugeOf: async () => ZeroAddress,
+    mintData: (input) => algebraNpm.encodeFunctionData('mint', [algebraMintParams(input)]),
+    mintStatic: async (npm, input, from) => {
+      const result = await npm.mint.staticCall(algebraMintParams(input), { from });
+      return { amount0: result.amount0 as bigint, amount1: result.amount1 as bigint };
+    },
+    swapData: (input) => algebraRouter.encodeFunctionData('exactInputSingle', [algebraSwapParams(input)]),
+    swapStatic: async (router, input, from) => (await router.exactInputSingle.staticCall(algebraSwapParams(input), { from })) as bigint,
+    quote: async (quoter, input, from) => {
+      const quoteOf = (amount: bigint) =>
+        quoter.quoteExactInputSingle
+          .staticCall(input.tokenIn, input.tokenOut, amount, 0n, { from })
+          .then((result: { amountOut: bigint; fee: bigint }) => result);
+      const pool = algebraPool(input.pool, quoter.runner as Provider);
+      const extra = input.amountIn / MARGINAL_PART > 0n ? input.amountIn / MARGINAL_PART : 1n;
+      const [quoted, slot0, liquidity, more] = await Promise.all([
+        quoteOf(input.amountIn),
+        pool.slot0(),
+        pool.liquidity(),
+        // a second quote that fails (too little liquidity for more) leaves the estimate from the liquidity in range
+        quoteOf(input.amountIn + extra).catch(() => undefined),
+      ]);
+      const zeroForOne = BigInt(input.tokenIn) < BigInt(input.tokenOut);
+      const marginal =
+        more === undefined
+          ? undefined
+          : marginalPriceAfter(slot0.sqrtPriceX96, zeroForOne, extra, more.amountOut - quoted.amountOut, Number(quoted.fee));
+      return {
+        amountOut: quoted.amountOut,
+        sqrtPriceX96After: marginal ?? priceAfter(slot0.sqrtPriceX96, liquidity, zeroForOne, quoted.amountOut),
+      };
+    },
+  };
+}
+
+/** QuickSwap V3 on Polygon (Algebra 1.0). */
+export const QUICKSWAP_V3_ADAPTER: DexAdapter = algebraAdapter('quickswap-v3', 'QuickSwap V3');
+
+/** Camelot V3 on Arbitrum (Algebra 1.9: tick spacing per pool, fees by direction). */
+export const CAMELOT_V3_ADAPTER: DexAdapter = algebraAdapter('camelot-v3', 'Camelot V3');
+
 function v4Only(what: string): never {
   throw new Error(`Uniswap V4: ${what} läuft über src/uniswap-v4.ts, nicht über den V3-Adapter.`);
 }
@@ -270,6 +421,8 @@ export const UNISWAP_V4_ADAPTER: DexAdapter = {
   routerAbi: UNIVERSAL_ROUTER_ABI,
   quoterAbi: V4_QUOTER_ABI,
   gauges: false,
+  poolOf: async () => v4Only('poolOf'),
+  pool: () => v4Only('pool'),
   positionKey: () => v4Only('positionKey'),
   poolKey: async () => v4Only('poolKey'),
   keys: async () => v4Only('keys'),
@@ -294,6 +447,10 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return SUSHI_V3_ADAPTER;
     case 'uniswap-v4':
       return UNISWAP_V4_ADAPTER;
+    case 'quickswap-v3':
+      return QUICKSWAP_V3_ADAPTER;
+    case 'camelot-v3':
+      return CAMELOT_V3_ADAPTER;
     default:
       throw new Error(`Unbekannter DEX ${String(id)}`);
   }

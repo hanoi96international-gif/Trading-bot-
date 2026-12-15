@@ -1669,9 +1669,16 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('Uniswap V4', async () => (await text()).includes('Pools ohne Hook'), 10);
   assert.ok((await text()).includes('Permit2') && (await text()).includes('Vorhandene Uniswap V4-Position hinzufügen'), await text());
   await shot('23b-dexe-uniswap-v4');
+  // Algebra DEXes (one pool per pair, dynamic fee)
+  await page.locator('.dex-picker').getByRole('button', { name: 'Camelot V3' }).click();
+  await until('Camelot', async () => (await text()).includes('app.camelot.exchange') && (await text()).includes('Algebra'), 10);
+  assert.ok((await text()).includes('Arbitrum'), 'Camelot auf Arbitrum');
+  await page.locator('.dex-picker').getByRole('button', { name: 'QuickSwap V3' }).click();
+  await until('QuickSwap', async () => (await text()).includes('quickswap.exchange') && (await text()).includes('Polygon'), 10);
+  await shot('23c-dexe-quickswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
   await until('Uniswap', async () => (await text()).includes('app.uniswap.org') && !(await text()).includes('Pools ohne Hook'), 10);
-  ok('Reiter DEXe: Uniswap V3 und V4, PancakeSwap V3 und SushiSwap V3 zur Auswahl');
+  ok('Reiter DEXe: Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3 und Camelot V3 zur Auswahl');
 }
 
 // ================================================================== bridge with Relay (played)
@@ -1812,6 +1819,8 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   await until('700 im Vault', async () => /700/.test(await mine.innerText().catch(() => '')), 60);
   await mine.getByRole('button', { name: 'Abheben' }).click();
   dialog = page.locator('.dialog', { hasText: 'Abheben · Steakhouse USDC' });
+  await dialog.getByText(/Im Vault: 700/).waitFor();
+  await dialog.locator('label.switch', { hasText: 'Alles abheben' }).click();
   await dialog.getByLabel('Betrag', { exact: true }).fill('50');
   await dialog.getByRole('button', { name: 'Weiter' }).click();
   await dialog.getByText(/sperrt das Abheben nach dem Einzahlen noch bis/).waitFor();
@@ -1821,6 +1830,8 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   await provider.send('evm_mine', []);
   await mine.getByRole('button', { name: 'Abheben' }).click();
   dialog = page.locator('.dialog', { hasText: 'Abheben · Steakhouse USDC' });
+  await dialog.getByText(/Im Vault: 700/).waitFor();
+  await dialog.locator('label.switch', { hasText: 'Alles abheben' }).click();
   await dialog.getByLabel('Betrag', { exact: true }).fill('50');
   await dialog.getByRole('button', { name: 'Weiter' }).click();
   const after = page.locator('.dialog', { hasText: 'Aus dem Vault abheben?' });

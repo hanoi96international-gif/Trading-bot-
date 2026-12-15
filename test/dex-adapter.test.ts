@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AbiCoder, Interface, id } from 'ethers';
-import { PANCAKE_ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI, UNISWAP_ROUTER_ABI } from '../src/abis.ts';
+import { AbiCoder, Contract, Interface, id } from 'ethers';
+import {
+  ALGEBRA_POSITION_MANAGER_ABI,
+  ALGEBRA_QUOTER_ABI,
+  ALGEBRA_ROUTER_ABI,
+  PANCAKE_ROUTER_ABI,
+  UNISWAP_POSITION_MANAGER_ABI,
+  UNISWAP_ROUTER_ABI,
+} from '../src/abis.ts';
 import { FeeGrowthReader } from '../src/apr.ts';
 import { PostRpcProvider } from '../src/app/platform.ts';
-import { AERO_ADAPTER, PANCAKE_V3_ADAPTER, UNISWAP_V3_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
-import { dexChainIds, dexContracts } from '../src/dexes.ts';
+import { AERO_ADAPTER, CAMELOT_V3_ADAPTER, PANCAKE_V3_ADAPTER, QUICKSWAP_V3_ADAPTER, UNISWAP_V3_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
+import { BOT_DEX_IDS, dexChainIds, dexContracts, onePoolPerPair } from '../src/dexes.ts';
+import { keyLabel } from '../src/app/trader.ts';
+import { findPool } from '../src/pools.ts';
 
 const A = '0x00000000000000000000000000000000000000a1';
 const B = '0x00000000000000000000000000000000000000b2';
@@ -154,6 +163,92 @@ test('fee APR of pools without tapes: from the growth of feeGrowthGlobal, only a
     assert.ok(Math.abs(rates.fees1PerSecond! - 1000) < 1e-9, `fees1 ${rates.fees1PerSecond}`);
     assert.equal(rates.feeWindow, 600);
     assert.equal(rates.stakedLiquidity, 0);
+  } finally {
+    provider.destroy();
+  }
+});
+
+test('Algebra (QuickSwap V3, Camelot V3): one pool per pair, mint and swap without fee, globalState as slot0', async () => {
+  assert.equal(dexAdapter('quickswap-v3'), QUICKSWAP_V3_ADAPTER);
+  assert.equal(dexAdapter('camelot-v3'), CAMELOT_V3_ADAPTER);
+  assert.ok(BOT_DEX_IDS.includes('quickswap-v3') && BOT_DEX_IDS.includes('camelot-v3'));
+  assert.deepEqual(dexChainIds('quickswap-v3'), ['137']);
+  assert.deepEqual(dexChainIds('camelot-v3'), ['42161']);
+  assert.ok(onePoolPerPair('camelot-v3') && !onePoolPerPair('uniswap-v3'));
+  assert.equal(keyLabel('quickswap-v3', 0), 'dyn. Gebühr');
+  assert.deepEqual(await QUICKSWAP_V3_ADAPTER.keys({} as never), [0]);
+  assert.equal(QUICKSWAP_V3_ADAPTER.positionKey({ fee: 500n } as never), 0);
+  // the pool finder matches a managed Algebra position whatever fee it shows
+  const finder = [{ bot: 'camelot-v3', chainId: '42161', tokens: [A, B], fee: 3000 }];
+  assert.ok(findPool(finder as never, { dex: 'camelot-v3', chainId: '42161', tokens: [A, B], fee: 0 }));
+
+  const mint = new Interface(ALGEBRA_POSITION_MANAGER_ABI).parseTransaction({
+    data: QUICKSWAP_V3_ADAPTER.mintData({
+      token0: A,
+      token1: B,
+      key: 0,
+      tickLower: -120,
+      tickUpper: 60,
+      amount0Desired: 5n,
+      amount1Desired: 6n,
+      amount0Min: 1n,
+      amount1Min: 2n,
+      recipient: ME,
+      deadline: 1234n,
+    }),
+  })!;
+  assert.equal(mint.signature, 'mint((address,address,int24,int24,uint256,uint256,uint256,uint256,address,uint256))');
+  assert.equal(mint.args[0].tickLower, -120n);
+  assert.equal(mint.args[0].deadline, 1234n);
+
+  const swap = new Interface(ALGEBRA_ROUTER_ABI).parseTransaction({
+    data: CAMELOT_V3_ADAPTER.swapData({ tokenIn: A, tokenOut: B, key: 0, recipient: ME, deadline: 999n, amountIn: 10n, amountOutMinimum: 9n }),
+  })!;
+  assert.equal(swap.signature, 'exactInputSingle((address,address,address,uint256,uint256,uint256,uint160))');
+  assert.equal(swap.args[0].deadline, 999n, 'the deadline protects the swap');
+  assert.equal(swap.args[0].amountOutMinimum, 9n);
+  assert.equal(swap.args[0].limitSqrtPrice, 0n);
+
+  // a fake Algebra pool and quoter behind a provider: price 1 (sqrtPriceX96 = 2^96), tick 0, fee 0.05 %
+  const coder = AbiCoder.defaultAbiCoder();
+  const Q96 = 2n ** 96n;
+  const quoter = new Interface(ALGEBRA_QUOTER_ABI);
+  const provider = new PostRpcProvider(
+    'https://rpc.example',
+    async (_url, body) => {
+      const { id: requestId, params } = JSON.parse(body) as { id: number; params: { data: string }[] };
+      const data = params[0]!.data;
+      const selector = data.slice(0, 10);
+      let value: string;
+      if (selector === id('globalState()').slice(0, 10)) value = coder.encode(['uint160', 'int24', 'uint16', 'uint16', 'uint16', 'uint8', 'bool'], [Q96, 0, 500, 0, 0, 0, true]);
+      else if (selector === id('liquidity()').slice(0, 10)) value = coder.encode(['uint128'], [10n ** 24n]);
+      else if (selector === id('totalFeeGrowth0Token()').slice(0, 10)) value = coder.encode(['uint256'], [7n]);
+      else if (selector === quoter.getFunction('quoteExactInputSingle')!.selector) {
+        // the output of an amount in a pool of constant price 0.98 after the fee (a marginal rate of 0.98)
+        const amountIn = quoter.decodeFunctionData('quoteExactInputSingle', data)[2] as bigint;
+        value = coder.encode(['uint256', 'uint16'], [(amountIn * 98n) / 100n, 500]);
+      } else throw new Error(`unexpected call ${selector}`);
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, result: value }) };
+    },
+    1n,
+    { batchCalls: false },
+  );
+  try {
+    const pool = QUICKSWAP_V3_ADAPTER.pool(A, provider);
+    const slot0 = await pool.slot0();
+    assert.equal(slot0.sqrtPriceX96, Q96);
+    assert.equal(slot0.tick, 0n);
+    assert.equal(await pool.fee(), 500n);
+    assert.equal(await pool.feeGrowthGlobal0X128(), 7n);
+    const quote = await QUICKSWAP_V3_ADAPTER.quote(
+      new Contract(B, ALGEBRA_QUOTER_ABI, provider),
+      { pool: A, tokenIn: A, tokenOut: B, key: 0, amountIn: 10n ** 18n },
+      ME,
+    );
+    assert.equal(quote.amountOut, 98n * 10n ** 16n);
+    // marginal price before the fee: 0.98 / (1 - 0.0005) ≈ 0.98049 token1 per token0, so sqrtPrice ≈ 0.99020
+    const sqrt = Number(quote.sqrtPriceX96After) / 2 ** 96;
+    assert.ok(Math.abs(sqrt * sqrt - 0.98 / 0.9995) < 1e-4, `price after ${sqrt * sqrt}`);
   } finally {
     provider.destroy();
   }

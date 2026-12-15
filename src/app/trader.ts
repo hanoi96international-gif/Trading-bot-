@@ -3,10 +3,10 @@
 // nothing is signed before the user confirmed it (and, with the app lock, gave the fingerprint or PIN). Every swap
 // and mint carries a minimum the chain enforces, approvals are for the amount needed only.
 import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
-import { COMMON_POOL_ABI, ERC20_ABI, GAUGE_ABI } from '../abis.ts';
+import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, isV3Style } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
+import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, onePoolPerPair } from '../dexes.ts';
 import {
   applySlippage,
   depositMinimums,
@@ -472,9 +472,9 @@ export class Trader {
       return Promise.all(
         keys.map(async (key) => {
           try {
-            const pool = getAddress(await factory.getPool(tokenIn, tokenOut, key));
+            const pool = await adapter.poolOf(factory, tokenIn, tokenOut, key);
             if (pool === ZeroAddress) return undefined;
-            if ((await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) === 0n) return undefined;
+            if ((await adapter.pool(pool, provider).liquidity()) === 0n) return undefined;
             const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
             return { dex, pool, key, amountOut };
           } catch {
@@ -574,21 +574,21 @@ export class Trader {
     const provider = this.wallet.provider(chainId);
     const adapter = dexAdapter(dex);
     const factory = new Contract(getAddress(await new Contract(positionManager, NPM_FACTORY_ABI, provider).factory()), adapter.factoryAbi, provider);
-    const wanted = dex === 'aero' ? target.tickSpacing : target.fee;
+    const wanted = adapter.onePoolPerPair ? 0 : dex === 'aero' ? target.tickSpacing : target.fee;
     const keys = wanted !== undefined ? [wanted] : await adapter.keys(factory);
     // without a known key: the pool of the pair with the most liquidity
     const pools = await Promise.all(
       keys.map(async (key) => {
-        const pool = getAddress(await factory.getPool(target.tokens[0], target.tokens[1], key));
+        const pool = await adapter.poolOf(factory, target.tokens[0], target.tokens[1], key);
         if (pool === ZeroAddress) return undefined;
-        const liquidity = (await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) as bigint;
+        const liquidity = await adapter.pool(pool, provider).liquidity();
         return { pool, key, liquidity };
       }),
     );
     let found: { pool: string; key: number; liquidity: bigint } | undefined;
     for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
     if (!found) throw new TradeError('Den Pool gibt es auf der Chain nicht (mehr).');
-    const poolContract = new Contract(found.pool, COMMON_POOL_ABI, provider);
+    const poolContract = adapter.pool(found.pool, provider);
     const [slot0, fee, spacing, address0, address1] = await Promise.all([
       poolContract.slot0(),
       poolContract.fee(),
@@ -939,7 +939,7 @@ export class Trader {
       deadline: await this.deadline(chainId),
     };
     let expected: { amount0: bigint; amount1: bigint };
-    const slot0 = new Contract(info.pool, COMMON_POOL_ABI, this.wallet.provider(chainId)).slot0() as Promise<{ sqrtPriceX96: bigint }>;
+    const slot0 = adapter.pool(info.pool, this.wallet.provider(chainId)).slot0();
     try {
       expected = await adapter.mintStatic(npm, params, me);
     } catch (error) {
@@ -1116,8 +1116,9 @@ export class Trader {
   }
 }
 
-/** "0.3 %" for a fee tier, "CL100" for a tick spacing. */
+/** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
 export function keyLabel(dex: DexId, key: number): string {
+  if (onePoolPerPair(dex)) return 'dyn. Gebühr';
   return dex === 'aero' ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
 }
 

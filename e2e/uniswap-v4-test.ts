@@ -6,6 +6,8 @@
 // V2: compound of that position (fees in WETH and USDC)
 // V3: plain ERC-20 pool, price falls below the range, rebalance in the process
 // V4: status with POSITION_ID shows the plan; POOL_ADRESSE alone is refused with a clear text
+// V5: the app's trades (swap, „Im Bot anlegen“) in V4 pools
+// V6: pools with a hook: one without rights to change amounts is managed, one with "returns delta" rights refused
 // Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap-v4
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -583,6 +585,71 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
   const lines: string[] = [];
   const bot = await inProcessBot('V5', KEYS[6]!, { ZUSTAND_DATEI: join(WORK, 'v5.json'), POSITION_ID: created.tokenId }, lines);
   assert.equal(bot.status().position?.feeTier, 3000);
+}
+
+// ================================================================== V6: pools with a hook
+console.log('\n=== V6: Pools mit Hook: ohne Rechte an den Beträgen verwaltet, mit Delta-Rechten abgelehnt ===');
+{
+  // A hook answers every call with its selector and zeros (96 bytes: enough for beforeSwap, which wants exactly
+  // that). Its permissions are the lowest 14 bits of its address: 0x0AC0 = before add and remove liquidity, before
+  // and after swap, no "returns delta" rights; 0x0AC4 adds the right to change the amounts of a swap.
+  const hookCode = '0x60003560e01c60e01b60005260606000f3';
+  const hookOk = getAddress('0x1000000000000000000000000000000000000ac0');
+  const hookDelta = getAddress('0x1000000000000000000000000000000000000ac4');
+  for (const hook of [hookOk, hookDelta]) await provider.send('anvil_setCode', [hook, hookCode]);
+  const keyH = pairKey(usdcAddress, otherAddress, 3000, 60, hookOk);
+  const keyD = pairKey(usdcAddress, otherAddress, 3000, 60, hookDelta);
+  const usdcIs0 = getAddress(keyH.currency0) === usdcAddress;
+  for (const key of [keyH, keyD]) {
+    await (
+      await poolManager.connect(deployer).getFunction('initialize')(keyTuple(key), sqrtPriceFor(usdcIs0 ? 0.5 * 10 ** (18 - 6) : 2 * 10 ** (6 - 18)))
+    ).wait();
+  }
+  const start = await tick(keyH);
+  const [w0, w1] = usdcIs0 ? [usdc('2000000'), eth('1000000')] : [eth('1000000'), usdc('2000000')];
+  await mintPosition(lp, keyH, Math.floor((start - 20_000) / 60) * 60, Math.floor((start + 20_000) / 60) * 60, w0, w1);
+  const botH = new TestWallet(KEYS[5]!, provider);
+  await (await usdcToken.mint(botH.address, usdc('50000'))).wait();
+  await (await otherToken.mint(botH.address, eth('10000'))).wait();
+  const base = Math.floor(start / 60) * 60;
+  const [a0, a1] = usdcIs0 ? [usdc('2000'), eth('1000')] : [eth('1000'), usdc('2000')];
+  const id = await mintPosition(botH, keyH, base - 300, base + 300, a0, a1);
+  const refused = await mintPosition(botH, keyD, base - 300, base + 300, a0 / 10n, a1 / 10n);
+  await revokeTestAllowances(botH, [usdcAddress, otherAddress]);
+  const foreign = [await balanceOf(keyH.currency0, botH.address), await balanceOf(keyH.currency1, botH.address)];
+  await moveTo(keyH, base + 300 + 120);
+
+  const file = join(WORK, 'v6.json');
+  const lines: string[] = [];
+  const bot = await inProcessBot('V6', KEYS[5]!, { ZUSTAND_DATEI: file, POSITION_ID: id.toString() }, lines);
+  for (let i = 0; i < 6; i++) {
+    await bot.tick();
+    const state = readState(file);
+    if (state.history.length === 1 && !state.rebalance) break;
+  }
+  const state = readState(file);
+  assert.equal(state.history.length, 1, 'ein Rebalance im Pool mit Hook');
+  const next = BigInt(state.tokenId!);
+  assert.notEqual(next, id);
+  const { poolKey } = await posm.getPoolAndPositionInfo(next);
+  assert.equal(getAddress(poolKey.hooks), hookOk, 'neue Position im selben Pool mit Hook');
+  const p = await positionOf(next);
+  const now = await tick(keyH);
+  assert.ok(p.tickLower <= now && now < p.tickUpper, 'neuer Bereich enthält den Preis');
+  const wallet = [await balanceOf(keyH.currency0, botH.address), await balanceOf(keyH.currency1, botH.address)];
+  assert.equal(wallet[0]! - foreign[0]!, BigInt(state.leftover0), 'Reste stimmen (token0)');
+  assert.equal(wallet[1]! - foreign[1]!, BigInt(state.leftover1), 'Reste stimmen (token1)');
+  assert.ok(lines.some((line) => line.includes('Hook') && line.includes('ohne Rechte')), 'Hinweis auf den Hook im Protokoll');
+  await assertNoStandingAllowances(botH.address, [usdcAddress, otherAddress]);
+
+  // a hook that may change amounts: refused with a clear text, nothing sent
+  const nonce = await provider.getTransactionCount(botH.address);
+  await assert.rejects(
+    inProcessBot('V6', KEYS[5]!, { ZUSTAND_DATEI: join(WORK, 'v6-delta.json'), POSITION_ID: refused.toString() }, []),
+    (error: Error) => /Hook/.test(error.message) && /Beträge/.test(error.message),
+  );
+  assert.equal(await provider.getTransactionCount(botH.address), nonce, 'nichts gesendet');
+  ok(`V6: Pool mit Hook ohne Rechte an den Beträgen rebalanced (#${id} -> #${next}), Hook mit Delta-Rechten abgelehnt (#${refused})`);
 }
 
 console.log(`\nAlle Uniswap-V4-Szenarien bestanden:\n${results.join('\n')}`);
