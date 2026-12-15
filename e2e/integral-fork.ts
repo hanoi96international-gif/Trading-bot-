@@ -260,7 +260,7 @@ const rewardBefore = (await erc20(reward).balanceOf(bot.address)) as bigint;
 
 const stateFile = join(WORK, 'fork.json');
 /** The bot's start command on the fork (TESTMODUS ja: it only observes). */
-function startBot(tokenId: bigint, testMode: 'ja' | 'nein') {
+function startBot(tokenId: bigint, testMode: 'ja' | 'nein', extra: Record<string, string> = {}) {
   const child = spawn(join(BOT, 'node_modules', '.bin', 'tsx'), ['src/index.ts'], {
     cwd: BOT,
     env: {
@@ -276,6 +276,7 @@ function startBot(tokenId: bigint, testMode: 'ja' | 'nein') {
       POSITION_ID: tokenId.toString(),
       ZUSTAND_DATEI: stateFile,
       ENV_DATEI: join(WORK, 'keine.env'),
+      ...extra,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -322,8 +323,9 @@ assert.ok(!run.output.includes('Quoter nicht verfügbar'), 'Quotes mit dem Quote
 const after = [await erc20(token0).balanceOf(bot.address), await erc20(token1).balanceOf(bot.address)] as bigint[];
 assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest token0 = Wallet-Änderung');
 assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest token1 = Wallet-Änderung');
-// the new position in range, observed: what the farm pays it (the fees of these pools go to the voters)
-const observe = startBot(next, 'ja');
+// the new position in range, observed: what the farm pays it (the fees of these pools go to the voters). The start
+// command keeps the first POSITION_ID, as the .env of a user does (another one would start a new state)
+const observe = startBot(id, 'ja');
 const watched = Date.now();
 while (!/APR jetzt/.test(observe.output) && observe.child.exitCode === null && Date.now() - watched < 120_000) {
   await new Promise((resolve) => setTimeout(resolve, 250));
@@ -337,9 +339,39 @@ assert.ok(aprMatch, `APR-Zeile lesbar: ${aprLine}`);
 const rewardApr = Number(aprMatch[1]!.replace(/\./g, '').replace(',', '.'));
 assert.ok(rewardApr > 0, `${symbol}-APR der neuen Position über 0 (${aprMatch[1]} %)`);
 if (await feesToVoters(poolAddress, provider)) assert.equal(aprMatch[2], '0', 'Gebühren gehen an die Voter: 0 %');
+// another hour in the farm, then the auto-compound: the rewards are collected without leaving the farm, swapped and
+// paid into the same position, which stays farmed (its liquidity changes inside the farm)
+await provider.send('evm_increaseTime', [3600]);
+await provider.send('evm_mine', []);
+const owed = await farming.earned(farm.key, next, bot.address);
+assert.ok(owed.reward > 0n, `${symbol} der neuen Position nach einer Stunde`);
+const liquidityBefore = (await npm.positions(next)).liquidity as bigint;
+const compound = startBot(id, 'nein', { AUTO_COMPOUND_STUNDEN: '0.001' });
+const compounded = Date.now();
+while (
+  !(readState()?.history.length === 2 && !readState()?.rebalance) &&
+  compound.child.exitCode === null &&
+  Date.now() - compounded < 300_000
+) {
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+compound.child.kill('SIGINT');
+assert.equal(await compound.exited, 0, 'Bot (Compound) beendet sauber');
+const afterCompound = readState()!;
+assert.equal(afterCompound.history.at(-1)?.kind, 'compound', 'Compound im Verlauf');
+assert.equal(afterCompound.tokenId, next.toString(), 'Compound behält die Position');
+assert.ok(await farming.isFarmed(next), 'Position nach dem Compound weiter in der Farm');
+assert.deepEqual(await farming.farmedKey(next), farm.key, 'dieselbe Farm');
+const liquidityAfter = (await npm.positions(next)).liquidity as bigint;
+assert.ok(liquidityAfter > liquidityBefore, 'Liquidität eingezahlt');
+assert.match(compound.output, new RegExp(`${symbol}-Rewards abholen \\(die Position bleibt in der Farm\\)`));
+assert.ok(!/aus der Farm nehmen/.test(compound.output), 'Compound verlässt die Farm nicht');
+assert.equal((await erc20(reward).balanceOf(bot.address)) as bigint, rewardBefore, `${symbol} getauscht`);
+assert.ok((await farming.earned(farm.key, next, bot.address)).reward < owed.reward, 'Rewards abgeholt');
 console.log(
   `\n✔ ${adapter.name}-Fork: Position #${id} -> #${next} im echten Pool, Adressen aus dexes.ts, aus der Farm geholt, ` +
     `${symbol} abgeholt und getauscht, neue Position wieder in der Farm (${symbol}-APR ${aprMatch[1]} %), ` +
-    `Rest ${state.leftover0} und ${state.leftover1} Einheiten`,
+    `Rest ${state.leftover0} und ${state.leftover1} Einheiten; Compound in der Farm: ${Number(owed.reward) / 1e18} ` +
+    `${symbol} abgeholt, Liquidität +${((Number(liquidityAfter) / Number(liquidityBefore) - 1) * 100).toFixed(2)} %`,
 );
 process.exit(0);

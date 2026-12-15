@@ -29,17 +29,14 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.12.0)
+## Stand und offene Punkte (15.12.2026, Version 1.13.0)
 
-**1.12.0** (versionCode 28) ist das aktuelle Release auf `main`. Es enthält efb8a22 („Warnungen beheben“) und
-**Pharaoh V3** (Session „Weiter mit der Übergabe“, siehe unten; der Nutzer hat danach den Keystore hochgeladen). Davor
-1.11.2 (versionCode 27, Commit 60d1a21). **Vor jedem Push auf main prüfen, ob main weitergelaufen
-ist** (`git merge-base --is-ancestor origin/main HEAD`).
-
-**In Arbeit (nur auf dem Branch `claude/funny-mccarthy-8qznlp`, nicht auf main, nicht released):** Blackhole CLMM und
-Thena Integral mit Farming, Ziel **Release 1.13.0** (versionCode 29). Aufträge: „Weiter“, „App Update bauen“, „Alles
-sichern“. Stand und die Schritte bis zum Release: Abschnitt „In Arbeit nach 1.12.0“ unten. Der Keystore liegt nur im
-Scratchpad der Session; eine neue Session braucht ihn erneut vom Nutzer.
+**1.13.0** (versionCode 29) ist das aktuelle Release auf `main`: **Blackhole CLMM** (Avalanche) und **Thena
+Integral** (BNB Chain) mit Farming (Aufträge „Weiter“, „App Update bauen“, „Alles sichern“, „App bauen“; Abschnitt
+„Blackhole CLMM und Thena Integral“ unten). Davor 1.12.0 (versionCode 28, Pharaoh V3 und efb8a22 „Warnungen
+beheben“) und 1.11.2 (versionCode 27, Commit 60d1a21). Alles ist gepusht. **Vor jedem Push auf main prüfen, ob main
+weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`). Der Keystore lag nur im Scratchpad der
+Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
 
 Verlauf dieser Session: 1.11.0 („Alles was offen ist umsetzen“), 1.11.1 (Rebalance hing im Hintergrund), 1.11.2
 (Frage mit Screenshot einer gestakten Aero-Position, volatiles Paar auf Base, ±1,5 %, frisch rebalanced: „Warum keine
@@ -149,7 +146,16 @@ publicnode und `api.avax.network` antworten mal mit Zeitüberschreitung bzw. Clo
 Nicht am Gerät und nicht mit einer echten Position geprüft. Pharaoh-ABIs stehen nicht im ABI-Snapshot (keine
 Kompilate); Selektoren gegen den Bytecode geprüft (`mint` 0x6d70c415, `getReward` 0xf5f8d365, Router 0xa026383e).
 
-### Offen nach 1.12.0
+### Offen nach 1.13.0
+
+- **1.13.0 am Handy prüfen** (nur der Nutzer): eine Blackhole- oder Thena-Position anlegen (Pool-Finder, „Im Bot
+  anlegen“, oder auf blackhole.xyz/thena.fi), Karte zeigt „In der Farm“ und offene BLACK/THE, Schalter „Aus der
+  Farm“/„In die Farm“, ein Rebalance holt sie aus der Farm, tauscht die Rewards und bringt die neue Position wieder
+  hinein. BLACK ist gerade sehr wenig wert (~0,13 Cent), der Ertrag in Dollar ist entsprechend klein.
+- Farming weiter (optional): Zwei-Schritt-Routen für den Reward-Tausch, Bonus-Rewards im APR, Thenas Pools ohne Farm
+  (eigener Deployer), weitere Algebra-Integral-DEXe.
+
+Aus 1.12.0 und davor:
 
 0. **Am Handy prüfen (nur der Nutzer):** Karte zeigt nach einem Rebalance „frei ab …“ statt 0 AERO; Protokoll auf
    „Mindest-Stakezeit … Warten kostet weniger“ bzw. „verfallen beim Rebalance (ca. … AERO)“ achten. Dem Nutzer wurde
@@ -159,12 +165,12 @@ Kompilate); Selektoren gegen den Bytecode geprüft (`mint` 0x6d70c415, `getRewar
 2. **1.12.0 am Handy prüfen** (nur der Nutzer, Release ist draußen): Pharaoh-Position anlegen (Pool-Finder oder phar.gg), Karte zeigt „Offene
    Gebühren und PHAR-Rewards“, Rebalance holt die PHAR ab („PHAR-Rewards erhalten“, „PHAR getauscht“).
 3. Weiter mit der Liste „Offen, in dieser Reihenfolge“ (unter 1.11.0); Pharaoh aus Punkt 3 ist erledigt, Blackhole
-   CLMM und Thena Integral sind umgesetzt (Release 1.13.0 steht aus, siehe nächster Abschnitt).
+   CLMM und Thena Integral sind mit 1.13.0 erledigt.
 4. Pharaoh weiter (optional): APR der PHAR-Rewards an der Position messen (heute nur Gebühren, Hinweis auf den
    Pool-Finder); andere Reward-Token des Gauges (xPHAR, Anreize in WAVAX/USDC/sAVAX …) abholen; den Pool im Finder
    über die Adresse zuordnen statt nur über das Paar.
 
-### In Arbeit nach 1.12.0: Blackhole CLMM und Thena Integral (umgesetzt, nicht released, Stand 15.12.2026)
+### Blackhole CLMM und Thena Integral (Release 1.13.0)
 
 Auftrag „Weiter“ (Punkt 3 der Liste unter 1.11.0), dann „App Update bauen“ (Ziel: Release **1.13.0**, versionCode
 29) und „Alles sofort sichern und Übergabe aktualisieren“. Altes Aerodrome/Velodrome Slipstream verworfen: Die Gauges der
@@ -173,7 +179,7 @@ Nach Ertrag der LPs (TVL × APY bei DefiLlama) kommen auf den Chains der App zue
 BLACK-Rewards, z. B. WAVAX/USDC CL200 mit ~260 Tsd. $ TVL) und **Thena Integral** (BSC, THE-Rewards). Beide laufen
 auf **Algebra Integral 1.2** mit **Eternal Farming**.
 
-**Umgesetzt** (Commit 789a6d4 auf dem Branch, dazu diese Übergabe):
+**Umgesetzt** (Commits 789a6d4 und folgende, Release 1.13.0):
 
 - `src/dexes.ts`: `blackhole-clmm` (Avalanche) und `thena-integral` (BSC), `DexInfo.farming` (Symbol „BLACK“/„THE“),
   `DexContracts.bonusRewardToken` (Thena: WBNB), `farmingDex(dex)`. Blackhole in `keyedByTickSpacing` (CL1/CL50/
@@ -219,14 +225,11 @@ auf **Algebra Integral 1.2** mit **Eternal Farming**.
 - `FORK_CHAIN=43114 FORK_DEAL=1 FORK_DEXES=blackhole-clmm npm run fork:anlegen`: Der Trader legt 300 USDC an und
   bringt sie in die Farm (Rest ≈ 0).
 
-**Bis zum Release 1.13.0 noch offen**, in dieser Reihenfolge:
-
-1. `FORK_CHAIN=56 FORK_DEXES=thena-integral npm run fork:anlegen` (Ziel eingetragen, noch nicht gelaufen).
-2. `npm run e2e` (Aero; der Rebalancer-Kern ist geändert), `e2e:uniswap`, `e2e:pharaoh-fork`, `npm run test:app`,
-   `assembleRelease`/`lintRelease` mit `-Xlint:all` (0 Warnungen).
-3. README: Abschnitt zu den DEXen (Blackhole, Thena, Farming) und die Zeile `DEX` beim Rechner-Bot.
-4. Release 1.13.0 nach „Bauen, testen, veröffentlichen“ (Keystore vom Nutzer, Zertifikat prüfen), dann diese Übergabe
-   auf „released“ umstellen.
+- `FORK_CHAIN=56 npm run fork:anlegen` mit Thena (`FORK_DEXES=thena-integral`): 3 BNB → USDT, Position mit 300 USDT
+  (USDT/WBNB, ±5 %) in der Farm, Rest ≈ 0,09 USDT.
+- Für das Release: `npm run e2e` (Aero, A–I, S, T, L), `npm run test:app`, `assembleRelease`/`lintRelease` mit
+  `-Xlint:all` (0 Lint-Hinweise, 0 javac-Warnungen), signiert, Zertifikat geprüft. README mit Abschnitt „Blackhole
+  CLMM und Thena Integral“. Nicht am Gerät geprüft.
 
 **Beobachtungen und spätere Punkte:**
 
@@ -407,8 +410,8 @@ des Nutzers auf die Rückfrage in allen drei Deutungen umgesetzt (Verlauf, defil
    1.10.0 Vaults, „Zum Pool“, Uniswap V3 auf Robinhood Chain; aus 1.9.x Rebalance-Protokoll, V4, Multicall.
 2. **Relay-Schlüssel vor dem 23.2.2027** (nur der Nutzer): bei relay.link beantragen, unter Optionen → „Bridge
    (Relay)“ eintragen. `/quote/v3` ist nur mit dem Fixture-Format getestet.
-3. **Weitere DEXe:** ~~Pharaoh V3~~ (erledigt), ~~Thena Integral, Blackhole CLMM~~ (umgesetzt, Release 1.13.0
-   offen, siehe oben); andere Algebra-Integral-DEXe; Trader Joe (Liquidity Book, ganz anderes Modell).
+3. **Weitere DEXe:** ~~Pharaoh V3~~ (erledigt), ~~Thena Integral, Blackhole CLMM~~ (released
+   in 1.13.0); andere Algebra-Integral-DEXe; Trader Joe (Liquidity Book, ganz anderes Modell).
    Aerodrome/Velodrome alt ist verworfen (Gauges tot). Farming-Rewards von QuickSwap/Camelot holt der Bot nicht ab.
 4. **Uniswap V4 weiter:** ETH/WETH-Pools, Permit2-Signaturen statt Freigabe-Transaktionen, Positionssuche über einen
    Indexer; im Pool-Finder V4-Pools mit Hook (DefiLlama nennt die Hook-Adresse nicht, man müsste sie über den Pool
@@ -942,14 +945,15 @@ yes | ./cmdline-tools/latest/bin/sdkmanager --sdk_root=$PWD "platforms;android-3
 echo "sdk.dir=$S/android-sdk" > <repo>/android/local.properties     # gitignored
 
 # Maven Central über repo1.maven.org (Gradle-Init-Skript, nur im Scratchpad)
+# Reihenfolge: Googles Spiegel zuerst, dann google() (androidx), repo1 nur als letzter Ausweg. Steht repo1 vor
+# google(), bricht Gradle bei einem 429 von repo1 für androidx-Artefakte ab, statt google() zu fragen.
 cat > $S/maven-mirror.gradle <<'EOF'
 settingsEvaluated { settings ->
     [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories].each { repos ->
         repos.removeIf { it instanceof MavenArtifactRepository && it.url.toString().contains('repo.maven.apache.org') }
-        def central = repos.maven { url 'https://repo1.maven.org/maven2/' }
-        repos.remove(central); repos.addFirst(central)
         def mirror = repos.maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         repos.remove(mirror); repos.addFirst(mirror)
+        repos.maven { url 'https://repo1.maven.org/maven2/' }
     }
 }
 EOF

@@ -1,14 +1,14 @@
 {
-  "versionCode": 28,
-  "versionName": "1.12.0",
-  "apk": "aero-bot-1.12.0.apk",
-  "size": 2233327,
-  "sha256": "06ed54e2e1f21ba3ced8ccdccea5aedb52e68dc85e85213521963efb9e62d8a3",
+  "versionCode": 29,
+  "versionName": "1.13.0",
+  "apk": "aero-bot-1.13.0.apk",
+  "size": 2240895,
+  "sha256": "226398537b228b70301c6272bcba7bd382491102a965c91666a922b5cce6f6de",
   "minSdk": 26,
   "notes": [
-    "Pharaoh V3 auf Avalanche: Rebalance und Compound, PHAR-Rewards werden ohne Staken abgeholt, getauscht und wieder eingezahlt",
-    "Pool-Finder, Anlegen und Browser-Wallet (phar.gg) mit Pharaoh",
-    "Rewards-Tausch überspringt Pools ohne Liquidität",
-    "Keine Build-Warnungen mehr"
+    "Blackhole CLMM auf Avalanche und Thena Integral auf BNB Chain: Rebalance, Compound und Position anlegen mit Farming (BLACK- bzw. THE-Rewards)",
+    "Beim Farmen bleibt die Position im Wallet; der Bot holt sie zum Rebalance aus der Farm, holt die Rewards ab, tauscht sie und bringt die neue Position wieder in die Farm",
+    "APR direkt aus der Farm; Gebühren 0 %, wenn der Pool sie ganz an die Voter gibt",
+    "Pool-Finder, Browser-Wallet (blackhole.xyz, thena.fi) und Preise mit beiden DEXen"
   ]
 }
