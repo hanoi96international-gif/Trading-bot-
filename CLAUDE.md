@@ -73,9 +73,13 @@ schneller. Funktion und Oberfläche sind unverändert.
   | Nach 1 min | 57 | 17 |
   | Nach Ablauf der Preise | 538 | 35 |
 
-  Im App-Test: „Lesende Aufrufe gebündelt: … in … Multicall3-Anfragen, … einzeln“.
+  Im App-Test: „Lesende Aufrufe gebündelt: 2300 in 415 Multicall3-Anfragen, 363 einzeln“.
 - **Tests:** `test/multicall.test.ts` (6) und `test/prices.test.ts` (3). `e2e/app-test.ts` setzt Multicall3 per
   `anvil_setCode` (`e2e/multicall3.runtime.hex`, Code von Base) und prüft, dass gebündelt wird.
+
+Tests für 1.9.1 (alle grün, auf dem endgültigen Stand): `npm test` (141), `tsc`, `npm run e2e` (A–I, S, T),
+`e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4` (V1–V5), `e2e:uniswap-v4-fork`, `npm run test:app`
+(74 ✔), `assembleRelease`/`lintRelease` (0 Fehler, 4 Warnungen), Zertifikat geprüft. Nicht am Gerät geprüft.
 
 Davor **1.9.0** (versionCode 20): Offen #3 aus 1.8.0, **Uniswap V4 im Bot**, dazu die Update-Suche über den neuesten Commit.
 Auftrag des Nutzers: „Alles perfekt implementieren und optimieren“.

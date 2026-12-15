@@ -1,15 +1,13 @@
 {
-  "versionCode": 20,
-  "versionName": "1.9.0",
-  "apk": "aero-bot-1.9.0.apk",
-  "size": 2205079,
-  "sha256": "4e4c5827c3b857f244c6ade1deeffdf1eab52dbd1ebf5e17803fd91f8a1fda70",
+  "versionCode": 21,
+  "versionName": "1.9.1",
+  "apk": "aero-bot-1.9.1.apk",
+  "size": 2207263,
+  "sha256": "888f36fdd7dbe01a736f7da4adc542fdcd53b3c5faf352280caa457a4521a026",
   "minSdk": 26,
   "notes": [
-    "Uniswap V4: Der Bot rebalanced und compoundet V4-Positionen (Pools ohne Hook, natives ETH, Freigaben über Permit2)",
-    "Im Bot anlegen, Tauschen und Zap direkt in Uniswap-V4-Pools",
-    "Vorhandene V4-Positionen werden gefunden oder per Nummer hinzugefügt",
-    "Update-Suche über den neuesten Commit: neue Versionen sind sofort sichtbar",
-    "Besserer Pool vergleicht auch ETH-Pools von V4"
+    "Schneller und weniger RPC-Anfragen: Lesende Aufrufe werden über Multicall3 gebündelt (Guthaben aller Chains etwa 80 statt 1.000 Anfragen beim ersten Laden)",
+    "Preise, Guthaben, Positionen und Ansicht werden parallel statt nacheinander gelesen",
+    "Positionssuche durchsucht alle Chains gleichzeitig, Tauschen und Anlegen fragen alle Pools auf einmal"
   ]
 }
