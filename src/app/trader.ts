@@ -28,6 +28,7 @@ import {
   candidateKeys,
   depositData,
   keysForPair,
+  pairKey,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
   liquidityWithinBand,
   permit2ApproveData,
@@ -429,7 +430,7 @@ export class Trader {
 
   /** Sends the swap (after the user confirmed it): wrap, approve, swap, unwrap, one after the other. */
   async swap(plan: SwapPlan, progress: Progress): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
-    if (plan.via === 'kyber') return this.swapViaAggregator(plan, progress);
+    if (plan.via !== 'pool') return this.swapViaAggregator(plan, progress);
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
     const dex = plan.dex!;
@@ -470,16 +471,16 @@ export class Trader {
     });
   }
 
-  /** KyberSwap: the transaction is built now and checked (receiver, amount, minimum), then approve and swap. */
+  /** An aggregator: the transaction is built now and checked (receiver, amount, minimum), then approve and swap. */
   private async swapViaAggregator(plan: SwapPlan, progress: Progress): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
-    if (!this.aggregator || !plan.route) throw new TradeError('KyberSwap ist nicht verfügbar.');
-    const aggregator = this.aggregator;
+    const aggregator = this.aggregators.find((candidate) => candidate.id === plan.route?.aggregator);
+    if (!aggregator || !plan.route) throw new TradeError(`${plan.wayLabel} ist nicht verfügbar.`);
     const hashes: string[] = [];
     const provider = this.wallet.provider(chainId);
     return engine.sendLock(chainId).run(async () => {
-      progress('Hole die Transaktion von KyberSwap …');
+      progress(`Hole die Transaktion von ${aggregator.name} …`);
       let tx;
       try {
         tx = await aggregator.build(
@@ -506,7 +507,7 @@ export class Trader {
           ? provider.getBalance(engine.address, engine.sendLock(chainId).readTag)
           : this.balanceOf(chainId, plan.tokenOut.address, engine.address);
       const before = await balance();
-      progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} über KyberSwap …`);
+      progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} über ${aggregator.name} …`);
       const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value);
       hashes.push(receipt.hash);
       // the gas coin bought: the fee of the swap itself came out of the same balance
@@ -654,37 +655,66 @@ export class Trader {
     };
   }
 
-  /** The V3-style pool of the pair (the given fee tier or tick spacing, else the one with the most liquidity). */
+  /**
+   * The V3-style pool: the one a source named (checked against the DEX's factory), else the pair's pool of the
+   * given fee tier or tick spacing, else the pair's pool with the most liquidity.
+   */
   private async locateV3(target: PoolTarget, positionManager: string): Promise<LocatedPool> {
     const { chainId, dex } = target;
     const provider = this.wallet.provider(chainId);
     const adapter = dexAdapter(dex);
     const factory = new Contract(await factoryOf(adapter, positionManager, provider), adapter.factoryAbi, provider);
-    const wanted = adapter.onePoolPerPair ? 0 : keyedByTickSpacing(dex) ? target.tickSpacing : target.fee;
-    const keys = wanted !== undefined ? [wanted] : await adapter.keys(factory);
-    // without a known key: the pool of the pair with the most liquidity
-    const pools = await Promise.all(
-      keys.map(async (key) => {
-        const pool = await adapter.poolOf(factory, target.tokens[0], target.tokens[1], key);
-        if (pool === ZeroAddress) return undefined;
-        const liquidity = await adapter.pool(pool, provider).liquidity();
-        return { pool, key, liquidity };
-      }),
-    );
-    let found: { pool: string; key: number; liquidity: bigint } | undefined;
-    for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
-    if (!found) throw new TradeError('Den Pool gibt es auf der Chain nicht (mehr).');
+    let found: { pool: string; key?: number } | undefined;
+    if (target.address) {
+      found = { pool: getAddress(target.address) };
+    } else {
+      const wanted = adapter.onePoolPerPair ? 0 : keyedByTickSpacing(dex) ? target.tickSpacing : target.fee;
+      const keys = wanted !== undefined ? [wanted] : await adapter.keys(factory);
+      // without a known key: the pool of the pair with the most liquidity
+      const pools = await Promise.all(
+        keys.map(async (key) => {
+          const pool = await adapter.poolOf(factory, target.tokens[0], target.tokens[1], key);
+          if (pool === ZeroAddress) return undefined;
+          const liquidity = await adapter.pool(pool, provider).liquidity();
+          return { pool, key, liquidity };
+        }),
+      );
+      let best: { pool: string; key: number; liquidity: bigint } | undefined;
+      for (const pool of pools) if (pool && (!best || pool.liquidity > best.liquidity)) best = pool;
+      if (!best) throw new TradeError('Den Pool gibt es auf der Chain nicht (mehr).');
+      found = best;
+    }
     const poolContract = adapter.pool(found.pool, provider);
-    const [slot0, fee, spacing, address0, address1] = await Promise.all([
-      poolContract.slot0(),
-      poolContract.fee(),
-      poolContract.tickSpacing(),
-      poolContract.token0(),
-      poolContract.token1(),
-    ]);
+    let read: [{ sqrtPriceX96: bigint; tick: bigint }, bigint, bigint, string, string];
+    try {
+      read = (await Promise.all([
+        poolContract.slot0(),
+        poolContract.fee(),
+        poolContract.tickSpacing(),
+        poolContract.token0(),
+        poolContract.token1(),
+      ])) as typeof read;
+    } catch (error) {
+      if (target.address) throw new TradeError(`Unter ${found.pool} antwortet kein Pool von ${dexInfo(dex).name}.`);
+      throw error;
+    }
+    const [slot0, fee, spacing, address0, address1] = read;
+    let key = found.key;
+    if (key === undefined) {
+      // a pool a source named: the DEX's factory must name it for its tokens and key, and it must hold the pair
+      key = adapter.onePoolPerPair ? 0 : keyedByTickSpacing(dex) ? Number(spacing) : Number(fee);
+      const listed = await adapter.poolOf(factory, address0, address1, key);
+      if (listed === ZeroAddress || getAddress(listed) !== found.pool) {
+        throw new TradeError(`Der Pool ${found.pool} gehört nicht zu ${dexInfo(dex).name} auf ${chainLabel(chainId)}.`);
+      }
+      const weth = knownWeth(chainId)?.toLowerCase();
+      const norm = (token: string) => (/^0x0{40}$|^0xe{40}$/i.test(token) && weth ? weth : token.toLowerCase());
+      const wanted = new Set(target.tokens.map(norm));
+      if (!wanted.has(norm(address0)) || !wanted.has(norm(address1))) throw new TradeError('Der Pool hat andere Token als in der Liste angegeben.');
+    }
     return {
       pool: found.pool,
-      key: found.key,
+      key,
       tickSpacing: Number(spacing),
       fee: Number(fee),
       sqrtPriceX96: slot0.sqrtPriceX96 as bigint,
@@ -701,7 +731,11 @@ export class Trader {
   private async locateV4(target: PoolTarget): Promise<LocatedPool> {
     const v4 = await this.v4(target.chainId);
     if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`);
-    const keys = target.v4Key ? [target.v4Key] : keysForPair(target.tokens[0]!, target.tokens[1]!, v4.weth, target.fee);
+    const keys = target.v4Key
+      ? [target.v4Key]
+      : target.address
+        ? [await this.v4KeyOf(target, v4)]
+        : keysForPair(target.tokens[0]!, target.tokens[1]!, v4.weth, target.fee);
     const pools = await Promise.all(
       keys.map(async (key) => {
         const poolId = poolIdOf(key);
@@ -730,6 +764,26 @@ export class Trader {
     };
   }
 
+  /**
+   * Key of the Uniswap V4 pool a source named by its id: stored in the PositionManager for pools with positions,
+   * else from the pool details of KyberSwap; checked against the id, and only without a hook.
+   */
+  private async v4KeyOf(target: PoolTarget, v4: UniswapV4): Promise<PoolKey> {
+    const id = target.address!.toLowerCase();
+    let key: PoolKey | undefined;
+    try {
+      key = await v4.poolKey(id);
+    } catch {
+      const parts = await this.options.v4KeyLookup?.(target.chainId, id).catch(() => undefined);
+      if (parts) key = pairKey(target.tokens[0]!, target.tokens[1]!, parts.fee, parts.tickSpacing, parts.hooks);
+    }
+    if (!key || poolIdOf(key) !== id) throw new TradeError('Diesen Uniswap-V4-Pool findet die App nicht (sein Schlüssel ist unbekannt).');
+    if (key.hooks !== ZeroAddress) {
+      throw new TradeError('Dieser Uniswap-V4-Pool hat einen Hook. Der Bot verwaltet nur V4-Pools ohne Hook (ein Hook kann Ein- und Auszahlungen verändern).');
+    }
+    return key;
+  }
+
   /** Works out range, swap and mint for a new position: nothing is sent. */
   async planCreate(request: CreateRequest): Promise<CreatePlan> {
     const engine = this.wallet.requireEngine();
@@ -749,6 +803,7 @@ export class Trader {
       fee: info.key,
       tickSpacing: info.key,
       v4Key: info.v4Key,
+      address: info.v4Key ? undefined : info.pool,
     });
     if (budget0 > fresh.balance0) throw new TradeError(`So viel ${info.token0.symbol} hat die Wallet nicht (${formatAmount(fresh.balance0, info.token0.decimals)}).`);
     if (budget1 > fresh.balance1) throw new TradeError(`So viel ${info.token1.symbol} hat die Wallet nicht (${formatAmount(fresh.balance1, info.token1.decimals)}).`);
@@ -1241,4 +1296,21 @@ function impactText(percent: number): string {
 /** 1.234 -> "1,2 %". */
 function formatPercent(value: number): string {
   return `${value.toLocaleString('de-DE', { maximumFractionDigits: value < 10 ? 1 : 0 })} %`;
+}
+
+function cmp(a: bigint, b: bigint): number {
+  return a > b ? 1 : a < b ? -1 : 0;
+}
+
+/** The first sentence of an error, short enough for the comparison line. */
+function shortReason(text: string | undefined): string {
+  if (!text) return 'kein Weg';
+  const first = text.split('. ')[0]!.replace(/\.$/, '');
+  return first.length > 80 ? `${first.slice(0, 77)} …` : first;
+}
+
+/** Whole tokens in units of the token (undefined if it is no number or absurdly large). */
+function toUnits(value: number, decimals: number): bigint | undefined {
+  if (!Number.isFinite(value) || value < 0 || value >= 1e20) return undefined;
+  return parseUnits(value.toFixed(decimals), decimals);
 }

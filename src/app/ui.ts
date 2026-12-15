@@ -16,12 +16,16 @@ import {
   type PoolGroup,
   type PoolSort,
   type PoolTag,
+  SOURCE_NAMES,
   TAG_NAMES,
   WINDOW_NAMES,
   betterPool,
   betterPoolElsewhere,
   comparableApy,
   dailyPer1000,
+  feesPerDay,
+  fromLlama,
+  isGamble,
   isSpike,
   poolTags,
   rankPools,
@@ -33,6 +37,8 @@ import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.t
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import type { ApiRequest, AppPlatform, LockStatus, UpdateStatus } from './device.ts';
 import { KyberClient } from './aggregator.ts';
+import { VeloraClient } from './velora.ts';
+import { dexPoolUrl, kyberPoolUrl, parseKyberV4Key } from '../pool-sources.ts';
 import { isWalletOrigin } from './browser-wallet.ts';
 import { PoolDetailsClient } from './pool-details.ts';
 import { VaultBook } from './my-vaults.ts';
@@ -160,7 +166,7 @@ export class AppUi {
   /** DEX shown in the tab "DEXe" (its browser card and the form to add a position). */
   private otherDex: DexId = 'uniswap-v3';
   /** Filters of the pool finder (for this run of the app). */
-  private poolFilter: PoolFilter = { group: 'all', minTvlUsd: 50_000, sort: 'score', window: '24h', botOnly: false, query: '' };
+  private poolFilter: PoolFilter = { group: 'all', minTvlUsd: 10_000, sort: 'score', window: '24h', query: '' };
   private poolsShown = 25;
   /** Element to scroll to after the next render (a position card). */
   private scrollTarget?: string;
@@ -207,7 +213,16 @@ export class AppUi {
     });
     const platform = hooks.platform;
     const requester = platform.request ? (request: ApiRequest, timeoutMs: number) => platform.request!(request, timeoutMs) : undefined;
-    this.trader = new Trader(this.wallet, hooks.contracts, new KyberClient(requester));
+    // every swap compares the app's direct pools with these aggregators and takes the best way after gas
+    this.trader = new Trader(this.wallet, hooks.contracts, [new KyberClient(requester), new VeloraClient(requester)], {
+      // a Uniswap V4 pool the PositionManager does not know yet: its key from KyberSwap's pool details
+      v4KeyLookup: requester
+        ? async (chainId, poolId) => {
+            const response = await requester({ method: 'GET', url: kyberPoolUrl(chainId, poolId), headers: { accept: 'application/json' } }, 20_000);
+            return response.status === 200 ? parseKyberV4Key(JSON.parse(response.body)) : undefined;
+          }
+        : undefined,
+    });
     this.history = new WalletHistory(hooks.platform.storage);
     const relay = new RelayClient(requester, () => hooks.settings.relayApiKey);
     this.poolDetails = new PoolDetailsClient(requester);
@@ -653,7 +668,11 @@ export class AppUi {
           type: 'button',
           class: `tag-chip${filter.tag === tag ? ' active' : ''}`,
           'aria-label': tag === 'favorites' ? 'Favoriten' : TAG_NAMES[tag],
-          onclick: () => set({ tag: filter.tag === tag ? undefined : tag }),
+          onclick: () =>
+            // gambles: the highest APR first, small pools included (they are small by nature)
+            tag === 'gamble' && filter.tag !== tag
+              ? set({ tag, sort: 'apy', ascending: false, minTvlUsd: Math.min(filter.minTvlUsd ?? 0, 1_000) })
+              : set({ tag: filter.tag === tag ? undefined : tag }),
         },
         label,
       );
@@ -719,8 +738,6 @@ export class AppUi {
           ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
         ),
       );
-    const botOnly = h('input', { type: 'checkbox', checked: Boolean(filter.botOnly), 'aria-label': 'Nur Pools für den Bot' }) as HTMLInputElement;
-    botOnly.addEventListener('change', () => set({ botOnly: botOnly.checked }));
     const sortNames: Record<PoolSort, string> = {
       score: 'Empfohlen (APR × TVL)',
       apy: `APR (${WINDOW_NAMES[filter.window ?? '24h']})`,
@@ -728,8 +745,43 @@ export class AppUi {
       fees: 'nur Gebühren-APR',
       tvl: 'TVL',
       volume: 'Volumen 24 h',
+      earn: 'Gebühren in $ je Tag',
     };
-    const chosen = [`TVL ab ${compactUsd(filter.minTvlUsd ?? 0)}`, `nach ${sortNames[filter.sort ?? 'apy']}`].join(' · ');
+    // the sorts at hand, and the direction (a second tap on the active one turns it round)
+    const quickSorts: [PoolSort, string][] = [
+      ['score', 'Empfohlen'],
+      ['apy', 'APR'],
+      ['tvl', 'TVL'],
+      ['volume', 'Volumen'],
+      ['earn', '$/Tag'],
+    ];
+    const sorts = h('div', { class: 'segmented sorts', role: 'group', 'aria-label': 'Sortieren nach' });
+    for (const [sort, label] of quickSorts) {
+      const active = (filter.sort ?? 'apy') === sort;
+      sorts.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: active ? 'active' : '',
+            'aria-label': `Sortieren nach ${sortNames[sort]}`,
+            onclick: () => set(active ? { ascending: !filter.ascending } : { sort, ascending: false }),
+          },
+          label,
+          active ? (filter.ascending ? ' ↑' : ' ↓') : '',
+        ),
+      );
+    }
+    const chosen = [`TVL ab ${compactUsd(filter.minTvlUsd ?? 0)}`, `nach ${sortNames[filter.sort ?? 'apy']}${filter.ascending ? ' (aufsteigend)' : ''}`].join(' · ');
+    const sourceLine = state.sources
+      .map((source) =>
+        source.loading
+          ? `${SOURCE_NAMES[source.source]} lädt …`
+          : source.error
+            ? `${SOURCE_NAMES[source.source]}: ${source.error}`
+            : `${SOURCE_NAMES[source.source]} ${num(source.count ?? 0, 0)}`,
+      )
+      .join(' · ');
     return h(
       'section',
       { class: 'card pool-finder' },
@@ -748,7 +800,7 @@ export class AppUi {
         ),
       ),
       h('div', { class: 'row space window-row' }, h('span', { class: 'small muted' }, 'APR über'), windows),
-      switchRow('Nur Pools, die der Bot verwalten kann', botOnly),
+      sorts,
       this.details(
         'pool-filter',
         `Weitere Filter: ${chosen}`,
@@ -758,7 +810,7 @@ export class AppUi {
           select(
             'TVL ab',
             String(filter.minTvlUsd ?? 0),
-            [10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), compactUsd(value)]),
+            [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'alle']),
             (value) => set({ minTvlUsd: Number(value) }),
           ),
           select('Sortieren', filter.sort ?? 'apy', Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as PoolSort })),
@@ -769,11 +821,12 @@ export class AppUi {
         'p',
         { class: 'small muted finder-state' },
         state.updatedAt
-          ? `Stand ${dateTime(state.updatedAt)}${state.checked ? ` · ${num(state.checked, 0)} Pools geprüft · Quelle DefiLlama` : ''}`
+          ? `Stand ${dateTime(state.updatedAt)}${state.checked ? ` · ${num(state.checked, 0)} Einträge von DefiLlama geprüft` : ''}`
           : state.loading
             ? 'Die Pool-Liste wird geladen …'
             : 'Noch keine Daten.',
       ),
+      sourceLine ? h('p', { class: 'small muted finder-sources' }, `Quellen: ${sourceLine}`) : null,
       h(
         'details',
         {},
@@ -781,7 +834,8 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Quelle: DefiLlama, alle großen DEXes auf EVM-Chains, neu geladen bei jedem Start der App. Die APR ist ein ' +
+          'Quellen: DefiLlama, KyberSwap Earn, Merkl (Reward-Kampagnen) und GeckoTerminal (Trend-Pools), neu geladen bei ' +
+            'jedem Start der App. Gezeigt werden nur Pools, die der Bot verwalten kann (er kann in jeden davon einzahlen). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
             'gestakte. Eine enge Range verdient ein Vielfaches davon, solange der Preis drin bleibt; die Live-APR deiner ' +
             'eigenen Range siehst du in der Positionskarte. „je 1.000 $“: was 1.000 $ im Pool bei dieser APR am Tag verdienen.',
@@ -789,15 +843,18 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Hervorgehoben: ab 1 Mio. $ TVL, Ø-APR ab 15 % und echter Handel. Solide Erträge: mindestens 30 Tage Daten und ' +
-            'Ø-APR ab 8 % ohne Ausreißer. Geringe Schwankung: die APR ändert sich von Tag zu Tag kaum. Farming: zahlt ' +
-            'Rewards zusätzlich zu den Gebühren. „gerade hoch“: die APR liegt weit über dem 30-Tage-Schnitt, oft nur kurz.',
+          'Hervorgehoben: ab 1 Mio. $ TVL, Ø-APR ab 15 % und echter Handel. Gambles: APR ab 300 %, meist kleine, junge ' +
+            'Pools mit neuen Token: sehr hohes Risiko (der Kurs kann abstürzen, der Token kann wertlos oder nicht verkäuflich ' +
+            'sein). Solide Erträge: mindestens 30 Tage Daten und Ø-APR ab 8 % ohne Ausreißer. Geringe Schwankung: die APR ' +
+            'ändert sich von Tag zu Tag kaum. Farming: zahlt Rewards zusätzlich zu den Gebühren (Merkl: abholen auf ' +
+            'merkl.xyz). „gerade hoch“: die APR liegt weit über dem 30-Tage-Schnitt, oft nur kurz.',
         ),
         h(
           'p',
           { class: 'small muted' },
-          '„Bot-fähig“: Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3 und Camelot V3 auf ' +
-            'den Chains der App. Außer bei Aero verdient der Bot nur die Gebühren-APR.',
+          'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
+            'Camelot V3 und Pharaoh V3 auf den Chains der App. Gebühren über 3 % und APR über 100.000 % werden nicht ' +
+            'gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, solange der Preis in ihrer Range ist.',
         ),
       ),
     );
@@ -901,12 +958,23 @@ export class AppUi {
       h(
         'div',
         { class: 'pool-tags' },
-        pool.poolMeta ? h('span', { class: 'badge' }, pool.poolMeta) : null,
+        pool.poolMeta && fromLlama(pool) ? h('span', { class: 'badge' }, pool.poolMeta) : null,
         h('span', { class: 'badge' }, pool.kind),
-        pool.bot ? h('span', { class: 'badge ok' }, 'Bot-fähig') : null,
-        ...tags.map((tag) => h('span', { class: `badge tag-${tag}` }, TAG_NAMES[tag])),
+        ...tags.filter((tag) => tag !== 'gamble').map((tag) => h('span', { class: `badge tag-${tag}` }, TAG_NAMES[tag])),
+        isGamble(pool) ? h('span', { class: 'badge warn tag-gamble' }, 'Gamble') : null,
+        pool.merkl
+          ? h(
+              'span',
+              { class: 'badge tag-merkl' },
+              `Merkl +${percent(pool.merkl.apr)}${pool.merkl.endsAt ? ` bis ${new Date(pool.merkl.endsAt).toLocaleDateString('de-DE')}` : ''}`,
+            )
+          : null,
+        pool.trending ? h('span', { class: 'badge tag-trend' }, 'Trend') : null,
+        pool.createdAt && Date.now() - pool.createdAt < 7 * 86_400_000 ? h('span', { class: 'badge warn' }, 'Neu') : null,
+        pool.fee !== undefined && pool.fee > 10_000 ? h('span', { class: 'badge warn' }, `Gebühr ${num(pool.fee / 10_000, 2)} %`) : null,
         isSpike(pool) ? h('span', { class: 'badge warn' }, 'gerade hoch') : null,
       ),
+      h('div', { class: 'small muted pool-sources' }, `Quelle: ${(pool.sources ?? ['defillama']).map((source) => SOURCE_NAMES[source]).join(', ')}`),
       h(
         'div',
         { class: 'pool-stats' },
@@ -914,6 +982,7 @@ export class AppUi {
         h('span', {}, h('span', { class: 'muted' }, 'Vol. 24 h '), pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
         h('span', {}, h('span', { class: 'muted' }, 'Ø 30 T '), steady !== undefined ? percent(steady) : pool.days !== undefined ? `erst ${num(pool.days, 0)} T` : '–'),
         h('span', {}, h('span', { class: 'muted' }, 'je 1.000 $ '), `≈ ${money(dailyPer1000(pool, window))}/Tag`),
+        h('span', {}, h('span', { class: 'muted' }, 'Gebühren/Tag '), compactUsd(feesPerDay(pool))),
       ),
       split.length ? h('div', { class: 'small muted' }, split.join(' + ')) : null,
       h(
@@ -932,12 +1001,15 @@ export class AppUi {
           },
           'Zum Pool',
         ),
-        h(
-          'button',
-          { type: 'button', class: 'secondary small-button pool-history', onclick: () => this.historyDialog(pool.id, `Verlauf ${pool.pair}`, pool.url) },
-          'Verlauf',
-        ),
-        h('button', { type: 'button', class: 'link', onclick: () => this.openPage(pool.url) }, 'DefiLlama'),
+        // the history is DefiLlama's: only for its pools
+        fromLlama(pool)
+          ? h(
+              'button',
+              { type: 'button', class: 'secondary small-button pool-history', onclick: () => this.historyDialog(pool.id, `Verlauf ${pool.pair}`, pool.url) },
+              'Verlauf',
+            )
+          : null,
+        h('button', { type: 'button', class: 'link', onclick: () => this.openPage(pool.url) }, SOURCE_NAMES[(pool.sources ?? ['defillama'])[0]!]),
       ),
     );
   }
@@ -1936,7 +2008,7 @@ export class AppUi {
       },
     );
     void this.trader
-      .poolInfo({ chainId, dex, tokens: pool.tokens, fee: pool.fee, tickSpacing: pool.tickSpacing })
+      .poolInfo({ chainId, dex, tokens: pool.tokens, fee: pool.fee, tickSpacing: pool.tickSpacing, address: pool.address })
       .then((read) => {
         info = read;
         status.textContent = `Preis jetzt: ${price(read.price)} ${read.token1.symbol} je ${read.token0.symbol} · Pool ${keyLabel(read.dex, read.key)}`;
@@ -2430,11 +2502,14 @@ export class AppUi {
       button.textContent = 'Öffnet …';
     }
     try {
-      let url: string | undefined;
-      try {
-        url = (await this.poolDetails.details(pool.id)).url;
-      } catch {
-        url = undefined;
+      // the DEX's own page of the pool where its address is known, else DefiLlama's link
+      let url: string | undefined = pool.address ? dexPoolUrl({ bot: pool.bot, chainId: pool.chainId, address: pool.address }) : undefined;
+      if (!url && fromLlama(pool)) {
+        try {
+          url = (await this.poolDetails.details(pool.id)).url;
+        } catch {
+          url = undefined;
+        }
       }
       // a bare start page is no better than the one built below
       if (url && new URL(url).pathname.replace(/\/+$/, '') === '' && pool.bot === 'aero') url = undefined;
