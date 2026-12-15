@@ -1,13 +1,15 @@
 {
-  "versionCode": 22,
-  "versionName": "1.9.2",
-  "apk": "aero-bot-1.9.2.apk",
-  "size": 2208263,
-  "sha256": "2f2b215cad76fb1ab0dce9b53d620df7372bfd357364bc206f6974d684073ffe",
+  "versionCode": 23,
+  "versionName": "1.9.3",
+  "apk": "aero-bot-1.9.3.apk",
+  "size": 2211403,
+  "sha256": "dfcfd3aa6f1c6690229bac336e7ac78c1f316a62fc9dfde24fb674962977029d",
   "minSdk": 26,
   "notes": [
-    "Bot im Hintergrund sparsamer: Prüfung einer Aero-Position mit 2–3 statt 5–6 RPC-Anfragen (APR-Raten 10 min zwischengespeichert, Mindest-Stakezeit ohne Blocknummer, sobald vorbei)",
-    "Uniswap V4: Tausch beim Rebalance passt beim ersten Mal (Preis nach dem Tausch aus zwei Quotes, Protokollgebühr berücksichtigt) – kein Zurücktauschen und Nachlegen mehr, weniger Gas",
-    "Schnellerer Start des Bots"
+    "Rebalance läuft in einem Zug durch: Fehler werden nach 2–15 s gleich wiederholt statt erst beim nächsten Durchlauf",
+    "Kein Abbruch mehr durch nachhinkende RPC-Knoten (z. B. „von Hand gestaked“ direkt nach dem Entstaken) und kein zu kleines Guthaben nach dem Abziehen – die neue Position bekommt die volle Summe",
+    "Nach 5 Fehlern nur noch Pause (5/15/30/60 min) statt Anhalten, mit „Jetzt weiter“ an der Position",
+    "Enge Ranges: Anlegen und Einzahlen scheitern nicht mehr an kleinsten Preisbewegungen; Rest wird schon ab 0,3 % nachgelegt",
+    "Mindest-Stakezeit: Warten nur, wenn es sich lohnt (bisher bis zu 50 min möglich)"
   ]
 }

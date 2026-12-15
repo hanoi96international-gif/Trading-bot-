@@ -92,7 +92,12 @@ aus dem Code hergeleitet. Gefundene Ursachen:
   ohne neue Freigabe für den Position-Manager. `e2e/app-test.ts` gibt bei einer Zeitüberschreitung das Ende des
   Protokolls der App aus.
 
-Tests für 1.9.3: siehe unten bei „Offen“ Punkt 1 und den Release-Commit.
+Tests für 1.9.3 (alle grün, auf dem endgültigen Stand): `npm test` (154), `tsc`, `npm run e2e` (A–I, S, T und neu L:
+44 alte Antworten, ein Durchlauf, Rest 0,017 %), `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4` (V1–V5),
+`e2e:uniswap-v4-fork` (Gas 0,00103–0,00107 ETH), `npm run test:app` (74 ✔, „2166 in 310 Multicall3-Anfragen, 168
+einzeln“), `assembleRelease`/`lintRelease` (0 Fehler, 4 Warnungen), Zertifikat geprüft. Nicht am Gerät geprüft.
+Unterwegs gefunden und behoben: Szenario B (der neue Lauf machte nach gescheitertem Speichern weiter →
+`SaveError`), G (Nachlesen am alten Block), App-Test Entstaken (einseitige Gebühren), L (Wiederholungszähler).
 
 Davor **1.9.2** (versionCode 22): Auftrag „Weiter mit Optimierung“. Die Prüfung einer Position ist billiger. Sie läuft im
 Hintergrund standardmäßig jede Minute (`intervalSeconds` 60), bei offener App alle 15 s.
