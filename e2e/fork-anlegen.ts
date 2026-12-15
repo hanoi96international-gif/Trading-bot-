@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
-import { type DexId, dexContracts, keyedByTickSpacing } from '../src/dexes.ts';
+import { type DexId, dexContracts, farmingDex, keyedByTickSpacing } from '../src/dexes.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
@@ -51,6 +51,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'uniswap-v3', keys: [500, 3000, 100] },
       { dex: 'pancake-v3', keys: [100, 500, 2500] },
       { dex: 'sushi-v3', keys: [500, 3000, 100] },
+      // Thena Integral: one pool per pair (key 0), the farm pools give all fees to the voters; the app farms them
+      { dex: 'thena-integral', keys: [0] },
     ],
   },
   '137': {
@@ -87,6 +89,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'uniswap-v3', keys: [500, 3000, 100] },
       // Pharaoh: pools keyed by tick spacing like Aero
       { dex: 'pharaoh-v3', keys: [10, 5, 50] },
+      // Blackhole CLMM: one deployer per tick spacing, the app farms the position (BLACK)
+      { dex: 'blackhole-clmm', keys: [200, 50, 1] },
     ],
   },
   // Robinhood Chain: tokenized stocks against USDG (Global Dollar); Uniswap V3 has no WETH/USDG pool of size there
@@ -205,7 +209,7 @@ for (const { dex, keys, other } of targets) {
         amount0: stableIs0 ? '300' : '',
         amount1: stableIs0 ? '' : '300',
         rangePercent: 5,
-        stake: dex === 'aero',
+        stake: dex === 'aero' || farmingDex(dex),
       });
       info = found;
       break;
@@ -225,12 +229,17 @@ for (const { dex, keys, other } of targets) {
   assert.ok(used > stableUnits('299') && used <= stableUnits('300'), `${dex}: ${chain.stableSymbol} eingesetzt ${used}`);
   const npm = new Contract(
     info.dex === 'aero' ? DEFAULT_CONTRACTS.positionManager : dexContracts(info.dex, CHAIN_ID)!.positionManager,
-    ['function ownerOf(uint256) view returns (address)'],
+    ['function ownerOf(uint256) view returns (address)', 'function tokenFarmedIn(uint256) view returns (address)'],
     provider,
   );
   const owner = getAddress(await npm.ownerOf(BigInt(result.tokenId)));
   if (dex === 'aero') assert.equal(owner, getAddress(info.gauge!), 'Aero: im Gauge gestaked');
   else assert.equal(owner, me, `${dex}: Position in der Wallet`);
+  if (farmingDex(dex)) {
+    // farmed: the NFT stays in the wallet, the position manager names the farming center
+    assert.ok(info.farm && result.staked, `${dex}: in die Farm gebracht`);
+    assert.equal(getAddress(await npm.tokenFarmedIn(BigInt(result.tokenId))), getAddress(info.farm.center), `${dex}: in der Farm`);
+  }
   // what the position did not take, in the stablecoin (price = token1 per token0): a few cents to dollars
   const t0 = plan.info.token0;
   const t1 = plan.info.token1;
@@ -239,7 +248,7 @@ for (const { dex, keys, other } of targets) {
   const restValue = getAddress(t0.address) === getAddress(STABLE) ? rest0 + rest1 / plan.info.price : rest1 + rest0 * plan.info.price;
   assert.ok(restValue < 9, `${dex}: Rest ${restValue.toFixed(2)} ${chain.stableSymbol} (über 3 %)`);
   results.push(
-    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit 300 ${chain.stableSymbol}, ±5 %${result.staked ? ', gestaked' : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
+    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit 300 ${chain.stableSymbol}, ±5 %${result.staked ? (info.farm ? ', in der Farm' : ', gestaked') : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
   );
 }
 

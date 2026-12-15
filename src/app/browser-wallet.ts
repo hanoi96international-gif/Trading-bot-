@@ -119,7 +119,8 @@ export function isAeroOrigin(origin: string): boolean {
 
 /**
  * The sites that get the wallet: aero.xyz (with subdomains), app.uniswap.org, pancakeswap.finance, www.sushi.com,
- * quickswap.exchange, app.camelot.exchange, www.phar.gg and DefiLlama, over https (BrowserPane.isWalletSite).
+ * quickswap.exchange, app.camelot.exchange, www.phar.gg, blackhole.xyz, thena.fi and DefiLlama, over https
+ * (BrowserPane.isWalletSite).
  */
 export function isWalletOrigin(origin: string): boolean {
   const host = httpsHost(origin);
@@ -134,6 +135,11 @@ export function isWalletOrigin(origin: string): boolean {
     // Pharaoh (Avalanche)
     host === 'www.phar.gg' ||
     host === 'phar.gg' ||
+    // Algebra Integral DEXes: Blackhole (Avalanche) and Thena (BNB Chain)
+    host === 'blackhole.xyz' ||
+    host === 'www.blackhole.xyz' ||
+    host === 'thena.fi' ||
+    host === 'www.thena.fi' ||
     // DefiLlama: its yields pages and LlamaSwap (the swap of all aggregators)
     host === 'defillama.com' ||
     host === 'swap.defillama.com'
@@ -195,7 +201,7 @@ export class BrowserWallet {
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
       if (!isWalletOrigin(origin)) {
-        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, pancakeswap.finance, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg und DefiLlama.');
+        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, pancakeswap.finance, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, blackhole.xyz, thena.fi und DefiLlama.');
       }
       return await this.dispatch(method, Array.isArray(params) ? params : params === undefined ? [] : [params], origin);
     } catch (error) {

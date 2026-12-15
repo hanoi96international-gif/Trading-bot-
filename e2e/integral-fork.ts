@@ -1,0 +1,345 @@
+// The bot with Algebra Integral and its eternal farming on a local fork of the chain (no real money: anvil copies the
+// chain state, every transaction stays local): Blackhole CLMM on Avalanche (default) or Thena Integral on BNB Chain.
+// Checks the addresses of dexes.ts and the deployers of dex-adapter.ts (the start command takes them from there), the
+// Integral calls (positions and mint with deployer, router and QuoterV2 with deployer) and the farming: a position in
+// a real farm pool enters the real farm (approveForFarming, enterFarming as the app does it), earns the reward token
+// while the fork's clock runs an hour, a large swap moves the price out of its range, the bot leaves the farm and
+// takes the rewards in one transaction, withdraws, swaps the rewards, mints a new position around the price and
+// brings it into the farm again.
+// Usage: npm run e2e:integral-fork (FORK_CHAIN=43114 Blackhole, 56 Thena; FORK_URL overrides the RPC)
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Contract, JsonRpcProvider, MaxUint256, Network, ZeroAddress, getAddress, parseEther } from 'ethers';
+import { INTEGRAL_POSITION_MANAGER_ABI, INTEGRAL_ROUTER_ABI } from '../src/abis.ts';
+import { AlgebraFarming, approveForFarmingData, enterFarmingData, feesToVoters } from '../src/algebra-farming.ts';
+import { dexAdapter, factoryOf } from '../src/dex-adapter.ts';
+import { type DexId, dexContracts, dexInfo } from '../src/dexes.ts';
+import type { BotState } from '../src/state.ts';
+import { sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
+import { KEYS, TestWallet } from './deploy.ts';
+
+interface ForkSetup {
+  dex: DexId;
+  rpc: string;
+  /** The wrapped gas coin (one token of the pool) and the other token. */
+  wrapped: string;
+  other: string;
+  /** Pool key: tick spacing (Blackhole, one deployer each) or 0 (Thena: one pool per pair). */
+  key: number;
+  /** The pool's deployer for the router (Blackhole: per tick spacing; Thena: the standard pools, 0). */
+  deployer: string;
+  /** Gas coin wrapped for the position; half of it is swapped to the other token first. */
+  amount: string;
+  /** Gas coin the whale sells to push the price out of the range (the swap stops at the limit price). */
+  whale: string;
+}
+
+const SETUPS: Record<string, ForkSetup> = {
+  '43114': {
+    dex: 'blackhole-clmm',
+    rpc: 'https://avalanche-c-chain-rpc.publicnode.com',
+    wrapped: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7',
+    other: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', // USDC
+    key: 200,
+    deployer: '0x5D433A94A4a2aA8f9AA34D8D15692Dc2E9960584',
+    amount: '40',
+    whale: '200000',
+  },
+  '56': {
+    dex: 'thena-integral',
+    rpc: 'https://bsc-rpc.publicnode.com',
+    wrapped: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c',
+    other: '0x55d398326f99059fF775485246999027B3197955', // USDT
+    key: 0,
+    deployer: ZeroAddress,
+    amount: '0.6',
+    whale: '20000',
+  },
+};
+
+const CHAIN_ID = process.env.FORK_CHAIN ?? '43114';
+const setup = SETUPS[CHAIN_ID];
+if (!setup) throw new Error(`FORK_CHAIN ${CHAIN_ID}: nur ${Object.keys(SETUPS).join(', ')}`);
+const BOT = fileURLToPath(new URL('..', import.meta.url));
+const ANVIL = process.env.ANVIL ?? 'anvil';
+const PORT = Number(process.env.E2E_PORT ?? 8555);
+const RPC = `http://127.0.0.1:${PORT}`;
+const WORK = mkdtempSync(join(tmpdir(), 'integral-fork-'));
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+
+// public RPCs limit the requests: anvil retries a refused one after a pause instead of failing
+const anvil = spawn(
+  ANVIL,
+  [
+    '--fork-url',
+    process.env.FORK_URL ?? setup.rpc,
+    '--chain-id',
+    CHAIN_ID,
+    '--port',
+    String(PORT),
+    '--silent',
+    '--retries',
+    '20',
+    '--fork-retry-backoff',
+    '2000',
+  ],
+  { stdio: 'ignore' },
+);
+anvil.on('error', (error) => {
+  console.error(`anvil konnte nicht gestartet werden (${error.message}). Ist Foundry installiert?`);
+  process.exit(1);
+});
+process.on('exit', () => anvil.kill());
+const network = new Network(`fork-${CHAIN_ID}`, BigInt(CHAIN_ID));
+const provider = new JsonRpcProvider(RPC, network, { staticNetwork: network, pollingInterval: 200, cacheTimeout: -1 });
+for (let i = 0; ; i++) {
+  try {
+    await provider.getBlockNumber();
+    break;
+  } catch {
+    if (i > 300) throw new Error('anvil startet nicht');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/** The receipt of a transaction sent to the fork (asked again while the forked RPC refuses). */
+async function mined(sent: Promise<{ hash: string }>) {
+  const { hash } = await sent;
+  for (let i = 0; i < 300; i++) {
+    const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
+    if (receipt) {
+      assert.equal(receipt.status, 1, `Transaktion ${hash} gescheitert`);
+      return receipt;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`keine Quittung für ${hash}`);
+}
+
+const adapter = dexAdapter(setup.dex);
+const info = dexInfo(setup.dex);
+const symbol = info.farming!;
+const contracts = dexContracts(setup.dex, CHAIN_ID)!;
+const bot = new TestWallet(KEYS[5]!, provider);
+const whale = new TestWallet(KEYS[6]!, provider);
+const npm = new Contract(contracts.positionManager, INTEGRAL_POSITION_MANAGER_ABI, bot);
+const factoryAddress = await factoryOf(adapter, contracts.positionManager, provider);
+assert.equal(await factoryOf(adapter, contracts.swapRouter, provider), factoryAddress, 'Router gehört zur selben Factory');
+const factory = new Contract(factoryAddress, adapter.factoryAbi, provider);
+assert.ok((await adapter.keys(factory)).includes(setup.key), `Schlüssel ${setup.key} bekannt`);
+const poolAddress = await adapter.poolOf(factory, setup.wrapped, setup.other, setup.key);
+assert.notEqual(poolAddress, ZeroAddress, 'Pool gefunden');
+assert.equal(await adapter.poolKey(poolAddress, provider), setup.key, 'Schlüssel des Pools');
+const pool = adapter.pool(poolAddress, provider);
+const token0 = getAddress(await pool.token0());
+const token1 = getAddress(await pool.token1());
+const spacing = Number(await pool.tickSpacing());
+const farming = (await AlgebraFarming.connect(contracts.positionManager, provider, {
+  reward: contracts.rewardToken,
+  bonus: contracts.bonusRewardToken,
+}))!;
+assert.ok(farming, 'Farming-Center am Position-Manager');
+const farm = await farming.activeFarm(poolAddress);
+assert.ok(farm, 'aktive Farm im Pool');
+const reward = getAddress(contracts.rewardToken!);
+assert.equal(farm.key.rewardToken, reward, `Farm zahlt ${symbol}`);
+const erc20 = (address: string, signer = bot) =>
+  new Contract(
+    address,
+    [
+      'function balanceOf(address) view returns (uint256)',
+      'function approve(address,uint256) returns (bool)',
+      'function deposit() payable',
+    ],
+    signer,
+  );
+const router = (signer: TestWallet) => new Contract(contracts.swapRouter, INTEGRAL_ROUTER_ABI, signer);
+
+// the gas coin, wrapped; half of it swapped to the other token in the pool itself
+const amount = parseEther(setup.amount);
+await provider.send('anvil_setBalance', [bot.address, `0x${(amount + parseEther('5')).toString(16)}`]);
+await mined(erc20(setup.wrapped).deposit({ value: amount }));
+await mined(erc20(setup.wrapped).approve(contracts.swapRouter, amount / 2n));
+await mined(
+  router(bot).exactInputSingle({
+    tokenIn: setup.wrapped,
+    tokenOut: setup.other,
+    deployer: setup.deployer,
+    recipient: bot.address,
+    deadline: 2n ** 40n,
+    amountIn: amount / 2n,
+    amountOutMinimum: 0n,
+    limitSqrtPrice: 0n,
+  }),
+);
+
+// a narrow position around the price (three tick spacings, at least the farm's minimal width)
+const { tick } = await pool.slot0();
+const step = Math.max(spacing, Math.ceil(farm.minimalPositionWidth / 3 / spacing) * spacing);
+const lower = Math.floor(Number(tick) / step) * step - step;
+const upper = lower + 3 * step;
+const balance0 = (await erc20(token0).balanceOf(bot.address)) as bigint;
+const balance1 = (await erc20(token1).balanceOf(bot.address)) as bigint;
+await mined(erc20(token0).approve(contracts.positionManager, MaxUint256));
+await mined(erc20(token1).approve(contracts.positionManager, MaxUint256));
+const receipt = await mined(
+  bot.sendTransaction({
+    to: contracts.positionManager,
+    data: adapter.mintData({
+      token0,
+      token1,
+      key: setup.key,
+      tickLower: lower,
+      tickUpper: upper,
+      amount0Desired: balance0,
+      amount1Desired: balance1,
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: bot.address,
+      deadline: 2n ** 40n,
+    }),
+  }),
+);
+await mined(erc20(token0).approve(contracts.positionManager, 0n));
+await mined(erc20(token1).approve(contracts.positionManager, 0n));
+const id = BigInt(
+  receipt.logs.find((l) => getAddress(l.address) === getAddress(contracts.positionManager) && l.topics[0] === TRANSFER)!.topics[3]!,
+);
+const read = await npm.positions(id);
+assert.equal(getAddress(read.deployer), getAddress(setup.deployer), 'positions() mit Deployer gelesen');
+assert.equal(adapter.positionKey(read), setup.key, 'Schlüssel der Position');
+
+// into the farm as the app does it (approval at the position manager, then the farming center); the NFT stays
+await mined(bot.sendTransaction({ to: contracts.positionManager, data: approveForFarmingData(id, farming.center) }));
+assert.ok(await farming.approvedForFarming(id), 'Farming freigegeben');
+await mined(bot.sendTransaction({ to: farming.center, data: enterFarmingData(farm.key, id) }));
+assert.ok(await farming.isFarmed(id), 'Position in der Farm');
+assert.deepEqual(await farming.farmedKey(id), farm.key, 'Schlüssel der Farm am Farming-Center');
+assert.equal(getAddress(await npm.ownerOf(id)), bot.address, 'NFT bleibt im Wallet');
+const rates = await farming.rates(farm);
+console.log(
+  `Position #${id} im echten Pool ${poolAddress} (Tick ${tick}, Bereich ${lower}..${upper}) in der Farm ` +
+    `${farm.virtualPool}, ${Number(rates.rewardPerSecond) / 1e18} ${symbol}/s für die ganze Farm`,
+);
+
+// an hour in range: the farm owes the position rewards
+await provider.send('evm_increaseTime', [3600]);
+await provider.send('evm_mine', []);
+const earned = await farming.earned(farm.key, id, bot.address);
+assert.ok(earned.reward > 0n, `${symbol} nach einer Stunde im Bereich`);
+console.log(`Offene ${symbol} nach einer Stunde: ${Number(earned.reward) / 1e18}`);
+
+// someone sells a lot of the gas coin: the price leaves the range (the swap stops at the limit price)
+const down = getAddress(setup.wrapped) === token0;
+const margin = 2 * step;
+const limit = sqrtPriceX96AtTick(down ? lower - margin : upper + margin);
+const sell = parseEther(setup.whale);
+await provider.send('anvil_setBalance', [whale.address, `0x${(sell + parseEther('10')).toString(16)}`]);
+await mined(erc20(setup.wrapped, whale).deposit({ value: sell }));
+await mined(erc20(setup.wrapped, whale).approve(contracts.swapRouter, sell));
+await mined(
+  router(whale).exactInputSingle({
+    tokenIn: setup.wrapped,
+    tokenOut: setup.other,
+    deployer: setup.deployer,
+    recipient: whale.address,
+    deadline: 2n ** 40n,
+    amountIn: sell,
+    amountOutMinimum: 0n,
+    limitSqrtPrice: limit,
+  }),
+);
+const moved = Number((await pool.slot0()).tick);
+assert.ok(down ? moved < lower : moved >= upper, `Preis außerhalb des Bereichs (Tick ${moved})`);
+const before = [await erc20(token0).balanceOf(bot.address), await erc20(token1).balanceOf(bot.address)] as bigint[];
+const rewardBefore = (await erc20(reward).balanceOf(bot.address)) as bigint;
+
+const stateFile = join(WORK, 'fork.json');
+/** The bot's start command on the fork (TESTMODUS ja: it only observes). */
+function startBot(tokenId: bigint, testMode: 'ja' | 'nein') {
+  const child = spawn(join(BOT, 'node_modules', '.bin', 'tsx'), ['src/index.ts'], {
+    cwd: BOT,
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: process.env.HOME ?? '',
+      RPC_URL: RPC,
+      DEX: setup.dex,
+      TESTMODUS: testMode,
+      WARTEZEIT_SEKUNDEN: '0',
+      PRUEF_INTERVALL_SEKUNDEN: '5',
+      RANGE_BREITE_PROZENT: '3',
+      PRIVATE_KEY: KEYS[5]!,
+      POSITION_ID: tokenId.toString(),
+      ZUSTAND_DATEI: stateFile,
+      ENV_DATEI: join(WORK, 'keine.env'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const run = { child, output: '', exited: new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code))) };
+  const onData = (chunk: Buffer) => {
+    run.output += chunk.toString();
+    for (const line of chunk.toString().split('\n')) if (line.trim()) console.log(`  [Bot] ${line}`);
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  return run;
+}
+const run = startBot(id, 'nein');
+const { child, exited } = run;
+const started = Date.now();
+const readState = () => (existsSync(stateFile) ? (JSON.parse(readFileSync(stateFile, 'utf8')) as BotState) : undefined);
+while (!(readState()?.history.length === 1 && !readState()?.rebalance) && child.exitCode === null) {
+  if (Date.now() - started > 600_000) {
+    child.kill('SIGKILL');
+    throw new Error('Zeitüberschreitung');
+  }
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+child.kill('SIGINT');
+assert.equal(await exited, 0, 'Bot beendet sauber');
+const state = readState()!;
+const next = BigInt(state.tokenId!);
+assert.notEqual(next, id, 'neue Position');
+const position = await npm.positions(next);
+const now = Number((await pool.slot0()).tick);
+assert.ok(Number(position.tickLower) <= now && now < Number(position.tickUpper), 'neuer Bereich enthält den Preis');
+assert.equal(adapter.positionKey(position), setup.key, 'derselbe Pool');
+assert.equal(getAddress(await npm.ownerOf(next)), bot.address, 'neue Position im Wallet');
+assert.ok(await farming.isFarmed(next), 'neue Position wieder in der Farm');
+assert.deepEqual(await farming.farmedKey(next), farm.key, 'dieselbe Farm');
+assert.equal((await npm.positions(id)).liquidity, 0n, 'alte Position leer');
+assert.ok(!(await farming.isFarmed(id)), 'alte Position nicht mehr in der Farm');
+assert.match(run.output, new RegExp(`${symbol}-Rewards erhalten`), `${symbol} beim Verlassen der Farm erhalten`);
+assert.match(run.output, /aus der Farm/, 'Schritt „aus der Farm holen“');
+assert.match(run.output, /in die Farm/, 'Schritt „in die Farm bringen“');
+const rewardAfter = (await erc20(reward).balanceOf(bot.address)) as bigint;
+assert.equal(rewardAfter, rewardBefore, `${symbol} getauscht, nichts bleibt im Wallet`);
+assert.ok(!run.output.includes('Quoter nicht verfügbar'), 'Quotes mit dem QuoterV2 von Algebra Integral');
+const after = [await erc20(token0).balanceOf(bot.address), await erc20(token1).balanceOf(bot.address)] as bigint[];
+assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest token0 = Wallet-Änderung');
+assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest token1 = Wallet-Änderung');
+// the new position in range, observed: what the farm pays it (the fees of these pools go to the voters)
+const observe = startBot(next, 'ja');
+const watched = Date.now();
+while (!/APR jetzt/.test(observe.output) && observe.child.exitCode === null && Date.now() - watched < 120_000) {
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+observe.child.kill('SIGINT');
+assert.equal(await observe.exited, 0, 'Bot (beobachten) beendet sauber');
+const aprLine = observe.output.split('\n').find((line) => line.includes('APR jetzt'));
+assert.ok(aprLine, 'APR-Zeile beim Start');
+const aprMatch = new RegExp(`${symbol}-Rewards \\(in der Farm\\) ([\\d.,]+) %, Handelsgebühren ([\\d.,]+|unbekannt)`).exec(aprLine);
+assert.ok(aprMatch, `APR-Zeile lesbar: ${aprLine}`);
+const rewardApr = Number(aprMatch[1]!.replace(/\./g, '').replace(',', '.'));
+assert.ok(rewardApr > 0, `${symbol}-APR der neuen Position über 0 (${aprMatch[1]} %)`);
+if (await feesToVoters(poolAddress, provider)) assert.equal(aprMatch[2], '0', 'Gebühren gehen an die Voter: 0 %');
+console.log(
+  `\n✔ ${adapter.name}-Fork: Position #${id} -> #${next} im echten Pool, Adressen aus dexes.ts, aus der Farm geholt, ` +
+    `${symbol} abgeholt und getauscht, neue Position wieder in der Farm (${symbol}-APR ${aprMatch[1]} %), ` +
+    `Rest ${state.leftover0} und ${state.leftover1} Einheiten`,
+);
+process.exit(0);

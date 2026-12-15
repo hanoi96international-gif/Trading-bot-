@@ -11,6 +11,11 @@ import {
   ALGEBRA_ROUTER_ABI,
   COMMON_POOL_ABI,
   FACTORY_ABI,
+  INTEGRAL_FACTORY_ABI,
+  INTEGRAL_POOL_ABI,
+  INTEGRAL_POSITION_MANAGER_ABI,
+  INTEGRAL_QUOTER_ABI,
+  INTEGRAL_ROUTER_ABI,
   PANCAKE_FEE_TIERS,
   PANCAKE_ROUTER_ABI,
   PHARAOH_DEPLOYER_ABI,
@@ -509,6 +514,161 @@ export const PHARAOH_V3_ADAPTER: DexAdapter = {
   },
 };
 
+const integralNpm = new Interface(INTEGRAL_POSITION_MANAGER_ABI);
+const integralRouter = new Interface(INTEGRAL_ROUTER_ABI);
+
+/** Key of a pool whose deployer the adapter does not know (Thena's own pools, e.g.): no pool for the bot. */
+export const UNKNOWN_KEY = -1;
+
+/**
+ * An Algebra Integral pool behind the names of a Uniswap V3 pool: price and tick from globalState, the fee of the
+ * next swap from fee() (the plugin's dynamic fee; the last one if fee() is missing), totalFeeGrowth as fee growth.
+ */
+function integralPool(address: string, provider: Provider): PoolContract {
+  const pool = new Contract(address, INTEGRAL_POOL_ABI, provider);
+  const state = () => pool.globalState() as Promise<{ price: bigint; tick: bigint; lastFee: bigint }>;
+  return {
+    slot0: async () => {
+      const { price, tick } = await state();
+      return { sqrtPriceX96: price, tick };
+    },
+    fee: async () => {
+      try {
+        return (await pool.fee()) as bigint;
+      } catch (error) {
+        if (!isDefinite(error)) throw error;
+        return (await state()).lastFee;
+      }
+    },
+    liquidity: () => pool.liquidity(),
+    token0: () => pool.token0(),
+    token1: () => pool.token1(),
+    tickSpacing: () => pool.tickSpacing(),
+    feeGrowthGlobal0X128: () => pool.totalFeeGrowth0Token(),
+    feeGrowthGlobal1X128: () => pool.totalFeeGrowth1Token(),
+  };
+}
+
+/**
+ * Algebra Integral 1.2 (Blackhole CLMM, Thena Integral): pools come from the factory's default deployer (key 0,
+ * poolByPair, one per pair) or from custom deployers (here one per tick spacing: the key is the tick spacing). Mint,
+ * router and quoter take the pool's deployer (address 0 for default pools); the QuoterV2 gives the price after the
+ * swap. Swap fees are dynamic and go to the voters; the reward token comes from farming (src/algebra-farming.ts).
+ */
+function algebraIntegralAdapter(
+  id: DexId,
+  name: string,
+  options: { deployers: Readonly<Record<number, string>>; defaultPools: boolean },
+): DexAdapter {
+  const deployers = new Map(Object.entries(options.deployers).map(([key, deployer]) => [Number(key), getAddress(deployer)]));
+  const keyOf = new Map([...deployers].map(([key, deployer]) => [deployer, key]));
+  const keys = [...(options.defaultPools ? [0] : []), ...[...deployers.keys()].sort((a, b) => a - b)];
+  /** Deployer of the pools of a key: address 0 for the default pools. */
+  const deployerOf = (key: number): string => {
+    if (key === 0 && options.defaultPools) return ZeroAddress;
+    const deployer = deployers.get(key);
+    if (!deployer) throw new Error(`${name}: keine Pools mit dem Schlüssel ${key}.`);
+    return deployer;
+  };
+  const poolOf = async (factory: Contract, tokenA: string, tokenB: string, key: number): Promise<string> => {
+    if (key === 0 && options.defaultPools) return getAddress(await factory.poolByPair(tokenA, tokenB));
+    const deployer = deployers.get(key);
+    return deployer ? getAddress(await factory.customPoolByPair(deployer, tokenA, tokenB)) : ZeroAddress;
+  };
+  const mintParams = (input: MintInput) => ({
+    token0: input.token0,
+    token1: input.token1,
+    deployer: deployerOf(input.key),
+    tickLower: input.tickLower,
+    tickUpper: input.tickUpper,
+    amount0Desired: input.amount0Desired,
+    amount1Desired: input.amount1Desired,
+    amount0Min: input.amount0Min,
+    amount1Min: input.amount1Min,
+    recipient: input.recipient,
+    deadline: input.deadline,
+  });
+  const swapParams = (input: SwapInput) => ({
+    tokenIn: input.tokenIn,
+    tokenOut: input.tokenOut,
+    deployer: deployerOf(input.key),
+    recipient: input.recipient,
+    deadline: input.deadline,
+    amountIn: input.amountIn,
+    amountOutMinimum: input.amountOutMinimum,
+    limitSqrtPrice: 0n,
+  });
+  return {
+    id,
+    name,
+    positionManagerAbi: INTEGRAL_POSITION_MANAGER_ABI,
+    factoryAbi: INTEGRAL_FACTORY_ABI,
+    routerAbi: INTEGRAL_ROUTER_ABI,
+    quoterAbi: INTEGRAL_QUOTER_ABI,
+    gauges: false,
+    onePoolPerPair: deployers.size === 0 || undefined,
+    dynamicFee: true,
+    poolOf,
+    pool: integralPool,
+    positionKey: (position) => {
+      const deployer = getAddress(position.deployer as string);
+      if (deployer === ZeroAddress) return options.defaultPools ? 0 : UNKNOWN_KEY;
+      return keyOf.get(deployer) ?? UNKNOWN_KEY;
+    },
+    poolKey: async (pool, provider) => {
+      // the key is the pool's deployer: the factory has to name this pool for it (a custom deployer may use any
+      // tick spacing, and a default pool may have the tick spacing of a custom deployer)
+      const contract = new Contract(pool, [...INTEGRAL_POOL_ABI, ...FACTORY_GETTER_ABI], provider);
+      const [token0, token1, spacing, factoryAddress] = await Promise.all([
+        contract.token0() as Promise<string>,
+        contract.token1() as Promise<string>,
+        contract.tickSpacing() as Promise<bigint>,
+        contract.factory() as Promise<string>,
+      ]);
+      const factory = new Contract(factoryAddress, INTEGRAL_FACTORY_ABI, provider);
+      const candidates = [...new Set([...(deployers.has(Number(spacing)) ? [Number(spacing)] : []), ...keys])];
+      const found = await Promise.all(candidates.map((key) => poolOf(factory, token0, token1, key)));
+      const index = found.findIndex((address) => address === getAddress(pool));
+      return index < 0 ? UNKNOWN_KEY : candidates[index]!;
+    },
+    keys: async () => keys,
+    gaugeOf: async () => ZeroAddress,
+    mintData: (input) => integralNpm.encodeFunctionData('mint', [mintParams(input)]),
+    mintStatic: async (npm, input, from) => {
+      const result = await npm.mint.staticCall(mintParams(input), { from });
+      return { amount0: result.amount0 as bigint, amount1: result.amount1 as bigint };
+    },
+    swapData: (input) => integralRouter.encodeFunctionData('exactInputSingle', [swapParams(input)]),
+    swapStatic: async (router, input, from) => (await router.exactInputSingle.staticCall(swapParams(input), { from })) as bigint,
+    quote: async (quoter, input, from) => {
+      const result = await quoter.quoteExactInputSingle.staticCall(
+        { tokenIn: input.tokenIn, tokenOut: input.tokenOut, deployer: deployerOf(input.key), amountIn: input.amountIn, limitSqrtPrice: 0n },
+        { from },
+      );
+      return { amountOut: result.amountOut as bigint, sqrtPriceX96After: result.sqrtPriceX96After as bigint };
+    },
+  };
+}
+
+/**
+ * Blackhole CLMM (Avalanche): no default pools, a custom deployer per tick spacing (CustomPoolDeployer, found from
+ * the pools of the factory and checked on-chain, December 2026). Rewards in BLACK by farming.
+ */
+export const BLACKHOLE_ADAPTER: DexAdapter = algebraIntegralAdapter('blackhole-clmm', 'Blackhole', {
+  deployers: {
+    1: '0xDcFccf2e8c4EfBba9127B80eAc76c5A122125d29',
+    50: '0x58b05074D52D1a84D8FfDAddA3c1b652e8C56994',
+    200: '0x5D433A94A4a2aA8f9AA34D8D15692Dc2E9960584',
+  },
+  defaultPools: false,
+});
+
+/**
+ * Thena Integral (BSC): its farms run on the default pools (one per pair). Thena's own pools with a custom deployer
+ * (fees for the LPs, mostly managed by vaults) are not known to the bot. Rewards in THE by farming.
+ */
+export const THENA_ADAPTER: DexAdapter = algebraIntegralAdapter('thena-integral', 'Thena', { deployers: {}, defaultPools: true });
+
 function v4Only(what: string): never {
   throw new Error(`Uniswap V4: ${what} läuft über src/uniswap-v4.ts, nicht über den V3-Adapter.`);
 }
@@ -557,6 +717,10 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return CAMELOT_V3_ADAPTER;
     case 'pharaoh-v3':
       return PHARAOH_V3_ADAPTER;
+    case 'blackhole-clmm':
+      return BLACKHOLE_ADAPTER;
+    case 'thena-integral':
+      return THENA_ADAPTER;
     default:
       throw new Error(`Unbekannter DEX ${String(id)}`);
   }

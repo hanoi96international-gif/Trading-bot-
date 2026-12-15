@@ -4,9 +4,10 @@
 // and mint carries a minimum the chain enforces, approvals are for the amount needed only.
 import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
+import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters } from '../algebra-farming.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
+import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
 import {
   applySlippage,
   depositMinimums,
@@ -149,6 +150,10 @@ export interface PoolInfo {
   tick: number;
   sqrtPriceX96: bigint;
   gauge?: string;
+  /** Algebra farming (Blackhole, Thena): the pool's active farm, entered right after the mint if wanted. */
+  farm?: { center: string; key: IncentiveKey; minimalPositionWidth: number; reward: string };
+  /** The pool gives all swap fees to the voters (Algebra community fee 100 %): unfarmed it earns nothing. */
+  feesToVoters?: boolean;
   /** Dollar prices, where known. */
   usd0?: number;
   usd1?: number;
@@ -174,7 +179,7 @@ export interface CreateRequest {
   amount1: string;
   /** Range: ± this many percent around the price. */
   rangePercent: number;
-  /** Stake in the gauge right after the mint (Aero, pools with a gauge). */
+  /** Stake in the gauge (Aero) or enter the farm (Blackhole, Thena) right after the mint. */
   stake: boolean;
   slippagePercent?: number;
 }
@@ -209,6 +214,8 @@ export interface CreateResult {
 export class Trader {
   /** Uniswap V4 per chain, checked once per provider (undefined where the app has none or it does not answer). */
   private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
+  /** Algebra farming per DEX and chain, connected once per provider (undefined: the DEX has none there). */
+  private readonly farmings = new Map<string, { provider: unknown; farming: Promise<AlgebraFarming | undefined> }>();
 
   constructor(
     private readonly wallet: WalletHome,
@@ -541,6 +548,7 @@ export class Trader {
     const ethAvailable = ethFor !== undefined && native > reserve ? native - reserve : 0n;
     const adapter = isV3Style(dex) ? dexAdapter(dex) : undefined;
     const gauge = adapter?.gauges ? await adapter.gaugeOf(found.pool, provider).catch(() => ZeroAddress) : ZeroAddress;
+    const { farm, feesToVoters } = farmingDex(dex) ? await this.farmOf(chainId, dex, found.pool) : { farm: undefined, feesToVoters: undefined };
     const sqrtPriceX96 = found.sqrtPriceX96;
     const sqrtP = sqrtPriceX96ToNumber(sqrtPriceX96);
     const [usd0, usd1] = await Promise.all([this.usd(chainId, token0.address), this.usd(chainId, token1.address)]);
@@ -562,8 +570,42 @@ export class Trader {
       tick: found.tick,
       sqrtPriceX96,
       gauge: gauge === ZeroAddress ? undefined : gauge,
+      farm,
+      feesToVoters,
       usd0,
       usd1,
+    };
+  }
+
+  /**
+   * Algebra farming: the active farm of a pool (none if it cannot be read: the position can enter later from its
+   * card) and whether the pool gives all swap fees to the voters.
+   */
+  private async farmOf(chainId: string, dex: DexId, pool: string): Promise<Pick<PoolInfo, 'farm' | 'feesToVoters'>> {
+    const provider = this.wallet.provider(chainId);
+    const contracts = dexContractsOn(dex, chainId, this.contracts);
+    let entry = this.farmings.get(`${dex}:${chainId}`);
+    if (!entry || entry.provider !== provider) {
+      const farming = AlgebraFarming.connect(contracts.positionManager, provider, {
+        reward: contracts.rewardToken,
+        bonus: contracts.bonusRewardToken,
+      });
+      entry = { provider, farming };
+      this.farmings.set(`${dex}:${chainId}`, entry);
+      farming.catch(() => this.farmings.delete(`${dex}:${chainId}`));
+    }
+    const [farm, toVoters] = await Promise.all([
+      entry.farming.then((farming) => farming && farming.activeFarm(pool).then((found) => found && { farming, found })).catch(() => undefined),
+      feesToVoters(pool, provider).catch(() => undefined),
+    ]);
+    return {
+      farm: farm?.found && {
+        center: farm.farming.center,
+        key: farm.found.key,
+        minimalPositionWidth: farm.found.minimalPositionWidth,
+        reward: dexInfo(dex).farming ?? 'Rewards',
+      },
+      feesToVoters: toVoters,
     };
   }
 
@@ -703,7 +745,13 @@ export class Trader {
     const swap = ratio
       ? { zeroForOne: ratio.zeroForOne, amountIn: ratio.amountIn, quoteOut: ratio.quoteOut, minOut: applySlippage(ratio.quoteOut, slippage) }
       : undefined;
-    const stake = request.stake && fresh.gauge !== undefined;
+    const warnings: string[] = [];
+    // a farm takes only positions of a minimal width (in ticks)
+    const narrow = fresh.farm !== undefined && range.tickUpper - range.tickLower < fresh.farm.minimalPositionWidth;
+    if (request.stake && narrow) {
+      warnings.push(`Die Farm nimmt nur Positionen ab ${fresh.farm!.minimalPositionWidth} Ticks Breite: diese Range ist zu eng, die Position bliebe ungestaked.`);
+    }
+    const stake = request.stake && (fresh.gauge !== undefined || (fresh.farm !== undefined && !narrow));
     const { maxFee } = await this.wallet.fees(provider);
     // Uniswap V4 takes tokens through Permit2: two approvals per token
     const approve = fresh.v4Key ? 2n * GAS.approve : GAS.approve;
@@ -731,9 +779,8 @@ export class Trader {
         `Ins Verhältnis tauschen: ${formatAmount(swap.amountIn, tin.decimals)} ${tin.symbol} gegen mindestens ${formatAmount(swap.minOut, tout.decimals)} ${tout.symbol}`,
       );
     }
-    lines.push(stake ? 'Danach im Gauge staken: verdient Rewards statt Gebühren' : fresh.gauge ? 'Nicht staken: verdient Handelsgebühren' : 'Verdient Handelsgebühren (kein Gauge)');
+    lines.push(stakeLine(fresh, stake));
     lines.push(`Gas: höchstens etwa ${formatAmount(gas * maxFee, 18)} ${gasSymbol}`);
-    const warnings: string[] = [];
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
     if (impact >= 1) {
       warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool ${impactText(impact)}; das kostet entsprechend.`);
@@ -887,7 +934,17 @@ export class Trader {
       if (!ids.length) throw new TradeError('Die neue Position ist in der Transaktion nicht zu finden. Suche sie im Reiter unter „Positionen der Wallet suchen“.');
       const tokenId = ids[0]!;
       let staked = false;
-      if (plan.stake && info.gauge) {
+      if (plan.stake && info.farm) {
+        try {
+          progress('In die Farm bringen …');
+          await this.send(chainId, contracts.positionManager, approveForFarmingData(BigInt(tokenId), info.farm.center));
+          await this.send(chainId, info.farm.center, enterFarmingData(info.farm.key, BigInt(tokenId)));
+          staked = true;
+        } catch (error) {
+          // the position exists: the bot can farm it later (switch in the position card)
+          progress(`Farmen hat nicht geklappt (${error instanceof Error ? error.message : String(error)}). Die Position ist angelegt, in die Farm geht sie später über die Positionskarte.`);
+        }
+      } else if (plan.stake && info.gauge) {
         try {
           progress('Im Gauge staken …');
           await this.send(chainId, contracts.positionManager, nft.encodeFunctionData('approve', [info.gauge, BigInt(tokenId)]));
@@ -1116,6 +1173,19 @@ export class Trader {
 }
 
 /** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
+/** What the new position earns: in the gauge or farm, or not staked. */
+function stakeLine(info: PoolInfo, stake: boolean): string {
+  if (info.farm || farmingDex(info.dex)) {
+    const reward = info.farm?.reward ?? dexInfo(info.dex).farming ?? 'Rewards';
+    const without = info.feesToVoters
+      ? 'verdient so nichts (die Handelsgebühren des Pools gehen an die Voter)'
+      : 'verdient nur Handelsgebühren';
+    if (stake) return `Danach in die Farm bringen: verdient ${reward}-Rewards (die Position bleibt in deinem Wallet)`;
+    return info.farm ? `Nicht in die Farm: ${without}` : `Der Pool hat gerade keine Farm: ${without}`;
+  }
+  return stake ? 'Danach im Gauge staken: verdient Rewards statt Gebühren' : info.gauge ? 'Nicht staken: verdient Handelsgebühren' : 'Verdient Handelsgebühren (kein Gauge)';
+}
+
 export function keyLabel(dex: DexId, key: number): string {
   if (onePoolPerPair(dex)) return 'dyn. Gebühr';
   return keyedByTickSpacing(dex) ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;

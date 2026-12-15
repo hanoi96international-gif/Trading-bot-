@@ -1380,7 +1380,7 @@ export class AppUi {
                   h(
                     'span',
                     { class: 'small muted logo-line' },
-                    view.staked ? h('span', { class: 'badge ok' }, 'gestaked') : null,
+                    view.staked ? h('span', { class: 'badge ok' }, view.farming ? 'in der Farm' : 'gestaked') : null,
                     `#${view.tokenId} · ${dexLabel(slot)}${slot.chainName}`,
                   ),
                 ),
@@ -1983,9 +1983,21 @@ export class AppUi {
           h('h3', {}, 'Range um den Preis'),
           chips,
           h('label', { class: 'field' }, h('span', {}, '± Prozent'), rangeInput),
-          read.gauge
-            ? switchRow('Staken (Rewards statt Handelsgebühren)', stake, 'Aero zahlt die Rewards nur für gestakte Positionen.')
-            : h('p', { class: 'small muted' }, `${dexInfo(read.dex).name}: die Position verdient Handelsgebühren, solange der Preis in der Range ist.`),
+          read.farm
+            ? switchRow(
+                `In die Farm (${read.farm.reward}-Rewards)`,
+                stake,
+                `${dexInfo(read.dex).name} zahlt ${read.farm.reward} nur für Positionen in der Farm${read.feesToVoters ? '; die Handelsgebühren des Pools gehen an die Voter' : ''}. Die Position bleibt dabei in deinem Wallet.`,
+              )
+            : read.gauge
+              ? switchRow('Staken (Rewards statt Handelsgebühren)', stake, 'Aero zahlt die Rewards nur für gestakte Positionen.')
+              : dexInfo(read.dex).farming
+                ? h(
+                    'p',
+                    { class: 'small muted' },
+                    `Der Pool hat gerade keine Farm: die Position verdient keine ${dexInfo(read.dex).farming}-Rewards${read.feesToVoters ? ' und keine Handelsgebühren (die gehen an die Voter)' : ', nur Handelsgebühren'}.`,
+                  )
+                : h('p', { class: 'small muted' }, `${dexInfo(read.dex).name}: die Position verdient Handelsgebühren, solange der Preis in der Range ist.`),
           h(
             'p',
             { class: 'small muted' },
@@ -2035,7 +2047,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small' },
-          `${info.token0.symbol}/${info.token1.symbol} ${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}, Range ±${num(request.rangePercent)} %${request.stake && info.gauge ? ', gestaked' : ''}. Eingesetzt wird das Getauschte${request.amount0.trim() || request.amount1.trim() ? ' und die eingegebenen Beträge' : ''}; die App tauscht im Pool ins Verhältnis.`,
+          `${info.token0.symbol}/${info.token1.symbol} ${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}, Range ±${num(request.rangePercent)} %${request.stake && info.farm ? ', in der Farm' : request.stake && info.gauge ? ', gestaked' : ''}. Eingesetzt wird das Getauschte${request.amount0.trim() || request.amount1.trim() ? ' und die eingegebenen Beträge' : ''}; die App tauscht im Pool ins Verhältnis.`,
         ),
         h('p', { class: 'small muted' }, 'Bekommt ein Schritt weniger als sein Minimum, bricht die Chain ihn ab. Bricht etwas ab, bleiben die Token im Wallet.'),
       ],
@@ -2070,25 +2082,26 @@ export class AppUi {
   private async afterCreate(plan: CreatePlan, result: CreateResult): Promise<void> {
     const { info } = plan;
     const pair = `${info.token0.symbol}/${info.token1.symbol}`;
+    const stakedText = info.farm ? 'in die Farm gebracht' : 'gestaked';
     this.history.add({
       at: Date.now(),
       chainId: info.chainId,
       kind: 'position',
       title: `Position #${result.tokenId} ${pair} angelegt`,
-      detail: `${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}${result.staked ? ', gestaked' : ''}`,
+      detail: `${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}${result.staked ? (info.farm ? ', in der Farm' : ', gestaked') : ''}`,
       hash: result.hash,
       status: 'ok',
     });
     this.hooks.log.push(
       'meldung',
       undefined,
-      `Neue Position #${result.tokenId} ${pair} (${dexInfo(info.dex).name}, ${chainLabel(info.chainId)}) aus dem Pool-Finder angelegt${result.staked ? ' und gestaked' : ''}: ${result.hash}`,
+      `Neue Position #${result.tokenId} ${pair} (${dexInfo(info.dex).name}, ${chainLabel(info.chainId)}) aus dem Pool-Finder angelegt${result.staked ? ` und ${stakedText}` : ''}: ${result.hash}`,
     );
     const rest = [
       result.rest0 > 0n ? `${formatAmount(result.rest0, info.token0.decimals)} ${info.token0.symbol}` : '',
       result.rest1 > 0n ? `${formatAmount(result.rest1, info.token1.decimals)} ${info.token1.symbol}` : '',
     ].filter(Boolean);
-    this.toast(`Position #${result.tokenId} angelegt${result.staked ? ' und gestaked' : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
+    this.toast(`Position #${result.tokenId} angelegt${result.staked ? ` und ${stakedText}` : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
     const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex);
     void this.refreshAprAll();
     this.walletChains.add(info.chainId);
@@ -2376,7 +2389,11 @@ export class AppUi {
                 ? `Kein Gauge: ${info.name}-Positionen verdienen Handelsgebühren. ${info.name} läuft auf Algebra: ein Pool je Paar mit wechselnder Gebühr, die sich nach der Schwankung richtet. Farming-Belohnungen (Incentives) holt der Bot nicht ab.`
                 : dex === 'pharaoh-v3'
                   ? 'Pharaoh läuft auf Ramses V3: Pools nach Tick-Spacing wie bei Aero, Gebühr wechselt. Den Großteil des Ertrags zahlt das Gauge als PHAR direkt an die Position, ohne Staken. Der Bot holt die PHAR bei jedem Rebalance und Compound ab und zahlt sie getauscht wieder ein. Andere Rewards des Gauges (z. B. xPHAR) holst du auf phar.gg.'
-                  : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.',
+                  : dex === 'blackhole-clmm'
+                    ? 'Blackhole läuft auf Algebra Integral: Pools nach Tick-Spacing (CL1, CL50, CL200), Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter, die Position verdient nur in der Farm: BLACK-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die BLACK ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm.'
+                    : dex === 'thena-integral'
+                      ? 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot verwaltet nur die Standard-Pools von Thena (die mit Farm); Pools mit eigenem Deployer (ALM-Pools) nicht.'
+                      : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.',
       ),
     );
   }
@@ -2811,11 +2828,19 @@ export class AppUi {
               { class: 'grid' },
               kv('Preis', `${price(view.price)} ${view.token1} je ${view.token0}`),
               kv('Status', view.empty ? 'leer' : view.inRange ? 'im Bereich' : 'außerhalb der Range'),
-              dexInfo(slotDex(slot.settings)).gauges
+              view.farming
+                ? kv('In der Farm', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'Rewards'})` : view.hasGauge ? 'nein' : 'der Pool hat gerade keine Farm')
+                : null,
+              view.farming
+                ? null
+                : dexInfo(slotDex(slot.settings)).gauges
                 ? kv('Gestaked', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge')
                 : view.dynamicFee
                   ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
                   : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
+              view.farming && view.dynamicFee
+                ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
+                : null,
               view.penaltyEndBlock
                 ? kv('Mindest-Stakezeit bis', `Block ${view.penaltyEndBlock}${view.penaltyEndAt ? ` (ca. ${time(view.penaltyEndAt)})` : ''}`)
                 : null,
@@ -2969,13 +2994,20 @@ export class AppUi {
     if (!gauges || apr?.feesOnly) {
       return h('div', { class: 'position-section' }, h('span', { class: 'label' }, 'Erträge: Handelsgebühren'), foot, ...notes);
     }
-    const reward = view.rewardSymbol ?? 'AERO';
+    const farming = view.farming === true;
+    const reward = view.rewardSymbol ?? dexInfo(slotDex(slot.settings)).farming ?? 'AERO';
     if (!view.hasGauge) {
       return h(
         'div',
         { class: 'position-section' },
         h('span', { class: 'label' }, 'Erträge'),
-        h('p', { class: 'small muted' }, 'Für diesen Pool gibt es kein Gauge: die Position verdient nur Handelsgebühren.'),
+        h(
+          'p',
+          { class: 'small muted' },
+          farming
+            ? `Der Pool hat gerade keine Farm: die Position verdient keine ${reward}-Rewards.`
+            : 'Für diesen Pool gibt es kein Gauge: die Position verdient nur Handelsgebühren.',
+        ),
         foot,
         ...notes,
       );
@@ -3001,32 +3033,53 @@ export class AppUi {
               }
               if (!this.botRunning()) return;
               this.confirm(
-                stake ? `Jetzt staken (${reward}-Rewards)?` : 'Jetzt entstaken (Gebühren)?',
+                farming
+                  ? stake
+                    ? `Jetzt in die Farm (${reward}-Rewards)?`
+                    : 'Jetzt aus der Farm nehmen?'
+                  : stake
+                    ? `Jetzt staken (${reward}-Rewards)?`
+                    : 'Jetzt entstaken (Gebühren)?',
                 [
-                  stake
-                    ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und staket die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
-                    : `Der Bot holt die Position aus dem Gauge. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position Handelsgebühren statt ${reward}-Rewards.`,
+                  farming
+                    ? stake
+                      ? `Der Bot zahlt offene Gebühren und den Rest im Wallet wieder ein und bringt die Position in die Farm (sie bleibt in deinem Wallet). Danach verdient sie ${reward}-Rewards.`
+                      : `Der Bot nimmt die Position aus der Farm. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position keine ${reward}-Rewards mehr; die Handelsgebühren der Farm-Pools gehen meist ganz an die Voter.`
+                    : stake
+                      ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und staket die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
+                      : `Der Bot holt die Position aus dem Gauge. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position Handelsgebühren statt ${reward}-Rewards.`,
                   !stake && view.penaltyEndBlock
                     ? ` Achtung: die Mindest-Stakezeit läuft bis Block ${view.penaltyEndBlock}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
                     : '',
-                  stake ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstaked, verliert die Rewards seitdem.' : '',
+                  stake && !farming ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstaked, verliert die Rewards seitdem.' : '',
                   ' Dafür sind ein paar Transaktionen nötig (Gas).',
                   slot.settings.stake !== 'auto' ? ' Die Einstellung „Erträge“ für den nächsten Rebalance wird angepasst.' : '',
                   live ? '' : ' Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
                 ].join(''),
-                stake ? 'Staken' : 'Entstaken',
+                farming ? (stake ? 'In die Farm' : 'Aus der Farm') : stake ? 'Staken' : 'Entstaken',
                 () => this.act(() => this.engine!.requestStake(slot.id, stake)),
               );
             },
           },
-          h('span', { class: 'apr-name' }, stake ? `${reward}-Rewards (staken)` : 'Gebühren (entstaken)'),
+          h(
+            'span',
+            { class: 'apr-name' },
+            farming ? (stake ? `${reward}-Rewards (Farm)` : 'Gebühren (ohne Farm)') : stake ? `${reward}-Rewards (staken)` : 'Gebühren (entstaken)',
+          ),
           h('strong', {}, apr ? percent(value) : '…'),
         ),
       );
     }
-    let state = view.staked ? `Gestaked · verdient ${reward}` : 'Nicht gestaked · verdient Gebühren';
+    let state = farming
+      ? view.staked
+        ? `In der Farm · verdient ${reward}`
+        : `Nicht in der Farm · verdient keine ${reward}-Rewards`
+      : view.staked
+        ? `Gestaked · verdient ${reward}`
+        : 'Nicht gestaked · verdient Gebühren';
     if (switching || wanted !== undefined) {
-      state = `${target ? 'Staken' : 'Entstaken'} ${switching ? 'läuft' : 'ist angefordert'} (Fortschritt im Protokoll).`;
+      const action = farming ? (target ? 'In die Farm bringen' : 'Aus der Farm nehmen') : target ? 'Staken' : 'Entstaken';
+      state = `${action} ${switching ? 'läuft' : 'ist angefordert'} (Fortschritt im Protokoll).`;
     } else if (current?.aero !== undefined && current.fees !== undefined) {
       const better = current.aero >= current.fees;
       if (better !== view.staked) state += ` · ${better ? `${reward}-Rewards` : 'Gebühren'} bringen gerade mehr`;
@@ -3296,13 +3349,8 @@ export class AppUi {
         ),
       ),
     );
-    const stake = h(
-      'select',
-      { 'aria-label': 'Erträge' },
-      h('option', { value: 'auto', selected: true }, 'wie jetzt (gestaked bleibt gestaked)'),
-      h('option', { value: 'ja' }, `${view?.rewardSymbol ?? 'AERO'}-Rewards (staken)`),
-      h('option', { value: 'nein' }, 'Handelsgebühren (nicht staken)'),
-    );
+    // unfarmed positions of Algebra's farm pools earn nothing: farming is the default there
+    const stake = stakeSelect(slotDex(slot.settings), dexInfo(slotDex(slot.settings)).farming ? 'ja' : 'auto', view?.rewardSymbol, 'jetzt');
     const compound = h(
       'select',
       { 'aria-label': 'Auto-Compound' },
@@ -3460,13 +3508,7 @@ export class AppUi {
     const startRadio = h('input', { type: 'radio', name: 'range', checked: current.art === 'start' });
     const manualRadio = h('input', { type: 'radio', name: 'range', checked: current.art === 'manuell' });
     const manualFields = h('div', { class: 'row' }, h('label', { class: 'field' }, 'unten −%', below), h('label', { class: 'field' }, 'oben +%', above));
-    const stake = h(
-      'select',
-      { 'aria-label': 'Erträge' },
-      h('option', { value: 'auto', selected: slot.settings.stake === 'auto' }, 'wie bisher (gestaked bleibt gestaked)'),
-      h('option', { value: 'ja', selected: slot.settings.stake === 'ja' }, 'AERO-Rewards (staken)'),
-      h('option', { value: 'nein', selected: slot.settings.stake === 'nein' }, 'Handelsgebühren (nicht staken)'),
-    );
+    const stake = stakeSelect(slotDex(slot.settings), slot.settings.stake, slot.bot?.position?.rewardSymbol, 'bisher');
     const table = h('div', { class: 'apr-table' }, h('p', { class: 'muted' }, 'APR wird gelesen …'));
     const stamp = h('span', { class: 'small muted' });
     const message = h('p', { class: 'error' });
@@ -3536,7 +3578,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          `Schätzung für ${money(apr.referenceUsd)} Einsatz mit der Liquidität und den Kursen von jetzt, solange der Preis in der Range bleibt. ${apr.rewardSymbol}-Rewards gibt es nur gestaked, Gebühren nur ungestaked. Je enger die Range, desto höher die APR, aber desto öfter wird rebalanced.`,
+          `Schätzung für ${money(apr.referenceUsd)} Einsatz mit der Liquidität und den Kursen von jetzt, solange der Preis in der Range bleibt. ${dexInfo(slotDex(slot.settings)).farming ? `${apr.rewardSymbol}-Rewards gibt es nur in der Farm; Gebühren bekommt die Position (in oder außerhalb der Farm) nur, wo der Pool sie nicht den Votern gibt.` : `${apr.rewardSymbol}-Rewards gibt es nur gestaked, Gebühren nur ungestaked.`} Je enger die Range, desto höher die APR, aber desto öfter wird rebalanced.`,
         ),
       );
       for (const note of apr.notes) table.appendChild(h('p', { class: 'small muted' }, note));
@@ -3671,7 +3713,9 @@ export class AppUi {
         h(
           'label',
           { class: 'field' },
-          dexInfo(slotDex(slot.settings)).gauges
+          dexInfo(slotDex(slot.settings)).farming
+            ? `Auto-Compound (${dexInfo(slotDex(slot.settings)).farming}-Rewards wieder einzahlen)`
+            : dexInfo(slotDex(slot.settings)).gauges
             ? 'Auto-Compound (Gebühren bzw. AERO wieder einzahlen)'
             : dexInfo(slotDex(slot.settings)).positionRewards
               ? `Auto-Compound (Gebühren und ${dexInfo(slotDex(slot.settings)).positionRewards} wieder einzahlen)`
@@ -4182,6 +4226,22 @@ interface HistoryItem {
  * Rewards of a staked position: what the gauge pays now and what it holds back until the end of its minimum stake
  * time (earned() says 0 for those, the bot reads them without the penalty). Undefined when they could not be read.
  */
+/**
+ * The setting "Erträge" of a position: stay as it is, stake (Aero's gauge) or farm (Algebra farming: Blackhole,
+ * Thena), or not.
+ */
+function stakeSelect(dex: DexId, selected: string, rewardSymbol: string | undefined, now: 'jetzt' | 'bisher'): HTMLSelectElement {
+  const farm = dexInfo(dex).farming;
+  const reward = rewardSymbol ?? farm ?? 'AERO';
+  return h(
+    'select',
+    { 'aria-label': 'Erträge' },
+    h('option', { value: 'auto', selected: selected === 'auto' }, farm ? `wie ${now} (in der Farm bleibt in der Farm)` : `wie ${now} (gestaked bleibt gestaked)`),
+    h('option', { value: 'ja', selected: selected === 'ja' }, farm ? `${reward}-Rewards (in die Farm)` : `${reward}-Rewards (staken)`),
+    h('option', { value: 'nein', selected: selected === 'nein' }, farm ? 'nicht farmen (verdient dann meist nichts)' : 'Handelsgebühren (nicht staken)'),
+  ) as HTMLSelectElement;
+}
+
 function stakedRewards(view: PositionView): number | undefined {
   return view.rewards === undefined ? undefined : view.rewards + (view.rewardsLocked ?? 0);
 }
@@ -4206,7 +4266,7 @@ function valueOf(view: PositionView): { total: number; unit: string } {
   const worth = (amount0: number, amount1: number) => (usd ? amount0 * view.usd0! + amount1 * view.usd1! : amount0 * view.price + amount1);
   const all = stakedRewards(view);
   const rewards = earnsRewards(view) && usd && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
-  const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
+  const fees = view.staked && !view.farming ? 0 : worth(view.fees0, view.fees1);
   return { total: worth(view.amount0, view.amount1) + worth(view.leftover0, view.leftover1) + fees + rewards, unit };
 }
 
@@ -4222,7 +4282,7 @@ function valueBlock(view: PositionView): HTMLElement {
   };
   const inPosition = worth(view.amount0, view.amount1);
   const rest = worth(view.leftover0, view.leftover1);
-  const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
+  const fees = view.staked && !view.farming ? 0 : worth(view.fees0, view.fees1);
   const allRewards = stakedRewards(view);
   const rewards = earnsRewards(view) && usd && allRewards !== undefined && view.rewardUsd !== undefined ? allRewards * view.rewardUsd : undefined;
   const total = valueOf(view).total;
@@ -4262,6 +4322,8 @@ function valueBlock(view: PositionView): HTMLElement {
             lockedNote(view) && `${lockedNote(view)}: in der Mindest-Stakezeit des Gauges, vorher entstaken ließe sie verfallen`,
           )
         : row('Offene Gebühren', `${money(fees, unit)}${share(fees)}`, tokens(view.fees0, view.fees1)),
+      // a farmed position keeps the fees the pool leaves to the LPs (most farm pools leave none)
+      view.staked && view.farming && fees > 0 ? row('Offene Gebühren', `${money(fees, unit)}${share(fees)}`, tokens(view.fees0, view.fees1)) : null,
       view.positionRewards
         ? row(
             'Offene Rewards',
@@ -4286,9 +4348,11 @@ function openEarnings(view: PositionView): { label: string; value?: number; unit
     const symbol = view.rewardSymbol ?? 'AERO';
     const all = stakedRewards(view);
     if (all === undefined || view.earningsUnknown) return { label: `${symbol}-Rewards`, unit, detail: 'gerade nicht lesbar' };
-    const value = usd && view.rewardUsd !== undefined ? all * view.rewardUsd : undefined;
+    const fees = view.farming && (view.fees0 > 0 || view.fees1 > 0) && usd ? view.fees0 * view.usd0! + view.fees1 * view.usd1! : 0;
+    const value = usd && view.rewardUsd !== undefined ? all * view.rewardUsd + fees : undefined;
     const locked = lockedNote(view);
-    return { label: `${symbol}-Rewards`, value, unit: 'USD', detail: `${amount(all)} ${symbol}${locked ? ` · ${locked}` : ''}` };
+    const feeText = fees > 0 ? ` + ${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}` : '';
+    return { label: `${symbol}-Rewards`, value, unit: 'USD', detail: `${amount(all)} ${symbol}${feeText}${locked ? ` · ${locked}` : ''}` };
   }
   if (view.positionRewards) {
     // Pharaoh: fees and the rewards the gauge pays the position, together (in dollars only)
@@ -4357,7 +4421,7 @@ function openTotal(status: EngineStatus): HTMLElement | null {
 export function positionWorthUsd(view: PositionView): number | undefined {
   if (view.usd0 === undefined || view.usd1 === undefined) return undefined;
   const worth = (amount0: number, amount1: number) => amount0 * view.usd0! + amount1 * view.usd1!;
-  const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
+  const fees = view.staked && !view.farming ? 0 : worth(view.fees0, view.fees1);
   const all = stakedRewards(view);
   const rewards = earnsRewards(view) && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
   return worth(view.amount0, view.amount1) + fees + rewards;

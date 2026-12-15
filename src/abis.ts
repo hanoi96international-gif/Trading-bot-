@@ -183,6 +183,98 @@ export const ALGEBRA_QUOTER_ABI = [
   'function quoteExactInputSingle(address tokenIn, address tokenOut, uint256 amountIn, uint160 limitSqrtPrice) returns (uint256 amountOut, uint16 fee)',
 ] as const;
 
+// Algebra Integral 1.2 (Blackhole CLMM on Avalanche, Thena Integral on BSC; github.com/cryptoalgebra/Algebra): pools
+// come from the factory's default deployer (poolByPair) or from custom deployers (customPoolByPair), so positions,
+// mint, router and quoter carry the deployer (address 0 = default pool). globalState has the community fee (1000 =
+// all fees to the voters) and the plugin config, fee() the current dynamic fee. Selectors checked against the
+// deployed bytecode (December 2026): mint 0xfe3f3be7, exactInputSingle 0x1679c792, quoteExactInputSingle 0xe94764c4.
+
+export const INTEGRAL_POSITION_MANAGER_ABI = [
+  'function factory() view returns (address)',
+  'function poolDeployer() view returns (address)',
+  'function WNativeToken() view returns (address)',
+  'function farmingCenter() view returns (address)',
+  'function ownerOf(uint256 tokenId) view returns (address)',
+  'function balanceOf(address owner) view returns (uint256)',
+  'function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)',
+  'function getApproved(uint256 tokenId) view returns (address)',
+  'function approve(address to, uint256 tokenId)',
+  'function tokenFarmedIn(uint256 tokenId) view returns (address)',
+  'function farmingApprovals(uint256 tokenId) view returns (address)',
+  'function approveForFarming(uint256 tokenId, bool approve, address farmingAddress) payable',
+  'function positions(uint256 tokenId) view returns (uint88 nonce, address operator, address token0, address token1, address deployer, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)',
+  'function mint((address token0, address token1, address deployer, int24 tickLower, int24 tickUpper, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, address recipient, uint256 deadline) params) payable returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)',
+  'function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)',
+  'function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)',
+  'function increaseLiquidity((uint256 tokenId, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint128 liquidity, uint256 amount0, uint256 amount1)',
+  'function multicall(bytes[] data) payable returns (bytes[] results)',
+] as const;
+
+export const INTEGRAL_FACTORY_ABI = [
+  'function poolByPair(address tokenA, address tokenB) view returns (address)',
+  'function customPoolByPair(address deployer, address tokenA, address tokenB) view returns (address)',
+] as const;
+
+export const INTEGRAL_POOL_ABI = [
+  'function globalState() view returns (uint160 price, int24 tick, uint16 lastFee, uint8 pluginConfig, uint16 communityFee, bool unlocked)',
+  'function fee() view returns (uint16)',
+  'function plugin() view returns (address)',
+  'function liquidity() view returns (uint128)',
+  'function token0() view returns (address)',
+  'function token1() view returns (address)',
+  'function tickSpacing() view returns (int24)',
+  'function totalFeeGrowth0Token() view returns (uint256)',
+  'function totalFeeGrowth1Token() view returns (uint256)',
+] as const;
+
+export const INTEGRAL_ROUTER_ABI = [
+  'function factory() view returns (address)',
+  'function exactInputSingle((address tokenIn, address tokenOut, address deployer, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 limitSqrtPrice) params) payable returns (uint256 amountOut)',
+] as const;
+
+export const INTEGRAL_QUOTER_ABI = [
+  'function factory() view returns (address)',
+  'function quoteExactInputSingle((address tokenIn, address tokenOut, address deployer, uint256 amountIn, uint160 limitSqrtPrice) params) returns (uint256 amountOut, uint256 amountIn, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate, uint16 fee)',
+] as const;
+
+// Algebra Integral eternal farming: a position is farmed while it stays in the wallet (the position manager marks it,
+// tokenFarmedIn). The farming center enters and leaves farms and is a multicall; the eternal farming holds the
+// incentives and the rewards. A farm is the "virtual pool" the pool's plugin reports as its incentive.
+
+/** An incentive key as a tuple: reward token, bonus reward token, pool, nonce. */
+const INCENTIVE_KEY = '(address rewardToken, address bonusRewardToken, address pool, uint256 nonce)';
+
+export const FARMING_CENTER_ABI = [
+  'function eternalFarming() view returns (address)',
+  'function deposits(uint256 tokenId) view returns (bytes32)',
+  'function incentiveKeys(bytes32 incentiveId) view returns (address rewardToken, address bonusRewardToken, address pool, uint256 nonce)',
+  `function enterFarming(${INCENTIVE_KEY} key, uint256 tokenId)`,
+  `function exitFarming(${INCENTIVE_KEY} key, uint256 tokenId)`,
+  `function collectRewards(${INCENTIVE_KEY} key, uint256 tokenId) returns (uint256 reward, uint256 bonusReward)`,
+  'function claimReward(address rewardToken, address to, uint256 amountRequested) returns (uint256 reward)',
+  'function multicall(bytes[] data) payable returns (bytes[] results)',
+] as const;
+
+export const ETERNAL_FARMING_ABI = [
+  'function numOfIncentives() view returns (uint256)',
+  'function incentives(bytes32 incentiveId) view returns (uint128 totalReward, uint128 bonusReward, address virtualPoolAddress, uint24 minimalPositionWidth, bool deactivated, address pluginAddress)',
+  `function getRewardInfo(${INCENTIVE_KEY} key, uint256 tokenId) view returns (uint256 reward, uint256 bonusReward)`,
+  'function rewards(address owner, address rewardToken) view returns (uint256)',
+] as const;
+
+/** Blackhole's eternal farming also tells the incentive of a pool (Thena's does not). */
+export const POOL_INCENTIVE_KEY_ABI = [
+  'function incentiveKeys(address pool) view returns (address rewardToken, address bonusRewardToken, address pool, uint256 nonce)',
+] as const;
+
+export const FARMING_PLUGIN_ABI = ['function incentive() view returns (address)'] as const;
+
+export const VIRTUAL_POOL_ABI = [
+  'function rewardRates() view returns (uint128 rate0, uint128 rate1)',
+  'function rewardReserves() view returns (uint128 reserve0, uint128 reserve1)',
+  'function currentLiquidity() view returns (uint128)',
+] as const;
+
 // Pharaoh V3 (Avalanche, phar.gg): a fork of Ramses V3, itself a Uniswap V3 fork with pools keyed by tick spacing
 // like Aero. The position manager has positions without nonce and operator, mint without a start price, deployer()
 // instead of factory(), and pays the gauge's rewards of a position with getReward (no staking: the rewards accrue to

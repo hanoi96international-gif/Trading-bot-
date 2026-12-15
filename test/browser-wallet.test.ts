@@ -186,6 +186,14 @@ test('app.uniswap.org gets the wallet too; a sign-in counts for the site that as
   assert.equal(isWalletOrigin('https://phar.gg'), true);
   assert.equal(isWalletOrigin('https://phar.gg.evil.com'), false);
   assert.equal(isWalletOrigin('http://www.phar.gg'), false);
+  // Blackhole (its app runs on blackhole.xyz itself) and Thena (www.thena.fi leads to thena.fi)
+  assert.equal(isWalletOrigin('https://blackhole.xyz'), true);
+  assert.equal(isWalletOrigin('https://www.blackhole.xyz'), true);
+  assert.equal(isWalletOrigin('https://blackhole.xyz.evil.com'), false);
+  assert.equal(isWalletOrigin('https://thena.fi'), true);
+  assert.equal(isWalletOrigin('https://www.thena.fi'), true);
+  assert.equal(isWalletOrigin('https://thena.fi.evil.com'), false);
+  assert.equal(isWalletOrigin('http://thena.fi'), false);
   assert.equal(isAeroOrigin(UNISWAP), false);
 
   const { wallet, asked } = setup();

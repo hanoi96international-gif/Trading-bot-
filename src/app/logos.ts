@@ -138,6 +138,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('quickswap')) return protocolLogoUrl('quickswap');
   if (lower.startsWith('camelot')) return protocolLogoUrl('camelot');
   if (lower.startsWith('pharaoh')) return protocolLogoUrl('pharaoh-exchange');
+  if (lower.startsWith('blackhole')) return protocolLogoUrl('blackhole');
+  if (lower.startsWith('thena')) return protocolLogoUrl('thena');
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

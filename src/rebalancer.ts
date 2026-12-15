@@ -41,8 +41,9 @@ import {
   liquidityUnitValue,
 } from './apr.ts';
 import { type Config, ConfigError } from './config.ts';
+import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
-import { PERMIT2, dexContracts } from './dexes.ts';
+import { PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
 import { PENALTY_SAMPLES, REBALANCE_SECONDS, grossRewards, penaltyWaitPaysOff } from './gauge-rewards.ts';
 import {
   amountsForLiquidity,
@@ -260,6 +261,11 @@ export interface PositionView {
   dynamicFee?: boolean;
   /** The gauge pays the position itself, without staking (Pharaoh): open fees and rewards both count. */
   positionRewards?: boolean;
+  /**
+   * Staked means farmed (Algebra farming: Blackhole, Thena): the position stays in the wallet and keeps its fees
+   * (usually none: the voters get them), the farm pays its reward token. Unfarmed it earns nothing on most pools.
+   */
+  farming?: boolean;
   amount0: number;
   amount1: number;
   /** Trading fees not collected yet (unstaked positions). */
@@ -362,6 +368,18 @@ interface PoolView {
   fee: number;
 }
 
+/** Rates of a pool with Algebra farming: the farm in place of the gauge. */
+interface FarmPoolRates extends PoolRates {
+  /** The pool has no active farm. */
+  noFarm?: boolean;
+  /** The farm pays nothing now (no rate, or nothing left to pay). */
+  farmEmpty?: boolean;
+  /** Symbol of a bonus token the farm pays besides (not in the APR). */
+  bonus?: string;
+  /** The pool gives all swap fees to the voters: the fees of a position are 0, farmed or not. */
+  feesToVoters?: boolean;
+}
+
 interface PositionData {
   tokenId: bigint;
   tickLower: number;
@@ -420,6 +438,13 @@ export class Rebalancer {
   private keyList?: number[];
   /** Pharaoh: the gauge of a pool that pays its positions (ZeroAddress: none), asked once per pool. */
   private rewardGauges = new Map<string, Promise<string>>();
+  /**
+   * Algebra Integral (Blackhole, Thena): staking is farming, the position stays in the wallet. Set at the start when
+   * the position manager has a farming center.
+   */
+  private farming?: AlgebraFarming;
+  /** Farm key of each position found farmed (fixed while it stays in that farm). */
+  private readonly farmedKeys = new Map<bigint, IncentiveKey>();
   private readonly dex: DexAdapter;
   /** Uniswap V4: its contracts and calls (positions, pools and swaps work differently from the V3-style DEXes). */
   private readonly v4?: UniswapV4;
@@ -521,6 +546,13 @@ export class Rebalancer {
     this.oracle = new PriceOracle(provider, undefined, this.chain.chainId, undefined, [
       { factory: this.factory, keys: (factory) => this.dex.keys(factory), dex: this.dex },
     ]);
+    if (farmingDex(this.dex.id)) {
+      const contracts = dexContracts(this.dex.id, this.chain.chainId.toString());
+      this.farming = await AlgebraFarming.connect(this.cfg.positionManager, provider, {
+        reward: this.cfg.rewardToken ?? contracts?.rewardToken,
+        bonus: contracts?.bonusRewardToken,
+      });
+    }
     if (this.dex.gauges) this.aprReader = new AprReader(provider, factoryAddress);
     else {
       const dex = this.dex;
@@ -628,7 +660,14 @@ export class Rebalancer {
         (this.dex.gauges
           ? `Tick-Spacing ${meta.tickSpacing}, ${position.staked ? 'im Gauge gestaked' : 'nicht gestaked'}`
           : this.dex.dynamicFee
-            ? `dynamische Gebühr (gerade ${formatNumber(pool.fee / 10_000)} %), Tick-Spacing ${meta.tickSpacing}`
+            ? `dynamische Gebühr (gerade ${formatNumber(pool.fee / 10_000)} %), Tick-Spacing ${meta.tickSpacing}` +
+              (this.farming
+                ? position.staked
+                  ? ', in der Farm (gestaked)'
+                  : position.gauge !== ZeroAddress
+                    ? ', nicht in der Farm (verdient dann nichts: die Gebühren gehen an die Voter)'
+                    : ', der Pool hat gerade keine Farm'
+                : '')
             : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %, Tick-Spacing ${meta.tickSpacing}`),
     );
     this.out.log(this.describeRange(meta, pool, position.tickLower, position.tickUpper));
@@ -655,13 +694,14 @@ export class Rebalancer {
     const apr = this.view?.apr;
     if (apr && (apr.current.aero !== undefined || apr.current.fees !== undefined)) {
       this.out.log(
-        `APR jetzt: AERO-Rewards (gestaked) ${formatApr(apr.current.aero)}, Handelsgebühren (ungestaked) ${formatApr(apr.current.fees)}`,
+        `APR jetzt: ${apr.rewardSymbol}-Rewards (${this.farming ? 'in der Farm' : 'gestaked'}) ${formatApr(apr.current.aero)}, ` +
+          `Handelsgebühren${this.farming ? '' : ' (ungestaked)'} ${formatApr(apr.current.fees)}`,
       );
     }
     if (this.state.rebalance) {
       this.out.log(
         `Ein unterbrochener ${this.operationName(this.state.rebalance)} wird fortgesetzt ` +
-          `(Schritt: ${STEP_NAMES[this.state.rebalance.step]}).`,
+          `(Schritt: ${this.stepName(this.state.rebalance.step)}).`,
       );
     }
   }
@@ -676,7 +716,7 @@ export class Rebalancer {
       if (this.cfg.testMode) {
         this.heartbeat(
           `Ein ${this.operationName(this.state.rebalance)} von Position #${this.state.rebalance.oldTokenId} ist offen ` +
-            `(Schritt: ${STEP_NAMES[this.state.rebalance.step]}). ${this.hints.openInObserveMode}`,
+            `(Schritt: ${this.stepName(this.state.rebalance.step)}). ${this.hints.openInObserveMode}`,
         );
         return;
       }
@@ -932,7 +972,7 @@ export class Rebalancer {
         kind: rb.kind ?? 'rebalance',
         staking: rb.switchStake ? (rb.stakeAfter ? 'staken' : 'entstaken') : undefined,
         step: rb.step,
-        stepName: STEP_NAMES[rb.step],
+        stepName: this.stepName(rb.step),
         startedAt: rb.startedAt,
         manual: rb.manual ?? false,
         pendingTx: rb.pendingTx && this.chain.txLink(rb.pendingTx.hash),
@@ -969,7 +1009,8 @@ export class Rebalancer {
 
   /** Reads the APR again (button and timer in the app), also for ranges typed in the app. */
   async refreshApr(extra: { below: number; above: number }[] = []): Promise<AprView | undefined> {
-    if (!this.state.tokenId || !this.aprReader) return undefined;
+    // Aero's tapes and Algebra's farms tell their rates at once; measured fees alone need time (no button)
+    if (!this.state.tokenId || !(this.aprReader || this.farming)) return undefined;
     const position = await this.readPosition(BigInt(this.state.tokenId));
     const meta = await this.poolMeta(position.pool);
     const pool = await this.readPool(position.pool);
@@ -998,14 +1039,14 @@ export class Rebalancer {
     const nothing =
       !leftovers &&
       (position.staked
-        ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0)
+        ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0 || (this.farming !== undefined && (view.fees0 > 0 || view.fees1 > 0)))
         : !(view.fees0 > 0 || view.fees1 > 0 || (this.dex.positionRewards !== undefined && (view.rewards ?? 0) > 0)));
     if (nothing) {
       this.compoundRequested = false;
       this.state.lastCompoundAt = now;
       this.save();
       this.out.log(
-        `Compound: ${position.staked ? 'keine AERO-Rewards' : this.dex.positionRewards ? `keine Gebühren und ${this.dex.positionRewards.symbol}-Rewards` : 'keine Gebühren'} zum Einzahlen, nächster Versuch in ` +
+        `Compound: ${position.staked ? `keine ${this.rewardSymbol()}-Rewards` : this.dex.positionRewards ? `keine Gebühren und ${this.dex.positionRewards.symbol}-Rewards` : 'keine Gebühren'} zum Einzahlen, nächster Versuch in ` +
           `${formatNumber(this.cfg.compoundHours)} h.`,
       );
       return false;
@@ -1070,6 +1111,8 @@ export class Rebalancer {
       const usd = reward ? await oracle.usd(getAddress(reward)).catch(() => undefined) : undefined;
       if (usd === undefined) return undefined;
       value += (view.rewards ?? 0) * usd;
+      // a farmed position keeps earning fees where the pool leaves some to the LPs
+      if (this.farming) value += view.fees0 * usd0 + view.fees1 * usd1;
     } else {
       value += view.fees0 * usd0 + view.fees1 * usd1;
       if (this.dex.positionRewards && (view.rewards ?? 0) > 0) {
@@ -1090,7 +1133,8 @@ export class Rebalancer {
     const view = this.view!;
     const fees = `Gebühren ${formatTokens(view.fees0)} ${meta.token0.symbol} und ${formatTokens(view.fees1)} ${meta.token1.symbol}`;
     const earned = position.staked
-      ? `${formatTokens(view.rewards ?? 0)} ${view.rewardSymbol ?? 'AERO'}-Rewards`
+      ? `${formatTokens(view.rewards ?? 0)} ${view.rewardSymbol ?? this.rewardSymbol()}-Rewards` +
+        (this.farming && (view.fees0 > 0 || view.fees1 > 0) ? `, ${fees}` : '')
       : this.dex.positionRewards && (view.rewards ?? 0) > 0
         ? `${fees}, ${formatTokens(view.rewards!)} ${view.rewardSymbol ?? this.dex.positionRewards.symbol}-Rewards`
         : fees;
@@ -1159,12 +1203,15 @@ export class Rebalancer {
   /** Runs the stake switch asked for in the app (see requestStake). */
   private async switchStake(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {
     const stake = this.stakeRequested!;
-    const reward = this.view?.rewardSymbol ?? 'AERO';
+    const reward = this.view?.rewardSymbol ?? this.rewardSymbol();
     if (position.gauge === ZeroAddress) {
       this.stakeRequested = undefined;
       this.out.warn(
-        `Für den Pool ${meta.token0.symbol}/${meta.token1.symbol} gibt es kein Gauge: Position #${position.tokenId} ` +
-          'kann nicht gestaked werden und verdient Handelsgebühren.',
+        this.farming
+          ? `Der Pool ${meta.token0.symbol}/${meta.token1.symbol} hat gerade keine Farm: Position #${position.tokenId} ` +
+              'kann nicht gestaked werden.'
+          : `Für den Pool ${meta.token0.symbol}/${meta.token1.symbol} gibt es kein Gauge: Position #${position.tokenId} ` +
+              'kann nicht gestaked werden und verdient Handelsgebühren.',
       );
       return;
     }
@@ -1173,9 +1220,13 @@ export class Rebalancer {
       this.out.log(`Position #${position.tokenId} ist schon ${stake ? 'gestaked' : 'entstaked'}.`);
       return;
     }
-    const what = stake
-      ? `staken: sie verdient dann ${reward}-Rewards statt Handelsgebühren`
-      : `entstaken: sie verdient dann Handelsgebühren statt ${reward}-Rewards`;
+    const what = this.farming
+      ? stake
+        ? `in die Farm bringen: sie verdient dann ${reward}-Rewards`
+        : `aus der Farm nehmen: sie verdient dann keine ${reward}-Rewards mehr (die Gebühren des Pools gehen an die Voter)`
+      : stake
+        ? `staken: sie verdient dann ${reward}-Rewards statt Handelsgebühren`
+        : `entstaken: sie verdient dann Handelsgebühren statt ${reward}-Rewards`;
     if (this.cfg.testMode) {
       this.stakeRequested = undefined;
       await this.out.notify(`${this.hints.observeMode}: Position #${position.tokenId} würde ich jetzt ${what}. ${this.hints.goLive}`);
@@ -1196,7 +1247,7 @@ export class Rebalancer {
     this.compoundRequested = false;
     await this.out.notify(
       `🔀 Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) ${stake ? 'staken' : 'entstaken'}: ` +
-        `${stake ? `verdient danach ${reward}-Rewards` : 'verdient danach Handelsgebühren'}. Offene ` +
+        `${stake ? `verdient danach ${reward}-Rewards` : this.farming ? 'verdient danach keine Rewards' : 'verdient danach Handelsgebühren'}. Offene ` +
         `${position.staked ? `${reward}-Rewards` : 'Gebühren'} und der Rest im Wallet werden dabei wieder eingezahlt ` +
         `(${this.describeRange(meta, pool, position.tickLower, position.tickUpper)}).`,
     );
@@ -1288,6 +1339,10 @@ export class Rebalancer {
   }
 
   private async stepUnstake(rb: RebalanceState): Promise<void> {
+    if (this.farming) {
+      await this.unfarm(rb, this.farming);
+      return;
+    }
     const tokenId = BigInt(rb.oldTokenId);
     const holder = await this.holderOf(tokenId);
     if (holder === rb.gauge && !(await this.stakedForMe(rb.gauge, tokenId))) {
@@ -1307,6 +1362,48 @@ export class Rebalancer {
       data: gaugeIface.encodeFunctionData('withdraw', [tokenId]),
     });
     await this.complete(rb, 'unstake', receipt);
+  }
+
+  /**
+   * Algebra farming: a rebalance (or a compound that ends unstaked) leaves the farm, a compound that stays staked
+   * only collects the rewards (increaseLiquidity works in the farm). Both pay the rewards out in the same
+   * transaction. A position that left the farm by hand goes on to the next step.
+   */
+  private async unfarm(rb: RebalanceState, farming: AlgebraFarming): Promise<void> {
+    const tokenId = BigInt(rb.oldTokenId);
+    if (await this.abortIfGone(rb, tokenId, await this.holderOf(tokenId))) return;
+    const blockTag = this.chain.readTag;
+    const key = (await farming.isFarmed(tokenId, blockTag)) ? await farming.farmedKey(tokenId, blockTag) : undefined;
+    if (!key) {
+      this.farmedKeys.delete(tokenId);
+      rb.step = this.afterUnstake(rb);
+      this.save();
+      return;
+    }
+    const keep = rb.kind === 'compound' && rb.stakeAfter;
+    const meta = await this.poolMeta(rb.pool);
+    // the bonus token is paid out only where it goes into the position (Thena's WBNB in a WBNB pool, say): one
+    // reward token is swapped per operation, another bonus stays booked at the farm (claimable on the DEX's site)
+    const bonus = [meta.token0.address, meta.token1.address].includes(key.bonusRewardToken);
+    const tokens = claimTokens(key, bonus);
+    const symbol = this.rewardSymbol();
+    const receipt = await this.send(
+      rb,
+      'unstake',
+      keep ? `${symbol}-Rewards abholen (die Position bleibt in der Farm)` : `Position aus der Farm nehmen (${symbol}-Rewards gehen an dein Wallet)`,
+      {
+        to: farming.center,
+        data: keep ? farming.collectData(key, tokenId, this.account, tokens) : farming.exitData(key, tokenId, this.account, tokens),
+      },
+    );
+    await this.complete(rb, 'unstake', receipt);
+  }
+
+  /** The step after the unstake: the compound of a farmed position collects its fees first (it keeps earning them). */
+  private afterUnstake(rb: RebalanceState): Step {
+    if (rb.kind !== 'compound') return 'withdraw';
+    if (this.farming) return 'collect';
+    return rb.rewardAmount ? 'swapReward' : 'swap';
   }
 
   private async stepWithdraw(rb: RebalanceState): Promise<void> {
@@ -1424,12 +1521,27 @@ export class Rebalancer {
     const collect = npmIface.encodeFunctionData('collect', [
       { tokenId: BigInt(rb.oldTokenId), recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
     ]);
+    if (this.farming && (await this.nothingToCollect(BigInt(rb.oldTokenId)))) {
+      // the voters get all swap fees of most farmed pools: no transaction for nothing
+      rb.step = rb.rewardAmount ? 'swapReward' : 'swap';
+      this.save();
+      return;
+    }
     const claim = await this.claimCall(rb.pool, BigInt(rb.oldTokenId));
     const receipt = await this.send(rb, 'collect', claim ? `Gebühren und ${this.dex.positionRewards!.symbol}-Rewards einsammeln` : 'Gebühren einsammeln', {
       to: this.cfg.positionManager,
       data: claim ? npmIface.encodeFunctionData('multicall', [[collect, claim]]) : collect,
     });
     await this.complete(rb, 'collect', receipt);
+  }
+
+  /** True if the position has no fees to collect (checked by a static call of collect). */
+  private async nothingToCollect(tokenId: bigint): Promise<boolean> {
+    const owed = (await this.npm.collect.staticCall(
+      { tokenId, recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
+      { from: this.account, blockTag: this.chain.readTag },
+    )) as { amount0: bigint; amount1: bigint };
+    return owed.amount0 === 0n && owed.amount1 === 0n;
   }
 
   /** Swaps the AERO paid out on unstake into one of the pool's tokens (best direct pool), so it is reinvested. */
@@ -1821,6 +1933,10 @@ export class Rebalancer {
   }
 
   private async stepStake(rb: RebalanceState): Promise<void> {
+    if (this.farming) {
+      await this.enterFarm(rb, this.farming);
+      return;
+    }
     const tokenId = BigInt(rb.newTokenId!);
     // at the block of the mint (or approval) at least: a lagging node does not know the new position yet
     const blockTag = this.chain.readTag;
@@ -1842,6 +1958,53 @@ export class Rebalancer {
     await this.complete(rb, 'stake', receipt);
   }
 
+  /**
+   * Algebra farming: the position (it stays in the wallet) enters the active farm of its pool: the farming center is
+   * let in at the position manager (once per position), then it enters. Without a farm the position stays unstaked.
+   */
+  private async enterFarm(rb: RebalanceState, farming: AlgebraFarming): Promise<void> {
+    const tokenId = BigInt(rb.newTokenId!);
+    // at the block of the mint (or approval) at least: a lagging node does not know the new position yet
+    const blockTag = this.chain.readTag;
+    if (await farming.isFarmed(tokenId, blockTag)) {
+      await this.finish(rb, true);
+      return;
+    }
+    const farm = await farming.activeFarm(rb.pool);
+    if (!farm) {
+      this.out.warn(`Der Pool hat gerade keine Farm: Position #${tokenId} bleibt ungestaked und verdient so nichts.`);
+      await this.finish(rb, false);
+      return;
+    }
+    if (rb.tickLower !== undefined && rb.tickUpper !== undefined && rb.tickUpper - rb.tickLower < farm.minimalPositionWidth) {
+      this.out.warn(
+        `Die Farm nimmt nur Positionen ab ${farm.minimalPositionWidth} Ticks Breite: Position #${tokenId} bleibt ungestaked. ` +
+          'Stell eine breitere Range ein.',
+      );
+      await this.finish(rb, false);
+      return;
+    }
+    if (!(await farming.approvedForFarming(tokenId, blockTag))) {
+      const approval = await this.send(rb, 'approve', 'Position für die Farm freigeben', {
+        to: this.cfg.positionManager,
+        data: farming.approveData(tokenId),
+      });
+      await this.complete(rb, 'approve', approval);
+    }
+    let receipt: TransactionReceipt;
+    try {
+      receipt = await this.send(rb, 'stake', `Position in die Farm bringen (verdient ${this.rewardSymbol()})`, {
+        to: farming.center,
+        data: farming.enterData(farm.key, tokenId),
+      });
+    } catch (error) {
+      // the farm may have ended or been replaced meanwhile: it is read again for the next try
+      farming.forget(rb.pool);
+      throw error;
+    }
+    await this.complete(rb, 'stake', receipt);
+  }
+
   /** Applies the result of a confirmed transaction. Nothing is changed before all of it is understood. */
   private async complete(rb: RebalanceState, kind: TxKind, receipt: TransactionReceipt): Promise<void> {
     const meta = await this.poolMeta(rb.pool);
@@ -1858,7 +2021,8 @@ export class Rebalancer {
         rb.budget0 = (BigInt(rb.budget0) + netTokenFlow(receipt, token0, this.account, this.flowSource(rb))).toString();
         rb.budget1 = (BigInt(rb.budget1) + netTokenFlow(receipt, token1, this.account, this.flowSource(rb))).toString();
         await this.takeRewards(rb, receipt, token0, token1);
-        rb.step = rb.kind === 'compound' ? (rb.rewardAmount ? 'swapReward' : 'swap') : 'withdraw';
+        rb.step = this.afterUnstake(rb);
+        if (this.farming && rb.kind !== 'compound') this.farmedKeys.delete(BigInt(rb.oldTokenId));
         break;
       }
       case 'withdraw': {
@@ -1890,7 +2054,7 @@ export class Rebalancer {
         rb.budget1 = (BigInt(rb.budget1) + max0(delta1)).toString();
         rb.rewardAmount = undefined;
         rb.step = 'swap';
-        this.out.log(`${this.dex.positionRewards?.symbol ?? 'AERO'} getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
+        this.out.log(`${this.rewardSymbol()} getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
         break;
       }
       case 'swap': {
@@ -2085,11 +2249,13 @@ export class Rebalancer {
     await this.readNewPosition();
     const rest = `${this.fmt(BigInt(this.state.leftover0), meta.token0)} und ${this.fmt(BigInt(this.state.leftover1), meta.token1)}`;
     if (rb.switchStake) {
-      const reward = this.view?.rewardSymbol ?? 'AERO';
+      const reward = this.view?.rewardSymbol ?? this.rewardSymbol();
       await this.out.notify(
         staked
-          ? `✅ Position #${newTokenId} ist gestaked und verdient jetzt ${reward}-Rewards. Rest im Wallet: ${rest}.`
-          : `✅ Position #${newTokenId} ist entstaked und verdient jetzt Handelsgebühren. Rest im Wallet: ${rest}.`,
+          ? `✅ Position #${newTokenId} ist ${this.farming ? 'in der Farm' : 'gestaked'} und verdient jetzt ${reward}-Rewards. Rest im Wallet: ${rest}.`
+          : this.farming
+            ? `✅ Position #${newTokenId} ist aus der Farm und verdient jetzt keine ${reward}-Rewards mehr. Rest im Wallet: ${rest}.`
+            : `✅ Position #${newTokenId} ist entstaked und verdient jetzt Handelsgebühren. Rest im Wallet: ${rest}.`,
       );
       return;
     }
@@ -2213,15 +2379,17 @@ export class Rebalancer {
             `(${message}). Ich versuche es weiter. Die Tokens liegen so lange im Wallet bzw. noch in der Position.`,
         );
       } else {
-        this.throttledLog(`Schritt „${STEP_NAMES[rb.step]}“: keine Antwort vom Netzwerk (${message}). ${again}`, 'no-answer');
+        this.throttledLog(`Schritt „${this.stepName(rb.step)}“: keine Antwort vom Netzwerk (${message}). ${again}`, 'no-answer');
       }
       return;
     }
     this.failures++;
     if (rb.step === 'stake' && this.failures >= 3) {
+      const site = dexInfo(this.dex.id).url.replace(/^https:\/\/(www\.)?/, '');
       await this.out.notify(
-        `Staking der Position klappt nicht (${message}). Sie bleibt ungestaked und verdient Handelsgebühren; ` +
-          'du kannst sie auf aero.xyz selbst staken.',
+        `Staking der Position klappt nicht (${message}). Sie bleibt ungestaked` +
+          (this.farming ? '' : ' und verdient Handelsgebühren') +
+          `; du kannst sie auf ${site} selbst staken.`,
       );
       await this.finish(rb, false);
       return;
@@ -2232,7 +2400,7 @@ export class Rebalancer {
       const index = Math.min(rb.failurePauses ?? 0, FAILURE_PAUSES_MS.length - 1);
       rb.failurePauses = (rb.failurePauses ?? 0) + 1;
       rb.retryAt = Date.now() + FAILURE_PAUSES_MS[index]!;
-      rb.retryReason = `${this.failures} Fehler beim Schritt „${STEP_NAMES[rb.step]}“`;
+      rb.retryReason = `${this.failures} Fehler beim Schritt „${this.stepName(rb.step)}“`;
       this.failures = 0;
       this.save();
       await this.out.notify(
@@ -2241,7 +2409,7 @@ export class Rebalancer {
       );
       return;
     }
-    this.out.warn(`Schritt „${STEP_NAMES[rb.step]}“ fehlgeschlagen (${this.failures}/${MAX_FAILURES}): ${message}. ${again}`);
+    this.out.warn(`Schritt „${this.stepName(rb.step)}“ fehlgeschlagen (${this.failures}/${MAX_FAILURES}): ${message}. ${again}`);
   }
 
   /** Looks up a transaction that was signed earlier (before a restart or a timeout). */
@@ -2757,14 +2925,19 @@ export class Rebalancer {
     } catch (error) {
       swapText = `Berechnung fehlgeschlagen: ${describeError(error)}`;
     }
+    const reward = this.rewardSymbol();
     const steps = [
-      position.staked ? 'Position aus dem Gauge holen (AERO-Rewards gehen an dein Wallet)' : undefined,
+      position.staked
+        ? this.farming
+          ? `Position aus der Farm nehmen (${reward}-Rewards gehen an dein Wallet)`
+          : 'Position aus dem Gauge holen (AERO-Rewards gehen an dein Wallet)'
+        : undefined,
       `Liquidität abziehen: ca. ${this.fmt(budget0, meta.token0)} und ${this.fmt(budget1, meta.token1)}`,
-      position.staked ? 'AERO-Rewards in die Pool-Tokens tauschen' : undefined,
+      position.staked || this.dex.positionRewards ? `${reward}-Rewards in die Pool-Tokens tauschen` : undefined,
       `tauschen: ${swapText}`,
       `neue Position anlegen: ${this.describeTicks(meta, range.tickLower, range.tickUpper)} ` +
         `(${this.describeRangeSetting()})`,
-      stakeAfter ? 'neue Position im Gauge staken' : undefined,
+      stakeAfter ? (this.farming ? 'neue Position in die Farm bringen' : 'neue Position im Gauge staken') : undefined,
     ].filter((step): step is string => step !== undefined);
     const headline = manual
       ? `${this.hints.observeMode}: Vorschau für Position #${position.tokenId}, es wird nichts gesendet.`
@@ -2869,7 +3042,10 @@ export class Rebalancer {
     const rewardAddress = this.rewardTokenAddress();
     const usd = (address: string) => this.oracle!.usd(address).catch(() => undefined);
     const feesRead = (async () => {
-      if (position.staked || position.liquidity === 0n || position.owner !== this.account) return { fees0: 0, fees1: 0, unknown: false };
+      // a farmed position stays in the wallet and keeps its fees (most farmed pools give them all to the voters)
+      if ((position.staked && !this.farming) || position.liquidity === 0n || position.owner !== this.account) {
+        return { fees0: 0, fees1: 0, unknown: false };
+      }
       try {
         const owed = this.v4
           ? await this.v4.feesOwed({ tokenId: position.tokenId, poolId: position.pool, tickLower: position.tickLower, tickUpper: position.tickUpper })
@@ -2900,6 +3076,24 @@ export class Rebalancer {
         }
       }
       if (!position.staked) return { reward, unknown: false };
+      if (this.farming) {
+        try {
+          const key = await this.farmKeyOf(position.tokenId);
+          if (!key) return { reward, unknown: false };
+          const earned = await this.farming.earned(key, position.tokenId, this.account).catch((error: unknown) => {
+            this.farmedKeys.delete(position.tokenId);
+            throw error;
+          });
+          return {
+            reward,
+            rewards: Number(formatUnits(earned.reward, reward?.decimals ?? 18)),
+            rewardSymbol: reward?.symbol ?? this.rewardSymbol(),
+            unknown: false,
+          };
+        } catch {
+          return { reward, unknown: true }; // shown as 0, but the compound must not take it for "nothing to do"
+        }
+      }
       const gauge = new Contract(position.gauge, GAUGE_ABI, this.chain.provider);
       const [earned, window] = await Promise.all([
         gauge.earned(this.account, [position.tokenId]).then(
@@ -3003,7 +3197,9 @@ export class Rebalancer {
       tokenAddresses: [
         meta.token0.address,
         meta.token1.address,
-        ...((this.dex.gauges || this.dex.positionRewards) && this.rewardTokenAddress() ? [getAddress(this.rewardTokenAddress()!)] : []),
+        ...((this.dex.gauges || this.dex.positionRewards || this.farming) && this.rewardTokenAddress()
+          ? [getAddress(this.rewardTokenAddress()!)]
+          : []),
       ],
       tickSpacing: meta.tickSpacing,
       price,
@@ -3017,6 +3213,7 @@ export class Rebalancer {
       feeTier: this.dex.gauges ? undefined : this.dex.dynamicFee ? pool.fee : meta.key,
       dynamicFee: this.dex.dynamicFee || undefined,
       positionRewards: this.dex.positionRewards !== undefined || undefined,
+      farming: this.farming !== undefined || undefined,
       amount0,
       amount1,
       fees0,
@@ -3048,8 +3245,32 @@ export class Rebalancer {
 
   private rewardTokenAddress(): string | undefined {
     const chainId = this.chain.chainId.toString();
-    if (this.dex.positionRewards) return this.cfg.rewardToken ?? dexContracts(this.dex.id, chainId)?.rewardToken;
+    if (this.dex.positionRewards || this.farming) return this.cfg.rewardToken ?? dexContracts(this.dex.id, chainId)?.rewardToken;
     return this.cfg.rewardToken ?? this.state.rewardToken ?? REWARD_TOKENS[chainId];
+  }
+
+  /** Symbol of the token the position earns: AERO in the gauge, the farm's reward (BLACK, THE), Pharaoh's PHAR. */
+  private rewardSymbol(): string {
+    return dexInfo(this.dex.id).farming ?? this.dex.positionRewards?.symbol ?? 'AERO';
+  }
+
+  /** Name of a step for the log and the app (Algebra farming: "Farm" instead of "Gauge"). */
+  private stepName(step: Step): string {
+    if (this.farming && step === 'unstake') return 'aus der Farm holen';
+    if (this.farming && step === 'stake') return 'in die Farm bringen';
+    return STEP_NAMES[step];
+  }
+
+  /**
+   * Algebra farming: the key of the farm a position is in (undefined: not farmed). Kept while the position stays in
+   * that farm; a failed read with it forgets it (left and entered again elsewhere by hand).
+   */
+  private async farmKeyOf(tokenId: bigint): Promise<IncentiveKey | undefined> {
+    const known = this.farmedKeys.get(tokenId);
+    if (known) return known;
+    const key = await this.farming!.farmedKey(tokenId, this.chain.readTag);
+    if (key) this.farmedKeys.set(tokenId, key);
+    return key;
   }
 
   /** Pharaoh: the gauge that pays the positions of a pool (ZeroAddress: none). A failed read is asked again. */
@@ -3108,7 +3329,7 @@ export class Rebalancer {
         rb.rewardAmount = (BigInt(rb.rewardAmount ?? '0') + amount).toString();
       }
       const info = await this.tokenInfo(token);
-      this.out.log(`${this.dex.positionRewards ? info.symbol : 'AERO'}-Rewards erhalten: ${this.fmt(amount, info)}`);
+      this.out.log(`${this.dex.positionRewards || this.farming ? info.symbol : 'AERO'}-Rewards erhalten: ${this.fmt(amount, info)}`);
     }
   }
 
@@ -3123,7 +3344,7 @@ export class Rebalancer {
     const rewardAddress = this.rewardTokenAddress();
     const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
     const [rates, usd0, usd1, rewardUsd] = await Promise.all([
-      this.poolRates(position),
+      this.farming ? this.farmRates(position) : this.poolRates(position),
       oracle.usd(meta.token0.address),
       oracle.usd(meta.token1.address),
       reward ? oracle.usd(reward.address).catch(() => undefined) : Promise.resolve(undefined),
@@ -3135,7 +3356,19 @@ export class Rebalancer {
       ranges: [],
       notes,
     };
-    if (!this.dex.gauges) {
+    if (this.farming) {
+      const farm = rates as FarmPoolRates;
+      const symbol = view.rewardSymbol;
+      if (farm.noFarm) notes.push(`Der Pool hat gerade keine Farm: keine ${symbol}-Rewards.`);
+      else if (farm.farmEmpty) notes.push(`Die Farm des Pools hat nichts mehr zu verteilen: gerade keine ${symbol}-Rewards.`);
+      else if (rewardUsd === undefined) notes.push(`${symbol}-APR: kein Dollarpreis für ${symbol} auf dieser Chain.`);
+      if (farm.bonus) notes.push(`Dazu zahlt die Farm einen Bonus in ${farm.bonus} (nicht im APR).`);
+      if (farm.feesToVoters) {
+        notes.push(`Die Handelsgebühren des Pools gehen ganz an die Voter: Positionen verdienen nur ${symbol} in der Farm.`);
+      } else if (rates.fees0PerSecond === undefined) {
+        notes.push('Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).');
+      }
+    } else if (!this.dex.gauges) {
       view.feesOnly = true;
       if (rates.fees0PerSecond === undefined) {
         notes.push('Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).');
@@ -3175,7 +3408,9 @@ export class Rebalancer {
     const otherStaked = rates.stakedLiquidity - (inRange && position.staked ? liquidity : 0);
     const current = aprOf(liquidity, ownValue, inRange, otherActive, otherStaked, rates, prices);
     const earning = liquidity === 0 || !inRange ? 'nichts' : position.staked ? 'aero' : 'gebuehren';
-    const earnedApr = earning === 'aero' ? current.aero : earning === 'gebuehren' ? current.fees : 0;
+    // a farmed position keeps its swap fees besides the rewards (a position staked in Aero's gauge gives them up)
+    const stakedApr = this.farming && current.aero !== undefined ? current.aero + (current.fees ?? 0) : current.aero;
+    const earnedApr = earning === 'aero' ? stakedApr : earning === 'gebuehren' ? current.fees : 0;
     view.current = {
       ...current,
       earning,
@@ -3213,6 +3448,34 @@ export class Rebalancer {
       });
     }
     return view;
+  }
+
+  /**
+   * Algebra farming: the measured fees of the pool, and what its farm pays now with the liquidity farmed at the
+   * current tick (the farm's virtual pool), in the terms of Aero's gauge (emissions to staked liquidity).
+   */
+  private async farmRates(position: PositionData): Promise<FarmPoolRates> {
+    const farming = this.farming!;
+    const [measured, farm, toVoters] = await Promise.all([
+      this.poolRates(position),
+      farming.activeFarm(position.pool),
+      feesToVoters(position.pool, this.chain.provider).catch(() => false),
+    ]);
+    // all fees to the voters: nothing to measure, the fee growth of the pool stands still
+    const fees: FarmPoolRates = toVoters
+      ? { ...measured, fees0PerSecond: 0, fees1PerSecond: 0, feeWindow: undefined, feesToVoters: true }
+      : measured;
+    if (!farm) return { ...fees, noFarm: true };
+    const rates = await farming.rates(farm);
+    const bonus =
+      rates.bonusPerSecond > 0n ? (await this.tokenInfo(farm.key.bonusRewardToken).catch(() => undefined))?.symbol ?? 'einem zweiten Token' : undefined;
+    return {
+      ...fees,
+      stakedLiquidity: Number(rates.liquidity),
+      emissionsPerSecond: rates.empty ? 0 : Number(rates.rewardPerSecond),
+      farmEmpty: rates.empty || rates.rewardPerSecond === 0n || undefined,
+      bonus,
+    };
   }
 
   /** Emission and fee rates of the position's pool: Aero's tapes, or measured fee growth at Uniswap. */
@@ -3315,11 +3578,13 @@ export class Rebalancer {
     const knownPool = this.positionPools.get(tokenId);
     // staked last time: whether it is still staked for this wallet is asked along (used only if still in that gauge)
     const lastGauge = this.positionGauges.get(tokenId);
-    const [positionRead, ownerRead, gaugeRead, stakedRead] = await Promise.allSettled([
+    const [positionRead, ownerRead, gaugeRead, stakedRead, farmedRead] = await Promise.allSettled([
       this.npm.positions(tokenId),
       this.npm.ownerOf(tokenId),
-      knownPool ? this.dex.gaugeOf(knownPool, this.chain.provider) : Promise.resolve(undefined),
+      knownPool && !this.farming ? this.dex.gaugeOf(knownPool, this.chain.provider) : Promise.resolve(undefined),
       lastGauge ? this.stakedForMe(lastGauge, tokenId) : Promise.resolve(undefined),
+      // Algebra farming: the position stays in the wallet, the position manager knows whether it is farmed
+      this.farming ? this.farming.isFarmed(tokenId) : Promise.resolve(undefined),
     ]);
     let position;
     try {
@@ -3342,6 +3607,34 @@ export class Rebalancer {
     // the pool of a position never changes (its tokens and key are fixed)
     const pool = knownPool ?? await this.dex.poolOf(this.factory!, position.token0, position.token1, this.dex.positionKey(position));
     if (pool !== ZeroAddress) this.positionPools.set(tokenId, pool);
+    if (this.farming) {
+      if (pool === ZeroAddress) {
+        throw new ConfigError(
+          `Position #${tokenId} liegt in einem Pool mit eigenem Deployer, den der Bot bei ${this.dex.name} nicht kennt: ` +
+            'diesen Pool verwaltet er nicht.',
+        );
+      }
+      if (ownerRead.status === 'rejected') throw ownerRead.reason;
+      if (farmedRead.status === 'rejected') throw farmedRead.reason;
+      const owner = getAddress(ownerRead.value);
+      const staked = farmedRead.value === true;
+      if (!staked) this.farmedKeys.delete(tokenId);
+      // "gauge": the farming center, if the position is farmed or the pool has a farm to enter (else none)
+      const farmed = staked || (await this.farming.activeFarm(pool)) !== undefined;
+      return {
+        tokenId,
+        tickLower: Number(position.tickLower),
+        tickUpper: Number(position.tickUpper),
+        liquidity: position.liquidity,
+        tokensOwed0: position.tokensOwed0,
+        tokensOwed1: position.tokensOwed1,
+        pool,
+        gauge: farmed ? this.farming.center : ZeroAddress,
+        owner,
+        staked,
+        mine: owner === this.account,
+      };
+    }
     if (gaugeRead.status === 'rejected') throw gaugeRead.reason;
     const gauge = gaugeRead.value ?? (await this.dex.gaugeOf(pool, this.chain.provider));
     if (ownerRead.status === 'rejected') throw ownerRead.reason;
@@ -3504,6 +3797,8 @@ export class Rebalancer {
     position: PositionData,
     quiet = false,
   ): Promise<{ blocksLeft: bigint; blocksStaked: bigint; endBlock: bigint; depositBlock: bigint } | undefined> {
+    // Algebra's farms have no minimum stake time
+    if (this.farming) return undefined;
     try {
       const provider = this.chain.provider;
       const gauge = new Contract(position.gauge, GAUGE_ABI, provider);

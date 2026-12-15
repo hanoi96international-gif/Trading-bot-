@@ -15,22 +15,47 @@
 // tick spacing like Aero, no factory() at the position manager and router (deployer() leads to it), rewards paid to
 // the position itself without staking; addresses from github.com/PharaohExchange/pharaoh-docs-main, checked
 // on-chain (December 2026): position manager, SwapRouter and QuoterV2 report the same pool deployer, whose factory
-// knows the pools.
+// knows the pools. Blackhole CLMM (Avalanche) and Thena Integral (BSC) run on Algebra Integral 1.2: pools of the
+// factory's default deployer or of custom deployers (Blackhole: one per tick spacing), the deployer goes into mint,
+// router and quoter; all swap fees go to the voters, positions earn the reward token by eternal farming while they
+// stay in the wallet (src/algebra-farming.ts). Addresses found on-chain from the position managers and the deployers'
+// contracts (December 2026): position manager, SwapRouter and QuoterV2 report the same factory and pool deployer.
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 
-export type DexId = 'aero' | 'uniswap-v3' | 'uniswap-v4' | 'pancake-v3' | 'sushi-v3' | 'quickswap-v3' | 'camelot-v3' | 'pharaoh-v3';
+export type DexId =
+  | 'aero'
+  | 'uniswap-v3'
+  | 'uniswap-v4'
+  | 'pancake-v3'
+  | 'sushi-v3'
+  | 'quickswap-v3'
+  | 'camelot-v3'
+  | 'pharaoh-v3'
+  | 'blackhole-clmm'
+  | 'thena-integral';
 
-export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3', 'pharaoh-v3'];
+export const DEX_IDS: readonly DexId[] = [
+  'aero',
+  'uniswap-v3',
+  'uniswap-v4',
+  'pancake-v3',
+  'sushi-v3',
+  'quickswap-v3',
+  'camelot-v3',
+  'pharaoh-v3',
+  'blackhole-clmm',
+  'thena-integral',
+];
 
 /**
  * The DEXes whose positions the bot manages: the V3-style position managers and Uniswap V4 (pools without hook;
  * src/uniswap-v4.ts).
  */
-export const BOT_DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3', 'pharaoh-v3'];
+export const BOT_DEX_IDS: readonly DexId[] = DEX_IDS;
 
 /** The DEXes besides Aero (tab "DEXe" of the app). */
-export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3', 'pharaoh-v3'];
+export const OTHER_DEX_IDS: readonly DexId[] = DEX_IDS.filter((id) => id !== 'aero');
 
 export interface DexContracts {
   positionManager: string;
@@ -40,8 +65,13 @@ export interface DexContracts {
   /** Uniswap V4 only: the singleton that holds all pools, and the lens to read them. */
   poolManager?: string;
   stateView?: string;
-  /** Token the gauges pay to the positions themselves (Pharaoh: PHAR). */
+  /**
+   * Token the gauges pay to the positions themselves (Pharaoh: PHAR), or the farms pay to farmed positions
+   * (Blackhole: BLACK, Thena: THE).
+   */
   rewardToken?: string;
+  /** Algebra farming: the bonus token of the farms (Blackhole: BLACK again, Thena: WBNB), to find a farm's key. */
+  bonusRewardToken?: string;
 }
 
 /** Permit2 (Uniswap): the same address on every chain. */
@@ -52,8 +82,16 @@ export interface DexInfo {
   name: string;
   /** Web app of the DEX: opened in the built-in browser (its wallet works there). */
   url: string;
-  /** Pools have a gauge: staked positions earn the reward token instead of fees. */
+  /**
+   * Positions can be staked: in Aero's gauges, or in the farms of Algebra Integral (farming). Staked positions earn
+   * the reward token instead of fees.
+   */
   gauges: boolean;
+  /**
+   * Symbol of the reward token of Algebra farming (BLACK, THE): staking is farming, the position stays in the wallet
+   * (src/algebra-farming.ts); unset for Aero's gauges.
+   */
+  farming?: string;
   /**
    * Symbol of the token a gauge pays to the positions themselves, without staking (Pharaoh: PHAR); the bot collects
    * it together with the fees.
@@ -282,16 +320,57 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  'blackhole-clmm': {
+    id: 'blackhole-clmm',
+    name: 'Blackhole',
+    url: 'https://blackhole.xyz',
+    gauges: true,
+    farming: 'BLACK',
+    chains: {
+      // factory 0x512e…9E5F, pool deployer 0x9B24…bA1e, WNativeToken WAVAX; pools of custom deployers per tick spacing
+      // (src/dex-adapter.ts), farming center 0xa47A…A449 (from the position manager)
+      '43114': {
+        positionManager: '0x3fED017EC0f5517Cdf2E8a9a4156c64d74252146',
+        swapRouter: '0xaBfc48e8BED7b26762745f3139555F320119709d',
+        quoter: '0x3e182bcf14Be6142b9217847ec1112e3c39Eb689',
+        rewardToken: '0xcd94a87696FAC69Edae3a70fE5725307Ae1c43f6', // BLACK
+        bonusRewardToken: '0xcd94a87696FAC69Edae3a70fE5725307Ae1c43f6',
+      },
+    },
+  },
+  'thena-integral': {
+    id: 'thena-integral',
+    name: 'Thena',
+    url: 'https://thena.fi',
+    gauges: true,
+    farming: 'THE',
+    chains: {
+      // factory 0x3005…4A98, pool deployer 0x0685…8a17, WNativeToken WBNB; farms on the default pools (one per pair),
+      // farming center 0x7aCb…D2BA (from the position manager)
+      '56': {
+        positionManager: '0x643B68Bf3f855B8475C0A700b6D1020bfc21d02e',
+        swapRouter: '0x76689a9Be4759F9cEcb5a1d86d4f371b6DB4C7a6',
+        quoter: '0x71af3B059B1dAa81eE65529bca82779EDfC3916d',
+        rewardToken: '0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11', // THE
+        bonusRewardToken: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c', // WBNB
+      },
+    },
+  },
 };
 
 /** Algebra DEXes: one pool per pair (no fee tier or tick spacing), its fee changes with the volatility. */
 export function onePoolPerPair(id: DexId | undefined): boolean {
-  return id === 'quickswap-v3' || id === 'camelot-v3';
+  return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral';
 }
 
-/** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh), not by fee tier. */
+/** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh, Blackhole), not by fee tier. */
 export function keyedByTickSpacing(id: DexId | undefined): boolean {
-  return (id ?? 'aero') === 'aero' || id === 'pharaoh-v3';
+  return (id ?? 'aero') === 'aero' || id === 'pharaoh-v3' || id === 'blackhole-clmm';
+}
+
+/** Staking is Algebra farming (Blackhole, Thena): the position stays in the wallet, see src/algebra-farming.ts. */
+export function farmingDex(id: DexId | undefined): boolean {
+  return dexInfo(id).farming !== undefined;
 }
 
 export function dexInfo(id: DexId | undefined): DexInfo {

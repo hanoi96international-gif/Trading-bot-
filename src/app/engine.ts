@@ -1,7 +1,7 @@
 // Runs the rebalancer for every position of the app, one after the other. The positions can be on several chains;
 // each chain has its own connection and its own nonce sequence of the one wallet.
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
-import { Contract, type JsonRpcApiProvider, Wallet, formatEther, getAddress, parseEther } from 'ethers';
+import { Contract, type JsonRpcApiProvider, Wallet, ZeroAddress, formatEther, getAddress, parseEther } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexInfo, isDexId } from '../dexes.ts';
@@ -598,7 +598,13 @@ export class Engine {
   requestStake(id: string, stake: boolean): string {
     const slot = this.activeSlot(id);
     const view = slot.bot!.status().position;
-    if (view && !view.hasGauge) throw new ValidationError('Für diesen Pool gibt es kein Gauge, die Position kann nicht gestaked werden.');
+    if (view && !view.hasGauge) {
+      throw new ValidationError(
+        view.farming
+          ? 'Der Pool hat gerade keine Farm, die Position kann nicht gestaked werden.'
+          : 'Für diesen Pool gibt es kein Gauge, die Position kann nicht gestaked werden.',
+      );
+    }
     try {
       slot.bot!.requestStake(stake);
     } catch (error) {
@@ -609,10 +615,19 @@ export class Engine {
       applySlotPatch(slot.settings, { stake: stake ? 'ja' : 'nein' });
       Object.assign(slot.cfg, slotConfig(this.opts.settings, slot.settings, this.opts.contracts));
       this.saveSettings();
-      this.slotLog(slot, 'info', `Erträge beim Rebalance: ${stake ? 'staken (Rewards)' : 'nicht staken (Gebühren)'}.`);
+      this.slotLog(
+        slot,
+        'info',
+        view?.farming
+          ? `Erträge beim Rebalance: ${stake ? 'in die Farm (Rewards)' : 'nicht farmen'}.`
+          : `Erträge beim Rebalance: ${stake ? 'staken (Rewards)' : 'nicht staken (Gebühren)'}.`,
+      );
     }
     this.wake();
     if (!live) return 'Vorschau angefordert. Sie erscheint gleich im Protokoll, es wird nichts gesendet.';
+    if (view?.farming) {
+      return `${stake ? 'Farmen' : 'Verlassen der Farm'} angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).`;
+    }
     return stake
       ? 'Staken angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).'
       : 'Entstaken angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).';
@@ -774,8 +789,10 @@ export class Engine {
     const positions = await Promise.all(open.map((tokenId) => npm.positions(tokenId)));
     const live = open.flatMap((tokenId, i) => (positions[i].liquidity === 0n ? [] : [{ tokenId, position: positions[i] }]));
     const found = await Promise.all(
-      live.map(async ({ tokenId, position }): Promise<FoundPosition> => {
+      live.map(async ({ tokenId, position }): Promise<FoundPosition | undefined> => {
         const poolAddress = await adapter.poolOf(factory, position.token0, position.token1, adapter.positionKey(position));
+        // a pool the bot does not know (Algebra Integral: its own deployer) is not for the bot
+        if (poolAddress === ZeroAddress) return undefined;
         const [slot0, symbol0, symbol1] = await Promise.all([
           adapter.pool(poolAddress, provider).slot0(),
           symbol(getAddress(position.token0)),
@@ -791,7 +808,7 @@ export class Engine {
         };
       }),
     );
-    return { found, complete: true };
+    return { found: found.filter((position): position is FoundPosition => position !== undefined), complete: true };
   }
 
   // ---------------------------------------------------------------- cycle

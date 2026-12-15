@@ -2,7 +2,7 @@
 // the yields list of DefiLlama (yields.llama.fi/pools: one entry per pool of most DEXes, with TVL and APY), read and
 // filtered on the phone.
 import { CHAINS } from './chains.ts';
-import { type DexId, dexContracts, onePoolPerPair } from './dexes.ts';
+import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
@@ -230,6 +230,8 @@ const BOT_SLUGS: Record<string, DexId> = {
   'sushiswap-v3': 'sushi-v3',
   'camelot-v3': 'camelot-v3',
   'pharaoh-v3': 'pharaoh-v3',
+  'blackhole-clmm': 'blackhole-clmm',
+  'thena-integral': 'thena-integral',
 };
 
 /** "aero-slipstream" -> "Aero Slipstream", "uniswap-v3" -> "Uniswap V3". */
@@ -255,14 +257,19 @@ export function appChainId(chain: string): string | undefined {
 /**
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
  * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
- * Uniswap V3 and V4, PancakeSwap V3, SushiSwap V3 and Camelot V3 (Algebra), each on the chains the app has its contracts for. Uniswap V4
- * pools with a hook (DefiLlama: "Dynamic fee (hook)", "… (hook)") are not for the bot.
+ * Uniswap V3 and V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (Algebra), Pharaoh V3, Blackhole CLMM and Thena Integral
+ * (Algebra Integral), each on the chains the app has its contracts for. Uniswap V4 pools with a hook (DefiLlama:
+ * "Dynamic fee (hook)", "… (hook)") are not for the bot, nor Thena's pools without farm rewards: those come from
+ * other deployers (ALM pools with their own fees) that the bot does not know.
  */
-export function botDex(pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?: string | null }): DexId | undefined {
+export function botDex(
+  pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?: string | null; apyReward?: number | null },
+): DexId | undefined {
   const chainId = appChainId(pool.chain);
   if (!chainId) return undefined;
   const dex = BOT_SLUGS[pool.project.toLowerCase()];
   if (dex === 'uniswap-v4' && /hook|dynamic/i.test(pool.poolMeta ?? '')) return undefined;
+  if (dex === 'thena-integral' && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;
 }
 
@@ -564,7 +571,7 @@ export function findPool(pools: readonly FinderPool[], ref: PoolRef): FinderPool
     (pool) =>
       pool.bot === ref.dex &&
       samePair(pool, ref.chainId, ref.tokens) &&
-      (onePoolPerPair(ref.dex) || (ref.dex === 'aero' ? pool.tickSpacing === ref.tickSpacing : pool.fee === ref.fee)),
+      (onePoolPerPair(ref.dex) || (keyedByTickSpacing(ref.dex) ? pool.tickSpacing === ref.tickSpacing : pool.fee === ref.fee)),
   );
 }
 

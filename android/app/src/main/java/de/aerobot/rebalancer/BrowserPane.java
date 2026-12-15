@@ -50,7 +50,8 @@ import java.util.Set;
 
 /**
  * The app's browser for aero.xyz, app.uniswap.org, pancakeswap.finance, www.sushi.com, quickswap.exchange,
- * app.camelot.exchange, www.phar.gg and DefiLlama (defillama.com, swap.defillama.com), drawn over the app. Pages of these sites get a wallet
+ * app.camelot.exchange, www.phar.gg, blackhole.xyz, thena.fi and DefiLlama (defillama.com, swap.defillama.com), drawn
+ * over the app. Pages of these sites get a wallet
  * provider (inpage.js) that passes
  * their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn here,
  * outside of the web page. Other sites open in the phone's browser and get no wallet. Main thread only.
@@ -62,7 +63,8 @@ final class BrowserPane {
             new HashSet<>(java.util.Arrays.asList(
                     "https://aero.xyz", "https://*.aero.xyz", "https://app.uniswap.org", "https://pancakeswap.finance",
                     "https://www.sushi.com", "https://quickswap.exchange", "https://app.camelot.exchange",
-                    "https://www.phar.gg", "https://phar.gg", "https://defillama.com", "https://swap.defillama.com")));
+                    "https://www.phar.gg", "https://phar.gg", "https://blackhole.xyz", "https://www.blackhole.xyz",
+                    "https://thena.fi", "https://www.thena.fi", "https://defillama.com", "https://swap.defillama.com")));
     private static final int BACKGROUND = 0xFF0E1015;
     private static final int BAR = 0xFF161A22;
     private static final int TEXT = 0xFFE8EAF0;
@@ -101,7 +103,8 @@ final class BrowserPane {
         return host.equals("aero.xyz") || host.endsWith(".aero.xyz") || host.equals("app.uniswap.org")
                 || host.equals("pancakeswap.finance") || host.equals("www.sushi.com") || host.equals("quickswap.exchange")
                 || host.equals("app.camelot.exchange") || host.equals("www.phar.gg") || host.equals("phar.gg")
-                || host.equals("defillama.com") || host.equals("swap.defillama.com");
+                || host.equals("blackhole.xyz") || host.equals("www.blackhole.xyz") || host.equals("thena.fi")
+                || host.equals("www.thena.fi") || host.equals("defillama.com") || host.equals("swap.defillama.com");
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"})
@@ -233,7 +236,7 @@ final class BrowserPane {
         String data = message.getData();
         if (data == null || view != web) return;
         if (!mainFrame || !isWalletSite(origin)) {
-            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, pancakeswap.finance, sushi.com, QuickSwap, Camelot, Pharaoh und DefiLlama selbst."));
+            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, pancakeswap.finance, sushi.com, QuickSwap, Camelot, Pharaoh, Blackhole, Thena und DefiLlama selbst."));
             return;
         }
         int id = nextRequest++;

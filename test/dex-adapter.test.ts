@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AbiCoder, Contract, Interface, id } from 'ethers';
+import { AbiCoder, Contract, Interface, ZeroAddress, getAddress, id } from 'ethers';
 import {
   ALGEBRA_POSITION_MANAGER_ABI,
   ALGEBRA_QUOTER_ABI,
   ALGEBRA_ROUTER_ABI,
+  INTEGRAL_POSITION_MANAGER_ABI,
+  INTEGRAL_QUOTER_ABI,
+  INTEGRAL_ROUTER_ABI,
   PHARAOH_POSITION_MANAGER_ABI,
   PHARAOH_ROUTER_ABI,
   PANCAKE_ROUTER_ABI,
@@ -13,10 +16,21 @@ import {
 } from '../src/abis.ts';
 import { FeeGrowthReader } from '../src/apr.ts';
 import { PostRpcProvider } from '../src/app/platform.ts';
-import { AERO_ADAPTER, CAMELOT_V3_ADAPTER, PANCAKE_V3_ADAPTER, PHARAOH_V3_ADAPTER, QUICKSWAP_V3_ADAPTER, UNISWAP_V3_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
-import { BOT_DEX_IDS, dexChainIds, dexContracts, onePoolPerPair } from '../src/dexes.ts';
+import {
+  AERO_ADAPTER,
+  BLACKHOLE_ADAPTER,
+  CAMELOT_V3_ADAPTER,
+  PANCAKE_V3_ADAPTER,
+  PHARAOH_V3_ADAPTER,
+  QUICKSWAP_V3_ADAPTER,
+  THENA_ADAPTER,
+  UNISWAP_V3_ADAPTER,
+  UNKNOWN_KEY,
+  dexAdapter,
+} from '../src/dex-adapter.ts';
+import { BOT_DEX_IDS, dexChainIds, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { keyLabel } from '../src/app/trader.ts';
-import { findPool, poolKeyOf } from '../src/pools.ts';
+import { botDex, findPool, poolKeyOf } from '../src/pools.ts';
 
 const A = '0x00000000000000000000000000000000000000a1';
 const B = '0x00000000000000000000000000000000000000b2';
@@ -307,4 +321,143 @@ test('Pharaoh V3: tick spacing as key, mint without start price, Aero-style swap
   assert.ok(findPool(one as never, { dex: 'pharaoh-v3', chainId: '43114', tokens: [B, A], tickSpacing: 10 }));
   const two = [...one, { bot: 'pharaoh-v3', chainId: '43114', tokens: [A, B], fee: 100 }];
   assert.equal(findPool(two as never, { dex: 'pharaoh-v3', chainId: '43114', tokens: [A, B], tickSpacing: 10 }), undefined);
+});
+
+test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quote with the deployer', async () => {
+  const BLACKHOLE_CL200 = '0x5D433A94A4a2aA8f9AA34D8D15692Dc2E9960584';
+  assert.equal(dexAdapter('blackhole-clmm'), BLACKHOLE_ADAPTER);
+  assert.equal(dexAdapter('thena-integral'), THENA_ADAPTER);
+  assert.ok(BOT_DEX_IDS.includes('blackhole-clmm') && BOT_DEX_IDS.includes('thena-integral'));
+  assert.deepEqual(dexChainIds('blackhole-clmm'), ['43114']);
+  assert.deepEqual(dexChainIds('thena-integral'), ['56']);
+  assert.ok(farmingDex('blackhole-clmm') && farmingDex('thena-integral') && !farmingDex('aero') && !farmingDex('pharaoh-v3'));
+  assert.equal(dexInfo('blackhole-clmm').farming, 'BLACK');
+  assert.equal(dexInfo('thena-integral').farming, 'THE');
+  // Blackhole: pools of custom deployers, one per tick spacing; Thena: the default pools, one per pair
+  assert.ok(keyedByTickSpacing('blackhole-clmm') && !onePoolPerPair('blackhole-clmm'));
+  assert.ok(onePoolPerPair('thena-integral') && !keyedByTickSpacing('thena-integral'));
+  assert.deepEqual(await BLACKHOLE_ADAPTER.keys({} as never), [1, 50, 200]);
+  assert.deepEqual(await THENA_ADAPTER.keys({} as never), [0]);
+  assert.equal(keyLabel('blackhole-clmm', 200), 'CL200');
+  assert.equal(keyLabel('thena-integral', 0), 'dyn. Gebühr');
+  assert.ok(!BLACKHOLE_ADAPTER.gauges && BLACKHOLE_ADAPTER.dynamicFee && THENA_ADAPTER.onePoolPerPair);
+  assert.equal(BLACKHOLE_ADAPTER.positionKey({ deployer: BLACKHOLE_CL200.toLowerCase() } as never), 200);
+  // a deployer the bot does not know (Thena's ALM pools, a new Blackhole one): no pool for the bot
+  assert.equal(BLACKHOLE_ADAPTER.positionKey({ deployer: A } as never), UNKNOWN_KEY);
+  assert.equal(THENA_ADAPTER.positionKey({ deployer: A } as never), UNKNOWN_KEY);
+  assert.equal(THENA_ADAPTER.positionKey({ deployer: ZeroAddress } as never), 0);
+  assert.equal(BLACKHOLE_ADAPTER.positionKey({ deployer: ZeroAddress } as never), UNKNOWN_KEY);
+  // the factory names a custom pool by deployer and pair, a default pool by pair
+  const factory = {
+    customPoolByPair: async (deployer: string, a: string, b: string) => (deployer === BLACKHOLE_CL200 && a === A && b === B ? ME : ZeroAddress),
+    poolByPair: async (a: string, b: string) => (a === A && b === B ? ME : ZeroAddress),
+  };
+  assert.equal(await BLACKHOLE_ADAPTER.poolOf(factory as never, A, B, 200), getAddress(ME));
+  assert.equal(await BLACKHOLE_ADAPTER.poolOf(factory as never, A, B, 50), ZeroAddress);
+  assert.equal(await BLACKHOLE_ADAPTER.poolOf(factory as never, A, B, UNKNOWN_KEY), ZeroAddress);
+  assert.equal(await THENA_ADAPTER.poolOf(factory as never, A, B, 0), getAddress(ME));
+
+  const npm = new Interface(INTEGRAL_POSITION_MANAGER_ABI);
+  const mint = npm.parseTransaction({
+    data: BLACKHOLE_ADAPTER.mintData({
+      token0: A,
+      token1: B,
+      key: 200,
+      tickLower: -400,
+      tickUpper: 200,
+      amount0Desired: 5n,
+      amount1Desired: 6n,
+      amount0Min: 1n,
+      amount1Min: 2n,
+      recipient: ME,
+      deadline: 1234n,
+    }),
+  })!;
+  // the selector of the deployed position managers (mint with deployer, 0xfe3f3be7)
+  assert.equal(mint.selector, '0xfe3f3be7');
+  assert.equal(mint.args[0].deployer, BLACKHOLE_CL200);
+  assert.equal(mint.args[0].tickLower, -400n);
+  const thenaMint = npm.parseTransaction({
+    data: THENA_ADAPTER.mintData({
+      token0: A,
+      token1: B,
+      key: 0,
+      tickLower: -60,
+      tickUpper: 60,
+      amount0Desired: 5n,
+      amount1Desired: 6n,
+      amount0Min: 1n,
+      amount1Min: 2n,
+      recipient: ME,
+      deadline: 1234n,
+    }),
+  })!;
+  assert.equal(thenaMint.args[0].deployer, ZeroAddress, 'default pools: deployer 0');
+  assert.throws(() => THENA_ADAPTER.mintData({ ...thenaMint.args[0].toObject(), key: 200 } as never));
+
+  const swap = new Interface(INTEGRAL_ROUTER_ABI).parseTransaction({
+    data: BLACKHOLE_ADAPTER.swapData({ tokenIn: A, tokenOut: B, key: 200, recipient: ME, deadline: 999n, amountIn: 10n, amountOutMinimum: 9n }),
+  })!;
+  assert.equal(swap.selector, '0x1679c792', 'exactInputSingle with deployer');
+  assert.equal(swap.args[0].deployer, BLACKHOLE_CL200);
+  assert.equal(swap.args[0].deadline, 999n);
+  assert.equal(swap.args[0].amountOutMinimum, 9n);
+
+  // a fake Integral pool and QuoterV2 behind a provider: globalState as slot0, the quote gives the price after
+  const coder = AbiCoder.defaultAbiCoder();
+  const Q96 = 2n ** 96n;
+  const quoter = new Interface(INTEGRAL_QUOTER_ABI);
+  assert.equal(quoter.getFunction('quoteExactInputSingle')!.selector, '0xe94764c4');
+  const provider = new PostRpcProvider(
+    'https://rpc.example',
+    async (_url, body) => {
+      const { id: requestId, params } = JSON.parse(body) as { id: number; params: { data: string }[] };
+      const data = params[0]!.data;
+      const selector = data.slice(0, 10);
+      let value: string;
+      if (selector === id('globalState()').slice(0, 10)) value = coder.encode(['uint160', 'int24', 'uint16', 'uint8', 'uint16', 'bool'], [Q96, 0, 450, 0, 1000, true]);
+      else if (selector === id('fee()').slice(0, 10)) value = coder.encode(['uint16'], [500]);
+      else if (selector === id('totalFeeGrowth1Token()').slice(0, 10)) value = coder.encode(['uint256'], [9n]);
+      else if (selector === quoter.getFunction('quoteExactInputSingle')!.selector) {
+        const params = quoter.decodeFunctionData('quoteExactInputSingle', data)[0];
+        assert.equal(params.deployer, BLACKHOLE_CL200);
+        value = coder.encode(
+          ['uint256', 'uint256', 'uint160', 'uint32', 'uint256', 'uint16'],
+          [(params.amountIn * 98n) / 100n, params.amountIn, (Q96 * 99n) / 100n, 1, 100_000, 500],
+        );
+      } else throw new Error(`unexpected call ${selector}`);
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, result: value }) };
+    },
+    1n,
+    { batchCalls: false },
+  );
+  try {
+    const pool = BLACKHOLE_ADAPTER.pool(A, provider);
+    const slot0 = await pool.slot0();
+    assert.equal(slot0.sqrtPriceX96, Q96);
+    assert.equal(await pool.fee(), 500n, 'the fee of the next swap (dynamic)');
+    assert.equal(await pool.feeGrowthGlobal1X128(), 9n);
+    const quote = await BLACKHOLE_ADAPTER.quote(
+      new Contract(B, INTEGRAL_QUOTER_ABI, provider),
+      { pool: A, tokenIn: A, tokenOut: B, key: 200, amountIn: 10n ** 18n },
+      ME,
+    );
+    assert.equal(quote.amountOut, 98n * 10n ** 16n);
+    assert.equal(quote.sqrtPriceX96After, (Q96 * 99n) / 100n, 'the QuoterV2 tells the price after the swap');
+  } finally {
+    provider.destroy();
+  }
+
+  // the pool finder: Blackhole's "CL - 200" is the tick spacing, the position's pool is the one with it
+  assert.deepEqual(poolKeyOf('CL - 200'), { tickSpacing: 200 });
+  const finder = [
+    { bot: 'blackhole-clmm', chainId: '43114', tokens: [A, B], tickSpacing: 1 },
+    { bot: 'blackhole-clmm', chainId: '43114', tokens: [A, B], tickSpacing: 200 },
+  ];
+  assert.equal(findPool(finder as never, { dex: 'blackhole-clmm', chainId: '43114', tokens: [B, A], tickSpacing: 200 }), finder[1]);
+  // Thena: only the farm pools (with rewards) are for the bot, the fee pools of other deployers not
+  assert.equal(botDex({ project: 'thena-integral', chain: 'BSC', apyReward: 22.7 }), 'thena-integral');
+  assert.equal(botDex({ project: 'thena-integral', chain: 'BSC', apyReward: null }), undefined);
+  assert.equal(botDex({ project: 'blackhole-clmm', chain: 'Avalanche', poolMeta: 'CL - 200' }), 'blackhole-clmm');
+  assert.equal(botDex({ project: 'blackhole-clmm', chain: 'Base' }), undefined, 'only on Avalanche');
 });

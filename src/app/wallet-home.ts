@@ -14,9 +14,12 @@ import type { Engine } from './engine.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
-/** Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap and Pharaoh. */
+/**
+ * Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap, Pharaoh,
+ * Blackhole and Thena (their reward tokens BLACK and THE trade mostly there).
+ */
 const AERO_MARKETS = new Set(['8453', '10']);
-const PRICE_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3', 'pharaoh-v3'];
+const PRICE_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3', 'pharaoh-v3', 'blackhole-clmm', 'thena-integral'];
 const aeroKeys = async (factory: Contract): Promise<number[]> => ((await factory.tickSpacings()) as bigint[]).map(Number);
 
 export interface WalletToken {
