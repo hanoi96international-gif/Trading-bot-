@@ -11,6 +11,7 @@ import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { Trader } from '../src/app/trader.ts';
 import { VaultTrader } from '../src/app/vault-trader.ts';
 import { WalletHome } from '../src/app/wallet-home.ts';
+import { SendLock } from '../src/chain.ts';
 import { type FinderVault, finderVaults, rankVaults } from '../src/vaults.ts';
 
 const FORK_URL = process.env.FORK_URL ?? 'https://base-rpc.publicnode.com';
@@ -55,10 +56,12 @@ const key = Wallet.createRandom();
 await provider.send('anvil_setBalance', [key.address, `0x${parseEther('5').toString(16)}`]);
 const settings = defaultSettings();
 settings.chains['8453'] = { rpcUrl: RPC };
+// the app's lock (one transaction at a time, nonce and block of the last one)
+const sendLock = new SendLock();
 const engine = {
   address: key.address,
   signerOn: (p: JsonRpcProvider) => key.connect(p),
-  sendLock: () => ({ run: <T>(job: () => Promise<T>) => job() }),
+  sendLock: () => sendLock,
 } as unknown as Engine;
 const wallet = new WalletHome({
   engine: () => engine,

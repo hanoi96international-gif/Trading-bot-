@@ -11,6 +11,7 @@ import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
 import { WalletHome } from '../src/app/wallet-home.ts';
+import { SendLock } from '../src/chain.ts';
 import { chainLabel } from '../src/chains.ts';
 
 interface ForkChain {
@@ -123,10 +124,12 @@ await provider.send('anvil_setBalance', [me, `0x${(parseEther(chain.swapIn) + pa
 // the app's wallet part, with an engine that only signs; every request goes to the fork, never to the real chain
 const settings = defaultSettings();
 settings.chains[CHAIN_ID] = { rpcUrl: RPC };
+// the app's lock (one transaction at a time, nonce and block of the last one)
+const sendLock = new SendLock();
 const engine = {
   address: me,
   signerOn: (p: JsonRpcProvider) => key.connect(p),
-  sendLock: () => ({ run: <T>(job: () => Promise<T>) => job() }),
+  sendLock: () => sendLock,
 } as unknown as Engine;
 const wallet = new WalletHome({
   engine: () => engine,

@@ -1,15 +1,14 @@
 {
-  "versionCode": 23,
-  "versionName": "1.9.3",
-  "apk": "aero-bot-1.9.3.apk",
-  "size": 2211403,
-  "sha256": "dfcfd3aa6f1c6690229bac336e7ac78c1f316a62fc9dfde24fb674962977029d",
+  "versionCode": 24,
+  "versionName": "1.10.0",
+  "apk": "aero-bot-1.10.0.apk",
+  "size": 2222611,
+  "sha256": "22d130c96345bbd9b8770412aa93b4f6b56d481c17eeb3b7c91a6cf3f03519e3",
   "minSdk": 26,
   "notes": [
-    "Rebalance läuft in einem Zug durch: Fehler werden nach 2–15 s gleich wiederholt statt erst beim nächsten Durchlauf",
-    "Kein Abbruch mehr durch nachhinkende RPC-Knoten (z. B. „von Hand gestaked“ direkt nach dem Entstaken) und kein zu kleines Guthaben nach dem Abziehen – die neue Position bekommt die volle Summe",
-    "Nach 5 Fehlern nur noch Pause (5/15/30/60 min) statt Anhalten, mit „Jetzt weiter“ an der Position",
-    "Enge Ranges: Anlegen und Einzahlen scheitern nicht mehr an kleinsten Preisbewegungen; Rest wird schon ab 0,3 % nachgelegt",
-    "Mindest-Stakezeit: Warten nur, wenn es sich lohnt (bisher bis zu 50 min möglich)"
+    "Vaults: die besten Vaults finden (Reiter Pools → Vaults), direkt in der App einzahlen und abheben, „Meine Vaults“ zählt im Guthaben mit",
+    "„Zum Pool“ öffnet die Seite des Pools statt der Startseite",
+    "Uniswap jetzt auch auf Robinhood Chain (V3 und V4) und Unichain (V3); Anlegen auf BNB Chain, Polygon, Avalanche und Robinhood geprüft",
+    "Schutz beim Anlegen: zu dünne Pools werden mit Erklärung abgelehnt"
   ]
 }

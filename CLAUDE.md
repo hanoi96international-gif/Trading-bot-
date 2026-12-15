@@ -88,13 +88,17 @@ Wünsche des Nutzers dazu (zusammengefasst) und ihr Stand:
 
 ### Tests für 1.10.0 (alle grün)
 
-- `npm test` (124), `tsc`, `npm run test:app` (80 ✔, neu: „Zum Pool“, Vaults mit `MockVault` aus `e2e/Mocks.sol`,
+- Nach dem Zusammenführen mit main: `npm test` (162), `tsc`, `npm run test:app` (82 ✔, neu: „Zum Pool“, Vaults mit `MockVault` aus `e2e/Mocks.sol`,
   Einzahlen 1.000 USDC, „In Vaults (1)“, Abheben 400 USDC, `myVaults` gelöscht; `/logo` wird im Test wie von
   `Logos.java` mit einem grauen Kreis beantwortet), `assembleRelease`/`lintRelease`, Zertifikat geprüft.
+- Die Fork-Skripte nutzen die echte `SendLock` aus `src/chain.ts` (seit 1.9.3 mit `minNonce`/`settled`; ein
+  selbstgebautes `{ run }` ergibt `nonce` NaN). Base-Fork über `base-rpc.publicnode.com` lief zuletzt ins
+  Rate-Limit (HTTP 429, 1200 Anfragen/min); dann `FORK_URL=https://mainnet.base.org`.
 - `npm run fork:anlegen` mit `FORK_CHAIN` (echte Pools, kein echtes Geld, je 300 Stablecoins, ±5 %, Rest < 3 %
   geprüft): Base (Aero gestaked, Uniswap, PancakeSwap, SushiSwap), BNB Chain (Uniswap, PancakeSwap, SushiSwap),
   Polygon (Uniswap; SushiSwap-Pools zu dünn → korrekt abgelehnt), Avalanche (Uniswap), Robinhood Chain (Uniswap
-  USDG/NVDA), Unichain (Uniswap 0,3 %; 0,05 % zu dünn → abgelehnt). **Aero auf Robinhood lässt sich nicht forken:**
+  USDG/NVDA), Unichain (Uniswap 0,3 %; 0,05 % zu dünn → abgelehnt). Base und Robinhood nach dem Zusammenführen
+  noch einmal grün. **Aero auf Robinhood lässt sich nicht forken:**
   `fee()` des Pools ruft dort Arbitrum-Systemverträge, die anvil nicht hat (auf der echten Chain liefert `fee()` 207).
 - `npm run fork:vaults` (Base): Harvest USDC, Morpho (Noon, Steakhouse), Fluid USDC, Yearn ysUSDC und TYD grün; IPOR
   Fusion und Harvest Autopilot: Einzahlen grün, sofortiges Abheben von der Sperrfrist abgelehnt (gewollt).
