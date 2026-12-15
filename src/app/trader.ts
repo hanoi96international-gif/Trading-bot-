@@ -545,9 +545,24 @@ export class Trader {
     // the swap runs in this pool: in a thin pool it moves the price, past the range the position would take only
     // one token and the other would stay in the wallet
     const impact = ratio ? Math.abs((ratio.sqrtPriceAfter / sqrtP) ** 2 - 1) * 100 : 0;
+    const advice = 'Weniger einsetzen, eine breitere Range wählen, beide Token mitbringen oder einen größeren Pool nehmen.';
     if (ratio && !(ratio.sqrtPriceAfter > sqrtA && ratio.sqrtPriceAfter < sqrtB)) {
+      throw new TradeError(`Der Pool hat zu wenig Liquidität für diesen Betrag: Der Tausch ins Verhältnis schöbe den Preis ${impactText(impact)} aus der Range. ${advice}`);
+    }
+    // what the position takes at the price after the swap (the rest stays in the wallet): where even a small swap
+    // moves the price a lot, the swap that keeps the price in the range is too small to bring the ratio
+    const share = ratio
+      ? rangeShare(
+          Number(ratio.zeroForOne ? budget0 - ratio.amountIn : budget0 + ratio.quoteOut),
+          Number(ratio.zeroForOne ? budget1 + ratio.quoteOut : budget1 - ratio.amountIn),
+          ratio.sqrtPriceAfter,
+          sqrtA,
+          sqrtB,
+        )
+      : rangeShare(Number(budget0), Number(budget1), sqrtP, sqrtA, sqrtB);
+    if (share < 0.9) {
       throw new TradeError(
-        `Der Pool hat zu wenig Liquidität für diesen Betrag: Der Tausch ins Verhältnis schöbe den Preis um etwa ${formatPercent(impact)} aus der Range. Weniger einsetzen, eine breitere Range wählen, beide Token mitbringen oder einen größeren Pool nehmen.`,
+        `Der Pool hat zu wenig Liquidität für diesen Betrag: In die Position käme nur etwa ${formatPercent(share * 100)} davon${impact >= 1 ? ` (der Tausch ins Verhältnis bewegt den Preis ${impactText(impact)})` : ''}. ${advice}`,
       );
     }
     const swap = ratio
@@ -585,7 +600,7 @@ export class Trader {
     const warnings: string[] = [];
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
     if (impact >= 1) {
-      warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool um etwa ${formatPercent(impact)}; das kostet entsprechend.`);
+      warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool ${impactText(impact)}; das kostet entsprechend.`);
     }
     return {
       info: fresh,
@@ -860,6 +875,26 @@ function max0(value: bigint): bigint {
 
 function min(a: bigint, b: bigint): bigint {
   return a < b ? a : b;
+}
+
+/** "um etwa 3,2 %", or "um über 100 %" (an empty pool would show absurd numbers). */
+function impactText(percent: number): string {
+  return percent > 100 ? 'um über 100 %' : `um etwa ${formatPercent(percent)}`;
+}
+
+/**
+ * Share of the value (0…1) that a position in [sqrtA, sqrtB] takes from x0/x1 at the price sqrtP (raw units, the
+ * square root of token1 per token0); the rest would stay in the wallet.
+ */
+export function rangeShare(x0: number, x1: number, sqrtP: number, sqrtA: number, sqrtB: number): number {
+  const total = x0 * sqrtP * sqrtP + x1;
+  if (!(total > 0)) return 1;
+  const s = Math.min(Math.max(sqrtP, sqrtA), sqrtB);
+  const per0 = 1 / s - 1 / sqrtB;
+  const per1 = s - sqrtA;
+  const liquidity = Math.min(per0 > 0 ? x0 / per0 : Infinity, per1 > 0 ? x1 / per1 : Infinity);
+  if (!Number.isFinite(liquidity)) return 1;
+  return Math.min(1, (liquidity * per0 * sqrtP * sqrtP + liquidity * per1) / total);
 }
 
 /** 1.234 -> "1,2 %". */

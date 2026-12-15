@@ -1,15 +1,14 @@
 {
-  "versionCode": 19,
-  "versionName": "1.8.0",
-  "apk": "aero-bot-1.8.0.apk",
-  "size": 2195823,
-  "sha256": "33bb0fdd3f289de7cba82f58015a8c630d94a39e800d9d0aff379fde8f69b9a7",
+  "versionCode": 20,
+  "versionName": "1.9.0",
+  "apk": "aero-bot-1.9.0.apk",
+  "size": 2209047,
+  "sha256": "d12894e02af12dd25866a3ff85133c7f9bedbe0fadd30c1c5f9be7e8f8eea688",
   "minSdk": 26,
   "notes": [
-    "Neuer Reiter Bridge: Token zwischen Chains senden (Relay)",
-    "Tauschen über alle DEXe einer Chain (KyberSwap), Position mit einem anderen Token anlegen",
-    "SushiSwap V3 und neue Chains: BNB Chain, Polygon, Avalanche, Unichain",
-    "Pool-Finder wie KyberSwap: Auswahl, Favoriten, APR über 24 h / 7 T / 30 T",
-    "Gesamtguthaben mit Positionen und gestaktem Anteil, mehr Logos (auch Token O)"
+    "Vaults: die besten Vaults finden (Reiter Pools → Vaults), direkt in der App einzahlen und abheben, „Meine Vaults“ zählt im Guthaben mit",
+    "„Zum Pool“ öffnet die Seite des Pools statt der Startseite",
+    "Uniswap V3 jetzt auch auf Robinhood Chain und Unichain; Anlegen auf BNB Chain, Polygon und Avalanche geprüft",
+    "Schutz beim Anlegen: zu dünne Pools werden mit Erklärung abgelehnt"
   ]
 }

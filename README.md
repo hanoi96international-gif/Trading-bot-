@@ -116,7 +116,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.8.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.8.0.apk).
+   [Conan Money herunterladen (aero-bot-1.9.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.9.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -347,6 +347,10 @@ Balancer, Camelot …):
   Gas. Nach **„Jetzt anlegen“** und Fingerabdruck/PIN gibt die App genau die nötigen Beträge frei, tauscht im selben
   Pool, legt die Position an (mit Mindestmengen gegen Preissprünge) und stakt sie. Danach steht sie im Bot und der
   Dialog „Neue Position“ fragt nach dem Modus. Bricht ein Schritt ab, bleiben die Token im Wallet.
+  **Zu dünne Pools** (ab 1.9.0): Würde der Tausch ins Verhältnis den Preis im Pool aus der Range schieben, oder käme
+  weniger als 90 % des Betrags in die Position (weil schon ein kleiner Tausch den Preis stark bewegt), lehnt die App
+  ab und sagt, was hilft (weniger einsetzen, breitere Range, beide Token mitbringen, größerer Pool). Ab 1 %
+  Preiswirkung steht eine Warnung in der Zusammenfassung.
   **Mit einem anderen Token bezahlen** (ab 1.8.0): Unter dem Abschnitt dieses Namens wählst du einen Token der
   Wallet, der nicht im Pool ist (z. B. USDT für einen WETH/USDC-Pool). Die App tauscht ihn zuerst (über KyberSwap oder
   einen Pool) in einen der beiden Pool-Token und legt dann die Position mit allem an, was du eingetragen hast.
@@ -354,16 +358,46 @@ Balancer, Camelot …):
   30-Tage-Schnitt deutlich mehr (mindestens ein Viertel und 5 Prozentpunkte, ab 250 Tsd. $ TVL), steht das an der
   Position, mit „Dort anlegen“ und „Im Pool-Finder vergleichen“. Das ist der Schnitt aller Positionen im Pool, nicht
   deine Range.
-- **„Bei Aero öffnen“** usw. öffnet die Seite des DEX im Browser der App, „DefiLlama“ die Seite des Pools.
+- **„Zum Pool“** (ab 1.9.0) öffnet die Seite **dieses Pools** beim DEX (vorher nur die Startseite). Den Link
+  liefert DefiLlama (Details des Pools); für Aero-Pools ohne Link sucht die App die Adresse des Pools auf der Chain
+  und öffnet `app.aero.xyz/pools/<chain>-<adresse>`. Seiten von Aero, Uniswap, PancakeSwap und SushiSwap öffnen sich
+  im Browser der App (mit der Wallet), andere im Browser des Handys. „DefiLlama“ öffnet die Seite des Pools dort.
 - Auf der Übersicht steht der beste Pool je Kategorie (Ø 30 Tage, ab 250 Tsd. $ TVL).
 
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
+### Vaults (Reiter „Pools“ → „Vaults“, ab 1.9.0)
+
+Oben im Reiter „Pools“ schaltest du zwischen **Pools** (Liquidität für zwei Token, der Bot verwaltet sie) und
+**Vaults** (ein Token, Zinsen) um. Ein Vault nimmt einen Token (z. B. USDC, ETH, cbBTC) und verleiht ihn oder setzt
+ihn in Strategien ein; du bekommst Anteile, deren Wert mit dem Ertrag wächst. Kein Rebalance, kein Verlust durch
+Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kreditausfälle).
+
+- **Quelle:** dieselbe DefiLlama-Liste wie die Pools, nur die Einträge mit einem Token. Gezeigt werden nur
+  bekannte Protokolle ohne KYC und ohne Real-World-Assets: Verleihen (Aave, Compound, Fluid, Spark, Venus,
+  Moonwell …), Vaults (Morpho, Euler, Yearn, IPOR, Harvest, Beefy, Lagoon …) und Festzins (Pendle PT). Ab 100 Tsd.
+  $ TVL, APY zwischen 0,05 und 200 %.
+- **Auswahl:** Gruppen Alle/Stables/ETH/BTC/Andere, Art (Verleihen, Vault, Festzins), „Ohne Reward-Token“, Chain,
+  Protokoll, Suche, Mindest-TVL (Standard 1 Mio. $) und Sortierung „Empfohlen“ (APY, gedeckelt auf den 30-Tage-
+  Schnitt, mal TVL und Dauer der Daten), APY, Ø 30 Tage oder TVL. Der Schalter **„Nur in der App einzahlbar“** zeigt
+  nur Vaults, bei denen die App selbst einzahlen kann.
+- **In der App einzahlen** (Knopf „Einzahlen“): bei Vaults nach dem Standard ERC-4626 von Fluid, Morpho, Euler,
+  Yearn, Spark, Sky, IPOR und Harvest auf den Chains der App. Die App liest die Adresse aus DefiLlamas Details,
+  prüft, dass der Vault genau den Token der Liste verwaltet und Geld hält, rechnet die Anteile vor (über 2 % weniger
+  als ihr Wert: keine Einzahlung), gibt nur den Betrag frei, spielt die Einzahlung vorher durch und sendet erst dann
+  (Fingerabdruck/PIN). Bei WETH-Vaults zählt ETH mit und wird vorher umgewandelt. Andere Vaults (Aave, Pendle,
+  YO, Superform …) öffnest du mit **„Zum Vault“** auf ihrer Seite.
+- **Meine Vaults** (oben in „Vaults“ und als „In Vaults (n)“ auf der Wallet-Karte, zählt im Gesamtguthaben mit):
+  Wert jedes Vaults, „Einzahlen“ und **„Abheben“** (alles oder ein Betrag, bei WETH auf Wunsch als ETH). Die App
+  spielt das Abheben vorher durch; zahlt der Vault gerade nichts aus (Geld verliehen) oder gilt eine **Sperrfrist**
+  nach dem Einzahlen (IPOR Fusion, Harvest Autopilot), sagt sie das und bis wann, und sendet nichts.
+
 ### Uniswap V3 (Reiter „DEXe“, ab 1.4.0)
 
 Der Bot verwaltet jetzt auch **Uniswap-V3-Positionen** auf Base, Ethereum, Arbitrum und OP Mainnet, ab 1.8.0 auch
-auf BNB Chain, Polygon und Avalanche: Rebalance, Compound, Rest nachlegen, wie bei Aero.
+auf BNB Chain, Polygon und Avalanche, ab 1.9.0 auch auf **Robinhood Chain** (dort der größte DEX, vor allem
+Aktien-Token gegen USDG) und **Unichain**: Rebalance, Compound, Rest nachlegen, wie bei Aero.
 
 - **Anlegen:** Im Reiter „DEXe“ auf „Öffnen“ bei Uniswap tippen. app.uniswap.org öffnet sich im Browser der App,
   angemeldet mit der Wallet der App. Eine neue V3-Position erscheint danach von selbst in der App.
@@ -397,9 +431,26 @@ wird über den ersten V3-SwapRouter (wie bei PancakeSwap). Kein Gauge, die Posit
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
 Tauschen, Positionen von Uniswap, PancakeSwap und SushiSwap, je nachdem, wer dort Verträge hat). Die Dollarpreise
-kommen dort aus den Pools von Uniswap V3 und PancakeSwap V3 (auf Ethereum und Arbitrum zusätzlich zu Aero; auf
-Unichain gibt es noch keine). Gas
-bezahlt man mit BNB, POL bzw. AVAX.
+kommen dort aus den Pools von Uniswap V3 und PancakeSwap V3 (auf Ethereum, Arbitrum und Robinhood Chain zusätzlich
+zu Aero). Gas bezahlt man mit BNB, POL bzw. AVAX.
+
+Was der Bot wo verwalten kann (ab 1.9.0):
+
+| Chain | DEXe für den Bot |
+|---|---|
+| Base | Aero, Uniswap V3, PancakeSwap V3, SushiSwap V3 |
+| Ethereum, Arbitrum | Aero, Uniswap V3, PancakeSwap V3, SushiSwap V3 |
+| OP Mainnet | Aero, Uniswap V3, SushiSwap V3 |
+| Robinhood Chain | Aero, Uniswap V3 (neu) |
+| BNB Chain | Uniswap V3, PancakeSwap V3, SushiSwap V3 |
+| Polygon | Uniswap V3, SushiSwap V3 |
+| Avalanche | Uniswap V3 |
+| Unichain | Uniswap V3 (neu) |
+| Ink, Arc | Aero |
+
+„Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
+BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), ohne echtes Geld. Uniswap V4 verwaltet der Bot noch
+nicht; auf Unichain liegt fast alles dort (geplant).
 
 ### Range und APR
 
