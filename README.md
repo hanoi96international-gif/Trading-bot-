@@ -109,6 +109,8 @@ Dabei gilt:
 - **Mindest-Stakezeit:** Der Bot wartet nur, wenn die Position seit dem Staken länger **im Bereich** war (und AERO
   verdient hat), als das Warten noch dauert. Die Zeit außerhalb des Bereichs zählt nicht mehr mit. Bei manchen
   Gauges auf Base dauert die Frist 1.500 Blöcke, also 50 Minuten. Im Protokoll steht, bis etwa wann er wartet.
+  Ab 1.11.2 zählt auch, wie lange die letzten Positionen im Bereich blieben (siehe „AERO-Rewards in der
+  Mindest-Stakezeit“).
 - **Preis springt aus dem neuen Bereich:** Die Pause ist erst 3 min lang, bei Wiederholung 8 und 15 min (bisher
   immer 15 min).
 
@@ -160,7 +162,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.11.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.11.1.apk).
+   [Conan Money herunterladen (aero-bot-1.11.2.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.11.2.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -935,8 +937,15 @@ startet und fertig ist, und wenn etwas schiefgeht.
   die AERO beim Rebalance und beim Compound in die Pool-Tokens und legt sie wieder an. AERO, das vorher
   schon im Wallet lag, fasst er nicht an.
 - **Mindest-Stakezeit:** Wer kurz nach dem Staken wieder entstaked, verliert die bis dahin verdienten AERO.
-  Der Bot wartet das Ende dieser Frist ab, wenn sich das Warten lohnt: wenn die Position seit dem Staken länger im
-  Bereich war, als die Frist noch läuft (siehe „Zuverlässiger Rebalance“).
+  Der Bot wartet das Ende dieser Frist ab, wenn sich das Warten lohnt (siehe „AERO-Rewards in der
+  Mindest-Stakezeit“).
+- **AERO-Rewards in der Mindest-Stakezeit (ab 1.11.2):** In dieser Frist meldet der Gauge 0 AERO, auch wenn die
+  Position schon verdient (die Strafe von 100 % ist dort schon abgezogen). Die App liest den Betrag ohne Strafe
+  selbst aus und zeigt ihn an: „Offene AERO-Rewards … · frei ab ca. 14:35“. Bis 1.11.1 stand dort 0 AERO.
+  Ob Warten sich lohnt, schätzt der Bot jetzt auch aus den letzten Positionen: Bleiben sie nur kurz im Bereich,
+  verlöre jede neue Position ihre Rewards in ihrer eigenen Frist ebenso. Dann wartet er die Frist eher ab, statt
+  immer wieder alles verfallen zu lassen. Bei sehr engen Ranges in stark schwankenden Pools (z. B. ±1,5 %) lohnt
+  eine breitere Range: Sie bleibt länger als die 50 Minuten im Bereich.
 - **MEV-Steuer:** Aero kann auf Swaps mit hoher Priority-Fee eine Zusatzgebühr erheben. Der Bot sendet
   Swaps deshalb mit 1 wei Priority-Fee. Wird so ein Swap nicht aufgenommen, nimmt er beim nächsten Mal
   die übliche Fee.
@@ -962,6 +971,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
 | „Rebalance pausiert: 5 Fehler …“ | Nach 5 Fehlern in Folge (fehlgeschlagene Transaktionen, Ablehnungen der Chain) pausiert der Bot 5 min, bei Wiederholung länger (bis 60 min), und macht dann von selbst an derselben Stelle weiter. Häufigste Ursache: kein ETH mehr für Gas. Nach dem Beheben in der App „Jetzt weiter“ tippen bzw. am Rechner neu starten. Bis 1.9.2 hieß das „angehalten“ und blieb stehen. |
 | „Mindest-Stakezeit … Warten kostet weniger“ | Kein Fehler: Ein Rebalance jetzt ließe die AERO-Rewards seit dem Staken verfallen. Der Bot fängt an, sobald die Frist vorbei ist (die Uhrzeit steht dabei). |
+| „Offene AERO-Rewards … frei ab …“ / bis 1.11.1 „0 AERO“ direkt nach dem Staken | Kein Fehler: Der Gauge zahlt AERO erst nach seiner Mindest-Stakezeit aus (bei manchen Pools auf Base 1.500 Blöcke, etwa 50 min) und meldet bis dahin 0. Ab 1.11.2 zeigt die App den gesperrten Betrag mit der Uhrzeit. Entstaken oder ein Rebalance vorher lässt ihn verfallen. |
 | „RPC … antwortet mit HTTP 429“ | Die öffentliche RPC begrenzt die Anfragen. Ab 1.2.4 weicht die App von selbst auf eine Ersatz-RPC aus. Kommt die Meldung trotzdem oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „Der Bot läuft schon“ | Es läuft bereits ein Bot mit derselben Zustandsdatei. |

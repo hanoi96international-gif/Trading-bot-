@@ -30,6 +30,9 @@ export const POOL_ABI = [
   'function token0() view returns (address)',
   'function token1() view returns (address)',
   'function tickSpacing() view returns (int24)',
+  'function rewardGrowthGlobalX128() view returns (uint256)',
+  'function stakedLiquidity() view returns (uint128)',
+  'function getRewardGrowthInside(int24 tickLower, int24 tickUpper, uint256 _rewardGrowthGlobalX128) view returns (uint256 rewardGrowthInside)',
 ] as const;
 
 export const GAUGE_ABI = [
@@ -40,10 +43,20 @@ export const GAUGE_ABI = [
   'function depositBlock(uint256 _tokenId) view returns (uint256)',
   'function gaugeFactory() view returns (address)',
   'function earned(address _account, uint256[] _tokenIds) view returns (uint256)',
+  // what earned() computes, read piece by piece: inside the minimum stake time earned() already takes the penalty off
+  'function voter() view returns (address)',
+  'function lastCumulativeRewardShare() view returns (uint256)',
+  'function rewardGrowthInside(uint256) view returns (uint256)',
 ] as const;
 
 export const GAUGE_FACTORY_ABI = [
   'function effectivePenaltyConfig(address _gauge) view returns ((uint256 minStakeBlocks, uint256 penaltyRate))',
+  'function referralConfig(address _gauge) view returns (address _referral, uint256 _share)',
+] as const;
+
+/** Aero's LeafVoter (the gauge's voter() on every Aero chain): emissions not settled into the pool yet. */
+export const LEAF_VOTER_ABI = [
+  'function projectedCumulativeRewardShare(address _gauge) view returns (uint256 _cumulativeRewardShare)',
 ] as const;
 
 export const ROUTER_ABI = [

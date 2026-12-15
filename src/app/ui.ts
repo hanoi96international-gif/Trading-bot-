@@ -2814,7 +2814,9 @@ export class AppUi {
                 : view.dynamicFee
                   ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
                   : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
-              view.penaltyEndBlock ? kv('Mindest-Stakezeit bis', `Block ${view.penaltyEndBlock}`) : null,
+              view.penaltyEndBlock
+                ? kv('Mindest-Stakezeit bis', `Block ${view.penaltyEndBlock}${view.penaltyEndAt ? ` (ca. ${time(view.penaltyEndAt)})` : ''}`)
+                : null,
               bot.gasEth ? kv('Gas bisher', `${amount(bot.gasEth)} ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}`) : null,
             ),
           ),
@@ -4170,13 +4172,29 @@ interface HistoryItem {
  * Value of the position and what it is made of: tokens in the position, the bot's rest in the wallet (what did
  * not fit yet) and open fees or rewards, each in dollars when prices are known.
  */
+/**
+ * Rewards of a staked position: what the gauge pays now and what it holds back until the end of its minimum stake
+ * time (earned() says 0 for those, the bot reads them without the penalty). Undefined when they could not be read.
+ */
+function stakedRewards(view: PositionView): number | undefined {
+  return view.rewards === undefined ? undefined : view.rewards + (view.rewardsLocked ?? 0);
+}
+
+/** "frei ab ca. 14:35": when the gauge pays out the rewards held back in its minimum stake time. */
+function lockedNote(view: PositionView): string | undefined {
+  if (!(view.rewardsLocked && view.rewardsLocked > 0)) return undefined;
+  if (view.penaltyEndAt) return `frei ab ca. ${time(view.penaltyEndAt)}`;
+  return view.penaltyEndBlock ? `frei ab Block ${view.penaltyEndBlock}` : 'noch in der Mindest-Stakezeit';
+}
+
 /** Value of the position with the rest in the wallet and the open fees or rewards, in dollars when prices are known. */
 function valueOf(view: PositionView): { total: number; unit: string } {
   const usd = view.unit === 'USD' && view.usd0 !== undefined && view.usd1 !== undefined;
   const unit = usd ? 'USD' : view.token1;
   if (view.totalValue !== undefined && view.unit === unit) return { total: view.totalValue, unit };
   const worth = (amount0: number, amount1: number) => (usd ? amount0 * view.usd0! + amount1 * view.usd1! : amount0 * view.price + amount1);
-  const rewards = view.staked && usd && view.rewards !== undefined && view.rewardUsd !== undefined ? view.rewards * view.rewardUsd : 0;
+  const all = stakedRewards(view);
+  const rewards = view.staked && usd && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
   const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
   return { total: worth(view.amount0, view.amount1) + worth(view.leftover0, view.leftover1) + fees + rewards, unit };
 }
@@ -4194,7 +4212,8 @@ function valueBlock(view: PositionView): HTMLElement {
   const inPosition = worth(view.amount0, view.amount1);
   const rest = worth(view.leftover0, view.leftover1);
   const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
-  const rewards = view.staked && usd && view.rewards !== undefined && view.rewardUsd !== undefined ? view.rewards * view.rewardUsd : undefined;
+  const allRewards = stakedRewards(view);
+  const rewards = view.staked && usd && allRewards !== undefined && view.rewardUsd !== undefined ? allRewards * view.rewardUsd : undefined;
   const total = valueOf(view).total;
   const share = (value: number) => (total > 0 ? ` · ${percent((value / total) * 100)}` : '');
   const row = (label: string, value: string, detail: string, note?: string) =>
@@ -4228,7 +4247,8 @@ function valueBlock(view: PositionView): HTMLElement {
         ? row(
             'Offene Rewards',
             rewards !== undefined ? `${money(rewards)}${share(rewards)}` : '–',
-            view.rewards === undefined ? 'nicht lesbar' : `${amount(view.rewards)} ${view.rewardSymbol ?? 'AERO'}`,
+            allRewards === undefined ? 'nicht lesbar' : `${amount(allRewards)} ${view.rewardSymbol ?? 'AERO'}`,
+            lockedNote(view) && `${lockedNote(view)}: in der Mindest-Stakezeit des Gauges, vorher entstaken ließe sie verfallen`,
           )
         : row('Offene Gebühren', `${money(fees, unit)}${share(fees)}`, tokens(view.fees0, view.fees1)),
     ),
@@ -4245,9 +4265,11 @@ function openEarnings(view: PositionView): { label: string; value?: number; unit
   const unit = usd ? 'USD' : view.token1;
   if (view.staked) {
     const symbol = view.rewardSymbol ?? 'AERO';
-    if (view.rewards === undefined || view.earningsUnknown) return { label: `${symbol}-Rewards`, unit, detail: 'gerade nicht lesbar' };
-    const value = usd && view.rewardUsd !== undefined ? view.rewards * view.rewardUsd : undefined;
-    return { label: `${symbol}-Rewards`, value, unit: 'USD', detail: `${amount(view.rewards)} ${symbol}` };
+    const all = stakedRewards(view);
+    if (all === undefined || view.earningsUnknown) return { label: `${symbol}-Rewards`, unit, detail: 'gerade nicht lesbar' };
+    const value = usd && view.rewardUsd !== undefined ? all * view.rewardUsd : undefined;
+    const locked = lockedNote(view);
+    return { label: `${symbol}-Rewards`, value, unit: 'USD', detail: `${amount(all)} ${symbol}${locked ? ` · ${locked}` : ''}` };
   }
   if (view.earningsUnknown) return { label: 'Gebühren', unit, detail: 'gerade nicht lesbar' };
   const value = usd ? view.fees0 * view.usd0! + view.fees1 * view.usd1! : view.fees0 * view.price + view.fees1;
@@ -4306,7 +4328,8 @@ export function positionWorthUsd(view: PositionView): number | undefined {
   if (view.usd0 === undefined || view.usd1 === undefined) return undefined;
   const worth = (amount0: number, amount1: number) => amount0 * view.usd0! + amount1 * view.usd1!;
   const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
-  const rewards = view.staked && view.rewards !== undefined && view.rewardUsd !== undefined ? view.rewards * view.rewardUsd : 0;
+  const all = stakedRewards(view);
+  const rewards = view.staked && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
   return worth(view.amount0, view.amount1) + fees + rewards;
 }
 

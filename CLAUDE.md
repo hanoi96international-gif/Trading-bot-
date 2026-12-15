@@ -29,12 +29,54 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.11.1)
+## Stand und offene Punkte (15.12.2026, Version 1.11.2)
 
-**1.11.1** (versionCode 26) ist auf `main`. Meldung des Nutzers: „Das Rebalancing klappt manchmal nicht richtig,
-hakt manchmal 2 Stunden. Manchmal geht es weiter, wenn ich die App starte, manchmal passiert nichts. Es muss im
-Hintergrund automatisch klappen.“ Ohne Protokoll des Nutzers aus dem Code hergeleitet. **Vor jedem Push auf main
-prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
+**1.11.2** (versionCode 27) ist auf `main`. Frage des Nutzers mit Screenshot einer gestakten Aero-Position (volatiles
+Paar auf Base, ±1,5 %, frisch rebalanced): „Warum keine Rewards? AERO bleibt 0“. **Vor jedem Push auf main prüfen, ob main
+weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
+
+### Inhalt von 1.11.2 (AERO in der Mindest-Stakezeit)
+
+Ursache (on-chain geprüft): Der Gauge des Pools hat `minStakeBlocks` 1500 (≈ 50 min) und `penaltyRate` 1e6 (100 %).
+`CLGauge.earned()` zieht in der Frist die Strafe schon ab und meldet **0**, die App zeigte das als „0 AERO“. Der Pool
+ist sehr volatil (Tick bewegt sich 60–150 in 30 min, ±1,5 % ≈ ±150 Ticks), auf dem Gauge viele
+`EarlyWithdrawPenalty`-Events. Mit der alten Regel (`penaltyWait`: warten nur, wenn Zeit im Bereich ≥ Restzeit) verfiel
+bei kurzlebigen Positionen jedes Mal alles: Auch die neue Position verlässt die Range oft in ihrer eigenen Frist.
+
+- **`src/gauge-rewards.ts`** (neu): `grossRewards` rechnet wie `CLGauge.earned`/`_earned` ohne Strafe:
+  `voter.projectedCumulativeRewardShare` − `gauge.lastCumulativeRewardShare` je `pool.stakedLiquidity` auf
+  `pool.rewardGrowthGlobalX128`, dann `pool.getRewardGrowthInside(tl, tu, growth)` − `gauge.rewardGrowthInside(id)`
+  × Liquidität / 2^128 (uint256 wrappt), Referral-Anteil abgezogen (`factory.referralConfig`). Neue ABI-Einträge in
+  `GAUGE_ABI`, `POOL_ABI`, `GAUGE_FACTORY_ABI`, neu `LEAF_VOTER_ABI` (Snapshot `ILeafVoter`). **Auf einem Base-Fork
+  geprüft:** nach der Frist exakt gleich `earned()` (12 Positionen), in der Frist z. B. 1,39 und 4,5 AERO bei
+  `earned()` 0; nach `anvil_mine` 1500 Blöcken wieder gleich.
+- Rebalancer `buildView`: nur in der Frist `grossRewardsOf` (Voter je Gauge gecacht) → `PositionView.rewardsLocked`
+  (brutto − earned), `penaltyEndAt` (aus `stakeTiming`: Blockzeit seit dem Staken). `totalValue` zählt die gesperrten
+  mit (ein Verfall erscheint als Verlust). Compound: gesperrte Rewards sind nicht „nichts“ (vorher „keine
+  AERO-Rewards“ und `lastCompoundAt` neu), er wartet auf das Ende der Frist. Protokoll/Warnungen nennen den Betrag,
+  der verfällt (`forfeitText`).
+- **Entscheidung** (`penaltyWaitPaysOff`): warten, wenn Zeit im Bereich E ≥ u × Restzeit L. u = Σ X / Σ max(X + D,
+  W) über die Zeiten im Bereich X der letzten ≤ 8 automatischen Rebalances (7 Tage, `HistoryEntry.inRange`, über
+  `RebalanceState.inRange`), die aktuelle Position und einen Prior X = W (Fenster); D = Wartezeit + 120 s. Ruhiger
+  Markt: u ≈ 1 wie bisher; volatil: u klein → wartet eher. Protokoll erklärt das nur, wenn die alte Regel anders
+  entschieden hätte.
+- UI (`ui.ts`): `stakedRewards`/`lockedNote` → „Offene AERO-Rewards · 1,85 AERO · frei ab ca. 14:35“ (Karte,
+  Kurzliste, Summe, Wert, Gesamtguthaben), „Mindest-Stakezeit bis Block … (ca. …)“.
+- Tests: `test/gauge-rewards.test.ts` (7), `abi.test.ts` (ILeafVoter); e2e Szenario A: in der Frist `earned()` 0,
+  `rewardsLocked` > 0, ausgezahlt ≥ angezeigt; App-Test: Karte zeigt „AERO · frei ab“ nach dem Rebalance.
+
+### Tests für 1.11.2
+
+- `npm test` (182), `tsc`, `npm run e2e` (A–I, S, T, L), `npm run test:app`, `assembleRelease`/`lintRelease`,
+  Zertifikat geprüft. Base-Fork-Vergleich mit `earned()` (Skript danach gelöscht). Nicht am Gerät geprüft.
+
+### Offen nach 1.11.2
+
+0. **Am Handy prüfen (nur der Nutzer):** Karte zeigt nach einem Rebalance „frei ab …“ statt 0 AERO; Protokoll auf
+   „Mindest-Stakezeit … Warten kostet weniger“ bzw. „verfallen beim Rebalance (ca. … AERO)“ achten. Dem Nutzer eine
+   breitere Range für volatile Paare nahelegen (±1,5 % hält dort oft keine 50 min).
+1. Aus 1.11.1: Rebalance mit gesperrtem Bildschirm; Protokoll auf „Prüflauf kam seit … nicht weiter“ und „pausiert
+   bis …“ achten; ein Protokoll eines Hängers auswerten.
 
 ### Inhalt von 1.11.1 (Hintergrund)
 
@@ -82,12 +124,6 @@ Gefundene Ursachen (alle im Hintergrundablauf, nicht im Rebalance-Kern):
 
 - `npm test` (174), `tsc`, `npm run test:app` (grün), `e2e:uniswap`, `e2e` (Aero), `assembleRelease`/`lintRelease`,
   Zertifikat geprüft. **Nicht am Gerät geprüft**: Wakelock, Weckrufe und Neustart der Seite laufen nur auf Android.
-
-### Offen nach 1.11.1
-
-0. **Am Handy prüfen (nur der Nutzer):** Rebalance mit gesperrtem Bildschirm; Protokoll auf „Prüflauf kam seit …
-   nicht weiter“ und „pausiert bis …“ achten. Schickt der Nutzer das Protokoll eines Hängers, die genaue Ursache
-   daraus ablesen (Zeitstempel der Schritte, Fehlermeldungen). Weiter wie unten (1.11.0).
 
 ### Inhalt von 1.11.0
 

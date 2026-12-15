@@ -43,6 +43,7 @@ import {
 import { type Config, ConfigError } from './config.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter } from './dex-adapter.ts';
 import { PERMIT2, dexContracts } from './dexes.ts';
+import { PENALTY_SAMPLES, REBALANCE_SECONDS, grossRewards, penaltyWaitPaysOff } from './gauge-rewards.ts';
 import {
   amountsForLiquidity,
   applySlippage,
@@ -266,6 +267,11 @@ export interface PositionView {
   value: number;
   /** Rewards the gauge would pay out now (staked positions only). */
   rewards?: number;
+  /**
+   * Rewards earned since staking that the gauge holds back until the end of its minimum stake time (earned() leaves
+   * them out until then). Unstaking earlier forfeits them; unset outside the minimum stake time.
+   */
+  rewardsLocked?: number;
   /** Fees or rewards could not be read this time (RPC hiccup): unknown, not zero. */
   earningsUnknown?: boolean;
   rewardSymbol?: string;
@@ -274,6 +280,8 @@ export interface PositionView {
   next: RangeView & { manual: boolean; below: number; above: number };
   /** End of the minimum stake time; unstaking earlier forfeits the rewards. */
   penaltyEndBlock?: string;
+  /** About when that block comes (ms), from the time of the blocks since staking. */
+  penaltyEndAt?: number;
   /** Leftovers of the bot in the wallet (what did not fit into the position yet). */
   leftover0: number;
   leftover1: number;
@@ -418,6 +426,7 @@ export class Rebalancer {
   private readonly positionGauges = new Map<bigint, string>();
   /** Factory of each gauge (fixed for a gauge). */
   private readonly gaugeFactories = new Map<string, Promise<string>>();
+  private readonly gaugeVoters = new Map<string, Promise<string>>();
   /** Timestamps of blocks (stake times for the minimum stake time). */
   private readonly blockTimes = new Map<string, Promise<number>>();
   /** Highest block number read: a minimum stake time that ended before it has ended for good. */
@@ -723,6 +732,8 @@ export class Rebalancer {
       );
     }
 
+    // seconds the position was in range since its stake (gauges with a minimum stake time), kept in the history
+    let inRangeSeconds: number | undefined;
     if (manual) {
       // started by hand: no waiting time, no daily limit, the user decided
       if (position.staked) {
@@ -730,7 +741,7 @@ export class Rebalancer {
         if (window && window.blocksLeft > 0n) {
           this.out.warn(
             `Die Mindest-Stakezeit des Gauges läuft noch bis Block ${window.endBlock}: die seit dem Staken ` +
-              'verdienten AERO-Rewards verfallen bei diesem Rebalance.',
+              `verdienten AERO-Rewards${this.forfeitText(position)} verfallen bei diesem Rebalance.`,
           );
         }
       }
@@ -761,25 +772,36 @@ export class Rebalancer {
         const window = await this.penaltyWindow(position);
         if (window && window.blocksLeft > 0n) {
           const wait = await this.penaltyWait(window, now);
+          inRangeSeconds = wait.earningSeconds;
           const left = wait.leftSeconds === undefined ? `bis Block ${window.endBlock}` : `noch ca. ${durationText(wait.leftSeconds)}`;
+          // new positions start their own minimum stake time: said when that is why the bot waits (the rule before
+          // 1.11.2, earned in range >= left, would have rebalanced)
+          const share =
+            wait.worth && wait.share !== undefined && (wait.earningSeconds ?? 0) < (wait.leftSeconds ?? 0)
+              ? ` Die letzten Positionen blieben hier nur kurz im Bereich (ca. ${Math.round(wait.share * 100)} % der Zeit mit ` +
+                'Ertrag): eine neue verlöre ihre Rewards in der eigenen Mindest-Stakezeit wahrscheinlich ebenso.'
+              : '';
           if (wait.worth) {
             this.throttledLog(
               `Die Mindest-Stakezeit des Gauges läuft ${left}` +
                 (wait.leftSeconds === undefined ? '' : ` (bis etwa ${clockTime(now + wait.leftSeconds * 1000)})`) +
-                `. Ein Rebalance jetzt ließe die AERO-Rewards seit dem Staken verfallen` +
-                (wait.earningSeconds === undefined ? '' : ` (ca. ${durationText(wait.earningSeconds)} Ertrag im Bereich)`) +
-                '. Warten kostet weniger, danach geht es sofort los.',
+                `. Ein Rebalance jetzt ließe die AERO-Rewards seit dem Staken${this.forfeitText(position)} verfallen` +
+                (wait.earningSeconds === undefined ? '' : `, verdient in ca. ${durationText(wait.earningSeconds)} im Bereich`) +
+                `. Warten kostet weniger, danach geht es sofort los.${share}`,
               'penalty-wait',
             );
             return;
           }
           this.throttledLog(
             `Die Mindest-Stakezeit des Gauges läuft ${left}. Warten lohnt nicht: die seit dem Staken verdienten ` +
-              'AERO-Rewards' +
-              (wait.earningSeconds === undefined ? '' : ` (ca. ${durationText(wait.earningSeconds)} Ertrag im Bereich)`) +
-              ' sind weniger, als die neue Position in der Wartezeit verdient. Sie verfallen beim Rebalance.',
+              `AERO-Rewards${this.forfeitText(position)}` +
+              (wait.earningSeconds === undefined ? '' : `, verdient in ca. ${durationText(wait.earningSeconds)} im Bereich,`) +
+              ' sind weniger, als neue Positionen in der Wartezeit verdienen. Sie verfallen beim Rebalance.',
             'penalty-skip',
           );
+        } else if (window) {
+          // past the minimum stake time: only recorded, for the decision at the next positions
+          inRangeSeconds = (await this.stakeTiming(window, now).catch(() => undefined))?.earningSeconds;
         }
       }
     }
@@ -806,6 +828,7 @@ export class Rebalancer {
       budget0: '0',
       budget1: '0',
       manual: manual || undefined,
+      inRange: inRangeSeconds === undefined ? undefined : Math.round(inRangeSeconds),
     };
     this.failures = 0;
     this.noAnswer = 0;
@@ -969,7 +992,8 @@ export class Rebalancer {
       return false;
     }
     const nothing =
-      !leftovers && (position.staked ? !(view.rewards && view.rewards > 0) : !(view.fees0 > 0 || view.fees1 > 0));
+      !leftovers &&
+      (position.staked ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0) : !(view.fees0 > 0 || view.fees1 > 0));
     if (nothing) {
       this.compoundRequested = false;
       this.state.lastCompoundAt = now;
@@ -1147,7 +1171,7 @@ export class Rebalancer {
       if (window && window.blocksLeft > 0n) {
         this.out.warn(
           `Die Mindest-Stakezeit des Gauges läuft noch bis Block ${window.endBlock}: die seit dem Staken ` +
-            `verdienten ${reward}-Rewards verfallen beim Entstaken.`,
+            `verdienten ${reward}-Rewards${this.forfeitText(position)} verfallen beim Entstaken.`,
         );
       }
     }
@@ -2028,6 +2052,7 @@ export class Rebalancer {
         tickUpper: rb.tickUpper!,
         manual: rb.manual,
         staking: rb.switchStake ? (staked ? ('gestaked' as const) : ('entstaked' as const)) : undefined,
+        inRange: rb.inRange,
       },
     ].slice(-100);
     this.state.tokenId = newTokenId;
@@ -2842,11 +2867,25 @@ export class Rebalancer {
         ),
         this.penaltyWindow(position, true),
       ]);
+      const decimals = reward?.decimals ?? 18;
+      // inside the minimum stake time earned() leaves out what the penalty would take (all of it at 100 %): the
+      // amount without the penalty is read piece by piece, so the card shows what the position has earned
+      const inWindow = window !== undefined && window.blocksLeft > 0n;
+      const [gross, timing] =
+        inWindow && earned !== undefined
+          ? await Promise.all([
+              this.grossRewardsOf(position).catch(() => undefined),
+              this.stakeTiming(window, Date.now()).catch(() => undefined),
+            ])
+          : [undefined, undefined];
       return {
         reward,
-        rewards: earned === undefined ? undefined : Number(formatUnits(earned, reward?.decimals ?? 18)),
+        rewards: earned === undefined ? undefined : Number(formatUnits(earned, decimals)),
+        rewardsLocked:
+          gross !== undefined && earned !== undefined && gross > earned ? Number(formatUnits(gross - earned, decimals)) : undefined,
         rewardSymbol: earned === undefined ? undefined : (reward?.symbol ?? 'AERO'),
-        penaltyEndBlock: window && window.blocksLeft > 0n ? window.endBlock.toString() : undefined,
+        penaltyEndBlock: inWindow ? window.endBlock.toString() : undefined,
+        penaltyEndAt: timing?.leftSeconds === undefined ? undefined : Date.now() + timing.leftSeconds * 1000,
         unknown: earned === undefined,
       };
     })();
@@ -2861,10 +2900,12 @@ export class Rebalancer {
     );
     const [fees, staking, prices, aprResult] = await Promise.all([feesRead, rewardRead, pricesRead, aprRead]);
     const { fees0, fees1 } = fees;
-    const { reward, rewards, rewardSymbol, penaltyEndBlock } = staking as typeof staking & {
+    const { reward, rewards, rewardsLocked, rewardSymbol, penaltyEndBlock, penaltyEndAt } = staking as typeof staking & {
       rewards?: number;
+      rewardsLocked?: number;
       rewardSymbol?: string;
       penaltyEndBlock?: string;
+      penaltyEndAt?: number;
     };
     const earningsUnknown = fees.unknown || staking.unknown;
 
@@ -2884,8 +2925,10 @@ export class Rebalancer {
         [usd0, usd1] = [prices[0], prices[1]];
         if (usd0 !== undefined && usd1 !== undefined) {
           totalValue = total0 * usd0 + total1 * usd1;
-          rewardUsd = rewards && reward ? prices[2] : undefined;
-          if (rewards && rewardUsd !== undefined) totalValue += rewards * rewardUsd;
+          // the rewards held back in the minimum stake time count as well: forfeiting them is a loss
+          const allRewards = (rewards ?? 0) + (rewardsLocked ?? 0);
+          rewardUsd = allRewards && reward ? prices[2] : undefined;
+          if (allRewards && rewardUsd !== undefined) totalValue += allRewards * rewardUsd;
         }
       } else {
         totalValue = total0 * price + total1;
@@ -2934,6 +2977,7 @@ export class Rebalancer {
       fees1,
       value: (amount0 + fees0) * price + amount1 + fees1,
       rewards,
+      rewardsLocked,
       earningsUnknown,
       rewardSymbol,
       start: start && {
@@ -2942,6 +2986,7 @@ export class Rebalancer {
       },
       next: { ...rangeView(next.tickLower, next.tickUpper), manual: this.cfg.range !== undefined, ...percents },
       penaltyEndBlock,
+      penaltyEndAt,
       leftover0: left0,
       leftover1: left1,
       usd0,
@@ -3390,8 +3435,36 @@ export class Rebalancer {
   private async penaltyWait(
     window: { blocksLeft: bigint; blocksStaked: bigint; depositBlock: bigint },
     now: number,
-  ): Promise<{ worth: boolean; leftSeconds?: number; earningSeconds?: number }> {
+  ): Promise<{ worth: boolean; leftSeconds?: number; earningSeconds?: number; share?: number }> {
     // (the gauge's earned() says 0 inside the window: it counts the penalty already, so it tells nothing here)
+    const timing = await this.stakeTiming(window, now);
+    if (timing.leftSeconds === undefined || timing.earningSeconds === undefined || timing.windowSeconds === undefined) {
+      // without the time of the stake: the whole stake time counts as earning (the rule before 1.9.3)
+      return { worth: window.blocksLeft <= window.blocksStaked };
+    }
+    // how long the last positions stayed in range (automatic rebalances of staked positions in the last week)
+    const samples = this.state.history
+      .filter((entry) => !entry.kind && !entry.manual && entry.inRange !== undefined && now - entry.at < 7 * DAY_MS)
+      .slice(-PENALTY_SAMPLES)
+      .map((entry) => entry.inRange!);
+    const { worth, share } = penaltyWaitPaysOff({
+      earning: timing.earningSeconds,
+      left: timing.leftSeconds,
+      window: timing.windowSeconds,
+      delay: this.cfg.waitSeconds + REBALANCE_SECONDS,
+      samples,
+    });
+    return { worth, leftSeconds: timing.leftSeconds, earningSeconds: timing.earningSeconds, share };
+  }
+
+  /**
+   * Seconds since the stake, left in the minimum stake time and in range since the stake (until the position left
+   * its range), from the time of the deposit block. Only stakedSeconds without a block rate (staked this block).
+   */
+  private async stakeTiming(
+    window: { blocksLeft: bigint; blocksStaked: bigint; depositBlock: bigint },
+    now: number,
+  ): Promise<{ stakedSeconds?: number; leftSeconds?: number; earningSeconds?: number; windowSeconds?: number }> {
     let stakedAt: number | undefined;
     try {
       stakedAt = await this.blockTime(window.depositBlock);
@@ -3400,14 +3473,31 @@ export class Rebalancer {
     }
     const blocksStaked = Number(window.blocksStaked);
     const stakedSeconds = stakedAt === undefined ? undefined : Math.max(0, now / 1000 - stakedAt);
-    if (stakedSeconds === undefined || !(blocksStaked > 0) || !(stakedSeconds > 0)) {
-      // without the time of the stake: the whole stake time counts as earning (the rule before 1.9.3)
-      return { worth: window.blocksLeft <= window.blocksStaked };
-    }
+    if (stakedSeconds === undefined || !(blocksStaked > 0) || !(stakedSeconds > 0)) return { stakedSeconds };
     const leftSeconds = (Number(window.blocksLeft) * stakedSeconds) / blocksStaked;
     const outSeconds = this.state.outOfRangeSince === undefined ? 0 : Math.max(0, (now - this.state.outOfRangeSince) / 1000);
     const earningSeconds = Math.max(0, stakedSeconds - outSeconds);
-    return { worth: earningSeconds >= leftSeconds, leftSeconds, earningSeconds };
+    return { stakedSeconds, leftSeconds, earningSeconds, windowSeconds: stakedSeconds + leftSeconds };
+  }
+
+  /** Rewards of a staked position before the early-unstake penalty (see gauge-rewards.ts). */
+  private async grossRewardsOf(position: PositionData): Promise<bigint> {
+    let voter = this.gaugeVoters.get(position.gauge);
+    if (!voter) {
+      voter = (new Contract(position.gauge, GAUGE_ABI, this.chain.provider).voter() as Promise<string>).then(getAddress);
+      this.gaugeVoters.set(position.gauge, voter);
+      voter.catch(() => this.gaugeVoters.delete(position.gauge));
+    }
+    const [voterAddress, factory] = await Promise.all([voter, this.gaugeFactoryOf(position.gauge)]);
+    return grossRewards(this.chain.provider, position, voterAddress, factory);
+  }
+
+  /** " (ca. 1,85 AERO, etwa 0,90 $)": the rewards held back in the minimum stake time, as the last view read them. */
+  private forfeitText(position: PositionData): string {
+    const view = this.view;
+    if (!view || view.tokenId !== position.tokenId.toString() || !(view.rewardsLocked && view.rewardsLocked > 0)) return '';
+    const usd = view.rewardUsd === undefined ? '' : `, etwa ${formatUsd(view.rewardsLocked * view.rewardUsd)}`;
+    return ` (ca. ${formatTokens(view.rewardsLocked)} ${view.rewardSymbol ?? 'AERO'}${usd})`;
   }
 
   /** Timestamp (s) of a block; kept, blocks do not change. */

@@ -20,6 +20,7 @@ const contracts: Record<string, { abi: readonly string[]; prefix?: boolean }> = 
   'CLPool (common)': { abi: abis.COMMON_POOL_ABI, prefix: true },
   CLGauge: { abi: abis.GAUGE_ABI },
   CLGaugeFactory: { abi: abis.GAUGE_FACTORY_ABI },
+  ILeafVoter: { abi: abis.LEAF_VOTER_ABI },
   SwapRouter: { abi: abis.ROUTER_ABI },
   Metaquoter: { abi: abis.QUOTER_ABI },
   'Uniswap NonfungiblePositionManager': { abi: abis.UNISWAP_POSITION_MANAGER_ABI },

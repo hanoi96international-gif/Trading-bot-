@@ -1,14 +1,13 @@
 {
-  "versionCode": 26,
-  "versionName": "1.11.1",
-  "apk": "aero-bot-1.11.1.apk",
-  "size": 2229799,
-  "sha256": "58fb8d547f48d00b6580a0a8523437aaef6e99846d74f1640276fcba912c8e0c",
+  "versionCode": 27,
+  "versionName": "1.11.2",
+  "apk": "aero-bot-1.11.2.apk",
+  "size": 2230903,
+  "sha256": "d7ff8c97579bd4ecb544105766cca346c241ce017c9b44ccf718bfd1bcd64c35",
   "minSdk": 26,
   "notes": [
-    "Rebalance mit geschlossener App: das Handy bleibt wach, solange der Lauf vorankommt (vorher fest 12 min, danach kam er nur noch eine Minute in fünf voran)",
-    "Wartezeiten des Bots laufen über den Timer des Handys, Android bremst sie im Hintergrund nicht mehr",
-    "Hängt ein Prüflauf, startet die App den Bot von selbst neu und macht am gespeicherten Stand weiter (steht im Protokoll)",
-    "Ein Weckruf mitten in einem Rebalance verkürzt die Wachzeit nicht mehr"
+    "AERO-Rewards in der Mindest-Stakezeit: Die Karte zeigt jetzt den verdienten, noch gesperrten Betrag mit „frei ab ca. …“ statt 0 AERO.",
+    "Rebalance lässt Rewards seltener verfallen: Der Bot berücksichtigt, wie lange die letzten Positionen im Bereich blieben, und wartet bei kurzlebigen Positionen eher die Mindest-Stakezeit ab.",
+    "Compound wartet bei gestakten Positionen auf das Ende der Mindest-Stakezeit, statt sie als „keine Rewards“ zu überspringen; Protokoll nennt den Betrag, der verfallen würde."
   ]
 }

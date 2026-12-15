@@ -18,6 +18,7 @@ const contracts: Record<string, [string, string]> = {
   POOL_ABI: ['CLPool', `${out}/CLPool.sol/CLPool.json`],
   GAUGE_ABI: ['CLGauge', `${out}/CLGauge.sol/CLGauge.json`],
   GAUGE_FACTORY_ABI: ['CLGaugeFactory', `${out}/CLGaugeFactory.sol/CLGaugeFactory.json`],
+  LEAF_VOTER_ABI: ['ILeafVoter', `${out}/ILeafVoter.sol/ILeafVoter.json`],
   ROUTER_ABI: ['SwapRouter', `${out}/SwapRouter.sol/SwapRouter.json`],
   QUOTER_ABI: ['Metaquoter', `${out}/Metaquoter.sol/Metaquoter.json`],
   UNISWAP_POSITION_MANAGER_ABI: [

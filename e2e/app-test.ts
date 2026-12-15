@@ -735,6 +735,17 @@ assert.ok(done!.includes(`#${newId}`) && done!.includes('· Base: ✅ Rebalance 
 assert.ok(notes.some((note) => note.startsWith('🔄 Rebalance startet · ')), 'Benachrichtigung beim Start');
 ok(`Automatischer Rebalance aus der App: #${firstId} -> #${newId}, ±1,5 %, gestaked, Benachrichtigung „${done!.split(':')[0]}“`);
 
+// inside the minimum stake time (5 blocks here) earned() says 0: the card shows the rewards held back instead
+await mine(1, 120);
+await until(
+  'gesperrte Rewards auf der Karte',
+  async () => /AERO · frei ab/.test(await card.locator('.rewards-hero').innerText().catch(() => '')),
+  60,
+);
+assert.equal(await gauge['earned(address,uint256[])']!(bot.address, [newId]), 0n, 'earned() in der Mindest-Stakezeit 0');
+await card.locator('.rewards-hero').screenshot({ path: join(SHOTS, '4b-gesperrte-rewards.png') });
+ok(`Mindest-Stakezeit: Karte zeigt die gesperrten AERO-Rewards („${(await card.locator('.rewards-hero').innerText()).replace(/\s+/g, ' ')}“)`);
+
 // ================================================================== compound
 console.log('\n=== Compound (gestaked: AERO -> Pool-Token) ===');
 await mine(20, 180); // AERO rewards accrue, minimum stake time passes

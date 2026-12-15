@@ -26,6 +26,8 @@ export interface RebalanceState {
   pool: string;
   gauge: string;
   stakeAfter: boolean;
+  /** Seconds the old position was in range while staked in a gauge with a minimum stake time (see HistoryEntry). */
+  inRange?: number;
   step: Step;
   /** Tokens the bot may use for the new position (raw units, as decimal strings). */
   budget0: string;
@@ -69,6 +71,11 @@ export interface HistoryEntry {
   manual?: boolean;
   /** Set when the compound also switched between staked (rewards) and unstaked (fees). */
   staking?: 'gestaked' | 'entstaked';
+  /**
+   * Seconds the old position was in range from its stake until it left the range (gauges with a minimum stake
+   * time only): how long positions last, for the decision whether to wait for the end of the minimum stake time.
+   */
+  inRange?: number;
 }
 
 /** The position the bot took over. Rebalances keep its ±percent unless a manual range is set. */

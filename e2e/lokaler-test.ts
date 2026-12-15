@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, MaxUint256, Wallet, getAddress, parseEther, parseUnits, toQuantity, type Signer } from 'ethers';
+import { Contract, JsonRpcProvider, MaxUint256, Wallet, formatUnits, getAddress, parseEther, parseUnits, toQuantity, type Signer } from 'ethers';
 import { Chain } from '../src/chain.ts';
 import { readConfig } from '../src/config.ts';
 import { fileDocument } from '../src/files.ts';
@@ -362,6 +362,14 @@ console.log('\n=== A: gestakte Position, Preis steigt über den Bereich (echtes 
   assert.equal(readState(stateFile).rebalance, undefined, 'muss die Mindest-Stakezeit abwarten');
   assert.ok(lines.some((line) => line.includes('Mindest-Stakezeit')));
   ok('A: findet die gestakte Position über POOL_ADRESSE und wartet die Mindest-Stakezeit ab');
+  // earned() takes the whole penalty off inside the minimum stake time: the view reads the rewards without it
+  const viewA = first.status().position!;
+  assert.equal(await gauge['earned(address,uint256[])']!(botA.address, [id]), 0n, 'earned() ist in der Mindest-Stakezeit 0');
+  assert.equal(viewA.rewards, 0);
+  assert.ok(viewA.rewardsLocked !== undefined && viewA.rewardsLocked > 0, 'gesperrte Rewards werden angezeigt');
+  assert.ok(viewA.penaltyEndBlock, 'Ende der Mindest-Stakezeit bekannt');
+  console.log(`  in der Mindest-Stakezeit: ${viewA.rewardsLocked} AERO gesperrt, earned() 0`);
+  ok('A: zeigt die in der Mindest-Stakezeit gesperrten AERO-Rewards (earned() sagt 0)');
   await mine(30);
 
   const aeroBefore: bigint = await d.aero.balanceOf(botA.address);
@@ -382,7 +390,10 @@ console.log('\n=== A: gestakte Position, Preis steigt über den Bereich (echtes 
   const now = await tick();
   assert.ok(p.tickLower <= now && now < p.tickUpper, 'neuer Bereich muss den Preis enthalten');
   assert.equal(p.tickUpper - p.tickLower, 1000, 'Breite bleibt gleich');
-  assert.ok((await d.aero.balanceOf(botA.address)) > aeroBefore, 'AERO-Rewards beim Entstaken ausgezahlt');
+  const paid = Number(formatUnits((await d.aero.balanceOf(botA.address)) - aeroBefore, 18));
+  assert.ok(paid > 0, 'AERO-Rewards beim Entstaken ausgezahlt');
+  // after the minimum stake time the gauge pays what the view showed as held back (plus what accrued since)
+  assert.ok(paid >= viewA.rewardsLocked! * 0.999, `ausgezahlt ${paid}, vorher gesperrt angezeigt ${viewA.rewardsLocked}`);
   const after = await balances(botA.address);
   assert.equal(after[0] - foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
   assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
