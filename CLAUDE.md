@@ -233,8 +233,8 @@ auf **Algebra Integral 1.2** mit **Eternal Farming**.
   (USDT/WBNB, ±5 %) in der Farm, Rest ≈ 0,09 USDT.
 - Für das Release: `npm run e2e` (Aero, A–I, S, T, L), `npm run test:app` (86 ✔), `assembleRelease`/`lintRelease` mit
   `-Xlint:all` (0 Lint-Hinweise, 0 javac-Warnungen), signiert, Zertifikat geprüft. README mit Abschnitt „Blackhole
-  CLMM und Thena Integral“. Nicht am Gerät geprüft. Der Compound-Teil des Fork-Tests lief für Blackhole grün; der Lauf
-  für Thena war beim Sichern noch nicht fertig (bei Bedarf `FORK_CHAIN=56 npm run e2e:integral-fork` wiederholen).
+  CLMM und Thena Integral“. Nicht am Gerät geprüft. Der Compound-Teil des Fork-Tests ist für beide grün (Thena: 25,4
+  THE abgeholt, Liquidität +0,26 %, Position bleibt in der Farm).
 
 **Beobachtungen und spätere Punkte:**
 
