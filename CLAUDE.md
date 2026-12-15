@@ -60,8 +60,22 @@ Hintergrund standardmäßig jede Minute (`intervalSeconds` 60), bei offener App 
     zählt nur, wenn die Position noch in demselben Gauge liegt.
   - `tokenInfo` liest Symbol und Dezimalstellen zusammen, laufende Anfragen werden geteilt (`pendingTokens`).
   - `poolMeta` liest beide Token zusammen; `initV3` und `initState` lesen in einer Runde.
-- Test: `test/apr-reader.test.ts` (Tape-Cache: Liquidität jedes Mal, Tapes nach 10 min, Netzfehler nicht gehalten,
-  Gauge-Factory einmal).
+- **Uniswap V4: Tausch passt jetzt beim ersten Mal.** Gefunden durch den Base-Fork-Test, der wegen der Gas-Schwelle
+  fehlschlug. Der Code von 1.9.1 zeigte am selben Block dasselbe.
+  - Ursache 1: Der V4-Quoter liefert keinen Preis nach dem Tausch. `priceAfter` rechnet mit der Liquidität im
+    Bereich, die Tausche kreuzen aber Ticks. Im echten ETH/USDC-0,05-%-Pool auf Base bewegen 0,19 ETH den Preis um
+    0,60 %, geschätzt waren 0,44 %. Folge: 15 % zu viel getauscht, dann zurückgetauscht und nachgelegt (Gas 0,00115
+    statt 0,00079 ETH, zweimal Poolgebühr).
+  - Lösung: `UniswapV4.quote` fragt zusätzlich 0,1 % mehr an (`MARGINAL_PART`). Der Grenzpreis der beiden Quotes
+    ist der Preis am Ende des Tauschs (`marginalPriceAfter`, ganzzahlig). Bei zu kleiner Differenz
+    (`MARGINAL_MIN_OUT`) oder einem Fehler gilt wie bisher `priceAfter`. Der Trader nutzt für `bestQuote` nur eine
+    Quote (`withPriceAfter` false).
+  - Ursache 2: **Protokollgebühr von Uniswap (Fee Switch)** auf V4-Pools, auf Base ETH/USDC 0,0125 % je Richtung
+    (`slot0.protocolFee` = 512125, 12 Bit je Richtung). `swapFeePips` rechnet wie `ProtocolFeeLibrary.calculateSwapFee`.
+    `UniswapV4.slot0().fee` ist jetzt die Gebühr des Tauschs (die größere Richtung), nicht nur `lpFee`.
+  - Nach der Änderung im Fork: 0,17886 statt 0,19141 WETH getauscht, kein Nachlegen, Gas 0,00079 ETH.
+- Tests: `test/apr-reader.test.ts` (Tape-Cache: Liquidität jedes Mal, Tapes nach 10 min, Netzfehler nicht gehalten,
+  Gauge-Factory einmal), `test/uniswap-v4.test.ts` (`swapFeePips`, `marginalPriceAfter`).
 
 Davor **1.9.1** (versionCode 21): Auftrag des Nutzers „Weiter optimiere“. Die App stellt weniger RPC-Anfragen und ist
 schneller. Funktion und Oberfläche sind unverändert.
@@ -356,7 +370,8 @@ Neu in 1.4.0:
 Offen, in dieser Reihenfolge:
 
 1. **1.9.2, 1.9.1, 1.9.0 und 1.8.0 am Handy bestätigen:** Aus 1.9.2: APR der Positionen weiter plausibel, Hinweis
-   zur Mindest-Stakezeit nach einem Rebalance (gestaked) richtig. Aus 1.9.1: Guthaben, Positionen und Suche schneller, keine neuen
+   zur Mindest-Stakezeit nach einem Rebalance (gestaked) richtig, Rebalance einer V4-Position ohne „Nicht alles hat
+   gepasst … nachgelegt“. Aus 1.9.1: Guthaben, Positionen und Suche schneller, keine neuen
    Fehler oder fehlenden Werte, seltener „Ich nutze vorübergehend eine Ersatz-RPC“ im Protokoll. Aus 1.9.0:
    Uniswap V4: vorhandene V4-Position über „Suchen“ oder die Nummer hinzufügen, eine kleine V4-Position mit „Im Bot anlegen“ (z. B. ETH/USDC 0,05 % auf Base), Rebalance/Compound
    beobachten, Freigaben (Permit2) im Browser-Dialog; Update-Suche über den Commit (1.9.0 → nächste Version sofort

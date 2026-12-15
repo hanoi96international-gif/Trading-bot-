@@ -487,7 +487,7 @@ export class Trader {
             const pool = poolIdOf(key);
             if ((await v4.stateView.getLiquidity(pool)) === 0n) return undefined;
             const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
-            const { amountOut } = await v4.quote(key, zeroForOne, amountIn, from);
+            const { amountOut } = await v4.quote(key, zeroForOne, amountIn, from, false);
             return { dex: 'uniswap-v4' as const, pool, key: key.fee, amountOut, v4Key: key };
           } catch {
             return undefined;

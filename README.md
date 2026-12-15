@@ -857,7 +857,9 @@ Modul rechnet die Liquidität mit denselben Ganzzahl-Formeln wie die Verträge (
 alle Aufrufe; der Rebalancer hat für V4 eigene Zweige (Abziehen, Einsammeln mit DECREASE 0, Einzahlen über
 Liquidität statt Beträge, Freigaben über Permit2). Natives ETH läuft im Wallet als WETH, damit jeder Fluss eine
 ERC-20-Überweisung im Beleg ist (Reste und Erträge exakt wie bei V3). `dexAdapter()` wirft bei einem unbekannten DEX,
-statt still auf Aero zu fallen.
+statt still auf Aero zu fallen. Der V4-Quoter nennt keinen Preis nach dem Tausch: `UniswapV4.quote` bestimmt ihn aus
+dem Grenzpreis einer zweiten Quote für 0,1 % mehr (stimmt auch, wenn der Tausch Ticks kreuzt), und die Gebühr eines
+Tauschs enthält die Protokollgebühr von Uniswap, wo sie eingeschaltet ist (`swapFeePips`).
 
 RPC der App: `PostRpcProvider` (`src/app/platform.ts`) sammelt einfache `eth_call` (nur `to`/`data`, Block
 `latest`, kein `from`, `value`, `gas` oder State-Override) einige Microtasks lang (kein Timer, Hintergrundseiten

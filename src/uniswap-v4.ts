@@ -452,9 +452,19 @@ export class UniswapV4 {
     return key;
   }
 
+  /**
+   * Price, tick and the fee a swap pays: the LP fee plus Uniswap's protocol fee where it is switched on (the larger
+   * of both directions; the LPs earn only the LP fee).
+   */
   async slot0(poolId: string): Promise<{ sqrtPriceX96: bigint; tick: number; fee: number }> {
     const slot0 = await this.stateView.getSlot0(poolId);
-    return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, tick: Number(slot0.tick), fee: Number(slot0.lpFee) };
+    const protocolFee = Number(slot0.protocolFee);
+    const lpFee = Number(slot0.lpFee);
+    return {
+      sqrtPriceX96: slot0.sqrtPriceX96 as bigint,
+      tick: Number(slot0.tick),
+      fee: Math.max(swapFeePips(protocolFee, lpFee, true), swapFeePips(protocolFee, lpFee, false)),
+    };
   }
 
   /** Fees the position earned and would get with its next change (V4 pays them out with every change). */
@@ -481,21 +491,92 @@ export class UniswapV4 {
    * Quote of a swap. V4Quoter tells no price after the swap: it is estimated from the active liquidity (exact
    * while the swap stays in the current tick range; the swap planning quotes again anyway).
    */
-  async quote(key: PoolKey, zeroForOne: boolean, amountIn: bigint, from: string): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint }> {
+  /**
+   * Output of a swap and the price after it. The V4 quoter does not tell the price after: it comes from the marginal
+   * rate of a second quote for 0.1 % more (exact across initialized ticks, which the price of one quote with the
+   * liquidity in range is not), else from the liquidity in range. `withPriceAfter` false: one quote only.
+   */
+  async quote(
+    key: PoolKey,
+    zeroForOne: boolean,
+    amountIn: bigint,
+    from: string,
+    withPriceAfter = true,
+  ): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint }> {
     const poolId = poolIdOf(key);
-    const [result, slot0, liquidity] = await Promise.all([
-      this.quoter.quoteExactInputSingle.staticCall({ poolKey: keyTuple(key), zeroForOne, exactAmount: amountIn, hookData: '0x' }, { from }),
+    const quoteOf = (amount: bigint) =>
+      this.quoter.quoteExactInputSingle
+        .staticCall({ poolKey: keyTuple(key), zeroForOne, exactAmount: amount, hookData: '0x' }, { from })
+        .then((result: { amountOut: bigint }) => result.amountOut as bigint);
+    const extra = amountIn / MARGINAL_PART > 0n ? amountIn / MARGINAL_PART : 1n;
+    const [amountOut, slot0, liquidity, more] = await Promise.all([
+      quoteOf(amountIn),
       this.stateView.getSlot0(poolId),
       this.stateView.getLiquidity(poolId) as Promise<bigint>,
+      // a second quote that fails (too little liquidity for more) leaves the estimate from the liquidity in range
+      withPriceAfter ? quoteOf(amountIn + extra).catch(() => undefined) : undefined,
     ]);
-    const amountOut = result.amountOut as bigint;
-    return { amountOut, sqrtPriceX96After: priceAfter(slot0.sqrtPriceX96 as bigint, liquidity, zeroForOne, amountOut) };
+    const sqrtPriceX96 = slot0.sqrtPriceX96 as bigint;
+    const fee = swapFeePips(Number(slot0.protocolFee), Number(slot0.lpFee), zeroForOne);
+    const marginal =
+      more === undefined ? undefined : marginalPriceAfter(sqrtPriceX96, zeroForOne, extra, more - amountOut, fee);
+    return { amountOut, sqrtPriceX96After: marginal ?? priceAfter(sqrtPriceX96, liquidity, zeroForOne, amountOut) };
   }
 
   /** Permit2 allowance of `owner` for `token` to `spender`, 0 once expired. */
   async permit2Allowance(owner: string, token: string, spender: string): Promise<{ amount: bigint; expiration: number }> {
     const result = await this.permit2.allowance(owner, token, spender);
     return { amount: result.amount as bigint, expiration: Number(result.expiration) };
+  }
+}
+
+/** The second quote asks for this part more (1/1000 = 0.1 %). */
+const MARGINAL_PART = 1000n;
+/** Below this many units of output difference the marginal rate is too coarse. */
+const MARGINAL_MIN_OUT = 10_000n;
+const PIPS = 1_000_000n;
+
+/**
+ * Fee a swap pays in pips: the LP fee and the protocol fee of the direction (12 bits each in `protocolFee`), as
+ * ProtocolFeeLibrary.calculateSwapFee of v4-core computes it.
+ */
+export function swapFeePips(protocolFee: number, lpFee: number, zeroForOne: boolean): number {
+  const protocol = zeroForOne ? protocolFee & 0xfff : (protocolFee >> 12) & 0xfff;
+  const lp = lpFee & 0xffffff;
+  return protocol + lp - Math.floor((protocol * lp) / 1_000_000);
+}
+
+/**
+ * Sqrt price at the end of a swap from the marginal rate: `extraOut` more for `extraIn` more input is the price
+ * there, less the fee. Undefined if the difference is too small to be exact. Never beyond the price before.
+ */
+export function marginalPriceAfter(
+  sqrtPriceX96: bigint,
+  zeroForOne: boolean,
+  extraIn: bigint,
+  extraOut: bigint,
+  feePips: number,
+): bigint | undefined {
+  if (extraIn <= 0n || extraOut < MARGINAL_MIN_OUT || feePips >= 1_000_000) return undefined;
+  const keep = PIPS - BigInt(feePips);
+  // price = token1 per token0: zeroForOne pays token0 and gets token1, the other way round the inverse
+  const priceX192 = zeroForOne
+    ? (extraOut * PIPS << 192n) / (extraIn * keep)
+    : (extraIn * keep << 192n) / (extraOut * PIPS);
+  const after = sqrtBig(priceX192);
+  if (after <= 0n) return undefined;
+  return zeroForOne ? (after < sqrtPriceX96 ? after : sqrtPriceX96) : after > sqrtPriceX96 ? after : sqrtPriceX96;
+}
+
+function sqrtBig(value: bigint): bigint {
+  if (value < 2n) return value;
+  let x = BigInt(Math.floor(Math.sqrt(Number(value))));
+  // Newton steps from the float estimate
+  for (;;) {
+    const next = (x + value / x) >> 1n;
+    if (next >= x && next - x <= 1n) return next * next <= value ? next : x;
+    if (x >= next && x - next <= 1n) return x * x <= value ? x : next;
+    x = next;
   }
 }
 

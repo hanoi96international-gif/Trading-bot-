@@ -22,10 +22,12 @@ import {
   keysForPair,
   namedLogLimit,
   liquidityForAmounts,
+  marginalPriceAfter,
   pairKey,
   poolIdOf,
   priceAfter,
   sqrtPriceX96AtTick,
+  swapFeePips,
   swapData,
   withdrawData,
 } from '../src/uniswap-v4.ts';
@@ -298,4 +300,36 @@ test('block range limits named by public RPCs', () => {
   assert.equal(namedLogLimit(rpc('exceed maximum block range: 50000'), 50_000), undefined, 'nicht kleiner: nichts gelernt');
   assert.equal(namedLogLimit(rpc('Archive requests require a personal token'), 50_000), undefined);
   assert.equal(namedLogLimit(rpc('ranges over 100 blocks are not supported on free plan'), 50_000), 100);
+});
+
+test('V4 swap fee: LP fee plus the protocol fee of the direction, as v4-core computes it', () => {
+  // Base ETH/USDC 0.05 %: 0.0125 % protocol fee both ways (Uniswap's fee switch)
+  assert.equal(swapFeePips(512125, 500, true), 625);
+  assert.equal(swapFeePips(512125, 500, false), 625);
+  assert.equal(swapFeePips(0, 3000, true), 3000);
+  // different per direction: lower 12 bits zeroForOne, upper 12 bits oneForZero; rounding as in the contract
+  const fee = (200 << 12) | 100;
+  assert.equal(swapFeePips(fee, 500_000, true), 100 + 500_000 - 50);
+  assert.equal(swapFeePips(fee, 500_000, false), 200 + 500_000 - 100);
+});
+
+test('V4 price after a swap from the marginal rate of two quotes', () => {
+  const Q96 = 2 ** 96;
+  const sqrtOf = (price: number) => BigInt(Math.round(Math.sqrt(price) * Q96));
+  const priceOf = (sqrtX96: bigint) => (Number(sqrtX96) / Q96) ** 2;
+  const before = sqrtOf(2.1);
+  // token0 in: 1e12 more gives 2e12 · (1 − 0.3 %) more token1 at the end, the price there is 2
+  const down = marginalPriceAfter(before, true, 10n ** 12n, (2n * 10n ** 12n * 997n) / 1000n, 3000)!;
+  assert.ok(Math.abs(priceOf(down) / 2 - 1) < 1e-9, `price ${priceOf(down)}`);
+  // token1 in: 1e12 more gives 1e12 · (1 − 0.3 %) / 2.2 more token0, the price there is 2.2
+  const up = marginalPriceAfter(before, false, 10n ** 12n, BigInt(Math.round((1e12 * 0.997) / 2.2)), 3000)!;
+  assert.ok(Math.abs(priceOf(up) / 2.2 - 1) < 1e-9, `price ${priceOf(up)}`);
+  // never beyond the price before (a swap moves it one way only), and too coarse a difference is no answer
+  assert.equal(marginalPriceAfter(sqrtOf(1.9), true, 10n ** 12n, 2n * 10n ** 12n, 0), sqrtOf(1.9));
+  assert.equal(marginalPriceAfter(sqrtOf(2.3), false, 10n ** 12n, 10n ** 12n / 2n, 0), sqrtOf(2.3));
+  assert.equal(marginalPriceAfter(before, true, 10n, 9_999n, 0), undefined);
+  // ETH/USDC scale (18 and 6 decimals): 1374 USDC per ETH is 1.374e-9 raw
+  const raw = 1374e-12;
+  const eth = marginalPriceAfter(sqrtOf(raw * 1.01), true, 10n ** 15n, 1_374_000n * 9995n / 10_000n, 500)!;
+  assert.ok(Math.abs(priceOf(eth) / raw - 1) < 1e-6, `price ${priceOf(eth)}`);
 });
