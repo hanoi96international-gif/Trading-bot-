@@ -5,11 +5,13 @@
 import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
-import { dexAdapter } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, dexInfo } from '../dexes.ts';
+import { dexAdapter, isV3Style } from '../dex-adapter.ts';
+import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
 import {
   applySlippage,
+  depositMinimums,
   estimateSwap,
+  minimumAmounts,
   rangeFromPercent,
   refineSwap,
   sqrtPriceAtTick,
@@ -18,6 +20,20 @@ import {
   valueInToken1,
 } from '../math.ts';
 import { knownWeth } from '../prices.ts';
+import {
+  PERMIT2_EXPIRY_SECONDS,
+  type PoolKey,
+  UniswapV4,
+  candidateKeys,
+  depositData,
+  keysForPair,
+  DEPOSIT_PRICE_TOLERANCE_PERCENT,
+  liquidityWithinBand,
+  permit2ApproveData,
+  poolIdOf,
+  sqrtPriceX96AtTick,
+  swapData as v4SwapData,
+} from '../uniswap-v4.ts';
 import { type AggregatorRoute, type KyberClient, sourceName } from './aggregator.ts';
 import { mintedPositions } from './browser-wallet.ts';
 import { dexContractsOn } from './settings.ts';
@@ -70,6 +86,8 @@ export interface SwapPlan {
   dex?: DexId;
   pool?: string;
   key?: number;
+  /** Uniswap V4: the pool's key (`pool` is its id). */
+  v4Key?: PoolKey;
   /** KyberSwap's route (via 'kyber'). */
   route?: AggregatorRoute;
   /** Token contracts; for the gas coin its wrapped form (direct pool) or the gas coin's own description. */
@@ -103,13 +121,18 @@ export interface PoolTarget {
   /** Fee tier (Uniswap, PancakeSwap) or tick spacing (Aero), if the finder knows it. */
   fee?: number;
   tickSpacing?: number;
+  /** Uniswap V4: the pool itself, once known. */
+  v4Key?: PoolKey;
 }
 
 export interface PoolInfo {
   chainId: string;
   dex: DexId;
+  /** Pool contract, or the pool id at Uniswap V4. */
   pool: string;
   key: number;
+  /** Uniswap V4: the pool's key; its native coin is token0 as the wrapped token (WETH), like in the bot. */
+  v4Key?: PoolKey;
   tickSpacing: number;
   /** Fee of the pool in millionths (Aero: the current dynamic fee). */
   fee: number;
@@ -129,6 +152,19 @@ export interface PoolInfo {
   /** Dollar prices, where known. */
   usd0?: number;
   usd1?: number;
+}
+
+/** Where a pool of the finder is, and its price. */
+interface LocatedPool {
+  pool: string;
+  key: number;
+  v4Key?: PoolKey;
+  tickSpacing: number;
+  fee: number;
+  sqrtPriceX96: bigint;
+  tick: number;
+  address0: string;
+  address1: string;
 }
 
 export interface CreateRequest {
@@ -171,6 +207,9 @@ export interface CreateResult {
 }
 
 export class Trader {
+  /** Uniswap V4 per chain, checked once per provider (undefined where the app has none or it does not answer). */
+  private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
+
   constructor(
     private readonly wallet: WalletHome,
     private readonly contracts: Parameters<typeof dexContractsOn>[2],
@@ -276,6 +315,7 @@ export class Trader {
       dex: useRoute ? undefined : direct!.dex,
       pool: useRoute ? undefined : direct!.pool,
       key: useRoute ? undefined : direct!.key,
+      v4Key: useRoute ? undefined : direct!.v4Key,
       route: useRoute ? route : undefined,
       tokenIn,
       tokenOut,
@@ -307,26 +347,31 @@ export class Trader {
     const { chainId } = plan;
     const dex = plan.dex!;
     const contracts = dexContractsOn(dex, chainId, this.contracts);
-    const adapter = dexAdapter(dex);
     const hashes: string[] = [];
     return engine.sendLock(chainId).run(async () => {
       if (plan.wrapIn) {
         progress(`${plan.symbolIn} in ${plan.tokenIn.symbol} umwandeln …`);
         hashes.push(await this.send(chainId, plan.tokenIn.address, weth9.encodeFunctionData('deposit'), plan.amountIn));
       }
-      const approve = await this.approve(chainId, plan.tokenIn, contracts.swapRouter, plan.amountIn, progress);
-      if (approve) hashes.push(approve);
+      if (plan.v4Key) hashes.push(...(await this.approveV4(chainId, plan.tokenIn, contracts.swapRouter, plan.amountIn, progress)));
+      else {
+        const approve = await this.approve(chainId, plan.tokenIn, contracts.swapRouter, plan.amountIn, progress);
+        if (approve) hashes.push(approve);
+      }
       const before = await this.balanceOf(chainId, plan.tokenOut.address, engine.address);
       progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.tokenIn.symbol} …`);
-      const data = adapter.swapData({
-        tokenIn: plan.tokenIn.address,
-        tokenOut: plan.tokenOut.address,
-        key: plan.key!,
-        recipient: engine.address,
-        deadline: await this.deadline(chainId),
-        amountIn: plan.amountIn,
-        amountOutMinimum: plan.minOut,
-      });
+      const deadline = await this.deadline(chainId);
+      const data = plan.v4Key
+        ? await this.v4SwapCall(chainId, plan.v4Key, plan.tokenIn.address, plan.amountIn, plan.minOut, deadline)
+        : dexAdapter(dex).swapData({
+            tokenIn: plan.tokenIn.address,
+            tokenOut: plan.tokenOut.address,
+            key: plan.key!,
+            recipient: engine.address,
+            deadline,
+            amountIn: plan.amountIn,
+            amountOutMinimum: plan.minOut,
+          });
       const swapHash = await this.send(chainId, contracts.swapRouter, data);
       hashes.push(swapHash);
       const received = (await this.balanceOf(chainId, plan.tokenOut.address, engine.address)) - before;
@@ -369,7 +414,10 @@ export class Trader {
         const approve = await this.approve(chainId, plan.tokenIn, tx.to, plan.amountIn, progress);
         if (approve) hashes.push(approve);
       }
-      const balance = () => (plan.nativeOut ? provider.getBalance(engine.address) : this.balanceOf(chainId, plan.tokenOut.address, engine.address));
+      const balance = () =>
+        plan.nativeOut
+          ? provider.getBalance(engine.address, engine.sendLock(chainId).readTag)
+          : this.balanceOf(chainId, plan.tokenOut.address, engine.address);
       const before = await balance();
       progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} über KyberSwap …`);
       const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value);
@@ -396,88 +444,90 @@ export class Trader {
     tokenIn: string,
     tokenOut: string,
     amountIn: bigint,
-  ): Promise<{ dex: DexId; pool: string; key: number; amountOut: bigint } | undefined> {
+  ): Promise<{ dex: DexId; pool: string; key: number; amountOut: bigint; v4Key?: PoolKey } | undefined> {
     const provider = this.wallet.provider(chainId);
     const from = this.wallet.requireEngine().address;
-    let best: { dex: DexId; pool: string; key: number; amountOut: bigint } | undefined;
-    for (const dex of BOT_DEX_IDS) {
+    type Quote = { dex: DexId; pool: string; key: number; amountOut: bigint; v4Key?: PoolKey };
+    // all DEXes and all their pools at once (the reads are bundled by the provider); ties go to the earlier one
+    const v3Quotes = async (dex: DexId): Promise<(Quote | undefined)[]> => {
+      if (!isV3Style(dex)) return [];
       const contracts = dexContractsOn(dex, chainId, this.contracts);
-      if (!contracts.positionManager || !contracts.quoter) continue;
+      if (!contracts.positionManager || !contracts.quoter) return [];
       const adapter = dexAdapter(dex);
       let factory: Contract;
       let keys: number[];
       try {
-        if ((await provider.getCode(contracts.positionManager)) === '0x') continue;
-        const address = getAddress(await new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider).factory());
-        factory = new Contract(address, adapter.factoryAbi, provider);
+        const [code, address] = await Promise.all([
+          provider.getCode(contracts.positionManager),
+          new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider).factory() as Promise<string>,
+        ]);
+        if (code === '0x') return [];
+        factory = new Contract(getAddress(address), adapter.factoryAbi, provider);
         keys = await adapter.keys(factory);
       } catch {
-        continue;
+        return [];
       }
       const quoter = new Contract(contracts.quoter, adapter.quoterAbi, provider);
-      for (const key of keys) {
-        try {
-          const pool = getAddress(await factory.getPool(tokenIn, tokenOut, key));
-          if (pool === ZeroAddress) continue;
-          if ((await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) === 0n) continue;
-          const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
-          if (!best || amountOut > best.amountOut) best = { dex, pool, key, amountOut };
-        } catch {
-          // a pool without enough liquidity for the amount (the quote reverts) is skipped
-        }
-      }
-    }
+      return Promise.all(
+        keys.map(async (key) => {
+          try {
+            const pool = getAddress(await factory.getPool(tokenIn, tokenOut, key));
+            if (pool === ZeroAddress) return undefined;
+            if ((await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) === 0n) return undefined;
+            const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
+            return { dex, pool, key, amountOut };
+          } catch {
+            // a pool without enough liquidity for the amount (the quote reverts) is skipped
+            return undefined;
+          }
+        }),
+      );
+    };
+    // Uniswap V4: its hook-less pools of the pair, the native coin standing for WETH
+    const v4Quotes = async (): Promise<(Quote | undefined)[]> => {
+      const v4 = await this.v4(chainId);
+      if (!v4) return [];
+      return Promise.all(
+        candidateKeys(tokenIn, tokenOut, v4.weth).map(async (key) => {
+          try {
+            const pool = poolIdOf(key);
+            if ((await v4.stateView.getLiquidity(pool)) === 0n) return undefined;
+            const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
+            const { amountOut } = await v4.quote(key, zeroForOne, amountIn, from, false);
+            return { dex: 'uniswap-v4' as const, pool, key: key.fee, amountOut, v4Key: key };
+          } catch {
+            return undefined;
+          }
+        }),
+      );
+    };
+    const all = await Promise.all([...BOT_DEX_IDS.map(v3Quotes), v4Quotes()]);
+    let best: Quote | undefined;
+    for (const quote of all.flat()) if (quote && (!best || quote.amountOut > best.amountOut)) best = quote;
     return best;
   }
 
   // ---------------------------------------------------------------- new position
 
-  /** Reads the pool of a finder entry and what the wallet holds of its tokens. */
-  /** Address of the pool (with the most liquidity, if the key is not known); for the link to its page. */
+  /** Address of the pool (with the most liquidity, if the key is not known; V4: its pool id); for its page. */
   async poolAddress(target: PoolTarget): Promise<string> {
-    return (await this.findPool(target)).pool;
+    const contracts = dexContractsOn(target.dex, target.chainId, this.contracts);
+    if (!contracts.positionManager) throw new TradeError(`${dexInfo(target.dex).name} gibt es für den Bot auf ${chainLabel(target.chainId)} nicht.`);
+    if (target.tokens.length !== 2) throw new TradeError('Die Token-Adressen des Pools sind nicht bekannt.');
+    const found = target.dex === 'uniswap-v4' ? await this.locateV4(target) : await this.locateV3(target, contracts.positionManager);
+    return found.pool;
   }
 
-  private async findPool(target: PoolTarget): Promise<{ pool: string; key: number; liquidity: bigint }> {
+  /** Reads the pool of a finder entry and what the wallet holds of its tokens. */
+  async poolInfo(target: PoolTarget): Promise<PoolInfo> {
+    const engine = this.wallet.requireEngine();
     const { chainId, dex } = target;
     const contracts = dexContractsOn(dex, chainId, this.contracts);
     if (!contracts.positionManager) throw new TradeError(`${dexInfo(dex).name} gibt es für den Bot auf ${chainLabel(chainId)} nicht.`);
     if (target.tokens.length !== 2) throw new TradeError('Die Token-Adressen des Pools sind nicht bekannt.');
     const provider = this.wallet.provider(chainId);
-    const adapter = dexAdapter(dex);
-    const factory = new Contract(
-      getAddress(await new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider).factory()),
-      adapter.factoryAbi,
-      provider,
-    );
-    const wanted = dex === 'aero' ? target.tickSpacing : target.fee;
-    const keys = wanted !== undefined ? [wanted] : await adapter.keys(factory);
-    // without a known key: the pool of the pair with the most liquidity
-    let found: { pool: string; key: number; liquidity: bigint } | undefined;
-    for (const key of keys) {
-      const pool = getAddress(await factory.getPool(target.tokens[0], target.tokens[1], key));
-      if (pool === ZeroAddress) continue;
-      const liquidity = (await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) as bigint;
-      if (!found || liquidity > found.liquidity) found = { pool, key, liquidity };
-    }
-    if (!found) throw new TradeError('Den Pool gibt es auf der Chain nicht (mehr).');
-    return found;
-  }
-
-  async poolInfo(target: PoolTarget): Promise<PoolInfo> {
-    const engine = this.wallet.requireEngine();
-    const { chainId, dex } = target;
-    const provider = this.wallet.provider(chainId);
-    const adapter = dexAdapter(dex);
-    const found = await this.findPool(target);
-    const poolContract = new Contract(found.pool, COMMON_POOL_ABI, provider);
-    const [slot0, fee, spacing, address0, address1] = await Promise.all([
-      poolContract.slot0(),
-      poolContract.fee(),
-      poolContract.tickSpacing(),
-      poolContract.token0(),
-      poolContract.token1(),
-    ]);
+    const found = dex === 'uniswap-v4' ? await this.locateV4(target) : await this.locateV3(target, contracts.positionManager);
+    const { address0, address1 } = found;
     const [token0, token1] = await Promise.all([this.tokenRef(chainId, address0), this.tokenRef(chainId, address1)]);
     const [raw0, raw1, native, weth, { maxFee }] = await Promise.all([
       this.balanceOf(chainId, token0.address, engine.address),
@@ -489,8 +539,9 @@ export class Trader {
     const ethFor = weth?.address === token0.address ? 0 : weth?.address === token1.address ? 1 : undefined;
     const reserve = (GAS.mint + GAS.stake + GAS.swap + 3n * GAS.approve) * maxFee * 2n;
     const ethAvailable = ethFor !== undefined && native > reserve ? native - reserve : 0n;
-    const gauge = adapter.gauges ? await adapter.gaugeOf(found.pool, provider).catch(() => ZeroAddress) : ZeroAddress;
-    const sqrtPriceX96 = slot0.sqrtPriceX96 as bigint;
+    const adapter = isV3Style(dex) ? dexAdapter(dex) : undefined;
+    const gauge = adapter?.gauges ? await adapter.gaugeOf(found.pool, provider).catch(() => ZeroAddress) : ZeroAddress;
+    const sqrtPriceX96 = found.sqrtPriceX96;
     const sqrtP = sqrtPriceX96ToNumber(sqrtPriceX96);
     const [usd0, usd1] = await Promise.all([this.usd(chainId, token0.address), this.usd(chainId, token1.address)]);
     return {
@@ -498,8 +549,9 @@ export class Trader {
       dex,
       pool: found.pool,
       key: found.key,
-      tickSpacing: Number(spacing),
-      fee: Number(fee),
+      v4Key: found.v4Key,
+      tickSpacing: found.tickSpacing,
+      fee: found.fee,
       token0,
       token1,
       balance0: raw0 + (ethFor === 0 ? ethAvailable : 0n),
@@ -507,11 +559,87 @@ export class Trader {
       ethFor,
       ethAvailable,
       price: sqrtP * sqrtP * 10 ** (token0.decimals - token1.decimals),
-      tick: Number(slot0.tick),
+      tick: found.tick,
       sqrtPriceX96,
       gauge: gauge === ZeroAddress ? undefined : gauge,
       usd0,
       usd1,
+    };
+  }
+
+  /** The V3-style pool of the pair (the given fee tier or tick spacing, else the one with the most liquidity). */
+  private async locateV3(target: PoolTarget, positionManager: string): Promise<LocatedPool> {
+    const { chainId, dex } = target;
+    const provider = this.wallet.provider(chainId);
+    const adapter = dexAdapter(dex);
+    const factory = new Contract(getAddress(await new Contract(positionManager, NPM_FACTORY_ABI, provider).factory()), adapter.factoryAbi, provider);
+    const wanted = dex === 'aero' ? target.tickSpacing : target.fee;
+    const keys = wanted !== undefined ? [wanted] : await adapter.keys(factory);
+    // without a known key: the pool of the pair with the most liquidity
+    const pools = await Promise.all(
+      keys.map(async (key) => {
+        const pool = getAddress(await factory.getPool(target.tokens[0], target.tokens[1], key));
+        if (pool === ZeroAddress) return undefined;
+        const liquidity = (await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) as bigint;
+        return { pool, key, liquidity };
+      }),
+    );
+    let found: { pool: string; key: number; liquidity: bigint } | undefined;
+    for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
+    if (!found) throw new TradeError('Den Pool gibt es auf der Chain nicht (mehr).');
+    const poolContract = new Contract(found.pool, COMMON_POOL_ABI, provider);
+    const [slot0, fee, spacing, address0, address1] = await Promise.all([
+      poolContract.slot0(),
+      poolContract.fee(),
+      poolContract.tickSpacing(),
+      poolContract.token0(),
+      poolContract.token1(),
+    ]);
+    return {
+      pool: found.pool,
+      key: found.key,
+      tickSpacing: Number(spacing),
+      fee: Number(fee),
+      sqrtPriceX96: slot0.sqrtPriceX96 as bigint,
+      tick: Number(slot0.tick),
+      address0,
+      address1,
+    };
+  }
+
+  /**
+   * The Uniswap V4 pool of the pair without hook (the bot manages no pool with hook): the known key, else the fee
+   * tier of the finder or the usual ones, the one with the most liquidity. Its native coin counts as WETH.
+   */
+  private async locateV4(target: PoolTarget): Promise<LocatedPool> {
+    const v4 = await this.v4(target.chainId);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`);
+    const keys = target.v4Key ? [target.v4Key] : keysForPair(target.tokens[0]!, target.tokens[1]!, v4.weth, target.fee);
+    const pools = await Promise.all(
+      keys.map(async (key) => {
+        const poolId = poolIdOf(key);
+        const [slot0, liquidity] = await Promise.all([v4.slot0(poolId), v4.stateView.getLiquidity(poolId) as Promise<bigint>]);
+        return slot0.sqrtPriceX96 === 0n ? undefined : { key, liquidity, sqrtPriceX96: slot0.sqrtPriceX96, tick: slot0.tick };
+      }),
+    );
+    let found: { key: PoolKey; liquidity: bigint; sqrtPriceX96: bigint; tick: number } | undefined;
+    for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
+    if (!found) {
+      throw new TradeError(
+        'Diesen Uniswap-V4-Pool gibt es ohne Hook nicht. Der Bot verwaltet nur V4-Pools ohne Hook (ein Hook kann Ein- und Auszahlungen verändern).',
+      );
+    }
+    const { key } = found;
+    return {
+      pool: poolIdOf(key),
+      key: key.fee,
+      v4Key: key,
+      tickSpacing: key.tickSpacing,
+      fee: key.fee,
+      sqrtPriceX96: found.sqrtPriceX96,
+      tick: found.tick,
+      address0: v4.bookToken(key.currency0),
+      address1: getAddress(key.currency1),
     };
   }
 
@@ -527,7 +655,14 @@ export class Trader {
     const budget1 = request.amount1.trim() ? parseAmount(request.amount1, info.token1.decimals) : 0n;
     if (budget0 === 0n && budget1 === 0n) throw new TradeError('Gib einen Betrag für mindestens einen der beiden Token ein.');
     // fresh balances and price (the dialog may have been open a while)
-    const fresh = await this.poolInfo({ chainId, dex: info.dex, tokens: [info.token0.address, info.token1.address], fee: info.key, tickSpacing: info.key });
+    const fresh = await this.poolInfo({
+      chainId,
+      dex: info.dex,
+      tokens: [info.token0.address, info.token1.address],
+      fee: info.key,
+      tickSpacing: info.key,
+      v4Key: info.v4Key,
+    });
     if (budget0 > fresh.balance0) throw new TradeError(`So viel ${info.token0.symbol} hat die Wallet nicht (${formatAmount(fresh.balance0, info.token0.decimals)}).`);
     if (budget1 > fresh.balance1) throw new TradeError(`So viel ${info.token1.symbol} hat die Wallet nicht (${formatAmount(fresh.balance1, info.token1.decimals)}).`);
     const raw = [
@@ -570,8 +705,9 @@ export class Trader {
       : undefined;
     const stake = request.stake && fresh.gauge !== undefined;
     const { maxFee } = await this.wallet.fees(provider);
-    const gas =
-      (wrap > 0n ? GAS.wrap : 0n) + (swap ? GAS.approve + GAS.swap : 0n) + 2n * GAS.approve + GAS.mint + (stake ? GAS.stake : 0n);
+    // Uniswap V4 takes tokens through Permit2: two approvals per token
+    const approve = fresh.v4Key ? 2n * GAS.approve : GAS.approve;
+    const gas = (wrap > 0n ? GAS.wrap : 0n) + (swap ? approve + GAS.swap : 0n) + 2n * approve + GAS.mint + (stake ? GAS.stake : 0n);
     const native = await provider.getBalance(engine.address);
     if (wrap + gas * maxFee > native) throw new TradeError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
     const decimalsShift = 10 ** (fresh.token0.decimals - fresh.token1.decimals);
@@ -668,10 +804,15 @@ export class Trader {
 
   private async quotePool(info: PoolInfo, zeroForOne: boolean, amountIn: bigint) {
     const contracts = dexContractsOn(info.dex, info.chainId, this.contracts);
-    const adapter = dexAdapter(info.dex);
-    const quoter = new Contract(contracts.quoter, adapter.quoterAbi, this.wallet.provider(info.chainId));
     const [tokenIn, tokenOut] = zeroForOne ? [info.token0, info.token1] : [info.token1, info.token0];
     try {
+      if (info.v4Key) {
+        const v4 = await this.v4(info.chainId);
+        if (!v4) throw new Error('keine Antwort');
+        return await v4.quote(info.v4Key, zeroForOne, amountIn, this.wallet.requireEngine().address);
+      }
+      const adapter = dexAdapter(info.dex);
+      const quoter = new Contract(contracts.quoter, adapter.quoterAbi, this.wallet.provider(info.chainId));
       return await adapter.quote(
         quoter,
         { pool: info.pool, tokenIn: tokenIn.address, tokenOut: tokenOut.address, key: info.key, amountIn },
@@ -691,7 +832,7 @@ export class Trader {
     const { info } = plan;
     const chainId = info.chainId;
     const contracts = dexContractsOn(info.dex, chainId, this.contracts);
-    const adapter = dexAdapter(info.dex);
+    const adapter = info.v4Key ? undefined : dexAdapter(info.dex);
     const me = engine.address;
     return engine.sendLock(chainId).run(async () => {
       let budget0 = plan.budget0;
@@ -704,21 +845,25 @@ export class Trader {
       if (plan.swap) {
         const { zeroForOne, amountIn, minOut } = plan.swap;
         const [tokenIn, tokenOut] = zeroForOne ? [info.token0, info.token1] : [info.token1, info.token0];
-        await this.approve(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
+        if (info.v4Key) await this.approveV4(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
+        else await this.approve(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
         const before = await this.balanceOf(chainId, tokenOut.address, me);
         progress(`Ins Verhältnis tauschen: ${formatAmount(amountIn, tokenIn.decimals)} ${tokenIn.symbol} …`);
+        const deadline = await this.deadline(chainId);
         await this.send(
           chainId,
           contracts.swapRouter,
-          adapter.swapData({
-            tokenIn: tokenIn.address,
-            tokenOut: tokenOut.address,
-            key: info.key,
-            recipient: me,
-            deadline: await this.deadline(chainId),
-            amountIn,
-            amountOutMinimum: minOut,
-          }),
+          info.v4Key
+            ? await this.v4SwapCall(chainId, info.v4Key, tokenIn.address, amountIn, minOut, deadline)
+            : adapter!.swapData({
+                tokenIn: tokenIn.address,
+                tokenOut: tokenOut.address,
+                key: info.key,
+                recipient: me,
+                deadline,
+                amountIn,
+                amountOutMinimum: minOut,
+              }),
         );
         const got = (await this.balanceOf(chainId, tokenOut.address, me)) - before;
         if (zeroForOne) {
@@ -735,32 +880,9 @@ export class Trader {
       ]);
       const amount0 = budget0 < balance0 ? budget0 : balance0;
       const amount1 = budget1 < balance1 ? budget1 : balance1;
-      await this.approve(chainId, info.token0, contracts.positionManager, amount0, progress);
-      await this.approve(chainId, info.token1, contracts.positionManager, amount1, progress);
-      const npm = new Contract(contracts.positionManager, adapter.positionManagerAbi, this.wallet.provider(chainId));
-      const params = {
-        token0: info.token0.address,
-        token1: info.token1.address,
-        key: info.key,
-        tickLower: plan.tickLower,
-        tickUpper: plan.tickUpper,
-        amount0Desired: amount0,
-        amount1Desired: amount1,
-        amount0Min: 0n,
-        amount1Min: 0n,
-        recipient: me,
-        deadline: await this.deadline(chainId),
-      };
-      let expected: { amount0: bigint; amount1: bigint };
-      try {
-        expected = await adapter.mintStatic(npm, params, me);
-      } catch (error) {
-        throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
-      }
-      params.amount0Min = applySlippage(expected.amount0, plan.slippagePercent);
-      params.amount1Min = applySlippage(expected.amount1, plan.slippagePercent);
-      progress('Position anlegen …');
-      const receipt = await this.sendForReceipt(chainId, contracts.positionManager, adapter.mintData(params));
+      const receipt = info.v4Key
+        ? await this.mintV4(plan, amount0, amount1, progress)
+        : await this.mintV3(plan, amount0, amount1, progress);
       const ids = mintedPositions(receipt.logs, contracts.positionManager, me);
       if (!ids.length) throw new TradeError('Die neue Position ist in der Transaktion nicht zu finden. Suche sie im Reiter unter „Positionen der Wallet suchen“.');
       const tokenId = ids[0]!;
@@ -792,6 +914,149 @@ export class Trader {
 
   // ---------------------------------------------------------------- helpers
 
+  /** Mint at a V3-style DEX: approvals of the amounts, then mint with minimums from a simulation. */
+  private async mintV3(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress) {
+    const { info } = plan;
+    const chainId = info.chainId;
+    const contracts = dexContractsOn(info.dex, chainId, this.contracts);
+    const adapter = dexAdapter(info.dex);
+    const me = this.wallet.requireEngine().address;
+    await this.approve(chainId, info.token0, contracts.positionManager, amount0, progress);
+    await this.approve(chainId, info.token1, contracts.positionManager, amount1, progress);
+    const npm = new Contract(contracts.positionManager, adapter.positionManagerAbi, this.wallet.provider(chainId));
+    const params = {
+      token0: info.token0.address,
+      token1: info.token1.address,
+      key: info.key,
+      tickLower: plan.tickLower,
+      tickUpper: plan.tickUpper,
+      amount0Desired: amount0,
+      amount1Desired: amount1,
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: me,
+      deadline: await this.deadline(chainId),
+    };
+    let expected: { amount0: bigint; amount1: bigint };
+    const slot0 = new Contract(info.pool, COMMON_POOL_ABI, this.wallet.provider(chainId)).slot0() as Promise<{ sqrtPriceX96: bigint }>;
+    try {
+      expected = await adapter.mintStatic(npm, params, me);
+    } catch (error) {
+      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
+    }
+    // a narrow range takes a different share of the tokens at the slightest price move: the minimums allow a price
+    // move up to the slippage, not only that much less of each token
+    const worst = depositMinimums(
+      Number(amount0),
+      Number(amount1),
+      sqrtPriceX96ToNumber((await slot0).sqrtPriceX96),
+      sqrtPriceAtTick(plan.tickLower),
+      sqrtPriceAtTick(plan.tickUpper),
+      plan.slippagePercent,
+    );
+    const mins = minimumAmounts(expected, worst, plan.slippagePercent);
+    params.amount0Min = mins.amount0;
+    params.amount1Min = mins.amount1;
+    progress('Position anlegen …');
+    return this.sendForReceipt(chainId, contracts.positionManager, adapter.mintData(params));
+  }
+
+  /**
+   * Mint at Uniswap V4: the liquidity the amounts pay for at the current price, less the slippage; the amounts are
+   * the most it may take (a price that moved further makes it fail). Tokens go through Permit2, the native coin
+   * of the pool is paid as WETH (unwrapped and the rest wrapped back in the same transaction).
+   */
+  private async mintV4(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress) {
+    const { info } = plan;
+    const chainId = info.chainId;
+    const key = info.v4Key!;
+    const contracts = dexContractsOn(info.dex, chainId, this.contracts);
+    const me = this.wallet.requireEngine().address;
+    const v4 = await this.v4(chainId);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+    await this.approveV4(chainId, info.token0, contracts.positionManager, amount0, progress);
+    await this.approveV4(chainId, info.token1, contracts.positionManager, amount1, progress);
+    const { sqrtPriceX96 } = await v4.slot0(info.pool);
+    // fits the amounts within a small price band (see liquidityWithinBand); beyond it the mint fails
+    const liquidity = liquidityWithinBand(
+      sqrtPriceX96,
+      sqrtPriceX96AtTick(plan.tickLower),
+      sqrtPriceX96AtTick(plan.tickUpper),
+      amount0,
+      amount1,
+      Math.min(plan.slippagePercent, DEPOSIT_PRICE_TOLERANCE_PERCENT),
+    );
+    if (liquidity === 0n) throw new TradeError('Die Beträge reichen für diese Range nicht.');
+    const data = depositData({
+      key,
+      liquidity,
+      amount0Max: amount0,
+      amount1Max: amount1,
+      weth: v4.weth,
+      deadline: await this.deadline(chainId),
+      mint: { tickLower: plan.tickLower, tickUpper: plan.tickUpper, owner: me },
+    });
+    try {
+      await this.wallet.provider(chainId).call({ to: contracts.positionManager, data, from: me });
+    } catch (error) {
+      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
+    }
+    progress('Position anlegen …');
+    return this.sendForReceipt(chainId, contracts.positionManager, data);
+  }
+
+  /** Uniswap V4 of the chain (contracts checked once per provider), or undefined. */
+  private v4(chainId: string): Promise<UniswapV4 | undefined> {
+    const provider = this.wallet.provider(chainId);
+    let entry = this.v4s.get(chainId);
+    if (!entry || entry.provider !== provider) {
+      const contracts = dexContractsOn('uniswap-v4', chainId, this.contracts);
+      const v4 = (async () => {
+        if (!contracts.positionManager || !contracts.stateView) return undefined;
+        const found = new UniswapV4(
+          { positionManager: contracts.positionManager, stateView: contracts.stateView, quoter: contracts.quoter, swapRouter: contracts.swapRouter },
+          provider,
+        );
+        return (await found.init()) === undefined ? found : undefined;
+      })();
+      entry = { provider, v4 };
+      this.v4s.set(chainId, entry);
+      // no answer from the network: ask again next time
+      v4.catch(() => {
+        if (this.v4s.get(chainId) === entry) this.v4s.delete(chainId);
+      });
+    }
+    return entry.v4.catch(() => undefined);
+  }
+
+  /** The UniversalRouter call of a swap in a V4 pool; `tokenIn` is a wallet token (WETH for the native coin). */
+  private async v4SwapCall(chainId: string, key: PoolKey, tokenIn: string, amountIn: bigint, minOut: bigint, deadline: bigint): Promise<string> {
+    const v4 = await this.v4(chainId);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+    const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
+    return v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum: minOut, weth: v4.weth, deadline });
+  }
+
+  /**
+   * Uniswap V4 takes tokens through Permit2: the token allows Permit2 and Permit2 allows the spender, both for
+   * this amount only (the Permit2 allowance also runs out after a week).
+   */
+  private async approveV4(chainId: string, token: TokenRef, spender: string, amount: bigint, progress: Progress): Promise<string[]> {
+    if (amount === 0n) return [];
+    const hashes: string[] = [];
+    const first = await this.approve(chainId, token, PERMIT2, amount, progress);
+    if (first) hashes.push(first);
+    const v4 = await this.v4(chainId);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+    const me = this.wallet.requireEngine().address;
+    const now = Number(await this.deadline(chainId)) - 600;
+    const current = await v4.permit2Allowance(me, token.address, spender);
+    if (current.amount >= amount && current.expiration > now + 600) return hashes;
+    progress(`${token.symbol} über Permit2 freigeben …`);
+    hashes.push(await this.send(chainId, PERMIT2, permit2ApproveData(token.address, spender, amount, now + PERMIT2_EXPIRY_SECONDS)));
+    return hashes;
+  }
+
   /** Wrapped gas coin of the chain (WETH), if the app knows it and it exists there. */
   private async wrappedGas(chainId: string): Promise<TokenRef | undefined> {
     const oracle = await this.wallet.oracle(chainId);
@@ -819,8 +1084,10 @@ export class Trader {
     }
   }
 
+  /** At the block of the wallet's last transaction while it is recent: a lagging node would show the amount before it. */
   private async balanceOf(chainId: string, token: string, account: string): Promise<bigint> {
-    return (await new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(account)) as bigint;
+    const blockTag = this.wallet.requireEngine().sendLock(chainId).readTag;
+    return (await new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(account, { blockTag })) as bigint;
   }
 
   /** Approval of exactly what the next step needs (none if enough is approved already). */

@@ -176,7 +176,8 @@ final class NativeBridge {
 
     @JavascriptInterface
     public void cycleBegin() {
-        WakeLocks.acquireCycle(app, 10 * 60_000L);
+        // a rebalance runs through in one check (up to about 9 minutes with a slow transaction)
+        WakeLocks.acquireCycle(app, 12 * 60_000L);
         // in case the check never ends (the page broke down): look again in a while
         if (Prefs.enabled(app)) Alarms.schedule(app, 15 * 60);
     }

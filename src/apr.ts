@@ -8,6 +8,11 @@ import { sqrtPriceAtTick } from './math.ts';
 const YEAR_SECONDS = 365 * 24 * 3600;
 /** Look-back windows tried in this order (seconds). */
 const WINDOWS = [86_400, 21_600, 3_600];
+/**
+ * The tape rates are averages over hours: read again after this long at most (and after a twelfth of the window
+ * they were measured over), not in every check of the bot. Liquidity and prices are read fresh each time.
+ */
+const TAPE_RATES_MAX_AGE_MS = 10 * 60_000;
 
 const GAUGE_TAPE_ABI = [
   'function observe(address gauge, uint48[] secondsAgo) view returns (tuple(uint112 cumulativeEffective, uint112 cumulativeCredited, uint32 blockTimestamp)[])',
@@ -109,28 +114,43 @@ export function aprOf(
 }
 
 /** Reads the rates from the pool, the gauge and the tapes of the Aero contracts. */
+interface TapeRates {
+  at: number;
+  maxAgeMs: number;
+  emissions?: { perSecond: number; window: number };
+  fees?: { fee0: number; fee1: number; window: number };
+}
+
 export class AprReader {
   private poolTape?: Contract | null;
   private readonly gaugeTapes = new Map<string, Contract | null>();
+  /** Factory of each gauge (fixed for a gauge); null: the gauge has none. */
+  private readonly gaugeFactories = new Map<string, string | null>();
+  /** Last tape rates per pool and gauge. */
+  private readonly tapeRates = new Map<string, TapeRates>();
 
   constructor(
     private readonly provider: Provider,
     private readonly clFactory: string,
   ) {}
 
-  async rates(poolAddress: string, gaugeAddress: string): Promise<PoolRates> {
+  async rates(poolAddress: string, gaugeAddress: string, now = Date.now()): Promise<PoolRates> {
     const pool = new Contract(poolAddress, APR_POOL_ABI, this.provider);
-    const [liquidity, stakedLiquidity, unstakedFee] = await Promise.all([
+    const key = `${poolAddress}:${gaugeAddress}`;
+    const cached = this.tapeRates.get(key);
+    // liquidity always fresh, the tapes (hour-long averages) only when the last reading is old; all in one round
+    const [liquidity, stakedLiquidity, unstakedFee, tapes] = await Promise.all([
       pool.liquidity() as Promise<bigint>,
       (pool.stakedLiquidity() as Promise<bigint>).catch(zeroIfMissing),
       (pool.unstakedFee() as Promise<bigint>).catch(zeroIfMissing),
+      cached && now - cached.at >= 0 && now - cached.at < cached.maxAgeMs ? cached : this.readTapes(key, poolAddress, gaugeAddress, now),
     ]);
     const rates: PoolRates = {
       liquidity: Number(liquidity),
       stakedLiquidity: Number(stakedLiquidity),
       unstakedFee: Number(unstakedFee) / 1_000_000,
     };
-    const [emissions, fees] = await Promise.all([this.emissions(gaugeAddress), this.fees(poolAddress)]);
+    const { emissions, fees } = tapes;
     if (emissions) {
       rates.emissionsPerSecond = emissions.perSecond;
       rates.emissionWindow = emissions.window;
@@ -141,6 +161,16 @@ export class AprReader {
       rates.feeWindow = fees.window;
     }
     return rates;
+  }
+
+  /** Reads both tapes; kept only when both answered (a network error is not "no data"). */
+  private async readTapes(key: string, poolAddress: string, gaugeAddress: string, now: number): Promise<TapeRates> {
+    const [emissions, fees] = await Promise.all([this.emissions(gaugeAddress), this.fees(poolAddress)]);
+    const windows = [emissions?.window, fees?.window].filter((window): window is number => window !== undefined);
+    const maxAgeMs = Math.min(TAPE_RATES_MAX_AGE_MS, ...windows.map((window) => (window * 1000) / 12));
+    const tapes: TapeRates = { at: now, maxAgeMs, emissions, fees };
+    this.tapeRates.set(key, tapes);
+    return tapes;
   }
 
   private async emissions(gaugeAddress: string): Promise<{ perSecond: number; window: number } | undefined> {
@@ -192,13 +222,17 @@ export class AprReader {
   }
 
   private async gaugeTape(gaugeAddress: string): Promise<Contract | null> {
-    let factory: string;
-    try {
-      factory = getAddress(await new Contract(gaugeAddress, APR_GAUGE_ABI, this.provider).gaugeFactory());
-    } catch (error) {
-      if (!isDefinite(error)) throw error;
-      return null;
+    let factory = this.gaugeFactories.get(gaugeAddress);
+    if (factory === undefined) {
+      try {
+        factory = getAddress(await new Contract(gaugeAddress, APR_GAUGE_ABI, this.provider).gaugeFactory());
+      } catch (error) {
+        if (!isDefinite(error)) throw error;
+        factory = null;
+      }
+      this.gaugeFactories.set(gaugeAddress, factory);
     }
+    if (factory === null) return null;
     if (!this.gaugeTapes.has(factory)) {
       let tape: Contract | null = null;
       try {
@@ -253,18 +287,23 @@ interface FeeGrowthSample {
 export class FeeGrowthReader {
   private readonly samples = new Map<string, FeeGrowthSample[]>();
 
+  /**
+   * `read` gives active liquidity and global fee growth of a pool by its key; by default it asks the pool contract
+   * at that address (Uniswap V3 and its forks). Uniswap V4 passes its StateView reader (pools keyed by id).
+   */
   constructor(
     private readonly provider: Provider,
     private readonly now: () => number = () => Date.now(),
+    private readonly read?: (pool: string) => Promise<[bigint, bigint, bigint]>,
   ) {}
 
   async rates(poolAddress: string): Promise<PoolRates> {
-    const pool = new Contract(poolAddress, FEE_GROWTH_ABI, this.provider);
-    const [liquidity, growth0, growth1] = (await Promise.all([
-      pool.liquidity(),
-      pool.feeGrowthGlobal0X128(),
-      pool.feeGrowthGlobal1X128(),
-    ])) as [bigint, bigint, bigint];
+    const [liquidity, growth0, growth1] = this.read
+      ? await this.read(poolAddress)
+      : await (() => {
+          const pool = new Contract(poolAddress, FEE_GROWTH_ABI, this.provider);
+          return Promise.all([pool.liquidity(), pool.feeGrowthGlobal0X128(), pool.feeGrowthGlobal1X128()]) as Promise<[bigint, bigint, bigint]>;
+        })();
     const at = this.now() / 1000;
     const list = this.samples.get(poolAddress) ?? [];
     while (list.length > 1 && at - list[1]!.at >= FEE_GROWTH_MAX_WINDOW) list.shift();

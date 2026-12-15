@@ -6,7 +6,8 @@ import * as abis from '../src/abis.ts';
 
 // aero-abi-snapshot.json holds the signatures of the compiled Aero contracts
 // (github.com/dromos-labs/metadex-slipstream-public, version 1.1.0, solc 0.7.6) and of the published Uniswap V3
-// artifacts (@uniswap/v3-core 1.0.1, v3-periphery 1.4.4, swap-router-contracts 1.3.1). e2e/abi-snapshot.ts writes it.
+// artifacts (@uniswap/v3-core 1.0.1, v3-periphery 1.4.4, swap-router-contracts 1.3.1, v4-periphery 1.0.3,
+// universal-router 2.0.0). e2e/abi-snapshot.ts writes it.
 const snapshot: Record<string, Record<string, string>> = JSON.parse(
   readFileSync(new URL('./aero-abi-snapshot.json', import.meta.url), 'utf8'),
 );
@@ -26,6 +27,10 @@ const contracts: Record<string, { abi: readonly string[]; prefix?: boolean }> = 
   UniswapV3Pool: { abi: abis.COMMON_POOL_ABI, prefix: true },
   SwapRouter02: { abi: abis.UNISWAP_ROUTER_ABI },
   QuoterV2: { abi: abis.UNISWAP_QUOTER_ABI },
+  'V4 PositionManager': { abi: abis.V4_POSITION_MANAGER_ABI },
+  StateView: { abi: abis.V4_STATE_VIEW_ABI },
+  V4Quoter: { abi: abis.V4_QUOTER_ABI },
+  UniversalRouter: { abi: abis.UNIVERSAL_ROUTER_ABI },
 };
 
 for (const [name, { abi, prefix }] of Object.entries(contracts)) {

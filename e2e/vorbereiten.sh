@@ -44,4 +44,19 @@ if [ ! -e pancake-v3-contracts/projects/v3-periphery/contracts/SwapRouter.sol ];
 fi
 SOLC_076="${SOLC:-$HOME/.svm/0.7.6/solc-0.7.6}"
 node pancake-kompilieren.mjs "$SOLC_076" pancake-v3-contracts .soldeps/node_modules pancake-artefakte
-echo "Fertig. Tests starten mit: npm run e2e (Aero), npm run e2e:uniswap und npm run e2e:pancake"
+
+# Uniswap V4 (uniswap-v4-test.ts): the compiled contracts from the published npm packages, only the files needed
+if [ ! -e uniswap-v4-artefakte/Permit2.runtime.hex ]; then
+  V4TMP=$(mktemp -d)
+  npm pack -q --pack-destination "$V4TMP" @uniswap/v4-core@1.0.2 @uniswap/v4-periphery@1.0.3 @uniswap/universal-router@2.0.0 >/dev/null
+  for pkg in v4-core-1.0.2 v4-periphery-1.0.3 universal-router-2.0.0; do
+    mkdir -p "$V4TMP/${pkg%-*}"
+    tar -xzf "$V4TMP/uniswap-$pkg.tgz" -C "$V4TMP/${pkg%-*}" --wildcards \
+      'package/out/PoolManager.sol/*' 'package/out/PoolSwapTest.sol/*' 'package/out/UniversalRouter.sol/*' 'package/foundry-out/PositionManager.sol/*' \
+      'package/foundry-out/StateView.sol/*' 'package/foundry-out/V4Quoter.sol/*' \
+      'package/lib/permit2/test/utils/DeployPermit2.sol' 'package/lib/v3-periphery/test/contracts/WETH9.json' 2>/dev/null || true
+  done
+  node uniswap-v4-artefakte.mjs "$V4TMP" uniswap-v4-artefakte
+  rm -rf "$V4TMP"
+fi
+echo "Fertig. Tests starten mit: npm run e2e (Aero), npm run e2e:uniswap, e2e:pancake, e2e:sushi und e2e:uniswap-v4"

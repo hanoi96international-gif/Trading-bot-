@@ -94,7 +94,7 @@ test('only DEX pools on EVM chains with enough TVL and a sane APY; DefiLlama out
   assert.equal(uni.url, 'https://defillama.com/yields/pool/uni');
 });
 
-test('pools the bot can manage: the new Aero, Uniswap V3 and PancakeSwap V3 on chains of the app', () => {
+test('pools the bot can manage: the new Aero, Uniswap V3/V4 and PancakeSwap V3 on chains of the app', () => {
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'Base' }), 'aero');
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'Robinhood Chain' }), 'aero');
   assert.equal(botDex({ project: 'aero-slipstream', chain: 'OP Mainnet' }), 'aero');
@@ -112,7 +112,11 @@ test('pools the bot can manage: the new Aero, Uniswap V3 and PancakeSwap V3 on c
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Celo' }), undefined, 'Chain nicht in der App');
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Robinhood Chain' }), 'uniswap-v3', 'Uniswap V3 auf Robinhood Chain');
   assert.equal(botDex({ project: 'pancakeswap-amm-v3', chain: 'Robinhood Chain' }), undefined, 'kein PancakeSwap dort');
-  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base' }), undefined);
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base', poolMeta: '0.05%' }), 'uniswap-v4');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Unichain', poolMeta: '0.30%' }), 'uniswap-v4');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Ethereum', poolMeta: 'Dynamic fee (hook)' }), undefined, 'Pool mit Hook');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base', poolMeta: '0.30% (hook)' }), undefined, 'Pool mit Hook');
+  assert.equal(botDex({ project: 'uniswap-v4', chain: 'Celo', poolMeta: '0.05%' }), undefined, 'Chain nicht in der App');
 });
 
 test('30-day mean only with enough history, spikes are marked', () => {
@@ -160,6 +164,7 @@ test('ranking per group, filter and search; the kept list covers every filter', 
 });
 
 test('better pool for the same two tokens: same chain, bot-capable, clearly more over 30 days', () => {
+  const ZERO = '0x0000000000000000000000000000000000000000';
   const WETH = '0x4200000000000000000000000000000000000006';
   const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
   const pair = [WETH, USDC.toLowerCase()];
@@ -186,6 +191,14 @@ test('better pool for the same two tokens: same chain, bot-capable, clearly more
   assert.equal(betterPool(pools, { chainId: '8453', tokens: pair, dex: 'aero', tickSpacing: 100 })?.better.id, 'aero50');
   // the finder does not know the pool: nothing to compare with
   assert.equal(betterPool(pools, { chainId: '8453', tokens: pair, dex: 'aero', tickSpacing: 200 }), undefined);
+  // Uniswap V4 with native ETH (address 0 at DefiLlama) is the same pair as WETH/USDC; a hook pool is not for the bot
+  const withV4 = pools;
+  const v4 = finderPools([
+    base({ pool: 'v4', project: 'uniswap-v4', symbol: 'ETH-USDC', poolMeta: '0.05%', apy: 200, apyMean30d: 220, underlyingTokens: [ZERO, USDC.toLowerCase()] }),
+    base({ pool: 'hook', project: 'uniswap-v4', symbol: 'ETH-USDC', poolMeta: 'Dynamic fee (hook)', apy: 900, apyMean30d: 900, underlyingTokens: [ZERO, USDC.toLowerCase()] }),
+  ]);
+  assert.equal(betterPool([...withV4, ...v4], uni)?.better.id, 'v4', 'natives ETH zählt als WETH');
+  assert.equal(findPool(v4, { chainId: '8453', tokens: [WETH, USDC], dex: 'uniswap-v4', fee: 500 })?.id, 'v4', 'V4-Position (als WETH gebucht) findet ihren Pool');
   // a quarter more is not enough when it is less than 5 points
   const small = finderPools([
     base({ pool: 'a', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.05%', apy: 4, apyMean30d: 4, underlyingTokens: pair }),

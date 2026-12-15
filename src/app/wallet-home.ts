@@ -3,6 +3,8 @@
 // is signed.
 import { Contract, Interface, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
+import { isDefinite } from '../apr.ts';
+import { nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -106,25 +108,19 @@ export class WalletHome {
     const provider = this.provider(chainId);
     const info = chainInfo(chainId);
     const out: WalletToken[] = [];
-    const native = await provider.getBalance(account);
-    const oracle = await this.oracle(chainId);
-    if (native > 0n) {
-      const weth = oracle?.gasWethAddress;
-      const price = weth ? await oracle!.usd(weth).catch(() => undefined) : undefined;
-      out.push({
-        chainId,
-        symbol: info?.gasSymbol ?? 'ETH',
-        decimals: 18,
-        amount: native,
-        usd: price === undefined ? undefined : Number(formatUnits(native, 18)) * price,
-      });
-    }
     const addresses = [...new Set([...knownTokens(chainId), ...extra.map((address) => getAddress(address))])];
-    // a token that does not exist on this chain (or answers strangely) is skipped
-    const metas = await Promise.all(addresses.map((address) => this.token(chainId, address).catch(() => null)));
+    // all at once: the provider batches the reads of a chain into few requests
+    const [native, oracle, metas] = await Promise.all([
+      provider.getBalance(account),
+      this.oracle(chainId),
+      // a token that does not exist on this chain (or answers strangely) is skipped
+      Promise.all(addresses.map((address) => this.token(chainId, address).catch(() => null))),
+    ]);
     const known = addresses.flatMap((address, index) => (metas[index] ? [{ address, ...metas[index]! }] : []));
     // stablecoins and WETH among them are price anchors (test chains have their own tokens)
     oracle?.learn(known);
+    const weth = oracle?.gasWethAddress;
+    const nativePrice = native > 0n && weth ? oracle!.usd(weth).catch(() => undefined) : undefined;
     const found = await Promise.all(
       known.map(async ({ address, symbol, decimals }) => {
         try {
@@ -139,6 +135,16 @@ export class WalletHome {
         }
       }),
     );
+    if (native > 0n) {
+      const price = await nativePrice;
+      out.push({
+        chainId,
+        symbol: info?.gasSymbol ?? 'ETH',
+        decimals: 18,
+        amount: native,
+        usd: price === undefined ? undefined : Number(formatUnits(native, 18)) * price,
+      });
+    }
     for (const token of found) if (token) out.push(token);
     // the gas token is worth what wrapped ETH is worth, where the oracle could not price it directly
     const gas = out[0];
@@ -284,8 +290,9 @@ export class WalletHome {
     const engine = this.requireEngine();
     const provider = this.provider(plan.chainId);
     const signer = engine.signerOn(provider);
-    return engine.sendLock(plan.chainId).run(async () => {
-      const nonce = await provider.getTransactionCount(engine.address, 'pending');
+    const lock = engine.sendLock(plan.chainId);
+    return lock.run(async () => {
+      const nonce = await nextNonce(provider, engine.address, lock);
       const raw = await signer.signTransaction({
         type: 2,
         chainId: BigInt(plan.chainId),
@@ -322,16 +329,18 @@ export class WalletHome {
   async token(chainId: string, address: string): Promise<{ symbol: string; decimals: number } | null> {
     const key = `${chainId}:${address}`;
     if (this.tokenInfo.has(key)) return this.tokenInfo.get(key)!;
-    const provider = this.provider(chainId);
-    if ((await provider.getCode(address)) === '0x') {
+    const contract = new Contract(address, erc20.fragments, this.provider(chainId));
+    try {
+      const [symbol, decimals] = await Promise.all([contract.symbol(), contract.decimals()]);
+      const meta = { symbol: String(symbol), decimals: Number(decimals) };
+      this.tokenInfo.set(key, meta);
+      return meta;
+    } catch (error) {
+      // no contract at the address (an empty answer) or no token: remembered; no answer from the network: asked again
+      if (!isDefinite(error)) throw error;
       this.tokenInfo.set(key, null);
       return null;
     }
-    const contract = new Contract(address, erc20.fragments, provider);
-    const [symbol, decimals] = await Promise.all([contract.symbol(), contract.decimals()]);
-    const meta = { symbol: String(symbol), decimals: Number(decimals) };
-    this.tokenInfo.set(key, meta);
-    return meta;
   }
 
   /**
@@ -355,25 +364,31 @@ export class WalletHome {
           }
         }
         if (!AERO_MARKETS.has(chainId)) {
-          for (const dex of PRICE_DEX_IDS) {
-            const contracts = dexContracts(dex, chainId);
-            if (!contracts) continue;
-            try {
-              const npm = new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider);
-              const adapter = dexAdapter(dex);
-              const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
-              sources.push({ factory, keys: (f) => adapter.keys(f) });
-            } catch {
-              // left out
-            }
-          }
+          // the factories of the other DEXes, asked together; one that does not answer is left out
+          const factories = await Promise.all(
+            PRICE_DEX_IDS.map(async (dex): Promise<PriceSource | undefined> => {
+              const contracts = dexContracts(dex, chainId);
+              if (!contracts) return undefined;
+              try {
+                const npm = new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider);
+                const adapter = dexAdapter(dex);
+                const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
+                return { factory, keys: (f) => adapter.keys(f) };
+              } catch {
+                return undefined;
+              }
+            }),
+          );
+          for (const source of factories) if (source) sources.push(source);
+          // Uniswap V4 last: the only DEX of some chains (Unichain), elsewhere often the deepest ETH pools
+          const v4 = dexContracts('uniswap-v4', chainId);
+          if (v4?.stateView) sources.push({ v4: { stateView: v4.stateView } });
         }
-        const [first, ...more] = sources;
-        if (!first) {
+        if (!sources.length) {
           this.oracles.delete(chainId);
           return undefined;
         }
-        return new PriceOracle(provider, first.factory, BigInt(chainId), first.keys, more);
+        return new PriceOracle(provider, undefined, BigInt(chainId), undefined, sources);
       })();
       this.oracles.set(chainId, oracle);
     }

@@ -5,7 +5,16 @@ import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
 import { type CycleHost, CycleDriver, Engine, LogBuffer } from './engine.ts';
 import { chainLabel } from '../chains.ts';
 import type { DexId } from '../dexes.ts';
-import { type AppSettings, defaultSettings, knownChainIds, loadContracts, loadSettings, saveSettings, stateKey } from './settings.ts';
+import {
+  type AppSettings,
+  UnmanageableError,
+  defaultSettings,
+  knownChainIds,
+  loadContracts,
+  loadSettings,
+  saveSettings,
+  stateKey,
+} from './settings.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { AppUi, errorText } from './ui.ts';
 
@@ -176,6 +185,13 @@ function run(root: HTMLElement, platform: AppPlatform): void {
         ui.newPosition(slot.id);
         return;
       } catch (error) {
+        // a position the bot does not manage (pool with a hook, ETH/WETH): say why, once
+        if (error instanceof UnmanageableError) {
+          log.push('info', undefined, `Neue Position #${tokenId} bleibt außerhalb der App: ${errorText(error)}`);
+          log.flush();
+          platform.toast(`Position #${tokenId}: ${errorText(error)}`);
+          return;
+        }
         // the node of the app may not know the new block yet
         if (attempt >= 4) {
           log.push('warnung', undefined, `Neue Position #${tokenId} konnte nicht übernommen werden: ${errorText(error)}`);

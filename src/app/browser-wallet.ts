@@ -16,11 +16,11 @@ import {
   isHexString,
   toUtf8String,
 } from 'ethers';
-import { ERC20_ABI, GAUGE_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
-import { TRANSFER_TOPIC } from '../chain.ts';
+import { ERC20_ABI, GAUGE_ABI, PERMIT2_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
+import { TRANSFER_TOPIC, nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
-import { BOT_DEX_IDS, type DexId, dexInfo } from '../dexes.ts';
+import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import type { Engine } from './engine.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
@@ -126,7 +126,6 @@ export function isWalletOrigin(origin: string): boolean {
 }
 
 /** Permit2 of Uniswap: same address on every chain. */
-const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 
 const NPM_EXTRA = [
   'function burn(uint256 tokenId) payable',
@@ -150,6 +149,7 @@ const NPM = new Interface([
 const ERC20 = new Interface([...ERC20_ABI, 'function transfer(address to, uint256 amount) returns (bool)'] as InterfaceAbi);
 const GAUGE = new Interface(GAUGE_ABI as unknown as InterfaceAbi);
 const ROUTER = new Interface(ROUTER_ABI as unknown as InterfaceAbi);
+const PERMIT2_IFACE = new Interface(PERMIT2_ABI as unknown as InterfaceAbi);
 const UNLIMITED = 2n ** 128n;
 
 interface TokenInfo {
@@ -354,8 +354,9 @@ export class BrowserWallet {
     });
 
     const signer = engine.signerOn(provider);
-    const hash = await engine.sendLock(chainId).run(async () => {
-      const nonce = await provider.getTransactionCount(engine.address, 'pending');
+    const lock = engine.sendLock(chainId);
+    const hash = await lock.run(async () => {
+      const nonce = await nextNonce(provider, engine.address, lock);
       const raw = await signer.signTransaction({
         type: 2,
         chainId: BigInt(chainId),
@@ -477,6 +478,9 @@ export class BrowserWallet {
     };
     if (uniswap.swapRouter) names[getAddress(uniswap.swapRouter)] = 'Uniswap-Router';
     if (pancake.swapRouter) names[getAddress(pancake.swapRouter)] = 'PancakeSwap-Router';
+    const v4 = dexContractsOn('uniswap-v4', this.chainId, this.hooks.contracts);
+    if (v4.positionManager) names[getAddress(v4.positionManager)] = 'Positionsmanager von Uniswap V4';
+    if (v4.swapRouter) names[getAddress(v4.swapRouter)] = 'Universal Router von Uniswap';
     let parsed;
     try {
       parsed = ROUTER.parseTransaction({ data, value });
@@ -492,6 +496,27 @@ export class BrowserWallet {
       );
       if (getAddress(p.recipient) !== account) out.warnings.push(`Der Erlös geht an eine andere Adresse (${p.recipient}).`);
       return out;
+    }
+    if (to === getAddress(PERMIT2)) {
+      try {
+        parsed = PERMIT2_IFACE.parseTransaction({ data, value });
+      } catch {
+        parsed = null;
+      }
+      if (parsed?.name === 'approve') {
+        // Permit2 allowance: the token allowed Permit2 before, now Permit2 lets a contract take it
+        const token = await this.token(provider, parsed.args[0]);
+        const spender = getAddress(parsed.args[1]);
+        const amount: bigint = parsed.args[2];
+        const until = new Date(Number(parsed.args[3]) * 1000).toLocaleDateString('de-DE');
+        out.lines.push(
+          `Freigabe über Permit2: ${amount >= UNLIMITED ? 'unbegrenzt' : formatAmount(amount, token.decimals)} ${token.symbol} für ${names[spender] ? `den ${names[spender]}` : spender} bis ${until}`,
+        );
+        if (!names[spender]) {
+          out.warnings.push(`Freigabe für einen Vertrag, den die App nicht kennt (${spender}). Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.`);
+        }
+        return out;
+      }
     }
     try {
       parsed = ERC20.parseTransaction({ data, value });

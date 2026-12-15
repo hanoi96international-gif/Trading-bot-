@@ -1,0 +1,589 @@
+// End-to-end test of the bot with Uniswap V4 positions on a local anvil chain (no real money). The contracts are
+// the published, compiled Uniswap V4 artifacts (npm packages @uniswap/v4-core 1.0.2, v4-periphery 1.0.3,
+// universal-router 2.0.0, the versions deployed on the real chains): PoolManager, PositionManager, StateView,
+// V4Quoter, UniversalRouter, Permit2 (its runtime code at the canonical address) and WETH9.
+// V1: native ETH/USDC position, price rises above the range, rebalance with the real start command
+// V2: compound of that position (fees in WETH and USDC)
+// V3: plain ERC-20 pool, price falls below the range, rebalance in the process
+// V4: status with POSITION_ID shows the plan; POOL_ADRESSE alone is refused with a clear text
+// Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap-v4
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  AbiCoder,
+  Contract,
+  ContractFactory,
+  JsonRpcProvider,
+  MaxUint256,
+  NonceManager,
+  Wallet,
+  ZeroAddress,
+  ZeroHash,
+  getAddress,
+  parseUnits,
+  type Signer,
+} from 'ethers';
+import { ERC20_ABI, PERMIT2_ABI } from '../src/abis.ts';
+import { Trader } from '../src/app/trader.ts';
+import type { WalletHome } from '../src/app/wallet-home.ts';
+import { Chain, SendLock } from '../src/chain.ts';
+import { readConfig } from '../src/config.ts';
+import { PERMIT2 } from '../src/dexes.ts';
+import { fileDocument } from '../src/files.ts';
+import type { Notifier } from '../src/notify.ts';
+import { Rebalancer } from '../src/rebalancer.ts';
+import { type BotState, StateStore } from '../src/state.ts';
+import {
+  ACTIONS,
+  type PoolKey,
+  decodePositionInfo,
+  liquidityForAmounts,
+  pairKey,
+  poolIdOf,
+  sqrtPriceX96AtTick,
+} from '../src/uniswap-v4.ts';
+import { KEYS, TestWallet, deploy } from './deploy.ts';
+
+const BOT = fileURLToPath(new URL('..', import.meta.url));
+const ARTIFACTS = fileURLToPath(new URL('./uniswap-v4-artefakte', import.meta.url));
+const ANVIL = process.env.ANVIL ?? 'anvil';
+const PORT = Number(process.env.E2E_PORT ?? 8551);
+const RPC = `http://127.0.0.1:${PORT}`;
+const WORK = mkdtempSync(join(tmpdir(), 'uniswap-v4-e2e-'));
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const coder = AbiCoder.defaultAbiCoder();
+/** SETTLE_PAIR: pays both currencies from the caller (the bot itself does not use it). */
+const SETTLE_PAIR = 0x0d;
+const KEY_TYPE = 'tuple(address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)';
+
+function v4Artifact(name: string): { abi: unknown[]; bytecode: string } {
+  const file = `${ARTIFACTS}/${name}.json`;
+  if (!existsSync(file)) throw new Error(`${file} fehlt. Zuerst e2e/vorbereiten.sh ausführen.`);
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+async function deployV4(signer: Signer, name: string, args: unknown[]): Promise<Contract> {
+  const art = v4Artifact(name);
+  const contract = await new ContractFactory(art.abi as never, art.bytecode, signer).deploy(...args);
+  await contract.waitForDeployment();
+  return contract as unknown as Contract;
+}
+
+// ------------------------------------------------------------------ chain with the Uniswap V4 contracts
+const anvil = spawn(ANVIL, ['--chain-id', '8453', '--port', String(PORT), '--silent'], { stdio: 'ignore' });
+anvil.on('error', (error) => {
+  console.error(`anvil konnte nicht gestartet werden (${error.message}). Ist Foundry installiert?`);
+  process.exit(1);
+});
+process.on('exit', () => anvil.kill());
+const provider = new JsonRpcProvider(RPC, undefined, { staticNetwork: true, pollingInterval: 200, cacheTimeout: -1 });
+for (let i = 0; ; i++) {
+  try {
+    await new JsonRpcProvider(RPC, 8453, { staticNetwork: true }).getBlockNumber();
+    break;
+  } catch {
+    if (i > 100) throw new Error('anvil startet nicht');
+    await sleep(100);
+  }
+}
+
+const deployerWallet = new TestWallet(KEYS[0]!, provider);
+const deployer = new NonceManager(deployerWallet);
+const me = deployerWallet.address;
+await provider.send('anvil_setCode', [PERMIT2, readFileSync(`${ARTIFACTS}/Permit2.runtime.hex`, 'utf8').trim()]);
+const poolManager = await deployV4(deployer, 'PoolManager', [me]);
+const pmAddress = await poolManager.getAddress();
+const wethContract = await deployV4(deployer, 'WETH9', []);
+const wethAddress = await wethContract.getAddress();
+// the token descriptor only renders the NFT picture (tokenURI), which the bot never asks for
+const posm = await deployV4(deployer, 'PositionManager', [pmAddress, PERMIT2, 300_000n, ZeroAddress, wethAddress]);
+const posmAddress = await posm.getAddress();
+const stateView = await deployV4(deployer, 'StateView', [pmAddress]);
+const quoter = await deployV4(deployer, 'V4Quoter', [pmAddress]);
+// the router's Uniswap V2 and V3 parts are not used (no factories here)
+const router = await deployV4(deployer, 'UniversalRouter', [
+  [PERMIT2, wethAddress, ZeroAddress, ZeroAddress, ZeroHash, ZeroHash, pmAddress, ZeroAddress, posmAddress],
+]);
+const routerAddress = await router.getAddress();
+const quoterAddress = await quoter.getAddress();
+const stateViewAddress = await stateView.getAddress();
+const swapHelper = await deployV4(deployer, 'PoolSwapTest', [pmAddress]);
+const swapHelperAddress = await swapHelper.getAddress();
+const permit2 = new Contract(PERMIT2, PERMIT2_ABI, provider);
+
+const usdcToken = await deploy(deployer, 'Mocks', ['USD Coin', 'USDC', 6], {}, 'TestToken');
+const otherToken = await deploy(deployer, 'Mocks', ['Test Token', 'TKN', 18], {}, 'TestToken');
+const usdcAddress = getAddress(await usdcToken.getAddress());
+const otherAddress = getAddress(await otherToken.getAddress());
+const erc20 = new Contract(ZeroAddress, ['function balanceOf(address) view returns (uint256)', 'function allowance(address,address) view returns (uint256)'], provider);
+const balanceOf = (token: string, owner: string): Promise<bigint> => (erc20.attach(token) as Contract).balanceOf(owner);
+
+// pool A: native ETH / USDC, 0.3 %, at 3000 USDC per ETH (ETH is currency0, address 0)
+const keyA = pairKey(ZeroAddress, usdcAddress, 3000, 60);
+// pool B: USDC / TKN, 0.05 %, at 2 USDC per TKN
+const keyB = pairKey(usdcAddress, otherAddress, 500, 10);
+const usdcIs0InB = getAddress(keyB.currency0) === usdcAddress;
+function sqrtPriceFor(raw1per0: number): bigint {
+  return BigInt(Math.floor(Math.sqrt(raw1per0) * 2 ** 48)) * 2n ** 48n;
+}
+await (await poolManager.connect(deployer).getFunction('initialize')(keyTuple(keyA), sqrtPriceFor(3000 * 10 ** (6 - 18)))).wait();
+await (
+  await poolManager
+    .connect(deployer)
+    .getFunction('initialize')(keyTuple(keyB), sqrtPriceFor(usdcIs0InB ? 0.5 * 10 ** (18 - 6) : 2 * 10 ** (6 - 18)))
+).wait();
+
+const lp = new TestWallet(KEYS[1]!, provider);
+const botA = new TestWallet(KEYS[2]!, provider);
+const trader = new TestWallet(KEYS[3]!, provider);
+const botB = new TestWallet(KEYS[4]!, provider);
+const eth = (value: string) => parseUnits(value, 18);
+const usdc = (value: string) => parseUnits(value, 6);
+await provider.send('anvil_setBalance', [trader.address, `0x${eth('10000000').toString(16)}`]);
+await provider.send('anvil_setBalance', [lp.address, `0x${eth('10000000').toString(16)}`]);
+for (const wallet of [lp, botA, trader, botB]) {
+  const big = wallet === lp || wallet === trader;
+  await (await usdcToken.mint(wallet.address, usdc(big ? '300000000' : '50000'))).wait();
+  await (await otherToken.mint(wallet.address, eth(big ? '100000000' : '10000'))).wait();
+}
+
+// ------------------------------------------------------------------ helpers
+function keyTuple(key: PoolKey): [string, string, number, number, string] {
+  return [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks];
+}
+
+async function slot0(key: PoolKey): Promise<{ sqrtPriceX96: bigint; tick: number }> {
+  const s = await stateView.getSlot0(poolIdOf(key));
+  return { sqrtPriceX96: s.sqrtPriceX96 as bigint, tick: Number(s.tick) };
+}
+
+async function tick(key: PoolKey): Promise<number> {
+  return (await slot0(key)).tick;
+}
+
+/** ERC-20 → Permit2 → spender, unlimited (only for the test's own wallets). */
+async function allowThroughPermit2(token: string, signer: Wallet, spender: string): Promise<void> {
+  const t = new Contract(token, ['function approve(address,uint256) returns (bool)'], signer);
+  await (await t.getFunction('approve')(PERMIT2, MaxUint256)).wait();
+  await (await (permit2.connect(signer) as Contract).getFunction('approve')(token, spender, (1n << 160n) - 1n, (1n << 48n) - 1n)).wait();
+}
+
+/** Takes back the test's own allowances of a bot wallet (the checks below are about what the bot allows). */
+async function revokeTestAllowances(signer: Wallet, tokens: string[]): Promise<void> {
+  for (const token of tokens) {
+    const t = new Contract(token, ['function approve(address,uint256) returns (bool)'], signer);
+    await (await t.getFunction('approve')(PERMIT2, 0n)).wait();
+    await (await (permit2.connect(signer) as Contract).getFunction('approve')(token, posmAddress, 0n, 0n)).wait();
+  }
+}
+
+/** Mints a position the way app.uniswap.org does: MINT_POSITION, SETTLE_PAIR, native coin paid with the call. */
+async function mintPosition(signer: Wallet, key: PoolKey, tickLower: number, tickUpper: number, amount0: bigint, amount1: bigint): Promise<bigint> {
+  const native = key.currency0 === ZeroAddress;
+  for (const currency of [key.currency0, key.currency1]) if (currency !== ZeroAddress) await allowThroughPermit2(currency, signer, posmAddress);
+  const { sqrtPriceX96 } = await slot0(key);
+  const liquidity = liquidityForAmounts(sqrtPriceX96, sqrtPriceX96AtTick(tickLower), sqrtPriceX96AtTick(tickUpper), amount0, amount1);
+  const actions: number[] = [ACTIONS.MINT_POSITION, SETTLE_PAIR];
+  const params = [
+    coder.encode(
+      [KEY_TYPE, 'int24', 'int24', 'uint256', 'uint128', 'uint128', 'address', 'bytes'],
+      [keyTuple(key), tickLower, tickUpper, liquidity, amount0 + amount0 / 100n + 1n, amount1 + amount1 / 100n + 1n, signer.address, '0x'],
+    ),
+    coder.encode(['address', 'address'], [key.currency0, key.currency1]),
+  ];
+  if (native) {
+    actions.push(ACTIONS.SWEEP);
+    params.push(coder.encode(['address', 'address'], [ZeroAddress, signer.address]));
+  }
+  const data = coder.encode(['bytes', 'bytes[]'], [Uint8Array.from(actions), params]);
+  const receipt = await (
+    await (posm.connect(signer) as Contract).getFunction('modifyLiquidities')(data, 2n ** 40n, {
+      value: native ? amount0 + amount0 / 100n + 1n : 0n,
+    })
+  ).wait();
+  for (const log of receipt.logs) {
+    if (getAddress(log.address) === posmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]) === 0n) return BigInt(log.topics[3]);
+  }
+  throw new Error('keine Positions-ID');
+}
+
+/** Moves the price of a pool to `target` with one big trade (the price limit stops it there). */
+async function moveTo(key: PoolKey, target: number): Promise<void> {
+  const current = await tick(key);
+  const zeroForOne = target < current;
+  const tokenIn = zeroForOne ? key.currency0 : key.currency1;
+  const big = tokenIn === ZeroAddress || tokenIn === otherAddress ? eth('1000000') : usdc('200000000');
+  let value = 0n;
+  if (tokenIn === ZeroAddress) value = big;
+  else {
+    const t = new Contract(tokenIn, ['function approve(address,uint256) returns (bool)'], trader);
+    await (await t.getFunction('approve')(swapHelperAddress, MaxUint256)).wait();
+  }
+  await (
+    await (swapHelper.connect(trader) as Contract).getFunction('swap')(
+      keyTuple(key),
+      [zeroForOne, -big, sqrtPriceX96AtTick(target)],
+      [false, false],
+      '0x',
+      { value },
+    )
+  ).wait();
+  console.log(`Preis bewegt: Tick ${current} -> ${await tick(key)}`);
+}
+
+async function positionOf(id: bigint) {
+  const [{ info }, liquidity] = await Promise.all([posm.getPoolAndPositionInfo(id), posm.getPositionLiquidity(id)]);
+  const decoded = decodePositionInfo(BigInt(info));
+  return { tickLower: decoded.tickLower, tickUpper: decoded.tickUpper, liquidity: liquidity as bigint };
+}
+
+/** Value of a position plus extra tokens, in currency1 units at the current price (floats). */
+async function value(key: PoolKey, id: bigint | undefined, extra0: bigint, extra1: bigint): Promise<number> {
+  const sp = Number((await slot0(key)).sqrtPriceX96) / 2 ** 96;
+  let amount0 = Number(extra0);
+  let amount1 = Number(extra1);
+  if (id !== undefined) {
+    const p = await positionOf(id);
+    const sa = Math.sqrt(1.0001 ** p.tickLower);
+    const sb = Math.sqrt(1.0001 ** p.tickUpper);
+    const s = Math.min(Math.max(sp, sa), sb);
+    amount0 += (Number(p.liquidity) * (sb - s)) / (s * sb);
+    amount1 += Number(p.liquidity) * (s - sa);
+  }
+  return amount0 * sp * sp + amount1;
+}
+
+function readState(file: string): BotState {
+  return JSON.parse(readFileSync(file, 'utf8')) as BotState;
+}
+
+function env(extra: Record<string, string>): Record<string, string> {
+  return {
+    RPC_URL: RPC,
+    DEX: 'uniswap-v4',
+    TESTMODUS: 'nein',
+    WARTEZEIT_SEKUNDEN: '0',
+    PRUEF_INTERVALL_SEKUNDEN: '5',
+    POSITION_MANAGER_ADRESSE: posmAddress,
+    ROUTER_ADRESSE: routerAddress,
+    QUOTER_ADRESSE: quoterAddress,
+    STATEVIEW_ADRESSE: stateViewAddress,
+    ENV_DATEI: join(WORK, 'keine.env'),
+    ...extra,
+  };
+}
+
+function notifier(prefix: string, lines: string[]): Notifier {
+  const push = (kind: string, message: string) => {
+    lines.push(message);
+    console.log(`  [${prefix}${kind}] ${message.replace(/\n/g, '\n    ')}`);
+  };
+  return { log: (m) => push('', m), warn: (m) => push(' WARNUNG', m), notify: async (m) => push(' MELDUNG', m) };
+}
+
+async function inProcessBot(prefix: string, key: string, extraEnv: Record<string, string>, lines: string[]): Promise<Rebalancer> {
+  const cfg = readConfig(env({ PRIVATE_KEY: key, ...extraEnv }));
+  const p = new JsonRpcProvider(RPC, undefined, { staticNetwork: true, pollingInterval: 100, cacheTimeout: -1 });
+  const wallet = new Wallet(key, p);
+  const out = notifier(prefix, lines);
+  const bot = new Rebalancer(cfg, new Chain(p, wallet, 8453n, out.log), new StateStore(fileDocument(cfg.stateFile)), out, wallet.address);
+  await bot.init();
+  return bot;
+}
+
+/** Runs the real start command (npm start / npm run status) as a separate process. */
+async function runCli(prefix: string, args: string[], extraEnv: Record<string, string>, until?: () => boolean) {
+  const child = spawn(join(BOT, 'node_modules', '.bin', 'tsx'), ['src/index.ts', ...args], {
+    cwd: BOT,
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env(extraEnv) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  const onData = (chunk: Buffer) => {
+    output += chunk.toString();
+    for (const line of chunk.toString().split('\n')) if (line.trim()) console.log(`  [${prefix}] ${line}`);
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  if (until) {
+    const started = Date.now();
+    while (!until() && child.exitCode === null) {
+      if (Date.now() - started > 180_000) {
+        child.kill('SIGKILL');
+        throw new Error(`${prefix}: Zeitüberschreitung`);
+      }
+      await sleep(250);
+    }
+    child.kill('SIGINT');
+  }
+  return { code: await exited, output };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** What the bot gave the V4 contracts: no unlimited ERC-20 allowance to Permit2, Permit2 allowances used up or short. */
+async function assertNoStandingAllowances(owner: string, tokens: string[]): Promise<void> {
+  const now = (await provider.getBlock('latest'))!.timestamp;
+  for (const token of tokens) {
+    const toPermit2 = (await (erc20.attach(token) as Contract).allowance(owner, PERMIT2)) as bigint;
+    assert.ok(toPermit2 < 2n ** 128n, `keine unbegrenzte Freigabe an Permit2 (${token})`);
+    for (const spender of [posmAddress, routerAddress]) {
+      const a = await permit2.allowance(owner, token, spender);
+      assert.ok(a.amount < 2n ** 128n, 'Permit2-Freigabe begrenzt');
+      if (a.amount > 0n) assert.ok(Number(a.expiration) <= now + 8 * 24 * 3600, 'Permit2-Freigabe läuft ab');
+    }
+  }
+}
+
+const results: string[] = [];
+function ok(message: string): void {
+  results.push(`✔ ${message}`);
+  console.log(`✔ ${message}`);
+}
+
+// ------------------------------------------------------------------ market liquidity
+{
+  const start = await tick(keyA);
+  await mintPosition(lp, keyA, Math.floor((start - 30_000) / 60) * 60, Math.floor((start + 30_000) / 60) * 60, eth('2000'), usdc('6000000'));
+  const startB = await tick(keyB);
+  const [b0, b1] = usdcIs0InB ? [usdc('2000000'), eth('1000000')] : [eth('1000000'), usdc('2000000')];
+  await mintPosition(lp, keyB, Math.floor((startB - 20_000) / 10) * 10, Math.floor((startB + 20_000) / 10) * 10, b0, b1);
+}
+
+// ================================================================== V1: native ETH pool, real start command
+console.log('\n=== V1: Uniswap-V4-Position ETH/USDC (natives ETH), Preis steigt über den Bereich (echtes Startkommando) ===');
+const stateFile = join(WORK, 'v4.json');
+let foreignA: [bigint, bigint];
+let current: bigint;
+{
+  const base = Math.floor((await tick(keyA)) / 60) * 60;
+  const id = await mintPosition(botA, keyA, base - 600, base + 600, eth('1'), usdc('3000'));
+  await revokeTestAllowances(botA, [usdcAddress]);
+  foreignA = [await balanceOf(wethAddress, botA.address), await balanceOf(usdcAddress, botA.address)];
+  for (let i = 0; i < 2; i++) {
+    await moveTo(keyA, base + 500);
+    await moveTo(keyA, base - 500);
+  }
+  await moveTo(keyA, base + 600 + 300);
+  const ethBefore = await provider.getBalance(botA.address);
+
+  const extra = { ZUSTAND_DATEI: stateFile, POSITION_ID: id.toString() };
+  const run = await runCli('V1-start', [], { ...extra, PRIVATE_KEY: KEYS[2]! }, () => {
+    const state = existsSync(stateFile) ? readState(stateFile) : undefined;
+    return state?.history.length === 1 && !state.rebalance;
+  });
+  assert.equal(run.code, 0, 'Bot muss nach Strg+C sauber beenden');
+  assert.ok(!run.output.includes('Quoter nicht verfügbar'), 'V4Quoter muss antworten');
+
+  const state = readState(stateFile);
+  current = BigInt(state.tokenId!);
+  assert.notEqual(current, id);
+  assert.equal((await positionOf(id)).liquidity, 0n, 'alte Position muss leer sein');
+  assert.equal(getAddress(await posm.ownerOf(current)), botA.address, 'neue Position liegt im Wallet');
+  const p = await positionOf(current);
+  const now = await tick(keyA);
+  assert.ok(p.tickLower <= now && now < p.tickUpper, 'neuer Bereich muss den Preis enthalten');
+  assert.equal(p.tickUpper - p.tickLower, 1200, 'Breite bleibt gleich');
+  assert.equal(Math.abs(p.tickLower % 60), 0, 'Ticks auf dem Raster des Pools');
+  const info = await posm.getPoolAndPositionInfo(current);
+  assert.equal(info.poolKey.currency0, ZeroAddress, 'gleicher Pool (natives ETH)');
+  assert.equal(Number(info.poolKey.fee), 3000);
+  const after = [await balanceOf(wethAddress, botA.address), await balanceOf(usdcAddress, botA.address)];
+  assert.equal(after[0]! - foreignA[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (WETH für natives ETH)');
+  assert.equal(after[1]! - foreignA[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (USDC)');
+  const gasSpent = ethBefore - (await provider.getBalance(botA.address));
+  assert.ok(gasSpent >= 0n && gasSpent < eth('0.01'), `Gas-ETH nur für Gas genutzt (${gasSpent})`);
+  const rest = await value(keyA, undefined, BigInt(state.leftover0), BigInt(state.leftover1));
+  const total = await value(keyA, current, BigInt(state.leftover0), BigInt(state.leftover1));
+  console.log(`  Rest im Wallet: ${((rest / total) * 100).toFixed(3)} % des Werts`);
+  assert.ok(rest / total < 0.01, 'Rest unter 1 %');
+  assert.ok(run.output.includes('Uniswap V4'), 'Meldungen nennen Uniswap V4');
+  await assertNoStandingAllowances(botA.address, [wethAddress, usdcAddress]);
+  ok(`V1: abziehen (ETH als WETH), über den UniversalRouter tauschen, neu anlegen: #${id} -> #${current}, Rest unter 1 %`);
+  ok('V1: Startkommando mit DEX=uniswap-v4, Gas-ETH und fremdes Guthaben unangetastet, Freigaben begrenzt, sauberes Beenden');
+}
+
+// ================================================================== V2: compound
+console.log('\n=== V2: Compound der Uniswap-V4-Position (Gebühren in ETH und USDC wieder einzahlen) ===');
+{
+  const before = await positionOf(current);
+  const mid = Math.round((before.tickLower + before.tickUpper) / 2);
+  for (let i = 0; i < 3; i++) {
+    await moveTo(keyA, mid + 400);
+    await moveTo(keyA, mid - 400);
+  }
+  await moveTo(keyA, mid);
+  const lines: string[] = [];
+  const bot = await inProcessBot('V2', KEYS[2]!, { ZUSTAND_DATEI: stateFile }, lines);
+  const view0 = bot.status().position!;
+  assert.ok(view0.fees0 > 0 && view0.fees1 > 0, 'Ansicht zeigt offene Gebühren (StateView)');
+  bot.requestCompound();
+  await bot.tick();
+  const state = readState(stateFile);
+  assert.equal(state.rebalance, undefined, 'Compound muss in einem Durchlauf fertig sein');
+  assert.equal(state.tokenId, current.toString(), 'Compound behält die Position');
+  assert.equal(state.history.at(-1)?.kind, 'compound');
+  const after = await positionOf(current);
+  assert.ok(after.liquidity > before.liquidity, 'Liquidität muss gestiegen sein');
+  assert.equal(after.tickLower, before.tickLower);
+  assert.equal(after.tickUpper, before.tickUpper);
+  const wallet = [await balanceOf(wethAddress, botA.address), await balanceOf(usdcAddress, botA.address)];
+  assert.equal(wallet[0]! - foreignA[0], BigInt(state.leftover0), 'Reste stimmen (WETH)');
+  assert.equal(wallet[1]! - foreignA[1], BigInt(state.leftover1), 'Reste stimmen (USDC)');
+  const view = bot.status().position!;
+  assert.equal(view.feeTier, 3000, 'Ansicht zeigt die Gebührenstufe');
+  assert.equal(view.hasGauge, false);
+  assert.equal(view.apr?.feesOnly, true, 'APR nur aus Gebühren');
+  await assertNoStandingAllowances(botA.address, [wethAddress, usdcAddress]);
+  ok(`V2: Gebühren eingesammelt, getauscht und in #${current} eingezahlt (Liquidität +${((Number(after.liquidity) / Number(before.liquidity) - 1) * 100).toFixed(3)} %)`);
+}
+
+// ================================================================== V3: ERC-20 pool, price falls below the range
+console.log('\n=== V3: Uniswap-V4-Position USDC/TKN (0,05 %), Preis fällt unter den Bereich ===');
+{
+  const base = Math.floor((await tick(keyB)) / 10) * 10;
+  const [a0, a1] = usdcIs0InB ? [usdc('2000'), eth('1000')] : [eth('1000'), usdc('2000')];
+  const id = await mintPosition(botB, keyB, base - 200, base + 200, a0, a1);
+  await revokeTestAllowances(botB, [usdcAddress, otherAddress]);
+  const token0 = getAddress(keyB.currency0);
+  const token1 = getAddress(keyB.currency1);
+  const foreign = [await balanceOf(token0, botB.address), await balanceOf(token1, botB.address)];
+  await moveTo(keyB, base + 150);
+  await moveTo(keyB, base - 200 - 100);
+  const file = join(WORK, 'v4b.json');
+  const lines: string[] = [];
+  const bot = await inProcessBot('V3', KEYS[4]!, { ZUSTAND_DATEI: file, POSITION_ID: id.toString() }, lines);
+  for (let i = 0; i < 6; i++) {
+    await bot.tick();
+    const state = readState(file);
+    if (state.history.length === 1 && !state.rebalance) break;
+  }
+  const state = readState(file);
+  assert.equal(state.history.length, 1, 'ein Rebalance');
+  const next = BigInt(state.tokenId!);
+  assert.notEqual(next, id);
+  assert.equal((await positionOf(id)).liquidity, 0n);
+  const p = await positionOf(next);
+  const now = await tick(keyB);
+  assert.ok(p.tickLower <= now && now < p.tickUpper, 'neuer Bereich enthält den Preis');
+  assert.equal(p.tickUpper - p.tickLower, 400);
+  const wallet = [await balanceOf(token0, botB.address), await balanceOf(token1, botB.address)];
+  assert.equal(wallet[0]! - foreign[0]!, BigInt(state.leftover0), 'Reste stimmen (token0)');
+  assert.equal(wallet[1]! - foreign[1]!, BigInt(state.leftover1), 'Reste stimmen (token1)');
+  const rest = await value(keyB, undefined, BigInt(state.leftover0), BigInt(state.leftover1));
+  const total = await value(keyB, next, BigInt(state.leftover0), BigInt(state.leftover1));
+  console.log(`  Rest im Wallet: ${((rest / total) * 100).toFixed(3)} % des Werts`);
+  assert.ok(rest / total < 0.01, 'Rest unter 1 %');
+  await assertNoStandingAllowances(botB.address, [token0, token1]);
+  ok(`V3: Token-Pool ohne natives ETH: #${id} -> #${next}, Rest unter 1 %`);
+}
+
+// ================================================================== V4: status
+console.log('\n=== V4: Statusabfrage mit POSITION_ID; POOL_ADRESSE allein wird abgelehnt ===');
+{
+  await moveTo(keyA, (await positionOf(current)).tickLower - 200);
+  const other = join(WORK, 'v4-status.json');
+  const run = await runCli('V4-status', ['--einmal'], { ZUSTAND_DATEI: other, POSITION_ID: current.toString(), PRIVATE_KEY: KEYS[2]! });
+  assert.equal(run.code, 0);
+  assert.ok(run.output.includes(`#${current}`), 'zeigt die Position');
+  assert.ok(run.output.includes('TESTMODUS') && run.output.includes('Liquidität abziehen'), 'zeigt den Plan');
+  const byPool = await runCli('V4-pool', ['--einmal'], { ZUSTAND_DATEI: join(WORK, 'v4-pool.json'), POOL_ADRESSE: posmAddress, PRIVATE_KEY: KEYS[2]! });
+  assert.notEqual(byPool.code, 0, 'ohne POSITION_ID kein Start');
+  assert.ok(byPool.output.includes('POSITION_ID'), 'Hinweis auf POSITION_ID');
+  ok('V4: Statusabfrage zeigt Position und Plan, sendet nichts; ohne POSITION_ID ein klarer Hinweis');
+}
+
+// ================================================================== V5: the app's trades in V4 pools
+console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pools (Trader, Permit2, natives ETH) ===');
+{
+  const user = new Wallet(KEYS[6]!, provider);
+  await (await usdcToken.mint(user.address, usdc('10000'))).wait();
+  // the parts of the app's wallet the trades use: this chain, its keys (with the engine's send lock), WETH, token data
+  const lock = new SendLock();
+  const wallet = {
+    provider: () => provider,
+    requireEngine: () => ({ address: user.address, sendLock: () => lock, signerOn: () => user }),
+    fees: async () => ({ tip: 1_000_000n, maxFee: 5_000_000_000n }),
+    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined }),
+    token: async (_chain: string, address: string) => {
+      const token = new Contract(address, ERC20_ABI, provider);
+      return { symbol: (await token.symbol()) as string, decimals: Number(await token.decimals()) };
+    },
+  } as unknown as WalletHome;
+  const trader = new Trader(wallet, {
+    positionManager: ZeroAddress,
+    swapRouter: ZeroAddress,
+    quoter: ZeroAddress,
+    swapPriorityFeeGwei: 0,
+    uniswapV4: { positionManager: posmAddress, stateView: stateViewAddress, quoter: quoterAddress, swapRouter: routerAddress },
+  });
+  const progress = (text: string) => console.log(`  [V5] ${text}`);
+  const ethOf = () => provider.getBalance(user.address);
+
+  // ETH -> USDC: the direct V4 pool (native coin), wrapped first, the router unwraps it
+  const plan = await trader.prepareSwap({ chainId: '8453', amount: '0,2', tokenOut: usdcAddress });
+  assert.equal(plan.via, 'pool');
+  assert.equal(plan.dex, 'uniswap-v4');
+  assert.equal(plan.v4Key?.currency0, ZeroAddress, 'der ETH-Pool');
+  const usdcBefore = await balanceOf(usdcAddress, user.address);
+  const swapped = await trader.swap(plan, progress);
+  assert.equal((await balanceOf(usdcAddress, user.address)) - usdcBefore, swapped.received);
+  assert.ok(swapped.received >= plan.minOut, 'mindestens der angezeigte Betrag');
+  assert.equal(await balanceOf(wethAddress, user.address), 0n, 'kein WETH bleibt liegen');
+
+  // USDC -> ETH: the router wraps what the pool pays, the app unwraps it
+  const back = await trader.prepareSwap({ chainId: '8453', amount: '100', tokenIn: usdcAddress });
+  assert.equal(back.dex, 'uniswap-v4');
+  assert.ok(back.unwrapOut);
+  const ethBefore = await ethOf();
+  const returned = await trader.swap(back, progress);
+  assert.ok(returned.received >= back.minOut);
+  assert.ok((await ethOf()) > ethBefore, 'ETH angekommen');
+  assert.equal(await balanceOf(wethAddress, user.address), 0n);
+
+  // new position from the pool finder: ETH/USDC 0.3 % as DefiLlama lists it (native coin = address 0)
+  const info = await trader.poolInfo({ chainId: '8453', dex: 'uniswap-v4', tokens: [ZeroAddress, usdcAddress], fee: 3000 });
+  assert.equal(info.pool, poolIdOf(keyA));
+  assert.equal(info.token0.address, wethAddress, 'natives ETH als WETH');
+  assert.equal(info.ethFor, 0, 'ETH der Wallet zählt mit');
+  const create = await trader.planCreate({ info, amount0: '0,5', amount1: '', rangePercent: 5, stake: false });
+  assert.ok(create.wrap > 0n && create.swap?.zeroForOne === true, 'ETH umwandeln, halb in USDC tauschen');
+  const created = await trader.create(create, progress);
+  const position = await positionOf(BigInt(created.tokenId));
+  assert.equal(getAddress(await posm.ownerOf(BigInt(created.tokenId))), user.address);
+  const now = await tick(keyA);
+  assert.ok(position.tickLower < now && now < position.tickUpper && position.liquidity > 0n, 'Position um den Preis');
+  const restValue = await value(keyA, undefined, created.rest0, created.rest1);
+  const posValue = await value(keyA, BigInt(created.tokenId), 0n, 0n);
+  assert.ok(restValue / (restValue + posValue) < 0.02, `Rest klein (${((restValue / (restValue + posValue)) * 100).toFixed(2)} %)`);
+  await assertNoStandingAllowances(user.address, [wethAddress, usdcAddress]);
+
+  // ERC-20 pool by the finder's fee tier
+  const infoB = await trader.poolInfo({ chainId: '8453', dex: 'uniswap-v4', tokens: [usdcAddress, otherAddress], fee: 500 });
+  assert.equal(infoB.pool, poolIdOf(keyB));
+  const createB = await trader.planCreate({
+    info: infoB,
+    amount0: usdcIs0InB ? '1000' : '',
+    amount1: usdcIs0InB ? '' : '1000',
+    rangePercent: 3,
+    stake: false,
+  });
+  const createdB = await trader.create(createB, progress);
+  assert.ok((await positionOf(BigInt(createdB.tokenId))).liquidity > 0n);
+  ok(`V5: App tauscht ETH ↔ USDC direkt im V4-Pool und legt Positionen an (#${created.tokenId} ETH/USDC, #${createdB.tokenId} USDC/TKN)`);
+
+  // a position the app could take over: the bot reads it like any other
+  const lines: string[] = [];
+  const bot = await inProcessBot('V5', KEYS[6]!, { ZUSTAND_DATEI: join(WORK, 'v5.json'), POSITION_ID: created.tokenId }, lines);
+  assert.equal(bot.status().position?.feeTier, 3000);
+}
+
+console.log(`\nAlle Uniswap-V4-Szenarien bestanden:\n${results.join('\n')}`);
+process.exit(0);

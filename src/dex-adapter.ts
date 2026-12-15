@@ -16,9 +16,12 @@ import {
   UNISWAP_POSITION_MANAGER_ABI,
   UNISWAP_QUOTER_ABI,
   UNISWAP_ROUTER_ABI,
+  UNIVERSAL_ROUTER_ABI,
+  V4_POSITION_MANAGER_ABI,
+  V4_QUOTER_ABI,
 } from './abis.ts';
 import { isDefinite } from './apr.ts';
-import { type DexId, dexInfo } from './dexes.ts';
+import type { DexId } from './dexes.ts';
 
 export interface MintInput {
   token0: string;
@@ -174,14 +177,16 @@ function uniSwapParams(input: SwapInput) {
 
 /** Fee tiers the factory has enabled among the standard ones (more cannot be listed). */
 async function enabledFees(factory: Contract, tiers: readonly number[]): Promise<number[]> {
+  // all tiers at once; a refused one is left out, a network error is reported as before (in the order of the tiers)
+  const results = await Promise.allSettled(tiers.map((fee) => factory.feeAmountTickSpacing(fee) as Promise<bigint>));
   const keys: number[] = [];
-  for (const fee of tiers) {
-    try {
-      if (Number(await factory.feeAmountTickSpacing(fee)) > 0) keys.push(fee);
-    } catch (error) {
-      if (!isDefinite(error)) throw error;
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      if (Number(result.value) > 0) keys.push(tiers[index]!);
+    } else if (!isDefinite(result.reason)) {
+      throw result.reason;
     }
-  }
+  });
   return keys;
 }
 
@@ -249,15 +254,52 @@ export const SUSHI_V3_ADAPTER: DexAdapter = feeKeyedAdapter('sushi-v3', 'SushiSw
   staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
 });
 
+function v4Only(what: string): never {
+  throw new Error(`Uniswap V4: ${what} läuft über src/uniswap-v4.ts, nicht über den V3-Adapter.`);
+}
+
+/**
+ * Uniswap V4: name, ABIs and "no gauges" for the rebalancer. Pools have no address and no factory, positions and
+ * swaps take other calls: src/uniswap-v4.ts does all of that; these V3-style functions refuse.
+ */
+export const UNISWAP_V4_ADAPTER: DexAdapter = {
+  id: 'uniswap-v4',
+  name: 'Uniswap V4',
+  positionManagerAbi: V4_POSITION_MANAGER_ABI,
+  factoryAbi: [],
+  routerAbi: UNIVERSAL_ROUTER_ABI,
+  quoterAbi: V4_QUOTER_ABI,
+  gauges: false,
+  positionKey: () => v4Only('positionKey'),
+  poolKey: async () => v4Only('poolKey'),
+  keys: async () => v4Only('keys'),
+  gaugeOf: async () => ZeroAddress,
+  mintData: () => v4Only('mint'),
+  mintStatic: async () => v4Only('mint'),
+  swapData: () => v4Only('swap'),
+  swapStatic: async () => v4Only('swap'),
+  quote: async () => v4Only('quote'),
+};
+
+/** The adapter of a DEX; an unknown id is refused (it would otherwise run Aero's calls against other contracts). */
 export function dexAdapter(id: DexId | undefined): DexAdapter {
-  switch (dexInfo(id).id) {
+  switch (id ?? 'aero') {
+    case 'aero':
+      return AERO_ADAPTER;
     case 'uniswap-v3':
       return UNISWAP_V3_ADAPTER;
     case 'pancake-v3':
       return PANCAKE_V3_ADAPTER;
     case 'sushi-v3':
       return SUSHI_V3_ADAPTER;
+    case 'uniswap-v4':
+      return UNISWAP_V4_ADAPTER;
     default:
-      return AERO_ADAPTER;
+      throw new Error(`Unbekannter DEX ${String(id)}`);
   }
+}
+
+/** DEXes whose positions sit in a V3-style position manager (positions(), tokenOfOwnerByIndex, factory). */
+export function isV3Style(id: DexId | undefined): boolean {
+  return (id ?? 'aero') !== 'uniswap-v4';
 }

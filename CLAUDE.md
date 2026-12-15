@@ -29,19 +29,26 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, 1.9.0 veröffentlicht)
+## Stand und offene Punkte (15.12.2026, Version 1.10.0)
 
-**1.9.0** (versionCode 20) ist auf `main`. Wünsche des Nutzers dazu (zusammengefasst) und ihr Stand:
+**1.10.0** (versionCode 24) ist auf `main`. Entstanden auf einem eigenen Branch parallel zu 1.9.0–1.9.3 (Uniswap V4
+im Bot, Multicall, robusterer Rebalance, siehe unten „Frühere Versionen“); vor dem Release wurde `main` in den Branch
+zusammengeführt (`trader.ts`: `poolAddress` nutzt jetzt `locateV3`/`locateV4`). **Vor jedem Push auf main prüfen,
+ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`), sonst erst zusammenführen und die
+Version über die von main setzen.
+
+Wünsche des Nutzers dazu (zusammengefasst) und ihr Stand:
 - „Bei den Pools wird man immer auf die aero Startseite weitergeleitet nicht in den Pool selbst“: **erledigt** („Zum Pool“).
 - „Funktioniert Position anlegen?“: **ja**, auf Forks von sechs Chains geprüft (siehe unten).
 - „Zusätzlich die besten verfügbaren vaults finden“ und „Bereich Pools aufteilen in Pools und Vaults“: **erledigt**.
 - „Wir dürfen uns nicht nur auf die Base-Chain spezialisieren. Auch Robinhood, Avalanche, Polygon etc.“: **erledigt**
   für Uniswap V3 (neu: Robinhood Chain, Unichain), alles auf Forks geprüft.
-- „Was ist mit Uniswap V4? Es gibt doch noch viele weitere DEXe“: **offen** (Punkt 1 unten).
+- „Was ist mit Uniswap V4? Es gibt doch noch viele weitere DEXe“: V4 im Bot seit 1.9.0 (andere Session), in 1.10.0
+  auch auf Robinhood Chain; weitere DEXe **offen** (Punkt 1 unten).
 - „Man muss aus der App sich direkt mit DefiLlama verbinden und interagieren können“: **offen**, Deutung beim
   Nutzer erfragt (Punkt 3 unten).
 
-### Inhalt von 1.9.0
+### Inhalt von 1.10.0
 
 - **„Zum Pool“** statt „Bei Aero öffnen“:
   - `src/app/pool-details.ts` (`PoolDetailsClient`) fragt `https://yields.llama.fi/poolsEnriched?pool=<id>` ab. Die
@@ -67,8 +74,9 @@ aktualisieren.
     zu „sperrt das Abheben noch bis <Zeit>“.
   - „Meine Vaults“: `src/app/my-vaults.ts` (`VaultBook`, Speicher `myVaults`, gelöscht bei „Wallet entfernen“),
     zählt im Gesamtguthaben (Wallet-Karte „In Vaults (n)“). Verlauf: Art `vault`.
-- **Mehr Chains für den Bot:** Uniswap V3 auf **Robinhood Chain** (Adressen aus `Uniswap/contracts`
-  `deployments/4663.md`, on-chain geprüft; V4-Verträge dort ebenfalls eingetragen) und **Unichain** (on-chain
+- **Mehr Chains für den Bot:** Uniswap V3 und V4 auf **Robinhood Chain** (Adressen aus `Uniswap/contracts`
+  `deployments/4663.md`, on-chain geprüft: Factory, WETH9, SwapRouter02 mit factoryV2, QuoterV2; V4 PositionManager,
+  StateView, V4Quoter und UniversalRouter zeigen auf denselben PoolManager) und Uniswap V3 auf **Unichain** (on-chain
   geprüft). USDG (`0x5fc5…1d168`, 6 Stellen) als Stablecoin für Preise auf Robinhood. DefiLlama: auf Robinhood ist
   Uniswap V3 der größte DEX (Aktien-Token gegen USDG), auf Unichain liegt fast alles in Uniswap V4.
 - **Schutz vor zu dünnen Pools beim Anlegen** (`Trader.planCreate`): Schöbe der Tausch ins Verhältnis den Preis aus
@@ -78,7 +86,7 @@ aktualisieren.
   Prüfung noch nicht** (siehe Offen).
 - `.break` in `web/style.css` ist jetzt `overflow-wrap: anywhere` (vorher brach `break-all` normale Wörter mitten).
 
-### Tests für 1.9.0 (alle grün)
+### Tests für 1.10.0 (alle grün)
 
 - `npm test` (124), `tsc`, `npm run test:app` (80 ✔, neu: „Zum Pool“, Vaults mit `MockVault` aus `e2e/Mocks.sol`,
   Einzahlen 1.000 USDC, „In Vaults (1)“, Abheben 400 USDC, `myVaults` gelöscht; `/logo` wird im Test wie von
@@ -95,28 +103,24 @@ aktualisieren.
 
 ### Offen, in dieser Reihenfolge
 
-1. **Uniswap V4 im Bot:** Adapter und Rebalancer-Weg für den PositionManager (`modifyLiquidities` mit Actions,
-   `StateView` statt `slot0`/`positions`, Permit2, natives ETH, Positionen nicht aufzählbar → über Transfer-Logs
-   finden), zunächst nur Pools ohne Hooks; lokaler Test mit den V4-Artefakten. Danach `uniswap-v4` in `BOT_SLUGS`,
-   `BOT_DEX_IDS`, `OTHER_DEX_IDS` (**`dexAdapter()` fällt sonst still auf Aero zurück**). Lohnt besonders auf
-   Unichain, BNB Chain, Robinhood und Base (DefiLlama-TVL 6–56 Mio. $ je Chain).
-2. **Weitere DEXe** (DefiLlama-TVL, Dezember 2026): QuickSwap auf Polygon (Algebra, 14 Mio. $), Pharaoh V3 auf
+1. **Weitere DEXe** (DefiLlama-TVL, Dezember 2026): QuickSwap auf Polygon (Algebra, 14 Mio. $), Pharaoh V3 auf
    Avalanche (11 Mio. $), Blackhole CLMM, Trader Joe, Camelot, Aerodrome/Velodrome alt. Algebra-Forks brauchen
-   eigene Adapter (kein Fee-Tier, `globalState` statt `slot0`).
-3. **„Direkt mit DefiLlama verbinden und interagieren“:** Den Nutzer gefragt, was gemeint ist (Antwort abwarten).
+   eigene Adapter (kein Fee-Tier, `globalState` statt `slot0`). Neuer DEX: Checkliste unter „Stolpersteine“.
+2. **„Direkt mit DefiLlama verbinden und interagieren“:** Den Nutzer gefragt, was gemeint ist (Antwort abwarten).
    Möglich: APY-Verlauf (`yields.llama.fi/chart/<id>`), Protokoll-TVL, defillama.com im App-Browser mit Wallet
    (bräuchte eine Wallet-Freigabe in BrowserPane und `isWalletOrigin`).
-4. **Schutz vor zu dünnen Pools auch im Rebalancer:** wie in `planCreate` (`sqrtPriceX96After` außerhalb der neuen
+3. **Schutz vor zu dünnen Pools auch im Rebalancer:** wie in `planCreate` (`sqrtPriceX96After` außerhalb der neuen
    Range oder `rangeShare` < 90 % → nicht tauschen, melden). Bot-Kern, braucht `npm run e2e`.
-5. **1.9.0 und 1.8.0 am Handy bestätigen:** Vaults (kleiner Betrag in einen Morpho- oder Fluid-Vault, Abheben),
-   „Zum Pool“, Uniswap auf Robinhood Chain, dazu aus 1.8.0: Gesamtguthaben, Logos, Bridge, Tauschen, Zap, Pool-Finder,
-   SushiSwap, BNB/Polygon. `Logos.java`, `Http.request`, `Yields.java` und `AppLock.java` sind nur im Build, im
-   App-Test und gegen die echten APIs aus der Sandbox geprüft, nicht auf einem Gerät.
-6. **Relay-Schlüssel vor dem 23.2.2027:** `/quote/v2` (ohne Schlüssel) wird ab 9.1.2027 gedrosselt und am 23.2.2027
+4. **Am Handy bestätigen:** aus 1.10.0 Vaults (kleiner Betrag in einen Morpho- oder Fluid-Vault, Abheben), „Zum
+   Pool“, Uniswap V3 auf Robinhood Chain; dazu alles aus Punkt 1 der Liste von 1.9.3 unten (Rebalance-Protokoll,
+   V4, Multicall, 1.8.0 …).
+5. **Relay-Schlüssel vor dem 23.2.2027:** `/quote/v2` (ohne Schlüssel) wird ab 9.1.2027 gedrosselt und am 23.2.2027
    abgeschaltet. Der Nutzer muss bei relay.link einen API-Schlüssel beantragen und unter Optionen → „Bridge (Relay)“
    eintragen (die App nutzt dann `/quote/v3`, nur mit Fixture-Format getestet).
-7. **Uniswap, PancakeSwap und SushiSwap an einer echten Position prüfen** (die Forks zeigen Anlegen; Rebalance und
-   Compound sind nur lokal mit echtem Bytecode getestet, nicht mit Mainnet-Liquidität).
+6. **Uniswap (V3 und V4), PancakeSwap und SushiSwap an einer echten Position prüfen** (die Forks zeigen Anlegen;
+   Rebalance und Compound sind lokal mit echtem Bytecode bzw. V4 auf einem Base-Fork getestet).
+7. **Uniswap V4 ausbauen:** Pools mit Hook (nur bekannte, geprüfte Hooks), ETH/WETH-Pools, Permit2-Signaturen statt
+   Freigabe-Transaktionen, Positionssuche über einen Indexer.
 8. **„Die App soll wie meine neue Wallet-App werden“:** Screenshots der Wallet-App des Nutzers fehlen weiter. Noch
    nicht: Verlauf eingehender Überweisungen (bräuchte einen Indexer), weitere Chains (Linea, Scroll, Mantle …).
 9. **Play Protect:** Wenn der Nutzer ein Konto in der Android Developer Console anlegt, Paketname
@@ -125,11 +129,225 @@ aktualisieren.
     anlegen“ möglich. PancakeSwap auf Robinhood Chain: QuoterV2 dort unbekannt.
 11. Vaults: Fork-Prüfung auf anderen Chains als Base fehlt; `MockVault` im App-Test hat keine Sperrfrist.
 
-Davor 1.8.0 (veröffentlicht):
+## Frühere Versionen (1.9.3 und davor)
 
-### 1.8.0 (15.12.2026)
+**1.9.3** (versionCode 23): Meldung des Nutzers: „Manchmal stürzt der Rebalance ab, der letzte hat mehr als 20 Minuten
+gedauert, manchmal nimmt er nicht die volle Summe. Das muss drastisch optimiert werden.“ Ohne Protokoll des Nutzers
+aus dem Code hergeleitet. Gefundene Ursachen:
 
-**1.8.0** (versionCode 19), Wünsche des Nutzers (mit Screenshots von KyberSwap „Earn“): gestakter Betrag im
+- **Nachhinkende RPC-Knoten:** Öffentliche RPCs antworten aus mehreren Knoten, die App weicht bei 429 auf andere aus.
+  Nach dem Entstaken lieferte `holderOf` noch den Gauge → `abortIfGone` meldete „von Hand gestaked“ und brach ab.
+  Nach dem Abziehen deckelte `addWithdrawn` das Budget mit dem alten Guthaben → neue Position zu klein. Alte Nonce
+  oder Schätzung → Fehler; nach 5 Fehlern hielt der Bot **für immer** an.
+- **Mindestbeträge an Beträgen:** In ±1 % ändert 0,01 % Preis den Anteil eines Tokens um ~1 % → „Price slippage
+  check“ beim Anlegen/Einzahlen/Abziehen. V4 zahlte L × (1 − Slippage) ein: scheiterte schon bei kleinsten Bewegungen.
+- **Warten je Fehler:** Jeder Fehler wartete auf die nächste Prüfung (20 s offen, im Hintergrund Minuten).
+- **Mindest-Stakezeit:** Echte Aero-Gauges auf Base: `minStakeBlocks` meist 70 (≈ 140 s), bei manchen **1500
+  (≈ 50 min)**, `penaltyRate` 1e6 (100 %). Die alte Regel wartete, wenn `blocksLeft <= blocksStaked`, und zählte die
+  Zeit außerhalb des Bereichs mit → über 20 min Warten möglich. **`earned()` des Gauges ist in der Frist 0** (zieht die
+  Strafe schon ab), taugt also nicht als „lohnt sich“-Prüfung.
+- Feste 15 min Pause nach 4 Neuplanungen.
+
+Änderungen:
+
+- `src/chain.ts`: `SendLock` merkt `minBlock`/`minNonce` (`settled`), `readTag` (Block der letzten Transaktion, 60 s
+  lang), `nextNonce` (nie eine benutzte Nonce), `waitForBlock`, `Chain.caughtUp()` vor jedem Schritt und jedem Senden,
+  `LaggingNodeError` (zählt als „keine Antwort“), „header/block not found“ als Knotenproblem. Auch in `tx.ts`,
+  `wallet-home.ts`, `browser-wallet.ts` und den Guthaben im Trader.
+- Rebalancer: Guthaben, `ownerOf`, Liquidität, Freigaben am `readTag`; `abortIfGone` liest bei fremdem Besitzer am
+  neuesten Block nach, aber nie vor `minBlock` (Szenario G: die Position wurde **nach** der eigenen Transaktion
+  weggeschickt, ein Nachlesen am alten Block hielte das für einen nachhinkenden Knoten), und wirft `LaggingNodeError`,
+  wenn sie dort noch der Wallet gehört. Gas-Schätzung (`Chain.estimateAfterLastTx`) und Simulationen der Schritte
+  (`Rebalancer.simulate`: abziehen, tauschen, anlegen, einzahlen) prüfen bei einem Fehler am `readTag` nach
+  (`Chain.lagOrThrow`): klappt es dort → `LaggingNodeError` (keine Antwort, gleich neu), sonst echter Fehler. Der
+  Zähler der schnellen Wiederholungen (`retries`) wird nach jedem gelungenen Schritt zurückgesetzt (vorher gab ein Lauf
+  nach vier Hängern insgesamt auf, gefunden mit Szenario L). Fehlt beim Einzahlen einer der beiden Token, während der Preis im Bereich ist
+  (Gebühren einer gestakten Position, Tausch zu klein), bleibt der Betrag als Rest (`keepAsLeftovers`); vorher wäre
+  `increaseLiquidity` mit Liquidität 0 fünfmal gescheitert (App-Test „Entstaken per Schalter“). `runRebalance` läuft in einem Zug durch alle Schritte (`RUN_BUDGET_MS` 6 min,
+  `MAX_ROUNDS` 40), Fehler werden nach 2/4/8/15 s im selben Lauf wiederholt. Eine offene Transaktion: `settlePending`
+  wartet bis 60 s, dann endet der Lauf (andere Positionen kommen dran). Nach 5 Fehlern **Pause** 5/15/30/60 min
+  (`retryAt`, `retryReason`, `failurePauses`) statt Anhalten; „Jetzt weiter“ in der App (`engine.resume`), die Engine
+  plant die nächste Prüfung auf `retryAt`. Neuplanung: Pausen 3/8/15 min. `SaveError`: klappt das Speichern nicht,
+  endet der Lauf sofort (sonst sendet er Schritte, die nach einem Neustart fehlen).
+- Mindest-Stakezeit (`penaltyWait`): wartet nur, wenn die Zeit **im Bereich** seit dem Staken ≥ Restzeit (Blockzeit
+  aus `depositBlock`, Cache `blockTimes`), Protokoll mit Uhrzeit.
+- Mindestbeträge am **Preis** (`src/math.ts`: `depositMinimums`, `withdrawMinimums`, `minimumAmounts`): Beträge bei
+  Preis ± Slippage, höchstens so streng wie bisher. V4: `liquidityWithinBand` (L, die bei ±0,05 % Preis noch passt,
+  `DEPOSIT_PRICE_TOLERANCE_PERCENT`), auch im Trader (`mintV3`/`mintV4`).
+- Volle Summe: `TOP_UP_SHARE` 0,3 % (vorher 1 %); neue Range um den Preis **nach** dem eigenen Tausch
+  (`sqrtPriceX96After`, exaktes `tickAtSqrtPriceX96` in `uniswap-v4.ts`). Bei Compound/Nachlegen zählt die
+  Tausch-Schwelle `DUST_FRACTION` gegen den Wert der ganzen Position (`heldValue`): Nachlegen bei V4 braucht dann nur
+  die Einzahlung, keine Mini-Tausche und Freigaben. Pools mit nativem ETH nehmen beim Anlegen alles WETH und geben den
+  Rest als WETH zurück: `depositV4` gibt beim Mint den erwarteten Rest (+¼) mit frei (`spare0`), sonst bräuchte das
+  Nachlegen zwei neue Freigaben (Fork-Test: Gas 0,00111 statt < 0,001 ETH). Freigaben werden am `readTag` gelesen.
+- Wakelock eines Durchlaufs in `NativeBridge.cycleBegin` 12 statt 10 min.
+- Tests: `test/rebalance-robust.test.ts` (9), Szenario **L** in `e2e/lokaler-test.ts`: `CrashProvider.lagMs` liefert
+  nach jeder Bestätigung 2,5 s lang Zustand vom Block davor (Lesen an späterem Block → „header not found“,
+  `eth_blockNumber` aktuell), gestakte Position wird in einem Durchlauf rebalanced. Der V4-e2e nutzt einen echten
+  `SendLock` im Wallet-Gerüst.
+
+- `e2e/uniswap-v4-fork.ts`: Gas-Grenze 0,0012 ETH (gemessen 0,00106–0,00107, 1.9.2: 0,00079; die Mehrkosten sind die
+  eine Nachlege-Einzahlung, siehe oben), dafür geprüft: höchstens zwei Tausche, ein zweiter unter 2 % des ersten
+  (gemessen 1,7–1,9 USDC zu 306–309 USDC; der erste Tausch trifft das Verhältnis im echten Pool auf ~1 %), Nachlegen
+  ohne neue Freigabe für den Position-Manager. `e2e/app-test.ts` gibt bei einer Zeitüberschreitung das Ende des
+  Protokolls der App aus.
+
+Tests für 1.9.3 (alle grün, auf dem endgültigen Stand): `npm test` (154), `tsc`, `npm run e2e` (A–I, S, T und neu L:
+44 alte Antworten, ein Durchlauf, Rest 0,017 %), `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4` (V1–V5),
+`e2e:uniswap-v4-fork` (Gas 0,00103–0,00107 ETH), `npm run test:app` (74 ✔, „2166 in 310 Multicall3-Anfragen, 168
+einzeln“), `assembleRelease`/`lintRelease` (0 Fehler, 4 Warnungen), Zertifikat geprüft. Nicht am Gerät geprüft.
+Unterwegs gefunden und behoben: Szenario B (der neue Lauf machte nach gescheitertem Speichern weiter →
+`SaveError`), G (Nachlesen am alten Block), App-Test Entstaken (einseitige Gebühren), L (Wiederholungszähler).
+
+Davor **1.9.2** (versionCode 22): Auftrag „Weiter mit Optimierung“. Die Prüfung einer Position ist billiger. Sie läuft im
+Hintergrund standardmäßig jede Minute (`intervalSeconds` 60), bei offener App alle 15 s.
+
+- **Gemessen** an öffentlichen Positionen auf Base, nur lesend, im Modus Beobachten:
+
+  | Position | Anfragen je Prüfung vorher | jetzt |
+  |---|---|---|
+  | Aero gestaked | 6 | 2, in der Mindest-Stakezeit 3 |
+  | Aero ungestaked | 5 | 3 |
+  | Uniswap V3 | 3 | 3 (unverändert, war schon so) |
+  | Uniswap V4 | 2 | 2 (unverändert) |
+
+  Die Runden sind von 5 auf 2 gesunken. Dazu kommt je Chain und Durchlauf `getBalance` der Engine (Gas-Anzeige und
+  Verbindungsprüfung). Der Start eines Bots (`init`) braucht 17 statt 24 Anfragen.
+- `AprReader` (`src/apr.ts`):
+  - Tape-Raten je Pool und Gauge werden höchstens `TAPE_RATES_MAX_AGE_MS` (10 min) bzw. ein Zwölftel des Fensters
+    gehalten. Ein Netzfehler wird nicht gehalten.
+  - Liquidität, `stakedLiquidity` und `unstakedFee` werden jedes Mal gelesen, in derselben Runde wie die Tapes.
+  - Die Gauge-Factory wird einmal je Gauge gelesen.
+- Rebalancer:
+  - `penaltyWindow`: `gaugeFactoryOf` (einmal je Gauge), `depositBlock` und `effectivePenaltyConfig` in einer Runde.
+  - `knownBlock` = höchste gelesene Blocknummer. Liegt das Ende der Mindest-Stakezeit davor, wird `eth_blockNumber`
+    nicht mehr gefragt. Das ist exakt, weil Blocknummern nur steigen.
+  - **Nicht** `block.number` über Multicall3: Die Aero-Gauges auf Arbitrum zählen L2-Blöcke (`ArbCLGauge`, ArbSys),
+    `block.number` im EVM von Arbitrum ist L1.
+  - `readPosition` fragt `stakedContains` des zuletzt bekannten Gauges gleich mit (`positionGauges`). Die Antwort
+    zählt nur, wenn die Position noch in demselben Gauge liegt.
+  - `tokenInfo` liest Symbol und Dezimalstellen zusammen, laufende Anfragen werden geteilt (`pendingTokens`).
+  - `poolMeta` liest beide Token zusammen; `initV3` und `initState` lesen in einer Runde.
+- **Uniswap V4: Tausch passt jetzt beim ersten Mal.** Gefunden durch den Base-Fork-Test, der wegen der Gas-Schwelle
+  fehlschlug. Der Code von 1.9.1 zeigte am selben Block dasselbe.
+  - Ursache 1: Der V4-Quoter liefert keinen Preis nach dem Tausch. `priceAfter` rechnet mit der Liquidität im
+    Bereich, die Tausche kreuzen aber Ticks. Im echten ETH/USDC-0,05-%-Pool auf Base bewegen 0,19 ETH den Preis um
+    0,60 %, geschätzt waren 0,44 %. Folge: 15 % zu viel getauscht, dann zurückgetauscht und nachgelegt (Gas 0,00115
+    statt 0,00079 ETH, zweimal Poolgebühr).
+  - Lösung: `UniswapV4.quote` fragt zusätzlich 0,1 % mehr an (`MARGINAL_PART`). Der Grenzpreis der beiden Quotes
+    ist der Preis am Ende des Tauschs (`marginalPriceAfter`, ganzzahlig). Bei zu kleiner Differenz
+    (`MARGINAL_MIN_OUT`) oder einem Fehler gilt wie bisher `priceAfter`. Der Trader nutzt für `bestQuote` nur eine
+    Quote (`withPriceAfter` false).
+  - Ursache 2: **Protokollgebühr von Uniswap (Fee Switch)** auf V4-Pools, auf Base ETH/USDC 0,0125 % je Richtung
+    (`slot0.protocolFee` = 512125, 12 Bit je Richtung). `swapFeePips` rechnet wie `ProtocolFeeLibrary.calculateSwapFee`.
+    `UniswapV4.slot0().fee` ist jetzt die Gebühr des Tauschs (die größere Richtung), nicht nur `lpFee`.
+  - Nach der Änderung im Fork: 0,17886 statt 0,19141 WETH getauscht, kein Nachlegen, Gas 0,00079 ETH.
+- Tests: `test/apr-reader.test.ts` (Tape-Cache: Liquidität jedes Mal, Tapes nach 10 min, Netzfehler nicht gehalten,
+  Gauge-Factory einmal), `test/uniswap-v4.test.ts` (`swapFeePips`, `marginalPriceAfter`).
+
+Tests für 1.9.2 (alle grün): `npm test` (144), `tsc`, `npm run e2e` (A–I, S, T), `e2e:uniswap`, `e2e:pancake`,
+`e2e:sushi` (nach den Änderungen am Rebalancer), `e2e:uniswap-v4` (V1–V5), `e2e:uniswap-v4-fork` (ohne Nachlegen),
+`npm run test:app` (74 ✔, „2176 in 319 Multicall3-Anfragen, 149 einzeln“), `assembleRelease`/`lintRelease`,
+Zertifikat geprüft. Nicht am Gerät geprüft.
+
+Davor **1.9.1** (versionCode 21): Auftrag des Nutzers „Weiter optimiere“. Die App stellt weniger RPC-Anfragen und ist
+schneller. Funktion und Oberfläche sind unverändert.
+
+- **Multicall3-Bündelung** in `PostRpcProvider` (`src/app/platform.ts`, Helfer in `src/multicall.ts`):
+  - Gebündelt werden einfache `eth_call`: nur `to`/`data`, Block `latest`, kein `from`/`value`/`gas`/Override, nicht
+    an Multicall3 selbst.
+  - Sie warten `BATCH_MICROTASKS` = 12 Microtasks. Bewusst kein Timer, weil WebView-Timer im Hintergrund gedrosselt
+    werden. Dann gehen bis zu `MAX_BATCH` = 50 als ein `aggregate3` an `0xcA11…CA11`.
+  - Revert mit Daten: synthetischer JSON-RPC-Fehler (code 3) über `getRpcError`, also `CALL_EXCEPTION`, und
+    `isDefinite` ist wahr.
+  - Revert ohne Daten: der Aufruf geht einzeln neu (es könnte Gas im Bündel gewesen sein).
+  - Leere oder unlesbare Antwort: `multicall = false` für diese Chain, ab dann einzeln.
+  - Keine Antwort (`isNoAnswer`): alle Aufrufe des Bündels werden mit diesem Fehler abgelehnt. Jede andere Ablehnung
+    des Bündels: einzeln.
+  - `RpcOptions.batchCalls: false` schaltet die Bündelung ab.
+  - Multicall3 ist auf allen 11 Chains der App on-chain geprüft (gleicher Code).
+  - Der Rechner-Bot ist unverändert: ethers `JsonRpcProvider` bündelt selbst als JSON-RPC-Liste.
+- **Parallel statt nacheinander**, damit Bündel entstehen:
+  - `PriceOracle` (`src/prices.ts`): Stables parallel, mit der alten Reihenfolge-Semantik (ein Fehler zählt nur vor
+    dem ersten Preis). Laufende Anfragen werden geteilt (`pendingPrices`, `pendingTokens`). Die Pool-Suche liegt als
+    Promise im Cache, eine fehlgeschlagene wird nicht gemerkt. token0 kommt aus der sortierten Paarung statt aus
+    `token0()`.
+  - Wallet: `chainBalances`; `token()` ohne `getCode` (merkt `null` nur bei `isDefinite`); Fabriken des Orakels.
+  - Rebalancer:
+    - `readPosition`/`readPositionV4` mit `allSettled`, Fehler in der alten Reihenfolge; Pool im Cache
+      `positionPools`.
+    - `observe` liest den Pool früh.
+    - `buildView` liest Gebühren, Rewards, Preise und APR parallel.
+    - `rewardRoute` fragt alle Pools gleichzeitig.
+  - Engine: `findPositions` sucht auf allen Chains gleichzeitig, `findOn` braucht eine Runde je Art statt je
+    Position.
+  - Trader: `bestQuote` fragt alle DEXe und Pools gleichzeitig, ebenso `locateV3`/`locateV4`. Gleichstände gehen wie
+    vorher an den früheren.
+  - `enabledFees` in `dex-adapter.ts`.
+- **Messung** (Guthaben einer großen Adresse auf 9 Chains, live):
+
+  | Fall | Vorher | Jetzt |
+  |---|---|---|
+  | Erstes Laden | 1.028–1.030 Anfragen | 78–79 |
+  | Nach 1 min | 57 | 17 |
+  | Nach Ablauf der Preise | 538 | 35 |
+
+  Im App-Test: „Lesende Aufrufe gebündelt: 2300 in 415 Multicall3-Anfragen, 363 einzeln“.
+- **Tests:** `test/multicall.test.ts` (6) und `test/prices.test.ts` (3). `e2e/app-test.ts` setzt Multicall3 per
+  `anvil_setCode` (`e2e/multicall3.runtime.hex`, Code von Base) und prüft, dass gebündelt wird.
+
+Tests für 1.9.1 (alle grün, auf dem endgültigen Stand): `npm test` (141), `tsc`, `npm run e2e` (A–I, S, T),
+`e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4` (V1–V5), `e2e:uniswap-v4-fork`, `npm run test:app`
+(74 ✔), `assembleRelease`/`lintRelease` (0 Fehler, 4 Warnungen), Zertifikat geprüft. Nicht am Gerät geprüft.
+
+Davor **1.9.0** (versionCode 20): Offen #3 aus 1.8.0, **Uniswap V4 im Bot**, dazu die Update-Suche über den neuesten Commit.
+Auftrag des Nutzers: „Alles perfekt implementieren und optimieren“.
+
+- **Kern `src/uniswap-v4.ts`:** PoolKey/`poolIdOf`, TickMath und Liquiditätsrechnung (exakt wie die Verträge),
+  `withdrawData`/`depositData` (PositionManager `modifyLiquidities` mit Actions DECREASE/MINT/INCREASE/SETTLE_PAIR/
+  TAKE_PAIR/CLOSE_CURRENCY/SWEEP/WRAP/UNWRAP), `swapData` (UniversalRouter `execute`: PERMIT2_TRANSFER_FROM/WRAP_ETH/
+  V4_SWAP/UNWRAP_WETH), Klasse `UniswapV4` (StateView `getSlot0`/`getLiquidity`/`getFeeGrowthInside`/
+  `getPositionInfo`, V4Quoter), `candidateKeys`/`keysForPair` (übliche Stufen, eigene Gebühr mit Tick-Spacing
+  Gebühr/50 wie die Uniswap-App), `permit2ApproveData` (Ablauf 7 Tage), `findOwnedPositions`.
+- **Natives ETH wird als WETH gebucht:** WRAP/UNWRAP in derselben Transaktion, jeder Fluss ist ein ERC-20-Transfer,
+  die Buchhaltung des Rebalancers (Rest, Gebühren) bleibt wie bei V3. **Nur Pools ohne Hook**; ETH/WETH-Pools abgelehnt.
+- **Freigaben über Permit2** (`ensureSpender` im Rebalancer, `approveV4` im Trader): Token → Permit2 und Permit2 →
+  PositionManager/UniversalRouter, beides nur in Höhe des Betrags. Der e2e-Test prüft, dass keine Freigabe stehen bleibt.
+- **Rebalancer** (`src/rebalancer.ts`): Zweige `withdrawV4`, `depositV4`, `readPositionV4`, `v4Oracle`; Rechner-Bot
+  `DEX=uniswap-v4`, braucht `POSITION_ID` (V4-Positionen lassen sich nicht über das Wallet aufzählen) und
+  `STATEVIEW_ADRESSE` (in `dexes.ts` für alle Chains hinterlegt). Gebühren-APR über den `FeeGrowthReader`.
+- **`dexAdapter()` wirft jetzt bei unbekanntem DEX** (vorher stiller Rückfall auf Aero). `BOT_DEX_IDS` = aero,
+  uniswap-v3, uniswap-v4, pancake-v3, sushi-v3; `OTHER_DEX_IDS` (Reiter DEXe) mit V4; `BOT_SLUGS` mit `uniswap-v4`.
+  `isV3Style(dex)` trennt V3-Wege (Pool-Vertrag, Router) vom V4-Weg.
+- **App:** Engine findet V4-Positionen über Transfer-Logs (`findOwnedPositions`: erst 500.000 Blöcke, dann die
+  Grenze, die das RPC in seiner Ablehnung nennt, `namedLogLimit`, sonst die nächste kleinere Spanne; 16 Antworten bei
+  weiten, 40 bei engen Spannen; Besitz per `ownerOf` parallel). `findPositions` meldet `partial` → Hinweis „nur die
+  letzten Tage durchsucht … mit Nummer hinzufügen“. Live geprüft: Base 50.000 (über publicnode, mainnet.base.org gibt
+  429 und die App weicht aus), Polygon/OP/BNB 10.000, Arbitrum ≥ 500.000, Unichain 1.000 (≈ 11 h zurück).
+  `PostRpcProvider` übernimmt bei HTTP-4xx die Meldung des RPCs in den Fehler (`rpcErrorMessage`, ohne URL-Pfad).
+- **Trader:** Tauschen direkt in V4-Pools (Quote aller `candidateKeys`, `v4SwapCall` über den UniversalRouter),
+  „Im Bot anlegen“ mit V4 (`locateV4` nimmt den Pool mit der meisten Liquidität, `mintV4` simuliert vor dem Senden),
+  Zap. Pool-Finder: V4 Bot-fähig außer `poolMeta` mit „hook“/„dynamic“; `samePair` setzt natives 0x0 = WETH, damit
+  „Besserer Pool“ auch ETH-Pools von V4 vergleicht. Reiter DEXe: Uniswap V4 mit Hinweis (ohne Hook, ETH, Permit2).
+  Browser-Wallet benennt V4-PositionManager, UniversalRouter und dekodiert `Permit2.approve`.
+- **Updater:** liest erst `api.github.com/repos/…/commits/main` (Accept `application/vnd.github.sha`, 60 Anfragen/h
+  ohne Token), dann `version.json` und APK unter diesem Commit (`raw…/<sha>/release/`, Muster geprüft); ohne Antwort
+  wie bisher `main`. Gilt ab der installierten 1.9.0, das Update auf 1.9.0 selbst kommt noch über den alten Weg.
+- **Tests:** `test/uniswap-v4.test.ts` (Mathe, Calldata, Schlüssel, Suche, `namedLogLimit`), `test/pools.test.ts`
+  (V4 Bot-fähig, Hook nicht, besserer Pool mit nativem ETH), `test/http.test.ts` (4xx-Meldung), ABI-Snapshot mit
+  V4 PositionManager, StateView, V4Quoter, UniversalRouter. `npm run e2e:uniswap-v4` (Port 8551, echte Artefakte aus
+  npm: v4-core 1.0.2, v4-periphery 1.0.3, universal-router 2.0.0, Permit2-Code per `anvil_setCode`): V1 Rebalance mit
+  nativem ETH über das Startkommando, V2 Compound, V3 ERC-20-Pool, V4 Status und Ablehnung ohne POSITION_ID, V5
+  Trader (Tauschen ETH↔USDC, Anlegen in beiden Pools). `npm run e2e:uniswap-v4-fork` (Port 8552, Base-Fork,
+  `E2E_FORK_URL`, Standard mainnet.base.org): echte Verträge und echter ETH/USDC-0,05-%-Pool, Rebalance in einem
+  Lauf, Gas ≈ 0,0008 ETH.
+
+Tests für 1.9.0 (alle grün): `npm test` (132), `tsc`, `npm run e2e` (A–I, S, T), `e2e:uniswap`, `e2e:pancake`,
+`e2e:sushi`, `e2e:uniswap-v4` (V1–V5), `e2e:uniswap-v4-fork`, `npm run test:app` (mit Uniswap V4 im Reiter DEXe),
+`assembleRelease`/`lintRelease` (0 Fehler), Zertifikat geprüft. V4-Adressen auf allen 8 Chains on-chain geprüft
+(PoolManager, WETH, Quotes). Nicht am Gerät und nicht mit einer echten Position des Nutzers geprüft.
+
+Davor **1.8.0** (versionCode 19), Wünsche des Nutzers (mit Screenshots von KyberSwap „Earn“): gestakter Betrag im
 Guthaben, Uniswap V4, Reiter „Bridge“ mit relay.link, Pool-Finder wie KyberSwap, Tauschen und eigene Positionen,
 die rebalanced werden, Logos (der Token „O“ des Nutzers hatte keins), „DEXe weiter ausweiten, alles was geht, die
 App muss ein kompletter Allrounder sein“.
@@ -150,12 +368,10 @@ App muss ein kompletter Allrounder sein“.
   Base on-chain geprüft: kein `factoryV2`, Factory = die des NPM), `SUSHI_V3_ADAPTER`. Browser lässt www.sushi.com zu.
   Rechner-Bot `DEX=sushi-v3`, lokaler Test `npm run e2e:sushi` (Port 8550, Uniswap-Artefakte + v3-periphery
   SwapRouter). Uniswap V3 jetzt auch auf BNB/Polygon/Avalanche, PancakeSwap auf BNB.
-- **`BOT_DEX_IDS`** (`src/dexes.ts`) = aero, uniswap-v3, pancake-v3, sushi-v3: nur diese in Schleifen
-  (Trader, Browser-Wallet, Positionssuche). **`dexAdapter()` fällt sonst still auf den Aero-Adapter zurück**, deshalb
-  darf `uniswap-v4` dort nie hinkommen. `OTHER_DEX_IDS` (Reiter DEXe) ohne V4.
-- **Uniswap V4:** Verträge in `dexes.ts` (PositionManager, StateView, PoolManager, UniversalRouter, Permit2), Pools
-  im Pool-Finder (nicht Bot-fähig), beim Tauschen über KyberSwap nutzbar. **Bot-Verwaltung fehlt** (geplant 1.9.0,
-  siehe Offen).
+- **`BOT_DEX_IDS`** (`src/dexes.ts`): nur diese DEXe in Schleifen (Trader, Browser-Wallet, Positionssuche); seit
+  1.9.0 mit `uniswap-v4`.
+- **Uniswap V4:** Verträge in `dexes.ts` (PositionManager, StateView, PoolManager, UniversalRouter, Permit2); seit
+  1.9.0 im Bot (siehe oben).
 - **Tauschen über KyberSwap** (`src/app/aggregator.ts`, `KyberClient`): `GET /{chain}/api/v1/routes`, dann
   `POST …/route/build`, Header `x-client-id: conan-money`, ohne Schlüssel. `Trader.prepareSwap` fragt direkte Pools
   (alle `BOT_DEX_IDS`) und KyberSwap parallel, nimmt das Bessere; ohne Antwort von KyberSwap nur direkt.
@@ -206,11 +422,10 @@ Test, siehe oben).
 Logos neu erzeugen: `@web3icons/core` von npm entpacken, fehlende Logos als `<SYMBOL>.webp` in einen Ordner, dann
 `node scripts/logos.mjs <paket> <ordner>`.
 
-**Update-Hinweis:** Direkt nach dem Push meldet die App oft noch „neueste Version“ (so beim Nutzer nach 1.7.0).
-`Updater.java` hängt schon seit 1.2.0 `?t=<Zeit>` an (der CDN-Cache wird damit umgangen, `x-cache: MISS`), trotzdem
-liefert raw.githubusercontent.com den Stand von `main` noch einige Minuten alt. Dem Nutzer sagen: nach 5 min „Nach
-Updates suchen“. Abhilfe wäre, über `api.github.com` erst den Commit von `main` zu lesen und `version.json` per
-Commit-Hash zu laden (Limit 60 Anfragen/h ohne Token).
+**Update-Hinweis:** Bis 1.8.0 meldete die App direkt nach dem Push oft noch „neueste Version“, weil
+raw.githubusercontent.com den Stand von `main` einige Minuten alt liefert (trotz `?t=<Zeit>`). Ab 1.9.0 liest der
+Updater erst den Commit von `main` über `api.github.com` und lädt `version.json` und APK unter dem Commit-Hash (siehe
+1.9.0). Für Nutzer mit 1.8.0 oder älter gilt noch: nach 5 min „Nach Updates suchen“.
 
 
 Davor **1.7.0** (versionCode 17): die offenen Punkte 3 und 5 aus 1.6.0 (Wallet ausbauen, Pool-Finder
@@ -325,7 +540,14 @@ Neu in 1.4.0:
   Entwickler-Verifizierung (kostenloses Konto „limited distribution“, bis 20 Geräte; global ab 2027 Pflicht),
   Einspruchsformular mit der SHA-256 der APK. Das muss der Nutzer selbst tun (Google-Konto).
 
-(Die offenen Punkte von 1.8.0 stehen jetzt oben unter „Offen“.)
+Offen (Stand 1.9.3), übernommen in die Liste oben unter 1.10.0. Punkt 1 von damals gilt weiter:
+**1.9.3, 1.9.2, 1.9.1, 1.9.0 und 1.8.0 am Handy bestätigen:** Aus 1.9.3: Rebalance läuft in einem Zug durch (Dauer
+im Protokoll), kein Abbruch „von Hand gestaked“, Rest nach dem Rebalance klein, bei 5 Fehlern „pausiert bis …“ mit
+„Jetzt weiter“. Aus 1.9.2: APR plausibel, Hinweis zur Mindest-Stakezeit, Rebalance einer V4-Position ohne „Nicht
+alles hat gepasst … nachgelegt“. Aus 1.9.1: Guthaben, Positionen und Suche schneller. Aus 1.9.0: V4-Position
+hinzufügen/anlegen, Rebalance/Compound beobachten, Permit2-Freigaben, Update-Suche über den Commit. Aus 1.8.0:
+Gesamtguthaben, Logos, Bridge, Tauschen, Zap, Pool-Finder, SushiSwap, BNB/Polygon. `Logos.java`, `Http.request`,
+`Yields.java` und `AppLock.java` sind nicht auf einem Gerät geprüft.
 
 ## Umgebung einrichten (Cloud-Sandbox)
 
@@ -334,10 +556,13 @@ Hinweis: Für die Session gibt es eine eigene Umgebung „Trading-bot-“. Sie e
 mainnet.optimism.io, bsc/polygon/avalanche-*.publicnode.com, mainnet.unichain.org, rpc.mainnet.chain.robinhood.com, dazu yields.llama.fi,
 api.relay.link, aggregator-api.kyberswap.com und die Logo-Seiten (token-icons.llamao.fi, icons.llamao.fi,
 assets.smold.app, coin-images.coingecko.com, assets.relay.link). Node-`fetch` braucht in der Sandbox
-`NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork geht mit
-`anvil --fork-url https://base-rpc.publicnode.com` (mainnet.base.org antwortete beim Fork einmal „block not found“).
+`NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork ging zuletzt nur mit
+`anvil --fork-url https://mainnet.base.org` (publicnode verlangt für ältere Blöcke inzwischen einen Token: „Archive
+requests require a personal token“; früher war es umgekehrt, mainnet.base.org meldete einmal „block not found“).
 tsx-Skripte, die `src/` importieren, müssen im Repo liegen (aus dem Scratchpad: TransformError), danach löschen.
-`e2e/vorbereiten.sh` holt auch PancakeSwap (Quelltext, kompiliert mit solc 0.7.6 über `e2e/pancake-kompilieren.mjs`).
+`e2e/vorbereiten.sh` holt auch PancakeSwap (Quelltext, kompiliert mit solc 0.7.6 über `e2e/pancake-kompilieren.mjs`)
+und die Uniswap-V4-Artefakte (`npm pack` von v4-core, v4-periphery, universal-router; `e2e/uniswap-v4-artefakte.mjs`
+schreibt `e2e/uniswap-v4-artefakte/`, gitignored).
 
 In der Sandbox sind vorhanden:
 
@@ -398,6 +623,8 @@ PATH=$S/tools:$PATH npm run e2e        # lokale Chain mit echten Aero-Verträgen
 PATH=$S/tools:$PATH npm run e2e:uniswap   # lokale Chain mit dem echten Uniswap-V3-Bytecode (Port 8548)
 PATH=$S/tools:$PATH npm run e2e:pancake   # dasselbe mit PancakeSwap V3 (Port 8549)
 PATH=$S/tools:$PATH npm run e2e:sushi     # dasselbe als SushiSwap V3 (Uniswap-Bytecode, alter SwapRouter, Port 8550)
+PATH=$S/tools:$PATH npm run e2e:uniswap-v4   # Uniswap V4 mit echten Artefakten (V1–V5, Port 8551)
+NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:uniswap-v4-fork   # Base-Fork, Port 8552
 FORK_CHAIN=8453 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:anlegen  # Fork: Anlegen je DEX (8453, 56, 137, 43114, 4663, 130)
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:vaults   # Base-Fork: Vaults
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
@@ -430,9 +657,11 @@ Release:
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
-- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3, PancakeSwap V3, SushiSwap V3; Uniswap V4 nur
-  Verträge), ihre Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten kann.
-  Slots mit `dex` (Id `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3), ihre
+  Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten kann, `isV3Style(dex)` = Pool-Vertrag
+  und V3-Router. Slots mit `dex` (Id `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/uniswap-v4.ts`: alles Uniswap-V4-Eigene (PoolKey, Mathe, Calldata für PositionManager und UniversalRouter,
+  Lesen über StateView, Permit2, Positionssuche über Transfer-Logs).
 - `src/app/wallet-home.ts`: Guthaben, Preise (`oracle`), Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
 - `src/vaults.ts`, `src/app/vault-ui.ts`, `vault-trader.ts`, `my-vaults.ts`, `pool-details.ts`: Vault-Finder, ERC-4626
   Einzahlen/Abheben, „Meine Vaults“, Links zu Pool/Vault-Seiten (DefiLlama poolsEnriched).
@@ -447,6 +676,7 @@ Release:
 - `e2e/lokaler-test.ts`: Szenarien gegen echte Aero-Verträge auf anvil. Dazu gehören S (Stake-Schalter) und T (enge Stable-Range, fremder Trade zwischen Swap und Mint → Nachlegen, Rest ohne Rebalance eingezahlt).
 - `e2e/uniswap-test.ts`: Uniswap V3 auf anvil (U1 Rebalance über das Startkommando, U2 Compound, U3 Status), mit
   `E2E_DEX=pancake-v3` bzw. `sushi-v3` dieselben Szenarien für PancakeSwap und SushiSwap.
+- `e2e/uniswap-v4-test.ts` (V1–V5 auf anvil mit echten V4-Artefakten) und `e2e/uniswap-v4-fork.ts` (Base-Fork).
 - `e2e/app-test.ts`: die App in Playwright mit `fakeNative` (dort auch `lockStatus`, `setLock`, `authenticate`,
   `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
@@ -466,8 +696,19 @@ Release:
   gefilterte Liste warten (`until(… count() === n)`), dann klicken, sonst trifft der Klick die alte Liste.
 - **Pool-Finder-Selektoren:** Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips
   `.tag-chips` (aria-label = Name, auch „Favoriten“).
-- **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`), `pools.ts` (`BOT_SLUGS`),
+- **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`, wirft bei unbekannten), `pools.ts` (`BOT_SLUGS`),
   `settings.ts` (`testContracts`), `config.ts` (Liste der DEXe des Rechner-Bots), Browser-Freigabe
   (`BrowserPane.java`, `browser-wallet.ts`), e2e-Test. Vorher Router-Typ on-chain prüfen (SwapRouter02 hat
   `factoryV2()`, der alte nicht).
+- **Uniswap V4:** Tokens fließen über den PoolManager, nicht über einen Pool-Vertrag (`flowSource` ist dort
+  `undefined`); natives ETH immer als WETH buchen. Im e2e-Test gibt der eigene Mint-Helfer unbegrenzte Freigaben:
+  danach `revokeTestAllowances`, sonst schlägt die Prüfung „keine unbegrenzte Freigabe“ an. `eth_getLogs` der
+  öffentlichen RPCs ist begrenzt (siehe 1.9.0); mainnet.base.org antwortet darauf mit 429.
+- **Multicall3 im App-Provider:** Einfache `eth_call` laufen über Multicall3, dort ist `msg.sender` Multicall3.
+  Aufrufe, die vom Absender abhängen (Quotes, Simulationen, `staticCall` im Namen der Wallet), brauchen ein `from`,
+  dann gehen sie einzeln. Neue lokale App-Tests brauchen Multicall3 per `anvil_setCode` (`e2e/multicall3.runtime.hex`).
+  Ohne Multicall3 fragt der Provider einzeln: Das funktioniert, prüft die Bündelung aber nicht.
+- **Lesen nach eigenen Transaktionen:** Was die letzte Transaktion zeigen muss (Guthaben, Besitz, Liquidität), am
+  `chain.readTag` lesen; vor Schätzen/Senden `caughtUp()` bzw. `waitForBlock(lock.minBlock)`; Nonce nur über
+  `nextNonce`. Ein neues Wallet-Gerüst im Test braucht einen echten `SendLock`.
 - **Der Nutzer arbeitet am Handy.** Screenshots aus `dist/screenshots` zuschneiden und schicken.

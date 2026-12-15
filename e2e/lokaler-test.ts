@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, MaxUint256, Wallet, getAddress, parseUnits, type Signer } from 'ethers';
+import { Contract, JsonRpcProvider, MaxUint256, Wallet, getAddress, parseEther, parseUnits, toQuantity, type Signer } from 'ethers';
 import { Chain } from '../src/chain.ts';
 import { readConfig } from '../src/config.ts';
 import { fileDocument } from '../src/files.ts';
@@ -198,8 +198,44 @@ function notifier(prefix: string, lines: string[]): Notifier {
 }
 
 /** Provider that can refuse to broadcast (a crash between signing and sending) or let the user act right after. */
+/** State reads a node that lags behind answers from an older block. */
+const LAGGING_READS: Record<string, number> = { eth_call: 1, eth_estimateGas: 1, eth_getBalance: 1, eth_getTransactionCount: 1, eth_getCode: 1 };
+
 class CrashProvider extends JsonRpcProvider {
   blockBroadcast = false;
+  /**
+   * > 0: for this long after each receipt the state reads come from a node one block behind (public RPCs answer
+   * from several nodes). Reads at a later block fail there with "header not found". eth_blockNumber is not
+   * affected, as if another node answered it.
+   */
+  lagMs = 0;
+  /** Answers that came from the lagging node. */
+  staleAnswers = 0;
+  private lagUntil = 0;
+  private lagBlock = 0;
+  override async send(method: string, params: Array<any> | Record<string, any>): Promise<any> {
+    const index = LAGGING_READS[method];
+    if (index !== undefined && Array.isArray(params) && Date.now() < this.lagUntil) {
+      const tag = params[index];
+      if (tag === undefined || tag === 'latest' || tag === 'pending') {
+        const pinned = [...params];
+        pinned[index] = toQuantity(this.lagBlock);
+        params = pinned;
+        this.staleAnswers++;
+      } else if (typeof tag === 'string' && tag.startsWith('0x') && Number(tag) > this.lagBlock) {
+        this.staleAnswers++;
+        throw this.getRpcError({ method, params, id: 0, jsonrpc: '2.0' }, { id: 0, error: { code: -32000, message: 'header not found' } });
+      }
+    }
+    const result = await super.send(method, params);
+    // a new block: for a while the node behind answers the reads (asking for the same receipt again does not
+    // make it lag again)
+    if (this.lagMs > 0 && method === 'eth_getTransactionReceipt' && result?.blockNumber && Number(result.blockNumber) - 1 > this.lagBlock) {
+      this.lagBlock = Number(result.blockNumber) - 1;
+      this.lagUntil = Date.now() + this.lagMs;
+    }
+    return result;
+  }
   /** Runs once, right after the next transaction reached the chain: something the user does by hand meanwhile. */
   afterBroadcast?: () => Promise<void>;
   /** Runs after every transaction that reached the chain: other traders in the same blocks. */
@@ -241,11 +277,15 @@ async function inProcessBot(
     blockBroadcast?: boolean;
     afterBroadcast?: () => Promise<void>;
     everyBroadcast?: () => Promise<void>;
+    lagMs?: number;
+    onProvider?: (provider: CrashProvider) => void;
   } = {},
 ): Promise<Rebalancer> {
   const cfg = readConfig(env({ PRIVATE_KEY: key, ...extraEnv }));
   const p = new CrashProvider(RPC, undefined, { staticNetwork: true, pollingInterval: 100, cacheTimeout: -1 });
   p.blockBroadcast = options.blockBroadcast ?? false;
+  p.lagMs = options.lagMs ?? 0;
+  options.onProvider?.(p);
   p.afterBroadcast = options.afterBroadcast;
   p.everyBroadcast = options.everyBroadcast;
   const wallet = new Wallet(key, p);
@@ -856,6 +896,50 @@ console.log('\n=== T: Stable-Pool mit ±0,035 %: was nicht passt, wird nachgeleg
   const share2 = await shareOfRest(newT, BigInt(after.leftover0), BigInt(after.leftover1));
   assert.ok(share2 < 0.03, `Rest muss unter 3 % liegen, ist ${(share2 * 100).toFixed(2)} %`);
   ok(`T: Rest im Wallet ohne Rebalance eingezahlt (auch mit Auto-Compound aus), danach ${(share2 * 100).toFixed(2)} %`);
+}
+
+// ================================================================== L: RPC node that lags behind
+console.log('\n=== L: gestakte Position, das RPC liefert nach jeder Transaktion kurz den alten Stand ===');
+{
+  // a fresh wallet: the eight test keys are all in use
+  const botL = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botL.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(botL.address, weth('10'))).wait();
+  await (await d.usdc.mint(botL.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botL, base - 500, base + 500, amounts('1', '3000'));
+  await (await (d.npm.connect(botL) as Contract).approve(gaugeAddress, id)).wait();
+  await (await (gauge.connect(botL) as Contract).deposit(id)).wait();
+  const foreign = await balances(botL.address);
+  await mine(1, 3600); // AERO emissions accrue
+  await mine(35); // past the minimum stake time
+  await moveTo(base - 500 - 300);
+
+  const stateL = join(WORK, 'l.json');
+  const lines: string[] = [];
+  let lagging: CrashProvider | undefined;
+  const bot = await inProcessBot('L', botL.privateKey, { ZUSTAND_DATEI: stateL, POSITION_ID: id.toString() }, lines, {
+    lagMs: 2500,
+    onProvider: (p) => (lagging = p),
+  });
+  await bot.tick();
+  const state = readState(stateL);
+  assert.ok(lagging!.staleAnswers > 0, 'der Test muss alte Antworten geliefert haben');
+  assert.equal(state.rebalance, undefined, 'Rebalance muss in einem Durchlauf fertig sein');
+  assert.equal(state.history.length, 1);
+  assert.ok(!lines.some((line) => /von Hand|abgebrochen|angehalten|pausiert/.test(line)), 'kein Abbruch, keine Pause');
+  const newId = BigInt(state.tokenId!);
+  assert.equal((await positionOf(id)).liquidity, 0n, 'alte Position muss leer sein');
+  assert.equal(getAddress(await d.npm.ownerOf(newId)), gaugeAddress, 'neue Position muss gestaked sein');
+  assert.ok(await gauge.stakedContains(botL.address, newId));
+  const after = await balances(botL.address);
+  assert.equal(after[0] - foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+  assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+  const rest = await value(undefined, BigInt(state.leftover0), BigInt(state.leftover1));
+  const total = await value(newId, BigInt(state.leftover0), BigInt(state.leftover1));
+  console.log(`  ${lagging!.staleAnswers} alte Antworten des RPC, Rest im Wallet ${((rest / total) * 100).toFixed(3)} % des Werts`);
+  assert.ok(rest / total < 0.01, 'Rest unter 1 % (volle Summe eingezahlt)');
+  ok(`L: nachhinkendes RPC: entstaken, abziehen, tauschen, anlegen, staken in einem Durchlauf (#${id} -> #${newId})`);
 }
 
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);

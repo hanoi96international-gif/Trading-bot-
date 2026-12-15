@@ -6,6 +6,7 @@ e2e/metadex-slipstream-public/
 e2e/.soldeps/
 e2e/pancake-v3-contracts
 e2e/pancake-artefakte/
+e2e/uniswap-v4-artefakte/
 # Android: build output, generated web assets, signing data (never commit the keystore)
 android/.gradle/
 android/build/

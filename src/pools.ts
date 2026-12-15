@@ -3,6 +3,7 @@
 // filtered on the phone.
 import { CHAINS } from './chains.ts';
 import { type DexId, dexContracts } from './dexes.ts';
+import { knownWeth } from './prices.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
 export const YIELDS_URL = 'https://yields.llama.fi/pools';
@@ -224,6 +225,7 @@ const DEX_NAMES: Record<string, string> = {
 const BOT_SLUGS: Record<string, DexId> = {
   'aero-slipstream': 'aero',
   'uniswap-v3': 'uniswap-v3',
+  'uniswap-v4': 'uniswap-v4',
   'pancakeswap-amm-v3': 'pancake-v3',
   'sushiswap-v3': 'sushi-v3',
 };
@@ -251,12 +253,14 @@ export function appChainId(chain: string): string | undefined {
 /**
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
  * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
- * Uniswap V3, PancakeSwap V3 and SushiSwap V3, each on the chains the app has its contracts for.
+ * Uniswap V3 and V4, PancakeSwap V3 and SushiSwap V3, each on the chains the app has its contracts for. Uniswap V4
+ * pools with a hook (DefiLlama: "Dynamic fee (hook)", "… (hook)") are not for the bot.
  */
-export function botDex(pool: Pick<YieldPool, 'project' | 'chain'>): DexId | undefined {
+export function botDex(pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?: string | null }): DexId | undefined {
   const chainId = appChainId(pool.chain);
   if (!chainId) return undefined;
   const dex = BOT_SLUGS[pool.project.toLowerCase()];
+  if (dex === 'uniswap-v4' && /hook|dynamic/i.test(pool.poolMeta ?? '')) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;
 }
 
@@ -529,10 +533,19 @@ export function comparableApy(pool: FinderPool): number {
   return steadyApy(pool) ?? pool.apy;
 }
 
+/**
+ * Same chain and token pair. The native coin (address 0 at DefiLlama, in Uniswap V4 pools) counts as the chain's
+ * wrapped coin: the bot keeps it as WETH, so an ETH/USDC pool of V4 compares with WETH/USDC elsewhere.
+ */
 function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]): boolean {
   if (pool.chainId !== chainId || pool.tokens?.length !== 2 || tokens.length < 2) return false;
-  const want = tokens.slice(0, 2).map((token) => token.toLowerCase()).sort();
-  const have = pool.tokens.map((token) => token.toLowerCase()).sort();
+  const weth = knownWeth(chainId)?.toLowerCase();
+  const norm = (token: string) => {
+    const lower = token.toLowerCase();
+    return weth && BigInt(lower) === 0n ? weth : lower;
+  };
+  const want = tokens.slice(0, 2).map(norm).sort();
+  const have = pool.tokens.map(norm).sort();
   return want[0] === have[0] && want[1] === have[1];
 }
 

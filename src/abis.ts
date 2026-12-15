@@ -126,3 +126,58 @@ export const PANCAKE_ROUTER_ABI = [
 
 /** Fee tiers of PancakeSwap V3 (millionths): 0.01, 0.05, 0.25 and 1 %. */
 export const PANCAKE_FEE_TIERS = [100, 500, 2500, 10_000] as const;
+
+// Uniswap V4 (github.com/Uniswap/v4-core 1.0.2, v4-periphery 1.0.3, universal-router 2.0.0, permit2): one
+// PoolManager holds all pools, keyed by their PoolKey; positions are NFTs of the PositionManager, changed with
+// modifyLiquidities (a list of actions); StateView reads the pools, V4Quoter quotes, the UniversalRouter swaps
+// (V4_SWAP command) and both pull tokens through Permit2. e2e/uniswap-v4-test.ts runs the bot against the published
+// artifacts and checks every selector here.
+
+/** A PoolKey as a tuple: currency 0 (address 0 = the chain's native coin), currency 1, fee, tick spacing, hooks. */
+const POOL_KEY = '(address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)';
+
+export const V4_POSITION_MANAGER_ABI = [
+  'function poolManager() view returns (address)',
+  'function permit2() view returns (address)',
+  'function WETH9() view returns (address)',
+  'function nextTokenId() view returns (uint256)',
+  'function ownerOf(uint256 tokenId) view returns (address)',
+  'function balanceOf(address owner) view returns (uint256)',
+  'function getApproved(uint256 tokenId) view returns (address)',
+  `function getPoolAndPositionInfo(uint256 tokenId) view returns (${POOL_KEY} poolKey, uint256 info)`,
+  'function getPositionLiquidity(uint256 tokenId) view returns (uint128 liquidity)',
+  `function poolKeys(bytes25 poolId) view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)`,
+  'function modifyLiquidities(bytes unlockData, uint256 deadline) payable',
+] as const;
+
+export const V4_STATE_VIEW_ABI = [
+  'function poolManager() view returns (address)',
+  'function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)',
+  'function getLiquidity(bytes32 poolId) view returns (uint128 liquidity)',
+  'function getFeeGrowthGlobals(bytes32 poolId) view returns (uint256 feeGrowthGlobal0, uint256 feeGrowthGlobal1)',
+  'function getFeeGrowthInside(bytes32 poolId, int24 tickLower, int24 tickUpper) view returns (uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128)',
+  'function getPositionInfo(bytes32 poolId, address owner, int24 tickLower, int24 tickUpper, bytes32 salt) view returns (uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128)',
+] as const;
+
+export const V4_QUOTER_ABI = [
+  'function poolManager() view returns (address)',
+  `function quoteExactInputSingle((${POOL_KEY} poolKey, bool zeroForOne, uint128 exactAmount, bytes hookData) params) returns (uint256 amountOut, uint256 gasEstimate)`,
+] as const;
+
+export const UNIVERSAL_ROUTER_ABI = [
+  'function poolManager() view returns (address)',
+  'function execute(bytes commands, bytes[] inputs, uint256 deadline) payable',
+] as const;
+
+export const PERMIT2_ABI = [
+  'function allowance(address user, address token, address spender) view returns (uint160 amount, uint48 expiration, uint48 nonce)',
+  'function approve(address token, address spender, uint160 amount, uint48 expiration)',
+] as const;
+
+/** Uniswap V4 pools need no standard fee tiers, but these are the usual pairs of fee and tick spacing. */
+export const UNISWAP_V4_KEYS: readonly { fee: number; tickSpacing: number }[] = [
+  { fee: 100, tickSpacing: 1 },
+  { fee: 500, tickSpacing: 10 },
+  { fee: 3000, tickSpacing: 60 },
+  { fee: 10_000, tickSpacing: 200 },
+];

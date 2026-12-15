@@ -39,8 +39,12 @@ async function main(): Promise<void> {
       cfg.positionManager ||= own.positionManager;
       cfg.swapRouter ||= own.swapRouter;
       cfg.quoter ||= own.quoter;
-    } else if (!cfg.positionManager || !cfg.swapRouter || !cfg.quoter) {
-      throw new ConfigError(`${dexInfo(cfg.dex).name} kennt der Bot auf Chain ${network.chainId} nicht. Setze POSITION_MANAGER_ADRESSE, ROUTER_ADRESSE und QUOTER_ADRESSE.`);
+      cfg.stateView ||= own.stateView;
+    } else if (!cfg.positionManager || !cfg.swapRouter || !cfg.quoter || (cfg.dex === 'uniswap-v4' && !cfg.stateView)) {
+      throw new ConfigError(
+        `${dexInfo(cfg.dex).name} kennt der Bot auf Chain ${network.chainId} nicht. Setze POSITION_MANAGER_ADRESSE, ROUTER_ADRESSE und QUOTER_ADRESSE` +
+          (cfg.dex === 'uniswap-v4' ? ' sowie STATEVIEW_ADRESSE.' : '.'),
+      );
     }
   }
   const chain = new Chain(provider, wallet, network.chainId, out.log);

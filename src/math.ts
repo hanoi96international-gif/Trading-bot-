@@ -146,6 +146,67 @@ export function amountsForLiquidity(
   return { amount0: (liquidity * (sqrtB - sqrtP)) / (sqrtP * sqrtB), amount1: liquidity * (sqrtP - sqrtA) };
 }
 
+/** Liquidity that (amount0, amount1) pay for in [sqrtA, sqrtB] at sqrtP (what a deposit takes: all of one token). */
+export function liquidityForAmountsNumber(amount0: number, amount1: number, sqrtP: number, sqrtA: number, sqrtB: number): number {
+  if (sqrtP <= sqrtA) return (amount0 * sqrtA * sqrtB) / (sqrtB - sqrtA);
+  if (sqrtP >= sqrtB) return amount1 / (sqrtB - sqrtA);
+  return Math.min((amount0 * sqrtP * sqrtB) / (sqrtB - sqrtP), amount1 / (sqrtP - sqrtA));
+}
+
+/**
+ * Least amounts a deposit of (amount0, amount1) into [sqrtA, sqrtB] takes while the price stays within
+ * ±slippagePercent of sqrtP. A deposit takes all of one token and what fits of the other: less of token0 the higher
+ * the price, less of token1 the lower. In a narrow range a tiny price move changes that share a lot (in a ±1 %
+ * range 0.01 % of price moves 1 % of a token), so minimums of "expected less slippage" fail at once; these fail
+ * only if the price itself moved by more than the slippage.
+ */
+export function depositMinimums(
+  amount0: number,
+  amount1: number,
+  sqrtP: number,
+  sqrtA: number,
+  sqrtB: number,
+  slippagePercent: number,
+): { amount0: number; amount1: number } {
+  const { high, low } = priceBand(sqrtP, slippagePercent);
+  const at = (sqrt: number) => amountsForLiquidity(liquidityForAmountsNumber(amount0, amount1, sqrt, sqrtA, sqrtB), sqrt, sqrtA, sqrtB);
+  return { amount0: Math.min(at(high).amount0, amount0), amount1: Math.min(at(low).amount1, amount1) };
+}
+
+/** Least amounts taking `liquidity` out of [sqrtA, sqrtB] pays while the price stays within ±slippagePercent of sqrtP. */
+export function withdrawMinimums(
+  liquidity: number,
+  sqrtP: number,
+  sqrtA: number,
+  sqrtB: number,
+  slippagePercent: number,
+): { amount0: number; amount1: number } {
+  const { high, low } = priceBand(sqrtP, slippagePercent);
+  return { amount0: amountsForLiquidity(liquidity, high, sqrtA, sqrtB).amount0, amount1: amountsForLiquidity(liquidity, low, sqrtA, sqrtB).amount1 };
+}
+
+function priceBand(sqrtP: number, slippagePercent: number): { high: number; low: number } {
+  const share = Math.min(Math.max(slippagePercent, 0), 99) / 100;
+  return { high: sqrtP * Math.sqrt(1 + share), low: sqrtP * Math.sqrt(1 - share) };
+}
+
+/**
+ * Minimum amounts for a deposit or withdrawal: the expected amounts less the slippage, or the amounts at a price
+ * moved by the slippage (`atWorstPrice`) if those are lower (narrow ranges). A tiny margin covers rounding.
+ */
+export function minimumAmounts(
+  expected: { amount0: bigint; amount1: bigint },
+  atWorstPrice: { amount0: number; amount1: number },
+  slippagePercent: number,
+): { amount0: bigint; amount1: bigint } {
+  const pick = (amount: bigint, worst: number) => {
+    const bySlippage = applySlippage(amount, slippagePercent);
+    const byPrice = toBigIntFloor(worst * (1 - 1e-6), amount);
+    return byPrice < bySlippage ? byPrice : bySlippage;
+  };
+  return { amount0: pick(expected.amount0, atWorstPrice.amount0), amount1: pick(expected.amount1, atWorstPrice.amount1) };
+}
+
 /** Human price of token0 in token1 for a raw sqrt price. */
 export function humanPrice(sqrtP: number, decimals0: number, decimals1: number): number {
   return sqrtP * sqrtP * Math.pow(10, decimals0 - decimals1);

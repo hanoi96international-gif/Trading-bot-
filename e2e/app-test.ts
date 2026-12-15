@@ -7,7 +7,17 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, MaxUint256, type Signer, Wallet, getAddress, parseUnits, verifyMessage } from 'ethers';
+import {
+  Contract,
+  Interface,
+  JsonRpcProvider,
+  MaxUint256,
+  type Signer,
+  Wallet,
+  getAddress,
+  parseUnits,
+  verifyMessage,
+} from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -47,6 +57,12 @@ for (let i = 0; ; i++) {
     await sleep(100);
   }
 }
+
+// Multicall3 at its address on every real chain (the app batches its reads through it)
+await new JsonRpcProvider(RPC, 8453, { staticNetwork: true }).send('anvil_setCode', [
+  '0xcA11bde05977b3631167028862bE2a173976CA11',
+  readFileSync(fileURLToPath(new URL('./multicall3.runtime.hex', import.meta.url)), 'utf8').trim(),
+]);
 
 const d = await deployAero(RPC);
 const provider = d.provider;
@@ -430,7 +446,21 @@ await context.route(`${ORIGIN}/**`, (route: any) => {
 await context.route(`${AERO}/**`, (route: any) =>
   route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body><h1>aero.xyz (Test)</h1></body></html>' }),
 );
+// reads of the app: batched through Multicall3 (aggregate3) or alone
+const rpcCalls = { batched: 0, inBatches: 0, alone: 0 };
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
+  try {
+    const request = JSON.parse(body) as { method?: string; params?: [{ to?: string; data?: string }] };
+    if (request.method === 'eth_call') {
+      const call = request.params?.[0];
+      if (call?.to?.toLowerCase() === '0xca11bde05977b3631167028862be2a173976ca11' && call.data?.startsWith('0x82ad56cb')) {
+        rpcCalls.batched++;
+        rpcCalls.inBatches += (new Interface(['function aggregate3((address,bool,bytes)[])']).decodeFunctionData('aggregate3', call.data)[0] as unknown[]).length;
+      } else rpcCalls.alone++;
+    }
+  } catch {
+    // not JSON-RPC
+  }
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
   return { status: response.status, body: await response.text() };
 });
@@ -506,7 +536,12 @@ async function until(what: string, check: () => Promise<boolean>, seconds = 120)
   while (!(await check())) {
     if (Date.now() - started > seconds * 1000) {
       await shot('fehler');
-      throw new Error(`Zeitüberschreitung: ${what}\n${await text()}`);
+      // the end of the app's log says why (it is stored in the fake storage of the page)
+      const log = (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ text?: string } | string>)
+        .slice(-25)
+        .map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
+        .join('\n');
+      throw new Error(`Zeitüberschreitung: ${what}\n${await text()}\n--- Protokoll ---\n${log}`);
     }
     await sleep(500);
   }
@@ -1595,10 +1630,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await shot('23-dexe-pancakeswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'SushiSwap V3' }).click();
   await until('SushiSwap', async () => (await text()).includes('www.sushi.com'), 10);
+  await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V4' }).click();
+  await until('Uniswap V4', async () => (await text()).includes('Pools ohne Hook'), 10);
+  assert.ok((await text()).includes('Permit2') && (await text()).includes('Vorhandene Uniswap V4-Position hinzufügen'), await text());
+  await shot('23b-dexe-uniswap-v4');
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
-  await until('Uniswap', async () => (await text()).includes('app.uniswap.org'), 10);
-  assert.ok((await text()).includes('Uniswap V4'), 'Hinweis: V4 beim Tauschen');
-  ok('Reiter DEXe: Uniswap V3, PancakeSwap V3 und SushiSwap V3 zur Auswahl');
+  await until('Uniswap', async () => (await text()).includes('app.uniswap.org') && !(await text()).includes('Pools ohne Hook'), 10);
+  ok('Reiter DEXe: Uniswap V3 und V4, PancakeSwap V3 und SushiSwap V3 zur Auswahl');
 }
 
 // ================================================================== bridge with Relay (played)
@@ -1767,6 +1805,11 @@ assert.equal(saved.walletHistory, undefined, 'Verlauf der Wallet gelöscht');
 assert.equal(saved.myVaults, undefined, '„Meine Vaults“ gelöscht');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), false, 'Hintergrunddienst aus');
 ok('Wallet entfernt: Schlüssel und Positionsdaten gelöscht, Hintergrunddienst aus');
+
+assert.ok(rpcCalls.batched > 0 && rpcCalls.inBatches > rpcCalls.batched * 2, `Multicall3 genutzt: ${JSON.stringify(rpcCalls)}`);
+ok(
+  `Lesende Aufrufe gebündelt: ${rpcCalls.inBatches} in ${rpcCalls.batched} Multicall3-Anfragen, ${rpcCalls.alone} einzeln`,
+);
 
 assert.deepEqual(pageErrors, [], `Fehler in der Seite: ${pageErrors.join('; ')}`);
 await browser.close();

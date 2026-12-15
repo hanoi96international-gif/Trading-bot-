@@ -18,13 +18,13 @@ export type DexId = 'aero' | 'uniswap-v3' | 'uniswap-v4' | 'pancake-v3' | 'sushi
 export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3'];
 
 /**
- * The DEXes whose positions the bot manages (V3-style position managers). Uniswap V4 is known with its contracts,
- * but its positions are not managed yet: its liquidity is reached through the swaps (KyberSwap).
+ * The DEXes whose positions the bot manages: the V3-style position managers and Uniswap V4 (pools without hook;
+ * src/uniswap-v4.ts).
  */
-export const BOT_DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3', 'sushi-v3'];
+export const BOT_DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3'];
 
 /** The DEXes besides Aero (tab "DEXe" of the app). */
-export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3', 'sushi-v3'];
+export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3'];
 
 export interface DexContracts {
   positionManager: string;

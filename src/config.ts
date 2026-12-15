@@ -40,6 +40,8 @@ export interface Config {
   positionManager: string;
   swapRouter: string;
   quoter: string;
+  /** Uniswap V4 only: the StateView lens of its PoolManager (pools are read through it). */
+  stateView?: string;
   swapPriorityFeeGwei: number;
   /** Token the gauges pay out; known per chain, only needed for test chains. */
   rewardToken?: string;
@@ -85,7 +87,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const dexText = (text(env.DEX) ?? 'aero').toLowerCase();
   // the list of dexes.ts (not imported: dexes.ts needs this module's Aero addresses)
-  const dexes: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3', 'sushi-v3'];
+  const dexes: readonly DexId[] = ['aero', 'uniswap-v3', 'pancake-v3', 'sushi-v3', 'uniswap-v4'];
   if (!(dexes as readonly string[]).includes(dexText)) throw new ConfigError(`DEX muss ${dexes.join(', ')} sein.`);
 
   const stakeText = (text(env.STAKEN) ?? 'auto').toLowerCase();
@@ -116,6 +118,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       optionalAddress(env.POSITION_MANAGER_ADRESSE, 'POSITION_MANAGER_ADRESSE') ?? (dexText === 'aero' ? AERO_POSITION_MANAGER : ''),
     swapRouter: optionalAddress(env.ROUTER_ADRESSE, 'ROUTER_ADRESSE') ?? (dexText === 'aero' ? AERO_SWAP_ROUTER : ''),
     quoter: optionalAddress(env.QUOTER_ADRESSE, 'QUOTER_ADRESSE') ?? (dexText === 'aero' ? AERO_METAQUOTER : ''),
+    stateView: optionalAddress(env.STATEVIEW_ADRESSE, 'STATEVIEW_ADRESSE'),
     dex: dexText as DexId,
     swapPriorityFeeGwei: nonNegative(env.SWAP_PRIORITY_FEE_GWEI, 0, 'SWAP_PRIORITY_FEE_GWEI'),
     rewardToken: optionalAddress(env.AERO_TOKEN_ADRESSE, 'AERO_TOKEN_ADRESSE'),

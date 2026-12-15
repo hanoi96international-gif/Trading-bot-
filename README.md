@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **PancakeSwap V3** (ab 1.7.0) und **SushiSwap V3** (ab 1.8.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (KyberSwap), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0) und **SushiSwap V3** (ab 1.8.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (KyberSwap), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -19,7 +19,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain) und SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon) | Aero, Uniswap V3, PancakeSwap V3 oder SushiSwap V3 über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain) und SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3 oder SushiSwap V3 über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
@@ -78,6 +78,40 @@ Dabei gilt:
 - Schutz vor Preissprüngen (Slippage), Tageslimit für Rebalances und Gaspreis-Grenze sind eingebaut.
 - Auf Wunsch meldet er jeden wichtigen Schritt per Telegram, die App zusätzlich als Benachrichtigung.
 
+**Zuverlässiger Rebalance (ab 1.9.3):**
+
+- **In einem Zug:** Ein Rebalance läuft in einem Durchgang durch alle Schritte (Entstaken, Abziehen, Tauschen,
+  Anlegen, Nachlegen, Staken). Bisher wartete der Bot nach jedem Problem auf die nächste Prüfung, im Hintergrund
+  oft Minuten.
+- **Fehler:** Ein fehlgeschlagener Schritt wird nach 2, 4, 8 und 15 s gleich noch einmal versucht. Nach 5 Fehlern
+  in Folge hält er nicht mehr ganz an: Er pausiert 5 min, beim nächsten Mal 15, 30 und 60 min, und macht dann von
+  selbst weiter. „Jetzt weiter“ an der Position startet sofort.
+- **Nachhinkende Knoten:** Öffentliche RPCs antworten aus mehreren Knoten, und einer kann ein, zwei Blöcke hinter dem
+  sein, der die Bestätigung geliefert hat. Bisher konnte der Bot dann direkt nach dem Entstaken glauben, die Position
+  liege noch im Gauge, und den Rebalance abbrechen. Oder er sah nach dem Abziehen das alte, kleinere Guthaben und
+  legte die neue Position mit weniger an. Jetzt liest er Guthaben und Besitz der Position am Block seiner letzten
+  Transaktion, wartet vor jedem Schritt, bis die RPC diesen Block kennt, und nimmt nie eine schon benutzte Nonce.
+  Scheitert eine Gas-Schätzung oder Probe-Ausführung nur, weil der Knoten die letzte Freigabe noch nicht kennt, zählt
+  das nicht als Fehler: Der Bot prüft am Block seiner letzten Transaktion nach und versucht es Sekunden später neu.
+- **Enge Ranges:** Die Mindestbeträge beim Anlegen, Einzahlen und Abziehen hingen bisher an den Beträgen. In einer
+  Range von ±1 % ändert aber schon 0,01 % Preisbewegung den Anteil eines Tokens um 1 %. So scheiterte das Anlegen
+  oft mit „Price slippage check“. Jetzt scheitert es nur, wenn sich der **Preis** um mehr als die Slippage bewegt.
+- **Volle Summe:** Was nicht in die neue Position passt, tauscht der Bot passend und legt es nach, schon ab 0,3 %
+  des Werts (bisher 1 %). Die neue Range wird um den Preis **nach** dem eigenen Tausch gelegt. In dünnen Pools
+  verschiebt der Tausch den Preis, und die Range wäre sonst gleich schief. Bei Uniswap V4 steht die Menge beim
+  Anlegen fest. Der Bot nimmt so viel, wie bei 0,05 % Preisbewegung noch passt (bisher: alles minus Slippage, das
+  scheiterte in engen Ranges schon bei kleinsten Bewegungen), und legt den Rest gleich nach.
+- **Weniger Transaktionen beim Nachlegen und Compound:** Ein Tausch lohnt sich dort erst ab 0,1 % des Werts der
+  ganzen Position (bisher 0,1 % des kleinen Rests). Ein kleineres Ungleichgewicht bleibt als Rest im Wallet und
+  spart Tausch und Freigaben.
+- **Speichern klappt nicht:** Dann hält der Durchlauf sofort an und sendet nichts weiter, damit der Stand nach einem
+  Neustart stimmt.
+- **Mindest-Stakezeit:** Der Bot wartet nur, wenn die Position seit dem Staken länger **im Bereich** war (und AERO
+  verdient hat), als das Warten noch dauert. Die Zeit außerhalb des Bereichs zählt nicht mehr mit. Bei manchen
+  Gauges auf Base dauert die Frist 1.500 Blöcke, also 50 Minuten. Im Protokoll steht, bis etwa wann er wartet.
+- **Preis springt aus dem neuen Bereich:** Die Pause ist erst 3 min lang, bei Wiederholung 8 und 15 min (bisher
+  immer 15 min).
+
 Der Bot funktioniert auf allen Chains, auf denen Aero läuft (Base, OP Mainnet, Arbitrum, Ethereum, Ink,
 Robinhood Chain, Arc): Die Aero-Verträge haben überall dieselben Adressen. Für Base, OP Mainnet, Arbitrum,
 Ethereum und Ink kennt er zusätzlich den Reward-Token und die Dollar-Stablecoins. Auf Robinhood Chain und Arc
@@ -116,7 +150,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.9.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.9.0.apk).
+   [Conan Money herunterladen (aero-bot-1.9.3.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.9.3.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -152,7 +186,7 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 |---|---|
 | **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, aero.xyz, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
 | **Aero** | jede Aero-Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
-| **DEXe** | Positionen auf anderen DEXen, Uniswap V3, PancakeSwap V3 und SushiSwap V3 (oben auswählen): anlegen auf deren Seite im Browser der App, hinzufügen, suchen (siehe unten) |
+| **DEXe** | Positionen auf anderen DEXen, Uniswap V3, Uniswap V4, PancakeSwap V3 und SushiSwap V3 (oben auswählen): anlegen auf deren Seite im Browser der App, hinzufügen, suchen (siehe unten) |
 | **Pools** | Pool-Finder: die Pools mit der höchsten APR auf allen EVM-Chains, mit Auswahl wie bei KyberSwap (Hervorgehoben, Hohe APR, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Suche, Filtern und „Bot-fähig“ (siehe unten) |
 | **Bridge** | Token von einer Chain auf eine andere bringen, über Relay (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
@@ -198,6 +232,16 @@ zur Chain gehört. Ist eine eigene RPC eingetragen, ist die öffentliche der Cha
 signierte Transaktion schickt die App nur nach einem eindeutigen 429 noch einmal über eine andere RPC; nach
 einem Timeout könnte sie schon angekommen sein, dann prüft der Bot das in der nächsten Runde. Im Protokoll
 steht, wenn die App ausweicht.
+
+**Weniger Anfragen (ab 1.9.1):** Lesende Aufrufe, die zur selben Zeit anfallen (Guthaben, Preise, Positionen),
+schickt die App gebündelt über den Vertrag Multicall3 (`0xcA11…CA11`, auf allen Chains der App vorhanden) statt
+einzeln, und sie stellt sie parallel statt nacheinander. Das Guthaben aller Chains braucht so beim ersten Laden etwa
+80 statt rund 1.000 Anfragen; die öffentlichen RPCs antworten seltener mit 429, und alles ist schneller da. Fehlt
+Multicall3 auf einer Chain, fragt die App dort wie früher einzeln.
+Ab 1.9.2 braucht auch die Prüfung einer Aero-Position (im Hintergrund standardmäßig jede Minute, bei offener App
+alle 15 s) nur noch 2–3 Anfragen statt 5–6, so wenig wie bei Uniswap: Die APR-Raten (Mittel über Stunden) liest die
+App höchstens alle 10 Minuten neu, Liquidität, Preise und Erträge weiter bei jeder Prüfung; die Mindest-Stakezeit
+braucht keine Blocknummer mehr, sobald sie vorbei ist.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
@@ -336,10 +380,10 @@ Balancer, Camelot …):
 - **Jeder Pool:** Rang, Logos der Token, Paar, DEX und Chain mit Logo, Gebührenstufe, APR, Ø 30 Tage (oder „erst
   N T Daten“ bei neuen Pools), TVL, Volumen 24 h, Ertrag je 1.000 $ am Tag, Aufteilung in Gebühren und Rewards, die
   passenden Auswahl-Abzeichen. **„gerade hoch“** heißt: die APR liegt gerade weit über dem 30-Tage-Schnitt.
-  **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, PancakeSwap V3 (ab 1.7.0) oder
-  SushiSwap V3 (ab 1.8.0) auf einer Chain der App. Alte Aerodrome- und Velodrome-Pools laufen über andere Verträge
-  und sind nicht Bot-fähig. Pools von Uniswap V4 stehen in der Liste, der Bot verwaltet sie noch nicht (geplant);
-  beim Tauschen nutzt die App sie schon (über KyberSwap).
+  **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 ohne Hook (ab 1.9.0),
+  PancakeSwap V3 (ab 1.7.0) oder SushiSwap V3 (ab 1.8.0) auf einer Chain der App. Alte Aerodrome- und
+  Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig, V4-Pools mit Hook („Dynamic fee (hook)“)
+  auch nicht.
 - **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden
   Token. Du trägst ein, wie viel du einsetzen willst (ein Token reicht, „Max“ nimmt alles; ist einer der Token WETH,
   zählt auch ETH mit und wird vorher umgewandelt), wählst die Range (±0,5 bis ±10 % oder eigene) und bei Aero, ob
@@ -347,7 +391,7 @@ Balancer, Camelot …):
   Gas. Nach **„Jetzt anlegen“** und Fingerabdruck/PIN gibt die App genau die nötigen Beträge frei, tauscht im selben
   Pool, legt die Position an (mit Mindestmengen gegen Preissprünge) und stakt sie. Danach steht sie im Bot und der
   Dialog „Neue Position“ fragt nach dem Modus. Bricht ein Schritt ab, bleiben die Token im Wallet.
-  **Zu dünne Pools** (ab 1.9.0): Würde der Tausch ins Verhältnis den Preis im Pool aus der Range schieben, oder käme
+  **Zu dünne Pools** (ab 1.10.0): Würde der Tausch ins Verhältnis den Preis im Pool aus der Range schieben, oder käme
   weniger als 90 % des Betrags in die Position (weil schon ein kleiner Tausch den Preis stark bewegt), lehnt die App
   ab und sagt, was hilft (weniger einsetzen, breitere Range, beide Token mitbringen, größerer Pool). Ab 1 %
   Preiswirkung steht eine Warnung in der Zusammenfassung.
@@ -358,7 +402,7 @@ Balancer, Camelot …):
   30-Tage-Schnitt deutlich mehr (mindestens ein Viertel und 5 Prozentpunkte, ab 250 Tsd. $ TVL), steht das an der
   Position, mit „Dort anlegen“ und „Im Pool-Finder vergleichen“. Das ist der Schnitt aller Positionen im Pool, nicht
   deine Range.
-- **„Zum Pool“** (ab 1.9.0) öffnet die Seite **dieses Pools** beim DEX (vorher nur die Startseite). Den Link
+- **„Zum Pool“** (ab 1.10.0) öffnet die Seite **dieses Pools** beim DEX (vorher nur die Startseite). Den Link
   liefert DefiLlama (Details des Pools); für Aero-Pools ohne Link sucht die App die Adresse des Pools auf der Chain
   und öffnet `app.aero.xyz/pools/<chain>-<adresse>`. Seiten von Aero, Uniswap, PancakeSwap und SushiSwap öffnen sich
   im Browser der App (mit der Wallet), andere im Browser des Handys. „DefiLlama“ öffnet die Seite des Pools dort.
@@ -367,7 +411,7 @@ Balancer, Camelot …):
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
-### Vaults (Reiter „Pools“ → „Vaults“, ab 1.9.0)
+### Vaults (Reiter „Pools“ → „Vaults“, ab 1.10.0)
 
 Oben im Reiter „Pools“ schaltest du zwischen **Pools** (Liquidität für zwei Token, der Bot verwaltet sie) und
 **Vaults** (ein Token, Zinsen) um. Ein Vault nimmt einen Token (z. B. USDC, ETH, cbBTC) und verleiht ihn oder setzt
@@ -396,7 +440,7 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
 ### Uniswap V3 (Reiter „DEXe“, ab 1.4.0)
 
 Der Bot verwaltet jetzt auch **Uniswap-V3-Positionen** auf Base, Ethereum, Arbitrum und OP Mainnet, ab 1.8.0 auch
-auf BNB Chain, Polygon und Avalanche, ab 1.9.0 auch auf **Robinhood Chain** (dort der größte DEX, vor allem
+auf BNB Chain, Polygon und Avalanche, ab 1.10.0 auch auf **Robinhood Chain** (dort der größte DEX, vor allem
 Aktien-Token gegen USDG) und **Unichain**: Rebalance, Compound, Rest nachlegen, wie bei Aero.
 
 - **Anlegen:** Im Reiter „DEXe“ auf „Öffnen“ bei Uniswap tippen. app.uniswap.org öffnet sich im Browser der App,
@@ -408,6 +452,35 @@ Aktien-Token gegen USDG) und **Unichain**: Rebalance, Compound, Rest nachlegen, 
   10 Minuten, solange die App läuft.
 - **Verträge:** NonfungiblePositionManager, SwapRouter02 und QuoterV2 von Uniswap (Adressen in `src/dexes.ts`).
   Getauscht wird nur im Pool der Position bzw. in einem Uniswap-Pool derselben Token.
+
+### Uniswap V4 (Reiter „DEXe“, ab 1.9.0)
+
+Der Bot verwaltet auch **Uniswap-V4-Positionen** auf Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon,
+Avalanche und Unichain, ab 1.10.0 auch auf Robinhood Chain: Rebalance, Compound, Rest nachlegen, wie bei Uniswap V3. Oben im Reiter „DEXe“ Uniswap V4
+wählen.
+
+- **Nur Pools ohne Hook.** Ein Hook ist ein Zusatzvertrag, der Ein- und Auszahlungen und Gebühren verändern kann;
+  solche Pools nimmt der Bot nicht an (im Pool-Finder nicht „Bot-fähig“, beim Hinzufügen eine klare Meldung).
+- **Natives ETH:** Viele V4-Pools enthalten ETH direkt statt WETH. Der Bot bucht es als **WETH**: Beim Auszahlen
+  wird das ETH in derselben Transaktion in WETH umgewandelt, beim Einzahlen aus WETH. Dein ETH für Gas bleibt
+  unberührt, der Rest liegt als WETH im Wallet und zählt beim nächsten Rebalance mit. Pools ETH/WETH nimmt er nicht.
+- **Freigaben über Permit2:** V4 nimmt Token über den Permit2-Vertrag von Uniswap. Der Bot gibt dem Permit2-Vertrag
+  und darüber dem Position-Manager bzw. dem Universal Router nur den Betrag des jeweiligen Schritts frei, die
+  Permit2-Freigabe läuft außerdem nach einer Woche ab. Dafür braucht ein Schritt manchmal zwei kleine
+  Freigabe-Transaktionen mehr als bei V3. Ausnahme ab 1.9.3: Beim Anlegen in einem Pool mit ETH gibt er den Rest,
+  der dabei voraussichtlich übrig bleibt, gleich mit frei (etwas mehr als den Betrag), damit das Nachlegen danach
+  ohne neue Freigaben auskommt.
+- **Anlegen:** aus dem Pool-Finder („Im Bot anlegen“, auch mit ETH) oder auf app.uniswap.org im Browser der App; die
+  neue Position erscheint von selbst in der App.
+- **Hinzufügen:** mit Nummer und Chain (die Nummer steht auf app.uniswap.org bei der Position). V4-Positionen lassen
+  sich nicht auflisten; „Uniswap V4-Positionen der Wallet auf allen Chains suchen“ liest die Überweisungen der
+  Positionen, so weit das öffentliche RPC es erlaubt (auf Base, Arbitrum und Avalanche etwa zwei Wochen, auf OP,
+  Polygon und BNB Chain einige Tage, auf Unichain und Ethereum höchstens etwa einen Tag). Ältere mit Nummer hinzufügen.
+- **Pool mit Hook im Browser angelegt:** Die App übernimmt die Position nicht und sagt gleich, warum.
+- **Verträge:** PositionManager, StateView, V4Quoter, UniversalRouter und Permit2 von Uniswap (Adressen in
+  `src/dexes.ts`, auf allen acht Chains geprüft: derselbe PoolManager, WETH der Chain). Getauscht wird im Pool der
+  Position. Beim Tauschen in der Wallet fragt die App die V4-Pools des Paares direkt (wie die anderen DEXe) und
+  vergleicht mit KyberSwap.
 
 ### PancakeSwap V3 (Reiter „DEXe“, ab 1.7.0)
 
@@ -431,26 +504,25 @@ wird über den ersten V3-SwapRouter (wie bei PancakeSwap). Kein Gauge, die Posit
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
 Tauschen, Positionen von Uniswap, PancakeSwap und SushiSwap, je nachdem, wer dort Verträge hat). Die Dollarpreise
-kommen dort aus den Pools von Uniswap V3 und PancakeSwap V3 (auf Ethereum, Arbitrum und Robinhood Chain zusätzlich
-zu Aero). Gas bezahlt man mit BNB, POL bzw. AVAX.
+kommen dort aus den Pools von Uniswap V3, Uniswap V4 (ab 1.9.0, so auch auf Unichain) und PancakeSwap V3 (auf
+Ethereum, Arbitrum und Robinhood Chain zusätzlich zu Aero). Gas bezahlt man mit BNB, POL bzw. AVAX.
 
-Was der Bot wo verwalten kann (ab 1.9.0):
+Was der Bot wo verwalten kann (ab 1.10.0):
 
 | Chain | DEXe für den Bot |
 |---|---|
-| Base | Aero, Uniswap V3, PancakeSwap V3, SushiSwap V3 |
-| Ethereum, Arbitrum | Aero, Uniswap V3, PancakeSwap V3, SushiSwap V3 |
-| OP Mainnet | Aero, Uniswap V3, SushiSwap V3 |
-| Robinhood Chain | Aero, Uniswap V3 (neu) |
-| BNB Chain | Uniswap V3, PancakeSwap V3, SushiSwap V3 |
-| Polygon | Uniswap V3, SushiSwap V3 |
-| Avalanche | Uniswap V3 |
-| Unichain | Uniswap V3 (neu) |
+| Base | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
+| Ethereum, Arbitrum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
+| OP Mainnet | Aero, Uniswap V3 und V4, SushiSwap V3 |
+| Robinhood Chain | Aero, Uniswap V3 und V4 (neu in 1.10.0) |
+| BNB Chain | Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
+| Polygon | Uniswap V3 und V4, SushiSwap V3 |
+| Avalanche | Uniswap V3 und V4 |
+| Unichain | Uniswap V3 (neu in 1.10.0) und V4 |
 | Ink, Arc | Aero |
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
-BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), ohne echtes Geld. Uniswap V4 verwaltet der Bot noch
-nicht; auf Unichain liegt fast alles dort (geplant).
+BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, Aero), ohne echtes Geld.
 
 ### Range und APR
 
@@ -541,7 +613,7 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Empfänger (Börse, Smart-Wallet) bekommt einen Hinweis. Danach kommt eine Zusammenfassung mit dem höchsten Gas, und
   erst nach **„Jetzt senden“** und Fingerabdruck/PIN wird signiert. Im Verlauf steht jede Überweisung mit Hash.
 - **Tauschen** (ab 1.7.0): Token und Chain wählen, Betrag, Ziel-Token (Liste der Chain oder eigene Adresse) und die
-  höchste Slippage. Die App fragt bei Aero, Uniswap V3, PancakeSwap V3 und SushiSwap V3 den direkten Pool des Paares
+  höchste Slippage. Die App fragt bei Aero, Uniswap V3 und V4, PancakeSwap V3 und SushiSwap V3 den direkten Pool des Paares
   mit dem besten Kurs ab und, ab 1.8.0, gleichzeitig **KyberSwap**: Der Aggregator sucht den besten Weg über alle
   DEXe der Chain (auch über mehrere Pools, auch Uniswap V4, Curve usw.). Genommen wird, was mehr bringt. Die App
   zeigt, was du etwa und mindestens bekommst, auf welchem Weg und das höchste Gas; bei deutlich weniger Wert als
@@ -602,8 +674,9 @@ Auswahl.
   app.uniswap.org, pancakeswap.finance und www.sushi.com, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
-- Nach Updates fragt die App bei GitHub (`raw.githubusercontent.com`, Datei `release/version.json` dieses
-  Repositorys). Installiert wird nur, was du im Android-Installer bestätigst, und Android nimmt ein Update
+- Nach Updates fragt die App bei GitHub (`api.github.com` nach dem neuesten Commit von `main`, ab 1.9.0, dann
+  `raw.githubusercontent.com`, Datei `release/version.json` dieses Repositorys aus genau diesem Commit; so ist ein
+  neues Update sofort sichtbar und nicht erst nach einigen Minuten). Installiert wird nur, was du im Android-Installer bestätigst, und Android nimmt ein Update
   nur an, wenn es mit demselben Schlüssel signiert ist wie die installierte App. Wer den Keystore nicht
   hat, kann also kein Update unterschieben.
 - **Optionen → Wallet → „Wallet entfernen“** löscht Schlüssel, Positionsdaten und Protokoll vom Handy. Die
@@ -764,7 +837,7 @@ Rebalance offen ist.
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | `1` | bei höherer Base-Fee wartet der Bot (`0` = egal); auf Ethereum höher setzen |
 | `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung) |
-| `DEX` | `aero` | `aero`, `uniswap-v3`, `pancake-v3` oder `sushi-v3`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon) |
+| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3` oder `sushi-v3`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |
@@ -792,11 +865,12 @@ startet und fertig ist, und wenn etwas schiefgeht.
   die AERO beim Rebalance und beim Compound in die Pool-Tokens und legt sie wieder an. AERO, das vorher
   schon im Wallet lag, fasst er nicht an.
 - **Mindest-Stakezeit:** Wer kurz nach dem Staken wieder entstaked, verliert die bis dahin verdienten AERO.
-  Der Bot wartet das Ende dieser Frist ab, wenn sich das Warten lohnt.
+  Der Bot wartet das Ende dieser Frist ab, wenn sich das Warten lohnt: wenn die Position seit dem Staken länger im
+  Bereich war, als die Frist noch läuft (siehe „Zuverlässiger Rebalance“).
 - **MEV-Steuer:** Aero kann auf Swaps mit hoher Priority-Fee eine Zusatzgebühr erheben. Der Bot sendet
   Swaps deshalb mit 1 wei Priority-Fee. Wird so ein Swap nicht aufgenommen, nimmt er beim nächsten Mal
   die übliche Fee.
-- **Kleine Reste** (meist weit unter 1 % der Position) bleiben im Wallet und fließen in den nächsten Rebalance.
+- **Kleine Reste** (unter 0,3 % der Position) bleiben im Wallet und fließen in den nächsten Rebalance.
 - **Keine Garantie.** Smart Contracts, Börsen und dieser Bot können Fehler haben. Nutze nur Geld, dessen
   Verlust du verkraften kannst, und lass ihn zuerst nur beobachten.
 
@@ -816,7 +890,8 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Update fehlgeschlagen“ / Prüfsumme passt nicht | GitHub liefert kurz nach einer neuen Version manchmal noch die alte Datei aus. Ein paar Minuten warten und noch einmal „Jetzt aktualisieren“. |
 | Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, die App einmal ganz schließen und neu öffnen (sie prüft dann die Browser-Transaktionen nochmal), sonst unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. Bis Version 1.2.2 erkannte die App Positionen nicht, die aero.xyz beim Anlegen gleich stakt; ab 1.2.3 holt sie die der letzten 7 Tage nach. |
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
-| „Rebalance angehalten“ | Nach 5 Fehlern in Folge stoppt der Bot (fehlgeschlagene Transaktionen, Ablehnungen der Chain). Häufigste Ursache: kein ETH mehr für Gas. Ursache beheben und neu starten bzw. in der App „Fortsetzen“, er macht an derselben Stelle weiter. |
+| „Rebalance pausiert: 5 Fehler …“ | Nach 5 Fehlern in Folge (fehlgeschlagene Transaktionen, Ablehnungen der Chain) pausiert der Bot 5 min, bei Wiederholung länger (bis 60 min), und macht dann von selbst an derselben Stelle weiter. Häufigste Ursache: kein ETH mehr für Gas. Nach dem Beheben in der App „Jetzt weiter“ tippen bzw. am Rechner neu starten. Bis 1.9.2 hieß das „angehalten“ und blieb stehen. |
+| „Mindest-Stakezeit … Warten kostet weniger“ | Kein Fehler: Ein Rebalance jetzt ließe die AERO-Rewards seit dem Staken verfallen. Der Bot fängt an, sobald die Frist vorbei ist (die Uhrzeit steht dabei). |
 | „RPC … antwortet mit HTTP 429“ | Die öffentliche RPC begrenzt die Anfragen. Ab 1.2.4 weicht die App von selbst auf eine Ersatz-RPC aus. Kommt die Meldung trotzdem oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „Der Bot läuft schon“ | Es läuft bereits ein Bot mit derselben Zustandsdatei. |
@@ -860,9 +935,33 @@ unterscheiden (Pool-Schlüssel Tick-Spacing bei Aero, Gebührenstufe bei Uniswap
 und Quote; Gauge ja/nein). PancakeSwap V3 ist ein Uniswap-Fork; anders sind nur die Gebührenstufen (2500 statt 3000)
 und der Router (der alte V3-SwapRouter mit `deadline` in den Parametern statt SwapRouter02 mit
 `multicall(deadline, …)`). SushiSwap V3 ist Uniswap V3 mit dem alten V3-SwapRouter. `BOT_DEX_IDS` in `src/dexes.ts`
-sind die DEXe, die der Bot verwalten kann; Uniswap V4 hat Einträge (Verträge), aber noch keinen Adapter.
-Der Rebalancer ruft nur den Adapter. Ein weiterer DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der
-Signaturen in `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
+sind die DEXe, die der Bot verwalten kann. Der Rebalancer ruft für die V3-artigen DEXe nur den Adapter.
+
+Uniswap V4 (`src/uniswap-v4.ts`) ist anders gebaut: ein PoolManager für alle Pools (Pool = Schlüssel aus Token,
+Gebühr, Tick-Spacing und Hook, die Id ist dessen Hash), Positionen im PositionManager, der `modifyLiquidities` mit
+einer Liste von Aktionen nimmt (DECREASE, MINT, INCREASE, SETTLE, TAKE, CLOSE_CURRENCY, WRAP, UNWRAP, SWEEP), Lesen
+über StateView statt `slot0()`/`positions()`, Tausch über den UniversalRouter (`V4_SWAP`), Token über Permit2. Das
+Modul rechnet die Liquidität mit denselben Ganzzahl-Formeln wie die Verträge (TickMath, LiquidityAmounts) und baut
+alle Aufrufe; der Rebalancer hat für V4 eigene Zweige (Abziehen, Einsammeln mit DECREASE 0, Einzahlen über
+Liquidität statt Beträge, Freigaben über Permit2). Natives ETH läuft im Wallet als WETH, damit jeder Fluss eine
+ERC-20-Überweisung im Beleg ist (Reste und Erträge exakt wie bei V3). `dexAdapter()` wirft bei einem unbekannten DEX,
+statt still auf Aero zu fallen. Der V4-Quoter nennt keinen Preis nach dem Tausch: `UniswapV4.quote` bestimmt ihn aus
+dem Grenzpreis einer zweiten Quote für 0,1 % mehr (stimmt auch, wenn der Tausch Ticks kreuzt), und die Gebühr eines
+Tauschs enthält die Protokollgebühr von Uniswap, wo sie eingeschaltet ist (`swapFeePips`).
+
+RPC der App: `PostRpcProvider` (`src/app/platform.ts`) sammelt einfache `eth_call` (nur `to`/`data`, Block
+`latest`, kein `from`, `value`, `gas` oder State-Override) einige Microtasks lang (kein Timer, Hintergrundseiten
+laufen verspätet) und schickt bis zu 50 davon als ein `Multicall3.aggregate3` (`src/multicall.ts`). Ein Revert mit
+Daten wird wie die Antwort der Node zum `CALL_EXCEPTION`; ein Revert ohne Daten (könnte Gas im Bündel gewesen sein)
+und eine abgelehnte Bündelung gehen einzeln noch einmal; keine Antwort des Netzes lehnt alle Aufrufe des Bündels mit
+diesem Fehler ab; antwortet Multicall3 nicht (leere Antwort), fragt der Provider auf der Chain nur noch einzeln. Im
+Vertrag ist `msg.sender` dann Multicall3: Aufrufe, die davon abhängen (Quotes, Simulationen), haben ein `from` und
+gehen einzeln. Der Rechner-Bot nutzt den `JsonRpcProvider` von ethers, der Anfragen selbst als JSON-RPC-Liste bündelt.
+Damit Bündel entstehen, stellen Preise (`src/prices.ts`), Wallet, Rebalancer (Lesen der Position, Ansicht) und
+Positionssuche ihre Aufrufe parallel.
+
+Ein weiterer V3-artiger DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der Signaturen in
+`e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
 
 Wallet und App-Sperre: `src/app/wallet-home.ts` liest Guthaben und baut Überweisungen (Prüfungen, Gas, Signieren
 unter der Nonce-Sperre der Chain); `src/app/trader.ts` tauscht (bester direkter Pool aller DEXe) und legt Positionen
@@ -924,6 +1023,19 @@ Commit) und kompiliert PoolDeployer, Factory, NonfungiblePositionManager, SwapRo
 
 **Test gegen SushiSwap V3** (`npm run e2e:sushi`): dieselben Szenarien mit `DEX=sushi-v3`, mit den Uniswap-Verträgen
 und dem ersten V3-SwapRouter aus `@uniswap/v3-periphery` (wie SushiSwap ihn auf den echten Chains nutzt).
+
+**Test gegen Uniswap V4** (`npm run e2e:uniswap-v4`): `e2e/vorbereiten.sh` holt die veröffentlichten, kompilierten
+Verträge aus den npm-Paketen `@uniswap/v4-core` 1.0.2, `v4-periphery` 1.0.3 und `universal-router` 2.0.0
+(`e2e/uniswap-v4-artefakte.mjs`, nur die nötigen Dateien): PoolManager, PositionManager, StateView, V4Quoter,
+UniversalRouter, WETH9 und Permit2 (dessen Laufzeit-Code an der echten Adresse). Durchgespielt werden: V1 Rebalance
+einer ETH/USDC-Position mit nativem ETH über das echte Startkommando (`DEX=uniswap-v4`; Gas-ETH unberührt, Freigaben
+begrenzt), V2 Compound, V3 ein reiner Token-Pool, V4 Statusabfrage und die Meldung ohne `POSITION_ID`, V5 die App:
+Tauschen ETH↔USDC direkt im V4-Pool und „Im Bot anlegen“ (Trader).
+
+**Test auf einer Kopie von Base** (`npm run e2e:uniswap-v4-fork`, braucht Internet): anvil kopiert den Stand von Base
+(`E2E_FORK_URL`, Standard `https://mainnet.base.org`), der Bot arbeitet mit den echten V4-Verträgen aus
+`src/dexes.ts` im echten ETH/USDC-Pool (0,05 %): eine Position knapp über dem Preis wird abgezogen, zur Hälfte
+getauscht und neu angelegt. Alles bleibt lokal.
 
 **Test der App** (`npm run test:app`, braucht zusätzlich Playwright mit Chromium): Die gebaute Oberfläche
 läuft in Chromium, der Java-Teil wird durch einen Platzhalter ersetzt, die Chain ist dieselbe lokale wie oben.

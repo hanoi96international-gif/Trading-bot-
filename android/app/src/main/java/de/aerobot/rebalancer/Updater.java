@@ -46,8 +46,15 @@ import java.util.concurrent.Executors;
  * itself only installs an update signed with the same key as the installed app.
  */
 final class Updater {
-    private static final String BASE = "https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/main/release/";
-    private static final String INFO_URL = BASE + "version.json";
+    private static final String REPO = "hanoi96international-gif/Trading-bot-";
+    private static final String RAW = "https://raw.githubusercontent.com/" + REPO + "/";
+    private static final String BASE = RAW + "main/release/";
+    /**
+     * The newest commit of main as a bare hash (GitHub API, 60 requests per hour without a token). Files under that
+     * commit are new paths: raw.githubusercontent.com cannot serve them from a cache of minutes ago, as it does for
+     * main right after a release.
+     */
+    private static final String COMMIT_URL = "https://api.github.com/repos/" + REPO + "/commits/main";
     /** The APK under a fixed name; version.json names the same file with the version in its name ("apk"). */
     private static final String APK_FILE = "aero-bot.apk";
     /** While the bot runs in the background (after its checks). */
@@ -180,7 +187,9 @@ final class Updater {
         message = null;
         changed(context);
         try {
-            byte[] bytes = download(INFO_URL + "?t=" + System.currentTimeMillis(), MAX_INFO, null, -1);
+            String commit = latestCommit();
+            String base = commit != null ? RAW + commit + "/release/" : BASE;
+            byte[] bytes = download(base + "version.json?t=" + System.currentTimeMillis(), MAX_INFO, null, -1);
             JSONObject json = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
             long code = json.getLong("versionCode");
             String name = json.getString("versionName");
@@ -207,6 +216,7 @@ final class Updater {
                     .putLong("size", size)
                     .putInt("minSdk", minSdk)
                     .putString("apk", apk)
+                    .putString("base", base)
                     .putString("notes", cleanNotes.toString())
                     .putLong("checkedAt", System.currentTimeMillis())
                     .apply();
@@ -278,7 +288,10 @@ final class Updater {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (OutputStream out = new FileOutputStream(apk)) {
                 String file = prefs.getString("apk", APK_FILE);
-                download(BASE + file + "?v=" + code + "&t=" + System.currentTimeMillis(), size, new Sink(out, digest, size, context), size);
+                // the APK of the same commit as its version.json (only paths of this repository)
+                String base = prefs.getString("base", BASE);
+                if (!base.matches(java.util.regex.Pattern.quote(RAW) + "(main|[0-9a-f]{40})/release/")) base = BASE;
+                download(base + file + "?v=" + code + "&t=" + System.currentTimeMillis(), size, new Sink(out, digest, size, context), size);
             }
             String actual = hex(digest.digest());
             if (apk.length() != size || !actual.equals(expected)) {
@@ -472,8 +485,24 @@ final class Updater {
         return out.toString();
     }
 
+    /** Hash of the newest commit of main, or null (no answer, limit reached): then main itself is read. */
+    private static String latestCommit() {
+        try {
+            byte[] bytes = download(COMMIT_URL, 200, null, -1, "application/vnd.github.sha");
+            String sha = new String(bytes, StandardCharsets.UTF_8).trim();
+            return sha.matches("[0-9a-f]{40}") ? sha : null;
+        } catch (Exception e) {
+            Log.i(EngineHost.TAG, "GitHub-API nicht erreichbar, lese main: " + e);
+            return null;
+        }
+    }
+
     /** GET over https; the body goes to `sink`, or is returned if there is none. */
     private static byte[] download(String url, long max, Sink sink, long expectedSize) throws IOException {
+        return download(url, max, sink, expectedSize, null);
+    }
+
+    private static byte[] download(String url, long max, Sink sink, long expectedSize, String accept) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         try {
             connection.setConnectTimeout(15_000);
@@ -483,6 +512,7 @@ final class Updater {
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("User-Agent", "AeroBot");
             connection.setRequestProperty("Cache-Control", "no-cache");
+            if (accept != null) connection.setRequestProperty("Accept", accept);
             int status = connection.getResponseCode();
             if (status != 200) throw new UpdateError("GitHub antwortet mit HTTP " + status + ".");
             if (!"https".equals(connection.getURL().getProtocol())) throw new UpdateError("Download nicht verschlüsselt.");
