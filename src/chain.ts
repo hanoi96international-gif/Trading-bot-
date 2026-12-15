@@ -9,6 +9,7 @@ import {
   id,
   isError,
   parseUnits,
+  toQuantity,
 } from 'ethers';
 import { isDefinite } from './apr.ts';
 import { CHAINS, chainInfo, chainLabel } from './chains.ts';
@@ -187,7 +188,7 @@ export class Chain {
         maxPriorityFeePerGas: tip,
         maxFeePerGas: baseFee * 2n + tip,
       };
-      const estimate = await this.provider.estimateGas(tx);
+      const estimate = await this.estimateAfterLastTx(tx);
       tx.gasLimit = (estimate * 13n) / 10n + 20_000n + (options.extraGas ?? 0n);
       const raw = await wallet.signTransaction(tx);
       const signedHash = Transaction.from(raw).hash;
@@ -235,6 +236,36 @@ export class Chain {
    * block while it is recent, so a node that lags behind cannot answer with the state before it (it fails instead
    * and the read is tried again). Long after, the latest state.
    */
+  /**
+   * Gas estimate that sees the wallet's last transaction. A node behind it (the approval not there yet) makes the
+   * estimate fail. Then it is asked again at the block of that transaction: works there → the node lagged and the
+   * step is tried again shortly (LaggingNodeError, no failure); fails there too → a real revert.
+   */
+  private async estimateAfterLastTx(tx: TransactionRequest): Promise<bigint> {
+    try {
+      return await this.provider.estimateGas(tx);
+    } catch (error) {
+      await this.lagOrThrow(error, () => this.provider.send('eth_estimateGas', [this.provider.getRpcTransaction(tx), toQuantity(this.sendLock.readTag as number)]));
+      throw error;
+    }
+  }
+
+  /**
+   * After a failed read or simulation at the newest block: if it works at the block of the wallet's last
+   * transaction (shortly after it), the answer came from a node behind that block and LaggingNodeError is thrown
+   * (the step is tried again shortly). Otherwise returns and the caller throws its error.
+   */
+  async lagOrThrow(error: unknown, atLastTx: () => Promise<unknown>): Promise<void> {
+    if (this.sendLock.readTag === 'latest' || isNoAnswer(error)) return;
+    try {
+      await atLastTx();
+    } catch (second) {
+      if (isNoAnswer(second)) throw second;
+      return;
+    }
+    throw new LaggingNodeError(`Die Node kennt den Stand nach Block ${this.sendLock.readTag} noch nicht.`);
+  }
+
   get readTag(): number | 'latest' {
     return this.sendLock.readTag;
   }

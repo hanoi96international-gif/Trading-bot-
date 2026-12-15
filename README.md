@@ -91,6 +91,8 @@ Dabei gilt:
   liege noch im Gauge, und den Rebalance abbrechen. Oder er sah nach dem Abziehen das alte, kleinere Guthaben und
   legte die neue Position mit weniger an. Jetzt liest er Guthaben und Besitz der Position am Block seiner letzten
   Transaktion, wartet vor jedem Schritt, bis die RPC diesen Block kennt, und nimmt nie eine schon benutzte Nonce.
+  Scheitert eine Gas-Schätzung oder Probe-Ausführung nur, weil der Knoten die letzte Freigabe noch nicht kennt, zählt
+  das nicht als Fehler: Der Bot prüft am Block seiner letzten Transaktion nach und versucht es Sekunden später neu.
 - **Enge Ranges:** Die Mindestbeträge beim Anlegen, Einzahlen und Abziehen hingen bisher an den Beträgen. In einer
   Range von ±1 % ändert aber schon 0,01 % Preisbewegung den Anteil eines Tokens um 1 %. So scheiterte das Anlegen
   oft mit „Price slippage check“. Jetzt scheitert es nur, wenn sich der **Preis** um mehr als die Slippage bewegt.

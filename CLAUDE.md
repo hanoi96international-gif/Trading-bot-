@@ -57,7 +57,11 @@ aus dem Code hergeleitet. Gefundene Ursachen:
 - Rebalancer: Guthaben, `ownerOf`, Liquidität, Freigaben am `readTag`; `abortIfGone` liest bei fremdem Besitzer am
   neuesten Block nach, aber nie vor `minBlock` (Szenario G: die Position wurde **nach** der eigenen Transaktion
   weggeschickt, ein Nachlesen am alten Block hielte das für einen nachhinkenden Knoten), und wirft `LaggingNodeError`,
-  wenn sie dort noch der Wallet gehört. Fehlt beim Einzahlen einer der beiden Token, während der Preis im Bereich ist
+  wenn sie dort noch der Wallet gehört. Gas-Schätzung (`Chain.estimateAfterLastTx`) und Simulationen der Schritte
+  (`Rebalancer.simulate`: abziehen, tauschen, anlegen, einzahlen) prüfen bei einem Fehler am `readTag` nach
+  (`Chain.lagOrThrow`): klappt es dort → `LaggingNodeError` (keine Antwort, gleich neu), sonst echter Fehler. Der
+  Zähler der schnellen Wiederholungen (`retries`) wird nach jedem gelungenen Schritt zurückgesetzt (vorher gab ein Lauf
+  nach vier Hängern insgesamt auf, gefunden mit Szenario L). Fehlt beim Einzahlen einer der beiden Token, während der Preis im Bereich ist
   (Gebühren einer gestakten Position, Tausch zu klein), bleibt der Betrag als Rest (`keepAsLeftovers`); vorher wäre
   `increaseLiquidity` mit Liquidität 0 fünfmal gescheitert (App-Test „Entstaken per Schalter“). `runRebalance` läuft in einem Zug durch alle Schritte (`RUN_BUDGET_MS` 6 min,
   `MAX_ROUNDS` 40), Fehler werden nach 2/4/8/15 s im selben Lauf wiederholt. Eine offene Transaktion: `settlePending`

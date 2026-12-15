@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type JsonRpcApiProvider, makeError } from 'ethers';
-import { LaggingNodeError, SendLock, isNoAnswer, nextNonce, waitForBlock } from '../src/chain.ts';
+import { Chain, LaggingNodeError, SendLock, isNoAnswer, nextNonce, waitForBlock } from '../src/chain.ts';
 import {
   amountsForLiquidity,
   applySlippage,
@@ -65,6 +65,30 @@ test('a node without the pinned block counts as no answer (asked again), not as 
 function deposit(d0: number, d1: number, sqrtP: number, sqrtA: number, sqrtB: number) {
   return amountsForLiquidity(liquidityForAmountsNumber(d0, d1, sqrtP, sqrtA, sqrtB), sqrtP, sqrtA, sqrtB);
 }
+
+test('a simulation that fails only on a node behind the last transaction is tried again, a real revert is not', async () => {
+  const revert = () => makeError('execution reverted: STF', 'CALL_EXCEPTION', { action: 'call', data: '0x', reason: 'STF', transaction: { to: null, data: '0x' }, invocation: null, revert: null });
+  const chain = new Chain({} as JsonRpcApiProvider, undefined, 8453n, () => undefined);
+  // no transaction of the wallet lately: nothing to check, the caller throws its error
+  let asked = 0;
+  await chain.lagOrThrow(revert(), async () => asked++);
+  assert.equal(asked, 0);
+  chain.sendLock.settled(120, 3);
+  // works at the block of the last transaction: the node lagged
+  await assert.rejects(chain.lagOrThrow(revert(), async () => '0x'), LaggingNodeError);
+  // fails there too: a real revert, the caller throws it
+  await chain.lagOrThrow(revert(), async () => {
+    throw revert();
+  });
+  // the node does not know that block: no answer, asked again later
+  const noBlock = makeError('header not found', 'UNKNOWN_ERROR', { error: { code: -32000, message: 'header not found' } });
+  await assert.rejects(
+    chain.lagOrThrow(revert(), async () => {
+      throw noBlock;
+    }),
+    (error) => isNoAnswer(error),
+  );
+});
 
 test('deposit minimums of a narrow range allow a price move up to the slippage, not only 0.5 % fewer tokens', () => {
   // ±1 % range around tick 0, amounts that fit exactly at the price

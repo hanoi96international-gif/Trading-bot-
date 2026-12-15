@@ -228,7 +228,9 @@ class CrashProvider extends JsonRpcProvider {
       }
     }
     const result = await super.send(method, params);
-    if (this.lagMs > 0 && method === 'eth_getTransactionReceipt' && result?.blockNumber) {
+    // a new block: for a while the node behind answers the reads (asking for the same receipt again does not
+    // make it lag again)
+    if (this.lagMs > 0 && method === 'eth_getTransactionReceipt' && result?.blockNumber && Number(result.blockNumber) - 1 > this.lagBlock) {
       this.lagBlock = Number(result.blockNumber) - 1;
       this.lagUntil = Date.now() + this.lagMs;
     }

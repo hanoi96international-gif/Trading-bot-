@@ -1206,6 +1206,7 @@ export class Rebalancer {
         }
         this.failures = 0;
         this.noAnswer = 0;
+        retries = 0;
         rb.failurePauses = undefined;
       } catch (error) {
         if (error instanceof PendingError) {
@@ -1271,11 +1272,12 @@ export class Rebalancer {
     const deadline = await this.deadline();
     const calls: string[] = [];
     if (liquidity > 0n) {
+      const simulated = { tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline };
       const [expected, pool] = await Promise.all([
-        this.npm.decreaseLiquidity.staticCall(
-          { tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline },
-          { from: this.account },
-        ) as Promise<{ amount0: bigint; amount1: bigint }>,
+        this.simulate(
+          () => this.npm.decreaseLiquidity.staticCall(simulated, { from: this.account }) as Promise<{ amount0: bigint; amount1: bigint }>,
+          { to: this.cfg.positionManager, data: npmIface.encodeFunctionData('decreaseLiquidity', [simulated]) },
+        ),
         this.readPool(rb.pool),
       ]);
       const mins = this.withdrawMins(expected, liquidity, pool, Number(position.tickLower), Number(position.tickUpper));
@@ -1478,7 +1480,12 @@ export class Rebalancer {
     };
     const expectedOut: bigint =
       swap.amountOut ??
-      (this.v4 ? this.spotEstimate(pool, swap.zeroForOne, swap.amountIn) : await this.dex.swapStatic(this.router, params, this.account));
+      (this.v4
+        ? this.spotEstimate(pool, swap.zeroForOne, swap.amountIn)
+        : await this.simulate(() => this.dex.swapStatic(this.router, params, this.account), {
+            to: this.cfg.swapRouter,
+            data: this.dex.swapData(params),
+          }));
     params.amountOutMinimum = applySlippage(expectedOut, this.cfg.slippagePercent);
     const label = `Tausche ${this.fmt(swap.amountIn, tokenIn)} gegen mindestens ${this.fmt(params.amountOutMinimum, tokenOut)}`;
     const request = {
@@ -1564,7 +1571,10 @@ export class Rebalancer {
       recipient: this.account,
       deadline: await this.deadline(),
     };
-    const expected = await this.dex.mintStatic(this.npm, params, this.account);
+    const expected = await this.simulate(() => this.dex.mintStatic(this.npm, params, this.account), {
+      to: this.cfg.positionManager,
+      data: this.dex.mintData(params),
+    });
     const mins = this.depositMins(expected, amount0, amount1, pool, rb.tickLower, rb.tickUpper);
     params.amount0Min = mins.amount0;
     params.amount1Min = mins.amount1;
@@ -1625,7 +1635,10 @@ export class Rebalancer {
       await this.ensureAllowance(rb, meta.token0, this.cfg.positionManager, amount0, 'Position-Manager');
       await this.ensureAllowance(rb, meta.token1, this.cfg.positionManager, amount1, 'Position-Manager');
       try {
-        expected = await this.npm.increaseLiquidity.staticCall(params, { from: this.account });
+        expected = await this.simulate(
+          () => this.npm.increaseLiquidity.staticCall(params, { from: this.account }) as Promise<{ amount0: bigint; amount1: bigint }>,
+          { to: this.cfg.positionManager, data: npmIface.encodeFunctionData('increaseLiquidity', [params]) },
+        );
       } catch (error) {
         const now = await this.readPool(rb.pool);
         if (isInRange(now.tick, rb.tickLower!, rb.tickUpper!)) throw error;
@@ -1720,7 +1733,7 @@ export class Rebalancer {
     };
     if (kind === 'increase') {
       try {
-        await this.chain.provider.call({ ...request, from: this.account });
+        await this.simulate(() => this.chain.provider.call({ ...request, from: this.account }), request);
       } catch (error) {
         if (isNoAnswer(error)) throw error;
         const now = await this.readPool(rb.pool);
@@ -2369,6 +2382,20 @@ export class Rebalancer {
     const blockTag = this.chain.readTag;
     if (this.v4) return (await this.npm.getPositionLiquidity(tokenId, { blockTag })) as bigint;
     return (await this.npm.positions(tokenId, { blockTag })).liquidity as bigint;
+  }
+
+  /**
+   * A simulation of the next transaction (expected amounts). Shortly after the wallet's own transaction a node
+   * behind it would let it fail (approval or tokens not there yet): then it is tried at that transaction's block,
+   * and if it works there the step is tried again shortly instead of counting as a failure.
+   */
+  private async simulate<T>(run: () => Promise<T>, request: { to: string; data: string }): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      await this.chain.lagOrThrow(error, () => this.chain.provider.call({ ...request, from: this.account, blockTag: this.chain.readTag }));
+      throw error;
+    }
   }
 
   // ---------------------------------------------------------------- swap planning
