@@ -189,6 +189,33 @@ contract MockZap {
 /// balance, a transfer of the token into the vault is its yield.
 contract MockVault is ERC20 {
   IERC20 public immutable token;
+  /** Redemption delay after a deposit (IPOR Fusion, Harvest Autopilot): 0 for none. */
+  uint256 public lockSeconds;
+  mapping(address => uint256) public lockedUntil;
+
+  function setLock(uint256 seconds_) external {
+    lockSeconds = seconds_;
+  }
+
+  /** Like IPOR Fusion: the access manager names the delay; here the vault is its own. */
+  function authority() external view returns (address) {
+    return address(this);
+  }
+
+  function REDEMPTION_DELAY_IN_SECONDS() external view returns (uint256) {
+    return lockSeconds;
+  }
+
+  /** Reverts with AccountIsLocked(uint256 until) as IPOR Fusion does (no custom errors in solc 0.7). */
+  function checkLock(address owner) internal view {
+    uint256 until = lockedUntil[owner];
+    if (block.timestamp < until) {
+      bytes memory data = abi.encodeWithSelector(bytes4(0xa592703b), until);
+      assembly {
+        revert(add(data, 32), mload(data))
+      }
+    }
+  }
 
   constructor(IERC20 token_, string memory name, string memory symbol, uint8 decimals_) ERC20(name, symbol) {
     token = token_;
@@ -237,10 +264,12 @@ contract MockVault is ERC20 {
     shares = convertToShares(assets);
     require(token.transferFrom(msg.sender, address(this), assets), 'transfer');
     _mint(receiver, shares);
+    if (lockSeconds > 0) lockedUntil[receiver] = block.timestamp + lockSeconds;
   }
 
   function redeem(uint256 shares, address receiver, address owner) external returns (uint256 assets) {
     require(owner == msg.sender, 'owner');
+    checkLock(owner);
     assets = convertToAssets(shares);
     _burn(owner, shares);
     require(token.transfer(receiver, assets), 'transfer');
@@ -248,6 +277,7 @@ contract MockVault is ERC20 {
 
   function withdraw(uint256 assets, address receiver, address owner) external returns (uint256 shares) {
     require(owner == msg.sender, 'owner');
+    checkLock(owner);
     shares = (assets * totalSupply() + totalAssets() - 1) / totalAssets();
     _burn(owner, shares);
     require(token.transfer(receiver, assets), 'transfer');

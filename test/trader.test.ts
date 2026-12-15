@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rangeShare } from '../src/app/trader.ts';
+import { rangeShare } from '../src/math.ts';
 
 // price 1 (raw units), range ±10 %: sqrt of the bounds
 const sqrtA = Math.sqrt(0.9);

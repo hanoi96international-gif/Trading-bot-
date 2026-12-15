@@ -559,6 +559,57 @@ export function findPool(pools: readonly FinderPool[], ref: PoolRef): FinderPool
   );
 }
 
+/** Symbols that stand for the same asset on different chains (wrapped and bridged versions). */
+const SAME_ASSET: Record<string, string> = {
+  WETH: 'ETH',
+  'WETH.E': 'ETH',
+  'USDC.E': 'USDC',
+  USDBC: 'USDC',
+  'USDT.E': 'USDT',
+  USDT0: 'USDT',
+  WBTC: 'BTC',
+  'WBTC.E': 'BTC',
+  'BTC.B': 'BTC',
+  BTCB: 'BTC',
+  CBBTC: 'BTC',
+};
+
+/** The pair of a pool by asset, independent of the chain: "ETH/USDC" for WETH-USDC.e. */
+export function assetPair(pool: FinderPool): string {
+  return pool.pair
+    .split(/[/-]/)
+    .map((symbol) => {
+      const upper = symbol.trim().toUpperCase();
+      return SAME_ASSET[upper] ?? upper;
+    })
+    .sort()
+    .join('/');
+}
+
+/**
+ * The same pair of assets on another chain of the app, in a pool the bot can manage, that paid much more: at least
+ * half again and 10 points more APR (30-day mean; bridging costs and takes time), with at least `minTvlUsd`.
+ */
+export function betterPoolElsewhere(
+  pools: readonly FinderPool[],
+  ref: PoolRef,
+  minTvlUsd = 1_000_000,
+): { current: FinderPool; better: FinderPool } | undefined {
+  const current = findPool(pools, ref);
+  if (!current) return undefined;
+  const pair = assetPair(current);
+  const base = comparableApy(current);
+  let best: FinderPool | undefined;
+  for (const pool of pools) {
+    if (!pool.chainId || pool.chainId === ref.chainId || pool.bot === undefined || pool.tvlUsd < minTvlUsd) continue;
+    if (pool.tokens?.length !== 2 || assetPair(pool) !== pair) continue;
+    const apy = comparableApy(pool);
+    if (apy < base * 1.5 || apy < base + 10) continue;
+    if (!best || apy > comparableApy(best)) best = pool;
+  }
+  return best ? { current, better: best } : undefined;
+}
+
 /**
  * A pool of the same two tokens on the same chain that the bot can manage too, and that paid clearly more:
  * at least a quarter and 5 points more APR (30-day mean), with at least `minTvlUsd` in it. Undefined when the

@@ -131,6 +131,8 @@ const DUST_FRACTION = 0.001;
  * ranges) is swapped and paid in again while it is at least this share of the value, up to MAX_TOP_UPS rounds.
  */
 const TOP_UP_SHARE = 0.003;
+/** Share of the budget a new position must take at the price after the swap to the ratio; below, the swap is cut. */
+const MIN_RANGE_SHARE = 0.9;
 const MAX_TOP_UPS = 4;
 /** Leftovers in the wallet of at least this share of the value go into the position without waiting. */
 const LEFTOVER_SHARE = 0.03;
@@ -1460,6 +1462,7 @@ export class Rebalancer {
         }
       }
     }
+    if (swap) swap = await this.limitSwap(rb, meta, pool, range, swap);
     if (!swap) {
       this.out.log('Kein Swap nötig, das Verhältnis passt schon.');
       rb.step = next;
@@ -2466,6 +2469,113 @@ export class Rebalancer {
       priceAfter = quote?.sqrtPriceX96After;
     }
     return { zeroForOne: plan.zeroForOne, amountIn, amountOut: quoted, sqrtPriceX96After: priceAfter || undefined };
+  }
+
+  /**
+   * Thin pool (often the own position was much of its liquidity): the swap to the ratio would move the price out of
+   * the new range (the mint could not happen and the next plan would swap back) or the position would take less
+   * than MIN_RANGE_SHARE of the budget at the price after it. Then the swap is cut to the size that puts the most
+   * value into the position, by quotes; the rest stays as leftovers, a top-up swaps it once arbitrage has moved the
+   * price back (a swap in parts). Null if no swap at all puts the most in.
+   */
+  private async limitSwap(
+    rb: RebalanceState,
+    meta: PoolMeta,
+    pool: PoolView,
+    range: { tickLower: number; tickUpper: number },
+    swap: SwapDecision,
+  ): Promise<SwapDecision | null> {
+    if (swap.amountOut === undefined || !swap.sqrtPriceX96After) return swap;
+    const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+    const sqrtA = sqrtPriceAtTick(range.tickLower);
+    const sqrtB = sqrtPriceAtTick(range.tickUpper);
+    const x0 = Number(rb.budget0);
+    const x1 = Number(rb.budget1);
+    const total = valueInToken1(x0, x1, sqrtP);
+    if (!(total > 0)) return swap;
+    // Value of the position at the price before the swap, the price arbitrage brings back: liquidity minted at the
+    // price after the own swap, valued where it will be. A swap that only pushes a thin pool towards one end of the
+    // range (so the position takes mostly one token) gains nothing: the way back costs the position as much.
+    const deposited = (amountIn: bigint, amountOut: bigint, after: bigint) => {
+      const s = sqrtPriceX96ToNumber(after);
+      if (!(s > sqrtA && s < sqrtB)) return 0;
+      const y0 = swap.zeroForOne ? x0 - Number(amountIn) : x0 + Number(amountOut);
+      const y1 = swap.zeroForOne ? x1 + Number(amountOut) : x1 - Number(amountIn);
+      const back = amountsForLiquidity(liquidityForAmountsNumber(y0, y1, s, sqrtA, sqrtB), sqrtP, sqrtA, sqrtB);
+      return valueInToken1(back.amount0, back.amount1, sqrtP);
+    };
+    const full = deposited(swap.amountIn, swap.amountOut, swap.sqrtPriceX96After);
+    if (full >= MIN_RANGE_SHARE * total) return swap;
+
+    // The planned amount may itself be off (the refinement does not settle when every amount moves the price a
+    // lot). The swap moves the price towards the side the range then needs less of: the amount without any price
+    // impact is the most worth trying.
+    const available = swap.zeroForOne ? BigInt(rb.budget0) : BigInt(rb.budget1);
+    const plain = toBigIntFloor(estimateSwap(x0, x1, sqrtP, sqrtA, sqrtB, pool.fee / 1_000_000).amountIn, available);
+    const upper = plain > swap.amountIn ? plain : swap.amountIn;
+    // golden-section search over the share of that amount, one quote per round
+    type Candidate = { amountIn: bigint; amountOut: bigint; after: bigint; value: number };
+    const tried = new Map<number, Candidate | undefined>();
+    const at = async (t: number): Promise<Candidate | undefined> => {
+      if (tried.has(t)) return tried.get(t);
+      const amountIn = toBigIntFloor(Number(upper) * t, upper);
+      let candidate: Candidate | undefined;
+      if (amountIn > 0n) {
+        const quote = await this.quote(meta, swap.zeroForOne, amountIn);
+        if (quote) {
+          candidate = { amountIn, ...quote, after: quote.sqrtPriceX96After, value: deposited(amountIn, quote.amountOut, quote.sqrtPriceX96After) };
+        }
+      }
+      tried.set(t, candidate);
+      return candidate;
+    };
+    const ratio = (Math.sqrt(5) - 1) / 2;
+    let lo = 0;
+    let hi = 1;
+    let m1 = hi - ratio * (hi - lo);
+    let m2 = lo + ratio * (hi - lo);
+    for (let round = 0; round < 8; round++) {
+      const [c1, c2] = [await at(m1), await at(m2)];
+      if ((c1?.value ?? 0) >= (c2?.value ?? 0)) {
+        hi = m2;
+        m2 = m1;
+        m1 = hi - ratio * (hi - lo);
+      } else {
+        lo = m1;
+        m1 = m2;
+        m2 = lo + ratio * (hi - lo);
+      }
+    }
+    let best: Candidate = { amountIn: swap.amountIn, amountOut: swap.amountOut, after: swap.sqrtPriceX96After, value: full };
+    for (const candidate of tried.values()) if (candidate && candidate.value > best.value) best = candidate;
+    const without = deposited(0n, 0n, pool.sqrtPriceX96);
+    const tokenIn = swap.zeroForOne ? meta.token0 : meta.token1;
+    const chosen: SwapDecision | null =
+      without >= best.value
+        ? null
+        : { zeroForOne: swap.zeroForOne, amountIn: best.amountIn, amountOut: best.amountOut, sqrtPriceX96After: best.after };
+    const share = Math.max(best.value, without) / total;
+    if (share >= MIN_RANGE_SHARE) {
+      this.out.log(`Tausch an die Liquidität des Pools angepasst: ${chosen ? this.fmt(chosen.amountIn, tokenIn) : 'kein Tausch'} statt ${this.fmt(swap.amountIn, tokenIn)}.`);
+      return chosen;
+    }
+    const impact = Math.abs(sqrtPriceX96ToNumber(best.after) ** 2 / sqrtP ** 2 - 1) * 100;
+    const text =
+      'Der Pool ist zu dünn für den ganzen Tausch ins Verhältnis: ' +
+      (chosen
+        ? `Ich tausche ${this.fmt(chosen.amountIn, tokenIn)} (bewegt den Preis um etwa ` +
+          `${impact > 100 ? 'über 100' : impact.toFixed(1).replace('.', ',')} %), `
+        : 'Ich tausche nicht, ') +
+      `so kommen etwa ${Math.round(share * 100)} % des Betrags in die Position. Der Rest bleibt im Wallet und wird ` +
+      'nachgelegt, sobald es passt. Besser: eine breitere Range oder ein Pool mit mehr Liquidität.';
+    if (rb.thinPool) {
+      this.out.warn(text);
+    } else {
+      rb.thinPool = true;
+      this.save();
+      await this.out.notify(text);
+    }
+    return chosen;
   }
 
   /** Best direct pool from the reward token to token0 or token1, compared by value in token1. */

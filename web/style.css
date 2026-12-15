@@ -2572,3 +2572,72 @@ body.modal .tabbar {
 .wallet-vault {
   cursor: pointer;
 }
+
+/* APY history of a pool or vault (DefiLlama): two small line charts, one measure each */
+.apy-history .history-periods {
+  margin-bottom: 10px;
+}
+
+.history-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+.history-chart {
+  margin: 8px 0 4px;
+}
+
+.history-title {
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.history-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.history-grid {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.history-axis {
+  fill: var(--faint);
+  font-size: 10px;
+}
+
+.history-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.history-cross {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.history-dot {
+  fill: var(--accent);
+  stroke: var(--card);
+  stroke-width: 2;
+}
+
+.history-readout {
+  min-height: 1.4em;
+}
+
+.llama-card .nav-icon .inline-logo {
+  width: 24px;
+  height: 24px;
+}

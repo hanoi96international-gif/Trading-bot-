@@ -18,6 +18,7 @@ import {
   sqrtPriceX96ToNumber,
   toBigIntFloor,
   valueInToken1,
+  rangeShare,
 } from '../math.ts';
 import { knownWeth } from '../prices.ts';
 import {
@@ -1149,20 +1150,6 @@ function impactText(percent: number): string {
   return percent > 100 ? 'um über 100 %' : `um etwa ${formatPercent(percent)}`;
 }
 
-/**
- * Share of the value (0…1) that a position in [sqrtA, sqrtB] takes from x0/x1 at the price sqrtP (raw units, the
- * square root of token1 per token0); the rest would stay in the wallet.
- */
-export function rangeShare(x0: number, x1: number, sqrtP: number, sqrtA: number, sqrtB: number): number {
-  const total = x0 * sqrtP * sqrtP + x1;
-  if (!(total > 0)) return 1;
-  const s = Math.min(Math.max(sqrtP, sqrtA), sqrtB);
-  const per0 = 1 / s - 1 / sqrtB;
-  const per1 = s - sqrtA;
-  const liquidity = Math.min(per0 > 0 ? x0 / per0 : Infinity, per1 > 0 ? x1 / per1 : Infinity);
-  if (!Number.isFinite(liquidity)) return 1;
-  return Math.min(1, (liquidity * per0 * sqrtP * sqrtP + liquidity * per1) / total);
-}
 
 /** 1.234 -> "1,2 %". */
 function formatPercent(value: number): string {

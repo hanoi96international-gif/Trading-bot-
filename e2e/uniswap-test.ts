@@ -152,22 +152,22 @@ for (const wallet of [lp, botA, trader]) {
 }
 
 // ------------------------------------------------------------------ helpers
-async function tick(): Promise<number> {
-  return Number((await pool.slot0()).tick);
+async function tick(of: Contract = pool): Promise<number> {
+  return Number((await of.slot0()).tick);
 }
 
 async function approveMax(token: Contract, signer: Signer, spender: string): Promise<void> {
   await (await (token.connect(signer) as Contract).approve(spender, MaxUint256)).wait();
 }
 
-async function mintPosition(signer: Wallet, tickLower: number, tickUpper: number, [amount0, amount1]: [bigint, bigint]) {
+async function mintPosition(signer: Wallet, tickLower: number, tickUpper: number, [amount0, amount1]: [bigint, bigint], fee = FEE) {
   await approveMax(token0, signer, npmAddress);
   await approveMax(token1, signer, npmAddress);
   const receipt = await (
     await (npm.connect(signer) as Contract).mint({
       token0: await token0.getAddress(),
       token1: await token1.getAddress(),
-      fee: FEE,
+      fee,
       tickLower,
       tickUpper,
       amount0Desired: amount0,
@@ -191,15 +191,15 @@ function sqrtAtTick(t: number): bigint {
 }
 
 /** Moves the pool price to `target` with one big trade through the router (the price limit stops it there). */
-async function moveTo(target: number): Promise<void> {
-  const current = await tick();
+async function moveTo(target: number, fee = FEE, of: Contract = pool): Promise<void> {
+  const current = await tick(of);
   const zeroForOne = target < current;
   const [tokenIn, tokenOut] = zeroForOne ? [token0, token1] : [token1, token0];
   await approveMax(tokenIn, trader, routerAddress);
   const params = {
     tokenIn: await tokenIn.getAddress(),
     tokenOut: await tokenOut.getAddress(),
-    fee: FEE,
+    fee,
     recipient: trader.address,
     amountIn: (await tokenIn.symbol()) === 'WETH' ? weth('50000') : usdc('150000000'),
     amountOutMinimum: 0n,
@@ -207,7 +207,7 @@ async function moveTo(target: number): Promise<void> {
   };
   // PancakeSwap's V3 SwapRouter takes the deadline in the parameters, SwapRouter02 does not
   await (await (router.connect(trader) as Contract).exactInputSingle(OLD_ROUTER ? { ...params, deadline: 2n ** 40n } : params)).wait();
-  console.log(`Preis bewegt: Tick ${current} -> ${await tick()}`);
+  console.log(`Preis bewegt: Tick ${current} -> ${await tick(of)}`);
 }
 
 async function balances(address: string): Promise<[bigint, bigint]> {
@@ -410,6 +410,72 @@ console.log('\n=== U3: Statusabfrage, Position über POOL_ADRESSE gefunden ===')
   assert.ok(run.output.includes(`#${current}`), 'findet die Position über den Pool');
   assert.ok(run.output.includes('TESTMODUS') && run.output.includes('Liquidität abziehen'), 'zeigt den Plan');
   ok(`U3: Statusabfrage findet die ${DEX_NAME}-Position über den Pool und zeigt den Plan, sendet nichts`);
+}
+
+// ================================================================== U4: thin pool
+console.log(`\n=== U4: Rebalance in einem dünnen Pool (0,05 %), der ganze Tausch schöbe den Preis aus der Range ===`);
+{
+  const THIN_FEE = 500;
+  const THIN_SPACING = 10;
+  {
+    const human1per0 = isWethToken0 ? 3000 : 1 / 3000;
+    const raw = human1per0 * 10 ** (isWethToken0 ? 6 - 18 : 18 - 6);
+    const sqrtPriceX96 = BigInt(Math.floor(Math.sqrt(raw) * 2 ** 48)) * 2n ** 48n;
+    await (
+      await npm.createAndInitializePoolIfNecessary(await token0.getAddress(), await token1.getAddress(), THIN_FEE, sqrtPriceX96)
+    ).wait();
+  }
+  const thinAddress: string = await factory.getPool(await token0.getAddress(), await token1.getAddress(), THIN_FEE);
+  const thin = new Contract(thinAddress, pool.interface, provider);
+  // little market liquidity over a wide range: the own position is most of what is in range
+  const start = await tick(thin);
+  const wide = Math.floor(30_000 / THIN_SPACING) * THIN_SPACING;
+  const startBase = Math.floor(start / THIN_SPACING) * THIN_SPACING;
+  await mintPosition(lp, startBase - wide, startBase + wide, amounts('3', '9000'), THIN_FEE);
+  const owner = new TestWallet(KEYS[4]!, provider);
+  await (await wethToken.mint(owner.address, weth('2'))).wait();
+  await (await usdcToken.mint(owner.address, usdc('6000'))).wait();
+  const id = await mintPosition(owner, startBase - 600, startBase + 600, amounts('1', '3000'), THIN_FEE);
+  await moveTo(startBase + 600 + 200, THIN_FEE, thin);
+  const market = await tick(thin);
+  /** Everything the wallet owns (one position and its tokens), in token1 units at the thin pool's price. */
+  const worth = async (position: bigint) => {
+    const sp = Number((await thin.slot0()).sqrtPriceX96) / 2 ** 96;
+    const p = await positionOf(position);
+    const s = Math.min(Math.max(sp, Math.sqrt(1.0001 ** p.tickLower)), Math.sqrt(1.0001 ** p.tickUpper));
+    const [wallet0, wallet1] = await balances(owner.address);
+    const in0 = (Number(p.liquidity) * (Math.sqrt(1.0001 ** p.tickUpper) - s)) / (s * Math.sqrt(1.0001 ** p.tickUpper));
+    const in1 = Number(p.liquidity) * (s - Math.sqrt(1.0001 ** p.tickLower));
+    return { inPosition: in0 * sp * sp + in1, total: (in0 + Number(wallet0)) * sp * sp + in1 + Number(wallet1) };
+  };
+  const before = await worth(id);
+  const file = join(WORK, 'u4.json');
+  const lines: string[] = [];
+  const bot = await inProcessBot('U4', KEYS[4]!, { ZUSTAND_DATEI: file, POSITION_ID: id.toString() }, lines);
+  for (let round = 0; round < 6; round++) {
+    await bot.tick();
+    const state = readState(file);
+    if (state.history.length === 1 && !state.rebalance) break;
+  }
+  const state = readState(file);
+  assert.equal(state.history.length, 1, 'Rebalance muss fertig werden');
+  assert.equal(state.rebalance, undefined);
+  assert.ok(lines.some((line) => /an die Liquidität des Pools angepasst|Der Pool ist zu dünn/.test(line)), 'Tausch angepasst');
+  assert.ok(!lines.some((line) => line.includes('schon wieder verlassen')), 'kein Neuplanen nach dem eigenen Tausch');
+  const next = BigInt(state.tokenId!);
+  const p = await positionOf(next);
+  const now = await tick(thin);
+  assert.ok(p.tickLower <= now && now < p.tickUpper, 'neuer Bereich enthält den Preis');
+  // arbitrage brings the price back: what is the wallet worth there, compared with before the rebalance?
+  await moveTo(market, THIN_FEE, thin);
+  const after = await worth(next);
+  console.log(
+    `  Tick ${market} -> ${now} -> ${await tick(thin)}: Wert ${((after.total / before.total - 1) * 100).toFixed(2)} %, ` +
+      `in der Position ${((after.inPosition / before.inPosition) * 100).toFixed(1)} % des alten Positionswerts`,
+  );
+  assert.ok(after.total / before.total > 0.97, 'weniger als 3 % Verlust durch den dünnen Pool');
+  assert.ok(after.inPosition / before.inPosition > 0.9, 'mehr als 90 % wieder in der Position');
+  ok(`U4: dünner Pool: Tausch begrenzt, Preis bleibt in der neuen Range, Rest im Wallet gemeldet (#${id} -> #${next})`);
 }
 
 console.log(`\nAlle ${DEX_NAME}-Szenarien bestanden:\n${results.join('\n')}`);

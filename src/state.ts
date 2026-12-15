@@ -55,6 +55,8 @@ export interface RebalanceState {
   switchStake?: boolean;
   /** Rounds that swapped what did not fit into the new position and paid it in as well. */
   topUps?: number;
+  /** The pool was too thin for the whole swap to the ratio once already (the user has been told). */
+  thinPool?: boolean;
 }
 
 export interface HistoryEntry {

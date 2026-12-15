@@ -27,6 +27,35 @@ export interface BridgeViewHooks {
   /** One trade at a time in the whole app (swap, new position, bridge). */
   busy(): boolean;
   setBusy(busy: boolean): void;
+  /** A Relay API key is saved (the app then asks /quote/v3). */
+  hasApiKey(): boolean;
+  /** Opens the dialog for the Relay API key (Optionen → Bridge). */
+  openKeySettings(): void;
+}
+
+/** Relay throttles requests without an API key from this day and switches them off on the second (UTC). */
+export const RELAY_THROTTLE_AT = Date.UTC(2027, 0, 9);
+export const RELAY_SHUTDOWN_AT = Date.UTC(2027, 1, 23);
+
+/** The notice about Relay's API key: undefined with a key; otherwise the text for the day `now`. */
+export function relayKeyNotice(hasKey: boolean, now: number): { text: string; urgent: boolean } | undefined {
+  if (hasKey) return undefined;
+  if (now >= RELAY_SHUTDOWN_AT) {
+    return {
+      text: 'Relay hat die Bridge ohne API-Schlüssel am 23. Februar 2027 abgeschaltet. Mit einem kostenlosen Schlüssel von relay.link geht sie wieder.',
+      urgent: true,
+    };
+  }
+  if (now >= RELAY_THROTTLE_AT) {
+    return {
+      text: 'Relay drosselt die Bridge ohne API-Schlüssel seit dem 9. Januar 2027 und schaltet sie am 23. Februar 2027 ab. Bitte einen kostenlosen Schlüssel von relay.link eintragen.',
+      urgent: true,
+    };
+  }
+  return {
+    text: 'Ab 9. Januar 2027 drosselt Relay die Bridge ohne API-Schlüssel, am 23. Februar 2027 schaltet Relay sie ab. Ein kostenloser Schlüssel von relay.link (für Entwickler) hält sie am Laufen.',
+    urgent: false,
+  };
 }
 
 interface Form {
@@ -87,7 +116,18 @@ export class BridgeView {
         ),
       ];
     }
-    return [this.transfersCard(), this.formCard(), this.planCard(), this.recentCard(), this.aboutCard()];
+    return [this.keyNoticeCard(), this.transfersCard(), this.formCard(), this.planCard(), this.recentCard(), this.aboutCard()];
+  }
+
+  private keyNoticeCard(): HTMLElement | null {
+    const notice = relayKeyNotice(this.hooks.hasApiKey(), Date.now());
+    if (!notice) return null;
+    return h(
+      'section',
+      { class: `card relay-key-notice${notice.urgent ? ' urgent' : ''}` },
+      h('p', { class: notice.urgent ? 'alert warn small' : 'small muted' }, notice.text),
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'secondary small-button', onclick: () => this.hooks.openKeySettings() }, 'Schlüssel eintragen')),
+    );
   }
 
   private bump(): void {

@@ -210,7 +210,12 @@ export function relayMessage(status: number, json: unknown): string {
   if (status === 401 || status === 403) {
     return 'Relay verlangt einen API-Schlüssel. Trag ihn unter Optionen → Bridge ein (kostenlos bei relay.link).';
   }
-  if (status === 429) return 'Relay bekommt gerade zu viele Anfragen. Bitte gleich noch einmal versuchen.';
+  if (status === 410) {
+    return 'Relay hat die Bridge ohne API-Schlüssel abgeschaltet. Trag einen Schlüssel unter Optionen → Bridge ein (kostenlos bei relay.link).';
+  }
+  if (status === 429) {
+    return 'Relay bekommt gerade zu viele Anfragen (ohne API-Schlüssel drosselt Relay ab 9. Januar 2027). Bitte gleich noch einmal versuchen.';
+  }
   if (/AMOUNT_TOO_LOW|too low/i.test(code + message)) return 'Der Betrag ist zu klein für diesen Weg (die Gebühren wären höher).';
   if (/INSUFFICIENT_FUNDS|insufficient/i.test(code + message)) return 'Dafür reicht das Guthaben nicht (mit Gebühren).';
   if (/NO_SWAP_ROUTES|NO_QUOTES|ROUTE|no routes/i.test(code + message)) return 'Für dieses Paar hat Relay gerade keinen Weg.';

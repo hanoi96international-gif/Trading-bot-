@@ -32,6 +32,8 @@ export interface VaultViewHooks {
   trader: VaultTrader;
   book: VaultBook;
   poolDetails: PoolDetailsClient;
+  /** APY and TVL over time (dialog), with a link to DefiLlama's page. */
+  showHistory: (id: string, title: string, url: string) => void;
   history: WalletHistory;
   log: LogBuffer;
   toast(text: string, error?: boolean): void;
@@ -441,7 +443,12 @@ export class VaultView {
           },
           'Zum Vault',
         ),
-        h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(vault.url) }, 'DefiLlama'),
+        h(
+          'button',
+          { type: 'button', class: 'secondary small-button vault-history', onclick: () => this.hooks.showHistory(vault.id, `Verlauf ${vault.name}`, vault.url) },
+          'Verlauf',
+        ),
+        h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openPage(vault.url) }, 'DefiLlama'),
       ),
     );
   }

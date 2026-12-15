@@ -122,7 +122,15 @@ export function isAeroOrigin(origin: string): boolean {
  */
 export function isWalletOrigin(origin: string): boolean {
   const host = httpsHost(origin);
-  return isAeroOrigin(origin) || host === 'app.uniswap.org' || host === 'pancakeswap.finance' || host === 'www.sushi.com';
+  return (
+    isAeroOrigin(origin) ||
+    host === 'app.uniswap.org' ||
+    host === 'pancakeswap.finance' ||
+    host === 'www.sushi.com' ||
+    // DefiLlama: its yields pages and LlamaSwap (the swap of all aggregators)
+    host === 'defillama.com' ||
+    host === 'swap.defillama.com'
+  );
 }
 
 /** Permit2 of Uniswap: same address on every chain. */
@@ -180,7 +188,7 @@ export class BrowserWallet {
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
       if (!isWalletOrigin(origin)) {
-        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, pancakeswap.finance und sushi.com.');
+        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, pancakeswap.finance, sushi.com und DefiLlama.');
       }
       return await this.dispatch(method, Array.isArray(params) ? params : params === undefined ? [] : [params], origin);
     } catch (error) {

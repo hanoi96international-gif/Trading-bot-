@@ -19,6 +19,7 @@ import {
   TAG_NAMES,
   WINDOW_NAMES,
   betterPool,
+  betterPoolElsewhere,
   comparableApy,
   dailyPer1000,
   isSpike,
@@ -56,9 +57,10 @@ import {
   time,
 } from './dom.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, SlotStatus } from './engine.ts';
+import { historyView } from './apy-chart.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts } from './log-text.ts';
-import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, tokenAvatar, tokenLogoUrl } from './logos.ts';
+import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
 import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
@@ -222,6 +224,7 @@ export class AppUi {
       runTrade: (title, run) => this.runTrade(title, run),
       openPage: (url) => this.openPage(url),
       openUrl: (url) => platform.openUrl(url),
+      showHistory: (id, title, url) => this.historyDialog(id, title, url),
       folded: (key, summary, ...content) => this.details(key, summary, ...content),
       chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
       changed: () => this.render(true),
@@ -242,6 +245,8 @@ export class AppUi {
         for (const chainId of chainIds) if (chainInfo(chainId)) this.walletChains.add(chainId);
         this.loadBalances(0);
       },
+      hasApiKey: () => Boolean(hooks.settings.relayApiKey),
+      openKeySettings: () => this.relayDialog(),
       busy: () => this.trading,
       setBusy: (busy) => {
         this.trading = busy;
@@ -470,8 +475,8 @@ export class AppUi {
       case 'pools':
         content =
           this.finderMode === 'vaults'
-            ? [pageHeader('Vault-Finder'), this.finderModes(), this.vaultView.myVaultsCard(), this.vaultView.finderCard()]
-            : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard()];
+            ? [pageHeader('Vault-Finder'), this.finderModes(), this.vaultView.myVaultsCard(), this.vaultView.finderCard(), this.llamaCard()]
+            : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard(), this.llamaCard()];
         break;
       case 'bridge':
         content = [pageHeader('Bridge'), ...this.bridgeView.page()];
@@ -589,6 +594,31 @@ export class AppUi {
       { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Pools oder Vaults' },
       mode('pools', 'Pools', 'Liquidität, Bot'),
       mode('vaults', 'Vaults', 'Ein Token, Zinsen'),
+    );
+  }
+
+  /** DefiLlama itself, in the app's browser with the wallet: its yields pages and LlamaSwap. */
+  private llamaCard(): HTMLElement {
+    const link = (label: string, sub: string, url: string, cls: string) =>
+      h(
+        'button',
+        { type: 'button', class: `nav-row ${cls}`, 'aria-label': `${label} öffnen`, onclick: () => this.openPage(url) },
+        h('span', { class: 'nav-icon' }, inlineLogo(protocolLogoUrl('defillama'))),
+        h('span', { class: 'nav-main' }, h('strong', {}, label), h('span', { class: 'small muted' }, sub)),
+        h('span', { class: 'nav-chevron' }, icon('chevron')),
+      );
+    return h(
+      'section',
+      { class: 'card llama-card' },
+      h('h2', {}, 'DefiLlama'),
+      link('Yields auf DefiLlama', 'Alle Pools und Vaults, Diagramme, mit deiner Wallet', 'https://defillama.com/yields', 'llama-yields'),
+      link('LlamaSwap', 'Tauschen über alle Aggregatoren, bester Kurs', 'https://swap.defillama.com/', 'llama-swap'),
+      h(
+        'p',
+        { class: 'small muted' },
+        'Öffnet im Browser der App, die Wallet ist verbunden. Jede Transaktion zeigt die App vorher zur Bestätigung. ' +
+          '„Verlauf“ an jedem Pool und Vault zeigt APY und TVL der letzten Tage, Wochen und Jahre direkt von DefiLlama.',
+      ),
     );
   }
 
@@ -766,8 +796,8 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          '„Bot-fähig“: Aero (neue Pools), Uniswap V3, PancakeSwap V3 und SushiSwap V3 auf den Chains der App. Bei ' +
-            'Uniswap, PancakeSwap und SushiSwap verdient der Bot nur die Gebühren-APR.',
+          '„Bot-fähig“: Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3 und SushiSwap V3 auf den Chains ' +
+            'der App. Bei Uniswap, PancakeSwap und SushiSwap verdient der Bot nur die Gebühren-APR.',
         ),
       ),
     );
@@ -902,8 +932,26 @@ export class AppUi {
           },
           'Zum Pool',
         ),
-        h('button', { type: 'button', class: 'link', onclick: () => this.hooks.platform.openUrl(pool.url) }, 'DefiLlama'),
+        h(
+          'button',
+          { type: 'button', class: 'secondary small-button pool-history', onclick: () => this.historyDialog(pool.id, `Verlauf ${pool.pair}`, pool.url) },
+          'Verlauf',
+        ),
+        h('button', { type: 'button', class: 'link', onclick: () => this.openPage(pool.url) }, 'DefiLlama'),
       ),
+    );
+  }
+
+  /** APY and TVL of a pool or vault over time, from DefiLlama; the action opens its page there (with the wallet). */
+  private historyDialog(id: string, title: string, url: string): void {
+    const body = h('div', { class: 'history-body' }, h('p', { class: 'muted' }, 'Lade den Verlauf von DefiLlama …'));
+    this.openDialog(title, [body], 'Auf DefiLlama', () => {
+      this.openPage(url);
+      return true;
+    });
+    this.poolDetails.history(id).then(
+      (points) => body.replaceChildren(points.length ? historyView(points) : h('p', { class: 'muted' }, 'DefiLlama hat für diesen Pool keinen Verlauf.')),
+      (error: unknown) => body.replaceChildren(h('p', { class: 'error' }, `Verlauf nicht geladen: ${error instanceof Error ? error.message : String(error)}`)),
     );
   }
 
@@ -2355,7 +2403,7 @@ export class AppUi {
     this.hooks.platform.openBrowser(url);
   }
 
-  /** A page: wallet sites (aero.xyz, Uniswap, PancakeSwap, SushiSwap) in the app's browser, others in the phone's. */
+  /** A page: wallet sites (aero.xyz, Uniswap, PancakeSwap, SushiSwap, DefiLlama) in the app's browser, others in the phone's. */
   private openPage(url: string): void {
     let origin = '';
     try {
@@ -3001,8 +3049,12 @@ export class AppUi {
       fee: view.feeTier,
       tickSpacing: view.tickSpacing,
     });
-    if (!hint) return null;
-    const { current, better } = hint;
+    const elsewhere = hint
+      ? undefined
+      : betterPoolElsewhere(this.hooks.poolFinder.state().pools, { chainId: slot.chainId, tokens, dex, fee: view.feeTier, tickSpacing: view.tickSpacing });
+    const found = hint ?? elsewhere;
+    if (!found) return null;
+    const { current, better } = found;
     const name = `${better.dex}${better.poolMeta ? ` ${better.poolMeta.replace(/\s*-\s*dynamic fee$/i, '')}` : ''}`;
     return h(
       'div',
@@ -3016,12 +3068,16 @@ export class AppUi {
           'span',
           { class: 'small' },
           `${name} auf ${better.chain}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} ` +
-            `in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). Durchschnitt aller Positionen im Pool, nicht deine Range.`,
+            `in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). Durchschnitt aller Positionen im Pool, nicht deine Range.` +
+            (elsewhere ? ' Auf einer anderen Chain: erst mit der Bridge hinbringen (kostet Gebühren und etwas Zeit).' : ''),
         ),
         h(
           'div',
           { class: 'pool-hint-actions' },
-          h('button', { type: 'button', class: 'small-button', onclick: () => this.createDialog(better) }, 'Dort anlegen'),
+          elsewhere
+            ? h('button', { type: 'button', class: 'small-button pool-hint-bridge', onclick: () => this.showTab('bridge') }, 'Zur Bridge')
+            : null,
+          h('button', { type: 'button', class: `${elsewhere ? 'secondary ' : ''}small-button`, onclick: () => this.createDialog(better) }, 'Dort anlegen'),
           h(
             'button',
             {

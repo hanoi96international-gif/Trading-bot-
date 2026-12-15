@@ -509,6 +509,18 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
           : [];
     return { status: 200, body: JSON.stringify({ status: 'success', data }) };
   }
+  if (url.startsWith('https://yields.llama.fi/chart/')) {
+    // DefiLlama's history: 120 days, APY between 30 and 50 %, TVL growing
+    const start = Date.UTC(2026, 7, 1);
+    const data = Array.from({ length: 120 }, (_, n) => ({
+      timestamp: new Date(start + n * 86_400_000).toISOString(),
+      tvlUsd: 2_000_000 + n * 20_000,
+      apy: 40 + 10 * Math.sin(n / 9),
+      apyBase: 30,
+      apyReward: 10 + 10 * Math.sin(n / 9),
+    }));
+    return { status: 200, body: JSON.stringify({ status: 'success', data }) };
+  }
   return { status: 503, body: '{"message":"Test: kein Netz"}' };
 });
 // tsx keeps function names with a helper (__name) that the page does not have
@@ -1121,8 +1133,31 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('neue Werte', async () => (await rows.first().locator('.pool-apr strong').innerText()) === `${41 + callsAtStart} %`, 10);
   finderText = await finder.innerText();
   assert.ok(finderText.includes('Stand '), finderText);
+  // DefiLlama's page in the app's browser (with the wallet)
   await rows.first().getByRole('button', { name: 'DefiLlama' }).click();
-  assert.equal(await page.evaluate(() => (window as any).__opened), 'https://defillama.com/yields/pool/btc-aero');
+  await until('DefiLlama im Browser der App', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://defillama.com/yields/pool/btc-aero', 10);
+  await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
+  // history of the pool: APY and TVL from DefiLlama's chart
+  await rows.first().getByRole('button', { name: 'Verlauf' }).click();
+  const historyDialog = page.locator('.dialog', { hasText: 'Verlauf' });
+  await until('Verlauf geladen', async () => (await historyDialog.locator('.history-svg').count()) === 2, 10);
+  let historyText = await historyDialog.innerText();
+  assert.ok(/Jetzt\s/.test(historyText) && historyText.includes('APY') && historyText.includes('TVL'), historyText);
+  assert.ok(historyText.includes('90 Tage'), 'Standard: 90 Tage');
+  await historyDialog.getByRole('button', { name: 'Alles' }).click();
+  historyText = await historyDialog.innerText();
+  assert.ok(historyText.includes('120 Tage'), historyText);
+  const svgBox = (await historyDialog.locator('.history-svg').first().boundingBox())!;
+  await page.mouse.click(svgBox.x + svgBox.width * 0.6, svgBox.y + svgBox.height / 2);
+  assert.ok(/2026: APY \d/.test(await historyDialog.locator('.history-readout').first().innerText()), 'Tag unter dem Finger');
+  await shot('13b-verlauf');
+  assert.ok(apiCalls.some((call) => call.url === 'https://yields.llama.fi/chart/btc-aero'), 'DefiLlama-Verlauf gefragt');
+  await historyDialog.getByRole('button', { name: 'Auf DefiLlama' }).click();
+  await until('Seite bei DefiLlama', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://defillama.com/yields/pool/btc-aero', 10);
+  await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
+  await page.getByRole('button', { name: 'LlamaSwap öffnen' }).click();
+  await until('LlamaSwap', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://swap.defillama.com/', 10);
+  await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
   // "Zum Pool": the pool's own page (DefiLlama's link), not the start page of aero.xyz
   await rows.first().getByRole('button', { name: 'Pool bei Aero öffnen' }).click();
   await until('Seite des Pools', async () => (await page.evaluate(() => (window as any).__browser)) === BTC_POOL_PAGE, 10);
@@ -1691,6 +1726,12 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   // the vault's own page from DefiLlama's details, outside the app's browser (no wallet site)
   await row.getByRole('button', { name: 'Vault bei Morpho öffnen' }).click();
   await until('Seite des Vaults geöffnet', async () => (await page.evaluate(() => (window as any).__opened)) === VAULT_PAGE, 10);
+  // history of the vault from DefiLlama
+  await row.getByRole('button', { name: 'Verlauf' }).click();
+  const vaultHistory = page.locator('.dialog', { hasText: 'Verlauf Steakhouse USDC' });
+  await until('Verlauf des Vaults', async () => (await vaultHistory.locator('.history-svg').count()) === 2, 10);
+  assert.ok(apiCalls.some((call) => call.url === 'https://yields.llama.fi/chart/vault-usdc'), 'Verlauf des Vaults gefragt');
+  await vaultHistory.getByRole('button', { name: 'Abbrechen' }).click();
   // the group "BTC" has none of them, "Stables" both
   await finder.locator('.segmented.vault-groups').getByRole('button', { name: 'BTC' }).click();
   await until('Gruppe BTC', async () => (await finder.locator('li.vault').count()) === 0, 10);
@@ -1757,6 +1798,38 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   assert.equal(JSON.parse(saved.myVaults!).length, 1, 'Vault bleibt unter „Meine Vaults“');
   await shot('29-vault-abgehoben');
   ok('Abheben: zu viel abgelehnt, 400 USDC abgehoben (Fingerabdruck/PIN), 600 USDC bleiben im Vault und unter „Meine Vaults“');
+
+  // a vault with a redemption delay after deposits (like IPOR Fusion): warned before, refused with the time, then fine
+  await (await (vault.connect(d.deployer) as Contract).setLock(3600)).wait();
+  await finder.locator('li.vault', { hasText: 'Steakhouse USDC' }).locator('.vault-deposit').click();
+  dialog = page.locator('.dialog', { hasText: 'Einzahlen · Steakhouse USDC' });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('100');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const locked = page.locator('.dialog', { hasText: 'In den Vault einzahlen?' });
+  await locked.waitFor();
+  assert.match(await locked.innerText(), /Abheben 1 h gesperrt|Abheben 60 min gesperrt|Abheben 1 Stunde gesperrt/, await locked.innerText());
+  await locked.getByRole('button', { name: 'Jetzt einzahlen' }).click();
+  await until('700 im Vault', async () => /700/.test(await mine.innerText().catch(() => '')), 60);
+  await mine.getByRole('button', { name: 'Abheben' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Abheben · Steakhouse USDC' });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('50');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await dialog.getByText(/sperrt das Abheben nach dem Einzahlen noch bis/).waitFor();
+  await shot('29b-vault-sperrfrist');
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+  await provider.send('evm_increaseTime', [3601]);
+  await provider.send('evm_mine', []);
+  await mine.getByRole('button', { name: 'Abheben' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Abheben · Steakhouse USDC' });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('50');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const after = page.locator('.dialog', { hasText: 'Aus dem Vault abheben?' });
+  await after.waitFor();
+  const usdcLocked = (await d.usdc.balanceOf(bot.address)) as bigint;
+  await after.getByRole('button', { name: 'Jetzt abheben' }).click();
+  await until('nach der Sperrfrist abgehoben', async () => ((await d.usdc.balanceOf(bot.address)) as bigint) - usdcLocked === usdc('50'), 60);
+  await (await (vault.connect(d.deployer) as Contract).setLock(0)).wait();
+  ok('Sperrfrist: vor dem Einzahlen gewarnt, Abheben in der Frist mit Uhrzeit abgelehnt, danach 50 USDC abgehoben');
 
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
 }

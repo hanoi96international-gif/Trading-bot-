@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   type YieldPool,
+  assetPair,
   betterPool,
+  betterPoolElsewhere,
   botDex,
   comparableApy,
   classify,
@@ -191,6 +193,16 @@ test('better pool for the same two tokens: same chain, bot-capable, clearly more
   assert.equal(betterPool(pools, { chainId: '8453', tokens: pair, dex: 'aero', tickSpacing: 100 })?.better.id, 'aero50');
   // the finder does not know the pool: nothing to compare with
   assert.equal(betterPool(pools, { chainId: '8453', tokens: pair, dex: 'aero', tickSpacing: 200 }), undefined);
+  // on another chain: the same assets (WETH = ETH, USDC.e = USDC), much more APR, enough TVL
+  assert.equal(assetPair(pools.find((pool) => pool.id === 'arb')!), 'ETH/USDC');
+  assert.equal(betterPoolElsewhere(pools, uni)?.better.id, 'arb');
+  assert.equal(betterPoolElsewhere(pools, uni, 1e12), undefined, 'zu wenig TVL');
+  const bridged = finderPools([
+    base({ pool: 'uni', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.3%', apy: 48, apyMean30d: 103, underlyingTokens: pair }),
+    base({ pool: 'poly', chain: 'Polygon', project: 'uniswap-v3', symbol: 'WETH-USDC.E', poolMeta: '0.05%', apy: 130, apyMean30d: 160, underlyingTokens: pair }),
+    base({ pool: 'avax', chain: 'Avalanche', project: 'uniswap-v3', symbol: 'WETH.E-USDT', poolMeta: '0.05%', apy: 900, apyMean30d: 900, underlyingTokens: pair }),
+  ]);
+  assert.equal(betterPoolElsewhere(bridged, uni)?.better.id, 'poly', 'USDC.e zählt als USDC, USDT nicht');
   // Uniswap V4 with native ETH (address 0 at DefiLlama) is the same pair as WETH/USDC; a hook pool is not for the bot
   const withV4 = pools;
   const v4 = finderPools([
