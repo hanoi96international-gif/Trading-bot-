@@ -501,7 +501,12 @@ async function until(what: string, check: () => Promise<boolean>, seconds = 120)
   while (!(await check())) {
     if (Date.now() - started > seconds * 1000) {
       await shot('fehler');
-      throw new Error(`Zeitüberschreitung: ${what}\n${await text()}`);
+      // the end of the app's log says why (it is stored in the fake storage of the page)
+      const log = (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ text?: string } | string>)
+        .slice(-25)
+        .map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
+        .join('\n');
+      throw new Error(`Zeitüberschreitung: ${what}\n${await text()}\n--- Protokoll ---\n${log}`);
     }
     await sleep(500);
   }

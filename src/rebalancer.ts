@@ -51,6 +51,7 @@ import {
   estimateSwap,
   humanPrice,
   isInRange,
+  liquidityForAmountsNumber,
   minimumAmounts,
   rangeFromPercent,
   rangeWidthPercent,
@@ -1601,14 +1602,33 @@ export class Rebalancer {
       return;
     }
     let expected: { amount0: bigint; amount1: bigint } | undefined;
+    const pool = await this.readPool(rb.pool);
+    if (
+      (amount0 > 0n || amount1 > 0n) &&
+      !(
+        liquidityForAmountsNumber(
+          Number(amount0),
+          Number(amount1),
+          sqrtPriceX96ToNumber(pool.sqrtPriceX96),
+          sqrtPriceAtTick(rb.tickLower!),
+          sqrtPriceAtTick(rb.tickUpper!),
+        ) >= 1
+      )
+    ) {
+      // one token missing while the price is in the range (fees of a staked position, a swap too small to be worth
+      // it): nothing fits, the position manager would refuse a deposit of zero liquidity
+      this.out.log('Für eine Einzahlung fehlt einer der beiden Token, die Beträge bleiben als Rest im Wallet.');
+      await this.keepAsLeftovers(rb);
+      return;
+    }
     if (amount0 > 0n || amount1 > 0n) {
       await this.ensureAllowance(rb, meta.token0, this.cfg.positionManager, amount0, 'Position-Manager');
       await this.ensureAllowance(rb, meta.token1, this.cfg.positionManager, amount1, 'Position-Manager');
       try {
         expected = await this.npm.increaseLiquidity.staticCall(params, { from: this.account });
       } catch (error) {
-        const pool = await this.readPool(rb.pool);
-        if (isInRange(pool.tick, rb.tickLower!, rb.tickUpper!)) throw error;
+        const now = await this.readPool(rb.pool);
+        if (isInRange(now.tick, rb.tickLower!, rb.tickUpper!)) throw error;
         // the price left the range meanwhile and the tokens do not fit: the rebalance will use them
         this.out.warn('Der Preis hat den Bereich verlassen, die Tokens bleiben für den Rebalance im Wallet.');
       }
@@ -1617,7 +1637,7 @@ export class Rebalancer {
       await this.keepAsLeftovers(rb);
       return;
     }
-    const mins = this.depositMins(expected, amount0, amount1, await this.readPool(rb.pool), rb.tickLower!, rb.tickUpper!);
+    const mins = this.depositMins(expected, amount0, amount1, pool, rb.tickLower!, rb.tickUpper!);
     params.amount0Min = mins.amount0;
     params.amount1Min = mins.amount1;
     const receipt = await this.send(
@@ -1672,7 +1692,11 @@ export class Rebalancer {
     );
     if (liquidity === 0n) {
       if (kind === 'mint') throw new Error('Die Tokens im Wallet reichen nicht für die neue Position.');
-      this.out.warn('Der Preis hat den Bereich verlassen, die Tokens bleiben für den Rebalance im Wallet.');
+      if (isInRange(pool.tick, rb.tickLower!, rb.tickUpper!)) {
+        this.out.log('Für eine Einzahlung fehlt einer der beiden Token, die Beträge bleiben als Rest im Wallet.');
+      } else {
+        this.out.warn('Der Preis hat den Bereich verlassen, die Tokens bleiben für den Rebalance im Wallet.');
+      }
       return false;
     }
     const expected = amountsForLiquidityExact(liquidity, pool.sqrtPriceX96, sqrtA, sqrtB, true);
@@ -2056,11 +2080,19 @@ export class Rebalancer {
     stakedElsewhere = false,
   ): Promise<boolean> {
     if (holder === this.account) return false;
-    // right after the wallet's own transaction (unstake, mint) a node that lags behind still shows the state
-    // before it: the position in the gauge or not there at all. Checked at the block of that transaction first.
+    // Right after the wallet's own transaction (unstake, mint) a node that lags behind still shows the state before
+    // it: the position in the gauge or not there at all. Asked again at the newest block, but never one before that
+    // transaction (a node that does not know the block fails, and the step is tried again shortly): that answer
+    // holds. The position may also have left the wallet after the transaction (sent away by hand).
     const pinned = this.chain.readTag;
-    if (pinned !== 'latest' && (await this.holderOf(tokenId, pinned)) === this.account) {
-      throw new LaggingNodeError(`Die Node kennt den Stand nach Block ${pinned} noch nicht.`);
+    if (pinned !== 'latest') {
+      const head = await this.chain.provider.getBlockNumber().catch((error: unknown) => {
+        if (isNoAnswer(error)) throw error;
+        return pinned;
+      });
+      const confirmed = await this.holderOf(tokenId, Math.max(head, pinned));
+      if (confirmed === this.account) throw new LaggingNodeError(`Die Node kennt den Stand nach Block ${pinned} noch nicht.`);
+      holder = confirmed;
     }
     this.state.leftover0 = (BigInt(this.state.leftover0) + BigInt(rb.budget0)).toString();
     this.state.leftover1 = (BigInt(this.state.leftover1) + BigInt(rb.budget1)).toString();

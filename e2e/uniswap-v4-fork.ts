@@ -132,7 +132,17 @@ const after = [await weth.balanceOf(bot.address), await usdc.balanceOf(bot.addre
 assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest WETH = Wallet-Änderung');
 assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest USDC = Wallet-Änderung');
 const gas = ethBefore - (await provider.getBalance(bot.address));
-assert.ok(gas >= 0n && gas < parseUnits('0.001', 18), `Gas-ETH nur für Gas (${gas})`);
+// 1.9.2 needed 0.00079 ETH here. Since 1.9.3 the mint keeps a margin for price moves (±0.05 %), which a ±2 % range
+// pays with about 2.5 % of the tokens: one increase more (about 0.0003 ETH at this fork's gas price), no approvals
+assert.ok(gas >= 0n && gas < parseUnits('0.0012', 18), `Gas-ETH nur für Gas (${gas})`);
+// USDC moved by each swap ("Getauscht: −0,227 WETH, +306,979 USDC"): a top-up may correct the ratio a little, but
+// no swap back and forth as in 1.9.2 (15 % too much, then back)
+const germanNumber = (text: string) => Number(text.replace(/\./g, '').replace(',', '.'));
+const usdcSwapped = [...output.matchAll(/Getauscht: .*?[+−]([\d.,]+) USDC/g)].map((match) => germanNumber(match[1]!));
+assert.ok(usdcSwapped.length >= 1 && usdcSwapped.length <= 2, `ein oder zwei Tausche (${usdcSwapped.length})`);
+if (usdcSwapped.length === 2) assert.ok(usdcSwapped[1]! < usdcSwapped[0]! * 0.02, `zweiter Tausch klein (${usdcSwapped.join(' / ')} USDC)`);
+const topUp = output.indexOf('Nicht alles hat gepasst');
+assert.ok(topUp < 0 || !output.slice(topUp).includes('für den Position-Manager freigeben'), 'Nachlegen ohne neue Freigabe für den Position-Manager');
 assert.ok(!output.includes('Quoter nicht verfügbar'));
 console.log(`\n✔ Base-Fork: Position #${id} -> #${next} im echten ETH/USDC-Pool, Adressen aus dexes.ts, Gas ${gas} wei`);
 process.exit(0);

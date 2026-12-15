@@ -54,8 +54,12 @@ aus dem Code hergeleitet. Gefundene Ursachen:
   lang), `nextNonce` (nie eine benutzte Nonce), `waitForBlock`, `Chain.caughtUp()` vor jedem Schritt und jedem Senden,
   `LaggingNodeError` (zählt als „keine Antwort“), „header/block not found“ als Knotenproblem. Auch in `tx.ts`,
   `wallet-home.ts`, `browser-wallet.ts` und den Guthaben im Trader.
-- Rebalancer: Guthaben, `ownerOf`, Liquidität am `readTag`; `abortIfGone` liest bei fremdem Besitzer am Block nach
-  und wirft sonst `LaggingNodeError`. `runRebalance` läuft in einem Zug durch alle Schritte (`RUN_BUDGET_MS` 6 min,
+- Rebalancer: Guthaben, `ownerOf`, Liquidität, Freigaben am `readTag`; `abortIfGone` liest bei fremdem Besitzer am
+  neuesten Block nach, aber nie vor `minBlock` (Szenario G: die Position wurde **nach** der eigenen Transaktion
+  weggeschickt, ein Nachlesen am alten Block hielte das für einen nachhinkenden Knoten), und wirft `LaggingNodeError`,
+  wenn sie dort noch der Wallet gehört. Fehlt beim Einzahlen einer der beiden Token, während der Preis im Bereich ist
+  (Gebühren einer gestakten Position, Tausch zu klein), bleibt der Betrag als Rest (`keepAsLeftovers`); vorher wäre
+  `increaseLiquidity` mit Liquidität 0 fünfmal gescheitert (App-Test „Entstaken per Schalter“). `runRebalance` läuft in einem Zug durch alle Schritte (`RUN_BUDGET_MS` 6 min,
   `MAX_ROUNDS` 40), Fehler werden nach 2/4/8/15 s im selben Lauf wiederholt. Eine offene Transaktion: `settlePending`
   wartet bis 60 s, dann endet der Lauf (andere Positionen kommen dran). Nach 5 Fehlern **Pause** 5/15/30/60 min
   (`retryAt`, `retryReason`, `failurePauses`) statt Anhalten; „Jetzt weiter“ in der App (`engine.resume`), die Engine
@@ -77,6 +81,12 @@ aus dem Code hergeleitet. Gefundene Ursachen:
   nach jeder Bestätigung 2,5 s lang Zustand vom Block davor (Lesen an späterem Block → „header not found“,
   `eth_blockNumber` aktuell), gestakte Position wird in einem Durchlauf rebalanced. Der V4-e2e nutzt einen echten
   `SendLock` im Wallet-Gerüst.
+
+- `e2e/uniswap-v4-fork.ts`: Gas-Grenze 0,0012 ETH (gemessen 0,00106–0,00107, 1.9.2: 0,00079; die Mehrkosten sind die
+  eine Nachlege-Einzahlung, siehe oben), dafür geprüft: höchstens zwei Tausche, ein zweiter unter 2 % des ersten
+  (gemessen 1,7–1,9 USDC zu 306–309 USDC; der erste Tausch trifft das Verhältnis im echten Pool auf ~1 %), Nachlegen
+  ohne neue Freigabe für den Position-Manager. `e2e/app-test.ts` gibt bei einer Zeitüberschreitung das Ende des
+  Protokolls der App aus.
 
 Tests für 1.9.3: siehe unten bei „Offen“ Punkt 1 und den Release-Commit.
 
