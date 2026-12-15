@@ -5,16 +5,18 @@ import {
   ALGEBRA_POSITION_MANAGER_ABI,
   ALGEBRA_QUOTER_ABI,
   ALGEBRA_ROUTER_ABI,
+  PHARAOH_POSITION_MANAGER_ABI,
+  PHARAOH_ROUTER_ABI,
   PANCAKE_ROUTER_ABI,
   UNISWAP_POSITION_MANAGER_ABI,
   UNISWAP_ROUTER_ABI,
 } from '../src/abis.ts';
 import { FeeGrowthReader } from '../src/apr.ts';
 import { PostRpcProvider } from '../src/app/platform.ts';
-import { AERO_ADAPTER, CAMELOT_V3_ADAPTER, PANCAKE_V3_ADAPTER, QUICKSWAP_V3_ADAPTER, UNISWAP_V3_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
+import { AERO_ADAPTER, CAMELOT_V3_ADAPTER, PANCAKE_V3_ADAPTER, PHARAOH_V3_ADAPTER, QUICKSWAP_V3_ADAPTER, UNISWAP_V3_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
 import { BOT_DEX_IDS, dexChainIds, dexContracts, onePoolPerPair } from '../src/dexes.ts';
 import { keyLabel } from '../src/app/trader.ts';
-import { findPool } from '../src/pools.ts';
+import { findPool, poolKeyOf } from '../src/pools.ts';
 
 const A = '0x00000000000000000000000000000000000000a1';
 const B = '0x00000000000000000000000000000000000000b2';
@@ -252,4 +254,57 @@ test('Algebra (QuickSwap V3, Camelot V3): one pool per pair, mint and swap witho
   } finally {
     provider.destroy();
   }
+});
+
+test('Pharaoh V3: tick spacing as key, mint without start price, Aero-style swap, PHAR claimed at the position manager', async () => {
+  assert.equal(dexAdapter('pharaoh-v3'), PHARAOH_V3_ADAPTER);
+  assert.ok(BOT_DEX_IDS.includes('pharaoh-v3'));
+  assert.deepEqual(dexChainIds('pharaoh-v3'), ['43114']);
+  assert.ok(!onePoolPerPair('pharaoh-v3') && PHARAOH_V3_ADAPTER.dynamicFee && !PHARAOH_V3_ADAPTER.gauges);
+  assert.equal(dexContracts('pharaoh-v3', '43114')!.rewardToken, '0x13A466998Ce03Db73aBc2d4DF3bBD845Ed1f28E7');
+  assert.equal(keyLabel('pharaoh-v3', 10), 'CL10');
+  assert.equal(PHARAOH_V3_ADAPTER.positionKey({ tickSpacing: 50n } as never), 50);
+  // only the tick spacings the factory has a fee for
+  const factory = { tickSpacingInitialFee: async (spacing: number) => (spacing === 10 || spacing === 100 ? 500n : 0n) };
+  assert.deepEqual(await PHARAOH_V3_ADAPTER.keys(factory as never), [10, 100]);
+
+  const mint = new Interface(PHARAOH_POSITION_MANAGER_ABI).parseTransaction({
+    data: PHARAOH_V3_ADAPTER.mintData({
+      token0: A,
+      token1: B,
+      key: 10,
+      tickLower: -120,
+      tickUpper: 60,
+      amount0Desired: 5n,
+      amount1Desired: 6n,
+      amount0Min: 1n,
+      amount1Min: 2n,
+      recipient: ME,
+      deadline: 1234n,
+    }),
+  })!;
+  // the selector seen in the deployed position manager (0x6d70c415)
+  assert.equal(mint.selector, '0x6d70c415');
+  assert.equal(mint.args[0].tickSpacing, 10n);
+  assert.equal(mint.args[0].deadline, 1234n);
+
+  const swap = new Interface(PHARAOH_ROUTER_ABI).parseTransaction({
+    data: PHARAOH_V3_ADAPTER.swapData({ tokenIn: A, tokenOut: B, key: 10, recipient: ME, deadline: 999n, amountIn: 10n, amountOutMinimum: 9n }),
+  })!;
+  assert.equal(swap.selector, '0xa026383e', 'the SwapRouter of Pharaoh (and Aero) takes the tick spacing and a deadline');
+  assert.equal(swap.args[0].tickSpacing, 10n);
+  assert.equal(swap.args[0].deadline, 999n);
+
+  const claim = new Interface(PHARAOH_POSITION_MANAGER_ABI).parseTransaction({ data: PHARAOH_V3_ADAPTER.positionRewards!.claimData(7n, [A]) })!;
+  assert.equal(claim.selector, '0xf5f8d365');
+  assert.equal(claim.args[0], 7n);
+  assert.deepEqual([...claim.args[1]].map((token: string) => token.toLowerCase()), [A]);
+
+  // DefiLlama's "CL 0.08%" names the fee of a Pharaoh pool, not a tick spacing
+  assert.deepEqual(poolKeyOf('CL 0.08%'), { fee: 800 });
+  // the finder knows the position's own pool only if the pair has one Pharaoh pool there
+  const one = [{ bot: 'pharaoh-v3', chainId: '43114', tokens: [A, B], fee: 800 }];
+  assert.ok(findPool(one as never, { dex: 'pharaoh-v3', chainId: '43114', tokens: [B, A], tickSpacing: 10 }));
+  const two = [...one, { bot: 'pharaoh-v3', chainId: '43114', tokens: [A, B], fee: 100 }];
+  assert.equal(findPool(two as never, { dex: 'pharaoh-v3', chainId: '43114', tokens: [A, B], tickSpacing: 10 }), undefined);
 });

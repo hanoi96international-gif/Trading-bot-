@@ -2374,7 +2374,9 @@ export class AppUi {
               ? 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und mit Hooks, die keine Beträge verändern dürfen (ab 1.11.0; Hooks mit solchen Rechten lehnt er ab). Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts.'
               : dex === 'quickswap-v3' || dex === 'camelot-v3'
                 ? `Kein Gauge: ${info.name}-Positionen verdienen Handelsgebühren. ${info.name} läuft auf Algebra: ein Pool je Paar mit wechselnder Gebühr, die sich nach der Schwankung richtet. Farming-Belohnungen (Incentives) holt der Bot nicht ab.`
-                : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.',
+                : dex === 'pharaoh-v3'
+                  ? 'Pharaoh läuft auf Ramses V3: Pools nach Tick-Spacing wie bei Aero, Gebühr wechselt. Den Großteil des Ertrags zahlt das Gauge als PHAR direkt an die Position, ohne Staken. Der Bot holt die PHAR bei jedem Rebalance und Compound ab und zahlt sie getauscht wieder ein. Andere Rewards des Gauges (z. B. xPHAR) holst du auf phar.gg.'
+                  : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.',
       ),
     );
   }
@@ -3669,7 +3671,11 @@ export class AppUi {
         h(
           'label',
           { class: 'field' },
-          dexInfo(slotDex(slot.settings)).gauges ? 'Auto-Compound (Gebühren bzw. AERO wieder einzahlen)' : 'Auto-Compound (Gebühren wieder einzahlen)',
+          dexInfo(slotDex(slot.settings)).gauges
+            ? 'Auto-Compound (Gebühren bzw. AERO wieder einzahlen)'
+            : dexInfo(slotDex(slot.settings)).positionRewards
+              ? `Auto-Compound (Gebühren und ${dexInfo(slotDex(slot.settings)).positionRewards} wieder einzahlen)`
+              : 'Auto-Compound (Gebühren wieder einzahlen)',
           compound,
         ),
         h(
@@ -4180,6 +4186,11 @@ function stakedRewards(view: PositionView): number | undefined {
   return view.rewards === undefined ? undefined : view.rewards + (view.rewardsLocked ?? 0);
 }
 
+/** The position earns the reward token: staked in a gauge, or paid by the gauge without staking (Pharaoh). */
+function earnsRewards(view: PositionView): boolean {
+  return view.staked || view.positionRewards === true;
+}
+
 /** "frei ab ca. 14:35": when the gauge pays out the rewards held back in its minimum stake time. */
 function lockedNote(view: PositionView): string | undefined {
   if (!(view.rewardsLocked && view.rewardsLocked > 0)) return undefined;
@@ -4194,7 +4205,7 @@ function valueOf(view: PositionView): { total: number; unit: string } {
   if (view.totalValue !== undefined && view.unit === unit) return { total: view.totalValue, unit };
   const worth = (amount0: number, amount1: number) => (usd ? amount0 * view.usd0! + amount1 * view.usd1! : amount0 * view.price + amount1);
   const all = stakedRewards(view);
-  const rewards = view.staked && usd && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
+  const rewards = earnsRewards(view) && usd && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
   const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
   return { total: worth(view.amount0, view.amount1) + worth(view.leftover0, view.leftover1) + fees + rewards, unit };
 }
@@ -4213,7 +4224,7 @@ function valueBlock(view: PositionView): HTMLElement {
   const rest = worth(view.leftover0, view.leftover1);
   const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
   const allRewards = stakedRewards(view);
-  const rewards = view.staked && usd && allRewards !== undefined && view.rewardUsd !== undefined ? allRewards * view.rewardUsd : undefined;
+  const rewards = earnsRewards(view) && usd && allRewards !== undefined && view.rewardUsd !== undefined ? allRewards * view.rewardUsd : undefined;
   const total = valueOf(view).total;
   const share = (value: number) => (total > 0 ? ` · ${percent((value / total) * 100)}` : '');
   const row = (label: string, value: string, detail: string, note?: string) =>
@@ -4251,6 +4262,14 @@ function valueBlock(view: PositionView): HTMLElement {
             lockedNote(view) && `${lockedNote(view)}: in der Mindest-Stakezeit des Gauges, vorher entstaken ließe sie verfallen`,
           )
         : row('Offene Gebühren', `${money(fees, unit)}${share(fees)}`, tokens(view.fees0, view.fees1)),
+      view.positionRewards
+        ? row(
+            'Offene Rewards',
+            rewards !== undefined ? `${money(rewards)}${share(rewards)}` : '–',
+            allRewards === undefined ? 'nicht lesbar' : `${amount(allRewards)} ${view.rewardSymbol ?? 'Rewards'}`,
+            'zahlt das Gauge direkt an die Position; der Bot holt sie beim Rebalance und Compound ab',
+          )
+        : null,
     ),
   );
 }
@@ -4271,6 +4290,17 @@ function openEarnings(view: PositionView): { label: string; value?: number; unit
     const locked = lockedNote(view);
     return { label: `${symbol}-Rewards`, value, unit: 'USD', detail: `${amount(all)} ${symbol}${locked ? ` · ${locked}` : ''}` };
   }
+  if (view.positionRewards) {
+    // Pharaoh: fees and the rewards the gauge pays the position, together (in dollars only)
+    const symbol = view.rewardSymbol ?? 'Rewards';
+    const label = `Gebühren und ${symbol}-Rewards`;
+    if (view.earningsUnknown || view.rewards === undefined) return { label, unit, detail: 'gerade nicht lesbar' };
+    const value =
+      usd && view.rewardUsd !== undefined
+        ? view.fees0 * view.usd0! + view.fees1 * view.usd1! + view.rewards * view.rewardUsd
+        : undefined;
+    return { label, value, unit: 'USD', detail: `${amount(view.rewards)} ${symbol} + ${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}` };
+  }
   if (view.earningsUnknown) return { label: 'Gebühren', unit, detail: 'gerade nicht lesbar' };
   const value = usd ? view.fees0 * view.usd0! + view.fees1 * view.usd1! : view.fees0 * view.price + view.fees1;
   return { label: 'Gebühren', value, unit, detail: `${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}` };
@@ -4283,7 +4313,7 @@ function rewardsHero(view: PositionView, chainId?: string): HTMLElement | null {
   return h(
     'div',
     { class: 'rewards-hero' },
-    view.staked && (tokenLogoUrl(view.rewardSymbol ?? 'AERO') || view.tokenAddresses?.[2])
+    earnsRewards(view) && (tokenLogoUrl(view.rewardSymbol ?? 'AERO') || view.tokenAddresses?.[2])
       ? tokenAvatar(view.rewardSymbol ?? 'AERO', chainId, view.tokenAddresses?.[2], undefined, false)
       : !view.staked
         ? pairLogos([view.token0, view.token1], 'small', chainId, view.tokenAddresses?.slice(0, 2))
@@ -4291,7 +4321,7 @@ function rewardsHero(view: PositionView, chainId?: string): HTMLElement | null {
     h(
       'div',
       { class: 'rewards-main' },
-      h('span', { class: 'label' }, view.staked ? `Offene ${open.label}` : 'Offene Gebühren'),
+      h('span', { class: 'label' }, view.staked || view.positionRewards ? `Offene ${open.label}` : 'Offene Gebühren'),
       h('span', { class: 'small' }, open.detail),
     ),
     h('strong', { class: 'rewards-value' }, open.value !== undefined ? money(open.value, open.unit) : '–'),
@@ -4329,7 +4359,7 @@ export function positionWorthUsd(view: PositionView): number | undefined {
   const worth = (amount0: number, amount1: number) => amount0 * view.usd0! + amount1 * view.usd1!;
   const fees = view.staked ? 0 : worth(view.fees0, view.fees1);
   const all = stakedRewards(view);
-  const rewards = view.staked && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
+  const rewards = earnsRewards(view) && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
   return worth(view.amount0, view.amount1) + fees + rewards;
 }
 

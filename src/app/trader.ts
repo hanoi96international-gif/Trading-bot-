@@ -5,8 +5,8 @@
 import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
-import { dexAdapter, isV3Style } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, onePoolPerPair } from '../dexes.ts';
+import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
+import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
 import {
   applySlippage,
   depositMinimums,
@@ -44,7 +44,6 @@ import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 export class TradeError extends Error {}
 
 const WETH_ABI = ['function deposit() payable', 'function withdraw(uint256 amount)'];
-const NPM_FACTORY_ABI = ['function factory() view returns (address)'];
 const NFT_APPROVE_ABI = ['function approve(address to, uint256 tokenId)'];
 const weth9 = new Interface(WETH_ABI);
 const erc20 = new Interface(ERC20_ABI);
@@ -460,7 +459,7 @@ export class Trader {
       try {
         const [code, address] = await Promise.all([
           provider.getCode(contracts.positionManager),
-          new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider).factory() as Promise<string>,
+          factoryOf(adapter, contracts.positionManager, provider),
         ]);
         if (code === '0x') return [];
         factory = new Contract(getAddress(address), adapter.factoryAbi, provider);
@@ -573,8 +572,8 @@ export class Trader {
     const { chainId, dex } = target;
     const provider = this.wallet.provider(chainId);
     const adapter = dexAdapter(dex);
-    const factory = new Contract(getAddress(await new Contract(positionManager, NPM_FACTORY_ABI, provider).factory()), adapter.factoryAbi, provider);
-    const wanted = adapter.onePoolPerPair ? 0 : dex === 'aero' ? target.tickSpacing : target.fee;
+    const factory = new Contract(await factoryOf(adapter, positionManager, provider), adapter.factoryAbi, provider);
+    const wanted = adapter.onePoolPerPair ? 0 : keyedByTickSpacing(dex) ? target.tickSpacing : target.fee;
     const keys = wanted !== undefined ? [wanted] : await adapter.keys(factory);
     // without a known key: the pool of the pair with the most liquidity
     const pools = await Promise.all(
@@ -1119,7 +1118,7 @@ export class Trader {
 /** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
 export function keyLabel(dex: DexId, key: number): string {
   if (onePoolPerPair(dex)) return 'dyn. Gebühr';
-  return dex === 'aero' ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
+  return keyedByTickSpacing(dex) ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
 }
 
 /** An amount typed by the user ("0,5" or "0.5") in units of the token; throws TradeError if it is none or not above 0. */

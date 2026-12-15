@@ -137,6 +137,7 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('curve')) return TOKEN_LOGOS.CRV;
   if (lower.startsWith('quickswap')) return protocolLogoUrl('quickswap');
   if (lower.startsWith('camelot')) return protocolLogoUrl('camelot');
+  if (lower.startsWith('pharaoh')) return protocolLogoUrl('pharaoh-exchange');
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

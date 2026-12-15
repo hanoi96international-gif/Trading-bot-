@@ -1,13 +1,14 @@
 {
-  "versionCode": 27,
-  "versionName": "1.11.2",
-  "apk": "aero-bot-1.11.2.apk",
-  "size": 2230903,
-  "sha256": "d7ff8c97579bd4ecb544105766cca346c241ce017c9b44ccf718bfd1bcd64c35",
+  "versionCode": 28,
+  "versionName": "1.12.0",
+  "apk": "aero-bot-1.12.0.apk",
+  "size": 2233327,
+  "sha256": "06ed54e2e1f21ba3ced8ccdccea5aedb52e68dc85e85213521963efb9e62d8a3",
   "minSdk": 26,
   "notes": [
-    "AERO-Rewards in der Mindest-Stakezeit: Die Karte zeigt jetzt den verdienten, noch gesperrten Betrag mit „frei ab ca. …“ statt 0 AERO.",
-    "Rebalance lässt Rewards seltener verfallen: Der Bot berücksichtigt, wie lange die letzten Positionen im Bereich blieben, und wartet bei kurzlebigen Positionen eher die Mindest-Stakezeit ab.",
-    "Compound wartet bei gestakten Positionen auf das Ende der Mindest-Stakezeit, statt sie als „keine Rewards“ zu überspringen; Protokoll nennt den Betrag, der verfallen würde."
+    "Pharaoh V3 auf Avalanche: Rebalance und Compound, PHAR-Rewards werden ohne Staken abgeholt, getauscht und wieder eingezahlt",
+    "Pool-Finder, Anlegen und Browser-Wallet (phar.gg) mit Pharaoh",
+    "Rewards-Tausch überspringt Pools ohne Liquidität",
+    "Keine Build-Warnungen mehr"
   ]
 }

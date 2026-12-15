@@ -3,7 +3,7 @@
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
 import { Contract, type JsonRpcApiProvider, Wallet, formatEther, getAddress, parseEther } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
-import { dexAdapter } from '../dex-adapter.ts';
+import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexInfo, isDexId } from '../dexes.ts';
 import { Chain, SendLock, describeError } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
@@ -763,7 +763,7 @@ export class Engine {
     }
     const adapter = dexAdapter(dex);
     const npm = new Contract(npmAddress, adapter.positionManagerAbi, provider);
-    const [balance, factoryAddress] = await Promise.all([npm.balanceOf(this.address), npm.factory()]);
+    const [balance, factoryAddress] = await Promise.all([npm.balanceOf(this.address), factoryOf(adapter, npmAddress, provider)]);
     const count = Number(balance);
     if (!count) return { found: [], complete: true };
     const factory = new Contract(getAddress(factoryAddress), adapter.factoryAbi, provider);

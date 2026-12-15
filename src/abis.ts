@@ -183,6 +183,56 @@ export const ALGEBRA_QUOTER_ABI = [
   'function quoteExactInputSingle(address tokenIn, address tokenOut, uint256 amountIn, uint160 limitSqrtPrice) returns (uint256 amountOut, uint16 fee)',
 ] as const;
 
+// Pharaoh V3 (Avalanche, phar.gg): a fork of Ramses V3, itself a Uniswap V3 fork with pools keyed by tick spacing
+// like Aero. The position manager has positions without nonce and operator, mint without a start price, deployer()
+// instead of factory(), and pays the gauge's rewards of a position with getReward (no staking: the rewards accrue to
+// the position in the wallet). Router and QuoterV2 take the tick spacing. Selectors checked against the deployed
+// bytecode (December 2026), addresses from github.com/PharaohExchange/pharaoh-docs-main (contract-addresses).
+
+export const PHARAOH_POSITION_MANAGER_ABI = [
+  'function deployer() view returns (address)',
+  'function ownerOf(uint256 tokenId) view returns (address)',
+  'function balanceOf(address owner) view returns (uint256)',
+  'function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)',
+  'function getApproved(uint256 tokenId) view returns (address)',
+  'function approve(address to, uint256 tokenId)',
+  'function positions(uint256 tokenId) view returns (address token0, address token1, int24 tickSpacing, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)',
+  'function mint((address token0, address token1, int24 tickSpacing, int24 tickLower, int24 tickUpper, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, address recipient, uint256 deadline) params) payable returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)',
+  'function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)',
+  'function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)',
+  'function increaseLiquidity((uint256 tokenId, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint128 liquidity, uint256 amount0, uint256 amount1)',
+  'function getReward(uint256 tokenId, address[] tokens)',
+  'function multicall(bytes[] data) payable returns (bytes[] results)',
+] as const;
+
+/** The pool deployer (deployer() of position manager and router) knows its factory. */
+export const PHARAOH_DEPLOYER_ABI = ['function RamsesV3Factory() view returns (address)'] as const;
+
+export const PHARAOH_FACTORY_ABI = [
+  'function getPool(address tokenA, address tokenB, int24 tickSpacing) view returns (address)',
+  'function tickSpacingInitialFee(int24 tickSpacing) view returns (uint24)',
+  'function voter() view returns (address)',
+] as const;
+
+/** Tick spacings a Pharaoh factory may know (tickSpacingInitialFee > 0 marks the enabled ones). */
+export const PHARAOH_TICK_SPACINGS = [1, 5, 10, 50, 100, 200] as const;
+
+export const PHARAOH_VOTER_ABI = ['function gaugeForPool(address pool) view returns (address)'] as const;
+
+export const PHARAOH_GAUGE_ABI = [
+  'function earned(address token, uint256 tokenId) view returns (uint256)',
+  'function getRewardTokens() view returns (address[])',
+] as const;
+
+export const PHARAOH_ROUTER_ABI = [
+  'function deployer() view returns (address)',
+  'function exactInputSingle((address tokenIn, address tokenOut, int24 tickSpacing, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)',
+] as const;
+
+export const PHARAOH_QUOTER_ABI = [
+  'function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, int24 tickSpacing, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)',
+] as const;
+
 // Uniswap V4 (github.com/Uniswap/v4-core 1.0.2, v4-periphery 1.0.3, universal-router 2.0.0, permit2): one
 // PoolManager holds all pools, keyed by their PoolKey; positions are NFTs of the PositionManager, changed with
 // modifyLiquidities (a list of actions); StateView reads the pools, V4Quoter quotes, the UniversalRouter swaps

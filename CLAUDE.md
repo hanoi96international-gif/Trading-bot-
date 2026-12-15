@@ -29,12 +29,12 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.11.2)
+## Stand und offene Punkte (15.12.2026, Version 1.12.0)
 
-**1.11.2** (versionCode 27) ist das aktuelle Release auf `main` (Commit 60d1a21). Danach kamen auf `main` nur
-Commits **ohne neue Version**: efb8a22 („Warnungen beheben“, nur Java-Code) und diese Übergabe.
-`release/version.json` zeigt weiter 1.11.2, die installierten Apps bekommen kein Update; das nächste Release nimmt
-die Änderungen mit. Alles ist gepusht. **Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
+**1.12.0** (versionCode 28) ist das aktuelle Release auf `main`. Es enthält efb8a22 („Warnungen beheben“) und
+**Pharaoh V3** (Session „Weiter mit der Übergabe“, siehe unten; der Nutzer hat danach den Keystore hochgeladen). Davor
+1.11.2 (versionCode 27, Commit 60d1a21). Alles ist gepusht. **Vor jedem Push auf main prüfen, ob main weitergelaufen
+ist** (`git merge-base --is-ancestor origin/main HEAD`).
 
 Verlauf dieser Session: 1.11.0 („Alles was offen ist umsetzen“), 1.11.1 (Rebalance hing im Hintergrund), 1.11.2
 (Frage mit Screenshot einer gestakten Aero-Position, volatiles Paar auf Base, ±1,5 %, frisch rebalanced: „Warum keine
@@ -91,15 +91,72 @@ Auftrag „Warnungen beheben“: `lintRelease` meldet **0 Warnungen**, `javac -X
 - Geprüft: `assembleRelease`/`lintRelease` mit `-Xlint:all` (Init-Skript `xlint.gradle`, siehe „Umgebung
   einrichten“). Die übrigen Tests nicht erneut (nur Java-Code ohne Verhaltensänderung).
 
-### Offen nach 1.11.2
+### Pharaoh V3 (Release 1.12.0)
+
+Auftrag „Weiter mit der Übergabe“: Punkt 3 der Liste „Offen, in dieser Reihenfolge“ (weitere DEXe), zuerst Pharaoh
+V3 (Avalanche, größter Kandidat bei DefiLlama, 11 Mio. $). Adressen aus `github.com/PharaohExchange/pharaoh-docs-main`
+(`src/app/pages/contract-addresses/page.md`), alles on-chain geprüft:
+
+- Position-Manager `0x0B44…4F39`, SwapRouter `0xc8B8…915c`, QuoterV2 `0xB729…2138`, Pool-Deployer `0x6a41…66f9`
+  (`RamsesV3Factory()` → Factory `0xAE6E…7D0d`), Voter `0x922b…2Aa7`, PHAR `0x13A4…28E7`, xPHAR `0xE816…6B9A`.
+- Ramses-V3-Fork: Pools nach **Tick-Spacing** (`getPool(a, b, tickSpacing)`, freigeschaltet laut
+  `tickSpacingInitialFee` > 0: 1, 5, 10, 50, 100, 200), **dynamische Gebühr** (`fee()`, z. B. 700 = 0,07 %).
+  `positions` mit 10 Feldern (ohne nonce/operator, mit tickSpacing), `mint` mit 11 Feldern (wie Aero ohne
+  sqrtPriceX96). Router und QuoterV2 mit Aeros Strukturen (`exactInputSingle` mit tickSpacing und deadline,
+  `quoteExactInputSingle((tokenIn, tokenOut, amountIn, tickSpacing, sqrtPriceLimitX96))` mit Preis danach).
+- **Kein `factory()`** an Position-Manager und Router: `adapter.factoryOf` (über `deployer()` →
+  `RamsesV3Factory()`); überall `factoryOf(adapter, npm, provider)` aus `dex-adapter.ts` statt `npm.factory()`
+  (Rebalancer, Engine, Trader, Wallet-Preise).
+- **Rewards ohne Staken:** Das Gauge (`voter.gaugeForPool(pool)`, Voter aus `factory.voter()`) zahlt PHAR an die
+  Position; `gauge.earned(token, tokenId)`, abholen mit `NPM.getReward(tokenId, [PHAR])` durch den Besitzer.
+  `DexAdapter.positionRewards`, `DexInfo.positionRewards` („PHAR“), `DexContracts.rewardToken`. Rebalancer:
+  `claimCall` hängt `getReward` an den Multicall von withdraw (Rebalance) bzw. collect (Compound, dann ebenfalls
+  Multicall), `takeRewards` (gemeinsam mit dem Entstaken bei Aero) bucht PHAR als `rewardAmount` → `swapReward`.
+  Ansicht: `PositionView.positionRewards`, `rewards` aus `earned`; Karte, Kurzliste, Summe, Wert und Gesamtguthaben
+  zählen Gebühren **und** PHAR (`earnsRewards` in `ui.ts`). Compound zählt PHAR mit (Wert und „nichts zu tun“).
+  APR an der Position nur Gebühren (fast 0, Gebühren gehen an die Voter) mit Hinweis auf den Pool-Finder.
+- `rewardRoute` überspringt Pools ohne aktive Liquidität (`liquidity()` 0) und warnt bei abgelehnten Kandidaten
+  nicht mehr („Quoter nicht verfügbar“). Gefunden auf dem Fork: Von den PHAR-Pools hat nur PHAR/WAVAX CL5
+  Liquidität, die leeren lassen den Quoter alle Ticks durchwandern (am echten Netz „Unexpected error“ bzw. ohne
+  Revert-Daten, auf dem Fork tausende Speicherzugriffe → Zeitüberschreitung). Gilt auch für AERO.
+- `keyedByTickSpacing(dex)` (`dexes.ts`): Aero und Pharaoh (`keyLabel` „CL10“, Trader `locateV3`, `fork-anlegen`).
+  `DexAdapter.dynamicFee` (Algebra, Pharaoh) statt `onePoolPerPair` für die Anzeige der Gebühr.
+- Pool-Finder: `pharaoh-v3` in `BOT_SLUGS`. DefiLlamas `poolMeta` „CL 0.08%“ nennt nur die Gebühr: `poolKeyOf` liest
+  „CL 0“ nicht mehr als Tick-Spacing; `findPool` ordnet eine Pharaoh-Position nur zu, wenn das Paar genau einen
+  Pharaoh-Pool im Finder hat. „Im Bot anlegen“ aus dem Finder nimmt den Pool des Paars mit der meisten Liquidität.
+- Browser mit Wallet: `www.phar.gg`, `phar.gg` (`BrowserPane.java`, `browser-wallet.ts`). Logo über DefiLlama
+  (`pharaoh-exchange`). Wallet-Preise auf Avalanche auch aus Pharaoh-Pools. Rechner-Bot `DEX=pharaoh-v3`.
+- Texte: Schritt „Rewards tauschen“ (vorher „AERO-Rewards tauschen“), „PHAR getauscht“, Startzeile „dynamische
+  Gebühr (gerade …)“.
+- Gradle-Wrapper 8.14.3 → **8.14.9** (Lint meldete `AndroidGradlePluginVersion`; Prüfsumme der Distribution
+  geprüft, Build damit grün). In der Sandbox liegt nur `/opt/gradle-8.14.3`; 8.14.9 lässt sich von
+  services.gradle.org laden (`gradle-8.14.9-bin.zip`, ins Scratchpad entpacken).
+
+Tests (alle grün): `npm test` (183, neu: Pharaoh im `dex-adapter.test.ts`, phar.gg im `browser-wallet.test.ts`),
+`tsc`, `npm run e2e` (A–I, S, T, L), `e2e:uniswap`, `e2e:pancake`, `e2e:sushi` (U1–U4), `e2e:uniswap-v4` (V1–V6),
+`npm run test:app`, `assembleRelease`/`lintRelease` mit `-Xlint:all` (0 Lint-Hinweise, 0 javac-Warnungen); für
+1.12.0 signiert, Zertifikat geprüft, `e2e` und `test:app` auf dem Endstand erneut grün. **Neu `npm run e2e:pharaoh-fork`** (Avalanche-Fork, Port 8554, echte Verträge): enge
+Position im WAVAX/USDC-Pool CL10, eine Stunde `evm_increaseTime` → ~400 PHAR offen, großer Verkauf schiebt den Preis
+raus, der Bot zieht ab und holt die PHAR in **einer** Transaktion, tauscht sie (PHAR/WAVAX CL5), legt neu an; geprüft:
+`earned` der alten Position 0, kein PHAR im Wallet, Rest = Wallet-Änderung. `FORK_CHAIN=43114 npm run fork:anlegen`
+mit Pharaoh (300 USDC, Rest 0,11 USDC; `swapIn` 160, sonst reicht das USDC nicht für beide DEXe). Fork-Hinweis:
+publicnode und `api.avax.network` antworten mal mit Zeitüberschreitung bzw. Cloudflare-Seite; neu starten hilft.
+Nicht am Gerät und nicht mit einer echten Position geprüft. Pharaoh-ABIs stehen nicht im ABI-Snapshot (keine
+Kompilate); Selektoren gegen den Bytecode geprüft (`mint` 0x6d70c415, `getReward` 0xf5f8d365, Router 0xa026383e).
+
+### Offen nach 1.12.0
 
 0. **Am Handy prüfen (nur der Nutzer):** Karte zeigt nach einem Rebalance „frei ab …“ statt 0 AERO; Protokoll auf
    „Mindest-Stakezeit … Warten kostet weniger“ bzw. „verfallen beim Rebalance (ca. … AERO)“ achten. Dem Nutzer wurde
    eine breitere Range für das volatile Paar empfohlen (±3 % oder mehr; ±1,5 % hält dort oft keine 50 min).
 1. Aus 1.11.1: Rebalance mit gesperrtem Bildschirm; Protokoll auf „Prüflauf kam seit … nicht weiter“ und „pausiert
    bis …“ achten; ein Protokoll eines Hängers auswerten.
-2. Beim nächsten Release kommt efb8a22 (Warnungen) mit; vorher wie immer alle Tests.
-3. Weiter mit der Liste „Offen, in dieser Reihenfolge“ (unter 1.11.0), sie gilt unverändert.
+2. **1.12.0 am Handy prüfen** (nur der Nutzer, Release ist draußen): Pharaoh-Position anlegen (Pool-Finder oder phar.gg), Karte zeigt „Offene
+   Gebühren und PHAR-Rewards“, Rebalance holt die PHAR ab („PHAR-Rewards erhalten“, „PHAR getauscht“).
+3. Weiter mit der Liste „Offen, in dieser Reihenfolge“ (unter 1.11.0); Pharaoh aus Punkt 3 ist erledigt.
+4. Pharaoh weiter (optional): APR der PHAR-Rewards an der Position messen (heute nur Gebühren, Hinweis auf den
+   Pool-Finder); andere Reward-Token des Gauges (xPHAR, Anreize in WAVAX/USDC/sAVAX …) abholen; den Pool im Finder
+   über die Adresse zuordnen statt nur über das Paar.
 
 ### Inhalt von 1.11.1 (Hintergrund)
 
@@ -218,9 +275,7 @@ des Nutzers auf die Rückfrage in allen drei Deutungen umgesetzt (Verlauf, defil
    1.10.0 Vaults, „Zum Pool“, Uniswap V3 auf Robinhood Chain; aus 1.9.x Rebalance-Protokoll, V4, Multicall.
 2. **Relay-Schlüssel vor dem 23.2.2027** (nur der Nutzer): bei relay.link beantragen, unter Optionen → „Bridge
    (Relay)“ eintragen. `/quote/v3` ist nur mit dem Fixture-Format getestet.
-3. **Weitere DEXe:** Pharaoh V3 (Avalanche, 11 Mio. $; Erträge fast nur Rewards, `apyBase` ≈ 0, NPM ohne
-   `factory()` (`deployer()`), `positions` ohne nonce/operator, Pools nach Tick-Spacing wie Aero/Ramses, Quoter
-   unbekannt, Router vermutlich `0xc8b8…915c`); Thena Integral (BSC) und andere Algebra-Integral-DEXe (`positions`
+3. **Weitere DEXe:** ~~Pharaoh V3~~ (erledigt, siehe oben); Thena Integral (BSC) und andere Algebra-Integral-DEXe (`positions`
    und `mint` mit `deployer`, Plugins); Blackhole CLMM; Trader Joe (Liquidity Book, ganz anderes Modell);
    Aerodrome/Velodrome alt. Farming-Rewards von QuickSwap/Camelot holt der Bot nicht ab.
 4. **Uniswap V4 weiter:** ETH/WETH-Pools, Permit2-Signaturen statt Freigabe-Transaktionen, Positionssuche über einen
@@ -801,6 +856,7 @@ PATH=$S/tools:$PATH npm run e2e:uniswap-v4   # Uniswap V4 mit echten Artefakten 
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:uniswap-v4-fork   # Base-Fork, Port 8552
 FORK_CHAIN=8453 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:anlegen  # Fork: Anlegen je DEX (8453, 56, 137, 43114, 4663, 130)
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:vaults   # Base-Fork: Vaults
+NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:pharaoh-fork   # Avalanche-Fork: Pharaoh mit PHAR (Port 8554)
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
 cd android && /opt/gradle-8.14.3/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
 # Warnungen: android/app/build/reports/lint-results-release.xml muss ohne <issue sein (Stand: 0); javac-Warnungen
@@ -834,8 +890,10 @@ Release:
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
 - `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3
-  und Camelot V3 auf Algebra), ihre Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` = was der Bot verwalten
-  kann, `isV3Style(dex)` = Pool-Vertrag und V3-Router, `onePoolPerPair(dex)` = Algebra. Pools und Factory **nur über
+  und Camelot V3 auf Algebra, Pharaoh V3 auf Ramses V3), ihre Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` =
+  was der Bot verwalten kann, `isV3Style(dex)` = Pool-Vertrag und V3-Router, `onePoolPerPair(dex)` = Algebra,
+  `keyedByTickSpacing(dex)` = Aero und Pharaoh, `factoryOf(adapter, …)` = Factory eines Position-Managers/Routers,
+  `adapter.positionRewards` = Rewards ohne Staken (Pharaoh). Pools und Factory **nur über
   `adapter.poolOf`/`adapter.pool`** lesen (Algebra hat `poolByPair` und `globalState`). Slots mit `dex` (Id
   `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
 - `src/gauge-rewards.ts`: AERO einer gestakten Position ohne die Strafe der Mindest-Stakezeit (`grossRewards`) und
@@ -885,7 +943,7 @@ Release:
 - **Pool-Finder-Selektoren:** Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips
   `.tag-chips` (aria-label = Name, auch „Favoriten“).
 - **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`, wirft bei unbekannten; `poolOf`,
-  `pool`, Quote mit Preis danach), `pools.ts` (`BOT_SLUGS`), `logos.ts` (`dexLogoUrl`), Text im Reiter DEXe (`ui.ts` `dexCard`),
+  `pool`, Quote mit Preis danach, `factoryOf` ohne `factory()` am Position-Manager), `pools.ts` (`BOT_SLUGS`), `logos.ts` (`dexLogoUrl`), Text im Reiter DEXe (`ui.ts` `dexCard`),
   `settings.ts` (`testContracts`), `config.ts` (Liste der DEXe des Rechner-Bots), Browser-Freigabe
   (`BrowserPane.java`, `browser-wallet.ts`), e2e-Test. Vorher Router-Typ on-chain prüfen (SwapRouter02 hat
   `factoryV2()`, der alte nicht).

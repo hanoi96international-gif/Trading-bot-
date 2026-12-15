@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
-import { type DexId, dexContracts } from '../src/dexes.ts';
+import { type DexId, dexContracts, keyedByTickSpacing } from '../src/dexes.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
@@ -82,8 +82,12 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     wrapped: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7',
     stable: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E',
     stableSymbol: 'USDC',
-    swapIn: '80',
-    targets: [{ dex: 'uniswap-v3', keys: [500, 3000, 100] }],
+    swapIn: '160',
+    targets: [
+      { dex: 'uniswap-v3', keys: [500, 3000, 100] },
+      // Pharaoh: pools keyed by tick spacing like Aero
+      { dex: 'pharaoh-v3', keys: [10, 5, 50] },
+    ],
   },
   // Robinhood Chain: tokenized stocks against USDG (Global Dollar); Uniswap V3 has no WETH/USDG pool of size there
   '4663': {
@@ -192,7 +196,9 @@ for (const { dex, keys, other } of targets) {
   for (const key of keys) {
     try {
       const tokens: [string, string] = [getAddress(other ?? WRAPPED), STABLE];
-      const found = await trader.poolInfo(dex === 'aero' ? { chainId: CHAIN_ID, dex, tokens, tickSpacing: key } : { chainId: CHAIN_ID, dex, tokens, fee: key });
+      const found = await trader.poolInfo(
+        keyedByTickSpacing(dex) ? { chainId: CHAIN_ID, dex, tokens, tickSpacing: key } : { chainId: CHAIN_ID, dex, tokens, fee: key },
+      );
       const stableIs0 = getAddress(found.token0.address) === getAddress(STABLE);
       plan = await trader.planCreate({
         info: found,

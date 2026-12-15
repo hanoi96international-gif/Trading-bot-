@@ -41,7 +41,7 @@ import {
   liquidityUnitValue,
 } from './apr.ts';
 import { type Config, ConfigError } from './config.ts';
-import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter } from './dex-adapter.ts';
+import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
 import { PERMIT2, dexContracts } from './dexes.ts';
 import { PENALTY_SAMPLES, REBALANCE_SECONDS, grossRewards, penaltyWaitPaysOff } from './gauge-rewards.ts';
 import {
@@ -159,7 +159,7 @@ export const STEP_NAMES: Record<Step, string> = {
   unstake: 'aus dem Gauge holen',
   withdraw: 'Liquidität abziehen',
   collect: 'Gebühren einsammeln',
-  swapReward: 'AERO-Rewards tauschen',
+  swapReward: 'Rewards tauschen',
   swap: 'tauschen',
   mint: 'neue Position anlegen',
   increase: 'in die Position einzahlen',
@@ -258,6 +258,8 @@ export interface PositionView {
   feeTier?: number;
   /** The fee changes (Algebra): feeTier is the current one. */
   dynamicFee?: boolean;
+  /** The gauge pays the position itself, without staking (Pharaoh): open fees and rewards both count. */
+  positionRewards?: boolean;
   amount0: number;
   amount1: number;
   /** Trading fees not collected yet (unstaked positions). */
@@ -416,6 +418,8 @@ export class Rebalancer {
   private aprReader?: AprReader;
   private feeReader?: FeeGrowthReader;
   private keyList?: number[];
+  /** Pharaoh: the gauge of a pool that pays its positions (ZeroAddress: none), asked once per pool. */
+  private rewardGauges = new Map<string, Promise<string>>();
   private readonly dex: DexAdapter;
   /** Uniswap V4: its contracts and calls (positions, pools and swaps work differently from the V3-style DEXes). */
   private readonly v4?: UniswapV4;
@@ -498,8 +502,8 @@ export class Rebalancer {
     // all three at once; the answers are looked at in the old order (no position manager comes first)
     const [code, npmFactory, routerFactory] = await Promise.allSettled([
       provider.getCode(this.cfg.positionManager),
-      this.npm.factory() as Promise<string>,
-      this.router.factory() as Promise<string>,
+      factoryOf(this.dex, this.cfg.positionManager, provider),
+      factoryOf(this.dex, this.cfg.swapRouter, provider),
     ]);
     if (code.status === 'rejected') throw code.reason;
     if (code.value === '0x') {
@@ -623,7 +627,7 @@ export class Rebalancer {
       `Position #${position.tokenId}: ${meta.token0.symbol}/${meta.token1.symbol}, ` +
         (this.dex.gauges
           ? `Tick-Spacing ${meta.tickSpacing}, ${position.staked ? 'im Gauge gestaked' : 'nicht gestaked'}`
-          : this.dex.onePoolPerPair
+          : this.dex.dynamicFee
             ? `dynamische Gebühr (gerade ${formatNumber(pool.fee / 10_000)} %), Tick-Spacing ${meta.tickSpacing}`
             : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %, Tick-Spacing ${meta.tickSpacing}`),
     );
@@ -993,13 +997,15 @@ export class Rebalancer {
     }
     const nothing =
       !leftovers &&
-      (position.staked ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0) : !(view.fees0 > 0 || view.fees1 > 0));
+      (position.staked
+        ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0)
+        : !(view.fees0 > 0 || view.fees1 > 0 || (this.dex.positionRewards !== undefined && (view.rewards ?? 0) > 0)));
     if (nothing) {
       this.compoundRequested = false;
       this.state.lastCompoundAt = now;
       this.save();
       this.out.log(
-        `Compound: ${position.staked ? 'keine AERO-Rewards' : 'keine Gebühren'} zum Einzahlen, nächster Versuch in ` +
+        `Compound: ${position.staked ? 'keine AERO-Rewards' : this.dex.positionRewards ? `keine Gebühren und ${this.dex.positionRewards.symbol}-Rewards` : 'keine Gebühren'} zum Einzahlen, nächster Versuch in ` +
           `${formatNumber(this.cfg.compoundHours)} h.`,
       );
       return false;
@@ -1066,6 +1072,12 @@ export class Rebalancer {
       value += (view.rewards ?? 0) * usd;
     } else {
       value += view.fees0 * usd0 + view.fees1 * usd1;
+      if (this.dex.positionRewards && (view.rewards ?? 0) > 0) {
+        const reward = this.rewardTokenAddress();
+        const usd = reward ? await oracle.usd(getAddress(reward)).catch(() => undefined) : undefined;
+        if (usd === undefined) return undefined;
+        value += view.rewards! * usd;
+      }
     }
     const baseFee = await this.chain.baseFee();
     const units = position.staked ? COMPOUND_GAS_STAKED : COMPOUND_GAS_UNSTAKED;
@@ -1076,9 +1088,12 @@ export class Rebalancer {
   private async compound(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {
     const manual = this.compoundRequested;
     const view = this.view!;
+    const fees = `Gebühren ${formatTokens(view.fees0)} ${meta.token0.symbol} und ${formatTokens(view.fees1)} ${meta.token1.symbol}`;
     const earned = position.staked
       ? `${formatTokens(view.rewards ?? 0)} ${view.rewardSymbol ?? 'AERO'}-Rewards`
-      : `Gebühren ${formatTokens(view.fees0)} ${meta.token0.symbol} und ${formatTokens(view.fees1)} ${meta.token1.symbol}`;
+      : this.dex.positionRewards && (view.rewards ?? 0) > 0
+        ? `${fees}, ${formatTokens(view.rewards!)} ${view.rewardSymbol ?? this.dex.positionRewards.symbol}-Rewards`
+        : fees;
     const left0 = BigInt(this.state.leftover0);
     const left1 = BigInt(this.state.leftover1);
     const what =
@@ -1337,7 +1352,13 @@ export class Rebalancer {
         { tokenId, recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
       ]),
     );
-    const receipt = await this.send(rb, 'withdraw', 'Liquidität abziehen und Gebühren einsammeln', {
+    // Pharaoh: the position's rewards come with it (the old position stays as an empty NFT, so nothing is lost)
+    const claim = await this.claimCall(rb.pool, tokenId);
+    if (claim) calls.push(claim);
+    const label = claim
+      ? `Liquidität abziehen, Gebühren und ${this.dex.positionRewards!.symbol}-Rewards einsammeln`
+      : 'Liquidität abziehen und Gebühren einsammeln';
+    const receipt = await this.send(rb, 'withdraw', label, {
       to: this.cfg.positionManager,
       data: npmIface.encodeFunctionData('multicall', [calls]),
     });
@@ -1400,11 +1421,13 @@ export class Rebalancer {
       await this.complete(rb, 'collect', receipt);
       return;
     }
-    const receipt = await this.send(rb, 'collect', 'Gebühren einsammeln', {
+    const collect = npmIface.encodeFunctionData('collect', [
+      { tokenId: BigInt(rb.oldTokenId), recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
+    ]);
+    const claim = await this.claimCall(rb.pool, BigInt(rb.oldTokenId));
+    const receipt = await this.send(rb, 'collect', claim ? `Gebühren und ${this.dex.positionRewards!.symbol}-Rewards einsammeln` : 'Gebühren einsammeln', {
       to: this.cfg.positionManager,
-      data: npmIface.encodeFunctionData('collect', [
-        { tokenId: BigInt(rb.oldTokenId), recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
-      ]),
+      data: claim ? npmIface.encodeFunctionData('multicall', [[collect, claim]]) : collect,
     });
     await this.complete(rb, 'collect', receipt);
   }
@@ -1834,16 +1857,7 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         rb.budget0 = (BigInt(rb.budget0) + netTokenFlow(receipt, token0, this.account, this.flowSource(rb))).toString();
         rb.budget1 = (BigInt(rb.budget1) + netTokenFlow(receipt, token1, this.account, this.flowSource(rb))).toString();
-        for (const [token, amount] of incomingTransfers(receipt, this.account, [rb.pool])) {
-          this.state.rewardToken = token;
-          if (token === token0) rb.budget0 = (BigInt(rb.budget0) + amount).toString();
-          else if (token === token1) rb.budget1 = (BigInt(rb.budget1) + amount).toString();
-          else {
-            rb.rewardToken = token;
-            rb.rewardAmount = (BigInt(rb.rewardAmount ?? '0') + amount).toString();
-            this.out.log(`AERO-Rewards erhalten: ${this.fmt(amount, await this.tokenInfo(token))}`);
-          }
-        }
+        await this.takeRewards(rb, receipt, token0, token1);
         rb.step = rb.kind === 'compound' ? (rb.rewardAmount ? 'swapReward' : 'swap') : 'withdraw';
         break;
       }
@@ -1852,6 +1866,7 @@ export class Rebalancer {
         const got1 = netTokenFlow(receipt, token1, this.account, this.flowSource(rb));
         const balances = await this.balances(meta);
         rb.pendingTx = undefined;
+        if (this.dex.positionRewards) await this.takeRewards(rb, receipt, token0, token1);
         this.addWithdrawn(rb, got0, got1, balances);
         this.out.log(`Abgezogen: ${this.fmt(got0, meta.token0)} und ${this.fmt(got1, meta.token1)}`);
         return;
@@ -1862,8 +1877,9 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         rb.budget0 = (BigInt(rb.budget0) + got0).toString();
         rb.budget1 = (BigInt(rb.budget1) + got1).toString();
-        rb.step = 'swap';
         this.out.log(`Gebühren eingesammelt: ${this.fmt(got0, meta.token0)} und ${this.fmt(got1, meta.token1)}`);
+        if (this.dex.positionRewards) await this.takeRewards(rb, receipt, token0, token1);
+        rb.step = rb.rewardAmount ? 'swapReward' : 'swap';
         break;
       }
       case 'swapReward': {
@@ -1874,7 +1890,7 @@ export class Rebalancer {
         rb.budget1 = (BigInt(rb.budget1) + max0(delta1)).toString();
         rb.rewardAmount = undefined;
         rb.step = 'swap';
-        this.out.log(`AERO getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
+        this.out.log(`${this.dex.positionRewards?.symbol ?? 'AERO'} getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
         break;
       }
       case 'swap': {
@@ -2637,7 +2653,14 @@ export class Rebalancer {
         keys.map(async (key) => {
           const address = await this.dex.poolOf(this.factory!, reward.address, tokenOut.address, key);
           if (address === ZeroAddress) return undefined;
-          const quote = await this.quoteIn({ pool: address, tokenIn: reward.address, tokenOut: tokenOut.address, key, amountIn: amount });
+          // a pool without liquidity at its price gives no quote (the quoter walks its empty ticks until it reverts,
+          // e.g. Pharaoh's thin PHAR pools): left out without asking
+          if ((await this.dex.pool(address, this.chain.provider).liquidity()) === 0n) return undefined;
+          const quote = await this.quoteIn(
+            { pool: address, tokenIn: reward.address, tokenOut: tokenOut.address, key, amountIn: amount },
+            undefined,
+            true,
+          );
           if (!quote || quote.amountOut === 0n) return undefined;
           const value = tokenOut === meta.token1 ? Number(quote.amountOut) : Number(quote.amountOut) * sqrtP * sqrtP;
           return { tokenOut, key, amountOut: quote.amountOut, value };
@@ -2677,6 +2700,8 @@ export class Rebalancer {
       amountIn: bigint;
     },
     v4?: { key: PoolKey; zeroForOne: boolean },
+    /** One of several candidate pools (reward route): a refusal only leaves this pool out, no warning. */
+    candidate = false,
   ): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint } | undefined> {
     try {
       if (this.v4) {
@@ -2687,6 +2712,7 @@ export class Rebalancer {
     } catch (error) {
       // without an answer the step is tried again: "no quote" would skip the pool (AERO left unswapped)
       if (isNoAnswer(error)) throw error;
+      if (candidate) return undefined;
       if (!this.quoterWarned) {
         this.quoterWarned = true;
         this.out.warn(`Quoter nicht verfügbar (${describeError(error)}). Ich rechne ohne Preiswirkung des Swaps.`);
@@ -2858,6 +2884,21 @@ export class Rebalancer {
     })();
     const rewardRead = (async () => {
       const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
+      if (this.dex.positionRewards) {
+        // Pharaoh: the gauge pays the position itself, no staking
+        if (position.liquidity === 0n && !this.state.rebalance) return { reward, unknown: false };
+        try {
+          const earned = await this.positionEarned(position.pool, position.tokenId);
+          return {
+            reward,
+            rewards: Number(formatUnits(earned, reward?.decimals ?? 18)),
+            rewardSymbol: reward?.symbol ?? this.dex.positionRewards.symbol,
+            unknown: false,
+          };
+        } catch {
+          return { reward, unknown: true }; // shown as 0, but the compound must not take it for "nothing to do"
+        }
+      }
       if (!position.staked) return { reward, unknown: false };
       const gauge = new Contract(position.gauge, GAUGE_ABI, this.chain.provider);
       const [earned, window] = await Promise.all([
@@ -2959,7 +3000,11 @@ export class Rebalancer {
       pool: position.pool,
       token0: meta.token0.symbol,
       token1: meta.token1.symbol,
-      tokenAddresses: [meta.token0.address, meta.token1.address, ...(this.dex.gauges && this.rewardTokenAddress() ? [getAddress(this.rewardTokenAddress()!)] : [])],
+      tokenAddresses: [
+        meta.token0.address,
+        meta.token1.address,
+        ...((this.dex.gauges || this.dex.positionRewards) && this.rewardTokenAddress() ? [getAddress(this.rewardTokenAddress()!)] : []),
+      ],
       tickSpacing: meta.tickSpacing,
       price,
       range: rangeView(position.tickLower, position.tickUpper),
@@ -2968,9 +3013,10 @@ export class Rebalancer {
       inWallet: position.mine,
       staked: position.staked,
       hasGauge: position.gauge !== ZeroAddress,
-      // Algebra: the fee the pool takes right now (it follows the volatility)
-      feeTier: this.dex.gauges ? undefined : this.dex.onePoolPerPair ? pool.fee : meta.key,
-      dynamicFee: this.dex.onePoolPerPair || undefined,
+      // Algebra and Pharaoh: the fee the pool takes right now (it follows the volatility)
+      feeTier: this.dex.gauges ? undefined : this.dex.dynamicFee ? pool.fee : meta.key,
+      dynamicFee: this.dex.dynamicFee || undefined,
+      positionRewards: this.dex.positionRewards !== undefined || undefined,
       amount0,
       amount1,
       fees0,
@@ -3001,7 +3047,69 @@ export class Rebalancer {
   }
 
   private rewardTokenAddress(): string | undefined {
-    return this.cfg.rewardToken ?? this.state.rewardToken ?? REWARD_TOKENS[this.chain.chainId.toString()];
+    const chainId = this.chain.chainId.toString();
+    if (this.dex.positionRewards) return this.cfg.rewardToken ?? dexContracts(this.dex.id, chainId)?.rewardToken;
+    return this.cfg.rewardToken ?? this.state.rewardToken ?? REWARD_TOKENS[chainId];
+  }
+
+  /** Pharaoh: the gauge that pays the positions of a pool (ZeroAddress: none). A failed read is asked again. */
+  private rewardGaugeOf(pool: string): Promise<string> {
+    const rewards = this.dex.positionRewards!;
+    let gauge = this.rewardGauges.get(pool);
+    if (!gauge) {
+      gauge = rewards.gaugeOf(pool, this.chain.provider);
+      this.rewardGauges.set(pool, gauge);
+      gauge.catch(() => this.rewardGauges.delete(pool));
+    }
+    return gauge;
+  }
+
+  /** Pharaoh: the open rewards of a position in the reward token (0 without gauge or reward token). */
+  private async positionEarned(pool: string, tokenId: bigint): Promise<bigint> {
+    const rewards = this.dex.positionRewards;
+    const token = this.rewardTokenAddress();
+    if (!rewards || !token) return 0n;
+    const gauge = await this.rewardGaugeOf(pool);
+    if (gauge === ZeroAddress) return 0n;
+    return rewards.earned(gauge, getAddress(token), tokenId, this.chain.provider);
+  }
+
+  /**
+   * Pharaoh: the call at the position manager that pays the open rewards of a position, to go into the same
+   * multicall as withdraw or collect; undefined if there is nothing to claim. A failed read leaves the rewards on the
+   * position (they stay claimable, also later on phar.gg), the step goes on.
+   */
+  private async claimCall(pool: string, tokenId: bigint): Promise<string | undefined> {
+    const rewards = this.dex.positionRewards;
+    const token = this.rewardTokenAddress();
+    if (!rewards || !token) return undefined;
+    try {
+      if ((await this.positionEarned(pool, tokenId)) === 0n) return undefined;
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      this.out.warn(`${rewards.symbol}-Rewards von Position #${tokenId} ließen sich nicht lesen (${describeError(error)}). Sie bleiben an der Position.`);
+      return undefined;
+    }
+    return rewards.claimData(tokenId, [getAddress(token)]);
+  }
+
+  /**
+   * Rewards paid in this transaction (gauge on unstake, Pharaoh's getReward): a pool token goes into the budget,
+   * the reward token is swapped later (swapReward).
+   */
+  private async takeRewards(rb: RebalanceState, receipt: TransactionReceipt, token0: string, token1: string): Promise<void> {
+    for (const [token, amount] of incomingTransfers(receipt, this.account, [rb.pool])) {
+      if (amount === 0n) continue;
+      this.state.rewardToken = token;
+      if (token === token0) rb.budget0 = (BigInt(rb.budget0) + amount).toString();
+      else if (token === token1) rb.budget1 = (BigInt(rb.budget1) + amount).toString();
+      else {
+        rb.rewardToken = token;
+        rb.rewardAmount = (BigInt(rb.rewardAmount ?? '0') + amount).toString();
+      }
+      const info = await this.tokenInfo(token);
+      this.out.log(`${this.dex.positionRewards ? info.symbol : 'AERO'}-Rewards erhalten: ${this.fmt(amount, info)}`);
+    }
   }
 
   private async aprView(
@@ -3031,6 +3139,12 @@ export class Rebalancer {
       view.feesOnly = true;
       if (rates.fees0PerSecond === undefined) {
         notes.push('Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).');
+      }
+      if (this.dex.positionRewards) {
+        notes.push(
+          `Dazu kommen ${this.dex.positionRewards.symbol}-Rewards des Gauges (oft der größte Teil des Ertrags), hier nicht im APR; ` +
+            'ihren APR zeigt der Pool-Finder (DefiLlama). Der Bot holt sie bei jedem Rebalance und Compound ab.',
+        );
       }
     } else {
       if (position.gauge === ZeroAddress) notes.push('Der Pool hat kein Gauge: keine AERO-Rewards, nur Handelsgebühren.');

@@ -6,7 +6,7 @@ import { ERC20_ABI } from '../abis.ts';
 import { isDefinite } from '../apr.ts';
 import { nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
-import { dexAdapter } from '../dex-adapter.ts';
+import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
 import { PriceOracle, type PriceSource, factoryContract, knownTokens } from '../prices.ts';
 import { sleep } from '../timers.ts';
@@ -14,9 +14,9 @@ import type { Engine } from './engine.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
-/** Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap and PancakeSwap. */
+/** Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap and Pharaoh. */
 const AERO_MARKETS = new Set(['8453', '10']);
-const PRICE_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3'];
+const PRICE_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3', 'pharaoh-v3'];
 const aeroKeys = async (factory: Contract): Promise<number[]> => ((await factory.tickSpacings()) as bigint[]).map(Number);
 
 export interface WalletToken {
@@ -371,9 +371,8 @@ export class WalletHome {
               const contracts = dexContracts(dex, chainId);
               if (!contracts) return undefined;
               try {
-                const npm = new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider);
                 const adapter = dexAdapter(dex);
-                const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
+                const factory = new Contract(await factoryOf(adapter, contracts.positionManager, provider), adapter.factoryAbi, provider);
                 return { factory, keys: (f) => adapter.keys(f), dex: adapter };
               } catch {
                 return undefined;

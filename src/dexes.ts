@@ -11,22 +11,26 @@
 // checked on-chain (December 2026): position manager, router and quoter answer with the same factory or pool
 // manager. The bot checks the same at the start. QuickSwap V3 (Polygon) and Camelot V3 (Arbitrum) run on Algebra:
 // one pool per pair with a dynamic fee (src/dex-adapter.ts); addresses from their docs and the Algebra deployments,
-// checked on-chain the same way (December 2026).
+// checked on-chain the same way (December 2026). Pharaoh V3 (Avalanche) is a fork of Ramses V3: pools keyed by
+// tick spacing like Aero, no factory() at the position manager and router (deployer() leads to it), rewards paid to
+// the position itself without staking; addresses from github.com/PharaohExchange/pharaoh-docs-main, checked
+// on-chain (December 2026): position manager, SwapRouter and QuoterV2 report the same pool deployer, whose factory
+// knows the pools.
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 
-export type DexId = 'aero' | 'uniswap-v3' | 'uniswap-v4' | 'pancake-v3' | 'sushi-v3' | 'quickswap-v3' | 'camelot-v3';
+export type DexId = 'aero' | 'uniswap-v3' | 'uniswap-v4' | 'pancake-v3' | 'sushi-v3' | 'quickswap-v3' | 'camelot-v3' | 'pharaoh-v3';
 
-export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3'];
+export const DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3', 'pharaoh-v3'];
 
 /**
  * The DEXes whose positions the bot manages: the V3-style position managers and Uniswap V4 (pools without hook;
  * src/uniswap-v4.ts).
  */
-export const BOT_DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3'];
+export const BOT_DEX_IDS: readonly DexId[] = ['aero', 'uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3', 'pharaoh-v3'];
 
 /** The DEXes besides Aero (tab "DEXe" of the app). */
-export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3'];
+export const OTHER_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'quickswap-v3', 'camelot-v3', 'pharaoh-v3'];
 
 export interface DexContracts {
   positionManager: string;
@@ -36,6 +40,8 @@ export interface DexContracts {
   /** Uniswap V4 only: the singleton that holds all pools, and the lens to read them. */
   poolManager?: string;
   stateView?: string;
+  /** Token the gauges pay to the positions themselves (Pharaoh: PHAR). */
+  rewardToken?: string;
 }
 
 /** Permit2 (Uniswap): the same address on every chain. */
@@ -48,6 +54,11 @@ export interface DexInfo {
   url: string;
   /** Pools have a gauge: staked positions earn the reward token instead of fees. */
   gauges: boolean;
+  /**
+   * Symbol of the token a gauge pays to the positions themselves, without staking (Pharaoh: PHAR); the bot collects
+   * it together with the fees.
+   */
+  positionRewards?: string;
   /** Contracts by chain id (decimal). */
   chains: Record<string, DexContracts>;
 }
@@ -255,11 +266,32 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  'pharaoh-v3': {
+    id: 'pharaoh-v3',
+    name: 'Pharaoh V3',
+    url: 'https://www.phar.gg',
+    gauges: false,
+    positionRewards: 'PHAR',
+    chains: {
+      // pool deployer 0x6a41…66f9 (factory 0xAE6E…7D0d), WETH9 WAVAX
+      '43114': {
+        positionManager: '0x0B4478e810D48B5882D4019D435A2f864Bab4F39',
+        swapRouter: '0xc8B8fCbDb5C019D7802fFb0b39603395D7d3915c',
+        quoter: '0xB7297301b7CC659BB96D51754643A0Df6eEA2138',
+        rewardToken: '0x13A466998Ce03Db73aBc2d4DF3bBD845Ed1f28E7', // PHAR
+      },
+    },
+  },
 };
 
 /** Algebra DEXes: one pool per pair (no fee tier or tick spacing), its fee changes with the volatility. */
 export function onePoolPerPair(id: DexId | undefined): boolean {
   return id === 'quickswap-v3' || id === 'camelot-v3';
+}
+
+/** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh), not by fee tier. */
+export function keyedByTickSpacing(id: DexId | undefined): boolean {
+  return (id ?? 'aero') === 'aero' || id === 'pharaoh-v3';
 }
 
 export function dexInfo(id: DexId | undefined): DexInfo {

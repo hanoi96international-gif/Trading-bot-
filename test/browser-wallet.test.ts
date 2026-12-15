@@ -182,6 +182,10 @@ test('app.uniswap.org gets the wallet too; a sign-in counts for the site that as
   assert.equal(isWalletOrigin('https://swap.defillama.com'), true);
   assert.equal(isWalletOrigin('https://defillama.com.evil.com'), false);
   assert.equal(isWalletOrigin('https://evil-defillama.com'), false);
+  assert.equal(isWalletOrigin('https://www.phar.gg'), true);
+  assert.equal(isWalletOrigin('https://phar.gg'), true);
+  assert.equal(isWalletOrigin('https://phar.gg.evil.com'), false);
+  assert.equal(isWalletOrigin('http://www.phar.gg'), false);
   assert.equal(isAeroOrigin(UNISWAP), false);
 
   const { wallet, asked } = setup();

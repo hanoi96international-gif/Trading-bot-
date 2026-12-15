@@ -13,6 +13,14 @@ import {
   FACTORY_ABI,
   PANCAKE_FEE_TIERS,
   PANCAKE_ROUTER_ABI,
+  PHARAOH_DEPLOYER_ABI,
+  PHARAOH_FACTORY_ABI,
+  PHARAOH_GAUGE_ABI,
+  PHARAOH_POSITION_MANAGER_ABI,
+  PHARAOH_QUOTER_ABI,
+  PHARAOH_ROUTER_ABI,
+  PHARAOH_TICK_SPACINGS,
+  PHARAOH_VOTER_ABI,
   POOL_ABI,
   POSITION_MANAGER_ABI,
   QUOTER_ABI,
@@ -89,6 +97,8 @@ export interface DexAdapter {
   readonly gauges: boolean;
   /** One pool per pair (Algebra): no fee tier or tick spacing tells pools apart, the key is always 0. */
   readonly onePoolPerPair?: boolean;
+  /** The fee of a pool changes (Algebra, Pharaoh): shown as read from the pool, not as the key. */
+  readonly dynamicFee?: boolean;
   /** The pool of a pair and key at the factory (ZeroAddress: none). */
   poolOf(factory: Contract, tokenA: string, tokenB: string, key: number): Promise<string>;
   /** The pool contract with the view functions of a Uniswap V3 pool. */
@@ -101,6 +111,13 @@ export interface DexAdapter {
   keys(factory: Contract): Promise<number[]>;
   /** Gauge of a pool (ZeroAddress: none). */
   gaugeOf(pool: string, provider: Provider): Promise<string>;
+  /**
+   * The factory a position manager or router belongs to (factory(); Pharaoh: through its pool deployer). Undefined:
+   * factory() of the contract.
+   */
+  factoryOf?(contract: string, provider: Provider): Promise<string>;
+  /** Rewards a gauge pays to the positions themselves, without staking (Pharaoh). */
+  positionRewards?: PositionRewards;
   /** Calldata of mint at the position manager. */
   mintData(input: MintInput): string;
   /** Static call of mint (expected amounts). */
@@ -110,6 +127,28 @@ export interface DexAdapter {
   /** Static call of the swap (expected output). */
   swapStatic(router: Contract, input: SwapInput, from: string): Promise<bigint>;
   quote(quoter: Contract, input: QuoteInput, from: string): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint }>;
+}
+
+/** Rewards of a position paid by the pool's gauge without staking; claimed by the owner at the position manager. */
+export interface PositionRewards {
+  /** Symbol of the main reward token, for messages ("PHAR"). */
+  readonly symbol: string;
+  /** Gauge of the pool (ZeroAddress: none). */
+  gaugeOf(pool: string, provider: Provider): Promise<string>;
+  /** Tokens the gauge pays out. */
+  tokens(gauge: string, provider: Provider): Promise<string[]>;
+  /** Open rewards of a position in one token. */
+  earned(gauge: string, token: string, tokenId: bigint, provider: Provider): Promise<bigint>;
+  /** Calldata at the position manager that pays the rewards of a position in these tokens to its owner. */
+  claimData(tokenId: bigint, tokens: string[]): string;
+}
+
+const FACTORY_GETTER_ABI = ['function factory() view returns (address)'] as const;
+
+/** The factory of a position manager or router of this DEX. */
+export async function factoryOf(adapter: DexAdapter, contract: string, provider: Provider): Promise<string> {
+  if (adapter.factoryOf) return getAddress(await adapter.factoryOf(contract, provider));
+  return getAddress(await new Contract(contract, FACTORY_GETTER_ABI, provider).factory());
 }
 
 async function v3PoolOf(factory: Contract, tokenA: string, tokenB: string, key: number): Promise<string> {
@@ -359,6 +398,7 @@ function algebraAdapter(id: DexId, name: string): DexAdapter {
     quoterAbi: ALGEBRA_QUOTER_ABI,
     gauges: false,
     onePoolPerPair: true,
+    dynamicFee: true,
     poolOf: async (factory, tokenA, tokenB) => getAddress(await factory.poolByPair(tokenA, tokenB)),
     pool: algebraPool,
     positionKey: () => 0,
@@ -404,6 +444,70 @@ export const QUICKSWAP_V3_ADAPTER: DexAdapter = algebraAdapter('quickswap-v3', '
 
 /** Camelot V3 on Arbitrum (Algebra 1.9: tick spacing per pool, fees by direction). */
 export const CAMELOT_V3_ADAPTER: DexAdapter = algebraAdapter('camelot-v3', 'Camelot V3');
+
+const pharaohNpm = new Interface(PHARAOH_POSITION_MANAGER_ABI);
+const pharaohRouter = new Interface(PHARAOH_ROUTER_ABI);
+
+function pharaohMintParams(input: MintInput) {
+  const { sqrtPriceX96: _none, ...params } = aeroMintParams(input);
+  return params;
+}
+
+/**
+ * Pharaoh V3 (Ramses V3 fork, Avalanche): pools keyed by tick spacing with Aero's router and quoter parameters, a
+ * dynamic fee, no staking. The gauge of a pool pays PHAR to the positions themselves; the owner claims it with
+ * getReward at the position manager (the bot does so together with the fees).
+ */
+export const PHARAOH_V3_ADAPTER: DexAdapter = {
+  id: 'pharaoh-v3',
+  name: 'Pharaoh V3',
+  positionManagerAbi: PHARAOH_POSITION_MANAGER_ABI,
+  factoryAbi: PHARAOH_FACTORY_ABI,
+  routerAbi: PHARAOH_ROUTER_ABI,
+  quoterAbi: PHARAOH_QUOTER_ABI,
+  gauges: false,
+  dynamicFee: true,
+  poolOf: v3PoolOf,
+  pool: v3Pool,
+  positionKey: (position) => Number(position.tickSpacing),
+  poolKey: async (pool, provider) => Number(await new Contract(pool, POOL_ABI, provider).tickSpacing()),
+  keys: async (factory) => {
+    const fees = await Promise.all(PHARAOH_TICK_SPACINGS.map((spacing) => factory.tickSpacingInitialFee(spacing) as Promise<bigint>));
+    return PHARAOH_TICK_SPACINGS.filter((_, i) => fees[i] > 0n);
+  },
+  gaugeOf: async () => ZeroAddress,
+  factoryOf: async (contract, provider) => {
+    const deployer = getAddress(await new Contract(contract, ['function deployer() view returns (address)'], provider).deployer());
+    return getAddress(await new Contract(deployer, PHARAOH_DEPLOYER_ABI, provider).RamsesV3Factory());
+  },
+  positionRewards: {
+    symbol: 'PHAR',
+    gaugeOf: async (pool, provider) => {
+      const factory = getAddress(await new Contract(pool, FACTORY_GETTER_ABI, provider).factory());
+      const voter = getAddress(await new Contract(factory, PHARAOH_FACTORY_ABI, provider).voter());
+      return getAddress(await new Contract(voter, PHARAOH_VOTER_ABI, provider).gaugeForPool(pool));
+    },
+    tokens: async (gauge, provider) =>
+      ((await new Contract(gauge, PHARAOH_GAUGE_ABI, provider).getRewardTokens()) as string[]).map((token) => getAddress(token)),
+    earned: async (gauge, token, tokenId, provider) =>
+      (await new Contract(gauge, PHARAOH_GAUGE_ABI, provider).earned(token, tokenId)) as bigint,
+    claimData: (tokenId, tokens) => pharaohNpm.encodeFunctionData('getReward', [tokenId, tokens]),
+  },
+  mintData: (input) => pharaohNpm.encodeFunctionData('mint', [pharaohMintParams(input)]),
+  mintStatic: async (npm, input, from) => {
+    const result = await npm.mint.staticCall(pharaohMintParams(input), { from });
+    return { amount0: result.amount0 as bigint, amount1: result.amount1 as bigint };
+  },
+  swapData: (input) => pharaohRouter.encodeFunctionData('exactInputSingle', [aeroSwapParams(input)]),
+  swapStatic: async (router, input, from) => (await router.exactInputSingle.staticCall(aeroSwapParams(input), { from })) as bigint,
+  quote: async (quoter, input, from) => {
+    const result = await quoter.quoteExactInputSingle.staticCall(
+      { tokenIn: input.tokenIn, tokenOut: input.tokenOut, amountIn: input.amountIn, tickSpacing: input.key, sqrtPriceLimitX96: 0n },
+      { from },
+    );
+    return { amountOut: result.amountOut as bigint, sqrtPriceX96After: result.sqrtPriceX96After as bigint };
+  },
+};
 
 function v4Only(what: string): never {
   throw new Error(`Uniswap V4: ${what} läuft über src/uniswap-v4.ts, nicht über den V3-Adapter.`);
@@ -451,6 +555,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return QUICKSWAP_V3_ADAPTER;
     case 'camelot-v3':
       return CAMELOT_V3_ADAPTER;
+    case 'pharaoh-v3':
+      return PHARAOH_V3_ADAPTER;
     default:
       throw new Error(`Unbekannter DEX ${String(id)}`);
   }

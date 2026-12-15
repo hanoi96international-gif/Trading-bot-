@@ -229,6 +229,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'pancakeswap-amm-v3': 'pancake-v3',
   'sushiswap-v3': 'sushi-v3',
   'camelot-v3': 'camelot-v3',
+  'pharaoh-v3': 'pharaoh-v3',
 };
 
 /** "aero-slipstream" -> "Aero Slipstream", "uniswap-v3" -> "Uniswap V3". */
@@ -269,7 +270,8 @@ export function botDex(pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?:
 export function poolKeyOf(poolMeta: string | null | undefined): { fee?: number; tickSpacing?: number } {
   const meta = poolMeta ?? '';
   const key: { fee?: number; tickSpacing?: number } = {};
-  const spacing = /\bCL\s*-?\s*(\d+)\b/i.exec(meta);
+  // "CL50" is a tick spacing, Pharaoh's "CL 0.08%" only names the fee
+  const spacing = /\bCL\s*-?\s*(\d+)(?![\d.,%])/i.exec(meta);
   if (spacing) key.tickSpacing = Number(spacing[1]);
   const fee = /(\d+(?:\.\d+)?)\s*%/.exec(meta);
   if (fee) key.fee = Math.round(Number(fee[1]) * 10_000);
@@ -552,6 +554,12 @@ function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]):
 
 /** The finder's entry of a pool: same chain, DEX, token pair and fee tier or tick spacing. */
 export function findPool(pools: readonly FinderPool[], ref: PoolRef): FinderPool | undefined {
+  if (ref.dex === 'pharaoh-v3') {
+    // DefiLlama names only the (dynamic) fee of a Pharaoh pool, not its tick spacing: only a pair with one pool there
+    // is surely the position's own
+    const same = pools.filter((pool) => pool.bot === ref.dex && samePair(pool, ref.chainId, ref.tokens));
+    return same.length === 1 ? same[0] : undefined;
+  }
   return pools.find(
     (pool) =>
       pool.bot === ref.dex &&
