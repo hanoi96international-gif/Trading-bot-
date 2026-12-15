@@ -36,7 +36,19 @@ aktualisieren.
 1.11.2 (versionCode 27, Commit 60d1a21). Alles ist gepusht. **Vor jedem Push auf main prüfen, ob main weitergelaufen
 ist** (`git merge-base --is-ancestor origin/main HEAD`).
 
-### In Arbeit nach 1.12.0 (NICHT released, nur auf Branch `claude/great-hopper-co1nu8`, `tsc` schlägt noch fehl)
+### In Arbeit nach 1.12.0 (NICHT released, nur auf Branch `claude/great-hopper-co1nu8`)
+
+**Neuester Stand (überholt die Liste „Halb fertig“ unten):** `tsc` grün, `npm test` grün (189 + neue Tests
+`test/velora.test.ts` 3, `test/token-safety.test.ts` 1). Umgesetzt: Meta-Aggregator im Trader (direkte Pools,
+KyberSwap, Velora; Wahl nach Gas, `SwapPlan.quotes`, Zeile „Verglichen: …“), Anlegen per Adresse/V4-Pool-ID
+(`locateV3`/`v4KeyOf`), Pool-Finder-Oberfläche (Gambles-Chip, Sortierzeile `.segmented.sorts` mit auf/ab,
+Quellen-Abzeichen, `.finder-sources`, „Zum Pool“ über `dexPoolUrl`), Reiter Positionen (alle)/DEXe (mit Aero, Standard
+Aero)/Swap (`.swap-modes` Tauschen | Bridge, Karte `.swap-card`), GoPlus (`src/app/token-safety.ts`) im
+Anlegen-Dialog, README. Live geprüft (nur Kurs und geprüfte Transaktion, nichts gesendet): KyberSwap und Velora
+für 0,1 WETH → USDC auf Base. **Offen:** `npm run test:app` war zuletzt im Lauf (angepasst: Reiter, Swap-Karte,
+Pool-Finder 6 Pools, Sortierung, Gambles; weitere Fehlstellen möglich), danach e2e-Suiten, `assembleRelease`/
+`lintRelease`, Release 1.13.0 (versionCode 29) mit Zertifikatsprüfung, Push auf main nach Vorfahren-Prüfung.
+
 
 Wünsche des Nutzers (Session-Limit erreicht, Arbeit mittendrin gesichert; `main` ist unverändert 1.12.0):
 1. Pool-Finder mit mehr Quellen als DefiLlama, „Gambles“ mit sehr hohen APR wie bei KyberSwap Earn, nach APR sortierbar.
