@@ -1,13 +1,13 @@
 {
-  "versionCode": 21,
-  "versionName": "1.9.1",
-  "apk": "aero-bot-1.9.1.apk",
-  "size": 2207263,
-  "sha256": "888f36fdd7dbe01a736f7da4adc542fdcd53b3c5faf352280caa457a4521a026",
+  "versionCode": 22,
+  "versionName": "1.9.2",
+  "apk": "aero-bot-1.9.2.apk",
+  "size": 2208263,
+  "sha256": "2f2b215cad76fb1ab0dce9b53d620df7372bfd357364bc206f6974d684073ffe",
   "minSdk": 26,
   "notes": [
-    "Schneller und weniger RPC-Anfragen: Lesende Aufrufe werden über Multicall3 gebündelt (Guthaben aller Chains etwa 80 statt 1.000 Anfragen beim ersten Laden)",
-    "Preise, Guthaben, Positionen und Ansicht werden parallel statt nacheinander gelesen",
-    "Positionssuche durchsucht alle Chains gleichzeitig, Tauschen und Anlegen fragen alle Pools auf einmal"
+    "Bot im Hintergrund sparsamer: Prüfung einer Aero-Position mit 2–3 statt 5–6 RPC-Anfragen (APR-Raten 10 min zwischengespeichert, Mindest-Stakezeit ohne Blocknummer, sobald vorbei)",
+    "Uniswap V4: Tausch beim Rebalance passt beim ersten Mal (Preis nach dem Tausch aus zwei Quotes, Protokollgebühr berücksichtigt) – kein Zurücktauschen und Nachlegen mehr, weniger Gas",
+    "Schnellerer Start des Bots"
   ]
 }

@@ -77,6 +77,11 @@ Hintergrund standardmäßig jede Minute (`intervalSeconds` 60), bei offener App 
 - Tests: `test/apr-reader.test.ts` (Tape-Cache: Liquidität jedes Mal, Tapes nach 10 min, Netzfehler nicht gehalten,
   Gauge-Factory einmal), `test/uniswap-v4.test.ts` (`swapFeePips`, `marginalPriceAfter`).
 
+Tests für 1.9.2 (alle grün): `npm test` (144), `tsc`, `npm run e2e` (A–I, S, T), `e2e:uniswap`, `e2e:pancake`,
+`e2e:sushi` (nach den Änderungen am Rebalancer), `e2e:uniswap-v4` (V1–V5), `e2e:uniswap-v4-fork` (ohne Nachlegen),
+`npm run test:app` (74 ✔, „2176 in 319 Multicall3-Anfragen, 149 einzeln“), `assembleRelease`/`lintRelease`,
+Zertifikat geprüft. Nicht am Gerät geprüft.
+
 Davor **1.9.1** (versionCode 21): Auftrag des Nutzers „Weiter optimiere“. Die App stellt weniger RPC-Anfragen und ist
 schneller. Funktion und Oberfläche sind unverändert.
 
