@@ -69,6 +69,12 @@ bei kurzlebigen Positionen jedes Mal alles: Auch die neue Position verlässt die
 
 - `npm test` (182), `tsc`, `npm run e2e` (A–I, S, T, L), `npm run test:app`, `assembleRelease`/`lintRelease`,
   Zertifikat geprüft. Base-Fork-Vergleich mit `earned()` (Skript danach gelöscht). Nicht am Gerät geprüft.
+- Danach (Auftrag „Warnungen beheben“, ohne neue Version, nur Code): Lint und `javac -Xlint:all` ohne Warnung.
+  `Logos.java` `toLowerCase(Locale.ROOT)`/`String.format(Locale.ROOT, …)`, `AppLock.java` ohne `@TargetApi`
+  (SDK-Prüfung im Helfer) und `createConfirmDeviceCredentialIntent` in einem Helfer mit
+  `@SuppressWarnings("deprecation")`, `Updater.UpdateError` mit `serialVersionUID`, `MonochromeLauncherIcon` per
+  `tools:ignore` (siehe Stolpersteine). Prüfen: Init-Skript im Scratchpad mit
+  `allprojects { tasks.withType(JavaCompile).configureEach { options.compilerArgs += ['-Xlint:all'] } }` dazu nehmen.
 
 ### Offen nach 1.11.2
 
@@ -642,7 +648,7 @@ Aus 1.5.0: neuer Name und Logo.
   Keystore-Name, User-Agent `AeroBot`, `isAeroBot`, interne Speicher-Schlüssel.
 - **Logo:** das Foto der Katze Conan des Nutzers (ohne Metadaten, Display-P3 nach sRGB umgerechnet). Dateien:
   `src/assets/logo.webp` (Web-Kopf, EIP-6963-Icon, gebündelt als data:-URL), `res/mipmap-*/ic_launcher_photo.webp`
-  (adaptives Icon, Hintergrundebene; kein monochrome, Lint-Warnung `MonochromeLauncherIcon` ist bewusst),
+  (adaptives Icon, Hintergrundebene; kein monochrome, siehe Stolpersteine),
   `res/drawable-nodpi/intro_conan.webp` (Startbildschirm), `logo_conan.webp` (Sperrbildschirm).
 - **Startbildschirm** in `MainActivity.showIntro()`: Foto über den ganzen Bildschirm, „Conan Money“ unten, 1,6 s
   oder bis Antippen, nur bei `onCreate` ohne gespeicherten Zustand. Liegt über dem Sperrbildschirm; der
@@ -827,6 +833,11 @@ Release:
   `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
 ## Stolpersteine
+
+- **App-Icon bleibt das Foto der Katze.** Keine monochrome Ebene ins adaptive Icon: Mit „Designten Symbolen“
+  (Android 13+) zeigte der Launcher sonst die statt des Fotos. Der Nutzer will ausdrücklich seine Katze
+  („Ich will weiter meine Katze haben“). Die Lint-Warnung `MonochromeLauncherIcon` ist in
+  `mipmap-anydpi/ic_launcher.xml` per `tools:ignore` abgeschaltet.
 
 - **Kein `increaseStakedLiquidity` beim Aero CLGauge.** Für eine gestakte Position braucht es den Ablauf: entstaken → increase → staken. Beim Entstaken in der Mindest-Stakezeit verfallen Rewards, deshalb wird vorher gewartet.
 - **Nachlegen darf keine zweite Position minten.** `complete('swap')` geht bei `topUps !== undefined` zu `increase`. In `stepMint` gibt es zusätzlich einen Schutz.

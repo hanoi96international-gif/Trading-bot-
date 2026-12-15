@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Launcher icon: the photo fills the whole layer; the launcher shows its middle in its own shape.
-     No monochrome layer: a photo has no single-colour form, themed icons then show it as it is. -->
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+     Deliberately no monochrome layer: with themed icons (Android 13+) a launcher would show that instead of the
+     photo. Without it the photo of Conan stays everywhere. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="MonochromeLauncherIcon">
     <background android:drawable="@mipmap/ic_launcher_photo" />
     <foreground android:drawable="@android:color/transparent" />
 </adaptive-icon>

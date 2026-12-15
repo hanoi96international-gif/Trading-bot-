@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -107,7 +108,7 @@ final class Logos {
             if (connection.getResponseCode() != 200) return null;
             String type = connection.getContentType();
             if (type == null) return null;
-            type = type.split(";")[0].trim().toLowerCase();
+            type = type.split(";")[0].trim().toLowerCase(Locale.ROOT); // MIME types are ASCII
             if (!type.equals("image/png") && !type.equals("image/webp") && !type.equals("image/jpeg")
                     && !type.equals("image/svg+xml") && !type.equals("image/gif")) return null;
             try (InputStream in = connection.getInputStream()) {
@@ -160,7 +161,7 @@ final class Logos {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             StringBuilder out = new StringBuilder();
-            for (int i = 0; i < 16; i++) out.append(String.format("%02x", digest[i]));
+            for (int i = 0; i < 16; i++) out.append(String.format(Locale.ROOT, "%02x", digest[i]));
             return out.toString();
         } catch (NoSuchAlgorithmException e) {
             return Integer.toHexString(text.hashCode());

@@ -1,6 +1,5 @@
 package de.aerobot.rebalancer;
 
-import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Context;
@@ -159,8 +158,7 @@ final class AppLock {
             return;
         }
         // Android 8 and 9: the PIN screen of the system (fingerprint where the phone offers it there)
-        KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
-        Intent intent = keyguard.createConfirmDeviceCredentialIntent(title, "PIN, Muster oder Passwort des Handys");
+        Intent intent = confirmCredentialIntent(activity, title);
         if (intent == null) {
             once.done(true);
             return;
@@ -174,11 +172,18 @@ final class AppLock {
         }
     }
 
+    /** Android 8 and 9 only: from Android 10 on BiometricPrompt does this (the system call is deprecated there). */
+    @SuppressWarnings("deprecation")
+    private static Intent confirmCredentialIntent(Activity activity, String title) {
+        KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
+        return keyguard.createConfirmDeviceCredentialIntent(title, "PIN, Muster oder Passwort des Handys");
+    }
+
     /** Android 10 only: from Android 11 on setAllowedAuthenticators does this. */
-    @TargetApi(29)
     @SuppressWarnings("deprecation")
     private static void setDeviceCredentialAllowed(BiometricPrompt.Builder builder) {
-        builder.setDeviceCredentialAllowed(true);
+        // the check is the caller's as well; here it lets lint see the requirement without @TargetApi
+        if (Build.VERSION.SDK_INT >= 29) builder.setDeviceCredentialAllowed(true);
     }
 
     /** A new activity has no open check: a prompt of the old one does not block the lock forever. */

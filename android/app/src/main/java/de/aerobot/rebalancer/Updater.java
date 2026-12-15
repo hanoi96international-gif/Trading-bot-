@@ -567,6 +567,8 @@ final class Updater {
 
     /** An error with a message for the user as it is. */
     private static final class UpdateError extends IOException {
+        private static final long serialVersionUID = 1L;
+
         UpdateError(String message) {
             super(message);
         }
