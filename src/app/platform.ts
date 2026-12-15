@@ -8,7 +8,9 @@ import {
   Network,
   makeError,
 } from 'ethers';
+import { isNoAnswer } from '../chain.ts';
 import { type HttpResponse, type PostFn, hostOf, redact } from '../http.ts';
+import { type BatchCall, MULTICALL3, aggregate3Data, decodeAggregate3 } from '../multicall.ts';
 
 export { type HttpResponse, type PostFn, fetchPost, hostOf } from '../http.ts';
 
@@ -57,6 +59,21 @@ export interface RpcOptions {
   retryPauseMs?: number;
   /** False: the chain id of the first URL is not known yet either (it did not answer when the app connected). */
   firstChecked?: boolean;
+  /** False: every eth_call goes out on its own (no Multicall3). */
+  batchCalls?: boolean;
+}
+
+/** At most this many calls in one Multicall3 call (the gas of an eth_call is limited by the RPC). */
+const MAX_BATCH = 50;
+/**
+ * Calls started together reach the provider a few microtasks apart (ethers resolves the request first). The batch
+ * goes out after this many microtasks: no timer, which pages in the background run late.
+ */
+const BATCH_MICROTASKS = 12;
+
+interface QueuedCall extends BatchCall {
+  resolve: (result: string) => void;
+  reject: (error: unknown) => void;
 }
 
 interface Endpoint {
@@ -88,6 +105,9 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   private nextRequestId = 1;
   private readonly endpoints: Endpoint[];
   private readonly timeoutMs: number;
+  /** Multicall3 answers on this chain: unknown until the first batch, false (no contract) for good. */
+  private multicall: boolean | undefined;
+  private queue: QueuedCall[] = [];
 
   constructor(
     url: string,
@@ -114,6 +134,13 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     if (this.destroyed) {
       throw makeError('provider destroyed; cancelled request', 'UNSUPPORTED_OPERATION', { operation: method });
     }
+    const call = method === 'eth_call' ? this.batchable(params) : undefined;
+    if (call) return this.enqueue(call);
+    return this.sendNow(method, params);
+  }
+
+  /** Reads the provider sends now (not batched). */
+  private async sendNow(method: string, params: unknown[] | Record<string, unknown>): Promise<any> {
     const payload: JsonRpcPayload = { method, params: params as JsonRpcPayload['params'], id: this.nextRequestId++, jsonrpc: '2.0' };
     const [response] = await this._send(payload);
     if (!response || response.id !== payload.id) {
@@ -121,6 +148,85 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     }
     if ('error' in response) throw this.getRpcError(payload, response);
     return response.result;
+  }
+
+  /**
+   * A plain read of the latest block (only to and data: no sender, value, gas or state override): such calls are
+   * the same through Multicall3, apart from msg.sender, which no view the app uses depends on.
+   */
+  private batchable(params: unknown[] | Record<string, unknown>): BatchCall | undefined {
+    if (this.options.batchCalls === false || this.multicall === false || !Array.isArray(params) || params.length > 2) return undefined;
+    const [tx, block] = params as [unknown, unknown];
+    if (block !== undefined && block !== 'latest') return undefined;
+    if (!tx || typeof tx !== 'object') return undefined;
+    const { to, data, ...rest } = tx as Record<string, unknown>;
+    if (Object.values(rest).some((value) => value !== undefined && value !== null)) return undefined;
+    if (typeof to !== 'string' || typeof data !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(to)) return undefined;
+    if (to.toLowerCase() === MULTICALL3.toLowerCase()) return undefined;
+    return { to, data };
+  }
+
+  private enqueue(call: BatchCall): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      this.queue.push({ ...call, resolve, reject });
+      if (this.queue.length > 1) return;
+      // the first call of a batch: the others started with it arrive in the next microtasks
+      let wait: Promise<void> = Promise.resolve();
+      for (let hop = 0; hop < BATCH_MICROTASKS; hop++) wait = wait.then(() => undefined);
+      void wait.then(() => this.flush());
+    });
+  }
+
+  private flush(): void {
+    const calls = this.queue;
+    this.queue = [];
+    for (let start = 0; start < calls.length; start += MAX_BATCH) void this.sendBatch(calls.slice(start, start + MAX_BATCH));
+  }
+
+  private async sendBatch(calls: QueuedCall[]): Promise<void> {
+    if (calls.length === 1 || this.multicall === false) {
+      await Promise.all(calls.map((call) => this.sendAlone(call)));
+      return;
+    }
+    let answer: unknown;
+    try {
+      answer = await this.sendNow('eth_call', [{ to: MULTICALL3, data: aggregate3Data(calls) }, 'latest']);
+    } catch (error) {
+      // no answer from the network: the calls one by one would fail the same way
+      if (isNoAnswer(error)) {
+        for (const call of calls) call.reject(error);
+        return;
+      }
+      // the node refused the batch (too much gas, too large): one by one
+      await Promise.all(calls.map((call) => this.sendAlone(call)));
+      return;
+    }
+    const results = decodeAggregate3(answer as string, calls.length);
+    if (!results) {
+      // no Multicall3 on this chain
+      this.multicall = false;
+      await Promise.all(calls.map((call) => this.sendAlone(call)));
+      return;
+    }
+    this.multicall = true;
+    await Promise.all(
+      calls.map(async (call, index) => {
+        const { success, returnData } = results[index]!;
+        if (success) return call.resolve(returnData);
+        // a revert without data can also be gas the batch ran out of: asked alone, the answer is the node's own
+        if (returnData === '0x') return this.sendAlone(call);
+        const payload: JsonRpcPayload = { method: 'eth_call', params: [{ to: call.to, data: call.data }, 'latest'], id: 0, jsonrpc: '2.0' };
+        call.reject(this.getRpcError(payload, { id: 0, error: { code: 3, message: 'execution reverted', data: returnData } }));
+      }),
+    );
+  }
+
+  private async sendAlone(call: QueuedCall): Promise<void> {
+    try {
+      call.resolve(await this.sendNow('eth_call', [{ to: call.to, data: call.data }, 'latest']));
+    } catch (error) {
+      call.reject(error);
+    }
   }
 
   override async _send(payload: JsonRpcPayload | JsonRpcPayload[]): Promise<(JsonRpcResult | JsonRpcError)[]> {

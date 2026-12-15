@@ -691,15 +691,18 @@ export class Engine {
     const found: FoundPosition[] = [];
     const failed: string[] = [];
     const partial: string[] = [];
-    for (const chainId of dexChainIds(this.opts.settings, dex, this.opts.contracts)) {
-      try {
-        const result = await this.findOn(chainId, dex);
-        found.push(...result.found);
-        if (!result.complete) partial.push(chainLabel(chainId));
-      } catch {
-        failed.push(chainLabel(chainId));
+    // all chains at once, the results in the order of the chains
+    const chainIds = dexChainIds(this.opts.settings, dex, this.opts.contracts);
+    const results = await Promise.allSettled(chainIds.map((chainId) => this.findOn(chainId, dex)));
+    results.forEach((result, index) => {
+      const label = chainLabel(chainIds[index]!);
+      if (result.status === 'rejected') {
+        failed.push(label);
+        return;
       }
-    }
+      found.push(...result.value.found);
+      if (!result.value.complete) partial.push(label);
+    });
     return { found, failed, partial };
   }
 
@@ -715,19 +718,17 @@ export class Engine {
     const contracts = dexContractsOn(dex, chainId, this.opts.contracts);
     const npmAddress = contracts.positionManager;
     if (!npmAddress || (await provider.getCode(npmAddress)) === '0x') return { found: [], complete: true };
-    const symbols = new Map<string, string>();
-    const symbol = async (address: string) => {
-      if (isNativeCurrency(address)) return chainInfo(chainId)?.gasSymbol ?? 'ETH';
-      if (!symbols.has(address)) {
-        let text = `${address.slice(0, 6)}…`;
-        try {
-          text = await new Contract(address, ERC20_ABI, provider).symbol();
-        } catch {
-          // token without string symbol
-        }
+    // the reads below go out together (the provider batches them): one round per kind, not one per position
+    const symbols = new Map<string, Promise<string>>();
+    const symbol = (address: string): Promise<string> => {
+      if (isNativeCurrency(address)) return Promise.resolve(chainInfo(chainId)?.gasSymbol ?? 'ETH');
+      let text = symbols.get(address);
+      if (!text) {
+        // a token without a string symbol: the start of its address
+        text = new Contract(address, ERC20_ABI, provider).symbol().then(String, () => `${address.slice(0, 6)}…`);
         symbols.set(address, text);
       }
-      return symbols.get(address)!;
+      return text;
     };
     if (dex === 'uniswap-v4') {
       // V4 positions cannot be listed by index: the Transfer logs of the recent blocks show them
@@ -737,51 +738,59 @@ export class Engine {
         provider,
       );
       const { ids, complete } = await findOwnedPositions(provider, npmAddress, this.address);
-      const found: FoundPosition[] = [];
-      for (const tokenId of ids) {
-        if (this.manages(chainId, tokenId.toString(), dex)) continue;
-        const position = await v4.position(tokenId);
-        // pools with a hook are not for the bot
-        if (!position || position.liquidity === 0n || BigInt(position.key.hooks) !== 0n) continue;
-        const slot0 = await v4.slot0(position.poolId);
-        found.push({
-          dex,
-          chainId,
-          chainName: chainLabel(chainId),
-          id: tokenId.toString(),
-          pair: `${await symbol(position.key.currency0)}/${await symbol(getAddress(position.key.currency1))}`,
-          inRange: isInRange(slot0.tick, position.tickLower, position.tickUpper),
-        });
-      }
+      const open = ids.filter((tokenId) => !this.manages(chainId, tokenId.toString(), dex));
+      const positions = await Promise.all(open.map((tokenId) => v4.position(tokenId)));
+      // pools with a hook are not for the bot
+      const live = positions.filter((position) => position && position.liquidity > 0n && BigInt(position.key.hooks) === 0n);
+      const found = await Promise.all(
+        live.map(async (position): Promise<FoundPosition> => {
+          const [slot0, symbol0, symbol1] = await Promise.all([
+            v4.slot0(position!.poolId),
+            symbol(position!.key.currency0),
+            symbol(getAddress(position!.key.currency1)),
+          ]);
+          return {
+            dex,
+            chainId,
+            chainName: chainLabel(chainId),
+            id: position!.tokenId.toString(),
+            pair: `${symbol0}/${symbol1}`,
+            inRange: isInRange(slot0.tick, position!.tickLower, position!.tickUpper),
+          };
+        }),
+      );
       return { found, complete };
     }
     const adapter = dexAdapter(dex);
     const npm = new Contract(npmAddress, adapter.positionManagerAbi, provider);
-    const count = Number(await npm.balanceOf(this.address));
+    const [balance, factoryAddress] = await Promise.all([npm.balanceOf(this.address), npm.factory()]);
+    const count = Number(balance);
     if (!count) return { found: [], complete: true };
-    const factory = new Contract(getAddress(await npm.factory()), adapter.factoryAbi, provider);
-    const found: FoundPosition[] = [];
-    // every rebalance leaves an empty NFT behind: look at the newest first (they are appended at the end)
-    for (let index = count - 1; index >= Math.max(0, count - 100); index--) {
-      const tokenId: bigint = await npm.tokenOfOwnerByIndex(this.address, index);
-      if (this.manages(chainId, tokenId.toString(), dex)) continue;
-      const position = await npm.positions(tokenId);
-      if (position.liquidity === 0n) continue;
-      const pool = new Contract(
-        getAddress(await factory.getPool(position.token0, position.token1, adapter.positionKey(position))),
-        COMMON_POOL_ABI,
-        provider,
-      );
-      const slot0 = await pool.slot0();
-      found.push({
-        dex,
-        chainId,
-        chainName: chainLabel(chainId),
-        id: tokenId.toString(),
-        pair: `${await symbol(getAddress(position.token0))}/${await symbol(getAddress(position.token1))}`,
-        inRange: isInRange(Number(slot0.tick), Number(position.tickLower), Number(position.tickUpper)),
-      });
-    }
+    const factory = new Contract(getAddress(factoryAddress), adapter.factoryAbi, provider);
+    // every rebalance leaves an empty NFT behind: the newest 100 (they are appended at the end), newest first
+    const indexes = Array.from({ length: Math.min(count, 100) }, (_, i) => count - 1 - i);
+    const ids = (await Promise.all(indexes.map((index) => npm.tokenOfOwnerByIndex(this.address, index)))) as bigint[];
+    const open = ids.filter((tokenId) => !this.manages(chainId, tokenId.toString(), dex));
+    const positions = await Promise.all(open.map((tokenId) => npm.positions(tokenId)));
+    const live = open.flatMap((tokenId, i) => (positions[i].liquidity === 0n ? [] : [{ tokenId, position: positions[i] }]));
+    const found = await Promise.all(
+      live.map(async ({ tokenId, position }): Promise<FoundPosition> => {
+        const poolAddress = getAddress(await factory.getPool(position.token0, position.token1, adapter.positionKey(position)));
+        const [slot0, symbol0, symbol1] = await Promise.all([
+          new Contract(poolAddress, COMMON_POOL_ABI, provider).slot0(),
+          symbol(getAddress(position.token0)),
+          symbol(getAddress(position.token1)),
+        ]);
+        return {
+          dex,
+          chainId,
+          chainName: chainLabel(chainId),
+          id: tokenId.toString(),
+          pair: `${symbol0}/${symbol1}`,
+          inRange: isInRange(Number(slot0.tick), Number(position.tickLower), Number(position.tickUpper)),
+        };
+      }),
+    );
     return { found, complete: true };
   }
 

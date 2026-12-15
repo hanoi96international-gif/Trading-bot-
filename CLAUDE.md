@@ -29,9 +29,55 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.9.0)
+## Stand und offene Punkte (15.12.2026, Version 1.9.1)
 
-**1.9.0** (versionCode 20): Offen #3 aus 1.8.0, **Uniswap V4 im Bot**, dazu die Update-Suche über den neuesten Commit.
+**1.9.1** (versionCode 21): Auftrag des Nutzers „Weiter optimiere“. Die App stellt weniger RPC-Anfragen und ist
+schneller. Funktion und Oberfläche sind unverändert.
+
+- **Multicall3-Bündelung** in `PostRpcProvider` (`src/app/platform.ts`, Helfer in `src/multicall.ts`):
+  - Gebündelt werden einfache `eth_call`: nur `to`/`data`, Block `latest`, kein `from`/`value`/`gas`/Override, nicht
+    an Multicall3 selbst.
+  - Sie warten `BATCH_MICROTASKS` = 12 Microtasks. Bewusst kein Timer, weil WebView-Timer im Hintergrund gedrosselt
+    werden. Dann gehen bis zu `MAX_BATCH` = 50 als ein `aggregate3` an `0xcA11…CA11`.
+  - Revert mit Daten: synthetischer JSON-RPC-Fehler (code 3) über `getRpcError`, also `CALL_EXCEPTION`, und
+    `isDefinite` ist wahr.
+  - Revert ohne Daten: der Aufruf geht einzeln neu (es könnte Gas im Bündel gewesen sein).
+  - Leere oder unlesbare Antwort: `multicall = false` für diese Chain, ab dann einzeln.
+  - Keine Antwort (`isNoAnswer`): alle Aufrufe des Bündels werden mit diesem Fehler abgelehnt. Jede andere Ablehnung
+    des Bündels: einzeln.
+  - `RpcOptions.batchCalls: false` schaltet die Bündelung ab.
+  - Multicall3 ist auf allen 11 Chains der App on-chain geprüft (gleicher Code).
+  - Der Rechner-Bot ist unverändert: ethers `JsonRpcProvider` bündelt selbst als JSON-RPC-Liste.
+- **Parallel statt nacheinander**, damit Bündel entstehen:
+  - `PriceOracle` (`src/prices.ts`): Stables parallel, mit der alten Reihenfolge-Semantik (ein Fehler zählt nur vor
+    dem ersten Preis). Laufende Anfragen werden geteilt (`pendingPrices`, `pendingTokens`). Die Pool-Suche liegt als
+    Promise im Cache, eine fehlgeschlagene wird nicht gemerkt. token0 kommt aus der sortierten Paarung statt aus
+    `token0()`.
+  - Wallet: `chainBalances`; `token()` ohne `getCode` (merkt `null` nur bei `isDefinite`); Fabriken des Orakels.
+  - Rebalancer:
+    - `readPosition`/`readPositionV4` mit `allSettled`, Fehler in der alten Reihenfolge; Pool im Cache
+      `positionPools`.
+    - `observe` liest den Pool früh.
+    - `buildView` liest Gebühren, Rewards, Preise und APR parallel.
+    - `rewardRoute` fragt alle Pools gleichzeitig.
+  - Engine: `findPositions` sucht auf allen Chains gleichzeitig, `findOn` braucht eine Runde je Art statt je
+    Position.
+  - Trader: `bestQuote` fragt alle DEXe und Pools gleichzeitig, ebenso `locateV3`/`locateV4`. Gleichstände gehen wie
+    vorher an den früheren.
+  - `enabledFees` in `dex-adapter.ts`.
+- **Messung** (Guthaben einer großen Adresse auf 9 Chains, live):
+
+  | Fall | Vorher | Jetzt |
+  |---|---|---|
+  | Erstes Laden | 1.028–1.030 Anfragen | 78–79 |
+  | Nach 1 min | 57 | 17 |
+  | Nach Ablauf der Preise | 538 | 35 |
+
+  Im App-Test: „Lesende Aufrufe gebündelt: … in … Multicall3-Anfragen, … einzeln“.
+- **Tests:** `test/multicall.test.ts` (6) und `test/prices.test.ts` (3). `e2e/app-test.ts` setzt Multicall3 per
+  `anvil_setCode` (`e2e/multicall3.runtime.hex`, Code von Base) und prüft, dass gebündelt wird.
+
+Davor **1.9.0** (versionCode 20): Offen #3 aus 1.8.0, **Uniswap V4 im Bot**, dazu die Update-Suche über den neuesten Commit.
 Auftrag des Nutzers: „Alles perfekt implementieren und optimieren“.
 
 - **Kern `src/uniswap-v4.ts`:** PoolKey/`poolIdOf`, TickMath und Liquiditätsrechnung (exakt wie die Verträge),
@@ -273,8 +319,9 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.9.0 und 1.8.0 am Handy bestätigen:** Uniswap V4: vorhandene V4-Position über „Suchen“ oder die Nummer
-   hinzufügen, eine kleine V4-Position mit „Im Bot anlegen“ (z. B. ETH/USDC 0,05 % auf Base), Rebalance/Compound
+1. **1.9.1, 1.9.0 und 1.8.0 am Handy bestätigen:** Aus 1.9.1: Guthaben, Positionen und Suche schneller, keine neuen
+   Fehler oder fehlenden Werte, seltener „Ich nutze vorübergehend eine Ersatz-RPC“ im Protokoll. Aus 1.9.0:
+   Uniswap V4: vorhandene V4-Position über „Suchen“ oder die Nummer hinzufügen, eine kleine V4-Position mit „Im Bot anlegen“ (z. B. ETH/USDC 0,05 % auf Base), Rebalance/Compound
    beobachten, Freigaben (Permit2) im Browser-Dialog; Update-Suche über den Commit (1.9.0 → nächste Version sofort
    sichtbar?). Aus 1.8.0: Gesamtguthaben mit Positionen und gestaktem Anteil, Logos (Token „O“, fehlt noch
    eins?), Bridge mit einem kleinen Betrag (z. B. 2 USDC Base → Arbitrum), Tauschen eines kleinen Betrags (Weg
@@ -453,4 +500,8 @@ Release:
   `undefined`); natives ETH immer als WETH buchen. Im e2e-Test gibt der eigene Mint-Helfer unbegrenzte Freigaben:
   danach `revokeTestAllowances`, sonst schlägt die Prüfung „keine unbegrenzte Freigabe“ an. `eth_getLogs` der
   öffentlichen RPCs ist begrenzt (siehe 1.9.0); mainnet.base.org antwortet darauf mit 429.
+- **Multicall3 im App-Provider:** Einfache `eth_call` laufen über Multicall3, dort ist `msg.sender` Multicall3.
+  Aufrufe, die vom Absender abhängen (Quotes, Simulationen, `staticCall` im Namen der Wallet), brauchen ein `from`,
+  dann gehen sie einzeln. Neue lokale App-Tests brauchen Multicall3 per `anvil_setCode` (`e2e/multicall3.runtime.hex`).
+  Ohne Multicall3 fragt der Provider einzeln: Das funktioniert, prüft die Bündelung aber nicht.
 - **Der Nutzer arbeitet am Handy.** Screenshots aus `dist/screenshots` zuschneiden und schicken.

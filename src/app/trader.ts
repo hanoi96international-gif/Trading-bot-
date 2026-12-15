@@ -441,39 +441,47 @@ export class Trader {
   ): Promise<{ dex: DexId; pool: string; key: number; amountOut: bigint; v4Key?: PoolKey } | undefined> {
     const provider = this.wallet.provider(chainId);
     const from = this.wallet.requireEngine().address;
-    let best: { dex: DexId; pool: string; key: number; amountOut: bigint; v4Key?: PoolKey } | undefined;
-    for (const dex of BOT_DEX_IDS) {
-      if (!isV3Style(dex)) continue;
+    type Quote = { dex: DexId; pool: string; key: number; amountOut: bigint; v4Key?: PoolKey };
+    // all DEXes and all their pools at once (the reads are bundled by the provider); ties go to the earlier one
+    const v3Quotes = async (dex: DexId): Promise<(Quote | undefined)[]> => {
+      if (!isV3Style(dex)) return [];
       const contracts = dexContractsOn(dex, chainId, this.contracts);
-      if (!contracts.positionManager || !contracts.quoter) continue;
+      if (!contracts.positionManager || !contracts.quoter) return [];
       const adapter = dexAdapter(dex);
       let factory: Contract;
       let keys: number[];
       try {
-        if ((await provider.getCode(contracts.positionManager)) === '0x') continue;
-        const address = getAddress(await new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider).factory());
-        factory = new Contract(address, adapter.factoryAbi, provider);
+        const [code, address] = await Promise.all([
+          provider.getCode(contracts.positionManager),
+          new Contract(contracts.positionManager, NPM_FACTORY_ABI, provider).factory() as Promise<string>,
+        ]);
+        if (code === '0x') return [];
+        factory = new Contract(getAddress(address), adapter.factoryAbi, provider);
         keys = await adapter.keys(factory);
       } catch {
-        continue;
+        return [];
       }
       const quoter = new Contract(contracts.quoter, adapter.quoterAbi, provider);
-      for (const key of keys) {
-        try {
-          const pool = getAddress(await factory.getPool(tokenIn, tokenOut, key));
-          if (pool === ZeroAddress) continue;
-          if ((await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) === 0n) continue;
-          const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
-          if (!best || amountOut > best.amountOut) best = { dex, pool, key, amountOut };
-        } catch {
-          // a pool without enough liquidity for the amount (the quote reverts) is skipped
-        }
-      }
-    }
+      return Promise.all(
+        keys.map(async (key) => {
+          try {
+            const pool = getAddress(await factory.getPool(tokenIn, tokenOut, key));
+            if (pool === ZeroAddress) return undefined;
+            if ((await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) === 0n) return undefined;
+            const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
+            return { dex, pool, key, amountOut };
+          } catch {
+            // a pool without enough liquidity for the amount (the quote reverts) is skipped
+            return undefined;
+          }
+        }),
+      );
+    };
     // Uniswap V4: its hook-less pools of the pair, the native coin standing for WETH
-    const v4 = await this.v4(chainId);
-    if (v4) {
-      const quotes = await Promise.all(
+    const v4Quotes = async (): Promise<(Quote | undefined)[]> => {
+      const v4 = await this.v4(chainId);
+      if (!v4) return [];
+      return Promise.all(
         candidateKeys(tokenIn, tokenOut, v4.weth).map(async (key) => {
           try {
             const pool = poolIdOf(key);
@@ -486,8 +494,10 @@ export class Trader {
           }
         }),
       );
-      for (const quote of quotes) if (quote && (!best || quote.amountOut > best.amountOut)) best = quote;
-    }
+    };
+    const all = await Promise.all([...BOT_DEX_IDS.map(v3Quotes), v4Quotes()]);
+    let best: Quote | undefined;
+    for (const quote of all.flat()) if (quote && (!best || quote.amountOut > best.amountOut)) best = quote;
     return best;
   }
 
@@ -551,13 +561,16 @@ export class Trader {
     const wanted = dex === 'aero' ? target.tickSpacing : target.fee;
     const keys = wanted !== undefined ? [wanted] : await adapter.keys(factory);
     // without a known key: the pool of the pair with the most liquidity
+    const pools = await Promise.all(
+      keys.map(async (key) => {
+        const pool = getAddress(await factory.getPool(target.tokens[0], target.tokens[1], key));
+        if (pool === ZeroAddress) return undefined;
+        const liquidity = (await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) as bigint;
+        return { pool, key, liquidity };
+      }),
+    );
     let found: { pool: string; key: number; liquidity: bigint } | undefined;
-    for (const key of keys) {
-      const pool = getAddress(await factory.getPool(target.tokens[0], target.tokens[1], key));
-      if (pool === ZeroAddress) continue;
-      const liquidity = (await new Contract(pool, COMMON_POOL_ABI, provider).liquidity()) as bigint;
-      if (!found || liquidity > found.liquidity) found = { pool, key, liquidity };
-    }
+    for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
     if (!found) throw new TradeError('Den Pool gibt es auf der Chain nicht (mehr).');
     const poolContract = new Contract(found.pool, COMMON_POOL_ABI, provider);
     const [slot0, fee, spacing, address0, address1] = await Promise.all([
@@ -587,13 +600,15 @@ export class Trader {
     const v4 = await this.v4(target.chainId);
     if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`);
     const keys = target.v4Key ? [target.v4Key] : keysForPair(target.tokens[0]!, target.tokens[1]!, v4.weth, target.fee);
+    const pools = await Promise.all(
+      keys.map(async (key) => {
+        const poolId = poolIdOf(key);
+        const [slot0, liquidity] = await Promise.all([v4.slot0(poolId), v4.stateView.getLiquidity(poolId) as Promise<bigint>]);
+        return slot0.sqrtPriceX96 === 0n ? undefined : { key, liquidity, sqrtPriceX96: slot0.sqrtPriceX96, tick: slot0.tick };
+      }),
+    );
     let found: { key: PoolKey; liquidity: bigint; sqrtPriceX96: bigint; tick: number } | undefined;
-    for (const key of keys) {
-      const poolId = poolIdOf(key);
-      const [slot0, liquidity] = await Promise.all([v4.slot0(poolId), v4.stateView.getLiquidity(poolId) as Promise<bigint>]);
-      if (slot0.sqrtPriceX96 === 0n) continue;
-      if (!found || liquidity > found.liquidity) found = { key, liquidity, sqrtPriceX96: slot0.sqrtPriceX96, tick: slot0.tick };
-    }
+    for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
     if (!found) {
       throw new TradeError(
         'Diesen Uniswap-V4-Pool gibt es ohne Hook nicht. Der Bot verwaltet nur V4-Pools ohne Hook (ein Hook kann Ein- und Auszahlungen verändern).',

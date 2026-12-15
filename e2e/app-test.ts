@@ -7,7 +7,17 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, MaxUint256, type Signer, Wallet, getAddress, parseUnits, verifyMessage } from 'ethers';
+import {
+  Contract,
+  Interface,
+  JsonRpcProvider,
+  MaxUint256,
+  type Signer,
+  Wallet,
+  getAddress,
+  parseUnits,
+  verifyMessage,
+} from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -45,6 +55,12 @@ for (let i = 0; ; i++) {
     await sleep(100);
   }
 }
+
+// Multicall3 at its address on every real chain (the app batches its reads through it)
+await new JsonRpcProvider(RPC, 8453, { staticNetwork: true }).send('anvil_setCode', [
+  '0xcA11bde05977b3631167028862bE2a173976CA11',
+  readFileSync(fileURLToPath(new URL('./multicall3.runtime.hex', import.meta.url)), 'utf8').trim(),
+]);
 
 const d = await deployAero(RPC);
 const provider = d.provider;
@@ -412,7 +428,21 @@ await context.route(`${ORIGIN}/**`, (route: any) => {
 await context.route(`${AERO}/**`, (route: any) =>
   route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body><h1>aero.xyz (Test)</h1></body></html>' }),
 );
+// reads of the app: batched through Multicall3 (aggregate3) or alone
+const rpcCalls = { batched: 0, inBatches: 0, alone: 0 };
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
+  try {
+    const request = JSON.parse(body) as { method?: string; params?: [{ to?: string; data?: string }] };
+    if (request.method === 'eth_call') {
+      const call = request.params?.[0];
+      if (call?.to?.toLowerCase() === '0xca11bde05977b3631167028862be2a173976ca11' && call.data?.startsWith('0x82ad56cb')) {
+        rpcCalls.batched++;
+        rpcCalls.inBatches += (new Interface(['function aggregate3((address,bool,bytes)[])']).decodeFunctionData('aggregate3', call.data)[0] as unknown[]).length;
+      } else rpcCalls.alone++;
+    }
+  } catch {
+    // not JSON-RPC
+  }
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
   return { status: response.status, body: await response.text() };
 });
@@ -1636,6 +1666,11 @@ assert.equal(saved[stateKey], undefined, 'Positionsdaten gelöscht');
 assert.equal(saved.walletHistory, undefined, 'Verlauf der Wallet gelöscht');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), false, 'Hintergrunddienst aus');
 ok('Wallet entfernt: Schlüssel und Positionsdaten gelöscht, Hintergrunddienst aus');
+
+assert.ok(rpcCalls.batched > 0 && rpcCalls.inBatches > rpcCalls.batched * 2, `Multicall3 genutzt: ${JSON.stringify(rpcCalls)}`);
+ok(
+  `Lesende Aufrufe gebündelt: ${rpcCalls.inBatches} in ${rpcCalls.batched} Multicall3-Anfragen, ${rpcCalls.alone} einzeln`,
+);
 
 assert.deepEqual(pageErrors, [], `Fehler in der Seite: ${pageErrors.join('; ')}`);
 await browser.close();

@@ -380,6 +380,8 @@ export class Rebalancer {
   private readonly v4?: UniswapV4;
   private readonly tokens = new Map<string, TokenInfo>();
   private readonly pools = new Map<string, PoolMeta>();
+  /** Pool of each position read (fixed for a position). */
+  private readonly positionPools = new Map<bigint, string>();
   private failures = 0;
   /** Tries in a row that failed for lack of an answer from the network (they never stop the bot). */
   private noAnswer = 0;
@@ -2208,17 +2210,22 @@ export class Rebalancer {
   ): Promise<{ tokenOut: TokenInfo; key: number; amountOut: bigint } | undefined> {
     const pool = await this.readPool(meta.address);
     const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+    const keys = await this.poolKeys();
+    // all pools to both tokens at once; ties go to token0 and the smaller key as before
+    const routes = await Promise.all(
+      [meta.token0, meta.token1].flatMap((tokenOut) =>
+        keys.map(async (key) => {
+          const address = getAddress(await this.factory!.getPool(reward.address, tokenOut.address, key));
+          if (address === ZeroAddress) return undefined;
+          const quote = await this.quoteIn({ pool: address, tokenIn: reward.address, tokenOut: tokenOut.address, key, amountIn: amount });
+          if (!quote || quote.amountOut === 0n) return undefined;
+          const value = tokenOut === meta.token1 ? Number(quote.amountOut) : Number(quote.amountOut) * sqrtP * sqrtP;
+          return { tokenOut, key, amountOut: quote.amountOut, value };
+        }),
+      ),
+    );
     let best: { tokenOut: TokenInfo; key: number; amountOut: bigint; value: number } | undefined;
-    for (const tokenOut of [meta.token0, meta.token1]) {
-      for (const key of await this.poolKeys()) {
-        const address = getAddress(await this.factory!.getPool(reward.address, tokenOut.address, key));
-        if (address === ZeroAddress) continue;
-        const quote = await this.quoteIn({ pool: address, tokenIn: reward.address, tokenOut: tokenOut.address, key, amountIn: amount });
-        if (!quote || quote.amountOut === 0n) continue;
-        const value = tokenOut === meta.token1 ? Number(quote.amountOut) : Number(quote.amountOut) * sqrtP * sqrtP;
-        if (!best || value > best.value) best = { tokenOut, key, amountOut: quote.amountOut, value };
-      }
-    }
+    for (const route of routes) if (route && (!best || route.value > best.value)) best = route;
     return best;
   }
 
@@ -2370,9 +2377,22 @@ export class Rebalancer {
   }
 
   private async observe(): Promise<{ position: PositionData; meta: PoolMeta; pool: PoolView }> {
-    const position = await this.readPosition(BigInt(this.state.tokenId!));
+    const tokenId = BigInt(this.state.tokenId!);
+    // the pool of a position read before: its state is read together with the position
+    const knownPool = this.positionPools.get(tokenId);
+    const early = knownPool
+      ? this.readPool(knownPool).then(
+          (view) => ({ view }),
+          (error: unknown) => ({ error }),
+        )
+      : undefined;
+    const position = await this.readPosition(tokenId);
     const meta = await this.poolMeta(position.pool);
-    const pool = await this.readPool(position.pool);
+    let pool: PoolView;
+    const read = early && knownPool === position.pool ? await early : undefined;
+    if (read && 'view' in read) pool = read.view;
+    else if (read) throw read.error;
+    else pool = await this.readPool(position.pool);
     await this.buildView(position, meta, pool);
     return { position, meta, pool };
   }
@@ -2398,10 +2418,12 @@ export class Rebalancer {
       widthPercent: rangeWidthPercent(tickLower, tickUpper),
     });
 
-    let fees0 = 0;
-    let fees1 = 0;
-    let earningsUnknown = false;
-    if (!position.staked && position.liquidity > 0n && position.owner === this.account) {
+    // the reads of the view go out together (fees, rewards, prices, APR); none depends on another
+    const stats = this.state.stats;
+    const rewardAddress = this.rewardTokenAddress();
+    const usd = (address: string) => this.oracle!.usd(address).catch(() => undefined);
+    const feesRead = (async () => {
+      if (position.staked || position.liquidity === 0n || position.owner !== this.account) return { fees0: 0, fees1: 0, unknown: false };
       try {
         const owed = this.v4
           ? await this.v4.feesOwed({ tokenId: position.tokenId, poolId: position.pool, tickLower: position.tickLower, tickUpper: position.tickUpper })
@@ -2409,32 +2431,50 @@ export class Rebalancer {
               { tokenId: position.tokenId, recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
               { from: this.account },
             );
-        fees0 = Number(formatUnits(owed.amount0, dec0));
-        fees1 = Number(formatUnits(owed.amount1, dec1));
+        return { fees0: Number(formatUnits(owed.amount0, dec0)), fees1: Number(formatUnits(owed.amount1, dec1)), unknown: false };
       } catch {
-        earningsUnknown = true; // shown as 0, but the compound must not take it for "nothing to do"
+        return { fees0: 0, fees1: 0, unknown: true }; // shown as 0, but the compound must not take it for "nothing to do"
       }
-    }
-    let rewards: number | undefined;
-    let rewardSymbol: string | undefined;
-    let penaltyEndBlock: string | undefined;
-    const rewardAddress = this.rewardTokenAddress();
-    const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
-    if (position.staked) {
-      try {
-        const gauge = new Contract(position.gauge, GAUGE_ABI, this.chain.provider);
-        rewards = Number(formatUnits(await gauge.earned(this.account, [position.tokenId]), reward?.decimals ?? 18));
-        rewardSymbol = reward?.symbol ?? 'AERO';
-      } catch {
-        earningsUnknown = true;
-      }
-      const window = await this.penaltyWindow(position, true);
-      if (window && window.blocksLeft > 0n) penaltyEndBlock = window.endBlock.toString();
-    }
+    })();
+    const rewardRead = (async () => {
+      const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
+      if (!position.staked) return { reward, unknown: false };
+      const gauge = new Contract(position.gauge, GAUGE_ABI, this.chain.provider);
+      const [earned, window] = await Promise.all([
+        gauge.earned(this.account, [position.tokenId]).then(
+          (value: bigint) => value,
+          () => undefined,
+        ),
+        this.penaltyWindow(position, true),
+      ]);
+      return {
+        reward,
+        rewards: earned === undefined ? undefined : Number(formatUnits(earned, reward?.decimals ?? 18)),
+        rewardSymbol: earned === undefined ? undefined : (reward?.symbol ?? 'AERO'),
+        penaltyEndBlock: window && window.blocksLeft > 0n ? window.endBlock.toString() : undefined,
+        unknown: earned === undefined,
+      };
+    })();
+    // a price that cannot be read now only skips this sample: it must never stop the check of the range
+    const pricesRead =
+      stats?.unit === 'USD'
+        ? Promise.all([usd(meta.token0.address), usd(meta.token1.address), rewardAddress ? usd(getAddress(rewardAddress)) : undefined])
+        : Promise.resolve([undefined, undefined, undefined] as const);
+    const aprRead = this.aprView(position, meta, pool).then(
+      (view): { view?: AprView; error?: unknown } => ({ view }),
+      (error: unknown): { view?: AprView; error?: unknown } => ({ error }),
+    );
+    const [fees, staking, prices, aprResult] = await Promise.all([feesRead, rewardRead, pricesRead, aprRead]);
+    const { fees0, fees1 } = fees;
+    const { reward, rewards, rewardSymbol, penaltyEndBlock } = staking as typeof staking & {
+      rewards?: number;
+      rewardSymbol?: string;
+      penaltyEndBlock?: string;
+    };
+    const earningsUnknown = fees.unknown || staking.unknown;
 
     // value for profit and loss: position, open fees and rewards, leftovers in the wallet
     const now = Date.now();
-    const stats = this.state.stats;
     const left0 = Number(formatUnits(BigInt(this.state.leftover0), dec0));
     const left1 = Number(formatUnits(BigInt(this.state.leftover1), dec1));
     const total0 = amount0 + fees0 + left0;
@@ -2446,12 +2486,10 @@ export class Rebalancer {
     let rewardUsd: number | undefined;
     if (stats) {
       if (stats.unit === 'USD') {
-        // a price that cannot be read now only skips this sample: it must never stop the check of the range
-        const usd = (address: string) => this.oracle!.usd(address).catch(() => undefined);
-        [usd0, usd1] = await Promise.all([usd(meta.token0.address), usd(meta.token1.address)]);
+        [usd0, usd1] = [prices[0], prices[1]];
         if (usd0 !== undefined && usd1 !== undefined) {
           totalValue = total0 * usd0 + total1 * usd1;
-          rewardUsd = rewards && reward ? await usd(reward.address) : undefined;
+          rewardUsd = rewards && reward ? prices[2] : undefined;
           if (rewards && rewardUsd !== undefined) totalValue += rewards * rewardUsd;
         }
       } else {
@@ -2470,12 +2508,10 @@ export class Rebalancer {
       }
     }
 
-    let apr: AprView | undefined;
-    try {
-      apr = await this.aprView(position, meta, pool);
-    } catch (error) {
+    let apr = aprResult.view;
+    if (!apr) {
       apr = this.view?.apr;
-      this.throttledLog(`APR konnte nicht gelesen werden: ${describeError(error)}`, 'apr-failed');
+      this.throttledLog(`APR konnte nicht gelesen werden: ${describeError(aprResult.error)}`, 'apr-failed');
     }
     const start = this.state.start;
     const percents = this.rangePercents(position.tickLower, position.tickUpper);
@@ -2719,9 +2755,17 @@ export class Rebalancer {
 
   private async readPosition(tokenId: bigint): Promise<PositionData> {
     if (this.v4) return this.readPositionV4(tokenId);
+    // the reads that need only the id (and the pool, once known) go out together; errors in the old order
+    const knownPool = this.positionPools.get(tokenId);
+    const [positionRead, ownerRead, gaugeRead] = await Promise.allSettled([
+      this.npm.positions(tokenId),
+      this.npm.ownerOf(tokenId),
+      knownPool ? this.dex.gaugeOf(knownPool, this.chain.provider) : Promise.resolve(undefined),
+    ]);
     let position;
     try {
-      position = await this.npm.positions(tokenId);
+      if (positionRead.status === 'rejected') throw positionRead.reason;
+      position = positionRead.value;
     } catch (error) {
       // Only the position manager's own answer means "no such position" (revert "ID" = invalid token ID). A call
       // that failed without that reason (rate limit, timeout, node out of sync) is an ordinary error: retried.
@@ -2736,9 +2780,13 @@ export class Rebalancer {
         tokenId.toString(),
       );
     }
-    const pool = getAddress(await this.factory!.getPool(position.token0, position.token1, this.dex.positionKey(position)));
-    const gauge = await this.dex.gaugeOf(pool, this.chain.provider);
-    const owner = getAddress(await this.npm.ownerOf(tokenId));
+    // the pool of a position never changes (its tokens and key are fixed)
+    const pool = knownPool ?? getAddress(await this.factory!.getPool(position.token0, position.token1, this.dex.positionKey(position)));
+    if (pool !== ZeroAddress) this.positionPools.set(tokenId, pool);
+    if (gaugeRead.status === 'rejected') throw gaugeRead.reason;
+    const gauge = gaugeRead.value ?? (await this.dex.gaugeOf(pool, this.chain.provider));
+    if (ownerRead.status === 'rejected') throw ownerRead.reason;
+    const owner = getAddress(ownerRead.value);
     const staked = gauge !== ZeroAddress && owner === gauge;
     return {
       tokenId,
@@ -2757,7 +2805,9 @@ export class Rebalancer {
 
   private async readPositionV4(tokenId: bigint): Promise<PositionData> {
     const v4 = this.v4!;
-    const position = await v4.position(tokenId);
+    const [positionRead, ownerRead] = await Promise.allSettled([v4.position(tokenId), this.npm.ownerOf(tokenId)]);
+    if (positionRead.status === 'rejected') throw positionRead.reason;
+    const position = positionRead.value;
     if (!position) {
       throw new PositionGoneError(
         `Position #${tokenId} gibt es im Uniswap-V4-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
@@ -2777,7 +2827,9 @@ export class Rebalancer {
       const wrapped = await this.tokenInfo(v4.weth);
       throw new ConfigError(`Position #${tokenId} liegt im Pool ${nativeSymbol(wrapped.symbol)}/${wrapped.symbol}: den verwaltet der Bot nicht.`);
     }
-    const owner = getAddress(await this.npm.ownerOf(tokenId));
+    if (ownerRead.status === 'rejected') throw ownerRead.reason;
+    const owner = getAddress(ownerRead.value);
+    this.positionPools.set(tokenId, position.poolId);
     return {
       tokenId,
       tickLower: position.tickLower,

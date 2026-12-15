@@ -177,14 +177,16 @@ function uniSwapParams(input: SwapInput) {
 
 /** Fee tiers the factory has enabled among the standard ones (more cannot be listed). */
 async function enabledFees(factory: Contract, tiers: readonly number[]): Promise<number[]> {
+  // all tiers at once; a refused one is left out, a network error is reported as before (in the order of the tiers)
+  const results = await Promise.allSettled(tiers.map((fee) => factory.feeAmountTickSpacing(fee) as Promise<bigint>));
   const keys: number[] = [];
-  for (const fee of tiers) {
-    try {
-      if (Number(await factory.feeAmountTickSpacing(fee)) > 0) keys.push(fee);
-    } catch (error) {
-      if (!isDefinite(error)) throw error;
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      if (Number(result.value) > 0) keys.push(tiers[index]!);
+    } else if (!isDefinite(result.reason)) {
+      throw result.reason;
     }
-  }
+  });
   return keys;
 }
 

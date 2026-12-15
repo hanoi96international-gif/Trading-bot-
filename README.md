@@ -199,6 +199,12 @@ signierte Transaktion schickt die App nur nach einem eindeutigen 429 noch einmal
 einem Timeout könnte sie schon angekommen sein, dann prüft der Bot das in der nächsten Runde. Im Protokoll
 steht, wenn die App ausweicht.
 
+**Weniger Anfragen (ab 1.9.1):** Lesende Aufrufe, die zur selben Zeit anfallen (Guthaben, Preise, Positionen),
+schickt die App gebündelt über den Vertrag Multicall3 (`0xcA11…CA11`, auf allen Chains der App vorhanden) statt
+einzeln, und sie stellt sie parallel statt nacheinander. Das Guthaben aller Chains braucht so beim ersten Laden etwa
+80 statt rund 1.000 Anfragen; die öffentlichen RPCs antworten seltener mit 429, und alles ist schneller da. Fehlt
+Multicall3 auf einer Chain, fragt die App dort wie früher einzeln.
+
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
 Auf der Übersicht in der Wallet-Karte auf **aero.xyz** tippen oder im Reiter „Aero“ bei aero.xyz auf „Öffnen“. Es öffnet sich aero.xyz in einem Browser innerhalb
@@ -848,6 +854,17 @@ alle Aufrufe; der Rebalancer hat für V4 eigene Zweige (Abziehen, Einsammeln mit
 Liquidität statt Beträge, Freigaben über Permit2). Natives ETH läuft im Wallet als WETH, damit jeder Fluss eine
 ERC-20-Überweisung im Beleg ist (Reste und Erträge exakt wie bei V3). `dexAdapter()` wirft bei einem unbekannten DEX,
 statt still auf Aero zu fallen.
+
+RPC der App: `PostRpcProvider` (`src/app/platform.ts`) sammelt einfache `eth_call` (nur `to`/`data`, Block
+`latest`, kein `from`, `value`, `gas` oder State-Override) einige Microtasks lang (kein Timer, Hintergrundseiten
+laufen verspätet) und schickt bis zu 50 davon als ein `Multicall3.aggregate3` (`src/multicall.ts`). Ein Revert mit
+Daten wird wie die Antwort der Node zum `CALL_EXCEPTION`; ein Revert ohne Daten (könnte Gas im Bündel gewesen sein)
+und eine abgelehnte Bündelung gehen einzeln noch einmal; keine Antwort des Netzes lehnt alle Aufrufe des Bündels mit
+diesem Fehler ab; antwortet Multicall3 nicht (leere Antwort), fragt der Provider auf der Chain nur noch einzeln. Im
+Vertrag ist `msg.sender` dann Multicall3: Aufrufe, die davon abhängen (Quotes, Simulationen), haben ein `from` und
+gehen einzeln. Der Rechner-Bot nutzt den `JsonRpcProvider` von ethers, der Anfragen selbst als JSON-RPC-Liste bündelt.
+Damit Bündel entstehen, stellen Preise (`src/prices.ts`), Wallet, Rebalancer (Lesen der Position, Ansicht) und
+Positionssuche ihre Aufrufe parallel.
 
 Ein weiterer V3-artiger DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der Signaturen in
 `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
