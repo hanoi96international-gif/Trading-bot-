@@ -33,8 +33,13 @@ aktualisieren.
 
 **1.12.0** (versionCode 28) ist das aktuelle Release auf `main`. Es enthält efb8a22 („Warnungen beheben“) und
 **Pharaoh V3** (Session „Weiter mit der Übergabe“, siehe unten; der Nutzer hat danach den Keystore hochgeladen). Davor
-1.11.2 (versionCode 27, Commit 60d1a21). Alles ist gepusht. **Vor jedem Push auf main prüfen, ob main weitergelaufen
+1.11.2 (versionCode 27, Commit 60d1a21). **Vor jedem Push auf main prüfen, ob main weitergelaufen
 ist** (`git merge-base --is-ancestor origin/main HEAD`).
+
+**In Arbeit (nur auf dem Branch `claude/funny-mccarthy-8qznlp`, nicht auf main, nicht released):** Blackhole CLMM und
+Thena Integral mit Farming, Ziel **Release 1.13.0** (versionCode 29). Aufträge: „Weiter“, „App Update bauen“, „Alles
+sichern“. Stand und die Schritte bis zum Release: Abschnitt „In Arbeit nach 1.12.0“ unten. Der Keystore liegt nur im
+Scratchpad der Session; eine neue Session braucht ihn erneut vom Nutzer.
 
 Verlauf dieser Session: 1.11.0 („Alles was offen ist umsetzen“), 1.11.1 (Rebalance hing im Hintergrund), 1.11.2
 (Frage mit Screenshot einer gestakten Aero-Position, volatiles Paar auf Base, ±1,5 %, frisch rebalanced: „Warum keine
@@ -153,18 +158,86 @@ Kompilate); Selektoren gegen den Bytecode geprüft (`mint` 0x6d70c415, `getRewar
    bis …“ achten; ein Protokoll eines Hängers auswerten.
 2. **1.12.0 am Handy prüfen** (nur der Nutzer, Release ist draußen): Pharaoh-Position anlegen (Pool-Finder oder phar.gg), Karte zeigt „Offene
    Gebühren und PHAR-Rewards“, Rebalance holt die PHAR ab („PHAR-Rewards erhalten“, „PHAR getauscht“).
-3. Weiter mit der Liste „Offen, in dieser Reihenfolge“ (unter 1.11.0); Pharaoh aus Punkt 3 ist erledigt.
+3. Weiter mit der Liste „Offen, in dieser Reihenfolge“ (unter 1.11.0); Pharaoh aus Punkt 3 ist erledigt, Blackhole
+   CLMM und Thena Integral sind umgesetzt (Release 1.13.0 steht aus, siehe nächster Abschnitt).
 4. Pharaoh weiter (optional): APR der PHAR-Rewards an der Position messen (heute nur Gebühren, Hinweis auf den
    Pool-Finder); andere Reward-Token des Gauges (xPHAR, Anreize in WAVAX/USDC/sAVAX …) abholen; den Pool im Finder
    über die Adresse zuordnen statt nur über das Paar.
 
-### In Arbeit nach 1.12.0: Blackhole CLMM und Thena Integral (Recherche fertig, Stand 15.12.2026)
+### In Arbeit nach 1.12.0: Blackhole CLMM und Thena Integral (umgesetzt, nicht released, Stand 15.12.2026)
 
-Auftrag „Weiter“ (Punkt 3 der Liste unter 1.11.0). Altes Aerodrome/Velodrome Slipstream verworfen: Die Gauges der
+Auftrag „Weiter“ (Punkt 3 der Liste unter 1.11.0), dann „App Update bauen“ (Ziel: Release **1.13.0**, versionCode
+29) und „Alles sofort sichern und Übergabe aktualisieren“. Altes Aerodrome/Velodrome Slipstream verworfen: Die Gauges der
 alten Verträge sind tot (`isAlive` false, `periodFinish` 22.10.2026, `unstakedFee` 0, nur ~4 % Gebühren-APR).
 Nach Ertrag der LPs (TVL × APY bei DefiLlama) kommen auf den Chains der App zuerst **Blackhole CLMM** (Avalanche,
 BLACK-Rewards, z. B. WAVAX/USDC CL200 mit ~260 Tsd. $ TVL) und **Thena Integral** (BSC, THE-Rewards). Beide laufen
-auf **Algebra Integral 1.2** mit **Eternal Farming**. Alles unten ist on-chain geprüft.
+auf **Algebra Integral 1.2** mit **Eternal Farming**.
+
+**Umgesetzt** (Commit 789a6d4 auf dem Branch, dazu diese Übergabe):
+
+- `src/dexes.ts`: `blackhole-clmm` (Avalanche) und `thena-integral` (BSC), `DexInfo.farming` (Symbol „BLACK“/„THE“),
+  `DexContracts.bonusRewardToken` (Thena: WBNB), `farmingDex(dex)`. Blackhole in `keyedByTickSpacing` (CL1/CL50/
+  CL200), Thena in `onePoolPerPair`. `BOT_DEX_IDS` = alle DEXe. `DexInfo.gauges` ist true (Oberfläche: Schalter „In
+  die Farm“), `adapter.gauges` false (keine Aero-Gauge-Logik im Rebalancer).
+- `src/dex-adapter.ts`: `algebraIntegralAdapter` (`BLACKHOLE_ADAPTER` mit den Deployern je Tick-Spacing,
+  `THENA_ADAPTER` mit Standard-Pools), `integralPool` (globalState → slot0, `fee()` dynamisch, sonst `lastFee`), Mint,
+  Router und Quoter mit Deployer, Quote mit Preis danach. Eine Position mit unbekanntem Deployer (Schlüssel
+  `UNKNOWN_KEY` −1, Pool 0) → ConfigError „Pool mit eigenem Deployer“; die Engine überspringt sie bei der Suche.
+- **`src/algebra-farming.ts`** (neu): `AlgebraFarming.connect` (über `farmingCenter()` des NPM; 0 → kein Farming),
+  `isFarmed`, `farmedKey`, `activeFarm` (10 min Cache, `forget`), Key über `incentiveKeys(pool)` (Blackhole) bzw.
+  Nonces durchprobieren (Thena, je 100 gebündelt, neueste zuerst), `earned` = `getRewardInfo` + `rewards(owner)`,
+  `rates`, `exitData`/`collectData` (Multicall am Farming-Center mit `claimReward(token, to, 0)`), dazu
+  `approveForFarmingData`, `enterFarmingData`, `claimTokens`, `feesToVoters` (communityFee ≥ 1000).
+- Rebalancer: gestaked = in der Farm. Schritt unstake = `unfarm` (Rebalance: exitFarming + claim; Compound einer
+  gefarmten Position: collectRewards + claim, sie bleibt in der Farm, increase geht dort), stake = `enterFarm`
+  (approveForFarming falls nötig, dann enterFarming; ohne Farm oder schmaler als `minimalPositionWidth`: Warnung,
+  Position bleibt ungefarmt). Rewards über `takeRewards` → `swapReward`. Schrittnamen „aus der Farm holen“/„in die
+  Farm bringen“, Texte mit dem Symbol (`rewardSymbol()`), `PositionView.farming`. APR (`farmRates`): Rewards aus dem
+  virtuellen Pool (`rewardRates`, `currentLiquidity`), Gebühren 0 % bei „alles an die Voter“ (Hinweis), sonst
+  gemessen; gefarmte Positionen zählen Rewards + Gebühren. Keine Mindest-Stakezeit (`penaltyWindow` undefined).
+- Trader („Position anlegen“): `farmOf` (aktive Farm, `feesToVoters`), Hinweis bei zu schmaler Range, nach dem Mint
+  approveForFarming + enterFarming („In die Farm bringen …“). Oberfläche (`ui.ts`): Schalter „In die Farm“/„Aus der
+  Farm“, „In der Farm“, Gebühr dynamisch, Texte im Reiter DEXe, Dialog „In die Farm (BLACK-Rewards)“, Werte und
+  offene Erträge zählen Gebühren mit.
+- Pool-Finder (`pools.ts`): beide in `BOT_SLUGS`, Thena nur mit `apyReward` > 0 (die Farm-Pools), `poolMeta` „CL -
+  200“ → Tick-Spacing. Wallet-Preise auch aus beiden DEXen, Logos über DefiLlama (`blackhole`, `thena`), Browser mit
+  Wallet für blackhole.xyz, www.blackhole.xyz, thena.fi, www.thena.fi (`BrowserPane.java`, `browser-wallet.ts`;
+  geprüft: die App läuft direkt auf blackhole.xyz, www.thena.fi leitet auf thena.fi um). Rechner-Bot
+  `DEX=blackhole-clmm|thena-integral`.
+
+**Geprüft (alle grün):**
+
+- `npm test` (189), `tsc`.
+- ABIs gegen die npm-Kompilate (`@cryptoalgebra/integral-periphery` 1.2.5, `integral-core` 1.2.10,
+  `integral-farming` 1.2.5; Skript danach gelöscht). Einzige Abweichung `collectRewards`: Das Kompilat gibt drei Werte
+  zurück, die laufenden Verträge auf Avalanche und BSC zwei (per `eth_call` geprüft), wie im Code.
+- **Neu `npm run e2e:integral-fork`** (Port 8555, echte Verträge): Blackhole (Standard bzw. `FORK_CHAIN=43114`,
+  WAVAX/USDC CL200) und Thena (`FORK_CHAIN=56`, USDT/WBNB). Eine Position kommt in die echte Farm, nach einer Stunde
+  sind Rewards offen, ein Verkauf mit Grenzpreis schiebt den Preis raus. Der Bot holt die Position aus der Farm und
+  die Rewards in einer Transaktion, tauscht sie, legt neu an und bringt die Position wieder in die Farm. Danach
+  Beobachten: APR-Zeile mit Reward-APR > 0 und Gebühren 0 %.
+- `FORK_CHAIN=43114 FORK_DEAL=1 FORK_DEXES=blackhole-clmm npm run fork:anlegen`: Der Trader legt 300 USDC an und
+  bringt sie in die Farm (Rest ≈ 0).
+
+**Bis zum Release 1.13.0 noch offen**, in dieser Reihenfolge:
+
+1. `FORK_CHAIN=56 FORK_DEXES=thena-integral npm run fork:anlegen` (Ziel eingetragen, noch nicht gelaufen).
+2. `npm run e2e` (Aero; der Rebalancer-Kern ist geändert), `e2e:uniswap`, `e2e:pharaoh-fork`, `npm run test:app`,
+   `assembleRelease`/`lintRelease` mit `-Xlint:all` (0 Warnungen).
+3. README: Abschnitt zu den DEXen (Blackhole, Thena, Farming) und die Zeile `DEX` beim Rechner-Bot.
+4. Release 1.13.0 nach „Bauen, testen, veröffentlichen“ (Keystore vom Nutzer, Zertifikat prüfen), dann diese Übergabe
+   auf „released“ umstellen.
+
+**Beobachtungen und spätere Punkte:**
+
+- BLACK ist gerade sehr billig (~0,13 Cent; 152 BLACK ≈ 0,20 $). Die Tausche über BLACK/WAVAX und BLACK/USDC CL200
+  liefern dasselbe. Die Thena-Farm USDT/WBNB ist klein (~19 Tsd. $ TVL).
+- Der Reward-Tausch kennt nur direkte Pools. Ohne Pool vom Reward zu token0/token1 bleiben die Rewards im Wallet (wie
+  bei Aero); Zwei-Schritt-Routen fehlen.
+- Thenas „Gebühren-Pools“ (eigener, unbekannter Deployer) und Bonus-Rewards im APR (heute Rate 0) fehlen.
+- Pools mit dem Stablecoin als token0 zeigt der Bot als „WBNB je USDT“, wie bei allen DEXen bisher.
+
+**Recherche** (on-chain geprüft):
 
 - **Gemeinsam (Algebra Integral 1.2):** `positions()` hat 12 Felder (mit `deployer` nach token1), `mint` mit
   `deployer` (Selektor 0xfe3f3be7), Router `exactInputSingle((tokenIn, tokenOut, deployer, recipient, deadline,
@@ -186,7 +259,7 @@ auf **Algebra Integral 1.2** mit **Eternal Farming**. Alles unten ist on-chain g
   Pools: `plugin().incentive()` = virtueller Pool (`rewardRates()`, `currentLiquidity()`, Reserven). Ändert der NPM
   die Liquidität einer gefarmten Position (increase/decrease), verlässt und betritt das FarmingCenter die Farm selbst
   (`applyLiquidityDelta`, Rewards landen in `rewards(owner)`); bei Liquidität 0 verlässt es die Farm ganz.
-- **Geplanter Ablauf im Bot:** gestaked = gefarmt. Entstaken = `FarmingCenter.multicall([exitFarming, claimReward…])`,
+- **Ablauf im Bot (so umgesetzt):** gestaked = gefarmt. Entstaken = `FarmingCenter.multicall([exitFarming, claimReward…])`,
   Compound mit Farm = `multicall([collectRewards, claimReward…])` ohne Verlassen (increase geht in der Farm),
   Staken = `approveForFarming` + `enterFarming` (zwei Transaktionen, NFT bleibt im Wallet). APR aus
   `rewardRates`/`currentLiquidity` des virtuellen Pools.
@@ -334,9 +407,9 @@ des Nutzers auf die Rückfrage in allen drei Deutungen umgesetzt (Verlauf, defil
    1.10.0 Vaults, „Zum Pool“, Uniswap V3 auf Robinhood Chain; aus 1.9.x Rebalance-Protokoll, V4, Multicall.
 2. **Relay-Schlüssel vor dem 23.2.2027** (nur der Nutzer): bei relay.link beantragen, unter Optionen → „Bridge
    (Relay)“ eintragen. `/quote/v3` ist nur mit dem Fixture-Format getestet.
-3. **Weitere DEXe:** ~~Pharaoh V3~~ (erledigt, siehe oben); Thena Integral (BSC) und andere Algebra-Integral-DEXe (`positions`
-   und `mint` mit `deployer`, Plugins); Blackhole CLMM; Trader Joe (Liquidity Book, ganz anderes Modell);
-   Aerodrome/Velodrome alt. Farming-Rewards von QuickSwap/Camelot holt der Bot nicht ab.
+3. **Weitere DEXe:** ~~Pharaoh V3~~ (erledigt), ~~Thena Integral, Blackhole CLMM~~ (umgesetzt, Release 1.13.0
+   offen, siehe oben); andere Algebra-Integral-DEXe; Trader Joe (Liquidity Book, ganz anderes Modell).
+   Aerodrome/Velodrome alt ist verworfen (Gauges tot). Farming-Rewards von QuickSwap/Camelot holt der Bot nicht ab.
 4. **Uniswap V4 weiter:** ETH/WETH-Pools, Permit2-Signaturen statt Freigabe-Transaktionen, Positionssuche über einen
    Indexer; im Pool-Finder V4-Pools mit Hook (DefiLlama nennt die Hook-Adresse nicht, man müsste sie über den Pool
    nachschlagen).
@@ -837,7 +910,8 @@ nicht mehr). Sie erlaubt zusätzlich zu den Paket-Registries: dl.google.com (And
 base-rpc.publicnode.com, ethereum-rpc.publicnode.com, arb1.arbitrum.io, mainnet.optimism.io, bsc-rpc.publicnode.com,
 bsc-dataseed.bnbchain.org, polygon-bor-rpc.publicnode.com, avalanche-c-chain-rpc.publicnode.com, api.avax.network,
 mainnet.unichain.org, rpc.mainnet.chain.robinhood.com, dazu yields.llama.fi, api.llama.fi, api.relay.link,
-aggregator-api.kyberswap.com und icons.llamao.fi. Weitere Logo-Seiten (token-icons.llamao.fi, assets.smold.app,
+aggregator-api.kyberswap.com, icons.llamao.fi und (seit der Blackhole/Thena-Arbeit) blackhole.xyz, www.blackhole.xyz,
+thena.fi, www.thena.fi. Weitere Logo-Seiten (token-icons.llamao.fi, assets.smold.app,
 coin-images.coingecko.com, assets.relay.link) fehlen in dieser Umgebung; bei Bedarf ergänzen. Node-`fetch` braucht in der Sandbox
 `NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork ging zuletzt nur mit
 `anvil --fork-url https://mainnet.base.org` (publicnode verlangt für ältere Blöcke inzwischen einen Token: „Archive
@@ -918,6 +992,7 @@ NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2
 FORK_CHAIN=8453 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:anlegen  # Fork: Anlegen je DEX (8453, 56, 137, 43114, 4663, 130)
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:vaults   # Base-Fork: Vaults
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:pharaoh-fork   # Avalanche-Fork: Pharaoh mit PHAR (Port 8554)
+FORK_CHAIN=43114|56 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:integral-fork   # Blackhole bzw. Thena mit Farm (Port 8555)
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
 cd android && /opt/gradle-8.14.3/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
 # Warnungen: android/app/build/reports/lint-results-release.xml muss ohne <issue sein (Stand: 0); javac-Warnungen
@@ -951,12 +1026,16 @@ Release:
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
 - `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3
-  und Camelot V3 auf Algebra, Pharaoh V3 auf Ramses V3), ihre Verträge je Chain und die Unterschiede. `BOT_DEX_IDS` =
+  und Camelot V3 auf Algebra, Pharaoh V3 auf Ramses V3, Blackhole CLMM und Thena Integral auf Algebra Integral),
+  ihre Verträge je Chain und die Unterschiede. `farmingDex(dex)` = Eternal Farming (Blackhole, Thena). `BOT_DEX_IDS` =
   was der Bot verwalten kann, `isV3Style(dex)` = Pool-Vertrag und V3-Router, `onePoolPerPair(dex)` = Algebra,
   `keyedByTickSpacing(dex)` = Aero und Pharaoh, `factoryOf(adapter, …)` = Factory eines Position-Managers/Routers,
   `adapter.positionRewards` = Rewards ohne Staken (Pharaoh). Pools und Factory **nur über
   `adapter.poolOf`/`adapter.pool`** lesen (Algebra hat `poolByPair` und `globalState`). Slots mit `dex` (Id
   `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/algebra-farming.ts`: Eternal Farming von Algebra Integral (aktive Farm eines Pools, Key, offene Rewards,
+  Raten, Calldata für Farming-Center und Position-Manager). „Gestaked“ heißt dort „in der Farm“, das NFT bleibt im
+  Wallet.
 - `src/gauge-rewards.ts`: AERO einer gestakten Position ohne die Strafe der Mindest-Stakezeit (`grossRewards`) und
   die Regel, ob Warten bis zum Ende der Frist lohnt (`penaltyWaitPaysOff`).
 - `src/uniswap-v4.ts`: alles Uniswap-V4-Eigene (PoolKey, Mathe, Calldata für PositionManager und UniversalRouter,
@@ -1025,6 +1104,10 @@ Release:
   Bits und Code, der den Selektor zurückgibt (`anvil_setCode`).
 - **Forks gegen öffentliche RPCs:** siehe „Fork-Hinweise“ unter den Tests von 1.11.0 (`FORK_DEAL`, `--retries`,
   `mined()`, eigenes `Network` für Polygon).
+- **Farming (Blackhole, Thena):** „Gestaked“ heißt „in der Farm“ (`tokenFarmedIn` = Farming-Center), das NFT bleibt
+  im Wallet. `DexInfo.gauges` ist true, `adapter.gauges` false. Thenas EternalFarming kennt kein `incentiveKeys(pool)`
+  (Nonces durchprobieren). Die Farm-Pools geben alle Gebühren an die Voter (communityFee 1000): ungefarmt verdient
+  eine Position nichts. `collectRewards` der laufenden Verträge gibt zwei Werte zurück (das npm-Kompilat 1.2.5 drei).
 - **Warten im Bot nur über `sleep` aus `src/timers.ts`**, nie `setTimeout` direkt: In der App läuft es über den Timer
   des Handys (die WebView drosselt Timer im Hintergrund). Jede Anfrage und jeder Timer ist zugleich ein Lebenszeichen
   für `CycleWatch.java`; ein Lauf ohne Lebenszeichen für 5 min gilt als hängend und die Seite wird neu gestartet.
