@@ -158,6 +158,65 @@ Kompilate); Selektoren gegen den Bytecode geprüft (`mint` 0x6d70c415, `getRewar
    Pool-Finder); andere Reward-Token des Gauges (xPHAR, Anreize in WAVAX/USDC/sAVAX …) abholen; den Pool im Finder
    über die Adresse zuordnen statt nur über das Paar.
 
+### In Arbeit nach 1.12.0: Blackhole CLMM und Thena Integral (Recherche fertig, Stand 15.12.2026)
+
+Auftrag „Weiter“ (Punkt 3 der Liste unter 1.11.0). Altes Aerodrome/Velodrome Slipstream verworfen: Die Gauges der
+alten Verträge sind tot (`isAlive` false, `periodFinish` 22.10.2026, `unstakedFee` 0, nur ~4 % Gebühren-APR).
+Nach Ertrag der LPs (TVL × APY bei DefiLlama) kommen auf den Chains der App zuerst **Blackhole CLMM** (Avalanche,
+BLACK-Rewards, z. B. WAVAX/USDC CL200 mit ~260 Tsd. $ TVL) und **Thena Integral** (BSC, THE-Rewards). Beide laufen
+auf **Algebra Integral 1.2** mit **Eternal Farming**. Alles unten ist on-chain geprüft.
+
+- **Gemeinsam (Algebra Integral 1.2):** `positions()` hat 12 Felder (mit `deployer` nach token1), `mint` mit
+  `deployer` (Selektor 0xfe3f3be7), Router `exactInputSingle((tokenIn, tokenOut, deployer, recipient, deadline,
+  amountIn, amountOutMinimum, limitSqrtPrice))` (0x1679c792), QuoterV2 `quoteExactInputSingle((tokenIn, tokenOut,
+  deployer, amountIn, limitSqrtPrice))` (0xe94764c4) → `(amountOut, amountIn, sqrtPriceX96After, ticksCrossed,
+  gasEstimate, fee)`. Pool: `globalState()` → `(price, tick, lastFee, pluginConfig, communityFee, unlocked)`, `fee()`
+  (dynamisch), `plugin()`, `totalFeeGrowth0Token/1Token`. Factory: `poolByPair(a, b)` (Standard-Pools, Deployer 0)
+  und `customPoolByPair(deployer, a, b)`.
+- **Gebühren:** `communityFee` 1000 = **100 % an die Voter** bei Blackhole und den Farm-Pools von Thena
+  (`totalFeeGrowth` steigt nicht). Positionen verdienen dort **nur über Farming**, ungestaked nichts.
+- **Farming (Position bleibt im Wallet):** NPM `farmingCenter()`, `tokenFarmedIn(id)` (= FarmingCenter, wenn
+  gefarmt), `farmingApprovals(id)`, `approveForFarming(id, true, farmingCenter)`. FarmingCenter (ist `Multicall`):
+  `enterFarming(key, id)`/`exitFarming(key, id)`/`collectRewards(key, id)` (Besitzer oder freigegeben),
+  `claimReward(token, to, 0)` (0 = alles, geprüft im Quelltext von AlgebraEternalFarming), `deposits(id)` →
+  incentiveId, `incentiveKeys(incentiveId)` → Key. Key = `(rewardToken, bonusRewardToken, pool, nonce)`, incentiveId
+  = keccak256(abi.encode(Key)). EternalFarming: `getRewardInfo(key, id)` (offen seit dem letzten Abholen),
+  `rewards(owner, token)` (abgeholt, nicht ausgezahlt), `incentives(id)` → `(totalReward, bonusReward,
+  virtualPoolAddress, minimalPositionWidth, deactivated, pluginAddress)`, `numOfIncentives()`. Aktive Farm eines
+  Pools: `plugin().incentive()` = virtueller Pool (`rewardRates()`, `currentLiquidity()`, Reserven). Ändert der NPM
+  die Liquidität einer gefarmten Position (increase/decrease), verlässt und betritt das FarmingCenter die Farm selbst
+  (`applyLiquidityDelta`, Rewards landen in `rewards(owner)`); bei Liquidität 0 verlässt es die Farm ganz.
+- **Geplanter Ablauf im Bot:** gestaked = gefarmt. Entstaken = `FarmingCenter.multicall([exitFarming, claimReward…])`,
+  Compound mit Farm = `multicall([collectRewards, claimReward…])` ohne Verlassen (increase geht in der Farm),
+  Staken = `approveForFarming` + `enterFarming` (zwei Transaktionen, NFT bleibt im Wallet). APR aus
+  `rewardRates`/`currentLiquidity` des virtuellen Pools.
+- **Blackhole CLMM (Avalanche 43114):** Factory `0x512eb749541B7cf294be882D636218c84a5e9E5F`, Pool-Deployer
+  `0x9B2441037E286d5Bf9456a3BE7b5273fe28DbA1e`, NPM `0x3fED017EC0f5517Cdf2E8a9a4156c64d74252146` (WNative WAVAX),
+  SwapRouter `0xaBfc48e8BED7b26762745f3139555F320119709d`, QuoterV2 `0x3e182bcf14Be6142b9217847ec1112e3c39Eb689`
+  (aus `quoterV2()` des RouterV2 `0xb603…37d7`), FarmingCenter `0xa47Ad2C95FaE476a73b85A355A5855aDb4b3A449`,
+  EternalFarming `0x01A8A00A6fC8106B94f84aAbAef689Fd0D77271A`, BLACK `0xcd94a87696FAC69Edae3a70fE5725307Ae1c43f6`.
+  Keine Standard-Pools (`poolByPair` 0): alle Pools über eigene Deployer je Tick-Spacing (`CustomPoolDeployer`):
+  CL200 `0x5D433A94A4a2aA8f9AA34D8D15692Dc2E9960584`, CL50 `0x58b05074D52D1a84D8FfDAddA3c1b652e8C56994`, CL1
+  `0xDcFccf2e8c4EfBba9127B80eAc76c5A122125d29` (DefiLlama zeigt nur „CL - 1“ und „CL - 200“). Key = (BLACK, BLACK,
+  Pool, Nonce); Blackholes EternalFarming hat zusätzlich `incentiveKeys(pool)` → Key des Pools. `minimalPositionWidth`
+  200 bei CL200. GaugeCL (`GaugeManager 0x59aa…CBf6`.`gauges(pool)`) macht beim `deposit` nur `approveForFarming` +
+  `enterFarming`; `getReward` dort ist nur für die Verteilung.
+- **Thena Integral (BSC 56):** Factory `0x30055F87716d3DFD0E5198C27024481099fB4A98`, Pool-Deployer
+  `0x06852dC9D6E44782Dd02994C368feBc4dC1b8a17`, NPM `0x643B68Bf3f855B8475C0A700b6D1020bfc21d02e` (WNative WBNB),
+  QuoterV2 `0x71af3B059B1dAa81eE65529bca82779EDfC3916d`, SwapRouter `0x76689a9Be4759F9cEcb5a1d86d4f371b6DB4C7a6`
+  (deren WNativeToken ist `0x9437…3848`, nicht WBNB: nur für native Tausche wichtig), FarmingCenter
+  `0x7aCb047d8040590eB12439AB71EdAE81aDc5D2BA`, EternalFarming `0x6F866dFb4eC07864807217c48E4Ff58b137C15a7`, THE
+  `0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11`. Farm-Pools sind Standard-Pools (eine je Paar, Key 0), Key =
+  (THE, **WBNB**, Pool, Nonce), `minimalPositionWidth` 1. Thenas EternalFarming hat **kein** `incentiveKeys(pool)`:
+  Key einer gefarmten Position über `FarmingCenter.deposits`/`incentiveKeys`, sonst Nonce 0 … `numOfIncentives` (100)
+  durchprobieren, bis `incentives(id).virtualPoolAddress` = `plugin().incentive()`. Die „Gebühren-Pools“ bei DefiLlama
+  (mit `apyBase`, ohne `apyReward`, z. B. BTCB/WBNB `0xd1d3…f91a`) haben einen eigenen, unbekannten Deployer
+  (`communityFee` 120, Tick-Spacing 60, Liquidität meist von einem ALM-Vertrag): vorerst nicht für den Bot.
+- Recherche-Hilfen (nicht im Repo): Quellen code-423n4/2025-05-blackhole (GaugeCL, GaugeManager, CustomPoolDeployer),
+  cryptoalgebra/Algebra `src/farming` (FarmingCenter, AlgebraEternalFarming), DefiLlama yield-server
+  (`blackhole-clmm`, `thena-integral`). BSC-`eth_getLogs` geht über die öffentlichen RPCs nicht (publicnode will einen
+  Token, bsc-dataseed hat kein getLogs), Avalanche-publicnode höchstens 50.000 Blöcke je Abfrage.
+
 ### Inhalt von 1.11.1 (Hintergrund)
 
 Gefundene Ursachen (alle im Hintergrundablauf, nicht im Rebalance-Kern):
@@ -773,11 +832,13 @@ Gesamtguthaben, Logos, Bridge, Tauschen, Zap, Pool-Finder, SushiSwap, BNB/Polygo
 
 ## Umgebung einrichten (Cloud-Sandbox)
 
-Hinweis: Für die Session gibt es eine eigene Umgebung „Trading-bot-“. Sie erlaubt zusätzlich dl.google.com
-(Android-SDK), die RPCs mainnet.base.org, base-rpc.publicnode.com, ethereum-rpc.publicnode.com, arb1.arbitrum.io,
-mainnet.optimism.io, bsc/polygon/avalanche-*.publicnode.com, mainnet.unichain.org, rpc.mainnet.chain.robinhood.com, dazu yields.llama.fi,
-api.relay.link, aggregator-api.kyberswap.com und die Logo-Seiten (token-icons.llamao.fi, icons.llamao.fi,
-assets.smold.app, coin-images.coingecko.com, assets.relay.link). Node-`fetch` braucht in der Sandbox
+Hinweis: Für die Session gibt es eine eigene Umgebung „Trading-bot-“ (am 15.12.2026 neu angelegt, die alte gab es
+nicht mehr). Sie erlaubt zusätzlich zu den Paket-Registries: dl.google.com (Android-SDK), die RPCs mainnet.base.org,
+base-rpc.publicnode.com, ethereum-rpc.publicnode.com, arb1.arbitrum.io, mainnet.optimism.io, bsc-rpc.publicnode.com,
+bsc-dataseed.bnbchain.org, polygon-bor-rpc.publicnode.com, avalanche-c-chain-rpc.publicnode.com, api.avax.network,
+mainnet.unichain.org, rpc.mainnet.chain.robinhood.com, dazu yields.llama.fi, api.llama.fi, api.relay.link,
+aggregator-api.kyberswap.com und icons.llamao.fi. Weitere Logo-Seiten (token-icons.llamao.fi, assets.smold.app,
+coin-images.coingecko.com, assets.relay.link) fehlen in dieser Umgebung; bei Bedarf ergänzen. Node-`fetch` braucht in der Sandbox
 `NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork ging zuletzt nur mit
 `anvil --fork-url https://mainnet.base.org` (publicnode verlangt für ältere Blöcke inzwischen einen Token: „Archive
 requests require a personal token“; früher war es umgekehrt, mainnet.base.org meldete einmal „block not found“).
