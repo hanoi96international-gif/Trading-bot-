@@ -379,7 +379,14 @@ export class Rebalancer {
   /** Uniswap V4: its contracts and calls (positions, pools and swaps work differently from the V3-style DEXes). */
   private readonly v4?: UniswapV4;
   private readonly tokens = new Map<string, TokenInfo>();
+  private readonly pendingTokens = new Map<string, Promise<TokenInfo>>();
   private readonly pools = new Map<string, PoolMeta>();
+  /** Gauge each position was last found staked in: its stake check goes out with the first reads. */
+  private readonly positionGauges = new Map<bigint, string>();
+  /** Factory of each gauge (fixed for a gauge). */
+  private readonly gaugeFactories = new Map<string, Promise<string>>();
+  /** Highest block number read: a minimum stake time that ended before it has ended for good. */
+  private knownBlock = 0n;
   /** Pool of each position read (fixed for a position). */
   private readonly positionPools = new Map<bigint, string>();
   private failures = 0;
@@ -444,13 +451,22 @@ export class Rebalancer {
   /** Aero, Uniswap V3 and their forks: position manager and router of one factory, prices from that factory. */
   private async initV3(): Promise<void> {
     const provider = this.chain.provider;
-    if ((await provider.getCode(this.cfg.positionManager)) === '0x') {
+    // all three at once; the answers are looked at in the old order (no position manager comes first)
+    const [code, npmFactory, routerFactory] = await Promise.allSettled([
+      provider.getCode(this.cfg.positionManager),
+      this.npm.factory() as Promise<string>,
+      this.router.factory() as Promise<string>,
+    ]);
+    if (code.status === 'rejected') throw code.reason;
+    if (code.value === '0x') {
       throw new ConfigError(
         `Auf ${this.chain.chainName} gibt es unter ${this.cfg.positionManager} keinen ${this.dex.name}-Position-Manager. Stimmt die RPC-URL?`,
       );
     }
-    const factoryAddress = getAddress(await this.npm.factory());
-    if (getAddress(await this.router.factory()) !== factoryAddress) {
+    if (npmFactory.status === 'rejected') throw npmFactory.reason;
+    const factoryAddress = getAddress(npmFactory.value);
+    if (routerFactory.status === 'rejected') throw routerFactory.reason;
+    if (getAddress(routerFactory.value) !== factoryAddress) {
       throw new ConfigError('Router und Position-Manager gehören zu verschiedenen Factories. Prüfe ROUTER_ADRESSE.');
     }
     this.factory = new Contract(factoryAddress, this.dex.factoryAbi, provider);
@@ -535,8 +551,11 @@ export class Rebalancer {
     this.state.start.percent ??= symmetricPercent(this.state.start.tickLower, this.state.start.tickUpper);
     this.state.lastCompoundAt ??= Date.now();
 
-    const meta = await this.poolMeta(position.pool);
-    const pool = await this.readPool(position.pool);
+    const [meta, pool, balance] = await Promise.all([
+      this.poolMeta(position.pool),
+      this.readPool(position.pool),
+      provider.getBalance(this.account),
+    ]);
     oracle.learn([meta.token0, meta.token1]);
     if (!this.state.stats) {
       const dollars = (await oracle.usd(meta.token1.address)) !== undefined;
@@ -544,7 +563,6 @@ export class Rebalancer {
     }
     this.save();
 
-    const balance = await provider.getBalance(this.account);
     this.out.log(
       `${this.dex.name}-Rebalancer auf ${this.chain.chainName} | Wallet ${this.account} | ` +
         (this.cfg.testMode ? `${this.hints.observeMode}: es werden keine Transaktionen gesendet` : 'LIVE: der Bot handelt selbst'),
@@ -2757,10 +2775,13 @@ export class Rebalancer {
     if (this.v4) return this.readPositionV4(tokenId);
     // the reads that need only the id (and the pool, once known) go out together; errors in the old order
     const knownPool = this.positionPools.get(tokenId);
-    const [positionRead, ownerRead, gaugeRead] = await Promise.allSettled([
+    // staked last time: whether it is still staked for this wallet is asked along (used only if still in that gauge)
+    const lastGauge = this.positionGauges.get(tokenId);
+    const [positionRead, ownerRead, gaugeRead, stakedRead] = await Promise.allSettled([
       this.npm.positions(tokenId),
       this.npm.ownerOf(tokenId),
       knownPool ? this.dex.gaugeOf(knownPool, this.chain.provider) : Promise.resolve(undefined),
+      lastGauge ? this.stakedForMe(lastGauge, tokenId) : Promise.resolve(undefined),
     ]);
     let position;
     try {
@@ -2788,6 +2809,16 @@ export class Rebalancer {
     if (ownerRead.status === 'rejected') throw ownerRead.reason;
     const owner = getAddress(ownerRead.value);
     const staked = gauge !== ZeroAddress && owner === gauge;
+    if (staked) this.positionGauges.set(tokenId, gauge);
+    else this.positionGauges.delete(tokenId);
+    let mine = owner === this.account;
+    if (!mine && staked) {
+      // the answer read along fits only the same gauge; a failed read is asked again on its own
+      mine =
+        lastGauge === gauge && stakedRead.status === 'fulfilled' && stakedRead.value !== undefined
+          ? stakedRead.value
+          : await this.stakedForMe(gauge, tokenId);
+    }
     return {
       tokenId,
       tickLower: Number(position.tickLower),
@@ -2799,7 +2830,7 @@ export class Rebalancer {
       gauge,
       owner,
       staked,
-      mine: owner === this.account || (staked && (await this.stakedForMe(gauge, tokenId))),
+      mine,
     };
   }
 
@@ -2867,10 +2898,14 @@ export class Rebalancer {
     if (cached) return cached;
     if (this.v4) {
       const key = await this.v4.poolKey(address);
+      const [token0, token1] = await Promise.all([
+        this.tokenInfo(this.v4.bookToken(key.currency0)),
+        this.tokenInfo(this.v4.bookToken(key.currency1)),
+      ]);
       const meta: PoolMeta = {
         address,
-        token0: await this.tokenInfo(this.v4.bookToken(key.currency0)),
-        token1: await this.tokenInfo(this.v4.bookToken(key.currency1)),
+        token0,
+        token1,
         tickSpacing: key.tickSpacing,
         key: key.fee,
         v4: key,
@@ -2885,10 +2920,11 @@ export class Rebalancer {
       pool.tickSpacing(),
       this.dex.poolKey(address, this.chain.provider),
     ]);
+    const [info0, info1] = await Promise.all([this.tokenInfo(getAddress(token0)), this.tokenInfo(getAddress(token1))]);
     const meta: PoolMeta = {
       address,
-      token0: await this.tokenInfo(getAddress(token0)),
-      token1: await this.tokenInfo(getAddress(token1)),
+      token0: info0,
+      token1: info1,
       tickSpacing: Number(tickSpacing),
       key,
     };
@@ -2896,19 +2932,27 @@ export class Rebalancer {
     return meta;
   }
 
-  private async tokenInfo(address: string): Promise<TokenInfo> {
+  private tokenInfo(address: string): Promise<TokenInfo> {
     const cached = this.tokens.get(address);
-    if (cached) return cached;
-    const token = new Contract(address, ERC20_ABI, this.chain.provider);
-    let symbol = `${address.slice(0, 6)}…`;
-    try {
-      symbol = await token.symbol();
-    } catch (error) {
-      // only the token's own answer gets the short address (no symbol, or bytes32 instead of a string): after a
-      // network error the next check asks again, the cache would keep the address for good
-      if (!isDefinite(error)) throw error;
+    if (cached) return Promise.resolve(cached);
+    let pending = this.pendingTokens.get(address);
+    if (!pending) {
+      pending = this.readTokenInfo(address).finally(() => this.pendingTokens.delete(address));
+      this.pendingTokens.set(address, pending);
     }
-    const info = { address, symbol, decimals: Number(await token.decimals()) };
+    return pending;
+  }
+
+  private async readTokenInfo(address: string): Promise<TokenInfo> {
+    const token = new Contract(address, ERC20_ABI, this.chain.provider);
+    const [symbolRead, decimalsRead] = await Promise.allSettled([token.symbol() as Promise<string>, token.decimals()]);
+    let symbol = `${address.slice(0, 6)}…`;
+    if (symbolRead.status === 'fulfilled') symbol = symbolRead.value;
+    // only the token's own answer gets the short address (no symbol, or bytes32 instead of a string): after a
+    // network error the next check asks again, the cache would keep the address for good
+    else if (!isDefinite(symbolRead.reason)) throw symbolRead.reason;
+    if (decimalsRead.status === 'rejected') throw decimalsRead.reason;
+    const info = { address, symbol, decimals: Number(decimalsRead.value) };
     this.tokens.set(address, info);
     return info;
   }
@@ -2927,15 +2971,26 @@ export class Rebalancer {
     try {
       const provider = this.chain.provider;
       const gauge = new Contract(position.gauge, GAUGE_ABI, provider);
-      const [factoryAddress, depositBlock, blockNumber] = await Promise.all([
-        gauge.gaugeFactory(),
-        gauge.depositBlock(position.tokenId),
-        provider.getBlockNumber(),
+      // deposit block and penalty config in one round (the gauge's factory is read once)
+      const [depositBlock, config] = await Promise.all([
+        gauge.depositBlock(position.tokenId) as Promise<bigint>,
+        this.gaugeFactoryOf(position.gauge).then(
+          (factory) =>
+            new Contract(factory, GAUGE_FACTORY_ABI, provider).effectivePenaltyConfig(position.gauge) as Promise<{
+              minStakeBlocks: bigint;
+              penaltyRate: bigint;
+            }>,
+        ),
       ]);
-      const config = await new Contract(factoryAddress, GAUGE_FACTORY_ABI, provider).effectivePenaltyConfig(position.gauge);
       if (config.penaltyRate === 0n || config.minStakeBlocks === 0n) return undefined;
       const endBlock = BigInt(depositBlock) + BigInt(config.minStakeBlocks);
-      const now = BigInt(blockNumber);
+      // block numbers only grow: once a block at or after the end was seen, the current one is not needed. Asked
+      // with eth_blockNumber, not block.number in a call: Arbitrum's gauges count L2 blocks (ArbSys), its EVM L1 ones.
+      if (this.knownBlock < endBlock) {
+        const blockNumber = BigInt(await provider.getBlockNumber());
+        if (blockNumber > this.knownBlock) this.knownBlock = blockNumber;
+      }
+      const now = this.knownBlock;
       return { blocksLeft: now < endBlock ? endBlock - now : 0n, blocksStaked: now - BigInt(depositBlock), endBlock };
     } catch (error) {
       // a network error is no "no minimum stake time": unstaking now could forfeit the rewards, so try again later
@@ -2943,6 +2998,17 @@ export class Rebalancer {
       if (!quiet) this.throttledLog(`Mindest-Stakezeit konnte nicht geprüft werden: ${describeError(error)}`, 'penalty-unknown');
       return undefined;
     }
+  }
+
+  private gaugeFactoryOf(gaugeAddress: string): Promise<string> {
+    let factory = this.gaugeFactories.get(gaugeAddress);
+    if (!factory) {
+      factory = (new Contract(gaugeAddress, GAUGE_ABI, this.chain.provider).gaugeFactory() as Promise<string>).then(getAddress);
+      this.gaugeFactories.set(gaugeAddress, factory);
+      // only an answer is kept: a failed read is asked again next time
+      factory.catch(() => this.gaugeFactories.delete(gaugeAddress));
+    }
+    return factory;
   }
 
   private async gasAcceptable(): Promise<boolean> {

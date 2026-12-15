@@ -204,6 +204,10 @@ schickt die App gebündelt über den Vertrag Multicall3 (`0xcA11…CA11`, auf al
 einzeln, und sie stellt sie parallel statt nacheinander. Das Guthaben aller Chains braucht so beim ersten Laden etwa
 80 statt rund 1.000 Anfragen; die öffentlichen RPCs antworten seltener mit 429, und alles ist schneller da. Fehlt
 Multicall3 auf einer Chain, fragt die App dort wie früher einzeln.
+Ab 1.9.2 braucht auch die Prüfung einer Aero-Position (im Hintergrund standardmäßig jede Minute, bei offener App
+alle 15 s) nur noch 2–3 Anfragen statt 5–6, so wenig wie bei Uniswap: Die APR-Raten (Mittel über Stunden) liest die
+App höchstens alle 10 Minuten neu, Liquidität, Preise und Erträge weiter bei jeder Prüfung; die Mindest-Stakezeit
+braucht keine Blocknummer mehr, sobald sie vorbei ist.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 

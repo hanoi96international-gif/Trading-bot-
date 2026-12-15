@@ -29,9 +29,41 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.9.1)
+## Stand und offene Punkte (15.12.2026, Version 1.9.2)
 
-**1.9.1** (versionCode 21): Auftrag des Nutzers „Weiter optimiere“. Die App stellt weniger RPC-Anfragen und ist
+**1.9.2** (versionCode 22): Auftrag „Weiter mit Optimierung“. Die Prüfung einer Position ist billiger. Sie läuft im
+Hintergrund standardmäßig jede Minute (`intervalSeconds` 60), bei offener App alle 15 s.
+
+- **Gemessen** an öffentlichen Positionen auf Base, nur lesend, im Modus Beobachten:
+
+  | Position | Anfragen je Prüfung vorher | jetzt |
+  |---|---|---|
+  | Aero gestaked | 6 | 2, in der Mindest-Stakezeit 3 |
+  | Aero ungestaked | 5 | 3 |
+  | Uniswap V3 | 3 | 3 (unverändert, war schon so) |
+  | Uniswap V4 | 2 | 2 (unverändert) |
+
+  Die Runden sind von 5 auf 2 gesunken. Dazu kommt je Chain und Durchlauf `getBalance` der Engine (Gas-Anzeige und
+  Verbindungsprüfung). Der Start eines Bots (`init`) braucht 17 statt 24 Anfragen.
+- `AprReader` (`src/apr.ts`):
+  - Tape-Raten je Pool und Gauge werden höchstens `TAPE_RATES_MAX_AGE_MS` (10 min) bzw. ein Zwölftel des Fensters
+    gehalten. Ein Netzfehler wird nicht gehalten.
+  - Liquidität, `stakedLiquidity` und `unstakedFee` werden jedes Mal gelesen, in derselben Runde wie die Tapes.
+  - Die Gauge-Factory wird einmal je Gauge gelesen.
+- Rebalancer:
+  - `penaltyWindow`: `gaugeFactoryOf` (einmal je Gauge), `depositBlock` und `effectivePenaltyConfig` in einer Runde.
+  - `knownBlock` = höchste gelesene Blocknummer. Liegt das Ende der Mindest-Stakezeit davor, wird `eth_blockNumber`
+    nicht mehr gefragt. Das ist exakt, weil Blocknummern nur steigen.
+  - **Nicht** `block.number` über Multicall3: Die Aero-Gauges auf Arbitrum zählen L2-Blöcke (`ArbCLGauge`, ArbSys),
+    `block.number` im EVM von Arbitrum ist L1.
+  - `readPosition` fragt `stakedContains` des zuletzt bekannten Gauges gleich mit (`positionGauges`). Die Antwort
+    zählt nur, wenn die Position noch in demselben Gauge liegt.
+  - `tokenInfo` liest Symbol und Dezimalstellen zusammen, laufende Anfragen werden geteilt (`pendingTokens`).
+  - `poolMeta` liest beide Token zusammen; `initV3` und `initState` lesen in einer Runde.
+- Test: `test/apr-reader.test.ts` (Tape-Cache: Liquidität jedes Mal, Tapes nach 10 min, Netzfehler nicht gehalten,
+  Gauge-Factory einmal).
+
+Davor **1.9.1** (versionCode 21): Auftrag des Nutzers „Weiter optimiere“. Die App stellt weniger RPC-Anfragen und ist
 schneller. Funktion und Oberfläche sind unverändert.
 
 - **Multicall3-Bündelung** in `PostRpcProvider` (`src/app/platform.ts`, Helfer in `src/multicall.ts`):
@@ -323,7 +355,8 @@ Neu in 1.4.0:
 
 Offen, in dieser Reihenfolge:
 
-1. **1.9.1, 1.9.0 und 1.8.0 am Handy bestätigen:** Aus 1.9.1: Guthaben, Positionen und Suche schneller, keine neuen
+1. **1.9.2, 1.9.1, 1.9.0 und 1.8.0 am Handy bestätigen:** Aus 1.9.2: APR der Positionen weiter plausibel, Hinweis
+   zur Mindest-Stakezeit nach einem Rebalance (gestaked) richtig. Aus 1.9.1: Guthaben, Positionen und Suche schneller, keine neuen
    Fehler oder fehlenden Werte, seltener „Ich nutze vorübergehend eine Ersatz-RPC“ im Protokoll. Aus 1.9.0:
    Uniswap V4: vorhandene V4-Position über „Suchen“ oder die Nummer hinzufügen, eine kleine V4-Position mit „Im Bot anlegen“ (z. B. ETH/USDC 0,05 % auf Base), Rebalance/Compound
    beobachten, Freigaben (Permit2) im Browser-Dialog; Update-Suche über den Commit (1.9.0 → nächste Version sofort
