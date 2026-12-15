@@ -1,0 +1,250 @@
+{
+ "code": 0,
+ "data": {
+  "pools": [
+   {
+    "address": "0xf79478d5a6bae4546f7e489e80b2fc690b558944",
+    "exchange": "uniswapv3",
+    "feeTier": 1,
+    "tvl": 17602.080901,
+    "apr": 5191.122438614838,
+    "allApr": 5191.122438614838,
+    "allApr1d": 5191.122438614838,
+    "allApr7d": 359.29904693958355,
+    "lpApr": 5191.122438614838,
+    "kemApr": 0,
+    "earnFee": 2503.412524166667,
+    "volume": 300409.503855,
+    "volume1d": 300409.503855,
+    "volume7d": 380995.865547,
+    "tokens": [
+     {
+      "address": "0x4200000000000000000000000000000000000006",
+      "symbol": "WETH"
+     },
+     {
+      "address": "0xb2000000000000000000004c27f6523082f41d01",
+      "symbol": "BASECAT"
+     }
+    ],
+    "chain": {
+     "id": 8453,
+     "name": "base"
+    }
+   },
+   {
+    "address": "0xe7513b1530ff9f93d6eac10cc5d0a653dd4079bd8d39d71be908e199dcc8c503",
+    "exchange": "uniswap-v4",
+    "feeTier": 1,
+    "tvl": 12810,
+    "apr": 1410.15105124,
+    "allApr": 1410.15105124,
+    "allApr1d": 1410.15105124,
+    "allApr7d": 1410.15105124,
+    "lpApr": 1410.15105124,
+    "kemApr": 0,
+    "earnFee": 80.00876891,
+    "volume": 8000.876891,
+    "volume1d": 8000.876891,
+    "volume7d": 8000.87689105,
+    "tokens": [
+     {
+      "address": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "symbol": "ETH"
+     },
+     {
+      "address": "0x972b4d288f0ab603fa3c952ffb22b03712cfcd62",
+      "symbol": "Up"
+     }
+    ],
+    "chain": {
+     "id": 4663,
+     "name": "robinhood"
+    }
+   },
+   {
+    "address": "0xe2461367e562df374acf8d8a012729721ad5b486",
+    "exchange": "pancake-v3",
+    "feeTier": 1,
+    "tvl": 8127.685111,
+    "apr": 2569.0431419775327,
+    "allApr": 2569.0431419775327,
+    "allApr1d": 2569.0431419775327,
+    "allApr7d": 269.8820469743723,
+    "lpApr": 2569.0431419775327,
+    "kemApr": 0,
+    "earnFee": 572.0650327599999,
+    "volume": 84127.211089,
+    "volume1d": 84127.211089,
+    "volume7d": 90534.783093,
+    "tokens": [
+     {
+      "address": "0x55d398326f99059ff775485246999027b3197955",
+      "symbol": "USDT"
+     },
+     {
+      "address": "0xff7d6a96ae471bbcd7713af9cb1feeb16cf56b41",
+      "symbol": "BR"
+     }
+    ],
+    "chain": {
+     "id": 56,
+     "name": "bsc"
+    }
+   },
+   {
+    "address": "0x8b3dd54979c25e9ad713270dc243e6e8e67796bd338745eefdebb191793b9c1b",
+    "exchange": "uniswap-v4",
+    "feeTier": 93.007,
+    "tvl": 1129,
+    "apr": 6301.66459138,
+    "allApr": 6301.66459138,
+    "allApr1d": 6301.66459138,
+    "allApr7d": 6301.66459138,
+    "lpApr": 6301.66459138,
+    "kemApr": 0,
+    "earnFee": 1.2733368999999999,
+    "volume": 1.3690764136032771,
+    "volume1d": 1.3690764136032771,
+    "volume7d": 1.36908384,
+    "tokens": [
+     {
+      "address": "0x55d398326f99059ff775485246999027b3197955",
+      "symbol": "USDT"
+     },
+     {
+      "address": "0x6a9c429aaf2627b4479a46d8f07efb2dab3fb0bc",
+      "symbol": "GOAT COIN"
+     }
+    ],
+    "chain": {
+     "id": 56,
+     "name": "bsc"
+    }
+   },
+   {
+    "address": "0xbdb04e915b94fbfd6e8552ff7860e59db7d4499a",
+    "exchange": "uniswapv3",
+    "feeTier": 0.3,
+    "tvl": 153116,
+    "apr": 0.234814,
+    "allApr": 6.079955454291203,
+    "allApr1d": 6.079955454291203,
+    "allApr7d": 5.979510454291203,
+    "lpApr": 0.234814,
+    "kemApr": 0,
+    "earnFee": 0.98764935,
+    "volume": 329.21645,
+    "volume1d": 329.21645,
+    "volume7d": 497.74397804,
+    "tokens": [
+     {
+      "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "symbol": "WETH"
+     },
+     {
+      "address": "0xd9a442856c234a39a81a089c06451ebaa4306a72",
+      "symbol": "pufETH"
+     }
+    ],
+    "chain": {
+     "id": 1,
+     "name": "ethereum"
+    }
+   },
+   {
+    "address": "0xf79478d5a6bae4546f7e489e80b2fc690b558944",
+    "exchange": "pancake-infinity-cl",
+    "feeTier": 1,
+    "tvl": 17602.080901,
+    "apr": 5191.122438614838,
+    "allApr": 5191.122438614838,
+    "allApr1d": 5191.122438614838,
+    "allApr7d": 359.29904693958355,
+    "lpApr": 5191.122438614838,
+    "kemApr": 0,
+    "earnFee": 2503.412524166667,
+    "volume": 300409.503855,
+    "volume1d": 300409.503855,
+    "volume7d": 380995.865547,
+    "tokens": [
+     {
+      "address": "0x4200000000000000000000000000000000000006",
+      "symbol": "WETH"
+     },
+     {
+      "address": "0xb2000000000000000000004c27f6523082f41d01",
+      "symbol": "BASECAT"
+     }
+    ],
+    "chain": {
+     "id": 8453,
+     "name": "base"
+    }
+   },
+   {
+    "address": "0xe2461367e562df374acf8d8a012729721ad5b486",
+    "exchange": "pancake-v3",
+    "feeTier": 1,
+    "tvl": 8127.685111,
+    "apr": 2569.0431419775327,
+    "allApr": 2569.0431419775327,
+    "allApr1d": 2569.0431419775327,
+    "allApr7d": 269.8820469743723,
+    "lpApr": 2569.0431419775327,
+    "kemApr": 0,
+    "earnFee": 572.0650327599999,
+    "volume": 84127.211089,
+    "volume1d": 84127.211089,
+    "volume7d": 90534.783093,
+    "tokens": [
+     {
+      "address": "0x55d398326f99059ff775485246999027b3197955",
+      "symbol": "USDT"
+     },
+     {
+      "address": "0xff7d6a96ae471bbcd7713af9cb1feeb16cf56b41",
+      "symbol": "BR"
+     }
+    ],
+    "chain": {
+     "id": 143,
+     "name": "monad"
+    }
+   },
+   {
+    "address": "0x1111111111111111111111111111111111111111",
+    "exchange": "pancake-v3",
+    "feeTier": 1,
+    "tvl": 8127.685111,
+    "apr": 630166.459138,
+    "allApr": 630166.459138,
+    "allApr1d": 630166.459138,
+    "allApr7d": 630166.459138,
+    "lpApr": 630166.459138,
+    "kemApr": 0,
+    "earnFee": 572.0650327599999,
+    "volume": 84127.211089,
+    "volume1d": 84127.211089,
+    "volume7d": 90534.783093,
+    "tokens": [
+     {
+      "address": "0x55d398326f99059ff775485246999027b3197955",
+      "symbol": "USDT"
+     },
+     {
+      "address": "0xff7d6a96ae471bbcd7713af9cb1feeb16cf56b41",
+      "symbol": "BR"
+     }
+    ],
+    "chain": {
+     "id": 56,
+     "name": "bsc"
+    }
+   }
+  ],
+  "pagination": {
+   "totalItems": 7
+  }
+ }
+}

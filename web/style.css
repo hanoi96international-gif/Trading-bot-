@@ -1736,6 +1736,42 @@ details[open] > summary::after {
   color: var(--text);
 }
 
+.badge.tag-merkl {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.badge.tag-trend {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* sorts of the pool finder: scroll sideways on a narrow screen */
+.segmented.sorts {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.segmented.sorts button {
+  flex: none;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+
+.pool-sources,
+.finder-sources {
+  margin-top: 4px;
+}
+
+.segmented.swap-modes {
+  margin-bottom: 12px;
+}
+
+.swap-card .swap-next {
+  width: 100%;
+  margin-top: 8px;
+}
+
 .pool-actions {
   display: flex;
   flex-wrap: wrap;

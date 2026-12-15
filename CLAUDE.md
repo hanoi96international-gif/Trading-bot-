@@ -38,6 +38,62 @@ beheben“) und 1.11.2 (versionCode 27, Commit 60d1a21). Alles ist gepusht. **Vo
 weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`). Der Keystore lag nur im Scratchpad der
 Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
 
+### In Arbeit nach 1.12.0 (NICHT released, nur auf Branch `claude/great-hopper-co1nu8`)
+
+**Neuester Stand (überholt die Liste „Halb fertig“ unten):** `tsc` grün, `npm test` grün (189 + neue Tests
+`test/velora.test.ts` 3, `test/token-safety.test.ts` 1). Umgesetzt: Meta-Aggregator im Trader (direkte Pools,
+KyberSwap, Velora; Wahl nach Gas, `SwapPlan.quotes`, Zeile „Verglichen: …“), Anlegen per Adresse/V4-Pool-ID
+(`locateV3`/`v4KeyOf`), Pool-Finder-Oberfläche (Gambles-Chip, Sortierzeile `.segmented.sorts` mit auf/ab,
+Quellen-Abzeichen, `.finder-sources`, „Zum Pool“ über `dexPoolUrl`), Reiter Positionen (alle)/DEXe (mit Aero, Standard
+Aero)/Swap (`.swap-modes` Tauschen | Bridge, Karte `.swap-card`), GoPlus (`src/app/token-safety.ts`) im
+Anlegen-Dialog, README. Live geprüft (nur Kurs und geprüfte Transaktion, nichts gesendet): KyberSwap und Velora
+für 0,1 WETH → USDC auf Base. **Offen:** `npm run test:app` war zuletzt im Lauf (angepasst: Reiter, Swap-Karte,
+Pool-Finder 6 Pools, Sortierung, Gambles; weitere Fehlstellen möglich), danach e2e-Suiten, `assembleRelease`/
+`lintRelease`, Release 1.13.0 (versionCode 29) mit Zertifikatsprüfung, Push auf main nach Vorfahren-Prüfung.
+
+
+Wünsche des Nutzers (Session-Limit erreicht, Arbeit mittendrin gesichert; `main` ist unverändert 1.12.0):
+1. Pool-Finder mit mehr Quellen als DefiLlama, „Gambles“ mit sehr hohen APR wie bei KyberSwap Earn, nach APR sortierbar.
+2. Reiter „Swap“, bei jedem Tausch **automatisch der beste Aggregator**; Reiter „Aero“ → „Positionen“ (alle
+   Positionen aller DEXe), Aero in den Reiter DEXe zu den anderen DEXen.
+3. „Der Bot muss in alle angezeigten Pools einzahlen können“: Finder zeigt nur Pools, die der Bot verwalten kann.
+
+Fertig (Unit-Tests grün: `npx tsx --test test/pool-sources.test.ts test/pools.test.ts`, 16):
+- `src/pool-sources.ts` (neu): KyberSwap Earn (`earn-service.kyberswap.com/api/v1/explorer/pools`, 7 Listen,
+  `parseKyberPools`, V4-Schlüssel über `/pools?chainId&address` → `parseKyberV4Key`), Merkl (`api.merkl.xyz/v4/
+  opportunities`, `parseMerklPools`, Reward-APR, Kampagnenende), GeckoTerminal (`trending_pools` je Netz,
+  `GECKO_DEXES`, `parseGeckoPools`, Trend-Markierung), `mergePools` (Zuordnung über Adresse, sonst Paar+Gebühr zu
+  DefiLlama; V4 Gebühr unscharf wegen Protokollgebühr), `dexPoolUrl`. Mindest-TVL 100 $ je Quelle.
+- `src/pools.ts`: `MAX_APY` 100.000, `GAMBLE_APY` 300, `MAX_FEE` 3 %, `depositable`, `isGamble`, Tag `gamble`,
+  `feesPerDay`, Sortierung `earn`, `PoolFilter.ascending`, `dailyPer1000` verdünnt, `poolScore` neu, QuickSwap V3.
+- `src/app/pool-finder.ts` neu geschrieben: vier Quellen parallel (Speicher `poolfinder3`), Status je Quelle,
+  Merkl-V4 ohne Hook (über KyberSwap nachgeschlagen). `Http.java` `API_HOSTS`: earn-service.kyberswap.com,
+  api.merkl.xyz, api.geckoterminal.com, api.paraswap.io, api.gopluslabs.io.
+- `src/app/aggregator.ts`: Schnittstelle `SwapAggregator` (`id`, `name`, `supports`, `route(…, decimals)`, `build`),
+  `KyberClient` implementiert sie. `src/app/velora.ts` (neu): `VeloraClient` (Velora/ParaSwap, ohne Schlüssel,
+  Augustus V6.2 `0x6a00…1068`, nur `swapExactAmountIn`) und `checkVeloraCall` (Token, Betrag, Empfänger, Minimum,
+  quotedAmount, keine Partnergebühr, kein Permit). Fixture `test/fixtures/velora-swap.json` (echter Tausch auf
+  Base), Test dafür fehlt noch. Andere Aggregatoren geprüft und verworfen: LI.FI (0,25 % Gebühr), Bebop (~1 %), 0x und
+  1inch (Schlüssel), OpenOcean/Odos/Magpie/XY (gesperrt). CoW Swap bewusst später (EIP-712-Order, Solver).
+
+Halb fertig (hier weitermachen):
+- `src/app/trader.ts`: `prepareSwap` ist neu (fragt direkte Pools und alle Aggregatoren parallel, wählt nach Abzug
+  des Gases, `SwapPlan.quotes`, `via: 'pool' | AggregatorId`). Es fehlen die Helfer `cmp(a, b)` (bigint-Vergleich),
+  `shortReason(text?)` und `toUnits(value, decimals)` (Zahl → bigint, undefined bei nicht endlich/zu groß);
+  `swap()` muss bei `plan.via !== 'pool'` zu `swapViaAggregator`, und der muss den Aggregator über
+  `plan.route.aggregator` aus `this.aggregators` nehmen (Texte mit dessen Namen statt „KyberSwap“).
+  `PoolTarget.address` und `TraderOptions.v4KeyLookup` sind deklariert, aber in `locateV3`/`locateV4` noch nicht
+  benutzt (Plan: Pool an der Adresse lesen, über `adapter.poolOf` gegen die Factory prüfen; V4 über
+  `v4.poolKey(id)`, sonst `v4KeyLookup`, Hook muss 0 sein).
+- `src/app/ui.ts`: `new Trader(this.wallet, hooks.contracts, [new KyberClient(requester), new VeloraClient(requester)],
+  { v4KeyLookup })`; `sortNames` braucht `earn`.
+
+Offen danach: Finder-Oberfläche (Chips inkl. Gambles, sichtbare Sortierung mit auf/ab, Quellen-Abzeichen, Statuszeile,
+„Zum Pool“ über `dexPoolUrl`, `address` an `poolInfo`, Schalter „Bot-fähig“ weg), Reiter Positionen/DEXe/Swap
+(Tauschen | Bridge), GoPlus-Prüfung für Gamble-Token im Anlegen-Dialog, Tests (Velora, Meta-Auswahl, App-Test mit
+Mocks für KyberSwap Earn/Merkl/GeckoTerminal/Velora und neuen Reiternamen, Fork-Test Aggregatoren + Anlegen per
+Adresse), README, Release 1.13.0 (versionCode 29).
+
 Verlauf dieser Session: 1.11.0 („Alles was offen ist umsetzen“), 1.11.1 (Rebalance hing im Hintergrund), 1.11.2
 (Frage mit Screenshot einer gestakten Aero-Position, volatiles Paar auf Base, ±1,5 %, frisch rebalanced: „Warum keine
 Rewards? AERO bleibt 0“), danach „Warnungen beheben“. Dabei hat der Nutzer eine einfarbige Icon-Ebene abgelehnt:

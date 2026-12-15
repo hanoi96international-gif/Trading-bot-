@@ -245,7 +245,8 @@ test('APR over 24 h, 7 days or 30 days; earnings of 1,000 $ a day', () => {
   assert.equal(windowApy(pool!, '24h'), 40);
   assert.equal(windowApy(pool!, '7d'), 36);
   assert.equal(windowApy(pool!, '30d'), 33);
-  assert.ok(Math.abs(dailyPer1000(pool!, '24h') - 400 / 365) < 1e-9);
+  // 1,000 $ join the 1,000,000 $ of the pool
+  assert.ok(Math.abs(dailyPer1000(pool!, '24h') - (400 / 365) * (1_000_000 / 1_001_000)) < 1e-9);
   const [noWeek] = finderPools([base({ apy: 40 })]);
   assert.equal(windowApy(noWeek!, '7d'), 40, 'without 7-day data: the APR now');
 });

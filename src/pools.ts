@@ -1,6 +1,7 @@
 // Pool finder: the pools with the best yield on EVM chains, for BTC, ETH, XRP, stablecoins or any pair. The data is
 // the yields list of DefiLlama (yields.llama.fi/pools: one entry per pool of most DEXes, with TVL and APY), read and
-// filtered on the phone.
+// filtered on the phone, together with the lists of more sources (KyberSwap, Merkl, GeckoTerminal; see
+// pool-sources.ts). The finder shows only pools the bot can deposit into.
 import { CHAINS } from './chains.ts';
 import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
@@ -10,11 +11,18 @@ export const YIELDS_URL = 'https://yields.llama.fi/pools';
 /** Pools with less money in them are left out (Yields.java filters the same). */
 export const MIN_TVL_USD = 10_000;
 /**
- * Higher APYs are left out: pools that pay that much for more than a moment are broken or about to be drained.
- * DefiLlama's own "outlier" flag is not used: it also marks the biggest pools of new deployments (one day of
- * history), exactly the ones with the best yields.
+ * Higher APYs are left out: numbers like that come from a pool with almost nothing in it or a broken price. Below it
+ * the finder shows "gambles" (GAMBLE_APY and more) with a warning. DefiLlama's own "outlier" flag is not used: it
+ * also marks the biggest pools of new deployments (one day of history), exactly the ones with the best yields.
  */
-export const MAX_APY = 5_000;
+export const MAX_APY = 100_000;
+/** From this APR on a pool is a gamble: a new or tiny pool, a token that may be worth nothing tomorrow. */
+export const GAMBLE_APY = 300;
+/**
+ * Pools with a higher fee tier (millionths: 30,000 = 3 %) are left out. Such pools are mostly traps (a fee of 50 % and
+ * more), and every swap the bot makes in the pool to get the ratio of a range would pay that fee.
+ */
+export const MAX_FEE = 30_000;
 /** With less history than this (days), the 30-day mean says little. */
 export const MIN_DAYS_FOR_MEAN = 7;
 
@@ -54,6 +62,26 @@ export interface YieldPool {
   count?: number | null;
   /** Addresses of the tokens, in the order of the symbol. */
   underlyingTokens?: string[] | null;
+}
+
+/** Where the finder has a pool from. */
+export type PoolSource = 'defillama' | 'kyberswap' | 'merkl' | 'geckoterminal';
+
+export const SOURCE_NAMES: Record<PoolSource, string> = {
+  defillama: 'DefiLlama',
+  kyberswap: 'KyberSwap',
+  merkl: 'Merkl',
+  geckoterminal: 'GeckoTerminal',
+};
+
+/** Reward campaign of Merkl on a pool: paid for positions in range held in the wallet, claimed on merkl.xyz. */
+export interface MerklRewards {
+  /** APR of the rewards in percent (on the liquidity Merkl counts). */
+  apr: number;
+  /** Dollars paid out a day. */
+  dailyUsd?: number;
+  /** End of the last campaign (ms). */
+  endsAt?: number;
 }
 
 export type PoolCategory = 'btc' | 'eth' | 'xrp' | 'stable';
@@ -110,8 +138,20 @@ export interface FinderPool {
   days?: number;
   /** The bot can manage a position in this pool (DEX and chain of the app). */
   bot?: DexId;
-  /** Page of the pool at DefiLlama. */
+  /** Page of the pool at its source (DefiLlama, KyberSwap, Merkl, GeckoTerminal). */
   url: string;
+  /** Pool contract, or the pool id of a Uniswap V4 pool, where a source names it (DefiLlama does not). */
+  address?: string;
+  /** The sources that list the pool; the first is the one whose numbers are shown. Undefined: DefiLlama only. */
+  sources?: PoolSource[];
+  /** Fees of the last 24 hours in dollars (KyberSwap). */
+  feesUsd1d?: number;
+  /** Rewards of a Merkl campaign; already in apy and apyReward. */
+  merkl?: MerklRewards;
+  /** When the pool was created (ms, GeckoTerminal). */
+  createdAt?: number;
+  /** Among GeckoTerminal's trending pools: much trading right now. */
+  trending?: boolean;
 }
 
 /** Chains that are surely no EVM chains (their token addresses are no 0x addresses, or no EVM wallet works). */
@@ -219,6 +259,8 @@ const DEX_NAMES: Record<string, string> = {
   'pancakeswap-amm-v3': 'PancakeSwap V3',
   'pancakeswap-amm': 'PancakeSwap V2',
   'pancakeswap-amm-v4': 'PancakeSwap Infinity',
+  'quickswap-v3': 'QuickSwap V3',
+  'quickswap-dex': 'QuickSwap',
 };
 
 /** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
@@ -229,6 +271,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'pancakeswap-amm-v3': 'pancake-v3',
   'sushiswap-v3': 'sushi-v3',
   'camelot-v3': 'camelot-v3',
+  'quickswap-v3': 'quickswap-v3',
   'pharaoh-v3': 'pharaoh-v3',
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
@@ -268,9 +311,25 @@ export function botDex(
   const chainId = appChainId(pool.chain);
   if (!chainId) return undefined;
   const dex = BOT_SLUGS[pool.project.toLowerCase()];
-  if (dex === 'uniswap-v4' && /hook|dynamic/i.test(pool.poolMeta ?? '')) return undefined;
+  // a fee of 0 at DefiLlama is a pool whose hook sets the fee
+  if (dex === 'uniswap-v4' && (/hook|dynamic/i.test(pool.poolMeta ?? '') || poolKeyOf(pool.poolMeta).fee === 0)) return undefined;
   if (dex === 'thena-integral' && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;
+}
+
+/**
+ * The bot can open a position in the pool from the finder: a DEX and chain of the app, both token addresses, a fee
+ * tier of at most MAX_FEE.
+ */
+export function depositable(pool: FinderPool): boolean {
+  return (
+    pool.bot !== undefined &&
+    pool.chainId !== undefined &&
+    pool.tokens?.length === 2 &&
+    (pool.fee === undefined || pool.fee <= MAX_FEE) &&
+    Number.isFinite(pool.apy) &&
+    pool.apy <= MAX_APY
+  );
 }
 
 /** Fee tier ("0.05%" -> 500) and tick spacing ("CL50 - dynamic fee" -> 50) from DefiLlama's poolMeta. */
@@ -362,9 +421,15 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       days,
       bot: botDex(pool),
       url: `https://defillama.com/yields/pool/${encodeURIComponent(pool.pool)}`,
+      sources: ['defillama'],
     });
   }
   return result;
+}
+
+/** The entry comes from DefiLlama's list (it has DefiLlama's id: history, page, pool details). */
+export function fromLlama(pool: FinderPool): boolean {
+  return !pool.sources || pool.sources[0] === 'defillama';
 }
 
 /** The 30-day mean, if there is enough history for it to mean something. */
@@ -392,17 +457,33 @@ export function windowApy(pool: FinderPool, window: ApyWindow | undefined): numb
   return pool.apy;
 }
 
-/** Fees of a day for 1,000 $ in the pool at the APR of the window (average of the whole pool). */
+/**
+ * What 1,000 $ in the pool earn a day at the APR of the window (average of the whole pool). The 1,000 $ join the
+ * pool's money and share its earnings: in a pool of 2,000 $ they get a third, not half of it more.
+ */
 export function dailyPer1000(pool: FinderPool, window?: ApyWindow): number {
-  return (windowApy(pool, window) / 100) * 1000 / 365;
+  const tvl = Math.max(pool.tvlUsd, 0);
+  return ((windowApy(pool, window) / 100) * 1000 / 365) * (tvl / (tvl + 1000));
+}
+
+/** Fees the whole pool earned in a day (dollars): KyberSwap's number, else from the fee APR and the TVL. */
+export function feesPerDay(pool: FinderPool): number {
+  if (pool.feesUsd1d !== undefined) return pool.feesUsd1d;
+  return (((pool.apyBase ?? pool.apy) / 100) * pool.tvlUsd) / 365;
+}
+
+/** A very high APR: a new or tiny pool, a token that may be worth nothing tomorrow. */
+export function isGamble(pool: FinderPool): boolean {
+  return pool.apy >= GAMBLE_APY;
 }
 
 /** Quick selections like on KyberSwap's pool list. */
-export type PoolTag = 'highlight' | 'high' | 'solid' | 'steady' | 'farming';
+export type PoolTag = 'highlight' | 'high' | 'gamble' | 'solid' | 'steady' | 'farming';
 
 export const TAG_NAMES: Record<PoolTag, string> = {
   highlight: 'Hervorgehoben',
   high: 'Hohe APR',
+  gamble: 'Gambles',
   solid: 'Solide Erträge',
   steady: 'Geringe Schwankung',
   farming: 'Farming',
@@ -410,8 +491,9 @@ export const TAG_NAMES: Record<PoolTag, string> = {
 
 /**
  * Which quick selections a pool belongs to. Hervorgehoben: much money, a good steady APR and real trading;
- * Hohe APR: 50 % and more; Solide Erträge: a month of history and at least 8 % without a spike; Geringe Schwankung:
- * an APR that hardly moves (DefiLlama's sigma at most 0.1) over two weeks; Farming: pays rewards on top of the fees.
+ * Hohe APR: 50 % and more with some money in the pool; Gambles: GAMBLE_APY and more, whatever the pool holds;
+ * Solide Erträge: a month of history and at least 8 % without a spike; Geringe Schwankung: an APR that hardly moves
+ * (DefiLlama's sigma at most 0.1) over two weeks; Farming: pays rewards on top of the fees (also Merkl campaigns).
  */
 export function poolTags(pool: FinderPool): PoolTag[] {
   const tags: PoolTag[] = [];
@@ -419,21 +501,27 @@ export function poolTags(pool: FinderPool): PoolTag[] {
   const days = pool.days ?? 0;
   if (pool.tvlUsd >= 1_000_000 && steady >= 15 && !isSpike(pool) && days >= 7 && (pool.volumeUsd1d ?? 0) >= 100_000) tags.push('highlight');
   if (pool.apy >= 50 && pool.tvlUsd >= 50_000) tags.push('high');
+  if (isGamble(pool)) tags.push('gamble');
   if (pool.tvlUsd >= 1_000_000 && days >= 30 && steady >= 8 && !isSpike(pool)) tags.push('solid');
   if (pool.sigma !== undefined && pool.sigma <= 0.1 && days >= 14 && pool.tvlUsd >= 100_000) tags.push('steady');
-  if ((pool.apyReward ?? 0) > 0) tags.push('farming');
+  if ((pool.apyReward ?? 0) > 0 || (pool.merkl?.apr ?? 0) > 0) tags.push('farming');
   return tags;
 }
 
-/** For "Empfohlen": steady APR weighed with the money in the pool; spikes count with their mean only. */
+/**
+ * For "Empfohlen": a steady APR (at most 100 % counts) weighed with the money in the pool (nothing below 10,000 $)
+ * and the history behind the numbers; spikes count with their mean only, gambles hardly at all.
+ */
 export function poolScore(pool: FinderPool): number {
-  const apy = Math.min(comparableApy(pool), 500);
-  const days = pool.days ?? 0;
-  const history = days >= 30 ? 1 : days >= 7 ? 0.8 : 0.5;
-  return apy * Math.log10(Math.max(pool.tvlUsd, 10_000)) * history;
+  const apy = Math.min(comparableApy(pool), 100);
+  const money = Math.max(0, Math.log10(Math.max(pool.tvlUsd, 1)) - 4);
+  const days = pool.days;
+  const history = days === undefined ? 0.4 : days >= 30 ? 1 : days >= 7 ? 0.8 : 0.5;
+  return apy * money * history;
 }
 
-export type PoolSort = 'score' | 'apy' | 'apy30' | 'fees' | 'tvl' | 'volume';
+/** apy and apy30 by the APR, fees by the fee APR only, earn by the dollars the pool earned in a day. */
+export type PoolSort = 'score' | 'apy' | 'apy30' | 'fees' | 'earn' | 'tvl' | 'volume';
 
 export interface PoolFilter {
   group: PoolGroup;
@@ -453,6 +541,8 @@ export interface PoolFilter {
   /** Words that must each be found in the pair, the DEX or the chain (e.g. "eurc usdc"). */
   query?: string;
   sort?: PoolSort;
+  /** Smallest first (default: largest first). */
+  ascending?: boolean;
 }
 
 function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindow): number {
@@ -465,6 +555,8 @@ function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindo
       return steadyApy(pool) ?? pool.apy;
     case 'fees':
       return pool.apyBase ?? 0;
+    case 'earn':
+      return feesPerDay(pool);
     case 'volume':
       return pool.volumeUsd1d ?? 0;
     default:
@@ -503,10 +595,13 @@ export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): Fin
         (!filter.botOnly || pool.bot !== undefined) &&
         matches(pool, words),
     )
-    .sort((a, b) => sortKey(b, filter.sort, filter.window) - sortKey(a, filter.sort, filter.window) || b.tvlUsd - a.tvlUsd);
+    .sort((a, b) => {
+      const order = sortKey(b, filter.sort, filter.window) - sortKey(a, filter.sort, filter.window);
+      return (filter.ascending ? -order : order) || b.tvlUsd - a.tvlUsd;
+    });
 }
 
-const SORTS: PoolSort[] = ['score', 'apy', 'apy30', 'fees', 'tvl', 'volume'];
+const SORTS: PoolSort[] = ['score', 'apy', 'apy30', 'fees', 'earn', 'tvl', 'volume'];
 
 /**
  * What the app keeps between starts: the best pools of each group for every sort order, and the pools the bot can

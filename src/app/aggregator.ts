@@ -1,7 +1,8 @@
-// Swaps through the KyberSwap aggregator: the best way over all DEXes of a chain (also over several pools), where
-// the app's own direct pools give less. The route comes from KyberSwap's API; before the transaction is signed the
-// app decodes it and checks that it is a call of KyberSwap's router with this wallet as the receiver, exactly the
-// amount, at least the minimum the user agreed to and no fee taken by anybody.
+// Swaps through aggregators: the best way over all DEXes of a chain (also over several pools). The app asks every
+// aggregator it has (KyberSwap here, Velora in velora.ts) and its own direct pools at once and takes the way that
+// brings the most after gas. The route comes from the aggregator's API; before the transaction is signed the app
+// decodes it and checks that it is a call of the aggregator's known router with this wallet as the receiver, exactly
+// the amount, at least the minimum the user agreed to and no fee taken by anybody.
 import { Interface, getAddress, isAddress } from 'ethers';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
@@ -37,7 +38,27 @@ export class AggregatorError extends Error {}
 
 export type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
 
+export type AggregatorId = 'kyberswap' | 'velora';
+
+/** Decimals of the two tokens of a swap (Velora needs them, KyberSwap not). */
+export interface SwapDecimals {
+  in: number;
+  out: number;
+}
+
+/** What the trader needs of an aggregator. */
+export interface SwapAggregator {
+  readonly id: AggregatorId;
+  readonly name: string;
+  supports(chainId: string): boolean;
+  /** The best route for a swap (undefined: no route, or the chain is not served). */
+  route(chainId: string, tokenIn: string | undefined, tokenOut: string | undefined, amountIn: bigint, decimals: SwapDecimals): Promise<AggregatorRoute | undefined>;
+  /** The transaction of a route, checked against what the user agreed to. */
+  build(route: AggregatorRoute, expect: SwapExpectation, slippagePercent: number, deadline: bigint): Promise<AggregatorTx>;
+}
+
 export interface AggregatorRoute {
+  aggregator: AggregatorId;
   chainId: string;
   amountIn: bigint;
   amountOut: bigint;
@@ -67,7 +88,10 @@ export interface SwapExpectation {
   minOut: bigint;
 }
 
-export class KyberClient {
+export class KyberClient implements SwapAggregator {
+  readonly id = 'kyberswap' as const;
+  readonly name = 'KyberSwap';
+
   constructor(private readonly requester: Requester | undefined) {}
 
   supports(chainId: string): boolean {
@@ -75,7 +99,7 @@ export class KyberClient {
   }
 
   /** The best route for a swap (undefined: KyberSwap has none, or does not serve the chain). */
-  async route(chainId: string, tokenIn: string | undefined, tokenOut: string | undefined, amountIn: bigint): Promise<AggregatorRoute | undefined> {
+  async route(chainId: string, tokenIn: string | undefined, tokenOut: string | undefined, amountIn: bigint, _decimals?: SwapDecimals): Promise<AggregatorRoute | undefined> {
     if (!this.supports(chainId)) return undefined;
     const query = new URLSearchParams({ tokenIn: tokenIn ?? KYBER_NATIVE, tokenOut: tokenOut ?? KYBER_NATIVE, amountIn: amountIn.toString() });
     const json = (await this.call({ method: 'GET', url: `${API}/${CHAINS[chainId]}/api/v1/routes?${query}` })) as {
@@ -88,7 +112,7 @@ export class KyberClient {
     if (!sameAddress(summary.tokenIn, tokenIn ?? KYBER_NATIVE) || !sameAddress(summary.tokenOut, tokenOut ?? KYBER_NATIVE)) return undefined;
     const amountOut = toBigInt(summary.amountOut);
     if (toBigInt(summary.amountIn) !== amountIn || amountOut <= 0n) return undefined;
-    return { chainId, amountIn, amountOut, gas: toBigInt(summary.gas), sources: routeSources(summary.route), summary };
+    return { aggregator: this.id, chainId, amountIn, amountOut, gas: toBigInt(summary.gas), sources: routeSources(summary.route), summary };
   }
 
   /**
@@ -203,11 +227,11 @@ export function sourceName(source: string): string {
     .join(' ');
 }
 
-function sameAddress(a: unknown, b: string): boolean {
+export function sameAddress(a: unknown, b: string): boolean {
   return typeof a === 'string' && isAddress(a) && getAddress(a.toLowerCase()) === getAddress(b.toLowerCase());
 }
 
-function toBigInt(value: unknown): bigint {
+export function toBigInt(value: unknown): bigint {
   try {
     return value === undefined || value === null || value === '' ? 0n : BigInt(value as string);
   } catch {

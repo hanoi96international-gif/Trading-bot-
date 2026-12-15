@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0) sowie **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (KyberSwap), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0) sowie **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -197,10 +197,10 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 | Reiter | Was dort steht |
 |---|---|
 | **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, aero.xyz, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
-| **Aero** | jede Aero-Position mit allen Daten und Einstellungen, neue Position auf aero.xyz anlegen, vorhandene Position hinzufügen |
-| **DEXe** | Positionen auf anderen DEXen, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral (oben auswählen): anlegen auf deren Seite im Browser der App, hinzufügen, suchen (siehe unten) |
-| **Pools** | Pool-Finder: die Pools mit der höchsten APR auf allen EVM-Chains, mit Auswahl wie bei KyberSwap (Hervorgehoben, Hohe APR, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Suche, Filtern und „Bot-fähig“ (siehe unten) |
-| **Bridge** | Token von einer Chain auf eine andere bringen, über Relay (siehe unten) |
+| **Positionen** (ab 1.14.0, vorher „Aero“) | alle Positionen aller DEXe mit allen Daten und Einstellungen |
+| **DEXe** | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral (oben auswählen): anlegen auf deren Seite im Browser der App, vorhandene Position hinzufügen, suchen (siehe unten) |
+| **Pools** | Pool-Finder: nur Pools, in die der Bot einzahlen kann, aus vier Quellen, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (auf- und absteigend), Suche und Filtern (siehe unten) |
+| **Swap** (ab 1.14.0) | **Tauschen** (der beste Weg wird bei jedem Tausch automatisch gewählt) und **Bridge** zwischen Chains über Relay (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
 | **Optionen** (Einstellungen) | Sicherheit (App-Sperre), Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
 
@@ -257,7 +257,7 @@ braucht keine Blocknummer mehr, sobald sie vorbei ist.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
-Auf der Übersicht in der Wallet-Karte auf **aero.xyz** tippen oder im Reiter „Aero“ bei aero.xyz auf „Öffnen“. Es öffnet sich aero.xyz in einem Browser innerhalb
+Auf der Übersicht in der Wallet-Karte auf **aero.xyz** tippen oder im Reiter „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
 **Conan Money** (bis 1.4.0 „Aero-Bot“, oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
 aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
@@ -381,7 +381,22 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0 und 1.8.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0 und 1.13.0)
+
+**Neu in 1.13.0:**
+
+- **Vier Quellen:** DefiLlama, **KyberSwap Earn** (auch kleine, junge Pools mit sehr hoher APR), **Merkl**
+  (Reward-Kampagnen auf Uniswap, PancakeSwap und SushiSwap; die Rewards bekommt eine Position in der Wallet, solange
+  der Preis in ihrer Range ist, abholen auf merkl.xyz) und **GeckoTerminal** (Trend-Pools). Nennt eine Quelle die
+  Adresse des Pools, legt „Im Bot anlegen“ die Position genau in diesem Pool an (gegen die Factory des DEX geprüft,
+  Uniswap V4 nur ohne Hook).
+- **Nur Pools, in die der Bot einzahlen kann** (der Schalter „Bot-fähig“ entfällt). Gebühren über 3 % und APR über
+  100.000 % werden nicht gezeigt.
+- **Gambles:** Pools ab 300 % APR, meist mit neuen Token. Sehr hohes Risiko. Vor dem Anlegen prüft die App unbekannte
+  Token bei **GoPlus**: Steuern und andere Fallen werden genannt, einen Honeypot (lässt sich nicht verkaufen) oder
+  eine Verkaufssteuer ab 50 % lehnt sie ab.
+- **Sortierung** sichtbar über der Liste: Empfohlen, APR, TVL, Volumen, Gebühren je Tag; ein zweites Tippen dreht
+  die Reihenfolge um. Unter der Liste steht, wie viele Pools jede Quelle geliefert hat.
 
 Der Reiter **„Pools“** zeigt die Pools mit der höchsten APR auf **allen EVM-Chains** (Base, Arbitrum, Ethereum,
 OP Mainnet, BNB Chain, Polygon, Avalanche, Linea …) und bei allen großen DEXen (Aero, Uniswap, PancakeSwap, Curve,

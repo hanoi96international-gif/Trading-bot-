@@ -22,9 +22,13 @@ import java.util.Set;
 
 /** JSON-RPC, Telegram and API requests of the page (on a worker thread). */
 final class Http {
-    /** The APIs request() may reach: Relay (bridge), KyberSwap (swap routes), DefiLlama (pool and vault details). */
+    /**
+     * The APIs request() may reach: Relay (bridge), KyberSwap and Velora (swap routes), DefiLlama (pool and vault
+     * details), KyberSwap Earn, Merkl and GeckoTerminal (pool lists), GoPlus (token check before a new position).
+     */
     private static final Set<String> API_HOSTS = new HashSet<>(Arrays.asList(
-            "api.relay.link", "aggregator-api.kyberswap.com", "yields.llama.fi"));
+            "api.relay.link", "aggregator-api.kyberswap.com", "yields.llama.fi", "earn-service.kyberswap.com",
+            "api.merkl.xyz", "api.geckoterminal.com", "api.paraswap.io", "api.gopluslabs.io"));
 
     private static final int MAX_BODY = 32 * 1024 * 1024;
 
