@@ -147,7 +147,7 @@ export function dexPoolUrl(pool: Pick<FinderPool, 'bot' | 'chainId' | 'address'>
     case 'sushi-v3':
       return SUSHI_SLUGS[chainId] ? `https://www.sushi.com/${SUSHI_SLUGS[chainId]}/pool/v3/${address}` : undefined;
     case 'pancake-v3':
-      return chainId === '56' ? `https://pancakeswap.finance/info/v3/pairs/${address}` : undefined;
+      return chainId === '56' ? `https://pancake.xyz/info/v3/pairs/${address}` : undefined;
     case 'aero':
       return `https://app.aero.xyz/pools/${chainId}-${address}`;
     default:

@@ -311,7 +311,8 @@ export class EtfView {
     );
     return h(
       'li',
-      { class: 'etf' },
+      // the key keeps an opened note with its token when the list is sorted anew (page-memory.ts)
+      { class: 'etf', 'data-key': token.id },
       h(
         'div',
         { class: 'pool-head' },

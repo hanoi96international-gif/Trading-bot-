@@ -1198,6 +1198,53 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   // groups
   const groups = finder.locator('.segmented.groups button');
   assert.deepEqual(await groups.allInnerTexts(), ['Alle', 'BTC', 'ETH', 'XRP', 'Stables', 'Edelmetalle', 'Rohstoffe', 'ETFs']);
+  // the app draws the page anew every few seconds: a row swiped sideways and an opened section stay as they were, and
+  // while a finger is on the screen no drawing comes (it would end the swipe); before, the row jumped back at once
+  {
+    const groupRow = finder.locator('.segmented.groups');
+    type Marked = Element & { drawnBefore?: boolean };
+    const mark = () => groupRow.evaluate((row) => ((row as Marked).drawnBefore = true));
+    const drawnAnew = async () => groupRow.evaluate((row) => !(row as Marked).drawnBefore);
+    const redraw = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const swiped = await groupRow.evaluate((row) => {
+      row.scrollLeft = 120;
+      return row.scrollLeft;
+    });
+    assert.ok(swiped > 0, `die Gruppen lassen sich seitlich schieben (${swiped} px)`);
+    await finder.locator('details.finder-help summary').click();
+    await mark();
+    await page.waitForTimeout(800);
+    await redraw();
+    await until('Pool-Finder neu gezeichnet', drawnAnew, 10);
+    assert.equal(await groupRow.evaluate((row) => row.scrollLeft), swiped, 'die Gruppen bleiben nach dem Neuzeichnen, wo sie waren');
+    assert.equal(await finder.locator('details.finder-help').evaluate((details) => (details as HTMLDetailsElement).open), true, '„Wie die APR zu lesen ist“ bleibt offen');
+    const touch = (type: string, fingers: number) =>
+      page.evaluate(
+        ([name, count]) => {
+          const event = new Event(name as string);
+          Object.defineProperty(event, 'touches', { value: { length: count } });
+          document.dispatchEvent(event);
+        },
+        [type, fingers] as const,
+      );
+    await touch('touchstart', 1);
+    await mark();
+    await redraw();
+    await page.waitForTimeout(1500);
+    assert.equal(await drawnAnew(), false, 'kein Neuzeichnen, solange ein Finger auf dem Bildschirm liegt');
+    await touch('touchend', 0);
+    await until('nach dem Loslassen neu gezeichnet', drawnAnew, 10);
+    assert.equal(await groupRow.evaluate((row) => row.scrollLeft), swiped, 'die Gruppen stehen auch danach noch dort');
+    // a reading of the positions changes nothing on this page: it is not built anew (its many cards with logos made
+    // scrolling stutter when they were built again after every reading)
+    await mark();
+    const cyclesBefore: number = await page.evaluate(() => (window as any).__cycles.end);
+    await page.evaluate(() => (window as any).aeroApp.onAlarm());
+    await until('Positionen gelesen', async () => (await page.evaluate(() => (window as any).__cycles.end)) > cyclesBefore, 30);
+    await page.waitForTimeout(2500);
+    assert.equal(await drawnAnew(), false, 'eine Abfrage der Positionen baut den Pool-Finder nicht neu auf');
+    await finder.locator('details.finder-help summary').click();
+  }
   // quick selections like on KyberSwap: a second tap shows all again
   const chip = (name: string) => finder.locator('.tag-chips').getByRole('button', { name, exact: true });
   await chip('Hervorgehoben').click();
@@ -1303,7 +1350,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('Aero-Seite aus der Adresse', async () => (await page.evaluate(() => (window as any).__browser)) === pool50Page, 10);
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
   assert.ok(apiCalls.some((call) => call.url === 'https://yields.llama.fi/poolsEnriched?pool=eth-aero-50'), 'DefiLlama gefragt');
-  ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Alle/BTC/ETH/XRP/Stables, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, nur Pools, in die der Bot einzahlen kann (altes Aerodrome und Curve nicht), Sortierung nach TVL und APR auf/ab (auch über den Knopf „Hoch zuerst“/„Niedrig zuerst“), Gambles, Quellen`);
+  ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Alle/BTC/ETH/XRP/Stables, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, nur Pools, in die der Bot einzahlen kann (altes Aerodrome und Curve nicht), Sortierung nach TVL und APR auf/ab (auch über den Knopf „Hoch zuerst“/„Niedrig zuerst“), Gambles, Quellen; die seitlich geschobene Leiste und ein aufgeklappter Abschnitt bleiben beim Neuzeichnen, unter dem Finger wird nicht neu gezeichnet, eine Abfrage der Positionen baut die Seite nicht neu auf`);
 }
 
 // sign-in message (SIWE)
@@ -1815,7 +1862,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   // DEXe: PancakeSwap V3 next to Uniswap V3
   await gotoTab('DEXe');
   await page.locator('.dex-picker').getByRole('button', { name: 'PancakeSwap V3' }).click();
-  await until('PancakeSwap', async () => (await text()).includes('pancakeswap.finance'), 10);
+  await until('PancakeSwap', async () => (await text()).includes('pancake.xyz'), 10);
   assert.ok((await text()).includes('CAKE-Farming'), 'Hinweis: kein CAKE-Farming');
   await shot('23-dexe-pancakeswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'SushiSwap V3' }).click();

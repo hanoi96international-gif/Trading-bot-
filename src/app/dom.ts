@@ -35,6 +35,8 @@ export interface Attrs {
   'aria-pressed'?: string;
   'aria-expanded'?: string;
   'data-id'?: string;
+  /** Scope of the sections in a card, so the page keeps them open over a new drawing (page-memory.ts). */
+  'data-key'?: string;
   'data-initial'?: string;
   onclick?: Handler<MouseEvent>;
   oninput?: Handler;

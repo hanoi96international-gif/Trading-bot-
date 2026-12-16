@@ -1,16 +1,15 @@
 {
-  "versionCode": 35,
-  "versionName": "1.16.0",
-  "apk": "aero-bot-1.16.0.apk",
-  "size": 2439527,
-  "sha256": "5656400c9552f6e8d0c4311fd7b7c7f6312b0e0892eb47e5151f3170570677a7",
+  "versionCode": 36,
+  "versionName": "1.16.1",
+  "apk": "aero-bot-1.16.1.apk",
+  "size": 2440895,
+  "sha256": "1270de20cb6d3537b2fdc434db65896acb8dd07d7a046ac1e64f1a9ee26f9927",
   "minSdk": 26,
   "notes": [
-    "Bots: jede Vorlage und jeder Bot erklärt, was er tut (wann, was, Schutz, Beispiel), mit den Limits von heute und Vorschlägen „Passt zu dir“",
-    "Neuer Bot „Positions-Schutz“: löst eine Position bei einer Kursgrenze oder nachlaufend auf und hält so lange den automatischen Rebalance an",
-    "„Auflösen“ an der Positionskarte: holt Liquidität, Gebühren und Rewards ab, auf Wunsch in den Stablecoin des Paars; die Position steht danach unter „Beendete Positionen“",
-    "Neuer Reiter ETF (Pools → ETF): tokenisierte ETFs, Aktien-Indizes, Gold, Silber und Rohstoffe mit Live-Kurs, Liquidität, „Kaufen“ und „Pools“",
-    "Pool-Finder: Gruppen Edelmetalle, Rohstoffe und ETFs (nur echte Token, erkannt an der Adresse)",
-    "Übersicht ohne „Beste Pools“; der Knopf „Browser“ (statt aero.xyz) öffnet alle DEX-Seiten, DefiLlama und LlamaSwap mit der Wallet"
+    "Leisten im Pool-Finder (BTC, ETH, Stables …) springen beim Wischen nicht mehr zurück, aufgeklappte Abschnitte bleiben offen",
+    "Die Seite baut sich nicht mehr unter dem Finger neu auf (auch nicht beim Schwung-Scrollen oder beim Markieren von Text)",
+    "Pool-Finder und ETF-Reiter laufen flüssig: Sie werden nicht mehr bei jeder Prüfung der Positionen neu aufgebaut",
+    "PancakeSwap hat die Adresse gewechselt (pancake.xyz): öffnet wieder im Browser der App mit Wallet, „Zum Pool“ führt direkt dorthin",
+    "Springt eine Seite im Browser der App nach außen, bleibt keine leere Seite mehr stehen"
   ]
 }

@@ -1,4 +1,4 @@
-// Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz, app.uniswap.org, pancakeswap.finance and www.sushi.com with the
+// Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz, app.uniswap.org, PancakeSwap and www.sushi.com with the
 // app's key, so the user can connect, open positions and stake there. Every transaction and signature needs the user's OK in a dialog of
 // the app itself (the page cannot draw over it). Positions minted this way are added to the app.
 import {
@@ -118,16 +118,19 @@ export function isAeroOrigin(origin: string): boolean {
 }
 
 /**
- * The sites that get the wallet: aero.xyz (with subdomains), app.uniswap.org, pancakeswap.finance, www.sushi.com,
- * quickswap.exchange, app.camelot.exchange, www.phar.gg, blackhole.xyz, thena.fi and DefiLlama, over https
- * (BrowserPane.isWalletSite).
+ * The sites that get the wallet: aero.xyz (with subdomains), app.uniswap.org, PancakeSwap (pancake.xyz, before
+ * pancakeswap.finance), www.sushi.com, quickswap.exchange, app.camelot.exchange, www.phar.gg, blackhole.xyz, thena.fi
+ * and DefiLlama, over https (BrowserPane.isWalletSite).
  */
 export function isWalletOrigin(origin: string): boolean {
   const host = httpsHost(origin);
   return (
     isAeroOrigin(origin) ||
     host === 'app.uniswap.org' ||
+    // PancakeSwap moved to pancake.xyz: pancakeswap.finance answers every page with a redirect there
     host === 'pancakeswap.finance' ||
+    host === 'pancake.xyz' ||
+    host === 'www.pancake.xyz' ||
     host === 'www.sushi.com' ||
     // Algebra DEXes: QuickSwap (Polygon) and Camelot (Arbitrum)
     host === 'quickswap.exchange' ||
@@ -201,7 +204,7 @@ export class BrowserWallet {
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
       if (!isWalletOrigin(origin)) {
-        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, pancakeswap.finance, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, blackhole.xyz, thena.fi und DefiLlama.');
+        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, blackhole.xyz, thena.fi und DefiLlama.');
       }
       return await this.dispatch(method, Array.isArray(params) ? params : params === undefined ? [] : [params], origin);
     } catch (error) {

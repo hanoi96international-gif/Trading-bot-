@@ -193,6 +193,13 @@ test('app.uniswap.org gets the wallet too; a sign-in counts for the site that as
   assert.equal(isWalletOrigin('https://swap.defillama.com'), true);
   assert.equal(isWalletOrigin('https://defillama.com.evil.com'), false);
   assert.equal(isWalletOrigin('https://evil-defillama.com'), false);
+  // PancakeSwap moved to pancake.xyz (pancakeswap.finance redirects every page there); the old name stays for old links
+  assert.equal(isWalletOrigin('https://pancake.xyz'), true);
+  assert.equal(isWalletOrigin('https://www.pancake.xyz'), true);
+  assert.equal(isWalletOrigin('https://pancakeswap.finance'), true);
+  assert.equal(isWalletOrigin('https://pancake.xyz.evil.com'), false);
+  assert.equal(isWalletOrigin('https://evilpancake.xyz'), false);
+  assert.equal(isWalletOrigin('http://pancake.xyz'), false);
   assert.equal(isWalletOrigin('https://www.phar.gg'), true);
   assert.equal(isWalletOrigin('https://phar.gg'), true);
   assert.equal(isWalletOrigin('https://phar.gg.evil.com'), false);

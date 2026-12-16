@@ -35,7 +35,7 @@ import {
 import { DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
-import type { ApiRequest, AppPlatform, LockStatus, UpdateStatus } from './device.ts';
+import type { ApiRequest, AppPlatform, BackgroundStatus, LockStatus, UpdateStatus } from './device.ts';
 import { KyberClient } from './aggregator.ts';
 import { VeloraClient } from './velora.ts';
 import { tokenSafety } from './token-safety.ts';
@@ -72,6 +72,7 @@ import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, SlotStat
 import { historyView } from './apy-chart.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts } from './log-text.ts';
+import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -149,6 +150,11 @@ export interface UiHooks {
 export class AppUi {
   private engine?: Engine;
   private readonly main = h('main', { class: 'screen' });
+  /** Keeps swiped rows and opened sections over the drawings of the page; holds a drawing while a finger is on it. */
+  private readonly memory = new PageMemory(this.main);
+  /** A drawing waits for the end of a touch or a scroll. */
+  private laterTimer?: ReturnType<typeof setTimeout>;
+  private laterForce = false;
   private readonly toastBox = h('div', { class: 'toasts', role: 'status' });
   private dialog?: HTMLElement;
   private dialogClosed?: () => void;
@@ -228,6 +234,7 @@ export class AppUi {
   ) {
     append(this.root, [this.main, this.toastBox]);
     document.addEventListener('visibilitychange', () => this.onVisible());
+    this.memory.listen(document);
     this.wallet = new WalletHome({
       engine: () => this.engine,
       settings: hooks.settings,
@@ -268,7 +275,8 @@ export class AppUi {
       showHistory: (id, title, url) => this.historyDialog(id, title, url),
       folded: (key, summary, ...content) => this.details(key, summary, ...content),
       chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
-      changed: () => this.render(true),
+      // at once after a tap; a list or holdings that arrive in the background wait until no finger is on the page
+      changed: () => this.update(true),
       errorText: (error) => tradeErrorText(error),
     });
     this.etfView = new EtfView({
@@ -289,7 +297,8 @@ export class AppUi {
       },
       openUrl: (url) => platform.openUrl(url),
       chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
-      changed: () => this.render(true),
+      // at once after a tap; a list or holdings that arrive in the background wait until no finger is on the page
+      changed: () => this.update(true),
     });
     this.bridgeView = new BridgeView({
       bridge: new Bridge(this.wallet, relay),
@@ -300,7 +309,8 @@ export class AppUi {
       authenticate: (title) => this.authenticate(title),
       openUrl: (url) => platform.openUrl(url),
       changed: () => {
-        if (this.tab === 'swap' && this.swapMode === 'bridge') this.render();
+        // the state of a bridge moved on in the background: drawn when no finger is on the page
+        if (this.tab === 'swap' && this.swapMode === 'bridge') this.update();
       },
       reloadBalances: (chainIds) => {
         for (const chainId of chainIds) if (chainInfo(chainId)) this.walletChains.add(chainId);
@@ -330,7 +340,8 @@ export class AppUi {
       notify: (title, text) => this.botMessage(title, text),
       saveSettings: () => hooks.saveSettings(),
       changed: () => {
-        if (this.tab === 'bots' || this.tab === 'start' || this.tab === 'positionen') this.render();
+        // a bot ran in the background: drawn when no finger is on the page
+        if (this.tab === 'bots' || this.tab === 'start' || this.tab === 'positionen') this.update();
       },
     });
     this.botsView = new BotsView({
@@ -356,7 +367,8 @@ export class AppUi {
         }),
       folded: (key, summary, ...content) => this.details(key, summary, ...content),
       openUrl: (url) => platform.openUrl(url),
-      changed: () => this.render(true),
+      // at once after a tap; a list or holdings that arrive in the background wait until no finger is on the page
+      changed: () => this.update(true),
     });
   }
 
@@ -506,7 +518,25 @@ export class AppUi {
 
   /** Shows the current state (after each check, every few seconds and when the app comes to the front). */
   update(force = false): void {
-    if (this.engine && !this.hidden() && !this.dialog) this.render(force);
+    if (!this.engine || this.hidden() || this.dialog) return;
+    // not under a finger and not while the page still scrolls: a new drawing would end the swipe and lose the tap
+    if (this.memory.busy()) {
+      this.updateLater(force);
+      return;
+    }
+    this.render(force);
+  }
+
+  /** Draws when the touch or the scroll is over (one timer for all the drawings that came meanwhile). */
+  private updateLater(force: boolean): void {
+    this.laterForce = this.laterForce || force;
+    if (this.laterTimer !== undefined) return;
+    this.laterTimer = setTimeout(() => {
+      this.laterTimer = undefined;
+      const again = this.laterForce;
+      this.laterForce = false;
+      this.update(again);
+    }, SETTLE_MS);
   }
 
   /** The app came to the front again (Android onResume, also after a permission dialog): show and read now. */
@@ -518,6 +548,7 @@ export class AppUi {
   /** The app went to the background. */
   pausedByHost(): void {
     this.paused = true;
+    this.memory.reset();
   }
 
   private hidden(): boolean {
@@ -543,34 +574,11 @@ export class AppUi {
     const status = engine.status();
     const background = this.hooks.platform.backgroundStatus();
     const update = this.hooks.platform.updateStatus();
-    const settings = this.hooks.settings;
-    const signature = JSON.stringify([
-      this.tab,
-      status,
-      background,
-      update,
-      settings.running,
-      settings.keepAwake,
-      settings.intervalSeconds,
-      this.found,
-      this.logShown,
-      this.logImportant,
-      this.pnlPeriod,
-      this.otherDex,
-      this.bridgeView.version,
-      this.bots.version,
-      this.botsView.version,
-      this.poolSignature(),
-      this.balancesSignature(),
-      // the last swaps under the swap form
-      this.tab === 'swap' ? this.history.list()[0]?.hash : null,
-      this.hooks.platform.lockStatus(),
-      this.hooks.log.lastId(),
-      Math.floor(Date.now() / 30_000), // relative times
-    ]);
+    const signature = JSON.stringify(this.pageSignature(status, background, update));
     if (!force && signature === this.signature) return;
     this.signature = signature;
     const scroll = window.scrollY;
+    this.memory.save();
     clear(this.main);
     this.main.classList.add('with-tabs');
     let content: Child[];
@@ -633,6 +641,8 @@ export class AppUi {
         ];
     }
     append(this.main, [...content, this.tabBar(status, update)]);
+    // rows swiped sideways and opened sections stay as the user left them (each view of the page keeps its own)
+    this.memory.restore(`${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : ''}`);
     const target = this.scrollTarget ? document.getElementById(this.scrollTarget) : null;
     this.scrollTarget = undefined;
     if (target) target.scrollIntoView();
@@ -649,10 +659,10 @@ export class AppUi {
     if (changed && !scrollTo) window.scrollTo(0, 0);
   }
 
-  private tabBar(status: EngineStatus, update: UpdateStatus | undefined): HTMLElement {
+  /** A dot at a tab where something needs a look: a position with a problem, an update or a missing permission. */
+  private attention(status: EngineStatus, update: UpdateStatus | undefined): Record<Tab, boolean> {
     const background = this.hooks.platform.backgroundStatus();
-    // a dot where something needs a look: a position with a problem, an update or a missing permission
-    const attention: Record<Tab, boolean> = {
+    return {
       start: Boolean(update?.available), // the update card is at the top there
       positionen: status.slots.some((slot) => slot.error || slot.ending || slot.bot?.paused),
       dexe: false,
@@ -662,6 +672,10 @@ export class AppUi {
       verlauf: false,
       einstellungen: Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
     };
+  }
+
+  private tabBar(status: EngineStatus, update: UpdateStatus | undefined): HTMLElement {
+    const attention = this.attention(status, update);
     return h(
       'nav',
       { class: 'tabbar', role: 'tablist', 'aria-label': 'Bereiche' },
@@ -682,6 +696,50 @@ export class AppUi {
         ),
       ),
     );
+  }
+
+  /**
+   * What the page of the tab shows: it is drawn anew only when that changed. The tab "Pools" leaves out the positions,
+   * the log and the clock: its many cards with logos were built anew after every reading of the positions (every few
+   * seconds), which made scrolling the lists stutter.
+   */
+  private pageSignature(status: EngineStatus, background: BackgroundStatus | undefined, update: UpdateStatus | undefined): unknown[] {
+    if (this.tab === 'pools') {
+      return [
+        this.tab,
+        this.poolSignature(),
+        this.attention(status, update),
+        knownChainIds(this.hooks.settings),
+        this.balancesSignature(),
+        this.hooks.platform.lockStatus(),
+        Math.floor(Date.now() / 3_600_000), // the age of young pools
+      ];
+    }
+    const settings = this.hooks.settings;
+    return [
+      this.tab,
+      status,
+      background,
+      update,
+      settings.running,
+      settings.keepAwake,
+      settings.intervalSeconds,
+      this.found,
+      this.logShown,
+      this.logImportant,
+      this.pnlPeriod,
+      this.otherDex,
+      this.bridgeView.version,
+      this.bots.version,
+      this.botsView.version,
+      this.poolSignature(),
+      this.balancesSignature(),
+      // the last swaps under the swap form
+      this.tab === 'swap' ? this.history.list()[0]?.hash : null,
+      this.hooks.platform.lockStatus(),
+      this.hooks.log.lastId(),
+      Math.floor(Date.now() / 30_000), // relative times
+    ];
   }
 
   private poolSignature(): unknown {

@@ -250,7 +250,7 @@ export const DEXES: Record<DexId, DexInfo> = {
   'pancake-v3': {
     id: 'pancake-v3',
     name: 'PancakeSwap V3',
-    url: 'https://pancakeswap.finance',
+    url: 'https://pancake.xyz',
     gauges: false,
     chains: { '8453': PANCAKE_V3, '1': PANCAKE_V3, '42161': PANCAKE_V3, '56': PANCAKE_V3 },
   },

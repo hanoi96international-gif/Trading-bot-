@@ -163,7 +163,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.16.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.16.0.apk).
+   [Conan Money herunterladen (aero-bot-1.16.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.16.1.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -643,7 +643,8 @@ wählen.
 ### PancakeSwap V3 (Reiter „DEXe“, ab 1.7.0)
 
 Wie Uniswap V3, auf **Base, Ethereum, Arbitrum** und (ab 1.8.0) **BNB Chain**. Oben im Reiter „DEXe“
-PancakeSwap V3 wählen: anlegen auf pancakeswap.finance im Browser der App, hinzufügen per Nummer oder suchen.
+PancakeSwap V3 wählen: anlegen auf pancake.xyz (früher pancakeswap.finance, das jetzt dorthin umleitet) im Browser
+der App, hinzufügen per Nummer oder suchen.
 
 - **Gebührenstufen** 0,01 %, 0,05 %, 0,25 % und 1 %. Der Bot verdient mit PancakeSwap-Positionen die
   Handelsgebühren. **CAKE-Farming** (MasterChef) macht er nicht: eine dort eingezahlte Position liegt nicht mehr in
@@ -981,8 +982,8 @@ Kurssturz verkauft er unter dem Auslösepreis.
   oder andere Daten von dir). Tauschen fragt KyberSwap (`aggregator-api.kyberswap.com`) und Velora (`api.paraswap.io`),
   die Bridge Relay (`api.relay.link`); sie bekommen dafür die Adresse der Wallet, Token und Betrag. Der Ernte-Bot fragt
   Merkl (`api.merkl.xyz`) mit der Adresse der Wallet nach ihren Rewards. Fehlende Logos kommen von den
-  oben genannten Logo-Seiten. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz,
-  app.uniswap.org, pancakeswap.finance und www.sushi.com, der
+  oben genannten Logo-Seiten. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur die Seiten
+  der DEXe (aero.xyz, app.uniswap.org, pancake.xyz, www.sushi.com und die übrigen im Reiter DEXe) und DefiLlama, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
 - Nach Updates fragt die App bei GitHub (`api.github.com` nach dem neuesten Commit von `main`, ab 1.9.0, dann
@@ -1285,6 +1286,13 @@ Positionssuche ihre Aufrufe parallel.
 Ein weiterer V3-artiger DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der Signaturen in
 `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
 
+Die Oberfläche (`src/app/ui.ts`) baut die Seite des Reiters neu auf, wenn sich ändert, was sie zeigt (`pageSignature`;
+der Reiter Pools ohne Positionen, Protokoll und Uhr, sonst baute er seine vielen Karten nach jeder Abfrage neu).
+`src/app/page-memory.ts` (ab 1.16.1) hält dabei fest, was nur auf der Seite steht: seitlich geschobene Leisten,
+gescrollte Kästen und aufgeklappte Abschnitte je Ansicht. Liegt ein Finger auf dem Bildschirm, läuft die Seite noch
+nach oder ist Text markiert, wartet ein Neuaufbau, den niemand angetippt hat (Daten aus dem Hintergrund, die Uhr);
+die Antwort auf einen Tipp kommt sofort.
+
 Wallet und App-Sperre: `src/app/wallet-home.ts` liest Guthaben und baut Überweisungen (Prüfungen, Gas, Signieren
 unter der Nonce-Sperre der Chain); `src/app/trader.ts` tauscht (bester direkter Pool aller DEXe) und legt Positionen
 aus dem Pool-Finder an (Verhältnis-Tausch wie beim Rebalance, Mint mit Mindestmengen, Staken), beides unter derselben
@@ -1320,10 +1328,11 @@ ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sort
 gehen über `parseGeckoTopPools` in den Pool-Finder) und `src/app/rwa-ui.ts` (`EtfView`). Tests:
 `test/rwa.test.ts` mit einer echten Antwort von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`).
 
-Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz, app.uniswap.org, pancakeswap.finance und www.sushi.com. Vor jeder Seite setzt
+Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für die Seiten der DEXe (aero.xyz, app.uniswap.org,
+pancake.xyz, www.sushi.com, QuickSwap, Camelot, Pharaoh, Blackhole, Thena) und DefiLlama. Vor jeder Seite setzt
 sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Conan Money“
 (mit dem Logo) meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` mit Subdomains und
-`https://app.uniswap.org`, `https://pancakeswap.finance` und `https://www.sushi.com`)
+`https://app.uniswap.org`, `https://pancake.xyz`, `https://pancakeswap.finance`, `https://www.sushi.com` und den übrigen)
 an die Bot-WebView, wo `src/app/browser-wallet.ts` sie beantwortet: Lesen geht unverändert an die RPC der
 gewählten Chain, Transaktionen und Signaturen erst nach dem Dialog, den der Java-Teil als eigenes
 Android-Fenster zeigt. Gesendet wird unter derselben Nonce-Sperre je Chain wie beim Bot.

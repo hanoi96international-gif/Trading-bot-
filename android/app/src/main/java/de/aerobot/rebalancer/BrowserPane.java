@@ -49,12 +49,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The app's browser for aero.xyz, app.uniswap.org, pancakeswap.finance, www.sushi.com, quickswap.exchange,
- * app.camelot.exchange, www.phar.gg, blackhole.xyz, thena.fi and DefiLlama (defillama.com, swap.defillama.com), drawn
- * over the app. Pages of these sites get a wallet
- * provider (inpage.js) that passes
- * their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn here,
- * outside of the web page. Other sites open in the phone's browser and get no wallet. Main thread only.
+ * The app's browser for aero.xyz, app.uniswap.org, PancakeSwap (pancake.xyz, before pancakeswap.finance),
+ * www.sushi.com, quickswap.exchange, app.camelot.exchange, www.phar.gg, blackhole.xyz, thena.fi and DefiLlama
+ * (defillama.com, swap.defillama.com), drawn over the app. Pages of these sites get a wallet provider (inpage.js) that
+ * passes their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn
+ * here, outside of the web page. Other sites open in the phone's browser and get no wallet. Main thread only.
  */
 final class BrowserPane {
     static final String HOME = "https://aero.xyz";
@@ -62,6 +61,7 @@ final class BrowserPane {
     private static final Set<String> ORIGINS = Collections.unmodifiableSet(
             new HashSet<>(java.util.Arrays.asList(
                     "https://aero.xyz", "https://*.aero.xyz", "https://app.uniswap.org", "https://pancakeswap.finance",
+                    "https://pancake.xyz", "https://www.pancake.xyz",
                     "https://www.sushi.com", "https://quickswap.exchange", "https://app.camelot.exchange",
                     "https://www.phar.gg", "https://phar.gg", "https://blackhole.xyz", "https://www.blackhole.xyz",
                     "https://thena.fi", "https://www.thena.fi", "https://defillama.com", "https://swap.defillama.com")));
@@ -99,7 +99,7 @@ final class BrowserPane {
     private static final String[][] SITES = {
             {"Aero", "https://aero.xyz"},
             {"Uniswap", "https://app.uniswap.org"},
-            {"PancakeSwap", "https://pancakeswap.finance"},
+            {"PancakeSwap", "https://pancake.xyz"},
             {"SushiSwap", "https://www.sushi.com"},
             {"QuickSwap", "https://quickswap.exchange"},
             {"Camelot", "https://app.camelot.exchange"},
@@ -116,7 +116,9 @@ final class BrowserPane {
         if (!"https".equals(url.getScheme()) || host == null) return false;
         host = host.toLowerCase(java.util.Locale.ROOT);
         return host.equals("aero.xyz") || host.endsWith(".aero.xyz") || host.equals("app.uniswap.org")
-                || host.equals("pancakeswap.finance") || host.equals("www.sushi.com") || host.equals("quickswap.exchange")
+                // PancakeSwap moved to pancake.xyz (pancakeswap.finance answers every page with a redirect there)
+                || host.equals("pancakeswap.finance") || host.equals("pancake.xyz") || host.equals("www.pancake.xyz")
+                || host.equals("www.sushi.com") || host.equals("quickswap.exchange")
                 || host.equals("app.camelot.exchange") || host.equals("www.phar.gg") || host.equals("phar.gg")
                 || host.equals("blackhole.xyz") || host.equals("www.blackhole.xyz") || host.equals("thena.fi")
                 || host.equals("www.thena.fi") || host.equals("defillama.com") || host.equals("swap.defillama.com");
@@ -267,7 +269,7 @@ final class BrowserPane {
         String data = message.getData();
         if (data == null || view != web) return;
         if (!mainFrame || !isWalletSite(origin)) {
-            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, pancakeswap.finance, sushi.com, QuickSwap, Camelot, Pharaoh, Blackhole, Thena und DefiLlama selbst."));
+            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, QuickSwap, Camelot, Pharaoh, Blackhole, Thena und DefiLlama selbst."));
             return;
         }
         int id = nextRequest++;
@@ -431,6 +433,11 @@ final class BrowserPane {
             // other sites (docs, explorers, socials) in the phone's browser, without the wallet
             Activity activity = host.activity();
             if (activity != null) openOutside(activity, url);
+            // the first page went elsewhere at once (a redirect to another site): the browser has nothing to show, so
+            // the app is back on the screen afterwards, not an empty browser that has to be closed by hand
+            if (view.copyBackForwardList().getSize() == 0) view.post(() -> {
+                if (web == view) close();
+            });
             return true;
         }
 

@@ -29,9 +29,10 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, released ist 1.16.0)
+## Stand und offene Punkte (16.12.2026, released ist 1.16.1)
 
-**1.16.0** (versionCode 35) ist das aktuelle Release auf `main` (Abschnitt „Release 1.16.0“ unten). Davor 1.15.2
+**1.16.1** (versionCode 36) ist das aktuelle Release auf `main` (Abschnitt „Release 1.16.1“ unten: flüssiger, Leisten
+springen nicht zurück, pancake.xyz). Davor **1.16.0** (versionCode 35, Bots erklärt, Positions-Schutz, ETF-Reiter), 1.15.2
 (versionCode 34, APR im Pool-Finder), 1.15.1 (versionCode 33, Dollarwerte im Swap), **1.15.0** (versionCode 32, Reiter
 **Bots**), 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Swap, DEXe und Pools), 1.13.0
 (versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
@@ -45,9 +46,9 @@ origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Beka
 (alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
 `claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
 Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2,
-`claude/beautiful-gauss-uamb92` in 1.16.0. Ohne eigene Commits (Stand 16.12.2026): `claude/busy-mayer-5ci8vi`,
-`claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`, `claude/laughing-lamport-dxvvam`,
-`claude/modest-hypatia-imx90o`.
+`claude/beautiful-gauss-uamb92` in 1.16.0, `claude/gallant-euler-eeyr0k` in 1.16.1. Ohne eigene Commits (Stand
+16.12.2026): `claude/busy-mayer-5ci8vi`, `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`,
+`claude/laughing-lamport-dxvvam`, `claude/modest-hypatia-imx90o`.
 
 ### Als Nächstes: Index-Token und ETFs mit APR (geplant als 1.17.0)
 
@@ -60,6 +61,9 @@ Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
     `URTHon` führt CoinGecko gar nicht, die Gruppe „Welt“ hat nur MSCI EAFE und VTx mit unter 400 $ Liquidität).
   - „Was ist SPY?“: S&P-500-ETF von State Street; der Token von Robinhood auf der Robinhood Chain ist der nächste
     Ersatz für den MSCI World (gut 70 % USA) mit echtem Handel und APR.
+- Mit einem Screenshot eines Broker-Depots (Beträge privat, nicht ins Repo): „Suche andere etfs wie auf dem Bild ob es
+  die zu kaufen gibt und Pools mit apr“; danach „Versuche Ishares etf und alle anderen namhaften Anbieter als v3 Pool
+  mit apr und als Token zu finden“ (Ergebnis unten unter „Fonds-Token großer Anbieter“).
 
 **Recherche** (nur lesen: on-chain über die RPCs der Umgebung, CoinGecko, GeckoTerminal, DefiLlama-Snapshot):
 - **Krypto-Index-Token:** Reserve „Index DTFs“ halten den Korb im Vertrag (Folio, `totalAssets()` → Token und Mengen).
@@ -97,6 +101,46 @@ Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
   | XAUt/USDT CL10 | Ethereum, Aero | 338 Tsd. $ | 21 % (AERO) |
   | QQQB/USDC 0,3 % | BSC, Uniswap V3 | 211 Tsd. $ | 10,3 % |
 
+- **Fonds-Token großer Anbieter** (GeckoTerminal `tokens/multi` mit `include=top_pools` für 461 Fonds-Token aus den
+  CoinGecko-Kategorien, dazu DefiLlama; Stand 16.12.2026). APR = Gebühren der letzten 24 h (Volumen × Gebühr / TVL),
+  schwankt stark. Alle Pools der Tabelle kann der Bot verwalten (PancakeSwap V3 und Uniswap V3 auf BSC, Uniswap V3 auf
+  Ethereum, Uniswap V3/V4 und Aero auf der Robinhood Chain):
+
+  | Anbieter | Token (Chain, Herausgeber) | Stablecoin-Pool | TVL | APR |
+  |---|---|---|---|---|
+  | iShares | FXIon China Large-Cap (BSC, Ondo) | FXIon/USDT 0,25 % PancakeSwap | 371 Tsd. $ | 465 % (DefiLlama an kleineren Pools 136–288 %) |
+  | iShares | EWYB MSCI South Korea (BSC, bStocks) | EWYB/USDT 0,25 % PancakeSwap | 430 Tsd. $ | 128 % |
+  | iShares | EWJB MSCI Japan (BSC, bStocks) | EWJB/USDT 0,25 % PancakeSwap | 304 Tsd. $ | 93 % |
+  | iShares | EWTB MSCI Taiwan (BSC, bStocks) | EWTB/USDT 0,25 % PancakeSwap | 192 Tsd. $ | 46 % |
+  | iShares | SLV Silber (Robinhood) | SLV/USDG 0,3 % Uniswap V3 | 163 Tsd. $ | 67 % (Ø 30 T 47 %) |
+  | iShares | SGOV Anleihen 0–3 Monate (Robinhood) | SGOV/USDG 0,3 % Uniswap V3 | 232 Tsd. $ | 2 % |
+  | iShares | SLVon Silber (Ethereum, Ondo) | SLVon/USDC 1 % Uniswap V3 | 332 Tsd. $ | 2–4 % |
+  | SPDR | SPY S&P 500 (Robinhood) | SPY/USDG Aero CL, dynamische Gebühr | 643 Tsd. $ | 78 % (AERO, gestaked) |
+  | SPDR | SPY (Robinhood) | SPY/USDG 0,05 % Uniswap V4 | 679 Tsd. $ | 8 % |
+  | SPDR | GLD Gold (Robinhood) | GLD/USDG 0,3 % Uniswap V3 | 1,49 Mio. $ | 13–17 % |
+  | SPDR | SPYB (BSC, bStocks) | SPYB/USDT 0,01 % PancakeSwap | 150 Tsd. $ | 3 % |
+  | Invesco | QQQB Nasdaq 100 (BSC, bStocks) | QQQB/USDT 0,05 % PancakeSwap | 767 Tsd. $ | 38 % |
+  | Invesco | QQQB (BSC, bStocks) | QQQB/USDC 0,3 % Uniswap V3 | 211 Tsd. $ | 10 % |
+  | Invesco | QQQ (Robinhood) | QQQ/USDG 0,05 % Uniswap V3 | 1,08 Mio. $ | 6 % |
+  | USCF | USO Öl (Robinhood) | USO/USDG 0,3 % Uniswap V3 | 1,1 Mio. $ | 28–30 % |
+  | T. Rowe Price | TTEQ Technologie (Robinhood) | TTEQ/USDG 0,05 % Uniswap V3 | 210 Tsd. $ | 8 % (DefiLlama 32 %) |
+  | ProShares | TQQQB 3× Nasdaq 100 (BSC, bStocks) | TQQQB/USDT 0,25 % PancakeSwap | 115 Tsd. $ | 33 % |
+
+  - Klein (unter 80 Tsd. $): TLTon, SGOVon, SQQQon (−3×), SPYon/USDC (Ethereum), wtSPYM und wtSGOV (ST0x, Base,
+    Aero), INDA, IVVon, EEMon, IEMGon, IAUon, IBITon, ETHAon.
+  - **Ohne nennenswerte Pools** (Token gibt es, meist von Ondo, unter 3 Tsd. $ Liquidität): Vanguard (21 Token, nur
+    VTI mit 1,8 Tsd. $), VanEck, Franklin Templeton, WisdomTree, Fidelity, Schwab, ARK, Global X, Amundi, Xtrackers,
+    JPMorgan, PIMCO, Grayscale, Bitwise, Sprott, First Trust, Janus Henderson. Backed (bCSPX = iShares Core S&P 500
+    UCITS, bIB01 …) hat keine DEX-Liquidität. Fonds nur mit KYC (BUIDL, BENJI, FDIT, JTRSY, JAAA, VBILL) sind an DEXen
+    nicht handelbar.
+  - deSPXA („DeFi S&P 500“, Base) hat einen Aero-Pool mit USDC (≈ 1 Mio. $, 3–5 %); Herausgeber unklar, nicht im
+    Katalog.
+  - Fast alle Token der Tabelle stehen schon im Katalog (`src/rwa-data.ts`); TQQQB und SQQQon (gehebelt) fehlen.
+  - Risiko für LPs: Die Aktie handelt nur zu Börsenzeiten, der Token rund um die Uhr. Kurslücken nach Wochenenden und
+    Feiertagen treffen die Position (Impermanent Loss); hohe Gebühren-APR gehen oft mit solchen Sprüngen einher.
+  - Die Skripte lagen im Scratchpad der Session (`research/families.mjs`, `etf-pools.mjs`, `etf-analyse.mjs`), nicht
+    im Repo.
+
 **Plan für 1.17.0:**
 1. **Katalog** (`scripts/rwa-katalog.mjs`, danach neu erzeugen):
    - Art `index` („Krypto-Index“), Emittenten `reserve`, `indexcoop`, `alongside`.
@@ -107,6 +151,8 @@ Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
      10 Tsd. $; keine Gambles), mit APR und „Im Bot anlegen“.
    - Chip „Mit Ertrag“ und Sortierung „APR“.
    - Zeile „Korb: BTC x % · …“; die Suche findet Index-Token auch über ihre Bestandteile („XRP“, „HYPE“).
+   - Filter „Fonds“ nach dem Anbieter des Fonds (iShares, SPDR, Invesco, Vanguard …, aus dem Namen) neben dem
+     Herausgeber des Tokens (Ondo, bStocks, Robinhood …); die Tabelle „Fonds-Token großer Anbieter“ ist die Vorlage.
 3. **Pool-Finder:** Gruppe „Index“ (`PoolCategory` `index`).
 4. Unit-Tests, App-Test, README, Release.
 
@@ -114,10 +160,63 @@ Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
 früheren Übergaben gibt es nicht mehr). Sie erlaubt zusätzlich zu den Paket-Registries, GitHub und Googles Hosts:
 - dl.google.com, yields.llama.fi, api.coingecko.com, api.geckoterminal.com
 - RPCs: mainnet.base.org, ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com
+- pancakeswap.finance, pancake.xyz, www.pancake.xyz (seit 1.16.1, für die Prüfung der Umleitung)
 
 Die Werkzeuge liegen unter **`/opt/conan-tools`** (`android-sdk`, `gradle-8.14.9`, `tools` mit anvil und solc 0.7.6,
-`maven-mirror.gradle`, `xlint.gradle`), installiert mit dem Skript unter „Umgebung einrichten“. Der Keystore lag im
-Scratchpad (`keys/`), `android/keystore.properties` zeigt dorthin.
+`maven-mirror.gradle`, `xlint.gradle`). In dieser Session von Hand installiert mit den Schritten unter „Umgebung
+einrichten“: An der Umgebung ist **kein** Setup-Skript gespeichert (`get_environment`: `has_setup_script` false; die
+frühere Übergabe hielt das für erledigt). Der Keystore lag im Scratchpad (`keys/`), `android/keystore.properties`
+zeigt dorthin.
+
+### Release 1.16.1 (flüssiger, Leisten springen nicht zurück, pancake.xyz)
+
+**Aufträge des Nutzers (16.12.2026):**
+- Mit einem Screenshot der Gruppenleiste des Pool-Finders: „Wenn ich in der leister btc eth nach rechts swipe springt
+  er direkt wieder zurück … Suche bitte ebenso nach ähnlichen fehlerb und behebe sie“.
+- Mit einem Video (Pool-Finder → „Zum Pool“ an einem PancakeSwap-Pool auf BSC): „Das läuft nicht flüssig. Das muss
+  optimiert werden“; danach „App bauen“.
+
+**Ursachen:**
+- `AppUi.render` baut `<main>` ganz neu, sobald sich die Signatur ändert. Das lösen der Status-Timer (2 s), jede
+  Prüfung der Positionen (`onChange` der Engine), der Pool-Finder und `RwaMarket` aus. Dabei gingen `scrollLeft` der
+  Leisten, offene `<details>` und die Stelle unter dem Finger verloren.
+- Der Reiter Pools hing an der vollen Signatur (Status, Protokoll, Uhr der Engine). Er baute deshalb etwa alle 15 s
+  dutzende Pool-Karten neu, das Scrollen ruckelte.
+- PancakeSwap ist umgezogen: `pancakeswap.finance/*` antwortet mit 302 auf `pancake.xyz/*` (gleiche Pfade),
+  `www.pancake.xyz` mit 308 auf `pancake.xyz` (mit curl geprüft). `BrowserPane` kannte pancake.xyz nicht und gab die
+  Umleitung an Chrome ab; in der App blieb ein leerer dunkler Bereich stehen.
+- Der Fingerabdruck bei der Rückkehr aus Chrome kommt von der App-Sperre (Einstellung „Sperren nach: sofort“). Das ist
+  gewollt und unverändert.
+
+**Änderungen:**
+- **`src/app/page-memory.ts`** (`PageMemory`, neu):
+  - `save()`/`restore(view)`: `scrollLeft`/`scrollTop` gescrollter Kästen und offene `<details>` überstehen das
+    Neuzeichnen. Schlüssel: Ansicht (`${tab}:${finderMode|swapMode}`), `data-key` des umgebenden Elements (die
+    ETF-Karten tragen die Token-Id; `Attrs['data-key']` in `dom.ts`), Klasse, Text der `summary` und Index.
+  - `busy()`: Ein Neuzeichnen, um das niemand gebeten hat, wartet, solange ein Finger liegt (höchstens `HELD_MS`
+    10 s), bis `SETTLE_MS` 600 ms nach dem Loslassen, solange die Seite nach einer Berührung weiterschwingt (`FLING_MS`
+    5 s) und solange Text markiert ist (`SELECTED_MS`, 30 s nach der letzten Berührung). Die Antwort auf einen Tipp
+    (click/change/input/submit/keydown in den letzten `HANDLED_MS` 100 ms) wartet nie.
+  - `AppUi.update(force)` holt ein Neuzeichnen bei `busy()` über `updateLater` nach (ein Timer, 600 ms).
+    `pausedByHost` ruft `reset()`.
+- **`pageSignature`** (`ui.ts`): Der Reiter Pools (auch Vaults und ETF) zeichnet nur für eigene Daten neu
+  (`poolSignature`, Punkte der Reiter-Leiste aus `attention()`, Chains, Guthaben, Sperre, Stunde), nicht für Status,
+  Protokoll oder Uhr der Engine. Vault-, ETF- und Bots-Ansicht melden Änderungen mit `update(true)`: sofort nach einem
+  Tipp; was im Hintergrund ankommt, wartet über `busy()`.
+- **pancake.xyz:** `BrowserPane.java` (`ORIGINS`, `isWalletSite`, Menü `SITES`), `isWalletOrigin`, `url` in
+  `dexes.ts`, `dexPoolUrl` (BSC: `https://pancake.xyz/info/v3/pairs/<adresse>`). pancakeswap.finance bleibt erlaubt.
+- `BrowserPane`: Springt schon die erste Seite nach außen (Verlauf leer), schließt sich der Bereich.
+- README: die Stellen zu PancakeSwap; im Abschnitt für Entwickler `pageSignature` und `page-memory.ts`.
+
+**Tests für 1.16.1 (alle grün):**
+- `npm test` (245; neu `test/page-memory.test.ts` mit 3 Tests, pancake.xyz in `browser-wallet.test.ts` und
+  `pool-sources.test.ts`) und `tsc`.
+- `npm run test:app`: 120 ✔, „4513 in 728 Multicall3-Anfragen, 374 einzeln“. Neu im Pool-Finder: Die Leiste auf
+  `scrollLeft` 120 und ein offener Abschnitt überstehen das Neuzeichnen; unter einem (künstlichen) Finger 1,5 s kein
+  Neuzeichnen; eine Prüfung der Positionen (`aeroApp.onAlarm()`) baut die Seite nicht neu auf. Die DEX-Karte von
+  PancakeSwap nennt pancake.xyz.
+- `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert, Zertifikat geprüft.
+- e2e nicht erneut (Bot-Kern unverändert). Nicht am Gerät geprüft.
 
 ### Release 1.16.0 (Bots erklärt, Positions-Schutz, Auflösen, ETF-Reiter)
 
@@ -1554,12 +1653,12 @@ tsx-Skripte, die `src/` importieren, müssen im Repo liegen (aus dem Scratchpad:
 und die Uniswap-V4-Artefakte (`npm pack` von v4-core, v4-periphery, universal-router; `e2e/uniswap-v4-artefakte.mjs`
 schreibt `e2e/uniswap-v4-artefakte/`, gitignored).
 
-**Einrichtungsskript (seit 16.12.2026):** Die Umgebung „Trading-bot-“ hat ein Setup-Skript, das bei jedem frisch
-gebauten Container läuft: Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6 und die Init-Skripte `maven-mirror.gradle`
-und `xlint.gradle` nach **`/opt/conan-tools`**, dazu `npm ci`, `android/local.properties` und `e2e/vorbereiten.sh`.
-In einer neuen Session also `S=/opt/conan-tools` statt des Scratchpads; die Schritte unten nur, falls etwas fehlt.
-(In der Session vom 16.12. von Hand durchgespielt und ein Release-Build damit geprüft; ob es beim Start einer neuen
-Session läuft, ist noch nicht bestätigt.) Der Keystore kommt weiter vom Nutzer.
+**Werkzeuge unter `/opt/conan-tools`:** Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6 und die Init-Skripte
+`maven-mirror.gradle` und `xlint.gradle`, dazu `npm ci`, `android/local.properties` und `e2e/vorbereiten.sh`. In einer
+neuen Session also `S=/opt/conan-tools` statt des Scratchpads. **Stand 16.12.2026 ist an der Umgebung kein
+Setup-Skript gespeichert** (`get_environment`: `has_setup_script` false), obwohl die vorige Übergabe das meldete: Erst
+mit `ls /opt/conan-tools` prüfen, sonst die Schritte unten mit `S=/opt/conan-tools` ausführen (etwa 5 min). Der
+Keystore kommt weiter vom Nutzer.
 
 In der Sandbox sind vorhanden:
 
@@ -1665,6 +1764,9 @@ Release:
 - `src/app/ui.ts`: Oberfläche mit 8 Reitern: Übersicht, Positionen (alle DEXe), DEXe (Kacheln, mit Aero), Pools,
   Swap (Tauschen | Bridge), Bots, Verlauf, Optionen. Dazu `icons.ts`
   (SVG-Symbole), `log-text.ts` (Protokolltext) und `web/style.css` (Design-System).
+  - `render()` baut `<main>` neu, wenn sich `pageSignature` ändert (je Reiter eigene Daten, siehe 1.16.1).
+  - `page-memory.ts` (`PageMemory`) rettet Scrollstand und offene `<details>` über das Neuzeichnen und hält
+    Neuzeichnungen zurück, solange der Nutzer die Seite berührt (`busy()`).
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
 - `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders;
@@ -1740,6 +1842,16 @@ Release:
 - **Bots und Beträge:** Getippte Beträge der Bots immer über `normalizeAmount` (bots.ts) speichern und lesen; `parseAmount`
   aus `trader.ts` liest „1.000“ als 1.
 - **Optik prüfen ohne ganzen Test:** `node scripts/preview-css.mjs <screenshot-name>` (siehe Release 1.14.0).
+- **Neuzeichnen der Seite (seit 1.16.1):**
+  - Neue Daten eines Reiters gehören in seinen Teil von `pageSignature`, sonst erscheinen sie nicht.
+  - Neue Leisten und Abschnitte bekommen eine eigene Klasse; Karten in Listen, die sich umsortieren, ein `data-key`.
+    Daran erkennt `PageMemory` sie nach dem Neuzeichnen wieder.
+  - Was nach einem Tipp sofort sichtbar sein muss, ruft `update(true)`. Ein `update()` aus dem Hintergrund wartet,
+    solange der Nutzer die Seite berührt.
+  - Im App-Test scrollt Playwright vor Klicks selbst. Deshalb zählt ein Scrollen in `busy()` nur bis `FLING_MS` nach
+    einer Berührung, sonst warteten Neuzeichnungen im Test.
+- **PancakeSwap heißt jetzt pancake.xyz** (`pancakeswap.finance` leitet mit 302 dorthin um). Beide Hosts stehen in
+  `BrowserPane.java` und `isWalletOrigin`.
 - **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`, wirft bei unbekannten; `poolOf`,
   `pool`, Quote mit Preis danach, `factoryOf` ohne `factory()` am Position-Manager), `pools.ts` (`BOT_SLUGS`), `logos.ts` (`dexLogoUrl`), Text im Reiter DEXe (`ui.ts` `dexCard`),
   `settings.ts` (`testContracts`), `config.ts` (Liste der DEXe des Rechner-Bots), Browser-Freigabe

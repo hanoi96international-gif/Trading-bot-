@@ -189,6 +189,8 @@ test('earnings of 1,000 $ shrink in a small pool, fees a day, page of a pool at 
   );
   assert.equal(dexPoolUrl({ bot: 'sushi-v3', chainId: '1', address: '0xabc' }), 'https://www.sushi.com/ethereum/pool/v3/0xabc');
   assert.equal(dexPoolUrl({ bot: 'aero', chainId: '8453', address: '0xabc' }), 'https://app.aero.xyz/pools/8453-0xabc');
+  // PancakeSwap's new domain (the old one redirects there; in the app's browser that left the app before)
+  assert.equal(dexPoolUrl({ bot: 'pancake-v3', chainId: '56', address: '0xabc' }), 'https://pancake.xyz/info/v3/pairs/0xabc');
   assert.equal(dexPoolUrl({ bot: 'camelot-v3', chainId: '42161', address: '0xabc' }), undefined);
   assert.equal(dexPoolUrl({ bot: 'uniswap-v3', chainId: '8453' }), undefined);
 });
