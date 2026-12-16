@@ -886,6 +886,126 @@ console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
   ok('Schalter Erträge: per Tippen entstaked (Gebühren) und wieder gestaked (AERO), Einstellung folgt; Wert mit Aufteilung');
 }
 
+// ================================================================== increase, decrease, claim (zap in and out)
+console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
+{
+  const now = async () => JSON.parse((await storage())[stateKey] ?? '{}');
+  const done = async (length: number) => {
+    const s = await now();
+    return s.history?.length === length && !s.rebalance;
+  };
+  const auths = async (title: string) => ((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === title).length;
+  let length = (await now()).history.length as number;
+  const id = BigInt((await now()).tokenId);
+  await until('Knöpfe an der Positionskarte', async () => (await card.locator('.position-ops .op').count()) === 3, 30);
+  await shot('12b-position-aendern');
+
+  // claim: the position was staked a moment ago, so the claim waits for the end of the minimum stake time
+  await card.locator('.claim-position').click();
+  let dialog = page.locator('.dialog', { hasText: 'Erträge abholen' });
+  await dialog.waitFor();
+  assert.ok(/Mindest-Stakezeit/.test(await dialog.innerText()), await dialog.innerText());
+  await dialog.getByRole('button', { name: 'Abholen' }).click();
+  await until('Abholen wartet', async () => /Abholen wartet/.test(await card.locator('.position-request').innerText().catch(() => '')), 30);
+  await shot('12c-abholen-wartet');
+  await card.locator('.cancel-request').click();
+  await until('Abholen abgebrochen', async () => (await card.locator('.position-ops .op').count()) === 3, 30);
+  assert.equal((await now()).history.length, length, 'abgebrochen: nichts passiert');
+  await mine(10, 60); // past the minimum stake time
+  const aeroBefore = (await d.aero.balanceOf(bot.address)) as bigint;
+  const liquidityBefore = (await positionOf(id)).liquidity;
+  await card.locator('.claim-position').click();
+  dialog = page.locator('.dialog', { hasText: 'Erträge abholen' });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'Abholen' }).click();
+  await until('abgeholt', () => done(length + 1), 120);
+  length++;
+  let s = await now();
+  assert.equal(s.history.at(-1).kind, 'claim');
+  assert.equal(BigInt(s.tokenId), id, 'dieselbe Position');
+  assert.equal((await positionOf(id)).liquidity, liquidityBefore, 'Liquidität unverändert');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'bleibt gestaked');
+  const claimed = ((await d.aero.balanceOf(bot.address)) as bigint) - aeroBefore;
+  assert.ok(claimed > 0n, 'AERO im Wallet');
+  assert.equal(await auths('Erträge abholen'), 2, 'Abholen mit Fingerabdruck/PIN');
+  ok(`Abholen: wartet in der Mindest-Stakezeit (abbrechbar), dann ${formatUnits(claimed, 18)} AERO ins Wallet, Position bleibt gestaked`);
+
+  // decrease by 25 %, all in USDC: the bot swaps the WETH part in the pool of the position
+  const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
+  const wethBefore = (await d.weth.balanceOf(bot.address)) as bigint;
+  await card.locator('.decrease-position').click();
+  dialog = page.locator('.dialog', { hasText: /(WETH|USDC)\/(WETH|USDC) verringern/ });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: '25 %' }).click();
+  const usdcAddress = getAddress(await d.usdc.getAddress());
+  await dialog.getByLabel('Auszahlen als').selectOption(usdcAddress);
+  assert.ok(/im Pool der Position in USDC/.test(await dialog.locator('.payout-note').innerText()), await dialog.locator('.payout-note').innerText());
+  await shot('12d-verringern');
+  await dialog.getByRole('button', { name: 'Verringern' }).click();
+  await until('verringert', () => done(length + 1), 180);
+  length++;
+  s = await now();
+  assert.equal(s.history.at(-1).kind, 'decrease');
+  const left = (await positionOf(id)).liquidity;
+  const share = Number((left * 10_000n) / liquidityBefore) / 100;
+  assert.ok(share > 74.5 && share < 75.5, `75 % bleiben: ${share} %`);
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'wieder gestaked');
+  assert.ok(((await d.usdc.balanceOf(bot.address)) as bigint) > usdcBefore, 'USDC ins Wallet');
+  // staking again collects the fees the position earned on the bot's own swap: a little WETH comes back (dust)
+  assert.ok(((await d.weth.balanceOf(bot.address)) as bigint) <= wethBefore + weth('0.0005'), 'WETH getauscht');
+  ok(`Verringern: 25 % abgezogen, WETH im Pool in USDC getauscht, ${share} % bleiben gestaked in #${id}`);
+
+  // zap in: increase with AERO, a token outside the pool; the app swaps it first (here directly in the AERO/USDC pool)
+  await (await d.aero.mint(bot.address, weth('400'))).wait();
+  await gotoTab('Übersicht');
+  await page.locator('.wallet-more').click();
+  await until('AERO im Wallet', async () => (await page.locator('section.wallet-card .wallet-token').allInnerTexts()).some((t) => t.startsWith('AERO')), 60);
+  await gotoTab('Positionen');
+  await mine(10, 60);
+  const liquidityMiddle = (await positionOf(id)).liquidity;
+  const aeroHeld = (await d.aero.balanceOf(bot.address)) as bigint;
+  await card.locator('.increase-position').click();
+  dialog = page.locator('.dialog', { hasText: /(WETH|USDC)\/(WETH|USDC) erhöhen/ });
+  await dialog.waitFor();
+  const pick = dialog.getByLabel('Einzahlen mit');
+  const aeroOption = (await pick.locator('option').allInnerTexts()).find((t) => t.startsWith('AERO'));
+  assert.ok(aeroOption, `AERO wählbar: ${(await pick.locator('option').allInnerTexts()).join(' | ')}`);
+  await pick.selectOption({ label: aeroOption });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('300');
+  await until('Einsatz', async () => /Einsatz ≈/.test(await dialog.innerText()), 10);
+  await shot('12e-erhoehen-zap');
+  await dialog.getByRole('button', { name: 'Erhöhen' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Tauschen und Position erhöhen?' });
+  await dialog.waitFor({ timeout: 30_000 });
+  assert.ok(/Tauschen in (USDC|WETH)/.test(await dialog.innerText()), await dialog.innerText());
+  await dialog.getByRole('button', { name: 'Jetzt erhöhen' }).click();
+  await until('erhöht', () => done(length + 1), 180);
+  length++;
+  s = await now();
+  assert.equal(s.history.at(-1).kind, 'increase');
+  assert.equal(BigInt(s.tokenId), id, 'dieselbe Position');
+  assert.ok((await positionOf(id)).liquidity > liquidityMiddle, 'Liquidität gestiegen');
+  assert.equal(aeroHeld - ((await d.aero.balanceOf(bot.address)) as bigint), weth('300'), '300 AERO getauscht');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'wieder gestaked');
+  assert.equal(await auths('Position erhöhen'), 1, 'Erhöhen mit Fingerabdruck/PIN');
+  ok(`Zap in: 300 AERO über den besten Weg getauscht, dann #${id} erhöht und wieder gestaked`);
+
+  // zap out: decrease by 20 % into AERO; the app swaps WETH and USDC after the bot paid them out
+  await mine(10, 60);
+  const aeroBeforeZap = (await d.aero.balanceOf(bot.address)) as bigint;
+  await card.locator('.decrease-position').click();
+  dialog = page.locator('.dialog', { hasText: /(WETH|USDC)\/(WETH|USDC) verringern/ });
+  await dialog.waitFor();
+  await dialog.getByLabel('Anteil in %').fill('20');
+  await dialog.getByLabel('Auszahlen als').selectOption(getAddress(await d.aero.getAddress()));
+  assert.ok(/über den besten Weg/.test(await dialog.locator('.payout-note').innerText()));
+  await dialog.getByRole('button', { name: 'Verringern' }).click();
+  await until('verringert (Zap)', () => done(length + 1), 180);
+  length++;
+  await until('Auszahlung getauscht', async () => JSON.parse((await storage()).zapQueue ?? '[]').length === 0 && ((await d.aero.balanceOf(bot.address)) as bigint) > aeroBeforeZap, 120);
+  ok(`Zap out: 20 % von #${id} ausgezahlt und von der App in ${formatUnits(((await d.aero.balanceOf(bot.address)) as bigint) - aeroBeforeZap, 18)} AERO getauscht`);
+}
+
 // ================================================================== browser: open a position on aero.xyz
 console.log('\n=== Browser: Position auf aero.xyz anlegen ===');
 // "Browser" on the wallet card (was "aero.xyz"): the sites with the wallet and a field for any address

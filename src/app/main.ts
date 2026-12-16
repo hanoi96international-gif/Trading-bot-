@@ -142,7 +142,16 @@ function run(root: HTMLElement, platform: AppPlatform): void {
 
   const startEngine = (privateKey: string): Engine => {
     engine?.stop();
-    engine = new Engine(privateKey, { platform, settings, contracts, log, onWake: wake, onChange: () => ui.update() });
+    engine = new Engine(privateKey, {
+      platform,
+      settings,
+      contracts,
+      log,
+      onWake: wake,
+      onChange: () => ui.update(),
+      // what an exit, decrease or claim paid out: swapped into the token the user chose (zap out)
+      onPayout: (payout) => ui.takePayout(payout),
+    });
     // the app's bots (tab "Bots") run after each pass over the positions
     driver = new CycleDriver(engine, host, () => ui.runBots());
     syncBackground();

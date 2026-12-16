@@ -478,5 +478,71 @@ console.log(`\n=== U4: Rebalance in einem dünnen Pool (0,05 %), der ganze Tausc
   ok(`U4: dünner Pool: Tausch begrenzt, Preis bleibt in der neuen Range, Rest im Wallet gemeldet (#${id} -> #${next})`);
 }
 
+// ================================================================== U5: claim, decrease, increase
+console.log(`\n=== U5: ${DEX_NAME}: Gebühren abholen, um 30 % verringern (alles in USDC), mit nur WETH erhöhen ===`);
+{
+  const owner = new TestWallet(KEYS[5]!, provider);
+  await (await wethToken.mint(owner.address, weth('5'))).wait();
+  await (await usdcToken.mint(owner.address, usdc('15000'))).wait();
+  const wethIndex = isWethToken0 ? 0 : 1;
+  const usdcIndex = 1 - wethIndex;
+  const centre = Math.floor((await tick()) / SPACING) * SPACING;
+  const id = await mintPosition(owner, centre - 20 * SPACING, centre + 20 * SPACING, amounts('1', '3000'));
+  for (let i = 0; i < 2; i++) {
+    await moveTo(centre + 5 * SPACING);
+    await moveTo(centre - 5 * SPACING);
+  }
+  await moveTo(centre);
+  const file = join(WORK, 'u5.json');
+  const lines: string[] = [];
+  // the observe mode: what the user asks for in the app runs all the same
+  const bot = await inProcessBot('U5', KEYS[5]!, { ZUSTAND_DATEI: file, POSITION_ID: id.toString(), TESTMODUS: 'ja' }, lines);
+  await bot.tick();
+  const view = bot.status().position!;
+  assert.ok(view.fees0 > 0 && view.fees1 > 0, 'Gebühren offen');
+  const start = await positionOf(id);
+  const before = await balances(owner.address);
+  bot.requestClaim();
+  await bot.tick();
+  let state = readState(file);
+  assert.equal(state.rebalance, undefined, 'Abholen in einem Durchlauf');
+  assert.equal(state.history.at(-1)?.kind, 'claim');
+  const claimed = await balances(owner.address);
+  assert.ok(claimed[0] > before[0] && claimed[1] > before[1], 'Gebühren im Wallet');
+  assert.equal((await positionOf(id)).liquidity, start.liquidity, 'Liquidität unverändert');
+  ok(`U5: Gebühren der ${DEX_NAME}-Position #${id} abgeholt, Position unverändert`);
+
+  bot.requestDecrease(30, { to: await usdcToken.getAddress() });
+  await bot.tick();
+  state = readState(file);
+  assert.equal(state.rebalance, undefined, 'Verringern in einem Durchlauf');
+  assert.equal(state.history.at(-1)?.kind, 'decrease');
+  const decreased = await positionOf(id);
+  const kept = Number(decreased.liquidity) / Number(start.liquidity);
+  assert.ok(Math.abs(kept - 0.7) < 0.001, `70 % bleiben (${(kept * 100).toFixed(2)} %)`);
+  const afterDecrease = await balances(owner.address);
+  assert.ok(afterDecrease[wethIndex]! <= claimed[wethIndex]!, 'kein WETH dazu: in USDC getauscht');
+  assert.ok(afterDecrease[usdcIndex]! > claimed[usdcIndex]!, 'USDC dazu');
+  ok(`U5: ${DEX_NAME}-Position #${id} um 30 % verringert, alles in USDC`);
+
+  const add = weth('0.5');
+  bot.requestIncrease(wethIndex === 0 ? add : 0n, wethIndex === 1 ? add : 0n);
+  await bot.tick();
+  state = readState(file);
+  assert.equal(state.rebalance, undefined, 'Erhöhen in einem Durchlauf');
+  assert.equal(state.history.at(-1)?.kind, 'increase');
+  assert.equal(state.tokenId, id.toString());
+  const increased = await positionOf(id);
+  assert.ok(increased.liquidity > decreased.liquidity, 'mehr Liquidität');
+  assert.equal(increased.tickLower, start.tickLower, 'Range bleibt');
+  const afterIncrease = await balances(owner.address);
+  const spent = afterDecrease[wethIndex]! - afterIncrease[wethIndex]!;
+  const rest = await value(undefined, BigInt(state.leftover0), BigInt(state.leftover1));
+  const paid = await value(undefined, wethIndex === 0 ? add : 0n, wethIndex === 1 ? add : 0n);
+  assert.ok(spent >= (add * 99n) / 100n, `das WETH ist eingezahlt (${spent})`);
+  assert.ok(rest / paid < 0.02, `Rest unter 2 % (${((rest / paid) * 100).toFixed(2)} %)`);
+  ok(`U5: ${DEX_NAME}-Position #${id} mit 0,5 WETH erhöht (Teil im Pool getauscht, Rest ${((rest / paid) * 100).toFixed(2)} %)`);
+}
+
 console.log(`\nAlle ${DEX_NAME}-Szenarien bestanden:\n${results.join('\n')}`);
 process.exit(0);

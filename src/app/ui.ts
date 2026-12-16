@@ -1,10 +1,10 @@
 // The app's screens: wallet setup, overview of the positions with APR, range, compound and profit/loss,
 // dialogs for range and settings, log.
-import { parseUnits } from 'ethers';
+import { getAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
-import { knownTokens, poolStableIndex } from '../prices.ts';
+import { knownStables, knownTokens, poolStableIndex } from '../prices.ts';
 import {
   LISTED_KINDS,
   LISTED_KIND_NAMES,
@@ -47,7 +47,7 @@ import {
   windowApy,
 } from '../pools.ts';
 import { DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
-import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.ts';
+import type { AprRange, AprView, BotStatus, OperationKind, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import type { ApiRequest, AppPlatform, BackgroundStatus, LockStatus, UpdateStatus } from './device.ts';
 import { KyberClient } from './aggregator.ts';
@@ -82,7 +82,8 @@ import {
   shortAddress,
   time,
 } from './dom.ts';
-import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, SlotStatus } from './engine.ts';
+import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, PositionPayout, SlotStatus } from './engine.ts';
+import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
 import { historyView } from './apy-chart.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts } from './log-text.ts';
@@ -275,6 +276,8 @@ export class AppUi {
   private swapPreset?: { chainId: string; address: string; symbol: string };
   /** The app's bots (savings plan, price orders, gas guard, yield optimizer, harvest), run after each pass. */
   private readonly bots: BotRunner;
+  /** Zap out: what a position paid out, swapped into the token the user chose (kept until done). */
+  private readonly zaps: ZapQueue;
   /** The tab "Bots". */
   private readonly botsView: BotsView;
   /** A swap or a new position is being sent (one at a time). */
@@ -316,6 +319,21 @@ export class AppUi {
         : undefined,
     });
     this.history = new WalletHistory(hooks.platform.storage);
+    this.zaps = new ZapQueue({
+      storage: platform.storage,
+      prepareSwap: (request) => this.trader.prepareSwap(request),
+      swap: (plan, progress) => this.trader.swap(plan, progress),
+      unwrapNative: (chainId, amount, progress) => this.trader.unwrapNative(chainId, amount, progress),
+      wrappedGas: (chainId) => this.trader.wrappedGasToken(chainId),
+      balanceOf: (chainId, token) => this.trader.walletBalance(chainId, token),
+      // without the engine nothing is sent (no wallet yet, or it was just removed)
+      chainBusy: (chainId) => !this.engine || this.engine.chainBusy(chainId),
+      gasSymbol: (chainId) => chainInfo(chainId)?.gasSymbol ?? 'ETH',
+      log: (level, text) => hooks.log.push(level, undefined, text),
+      notify: (title, text) => this.botMessage(title, text),
+      swapped: (job, title, way, hash) =>
+        this.history.add({ at: Date.now(), chainId: job.chainId, kind: 'swap', title, detail: `${way} · aus ${job.position}`, hash, status: 'ok' }),
+    });
     const relay = new RelayClient(requester, () => hooks.settings.relayApiKey);
     this.poolDetails = new PoolDetailsClient(requester);
     // one vault trader and one list of "Meine Vaults" for the vault finder and the yield bot
@@ -450,9 +468,37 @@ export class AppUi {
     });
   }
 
-  /** One pass of the app's bots (after each pass over the positions); seconds until a bot wants to look again. */
-  runBots(): Promise<number | undefined> {
+  /**
+   * One pass of the app's bots (after each pass over the positions); seconds until a bot wants to look again. Swaps of
+   * payouts that are still open (zap out) go first: a closed app finishes them at its next pass.
+   */
+  async runBots(): Promise<number | undefined> {
+    await this.runZaps();
     return this.bots.run();
+  }
+
+  /** What an exit, decrease or claim paid out, swapped into the token the user chose (zap out), right away. */
+  takePayout(payout: PositionPayout): void {
+    try {
+      if (!this.zaps.add(payout)) return;
+    } catch (error) {
+      this.hooks.log.push('warnung', undefined, `Tausch nach ${payout.position} nicht vorgemerkt: ${errorText(error)}`);
+      return;
+    }
+    void this.runZaps();
+  }
+
+  private async runZaps(): Promise<void> {
+    if (!this.zaps.list().length) return;
+    try {
+      await this.zaps.run();
+    } catch (error) {
+      this.hooks.log.push('warnung', undefined, `Tausch der Auszahlung: ${errorText(error)}`);
+    } finally {
+      this.hooks.log.flush();
+      this.loadBalances(0);
+      this.update();
+    }
   }
 
   /** A message of a bot: on the phone and, if set up, on Telegram. */
@@ -712,6 +758,7 @@ export class AppUi {
           update ? this.updateCard(update, status) : null,
           this.notificationCard(),
           this.botProposalsNotice(),
+          this.zapNotice(),
           this.backgroundCard(status, true),
           this.positionsSummary(status),
           this.totalCard(status),
@@ -810,6 +857,7 @@ export class AppUi {
       this.bridgeView.version,
       this.bots.version,
       this.botsView.version,
+      this.zaps.list().map((job) => job.tokens.filter((token) => !token.done).length),
       this.poolSignature(),
       this.balancesSignature(),
       // the last swaps under the swap form
@@ -1630,16 +1678,8 @@ export class AppUi {
 
   private historyLine({ pair: pairName, chainName, entry, ended }: HistoryItem): HTMLElement {
     const kind = entry.staking ? 'stake' : entry.kind;
-    const sign: IconName = entry.staking
-      ? entry.staking === 'gestaked'
-        ? 'lock'
-        : 'unlock'
-      : entry.kind === 'compound'
-        ? 'plus'
-        : entry.kind === 'exit'
-          ? 'power'
-          : 'rebalance';
-    const ids = entry.kind === 'compound' || entry.kind === 'exit' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`;
+    const sign: IconName = entry.staking ? (entry.staking === 'gestaked' ? 'lock' : 'unlock') : HISTORY_ICONS[entry.kind];
+    const ids = entry.kind === 'rebalance' ? `#${entry.oldTokenId} → #${entry.newTokenId}` : `#${entry.newTokenId}`;
     const range = entry.kind === 'rebalance' && entry.priceLower !== undefined ? ` · ${price(entry.priceLower)} – ${price(entry.priceUpper)}` : '';
     return h(
       'li',
@@ -1685,6 +1725,28 @@ export class AppUi {
             { class: 'small muted' },
             'Noch keine. Sobald der Bot eine Position rebalanced oder compoundet, steht es hier, und du bekommst eine Benachrichtigung aufs Handy.',
           ),
+    );
+  }
+
+  /** Overview: payouts of positions that wait for their swap into the chosen token (zap out). */
+  private zapNotice(): HTMLElement | null {
+    const jobs = this.zaps.list();
+    if (!jobs.length) return null;
+    const lines = jobs.map((job) => {
+      const open = job.tokens.filter((token) => !token.done).map((token) => token.symbol);
+      const target = job.to === 'native' ? (chainInfo(job.chainId)?.gasSymbol ?? 'ETH') : this.symbolOn(job.chainId, job.to);
+      return `${job.position}: ${open.join(', ') || 'fertig'} → ${target}`;
+    });
+    return h(
+      'section',
+      { class: 'card notice-card zap-notice' },
+      h('span', { class: 'tx-icon', 'aria-hidden': 'true' }, icon('swap')),
+      h(
+        'span',
+        {},
+        h('strong', {}, 'Tausch der Auszahlung läuft'),
+        h('span', { class: 'small muted' }, ` ${lines.join(' · ')}. Die App tauscht über den besten Weg, sobald die Position fertig ist.`),
+      ),
     );
   }
 
@@ -1744,6 +1806,7 @@ export class AppUi {
             this.history.clear();
             this.vaultView.clear();
             this.bots.clearAll();
+            this.zaps.clear();
             this.toast('Wallet entfernt.');
           } catch (error) {
             this.toast(errorText(error), true);
@@ -3749,7 +3812,7 @@ export class AppUi {
         h(
           'p',
           { class: 'progress' },
-          `${rb.staking ? (rb.staking === 'staken' ? 'Staken' : 'Entstaken') : rb.kind === 'compound' ? 'Compound' : 'Rebalance'} läuft seit ${time(rb.startedAt)}: ${rb.stepName}`,
+          `${runningLabel(rb)} läuft seit ${time(rb.startedAt)}: ${rb.stepName}`,
           rb.retryAt ? ` (Pause bis ${time(rb.retryAt)})` : '',
           rb.pendingTx?.startsWith('https://') ? this.linkButton(rb.pendingTx, 'Transaktion ansehen') : null,
         ),
@@ -3778,6 +3841,7 @@ export class AppUi {
         ),
         rewardsHero(view, slot.chainId),
         this.rangeBox(slot, view),
+        this.positionOps(slot, view, bot),
       ]);
     } else if (!slot.error && !slot.ending) {
       card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
@@ -4378,21 +4442,609 @@ export class AppUi {
    * "Auflösen": the bot takes the position out of the gauge or farm, withdraws everything and (by choice) swaps the
    * other token into the stablecoin of the pair. Fingerprint or PIN first: it moves the whole position.
    */
-  private exitDialog(slot: SlotStatus, view: PositionView): void {
+  /** Increase, decrease and claim: three buttons under the range, or the request that waits, with "Abbrechen". */
+  private positionOps(slot: SlotStatus, view: PositionView, bot: BotStatus): HTMLElement | null {
+    if (bot.request) {
+      const what = REQUEST_NAMES[bot.request.kind];
+      return h(
+        'div',
+        { class: 'position-request' },
+        h('span', { class: 'tx-icon', 'aria-hidden': 'true' }, icon('clock')),
+        h(
+          'span',
+          { class: 'small' },
+          h('strong', {}, `${what} wartet`),
+          ` ${bot.request.note ?? 'auf die nächste Prüfung (gleich).'}`,
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary small-button cancel-request',
+            onclick: () => this.act(() => this.engine!.cancelRequest(slot.id)),
+          },
+          'Abbrechen',
+        ),
+      );
+    }
+    if (view.empty || !view.inWallet || bot.rebalance || bot.exitRequested || slot.ending || slot.error) return null;
+    const button = (cls: string, name: IconName, text: string, onclick: () => void) =>
+      h('button', { type: 'button', class: `op ${cls}`, onclick }, h('span', { class: 'op-icon', 'aria-hidden': 'true' }, icon(name)), h('span', {}, text));
+    return h(
+      'div',
+      { class: 'position-ops', role: 'group', 'aria-label': 'Position ändern' },
+      button('increase-position', 'up', 'Erhöhen', () => this.increaseDialog(slot, view)),
+      button('decrease-position', 'down', 'Verringern', () => this.decreaseDialog(slot, view)),
+      button('claim-position', 'gift', 'Abholen', () => this.claimDialog(slot, view)),
+    );
+  }
+
+  /** The symbol of a token on a chain: from the wallet, the token list, else the short address. */
+  private symbolOn(chainId: string, address: string): string {
+    const lower = address.toLowerCase();
+    const held = (this.balances?.tokens ?? []).find((token) => token.chainId === chainId && token.address?.toLowerCase() === lower);
+    return held?.symbol ?? listedToken(chainId, address)?.symbol ?? shortAddress(address);
+  }
+
+  /** The two tokens of a position (checksummed), or undefined while they are not read. */
+  private pairOf(slot: SlotStatus, view: PositionView): [TokenChoice, TokenChoice] | undefined {
     const addresses = view.tokenAddresses ?? [];
-    const stable =
-      addresses.length >= 2 && slot.chainId
-        ? poolStableIndex(slot.chainId, [
-            { address: addresses[0]!, symbol: view.token0 },
-            { address: addresses[1]!, symbol: view.token1 },
-          ])
+    if (!slot.chainId || addresses.length < 2) return undefined;
+    return [
+      { value: getAddress(addresses[0]!), symbol: view.token0 },
+      { value: getAddress(addresses[1]!), symbol: view.token1 },
+    ];
+  }
+
+  /**
+   * Where an exit, decrease or claim pays out: both tokens as they come; all in one token of the pool (the bot swaps
+   * the other one in the pool of the position); or any other token, the gas coin, a stablecoin, a token of the wallet
+   * or one from the list (the app swaps the payout over the best way of all DEXes and aggregators afterwards).
+   */
+  private payoutField(
+    slot: SlotStatus,
+    view: PositionView,
+    pair: [TokenChoice, TokenChoice],
+    options: { kind: 'exit' | 'decrease' | 'claim'; preset?: TokenChoice; reopen: (target: TokenChoice) => void },
+  ): { element: HTMLElement; target: () => { to?: string; zapTo?: string; symbol?: string } } {
+    const chainId = slot.chainId;
+    const gas = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+    const choices: TokenChoice[] = [];
+    const add = (value: string, symbol: string) => {
+      if (!choices.some((choice) => choice.value.toLowerCase() === value.toLowerCase())) choices.push({ value, symbol });
+    };
+    for (const token of pair) add(token.value, token.symbol);
+    add('native', gas);
+    for (const address of knownStables(chainId)) add(address, this.symbolOn(chainId, address));
+    for (const token of this.balances?.tokens ?? []) {
+      if (token.chainId === chainId && token.address && token.amount > 0n) add(getAddress(token.address), token.symbol);
+    }
+    if (options.preset) add(options.preset.value, options.preset.symbol);
+    const select = h('select', { 'aria-label': 'Auszahlen als' }) as HTMLSelectElement;
+    select.appendChild(
+      h('option', { value: 'keep' }, options.kind === 'claim' ? 'Wie sie kommen (kein Tausch)' : `Beide Token behalten (${view.token0} und ${view.token1})`),
+    );
+    for (const choice of choices) {
+      select.appendChild(h('option', { value: choice.value }, choice.value === 'native' ? `Alles in ${gas} (Gas-Coin)` : `Alles in ${choice.symbol}`));
+    }
+    select.appendChild(h('option', { value: 'custom' }, 'Anderen Token wählen …'));
+    const stable = poolStableIndex(chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
+    select.value = options.preset?.value ?? (options.kind === 'exit' && stable !== undefined ? pair[stable].value : 'keep');
+    let last = select.value;
+    const reward = view.rewardSymbol ?? (view.staked ? 'AERO' : undefined);
+    const rewardText = reward && (view.staked || view.positionRewards) ? ` und die ${reward}` : '';
+    const note = h('p', { class: 'small muted payout-note' });
+    const describe = () => {
+      const value = select.value;
+      const index = pair.findIndex((token) => token.value === value);
+      const symbol = choices.find((choice) => choice.value === value)?.symbol ?? '';
+      if (value === 'keep') {
+        note.textContent =
+          options.kind === 'claim'
+            ? 'Gebühren und Rewards kommen ins Wallet, wie Pool und Gauge sie zahlen.'
+            : `${view.token0} und ${view.token1} kommen ins Wallet${rewardText ? `; die ${reward} tauscht der Bot in die Token des Paars` : ''}.`;
+      } else if (index >= 0 && options.kind !== 'claim') {
+        note.textContent = `Der Bot tauscht ${pair[1 - index]!.symbol}${rewardText} im Pool der Position in ${symbol}. Wäre der Pool dafür zu dünn, bleibt der Token im Wallet.`;
+      } else {
+        note.textContent =
+          `Danach tauscht die App alles Ausgezahlte über den besten Weg (alle DEXe und Aggregatoren) in ${value === 'native' ? gas : symbol}. ` +
+          `Ein Token, der weniger als das Doppelte seines Gases wert ist oder beim Tausch mehr als ${ZAP_LOSS_TEXT} verlöre, bleibt im Wallet.`;
+      }
+    };
+    select.addEventListener('change', () => {
+      if (select.value !== 'custom') {
+        last = select.value;
+        describe();
+        return;
+      }
+      select.value = last;
+      this.tokenPicker(chainId, {
+        exclude: '',
+        options: choices.map((choice) => ({ value: choice.value, label: choice.value === 'native' ? gas : choice.symbol })),
+        onPick: (value, symbol) => {
+          let checked: string;
+          try {
+            checked = value === 'native' ? 'native' : getAddress(value.toLowerCase());
+          } catch {
+            this.toast('Das ist keine gültige Token-Adresse.', true);
+            return;
+          }
+          options.reopen({ value: checked, symbol });
+        },
+      });
+    });
+    describe();
+    return {
+      element: h('div', { class: 'payout-target' }, h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), select), note),
+      target: () => {
+        const value = select.value;
+        if (value === 'keep' || value === 'custom') return {};
+        const symbol = value === 'native' ? gas : choices.find((choice) => choice.value === value)?.symbol;
+        if (pair.some((token) => token.value === value) && options.kind !== 'claim') return { to: value, symbol };
+        return { zapTo: value, symbol };
+      },
+    };
+  }
+
+  /**
+   * Inside the minimum stake time of an Aero gauge: leaving it forfeits the rewards since the stake. The increase or
+   * decrease waits for its end (default) or, ticked, goes on at once.
+   */
+  private penaltyChoice(view: PositionView, what: string): { element: HTMLElement | null; now: () => boolean } {
+    if (!(view.staked && !view.farming && view.penaltyEndBlock !== undefined)) return { element: null, now: () => false };
+    const box = h('input', { type: 'checkbox', 'aria-label': 'Nicht warten' }) as HTMLInputElement;
+    const lost = view.rewardsLocked && view.rewardsLocked > 0 ? `ca. ${amount(view.rewardsLocked)} ${view.rewardSymbol ?? 'AERO'}` : 'die Rewards seit dem Staken';
+    const until = view.penaltyEndAt ? `ca. ${time(view.penaltyEndAt)}` : `Block ${view.penaltyEndBlock}`;
+    return {
+      element: h(
+        'div',
+        { class: 'penalty-choice' },
+        h(
+          'p',
+          { class: 'small warning' },
+          `Mindest-Stakezeit des Gauges bis ${until}: Dafür muss die Position aus dem Gauge, vorher verfielen ${lost}. Das ${what} wartet deshalb bis dahin.`,
+        ),
+        switchRow('Nicht warten', box, `Sofort; ${lost} verfallen.`),
+      ),
+      now: () => box.checked,
+    };
+  }
+
+  /** What leaves the gauge or farm for an increase or decrease, in one sentence (empty without one). */
+  private stakeNote(view: PositionView, what: string): string {
+    if (!view.staked) return '';
+    if (view.farming) return `Die Position bleibt dabei in der Farm.`;
+    return `Die Position verlässt dafür kurz den Gauge und geht danach wieder hinein (der Gauge kann eine gestakte Position nicht ${what}).`;
+  }
+
+  /**
+   * Pays tokens of the wallet into the position: both tokens of the pair, or any one token of the wallet. A token of
+   * the pair goes in as it is (the bot swaps the right part in the pool, like a compound); the gas coin is wrapped
+   * when the pool holds its wrapped form; any other token is swapped first over the best way into the token of the
+   * pair that brings more (zap in), then paid in.
+   */
+  private increaseDialog(slot: SlotStatus, view: PositionView): void {
+    const pair = this.pairOf(slot, view);
+    if (!pair) {
+      this.toast('Die Position ist noch nicht ganz gelesen. Gleich noch einmal versuchen.', true);
+      return;
+    }
+    const chainId = slot.chainId;
+    const gas = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+    const held = (this.balances?.tokens ?? []).filter((token) => token.chainId === chainId && token.amount > 0n);
+    const isPair = (token: WalletToken) => token.address !== undefined && pair.some((side) => side.value.toLowerCase() === token.address!.toLowerCase());
+    // the wallet's tokens: the pool's first, then by value (the list is sorted by value)
+    const payable = [...held.filter(isPair), ...held.filter((token) => !isPair(token))];
+    const select = h('select', { 'aria-label': 'Einzahlen mit' }) as HTMLSelectElement;
+    select.appendChild(h('option', { value: 'pair' }, `${view.token0} und ${view.token1}`));
+    payable.forEach((token, index) =>
+      select.appendChild(h('option', { value: String(index) }, `${token.address ? token.symbol : `${token.symbol} (Gas-Coin)`} · im Wallet ${formatAmount(token.amount, token.decimals)}`)),
+    );
+    select.value = held.some(isPair) || !payable.length ? 'pair' : '0';
+    const fields = h('div', { class: 'increase-fields' });
+    const value = h('p', { class: 'small muted create-value' });
+    const message = h('p', { class: 'error small' });
+    const amount0 = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': `Betrag ${view.token0}`, autocomplete: 'off' }) as HTMLInputElement;
+    const amount1 = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': `Betrag ${view.token1}`, autocomplete: 'off' }) as HTMLInputElement;
+    const single = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag', autocomplete: 'off' }) as HTMLInputElement;
+    const balanceOf = (address: string) => held.find((token) => token.address?.toLowerCase() === address.toLowerCase());
+    const priceOf = (token: WalletToken | undefined, side?: number): number | undefined => {
+      if (side === 0 && view.usd0 !== undefined) return view.usd0;
+      if (side === 1 && view.usd1 !== undefined) return view.usd1;
+      if (!token || token.usd === undefined || token.amount === 0n) return undefined;
+      return token.usd / Number(formatUnitsPlain(token.amount, token.decimals));
+    };
+    const chosen = () => (select.value === 'pair' ? undefined : payable[Number(select.value)]);
+    const showValue = () => {
+      const token = chosen();
+      const typed = (input: HTMLInputElement) => parseNumber(input.value || '0');
+      let usd: number | undefined;
+      if (token) {
+        const side = pair.findIndex((p) => p.value.toLowerCase() === token.address?.toLowerCase());
+        const price = priceOf(token, side >= 0 ? side : undefined);
+        usd = price === undefined ? undefined : typed(single) * price;
+      } else if (view.usd0 !== undefined && view.usd1 !== undefined) {
+        usd = typed(amount0) * view.usd0 + typed(amount1) * view.usd1;
+      }
+      value.textContent = usd !== undefined && Number.isFinite(usd) && usd > 0 ? `Einsatz ≈ ${money(usd)}` : '';
+    };
+    for (const input of [amount0, amount1, single]) input.addEventListener('input', showValue);
+    const field = (input: HTMLInputElement, symbol: string, address: string | undefined, balance: bigint | undefined, decimals: number | undefined) => {
+      const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
+      max.addEventListener('click', async () => {
+        if (!address) {
+          input.value = fieldAmount(formatUnitsPlain(await this.trader.maxNative(chainId), 18));
+        } else if (balance !== undefined && decimals !== undefined) {
+          input.value = fieldAmount(formatUnitsPlain(balance, decimals));
+        }
+        showValue();
+      });
+      return h(
+        'div',
+        { class: 'field' },
+        h(
+          'span',
+          { class: 'logo-line' },
+          tokenAvatar(symbol, chainId, address),
+          balance !== undefined && decimals !== undefined ? `${symbol} (im Wallet ${formatAmount(balance, decimals)})` : `${symbol} (nichts im Wallet)`,
+        ),
+        h('div', { class: 'row-input' }, input, balance !== undefined && balance > 0n ? max : null),
+      );
+    };
+    const drawFields = () => {
+      clear(fields);
+      message.textContent = '';
+      const token = chosen();
+      if (!token) {
+        const side = (index: 0 | 1) => {
+          const held = balanceOf(pair[index].value);
+          return field(index === 0 ? amount0 : amount1, pair[index].symbol, pair[index].value, held?.amount, held?.decimals);
+        };
+        append(fields, [side(0), side(1)]);
+      } else {
+        single.value = '';
+        const side = pair.findIndex((p) => p.value.toLowerCase() === token.address?.toLowerCase());
+        append(fields, [
+          field(single, token.symbol, token.address, token.amount, token.decimals),
+          h(
+            'p',
+            { class: 'small muted' },
+            side >= 0
+              ? `Der Bot tauscht den passenden Teil im Pool ins Verhältnis der Range.`
+              : token.address === undefined && pair.some((p) => /^W(ETH|BNB|POL|AVAX)$/i.test(p.symbol))
+                ? `Die App wandelt ${gas} zuerst 1:1 um (ohne Tausch), dann zahlt der Bot ein. Etwas ${gas} bleibt fürs Gas.`
+                : `Die App tauscht ${token.symbol} zuerst über den besten Weg in ${view.token0} oder ${view.token1} (was mehr bringt), dann zahlt der Bot ein.`,
+          ),
+        ]);
+      }
+      showValue();
+    };
+    select.addEventListener('change', drawFields);
+    drawFields();
+    const penalty = this.penaltyChoice(view, 'Erhöhen');
+    const only = view.price < view.range.priceLower ? view.token0 : view.token1;
+    this.openDialog(
+      `${view.token0}/${view.token1} erhöhen`,
+      [
+        h('div', { class: 'trade-preview' }, pairLogos([view.token0, view.token1], 'normal', chainId, pair.map((p) => p.value)), h('span', { class: 'small muted' }, `${slot.label} · ${slot.chainName}`)),
+        held.length
+          ? h('label', { class: 'field' }, h('span', {}, 'Einzahlen mit'), select)
+          : h('p', { class: 'small muted' }, 'Auf dieser Chain liegt nichts im Wallet. Zahl zuerst etwas ein oder hol es über die Bridge.'),
+        fields,
+        value,
+        view.inRange
+          ? null
+          : h('p', { class: 'small warning' }, `Die Position ist gerade außerhalb der Range und nimmt nur ${only}: der Bot tauscht alles dorthin. Besser erst neu aufstellen.`),
+        penalty.element,
+        h(
+          'p',
+          { class: 'small muted' },
+          `Die Range bleibt. Offene ${view.staked ? `${view.rewardSymbol ?? 'Rewards'}` : 'Gebühren'} und der Rest im Wallet kommen mit hinein. ${this.stakeNote(view, 'erhöhen')}`,
+        ),
+        message,
+      ],
+      'Erhöhen',
+      () => {
+        message.textContent = '';
+        const token = chosen();
+        const now = penalty.now();
+        try {
+          if (!token) {
+            const raw = (input: HTMLInputElement, index: 0 | 1) => {
+              if (!input.value.trim()) return 0n;
+              const decimals = balanceOf(pair[index].value)?.decimals;
+              if (decimals === undefined) throw new TradeError(`Kein ${pair[index].symbol} im Wallet.`);
+              return parseAmount(input.value, decimals);
+            };
+            const a0 = raw(amount0, 0);
+            const a1 = raw(amount1, 1);
+            if (a0 === 0n && a1 === 0n) throw new TradeError('Gib einen Betrag ein.');
+            this.checkHeld([
+              [a0, pair[0].value],
+              [a1, pair[1].value],
+            ]);
+            void this.startIncrease(slot.id, a0, a1, now);
+            return true;
+          }
+          const raw = parseAmount(single.value, token.address ? token.decimals : 18);
+          if (token.address && raw > token.amount) throw new TradeError(`Nur ${formatAmount(token.amount, token.decimals)} ${token.symbol} im Wallet.`);
+          const side = pair.findIndex((p) => p.value.toLowerCase() === token.address?.toLowerCase());
+          if (side >= 0) {
+            void this.startIncrease(slot.id, side === 0 ? raw : 0n, side === 1 ? raw : 0n, now);
+            return true;
+          }
+          message.textContent = 'Suche den besten Weg …';
+          void this.zapInPlan(slot, view, pair, token, single.value, raw, now).catch((error) => {
+            message.textContent = tradeErrorText(error);
+          });
+          return false;
+        } catch (error) {
+          message.textContent = tradeErrorText(error);
+          return false;
+        }
+      },
+    );
+  }
+
+  /** The amounts are in the wallet (the bot pays in at most what is free; a typo should not get that far). */
+  private checkHeld(amounts: [bigint, string][]): void {
+    for (const [raw, address] of amounts) {
+      if (raw === 0n) continue;
+      const token = (this.balances?.tokens ?? []).find((item) => item.address?.toLowerCase() === address.toLowerCase());
+      if (token && raw > token.amount) throw new TradeError(`Nur ${formatAmount(token.amount, token.decimals)} ${token.symbol} im Wallet.`);
+    }
+  }
+
+  private async startIncrease(slotId: string, amount0: bigint, amount1: bigint, now: boolean): Promise<void> {
+    if (!(await this.authenticate('Position erhöhen'))) {
+      this.toast('Nicht bestätigt, nichts passiert.', true);
+      return;
+    }
+    this.act(() => this.engine!.requestIncrease(slotId, amount0, amount1, now));
+  }
+
+  /**
+   * Zap in: the gas coin wrapped 1:1 when the pool holds its wrapped form; any other token swapped over the best way
+   * into the token of the pair that brings more dollars, then paid in. Asks once for both steps.
+   */
+  private async zapInPlan(
+    slot: SlotStatus,
+    view: PositionView,
+    pair: [TokenChoice, TokenChoice],
+    token: WalletToken,
+    typed: string,
+    raw: bigint,
+    now: boolean,
+  ): Promise<void> {
+    const chainId = slot.chainId;
+    const weth = token.address ? undefined : await this.trader.wrappedGasToken(chainId);
+    const wrapped = weth ? pair.findIndex((side) => side.value.toLowerCase() === weth.address.toLowerCase()) : -1;
+    if (wrapped >= 0) {
+      const gas = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+      this.openDialog(
+        'Umwandeln und Position erhöhen?',
+        [
+          h('p', { class: 'big' }, `${formatAmount(raw, 18)} ${gas} → ${pair[wrapped]!.symbol} (1:1, kein Tausch)`),
+          h('p', { class: 'small' }, `Danach zahlt der Bot sie in ${view.token0}/${view.token1} ein und tauscht dabei im Pool den passenden Teil.`),
+        ],
+        'Jetzt erhöhen',
+        () => {
+          void this.runTrade('Position erhöhen', async (progress) => {
+            const hash = await this.trader.wrapNative(chainId, raw, progress);
+            this.history.add({ at: Date.now(), chainId, kind: 'swap', title: `${formatAmount(raw, 18)} ${gas} → ${pair[wrapped]!.symbol}`, detail: 'umgewandelt', hash, status: 'ok' });
+            this.requestAfterSwap(slot.id, wrapped === 0 ? raw : 0n, wrapped === 1 ? raw : 0n, now, pair[wrapped]!.symbol);
+          });
+          return true;
+        },
+      );
+      return;
+    }
+    const request = (side: TokenChoice) => this.trader.prepareSwap({ chainId, tokenIn: token.address, tokenOut: side.value, amount: typed });
+    const results = await Promise.allSettled(pair.map(request));
+    const plans = results.map((result) => (result.status === 'fulfilled' ? result.value : undefined));
+    const worth = (plan: SwapPlan | undefined) =>
+      plan?.usdOut === undefined ? undefined : Number(formatUnitsPlain(plan.quoteOut, plan.tokenOut.decimals)) * plan.usdOut;
+    const [w0, w1] = plans.map(worth);
+    let best: number;
+    if (plans[0] && plans[1]) best = w0 !== undefined && w1 !== undefined ? (w1 > w0 ? 1 : 0) : zapSideOf(pair);
+    else if (plans[0] || plans[1]) best = plans[0] ? 0 : 1;
+    else throw (results[0] as PromiseRejectedResult).reason;
+    const plan = plans[best]!;
+    this.openDialog(
+      'Tauschen und Position erhöhen?',
+      [
+        h('h3', {}, `1. Tauschen in ${plan.symbolOut}`),
+        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
+        ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+        h('h3', {}, '2. Position erhöhen'),
+        h(
+          'p',
+          { class: 'small' },
+          `Der Bot zahlt das Getauschte in ${view.token0}/${view.token1} ein und tauscht dabei im Pool den passenden Teil ins Verhältnis der Range. ${this.stakeNote(view, 'erhöhen')}`,
+        ),
+        h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als sein Minimum, bricht die Chain ihn ab; dann bleibt alles im Wallet.'),
+      ],
+      'Jetzt erhöhen',
+      () => {
+        void this.runTrade('Position erhöhen', async (progress) => {
+          const swapped = await this.trader.swap(plan, progress);
+          const title = `${formatAmount(plan.amountIn, plan.nativeIn ? 18 : plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(swapped.received, plan.tokenOut.decimals)} ${plan.symbolOut}`;
+          this.history.add({ at: Date.now(), chainId, kind: 'swap', title, detail: `${plan.wayLabel} · zum Erhöhen`, hash: swapped.swapHash, status: 'ok' });
+          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${view.tokenId} zu erhöhen: ${title} (${plan.wayLabel}): ${swapped.swapHash}`);
+          this.requestAfterSwap(slot.id, best === 0 ? swapped.received : 0n, best === 1 ? swapped.received : 0n, now, plan.symbolOut);
+        });
+        return true;
+      },
+    );
+  }
+
+  /** The increase after a swap or wrap: if it is refused now, the tokens wait in the wallet (the user is told). */
+  private requestAfterSwap(slotId: string, amount0: bigint, amount1: bigint, now: boolean, symbol: string): void {
+    try {
+      this.toast(this.engine!.requestIncrease(slotId, amount0, amount1, now));
+    } catch (error) {
+      throw new TradeError(`Getauscht, aber das Erhöhen geht gerade nicht: ${errorText(error)} Die ${symbol} liegen im Wallet; erhöhe danach noch einmal.`);
+    }
+  }
+
+  /** Takes a share of the liquidity out (the rest stays), with all open fees; pays out as the user chose. */
+  private decreaseDialog(slot: SlotStatus, view: PositionView, preset: { share?: number; target?: TokenChoice } = {}): void {
+    const pair = this.pairOf(slot, view);
+    if (!pair) {
+      this.toast('Die Position ist noch nicht ganz gelesen. Gleich noch einmal versuchen.', true);
+      return;
+    }
+    let share = preset.share ?? 50;
+    const shareInput = h('input', { type: 'text', inputmode: 'decimal', value: numInput(share), 'aria-label': 'Anteil in Prozent' }) as HTMLInputElement;
+    const chips = h('div', { class: 'chips decrease-chips' });
+    const estimate = h('p', { class: 'small decrease-estimate' });
+    const message = h('p', { class: 'error small' });
+    const usd = view.usd0 !== undefined && view.usd1 !== undefined;
+    const showEstimate = () => {
+      if (!(share > 0 && share <= 100)) {
+        estimate.textContent = '';
+        return;
+      }
+      const part = share / 100;
+      const a0 = view.amount0 * part;
+      const a1 = view.amount1 * part;
+      const worth = usd ? a0 * view.usd0! + a1 * view.usd1! : undefined;
+      const extra = view.staked && !view.farming ? ` Die offenen ${view.rewardSymbol ?? 'Rewards'} kommen mit.` : view.fees0 > 0 || view.fees1 > 0 ? ' Dazu alle offenen Gebühren.' : '';
+      estimate.textContent = `Du bekommst ca. ${amount(a0)} ${view.token0} + ${amount(a1)} ${view.token1}${worth !== undefined ? ` (≈ ${money(worth)})` : ''}.${extra}`;
+    };
+    const target = this.payoutField(slot, view, pair, {
+      kind: 'decrease',
+      preset: preset.target,
+      reopen: (picked) => this.decreaseDialog(slot, view, { share, target: picked }),
+    });
+    const drawChips = () => {
+      clear(chips);
+      for (const p of DECREASE_CHIPS) {
+        chips.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              class: `chip${p === share ? ' selected' : ''}`,
+              onclick: () => {
+                if (p === 100) {
+                  this.exitDialog(slot, view);
+                  return;
+                }
+                share = p;
+                shareInput.value = numInput(p);
+                drawChips();
+              },
+            },
+            p === 100 ? 'Alles (Auflösen)' : `${p} %`,
+          ),
+        );
+      }
+      showEstimate();
+    };
+    shareInput.addEventListener('input', () => {
+      share = parseNumber(shareInput.value);
+      drawChips();
+    });
+    drawChips();
+    const penalty = this.penaltyChoice(view, 'Verringern');
+    this.openDialog(
+      `${view.token0}/${view.token1} verringern`,
+      [
+        h('p', { class: 'small muted' }, `${slot.label} · ${slot.chainName}. Ein Teil der Liquidität kommt ins Wallet, die Position bleibt mit dem Rest in derselben Range.`),
+        chips,
+        h('label', { class: 'field' }, h('span', {}, 'Anteil in %'), shareInput),
+        estimate,
+        target.element,
+        penalty.element,
+        view.staked ? h('p', { class: 'small muted' }, this.stakeNote(view, 'verringern')) : null,
+        message,
+      ],
+      'Verringern',
+      () => {
+        message.textContent = '';
+        if (!(share >= 1 && share <= 100)) {
+          message.textContent = 'Der Anteil muss zwischen 1 und 100 % liegen.';
+          return false;
+        }
+        if (share > 99) {
+          this.exitDialog(slot, view);
+          return false;
+        }
+        const { to, zapTo } = target.target();
+        const now = penalty.now();
+        void (async () => {
+          if (!(await this.authenticate('Position verringern'))) {
+            this.toast('Nicht bestätigt, nichts passiert.', true);
+            return;
+          }
+          this.act(() => this.engine!.requestDecrease(slot.id, share, { to, zapTo, now }));
+        })();
+        return true;
+      },
+    );
+  }
+
+  /** Pays the open fees and rewards out to the wallet without paying them in again; the position stays as it is. */
+  private claimDialog(slot: SlotStatus, view: PositionView, preset?: TokenChoice): void {
+    const pair = this.pairOf(slot, view);
+    if (!pair) {
+      this.toast('Die Position ist noch nicht ganz gelesen. Gleich noch einmal versuchen.', true);
+      return;
+    }
+    const open = openEarnings(view);
+    const reward = view.rewardSymbol ?? 'Rewards';
+    const how = view.farming
+      ? view.staked
+        ? `Die Farm zahlt die ${reward} aus; die Position bleibt in der Farm.`
+        : 'Die Gebühren kommen ins Wallet; die Position bleibt, wie sie ist.'
+      : view.staked
+        ? `Der Gauge zahlt die ${reward} direkt ins Wallet; die Position bleibt gestaked.`
+        : view.positionRewards
+          ? `Gebühren und ${reward} kommen ins Wallet; die Position bleibt, wie sie ist.`
+          : 'Die Gebühren kommen ins Wallet; die Position bleibt, wie sie ist.';
+    const waits =
+      view.staked && !view.farming && view.penaltyEndBlock !== undefined
+        ? `Die Mindest-Stakezeit des Gauges läuft bis ${view.penaltyEndAt ? `ca. ${time(view.penaltyEndAt)}` : `Block ${view.penaltyEndBlock}`}: Das Abholen wartet bis dahin, vorher verfielen die ${reward}.`
         : undefined;
-    const symbols = [view.token0, view.token1];
-    const toStable = h('input', { type: 'radio', name: 'aufloesen', checked: stable !== undefined, disabled: stable === undefined });
-    const keep = h('input', { type: 'radio', name: 'aufloesen', checked: stable === undefined });
+    const target = this.payoutField(slot, view, pair, { kind: 'claim', preset, reopen: (picked) => this.claimDialog(slot, view, picked) });
+    this.openDialog(
+      'Erträge abholen',
+      [
+        open
+          ? h(
+              'div',
+              { class: 'rewards-hero' },
+              h('span', { class: 'rewards-icon', 'aria-hidden': 'true' }, icon('gift')),
+              h('div', { class: 'rewards-main' }, h('span', { class: 'label' }, `Offene ${open.label}`), h('span', { class: 'small' }, open.detail)),
+              h('strong', { class: 'rewards-value' }, open.value !== undefined ? money(open.value, open.unit) : '–'),
+            )
+          : null,
+        h('p', { class: 'small' }, `${how} Nichts davon wird wieder eingezahlt (das macht „Compound“).`),
+        waits ? h('p', { class: 'small warning' }, waits) : null,
+        target.element,
+      ],
+      'Abholen',
+      () => {
+        const { zapTo } = target.target();
+        void (async () => {
+          if (!(await this.authenticate('Erträge abholen'))) {
+            this.toast('Nicht bestätigt, nichts passiert.', true);
+            return;
+          }
+          this.act(() => this.engine!.requestClaim(slot.id, zapTo));
+        })();
+        return true;
+      },
+    );
+  }
+
+  private exitDialog(slot: SlotStatus, view: PositionView, preset?: TokenChoice): void {
+    const pair = this.pairOf(slot, view);
     const reward = view.rewardSymbol ?? 'Reward';
     const locked = view.rewardsLocked && view.rewardsLocked > 0 ? view.rewardsLocked : 0;
     const value = view.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : undefined;
+    const target = pair ? this.payoutField(slot, view, pair, { kind: 'exit', preset, reopen: (picked) => this.exitDialog(slot, view, picked) }) : undefined;
     this.openDialog(
       `Position ${view.token0}/${view.token1} auflösen?`,
       [
@@ -4402,33 +5054,21 @@ export class AppUi {
           `Der Bot ${view.staked ? (view.farming ? 'nimmt die Position aus der Farm, ' : 'holt die Position aus dem Gauge, ') : ''}zieht die ganze Liquidität ab, sammelt Gebühren und Rewards ein und legt keine neue Position an.` +
             (value ? ` Wert gerade ${value}.` : ''),
         ),
-        stable !== undefined
-          ? h(
-              'label',
-              { class: 'option' },
-              toStable,
-              h('span', {}, `Alles in ${symbols[stable]} tauschen (${symbols[1 - stable]} und die Rewards werden verkauft)`),
-            )
-          : null,
-        h('label', { class: 'option' }, keep, h('span', {}, `Beide Token behalten (${symbols.join(' und ')}); Rewards in die Token des Paars tauschen`)),
+        target?.element ?? null,
         locked > 0
           ? h('p', { class: 'small warning' }, `Mindest-Stakezeit: ca. ${amount(locked)} ${reward} verfallen beim Auflösen${view.penaltyEndAt ? ` (frei ab ca. ${time(view.penaltyEndAt)})` : ''}.`)
           : null,
-        h(
-          'p',
-          { class: 'small muted' },
-          'Der Tausch läuft im Pool der Position. Wäre er dort zu teuer (Pool zu dünn), bleibt der Token im Wallet und du tauschst ihn im Reiter Swap über den besten Weg. Die Position verschwindet danach aus der App und steht unter „Beendete Positionen“ im Verlauf.',
-        ),
+        h('p', { class: 'small muted' }, 'Die Position verschwindet danach aus der App und steht unter „Beendete Positionen“ im Verlauf.'),
       ],
       'Auflösen',
       () => {
-        const to = toStable.checked && stable !== undefined ? addresses[stable] : undefined;
+        const { to, zapTo } = target?.target() ?? {};
         void (async () => {
           if (!(await this.authenticate('Position auflösen'))) {
             this.toast('Nicht bestätigt, nichts passiert.', true);
             return;
           }
-          this.act(() => this.engine!.requestExit(slot.id, to));
+          this.act(() => this.engine!.requestExit(slot.id, to, undefined, zapTo));
         })();
         return true;
       },
@@ -5401,6 +6041,26 @@ function qrSvg(text: string): SVGSVGElement {
 
 /** Whole units without grouping, for an input field ("0.5", not "0,5"). */
 /** The pool token a zap swaps into: wrapped ETH or a stablecoin where the pool has one (the deepest routes). */
+/** A token to pay out in or in with: its address (checksummed) or "native" for the gas coin, and its symbol. */
+interface TokenChoice {
+  value: string;
+  symbol: string;
+}
+
+const REQUEST_NAMES = { increase: 'Erhöhen', decrease: 'Verringern', claim: 'Abholen' } as const;
+/** Shares offered by the decrease dialog; 100 % opens the exit. */
+const DECREASE_CHIPS = [10, 25, 50, 75, 100];
+const ZAP_LOSS_TEXT = `${ZAP_MAX_LOSS_PERCENT} %`;
+
+/** Of the two tokens of a pair, the one a zap in swaps into when no prices tell: the wrapped gas coin, else a stablecoin. */
+function zapSideOf(pair: readonly TokenChoice[]): number {
+  for (const test of [/^W(ETH|BNB|POL|AVAX)$/i, /^(USDC|USDBC|USDT|USDT0|USD₮0|DAI|USDS|USDG|EURC)$/i]) {
+    const index = pair.findIndex((token) => test.test(token.symbol));
+    if (index >= 0) return index;
+  }
+  return 1;
+}
+
 function zapTarget(info: PoolInfo): TokenRef {
   const stable = /^(USDC|USDBC|USDT|USDT0|USD₮0|DAI|USDS|EURC)$/i;
   const weth = /^W(ETH|BNB|POL|AVAX)$/i;
@@ -5501,10 +6161,42 @@ function pageHeader(title: string): HTMLElement {
 }
 
 /** "Rebalance", "Compound" or, for a compound of the stake switch, "Gestaked"/"Entstaked". */
-function operationLabel(entry: { kind: 'rebalance' | 'compound' | 'exit'; staking?: 'gestaked' | 'entstaked' }): string {
+const HISTORY_ICONS: Record<OperationKind, IconName> = {
+  rebalance: 'rebalance',
+  compound: 'plus',
+  exit: 'power',
+  increase: 'up',
+  decrease: 'down',
+  claim: 'gift',
+};
+
+const DONE_LABELS: Record<OperationKind, string> = {
+  rebalance: 'Rebalance',
+  compound: 'Compound',
+  exit: 'Aufgelöst',
+  increase: 'Erhöht',
+  decrease: 'Verringert',
+  claim: 'Erträge abgeholt',
+};
+
+const RUNNING_LABELS: Record<OperationKind, string> = {
+  rebalance: 'Rebalance',
+  compound: 'Compound',
+  exit: 'Auflösen',
+  increase: 'Erhöhen',
+  decrease: 'Verringern',
+  claim: 'Abholen',
+};
+
+function operationLabel(entry: { kind: OperationKind; staking?: 'gestaked' | 'entstaked' }): string {
   if (entry.staking) return entry.staking === 'gestaked' ? 'Gestaked' : 'Entstaked';
-  if (entry.kind === 'exit') return 'Aufgelöst';
-  return entry.kind === 'compound' ? 'Compound' : 'Rebalance';
+  return DONE_LABELS[entry.kind];
+}
+
+/** Name of an open operation ("Erhöhen läuft"). */
+function runningLabel(rb: { kind: OperationKind; staking?: 'staken' | 'entstaken' }): string {
+  if (rb.staking) return rb.staking === 'staken' ? 'Staken' : 'Entstaken';
+  return RUNNING_LABELS[rb.kind];
 }
 
 function badge(slot: SlotStatus): HTMLElement {
@@ -5514,8 +6206,7 @@ function badge(slot: SlotStatus): HTMLElement {
   if (slot.error || bot?.paused) return h('span', { class: 'badge bad' }, 'Angehalten');
   if (bot?.rebalance) {
     const rb = bot.rebalance;
-    const name = rb.staking ? (rb.staking === 'staken' ? 'Staken' : 'Entstaken') : rb.kind === 'compound' ? 'Compound' : rb.kind === 'exit' ? 'Auflösen' : 'Rebalance';
-    return h('span', { class: 'badge busy' }, `${name} läuft`);
+    return h('span', { class: 'badge busy' }, `${runningLabel(rb)} läuft`);
   }
   if (bot?.exitRequested) return h('span', { class: 'badge busy' }, 'Wird aufgelöst');
   if (!view) return h('span', { class: 'badge' }, '…');

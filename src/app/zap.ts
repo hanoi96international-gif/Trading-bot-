@@ -1,0 +1,242 @@
+// Zap out: what an exit, decrease or claim of a position paid out to the wallet, swapped into the token the user
+// chose, over the best way of all DEXes and aggregators (the trader). The jobs are kept in the storage until they are
+// done, so an app closed in between finishes them at its next start.
+import { formatUnits, getAddress } from 'ethers';
+import type { PositionPayout } from './engine.ts';
+import type { KeyValueStorage } from './platform.ts';
+import type { Progress, SwapPlan, SwapRequest, TokenRef } from './trader.ts';
+
+const KEY = 'zapQueue';
+/** A token that failed so often stays in the wallet (the user is told). */
+export const ZAP_MAX_TRIES = 3;
+/** A token worth less than this many times the gas of its swap stays in the wallet. */
+const GAS_FACTOR = 2;
+/** The best way may bring at most this much less than the value paid in (percent, by the wallet's prices). */
+export const ZAP_MAX_LOSS_PERCENT = 3;
+/** Slippage of the swaps (percent). */
+const ZAP_SLIPPAGE = 1;
+/** A job older than this is dropped (the wallet changed a lot since). */
+const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+
+export interface ZapToken {
+  address: string;
+  symbol: string;
+  decimals: number;
+  /** Raw amount paid out (decimal string); the swap takes at most what the wallet holds. */
+  amount: string;
+  /** Swapped, skipped or given up: nothing more to do. */
+  done?: boolean;
+  tries?: number;
+}
+
+export interface ZapJob {
+  id: string;
+  chainId: string;
+  /** Token address, or "native" for the gas coin. */
+  to: string;
+  /** "WETH/USDC #123", for the messages. */
+  position: string;
+  kind: PositionPayout['kind'];
+  at: number;
+  tokens: ZapToken[];
+}
+
+/** What the queue needs of the app (the trader and the wallet), small enough for tests. */
+export interface ZapHost {
+  storage: KeyValueStorage;
+  prepareSwap(request: SwapRequest): Promise<SwapPlan>;
+  swap(plan: SwapPlan, progress: Progress): Promise<{ swapHash: string; received: bigint }>;
+  unwrapNative(chainId: string, amount: bigint, progress: Progress): Promise<string>;
+  wrappedGas(chainId: string): Promise<TokenRef | undefined>;
+  balanceOf(chainId: string, token: string): Promise<bigint>;
+  /** A rebalance (or another operation) of a position on the chain is open: its tokens lie in the wallet. */
+  chainBusy(chainId: string): boolean;
+  /** Symbol of the gas coin of the chain ("ETH"). */
+  gasSymbol(chainId: string): string;
+  log(level: 'info' | 'meldung' | 'warnung', text: string): void;
+  notify(title: string, text: string): void;
+  /** A swap that went through, for the wallet's history. */
+  swapped(job: ZapJob, title: string, way: string, hash: string): void;
+}
+
+export class ZapQueue {
+  private running?: Promise<void>;
+
+  constructor(private readonly host: ZapHost) {}
+
+  /** Jobs that still have tokens to swap (for the app's cards). */
+  list(): ZapJob[] {
+    try {
+      const data = JSON.parse(this.host.storage.get(KEY) ?? '[]') as unknown;
+      return Array.isArray(data) ? data.filter(isJob) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Queues what a position paid out (nothing to do without a target or without tokens). */
+  add(payout: PositionPayout): ZapJob | undefined {
+    if (!payout.zapTo || !payout.tokens.length) return undefined;
+    const to = payout.zapTo === 'native' ? 'native' : getAddress(payout.zapTo);
+    const job: ZapJob = {
+      id: `${payout.chainId}-${payout.at}-${Math.random().toString(36).slice(2, 8)}`,
+      chainId: payout.chainId,
+      to,
+      position: payout.position,
+      kind: payout.kind,
+      at: payout.at,
+      tokens: payout.tokens.map((token) => ({ ...token, address: getAddress(token.address) })),
+    };
+    this.save([...this.list(), job]);
+    return job;
+  }
+
+  /** Forgets every job (the wallet was removed from the app). */
+  clear(): void {
+    this.host.storage.remove(KEY);
+  }
+
+  /** Works off the queue; one run at a time (a second call waits for the running one). */
+  run(): Promise<void> {
+    this.running ??= this.work().finally(() => {
+      this.running = undefined;
+    });
+    return this.running;
+  }
+
+  private async work(): Promise<void> {
+    const now = Date.now();
+    for (const job of this.list()) {
+      if (now - job.at > MAX_AGE_MS) {
+        this.update(job.id, () => undefined);
+        this.host.log('warnung', `Tausch nach ${job.position} verworfen: älter als 7 Tage, die Token bleiben im Wallet.`);
+        continue;
+      }
+      // between the steps of an operation its tokens lie in the wallet: the swap waits until it is done
+      if (this.host.chainBusy(job.chainId)) continue;
+      const done: string[] = [];
+      for (const token of job.tokens) {
+        if (token.done) continue;
+        try {
+          const result = await this.swapOne(job, token);
+          token.done = true;
+          if (result) done.push(result);
+        } catch (error) {
+          token.tries = (token.tries ?? 0) + 1;
+          const message = (error as Error).message;
+          if (token.tries >= ZAP_MAX_TRIES) {
+            token.done = true;
+            this.host.notify(
+              'Conan Money: Tausch nicht möglich',
+              `${token.symbol} aus ${job.position} ließ sich nicht in ${this.targetSymbol(job)} tauschen (${message}). Er bleibt im Wallet.`,
+            );
+          } else {
+            this.host.log('warnung', `Tausch von ${token.symbol} aus ${job.position} fehlgeschlagen (${token.tries}/${ZAP_MAX_TRIES}): ${message}`);
+          }
+        }
+        // each token is saved at once: a swap that went through is never sent twice
+        this.update(job.id, (stored) => ({ ...stored, tokens: job.tokens }));
+      }
+      if (job.tokens.every((token) => token.done)) {
+        this.update(job.id, () => undefined);
+        if (done.length) this.host.notify('Conan Money: getauscht', `${job.position}: ${done.join(', ')}.`);
+      }
+    }
+  }
+
+  /** Swaps one token of a job; returns what it brought for the message (undefined: nothing to swap). */
+  private async swapOne(job: ZapJob, token: ZapToken): Promise<string | undefined> {
+    const { chainId } = job;
+    const balance = await this.host.balanceOf(chainId, token.address);
+    const wanted = BigInt(token.amount);
+    const amount = wanted < balance ? wanted : balance;
+    if (amount <= 0n) return undefined;
+    const progress: Progress = (text) => this.host.log('info', text);
+    const human = `${formatUnits(amount, token.decimals)} ${token.symbol}`;
+    if (job.to !== 'native' && job.to === token.address) return undefined; // already the token wanted
+    if (job.to === 'native') {
+      const weth = await this.host.wrappedGas(chainId);
+      if (weth && weth.address === token.address) {
+        // the wrapped gas coin is the gas coin: unwrapped 1:1, no swap
+        const hash = await this.host.unwrapNative(chainId, amount, progress);
+        const title = `${human} → ${this.host.gasSymbol(chainId)}`;
+        this.host.swapped(job, title, 'umgewandelt', hash);
+        this.host.log('meldung', `${job.position}: ${title} umgewandelt: ${hash}`);
+        return title;
+      }
+    }
+    const plan = await this.host.prepareSwap({
+      chainId,
+      tokenIn: token.address,
+      tokenOut: job.to === 'native' ? undefined : job.to,
+      amount: formatUnits(amount, token.decimals),
+      slippagePercent: ZAP_SLIPPAGE,
+    });
+    const problem = zapProblem(plan, amount, token.decimals);
+    if (problem) {
+      this.host.log('warnung', `${human} aus ${job.position} bleibt im Wallet: ${problem}.`);
+      return undefined;
+    }
+    const result = await this.host.swap(plan, progress);
+    const decimalsOut = plan.nativeOut ? 18 : plan.tokenOut.decimals;
+    const title = `${human} → ${formatUnits(result.received, decimalsOut)} ${plan.symbolOut}`;
+    this.host.swapped(job, title, plan.wayLabel, result.swapHash);
+    this.host.log('meldung', `${job.position}: ${title} (${plan.wayLabel}): ${result.swapHash}`);
+    return title;
+  }
+
+  private targetSymbol(job: ZapJob): string {
+    return job.to === 'native' ? this.host.gasSymbol(job.chainId) : 'den gewählten Token';
+  }
+
+  /** Changes or (undefined) removes one job in the stored list. */
+  private update(id: string, change: (job: ZapJob) => ZapJob | undefined): void {
+    const list: ZapJob[] = [];
+    for (const job of this.list()) {
+      if (job.id !== id) {
+        list.push(job);
+        continue;
+      }
+      const changed = change(job);
+      if (changed) list.push(changed);
+    }
+    this.save(list);
+  }
+
+  private save(list: ZapJob[]): void {
+    if (list.length) this.host.storage.set(KEY, JSON.stringify(list));
+    else this.host.storage.remove(KEY);
+  }
+}
+
+/**
+ * Why a swap of the payout is not worth it (undefined: it is): worth less than twice its gas, or the best way brings
+ * more than ZAP_MAX_LOSS_PERCENT less than the value paid in (a thin pool). Without prices the swap goes ahead, the
+ * trader's minimum protects it.
+ */
+export function zapProblem(plan: SwapPlan, amount: bigint, decimals: number): string | undefined {
+  const best = plan.quotes.find((quote) => quote.best);
+  const valueIn = plan.usdIn === undefined ? undefined : Number(formatUnits(amount, decimals)) * plan.usdIn;
+  const decimalsOut = plan.nativeOut ? 18 : plan.tokenOut.decimals;
+  const valueOut = plan.usdOut === undefined ? undefined : Number(formatUnits(plan.quoteOut, decimalsOut)) * plan.usdOut;
+  if (valueIn !== undefined && best?.gasUsd !== undefined && valueIn < GAS_FACTOR * best.gasUsd) {
+    return `weniger wert (${valueIn.toFixed(2)} $) als das Doppelte des Gases (${best.gasUsd.toFixed(2)} $)`;
+  }
+  if (valueIn !== undefined && valueOut !== undefined && valueIn > 0 && valueOut < valueIn * (1 - ZAP_MAX_LOSS_PERCENT / 100)) {
+    const loss = ((valueIn - valueOut) / valueIn) * 100;
+    return `der beste Weg (${plan.wayLabel}) brächte ${loss.toFixed(1)} % weniger als den Wert`;
+  }
+  return undefined;
+}
+
+function isJob(value: unknown): value is ZapJob {
+  const job = value as ZapJob;
+  return (
+    typeof job === 'object' &&
+    job !== null &&
+    typeof job.id === 'string' &&
+    typeof job.chainId === 'string' &&
+    typeof job.to === 'string' &&
+    Array.isArray(job.tokens)
+  );
+}

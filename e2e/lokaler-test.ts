@@ -1031,5 +1031,175 @@ console.log('\n=== X: Position auflösen: gestaked, alles in USDC; ungestaked, b
   ok(`X: ungestakte Position #${id2} aufgelöst, beide Token im Wallet (kein Tausch)`);
 }
 
+// ================================================================== P: change a position (claim, increase, decrease)
+console.log('\n=== P: Erträge abholen, erhöhen und verringern: gestaked (im Beobachten-Modus) und ungestaked ===');
+{
+  const botP = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botP.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(botP.address, weth('10'))).wait();
+  await (await d.usdc.mint(botP.address, usdc('50000'))).wait();
+  const wethIndex = isWethToken0 ? 0 : 1;
+  const usdcIndex = 1 - wethIndex;
+  const usdcAddress = await d.usdc.getAddress();
+  const aeroAddress = await d.aero.getAddress();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botP, base - 500, base + 500, amounts('1', '3000'));
+  await (await (d.npm.connect(botP) as Contract).approve(gaugeAddress, id)).wait();
+  await (await (gauge.connect(botP) as Contract).deposit(id)).wait();
+  await mine(1, 3600); // AERO emissions accrue, inside the minimum stake time (30 blocks)
+  const stateP = join(WORK, 'p.json');
+  const lines: string[] = [];
+  const bot = await inProcessBot('P', botP.privateKey, { ZUSTAND_DATEI: stateP, POSITION_ID: id.toString(), TESTMODUS: 'ja' }, lines);
+  await bot.tick();
+
+  // P1: a claim inside the minimum stake time waits for its end (claiming then would forfeit the AERO)
+  const liquidity1 = (await positionOf(id)).liquidity;
+  bot.requestClaim();
+  await bot.tick();
+  assert.equal(bot.status().request?.kind, 'claim', 'Abholen wartet');
+  assert.match(bot.status().request?.note ?? '', /Mindest-Stakezeit/);
+  assert.equal(readState(stateP).rebalance, undefined, 'nichts gesendet');
+  assert.throws(() => bot.requestDecrease(50), /wartet schon ein Abholen/, 'nur ein Auftrag zur Zeit');
+  await mine(35);
+  const aeroBefore: bigint = await d.aero.balanceOf(botP.address);
+  const before1 = await balances(botP.address);
+  await bot.tick();
+  let state = readState(stateP);
+  assert.equal(state.rebalance, undefined, 'Abholen in einem Durchlauf fertig');
+  assert.equal(state.history.at(-1)?.kind, 'claim');
+  assert.equal(bot.status().request, undefined);
+  const aeroGot = ((await d.aero.balanceOf(botP.address)) as bigint) - aeroBefore;
+  assert.ok(aeroGot > 0n, 'AERO im Wallet');
+  assert.deepEqual(await balances(botP.address), before1, 'kein Tausch, keine Pool-Token');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'bleibt gestaked');
+  assert.ok(await gauge.stakedContains(botP.address, id));
+  assert.equal((await positionOf(id)).liquidity, liquidity1, 'Liquidität unverändert');
+  assert.equal(bot.takePayout(), undefined, 'ohne Ziel-Token nichts zu tauschen');
+  ok(`P: gestakte Position #${id}: Abholen wartet auf die Mindest-Stakezeit, dann ${formatUnits(aeroGot, 18)} AERO über claimEmissions, bleibt gestaked`);
+
+  // P2: increase with USDC only: out of the gauge, part swapped to WETH, paid in, back into the gauge
+  const before2 = await balances(botP.address);
+  const add = usdc('1000');
+  bot.requestIncrease(usdcIndex === 0 ? add : 0n, usdcIndex === 1 ? add : 0n);
+  await bot.tick();
+  state = readState(stateP);
+  assert.equal(state.rebalance, undefined, 'Erhöhen in einem Durchlauf fertig');
+  assert.equal(state.history.at(-1)?.kind, 'increase');
+  assert.equal(state.tokenId, id.toString(), 'dieselbe Position');
+  const liquidity2 = (await positionOf(id)).liquidity;
+  assert.ok(liquidity2 > liquidity1, 'mehr Liquidität');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'wieder gestaked');
+  const after2 = await balances(botP.address);
+  const spent = before2[usdcIndex]! - after2[usdcIndex]!;
+  assert.ok(spent > (add * 98n) / 100n && spent <= add + BigInt(state.leftover0) + BigInt(state.leftover1), `gut 1000 USDC eingezahlt (${formatUnits(spent, 6)})`);
+  assert.ok(after2[wethIndex]! <= before2[wethIndex]! + BigInt(wethIndex === 0 ? state.leftover0 : state.leftover1), 'kein WETH dazu (außer dem Rest)');
+  console.log(`  Liquidität ${liquidity1} -> ${liquidity2}, Wert der Position jetzt ${((await value(id, 0n, 0n)) / 10 ** dec1).toFixed(2)} (token1)`);
+  ok(`P: gestakte Position #${id} mit nur USDC erhöht (entstaken, tauschen, einzahlen, staken), ${formatUnits(spent, 6)} USDC`);
+
+  // P3: decrease 40 % into USDC inside the new minimum stake time: waits; cancelled; asked again with "now"
+  bot.requestDecrease(40, { to: usdcAddress });
+  await bot.tick();
+  assert.equal(bot.status().request?.kind, 'decrease', 'Verringern wartet auf die Mindest-Stakezeit');
+  assert.equal(bot.cancelRequest(), true);
+  assert.equal(bot.status().request, undefined);
+  const before3 = await balances(botP.address);
+  bot.requestDecrease(40, { to: usdcAddress, now: true });
+  await bot.tick();
+  state = readState(stateP);
+  assert.equal(state.rebalance, undefined, 'Verringern in einem Durchlauf fertig');
+  assert.equal(state.history.at(-1)?.kind, 'decrease');
+  const liquidity3 = (await positionOf(id)).liquidity;
+  const kept = Number(liquidity3) / Number(liquidity2);
+  assert.ok(Math.abs(kept - 0.6) < 0.001, `60 % der Liquidität bleiben (${(kept * 100).toFixed(2)} %)`);
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'wieder gestaked');
+  const after3 = await balances(botP.address);
+  // staking again collects the fees the position earned on the bot's own swap: a little WETH comes back (dust)
+  const wethDust = after3[wethIndex]! - before3[wethIndex]!;
+  assert.ok(wethDust <= weth('0.0005'), `kein WETH dazu außer Gebühren-Staub: in USDC getauscht (${formatUnits(wethDust, 18)})`);
+  assert.ok(after3[usdcIndex]! > before3[usdcIndex]!, 'USDC dazu');
+  assert.ok(lines.some((line) => /verfallen beim Verringern/.test(line)), 'Warnung: Rewards verfallen');
+  ok(`P: gestakte Position #${id} in der Mindest-Stakezeit um 40 % verringert („nicht warten“), alles in USDC, wieder gestaked`);
+
+  // P4: an unstaked position: the fees are paid out, the position stays as it is
+  const id2 = await mintPosition(botP, base - 1000, base + 1000, amounts('1', '3000'));
+  const stateP2 = join(WORK, 'p2.json');
+  const bot2 = await inProcessBot('P2', botP.privateKey, { ZUSTAND_DATEI: stateP2, POSITION_ID: id2.toString(), TESTMODUS: 'ja' }, lines);
+  const start = await tick();
+  await moveTo(start + 60);
+  await moveTo(start);
+  await bot2.tick();
+  const view = bot2.status().position!;
+  assert.ok(view.fees0 > 0 && view.fees1 > 0, 'Gebühren offen');
+  const liquidity4 = (await positionOf(id2)).liquidity;
+  const before4 = await balances(botP.address);
+  bot2.requestClaim();
+  await bot2.tick();
+  let state2 = readState(stateP2);
+  assert.equal(state2.rebalance, undefined);
+  assert.equal(state2.history.at(-1)?.kind, 'claim');
+  const after4 = await balances(botP.address);
+  const fee0 = Number(formatUnits(after4[0] - before4[0], Number(await token0.decimals())));
+  const fee1 = Number(formatUnits(after4[1] - before4[1], dec1));
+  assert.ok(Math.abs(fee0 / view.fees0 - 1) < 0.01 && Math.abs(fee1 / view.fees1 - 1) < 0.01, `Gebühren wie angezeigt (${fee0}, ${fee1})`);
+  assert.equal((await positionOf(id2)).liquidity, liquidity4, 'Liquidität unverändert');
+  assert.equal(getAddress(await d.npm.ownerOf(id2)), botP.address);
+  await bot2.tick();
+  assert.equal(bot2.status().position!.fees0, 0, 'keine offenen Gebühren mehr');
+  ok(`P: ungestakte Position #${id2}: Gebühren abgeholt (${fee0} und ${fee1}), Position unverändert`);
+
+  // P5: decrease by half, both tokens kept; then 25 % into another token (the app swaps it afterwards)
+  const p5 = await positionOf(id2);
+  const before5 = await balances(botP.address);
+  bot2.requestDecrease(50);
+  await bot2.tick();
+  state2 = readState(stateP2);
+  assert.equal(state2.rebalance, undefined);
+  assert.equal(state2.history.at(-1)?.kind, 'decrease');
+  const liquidity5 = (await positionOf(id2)).liquidity;
+  assert.ok(Math.abs(Number(liquidity5) / Number(p5.liquidity) - 0.5) < 0.001, 'die Hälfte bleibt');
+  const after5 = await balances(botP.address);
+  const sp5 = Number((await pool.slot0()).sqrtPriceX96) / 2 ** 96;
+  const sa = Math.sqrt(1.0001 ** p5.tickLower);
+  const sb = Math.sqrt(1.0001 ** p5.tickUpper);
+  const half = Number(p5.liquidity - liquidity5);
+  const expected0 = (half * (sb - sp5)) / (sp5 * sb);
+  const expected1 = half * (sp5 - sa);
+  const got0 = Number(after5[0] - before5[0]);
+  const got1 = Number(after5[1] - before5[1]);
+  assert.ok(Math.abs(got0 / expected0 - 1) < 0.001 && Math.abs(got1 / expected1 - 1) < 0.001, 'beide Token wie abgezogen, ohne Tausch');
+  assert.equal(bot2.takePayout(), undefined);
+  const before6 = await balances(botP.address);
+  bot2.requestDecrease(25, { zapTo: aeroAddress });
+  await bot2.tick();
+  const payout = bot2.takePayout();
+  assert.ok(payout, 'Auszahlung für den Tausch');
+  assert.equal(payout.zapTo, aeroAddress);
+  assert.equal(payout.kind, 'decrease');
+  const after6 = await balances(botP.address);
+  const paid = new Map(payout.tokens.map((token) => [getAddress(token.address), BigInt(token.amount)]));
+  assert.equal(paid.get(getAddress(await token0.getAddress())), after6[0] - before6[0], 'token0 wie ausgezahlt');
+  assert.equal(paid.get(getAddress(await token1.getAddress())), after6[1] - before6[1], 'token1 wie ausgezahlt');
+  assert.equal(bot2.takePayout(), undefined, 'nur einmal');
+  assert.equal(readState(stateP2).payout, undefined, 'gespeichert ohne Auszahlung');
+  ok(`P: ungestakte Position #${id2} um 50 % (beide Token) und um 25 % (für den Tausch in AERO) verringert`);
+
+  // P6: increase with both tokens (an unstaked position, no gauge step)
+  const liquidity7 = (await positionOf(id2)).liquidity;
+  const before7 = await balances(botP.address);
+  const [add0, add1] = amounts('0.2', '600');
+  bot2.requestIncrease(add0, add1);
+  await bot2.tick();
+  state2 = readState(stateP2);
+  assert.equal(state2.rebalance, undefined);
+  assert.equal(state2.history.at(-1)?.kind, 'increase');
+  assert.ok((await positionOf(id2)).liquidity > liquidity7, 'mehr Liquidität');
+  const after7 = await balances(botP.address);
+  const valueIn = await value(undefined, before7[0] - after7[0], before7[1] - after7[1]);
+  const valueAdded = await value(undefined, add0, add1);
+  assert.ok(valueIn / valueAdded > 0.97, `fast alles eingezahlt (${((valueIn / valueAdded) * 100).toFixed(2)} %)`);
+  assert.equal(getAddress(await d.npm.ownerOf(id2)), botP.address, 'nicht gestaked');
+  ok(`P: ungestakte Position #${id2} mit beiden Token erhöht (${((valueIn / valueAdded) * 100).toFixed(2)} % eingezahlt)`);
+}
+
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);
 process.exit(0);

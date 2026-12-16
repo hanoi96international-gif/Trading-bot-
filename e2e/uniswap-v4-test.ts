@@ -671,5 +671,67 @@ console.log('\n=== V6: Pools mit Hook: ohne Rechte an den Beträgen verwaltet, m
   ok(`V6: Pool mit Hook ohne Rechte an den Beträgen rebalanced (#${id} -> #${next}), Hook mit Delta-Rechten abgelehnt (#${refused})`);
 }
 
+// ================================================================== V7: claim, decrease, increase (native ETH pool)
+console.log('\n=== V7: Uniswap V4 ETH/USDC: Gebühren abholen, halbieren (beide Token), mit nur USDC erhöhen ===');
+{
+  const owner = new TestWallet(KEYS[6]!, provider);
+  await (await usdcToken.mint(owner.address, usdc('20000'))).wait();
+  const base = Math.floor((await tick(keyA)) / 60) * 60;
+  const id = await mintPosition(owner, keyA, base - 1200, base + 1200, eth('1'), usdc('3000'));
+  await revokeTestAllowances(owner, [usdcAddress]);
+  for (let i = 0; i < 2; i++) {
+    await moveTo(keyA, base + 300);
+    await moveTo(keyA, base - 300);
+  }
+  await moveTo(keyA, base);
+  const file = join(WORK, 'v7.json');
+  const lines: string[] = [];
+  // the observe mode: what the user asks for in the app runs all the same
+  const bot = await inProcessBot('V7', KEYS[6]!, { ZUSTAND_DATEI: file, POSITION_ID: id.toString(), TESTMODUS: 'ja' }, lines);
+  await bot.tick();
+  const view = bot.status().position!;
+  assert.ok(view.fees0 > 0 && view.fees1 > 0, 'Gebühren offen (StateView)');
+  const start = await positionOf(id);
+  const wallet = async () => [await balanceOf(wethAddress, owner.address), await balanceOf(usdcAddress, owner.address)] as const;
+  const before = await wallet();
+  bot.requestClaim();
+  await bot.tick();
+  let state = readState(file);
+  assert.equal(state.rebalance, undefined, 'Abholen in einem Durchlauf');
+  assert.equal(state.history.at(-1)?.kind, 'claim');
+  const claimed = await wallet();
+  assert.ok(claimed[0] > before[0] && claimed[1] > before[1], 'Gebühren als WETH und USDC im Wallet');
+  assert.equal((await positionOf(id)).liquidity, start.liquidity, 'Liquidität unverändert');
+  ok(`V7: Gebühren der V4-Position #${id} abgeholt (ETH als WETH), Position unverändert`);
+
+  bot.requestDecrease(50);
+  await bot.tick();
+  state = readState(file);
+  assert.equal(state.rebalance, undefined, 'Verringern in einem Durchlauf');
+  assert.equal(state.history.at(-1)?.kind, 'decrease');
+  const half = await positionOf(id);
+  assert.ok(Math.abs(Number(half.liquidity) / Number(start.liquidity) - 0.5) < 0.001, 'die Hälfte bleibt');
+  const decreased = await wallet();
+  assert.ok(decreased[0] > claimed[0] && decreased[1] > claimed[1], 'beide Token ins Wallet');
+  ok(`V7: V4-Position #${id} halbiert, WETH und USDC im Wallet`);
+
+  const add = usdc('1500');
+  bot.requestIncrease(0n, add);
+  await bot.tick();
+  state = readState(file);
+  assert.equal(state.rebalance, undefined, 'Erhöhen in einem Durchlauf');
+  assert.equal(state.history.at(-1)?.kind, 'increase');
+  const increased = await positionOf(id);
+  assert.ok(increased.liquidity > half.liquidity, 'mehr Liquidität');
+  const after = await wallet();
+  const spent = decreased[1] - after[1];
+  assert.ok(spent >= (add * 99n) / 100n, `die USDC sind eingezahlt (${spent})`);
+  const rest = await value(keyA, undefined, BigInt(state.leftover0), BigInt(state.leftover1));
+  const paid = await value(keyA, undefined, 0n, add);
+  assert.ok(rest / paid < 0.02, `Rest unter 2 % (${((rest / paid) * 100).toFixed(2)} %)`);
+  await assertNoStandingAllowances(owner.address, [wethAddress, usdcAddress]);
+  ok(`V7: V4-Position #${id} mit 1.500 USDC erhöht (Tausch über den UniversalRouter, Rest ${((rest / paid) * 100).toFixed(2)} %)`);
+}
+
 console.log(`\nAlle Uniswap-V4-Szenarien bestanden:\n${results.join('\n')}`);
 process.exit(0);

@@ -12,7 +12,7 @@ import { isInRange } from '../math.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
-import { type HistoryEntry, StateStore, type Stats } from '../state.ts';
+import { type HistoryEntry, type Payout, StateStore, type Stats } from '../state.ts';
 import { UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
@@ -241,6 +241,15 @@ export interface EngineOptions {
   onWake?: () => void;
   /** Something the user should see happened (a message of a bot): the app shows the new state. */
   onChange?: () => void;
+  /** An exit, decrease or claim paid out tokens the user wants in another token (zap out): the app swaps them. */
+  onPayout?: (payout: PositionPayout) => void;
+}
+
+/** What a position paid out for the swap into another token, with where it comes from. */
+export interface PositionPayout extends Payout {
+  chainId: string;
+  /** "WETH/USDC #123", for the messages. */
+  position: string;
 }
 
 export class Engine {
@@ -658,20 +667,81 @@ export class Engine {
    * the pool, a stablecoin usually) the other token swapped into it. Runs in every mode, right at the next check.
    * `reason` names who asked (a protection bot) in the messages.
    */
-  requestExit(id: string, to?: string, reason?: string): string {
-    const slot = this.slot(id);
-    if (slot.error) throw new ValidationError(`Die Position ist angehalten: ${slot.error}`);
-    if (!slot.bot) throw new ValidationError('Die Position ist noch nicht gelesen. Gleich noch einmal versuchen.');
-    const view = slot.bot.status().position;
-    if (view?.empty) throw new ValidationError('Die Position ist schon leer.');
+  requestExit(id: string, to?: string, reason?: string, zapTo?: string): string {
+    const slot = this.userSlot(id);
     try {
-      slot.bot.requestExit(to, reason);
+      slot.bot!.requestExit(to, reason, zapTo);
     } catch (error) {
       throw new ValidationError((error as Error).message);
     }
     this.slotLog(slot, 'info', `Auflösen angefordert${reason ? ` (${reason})` : ''}.`);
     this.wake();
     return 'Auflösen angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).';
+  }
+
+  /**
+   * Pays tokens of the wallet into the position (raw units of its two tokens): swapped to the ratio of the range, with
+   * open fees and the leftovers. Runs in every mode, right at the next check. `now`: also inside the minimum stake
+   * time of an Aero gauge (the rewards since the stake are forfeited); without it the increase waits for its end.
+   */
+  requestIncrease(id: string, amount0: bigint, amount1: bigint, now = false): string {
+    const slot = this.userSlot(id);
+    try {
+      slot.bot!.requestIncrease(amount0, amount1, { now });
+    } catch (error) {
+      throw new ValidationError((error as Error).message);
+    }
+    this.slotLog(slot, 'info', 'Erhöhen angefordert.');
+    this.wake();
+    return 'Erhöhen angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).';
+  }
+
+  /**
+   * Takes `share` percent of the liquidity out (1 to 99), with all open fees. `to`: a token of the pool the other one
+   * is swapped into; `zapTo`: another token (or "native") the app swaps the payout into afterwards.
+   */
+  requestDecrease(id: string, share: number, options: { to?: string; zapTo?: string; now?: boolean } = {}): string {
+    const slot = this.userSlot(id);
+    try {
+      slot.bot!.requestDecrease(share, options);
+    } catch (error) {
+      throw new ValidationError((error as Error).message);
+    }
+    this.slotLog(slot, 'info', `Verringern um ${share} % angefordert.`);
+    this.wake();
+    return 'Verringern angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).';
+  }
+
+  /** Pays the open fees and rewards to the wallet (nothing is reinvested); `zapTo` as for requestDecrease. */
+  requestClaim(id: string, zapTo?: string): string {
+    const slot = this.userSlot(id);
+    try {
+      slot.bot!.requestClaim({ zapTo });
+    } catch (error) {
+      throw new ValidationError((error as Error).message);
+    }
+    this.slotLog(slot, 'info', 'Abholen der Erträge angefordert.');
+    this.wake();
+    return 'Abholen angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).';
+  }
+
+  /** Drops an increase, decrease or claim that waits (for the end of the minimum stake time, say). */
+  cancelRequest(id: string): string {
+    const slot = this.slot(id);
+    if (!slot.bot?.cancelRequest()) throw new ValidationError('Es wartet kein Auftrag für diese Position.');
+    this.slotLog(slot, 'info', 'Wartender Auftrag abgebrochen.');
+    this.opts.onChange?.();
+    return 'Auftrag abgebrochen.';
+  }
+
+  /** A position the user can act on in every mode (exit, increase, decrease, claim): read, not stopped, not empty. */
+  private userSlot(id: string): Slot {
+    const slot = this.slot(id);
+    if (slot.error) throw new ValidationError(`Die Position ist angehalten: ${slot.error}`);
+    if (!slot.bot) throw new ValidationError('Die Position ist noch nicht gelesen. Gleich noch einmal versuchen.');
+    const view = slot.bot.status().position;
+    if (view?.empty) throw new ValidationError('Die Position ist schon leer.');
+    return slot;
   }
 
   /** An exit of the position is asked for or runs. */
@@ -962,8 +1032,8 @@ export class Engine {
         await bot.init();
         slot.bot = bot;
       }
-      // an exit runs whatever the mode (the user or a protection bot asked for it)
-      if ((readOnly || slot.settings.mode === 'aus') && !slot.bot.exitPending) await slot.bot.refresh();
+      // what the user (or a protection bot) asked for runs whatever the mode: exit, increase, decrease, claim
+      if ((readOnly || slot.settings.mode === 'aus') && !slot.bot.userPending) await slot.bot.refresh();
       else await slot.bot.tick();
       slot.lastError = undefined;
       answer = { ended: endedReason(slot.bot, started) };
@@ -986,7 +1056,29 @@ export class Engine {
     } finally {
       slot.busy = false;
     }
+    // before the position may leave the app (an exit): what it paid out goes to the swap into the chosen token
+    this.handOverPayout(slot);
     if (answer) await this.watchEnding(slot, answer.ended, answer.note);
+  }
+
+  /** Passes what an exit, decrease or claim paid out to the app (onPayout), once. */
+  private handOverPayout(slot: Slot): void {
+    const bot = slot.bot;
+    if (!bot || !this.opts.onPayout) return;
+    let payout: Payout | undefined;
+    try {
+      payout = bot.takePayout();
+    } catch (error) {
+      this.slotLog(slot, 'warnung', `Auszahlung für den Tausch nicht übernommen: ${describeError(error)}`);
+      return;
+    }
+    if (!payout) return;
+    const status = bot.status();
+    this.opts.onPayout({
+      ...payout,
+      chainId: slot.settings.chainId,
+      position: `${status.pair ?? 'Position'} #${status.tokenId ?? slot.settings.positionId}`,
+    });
   }
 
   /**

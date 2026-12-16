@@ -1150,9 +1150,17 @@ details[open] > summary::after {
   color: var(--accent);
 }
 
-.event-icon.compound {
+.event-icon.compound,
+.event-icon.increase,
+.event-icon.claim {
   background: var(--good-soft);
   color: var(--good);
+}
+
+.event-icon.decrease,
+.event-icon.exit {
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
 .event-icon.stake {
@@ -4667,4 +4675,97 @@ button.bots-template .icon-svg {
 
 .token-pick-more {
   margin: 2px 0 6px;
+}
+
+/* increase, decrease and claim: three equal buttons under the range of a position */
+.position-ops {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.position-ops .op {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--card2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.position-ops .op:active {
+  background: var(--card3);
+}
+
+.position-ops .op-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.position-ops .claim-position .op-icon {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.position-ops .decrease-position .op-icon {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.position-ops .op-icon .icon-svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* an increase, decrease or claim that waits (the end of the minimum stake time, say) */
+.position-request {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.payout-target select {
+  width: 100%;
+}
+
+.payout-note {
+  margin-top: 6px;
+}
+
+.penalty-choice .switch {
+  margin-top: 4px;
+}
+
+.decrease-estimate {
+  margin: 8px 0 4px;
+}
+
+.zap-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.zap-notice > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

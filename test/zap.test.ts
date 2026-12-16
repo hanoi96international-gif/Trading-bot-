@@ -1,0 +1,245 @@
+// The swap of what a position paid out into the token the user chose (zap out): which tokens are swapped, the gas
+// coin unwrapped, what stays in the wallet, failures, waiting for an open operation and old jobs.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseUnits } from 'ethers';
+import type { PositionPayout } from '../src/app/engine.ts';
+import { memoryStorage } from '../src/app/platform.ts';
+import type { SwapPlan, SwapRequest, TokenRef } from '../src/app/trader.ts';
+import { ZAP_MAX_TRIES, type ZapHost, ZapQueue, zapProblem } from '../src/app/zap.ts';
+
+const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const WETH = '0x4200000000000000000000000000000000000006';
+const AERO = '0x940181a94A35A4569E4529A3CDfB74e38FD98631';
+const TOKENS: Record<string, TokenRef> = {
+  [USDC]: { address: USDC, symbol: 'USDC', decimals: 6 },
+  [WETH]: { address: WETH, symbol: 'WETH', decimals: 18 },
+  [AERO]: { address: AERO, symbol: 'AERO', decimals: 18 },
+};
+const USD: Record<string, number> = { [USDC]: 1, [WETH]: 3000, [AERO]: 0.5 };
+
+interface Fake {
+  host: ZapHost;
+  requests: SwapRequest[];
+  swaps: SwapPlan[];
+  unwraps: bigint[];
+  notes: { title: string; text: string }[];
+  logs: string[];
+  swapped: string[];
+  balances: Map<string, bigint>;
+  busy: { value: boolean };
+  fail: { left: number };
+}
+
+function plan(request: SwapRequest, gasUsd = 0.05, loss = 0): SwapPlan {
+  const tokenIn = TOKENS[request.tokenIn!]!;
+  const tokenOut = request.tokenOut ? TOKENS[request.tokenOut]! : { address: WETH, symbol: 'ETH', decimals: 18 };
+  const amountIn = parseUnits(request.amount, tokenIn.decimals);
+  const usdIn = USD[tokenIn.address]!;
+  const usdOut = request.tokenOut ? USD[request.tokenOut]! : USD[WETH]!;
+  const valueIn = Number(request.amount) * usdIn * (1 - loss);
+  const quoteOut = parseUnits((valueIn / usdOut).toFixed(tokenOut.decimals > 8 ? 12 : 6), tokenOut.decimals);
+  return {
+    chainId: '8453',
+    via: 'pool',
+    tokenIn,
+    tokenOut,
+    nativeIn: false,
+    nativeOut: !request.tokenOut,
+    wrapIn: false,
+    unwrapOut: !request.tokenOut,
+    amountIn,
+    quoteOut,
+    minOut: (quoteOut * 99n) / 100n,
+    slippagePercent: request.slippagePercent ?? 0.5,
+    symbolIn: tokenIn.symbol,
+    symbolOut: tokenOut.symbol,
+    usdIn,
+    usdOut,
+    wayLabel: 'Aero CL100',
+    quotes: [{ via: 'pool', label: 'Aero CL100', amountOut: quoteOut, gasUsd, best: true }],
+    lines: [],
+    warnings: [],
+  };
+}
+
+function fake(options: { gasUsd?: number; loss?: number } = {}): Fake {
+  const storage = memoryStorage();
+  const f: Fake = {
+    requests: [],
+    swaps: [],
+    unwraps: [],
+    notes: [],
+    logs: [],
+    swapped: [],
+    balances: new Map([
+      [USDC, parseUnits('1000', 6)],
+      [WETH, parseUnits('2', 18)],
+      [AERO, parseUnits('500', 18)],
+    ]),
+    busy: { value: false },
+    fail: { left: 0 },
+    host: undefined as unknown as ZapHost,
+  };
+  f.host = {
+    storage,
+    prepareSwap: async (request) => {
+      f.requests.push(request);
+      return plan(request, options.gasUsd, options.loss);
+    },
+    swap: async (swapPlan) => {
+      if (f.fail.left > 0) {
+        f.fail.left--;
+        throw new Error('execution reverted: Too little received');
+      }
+      f.swaps.push(swapPlan);
+      return { swapHash: `0xswap${f.swaps.length}`, received: swapPlan.quoteOut };
+    },
+    unwrapNative: async (_chainId, amount) => {
+      f.unwraps.push(amount);
+      return '0xunwrap';
+    },
+    wrappedGas: async () => TOKENS[WETH],
+    balanceOf: async (_chainId, token) => f.balances.get(token) ?? 0n,
+    chainBusy: () => f.busy.value,
+    gasSymbol: () => 'ETH',
+    log: (_level, text) => f.logs.push(text),
+    notify: (title, text) => f.notes.push({ title, text }),
+    swapped: (_job, title) => f.swapped.push(title),
+  };
+  return f;
+}
+
+function payout(zapTo: string | undefined, tokens: { address: string; amount: string }[], at = Date.now()): PositionPayout {
+  return {
+    at,
+    kind: 'decrease',
+    zapTo,
+    chainId: '8453',
+    position: 'WETH/USDC #7',
+    tokens: tokens.map(({ address, amount }) => ({ address, symbol: TOKENS[address]!.symbol, decimals: TOKENS[address]!.decimals, amount })),
+  };
+}
+
+test('nothing is queued without a target or without tokens', () => {
+  const f = fake();
+  const queue = new ZapQueue(f.host);
+  assert.equal(queue.add(payout(undefined, [{ address: WETH, amount: '1' }])), undefined);
+  assert.equal(queue.add(payout(USDC, [])), undefined);
+  assert.deepEqual(queue.list(), []);
+});
+
+test('every token paid out is swapped into the target; the target itself stays as it is', async () => {
+  const f = fake();
+  const queue = new ZapQueue(f.host);
+  const job = queue.add(
+    payout(USDC.toLowerCase(), [
+      { address: WETH, amount: parseUnits('0.5', 18).toString() },
+      { address: USDC, amount: parseUnits('1500', 6).toString() },
+      { address: AERO, amount: parseUnits('40', 18).toString() },
+    ]),
+  );
+  assert.ok(job);
+  assert.equal(job.to, USDC, 'the target is checksummed');
+  await queue.run();
+  assert.deepEqual(
+    f.requests.map((request) => [request.tokenIn, request.tokenOut, request.amount]),
+    [
+      [WETH, USDC, '0.5'],
+      [AERO, USDC, '40.0'],
+    ],
+  );
+  assert.equal(f.swaps.length, 2);
+  assert.deepEqual(queue.list(), [], 'the job is done');
+  assert.equal(f.notes.length, 1);
+  assert.match(f.notes[0]!.text, /WETH\/USDC #7: 0\.5 WETH → 1500\.0 USDC, 40\.0 AERO → 20\.0 USDC/);
+  assert.equal(f.swapped.length, 2);
+});
+
+test('the swap takes at most what the wallet holds', async () => {
+  const f = fake();
+  f.balances.set(WETH, parseUnits('0.2', 18));
+  const queue = new ZapQueue(f.host);
+  queue.add(payout(USDC, [{ address: WETH, amount: parseUnits('0.5', 18).toString() }]));
+  await queue.run();
+  assert.equal(f.requests[0]!.amount, '0.2');
+});
+
+test('into the gas coin: the wrapped gas coin is unwrapped 1:1, the other tokens are swapped into the gas coin', async () => {
+  const f = fake();
+  const queue = new ZapQueue(f.host);
+  queue.add(
+    payout('native', [
+      { address: WETH, amount: parseUnits('0.5', 18).toString() },
+      { address: USDC, amount: parseUnits('300', 6).toString() },
+    ]),
+  );
+  await queue.run();
+  assert.deepEqual(f.unwraps, [parseUnits('0.5', 18)]);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0]!.tokenIn, USDC);
+  assert.equal(f.requests[0]!.tokenOut, undefined, 'undefined is the gas coin');
+  assert.deepEqual(queue.list(), []);
+});
+
+test('a token worth less than twice its gas, or a way that loses too much, stays in the wallet', async () => {
+  const cheap = fake({ gasUsd: 15 });
+  const queue = new ZapQueue(cheap.host);
+  queue.add(payout(USDC, [{ address: AERO, amount: parseUnits('40', 18).toString() }]));
+  await queue.run();
+  assert.equal(cheap.swaps.length, 0);
+  assert.match(cheap.logs.join('\n'), /bleibt im Wallet: weniger wert \(20\.00 \$\) als das Doppelte des Gases \(15\.00 \$\)/);
+  assert.deepEqual(queue.list(), [], 'nothing more to do');
+
+  const thin = fake({ loss: 0.05 });
+  const second = new ZapQueue(thin.host);
+  second.add(payout(USDC, [{ address: WETH, amount: parseUnits('1', 18).toString() }]));
+  await second.run();
+  assert.equal(thin.swaps.length, 0);
+  assert.match(thin.logs.join('\n'), /brächte 5\.0 % weniger als den Wert/);
+});
+
+test('a failed swap is tried again at the next run; after the last try the token stays in the wallet', async () => {
+  const f = fake();
+  f.fail.left = ZAP_MAX_TRIES;
+  const queue = new ZapQueue(f.host);
+  queue.add(payout(USDC, [{ address: WETH, amount: parseUnits('0.5', 18).toString() }]));
+  await queue.run();
+  assert.equal(queue.list()[0]?.tokens[0]?.tries, 1, 'kept for the next run');
+  assert.equal(f.notes.length, 0);
+  await queue.run();
+  await queue.run();
+  assert.deepEqual(queue.list(), []);
+  assert.equal(f.notes.length, 1);
+  assert.match(f.notes[0]!.text, /WETH aus WETH\/USDC #7 ließ sich nicht in den gewählten Token tauschen \(execution reverted: Too little received\)\. Er bleibt im Wallet\./);
+});
+
+test('the swap waits while an operation of a position runs on the chain, and is dropped after 7 days', async () => {
+  const f = fake();
+  f.busy.value = true;
+  const queue = new ZapQueue(f.host);
+  queue.add(payout(USDC, [{ address: WETH, amount: parseUnits('0.5', 18).toString() }]));
+  await queue.run();
+  assert.equal(f.requests.length, 0);
+  assert.equal(queue.list().length, 1);
+
+  const old = new ZapQueue(fake().host);
+  old.add(payout(USDC, [{ address: WETH, amount: '1' }], Date.now() - 8 * 24 * 60 * 60_000));
+  await old.run();
+  assert.deepEqual(old.list(), []);
+});
+
+test('two runs at once swap each token only once', async () => {
+  const f = fake();
+  const queue = new ZapQueue(f.host);
+  queue.add(payout(USDC, [{ address: WETH, amount: parseUnits('0.5', 18).toString() }]));
+  await Promise.all([queue.run(), queue.run()]);
+  assert.equal(f.swaps.length, 1);
+});
+
+test('zapProblem passes a swap without prices (the minimum of the trader protects it)', () => {
+  const request = { chainId: '8453', tokenIn: WETH, tokenOut: USDC, amount: '1' };
+  const without = { ...plan(request), usdIn: undefined, usdOut: undefined };
+  assert.equal(zapProblem(without, parseUnits('1', 18), 18), undefined);
+  assert.equal(zapProblem(plan(request), parseUnits('1', 18), 18), undefined);
+});

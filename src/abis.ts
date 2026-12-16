@@ -43,6 +43,8 @@ export const GAUGE_ABI = [
   'function depositBlock(uint256 _tokenId) view returns (uint256)',
   'function gaugeFactory() view returns (address)',
   'function earned(address _account, uint256[] _tokenIds) view returns (uint256)',
+  // pays the rewards of staked positions without unstaking them (the penalty applies inside the minimum stake time)
+  'function claimEmissions(address _account, address _recipient, uint256[] _tokenIds)',
   // what earned() computes, read piece by piece: inside the minimum stake time earned() already takes the penalty off
   'function voter() view returns (address)',
   'function lastCumulativeRewardShare() view returns (uint256)',
@@ -66,6 +68,8 @@ export const LEAF_VOTER_ABI = [
  */
 export const CLASSIC_GAUGE_ABI = [
   'function earned(address account, uint256 tokenId) view returns (uint256)',
+  // pays the rewards of a staked position to its depositor, the position stays staked
+  'function getReward(uint256 tokenId)',
   'function rewardRate() view returns (uint256)',
   'function periodFinish() view returns (uint256)',
   'function rewardToken() view returns (address)',

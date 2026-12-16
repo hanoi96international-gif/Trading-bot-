@@ -303,11 +303,41 @@ verschiedenen Chains. Jede hat einen eigenen **Modus**:
 „Jetzt neu aufstellen“ rebalanced sofort, auch wenn die Position gerade im Bereich ist.
 
 **„Auflösen“ (ab 1.16.0):** Der Bot holt die Position aus Gauge bzw. Farm, zieht die ganze Liquidität ab, sammelt
-Gebühren und Rewards ein und legt keine neue an. Wahlweise tauscht er alles in den Stablecoin des Paars (im Pool der
-Position; läge der Tausch mehr als 5 % unter dem Marktkurs, bleibt der Token im Wallet) oder behält beide Token.
-Danach ist die Position aus der App und steht im Reiter „Verlauf“ unter „Beendete Positionen“; ihr Ergebnis zählt
-weiter im Gewinn/Verlust. Läuft die Mindest-Stakezeit noch, nennt der Dialog die AERO, die verfallen. Bestätigt wird
-mit Fingerabdruck/PIN. „Schutz“ an derselben Karte legt einen Positions-Schutz an (siehe Bots).
+Gebühren und Rewards ein und legt keine neue an. Unter „Auszahlen als“ wählst du: beide Token behalten, alles in einen
+Token des Paars (der Bot tauscht im Pool der Position; läge der Tausch mehr als 5 % unter dem Marktkurs, bleibt der
+Token im Wallet) oder, ab 1.19.0, **in einen beliebigen anderen Token** (siehe „Zap“ unten). Danach ist die Position
+aus der App und steht im Reiter „Verlauf“ unter „Beendete Positionen“; ihr Ergebnis zählt weiter im Gewinn/Verlust.
+Läuft die Mindest-Stakezeit noch, nennt der Dialog die AERO, die verfallen. Bestätigt wird mit Fingerabdruck/PIN.
+„Schutz“ an derselben Karte legt einen Positions-Schutz an (siehe Bots).
+
+**Erhöhen, Verringern, Abholen (ab 1.19.0):** Unter der Range jeder Position stehen drei Knöpfe. Alle drei laufen in
+jedem Modus (auch „Nur beobachten“), sofort bei der nächsten Prüfung, und werden mit Fingerabdruck/PIN bestätigt.
+
+- **Erhöhen:** Du zahlst Token aus dem Wallet ein, entweder beide Token des Paars oder **einen beliebigen Token** der
+  Wallet auf dieser Chain (Zap in). Ein Token des Paars geht direkt hinein: Der Bot tauscht den passenden Teil im
+  Pool ins Verhältnis der Range, wie beim Compound. Der Gas-Coin (ETH) wird 1:1 umgewandelt, wenn der Pool WETH hält.
+  Jeder andere Token wird zuerst über den besten Weg (alle DEXe und Aggregatoren) in den Token des Paars getauscht,
+  der mehr bringt, dann zahlt der Bot ein; die App fragt einmal für beide Schritte. Offene Gebühren bzw. Rewards und
+  der Rest im Wallet kommen mit hinein, die Range bleibt.
+- **Verringern:** Ein Anteil der Liquidität (10, 25, 50, 75 % oder frei; 100 % öffnet „Auflösen“) kommt mit allen
+  offenen Gebühren ins Wallet, die Position bleibt mit dem Rest in derselben Range. „Auszahlen als“ wie beim Auflösen.
+- **Abholen (Claim):** Gebühren und Rewards kommen ins Wallet, ohne sie wieder einzuzahlen (das macht „Compound“). Die
+  Position bleibt, wie sie ist, gestaked bleibt gestaked: Bei Aero zahlt der Gauge die AERO über `claimEmissions`
+  aus, bei up. über `getReward`, bei Blackhole und Thena die Farm (die Position bleibt in der Farm), bei Pharaoh
+  kommen Gebühren und PHAR zusammen.
+
+**Mindest-Stakezeit (Aero):** Der Gauge kann eine gestakte Position nicht erhöhen oder verringern; dafür muss sie kurz
+heraus und danach wieder hinein. In der Mindest-Stakezeit verfielen dabei die AERO seit dem Staken. Erhöhen und
+Verringern warten deshalb bis zu ihrem Ende (die Karte zeigt „Erhöhen wartet …“ mit „Abbrechen“), außer du wählst im
+Dialog „Nicht warten“. Abholen wartet immer, denn vorher zahlte der Gauge nichts aus.
+
+**Zap (ab 1.19.0):** Beim Auflösen, Verringern und Abholen lässt sich alles Ausgezahlte in einen beliebigen Token
+tauschen: den Gas-Coin, einen Stablecoin, einen Token der Wallet oder einen aus der Token-Liste („Anderen Token
+wählen …“). Der Bot zahlt erst aus (bei einem Ziel außerhalb des Paars tauscht er die Rewards nicht mehr in die Token
+des Paars), dann tauscht die App jeden Token über den besten Weg. Die Aufträge stehen im Speicher der App, bis sie
+erledigt sind; die Übersicht zeigt „Tausch der Auszahlung läuft“. Ein Token, der weniger als das Doppelte seines Gases
+wert ist oder beim Tausch mehr als 3 % verlöre (dünner Pool), bleibt im Wallet; scheitert ein Tausch dreimal, bleibt
+der Token ebenfalls im Wallet und du bekommst eine Meldung.
 
 **Geschlossene Positionen verschwinden von selbst (ab 1.2.4):** Schließt du eine Position auf aero.xyz, ziehst du
 ihre ganze Liquidität ab oder schickst du sie an eine andere Wallet, merkt die App das bei der nächsten Prüfung. Die
@@ -1409,6 +1439,16 @@ Merkl-Distributor (`MockMerklDistributor` in `e2e/Mocks.sol`, dieselbe Prüfung 
 Ab 1.16.0 spielt er auch Kauf-Limit, Stop-Loss, Trailing-Stop (Kurs per Tausch im lokalen Pool bewegt), Gas-Wächter
 und den Positions-Schutz (erst Testmodus, dann Auflösen) durch. Auflösen ist im Rebalancer der Ablauf `kind: 'exit'`
 (`src/state.ts`), der Schutz `GuardBot` in `src/bots.ts`; e2e-Szenario X in `e2e/lokaler-test.ts`.
+
+Erhöhen, Verringern, Abholen (ab 1.19.0): `Rebalancer.requestIncrease`/`requestDecrease`/`requestClaim`/
+`cancelRequest` (über die gleichnamigen Methoden der Engine). Erhöhen ist ein Compound mit `added0/added1`
+(`beginCompound(…, { added })`), Verringern der Ablauf `kind: 'decrease'` (unstake → withdraw mit `share` → collect →
+swapReward → swap wie beim Auflösen → stake), Abholen `kind: 'claim'` mit dem neuen Schritt `claim` (`stepClaim`).
+Inhalt der Mindest-Stakezeit: `waitsForStakeTime`. Gewinn/Verlust bucht Einzahlungen als negative und Auszahlungen als
+positive `payout` (`recordPoolPayout`). Mit `zapTo` speichert der Bot die Auszahlung (`BotState.payout`), die Engine
+reicht sie über `onPayout` an die App, und `src/app/zap.ts` (`ZapQueue`, Speicher `zapQueue`) tauscht sie über den
+Trader. Tests: `test/zap.test.ts`, e2e-Szenario P in `e2e/lokaler-test.ts` (Aero gestaked und ungestaked), U5 in
+`e2e/uniswap-test.ts` (auch PancakeSwap und SushiSwap) und V7 in `e2e/uniswap-v4-test.ts`.
 
 ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sortierung, Zuordnung über die Adresse
 `rwaTokenAt`, Abfragen bei GeckoTerminal `rwaLiveUrls`/`parseRwaLive`), `src/rwa-data.ts` (Katalog, erzeugt mit

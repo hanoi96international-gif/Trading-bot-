@@ -70,7 +70,16 @@ import {
 import type { Notifier } from './notify.ts';
 import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
-import { type BotState, type RebalanceState, type StateStore, type Stats, type Step, type TxKind, emptyState } from './state.ts';
+import {
+  type BotState,
+  type Payout,
+  type RebalanceState,
+  type StateStore,
+  type Stats,
+  type Step,
+  type TxKind,
+  emptyState,
+} from './state.ts';
 import { sleep } from './timers.ts';
 import {
   type PoolKey,
@@ -93,6 +102,7 @@ import {
 // swaps and quotes go through the DEX adapter
 const npmIface = new Interface(POSITION_MANAGER_ABI);
 const gaugeIface = new Interface(GAUGE_ABI);
+const classicGaugeIface = new Interface(CLASSIC_GAUGE_ABI);
 const erc20Iface = new Interface(ERC20_ABI);
 
 const MAX_UINT128 = (1n << 128n) - 1n;
@@ -175,6 +185,7 @@ export const STEP_NAMES: Record<Step, string> = {
   mint: 'neue Position anlegen',
   increase: 'in die Position einzahlen',
   stake: 'Position staken',
+  claim: 'Erträge abholen',
 };
 
 /** Wording of hints that tell the user where to change something. */
@@ -315,6 +326,9 @@ export interface PositionView {
   updatedAt: number;
 }
 
+/** What an operation of the bot does (an increase is a compound that pays tokens of the wallet in as well). */
+export type OperationKind = 'rebalance' | 'compound' | 'exit' | 'increase' | 'decrease' | 'claim';
+
 export interface BotStatus {
   tokenId?: string;
   /** Last reading of the position; unset until the position the bot manages now was read. */
@@ -323,7 +337,7 @@ export interface BotStatus {
   pair?: string;
   outOfRangeSince?: number;
   rebalance?: {
-    kind: 'rebalance' | 'compound' | 'exit';
+    kind: OperationKind;
     /** A compound started by the stake switch, with its target. */
     staking?: 'staken' | 'entstaken';
     step: Step;
@@ -339,6 +353,11 @@ export interface BotStatus {
   stakeRequested?: boolean;
   /** Exit asked for and not started yet, or running. */
   exitRequested?: boolean;
+  /**
+   * Increase, decrease or claim asked for in the app and not started yet; `note` says what it waits for (the end of
+   * the minimum stake time, say).
+   */
+  request?: { kind: 'increase' | 'decrease' | 'claim'; note?: string };
   /** The bot closed the position (exit): it is empty and leaves the app. */
   exited?: { at: number; reason?: string };
   compound: { hours: number; last?: number; next?: number; requested: boolean };
@@ -348,7 +367,7 @@ export interface BotStatus {
   /** Value samples for profit and loss (read only). */
   stats?: Readonly<Stats>;
   history: {
-    kind: 'rebalance' | 'compound' | 'exit';
+    kind: OperationKind;
     at: number;
     oldTokenId: string;
     newTokenId: string;
@@ -493,8 +512,19 @@ export class Rebalancer {
   private lastLeftoverTry = 0;
   /** Stake switch from the app: true = into the gauge (rewards), false = out of it (fees). */
   private stakeRequested?: boolean;
-  /** Exit asked for in the app: `to` is the pool's token the other one is swapped into (none: both stay). */
-  private exitRequested?: { to?: string; reason?: string };
+  /**
+   * Exit asked for in the app: `to` is the pool's token the other one is swapped into (none: both stay), `zapTo` a
+   * token outside the pool the app swaps everything into afterwards (see Payout).
+   */
+  private exitRequested?: { to?: string; reason?: string; zapTo?: string };
+  /** Increase asked for in the app: tokens of the wallet to pay in (raw units); `now`: even in the minimum stake time. */
+  private increaseRequested?: { amount0: bigint; amount1: bigint; now: boolean };
+  /** Decrease asked for in the app (see requestDecrease). */
+  private decreaseRequested?: { share: number; to?: string; zapTo?: string; now: boolean };
+  /** Claim asked for in the app (see requestClaim). */
+  private claimRequested?: { zapTo?: string };
+  /** What a waiting increase, decrease or claim waits for (shown in the app). */
+  private requestNote?: string;
   /** An automatic rebalance waits until then: a protection of the position is about to decide whether it closes it. */
   private holdUntil?: number;
   private view?: PositionView;
@@ -731,8 +761,8 @@ export class Rebalancer {
       return;
     }
     if (this.state.rebalance) {
-      // an exit runs in the observe mode as well: the user (or a protection bot) asked for it
-      if (this.cfg.testMode && this.state.rebalance.kind !== 'exit') {
+      // what the user (or a protection bot) asked for runs in the observe mode as well
+      if (this.cfg.testMode && !this.userOperation(this.state.rebalance)) {
         this.heartbeat(
           `Ein ${this.operationName(this.state.rebalance)} von Position #${this.state.rebalance.oldTokenId} ist offen ` +
             `(Schritt: ${this.stepName(this.state.rebalance.step)}). ${this.hints.openInObserveMode}`,
@@ -747,6 +777,7 @@ export class Rebalancer {
     const manual = this.manualRequested;
     if (!position.mine) {
       // sent to another wallet (and maybe staked there): nothing here is the bot's to move any more
+      this.dropRequests(`Position #${position.tokenId} gehört nicht mehr zu diesem Wallet`);
       this.manualRequested = false;
       this.compoundRequested = false;
       this.stakeRequested = undefined;
@@ -758,6 +789,7 @@ export class Rebalancer {
       return;
     }
     if (position.liquidity === 0n) {
+      this.dropRequests(`Position #${position.tokenId} hat keine Liquidität mehr`);
       this.manualRequested = false;
       this.compoundRequested = false;
       this.stakeRequested = undefined;
@@ -772,6 +804,19 @@ export class Rebalancer {
     if (this.exitRequested) {
       await this.exit(position, meta, pool);
       return;
+    }
+    // asked for in the app: while one waits (for the end of the minimum stake time), nothing else starts
+    if (this.decreaseRequested) {
+      await this.decrease(position, meta, pool);
+      if (this.state.rebalance || this.decreaseRequested) return;
+    }
+    if (this.claimRequested) {
+      await this.claim(position, meta, pool);
+      if (this.state.rebalance || this.claimRequested) return;
+    }
+    if (this.increaseRequested) {
+      await this.increase(position, meta, pool);
+      if (this.state.rebalance || this.increaseRequested) return;
     }
     if (this.stakeRequested !== undefined) {
       await this.switchStake(position, meta, pool);
@@ -930,16 +975,118 @@ export class Rebalancer {
 
   /** Rebalance at the next check even if the position is in range. In test mode it shows the plan instead. */
   requestRebalance(): void {
-    if (this.state.rebalance) throw new Error(`Für diese Position läuft schon ein ${this.operationName(this.state.rebalance)}.`);
-    if (this.exitRequested) throw new Error('Die Position wird gerade aufgelöst.');
+    this.assertFree();
     this.manualRequested = true;
   }
 
   /** Compound at the next check, without waiting for the interval. */
   requestCompound(): void {
+    this.assertFree();
+    this.compoundRequested = true;
+  }
+
+  /**
+   * Pays tokens of the wallet into the position at the next check (raw units of the pool's tokens; one of them may be
+   * 0). It runs as a compound: the right part is swapped to the ratio of the range, open fees or rewards and the
+   * leftovers go in as well, the range stays. A position in an Aero gauge has to leave it for that (the gauge cannot
+   * add to a staked position): inside the minimum stake time the increase waits for its end, with `now` it goes on
+   * and the rewards earned since the stake are forfeited. Runs in the observe mode as well and above the gas limit.
+   */
+  requestIncrease(amount0: bigint, amount1: bigint, options: { now?: boolean } = {}): void {
+    this.assertFree();
+    if (amount0 < 0n || amount1 < 0n || (amount0 === 0n && amount1 === 0n)) throw new Error('Kein Betrag zum Einzahlen angegeben.');
+    this.wakeUp();
+    this.increaseRequested = { amount0, amount1, now: options.now ?? false };
+  }
+
+  /**
+   * Takes `share` percent (1 to 99) of the liquidity out at the next check, with all open fees; the position stays with
+   * the rest (100 % is an exit). `to` (a token of the pool): the other token is swapped into it in the pool; `zapTo`
+   * (another token, or "native"): the app swaps what was paid out into it afterwards (see takePayout). Staked in an
+   * Aero gauge the position leaves it and goes back in; inside the minimum stake time that waits, unless `now`.
+   */
+  requestDecrease(share: number, options: { to?: string; zapTo?: string; now?: boolean } = {}): void {
+    this.assertFree();
+    if (!(share >= 1 && share <= 99)) throw new Error('Der Anteil muss zwischen 1 und 99 % liegen; 100 % heißt Auflösen.');
+    this.wakeUp();
+    this.decreaseRequested = {
+      share,
+      to: options.to && getAddress(options.to),
+      zapTo: options.zapTo,
+      now: options.now ?? false,
+    };
+  }
+
+  /**
+   * Pays the open fees and rewards to the wallet at the next check, without paying them in again; the position stays
+   * as it is (staked stays staked). An Aero gauge forfeits the rewards when they are claimed inside the minimum stake
+   * time: the claim waits for its end. `zapTo`: the app swaps what was paid out into this token afterwards.
+   */
+  requestClaim(options: { zapTo?: string } = {}): void {
+    this.assertFree();
+    this.wakeUp();
+    this.claimRequested = { zapTo: options.zapTo };
+  }
+
+  /** Drops an increase, decrease or claim that waits (the button "Abbrechen" in the app). */
+  cancelRequest(): boolean {
+    const had = this.increaseRequested !== undefined || this.decreaseRequested !== undefined || this.claimRequested !== undefined;
+    this.increaseRequested = undefined;
+    this.decreaseRequested = undefined;
+    this.claimRequested = undefined;
+    this.requestNote = undefined;
+    return had;
+  }
+
+  /** An operation the user asked for in the app (increase, decrease, claim, exit) waits or runs. */
+  get userPending(): boolean {
+    return (
+      this.exitRequested !== undefined ||
+      this.increaseRequested !== undefined ||
+      this.decreaseRequested !== undefined ||
+      this.claimRequested !== undefined ||
+      (this.state.rebalance !== undefined && this.userOperation(this.state.rebalance))
+    );
+  }
+
+  /**
+   * What the last exit, decrease or claim paid out, if the user wants it swapped into another token (zap out): taken
+   * once by the app, which keeps it until the swap is done.
+   */
+  takePayout(): Payout | undefined {
+    const payout = this.state.payout;
+    if (!payout) return undefined;
+    this.state.payout = undefined;
+    this.save();
+    return payout;
+  }
+
+  /** Nothing else may be asked for while an operation runs or waits. */
+  private assertFree(): void {
     if (this.state.rebalance) throw new Error(`Für diese Position läuft schon ein ${this.operationName(this.state.rebalance)}.`);
     if (this.exitRequested) throw new Error('Die Position wird gerade aufgelöst.');
-    this.compoundRequested = true;
+    const waiting = this.increaseRequested ? 'Erhöhen' : this.decreaseRequested ? 'Verringern' : this.claimRequested ? 'Abholen' : undefined;
+    if (waiting) throw new Error(`Für diese Position wartet schon ein ${waiting}. Brich es zuerst ab.`);
+  }
+
+  /** A request of the user goes on after a stop for failures (it is the user's decision). */
+  private wakeUp(): void {
+    this.paused = undefined;
+    this.failures = 0;
+    this.requestNote = undefined;
+  }
+
+  /** Requests of the app that can no longer run (the position left the wallet or is empty): the user is told. */
+  private dropRequests(why: string): void {
+    const what = this.increaseRequested ? 'Erhöhen' : this.decreaseRequested ? 'Verringern' : this.claimRequested ? 'Abholen' : undefined;
+    if (!what) return;
+    this.cancelRequest();
+    this.out.warn(`${why}: das ${what} entfällt.`);
+  }
+
+  /** Asked for by the user (or a protection bot) in the app: runs in the observe mode and above the gas limit too. */
+  private userOperation(rb: RebalanceState): boolean {
+    return rb.kind === 'exit' || rb.kind === 'decrease' || rb.kind === 'claim' || rb.added0 !== undefined;
   }
 
   /**
@@ -947,8 +1094,7 @@ export class Rebalancer {
    * it (earns trading fees). It runs as a compound, so open fees or rewards and the leftovers go in as well.
    */
   requestStake(stake: boolean): void {
-    if (this.state.rebalance) throw new Error(`Für diese Position läuft schon ein ${this.operationName(this.state.rebalance)}.`);
-    if (this.exitRequested) throw new Error('Die Position wird gerade aufgelöst.');
+    this.assertFree();
     this.stakeRequested = stake;
   }
 
@@ -957,12 +1103,13 @@ export class Rebalancer {
    * swapped into the pool's tokens, and with `to` (one of the pool's tokens) the other token swapped into it. Runs
    * in the observe mode as well (the user or a protection bot of the app asked for it) and above the gas limit.
    */
-  requestExit(to?: string, reason?: string): void {
+  requestExit(to?: string, reason?: string, zapTo?: string): void {
     if (this.state.rebalance) throw new Error(`Für diese Position läuft schon ein ${this.operationName(this.state.rebalance)}. Danach lässt sie sich auflösen.`);
-    // a stop after failures must not keep the position open: the exit is the user's decision
-    this.paused = undefined;
-    this.failures = 0;
-    this.exitRequested = { to: to && getAddress(to), reason };
+    // a stop after failures must not keep the position open: the exit is the user's decision; it replaces a waiting
+    // increase, decrease or claim
+    this.cancelRequest();
+    this.wakeUp();
+    this.exitRequested = { to: to && getAddress(to), reason, zapTo };
   }
 
   /** An exit is asked for or runs. */
@@ -1045,7 +1192,7 @@ export class Rebalancer {
       pair: this.view && `${this.view.token0}/${this.view.token1}`,
       outOfRangeSince: this.state.outOfRangeSince,
       rebalance: rb && {
-        kind: rb.kind ?? 'rebalance',
+        kind: operationKind(rb),
         staking: rb.switchStake ? (rb.stakeAfter ? 'staken' : 'entstaken') : undefined,
         step: rb.step,
         stepName: this.stepName(rb.step),
@@ -1058,6 +1205,13 @@ export class Rebalancer {
       manualRequested: this.manualRequested,
       stakeRequested: this.stakeRequested,
       exitRequested: this.exitPending || undefined,
+      request: this.increaseRequested
+        ? { kind: 'increase', note: this.requestNote }
+        : this.decreaseRequested
+          ? { kind: 'decrease', note: this.requestNote }
+          : this.claimRequested
+            ? { kind: 'claim', note: this.requestNote }
+            : undefined,
       exited: this.state.exited,
       compound: {
         hours,
@@ -1251,9 +1405,10 @@ export class Rebalancer {
     position: PositionData,
     meta: PoolMeta,
     stakeAfter: boolean,
-    flags: { manual?: boolean; switchStake?: boolean },
+    flags: { manual?: boolean; switchStake?: boolean; added?: [bigint, bigint] },
   ): Promise<void> {
     const [balance0, balance1] = await this.balances(meta);
+    const [added0, added1] = flags.added ?? [0n, 0n];
     this.state.rebalance = {
       kind: 'compound',
       oldTokenId: position.tokenId.toString(),
@@ -1263,9 +1418,11 @@ export class Rebalancer {
       gauge: position.gauge,
       stakeAfter,
       step: position.staked ? 'unstake' : 'collect',
-      // leftovers of earlier rebalances go into the position as well
-      budget0: min(BigInt(this.state.leftover0), balance0).toString(),
-      budget1: min(BigInt(this.state.leftover1), balance1).toString(),
+      // leftovers of earlier rebalances go into the position as well (an increase adds tokens of the wallet)
+      budget0: min(BigInt(this.state.leftover0) + added0, balance0).toString(),
+      budget1: min(BigInt(this.state.leftover1) + added1, balance1).toString(),
+      added0: flags.added ? added0.toString() : undefined,
+      added1: flags.added ? added1.toString() : undefined,
       tickLower: position.tickLower,
       tickUpper: position.tickUpper,
       manual: flags.manual || undefined,
@@ -1356,6 +1513,7 @@ export class Rebalancer {
     this.state.rebalance = {
       kind: 'exit',
       exitTo: target?.address,
+      zapTo: target ? undefined : request.zapTo,
       exitReason: request.reason,
       oldTokenId: position.tokenId.toString(),
       startedAt: Date.now(),
@@ -1377,10 +1535,358 @@ export class Rebalancer {
       `🚪 Löse Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) auf` +
         (request.reason ? ` (${request.reason})` : '') +
         `: ${position.staked ? (this.farming ? 'aus der Farm, ' : 'aus dem Gauge, ') : ''}Liquidität und Erträge abziehen` +
-        (other ? `, dann ${other.symbol} in ${target!.symbol} tauschen.` : '; beide Token bleiben im Wallet.') +
+        (other
+          ? `, dann ${other.symbol} in ${target!.symbol} tauschen.`
+          : request.zapTo
+            ? ', dann alles in den gewählten Token tauschen.'
+            : '; beide Token bleiben im Wallet.') +
         ` ${this.describeRange(meta, pool, position.tickLower, position.tickUpper)}.`,
     );
     await this.runRebalance();
+  }
+
+  /**
+   * Inside the minimum stake time of an Aero gauge: true (and the user is told what it waits for) if `what` has to
+   * wait for its end, false if it may go on (no window, past it, or `now`: then the forfeit is warned about).
+   */
+  private async waitsForStakeTime(position: PositionData, what: string, now: boolean): Promise<boolean> {
+    if (!position.staked || this.farming) return false;
+    const window = await this.penaltyWindow(position);
+    if (!window || window.blocksLeft === 0n) return false;
+    const reward = this.view?.rewardSymbol ?? this.rewardSymbol();
+    if (now) {
+      this.out.warn(
+        `Die Mindest-Stakezeit des Gauges läuft noch bis Block ${window.endBlock}: die seit dem Staken verdienten ` +
+          `${reward}-Rewards${this.forfeitText(position)} verfallen beim ${what}.`,
+      );
+      return false;
+    }
+    const timing = await this.stakeTiming(window, Date.now()).catch(() => undefined);
+    const until = timing?.leftSeconds === undefined ? `Block ${window.endBlock}` : `ca. ${clockTime(Date.now() + timing.leftSeconds * 1000)}`;
+    this.requestNote = `wartet auf das Ende der Mindest-Stakezeit (bis ${until}), sonst verfallen die ${reward}-Rewards`;
+    this.throttledLog(`${what} von Position #${position.tokenId} ${this.requestNote}.`, `request-wait-${what}`);
+    return true;
+  }
+
+  /** Starts an increase asked for in the app (see requestIncrease). */
+  private async increase(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {
+    const request = this.increaseRequested!;
+    if (await this.waitsForStakeTime(position, 'Erhöhen', request.now)) return;
+    const [balance0, balance1] = await this.balances(meta);
+    // the leftovers of the position are its own already; the wallet may hold less by now (sent, swapped)
+    const free0 = max0(balance0 - min(BigInt(this.state.leftover0), balance0));
+    const free1 = max0(balance1 - min(BigInt(this.state.leftover1), balance1));
+    const add0 = min(request.amount0, free0);
+    const add1 = min(request.amount1, free1);
+    this.increaseRequested = undefined;
+    this.requestNote = undefined;
+    this.manualRequested = false;
+    this.compoundRequested = false;
+    this.stakeRequested = undefined;
+    if (add0 === 0n && add1 === 0n) {
+      this.out.warn(
+        `Erhöhen abgebrochen: im Wallet liegt kein ${meta.token0.symbol} und kein ${meta.token1.symbol} mehr dafür ` +
+          '(außer dem Rest, der schon zur Position gehört).',
+      );
+      return;
+    }
+    await this.beginCompound(position, meta, position.staked, { manual: true, added: [add0, add1] });
+    // profit and loss: the tokens paid in are no gain of the position
+    await this.recordPoolPayout(meta, -add0, -add1, pool);
+    this.save();
+    const inRange = isInRange(pool.tick, position.tickLower, position.tickUpper);
+    const parts = [add0 > 0n ? this.fmt(add0, meta.token0) : undefined, add1 > 0n ? this.fmt(add1, meta.token1) : undefined].filter(Boolean);
+    await this.out.notify(
+      `➕ Erhöhe Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}): ${parts.join(' und ')} ` +
+        (inRange
+          ? 'werden passend getauscht und eingezahlt, '
+          : 'gehen hinein, soweit sie passen (der Preis ist außerhalb der Range, der Rest bleibt für den nächsten Rebalance), ') +
+        `dazu offene Erträge und der Rest im Wallet. ${this.describeRange(meta, pool, position.tickLower, position.tickUpper)}.`,
+    );
+    await this.runRebalance();
+  }
+
+  /** Starts a decrease asked for in the app (see requestDecrease). */
+  private async decrease(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {
+    const request = this.decreaseRequested!;
+    const target = request.to ? [meta.token0, meta.token1].find((token) => token.address.toLowerCase() === request.to!.toLowerCase()) : undefined;
+    if (request.to && !target) {
+      this.decreaseRequested = undefined;
+      this.out.warn(`Verringern abgebrochen: ${request.to} ist kein Token des Pools ${meta.token0.symbol}/${meta.token1.symbol}.`);
+      return;
+    }
+    if (await this.waitsForStakeTime(position, 'Verringern', request.now)) return;
+    this.decreaseRequested = undefined;
+    this.requestNote = undefined;
+    this.manualRequested = false;
+    this.compoundRequested = false;
+    this.stakeRequested = undefined;
+    // an Aero gauge cannot take liquidity out of a staked position: out of it and back in. A farmed position stays in
+    // its farm (the farming center follows a change of the liquidity).
+    const viaGauge = position.staked && !this.farming;
+    const share = Math.min(99, Math.max(1, Math.round(request.share)));
+    this.state.rebalance = {
+      kind: 'decrease',
+      share,
+      exitTo: target?.address,
+      zapTo: target ? undefined : request.zapTo,
+      oldTokenId: position.tokenId.toString(),
+      newTokenId: position.tokenId.toString(),
+      startedAt: Date.now(),
+      pool: position.pool,
+      gauge: position.gauge,
+      stakeAfter: viaGauge,
+      step: viaGauge ? 'unstake' : 'withdraw',
+      budget0: '0',
+      budget1: '0',
+      tickLower: position.tickLower,
+      tickUpper: position.tickUpper,
+      manual: true,
+    };
+    this.failures = 0;
+    this.noAnswer = 0;
+    this.save();
+    const other = target && (target === meta.token0 ? meta.token1 : meta.token0);
+    await this.out.notify(
+      `➖ Verringere Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) um ${share} %: ` +
+        `${viaGauge ? 'aus dem Gauge, ' : ''}${share} % der Liquidität und alle offenen Gebühren abziehen` +
+        (other
+          ? `, dann ${other.symbol} in ${target!.symbol} tauschen`
+          : request.zapTo
+            ? ', dann in den gewählten Token tauschen'
+            : '; beide Token gehen in dein Wallet') +
+        (viaGauge ? ', die Position wieder staken' : '') +
+        `. ${this.describeRange(meta, pool, position.tickLower, position.tickUpper)}.`,
+    );
+    await this.runRebalance();
+  }
+
+  /** Starts a claim asked for in the app (see requestClaim). */
+  private async claim(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {
+    const request = this.claimRequested!;
+    const view = this.view!;
+    if (view.earningsUnknown) {
+      this.requestNote = 'die Erträge ließen sich gerade nicht lesen, nächster Versuch beim nächsten Durchlauf';
+      this.throttledLog(`Abholen: ${this.requestNote}.`, 'claim-unknown');
+      return;
+    }
+    // claiming inside the minimum stake time of an Aero gauge forfeits the rewards: never worth it
+    if (await this.waitsForStakeTime(position, 'Abholen', false)) return;
+    this.claimRequested = undefined;
+    this.requestNote = undefined;
+    const reward = view.rewardSymbol ?? this.rewardSymbol();
+    const rewards = view.rewards ?? 0;
+    // in an Aero gauge only the gauge pays (the fees of a staked position go to the voters)
+    const inGauge = position.staked && !this.farming;
+    const fees = !inGauge && (view.fees0 > 0 || view.fees1 > 0);
+    if (!(rewards > 0) && !fees) {
+      this.out.warn(`Position #${position.tokenId} hat gerade keine offenen Erträge zum Abholen.`);
+      return;
+    }
+    this.manualRequested = false;
+    this.compoundRequested = false;
+    this.stakeRequested = undefined;
+    this.state.rebalance = {
+      kind: 'claim',
+      zapTo: request.zapTo,
+      oldTokenId: position.tokenId.toString(),
+      newTokenId: position.tokenId.toString(),
+      startedAt: Date.now(),
+      pool: position.pool,
+      gauge: position.gauge,
+      stakeAfter: false,
+      step: 'claim',
+      budget0: '0',
+      budget1: '0',
+      tickLower: position.tickLower,
+      tickUpper: position.tickUpper,
+      manual: true,
+    };
+    this.failures = 0;
+    this.noAnswer = 0;
+    this.save();
+    const what = [
+      rewards > 0 ? `${formatTokens(rewards)} ${reward}` : undefined,
+      fees ? `Gebühren ${formatTokens(view.fees0)} ${meta.token0.symbol} und ${formatTokens(view.fees1)} ${meta.token1.symbol}` : undefined,
+    ].filter(Boolean);
+    await this.out.notify(
+      `💰 Hole die Erträge von Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) ab: ${what.join(', ')}` +
+        (request.zapTo ? ', danach in den gewählten Token tauschen.' : '; sie gehen so in dein Wallet.') +
+        (position.staked ? ` Die Position bleibt ${this.farming ? 'in der Farm' : 'gestaked'}.` : ''),
+    );
+    await this.runRebalance();
+  }
+
+  /**
+   * Claim: the gauge pays the rewards of the staked position (claimEmissions at Aero's gauges, getReward at up.), a
+   * farm its rewards (collectRewards and claimReward at the farming center, the position stays farmed), the position
+   * manager the fees (and Pharaoh's rewards). The farm goes first, then the fees, each in its own transaction.
+   */
+  private async stepClaim(rb: RebalanceState): Promise<void> {
+    const tokenId = BigInt(rb.oldTokenId);
+    const holder = await this.holderOf(tokenId);
+    if (!this.farming && rb.gauge !== ZeroAddress && holder === rb.gauge) {
+      if (!(await this.stakedForMe(rb.gauge, tokenId))) {
+        await this.abortIfGone(rb, tokenId, holder, true);
+        return;
+      }
+      const data = this.dex.classicGauges
+        ? classicGaugeIface.encodeFunctionData('getReward', [tokenId])
+        : gaugeIface.encodeFunctionData('claimEmissions', [this.account, this.account, [tokenId]]);
+      const receipt = await this.send(rb, 'claim', `${this.rewardSymbol()}-Rewards abholen (die Position bleibt gestaked)`, {
+        to: rb.gauge,
+        data,
+      });
+      await this.complete(rb, 'claim', receipt);
+      return;
+    }
+    if (await this.abortIfGone(rb, tokenId, holder)) return;
+    if (this.farming && !rb.claimedFarm) {
+      const blockTag = this.chain.readTag;
+      const key = (await this.farming.isFarmed(tokenId, blockTag)) ? await this.farming.farmedKey(tokenId, blockTag) : undefined;
+      if (key) {
+        // a claim pays the bonus token of the farm as well (nothing is reinvested)
+        const receipt = await this.send(rb, 'claim', `${this.rewardSymbol()}-Rewards abholen (die Position bleibt in der Farm)`, {
+          to: this.farming.center,
+          data: this.farming.collectData(key, tokenId, this.account, claimTokens(key, true)),
+        });
+        await this.complete(rb, 'claim', receipt);
+        return;
+      }
+      rb.claimedFarm = true;
+      this.save();
+    }
+    if (this.v4) {
+      // a change of 0 liquidity pays out the fees
+      const meta = await this.poolMeta(rb.pool);
+      const data = withdrawData({
+        tokenId,
+        liquidity: 0n,
+        amount0Min: 0n,
+        amount1Min: 0n,
+        key: meta.v4!,
+        weth: this.v4.weth,
+        deadline: await this.deadline(),
+      });
+      const receipt = await this.send(rb, 'claim', 'Gebühren abholen', { to: this.cfg.positionManager, data });
+      await this.complete(rb, 'claim', receipt);
+      return;
+    }
+    const claim = await this.claimCall(rb.pool, tokenId);
+    if (!claim && (await this.nothingToCollect(tokenId))) {
+      await this.finishPayout(rb, rb.stakeAfter);
+      return;
+    }
+    const collect = npmIface.encodeFunctionData('collect', [
+      { tokenId, recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
+    ]);
+    const receipt = await this.send(rb, 'claim', claim ? `Gebühren und ${this.dex.positionRewards!.symbol}-Rewards abholen` : 'Gebühren abholen', {
+      to: this.cfg.positionManager,
+      data: claim ? npmIface.encodeFunctionData('multicall', [[collect, claim]]) : collect,
+    });
+    await this.complete(rb, 'claim', receipt);
+  }
+
+  /** After the swap of an exit or a decrease (or none): the exit ends, a decrease puts the position back into its gauge. */
+  private async afterPayoutSwap(rb: RebalanceState): Promise<void> {
+    if (rb.kind === 'exit') {
+      await this.finishExit(rb);
+      return;
+    }
+    if (rb.stakeAfter) {
+      rb.step = 'stake';
+      this.save();
+      return;
+    }
+    await this.finishPayout(rb, false);
+  }
+
+  /**
+   * A decrease or a claim is done: what it paid out (the budget) is the wallet's own now, not leftovers of the bot.
+   * Profit and loss count it as paid out; with `zapTo` the app swaps it into that token (takePayout).
+   */
+  private async finishPayout(rb: RebalanceState, staked: boolean): Promise<void> {
+    const meta = await this.poolMeta(rb.pool);
+    const [balance0, balance1] = await this.balances(meta);
+    const got0 = min(BigInt(rb.budget0), balance0);
+    const got1 = min(BigInt(rb.budget1), balance1);
+    const kind = rb.kind === 'claim' ? ('claim' as const) : ('decrease' as const);
+    await this.recordPoolPayout(meta, got0, got1);
+    const reward = rb.rewardKept && rb.rewardToken ? await this.tokenInfo(getAddress(rb.rewardToken)).catch(() => undefined) : undefined;
+    const now = Date.now();
+    this.state.history = [
+      ...this.state.history,
+      {
+        kind,
+        at: now,
+        oldTokenId: rb.oldTokenId,
+        newTokenId: rb.oldTokenId,
+        tickLower: rb.tickLower ?? 0,
+        tickUpper: rb.tickUpper ?? 0,
+        manual: true,
+      },
+    ].slice(-100);
+    this.state.rebalance = undefined;
+    this.state.payout = this.payoutOf(rb, kind, meta, got0, got1, reward);
+    this.save();
+    await this.readNewPosition();
+    const parts = [
+      got0 > 0n ? this.fmt(got0, meta.token0) : undefined,
+      got1 > 0n ? this.fmt(got1, meta.token1) : undefined,
+      reward ? this.fmt(BigInt(rb.rewardKept!), reward) : undefined,
+    ].filter(Boolean);
+    const paid = parts.length ? `In dein Wallet: ${parts.join(', ')}.` : 'Es kam nichts heraus.';
+    await this.out.notify(
+      kind === 'claim'
+        ? `✅ Erträge von Position #${rb.oldTokenId} abgeholt. ${paid}` + (this.state.payout ? ' Die App tauscht sie gleich in den gewählten Token.' : '')
+        : `✅ Position #${rb.oldTokenId} ist um ${rb.share} % verringert${staked ? ' und wieder gestaked' : ''}. ${paid}` +
+            (this.state.payout ? ' Die App tauscht das gleich in den gewählten Token.' : ''),
+    );
+  }
+
+  /** What an exit, decrease or claim paid out, for the swap into `zapTo` (undefined without zapTo or without tokens). */
+  private payoutOf(
+    rb: RebalanceState,
+    kind: Payout['kind'],
+    meta: PoolMeta,
+    got0: bigint,
+    got1: bigint,
+    reward: TokenInfo | undefined,
+  ): Payout | undefined {
+    if (!rb.zapTo) return undefined;
+    const tokens: Payout['tokens'] = [];
+    const add = (token: TokenInfo, amount: bigint) => {
+      if (amount <= 0n) return;
+      const known = tokens.find((entry) => entry.address === token.address);
+      if (known) known.amount = (BigInt(known.amount) + amount).toString();
+      else tokens.push({ address: token.address, symbol: token.symbol, decimals: token.decimals, amount: amount.toString() });
+    };
+    add(meta.token0, got0);
+    add(meta.token1, got1);
+    if (reward && rb.rewardKept) add(reward, BigInt(rb.rewardKept));
+    return tokens.length ? { at: Date.now(), kind, zapTo: rb.zapTo, tokens } : undefined;
+  }
+
+  /**
+   * Profit and loss: tokens of the pool that leave the position for the wallet (positive amounts) or come into it from
+   * the wallet (negative), valued in the unit of the statistics. Without a price the value is not booked.
+   */
+  private async recordPoolPayout(meta: PoolMeta, amount0: bigint, amount1: bigint, pool?: PoolView): Promise<void> {
+    const stats = this.state.stats;
+    if (!stats || (amount0 === 0n && amount1 === 0n)) return;
+    const human0 = Number(formatUnits(amount0, meta.token0.decimals));
+    const human1 = Number(formatUnits(amount1, meta.token1.decimals));
+    if (stats.unit === 'USD') {
+      const [usd0, usd1] = await Promise.all([
+        this.oracle!.usd(meta.token0.address).catch(() => undefined),
+        this.oracle!.usd(meta.token1.address).catch(() => undefined),
+      ]);
+      if (usd0 !== undefined && usd1 !== undefined) stats.payout += human0 * usd0 + human1 * usd1;
+      return;
+    }
+    const now = pool ?? (await this.readPool(meta.address).catch(() => undefined));
+    if (!now) return;
+    stats.payout += human0 * humanPrice(sqrtPriceX96ToNumber(now.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals) + human1;
   }
 
   /**
@@ -1391,7 +1897,7 @@ export class Rebalancer {
     const meta = await this.poolMeta(rb.pool);
     const target = rb.exitTo?.toLowerCase();
     if (!target) {
-      await this.finishExit(rb);
+      await this.afterPayoutSwap(rb);
       return;
     }
     const zeroForOne = target === meta.token1.address.toLowerCase();
@@ -1400,13 +1906,13 @@ export class Rebalancer {
     const [balance0, balance1] = await this.balances(meta);
     const amountIn = zeroForOne ? min(BigInt(rb.budget0), balance0) : min(BigInt(rb.budget1), balance1);
     if (amountIn === 0n) {
-      await this.finishExit(rb);
+      await this.afterPayoutSwap(rb);
       return;
     }
     const worth = await this.leftoverWorth(meta, zeroForOne ? amountIn : 0n, zeroForOne ? 0n : amountIn, EXIT_SWAP_GAS);
     if (worth && worth.value < 2 * worth.gas) {
       this.out.log(`${this.fmt(amountIn, tokenIn)} sind weniger wert als das Gas eines Tauschs: sie bleiben im Wallet.`);
-      await this.finishExit(rb);
+      await this.afterPayoutSwap(rb);
       return;
     }
     const pool = await this.readPool(rb.pool);
@@ -1437,7 +1943,7 @@ export class Rebalancer {
           (loss === undefined ? '' : ` (${loss.toLocaleString('de-DE', { maximumFractionDigits: 2 })} % unter dem Preis)`) +
           `. ${tokenIn.symbol} bleibt im Wallet; im Reiter Swap findet die App den besten Weg über alle DEXe.`,
       );
-      await this.finishExit(rb);
+      await this.afterPayoutSwap(rb);
       return;
     }
     await this.ensureSpender(rb, tokenIn, this.cfg.swapRouter, amountIn, 'Router');
@@ -1480,16 +1986,23 @@ export class Rebalancer {
         manual: true,
       },
     ].slice(-100);
+    const reward = rb.rewardKept && rb.rewardToken ? await this.tokenInfo(getAddress(rb.rewardToken)).catch(() => undefined) : undefined;
     this.state.rebalance = undefined;
     this.state.leftover0 = '0';
     this.state.leftover1 = '0';
     this.state.outOfRangeSince = undefined;
     this.state.exited = { at: now, reason: rb.exitReason };
+    this.state.payout = this.payoutOf(rb, 'exit', meta, got0, got1, reward);
     this.save();
-    const parts = [got0 > 0n ? this.fmt(got0, meta.token0) : undefined, got1 > 0n ? this.fmt(got1, meta.token1) : undefined].filter(Boolean);
+    const parts = [
+      got0 > 0n ? this.fmt(got0, meta.token0) : undefined,
+      got1 > 0n ? this.fmt(got1, meta.token1) : undefined,
+      reward ? this.fmt(BigInt(rb.rewardKept!), reward) : undefined,
+    ].filter(Boolean);
     await this.out.notify(
       `✅ Position #${rb.oldTokenId} (${meta.token0.symbol}/${meta.token1.symbol}) ist aufgelöst. ` +
-        (parts.length ? `In deinem Wallet: ${parts.join(' und ')}.` : 'Nichts übrig.') +
+        (parts.length ? `In deinem Wallet: ${parts.join(', ')}.` : 'Nichts übrig.') +
+        (this.state.payout ? ' Die App tauscht das gleich in den gewählten Token.' : '') +
         ' Der Bot verwaltet sie nicht mehr, die App nimmt sie gleich aus der Liste.',
     );
   }
@@ -1526,8 +2039,8 @@ export class Rebalancer {
           if (!(await this.settlePending(rb))) return;
           continue;
         }
-        // an exit protects the money: it does not wait for gas below the limit
-        if (rb.kind !== 'exit' && !(await this.gasAcceptable())) return;
+        // what the user asked for (an exit protects the money) does not wait for gas below the limit
+        if (!this.userOperation(rb) && !(await this.gasAcceptable())) return;
         // the next step reads what the last transaction changed: an RPC that lags behind is waited for first
         await this.chain.caughtUp();
         switch (rb.step) {
@@ -1554,6 +2067,9 @@ export class Rebalancer {
             break;
           case 'stake':
             await this.stepStake(rb);
+            break;
+          case 'claim':
+            await this.stepClaim(rb);
             break;
         }
         this.failures = 0;
@@ -1669,8 +2185,10 @@ export class Rebalancer {
     }
     const deadline = await this.deadline();
     const calls: string[] = [];
-    if (liquidity > 0n) {
-      const simulated = { tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline };
+    // a decrease takes its share of the liquidity (basis points), everything else all of it
+    const remove = rb.kind === 'decrease' ? (liquidity * BigInt(Math.round((rb.share ?? 0) * 100))) / 10_000n : liquidity;
+    if (remove > 0n) {
+      const simulated = { tokenId, liquidity: remove, amount0Min: 0n, amount1Min: 0n, deadline };
       const [expected, pool] = await Promise.all([
         this.simulate(
           () => this.npm.decreaseLiquidity.staticCall(simulated, { from: this.account }) as Promise<{ amount0: bigint; amount1: bigint }>,
@@ -1678,10 +2196,10 @@ export class Rebalancer {
         ),
         this.readPool(rb.pool),
       ]);
-      const mins = this.withdrawMins(expected, liquidity, pool, Number(position.tickLower), Number(position.tickUpper));
+      const mins = this.withdrawMins(expected, remove, pool, Number(position.tickLower), Number(position.tickUpper));
       calls.push(
         npmIface.encodeFunctionData('decreaseLiquidity', [
-          { tokenId, liquidity, amount0Min: mins.amount0, amount1Min: mins.amount1, deadline },
+          { tokenId, liquidity: remove, amount0Min: mins.amount0, amount1Min: mins.amount1, deadline },
         ]),
       );
     }
@@ -1690,12 +2208,14 @@ export class Rebalancer {
         { tokenId, recipient: this.account, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 },
       ]),
     );
-    // Pharaoh: the position's rewards come with it (the old position stays as an empty NFT, so nothing is lost)
-    const claim = await this.claimCall(rb.pool, tokenId);
+    // Pharaoh: the position's rewards come with it (the old position stays as an empty NFT, so nothing is lost); a
+    // decrease leaves them on the position that stays
+    const claim = rb.kind === 'decrease' ? undefined : await this.claimCall(rb.pool, tokenId);
     if (claim) calls.push(claim);
+    const what = rb.kind === 'decrease' ? `${rb.share} % der Liquidität abziehen` : 'Liquidität abziehen';
     const label = claim
-      ? `Liquidität abziehen, Gebühren und ${this.dex.positionRewards!.symbol}-Rewards einsammeln`
-      : 'Liquidität abziehen und Gebühren einsammeln';
+      ? `${what}, Gebühren und ${this.dex.positionRewards!.symbol}-Rewards einsammeln`
+      : `${what} und Gebühren einsammeln`;
     const receipt = await this.send(rb, 'withdraw', label, {
       to: this.cfg.positionManager,
       data: npmIface.encodeFunctionData('multicall', [calls]),
@@ -1720,24 +2240,28 @@ export class Rebalancer {
     }
     const meta = await this.poolMeta(rb.pool);
     const pool = await this.readPool(rb.pool);
+    // a decrease takes its share of the liquidity (basis points), everything else all of it
+    const remove =
+      rb.kind === 'decrease' ? (position.liquidity * BigInt(Math.round((rb.share ?? 0) * 100))) / 10_000n : position.liquidity;
     const expected = amountsForLiquidityExact(
-      position.liquidity,
+      remove,
       pool.sqrtPriceX96,
       sqrtPriceX96AtTick(position.tickLower),
       sqrtPriceX96AtTick(position.tickUpper),
       false,
     );
-    const mins = this.withdrawMins(expected, position.liquidity, pool, position.tickLower, position.tickUpper);
+    const mins = this.withdrawMins(expected, remove, pool, position.tickLower, position.tickUpper);
     const data = withdrawData({
       tokenId,
-      liquidity: position.liquidity,
+      liquidity: remove,
       amount0Min: mins.amount0,
       amount1Min: mins.amount1,
       key: meta.v4!,
       weth: v4.weth,
       deadline: await this.deadline(),
     });
-    const receipt = await this.send(rb, 'withdraw', 'Liquidität abziehen und Gebühren einsammeln', { to: this.cfg.positionManager, data });
+    const label = rb.kind === 'decrease' ? `${rb.share} % der Liquidität abziehen und Gebühren einsammeln` : 'Liquidität abziehen und Gebühren einsammeln';
+    const receipt = await this.send(rb, 'withdraw', label, { to: this.cfg.positionManager, data });
     await this.complete(rb, 'withdraw', receipt);
   }
 
@@ -1793,6 +2317,15 @@ export class Rebalancer {
       blockTag: this.chain.readTag,
     });
     const amount = min(BigInt(rb.rewardAmount ?? '0'), balance);
+    if (rb.zapTo && amount > 0n) {
+      // the app swaps the whole payout into the chosen token: a swap into the pool's tokens first would be one too many
+      await this.recordPayout(reward, amount);
+      rb.rewardKept = (BigInt(rb.rewardKept ?? '0') + amount).toString();
+      rb.rewardAmount = undefined;
+      rb.step = 'swap';
+      this.save();
+      return;
+    }
     const route = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
     if (!route) {
       if (amount > 0n) {
@@ -1824,7 +2357,7 @@ export class Rebalancer {
   }
 
   private async stepSwap(rb: RebalanceState): Promise<void> {
-    if (rb.kind === 'exit') {
+    if (rb.kind === 'exit' || rb.kind === 'decrease') {
       await this.stepExitSwap(rb);
       return;
     }
@@ -2277,8 +2810,16 @@ export class Rebalancer {
         const balances = await this.balances(meta);
         rb.pendingTx = undefined;
         if (this.dex.positionRewards) await this.takeRewards(rb, receipt, token0, token1);
-        this.addWithdrawn(rb, got0, got1, balances);
         this.out.log(`Abgezogen: ${this.fmt(got0, meta.token0)} und ${this.fmt(got1, meta.token1)}`);
+        if (rb.kind === 'decrease') {
+          // the payout of a decrease is what came out; the leftovers stay the position's own
+          rb.budget0 = min(BigInt(rb.budget0) + got0, balances[0]).toString();
+          rb.budget1 = min(BigInt(rb.budget1) + got1, balances[1]).toString();
+          rb.step = rb.rewardAmount ? 'swapReward' : 'swap';
+          this.save();
+          return;
+        }
+        this.addWithdrawn(rb, got0, got1, balances);
         return;
       }
       case 'collect': {
@@ -2309,9 +2850,9 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         rb.budget0 = max0(BigInt(rb.budget0) + delta0).toString();
         rb.budget1 = max0(BigInt(rb.budget1) + delta1).toString();
-        if (rb.kind === 'exit') {
+        if (rb.kind === 'exit' || rb.kind === 'decrease') {
           this.out.log(`Getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
-          await this.finishExit(rb);
+          await this.afterPayoutSwap(rb);
           return;
         }
         // a top-up pays into the position minted just before, it never mints another one
@@ -2350,6 +2891,31 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         await this.finish(rb, true);
         return;
+      case 'claim': {
+        rb.pendingTx = undefined;
+        // the claim spends none of the pool's tokens: all that came in is paid out (fees, a reward in a pool token)
+        const got0 = max0(netTokenFlow(receipt, token0, this.account));
+        const got1 = max0(netTokenFlow(receipt, token1, this.account));
+        rb.budget0 = (BigInt(rb.budget0) + got0).toString();
+        rb.budget1 = (BigInt(rb.budget1) + got1).toString();
+        for (const [token, amount] of incomingTransfers(receipt, this.account, [])) {
+          if (amount === 0n || token === token0 || token === token1) continue;
+          const info = await this.tokenInfo(token);
+          rb.rewardToken = token;
+          rb.rewardKept = (BigInt(rb.rewardKept ?? '0') + amount).toString();
+          this.state.rewardToken ??= token;
+          await this.recordPayout(info, amount);
+          this.out.log(`${info.symbol}-Rewards erhalten: ${this.fmt(amount, info)}`);
+        }
+        if (got0 > 0n || got1 > 0n) this.out.log(`Erhalten: ${this.fmt(got0, meta.token0)} und ${this.fmt(got1, meta.token1)}`);
+        if (this.farming && !rb.claimedFarm) {
+          // the farm paid: the fees at the position manager come next
+          rb.claimedFarm = true;
+          break;
+        }
+        await this.finishPayout(rb, rb.stakeAfter);
+        return;
+      }
     }
     this.save();
   }
@@ -2469,13 +3035,18 @@ export class Rebalancer {
   }
 
   private async finish(rb: RebalanceState, staked: boolean): Promise<void> {
+    if (rb.kind === 'decrease' || rb.kind === 'claim') {
+      await this.finishPayout(rb, staked);
+      return;
+    }
     const meta = await this.poolMeta(rb.pool);
     const newTokenId = rb.newTokenId!;
     const now = Date.now();
+    const increase = rb.added0 !== undefined;
     this.state.history = [
       ...this.state.history,
       {
-        kind: rb.kind,
+        kind: increase ? ('increase' as const) : rb.kind,
         at: now,
         oldTokenId: rb.oldTokenId,
         newTokenId,
@@ -2510,6 +3081,10 @@ export class Rebalancer {
       );
       return;
     }
+    if (increase) {
+      await this.out.notify(`✅ Position #${newTokenId}${staked ? ' (gestaked)' : ''} ist erhöht. Rest im Wallet: ${rest}.`);
+      return;
+    }
     if (rb.kind === 'compound') {
       await this.out.notify(
         `✅ Compound fertig: Position #${newTokenId}${staked ? ' (gestaked)' : ''} ist aufgestockt. ` +
@@ -2532,7 +3107,7 @@ export class Rebalancer {
     const rb = this.state.rebalance;
     if (!(error instanceof PositionGoneError) || !rb) throw error;
     const withdrawn = rb.step !== 'unstake' && (rb.step !== 'withdraw' || rb.pendingTx?.kind === 'withdraw');
-    if (rb.kind !== 'compound' && withdrawn) {
+    if ((rb.kind === undefined || rb.kind === 'exit') && withdrawn) {
       this.out.log(`Position #${rb.oldTokenId} gibt es nicht mehr (auf aero.xyz aufgelöst). Der Rebalance braucht sie nicht mehr.`);
       return {
         tokenId: BigInt(rb.oldTokenId),
@@ -4229,8 +4804,7 @@ export class Rebalancer {
 
   private operationName(rb: RebalanceState): string {
     if (rb.switchStake) return 'Stake-Wechsel';
-    if (rb.kind === 'exit') return 'Auflösen';
-    return rb.kind === 'compound' ? 'Compound' : 'Rebalance';
+    return OPERATION_NAMES[operationKind(rb)];
   }
 
   private describeRange(meta: PoolMeta, pool: PoolView, tickLower: number, tickUpper: number): string {
@@ -4275,6 +4849,21 @@ export class Rebalancer {
       throw new SaveError(error);
     }
   }
+}
+
+const OPERATION_NAMES: Record<OperationKind, string> = {
+  rebalance: 'Rebalance',
+  compound: 'Compound',
+  exit: 'Auflösen',
+  increase: 'Erhöhen',
+  decrease: 'Verringern',
+  claim: 'Abholen',
+};
+
+/** Kind of an open operation as the app shows it (an increase is stored as a compound with added tokens). */
+function operationKind(rb: { kind?: RebalanceState['kind']; added0?: string }): OperationKind {
+  if (rb.kind === 'compound' && rb.added0 !== undefined) return 'increase';
+  return rb.kind ?? 'rebalance';
 }
 
 /**

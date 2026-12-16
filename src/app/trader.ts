@@ -1427,7 +1427,41 @@ export class Trader {
     return hashes;
   }
 
-  /** Wrapped gas coin of the chain (WETH), if the app knows it and it exists there. */
+  /**
+   * The wrapped gas coin of the chain (WETH, WBNB, WAVAX …) as the pools hold it; undefined if the app knows none.
+   * A pool with WETH takes the gas coin only wrapped: wrapNative and unwrapNative convert 1:1, without a swap.
+   */
+  wrappedGasToken(chainId: string): Promise<TokenRef | undefined> {
+    return this.wrappedGas(chainId);
+  }
+
+  /** Wraps `amount` of the gas coin (ETH → WETH), inside the send lock of the chain; returns the hash. */
+  async wrapNative(chainId: string, amount: bigint, progress: Progress): Promise<string> {
+    const weth = await this.wrappedGas(chainId);
+    if (!weth) throw new TradeError(`Auf ${chainLabel(chainId)} kennt die App den verpackten Gas-Coin nicht.`);
+    const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+    return this.wallet.requireEngine().sendLock(chainId).run(async () => {
+      progress(`${formatAmount(amount, 18)} ${gasSymbol} in ${weth.symbol} umwandeln …`);
+      return this.send(chainId, weth.address, weth9.encodeFunctionData('deposit'), amount);
+    });
+  }
+
+  /** Unwraps `amount` of the wrapped gas coin (WETH → ETH), inside the send lock of the chain; returns the hash. */
+  async unwrapNative(chainId: string, amount: bigint, progress: Progress): Promise<string> {
+    const weth = await this.wrappedGas(chainId);
+    if (!weth) throw new TradeError(`Auf ${chainLabel(chainId)} kennt die App den verpackten Gas-Coin nicht.`);
+    const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+    return this.wallet.requireEngine().sendLock(chainId).run(async () => {
+      progress(`${formatAmount(amount, weth.decimals)} ${weth.symbol} in ${gasSymbol} umwandeln …`);
+      return this.send(chainId, weth.address, weth9.encodeFunctionData('withdraw', [amount]));
+    });
+  }
+
+  /** What the wallet holds of a token (at the block of its last transaction while that is recent). */
+  walletBalance(chainId: string, token: string): Promise<bigint> {
+    return this.balanceOf(chainId, getAddress(token), this.wallet.requireEngine().address);
+  }
+
   private async wrappedGas(chainId: string): Promise<TokenRef | undefined> {
     const oracle = await this.wallet.oracle(chainId);
     const address = oracle?.gasWethAddress ?? knownWeth(chainId);

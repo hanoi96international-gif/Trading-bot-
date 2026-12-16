@@ -1,4 +1,4 @@
-export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake';
+export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake' | 'claim';
 export type TxKind = Step | 'approve';
 
 /** A signed transaction whose outcome is not processed yet. Stored before it is broadcast. */
@@ -18,16 +18,32 @@ export interface PendingTx {
 }
 
 /**
- * A rebalance (new position in a new range), a compound (fees and rewards back into the same position) or an exit
- * (everything out of the position into the wallet, asked for by the user or a protection bot of the app).
+ * A rebalance (new position in a new range), a compound (fees and rewards back into the same position), an exit
+ * (everything out of the position into the wallet, asked for by the user or a protection bot of the app), a
+ * decrease (a share of the liquidity out into the wallet, the position stays) or a claim (fees and rewards into the
+ * wallet, nothing reinvested). An increase is a compound that pays tokens of the wallet in as well (added0/1).
  */
 export interface RebalanceState {
   /** Absent: rebalance. */
-  kind?: 'compound' | 'exit';
-  /** Exit: the pool's token the other one is swapped into (a stablecoin usually); absent: both stay in the wallet. */
+  kind?: 'compound' | 'exit' | 'decrease' | 'claim';
+  /** Exit or decrease: the pool's token the other one is swapped into (a stablecoin usually); absent: both stay. */
   exitTo?: string;
   /** Exit: who asked for it, for the messages ("Positions-Schutz: …"). */
   exitReason?: string;
+  /** Decrease: share of the liquidity taken out, in percent (1 to 99). */
+  share?: number;
+  /** Increase: tokens of the wallet the user pays in on top of fees and leftovers (raw units). */
+  added0?: string;
+  added1?: string;
+  /**
+   * Exit, decrease or claim: a token outside the pool (or "native" for the gas coin) the app swaps what was paid
+   * out into afterwards, over the best way of all DEXes (zap out). The bot itself only reports the payout.
+   */
+  zapTo?: string;
+  /** Reward token (AERO) paid out and kept in the wallet: no pool to swap it, or a claim (paid out as it is). */
+  rewardKept?: string;
+  /** Claim: the rewards of a farm are collected; the fees of the position come next. */
+  claimedFarm?: boolean;
   oldTokenId: string;
   startedAt: number;
   pool: string;
@@ -69,7 +85,7 @@ export interface RebalanceState {
 }
 
 export interface HistoryEntry {
-  kind?: 'compound' | 'exit';
+  kind?: 'compound' | 'exit' | 'increase' | 'decrease' | 'claim';
   at: number;
   oldTokenId: string;
   newTokenId: string;
@@ -131,7 +147,19 @@ export interface BotState {
   rebalance?: RebalanceState;
   /** The position was closed by the bot (exit): it stays empty, the app takes it out of its list. */
   exited?: { at: number; reason?: string };
+  /** What the last exit, decrease or claim paid out, kept until the app took it (to swap it into zapTo). */
+  payout?: Payout;
   history: HistoryEntry[];
+}
+
+/** Tokens an exit, decrease or claim paid out to the wallet, for the swap into another token (zap out). */
+export interface Payout {
+  at: number;
+  kind: 'exit' | 'decrease' | 'claim';
+  /** Token address, or "native" for the gas coin; absent: nothing to swap, the payout is only reported. */
+  zapTo?: string;
+  /** Raw amounts as decimal strings, only tokens with something paid out. */
+  tokens: { address: string; symbol: string; decimals: number; amount: string }[];
 }
 
 export function emptyState(): BotState {
