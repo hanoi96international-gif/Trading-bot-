@@ -37,15 +37,24 @@ Alles liegt auf dem Branch `claude/beautiful-gauss-uamb92`, **noch nicht auf mai
 während der App-Test lief („Nach dem App Test sofort die App bauen“).
 
 **Weiter so:**
-1. `npm run build:web`, dann `npm run test:app` bis grün. **`test:app` baut das Web-Paket nicht selbst**: Zwei Läufe
-   scheiterten am veralteten `dist/web/app.js`. Bis einschließlich Vaults ist alles grün, offen sind der
-   ETF-Abschnitt und die neuen Bot-Szenarien (Kauf-Limit, Stop-Loss, Trailing, Gas-Wächter, Positions-Schutz). Der
-   Locator „Alle“ im Pool-Finder braucht `exact: true` (sonst trifft er auch „Edelmetalle“).
-2. Danach bauen:
-   - `versionCode` 35, `versionName` 1.16.0 (schon gesetzt).
-   - `assembleRelease`/`lintRelease` mit `-Xlint:all`.
-   - `node scripts/release.mjs …`, Zertifikat prüfen.
-   - Übergabe, Commit, Vorfahren prüfen, Push auf main.
+1. `npm run build:web`, dann `npm run test:app` bis grün. **`test:app` baut das Web-Paket nicht selbst.**
+   Letzter Stand (Lauf mit Commit 2a5b5ef, danach endete die Session; das Ergebnis ist nicht gesehen):
+   - Grün bis einschließlich ETF-Finder (ETF-Liste, Live-Kurse, Gruppen, Suche, „Pools“, „Kaufen“) und Vorlagen
+     der Bots.
+   - Der letzte Fehler war die Prüfung „Was er tut“: Die Überschrift steht per CSS in Großbuchstaben, `innerText`
+     liefert „WAS ER TUT“. Die Regex hat jetzt `/i`.
+   - Danach noch nie durchgelaufen: Kauf-Limit, Stop-Loss, Trailing (per `moveTo` ±70 Ticks), Gas-Wächter,
+     Positions-Schutz (Test, dann automatisch auflösen), „10 von 10 Bots an“. Dort sind weitere Anpassungen am Test
+     möglich (Texte und Labels).
+   - Nicht parallel zu Gradle laufen lassen: Dann scheitert „Neustart der App“ an der Zeit.
+2. Gebaut ist schon (vor dem letzten Testlauf, mit dem Endstand des App-Codes):
+   - `versionCode` 35, `versionName` 1.16.0.
+   - `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, 0 javac-Warnungen.
+   - APK signiert, Zertifikat geprüft (SHA-256 wie unten).
+   Offen:
+   - `node scripts/release.mjs "…"` (schreibt `release/`, `version.json`, README-Link).
+   - Nach Code-Änderungen neu bauen; eine neue Session braucht dafür den Keystore neu vom Nutzer.
+   - Commit, `git merge-base --is-ancestor origin/main HEAD`, Push auf main.
 3. README für 1.16.0 ist geschrieben (Commit „README für 1.16.0“): Bewertung der Bots, Positions-Schutz, Auflösen,
    Browser, ETF-Abschnitt, Pool-Gruppen, „Für Entwickler“.
 4. Danach (Auftrag des Nutzers, ausdrücklich erst nach ETFs und Bots): **Krypto-Baskets** recherchieren
