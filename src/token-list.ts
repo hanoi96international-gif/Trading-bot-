@@ -1,0 +1,116 @@
+// The well-known tokens of each chain of the app (src/token-list-data.ts, written by scripts/token-liste.mjs from
+// CoinGecko and GeckoTerminal): the largest coins, stablecoins, tokenized stocks, funds, metals and commodities, each
+// at the address CoinGecko names for it (tokens with the same name at other addresses are fakes and are not listed).
+// For the swap's choice of tokens and the wallet's balances.
+import { getAddress } from 'ethers';
+import { TOKEN_LIST, TOKEN_LIST_DATE } from './token-list-data.ts';
+
+export { TOKEN_LIST_DATE };
+
+export type ListedKind = 'stable' | 'crypto' | 'stock' | 'fund' | 'metal' | 'commodity';
+
+/** [address, symbol, name, decimals, kind, issuer, logo, liquidity in dollars], as the script writes them. */
+export type ListedTokenRow = readonly [string, string, string, number, ListedKind, string, string, number];
+
+export interface ListedToken {
+  chainId: string;
+  /** Contract address, checksummed. */
+  address: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+  kind: ListedKind;
+  /** Who issues a tokenized stock or fund ("robinhood", "xstocks" …); empty for coins. */
+  issuer: string;
+  /** CoinGecko's logo, if it has one. */
+  logoUrl?: string;
+  /** Liquidity on DEXes when the list was written, in dollars. */
+  liquidityUsd: number;
+}
+
+/** The kinds in the order the choice of tokens shows them. */
+export const LISTED_KINDS: readonly ListedKind[] = ['stable', 'crypto', 'stock', 'fund', 'metal', 'commodity'];
+
+export const LISTED_KIND_NAMES: Readonly<Record<ListedKind, string>> = {
+  stable: 'Stablecoins',
+  crypto: 'Krypto',
+  stock: 'Aktien',
+  fund: 'ETFs und Fonds',
+  metal: 'Edelmetalle',
+  commodity: 'Rohstoffe',
+};
+
+const ISSUER_NAMES: Readonly<Record<string, string>> = {
+  robinhood: 'Robinhood',
+  xstocks: 'xStocks',
+  ondo: 'Ondo',
+  bstocks: 'bStocks',
+  anchored: 'Anchored',
+  dinari: 'Dinari',
+  reality: 'Reality',
+  backed: 'Backed',
+  st0x: 'ST0x',
+  backpack: 'Backpack',
+  eqx: 'EQX',
+};
+
+/** "Robinhood" for "robinhood"; undefined for coins and unknown issuers. */
+export function issuerName(issuer: string): string | undefined {
+  return ISSUER_NAMES[issuer];
+}
+
+const byChain = new Map<string, { list: ListedToken[]; byAddress: Map<string, ListedToken> }>();
+
+function chainList(chainId: string): { list: ListedToken[]; byAddress: Map<string, ListedToken> } {
+  let entry = byChain.get(chainId);
+  if (!entry) {
+    const list = (TOKEN_LIST[chainId] ?? []).map(
+      ([address, symbol, name, decimals, kind, issuer, logo, liquidityUsd]): ListedToken => ({
+        chainId,
+        address: getAddress(address),
+        symbol,
+        name,
+        decimals,
+        kind,
+        issuer,
+        ...(logo ? { logoUrl: `https://coin-images.coingecko.com/coins/images/${logo}` } : {}),
+        liquidityUsd,
+      }),
+    );
+    entry = { list, byAddress: new Map(list.map((token) => [token.address.toLowerCase(), token])) };
+    byChain.set(chainId, entry);
+  }
+  return entry;
+}
+
+/** The listed tokens of a chain, the most liquid first. */
+export function listedTokens(chainId: string): readonly ListedToken[] {
+  return chainList(chainId).list;
+}
+
+/** A listed token by its address (any case); undefined for the gas coin and tokens not on the list. */
+export function listedToken(chainId: string | undefined, address: string | undefined): ListedToken | undefined {
+  if (!chainId || !address) return undefined;
+  return chainList(chainId).byAddress.get(address.toLowerCase());
+}
+
+/**
+ * The tokens a search finds: every word must be in the symbol, the name, the issuer, the kind or the address
+ * ("nvda", "apple", "robinhood", "gold", "0x…"). The symbol itself comes first, then a symbol or name that begins with
+ * the first word, then the rest; the most liquid first within each.
+ */
+export function searchListed(tokens: readonly ListedToken[], query: string): ListedToken[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [...tokens];
+  const first = words[0]!;
+  const found: { token: ListedToken; rank: number }[] = [];
+  for (const token of tokens) {
+    const symbol = token.symbol.toLowerCase();
+    const name = token.name.toLowerCase();
+    const text = [symbol, name, issuerName(token.issuer) ?? '', LISTED_KIND_NAMES[token.kind], token.address].join(' ').toLowerCase();
+    if (!words.every((word) => text.includes(word))) continue;
+    const rank = symbol === first ? 0 : symbol.startsWith(first) ? 1 : name.startsWith(first) || name.includes(` ${first}`) ? 2 : 3;
+    found.push({ token, rank });
+  }
+  return found.sort((a, b) => a.rank - b.rank || b.token.liquidityUsd - a.token.liquidityUsd).map((entry) => entry.token);
+}

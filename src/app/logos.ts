@@ -4,6 +4,7 @@
 // itself still loads nothing from the internet. Without any logo a token gets a round sign with its first letter.
 import { getAddress } from 'ethers';
 import { chainInfo } from '../chains.ts';
+import { listedToken } from '../token-list.ts';
 import { h } from './dom.ts';
 import { DEX_EXTRA_LOGOS, PROTOCOL_LOGOS } from './dex-logo-data.ts';
 import { CHAIN_LOGOS, DEX_LOGOS, TOKEN_LOGOS } from './logo-data.ts';
@@ -170,10 +171,14 @@ function initial(avatar: HTMLElement, symbol: string): void {
 
 /**
  * Round sign of a token: its logo (bundled, else by its address on the chain), else its usual mark (Ξ, $, ₿ …) or
- * first letter; with the chain's logo small.
+ * first letter; with the chain's logo small. A tokenized stock, fund or metal of the token list (src/token-list.ts)
+ * shows its own logo first: a ticker like "COIN" or "META" may be a coin's symbol as well.
  */
 export function tokenAvatar(symbol: string, chainId?: string, address?: string, logoUrl?: string, chainBadge = true): HTMLElement {
-  const url = tokenLogoUrl(symbol, chainId, address) ?? remoteLogoUrl(logoUrl) ?? remoteTokenLogoUrl(chainId, address);
+  const listed = listedToken(chainId, address);
+  const asset = listed?.logoUrl && listed.kind !== 'crypto' && listed.kind !== 'stable' ? remoteLogoUrl(listed.logoUrl) : undefined;
+  const url =
+    asset ?? tokenLogoUrl(symbol, chainId, address) ?? remoteLogoUrl(logoUrl ?? listed?.logoUrl) ?? remoteTokenLogoUrl(chainId, address);
   const avatar = h('span', { class: `token-avatar${url ? ' has-logo' : ''}`, 'aria-hidden': 'true' });
   if (url) {
     const remote = url.startsWith('/logo?');

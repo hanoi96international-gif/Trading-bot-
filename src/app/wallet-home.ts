@@ -10,6 +10,7 @@ import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
 import { PriceOracle, type PriceSource, factoryContract, knownTokens } from '../prices.ts';
 import { sleep } from '../timers.ts';
+import { listedTokens } from '../token-list.ts';
 import type { Engine } from './engine.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
@@ -21,6 +22,11 @@ import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } fro
 const AERO_MARKETS = new Set(['8453', '10']);
 const PRICE_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3', 'pharaoh-v3', 'blackhole-clmm', 'thena-integral'];
 const aeroKeys = async (factory: Contract): Promise<number[]> => ((await factory.tickSpacings()) as bigint[]).map(Number);
+/**
+ * How long the wallet looks only at the tokens of the token list it held, before it looks at all of them again (a
+ * few hundred balances a chain, read in bundles of 50).
+ */
+const LIST_LOOK_MS = 15 * 60_000;
 
 export interface WalletToken {
   chainId: string;
@@ -84,12 +90,24 @@ export class WalletHome {
   private readonly providers = new Map<string, { url: string; provider: PostRpcProvider }>();
   private readonly oracles = new Map<string, Promise<PriceOracle | undefined>>();
   private readonly tokenInfo = new Map<string, { symbol: string; decimals: number } | null>();
+  /** Tokens of the token list (src/token-list.ts) the wallet held at the last look at all of them, per chain. */
+  private readonly listedHeld = new Map<string, { at: number; addresses: Set<string> }>();
+  /** Tokens the wallet got in a swap (also tokens that are not on the list), per chain: always looked at. */
+  private readonly remembered = new Map<string, Set<string>>();
 
   constructor(private readonly hooks: Hooks) {}
 
+  /** A token the wallet got (a swap): its balance shows from the next look on, even if it is on no list. */
+  remember(chainId: string, address: string): void {
+    const set = this.remembered.get(chainId) ?? new Set<string>();
+    set.add(getAddress(address));
+    this.remembered.set(chainId, set);
+  }
+
   /**
-   * Balances of the wallet: the gas coin, wrapped ETH and the stablecoins the app knows, and the tokens of the
-   * positions (`extra`, per chain). Tokens with nothing in the wallet are left out.
+   * Balances of the wallet: the gas coin, wrapped ETH and the stablecoins the app knows, the tokens of the positions
+   * (`extra`, per chain), tokens got in a swap, and the tokens of the token list (stocks, funds, coins). Tokens with
+   * nothing in the wallet are left out.
    */
   async balances(chainIds: string[], extra: Map<string, string[]> = new Map()): Promise<WalletBalances> {
     const engine = this.requireEngine();
@@ -112,14 +130,26 @@ export class WalletHome {
     const provider = this.provider(chainId);
     const info = chainInfo(chainId);
     const out: WalletToken[] = [];
-    const addresses = [...new Set([...knownTokens(chainId), ...extra.map((address) => getAddress(address))])];
+    const addresses = [
+      ...new Set([...knownTokens(chainId), ...extra.map((address) => getAddress(address)), ...(this.remembered.get(chainId) ?? [])]),
+    ];
+    // the token list: all of its tokens now and then, else only those the wallet held at that look
+    const held = this.listedHeld.get(chainId);
+    const lookAtAll = !held || Date.now() - held.at > LIST_LOOK_MS;
+    const own = new Set(addresses);
+    const listed = listedTokens(chainId).filter((token) => !own.has(token.address) && (lookAtAll || held!.addresses.has(token.address)));
+    const balanceOf = (address: string) => new Contract(address, ERC20_ABI, provider).balanceOf(account) as Promise<bigint>;
     // all at once: the provider batches the reads of a chain into few requests
-    const [native, oracle, metas] = await Promise.all([
+    const [native, oracle, metas, listedAmounts] = await Promise.all([
       provider.getBalance(account),
       this.oracle(chainId),
       // a token that does not exist on this chain (or answers strangely) is skipped
       Promise.all(addresses.map((address) => this.token(chainId, address).catch(() => null))),
+      Promise.all(listed.map((token) => balanceOf(token.address).catch(() => undefined))),
     ]);
+    // a balance that could not be read stays held: the token does not vanish for a bad answer
+    const holding = listed.filter((token, index) => listedAmounts[index] !== 0n);
+    this.listedHeld.set(chainId, { at: lookAtAll ? Date.now() : held!.at, addresses: new Set(holding.map((token) => token.address)) });
     const known = addresses.flatMap((address, index) => (metas[index] ? [{ address, ...metas[index]! }] : []));
     // stablecoins and WETH among them are price anchors (test chains have their own tokens)
     oracle?.learn(known);
@@ -139,6 +169,20 @@ export class WalletHome {
         }
       }),
     );
+    // tokens of the list the wallet holds: their name and decimals as the contract tells them (the list's if it does not answer)
+    const listedFound = await Promise.all(
+      listed.map(async (entry, index) => {
+        const amount = listedAmounts[index];
+        if (!amount) return undefined;
+        const meta = await this.token(chainId, entry.address).catch(() => undefined);
+        if (meta === null) return undefined;
+        const { symbol, decimals } = meta ?? entry;
+        const price = oracle ? await oracle.usd(entry.address).catch(() => undefined) : undefined;
+        const token: WalletToken = { chainId, address: entry.address, symbol, decimals, amount };
+        if (price !== undefined) token.usd = Number(formatUnits(amount, decimals)) * price;
+        return token;
+      }),
+    );
     if (native > 0n) {
       const price = await nativePrice;
       out.push({
@@ -149,7 +193,7 @@ export class WalletHome {
         usd: price === undefined ? undefined : Number(formatUnits(native, 18)) * price,
       });
     }
-    for (const token of found) if (token) out.push(token);
+    for (const token of [...found, ...listedFound]) if (token) out.push(token);
     // the gas token is worth what wrapped ETH is worth, where the oracle could not price it directly
     const gas = out[0];
     if (gas && gas.address === undefined && gas.usd === undefined) {

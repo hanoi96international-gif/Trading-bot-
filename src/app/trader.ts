@@ -21,7 +21,7 @@ import {
   valueInToken1,
   rangeShare,
 } from '../math.ts';
-import { knownWeth } from '../prices.ts';
+import { knownStables, knownWeth } from '../prices.ts';
 import {
   PERMIT2_EXPIRY_SECONDS,
   type PoolKey,
@@ -103,16 +103,30 @@ export interface SwapQuote {
   best: boolean;
 }
 
+/** One pool of a direct way. */
+export interface PoolLeg {
+  dex: DexId;
+  pool: string;
+  key: number;
+  /** Uniswap V4: the pool's key (`pool` is its id). */
+  v4Key?: PoolKey;
+}
+
 export interface SwapPlan {
   chainId: string;
   /** Through the app's direct pool, or an aggregator's route over all DEXes of the chain. */
   via: 'pool' | AggregatorId;
-  /** The direct pool (via 'pool'). */
+  /** The direct pool (via 'pool'; with `next`: the first of two). */
   dex?: DexId;
   pool?: string;
   key?: number;
   /** Uniswap V4: the pool's key (`pool` is its id). */
   v4Key?: PoolKey;
+  /**
+   * Direct pools in two steps, through a token between (ETH → USDG → NVDA): the token between, what the first pool
+   * brings of it, and the second pool. Two transactions; the second goes out only while it still brings the minimum.
+   */
+  next?: PoolLeg & { mid: TokenRef; midOut: bigint };
   /** The aggregator's route (via an aggregator). */
   route?: AggregatorRoute;
   /** Token contracts; for the gas coin its wrapped form (direct pool) or the gas coin's own description. */
@@ -249,6 +263,26 @@ export interface CreateResult {
   rest1: bigint;
 }
 
+/** A pool of a direct way and what it brings for the amount asked. */
+type PoolQuote = PoolLeg & { amountOut: bigint };
+
+/** Two direct pools through a token between: the first brings `first.amountOut` of `mid`, the second the result. */
+interface TwoStep {
+  first: PoolQuote;
+  second: PoolQuote;
+  mid: TokenRef;
+}
+
+/** "Uniswap V3 0,05 %", "Aero CL100". */
+function poolLabel(leg: PoolLeg): string {
+  return `${dexInfo(leg.dex).name} ${keyLabel(leg.dex, leg.key)}`;
+}
+
+/** The pool alone, without its quote. */
+function legOf({ dex, pool, key, v4Key }: PoolLeg): PoolLeg {
+  return v4Key ? { dex, pool, key, v4Key } : { dex, pool, key };
+}
+
 export class Trader {
   /** Uniswap V4 per chain, checked once per provider (undefined where the app has none or it does not answer). */
   private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
@@ -301,10 +335,15 @@ export class Trader {
     } else if (amountIn + gasCost > native) {
       throw new TradeError(`So viel ${gasSymbol} hat die Wallet nicht, mit Gas (${formatAmount(native, 18)} ${gasSymbol}).`);
     }
-    // all ways at once: the app's direct pools and every aggregator of the chain, with the prices to weigh the gas
+    // all ways at once: the app's direct pools and every aggregator of the chain, with the prices to weigh the gas;
+    // without an aggregator (Robinhood Chain) also two direct pools through a token between (ETH → USDG → NVDA)
     const aggregators = this.aggregators.filter((aggregator) => aggregator.supports(chainId));
     const failures = new Map<AggregatorId, string>();
-    const [direct, routes, [usdIn, usdOut, usdGas]] = await Promise.all([
+    const twoStepAsked =
+      directIn && directOut && !aggregators.length
+        ? this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address)
+        : Promise.resolve(undefined);
+    const [direct, routes, [usdIn, usdOut, usdGas], twoStepFirst] = await Promise.all([
       directIn && directOut ? this.bestQuote(chainId, directIn.address, directOut.address, amountIn) : Promise.resolve(undefined),
       Promise.all(
         aggregators.map((aggregator) =>
@@ -319,7 +358,14 @@ export class Trader {
         directOut ? this.usd(chainId, directOut.address) : Promise.resolve(undefined),
         weth ? this.usd(chainId, weth.address) : Promise.resolve(undefined),
       ]),
+      twoStepAsked,
     ]);
+    // with an aggregator, two direct pools are the way out only where nothing else found a way
+    const twoStep =
+      twoStepFirst ??
+      (!direct && directIn && directOut && aggregators.length && routes.every((found) => !found)
+        ? await this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address)
+        : undefined);
     // what a transaction pays per gas now (base fee and tip), in the token bought
     const perGas = maxFee > tip ? (maxFee - tip) / 2n + tip : maxFee;
     const gasInOut = (units: bigint): bigint | undefined => {
@@ -328,18 +374,27 @@ export class Trader {
       if (usdGas === undefined || usdOut === undefined || !(usdOut > 0)) return undefined;
       return toUnits((Number(formatUnits(wei, 18)) * usdGas) / usdOut, decimalsOut);
     };
-    type Way = SwapQuote & { route?: AggregatorRoute; units?: bigint };
+    type Way = SwapQuote & { route?: AggregatorRoute; units?: bigint; twoStep?: TwoStep };
     const ways: Way[] = [];
+    // each pool through its router (Uniswap V4: two approvals over Permit2), the gas coin wrapped before, unwrapped after
+    const directUnits = (legs: readonly PoolLeg[]) =>
+      legs.reduce((sum, leg) => sum + (leg.v4Key ? TYPICAL_GAS.directV4 + 2n * TYPICAL_GAS.approve : TYPICAL_GAS.direct + TYPICAL_GAS.approve), 0n) +
+      (inRef ? 0n : TYPICAL_GAS.wrap) +
+      (outRef ? 0n : TYPICAL_GAS.unwrap);
     if (direct) {
-      const approvals = direct.v4Key ? 2n : 1n;
-      const units =
-        (direct.v4Key ? TYPICAL_GAS.directV4 : TYPICAL_GAS.direct) +
-        approvals * TYPICAL_GAS.approve +
-        (inRef ? 0n : TYPICAL_GAS.wrap) +
-        (outRef ? 0n : TYPICAL_GAS.unwrap);
-      ways.push({ via: 'pool', label: `${dexInfo(direct.dex).name} ${keyLabel(direct.dex, direct.key)}`, amountOut: direct.amountOut, units, best: false });
+      ways.push({ via: 'pool', label: poolLabel(direct), amountOut: direct.amountOut, units: directUnits([direct]), best: false });
     } else if (directIn && directOut) {
       ways.push({ via: 'pool', label: 'Direkter Pool', error: 'kein Pool der App mit genug Liquidität', best: false });
+    }
+    if (twoStep) {
+      ways.push({
+        via: 'pool',
+        label: `Über ${twoStep.mid.symbol}: ${poolLabel(twoStep.first)} → ${poolLabel(twoStep.second)}`,
+        amountOut: twoStep.second.amountOut,
+        units: directUnits([twoStep.first, twoStep.second]),
+        twoStep,
+        best: false,
+      });
     }
     aggregators.forEach((aggregator, index) => {
       const route = routes[index];
@@ -372,6 +427,13 @@ export class Trader {
     best.best = true;
     const useRoute = best.via !== 'pool';
     const route = best.route;
+    const chosenTwoStep = best.twoStep;
+    // two pools: a second approval and swap, paid in gas as well
+    const twoStepGas = chosenTwoStep ? gasCost + (GAS.approve + GAS.swap) * maxFee : 0n;
+    if (chosenTwoStep && (inRef ? twoStepGas > native : amountIn + twoStepGas > native)) {
+      throw new TradeError(`Zu wenig ${gasSymbol} für das Gas der zwei Schritte auf ${chainLabel(chainId)}.`);
+    }
+    const firstPool: PoolLeg | undefined = useRoute ? undefined : (chosenTwoStep?.first ?? direct);
     const gasRef = (address: string | undefined): TokenRef => ({ address: address ?? ZeroAddress, symbol: gasSymbol, decimals: 18 });
     const tokenIn = useRoute ? (inRef ?? gasRef(weth?.address)) : directIn!;
     const tokenOut = useRoute ? (outRef ?? gasRef(weth?.address)) : directOut!;
@@ -395,6 +457,11 @@ export class Trader {
     if (route) {
       const sources = route.sources.map(sourceName);
       way = `Bester Weg: ${best.label} über ${sources.slice(0, 4).join(', ') || 'mehrere Pools'}${sources.length > 4 ? ' …' : ''}${lead}`;
+    } else if (chosenTwoStep) {
+      const { mid, first, second } = chosenTwoStep;
+      way =
+        `Bester Weg: in zwei Schritten über ${mid.symbol} auf ${chainLabel(chainId)}: ${poolLabel(first)} (${symbolIn} → ${mid.symbol}), ` +
+        `dann ${poolLabel(second)} (${mid.symbol} → ${symbolOut})${lead}`;
     } else {
       way = `Bester Weg: direkt im Pool ${best.label} auf ${chainLabel(chainId)}${lead}`;
     }
@@ -403,13 +470,18 @@ export class Trader {
       `Du bekommst etwa ${formatAmount(quoteOut, decimalsOut)} ${symbolOut}${dollarsText(quoteOut, decimalsOut, usdOut)}, mindestens ${formatAmount(minOut, decimalsOut)}${dollarsText(minOut, decimalsOut, usdOut)} (Slippage ${slippage.toLocaleString('de-DE')} %)`,
       way,
     ];
+    if (chosenTwoStep) {
+      lines.push(
+        `Zwei Transaktionen nacheinander. Brächte der zweite Schritt nach dem ersten weniger als das Minimum, geht er nicht raus: Dann bleibt das ${chosenTwoStep.mid.symbol} im Wallet.`,
+      );
+    }
     if (others.length) {
       const compared = others.map((other) =>
         other.amountOut !== undefined ? `${other.label} ${formatAmount(other.amountOut, decimalsOut)}` : `${other.label}: ${shortReason(other.error)}`,
       );
       lines.push(`Verglichen: ${compared.join(' · ')}`);
     }
-    const gasShown = useRoute ? ((route!.gas > 0n ? route!.gas : GAS.swap) + (inRef ? GAS.approve : 0n)) * maxFee : gasCost;
+    const gasShown = useRoute ? ((route!.gas > 0n ? route!.gas : GAS.swap) + (inRef ? GAS.approve : 0n)) * maxFee : chosenTwoStep ? twoStepGas : gasCost;
     lines.push(`Gas: höchstens etwa ${formatAmount(gasShown, 18)} ${gasSymbol}${dollarsText(gasShown, 18, usdGas)}`);
     const quotes: SwapQuote[] = [best, ...others].map(({ via, label, amountOut, net, gasUsd, error, best: isBest }) => ({ via, label, amountOut, net, gasUsd, error, best: isBest }));
     const note = wayNote(quotes, decimalsOut, symbolOut, usdOut);
@@ -417,10 +489,13 @@ export class Trader {
     return {
       chainId,
       via: best.via,
-      dex: useRoute ? undefined : direct!.dex,
-      pool: useRoute ? undefined : direct!.pool,
-      key: useRoute ? undefined : direct!.key,
-      v4Key: useRoute ? undefined : direct!.v4Key,
+      dex: firstPool?.dex,
+      pool: firstPool?.pool,
+      key: firstPool?.key,
+      v4Key: firstPool?.v4Key,
+      next: chosenTwoStep
+        ? { ...legOf(chosenTwoStep.second), mid: chosenTwoStep.mid, midOut: chosenTwoStep.first.amountOut }
+        : undefined,
       route,
       tokenIn,
       tokenOut,
@@ -444,47 +519,127 @@ export class Trader {
     };
   }
 
-  /** Sends the swap (after the user confirmed it): wrap, approve, swap, unwrap, one after the other. */
+  /**
+   * Sends the swap (after the user confirmed it): wrap, approve, swap, unwrap, one after the other. In two pools the
+   * second swap goes out only if it still brings the minimum for what the first one brought.
+   */
   async swap(plan: SwapPlan, progress: Progress): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
     if (plan.via !== 'pool') return this.swapViaAggregator(plan, progress);
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
-    const dex = plan.dex!;
-    const contracts = dexContractsOn(dex, chainId, this.contracts);
+    const first: PoolLeg = { dex: plan.dex!, pool: plan.pool!, key: plan.key!, v4Key: plan.v4Key };
     const hashes: string[] = [];
     return engine.sendLock(chainId).run(async () => {
       if (plan.wrapIn) {
         progress(`${plan.symbolIn} in ${plan.tokenIn.symbol} umwandeln …`);
         hashes.push(await this.send(chainId, plan.tokenIn.address, weth9.encodeFunctionData('deposit'), plan.amountIn));
       }
-      if (plan.v4Key) hashes.push(...(await this.approveV4(chainId, plan.tokenIn, contracts.swapRouter, plan.amountIn, progress)));
-      else {
-        const approve = await this.approve(chainId, plan.tokenIn, contracts.swapRouter, plan.amountIn, progress);
-        if (approve) hashes.push(approve);
+      let done: { hash: string; received: bigint };
+      const next = plan.next;
+      if (next) {
+        const { mid } = next;
+        const step = await this.swapInPool(chainId, first, plan.tokenIn, mid, plan.amountIn, applySlippage(next.midOut, plan.slippagePercent), progress, hashes);
+        const again = await this.quoteLeg(chainId, next, mid.address, plan.tokenOut.address, step.received);
+        if (again === undefined || again < plan.minOut) {
+          throw new TradeError(
+            `Der erste Schritt ist durch, der zweite brächte jetzt weniger als das Minimum (der Kurs hat sich bewegt). ` +
+              `${formatAmount(step.received, mid.decimals)} ${mid.symbol} liegen im Wallet; tausche sie neu, wenn du willst.`,
+          );
+        }
+        done = await this.swapInPool(chainId, next, mid, plan.tokenOut, step.received, plan.minOut, progress, hashes);
+      } else {
+        done = await this.swapInPool(chainId, first, plan.tokenIn, plan.tokenOut, plan.amountIn, plan.minOut, progress, hashes);
       }
-      const before = await this.balanceOf(chainId, plan.tokenOut.address, engine.address);
-      progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.tokenIn.symbol} …`);
-      const deadline = await this.deadline(chainId);
-      const data = plan.v4Key
-        ? await this.v4SwapCall(chainId, plan.v4Key, plan.tokenIn.address, plan.amountIn, plan.minOut, deadline)
-        : dexAdapter(dex).swapData({
-            tokenIn: plan.tokenIn.address,
-            tokenOut: plan.tokenOut.address,
-            key: plan.key!,
-            recipient: engine.address,
-            deadline,
-            amountIn: plan.amountIn,
-            amountOutMinimum: plan.minOut,
-          });
-      const swapHash = await this.send(chainId, contracts.swapRouter, data);
-      hashes.push(swapHash);
-      const received = (await this.balanceOf(chainId, plan.tokenOut.address, engine.address)) - before;
+      const received = done.received;
       if (plan.unwrapOut && received > 0n) {
         progress(`${plan.tokenOut.symbol} in ${plan.symbolOut} umwandeln …`);
         hashes.push(await this.send(chainId, plan.tokenOut.address, weth9.encodeFunctionData('withdraw', [received])));
       }
-      return { hashes, swapHash, received };
+      return { hashes, swapHash: done.hash, received };
     });
+  }
+
+  /** One swap in one pool of the app (approval of the amount, then the router): what it brought, by the balance. */
+  private async swapInPool(
+    chainId: string,
+    leg: PoolLeg,
+    tokenIn: TokenRef,
+    tokenOut: TokenRef,
+    amountIn: bigint,
+    minOut: bigint,
+    progress: Progress,
+    hashes: string[],
+  ): Promise<{ hash: string; received: bigint }> {
+    const engine = this.wallet.requireEngine();
+    const contracts = dexContractsOn(leg.dex, chainId, this.contracts);
+    if (leg.v4Key) hashes.push(...(await this.approveV4(chainId, tokenIn, contracts.swapRouter, amountIn, progress)));
+    else {
+      const approve = await this.approve(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
+      if (approve) hashes.push(approve);
+    }
+    const before = await this.balanceOf(chainId, tokenOut.address, engine.address);
+    progress(`Tausche ${formatAmount(amountIn, tokenIn.decimals)} ${tokenIn.symbol} …`);
+    const deadline = await this.deadline(chainId);
+    const data = leg.v4Key
+      ? await this.v4SwapCall(chainId, leg.v4Key, tokenIn.address, amountIn, minOut, deadline)
+      : dexAdapter(leg.dex).swapData({
+          tokenIn: tokenIn.address,
+          tokenOut: tokenOut.address,
+          key: leg.key,
+          recipient: engine.address,
+          deadline,
+          amountIn,
+          amountOutMinimum: minOut,
+        });
+    const hash = await this.send(chainId, contracts.swapRouter, data);
+    hashes.push(hash);
+    const received = (await this.balanceOf(chainId, tokenOut.address, engine.address)) - before;
+    return { hash, received };
+  }
+
+  /** What one pool brings for an amount now (undefined: the quote failed). */
+  private async quoteLeg(chainId: string, leg: PoolLeg, tokenIn: string, tokenOut: string, amountIn: bigint): Promise<bigint | undefined> {
+    const from = this.wallet.requireEngine().address;
+    try {
+      if (leg.v4Key) {
+        const v4 = await this.v4(chainId);
+        if (!v4) return undefined;
+        const zeroForOne = v4.bookToken(leg.v4Key.currency0) === getAddress(tokenIn);
+        return (await v4.quote(leg.v4Key, zeroForOne, amountIn, from, false)).amountOut;
+      }
+      const contracts = dexContractsOn(leg.dex, chainId, this.contracts);
+      const adapter = dexAdapter(leg.dex);
+      const quoter = new Contract(contracts.quoter, adapter.quoterAbi, this.wallet.provider(chainId));
+      return (await adapter.quote(quoter, { pool: leg.pool, tokenIn, tokenOut, key: leg.key, amountIn }, from)).amountOut;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Best direct way through one token between, the wrapped gas coin or a stablecoin of the chain: the best pool to it,
+   * then the best pool from it for what the first one brings. For tokens that trade against one of them only (the
+   * stock tokens of Robinhood Chain against USDG or WETH).
+   */
+  private async bestTwoStep(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth?: string): Promise<TwoStep | undefined> {
+    const exclude = new Set([getAddress(tokenIn), getAddress(tokenOut)]);
+    const between = [...new Set([...(weth ? [getAddress(weth)] : []), ...knownStables(chainId).slice(0, 2)])].filter((address) => !exclude.has(address));
+    const tries = await Promise.all(
+      between.map(async (mid) => {
+        const first = await this.bestQuote(chainId, tokenIn, mid, amountIn);
+        if (!first || first.amountOut === 0n) return undefined;
+        const second = await this.bestQuote(chainId, mid, tokenOut, first.amountOut);
+        return second && second.amountOut > 0n ? { first, second, mid } : undefined;
+      }),
+    );
+    let best: { first: PoolQuote; second: PoolQuote; mid: string } | undefined;
+    for (const found of tries) if (found && (!best || found.second.amountOut > best.second.amountOut)) best = found;
+    if (!best) return undefined;
+    try {
+      return { first: best.first, second: best.second, mid: await this.tokenRef(chainId, best.mid) };
+    } catch {
+      return undefined;
+    }
   }
 
   /** An aggregator: the transaction is built now and checked (receiver, amount, minimum), then approve and swap. */
@@ -548,10 +703,10 @@ export class Trader {
     tokenIn: string,
     tokenOut: string,
     amountIn: bigint,
-  ): Promise<{ dex: DexId; pool: string; key: number; amountOut: bigint; v4Key?: PoolKey } | undefined> {
+  ): Promise<PoolQuote | undefined> {
     const provider = this.wallet.provider(chainId);
     const from = this.wallet.requireEngine().address;
-    type Quote = { dex: DexId; pool: string; key: number; amountOut: bigint; v4Key?: PoolKey };
+    type Quote = PoolQuote;
     // all DEXes and all their pools at once (the reads are bundled by the provider); ties go to the earlier one
     const v3Quotes = async (dex: DexId): Promise<(Quote | undefined)[]> => {
       if (!isV3Style(dex)) return [];

@@ -72,6 +72,11 @@ export function knownWeth(chainId: string): string | undefined {
   return known ? getAddress(known.weth) : undefined;
 }
 
+/** The dollar stablecoins the app knows on a chain (USDC, USDT …; USDG on Robinhood Chain), the largest first. */
+export function knownStables(chainId: string): string[] {
+  return (KNOWN[chainId]?.stables ?? []).map((address) => getAddress(address));
+}
+
 /** Wrapped gas coin, dollar stablecoins and common tokens the app knows on a chain (the wallet's balance list). */
 export function knownTokens(chainId: string): string[] {
   const known = KNOWN[chainId];
