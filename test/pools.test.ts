@@ -71,7 +71,7 @@ test('only DEX pools on EVM chains with enough TVL and a sane APY; DefiLlama out
     base({ pool: 'nonevm', chain: 'Somewhere', project: 'uniswap-v3', underlyingTokens: ['So11111111111111111111111111111111111111112', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'] }),
     base({ pool: 'vault', project: 'beefy' }),
     base({ pool: 'lending', project: 'aave-v3', exposure: 'single', symbol: 'USDC' }),
-    base({ pool: 'small', tvlUsd: 9_000 }),
+    base({ pool: 'small', tvlUsd: 900 }),
     base({ pool: 'outlier', outlier: true, apy: 230 }),
     base({ pool: 'absurd', apy: 155_174 }),
     base({ pool: 'noapy', apy: null, apyBase: null, apyReward: null }),

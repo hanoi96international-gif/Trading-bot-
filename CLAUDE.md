@@ -29,16 +29,61 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.13.0)
+## Stand und offene Punkte (15.12.2026, Version 1.14.0)
 
-**1.13.0** (versionCode 29) ist das aktuelle Release auf `main`: **Blackhole CLMM** (Avalanche) und **Thena
-Integral** (BNB Chain) mit Farming (Aufträge „Weiter“, „App Update bauen“, „Alles sichern“, „App bauen“; Abschnitt
-„Blackhole CLMM und Thena Integral“ unten). Davor 1.12.0 (versionCode 28, Pharaoh V3 und efb8a22 „Warnungen
-beheben“) und 1.11.2 (versionCode 27, Commit 60d1a21). Alles ist gepusht. **Vor jedem Push auf main prüfen, ob main
-weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`). Der Keystore lag nur im Scratchpad der
-Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
+**1.14.0** (versionCode 30) ist das aktuelle Release auf `main` (Abschnitt „Release 1.14.0“ unten). Davor 1.13.0
+(versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
+**Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
+Der Keystore lag nur im Scratchpad der Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
 
-### In Arbeit nach 1.12.0 (NICHT released, nur auf Branch `claude/great-hopper-co1nu8`)
+**Parallele Sessions:** Der Branch `claude/great-hopper-co1nu8` (Swap-Reiter, Meta-Aggregator, Pool-Finder mit vier
+Quellen) entstand parallel zu 1.13.0 und wurde nie released; der Nutzer meldete, dass das Gebaute fehlt. In 1.14.0 ist
+er zusammengeführt. **Vor einem Release `git branch -r` prüfen:** `for b in $(git branch -r); do git rev-list --count
+origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind.
+
+### Release 1.14.0 (Swap, DEXe und Pools wie bei KyberSwap)
+
+Auftrag: „Dringend weiter optimieren“: der Swap mit Aggregator fehlte im Release, Aero in die DEXe und „Aero“ →
+„Positionen“, Pools und DEXe optisch nach dem Vorbild KyberSwap, APR hoch → niedrig und niedrig → hoch, 50-Tsd.-$-
+Minimum weg, „alles implementieren und nichts vergessen“, „bei DEXen sind manche Logos abgeschnitten“.
+
+- **Zusammengeführt aus great-hopper** (Details unten unter „Aus dem Branch great-hopper“): Meta-Aggregator im Trader
+  (direkte Pools, KyberSwap, Velora; Wahl nach Gas), Reiter Positionen (alle DEXe), DEXe (mit Aero), Swap (Tauschen |
+  Bridge), Pool-Finder mit DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal, Gambles, GoPlus, Anlegen per Adresse.
+  Konflikte mit 1.13.0 in `README.md`, `src/pools.ts` (`botDex`: V4-Hook-Regel und Thena nur mit Farm),
+  `src/app/trader.ts` (`farmOf` und `locateV3` mit Adresse) gelöst.
+- **Pool-Finder** (`poolFinderCard`, `poolRow`, `poolResults` in `ui.ts`): Suchfeld mit Lupe, Auswahl-Chips mit Symbolen
+  (`icons.ts`: flame, trend, dice, medal, wave, sprout, sort), Chain und Protokoll als Auswahl mit Logo (`.finder-pick`),
+  Sortierzeile `.segmented.sorts` plus Knopf `.sort-direction` („Hoch zuerst“/„Niedrig zuerst“, aria-label „Reihenfolge
+  hoch → niedrig, umdrehen“), „APR über“ (`.segmented.windows`), unter „Weitere Filter“ TVL ab (Standard **0**),
+  Sortieren, Reihenfolge. Pool-Karte: Logos mit Chain-Abzeichen (`.pool-chain`), Paar + Gebühren-Pille, DEX · Chain,
+  APR groß, Stern, Balken Gebühren/Rewards (`.apr-bar`, Breiten per `element.style`, die CSP erlaubt keine
+  style-Attribute), Raster mit 6 Werten (`.pool-stat`), Abzeichen, Knöpfe „Im Bot anlegen“ (grün), „Zum Pool“, Verlauf
+  (Symbol, aria-label „Verlauf“), Zeile „Quelle: …“ (Link). Kein Rang mehr.
+- **TVL:** Standard-Filter `minTvlUsd: 0`, `MIN_TVL_USD` (DefiLlama-Liste, `pools.ts` und `Yields.java`) 1.000 $ statt
+  10.000 $; `keepBest` behält auch die kleinsten APR und TVL (aufsteigend).
+- **DEXe:** Kacheln in zwei Spalten (`.dex-grid .dex-tile`, Logo links, Name, Zahl der Chains, Zähler der eigenen
+  Positionen), darunter `dexCard` (Logo, Name, Host, Chains als Chips, Merkmale `dexFeatures`, Text `dexText`, „Öffnen“,
+  „Pools im Finder“ setzt den Filter des Finders auf den DEX, „Deine Positionen (n)“). Die Klasse `aero` trägt nur die
+  Karte von Aero (App-Test). Vorher eine `.segmented.dex-picker`-Reihe mit 10 Knöpfen: Logos und Namen abgeschnitten.
+- **Logos:** `.token-logo` und `.inline-logo` mit `object-fit: contain`, DEX-Logos als abgerundete Quadrate
+  (`inlineLogo(url, 'dex')`, Klasse `.inline-logo.dex`), Bridge-Chain-Logos ebenfalls `contain`.
+- **Swap** (`swapForm`): „Du zahlst“ (Betrag groß, Token-Pille mit Logo und Symbol, darüber die unsichtbare `select`
+  „Von“, Guthaben, Max, Dollarwert, Chain), Knopf „Richtung umdrehen“ (`.swap-flip`, nur wenn der Ziel-Token im
+  Wallet ist), „Du bekommst“ (`.swap-out`, `select` „Zu“). **Live-Kurs:** 600 ms nach jeder Änderung `prepareSwap`
+  (ältere Antworten verworfen), zeigt Ergebnis, Minimum, Kurs, besten Weg, alle Wege (`.swap-quote`, der beste grün).
+  „Tauschen“ nimmt den Plan, wenn er jünger als 30 s und für dieselben Eingaben ist, sonst neu. Darunter „Letzte
+  Tausche“ (`recentSwapsCard`, aus `WalletHistory`). Der alte Dialog `swapDialog` ist entfernt.
+- **Neu `scripts/preview-css.mjs`:** Der App-Test speichert jede Seite auch als HTML (`dist/screenshots/<name>.html`);
+  `node scripts/preview-css.mjs 13-pool-finder 22-dexe 18a-swap` zeigt sie mit dem aktuellen `web/style.css`
+  (`<name>-preview.png`), ohne den ganzen Test (15 min).
+- App-Test: neue Prüfungen (Pool-Karte mit 6 Werten, APR auf- und absteigend über den Knopf, 10 DEX-Kacheln mit Zähler,
+  Live-Kurs im Swap mit Vergleich, „Letzte Tausche“), neue Screenshots `22-dexe`, `18a-swap`.
+- Live geprüft (nur lesen): KyberSwap Earn (299 Pools in 3 Listen), Merkl (22), GeckoTerminal (eth, optimism, bsc);
+  die V4-Pools in KyberSwaps Liste haben alle Hook 0, ihre Gebühren reichen bis 99 % (Betrug; `MAX_FEE` 3 % filtert).
+  KyberSwap Earn führt Blackhole, Thena und Pharaoh nicht.
+
+### Aus dem Branch great-hopper (in 1.14.0 released; Stand der damaligen Übergabe, die offenen Punkte darin sind erledigt)
 
 **Neuester Stand (überholt die Liste „Halb fertig“ unten):** `tsc` grün, `npm test` grün (189 + neue Tests
 `test/velora.test.ts` 3, `test/token-safety.test.ts` 1). Umgesetzt: Meta-Aggregator im Trader (direkte Pools,
@@ -1086,11 +1131,13 @@ Release:
   - `state.leftover0/1` ist der eigene Rest des Bots.
   - Jeder Schritt wird gespeichert, ein Absturz mitten im Ablauf ist sicher.
 - `src/app/engine.ts`: mehrere Positionen (Slots), Stake-Schalter (`requestStake`), Compound von Hand, Verlauf.
-- `src/app/ui.ts`: Oberfläche mit 7 Reitern: Übersicht, Aero, DEXe, Pools, Bridge, Verlauf, Optionen. Dazu `icons.ts`
+- `src/app/ui.ts`: Oberfläche mit 7 Reitern: Übersicht, Positionen (alle DEXe), DEXe (Kacheln, mit Aero), Pools,
+  Swap (Tauschen | Bridge), Verlauf, Optionen. Dazu `icons.ts`
   (SVG-Symbole), `log-text.ts` (Protokolltext) und `web/style.css` (Design-System).
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
-- `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders.
+- `src/pools.ts` und `src/app/pool-finder.ts`: Filter, Klassifizierung und Ranking des Pool-Finders;
+  `src/pool-sources.ts`: KyberSwap Earn, Merkl, GeckoTerminal und `mergePools`; `src/app/token-safety.ts` (GoPlus).
 - `src/dexes.ts` und `src/dex-adapter.ts`: DEXe (Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3
   und Camelot V3 auf Algebra, Pharaoh V3 auf Ramses V3, Blackhole CLMM und Thena Integral auf Algebra Integral),
   ihre Verträge je Chain und die Unterschiede. `farmingDex(dex)` = Eternal Farming (Blackhole, Thena). `BOT_DEX_IDS` =
@@ -1109,7 +1156,8 @@ Release:
 - `src/app/wallet-home.ts`: Guthaben, Preise (`oracle`), Senden (Prüfungen, Gas, Signieren unter `engine.sendLock`).
 - `src/vaults.ts`, `src/app/vault-ui.ts`, `vault-trader.ts`, `my-vaults.ts`, `pool-details.ts`: Vault-Finder, ERC-4626
   Einzahlen/Abheben, „Meine Vaults“, Links zu Pool/Vault-Seiten (DefiLlama poolsEnriched).
-- `src/app/trader.ts` (Tauschen, Anlegen), `aggregator.ts` (KyberSwap), `relay.ts`/`bridge.ts`/`bridge-ui.ts`
+- `src/app/trader.ts` (Tauschen über den besten Weg, Anlegen), `aggregator.ts` (KyberSwap, Schnittstelle
+  `SwapAggregator`), `velora.ts` (Velora/ParaSwap), `relay.ts`/`bridge.ts`/`bridge-ui.ts`
   (Bridge), `tx.ts` (`sendAndWait`), `logos.ts`/`logo-data.ts` (Logos), `wallet-history.ts` (Verlauf).
 - `src/app/browser-wallet.ts` und `src/inpage/provider.ts`: Wallet im eingebauten Browser (EIP-1193/6963).
 - `android/app/src/main/java/de/aerobot/rebalancer/`:
@@ -1138,8 +1186,9 @@ Release:
 - **Nachlegen darf keine zweite Position minten.** `complete('swap')` geht bei `topUps !== undefined` zu `increase`. In `stepMint` gibt es zusätzlich einen Schutz.
 - **Aufgeklappte Abschnitte im App-Test:** Details der Positionskarte (zum Beispiel „Zusammensetzung des Werts“)
   sind zugeklappte `<details>`. `innerText` enthält ihren Inhalt erst nach `summary` anklicken.
-- **Reiter im App-Test über ihren Namen** (`aria-label`): Der Reiter Einstellungen zeigt sichtbar „Optionen“, der
-  Positionen-Reiter heißt „Aero“. `gotoTab('Einstellungen')` und `gotoTab('Aero')`.
+- **Reiter im App-Test über ihren Namen** (`aria-label`): Der Reiter Einstellungen zeigt sichtbar „Optionen“.
+  `gotoTab('Einstellungen')`, `gotoTab('Positionen')`, `gotoTab('Swap')`. Der Tausch-Knopf der Wallet-Karte öffnet den
+  Reiter Swap; danach für die Wallet-Karte erst `gotoTab('Übersicht')`.
 - **`test/aero-abi-snapshot.json` neu erzeugen** nach Änderungen an `src/abis.ts`: `npx tsx e2e/abi-snapshot.ts`
   (braucht die Aero-Kompilate und die Uniswap-Artefakte aus `e2e/vorbereiten.sh`).
 - **Eigene CSS-Klassen für neue Listen im App-Test** (zum Beispiel `.best-pool`), sonst zählen Selektoren falsch.
@@ -1147,7 +1196,10 @@ Release:
 - **Suchfeld im App-Test:** Der Pool-Finder filtert 250 ms nach dem Tippen und ersetzt dann die Liste. Erst auf die
   gefilterte Liste warten (`until(… count() === n)`), dann klicken, sonst trifft der Klick die alte Liste.
 - **Pool-Finder-Selektoren:** Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips
-  `.tag-chips` (aria-label = Name, auch „Favoriten“).
+  `.tag-chips` (aria-label = Name, auch „Favoriten“), Sortierung `.segmented.sorts` (aria-label „Sortieren nach …“),
+  Richtung `.sort-direction`. Text in Flex-Containern: `innerText` trennt Flex-Elemente mit Zeilenumbruch
+  (deshalb ist `.pool-foot` ein Block).
+- **Optik prüfen ohne ganzen Test:** `node scripts/preview-css.mjs <screenshot-name>` (siehe Release 1.14.0).
 - **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`, wirft bei unbekannten; `poolOf`,
   `pool`, Quote mit Preis danach, `factoryOf` ohne `factory()` am Position-Manager), `pools.ts` (`BOT_SLUGS`), `logos.ts` (`dexLogoUrl`), Text im Reiter DEXe (`ui.ts` `dexCard`),
   `settings.ts` (`testContracts`), `config.ts` (Liste der DEXe des Rechner-Bots), Browser-Freigabe

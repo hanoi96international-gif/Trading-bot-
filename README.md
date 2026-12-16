@@ -198,9 +198,9 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 |---|---|
 | **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, aero.xyz, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
 | **Positionen** (ab 1.14.0, vorher „Aero“) | alle Positionen aller DEXe mit allen Daten und Einstellungen |
-| **DEXe** | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral (oben auswählen): anlegen auf deren Seite im Browser der App, vorhandene Position hinzufügen, suchen (siehe unten) |
-| **Pools** | Pool-Finder: nur Pools, in die der Bot einzahlen kann, aus vier Quellen, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (auf- und absteigend), Suche und Filtern (siehe unten) |
-| **Swap** (ab 1.14.0) | **Tauschen** (der beste Weg wird bei jedem Tausch automatisch gewählt) und **Bridge** zwischen Chains über Relay (siehe unten) |
+| **DEXe** | ab 1.14.0 alle DEXe als Kacheln mit Logo, Zahl der Chains und deiner Positionen dort: Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral. Darunter der gewählte DEX: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), „Pools im Finder“, vorhandene Position hinzufügen, suchen (siehe unten) |
+| **Pools** | Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus vier Quellen, ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
+| **Swap** (ab 1.14.0, vorher „Bridge“) | **Tauschen** wie bei KyberSwap („Du zahlst“, „Du bekommst“ mit Kurs schon beim Tippen, der beste Weg wird bei jedem Tausch automatisch gewählt, die letzten Tausche darunter) und **Bridge** zwischen Chains über Relay (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
 | **Optionen** (Einstellungen) | Sicherheit (App-Sperre), Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
 
@@ -381,9 +381,20 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0 und 1.13.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0 und 1.14.0)
 
-**Neu in 1.13.0:**
+**Neu in 1.14.0:**
+
+- **Aussehen wie bei KyberSwap Earn:** Jeder Pool ist eine Karte mit den Logos der Token und der Chain, Paar und
+  Gebührenstufe, DEX und Chain, rechts groß die APR. Darunter ein Balken mit der Aufteilung in Gebühren und Rewards,
+  die Zahlen in einem Raster (TVL, Volumen 24 h, Ertrag je 1.000 $ am Tag, Ø 30 Tage, Gebühren des Pools je Tag,
+  Volumen/TVL), die Abzeichen und die Knöpfe „Im Bot anlegen“, „Zum Pool“ und Verlauf. Chain und Protokoll stehen
+  als Auswahl mit Logo über der Liste, die Auswahl-Chips haben Symbole.
+- **Kein Mindest-TVL mehr:** Vorher zeigte der Finder erst Pools ab 50 Tsd. $ (zuletzt 10 Tsd. $). Jetzt steht er
+  auf „alle“. Unter „Weitere Filter“ lässt sich weiter eine Grenze wählen.
+- **Sortierrichtung:** Der Knopf „Hoch zuerst“ bzw. „Niedrig zuerst“ neben der Sortierung dreht die Reihenfolge um,
+  z. B. APR von hoch nach niedrig oder von niedrig nach hoch. Ein zweites Tippen auf die gewählte Sortierung tut
+  dasselbe, der Pfeil daneben zeigt die Richtung.
 
 - **Vier Quellen:** DefiLlama, **KyberSwap Earn** (auch kleine, junge Pools mit sehr hoher APR), **Merkl**
   (Reward-Kampagnen auf Uniswap, PancakeSwap und SushiSwap; die Rewards bekommt eine Position in der Wallet, solange
@@ -398,6 +409,9 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 - **Sortierung** sichtbar über der Liste: Empfohlen, APR, TVL, Volumen, Gebühren je Tag; ein zweites Tippen dreht
   die Reihenfolge um. Unter der Liste steht, wie viele Pools jede Quelle geliefert hat.
 
+Die vier Quellen, „Nur Pools, in die der Bot einzahlen kann“, Gambles und die GoPlus-Prüfung kamen ebenfalls mit
+1.14.0 (sie waren für 1.13.0 vorbereitet, aber erst jetzt in einem Release).
+
 Der Reiter **„Pools“** zeigt die Pools mit der höchsten APR auf **allen EVM-Chains** (Base, Arbitrum, Ethereum,
 OP Mainnet, BNB Chain, Polygon, Avalanche, Linea …) und bei allen großen DEXen (Aero, Uniswap, PancakeSwap, Curve,
 Balancer, Camelot …):
@@ -407,7 +421,8 @@ Balancer, Camelot …):
   weckt, lädt sie nichts.
 - **Neu in 1.4.0:** Die App behält jetzt auch die Pools, die DefiLlama als „Ausreißer“ markiert. Darunter waren die
   größten und besten Pools (zum Beispiel WETH/USDC auf Aero), deshalb fehlten vorher Pools mit mehr APR. Pools auf
-  OP Mainnet fehlten ganz, weil DefiLlama die Chain umbenannt hat. Ab 10 Tsd. $ TVL kommt alles in die Liste.
+  OP Mainnet fehlten ganz, weil DefiLlama die Chain umbenannt hat. Ab 10 Tsd. $ TVL kam alles in die Liste (ab 1.14.0
+  ab 1 Tsd. $; DefiLlama selbst führt kaum kleinere Pools).
 - **Auswahl wie bei KyberSwap** (ab 1.8.0), oben als Chips, ein zweites Tippen zeigt wieder alle:
   **Hervorgehoben** (ab 1 Mio. $ TVL, Ø-APR ab 15 %, echter Handel), **Hohe APR** (ab 50 %), **Solide Erträge**
   (mindestens 30 Tage Daten, Ø-APR ab 8 % ohne Ausreißer), **Geringe Schwankung** (die APR ändert sich von Tag zu
@@ -416,12 +431,12 @@ Balancer, Camelot …):
 - **APR über** 24 h, 7 Tage oder 30 Tage (ab 1.8.0); die Liste zeigt dann diese APR und „je 1.000 $ ≈ x $/Tag“.
 - **Suche** nach Token, Token-Adresse (ab 1.8.0), DEX oder Chain (z. B. „EURC“, „cbBTC“, „Uniswap“, „0x833589…“),
   **Gruppen** Alle, BTC, ETH, XRP und Stables, **Chain** und **Protokoll** direkt sichtbar, unter „Weitere Filter“
-  Mindest-TVL (ab 10 Tsd. $ bis ab 10 Mio. $) und **Sortierung**: „Empfohlen“ (APR mal TVL, Standard), APR,
-  **Ø 30 Tage** (beständige Pools statt kurzer Spitzen), Gebühren-APR, TVL oder Volumen, und der Schalter
-  „Nur Pools, die der Bot verwalten kann“.
-- **Jeder Pool:** Rang, Logos der Token, Paar, DEX und Chain mit Logo, Gebührenstufe, APR, Ø 30 Tage (oder „erst
+  Mindest-TVL (ab 1.14.0 standardmäßig „alle“, wählbar bis ab 10 Mio. $), **Sortierung**: „Empfohlen“ (APR mal
+  TVL, Standard), APR, **Ø 30 Tage** (beständige Pools statt kurzer Spitzen), Gebühren-APR, Gebühren in $ je Tag,
+  TVL oder Volumen, und die **Reihenfolge** (hoch → niedrig oder niedrig → hoch).
+- **Jeder Pool:** Logos der Token mit Chain, Paar, DEX und Chain mit Logo, Gebührenstufe, APR, Ø 30 Tage (oder „erst
   N T Daten“ bei neuen Pools), TVL, Volumen 24 h, Ertrag je 1.000 $ am Tag, Aufteilung in Gebühren und Rewards, die
-  passenden Auswahl-Abzeichen. **„gerade hoch“** heißt: die APR liegt gerade weit über dem 30-Tage-Schnitt.
+  passenden Auswahl-Abzeichen und die Quelle. **„gerade hoch“** heißt: die APR liegt gerade weit über dem 30-Tage-Schnitt.
   **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 ohne Hook (ab 1.9.0),
   PancakeSwap V3 (ab 1.7.0), SushiSwap V3 (ab 1.8.0), Camelot V3 (ab 1.11.0), Pharaoh V3 (ab 1.12.0), Blackhole CLMM oder
   Thena Integral (ab 1.13.0; bei Thena nur Pools mit Farm) auf einer Chain der App
@@ -746,8 +761,12 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Adresse des Tokens selbst (dorthin gesendete Token wären verloren), genug Guthaben und Gas. Ein Vertrag als
   Empfänger (Börse, Smart-Wallet) bekommt einen Hinweis. Danach kommt eine Zusammenfassung mit dem höchsten Gas, und
   erst nach **„Jetzt senden“** und Fingerabdruck/PIN wird signiert. Im Verlauf steht jede Überweisung mit Hash.
-- **Tauschen** (ab 1.7.0): Token und Chain wählen, Betrag, Ziel-Token (Liste der Chain oder eigene Adresse) und die
-  höchste Slippage. Die App fragt bei Aero, Uniswap V3 und V4, PancakeSwap V3 und SushiSwap V3 den direkten Pool des Paares
+- **Tauschen** (ab 1.7.0, ab 1.14.0 im Reiter „Swap“ wie bei KyberSwap): Oben „Du zahlst“ mit Betrag, Token und
+  Chain (antippen wählt einen anderen Token der Wallet), Guthaben und „Max“, darunter „Du bekommst“ mit dem
+  Ziel-Token (Liste der Chain oder eigene Adresse). Schon beim Tippen fragt die App den Kurs ab und zeigt, was
+  herauskommt, mindestens herauskommt, den Kurs, den besten Weg und alle verglichenen Wege; der runde Knopf dazwischen
+  dreht die Richtung um. „Tauschen“ zeigt dann die Zusammenfassung zum Bestätigen. Unter dem Formular stehen die
+  letzten Tausche. Wie bisher wählst du die höchste Slippage. Die App fragt bei Aero, Uniswap V3 und V4, PancakeSwap V3 und SushiSwap V3 den direkten Pool des Paares
   mit dem besten Kurs ab und, ab 1.8.0, gleichzeitig **KyberSwap**: Der Aggregator sucht den besten Weg über alle
   DEXe der Chain (auch über mehrere Pools, auch Uniswap V4, Curve usw.). Genommen wird, was mehr bringt. Die App
   zeigt, was du etwa und mindestens bekommst, auf welchem Weg und das höchste Gas; bei deutlich weniger Wert als
@@ -766,7 +785,7 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 - **Letzte Transaktionen** (ab 1.7.0): Überweisungen, Tausche, Bridges und neue Positionen aus der App mit Status;
   antippen öffnet den Block-Explorer. Sie liegen nur auf dem Handy (höchstens 50).
 
-### Bridge (Reiter „Bridge“, ab 1.8.0)
+### Bridge (Reiter „Swap“ → „Bridge“, ab 1.8.0)
 
 Token von einer Chain auf eine andere bringen (z. B. USDC von Base nach Arbitrum, ETH von Base nach BNB Chain als
 BNB), über **[Relay](https://relay.link)**. Relay kennt rund 50 EVM-Chains; die Chains der App stehen oben in der

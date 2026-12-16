@@ -32,6 +32,8 @@ export interface Attrs {
   'aria-label'?: string;
   'aria-hidden'?: string;
   'aria-selected'?: string;
+  'aria-pressed'?: string;
+  'aria-expanded'?: string;
   'data-id'?: string;
   'data-initial'?: string;
   onclick?: Handler<MouseEvent>;

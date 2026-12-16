@@ -24,7 +24,7 @@ final class Yields {
     /** Same as YIELDS_URL in src/pools.ts. */
     private static final String URL_POOLS = "https://yields.llama.fi/pools";
     /** Same as MIN_TVL_USD in src/pools.ts. */
-    private static final double MIN_TVL_USD = 10_000;
+    private static final double MIN_TVL_USD = 1_000;
     /** Same as MIN_VAULT_TVL_USD in src/vaults.ts. */
     private static final double MIN_VAULT_TVL_USD = 100_000;
     private static final int MAX_POOLS = 20_000;

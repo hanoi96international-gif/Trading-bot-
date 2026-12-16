@@ -1767,11 +1767,6 @@ details[open] > summary::after {
   margin-bottom: 12px;
 }
 
-.swap-card .swap-next {
-  width: 100%;
-  margin-top: 8px;
-}
-
 .pool-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2238,10 +2233,6 @@ body.modal .tabbar {
   overflow-wrap: anywhere;
 }
 
-.pool-actions .create-position {
-  flex: 0 0 auto;
-}
-
 .create-value {
   margin: -4px 0 8px;
 }
@@ -2264,7 +2255,8 @@ body.modal .tabbar {
   height: 100%;
   border-radius: 50%;
   display: block;
-  object-fit: cover;
+  /* the whole logo, never cut (some are not square) */
+  object-fit: contain;
 }
 
 .chain-badge {
@@ -2318,6 +2310,12 @@ body.modal .tabbar {
   border-radius: 50%;
   flex: none;
   vertical-align: -3px;
+  object-fit: contain;
+}
+
+/* DEX logos are often square: rounded corners instead of a circle, so nothing of them is cut off */
+.inline-logo.dex {
+  border-radius: 26%;
 }
 
 .logo-line {
@@ -2450,7 +2448,7 @@ body.modal .tabbar {
 .bridge-chain-logo img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .bridge-amount {
@@ -2493,24 +2491,6 @@ body.modal .tabbar {
 .muted-card {
   background: transparent;
   border: 1px dashed var(--line);
-}
-
-/* three DEXes side by side: logo above the name on narrow screens */
-.dex-picker button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  font-size: 12px;
-  line-height: 1.15;
-  min-height: 52px;
-}
-
-.dex-picker button .inline-logo {
-  margin-right: 0;
-  width: 20px;
-  height: 20px;
 }
 
 /* total of the wallet card: wallet / positions / staked side by side, wrapping on narrow screens */
@@ -2676,4 +2656,929 @@ body.modal .tabbar {
 .llama-card .nav-icon .inline-logo {
   width: 24px;
   height: 24px;
+}
+
+/* ================================================================== pool finder, DEXes and swap (like KyberSwap) */
+
+/* ------------------------------------------------------------------ pool finder: controls */
+
+.pool-finder {
+  padding: 14px;
+}
+
+.finder-top {
+  align-items: stretch;
+}
+
+.search-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+}
+
+.search-box:focus-within {
+  border-color: var(--accent);
+}
+
+.search-box > .icon-svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
+
+.search-box input {
+  border: 0;
+  background: none;
+  padding: 12px 0;
+  min-width: 0;
+}
+
+.search-box input:focus {
+  outline: none;
+}
+
+.finder-top .finder-refresh {
+  border-radius: 14px;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tag-chip .icon-svg {
+  width: 15px;
+  height: 15px;
+}
+
+.tag-chip.active {
+  background: var(--good-soft);
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.tag-chip-gamble.active {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.tag-chip-favorites.active {
+  background: rgba(245, 197, 66, 0.14);
+  border-color: #f5c542;
+  color: #f5c542;
+}
+
+.finder-picks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.finder-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 10px;
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.finder-pick.chosen {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.finder-pick:focus-within {
+  border-color: var(--accent);
+}
+
+.finder-pick select {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 10px 0;
+  text-overflow: ellipsis;
+}
+
+.finder-pick select:focus {
+  outline: none;
+}
+
+.finder-pick > .icon-svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.finder-pick .inline-logo {
+  width: 20px;
+  height: 20px;
+}
+
+.sort-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.sort-bar .segmented.sorts {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sort-bar .segmented.sorts button {
+  flex: 1 0 auto;
+  padding: 4px 7px;
+}
+
+.sort-bar .segmented.sorts::-webkit-scrollbar {
+  display: none;
+}
+
+.segmented.sorts button {
+  flex: none;
+  padding: 4px 10px;
+}
+
+.sort-arrow {
+  margin-left: 4px;
+  color: var(--good);
+  font-weight: 800;
+}
+
+button.sort-direction {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
+button.sort-direction .icon-svg {
+  width: 15px;
+  height: 15px;
+  color: var(--good);
+}
+
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+.list-head .segmented.windows button {
+  padding: 4px 10px;
+}
+
+.window-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.window-pick .segmented.windows {
+  margin: 0;
+}
+
+.pool-count {
+  margin: 10px 0 0;
+}
+
+.pool-results .more-pools {
+  width: 100%;
+}
+
+.empty-list {
+  text-align: center;
+  padding: 18px 0;
+}
+
+/* ------------------------------------------------------------------ pool finder: one pool */
+
+.pool-list {
+  gap: 10px;
+}
+
+.pool-list .pool {
+  gap: 10px;
+  padding: 14px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.pool-list .pool.gamble {
+  border-color: rgba(245, 185, 66, 0.35);
+}
+
+.pool-list .pool-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.pool-logos {
+  position: relative;
+  display: inline-flex;
+  padding-right: 3px;
+}
+
+.pool-logos .pool-chain {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--card2);
+  background: var(--card2);
+}
+
+.pool-list .pool-name {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: normal;
+}
+
+.pool-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+/* long pairs wrap instead of being cut */
+.pool-pair strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.2;
+}
+
+.pool-pair .fee-pill {
+  flex: none;
+  margin-left: 0;
+  vertical-align: baseline;
+}
+
+.pool-venue {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.pool-venue .inline-logo {
+  width: 15px;
+  height: 15px;
+}
+
+.pool-venue .inline-logo {
+  margin-top: 1px;
+}
+
+.pool-venue-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.pool-list .pool-apr {
+  text-align: right;
+}
+
+.pool-list .pool-apr strong {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+.pool-list .pool-apr .small {
+  font-size: 11px;
+}
+
+.pool-list .pool-actions .icon-button.star {
+  color: var(--muted);
+}
+
+.pool-list .pool-actions .icon-button.star.on {
+  color: #f5c542;
+  border-color: rgba(245, 197, 66, 0.45);
+}
+
+.apr-split {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.apr-bar {
+  display: flex;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--card3);
+}
+
+.apr-bar .fees {
+  background: var(--accent);
+}
+
+.apr-bar .rewards {
+  background: var(--good);
+}
+
+.apr-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  color: var(--muted);
+}
+
+.legend::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+
+.legend.fees::before {
+  background: var(--accent);
+}
+
+.legend.rewards::before {
+  background: var(--good);
+}
+
+.pool-list .pool-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 8px;
+  padding: 10px 12px;
+  background: var(--card);
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+.pool-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pool-stat-label {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pool-stat strong {
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pool-stat.earn strong {
+  color: var(--good);
+}
+
+.pool-tags {
+  gap: 5px;
+}
+
+.pool-tags .badge {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.pool-list .pool-actions {
+  flex-wrap: nowrap;
+  justify-content: stretch;
+}
+
+.pool-list .pool-actions .small-button {
+  min-height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.pool-list .pool-actions .create-position {
+  flex: 1.5 1 0;
+  background: var(--good);
+  border-color: transparent;
+  color: #052417;
+  font-weight: 700;
+}
+
+.pool-list .pool-actions .open-pool {
+  flex: 1 1 0;
+}
+
+.pool-list .pool-actions .icon-only {
+  flex: none;
+  width: 40px;
+  padding: 0;
+}
+
+.pool-list .pool-actions .icon-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pool-foot {
+  display: block;
+}
+
+.pool-foot .link {
+  font-size: 12px;
+  padding: 0;
+}
+
+/* ------------------------------------------------------------------ DEXes: tiles and the chosen DEX */
+
+.dex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+/* a tile: the logo on the left, name and chains beside it */
+.dex-grid .dex-tile {
+  position: relative;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  row-gap: 1px;
+  align-items: center;
+  min-height: 60px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  text-align: left;
+}
+
+.dex-grid .dex-tile.active {
+  border-color: var(--good);
+  background: linear-gradient(135deg, var(--good-soft), var(--card) 75%);
+}
+
+.dex-tile-logo,
+.dex-detail-logo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card2);
+  overflow: hidden;
+}
+
+.dex-tile-logo {
+  grid-row: 1 / span 2;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+}
+
+.dex-tile-logo .inline-logo {
+  width: 28px;
+  height: 28px;
+}
+
+.dex-tile-name {
+  align-self: end;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  /* the whole name, on two lines if it must (never cut off) */
+  overflow-wrap: anywhere;
+}
+
+.dex-tile-sub {
+  align-self: start;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dex-tile-count {
+  position: absolute;
+  top: 4px;
+  left: 38px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--good);
+  color: #052417;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dex-letter {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.dex-detail-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.dex-detail-logo {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+}
+
+.dex-detail-logo .inline-logo {
+  width: 40px;
+  height: 40px;
+}
+
+.dex-detail-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dex-detail-name h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dex-detail-head .primary,
+.dex-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.dex-detail-head .icon-svg,
+.dex-actions .icon-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.dex-chains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 8px;
+}
+
+.chain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: var(--card2);
+  font-size: 12px;
+}
+
+.chain-chip .inline-logo {
+  width: 18px;
+  height: 18px;
+}
+
+.dex-features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.dex-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.dex-actions button {
+  flex: 1 1 auto;
+}
+
+/* ------------------------------------------------------------------ swap */
+
+.swap-card {
+  padding: 14px;
+}
+
+.swap-box {
+  padding: 12px 14px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.swap-box:focus-within {
+  border-color: var(--line-strong);
+}
+
+.swap-box-head,
+.swap-box-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.swap-box-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.swap-balance {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.swap-max {
+  min-height: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--good-soft);
+  color: var(--good);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.swap-box-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+}
+
+input.swap-amount {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font-size: 28px;
+  font-weight: 650;
+}
+
+input.swap-amount:focus {
+  outline: none;
+}
+
+.swap-out {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 28px;
+  font-weight: 650;
+  color: var(--faint);
+}
+
+.swap-out.quoted {
+  color: var(--text);
+}
+
+.swap-token {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 55%;
+  padding: 5px 10px 5px 5px;
+  border-radius: 999px;
+  background: var(--card3);
+}
+
+/* the select lies over the whole pill: a tap anywhere opens the list */
+.swap-token select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.swap-token-logo {
+  display: inline-flex;
+}
+
+.swap-token-logo .token-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.swap-token-logo .token-avatar::before {
+  font-size: 12px;
+}
+
+.swap-token-symbol {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.swap-token > .icon-svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+
+.swap-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swap-chain .inline-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.swap-flip-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  margin: -12px 0;
+}
+
+button.swap-flip {
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+  border-radius: 13px;
+  border: 4px solid var(--card);
+  background: var(--card3);
+  color: var(--good);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+button.swap-flip .icon-svg {
+  width: 18px;
+  height: 18px;
+}
+
+.swap-custom {
+  margin-top: 10px;
+}
+
+.swap-route {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 2px 2px;
+  font-size: 13px;
+}
+
+.swap-route:empty {
+  display: none;
+}
+
+.swap-route-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.swap-route-row > :last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.swap-quotes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.swap-quote {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.swap-quote strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.swap-quote.best {
+  border-color: var(--good);
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.swap-quote.failed {
+  opacity: 0.6;
+}
+
+.swap-slippage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 2px;
+  font-size: 13px;
+}
+
+.swap-slippage select {
+  width: auto;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.swap-message:empty {
+  display: none;
+}
+
+.swap-card button.swap-next {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 6px;
+  border-radius: 14px;
+  background: var(--good);
+  color: #052417;
+  font-size: 16px;
+  font-weight: 700;
 }

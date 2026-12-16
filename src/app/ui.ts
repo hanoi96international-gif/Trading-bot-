@@ -32,7 +32,7 @@ import {
   steadyApy,
   windowApy,
 } from '../pools.ts';
-import { type DexId, OTHER_DEX_IDS, dexInfo } from '../dexes.ts';
+import { type DexId, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import type { ApiRequest, AppPlatform, LockStatus, UpdateStatus } from './device.ts';
@@ -83,6 +83,7 @@ import {
   TradeError,
   Trader,
   keyLabel,
+  parseAmount,
 } from './trader.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount } from './wallet-home.ts';
 import { type WalletTx, WalletHistory } from './wallet-history.ts';
@@ -171,7 +172,7 @@ export class AppUi {
   /** The swap card of the tab, kept across redraws while the balances stay the same (else the inputs were lost). */
   private swapCard?: { element: HTMLElement; balances: string };
   /** Filters of the pool finder (for this run of the app). */
-  private poolFilter: PoolFilter = { group: 'all', minTvlUsd: 10_000, sort: 'score', window: '24h', query: '' };
+  private poolFilter: PoolFilter = { group: 'all', minTvlUsd: 0, sort: 'score', window: '24h', query: '' };
   private poolsShown = 25;
   /** Element to scroll to after the next render (a position card). */
   private scrollTarget?: string;
@@ -458,6 +459,8 @@ export class AppUi {
       this.bridgeView.version,
       this.poolSignature(),
       this.balancesSignature(),
+      // the last swaps under the swap form
+      this.tab === 'swap' ? this.history.list()[0]?.hash : null,
       this.hooks.platform.lockStatus(),
       this.hooks.log.lastId(),
       Math.floor(Date.now() / 30_000), // relative times
@@ -480,13 +483,8 @@ export class AppUi {
         break;
       }
       case 'dexe': {
-        const has = status.slots.some((slot) => slotDex(slot.settings) === this.otherDex);
-        content = [
-          pageHeader('DEXe'),
-          this.dexPicker(),
-          this.otherDex === 'aero' ? this.aeroCard(has) : this.dexCard(this.otherDex, has),
-          this.addCard(this.otherDex),
-        ];
+        const mine = status.slots.filter((slot) => slotDex(slot.settings) === this.otherDex).length;
+        content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.dexCard(this.otherDex, mine), this.addCard(this.otherDex)];
         break;
       }
       case 'pools':
@@ -499,7 +497,7 @@ export class AppUi {
         content = [
           pageHeader(this.swapMode === 'bridge' ? 'Bridge' : 'Tauschen'),
           this.swapModes(),
-          ...(this.swapMode === 'bridge' ? this.bridgeView.page() : [this.swapTabCard()]),
+          ...(this.swapMode === 'bridge' ? this.bridgeView.page() : [this.swapTabCard(), this.recentSwapsCard()]),
         ];
         break;
       case 'verlauf':
@@ -617,7 +615,7 @@ export class AppUi {
     this.showTab('swap');
   }
 
-  /** Swapping in the tab "Swap": the same form as the wallet's, the best way is found for every swap. */
+  /** Swapping in the tab "Swap": the best way is found for every swap. */
   private swapTabCard(): HTMLElement {
     const balances = JSON.stringify(this.balancesSignature());
     if (this.swapCard && this.swapCard.balances === balances) return this.swapCard.element;
@@ -630,14 +628,37 @@ export class AppUi {
         h('p', { class: 'muted' }, this.balances ? 'Kein Guthaben zum Tauschen auf den Chains der App.' : 'Guthaben wird gelesen …'),
       );
     }
-    const element = h(
-      'section',
-      { class: 'card swap-card' },
-      ...form.content,
-      h('button', { type: 'button', class: 'primary swap-next', onclick: () => void form.submit() }, 'Weiter'),
-    );
+    const element = h('section', { class: 'card swap-card' }, ...form.content);
     this.swapCard = { element, balances };
     return element;
+  }
+
+  /** The last swaps of the wallet under the swap form, with their way and a link to the explorer. */
+  private recentSwapsCard(): HTMLElement | null {
+    const swaps = this.history.list().filter((tx) => tx.kind === 'swap').slice(0, 5);
+    if (!swaps.length) return null;
+    return h(
+      'section',
+      { class: 'card recent-swaps' },
+      h('h2', {}, 'Letzte Tausche'),
+      h(
+        'ul',
+        { class: 'events' },
+        ...swaps.map((tx) =>
+          h(
+            'li',
+            { class: 'event recent-swap' },
+            h('span', { class: 'event-icon' }, icon('swap')),
+            h(
+              'div',
+              { class: 'event-main' },
+              h('strong', {}, tx.title),
+              h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), dateTime(tx.at)].filter(Boolean).join(' · ')),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /** The tab "Positionen" without a position: where one comes from. */
@@ -724,7 +745,7 @@ export class AppUi {
       'button',
       {
         type: 'button',
-        class: `icon-button${state.loading ? ' spin' : ''}`,
+        class: `icon-button finder-refresh${state.loading ? ' spin' : ''}`,
         title: 'Aktualisieren',
         'aria-label': 'Aktualisieren',
         disabled: state.loading || !state.supported,
@@ -732,25 +753,35 @@ export class AppUi {
       },
       icon('refresh'),
     );
-    // quick selections like on KyberSwap: one at a time, a second tap shows all again
+    // quick selections like on KyberSwap Earn: one at a time, a second tap shows all again
+    const tagIcons: Record<PoolTag, IconName> = {
+      highlight: 'flame',
+      high: 'trend',
+      gamble: 'dice',
+      solid: 'medal',
+      steady: 'wave',
+      farming: 'sprout',
+    };
     const tags = h('div', { class: 'tag-chips', role: 'group', 'aria-label': 'Auswahl' });
-    const tagButton = (tag: PoolTag | 'favorites', label: Child) =>
+    const tagButton = (tag: PoolTag | 'favorites', label: string, name: string, symbol: IconName) =>
       h(
         'button',
         {
           type: 'button',
-          class: `tag-chip${filter.tag === tag ? ' active' : ''}`,
-          'aria-label': tag === 'favorites' ? 'Favoriten' : TAG_NAMES[tag],
+          class: `tag-chip tag-chip-${tag}${filter.tag === tag ? ' active' : ''}`,
+          'aria-label': name,
+          'aria-pressed': String(filter.tag === tag),
           onclick: () =>
             // gambles: the highest APR first, small pools included (they are small by nature)
             tag === 'gamble' && filter.tag !== tag
               ? set({ tag, sort: 'apy', ascending: false, minTvlUsd: Math.min(filter.minTvlUsd ?? 0, 1_000) })
               : set({ tag: filter.tag === tag ? undefined : tag }),
         },
-        label,
+        icon(symbol),
+        h('span', {}, label),
       );
-    for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) tags.appendChild(tagButton(tag, TAG_NAMES[tag]));
-    tags.appendChild(tagButton('favorites', h('span', { class: 'logo-line' }, icon('star'), `Favoriten (${finder.favorites().size})`)));
+    for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) tags.appendChild(tagButton(tag, TAG_NAMES[tag], TAG_NAMES[tag], tagIcons[tag]));
+    tags.appendChild(tagButton('favorites', `Favoriten (${finder.favorites().size})`, 'Favoriten', 'star'));
     const groups = h('div', { class: 'segmented groups', role: 'group', 'aria-label': 'Kategorie' });
     for (const group of Object.keys(GROUP_NAMES) as PoolGroup[]) {
       groups.appendChild(
@@ -761,7 +792,7 @@ export class AppUi {
         ),
       );
     }
-    const windows = h('div', { class: 'segmented windows', role: 'group', 'aria-label': 'Zeitraum der APR' });
+    const windows = h('div', { class: 'segmented compact windows', role: 'group', 'aria-label': 'Zeitraum der APR' });
     for (const window of Object.keys(WINDOW_NAMES) as ApyWindow[]) {
       windows.appendChild(
         h(
@@ -774,7 +805,7 @@ export class AppUi {
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
-      placeholder: 'Token, Adresse, DEX oder Chain, z. B. EURC',
+      placeholder: 'Token, Adresse, DEX oder Chain',
       value: filter.query ?? '',
       autocomplete: 'off',
       autocapitalize: 'characters',
@@ -811,6 +842,19 @@ export class AppUi {
           ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
         ),
       );
+    // chain and DEX as pills like on KyberSwap: the logo of the choice, the select over the whole pill
+    const pick = (label: string, logo: string | undefined, value: string, options: [string, string][], onPick: (value: string) => void) =>
+      h(
+        'label',
+        { class: `finder-pick${value ? ' chosen' : ''}` },
+        logo ? inlineLogo(logo, label === 'Chain' ? undefined : 'dex') : icon(label === 'Chain' ? 'globe' : 'layers'),
+        h(
+          'select',
+          { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
+          ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
+        ),
+        icon('down'),
+      );
     const sortNames: Record<PoolSort, string> = {
       score: 'Empfohlen (APR × TVL)',
       apy: `APR (${WINDOW_NAMES[filter.window ?? '24h']})`,
@@ -820,7 +864,7 @@ export class AppUi {
       volume: 'Volumen 24 h',
       earn: 'Gebühren in $ je Tag',
     };
-    // the sorts at hand, and the direction (a second tap on the active one turns it round)
+    // the sorts at hand, and the direction (a second tap on the active one turns it round, as does the button)
     const quickSorts: [PoolSort, string][] = [
       ['score', 'Empfohlen'],
       ['apy', 'APR'],
@@ -828,9 +872,10 @@ export class AppUi {
       ['volume', 'Volumen'],
       ['earn', '$/Tag'],
     ];
-    const sorts = h('div', { class: 'segmented sorts', role: 'group', 'aria-label': 'Sortieren nach' });
+    const current = filter.sort ?? 'apy';
+    const sorts = h('div', { class: 'segmented compact sorts', role: 'group', 'aria-label': 'Sortieren nach' });
     for (const [sort, label] of quickSorts) {
-      const active = (filter.sort ?? 'apy') === sort;
+      const active = current === sort;
       sorts.appendChild(
         h(
           'button',
@@ -841,11 +886,23 @@ export class AppUi {
             onclick: () => set(active ? { ascending: !filter.ascending } : { sort, ascending: false }),
           },
           label,
-          active ? (filter.ascending ? ' ↑' : ' ↓') : '',
+          active && sort !== 'score' ? h('span', { class: 'sort-arrow' }, filter.ascending ? '↑' : '↓') : null,
         ),
       );
     }
-    const chosen = [`TVL ab ${compactUsd(filter.minTvlUsd ?? 0)}`, `nach ${sortNames[filter.sort ?? 'apy']}${filter.ascending ? ' (aufsteigend)' : ''}`].join(' · ');
+    const directionName = filter.ascending ? 'niedrig → hoch' : 'hoch → niedrig';
+    const direction = h(
+      'button',
+      {
+        type: 'button',
+        class: `sort-direction${filter.ascending ? ' up' : ''}`,
+        'aria-label': `Reihenfolge ${directionName}, umdrehen`,
+        onclick: () => set({ ascending: !filter.ascending }),
+      },
+      icon('sort'),
+      h('span', {}, filter.ascending ? 'Niedrig zuerst' : 'Hoch zuerst'),
+    );
+    const chosen = [filter.minTvlUsd ? `TVL ab ${compactUsd(filter.minTvlUsd)}` : 'jede TVL', `${sortNames[current]} ${directionName}`].join(' · ');
     const sourceLine = state.sources
       .map((source) =>
         source.loading
@@ -858,22 +915,30 @@ export class AppUi {
     return h(
       'section',
       { class: 'card pool-finder' },
-      h('div', { class: 'finder-top' }, search, refresh),
+      h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), refresh),
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
       tags,
       groups,
       h(
         'div',
-        { class: 'pool-filters main-filters' },
-        select('Chain', filter.chain ?? '', [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])], (chain) =>
-          set({ chain: chain || undefined }),
+        { class: 'finder-picks' },
+        pick(
+          'Chain',
+          filter.chain ? chainLogoUrl(filter.chain) : undefined,
+          filter.chain ?? '',
+          [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])],
+          (chain) => set({ chain: chain || undefined }),
         ),
-        select('Protokoll', filter.dex ?? '', [['', 'Alle DEXe'], ...dexes.map((dex): [string, string] => [dex, dex])], (dex) =>
-          set({ dex: dex || undefined }),
+        pick(
+          'Protokoll',
+          filter.dex ? dexLogoUrl(filter.dex) : undefined,
+          filter.dex ?? '',
+          [['', 'Alle DEXe'], ...dexes.map((dex): [string, string] => [dex, dex])],
+          (dex) => set({ dex: dex || undefined }),
         ),
       ),
-      h('div', { class: 'row space window-row' }, h('span', { class: 'small muted' }, 'APR über'), windows),
-      sorts,
+      h('div', { class: 'sort-bar' }, sorts),
+      h('div', { class: 'list-head' }, h('div', { class: 'window-pick' }, h('span', { class: 'small muted' }, 'APR über'), windows), direction),
       this.details(
         'pool-filter',
         `Weitere Filter: ${chosen}`,
@@ -883,10 +948,19 @@ export class AppUi {
           select(
             'TVL ab',
             String(filter.minTvlUsd ?? 0),
-            [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'alle']),
+            [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'alle (kein Minimum)']),
             (value) => set({ minTvlUsd: Number(value) }),
           ),
-          select('Sortieren', filter.sort ?? 'apy', Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as PoolSort })),
+          select('Sortieren', current, Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as PoolSort })),
+          select(
+            'Reihenfolge',
+            filter.ascending ? 'up' : 'down',
+            [
+              ['down', 'hoch → niedrig'],
+              ['up', 'niedrig → hoch'],
+            ],
+            (value) => set({ ascending: value === 'up' }),
+          ),
         ),
       ),
       this.poolResults(state.pools),
@@ -902,16 +976,17 @@ export class AppUi {
       sourceLine ? h('p', { class: 'small muted finder-sources' }, `Quellen: ${sourceLine}`) : null,
       h(
         'details',
-        {},
-        h('summary', {}, 'Wie die APR zu lesen ist'),
+        { class: 'finder-help' },
+        h('summary', { class: 'small muted' }, 'Wie die APR zu lesen ist'),
         h(
           'p',
           { class: 'small muted' },
           'Quellen: DefiLlama, KyberSwap Earn, Merkl (Reward-Kampagnen) und GeckoTerminal (Trend-Pools), neu geladen bei ' +
-            'jedem Start der App. Gezeigt werden nur Pools, die der Bot verwalten kann (er kann in jeden davon einzahlen). Die APR ist ein ' +
+            'jedem Start der App. Gezeigt werden nur Pools, die der Bot verwalten kann (er kann in jeden davon einzahlen), ' +
+            'ohne Mindest-TVL (unter „Weitere Filter“ einstellbar). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
             'gestakte. Eine enge Range verdient ein Vielfaches davon, solange der Preis drin bleibt; die Live-APR deiner ' +
-            'eigenen Range siehst du in der Positionskarte. „je 1.000 $“: was 1.000 $ im Pool bei dieser APR am Tag verdienen.',
+            'eigenen Range siehst du in der Positionskarte. „1.000 $ → /Tag“: was 1.000 $ im Pool bei dieser APR am Tag verdienen.',
         ),
         h(
           'p',
@@ -926,8 +1001,9 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
-            'Camelot V3 und Pharaoh V3 auf den Chains der App. Gebühren über 3 % und APR über 100.000 % werden nicht ' +
-            'gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, solange der Preis in ihrer Range ist.',
+            'Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral (Pools mit Farm) auf den Chains der App. Gebühren ' +
+            'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
+            'solange der Preis in ihrer Range ist.',
         ),
       ),
     );
@@ -942,7 +1018,7 @@ export class AppUi {
       box.appendChild(
         h(
           'p',
-          { class: 'muted' },
+          { class: 'muted empty-list' },
           pools.length
             ? filter.tag === 'favorites' && !this.hooks.poolFinder.favorites().size
               ? 'Noch keine Favoriten: tippe bei einem Pool auf den Stern.'
@@ -957,8 +1033,8 @@ export class AppUi {
       return box;
     }
     const list = h('ol', { class: 'pool-list' });
-    ranked.slice(0, this.poolsShown).forEach((pool, index) => list.appendChild(this.poolRow(pool, index + 1)));
-    box.appendChild(h('p', { class: 'small muted' }, `${num(ranked.length, 0)} Pools`));
+    ranked.slice(0, this.poolsShown).forEach((pool) => list.appendChild(this.poolRow(pool)));
+    box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} Pools`));
     box.appendChild(list);
     if (ranked.length > this.poolsShown) {
       box.appendChild(
@@ -966,7 +1042,7 @@ export class AppUi {
           'button',
           {
             type: 'button',
-            class: 'secondary',
+            class: 'secondary more-pools',
             onclick: () => {
               this.poolsShown += 25;
               this.render(true);
@@ -979,21 +1055,26 @@ export class AppUi {
     return box;
   }
 
-  private poolRow(pool: FinderPool, rank: number): HTMLElement {
+  /** One pool of the finder, laid out like KyberSwap Earn: pair, DEX and chain, the APR big, then the numbers. */
+  private poolRow(pool: FinderPool): HTMLElement {
     const window = this.poolFilter.window ?? '24h';
     const steady = steadyApy(pool);
     const dex = pool.bot ? dexInfo(pool.bot) : undefined;
     const favorite = this.hooks.poolFinder.isFavorite(pool.id);
     const tags = poolTags(pool);
-    const split = [
-      pool.apyBase !== undefined ? `Gebühren ${percent(pool.apyBase)}` : '',
-      pool.apyReward ? `Rewards ${percent(pool.apyReward)}` : '',
-    ].filter(Boolean);
+    const apr = windowApy(pool, window);
+    const feeLabel = pool.tickSpacing
+      ? `CL${pool.tickSpacing}`
+      : pool.fee !== undefined
+        ? `${num(pool.fee / 10_000, 2)} %`
+        : pool.bot && onePoolPerPair(pool.bot)
+          ? 'dyn. Gebühr'
+          : undefined;
     const star = h(
       'button',
       {
         type: 'button',
-        class: `icon-button star${favorite ? ' on' : ''}`,
+        class: `secondary small-button icon-only icon-button star${favorite ? ' on' : ''}`,
         'aria-label': favorite ? 'Aus den Favoriten nehmen' : 'Zu den Favoriten',
         onclick: () => {
           const on = this.hooks.poolFinder.toggleFavorite(pool);
@@ -1002,67 +1083,101 @@ export class AppUi {
       },
       icon('star'),
     );
+    // the APR in its parts: fees for all liquidity, rewards (AERO, Merkl …) on top
+    const base = pool.apyBase ?? 0;
+    const reward = pool.apyReward ?? 0;
+    let split: HTMLElement | null = null;
+    if (pool.apyBase !== undefined || reward > 0) {
+      const bar = h('div', { class: 'apr-bar', 'aria-hidden': 'true' });
+      if (base + reward > 0) {
+        const fees = h('span', { class: 'fees' });
+        fees.style.width = `${(100 * base) / (base + reward)}%`;
+        const rewards = h('span', { class: 'rewards' });
+        rewards.style.width = `${(100 * reward) / (base + reward)}%`;
+        append(bar, [fees, rewards]);
+      }
+      split = h(
+        'div',
+        { class: 'apr-split' },
+        bar,
+        h(
+          'div',
+          { class: 'apr-legend small' },
+          h('span', { class: 'legend fees' }, `Gebühren ${percent(base)}`),
+          reward > 0 ? h('span', { class: 'legend rewards' }, `Rewards ${percent(reward)}`) : null,
+        ),
+      );
+    }
+    const stat = (label: string, value: string, className = '') =>
+      h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
+    const chainLogo = chainLogoUrl(pool.chain);
+    const sources = pool.sources ?? ['defillama'];
+    const youngDays = pool.createdAt ? (Date.now() - pool.createdAt) / 86_400_000 : undefined;
+    const badges = [
+      h('span', { class: 'badge' }, pool.kind),
+      // DefiLlama's own words about the pool, where the fee pill does not say it already
+      pool.poolMeta && fromLlama(pool) && !feeLabel ? h('span', { class: 'badge' }, pool.poolMeta) : null,
+      ...tags.filter((tag) => tag !== 'gamble').map((tag) => h('span', { class: `badge tag-${tag}` }, TAG_NAMES[tag])),
+      isGamble(pool) ? h('span', { class: 'badge warn tag-gamble' }, 'Gamble') : null,
+      pool.merkl
+        ? h(
+            'span',
+            { class: 'badge tag-merkl' },
+            `Merkl +${percent(pool.merkl.apr)}${pool.merkl.endsAt ? ` bis ${new Date(pool.merkl.endsAt).toLocaleDateString('de-DE')}` : ''}`,
+          )
+        : null,
+      pool.trending ? h('span', { class: 'badge tag-trend' }, 'Trend') : null,
+      youngDays !== undefined && youngDays < 7 ? h('span', { class: 'badge warn' }, 'Neu') : null,
+      pool.fee !== undefined && pool.fee > 10_000 ? h('span', { class: 'badge warn' }, `Gebühr ${num(pool.fee / 10_000, 2)} %`) : null,
+      isSpike(pool) ? h('span', { class: 'badge warn' }, 'gerade hoch') : null,
+    ];
     return h(
       'li',
-      { class: 'pool' },
+      { class: `pool${isGamble(pool) ? ' gamble' : ''}` },
       h(
         'div',
         { class: 'pool-head' },
-        h('span', { class: 'pool-rank' }, `${rank}`),
-        pairLogos(pairSymbols(pool.pair), 'normal', pool.networkId, pool.tokens),
+        h(
+          'span',
+          { class: 'pool-logos' },
+          pairLogos(pairSymbols(pool.pair), 'normal', pool.networkId, pool.tokens),
+          chainLogo ? inlineLogo(chainLogo, 'pool-chain') : null,
+        ),
         h(
           'div',
           { class: 'pool-name' },
+          h('div', { class: 'pool-pair' }, h('strong', {}, pool.pair), feeLabel ? h('span', { class: 'fee-pill' }, feeLabel) : null),
           h(
-            'strong',
-            {},
-            pool.pair,
-            pool.tickSpacing
-              ? h('span', { class: 'fee-pill' }, `CL${pool.tickSpacing}`)
-              : pool.fee !== undefined
-                ? h('span', { class: 'fee-pill' }, `${num(pool.fee / 10_000, 2)} %`)
-                : null,
+            'div',
+            { class: 'pool-venue small muted' },
+            inlineLogo(dexLogoUrl(pool.dex, pool.project), 'dex'),
+            h('span', { class: 'pool-venue-text' }, `${pool.dex} · ${pool.chain}`),
           ),
-          h('span', { class: 'small muted logo-line' }, inlineLogo(dexLogoUrl(pool.dex, pool.project)), inlineLogo(chainLogoUrl(pool.chain)), `${pool.dex} · ${pool.chain}`),
         ),
-        h('div', { class: 'pool-apr' }, h('strong', { class: 'good' }, percent(windowApy(pool, window))), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[window]}`)),
-        star,
+        h(
+          'div',
+          { class: 'pool-apr' },
+          h('strong', { class: 'good' }, percent(apr)),
+          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[window]}`),
+        ),
       ),
-      h(
-        'div',
-        { class: 'pool-tags' },
-        pool.poolMeta && fromLlama(pool) ? h('span', { class: 'badge' }, pool.poolMeta) : null,
-        h('span', { class: 'badge' }, pool.kind),
-        ...tags.filter((tag) => tag !== 'gamble').map((tag) => h('span', { class: `badge tag-${tag}` }, TAG_NAMES[tag])),
-        isGamble(pool) ? h('span', { class: 'badge warn tag-gamble' }, 'Gamble') : null,
-        pool.merkl
-          ? h(
-              'span',
-              { class: 'badge tag-merkl' },
-              `Merkl +${percent(pool.merkl.apr)}${pool.merkl.endsAt ? ` bis ${new Date(pool.merkl.endsAt).toLocaleDateString('de-DE')}` : ''}`,
-            )
-          : null,
-        pool.trending ? h('span', { class: 'badge tag-trend' }, 'Trend') : null,
-        pool.createdAt && Date.now() - pool.createdAt < 7 * 86_400_000 ? h('span', { class: 'badge warn' }, 'Neu') : null,
-        pool.fee !== undefined && pool.fee > 10_000 ? h('span', { class: 'badge warn' }, `Gebühr ${num(pool.fee / 10_000, 2)} %`) : null,
-        isSpike(pool) ? h('span', { class: 'badge warn' }, 'gerade hoch') : null,
-      ),
-      h('div', { class: 'small muted pool-sources' }, `Quelle: ${(pool.sources ?? ['defillama']).map((source) => SOURCE_NAMES[source]).join(', ')}`),
+      split,
       h(
         'div',
         { class: 'pool-stats' },
-        h('span', {}, h('span', { class: 'muted' }, 'TVL '), compactUsd(pool.tvlUsd)),
-        h('span', {}, h('span', { class: 'muted' }, 'Vol. 24 h '), pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
-        h('span', {}, h('span', { class: 'muted' }, 'Ø 30 T '), steady !== undefined ? percent(steady) : pool.days !== undefined ? `erst ${num(pool.days, 0)} T` : '–'),
-        h('span', {}, h('span', { class: 'muted' }, 'je 1.000 $ '), `≈ ${money(dailyPer1000(pool, window))}/Tag`),
-        h('span', {}, h('span', { class: 'muted' }, 'Gebühren/Tag '), compactUsd(feesPerDay(pool))),
+        stat('TVL', compactUsd(pool.tvlUsd)),
+        stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
+        stat('1.000 $ → /Tag', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
+        stat('Ø 30 Tage', steady !== undefined ? percent(steady) : pool.days !== undefined ? `erst ${num(pool.days, 0)} T` : '–'),
+        stat('Gebühren/Tag', compactUsd(feesPerDay(pool))),
+        stat('Volumen/TVL', pool.volumeUsd1d && pool.tvlUsd ? `${num(pool.volumeUsd1d / pool.tvlUsd, 2)}×` : '–'),
       ),
-      split.length ? h('div', { class: 'small muted' }, split.join(' + ')) : null,
+      h('div', { class: 'pool-tags' }, ...badges),
       h(
         'div',
         { class: 'pool-actions' },
         pool.bot && pool.chainId && pool.tokens?.length === 2
-          ? h('button', { type: 'button', class: 'small-button create-position', onclick: () => this.createDialog(pool) }, 'Im Bot anlegen')
+          ? h('button', { type: 'button', class: 'primary small-button create-position', onclick: () => this.createDialog(pool) }, icon('plus'), 'Im Bot anlegen')
           : null,
         h(
           'button',
@@ -1078,11 +1193,24 @@ export class AppUi {
         fromLlama(pool)
           ? h(
               'button',
-              { type: 'button', class: 'secondary small-button pool-history', onclick: () => this.historyDialog(pool.id, `Verlauf ${pool.pair}`, pool.url) },
-              'Verlauf',
+              {
+                type: 'button',
+                class: 'secondary small-button icon-only pool-history',
+                'aria-label': 'Verlauf',
+                title: 'Verlauf',
+                onclick: () => this.historyDialog(pool.id, `Verlauf ${pool.pair}`, pool.url),
+              },
+              icon('clock'),
             )
           : null,
-        h('button', { type: 'button', class: 'link', onclick: () => this.openPage(pool.url) }, SOURCE_NAMES[(pool.sources ?? ['defillama'])[0]!]),
+        star,
+      ),
+      h(
+        'div',
+        { class: 'pool-foot small muted' },
+        'Quelle: ',
+        h('button', { type: 'button', class: 'link', onclick: () => this.openPage(pool.url) }, SOURCE_NAMES[sources[0]!]),
+        sources.length > 1 ? `, ${sources.slice(1).map((source) => SOURCE_NAMES[source]).join(', ')}` : '',
       ),
     );
   }
@@ -1781,18 +1909,11 @@ export class AppUi {
 
   // ---------------------------------------------------------------- swap and new position
 
-  /** Swaps one token of the wallet for another, in the direct pool with the best quote (Aero, Uniswap, PancakeSwap). */
-  private swapDialog(): void {
-    const form = this.swapForm();
-    if (!form) {
-      this.toast(this.balances ? 'Kein Guthaben zum Tauschen.' : 'Guthaben wird noch gelesen …', true);
-      this.loadBalances(0);
-      return;
-    }
-    this.openDialog('Tauschen', form.content, 'Weiter', form.submit);
-  }
-
-  /** The swap form (dialog and the tab "Swap"); undefined without a balance to swap. */
+  /**
+   * The swap form of the tab "Swap", laid out like KyberSwap's: what you pay, what you get, the way. The quote follows
+   * the typing (the direct pools of all DEXes of the chain and the aggregators, the best after gas); "Tauschen" shows
+   * the swap for confirmation. Undefined without a balance to swap.
+   */
   private swapForm(): { content: Child[]; submit: () => boolean } | undefined {
     const tokens = (this.balances?.tokens ?? []).filter((token) => token.amount > 0n);
     if (!tokens.length) return undefined;
@@ -1809,32 +1930,140 @@ export class AppUi {
       spellcheck: false,
       autocapitalize: 'off',
     });
-    const customField = h('label', { class: 'field' }, h('span', {}, 'Token-Adresse'), custom);
-    const amountInput = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'Betrag', 'aria-label': 'Betrag', autocomplete: 'off' });
+    const customField = h('label', { class: 'field swap-custom' }, h('span', {}, 'Token-Adresse'), custom);
+    const amountInput = h('input', {
+      type: 'text',
+      class: 'swap-amount',
+      inputmode: 'decimal',
+      placeholder: '0',
+      'aria-label': 'Betrag',
+      autocomplete: 'off',
+    });
     const slippage = h(
       'select',
       { 'aria-label': 'Slippage' },
       ...[0.1, 0.5, 1, 3].map((value) => h('option', { value: String(value), selected: value === DEFAULT_SLIPPAGE }, `${num(value)} %`)),
     );
-    const message = h('p', { class: 'error small' });
+    const message = h('p', { class: 'error small swap-message' });
     const chosen = () => tokens[Number(from.value)]!;
-    // logos of the two tokens above the fields (a select cannot show pictures)
-    const preview = h('div', { class: 'trade-preview' });
-    const showPreview = () => {
-      clear(preview);
+    const payLogo = h('span', { class: 'swap-token-logo' });
+    const getLogo = h('span', { class: 'swap-token-logo' });
+    const paySymbol = h('span', { class: 'swap-token-symbol' });
+    const getSymbol = h('span', { class: 'swap-token-symbol' });
+    const balanceText = h('span', { class: 'swap-balance' });
+    const payUsd = h('span', { class: 'swap-usd' });
+    const payChain = h('span', { class: 'swap-chain' });
+    const out = h('div', { class: 'swap-out', 'aria-label': 'Du bekommst', role: 'status' }, '0');
+    const outNote = h('span', { class: 'swap-usd' });
+    const route = h('div', { class: 'swap-route' });
+    const button = h('button', { type: 'button', class: 'primary swap-next' }, 'Tauschen');
+    const targetSymbol = () => (to.value === 'custom' ? '?' : (to.selectedOptions[0]?.textContent ?? ''));
+    const targetAddress = () => (to.value === 'native' ? undefined : to.value === 'custom' ? custom.value.trim() : to.value);
+    const showTokens = () => {
       const token = chosen();
-      const target = to.selectedOptions[0];
-      const targetSymbol = to.value === 'custom' ? '?' : (target?.textContent ?? '');
-      append(preview, [
-        h('span', { class: 'trade-token' }, tokenAvatar(token.symbol, token.chainId, token.address), h('strong', {}, token.symbol)),
-        h('span', { class: 'trade-arrow', 'aria-hidden': 'true' }, icon('chevron')),
+      clear(payLogo);
+      payLogo.appendChild(tokenAvatar(token.symbol, token.chainId, token.address));
+      clear(getLogo);
+      getLogo.appendChild(tokenAvatar(targetSymbol(), token.chainId, /^0x[0-9a-fA-F]{40}$/.test(to.value) ? to.value : undefined));
+      paySymbol.textContent = token.symbol;
+      getSymbol.textContent = targetSymbol();
+      balanceText.textContent = `Guthaben ${formatAmount(token.amount, token.decimals)} ${token.symbol}`;
+      payChain.replaceChildren(inlineLogo(chainLogoUrl(token.chainId)) ?? '', chainLabel(token.chainId));
+    };
+    // the value of the amount typed, from the wallet's price of the token
+    const showUsd = () => {
+      const token = chosen();
+      let value: bigint | undefined;
+      try {
+        value = amountInput.value.trim() ? parseAmount(amountInput.value, token.decimals) : undefined;
+      } catch {
+        value = undefined;
+      }
+      payUsd.textContent =
+        value !== undefined && token.usd !== undefined && token.amount > 0n
+          ? `≈ ${money((Number(value) / Number(token.amount)) * token.usd)}`
+          : '';
+    };
+    // the live quote: asked again a moment after each change; an older answer never overwrites a newer one
+    let plan: { plan: SwapPlan; at: number; key: string } | undefined;
+    let asked = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const requestKey = () => JSON.stringify([from.value, targetAddress() ?? 'native', amountInput.value.trim(), slippage.value]);
+    const resetQuote = (text = '0') => {
+      plan = undefined;
+      out.textContent = text;
+      out.classList.remove('quoted');
+      outNote.textContent = '';
+      clear(route);
+    };
+    const showPlan = (found: SwapPlan) => {
+      out.textContent = formatAmount(found.quoteOut, found.tokenOut.decimals);
+      out.classList.add('quoted');
+      outNote.textContent = `mindestens ${formatAmount(found.minOut, found.tokenOut.decimals)} ${found.symbolOut}`;
+      const rate = Number(found.quoteOut) / 10 ** found.tokenOut.decimals / (Number(found.amountIn) / 10 ** found.tokenIn.decimals);
+      clear(route);
+      append(route, [
         h(
-          'span',
-          { class: 'trade-token' },
-          tokenAvatar(targetSymbol, token.chainId, /^0x[0-9a-fA-F]{40}$/.test(to.value) ? to.value : undefined),
-          h('strong', {}, targetSymbol),
+          'div',
+          { class: 'swap-route-row' },
+          h('span', { class: 'muted' }, 'Kurs'),
+          h('span', {}, `1 ${found.symbolIn} = ${amount(rate)} ${found.symbolOut}`),
         ),
+        h(
+          'div',
+          { class: 'swap-route-row' },
+          h('span', { class: 'muted' }, 'Bester Weg'),
+          h('strong', { class: 'good' }, found.wayLabel),
+        ),
+        found.quotes.length > 1
+          ? h(
+              'div',
+              { class: 'swap-quotes' },
+              ...found.quotes.map((quote) =>
+                h(
+                  'span',
+                  { class: `swap-quote${quote.best ? ' best' : ''}${quote.amountOut === undefined ? ' failed' : ''}` },
+                  h('span', {}, quote.label),
+                  h('strong', {}, quote.amountOut !== undefined ? formatAmount(quote.amountOut, found.tokenOut.decimals) : '–'),
+                ),
+              ),
+            )
+          : null,
+        ...found.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
       ]);
+    };
+    const quote = () => {
+      clearTimeout(timer);
+      message.textContent = '';
+      const text = amountInput.value.trim();
+      if (!text || (to.value === 'custom' && !/^0x[0-9a-fA-F]{40}$/.test(custom.value.trim()))) {
+        resetQuote();
+        return;
+      }
+      resetQuote('…');
+      const key = requestKey();
+      timer = setTimeout(() => {
+        const mine = ++asked;
+        const token = chosen();
+        void this.trader
+          .prepareSwap({
+            chainId: token.chainId,
+            tokenIn: token.address,
+            tokenOut: targetAddress(),
+            amount: text,
+            slippagePercent: Number(slippage.value),
+          })
+          .then((found) => {
+            if (mine !== asked || key !== requestKey()) return;
+            plan = { plan: found, at: Date.now(), key };
+            showPlan(found);
+          })
+          .catch((error) => {
+            if (mine !== asked || key !== requestKey()) return;
+            resetQuote();
+            message.textContent = tradeErrorText(error);
+          });
+      }, 600);
     };
     const fillTargets = () => {
       const token = chosen();
@@ -1858,7 +2087,7 @@ export class AppUi {
             const option = [...to.options].find((entry) => entry.value === address);
             if (option && meta) option.textContent = meta.symbol;
             else option?.remove();
-            showPreview();
+            showTokens();
           })
           .catch(() => undefined);
       }
@@ -1867,7 +2096,7 @@ export class AppUi {
       const preferred = [...to.options].find((option) => option.value !== 'native' && option.value !== 'custom') ?? to.options[0];
       if (preferred) to.value = preferred.value;
       syncCustom();
-      showPreview();
+      showTokens();
     };
     const syncCustom = () => customField.classList.toggle('hidden', to.value !== 'custom');
     // Android's WebView sends input, some pickers only change: rebuild the targets once per choice
@@ -1877,66 +2106,129 @@ export class AppUi {
       shownFrom = from.value;
       amountInput.value = '';
       fillTargets();
+      showUsd();
+      quote();
     };
     from.addEventListener('change', fromChanged);
     from.addEventListener('input', fromChanged);
+    let shownTo = to.value;
     for (const event of ['change', 'input']) {
       to.addEventListener(event, () => {
+        if (to.value === shownTo) return;
+        shownTo = to.value;
         syncCustom();
-        showPreview();
+        showTokens();
+        quote();
       });
     }
-    const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
+    amountInput.addEventListener('input', () => {
+      showUsd();
+      quote();
+    });
+    custom.addEventListener('input', quote);
+    slippage.addEventListener('change', quote);
+    const max = h('button', { type: 'button', class: 'swap-max' }, 'Max');
     max.addEventListener('click', async () => {
       const token = chosen();
       try {
         amountInput.value = token.address
           ? formatUnitsPlain(token.amount, token.decimals)
           : formatUnitsPlain(await this.trader.maxNative(token.chainId), 18);
+        showUsd();
+        quote();
       } catch (error) {
         message.textContent = errorText(error);
       }
     });
+    // turn the swap round: the token bought becomes the one paid, if the wallet holds it on that chain
+    const flip = h('button', { type: 'button', class: 'swap-flip', 'aria-label': 'Richtung umdrehen', title: 'Richtung umdrehen' }, icon('sort'));
+    flip.addEventListener('click', () => {
+      const token = chosen();
+      const target = targetAddress();
+      const index = tokens.findIndex((entry) => entry.chainId === token.chainId && (entry.address ?? undefined) === (to.value === 'native' ? undefined : target));
+      if (index < 0) {
+        message.textContent = `Kein ${targetSymbol()} im Wallet auf ${chainLabel(token.chainId)}: in diese Richtung lässt sich nicht tauschen.`;
+        return;
+      }
+      const back = token.address ?? 'native';
+      from.value = String(index);
+      shownFrom = from.value;
+      amountInput.value = '';
+      fillTargets();
+      if ([...to.options].some((option) => option.value === back)) to.value = back;
+      shownTo = to.value;
+      syncCustom();
+      showTokens();
+      showUsd();
+      quote();
+    });
     fillTargets();
+    shownTo = to.value;
+    showUsd();
     let busy = false;
+    const submit = (): boolean => {
+      if (busy) return false;
+      message.textContent = '';
+      // the quote on the screen if it is fresh and for these inputs, else a new one
+      if (plan && plan.key === requestKey() && Date.now() - plan.at < 30_000) {
+        this.confirmSwap(plan.plan);
+        return false;
+      }
+      busy = true;
+      button.disabled = true;
+      const token = chosen();
+      void this.trader
+        .prepareSwap({
+          chainId: token.chainId,
+          tokenIn: token.address,
+          tokenOut: targetAddress(),
+          amount: amountInput.value,
+          slippagePercent: Number(slippage.value),
+        })
+        .then((found) => {
+          plan = { plan: found, at: Date.now(), key: requestKey() };
+          showPlan(found);
+          this.confirmSwap(found);
+        })
+        .catch((error) => {
+          message.textContent = tradeErrorText(error);
+        })
+        .finally(() => {
+          busy = false;
+          button.disabled = false;
+        });
+      return false;
+    };
+    button.addEventListener('click', () => void submit());
     return {
       content: [
-        preview,
-        h('label', { class: 'field' }, h('span', {}, 'Von (Token und Chain)'), from),
-        h('div', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row-input' }, amountInput, max)),
-        h('label', { class: 'field' }, h('span', {}, 'Zu'), to),
+        h(
+          'div',
+          { class: 'swap-box pay' },
+          h('div', { class: 'swap-box-head' }, h('span', {}, 'Du zahlst'), h('span', { class: 'swap-box-side' }, balanceText, max)),
+          h('div', { class: 'swap-box-main' }, amountInput, h('span', { class: 'swap-token' }, payLogo, paySymbol, icon('down'), from)),
+          h('div', { class: 'swap-box-foot' }, payUsd, payChain),
+        ),
+        h('div', { class: 'swap-flip-row' }, flip),
+        h(
+          'div',
+          { class: 'swap-box get' },
+          h('div', { class: 'swap-box-head' }, h('span', {}, 'Du bekommst'), h('span', { class: 'swap-box-side muted' }, 'bester Weg, automatisch')),
+          h('div', { class: 'swap-box-main' }, out, h('span', { class: 'swap-token' }, getLogo, getSymbol, icon('down'), to)),
+          h('div', { class: 'swap-box-foot' }, outNote),
+        ),
         customField,
-        h('label', { class: 'field' }, h('span', {}, 'Höchste Slippage'), slippage),
+        route,
+        h('label', { class: 'swap-slippage' }, h('span', { class: 'muted' }, 'Höchste Slippage'), slippage),
         message,
+        button,
         h(
           'p',
           { class: 'small muted' },
-          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Im nächsten Schritt siehst du den Weg, den Vergleich und was du mindestens bekommst.',
+          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
         ),
       ],
-      submit: () => {
-        if (busy) return false;
-        busy = true;
-        message.textContent = '';
-        const token = chosen();
-        const target = to.value === 'native' ? undefined : to.value === 'custom' ? custom.value.trim() : to.value;
-        void this.trader
-          .prepareSwap({
-            chainId: token.chainId,
-            tokenIn: token.address,
-            tokenOut: target,
-            amount: amountInput.value,
-            slippagePercent: Number(slippage.value),
-          })
-          .then((plan) => this.confirmSwap(plan))
-          .catch((error) => {
-            message.textContent = tradeErrorText(error);
-          })
-          .finally(() => {
-            busy = false;
-          });
-        return false;
-      },
+      submit,
     };
   }
 
@@ -2051,7 +2343,7 @@ export class AppUi {
     this.openDialog(
       `Position anlegen · ${pool.pair}`,
       [
-        h('div', { class: 'trade-preview' }, pairLogos(pairSymbols(pool.pair), 'normal', pool.networkId, pool.tokens), h('span', { class: 'logo-line small muted' }, inlineLogo(dexLogoUrl(pool.dex)), inlineLogo(chainLogoUrl(pool.chain)), `${pool.dex} · ${pool.chain}`)),
+        h('div', { class: 'trade-preview' }, pairLogos(pairSymbols(pool.pair), 'normal', pool.networkId, pool.tokens), h('span', { class: 'logo-line small muted' }, inlineLogo(dexLogoUrl(pool.dex), 'dex'), inlineLogo(chainLogoUrl(pool.chain)), `${pool.dex} · ${pool.chain}`)),
         h(
           'p',
           { class: 'small muted' },
@@ -2502,89 +2794,144 @@ export class AppUi {
     this.update(true);
   }
 
-  /** Choice of the DEX in the tab "DEXe". */
-  private dexPicker(): HTMLElement {
-    const group = h('div', { class: 'segmented dex-picker', role: 'group', 'aria-label': 'DEX' });
+  /** Choice of the DEX in the tab "DEXe": a grid of tiles with logo, name, chains and the own positions there. */
+  private dexPicker(slots: readonly SlotStatus[]): HTMLElement {
+    const grid = h('div', { class: 'dex-grid dex-picker', role: 'group', 'aria-label': 'DEX' });
     for (const dex of ['aero', ...OTHER_DEX_IDS] as DexId[]) {
-      group.appendChild(
+      const info = dexInfo(dex);
+      const count = slots.filter((slot) => slotDex(slot.settings) === dex).length;
+      const chains = dexChainIds(this.hooks.settings, dex, this.hooks.contracts).length;
+      const logo = dexLogoUrl(dex);
+      grid.appendChild(
         h(
           'button',
           {
             type: 'button',
-            class: dex === this.otherDex ? 'active' : '',
+            class: `dex-tile${dex === this.otherDex ? ' active' : ''}`,
+            'aria-label': info.name,
+            'aria-pressed': String(dex === this.otherDex),
             onclick: () => {
               this.otherDex = dex;
               this.render(true);
             },
           },
-          inlineLogo(dexLogoUrl(dex)),
-          dexInfo(dex).name,
+          h('span', { class: 'dex-tile-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, info.name.charAt(0))),
+          h('span', { class: 'dex-tile-name' }, info.name),
+          h('span', { class: 'dex-tile-sub' }, `${chains} ${chains === 1 ? 'Chain' : 'Chains'}`),
+          count ? h('span', { class: 'dex-tile-count', title: `${count} Positionen` }, String(count)) : null,
         ),
       );
     }
-    return group;
+    return grid;
   }
 
-  /** A DEX in the browser of the app (the wallet of the app works there), and what the bot does with it. */
-  private dexCard(dex: DexId, hasPositions: boolean): HTMLElement {
+  /** What the bot earns with positions of a DEX, as short chips. */
+  private dexFeatures(dex: DexId): string[] {
     const info = dexInfo(dex);
-    const host = new URL(info.url).hostname;
-    const chains = dexChainIds(this.hooks.settings, dex, this.hooks.contracts).map((id) => chainLabel(id));
-    return h(
-      'section',
-      { class: 'card aero' },
-      h(
-        'div',
-        { class: 'row space' },
-        h('h2', { class: 'logo-title' }, inlineLogo(dexLogoUrl(dex)), info.name),
-        h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser(info.url) }, 'Öffnen'),
-      ),
-      h(
-        'p',
-        { class: 'small muted' },
-        hasPositions
-          ? `Neue ${info.name}-Positionen, die du dort mit dieser Wallet anlegst, erscheinen hier von selbst.`
-          : `Lege im Browser der App auf ${host} eine ${info.name}-Position an (${chains.join(', ')}) oder direkt aus dem Pool-Finder. Sie erscheint danach hier, und der Bot rebalanced und compoundet sie wie bei Aero.`,
-      ),
-      h(
-        'p',
-        { class: 'small muted' },
-        dex === 'pancake-v3'
-          ? 'Kein Gauge: der Bot verdient mit PancakeSwap-Positionen Handelsgebühren. CAKE-Farming (MasterChef) macht er nicht, eine dort gestakte Position liegt nicht mehr im Wallet.'
-          : dex === 'sushi-v3'
-            ? 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.'
-            : dex === 'uniswap-v4'
-              ? 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und mit Hooks, die keine Beträge verändern dürfen (ab 1.11.0; Hooks mit solchen Rechten lehnt er ab). Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts.'
-              : dex === 'quickswap-v3' || dex === 'camelot-v3'
-                ? `Kein Gauge: ${info.name}-Positionen verdienen Handelsgebühren. ${info.name} läuft auf Algebra: ein Pool je Paar mit wechselnder Gebühr, die sich nach der Schwankung richtet. Farming-Belohnungen (Incentives) holt der Bot nicht ab.`
-                : dex === 'pharaoh-v3'
-                  ? 'Pharaoh läuft auf Ramses V3: Pools nach Tick-Spacing wie bei Aero, Gebühr wechselt. Den Großteil des Ertrags zahlt das Gauge als PHAR direkt an die Position, ohne Staken. Der Bot holt die PHAR bei jedem Rebalance und Compound ab und zahlt sie getauscht wieder ein. Andere Rewards des Gauges (z. B. xPHAR) holst du auf phar.gg.'
-                  : dex === 'blackhole-clmm'
-                    ? 'Blackhole läuft auf Algebra Integral: Pools nach Tick-Spacing (CL1, CL50, CL200), Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter, die Position verdient nur in der Farm: BLACK-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die BLACK ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm.'
-                    : dex === 'thena-integral'
-                      ? 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot verwaltet nur die Standard-Pools von Thena (die mit Farm); Pools mit eigenem Deployer (ALM-Pools) nicht.'
-                      : 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.',
-      ),
-    );
+    switch (dex) {
+      case 'aero':
+        return ['Gebühren', 'AERO-Rewards beim Staken', 'Gauge', 'Pools nach Tick-Spacing'];
+      case 'uniswap-v4':
+        return ['Gebühren', 'Natives ETH', 'Hooks ohne Delta-Rechte', 'Permit2'];
+      case 'quickswap-v3':
+      case 'camelot-v3':
+        return ['Gebühren', 'Dynamische Gebühr', 'Algebra'];
+      case 'pharaoh-v3':
+        return ['PHAR-Rewards ohne Staken', 'Gebühren', 'Dynamische Gebühr', 'Pools nach Tick-Spacing'];
+      case 'blackhole-clmm':
+      case 'thena-integral':
+        return [`${info.farming ?? 'Reward'}-Rewards in der Farm`, 'Gebühren an die Voter', 'Dynamische Gebühr', 'Algebra Integral'];
+      default:
+        return ['Gebühren', 'Kein Gauge'];
+    }
   }
 
-  /** The way to aero.xyz: open positions there with this wallet, they come into the app by themselves. */
-  private aeroCard(hasPositions: boolean): HTMLElement {
+  /** What the bot does with a DEX, longer than the chips. */
+  private dexText(dex: DexId): string {
+    const info = dexInfo(dex);
+    switch (dex) {
+      case 'aero':
+        return 'Gestakte Positionen verdienen AERO statt der Gebühren. Der Bot rebalanced, compoundet und staked sie wieder; in der Mindest-Stakezeit wartet er, wenn es sich lohnt.';
+      case 'pancake-v3':
+        return 'Kein Gauge: der Bot verdient mit PancakeSwap-Positionen Handelsgebühren. CAKE-Farming (MasterChef) macht er nicht, eine dort gestakte Position liegt nicht mehr im Wallet.';
+      case 'sushi-v3':
+        return 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.';
+      case 'uniswap-v4':
+        return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und mit Hooks, die keine Beträge verändern dürfen (ab 1.11.0; Hooks mit solchen Rechten lehnt er ab). Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts.';
+      case 'quickswap-v3':
+      case 'camelot-v3':
+        return `Kein Gauge: ${info.name}-Positionen verdienen Handelsgebühren. ${info.name} läuft auf Algebra: ein Pool je Paar mit wechselnder Gebühr, die sich nach der Schwankung richtet. Farming-Belohnungen (Incentives) holt der Bot nicht ab.`;
+      case 'pharaoh-v3':
+        return 'Pharaoh läuft auf Ramses V3: Pools nach Tick-Spacing wie bei Aero, Gebühr wechselt. Den Großteil des Ertrags zahlt das Gauge als PHAR direkt an die Position, ohne Staken. Der Bot holt die PHAR bei jedem Rebalance und Compound ab und zahlt sie getauscht wieder ein. Andere Rewards des Gauges (z. B. xPHAR) holst du auf phar.gg.';
+      case 'blackhole-clmm':
+        return 'Blackhole läuft auf Algebra Integral: Pools nach Tick-Spacing (CL1, CL50, CL200), Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter, die Position verdient nur in der Farm: BLACK-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die BLACK ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm.';
+      case 'thena-integral':
+        return 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot verwaltet nur die Standard-Pools von Thena (die mit Farm); Pools mit eigenem Deployer (ALM-Pools) nicht.';
+      default:
+        return 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.';
+    }
+  }
+
+  /**
+   * The chosen DEX: logo, its site in the browser of the app (the wallet of the app works there), its chains, what
+   * the bot earns there, and the ways to its pools and the own positions.
+   */
+  private dexCard(dex: DexId, positions: number): HTMLElement {
+    const info = dexInfo(dex);
+    const url = dex === 'aero' ? AERO_URL : info.url;
+    const host = new URL(url).hostname;
+    const chainIds = dexChainIds(this.hooks.settings, dex, this.hooks.contracts);
+    const logo = dexLogoUrl(dex);
+    const finderName = this.hooks.poolFinder
+      .state()
+      .pools.find((pool) => pool.bot === dex)?.dex;
     return h(
       'section',
-      { class: 'card aero' },
+      { class: `card dex-detail${dex === 'aero' ? ' aero' : ''}` },
       h(
         'div',
-        { class: 'row space' },
-        h('h2', { class: 'logo-title' }, inlineLogo(dexLogoUrl('aero')), 'aero.xyz'),
-        h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser() }, 'Öffnen'),
+        { class: 'dex-detail-head' },
+        h('span', { class: 'dex-detail-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, info.name.charAt(0))),
+        h('div', { class: 'dex-detail-name' }, h('h2', {}, info.name), h('span', { class: 'small muted' }, host)),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser(url) }, 'Öffnen', icon('external')),
       ),
+      h(
+        'div',
+        { class: 'dex-chains' },
+        ...chainIds.map((id) => h('span', { class: 'chain-chip' }, inlineLogo(chainLogoUrl(id)), chainLabel(id))),
+      ),
+      h('div', { class: 'dex-features' }, ...this.dexFeatures(dex).map((feature, index) => h('span', { class: `badge${index === 0 ? ' ok' : ''}` }, feature))),
       h(
         'p',
         { class: 'small muted' },
-        hasPositions
-          ? 'Neue Positionen, die du dort mit dieser Wallet anlegst, erscheinen hier von selbst.'
-          : 'Lege deine Position im Browser der App auf aero.xyz an (Base und alle anderen Aero-Chains). Sie erscheint danach hier, und du stellst ein, wie der Bot sie verwaltet.',
+        positions
+          ? `Neue ${info.name}-Positionen, die du dort mit dieser Wallet anlegst, erscheinen im Reiter „Positionen“ von selbst.`
+          : dex === 'aero'
+            ? 'Lege deine Position im Browser der App auf aero.xyz an (Base und alle anderen Aero-Chains) oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und du stellst ein, wie der Bot sie verwaltet.'
+            : `Lege im Browser der App auf ${host} eine ${info.name}-Position an oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und der Bot rebalanced und compoundet sie wie bei Aero.`,
+      ),
+      h('p', { class: 'small muted' }, this.dexText(dex)),
+      h(
+        'div',
+        { class: 'dex-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary',
+            onclick: () => {
+              // the finder filtered to this DEX (its name there, if it has pools of it)
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, tag: undefined, query: finderName ? '' : info.name };
+              this.finderMode = 'pools';
+              this.showTab('pools');
+            },
+          },
+          icon('search'),
+          'Pools im Finder',
+        ),
+        positions
+          ? h('button', { type: 'button', class: 'secondary', onclick: () => this.showTab('positionen') }, icon('drop'), `Deine Positionen (${positions})`)
+          : null,
       ),
     );
   }
@@ -2886,7 +3233,7 @@ export class AppUi {
           h(
             'span',
             { class: 'small muted logo-line' },
-            inlineLogo(dexLogoUrl(slotDex(slot.settings))),
+            inlineLogo(dexLogoUrl(slotDex(slot.settings)), 'dex'),
             inlineLogo(chainLogoUrl(slot.chainId)),
             [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`].filter(Boolean).join(' · '),
           ),
@@ -3318,7 +3665,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, query: better.pair.replace('/', ' '), sort: 'apy30', botOnly: true };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },

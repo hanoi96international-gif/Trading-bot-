@@ -214,9 +214,12 @@ export function pairSymbols(pair: string): string[] {
   return pair.split(/[/-]/).map((part) => part.trim()).filter(Boolean);
 }
 
-/** Small logo before a name (chain or DEX), nothing if there is none. */
-export function inlineLogo(url: string | undefined): HTMLElement | null {
-  return url ? img(url, 'inline-logo') : null;
+/**
+ * Small logo before a name (chain or DEX), nothing if there is none. `kind` "dex" draws it as a rounded square
+ * (DEX logos are often square: a circle would cut their corners off).
+ */
+export function inlineLogo(url: string | undefined, kind?: string): HTMLElement | null {
+  return url ? img(url, kind ? `inline-logo ${kind}` : 'inline-logo') : null;
 }
 
 const TOKEN_MARKS: Record<string, string> = {

@@ -9,7 +9,7 @@ import { knownWeth } from './prices.ts';
 /** The list everything comes from (Yields.java reads it on Android). */
 export const YIELDS_URL = 'https://yields.llama.fi/pools';
 /** Pools with less money in them are left out (Yields.java filters the same). */
-export const MIN_TVL_USD = 10_000;
+export const MIN_TVL_USD = 1_000;
 /**
  * Higher APYs are left out: numbers like that come from a pool with almost nothing in it or a broken price. Below it
  * the finder shows "gambles" (GAMBLE_APY and more) with a warning. DefiLlama's own "outlier" flag is not used: it
@@ -612,6 +612,10 @@ export function keepBest(pools: readonly FinderPool[], perGroup = 100): FinderPo
   for (const group of Object.keys(GROUP_NAMES) as PoolGroup[]) {
     for (const sort of SORTS) {
       for (const pool of rankPools(pools, { group, sort }).slice(0, perGroup)) kept.set(pool.id, pool);
+    }
+    // the other way round too: lowest APR and smallest pools first
+    for (const sort of ['apy', 'tvl'] as PoolSort[]) {
+      for (const pool of rankPools(pools, { group, sort, ascending: true }).slice(0, perGroup)) kept.set(pool.id, pool);
     }
     for (const pool of rankPools(pools, { group, botOnly: true }).slice(0, perGroup)) kept.set(pool.id, pool);
   }
