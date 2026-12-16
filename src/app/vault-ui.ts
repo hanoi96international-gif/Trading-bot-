@@ -17,7 +17,7 @@ import {
 } from '../vaults.ts';
 import { type Child, append, dateTime, h, money, num, percent } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
-import { icon } from './icons.ts';
+import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, protocolLogoUrl, tokenAvatar } from './logos.ts';
 import type { SavedVault, VaultBook } from './my-vaults.ts';
 import type { PoolDetailsClient } from './pool-details.ts';
@@ -198,33 +198,33 @@ export class VaultView {
       },
       icon('refresh'),
     );
-    const groups = h('div', { class: 'segmented vault-groups', role: 'group', 'aria-label': 'Token' });
+    const groups = h('div', { class: 'segmented groups vault-groups', role: 'group', 'aria-label': 'Token' });
     for (const group of Object.keys(VAULT_GROUP_NAMES) as VaultGroup[]) {
       groups.appendChild(
         h('button', { type: 'button', class: filter.group === group ? 'active' : '', onclick: () => set({ group }) }, VAULT_GROUP_NAMES[group]),
       );
     }
-    const kinds = h('div', { class: 'tag-chips vault-kinds', role: 'group', 'aria-label': 'Art' });
-    for (const kind of Object.keys(VAULT_KIND_NAMES) as VaultKind[]) {
-      kinds.appendChild(
-        h(
-          'button',
-          { type: 'button', class: `tag-chip${filter.kind === kind ? ' active' : ''}`, onclick: () => set({ kind: filter.kind === kind ? undefined : kind }) },
-          VAULT_KIND_NAMES[kind],
-        ),
-      );
-    }
-    kinds.appendChild(
+    // quick selections like in the pool finder: the kind, without reward tokens, only what the app can deposit into
+    const chip = (label: string, symbol: IconName, on: boolean, toggle: () => void, name = label) =>
       h(
         'button',
-        { type: 'button', class: `tag-chip${filter.noRewards ? ' active' : ''}`, onclick: () => set({ noRewards: !filter.noRewards }) },
-        'Ohne Reward-Token',
-      ),
+        { type: 'button', class: `tag-chip${on ? ' active' : ''}`, 'aria-label': name, 'aria-pressed': String(on), onclick: toggle },
+        icon(symbol),
+        h('span', {}, label),
+      );
+    const kindIcons: Record<VaultKind, IconName> = { lending: 'wallet', vault: 'vault', fixed: 'lock' };
+    const kinds = h('div', { class: 'tag-chips vault-kinds', role: 'group', 'aria-label': 'Art' });
+    kinds.appendChild(
+      chip('In der App einzahlbar', 'plus', Boolean(filter.depositOnly), () => set({ depositOnly: !filter.depositOnly }), 'Nur in der App einzahlbar'),
     );
+    for (const kind of Object.keys(VAULT_KIND_NAMES) as VaultKind[]) {
+      kinds.appendChild(chip(VAULT_KIND_NAMES[kind], kindIcons[kind], filter.kind === kind, () => set({ kind: filter.kind === kind ? undefined : kind })));
+    }
+    kinds.appendChild(chip('Ohne Reward-Token', 'shield', Boolean(filter.noRewards), () => set({ noRewards: !filter.noRewards })));
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
-      placeholder: 'Token, Protokoll oder Chain, z. B. USDC Base',
+      placeholder: 'Token, Protokoll oder Chain',
       value: filter.query ?? '',
       autocomplete: 'off',
       autocapitalize: 'characters',
@@ -258,8 +258,20 @@ export class VaultView {
           ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
         ),
       );
-    const depositOnly = h('input', { type: 'checkbox', checked: Boolean(filter.depositOnly), 'aria-label': 'Nur in der App einzahlbar' }) as HTMLInputElement;
-    depositOnly.addEventListener('change', () => set({ depositOnly: depositOnly.checked }));
+    // chain and protocol as pills with the logo of the choice, like in the pool finder
+    const slugs = new Map(state.vaults.map((vault) => [vault.protocol, vault.project]));
+    const pick = (label: string, logo: string | undefined, fallback: IconName, value: string, options: [string, string][], onPick: (value: string) => void) =>
+      h(
+        'label',
+        { class: `finder-pick${value ? ' chosen' : ''}` },
+        logo ? inlineLogo(logo, label === 'Chain' ? undefined : 'dex') : icon(fallback),
+        h(
+          'select',
+          { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
+          ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
+        ),
+        icon('down'),
+      );
     const sortNames: Record<VaultSort, string> = {
       score: 'Empfohlen (APY × TVL)',
       apy: 'APY jetzt',
@@ -267,25 +279,69 @@ export class VaultView {
       base: 'nur Basis-APY',
       tvl: 'TVL',
     };
-    const chosen = [`TVL ab ${compact(filter.minTvlUsd ?? 0)}`, `nach ${sortNames[filter.sort ?? 'score']}`].join(' · ');
+    const sortLabels: Record<VaultSort, string> = { score: 'Empfohlen', apy: 'APY', apy30: 'Ø 30 T', base: 'Basis', tvl: 'TVL' };
+    const current = filter.sort ?? 'score';
+    const sorts = h('div', { class: 'segmented compact sorts', role: 'group', 'aria-label': 'Sortierung' });
+    for (const sort of Object.keys(sortLabels) as VaultSort[]) {
+      const active = current === sort;
+      sorts.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: active ? 'active' : '',
+            'aria-label': `Sortieren nach ${sortNames[sort]}`,
+            'aria-pressed': String(active),
+            // a second tap on the chosen order turns it round
+            onclick: () => set(active ? { ascending: !filter.ascending } : { sort, ascending: false }),
+          },
+          sortLabels[sort],
+          active && sort !== 'score' ? h('span', { class: 'sort-arrow' }, filter.ascending ? '↑' : '↓') : null,
+        ),
+      );
+    }
+    const directionName = filter.ascending ? 'niedrig → hoch' : 'hoch → niedrig';
+    const direction = h(
+      'button',
+      {
+        type: 'button',
+        class: `sort-direction${filter.ascending ? ' up' : ''}`,
+        'aria-label': `Reihenfolge ${directionName}, umdrehen`,
+        onclick: () => set({ ascending: !filter.ascending }),
+      },
+      icon('sort'),
+      h('span', {}, filter.ascending ? 'Niedrig zuerst' : 'Hoch zuerst'),
+    );
+    const chosen = [filter.minTvlUsd ? `TVL ab ${compact(filter.minTvlUsd)}` : 'jede TVL', `${sortNames[current]} ${directionName}`].join(' · ');
     return h(
       'section',
       { class: 'card pool-finder vault-finder' },
-      h('div', { class: 'finder-top' }, search, refresh),
+      h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), refresh),
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
-      groups,
       kinds,
+      groups,
       h(
         'div',
-        { class: 'pool-filters main-filters' },
-        select('Chain', filter.chain ?? '', [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])], (chain) =>
-          set({ chain: chain || undefined }),
+        { class: 'finder-picks' },
+        pick(
+          'Chain',
+          filter.chain ? chainLogoUrl(filter.chain) : undefined,
+          'globe',
+          filter.chain ?? '',
+          [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])],
+          (chain) => set({ chain: chain || undefined }),
         ),
-        select('Protokoll', filter.protocol ?? '', [['', 'Alle Protokolle'], ...protocols.map((name): [string, string] => [name, name])], (name) =>
-          set({ protocol: name || undefined }),
+        pick(
+          'Protokoll',
+          filter.protocol && slugs.get(filter.protocol) ? protocolLogoUrl(slugs.get(filter.protocol)!) : undefined,
+          'vault',
+          filter.protocol ?? '',
+          [['', 'Alle Protokolle'], ...protocols.map((name): [string, string] => [name, name])],
+          (name) => set({ protocol: name || undefined }),
         ),
       ),
-      switchRow('Nur in der App einzahlbar', depositOnly, 'Vaults nach ERC-4626 auf den Chains der App'),
+      h('div', { class: 'sort-bar' }, sorts),
+      h('div', { class: 'list-head' }, h('span', { class: 'small muted' }, filter.depositOnly ? 'Nur Vaults, in die die App einzahlt' : 'Alle Vaults und Märkte'), direction),
       this.hooks.folded(
         'vault-filter',
         `Weitere Filter: ${chosen}`,
@@ -295,10 +351,19 @@ export class VaultView {
           select(
             'TVL ab',
             String(filter.minTvlUsd ?? 0),
-            [100_000, 1_000_000, 10_000_000, 100_000_000].map((value): [string, string] => [String(value), compact(value)]),
+            [0, 1_000_000, 10_000_000, 100_000_000].map((value): [string, string] => [String(value), value ? compact(value) : 'alle (ab 100 Tsd. $)']),
             (value) => set({ minTvlUsd: Number(value) }),
           ),
-          select('Sortieren', filter.sort ?? 'score', Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as VaultSort })),
+          select('Sortieren', current, Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as VaultSort })),
+          select(
+            'Reihenfolge',
+            filter.ascending ? 'up' : 'down',
+            [
+              ['down', 'hoch → niedrig'],
+              ['up', 'niedrig → hoch'],
+            ],
+            (value) => set({ ascending: value === 'up' }),
+          ),
         ),
       ),
       this.results(state.vaults),
@@ -313,8 +378,8 @@ export class VaultView {
       ),
       h(
         'details',
-        {},
-        h('summary', {}, 'Was die Vaults sind'),
+        { class: 'finder-help' },
+        h('summary', { class: 'small muted' }, 'Was die Vaults sind'),
         h(
           'p',
           { class: 'small muted' },
@@ -349,7 +414,7 @@ export class VaultView {
       box.appendChild(
         h(
           'p',
-          { class: 'muted' },
+          { class: 'muted empty-list' },
           vaults.length
             ? this.filter.query
               ? `Kein Vault passt zu „${this.filter.query.trim()}“ mit diesen Filtern.`
@@ -362,8 +427,8 @@ export class VaultView {
       return box;
     }
     const list = h('ol', { class: 'vault-list' });
-    ranked.slice(0, this.shown).forEach((vault, index) => list.appendChild(this.row(vault, index + 1)));
-    box.appendChild(h('p', { class: 'small muted' }, `${num(ranked.length, 0)} Vaults`));
+    for (const vault of ranked.slice(0, this.shown)) list.appendChild(this.row(vault));
+    box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Vault' : 'Vaults'}`));
     box.appendChild(list);
     if (ranked.length > this.shown) {
       box.appendChild(
@@ -371,7 +436,7 @@ export class VaultView {
           'button',
           {
             type: 'button',
-            class: 'secondary',
+            class: 'secondary more-pools',
             onclick: () => {
               this.shown += 25;
               this.version++;
@@ -385,44 +450,68 @@ export class VaultView {
     return box;
   }
 
-  private row(vault: FinderVault, rank: number): HTMLElement {
+  private row(vault: FinderVault): HTMLElement {
     const steady = vaultSteadyApy(vault);
-    const split = [
-      vault.apyBase !== undefined ? `Basis ${percent(vault.apyBase)}` : '',
-      vault.apyReward ? `Rewards ${percent(vault.apyReward)}` : '',
-    ].filter(Boolean);
+    const base = vault.apyBase ?? 0;
+    const reward = vault.apyReward ?? 0;
     const deposit = vault.deposit && vault.chainId && this.hooks.chainReady(vault.chainId);
+    // the APY in its parts like at the pools: interest of the protocol, reward tokens on top
+    let split: HTMLElement | null = null;
+    if (vault.apyBase !== undefined || reward > 0) {
+      const bar = h('div', { class: 'apr-bar', 'aria-hidden': 'true' });
+      if (base + reward > 0) {
+        const fees = h('span', { class: 'fees' });
+        fees.style.width = `${(100 * base) / (base + reward)}%`;
+        const rewards = h('span', { class: 'rewards' });
+        rewards.style.width = `${(100 * reward) / (base + reward)}%`;
+        append(bar, [fees, rewards]);
+      }
+      split = h(
+        'div',
+        { class: 'apr-split' },
+        bar,
+        h(
+          'div',
+          { class: 'apr-legend small' },
+          h('span', { class: 'legend fees' }, `Basis ${percent(base)}`),
+          reward > 0 ? h('span', { class: 'legend rewards' }, `Rewards ${percent(reward)}`) : null,
+        ),
+      );
+    }
+    const stat = (label: string, value: string, className = '') =>
+      h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
+    const asset = vault.assetSymbol ?? vault.symbol;
     return h(
       'li',
       { class: 'vault' },
       h(
         'div',
         { class: 'pool-head' },
-        h('span', { class: 'pool-rank' }, `${rank}`),
-        tokenAvatar(vault.assetSymbol ?? vault.symbol, vault.networkId, vault.asset),
+        h('span', { class: 'pool-logos' }, tokenAvatar(asset, vault.networkId, vault.asset)),
         h(
           'div',
           { class: 'pool-name' },
-          h('strong', {}, vault.name, h('span', { class: 'fee-pill' }, VAULT_KIND_NAMES[vault.kind])),
+          h('div', { class: 'pool-pair' }, h('strong', {}, vault.name), h('span', { class: 'fee-pill' }, VAULT_KIND_NAMES[vault.kind])),
           h(
-            'span',
-            { class: 'small muted logo-line' },
-            inlineLogo(protocolLogoUrl(vault.project)),
-            inlineLogo(chainLogoUrl(vault.chain)),
-            `${vault.protocol} · ${vault.chain}${vault.assetSymbol && vault.assetSymbol !== vault.name ? ` · ${vault.assetSymbol}` : ''}`,
+            'div',
+            { class: 'pool-venue small muted' },
+            inlineLogo(protocolLogoUrl(vault.project), 'dex'),
+            h('span', { class: 'pool-venue-text' }, `${vault.protocol} · ${vault.chain}`),
           ),
         ),
         h('div', { class: 'pool-apr' }, h('strong', { class: 'good' }, percent(vault.apy)), h('span', { class: 'small muted' }, 'APY')),
       ),
+      split,
       h(
         'div',
         { class: 'pool-stats' },
-        h('span', {}, h('span', { class: 'muted' }, 'TVL '), compact(vault.tvlUsd)),
-        h('span', {}, h('span', { class: 'muted' }, 'Ø 30 T '), vault.apyMean30d !== undefined ? percent(steady) : '–'),
-        h('span', {}, h('span', { class: 'muted' }, 'je 1.000 $ '), `≈ ${money(vaultDailyPer1000(vault))}/Tag`),
-        h('span', {}, h('span', { class: 'muted' }, 'Daten '), vault.days !== undefined ? `${num(vault.days, 0)} T` : '–'),
+        stat('TVL', compact(vault.tvlUsd)),
+        stat('Ø 30 Tage', vault.apyMean30d !== undefined ? percent(steady) : '–'),
+        stat('1.000 $ → /Tag', `≈ ${money(vaultDailyPer1000(vault))}`, 'earn'),
+        stat('Token', vault.assetSymbol ?? '–'),
+        stat('Art', VAULT_KIND_NAMES[vault.kind]),
+        stat('Daten', vault.days !== undefined ? `${num(vault.days, 0)} Tage` : '–'),
       ),
-      split.length ? h('div', { class: 'small muted' }, split.join(' + ')) : null,
       h(
         'div',
         { class: 'pool-actions' },
@@ -430,6 +519,7 @@ export class VaultView {
           ? h(
               'button',
               { type: 'button', class: 'small-button vault-deposit', onclick: () => this.depositDialog(finderTarget(vault)) },
+              icon('plus'),
               'Einzahlen',
             )
           : null,
@@ -437,7 +527,7 @@ export class VaultView {
           'button',
           {
             type: 'button',
-            class: 'secondary small-button',
+            class: 'secondary small-button open-pool',
             'aria-label': `Vault bei ${vault.protocol} öffnen`,
             onclick: (event: Event) => void this.openVaultPage(vault, event.currentTarget as HTMLButtonElement),
           },
@@ -445,10 +535,22 @@ export class VaultView {
         ),
         h(
           'button',
-          { type: 'button', class: 'secondary small-button vault-history', onclick: () => this.hooks.showHistory(vault.id, `Verlauf ${vault.name}`, vault.url) },
-          'Verlauf',
+          {
+            type: 'button',
+            class: 'secondary small-button icon-only vault-history',
+            'aria-label': 'Verlauf',
+            title: 'Verlauf',
+            onclick: () => this.hooks.showHistory(vault.id, `Verlauf ${vault.name}`, vault.url),
+          },
+          icon('clock'),
         ),
+      ),
+      h(
+        'div',
+        { class: 'pool-foot small muted' },
+        'Quelle: ',
         h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openPage(vault.url) }, 'DefiLlama'),
+        deposit ? ' · einzahlbar in der App (ERC-4626)' : '',
       ),
     );
   }

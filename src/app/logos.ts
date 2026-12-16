@@ -1,10 +1,11 @@
 // Logos of tokens, chains and DEXes. The common ones are bundled with the app (src/app/logo-data.ts, made by
-// scripts/logos.mjs); any other token is looked up by its address: the page asks its own origin for /logo?src=…,
+// scripts/logos.mjs, and the DEXes web3icons lacks in src/app/dex-logo-data.ts, made by scripts/dex-logos.mjs); any other token is looked up by its address: the page asks its own origin for /logo?src=…,
 // the Java side (Logos.java) fetches the picture from DefiLlama, SmolDapp or Trust Wallet and keeps it. The page
 // itself still loads nothing from the internet. Without any logo a token gets a round sign with its first letter.
 import { getAddress } from 'ethers';
 import { chainInfo } from '../chains.ts';
 import { h } from './dom.ts';
+import { DEX_EXTRA_LOGOS } from './dex-logo-data.ts';
 import { CHAIN_LOGOS, DEX_LOGOS, TOKEN_LOGOS } from './logo-data.ts';
 
 /** Wrapped and bridged forms that look like the token itself. */
@@ -47,6 +48,10 @@ const ADDRESS_LOGOS: Record<string, string> = {
   // o1.exchange (O) on Base, from DefiLlama's token icons
   '8453:0x182fa643e5f29d5eca75e7b9cf9336a3fe4620b2':
     'data:image/webp;base64,UklGRpYCAABXRUJQVlA4TIkCAAAvP8APAM18gSGi/3GbiOh/WCRv235Wzi/JMWpbqy67Mlbusl2by67srvu/2Fjbtm0dTVAkZ66k9lt9mbk6+apRfxWBpI3r3/lH0LZtnPGn/DcmoNEPr1AqEACTR4hylEBAHM0sPTIG/dLpK0CC5TqtiFk8GipZOjPLFwmhE2K/FlwK/9GAn8BnRpCwnHw8okKWT0QAgx4FFQCK6QLhkc1gqhx+IwnDo0p5hqe/n5FClNsfLAJ+JMggkREmiIIwIlDAo6qcHo2fsKisxKMr8R4EbxqUhir5IdUAgMkDjAaUggrcQIIrs5xUB7uDAqepdC/4PrkNtbunUhTLGd36S+KDJr2NquHvfTPfZ3KLI3QFsVBRBjL5bVEZs/x0EhLgFL0q/jG5BBhUsqB4MqONFQBUBghpX77BgyogACbsFGgHAOwzAGHkBfuAnJDH6Os/cFmCh7zLCid1/pNsVzcTo7yCryLP1u6TXuLgDuPvisLYyQu32F/TdILgEm05RhQv0S0yqockm+AulwMiNEjDbDjyEKBRWUGw5crwjWnMMM/84G1mgj2xFRBBhTz2LM8gAMonnKUilBvbnCqs4ofYHQIkQhQq7CIfO3AhcP6ofquagQkERG5QCbepjyTUo3DnkWzjh2mBk0XlbWVoCPu4ju8Gh5n2DhXhLkO+A72UfqrY1SUnBA4RTjHs1zQ6JG4bSXw3yk6wZTSsaPdl5telmGwIDGIbQE3uFg4BsYRgF8BRErGAEr1uOKkDxxAoUlw5ATBggau+D7B6kSaQTrZs6SEYCLwaoNSkmo1n5XnOqKPloGI4wsn7E4Y9xPIOo95BxTApBpSxrDwFfv//BoTiVd4zPM0alSgt4xVGAA==',
+  // the reward tokens of the farming DEXes carry the DEX's logo
+  '43114:0x13a466998ce03db73abc2d4df3bbd845ed1f28e7': DEX_EXTRA_LOGOS['pharaoh-v3']!, // PHAR
+  '43114:0xcd94a87696fac69edae3a70fe5725307ae1c43f6': DEX_EXTRA_LOGOS['blackhole-clmm']!, // BLACK
+  '56:0xf4c8e32eadec4bfe97e0f595add0f4450a863a11': DEX_EXTRA_LOGOS['thena-integral']!, // THE
 };
 
 /** Trust Wallet's folder names of the chains (github.com/trustwallet/assets/blockchains). */
@@ -135,11 +140,11 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('balancer')) return DEX_LOGOS.balancer;
   if (lower.startsWith('sushi')) return DEX_LOGOS.sushiswap;
   if (lower.startsWith('curve')) return TOKEN_LOGOS.CRV;
-  if (lower.startsWith('quickswap')) return protocolLogoUrl('quickswap');
-  if (lower.startsWith('camelot')) return protocolLogoUrl('camelot');
-  if (lower.startsWith('pharaoh')) return protocolLogoUrl('pharaoh-exchange');
-  if (lower.startsWith('blackhole')) return protocolLogoUrl('blackhole');
-  if (lower.startsWith('thena')) return protocolLogoUrl('thena');
+  if (lower.startsWith('quickswap')) return DEX_EXTRA_LOGOS['quickswap-v3'];
+  if (lower.startsWith('camelot')) return DEX_EXTRA_LOGOS['camelot-v3'];
+  if (lower.startsWith('pharaoh')) return DEX_EXTRA_LOGOS['pharaoh-v3'];
+  if (lower.startsWith('blackhole')) return DEX_EXTRA_LOGOS['blackhole-clmm'];
+  if (lower.startsWith('thena')) return DEX_EXTRA_LOGOS['thena-integral'];
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

@@ -242,6 +242,8 @@ export interface VaultFilter {
   noRewards?: boolean;
   query?: string;
   sort?: VaultSort;
+  /** Lowest first (APY, TVL …) instead of highest. */
+  ascending?: boolean;
 }
 
 function sortKey(vault: FinderVault, sort: VaultSort | undefined): number {
@@ -266,7 +268,7 @@ function matches(vault: FinderVault, words: string[]): boolean {
   return words.every((word) => (/^0X[0-9A-F]{6,40}$/.test(word) ? asset.startsWith(word) : text.includes(word)));
 }
 
-/** The vaults of a selection, best first. */
+/** The vaults of a selection, best first (or lowest first with `ascending`). */
 export function rankVaults(vaults: readonly FinderVault[], filter: VaultFilter): FinderVault[] {
   const words = (filter.query ?? '')
     .toUpperCase()
@@ -284,7 +286,10 @@ export function rankVaults(vaults: readonly FinderVault[], filter: VaultFilter):
         (!filter.noRewards || !(vault.apyReward ?? 0)) &&
         matches(vault, words),
     )
-    .sort((a, b) => sortKey(b, filter.sort) - sortKey(a, filter.sort) || b.tvlUsd - a.tvlUsd);
+    .sort((a, b) => {
+      const order = sortKey(b, filter.sort) - sortKey(a, filter.sort);
+      return (filter.ascending ? -order : order) || b.tvlUsd - a.tvlUsd;
+    });
 }
 
 /** What the app keeps between starts: the best vaults of each group for every sort order. */

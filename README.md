@@ -162,7 +162,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.13.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.13.0.apk).
+   [Conan Money herunterladen (aero-bot-1.14.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.14.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -388,8 +388,11 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 - **Aussehen wie bei KyberSwap Earn:** Jeder Pool ist eine Karte mit den Logos der Token und der Chain, Paar und
   Gebührenstufe, DEX und Chain, rechts groß die APR. Darunter ein Balken mit der Aufteilung in Gebühren und Rewards,
   die Zahlen in einem Raster (TVL, Volumen 24 h, Ertrag je 1.000 $ am Tag, Ø 30 Tage, Gebühren des Pools je Tag,
-  Volumen/TVL), die Abzeichen und die Knöpfe „Im Bot anlegen“, „Zum Pool“ und Verlauf. Chain und Protokoll stehen
-  als Auswahl mit Logo über der Liste, die Auswahl-Chips haben Symbole.
+  Volumen/TVL), die Abzeichen und die Knöpfe „Im Bot anlegen“, „Zum Pool“, Verlauf und Favorit (Stern). Lange
+  Paarnamen brechen um statt abgeschnitten zu werden. Chain und Protokoll stehen als Auswahl mit Logo über der Liste,
+  die Auswahl-Chips haben Symbole. Die Vaults sehen genauso aus.
+- **Logos aller DEXe in der App:** QuickSwap, Camelot, Pharaoh, Blackhole und Thena kamen bisher erst aus dem Netz
+  (bis dahin ein Platzhalter). Jetzt sind sie eingebaut, ebenso die Logos der Reward-Token PHAR, BLACK und THE.
 - **Kein Mindest-TVL mehr:** Vorher zeigte der Finder erst Pools ab 50 Tsd. $ (zuletzt 10 Tsd. $). Jetzt steht er
   auf „alle“. Unter „Weitere Filter“ lässt sich weiter eine Grenze wählen.
 - **Sortierrichtung:** Der Knopf „Hoch zuerst“ bzw. „Niedrig zuerst“ neben der Sortierung dreht die Reihenfolge um,
@@ -492,10 +495,14 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
   bekannte Protokolle ohne KYC und ohne Real-World-Assets: Verleihen (Aave, Compound, Fluid, Spark, Venus,
   Moonwell …), Vaults (Morpho, Euler, Yearn, IPOR, Harvest, Beefy, Lagoon …) und Festzins (Pendle PT). Ab 100 Tsd.
   $ TVL, APY zwischen 0,05 und 200 %.
-- **Auswahl:** Gruppen Alle/Stables/ETH/BTC/Andere, Art (Verleihen, Vault, Festzins), „Ohne Reward-Token“, Chain,
-  Protokoll, Suche, Mindest-TVL (Standard 1 Mio. $) und Sortierung „Empfohlen“ (APY, gedeckelt auf den 30-Tage-
-  Schnitt, mal TVL und Dauer der Daten), APY, Ø 30 Tage oder TVL. Der Schalter **„Nur in der App einzahlbar“** zeigt
-  nur Vaults, bei denen die App selbst einzahlen kann.
+- **Auswahl** (ab 1.14.0 im selben Aussehen wie die Pools): Chips „In der App einzahlbar“ (nur Vaults, bei denen
+  die App selbst einzahlen kann), Art (Verleihen, Vault, Festzins) und „Ohne Reward-Token“, Gruppen
+  Alle/Stables/ETH/BTC/Andere, Chain und Protokoll mit Logo, Suche, Sortierung „Empfohlen“ (APY, gedeckelt auf den
+  30-Tage-Schnitt, mal TVL und Dauer der Daten), APY, Ø 30 Tage, Basis-APY oder TVL, jeweils **hoch → niedrig oder
+  niedrig → hoch** (Knopf „Hoch zuerst“/„Niedrig zuerst“ oder zweites Tippen auf die Sortierung). Mindest-TVL unter
+  „Weitere Filter“ (Standard 1 Mio. $).
+- **Jeder Vault** als Karte: Token-Logo mit Chain, Name und Art, Protokoll mit Logo, APY groß, Balken Basis/Rewards,
+  darunter TVL, Ø 30 Tage, „1.000 $ → /Tag“, Token, Art und Dauer der Daten.
 - **In der App einzahlen** (Knopf „Einzahlen“): bei Vaults nach dem Standard ERC-4626 von Fluid, Morpho, Euler,
   Yearn, Spark, Sky, IPOR und Harvest auf den Chains der App. Die App liest die Adresse aus DefiLlamas Details,
   prüft, dass der Vault genau den Token der Liste verwaltet und Geld hält, rechnet die Anteile vor (über 2 % weniger

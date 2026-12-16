@@ -29,7 +29,7 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (15.12.2026, Version 1.14.0)
+## Stand und offene Punkte (16.12.2026, Version 1.14.0)
 
 **1.14.0** (versionCode 30) ist das aktuelle Release auf `main` (Abschnitt „Release 1.14.0“ unten). Davor 1.13.0
 (versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
@@ -57,9 +57,18 @@ Minimum weg, „alles implementieren und nichts vergessen“, „bei DEXen sind 
   Sortierzeile `.segmented.sorts` plus Knopf `.sort-direction` („Hoch zuerst“/„Niedrig zuerst“, aria-label „Reihenfolge
   hoch → niedrig, umdrehen“), „APR über“ (`.segmented.windows`), unter „Weitere Filter“ TVL ab (Standard **0**),
   Sortieren, Reihenfolge. Pool-Karte: Logos mit Chain-Abzeichen (`.pool-chain`), Paar + Gebühren-Pille, DEX · Chain,
-  APR groß, Stern, Balken Gebühren/Rewards (`.apr-bar`, Breiten per `element.style`, die CSP erlaubt keine
-  style-Attribute), Raster mit 6 Werten (`.pool-stat`), Abzeichen, Knöpfe „Im Bot anlegen“ (grün), „Zum Pool“, Verlauf
-  (Symbol, aria-label „Verlauf“), Zeile „Quelle: …“ (Link). Kein Rang mehr.
+  APR groß, Balken Gebühren/Rewards (`.apr-bar`, Breiten per `element.style`, die CSP erlaubt keine style-Attribute),
+  Raster mit 6 Werten (`.pool-stat`), Abzeichen, Knöpfe „Im Bot anlegen“ (grün), „Zum Pool“, Verlauf (Symbol,
+  aria-label „Verlauf“) und Stern (in der Knopfzeile, damit Paar und DEX im Kopf nicht abgeschnitten werden; lange
+  Namen brechen um), Zeile „Quelle: …“ (Link, `.pool-foot` ist ein Block). Kein Rang mehr. „Im Pool-Finder
+  vergleichen“ (Hinweis „Besserer Pool“) setzt kein verstecktes `botOnly` mehr (es gab keinen Schalter, es zurückzunehmen).
+  Der Finder zeigt nur Pools, in die der Bot einzahlen kann (aus great-hopper); der App-Test erwartet für „weth usdc“
+  deshalb 2 Pools (das alte Aerodrome-Slipstream fehlt).
+- **Vault-Finder** (`vault-ui.ts`) im selben Aussehen: Suchfeld mit Lupe, Chips „In der App einzahlbar“ (aria-label „Nur
+  in der App einzahlbar“, ersetzt den Schalter), Art, „Ohne Reward-Token“, Gruppen `.segmented.groups.vault-groups`,
+  Chain/Protokoll als `.finder-pick`, Sortierung mit Richtung (`VaultFilter.ascending`, `rankVaults`), Vault-Karte wie
+  die Pool-Karte (CSS über `:is(.pool-list, .vault-list)`, Balken Basis/Rewards, 6 Werte, „Einzahlen“ grün,
+  „Zum Vault“, Verlauf als Symbol). Kein Rang mehr.
 - **TVL:** Standard-Filter `minTvlUsd: 0`, `MIN_TVL_USD` (DefiLlama-Liste, `pools.ts` und `Yields.java`) 1.000 $ statt
   10.000 $; `keepBest` behält auch die kleinsten APR und TVL (aufsteigend).
 - **DEXe:** Kacheln in zwei Spalten (`.dex-grid .dex-tile`, Logo links, Name, Zahl der Chains, Zähler der eigenen
@@ -67,7 +76,11 @@ Minimum weg, „alles implementieren und nichts vergessen“, „bei DEXen sind 
   „Pools im Finder“ setzt den Filter des Finders auf den DEX, „Deine Positionen (n)“). Die Klasse `aero` trägt nur die
   Karte von Aero (App-Test). Vorher eine `.segmented.dex-picker`-Reihe mit 10 Knöpfen: Logos und Namen abgeschnitten.
 - **Logos:** `.token-logo` und `.inline-logo` mit `object-fit: contain`, DEX-Logos als abgerundete Quadrate
-  (`inlineLogo(url, 'dex')`, Klasse `.inline-logo.dex`), Bridge-Chain-Logos ebenfalls `contain`.
+  (`inlineLogo(url, 'dex')`, Klasse `.inline-logo.dex`), Bridge-Chain-Logos ebenfalls `contain`. **Neu
+  `src/app/dex-logo-data.ts`** (erzeugt von `NODE_USE_ENV_PROXY=1 node scripts/dex-logos.mjs` aus DefiLlamas
+  Protokoll-Icons, 96 px WebP, 36 KB): QuickSwap, Camelot, Pharaoh, Blackhole, Thena eingebaut (vorher über
+  `/logo` aus dem Netz, im App-Test graue Kreise); `ADDRESS_LOGOS` gibt PHAR, BLACK und THE das Logo ihres DEX.
+  Die Sandbox braucht dafür icons.llamao.fi (in der Umgebung „Trading-bot-“ seit 16.12.2026 erlaubt).
 - **Swap** (`swapForm`): „Du zahlst“ (Betrag groß, Token-Pille mit Logo und Symbol, darüber die unsichtbare `select`
   „Von“, Guthaben, Max, Dollarwert, Chain), Knopf „Richtung umdrehen“ (`.swap-flip`, nur wenn der Ziel-Token im
   Wallet ist), „Du bekommst“ (`.swap-out`, `select` „Zu“). **Live-Kurs:** 600 ms nach jeder Änderung `prepareSwap`
@@ -82,6 +95,23 @@ Minimum weg, „alles implementieren und nichts vergessen“, „bei DEXen sind 
 - Live geprüft (nur lesen): KyberSwap Earn (299 Pools in 3 Listen), Merkl (22), GeckoTerminal (eth, optimism, bsc);
   die V4-Pools in KyberSwaps Liste haben alle Hook 0, ihre Gebühren reichen bis 99 % (Betrug; `MAX_FEE` 3 % filtert).
   KyberSwap Earn führt Blackhole, Thena und Pharaoh nicht.
+
+**Tests für 1.14.0 (alle grün, auf dem Endstand):** `npm test` (199), `tsc`, `npm run test:app` (86 ✔, „2606 in 387
+Multicall3-Anfragen“), `npm run e2e` (Aero A–I, S, T, L: 44 ✔), `e2e:uniswap`, `e2e:pancake`, `e2e:sushi` (je U1–U4),
+`e2e:uniswap-v4` (V1–V6), `assembleRelease`/`lintRelease` mit `-Xlint:all` (0 Lint-Hinweise, 0 javac-Warnungen),
+signiert, Zertifikat geprüft (SHA-256 wie unten). Nicht gelaufen: die Fork-Tests (`e2e:uniswap-v4-fork`,
+`fork:anlegen`, `e2e:pharaoh-fork`, `e2e:integral-fork`; die RPCs dafür fehlen in der Umgebung, der Bot-Kern ist seit
+1.13.0 unverändert) und ein Fork-Test des Meta-Aggregators mit Velora (nur Kurs und geprüfte Transaktion live, siehe
+great-hopper). Nicht am Gerät geprüft.
+
+### Offen nach 1.14.0
+
+1. **Am Handy prüfen** (nur der Nutzer): Swap-Reiter (Live-Kurs beim Tippen, „Bester Weg“, Vergleich der Wege, ein
+   kleiner Tausch, „Letzte Tausche“), Reiter Positionen und DEXe (Kacheln, Logos), Pool-Finder (Karten, Sortierung
+   auf/ab, Gambles, „Im Bot anlegen“), Vault-Finder, GoPlus-Hinweis bei einem unbekannten Token.
+2. Fork-Test für den Meta-Aggregator (KyberSwap und Velora ausgeführt, nicht nur geprüft) und für das Anlegen per
+   Pool-Adresse; braucht RPCs in der Umgebung (siehe „Umgebung einrichten“).
+3. Die Punkte aus 1.13.0 und davor (unten) gelten weiter.
 
 ### Aus dem Branch great-hopper (in 1.14.0 released; Stand der damaligen Übergabe, die offenen Punkte darin sind erledigt)
 
@@ -1014,14 +1044,14 @@ Gesamtguthaben, Logos, Bridge, Tauschen, Zap, Pool-Finder, SushiSwap, BNB/Polygo
 
 ## Umgebung einrichten (Cloud-Sandbox)
 
-Hinweis: Für die Session gibt es eine eigene Umgebung „Trading-bot-“ (am 15.12.2026 neu angelegt, die alte gab es
-nicht mehr). Sie erlaubt zusätzlich zu den Paket-Registries: dl.google.com (Android-SDK), die RPCs mainnet.base.org,
-base-rpc.publicnode.com, ethereum-rpc.publicnode.com, arb1.arbitrum.io, mainnet.optimism.io, bsc-rpc.publicnode.com,
-bsc-dataseed.bnbchain.org, polygon-bor-rpc.publicnode.com, avalanche-c-chain-rpc.publicnode.com, api.avax.network,
-mainnet.unichain.org, rpc.mainnet.chain.robinhood.com, dazu yields.llama.fi, api.llama.fi, api.relay.link,
-aggregator-api.kyberswap.com, icons.llamao.fi und (seit der Blackhole/Thena-Arbeit) blackhole.xyz, www.blackhole.xyz,
-thena.fi, www.thena.fi. Weitere Logo-Seiten (token-icons.llamao.fi, assets.smold.app,
-coin-images.coingecko.com, assets.relay.link) fehlen in dieser Umgebung; bei Bedarf ergänzen. Node-`fetch` braucht in der Sandbox
+Hinweis: Für die Session gibt es eine eigene, persönliche Umgebung „Trading-bot-“ (am 15.12.2026 neu angelegt, die
+alte gab es nicht mehr). Sie erlaubt zusätzlich zu den Paket-Registries und GitHub (auch raw.githubusercontent.com):
+dl.google.com (Android-SDK), yields.llama.fi, earn-service.kyberswap.com, aggregator-api.kyberswap.com, api.merkl.xyz,
+api.geckoterminal.com, api.paraswap.io, api.gopluslabs.io, mainnet.base.org und icons.llamao.fi. **Nicht** darin
+(bei Bedarf mit der Umgebungs-Freigabe ergänzen): die übrigen RPCs für Forks (publicnode für Ethereum/BSC/Polygon/
+Avalanche/Arbitrum, api.avax.network, mainnet.optimism.io, mainnet.unichain.org, rpc.mainnet.chain.robinhood.com),
+api.llama.fi, api.relay.link, blackhole.xyz, thena.fi und weitere Logo-Seiten (token-icons.llamao.fi, assets.smold.app,
+coin-images.coingecko.com, assets.relay.link). Node-`fetch` braucht in der Sandbox
 `NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork ging zuletzt nur mit
 `anvil --fork-url https://mainnet.base.org` (publicnode verlangt für ältere Blöcke inzwischen einen Token: „Archive
 requests require a personal token“; früher war es umgekehrt, mainnet.base.org meldete einmal „block not found“).

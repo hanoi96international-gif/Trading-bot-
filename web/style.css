@@ -2542,35 +2542,8 @@ body.modal .tabbar {
   color: var(--muted);
 }
 
-.vault-list {
-  list-style: none;
-  padding: 0;
-  margin: 8px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.vault-list .vault {
-  background: var(--card2);
-  border-radius: 14px;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .vault-list .token-avatar {
   flex: none;
-}
-
-.pool-actions .vault-deposit {
-  background: var(--good);
-  color: #06210f;
-}
-
-.segmented.vault-groups {
-  margin-top: 12px;
 }
 
 /* "Meine Vaults": the buttons under each vault */
@@ -2888,11 +2861,23 @@ button.sort-direction .icon-svg {
 
 /* ------------------------------------------------------------------ pool finder: one pool */
 
-.pool-list {
+.pool-list,
+.vault-list {
   gap: 10px;
 }
 
-.pool-list .pool {
+.vault-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pool-list .pool,
+.vault-list .vault {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
   padding: 14px;
   background: var(--card2);
@@ -2904,7 +2889,8 @@ button.sort-direction .icon-svg {
   border-color: rgba(245, 185, 66, 0.35);
 }
 
-.pool-list .pool-head {
+.pool-list .pool-head,
+.vault-list .pool-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -2927,7 +2913,8 @@ button.sort-direction .icon-svg {
   background: var(--card2);
 }
 
-.pool-list .pool-name {
+.pool-list .pool-name,
+.vault-list .pool-name {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2980,24 +2967,29 @@ button.sort-direction .icon-svg {
   line-height: 1.3;
 }
 
-.pool-list .pool-apr {
+.pool-list .pool-apr,
+.vault-list .pool-apr {
   text-align: right;
 }
 
-.pool-list .pool-apr strong {
+.pool-list .pool-apr strong,
+.vault-list .pool-apr strong {
   font-size: 20px;
   letter-spacing: -0.01em;
 }
 
-.pool-list .pool-apr .small {
+.pool-list .pool-apr .small,
+.vault-list .pool-apr .small {
   font-size: 11px;
 }
 
-.pool-list .pool-actions .icon-button.star {
+.pool-list .pool-actions .icon-button.star,
+.vault-list .pool-actions .icon-button.star {
   color: var(--muted);
 }
 
-.pool-list .pool-actions .icon-button.star.on {
+.pool-list .pool-actions .icon-button.star.on,
+.vault-list .pool-actions .icon-button.star.on {
   color: #f5c542;
   border-color: rgba(245, 197, 66, 0.45);
 }
@@ -3048,7 +3040,8 @@ button.sort-direction .icon-svg {
   background: var(--good);
 }
 
-.pool-list .pool-stats {
+.pool-list .pool-stats,
+.vault-list .pool-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 8px;
@@ -3093,12 +3086,14 @@ button.sort-direction .icon-svg {
   padding: 3px 8px;
 }
 
-.pool-list .pool-actions {
+.pool-list .pool-actions,
+.vault-list .pool-actions {
   flex-wrap: nowrap;
   justify-content: stretch;
 }
 
-.pool-list .pool-actions .small-button {
+.pool-list .pool-actions .small-button,
+.vault-list .pool-actions .small-button {
   min-height: 40px;
   border-radius: 11px;
   display: inline-flex;
@@ -3107,7 +3102,10 @@ button.sort-direction .icon-svg {
   gap: 6px;
 }
 
-.pool-list .pool-actions .create-position {
+.pool-list .pool-actions .create-position,
+.pool-list .pool-actions .vault-deposit,
+.vault-list .pool-actions .create-position,
+.vault-list .pool-actions .vault-deposit {
   flex: 1.5 1 0;
   background: var(--good);
   border-color: transparent;
@@ -3115,17 +3113,20 @@ button.sort-direction .icon-svg {
   font-weight: 700;
 }
 
-.pool-list .pool-actions .open-pool {
+.pool-list .pool-actions .open-pool,
+.vault-list .pool-actions .open-pool {
   flex: 1 1 0;
 }
 
-.pool-list .pool-actions .icon-only {
+.pool-list .pool-actions .icon-only,
+.vault-list .pool-actions .icon-only {
   flex: none;
   width: 40px;
   padding: 0;
 }
 
-.pool-list .pool-actions .icon-svg {
+.pool-list .pool-actions .icon-svg,
+.vault-list .pool-actions .icon-svg {
   width: 16px;
   height: 16px;
 }

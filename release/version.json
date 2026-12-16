@@ -1,14 +1,16 @@
 {
-  "versionCode": 29,
-  "versionName": "1.13.0",
-  "apk": "aero-bot-1.13.0.apk",
-  "size": 2240895,
-  "sha256": "226398537b228b70301c6272bcba7bd382491102a965c91666a922b5cce6f6de",
+  "versionCode": 30,
+  "versionName": "1.14.0",
+  "apk": "aero-bot-1.14.0.apk",
+  "size": 2283279,
+  "sha256": "d13f02c3af4d09670c9b1675401ef9ec8d5014f125c43a2d3634da980714ecd3",
   "minSdk": 26,
   "notes": [
-    "Blackhole CLMM auf Avalanche und Thena Integral auf BNB Chain: Rebalance, Compound und Position anlegen mit Farming (BLACK- bzw. THE-Rewards)",
-    "Beim Farmen bleibt die Position im Wallet; der Bot holt sie zum Rebalance aus der Farm, holt die Rewards ab, tauscht sie und bringt die neue Position wieder in die Farm",
-    "APR direkt aus der Farm; Gebühren 0 %, wenn der Pool sie ganz an die Voter gibt",
-    "Pool-Finder, Browser-Wallet (blackhole.xyz, thena.fi) und Preise mit beiden DEXen"
+    "Swap-Reiter wie bei KyberSwap: Live-Kurs beim Tippen, bester Weg aus direkten Pools, KyberSwap und Velora (nach Gas), Richtung umdrehen, letzte Tausche",
+    "Reiter Positionen (alle DEXe), Aero jetzt bei den DEXen; DEXe als Kacheln mit vollständigen Logos und Namen",
+    "Pool-Finder neu: Karten wie bei KyberSwap Earn, vier Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal), Gambles, kein Mindest-TVL, APR hoch → niedrig und niedrig → hoch",
+    "Vault-Finder im selben Aussehen, mit Sortierrichtung",
+    "Logos von QuickSwap, Camelot, Pharaoh, Blackhole und Thena eingebaut; Logos werden nicht mehr abgeschnitten",
+    "Anlegen per Pool-Adresse, GoPlus-Prüfung unbekannter Token"
   ]
 }

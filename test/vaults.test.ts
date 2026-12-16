@@ -73,6 +73,12 @@ test('rankVaults: groups, kinds, search, steady APY before a spike', () => {
   );
   assert.ok(vaultScore(vaults[0]!) > vaultScore(vaults[1]!));
   assert.deepEqual(rankVaults(vaults, { group: 'all', sort: 'apy' }).map((vault) => vault.id)[0], 'spike');
+  // the other way round: lowest APY first, the same TVL rule on ties
+  assert.deepEqual(
+    rankVaults(vaults, { group: 'all', sort: 'apy', ascending: true }).map((vault) => vault.id),
+    ['btc', 'steady', 'small', 'spike'],
+  );
+  assert.deepEqual(rankVaults(vaults, { group: 'stable', sort: 'tvl', ascending: true }).map((vault) => vault.id)[0], 'small');
   assert.deepEqual(rankVaults(vaults, { group: 'btc' }).map((vault) => vault.id), ['btc']);
   assert.deepEqual(rankVaults(vaults, { group: 'all', kind: 'lending' }).map((vault) => vault.id), ['btc']);
   assert.deepEqual(rankVaults(vaults, { group: 'all', minTvlUsd: 1_000_000, query: 'usdc base' }).map((vault) => vault.id), ['steady', 'spike']);
