@@ -64,6 +64,14 @@ Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
 - Mit einem Screenshot eines Broker-Depots (Beträge privat, nicht ins Repo): „Suche andere etfs wie auf dem Bild ob es
   die zu kaufen gibt und Pools mit apr“; danach „Versuche Ishares etf und alle anderen namhaften Anbieter als v3 Pool
   mit apr und als Token zu finden“ (Ergebnis unten unter „Fonds-Token großer Anbieter“).
+- Mit einem Foto des ETF-Finders (Gruppe USA, Chip „Handelbar“, Auswahl der Emittenten oben rechts):
+  - „Die ganze Aufteilung muss besser werden im Reiter Pools“.
+  - „Bei etf oben rechts sehe ich gar keine 21shares etf“.
+  - „Was ist mit Europa etf?“
+  - „Ist das bereits wirklich alles?“
+  - Die Session damals sollte diese Fragen in die Übergabe schreiben. Sie endete vorher; ihr Code für 1.17.0
+    (Katalog-Skript für Index-Token) wurde nie gepusht und ist verloren.
+- Danach, mit dem Keystore: „Weiter bitte alle etfs aufnehmen und den Bereich Pools komplett umbauen und optimieren“.
 
 **Recherche** (nur lesen: on-chain über die RPCs der Umgebung, CoinGecko, GeckoTerminal, DefiLlama-Snapshot):
 - **Krypto-Index-Token:** Reserve „Index DTFs“ halten den Korb im Vertrag (Folio, `totalAssets()` → Token und Mengen).
@@ -156,11 +164,14 @@ Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
 3. **Pool-Finder:** Gruppe „Index“ (`PoolCategory` `index`).
 4. Unit-Tests, App-Test, README, Release.
 
-**Umgebung:** Die persönliche Umgebung „Trading-bot-“ heißt jetzt `env_01AQLqryzTsPAUeviujCdrU5` (die Ids aus
-früheren Übergaben gibt es nicht mehr). Sie erlaubt zusätzlich zu den Paket-Registries, GitHub und Googles Hosts:
-- dl.google.com, yields.llama.fi, api.coingecko.com, api.geckoterminal.com
+**Umgebung:** Die persönliche Umgebung „Trading-bot-“ (Id über `get_environment`; die Ids früherer Übergaben
+stimmen nicht mehr). Am 16.12.2026 (Beginn der Arbeit an 1.17.0) fehlten dort CoinGecko und die RPCs; ergänzt wurden
+api.coingecko.com, bsc-rpc.publicnode.com, ethereum-rpc.publicnode.com, arb1.arbitrum.io und pancake.xyz. Sie erlaubt
+damit zusätzlich zu den Paket-Registries, GitHub und Googles Hosts:
+- dl.google.com, yields.llama.fi, api.coingecko.com, api.geckoterminal.com, icons.llamao.fi
+- earn-service.kyberswap.com, aggregator-api.kyberswap.com, api.merkl.xyz, api.paraswap.io, api.gopluslabs.io
 - RPCs: mainnet.base.org, ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com
-- pancakeswap.finance, pancake.xyz, www.pancake.xyz (seit 1.16.1, für die Prüfung der Umleitung)
+- pancake.xyz
 
 Die Werkzeuge liegen unter **`/opt/conan-tools`** (`android-sdk`, `gradle-8.14.9`, `tools` mit anvil und solc 0.7.6,
 `maven-mirror.gradle`, `xlint.gradle`). Das Setup-Skript dafür ist seit dem 16.12.2026 (nach 1.16.1) an der Umgebung
