@@ -70,7 +70,8 @@ Minimum weg, „alles implementieren und nichts vergessen“, „bei DEXen sind 
 - **Vault-Finder** (`vault-ui.ts`) im selben Aussehen: Suchfeld mit Lupe, Chips „In der App einzahlbar“ (aria-label „Nur
   in der App einzahlbar“, ersetzt den Schalter), Art, „Ohne Reward-Token“, Gruppen `.segmented.groups.vault-groups`,
   Chain/Protokoll als `.finder-pick`, Sortierung mit Richtung (`VaultFilter.ascending`, `rankVaults`), Vault-Karte wie
-  die Pool-Karte (CSS über `:is(.pool-list, .vault-list)`, Balken Basis/Rewards, 6 Werte, „Einzahlen“ grün,
+  die Pool-Karte (CSS-Regeln für `.pool-list` und `.vault-list` gemeinsam, bewusst ohne `:is()` für ältere
+  WebViews; Balken Basis/Rewards, 6 Werte, „Einzahlen“ grün,
   „Zum Vault“, Verlauf als Symbol). Kein Rang mehr.
 - **TVL:** Standard-Filter `minTvlUsd: 0`, `MIN_TVL_USD` (DefiLlama-Liste, `pools.ts` und `Yields.java`) 1.000 $ statt
   10.000 $; `keepBest` behält auch die kleinsten APR und TVL (aufsteigend).
@@ -1063,6 +1064,13 @@ tsx-Skripte, die `src/` importieren, müssen im Repo liegen (aus dem Scratchpad:
 und die Uniswap-V4-Artefakte (`npm pack` von v4-core, v4-periphery, universal-router; `e2e/uniswap-v4-artefakte.mjs`
 schreibt `e2e/uniswap-v4-artefakte/`, gitignored).
 
+**Einrichtungsskript (seit 16.12.2026):** Die Umgebung „Trading-bot-“ hat ein Setup-Skript, das bei jedem frisch
+gebauten Container läuft: Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6 und die Init-Skripte `maven-mirror.gradle`
+und `xlint.gradle` nach **`/opt/conan-tools`**, dazu `npm ci`, `android/local.properties` und `e2e/vorbereiten.sh`.
+In einer neuen Session also `S=/opt/conan-tools` statt des Scratchpads; die Schritte unten nur, falls etwas fehlt.
+(In der Session vom 16.12. von Hand durchgespielt und ein Release-Build damit geprüft; ob es beim Start einer neuen
+Session läuft, ist noch nicht bestätigt.) Der Keystore kommt weiter vom Nutzer.
+
 In der Sandbox sind vorhanden:
 
 - Node 20+, JDK 17
@@ -1138,7 +1146,7 @@ NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fo
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:pharaoh-fork   # Avalanche-Fork: Pharaoh mit PHAR (Port 8554)
 FORK_CHAIN=43114|56 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:integral-fork   # Blackhole bzw. Thena mit Farm (Port 8555)
 PATH=$S/tools:$PATH npm run test:app   # App in Chromium, Java-Teil durch fakeNative ersetzt, Screenshots in dist/screenshots
-cd android && /opt/gradle-8.14.3/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
+cd android && $S/gradle-8.14.9/bin/gradle --no-daemon -q -I $S/maven-mirror.gradle assembleRelease lintRelease
 # Warnungen: android/app/build/reports/lint-results-release.xml muss ohne <issue sein (Stand: 0); javac-Warnungen
 # zusätzlich mit -I $S/xlint.gradle --rerun-tasks (Stand: 0)
 ```
