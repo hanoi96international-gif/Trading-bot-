@@ -1,14 +1,14 @@
 {
-  "versionCode": 31,
-  "versionName": "1.14.1",
-  "apk": "aero-bot-1.14.1.apk",
-  "size": 2352367,
-  "sha256": "bd1e44ac2dd3bd4c23600200d98a90d7ff68419ed034f335c1018c6fefaac907",
+  "versionCode": 32,
+  "versionName": "1.15.0",
+  "apk": "aero-bot-1.15.0.apk",
+  "size": 2376239,
+  "sha256": "e328eaca16817406b3bb70d91e5c190ac7d9f1c333ac96f02654b3b55d15c5cf",
   "minSdk": 26,
   "notes": [
-    "Logos aller Vault-Protokolle (Aave, Morpho, Euler, Pendle …) und von DefiLlama/LlamaSwap eingebaut: keine grauen Platzhalter mehr",
-    "Auswahl-Chips laufen bis zum Kartenrand und blenden dort aus, statt mitten in der Karte abgeschnitten zu werden",
-    "DEX-Kacheln: Zahl der Positionen rechts statt über dem Logo, mehr Platz für lange Namen",
-    "Vault-Finder ohne Mindest-TVL als Standard, wie die Pools"
+    "Neuer Reiter „Bots“: Zins-Optimierer, Ernte-Bot (Merkl-Rewards), Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm) und Gas-Wächter",
+    "Jeder neue Bot startet im Testmodus und sendet nichts; „Vorher fragen“ schlägt vor, „Automatisch“ handelt allein, aber nur innerhalb der Limits je Aktion und Tag",
+    "Not-Aus für alle Bots; kein Handel während eines Rebalance, nach 5 Fehlern in Folge schaltet sich ein Bot aus",
+    "Reiter-Leiste mit acht Reitern, mehr Abstand zwischen den Namen"
   ]
 }

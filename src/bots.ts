@@ -589,7 +589,7 @@ export function tokenLabel(bot: Pick<BotCommon, 'labels'>, token: BotToken): str
  * digits groups thousands. Text that is no amount comes back without spaces (checkBot refuses it).
  */
 export function normalizeAmount(text: string): string {
-  let t = text.replace(/[\s  ]/g, '');
+  let t = text.replace(/\s/g, ''); // \s covers the no-break spaces of copied numbers too
   const comma = t.lastIndexOf(',');
   const dot = t.lastIndexOf('.');
   if (comma >= 0 && dot >= 0) t = comma > dot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');

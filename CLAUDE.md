@@ -29,10 +29,10 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, Version 1.14.1)
+## Stand und offene Punkte (16.12.2026, Version 1.15.0)
 
-**1.14.1** (versionCode 31) ist das aktuelle Release auf `main`: Feinschliff nach 1.14.0 (Abschnitt „Release 1.14.1“
-unten). Davor **1.14.0** (versionCode 30, Abschnitt „Release 1.14.0“), 1.13.0
+**1.15.0** (versionCode 32) ist das aktuelle Release auf `main`: Reiter **Bots** (Abschnitt „Release 1.15.0“ unten).
+Davor 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Abschnitt „Release 1.14.0“), 1.13.0
 (versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
 **Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
 Der Keystore lag nur im Scratchpad der Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
@@ -43,29 +43,78 @@ er zusammengeführt. **Vor einem Release `git branch -r` prüfen:** `for b in $(
 origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Bekannt und **bewusst nicht** übernommen
 (alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
 `claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
-Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten.
+Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.0.
 
-### In Arbeit: 1.15.0 „Bots“ (noch nicht released, Stand auf dem Branch `claude/nice-bell-x1rnum`)
+### Release 1.15.0 (Bots)
 
-Auftrag: „Trading-Bot … die App soll am Ende alles automatisiert machen … so dass ich meinen Profit maximieren kann“.
-Neuer Reiter **Bots** (8. Reiter, nach Swap) mit Testmodus, Limits je Aktion und Tag, Not-Aus. Bots: Zins-Optimierer
-(Stablecoins in den besten Vault, Wechsel bei klar mehr Zins), Ernte-Bot (Merkl-Rewards abholen und tauschen),
-Sparplan (DCA, optional mehr bei Rücksetzern), Kurs-Order (Limit-Kauf, Take-Profit, Stop-Loss, Trailing, Alarm),
-Gas-Wächter. Abgeraten (nicht gebaut): Arbitrage/MEV, Memecoin-Sniping, Copy-Trading.
+Auftrag: „Ich hätte Interesse an sowas wie einen Trading-Bot … Die App soll am Ende eigentlich alles automatisiert
+machen … Was hast du für Ideen?“, dann „Deine Ideen gefallen mir … so dass ich meinen Profit maximieren kann“.
+Vorgeschlagen und gebaut: Zins-Optimierer, Ernte-Bot (Merkl), Sparplan, Kurs-Order, Gas-Wächter. **Abgeraten und nicht
+gebaut:** Arbitrage/MEV (gegen spezialisierte Bots chancenlos, Verlust durch Gas), Memecoin-Sniping (meist Betrug,
+Honeypots), Copy-Trading (Verzögerung, man kauft den Ausstieg anderer). Gründe stehen in der README.
 
-- Regeln rein in `src/bots.ts` (Typen, `checkBot`, Limits, Zeitplan, `checkOrder`, `yieldStep`, `claimSelection`, Texte).
-- `src/merkl.ts`: Merkl-API (`/v4/users/{addr}/rewards`), Distributor `claim`, `getMerkleRoot`, `claimed`.
-- `src/app/bot-runner.ts` (`BotRunner`): läuft nach jedem Durchlauf der Positionen (`CycleDriver` drittes Argument,
-  `ui.runBots()`), nur mit „Bot im Hintergrund“; „Jetzt prüfen“ geht immer. Tausche über `Trader.prepareSwap`/`swap`
-  (Meta-Aggregator), Vaults über `VaultTrader`, Claim über `sendAndWait` unter `sendLock`. Nie während eines offenen
-  Rebalance (`engine.chainBusy`), nie den Rest der Positionen (`engine.positionTokensOn`), Gas-Reserve, Gasgrenze der
-  Chain (außer Stop-Loss/Trailing/Gas-Wächter), Verlustschutz beim Tausch, nach 5 Fehlern aus. Kurs-Orders lesen
-  Kurse höchstens 5 s alt (`PriceOracle.usd(address, maxAgeMs)`).
-- `src/app/bots-ui.ts` (`BotsView`): Statuskarte mit Schalter „Bots aktiv“ (Not-Aus), Vorschläge (Modus „Vorher
-  fragen“), Karte je Bot, Vorlagen, Formulare. CSS-Präfix `bots-` (`.bot-card` gehört der Karte „Bot im Hintergrund“).
-- Offen: Unit-Tests (`test/bots.test.ts`, `test/merkl.test.ts`, Runner mit Fakes), App-Test (Reiter Bots, Sparplan
-  Test → Automatisch, Order, Gas, Vault, Merkl mit Mock-Distributor über `contracts.merklDistributor`), README,
-  Release 1.15.0 (versionCode 32).
+- **Reiter Bots** (8. Reiter, nach Swap; Punkt am Reiter, wenn ein Vorschlag wartet oder ein Bot Fehler hat, und
+  für Vorschläge der Hinweis `section.bots-notice` auf der Übersicht). Modi: **Testmodus** (Standard für neue Bots:
+  rechnet mit echten Kursen, sendet nichts, Verlauf „Test, nichts gesendet“), **Vorher fragen** (Vorschlag mit
+  Benachrichtigung, gilt 1 h, „Ausführen“ mit Fingerabdruck/PIN), **Automatisch** (einmal mit Fingerabdruck/PIN
+  bestätigt). Limits je Aktion und
+  je Tag in Dollar (höchstens 24 Aktionen am Tag), Schalter „Bots aktiv“ = Not-Aus (wieder an nur mit
+  Fingerabdruck/PIN). Preisalarme melden nur: Abzeichen „Nur Meldung“, im Formular ohne Modus und Limits.
+- Die Bots: **Zins-Optimierer** (Stablecoin in den besten einzahlbaren Vault des Vault-Finders; Wechsel erst, wenn ein
+  anderer 24 h lang um `minAdvantage` Prozentpunkte besser ist; „Bleibt im Wallet“), **Ernte-Bot** (Merkl-Rewards
+  ab einem Dollarwert abholen, in einen Stablecoin oder den Gas-Coin tauschen oder behalten), **Sparplan** (fester
+  Betrag in festem Abstand, Kaufgrenze, optional 1,5-fach 10 % unter dem 30-Tage-Schnitt und halb so viel 20 %
+  darüber), **Kurs-Order** (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm über/unter; löst erst aus,
+  wenn die Bedingung bei zwei Prüfungen mindestens 10 s auseinander gilt; große Orders in Schritten innerhalb der
+  Limits), **Gas-Wächter** (kauft Gas-Coin nach, wenn er unter eine Dollar-Grenze fällt, mit dem größten Stablecoin).
+- **Regeln rein** in `src/bots.ts`: Typen (`BotSettings` je Art), `checkBot`, `loadBots`/`parseState`, Limits
+  (`limitProblem`, `roomUsd`, `rollDay`), `nextSchedule`, `checkOrder`, `dipFactor`, `yieldStep`, `claimSelection`,
+  `gasTopUpUsd`, Texte (`botSummary`, `orderNote`). Beträge aus den Formularen über `normalizeAmount` (wie
+  `parseDecimal`: „45.403“ ist 45403, „1.234,5“ ist 1234.5), Anzeige `amountLabel`, Formularwert `amountInput`.
+- `src/merkl.ts`: Merkl-API (`api.merkl.xyz/v4/users/{addr}/rewards?chainId=`, fragt mit der Wallet-Adresse),
+  `parseMerklRewards`, Distributor `0x3Ef3…d9Ae` (`claim(users, tokens, amounts, proofs)`, `getMerkleRoot`,
+  `claimed(user, token)`). Vor dem Claim: Root der API = Root am Vertrag, sonst wartet der Bot; abgeholt wird
+  `amount − claimed` am Vertrag (die API hinkt nach einem Claim nach).
+- `src/app/bot-runner.ts` (`BotRunner`): läuft nach jedem Durchlauf der Positionen (`new CycleDriver(engine, host,
+  () => ui.runBots())` in `main.ts`), nur mit „Bot im Hintergrund“; „Jetzt prüfen“ geht immer und ist ein
+  zusätzlicher Lauf (der geplante Termin von Sparplan und Ernte bleibt). Einstellungen in `settings.bots`, Zustand je
+  Bot unter `bot/<id>` (Verlauf, Tageszähler, Vorschlag); „Wallet entfernen“ löscht beides. Tausche über
+  `Trader.prepareSwap`/`swap` (Meta-Aggregator), Vaults über `VaultTrader` (Einzahlungen erscheinen in „Meine
+  Vaults“), Claim über `sendAndWait` unter `sendLock`. Nie während eines offenen Rebalance (`engine.chainBusy`), nie
+  den Rest der Positionen (`engine.positionTokensOn`), Gas-Reserve für weitere Transaktionen, Gasgrenze der Chain
+  (außer Stop-Loss, Trailing und Gas-Wächter), Gas höchstens 5 % des Werts (Gas-Wächter 15 %), Verlustschutz beim
+  Tausch, nach 5 Fehlern in Folge aus (mit Meldung). Kurs-Orders lesen Kurse höchstens 5 s alt
+  (`PriceOracle.usd(address, maxAgeMs)`).
+- `src/app/bots-ui.ts` (`BotsView`): Statuskarte mit Not-Aus, Vorschläge, Karte je Bot (Verlauf zugeklappt),
+  Vorlagen, Formular `editDialog`. CSS-Präfix `bots-` (`.bot-card` gehört der Karte „Bot im Hintergrund“).
+  `glueUnits` setzt ein geschütztes Leerzeichen zwischen Zahl und „$“/„%“ (vorher brach „3.001,95 $“ vor dem „$“
+  um); der Zeitpunkt „nächste Prüfung“ fehlt, wenn der Hinweis ihn schon nennt.
+- Reiter-Leiste mit acht Reitern: `flex: 1 1 auto` statt `flex: 1` (bei 412 px berührten sich „Übersicht“ und
+  „Positionen“; jetzt mindestens 8 px Abstand bei 412 px, 5,7 px bei 360 px), bei ≤ 340 px Symbole 32 px breit.
+- App-Test, neuer Abschnitt „bots“ (Screenshots 30–37): Sparplan im Testmodus, dann automatisch (100 USDC → WETH im
+  lokalen Pool, nur ein Kauf am Tag), Preisalarm, Gewinnmitnahme „Vorher fragen“ (Vorschlag, Hinweis auf der
+  Übersicht, Ausführen), Zins-Optimierer (MockVault, Freigabe danach 0), Ernte-Bot gegen `MockMerklDistributor`
+  (`e2e/Mocks.sol`, prüft den Merkle-Beweis wie der echte; eingestellt über `contracts.merklDistributor`; die
+  Merkl-API spielt `__apiRequest` nach), Not-Aus. Im App-Test laufen die Bots etwa alle 2 s (`fakeNative.cycleEnd`).
+
+**Tests für 1.15.0 (alle grün, auf dem Endstand):** `npm test` (227, neu `test/bots.test.ts`, `test/merkl.test.ts`,
+`test/bot-runner.test.ts` mit Fakes für Trader, Vaults, Engine und Kette), `tsc`, `npm run test:app` (102 ✔, „3213 in
+497 Multicall3-Anfragen“; der ganze Lauf dauerte diesmal nur gut 2 min), `npm run e2e` (Aero A–I, S, T, L: 44 ✔),
+`assembleRelease`/`lintRelease` mit `-Xlint:all` (0 Lint-Hinweise, 0 javac-Warnungen), signiert, Zertifikat geprüft.
+Nicht erneut gelaufen: `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4` und die Fork-Tests (der Rebalancer
+hat nur den lesenden Helfer `walletTokens` dazubekommen, Trader und DEX-Adapter sind unverändert). Nicht am Gerät
+geprüft.
+
+### Offen nach 1.15.0
+
+1. **Am Handy prüfen** (nur der Nutzer): Reiter Bots (Leiste mit acht Reitern), einen Sparplan erst im Testmodus,
+   dann mit kleinem Betrag automatisch; „Vorher fragen“ mit Benachrichtigung; Zins-Optimierer mit einem kleinen Betrag;
+   Ernte-Bot mit echten Merkl-Rewards (z. B. aus Morpho-Vaults); Not-Aus.
+2. Nicht im App-Test, nur in Unit-Tests: Gas-Wächter, Stop-Loss, Trailing-Stop, Kauf-Limit. Kein Fork-Test gegen den
+   echten Merkl-Distributor (bräuchte eine Adresse mit offenen Rewards).
+3. Swap, Senden und „Position anlegen“ lesen getippte Beträge mit `parseAmount` (`trader.ts`): „1.000“ ist dort 1
+   (die Bestätigung zeigt den Betrag). Die Bots lesen wie die Zahlenfelder (`normalizeAmount`). Vereinheitlichen?
+4. Die Punkte aus „Offen nach 1.14.1“ und davor gelten weiter.
 
 ### Release 1.14.1 (Feinschliff)
 
@@ -1222,8 +1271,8 @@ Release:
   - `state.leftover0/1` ist der eigene Rest des Bots.
   - Jeder Schritt wird gespeichert, ein Absturz mitten im Ablauf ist sicher.
 - `src/app/engine.ts`: mehrere Positionen (Slots), Stake-Schalter (`requestStake`), Compound von Hand, Verlauf.
-- `src/app/ui.ts`: Oberfläche mit 7 Reitern: Übersicht, Positionen (alle DEXe), DEXe (Kacheln, mit Aero), Pools,
-  Swap (Tauschen | Bridge), Verlauf, Optionen. Dazu `icons.ts`
+- `src/app/ui.ts`: Oberfläche mit 8 Reitern: Übersicht, Positionen (alle DEXe), DEXe (Kacheln, mit Aero), Pools,
+  Swap (Tauschen | Bridge), Bots, Verlauf, Optionen. Dazu `icons.ts`
   (SVG-Symbole), `log-text.ts` (Protokolltext) und `web/style.css` (Design-System).
 - `src/app/settings.ts`: Einstellungen. **Slot-Objekte nicht ersetzen**, die Engine hält Referenzen darauf.
 - `src/app/device.ts`: Brücke zum Java-Teil, Antworten über `window.__aeroHttp`.
@@ -1250,6 +1299,8 @@ Release:
 - `src/app/trader.ts` (Tauschen über den besten Weg, Anlegen), `aggregator.ts` (KyberSwap, Schnittstelle
   `SwapAggregator`), `velora.ts` (Velora/ParaSwap), `relay.ts`/`bridge.ts`/`bridge-ui.ts`
   (Bridge), `tx.ts` (`sendAndWait`), `logos.ts`/`logo-data.ts` (Logos), `wallet-history.ts` (Verlauf).
+- `src/bots.ts` (Regeln der Bots, ohne Netz), `src/merkl.ts` (Merkl-API und Distributor), `src/app/bot-runner.ts`
+  (`BotRunner`: führt die Bots nach jedem Durchlauf aus), `src/app/bots-ui.ts` (Reiter Bots, CSS-Präfix `bots-`).
 - `src/app/browser-wallet.ts` und `src/inpage/provider.ts`: Wallet im eingebauten Browser (EIP-1193/6963).
 - `android/app/src/main/java/de/aerobot/rebalancer/`:
   - NativeBridge, Http (RPC, Telegram, `request` für Relay/KyberSwap), Yields (DefiLlama), Logos (Logo-Dienst),
@@ -1278,7 +1329,7 @@ Release:
 - **Aufgeklappte Abschnitte im App-Test:** Details der Positionskarte (zum Beispiel „Zusammensetzung des Werts“)
   sind zugeklappte `<details>`. `innerText` enthält ihren Inhalt erst nach `summary` anklicken.
 - **Reiter im App-Test über ihren Namen** (`aria-label`): Der Reiter Einstellungen zeigt sichtbar „Optionen“.
-  `gotoTab('Einstellungen')`, `gotoTab('Positionen')`, `gotoTab('Swap')`. Der Tausch-Knopf der Wallet-Karte öffnet den
+  `gotoTab('Einstellungen')`, `gotoTab('Positionen')`, `gotoTab('Swap')`, `gotoTab('Bots')`. Der Tausch-Knopf der Wallet-Karte öffnet den
   Reiter Swap; danach für die Wallet-Karte erst `gotoTab('Übersicht')`.
 - **`test/aero-abi-snapshot.json` neu erzeugen** nach Änderungen an `src/abis.ts`: `npx tsx e2e/abi-snapshot.ts`
   (braucht die Aero-Kompilate und die Uniswap-Artefakte aus `e2e/vorbereiten.sh`).
@@ -1290,6 +1341,11 @@ Release:
   `.tag-chips` (aria-label = Name, auch „Favoriten“), Sortierung `.segmented.sorts` (aria-label „Sortieren nach …“),
   Richtung `.sort-direction`. Text in Flex-Containern: `innerText` trennt Flex-Elemente mit Zeilenumbruch
   (deshalb ist `.pool-foot` ein Block).
+- **Texte im Reiter Bots:** Zwischen Zahl und „$“/„%“ steht ein geschütztes Leerzeichen (`glueUnits`). Regexe im
+  App-Test, die Text aus dem DOM lesen, brauchen `\s\$` statt ` \$`; Benachrichtigungen und gespeicherte Texte haben
+  normale Leerzeichen.
+- **Bots und Beträge:** Getippte Beträge der Bots immer über `normalizeAmount` (bots.ts) speichern und lesen; `parseAmount`
+  aus `trader.ts` liest „1.000“ als 1.
 - **Optik prüfen ohne ganzen Test:** `node scripts/preview-css.mjs <screenshot-name>` (siehe Release 1.14.0).
 - **Neuer DEX:** in `dexes.ts` (Verträge, `BOT_DEX_IDS`), `dex-adapter.ts` (`dexAdapter`, wirft bei unbekannten; `poolOf`,
   `pool`, Quote mit Preis danach, `factoryOf` ohne `factory()` am Position-Manager), `pools.ts` (`BOT_SLUGS`), `logos.ts` (`dexLogoUrl`), Text im Reiter DEXe (`ui.ts` `dexCard`),

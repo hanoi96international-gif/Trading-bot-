@@ -1466,7 +1466,6 @@ export class AppUi {
     );
   }
 
-  /** Without notifications the user does not learn that a position was rebalanced. */
   /** Overview: proposals of bots that wait for the user (mode "Vorher fragen"). */
   private botProposalsNotice(): HTMLElement | null {
     const count = this.botsView.proposalCount();
@@ -1480,6 +1479,7 @@ export class AppUi {
     );
   }
 
+  /** Without notifications the user does not learn that a position was rebalanced. */
   private notificationCard(): HTMLElement | null {
     const background = this.hooks.platform.backgroundStatus();
     if (!background || background.notifications) return null;

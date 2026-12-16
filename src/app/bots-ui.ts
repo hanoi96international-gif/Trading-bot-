@@ -935,11 +935,11 @@ function isAlarmBot(bot: BotSettings): boolean {
   return bot.kind === 'order' && isAlarm(bot.type);
 }
 
-/** A number and its unit, "$" or "%", stay on one line ("3.001,95 $" broke before the "$" on narrow cards). */
+/** A number and its unit, "$" or "%", stay on one line ("3.001,95 $" broke before the "$" on narrow cards), "Ø" too. */
 const UNIT_GAP = /(\d) ([$%])/g;
 
 function glue(text: string): string {
-  return text.replace(UNIT_GAP, '$1 $2');
+  return text.replace(UNIT_GAP, '$1\u00a0$2').replace(/Ø /g, 'Ø\u00a0');
 }
 
 /** glue() for every text of a card (notes, history, proposals, summaries), wherever it comes from. */
