@@ -37,23 +37,17 @@ Alles liegt auf dem Branch `claude/beautiful-gauss-uamb92`, **noch nicht auf mai
 während der App-Test lief („Nach dem App Test sofort die App bauen“).
 
 **Weiter so:**
-1. `npm run test:app` bis grün. Der Lauf davor scheiterte nur am Locator `getByRole('button', { name: 'Alle' })`
-   (traf auch „Edelmetalle“). Er ist jetzt auf `exact: true` gestellt. Bis „Reiter“ war alles grün; ab dem
-   Pool-Finder sind die neuen Teile nicht durchgelaufen: ETF-Abschnitt, Kauf-Limit, Stop-Loss, Trailing,
-   Gas-Wächter, Positions-Schutz.
+1. `npm build:web`, dann `npm run test:app` bis grün. **`test:app` baut das Web-Paket nicht selbst**: Zwei Läufe
+   scheiterten am veralteten `dist/web/app.js`. Bis einschließlich Vaults ist alles grün, offen sind der
+   ETF-Abschnitt und die neuen Bot-Szenarien (Kauf-Limit, Stop-Loss, Trailing, Gas-Wächter, Positions-Schutz). Der
+   Locator „Alle“ im Pool-Finder braucht `exact: true` (sonst trifft er auch „Edelmetalle“).
 2. Danach bauen:
-   - `versionCode` 35, `versionName` 1.16.0.
+   - `versionCode` 35, `versionName` 1.16.0 (schon gesetzt).
    - `assembleRelease`/`lintRelease` mit `-Xlint:all`.
    - `node scripts/release.mjs …`, Zertifikat prüfen.
-   - README, Übergabe, Commit, Vorfahren prüfen, Push auf main.
-3. Die README hat für 1.16.0 noch **nichts**. Es fehlen die Abschnitte:
-   - Bewertung der Bots (siehe unten).
-   - Positions-Schutz (Tabelle der Bots: sechs statt fünf).
-   - „Auflösen“ unter „Positionen und Modus“.
-   - Knopf „Browser“ statt „aero.xyz“ (Übersicht und „Aufbau der App“).
-   - Reiter Pools → „ETF“ (neuer Abschnitt).
-   - Pool-Gruppen Edelmetalle/Rohstoffe/ETFs.
-   - „Für Entwickler“: die neuen Dateien.
+   - Übergabe, Commit, Vorfahren prüfen, Push auf main.
+3. README für 1.16.0 ist geschrieben (Commit „README für 1.16.0“): Bewertung der Bots, Positions-Schutz, Auflösen,
+   Browser, ETF-Abschnitt, Pool-Gruppen, „Für Entwickler“.
 4. Danach (Auftrag des Nutzers, ausdrücklich erst nach ETFs und Bots): **Krypto-Baskets** recherchieren
    (Index-Token, die XRP, SOL, BTC und HYPE enthalten), ggf. in den ETF-Reiter.
 
