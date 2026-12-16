@@ -16,6 +16,7 @@ import {
   stateKey,
 } from './settings.ts';
 import { PoolFinder } from './pool-finder.ts';
+import { RwaMarket } from './rwa-market.ts';
 import { AppUi, errorText } from './ui.ts';
 import { useDelay } from '../timers.ts';
 
@@ -148,9 +149,12 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   };
 
   // the pool finder reads its list at every start of the app (and when the app comes back after a while)
-  const poolFinder = new PoolFinder(platform, () => ui.update());
+  // the live prices of the tokenized ETFs and metals (tab "Pools", switch "ETF"); their pools join the pool finder
+  const rwaMarket = new RwaMarket(platform, () => ui.update());
+  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket);
   const ui = new AppUi(root, {
     poolFinder,
+    rwaMarket,
     contracts,
     platform,
     settings,

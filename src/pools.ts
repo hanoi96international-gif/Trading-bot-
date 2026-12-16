@@ -5,6 +5,7 @@
 import { CHAINS } from './chains.ts';
 import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
+import { type RwaKind, rwaPoolCategory, rwaTokenAt } from './rwa.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
 export const YIELDS_URL = 'https://yields.llama.fi/pools';
@@ -90,7 +91,11 @@ export interface MerklRewards {
   endsAt?: number;
 }
 
-export type PoolCategory = 'btc' | 'eth' | 'xrp' | 'stable';
+/**
+ * Categories of the finder. Precious metals, commodities and funds (tokenized ETFs) are told by the token's address
+ * (the catalog of src/rwa.ts), never by its symbol: there are fakes with the names of real ones.
+ */
+export type PoolCategory = 'btc' | 'eth' | 'xrp' | 'stable' | 'metal' | 'commodity' | 'etf';
 /** What the finder can show: one category or every pair. */
 export type PoolGroup = 'all' | PoolCategory;
 
@@ -99,6 +104,9 @@ export const CATEGORY_NAMES: Record<PoolCategory, string> = {
   eth: 'ETH',
   xrp: 'XRP',
   stable: 'Stables',
+  metal: 'Edelmetalle',
+  commodity: 'Rohstoffe',
+  etf: 'ETFs',
 };
 
 export const GROUP_NAMES: Record<PoolGroup, string> = { all: 'Alle', ...CATEGORY_NAMES };
@@ -353,17 +361,44 @@ export function poolKeyOf(poolMeta: string | null | undefined): { fee?: number; 
 const finite = (value: number | null | undefined): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-/** Categories of a pool and a short description of its pair; undefined for a single token. */
-export function classify(symbol: string): { categories: PoolCategory[]; kind: string } | undefined {
+/** How the kind of a pool names a token of the catalog of tokenized assets. */
+const RWA_LABELS: Record<RwaKind, string> = {
+  gold: 'Gold',
+  silver: 'Silber',
+  pgm: 'Platin',
+  energy: 'Öl',
+  commodities: 'Rohstoff',
+  world: 'ETF',
+  usa: 'ETF',
+  regions: 'ETF',
+  sectors: 'ETF',
+  bonds: 'ETF',
+  crypto: 'ETF',
+};
+
+/**
+ * Categories of a pool and a short description of its pair; undefined for a single token. With the chain and the
+ * token addresses (in the order of the symbols) tokenized metals, commodities and funds are recognized.
+ */
+export function classify(symbol: string, chainId?: string, addresses?: readonly string[]): { categories: PoolCategory[]; kind: string } | undefined {
   const tokens = tokensOf(symbol);
   if (tokens.length < 2) return undefined;
-  const assets = tokens.map(assetOf);
+  const found = (addresses ?? []).map((address) => rwaTokenAt(chainId, address));
+  // the catalog's token of each symbol, when the addresses are in the order of the symbols
+  const funds = addresses?.length === tokens.length ? found : tokens.map(() => undefined);
+  const assets = tokens.map((token, index) => (funds[index] ? 'other' : assetOf(token)));
   const categories: PoolCategory[] = [];
   if (assets.includes('BTC')) categories.push('btc');
   if (assets.includes('ETH')) categories.push('eth');
   if (assets.includes('XRP')) categories.push('xrp');
   if (assets.every((asset) => asset === 'USD' || asset === 'EUR')) categories.push('stable');
-  const label = (asset: Asset): string => {
+  for (const fund of found) {
+    const category = fund && rwaPoolCategory(fund.kind);
+    if (category && !categories.includes(category)) categories.push(category);
+  }
+  const label = (asset: Asset, index: number): string => {
+    const fund = funds[index];
+    if (fund) return RWA_LABELS[fund.kind];
     if (asset === 'USD' || asset === 'EUR') return categories.includes('stable') ? asset : 'Stable';
     return asset === 'other' ? 'Andere' : asset;
   };
@@ -371,7 +406,7 @@ export function classify(symbol: string): { categories: PoolCategory[]; kind: st
   return { categories, kind: labels.length === 1 ? `${labels[0]}/${labels[0]}` : labels.join('/') };
 }
 
-const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'EUR', 'USD', 'Stable', 'Andere'];
+const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'ETF', 'EUR', 'USD', 'Stable', 'Andere'];
 function kindOrder(a: string, b: string): number {
   return KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b);
 }
@@ -393,11 +428,11 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     const apyReward = finite(pool.apyReward);
     const apy = finite(pool.apy) ?? (apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined);
     if (apy === undefined || apy < 0 || apy > MAX_APY) continue;
-    const kind = classify(pool.symbol);
-    if (!kind) continue;
     const tokens = Array.isArray(pool.underlyingTokens) && pool.underlyingTokens.every((t) => typeof t === 'string' && EVM_ADDRESS.test(t))
       ? pool.underlyingTokens
       : undefined;
+    const kind = classify(pool.symbol, appChainId(pool.chain), tokens);
+    if (!kind) continue;
     const days = finite(pool.count);
     const sigma = finite(pool.sigma);
     result.push({

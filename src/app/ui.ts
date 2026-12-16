@@ -45,6 +45,7 @@ import { PoolDetailsClient } from './pool-details.ts';
 import { VaultBook } from './my-vaults.ts';
 import { VaultTrader } from './vault-trader.ts';
 import { VaultView } from './vault-ui.ts';
+import { EtfView } from './rwa-ui.ts';
 import { BotRunner } from './bot-runner.ts';
 import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, botSummary } from '../bots.ts';
@@ -73,6 +74,7 @@ import { type IconName, icon } from './icons.ts';
 import { logParts } from './log-text.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
+import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
 import { RelayClient } from './relay.ts';
@@ -138,6 +140,8 @@ export interface UiHooks {
   removeWallet(): Promise<void>;
   /** Pool finder: best pools for BTC, ETH, XRP and stables (reads at every start of the app). */
   poolFinder: PoolFinder;
+  /** Live data of the tokenized ETFs, metals and commodities (the ETF finder). */
+  rwaMarket: RwaMarket;
   /** Contracts of the DEXes (Aero's by default, a test chain's own). */
   contracts: ContractSettings;
 }
@@ -195,8 +199,12 @@ export class AppUi {
   private readonly poolDetails: PoolDetailsClient;
   /** The vault finder and "Meine Vaults" (tab "Pools", switch "Vaults"). */
   private readonly vaultView: VaultView;
-  /** What the tab "Pools" shows: liquidity pools or vaults. */
-  private finderMode: 'pools' | 'vaults' = 'pools';
+  /** What the tab "Pools" shows: liquidity pools, vaults or tokenized ETFs and metals. */
+  private finderMode: 'pools' | 'vaults' | 'etfs' = 'pools';
+  /** The ETF finder (tab "Pools", switch "ETF"). */
+  private readonly etfView: EtfView;
+  /** The token "Kaufen" in the ETF finder chose: the swap form takes it as the target. */
+  private swapPreset?: { chainId: string; address: string; symbol: string };
   /** The app's bots (savings plan, price orders, gas guard, yield optimizer, harvest), run after each pass. */
   private readonly bots: BotRunner;
   /** The tab "Bots". */
@@ -262,6 +270,26 @@ export class AppUi {
       chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
       changed: () => this.render(true),
       errorText: (error) => tradeErrorText(error),
+    });
+    this.etfView = new EtfView({
+      market: () => hooks.rwaMarket.state(),
+      refresh: () => void hooks.rwaMarket.refresh(0),
+      buy: (token, market) => this.buyToken(token.symbol, market.chainId, market.address),
+      showPools: (token, market) => {
+        this.poolFilter.query = market.address;
+        this.poolFilter.group = 'all';
+        this.poolFilter.chain = undefined;
+        this.poolFilter.dex = undefined;
+        this.poolFilter.tag = undefined;
+        this.poolsShown = 25;
+        this.finderMode = 'pools';
+        this.toast(`Pool-Finder: Pools mit ${token.symbol} auf ${chainLabel(market.chainId)}`);
+        this.render(true);
+        window.scrollTo(0, 0);
+      },
+      openUrl: (url) => platform.openUrl(url),
+      chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
+      changed: () => this.render(true),
     });
     this.bridgeView = new BridgeView({
       bridge: new Bridge(this.wallet, relay),
@@ -566,7 +594,9 @@ export class AppUi {
         content =
           this.finderMode === 'vaults'
             ? [pageHeader('Vault-Finder'), this.finderModes(), this.vaultView.myVaultsCard(), this.vaultView.finderCard(), this.llamaCard()]
-            : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard(), this.llamaCard()];
+            : this.finderMode === 'etfs'
+              ? [pageHeader('ETF-Finder'), this.finderModes(), this.etfView.finderCard()]
+              : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard(), this.llamaCard()];
         break;
       case 'swap':
         content = [
@@ -667,6 +697,8 @@ export class AppUi {
       [...this.hooks.poolFinder.favorites()].join(),
       this.finderMode,
       this.vaultView.version,
+      this.etfView.version,
+      ...(this.finderMode === 'etfs' ? rwaSignature(this.hooks.rwaMarket.state()) : []),
     ];
   }
 
@@ -689,15 +721,60 @@ export class AppUi {
   }
 
   /** Opens the tab "Swap" at swapping or bridging. */
-  private openSwapTab(mode: 'swap' | 'bridge'): void {
+  private openSwapTab(mode: 'swap' | 'bridge', preset?: { chainId: string; address: string; symbol: string }): void {
     this.swapMode = mode;
+    // a preset target stays until the swap is opened another way (the bridge on the way keeps it)
+    if (preset || mode === 'swap') {
+      this.swapPreset = preset;
+      this.swapCard = undefined;
+    }
     this.showTab('swap');
+  }
+
+  /** The swap form of "Kaufen" without a balance on the token's chain: what to do first. */
+  private presetMissingCard(preset: { chainId: string; symbol: string }): HTMLElement {
+    return h(
+      'section',
+      { class: 'card swap-card swap-preset-missing' },
+      h('p', {}, `${preset.symbol} kaufen auf ${chainLabel(preset.chainId)}`),
+      h(
+        'p',
+        { class: 'small muted' },
+        this.balancesLoading || !this.balances
+          ? 'Guthaben wird gelesen …'
+          : `Kein Guthaben auf ${chainLabel(preset.chainId)}. Bring zuerst Geld dorthin (Bridge), z. B. einen Stablecoin, und tausche ihn dann hier.`,
+      ),
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { type: 'button', class: 'primary', onclick: () => this.openSwapTab('bridge') }, 'Zur Bridge'),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary',
+            onclick: () => {
+              this.swapPreset = undefined;
+              this.swapCard = undefined;
+              this.render(true);
+            },
+          },
+          'Anderen Token tauschen',
+        ),
+      ),
+    );
   }
 
   /** Swapping in the tab "Swap": the best way is found for every swap. */
   private swapTabCard(): HTMLElement {
-    const balances = JSON.stringify(this.balancesSignature());
+    const balances = JSON.stringify([this.balancesSignature(), this.swapPreset, this.balancesLoading]);
     if (this.swapCard && this.swapCard.balances === balances) return this.swapCard.element;
+    const preset = this.swapPreset;
+    if (preset && !(this.balances?.tokens ?? []).some((token) => token.chainId === preset.chainId && token.amount > 0n)) {
+      const element = this.presetMissingCard(preset);
+      this.swapCard = { element, balances };
+      return element;
+    }
     const form = this.swapForm();
     if (!form) {
       if (!this.balances) this.loadBalances(0);
@@ -762,14 +839,17 @@ export class AppUi {
 
   /** Switch of the tab "Pools": liquidity pools (bot, fees) or vaults (one token, interest). */
   private finderModes(): HTMLElement {
-    const mode = (id: 'pools' | 'vaults', label: string, sub: string) =>
+    const mode = (id: 'pools' | 'vaults' | 'etfs', label: string, sub: string) =>
       h(
         'button',
         {
           type: 'button',
           class: this.finderMode === id ? 'active' : '',
+          'aria-pressed': String(this.finderMode === id),
           onclick: () => {
             this.finderMode = id;
+            // the live prices of the tokenized ETFs and metals: read when the list is shown (kept for an hour)
+            if (id === 'etfs') void this.hooks.rwaMarket.refresh();
             this.render(true);
             window.scrollTo(0, 0);
           },
@@ -779,10 +859,23 @@ export class AppUi {
       );
     return h(
       'div',
-      { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Pools oder Vaults' },
+      { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Pools, Vaults oder ETFs' },
       mode('pools', 'Pools', 'Liquidität, Bot'),
-      mode('vaults', 'Vaults', 'Ein Token, Zinsen'),
+      mode('vaults', 'Vaults', 'Zinsen'),
+      mode('etfs', 'ETF', 'Fonds, Gold'),
     );
+  }
+
+  /**
+   * "Kaufen" of a token (the ETF finder): the swap with the token as the target and the largest balance on its chain
+   * to pay with; without a balance there the bridge (the swap form says so).
+   */
+  private buyToken(symbol: string, chainId: string, address: string): void {
+    if (chainInfo(chainId) && !this.walletChains.has(chainId)) {
+      this.walletChains.add(chainId);
+      this.loadBalances(0);
+    }
+    this.openSwapTab('swap', { chainId, address: address.toLowerCase(), symbol });
   }
 
   /** DefiLlama itself, in the app's browser with the wallet: its yields pages and LlamaSwap. */
@@ -861,7 +954,7 @@ export class AppUi {
       );
     for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) tags.appendChild(tagButton(tag, TAG_NAMES[tag], TAG_NAMES[tag], tagIcons[tag]));
     tags.appendChild(tagButton('favorites', `Favoriten (${finder.favorites().size})`, 'Favoriten', 'star'));
-    const groups = h('div', { class: 'segmented groups', role: 'group', 'aria-label': 'Kategorie' });
+    const groups = h('div', { class: 'segmented groups wide', role: 'group', 'aria-label': 'Kategorie' });
     for (const group of Object.keys(GROUP_NAMES) as PoolGroup[]) {
       groups.appendChild(
         h(
@@ -1999,10 +2092,20 @@ export class AppUi {
   private swapForm(): { content: Child[]; submit: () => boolean } | undefined {
     const tokens = (this.balances?.tokens ?? []).filter((token) => token.amount > 0n);
     if (!tokens.length) return undefined;
+    // "Kaufen" in the ETF finder: pay with the largest balance on the token's chain (not the token itself)
+    const preset = this.swapPreset;
     const from = h('select', { 'aria-label': 'Von' });
     tokens.forEach((token, index) => {
       from.appendChild(h('option', { value: String(index) }, `${token.symbol} · ${chainLabel(token.chainId)} (${formatAmount(token.amount, token.decimals)})`));
     });
+    if (preset) {
+      let payWith = -1;
+      tokens.forEach((token, index) => {
+        if (token.chainId !== preset.chainId || token.address?.toLowerCase() === preset.address) return;
+        if (payWith < 0 || (token.usd ?? 0) > (tokens[payWith]!.usd ?? 0)) payWith = index;
+      });
+      if (payWith >= 0) from.value = String(payWith);
+    }
     const to = h('select', { 'aria-label': 'Zu' });
     const custom = h('input', {
       type: 'text',
@@ -2190,9 +2293,13 @@ export class AppUi {
           })
           .catch(() => undefined);
       }
+      if (preset && preset.chainId === chainId) add(preset.address, preset.symbol);
       add('custom', 'Anderer Token (Adresse) …');
-      // a stablecoin is the usual counterpart of ETH and the other way round
-      const preferred = [...to.options].find((option) => option.value !== 'native' && option.value !== 'custom') ?? to.options[0];
+      // the token of "Kaufen"; else a stablecoin is the usual counterpart of ETH and the other way round
+      const preferred =
+        (preset && preset.chainId === chainId ? [...to.options].find((option) => option.value === preset.address) : undefined) ??
+        [...to.options].find((option) => option.value !== 'native' && option.value !== 'custom') ??
+        to.options[0];
       if (preferred) to.value = preferred.value;
       syncCustom();
       showTokens();
@@ -5366,3 +5473,7 @@ function brand(text: string): HTMLElement {
   return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }), text);
 }
 
+/** What of the live data of the ETF finder changes its page. */
+function rwaSignature(state: RwaMarketState): unknown[] {
+  return [state.updatedAt, state.loading, state.done, state.error, state.live.size];
+}

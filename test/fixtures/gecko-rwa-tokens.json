@@ -1,0 +1,97 @@
+{
+ "data": [
+  {
+   "id": "eth_0x45804880de22913dafe09f4980848ece6ecbaf78",
+   "type": "token",
+   "attributes": {
+    "address": "0x45804880de22913dafe09f4980848ece6ecbaf78",
+    "name": "Paxos Gold",
+    "symbol": "PAXG",
+    "decimals": 18,
+    "price_usd": "3628.5617101747",
+    "total_reserve_in_usd": "13417581.82299109587658115507544708774505789377231686511806973534031632967521681060542651881739297097097416844805",
+    "volume_usd": {
+     "h24": "6991335.34650828"
+    },
+    "market_cap_usd": "1586788384.08807"
+   },
+   "relationships": {
+    "top_pools": {
+     "data": [
+      {
+       "id": "eth_0xc756bba710d45647715079ce50aa16aab36ded42",
+       "type": "pool"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "eth_0x68749665ff8d2d112fa859aa293f07a622782f38",
+   "type": "token",
+   "attributes": {
+    "address": "0x68749665ff8d2d112fa859aa293f07a622782f38",
+    "name": "Tether Gold",
+    "symbol": "XAUt",
+    "decimals": 6,
+    "price_usd": "3629.6489499425",
+    "total_reserve_in_usd": "5178936.0599427213939880645853190463167896840563857909133161620004691974012791993721101883653774556627774033543418",
+    "volume_usd": {
+     "h24": "6307755.21182283"
+    },
+    "market_cap_usd": "2936366509.28858"
+   },
+   "relationships": {
+    "top_pools": {
+     "data": [
+      {
+       "id": "eth_0xc756bba710d45647715079ce50aa16aab36ded42",
+       "type": "pool"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "included": [
+  {
+   "id": "eth_0xc756bba710d45647715079ce50aa16aab36ded42",
+   "type": "pool",
+   "attributes": {
+    "address": "0xc756bba710d45647715079ce50aa16aab36ded42",
+    "name": "PAXG / XAUt 0.01%",
+    "pool_created_at": "2025-10-22T13:31:23Z",
+    "reserve_in_usd": "5920142.2133",
+    "volume_usd": {
+     "m5": "0.0",
+     "m15": "24822.5368560325",
+     "m30": "24822.5368560325",
+     "h1": "82813.6350511591",
+     "h6": "438554.851689798",
+     "h24": "4011680.27812455"
+    },
+    "base_token_price_usd": "3628.56171017468"
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "eth_0x45804880de22913dafe09f4980848ece6ecbaf78",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "eth_0x68749665ff8d2d112fa859aa293f07a622782f38",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "uniswap_v3",
+      "type": "dex"
+     }
+    }
+   }
+  }
+ ]
+}

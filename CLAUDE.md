@@ -29,7 +29,181 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, Version 1.15.2)
+## Stand und offene Punkte (16.12.2026, 1.16.0 in Arbeit, released ist 1.15.2)
+
+### In Arbeit: Release 1.16.0 (versionCode 35), Stand der Übergabe
+
+Alles liegt auf dem Branch `claude/beautiful-gauss-uamb92`, **noch nicht auf main**. Die Session endete am Limit,
+während der App-Test lief („Nach dem App Test sofort die App bauen“).
+
+**Weiter so:**
+1. `npm run test:app` bis grün. Der Lauf davor scheiterte nur am Locator `getByRole('button', { name: 'Alle' })`
+   (traf auch „Edelmetalle“). Er ist jetzt auf `exact: true` gestellt. Bis „Reiter“ war alles grün; ab dem
+   Pool-Finder sind die neuen Teile nicht durchgelaufen: ETF-Abschnitt, Kauf-Limit, Stop-Loss, Trailing,
+   Gas-Wächter, Positions-Schutz.
+2. Danach bauen:
+   - `versionCode` 35, `versionName` 1.16.0.
+   - `assembleRelease`/`lintRelease` mit `-Xlint:all`.
+   - `node scripts/release.mjs …`, Zertifikat prüfen.
+   - README, Übergabe, Commit, Vorfahren prüfen, Push auf main.
+3. Die README hat für 1.16.0 noch **nichts**. Es fehlen die Abschnitte:
+   - Bewertung der Bots (siehe unten).
+   - Positions-Schutz (Tabelle der Bots: sechs statt fünf).
+   - „Auflösen“ unter „Positionen und Modus“.
+   - Knopf „Browser“ statt „aero.xyz“ (Übersicht und „Aufbau der App“).
+   - Reiter Pools → „ETF“ (neuer Abschnitt).
+   - Pool-Gruppen Edelmetalle/Rohstoffe/ETFs.
+   - „Für Entwickler“: die neuen Dateien.
+4. Danach (Auftrag des Nutzers, ausdrücklich erst nach ETFs und Bots): **Krypto-Baskets** recherchieren
+   (Index-Token, die XRP, SOL, BTC und HYPE enthalten), ggf. in den ETF-Reiter.
+
+**Aufträge des Nutzers für 1.16.0:**
+- „Weiter Mit Übergabe“ (Plan unten).
+- „Prüfe die sinnhaftigkeit der bisher gebauten Bots und analysiere nach besseren Alternativen“.
+- „Der beste Pools Bereich bei Übersicht kann raus“.
+- „oben rechts sollte Browser sein nicht mehr aero.xyz“.
+- „Die App muss weiter optimiert werden, bis sie perfekt ist“.
+- „Schaue bitte ob es etf auf den blockchains gibt wie den msci world. Falls ja neben Pools und vault als eigenen
+  Reiter ETF anlegen. Bei Pools neben Btc, eth, stables etc auch Edelmetalle und Rohstoffe hinzufügen“.
+- „Nicht nur defilama hab das gefühl dort ist nicht alles erfasst!“
+- Erlaubnis, Umgebungen freizuschalten.
+- Krypto-Baskets (siehe oben).
+
+**Committet** (f3e4609, 34b3a26):
+- **Positionen auflösen:** Rebalancer-Ablauf `kind: 'exit'` (`src/state.ts`, `src/rebalancer.ts`):
+  - Aus Gauge oder Farm holen, die ganze Liquidität abziehen, Gebühren und Rewards einsammeln.
+  - Wahlweise in den Stablecoin des Paars tauschen (`poolStableIndex` in `prices.ts`). Liegt der Tausch mehr als
+    5 % unter dem Marktkurs, unterbleibt er.
+  - Danach ist die Position aus der App und steht unter „Beendete Positionen“ (Reiter Verlauf, `#beendet`).
+  - Knopf „Auflösen“ an der Positionskarte (`exitDialog`, Fingerabdruck/PIN).
+  - `engine.requestExit`, `exitPending`, `holdRebalance`.
+  - e2e-Szenario X in `e2e/lokaler-test.ts` (grün).
+- **Bot „Positions-Schutz“** (`GuardBot`, `checkGuard`, `guardNote` in `bots.ts`, `stepGuard` in `bot-runner.ts`):
+  - Kurs-Grenze oder nachlaufend; löst `requestExit` aus.
+  - Hält den automatischen Rebalance an, solange die Bedingung gilt (`GUARD_HOLD_MS`).
+  - Ohne Limits, `urgent`.
+  - Knopf „Schutz“ an der Positionskarte, `p.position-guard` „Geschützt: …“.
+  - „Bearbeiten“ startet einen erledigten Schutz neu (`update()` setzt `done`, `armedAt`, `peakUsd` zurück).
+- **Reiter Bots ausführlich:**
+  - Vorlagen als Liste (`button.bots-template`, jetzt **6**) mit „So arbeitet er“ (`BOT_GUIDES`).
+  - Karte mit „Was er tut“ (`botExplanation`, `modeExplanation`) und Limits von heute (`usedToday`).
+  - „Passt zu dir“-Empfehlungen (`recommendations()`: Position ohne Schutz, untätige Stablecoins, wenig Gas).
+- **Übersicht:**
+  - „Beste Pools“ entfernt.
+  - Schnellknopf **„Browser“** statt „aero.xyz“ (`browserDialog`: alle DEX-Seiten mit Wallet, DefiLlama,
+    LlamaSwap, Adressfeld; fremde Seiten im Handy-Browser).
+  - `BrowserPane.java` hat ein Menü ☰ mit denselben Seiten (`SITES`).
+
+**Noch nicht committet** (beim Schreiben dieser Übergabe; wird mit ihr committet):
+- **ETF-Reiter** (Reiter Pools, dritter Knopf „ETF“ neben Pools und Vaults, `finderMode 'etfs'`):
+  - `src/rwa.ts` (rein):
+    - Typen `RwaToken`/`RwaKind`/`RwaIssuer`.
+    - Gruppen: Welt, USA, Länder, Branchen, Anleihen, Krypto, Edelmetalle, Rohstoffe.
+    - `RWA_ISSUERS` mit Hinweis je Emittent, `RWA_FUND_NOTE`, `RWA_WORLD_NOTE`.
+    - `rankRwa`/`hiddenIlliquid` (Suche, Chain, Emittent, „Handelbar“ ab 10 Tsd. $, Sortierung).
+    - `rwaTokenAt(chainId, address)`, `rwaPoolCategory`.
+    - GeckoTerminal: `rwaLiveUrls` (Token ab 1 Tsd. $ Liquidität, 30 je Aufruf, **9 Aufrufe**), `parseRwaLive`.
+  - **`src/rwa-data.ts`** (190 KB, erzeugt):
+    - 379 Token, davon 60 mit DEX-Liquidität und 38 ab 10 Tsd. $.
+    - Erzeugt von **`scripts/rwa-katalog.mjs`** aus CoinGecko-Kategorien (tokenized ETFs/ETPs/Gold/Silber/
+      Rohstoffe/Uran, die Emittenten Ondo, xStocks, Robinhood, bStocks, aus denen nur Fonds) und Liquidität von
+      GeckoTerminal.
+    - Aufruf: `NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs <cache-ordner>`. CoinGecko braucht 25 s Pause
+      je Aufruf, GeckoTerminal 6 s plus Wiederholung bei 429; ein Lauf dauert ohne Cache etwa 30 min. Der Cache
+      macht einen Neustart billig.
+  - `src/app/rwa-market.ts` (`RwaMarket`):
+    - Ruft nacheinander ab (2,5 s Pause, bei 429 nach 20 s ein zweiter Versuch).
+    - Speicher `rwaMarket`, 1 h gültig, `onLoaded`.
+    - Die Top-Pools (`parseGeckoTopPools` in `pool-sources.ts`) gehen an den Pool-Finder (`takeRwaPools`).
+  - `src/app/rwa-ui.ts` (`EtfView`):
+    - Karte je Token mit Kurs, Liquidität, Volumen, Marktwert, Emittent, Chains mit dem größten Pool.
+    - Knöpfe „Kaufen“, „Pools“ und Explorer.
+    - Hinweis des Emittenten zugeklappt.
+  - „Kaufen“ (`buyToken` in `ui.ts`):
+    - Öffnet den Swap mit dem Token als Ziel (`swapPreset`, `openSwapTab(mode, preset)`) und zahlt mit dem größten
+      Guthaben auf der Chain.
+    - Ohne Guthaben dort: Karte `.swap-preset-missing` mit „Zur Bridge“.
+  - „Pools“ setzt die Suche des Pool-Finders auf die Adresse.
+- **Pool-Finder:**
+  - Neue `PoolCategory` `metal` | `commodity` | `etf` (Gruppen Edelmetalle, Rohstoffe, ETFs), **nur über die
+    Adresse** (`classify(symbol, chainId, addresses)`). Es gibt Fälschungen mit echten Namen, z. B. „URTHon“ mit
+    angeblich 244 Mio. $.
+  - GeckoTerminal-Netz `robinhood` (4663) und DEX `uniswap-v3-robinhood` ergänzt.
+  - Gruppenreihe scrollt (`.segmented.groups.wide`).
+- Tests:
+  - `test/rwa.test.ts` (6, Fixture `test/fixtures/gecko-rwa-tokens.json`, echte Antwort PAXG/XAUt).
+  - `npm test`: 242 grün, `tsc` grün.
+  - App-Test:
+    - Neuer Abschnitt „ETF-Finder“ (Screenshots `13c-etf-edelmetalle`, `13d-etf-suche`, `13e-pools-edelmetalle`).
+      GeckoTerminal liefert dort erst nach `rwaLive = true` Daten, damit die Zählungen des Pool-Finders davor
+      gleich bleiben.
+    - Bots: 6 Vorlagen; Kauf-Limit und Stop-Loss automatisch; Trailing im Testmodus per `moveTo` ±70 Ticks;
+      Gas-Wächter bis zur Notiz; Positions-Schutz am beobachteten CL50-Slot erst im Test, dann automatisch
+      aufgelöst (Screenshot `38-schutz-test`).
+    - Am Ende „10 von 10 Bots an“.
+
+**Recherche-Ergebnis ETFs** (für die Antwort an den Nutzer und die README):
+- **MSCI World:** Auf den Chains der App gibt es keinen Token mit nennenswertem Handel. Ondo „URTHon“ hat
+  Supply 0, die Pools mit dem Namen sind Fälschungen.
+- Am nächsten kommen:
+  - VTx (Vanguard Total World, xStocks, fast nur auf Solana).
+  - MSCI EAFE (IEFAon, EFAon) zusammen mit einem S&P-500-Token.
+- Liquide Token (Snapshot 16.12.2026):
+
+  | Token | Chain | Liquidität |
+  |---|---|---|
+  | PAXG | Ethereum | 13,4 Mio. $ |
+  | PAXG | Base, Aero | 1,3 Mio. $ |
+  | QQQB | BSC, bStocks | 6,7 Mio. $ |
+  | XAUt | Ethereum | 5,2 Mio. $ |
+  | SPY | Robinhood Chain | 4,5 Mio. $ |
+  | FXIon | BSC | 2,0 Mio. $ |
+  | GLD | Robinhood Chain | 1,8 Mio. $ |
+  | QQQ | Robinhood Chain | 1,7 Mio. $ |
+  | XAUt0 | BSC | 1,1 Mio. $ |
+  | DGLD | Ethereum | 1,1 Mio. $ |
+  | SPYB | BSC | 1,1 Mio. $ |
+  | USO (Öl) | Robinhood Chain | 0,9 Mio. $ |
+  | SLV | Robinhood Chain | 0,4 Mio. $ |
+  | SGOV | Robinhood Chain | 0,35 Mio. $ |
+
+- Die meisten Ondo- und Dinari-Token haben fast keine DEX-Liquidität.
+- DGLD auf Base: DefiLlama meldet einen Fehler der Bridge im Februar 2026 (ungedeckte Token).
+- Live-Daten (nur lesen): Mit dem Katalog ergeben die 9 GeckoTerminal-Aufrufe 847 Token mit Daten und 36 Pools, die
+  der Bot verwalten kann. Beispiele: XAUt/USDT Pancake auf BSC, PAXG/XAUt Uniswap auf Ethereum, gld/USDG und
+  USO/USDG Uniswap auf Robinhood Chain.
+
+**Bewertung der Bots** (Auftrag „Sinnhaftigkeit prüfen“; für README und Antwort):
+
+| Bot | Bewertung |
+|---|---|
+| Zins-Optimierer | sinnvoll: untätige Stablecoins verdienen ohne Impermanent Loss; Wechsel nur, wenn der Mehrertrag das Gas deckt |
+| Ernte-Bot | sinnvoll, wenn Merkl-Rewards anfallen (z. B. Morpho); kleine Beträge lohnen wegen Gas nicht (Schwelle 5 $) |
+| Sparplan | sinnvoll als Disziplin; schlägt den Markt nicht |
+| Kurs-Order | Kauf-Limit, Gewinnmitnahme und Preisalarm sinnvoll; Stop-Loss und Trailing sind kein Börsen-Stop (die App prüft etwa jede Minute, im Tiefschlaf seltener) |
+| Gas-Wächter | sinnvoll, damit Bot und Positionen nie ohne Gas stehen |
+
+- **Größte Lücke:** Das meiste Geld liegt in den Positionen, und die hatten keinen Schutz. Der Rebalancer kauft in
+  einem Crash immer wieder den fallenden Token nach. Deshalb gebaut: Positions-Schutz und „Auflösen“.
+- Verworfen:
+  - Arbitrage/MEV, Sniping, Copy-Trading (siehe 1.15.0).
+  - Grid-Trading: Eine konzentrierte Position ist schon ein Grid.
+  - Hebel und Loops: Liquidationsrisiko.
+  - Funding-Arbitrage: braucht Perps oder eine Börse.
+
+**Umgebung:** Die persönliche Umgebung „Trading-bot-“ ist neu (env_01HpbdDU33BWccBuRtRC5nJt, ohne Setup-Skript;
+die alte aus dem Abschnitt „Umgebung einrichten“ gab es nicht mehr). Sie erlaubt zusätzlich zu Registries und
+GitHub:
+- dl.google.com, yields.llama.fi
+- RPCs: bsc-rpc.publicnode.com, mainnet.base.org, api.avax.network, ethereum-rpc.publicnode.com,
+  arb1.arbitrum.io, rpc.mainnet.chain.robinhood.com, polygon-bor-rpc.publicnode.com, mainnet.optimism.io,
+  mainnet.unichain.org, rpc-gel.inkonchain.com
+- APIs: api.geckoterminal.com, api.coingecko.com
+
+Werkzeuge lagen im Scratchpad (`android-sdk`, `gradle-8.14.9`, `tools` mit anvil und solc, `maven-mirror.gradle`,
+`xlint.gradle`, Keystore unter `keys/`). Eine neue Session braucht sie und den Keystore neu (Schritte unter
+„Umgebung einrichten“).
+
 
 **1.15.2** (versionCode 34) ist das aktuelle Release auf `main`: APR im Pool-Finder korrigiert (Abschnitt
 „Release 1.15.2“ unten). Davor 1.15.1 (versionCode 33, Dollarwerte im Swap und klarere Beträge der Bots, Abschnitt

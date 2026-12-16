@@ -93,7 +93,7 @@ function entry(fields: {
   url: string;
 }): FinderPool | undefined {
   const chain = llamaChainName(fields.chainId);
-  const kind = classify(fields.symbols.join('-'));
+  const kind = classify(fields.symbols.join('-'), fields.chainId, fields.tokens);
   if (!chain || !kind || !(fields.tvlUsd >= MIN_SOURCE_TVL_USD) || !(fields.apy <= MAX_APY)) return undefined;
   return {
     // the same id whichever source names the pool (favourites keep their pool)
@@ -385,6 +385,7 @@ const GECKO_NETWORKS: Record<string, string> = {
   base: '8453',
   arbitrum: '42161',
   avax: '43114',
+  robinhood: '4663',
 };
 
 /**
@@ -413,6 +414,7 @@ const GECKO_DEXES: Record<string, { dex: DexId; project: string }> = {
   'sushiswap-v3-avalanche': { dex: 'sushi-v3', project: 'sushiswap-v3' },
   'camelot-v3': { dex: 'camelot-v3', project: 'camelot-v3' },
   quickswap_v3: { dex: 'quickswap-v3', project: 'quickswap-v3' },
+  'uniswap-v3-robinhood': { dex: 'uniswap-v3', project: 'uniswap-v3' },
 };
 
 export const GECKO_API = 'https://api.geckoterminal.com/api/v2';
@@ -428,6 +430,8 @@ export interface TrendingMark {
   address: string;
 }
 
+type GeckoPoolItem = { attributes?: Record<string, unknown>; relationships?: Record<string, { data?: { id?: unknown } }> };
+
 /**
  * GeckoTerminal's trending pools of one network: pools of the DEXes the bot can manage with the fee in their name,
  * with the APR of the fees of the last 24 hours (volume × fee / TVL), and the addresses of all trending pools.
@@ -439,51 +443,74 @@ export function parseGeckoPools(raw: unknown, network: string): { pools: FinderP
   const pools: FinderPool[] = [];
   const trending: TrendingMark[] = [];
   if (!chainId) return { pools, trending };
-  for (const item of list as { attributes?: Record<string, unknown>; relationships?: Record<string, { data?: { id?: unknown } }> }[]) {
-    const attributes = item?.attributes ?? {};
-    const address = typeof attributes.address === 'string' ? attributes.address : '';
+  for (const item of list as GeckoPoolItem[]) {
+    const address = typeof item?.attributes?.address === 'string' ? item.attributes.address : '';
     if (ADDRESS.test(address) || POOL_ID.test(address)) trending.push({ chainId, address: address.toLowerCase() });
-    const dex = GECKO_DEXES[String(item?.relationships?.dex?.data?.id ?? '')];
-    if (!dex || !ADDRESS.test(address) || !botOn(dex.dex, chainId)) continue;
-    const name = typeof attributes.name === 'string' ? attributes.name : '';
-    const fee = feeInName(name);
-    const symbols = name
-      .replace(/\s+\d+(?:[.,]\d+)?\s*%\s*$/, '')
-      .split(/\s+\/\s+/)
-      .map((symbol) => symbol.trim());
-    const ids = ['base_token', 'quote_token'].map((side) => {
-      const id = item?.relationships?.[side]?.data?.id;
-      return typeof id === 'string' ? tokenAddress(id.slice(id.indexOf('_') + 1)) : undefined;
-    });
-    if (symbols.length !== 2 || symbols.some((symbol) => !symbol) || ids.some((token) => !token)) continue;
-    if (fee === undefined && !onePoolPerPair(dex.dex)) continue;
-    const tokens = poolTokens(dex.dex, chainId, ids as string[]);
-    const tvl = finite(attributes.reserve_in_usd);
-    const volume = finite((attributes.volume_usd as Record<string, unknown> | undefined)?.h24);
-    if (!tokens || tvl === undefined || tvl <= 0 || volume === undefined || fee === undefined) continue;
-    const apy = ((volume * fee) / 1_000_000 / tvl) * 365 * 100;
-    const created = typeof attributes.pool_created_at === 'string' ? Date.parse(attributes.pool_created_at) : NaN;
-    const pool = entry({
-      source: 'geckoterminal',
-      chainId,
-      dex: dex.dex,
-      project: dex.project,
-      address,
-      symbols,
-      tokens,
-      fee,
-      tvlUsd: tvl,
-      apy,
-      apyBase: apy,
-      volumeUsd1d: volume,
-      feesUsd1d: (volume * fee) / 1_000_000,
-      createdAt: Number.isFinite(created) ? created : undefined,
-      trending: true,
-      url: `https://www.geckoterminal.com/${network}/pools/${address.toLowerCase()}`,
-    });
+    const pool = geckoPool(item, network, chainId, true);
     if (pool) pools.push(pool);
   }
   return { pools, trending };
+}
+
+/**
+ * The pools GeckoTerminal sends along with tokens ("tokens/multi/…?include=top_pools": the pool with the most
+ * liquidity of each token): those of the DEXes the bot can manage, not marked as trending. The finder takes them for
+ * the tokenized metals, commodities and funds, which the yields lists often miss.
+ */
+export function parseGeckoTopPools(raw: unknown, network: string): FinderPool[] {
+  const list = (raw as { included?: unknown } | undefined)?.included;
+  const chainId = GECKO_NETWORKS[network];
+  if (!Array.isArray(list) || !chainId) return [];
+  const pools: FinderPool[] = [];
+  for (const item of list as (GeckoPoolItem & { type?: unknown })[]) {
+    if (item?.type !== undefined && item.type !== 'pool') continue;
+    const pool = geckoPool(item, network, chainId, false);
+    if (pool) pools.push(pool);
+  }
+  return pools;
+}
+
+function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trending: boolean): FinderPool | undefined {
+  const attributes = item?.attributes ?? {};
+  const address = typeof attributes.address === 'string' ? attributes.address : '';
+  const dex = GECKO_DEXES[String(item?.relationships?.dex?.data?.id ?? '')];
+  if (!dex || !ADDRESS.test(address) || !botOn(dex.dex, chainId)) return undefined;
+  const name = typeof attributes.name === 'string' ? attributes.name : '';
+  const fee = feeInName(name);
+  const symbols = name
+    .replace(/\s+\d+(?:[.,]\d+)?\s*%\s*$/, '')
+    .split(/\s+\/\s+/)
+    .map((symbol) => symbol.trim());
+  const ids = ['base_token', 'quote_token'].map((side) => {
+    const id = item?.relationships?.[side]?.data?.id;
+    return typeof id === 'string' ? tokenAddress(id.slice(id.indexOf('_') + 1)) : undefined;
+  });
+  if (symbols.length !== 2 || symbols.some((symbol) => !symbol) || ids.some((token) => !token)) return undefined;
+  if (fee === undefined && !onePoolPerPair(dex.dex)) return undefined;
+  const tokens = poolTokens(dex.dex, chainId, ids as string[]);
+  const tvl = finite(attributes.reserve_in_usd);
+  const volume = finite((attributes.volume_usd as Record<string, unknown> | undefined)?.h24);
+  if (!tokens || tvl === undefined || tvl <= 0 || volume === undefined || fee === undefined) return undefined;
+  const apy = ((volume * fee) / 1_000_000 / tvl) * 365 * 100;
+  const created = typeof attributes.pool_created_at === 'string' ? Date.parse(attributes.pool_created_at) : NaN;
+  return entry({
+    source: 'geckoterminal',
+    chainId,
+    dex: dex.dex,
+    project: dex.project,
+    address,
+    symbols,
+    tokens,
+    fee,
+    tvlUsd: tvl,
+    apy,
+    apyBase: apy,
+    volumeUsd1d: volume,
+    feesUsd1d: (volume * fee) / 1_000_000,
+    createdAt: Number.isFinite(created) ? created : undefined,
+    trending: trending || undefined,
+    url: `https://www.geckoterminal.com/${network}/pools/${address.toLowerCase()}`,
+  });
 }
 
 // ------------------------------------------------------------------ merge

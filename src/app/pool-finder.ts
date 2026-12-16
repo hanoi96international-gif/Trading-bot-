@@ -17,6 +17,7 @@ import {
 import { type FinderVault, finderVaults, keepBestVaults } from '../vaults.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
+import type { RwaMarket } from './rwa-market.ts';
 
 /** Version 1.13 keeps pools of more sources than DefiLlama and only those for the bot ("poolfinder2" is not read). */
 const STORAGE_KEY = 'poolfinder3';
@@ -77,6 +78,8 @@ interface Got {
   kyber?: FinderPool[];
   merkl?: FinderPool[];
   gecko?: FinderPool[];
+  /** GeckoTerminal's most liquid pools of the tokenized metals, commodities and funds. */
+  rwa?: readonly FinderPool[];
   trending?: TrendingMark[];
 }
 
@@ -91,10 +94,15 @@ export class PoolFinder {
   private error?: string;
   private sources: SourceStatus[] = [];
   private favoritePools = new Map<string, FinderPool>();
+  /** What the sources brought at the last reading, and the list before it (the pools of the tokenized assets join later). */
+  private lastGot?: Got;
+  private lastPrevious: readonly FinderPool[] = [];
 
   constructor(
     private readonly platform: AppPlatform,
     private readonly onChange: () => void,
+    /** Live data of the tokenized assets: its pools join the list (the yields lists miss most of them). */
+    private readonly rwa?: RwaMarket,
   ) {
     for (const key of OLD_STORAGE_KEYS) {
       try {
@@ -124,6 +132,15 @@ export class PoolFinder {
     } catch {
       // no favourites
     }
+    rwa?.onLoaded(() => this.takeRwaPools());
+  }
+
+  /** New live data of the tokenized assets: their pools join the list at once (not only at the next reading). */
+  private takeRwaPools(): void {
+    if (!this.lastGot || !this.rwa) return;
+    this.lastGot.rwa = this.rwa.topPools();
+    this.pools = compose(this.lastGot, this.lastPrevious);
+    this.onChange();
   }
 
   /** Ids of the pools with a star. */
@@ -195,7 +212,9 @@ export class PoolFinder {
       return Promise.resolve();
     }
     const previous = this.pools;
-    const got: Got = {};
+    const got: Got = { rwa: this.rwa?.topPools() };
+    this.lastGot = got;
+    this.lastPrevious = previous;
     const statuses = new Map<PoolSource, SourceStatus>(POOL_SOURCES.map((source) => [source, { source, loading: true }]));
     const missing = (source: PoolSource, message: string) => statuses.set(source, { source, error: message });
     // what has come in so far, shown at once (the sources still loading keep their pools of the last reading)
@@ -262,6 +281,12 @@ export class PoolFinder {
           show();
         })()
       : Promise.resolve(missing('geckoterminal', 'braucht eine neuere App-Version')).then(() => undefined);
+    // after the trending pools (GeckoTerminal allows few calls a minute); not waited for, it reads one call after the
+    // other and its pools come in when they are there (takeRwaPools)
+    if (this.rwa && request) {
+      const rwa = this.rwa;
+      void gecko.then(() => rwa.refresh());
+    }
     this.running = (async () => {
       try {
         await Promise.all([llama, kyber, merkl, gecko]);
@@ -364,7 +389,7 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   if (got.kyber) have.add('kyberswap');
   if (got.merkl) have.add('merkl');
   if (got.gecko) have.add('geckoterminal');
-  const merged = mergePools(got.llama ?? [], [got.kyber ?? [], got.gecko ?? [], got.merkl ?? []], got.trending ?? []);
+  const merged = mergePools(got.llama ?? [], [got.kyber ?? [], got.gecko ?? [], [...(got.rwa ?? [])], got.merkl ?? []], got.trending ?? []);
   const ids = new Set(merged.map((pool) => pool.id));
   const carried = previous.filter((pool) => !ids.has(pool.id) && pool.bot !== undefined && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
   return carried.length ? [...merged, ...carried] : merged;

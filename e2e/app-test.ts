@@ -504,6 +504,10 @@ const vaultAddress = await vault.getAddress();
 await approveMax(d.usdc, lp, vaultAddress);
 await (await (vault.connect(lp) as Contract).deposit(usdc('2000000'), lp.address)).wait();
 const VAULT_PAGE = `https://app.morpho.org/base/vault/${vaultAddress}`;
+/** PAX Gold on Ethereum (the catalog of tokenized assets). */
+const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
+/** GeckoTerminal has data for PAXG only from the ETF test on (the pool finder's tests before count without it). */
+let rwaLive = false;
 await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string) => {
   apiCalls.push({ method, url, body });
   const fixture = (name: string) => readFileSync(join(ROOT, 'test', 'fixtures', name), 'utf8');
@@ -545,6 +549,13 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       apyReward: 10 + 10 * Math.sin(n / 9),
     }));
     return { status: 200, body: JSON.stringify({ status: 'success', data }) };
+  }
+  if (url.startsWith('https://api.geckoterminal.com/api/v2/networks/') && url.includes('/tokens/multi/')) {
+    // GeckoTerminal's live data of the tokenized ETFs and metals: PAXG and XAUt on Ethereum (a real answer), the
+    // others without data
+    return rwaLive && url.includes('/networks/eth/') && url.includes(PAXG_ETH)
+      ? { status: 200, body: fixture('gecko-rwa-tokens.json') }
+      : { status: 200, body: '{"data":[],"included":[]}' };
   }
   if (url.startsWith('https://api.merkl.xyz/v4/users/')) {
     // Merkl's rewards of the wallet, in the format of Merkl's API (claimed stays 0: the API lags behind a claim)
@@ -1186,7 +1197,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await old.count(), 0, 'altes Aerodrome-Slipstream: nicht gezeigt (der Bot kann dort nicht einzahlen)');
   // groups
   const groups = finder.locator('.segmented.groups button');
-  assert.deepEqual(await groups.allInnerTexts(), ['Alle', 'BTC', 'ETH', 'XRP', 'Stables']);
+  assert.deepEqual(await groups.allInnerTexts(), ['Alle', 'BTC', 'ETH', 'XRP', 'Stables', 'Edelmetalle', 'Rohstoffe', 'ETFs']);
   // quick selections like on KyberSwap: a second tap shows all again
   const chip = (name: string) => finder.locator('.tag-chips').getByRole('button', { name, exact: true });
   await chip('Hervorgehoben').click();
@@ -1222,7 +1233,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.ok((await rows.first().innerText()).includes('cbBTC/USDC'));
   assert.equal(await rows.first().locator('.pool-apr strong').innerText(), `${40 + callsAtStart} %`);
   // search across groups
-  await finder.getByRole('button', { name: 'Alle' }).click();
+  await finder.getByRole('button', { name: 'Alle', exact: true }).click();
   await finder.getByLabel('Pools suchen').fill('eurc');
   await until('Suche', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('EURC/USDC'), 10);
   await finder.getByLabel('Pools suchen').fill('');
@@ -1781,7 +1792,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   // from the pool finder: every pool the bot can manage has „Im Bot anlegen“
   await gotoTab('Pools');
   const finder = page.locator('section.pool-finder');
-  await finder.getByRole('button', { name: 'Alle' }).click();
+  await finder.getByRole('button', { name: 'Alle', exact: true }).click();
   await finder.getByLabel('Pools suchen').fill('weth usdc');
   // the list is filtered 250 ms after typing and then replaced: tap only after that, or the tap hits the old list
   // the two Aero pools of the pair (the old Aerodrome pool is not shown, see above)
@@ -2004,6 +2015,86 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
 }
 
+// ================================================================== ETF finder
+console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
+{
+  await gotoTab('Pools');
+  // the pool finder has groups for precious metals, commodities and ETFs
+  const poolGroups = page.locator('.pool-finder .segmented.groups');
+  for (const name of ['Edelmetalle', 'Rohstoffe', 'ETFs']) assert.equal(await poolGroups.getByRole('button', { name, exact: true }).count(), 1, `Gruppe ${name}`);
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
+  await page.getByRole('heading', { name: 'ETF-Finder' }).waitFor();
+  const etfs = page.locator('ol.etf-list > li.etf');
+  await until('ETF-Liste', async () => (await etfs.count()) > 5);
+  // read at the start, but GeckoTerminal had no data yet: the catalog's liquidity, no prices
+  await until('Stand des Katalogs', async () => /Liquidität vom \d\d\.\d\d\.\d{4} \(Kurse noch nicht geladen\)/.test(await page.locator('.etf-finder .finder-state').innerText()), 60);
+  assert.ok((await etfs.first().innerText()).includes('PAXG'), 'am meisten Liquidität zuerst');
+  assert.ok(!(await page.locator('.etf-finder').innerText()).includes('Kurse nicht geladen:'), 'kein Fehler, nur keine Daten');
+  // "Kurse aktualisieren": PAXG on Ethereum with price and its pool
+  rwaLive = true;
+  const callsBefore = apiCalls.length;
+  await page.getByRole('button', { name: 'Kurse aktualisieren' }).click();
+  await until('Kurs von PAXG', async () => (await etfs.first().innerText()).includes('3.628,56'), 60);
+  const paxg = await etfs.first().innerText();
+  for (const part of ['PAXG', 'PAX Gold', 'Gold', 'Paxos', 'Ethereum', 'PAXG / XAUt']) assert.ok(paxg.includes(part), `PAXG-Karte: ${part}\n${paxg}`);
+  const multi = apiCalls.slice(callsBefore).filter((call) => call.url.includes('/tokens/multi/'));
+  assert.ok(multi.length >= 1 && multi.length <= 15, `${multi.length} Abfragen bei GeckoTerminal`);
+  assert.ok(multi.every((call) => call.url.split('/tokens/multi/')[1]!.split('?')[0]!.split(',').length <= 30));
+  // precious metals only
+  const etfGroups = page.locator('.segmented.etf-groups');
+  await etfGroups.getByRole('button', { name: 'Edelmetalle', exact: true }).click();
+  await until('nur Edelmetalle', async () =>
+    (await page.locator('ol.etf-list > li.etf .fee-pill').allInnerTexts()).every((kind) => ['Gold', 'Silber', 'Platin & Palladium'].includes(kind)),
+  );
+  await shot('13c-etf-edelmetalle');
+  // MSCI World: none with trading, the note says so; without the chip "Handelbar" VTx shows
+  await etfGroups.getByRole('button', { name: 'Welt', exact: true }).click();
+  await page.locator('.etf-world-note').waitFor();
+  assert.match(await page.locator('.etf-world-note').innerText(), /MSCI World/);
+  await page.getByRole('button', { name: 'Nur handelbare' }).click();
+  await until('VTx ohne Filter', async () => (await page.locator('ol.etf-list').innerText()).includes('VTx'));
+  await page.getByRole('button', { name: 'Nur handelbare' }).click();
+  // search: S&P 500
+  await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();
+  await page.getByLabel('ETFs suchen').fill('S&P 500');
+  await until('S&P 500', async () => (await page.locator('ol.etf-list').innerText()).includes('SPY'));
+  assert.ok(!(await page.locator('ol.etf-list').innerText()).includes('PAXG'));
+  await shot('13d-etf-suche');
+  await page.getByLabel('ETFs suchen').fill('');
+  await page.getByLabel('ETFs suchen').press('Enter');
+  await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
+  ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), Gruppen, Hinweis zum MSCI World, Suche');
+
+  // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
+  await etfs.first().getByRole('button', { name: 'Pools mit PAXG' }).click();
+  await page.getByRole('heading', { name: 'Pool-Finder' }).waitFor();
+  assert.equal(await page.getByLabel('Pools suchen').inputValue(), PAXG_ETH);
+  const goldPool = page.locator('ol.pool-list > li.pool', { hasText: 'PAXG/XAUt' });
+  await goldPool.waitFor();
+  assert.ok((await goldPool.innerText()).includes('Gold/Gold'));
+  await page.getByLabel('Pools suchen').fill('');
+  await page.getByLabel('Pools suchen').press('Enter');
+  await poolGroups.getByRole('button', { name: 'Edelmetalle', exact: true }).click();
+  await until('Gruppe Edelmetalle', async () => (await page.locator('ol.pool-list > li.pool').count()) >= 1);
+  assert.ok((await page.locator('ol.pool-list').innerText()).includes('PAXG/XAUt'));
+  await shot('13e-pools-edelmetalle');
+  await poolGroups.getByRole('button', { name: 'Alle', exact: true }).click();
+  ok('Pool-Finder: Gruppen Edelmetalle, Rohstoffe, ETFs; Pools der Token nur über ihre Adresse');
+
+  // "Kaufen": the swap with PAXG as the target; no balance on Ethereum here, so the way there (bridge)
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
+  await etfs.first().getByRole('button', { name: 'PAXG kaufen' }).click();
+  const missing = page.locator('.swap-preset-missing');
+  await missing.waitFor();
+  assert.ok((await missing.innerText()).includes('PAXG kaufen auf Ethereum'));
+  await until('kein Guthaben auf Ethereum', async () => (await missing.innerText()).includes('Kein Guthaben auf Ethereum'), 60);
+  await missing.getByRole('button', { name: 'Anderen Token tauschen' }).click();
+  await page.locator('.swap-card select[aria-label="Von"]').waitFor();
+  ok('ETF kaufen: Swap mit dem Token als Ziel, ohne Guthaben auf der Chain der Weg über die Bridge');
+  await gotoTab('Pools');
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
+}
+
 // ================================================================== bots
 console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernte-Bot, Not-Aus ===');
 {
@@ -2034,9 +2125,16 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await gotoTab('Bots');
   await status.waitFor();
   assert.ok((await status.innerText()).includes('Noch kein Bot angelegt'), await status.innerText());
-  assert.equal(await page.locator('button.bots-template').count(), 5, 'fünf Vorlagen');
+  assert.equal(await page.locator('button.bots-template').count(), 6, 'sechs Vorlagen');
+  // each template says how it works (folded)
+  const guide = page.locator('.bots-templates details', { hasText: 'So arbeitet er' }).first();
+  await guide.locator('summary').click();
+  assert.ok(/Wann[\s\S]*Was[\s\S]*Schutz/.test(await guide.innerText()), await guide.innerText());
+  await guide.locator('summary').click();
+  // the screenshot without the messages of the vault test
+  await until('keine Meldungen mehr', async () => (await page.locator('.toasts > *').count()) === 0, 30);
   await shot('30-bots-leer');
-  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), fünf Vorlagen');
+  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), sechs Vorlagen mit „So arbeitet er“');
 
   // savings plan 100 USDC -> WETH: new bots start in test mode, they work everything out and send nothing
   const usdcStart = await balance(d.usdc);
@@ -2061,6 +2159,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const dcaCard = card(dca.id);
   await dcaCard.waitFor();
   assert.ok((await dcaCard.innerText()).includes('100 USDC → WETH täglich'), await dcaCard.innerText());
+  // the card says what the bot does with its settings
+  assert.ok(/Was er tut[\s\S]*Kauft täglich WETH für 100 USDC auf Base\./.test(await dcaCard.innerText()), await dcaCard.innerText());
   // the bots run after each pass of the position bots; "Jetzt prüfen" runs one at once
   await dcaCard.getByRole('button', { name: 'Jetzt prüfen' }).click();
   await until('Test des Sparplans', async () => (await history(dca.id)).some((line) => /^Test\|ok\|Test: 100 USDC → WETH$/.test(line)), 60);
@@ -2206,6 +2306,133 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.equal(await balance(d.weth), wethBeforeHarvest, 'kein zweites Abholen');
   ok('Ernte-Bot: Merkl-Rewards (0,05 WETH) erst im Testmodus geprüft, dann mit Beweis beim Distributor abgeholt und in USDC getauscht; kein zweites Abholen, obwohl Merkls API nachhinkt');
 
+  /** The price of WETH the order form shows ("Kurs jetzt: 3.012,34 $"). */
+  const formPrice = async (form: ReturnType<typeof page.locator>) => {
+    let found = 0;
+    await until('Kurs im Formular', async () => {
+      const match = /Kurs jetzt: ([\d.,]+)\s\$/.exec(await form.innerText());
+      found = match ? Number(match[1]!.replaceAll('.', '').replace(',', '.')) : 0;
+      return found > 0;
+    }, 30);
+    return found;
+  };
+  const priceText = (value: number) => value.toFixed(2).replace('.', ',');
+  const orderForm = async (type: string) => {
+    const form = await newBot('Kurs-Order', 'Token');
+    await form.getByLabel('Art der Order').selectOption({ label: type });
+    await form.getByLabel('Token', { exact: true }).selectOption({ label: 'WETH' });
+    await form.getByLabel('Gegen-Token', { exact: true }).selectOption({ label: 'USDC' });
+    return form;
+  };
+
+  // buy limit: WETH costs less than the limit, so it buys for 50 USDC (automatic)
+  dialog = await orderForm('Kauf-Limit');
+  const wethNow = await formPrice(dialog);
+  await dialog.getByLabel('Auslösepreis in Dollar').fill(priceText(wethNow * 1.5));
+  await dialog.getByLabel('Betrag des Kaufs').fill('50');
+  await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const buyLimit = await added(6);
+  const usdcBeforeLimit = await balance(d.usdc);
+  const wethBeforeLimit = await balance(d.weth);
+  await until('Kauf-Limit kauft', async () => (await botState(buyLimit.id)).done === true, 90);
+  assert.equal(usdcBeforeLimit - (await balance(d.usdc)), usdc('50'), 'genau 50 USDC ausgegeben');
+  assert.ok((await balance(d.weth)) > wethBeforeLimit, 'WETH gekauft');
+  assert.ok((await history(buyLimit.id)).some((line) => /^ok\|.*USDC → .*WETH/.test(line)), (await history(buyLimit.id)).join('\n'));
+  ok(`Kauf-Limit automatisch: WETH unter ${priceText(wethNow * 1.5)} $ → für 50 USDC gekauft, danach erledigt`);
+
+  // stop-loss: WETH is below the stop, so it sells 1 % of the free WETH into USDC (automatic, also above the gas limit)
+  dialog = await orderForm('Stop-Loss');
+  await dialog.getByLabel('Auslösepreis in Dollar').fill(priceText((await formPrice(dialog)) * 1.5));
+  await dialog.getByLabel('Anteil in Prozent').fill('1');
+  await dialog.getByLabel('Höchstens je Aktion in Dollar').fill('5000');
+  await dialog.getByLabel('Höchstens am Tag in Dollar').fill('10000');
+  await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const stopLoss = await added(7);
+  const wethBeforeStop = await balance(d.weth);
+  const usdcBeforeStop = await balance(d.usdc);
+  await until('Stop-Loss verkauft', async () => (await botState(stopLoss.id)).done === true, 90);
+  const stopSold = wethBeforeStop - (await balance(d.weth));
+  assert.ok(stopSold > 0n && stopSold <= wethBeforeStop / 100n + 1n, `höchstens 1 % der WETH verkauft: ${formatUnits(stopSold, 18)}`);
+  assert.ok((await balance(d.usdc)) > usdcBeforeStop, 'USDC aus dem Verkauf');
+  assert.ok((await notes()).some((note) => note.startsWith('Kurs-Order · Base: ') && /WETH → [\d.,]+ USDC/.test(note)), 'Meldung nach dem Verkauf');
+  ok(`Stop-Loss automatisch: Kurs unter der Grenze, ${formatUnits(stopSold, 18)} WETH (1 %) → USDC, danach erledigt`);
+
+  // trailing stop in the test mode: it keeps the highest price; a fall of the price in the pool by more than 0.5 %
+  // sets it off (worked out, nothing sent)
+  dialog = await orderForm('Trailing-Stop');
+  await dialog.getByLabel('Abstand in Prozent').fill('0,5');
+  await dialog.getByLabel('Anteil in Prozent').fill('1');
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const trailing = await added(8);
+  await until('Höchstkurs gemerkt', async () => ((await botState(trailing.id)) as { peakUsd?: number }).peakUsd !== undefined, 60);
+  assert.ok(/Höchstkurs [\d.,]+\s\$/.test(await card(trailing.id).innerText()), await card(trailing.id).innerText());
+  const wethFirst = getAddress(await token0.getAddress()) === getAddress(wethAddress);
+  const tickBefore = await tick();
+  // WETH 0.7 % cheaper in the pool the wallet takes its price from
+  await moveTo(wethFirst ? tickBefore - 70 : tickBefore + 70);
+  const wethBeforeTrail = await balance(d.weth);
+  await until('Trailing-Stop im Test', async () => (await history(trailing.id)).some((line) => /^Test\|ok\|Test: .*WETH → USDC verkaufen \(Trailing-Stop/.test(line)), 90);
+  assert.equal(await balance(d.weth), wethBeforeTrail, 'im Testmodus nichts verkauft');
+  await moveTo(tickBefore);
+  ok('Trailing-Stop im Testmodus: merkt sich den Höchstkurs, löst nach 0,7 % Rückgang aus, verkauft nichts');
+
+  // gas guard: buys the gas coin when it falls below the limit; on the test chain there is no price for ETH (its WETH
+  // is a mock without a pool of the oracle), so it says so
+  dialog = await newBot('Gas-Wächter');
+  await dialog.getByLabel('Untergrenze in Dollar').fill('5');
+  await dialog.getByLabel('Auffüllen bis in Dollar').fill('20');
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const gasBot = await added(9);
+  await card(gasBot.id).getByRole('button', { name: 'Jetzt prüfen' }).click();
+  await until('Gas-Wächter geprüft', async () => /Base: (kein Kurs für ETH|wartet auf einen Rebalance|[\d.,]+ \$ ETH)/.test((await botState(gasBot.id)).note ?? ''), 60);
+  assert.ok(/Kauft ETH nach|ETH/.test(await card(gasBot.id).innerText()));
+  ok(`Gas-Wächter: prüft Base („${(await botState(gasBot.id)).note}“)`);
+
+  // position protection on the CL50 position (only watched): first in the test mode, then automatic: it is closed
+  const slots = JSON.parse((await storage()).einstellungen!).slots as { id: string; positionId: string; mode: string }[];
+  let guarded: { id: string; positionId: string } | undefined;
+  for (const slot of slots.filter((entry) => entry.mode === 'beobachten')) {
+    if (Number((await d.npm.positions(BigInt(slot.positionId))).tickSpacing) === 50) guarded = slot;
+  }
+  assert.ok(guarded, 'beobachtete Position im CL50-Pool');
+  const guardedId = BigInt(guarded!.positionId);
+  dialog = await newBot('Positions-Schutz');
+  const positionPick = dialog.getByLabel('Position', { exact: true });
+  const optionValue = await positionPick.locator('option', { hasText: `#${guardedId}` }).getAttribute('value');
+  await positionPick.selectOption(optionValue!);
+  await dialog.getByLabel('Token, dessen Kurs zählt').selectOption({ label: 'WETH' });
+  const guardPrice = await formPrice(dialog);
+  await dialog.getByLabel('Kurs-Grenze in Dollar').fill(priceText(guardPrice * 1.5));
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const guard = await added(10);
+  assert.equal(guard.mode, 'test');
+  await until('Schutz im Test', async () => (await history(guard.id)).some((line) => /^Test\|ok\|Test: WETH\/USDC auflösen \(Kurs-Grenze, WETH/.test(line)), 90);
+  assert.ok((await d.npm.positions(guardedId)).liquidity > 0n, 'im Testmodus bleibt die Position');
+  await until('Hinweis auf der Karte', async () => /Im Testmodus ausgelöst bei/.test(await card(guard.id).innerText()), 10);
+  await gotoTab('Positionen');
+  const guardedCard = page.locator('section.position', { hasText: `#${guardedId}` });
+  assert.ok(/Geschützt: /.test(await guardedCard.locator('.position-guard').innerText()), 'die Position nennt ihren Schutz');
+  await gotoTab('Bots');
+  await shot('38-schutz-test');
+  // automatic: closes the position (unstake, withdraw, collect, WETH -> USDC), the slot leaves the app
+  await card(guard.id).getByRole('button', { name: 'Bearbeiten' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Positions-Schutz bearbeiten' });
+  await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await until('Position aufgelöst', async () => !JSON.parse((await storage()).einstellungen!).slots.some((slot: { id: string }) => slot.id === guarded!.id), 180);
+  assert.equal((await d.npm.positions(guardedId)).liquidity, 0n, 'Liquidität abgezogen');
+  assert.equal(getAddress(await d.npm.ownerOf(guardedId)), getAddress(bot.address), 'aus dem Gauge geholt');
+  assert.ok((await history(guard.id)).some((line) => /^ok\|WETH\/USDC wird aufgelöst \(Kurs-Grenze/.test(line)), (await history(guard.id)).join('\n'));
+  await until('Schutz beendet', async () => /aufgelöst/.test((await botState(guard.id)).note ?? ''), 30);
+  await gotoTab('Verlauf');
+  const ended = page.locator('#beendet');
+  await ended.waitFor();
+  assert.ok((await ended.innerText()).includes(`#${guardedId}`), await ended.innerText());
+  await gotoTab('Bots');
+  ok(`Positions-Schutz: im Testmodus nur gerechnet, automatisch #${guardedId} aufgelöst (aus dem Gauge, Liquidität 0, aus der App, unter „Beendete Positionen“)`);
+
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN
   await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();
   await until('Not-Aus', async () => (await status.innerText()).includes('Not-Aus ist an'), 10);
@@ -2216,7 +2443,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
-  assert.ok((await status.innerText()).includes('5 von 5 Bots an'), await status.innerText());
+  assert.ok((await status.innerText()).includes('10 von 10 Bots an'), await status.innerText());
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');

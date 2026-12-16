@@ -2592,7 +2592,8 @@ body.modal .tabbar {
   color: var(--muted);
 }
 
-.vault-list .token-avatar {
+.vault-list .token-avatar,
+.etf-list .token-avatar {
   flex: none;
 }
 
@@ -2912,11 +2913,13 @@ button.sort-direction .icon-svg {
 /* ------------------------------------------------------------------ pool finder: one pool */
 
 .pool-list,
-.vault-list {
+.vault-list,
+.etf-list {
   gap: 10px;
 }
 
-.vault-list {
+.vault-list,
+.etf-list {
   list-style: none;
   padding: 0;
   margin: 8px 0;
@@ -2925,7 +2928,8 @@ button.sort-direction .icon-svg {
 }
 
 .pool-list .pool,
-.vault-list .vault {
+.vault-list .vault,
+.etf-list .etf {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2940,7 +2944,8 @@ button.sort-direction .icon-svg {
 }
 
 .pool-list .pool-head,
-.vault-list .pool-head {
+.vault-list .pool-head,
+.etf-list .pool-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -2964,7 +2969,8 @@ button.sort-direction .icon-svg {
 }
 
 .pool-list .pool-name,
-.vault-list .pool-name {
+.vault-list .pool-name,
+.etf-list .pool-name {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -3018,28 +3024,33 @@ button.sort-direction .icon-svg {
 }
 
 .pool-list .pool-apr,
-.vault-list .pool-apr {
+.vault-list .pool-apr,
+.etf-list .pool-apr {
   text-align: right;
 }
 
 .pool-list .pool-apr strong,
-.vault-list .pool-apr strong {
+.vault-list .pool-apr strong,
+.etf-list .pool-apr strong {
   font-size: 20px;
   letter-spacing: -0.01em;
 }
 
 .pool-list .pool-apr .small,
-.vault-list .pool-apr .small {
+.vault-list .pool-apr .small,
+.etf-list .pool-apr .small {
   font-size: 11px;
 }
 
 .pool-list .pool-actions .icon-button.star,
-.vault-list .pool-actions .icon-button.star {
+.vault-list .pool-actions .icon-button.star,
+.etf-list .pool-actions .icon-button.star {
   color: var(--muted);
 }
 
 .pool-list .pool-actions .icon-button.star.on,
-.vault-list .pool-actions .icon-button.star.on {
+.vault-list .pool-actions .icon-button.star.on,
+.etf-list .pool-actions .icon-button.star.on {
   color: #f5c542;
   border-color: rgba(245, 197, 66, 0.45);
 }
@@ -3091,7 +3102,8 @@ button.sort-direction .icon-svg {
 }
 
 .pool-list .pool-stats,
-.vault-list .pool-stats {
+.vault-list .pool-stats,
+.etf-list .pool-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 8px;
@@ -3143,13 +3155,15 @@ button.sort-direction .icon-svg {
 }
 
 .pool-list .pool-actions,
-.vault-list .pool-actions {
+.vault-list .pool-actions,
+.etf-list .pool-actions {
   flex-wrap: nowrap;
   justify-content: stretch;
 }
 
 .pool-list .pool-actions .small-button,
-.vault-list .pool-actions .small-button {
+.vault-list .pool-actions .small-button,
+.etf-list .pool-actions .small-button {
   min-height: 40px;
   border-radius: 11px;
   display: inline-flex;
@@ -3161,7 +3175,9 @@ button.sort-direction .icon-svg {
 .pool-list .pool-actions .create-position,
 .pool-list .pool-actions .vault-deposit,
 .vault-list .pool-actions .create-position,
-.vault-list .pool-actions .vault-deposit {
+.etf-list .pool-actions .create-position,
+.vault-list .pool-actions .vault-deposit,
+.etf-list .pool-actions .etf-buy {
   flex: 1.5 1 0;
   background: var(--good);
   border-color: transparent;
@@ -3170,19 +3186,22 @@ button.sort-direction .icon-svg {
 }
 
 .pool-list .pool-actions .open-pool,
-.vault-list .pool-actions .open-pool {
+.vault-list .pool-actions .open-pool,
+.etf-list .pool-actions .open-pool {
   flex: 1 1 0;
 }
 
 .pool-list .pool-actions .icon-only,
-.vault-list .pool-actions .icon-only {
+.vault-list .pool-actions .icon-only,
+.etf-list .pool-actions .icon-only {
   flex: none;
   width: 40px;
   padding: 0;
 }
 
 .pool-list .pool-actions .icon-svg,
-.vault-list .pool-actions .icon-svg {
+.vault-list .pool-actions .icon-svg,
+.etf-list .pool-actions .icon-svg {
   width: 16px;
   height: 16px;
 }
@@ -4274,4 +4293,105 @@ button.bots-template .icon-svg {
 .bots-chain-chips .inline-logo {
   width: 16px;
   height: 16px;
+}
+
+/* ------------------------------------------------------------------ ETF finder (1.16.0) */
+
+/* many groups (pools: with metals, commodities and ETFs): one row that scrolls and fades at the edge */
+.segmented.groups.wide {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+}
+
+.segmented.groups.wide::-webkit-scrollbar {
+  display: none;
+}
+
+.segmented.groups.wide::after {
+  content: '';
+  flex: none;
+  width: 22px;
+}
+
+.segmented.groups.wide button {
+  flex: 1 0 auto;
+  padding: 6px 11px;
+  white-space: nowrap;
+}
+
+.etf-list .pool-actions .etf-pools {
+  flex: 1 1 0;
+}
+
+.etf-list .pool-venue-text {
+  white-space: normal;
+}
+
+/* the chains of a token: liquidity and its biggest pool */
+.etf-markets {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.etf-market {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  font-size: 13px;
+}
+
+.etf-market .inline-logo {
+  width: 18px;
+  height: 18px;
+}
+
+.etf-market-chain {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.etf-market-liq {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.etf-market-liq.good {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.etf-market-pool {
+  grid-column: 2 / 4;
+  justify-self: start;
+  font-size: 12px;
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+}
+
+.etf-issuer > summary {
+  cursor: pointer;
+}
+
+.etf-issuer p {
+  margin: 6px 0 0;
+}
+
+.etf-world-note {
+  margin: 6px 0;
+}
+
+/* three switches of the tab "Pools" (pools, vaults, ETF) */
+.segmented.finder-modes button strong {
+  white-space: nowrap;
 }
