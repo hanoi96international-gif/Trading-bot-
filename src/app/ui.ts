@@ -45,6 +45,9 @@ import { PoolDetailsClient } from './pool-details.ts';
 import { VaultBook } from './my-vaults.ts';
 import { VaultTrader } from './vault-trader.ts';
 import { VaultView } from './vault-ui.ts';
+import { BotRunner } from './bot-runner.ts';
+import { BotsView } from './bots-ui.ts';
+import { sendTelegram } from '../notify.ts';
 import {
   type Child,
   amount,
@@ -102,13 +105,14 @@ const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
 const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
 const AERO_URL = 'https://aero.xyz';
 
-type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'swap' | 'verlauf' | 'einstellungen';
+type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'swap' | 'bots' | 'verlauf' | 'einstellungen';
 const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
   { id: 'start', label: 'Übersicht', icon: 'home' },
   { id: 'positionen', label: 'Positionen', icon: 'drop' },
   { id: 'dexe', label: 'DEXe', icon: 'layers' },
   { id: 'pools', label: 'Pools', icon: 'search' },
   { id: 'swap', label: 'Swap', icon: 'swap' },
+  { id: 'bots', label: 'Bots', icon: 'bot' },
   { id: 'verlauf', label: 'Verlauf', icon: 'clock' },
   { id: 'einstellungen', label: 'Einstellungen', short: 'Optionen', icon: 'sliders' },
 ];
@@ -192,6 +196,10 @@ export class AppUi {
   private readonly vaultView: VaultView;
   /** What the tab "Pools" shows: liquidity pools or vaults. */
   private finderMode: 'pools' | 'vaults' = 'pools';
+  /** The app's bots (savings plan, price orders, gas guard, yield optimizer, harvest), run after each pass. */
+  private readonly bots: BotRunner;
+  /** The tab "Bots". */
+  private readonly botsView: BotsView;
   /** A swap or a new position is being sent (one at a time). */
   private trading = false;
   private balances?: WalletBalances;
@@ -232,11 +240,14 @@ export class AppUi {
     this.history = new WalletHistory(hooks.platform.storage);
     const relay = new RelayClient(requester, () => hooks.settings.relayApiKey);
     this.poolDetails = new PoolDetailsClient(requester);
+    // one vault trader and one list of "Meine Vaults" for the vault finder and the yield bot
+    const vaultTrader = new VaultTrader(this.wallet);
+    const vaultBook = new VaultBook(hooks.platform.storage);
     this.vaultView = new VaultView({
       finder: () => hooks.poolFinder.state(),
       refresh: () => void hooks.poolFinder.refresh(),
-      trader: new VaultTrader(this.wallet),
-      book: new VaultBook(hooks.platform.storage),
+      trader: vaultTrader,
+      book: vaultBook,
       poolDetails: this.poolDetails,
       history: this.history,
       log: hooks.log,
@@ -273,6 +284,66 @@ export class AppUi {
         this.trading = busy;
       },
     });
+    this.bots = new BotRunner({
+      settings: hooks.settings,
+      contracts: hooks.contracts,
+      storage: platform.storage,
+      log: hooks.log,
+      wallet: this.wallet,
+      trader: this.trader,
+      vaults: vaultTrader,
+      vaultBook,
+      poolDetails: this.poolDetails,
+      history: this.history,
+      requester,
+      finder: () => hooks.poolFinder.state(),
+      refreshFinder: (maxAgeMs) => hooks.poolFinder.refreshIfOlder(maxAgeMs),
+      notify: (title, text) => this.botMessage(title, text),
+      saveSettings: () => hooks.saveSettings(),
+      changed: () => {
+        if (this.tab === 'bots' || this.tab === 'start') this.render();
+      },
+    });
+    this.botsView = new BotsView({
+      runner: this.bots,
+      settings: hooks.settings,
+      wallet: this.wallet,
+      finder: () => hooks.poolFinder.state(),
+      walletTokens: () => this.balances?.tokens ?? [],
+      positionChains: () => [...new Set(hooks.settings.slots.map((slot) => slot.chainId))],
+      toast: (text, error) => this.toast(text, error),
+      openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
+      closeDialog: () => this.closeDialog(true),
+      runTrade: (title, run) => this.runTrade(title, run),
+      confirm: (title, text, action, onConfirm) => this.confirm(title, text, action, onConfirm),
+      authenticate: (title) => this.authenticate(title),
+      backgroundOn: () => hooks.settings.running,
+      setBackground: (on) =>
+        this.act(() => {
+          hooks.setRunning(on);
+          if (on) this.askNotifications();
+          return on ? 'Der Bot läuft jetzt im Hintergrund, die Bots mit ihm.' : undefined;
+        }),
+      folded: (key, summary, ...content) => this.details(key, summary, ...content),
+      openUrl: (url) => platform.openUrl(url),
+      changed: () => this.render(true),
+    });
+  }
+
+  /** One pass of the app's bots (after each pass over the positions); seconds until a bot wants to look again. */
+  runBots(): Promise<number | undefined> {
+    return this.bots.run();
+  }
+
+  /** A message of a bot: on the phone and, if set up, on Telegram. */
+  private botMessage(title: string, text: string): void {
+    const { platform, settings, log } = this.hooks;
+    platform.notify(title, text);
+    if (settings.telegramToken && settings.telegramChatId) {
+      void sendTelegram(settings.telegramToken, settings.telegramChatId, `${title}: ${text}`, (warning) => log.push('warnung', undefined, warning), platform.post).finally(() =>
+        log.flush(),
+      );
+    }
   }
 
   // ---------------------------------------------------------------- setup
@@ -457,6 +528,8 @@ export class AppUi {
       this.pnlPeriod,
       this.otherDex,
       this.bridgeView.version,
+      this.bots.version,
+      this.botsView.version,
       this.poolSignature(),
       this.balancesSignature(),
       // the last swaps under the swap form
@@ -500,6 +573,9 @@ export class AppUi {
           ...(this.swapMode === 'bridge' ? this.bridgeView.page() : [this.swapTabCard(), this.recentSwapsCard()]),
         ];
         break;
+      case 'bots':
+        content = [pageHeader('Bots'), ...this.botsView.page()];
+        break;
       case 'verlauf':
         content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.logCard(status)];
         break;
@@ -517,6 +593,7 @@ export class AppUi {
           this.walletCard(status),
           update ? this.updateCard(update, status) : null,
           this.notificationCard(),
+          this.botProposalsNotice(),
           this.backgroundCard(status, true),
           this.positionsSummary(status),
           this.totalCard(status),
@@ -550,6 +627,7 @@ export class AppUi {
       dexe: false,
       pools: false,
       swap: false,
+      bots: this.botsView.attention(),
       verlauf: false,
       einstellungen: Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
     };
@@ -1389,6 +1467,19 @@ export class AppUi {
   }
 
   /** Without notifications the user does not learn that a position was rebalanced. */
+  /** Overview: proposals of bots that wait for the user (mode "Vorher fragen"). */
+  private botProposalsNotice(): HTMLElement | null {
+    const count = this.botsView.proposalCount();
+    if (!count) return null;
+    return h(
+      'section',
+      { class: 'card notice-card bots-notice' },
+      h('span', { class: 'tx-icon', 'aria-hidden': 'true' }, icon('bot')),
+      h('span', {}, count === 1 ? 'Ein Bot wartet auf deine Bestätigung.' : `${count} Bots warten auf deine Bestätigung.`),
+      h('button', { type: 'button', class: 'small-button', onclick: () => this.showTab('bots') }, 'Ansehen'),
+    );
+  }
+
   private notificationCard(): HTMLElement | null {
     const background = this.hooks.platform.backgroundStatus();
     if (!background || background.notifications) return null;
@@ -1430,6 +1521,7 @@ export class AppUi {
             await this.hooks.removeWallet();
             this.history.clear();
             this.vaultView.clear();
+            this.bots.clearAll();
             this.toast('Wallet entfernt.');
           } catch (error) {
             this.toast(errorText(error), true);
@@ -1719,7 +1811,7 @@ export class AppUi {
   private walletHistoryList(): HTMLElement | null {
     const list = this.history.list();
     if (!list.length) return null;
-    const icons: Record<WalletTx['kind'], IconName> = { send: 'up', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault' };
+    const icons: Record<WalletTx['kind'], IconName> = { send: 'up', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault', claim: 'gift' };
     const row = (tx: WalletTx) => {
       const explorer = chainInfo(tx.chainId)?.explorer;
       const state =

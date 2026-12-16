@@ -1,0 +1,1406 @@
+// Runs the app's bots (src/bots.ts) after each pass of the position bots: it reads prices, balances, vaults and
+// Merkl rewards, decides with the rules of src/bots.ts and acts through the same checked ways as the buttons of the
+// app (Trader for swaps, VaultTrader for vaults). In the mode "test" a bot only works out what it would do, in the
+// mode "ask" it proposes that and waits for the user, in the mode "auto" it sends it within its limits.
+//
+// Rules every bot keeps: no action while a rebalance or compound is open on the chain (its tokens lie in the wallet
+// then), never the rest a position bot keeps in the wallet, the limits of a day, the gas limit of the chain, no swap
+// that loses clearly more value than the slippage allows, and after five failures in a row the bot stops.
+import { Contract, formatUnits, getAddress, parseUnits } from 'ethers';
+import { ERC20_ABI } from '../abis.ts';
+import {
+  BOT_KIND_NAMES,
+  BotSettingsError,
+  type BotSettings,
+  type BotState,
+  type BotToken,
+  type DcaBot,
+  GAS_CHECK_MS,
+  type GasBot,
+  type HarvestBot,
+  MAX_FAILURES,
+  type MerklClaimable,
+  NATIVE,
+  ORDER_CHECK_MS,
+  ORDER_DUST_USD,
+  ORDER_TYPE_NAMES,
+  type OrderBot,
+  PROPOSAL_MS,
+  type RewardToSwap,
+  type VaultChoice,
+  YIELD_CHECK_MS,
+  YIELD_SKIP_MS,
+  type YieldBot,
+  backoffMs,
+  checkBot,
+  checkOrder,
+  claimSelection,
+  dayKey,
+  dipFactor,
+  dollarText,
+  gasTopUpUsd,
+  isAlarm,
+  isSell,
+  limitProblem,
+  meanPrice,
+  nextSchedule,
+  orderNote,
+  parseState,
+  percentText,
+  priceUsdText,
+  recordAction,
+  rollDay,
+  roomUsd,
+  samplePrice,
+  yieldStep,
+} from '../bots.ts';
+import { chainInfo, chainLabel } from '../chains.ts';
+import type { HttpResponse } from '../http.ts';
+import {
+  MERKL_DISTRIBUTOR,
+  decodeMerklClaimed,
+  decodeMerklRoot,
+  merklClaimData,
+  merklClaimedData,
+  merklRewardsUrl,
+  merklRootData,
+  parseMerklRewards,
+} from '../merkl.ts';
+import { knownTokens } from '../prices.ts';
+import { type FinderVault, vaultSteadyApy } from '../vaults.ts';
+import type { ApiRequest } from './device.ts';
+import type { Engine, LogBuffer } from './engine.ts';
+import type { VaultBook } from './my-vaults.ts';
+import type { KeyValueStorage } from './platform.ts';
+import type { PoolDetailsClient } from './pool-details.ts';
+import type { PoolFinderState } from './pool-finder.ts';
+import { type AppSettings, type ContractSettings, knownChainIds, maxGasOf } from './settings.ts';
+import { type Progress, type SwapPlan, TradeError, type Trader, parseAmount } from './trader.ts';
+import { sleep } from '../timers.ts';
+import { sendAndWait } from './tx.ts';
+import type { VaultInfo, VaultTrader } from './vault-trader.ts';
+import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
+import type { WalletHistory } from './wallet-history.ts';
+
+type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
+
+/** A failure of a bot, readable for the user: counts towards the failures in a row. */
+export class BotError extends Error {}
+
+/** Nothing to do now, for a reason the bot tells once a day (too little in the wallet, a limit): no failure. */
+class BotSkip extends Error {}
+
+/** A pass over all bots stops starting new ones after this (the next pass goes on). */
+const RUN_BUDGET_MS = 4 * 60_000;
+/** Actions worth less than this (dollars) are left out. */
+const MIN_ACTION_USD = 1;
+/** A swap may lose this much more value than its slippage (fees of the pools, gas of the route) before the bot refuses. */
+const LOSS_ROOM_PERCENT = 1;
+/** Swaps of the savings plan and the rewards wait while their gas would cost more than this share of their value. */
+const MAX_GAS_SHARE = 0.05;
+/** The gas guard may pay more for its swap: it buys what every later transaction needs. */
+const MAX_GAS_SHARE_GAS_BOT = 0.15;
+/** Gas a swap with its approval usually takes, to weigh it against the value. */
+const SWAP_GAS = 300_000n;
+/** Gas of moving between vaults (withdraw, approve, deposit). */
+const MOVE_GAS = 1_000_000n;
+/** The gas coin a bot never sells: this many typical transactions stay in the wallet (for the positions too). */
+const NATIVE_RESERVE_TXS = 20n;
+/** Vaults with fewer days of data at DefiLlama are left out by the yield bot. */
+const YIELD_MIN_DAYS = 14;
+/** Test results that are the same as one of this age are not written again. */
+const TEST_REPEAT_MS = 6 * 3_600_000;
+/** A reward whose swap failed this often stays in the wallet. */
+const MAX_SWAP_TRIES = 3;
+/** Finder data older than this is asked for again before the yield bot decides. */
+const FINDER_MAX_AGE_MS = 12 * 3_600_000;
+/** Price orders read prices at most this old (the oracle keeps others a minute): two checks in a row are two reads. */
+const ORDER_PRICE_MAX_AGE_MS = 5_000;
+
+export interface BotRunnerHooks {
+  settings: AppSettings;
+  contracts: ContractSettings;
+  storage: KeyValueStorage;
+  log: LogBuffer;
+  wallet: WalletHome;
+  trader: Trader;
+  vaults: VaultTrader;
+  vaultBook: VaultBook;
+  poolDetails: PoolDetailsClient;
+  history: WalletHistory;
+  requester?: Requester;
+  /** Vaults of the vault finder (DefiLlama). */
+  finder(): PoolFinderState;
+  /** Reads the finder's list again if it is older than this. */
+  refreshFinder(maxAgeMs: number): void;
+  /** A message on the phone (and on Telegram, if set up). */
+  notify(title: string, text: string): void;
+  saveSettings(): void;
+  /** A bot's state changed: the open app draws it again. */
+  changed(): void;
+}
+
+/** How one step of a bot runs. */
+interface StepContext {
+  /** The mode it acts in: the bot's own, or "auto" when the user confirms a proposal. */
+  mode: BotSettings['mode'];
+  /** "Jetzt prüfen" or a confirmation: the schedule does not count. */
+  force: boolean;
+  /** The user confirmed the proposal (mode "ask"). */
+  confirmed?: boolean;
+  progress?: Progress;
+}
+
+/** What a bot would do: worked out with the prices of now, sent by `run`. */
+interface BotPlan {
+  chainId: string;
+  /** "50 USDC → WETH kaufen". */
+  title: string;
+  /** Details for the proposal. */
+  lines: string[];
+  /** Value in dollars, if known. */
+  usd?: number;
+  /** The value counts for the limits (a claim of rewards does not: it only brings money in). */
+  limited: boolean;
+  /** Protects the wallet (a stop-loss): it runs even when gas is above the chain's limit. */
+  urgent?: boolean;
+  run(progress: Progress): Promise<{ text: string; usd?: number; hash?: string }>;
+  /** After it ran (or was only worked out in the mode "test"): the bot's schedule and counters move on. */
+  after?(outcome: 'done' | 'tested'): void;
+}
+
+interface TokenMeta {
+  token: BotToken;
+  /** Contract (the wrapped coin's address is not used for the gas coin). */
+  address?: string;
+  symbol: string;
+  decimals: number;
+}
+
+export function botStateKey(id: string): string {
+  return `bot/${id}`;
+}
+
+export class BotRunner {
+  private busy = false;
+  private readonly states = new Map<string, BotState>();
+  /** Raised at every change of a bot or its state (the page's redraw). */
+  version = 0;
+
+  constructor(private readonly hooks: BotRunnerHooks) {}
+
+  // ---------------------------------------------------------------- the bots and their state
+
+  list(): BotSettings[] {
+    return this.hooks.settings.bots ?? [];
+  }
+
+  find(id: string): BotSettings | undefined {
+    return this.list().find((bot) => bot.id === id);
+  }
+
+  get halted(): boolean {
+    return Boolean(this.hooks.settings.botsHalted);
+  }
+
+  /** A pass (or a confirmation) runs now. */
+  get running(): boolean {
+    return this.busy;
+  }
+
+  state(id: string): BotState {
+    let state = this.states.get(id);
+    if (!state) {
+      state = parseState(this.hooks.storage.get(botStateKey(id)));
+      this.states.set(id, state);
+    }
+    return state;
+  }
+
+  /** Proposals of the mode "ask" that wait for the user. */
+  proposals(now = Date.now()): { bot: BotSettings; state: BotState }[] {
+    return this.list()
+      .map((bot) => ({ bot, state: this.state(bot.id) }))
+      .filter(({ bot, state }) => bot.enabled && state.pending && state.pending.expiresAt > now);
+  }
+
+  /** Adds a bot (checked); it starts at the next pass. */
+  add(bot: BotSettings): void {
+    checkBot(bot);
+    const bots = this.list();
+    if (bots.some((other) => other.id === bot.id)) throw new BotSettingsError('Diesen Bot gibt es schon.');
+    this.hooks.settings.bots = [...bots, bot];
+    this.states.delete(bot.id);
+    this.hooks.storage.remove(botStateKey(bot.id));
+    this.hooks.saveSettings();
+    this.log(bot, 'info', `angelegt (${modeText(bot)}).`);
+    this.touch();
+  }
+
+  /** Saves changed settings of a bot. A price order starts anew (it fired, or the user changed its price). */
+  update(bot: BotSettings): void {
+    checkBot(bot);
+    const bots = this.list();
+    const index = bots.findIndex((other) => other.id === bot.id);
+    if (index < 0) throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    const before = bots[index]!;
+    this.hooks.settings.bots = bots.map((other, at) => (at === index ? bot : other));
+    const state = this.state(bot.id);
+    state.pending = undefined;
+    state.failures = 0;
+    state.retryAt = undefined;
+    state.lastError = undefined;
+    state.told = undefined;
+    if (bot.kind === 'order') {
+      state.done = undefined;
+      state.orderLeft = undefined;
+      state.armedAt = undefined;
+      state.peakUsd = undefined;
+    }
+    if (bot.chainId !== before.chainId || (bot.kind === 'yield' && before.kind === 'yield' && bot.token !== before.token)) state.vault = undefined;
+    // a new schedule starts now
+    if ((bot.kind === 'dca' || bot.kind === 'harvest') && JSON.stringify(bot) !== JSON.stringify(before)) state.nextAt = undefined;
+    this.saveState(bot.id, state);
+    this.hooks.saveSettings();
+    this.log(bot, 'info', `geändert (${modeText(bot)}).`);
+    this.touch();
+  }
+
+  remove(id: string): void {
+    const bot = this.find(id);
+    if (!bot) return;
+    this.hooks.settings.bots = this.list().filter((other) => other.id !== id);
+    this.states.delete(id);
+    this.hooks.storage.remove(botStateKey(id));
+    this.hooks.saveSettings();
+    this.log(bot, 'info', 'gelöscht.');
+    this.touch();
+  }
+
+  setEnabled(id: string, enabled: boolean): void {
+    const bot = this.find(id);
+    if (!bot || bot.enabled === enabled) return;
+    bot.enabled = enabled;
+    const state = this.state(id);
+    if (enabled) {
+      state.failures = 0;
+      state.retryAt = undefined;
+      state.lastError = undefined;
+    } else state.pending = undefined;
+    this.saveState(id, state);
+    this.hooks.saveSettings();
+    this.log(bot, 'info', enabled ? 'eingeschaltet.' : 'ausgeschaltet.');
+    this.touch();
+  }
+
+  /** Emergency stop of all bots (and its end). Open proposals are dropped. */
+  setHalted(halted: boolean): void {
+    if (this.halted === halted) return;
+    this.hooks.settings.botsHalted = halted;
+    if (halted) {
+      for (const bot of this.list()) {
+        const state = this.state(bot.id);
+        if (state.pending) {
+          state.pending = undefined;
+          this.saveState(bot.id, state);
+        }
+      }
+    }
+    this.hooks.saveSettings();
+    this.hooks.log.push('meldung', undefined, halted ? 'Bots: Not-Aus. Kein Bot handelt mehr, bis du sie wieder einschaltest.' : 'Bots: wieder an.');
+    this.hooks.log.flush();
+    this.touch();
+  }
+
+  /** Everything (the wallet leaves the app). */
+  clearAll(): void {
+    for (const bot of this.list()) this.hooks.storage.remove(botStateKey(bot.id));
+    this.states.clear();
+    this.hooks.settings.bots = [];
+    this.hooks.settings.botsHalted = false;
+    this.hooks.saveSettings();
+    this.touch();
+  }
+
+  // ---------------------------------------------------------------- passes
+
+  /**
+   * One pass over the bots that are on (after each pass of the position bots). Returns the seconds until a bot
+   * wants to look again, if that is sooner than the usual interval.
+   */
+  async run(): Promise<number | undefined> {
+    if (this.busy || this.halted) return undefined;
+    const bots = this.list().filter((bot) => bot.enabled);
+    if (!bots.length || !this.engineOrUndefined()) return undefined;
+    this.busy = true;
+    const started = Date.now();
+    try {
+      for (const bot of bots) {
+        // stopped or changed meanwhile (the user acts while a pass runs)
+        if (this.halted || !bot.enabled || !this.list().includes(bot)) continue;
+        if (Date.now() - started > RUN_BUDGET_MS) break;
+        await this.runBot(bot, { mode: bot.mode, force: false });
+      }
+    } finally {
+      this.busy = false;
+      this.hooks.log.flush();
+      this.touch();
+    }
+    return this.wanted(Date.now());
+  }
+
+  /** "Jetzt prüfen": the bot runs now, whatever its schedule says. */
+  async checkNow(id: string): Promise<void> {
+    const bot = this.find(id);
+    if (!bot) return;
+    await this.waitIdle();
+    if (this.halted) throw new BotError('Der Not-Aus ist an.');
+    this.busy = true;
+    try {
+      const state = this.state(id);
+      state.retryAt = undefined;
+      await this.runBot(bot, { mode: bot.mode, force: true });
+    } finally {
+      this.busy = false;
+      this.hooks.log.flush();
+      this.touch();
+    }
+  }
+
+  /**
+   * The user confirmed a proposal: the bot works it out again with the prices of now and sends it (as in the mode
+   * "auto", within its limits). Returns what it did; throws if it cannot.
+   */
+  async confirm(id: string, progress: Progress): Promise<string> {
+    const bot = this.find(id);
+    const state = bot ? this.state(id) : undefined;
+    if (!bot || !state?.pending) throw new BotError('Der Vorschlag ist nicht mehr offen.');
+    await this.waitIdle();
+    if (!state.pending) throw new BotError('Der Vorschlag ist nicht mehr offen.');
+    if (this.halted) throw new BotError('Der Not-Aus ist an.');
+    this.busy = true;
+    const before = state.history[0];
+    try {
+      state.pending = undefined;
+      state.retryAt = undefined;
+      try {
+        await this.step(bot, state, Date.now(), { mode: 'auto', force: true, confirmed: true, progress });
+      } catch (error) {
+        if (!(error instanceof BotSkip)) this.failed(bot, state, error, Date.now());
+        throw error instanceof BotSkip ? new BotError(error.message) : error;
+      }
+      state.failures = 0;
+      state.lastError = undefined;
+      const done = state.history[0];
+      if (!done || done === before || !done.ok) throw new BotError(state.note ?? 'Gerade gibt es nichts zu tun.');
+      return done.text;
+    } finally {
+      this.saveState(id, state);
+      this.busy = false;
+      this.hooks.log.flush();
+      this.touch();
+    }
+  }
+
+  /** Waits (up to a minute) for a pass of the bots that runs now to end. */
+  private async waitIdle(): Promise<void> {
+    const until = Date.now() + 60_000;
+    while (this.busy) {
+      if (Date.now() > until) throw new BotError('Die Bots laufen gerade. Gleich noch einmal versuchen.');
+      await sleep(500);
+    }
+  }
+
+  /** The user dropped a proposal: the bot waits for its next turn. */
+  dismiss(id: string): void {
+    const bot = this.find(id);
+    const state = bot ? this.state(id) : undefined;
+    if (!bot || !state?.pending) return;
+    const title = state.pending.title;
+    state.pending = undefined;
+    this.missed(bot, state, Date.now());
+    recordAction(state, { at: Date.now(), test: false, ok: false, text: `Vorschlag verworfen: ${title}` });
+    this.saveState(id, state);
+    this.touch();
+  }
+
+  /** Seconds until the first bot that is on wants to look again (at least 15). */
+  wanted(now: number): number | undefined {
+    if (this.halted) return undefined;
+    let next = Infinity;
+    for (const bot of this.list()) {
+      if (!bot.enabled) continue;
+      const state = this.state(bot.id);
+      if (state.done) continue;
+      let at: number;
+      if (state.pending && state.pending.expiresAt > now) at = state.pending.expiresAt;
+      else if (state.retryAt !== undefined) at = state.retryAt;
+      // a price order looks at every pass; one whose condition held is confirmed soon
+      else if (bot.kind === 'order') at = state.armedAt !== undefined || state.orderLeft !== undefined ? now + ORDER_CHECK_MS : Infinity;
+      else at = state.nextAt ?? now;
+      if (bot.kind === 'harvest' && state.toSwap?.length) at = Math.min(at, now + 60_000);
+      next = Math.min(next, at);
+    }
+    return next === Infinity ? undefined : Math.max(15, Math.ceil((next - now) / 1000));
+  }
+
+  private async runBot(bot: BotSettings, ctx: StepContext): Promise<void> {
+    const state = this.state(bot.id);
+    const now = Date.now();
+    rollDay(state, now);
+    if (state.done) return;
+    if (state.pending) {
+      if (state.pending.expiresAt > now) return; // waits for the user
+      const title = state.pending.title;
+      state.pending = undefined;
+      recordAction(state, { at: now, test: false, ok: false, text: `Vorschlag ohne Antwort verfallen: ${title}` });
+      this.missed(bot, state, now);
+      this.saveState(bot.id, state);
+      return;
+    }
+    if (!ctx.force && state.retryAt !== undefined && state.retryAt > now) return;
+    state.retryAt = undefined;
+    state.lastCheckAt = now;
+    try {
+      await this.step(bot, state, now, ctx);
+      state.failures = 0;
+      state.lastError = undefined;
+    } catch (error) {
+      if (error instanceof BotSkip) {
+        state.note = error.message;
+        this.tellOnce(bot, state, error.message, now);
+      } else this.failed(bot, state, error, now);
+    }
+    this.saveState(bot.id, state);
+  }
+
+  private async step(bot: BotSettings, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : [bot.chainId];
+    const known = knownChainIds(this.hooks.settings);
+    for (const chainId of chains) if (!known.includes(chainId)) throw new BotError(`${chainLabel(chainId)} ist in der App nicht eingerichtet.`);
+    switch (bot.kind) {
+      case 'dca':
+        return this.stepDca(bot, state, now, ctx);
+      case 'order':
+        return this.stepOrder(bot, state, now, ctx);
+      case 'gas':
+        return this.stepGas(bot, state, now, ctx);
+      case 'yield':
+        return this.stepYield(bot, state, now, ctx);
+      case 'harvest':
+        return this.stepHarvest(bot, state, now, ctx);
+    }
+  }
+
+  // ---------------------------------------------------------------- savings plan
+
+  private async stepDca(bot: DcaBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) {
+      state.note = `Nächster Kauf ${whenText(state.nextAt, now)}.`;
+      return;
+    }
+    const { chainId } = bot;
+    const advance = () => {
+      state.nextAt = nextSchedule(state.nextAt ?? now, bot.everyHours, now);
+    };
+    const [inMeta, outMeta, priceIn, priceOut] = await Promise.all([
+      this.meta(chainId, bot.tokenIn),
+      this.meta(chainId, bot.tokenOut),
+      this.usd(chainId, bot.tokenIn),
+      this.usd(chainId, bot.tokenOut),
+    ]);
+    if (priceOut !== undefined) {
+      samplePrice(state, priceOut, now);
+      state.lastPrice = priceOut;
+    }
+    if (bot.maxPriceUsd > 0) {
+      if (priceOut === undefined) throw new BotError(`Kein Kurs für ${outMeta.symbol}: die Kaufgrenze lässt sich nicht prüfen.`);
+      if (priceOut > bot.maxPriceUsd) {
+        advance();
+        state.note = `${outMeta.symbol} kostet ${priceUsdText(priceOut)}, mehr als die Kaufgrenze ${priceUsdText(bot.maxPriceUsd)}: Kauf ausgelassen, nächster ${whenText(state.nextAt!, now)}.`;
+        this.log(bot, 'info', state.note);
+        return;
+      }
+    }
+    let amount = parseAmount(bot.amount, inMeta.decimals);
+    const factor = bot.dipBoost && priceOut !== undefined ? dipFactor(priceOut, meanPrice(state, now)) : 1;
+    if (factor !== 1) amount = (amount * BigInt(Math.round(factor * 100))) / 100n;
+    if (priceIn !== undefined && ctx.mode !== 'test') {
+      const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, priceIn, now);
+      if (cut === undefined) {
+        advance();
+        this.limitReached(bot, state, `Heute ist das Limit des Sparplans erreicht: Kauf ausgelassen, nächster ${whenText(state.nextAt!, now)}.`, now);
+        return;
+      }
+      amount = cut;
+    }
+    const available = await this.spendable(chainId, inMeta);
+    if (available < amount) {
+      advance();
+      throw new BotSkip(
+        `Zu wenig ${inMeta.symbol} für den Kauf (${formatAmount(available, inMeta.decimals)} von ${formatAmount(amount, inMeta.decimals)}): ausgelassen, nächster ${whenText(state.nextAt!, now)}.`,
+      );
+    }
+    const usdValue = priceIn !== undefined ? toNumber(amount, inMeta.decimals) * priceIn : undefined;
+    const plan = await this.planSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, () => advance());
+    await this.weighGas(chainId, usdValue, MAX_GAS_SHARE, () => advance());
+    const extra = factor > 1 ? ' (mehr: Kurs unter dem Schnitt von 30 Tagen)' : factor < 1 ? ' (weniger: Kurs über dem Schnitt von 30 Tagen)' : '';
+    await this.act(bot, state, ctx, {
+      chainId,
+      title: `${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol} → ${outMeta.symbol}${extra}`,
+      lines: swapLines(plan),
+      usd: usdValue,
+      limited: true,
+      run: async (progress) => {
+        const result = await this.swap(plan, BOT_KIND_NAMES.dca, progress);
+        state.spent = (state.spent ?? 0) + toNumber(plan.amountIn, plan.tokenIn.decimals);
+        state.bought = (state.bought ?? 0) + toNumber(result.received, plan.tokenOut.decimals);
+        if (usdValue !== undefined) state.spentUsd = (state.spentUsd ?? 0) + usdValue;
+        return { text: result.text, usd: usdValue, hash: result.hash };
+      },
+      after: () => advance(),
+    });
+  }
+
+  // ---------------------------------------------------------------- price orders
+
+  private async stepOrder(bot: OrderBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const { chainId } = bot;
+    const [meta, quoteMeta, price, quotePrice] = await Promise.all([
+      this.meta(chainId, bot.token),
+      this.meta(chainId, bot.quote),
+      this.usd(chainId, bot.token, ORDER_PRICE_MAX_AGE_MS),
+      this.usd(chainId, bot.quote, ORDER_PRICE_MAX_AGE_MS),
+    ]);
+    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+    state.lastPrice = price;
+    samplePrice(state, price, now);
+    const check = checkOrder(bot, state, price, now);
+    state.note = orderNote(bot, meta.symbol, price, check, state.peakUsd);
+    if (!check.fire) {
+      if (ctx.confirmed) throw new BotError(`Die Bedingung gilt nicht mehr: ${state.note}`);
+      return;
+    }
+    const why = `${ORDER_TYPE_NAMES[bot.type]}, Kurs ${priceUsdText(price)}`;
+    if (isAlarm(bot.type)) {
+      const text = `${ORDER_TYPE_NAMES[bot.type]}: ${meta.symbol} kostet ${priceUsdText(price)} (${bot.type === 'alarm-above' ? 'über' : 'unter'} ${priceUsdText(bot.priceUsd)}).`;
+      recordAction(state, { at: now, test: false, ok: true, text, chainId });
+      state.done = true;
+      state.note = `Ausgelöst ${whenText(now, now)} bei ${priceUsdText(price)}.`;
+      this.tell(bot, text);
+      return;
+    }
+    const sell = isSell(bot.type);
+    const inMeta = sell ? meta : quoteMeta;
+    const outMeta = sell ? quoteMeta : meta;
+    const inPrice = sell ? price : quotePrice;
+    // what the order moves in all is fixed when it fires first; then one action within the limits at a time
+    if (state.orderLeft === undefined) {
+      const amount = sell
+        ? ((await this.spendable(chainId, meta)) * BigInt(Math.round(bot.sellPercent * 100))) / 10_000n
+        : parseAmount(bot.buyAmount, quoteMeta.decimals);
+      state.orderLeft = amount.toString();
+      this.log(bot, 'info', `ausgelöst (${why}): ${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol}.`);
+    }
+    const left = BigInt(state.orderLeft);
+    const leftUsd = inPrice !== undefined ? toNumber(left, inMeta.decimals) * inPrice : undefined;
+    if (left === 0n || (leftUsd !== undefined && leftUsd < ORDER_DUST_USD)) {
+      this.finishOrder(bot, state, left === 0n && !state.history.some((entry) => entry.ok && !entry.test) ? `Nichts zu tun: kein ${inMeta.symbol} im Wallet.` : 'Ausgeführt.');
+      return;
+    }
+    let amount = left;
+    if (inPrice !== undefined && ctx.mode !== 'test') {
+      const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, inPrice, now);
+      if (cut === undefined) {
+        this.limitReached(bot, state, `Die Order wartet auf das Limit von morgen (${formatAmount(left, inMeta.decimals)} ${inMeta.symbol} offen).`, now);
+        return;
+      }
+      amount = cut;
+    }
+    // the wallet may hold less by now (sent away, a position took it)
+    const spendable = await this.spendable(chainId, inMeta);
+    if (amount > spendable) amount = spendable;
+    if (amount === 0n || (inPrice !== undefined && toNumber(amount, inMeta.decimals) * inPrice < MIN_ACTION_USD)) {
+      this.finishOrder(bot, state, `Beendet: kein ${inMeta.symbol} mehr im Wallet.`);
+      return;
+    }
+    const usdValue = inPrice !== undefined ? toNumber(amount, inMeta.decimals) * inPrice : undefined;
+    const plan = await this.planSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, inPrice, sell ? quotePrice : price);
+    const verb = sell ? 'verkaufen' : 'kaufen';
+    await this.act(bot, state, ctx, {
+      chainId,
+      title: `${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol} → ${outMeta.symbol} ${verb} (${why})`,
+      lines: swapLines(plan),
+      usd: usdValue,
+      limited: true,
+      urgent: bot.type === 'stop-loss' || bot.type === 'trailing',
+      run: async (progress) => {
+        const result = await this.swap(plan, BOT_KIND_NAMES.order, progress);
+        const rest = BigInt(state.orderLeft ?? '0') - plan.amountIn;
+        state.orderLeft = (rest > 0n ? rest : 0n).toString();
+        const restUsd = inPrice !== undefined ? toNumber(rest > 0n ? rest : 0n, inMeta.decimals) * inPrice : undefined;
+        if (rest <= 0n || (restUsd !== undefined && restUsd < ORDER_DUST_USD)) {
+          state.done = true;
+          state.orderLeft = undefined;
+        }
+        return { text: result.text, usd: usdValue, hash: result.hash };
+      },
+      after: (outcome) => {
+        if (outcome === 'tested') {
+          state.done = true;
+          state.orderLeft = undefined;
+          state.note = `Im Testmodus ausgelöst bei ${priceUsdText(price)}. „Bearbeiten“ startet die Order neu.`;
+        } else if (state.done) state.note = `Ausgeführt bei ${priceUsdText(price)}.`;
+      },
+    });
+  }
+
+  private finishOrder(bot: OrderBot, state: BotState, note: string): void {
+    state.done = true;
+    state.orderLeft = undefined;
+    state.note = note;
+    this.log(bot, 'info', note);
+  }
+
+  // ---------------------------------------------------------------- gas
+
+  private async stepGas(bot: GasBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) return;
+    state.nextAt = now + GAS_CHECK_MS;
+    const engine = this.engine();
+    const notes: string[] = [];
+    for (const chainId of bot.chains) {
+      const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+      if (engine.chainBusy(chainId)) {
+        notes.push(`${chainLabel(chainId)}: wartet auf einen Rebalance`);
+        state.nextAt = Math.min(state.nextAt, now + 60_000);
+        continue;
+      }
+      const [native, price] = await Promise.all([this.balance(chainId, NATIVE), this.usd(chainId, NATIVE)]);
+      if (price === undefined) {
+        notes.push(`${chainLabel(chainId)}: kein Kurs für ${gasSymbol}`);
+        continue;
+      }
+      const haveUsd = toNumber(native, 18) * price;
+      const wantUsd = gasTopUpUsd(haveUsd, bot);
+      if (wantUsd === 0) {
+        notes.push(`${chainLabel(chainId)}: ${dollarText(haveUsd)} ${gasSymbol}`);
+        continue;
+      }
+      const buyUsd = ctx.mode === 'test' ? wantUsd : Math.min(wantUsd, roomUsd(bot, state, now));
+      if (buyUsd < MIN_ACTION_USD) {
+        this.limitReached(bot, state, `Wenig ${gasSymbol} auf ${chainLabel(chainId)} (${dollarText(haveUsd)}), aber das Limit des Tages ist erreicht.`, now);
+        return;
+      }
+      // the stablecoin with the most in the wallet pays
+      const stable = await this.richestStable(chainId, buyUsd);
+      if (!stable) {
+        throw new BotSkip(`Wenig ${gasSymbol} auf ${chainLabel(chainId)} (${dollarText(haveUsd)}) und kein Stablecoin mit ${dollarText(buyUsd)} im Wallet zum Nachkaufen.`);
+      }
+      const amount = toUnits(buyUsd, stable.decimals);
+      const nativeMeta: TokenMeta = { token: NATIVE, symbol: gasSymbol, decimals: 18 };
+      const plan = await this.planSwap(chainId, stable, nativeMeta, amount, bot.slippagePercent, 1, price);
+      await this.weighGas(chainId, buyUsd, MAX_GAS_SHARE_GAS_BOT);
+      await this.act(bot, state, ctx, {
+        chainId,
+        title: `${formatAmount(amount, stable.decimals)} ${stable.symbol} → ${gasSymbol} auf ${chainLabel(chainId)} (Gas ${dollarText(haveUsd)}, unter ${dollarText(bot.minUsd)})`,
+        lines: swapLines(plan),
+        usd: buyUsd,
+        limited: true,
+        urgent: true,
+        run: async (progress) => {
+          const result = await this.swap(plan, BOT_KIND_NAMES.gas, progress);
+          return { text: result.text, usd: buyUsd, hash: result.hash };
+        },
+      });
+      // one chain per pass; the next comes soon
+      state.nextAt = Math.min(state.nextAt, now + 60_000);
+      return;
+    }
+    state.note = notes.join(' · ');
+  }
+
+  // ---------------------------------------------------------------- vaults
+
+  private async stepYield(bot: YieldBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) return;
+    const { chainId } = bot;
+    if (this.engine().chainBusy(chainId)) {
+      state.note = 'Wartet, bis der Rebalance einer Position auf der Chain fertig ist.';
+      state.nextAt = now + 2 * 60_000;
+      return;
+    }
+    const finder = this.hooks.finder();
+    if (!finder.updatedAt || now - finder.updatedAt > FINDER_MAX_AGE_MS) this.hooks.refreshFinder(FINDER_MAX_AGE_MS);
+    if (!finder.vaults.length) {
+      state.note = 'Wartet auf die Daten des Vault-Finders (DefiLlama).';
+      state.nextAt = now + 10 * 60_000;
+      return;
+    }
+    state.nextAt = now + YIELD_CHECK_MS;
+    const meta = await this.meta(chainId, bot.token);
+    const price = await this.usd(chainId, bot.token);
+    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+    const skip = (state.skip ??= {});
+    for (const [id, until] of Object.entries(skip)) if (until <= now) delete skip[id];
+    // what lies idle in the wallet, and in the vault the bot parks in
+    const keep = bot.keep.trim() ? parseAmount(bot.keep, meta.decimals) : 0n;
+    const spendable = await this.spendable(chainId, meta);
+    const idle = spendable > keep ? spendable - keep : 0n;
+    let parked: VaultInfo | undefined;
+    if (state.vault) {
+      parked = await this.hooks.vaults.inspect(chainId, state.vault.address, meta.address);
+      if (parked.shares === 0n) {
+        // the user took it out: the bot starts from the wallet
+        state.vault = undefined;
+        parked = undefined;
+      }
+    }
+    const idleUsd = toNumber(idle, meta.decimals) * price;
+    const parkedUsd = parked ? toNumber(parked.assets, meta.decimals) * price : 0;
+    const moveGasUsd = (await this.gasUsd(chainId, MOVE_GAS)) ?? 0;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const choices = this.vaultChoices(bot, state);
+      const step = yieldStep({ bot, state, choices, idleUsd, parkedUsd, moveGasUsd, now });
+      if (step.kind === 'stay') {
+        state.note = step.note;
+        return;
+      }
+      const target = choices.find((choice) => choice.id === step.into.id)!;
+      let info: VaultInfo;
+      try {
+        info = await this.vaultInfo(chainId, target.vault, meta.address!);
+      } catch (error) {
+        skip[target.id] = now + YIELD_SKIP_MS;
+        this.log(bot, 'info', `${target.name} (${target.protocol}) übersprungen: ${shortError(error)}`);
+        continue;
+      }
+      if (step.kind === 'deposit') {
+        let amount = idle;
+        if (ctx.mode !== 'test') {
+          const cut = this.cutToRoom(bot, state, amount, meta.decimals, price, now);
+          if (cut === undefined) {
+            this.limitReached(bot, state, 'Das Limit des Tages ist erreicht: der Bot parkt morgen weiter.', now);
+            return;
+          }
+          amount = cut;
+        }
+        const plan = await this.hooks.vaults.planDeposit(info, formatUnits(amount, meta.decimals));
+        if (plan.warnings.some((warning) => /gesperrt/i.test(warning))) {
+          skip[target.id] = now + YIELD_SKIP_MS;
+          this.log(bot, 'info', `${target.name} übersprungen: ${plan.warnings.join(' ')}`);
+          continue;
+        }
+        const usdValue = toNumber(amount, meta.decimals) * price;
+        await this.act(bot, state, ctx, {
+          chainId,
+          title: `${formatAmount(amount, meta.decimals)} ${meta.symbol} in ${target.name} (${target.protocol}, ${percentText(target.apy)}) parken`,
+          lines: [...plan.lines, ...plan.warnings.map((warning) => `⚠ ${warning}`)],
+          usd: usdValue,
+          limited: true,
+          run: async (progress) => {
+            const result = await this.hooks.vaults.deposit(plan, progress);
+            this.rememberVault(bot, state, target, info);
+            const text = `${formatAmount(amount, meta.decimals)} ${meta.symbol} in ${target.name} geparkt (${target.protocol}, ${percentText(target.apy)})`;
+            this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.yield} · ${target.protocol}`, hash: result.hash, status: 'ok' });
+            return { text, usd: usdValue, hash: result.hash };
+          },
+        });
+        return;
+      }
+      // move everything to the better vault: out of the old one, then into the new one in the same pass
+      const from = parked!;
+      const fromName = state.vault?.name ?? from.name;
+      const total = from.assets + idle;
+      const usdValue = toNumber(total, meta.decimals) * price;
+      const out = await this.hooks.vaults.planWithdraw(from, true, '', false);
+      await this.act(bot, state, ctx, {
+        chainId,
+        title: `Von ${fromName} nach ${target.name} wechseln (${target.protocol}, ${percentText(target.apy)}, ≈ ${dollarText(step.gain)} mehr im Monat)`,
+        lines: [...out.lines, `Danach in ${target.name} einzahlen (${target.protocol}, ${percentText(target.apy)})`, ...out.warnings.map((warning) => `⚠ ${warning}`)],
+        usd: usdValue,
+        limited: true,
+        run: async (progress) => {
+          const withdrawn = await this.hooks.vaults.withdraw(out, progress);
+          state.vault = undefined;
+          this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: `${formatAmount(withdrawn.received, meta.decimals)} ${meta.symbol} aus ${fromName} abgehoben`, detail: BOT_KIND_NAMES.yield, hash: withdrawn.hash, status: 'ok' });
+          const fresh = await this.hooks.vaults.inspect(chainId, info.address, meta.address);
+          const available = await this.spendable(chainId, meta);
+          const amount = available > keep ? available - keep : 0n;
+          const plan = await this.hooks.vaults.planDeposit(fresh, formatUnits(amount, meta.decimals));
+          const result = await this.hooks.vaults.deposit(plan, progress);
+          this.rememberVault(bot, state, target, fresh);
+          const text = `${formatAmount(amount, meta.decimals)} ${meta.symbol} von ${fromName} nach ${target.name} gewechselt (${percentText(target.apy)})`;
+          this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.yield} · ${target.protocol}`, hash: result.hash, status: 'ok' });
+          return { text, usd: usdValue, hash: result.hash };
+        },
+      });
+      return;
+    }
+    state.note = 'Die besten Vaults bestanden die Prüfung nicht; der Bot versucht es später wieder.';
+    state.nextAt = now + 30 * 60_000;
+  }
+
+  /** Vaults the yield bot may use: the app can deposit, the token and chain match, enough TVL and days of data. */
+  private vaultChoices(bot: YieldBot, state: BotState): (VaultChoice & { vault: FinderVault })[] {
+    const token = bot.token.toLowerCase();
+    return this.hooks
+      .finder()
+      .vaults.filter(
+        (vault) =>
+          vault.deposit &&
+          vault.chainId === bot.chainId &&
+          vault.asset?.toLowerCase() === token &&
+          vault.tvlUsd >= bot.minTvlUsd &&
+          (vault.days === undefined || vault.days >= YIELD_MIN_DAYS) &&
+          !state.skip?.[vault.id],
+      )
+      .map((vault) => ({ id: vault.id, name: vault.name, protocol: vault.protocol, apy: countedApy(vault, bot.withRewards), tvlUsd: vault.tvlUsd, vault }));
+  }
+
+  /** The vault's address (DefiLlama's details) and its check on chain (ERC-4626 of the token, money in it). */
+  private async vaultInfo(chainId: string, vault: FinderVault, token: string): Promise<VaultInfo> {
+    const address = (await this.hooks.poolDetails.details(vault.id)).address;
+    if (!address) throw new BotError('DefiLlama nennt keine Adresse des Vaults.');
+    return this.hooks.vaults.inspect(chainId, address, token);
+  }
+
+  private rememberVault(bot: YieldBot, state: BotState, target: VaultChoice & { vault: FinderVault }, info: VaultInfo): void {
+    state.vault = { id: target.id, address: info.address, name: target.name, protocol: target.protocol };
+    state.betterId = undefined;
+    state.betterSince = undefined;
+    // "Meine Vaults" shows it with its value
+    this.hooks.vaultBook.add({
+      chainId: bot.chainId,
+      address: info.address,
+      name: target.name,
+      protocol: target.protocol,
+      project: target.vault.project,
+      poolId: target.id,
+      asset: info.asset.address,
+      assetSymbol: info.asset.symbol,
+      assetDecimals: info.asset.decimals,
+      shareDecimals: info.decimals,
+      apy: target.vault.apy,
+    });
+  }
+
+  // ---------------------------------------------------------------- Merkl rewards
+
+  private async stepHarvest(bot: HarvestBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    // first the swaps of rewards claimed before (a swap failed or waited for the limits)
+    if (state.toSwap?.length && ctx.mode !== 'test') {
+      const done = await this.swapRewards(bot, state, ctx.progress ?? (() => undefined), now);
+      if (done) return;
+    }
+    if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) {
+      state.note ??= `Nächste Ernte ${whenText(state.nextAt, now)}.`;
+      return;
+    }
+    const requester = this.hooks.requester;
+    if (!requester) throw new BotError('Diese Version der App kann Merkl nicht abfragen. Bitte die App aktualisieren.');
+    const engine = this.engine();
+    const notes: string[] = [];
+    let busy = false;
+    for (const chainId of bot.chains) {
+      if (engine.chainBusy(chainId)) {
+        notes.push(`${chainLabel(chainId)}: wartet auf einen Rebalance`);
+        busy = true;
+        continue;
+      }
+      const response = await requester({ method: 'GET', url: merklRewardsUrl(engine.address, chainId), headers: { accept: 'application/json' } }, 20_000);
+      if (response.status !== 200) throw new BotError(`Merkl antwortet nicht (HTTP ${response.status}).`);
+      const { root, rewards } = parseMerklRewards(JSON.parse(response.body) as unknown, chainId, engine.address);
+      if (!rewards.length) {
+        notes.push(`${chainLabel(chainId)}: keine Rewards`);
+        continue;
+      }
+      const distributor = this.hooks.contracts.merklDistributor ?? MERKL_DISTRIBUTOR;
+      const provider = this.hooks.wallet.provider(chainId);
+      // what the Distributor counts as claimed (Merkl's API may lag behind a claim) and its root now
+      const [onChainRoot, claimed] = await Promise.all([
+        provider.call({ to: distributor, data: merklRootData() }).then(decodeMerklRoot),
+        Promise.all(rewards.map((reward) => provider.call({ to: distributor, data: merklClaimedData(engine.address, reward.token) }).then(decodeMerklClaimed))),
+      ]);
+      const open: MerklClaimable[] = rewards.map((reward, index) => ({ ...reward, claimable: reward.amount > claimed[index]! ? reward.amount - claimed[index]! : 0n }));
+      for (const reward of open) if (reward.price === undefined) reward.price = await this.usdOfAddress(chainId, reward.token);
+      const { take, usd } = claimSelection(open, bot.minUsd);
+      if (!take.length) {
+        notes.push(`${chainLabel(chainId)}: ${dollarText(usd)} offen, holt ab ${dollarText(bot.minUsd)}`);
+        continue;
+      }
+      // the proofs belong to Merkl's tree of now: when Merkl just updated its root, the claim waits a little
+      if (root && onChainRoot.toLowerCase() !== root.toLowerCase()) {
+        notes.push(`${chainLabel(chainId)}: Merkl aktualisiert gerade, gleich noch einmal`);
+        busy = true;
+        continue;
+      }
+      const data = merklClaimData(engine.address, take);
+      try {
+        await provider.call({ from: engine.address, to: distributor, data });
+      } catch (error) {
+        throw new BotError(`Merkl nimmt das Abholen nicht an: ${shortError(error)}`);
+      }
+      const list = take.map((reward) => `${formatAmount(reward.claimable, reward.decimals)} ${reward.symbol}`).join(', ');
+      const target = bot.target === 'stable' ? ' und in einen Stablecoin tauschen' : bot.target === 'native' ? ` und in ${chainInfo(chainId)?.gasSymbol ?? 'ETH'} tauschen` : '';
+      await this.act(bot, state, ctx, {
+        chainId,
+        title: `Merkl-Rewards auf ${chainLabel(chainId)} abholen (${list}, ≈ ${dollarText(usd)})${target}`,
+        lines: take.map((reward) => `${formatAmount(reward.claimable, reward.decimals)} ${reward.symbol}${reward.price !== undefined ? ` ≈ ${dollarText(toNumber(reward.claimable, reward.decimals) * reward.price)}` : ''}`),
+        usd,
+        limited: false,
+        run: async (progress) => {
+          const before = await Promise.all(take.map((reward) => this.balance(chainId, reward.token)));
+          progress(`Hole die Merkl-Rewards auf ${chainLabel(chainId)} ab …`);
+          const receipt = await engine.sendLock(chainId).run(() => sendAndWait(this.hooks.wallet, chainId, { to: distributor, data }, (message) => new BotError(message)));
+          const after = await Promise.all(take.map((reward) => this.balance(chainId, reward.token)));
+          const text = `Merkl-Rewards abgeholt: ${list} (≈ ${dollarText(usd)}, ${chainLabel(chainId)})`;
+          this.hooks.history.add({ at: Date.now(), chainId, kind: 'claim', title: `Merkl-Rewards abgeholt (${list})`, detail: BOT_KIND_NAMES.harvest, hash: receipt.hash, status: 'ok' });
+          if (bot.target !== 'keep') {
+            // only what the claim brought is swapped, never more of the wallet's own
+            const swaps: RewardToSwap[] = take.flatMap((reward, index) => {
+              const got = after[index]! - before[index]!;
+              return got > 0n ? [{ chainId, token: reward.token, symbol: reward.symbol, decimals: reward.decimals, amount: got.toString(), price: reward.price, tries: 0 }] : [];
+            });
+            state.toSwap = [...(state.toSwap ?? []), ...swaps];
+          }
+          return { text, usd, hash: receipt.hash };
+        },
+      });
+      if (state.pending) return; // the mode "ask": one proposal at a time
+      if (state.toSwap?.length && ctx.mode !== 'test') await this.swapRewards(bot, state, ctx.progress ?? (() => undefined), Date.now());
+      // a confirmed proposal was for this chain only: the others get their own at the next pass
+      if (ctx.confirmed) return;
+    }
+    if (notes.length) state.note = notes.join(' · ');
+    // a chain that waits (rebalance, Merkl's update) is asked again soon, else at the next turn
+    state.nextAt = busy ? now + 5 * 60_000 : nextSchedule(state.nextAt ?? now, bot.everyHours, now);
+  }
+
+  /**
+   * Swaps claimed rewards into the target (a stablecoin or the gas coin), one after the other within the limits.
+   * True if it did something (the pass of the bot ends there).
+   */
+  private async swapRewards(bot: HarvestBot, state: BotState, progress: Progress, now: number): Promise<boolean> {
+    let acted = false;
+    for (const reward of [...(state.toSwap ?? [])]) {
+      const drop = (note?: string) => {
+        state.toSwap = (state.toSwap ?? []).filter((entry) => entry !== reward);
+        if (note) this.log(bot, 'info', note);
+      };
+      if (bot.target === 'keep') {
+        drop();
+        continue;
+      }
+      const { chainId } = reward;
+      if (this.engine().chainBusy(chainId)) continue;
+      const balance = await this.balance(chainId, reward.token);
+      let amount = BigInt(reward.amount) < balance ? BigInt(reward.amount) : balance;
+      const meta: TokenMeta = { token: reward.token, address: reward.token, symbol: reward.symbol, decimals: reward.decimals };
+      const target = bot.target === 'native' ? { token: NATIVE, symbol: chainInfo(chainId)?.gasSymbol ?? 'ETH', decimals: 18 } : await this.mainStable(chainId);
+      if (!target) {
+        drop(`Kein Stablecoin auf ${chainLabel(chainId)} bekannt: ${reward.symbol} bleibt im Wallet.`);
+        continue;
+      }
+      if (target.token !== NATIVE && target.token.toLowerCase() === reward.token.toLowerCase()) {
+        drop();
+        continue;
+      }
+      const price = (await this.usdOfAddress(chainId, reward.token)) ?? reward.price;
+      const value = price !== undefined ? toNumber(amount, reward.decimals) * price : undefined;
+      if (amount === 0n || (value !== undefined && value < MIN_ACTION_USD)) {
+        drop(amount === 0n ? undefined : `${formatAmount(amount, reward.decimals)} ${reward.symbol} (unter 1 $) bleiben im Wallet.`);
+        continue;
+      }
+      if (price !== undefined) {
+        const cut = this.cutToRoom(bot, state, amount, reward.decimals, price, now);
+        if (cut === undefined) {
+          this.limitReached(bot, state, 'Das Limit des Tages ist erreicht: die Rewards werden morgen getauscht.', now);
+          return acted;
+        }
+        amount = cut;
+      }
+      const limit = limitProblem(bot, state, value === undefined ? undefined : toNumber(amount, reward.decimals) * price!, now);
+      if (limit) {
+        this.limitReached(bot, state, limit, now);
+        return acted;
+      }
+      if (await this.gasCapProblem(chainId)) return acted;
+      reward.tries++;
+      let plan: SwapPlan;
+      try {
+        plan = await this.planSwap(chainId, meta, target, amount, bot.slippagePercent, price, await this.usd(chainId, target.token));
+      } catch (error) {
+        if (reward.tries >= MAX_SWAP_TRIES) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
+        throw error;
+      }
+      const result = await this.swap(plan, BOT_KIND_NAMES.harvest, progress);
+      const usdValue = price !== undefined ? toNumber(plan.amountIn, reward.decimals) * price : undefined;
+      recordAction(state, { at: Date.now(), test: false, ok: true, text: result.text, usd: usdValue, chainId, hash: result.hash });
+      this.tell(bot, result.text);
+      const rest = BigInt(reward.amount) - plan.amountIn;
+      if (rest > 0n && (price === undefined || toNumber(rest, reward.decimals) * price >= MIN_ACTION_USD)) {
+        reward.amount = rest.toString();
+        reward.tries = 0;
+      } else drop();
+      acted = true;
+    }
+    return acted;
+  }
+
+  // ---------------------------------------------------------------- acting
+
+  /** Test, propose or send a plan, by the mode; within the limits, the gas limit and only while the chain is free. */
+  private async act(bot: BotSettings, state: BotState, ctx: StepContext, plan: BotPlan): Promise<void> {
+    const now = Date.now();
+    if (ctx.mode === 'test') {
+      const limit = plan.limited ? limitProblem(bot, state, plan.usd, now) : undefined;
+      const text = `Test: ${plan.title}${limit ? `. Echt nicht: ${limit}` : ''}`;
+      const repeated = state.history.some((entry) => entry.test && entry.text === text && now - entry.at < TEST_REPEAT_MS);
+      if (!repeated) recordAction(state, { at: now, test: true, ok: !limit, text, usd: plan.usd, chainId: plan.chainId });
+      state.note = text;
+      plan.after?.('tested');
+      return;
+    }
+    const limit = limitProblem(bot, state, plan.limited ? plan.usd : undefined, now);
+    if (limit) {
+      this.limitReached(bot, state, limit, now);
+      return;
+    }
+    const engine = this.engine();
+    if (engine.chainBusy(plan.chainId)) {
+      state.note = 'Wartet, bis der Rebalance einer Position auf der Chain fertig ist.';
+      state.retryAt = now + 60_000;
+      if (ctx.confirmed) throw new BotError(state.note);
+      return;
+    }
+    const gas = plan.urgent ? undefined : await this.gasCapProblem(plan.chainId);
+    if (gas) {
+      state.note = `${gas} Der Bot wartet.`;
+      state.retryAt = now + 5 * 60_000;
+      if (ctx.confirmed) throw new BotError(state.note);
+      return;
+    }
+    if (ctx.mode === 'ask' && !ctx.confirmed) {
+      state.pending = { at: now, expiresAt: now + PROPOSAL_MS, title: plan.title, lines: plan.lines, usd: plan.usd };
+      state.note = 'Wartet auf deine Bestätigung (Reiter Bots).';
+      this.tell(bot, `Vorschlag: ${plan.title}. Bestätige ihn in der App unter „Bots“ (gilt eine Stunde).`);
+      return;
+    }
+    const done = await plan.run(ctx.progress ?? (() => undefined));
+    recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash });
+    state.note = done.text;
+    plan.after?.('done');
+    this.tell(bot, done.text);
+  }
+
+  /** Works out a swap; refuses one that loses clearly more value than the slippage allows. */
+  private async planSwap(
+    chainId: string,
+    tokenIn: TokenMeta,
+    tokenOut: TokenMeta,
+    amount: bigint,
+    slippagePercent: number,
+    usdIn: number | undefined,
+    usdOut: number | undefined,
+    onShortage?: () => void,
+  ): Promise<SwapPlan> {
+    let plan: SwapPlan;
+    try {
+      plan = await this.hooks.trader.prepareSwap({
+        chainId,
+        tokenIn: tokenIn.token === NATIVE ? undefined : tokenIn.token,
+        tokenOut: tokenOut.token === NATIVE ? undefined : tokenOut.token,
+        amount: formatUnits(amount, tokenIn.decimals),
+        slippagePercent,
+      });
+    } catch (error) {
+      // too little in the wallet (or for gas) is a state of the wallet, not a failure of the bot
+      if (error instanceof TradeError && /^(So viel|Zu wenig)/.test(error.message)) {
+        onShortage?.();
+        throw new BotSkip(error.message);
+      }
+      throw error instanceof TradeError ? new BotError(error.message) : error;
+    }
+    if (usdIn !== undefined && usdOut !== undefined) {
+      const valueIn = toNumber(plan.amountIn, plan.tokenIn.decimals) * usdIn;
+      const valueOut = toNumber(plan.quoteOut, plan.tokenOut.decimals) * usdOut;
+      const maxLoss = Math.max(2, slippagePercent + LOSS_ROOM_PERCENT);
+      if (valueIn > 0 && valueOut < valueIn * (1 - maxLoss / 100)) {
+        throw new BotError(
+          `Der Tausch brächte ${percentText((1 - valueOut / valueIn) * 100)} weniger Wert (${dollarText(valueIn)} → ${dollarText(valueOut)}; erlaubt sind ${percentText(maxLoss)}). Der Bot tauscht nicht.`,
+        );
+      }
+    }
+    return plan;
+  }
+
+  /** Sends a swap and writes it into the wallet's history. */
+  private async swap(plan: SwapPlan, botName: string, progress: Progress): Promise<{ text: string; hash: string; received: bigint }> {
+    const result = await this.hooks.trader.swap(plan, progress);
+    const text = `${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(result.received, plan.tokenOut.decimals)} ${plan.symbolOut} (${plan.wayLabel})`;
+    this.hooks.history.add({ at: Date.now(), chainId: plan.chainId, kind: 'swap', title: text, detail: `${botName} · ${plan.wayLabel}`, hash: result.swapHash, status: 'ok' });
+    return { text, hash: result.swapHash, received: result.received };
+  }
+
+  /** Throws a skip while the gas of a swap would cost more than `share` of its value. */
+  private async weighGas(chainId: string, valueUsd: number | undefined, share: number, onSkip?: () => void): Promise<void> {
+    if (valueUsd === undefined || !(valueUsd > 0)) return;
+    const gas = await this.gasUsd(chainId, SWAP_GAS);
+    if (gas === undefined || gas <= valueUsd * share) return;
+    onSkip?.();
+    throw new BotSkip(`Das Gas (≈ ${dollarText(gas)}) wäre ${percentText((gas / valueUsd) * 100)} des Betrags von ${dollarText(valueUsd)}: ausgelassen.`);
+  }
+
+  /** Base fee above the chain's gas limit (Optionen → Netzwerke): the text, else undefined. */
+  private async gasCapProblem(chainId: string): Promise<string | undefined> {
+    const max = maxGasOf(this.hooks.settings, chainId);
+    if (!(max > 0)) return undefined;
+    const block = await this.hooks.wallet.provider(chainId).getBlock('latest');
+    const baseFee = block?.baseFeePerGas ?? 0n;
+    if (baseFee <= parseUnits(max.toFixed(9), 'gwei')) return undefined;
+    return `Gas gerade zu teuer auf ${chainLabel(chainId)} (${Number(formatUnits(baseFee, 'gwei')).toLocaleString('de-DE', { maximumSignificantDigits: 3 })} gwei, Grenze ${max} gwei).`;
+  }
+
+  /** Dollars a transaction of `units` gas costs on the chain now (half the highest fee, as usually paid). */
+  private async gasUsd(chainId: string, units: bigint): Promise<number | undefined> {
+    const provider = this.hooks.wallet.provider(chainId);
+    const [{ tip, maxFee }, price] = await Promise.all([this.hooks.wallet.fees(provider), this.usd(chainId, NATIVE)]);
+    const perGas = maxFee > tip ? (maxFee - tip) / 2n + tip : maxFee;
+    return price === undefined ? undefined : toNumber(units * perGas, 18) * price;
+  }
+
+  /** The amount cut to what is left of the limits today; undefined if less than a dollar is left. */
+  private cutToRoom(bot: BotSettings, state: BotState, amount: bigint, decimals: number, price: number, now: number): bigint | undefined {
+    const value = toNumber(amount, decimals) * price;
+    const room = roomUsd(bot, state, now);
+    if (value <= room) return amount;
+    if (room < MIN_ACTION_USD || !(price > 0)) return undefined;
+    // a little below the room: the value at the time of sending may differ by a rounding
+    const cut = toUnits((room * 0.999) / price, decimals);
+    return cut > 0n ? cut : undefined;
+  }
+
+  // ---------------------------------------------------------------- wallet, prices, tokens
+
+  /**
+   * What a bot may use of a token: the balance minus what the position bots keep in the wallet for their positions,
+   * and for the gas coin minus the gas of the next transactions.
+   */
+  private async spendable(chainId: string, meta: TokenMeta): Promise<bigint> {
+    if (meta.token === NATIVE) {
+      const provider = this.hooks.wallet.provider(chainId);
+      const [balance, { maxFee }] = await Promise.all([this.balance(chainId, NATIVE), this.hooks.wallet.fees(provider)]);
+      const reserve = NATIVE_RESERVE_TXS * SWAP_GAS * maxFee;
+      return balance > reserve ? balance - reserve : 0n;
+    }
+    const balance = await this.balance(chainId, meta.token);
+    const reserved = this.engine().positionTokensOn(chainId).get(meta.token.toLowerCase()) ?? 0n;
+    return balance > reserved ? balance - reserved : 0n;
+  }
+
+  private async balance(chainId: string, token: BotToken): Promise<bigint> {
+    const engine = this.engine();
+    const provider = this.hooks.wallet.provider(chainId);
+    const blockTag = engine.sendLock(chainId).readTag;
+    if (token === NATIVE) return provider.getBalance(engine.address, blockTag);
+    return (await new Contract(token, ERC20_ABI, provider).balanceOf(engine.address, { blockTag })) as bigint;
+  }
+
+  private async meta(chainId: string, token: BotToken): Promise<TokenMeta> {
+    if (token === NATIVE) return { token, symbol: chainInfo(chainId)?.gasSymbol ?? 'ETH', decimals: 18 };
+    const address = getAddress(token);
+    const meta = await this.hooks.wallet.token(chainId, address);
+    if (!meta) throw new BotError(`${address} ist auf ${chainLabel(chainId)} kein Token.`);
+    // stablecoins and WETH are the oracle's anchors; a test chain has its own (on the app's chains only the known ones
+    // count: a token that merely calls itself "USDC" is not worth a dollar)
+    if (!knownTokens(chainId).length) (await this.hooks.wallet.oracle(chainId).catch(() => undefined))?.learn([{ address, ...meta }]);
+    return { token: address, address, ...meta };
+  }
+
+  /** Dollar price of a token of the bot (the gas coin: its wrapped form). */
+  private async usd(chainId: string, token: BotToken, maxAgeMs?: number): Promise<number | undefined> {
+    if (token === NATIVE) {
+      const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
+      const weth = oracle?.gasWethAddress;
+      return weth ? this.usdOfAddress(chainId, weth, maxAgeMs) : undefined;
+    }
+    return this.usdOfAddress(chainId, token, maxAgeMs);
+  }
+
+  private async usdOfAddress(chainId: string, address: string, maxAgeMs?: number): Promise<number | undefined> {
+    try {
+      return await (await this.hooks.wallet.oracle(chainId))?.usd(getAddress(address), maxAgeMs);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Stablecoins the app knows on the chain (and the positions' and bots' tokens that are stablecoins), with balances. */
+  private async stables(chainId: string): Promise<(TokenMeta & { balance: bigint })[]> {
+    const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
+    if (!oracle) return [];
+    const candidates = new Set<string>(knownTokens(chainId).map((address) => address.toLowerCase()));
+    for (const token of this.engine().positionTokensOn(chainId).keys()) candidates.add(token);
+    for (const bot of this.list()) for (const token of botTokens(bot)) if (token !== NATIVE && bot.chainId === chainId) candidates.add(token.toLowerCase());
+    const metas = await Promise.all([...candidates].map((token) => this.meta(chainId, token).catch(() => undefined)));
+    const stables = metas.filter((meta): meta is TokenMeta => meta !== undefined && oracle.isStable(meta.address!));
+    const balances = await Promise.all(stables.map((meta) => this.spendable(chainId, meta).catch(() => 0n)));
+    return stables.map((meta, index) => ({ ...meta, balance: balances[index]! }));
+  }
+
+  /** The stablecoin with the most in the wallet, if it has at least `usd` dollars. */
+  private async richestStable(chainId: string, usd: number): Promise<(TokenMeta & { balance: bigint }) | undefined> {
+    const best = (await this.stables(chainId)).sort((a, b) => toNumber(b.balance, b.decimals) - toNumber(a.balance, a.decimals))[0];
+    return best && toNumber(best.balance, best.decimals) >= usd ? best : undefined;
+  }
+
+  /** The stablecoin rewards are swapped into: USDC where the app knows it, else the first known one. */
+  private async mainStable(chainId: string): Promise<TokenMeta | undefined> {
+    const stables = await this.stables(chainId);
+    return stables.find((stable) => /^USDC$/i.test(stable.symbol)) ?? stables[0];
+  }
+
+  private engine(): Engine {
+    return this.hooks.wallet.requireEngine();
+  }
+
+  private engineOrUndefined(): Engine | undefined {
+    try {
+      return this.hooks.wallet.requireEngine();
+    } catch {
+      return undefined;
+    }
+  }
+
+  // ---------------------------------------------------------------- telling and failing
+
+  private failed(bot: BotSettings, state: BotState, error: unknown, now: number): void {
+    const text = errorText(error);
+    state.failures++;
+    state.lastError = text;
+    state.retryAt = now + backoffMs(state.failures);
+    const last = state.history[0];
+    if (!(last && !last.ok && last.text === `Fehler: ${text}`)) recordAction(state, { at: now, test: bot.mode === 'test', ok: false, text: `Fehler: ${text}` });
+    this.log(bot, 'warnung', `${text} (Fehler ${state.failures} von ${MAX_FAILURES}, nächster Versuch ${whenText(state.retryAt, now)})`);
+    if (state.failures >= MAX_FAILURES) {
+      bot.enabled = false;
+      state.retryAt = undefined;
+      this.hooks.saveSettings();
+      this.tell(bot, `Nach ${MAX_FAILURES} Fehlern in Folge ausgeschaltet: ${text}`);
+    }
+  }
+
+  /** A proposal was dropped or not answered: the bot waits for its next turn. */
+  private missed(bot: BotSettings, state: BotState, now: number): void {
+    switch (bot.kind) {
+      case 'dca':
+      case 'harvest':
+        state.nextAt = nextSchedule(state.nextAt ?? now, bot.everyHours, now);
+        break;
+      case 'order':
+        state.armedAt = undefined;
+        state.retryAt = now + 3_600_000;
+        break;
+      case 'gas':
+        state.nextAt = now + 6 * GAS_CHECK_MS;
+        break;
+      case 'yield':
+        state.nextAt = now + YIELD_CHECK_MS;
+        break;
+    }
+  }
+
+  private limitReached(bot: BotSettings, state: BotState, text: string, now: number): void {
+    state.note = text;
+    // looks again in a while (a new day starts the limits anew), not at every pass
+    state.retryAt = Math.max(state.retryAt ?? 0, now + 30 * 60_000);
+    const day = dayKey(now);
+    if (state.limitToldDay === day) return;
+    state.limitToldDay = day;
+    this.tell(bot, text);
+  }
+
+  /** Tells something once a day (a bot that waits for the same reason does not repeat it at every check). */
+  private tellOnce(bot: BotSettings, state: BotState, text: string, now: number): void {
+    const key = `${dayKey(now)}|${text}`;
+    if (state.told === key) return;
+    state.told = key;
+    this.tell(bot, text);
+  }
+
+  /** A message on the phone and in the protocol. */
+  private tell(bot: BotSettings, text: string): void {
+    this.log(bot, 'meldung', text);
+    this.hooks.notify(`${BOT_KIND_NAMES[bot.kind]} · ${chainLabel(bot.chainId)}`, text);
+  }
+
+  private log(bot: BotSettings, level: 'info' | 'warnung' | 'meldung', text: string): void {
+    this.hooks.log.push(level, undefined, `Bot ${BOT_KIND_NAMES[bot.kind]}: ${text}`);
+  }
+
+  private saveState(id: string, state: BotState): void {
+    if (!this.find(id)) return; // deleted meanwhile
+    this.hooks.storage.set(botStateKey(id), JSON.stringify(state));
+    this.version++;
+  }
+
+  private touch(): void {
+    this.version++;
+    this.hooks.changed();
+  }
+}
+
+// ------------------------------------------------------------------ helpers
+
+/** The tokens a bot works with (for the stablecoins the gas guard may pay with, and the wallet's list). */
+export function botTokens(bot: BotSettings): BotToken[] {
+  switch (bot.kind) {
+    case 'dca':
+      return [bot.tokenIn, bot.tokenOut];
+    case 'order':
+      return [bot.token, bot.quote];
+    case 'yield':
+      return [bot.token];
+    default:
+      return [];
+  }
+}
+
+/** The APY the yield bot compares: steady over 30 days, with or without the rewards paid in other tokens. */
+export function countedApy(vault: FinderVault, withRewards: boolean): number {
+  const steady = vaultSteadyApy(vault);
+  return withRewards ? steady : Math.min(vault.apyBase ?? vault.apy, steady);
+}
+
+function modeText(bot: BotSettings): string {
+  return bot.mode === 'test' ? 'Testmodus' : bot.mode === 'ask' ? 'fragt vorher' : 'automatisch';
+}
+
+function swapLines(plan: SwapPlan): string[] {
+  return [...plan.lines, ...plan.warnings.map((warning) => `⚠ ${warning}`)];
+}
+
+function toNumber(amount: bigint, decimals: number): number {
+  return Number(formatUnits(amount, decimals));
+}
+
+/** Whole tokens in units of the token (0 for nonsense). */
+function toUnits(value: number, decimals: number): bigint {
+  if (!Number.isFinite(value) || value <= 0 || value >= 1e20) return 0n;
+  return parseUnits(value.toFixed(Math.min(decimals, 18)), decimals);
+}
+
+/** "um 14:35", "morgen 09:00", "am 20.12. 09:00". */
+export function whenText(at: number, now = Date.now()): string {
+  const date = new Date(at);
+  const time = date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (dayKey(at) === dayKey(now)) return `um ${time}`;
+  if (dayKey(at) === dayKey(now + 86_400_000)) return `morgen ${time}`;
+  return `am ${date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} ${time}`;
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof BotError || error instanceof TradeError || error instanceof BotSettingsError) return error.message;
+  return shortError(error);
+}

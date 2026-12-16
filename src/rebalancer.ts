@@ -942,6 +942,19 @@ export class Rebalancer {
   }
 
   /**
+   * The position's two tokens and what of them the bot keeps in the wallet for it (the rest of its last rebalance or
+   * compound, deposited later): other bots of the app leave that amount where it is.
+   */
+  walletTokens(): { token: string; reserved: bigint }[] {
+    const meta = this.state.pool ? this.pools.get(this.state.pool) : undefined;
+    if (!meta) return [];
+    return [
+      { token: meta.token0.address, reserved: BigInt(this.state.leftover0) },
+      { token: meta.token1.address, reserved: BigInt(this.state.leftover1) },
+    ];
+  }
+
+  /**
    * Value history for the list of ended positions, when the position leaves the app: the samples up to the last
    * value read while the position still held liquidity (closing it on aero.xyz leaves an empty one behind).
    */

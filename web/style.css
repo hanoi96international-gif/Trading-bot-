@@ -1997,8 +1997,8 @@ details[open] > summary::after {
   z-index: 15;
   display: flex;
   justify-content: center;
-  gap: 2px;
-  padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
+  gap: 0;
+  padding: 6px 4px calc(8px + env(safe-area-inset-bottom));
   background: rgba(14, 17, 23, 0.96);
   border-top: 1px solid var(--line);
   backdrop-filter: blur(12px);
@@ -2021,7 +2021,7 @@ details[open] > summary::after {
 }
 
 .tab-icon {
-  width: 44px;
+  width: 40px;
   height: 30px;
   border-radius: 15px;
   display: inline-flex;
@@ -2036,9 +2036,41 @@ details[open] > summary::after {
 }
 
 .tab-label {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   white-space: nowrap;
+}
+
+/* eight tabs on a narrow phone: each label must stay whole */
+@media (max-width: 400px) {
+  .tab-icon {
+    width: 36px;
+  }
+
+  .tab-label {
+    font-size: 9.5px;
+  }
+
+  .tab-dot {
+    right: calc(50% - 20px);
+  }
+}
+
+@media (max-width: 370px) {
+  .tab-label {
+    font-size: 9px;
+  }
+
+  .tabbar button.active .tab-label {
+    font-weight: 600;
+  }
+}
+
+@media (max-width: 340px) {
+  .tab-label {
+    font-size: 8.5px;
+    letter-spacing: -0.1px;
+  }
 }
 
 .tabbar button.active {
@@ -2062,7 +2094,7 @@ body.modal .tabbar {
 .tab-dot {
   position: absolute;
   top: 3px;
-  right: calc(50% - 24px);
+  right: calc(50% - 22px);
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -3601,4 +3633,421 @@ button.swap-flip .icon-svg {
   color: #052417;
   font-size: 16px;
   font-weight: 700;
+}
+
+/* ------------------------------------------------------------------ tab "Bots" */
+
+.bots-status {
+  background: linear-gradient(160deg, #18213a, var(--card) 70%);
+}
+
+.bots-status.halted {
+  border-color: rgba(255, 107, 107, 0.45);
+  background: linear-gradient(160deg, #2a1717, var(--card) 70%);
+}
+
+.bots-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bots-hero-icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.bots-status.halted .bots-hero-icon {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.bots-hero-icon .icon-svg {
+  width: 24px;
+  height: 24px;
+}
+
+.bots-hero-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bots-hero-text strong {
+  font-size: 17px;
+}
+
+.bots-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 6px;
+}
+
+.bots-stat {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+}
+
+.bots-stat strong {
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* overview: a proposal waits */
+.bots-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-color: rgba(91, 140, 255, 0.45);
+}
+
+.bots-notice > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.bots-proposals {
+  border-color: rgba(91, 140, 255, 0.45);
+  background: linear-gradient(160deg, #18213a, var(--card) 70%);
+}
+
+.bots-proposals h2 {
+  margin: 0 0 4px;
+}
+
+.bots-proposal + .bots-proposal {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.bots-proposal-title {
+  margin: 6px 0 4px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.bots-lines {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.bots-lines li {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+/* one bot */
+.bots-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.bots-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card2);
+  color: var(--accent);
+}
+
+.bots-icon .icon-svg {
+  width: 21px;
+  height: 21px;
+}
+
+.logo-line .bots-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+
+.logo-line .bots-icon .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bots-icon.kind-dca {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.bots-icon.kind-order {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.bots-icon.kind-gas {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.bots-icon.kind-yield {
+  background: rgba(167, 139, 250, 0.15);
+  color: #b6a0ff;
+}
+
+.bots-icon.kind-harvest {
+  background: rgba(244, 114, 182, 0.14);
+  color: #f58fc6;
+}
+
+.bots-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bots-title strong {
+  font-size: 16px;
+}
+
+.bots-title .small {
+  overflow-wrap: anywhere;
+}
+
+.switch.bots-switch {
+  padding: 0;
+}
+
+.bots-card.off .bots-head > :not(.bots-switch),
+.bots-card.off .bots-meta,
+.bots-card.off .bots-note {
+  opacity: 0.55;
+}
+
+.bots-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.bots-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 3px;
+  border-radius: 999px;
+  background: var(--card2);
+  font-size: 12px;
+}
+
+.bots-chain .inline-logo {
+  width: 18px;
+  height: 18px;
+}
+
+.bots-note {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.bots-note.done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.bots-note .icon-svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.bots-facts,
+.bots-error {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.bots-actions {
+  align-items: center;
+}
+
+.bots-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bots-actions .icon-svg {
+  width: 15px;
+  height: 15px;
+}
+
+.bots-actions > .small {
+  margin-left: auto;
+}
+
+.bots-history {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.bots-history li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.bots-history li:first-child {
+  border-top: 0;
+}
+
+.bots-history-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card2);
+  color: var(--muted);
+}
+
+.bots-history-icon .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bots-history li.ok .bots-history-icon {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.bots-history li.failed .bots-history-icon {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.bots-history-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-wrap: anywhere;
+}
+
+.bots-history button.icon-button {
+  width: 34px;
+  min-height: 34px;
+}
+
+/* new bots: tiles, the yield optimizer (most for idle money) over the whole width */
+.bots-template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+button.bots-template {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card2);
+  text-align: left;
+  white-space: normal;
+}
+
+button.bots-template:first-child {
+  grid-column: 1 / -1;
+}
+
+.bots-template strong {
+  font-size: 14px;
+}
+
+.bots-template .small {
+  line-height: 1.35;
+}
+
+/* the form of a bot */
+.bots-two {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+
+.bots-form-body .field,
+.bots-limits .field {
+  margin: 8px 0;
+}
+
+.bots-modes button {
+  flex: 1;
+}
+
+.bots-limits {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.bots-price-now {
+  margin: -4px 0 6px;
+}
+
+.bots-price-now:empty {
+  display: none;
+}
+
+.bots-chain-chips {
+  margin: 0;
+}
+
+.bots-chain-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bots-chain-chips .inline-logo {
+  width: 16px;
+  height: 16px;
 }

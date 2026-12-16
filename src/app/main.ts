@@ -138,7 +138,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const startEngine = (privateKey: string): Engine => {
     engine?.stop();
     engine = new Engine(privateKey, { platform, settings, contracts, log, onWake: wake, onChange: () => ui.update() });
-    driver = new CycleDriver(engine, host);
+    // the app's bots (tab "Bots") run after each pass over the positions
+    driver = new CycleDriver(engine, host, () => ui.runBots());
     syncBackground();
     if (settings.running) driver.trigger();
     // after the first check has the chains connected

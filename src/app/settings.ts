@@ -1,4 +1,5 @@
 // Settings of the app: networks, notifications, limits and one entry per managed position.
+import { type BotSettings, loadBots } from '../bots.ts';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER, type Config, type StakeMode } from '../config.ts';
 import { type DexContracts, type DexId, dexContracts, dexInfo, isDexId } from '../dexes.ts';
@@ -59,6 +60,10 @@ export interface AppSettings {
   legacyRpcUrl?: string;
   legacyMaxGasGwei?: number;
   slots: SlotSettings[];
+  /** The app's other bots (savings plan, price orders, gas, vaults, rewards): see src/bots.ts. */
+  bots?: BotSettings[];
+  /** Emergency stop: no bot of the tab "Bots" acts while it is set (their settings and state stay). */
+  botsHalted?: boolean;
 }
 
 /** Contract addresses and swap fee; the defaults are Aero's, a local test chain overrides them. */
@@ -79,6 +84,8 @@ export interface ContractSettings {
   sushi?: DexContracts;
   uniswapV4?: DexContracts;
   algebra?: DexContracts;
+  /** Only for tests: Merkl's Distributor on the local chain. */
+  merklDistributor?: string;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {
@@ -141,6 +148,8 @@ export function loadSettings(storage: KeyValueStorage): AppSettings {
   if (version === 1) return fromVersion1(parsed as unknown as SettingsV1);
   if (version !== 2) throw new Error('Unbekanntes Format der gespeicherten Einstellungen.');
   const settings = { ...defaultSettings(), ...parsed } as AppSettings;
+  // a bot this version does not know (or a broken entry) is left out, never a reason not to start
+  settings.bots = loadBots(settings.bots);
   // positions saved by an older version lack newer fields
   settings.slots = settings.slots.map((slot) =>
     upgradeSlot({ ...newSlot(slot.chainId, slot.positionId, isDexId(slot.dex) ? slot.dex : 'aero'), ...slot }),

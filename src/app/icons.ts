@@ -37,6 +37,14 @@ const PATHS = {
   wave: 'M3 12c2-3 4-3 6 0s4 3 6 0 4-3 6 0',
   medal: 'M12 3a6 6 0 1 1 0 12 6 6 0 0 1 0-12zM9.5 9l2 2 3.5-3.5M8.5 14.5 7 21l5-2.5 5 2.5-1.5-6.5',
   sort: 'M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4',
+  fuel: 'M5 20V5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v15M4 20h11M5 10h9M14 9h2l2 2v6.5a1.5 1.5 0 0 0 3 0V8l-3-3',
+  target: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 7.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM12 11.5h.01',
+  power: 'M12 3v8M6.6 6.6a8 8 0 1 0 10.8 0',
+  play: 'M7 5l12 7-12 7z',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  close: 'M6 6l12 12M18 6 6 18',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  trash: 'M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13',
 } as const;
 
 export type IconName = keyof typeof PATHS;

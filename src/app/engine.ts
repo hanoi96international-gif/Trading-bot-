@@ -434,6 +434,26 @@ export class Engine {
     };
   }
 
+  /**
+   * A rebalance or compound is open on the chain: between its steps the withdrawn tokens lie in the wallet, so the
+   * app's other bots wait until it is done.
+   */
+  chainBusy(chainId: string): boolean {
+    return this.slotsOn(chainId).some((slot) => this.slotRebalanceOpen(slot));
+  }
+
+  /** Tokens of the positions on a chain (lower-case address) and what the position bots keep of each in the wallet. */
+  positionTokensOn(chainId: string): Map<string, bigint> {
+    const out = new Map<string, bigint>();
+    for (const slot of this.slotsOn(chainId)) {
+      for (const { token, reserved } of slot.bot?.walletTokens() ?? []) {
+        const key = token.toLowerCase();
+        out.set(key, (out.get(key) ?? 0n) + reserved);
+      }
+    }
+    return out;
+  }
+
   /** True if any position is in the middle of a rebalance or compound (tokens may be in the wallet). */
   rebalanceOpen(): boolean {
     return [...this.slots.values()].some((slot) => this.slotRebalanceOpen(slot));
@@ -1142,6 +1162,8 @@ export class CycleDriver {
   constructor(
     private readonly engine: Engine,
     private readonly host: CycleHost,
+    /** Runs after each pass over the positions (the app's other bots); seconds until it wants to look again. */
+    private readonly afterCycle?: () => Promise<number | undefined>,
   ) {}
 
   /** Runs a cycle now, or right after the one that is running. */
@@ -1173,6 +1195,14 @@ export class CycleDriver {
         // each pass anew: the host keeps the phone awake and looks after this pass (not the one before it)
         this.host.begin();
         next = await this.engine.runCycle();
+        if (this.afterCycle && !this.stopped) {
+          try {
+            const wanted = await this.afterCycle();
+            if (wanted !== undefined) next = Math.max(1, Math.min(next, Math.ceil(wanted)));
+          } catch (error) {
+            console.error(error);
+          }
+        }
       } while (this.again && !this.stopped);
     } catch (error) {
       console.error(error);

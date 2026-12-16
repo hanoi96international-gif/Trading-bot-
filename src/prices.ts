@@ -163,13 +163,14 @@ export class PriceOracle {
 
   /**
    * Dollar price of one whole token, undefined if no pool leads to a stablecoin. The pools of all stablecoins are
-   * asked together (the provider batches the reads); the first stablecoin with a pool gives the price.
+   * asked together (the provider batches the reads); the first stablecoin with a pool gives the price. A price
+   * read less than `maxAgeMs` ago is used again (the price orders of the bots ask for fresher ones).
    */
-  async usd(address: string): Promise<number | undefined> {
+  async usd(address: string, maxAgeMs = PRICE_TTL_MS): Promise<number | undefined> {
     const token = getAddress(address);
     if (this.stables.has(token)) return 1;
     const cached = this.prices.get(token);
-    if (cached && Date.now() - cached.at < PRICE_TTL_MS) return cached.usd;
+    if (cached && Date.now() - cached.at < maxAgeMs) return cached.usd;
     const pending = this.pendingPrices.get(token);
     if (pending) return pending;
     const work = (async () => {
@@ -183,7 +184,7 @@ export class PriceOracle {
         }
       }
       if (usd === undefined && this.weth && token !== this.weth) {
-        const [inWeth, wethUsd] = await Promise.all([this.bestPrice(token, this.weth), this.usd(this.weth)]);
+        const [inWeth, wethUsd] = await Promise.all([this.bestPrice(token, this.weth), this.usd(this.weth, maxAgeMs)]);
         if (inWeth !== undefined && wethUsd !== undefined) usd = inWeth * wethUsd;
       }
       this.prices.set(token, { usd, at: Date.now() });

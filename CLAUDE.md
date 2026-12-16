@@ -45,6 +45,28 @@ origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Beka
 `claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
 Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten.
 
+### In Arbeit: 1.15.0 „Bots“ (noch nicht released, Stand auf dem Branch `claude/nice-bell-x1rnum`)
+
+Auftrag: „Trading-Bot … die App soll am Ende alles automatisiert machen … so dass ich meinen Profit maximieren kann“.
+Neuer Reiter **Bots** (8. Reiter, nach Swap) mit Testmodus, Limits je Aktion und Tag, Not-Aus. Bots: Zins-Optimierer
+(Stablecoins in den besten Vault, Wechsel bei klar mehr Zins), Ernte-Bot (Merkl-Rewards abholen und tauschen),
+Sparplan (DCA, optional mehr bei Rücksetzern), Kurs-Order (Limit-Kauf, Take-Profit, Stop-Loss, Trailing, Alarm),
+Gas-Wächter. Abgeraten (nicht gebaut): Arbitrage/MEV, Memecoin-Sniping, Copy-Trading.
+
+- Regeln rein in `src/bots.ts` (Typen, `checkBot`, Limits, Zeitplan, `checkOrder`, `yieldStep`, `claimSelection`, Texte).
+- `src/merkl.ts`: Merkl-API (`/v4/users/{addr}/rewards`), Distributor `claim`, `getMerkleRoot`, `claimed`.
+- `src/app/bot-runner.ts` (`BotRunner`): läuft nach jedem Durchlauf der Positionen (`CycleDriver` drittes Argument,
+  `ui.runBots()`), nur mit „Bot im Hintergrund“; „Jetzt prüfen“ geht immer. Tausche über `Trader.prepareSwap`/`swap`
+  (Meta-Aggregator), Vaults über `VaultTrader`, Claim über `sendAndWait` unter `sendLock`. Nie während eines offenen
+  Rebalance (`engine.chainBusy`), nie den Rest der Positionen (`engine.positionTokensOn`), Gas-Reserve, Gasgrenze der
+  Chain (außer Stop-Loss/Trailing/Gas-Wächter), Verlustschutz beim Tausch, nach 5 Fehlern aus. Kurs-Orders lesen
+  Kurse höchstens 5 s alt (`PriceOracle.usd(address, maxAgeMs)`).
+- `src/app/bots-ui.ts` (`BotsView`): Statuskarte mit Schalter „Bots aktiv“ (Not-Aus), Vorschläge (Modus „Vorher
+  fragen“), Karte je Bot, Vorlagen, Formulare. CSS-Präfix `bots-` (`.bot-card` gehört der Karte „Bot im Hintergrund“).
+- Offen: Unit-Tests (`test/bots.test.ts`, `test/merkl.test.ts`, Runner mit Fakes), App-Test (Reiter Bots, Sparplan
+  Test → Automatisch, Order, Gas, Vault, Merkl mit Mock-Distributor über `contracts.merklDistributor`), README,
+  Release 1.15.0 (versionCode 32).
+
 ### Release 1.14.1 (Feinschliff)
 
 Auftrag: dieselbe Nachricht wie für 1.14.0 kam nach einem Neustart der Session noch einmal („alles implementieren
