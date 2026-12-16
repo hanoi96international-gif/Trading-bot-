@@ -1,0 +1,56 @@
+[
+  {
+    "chain": {
+      "id": 8453,
+      "name": "Base",
+      "liveCampaigns": 101,
+      "endOfDisputePeriod": 1797408000,
+      "lastClaimsOnchainFetchTimestamp": "1797406029"
+    },
+    "rewards": [
+      {
+        "distributionChainId": 8453,
+        "recipient": "0x00000000000000000000000000000000000000Aa",
+        "amount": "8335440402511159976231",
+        "claimed": "7627697673342621223204",
+        "pending": "5146459266369426616",
+        "token": {
+          "chainId": 8453,
+          "address": "0xBAa5CC21fd487B8Fcc2F632f3F4E8D37262a0842",
+          "decimals": 18,
+          "symbol": "MORPHO",
+          "price": 1.3217
+        },
+        "distributionLayer": "TREE",
+        "root": "0x4ada239c14ef22968a0c12cb18240fcef2a5508f11fcda59ac68aad5ab0d53ea",
+        "proofs": [
+          "0xd32ca93401ee7dfeb392d99f9f72fb8a2b825a51424c61aadeea844e687d4ff3",
+          "0x008c465eb21861bd1f311ac6b12cd6bf6fe58c5e8788e1aefe80a2295e328304",
+          "0x59125b409cdb69f15b155c15c2050720cd6b2766846b908b4a415c499dc519db"
+        ]
+      },
+      {
+        "distributionChainId": 8453,
+        "recipient": "0x00000000000000000000000000000000000000Aa",
+        "amount": "27639585796",
+        "claimed": "27080033374",
+        "pending": "8483674",
+        "token": {
+          "chainId": 8453,
+          "address": "0xa0d7a0D7F0A3CE1336B90Def568FA83b2DB157A8",
+          "decimals": 6,
+          "symbol": "USDC",
+          "price": 1,
+          "underlyingTokenId": "4058703771154423106"
+        },
+        "distributionLayer": "TREE",
+        "root": "0x4ada239c14ef22968a0c12cb18240fcef2a5508f11fcda59ac68aad5ab0d53ea",
+        "proofs": [
+          "0x42a4d03daafceb146ca60d3fc0361ba1ddb9a4369631e69056af63e93393ea26",
+          "0xa51fd5d6cd9eb889187d97deaf2ae12d89f786a75de8f7a7b91f1df038c79ab2",
+          "0xcf9e4f2db3e913d373caf8224df05e32b100029903df919f596105d8a65f9f12"
+        ]
+      }
+    ]
+  }
+]

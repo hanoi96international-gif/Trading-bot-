@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  type BotSettings,
+  BotSettingsError,
+  type BotState,
+  type DcaBot,
+  MAX_ACTIONS_PER_DAY,
+  type MerklClaimable,
+  type OrderBot,
+  type VaultChoice,
+  YIELD_BETTER_FOR_MS,
+  backoffMs,
+  botSummary,
+  checkBot,
+  checkOrder,
+  claimSelection,
+  dayKey,
+  dipFactor,
+  emptyState,
+  everyText,
+  gasTopUpUsd,
+  limitProblem,
+  loadBots,
+  meanPrice,
+  nextSchedule,
+  orderNote,
+  parseState,
+  recordAction,
+  roomUsd,
+  samplePrice,
+  tokenLabel,
+  yieldStep,
+} from '../src/bots.ts';
+
+const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const WETH = '0x4200000000000000000000000000000000000006';
+const NOON = new Date(2026, 11, 16, 12, 0, 0).getTime();
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+function dca(patch: Partial<DcaBot> = {}): DcaBot {
+  return {
+    id: 'bot-dca-1',
+    kind: 'dca',
+    enabled: true,
+    mode: 'test',
+    chainId: '8453',
+    maxTradeUsd: 100,
+    maxDayUsd: 200,
+    slippagePercent: 0.5,
+    createdAt: NOON,
+    tokenIn: USDC,
+    tokenOut: WETH,
+    amount: '50',
+    everyHours: 24,
+    maxPriceUsd: 0,
+    dipBoost: false,
+    labels: { [USDC.toLowerCase()]: 'USDC', [WETH.toLowerCase()]: 'WETH' },
+    ...patch,
+  };
+}
+
+function order(patch: Partial<OrderBot> = {}): OrderBot {
+  return {
+    id: 'bot-order-1',
+    kind: 'order',
+    enabled: true,
+    mode: 'auto',
+    chainId: '8453',
+    maxTradeUsd: 1000,
+    maxDayUsd: 2500,
+    slippagePercent: 0.5,
+    createdAt: NOON,
+    type: 'take-profit',
+    token: WETH,
+    quote: USDC,
+    priceUsd: 4000,
+    trailPercent: 5,
+    sellPercent: 50,
+    buyAmount: '',
+    labels: { [USDC.toLowerCase()]: 'USDC', [WETH.toLowerCase()]: 'WETH' },
+    ...patch,
+  };
+}
+
+function throwsSetting(bot: BotSettings, text: RegExp): void {
+  assert.throws(() => checkBot(bot), (error: unknown) => error instanceof BotSettingsError && text.test((error as Error).message));
+}
+
+test('bots: settings are checked before they are saved', () => {
+  checkBot(dca());
+  checkBot(order());
+  checkBot(order({ type: 'trailing', priceUsd: 0, trailPercent: 8 }));
+  checkBot(order({ type: 'limit-buy', buyAmount: '250,5', sellPercent: 0 }));
+  checkBot(order({ type: 'alarm-below', priceUsd: 0.0012 }));
+  throwsSetting(dca({ tokenOut: USDC.toLowerCase() }), /derselbe Token/);
+  throwsSetting(dca({ amount: '0' }), /Betrag je Kauf/);
+  throwsSetting(dca({ amount: 'abc' }), /Betrag je Kauf/);
+  throwsSetting(dca({ maxDayUsd: 50 }), /am Tag darf nicht unter/);
+  throwsSetting(dca({ slippagePercent: 10 }), /Slippage/);
+  throwsSetting(dca({ everyHours: 0 }), /Abstand/);
+  throwsSetting(dca({ tokenIn: '0x1234' }), /beide Token/);
+  throwsSetting(order({ priceUsd: 0 }), /Auslösepreis/);
+  throwsSetting(order({ type: 'trailing', trailPercent: 0.1 }), /Trailing-Stops/);
+  throwsSetting(order({ sellPercent: 0 }), /verkauft wird/);
+  throwsSetting(order({ type: 'limit-buy', buyAmount: '' }), /Kauf-Limit/);
+  const gas = { ...dca(), kind: 'gas' as const, chains: ['8453', '10'], minUsd: 3, targetUsd: 10 };
+  checkBot(gas);
+  throwsSetting({ ...gas, targetUsd: 2 }, /Ziel/);
+  throwsSetting({ ...gas, chains: [] }, /Chain/);
+  const yieldBot = { ...dca(), kind: 'yield' as const, token: USDC, keep: '', minAdvantage: 1, minTvlUsd: 1e6, withRewards: false };
+  checkBot(yieldBot);
+  checkBot({ ...yieldBot, keep: '100,5' });
+  throwsSetting({ ...yieldBot, token: 'native' }, /geparkt/);
+  throwsSetting({ ...yieldBot, keep: 'viel' }, /im Wallet bleibt/);
+});
+
+test('bots: only actions that were sent count for the limits of the day', () => {
+  const bot = dca();
+  const state = emptyState();
+  recordAction(state, { at: NOON, test: true, ok: true, text: 'Test: 50 USDC → WETH', usd: 50 });
+  recordAction(state, { at: NOON, test: false, ok: false, text: 'Fehler: …' });
+  assert.deepEqual([state.dayActions, state.dayUsd], [0, 0]);
+  recordAction(state, { at: NOON, test: false, ok: true, text: '50 USDC → 0,0166 WETH', usd: 50 });
+  assert.deepEqual([state.dayActions, state.dayUsd], [1, 50]);
+  assert.equal(state.history[0]!.text, '50 USDC → 0,0166 WETH');
+  // per action 100 $, per day 200 $
+  assert.equal(limitProblem(bot, state, 100, NOON), undefined);
+  assert.match(limitProblem(bot, state, 120, NOON)!, /Höchstbetrag je Aktion/);
+  assert.equal(roomUsd(bot, state, NOON), 100);
+  recordAction(state, { at: NOON, test: false, ok: true, text: '…', usd: 100 });
+  assert.equal(roomUsd(bot, state, NOON), 50);
+  assert.match(limitProblem(bot, state, 60, NOON)!, /Höchstbetrag am Tag/);
+  // a new day starts the counters anew
+  assert.equal(roomUsd(bot, state, NOON + DAY), 100);
+  assert.equal(state.dayUsd, 0);
+  // without a price only the number of actions counts
+  for (let i = 0; i < MAX_ACTIONS_PER_DAY; i++) recordAction(state, { at: NOON + DAY, test: false, ok: true, text: '…' });
+  assert.match(limitProblem(bot, state, undefined, NOON + DAY)!, /Aktionen/);
+  // the history keeps the newest 40
+  for (let i = 0; i < 20; i++) recordAction(state, { at: NOON + DAY, test: true, ok: true, text: `Test ${i}` });
+  assert.equal(state.history.length, 40);
+  assert.equal(state.history[0]!.text, 'Test 19');
+});
+
+test('bots: schedules skip missed turns, failures wait longer each time', () => {
+  assert.equal(nextSchedule(undefined, 24, NOON), NOON + DAY);
+  assert.equal(nextSchedule(NOON - HOUR, 24, NOON), NOON + 23 * HOUR);
+  // the phone was off for two days: one buy now, the next at the old time of day (no buys made up)
+  assert.equal(nextSchedule(NOON - 49 * HOUR, 24, NOON), NOON + 23 * HOUR);
+  assert.equal(nextSchedule(NOON, 4, NOON), NOON + 4 * HOUR);
+  assert.deepEqual([1, 2, 3, 4, 9].map(backoffMs), [5, 15, 60, 240, 240].map((minutes) => minutes * 60_000));
+});
+
+test('bots: savings plan buys more below its 30-day mean, less well above', () => {
+  const state = emptyState();
+  // one price a day: the newest of the day counts
+  samplePrice(state, 3000, NOON);
+  samplePrice(state, 3100, NOON + HOUR);
+  assert.deepEqual(state.prices, [[NOON, 3100]]);
+  for (let day = 1; day < 7; day++) samplePrice(state, 3100, NOON + day * DAY);
+  assert.equal(meanPrice(state, NOON + 6 * DAY), 3100);
+  // fewer than 7 days: no change
+  assert.equal(meanPrice({ ...emptyState(), prices: state.prices.slice(0, 6) }, NOON + 6 * DAY), undefined);
+  assert.equal(dipFactor(2700, 3100), 1.5);
+  assert.equal(dipFactor(3000, 3100), 1);
+  assert.equal(dipFactor(3800, 3100), 0.5);
+  assert.equal(dipFactor(2000, undefined), 1);
+  // prices older than 45 days are dropped
+  samplePrice(state, 3200, NOON + 60 * DAY);
+  assert.deepEqual(state.prices, [[NOON + 60 * DAY, 3200]]);
+});
+
+test('bots: a price order fires only when the condition holds at two checks in a row', () => {
+  const bot = order(); // take-profit at 4000 $
+  const state = emptyState();
+  assert.deepEqual(checkOrder(bot, state, 3900, NOON), { holds: false, fire: false, stopUsd: undefined });
+  // the first price above arms it, a second one at least 10 s later fires it
+  assert.equal(checkOrder(bot, state, 4010, NOON + 20_000).fire, false);
+  assert.equal(state.armedAt, NOON + 20_000);
+  assert.match(orderNote(bot, 'WETH', 4010, { holds: true, fire: false }), /erfüllt, wird bei der nächsten Prüfung bestätigt/);
+  assert.equal(checkOrder(bot, state, 4020, NOON + 25_000).fire, false); // too soon after the first
+  // a price below in between starts over (one strange price never fires)
+  assert.equal(checkOrder(bot, state, 3990, NOON + 40_000).fire, false);
+  assert.equal(state.armedAt, undefined);
+  assert.equal(checkOrder(bot, state, 4050, NOON + 60_000).fire, false);
+  assert.equal(checkOrder(bot, state, 4060, NOON + 80_000).fire, true);
+  // fired and cut into several actions: the rest sells at once while the condition holds
+  state.orderLeft = '500000000000000000';
+  state.armedAt = undefined;
+  assert.equal(checkOrder(bot, state, 4060, NOON + 90_000).fire, true);
+  // stop-loss and limit buy fire at or below the price
+  const stop = order({ type: 'stop-loss', priceUsd: 3000 });
+  const stopState = emptyState();
+  checkOrder(stop, stopState, 2990, NOON);
+  assert.equal(checkOrder(stop, stopState, 2950, NOON + 20_000).fire, true);
+});
+
+test('bots: the trailing stop follows the highest price', () => {
+  const bot = order({ type: 'trailing', priceUsd: 0, trailPercent: 10 });
+  const state = emptyState();
+  assert.equal(checkOrder(bot, state, 3000, NOON).stopUsd, 2700);
+  assert.equal(checkOrder(bot, state, 3500, NOON + 20_000).stopUsd, 3150);
+  assert.equal(checkOrder(bot, state, 3200, NOON + 40_000).fire, false); // above 3150
+  assert.equal(state.peakUsd, 3500);
+  assert.equal(checkOrder(bot, state, 3100, NOON + 60_000).fire, false); // armed
+  const check = checkOrder(bot, state, 3120, NOON + 80_000);
+  assert.equal(check.fire, true);
+  assert.equal(orderNote(bot, 'WETH', 3120, check, state.peakUsd), 'WETH 3.120,00 $ · Höchstkurs 3.500,00 $, verkauft bei 3.150,00 $');
+});
+
+test('bots: gas guard buys up to its target only below its minimum', () => {
+  assert.equal(gasTopUpUsd(5, { minUsd: 3, targetUsd: 10 }), 0);
+  assert.equal(gasTopUpUsd(2, { minUsd: 3, targetUsd: 10 }), 8);
+  assert.equal(gasTopUpUsd(0, { minUsd: 3, targetUsd: 10 }), 10);
+});
+
+const vault = (id: string, apy: number, tvlUsd = 5e7): VaultChoice => ({ id, name: `Vault ${id}`, protocol: 'Morpho', apy, tvlUsd });
+
+test('bots: yield bot parks idle money in the best vault and moves only for a lasting, paying lead', () => {
+  const bot = { minAdvantage: 1 };
+  const state: BotState = emptyState();
+  const args = { bot, state, idleUsd: 1000, parkedUsd: 0, moveGasUsd: 0.05, now: NOON };
+  // nothing parked: the best vault (higher APY, then more TVL)
+  const first = yieldStep({ ...args, choices: [vault('a', 5), vault('b', 6, 1e6), vault('c', 6, 9e7)] });
+  assert.deepEqual(first.kind === 'deposit' && first.into.id, 'c');
+  // too little idle money: stays
+  assert.equal(yieldStep({ ...args, idleUsd: 10, choices: [vault('a', 5)] }).kind, 'stay');
+  assert.equal(yieldStep({ ...args, choices: [] }).kind, 'stay');
+  // parked in a: more idle money goes there while b leads by less than a point
+  state.vault = { id: 'a', address: '0xa', name: 'Vault a', protocol: 'Morpho' };
+  const parked = { ...args, idleUsd: 100, parkedUsd: 10_000 };
+  const small = yieldStep({ ...parked, choices: [vault('a', 5), vault('b', 5.5)] });
+  assert.deepEqual(small.kind === 'deposit' && small.into.id, 'a');
+  assert.equal(state.betterId, undefined);
+  // b leads by 2 points: the bot waits a day before it moves
+  const lead = yieldStep({ ...parked, idleUsd: 0, choices: [vault('a', 5), vault('b', 7)] });
+  assert.equal(lead.kind, 'stay');
+  assert.match(lead.kind === 'stay' ? lead.note : '', /wenn das einen Tag lang hält/);
+  assert.equal(state.betterSince, NOON);
+  const later = yieldStep({ ...parked, idleUsd: 0, now: NOON + YIELD_BETTER_FOR_MS, choices: [vault('a', 5), vault('b', 7)] });
+  assert.equal(later.kind, 'move');
+  // 10.000 $ × 2 points a year ≈ 16,67 $ a month
+  assert.ok(later.kind === 'move' && Math.abs(later.gain - 16.6667) < 0.01);
+  // the lead melts away: the day starts anew
+  yieldStep({ ...parked, idleUsd: 0, choices: [vault('a', 5), vault('b', 5.2)] });
+  assert.equal(state.betterSince, undefined);
+  // a month's extra yield must pay the gas of the move three times
+  state.betterId = 'b';
+  state.betterSince = NOON - YIELD_BETTER_FOR_MS;
+  const dear = yieldStep({ ...parked, idleUsd: 0, moveGasUsd: 10, choices: [vault('a', 5), vault('b', 7)] });
+  assert.match(dear.kind === 'stay' ? dear.note : '', /nicht genug für das Gas/);
+  // the parked vault left the list (TVL fell): out at once
+  const gone = yieldStep({ ...parked, idleUsd: 0, choices: [vault('b', 4)] });
+  assert.deepEqual(gone.kind === 'move' && gone.into.id, 'b');
+});
+
+const reward = (claimable: bigint, price: number | undefined, decimals = 18): MerklClaimable => ({
+  token: WETH,
+  symbol: 'X',
+  decimals,
+  amount: claimable,
+  claimable,
+  price,
+  proofs: [],
+});
+
+test('bots: harvest claims once the rewards of a chain reach its minimum, without dust', () => {
+  const take = (rewards: MerklClaimable[], min: number) => claimSelection(rewards, min).take.length;
+  assert.equal(take([reward(10n ** 18n, 3)], 5), 0); // 3 $ < 5 $
+  assert.equal(take([reward(10n ** 18n, 3), reward(10n ** 18n, 4)], 5), 2);
+  // dust (under 0,10 $) and nothing left to claim are left out; without a price a reward still goes along
+  assert.equal(take([reward(10n ** 15n, 50), reward(0n, 10), reward(10n ** 18n, 6), reward(10n ** 18n, undefined)], 5), 2);
+  assert.equal(claimSelection([reward(2n * 10n ** 6n, 1, 6)], 0).usd, 2);
+});
+
+test('bots: saved bots and states are read leniently', () => {
+  assert.deepEqual(loadBots(undefined), []);
+  assert.deepEqual(loadBots([null, { id: 'x', kind: 'unknown' }, { kind: 'dca' }, dca()]).map((bot) => bot.id), ['bot-dca-1']);
+  assert.deepEqual(parseState('kaputt'), emptyState());
+  const state = parseState(JSON.stringify({ failures: 2, note: 'x', prices: 'nein' }));
+  assert.deepEqual([state.failures, state.note, state.prices, state.history, state.dayUsd], [2, 'x', [], [], 0]);
+  assert.equal(dayKey(NOON), '2026-12-16');
+});
+
+test('bots: texts of the cards', () => {
+  assert.equal(botSummary(dca()), '50 USDC → WETH täglich');
+  assert.equal(botSummary(dca({ maxPriceUsd: 3500, dipBoost: true, everyHours: 168 })), '50 USDC → WETH wöchentlich, nur bis 3.500,00 $, mehr bei Rücksetzern');
+  assert.equal(botSummary(order()), 'Verkauft 50 % der WETH in USDC, sobald WETH 4.000,00 $ erreicht');
+  assert.equal(botSummary(order({ type: 'alarm-below', priceUsd: 0.00123 })), 'Meldet, wenn WETH unter 0,00123 $ fällt');
+  assert.equal(tokenLabel({}, WETH), '0x4200…0006');
+  assert.equal(tokenLabel({}, 'native'), 'Gas-Coin');
+  assert.deepEqual([1, 4, 24, 72, 168].map(everyText), ['stündlich', 'alle 4 Stunden', 'täglich', 'alle 3 Tage', 'wöchentlich']);
+});

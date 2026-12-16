@@ -174,6 +174,8 @@ export interface BotState {
   peakUsd?: number;
   /** Order: what is left to sell or spend once it fired (base units), cut into actions within the limits. */
   orderLeft?: string;
+  /** Order: the whole amount when it fired (nothing sent yet while `orderLeft` is still this). */
+  orderTotal?: string;
   /** The order is done (or the alarm was given): the bot stays for its history but does nothing more. */
   done?: boolean;
   /** Yield: the vault the bot parks in, and since when another one is clearly better. */

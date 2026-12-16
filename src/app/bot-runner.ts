@@ -254,6 +254,7 @@ export class BotRunner {
     if (bot.kind === 'order') {
       state.done = undefined;
       state.orderLeft = undefined;
+      state.orderTotal = undefined;
       state.armedAt = undefined;
       state.peakUsd = undefined;
     }
@@ -499,6 +500,8 @@ export class BotRunner {
       state.note = `Nächster Kauf ${whenText(state.nextAt, now)}.`;
       return;
     }
+    // the schedule keeps the time of this turn, also when a proposal is confirmed later or lapses
+    state.nextAt ??= now;
     const { chainId } = bot;
     const advance = () => {
       state.nextAt = nextSchedule(state.nextAt ?? now, bot.everyHours, now);
@@ -578,7 +581,7 @@ export class BotRunner {
     const check = checkOrder(bot, state, price, now);
     state.note = orderNote(bot, meta.symbol, price, check, state.peakUsd);
     if (!check.fire) {
-      if (ctx.confirmed) throw new BotError(`Die Bedingung gilt nicht mehr: ${state.note}`);
+      if (ctx.confirmed) throw new BotSkip(`Die Bedingung gilt nicht mehr: ${state.note}`);
       return;
     }
     const why = `${ORDER_TYPE_NAMES[bot.type]}, Kurs ${priceUsdText(price)}`;
@@ -600,6 +603,7 @@ export class BotRunner {
         ? ((await this.spendable(chainId, meta)) * BigInt(Math.round(bot.sellPercent * 100))) / 10_000n
         : parseAmount(bot.buyAmount, quoteMeta.decimals);
       state.orderLeft = amount.toString();
+      state.orderTotal = state.orderLeft;
       this.log(bot, 'info', `ausgelöst (${why}): ${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol}.`);
     }
     const left = BigInt(state.orderLeft);
@@ -642,6 +646,7 @@ export class BotRunner {
         if (rest <= 0n || (restUsd !== undefined && restUsd < ORDER_DUST_USD)) {
           state.done = true;
           state.orderLeft = undefined;
+          state.orderTotal = undefined;
         }
         return { text: result.text, usd: usdValue, hash: result.hash };
       },
@@ -649,6 +654,7 @@ export class BotRunner {
         if (outcome === 'tested') {
           state.done = true;
           state.orderLeft = undefined;
+          state.orderTotal = undefined;
           state.note = `Im Testmodus ausgelöst bei ${priceUsdText(price)}. „Bearbeiten“ startet die Order neu.`;
         } else if (state.done) state.note = `Ausgeführt bei ${priceUsdText(price)}.`;
       },
@@ -658,6 +664,7 @@ export class BotRunner {
   private finishOrder(bot: OrderBot, state: BotState, note: string): void {
     state.done = true;
     state.orderLeft = undefined;
+    state.orderTotal = undefined;
     state.note = note;
     this.log(bot, 'info', note);
   }
@@ -712,9 +719,11 @@ export class BotRunner {
           const result = await this.swap(plan, BOT_KIND_NAMES.gas, progress);
           return { text: result.text, usd: buyUsd, hash: result.hash };
         },
+        // one chain per pass: after a top-up the next chain comes soon
+        after: (outcome) => {
+          if (outcome === 'done') state.nextAt = Math.min(state.nextAt ?? now, Date.now() + 60_000);
+        },
       });
-      // one chain per pass; the next comes soon
-      state.nextAt = Math.min(state.nextAt, now + 60_000);
       return;
     }
     state.note = notes.join(' · ');
@@ -897,6 +906,7 @@ export class BotRunner {
       state.note ??= `Nächste Ernte ${whenText(state.nextAt, now)}.`;
       return;
     }
+    state.nextAt ??= now;
     const requester = this.hooks.requester;
     if (!requester) throw new BotError('Diese Version der App kann Merkl nicht abfragen. Bitte die App aktualisieren.');
     const engine = this.engine();
@@ -1071,14 +1081,14 @@ export class BotRunner {
     if (engine.chainBusy(plan.chainId)) {
       state.note = 'Wartet, bis der Rebalance einer Position auf der Chain fertig ist.';
       state.retryAt = now + 60_000;
-      if (ctx.confirmed) throw new BotError(state.note);
+      if (ctx.confirmed) throw new BotSkip(state.note);
       return;
     }
     const gas = plan.urgent ? undefined : await this.gasCapProblem(plan.chainId);
     if (gas) {
       state.note = `${gas} Der Bot wartet.`;
       state.retryAt = now + 5 * 60_000;
-      if (ctx.confirmed) throw new BotError(state.note);
+      if (ctx.confirmed) throw new BotSkip(state.note);
       return;
     }
     if (ctx.mode === 'ask' && !ctx.confirmed) {
@@ -1299,6 +1309,11 @@ export class BotRunner {
         state.nextAt = nextSchedule(state.nextAt ?? now, bot.everyHours, now);
         break;
       case 'order':
+        // nothing of it was sent yet: it starts over (the condition must hold twice again, the amount anew)
+        if (state.orderLeft !== undefined && state.orderLeft === state.orderTotal) {
+          state.orderLeft = undefined;
+          state.orderTotal = undefined;
+        }
         state.armedAt = undefined;
         state.retryAt = now + 3_600_000;
         break;
