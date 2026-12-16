@@ -708,11 +708,11 @@ export class AppUi {
 
   /** DefiLlama itself, in the app's browser with the wallet: its yields pages and LlamaSwap. */
   private llamaCard(): HTMLElement {
-    const link = (label: string, sub: string, url: string, cls: string) =>
+    const link = (label: string, sub: string, url: string, cls: string, slug: string) =>
       h(
         'button',
         { type: 'button', class: `nav-row ${cls}`, 'aria-label': `${label} öffnen`, onclick: () => this.openPage(url) },
-        h('span', { class: 'nav-icon' }, inlineLogo(protocolLogoUrl('defillama'))),
+        h('span', { class: 'nav-icon' }, inlineLogo(protocolLogoUrl(slug), 'dex')),
         h('span', { class: 'nav-main' }, h('strong', {}, label), h('span', { class: 'small muted' }, sub)),
         h('span', { class: 'nav-chevron' }, icon('chevron')),
       );
@@ -720,8 +720,8 @@ export class AppUi {
       'section',
       { class: 'card llama-card' },
       h('h2', {}, 'DefiLlama'),
-      link('Yields auf DefiLlama', 'Alle Pools und Vaults, Diagramme, mit deiner Wallet', 'https://defillama.com/yields', 'llama-yields'),
-      link('LlamaSwap', 'Tauschen über alle Aggregatoren, bester Kurs', 'https://swap.defillama.com/', 'llama-swap'),
+      link('Yields auf DefiLlama', 'Alle Pools und Vaults, Diagramme, mit deiner Wallet', 'https://defillama.com/yields', 'llama-yields', 'defillama'),
+      link('LlamaSwap', 'Tauschen über alle Aggregatoren, bester Kurs', 'https://swap.defillama.com/', 'llama-swap', 'llamaswap'),
       h(
         'p',
         { class: 'small muted' },
@@ -2818,7 +2818,7 @@ export class AppUi {
           h('span', { class: 'dex-tile-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, info.name.charAt(0))),
           h('span', { class: 'dex-tile-name' }, info.name),
           h('span', { class: 'dex-tile-sub' }, `${chains} ${chains === 1 ? 'Chain' : 'Chains'}`),
-          count ? h('span', { class: 'dex-tile-count', title: `${count} Positionen` }, String(count)) : null,
+          count ? h('span', { class: 'dex-tile-count', title: `${count} ${count === 1 ? 'Position' : 'Positionen'}` }, String(count)) : null,
         ),
       );
     }

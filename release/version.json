@@ -1,16 +1,14 @@
 {
-  "versionCode": 30,
-  "versionName": "1.14.0",
-  "apk": "aero-bot-1.14.0.apk",
-  "size": 2283279,
-  "sha256": "d13f02c3af4d09670c9b1675401ef9ec8d5014f125c43a2d3634da980714ecd3",
+  "versionCode": 31,
+  "versionName": "1.14.1",
+  "apk": "aero-bot-1.14.1.apk",
+  "size": 2352367,
+  "sha256": "bd1e44ac2dd3bd4c23600200d98a90d7ff68419ed034f335c1018c6fefaac907",
   "minSdk": 26,
   "notes": [
-    "Swap-Reiter wie bei KyberSwap: Live-Kurs beim Tippen, bester Weg aus direkten Pools, KyberSwap und Velora (nach Gas), Richtung umdrehen, letzte Tausche",
-    "Reiter Positionen (alle DEXe), Aero jetzt bei den DEXen; DEXe als Kacheln mit vollständigen Logos und Namen",
-    "Pool-Finder neu: Karten wie bei KyberSwap Earn, vier Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal), Gambles, kein Mindest-TVL, APR hoch → niedrig und niedrig → hoch",
-    "Vault-Finder im selben Aussehen, mit Sortierrichtung",
-    "Logos von QuickSwap, Camelot, Pharaoh, Blackhole und Thena eingebaut; Logos werden nicht mehr abgeschnitten",
-    "Anlegen per Pool-Adresse, GoPlus-Prüfung unbekannter Token"
+    "Logos aller Vault-Protokolle (Aave, Morpho, Euler, Pendle …) und von DefiLlama/LlamaSwap eingebaut: keine grauen Platzhalter mehr",
+    "Auswahl-Chips laufen bis zum Kartenrand und blenden dort aus, statt mitten in der Karte abgeschnitten zu werden",
+    "DEX-Kacheln: Zahl der Positionen rechts statt über dem Logo, mehr Platz für lange Namen",
+    "Vault-Finder ohne Mindest-TVL als Standard, wie die Pools"
   ]
 }

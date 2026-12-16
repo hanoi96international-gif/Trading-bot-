@@ -162,7 +162,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.14.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.14.0.apk).
+   [Conan Money herunterladen (aero-bot-1.14.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.14.1.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -383,6 +383,17 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 
 ### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0 und 1.14.0)
 
+**Neu in 1.14.1:**
+
+- **Logos der Vault-Protokolle eingebaut** (Aave, Compound, Fluid, Morpho, Euler, Yearn, Spark, Pendle und die
+  übrigen der Liste) und die von DefiLlama und LlamaSwap: kein grauer Platzhalter mehr, bis das Logo aus dem Netz da
+  ist.
+- **Auswahl-Chips** laufen bis zum Rand der Karte und blenden dort aus, statt mitten in der Karte abgeschnitten zu
+  werden: Man sieht, dass die Reihe zur Seite weitergeht.
+- **DEX-Kacheln:** Die Zahl der eigenen Positionen steht rechts in der Kachel statt über dem Logo, lange Namen wie
+  „PancakeSwap V3“ haben mehr Platz.
+- **Vault-Finder ohne Mindest-TVL** als Standard (vorher 1 Mio. $), wie bei den Pools.
+
 **Neu in 1.14.0:**
 
 - **Aussehen wie bei KyberSwap Earn:** Jeder Pool ist eine Karte mit den Logos der Token und der Chain, Paar und
@@ -500,7 +511,7 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
   Alle/Stables/ETH/BTC/Andere, Chain und Protokoll mit Logo, Suche, Sortierung „Empfohlen“ (APY, gedeckelt auf den
   30-Tage-Schnitt, mal TVL und Dauer der Daten), APY, Ø 30 Tage, Basis-APY oder TVL, jeweils **hoch → niedrig oder
   niedrig → hoch** (Knopf „Hoch zuerst“/„Niedrig zuerst“ oder zweites Tippen auf die Sortierung). Mindest-TVL unter
-  „Weitere Filter“ (Standard 1 Mio. $).
+  „Weitere Filter“ (ab 1.14.1 Standard „jede TVL“, wählbar ab 1, 10 oder 100 Mio. $).
 - **Jeder Vault** als Karte: Token-Logo mit Chain, Name und Art, Protokoll mit Logo, APY groß, Balken Basis/Rewards,
   darunter TVL, Ø 30 Tage, „1.000 $ → /Tag“, Token, Art und Dauer der Daten.
 - **In der App einzahlen** (Knopf „Einzahlen“): bei Vaults nach dem Standard ERC-4626 von Fluid, Morpho, Euler,

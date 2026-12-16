@@ -1639,14 +1639,25 @@ details[open] > summary::after {
   font-size: 13px;
 }
 
-/* quick selections of the pool finder (one line, scrolls sideways) */
+/* quick selections of the pool finder (one line, scrolls sideways): the row runs to the card's edge and fades out
+   there, so a chip that does not fit any more shows that the row goes on (no hard cut in the middle of the card) */
 .tag-chips {
   display: flex;
   gap: 6px;
   overflow-x: auto;
-  margin: 12px -2px 0;
-  padding: 2px 2px 4px;
+  margin: 12px -14px 0 -2px;
+  padding: 2px 0 4px 2px;
   scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+}
+
+/* room after the last chip, so it can scroll out of the fade (padding at the end of a scrolling flex row is not
+   scrollable in older WebViews) */
+.tag-chips::after {
+  content: '';
+  flex: none;
+  width: 30px;
 }
 
 .tag-chips::-webkit-scrollbar {
@@ -3153,9 +3164,10 @@ button.sort-direction .icon-svg {
 .dex-grid .dex-tile {
   position: relative;
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
+  /* no column gap: the count column is empty on most tiles and would take the name's room */
+  grid-template-columns: 48px minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
-  column-gap: 10px;
+  column-gap: 0;
   row-gap: 1px;
   align-items: center;
   min-height: 60px;
@@ -3182,6 +3194,7 @@ button.sort-direction .icon-svg {
 }
 
 .dex-tile-logo {
+  grid-column: 1;
   grid-row: 1 / span 2;
   width: 38px;
   height: 38px;
@@ -3194,6 +3207,8 @@ button.sort-direction .icon-svg {
 }
 
 .dex-tile-name {
+  grid-column: 2;
+  grid-row: 1;
   align-self: end;
   min-width: 0;
   font-size: 13px;
@@ -3204,18 +3219,22 @@ button.sort-direction .icon-svg {
 }
 
 .dex-tile-sub {
+  grid-column: 2;
+  grid-row: 2;
   align-self: start;
   font-size: 11px;
   color: var(--muted);
 }
 
+/* the own positions at this DEX: a pill on the right of the tile (not over the logo) */
 .dex-tile-count {
-  position: absolute;
-  top: 4px;
-  left: 38px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+  margin-left: 6px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: 999px;
   background: var(--good);
   color: #052417;

@@ -29,9 +29,10 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, Version 1.14.0)
+## Stand und offene Punkte (16.12.2026, Version 1.14.1)
 
-**1.14.0** (versionCode 30) ist das aktuelle Release auf `main` (Abschnitt „Release 1.14.0“ unten). Davor 1.13.0
+**1.14.1** (versionCode 31) ist das aktuelle Release auf `main`: Feinschliff nach 1.14.0 (Abschnitt „Release 1.14.1“
+unten). Davor **1.14.0** (versionCode 30, Abschnitt „Release 1.14.0“), 1.13.0
 (versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
 **Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
 Der Keystore lag nur im Scratchpad der Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
@@ -43,6 +44,32 @@ origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Beka
 (alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
 `claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
 Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten.
+
+### Release 1.14.1 (Feinschliff)
+
+Auftrag: dieselbe Nachricht wie für 1.14.0 kam nach einem Neustart der Session noch einmal („alles implementieren
+und nichts vergessen“, „optisch alles optimieren, insbesondere DEXe und Pools“, „Logos abgeschnitten“). Alles daraus
+war in 1.14.0; 1.14.1 behebt die Kleinigkeiten, die in den Screenshots von 1.14.0 noch auffielen:
+
+- **Protokoll-Logos eingebaut:** `scripts/dex-logos.mjs` schreibt zusätzlich `PROTOCOL_LOGOS` (48 px WebP, je
+  DefiLlama-Slug) in `src/app/dex-logo-data.ts`: alle Protokolle aus `PROTOCOLS` in `src/vaults.ts` (das Skript liest
+  die Schlüssel dort) plus `defillama` und `llamaswap`. `protocolLogoUrl(slug)` nimmt zuerst das eingebaute Logo, sonst
+  den Logo-Dienst. Die Karte „DefiLlama“ zeigt für LlamaSwap dessen Logo. Datei jetzt 126 KB. Neue Protokolle im
+  Vault-Finder: Skript neu laufen lassen (`NODE_USE_ENV_PROXY=1 node scripts/dex-logos.mjs`, braucht icons.llamao.fi).
+- **Auswahl-Chips** (`.tag-chips`, Pools und Vaults): Reihe läuft bis zum Kartenrand (`margin-right: -14px`, das
+  Padding von `.pool-finder`), `mask-image` blendet die letzten 36 px aus, `::after` als Abstandshalter (Padding am
+  Ende einer scrollenden Flex-Reihe scrollt in älteren WebViews nicht mit).
+- **DEX-Kacheln:** Zähler `.dex-tile-count` als Pille in einer dritten Spalte statt absolut über dem Logo;
+  `column-gap: 0` und Logo-Spalte 48 px, sonst nimmt die leere Zählerspalte den Namen 10 px weg („PancakeSwap V3“
+  brach um). Titel „1 Position“/„n Positionen“.
+- **Vault-Finder:** Standard-Filter `minTvlUsd: 0` (vorher 1 Mio. $), wie bei den Pools. Die Daten von `Yields.java`
+  beginnen weiter bei 100 Tsd. $ TVL.
+- App-Test: prüft, dass die Logos von Morpho und Aave in der Vault-Karte und die der DefiLlama-Karte `data:` sind
+  und die Seite für Morpho den Logo-Dienst nicht mehr fragt (vorher prüfte er das Gegenteil).
+
+**Tests für 1.14.1 (alle grün):** `npm test` (199), `tsc`, `npm run test:app` (86 ✔, „2606 in 387
+Multicall3-Anfragen“), `assembleRelease`/`lintRelease` mit `-Xlint:all` (0 Lint-Hinweise, 0 javac-Warnungen), signiert,
+Zertifikat geprüft. e2e-Suiten nicht erneut (Bot-Kern unverändert, nur Oberfläche). Nicht am Gerät geprüft.
 
 ### Release 1.14.0 (Swap, DEXe und Pools wie bei KyberSwap)
 
@@ -108,11 +135,12 @@ signiert, Zertifikat geprüft (SHA-256 wie unten). Nicht gelaufen: die Fork-Test
 1.13.0 unverändert) und ein Fork-Test des Meta-Aggregators mit Velora (nur Kurs und geprüfte Transaktion live, siehe
 great-hopper). Nicht am Gerät geprüft.
 
-### Offen nach 1.14.0
+### Offen nach 1.14.1
 
 1. **Am Handy prüfen** (nur der Nutzer): Swap-Reiter (Live-Kurs beim Tippen, „Bester Weg“, Vergleich der Wege, ein
    kleiner Tausch, „Letzte Tausche“), Reiter Positionen und DEXe (Kacheln, Logos), Pool-Finder (Karten, Sortierung
-   auf/ab, Gambles, „Im Bot anlegen“), Vault-Finder, GoPlus-Hinweis bei einem unbekannten Token.
+   auf/ab, Gambles, „Im Bot anlegen“, Chips blenden am Rand aus), Vault-Finder (Protokoll-Logos), GoPlus-Hinweis bei
+   einem unbekannten Token.
 2. Fork-Test für den Meta-Aggregator (KyberSwap und Velora ausgeführt, nicht nur geprüft) und für das Anlegen per
    Pool-Adresse; braucht RPCs in der Umgebung (siehe „Umgebung einrichten“).
 3. Die Punkte aus 1.13.0 und davor (unten) gelten weiter.

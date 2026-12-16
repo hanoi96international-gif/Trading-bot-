@@ -70,7 +70,7 @@ const HOLDINGS_MAX_AGE_MS = 120_000;
 export class VaultView {
   /** Goes up with every change, part of the page's signature. */
   version = 0;
-  readonly filter: VaultFilter = { group: 'all', minTvlUsd: 1_000_000, sort: 'score', query: '' };
+  readonly filter: VaultFilter = { group: 'all', minTvlUsd: 0, sort: 'score', query: '' };
   private shown = 25;
   private holdingsList?: VaultHolding[];
   private holdingsAt = 0;

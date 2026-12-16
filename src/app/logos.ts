@@ -5,7 +5,7 @@
 import { getAddress } from 'ethers';
 import { chainInfo } from '../chains.ts';
 import { h } from './dom.ts';
-import { DEX_EXTRA_LOGOS } from './dex-logo-data.ts';
+import { DEX_EXTRA_LOGOS, PROTOCOL_LOGOS } from './dex-logo-data.ts';
 import { CHAIN_LOGOS, DEX_LOGOS, TOKEN_LOGOS } from './logo-data.ts';
 
 /** Wrapped and bridged forms that look like the token itself. */
@@ -111,9 +111,10 @@ export function remoteLogoUrl(url: string | undefined): string | undefined {
   return url && /^https:\/\//.test(url) ? logoService([url]) : undefined;
 }
 
-/** DefiLlama's logo of a protocol by its slug ("sushiswap-v3"). */
+/** DefiLlama's logo of a protocol by its slug ("sushiswap-v3"): built in for the vault protocols, else fetched. */
 export function protocolLogoUrl(slug: string): string {
-  return logoService([`https://icons.llamao.fi/icons/protocols/${encodeURIComponent(slug.toLowerCase())}?w=48&h=48`]);
+  const lower = slug.toLowerCase();
+  return PROTOCOL_LOGOS[lower] ?? logoService([`https://icons.llamao.fi/icons/protocols/${encodeURIComponent(lower)}?w=48&h=48`]);
 }
 
 /** Logo of a chain by its id ("8453") or its name ("Base", DefiLlama's "Optimism" …). */

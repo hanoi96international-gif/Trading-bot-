@@ -1808,6 +1808,15 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   assert.ok((await row.innerText()).includes('Morpho'), await row.innerText());
   assert.equal(await row.locator('.vault-deposit').count(), 1, 'Morpho-Vault in der App einzahlbar');
   assert.equal(await lending.locator('.vault-deposit').count(), 0, 'Aave nicht in der App einzahlbar');
+  // the protocols' logos are built in (no grey placeholder while the logo service loads)
+  for (const [name, vault] of [['Morpho', row], ['Aave', lending]] as const) {
+    const src = await vault.locator('.pool-venue img.inline-logo').first().getAttribute('src');
+    assert.ok(src?.startsWith('data:image/'), `Logo von ${name} eingebaut: ${src?.slice(0, 40)}`);
+  }
+  for (const cls of ['llama-yields', 'llama-swap']) {
+    const src = await page.locator(`.llama-card .${cls} img.inline-logo`).getAttribute('src');
+    assert.ok(src?.startsWith('data:image/'), `Logo in ${cls} eingebaut`);
+  }
   // the vault's own page from DefiLlama's details, outside the app's browser (no wallet site)
   await row.getByRole('button', { name: 'Vault bei Morpho öffnen' }).click();
   await until('Seite des Vaults geöffnet', async () => (await page.evaluate(() => (window as any).__opened)) === VAULT_PAGE, 10);
@@ -1822,7 +1831,8 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   await until('Gruppe BTC', async () => (await finder.locator('li.vault').count()) === 0, 10);
   await finder.locator('.segmented.vault-groups').getByRole('button', { name: 'Stables' }).click();
   await until('Gruppe Stables', async () => (await finder.locator('li.vault').count()) >= 2, 10);
-  assert.ok(logoRequests.some((url) => url.includes('morpho-blue')), 'Logo des Protokolls über /logo (Logos.java)');
+  // built in since 1.14.1: the page does not ask the logo service (Logos.java) for it
+  assert.ok(!logoRequests.some((url) => url.includes('morpho-blue')), 'Logo des Protokolls eingebaut, nicht über /logo');
   await shot('26-vault-finder');
   ok('Vault-Finder: Umschalter Pools | Vaults, Morpho-Vault einzahlbar, Aave nur als Link, „Zum Vault“ öffnet die Seite aus DefiLlamas Details, Gruppen');
 
