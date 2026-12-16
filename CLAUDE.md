@@ -29,21 +29,48 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026 spät, released ist 1.18.0, 1.19.0 in Arbeit)
+## Stand und offene Punkte (16.12.2026 nachts, released ist 1.19.0)
 
-### In Arbeit: 1.19.0 (versionCode 39) auf `claude/confident-gauss-qezdi3`, noch NICHT released
+### Als Nächstes (Reihenfolge)
 
-Aufträge des Nutzers in dieser Session (mit Screenshot des Swap-Reiters: USDG → SPY auf der Robinhood Chain, „Bester
-Weg: Uniswap V4 0,01 %“):
+1. **GitHub Pages einschalten (nur der Nutzer, sonst gibt es die iPhone-App nicht):** Repository → Settings → Pages →
+   „Deploy from a branch“, Branch `main`, Ordner `/docs`, Save. Die Web-App liegt dann unter
+   `https://hanoi96international-gif.github.io/Trading-bot-/`. Aus der Sandbox ging das nicht: `gh api
+   repos/…/pages` lehnt der Proxy ab („not permitted through this proxy“), und `*.github.io` ist nicht erlaubt.
+   Danach am iPhone prüfen: Safari → Teilen → „Zum Home-Bildschirm“, Tresor-Passwort, Face ID, Wallet, eine
+   Position beobachten, ein kleiner Tausch.
+2. **ETF-Analyse** (oberste Priorität laut Nutzer, Plan unten unter „Als Nächstes: vollständige Analyse …“, noch nicht
+   begonnen). Braucht Hosts, die der Umgebung fehlen (siehe „Umgebung“ unter 1.19.0).
+3. **Design** (Auftrag „Design Änderungen mit aufnehmen“ aus der Session vor 1.19.0, noch nicht gebaut): Reiter Pools
+   kompakt für Pools, Vaults und ETF (Suche mit Filter-Knopf, eine Kategorie-Leiste, entfernbare Filter-Chips), siehe
+   „1.17.0 → Als Nächstes“, Punkt 3.
+4. **iOS weiter** (optional, mit dem Nutzer klären):
+   - In Safari am Gerät prüfen, welche Dienste Anfragen aus dem Browser zulassen (CORS). Aus der Sandbox geprüft und
+     erlaubt: yields.llama.fi, api.geckoterminal.com, api.coingecko.com, mainnet.base.org,
+     ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com. **Nicht prüfbar** (Host gesperrt):
+     KyberSwap (Aggregator und Earn), api.paraswap.io (Velora), api.relay.link, api.merkl.xyz, api.gopluslabs.io,
+     api.dexscreener.com, die übrigen RPCs. Fehlt CORS, scheitert nur die eine Quelle (Tauschen nimmt dann die
+     direkten Pools; Bridge ginge nicht).
+   - Eine echte iOS-App (Capacitor o. ä.) bräuchte einen Mac mit Xcode und ein Apple-Entwicklerkonto (99 $ im Jahr),
+     ohne Konto nur Sideloading (AltStore/Sideloadly, alle 7 Tage neu signieren). Auch dann läuft auf iOS nichts
+     dauerhaft im Hintergrund; der Gewinn gegenüber der Web-App wäre klein (Browser mit Wallet für aero.xyz).
+   - Benachrichtigungen bei geschlossener App gingen nur mit Web Push von einem Server; es gibt keinen.
+5. Am Handy prüfen (nur der Nutzer): aus 1.19.0 Erhöhen, Verringern, Abholen, Zap in/out an einer echten Position,
+   ein Tausch über Uniswap V4 auf der Robinhood Chain (USDG → SPY); dazu die offenen Punkte der Releases davor.
+
+### 1.19.0 (released 16.12.2026 nachts, Branch `claude/festive-ramanujan-5i6cty`)
+
+Entstanden in zwei Sessions. Die erste (Branch `claude/confident-gauss-qezdi3`, ganz enthalten) hatte die Aufträge
+(mit Screenshot des Swap-Reiters: USDG → SPY auf der Robinhood Chain, „Bester Weg: Uniswap V4 0,01 %“):
 - „Weiter mit Übergabe / Versuch dieses Mal alles zu lösen / Nimm ebenfalls Design Änderungen mit auf / Position
   erhöhen, verringern und claimeb soll auch endlich umgesetzt werden / Bei swap schlägt der uniswap Pool immer fehl /
   Weiter ist das etf Thema wichtig“.
 - „Zap in und zap out mit einem beliebigen vorhandenen Token / Das umwandeln soll dann automatisiert sein“.
-- Zum Schluss: „Direkt alles sichern und Übergabe aktualisieren“ (Session-Limit).
-- Der Nutzer hat den Keystore hochgeladen. Er lag im Scratchpad und ist mit der Session weg: für das Release neu
-  anfordern.
 
-Fertig und gepusht (nur auf dem Branch, nicht auf main):
+Die zweite (diese): „Weiter mit Übergabe / Zusätzlich wird irgendwie eine iOS Version benötigt zur Not über Umwege“,
+dazu hat der Nutzer den Keystore hochgeladen (lag im Scratchpad, ist mit der Session weg).
+
+Inhalt:
 1. **ee22648 Swap über Uniswap V4 auf der Robinhood Chain repariert:**
    - Der UniversalRouter dort (universal-router ≥ 2.2) hat in `ExactInputSingleParams` das Feld
      `uint256 minHopPriceX36`. Die App schickte das alte Format, deshalb scheiterte jeder V4-Tausch.
@@ -77,52 +104,74 @@ Fertig und gepusht (nur auf dem Branch, nicht auf main):
      CSS in `web/style.css`.
    - README: Abschnitte „Erhöhen, Verringern, Abholen“, „Mindest-Stakezeit (Aero)“, „Zap“ und ein Absatz für
      Entwickler.
+3. **Zap in im App-Test repariert:** Der Trader las Guthaben am `readTag` (Block der letzten eigenen Transaktion, 60 s
+   lang) und übersah Token, die danach eingingen („So viel AERO hat die Wallet nicht“). `heldBalance` in `trader.ts`
+   nimmt das Größere von `readTag` und neuestem Block (Prüfung in `prepareSwap`, `walletBalance`, `poolInfo`,
+   `planCreate`); die Differenzen vor/nach einem Tausch lesen weiter `balanceOf` wie bisher.
+4. **Web-App für iPhone und iPad** (PWA, GitHub Pages aus `docs/` auf main):
+   - `src/app/web-platform.ts` baut im Browser dasselbe `AeroNative` wie `NativeBridge.java`, danach startet `main.ts`
+     unverändert (`start()` exportiert; `__AERO_WEB__` verhindert den Selbststart im Web-Build). Einstieg
+     `src/app/web-main.ts`.
+   - Speicher: IndexedDB `conan-money` (Stores `kv` und `vault`), beim Start in eine Map gelesen, jede Änderung gleich
+     geschrieben; `storageSet` meldet false nach einem Schreibfehler. `navigator.storage.persist()`.
+   - Netz: `fetch` (credentials omit, keine Umleitungen); `httpPost` nur https bzw. http auf localhost, `httpRequest`
+     nur die Hosts von `Http.java`. `yieldPools` holt DefiLlama und filtert wie `Yields.java` (`filterYields`).
+   - Tresor `src/app/web-vault.ts`: zufälliger Datenschlüssel, verschlossen mit dem Passwort (PBKDF2-SHA256, 600.000
+     Runden, mindestens 8 Zeichen) und wahlweise mit der PRF-Ausgabe eines Passkeys (HKDF, „Face ID“, iOS 18), jeweils
+     AES-256-GCM mit dem Zweck als zusätzlichen Daten. „Passwort vergessen?“ löscht den Tresor.
+   - Sperre (`lockStatus`/`setLock` in kv `__webLock`, Standard an, 60 s, Transaktionen bestätigen) und
+     `authenticate` über eine Überlagerung `.overlay.web-lock` (Face ID oder Passwort).
+   - Kein Hintergrund: `cycleEnd` plant den nächsten Lauf mit `setTimeout`; `visibilitychange` ruft
+     `onResume`/`onPause`, holt einen überfälligen Lauf nach und sperrt nach der Zeit. „Bildschirm anlassen“ über die
+     Screen Wake Lock API. Web Locks: eine zweite Instanz zeigt „Schon geöffnet“.
+   - Service Worker `web/pwa/sw.js`: App-Dateien im Cache (Version = versionCode + Hash), Logo-Dienst `logo?src=…`
+     (Hosts und 400 KB wie `Logos.java`, 30 Tage), Benachrichtigungen über `registration.showNotification`, Update:
+     `version.json` → „Update verfügbar“, „Jetzt aktualisieren“ aktiviert den neuen Worker und lädt neu.
+   - `openBrowser` öffnet Safari (ohne Wallet der App), `walletConfirm` lehnt ab.
+   - Oberfläche (`ui.ts`, `isWeb()` = `backgroundStatus().web`): Texte für Tresor/Face ID statt Android-Keystore,
+     Karte „Bot und Benachrichtigungen“ mit „Bildschirm anlassen“ und Erklärung, warum nichts im Hintergrund läuft,
+     Hinweis „Zum Home-Bildschirm hinzufügen“, Update-Texte.
+   - Dateien `web/pwa/` (index.html mit CSP, check.js für zu alte Browser, manifest, Icons aus dem Foto der Katze);
+     `scripts/build-web.mjs` baut `dist/pwa` (target safari16); `scripts/release.mjs` kopiert es nach `docs/` (mit
+     `.nojekyll` und den Neuerungen in `docs/version.json`).
+   - README: Abschnitt „iPhone und iPad (Web-App, ab 1.19.0)“, Absatz für Entwickler.
+   - Sicherheit (dem Nutzer gesagt): Updates der Web-App prüft keine Signatur; wer ins Repository schreiben kann,
+     kann sie ändern (Zwei-Faktor-Anmeldung für GitHub). Der Ursprung `hanoi96international-gif.github.io` gilt für
+     alle Pages-Repositorys des Kontos; der Tresor bleibt ohne Passwort/Passkey trotzdem zu.
 
-Tests (Stand beim Sichern):
-- Grün: `tsc`, `npm test` (260), `test/zap.test.ts` (9), `e2e:uniswap`, `e2e:pancake` und `e2e:sushi` (je U1–U5;
-  neu U5: Abholen, 30 % in USDC verringern, mit 0,5 WETH erhöhen), `e2e:uniswap-v4` (V1–V7; neu V7: Abholen,
-  halbieren, mit 1.500 USDC erhöhen, keine stehenden Freigaben).
-- `npm run e2e` (Aero): A bis X und P1/P2 grün. P3 scheiterte an einer zu strengen Prüfung (siehe Stolpersteine,
-  „Staken sammelt Gebühren ein“); im Test korrigiert, Staub bis 0,0005 WETH ist erlaubt. **Der neue Lauf war beim
-  Sichern noch nicht fertig.**
-- `npm run test:app`: neuer Abschnitt „Erhöhen, Verringern, Abholen (Zap)“ (Screenshots 12b–12e): Abholen wartet in
-  der Mindest-Stakezeit, Abbrechen, Abholen, 25 % in USDC verringern, Zap in mit 300 AERO, Zap out von 20 % in AERO.
-  Abholen und Verringern sind grün. **Zap in scheiterte:** Nach „Erhöhen“ mit 300 AERO kam der Dialog „Tauschen und
-  Position erhöhen?“ nicht innerhalb von 30 s. Ursache offen: die Meldung im Dialog ansehen (`.dialog .error`), etwa
-  ob `prepareSwap` für AERO → USDC bzw. AERO → WETH über den lokalen AERO/USDC-Pool scheitert. Zap out und der Rest
-  des App-Tests liefen deshalb nicht.
-- Nicht gelaufen: Android-Build (`assembleRelease`/`lintRelease` mit `-Xlint:all`), Release, Prüfung am Handy.
+Tests für 1.19.0:
+- `npm test` (274; neu `test/web-vault.test.ts` mit 5 Tests: Tresor, Passkey, vertauschte Teile, Passwort-Regeln,
+  `filterYields`) und `tsc`.
+- `npm run test:app` auf dem Endstand: grün, 128 ✔ wie bisher gezählt (64 Prüfungen; jede steht zweimal im Log),
+  „6829 in 888 Multicall3-Anfragen, 484 einzeln“. Neu grün: Zap in mit 300 AERO, Zap out von 20 % in AERO.
+- `npm run test:web` (neu): 8 ✔ (Tresor mit Passwort und Face ID über einen virtuellen Passkey mit PRF, Schlüssel nur
+  verschlüsselt in IndexedDB, zweiter Tab „Schon geöffnet“, Bestätigen mit Passwort, Service Worker und Logo-Dienst,
+  Entsperren nach dem Neuladen, DefiLlama-Filter, Optionen). Screenshots `web-1-tresor` bis `web-5-optionen`.
+- `npm run e2e` (Aero, A–I, S, T, L, X, P): 60 ✔, auch P3 (Staub beim Wieder-Staken erlaubt).
+- `npm run e2e:uniswap-v4` (V1–V7) nach der Änderung am Trader erneut grün.
+- `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert,
+  Zertifikat geprüft (SHA-256 wie unten).
+- Aus der ersten Session (Code seitdem nur im Trader geändert): `e2e:uniswap`, `e2e:pancake`, `e2e:sushi` (U1–U5).
+- Nicht geprüft: am Handy, in Safari auf einem echten iPhone (nur Chromium mit iPhone-Maßen), GitHub Pages live
+  (muss der Nutzer erst einschalten), CORS der Dienste außerhalb der Allowlist.
 
-Offen, in dieser Reihenfolge:
-1. Zap in im App-Test reparieren (siehe Tests), dann `npm run e2e` und `npm run test:app` ganz grün bekommen (die
-   Logs dieser Session sind weg: neu laufen lassen).
-2. **Design** (Auftrag „Design Änderungen mit aufnehmen“): Reiter Pools kompakt für Pools, Vaults und ETF (Suche mit
-   Filter-Knopf, eine Kategorie-Leiste, entfernbare Filter-Chips), siehe „1.17.0 → Als Nächstes“, Punkt 3.
-3. **ETF-Analyse** (Auftrag „Weiter ist das etf Thema wichtig“; Plan unten unter „Als Nächstes: vollständige Analyse
-   …“, noch nicht begonnen). Braucht die fehlenden Hosts unten.
-4. **Release 1.19.0** (versionCode 39): Keystore vom Nutzer, Build, `node scripts/release.mjs …`, Zertifikat prüfen,
-   README und Übergabe, Push auf main nach der Vorfahren-Prüfung.
+**Umgebung** (Stand 16.12.2026 nachts, laut `get_environment`):
+- Persönliche Umgebung „Trading-bot-“, Id `env_01AQLqryzTsPAUeviujCdrU5` (die Ids früherer Übergaben stimmen nicht
+  mehr). **Das Setup-Skript hat diesmal funktioniert:** `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc
+  0.7.6, `maven-mirror.gradle`, `xlint.gradle`), `node_modules`, `android/local.properties` und die e2e-Artefakte
+  waren beim Start da.
+- Erlaubt außer Paket-Registries und GitHub: dl.google.com, mainnet.base.org, ethereum-rpc.publicnode.com,
+  arb1.arbitrum.io, bsc-rpc.publicnode.com, yields.llama.fi, api.coingecko.com, api.geckoterminal.com,
+  pancakeswap.finance, pancake.xyz, www.pancake.xyz.
+- Für die ETF-Analyse fehlen u. a. api.dexscreener.com, earn-service.kyberswap.com, api.merkl.xyz,
+  polygon/avalanche-RPCs, rpc.mainnet.chain.robinhood.com, rpc-gel.inkonchain.com und der RPC von Arc. Mit
+  `update_environment` vorschlagen. CoinGecko drosselt ohne Schlüssel stark (siehe 1.18.0, Demo-Schlüssel über
+  `request_credential`).
 
-**Umgebung** (Stand 16.12.2026 spät, laut `get_environment`):
-- Die persönliche Umgebung „Trading-bot-“ hat jetzt die Id `env_013qUU7gmuiNfVY6Vp3pkHne` und **kein Setup-Skript**
-  (`has_setup_script` false).
-- Erlaubt außer Paket-Registries und GitHub: dl.google.com, mainnet.base.org, base-rpc.publicnode.com,
-  ethereum-rpc.publicnode.com, arb1.arbitrum.io, mainnet.optimism.io, bsc-rpc.publicnode.com,
-  bsc-dataseed.bnbchain.org, polygon-bor-rpc.publicnode.com, avalanche-c-chain-rpc.publicnode.com, api.avax.network,
-  mainnet.unichain.org, rpc.mainnet.chain.robinhood.com, yields.llama.fi, api.llama.fi, api.relay.link,
-  aggregator-api.kyberswap.com, icons.llamao.fi, blackhole.xyz, www.blackhole.xyz, thena.fi, www.thena.fi.
-- **Es fehlen** für Katalog, Token-Liste und Pool-Finder: api.coingecko.com, api.dexscreener.com,
-  api.geckoterminal.com, earn-service.kyberswap.com, api.merkl.xyz, rpc-gel.inkonchain.com (Ink) und
-  rpc.mainnet.arc.io (Arc). Mit `update_environment` vorschlagen.
-- Die Werkzeuge kamen in dieser Session von Hand nach `/opt/conan-tools`, mit den Schritten aus „Umgebung
-  einrichten“ (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, `maven-mirror.gradle`, `xlint.gradle`), danach
-  `npm ci`, `android/local.properties` und `e2e/vorbereiten.sh`. Vorschlag: diese Schritte als Setup-Skript speichern,
-  die Schritte im Checkout hinter `if [ -d Trading-bot- ]` und mit `|| echo`, damit ein Fehler den Start nicht stoppt.
+### Releases und Branches
 
-### Stand 1.18.0 (released)
-
-
-**1.18.0** (versionCode 38) ist das aktuelle Release auf `main` (Abschnitt „1.18.0“ direkt unten: Pool-Finder liest
+**1.19.0** (versionCode 39) ist das aktuelle Release auf `main` (Abschnitt oben: Erhöhen, Verringern, Abholen mit Zap,
+V4-Tausch auf der Robinhood Chain, Web-App für iPhone und iPad). Davor **1.18.0** (versionCode 38, Abschnitt „1.18.0“ unten: Pool-Finder liest
 alle Pools mit Gauge von der Chain, APR je Range wie auf aero.xyz erklärt, DEX up. auf der Robinhood Chain,
 ETF-Reiter zeigt alle Token). Davor **1.17.0** (versionCode 37, Abschnitt „1.17.0“ unten: ETF-Reiter mit Pools und
 APR, Krypto-Körbe, Europa, Fondsanbieter, Token-Auswahl im Swap, Tausch über einen Zwischen-Token), **1.16.1**
@@ -146,9 +195,9 @@ Anfragen für Relay), `claude/modest-hypatia-imx90o` (27 Commits einer alten, mi
 in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gauss-uamb92` in 1.16.0,
 `claude/gallant-euler-eeyr0k` in 1.16.1, `claude/sharp-lovelace-ipnhtz` in 1.17.0, `claude/ecstatic-gauss-jrb0n0` in
 1.18.0. Ohne eigene Commits (Stand 16.12.2026): `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`.
-`claude/laughing-lamport-dxvvam` hat dagegen 53 Commits, die nicht auf main sind (geprüft am 16.12.2026 spät; frühere
-Übergaben nannten ihn „ohne eigene Commits“; Inhalt noch nicht angesehen). `claude/confident-gauss-qezdi3` trägt die
-Arbeit für 1.19.0 (siehe oben).
+`claude/laughing-lamport-dxvvam` hat 53 Commits, die nicht auf main sind: eine alte, mit main nicht verwandte
+Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
+ganz in 1.19.0 enthalten.
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0)
 
@@ -2006,8 +2055,8 @@ wird, und legt Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6 und die Init-Skri
 `android/local.properties` und `e2e/vorbereiten.sh`; scheitert dieser Teil, startet die Session trotzdem (Meldung
 „Vorbereitung fehlgeschlagen“). In einer neuen Session also `S=/opt/conan-tools` statt des Scratchpads.
 - Von Hand in der Session vom 16.12. geprüft (aus `/home/user`, danach 245 Tests grün).
-- Ob es beim Start einer neuen Session läuft, ist noch **nicht** bestätigt: erst mit `ls /opt/conan-tools` prüfen,
-  sonst die Schritte unten mit `S=/opt/conan-tools` ausführen (etwa 5 min).
+- Beim Start der Session für 1.19.0 lief es (Werkzeuge, `npm ci`, `local.properties`, e2e-Artefakte waren da). Fehlt
+  `/opt/conan-tools` trotzdem einmal, die Schritte unten mit `S=/opt/conan-tools` ausführen (etwa 5 min).
 - Eine frühere Übergabe meldete schon einmal ein gespeichertes Skript; an der Umgebung stand damals aber keins.
 
 Der Keystore kommt weiter vom Nutzer.
@@ -2147,6 +2196,9 @@ Release:
 - `src/bots.ts` (Regeln der Bots, ohne Netz), `src/merkl.ts` (Merkl-API und Distributor), `src/app/bot-runner.ts`
   (`BotRunner`: führt die Bots nach jedem Durchlauf aus), `src/app/bots-ui.ts` (Reiter Bots, CSS-Präfix `bots-`).
 - `src/app/browser-wallet.ts` und `src/inpage/provider.ts`: Wallet im eingebauten Browser (EIP-1193/6963).
+- `src/app/web-platform.ts`, `web-vault.ts`, `web-main.ts`, `web/pwa/`: Web-App für iPhone und iPad (spielt den
+  Java-Teil im Browser, Tresor mit Passwort/Passkey, Service Worker). Gebaut nach `dist/pwa`, released nach `docs/`
+  (GitHub Pages). Test `npm run test:web` (`e2e/web-app-test.ts`, Port 8590, virtueller Passkey mit PRF).
 - `android/app/src/main/java/de/aerobot/rebalancer/`:
   - NativeBridge, Http (RPC, Telegram, `request` für Relay/KyberSwap), Yields (DefiLlama), Logos (Logo-Dienst),
     AppLock (Sperre, Fingerabdruck/PIN),
@@ -2184,6 +2236,11 @@ Release:
   (braucht die Aero-Kompilate und die Uniswap-Artefakte aus `e2e/vorbereiten.sh`).
 - **Eigene CSS-Klassen für neue Listen im App-Test** (zum Beispiel `.best-pool`), sonst zählen Selektoren falsch.
 - **Nur `gh api` (REST) funktioniert.** GraphQL, `gh pr` und `gh issue` gehen nicht.
+- **Web-App (seit 1.19.0):** Neue Methoden an `AeroNativeBridge` (`device.ts`) brauchen eine Umsetzung in
+  `web-platform.ts` (`makeBridge`), sonst fehlt die Funktion auf dem iPhone; Texte, die Android nennen
+  (Fingerabdruck, Keystore, Installer, Hintergrund), über `isWeb()` in `ui.ts` unterscheiden. Neue Hosts für
+  `httpRequest` in `Http.java` **und** `API_HOSTS` in `web-platform.ts` eintragen (und prüfen, ob der Dienst CORS
+  erlaubt). Pfade relativ halten (`logo?src=`, `version.json`): Die Seite liegt unter `/Trading-bot-/`.
 - **Suchfeld im App-Test:** Der Pool-Finder filtert 250 ms nach dem Tippen und ersetzt dann die Liste. Erst auf die
   gefilterte Liste warten (`until(… count() === n)`), dann klicken, sonst trifft der Klick die alte Liste.
 - **Pool-Finder-Selektoren:** Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips

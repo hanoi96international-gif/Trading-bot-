@@ -1,0 +1,11 @@
+{
+  "versionCode": 39,
+  "versionName": "1.19.0-web",
+  "sw": "39-d6c14b602423",
+  "notes": [
+    "Position erhöhen, verringern und Erträge abholen, direkt an der Positionskarte",
+    "Zap: mit jedem Token des Wallets erhöhen; Auszahlungen tauscht die App automatisch in den Token deiner Wahl",
+    "Tauschen über Uniswap V4 auf der Robinhood Chain repariert",
+    "Neu: Conan Money für iPhone und iPad als Web-App (README, Abschnitt „iPhone und iPad“)"
+  ]
+}

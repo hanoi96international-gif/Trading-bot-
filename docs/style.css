@@ -1,0 +1,4826 @@
+/* Conan Money: one dark design for all screens. Spacing in steps of 4 px, text 15 px, small 13 px, labels 12 px. */
+
+:root {
+  --bg: #0b0d12;
+  --card: #141820;
+  --card2: #1c212b;
+  --card3: #252b37;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --text: #eef0f4;
+  --muted: #8d95a5;
+  --faint: #626a7a;
+  --accent: #5b8cff;
+  --accent-soft: rgba(91, 140, 255, 0.15);
+  --accent-text: #ffffff;
+  --good: #3ccf8e;
+  --good-soft: rgba(60, 207, 142, 0.14);
+  --bad: #ff6b6b;
+  --bad-soft: rgba(255, 107, 107, 0.14);
+  --warn: #f5b942;
+  --warn-soft: rgba(245, 185, 66, 0.14);
+  --radius: 18px;
+  --radius-sm: 12px;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+body.modal {
+  overflow: hidden;
+}
+
+.screen {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 12px 14px 48px;
+}
+
+.screen.with-tabs {
+  padding-bottom: 104px;
+}
+
+.loading {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ text */
+
+h1 {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  margin: 0;
+}
+
+h2 {
+  font-size: 16px;
+  font-weight: 650;
+  margin: 0 0 8px;
+}
+
+h3 {
+  font-size: 12px;
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+p {
+  margin: 6px 0;
+}
+
+.small {
+  font-size: 13px;
+}
+
+.label {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.good {
+  color: var(--good);
+}
+
+.bad,
+.error {
+  color: var(--bad);
+}
+
+.error:empty {
+  display: none;
+}
+
+.warning {
+  color: var(--warn);
+}
+
+/* long addresses and hashes wrap anywhere; ordinary words stay whole */
+.break {
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-size: 0.92em;
+}
+
+.center {
+  text-align: center;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.disabled {
+  opacity: 0.45;
+}
+
+.icon-svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: block;
+}
+
+/* ------------------------------------------------------------------ page head */
+
+header.top {
+  padding: 8px 2px 14px;
+}
+
+.top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+h1.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.brand-logo {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  box-shadow: 0 0 0 2px var(--card3);
+}
+
+.address-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  white-space: nowrap;
+}
+
+.address-pill .icon-svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
+.sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.chains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--faint);
+  flex: none;
+}
+
+.dot.ok {
+  background: var(--good);
+}
+
+.dot.bad {
+  background: var(--bad);
+}
+
+.chain-name {
+  margin-top: -2px;
+}
+
+/* ------------------------------------------------------------------ cards */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin: 0 0 12px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.card-head h2 {
+  margin: 0;
+}
+
+.card.note {
+  border-color: rgba(91, 140, 255, 0.35);
+  background: linear-gradient(160deg, #18213a, var(--card) 70%);
+}
+
+.card.aero {
+  background: linear-gradient(160deg, #18213a, var(--card) 70%);
+}
+
+.card.update {
+  border-color: rgba(91, 140, 255, 0.6);
+  background: linear-gradient(160deg, #1a2547, var(--card) 70%);
+}
+
+.card.warn-card {
+  border-color: rgba(245, 185, 66, 0.45);
+  background: linear-gradient(160deg, #2a2414, var(--card) 70%);
+}
+
+.block {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 10px;
+}
+
+.network {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.row.space {
+  justify-content: space-between;
+}
+
+.row > input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.alert {
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin: 10px 0;
+  font-size: 14px;
+}
+
+.alert.warn {
+  background: var(--warn-soft);
+  color: #ffd98a;
+}
+
+.alert.bad {
+  background: var(--bad-soft);
+  color: #ffc2c2;
+}
+
+.alert.small {
+  font-size: 13px;
+}
+
+.progress {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin: 10px 0;
+  font-size: 14px;
+}
+
+.progress .bar {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.progress .fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+/* ------------------------------------------------------------------ forms */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+  font-size: 13px;
+  color: var(--muted);
+  flex: 1 1 120px;
+}
+
+.field.inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.field.inline select {
+  width: auto;
+  min-width: 150px;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 11px 12px;
+  width: 100%;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+  border-color: transparent;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--faint);
+}
+
+textarea.secret {
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-size: 14px;
+  resize: vertical;
+}
+
+/* ------------------------------------------------------------------ buttons */
+
+button {
+  font: inherit;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 10px 16px;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--card2);
+  min-height: 42px;
+  font-weight: 500;
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+button:active:not(:disabled) {
+  filter: brightness(1.15);
+}
+
+button.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+button.secondary {
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+}
+
+button.wide {
+  width: 100%;
+  margin-top: 12px;
+}
+
+button.link {
+  background: none;
+  color: var(--accent);
+  padding: 4px 0;
+  min-height: 0;
+  font-weight: 500;
+}
+
+button.link.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  font-size: inherit;
+}
+
+button.link.inline .icon-svg {
+  width: 13px;
+  height: 13px;
+}
+
+button.danger {
+  background: var(--bad-soft);
+  color: #ffb3b3;
+  border: 1px solid rgba(255, 107, 107, 0.35);
+}
+
+button.danger-link {
+  background: none;
+  color: var(--bad);
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+button.small-button,
+.small-button {
+  padding: 6px 12px;
+  min-height: 34px;
+  font-size: 13px;
+  border: 1px solid var(--line-strong);
+  background: var(--card2);
+  white-space: nowrap;
+}
+
+button.icon {
+  background: none;
+  padding: 4px;
+  min-height: 0;
+  color: var(--accent);
+  border-radius: 50%;
+}
+
+button.icon .icon-svg {
+  width: 18px;
+  height: 18px;
+}
+
+button.icon-button {
+  flex: none;
+  width: 46px;
+  min-height: 46px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+
+button.icon.spin .icon-svg,
+button.icon-button.spin .icon-svg {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.actions.end {
+  justify-content: flex-end;
+}
+
+/* ------------------------------------------------------------------ setup */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  background: var(--card2);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+  margin-bottom: 12px;
+}
+
+.tab {
+  flex: 1;
+  background: none;
+  min-height: 36px;
+  border-radius: 9px;
+}
+
+.tab.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.accounts {
+  margin: 8px 0;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.account input {
+  width: auto;
+}
+
+.account code {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.option input {
+  width: auto;
+  accent-color: var(--accent);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+
+.chip {
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  font-size: 13px;
+}
+
+.chip.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ switches, permissions, lists */
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
+  padding: 6px 0;
+}
+
+.switch .big {
+  flex: 1;
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.switch-sub {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.slider {
+  width: 50px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--card3);
+  position: relative;
+  transition: background 0.15s;
+  flex: none;
+}
+
+.slider::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.switch input:checked + .slider {
+  background: var(--good);
+}
+
+.switch input:checked + .slider::after {
+  transform: translateX(20px);
+}
+
+.switch input:focus-visible + .slider {
+  outline: 2px solid var(--accent);
+}
+
+.perm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  font-size: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.perm > span:first-child {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 13px;
+  flex: none;
+}
+
+.perm > span.good:first-child {
+  background: var(--good-soft);
+}
+
+.perm > span.bad:first-child {
+  background: var(--bad-soft);
+}
+
+.perm > span:nth-child(2) {
+  flex: 1;
+}
+
+.bot-card .switch {
+  padding: 0;
+}
+
+.bot-card.on {
+  border-color: rgba(60, 207, 142, 0.3);
+}
+
+.list-card {
+  padding: 4px 16px;
+}
+
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 0;
+  padding: 14px 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  border-top: 1px solid var(--line);
+}
+
+.nav-row:first-child {
+  border-top: 0;
+}
+
+.nav-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.nav-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nav-chevron {
+  color: var(--faint);
+}
+
+.nav-chevron .icon-svg {
+  width: 18px;
+  height: 18px;
+}
+
+.address-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+}
+
+.address-row .mono {
+  flex: 1;
+  word-break: break-all;
+  font-size: 13px;
+}
+
+.address-row .icon-svg {
+  color: var(--muted);
+  width: 18px;
+  height: 18px;
+}
+
+/* details: a row with an arrow that opens below */
+details {
+  margin-top: 8px;
+}
+
+summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 6px 0;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-right: 2px solid var(--faint);
+  border-bottom: 2px solid var(--faint);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.15s;
+}
+
+details[open] > summary::after {
+  transform: rotate(-135deg) translateY(-2px);
+}
+
+.sections {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.sections details {
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.sections summary {
+  color: var(--text);
+  font-weight: 600;
+  padding: 13px 0;
+}
+
+.sections details[open] {
+  padding-bottom: 12px;
+}
+
+/* ------------------------------------------------------------------ badges and segmented switches */
+
+.badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--card2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.badge.ok {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.badge.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.badge.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.badge.busy {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.segmented {
+  display: flex;
+  background: var(--card2);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+  gap: 3px;
+  margin: 8px 0;
+}
+
+.segmented button {
+  flex: 1;
+  background: none;
+  min-height: 36px;
+  padding: 6px 4px;
+  font-size: 13px;
+  border-radius: 9px;
+  color: var(--muted);
+}
+
+.segmented button.active {
+  background: var(--card3);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.segmented.compact {
+  margin: 0;
+}
+
+.segmented.compact button {
+  min-height: 30px;
+  padding: 4px 12px;
+}
+
+/* ------------------------------------------------------------------ overview */
+
+.wallet-card {
+  background: linear-gradient(165deg, #1b2645 0%, #161b27 55%, var(--card) 100%);
+  border-color: rgba(91, 140, 255, 0.22);
+}
+
+.wallet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wallet-total {
+  margin-top: 4px;
+  font-size: 34px;
+  font-weight: 750;
+  letter-spacing: -0.8px;
+  line-height: 1.15;
+}
+
+.wallet-note {
+  margin: 2px 0 0;
+}
+
+.quick-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 16px 0 6px;
+}
+
+.quick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 4px 0;
+  background: none;
+}
+
+.quick-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(91, 140, 255, 0.35);
+}
+
+.quick-icon .icon-svg {
+  width: 22px;
+  height: 22px;
+}
+
+.quick-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wallet-tokens {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+
+.wallet-token {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.token-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card3);
+}
+
+.token-avatar.token-mark::before {
+  font-size: 18px;
+}
+
+.token-avatar::before {
+  content: attr(data-initial);
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.wallet-symbol,
+.wallet-values {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.wallet-values {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.wallet-usd {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wallet-amount {
+  white-space: nowrap;
+}
+
+.wallet-more {
+  margin-top: 4px;
+}
+
+.summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 0;
+  min-height: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+}
+
+.summary-main,
+.summary-side {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.summary-side {
+  align-items: flex-end;
+  text-align: right;
+  flex: none;
+}
+
+.summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.read-at {
+  margin: 0 0 4px;
+}
+
+.pnl-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.pnl-big {
+  font-size: 28px;
+  font-weight: 750;
+  letter-spacing: -0.5px;
+}
+
+.pnl-pct {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pnl-periods {
+  margin-top: 10px;
+}
+
+.events {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.event:first-child {
+  border-top: 0;
+}
+
+.event-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.event-icon.compound,
+.event-icon.increase,
+.event-icon.claim {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.event-icon.decrease,
+.event-icon.exit {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.event-icon.stake {
+  background: rgba(176, 132, 255, 0.15);
+  color: #b084ff;
+}
+
+.event-icon .icon-svg {
+  width: 17px;
+  height: 17px;
+}
+
+.event-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.event-main strong {
+  font-weight: 600;
+}
+
+.event-when {
+  white-space: nowrap;
+  align-self: start;
+  padding-top: 2px;
+}
+
+.history {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+  font-size: 14px;
+}
+
+.history li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.history .when {
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ position card */
+
+.position-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.position-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.position-title h2 {
+  font-size: 19px;
+  margin: 0;
+}
+
+.position-hero {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  margin: 14px 0 4px;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stat.end {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.stat-big {
+  font-size: 24px;
+  font-weight: 750;
+  letter-spacing: -0.4px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.range-box {
+  margin-top: 12px;
+  background: var(--card2);
+  border-radius: 14px;
+  padding: 12px;
+}
+
+.range-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.range-track {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  margin: 0 7px;
+  background: linear-gradient(90deg, rgba(60, 207, 142, 0.25), rgba(60, 207, 142, 0.6), rgba(60, 207, 142, 0.25));
+}
+
+.range-track.out {
+  background: linear-gradient(90deg, rgba(245, 185, 66, 0.25), rgba(245, 185, 66, 0.55), rgba(245, 185, 66, 0.25));
+}
+
+.range-track.empty {
+  background: var(--card3);
+}
+
+.range-marker {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--good);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 4px rgba(60, 207, 142, 0.18);
+}
+
+.range-track.out .range-marker {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 4px rgba(245, 185, 66, 0.2);
+}
+
+.range-track.empty .range-marker {
+  border-color: var(--faint);
+  box-shadow: none;
+}
+
+.range-ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.range-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.position-section {
+  margin-top: 14px;
+}
+
+.position-section > .label {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.stake-switch {
+  margin: 6px 0 4px;
+}
+
+.stake-switch .apr-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-height: 56px;
+}
+
+.stake-switch .apr-name {
+  font-size: 12px;
+}
+
+.stake-switch .apr-cell strong {
+  font-size: 18px;
+  color: var(--text);
+}
+
+.stake-switch .apr-cell.active strong {
+  color: var(--good);
+}
+
+.stake-state {
+  margin: 4px 0 0;
+}
+
+.apr-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px;
+  background: var(--card2);
+  border-radius: 14px;
+}
+
+.info-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.position-actions {
+  margin-top: 14px;
+}
+
+.position-actions .danger-link {
+  margin-left: auto;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+  margin-top: 12px;
+}
+
+.kv {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.parts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.part {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 8px;
+  background: var(--card2);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.part .label {
+  grid-column: 1;
+}
+
+.part strong {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: right;
+}
+
+.part .small {
+  grid-column: 1 / span 2;
+  overflow-wrap: anywhere;
+}
+
+.pnl {
+  margin-top: 4px;
+}
+
+.pnl-row {
+  display: grid;
+  grid-template-columns: 1fr auto 76px;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  align-items: baseline;
+}
+
+.pnl-row > span:nth-child(2),
+.pnl-row > span:nth-child(3) {
+  text-align: right;
+}
+
+.found {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* ------------------------------------------------------------------ protocol */
+
+.log {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  font-size: 13px;
+}
+
+.log li {
+  display: grid;
+  grid-template-columns: 42px 1fr;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.log li.log-day {
+  display: block;
+  border-top: 0;
+  padding: 14px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.log li.log-day:first-child {
+  padding-top: 4px;
+}
+
+.log time {
+  color: var(--faint);
+}
+
+.log-text {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.log-text strong {
+  font-weight: 600;
+}
+
+.log li.warnung .log-text {
+  color: var(--warn);
+}
+
+.log li.meldung .log-text {
+  color: #d6e3ff;
+}
+
+.hash {
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ pool finder */
+
+.finder-top {
+  display: flex;
+  gap: 8px;
+}
+
+.finder-top input {
+  flex: 1;
+  min-width: 0;
+}
+
+.segmented.groups {
+  margin: 12px 0 6px;
+}
+
+.pool-finder > details {
+  margin: 2px 0 6px;
+}
+
+.pool-finder > details > summary {
+  font-size: 13px;
+}
+
+.pool-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 10px;
+}
+
+.pool-filters .field {
+  margin: 6px 0;
+}
+
+.pool-filters select {
+  width: 100%;
+  min-width: 0;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.check input {
+  width: auto;
+  flex: none;
+}
+
+.pool-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pool-list .pool {
+  background: var(--card2);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pool-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pool-rank {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--card3);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pool-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.pool-apr {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.pool-apr strong {
+  font-weight: 750;
+}
+
+.pool-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pool-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 14px;
+  font-size: 13px;
+}
+
+/* quick selections of the pool finder (one line, scrolls sideways): the row runs to the card's edge and fades out
+   there, so a chip that does not fit any more shows that the row goes on (no hard cut in the middle of the card) */
+.tag-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 12px -14px 0 -2px;
+  padding: 2px 0 4px 2px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+}
+
+/* room after the last chip, so it can scroll out of the fade (padding at the end of a scrolling flex row is not
+   scrollable in older WebViews) */
+.tag-chips::after {
+  content: '';
+  flex: none;
+  width: 30px;
+}
+
+.tag-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.tag-chip {
+  flex: none;
+  min-height: 0;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card2);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tag-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tag-chip .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.main-filters {
+  margin-top: 4px;
+}
+
+.window-row {
+  align-items: center;
+  margin: 4px 0;
+}
+
+.segmented.windows {
+  flex: none;
+}
+
+.segmented.windows button {
+  flex: none;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+
+.fee-pill {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--card3);
+  color: var(--muted);
+  vertical-align: 2px;
+}
+
+.icon-button.star {
+  flex: none;
+  color: var(--muted);
+}
+
+.icon-button.star.on {
+  color: #f5c542;
+}
+
+.icon-button.star.on .icon-svg {
+  fill: #f5c542;
+}
+
+.badge.tag-highlight {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.badge.tag-farming {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.badge.tag-steady,
+.badge.tag-solid {
+  background: var(--card3);
+  color: var(--text);
+}
+
+.badge.tag-merkl {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.badge.tag-trend {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* sorts of the pool finder: scroll sideways on a narrow screen */
+.segmented.sorts {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.segmented.sorts button {
+  flex: none;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+
+.pool-sources,
+.finder-sources {
+  margin-top: 4px;
+}
+
+.segmented.swap-modes {
+  margin-bottom: 12px;
+}
+
+.pool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pool-actions .link {
+  margin-left: auto;
+}
+
+.finder-state {
+  margin-top: 10px;
+}
+
+/* ------------------------------------------------------------------ dialogs */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  /* above the tab bar */
+  z-index: 30;
+}
+
+.dialog {
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+  width: 100%;
+  max-width: 640px;
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 10px 18px calc(20px + env(safe-area-inset-bottom));
+}
+
+/* the handle of a sheet */
+.dialog::before {
+  content: '';
+  display: block;
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  margin: 0 auto 12px;
+}
+
+.dialog h2 {
+  font-size: 18px;
+  margin-bottom: 10px;
+}
+
+.dialog .actions.end button {
+  flex: 1;
+}
+
+.dialog p.big {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+@media (min-width: 700px) {
+  .overlay {
+    align-items: center;
+  }
+
+  .dialog {
+    border-radius: 22px;
+    border-bottom: 1px solid var(--line-strong);
+  }
+}
+
+.apr-table {
+  margin: 6px 0 10px;
+}
+
+.apr-row {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: var(--card2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  align-items: center;
+}
+
+.apr-row.head {
+  background: none;
+  font-size: 12px;
+  color: var(--muted);
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-bottom: 4px;
+}
+
+.apr-row > span:nth-child(2),
+.apr-row > span:nth-child(3) {
+  text-align: right;
+  font-weight: 600;
+}
+
+.apr-row.head > span {
+  font-weight: 400 !important;
+}
+
+.apr-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.apr-row em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.apr-row.selected {
+  border-color: var(--accent);
+}
+
+.qr {
+  width: min(240px, 70vw);
+  margin: 4px auto 8px;
+  background: #ffffff;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.address-groups {
+  font-size: 15px;
+  line-height: 1.6;
+  word-spacing: 2px;
+}
+
+.row-input {
+  display: flex;
+  gap: 8px;
+}
+
+.row-input input {
+  flex: 1;
+}
+
+.notes {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.notes li {
+  margin: 2px 0;
+}
+
+.version {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+/* ------------------------------------------------------------------ toasts */
+
+.toasts {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 40;
+  padding: 0 16px;
+}
+
+.toast {
+  background: #2a3140;
+  color: var(--text);
+  border-radius: 14px;
+  padding: 10px 14px;
+  max-width: 520px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-size: 14px;
+  border: 1px solid var(--line-strong);
+}
+
+.toast.bad {
+  background: #3d1d23;
+  color: #ffd1d1;
+  border-color: rgba(255, 107, 107, 0.35);
+}
+
+/* ------------------------------------------------------------------ tabs at the bottom */
+
+.tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  display: flex;
+  justify-content: center;
+  gap: 0;
+  padding: 6px 4px calc(8px + env(safe-area-inset-bottom));
+  background: rgba(14, 17, 23, 0.96);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+}
+
+.tabbar button {
+  position: relative;
+  /* the width follows the label: "Übersicht" and "Positionen" need more room than "DEXe" or "Bots" */
+  flex: 1 1 auto;
+  max-width: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.tab-icon {
+  width: 40px;
+  height: 30px;
+  border-radius: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s;
+}
+
+.tab-icon .icon-svg {
+  width: 22px;
+  height: 22px;
+}
+
+.tab-label {
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* eight tabs on a narrow phone: each label must stay whole */
+@media (max-width: 400px) {
+  .tab-icon {
+    width: 36px;
+  }
+
+  .tab-label {
+    font-size: 9.5px;
+  }
+
+  .tab-dot {
+    right: calc(50% - 20px);
+  }
+}
+
+@media (max-width: 370px) {
+  .tab-label {
+    font-size: 9px;
+  }
+
+  .tabbar button.active .tab-label {
+    font-weight: 600;
+  }
+}
+
+@media (max-width: 340px) {
+  .tab-icon {
+    width: 32px;
+  }
+
+  .tab-label {
+    font-size: 8.5px;
+    letter-spacing: -0.1px;
+  }
+
+  .tab-dot {
+    right: calc(50% - 18px);
+  }
+}
+
+.tabbar button.active {
+  color: var(--text);
+}
+
+.tabbar button.active .tab-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tabbar button.active .tab-label {
+  font-weight: 650;
+}
+
+/* a dialog covers everything; the tab bar would only be in the way */
+body.modal .tabbar {
+  display: none;
+}
+
+.tab-dot {
+  position: absolute;
+  top: 3px;
+  right: calc(50% - 22px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+/* ------------------------------------------------------------------ open rewards: always in view */
+.rewards-hero {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--good-soft);
+  border: 1px solid rgba(60, 207, 142, 0.35);
+}
+
+.rewards-hero .rewards-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--good);
+  color: #06281a;
+}
+
+.rewards-hero .rewards-icon .icon-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.rewards-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rewards-main .small {
+  overflow-wrap: anywhere;
+}
+
+.rewards-value {
+  font-size: 22px;
+  font-weight: 750;
+  color: var(--good);
+  white-space: nowrap;
+}
+
+.summary-rewards {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--good);
+}
+
+.summary-rewards .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ------------------------------------------------------------------ hint: a better pool for the same tokens */
+.pool-hint {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.pool-hint-icon {
+  color: var(--accent);
+}
+
+.pool-hint-icon .icon-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.pool-hint-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pool-hint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* ------------------------------------------------------------------ wallet: five quick actions, history, trades */
+
+.wallet-card .quick-actions {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.wallet-history {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.wallet-history h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.wallet-txs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.wallet-tx {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+}
+
+.wallet-tx + .wallet-tx {
+  border-top: 1px solid var(--line);
+}
+
+.wallet-tx.failed .tx-main strong {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.tx-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card3);
+  color: var(--accent);
+}
+
+.tx-icon .icon-svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tx-position {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.tx-bridge {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tx-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tx-main strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.create-value {
+  margin: -4px 0 8px;
+}
+
+/* ------------------------------------------------------------------ logos (tokens, chains, DEXes) */
+
+.token-avatar {
+  position: relative;
+  flex: none;
+}
+
+.token-avatar.has-logo {
+  background: none;
+}
+
+.token-logo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: block;
+  /* the whole logo, never cut (some are not square) */
+  object-fit: contain;
+}
+
+.chain-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--card);
+  background: var(--card);
+}
+
+.pair-logos {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.pair-logos .token-avatar {
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--card);
+  box-sizing: content-box;
+}
+
+.pair-logos .token-avatar + .token-avatar {
+  margin-left: -12px;
+}
+
+.pair-logos.small .token-avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.pair-logos.small .token-avatar + .token-avatar {
+  margin-left: -9px;
+}
+
+.pair-logos .token-avatar::before {
+  font-size: 13px;
+}
+
+.pair-logos.small .token-avatar::before {
+  font-size: 11px;
+}
+
+.inline-logo {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex: none;
+  vertical-align: -3px;
+  object-fit: contain;
+}
+
+/* DEX logos are often square: rounded corners instead of a circle, so nothing of them is cut off */
+.inline-logo.dex {
+  border-radius: 26%;
+}
+
+.logo-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.logo-line .inline-logo + .inline-logo {
+  margin-left: -9px;
+  border: 1.5px solid var(--card);
+  box-sizing: content-box;
+}
+
+.logo-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.logo-title .inline-logo {
+  width: 24px;
+  height: 24px;
+}
+
+.chain .inline-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.segmented button .inline-logo {
+  margin-right: 6px;
+}
+
+.summary-row .summary-main,
+.position-head .position-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.trade-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 12px;
+  flex-wrap: wrap;
+}
+
+.trade-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.trade-arrow {
+  color: var(--muted);
+  display: inline-flex;
+}
+
+.rewards-hero > .token-avatar,
+.rewards-hero > .pair-logos {
+  align-self: center;
+}
+
+.summary-rewards .inline-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.field .logo-line .token-avatar {
+  width: 22px;
+  height: 22px;
+}
+
+.field .logo-line .token-avatar::before {
+  font-size: 11px;
+}
+
+/* ------------------------------------------------------------------ bridge (Relay) */
+
+.bridge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bridge-side {
+  background: var(--card2);
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bridge-side-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.bridge-pickers {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.bridge-pickers select {
+  min-width: 0;
+}
+
+.bridge-pickers > .token-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.bridge-chain-logo {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--card3);
+  display: inline-flex;
+}
+
+.bridge-chain-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.bridge-amount {
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.bridge-flip-row {
+  display: flex;
+  justify-content: center;
+  margin: -10px 0;
+  position: relative;
+  z-index: 1;
+}
+
+.bridge-flip {
+  background: var(--card3);
+  border: 3px solid var(--card);
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+}
+
+.bridge-flip .icon-svg {
+  transform: rotate(90deg);
+}
+
+.bridge-more {
+  margin: 4px 0;
+}
+
+.bridge-card button.primary {
+  margin-top: 6px;
+}
+
+.bridge-plan .big {
+  margin: 2px 0;
+}
+
+.muted-card {
+  background: transparent;
+  border: 1px dashed var(--line);
+}
+
+/* total of the wallet card: wallet / positions / staked side by side, wrapping on narrow screens */
+.wallet-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.wallet-split .split-part {
+  white-space: nowrap;
+}
+
+.wallet-split .split-part.staked strong {
+  color: var(--good);
+}
+
+/* five quick buttons in one row */
+.wallet-card .quick-icon {
+  width: 46px;
+  height: 46px;
+}
+
+.wallet-card .quick-label {
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------------ vaults (1.9.0) */
+
+/* the switch of the tab "Pools": liquidity pools or vaults */
+.segmented.finder-modes {
+  margin: 0 0 12px;
+}
+
+.segmented.finder-modes button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 6px;
+  font-size: 15px;
+}
+
+.segmented.finder-modes button .small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.vault-list .token-avatar,
+.etf-list .token-avatar {
+  flex: none;
+}
+
+/* "Meine Vaults": the buttons under each vault */
+.wallet-token.my-vault {
+  grid-template-columns: auto 1fr auto;
+}
+
+.my-vault-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.wallet-vault {
+  cursor: pointer;
+}
+
+/* APY history of a pool or vault (DefiLlama): two small line charts, one measure each */
+.apy-history .history-periods {
+  margin-bottom: 10px;
+}
+
+.history-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+.history-chart {
+  margin: 8px 0 4px;
+}
+
+.history-title {
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.history-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.history-grid {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.history-axis {
+  fill: var(--faint);
+  font-size: 10px;
+}
+
+.history-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.history-cross {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.history-dot {
+  fill: var(--accent);
+  stroke: var(--card);
+  stroke-width: 2;
+}
+
+.history-readout {
+  min-height: 1.4em;
+}
+
+.llama-card .nav-icon .inline-logo {
+  width: 24px;
+  height: 24px;
+}
+
+/* ================================================================== pool finder, DEXes and swap (like KyberSwap) */
+
+/* ------------------------------------------------------------------ pool finder: controls */
+
+.pool-finder {
+  padding: 14px;
+}
+
+.finder-top {
+  align-items: stretch;
+}
+
+.search-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+}
+
+.search-box:focus-within {
+  border-color: var(--accent);
+}
+
+.search-box > .icon-svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
+
+.search-box input {
+  border: 0;
+  background: none;
+  padding: 12px 0;
+  min-width: 0;
+}
+
+.search-box input:focus {
+  outline: none;
+}
+
+.finder-top .finder-refresh {
+  border-radius: 14px;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tag-chip .icon-svg {
+  width: 15px;
+  height: 15px;
+}
+
+.tag-chip.active {
+  background: var(--good-soft);
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.tag-chip-gamble.active {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.tag-chip-favorites.active {
+  background: rgba(245, 197, 66, 0.14);
+  border-color: #f5c542;
+  color: #f5c542;
+}
+
+.finder-picks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.finder-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 10px;
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.finder-pick.chosen {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.finder-pick:focus-within {
+  border-color: var(--accent);
+}
+
+.finder-pick select {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 10px 0;
+  text-overflow: ellipsis;
+}
+
+.finder-pick select:focus {
+  outline: none;
+}
+
+.finder-pick > .icon-svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.finder-pick .inline-logo {
+  width: 20px;
+  height: 20px;
+}
+
+.sort-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.sort-bar .segmented.sorts {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sort-bar .segmented.sorts button {
+  flex: 1 0 auto;
+  padding: 4px 7px;
+}
+
+.sort-bar .segmented.sorts::-webkit-scrollbar {
+  display: none;
+}
+
+.segmented.sorts button {
+  flex: none;
+  padding: 4px 10px;
+}
+
+.sort-arrow {
+  margin-left: 4px;
+  color: var(--good);
+  font-weight: 800;
+}
+
+button.sort-direction {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
+button.sort-direction .icon-svg {
+  width: 15px;
+  height: 15px;
+  color: var(--good);
+}
+
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+.list-head .segmented.windows button {
+  padding: 4px 10px;
+}
+
+.window-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.window-pick .segmented.windows {
+  margin: 0;
+}
+
+.pool-count {
+  margin: 10px 0 0;
+}
+
+.pool-results .more-pools {
+  width: 100%;
+}
+
+.empty-list {
+  text-align: center;
+  padding: 18px 0;
+}
+
+/* ------------------------------------------------------------------ pool finder: one pool */
+
+.pool-list,
+.vault-list,
+.etf-list {
+  gap: 10px;
+}
+
+.vault-list,
+.etf-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pool-list .pool,
+.vault-list .vault,
+.etf-list .etf {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.pool-list .pool.gamble {
+  border-color: rgba(245, 185, 66, 0.35);
+}
+
+.pool-list .pool-head,
+.vault-list .pool-head,
+.etf-list .pool-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.pool-logos {
+  position: relative;
+  display: inline-flex;
+  padding-right: 3px;
+}
+
+.pool-logos .pool-chain {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--card2);
+  background: var(--card2);
+}
+
+.pool-list .pool-name,
+.vault-list .pool-name,
+.etf-list .pool-name {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: normal;
+}
+
+.pool-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+/* long pairs wrap instead of being cut */
+.pool-pair strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.2;
+}
+
+.pool-pair .fee-pill {
+  flex: none;
+  margin-left: 0;
+  vertical-align: baseline;
+}
+
+.pool-venue {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.pool-venue .inline-logo {
+  width: 15px;
+  height: 15px;
+}
+
+.pool-venue .inline-logo {
+  margin-top: 1px;
+}
+
+.pool-venue-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.pool-list .pool-apr,
+.vault-list .pool-apr,
+.etf-list .pool-apr {
+  text-align: right;
+}
+
+.pool-list .pool-apr strong,
+.vault-list .pool-apr strong,
+.etf-list .pool-apr strong {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+.pool-list .pool-apr .small,
+.vault-list .pool-apr .small,
+.etf-list .pool-apr .small {
+  font-size: 11px;
+}
+
+.pool-list .pool-actions .icon-button.star,
+.vault-list .pool-actions .icon-button.star,
+.etf-list .pool-actions .icon-button.star {
+  color: var(--muted);
+}
+
+.pool-list .pool-actions .icon-button.star.on,
+.vault-list .pool-actions .icon-button.star.on,
+.etf-list .pool-actions .icon-button.star.on {
+  color: #f5c542;
+  border-color: rgba(245, 197, 66, 0.45);
+}
+
+.apr-split {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.apr-bar {
+  display: flex;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--card3);
+}
+
+.apr-bar .fees {
+  background: var(--accent);
+}
+
+.apr-bar .rewards {
+  background: var(--good);
+}
+
+.apr-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  color: var(--muted);
+}
+
+.legend::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+
+.legend.fees::before {
+  background: var(--accent);
+}
+
+.legend.rewards::before {
+  background: var(--good);
+}
+
+.pool-list .pool-stats,
+.vault-list .pool-stats,
+.etf-list .pool-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 8px;
+  padding: 10px 12px;
+  background: var(--card);
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+.pool-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pool-stat-label {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pool-stat strong {
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pool-stat.earn strong {
+  color: var(--good);
+}
+
+/* a 30-day mean that does not count (far above the last days): shown struck through */
+.pool-stat.mean-off strong {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.pool-tags {
+  gap: 5px;
+}
+
+.pool-tags .badge {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.pool-list .pool-actions,
+.vault-list .pool-actions,
+.etf-list .pool-actions {
+  flex-wrap: nowrap;
+  justify-content: stretch;
+}
+
+.pool-list .pool-actions .small-button,
+.vault-list .pool-actions .small-button,
+.etf-list .pool-actions .small-button {
+  min-height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.pool-list .pool-actions .create-position,
+.pool-list .pool-actions .vault-deposit,
+.vault-list .pool-actions .create-position,
+.etf-list .pool-actions .create-position,
+.vault-list .pool-actions .vault-deposit,
+.etf-list .pool-actions .etf-buy {
+  flex: 1.5 1 0;
+  background: var(--good);
+  border-color: transparent;
+  color: #052417;
+  font-weight: 700;
+}
+
+.pool-list .pool-actions .open-pool,
+.vault-list .pool-actions .open-pool,
+.etf-list .pool-actions .open-pool {
+  flex: 1 1 0;
+}
+
+.pool-list .pool-actions .icon-only,
+.vault-list .pool-actions .icon-only,
+.etf-list .pool-actions .icon-only {
+  flex: none;
+  width: 40px;
+  padding: 0;
+}
+
+.pool-list .pool-actions .icon-svg,
+.vault-list .pool-actions .icon-svg,
+.etf-list .pool-actions .icon-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pool-foot {
+  display: block;
+}
+
+.pool-foot .link {
+  font-size: 12px;
+  padding: 0;
+}
+
+/* ------------------------------------------------------------------ DEXes: tiles and the chosen DEX */
+
+.dex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+/* a tile: the logo on the left, name and chains beside it */
+.dex-grid .dex-tile {
+  position: relative;
+  display: grid;
+  /* no column gap: the count column is empty on most tiles and would take the name's room */
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 0;
+  row-gap: 1px;
+  align-items: center;
+  min-height: 60px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  text-align: left;
+}
+
+.dex-grid .dex-tile.active {
+  border-color: var(--good);
+  background: linear-gradient(135deg, var(--good-soft), var(--card) 75%);
+}
+
+.dex-tile-logo,
+.dex-detail-logo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card2);
+  overflow: hidden;
+}
+
+.dex-tile-logo {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+}
+
+.dex-tile-logo .inline-logo {
+  width: 28px;
+  height: 28px;
+}
+
+.dex-tile-name {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  /* the whole name, on two lines if it must (never cut off) */
+  overflow-wrap: anywhere;
+}
+
+.dex-tile-sub {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* the own positions at this DEX: a pill on the right of the tile (not over the logo) */
+.dex-tile-count {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+  margin-left: 6px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--good);
+  color: #052417;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dex-letter {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.dex-detail-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.dex-detail-logo {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+}
+
+.dex-detail-logo .inline-logo {
+  width: 40px;
+  height: 40px;
+}
+
+.dex-detail-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dex-detail-name h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dex-detail-head .primary,
+.dex-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.dex-detail-head .icon-svg,
+.dex-actions .icon-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.dex-chains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 8px;
+}
+
+.chain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  background: var(--card2);
+  font-size: 12px;
+}
+
+.chain-chip .inline-logo {
+  width: 18px;
+  height: 18px;
+}
+
+.dex-features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.dex-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.dex-actions button {
+  flex: 1 1 auto;
+}
+
+/* ------------------------------------------------------------------ swap */
+
+.swap-card {
+  padding: 14px;
+}
+
+.swap-box {
+  padding: 12px 14px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.swap-box:focus-within {
+  border-color: var(--line-strong);
+}
+
+.swap-box-head,
+.swap-box-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.swap-box-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.swap-balance {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.swap-max {
+  min-height: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--good-soft);
+  color: var(--good);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.swap-box-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+}
+
+input.swap-amount {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font-size: 28px;
+  font-weight: 650;
+}
+
+input.swap-amount:focus {
+  outline: none;
+}
+
+.swap-out {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 28px;
+  font-weight: 650;
+  color: var(--faint);
+}
+
+.swap-out.quoted {
+  color: var(--text);
+}
+
+.swap-token {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 55%;
+  padding: 5px 10px 5px 5px;
+  border-radius: 999px;
+  background: var(--card3);
+}
+
+/* the select lies over the whole pill: a tap anywhere opens the list */
+.swap-token select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* the pill of the token to buy: a button over it opens the choice with the search, the select only keeps the value */
+.swap-token.picks select {
+  inset: auto;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.swap-pick {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.swap-token-logo {
+  display: inline-flex;
+}
+
+.swap-token-logo .token-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.swap-token-logo .token-avatar::before {
+  font-size: 12px;
+}
+
+.swap-token-symbol {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.swap-token > .icon-svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+
+.swap-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swap-chain .inline-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.swap-flip-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  margin: -12px 0;
+}
+
+button.swap-flip {
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+  border-radius: 13px;
+  border: 4px solid var(--card);
+  background: var(--card3);
+  color: var(--good);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+button.swap-flip .icon-svg {
+  width: 18px;
+  height: 18px;
+}
+
+.swap-custom {
+  margin-top: 10px;
+}
+
+.swap-route {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 2px 2px;
+  font-size: 13px;
+}
+
+.swap-route:empty {
+  display: none;
+}
+
+.swap-route-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.swap-route-row > :last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* pools with a gauge: the APR of a new position by the width of its range */
+.range-aprs {
+  padding: 10px 12px;
+  background: var(--card);
+  border-radius: 12px;
+}
+
+.range-aprs-head {
+  margin-bottom: 4px;
+}
+
+table.range-apr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+table.range-apr-table th {
+  padding: 0 0 4px 6px;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}
+
+table.range-apr-table td {
+  padding: 5px 0 5px 6px;
+  border-top: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+  color: var(--good);
+  font-weight: 600;
+}
+
+table.range-apr-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+  white-space: normal;
+}
+
+table.range-apr-table tbody th {
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  white-space: normal;
+}
+
+.range-aprs-note {
+  margin: 6px 0 0;
+}
+
+.create-apr {
+  color: var(--good);
+}
+
+/* the ways compared: name, what each brings, its gas */
+table.swap-quotes {
+  width: 100%;
+  margin-top: 2px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+table.swap-quotes th {
+  padding: 0 0 4px 10px;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: right;
+}
+
+table.swap-quotes td {
+  padding: 6px 0 6px 10px;
+  border-top: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+
+table.swap-quotes th:first-child,
+table.swap-quotes td:first-child {
+  padding-left: 0;
+  text-align: left;
+  white-space: normal;
+}
+
+.swap-quote td:first-child .icon-svg {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.swap-quote.best td {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.swap-quote.failed td {
+  color: var(--muted);
+}
+
+.swap-way-note {
+  margin: 0;
+}
+
+.swap-change {
+  color: var(--muted);
+}
+
+.swap-change.bad {
+  color: var(--bad);
+}
+
+.swap-change.warning {
+  color: var(--warn);
+}
+
+.swap-slippage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 2px;
+  font-size: 13px;
+}
+
+.swap-slippage select {
+  width: auto;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.swap-message:empty {
+  display: none;
+}
+
+.swap-card button.swap-next {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 6px;
+  border-radius: 14px;
+  background: var(--good);
+  color: #052417;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* ------------------------------------------------------------------ tab "Bots" */
+
+.bots-status {
+  background: linear-gradient(160deg, #18213a, var(--card) 70%);
+}
+
+.bots-status.halted {
+  border-color: rgba(255, 107, 107, 0.45);
+  background: linear-gradient(160deg, #2a1717, var(--card) 70%);
+}
+
+.bots-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bots-hero-icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.bots-status.halted .bots-hero-icon {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.bots-hero-icon .icon-svg {
+  width: 24px;
+  height: 24px;
+}
+
+.bots-hero-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bots-hero-text strong {
+  font-size: 17px;
+}
+
+.bots-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 6px;
+}
+
+.bots-stat {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+}
+
+.bots-stat strong {
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* overview: a proposal waits */
+.bots-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-color: rgba(91, 140, 255, 0.45);
+}
+
+.bots-notice > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.bots-proposals {
+  border-color: rgba(91, 140, 255, 0.45);
+  background: linear-gradient(160deg, #18213a, var(--card) 70%);
+}
+
+.bots-proposals h2 {
+  margin: 0 0 4px;
+}
+
+.bots-proposal + .bots-proposal {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.bots-proposal-title {
+  margin: 6px 0 4px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.bots-lines {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.bots-lines li {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+/* one bot */
+.bots-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.bots-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card2);
+  color: var(--accent);
+}
+
+.bots-icon .icon-svg {
+  width: 21px;
+  height: 21px;
+}
+
+.logo-line .bots-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+
+.logo-line .bots-icon .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bots-icon.kind-dca {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.bots-icon.kind-order {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.bots-icon.kind-gas {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.bots-icon.kind-yield {
+  background: rgba(167, 139, 250, 0.15);
+  color: #b6a0ff;
+}
+
+.bots-icon.kind-harvest {
+  background: rgba(244, 114, 182, 0.14);
+  color: #f58fc6;
+}
+
+.bots-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bots-title strong {
+  font-size: 16px;
+}
+
+.bots-title .small {
+  overflow-wrap: anywhere;
+}
+
+.switch.bots-switch {
+  padding: 0;
+}
+
+.bots-card.off .bots-head > :not(.bots-switch),
+.bots-card.off .bots-meta,
+.bots-card.off .bots-note {
+  opacity: 0.55;
+}
+
+.bots-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.bots-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 3px;
+  border-radius: 999px;
+  background: var(--card2);
+  font-size: 12px;
+}
+
+.bots-chain .inline-logo {
+  width: 18px;
+  height: 18px;
+}
+
+.bots-note {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.bots-note.done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.bots-note .icon-svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.bots-facts,
+.bots-error {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.bots-actions {
+  align-items: center;
+}
+
+.bots-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bots-actions .icon-svg {
+  width: 15px;
+  height: 15px;
+}
+
+.bots-actions > .small {
+  margin-left: auto;
+}
+
+.bots-history {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.bots-history li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.bots-history li:first-child {
+  border-top: 0;
+}
+
+.bots-history-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card2);
+  color: var(--muted);
+}
+
+.bots-history-icon .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bots-history li.ok .bots-history-icon {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.bots-history li.failed .bots-history-icon {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.bots-history-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-wrap: anywhere;
+}
+
+.bots-history button.icon-button {
+  width: 34px;
+  min-height: 34px;
+}
+
+/* new bots: one row each (name, short text, "Anlegen"), "So arbeitet er" folded under it */
+.bots-template-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.bots-template-row {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.bots-template-row:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.bots-template-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.bots-template-head .bots-title .small {
+  line-height: 1.35;
+}
+
+button.bots-template {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: center;
+}
+
+button.bots-template .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bots-fit {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: var(--good-soft);
+  color: var(--good);
+  line-height: 1.35;
+}
+
+.bots-fit .icon-svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+
+.bots-template-row details {
+  margin: 8px 0 0 52px;
+}
+
+.bots-guide-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 8px 0 2px;
+}
+
+.bots-guide-list dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.bots-guide-list dd {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.bots-guide {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+}
+
+/* one bot: "Stand", "Was er tut", limits of today */
+.bots-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.bots-note.done .bots-label {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.bots-note-text {
+  min-width: 0;
+}
+
+.bots-explain {
+  margin-top: 12px;
+}
+
+.bots-explain .bots-lines {
+  margin-top: 2px;
+  color: var(--text);
+}
+
+.bots-mode-text {
+  margin: 6px 0 0;
+}
+
+.bots-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 12px;
+}
+
+.bots-usage .row {
+  align-items: baseline;
+}
+
+.bots-usage .bots-label {
+  margin: 0;
+}
+
+.bots-usage-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--card3);
+  overflow: hidden;
+}
+
+.bots-usage-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.bots-limits-text {
+  margin: 10px 0 0;
+}
+
+.bots-icon.kind-guard {
+  background: rgba(45, 212, 191, 0.14);
+  color: #4fd8c4;
+}
+
+.alert.info {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.bots-order-hint .actions {
+  margin-top: 8px;
+}
+
+.bots-order-hint button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bots-order-hint .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bots-triggers button {
+  flex: 1;
+}
+
+/* a protected position: the line over its buttons */
+.position-guard {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(45, 212, 191, 0.12);
+  color: #7fe3d3;
+  overflow-wrap: anywhere;
+}
+
+.position-guard.off {
+  background: var(--card2);
+  color: var(--muted);
+}
+
+.position-guard .icon-svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+}
+
+.guard-position,
+.exit-position {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* the form of a bot */
+.bots-two {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+
+.bots-form-body .field,
+.bots-limits .field {
+  margin: 8px 0;
+}
+
+.bots-modes button {
+  flex: 1;
+}
+
+.bots-limits {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.bots-price-now {
+  margin: -4px 0 6px;
+}
+
+.bots-price-now:empty {
+  display: none;
+}
+
+.bots-chain-chips {
+  margin: 0;
+}
+
+.bots-chain-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bots-chain-chips .inline-logo {
+  width: 16px;
+  height: 16px;
+}
+
+/* ------------------------------------------------------------------ ETF finder (1.16.0) */
+
+/* many groups (pools: with metals, commodities and ETFs): one row that scrolls and fades at the edge */
+.segmented.groups.wide {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+}
+
+.segmented.groups.wide::-webkit-scrollbar {
+  display: none;
+}
+
+.segmented.groups.wide::after {
+  content: '';
+  flex: none;
+  width: 22px;
+}
+
+.segmented.groups.wide button {
+  flex: 1 0 auto;
+  padding: 6px 11px;
+  white-space: nowrap;
+}
+
+.etf-list .pool-actions .etf-pools {
+  flex: 1 1 0;
+}
+
+.etf-list .pool-venue-text {
+  white-space: normal;
+}
+
+/* the chains of a token: liquidity and its biggest pool */
+.etf-markets {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.etf-market {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  font-size: 13px;
+}
+
+.etf-market .inline-logo {
+  width: 18px;
+  height: 18px;
+}
+
+.etf-market-chain {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.etf-market-liq {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.etf-market-liq.good {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.etf-market-pool {
+  grid-column: 2 / 4;
+  justify-self: start;
+  font-size: 12px;
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+}
+
+/* an index token's basket: what one token holds */
+.etf-basket {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--card);
+  line-height: 1.45;
+}
+
+.etf-renamed {
+  margin: 0;
+}
+
+/* a token without any DEX pool on the chains of the app: where to get it instead */
+.etf-untraded {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.etf-untraded .icon-svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+
+/* the token's pools that earn, with "Im Bot anlegen" */
+.etf-yield {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(60, 207, 142, 0.25);
+  background: var(--good-soft);
+}
+
+.etf-yield-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--good);
+}
+
+.etf-yield-head .icon-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.etf-yield-head strong {
+  color: var(--text);
+}
+
+.etf-yield > p {
+  margin: 6px 0 0;
+}
+
+.etf-pool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* the pair gets the whole first line; the APR with its window and TVL below it, then the buttons */
+.etf-pool {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.etf-pool-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.etf-pool-main strong,
+.etf-pool-main .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.etf-pool-tag {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.etf-pool-apr {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+
+.etf-pool-apr strong {
+  font-size: 18px;
+}
+
+.etf-pool-actions {
+  grid-column: 1 / 3;
+  display: flex;
+  gap: 8px;
+}
+
+.etf-pool-actions .small-button {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.etf-pool-actions .small-button .icon-svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.etf-pool-actions .etf-create {
+  background: var(--good);
+  color: #06140d;
+}
+
+.etf-issuer > summary {
+  cursor: pointer;
+}
+
+.etf-issuer p {
+  margin: 6px 0 0;
+}
+
+.etf-world-note {
+  margin: 6px 0;
+}
+
+/* three switches of the tab "Pools" (pools, vaults, ETF) */
+.segmented.finder-modes button strong {
+  white-space: nowrap;
+}
+
+/* the choice of a token (swap): search, kinds, then the tokens with logo, name and balance or liquidity */
+.token-pick-kinds {
+  margin: 10px -18px 2px 0;
+}
+
+.token-pick-head {
+  margin: 16px 0 0;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.token-pick {
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.token-pick .nav-icon {
+  width: 36px;
+  height: 36px;
+  background: none;
+}
+
+.token-pick .token-avatar {
+  width: 36px;
+  height: 36px;
+}
+
+.token-pick .nav-main .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.token-pick-side {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--muted);
+}
+
+.token-pick-more {
+  margin: 2px 0 6px;
+}
+
+/* increase, decrease and claim: three equal buttons under the range of a position */
+.position-ops {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.position-ops .op {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--card2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.position-ops .op:active {
+  background: var(--card3);
+}
+
+.position-ops .op-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.position-ops .claim-position .op-icon {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.position-ops .decrease-position .op-icon {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.position-ops .op-icon .icon-svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* an increase, decrease or claim that waits (the end of the minimum stake time, say) */
+.position-request {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.payout-target select {
+  width: 100%;
+}
+
+.payout-note {
+  margin-top: 6px;
+}
+
+.penalty-choice .switch {
+  margin-top: 4px;
+}
+
+.decrease-estimate {
+  margin: 8px 0 4px;
+}
+
+.zap-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.zap-notice > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ web app (iPhone, iPad): start and lock */
+
+.web-boot {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: calc(18px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.web-boot h1.brand {
+  margin: 6px 0 4px;
+}
+
+.web-boot .card .field {
+  margin-top: 10px;
+}
+
+.web-boot .card .actions {
+  margin-top: 12px;
+}
+
+.web-boot .card .actions button {
+  flex: 1;
+}
+
+.web-passkey {
+  width: 100%;
+  margin: 10px 0 4px;
+}
+
+button.link.web-reset {
+  margin-top: 12px;
+}
+
+/* the lock after a while in the background covers the whole app */
+.overlay.web-lock {
+  z-index: 60;
+}
+
+.overlay.web-lock.full {
+  background: var(--bg);
+  align-items: center;
+}
+
+.overlay.web-lock.full .dialog {
+  border-radius: 22px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.overlay.web-lock.full .dialog::before {
+  display: none;
+}

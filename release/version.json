@@ -1,15 +1,14 @@
 {
-  "versionCode": 38,
-  "versionName": "1.18.0",
-  "apk": "aero-bot-1.18.0.apk",
-  "size": 2496975,
-  "sha256": "bd52c437a8a1988f88ea54a44adc29ab33784348ee3c50339fc16de55eea3608",
+  "versionCode": 39,
+  "versionName": "1.19.0",
+  "apk": "aero-bot-1.19.0.apk",
+  "size": 2509383,
+  "sha256": "48b09e41a545055b0706e03b3be8aabc1f33d860d155dce46d20fd644aa76037",
   "minSdk": 26,
   "notes": [
-    "Pool-Finder liest alle Pools mit Gauge von Aero und up. direkt von der Chain, auch kleine Pools, die DefiLlama nicht führt",
-    "APR je Range an jedem Gauge-Pool (±0,5 % bis ±10 %, gestaked und ohne Staken), mit Erklärung, warum aero.xyz höhere APR zeigt",
-    "Neuer DEX: up. auf der Robinhood Chain (UP-Rewards)",
-    "ETF-Reiter zeigt alle Token, auch ohne Liquidität (z. B. Europa), mit Hinweis, wo sie gehandelt werden",
-    "„Im Bot anlegen“ zeigt die erwartete APR"
+    "Position erhöhen, verringern und Erträge abholen, direkt an der Positionskarte",
+    "Zap: mit jedem Token des Wallets erhöhen; Auszahlungen tauscht die App automatisch in den Token deiner Wahl",
+    "Tauschen über Uniswap V4 auf der Robinhood Chain repariert",
+    "Neu: Conan Money für iPhone und iPad als Web-App (README, Abschnitt „iPhone und iPad“)"
   ]
 }
