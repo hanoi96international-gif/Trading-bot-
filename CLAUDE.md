@@ -50,6 +50,52 @@ Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten,
 16.12.2026): `claude/busy-mayer-5ci8vi`, `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`,
 `claude/laughing-lamport-dxvvam`, `claude/modest-hypatia-imx90o`.
 
+### In Arbeit: 1.17.0 auf `claude/sharp-lovelace-ipnhtz` (noch nicht released, Stand 16.12.2026 abends)
+
+Fertig auf dem Branch (alles committet und gepusht; Einzelheiten unten unter „Weitere Aufträge“):
+- **ETF-Katalog neu** (`scripts/rwa-katalog.mjs` → `src/rwa-data.ts`, 437 Token, 59 ab 10 Tsd. $ Liquidität):
+  - Arten `europe` und `index` (Gruppen Europa, auch UCITS über `RwaToken.ucits`, und Krypto-Körbe).
+  - Neue Emittenten `reserve`, `indexcoop`, `alongside`, `sosovalue`, `coinbase` (Aktien-Token „…c“ auf Base).
+  - `RwaToken.provider` (Fondsanbieter, 342 Token), `formerly` (ARKB → TBIT), `basket` (11 Körbe aus den Verträgen:
+    `totalAssets()` der Reserve-Folios, `getComponents()`/`getTotalComponentRealUnits()` der Index-Coop-Sets; Kurse
+    über DexScreener, Nachkommastellen aus dem Vertrag).
+  - Liquidität über **DexScreener** (`scripts/dexscreener.mjs`; GeckoTerminal ließ aus der Sandbox nur 2–3 Abfragen
+    pro Minute durch). CoinGecko drosselt stark: `cached()` versucht 12-mal im Minutenabstand.
+- **ETF-Reiter** (`src/app/rwa-ui.ts`): Karte mit „Pools mit Ertrag“ (`earningPools` in `pools.ts`, Daten über
+  `PoolFinder.poolsWith`), „Im Bot anlegen“, „Zum Pool“, Korb-Zeile, Anbieter; Chips „Mit Ertrag“ und „Krypto-Körbe“,
+  Sortierung APR, Auswahl „Fonds“. Pool-Finder-Gruppe „Krypto-Körbe“ (`PoolCategory` `index`).
+- **Swap:** Token-Liste (`scripts/token-liste.mjs` → `src/token-list-data.ts`, 727 Token auf 11 Chains, davon 117
+  auf der Robinhood Chain), Auswahl mit Suche (`tokenPicker`, Knopf „Ziel-Token wählen“), Weg über einen
+  Zwischen-Token (`bestTwoStep`, Hubs aus `PriceOracle.stableAddresses`), Wallet zeigt Token der Liste
+  (`LIST_LOOK_MS`, `remember`), Logos der Liste in `tokenAvatar`.
+- README (ETF-Abschnitt, Tauschen, „Für Entwickler“) aktualisiert.
+
+Geprüft: `npm test` (249) und `tsc` grün; `npm run e2e:uniswap-v4` grün, neu in V5 „ETH → USDC → TKN in zwei
+Schritten“. **Offen vor dem Release:**
+1. `npm run test:app` lief zuletzt nach einer Korrektur neu (vorher scheiterte nur `getByLabel('Zu')` an meinem Knopf,
+   der jetzt „Ziel-Token wählen“ heißt). Neue Prüfungen: Token-Auswahl im Swap (`18b-token-auswahl`), Pools mit
+   Ertrag bei PAXG und Chip „Mit Ertrag“ (`13f-etf-ertrag`), Europa, Krypto-Körbe (`13g-etf-koerbe`), Fonds iShares,
+   Suche „arkb“ → TBIT.
+2. Token-Liste neu erzeugen, wenn CoinGecko wieder antwortet: Sie bekommt zusätzlich die Kategorien
+   `wrapped-tokens`, `bridged-weth`, `bridged-wbtc`, `bridged-usdc`, `bridged-usdt`, `bridged-dai` (WETH, WBTC, cbBTC,
+   gebrückte Stablecoins fehlten, weil CoinGeckos Rangliste sie auslässt; in der Auswahl stehen sie bisher über
+   `knownTokens`). Aufruf: `NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs <cache-ordner>`; der Lauf am 16.12.
+   scheiterte an CoinGeckos 429 bei `bridged-usdc`. Nachkommastellen sind meist unbekannt (-1), die App liest sie.
+3. Version 1.17.0 (versionCode 37), `assembleRelease`/`lintRelease`, Zertifikat, `release.mjs`, Push auf main.
+4. Danach Aufgabe „Position erhöhen, verringern, Claim“ (unten), geplant als eigenes Release.
+
+**Frage des Nutzers** (mit Foto seines Broker-Depots; Beträge privat): „Ist der ai etf und die anderen 21shares etf
+etc implementiert?“ Ergebnis der Suche im Katalog und in CoinGeckos Liste (16.12.2026):
+- Den **iShares AI Infrastructure UCITS** gibt es nicht als Token. Im Katalog (Gruppe Branchen) stehen ähnliche: die
+  Reserve-Körbe BUILDOUT (AI Infrastructure DTF, BNB Chain, rund 150 Tsd. $ Liquidität: AMD, NVDA, INTC, AMAT, GLW, BE),
+  POWER, PHOTON, NEOCLOUD, ROBOTS; ohne Liquidität AIQ (Global X, Ondo/Anchored), ARTYB (iShares Future AI & Tech,
+  bStocks), rAIPO (Defiance AI & Power Infrastructure), DTCRon, BOTZ; Halbleiter SOXX (Robinhood, etwa 14 Tsd. $).
+- **Quantum Computing:** Einen VanEck-Quantum-ETF gibt es nicht als Token; Defiance Quantum (QTUMon, aQTUM) ohne
+  Liquidität. Die Aktie Quantum Computing Inc. (QUBT) gibt es auf der Robinhood Chain (in der Token-Liste des Swaps).
+- **MSCI World:** weiterhin kein handelbarer Token (siehe unten).
+- **21Shares:** On-chain nur TBIT (früher ARKB, von Dinari, ohne DEX-Liquidität). Weitere 21Shares-ETFs oder -ETPs
+  führt CoinGecko auf den Chains der App nicht.
+
 ### Als Nächstes: Index-Token und ETFs mit APR (geplant als 1.17.0)
 
 Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
@@ -197,9 +243,10 @@ Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
 
 **Umgebung:** Die persönliche Umgebung „Trading-bot-“ (Id über `get_environment`; die Ids früherer Übergaben
 stimmen nicht mehr). Am 16.12.2026 (Beginn der Arbeit an 1.17.0) fehlten dort CoinGecko und die RPCs; ergänzt wurden
-api.coingecko.com, bsc-rpc.publicnode.com, ethereum-rpc.publicnode.com, arb1.arbitrum.io und pancake.xyz. Sie erlaubt
-damit zusätzlich zu den Paket-Registries, GitHub und Googles Hosts:
-- dl.google.com, yields.llama.fi, api.coingecko.com, api.geckoterminal.com, icons.llamao.fi
+api.coingecko.com, bsc-rpc.publicnode.com, ethereum-rpc.publicnode.com, arb1.arbitrum.io, pancake.xyz und (auf Frage
+des Nutzers „Was ist mit dexscreener? Ist das schneller?“) api.dexscreener.com. Sie erlaubt damit zusätzlich zu den
+Paket-Registries, GitHub und Googles Hosts:
+- dl.google.com, yields.llama.fi, api.coingecko.com, api.geckoterminal.com, api.dexscreener.com, icons.llamao.fi
 - earn-service.kyberswap.com, aggregator-api.kyberswap.com, api.merkl.xyz, api.paraswap.io, api.gopluslabs.io
 - RPCs: mainnet.base.org, ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com
 - pancake.xyz

@@ -138,8 +138,9 @@ const RENAMED = {
 async function cached(name, url, waitMs, init) {
   const file = join(CACHE, name);
   if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
-  for (let attempt = 0; attempt < 6; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, attempt ? 30_000 : waitMs));
+  // CoinGecko answers 429 for minutes once it throttles: up to 12 tries, a minute apart
+  for (let attempt = 0; attempt < 12; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, attempt ? 60_000 : waitMs));
     const response = await fetch(url, { headers: { accept: 'application/json' }, ...init });
     if (response.status === 429 || response.status >= 500) {
       console.error(`${response.status} ${url}, warte …`);

@@ -1766,7 +1766,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.match(await dialog.locator('.swap-box.pay .swap-usd').innerText(), /^≈ 30,00 \$$/);
   await shot('18a-swap');
   // the choice of the token to buy: the wallet's tokens first, then the token list of the chain, with a search
-  await dialog.getByRole('button', { name: 'Token zum Kaufen wählen' }).click();
+  await dialog.getByRole('button', { name: 'Ziel-Token wählen' }).click();
   const picker = page.locator('.dialog.picker');
   await picker.waitFor();
   const pickerText = await picker.innerText();

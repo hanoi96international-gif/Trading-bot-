@@ -2380,7 +2380,7 @@ export class AppUi {
         },
       });
     };
-    const pickButton = h('button', { type: 'button', class: 'swap-pick', 'aria-label': 'Token zum Kaufen wählen', onclick: pickTarget });
+    const pickButton = h('button', { type: 'button', class: 'swap-pick', 'aria-label': 'Ziel-Token wählen', onclick: pickTarget });
     const fillTargets = () => {
       const token = chosen();
       const chainId = token.chainId;
