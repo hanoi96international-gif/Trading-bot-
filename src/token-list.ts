@@ -9,7 +9,7 @@ export { TOKEN_LIST_DATE };
 
 export type ListedKind = 'stable' | 'crypto' | 'stock' | 'fund' | 'metal' | 'commodity';
 
-/** [address, symbol, name, decimals, kind, issuer, logo, liquidity in dollars], as the script writes them. */
+/** [address, symbol, name, decimals (-1: unknown), kind, issuer, logo, liquidity in dollars], as the script writes them. */
 export type ListedTokenRow = readonly [string, string, string, number, ListedKind, string, string, number];
 
 export interface ListedToken {
@@ -18,7 +18,8 @@ export interface ListedToken {
   address: string;
   symbol: string;
   name: string;
-  decimals: number;
+  /** Decimals of the token, where the list knows them (the app reads them from the contract anyway). */
+  decimals?: number;
   kind: ListedKind;
   /** Who issues a tokenized stock or fund ("robinhood", "xstocks" …); empty for coins. */
   issuer: string;
@@ -70,7 +71,7 @@ function chainList(chainId: string): { list: ListedToken[]; byAddress: Map<strin
         address: getAddress(address),
         symbol,
         name,
-        decimals,
+        ...(decimals >= 0 ? { decimals } : {}),
         kind,
         issuer,
         ...(logo ? { logoUrl: `https://coin-images.coingecko.com/coins/images/${logo}` } : {}),

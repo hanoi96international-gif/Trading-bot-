@@ -2,25 +2,28 @@
 // the wallet's balances. Taken are the 500 largest coins by market value, dollar and euro stablecoins, and the
 // tokenized stocks, funds, metals and commodities of the issuers CoinGecko lists (Robinhood, xStocks, Ondo, bStocks,
 // Anchored, Dinari, Reality …), each with its contract on the chain as CoinGecko names it (tokens with the same name
-// at other addresses are fakes and stay out). A token is kept where GeckoTerminal finds liquidity for it on DEXes; on
-// chains without an aggregator of the app (Robinhood Chain, Ink, Arc) only the liquidity in pools of DEXes the app
-// swaps in directly counts.
+// at other addresses are fakes and stay out). A token is kept where DexScreener finds liquidity for it on DEXes
+// (scripts/dexscreener.mjs); on chains without an aggregator of the app (Robinhood Chain, Ink, Arc) only the liquidity
+// in pools of DEXes the app swaps in directly counts (Uniswap V3 and V4, Aero).
 //
 //   NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs [cache-folder]
 //
-// Needs api.coingecko.com and api.geckoterminal.com. Both limit the requests a minute: the script waits between them
-// and keeps every answer in the cache folder (default: a temporary folder), so a second run reads them from there
-// (delete the folder for fresh data). It shares the folder's CoinGecko answers with scripts/rwa-katalog.mjs.
+// Needs api.coingecko.com, api.dexscreener.com and the RPCs for the decimals. CoinGecko allows only a few requests a
+// minute: the script waits between them and keeps every answer in the cache folder (default: a temporary folder), so
+// a second run reads them from there (delete the folder for fresh data). It shares the folder with
+// scripts/rwa-katalog.mjs.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Interface } from 'ethers';
+import { appDex, dexscreenerTokens } from './dexscreener.mjs';
 
 const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
 mkdirSync(CACHE, { recursive: true });
 const OUT = new URL('../src/token-list-data.ts', import.meta.url);
 
-/** CoinGecko's platform ids -> chain id of the app, and GeckoTerminal's network of each. */
+/** CoinGecko's platform ids -> chain id of the app. */
 const CHAINS = {
   ethereum: { chainId: '1', network: 'eth' },
   base: { chainId: '8453', network: 'base' },
@@ -35,15 +38,8 @@ const CHAINS = {
   arc: { chainId: '5042', network: 'arc' },
 };
 
-/**
- * Networks where the app swaps only in its own pools (no aggregator there): GeckoTerminal's ids of the DEXes it
- * swaps in (Aero, Uniswap V3 and V4).
- */
-const DIRECT_ONLY = {
-  robinhood: /^(aero-slipstream|uniswap-v3|uniswap-v4)-robinhood$/,
-  ink: /^(aero|velodrome|uniswap)/,
-  arc: /^(aero|uniswap)/,
-};
+/** Chains where the app swaps only in its own pools (no aggregator there): only their liquidity counts. */
+const DIRECT_ONLY_CHAINS = new Set(['4663', '57073', '5042']);
 
 /** The largest coins by market value: 250 a page. */
 const MARKET_PAGES = 2;
@@ -175,47 +171,52 @@ for (const coin of coins.values()) {
 }
 console.log(`${coins.size} Coins, ${candidates.size} Verträge auf den Chains der App`);
 
-// ------------------------------------------------------------------ liquidity on DEXes (GeckoTerminal)
+// ------------------------------------------------------------------ liquidity on DEXes (DexScreener)
 
-const byNetwork = new Map();
-for (const entry of candidates.values()) byNetwork.set(entry.chain.network, [...(byNetwork.get(entry.chain.network) ?? []), entry.address]);
-const market = new Map();
-for (const [network, addresses] of byNetwork) {
-  const unique = [...new Set(addresses)].sort();
-  for (let start = 0; start < unique.length; start += 30) {
-    const part = unique.slice(start, start + 30);
-    const hash = createHash('sha1').update(part.join(',')).digest('hex').slice(0, 12);
-    const body = await cached(
-      `tl-gt-${network}-${hash}.json`,
-      `https://api.geckoterminal.com/api/v2/networks/${network}/tokens/multi/${part.join(',')}?include=top_pools`,
-      6_000,
-    );
-    const pools = new Map((body.included ?? []).map((pool) => [pool.id, pool]));
-    for (const token of body.data ?? []) {
-      const a = token.attributes;
-      const top = (token.relationships?.top_pools?.data ?? []).map((ref) => pools.get(ref.id)).filter(Boolean);
-      const direct = DIRECT_ONLY[network];
-      const liquidity = direct
-        ? top.filter((pool) => direct.test(pool.relationships?.dex?.data?.id ?? '')).reduce((sum, pool) => sum + (Number(pool.attributes?.reserve_in_usd) || 0), 0)
-        : Number(a.total_reserve_in_usd) || 0;
-      market.set(`${network}:${a.address.toLowerCase()}`, {
-        symbol: a.symbol,
-        name: a.name,
-        decimals: Number.isInteger(a.decimals) ? a.decimals : undefined,
-        liquidity,
-      });
-    }
-    process.stdout.write('.');
+/** Decimals from the token's contract, where the script has an RPC of the chain (else the app reads them itself). */
+const RPCS = {
+  8453: 'https://mainnet.base.org',
+  1: 'https://ethereum-rpc.publicnode.com',
+  56: 'https://bsc-rpc.publicnode.com',
+  42161: 'https://arb1.arbitrum.io/rpc',
+};
+const ERC20 = new Interface(['function decimals() view returns (uint8)']);
+async function decimalsOf(chainId, address) {
+  if (!RPCS[chainId]) return undefined;
+  try {
+    const data = ERC20.encodeFunctionData('decimals');
+    const body = await cached(`rpc-${chainId}-${createHash('sha1').update(`${address}:${data}`).digest('hex').slice(0, 12)}.json`, RPCS[chainId], 100, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: address, data }, 'latest'] }),
+    });
+    return typeof body.result === 'string' && body.result.length > 2 ? Number(ERC20.decodeFunctionResult('decimals', body.result)[0]) : undefined;
+  } catch {
+    return undefined;
   }
+}
+
+const byChain = new Map();
+for (const entry of candidates.values()) byChain.set(entry.chain.chainId, [...(byChain.get(entry.chain.chainId) ?? []), entry.address]);
+const market = new Map();
+for (const [chainId, addresses] of byChain) {
+  const directOnly = DIRECT_ONLY_CHAINS.has(chainId);
+  const tokens = await dexscreenerTokens(cached, chainId, addresses, directOnly ? appDex : undefined, Math.min(...Object.values(MIN_LIQUIDITY)) / 5);
+  for (const [address, token] of tokens) {
+    market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: directOnly ? token.directLiquidity : token.liquidity });
+  }
+  process.stdout.write(`${chainId} `);
 }
 console.log('');
 
 // ------------------------------------------------------------------ write
 
-const byChain = {};
-for (const [key, { coin, kind, chain, address }] of candidates) {
-  const live = market.get(key);
-  if (!live || live.decimals === undefined || live.liquidity < MIN_LIQUIDITY[kind]) continue;
+const rowsByChain = {};
+for (const { coin, kind, chain, address } of candidates.values()) {
+  const live = market.get(`${chain.chainId}:${address}`);
+  if (!live || live.liquidity < MIN_LIQUIDITY[kind]) continue;
+  // -1: the app reads the decimals from the contract
+  const decimals = (await decimalsOf(chain.chainId, address)) ?? -1;
   // the symbol as the contract writes it ("NVDAon"); CoinGecko has small letters
   const symbol = live.symbol && live.symbol.toLowerCase() === coin.symbol.toLowerCase() ? live.symbol : coin.symbol.toUpperCase();
   const image = /\/coins\/images\/(\d+\/)(?:thumb|small|large)\/([^?]+)/.exec(coin.image ?? '');
@@ -223,31 +224,31 @@ for (const [key, { coin, kind, chain, address }] of candidates) {
     address,
     symbol.replace(/\s+/g, ' ').trim(),
     shortName(coin.name) || symbol,
-    live.decimals,
+    decimals,
     kind,
     issuerOf(coin, kind),
     image ? `${image[1]}small/${image[2]}` : '',
     Math.round(live.liquidity),
   ];
-  (byChain[chain.chainId] ??= []).push(row);
+  (rowsByChain[chain.chainId] ??= []).push(row);
 }
-for (const rows of Object.values(byChain)) rows.sort((a, b) => b[7] - a[7] || a[1].localeCompare(b[1]));
+for (const rows of Object.values(rowsByChain)) rows.sort((a, b) => b[7] - a[7] || a[1].localeCompare(b[1]));
 
 const today = new Date().toISOString().slice(0, 10);
-const chainIds = Object.keys(byChain).sort((a, b) => Number(a) - Number(b));
+const chainIds = Object.keys(rowsByChain).sort((a, b) => Number(a) - Number(b));
 writeFileSync(
   OUT,
   `// Generated by scripts/token-liste.mjs on ${today} from CoinGecko (coins, addresses, logos) and GeckoTerminal\n` +
     `// (liquidity on DEXes, decimals). Do not edit by hand: run the script again.\n` +
     `import type { ListedTokenRow } from './token-list.ts';\n\n` +
     `export const TOKEN_LIST_DATE = '${today}';\n\n` +
-    `/** Per chain: [address, symbol, name, decimals, kind, issuer, logo, liquidity in dollars], the most liquid first. */\n` +
+    `/** Per chain: [address, symbol, name, decimals (-1: unknown), kind, issuer, logo, liquidity in dollars], most liquid first. */\n` +
     `export const TOKEN_LIST: Readonly<Record<string, readonly ListedTokenRow[]>> = {\n` +
-    chainIds.map((chainId) => `  '${chainId}': [\n${byChain[chainId].map((row) => `    ${JSON.stringify(row)},`).join('\n')}\n  ],`).join('\n') +
+    chainIds.map((chainId) => `  '${chainId}': [\n${rowsByChain[chainId].map((row) => `    ${JSON.stringify(row)},`).join('\n')}\n  ],`).join('\n') +
     `\n};\n`,
 );
 for (const chainId of chainIds) {
   const kinds = {};
-  for (const row of byChain[chainId]) kinds[row[4]] = (kinds[row[4]] ?? 0) + 1;
-  console.log(`${chainId}: ${byChain[chainId].length} Token (${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')})`);
+  for (const row of rowsByChain[chainId]) kinds[row[4]] = (kinds[row[4]] ?? 0) + 1;
+  console.log(`${chainId}: ${rowsByChain[chainId].length} Token (${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')})`);
 }

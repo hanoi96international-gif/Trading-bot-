@@ -49,7 +49,7 @@ test('the generated token list: real addresses, every kind named, the most liqui
       assert.match(entry.address, /^0x[0-9a-fA-F]{40}$/);
       assert.ok(!seen.has(entry.address), `${entry.symbol} doppelt auf ${chainId}`);
       seen.add(entry.address);
-      assert.ok(Number.isInteger(entry.decimals) && entry.decimals >= 0 && entry.decimals <= 36);
+      assert.ok(entry.decimals === undefined || (Number.isInteger(entry.decimals) && entry.decimals >= 0 && entry.decimals <= 36));
       assert.ok(LISTED_KINDS.includes(entry.kind));
       if (index) assert.ok(tokens[index - 1]!.liquidityUsd >= entry.liquidityUsd);
       assert.equal(listedToken(chainId, entry.address.toLowerCase()), entry);

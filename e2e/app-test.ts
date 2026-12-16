@@ -1197,7 +1197,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await old.count(), 0, 'altes Aerodrome-Slipstream: nicht gezeigt (der Bot kann dort nicht einzahlen)');
   // groups
   const groups = finder.locator('.segmented.groups button');
-  assert.deepEqual(await groups.allInnerTexts(), ['Alle', 'BTC', 'ETH', 'XRP', 'Stables', 'Edelmetalle', 'Rohstoffe', 'ETFs']);
+  assert.deepEqual(await groups.allInnerTexts(), ['Alle', 'BTC', 'ETH', 'XRP', 'Stables', 'Edelmetalle', 'Rohstoffe', 'Krypto-Körbe', 'ETFs']);
   // the app draws the page anew every few seconds: a row swiped sideways and an opened section stay as they were, and
   // while a finger is on the screen no drawing comes (it would end the swipe); before, the row jumped back at once
   {
@@ -1765,6 +1765,19 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.ok(outDollars > 25 && outDollars < 35, outUsd);
   assert.match(await dialog.locator('.swap-box.pay .swap-usd').innerText(), /^≈ 30,00 \$$/);
   await shot('18a-swap');
+  // the choice of the token to buy: the wallet's tokens first, then the token list of the chain, with a search
+  await dialog.getByRole('button', { name: 'Token zum Kaufen wählen' }).click();
+  const picker = page.locator('.dialog.picker');
+  await picker.waitFor();
+  const pickerText = await picker.innerText();
+  for (const part of ['Token auf Base', 'Im Wallet und bekannt', 'Stablecoins', 'Krypto']) assert.ok(pickerText.includes(part), `Token-Auswahl: ${part}\n${pickerText.slice(0, 400)}`);
+  await shot('18b-token-auswahl');
+  await picker.getByLabel('Token suchen').fill('weth');
+  await until('Suche nach WETH', async () => (await picker.locator('.token-pick').first().getAttribute('aria-label')) === 'WETH wählen');
+  await picker.locator('.token-pick').first().click();
+  await picker.waitFor({ state: 'detached' });
+  assert.equal(await dialog.getByLabel('Zu').inputValue(), wethAddress, 'WETH der Wallet gewählt');
+  assert.equal(await dialog.getByLabel('Betrag', { exact: true }).inputValue(), '30', 'die Auswahl lässt das Formular stehen');
   await dialog.getByRole('button', { name: 'Tauschen', exact: true }).click();
   const swapBox = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
   await swapBox.waitFor();
@@ -2085,6 +2098,19 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   await until('Kurs von PAXG', async () => (await etfs.first().innerText()).includes('3.628,56'), 60);
   const paxg = await etfs.first().innerText();
   for (const part of ['PAXG', 'PAX Gold', 'Gold', 'Paxos', 'Ethereum', 'PAXG / XAUt']) assert.ok(paxg.includes(part), `PAXG-Karte: ${part}\n${paxg}`);
+  // the pools that earn: GeckoTerminal's pool PAXG/XAUt (Uniswap V3 on Ethereum), with its APR and "Im Bot anlegen"
+  const paxgPools = etfs.first().locator('.etf-pool');
+  await until('Pool mit Ertrag bei PAXG', async () => (await paxgPools.count()) >= 1, 30);
+  const paxgPool = await paxgPools.first().innerText();
+  assert.ok(paxgPool.includes('PAXG/XAUt') && /\d+,\d+\s%/.test(paxgPool) && paxgPool.includes('Im Bot anlegen'), paxgPool);
+  // "Mit Ertrag": only tokens with such a pool (PAXG and XAUt share it)
+  await page.getByRole('button', { name: 'Nur mit Pool, der Ertrag bringt' }).click();
+  await until('nur mit Ertrag', async () => {
+    const withPool = await etfs.evaluateAll((items) => items.map((item) => item.querySelector('.etf-pool') !== null));
+    return withPool.length >= 1 && withPool.every(Boolean);
+  });
+  await shot('13f-etf-ertrag');
+  await page.getByRole('button', { name: 'Nur mit Pool, der Ertrag bringt' }).click();
   const multi = apiCalls.slice(callsBefore).filter((call) => call.url.includes('/tokens/multi/'));
   assert.ok(multi.length >= 1 && multi.length <= 15, `${multi.length} Abfragen bei GeckoTerminal`);
   assert.ok(multi.every((call) => call.url.split('/tokens/multi/')[1]!.split('?')[0]!.split(',').length <= 30));
@@ -2101,6 +2127,29 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   assert.match(await page.locator('.etf-world-note').innerText(), /MSCI World/);
   await page.getByRole('button', { name: 'Nur handelbare' }).click();
   await until('VTx ohne Filter', async () => (await page.locator('ol.etf-list').innerText()).includes('VTx'));
+  await page.getByRole('button', { name: 'Nur handelbare' }).click();
+  // Europe (also the UCITS funds), the baskets of coins with what they hold, the fund's provider, an old ticker
+  await etfGroups.getByRole('button', { name: 'Europa', exact: true }).click();
+  await page.getByRole('button', { name: 'Nur handelbare' }).click();
+  await until('Europa', async () => (await page.locator('ol.etf-list > li.etf .fee-pill').allInnerTexts()).includes('Europa'));
+  await etfGroups.getByRole('button', { name: 'Krypto-Körbe', exact: true }).click();
+  await until('Körbe', async () => (await page.locator('ol.etf-list > li.etf .etf-basket').count()) >= 1);
+  assert.match(await page.locator('ol.etf-list > li.etf .etf-basket').first().innerText(), /^Korb: \S+ \d+(,\d)? %/);
+  await shot('13g-etf-koerbe');
+  await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();
+  await page.getByLabel('Fonds').selectOption('iShares');
+  await until('nur iShares', async () => {
+    const texts = await etfs.allInnerTexts();
+    return texts.length >= 1 && texts.every((text) => text.includes('iShares'));
+  });
+  await page.getByLabel('Fonds').selectOption('');
+  await page.getByLabel('ETFs suchen').fill('arkb');
+  await until('ARKB heißt TBIT', async () => {
+    const text = await page.locator('ol.etf-list').innerText().catch(() => '');
+    return text.includes('TBIT') && text.includes('21Shares') && text.includes('Früher ARKB');
+  });
+  await page.getByLabel('ETFs suchen').fill('');
+  await page.getByLabel('ETFs suchen').press('Enter');
   await page.getByRole('button', { name: 'Nur handelbare' }).click();
   // search: S&P 500
   await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();

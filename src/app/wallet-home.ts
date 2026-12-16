@@ -176,8 +176,8 @@ export class WalletHome {
         const amount = listedAmounts[index];
         if (!amount) return undefined;
         const meta = await this.token(chainId, entry.address).catch(() => undefined);
-        if (meta === null) return undefined;
-        const { symbol, decimals } = meta ?? entry;
+        if (meta === null || (meta === undefined && entry.decimals === undefined)) return undefined;
+        const { symbol, decimals } = meta ?? { symbol: entry.symbol, decimals: entry.decimals! };
         const price = oracle ? await oracle.usd(entry.address).catch(() => undefined) : undefined;
         const token: WalletToken = { chainId, address: entry.address, symbol, decimals, amount };
         if (price !== undefined) token.usd = Number(formatUnits(amount, decimals)) * price;

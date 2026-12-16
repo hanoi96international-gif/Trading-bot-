@@ -1,20 +1,20 @@
 // Writes src/rwa-data.ts: tokenized ETFs, index tokens (baskets of coins or stocks), precious metals and commodities
 // on the chains of the app, with their contract addresses and a snapshot of their liquidity on DEXes. Sources:
-// CoinGecko's categories (with the addresses of each coin on every chain), GeckoTerminal (price, liquidity and volume
-// of the tokens on DEXes) and the index tokens' own contracts (what their basket holds: Reserve's folios, Index
-// Coop's sets), read over public RPCs.
+// CoinGecko's categories (with the addresses of each coin on every chain), DexScreener (price, liquidity and volume
+// of the tokens on DEXes, scripts/dexscreener.mjs) and the index tokens' own contracts (what their basket holds:
+// Reserve's folios, Index Coop's sets), read over public RPCs.
 //
 //   NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs [cache-folder]
 //
-// Needs api.coingecko.com, api.geckoterminal.com and the RPCs below. CoinGecko and GeckoTerminal limit the requests a
-// minute: the script waits between them and keeps every answer in the cache folder (default: a temporary folder),
-// so a second run reads them from there (delete the folder for fresh data). scripts/token-liste.mjs shares the
-// folder's CoinGecko answers.
+// Needs api.coingecko.com, api.dexscreener.com and the RPCs below. CoinGecko allows only a few requests a minute: the
+// script waits between them and keeps every answer in the cache folder (default: a temporary folder), so a second run
+// reads them from there (delete the folder for fresh data). scripts/token-liste.mjs shares the folder's answers.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Interface } from 'ethers';
+import { dexscreenerTokens } from './dexscreener.mjs';
 
 const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
 mkdirSync(CACHE, { recursive: true });
@@ -179,7 +179,14 @@ const found = (coin, id) => {
 };
 for (const id of CATEGORIES) for (const coin of await category(id)) found(coin, id);
 for (const id of ISSUER_CATEGORIES) for (const coin of await category(id)) if (FUND.test(coin.name) && !coins.has(coin.id)) found(coin, id);
-for (const id of INDEX_CATEGORIES) for (const coin of await category(id)) if (!NOT_INDEX.test(coin.id) && (INDEX[coin.id] || id === 'index-coin')) found(coin, 'index');
+/** Of CoinGecko's index category only what is a basket by its name (it also holds platform tokens like SOSO). */
+const BASKET_NAME = /\b(index|dtf|basket)\b|\.ssi$/i;
+for (const id of INDEX_CATEGORIES) {
+  for (const coin of await category(id)) {
+    if (NOT_INDEX.test(coin.id)) continue;
+    if (INDEX[coin.id] || (id === 'index-coin' && (BASKET_NAME.test(coin.name) || /\.ssi$/i.test(coin.symbol)))) found(coin, 'index');
+  }
+}
 const extraIds = [...new Set([...EXTRA_IDS, ...Object.keys(INDEX)])].filter((id) => !coins.has(id));
 if (extraIds.length) {
   const list = await cached(
@@ -321,9 +328,9 @@ const PROVIDER_NAMES = [
   [/tema /i, 'Tema'],
 ];
 const TICKER_PROVIDERS = {
-  SPDR: 'SPY SPYM SPLG GLD GLDM DIA MDY XLK XLF XLE XLV XLY XLP XLI XLB XLU XLRE XLC SPDW SPEM KRE XBI XOP XME FEZ BIL SPMO',
+  SPDR: 'SPY SPYM SPLG GLD GLDM DIA MDY XLK XLF XLE XLV XLY XLP XLI XLB XLU XLRE XLC SPDW SPEM KRE XBI XOP XME FEZ BIL SPMO ZPR1',
   iShares:
-    'IVV IWM IWB IWF IWD IJH IJR EFA IEFA IEMG EEM EWJ EWY EWT EWZ EWG EWU EWQ EWI EWP EWL EWN EWD EZU IEV IEUR INDA MCHI FXI SLV IAU IBIT ETHA TLT IEF SHY AGG TIP LQD HYG SGOV SHV ITOT URTH ACWI IOO USMV MTUM QUAL OEF DGRO CSPX IB01 IBTA ERNA ERNX',
+    'IVV IWM IWB IWF IWD IJH IJR EFA IEFA IEMG EEM EWJ EWY EWT EWZ EWG EWU EWQ EWI EWP EWL EWN EWD EZU IEV IEUR INDA MCHI FXI SLV IAU IBIT ETHA TLT IEF SHY AGG TIP LQD HYG SGOV SHV ITOT URTH ACWI IOO USMV MTUM QUAL OEF DGRO CSPX IB01 IBTA ERNA ERNX HIGH CSBGC3',
   Vanguard: 'VOO VTI VT VEA VWO VXUS VGK VUG VTV VIG BND VB VO VYM VNQ',
   Invesco: 'QQQ QQQM RSP DBC PDBC',
   Schwab: 'SCHB SCHX SCHD',
@@ -338,6 +345,8 @@ const TICKER_PROVIDERS = {
   'T. Rowe Price': 'TTEQ',
   KraneShares: 'KWEB KSTR',
   WisdomTree: 'HEDJ',
+  // UCITS funds of Backed's tokens
+  Amundi: 'C3M',
 };
 const TICKER_PROVIDER = new Map(
   Object.entries(TICKER_PROVIDERS).flatMap(([provider, list]) => list.split(' ').map((ticker) => [ticker, provider])),
@@ -378,43 +387,21 @@ for (const coin of coins.values()) {
   entries.push({ coin, issuer, kind, ticker, name, formerly, provider, ucits, chains });
 }
 
-// ------------------------------------------------------------------ liquidity on DEXes (GeckoTerminal)
+// ------------------------------------------------------------------ liquidity on DEXes (DexScreener)
 
-/** GeckoTerminal's tokens of one network, 30 a request: price, liquidity, volume, decimals. */
-async function geckoTokens(network, addresses) {
-  const out = new Map();
-  const unique = [...new Set(addresses.map((address) => address.toLowerCase()))].sort();
-  for (let start = 0; start < unique.length; start += 30) {
-    const part = unique.slice(start, start + 30);
-    const body = await cached(
-      `gt-${network}-${hashOf(part.join(','))}.json`,
-      `https://api.geckoterminal.com/api/v2/networks/${network}/tokens/multi/${part.join(',')}?include=top_pools`,
-      6_000,
-    );
-    for (const token of body.data ?? []) {
-      const a = token.attributes;
-      out.set(a.address.toLowerCase(), {
-        symbol: a.symbol,
-        decimals: a.decimals,
-        reserve: Number(a.total_reserve_in_usd) || 0,
-        volume: Number(a.volume_usd?.h24) || 0,
-        price: Number(a.price_usd) || undefined,
-      });
-    }
-  }
-  return out;
-}
-
-const byNetwork = new Map();
-for (const entry of entries) for (const chain of entry.chains) byNetwork.set(chain.network, [...(byNetwork.get(chain.network) ?? []), chain.address]);
+const byChain = new Map();
+for (const entry of entries) for (const chain of entry.chains) byChain.set(chain.chainId, [...(byChain.get(chain.chainId) ?? []), chain.address]);
 const market = new Map();
-for (const [network, addresses] of byNetwork) {
-  for (const [address, live] of await geckoTokens(network, addresses)) market.set(`${network}:${address}`, live);
+for (const [chainId, addresses] of byChain) {
+  for (const [address, token] of await dexscreenerTokens(cached, chainId, addresses)) {
+    market.set(`${chainId}:${address}`, { symbol: token.symbol, reserve: token.liquidity, volume: token.volume, price: token.price });
+  }
 }
 
 // ------------------------------------------------------------------ baskets of index tokens (their contracts)
 
 const FOLIO = new Interface(['function totalAssets() view returns (address[] assets, uint256[] amounts)']);
+const ERC20 = new Interface(['function decimals() view returns (uint8)']);
 const SET = new Interface([
   'function getComponents() view returns (address[])',
   'function getTotalComponentRealUnits(address component) view returns (int256)',
@@ -458,14 +445,16 @@ async function basketOf(entry) {
           parts.push({ address: component.toLowerCase(), amount: units > 0n ? units : 0n });
         }
       }
-      const tokens = await geckoTokens(chain.network, parts.map((part) => part.address));
-      const valued = parts
-        .map((part) => {
-          const token = tokens.get(part.address);
-          if (!token?.price || !Number.isInteger(token.decimals)) return undefined;
-          return { symbol: partName(token.symbol), value: (Number(part.amount) / 10 ** token.decimals) * token.price };
-        })
-        .filter((part) => part && part.value > 0);
+      // prices from DexScreener, decimals from each token's contract
+      const tokens = await dexscreenerTokens(cached, chain.chainId, parts.map((part) => part.address));
+      const valued = [];
+      for (const part of parts) {
+        const token = tokens.get(part.address);
+        if (!token?.price || !token.symbol) continue;
+        const [decimals] = ERC20.decodeFunctionResult('decimals', await ethCall(chain.chainId, part.address, ERC20.encodeFunctionData('decimals')));
+        const value = (Number(part.amount) / 10 ** Number(decimals)) * token.price;
+        if (value > 0) valued.push({ symbol: partName(token.symbol), value });
+      }
       const total = valued.reduce((sum, part) => sum + part.value, 0);
       if (!total) continue;
       const bySymbol = new Map();
@@ -489,14 +478,25 @@ for (const entry of entries) {
 
 // ------------------------------------------------------------------ write
 
+/** The symbol as the issuers write it, where no DEX knows the token ("vtx" -> "VTx", "bcspx" -> "bCSPX"). */
+function writtenSymbol(symbol, issuer) {
+  const upper = symbol.toUpperCase();
+  if (issuer === 'ondo' && /on$/i.test(symbol)) return `${upper.slice(0, -2)}on`;
+  if (issuer === 'xstocks' && /x$/i.test(symbol)) return `${upper.slice(0, -1)}x`;
+  if (issuer === 'backed' && /^b/i.test(symbol)) return `b${upper.slice(1)}`;
+  if (issuer === 'anchored' && /^a/i.test(symbol)) return `a${upper.slice(1)}`;
+  if (issuer === 'reality' && /^r/i.test(symbol)) return `r${upper.slice(1)}`;
+  return upper;
+}
+
 const rounded = (value) => (value >= 1000 ? Math.round(value) : Math.round(value * 100) / 100);
 const out = entries
   .map(({ coin, issuer, kind, ticker, name, formerly, provider, ucits, chains }) => {
-    const listed = chains.map((chain) => ({ chain, live: market.get(`${chain.network}:${chain.address}`) }));
+    const listed = chains.map((chain) => ({ chain, live: market.get(`${chain.chainId}:${chain.address}`) }));
     // GeckoTerminal mostly has the symbol as the contract writes it ("SPYon"), CoinGecko in small letters; all small
     // letters is upper case, Ondo's "on" stays small
     const written = listed.map(({ live }) => live?.symbol).find((s) => s && s.toLowerCase() === coin.symbol.toLowerCase() && /[A-Z]/.test(s));
-    const symbol = written ?? (issuer === 'ondo' && /on$/i.test(coin.symbol) ? `${coin.symbol.slice(0, -2).toUpperCase()}on` : coin.symbol.toUpperCase());
+    const symbol = written ?? writtenSymbol(coin.symbol, issuer);
     const image = /\/coins\/images\/(\d+\/)(?:thumb|small|large)\/([^?]+)/.exec(coin.image ?? '');
     const basket = baskets.get(coin.id);
     return {
@@ -527,7 +527,7 @@ const out = entries
 const today = new Date().toISOString().slice(0, 10);
 writeFileSync(
   OUT,
-  `// Generated by scripts/rwa-katalog.mjs on ${today} from CoinGecko (categories, addresses), GeckoTerminal (liquidity\n` +
+  `// Generated by scripts/rwa-katalog.mjs on ${today} from CoinGecko (categories, addresses), DexScreener (liquidity\n` +
     `// on DEXes at that time) and the index tokens' contracts (baskets). Do not edit by hand: run the script again.\n` +
     `import type { RwaToken } from './rwa.ts';\n\n` +
     `export const RWA_SNAPSHOT_DATE = '${today}';\n\n` +
