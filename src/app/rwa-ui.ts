@@ -61,7 +61,9 @@ const SHOWN_STEP = 25;
 export class EtfView {
   /** Changes when the list should be drawn again (part of the tab's signature). */
   version = 0;
-  private readonly filter: RwaFilter = { group: 'all', tradableOnly: true, sort: 'liquidity' };
+  // all tokens by default, the traded ones first: most ETFs (all of Europe's) have no DEX pool yet, and a list that hid
+  // them looked as if they did not exist
+  private readonly filter: RwaFilter = { group: 'all', tradableOnly: false, sort: 'liquidity' };
   private shown = SHOWN_STEP;
 
   constructor(private readonly hooks: EtfViewHooks) {}
@@ -268,10 +270,11 @@ export class EtfView {
         h(
           'p',
           { class: 'small muted' },
-          `„Handelbar“: auf einer Chain der App mindestens ${compact(RWA_TRADABLE_USD)} Liquidität in DEX-Pools. Die meisten ` +
-            'Token werden vor allem beim Emittenten oder auf Solana gehandelt; auf den DEXen der App ist bei kleiner ' +
-            'Liquidität schon ein Kauf von einigen hundert Dollar teuer (die App zeigt den Kurs vor dem Tausch). Nur über ' +
-            'die Adresse aus der Liste: Es gibt Fälschungen mit den Namen echter ETFs.',
+          `„Handelbar“ zeigt nur Token mit mindestens ${compact(RWA_TRADABLE_USD)} Liquidität in DEX-Pools auf einer Chain ` +
+            'der App. Die meisten Token werden vor allem beim Emittenten oder auf Solana gehandelt (so alle europäischen ' +
+            'ETFs): Sie stehen ohne den Chip unten in der Liste, mit dem Hinweis, wo man sie bekommt. Auf den DEXen der App ' +
+            'ist bei kleiner Liquidität schon ein Kauf von einigen hundert Dollar teuer (die App zeigt den Kurs vor dem ' +
+            'Tausch). Nur über die Adresse aus der Liste: Es gibt Fälschungen mit den Namen echter ETFs.',
         ),
       ),
     );
@@ -297,12 +300,13 @@ export class EtfView {
       );
       return box;
     }
+    const traded = listed.filter((entry) => entry.liquidityUsd >= RWA_TRADABLE_USD).length;
     box.appendChild(
       h(
         'p',
         { class: 'small muted pool-count' },
-        `${num(listed.length, 0)} ${listed.length === 1 ? 'Token' : 'Token'}`,
-        hidden ? ` · ${num(hidden, 0)} ohne Liquidität ausgeblendet` : '',
+        `${num(listed.length, 0)} Token`,
+        hidden ? ` · ${num(hidden, 0)} ohne Liquidität ausgeblendet` : ` · ${num(traded, 0)} handelbar`,
       ),
     );
     const list = h('ol', { class: 'etf-list' });
@@ -476,7 +480,16 @@ export class EtfView {
       token.basket ? this.basketLine(token) : null,
       token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
       h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows),
-      this.yieldBox(token),
+      best.liquidityUsd > 0
+        ? this.yieldBox(token)
+        : h(
+            'p',
+            { class: 'small etf-untraded' },
+            icon('info'),
+            `Noch kein DEX-Pool auf den Chains der App: hier nicht zu kaufen. Ausgabe und Handel über ${issuer.name}` +
+              (issuer.url ? ` (${issuer.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')})` : '') +
+              '; sobald es einen Pool gibt, zeigt die App ihn hier.',
+          ),
       h(
         'div',
         { class: 'pool-actions' },
@@ -519,7 +532,13 @@ export class EtfView {
           'p',
           { class: 'small muted' },
           'Quellen: ',
-          h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(`https://www.coingecko.com/de/munze/${token.id}`) }, 'CoinGecko'),
+          token.fromChain
+            ? h(
+                'button',
+                { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(`${chainInfo(best.chainId)?.explorer ?? ''}/token/${best.address}`) },
+                `${chainLabel(best.chainId)} (Vertrag)`,
+              )
+            : h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(`https://www.coingecko.com/de/munze/${token.id}`) }, 'CoinGecko'),
           issuer.url ? ' · ' : '',
           issuer.url ? h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(issuer.url!) }, issuer.name) : null,
         ),

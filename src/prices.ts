@@ -7,6 +7,11 @@ import type { DexAdapter } from './dex-adapter.ts';
 import { candidateKeys, isNativeCurrency, poolIdOf } from './uniswap-v4.ts';
 
 const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'USD₮0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD', 'USD1']);
+
+/** The symbol of a common dollar stablecoin (only for test chains: anyone can name a token USDC). */
+export function isStableSymbol(symbol: string): boolean {
+  return STABLE_SYMBOLS.has(symbol.toUpperCase());
+}
 const WETH_SYMBOLS = new Set(['WETH']);
 const PRICE_TTL_MS = 60_000;
 
@@ -40,7 +45,11 @@ const KNOWN: Record<string, { weth: string; stables: string[]; others?: string[]
     stables: ['0xaf88d065e77c8cC2239327C5EDb3A432268e5831', '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'],
     others: ['0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f', '0x912CE59144191C1204E64559FE8253a0e49E6548'],
   },
-  '57073': { weth: '0x4200000000000000000000000000000000000006', stables: [] },
+  // Ink: USDC (Circle), USD₮0 and the bridged USDC.e, as Aero's pools there hold them (read on-chain, December 2026)
+  '57073': {
+    weth: '0x4200000000000000000000000000000000000006',
+    stables: ['0x2D270e6886d130D724215A266106e6832161EAEd', '0x0200C29006150606B650577BBE7B6248F58470c1', '0xF1815bd50389c46847f0Bda824eC8da914045D14'],
+  },
   // Robinhood Chain: WETH9 of the Aero router and USDG (Global Dollar, the quote token of the stock pools there);
   // other stablecoins are found by symbol in the managed pools
   '4663': { weth: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', stables: ['0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168'] },

@@ -29,12 +29,14 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, released ist 1.17.0)
+## Stand und offene Punkte (16.12.2026, released ist 1.18.0)
 
-**1.17.0** (versionCode 37) ist das aktuelle Release auf `main` (Abschnitt „1.17.0“ direkt unten: ETF-Reiter mit
-Pools und APR, Krypto-Körbe, Europa, Fondsanbieter, Token-Auswahl im Swap, Tausch über einen Zwischen-Token).
-Davor **1.16.1** (versionCode 36, Abschnitt „Release 1.16.1“ unten: flüssiger, Leisten springen nicht zurück,
-pancake.xyz), **1.16.0** (versionCode 35, Bots erklärt, Positions-Schutz, ETF-Reiter), 1.15.2
+**1.18.0** (versionCode 38) ist das aktuelle Release auf `main` (Abschnitt „1.18.0“ direkt unten: Pool-Finder liest
+alle Pools mit Gauge von der Chain, APR je Range wie auf aero.xyz erklärt, DEX up. auf der Robinhood Chain,
+ETF-Reiter zeigt alle Token). Davor **1.17.0** (versionCode 37, Abschnitt „1.17.0“ unten: ETF-Reiter mit Pools und
+APR, Krypto-Körbe, Europa, Fondsanbieter, Token-Auswahl im Swap, Tausch über einen Zwischen-Token), **1.16.1**
+(versionCode 36, Abschnitt „Release 1.16.1“ unten: flüssiger, Leisten springen nicht zurück, pancake.xyz),
+**1.16.0** (versionCode 35, Bots erklärt, Positions-Schutz, ETF-Reiter), 1.15.2
 (versionCode 34, APR im Pool-Finder), 1.15.1 (versionCode 33, Dollarwerte im Swap), **1.15.0** (versionCode 32, Reiter
 **Bots**), 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Swap, DEXe und Pools), 1.13.0
 (versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
@@ -48,10 +50,149 @@ origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Beka
 (alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
 `claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
 Anfragen für Relay), `claude/modest-hypatia-imx90o` (27 Commits einer alten, mit main nicht verwandten Historie bis
-1.3.0, Stand 14.12.2026). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2,
-`claude/beautiful-gauss-uamb92` in 1.16.0, `claude/gallant-euler-eeyr0k` in 1.16.1. Ohne eigene Commits (Stand
-16.12.2026): `claude/busy-mayer-5ci8vi`, `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`,
-`claude/laughing-lamport-dxvvam`. `claude/sharp-lovelace-ipnhtz` ist in 1.17.0 enthalten.
+1.3.0, Stand 14.12.2026), `claude/busy-mayer-5ci8vi` (38 Commits einer alten, mit main nicht verwandten Historie bis
+1.7.1, Stand 14.12.2026; frühere Übergaben nannten ihn „ohne eigene Commits“). `claude/great-hopper-co1nu8` ist ganz
+in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gauss-uamb92` in 1.16.0,
+`claude/gallant-euler-eeyr0k` in 1.16.1, `claude/sharp-lovelace-ipnhtz` in 1.17.0, `claude/ecstatic-gauss-jrb0n0` in
+1.18.0. Ohne eigene Commits (Stand 16.12.2026): `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`,
+`claude/laughing-lamport-dxvvam`.
+
+### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0)
+
+Wortlaut des Nutzers (16.12.2026 abends, kurz vor dem Limit der Session, **oberste Priorität**):
+„Msci world alternativen bzw. allgemein für etfs finden und krypto Körbe, Edelmetalle wie Silber etc und Rohstoffe /
+es muss das doch alles geben / Ich habe im Gefühl du prüfst das nicht komplett vollständig / Bitte komplett
+analysieren / Bitte allgemein sicherstellen das alle Pools gefunden werden / Sonst auch Solana mit dazunehnen /
+Wirklich ALLE ETF finden / Aber erstmal nur in die to do aufnehmen / Wir müssen jetzt anfangen das Update zu bauen
+weil das Limit bald erreicht ist“.
+
+Vorschlag für das Vorgehen (noch nicht begonnen):
+1. **Vollständige Liste der Token** (ETFs, MSCI-World-Ersatz, Krypto-Körbe, Gold, Silber, Platin, Rohstoffe):
+   - Nicht nur CoinGecko-Kategorien: die ganze Liste `coins/list?include_platform=true` (20.780 Coins am 16.12.2026)
+     nach Namen und Tickern durchsuchen (ETF, UCITS, Index, Trust, Fund, Gold, Silver, Oil …), dazu DexScreener-Suche.
+   - **Fabriken der Emittenten an der Chain lesen**, wie seit 1.18.0 bei Robinhood (Abschnitt 1.18.0): Ondo Global
+     Markets, xStocks (Backed), bStocks, Dinari (dShares), Coinbase („…c“-Token auf Base), Reserve (alle Index-DTF-Folios
+     über ihre Factory), Index Coop, SoSoValue SSI, Alongside.
+   - Silber/Rohstoffe gezielt: SLV, SLVon, KAG (Kinesis Silver), weitere Silber-Token, Öl (USO), Uran, Kupfer,
+     Agrar-ETFs; Krypto-Körbe auch Bitwise und andere Index-Token.
+2. **Alle Pools finden** (Stand: siehe „Pool-Finder gegen DexScreener“ im Abschnitt 1.18.0):
+   - DexScreener `token-pairs/v1/{chain}/{address}` für jeden Katalog-Token als weitere Quelle (liefert alle Paare,
+     `tokens/v1` nur eines; ohne Gebührenstufe, die an der Chain lesen).
+   - **Uniswap V4 mit Hooks:** größte fehlende Metall-Pools (PAXG/XAUt 2,2 Mio. $ Ethereum, DGLD/USDC 1,77 Mio. $
+     Ethereum und 856 Tsd. $ Base, GLD/USDG 349 Tsd. $ Robinhood). Hook-Adresse über die Initialize-Logs des
+     PoolManagers (publicnode verlangt für Archiv-Logs einen Token; anderes RPC nötig), dann `hookProblem` prüfen.
+   - **Ramses V3 auf der Robinhood Chain** (GLD/USDG 125 Tsd. $) als neuer DEX; kleine PancakeSwap-Pools auf BSC
+     (XAUt/USDT 52 Tsd. $, XAUt/WBNB 47 Tsd. $) und PAXG/USDT 80 Tsd. $ (Uniswap V3 Ethereum) fehlten.
+   - Arc: Die Chain-Quelle konnte Arc in der Sandbox nicht lesen (RPC nicht freigegeben).
+3. **Solana:** Die App ist reines EVM (ethers, secp256k1). Solana bräuchte ed25519-Schlüssel (m/44'/501'), RPC,
+   SPL-Token, Jupiter zum Tauschen und Orca/Raydium/Meteora für Positionen. Dort handeln vor allem xStocks (auch die
+   Europa-ETFs und VTx). Vorschlag in Stufen: erst nur anzeigen (Liquidität auf Solana im ETF-Reiter, nur lesen),
+   dann Wallet, dann Tausch über Jupiter, zuletzt Positionen. Vorher mit dem Nutzer klären.
+
+Danach die Punkte aus „1.17.0 → Als Nächstes“ (Position erhöhen/verringern/Claim, Token-Liste neu erzeugen, Layout
+des Reiters Pools, Prüfung am Handy).
+
+### 1.18.0 (released 16.12.2026 nachts, Branch `claude/ecstatic-gauss-jrb0n0`)
+
+Aufträge des Nutzers (mit Keystore und einem Screenshot von aero.xyz):
+- „Ich habe im Gefühl das nicht alle Pools angezeigt werden / Wenn ich zb auf aero.xyz gehe sehe ich Pools mit viel
+  mehr apr / Die apr scheinen auch alle nicht wirklich zu stimmen“.
+- „Es sind keine neuen etf dazu gekommen / Es muss doch mehr tokenisierte etf geben und für Europa gibt es gar nix?“
+- „Bitte auch die DEX x33up von Robin hood hinzufügen“ (gemeint: **up.**, up33.io, auf der Robinhood Chain).
+- „Nochmal alles auf den Prüfstand / Das mit den etf ist mir sehr wichtig! Auch die Edelmetal Pools sind nicht
+  vollständig“.
+
+Ursachen:
+- **DefiLlama** führt Aero-Pools erst ab 10 Tsd. $ TVL (von etwa 1.300 Pools mit Gauge nur 287) und up. gar nicht.
+- **aero.xyz** teilt die Rewards eines Jahres durch den Wert der gestakten Liquidität in **einer** Tick-Spanne um den
+  Preis: Das bekommt nur eine Position genau so eng, solange der Preis darin bleibt. DefiLlama teilt durch den ganzen
+  TVL. Beides ist nicht, was eine Position mit ±1,5 % bekommt.
+- **ETF-Reiter:** Der Chip „Handelbar“ war vorgewählt und blendete alle Token ohne 10 Tsd. $ Liquidität aus; die
+  Gruppe Europa war deshalb leer. Fonds-Token der Robinhood Chain fehlten, die CoinGecko noch nicht führt.
+
+Inhalt:
+- **Quelle „Chain“ im Pool-Finder** (`src/gauge-pools.ts`, `src/app/chain-pools.ts`, `PoolSource` `chain`):
+  - `scanGaugePools` liest alle Pools mit Gauge von Aero (Base, Arbitrum, Ethereum, OP Mainnet, Ink, Robinhood Chain,
+    Arc) und up. (Robinhood Chain) über Multicall3 (`readMany`, Bündel zu 400, bei Fehlern halbiert bis 25).
+  - Rewards: Aero über die Tapes (`gauge.gaugeFactory()` → `clGaugeTape()`, `observe(gauge, …)`), up. über
+    `rewardRate()`/`periodFinish()`. Gebühren des letzten Tages aus dem Pool-Tape (`clPoolTape()`); das Volumen dort
+    zählt beide Seiten eines Tauschs (halbiert).
+  - Preise aus den Pools selbst, ausgehend von den Stablecoins der Chain (`priceTokens`, `MIN_PRICE_DEPTH_USD` 500,
+    `PRICE_ROUNDS` 6); Stablecoins für Ink ergänzt (`prices.ts`). Der AERO-Preis von Base gilt auf den anderen Chains.
+  - `ChainPools` liest Base zuerst; im Test (gesetztes `contracts.rewardToken`) nur Chains mit eigener RPC,
+    `stablesBySymbol`, ohne up.
+  - Live am 16.12.2026: 315 Pools in gut 8 s, etwa 95 Anfragen beim ersten Lesen, danach knapp 60 (Arc fehlte, RPC in
+    der Sandbox gesperrt).
+  - `mergePools`: Aero-Pools von DefiLlama über das Tick-Spacing zugeordnet (`matchLlama`), die Chain ergänzt
+    `tickSpacing`, `address` und `gauge`. „Zum Pool“ nimmt dann die Adresse direkt (kein poolsEnriched mehr nötig).
+- **APR je Range** (`rangeApr`, `RANGE_APR_USD` 1.000 $, `GAUGE_RANGES` ±0,5/1,5/3,5/10 %): neue Position neben der
+  Liquidität derselben Breite (`gaugePoolNumbers`, `liquidityUsd(percent)` → gestakt und aktiv), gestaked (Rewards)
+  und ohne Staken (Gebühren abzüglich `unstakedFee`). Tabelle `.range-aprs` an der Pool-Karte mit dem Wert, den
+  aero.xyz zeigt; „Im Bot anlegen“ zeigt die erwartete APR (`p.create-apr`).
+- **DEX up.** (`DEXES.up`, `UP_ADAPTER`, `classicGauges`, `ClassicGaugeReader` in `apr.ts`, `CLASSIC_GAUGE_ABI`,
+  `SLIPSTREAM_QUOTER_ABI`): Kopie des ersten Aerodrome Slipstream auf der Robinhood Chain. Verträge über die Nonces des
+  Deployers gefunden und an der Chain geprüft: Position-Manager `0x07F4…EdCEf`, SwapRouter `0xC062…B9415`, QuoterV2
+  `0x0398…325B49`, Factory `0x1ac9…B7F3` (Tick-Spacings 1, 10, 50, 60, 100, 200, 2000), Voter `0x7F74…32a7`,
+  Gauge-Factory `0x6Bdf…8863`, UP `0x57C0…B4F1`, `unstakedFee` 10 %. Gauges zahlen UP mit `rewardRate`, **ohne
+  Mindest-Stakezeit** (`penaltyWindow` gibt undefined), `earned(account, tokenId)`. Browser mit Wallet für up33.io
+  (auch www., app., up33.xyz), GeckoTerminal-DEX `up-v3`, Rechner-Bot `DEX=up`. **Nicht an einer echten Position und
+  nicht auf einem Fork geprüft** (ein Fork der Robinhood Chain scheiterte bei Aero an den Arbitrum-Systemverträgen,
+  siehe 1.10.0; für up. nicht versucht). Geprüft: Unit-Tests des Adapters, Lesen aller up.-Pools live (Chain-Quelle).
+- **ETF-Reiter** (`rwa-ui.ts`): Standard `tradableOnly: false`; Karte ohne Pool mit `.etf-untraded` („Noch kein
+  DEX-Pool … Ausgabe und Handel über <Emittent>“), Zählzeile „n Token · m handelbar“ bzw. „· k ohne Liquidität
+  ausgeblendet“.
+- **Katalog** (`scripts/rwa-katalog.mjs`): liest die Fabrik von Robinhood an der Chain
+  (`0x4783c67b63de2b358ac5951a7d41f47a38f3c046`, Ereignis `0xd9b0c6a1…76d6` mit Adresse, Name, Symbol; `eth_getLogs`
+  mit Adresse in Schritten von 10 Mio. Blöcken; 224 Token, davon 24 Fonds). Neue Fonds bekommen die Id
+  `robinhood-chain-<symbol>` und `RwaToken.fromChain` (Karte verlinkt den Explorer). JEPQ/JEPI zählen als USA.
+  **Der Katalog selbst ist in 1.18.0 nicht neu erzeugt:** CoinGecko antwortete aus der Sandbox fast nur mit 429
+  (zwei Läufe über zusammen mehr als 30 min blieben bei den Kategorien der Emittenten hängen). `src/rwa-data.ts` ist
+  der Stand von 1.17.0 (437 Token). Die neuen Fonds der Robinhood Chain kommen erst mit dem nächsten Lauf (laut
+  DexScreener haben sie am 16.12.2026 alle noch keinen Pool). **Abhilfe:** ein kostenloser Demo-Schlüssel von
+  CoinGecko (Header `x-cg-demo-api-key`, etwa 30 Abfragen je Minute, gleiche URL api.coingecko.com) als Network Secret
+  der Umgebung über `request_credential`; der Proxy setzt ihn ein, am Skript ändert sich nichts. CoinMarketCap wäre
+  nicht besser: Seine API geht nur mit Schlüssel, und das Skript müsste neu geschrieben werden (Frage des Nutzers
+  „Ist coinmarketcap besser?“).
+
+**Recherche (16.12.2026, nur lesen):**
+- **Europa:** In CoinGeckos ganzer Liste gibt es nur sechs xStocks-Token auf Europa (DAXx, EWQx, EWGx, EWUx, FEZx,
+  VGKx) und neun UCITS-Token von Backed; keiner hat DEX-Liquidität auf den Chains der App. Auf der Robinhood Chain gibt
+  es keinen europäischen ETF.
+- **Fonds-Token der Robinhood Chain** (Fabrik): WEEK, NASA, SOXX, SPMO, XLK, EWY, RVI, USO, SLV, QQQ, SGOV, SPY, DRAM,
+  SMH, SHY, GLD, EWT, SCHD, JEPQ, VTI, INDA, BND, GDX, TTEQ. Davon fehlten im Katalog NASA (Tema Space Innovators),
+  DRAM (Roundhill Memory), JEPQ (JPMorgan Nasdaq Equity Premium Income), BND (Vanguard Total Bond Market), RVI
+  (Robinhood Ventures Fund I) und WEEK (Roundhill Weekly T-Bill).
+- **Pool-Finder live nachgestellt** (alle Quellen wie in der App): DefiLlama 15.121 Einträge (12.606 behalten) →
+  2.585 Pools, KyberSwap 373, Merkl 24, GeckoTerminal 40, Chain 315, Top-Pools des ETF-Katalogs 45; zusammen 2.920
+  Pools, davon 60 mit Gold- oder Silber-Token (auch GLD/USDG auf up. und PAXG/USDC auf Aero Ethereum, die nur über die
+  Chain kommen).
+- **Pool-Finder gegen DexScreener** (Metall-Token): Es fehlten vor allem kleine Pools (PAXG/USDT 80 Tsd. $ Uniswap V3
+  Ethereum; XAUt/USDT 52 Tsd. $ und XAUt/WBNB 47 Tsd. $ PancakeSwap BSC; XGLD/XAUt 290 Tsd. $ mit wenig Volumen),
+  Uniswap-V4-Pools mit Hook (siehe „Als Nächstes“) und DEXe, die der Bot nicht kann (Curve, Uniswap V2, Ramses V3
+  auf der Robinhood Chain, Metric, Supernova, Velodrome auf Ink: XAUt0/USD₮0 21 Tsd. $).
+- Die Skripte dazu liegen nur im Scratchpad dieser Session (`research/tmp-research-scripts/`), nicht im Repo.
+
+**Tests für 1.18.0:**
+- `npm test` (259; neu `test/gauge-pools.test.ts` mit 8 Tests, up. in `dex-adapter.test.ts`) und `tsc`.
+- `npm run test:app`: läuft beim Commit noch (bisher grün bis zu den Bots); neu geprüft: Quelle „Chain“ (7 Pools,
+  AERO/USDC nur aus der Chain, Tabelle „APR je Range“ mit 4 fallenden Werten, „aero.xyz zeigt“), „Zum Pool“ direkt über
+  die Adresse aus der Chain, 11 DEX-Kacheln und 12 Browser-Seiten (mit up.), ETF-Reiter zeigt VTx ohne Chip, „Nur
+  handelbare“ blendet aus, Europa mit Hinweis `.etf-untraded` (Screenshot `13h-etf-europa`).
+- `npm run e2e` (Aero): läuft beim Commit noch (der Rebalancer hat nur Zweige für `classicGauges` bekommen).
+- `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert, Zertifikat geprüft.
+- Nicht erneut: `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4`, Forks. Nicht am Gerät geprüft.
+
+**Umgebung:** Persönliche Umgebung „Trading-bot-“ (`env_01HpbdDU33BWccBuRtRC5nJt`). In dieser Session auf Wunsch
+des Nutzers ergänzt: robinhoodchain.blockscout.com (antwortete nicht brauchbar), api.dexscreener.com,
+earn-service.kyberswap.com, api.merkl.xyz. Erlaubt sind damit (Stand 16.12.2026 nachts, laut `get_environment`)
+außer Paket-Registries und GitHub: dl.google.com, yields.llama.fi, api.geckoterminal.com, api.coingecko.com,
+api.dexscreener.com, earn-service.kyberswap.com, api.merkl.xyz, robinhoodchain.blockscout.com und die RPCs
+mainnet.base.org, ethereum-rpc.publicnode.com, bsc-rpc.publicnode.com, polygon-bor-rpc.publicnode.com,
+api.avax.network, arb1.arbitrum.io, mainnet.optimism.io, mainnet.unichain.org, rpc.mainnet.chain.robinhood.com,
+rpc-gel.inkonchain.com. **Nicht** darin (anders als die Übergabe zu 1.17.0 schrieb): pancake.xyz, icons.llamao.fi,
+aggregator-api.kyberswap.com, api.paraswap.io, api.gopluslabs.io, der RPC von Arc. **Ein Setup-Skript ist an der
+Umgebung nicht gespeichert** (`has_setup_script` false): `/opt/conan-tools` fehlte zu Beginn, die Werkzeuge kamen von
+Hand mit den Schritten aus „Umgebung einrichten“ (etwa 5 min).
 
 ### 1.17.0 (released 16.12.2026 abends, Branch `claude/sharp-lovelace-ipnhtz`)
 

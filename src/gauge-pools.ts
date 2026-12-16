@@ -1,0 +1,588 @@
+// Every pool with a gauge of Aero (Metadex Slipstream, on all of its chains) and of up. (Robinhood Chain), read from
+// the chain itself: a source of the pool finder that the yields lists cannot replace. DefiLlama lists pools from
+// 10,000 $ only (of about 1,300 Aero pools 287) and divides the rewards by the whole TVL; aero.xyz shows the APR of
+// the narrowest range: the rewards of a year for the value of the staked liquidity in the tick spacing around the
+// price (Sugar's LpSugar._cl_lp: staked0/staked1 of the active tick spacing, emissions of the gauge). Both numbers
+// come from here, and the APR of a range in between: the rewards a new position of that width would get, staked
+// (its share of the staked liquidity at the price), or the fees unstaked (its share of the active liquidity, less
+// the share of the voters). All values are for the price as it is now and a position inside its range.
+//
+// Reads go through Multicall3 in a few large batches per chain (about 30 requests for all chains); prices come from
+// the pools themselves, starting at the dollar stablecoins of the chain and going from pool to pool (the one with the
+// most money on the priced side wins). The rewards of a Metadex gauge are its emissions of the last day (gauge tape),
+// the fees of a pool those of the last day (pool tape); up.'s gauges are the first Slipstream: their reward rate until
+// the end of the week, fees are not measured there.
+import { Interface, ZeroAddress, getAddress } from 'ethers';
+import type { DexId } from './dexes.ts';
+import { type FinderPool, MAX_APY, classify, dexName } from './pools.ts';
+import { type BatchCall, aggregate3Data, decodeAggregate3 } from './multicall.ts';
+import { rangeFromPercent, sqrtPriceAtTick, sqrtPriceX96ToNumber } from './math.ts';
+import { isStableSymbol } from './prices.ts';
+
+const YEAR_SECONDS = 365 * 24 * 3600;
+const DAY_SECONDS = 86_400;
+/** Calls per aggregate3; a batch the node refuses (too much gas, too large an answer) is split. */
+const BATCH = 400;
+const MIN_SPLIT = 25;
+/** A token gets its price from a pool only with at least this much money on the priced side of that pool. */
+const MIN_PRICE_DEPTH_USD = 500;
+/** Rounds of going from pool to pool for prices (stablecoin → WETH → token → …). */
+const PRICE_ROUNDS = 6;
+
+const NPM_ABI = new Interface(['function factory() view returns (address)']);
+const FACTORY_ABI = new Interface([
+  'function allPoolsLength() view returns (uint256)',
+  'function allPools(uint256) view returns (address)',
+  'function clPoolTape() view returns (address)',
+]);
+const POOL_ABI = new Interface([
+  'function gauge() view returns (address)',
+  'function token0() view returns (address)',
+  'function token1() view returns (address)',
+  'function tickSpacing() view returns (int24)',
+  'function slot0() view returns (uint160 sqrtPriceX96, int24 tick)',
+  'function liquidity() view returns (uint128)',
+  'function stakedLiquidity() view returns (uint128)',
+  'function fee() view returns (uint24)',
+  'function unstakedFee() view returns (uint24)',
+]);
+const ERC20 = new Interface([
+  'function balanceOf(address) view returns (uint256)',
+  'function decimals() view returns (uint8)',
+  'function symbol() view returns (string)',
+]);
+const ERC20_BYTES32 = new Interface(['function symbol() view returns (bytes32)']);
+const GAUGE_ABI = new Interface([
+  'function gaugeFactory() view returns (address)',
+  'function rewardRate() view returns (uint256)',
+  'function periodFinish() view returns (uint256)',
+]);
+const GAUGE_FACTORY_ABI = new Interface(['function clGaugeTape() view returns (address)']);
+const GAUGE_TAPE_ABI = new Interface([
+  'function observe(address gauge, uint48[] secondsAgo) view returns (tuple(uint112 cumulativeEffective, uint112 cumulativeCredited, uint32 blockTimestamp)[])',
+]);
+const POOL_TAPE_ABI = new Interface([
+  'function observe(address pool, uint48[] secondsAgo) view returns (tuple(uint160 secondsPerStakedLiquidityCumulativeX128, uint40 blockTimestamp, uint32 swapCount, int24 closeTick, uint160 secondsPerLiquidityCumulativeX128, uint48 volatilityCorrob, uint120 cumulativeVolume0, uint120 cumulativeVolume1, uint120 cumulativeFee0, uint120 cumulativeFee1, uint120 cumulativeMevVolume0, uint120 cumulativeMevVolume1, uint120 cumulativeMevFee0, uint120 cumulativeMevFee1)[])',
+]);
+
+/** One eth_call of Multicall3 (calldata of aggregate3) and its raw answer. */
+export type MulticallFn = (data: string) => Promise<string>;
+
+/** Where to look: the position manager of the DEX on a chain (its factory knows the pools). */
+export interface GaugeDexTarget {
+  chainId: string;
+  dex: Extract<DexId, 'aero' | 'up'>;
+  positionManager: string;
+  /** The token the gauges pay; its price comes from the pools of the chain or `rewardUsd`. */
+  rewardToken: string;
+  /** Dollar price of the reward token where no pool of the chain prices it (Aero's receipt tokens off Base). */
+  rewardUsd?: number;
+  /** The first Slipstream (up.): reward rate and period at the gauge, no tapes. */
+  classic?: boolean;
+  /** Dollar stablecoins of the chain (the starting points of the prices). */
+  stables: readonly string[];
+  /** A local test chain: its stablecoins are the tokens with the symbol of one (anyone can name a token USDC). */
+  stablesBySymbol?: boolean;
+}
+
+export interface TokenMeta {
+  symbol: string;
+  decimals: number;
+}
+
+/** A pool with a gauge as read from the chain (raw numbers). */
+export interface GaugePoolRead {
+  address: string;
+  gauge: string;
+  token0: string;
+  token1: string;
+  tickSpacing: number;
+  sqrtPriceX96: bigint;
+  tick: number;
+  liquidity: bigint;
+  stakedLiquidity: bigint;
+  /** Swap fee now, in millionths. */
+  fee: number;
+  /** Share of the fees of unstaked liquidity the voters get (0 … 1). */
+  unstakedFee: number;
+  balance0: bigint;
+  balance1: bigint;
+  /** Reward token (smallest unit) per second; undefined: not known. */
+  emissionsPerSecond?: number;
+  /** Fees (smallest units) and volume of the last day, from the pool tape (Metadex). */
+  fees0PerDay?: number;
+  fees1PerDay?: number;
+  volume0PerDay?: number;
+  volume1PerDay?: number;
+}
+
+/** What one chain and DEX gave. */
+export interface GaugeScan {
+  target: GaugeDexTarget;
+  /** Pools of the factory, with and without gauge. */
+  poolCount: number;
+  pools: GaugePoolRead[];
+  tokens: Map<string, TokenMeta>;
+  /** Dollar prices by lower-case token address. */
+  prices: Map<string, number>;
+  rewardDecimals: number;
+}
+
+/** Remembered between readings: what never changes (tokens and tick spacing of a pool, a token's symbol). */
+export interface ScanMemory {
+  pools: Map<string, string[]>;
+  static: Map<string, { token0: string; token1: string; tickSpacing: number }>;
+  tokens: Map<string, TokenMeta>;
+  factories: Map<string, string>;
+}
+
+export function newScanMemory(): ScanMemory {
+  return { pools: new Map(), static: new Map(), tokens: new Map(), factories: new Map() };
+}
+
+/** Results of many calls in batches; undefined where a call failed. */
+export async function readMany(call: MulticallFn, calls: readonly BatchCall[], size = BATCH): Promise<(string | undefined)[]> {
+  const out: (string | undefined)[] = [];
+  for (let start = 0; start < calls.length; start += size) out.push(...(await readBatch(call, calls.slice(start, start + size))));
+  return out;
+}
+
+async function readBatch(call: MulticallFn, calls: readonly BatchCall[]): Promise<(string | undefined)[]> {
+  if (!calls.length) return [];
+  let answer: string;
+  try {
+    answer = await call(aggregate3Data(calls));
+  } catch (error) {
+    // too much gas or too large an answer for this node: halves
+    if (calls.length <= MIN_SPLIT) throw error;
+    const half = Math.ceil(calls.length / 2);
+    return [...(await readBatch(call, calls.slice(0, half))), ...(await readBatch(call, calls.slice(half)))];
+  }
+  const results = decodeAggregate3(answer, calls.length);
+  if (!results) throw new Error('Multicall3 antwortet nicht');
+  return results.map((result) => (result.success && result.returnData !== '0x' ? result.returnData : undefined));
+}
+
+function decode(iface: Interface, name: string, data: string | undefined): readonly unknown[] | undefined {
+  if (data === undefined) return undefined;
+  try {
+    return iface.decodeFunctionResult(name, data);
+  } catch {
+    return undefined;
+  }
+}
+
+function address(data: string | undefined): string | undefined {
+  const value = decode(POOL_ABI, 'gauge', data)?.[0];
+  return typeof value === 'string' ? getAddress(value) : undefined;
+}
+
+function uint(iface: Interface, name: string, data: string | undefined): bigint | undefined {
+  const value = decode(iface, name, data)?.[0];
+  return typeof value === 'bigint' ? value : undefined;
+}
+
+function symbolOf(data: string | undefined): string | undefined {
+  const text = decode(ERC20, 'symbol', data)?.[0];
+  if (typeof text === 'string' && text.trim()) return clean(text);
+  const raw = decode(ERC20_BYTES32, 'symbol', data)?.[0];
+  if (typeof raw !== 'string') return undefined;
+  const bytes = raw.slice(2).match(/../g) ?? [];
+  const decoded = bytes
+    .map((byte) => parseInt(byte, 16))
+    .filter((code) => code >= 32 && code < 127)
+    .map((code) => String.fromCharCode(code))
+    .join('');
+  return decoded.trim() ? clean(decoded) : undefined;
+}
+
+/** Symbols are written by anyone: no control characters, no markup, at most 24 characters. */
+function clean(text: string): string {
+  return text.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24);
+}
+
+/**
+ * Reads one DEX on one chain: all pools of its factory, the gauge of each, the numbers of the pools with a gauge, their
+ * tokens and the rewards of the gauges. `memory` keeps what does not change for the next reading.
+ */
+export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, memory: ScanMemory, now = Date.now()): Promise<GaugeScan> {
+  const key = `${target.chainId}:${target.dex}`;
+  let factory = memory.factories.get(key);
+  if (!factory) {
+    const [answer] = await readMany(call, [{ to: target.positionManager, data: NPM_ABI.encodeFunctionData('factory') }]);
+    factory = address(answer);
+    if (!factory || factory === ZeroAddress) throw new Error('Factory nicht gefunden');
+    memory.factories.set(key, factory);
+  }
+  const [lengthAnswer, poolTapeAnswer] = await readMany(call, [
+    { to: factory, data: FACTORY_ABI.encodeFunctionData('allPoolsLength') },
+    ...(target.classic ? [] : [{ to: factory, data: FACTORY_ABI.encodeFunctionData('clPoolTape') }]),
+  ]);
+  const length = Number(uint(FACTORY_ABI, 'allPoolsLength', lengthAnswer) ?? -1n);
+  if (length < 0) throw new Error('Pools der Factory nicht lesbar');
+  // the factory only ever adds pools: read the new ones
+  const known = memory.pools.get(key) ?? [];
+  if (known.length < length) {
+    const indexes = Array.from({ length: length - known.length }, (_, index) => known.length + index);
+    const answers = await readMany(
+      call,
+      indexes.map((index) => ({ to: factory!, data: FACTORY_ABI.encodeFunctionData('allPools', [index]) })),
+    );
+    const added = answers.map(address);
+    if (added.some((each) => each === undefined)) throw new Error('Pools der Factory nicht lesbar');
+    memory.pools.set(key, [...known, ...(added as string[])]);
+  }
+  const all = memory.pools.get(key)!;
+  // a gauge can come later (or go): asked every time
+  const gauges = (await readMany(call, all.map((pool) => ({ to: pool, data: POOL_ABI.encodeFunctionData('gauge') })))).map(address);
+  const withGauge = all
+    .map((pool, index) => ({ pool, gauge: gauges[index] }))
+    .filter((entry): entry is { pool: string; gauge: string } => entry.gauge !== undefined && entry.gauge !== ZeroAddress);
+  // tokens and tick spacing once per pool
+  const fresh = withGauge.filter((entry) => !memory.static.has(entry.pool));
+  if (fresh.length) {
+    const answers = await readMany(
+      call,
+      fresh.flatMap(({ pool }) => [
+        { to: pool, data: POOL_ABI.encodeFunctionData('token0') },
+        { to: pool, data: POOL_ABI.encodeFunctionData('token1') },
+        { to: pool, data: POOL_ABI.encodeFunctionData('tickSpacing') },
+      ]),
+    );
+    fresh.forEach(({ pool }, index) => {
+      const token0 = address(answers[index * 3]);
+      const token1 = address(answers[index * 3 + 1]);
+      const spacing = decode(POOL_ABI, 'tickSpacing', answers[index * 3 + 2])?.[0];
+      if (token0 && token1 && typeof spacing === 'bigint' && spacing > 0n) {
+        memory.static.set(pool, { token0, token1, tickSpacing: Number(spacing) });
+      }
+    });
+  }
+  const listed = withGauge.filter((entry) => memory.static.has(entry.pool));
+  // symbols and decimals once per token
+  const tokenSet = new Set<string>([getAddress(target.rewardToken)]);
+  for (const { pool } of listed) {
+    const known = memory.static.get(pool)!;
+    tokenSet.add(known.token0);
+    tokenSet.add(known.token1);
+  }
+  const newTokens = [...tokenSet].filter((token) => !memory.tokens.has(token));
+  if (newTokens.length) {
+    const answers = await readMany(
+      call,
+      newTokens.flatMap((token) => [
+        { to: token, data: ERC20.encodeFunctionData('symbol') },
+        { to: token, data: ERC20.encodeFunctionData('decimals') },
+      ]),
+    );
+    newTokens.forEach((token, index) => {
+      const symbol = symbolOf(answers[index * 2]);
+      const decimals = uint(ERC20, 'decimals', answers[index * 2 + 1]);
+      if (symbol && decimals !== undefined && decimals <= 36n) memory.tokens.set(token, { symbol, decimals: Number(decimals) });
+    });
+  }
+  const pools = listed.filter(({ pool }) => {
+    const known = memory.static.get(pool)!;
+    return memory.tokens.has(known.token0) && memory.tokens.has(known.token1);
+  });
+  // the gauge tapes of Metadex: one per gauge factory (all gauges of a chain have the same today)
+  let gaugeTapes = new Map<string, string>();
+  if (!target.classic && pools.length) {
+    const factories = (await readMany(call, pools.map(({ gauge }) => ({ to: gauge, data: GAUGE_ABI.encodeFunctionData('gaugeFactory') })))).map(address);
+    const distinct = [...new Set(factories.filter((each): each is string => each !== undefined))];
+    const tapes = (await readMany(call, distinct.map((each) => ({ to: each, data: GAUGE_FACTORY_ABI.encodeFunctionData('clGaugeTape') })))).map(address);
+    const tapeOf = new Map(distinct.map((each, index) => [each, tapes[index]]));
+    gaugeTapes = new Map(
+      pools
+        .map(({ gauge }, index) => [gauge, factories[index] ? tapeOf.get(factories[index]!) : undefined] as const)
+        .filter((entry): entry is readonly [string, string] => entry[1] !== undefined && entry[1] !== ZeroAddress),
+    );
+  }
+  const poolTape = address(poolTapeAnswer);
+  // the numbers of each pool, in one go
+  const PER_POOL = 12;
+  const calls: BatchCall[] = [];
+  for (const { pool, gauge } of pools) {
+    const known = memory.static.get(pool)!;
+    const gaugeTape = gaugeTapes.get(gauge);
+    calls.push(
+      { to: pool, data: POOL_ABI.encodeFunctionData('slot0') },
+      { to: pool, data: POOL_ABI.encodeFunctionData('liquidity') },
+      { to: pool, data: POOL_ABI.encodeFunctionData('stakedLiquidity') },
+      { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
+      { to: pool, data: POOL_ABI.encodeFunctionData('unstakedFee') },
+      { to: known.token0, data: ERC20.encodeFunctionData('balanceOf', [pool]) },
+      { to: known.token1, data: ERC20.encodeFunctionData('balanceOf', [pool]) },
+      target.classic
+        ? { to: gauge, data: GAUGE_ABI.encodeFunctionData('rewardRate') }
+        : gaugeTape
+          ? { to: gaugeTape, data: GAUGE_TAPE_ABI.encodeFunctionData('observe', [gauge, [0, DAY_SECONDS]]) }
+          : { to: gauge, data: GAUGE_ABI.encodeFunctionData('gaugeFactory') },
+      target.classic
+        ? { to: gauge, data: GAUGE_ABI.encodeFunctionData('periodFinish') }
+        : gaugeTape
+          ? { to: gaugeTape, data: GAUGE_TAPE_ABI.encodeFunctionData('observe', [gauge, [0, DAY_SECONDS / 4]]) }
+          : { to: gauge, data: GAUGE_ABI.encodeFunctionData('gaugeFactory') },
+      poolTape
+        ? { to: poolTape, data: POOL_TAPE_ABI.encodeFunctionData('observe', [pool, [0, DAY_SECONDS]]) }
+        : { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
+      poolTape
+        ? { to: poolTape, data: POOL_TAPE_ABI.encodeFunctionData('observe', [pool, [0, DAY_SECONDS / 4]]) }
+        : { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
+      { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
+    );
+  }
+  const answers = await readMany(call, calls);
+  const reads: GaugePoolRead[] = [];
+  pools.forEach(({ pool, gauge }, index) => {
+    const at = (offset: number) => answers[index * PER_POOL + offset];
+    const known = memory.static.get(pool)!;
+    const slot = decode(POOL_ABI, 'slot0', at(0));
+    const liquidity = uint(POOL_ABI, 'liquidity', at(1));
+    if (!slot || liquidity === undefined) return;
+    const read: GaugePoolRead = {
+      address: pool,
+      gauge,
+      ...known,
+      sqrtPriceX96: slot[0] as bigint,
+      tick: Number(slot[1] as bigint),
+      liquidity,
+      stakedLiquidity: uint(POOL_ABI, 'stakedLiquidity', at(2)) ?? 0n,
+      fee: Number(uint(POOL_ABI, 'fee', at(3)) ?? 0n),
+      unstakedFee: Number(uint(POOL_ABI, 'unstakedFee', at(4)) ?? 0n) / 1_000_000,
+      balance0: uint(ERC20, 'balanceOf', at(5)) ?? 0n,
+      balance1: uint(ERC20, 'balanceOf', at(6)) ?? 0n,
+    };
+    if (target.classic) {
+      const rate = uint(GAUGE_ABI, 'rewardRate', at(7));
+      const finish = uint(GAUGE_ABI, 'periodFinish', at(8));
+      if (rate !== undefined && finish !== undefined) read.emissionsPerSecond = Number(finish) * 1000 > now ? Number(rate) : 0;
+    } else if (gaugeTapes.has(gauge)) {
+      read.emissionsPerSecond = tapeEmissions(at(7)) ?? tapeEmissions(at(8));
+    }
+    if (poolTape) Object.assign(read, tapeFees(at(9)) ?? tapeFees(at(10)) ?? {});
+    reads.push(read);
+  });
+  const rewardDecimals = memory.tokens.get(getAddress(target.rewardToken))?.decimals ?? 18;
+  const stables = target.stablesBySymbol
+    ? [...tokenSet].filter((token) => isStableSymbol(memory.tokens.get(token)?.symbol ?? ''))
+    : target.stables;
+  const prices = priceTokens(reads, memory.tokens, stables);
+  const reward = getAddress(target.rewardToken).toLowerCase();
+  if (!prices.has(reward) && target.rewardUsd !== undefined) prices.set(reward, target.rewardUsd);
+  const tokens = new Map([...tokenSet].filter((token) => memory.tokens.has(token)).map((token) => [token, memory.tokens.get(token)!]));
+  return { target, poolCount: all.length, pools: reads, tokens, prices, rewardDecimals };
+}
+
+/** Emissions per second over the window of an answer of the gauge tape (at least 10 minutes of it). */
+function tapeEmissions(data: string | undefined): number | undefined {
+  const rows = decode(GAUGE_TAPE_ABI, 'observe', data)?.[0] as { cumulativeEffective: bigint; blockTimestamp: bigint }[] | undefined;
+  const [now, then] = rows ?? [];
+  if (!now || !then || Number(then.blockTimestamp) === 0) return undefined;
+  const seconds = Number(now.blockTimestamp) - Number(then.blockTimestamp);
+  if (seconds < 600) return undefined;
+  const delta = now.cumulativeEffective - then.cumulativeEffective;
+  return delta > 0n ? Number(delta) / seconds : 0;
+}
+
+/** Fees and volume of a day from an answer of the pool tape (scaled up from a shorter window). */
+function tapeFees(data: string | undefined): Pick<GaugePoolRead, 'fees0PerDay' | 'fees1PerDay' | 'volume0PerDay' | 'volume1PerDay'> | undefined {
+  const rows = decode(POOL_TAPE_ABI, 'observe', data)?.[0] as
+    | { blockTimestamp: bigint; cumulativeFee0: bigint; cumulativeFee1: bigint; cumulativeVolume0: bigint; cumulativeVolume1: bigint }[]
+    | undefined;
+  const [now, then] = rows ?? [];
+  if (!now || !then || Number(now.blockTimestamp) === 0 || Number(then.blockTimestamp) === 0) return undefined;
+  const seconds = Number(now.blockTimestamp) - Number(then.blockTimestamp);
+  if (seconds < 600) return undefined;
+  const perDay = (a: bigint, b: bigint) => (Number(a > b ? a - b : 0n) / seconds) * DAY_SECONDS;
+  return {
+    fees0PerDay: perDay(now.cumulativeFee0, then.cumulativeFee0),
+    fees1PerDay: perDay(now.cumulativeFee1, then.cumulativeFee1),
+    volume0PerDay: perDay(now.cumulativeVolume0, then.cumulativeVolume0),
+    volume1PerDay: perDay(now.cumulativeVolume1, then.cumulativeVolume1),
+  };
+}
+
+/**
+ * Dollar prices of the tokens of the pools: the stablecoins are 1 $, then round by round every token without a price
+ * gets it from the pool where its partner has a price and the most money (at least MIN_PRICE_DEPTH_USD on that side).
+ */
+export function priceTokens(pools: readonly GaugePoolRead[], tokens: ReadonlyMap<string, TokenMeta>, stables: readonly string[]): Map<string, number> {
+  const prices = new Map<string, number>(stables.map((stable) => [stable.toLowerCase(), 1]));
+  for (let round = 0; round < PRICE_ROUNDS; round++) {
+    const found = new Map<string, { usd: number; depth: number }>();
+    for (const pool of pools) {
+      const meta0 = tokens.get(pool.token0);
+      const meta1 = tokens.get(pool.token1);
+      if (!meta0 || !meta1 || pool.sqrtPriceX96 === 0n) continue;
+      const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+      // token1 per token0, in whole tokens
+      const price = sqrtP * sqrtP * 10 ** (meta0.decimals - meta1.decimals);
+      if (!Number.isFinite(price) || price <= 0) continue;
+      const key0 = pool.token0.toLowerCase();
+      const key1 = pool.token1.toLowerCase();
+      const usd0 = prices.get(key0);
+      const usd1 = prices.get(key1);
+      const offer = (token: string, usd: number, depth: number) => {
+        if (!Number.isFinite(usd) || usd <= 0 || depth < MIN_PRICE_DEPTH_USD) return;
+        const best = found.get(token);
+        if (!best || depth > best.depth) found.set(token, { usd, depth });
+      };
+      if (usd0 !== undefined && usd1 === undefined) offer(key1, usd0 / price, (Number(pool.balance0) / 10 ** meta0.decimals) * usd0);
+      if (usd1 !== undefined && usd0 === undefined) offer(key0, usd1 * price, (Number(pool.balance1) / 10 ** meta1.decimals) * usd1);
+    }
+    if (!found.size) break;
+    for (const [token, { usd }] of found) prices.set(token, usd);
+  }
+  return prices;
+}
+
+/** Dollar value of one unit of liquidity between two ticks at the price sqrtP (raw). */
+function unitValue(sqrtP: number, tickLower: number, tickUpper: number, usd0: number, usd1: number, decimals0: number, decimals1: number): number {
+  const sqrtA = sqrtPriceAtTick(tickLower);
+  const sqrtB = sqrtPriceAtTick(tickUpper);
+  const s = Math.min(Math.max(sqrtP, sqrtA), sqrtB);
+  const amount0 = (sqrtB - s) / (s * sqrtB);
+  const amount1 = s - sqrtA;
+  return (amount0 / 10 ** decimals0) * usd0 + (amount1 / 10 ** decimals1) * usd1;
+}
+
+
+/** The numbers of a pool for the finder, in dollars and percent per year. */
+export interface GaugePoolNumbers {
+  tvlUsd: number;
+  /** Rewards of a year in dollars (the whole gauge). */
+  rewardsUsdYear?: number;
+  /** Fees of a year in dollars that unstaked liquidity keeps (after the share of the voters). */
+  lpFeesUsdYear?: number;
+  volumeUsdDay?: number;
+  /** APR as aero.xyz shows it: rewards for the staked liquidity in the tick spacing around the price. */
+  tickApr?: number;
+  /** Dollar value of the staked and of all the liquidity at the price over ±percent (the range as the bot opens it). */
+  liquidityUsd: (percent: number) => { staked: number; active: number };
+}
+
+/** Dollar numbers and APRs of a pool read from the chain; undefined without prices for both tokens. */
+export function gaugePoolNumbers(read: GaugePoolRead, scan: Pick<GaugeScan, 'tokens' | 'prices' | 'rewardDecimals' | 'target'>): GaugePoolNumbers | undefined {
+  const meta0 = scan.tokens.get(read.token0);
+  const meta1 = scan.tokens.get(read.token1);
+  const usd0 = scan.prices.get(read.token0.toLowerCase());
+  const usd1 = scan.prices.get(read.token1.toLowerCase());
+  if (!meta0 || !meta1 || usd0 === undefined || usd1 === undefined) return undefined;
+  const sqrtP = sqrtPriceX96ToNumber(read.sqrtPriceX96);
+  const tvlUsd = (Number(read.balance0) / 10 ** meta0.decimals) * usd0 + (Number(read.balance1) / 10 ** meta1.decimals) * usd1;
+  const rewardUsd = scan.prices.get(scan.target.rewardToken.toLowerCase());
+  const rewardsUsdYear =
+    read.emissionsPerSecond !== undefined && rewardUsd !== undefined
+      ? (read.emissionsPerSecond / 10 ** scan.rewardDecimals) * rewardUsd * YEAR_SECONDS
+      : undefined;
+  const feesUsdDay =
+    read.fees0PerDay !== undefined && read.fees1PerDay !== undefined
+      ? (read.fees0PerDay / 10 ** meta0.decimals) * usd0 + (read.fees1PerDay / 10 ** meta1.decimals) * usd1
+      : undefined;
+  const lpFeesUsdYear = feesUsdDay === undefined ? undefined : feesUsdDay * 365 * (1 - read.unstakedFee);
+  // the tape adds up both sides of every swap (what went in and what came out): half of it is the volume
+  const volumeUsdDay =
+    read.volume0PerDay !== undefined && read.volume1PerDay !== undefined
+      ? ((read.volume0PerDay / 10 ** meta0.decimals) * usd0 + (read.volume1PerDay / 10 ** meta1.decimals) * usd1) / 2
+      : undefined;
+  const value = (lower: number, upper: number) => unitValue(sqrtP, lower, upper, usd0, usd1, meta0.decimals, meta1.decimals);
+  const staked = Number(read.stakedLiquidity);
+  const active = Number(read.liquidity);
+  const low = Math.floor(read.tick / read.tickSpacing) * read.tickSpacing;
+  const tickValue = staked * value(low, low + read.tickSpacing);
+  const tickApr = rewardsUsdYear !== undefined && tickValue > 0 ? (rewardsUsdYear / tickValue) * 100 : undefined;
+  return {
+    tvlUsd,
+    rewardsUsdYear,
+    lpFeesUsdYear,
+    volumeUsdDay,
+    tickApr,
+    // the range as the bot would open it: ±percent rounded to the tick spacing, at least one spacing wide
+    liquidityUsd: (percent) => {
+      const { tickLower, tickUpper } = rangeFromPercent(read.tick, read.tickSpacing, percent, percent);
+      const per = value(tickLower, tickUpper);
+      return { staked: staked * per, active: active * per };
+    },
+  };
+}
+
+/** Widths of a new position (±percent) the finder shows the APR for: the range chips of the app. */
+export const GAUGE_RANGES = [0.5, 1.5, 3.5, 10] as const;
+
+/** How to name the pools of a scan in the finder. */
+export interface GaugeFinderNames {
+  /** The chain as DefiLlama names it ("Base", "OP Mainnet"). */
+  chain: string;
+  /** DefiLlama's slug of the DEX ("aero-slipstream", "up"): names and logos like DefiLlama's entries. */
+  project: string;
+  /** Symbol of the reward token ("AERO", "UP"). */
+  reward: string;
+  /** Page of a pool, if the DEX has one by address. */
+  url: (address: string) => string;
+}
+
+const round = (value: number | undefined): number | undefined =>
+  value === undefined || !Number.isFinite(value) ? undefined : value >= 100 ? Math.round(value) : Math.round(value * 100) / 100;
+
+/**
+ * The pools of a scan as entries of the finder, from MIN_TVL_USD on: TVL, volume and fees of the last day, and the APR
+ * as DefiLlama counts it (the rewards of a year and the fees unstaked liquidity keeps, over the whole TVL; comparable
+ * with the other pools of the finder), with the APR by the width of a new position on top (`gauge`).
+ */
+export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTvlUsd: number): FinderPool[] {
+  const pools: FinderPool[] = [];
+  const { chainId, dex } = scan.target;
+  for (const read of scan.pools) {
+    const numbers = gaugePoolNumbers(read, scan);
+    if (!numbers || !(numbers.tvlUsd >= minTvlUsd)) continue;
+    const symbol0 = scan.tokens.get(read.token0)!.symbol;
+    const symbol1 = scan.tokens.get(read.token1)!.symbol;
+    const tokens = [read.token0, read.token1];
+    const kind = classify(`${symbol0}-${symbol1}`, chainId, tokens);
+    if (!kind) continue;
+    const active = Number(read.liquidity);
+    const stakedShare = active > 0 ? Math.min(Number(read.stakedLiquidity) / active, 1) : 0;
+    const apyReward = numbers.rewardsUsdYear !== undefined ? (numbers.rewardsUsdYear / numbers.tvlUsd) * 100 : undefined;
+    // the fees only unstaked liquidity keeps; staked liquidity's share goes to the voters
+    const apyBase = numbers.lpFeesUsdYear !== undefined ? ((numbers.lpFeesUsdYear * (1 - stakedShare)) / numbers.tvlUsd) * 100 : undefined;
+    const apy = (apyReward ?? 0) + (apyBase ?? 0);
+    if (!Number.isFinite(apy) || apy > MAX_APY) continue;
+    const feesUsdDay = numbers.lpFeesUsdYear !== undefined && read.unstakedFee < 1 ? numbers.lpFeesUsdYear / 365 / (1 - read.unstakedFee) : undefined;
+    pools.push({
+      id: `chain:${chainId}:${read.address.toLowerCase()}`,
+      chain: names.chain,
+      chainId,
+      project: names.project,
+      dex: dexName(names.project),
+      pair: `${symbol0}/${symbol1}`,
+      tokens,
+      tickSpacing: read.tickSpacing,
+      categories: kind.categories,
+      kind: kind.kind,
+      tvlUsd: numbers.tvlUsd,
+      apy,
+      apyBase: round(apyBase),
+      apyReward: round(apyReward),
+      volumeUsd1d: numbers.volumeUsdDay,
+      feesUsd1d: feesUsdDay,
+      networkId: chainId,
+      bot: dex,
+      url: names.url(read.address),
+      address: read.address,
+      sources: ['chain'],
+      gauge: {
+        tick: round(numbers.tickApr),
+        rewardsUsdYear: round(numbers.rewardsUsdYear),
+        feesUsdYear: round(numbers.lpFeesUsdYear),
+        ranges: GAUGE_RANGES.map((percent) => {
+          const there = numbers.liquidityUsd(percent);
+          return { percent, stakedUsd: round(there.staked) ?? 0, activeUsd: round(there.active) ?? 0 };
+        }),
+        stakedShare: Math.round(stakedShare * 1000) / 1000,
+        reward: names.reward,
+      },
+    });
+  }
+  return pools;
+}

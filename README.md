@@ -163,7 +163,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.17.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.17.0.apk).
+   [Conan Money herunterladen (aero-bot-1.18.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.18.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -393,7 +393,30 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0 und 1.14.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0 und 1.18.0)
+
+**Neu in 1.18.0 (alle Pools mit Gauge, APR je Range):**
+
+- **Fünfte Quelle „Chain“:** Die App liest alle Pools mit Gauge von **Aero** (Base, Arbitrum, Ethereum, OP Mainnet,
+  Ink, Robinhood Chain, Arc) und von **up.** (Robinhood Chain) direkt von der Chain: Pools, Gauges, Guthaben,
+  AERO bzw. UP des letzten Tages und Gebühren des letzten Tages (beim Test am 16.12.2026 315 Pools in gut 8 s, beim
+  ersten Lesen etwa 95 Anfragen über Multicall3, danach knapp 60). DefiLlama führt Aero-Pools erst ab 10 Tsd. $ TVL (von etwa 1.300 Pools nur 287)
+  und up. gar nicht; deshalb fehlten viele Pools, die auf aero.xyz stehen. Die Preise kommen aus den Pools selbst,
+  ausgehend von den Stablecoins der Chain.
+- **APR je Range** an jedem Pool mit Gauge: eine Tabelle für eine neue Position von 1.000 $ mit ±0,5 %, ±1,5 %,
+  ±3,5 % und ±10 %, gestaked (AERO bzw. UP) und ohne Staken (Gebühren). Darunter steht, was **aero.xyz** zeigt.
+  **Warum aero.xyz so viel höhere APR zeigt:** aero.xyz teilt die Rewards eines Jahres durch den Wert der gestakten
+  Liquidität in **einer** Tick-Spanne um den Preis (die engste mögliche Range). So viel bekommt nur eine Position, die
+  genau so eng ist, und nur solange der Preis in dieser Spanne bleibt (oft Minuten). Eine Position mit ±1,5 % teilt
+  die Rewards mit allen gestakten Positionen über die ganze Breite, deshalb weniger. DefiLlama teilt durch den ganzen
+  TVL des Pools (auch Liquidität weit weg vom Preis) und zeigt deshalb weniger, als eine Position am Preis bekommt.
+  Die Tabelle rechnet ehrlich: Anteil der neuen Position an der Liquidität ihrer Range (die eigene zählt mit), Ertrag
+  und Liquidität von jetzt. Sie gilt nur, solange der Preis in der Range bleibt.
+- **„Im Bot anlegen“** zeigt die erwartete APR für den gewählten Betrag, die Range und „Staken“ (gleiche Rechnung).
+- **Edelmetalle vollständiger:** Mit der neuen Quelle stehen auch die Gold-Pools von up. und kleine Aero-Pools in der
+  Gruppe (beim Test 60 Pools mit Gold- und Silber-Token, die der Bot verwalten kann: Ethereum, Base, BNB Chain,
+  Robinhood Chain, Arbitrum, Avalanche). Nicht dabei sind Pools, die der Bot nicht verwalten kann (Curve, Uniswap V2,
+  Uniswap V4 mit Hook, Ramses, Metric …).
 
 **Neu in 1.16.0:** Gruppen **Edelmetalle**, **Rohstoffe** und **ETFs** neben BTC, ETH, XRP und Stables. Ein Pool
 kommt hinein, wenn einer seiner Token im Katalog des ETF-Reiters steht, erkannt an der Adresse, nie am Namen. Dazu
@@ -528,12 +551,24 @@ Balancer, Camelot …):
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
-### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0)
+### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0, erweitert in 1.17.0 und 1.18.0)
 
 Token, die einen ETF, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains der App.
 **Einen MSCI World mit nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind
 Fälschungen). Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne
 USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+
+**Neu in 1.18.0:**
+
+- **Alle Token sichtbar:** Der Reiter zeigt jetzt den ganzen Katalog, auch Token ohne Liquidität. Bis 1.17.0 war
+  der Chip „Handelbar“ vorgewählt; deshalb sah zum Beispiel die Gruppe **Europa** leer aus. Ein Token ohne DEX-Pool
+  auf den Chains der App trägt den Hinweis „Noch kein DEX-Pool …“ und nennt den Emittenten, bei dem er ausgegeben und
+  gehandelt wird. Der Chip **„Handelbar“** blendet solche Token aus; die Zeile darüber nennt, wie viele es sind.
+- **Europa:** Tokenisierte ETFs auf Europa gibt es nur wenige: sechs von **xStocks** (DAX, MSCI Deutschland,
+  Frankreich, Großbritannien, Euro Stoxx 50, FTSE Europe) und neun **UCITS**-Token von **Backed** (u. a. bCSPX =
+  iShares Core S&P 500 UCITS, Anleihen in Euro und Dollar). Keiner hat Liquidität an einem DEX auf den Chains der App
+  (geprüft am 16.12.2026 an der ganzen Liste von CoinGecko, 20.780 Coins); auf der Robinhood Chain gibt es keinen.
+  Gehandelt werden sie vor allem auf Solana und beim Emittenten.
 
 **Neu in 1.17.0:**
 
@@ -566,7 +601,8 @@ USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World 
   **GeckoTerminal**. Die App fragt nacheinander mit Pausen (GeckoTerminal erlaubt ohne Schlüssel nur wenige Abfragen
   in der Minute) und hält die Daten eine Stunde.
 - **Auswahl:** Gruppen Welt, USA, Europa, Länder, Branchen, Anleihen, Krypto-ETFs, Krypto-Körbe, Edelmetalle,
-  Rohstoffe; Chips „Handelbar“ (Standard: mindestens 10 Tsd. $ Liquidität auf einer Chain), „Mit Ertrag“,
+  Rohstoffe; Chips „Handelbar“ (nur Token mit mindestens 10 Tsd. $ Liquidität auf einer Chain; seit 1.18.0 nicht mehr
+  vorgewählt), „Mit Ertrag“,
   Krypto-Körbe, Edelmetalle, S&P 500; Chain, Fonds, Emittent, Suche (auch nach Ticker, Anbieter, Emittent,
   Bestandteil eines Korbs oder Adresse), Sortierung nach Liquidität, APR, Volumen, Marktwert oder Name.
 - **Karte:** Kurs, Liquidität, Volumen, Marktwert, Emittent, welchem Fonds er folgt (oder „Korb“), Anbieter, der
@@ -754,6 +790,23 @@ der App (mit der Wallet), hinzufügen per Nummer, suchen oder direkt aus dem Poo
 Geprüft auf Kopien von Avalanche und BNB Chain mit den echten Verträgen, Pools und Farmen: Eine Position in der Farm
 verdient eine Stunde, ein großer Verkauf schiebt den Preis aus der Range, der Bot rebalanced in einem Zug und bringt
 die neue Position wieder in die Farm. „Position anlegen“ mit 300 USDC kommt in die Farm.
+
+### up. auf der Robinhood Chain (Reiter „DEXe“, ab 1.18.0)
+
+**up.** (up33.io) ist ein DEX auf der **Robinhood Chain**, eine Kopie des ersten Aerodrome Slipstream (Pools nach
+Tick-Spacing, Gauges zum Staken, Rewards in **UP**). Er funktioniert wie Aero: Rebalance, Compound, Nachlegen,
+Staken, Tauschen und „Position anlegen“. Die Unterschiede:
+
+- Die Gauges sind die **klassischen** von Aerodrome: Sie zahlen UP mit einer festen Rate je Woche (`rewardRate`), ohne
+  Mindest-Stakezeit. Die Reward-APR misst die App aus dieser Rate und der gestakten Liquidität am Preis.
+- Wer nicht staked, bekommt die Handelsgebühren abzüglich 10 % (die gehen an die Voter); der Anteil der gestakten
+  Liquidität geht ganz an die Voter, wie bei Aero.
+- Die Pools von up. stehen im Pool-Finder (Quelle „Chain“, DefiLlama führt up. nicht), mit APR je Range.
+
+Oben im Reiter „DEXe“ up. wählen: anlegen auf www.up33.io im Browser der App (mit der Wallet), hinzufügen per Nummer,
+suchen oder direkt aus dem Pool-Finder. Rechner-Bot: `DEX=up`. Die Verträge sind an der Chain geprüft
+(Position-Manager, SwapRouter und QuoterV2 melden dieselbe Factory); an einer echten Position ist up. noch nicht
+geprüft.
 
 ### Weitere Chains (ab 1.8.0)
 

@@ -61,7 +61,7 @@ export interface RwaChain {
 }
 
 export interface RwaToken {
-  /** CoinGecko's id. */
+  /** CoinGecko's id (a token only from the chain: "robinhood-chain-<symbol>"). */
   id: string;
   symbol: string;
   name: string;
@@ -83,6 +83,8 @@ export interface RwaToken {
   marketCapUsd?: number;
   /** Path of the logo at CoinGecko's image server ("9519/small/paxgold.png"). */
   image?: string;
+  /** Read from the issuer's factory on the chain, not (yet) listed at CoinGecko. */
+  fromChain?: boolean;
   /** Most liquidity first. */
   chains: RwaChain[];
 }
@@ -198,7 +200,7 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
     name: 'Robinhood',
     note:
       'Token von Robinhood auf der Robinhood Chain, 1:1 gedeckt. Ausgabe und Rücknahme nur für Kunden von Robinhood in der ' +
-      'EU; auf der Chain frei handelbar (Uniswap, Aero).',
+      'EU; auf der Chain frei handelbar (Uniswap, Aero, up.).',
     url: 'https://robinhood.com/eu',
     fund: true,
   },

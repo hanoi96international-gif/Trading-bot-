@@ -419,6 +419,12 @@ const GECKO_DEXES: Record<string, { dex: DexId; project: string }> = {
 
 export const GECKO_API = 'https://api.geckoterminal.com/api/v2';
 
+/** The page of a pool on GeckoTerminal, for DEXes without pool pages of their own (up.). */
+export function geckoPoolUrl(chainId: string, address: string): string | undefined {
+  const network = Object.keys(GECKO_NETWORKS).find((key) => GECKO_NETWORKS[key] === chainId);
+  return network ? `https://www.geckoterminal.com/${network}/pools/${address.toLowerCase()}` : undefined;
+}
+
 /** The trending pools of each network (20 a page, the API allows 30 calls a minute). */
 export function geckoUrls(): { network: string; url: string }[] {
   return Object.keys(GECKO_NETWORKS).map((network) => ({ network, url: `${GECKO_API}/networks/${network}/trending_pools?page=1` }));
@@ -523,12 +529,14 @@ function pairKey(pool: FinderPool): string | undefined {
 
 /**
  * The DefiLlama entry of a pool a source names by address: same chain, DEX and tokens, and the same fee tier (Aero
- * and Pharaoh: tick spacing, which only DefiLlama names; one pool per pair at Algebra). KyberSwap counts Uniswap's
- * protocol fee into a V4 pool's fee, which is at most 0.1 % more than the pool's own.
+ * and Pharaoh: tick spacing, which of the other sources only the chain names; one pool per pair at Algebra). KyberSwap
+ * counts Uniswap's protocol fee into a V4 pool's fee, which is at most 0.1 % more than the pool's own.
  */
 function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): FinderPool | undefined {
   if (!candidates?.length || !pool.bot) return undefined;
   if (onePoolPerPair(pool.bot)) return candidates.length === 1 ? candidates[0] : undefined;
+  // pools read from the chain know their tick spacing, DefiLlama names it ("CL100 - dynamic fee")
+  if (pool.bot === 'aero' && pool.tickSpacing !== undefined) return candidates.find((candidate) => candidate.tickSpacing === pool.tickSpacing);
   if (pool.fee === undefined || pool.bot === 'aero' || pool.bot === 'pharaoh-v3') return undefined;
   if (pool.bot === 'uniswap-v4') {
     let best: FinderPool | undefined;
@@ -550,14 +558,17 @@ function enrich(target: FinderPool, other: FinderPool): void {
   target.volumeUsd1d ??= other.volumeUsd1d;
   target.volumeUsd7d ??= other.volumeUsd7d;
   target.createdAt ??= other.createdAt;
+  target.tickSpacing ??= other.tickSpacing;
+  target.gauge ??= other.gauge;
   if (other.trending) target.trending = true;
   if (other.merkl) target.merkl = other.merkl;
 }
 
 /**
  * One list of all sources: DefiLlama's pools (history, 30-day mean) first, the pools of the other sources matched to
- * them by address or by chain, DEX, tokens and fee tier, the rest as entries of their own (give `others` with the
- * sources of fee APRs before Merkl, whose entries have only the rewards). Rewards of a Merkl campaign
+ * them by address or by chain, DEX, tokens and fee tier (Aero: tick spacing), the rest as entries of their own (give
+ * `others` with the pools read from the chain first, whose addresses the other sources then find, and the sources of
+ * fee APRs before Merkl, whose entries have only the rewards). Rewards of a Merkl campaign
  * are added to the APR of an entry whose source does not count them (DefiLlama, GeckoTerminal). Trending marks of
  * GeckoTerminal mark the entries with the same address. Only pools the bot can deposit into are kept.
  */

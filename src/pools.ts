@@ -72,14 +72,60 @@ export interface YieldPool {
 }
 
 /** Where the finder has a pool from. */
-export type PoolSource = 'defillama' | 'kyberswap' | 'merkl' | 'geckoterminal';
+export type PoolSource = 'defillama' | 'kyberswap' | 'merkl' | 'geckoterminal' | 'chain';
 
 export const SOURCE_NAMES: Record<PoolSource, string> = {
   defillama: 'DefiLlama',
   kyberswap: 'KyberSwap',
   merkl: 'Merkl',
   geckoterminal: 'GeckoTerminal',
+  chain: 'Chain',
 };
+
+/**
+ * What a new position in a pool with a gauge (Aero, up.) would earn, read from the chain (src/gauge-pools.ts). Staked
+ * it gets the rewards for its share of the staked liquidity at the price, unstaked the fees for its share of all the
+ * liquidity there (less the voters' share): the narrower the range, the more liquidity per dollar, the bigger the share,
+ * as long as the price stays inside. A position worth A next to liquidity worth M over the same width (at the price
+ * now) gets the share A / (M + A).
+ */
+export interface GaugeAprs {
+  /** As aero.xyz shows it: the rewards for the staked liquidity in the one tick spacing around the price (percent). */
+  tick?: number;
+  /** Rewards of the gauge in a year, in dollars (at the rate of the last day). */
+  rewardsUsdYear?: number;
+  /** Fees in a year that all the liquidity at the price would keep unstaked (after the voters' share), in dollars. */
+  feesUsdYear?: number;
+  /**
+   * By ±percent around the price, as the bot opens the range (rounded to the tick spacing): the dollar value the
+   * liquidity at the price would have over that width, the staked part and all of it.
+   */
+  ranges: { percent: number; stakedUsd: number; activeUsd: number }[];
+  /** Share of the liquidity at the price that is staked (0 … 1). */
+  stakedShare: number;
+  /** Symbol of the reward token (AERO, UP). */
+  reward: string;
+}
+
+/** The size of the position the finder shows the APR of a range for. */
+export const RANGE_APR_USD = 1000;
+
+/**
+ * APR in percent of a new position worth `amountUsd` ±percent around the price, staked (rewards) or unstaked (fees),
+ * for the price as it is now and as long as it stays in the range. Between the widths read from the chain the money
+ * already there grows with the width.
+ */
+export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, staked: boolean): number | undefined {
+  const income = staked ? gauge.rewardsUsdYear : gauge.feesUsdYear;
+  if (income === undefined || !(percent > 0) || !(amountUsd > 0)) return undefined;
+  let nearest: GaugeAprs['ranges'][number] | undefined;
+  for (const range of gauge.ranges) {
+    if (!nearest || Math.abs(Math.log(range.percent / percent)) < Math.abs(Math.log(nearest.percent / percent))) nearest = range;
+  }
+  if (!nearest) return undefined;
+  const there = (staked ? nearest.stakedUsd : nearest.activeUsd) * (percent / nearest.percent);
+  return (income / (there + amountUsd)) * 100;
+}
 
 /** Reward campaign of Merkl on a pool: paid for positions in range held in the wallet, claimed on merkl.xyz. */
 export interface MerklRewards {
@@ -167,6 +213,8 @@ export interface FinderPool {
   createdAt?: number;
   /** Among GeckoTerminal's trending pools: much trading right now. */
   trending?: boolean;
+  /** APR by the width of the range, for pools with a gauge read from the chain (Aero, up.). */
+  gauge?: GaugeAprs;
 }
 
 /** Chains that are surely no EVM chains (their token addresses are no 0x addresses, or no EVM wallet works). */
@@ -290,6 +338,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'pharaoh-v3': 'pharaoh-v3',
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
+  up: 'up',
 };
 
 /** "aero-slipstream" -> "Aero Slipstream", "uniswap-v3" -> "Uniswap V3". */

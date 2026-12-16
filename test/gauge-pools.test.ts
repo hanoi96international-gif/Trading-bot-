@@ -1,0 +1,474 @@
+// The pools with a gauge read from the chain (src/gauge-pools.ts): a fake chain behind Multicall3 with a factory, pools,
+// gauges and the tapes of Metadex, the numbers the finder makes of them and how they join DefiLlama's entries.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Interface, getAddress } from 'ethers';
+import { type GaugeDexTarget, type MulticallFn, gaugeFinderPools, gaugePoolNumbers, newScanMemory, priceTokens, readMany, scanGaugePools } from '../src/gauge-pools.ts';
+import { mergePools } from '../src/pool-sources.ts';
+import { type FinderPool, type GaugeAprs, rangeApr } from '../src/pools.ts';
+import { sqrtPriceAtTick } from '../src/math.ts';
+import { sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
+
+const multicall = new Interface([
+  'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)',
+]);
+const abi = new Interface([
+  'function factory() view returns (address)',
+  'function allPoolsLength() view returns (uint256)',
+  'function allPools(uint256) view returns (address)',
+  'function clPoolTape() view returns (address)',
+  'function gauge() view returns (address)',
+  'function token0() view returns (address)',
+  'function token1() view returns (address)',
+  'function tickSpacing() view returns (int24)',
+  'function slot0() view returns (uint160 sqrtPriceX96, int24 tick)',
+  'function liquidity() view returns (uint128)',
+  'function stakedLiquidity() view returns (uint128)',
+  'function fee() view returns (uint24)',
+  'function unstakedFee() view returns (uint24)',
+  'function balanceOf(address) view returns (uint256)',
+  'function decimals() view returns (uint8)',
+  'function symbol() view returns (string)',
+  'function gaugeFactory() view returns (address)',
+  'function clGaugeTape() view returns (address)',
+]);
+const gaugeTape = new Interface([
+  'function observe(address gauge, uint48[] secondsAgo) view returns (tuple(uint112 cumulativeEffective, uint112 cumulativeCredited, uint32 blockTimestamp)[])',
+]);
+const poolTape = new Interface([
+  'function observe(address pool, uint48[] secondsAgo) view returns (tuple(uint160 secondsPerStakedLiquidityCumulativeX128, uint40 blockTimestamp, uint32 swapCount, int24 closeTick, uint160 secondsPerLiquidityCumulativeX128, uint48 volatilityCorrob, uint120 cumulativeVolume0, uint120 cumulativeVolume1, uint120 cumulativeFee0, uint120 cumulativeFee1, uint120 cumulativeMevVolume0, uint120 cumulativeMevVolume1, uint120 cumulativeMevFee0, uint120 cumulativeMevFee1)[])',
+]);
+
+const at = (n: number) => getAddress(`0x${n.toString(16).padStart(40, '0')}`);
+const NPM = at(1);
+const FACTORY = at(2);
+const POOL_TAPE = at(3);
+const GAUGE_FACTORY = at(4);
+const GAUGE_TAPE = at(5);
+const WETH = at(10);
+const USDC = at(11);
+const TKN = at(12);
+const AERO = at(13);
+const JUNK = at(14);
+const NOBODY = at(15);
+const E18 = 10n ** 18n;
+const E6 = 10n ** 6n;
+const NOW = 1_800_000_000;
+const DAY = 86_400;
+
+/** Tick of a price (token1 per token0 in whole tokens). */
+const tickOf = (price: number, decimals0: number, decimals1: number) => Math.round(Math.log(price * 10 ** (decimals1 - decimals0)) / Math.log(1.0001));
+
+interface FakePool {
+  address: string;
+  gauge?: string;
+  token0: string;
+  token1: string;
+  spacing: number;
+  tick: number;
+  liquidity: bigint;
+  staked: bigint;
+  balance0: bigint;
+  balance1: bigint;
+  /** AERO per day (whole). */
+  emissions?: bigint;
+  fees?: [bigint, bigint];
+  volume?: [bigint, bigint];
+}
+
+const tokens: Record<string, { symbol: string; decimals: number }> = {
+  [WETH]: { symbol: 'WETH', decimals: 18 },
+  [USDC]: { symbol: 'USDC', decimals: 6 },
+  [TKN]: { symbol: 'TKN', decimals: 18 },
+  [AERO]: { symbol: 'AERO', decimals: 18 },
+  [JUNK]: { symbol: 'JUNK', decimals: 18 },
+  [NOBODY]: { symbol: 'NOBODY', decimals: 18 },
+};
+
+function fakeChain() {
+  const pools: FakePool[] = [
+    {
+      // WETH/USDC CL100 at 2,000 $: 200,000 $ WETH and 200,000 $ USDC, 1,000 AERO a day, 2,000 $ fees a day
+      address: at(20),
+      gauge: at(30),
+      token0: WETH,
+      token1: USDC,
+      spacing: 100,
+      tick: tickOf(2000, 18, 6),
+      liquidity: 10n ** 15n,
+      staked: 6n * 10n ** 14n,
+      balance0: 100n * E18,
+      balance1: 200_000n * E6,
+      emissions: 1000n,
+      fees: [E18 / 2n, 1000n * E6],
+      volume: [50n * E18, 100_000n * E6],
+    },
+    // no gauge: not read further
+    { address: at(21), token0: WETH, token1: USDC, spacing: 1, tick: 0, liquidity: 0n, staked: 0n, balance0: 0n, balance1: 0n },
+    {
+      // TKN/WETH CL200 at 0.001 WETH (2 $): its price comes over WETH
+      address: at(22),
+      gauge: at(31),
+      token0: TKN,
+      token1: WETH,
+      spacing: 200,
+      tick: tickOf(0.001, 18, 18),
+      liquidity: 10n ** 20n,
+      staked: 10n ** 20n,
+      balance0: 5000n * E18,
+      balance1: 5n * E18,
+      emissions: 100n,
+      fees: [0n, 0n],
+      volume: [0n, 0n],
+    },
+    {
+      // AERO/USDC CL200 at 0.5 $: the price of the rewards
+      address: at(23),
+      gauge: at(32),
+      token0: AERO,
+      token1: USDC,
+      spacing: 200,
+      tick: tickOf(0.5, 18, 6),
+      liquidity: 10n ** 18n,
+      staked: 0n,
+      balance0: 20_000n * E18,
+      balance1: 10_000n * E6,
+      emissions: 0n,
+      fees: [0n, 0n],
+      volume: [0n, 0n],
+    },
+    {
+      // two tokens without a price: no numbers
+      address: at(24),
+      gauge: at(33),
+      token0: JUNK,
+      token1: NOBODY,
+      spacing: 200,
+      tick: 0,
+      liquidity: 10n ** 18n,
+      staked: 10n ** 18n,
+      balance0: E18,
+      balance1: E18,
+      emissions: 10n,
+    },
+  ];
+  const byAddress = new Map(pools.map((pool) => [pool.address, pool]));
+  const byGauge = new Map(pools.filter((pool) => pool.gauge).map((pool) => [pool.gauge!, pool]));
+  const calls: string[] = [];
+  const answer = (to: string, data: string): string => {
+    to = getAddress(to);
+    if (to === GAUGE_TAPE) {
+      const [gauge, ago] = gaugeTape.decodeFunctionData('observe', data) as unknown as [string, bigint[]];
+      const pool = byGauge.get(getAddress(gauge))!;
+      const perDay = (pool.emissions ?? 0n) * E18;
+      return gaugeTape.encodeFunctionResult('observe', [
+        ago.map((seconds) => [perDay * 10n - (perDay * seconds) / BigInt(DAY), 0n, NOW - Number(seconds)]),
+      ]);
+    }
+    if (to === POOL_TAPE) {
+      const [address, ago] = poolTape.decodeFunctionData('observe', data) as unknown as [string, bigint[]];
+      const pool = byAddress.get(getAddress(address))!;
+      const [fee0, fee1] = pool.fees ?? [0n, 0n];
+      const [volume0, volume1] = pool.volume ?? [0n, 0n];
+      const row = (seconds: bigint) => {
+        const back = (perDay: bigint) => perDay * 10n - (perDay * seconds) / BigInt(DAY);
+        return [0n, NOW - Number(seconds), 0, 0, 0n, 0n, back(volume0), back(volume1), back(fee0), back(fee1), 0n, 0n, 0n, 0n];
+      };
+      return poolTape.encodeFunctionResult('observe', [ago.map(row)]);
+    }
+    const call = abi.parseTransaction({ data });
+    if (!call) throw new Error('unknown call');
+    calls.push(call.name);
+    const result = (value: unknown) => abi.encodeFunctionResult(call.name, Array.isArray(value) ? value : [value]);
+    if (to === NPM && call.name === 'factory') return result(FACTORY);
+    if (to === FACTORY) {
+      if (call.name === 'allPoolsLength') return result(pools.length);
+      if (call.name === 'allPools') return result(pools[Number(call.args[0])]!.address);
+      if (call.name === 'clPoolTape') return result(POOL_TAPE);
+    }
+    if (to === GAUGE_FACTORY && call.name === 'clGaugeTape') return result(GAUGE_TAPE);
+    if (byGauge.has(to) && call.name === 'gaugeFactory') return result(GAUGE_FACTORY);
+    const pool = byAddress.get(to);
+    if (pool) {
+      switch (call.name) {
+        case 'gauge':
+          return result(pool.gauge ?? '0x0000000000000000000000000000000000000000');
+        case 'token0':
+          return result(pool.token0);
+        case 'token1':
+          return result(pool.token1);
+        case 'tickSpacing':
+          return result(pool.spacing);
+        case 'slot0':
+          return result([sqrtPriceX96AtTick(pool.tick), pool.tick]);
+        case 'liquidity':
+          return result(pool.liquidity);
+        case 'stakedLiquidity':
+          return result(pool.staked);
+        case 'fee':
+          return result(500);
+        case 'unstakedFee':
+          return result(100_000);
+      }
+    }
+    const token = tokens[to];
+    if (token) {
+      if (call.name === 'symbol') return result(token.symbol);
+      if (call.name === 'decimals') return result(token.decimals);
+      if (call.name === 'balanceOf') {
+        const holder = byAddress.get(getAddress(call.args[0] as string));
+        if (!holder) return result(0n);
+        return result(holder.token0 === to ? holder.balance0 : holder.token1 === to ? holder.balance1 : 0n);
+      }
+    }
+    throw new Error(`no ${call.name} at ${to}`);
+  };
+  const call: MulticallFn = async (data) => {
+    const [list] = multicall.decodeFunctionData('aggregate3', data) as unknown as [[string, boolean, string][]];
+    const rows = list.map(([to, , callData]) => {
+      try {
+        return [true, answer(to, callData)];
+      } catch {
+        return [false, '0x'];
+      }
+    });
+    return multicall.encodeFunctionResult('aggregate3', [rows]);
+  };
+  return { call, calls };
+}
+
+const target: GaugeDexTarget = { chainId: '8453', dex: 'aero', positionManager: NPM, rewardToken: AERO, stables: [USDC] };
+const names = { chain: 'Base', project: 'aero-slipstream', reward: 'AERO', url: (address: string) => `https://app.aero.xyz/pools/8453-${address}` };
+
+test('reads the pools with a gauge, their tokens and prices; what never changes only once', async () => {
+  const chain = fakeChain();
+  const memory = newScanMemory();
+  const scan = await scanGaugePools(chain.call, target, memory, NOW * 1000);
+  assert.equal(scan.poolCount, 5);
+  assert.deepEqual(
+    scan.pools.map((pool) => pool.address),
+    [at(20), at(22), at(23), at(24)],
+  );
+  const price = (token: string) => scan.prices.get(token.toLowerCase());
+  assert.equal(price(USDC), 1);
+  assert.ok(Math.abs(price(WETH)! - 2000) < 1, `WETH ${price(WETH)}`);
+  assert.ok(Math.abs(price(TKN)! - 2) < 0.01, `TKN ${price(TKN)}`);
+  assert.ok(Math.abs(price(AERO)! - 0.5) < 0.001, `AERO ${price(AERO)}`);
+  assert.equal(price(JUNK), undefined);
+  const weth = scan.pools[0]!;
+  assert.ok(Math.abs(weth.emissionsPerSecond! / 1e18 - 1000 / DAY) < 1e-9);
+  assert.equal(weth.unstakedFee, 0.1);
+  // the second reading asks only for what can change
+  const first = chain.calls.length;
+  chain.calls.length = 0;
+  await scanGaugePools(chain.call, target, memory, NOW * 1000);
+  for (const name of ['factory', 'allPools', 'token0', 'token1', 'tickSpacing', 'symbol', 'decimals']) {
+    assert.ok(!chain.calls.includes(name), `${name} read again`);
+  }
+  assert.ok(chain.calls.length < first);
+});
+
+test('the numbers of a pool: TVL, rewards and fees of a year, volume, APR of the narrowest range', async () => {
+  const chain = fakeChain();
+  const scan = await scanGaugePools(chain.call, target, newScanMemory(), NOW * 1000);
+  const numbers = gaugePoolNumbers(scan.pools[0]!, scan)!;
+  assert.ok(Math.abs(numbers.tvlUsd - 400_000) < 300, `TVL ${numbers.tvlUsd}`);
+  // 1,000 AERO a day at 0.5 $
+  assert.ok(Math.abs(numbers.rewardsUsdYear! - 182_500) < 200, `rewards ${numbers.rewardsUsdYear}`);
+  // 0.5 WETH and 1,000 USDC a day, less the 10 % of unstaked fees for the voters
+  assert.ok(Math.abs(numbers.lpFeesUsdYear! - 2000 * 365 * 0.9) < 1000, `fees ${numbers.lpFeesUsdYear}`);
+  // the tape counts both sides of a swap
+  assert.ok(Math.abs(numbers.volumeUsdDay! - 100_000) < 100, `volume ${numbers.volumeUsdDay}`);
+  // the staked liquidity over one tick spacing around the price, by hand
+  const read = scan.pools[0]!;
+  const low = Math.floor(read.tick / 100) * 100;
+  const sqrtP = sqrtPriceAtTick(read.tick);
+  const sqrtA = sqrtPriceAtTick(low);
+  const sqrtB = sqrtPriceAtTick(low + 100);
+  const unit = ((sqrtB - sqrtP) / (sqrtP * sqrtB) / 1e18) * 2000 + ((sqrtP - sqrtA) / 1e6) * 1;
+  const expected = (numbers.rewardsUsdYear! / (6e14 * unit)) * 100;
+  assert.ok(Math.abs(numbers.tickApr! / expected - 1) < 0.01, `tick ${numbers.tickApr} vs ${expected}`);
+  // wider ranges need more money for the same liquidity
+  const narrow = numbers.liquidityUsd(0.5);
+  const wide = numbers.liquidityUsd(10);
+  assert.ok(wide.staked > narrow.staked * 10);
+  assert.ok(Math.abs(narrow.active / narrow.staked - 1e15 / 6e14) < 1e-9);
+});
+
+test('finder entries: DefiLlama-like APR over the whole TVL, the APR by range on top', async () => {
+  const chain = fakeChain();
+  const scan = await scanGaugePools(chain.call, target, newScanMemory(), NOW * 1000);
+  const pools = gaugeFinderPools(scan, names, 1000);
+  // JUNK/NOBODY has no price
+  assert.deepEqual(
+    pools.map((pool) => pool.pair),
+    ['WETH/USDC', 'TKN/WETH', 'AERO/USDC'],
+  );
+  const pool = pools[0]!;
+  assert.equal(pool.id, `chain:8453:${at(20).toLowerCase()}`);
+  assert.equal(pool.bot, 'aero');
+  assert.equal(pool.tickSpacing, 100);
+  assert.equal(pool.address, at(20));
+  assert.deepEqual(pool.sources, ['chain']);
+  assert.equal(pool.dex, 'Aero Slipstream');
+  // rewards 182,500 $ over 400,000 $; fees only for the 40 % unstaked: 657,000 $ × 0.4 over 400,000 $
+  assert.ok(Math.abs(pool.apyReward! - 45.6) < 0.2, `reward ${pool.apyReward}`);
+  assert.ok(Math.abs(pool.apyBase! - 65.7) < 0.3, `base ${pool.apyBase}`);
+  assert.ok(Math.abs(pool.apy - pool.apyReward! - pool.apyBase!) < 0.01);
+  const gauge = pool.gauge!;
+  assert.equal(gauge.reward, 'AERO');
+  assert.equal(gauge.stakedShare, 0.6);
+  assert.deepEqual(
+    gauge.ranges.map((range) => range.percent),
+    [0.5, 1.5, 3.5, 10],
+  );
+  // a position of 1,000 $ gets its share next to the money already there
+  const range = gauge.ranges[1]!;
+  const apr = rangeApr(gauge, 1.5, 1000, true)!;
+  assert.ok(Math.abs(apr - (gauge.rewardsUsdYear! / (range.stakedUsd + 1000)) * 100) < 1e-6);
+  assert.ok(rangeApr(gauge, 0.5, 1000, true)! > apr);
+  assert.ok(rangeApr(gauge, 10, 1000, true)! < apr);
+  assert.ok(gauge.tick! > rangeApr(gauge, 0.5, 1000, true)!);
+  // unstaked: the fees for a share of all the liquidity there
+  assert.ok(Math.abs(rangeApr(gauge, 1.5, 1000, false)! - (gauge.feesUsdYear! / (range.activeUsd + 1000)) * 100) < 1e-6);
+  // the pool without staked liquidity: no APR of the narrowest range (nothing staked there)
+  assert.equal(pools[2]!.gauge!.stakedShare, 0);
+  assert.equal(pools[2]!.gauge!.tick, undefined);
+  assert.ok(pools[1]!.gauge!.tick! > 0);
+});
+
+test('rangeApr: the nearest width, scaled; a position alone gets all of it', () => {
+  const gauge: GaugeAprs = {
+    tick: 5000,
+    rewardsUsdYear: 10_000,
+    feesUsdYear: 2_000,
+    ranges: [
+      { percent: 0.5, stakedUsd: 0, activeUsd: 1000 },
+      { percent: 1.5, stakedUsd: 0, activeUsd: 3000 },
+    ],
+    stakedShare: 0,
+    reward: 'AERO',
+  };
+  // nobody staked: 10,000 $ a year for 1,000 $
+  assert.equal(rangeApr(gauge, 1.5, 1000, true), 1000);
+  // 3,000 $ of liquidity at ±1.5 %, 6,000 $ at ±3 %
+  assert.equal(rangeApr(gauge, 1.5, 1000, false), 50);
+  assert.ok(Math.abs(rangeApr(gauge, 3, 1000, false)! - (2000 / 7000) * 100) < 1e-9);
+  assert.equal(rangeApr({ ...gauge, feesUsdYear: undefined }, 1.5, 1000, false), undefined);
+  assert.equal(rangeApr(gauge, 0, 1000, true), undefined);
+});
+
+test('prices go from the stablecoins from pool to pool, not over thin pools', () => {
+  const meta = new Map(Object.entries(tokens));
+  const pool = (token0: string, token1: string, tick: number, balance0: bigint, balance1: bigint) => ({
+    address: at(99),
+    gauge: at(98),
+    token0,
+    token1,
+    tickSpacing: 100,
+    sqrtPriceX96: sqrtPriceX96AtTick(tick),
+    tick,
+    liquidity: 1n,
+    stakedLiquidity: 0n,
+    fee: 500,
+    unstakedFee: 0,
+    balance0,
+    balance1,
+  });
+  // only 100 $ of USDC in the pool of TKN: no price; WETH over its deep pool
+  const prices = priceTokens(
+    [pool(WETH, USDC, tickOf(2000, 18, 6), 10n * E18, 20_000n * E6), pool(TKN, USDC, tickOf(5, 18, 6), 10n * E18, 100n * E6)],
+    meta,
+    [USDC],
+  );
+  assert.ok(Math.abs(prices.get(WETH.toLowerCase())! - 2000) < 1);
+  assert.equal(prices.get(TKN.toLowerCase()), undefined);
+});
+
+test('readMany splits a batch the node refuses and leaves failed calls undefined', async () => {
+  let largest = 0;
+  const call: MulticallFn = async (data) => {
+    const [list] = multicall.decodeFunctionData('aggregate3', data) as unknown as [[string, boolean, string][]];
+    if (list.length > 60) throw new Error('out of gas');
+    largest = Math.max(largest, list.length);
+    return multicall.encodeFunctionResult('aggregate3', [list.map(([, , callData]) => (callData === '0x01' ? [false, '0x'] : [true, callData]))]);
+  };
+  const calls = Array.from({ length: 200 }, (_, index) => ({ to: NPM, data: index === 7 ? '0x01' : `0x${index.toString(16).padStart(4, '0')}` }));
+  const results = await readMany(call, calls);
+  assert.equal(results.length, 200);
+  assert.equal(results[7], undefined);
+  assert.equal(results[8], '0x0008');
+  assert.equal(results[199], '0x00c7');
+  assert.ok(largest <= 60);
+  // a node that refuses even small batches: an error
+  await assert.rejects(readMany(async () => Promise.reject(new Error('down')), calls.slice(0, 10)));
+});
+
+test('the pools read from the chain enrich DefiLlama\'s entry of the same pool and add the ones it lacks', async () => {
+  const chain = fakeChain();
+  const scan = await scanGaugePools(chain.call, target, newScanMemory(), NOW * 1000);
+  const fromChain = gaugeFinderPools(scan, names, 1000);
+  const llama: FinderPool = {
+    id: 'llama-weth-usdc-100',
+    chain: 'Base',
+    chainId: '8453',
+    project: 'aero-slipstream',
+    dex: 'Aero Slipstream',
+    pair: 'WETH-USDC',
+    tokens: [WETH, USDC],
+    tickSpacing: 100,
+    poolMeta: 'CL100 - dynamic fee',
+    categories: ['eth'],
+    kind: 'ETH/USD',
+    tvlUsd: 410_000,
+    apy: 120,
+    apyBase: 20,
+    apyReward: 100,
+    bot: 'aero',
+    url: 'https://defillama.com/yields/pool/llama-weth-usdc-100',
+  };
+  // another tick spacing of the same pair stays apart
+  const other: FinderPool = { ...llama, id: 'llama-weth-usdc-50', tickSpacing: 50, poolMeta: 'CL50 - dynamic fee' };
+  const merged = mergePools([llama, other], [fromChain]);
+  const entry = merged.find((pool) => pool.id === llama.id)!;
+  assert.equal(entry.apy, 120, 'DefiLlama\'s numbers stay');
+  assert.equal(entry.address, at(20));
+  assert.ok(entry.gauge);
+  assert.deepEqual(entry.sources, ['defillama', 'chain']);
+  assert.equal(merged.find((pool) => pool.id === other.id)!.gauge, undefined);
+  // TKN/WETH and AERO/USDC are not on DefiLlama: their own entries
+  assert.deepEqual(
+    merged.filter((pool) => pool.sources?.[0] === 'chain').map((pool) => pool.pair),
+    ['TKN/WETH', 'AERO/USDC'],
+  );
+});
+
+test('up.: the reward rate of the gauge until the end of its period', async () => {
+  const rateAbi = new Interface(['function rewardRate() view returns (uint256)', 'function periodFinish() view returns (uint256)']);
+  const chain = fakeChain();
+  const call: MulticallFn = async (data) => {
+    const [list] = multicall.decodeFunctionData('aggregate3', data) as unknown as [[string, boolean, string][]];
+    const own = list.map(([to, , callData]) => {
+      const parsed = rateAbi.parseTransaction({ data: callData });
+      if (!parsed) return undefined;
+      const gauge = getAddress(to);
+      // the gauge of WETH/USDC pays until tomorrow, the one of TKN/WETH ended yesterday
+      if (parsed.name === 'rewardRate') return rateAbi.encodeFunctionResult('rewardRate', [gauge === at(30) ? E18 : 5n * E18]);
+      return rateAbi.encodeFunctionResult('periodFinish', [gauge === at(30) ? NOW + DAY : NOW - DAY]);
+    });
+    const inner = multicall.decodeFunctionResult('aggregate3', await chain.call(data))[0] as [boolean, string][];
+    return multicall.encodeFunctionResult('aggregate3', [inner.map((row, index) => (own[index] ? [true, own[index]] : [row[0], row[1]]))]);
+  };
+  const scan = await scanGaugePools(call, { ...target, dex: 'up', classic: true }, newScanMemory(), NOW * 1000);
+  const byAddress = new Map(scan.pools.map((pool) => [pool.address, pool]));
+  assert.equal(byAddress.get(at(20))!.emissionsPerSecond, 1e18);
+  assert.equal(byAddress.get(at(22))!.emissionsPerSecond, 0);
+  // no tapes at the first Slipstream: no fees, no volume
+  assert.equal(byAddress.get(at(20))!.fees0PerDay, undefined);
+  const pools = gaugeFinderPools(scan, { ...names, project: 'up', reward: 'UP' }, 1000);
+  const entry = pools.find((pool) => pool.address === at(20))!;
+  assert.equal(entry.bot, 'up');
+  assert.equal(entry.apyBase, undefined);
+  assert.equal(entry.gauge!.feesUsdYear, undefined);
+  assert.equal(entry.gauge!.reward, 'UP');
+});

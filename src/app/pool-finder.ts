@@ -1,6 +1,7 @@
-// The pool finder of the app: reads DefiLlama's yields list (through the Java side) and the lists of KyberSwap, Merkl
-// and GeckoTerminal at every start of the app and on the button "Aktualisieren". The merged list (only pools the bot
-// can deposit into) stays in memory for the search; the best pools of each group are kept for the next start.
+// The pool finder of the app: reads DefiLlama's yields list (through the Java side), the lists of KyberSwap, Merkl
+// and GeckoTerminal, and the pools with a gauge of Aero and up. from the chains themselves (src/gauge-pools.ts) at
+// every start of the app and on the button "Aktualisieren". The merged list (only pools the bot can deposit into)
+// stays in memory for the search; the best pools of each group are kept for the next start.
 import { type FinderPool, type PoolSource, type YieldPool, SOURCE_NAMES, finderPools, keepBest } from '../pools.ts';
 import {
   type TrendingMark,
@@ -35,7 +36,13 @@ const KEPT_PER_CATEGORY = 100;
 const MAX_HOOK_LOOKUPS = 25;
 const ZERO = '0x0000000000000000000000000000000000000000';
 
-export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal'];
+export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
+
+/** Reads the pools with a gauge from the chains (Aero on its chains, up. on Robinhood Chain). */
+export interface ChainPoolReader {
+  /** The pools of every chain that answered; `failed` names the others (with the reason). */
+  read(): Promise<{ pools: FinderPool[]; failed: string[] }>;
+}
 
 /** How a source did at the last reading. */
 export interface SourceStatus {
@@ -45,6 +52,8 @@ export interface SourceStatus {
   /** Still being read. */
   loading?: boolean;
   error?: string;
+  /** Said next to the count (chains that did not answer). */
+  note?: string;
 }
 
 export interface PoolFinderState {
@@ -78,6 +87,7 @@ interface Got {
   kyber?: FinderPool[];
   merkl?: FinderPool[];
   gecko?: FinderPool[];
+  chain?: FinderPool[];
   /** GeckoTerminal's most liquid pools of the tokenized metals, commodities and funds. */
   rwa?: readonly FinderPool[];
   trending?: TrendingMark[];
@@ -103,6 +113,8 @@ export class PoolFinder {
     private readonly onChange: () => void,
     /** Live data of the tokenized assets: its pools join the list (the yields lists miss most of them). */
     private readonly rwa?: RwaMarket,
+    /** The pools with a gauge read from the chains: all of Aero and up., with the APR by range. */
+    private readonly chain?: ChainPoolReader,
   ) {
     for (const key of OLD_STORAGE_KEYS) {
       try {
@@ -212,7 +224,7 @@ export class PoolFinder {
       loading: this.running !== undefined,
       error: this.error,
       sources: this.sources,
-      supported: this.platform.yieldPools !== undefined || this.platform.request !== undefined,
+      supported: this.platform.yieldPools !== undefined || this.platform.request !== undefined || this.chain !== undefined,
     };
   }
 
@@ -227,7 +239,7 @@ export class PoolFinder {
     if (this.running) return this.running;
     const load = this.platform.yieldPools;
     const request = this.platform.request ? (call: ApiRequest, timeoutMs: number) => this.platform.request!(call, timeoutMs) : undefined;
-    if (!load && !request) {
+    if (!load && !request && !this.chain) {
       this.error = 'Diese App-Version kann die Pool-Listen noch nicht laden. Bitte die App aktualisieren.';
       this.onChange();
       return Promise.resolve();
@@ -243,7 +255,7 @@ export class PoolFinder {
       this.pools = compose(got, previous);
       this.sources = POOL_SOURCES.map((source) => {
         const status = statuses.get(source)!;
-        return status.loading || status.error ? status : { source, count: this.pools.filter((pool) => pool.sources?.includes(source)).length };
+        return status.loading || status.error ? status : { ...status, count: this.pools.filter((pool) => pool.sources?.includes(source)).length };
       });
       this.onChange();
     };
@@ -302,6 +314,19 @@ export class PoolFinder {
           show();
         })()
       : Promise.resolve(missing('geckoterminal', 'braucht eine neuere App-Version')).then(() => undefined);
+    const chain = this.chain
+      ? (async () => {
+          try {
+            const { pools, failed } = await this.chain!.read();
+            if (!pools.length && failed.length) throw new Error(failed.join(', '));
+            got.chain = pools;
+            statuses.set('chain', { source: 'chain', ...(failed.length ? { note: `ohne ${failed.join(', ')}` } : {}) });
+          } catch (error) {
+            missing('chain', reason(error));
+          }
+          show();
+        })()
+      : Promise.resolve(missing('chain', 'braucht eine neuere App-Version')).then(() => undefined);
     // after the trending pools (GeckoTerminal allows few calls a minute); not waited for, it reads one call after the
     // other and its pools come in when they are there (takeRwaPools)
     if (this.rwa && request) {
@@ -310,7 +335,7 @@ export class PoolFinder {
     }
     this.running = (async () => {
       try {
-        await Promise.all([llama, kyber, merkl, gecko]);
+        await Promise.all([llama, kyber, merkl, gecko, chain]);
         const answered = POOL_SOURCES.filter((source) => !statuses.get(source)?.error);
         if (!answered.length) {
           this.error = `Pool-Listen nicht geladen: ${POOL_SOURCES.map((source) => `${SOURCE_NAMES[source]} ${statuses.get(source)?.error}`).join(', ')}.`;
@@ -410,7 +435,12 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   if (got.kyber) have.add('kyberswap');
   if (got.merkl) have.add('merkl');
   if (got.gecko) have.add('geckoterminal');
-  const merged = mergePools(got.llama ?? [], [got.kyber ?? [], got.gecko ?? [], [...(got.rwa ?? [])], got.merkl ?? []], got.trending ?? []);
+  if (got.chain) have.add('chain');
+  const merged = mergePools(
+    got.llama ?? [],
+    [got.chain ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.rwa ?? [])], got.merkl ?? []],
+    got.trending ?? [],
+  );
   const ids = new Set(merged.map((pool) => pool.id));
   const carried = previous.filter((pool) => !ids.has(pool.id) && pool.bot !== undefined && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
   return carried.length ? [...merged, ...carried] : merged;

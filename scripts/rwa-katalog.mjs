@@ -1,8 +1,9 @@
 // Writes src/rwa-data.ts: tokenized ETFs, index tokens (baskets of coins or stocks), precious metals and commodities
 // on the chains of the app, with their contract addresses and a snapshot of their liquidity on DEXes. Sources:
-// CoinGecko's categories (with the addresses of each coin on every chain), DexScreener (price, liquidity and volume
-// of the tokens on DEXes, scripts/dexscreener.mjs) and the index tokens' own contracts (what their basket holds:
-// Reserve's folios, Index Coop's sets), read over public RPCs.
+// CoinGecko's categories (with the addresses of each coin on every chain), Robinhood's token factory on Robinhood
+// Chain (its funds CoinGecko does not list yet), DexScreener (price, liquidity and volume of the tokens on DEXes,
+// scripts/dexscreener.mjs) and the index tokens' own contracts (what their basket holds: Reserve's folios, Index
+// Coop's sets), read over public RPCs.
 //
 //   NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs [cache-folder]
 //
@@ -13,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Interface } from 'ethers';
+import { AbiCoder, Interface } from 'ethers';
 import { dexscreenerTokens } from './dexscreener.mjs';
 
 const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
@@ -261,7 +262,8 @@ function tickerOf(coin, issuer) {
 
 /** Funds by the ticker they follow, where the name does not say it ("SPY (bStocks Tokenized Stock)"). */
 const TICKER_KINDS = {
-  usa: 'SPY IVV VOO SPYM SPLG QQQ QQQM VTI ITOT SCHB SCHX RSP IWM IWB IWF IWD DIA MDY IJH IJR VUG VTV SCHD SPMO MTUM QUAL USMV VIG DGRO NOBL OEF CSPX',
+  // JEPQ and JEPI sell options on their stocks ("Equity Premium Income"): stock funds, no bonds
+  usa: 'SPY IVV VOO SPYM SPLG QQQ QQQM VTI ITOT SCHB SCHX RSP IWM IWB IWF IWD DIA MDY IJH IJR VUG VTV SCHD SPMO MTUM QUAL USMV VIG DGRO NOBL OEF CSPX JEPQ JEPI',
   world: 'URTH ACWI VT IOO EFA IEFA VEA VXUS',
   europe: 'VGK FEZ EZU IEV IEUR HEDJ EWG EWQ EWU EWI EWP EWL EWN EWD EUFN DAX FLGR',
   regions: 'EEM IEMG VWO FXI MCHI KWEB EWJ EWY EWT EWZ INDA KSTR',
@@ -391,6 +393,85 @@ for (const coin of coins.values()) {
   entries.push({ coin, issuer, kind, ticker, name, formerly, provider, ucits, chains });
 }
 
+// ------------------------------------------------------------------ Robinhood Chain: the funds of Robinhood's factory
+
+/**
+ * Robinhood's stock tokens on Robinhood Chain all come from one factory, which announces each new token in an event
+ * (address, name, symbol). CoinGecko lists new ones late (NASA, DRAM, JEPQ, BND and RVI were missing on 16.12.2026):
+ * the funds among them join from the chain.
+ */
+const ROBINHOOD_RPC = 'https://rpc.mainnet.chain.robinhood.com';
+const ROBINHOOD_FACTORY = '0x4783c67b63de2b358ac5951a7d41f47a38f3c046';
+const ROBINHOOD_TOKEN_CREATED = '0xd9b0c6a1c0de228715ad0fa09f3259686ee84f8cc675e03ef7e47a9cdafa76d6';
+
+async function robinhoodRpc(method, params) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(ROBINHOOD_RPC, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      const body = await response.json();
+      if (body.error) throw new Error(body.error.message);
+      return body.result;
+    } catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+}
+
+/** Every token of Robinhood's factory: address (small letters), name and symbol as the contract has them. */
+async function robinhoodTokens() {
+  const hex = (block) => `0x${block.toString(16)}`;
+  const latest = Number(await robinhoodRpc('eth_blockNumber', []));
+  // the RPC answers up to 10 million blocks a query for the logs of one contract
+  const STEP = 10_000_000;
+  const tokens = [];
+  for (let from = 0; from <= latest; from += STEP) {
+    const logs = await robinhoodRpc('eth_getLogs', [
+      { fromBlock: hex(from), toBlock: hex(Math.min(latest, from + STEP - 1)), address: ROBINHOOD_FACTORY, topics: [ROBINHOOD_TOKEN_CREATED] },
+    ]);
+    for (const log of logs) {
+      const [address, name, symbol] = AbiCoder.defaultAbiCoder().decode(['address', 'string', 'string'], log.data);
+      tokens.push({ address: address.toLowerCase(), name: name.replace(/\s+/g, ' ').trim(), symbol: symbol.trim() });
+    }
+  }
+  return tokens;
+}
+
+{
+  const listed = new Set(entries.flatMap((entry) => entry.chains.filter((chain) => chain.chainId === '4663').map((chain) => chain.address)));
+  let added = 0;
+  try {
+    for (const token of await robinhoodTokens()) {
+      // "Tema Space Innovators ETF • Robinhood Token": the fund by its name (single stocks are left out)
+      const fund = token.name.replace(/\s*•\s*Robinhood Token$/i, '');
+      if (listed.has(token.address) || !FUND.test(fund) || LEVERAGED.test(fund)) continue;
+      const coin = { id: `robinhood-chain-${token.symbol.toLowerCase()}`, symbol: token.symbol, name: token.name };
+      const ticker = token.symbol.toUpperCase();
+      entries.push({
+        coin,
+        issuer: 'robinhood',
+        kind: kindOf(coin, ticker),
+        ticker,
+        name: token.name,
+        provider: providerOf(coin, ticker, 'robinhood'),
+        ucits: false,
+        fromChain: true,
+        chains: [{ ...CHAINS.robinhood, address: token.address }],
+      });
+      listed.add(token.address);
+      added++;
+    }
+    console.log(`Robinhood Chain: ${added} Fonds aus der Fabrik dazu`);
+  } catch (error) {
+    // without the chain the catalog still has CoinGecko's tokens of Robinhood
+    console.error(`Robinhood Chain: ${error.message}`);
+  }
+}
+
 // ------------------------------------------------------------------ liquidity on DEXes (DexScreener)
 
 const byChain = new Map();
@@ -496,7 +577,7 @@ function writtenSymbol(symbol, issuer) {
 
 const rounded = (value) => (value >= 1000 ? Math.round(value) : Math.round(value * 100) / 100);
 const out = entries
-  .map(({ coin, issuer, kind, ticker, name, formerly, provider, ucits, chains }) => {
+  .map(({ coin, issuer, kind, ticker, name, formerly, provider, ucits, fromChain, chains }) => {
     const listed = chains.map((chain) => ({ chain, live: market.get(`${chain.chainId}:${chain.address}`) }));
     // GeckoTerminal mostly has the symbol as the contract writes it ("SPYon"), CoinGecko in small letters; all small
     // letters is upper case, Ondo's "on" stays small
@@ -517,6 +598,7 @@ const out = entries
       ...(basket ? { basket } : {}),
       ...(coin.market_cap ? { marketCapUsd: Math.round(coin.market_cap) } : {}),
       ...(image ? { image: `${image[1]}small/${image[2]}` } : {}),
+      ...(fromChain ? { fromChain: true } : {}),
       chains: listed
         .map(({ chain, live }) => ({
           chainId: chain.chainId,

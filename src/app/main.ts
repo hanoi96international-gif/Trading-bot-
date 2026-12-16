@@ -12,9 +12,13 @@ import {
   knownChainIds,
   loadContracts,
   loadSettings,
+  rpcFallbacksOf,
+  rpcUrlOf,
   saveSettings,
   stateKey,
 } from './settings.ts';
+import { ChainPools, gaugeTargets } from './chain-pools.ts';
+import { PostRpcProvider } from './platform.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { RwaMarket } from './rwa-market.ts';
 import { AppUi, errorText } from './ui.ts';
@@ -151,7 +155,15 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   // the pool finder reads its list at every start of the app (and when the app comes back after a while)
   // the live prices of the tokenized ETFs and metals (tab "Pools", switch "ETF"); their pools join the pool finder
   const rwaMarket = new RwaMarket(platform, () => ui.update());
-  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket);
+  // all pools with a gauge of Aero and up., straight from the chains (DefiLlama lists only the bigger ones)
+  const chainPools = new ChainPools(
+    () => gaugeTargets(settings, contracts),
+    (chainId) =>
+      new PostRpcProvider(rpcUrlOf(settings, chainId), platform.post, BigInt(chainId), {
+        fallbacks: rpcFallbacksOf(settings, chainId),
+      }),
+  );
+  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools);
   const ui = new AppUi(root, {
     poolFinder,
     rwaMarket,

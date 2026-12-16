@@ -20,11 +20,13 @@ import type { PnlValue } from '../pnl.ts';
 import {
   type ApyWindow,
   type FinderPool,
+  type GaugeAprs,
   GROUP_NAMES,
   type PoolFilter,
   type PoolGroup,
   type PoolSort,
   type PoolTag,
+  RANGE_APR_USD,
   SOURCE_NAMES,
   TAG_NAMES,
   WINDOW_NAMES,
@@ -38,6 +40,7 @@ import {
   isSpike,
   meanDistorted,
   poolTags,
+  rangeApr,
   rankPools,
   shownWindow,
   steadyApy,
@@ -118,6 +121,52 @@ const LIVE_MS = 15_000;
 const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
 const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
+
+/** A percent that can be very large (the APR of the narrowest range of a pool): thousands and millions in words. */
+function bigPercent(value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value)) return '–';
+  if (value >= 1e6) return `${num(value / 1e6, value >= 1e7 ? 0 : 1)} Mio. %`;
+  if (value >= 1e5) return `${num(value / 1e3, 0)} Tsd. %`;
+  return percent(value);
+}
+
+/**
+ * The APR of a new position in a pool with a gauge by the width of its range (read from the chain): staked the
+ * rewards, unstaked the fees, for a position of RANGE_APR_USD; and the number aero.xyz shows (the narrowest range).
+ */
+function rangeAprBox(gauge: GaugeAprs): HTMLElement {
+  const widths = gauge.ranges.map((range) => range.percent);
+  const row = (label: string, staked: boolean) =>
+    h(
+      'tr',
+      {},
+      h('th', {}, label),
+      ...widths.map((width) => h('td', {}, bigPercent(rangeApr(gauge, width, RANGE_APR_USD, staked)))),
+    );
+  return h(
+    'div',
+    { class: 'range-aprs' },
+    h('div', { class: 'range-aprs-head small' }, h('strong', {}, 'APR je Range'), h('span', { class: 'muted' }, ` · neue Position ${money(RANGE_APR_USD)}`)),
+    h(
+      'table',
+      { class: 'range-apr-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), ...widths.map((width) => h('th', {}, `±${num(width)} %`)))),
+      h(
+        'tbody',
+        {},
+        gauge.rewardsUsdYear !== undefined ? row(`Gestaked (${gauge.reward})`, true) : null,
+        gauge.feesUsdYear !== undefined ? row('Ohne Staken', false) : null,
+      ),
+    ),
+    h(
+      'p',
+      { class: 'small muted range-aprs-note' },
+      gauge.tick !== undefined ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
+      `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
+      gauge.feesUsdYear === undefined ? ' Gebühren für ungestakte Positionen misst die App hier nicht.' : '',
+    ),
+  );
+}
 const AERO_URL = 'https://aero.xyz';
 
 type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'swap' | 'bots' | 'verlauf' | 'einstellungen';
@@ -1168,7 +1217,7 @@ export class AppUi {
           ? `${SOURCE_NAMES[source.source]} lädt …`
           : source.error
             ? `${SOURCE_NAMES[source.source]}: ${source.error}`
-            : `${SOURCE_NAMES[source.source]} ${num(source.count ?? 0, 0)}`,
+            : `${SOURCE_NAMES[source.source]} ${num(source.count ?? 0, 0)}${source.note ? ` (${source.note})` : ''}`,
       )
       .join(' · ');
     return h(
@@ -1427,6 +1476,7 @@ export class AppUi {
         ),
       ),
       split,
+      pool.gauge ? rangeAprBox(pool.gauge) : null,
       h(
         'div',
         { class: 'pool-stats' },
@@ -2605,21 +2655,39 @@ export class AppUi {
     const amount0 = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag Token 0', autocomplete: 'off' });
     const amount1 = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag Token 1', autocomplete: 'off' });
     const value = h('p', { class: 'small muted create-value' });
+    // pools with a gauge read from the chain: what this position would earn in its range (src/pools.ts rangeApr)
+    const expected = h('p', { class: 'small create-apr' });
     const rangeInput = h('input', { type: 'text', inputmode: 'decimal', value: numInput(range), 'aria-label': 'Range in Prozent' });
     const stake = h('input', { type: 'checkbox', checked: true });
     // pay with another token of the wallet: swapped first (best way, KyberSwap or a direct pool), then the position
     const payToken = h('select', { 'aria-label': 'Mit Token bezahlen' });
     const payAmount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag des anderen Tokens', autocomplete: 'off' });
     let payChoices: WalletToken[] = [];
+    const showExpected = () => {
+      expected.textContent = '';
+      if (!pool.gauge || !info) return;
+      const v0 = parseNumber(amount0.value || '0');
+      const v1 = parseNumber(amount1.value || '0');
+      const usd = info.usd0 !== undefined && info.usd1 !== undefined && Number.isFinite(v0) && Number.isFinite(v1) ? v0 * info.usd0 + v1 * info.usd1 : 0;
+      const size = usd > 0 ? usd : RANGE_APR_USD;
+      const apr = rangeApr(pool.gauge, range, size, stake.checked);
+      if (apr === undefined) return;
+      expected.textContent =
+        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `gestaked (${pool.gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
+        `für ${money(size)}, solange der Preis in der Range bleibt (Ertrag und Liquidität von jetzt).`;
+    };
     const showValue = () => {
+      showExpected();
       if (!info || info.usd0 === undefined || info.usd1 === undefined) return;
       const v0 = parseNumber(amount0.value || '0');
       const v1 = parseNumber(amount1.value || '0');
       value.textContent = Number.isFinite(v0) && Number.isFinite(v1) ? `Einsatz ≈ ${money(v0 * info.usd0 + v1 * info.usd1)}` : '';
     };
     for (const input of [amount0, amount1]) input.addEventListener('input', showValue);
+    stake.addEventListener('change', showExpected);
     const chips = h('div', { class: 'chips' });
     const drawChips = () => {
+      showExpected();
       clear(chips);
       for (const p of RANGE_CHIPS) {
         chips.appendChild(
@@ -2774,7 +2842,11 @@ export class AppUi {
                 `${dexInfo(read.dex).name} zahlt ${read.farm.reward} nur für Positionen in der Farm${read.feesToVoters ? '; die Handelsgebühren des Pools gehen an die Voter' : ''}. Die Position bleibt dabei in deinem Wallet.`,
               )
             : read.gauge
-              ? switchRow('Staken (Rewards statt Handelsgebühren)', stake, 'Aero zahlt die Rewards nur für gestakte Positionen.')
+              ? switchRow(
+                  'Staken (Rewards statt Handelsgebühren)',
+                  stake,
+                  `${dexInfo(read.dex).name} zahlt die ${dexInfo(read.dex).gaugeReward ?? 'AERO'}-Rewards nur für gestakte Positionen.`,
+                )
               : dexInfo(read.dex).farming
                 ? h(
                     'p',
@@ -2782,12 +2854,14 @@ export class AppUi {
                     `Der Pool hat gerade keine Farm: die Position verdient keine ${dexInfo(read.dex).farming}-Rewards${read.feesToVoters ? ' und keine Handelsgebühren (die gehen an die Voter)' : ', nur Handelsgebühren'}.`,
                   )
                 : h('p', { class: 'small muted' }, `${dexInfo(read.dex).name}: die Position verdient Handelsgebühren, solange der Preis in der Range ist.`),
+          expected,
           h(
             'p',
             { class: 'small muted' },
             'Ein Token reicht: die App tauscht den passenden Teil im selben Pool. Danach wählst du, wie der Bot die Position verwaltet.',
           ),
         ]);
+        showExpected();
       })
       .catch((error) => {
         status.textContent = '';

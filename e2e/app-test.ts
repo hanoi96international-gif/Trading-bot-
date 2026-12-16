@@ -894,8 +894,8 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 11, 'neun DEX-Seiten, DefiLlama und LlamaSwap');
-  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'LlamaSwap']) {
+  assert.equal(await sites.locator('button.browser-site').count(), 12, 'zehn DEX-Seiten, DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
   await shot('5a-browser');
@@ -912,7 +912,7 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 10, 'alle DEXe als Kacheln');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 11, 'alle DEXe als Kacheln');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 await shot('22-dexe');
@@ -1173,8 +1173,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
 // pool finder: read at the start of the app, again on the button
 {
   const yieldCalls = async () => Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0'));
-  const callsAtStart = await yieldCalls();
-  assert.ok(callsAtStart >= 1, 'Pool-Liste beim Start gelesen');
+  assert.ok((await yieldCalls()) >= 1, 'Pool-Liste beim Start gelesen');
   await gotoTab('Übersicht');
   // the overview has no list of the best pools any more (the finder is one tap away)
   assert.equal(await page.locator('section', { hasText: 'Beste Pools' }).count(), 0, 'keine „Beste Pools“ auf der Übersicht');
@@ -1182,8 +1181,33 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   const finder = page.locator('section.pool-finder');
   await until('Pools geladen', async () => (await finder.locator('li.pool').count()) > 0, 30);
   const rows = finder.locator('li.pool');
-  // all groups: only pools the bot can deposit into, the recommended first; not Solana, not lending, not Curve
-  assert.equal(await rows.count(), 6, await finder.innerText());
+  const ALL_POOLS = 7;
+  // the first reading came before the local chain had its RPC (set up after the start): read again, now with the
+  // pools of the chain
+  {
+    const before = await yieldCalls();
+    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await until('neu gelesen, mit der Chain', async () => (await yieldCalls()) === before + 1 && (await rows.count()) === ALL_POOLS, 30);
+  }
+  const callsAtStart = await yieldCalls();
+  // all groups: only pools the bot can deposit into, the recommended first; not Solana, not lending, not Curve. The
+  // pools with a gauge of the local chain (standing in for Base) are read from the chain: the two WETH/USDC pools are
+  // DefiLlama's entries (with the APR by range on top), AERO/USDC is not on DefiLlama's list and comes on its own
+  assert.equal(await rows.count(), ALL_POOLS, await finder.innerText());
+  {
+    const own = rows.filter({ hasText: 'AERO/USDC' });
+    assert.equal(await own.count(), 1, 'AERO/USDC aus der Chain');
+    assert.ok((await own.innerText()).includes('Quelle: Chain'), await own.innerText());
+    const weth = rows.filter({ hasText: 'WETH/USDC' }).filter({ hasText: 'CL100' });
+    const box = weth.locator('.range-aprs');
+    await until('APR je Range am WETH/USDC-Pool', async () => (await box.count()) === 1, 30);
+    const boxText = await box.innerText();
+    assert.ok(boxText.includes('Gestaked (AERO)') && boxText.includes('±1,5 %') && boxText.includes('aero.xyz zeigt'), boxText);
+    const cells = (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
+    assert.equal(cells.length, 4, boxText);
+    assert.ok(cells.every((value, index) => value > 0 && (index === 0 || value <= cells[index - 1]!)), `enger = mehr: ${cells.join(', ')}`);
+    assert.ok((await weth.innerText()).includes('Quelle: DefiLlama, Chain'), await weth.innerText());
+  }
   let finderText = await finder.innerText();
   assert.ok(!finderText.includes('Solana') && !finderText.includes('Raydium') && !finderText.includes('Aave'), 'nur EVM-DEX-Pools');
   assert.ok(!finderText.includes('USDC/USDT'), 'Curve: der Bot kann dort nicht einzahlen');
@@ -1193,7 +1217,8 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.ok((await rows.first().locator('.pool-venue').innerText()).includes('Base'), 'Chain an der Zeile');
   const botRow = async (pair: string, dex: string) => rows.filter({ hasText: pair }).filter({ hasText: dex }).first().innerText();
   assert.ok((await botRow('WBTC/WETH', 'Uniswap')).includes('Quelle: DefiLlama'), 'Uniswap V3 auf Arbitrum, Quelle genannt');
-  const old = rows.filter({ hasText: 'WETH/USDC' }).filter({ hasText: '20 %' });
+  // (by the DEX's name: the APR by range of the other WETH/USDC pools has all kinds of percentages)
+  const old = rows.filter({ hasText: 'WETH/USDC' }).filter({ hasText: 'Aerodrome' });
   assert.equal(await old.count(), 0, 'altes Aerodrome-Slipstream: nicht gezeigt (der Bot kann dort nicht einzahlen)');
   // groups
   const groups = finder.locator('.segmented.groups button');
@@ -1248,10 +1273,10 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   // quick selections like on KyberSwap: a second tap shows all again
   const chip = (name: string) => finder.locator('.tag-chips').getByRole('button', { name, exact: true });
   await chip('Hervorgehoben').click();
-  await until('Hervorgehoben', async () => (await rows.count()) > 0 && (await rows.count()) < 6, 10);
+  await until('Hervorgehoben', async () => (await rows.count()) > 0 && (await rows.count()) < ALL_POOLS, 10);
   for (const text of await rows.allInnerTexts()) assert.ok(text.includes('Hervorgehoben'), text);
   await chip('Hervorgehoben').click();
-  await until('alle wieder', async () => (await rows.count()) === 6, 10);
+  await until('alle wieder', async () => (await rows.count()) === ALL_POOLS, 10);
   // favourites: the star keeps a pool, the chip shows only those
   await rows.first().getByRole('button', { name: 'Zu den Favoriten' }).click();
   await chip('Favoriten').click();
@@ -1261,7 +1286,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await rows.first().getByRole('button', { name: 'Aus den Favoriten nehmen' }).click();
   await until('kein Favorit', async () => (await rows.count()) === 0, 10);
   await chip('Favoriten').click();
-  await until('alle wieder', async () => (await rows.count()) === 6, 10);
+  await until('alle wieder', async () => (await rows.count()) === ALL_POOLS, 10);
   // APR over 30 days: the average instead of the last day
   await finder.locator('.segmented.windows').getByRole('button', { name: '30 T' }).click();
   await until('Ø 30 Tage', async () => (await rows.first().locator('.pool-apr').innerText()).includes('APR 30 T'), 10);
@@ -1284,7 +1309,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await finder.getByLabel('Pools suchen').fill('eurc');
   await until('Suche', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('EURC/USDC'), 10);
   await finder.getByLabel('Pools suchen').fill('');
-  await until('Suche leer', async () => (await rows.count()) === 6, 10);
+  await until('Suche leer', async () => (await rows.count()) === ALL_POOLS, 10);
   // sorting at hand: by TVL, a second tap turns the order round
   const sorts = finder.locator('.segmented.sorts');
   await sorts.getByRole('button', { name: /Sortieren nach TVL/ }).click();
@@ -1305,8 +1330,9 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('keine Gambles', async () => (await rows.count()) === 0, 10);
   await chip('Gambles').click();
   await sorts.getByRole('button', { name: /Sortieren nach Empfohlen/ }).click();
-  await until('alle wieder, empfohlen', async () => (await rows.count()) === 6 && (await rows.first().innerText()).includes('WETH/USDC'), 10);
+  await until('alle wieder, empfohlen', async () => (await rows.count()) === ALL_POOLS && (await rows.first().innerText()).includes('WETH/USDC'), 10);
   assert.match(await finder.locator('.finder-sources').innerText(), /Quellen: DefiLlama 6/);
+  assert.match(await finder.locator('.finder-sources').innerText(), /Chain 3/);
   await shot('13-pool-finder');
   await finder.getByRole('button', { name: 'BTC' }).click();
   await finder.getByRole('button', { name: 'Aktualisieren' }).click();
@@ -1343,13 +1369,13 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await rows.first().getByRole('button', { name: 'Pool bei Aero öffnen' }).click();
   await until('Seite des Pools', async () => (await page.evaluate(() => (window as any).__browser)) === BTC_POOL_PAGE, 10);
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
-  // without DefiLlama's link: the Aero pool page from the pool's address on chain
+  // the pool's address comes from the chain source: the Aero pool page at once, without asking DefiLlama for a link
   await finder.locator('.segmented.groups button', { hasText: 'ETH' }).click();
   await rows.filter({ hasText: 'CL50' }).first().getByRole('button', { name: 'Pool bei Aero öffnen' }).click();
   const pool50Page = `https://app.aero.xyz/pools/8453-${await pool50.pool.getAddress()}`;
   await until('Aero-Seite aus der Adresse', async () => (await page.evaluate(() => (window as any).__browser)) === pool50Page, 10);
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
-  assert.ok(apiCalls.some((call) => call.url === 'https://yields.llama.fi/poolsEnriched?pool=eth-aero-50'), 'DefiLlama gefragt');
+  assert.ok(!apiCalls.some((call) => call.url === 'https://yields.llama.fi/poolsEnriched?pool=eth-aero-50'), 'Adresse aus der Chain, DefiLlama nicht gefragt');
   ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Alle/BTC/ETH/XRP/Stables, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, nur Pools, in die der Bot einzahlen kann (altes Aerodrome und Curve nicht), Sortierung nach TVL und APR auf/ab (auch über den Knopf „Hoch zuerst“/„Niedrig zuerst“), Gambles, Quellen; die seitlich geschobene Leiste und ein aufgeklappter Abschnitt bleiben beim Neuzeichnen, unter dem Finger wird nicht neu gezeichnet, eine Abfrage der Positionen baut die Seite nicht neu auf`);
 }
 
@@ -1871,7 +1897,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.ok((await dialog.innerText()).includes('Pool CL100'), await dialog.innerText());
   await dialog.getByRole('button', { name: 'Abbrechen' }).click();
   await finder.getByLabel('Pools suchen').fill('');
-  await until('alle Pools', async () => (await finder.locator('li.pool').count()) === 6, 10);
+  await until('alle Pools', async () => (await finder.locator('li.pool').count()) === 7, 10); // ALL_POOLS of the pool finder block
   assert.equal(await finder.locator('li.pool', { hasText: 'Arbitrum' }).getByRole('button', { name: 'Im Bot anlegen' }).count(), 1, 'Uniswap auf Arbitrum auch');
   ok('Pool-Finder: „Im Bot anlegen“ an Bot-fähigen Pools öffnet den Dialog für genau diesen Pool');
 
@@ -2124,17 +2150,27 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
     (await page.locator('ol.etf-list > li.etf .fee-pill').allInnerTexts()).every((kind) => ['Gold', 'Silber', 'Platin & Palladium'].includes(kind)),
   );
   await shot('13c-etf-edelmetalle');
-  // MSCI World: none with trading, the note says so; without the chip "Handelbar" VTx shows
+  // MSCI World: none with trading, the note says so; VTx is listed (all tokens by default), not with the chip "Handelbar"
   await etfGroups.getByRole('button', { name: 'Welt', exact: true }).click();
   await page.locator('.etf-world-note').waitFor();
   assert.match(await page.locator('.etf-world-note').innerText(), /MSCI World/);
-  await page.getByRole('button', { name: 'Nur handelbare' }).click();
   await until('VTx ohne Filter', async () => (await page.locator('ol.etf-list').innerText()).includes('VTx'));
   await page.getByRole('button', { name: 'Nur handelbare' }).click();
-  // Europe (also the UCITS funds), the baskets of coins with what they hold, the fund's provider, an old ticker
-  await etfGroups.getByRole('button', { name: 'Europa', exact: true }).click();
+  await until('VTx nicht handelbar', async () => {
+    const text = await page.locator('.etf-results').innerText();
+    return !text.includes('VTx') && text.includes('ausgeblendet');
+  });
   await page.getByRole('button', { name: 'Nur handelbare' }).click();
+  // Europe (also the UCITS funds): listed without any chip, each with where to get it (no DEX pool on the app's
+  // chains); the baskets of coins with what they hold, the fund's provider, an old ticker
+  await etfGroups.getByRole('button', { name: 'Europa', exact: true }).click();
   await until('Europa', async () => (await page.locator('ol.etf-list > li.etf .fee-pill').allInnerTexts()).includes('Europa'));
+  {
+    const dax = page.locator('ol.etf-list > li.etf', { hasText: 'DAX' }).first();
+    assert.match(await dax.locator('.etf-untraded').innerText(), /Noch kein DEX-Pool[\s\S]*xStocks/);
+    assert.equal(await dax.getByRole('button', { name: /kaufen$/ }).count(), 0, 'ohne Pool kein „Kaufen“');
+  }
+  await shot('13h-etf-europa');
   await etfGroups.getByRole('button', { name: 'Krypto-Körbe', exact: true }).click();
   await until('Körbe', async () => (await page.locator('ol.etf-list > li.etf .etf-basket').count()) >= 1);
   assert.match(await page.locator('ol.etf-list > li.etf .etf-basket').first().innerText(), /^Korb: \S+ \d+(,\d)? %/);
@@ -2153,7 +2189,6 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   });
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
-  await page.getByRole('button', { name: 'Nur handelbare' }).click();
   // search: S&P 500
   await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();
   await page.getByLabel('ETFs suchen').fill('S&P 500');
@@ -2165,7 +2200,7 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
-  ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), Gruppen, Hinweis zum MSCI World, Suche');
+  ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche');
 
   // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
   await etfs.first().getByRole('button', { name: 'Pools mit PAXG' }).click();

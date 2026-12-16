@@ -3626,6 +3626,62 @@ button.swap-flip .icon-svg {
   overflow-wrap: anywhere;
 }
 
+/* pools with a gauge: the APR of a new position by the width of its range */
+.range-aprs {
+  padding: 10px 12px;
+  background: var(--card);
+  border-radius: 12px;
+}
+
+.range-aprs-head {
+  margin-bottom: 4px;
+}
+
+table.range-apr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+table.range-apr-table th {
+  padding: 0 0 4px 6px;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}
+
+table.range-apr-table td {
+  padding: 5px 0 5px 6px;
+  border-top: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+  color: var(--good);
+  font-weight: 600;
+}
+
+table.range-apr-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+  white-space: normal;
+}
+
+table.range-apr-table tbody th {
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  white-space: normal;
+}
+
+.range-aprs-note {
+  margin: 6px 0 0;
+}
+
+.create-apr {
+  color: var(--good);
+}
+
 /* the ways compared: name, what each brings, its gas */
 table.swap-quotes {
   width: 100%;
@@ -4413,6 +4469,26 @@ button.bots-template .icon-svg {
 
 .etf-renamed {
   margin: 0;
+}
+
+/* a token without any DEX pool on the chains of the app: where to get it instead */
+.etf-untraded {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.etf-untraded .icon-svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
 }
 
 /* the token's pools that earn, with "Im Bot anlegen" */

@@ -20,6 +20,9 @@
 // router and quoter; all swap fees go to the voters, positions earn the reward token by eternal farming while they
 // stay in the wallet (src/algebra-farming.ts). Addresses found on-chain from the position managers and the deployers'
 // contracts (December 2026): position manager, SwapRouter and QuoterV2 report the same factory and pool deployer.
+// up. (up33.io, Robinhood Chain) is a fork of the first Aerodrome Slipstream: pools keyed by tick spacing, classic
+// gauges that pay UP at a fixed rate (rewardRate, periodFinish) without a minimum stake time; its contracts were
+// found from the deployer's nonces and checked on-chain (December 2026): all report the same factory.
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 

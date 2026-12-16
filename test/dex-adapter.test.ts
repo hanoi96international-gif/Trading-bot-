@@ -11,10 +11,11 @@ import {
   PHARAOH_POSITION_MANAGER_ABI,
   PHARAOH_ROUTER_ABI,
   PANCAKE_ROUTER_ABI,
+  SLIPSTREAM_QUOTER_ABI,
   UNISWAP_POSITION_MANAGER_ABI,
   UNISWAP_ROUTER_ABI,
 } from '../src/abis.ts';
-import { FeeGrowthReader } from '../src/apr.ts';
+import { ClassicGaugeReader, FeeGrowthReader } from '../src/apr.ts';
 import { PostRpcProvider } from '../src/app/platform.ts';
 import {
   AERO_ADAPTER,
@@ -26,6 +27,7 @@ import {
   THENA_ADAPTER,
   UNISWAP_V3_ADAPTER,
   UNKNOWN_KEY,
+  UP_ADAPTER,
   dexAdapter,
 } from '../src/dex-adapter.ts';
 import { BOT_DEX_IDS, dexChainIds, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
@@ -460,4 +462,70 @@ test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quo
   assert.equal(botDex({ project: 'thena-integral', chain: 'BSC', apyReward: null }), undefined);
   assert.equal(botDex({ project: 'blackhole-clmm', chain: 'Avalanche', poolMeta: 'CL - 200' }), 'blackhole-clmm');
   assert.equal(botDex({ project: 'blackhole-clmm', chain: 'Base' }), undefined, 'only on Avalanche');
+});
+
+test('up. (Robinhood Chain): the first Slipstream of Aero, tick spacing as key, quoter with the tick spacing, UP from the gauge', async () => {
+  assert.equal(dexAdapter('up'), UP_ADAPTER);
+  assert.ok(BOT_DEX_IDS.includes('up'));
+  assert.deepEqual(dexChainIds('up'), ['4663']);
+  assert.ok(keyedByTickSpacing('up') && UP_ADAPTER.gauges && UP_ADAPTER.classicGauges);
+  assert.ok(!AERO_ADAPTER.classicGauges);
+  assert.equal(dexInfo('up').gaugeReward, 'UP');
+  assert.equal(dexContracts('up', '4663')!.rewardToken, '0x57C0E45cB534413D1C20A4240955d6bB250BB4F1');
+  assert.equal(keyLabel('up', 100), 'CL100');
+  assert.equal(botDex({ project: 'up', chain: 'Robinhood Chain' }), 'up');
+  // the quoter of the first Slipstream: tickSpacing in the struct, the price after the swap in the answer
+  const quoter = new Interface(SLIPSTREAM_QUOTER_ABI);
+  let asked: { tickSpacing: bigint; amountIn: bigint } | undefined;
+  const contract = {
+    quoteExactInputSingle: {
+      staticCall: async (params: { tickSpacing: number; amountIn: bigint }) => {
+        const data = quoter.encodeFunctionData('quoteExactInputSingle', [{ ...params, tokenIn: A, tokenOut: B, sqrtPriceLimitX96: 0n }]);
+        const parsed = quoter.parseTransaction({ data })!;
+        asked = { tickSpacing: parsed.args[0].tickSpacing, amountIn: parsed.args[0].amountIn };
+        return { amountOut: 99n, sqrtPriceX96After: 2n ** 96n, initializedTicksCrossed: 1, gasEstimate: 1n };
+      },
+    },
+  };
+  const quote = await UP_ADAPTER.quote(contract as never, { pool: A, tokenIn: A, tokenOut: B, key: 100, amountIn: 1000n }, ME);
+  assert.deepEqual(asked, { tickSpacing: 100n, amountIn: 1000n });
+  assert.deepEqual(quote, { amountOut: 99n, sqrtPriceX96After: 2n ** 96n });
+});
+
+test('classic gauges (up.): the reward rate counts only until the end of its period, the fees from feeGrowthGlobal', async () => {
+  const coder = AbiCoder.defaultAbiCoder();
+  let finish = 2_000_000_000n;
+  const provider = new PostRpcProvider(
+    'https://rpc.example',
+    async (_url, body) => {
+      const { id: requestId, params } = JSON.parse(body) as { id: number; params: { data: string }[] };
+      const selector = params[0]!.data.slice(0, 10);
+      const value =
+        selector === id('stakedLiquidity()').slice(0, 10)
+          ? coder.encode(['uint128'], [700n])
+          : selector === id('liquidity()').slice(0, 10)
+            ? coder.encode(['uint128'], [1000n])
+            : selector === id('rewardRate()').slice(0, 10)
+              ? coder.encode(['uint256'], [5n * 10n ** 17n])
+              : selector === id('periodFinish()').slice(0, 10)
+                ? coder.encode(['uint256'], [finish])
+                : coder.encode(['uint256'], [0n]);
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, result: value }) };
+    },
+    1n,
+    { batchCalls: false },
+  );
+  const now = 1_999_000_000_000;
+  const reader = new ClassicGaugeReader(provider, () => now);
+  try {
+    const rates = await reader.rates(A, B);
+    assert.equal(rates.stakedLiquidity, 700);
+    assert.equal(rates.emissionsPerSecond, 5e17);
+    assert.equal(rates.unstakedFee, 0);
+    finish = 1_998_000_000n;
+    assert.equal((await reader.rates(A, B)).emissionsPerSecond, 0, 'the period is over: nothing until the next one');
+    assert.equal((await reader.rates(A, ZeroAddress)).emissionsPerSecond, undefined, 'no gauge');
+  } finally {
+    provider.destroy();
+  }
 });
