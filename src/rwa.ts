@@ -24,6 +24,7 @@ export type RwaIssuer =
   | 'ondo'
   | 'xstocks'
   | 'robinhood'
+  | 'coinbase'
   | 'bstocks'
   | 'dinari'
   | 'reality'
@@ -199,6 +200,14 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
       'Token von Robinhood auf der Robinhood Chain, 1:1 gedeckt. Ausgabe und Rücknahme nur für Kunden von Robinhood in der ' +
       'EU; auf der Chain frei handelbar (Uniswap, Aero).',
     url: 'https://robinhood.com/eu',
+    fund: true,
+  },
+  coinbase: {
+    name: 'Coinbase',
+    note:
+      'Tokenisierte Aktien und ETFs von Coinbase auf Base (Symbol mit „c“ am Ende), 1:1 gedeckt. Ausgabe und Rücknahme ' +
+      'nur für Kunden von Coinbase; auf Base frei handelbar (Aero, Uniswap).',
+    url: 'https://www.coinbase.com',
     fund: true,
   },
   bstocks: {

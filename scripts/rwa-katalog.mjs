@@ -205,7 +205,8 @@ function issuerOf(coin) {
   const symbol = coin.symbol.toLowerCase();
   if (/ondo/i.test(name)) return 'ondo';
   if (/xstock/i.test(name)) return 'xstocks';
-  if (/robinhood/i.test(name)) return 'robinhood';
+  if (/coinbase tokenized/i.test(name)) return 'coinbase';
+  if (/robinhood/i.test(name) && !/^robinhood markets\b|^robinhood \(/i.test(name)) return 'robinhood';
   if (/bstocks/i.test(name)) return 'bstocks';
   if (/dinari/i.test(name)) return 'dinari';
   if (/reality/i.test(name)) return 'reality';
@@ -236,6 +237,8 @@ function tickerOf(coin, issuer) {
       return symbol.replace(/X$/, '');
     case 'bstocks':
       return symbol.replace(/B$/, '');
+    case 'coinbase':
+      return symbol.replace(/C$/, '');
     case 'reality':
       return symbol.replace(/^R/, '');
     case 'st0x':
@@ -486,6 +489,7 @@ function writtenSymbol(symbol, issuer) {
   if (issuer === 'backed' && /^b/i.test(symbol)) return `b${upper.slice(1)}`;
   if (issuer === 'anchored' && /^a/i.test(symbol)) return `a${upper.slice(1)}`;
   if (issuer === 'reality' && /^r/i.test(symbol)) return `r${upper.slice(1)}`;
+  if (issuer === 'coinbase' && /c$/i.test(symbol)) return `${upper.slice(0, -1)}c`;
   return upper;
 }
 

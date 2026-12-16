@@ -60,7 +60,9 @@ const FUND_CATEGORIES = [
   'tokenized-commodity-exchange-traded-products-etps',
 ];
 const METAL_CATEGORIES = { 'tokenized-gold': 'metal', 'tokenized-silver': 'metal', 'tokenized-commodities': 'commodity' };
-const STABLE_CATEGORIES = ['usd-stablecoin', 'eur-stablecoin'];
+const STABLE_CATEGORIES = ['usd-stablecoin', 'eur-stablecoin', 'bridged-usdc', 'bridged-usdt', 'bridged-dai'];
+/** Wrapped and bridged coins (WETH, WBTC, cbBTC, wstETH …): CoinGecko leaves them out of its ranking by market value. */
+const WRAPPED_CATEGORIES = ['wrapped-tokens', 'bridged-weth', 'bridged-wbtc'];
 /** Liquidity a token needs on the chain, in dollars: coins and stablecoins have deep pools, stocks smaller ones. */
 const MIN_LIQUIDITY = { crypto: 25_000, stable: 25_000, stock: 5_000, fund: 5_000, metal: 5_000, commodity: 5_000 };
 
@@ -113,6 +115,7 @@ for (const id of STABLE_CATEGORIES) for (const coin of await category(id)) found
 for (const [id, kind] of Object.entries(METAL_CATEGORIES)) for (const coin of await category(id)) found(coin, FUND.test(coin.name) && kind === 'commodity' ? 'fund' : kind);
 for (const id of FUND_CATEGORIES) for (const coin of await category(id)) found(coin, 'fund');
 for (const id of STOCK_CATEGORIES) for (const coin of await category(id)) found(coin, FUND.test(coin.name) ? 'fund' : 'stock');
+for (const id of WRAPPED_CATEGORIES) for (const coin of await category(id)) found(coin, 'crypto');
 for (let page = 1; page <= MARKET_PAGES; page++) {
   const list = await cached(
     `cg-markets-${page}.json`,
@@ -130,7 +133,8 @@ function issuerOf(coin, kind) {
   if (kind === 'crypto' || kind === 'stable') return '';
   if (/ondo/i.test(name)) return 'ondo';
   if (/xstock/i.test(name)) return 'xstocks';
-  if (/robinhood/i.test(name)) return 'robinhood';
+  if (/coinbase tokenized/i.test(name)) return 'coinbase';
+  if (/robinhood/i.test(name) && !/^robinhood markets\b|^robinhood \(/i.test(name)) return 'robinhood';
   if (/bstocks?/i.test(name)) return 'bstocks';
   if (/dinari/i.test(name)) return 'dinari';
   if (/reality/i.test(name)) return 'reality';
@@ -146,7 +150,7 @@ function issuerOf(coin, kind) {
 function shortName(name) {
   return name
     .replace(/&amp;/g, '&')
-    .replace(/\s*\((?:[^)]*\b(?:tokeni[sz]ed|robinhood|ondo|xstocks?|bstocks?|dinari|anchored|backed|reality|astocks?|rstocks?)\b[^)]*)\)/gi, ' ')
+    .replace(/\s*\((?:[^)]*\b(?:tokeni[sz]ed|robinhood|ondo|xstocks?|bstocks?|dinari|anchored|backed|reality|astocks?|rstocks?|coinbase)\b[^)]*)\)/gi, ' ')
     .replace(/\b(?:robinhood (?:tokenized )?(?:stock|token)s?|ondo tokenized (?:stock|etf)s?|tokeni[sz]ed (?:stocks?|etfs?|equity)|xstocks?|astocks?|bstocks?)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .replace(/[\s,-]+$/, '')

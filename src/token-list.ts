@@ -43,6 +43,7 @@ export const LISTED_KIND_NAMES: Readonly<Record<ListedKind, string>> = {
 
 const ISSUER_NAMES: Readonly<Record<string, string>> = {
   robinhood: 'Robinhood',
+  coinbase: 'Coinbase',
   xstocks: 'xStocks',
   ondo: 'Ondo',
   bstocks: 'bStocks',
