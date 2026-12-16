@@ -59,6 +59,23 @@ export const LEAF_VOTER_ABI = [
   'function projectedCumulativeRewardShare(address _gauge) view returns (uint256 _cumulativeRewardShare)',
 ] as const;
 
+/**
+ * The first Slipstream (Aerodrome's CLGauge before Metadex, forked by up. on Robinhood Chain): earned() of one
+ * position, the reward rate at the gauge, no minimum stake time. deposit, withdraw, stakedValues and stakedContains
+ * are the same as in GAUGE_ABI. github.com/aerodrome-finance/slipstream contracts/gauge/CLGauge.sol.
+ */
+export const CLASSIC_GAUGE_ABI = [
+  'function earned(address account, uint256 tokenId) view returns (uint256)',
+  'function rewardRate() view returns (uint256)',
+  'function periodFinish() view returns (uint256)',
+  'function rewardToken() view returns (address)',
+] as const;
+
+/** QuoterV2 of the first Slipstream (pools by tick spacing; the price after the swap comes with it). */
+export const SLIPSTREAM_QUOTER_ABI = [
+  'function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, int24 tickSpacing, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)',
+] as const;
+
 export const ROUTER_ABI = [
   'function factory() view returns (address)',
   'function exactInputSingle((address tokenIn, address tokenOut, int24 tickSpacing, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)',

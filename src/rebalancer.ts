@@ -12,6 +12,7 @@ import {
 } from 'ethers';
 import {
   ERC20_ABI,
+  CLASSIC_GAUGE_ABI,
   GAUGE_ABI,
   GAUGE_FACTORY_ABI,
   POSITION_MANAGER_ABI,
@@ -32,7 +33,9 @@ import {
 import {
   type Apr,
   AprReader,
+  ClassicGaugeReader,
   FeeGrowthReader,
+  type GaugeRatesReader,
   type PoolRates,
   type Prices,
   REWARD_TOKENS,
@@ -444,7 +447,7 @@ export class Rebalancer {
   private readonly quoter: Contract;
   private factory?: Contract;
   private oracle?: PriceOracle;
-  private aprReader?: AprReader;
+  private aprReader?: GaugeRatesReader;
   private feeReader?: FeeGrowthReader;
   private keyList?: number[];
   /** Pharaoh: the gauge of a pool that pays its positions (ZeroAddress: none), asked once per pool. */
@@ -568,7 +571,7 @@ export class Rebalancer {
         bonus: contracts?.bonusRewardToken,
       });
     }
-    if (this.dex.gauges) this.aprReader = new AprReader(provider, factoryAddress);
+    if (this.dex.gauges) this.aprReader = this.dex.classicGauges ? new ClassicGaugeReader(provider) : new AprReader(provider, factoryAddress);
     else {
       const dex = this.dex;
       this.feeReader = new FeeGrowthReader(provider, undefined, (address) => {
@@ -1594,7 +1597,7 @@ export class Rebalancer {
       this.save();
       return;
     }
-    const receipt = await this.send(rb, 'unstake', 'Position aus dem Gauge holen (AERO-Rewards gehen an dein Wallet)', {
+    const receipt = await this.send(rb, 'unstake', `Position aus dem Gauge holen (${this.rewardSymbol()}-Rewards gehen an dein Wallet)`, {
       to: rb.gauge,
       data: gaugeIface.encodeFunctionData('withdraw', [tokenId]),
     });
@@ -3176,7 +3179,7 @@ export class Rebalancer {
       position.staked
         ? this.farming
           ? `Position aus der Farm nehmen (${reward}-Rewards gehen an dein Wallet)`
-          : 'Position aus dem Gauge holen (AERO-Rewards gehen an dein Wallet)'
+          : `Position aus dem Gauge holen (${this.rewardSymbol()}-Rewards gehen an dein Wallet)`
         : undefined,
       `Liquidität abziehen: ca. ${this.fmt(budget0, meta.token0)} und ${this.fmt(budget1, meta.token1)}`,
       position.staked || this.dex.positionRewards ? `${reward}-Rewards in die Pool-Tokens tauschen` : undefined,
@@ -3340,9 +3343,11 @@ export class Rebalancer {
           return { reward, unknown: true }; // shown as 0, but the compound must not take it for "nothing to do"
         }
       }
-      const gauge = new Contract(position.gauge, GAUGE_ABI, this.chain.provider);
+      const earning = this.dex.classicGauges
+        ? new Contract(position.gauge, CLASSIC_GAUGE_ABI, this.chain.provider).earned(this.account, position.tokenId)
+        : new Contract(position.gauge, GAUGE_ABI, this.chain.provider).earned(this.account, [position.tokenId]);
       const [earned, window] = await Promise.all([
-        gauge.earned(this.account, [position.tokenId]).then(
+        earning.then(
           (value: bigint) => value,
           () => undefined,
         ),
@@ -3364,7 +3369,7 @@ export class Rebalancer {
         rewards: earned === undefined ? undefined : Number(formatUnits(earned, decimals)),
         rewardsLocked:
           gross !== undefined && earned !== undefined && gross > earned ? Number(formatUnits(gross - earned, decimals)) : undefined,
-        rewardSymbol: earned === undefined ? undefined : (reward?.symbol ?? 'AERO'),
+        rewardSymbol: earned === undefined ? undefined : (reward?.symbol ?? this.rewardSymbol()),
         penaltyEndBlock: inWindow ? window.endBlock.toString() : undefined,
         penaltyEndAt: timing?.leftSeconds === undefined ? undefined : Date.now() + timing.leftSeconds * 1000,
         unknown: earned === undefined,
@@ -3491,13 +3496,16 @@ export class Rebalancer {
 
   private rewardTokenAddress(): string | undefined {
     const chainId = this.chain.chainId.toString();
-    if (this.dex.positionRewards || this.farming) return this.cfg.rewardToken ?? dexContracts(this.dex.id, chainId)?.rewardToken;
+    if (this.dex.positionRewards || this.farming || this.dex.classicGauges) {
+      return this.cfg.rewardToken ?? dexContracts(this.dex.id, chainId)?.rewardToken;
+    }
     return this.cfg.rewardToken ?? this.state.rewardToken ?? REWARD_TOKENS[chainId];
   }
 
   /** Symbol of the token the position earns: AERO in the gauge, the farm's reward (BLACK, THE), Pharaoh's PHAR. */
   private rewardSymbol(): string {
-    return dexInfo(this.dex.id).farming ?? this.dex.positionRewards?.symbol ?? 'AERO';
+    const info = dexInfo(this.dex.id);
+    return info.farming ?? this.dex.positionRewards?.symbol ?? info.gaugeReward ?? 'AERO';
   }
 
   /** Name of a step for the log and the app (Algebra farming: "Farm" instead of "Gauge"). */
@@ -3575,7 +3583,7 @@ export class Rebalancer {
         rb.rewardAmount = (BigInt(rb.rewardAmount ?? '0') + amount).toString();
       }
       const info = await this.tokenInfo(token);
-      this.out.log(`${this.dex.positionRewards || this.farming ? info.symbol : 'AERO'}-Rewards erhalten: ${this.fmt(amount, info)}`);
+      this.out.log(`${this.dex.positionRewards || this.farming ? info.symbol : this.rewardSymbol()}-Rewards erhalten: ${this.fmt(amount, info)}`);
     }
   }
 
@@ -3597,7 +3605,7 @@ export class Rebalancer {
     ]);
     const view: AprView = {
       updatedAt: Date.now(),
-      rewardSymbol: reward?.symbol ?? 'AERO',
+      rewardSymbol: reward?.symbol ?? this.rewardSymbol(),
       current: { earning: 'nichts' },
       ranges: [],
       notes,
@@ -3626,10 +3634,18 @@ export class Rebalancer {
         );
       }
     } else {
-      if (position.gauge === ZeroAddress) notes.push('Der Pool hat kein Gauge: keine AERO-Rewards, nur Handelsgebühren.');
-      else if (rates.emissionsPerSecond === undefined) notes.push('AERO-APR: das Gauge-Tape liefert für diesen Pool noch keine Daten.');
-      else if (rewardUsd === undefined) notes.push(`AERO-APR: kein Dollarpreis für ${view.rewardSymbol} auf dieser Chain.`);
-      if (rates.fees0PerSecond === undefined) notes.push('Gebühren-APR: das Pool-Tape liefert für diesen Pool keine Daten.');
+      const symbol = this.rewardSymbol();
+      if (position.gauge === ZeroAddress) notes.push(`Der Pool hat kein Gauge: keine ${symbol}-Rewards, nur Handelsgebühren.`);
+      else if (rates.emissionsPerSecond === undefined) notes.push(`${symbol}-APR: das Gauge-Tape liefert für diesen Pool noch keine Daten.`);
+      else if (rates.emissionsPerSecond === 0 && this.dex.classicGauges) notes.push(`Das Gauge verteilt gerade keine ${symbol}.`);
+      else if (rewardUsd === undefined) notes.push(`${symbol}-APR: kein Dollarpreis für ${view.rewardSymbol} auf dieser Chain.`);
+      if (rates.fees0PerSecond === undefined) {
+        notes.push(
+          this.dex.classicGauges
+            ? 'Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).'
+            : 'Gebühren-APR: das Pool-Tape liefert für diesen Pool keine Daten.',
+        );
+      }
     }
     if (usd0 === undefined || usd1 === undefined) {
       notes.push(`Kein Dollarpreis für ${meta.token0.symbol}/${meta.token1.symbol}: APR nicht berechenbar.`);
@@ -4043,8 +4059,8 @@ export class Rebalancer {
     position: PositionData,
     quiet = false,
   ): Promise<{ blocksLeft: bigint; blocksStaked: bigint; endBlock: bigint; depositBlock: bigint } | undefined> {
-    // Algebra's farms have no minimum stake time
-    if (this.farming) return undefined;
+    // Algebra's farms and the first Slipstream (up.) have no minimum stake time
+    if (this.farming || this.dex.classicGauges) return undefined;
     try {
       const provider = this.chain.provider;
       const gauge = new Contract(position.gauge, GAUGE_ABI, provider);

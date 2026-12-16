@@ -121,7 +121,7 @@ interface TapeRates {
   fees?: { fee0: number; fee1: number; window: number };
 }
 
-export class AprReader {
+export class AprReader implements GaugeRatesReader {
   private poolTape?: Contract | null;
   private readonly gaugeTapes = new Map<string, Contract | null>();
   /** Factory of each gauge (fixed for a gauge); null: the gauge has none. */
@@ -259,6 +259,46 @@ export class AprReader {
       this.poolTape = tape;
     }
     return this.poolTape;
+  }
+}
+
+const CLASSIC_RATE_ABI = ['function rewardRate() view returns (uint256)', 'function periodFinish() view returns (uint256)'];
+
+/** What the rebalancer asks for the APR of a pool with gauge. */
+export interface GaugeRatesReader {
+  rates(poolAddress: string, gaugeAddress: string, now?: number): Promise<PoolRates>;
+}
+
+/**
+ * Rates of the first Slipstream (up.): emissions are the gauge's reward rate until its period ends, fees are
+ * measured from the pool's fee growth. That growth is per unit of unstaked liquidity and already net of the share
+ * the voters get (CLPool.calculateFees), so the fee rate counts as if all active liquidity earned it, without
+ * unstakedFee: aprOf then gives a position growth × its liquidity, as the pool pays it.
+ */
+export class ClassicGaugeReader implements GaugeRatesReader {
+  private readonly feeGrowth: FeeGrowthReader;
+
+  constructor(
+    private readonly provider: Provider,
+    private readonly clock: () => number = () => Date.now(),
+  ) {
+    this.feeGrowth = new FeeGrowthReader(provider, clock);
+  }
+
+  async rates(poolAddress: string, gaugeAddress: string): Promise<PoolRates> {
+    const pool = new Contract(poolAddress, APR_POOL_ABI, this.provider);
+    const gauge = gaugeAddress === ZeroAddress ? undefined : new Contract(gaugeAddress, CLASSIC_RATE_ABI, this.provider);
+    const [fees, stakedLiquidity, emission] = await Promise.all([
+      this.feeGrowth.rates(poolAddress),
+      (pool.stakedLiquidity() as Promise<bigint>).catch(zeroIfMissing),
+      gauge ? (Promise.all([gauge.rewardRate(), gauge.periodFinish()]) as Promise<[bigint, bigint]>) : undefined,
+    ]);
+    const rates: PoolRates = { ...fees, stakedLiquidity: Number(stakedLiquidity), unstakedFee: 0 };
+    if (emission) {
+      const [rate, finish] = emission;
+      rates.emissionsPerSecond = Number(finish) * 1000 > this.clock() ? Number(rate) : 0;
+    }
+    return rates;
   }
 }
 

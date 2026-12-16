@@ -33,7 +33,8 @@ export type DexId =
   | 'camelot-v3'
   | 'pharaoh-v3'
   | 'blackhole-clmm'
-  | 'thena-integral';
+  | 'thena-integral'
+  | 'up';
 
 export const DEX_IDS: readonly DexId[] = [
   'aero',
@@ -46,6 +47,7 @@ export const DEX_IDS: readonly DexId[] = [
   'pharaoh-v3',
   'blackhole-clmm',
   'thena-integral',
+  'up',
 ];
 
 /**
@@ -97,6 +99,8 @@ export interface DexInfo {
    * it together with the fees.
    */
   positionRewards?: string;
+  /** Symbol of the token the gauges pay to staked positions, when it is not AERO (up.: UP). */
+  gaugeReward?: string;
   /** Contracts by chain id (decimal). */
   chains: Record<string, DexContracts>;
 }
@@ -134,6 +138,24 @@ export const DEXES: Record<DexId, DexInfo> = {
     url: 'https://aero.xyz',
     gauges: true,
     chains: Object.fromEntries(AERO_CHAINS.map((chain) => [chain.id, AERO_CONTRACTS])),
+  },
+  up: {
+    id: 'up',
+    name: 'Up',
+    url: 'https://www.up33.io',
+    gauges: true,
+    gaugeReward: 'UP',
+    chains: {
+      // up. (up33.io), a fork of the first Aerodrome Slipstream. Factory 0x1ac9…B7F3 (tick spacings 1, 10, 50, 60,
+      // 100, 200, 2000), voter 0x7F74…32a7, gauge factory 0x6Bdf…8863, WETH9 0x0Bd7…AD73; the deployer's contracts
+      // 49 (position manager), 57 (QuoterV2) and 58 (SwapRouter) by nonce, all with factory() = the factory
+      '4663': {
+        positionManager: '0x07F44c47743A2f36414A82b9F558ECFCf0EEdCEf',
+        swapRouter: '0xC062b870E813fcA720f1e002c234369Ab3aB9415',
+        quoter: '0x03983AB2C057a2eac211ff01738a1e49ff325B49',
+        rewardToken: '0x57C0E45cB534413D1C20A4240955d6bB250BB4F1', // UP
+      },
+    },
   },
   'uniswap-v3': {
     id: 'uniswap-v3',
@@ -365,7 +387,7 @@ export function onePoolPerPair(id: DexId | undefined): boolean {
 
 /** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh, Blackhole), not by fee tier. */
 export function keyedByTickSpacing(id: DexId | undefined): boolean {
-  return (id ?? 'aero') === 'aero' || id === 'pharaoh-v3' || id === 'blackhole-clmm';
+  return (id ?? 'aero') === 'aero' || id === 'up' || id === 'pharaoh-v3' || id === 'blackhole-clmm';
 }
 
 /** Staking is Algebra farming (Blackhole, Thena): the position stays in the wallet, see src/algebra-farming.ts. */

@@ -3153,6 +3153,8 @@ export class AppUi {
     switch (dex) {
       case 'aero':
         return ['Gebühren', 'AERO-Rewards beim Staken', 'Gauge', 'Pools nach Tick-Spacing'];
+      case 'up':
+        return ['UP-Rewards beim Staken', 'Gauge', 'Keine Mindest-Stakezeit', 'Pools nach Tick-Spacing'];
       case 'uniswap-v4':
         return ['Gebühren', 'Natives ETH', 'Hooks ohne Delta-Rechte', 'Permit2'];
       case 'quickswap-v3':
@@ -3174,6 +3176,8 @@ export class AppUi {
     switch (dex) {
       case 'aero':
         return 'Gestakte Positionen verdienen AERO statt der Gebühren. Der Bot rebalanced, compoundet und staked sie wieder; in der Mindest-Stakezeit wartet er, wenn es sich lohnt.';
+      case 'up':
+        return 'up. (up33.io) ist der eigene DEX der Robinhood Chain, ein Ableger von Aerodrome Slipstream: Pools nach Tick-Spacing, gestakte Positionen verdienen UP statt der Gebühren (die gehen an die Voter, ungestakt bekommt eine Position 90 % ihrer Gebühren). Der Bot rebalanced, compoundet und staked sie wieder; eine Mindest-Stakezeit gibt es dort nicht. Den UP-APR rechnet die App aus der Reward-Rate des Gauges, wie up. und aero.xyz.';
       case 'pancake-v3':
         return 'Kein Gauge: der Bot verdient mit PancakeSwap-Positionen Handelsgebühren. CAKE-Farming (MasterChef) macht er nicht, eine dort gestakte Position liegt nicht mehr im Wallet.';
       case 'sushi-v3':
@@ -3981,7 +3985,7 @@ export class AppUi {
       return h('div', { class: 'position-section' }, h('span', { class: 'label' }, 'Erträge: Handelsgebühren'), foot, ...notes);
     }
     const farming = view.farming === true;
-    const reward = view.rewardSymbol ?? dexInfo(slotDex(slot.settings)).farming ?? 'AERO';
+    const reward = view.rewardSymbol ?? dexInfo(slotDex(slot.settings)).farming ?? dexInfo(slotDex(slot.settings)).gaugeReward ?? 'AERO';
     if (!view.hasGauge) {
       return h(
         'div',
@@ -5476,7 +5480,7 @@ interface HistoryItem {
  */
 function stakeSelect(dex: DexId, selected: string, rewardSymbol: string | undefined, now: 'jetzt' | 'bisher'): HTMLSelectElement {
   const farm = dexInfo(dex).farming;
-  const reward = rewardSymbol ?? farm ?? 'AERO';
+  const reward = rewardSymbol ?? farm ?? dexInfo(dex).gaugeReward ?? 'AERO';
   return h(
     'select',
     { 'aria-label': 'Erträge' },

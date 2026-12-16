@@ -30,6 +30,7 @@ import {
   POSITION_MANAGER_ABI,
   QUOTER_ABI,
   ROUTER_ABI,
+  SLIPSTREAM_QUOTER_ABI,
   UNISWAP_FACTORY_ABI,
   UNISWAP_FEE_TIERS,
   UNISWAP_POSITION_MANAGER_ABI,
@@ -100,6 +101,11 @@ export interface DexAdapter {
   readonly quoterAbi: readonly string[];
   /** Pools can have a gauge (staking for the reward token). */
   readonly gauges: boolean;
+  /**
+   * The gauges of the first Slipstream (up. on Robinhood Chain, a fork of Aerodrome's): earned() of one position,
+   * the reward rate at the gauge, no minimum stake time and no tapes. Unset: Aero's Metadex gauges.
+   */
+  readonly classicGauges?: boolean;
   /** One pool per pair (Algebra): no fee tier or tick spacing tells pools apart, the key is always 0. */
   readonly onePoolPerPair?: boolean;
   /** The fee of a pool changes (Algebra, Pharaoh): shown as read from the pool, not as the key. */
@@ -223,6 +229,26 @@ export const AERO_ADAPTER: DexAdapter = {
   swapStatic: async (router, input, from) => (await router.exactInputSingle.staticCall(aeroSwapParams(input), { from })) as bigint,
   quote: async (quoter, input, from) => {
     const result = await quoter.quoteExactInputSingleV3.staticCall(input.pool, input.tokenIn, input.amountIn, 0n, { from });
+    return { amountOut: result.amountOut as bigint, sqrtPriceX96After: result.sqrtPriceX96After as bigint };
+  },
+};
+
+/**
+ * up. (Robinhood Chain): a fork of the first Aerodrome Slipstream. Position manager, factory, router and pools as
+ * Aero's (pools by tick spacing, mint with a start price, a gauge per pool), its own QuoterV2 (no MetaQuoter) and
+ * the classic gauges (classicGauges).
+ */
+export const UP_ADAPTER: DexAdapter = {
+  ...AERO_ADAPTER,
+  id: 'up',
+  name: 'Up',
+  quoterAbi: SLIPSTREAM_QUOTER_ABI,
+  classicGauges: true,
+  quote: async (quoter, input, from) => {
+    const result = await quoter.quoteExactInputSingle.staticCall(
+      { tokenIn: input.tokenIn, tokenOut: input.tokenOut, amountIn: input.amountIn, tickSpacing: input.key, sqrtPriceLimitX96: 0n },
+      { from },
+    );
     return { amountOut: result.amountOut as bigint, sqrtPriceX96After: result.sqrtPriceX96After as bigint };
   },
 };
@@ -703,6 +729,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
   switch (id ?? 'aero') {
     case 'aero':
       return AERO_ADAPTER;
+    case 'up':
+      return UP_ADAPTER;
     case 'uniswap-v3':
       return UNISWAP_V3_ADAPTER;
     case 'pancake-v3':

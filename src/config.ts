@@ -98,6 +98,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'pharaoh-v3',
     'blackhole-clmm',
     'thena-integral',
+    'up',
   ];
   if (!(dexes as readonly string[]).includes(dexText)) throw new ConfigError(`DEX muss ${dexes.join(', ')} sein.`);
 

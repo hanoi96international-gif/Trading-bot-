@@ -147,6 +147,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('pharaoh')) return DEX_EXTRA_LOGOS['pharaoh-v3'];
   if (lower.startsWith('blackhole')) return DEX_EXTRA_LOGOS['blackhole-clmm'];
   if (lower.startsWith('thena')) return DEX_EXTRA_LOGOS['thena-integral'];
+  // up. (Robinhood Chain): DefiLlama's protocol "up"
+  if (lower === 'up' || lower === 'up.' || lower.startsWith('up v') || lower.startsWith('up (')) return protocolLogoUrl('up');
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 
