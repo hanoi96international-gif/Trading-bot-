@@ -3580,38 +3580,67 @@ button.swap-flip .icon-svg {
   overflow-wrap: anywhere;
 }
 
-.swap-quotes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+/* the ways compared: name, what each brings, its gas */
+table.swap-quotes {
+  width: 100%;
   margin-top: 2px;
-}
-
-.swap-quote {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--card2);
-  border: 1px solid var(--line);
-  color: var(--muted);
+  border-collapse: collapse;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-.swap-quote strong {
-  color: var(--text);
+table.swap-quotes th {
+  padding: 0 0 4px 10px;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: right;
+}
+
+table.swap-quotes td {
+  padding: 6px 0 6px 10px;
+  border-top: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+
+table.swap-quotes th:first-child,
+table.swap-quotes td:first-child {
+  padding-left: 0;
+  text-align: left;
+  white-space: normal;
+}
+
+.swap-quote td:first-child .icon-svg {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.swap-quote.best td {
+  color: var(--good);
   font-weight: 600;
 }
 
-.swap-quote.best {
-  border-color: var(--good);
-  background: var(--good-soft);
-  color: var(--good);
+.swap-quote.failed td {
+  color: var(--muted);
 }
 
-.swap-quote.failed {
-  opacity: 0.6;
+.swap-way-note {
+  margin: 0;
+}
+
+.swap-change {
+  color: var(--muted);
+}
+
+.swap-change.bad {
+  color: var(--bad);
+}
+
+.swap-change.warning {
+  color: var(--warn);
 }
 
 .swap-slippage {

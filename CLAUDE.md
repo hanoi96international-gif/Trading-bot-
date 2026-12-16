@@ -29,10 +29,10 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, Version 1.15.0)
+## Stand und offene Punkte (16.12.2026, Version 1.15.1)
 
-**1.15.0** (versionCode 32) ist das aktuelle Release auf `main`: Reiter **Bots** (Abschnitt „Release 1.15.0“ unten).
-Davor 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Abschnitt „Release 1.14.0“), 1.13.0
+**1.15.1** (versionCode 33) ist das aktuelle Release auf `main`: Dollarwerte im Swap und klarere Beträge der Bots
+(Abschnitt „Release 1.15.1“ unten). Davor **1.15.0** (versionCode 32, Reiter **Bots**), 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Abschnitt „Release 1.14.0“), 1.13.0
 (versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
 **Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
 Der Keystore lag nur im Scratchpad der Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
@@ -43,7 +43,73 @@ er zusammengeführt. **Vor einem Release `git branch -r` prüfen:** `for b in $(
 origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Bekannt und **bewusst nicht** übernommen
 (alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
 `claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
-Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.0.
+Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.1.
+
+### Release 1.15.1 (Dollarwerte im Swap, Beträge der Bots)
+
+Auftrag (mit Screenshot des Swap-Reiters): „Bei du bekommst muss auch der entsprechende Gegenwert in usd stehen und
+nicht nur der Wert der Währung“. Dazu eine Frage mit einem Screenshot von „Sparplan anlegen“: Dort standen „Zahlen mit“
+und „Kaufen“ beide auf ETH, als Betrag war 1 eingetragen. Gefragt: „Betrag je Kauf in Dollar oder in der Währung in der
+gezahlt wird?“ Antwort: in der Währung bei „Zahlen mit“.
+
+- **Swap, neue Felder:**
+  - `SwapPlan.usdIn` und `usdOut`: Dollar je ganzem Token, aus dem Orakel der Wallet.
+  - `SwapQuote.gasUsd`: Gas-Einheiten × Preis je Gas jetzt × Preis des Gas-Coins.
+  - `SwapPlan.wayNote`: Text aus `wayNote()` (`trader.ts`). Er erklärt, warum der gewählte Weg weniger Token bringt
+    als ein anderer: Gewählt wird nach Abzug des Gases.
+  - Anlass: Im Screenshot war Velora als bester Weg markiert, obwohl KyberSwap und PancakeSwap vor Gas mehr zeigten.
+    Die Wahl war richtig, ließ sich ohne Gas in der Anzeige aber nicht nachvollziehen.
+- **Swap, Formular:**
+  - Unter „Du bekommst“ steht `.swap-out-usd`, z. B. „≈ 1,36 $ (−0,03 %)“: der Unterschied zum Einsatz,
+    `valueChange` färbt ab −1 % gelb und ab −3 % rot.
+  - „Du zahlst“ nimmt nach dem Kurs denselben Preis wie der Plan.
+  - Neue Zeilen „Mindestens … ≈ … $“ und „Gas (geschätzt)“.
+  - Die Wege stehen als Tabelle `table.swap-quotes` (Weg | Token | Gas) statt als Chips. Die Zeilen sind `tr.swap-quote`,
+    `.best` trägt einen Haken; darunter steht `.swap-way-note`.
+- **Swap, Bestätigung:** Betrag, Ergebnis, Minimum und Gas mit „(≈ x $)“. Der Vorsprung des besten Wegs steht in Dollar
+  (`leadText`); vorher stand er in Prozent mit einer Stelle, oft „0 %“.
+- **Max-Knopf:** In Swap, Senden und „Position anlegen“ schreibt er das Dezimalkomma (`fieldAmount`): „1,360626“ statt
+  „1.360626“. Alle Parser dieser Felder lesen das Komma.
+- **Bridge:** Neben „Nach“ steht der Dollarwert von Relay (`quote.usdOut`).
+- **Bots, Betragsfelder:** Sie nennen den Token („Betrag je Kauf in USDC“, „Betrag des Kaufs in USDC“, „Bleibt im
+  Wallet in USDC“; `tokenAmount` in `bots-ui.ts`). Darunter zeigt `.bots-amount-usd` „≈ x $“. Bei Sparplan und
+  Kauf-Limit warnt es, wenn der Betrag über „Höchstens je Aktion“ liegt.
+- **Bots, Vorwahl neuer Bots** (`prefer` an `tokenSelect`):
+  - Sparplan: zahlt mit dem Stablecoin mit dem meisten Dollar im Wallet und kauft den Gas-Coin. `preferredStable`
+    nimmt zuerst die Stablecoins des Orakels, nur ohne solche einen nach Symbol.
+  - Kurs-Order: Token ist der Gas-Coin, Gegen-Token ein Stablecoin.
+  - Vorher standen beide Felder auf ETH, das Speichern lehnte ab.
+
+**Tests für 1.15.1 (alle grün):**
+- `npm test` (228, neu ist `wayNote` in `test/trader.test.ts`) und `tsc`.
+- `npm run test:app`: 102 ✔, „3213 in 496 Multicall3-Anfragen“. Geprüft werden die Dollarwerte im Swap und in der
+  Bestätigung, der Dollarwert der Bridge sowie Vorwahl, Einheit und Dollarwert im Sparplan-Formular mit der Warnung
+  über dem Limit.
+- `npm run e2e:uniswap-v4` (V1–V6; V5 tauscht über den Trader im Node-Prozess).
+- `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert, Zertifikat geprüft.
+- Nach dem App-Test kamen nur noch der Text „kein Angebot“ und das CSS des Hakens dazu; geprüft mit
+  `preview-css.mjs`.
+- Nicht am Gerät geprüft.
+- Im App-Test zeigt der Swap „≈ 31,72 $ (+5,74 %)“. Grund: Die Wallet bewertet WETH aus einem anderen lokalen Pool,
+  dessen Preis frühere Szenarien verschoben haben, und ohne Arbitrage gleicht ihn niemand an. Der Test prüft deshalb
+  nur einen Bereich.
+
+### Als Nächstes (Auftrag vom 16.12.2026, nach 1.15.1)
+
+„Der Bot-Bereich muss detaillierter dargestellt werden, mit Erklärung, was der Bot tut“, „Funktionieren denn alle
+Bots?“, „Stimmen die APR im Bereich Pools alle?“ Geplant als 1.16.0:
+
+1. Reiter Bots ausführlicher:
+   - Jede Vorlage erklärt, wann der Bot handelt, was er tut und wie er schützt, mit einem Beispiel.
+   - Jede Bot-Karte sagt in einem Satz, was der Bot mit diesen Einstellungen tut, dazu Modus, Limits und den nächsten
+     Schritt.
+2. Gas-Wächter, Stop-Loss, Trailing-Stop und Kauf-Limit in den App-Test aufnehmen. Bisher sind sie nur in Unit-Tests
+   geprüft.
+3. APR im Pool-Finder live prüfen:
+   - die Quellen gegeneinander vergleichen,
+   - die Zuordnung in `mergePools` prüfen,
+   - die Einheiten prüfen,
+   - die Gebühren einiger Base-Pools on-chain messen.
 
 ### Release 1.15.0 (Bots)
 
@@ -105,7 +171,7 @@ Nicht erneut gelaufen: `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v
 hat nur den lesenden Helfer `walletTokens` dazubekommen, Trader und DEX-Adapter sind unverändert). Nicht am Gerät
 geprüft.
 
-### Offen nach 1.15.0
+### Offen nach 1.15.0 (gilt weiter nach 1.15.1)
 
 1. **Am Handy prüfen** (nur der Nutzer): Reiter Bots (Leiste mit acht Reitern), einen Sparplan erst im Testmodus,
    dann mit kleinem Betrag automatisch; „Vorher fragen“ mit Benachrichtigung; Zins-Optimierer mit einem kleinen Betrag;
@@ -114,6 +180,7 @@ geprüft.
    echten Merkl-Distributor (bräuchte eine Adresse mit offenen Rewards).
 3. Swap, Senden und „Position anlegen“ lesen getippte Beträge mit `parseAmount` (`trader.ts`): „1.000“ ist dort 1
    (die Bestätigung zeigt den Betrag). Die Bots lesen wie die Zahlenfelder (`normalizeAmount`). Vereinheitlichen?
+   Seit 1.15.1 schreibt „Max“ das Komma (`fieldAmount`), so passen beide Leseweisen zu dem, was „Max“ einträgt.
 4. Die Punkte aus „Offen nach 1.14.1“ und davor gelten weiter.
 
 ### Release 1.14.1 (Feinschliff)

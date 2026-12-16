@@ -1911,9 +1911,7 @@ export class AppUi {
     max.addEventListener('click', async () => {
       const token = chosen();
       try {
-        amountInput.value = token.address
-          ? formatUnitsPlain(token.amount, token.decimals)
-          : await this.wallet.maxNative(token.chainId, to.value);
+        amountInput.value = fieldAmount(token.address ? formatUnitsPlain(token.amount, token.decimals) : await this.wallet.maxNative(token.chainId, to.value));
       } catch (error) {
         message.textContent = errorText(error);
       }
@@ -2046,7 +2044,7 @@ export class AppUi {
     const payUsd = h('span', { class: 'swap-usd' });
     const payChain = h('span', { class: 'swap-chain' });
     const out = h('div', { class: 'swap-out', 'aria-label': 'Du bekommst', role: 'status' }, '0');
-    const outNote = h('span', { class: 'swap-usd' });
+    const outUsd = h('span', { class: 'swap-usd swap-out-usd' });
     const route = h('div', { class: 'swap-route' });
     const button = h('button', { type: 'button', class: 'primary swap-next' }, 'Tauschen');
     const targetSymbol = () => (to.value === 'custom' ? '?' : (to.selectedOptions[0]?.textContent ?? ''));
@@ -2085,42 +2083,59 @@ export class AppUi {
       plan = undefined;
       out.textContent = text;
       out.classList.remove('quoted');
-      outNote.textContent = '';
+      outUsd.textContent = '';
       clear(route);
     };
+    const routeRow = (label: string, ...value: Child[]) =>
+      h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, label), h('span', {}, ...value));
     const showPlan = (found: SwapPlan) => {
-      out.textContent = formatAmount(found.quoteOut, found.tokenOut.decimals);
+      const decimalsOut = found.tokenOut.decimals;
+      out.textContent = formatAmount(found.quoteOut, decimalsOut);
       out.classList.add('quoted');
-      outNote.textContent = `mindestens ${formatAmount(found.minOut, found.tokenOut.decimals)} ${found.symbolOut}`;
-      const rate = Number(found.quoteOut) / 10 ** found.tokenOut.decimals / (Number(found.amountIn) / 10 ** found.tokenIn.decimals);
+      // both sides in dollars from the same prices, and what the swap costs in value (fees, price impact)
+      const valueIn = swapDollars(found.amountIn, found.tokenIn.decimals, found.usdIn);
+      const valueOut = swapDollars(found.quoteOut, decimalsOut, found.usdOut);
+      if (valueIn !== undefined) payUsd.textContent = `≈ ${money(valueIn)}`;
+      outUsd.replaceChildren(
+        ...(valueOut === undefined
+          ? ['Dollarwert unbekannt']
+          : [`≈ ${money(valueOut)}`, ...(valueIn ? [' ', valueChange(valueOut / valueIn - 1)] : [])]),
+      );
+      const minUsd = swapDollars(found.minOut, decimalsOut, found.usdOut);
+      const rate = Number(found.quoteOut) / 10 ** decimalsOut / (Number(found.amountIn) / 10 ** found.tokenIn.decimals);
+      const taken = found.quotes.find((quote) => quote.best);
+      const withGas = found.quotes.some((quote) => quote.gasUsd !== undefined);
       clear(route);
       append(route, [
-        h(
-          'div',
-          { class: 'swap-route-row' },
-          h('span', { class: 'muted' }, 'Kurs'),
-          h('span', {}, `1 ${found.symbolIn} = ${amount(rate)} ${found.symbolOut}`),
+        routeRow('Kurs', `1 ${found.symbolIn} = ${amount(rate)} ${found.symbolOut}`),
+        routeRow(
+          'Mindestens',
+          `${formatAmount(found.minOut, decimalsOut)} ${found.symbolOut}`,
+          minUsd !== undefined ? h('span', { class: 'muted' }, ` ≈ ${money(minUsd)}`) : null,
         ),
-        h(
-          'div',
-          { class: 'swap-route-row' },
-          h('span', { class: 'muted' }, 'Bester Weg'),
-          h('strong', { class: 'good' }, found.wayLabel),
-        ),
+        taken?.gasUsd !== undefined ? routeRow('Gas (geschätzt)', `≈ ${money(taken.gasUsd)}`) : null,
+        h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, 'Bester Weg'), h('strong', { class: 'good' }, found.wayLabel)),
         found.quotes.length > 1
           ? h(
-              'div',
-              { class: 'swap-quotes' },
-              ...found.quotes.map((quote) =>
-                h(
-                  'span',
-                  { class: `swap-quote${quote.best ? ' best' : ''}${quote.amountOut === undefined ? ' failed' : ''}` },
-                  h('span', {}, quote.label),
-                  h('strong', {}, quote.amountOut !== undefined ? formatAmount(quote.amountOut, found.tokenOut.decimals) : '–'),
+              'table',
+              { class: 'swap-quotes', 'aria-label': 'Verglichene Wege' },
+              h('thead', {}, h('tr', {}, h('th', {}, 'Weg'), h('th', {}, found.symbolOut), withGas ? h('th', {}, 'Gas') : null)),
+              h(
+                'tbody',
+                {},
+                ...found.quotes.map((quote) =>
+                  h(
+                    'tr',
+                    { class: `swap-quote${quote.best ? ' best' : ''}${quote.amountOut === undefined ? ' failed' : ''}` },
+                    h('td', {}, quote.best ? icon('check') : null, quote.label),
+                    h('td', {}, quote.amountOut !== undefined ? formatAmount(quote.amountOut, decimalsOut) : 'kein Angebot'),
+                    withGas ? h('td', {}, quote.amountOut !== undefined && quote.gasUsd !== undefined ? money(quote.gasUsd) : '–') : null,
+                  ),
                 ),
               ),
             )
           : null,
+        found.wayNote ? h('p', { class: 'small muted swap-way-note' }, found.wayNote) : null,
         ...found.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
       ]);
     };
@@ -2223,9 +2238,9 @@ export class AppUi {
     max.addEventListener('click', async () => {
       const token = chosen();
       try {
-        amountInput.value = token.address
-          ? formatUnitsPlain(token.amount, token.decimals)
-          : formatUnitsPlain(await this.trader.maxNative(token.chainId), 18);
+        amountInput.value = fieldAmount(
+          token.address ? formatUnitsPlain(token.amount, token.decimals) : formatUnitsPlain(await this.trader.maxNative(token.chainId), 18),
+        );
         showUsd();
         quote();
       } catch (error) {
@@ -2307,7 +2322,7 @@ export class AppUi {
           { class: 'swap-box get' },
           h('div', { class: 'swap-box-head' }, h('span', {}, 'Du bekommst'), h('span', { class: 'swap-box-side muted' }, 'bester Weg, automatisch')),
           h('div', { class: 'swap-box-main' }, out, h('span', { class: 'swap-token' }, getLogo, getSymbol, icon('down'), to)),
-          h('div', { class: 'swap-box-foot' }, outNote),
+          h('div', { class: 'swap-box-foot' }, outUsd),
         ),
         customField,
         route,
@@ -2317,7 +2332,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
+          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
         ),
       ],
       submit,
@@ -2418,7 +2433,7 @@ export class AppUi {
       const { symbol, decimals } = token;
       const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
       max.addEventListener('click', () => {
-        input.value = formatUnitsPlain(balance, decimals);
+        input.value = fieldAmount(formatUnitsPlain(balance, decimals));
         showValue();
       });
       return h(
@@ -2511,7 +2526,7 @@ export class AppUi {
         payMax.addEventListener('click', async () => {
           const token = payChoices[Number(payToken.value)];
           if (!token) return;
-          payAmount.value = token.address ? formatUnitsPlain(token.amount, token.decimals) : formatUnitsPlain(await this.trader.maxNative(token.chainId), 18);
+          payAmount.value = fieldAmount(token.address ? formatUnitsPlain(token.amount, token.decimals) : formatUnitsPlain(await this.trader.maxNative(token.chainId), 18));
         });
         const zap = payChoices.length
           ? this.details(
@@ -4735,6 +4750,22 @@ function formatUnitsPlain(value: bigint, decimals: number): string {
   const whole = text.slice(0, text.length - decimals);
   const fraction = text.slice(text.length - decimals).replace(/0+$/, '');
   return fraction ? `${whole}.${fraction}` : whole;
+}
+
+/** A plain amount ("1.5", "1.0") as the amount fields show it: decimal comma, no ",0" ("1,5", "1"). */
+function fieldAmount(plain: string): string {
+  return plain.replace(/\.0+$/, '').replace('.', ',');
+}
+
+/** Dollars of an amount of a token with a price (undefined without one). */
+function swapDollars(amount: bigint, decimals: number, usd: number | undefined): number | undefined {
+  return usd === undefined ? undefined : (Number(amount) / 10 ** decimals) * usd;
+}
+
+/** "(−0,03 %)": what a swap gains or loses in value, red from a loss of 3 %, yellow from 1 %. */
+function valueChange(share: number): HTMLElement {
+  const change = share * 100;
+  return h('span', { class: `swap-change${change <= -3 ? ' bad' : change <= -1 ? ' warning' : ''}` }, `(${percent(change, true)})`);
 }
 
 /** A row of a settings list that opens a dialog: sign, name, a line about the current setting, arrow. */

@@ -29,7 +29,7 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { knownTokens } from '../prices.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { whenText } from './bot-runner.ts';
-import { type Child, append, h, numInput, parseNumber, relative } from './dom.ts';
+import { type Child, append, h, money, numInput, parseNumber, relative } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
@@ -507,22 +507,32 @@ export class BotsView {
 
     // ------------------------------------------------ kind fields
     const body = h('div', { class: 'bots-form-body' });
-    const tokenSelects: { select: HTMLSelectElement; value: BotToken | undefined; native: boolean; filter?: (choice: TokenChoice) => boolean }[] = [];
-    const tokenSelect = (label: string, value: BotToken | undefined, native = true, filter?: (choice: TokenChoice) => boolean) => {
+    type Prefer = 'stable' | 'native';
+    const tokenSelects: {
+      select: HTMLSelectElement;
+      value: BotToken | undefined;
+      native: boolean;
+      filter?: (choice: TokenChoice) => boolean;
+      prefer?: Prefer;
+    }[] = [];
+    const tokenSelect = (label: string, value: BotToken | undefined, native = true, filter?: (choice: TokenChoice) => boolean, prefer?: Prefer) => {
       // until the list is loaded the bot's own token stays chosen (saving early keeps it)
       const known = value ? labels[value.toLowerCase()] : undefined;
       const select = h('select', { 'aria-label': label }, h('option', { value: known ? value! : '' }, known ?? 'Lade Token …'));
-      tokenSelects.push({ select, value, native, filter });
+      tokenSelects.push({ select, value, native, filter, prefer });
       return select;
     };
     const fillTokens = async () => {
       const chainId = chainSelect.value;
       const extra = tokenSelects.map((entry) => entry.value).filter((token): token is string => Boolean(token && token !== NATIVE));
       const choices = await this.tokenChoices(chainId, extra);
+      const stable = tokenSelects.some((entry) => entry.prefer === 'stable') ? await this.preferredStable(chainId, choices) : undefined;
       if (chainSelect.value !== chainId) return; // changed meanwhile
       for (const entry of tokenSelects) {
         const list = choices.filter((choice) => (entry.native || choice.token !== NATIVE) && (!entry.filter || entry.filter(choice)));
-        const current = entry.select.value || entry.value;
+        // the token chosen before (if this chain has it), the bot's own, else a sensible one: not twice the gas coin
+        const shown = list.some((choice) => sameToken(choice.token, entry.select.value)) ? entry.select.value : undefined;
+        const current = shown || entry.value || (entry.prefer === 'stable' ? stable : entry.prefer === 'native' ? NATIVE : undefined);
         entry.select.replaceChildren(
           ...list.map((choice) => h('option', { value: choice.token, selected: sameToken(choice.token, current) }, choice.symbol)),
         );
@@ -534,6 +544,43 @@ export class BotsView {
       for (const entry of tokenSelects) entry.value = undefined;
       void fillTokens();
     });
+
+    // an amount typed in a token: the field names the token, a line under it shows its dollars (and the limit per action)
+    const amountShows: (() => void)[] = [];
+    const tokenAmount = (label: string, input: HTMLInputElement, select: HTMLSelectElement, limitText?: (usd: number, limit: number) => string) => {
+      const title = h('span', {}, label);
+      const usd = h('span', { class: 'small muted bots-amount-usd', role: 'status' });
+      let asked = 0;
+      const show = () => {
+        const token = select.value;
+        const symbol = token ? select.selectedOptions[0]?.textContent : undefined;
+        title.textContent = symbol ? `${label} in ${symbol}` : label;
+        const mine = ++asked;
+        const value = Number(normalizeAmount(input.value));
+        if (!token || !(value > 0) || !Number.isFinite(value)) {
+          usd.textContent = '';
+          return;
+        }
+        const chainId = chainSelect.value;
+        void this.priceOf(chainId, token).then((price) => {
+          if (mine !== asked) return;
+          if (price === undefined) {
+            usd.textContent = '';
+            return;
+          }
+          const dollars = value * price;
+          const limit = parseNumber(maxTrade.value);
+          const over = limitText && limit > 0 && dollars > limit ? limitText(dollars, limit) : '';
+          usd.textContent = glue(`≈ ${money(dollars)}${over ? ` · ${over}` : ''}`);
+          usd.classList.toggle('warning', Boolean(over));
+        });
+      };
+      input.addEventListener('input', show);
+      select.addEventListener('change', show);
+      amountShows.push(show);
+      return h('label', { class: 'field' }, title, input, usd);
+    };
+    maxTrade.addEventListener('input', () => amountShows.forEach((show) => show()));
 
     const orderType = h(
       'select',
@@ -548,15 +595,20 @@ export class BotsView {
     switch (kind) {
       case 'dca': {
         const dca = base.kind === 'dca' ? base : undefined;
-        const tokenIn = tokenSelect('Zahlen mit', dca?.tokenIn);
-        const tokenOut = tokenSelect('Kaufen', dca?.tokenOut);
+        const tokenIn = tokenSelect('Zahlen mit', dca?.tokenIn, true, undefined, 'stable');
+        const tokenOut = tokenSelect('Kaufen', dca?.tokenOut, true, undefined, 'native');
         const amount = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(dca?.amount ?? ''), placeholder: '50', 'aria-label': 'Betrag je Kauf', autocomplete: 'off' });
         const every = h('select', { 'aria-label': 'Wie oft' }, ...INTERVALS.map(([hours, text]) => h('option', { value: String(hours), selected: hours === (dca?.everyHours ?? 24) }, text)));
         const maxPrice = h('input', { type: 'text', inputmode: 'decimal', value: dca?.maxPriceUsd ? numInput(dca.maxPriceUsd) : '', placeholder: 'keine', 'aria-label': 'Kaufgrenze in Dollar', autocomplete: 'off' });
         const dip = h('input', { type: 'checkbox', checked: dca?.dipBoost ?? false, 'aria-label': 'Mehr bei Rücksetzern' });
         append(body, [
           h('div', { class: 'bots-two' }, field('Zahlen mit', tokenIn), field('Kaufen', tokenOut)),
-          h('div', { class: 'bots-two' }, field('Betrag je Kauf', amount), field('Wie oft', every)),
+          h(
+            'div',
+            { class: 'bots-two' },
+            tokenAmount('Betrag je Kauf', amount, tokenIn, (_usd, limit) => `über „Höchstens je Aktion“: gekauft wird je Kauf für höchstens ${dollarText(limit)}`),
+            field('Wie oft', every),
+          ),
           field('Kaufgrenze (Preis in $, leer = immer)', maxPrice),
           switchLine('Mehr bei Rücksetzern', dip, '1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber.'),
         ]);
@@ -574,8 +626,8 @@ export class BotsView {
       }
       case 'order': {
         const order = base.kind === 'order' ? base : undefined;
-        const token = tokenSelect('Token', order?.token);
-        const quote = tokenSelect('Gegen-Token', order?.quote);
+        const token = tokenSelect('Token', order?.token, true, undefined, 'native');
+        const quote = tokenSelect('Gegen-Token', order?.quote, true, undefined, 'stable');
         const priceInput = h('input', { type: 'text', inputmode: 'decimal', value: order?.priceUsd ? numInput(order.priceUsd, 6) : '', placeholder: '0', 'aria-label': 'Auslösepreis in Dollar', autocomplete: 'off' });
         const now = h('p', { class: 'small muted bots-price-now' });
         const trail = h('input', { type: 'text', inputmode: 'decimal', value: numInput(order?.trailPercent ?? 5), 'aria-label': 'Abstand in Prozent', autocomplete: 'off' });
@@ -584,7 +636,7 @@ export class BotsView {
         const priceField = field('Auslösepreis in $ je Token', priceInput);
         const trailField = field('Abstand unter dem Höchstkurs (%)', trail);
         const sellField = field('Anteil, der verkauft wird (%)', sellPercent);
-        const buyField = field('Betrag des Kaufs (im Gegen-Token)', buyAmount);
+        const buyField = tokenAmount('Betrag des Kaufs', buyAmount, quote, (_usd, limit) => `über „Höchstens je Aktion“: der Bot kauft in Schritten von höchstens ${dollarText(limit)}`);
         const quoteField = field('Gegen-Token', quote);
         const showType = () => {
           const type = orderType.value as OrderType;
@@ -675,7 +727,7 @@ export class BotsView {
         append(body, [
           field('Token, der geparkt wird', token),
           count,
-          h('div', { class: 'bots-two' }, field('Bleibt im Wallet', keep), field('Wechsel ab (Prozentpunkte)', advantage)),
+          h('div', { class: 'bots-two' }, tokenAmount('Bleibt im Wallet', keep, token), field('Wechsel ab (Prozentpunkte)', advantage)),
           field('Nur Vaults mit TVL', tvl),
           switchLine('Reward-APY mitzählen', rewards, 'Aus: nur der Grundzins zählt (Rewards in anderen Token schwanken und müssen abgeholt werden).'),
         ]);
@@ -878,6 +930,18 @@ export class BotsView {
       if (meta) add(address, meta.symbol);
     });
     return out;
+  }
+
+  /** The stablecoin a new bot pays with: the one with the most in the wallet on the chain, else the first one known. */
+  private async preferredStable(chainId: string, choices: TokenChoice[]): Promise<BotToken | undefined> {
+    const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
+    const tokens = choices.filter((choice) => choice.token !== NATIVE);
+    // the stablecoins the prices know; only without any of them one that is called like one (a test chain)
+    const known = tokens.filter((choice) => oracle?.isStable(choice.token));
+    const stables = known.length ? known : tokens.filter((choice) => /^(USDC|USDBC|USDT|USDT0|DAI|USDS)$/i.test(choice.symbol));
+    const held = (choice: TokenChoice) =>
+      this.hooks.walletTokens().find((token) => token.chainId === chainId && token.address !== undefined && sameToken(choice.token, token.address))?.usd ?? 0;
+    return [...stables].sort((a, b) => held(b) - held(a))[0]?.token;
   }
 
   private async priceOf(chainId: string, token: BotToken): Promise<number | undefined> {

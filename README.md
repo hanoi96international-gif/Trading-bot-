@@ -163,7 +163,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.15.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.15.0.apk).
+   [Conan Money herunterladen (aero-bot-1.15.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.15.1.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -784,8 +784,12 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 - **Tauschen** (ab 1.7.0, ab 1.14.0 im Reiter „Swap“ wie bei KyberSwap): Oben „Du zahlst“ mit Betrag, Token und
   Chain (antippen wählt einen anderen Token der Wallet), Guthaben und „Max“, darunter „Du bekommst“ mit dem
   Ziel-Token (Liste der Chain oder eigene Adresse). Schon beim Tippen fragt die App den Kurs ab und zeigt, was
-  herauskommt, mindestens herauskommt, den Kurs, den besten Weg und alle verglichenen Wege; der runde Knopf dazwischen
-  dreht die Richtung um. „Tauschen“ zeigt dann die Zusammenfassung zum Bestätigen. Unter dem Formular stehen die
+  herauskommt (ab 1.15.1 auch in Dollar, dahinter der Unterschied zum Einsatz in Prozent: Poolgebühr und
+  Preiswirkung), was mindestens herauskommt (auch in Dollar), den Kurs, das geschätzte Gas, den besten Weg und alle
+  verglichenen Wege mit ihrem Gas. Gewählt wird der Weg, der **nach Abzug des Gases** am meisten bringt; bringt ein
+  anderer Weg vor Gas etwas mehr, sagt eine Zeile darunter, warum er trotzdem nicht gewählt ist (sein Gas kostet mehr,
+  als er mehr bringt). Die Dollarwerte kommen aus den Kursen der Wallet. Der runde Knopf dazwischen dreht die Richtung
+  um. „Tauschen“ zeigt dann die Zusammenfassung zum Bestätigen. Unter dem Formular stehen die
   letzten Tausche. Wie bisher wählst du die höchste Slippage. Die App fragt bei Aero, Uniswap V3 und V4, PancakeSwap V3 und SushiSwap V3 den direkten Pool des Paares
   mit dem besten Kurs ab und, ab 1.8.0, gleichzeitig **KyberSwap**: Der Aggregator sucht den besten Weg über alle
   DEXe der Chain (auch über mehrere Pools, auch Uniswap V4, Curve usw.). Genommen wird, was mehr bringt. Die App
@@ -845,7 +849,7 @@ nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unt
 |---|---|
 | **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins |
 | **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat |
-| **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber |
+| **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber |
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 

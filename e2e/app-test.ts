@@ -1670,14 +1670,21 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   // the quote follows the typing: what comes out, the best way and the others compared, before any tap
   await until('Kurs beim Tippen', async () => (await dialog.locator('.swap-out.quoted').count()) === 1, 30);
   const quoteText = await dialog.innerText();
-  assert.ok(/Bester Weg\s+Aero CL(50|100)/.test(quoteText) && quoteText.includes('Kurs') && quoteText.includes('mindestens'), quoteText);
+  assert.ok(/Bester Weg\s+Aero CL(50|100)/.test(quoteText) && quoteText.includes('Kurs') && /Mindestens\s+[\d,.]+ WETH ≈ [\d,.]+ \$/.test(quoteText), quoteText);
   assert.ok((await dialog.locator('.swap-quote').count()) >= 2, 'Vergleich der Wege');
+  // what comes out in dollars too, and what the swap costs in value (pool fee, price impact)
+  const outUsd = await dialog.locator('.swap-out-usd').innerText();
+  // (the wallet values WETH from another pool of the test chain, whose price the earlier scenarios moved: no arbitrage)
+  assert.match(outUsd, /^≈ \d+,\d\d \$ \([−+]?\d+(,\d+)? %\)$/, outUsd);
+  const outDollars = Number(outUsd.slice(2).split(' ')[0]!.replace(',', '.'));
+  assert.ok(outDollars > 25 && outDollars < 35, outUsd);
+  assert.match(await dialog.locator('.swap-box.pay .swap-usd').innerText(), /^≈ 30,00 \$$/);
   await shot('18a-swap');
   await dialog.getByRole('button', { name: 'Tauschen', exact: true }).click();
   const swapBox = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
   await swapBox.waitFor();
   const swapText = await swapBox.innerText();
-  assert.ok(swapText.includes('30 USDC tauschen') && /mindestens [\d,.]+/.test(swapText) && /direkt im Pool Aero CL(50|100) auf Base/.test(swapText) && swapText.includes('Verglichen:'), swapText);
+  assert.ok(swapText.includes('30 USDC tauschen (≈ 30,00 $)') && /Du bekommst etwa [\d,.]+ WETH \(≈ [\d,.]+ \$\), mindestens [\d,.]+ \(≈ [\d,.]+ \$\)/.test(swapText) && /direkt im Pool Aero CL(50|100) auf Base/.test(swapText) && swapText.includes('Verglichen:'), swapText);
   await shot('18-tauschen');
   await swapBox.getByRole('button', { name: 'Jetzt tauschen' }).click();
   await until('getauscht', async () => ((await d.weth.balanceOf(bot.address)) as bigint) > wethBefore, 60);
@@ -1691,7 +1698,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('im Wallet-Verlauf', async () => (await card.locator('.wallet-tx').first().innerText().catch(() => '')).includes('30 USDC →'), 30);
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/base/api/v1/routes')), 'KyberSwap gefragt');
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://api.paraswap.io/prices/')), 'Velora gefragt');
-  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH im Pool mit dem besten Kurs, mit Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt; ohne Antwort von KyberSwap und Velora direkt im Pool`);
+  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH im Pool mit dem besten Kurs, mit Dollarwert (${outUsd}), Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt; ohne Antwort von KyberSwap und Velora direkt im Pool`);
 
   // the position card points to a pool of the same tokens that paid clearly more
   await gotoTab('Positionen');
@@ -1809,6 +1816,8 @@ console.log('\n=== Bridge (Relay, gespielt) ===');
   await offer.waitFor({ timeout: 30_000 });
   const offerText = await offer.innerText();
   assert.ok(/5 USDC auf Base/.test(offerText) && /etwa 0,00349\d* ETH auf Arbitrum/.test(offerText) && offerText.includes('2 Transaktionen (Freigabe, Einzahlung)'), offerText);
+  // what arrives, in dollars as Relay values it
+  assert.match(await page.locator('.bridge-side-head strong').innerText(), /^≈ 0,00349\d* ETH · 4,96 \$$/);
   const quoteCall = apiCalls.findLast((call) => call.url.endsWith('/quote/v2'))!;
   const quoteBody = JSON.parse(quoteCall.body);
   assert.equal(quoteBody.user.toLowerCase(), bot.address.toLowerCase());
@@ -2006,9 +2015,18 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const usdcStart = await balance(d.usdc);
   const wethStart = await balance(d.weth);
   let dialog = await newBot('Sparplan', 'Zahlen mit');
-  await dialog.getByLabel('Zahlen mit', { exact: true }).selectOption({ label: 'USDC' });
+  // a new plan pays with a stablecoin and buys the gas coin (not twice ETH)
+  const picked = async (label: string) => dialog.getByLabel(label, { exact: true }).evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent ?? '');
+  await until('Vorwahl Zahlen mit', async () => (await picked('Zahlen mit')) === 'USDC', 10);
+  assert.equal(await picked('Kaufen'), 'ETH');
   await dialog.getByLabel('Kaufen', { exact: true }).selectOption({ label: 'WETH' });
+  // the amount is in the token paid: the field says so and shows the dollars, and warns above the limit per action
+  await dialog.getByLabel('Betrag je Kauf').fill('300');
+  const amountHint = dialog.locator('.bots-amount-usd');
+  await until('Dollarwert des Betrags', async () => /^≈\s300,00\s\$ · über „Höchstens je Aktion“: gekauft wird je Kauf für höchstens 250\s\$$/.test(await amountHint.innerText()), 10);
+  assert.ok((await dialog.innerText()).includes('Betrag je Kauf in USDC'), await dialog.innerText());
   await dialog.getByLabel('Betrag je Kauf').fill('100');
+  await until('Dollarwert ohne Warnung', async () => /^≈\s100,00\s\$$/.test(await amountHint.innerText()), 10);
   await shot('31-sparplan-anlegen');
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const dca = await added(1);

@@ -40,6 +40,7 @@ import {
 import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
 import { mintedPositions } from './browser-wallet.ts';
+import { money, percent } from './dom.ts';
 import { dexContractsOn } from './settings.ts';
 import { sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
@@ -95,6 +96,8 @@ export interface SwapQuote {
   amountOut?: bigint;
   /** What it brings after its gas, in the token bought (undefined: no prices to weigh the gas). */
   net?: bigint;
+  /** What its gas costs at the gas price now, in dollars (undefined: no price of the gas coin). */
+  gasUsd?: number;
   error?: string;
   /** The way taken. */
   best: boolean;
@@ -127,10 +130,15 @@ export interface SwapPlan {
   slippagePercent: number;
   symbolIn: string;
   symbolOut: string;
+  /** Dollars per whole token paid and bought, from the wallet's prices (undefined: it has none). */
+  usdIn?: number;
+  usdOut?: number;
   /** Short name of the way, for the history ("Aero CL100", "KyberSwap"). */
   wayLabel: string;
   /** All ways that were asked, the best first. */
   quotes: SwapQuote[];
+  /** Why the way taken brings fewer tokens than another one (its gas costs less); undefined if it brings the most. */
+  wayNote?: string;
   lines: string[];
   warnings: string[];
 }
@@ -348,6 +356,7 @@ export class Trader {
     const weighGas = costs.every((cost) => cost !== undefined);
     usable.forEach((way, index) => {
       if (weighGas) way.net = way.amountOut! - costs[index]!;
+      if (usdGas !== undefined) way.gasUsd = Number(formatUnits(way.units! * perGas, 18)) * usdGas;
     });
     let best: Way | undefined;
     for (const way of usable) if (!best || (weighGas ? way.net! > best.net! : way.amountOut! > best.amountOut!)) best = way;
@@ -381,12 +390,7 @@ export class Trader {
     // the best way, what it brings more than the next best, and how the others compare
     const others = ways.filter((way) => way !== best);
     const runnerUp = others.filter((way) => way.amountOut !== undefined).sort((a, b) => (weighGas ? cmp(b.net!, a.net!) : cmp(b.amountOut!, a.amountOut!)))[0];
-    const lead =
-      runnerUp && runnerUp.amountOut! > 0n
-        ? weighGas && runnerUp.net! > 0n
-          ? ` (${formatPercent((Number(best.net!) / Number(runnerUp.net!) - 1) * 100)} mehr als ${runnerUp.label}, nach Gas)`
-          : ` (${formatPercent((Number(best.amountOut!) / Number(runnerUp.amountOut!) - 1) * 100)} mehr als ${runnerUp.label})`
-        : '';
+    const lead = runnerUp ? leadText(best, runnerUp, weighGas, decimalsOut, usdOut) : '';
     let way: string;
     if (route) {
       const sources = route.sources.map(sourceName);
@@ -395,8 +399,8 @@ export class Trader {
       way = `Bester Weg: direkt im Pool ${best.label} auf ${chainLabel(chainId)}${lead}`;
     }
     const lines = [
-      `${formatAmount(amountIn, decimalsIn)} ${symbolIn} tauschen`,
-      `Du bekommst etwa ${formatAmount(quoteOut, decimalsOut)} ${symbolOut}, mindestens ${formatAmount(minOut, decimalsOut)} (Slippage ${slippage.toLocaleString('de-DE')} %)`,
+      `${formatAmount(amountIn, decimalsIn)} ${symbolIn} tauschen${dollarsText(amountIn, decimalsIn, usdIn)}`,
+      `Du bekommst etwa ${formatAmount(quoteOut, decimalsOut)} ${symbolOut}${dollarsText(quoteOut, decimalsOut, usdOut)}, mindestens ${formatAmount(minOut, decimalsOut)}${dollarsText(minOut, decimalsOut, usdOut)} (Slippage ${slippage.toLocaleString('de-DE')} %)`,
       way,
     ];
     if (others.length) {
@@ -406,8 +410,10 @@ export class Trader {
       lines.push(`Verglichen: ${compared.join(' · ')}`);
     }
     const gasShown = useRoute ? ((route!.gas > 0n ? route!.gas : GAS.swap) + (inRef ? GAS.approve : 0n)) * maxFee : gasCost;
-    lines.push(`Gas: höchstens etwa ${formatAmount(gasShown, 18)} ${gasSymbol}`);
-    const quotes: SwapQuote[] = [best, ...others].map(({ via, label, amountOut, net, error, best: isBest }) => ({ via, label, amountOut, net, error, best: isBest }));
+    lines.push(`Gas: höchstens etwa ${formatAmount(gasShown, 18)} ${gasSymbol}${dollarsText(gasShown, 18, usdGas)}`);
+    const quotes: SwapQuote[] = [best, ...others].map(({ via, label, amountOut, net, gasUsd, error, best: isBest }) => ({ via, label, amountOut, net, gasUsd, error, best: isBest }));
+    const note = wayNote(quotes, decimalsOut, symbolOut, usdOut);
+    if (note) lines.push(note);
     return {
       chainId,
       via: best.via,
@@ -428,8 +434,11 @@ export class Trader {
       slippagePercent: slippage,
       symbolIn,
       symbolOut,
+      usdIn,
+      usdOut,
       wayLabel: best.label,
       quotes,
+      wayNote: note,
       lines,
       warnings,
     };
@@ -1370,6 +1379,47 @@ function formatPercent(value: number): string {
 
 function cmp(a: bigint, b: bigint): number {
   return a > b ? 1 : a < b ? -1 : 0;
+}
+
+/** Whole tokens of an amount (a number, for dollars). */
+function wholeTokens(amount: bigint, decimals: number): number {
+  return Number(formatUnits(amount, decimals));
+}
+
+/** " (≈ 1,36 $)" for an amount of a token with a price, else nothing. */
+function dollarsText(amount: bigint, decimals: number, usd: number | undefined): string {
+  return usd === undefined ? '' : ` (≈ ${money(wholeTokens(amount, decimals) * usd)})`;
+}
+
+/** What the way taken brings more than the next best: in dollars when the token bought has a price, else in percent. */
+function leadText(best: SwapQuote, runnerUp: SwapQuote, afterGas: boolean, decimalsOut: number, usdOut: number | undefined): string {
+  const ours = afterGas ? best.net! : best.amountOut!;
+  const theirs = afterGas ? runnerUp.net! : runnerUp.amountOut!;
+  const after = afterGas ? ', nach Gas' : '';
+  if (ours <= theirs) return ` (gleich viel wie ${runnerUp.label}${after})`;
+  if (usdOut !== undefined) return ` (${money(wholeTokens(ours - theirs, decimalsOut) * usdOut)} mehr als ${runnerUp.label}${after})`;
+  return theirs > 0n ? ` (${percent((Number(ours) / Number(theirs) - 1) * 100)} mehr als ${runnerUp.label}${after})` : '';
+}
+
+/**
+ * Why the way taken brings fewer tokens than another way asked: the ways are compared after their gas, and the other
+ * one's gas costs more than it brings extra. Undefined when the way taken also brings the most before gas.
+ */
+export function wayNote(quotes: readonly SwapQuote[], decimalsOut: number, symbolOut: string, usdOut?: number): string | undefined {
+  const best = quotes.find((quote) => quote.best);
+  if (best?.amountOut === undefined || best.net === undefined) return undefined;
+  const more = quotes
+    .filter((quote) => !quote.best && quote.amountOut !== undefined && quote.net !== undefined && quote.amountOut > best.amountOut!)
+    .sort((a, b) => cmp(b.amountOut!, a.amountOut!))[0];
+  if (!more) return undefined;
+  // differences of a few gas units are tiny: six significant digits, never "< 0,000001"
+  const value = (amount: bigint) =>
+    usdOut !== undefined
+      ? money(wholeTokens(amount, decimalsOut) * usdOut)
+      : `${wholeTokens(amount, decimalsOut).toLocaleString('de-DE', { maximumSignificantDigits: 6 })} ${symbolOut}`;
+  // the gas of each way as weighed, in the token bought
+  const gasMore = more.amountOut! - more.net! - (best.amountOut - best.net);
+  return `${best.label} bringt nach Abzug des Gases am meisten: ${more.label} gibt ${value(more.amountOut! - best.amountOut)} mehr, sein Gas kostet aber ${value(gasMore)} mehr.`;
 }
 
 /** The first sentence of an error, short enough for the comparison line. */

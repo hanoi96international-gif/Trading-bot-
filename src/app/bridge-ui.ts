@@ -3,7 +3,7 @@
 // before anything is sent, and a transfer under way is followed until it arrived.
 import { chainInfo, chainLabel } from '../chains.ts';
 import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, plainAmount } from './bridge.ts';
-import { type Child, append, clock, h, relative } from './dom.ts';
+import { type Child, append, clock, h, money, relative } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, remoteLogoUrl, tokenAvatar } from './logos.ts';
@@ -363,7 +363,20 @@ export class BridgeView {
       h(
         'div',
         { class: 'bridge-side' },
-        h('div', { class: 'bridge-side-head' }, h('span', { class: 'muted small' }, 'Nach'), this.plan ? h('strong', { class: 'good' }, `≈ ${formatAmount(this.plan.quote.amountOut, this.plan.quote.tokenOut.decimals)} ${this.plan.quote.tokenOut.symbol}`) : null),
+        h(
+          'div',
+          { class: 'bridge-side-head' },
+          h('span', { class: 'muted small' }, 'Nach'),
+          // what arrives, and (as Relay values it) in dollars
+          this.plan
+            ? h(
+                'strong',
+                { class: 'good' },
+                `≈ ${formatAmount(this.plan.quote.amountOut, this.plan.quote.tokenOut.decimals)} ${this.plan.quote.tokenOut.symbol}`,
+                this.plan.quote.usdOut !== undefined ? h('span', { class: 'muted' }, ` · ${money(this.plan.quote.usdOut)}`) : null,
+              )
+            : null,
+        ),
         h('div', { class: 'bridge-pickers' }, chainBadge(this.chain(form.toChain)), toChainSelect, tokenAvatar(toToken.symbol, form.toChain, tokenAddress(toToken), toToken.logoUrl, false), toTokenSelect),
         searchBox,
       ),

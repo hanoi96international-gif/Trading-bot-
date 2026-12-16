@@ -1,14 +1,14 @@
 {
-  "versionCode": 32,
-  "versionName": "1.15.0",
-  "apk": "aero-bot-1.15.0.apk",
-  "size": 2376239,
-  "sha256": "e328eaca16817406b3bb70d91e5c190ac7d9f1c333ac96f02654b3b55d15c5cf",
+  "versionCode": 33,
+  "versionName": "1.15.1",
+  "apk": "aero-bot-1.15.1.apk",
+  "size": 2378035,
+  "sha256": "be3bc90385a36d1b6cf73af107b006a64fb4a999d93870c896cff6daff704aef",
   "minSdk": 26,
   "notes": [
-    "Neuer Reiter „Bots“: Zins-Optimierer, Ernte-Bot (Merkl-Rewards), Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm) und Gas-Wächter",
-    "Jeder neue Bot startet im Testmodus und sendet nichts; „Vorher fragen“ schlägt vor, „Automatisch“ handelt allein, aber nur innerhalb der Limits je Aktion und Tag",
-    "Not-Aus für alle Bots; kein Handel während eines Rebalance, nach 5 Fehlern in Folge schaltet sich ein Bot aus",
-    "Reiter-Leiste mit acht Reitern, mehr Abstand zwischen den Namen"
+    "Swap: bei „Du bekommst“ steht der Gegenwert in Dollar, mit dem Unterschied zum Einsatz in Prozent; auch das Minimum in Dollar",
+    "Swap: jeder Weg mit seinem Gas, und eine Zeile erklärt, warum ein Weg mit etwas weniger Token gewinnt (gewählt wird nach Abzug des Gases)",
+    "Bots: Beträge nennen ihren Token (z. B. „Betrag je Kauf in USDC“) und zeigen den Dollarwert; neue Sparpläne zahlen mit einem Stablecoin und kaufen ETH",
+    "Bridge: Dollarwert bei „Nach“; „Max“ schreibt ein Komma"
   ]
 }
