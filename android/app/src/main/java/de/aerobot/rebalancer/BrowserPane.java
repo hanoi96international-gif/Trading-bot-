@@ -95,6 +95,21 @@ final class BrowserPane {
                 && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
     }
 
+    /** Sites of the bar's list (the same as the app's dialog "Browser"): name and address. */
+    private static final String[][] SITES = {
+            {"Aero", "https://aero.xyz"},
+            {"Uniswap", "https://app.uniswap.org"},
+            {"PancakeSwap", "https://pancakeswap.finance"},
+            {"SushiSwap", "https://www.sushi.com"},
+            {"QuickSwap", "https://quickswap.exchange"},
+            {"Camelot", "https://app.camelot.exchange"},
+            {"Pharaoh", "https://www.phar.gg"},
+            {"Blackhole", "https://blackhole.xyz"},
+            {"Thena", "https://thena.fi"},
+            {"DefiLlama Yields", "https://defillama.com/yields"},
+            {"LlamaSwap", "https://swap.defillama.com/"},
+    };
+
     /** Sites that get the wallet (same list as isWalletOrigin in src/app/browser-wallet.ts). */
     static boolean isWalletSite(Uri url) {
         String host = url.getHost();
@@ -147,6 +162,8 @@ final class BrowserPane {
         reload.setOnClickListener(v -> {
             if (web != null) web.reload();
         });
+        Button sites = barButton(activity, "☰", "Andere Seite öffnen");
+        sites.setOnClickListener(v -> chooseSite(activity));
         address = new TextView(activity);
         address.setTextColor(TEXT);
         address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
@@ -159,6 +176,7 @@ final class BrowserPane {
         bar.addView(address, fill);
         bar.addView(back);
         bar.addView(reload);
+        bar.addView(sites);
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 52)));
 
         progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
@@ -196,6 +214,19 @@ final class BrowserPane {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         web.requestFocus();
         web.loadUrl(url);
+    }
+
+    /** The list of the bar's button: another site with the wallet, in the same browser. */
+    private void chooseSite(Activity activity) {
+        String[] names = new String[SITES.length];
+        for (int i = 0; i < SITES.length; i++) names[i] = SITES[i][0];
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Seite öffnen")
+                .setItems(names, (chosen, which) -> {
+                    if (web != null) web.loadUrl(SITES[which][1]);
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
     }
 
     /** Closes the browser; open requests of the page are not answered any more. */

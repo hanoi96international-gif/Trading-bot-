@@ -3,8 +3,12 @@
 // src/bots.ts, the work on chain in src/app/bot-runner.ts.
 import { getAddress } from 'ethers';
 import {
+  BOT_GUIDES,
   BOT_KIND_NAMES,
   BOT_MODE_NAMES,
+  GUARD_TRIGGER_NAMES,
+  type GuardTrigger,
+  MAX_ACTIONS_PER_DAY,
   type BotKind,
   type BotMode,
   type BotSettings,
@@ -15,15 +19,18 @@ import {
   ORDER_TYPE_NAMES,
   type OrderType,
   amountInput,
+  botExplanation,
   botSummary,
   dollarText,
   everyText,
   isAlarm,
   isSell,
+  modeExplanation,
   newBotId,
   normalizeAmount,
   priceUsdText,
   tokenLabel,
+  usedToday,
 } from '../bots.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { knownTokens } from '../prices.ts';
@@ -46,6 +53,8 @@ export interface BotsViewHooks {
   walletTokens(): WalletToken[];
   /** Chains with positions (the first choices of the gas guard and the harvest). */
   positionChains(): string[];
+  /** Positions of the app that a protection can watch (in the wallet, not empty). */
+  positions(): BotPosition[];
   toast(text: string, error?: boolean): void;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
   closeDialog(): void;
@@ -61,16 +70,28 @@ export interface BotsViewHooks {
   changed(): void;
 }
 
-const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift' };
+/** A position of the app, for the protection's form. */
+export interface BotPosition {
+  slotId: string;
+  chainId: string;
+  /** "O/USDC". */
+  pair: string;
+  /** "#8428482". */
+  label: string;
+  tokens: { address: string; symbol: string }[];
+  /** Index of the pair's stablecoin, if it has one. */
+  stable?: number;
+}
 
-/** Order of the templates: what earns most for idle money first. */
-const TEMPLATES: { kind: BotKind; text: string }[] = [
-  { kind: 'yield', text: 'Parkt herumliegende Stablecoins im Vault mit dem besten Zins und wechselt, wenn ein anderer klar mehr bringt.' },
-  { kind: 'harvest', text: 'Holt Merkl-Rewards automatisch ab und tauscht sie in einen Stablecoin oder in Gas.' },
-  { kind: 'dca', text: 'Kauft regelmäßig für einen festen Betrag, auf Wunsch mehr bei Rücksetzern.' },
-  { kind: 'order', text: 'Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop oder nur ein Preisalarm.' },
-  { kind: 'gas', text: 'Kauft Gas nach, bevor es für Rebalances und Tausche ausgeht.' },
-];
+const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield' };
+
+/** Order of the templates: the money in positions first (most of it is there), then idle money, then trading. */
+const TEMPLATE_ORDER: BotKind[] = ['guard', 'yield', 'harvest', 'dca', 'order', 'gas'];
+
+/** Idle stablecoins worth parking (dollars), for the recommendation of the yield optimizer. */
+const IDLE_STABLE_USD = 100;
+/** Gas coin below this (dollars) on a chain with positions: the gas guard is recommended. */
+const LOW_GAS_USD = 1;
 
 const INTERVALS: [number, string][] = [
   [1, 'stündlich'],
@@ -285,11 +306,13 @@ export class BotsView {
     const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : [bot.chainId];
     const modeClass = bot.mode === 'auto' ? 'ok' : bot.mode === 'ask' ? 'busy' : 'warn';
     const now = Date.now();
-    const status = state.done
-      ? h('p', { class: 'bots-note done' }, icon('check'), state.note ?? 'Erledigt.')
-      : state.note
-        ? h('p', { class: 'bots-note' }, state.note)
-        : h('p', { class: 'bots-note muted' }, bot.enabled ? 'Startet beim nächsten Durchlauf.' : 'Aus.');
+    const standText = state.note ?? (state.done ? 'Erledigt.' : bot.enabled ? 'Startet beim nächsten Durchlauf.' : 'Aus.');
+    const stand = h(
+      'div',
+      { class: `bots-note${state.done ? ' done' : state.note ? '' : ' muted'}` },
+      state.done ? icon('check') : null,
+      h('span', { class: 'bots-note-text' }, h('span', { class: 'bots-label' }, state.done ? 'Erledigt' : 'Stand'), standText),
+    );
     const error =
       state.failures > 0 && state.lastError
         ? h(
@@ -300,9 +323,10 @@ export class BotsView {
         : null;
     const nextText = state.nextAt !== undefined ? whenText(state.nextAt, now) : '';
     const next =
-      bot.enabled && !state.done && !state.pending && state.nextAt !== undefined && state.nextAt > now && bot.kind !== 'order' && !state.note?.includes(nextText)
+      bot.enabled && !state.done && !state.pending && state.nextAt !== undefined && state.nextAt > now && bot.kind !== 'order' && bot.kind !== 'guard' && !state.note?.includes(nextText)
         ? h('span', { class: 'small muted' }, `nächste Prüfung ${nextText}`)
         : null;
+    const explanation = botExplanation(bot, { chainName: chainLabel, gasSymbol: (chainId) => chainInfo(chainId)?.gasSymbol ?? 'ETH' });
     return h(
       'section',
       { class: `card bots-card kind-${bot.kind}${bot.enabled ? '' : ' off'}`, 'data-id': bot.id },
@@ -318,11 +342,18 @@ export class BotsView {
         { class: 'bots-meta' },
         isAlarmBot(bot) ? h('span', { class: 'badge' }, 'Nur Meldung') : h('span', { class: `badge ${modeClass}` }, BOT_MODE_NAMES[bot.mode]),
         ...chains.map((chainId) => h('span', { class: 'bots-chain' }, inlineLogo(chainLogoUrl(chainId)), chainLabel(chainId))),
-        isAlarmBot(bot) ? null : h('span', { class: 'small muted' }, `bis ${dollarText(bot.maxTradeUsd)} je Aktion · ${dollarText(bot.maxDayUsd)} am Tag`),
       ),
-      status,
-      this.botFacts(bot, state),
+      stand,
       error,
+      h(
+        'div',
+        { class: 'bots-explain' },
+        h('span', { class: 'bots-label' }, 'Was er tut'),
+        h('ul', { class: 'bots-lines small' }, ...explanation.map((line) => h('li', {}, line))),
+        h('p', { class: 'small muted bots-mode-text' }, modeExplanation(bot)),
+      ),
+      this.limitsBlock(bot, state, now),
+      this.botFacts(bot, state),
       h(
         'div',
         { class: 'actions bots-actions' },
@@ -354,16 +385,51 @@ export class BotsView {
             class: 'secondary small-button',
             'aria-label': `${title} löschen`,
             onclick: () =>
-              this.hooks.confirm(`${title} löschen?`, 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft oder geparkt hat, bleibt im Wallet bzw. im Vault.', 'Löschen', () => {
-                runner.remove(bot.id);
-                this.hooks.toast('Bot gelöscht.');
-              }),
+              this.hooks.confirm(
+                `${title} löschen?`,
+                bot.kind === 'guard'
+                  ? 'Der Schutz und sein Verlauf werden aus der App entfernt. Die Position bleibt und wird weiter verwaltet, nur ohne Schutz.'
+                  : 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft oder geparkt hat, bleibt im Wallet bzw. im Vault.',
+                'Löschen',
+                () => {
+                  runner.remove(bot.id);
+                  this.hooks.toast('Bot gelöscht.');
+                },
+              ),
           },
           icon('trash'),
         ),
         next,
       ),
       state.history.length ? this.hooks.folded(`bots-history-${bot.id}`, `Verlauf (${state.history.length})`, this.historyList(state)) : null,
+    );
+  }
+
+  /** The bot's limits and what it used of them today (shown only; alarms and the protection have none). */
+  private limitsBlock(bot: BotSettings, state: BotState, now: number): HTMLElement | null {
+    if (isAlarmBot(bot)) return null;
+    if (bot.kind === 'guard') {
+      return h('p', { class: 'small muted bots-limits-text' }, 'Ohne Limits: er löst die ganze Position auf, auch wenn Gas gerade teuer ist.');
+    }
+    const used = usedToday(state, now);
+    const share = bot.maxDayUsd > 0 ? Math.min(1, used.usd / bot.maxDayUsd) : 0;
+    const bar = h('span', { class: 'bots-usage-bar' }, h('span', { class: 'bots-usage-fill' }));
+    (bar.firstElementChild as HTMLElement).style.width = `${Math.round(share * 100)}%`;
+    return h(
+      'div',
+      { class: 'bots-usage' },
+      h(
+        'div',
+        { class: 'row space' },
+        h('span', { class: 'bots-label' }, 'Limits heute'),
+        h('span', { class: 'small' }, `${dollarText(used.usd)} von ${dollarText(bot.maxDayUsd)}`),
+      ),
+      bar,
+      h(
+        'span',
+        { class: 'small muted' },
+        `je Aktion bis ${dollarText(bot.maxTradeUsd)} · ${used.actions} von ${MAX_ACTIONS_PER_DAY} Aktionen${bot.kind === 'harvest' ? ' · Abholen zählt nicht' : ''}`,
+      ),
     );
   }
 
@@ -424,25 +490,74 @@ export class BotsView {
   // ---------------------------------------------------------------- new bots
 
   private templatesCard(first: boolean): HTMLElement {
+    const fits = this.recommendations();
+    const order = [...TEMPLATE_ORDER].sort((a, b) => Number(fits.has(b)) - Number(fits.has(a)));
     return h(
       'section',
       { class: 'card bots-templates' },
       h('h2', {}, first ? 'Ersten Bot anlegen' : 'Neuen Bot anlegen'),
       h('p', { class: 'small muted' }, 'Jeder neue Bot startet im Testmodus: er zeigt nur, was er tun würde. Handeln lässt du ihn erst, wenn du den Modus änderst.'),
       h(
-        'div',
-        { class: 'bots-template-grid' },
-        ...TEMPLATES.map(({ kind, text }) =>
-          h(
-            'button',
-            { type: 'button', class: 'bots-template', 'aria-label': `${BOT_KIND_NAMES[kind]} anlegen`, onclick: () => this.editDialog(kind) },
-            kindIcon(kind),
-            h('strong', {}, BOT_KIND_NAMES[kind]),
-            h('span', { class: 'small muted' }, text),
-          ),
-        ),
+        'ul',
+        { class: 'bots-template-list' },
+        ...order.map((kind) => {
+          const fit = fits.get(kind);
+          return h(
+            'li',
+            { class: `bots-template-row${fit ? ' fits' : ''}`, 'data-id': kind },
+            h(
+              'div',
+              { class: 'bots-template-head' },
+              kindIcon(kind),
+              h(
+                'span',
+                { class: 'bots-title' },
+                h('strong', {}, BOT_KIND_NAMES[kind]),
+                h('span', { class: 'small muted' }, BOT_GUIDES[kind].short),
+                fit ? h('span', { class: 'bots-fit small' }, icon('star'), fit) : null,
+              ),
+              h(
+                'button',
+                { type: 'button', class: 'bots-template small-button', 'aria-label': `${BOT_KIND_NAMES[kind]} anlegen`, onclick: () => this.editDialog(kind) },
+                icon('plus'),
+                'Anlegen',
+              ),
+            ),
+            this.hooks.folded(`bots-how-${kind}`, 'So arbeitet er', guideList(kind)),
+          );
+        }),
       ),
     );
+  }
+
+  /**
+   * Bots that fit the wallet as last read, with the reason: a protection for positions with a token that can fall,
+   * the yield optimizer for idle stablecoins, the gas guard where the gas coin runs low next to positions.
+   */
+  private recommendations(): Map<BotKind, string> {
+    const out = new Map<BotKind, string>();
+    const bots = this.hooks.runner.list();
+    const unguarded = this.hooks
+      .positions()
+      .filter((position) => position.tokens.length === 2 && !bots.some((bot) => bot.kind === 'guard' && bot.slotId === position.slotId));
+    if (unguarded.length) {
+      const names = unguarded.slice(0, 2).map((position) => position.pair);
+      out.set('guard', `Passt zu dir: ${unguarded.length === 1 ? `deine Position ${names[0]} hat` : `${unguarded.length} Positionen (${names.join(', ')}${unguarded.length > 2 ? ' …' : ''}) haben`} noch keinen Schutz.`);
+    }
+    const tokens = this.hooks.walletTokens();
+    const idle = tokens.filter((token) => token.address && /^(USDC|USDBC|USDT|USDT0|DAI|USDS|USDC\.E)$/i.test(token.symbol) && (token.usd ?? 0) >= IDLE_STABLE_USD);
+    if (idle.length && !bots.some((bot) => bot.kind === 'yield')) {
+      const best = idle.reduce((a, b) => ((b.usd ?? 0) > (a.usd ?? 0) ? b : a));
+      out.set('yield', `Passt zu dir: ${money(best.usd ?? 0)} ${best.symbol} liegen untätig auf ${chainLabel(best.chainId)}.`);
+    }
+    const low = this.hooks
+      .positionChains()
+      .filter((chainId) => {
+        const native = tokens.find((token) => token.chainId === chainId && !token.address);
+        return native?.usd !== undefined && native.usd < LOW_GAS_USD;
+      });
+    if (low.length && !bots.some((bot) => bot.kind === 'gas')) out.set('gas', `Passt zu dir: wenig Gas auf ${low.map((chainId) => chainLabel(chainId)).join(', ')}.`);
+    return out;
   }
 
   private aboutCard(): HTMLElement {
@@ -466,10 +581,10 @@ export class BotsView {
   }
 
   /** The form of a bot: new (from a template) or to change one. */
-  editDialog(kind: BotKind, existing?: BotSettings): void {
+  editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string }): void {
     const settings = this.hooks.settings;
     const chains = knownChainIds(settings);
-    const base = existing ?? this.defaults(kind, chains);
+    const base = existing ?? this.defaults(kind, chains, preset);
     const message = h('p', { class: 'error small', role: 'alert' });
     const labels: Record<string, string> = { ...(base.labels ?? {}) };
 
@@ -638,8 +753,31 @@ export class BotsView {
         const sellField = field('Anteil, der verkauft wird (%)', sellPercent);
         const buyField = tokenAmount('Betrag des Kaufs', buyAmount, quote, (_usd, limit) => `über „Höchstens je Aktion“: der Bot kauft in Schritten von höchstens ${dollarText(limit)}`);
         const quoteField = field('Gegen-Token', quote);
+        const positionHint = h(
+          'div',
+          { class: 'alert info small bots-order-hint' },
+          'Verkauft nur freie Token im Wallet, nie die in deinen Positionen. Für Geld in einer Position nimm den Positions-Schutz.',
+          h(
+            'div',
+            { class: 'actions' },
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'small-button secondary',
+                onclick: () => {
+                  this.hooks.closeDialog();
+                  this.editDialog('guard');
+                },
+              },
+              icon('shield'),
+              'Positions-Schutz anlegen',
+            ),
+          ),
+        );
         const showType = () => {
           const type = orderType.value as OrderType;
+          positionHint.classList.toggle('hidden', !isSell(type) || !this.hooks.positions().length);
           priceField.classList.toggle('hidden', type === 'trailing');
           trailField.classList.toggle('hidden', type !== 'trailing');
           sellField.classList.toggle('hidden', !isSell(type));
@@ -661,6 +799,7 @@ export class BotsView {
         });
         append(body, [
           field('Art', orderType),
+          positionHint,
           h('div', { class: 'bots-two' }, field('Token', token), quoteField),
           priceField,
           now,
@@ -772,6 +911,135 @@ export class BotsView {
         };
         break;
       }
+      case 'guard': {
+        const guard = base.kind === 'guard' ? base : undefined;
+        const positions = this.hooks.positions();
+        // a protection whose position left the app keeps it in the list (saving it again is refused below)
+        if (guard && !positions.some((position) => position.slotId === guard.slotId)) {
+          positions.push({
+            slotId: guard.slotId,
+            chainId: guard.chainId,
+            pair: guard.pair,
+            label: '(nicht mehr in der App)',
+            tokens: [
+              { address: guard.token, symbol: tokenLabel(guard, guard.token) },
+              { address: guard.other, symbol: tokenLabel(guard, guard.other) },
+            ],
+          });
+        }
+        const positionSelect = h(
+          'select',
+          { 'aria-label': 'Position' },
+          ...positions.map((position) =>
+            h('option', { value: position.slotId, selected: position.slotId === (base.kind === 'guard' ? base.slotId : '') }, `${position.pair} ${position.label} · ${chainLabel(position.chainId)}`),
+          ),
+        );
+        const current = () => positions.find((position) => position.slotId === positionSelect.value);
+        let trigger: GuardTrigger = guard?.trigger ?? 'price';
+        const triggers: GuardTrigger[] = ['price', 'trailing'];
+        const triggerButtons = triggers.map((value) => {
+          const button = h('button', { type: 'button', class: value === trigger ? 'active' : '', 'aria-label': `Auslöser ${GUARD_TRIGGER_NAMES[value]}` }, GUARD_TRIGGER_NAMES[value]);
+          button.addEventListener('click', () => {
+            trigger = value;
+            showTrigger();
+          });
+          return button;
+        });
+        const tokenPick = h('select', { 'aria-label': 'Token, dessen Kurs zählt' });
+        const priceInput = h('input', { type: 'text', inputmode: 'decimal', value: guard?.priceUsd ? numInput(guard.priceUsd, 6) : '', placeholder: '0', 'aria-label': 'Kurs-Grenze in Dollar', autocomplete: 'off' });
+        const trail = h('input', { type: 'text', inputmode: 'decimal', value: numInput(guard?.trailPercent ?? 15), 'aria-label': 'Abstand zum Höchstkurs in Prozent', autocomplete: 'off' });
+        const now = h('p', { class: 'small muted bots-price-now' });
+        const sell = h('input', { type: 'checkbox', checked: guard?.sell ?? true, 'aria-label': 'In den anderen Token tauschen' });
+        const sellTitle = h('span', { class: 'big' });
+        const sellSub = h('span', { class: 'switch-sub' });
+        sellTitle.append('Tauschen', sellSub);
+        const priceField = field('Auflösen bei Kurs (in $) oder darunter', priceInput);
+        const trailField = field('Abstand unter dem Höchstkurs (%)', trail);
+        const otherOf = (position: BotPosition | undefined, token: string) => position?.tokens.find((entry) => entry.address.toLowerCase() !== token.toLowerCase());
+        const showPrice = () => {
+          now.textContent = '';
+          const position = current();
+          const token = tokenPick.value;
+          if (!position || !token) return;
+          const symbol = tokenPick.selectedOptions[0]?.textContent ?? '';
+          const other = otherOf(position, token);
+          sellTitle.firstChild!.textContent = `In ${other?.symbol ?? 'den anderen Token'} tauschen`;
+          sellSub.textContent = `Aus: ${symbol} und ${other?.symbol ?? 'der andere Token'} bleiben nach dem Auflösen im Wallet.`;
+          void this.priceOf(position.chainId, token).then((usd) => {
+            if (usd === undefined || tokenPick.value !== token) return;
+            const trailNumber = parseNumber(trail.value);
+            now.textContent = glue(
+              trigger === 'trailing' && trailNumber > 0 && trailNumber < 100
+                ? `Kurs jetzt: ${priceUsdText(usd)} · würde heute bei ${priceUsdText(usd * (1 - trailNumber / 100))} auslösen`
+                : `Kurs jetzt: ${priceUsdText(usd)}`,
+            );
+          });
+        };
+        const fillTokens = () => {
+          const position = current();
+          const keep = tokenPick.value;
+          // the token that can fall: not the pair's stablecoin
+          const preferred =
+            guard && position?.slotId === guard.slotId
+              ? guard.token
+              : position && position.tokens.length === 2
+                ? position.tokens[position.stable === 0 ? 1 : 0]!.address
+                : undefined;
+          const chosen = position?.tokens.some((entry) => sameToken(entry.address, keep)) ? keep : preferred;
+          tokenPick.replaceChildren(
+            ...(position?.tokens ?? []).map((entry) => h('option', { value: entry.address, selected: sameToken(entry.address, chosen) }, entry.symbol)),
+          );
+          showPrice();
+        };
+        const showTrigger = () => {
+          triggerButtons.forEach((button, index) => button.classList.toggle('active', triggers[index] === trigger));
+          priceField.classList.toggle('hidden', trigger !== 'price');
+          trailField.classList.toggle('hidden', trigger !== 'trailing');
+          showPrice();
+        };
+        positionSelect.addEventListener('change', fillTokens);
+        tokenPick.addEventListener('change', showPrice);
+        trail.addEventListener('input', showPrice);
+        append(body, [
+          positions.length
+            ? field('Position', positionSelect)
+            : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (Reiter Pools oder Positionen).'),
+          h('div', { class: 'field' }, h('span', {}, 'Auslösen bei'), h('div', { class: 'segmented compact bots-triggers' }, ...triggerButtons)),
+          field('Token, dessen Kurs zählt', tokenPick),
+          priceField,
+          trailField,
+          now,
+          h('label', { class: 'switch' }, sellTitle, sell, h('span', { class: 'slider' })),
+          h(
+            'p',
+            { class: 'small muted' },
+            'Beim Auslösen zieht die App die ganze Liquidität ab, holt Gebühren und Rewards und nimmt die Position aus der Liste. Der Tausch nutzt den Pool der Position und unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge.',
+          ),
+        ]);
+        fillTokens();
+        showTrigger();
+        build = () => {
+          const position = current();
+          if (!position) throw new Error('Bitte eine Position wählen.');
+          const token = tokenPick.value;
+          const other = otherOf(position, token);
+          if (!token || !other) throw new Error('Bitte den Token wählen, dessen Kurs zählt.');
+          for (const entry of position.tokens) labels[entry.address.toLowerCase()] = entry.symbol;
+          return {
+            ...common(position.chainId),
+            kind: 'guard',
+            slotId: position.slotId,
+            pair: position.pair,
+            trigger,
+            token,
+            other: other.address,
+            priceUsd: trigger === 'price' ? parseNumber(priceInput.value) : 0,
+            trailPercent: parseNumber(trail.value),
+            sell: sell.checked,
+          };
+        };
+        break;
+      }
     }
 
     const limitsBox = h(
@@ -780,14 +1048,16 @@ export class BotsView {
       h('div', { class: 'bots-two' }, field('Höchstens je Aktion ($)', maxTrade), field('Höchstens am Tag ($)', maxDay)),
       kind === 'yield' ? null : field('Slippage (%)', slippage),
     );
+    // alarms and the protection have no limits of their own: the saved ones stay
+    const noLimits = () => alarmOnly() || kind === 'guard';
     const common = (chainId = chainSelect.value) => ({
       id: base.id,
       enabled: existing?.enabled ?? true,
       mode,
       chainId,
-      maxTradeUsd: alarmOnly() ? Math.max(1, base.maxTradeUsd) : parseNumber(maxTrade.value),
-      maxDayUsd: alarmOnly() ? Math.max(1, base.maxDayUsd) : parseNumber(maxDay.value),
-      slippagePercent: parseNumber(slippage.value),
+      maxTradeUsd: noLimits() ? Math.max(1, base.maxTradeUsd) : parseNumber(maxTrade.value),
+      maxDayUsd: noLimits() ? Math.max(1, base.maxDayUsd) : parseNumber(maxDay.value),
+      slippagePercent: noLimits() ? base.slippagePercent : parseNumber(slippage.value),
       createdAt: base.createdAt,
       labels: { ...labels },
     });
@@ -799,11 +1069,12 @@ export class BotsView {
       modeHint,
     );
     const multiChain = kind === 'gas' || kind === 'harvest';
+    if (kind === 'guard') limitsBox.classList.add('hidden');
     this.hooks.openDialog(
       existing ? `${BOT_KIND_NAMES[kind]} bearbeiten` : `${BOT_KIND_NAMES[kind]} anlegen`,
       [
-        h('p', { class: 'small muted' }, TEMPLATES.find((template) => template.kind === kind)!.text),
-        multiChain ? null : field('Chain', chainSelect),
+        guideBox(kind, !existing),
+        multiChain || kind === 'guard' ? null : field('Chain', chainSelect),
         body,
         modeBox,
         limitsBox,
@@ -858,10 +1129,15 @@ export class BotsView {
   /** Checks of the form that need more than the settings (src/bots.ts checks the rest when saving). */
   private check(bot: BotSettings): void {
     if (bot.kind === 'order' && !isAlarm(bot.type) && !bot.quote) throw new Error('Bitte den Gegen-Token wählen.');
+    if (bot.kind === 'guard') {
+      if (!this.hooks.positions().some((position) => position.slotId === bot.slotId)) throw new Error('Die Position ist nicht mehr in der App.');
+      const twin = this.hooks.runner.list().find((other) => other.kind === 'guard' && other.slotId === bot.slotId && other.id !== bot.id && !this.hooks.runner.state(other.id).done);
+      if (twin) throw new Error('Diese Position hat schon einen Positions-Schutz. Bearbeite ihn, statt einen zweiten anzulegen.');
+    }
     if (bot.kind === 'yield' && !bot.token) throw new Error('Auf dieser Chain gibt es keinen Token mit einem Vault, in den die App einzahlen kann.');
   }
 
-  private defaults(kind: BotKind, chains: string[]): BotSettings {
+  private defaults(kind: BotKind, chains: string[], preset?: { slotId?: string }): BotSettings {
     const positionChains = this.hooks.positionChains().filter((chainId) => chains.includes(chainId));
     const chainId = positionChains[0] ?? (chains.includes('8453') ? '8453' : chains[0]!);
     const common = {
@@ -884,6 +1160,25 @@ export class BotsView {
         return { ...common, kind, token: '', keep: '', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false };
       case 'harvest':
         return { ...common, kind, chains: positionChains.length ? positionChains : [chainId], minUsd: 5, target: 'stable', everyHours: 24 };
+      case 'guard': {
+        // the position asked for, else the first one without a protection
+        const positions = this.hooks.positions();
+        const guarded = new Set(this.hooks.runner.list().flatMap((bot) => (bot.kind === 'guard' ? [bot.slotId] : [])));
+        const position = positions.find((entry) => entry.slotId === preset?.slotId) ?? positions.find((entry) => !guarded.has(entry.slotId)) ?? positions[0];
+        return {
+          ...common,
+          kind,
+          chainId: position?.chainId ?? chainId,
+          slotId: position?.slotId ?? '',
+          pair: position?.pair ?? '',
+          trigger: 'price',
+          token: '',
+          other: '',
+          priceUsd: 0,
+          trailPercent: 15,
+          sell: true,
+        };
+      }
     }
   }
 
@@ -957,6 +1252,26 @@ export class BotsView {
 
 // ------------------------------------------------------------------ helpers
 
+/** When, what, how it protects you, an example and who it is for: the guide of a kind of bot. */
+function guideList(kind: BotKind): HTMLElement {
+  const guide = BOT_GUIDES[kind];
+  const rows: [string, string][] = [
+    ['Wann', guide.when],
+    ['Was', guide.what],
+    ['Schutz', guide.safety],
+    ['Beispiel', guide.example],
+    ['Für wen', guide.fits],
+  ];
+  return h('dl', { class: 'bots-guide-list small' }, ...rows.flatMap(([term, text]) => [h('dt', {}, term), h('dd', {}, text)]));
+}
+
+/** The guide in the form, open for a new bot. */
+function guideBox(kind: BotKind, open: boolean): HTMLDetailsElement {
+  const box = h('details', { class: 'bots-guide' }, h('summary', {}, 'So arbeitet er'), guideList(kind));
+  box.open = open;
+  return box;
+}
+
 function kindIcon(kind: BotKind): HTMLElement {
   return h('span', { class: `bots-icon kind-${kind}`, 'aria-hidden': 'true' }, icon(KIND_ICONS[kind]));
 }
@@ -990,6 +1305,8 @@ function usesToken(bot: BotSettings, token: string): boolean {
       return key === bot.token.toLowerCase() || key === bot.quote.toLowerCase();
     case 'yield':
       return key === bot.token.toLowerCase();
+    case 'guard':
+      return key === bot.token.toLowerCase() || key === bot.other.toLowerCase();
     default:
       return false;
   }

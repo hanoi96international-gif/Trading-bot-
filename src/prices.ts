@@ -78,6 +78,20 @@ export function knownTokens(chainId: string): string[] {
   return known ? [known.weth, ...known.stables, ...(known.others ?? [])].map((address) => getAddress(address)) : [];
 }
 
+/**
+ * Index of the token of a pool that is a dollar stablecoin of the chain (by address; on a chain the app has no list
+ * of, such as a test chain, by symbol). Undefined when none is, or both are (nothing to sell then).
+ */
+export function poolStableIndex(chainId: string, tokens: readonly { address: string; symbol: string }[]): number | undefined {
+  const known = KNOWN[chainId];
+  const list = known ? new Set(known.stables.map((address) => address.toLowerCase())) : undefined;
+  const stable = tokens.map((token) =>
+    list && list.size ? list.has(token.address.toLowerCase()) : STABLE_SYMBOLS.has(token.symbol.toUpperCase()),
+  );
+  const count = stable.filter(Boolean).length;
+  return count === 1 ? stable.indexOf(true) : undefined;
+}
+
 /** A further DEX factory to find prices in, with the keys of its pools. */
 export interface FactorySource {
   factory: Contract;

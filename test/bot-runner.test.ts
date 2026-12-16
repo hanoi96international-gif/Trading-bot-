@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, formatUnits, parseUnits } from 'ethers';
-import { type BotSettings, type DcaBot, type OrderBot, NATIVE } from '../src/bots.ts';
+import { type BotSettings, type DcaBot, type GuardBot, type OrderBot, NATIVE } from '../src/bots.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey } from '../src/app/bot-runner.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { LogBuffer } from '../src/app/engine.ts';
@@ -50,6 +50,10 @@ interface World {
   quoteFactor: number;
   /** Error of the next prepareSwap calls. */
   failWith?: Error;
+  /** Positions of the engine (status().slots), exits asked for and rebalance holds by slot. */
+  slots: unknown[];
+  exits: { id: string; to?: string; reason?: string }[];
+  holds: Map<string, number | undefined>;
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -76,12 +80,22 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     messages: [],
     history: [],
     quoteFactor: 1,
+    slots: [],
+    exits: [],
+    holds: new Map(),
   } as unknown as World;
   const engine = {
     address: WALLET,
     sendLock: () => ({ readTag: 'latest', run: <T>(work: () => Promise<T>) => work() }),
     chainBusy: (chainId: string) => world.busy.has(chainId),
     positionTokensOn: () => world.reserved,
+    status: () => ({ slots: world.slots }),
+    exitPending: (id: string) => world.exits.some((exit) => exit.id === id),
+    holdRebalance: (id: string, until: number | undefined) => world.holds.set(id, until),
+    requestExit: (id: string, to?: string, reason?: string) => {
+      world.exits.push({ id, to, reason });
+      return 'Auflösen angefordert.';
+    },
   } as unknown as Engine;
   const coder = AbiCoder.defaultAbiCoder();
   const provider = {
@@ -480,4 +494,126 @@ test('bot runner: a dropped order proposal starts over; a confirmation that no l
   state = world.runner.state('bot-order-1');
   assert.equal(world.sent.length, 0);
   assert.equal(state.failures, 0);
+});
+
+function guardBot(patch: Partial<GuardBot> = {}): GuardBot {
+  return {
+    id: 'bot-guard-1',
+    kind: 'guard',
+    enabled: true,
+    mode: 'auto',
+    chainId: '8453',
+    maxTradeUsd: 1e9,
+    maxDayUsd: 1e9,
+    slippagePercent: 0.5,
+    createdAt: START,
+    slotId: 'pos-8453-7',
+    pair: 'WETH/USDC',
+    trigger: 'price',
+    token: WETH,
+    other: USDC,
+    priceUsd: 2900,
+    trailPercent: 10,
+    sell: true,
+    ...patch,
+  };
+}
+
+/** A WETH/USDC position of the engine, as status() shows it: 0.5 WETH and 1,500 USDC. */
+function positionSlot(patch: Record<string, unknown> = {}) {
+  return {
+    id: 'pos-8453-7',
+    chainId: '8453',
+    label: '#7',
+    busy: false,
+    bot: {
+      position: {
+        tokenAddresses: [WETH, USDC],
+        token0: 'WETH',
+        token1: 'USDC',
+        amount0: 0.5,
+        amount1: 1500,
+        fees0: 0,
+        fees1: 0,
+        usd0: 3000,
+        usd1: 1,
+        empty: false,
+        inWallet: true,
+        updatedAt: START,
+        ...patch,
+      },
+    },
+  };
+}
+
+test('bot runner: the protection holds a rebalance back once its limit is reached and closes the position at the next check', async () => {
+  const world = makeWorld([guardBot()], { maxGasGwei: 0.005 });
+  world.slots = [positionSlot()];
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-guard-1').note, 'WETH 3.000,00 $ · löst bei 2.900,00 $ oder darunter aus');
+  assert.equal(world.holds.get('pos-8453-7'), undefined);
+  // below the limit: armed, the position's automatic rebalance waits, nothing closed yet
+  world.prices.set(WETH.toLowerCase(), 2800);
+  now += 60_000;
+  const wanted = await world.runner.run();
+  assert.equal(wanted, 20);
+  assert.equal(world.holds.get('pos-8453-7'), now + 3 * 60_000);
+  assert.equal(world.exits.length, 0);
+  // confirmed at the next check, also with gas above the chain's limit: closed into USDC, no limits counted
+  now += 20_000;
+  await world.runner.run();
+  assert.deepEqual(world.exits, [{ id: 'pos-8453-7', to: USDC, reason: 'Positions-Schutz: Kurs-Grenze, WETH 2.800,00 $' }]);
+  assert.equal(world.holds.get('pos-8453-7'), undefined);
+  const state = world.runner.state('bot-guard-1');
+  assert.equal(state.done, true);
+  assert.match(state.history[0]!.text, /^WETH\/USDC wird aufgelöst \(Kurs-Grenze, WETH 2\.800,00 \$\), WETH wird in USDC getauscht\.$/);
+  assert.equal(state.history[0]!.usd, 2900);
+  assert.ok(world.messages.some((message) => message.startsWith('Positions-Schutz · Base: WETH/USDC wird aufgelöst')));
+  assert.equal(world.sent.length, 0, 'der Bot tauscht nicht selbst: das Auflösen macht der Rebalancer');
+  // done: nothing more
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(world.exits.length, 1);
+});
+
+test('bot runner: the protection in the test mode only says when it would close; trailing; gone positions end it', async () => {
+  const world = makeWorld([guardBot({ mode: 'test', trigger: 'trailing', priceUsd: 0 }), guardBot({ id: 'bot-guard-2', slotId: 'pos-8453-9' })]);
+  world.slots = [positionSlot()];
+  await world.runner.run();
+  world.prices.set(WETH.toLowerCase(), 3500);
+  now += 60_000;
+  await world.runner.run();
+  // 10 % below the highest price (3.500 $): 3.150 $
+  world.prices.set(WETH.toLowerCase(), 3100);
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(world.holds.get('pos-8453-7'), undefined, 'im Testmodus wartet kein Rebalance');
+  now += 20_000;
+  await world.runner.run();
+  const state = world.runner.state('bot-guard-1');
+  assert.equal(world.exits.length, 0);
+  assert.equal(state.done, true);
+  assert.match(state.history[0]!.text, /^Test: WETH\/USDC auflösen \(Nachlaufender Schutz, WETH 3\.100,00 \$\)$/);
+  assert.match(state.note!, /Im Testmodus ausgelöst bei 3\.100,00 \$: die Position bleibt/);
+  // the second protection watches a position that is not in the app (any more)
+  const gone = world.runner.state('bot-guard-2');
+  assert.equal(gone.done, true);
+  assert.match(gone.note!, /nicht mehr in der App/);
+});
+
+test('bot runner: a proposal of the protection keeps the rebalance waiting; a dropped one lets it go on', async () => {
+  const world = makeWorld([guardBot({ mode: 'ask' })]);
+  world.slots = [positionSlot()];
+  world.prices.set(WETH.toLowerCase(), 2800);
+  await world.runner.run();
+  now += 20_000;
+  await world.runner.run();
+  const state = world.runner.state('bot-guard-1');
+  assert.match(state.pending!.title, /^WETH\/USDC auflösen \(Kurs-Grenze, WETH 2\.800,00 \$\)$/);
+  assert.ok(state.pending!.lines.some((line) => line.includes('tauscht WETH in USDC')));
+  assert.equal(world.holds.get('pos-8453-7'), state.pending!.expiresAt);
+  world.runner.dismiss('bot-guard-1');
+  assert.equal(world.holds.get('pos-8453-7'), undefined);
+  assert.equal(world.runner.state('bot-guard-1').retryAt, now + 3_600_000);
+  assert.equal(world.exits.length, 0);
 });

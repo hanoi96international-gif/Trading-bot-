@@ -17,10 +17,17 @@ export interface PendingTx {
   droppedSince?: number;
 }
 
-/** A rebalance (new position in a new range) or a compound (fees and rewards back into the same position). */
+/**
+ * A rebalance (new position in a new range), a compound (fees and rewards back into the same position) or an exit
+ * (everything out of the position into the wallet, asked for by the user or a protection bot of the app).
+ */
 export interface RebalanceState {
   /** Absent: rebalance. */
-  kind?: 'compound';
+  kind?: 'compound' | 'exit';
+  /** Exit: the pool's token the other one is swapped into (a stablecoin usually); absent: both stay in the wallet. */
+  exitTo?: string;
+  /** Exit: who asked for it, for the messages ("Positions-Schutz: …"). */
+  exitReason?: string;
   oldTokenId: string;
   startedAt: number;
   pool: string;
@@ -62,7 +69,7 @@ export interface RebalanceState {
 }
 
 export interface HistoryEntry {
-  kind?: 'compound';
+  kind?: 'compound' | 'exit';
   at: number;
   oldTokenId: string;
   newTokenId: string;
@@ -122,6 +129,8 @@ export interface BotState {
   leftover1: string;
   outOfRangeSince?: number;
   rebalance?: RebalanceState;
+  /** The position was closed by the bot (exit): it stays empty, the app takes it out of its list. */
+  exited?: { at: number; reason?: string };
   history: HistoryEntry[];
 }
 

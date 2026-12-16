@@ -1055,8 +1055,7 @@ details[open] > summary::after {
   margin-top: 4px;
 }
 
-.summary-row,
-.best-pool {
+.summary-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2404,7 +2403,6 @@ body.modal .tabbar {
 }
 
 .summary-row .summary-main,
-.best-pool .summary-main,
 .position-head .position-title {
   flex: 1;
   min-width: 0;
@@ -4016,39 +4014,221 @@ table.swap-quotes td:first-child {
   min-height: 34px;
 }
 
-/* new bots: tiles, the yield optimizer (most for idle money) over the whole width */
-.bots-template-grid {
+/* new bots: one row each (name, short text, "Anlegen"), "So arbeitet er" folded under it */
+.bots-template-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.bots-template-row {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.bots-template-row:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.bots-template-head {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 12px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.bots-template-head .bots-title .small {
+  line-height: 1.35;
 }
 
 button.bots-template {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: center;
+}
+
+button.bots-template .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bots-fit {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: var(--good-soft);
+  color: var(--good);
+  line-height: 1.35;
+}
+
+.bots-fit .icon-svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+
+.bots-template-row details {
+  margin: 8px 0 0 52px;
+}
+
+.bots-guide-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 8px 0 2px;
+}
+
+.bots-guide-list dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.bots-guide-list dd {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.bots-guide {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+}
+
+/* one bot: "Stand", "Was er tut", limits of today */
+.bots-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.bots-note.done .bots-label {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.bots-note-text {
   min-width: 0;
-  min-height: 0;
+}
+
+.bots-explain {
+  margin-top: 12px;
+}
+
+.bots-explain .bots-lines {
+  margin-top: 2px;
+  color: var(--text);
+}
+
+.bots-mode-text {
+  margin: 6px 0 0;
+}
+
+.bots-usage {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  gap: 5px;
+  margin-top: 12px;
+}
+
+.bots-usage .row {
+  align-items: baseline;
+}
+
+.bots-usage .bots-label {
+  margin: 0;
+}
+
+.bots-usage-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--card3);
+  overflow: hidden;
+}
+
+.bots-usage-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.bots-limits-text {
+  margin: 10px 0 0;
+}
+
+.bots-icon.kind-guard {
+  background: rgba(45, 212, 191, 0.14);
+  color: #4fd8c4;
+}
+
+.alert.info {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.bots-order-hint .actions {
+  margin-top: 8px;
+}
+
+.bots-order-hint button {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
+}
+
+.bots-order-hint .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bots-triggers button {
+  flex: 1;
+}
+
+/* a protected position: the line over its buttons */
+.position-guard {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(45, 212, 191, 0.12);
+  color: #7fe3d3;
+  overflow-wrap: anywhere;
+}
+
+.position-guard.off {
   background: var(--card2);
-  text-align: left;
-  white-space: normal;
+  color: var(--muted);
 }
 
-button.bots-template:first-child {
-  grid-column: 1 / -1;
+.position-guard .icon-svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
 }
 
-.bots-template strong {
-  font-size: 14px;
-}
-
-.bots-template .small {
-  line-height: 1.35;
+.guard-position,
+.exit-position {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* the form of a bot */

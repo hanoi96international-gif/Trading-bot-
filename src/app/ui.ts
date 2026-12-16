@@ -4,14 +4,12 @@ import { parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
-import { knownTokens } from '../prices.ts';
+import { knownTokens, poolStableIndex } from '../prices.ts';
 import type { PnlValue } from '../pnl.ts';
 import {
   type ApyWindow,
-  CATEGORY_NAMES,
   type FinderPool,
   GROUP_NAMES,
-  type PoolCategory,
   type PoolFilter,
   type PoolGroup,
   type PoolSort,
@@ -34,7 +32,7 @@ import {
   steadyApy,
   windowApy,
 } from '../pools.ts';
-import { type DexId, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
+import { DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import type { ApiRequest, AppPlatform, LockStatus, UpdateStatus } from './device.ts';
@@ -48,7 +46,8 @@ import { VaultBook } from './my-vaults.ts';
 import { VaultTrader } from './vault-trader.ts';
 import { VaultView } from './vault-ui.ts';
 import { BotRunner } from './bot-runner.ts';
-import { BotsView } from './bots-ui.ts';
+import { type BotPosition, BotsView } from './bots-ui.ts';
+import { type GuardBot, botSummary } from '../bots.ts';
 import { sendTelegram } from '../notify.ts';
 import {
   type Child,
@@ -303,7 +302,7 @@ export class AppUi {
       notify: (title, text) => this.botMessage(title, text),
       saveSettings: () => hooks.saveSettings(),
       changed: () => {
-        if (this.tab === 'bots' || this.tab === 'start') this.render();
+        if (this.tab === 'bots' || this.tab === 'start' || this.tab === 'positionen') this.render();
       },
     });
     this.botsView = new BotsView({
@@ -313,6 +312,7 @@ export class AppUi {
       finder: () => hooks.poolFinder.state(),
       walletTokens: () => this.balances?.tokens ?? [],
       positionChains: () => [...new Set(hooks.settings.slots.map((slot) => slot.chainId))],
+      positions: () => this.guardPositions(),
       toast: (text, error) => this.toast(text, error),
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
       closeDialog: () => this.closeDialog(true),
@@ -600,7 +600,6 @@ export class AppUi {
           this.positionsSummary(status),
           this.totalCard(status),
           this.recentCard(status),
-          this.bestPoolsCard(),
         ];
     }
     append(this.main, [...content, this.tabBar(status, update)]);
@@ -1322,37 +1321,6 @@ export class AppUi {
     );
   }
 
-  /** The best pool of each category on the overview, a tap opens the finder. */
-  private bestPoolsCard(): HTMLElement | null {
-    const state = this.hooks.poolFinder.state();
-    if (!state.pools.length) return null;
-    const rows = (Object.keys(CATEGORY_NAMES) as PoolCategory[]).map((category) => {
-      const best = rankPools(state.pools, { group: category, minTvlUsd: 250_000, sort: 'apy30' })[0];
-      const steady = best ? comparableApy(best) : undefined;
-      return h(
-        'button',
-        {
-          type: 'button',
-          class: 'best-pool',
-          onclick: () => {
-            this.poolFilter = { ...this.poolFilter, group: category, sort: 'apy30', minTvlUsd: 250_000, query: '' };
-            this.showTab('pools');
-          },
-        },
-        best ? pairLogos(pairSymbols(best.pair), 'small', best.networkId, best.tokens) : null,
-        h('span', { class: 'summary-main' }, h('strong', {}, CATEGORY_NAMES[category]), h('span', { class: 'small muted' }, best ? `${best.pair} · ${best.dex} · ${best.chain}` : 'nichts gefunden')),
-        h('span', { class: 'summary-side' }, steady !== undefined ? h('strong', {}, percent(steady)) : null),
-      );
-    });
-    return h(
-      'section',
-      { class: 'card' },
-      h('div', { class: 'row space' }, h('h2', {}, 'Beste Pools (Ø 30 Tage)'), h('span', { class: 'small muted' }, state.updatedAt ? clock(state.updatedAt) : '')),
-      ...rows,
-      h('p', { class: 'small muted' }, 'Ab 250 Tsd. $ TVL, alle EVM-Chains. Mehr im Reiter „Pools“.'),
-    );
-  }
-
   /** All positions in short: tap one to see it in the tab "Positionen". */
   private positionsSummary(status: EngineStatus): HTMLElement {
     const card = h(
@@ -1374,7 +1342,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Noch keine Position. Lege eine im Browser auf aero.xyz an (oben „aero.xyz“) oder füge im Reiter „Aero“ eine vorhandene hinzu.',
+          'Noch keine Position. Lege eine im Reiter „Pools“ an („Im Bot anlegen“), auf der Seite eines DEX (oben „Browser“) oder füge im Reiter „Positionen“ eine vorhandene hinzu.',
         ),
       );
       return card;
@@ -1432,9 +1400,17 @@ export class AppUi {
 
   private historyLine({ pair: pairName, chainName, entry, ended }: HistoryItem): HTMLElement {
     const kind = entry.staking ? 'stake' : entry.kind;
-    const sign: IconName = entry.staking ? (entry.staking === 'gestaked' ? 'lock' : 'unlock') : entry.kind === 'compound' ? 'plus' : 'rebalance';
-    const ids = entry.kind === 'compound' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`;
-    const range = entry.kind !== 'compound' && entry.priceLower !== undefined ? ` · ${price(entry.priceLower)} – ${price(entry.priceUpper)}` : '';
+    const sign: IconName = entry.staking
+      ? entry.staking === 'gestaked'
+        ? 'lock'
+        : 'unlock'
+      : entry.kind === 'compound'
+        ? 'plus'
+        : entry.kind === 'exit'
+          ? 'power'
+          : 'rebalance';
+    const ids = entry.kind === 'compound' || entry.kind === 'exit' ? `#${entry.newTokenId}` : `#${entry.oldTokenId} → #${entry.newTokenId}`;
+    const range = entry.kind === 'rebalance' && entry.priceLower !== undefined ? ` · ${price(entry.priceLower)} – ${price(entry.priceUpper)}` : '';
     return h(
       'li',
       { class: 'event' },
@@ -1789,7 +1765,7 @@ export class AppUi {
         quick('up', 'Senden', () => this.sendDialog()),
         quick('swap', 'Tauschen', () => this.openSwapTab('swap')),
         quick('bridge', 'Bridge', () => this.openSwapTab('bridge')),
-        quick('globe', 'aero.xyz', () => this.openBrowser()),
+        quick('globe', 'Browser', () => this.browserDialog()),
       ),
       positionRows,
       vaultRows,
@@ -3059,6 +3035,94 @@ export class AppUi {
     );
   }
 
+  /**
+   * "Browser": the sites that get the wallet (the DEXes of the app, DefiLlama and LlamaSwap) and a field for any
+   * address. Wallet sites open in the app's browser, every other page in the phone's (without the wallet).
+   */
+  private browserDialog(): void {
+    const seen = new Set<string>();
+    const dexSites = (Object.values(DEXES) as DexInfo[])
+      .filter((dex) => {
+        if (seen.has(dex.url)) return false;
+        seen.add(dex.url);
+        return true;
+      })
+      .map((dex) => ({ label: dex.name.replace(/ V\d$/, ''), url: dex.url, logo: dexLogoUrl(dex.id), sub: browserHost(dex.url) }));
+    const sites = [
+      ...dexSites,
+      { label: 'DefiLlama Yields', url: 'https://defillama.com/yields', logo: protocolLogoUrl('defillama'), sub: 'Pools und Vaults aller Chains' },
+      { label: 'LlamaSwap', url: 'https://swap.defillama.com/', logo: protocolLogoUrl('llamaswap'), sub: 'Tauschen über alle Aggregatoren' },
+    ];
+    const input = h('input', {
+      type: 'text',
+      inputmode: 'url',
+      placeholder: 'z. B. app.uniswap.org',
+      'aria-label': 'Adresse',
+      autocomplete: 'off',
+      autocapitalize: 'off',
+      spellcheck: false,
+      enterkeyhint: 'go',
+    });
+    const message = h('p', { class: 'error small', role: 'alert' });
+    const go = (url: string) => {
+      this.closeDialog(true);
+      this.openPage(url);
+    };
+    const typed = (): string | undefined => {
+      const text = input.value.trim();
+      if (!text) return undefined;
+      const url = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+      try {
+        const parsed = new URL(url);
+        return parsed.hostname.includes('.') ? parsed.href : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      const url = typed();
+      if (url) go(url);
+      else message.textContent = 'Bitte eine Adresse eingeben, z. B. app.uniswap.org.';
+    });
+    this.openDialog(
+      'Browser',
+      [
+        h('label', { class: 'field' }, h('span', {}, 'Adresse'), input),
+        message,
+        h(
+          'div',
+          { class: 'browser-sites' },
+          ...sites.map((site) =>
+            h(
+              'button',
+              { type: 'button', class: 'nav-row browser-site', 'aria-label': `${site.label} öffnen`, onclick: () => go(site.url) },
+              h('span', { class: 'nav-icon' }, inlineLogo(site.logo, 'dex')),
+              h('span', { class: 'nav-main' }, h('strong', {}, site.label), h('span', { class: 'small muted' }, site.sub)),
+              h('span', { class: 'nav-chevron' }, icon('chevron')),
+            ),
+          ),
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Diese Seiten öffnen im Browser der App, deine Wallet ist dort verbunden; jede Transaktion zeigt die App vorher zur Bestätigung. Andere Adressen öffnen im Browser des Handys, ohne Wallet.',
+        ),
+      ],
+      'Öffnen',
+      () => {
+        const url = typed();
+        if (!url) {
+          message.textContent = 'Bitte eine Adresse eingeben oder eine Seite antippen.';
+          return false;
+        }
+        this.openPage(url);
+        return true;
+      },
+    );
+  }
+
   private openBrowser(url = AERO_URL): void {
     this.browserOpen = true;
     this.hooks.platform.openBrowser(url);
@@ -3538,6 +3602,25 @@ export class AppUi {
       );
     }
     actions.appendChild(h('button', { type: 'button', class: 'secondary', onclick: () => this.slotSettingsDialog(slot) }, 'Einstellungen'));
+    const guard = this.guardOf(slot.id);
+    if (view && !view.empty && view.inWallet && !bot?.rebalance && !bot?.exitRequested && !slot.ending && !slot.error) {
+      actions.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary guard-position',
+            'aria-label': guard ? 'Positions-Schutz bearbeiten' : 'Positions-Schutz anlegen',
+            onclick: () => this.botsView.editDialog('guard', guard, { slotId: slot.id }),
+          },
+          icon('shield'),
+          'Schutz',
+        ),
+      );
+      actions.appendChild(
+        h('button', { type: 'button', class: 'secondary exit-position', onclick: () => this.exitDialog(slot, view) }, icon('power'), 'Auflösen'),
+      );
+    }
     actions.appendChild(
       h(
         'button',
@@ -3559,8 +3642,48 @@ export class AppUi {
         'Entfernen',
       ),
     );
+    if (guard && view && !view.empty) {
+      const state = this.bots.state(guard.id);
+      card.appendChild(
+        h(
+          'p',
+          { class: `small position-guard${guard.enabled && !state.done ? '' : ' off'}` },
+          icon('shield'),
+          h(
+            'span',
+            {},
+            `${guard.enabled && !state.done ? 'Geschützt' : 'Schutz aus'}: ${botSummary(guard)}` +
+              (guard.enabled && !state.done && guard.mode !== 'auto' ? ` (${guard.mode === 'test' ? 'Testmodus' : 'fragt vorher'})` : ''),
+          ),
+        ),
+      );
+    }
     card.appendChild(actions);
     return card;
+  }
+
+  /** Positions a protection can watch: read, in the wallet, not empty, with both token contracts. */
+  private guardPositions(): BotPosition[] {
+    const engine = this.engine;
+    if (!engine) return [];
+    const out: BotPosition[] = [];
+    for (const slot of engine.status().slots) {
+      const view = slot.bot?.position;
+      const addresses = view?.tokenAddresses ?? [];
+      if (!view || view.empty || !view.inWallet || slot.bot?.exited || addresses.length < 2 || !slot.chainId) continue;
+      const tokens = [
+        { address: addresses[0]!, symbol: view.token0 },
+        { address: addresses[1]!, symbol: view.token1 },
+      ];
+      out.push({ slotId: slot.id, chainId: slot.chainId, pair: `${view.token0}/${view.token1}`, label: slot.label, tokens, stable: poolStableIndex(slot.chainId, tokens) });
+    }
+    return out;
+  }
+
+  /** The protection bot of a position, if it has one (the newest). */
+  private guardOf(slotId: string): GuardBot | undefined {
+    const guards = this.bots.list().filter((bot): bot is GuardBot => bot.kind === 'guard' && bot.slotId === slotId);
+    return guards[guards.length - 1];
   }
 
   /** The range as a bar: where the price is between the bounds, and the range the bot uses at the next rebalance. */
@@ -3951,6 +4074,67 @@ export class AppUi {
         return;
       }
     }
+  }
+
+  /**
+   * "Auflösen": the bot takes the position out of the gauge or farm, withdraws everything and (by choice) swaps the
+   * other token into the stablecoin of the pair. Fingerprint or PIN first: it moves the whole position.
+   */
+  private exitDialog(slot: SlotStatus, view: PositionView): void {
+    const addresses = view.tokenAddresses ?? [];
+    const stable =
+      addresses.length >= 2 && slot.chainId
+        ? poolStableIndex(slot.chainId, [
+            { address: addresses[0]!, symbol: view.token0 },
+            { address: addresses[1]!, symbol: view.token1 },
+          ])
+        : undefined;
+    const symbols = [view.token0, view.token1];
+    const toStable = h('input', { type: 'radio', name: 'aufloesen', checked: stable !== undefined, disabled: stable === undefined });
+    const keep = h('input', { type: 'radio', name: 'aufloesen', checked: stable === undefined });
+    const reward = view.rewardSymbol ?? 'Reward';
+    const locked = view.rewardsLocked && view.rewardsLocked > 0 ? view.rewardsLocked : 0;
+    const value = view.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : undefined;
+    this.openDialog(
+      `Position ${view.token0}/${view.token1} auflösen?`,
+      [
+        h(
+          'p',
+          {},
+          `Der Bot ${view.staked ? (view.farming ? 'nimmt die Position aus der Farm, ' : 'holt die Position aus dem Gauge, ') : ''}zieht die ganze Liquidität ab, sammelt Gebühren und Rewards ein und legt keine neue Position an.` +
+            (value ? ` Wert gerade ${value}.` : ''),
+        ),
+        stable !== undefined
+          ? h(
+              'label',
+              { class: 'option' },
+              toStable,
+              h('span', {}, `Alles in ${symbols[stable]} tauschen (${symbols[1 - stable]} und die Rewards werden verkauft)`),
+            )
+          : null,
+        h('label', { class: 'option' }, keep, h('span', {}, `Beide Token behalten (${symbols.join(' und ')}); Rewards in die Token des Paars tauschen`)),
+        locked > 0
+          ? h('p', { class: 'small warning' }, `Mindest-Stakezeit: ca. ${amount(locked)} ${reward} verfallen beim Auflösen${view.penaltyEndAt ? ` (frei ab ca. ${time(view.penaltyEndAt)})` : ''}.`)
+          : null,
+        h(
+          'p',
+          { class: 'small muted' },
+          'Der Tausch läuft im Pool der Position. Wäre er dort zu teuer (Pool zu dünn), bleibt der Token im Wallet und du tauschst ihn im Reiter Swap über den besten Weg. Die Position verschwindet danach aus der App und steht unter „Beendete Positionen“ im Verlauf.',
+        ),
+      ],
+      'Auflösen',
+      () => {
+        const to = toStable.checked && stable !== undefined ? addresses[stable] : undefined;
+        void (async () => {
+          if (!(await this.authenticate('Position auflösen'))) {
+            this.toast('Nicht bestätigt, nichts passiert.', true);
+            return;
+          }
+          this.act(() => this.engine!.requestExit(slot.id, to));
+        })();
+        return true;
+      },
+    );
   }
 
   private newPositionDialog(slot: SlotStatus): void {
@@ -4840,8 +5024,9 @@ function pageHeader(title: string): HTMLElement {
 }
 
 /** "Rebalance", "Compound" or, for a compound of the stake switch, "Gestaked"/"Entstaked". */
-function operationLabel(entry: { kind: 'rebalance' | 'compound'; staking?: 'gestaked' | 'entstaked' }): string {
+function operationLabel(entry: { kind: 'rebalance' | 'compound' | 'exit'; staking?: 'gestaked' | 'entstaked' }): string {
   if (entry.staking) return entry.staking === 'gestaked' ? 'Gestaked' : 'Entstaked';
+  if (entry.kind === 'exit') return 'Aufgelöst';
   return entry.kind === 'compound' ? 'Compound' : 'Rebalance';
 }
 
@@ -4852,11 +5037,12 @@ function badge(slot: SlotStatus): HTMLElement {
   if (slot.error || bot?.paused) return h('span', { class: 'badge bad' }, 'Angehalten');
   if (bot?.rebalance) {
     const rb = bot.rebalance;
-    const name = rb.staking ? (rb.staking === 'staken' ? 'Staken' : 'Entstaken') : rb.kind === 'compound' ? 'Compound' : 'Rebalance';
+    const name = rb.staking ? (rb.staking === 'staken' ? 'Staken' : 'Entstaken') : rb.kind === 'compound' ? 'Compound' : rb.kind === 'exit' ? 'Auflösen' : 'Rebalance';
     return h('span', { class: 'badge busy' }, `${name} läuft`);
   }
+  if (bot?.exitRequested) return h('span', { class: 'badge busy' }, 'Wird aufgelöst');
   if (!view) return h('span', { class: 'badge' }, '…');
-  if (view.empty) return h('span', { class: 'badge bad' }, 'Leer');
+  if (view.empty) return h('span', { class: 'badge bad' }, bot?.exited ? 'Aufgelöst' : 'Leer');
   return view.inRange ? h('span', { class: 'badge ok' }, 'Im Bereich') : h('span', { class: 'badge warn' }, 'Außerhalb');
 }
 
@@ -5167,6 +5353,15 @@ export function errorText(error: unknown): string {
 }
 
 /** The name of the app with its logo (the photo of Conan) as the heading of a screen. */
+/** "app.uniswap.org" of a site's address. */
+function browserHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
 function brand(text: string): HTMLElement {
   return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }), text);
 }

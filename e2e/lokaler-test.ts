@@ -953,5 +953,83 @@ console.log('\n=== L: gestakte Position, das RPC liefert nach jeder Transaktion 
   ok(`L: nachhinkendes RPC: entstaken, abziehen, tauschen, anlegen, staken in einem Durchlauf (#${id} -> #${newId})`);
 }
 
+// ================================================================== X: exit (close the position)
+console.log('\n=== X: Position auflösen: gestaked, alles in USDC; ungestaked, beide Token behalten ===');
+{
+  const botX = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botX.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(botX.address, weth('10'))).wait();
+  await (await d.usdc.mint(botX.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botX, base - 500, base + 500, amounts('1', '3000'));
+  await (await (d.npm.connect(botX) as Contract).approve(gaugeAddress, id)).wait();
+  await (await (gauge.connect(botX) as Contract).deposit(id)).wait();
+  await mine(1, 3600); // AERO emissions accrue
+  await mine(35); // past the minimum stake time
+  const stateX = join(WORK, 'x.json');
+  const lines: string[] = [];
+  // the observe mode: an exit asked for runs all the same (the user or a protection bot decided)
+  const bot = await inProcessBot('X', botX.privateKey, { ZUSTAND_DATEI: stateX, POSITION_ID: id.toString(), TESTMODUS: 'ja' }, lines);
+  await bot.tick();
+  const sp = Number((await pool.slot0()).sqrtPriceX96) / 2 ** 96;
+  const worth = await value(id, 0n, 0n);
+  const before = await balances(botX.address);
+  const aeroBefore: bigint = await d.aero.balanceOf(botX.address);
+  const usdcAddress = await d.usdc.getAddress();
+  bot.requestExit(usdcAddress, 'Test');
+  assert.equal(bot.status().exitRequested, true);
+  assert.throws(() => bot.requestCompound(), /aufgelöst/, 'nichts anderes, solange das Auflösen offen ist');
+  await bot.tick();
+  const state = readState(stateX);
+  assert.equal(state.rebalance, undefined, 'Auflösen muss in einem Durchlauf fertig sein');
+  assert.ok(state.exited, 'als aufgelöst gespeichert');
+  assert.equal(state.history.at(-1)?.kind, 'exit');
+  assert.equal(state.leftover0, '0');
+  assert.equal(state.leftover1, '0');
+  assert.equal((await positionOf(id)).liquidity, 0n, 'Position muss leer sein');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), botX.address, 'NFT zurück im Wallet');
+  assert.ok(!(await gauge.stakedContains(botX.address, id)), 'nicht mehr im Gauge');
+  const after = await balances(botX.address);
+  const wethIndex = isWethToken0 ? 0 : 1;
+  const usdcIndex = 1 - wethIndex;
+  assert.ok(after[wethIndex] <= before[wethIndex], 'kein WETH dazu: alles in USDC getauscht');
+  const gained = [after[0] - before[0], after[1] - before[1]];
+  const gainedValue = Number(gained[0]!) * sp * sp + Number(gained[1]!);
+  console.log(`  Wert der Position ${(worth / 10 ** dec1).toFixed(4)}, im Wallet dazu ${(gainedValue / 10 ** dec1).toFixed(4)} (Einheit token1)`);
+  assert.ok(after[usdcIndex] > before[usdcIndex], 'USDC dazu');
+  assert.ok(gainedValue / worth > 0.98, `mindestens 98 % des Werts im Wallet, sind ${((gainedValue / worth) * 100).toFixed(2)} %`);
+  assert.ok(lines.some((line) => line.includes('ist aufgelöst')), 'Meldung „aufgelöst“');
+  const aeroAfter: bigint = await d.aero.balanceOf(botX.address);
+  assert.ok(aeroAfter >= aeroBefore, 'AERO ausgezahlt (oder getauscht)');
+  await bot.tick();
+  assert.ok(bot.status().exited, 'Status zeigt aufgelöst');
+  assert.equal(bot.status().position?.empty, true);
+  ok(`X: gestakte Position #${id} im Beobachten-Modus aufgelöst, alles in USDC (${((gainedValue / worth) * 100).toFixed(2)} % des Werts)`);
+
+  // unstaked, both tokens kept
+  const id2 = await mintPosition(botX, base - 1000, base + 1000, amounts('1', '3000'));
+  const stateX2 = join(WORK, 'x2.json');
+  const bot2 = await inProcessBot('X2', botX.privateKey, { ZUSTAND_DATEI: stateX2, POSITION_ID: id2.toString() }, lines);
+  await bot2.tick();
+  const p2 = await positionOf(id2);
+  const before2 = await balances(botX.address);
+  bot2.requestExit(undefined);
+  await bot2.tick();
+  const state2 = readState(stateX2);
+  assert.equal(state2.rebalance, undefined);
+  assert.ok(state2.exited);
+  assert.equal((await positionOf(id2)).liquidity, 0n);
+  const after2 = await balances(botX.address);
+  const sp2 = Number((await pool.slot0()).sqrtPriceX96) / 2 ** 96;
+  const sa = Math.sqrt(1.0001 ** p2.tickLower);
+  const sb = Math.sqrt(1.0001 ** p2.tickUpper);
+  const expected0 = (Number(p2.liquidity) * (sb - sp2)) / (sp2 * sb);
+  const expected1 = Number(p2.liquidity) * (sp2 - sa);
+  const got0 = Number(after2[0] - before2[0]);
+  const got1 = Number(after2[1] - before2[1]);
+  assert.ok(Math.abs(got0 / expected0 - 1) < 0.001 && Math.abs(got1 / expected1 - 1) < 0.001, 'beide Token wie in der Position, ohne Tausch');
+  ok(`X: ungestakte Position #${id2} aufgelöst, beide Token im Wallet (kein Tausch)`);
+}
+
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);
 process.exit(0);

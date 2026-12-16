@@ -3,7 +3,7 @@
 // order fires, which vault is better, what fits the limits). src/app/bot-runner.ts reads the chain and carries the
 // decisions out.
 
-export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest';
+export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard';
 
 /**
  * How a bot acts: "test" only works out what it would do (nothing is sent), "ask" proposes it and waits for the
@@ -17,6 +17,7 @@ export const BOT_KIND_NAMES: Record<BotKind, string> = {
   gas: 'Gas-Wächter',
   yield: 'Zins-Optimierer',
   harvest: 'Ernte-Bot',
+  guard: 'Positions-Schutz',
 };
 
 export const BOT_MODE_NAMES: Record<BotMode, string> = { test: 'Testmodus', ask: 'Vorher fragen', auto: 'Automatisch' };
@@ -123,7 +124,36 @@ export interface HarvestBot extends BotCommon {
   everyHours: number;
 }
 
-export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot;
+/**
+ * Protects a position of the app (the money in it, not the wallet): closes it once the price of one of its tokens
+ * falls to a limit ("price") or `trailPercent` below its highest price since the bot started ("trailing"), and
+ * sells that token into the other one of the pair (usually the stablecoin). The LP's stop-loss: a position that
+ * keeps being rebalanced in a falling market buys more of the falling token at every rebalance.
+ */
+export interface GuardBot extends BotCommon {
+  kind: 'guard';
+  /** The position (slot id of the app; it stays the same across rebalances). */
+  slotId: string;
+  /** "O/USDC", saved with it for its card. */
+  pair: string;
+  trigger: GuardTrigger;
+  /** The token of the pair whose price counts (contract). */
+  token: string;
+  /** The other token of the pair (contract): what the token is sold into. */
+  other: string;
+  /** Price trigger: closes at or below this price (dollars). */
+  priceUsd: number;
+  /** Trailing: closes once the price is this many percent below its highest price. */
+  trailPercent: number;
+  /** Sells the token into the other one of the pair (else both tokens stay in the wallet). */
+  sell: boolean;
+}
+
+export type GuardTrigger = 'price' | 'trailing';
+
+export const GUARD_TRIGGER_NAMES: Record<GuardTrigger, string> = { price: 'Kurs-Grenze', trailing: 'Nachlaufender Schutz' };
+
+export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot;
 
 // ------------------------------------------------------------------ state
 
@@ -170,7 +200,7 @@ export interface BotState {
   prices: [number, number][];
   /** Order: the condition held at this check (it fires at the next one if it still holds). */
   armedAt?: number;
-  /** Trailing stop: highest price since the start. */
+  /** Trailing stop and trailing protection: highest price since the start. */
   peakUsd?: number;
   /** Order: what is left to sell or spend once it fired (base units), cut into actions within the limits. */
   orderLeft?: string;
@@ -263,6 +293,8 @@ export const DEFAULT_LIMITS: Record<BotKind, { maxTradeUsd: number; maxDayUsd: n
   gas: { maxTradeUsd: 25, maxDayUsd: 60 },
   yield: { maxTradeUsd: 10_000, maxDayUsd: 25_000 },
   harvest: { maxTradeUsd: 1000, maxDayUsd: 2500 },
+  // the protection closes the whole position, whatever its value: no limits of its own (kept for the type)
+  guard: { maxTradeUsd: 1_000_000_000, maxDayUsd: 1_000_000_000 },
 };
 
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -312,6 +344,16 @@ export function checkBot(bot: BotSettings): void {
       if (!bot.chains.length || bot.chains.some((chain) => !/^\d+$/.test(chain))) fail('Bitte mindestens eine Chain wählen.');
       if (!nonNegative(bot.minUsd)) fail('Die Mindestsumme muss 0 oder mehr sein.');
       if (!(bot.everyHours >= 1 && bot.everyHours <= 24 * 31)) fail('Der Abstand muss zwischen 1 Stunde und 31 Tagen liegen.');
+      return;
+    case 'guard':
+      if (!bot.slotId) fail('Bitte eine Position wählen.');
+      if (!isToken(bot.token) || bot.token === NATIVE || !isToken(bot.other) || bot.other === NATIVE) fail('Bitte den Token wählen, dessen Kurs zählt.');
+      if (bot.token.toLowerCase() === bot.other.toLowerCase()) fail('Bitte den Token wählen, dessen Kurs zählt.');
+      if (bot.trigger === 'price') {
+        if (!positive(bot.priceUsd)) fail('Bitte eine Kurs-Grenze eingeben.');
+      } else if (bot.trigger === 'trailing') {
+        if (!(bot.trailPercent >= 1 && bot.trailPercent <= 90)) fail('Der Abstand zum Höchststand muss zwischen 1 und 90 % liegen.');
+      } else fail('Bitte wählen, wann der Schutz auslöst.');
       return;
   }
 }
@@ -471,15 +513,45 @@ export function checkOrder(bot: OrderBot, state: BotState, price: number, now: n
       break;
     }
   }
+  // an order that fired already (cut into several actions) sells on without waiting again
+  if (holds && state.orderLeft !== undefined) return { holds, fire: true, stopUsd };
+  return { holds, fire: confirmed(state, holds, now), stopUsd };
+}
+
+/** The condition held at a check before as well, at least half a check interval ago: it fires now. */
+function confirmed(state: BotState, holds: boolean, now: number): boolean {
   if (!holds) {
     state.armedAt = undefined;
-    return { holds, fire: false, stopUsd };
+    return false;
   }
-  // an order that fired already (cut into several actions) sells on without waiting again
-  if (state.orderLeft !== undefined) return { holds, fire: true, stopUsd };
   const fire = state.armedAt !== undefined && now - state.armedAt >= ORDER_CHECK_MS / 2;
   if (state.armedAt === undefined) state.armedAt = now;
-  return { holds, fire, stopUsd };
+  return fire;
+}
+
+/**
+ * Whether the protection of a position fires at `price` (dollars) of its token: at or below the limit, or at or
+ * below its highest price less `trailPercent` (kept in `peakUsd`). Like a price order, only when it held at two
+ * checks in a row. `stopUsd` is the price it fires at.
+ */
+export function checkGuard(bot: GuardBot, state: BotState, price: number, now: number): OrderCheck {
+  let stopUsd: number;
+  if (bot.trigger === 'trailing') {
+    state.peakUsd = Math.max(state.peakUsd ?? price, price);
+    stopUsd = state.peakUsd * (1 - bot.trailPercent / 100);
+  } else stopUsd = bot.priceUsd;
+  const holds = price <= stopUsd;
+  return { holds, fire: confirmed(state, holds, now), stopUsd };
+}
+
+/** What the protection waits for, for its card ("O 0,9120 $ · löst bei 0,80 $ aus"). */
+export function guardNote(bot: GuardBot, symbol: string, price: number, check: OrderCheck, peakUsd?: number): string {
+  const now = `${symbol} ${priceUsdText(price)}`;
+  const rule =
+    bot.trigger === 'trailing'
+      ? `Höchstkurs ${priceUsdText(peakUsd ?? price)}, löst bei ${priceUsdText(check.stopUsd ?? price)} aus`
+      : `löst bei ${priceUsdText(bot.priceUsd)} oder darunter aus`;
+  return `${now} · ${rule}${check.holds && !check.fire ? ' · erfüllt, wird bei der nächsten Prüfung bestätigt' : ''}`;
 }
 
 /** Dollars of the gas coin to buy on a chain: none while it has at least `minUsd`, else up to `targetUsd`. */
@@ -650,8 +722,194 @@ export function botSummary(bot: BotSettings): string {
         `Holt Merkl-Rewards ab ${dollarText(bot.minUsd)} ab, ${everyText(bot.everyHours)}` +
         (bot.target === 'stable' ? ', tauscht in einen Stablecoin' : bot.target === 'native' ? ', tauscht in den Gas-Coin' : '')
       );
+    case 'guard': {
+      const token = tokenLabel(bot, bot.token);
+      const when =
+        bot.trigger === 'trailing' ? `${token} ${percentText(bot.trailPercent)} unter seinen Höchstkurs fällt` : `${token} auf ${priceUsdText(bot.priceUsd)} fällt`;
+      return `Löst ${bot.pair} auf, wenn ${when}${bot.sell ? `, und tauscht in ${tokenLabel(bot, bot.other)}` : ''}`;
+    }
   }
   return BOT_KIND_NAMES[(bot as BotSettings).kind];
+}
+
+/** How a kind of bot works, for its template and its form: when it looks, what it does, how it protects you. */
+export interface BotGuide {
+  /** One sentence for the list of templates. */
+  short: string;
+  when: string;
+  what: string;
+  safety: string;
+  example: string;
+  /** Who it is for (and who not). */
+  fits: string;
+}
+
+export const BOT_GUIDES: Record<BotKind, BotGuide> = {
+  guard: {
+    short: 'Stop-Loss für eine Position: löst sie auf, wenn ein Token zu stark fällt, und tauscht ihn in den anderen Token des Paars.',
+    when:
+      'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) den Kurs, höchstens 5 Sekunden alt. Er löst aus, wenn die Grenze bei zwei Prüfungen mindestens 10 Sekunden auseinander erreicht ist; bis dahin wartet ein automatischer Rebalance der Position.',
+    what:
+      'Nimmt die Position aus Gauge oder Farm, zieht die ganze Liquidität ab, holt Gebühren und Rewards und tauscht den fallenden Token in den anderen (meist den Stablecoin). Danach verwaltet die App die Position nicht mehr; sie steht unter „Beendete Positionen“.',
+    safety:
+      'Handelt auch über der Gasgrenze der Chain. Läge der Tausch mehr als 5 % unter dem Marktkurs (zu dünner Pool), bleibt der Token im Wallet und du bekommst eine Meldung. In der Mindest-Stakezeit eines Aero-Gauges verfallen die offenen AERO.',
+    example: 'O/USDC mit Grenze 0,80 $ für O: fällt O darauf, liegt danach alles als USDC im Wallet, statt dass jeder Rebalance weiteres USDC in O tauscht.',
+    fits:
+      'Für Positionen mit einem schwankenden Token gegen einen Stablecoin. Ein Rebalance in einem fallenden Markt kauft jedes Mal mehr vom fallenden Token: der Schutz begrenzt diesen Verlust.',
+  },
+  yield: {
+    short: 'Parkt freie Stablecoins im Vault mit dem besten Zins und wechselt, wenn ein anderer klar mehr bringt.',
+    when: 'Prüft alle 6 Stunden.',
+    what:
+      'Wählt aus den Vaults des Vault-Finders, in die die App einzahlen kann: gleicher Token, TVL ab der Grenze, mindestens 14 Tage Daten. Er zählt den niedrigeren Wert aus Grundzins und Schnitt, Rewards nur, wenn eingeschaltet. Eingezahlt wird ab 20 $.',
+    safety:
+      'Er wechselt erst, wenn ein anderer Vault 24 Stunden lang um den eingestellten Vorsprung besser ist und der Mehrertrag eines Monats mindestens das Dreifache des Gases ist. „Bleibt im Wallet“ und den Rest der Positionen rührt er nicht an.',
+    example: '1.000 USDC zu 6 % statt untätig im Wallet: etwa 5 $ im Monat.',
+    fits: 'Für Stablecoins, die länger untätig im Wallet liegen. Geld in Positionen betrifft er nicht.',
+  },
+  harvest: {
+    short: 'Holt Merkl-Rewards ab (z. B. aus Morpho-Vaults oder Pools mit Kampagnen) und tauscht sie auf Wunsch.',
+    when: 'Prüft jede gewählte Chain im eingestellten Abstand.',
+    what:
+      'Fragt Merkl nach offenen Rewards, prüft sie am Vertrag und holt alles ab der Mindestsumme in einer Transaktion. Danach tauscht er in einen Stablecoin oder den Gas-Coin, oder er behält die Token.',
+    safety: 'Er holt nur ab, wenn der Stand von Merkl zum Vertrag passt. Getauscht wird nur, was das Abholen gebracht hat, innerhalb der Limits.',
+    example: 'Ein Morpho-Vault zahlt MORPHO: der Bot holt sie einmal am Tag ab, sobald sie 5 $ wert sind, und tauscht sie in USDC.',
+    fits: 'Nur wenn du Merkl-Rewards bekommst. AERO, PHAR, BLACK und THE deiner Positionen holt der Rebalancer selbst ab (Compound).',
+  },
+  dca: {
+    short: 'Kauft in festen Abständen für einen festen Betrag, auf Wunsch mehr bei Rücksetzern.',
+    when: 'Der erste Kauf kommt bei der ersten Prüfung nach dem Anlegen, danach im gewählten Abstand. Verpasste Termine (Handy aus) holt er nicht nach.',
+    what:
+      'Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt).',
+    safety: 'Über der Kaufgrenze und bei zu wenig Guthaben lässt er den Kauf aus. Das Gas darf höchstens 5 % des Betrags kosten. Der Betrag wird auf die Limits je Aktion und je Tag gekürzt.',
+    example: '50 USDC wöchentlich in ETH: nach einem Jahr 2.600 USDC, verteilt auf 52 Kurse statt alles an einem Tag.',
+    fits: 'Für langfristiges Ansparen in einen Token, an den du glaubst. Er macht keinen Gewinn aus Schwankungen, er glättet nur den Einstiegskurs.',
+  },
+  order: {
+    short: 'Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop oder nur ein Preisalarm, für Token im Wallet.',
+    when: 'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) mit Kursen, die höchstens 5 Sekunden alt sind. Er löst aus, wenn die Bedingung bei zwei Prüfungen mindestens 10 Sekunden auseinander gilt.',
+    what:
+      'Verkauft den gewählten Anteil eines Tokens im Wallet oder kauft für den eingetragenen Betrag. Große Orders gehen in Schritten innerhalb der Limits, danach ist die Order erledigt. Ein Preisalarm meldet sich einmal und handelt nicht.',
+    safety:
+      'Token, die in deinen Positionen stecken, verkauft er nie, nur freie Token im Wallet. Stop-Loss und Trailing-Stop handeln auch über der Gasgrenze der Chain. Verlöre der Tausch mehr als die Slippage, tauscht er nicht.',
+    example: 'Trailing-Stop 10 % auf ETH: steigt ETH von 3.000 $ auf 3.600 $, verkauft er bei 3.240 $.',
+    fits: 'Für Token, die frei im Wallet liegen. Für Geld in einer Position nimm den Positions-Schutz.',
+  },
+  gas: {
+    short: 'Kauft den Gas-Coin nach, bevor er für Rebalances und Tausche ausgeht.',
+    when: 'Prüft alle 10 Minuten die gewählten Chains und handelt auf einer Chain je Durchlauf.',
+    what: 'Liegt weniger Gas-Coin als die Untergrenze (in Dollar) im Wallet, kauft er bis zum Ziel nach. Er bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt.',
+    safety: 'Handelt auch über der Gasgrenze der Chain. Das Gas des Kaufs darf höchstens 15 % des Betrags kosten. Ohne Stablecoin im Wallet meldet er sich einmal am Tag.',
+    example: 'Untergrenze 3 $, Ziel 10 $: liegt auf Base nur noch ETH für 2 $ im Wallet, kauft er ETH für 8 $.',
+    fits: 'Wenn deine Positionen auf Chains mit teurerem Gas laufen. Auf Base kostet ein Rebalance meist nur Cent: dort reichen ein paar Dollar ETH lange.',
+  },
+};
+
+/** Names of the chains and their gas coins, for the explanations (src/bots.ts imports nothing). */
+export interface ExplainContext {
+  chainName(chainId: string): string;
+  gasSymbol(chainId: string): string;
+}
+
+/** What the bot does with its settings, in whole sentences (the card's "Was er tut"). */
+export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] {
+  const chain = ctx.chainName(bot.chainId);
+  const list = (chains: string[]) => {
+    const names = chains.map((chainId) => ctx.chainName(chainId));
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names[names.length - 1]}` : (names[0] ?? chain);
+  };
+  switch (bot.kind) {
+    case 'dca': {
+      const tokenIn = tokenLabel(bot, bot.tokenIn);
+      const tokenOut = tokenLabel(bot, bot.tokenOut);
+      const out = [`Kauft ${everyText(bot.everyHours)} ${tokenOut} für ${amountLabel(bot.amount)} ${tokenIn} auf ${chain}.`];
+      if (bot.maxPriceUsd > 0) out.push(`Kostet ${tokenOut} mehr als ${priceUsdText(bot.maxPriceUsd)}, lässt er den Kauf aus.`);
+      if (bot.dipBoost) out.push('Liegt der Kurs mindestens 10 % unter dem Schnitt von 30 Tagen, kauft er das 1,5-Fache, 20 % darüber die Hälfte.');
+      out.push(`Fehlt ${tokenIn} im Wallet, lässt er den Kauf aus; das Gas darf höchstens 5 % des Betrags kosten.`);
+      return out;
+    }
+    case 'order': {
+      const token = tokenLabel(bot, bot.token);
+      const quote = tokenLabel(bot, bot.quote);
+      const share = bot.sellPercent >= 100 ? 'alle freien' : `${percentText(bot.sellPercent)} der freien`;
+      const out: string[] = [];
+      switch (bot.type) {
+        case 'alarm-above':
+          out.push(`Meldet sich einmal, sobald ${token} auf ${chain} ${priceUsdText(bot.priceUsd)} oder mehr kostet. Er handelt nicht.`);
+          break;
+        case 'alarm-below':
+          out.push(`Meldet sich einmal, sobald ${token} auf ${chain} ${priceUsdText(bot.priceUsd)} oder weniger kostet. Er handelt nicht.`);
+          break;
+        case 'limit-buy':
+          out.push(`Kauft ${token} für ${amountLabel(bot.buyAmount)} ${quote} auf ${chain}, sobald ${token} höchstens ${priceUsdText(bot.priceUsd)} kostet.`);
+          out.push('Ist der Betrag größer als das Limit je Aktion, kauft er in Schritten.');
+          break;
+        case 'take-profit':
+          out.push(`Verkauft ${share} ${token} im Wallet in ${quote}, sobald ${token} ${priceUsdText(bot.priceUsd)} oder mehr kostet (${chain}).`);
+          break;
+        case 'stop-loss':
+          out.push(`Verkauft ${share} ${token} im Wallet in ${quote}, sobald ${token} auf ${priceUsdText(bot.priceUsd)} oder darunter fällt (${chain}).`);
+          break;
+        case 'trailing':
+          out.push(`Merkt sich den Höchstkurs von ${token} seit dem Start und verkauft ${share} ${token} im Wallet in ${quote}, sobald der Kurs ${percentText(bot.trailPercent)} darunter liegt (${chain}).`);
+          break;
+      }
+      if (isSell(bot.type)) out.push(`${token} in deinen Positionen bleibt unberührt.`);
+      out.push('Er löst aus, wenn die Bedingung bei zwei Prüfungen mindestens 10 Sekunden auseinander gilt; danach ist die Order erledigt.');
+      return out;
+    }
+    case 'gas': {
+      const symbols = [...new Set(bot.chains.map((chainId) => ctx.gasSymbol(chainId)))].join('/');
+      return [
+        `Prüft alle 10 Minuten ${list(bot.chains)}. Liegt dort ${symbols} für weniger als ${dollarText(bot.minUsd)} im Wallet, kauft er bis ${dollarText(bot.targetUsd)} nach.`,
+        'Er bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt.',
+      ];
+    }
+    case 'yield': {
+      const token = tokenLabel(bot, bot.token);
+      return [
+        `Parkt ${token} auf ${chain} im Vault mit dem höchsten Zins${bot.keep.trim() ? `; ${amountLabel(bot.keep)} ${token} bleiben im Wallet` : ''}.`,
+        `Nur Vaults ${bot.minTvlUsd > 0 ? `ab ${dollarText(bot.minTvlUsd)} TVL` : 'jeder Größe'}${bot.withRewards ? ', Rewards zählen mit' : ', nur der Grundzins zählt'}.`,
+        `Er wechselt, wenn ein anderer Vault 24 Stunden lang mindestens ${points(bot.minAdvantage)} besser ist.`,
+      ];
+    }
+    case 'harvest':
+      return [
+        `Fragt ${everyText(bot.everyHours)} auf ${list(bot.chains)} nach Merkl-Rewards und holt sie ab, sobald zusammen mindestens ${dollarText(bot.minUsd)} offen sind.`,
+        bot.target === 'stable' ? 'Danach tauscht er sie in einen Stablecoin.' : bot.target === 'native' ? 'Danach tauscht er sie in den Gas-Coin.' : 'Die Token bleiben im Wallet.',
+      ];
+    case 'guard': {
+      const token = tokenLabel(bot, bot.token);
+      const other = tokenLabel(bot, bot.other);
+      return [
+        bot.trigger === 'trailing'
+          ? `Merkt sich den Höchstkurs von ${token} seit dem Start und löst ${bot.pair} auf ${chain} auf, sobald der Kurs ${percentText(bot.trailPercent)} darunter liegt.`
+          : `Löst ${bot.pair} auf ${chain} auf, sobald ${token} ${priceUsdText(bot.priceUsd)} oder weniger kostet.`,
+        bot.sell ? `Danach tauscht er ${token} in ${other}; ${other} bleibt im Wallet.` : `${token} und ${other} bleiben danach im Wallet.`,
+        'Damit ist der Schutz erledigt: die App verwaltet die Position nicht mehr.',
+      ];
+    }
+  }
+}
+
+/** What the bot's mode means for it. */
+export function modeExplanation(bot: BotSettings): string {
+  if (bot.kind === 'order' && isAlarm(bot.type)) return 'Nur Meldung: meldet sich einmal, wenn der Kurs erreicht ist, und handelt nicht.';
+  switch (bot.mode) {
+    case 'test':
+      return bot.kind === 'guard'
+        ? 'Testmodus: meldet, wann er die Position aufgelöst hätte. Die Position bleibt.'
+        : 'Testmodus: rechnet mit echten Kursen und schreibt in den Verlauf, was er getan hätte. Es wird nichts gesendet.';
+    case 'ask':
+      return 'Vorher fragen: schlägt jede Aktion mit einer Benachrichtigung vor. Du führst sie im Reiter Bots mit Fingerabdruck oder PIN aus; ein Vorschlag gilt eine Stunde.';
+    case 'auto':
+      return bot.kind === 'guard' ? 'Automatisch: löst die Position allein auf, sobald die Grenze erreicht ist.' : 'Automatisch: handelt allein, innerhalb der Limits.';
+  }
+}
+
+/** Used of the limits today (shown only; the counters move on at the bot's next action). */
+export function usedToday(state: BotState, now: number): { usd: number; actions: number } {
+  return state.day === dayKey(now) ? { usd: state.dayUsd, actions: state.dayActions } : { usd: 0, actions: 0 };
 }
 
 /** What a price order waits for, for its card ("WETH 3.210,00 $ · verkauft ab 3.500,00 $"). */

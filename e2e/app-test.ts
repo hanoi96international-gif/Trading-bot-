@@ -877,6 +877,27 @@ console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
 
 // ================================================================== browser: open a position on aero.xyz
 console.log('\n=== Browser: Position auf aero.xyz anlegen ===');
+// "Browser" on the wallet card (was "aero.xyz"): the sites with the wallet and a field for any address
+await gotoTab('Übersicht');
+await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'Browser' }).click();
+{
+  const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
+  await sites.waitFor();
+  assert.equal(await sites.locator('button.browser-site').count(), 11, 'neun DEX-Seiten, DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'LlamaSwap']) {
+    assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
+  }
+  await shot('5a-browser');
+  await sites.getByLabel('Adresse').fill('app.uniswap.org/positions');
+  await sites.getByRole('button', { name: 'Öffnen', exact: true }).click();
+  await until('Uniswap im Browser der App', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://app.uniswap.org/positions', 10);
+  // any other address opens in the phone's browser (without the wallet)
+  await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'Browser' }).click();
+  await sites.getByLabel('Adresse').fill('example.org');
+  await sites.getByLabel('Adresse').press('Enter');
+  await until('fremde Seite im Handy-Browser', async () => (await page.evaluate(() => (window as any).__opened)) === 'https://example.org/', 10);
+}
+ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wallet (DEXe, DefiLlama, LlamaSwap) und Adressfeld; fremde Seiten im Browser des Handys');
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
@@ -1144,10 +1165,8 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   const callsAtStart = await yieldCalls();
   assert.ok(callsAtStart >= 1, 'Pool-Liste beim Start gelesen');
   await gotoTab('Übersicht');
-  const best = page.locator('section', { hasText: 'Beste Pools' });
-  await best.waitFor();
-  assert.equal(await best.locator('.best-pool').count(), 4, 'je Kategorie eine Zeile');
-  assert.ok((await best.innerText()).includes('cbBTC/USDC'), await best.innerText());
+  // the overview has no list of the best pools any more (the finder is one tap away)
+  assert.equal(await page.locator('section', { hasText: 'Beste Pools' }).count(), 0, 'keine „Beste Pools“ auf der Übersicht');
   await gotoTab('Pools');
   const finder = page.locator('section.pool-finder');
   await until('Pools geladen', async () => (await finder.locator('li.pool').count()) > 0, 30);

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Wallet, toBeHex, verifyMessage, zeroPadValue } from 'ethers';
 import { TRANSFER_TOPIC } from '../src/chain.ts';
+import { DEXES } from '../src/dexes.ts';
 import {
   BrowserWallet,
   type ConfirmRequest,
@@ -60,6 +62,15 @@ test('only aero.xyz and its subdomains over https get the wallet', async () => {
   const answer = await wallet.handle('https://evil.example', 'eth_requestAccounts', []);
   assert.equal(answer.error?.code, 4100);
   assert.equal(answer.result, undefined);
+});
+
+test('the site list of the browser bar (BrowserPane.java) has only sites with the wallet, and every DEX', async () => {
+  const java = readFileSync(new URL('../android/app/src/main/java/de/aerobot/rebalancer/BrowserPane.java', import.meta.url), 'utf8');
+  const list = java.slice(java.indexOf('SITES = {'), java.indexOf('};', java.indexOf('SITES = {')));
+  const urls = [...list.matchAll(/"(https:[^"]+)"/g)].map((match) => match[1]!);
+  assert.ok(urls.length >= 11, list);
+  for (const url of urls) assert.equal(isWalletOrigin(new URL(url).origin), true, url);
+  for (const dex of Object.values(DEXES)) assert.ok(urls.some((url) => new URL(url).origin === new URL(dex.url).origin), dex.name);
 });
 
 test('accounts: the wallet of the app, none before it is set up', async () => {

@@ -653,6 +653,37 @@ export class Engine {
       : 'Entstaken angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).';
   }
 
+  /**
+   * Closes a position: out of the gauge or farm, all liquidity, fees and rewards out, and with `to` (a token of
+   * the pool, a stablecoin usually) the other token swapped into it. Runs in every mode, right at the next check.
+   * `reason` names who asked (a protection bot) in the messages.
+   */
+  requestExit(id: string, to?: string, reason?: string): string {
+    const slot = this.slot(id);
+    if (slot.error) throw new ValidationError(`Die Position ist angehalten: ${slot.error}`);
+    if (!slot.bot) throw new ValidationError('Die Position ist noch nicht gelesen. Gleich noch einmal versuchen.');
+    const view = slot.bot.status().position;
+    if (view?.empty) throw new ValidationError('Die Position ist schon leer.');
+    try {
+      slot.bot.requestExit(to, reason);
+    } catch (error) {
+      throw new ValidationError((error as Error).message);
+    }
+    this.slotLog(slot, 'info', `Auflösen angefordert${reason ? ` (${reason})` : ''}.`);
+    this.wake();
+    return 'Auflösen angefordert. Der Bot beginnt sofort (Fortschritt im Protokoll).';
+  }
+
+  /** An exit of the position is asked for or runs. */
+  exitPending(id: string): boolean {
+    return this.slots.get(id)?.bot?.exitPending ?? false;
+  }
+
+  /** An automatic rebalance of the position waits until `until` (a protection bot confirms its limit first). */
+  holdRebalance(id: string, until: number | undefined): void {
+    this.slots.get(id)?.bot?.holdRebalance(until);
+  }
+
   /** APR of the position and of ranges for the next rebalance, read again now (also for typed-in ranges). */
   async refreshApr(id: string, extra: { below: number; above: number }[] = []): Promise<AprView | undefined> {
     const slot = this.slot(id);
@@ -931,7 +962,8 @@ export class Engine {
         await bot.init();
         slot.bot = bot;
       }
-      if (readOnly || slot.settings.mode === 'aus') await slot.bot.refresh();
+      // an exit runs whatever the mode (the user or a protection bot asked for it)
+      if ((readOnly || slot.settings.mode === 'aus') && !slot.bot.exitPending) await slot.bot.refresh();
       else await slot.bot.tick();
       slot.lastError = undefined;
       answer = { ended: endedReason(slot.bot, started) };
@@ -970,6 +1002,11 @@ export class Engine {
       return;
     }
     const now = Date.now();
+    // closed by the bot itself (exit): nothing to confirm, it leaves the list at once
+    if (slot.bot?.status().exited) {
+      this.forget(slot, reason);
+      return;
+    }
     const ending = slot.ending;
     if (!ending) {
       slot.ending = { since: now, checks: 1, reason };
@@ -1284,6 +1321,8 @@ export function endedReason(bot: Rebalancer, since: number): string | undefined 
   const view = bot.status().position;
   if (!view || view.tokenId !== bot.currentTokenId || view.updatedAt < since) return undefined;
   if (!view.inWallet) return notInWallet(view.tokenId);
+  const exited = bot.status().exited;
+  if (view.empty && exited) return `Position #${view.tokenId} ist aufgelöst${exited.reason ? ` (${exited.reason})` : ''}.`;
   if (view.empty) return `Position #${view.tokenId} ist leer: ihre ganze Liquidität wurde abgezogen (z. B. auf aero.xyz geschlossen).`;
   return undefined;
 }
@@ -1298,6 +1337,8 @@ export function notificationKind(message: string): string {
   if (message.startsWith('✅ Compound')) return '✅ Compound fertig';
   if (message.startsWith('🔄')) return '🔄 Rebalance startet';
   if (message.startsWith('🔁')) return '🔁 Compound startet';
+  if (message.startsWith('🚪')) return '🚪 Position wird aufgelöst';
+  if (message.startsWith('✅ Position') && message.includes('aufgelöst')) return '✅ Aufgelöst';
   if (message.startsWith('❌')) return '❌ Angehalten';
   if (message.startsWith('🗑️')) return '🗑️ Entfernt';
   if (message.startsWith('⚠️') && message.includes('aus dem Bereich')) return '⚠️ Außerhalb der Range';

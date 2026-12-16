@@ -12,6 +12,8 @@ import {
   BOT_KIND_NAMES,
   BotSettingsError,
   type BotSettings,
+  GUARD_TRIGGER_NAMES,
+  type GuardBot,
   type BotState,
   type BotToken,
   type DcaBot,
@@ -33,12 +35,14 @@ import {
   type YieldBot,
   backoffMs,
   checkBot,
+  checkGuard,
   checkOrder,
   claimSelection,
   dayKey,
   dipFactor,
   dollarText,
   gasTopUpUsd,
+  guardNote,
   isAlarm,
   isSell,
   limitProblem,
@@ -117,6 +121,8 @@ const MAX_SWAP_TRIES = 3;
 const FINDER_MAX_AGE_MS = 12 * 3_600_000;
 /** Price orders read prices at most this old (the oracle keeps others a minute): two checks in a row are two reads. */
 const ORDER_PRICE_MAX_AGE_MS = 5_000;
+/** An automatic rebalance of a protected position waits this long once its protection's limit is reached. */
+const GUARD_HOLD_MS = 3 * 60_000;
 
 export interface BotRunnerHooks {
   settings: AppSettings;
@@ -438,7 +444,7 @@ export class BotRunner {
       if (state.pending && state.pending.expiresAt > now) at = state.pending.expiresAt;
       else if (state.retryAt !== undefined) at = state.retryAt;
       // a price order looks at every pass; one whose condition held is confirmed soon
-      else if (bot.kind === 'order') at = state.armedAt !== undefined || state.orderLeft !== undefined ? now + ORDER_CHECK_MS : Infinity;
+      else if (bot.kind === 'order' || bot.kind === 'guard') at = state.armedAt !== undefined || state.orderLeft !== undefined ? now + ORDER_CHECK_MS : Infinity;
       else at = state.nextAt ?? now;
       if (bot.kind === 'harvest' && state.toSwap?.length) at = Math.min(at, now + 60_000);
       next = Math.min(next, at);
@@ -491,6 +497,8 @@ export class BotRunner {
         return this.stepYield(bot, state, now, ctx);
       case 'harvest':
         return this.stepHarvest(bot, state, now, ctx);
+      case 'guard':
+        return this.stepGuard(bot, state, now, ctx);
     }
   }
 
@@ -670,6 +678,91 @@ export class BotRunner {
     state.orderTotal = undefined;
     state.note = note;
     this.log(bot, 'info', note);
+  }
+
+  // ---------------------------------------------------------------- protection of a position
+
+  private async stepGuard(bot: GuardBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const engine = this.engine();
+    const slot = engine.status().slots.find((entry) => entry.id === bot.slotId);
+    const status = slot?.bot;
+    if (!slot || status?.exited || status?.position?.empty) {
+      engine.holdRebalance(bot.slotId, undefined);
+      state.done = true;
+      state.armedAt = undefined;
+      state.note = status?.exited
+        ? `Die Position ist aufgelöst (${whenText(status.exited.at, now)}). Der Schutz ist beendet.`
+        : 'Die Position ist nicht mehr in der App. Der Schutz ist beendet.';
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    if (engine.exitPending(bot.slotId)) {
+      state.note = 'Die Position wird gerade aufgelöst.';
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    if (slot.error) throw new BotSkip(`Die Position ist angehalten: ${slot.error}`);
+    const view = status?.position;
+    if (!view) throw new BotSkip('Die Position ist noch nicht gelesen.');
+    const [address0, address1] = view.tokenAddresses ?? [];
+    const index = [address0, address1].findIndex((address) => address !== undefined && address.toLowerCase() === bot.token.toLowerCase());
+    if (index < 0 || ![address0, address1][1 - index] || [address0, address1][1 - index]!.toLowerCase() !== bot.other.toLowerCase()) {
+      throw new BotError('Die Position hat andere Token als beim Anlegen des Schutzes. Bitte den Schutz neu anlegen.');
+    }
+    const symbol = index === 0 ? view.token0 : view.token1;
+    const otherSymbol = index === 0 ? view.token1 : view.token0;
+    const price = await this.usd(bot.chainId, bot.token, ORDER_PRICE_MAX_AGE_MS);
+    if (price === undefined) throw new BotError(`Kein Kurs für ${symbol} auf ${chainLabel(bot.chainId)}.`);
+    state.lastPrice = price;
+    samplePrice(state, price, now);
+    const check = checkGuard(bot, state, price, now);
+    state.note = guardNote(bot, symbol, price, check, state.peakUsd);
+    // while the limit is reached, an automatic rebalance waits for the confirmation (it would buy the falling token)
+    engine.holdRebalance(bot.slotId, check.holds && ctx.mode !== 'test' ? now + GUARD_HOLD_MS : undefined);
+    if (!check.fire) {
+      if (ctx.confirmed) throw new BotSkip(`Die Bedingung gilt nicht mehr: ${state.note}`);
+      return;
+    }
+    const why = `${GUARD_TRIGGER_NAMES[bot.trigger]}, ${symbol} ${priceUsdText(price)}`;
+    // the position's value at the price just read (the view's prices may be a minute old)
+    const usd0 = index === 0 ? price : view.usd0;
+    const usd1 = index === 1 ? price : view.usd1;
+    const usd =
+      usd0 !== undefined && usd1 !== undefined
+        ? (view.amount0 + view.fees0) * usd0 + (view.amount1 + view.fees1) * usd1 + (view.rewards ?? 0) * (view.rewardUsd ?? 0)
+        : undefined;
+    const lines = [
+      `Auslöser: ${state.note.replace(/ · erfüllt.*$/, '')}`,
+      bot.sell
+        ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht ${symbol} in ${otherSymbol}.`
+        : `Zieht die Liquidität ab und holt Gebühren und Rewards; ${symbol} und ${otherSymbol} bleiben im Wallet.`,
+      'Danach verwaltet der Bot die Position nicht mehr.',
+    ];
+    if (view.rewardsLocked && view.rewardsLocked > 0) lines.push(`⚠ Mindest-Stakezeit läuft: ${view.rewardsLocked.toLocaleString('de-DE', { maximumSignificantDigits: 4 })} ${view.rewardSymbol ?? 'AERO'} verfallen.`);
+    await this.act(bot, state, ctx, {
+      chainId: bot.chainId,
+      title: `${bot.pair} auflösen (${why})`,
+      lines,
+      usd,
+      // it closes the whole position, whatever its value, and protects it: no limits, no gas limit
+      limited: false,
+      urgent: true,
+      run: async () => {
+        engine.requestExit(bot.slotId, bot.sell ? bot.other : undefined, `Positions-Schutz: ${why}`);
+        return { text: `${bot.pair} wird aufgelöst (${why})${bot.sell ? `, ${symbol} wird in ${otherSymbol} getauscht` : ''}.`, usd };
+      },
+      after: (outcome) => {
+        state.done = true;
+        state.armedAt = undefined;
+        engine.holdRebalance(bot.slotId, undefined);
+        state.note =
+          outcome === 'tested'
+            ? `Im Testmodus ausgelöst bei ${priceUsdText(price)}: die Position bleibt. „Bearbeiten“ startet den Schutz neu.`
+            : `Ausgelöst bei ${priceUsdText(price)}: die Position wird aufgelöst (Fortschritt im Protokoll).`;
+      },
+    });
+    // a proposal waits for the user: the position is not rebalanced meanwhile
+    if (state.pending) engine.holdRebalance(bot.slotId, state.pending.expiresAt);
   }
 
   // ---------------------------------------------------------------- gas
@@ -1328,6 +1421,12 @@ export class BotRunner {
         break;
       case 'yield':
         state.nextAt = now + YIELD_CHECK_MS;
+        break;
+      case 'guard':
+        // dropped: the position is managed as before, the protection looks again in an hour
+        state.armedAt = undefined;
+        state.retryAt = now + 3_600_000;
+        this.engineOrUndefined()?.holdRebalance(bot.slotId, undefined);
         break;
     }
   }

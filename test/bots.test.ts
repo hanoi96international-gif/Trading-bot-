@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  BOT_GUIDES,
+  BOT_KIND_NAMES,
   type BotSettings,
   BotSettingsError,
+  type GuardBot,
   type BotState,
   type DcaBot,
   MAX_ACTIONS_PER_DAY,
@@ -13,8 +16,10 @@ import {
   amountInput,
   amountLabel,
   backoffMs,
+  botExplanation,
   botSummary,
   checkBot,
+  checkGuard,
   checkOrder,
   claimSelection,
   dayKey,
@@ -22,9 +27,11 @@ import {
   emptyState,
   everyText,
   gasTopUpUsd,
+  guardNote,
   limitProblem,
   loadBots,
   meanPrice,
+  modeExplanation,
   nextSchedule,
   normalizeAmount,
   orderNote,
@@ -33,6 +40,7 @@ import {
   roomUsd,
   samplePrice,
   tokenLabel,
+  usedToday,
   yieldStep,
 } from '../src/bots.ts';
 
@@ -86,6 +94,34 @@ function order(patch: Partial<OrderBot> = {}): OrderBot {
     ...patch,
   };
 }
+
+const O = '0x7e7E7e7E7E7E7e7e7E7e7E7e7e7e7E7E7e7E7e7e';
+
+function guard(patch: Partial<GuardBot> = {}): GuardBot {
+  return {
+    id: 'bot-guard-1',
+    kind: 'guard',
+    enabled: true,
+    mode: 'auto',
+    chainId: '8453',
+    maxTradeUsd: 1e9,
+    maxDayUsd: 1e9,
+    slippagePercent: 0.5,
+    createdAt: NOON,
+    slotId: 'pos-8453-1',
+    pair: 'O/USDC',
+    trigger: 'price',
+    token: O,
+    other: USDC,
+    priceUsd: 0.8,
+    trailPercent: 15,
+    sell: true,
+    labels: { [USDC.toLowerCase()]: 'USDC', [O.toLowerCase()]: 'O' },
+    ...patch,
+  };
+}
+
+const CTX = { chainName: (chainId: string) => ({ '8453': 'Base', '10': 'OP Mainnet', '42161': 'Arbitrum' })[chainId] ?? chainId, gasSymbol: () => 'ETH' };
 
 function throwsSetting(bot: BotSettings, text: RegExp): void {
   assert.throws(() => checkBot(bot), (error: unknown) => error instanceof BotSettingsError && text.test((error as Error).message));
@@ -315,4 +351,76 @@ test('bots: texts of the cards', () => {
   assert.equal(tokenLabel({}, WETH), '0x4200…0006');
   assert.equal(tokenLabel({}, 'native'), 'Gas-Coin');
   assert.deepEqual([1, 4, 24, 72, 168].map(everyText), ['stündlich', 'alle 4 Stunden', 'täglich', 'alle 3 Tage', 'wöchentlich']);
+});
+
+test('bots: the protection of a position fires at its price or below its highest price, twice in a row', () => {
+  checkBot(guard());
+  checkBot(guard({ trigger: 'trailing', priceUsd: 0 }));
+  throwsSetting(guard({ slotId: '' }), /Position wählen/);
+  throwsSetting(guard({ priceUsd: 0 }), /Kurs-Grenze/);
+  throwsSetting(guard({ token: USDC }), /Token wählen/);
+  throwsSetting(guard({ trigger: 'trailing', trailPercent: 0.5 }), /zwischen 1 und 90/);
+  // price limit: armed at the first check, fired at the next one at least 10 s later
+  let state = emptyState();
+  assert.deepEqual(checkGuard(guard(), state, 0.9, NOON), { holds: false, fire: false, stopUsd: 0.8 });
+  assert.deepEqual(checkGuard(guard(), state, 0.79, NOON), { holds: true, fire: false, stopUsd: 0.8 });
+  assert.equal(checkGuard(guard(), state, 0.78, NOON + 5000).fire, false, 'too soon');
+  assert.equal(checkGuard(guard(), state, 0.78, NOON + 20_000).fire, true);
+  // back above: disarmed
+  state = emptyState();
+  checkGuard(guard(), state, 0.79, NOON);
+  checkGuard(guard(), state, 0.85, NOON + 20_000);
+  assert.equal(checkGuard(guard(), state, 0.79, NOON + 40_000).fire, false);
+  // trailing: follows the highest price
+  state = emptyState();
+  const trailing = guard({ trigger: 'trailing', trailPercent: 10 });
+  checkGuard(trailing, state, 1, NOON);
+  checkGuard(trailing, state, 1.5, NOON + HOUR);
+  const check = checkGuard(trailing, state, 1.36, NOON + 2 * HOUR);
+  assert.equal(state.peakUsd, 1.5);
+  assert.ok(Math.abs(check.stopUsd! - 1.35) < 1e-9);
+  assert.equal(check.holds, false);
+  assert.equal(checkGuard(trailing, state, 1.34, NOON + 3 * HOUR).holds, true);
+  assert.equal(guardNote(trailing, 'O', 1.34, { holds: true, fire: false, stopUsd: 1.35 }, 1.5), 'O 1,34 $ · Höchstkurs 1,50 $, löst bei 1,35 $ aus · erfüllt, wird bei der nächsten Prüfung bestätigt');
+  assert.equal(guardNote(guard(), 'O', 0.9123, { holds: false, fire: false, stopUsd: 0.8 }), 'O 0,9123 $ · löst bei 0,8 $ oder darunter aus');
+});
+
+test('bots: explanations name the settings in whole sentences', () => {
+  assert.deepEqual(botExplanation(dca({ amount: '100', maxPriceUsd: 3500, dipBoost: true }), CTX), [
+    'Kauft täglich WETH für 100 USDC auf Base.',
+    'Kostet WETH mehr als 3.500,00 $, lässt er den Kauf aus.',
+    'Liegt der Kurs mindestens 10 % unter dem Schnitt von 30 Tagen, kauft er das 1,5-Fache, 20 % darüber die Hälfte.',
+    'Fehlt USDC im Wallet, lässt er den Kauf aus; das Gas darf höchstens 5 % des Betrags kosten.',
+  ]);
+  assert.deepEqual(botExplanation(order({ type: 'trailing', trailPercent: 10, sellPercent: 100 }), CTX).slice(0, 2), [
+    'Merkt sich den Höchstkurs von WETH seit dem Start und verkauft alle freien WETH im Wallet in USDC, sobald der Kurs 10 % darunter liegt (Base).',
+    'WETH in deinen Positionen bleibt unberührt.',
+  ]);
+  assert.equal(botExplanation(order({ type: 'alarm-above', priceUsd: 4000 }), CTX)[0], 'Meldet sich einmal, sobald WETH auf Base 4.000,00 $ oder mehr kostet. Er handelt nicht.');
+  const gas = { ...dca(), kind: 'gas' as const, chains: ['8453', '10', '42161'], minUsd: 3, targetUsd: 10 };
+  assert.equal(botExplanation(gas, CTX)[0], 'Prüft alle 10 Minuten Base, OP Mainnet und Arbitrum. Liegt dort ETH für weniger als 3,00 $ im Wallet, kauft er bis 10,00 $ nach.');
+  assert.deepEqual(botExplanation(guard(), CTX), [
+    'Löst O/USDC auf Base auf, sobald O 0,8 $ oder weniger kostet.',
+    'Danach tauscht er O in USDC; USDC bleibt im Wallet.',
+    'Damit ist der Schutz erledigt: die App verwaltet die Position nicht mehr.',
+  ]);
+  assert.equal(botExplanation(guard({ sell: false, trigger: 'trailing' }), CTX)[1], 'O und USDC bleiben danach im Wallet.');
+  assert.equal(botSummary(guard()), 'Löst O/USDC auf, wenn O auf 0,8 $ fällt, und tauscht in USDC');
+  assert.equal(botSummary(guard({ trigger: 'trailing', sell: false })), 'Löst O/USDC auf, wenn O 15 % unter seinen Höchstkurs fällt');
+  assert.match(modeExplanation(dca()), /^Testmodus: rechnet mit echten Kursen/);
+  assert.match(modeExplanation(guard({ mode: 'test' })), /Die Position bleibt\.$/);
+  assert.match(modeExplanation(order({ type: 'alarm-below' })), /^Nur Meldung/);
+  assert.match(modeExplanation(order({ mode: 'ask' })), /gilt eine Stunde/);
+  // every kind has a guide with all parts
+  for (const kind of Object.keys(BOT_KIND_NAMES) as (keyof typeof BOT_GUIDES)[]) {
+    const guide = BOT_GUIDES[kind];
+    for (const part of [guide.short, guide.when, guide.what, guide.safety, guide.example, guide.fits]) assert.ok(part.length > 20 && /[.!]$|\)$/.test(part.trim()) || part.endsWith('.'), `${kind}: ${part}`);
+  }
+});
+
+test('bots: the use of the limits shown on the card is the one of today', () => {
+  const state = emptyState();
+  recordAction(state, { at: NOON, test: false, ok: true, text: 'a', usd: 40 });
+  assert.deepEqual(usedToday(state, NOON), { usd: 40, actions: 1 });
+  assert.deepEqual(usedToday(state, NOON + DAY), { usd: 0, actions: 0 });
 });
