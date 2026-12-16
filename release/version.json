@@ -1,14 +1,13 @@
 {
-  "versionCode": 33,
-  "versionName": "1.15.1",
-  "apk": "aero-bot-1.15.1.apk",
-  "size": 2378035,
-  "sha256": "be3bc90385a36d1b6cf73af107b006a64fb4a999d93870c896cff6daff704aef",
+  "versionCode": 34,
+  "versionName": "1.15.2",
+  "apk": "aero-bot-1.15.2.apk",
+  "size": 2378723,
+  "sha256": "8e0738584ea960b05bc06036aa35a910e30df8b121472c7d396a13f3af59b46d",
   "minSdk": 26,
   "notes": [
-    "Swap: bei „Du bekommst“ steht der Gegenwert in Dollar, mit dem Unterschied zum Einsatz in Prozent; auch das Minimum in Dollar",
-    "Swap: jeder Weg mit seinem Gas, und eine Zeile erklärt, warum ein Weg mit etwas weniger Token gewinnt (gewählt wird nach Abzug des Gases)",
-    "Bots: Beträge nennen ihren Token (z. B. „Betrag je Kauf in USDC“) und zeigen den Dollarwert; neue Sparpläne zahlen mit einem Stablecoin und kaufen ETH",
-    "Bridge: Dollarwert bei „Nach“; „Max“ schreibt ein Komma"
+    "Pools: APR von KyberSwap Earn aus den echten Gebühren (Gebühren eines Tages × 365 / TVL); KyberSwaps eigene Zahl war bei jungen Uniswap-V4-Pools oft ein Vielfaches",
+    "Pools: ein verzerrter 30-Tage-Schnitt (mehr als doppelt so hoch wie die letzten Tage, z. B. nach beendeten Rewards) zählt nicht mehr; er steht durchgestrichen da, es gilt die APR der letzten 7 Tage bzw. von heute",
+    "Pools: die Karte nennt den Zeitraum der gezeigten APR (z. B. „APR 7 T“)"
   ]
 }

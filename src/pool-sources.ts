@@ -223,6 +223,7 @@ export function parseKyberPools(raw: unknown): FinderPool[] {
     // KyberSwap's APR holds the fees and the rewards of campaigns (Merkl)
     const reward = lp !== undefined && all > lp + 0.005 ? all - lp : undefined;
     const week = finite(item.allApr7d);
+    const fees = kyberFeeApr(item, tvl, lp ?? all, week !== undefined ? Math.max(0, week - (reward ?? 0)) : undefined);
     const pool = entry({
       source: 'kyberswap',
       chainId,
@@ -233,10 +234,10 @@ export function parseKyberPools(raw: unknown): FinderPool[] {
       tokens,
       fee: finite(item.feeTier) !== undefined ? Math.round(finite(item.feeTier)! * 10_000) : undefined,
       tvlUsd: tvl,
-      apy: all,
-      apyBase: lp ?? all,
+      apy: fees.day + (reward ?? 0),
+      apyBase: fees.day,
       apyReward: reward,
-      apyBase7d: week !== undefined ? Math.max(0, week - (reward ?? 0)) : undefined,
+      apyBase7d: fees.week,
       volumeUsd1d: finite(item.volume1d) ?? finite(item.volume),
       volumeUsd7d: finite(item.volume7d),
       feesUsd1d: finite(item.earnFee),
@@ -245,6 +246,33 @@ export function parseKyberPools(raw: unknown): FinderPool[] {
     if (pool) result.push(pool);
   }
   return result;
+}
+
+/**
+ * The APR of a pool's fees from KyberSwap's numbers, of the last day and of the last 7 days. KyberSwap's own APR of
+ * the fees (lpApr) is lower than the fees of a day × 365 / TVL where Uniswap's protocol fee takes a part of them
+ * (Ethereum: a quarter; on other chains earnFee is already without it), but in young and small pools, above all of
+ * Uniswap V4, often tens to hundreds of times what the fees pay (24,480 % for a pool whose fees of a day were 0.17 % of
+ * its TVL, i.e. 61 %). The smaller of the two counts. For the week the fees of a dollar of volume of the last day
+ * (else the fee tier) apply to the average volume of the 7 days.
+ */
+export function kyberFeeApr(
+  item: Record<string, unknown>,
+  tvl: number,
+  lpApr: number,
+  lpApr7d: number | undefined,
+): { day: number; week?: number } {
+  const earned = finite(item.earnFee);
+  const volume = finite(item.volume1d) ?? finite(item.volume);
+  const volumeWeek = finite(item.volume7d);
+  const tier = finite(item.feeTier);
+  const paid = earned !== undefined && earned >= 0 ? ((earned * 365) / tvl) * 100 : undefined;
+  const day = paid !== undefined ? Math.min(lpApr, paid) : lpApr;
+  if (lpApr7d === undefined) return { day };
+  const feePerDollar = earned !== undefined && volume ? earned / volume : tier !== undefined ? tier / 100 : undefined;
+  const paidWeek =
+    feePerDollar !== undefined && volumeWeek !== undefined && volumeWeek >= 0 ? (((feePerDollar * volumeWeek) / 7) * 365 * 100) / tvl : undefined;
+  return { day, week: paidWeek !== undefined ? Math.min(lpApr7d, paidWeek) : lpApr7d };
 }
 
 /** KyberSwap's details of one pool: for Uniswap V4 the parts of its key (fee, tick spacing, hook). */

@@ -27,8 +27,10 @@ import {
   fromLlama,
   isGamble,
   isSpike,
+  meanDistorted,
   poolTags,
   rankPools,
+  shownWindow,
   steadyApy,
   windowApy,
 } from '../pools.ts';
@@ -1064,7 +1066,11 @@ export class AppUi {
             'ohne Mindest-TVL (unter „Weitere Filter“ einstellbar). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
             'gestakte. Eine enge Range verdient ein Vielfaches davon, solange der Preis drin bleibt; die Live-APR deiner ' +
-            'eigenen Range siehst du in der Positionskarte. „1.000 $ → /Tag“: was 1.000 $ im Pool bei dieser APR am Tag verdienen.',
+            'eigenen Range siehst du in der Positionskarte. „1.000 $ → /Tag“: was 1.000 $ im Pool bei dieser APR am Tag verdienen. ' +
+            'Durchgestrichener Ø 30 Tage: mehr als doppelt so hoch wie die APR der letzten Tage (DefiLlama zählt auch Tage ' +
+            'mit fast leerem Pool und beendete Rewards voll mit); dann zählt die APR der letzten 7 Tage oder von heute, und ' +
+            'die Karte nennt den Zeitraum. Bei KyberSwap zählt, was die Gebühren eines Tages bezahlen (Gebühren × 365 / TVL): ' +
+            'KyberSwaps eigene APR ist bei jungen Pools oft ein Vielfaches davon.',
         ),
         h(
           'p',
@@ -1141,6 +1147,8 @@ export class AppUi {
     const favorite = this.hooks.poolFinder.isFavorite(pool.id);
     const tags = poolTags(pool);
     const apr = windowApy(pool, window);
+    // the card names the window of the number it shows: without a 30-day mean that counts, the 7 days or the day
+    const shown = shownWindow(pool, window);
     const feeLabel = pool.tickSpacing
       ? `CL${pool.tickSpacing}`
       : pool.fee !== undefined
@@ -1236,7 +1244,7 @@ export class AppUi {
           'div',
           { class: 'pool-apr' },
           h('strong', { class: 'good' }, percent(apr)),
-          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[window]}`),
+          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shown]}`),
         ),
       ),
       split,
@@ -1246,7 +1254,15 @@ export class AppUi {
         stat('TVL', compactUsd(pool.tvlUsd)),
         stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
         stat('1.000 $ → /Tag', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
-        stat('Ø 30 Tage', steady !== undefined ? percent(steady) : pool.days !== undefined ? `erst ${num(pool.days, 0)} T` : '–'),
+        meanDistorted(pool)
+          ? h(
+              'div',
+              { class: 'pool-stat mean-off' },
+              h('span', { class: 'pool-stat-label' }, 'Ø 30 Tage'),
+              // DefiLlama's mean far above the last days: shown, but it does not count (see meanDistorted)
+              h('strong', { 'aria-label': `${percent(pool.apyMean30d!)}, verzerrt, zählt nicht` }, h('s', {}, percent(pool.apyMean30d!))),
+            )
+          : stat('Ø 30 Tage', steady !== undefined ? percent(steady) : pool.days !== undefined ? `erst ${num(pool.days, 0)} T` : '–'),
         stat('Gebühren/Tag', compactUsd(feesPerDay(pool))),
         stat('Volumen/TVL', pool.volumeUsd1d && pool.tvlUsd ? `${num(pool.volumeUsd1d / pool.tvlUsd, 2)}×` : '–'),
       ),
@@ -1312,7 +1328,7 @@ export class AppUi {
     if (!state.pools.length) return null;
     const rows = (Object.keys(CATEGORY_NAMES) as PoolCategory[]).map((category) => {
       const best = rankPools(state.pools, { group: category, minTvlUsd: 250_000, sort: 'apy30' })[0];
-      const steady = best ? (steadyApy(best) ?? best.apy) : undefined;
+      const steady = best ? comparableApy(best) : undefined;
       return h(
         'button',
         {

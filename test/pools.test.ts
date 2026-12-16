@@ -13,10 +13,12 @@ import {
   findPool,
   finderPools,
   isSpike,
+  meanDistorted,
   keepBest,
   poolKeyOf,
   poolTags,
   rankPools,
+  shownWindow,
   steadyApy,
   tokensOf,
   windowApy,
@@ -134,6 +136,45 @@ test('30-day mean only with enough history, spikes are marked', () => {
   assert.equal(isSpike(young!), false, 'ohne Verlauf kein Ausschlag');
 });
 
+test('a 30-day mean far above the last days does not count: the APR of the last days is shown and named', () => {
+  // Blackhole AUSD/USDC as DefiLlama listed it: 2.89 % now, a mean of 15,787 % from days the pool held next to nothing
+  const [distorted, ended, fits, noWeek] = finderPools([
+    base({ pool: 'ausd', apy: 2.89378, apyBase: 0, apyReward: 2.89378, apyBase7d: 0, apyMean30d: 15786.69552, count: 286 }),
+    // rewards that ended: 5 % now and over the week, 80 % in the mean
+    base({ pool: 'ended', apy: 5, apyBase: 5, apyReward: 0, apyBase7d: 5, apyMean30d: 80 }),
+    // a mean up to twice the last days (plus 10 points) still counts
+    base({ pool: 'fits', apy: 20, apyBase: 20, apyBase7d: 22, apyMean30d: 54 }),
+    base({ pool: 'noweek', apy: 3, apyMean30d: 40 }),
+  ]);
+  assert.equal(meanDistorted(distorted!), true);
+  assert.equal(steadyApy(distorted!), undefined);
+  assert.equal(windowApy(distorted!, '30d'), 2.89378, 'die APR der letzten 7 Tage');
+  assert.equal(shownWindow(distorted!, '30d'), '7d', 'die Karte nennt „APR 7 T“');
+  assert.equal(comparableApy(distorted!), 2.89378);
+  assert.ok(dailyPer1000(distorted!, '30d') < 0.1, 'nicht 411 $ am Tag');
+  assert.equal(isSpike(distorted!), false);
+  assert.equal(meanDistorted(ended!), true);
+  assert.equal(windowApy(ended!, '30d'), 5);
+  assert.equal(meanDistorted(fits!), false);
+  assert.equal(windowApy(fits!, '30d'), 54);
+  assert.equal(shownWindow(fits!, '30d'), '30d');
+  assert.equal(meanDistorted(noWeek!), true);
+  assert.equal(windowApy(noWeek!, '30d'), 3);
+  assert.equal(shownWindow(noWeek!, '30d'), '24h', 'ohne 7-Tage-Wert die APR von heute');
+  // sorted by the 30-day APR, the distorted mean no longer puts the pool first
+  assert.deepEqual(
+    rankPools([distorted!, ended!, fits!, noWeek!], { group: 'all', window: '30d' }).map((pool) => pool.id),
+    ['fits', 'ended', 'noweek', 'ausd'],
+  );
+  assert.deepEqual(
+    rankPools([distorted!, ended!, fits!, noWeek!], { group: 'all', sort: 'apy30' }).map((pool) => pool.id),
+    ['fits', 'ended', 'noweek', 'ausd'],
+  );
+  // a young pool has no mean that counts, so none that is distorted
+  const [young] = finderPools([base({ pool: 'young', count: 3, apy: 2, apyMean30d: 900 })]);
+  assert.equal(meanDistorted(young!), false);
+});
+
 test('ranking per group, filter and search; the kept list covers every filter', () => {
   const list: YieldPool[] = [
     base({ pool: 'a', symbol: 'cbBTC-USDC', apy: 40, apyMean30d: 10, apyBase: 2, tvlUsd: 200_000, volumeUsd1d: 10 }),
@@ -249,6 +290,11 @@ test('APR over 24 h, 7 days or 30 days; earnings of 1,000 $ a day', () => {
   assert.ok(Math.abs(dailyPer1000(pool!, '24h') - (400 / 365) * (1_000_000 / 1_001_000)) < 1e-9);
   const [noWeek] = finderPools([base({ apy: 40 })]);
   assert.equal(windowApy(noWeek!, '7d'), 40, 'without 7-day data: the APR now');
+  assert.equal(shownWindow(noWeek!, '7d'), '24h');
+  assert.equal(shownWindow(noWeek!, '30d'), '24h');
+  assert.equal(shownWindow(pool!, '7d'), '7d');
+  assert.equal(shownWindow(pool!, '30d'), '30d');
+  assert.equal(shownWindow(pool!, undefined), '24h');
 });
 
 test('search by token address, SushiSwap V3 for the bot, chain ids for logos everywhere', () => {

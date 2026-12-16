@@ -163,7 +163,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.15.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.15.1.apk).
+   [Conan Money herunterladen (aero-bot-1.15.2.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.15.2.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -384,6 +384,22 @@ nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
 ### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0 und 1.14.0)
+
+**Neu in 1.15.2 (APR korrigiert):**
+
+- **KyberSwap Earn:** KyberSwaps eigene APR ist bei jungen oder kleinen Pools, vor allem bei Uniswap V4, oft ein
+  Vielfaches dessen, was die Gebühren bezahlen (gemessen: das 6- bis 600-Fache). Die App rechnet die Gebühren-APR
+  jetzt aus den Gebühren eines Tages (Gebühren × 365 / TVL) und für 7 Tage aus dem Volumen der Woche und nimmt den
+  kleineren Wert. Beispiel: Ein Pool mit 12 Tsd. $ TVL und 20 $ Gebühren am Tag hat etwa 60 % APR, nicht 24.480 %.
+- **Verzerrter 30-Tage-Schnitt:** DefiLlama rechnet den Schnitt über alle Tage gleich, auch über Tage mit fast
+  leerem Pool und über Rewards, die längst beendet sind. Liegt der Schnitt mehr als doppelt so hoch wie die APR der
+  letzten Tage (und mindestens 10 Punkte darüber), zählt er nicht: Die Karte zeigt ihn durchgestrichen, und „APR über
+  30 T“, „Ø 30 Tage“ als Sortierung und „je 1.000 $ am Tag“ nehmen die APR der letzten 7 Tage bzw. von heute. Die
+  Karte nennt dann den Zeitraum (z. B. „APR 7 T“). Beispiel: Blackhole AUSD/USDC zeigte 15.787 % (Schnitt), heute
+  zahlt der Pool knapp 3 % (blackhole.xyz zeigt 2,5 %).
+- **Aero geprüft:** Die Reward-APR der Aero-Pools auf Base stimmt mit der Messung an der Chain überein (AERO der
+  letzten 24 h laut Voter, Preis, TVL des Pools). Unterschiede bis etwa ein Viertel kommen vom TVL, den DefiLlama zu
+  einem anderen Zeitpunkt liest.
 
 **Neu in 1.14.1:**
 

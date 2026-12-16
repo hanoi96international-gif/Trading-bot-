@@ -3129,6 +3129,12 @@ button.sort-direction .icon-svg {
   color: var(--good);
 }
 
+/* a 30-day mean that does not count (far above the last days): shown struck through */
+.pool-stat.mean-off strong {
+  color: var(--muted);
+  font-weight: 500;
+}
+
 .pool-tags {
   gap: 5px;
 }

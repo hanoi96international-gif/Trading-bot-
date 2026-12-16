@@ -323,7 +323,8 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
         pool('btc-uni', 'Arbitrum', 'uniswap-v3', 'WBTC-WETH', 22, 18, 40_000_000),
         { ...pool('eth-aero', 'Base', 'aero-slipstream', 'WETH-USDC', 55, 48, 30_000_000), underlyingTokens: local, poolMeta: 'CL100 - dynamic fee' },
         { ...pool('eth-aero-50', 'Base', 'aero-slipstream', 'WETH-USDC', 84, 75, 20_000_000), underlyingTokens: local, poolMeta: 'CL50 - dynamic fee' },
-        pool('xrp', 'BSC', 'pancakeswap-amm-v3', 'XRP-USDT', 12, 9, 900_000),
+        // its 30-day mean (80 %) is far above the last days (12 %): distorted, it does not count
+        pool('xrp', 'BSC', 'pancakeswap-amm-v3', 'XRP-USDT', 12, 80, 900_000),
         pool('eur', 'Base', 'aero-slipstream', 'EURC-USDC', 9, 8, 3_000_000),
         pool('usd', 'Ethereum', 'curve-dex', 'USDC-USDT', 3, 4, 200_000_000),
         // an old Aerodrome pool (other contracts): the bot cannot deposit there, so the finder does not show it
@@ -1187,6 +1188,13 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   // APR over 30 days: the average instead of the last day
   await finder.locator('.segmented.windows').getByRole('button', { name: '30 T' }).click();
   await until('Ø 30 Tage', async () => (await rows.first().locator('.pool-apr').innerText()).includes('APR 30 T'), 10);
+  // a distorted mean: struck through, the card shows the APR of the day and says so
+  const xrpCard = rows.filter({ hasText: 'XRP/USDT' });
+  assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), '12 % APR 24 h');
+  assert.equal(await xrpCard.locator('.pool-stat.mean-off s').innerText(), '80 %');
+  assert.equal(await xrpCard.locator('.pool-stat.mean-off strong').getAttribute('aria-label'), '80 %, verzerrt, zählt nicht');
+  await xrpCard.scrollIntoViewIfNeeded();
+  await shot('13b-pool-mittel-verzerrt');
   await finder.locator('.segmented.windows').getByRole('button', { name: '24 h' }).click();
   await finder.getByRole('button', { name: 'Stables' }).click();
   await until('Stables', async () => (await finder.innerText()).includes('EURC/USDC') && (await rows.count()) === 1, 10);

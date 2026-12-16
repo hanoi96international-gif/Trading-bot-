@@ -19,7 +19,8 @@ const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fi
 
 test('KyberSwap Earn: pools of the bot DEXes on app chains, native ETH as address 0, rewards apart from the fees', () => {
   const pools = parseKyberPools(fixture('kyber-earn-pools.json'));
-  // not: PancakeSwap Infinity (no bot DEX), a pool on Monad (no app chain), an absurd APR (630,166 %)
+  // not: PancakeSwap Infinity (no bot DEX), a pool on Monad (no app chain), an absurd APR (630,166 %, the fees of a
+  // day say the same)
   assert.deepEqual(
     pools.map((pool) => `${pool.bot}@${pool.chain}`),
     ['uniswap-v3@Base', 'uniswap-v4@Robinhood Chain', 'pancake-v3@BSC', 'uniswap-v4@BSC', 'uniswap-v3@Ethereum'],
@@ -33,6 +34,15 @@ test('KyberSwap Earn: pools of the bot DEXes on app chains, native ETH as addres
   assert.deepEqual(base!.sources, ['kyberswap']);
   assert.ok(isGamble(base!) && poolTags(base!).includes('gamble'));
   assert.deepEqual(v4!.tokens, [ZERO, '0x972b4d288f0ab603fa3c952ffb22b03712cfcd62'], 'natives ETH bleibt Adresse 0 (V4)');
+  // KyberSwap's APR of the young V4 pool (1,410 %) is six times what its fees pay: 80 $ of a day on 12,810 $
+  assert.ok(Math.abs(v4!.apy - (80.00876891 * 365 * 100) / 12810) < 1e-9, 'Gebühren eines Tages × 365 / TVL');
+  assert.equal(v4!.apyBase, v4!.apy);
+  // the week: 1 % of the 8,000 $ volume of the 7 days, a seventh of it a day
+  assert.ok(Math.abs(v4!.apyBase7d! - ((0.01 * 8000.87689105) / 7) * 365 * 100 / 12810) < 1e-6);
+  assert.equal(isGamble(v4!), false);
+  // where KyberSwap's APR fits the fees, it stays (also its 7 days)
+  assert.equal(base!.apy, 5191.122438614838);
+  assert.equal(base!.apyBase7d, 359.29904693958355);
   assert.equal(pancake!.project, 'pancakeswap-amm-v3');
   assert.equal(pancake!.dex, 'PancakeSwap V3');
   // a fee of 93 %: listed by KyberSwap, but no pool for the bot
@@ -155,9 +165,10 @@ test('merge: DefiLlama first, others matched by address or pair and fee, Merkl r
   const byApr = rankPools(merged, { group: 'all', sort: 'apy' });
   assert.equal(byApr[0]!.pair, 'WETH/BASECAT');
   assert.equal(rankPools(merged, { group: 'all', sort: 'apy', ascending: true })[0]!.pair, 'WETH/PUFETH');
+  // not ETH/Up: its 1,410 % at KyberSwap are 228 % of fees
   assert.deepEqual(
     rankPools(merged, { group: 'all', tag: 'gamble', sort: 'apy' }).map((pool) => pool.pair),
-    ['WETH/BASECAT', 'USDT/BR', 'ETH/Up'],
+    ['WETH/BASECAT', 'USDT/BR'],
   );
   // a pool KyberSwap and Merkl both name (same address): one entry
   const again = mergePools([], [kyber, merkl.map((pool) => ({ ...pool, address: kyber[0]!.address, id: kyber[0]!.id, chainId: '8453' }))]);

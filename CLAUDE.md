@@ -29,10 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, Version 1.15.1)
+## Stand und offene Punkte (16.12.2026, Version 1.15.2)
 
-**1.15.1** (versionCode 33) ist das aktuelle Release auf `main`: Dollarwerte im Swap und klarere Beträge der Bots
-(Abschnitt „Release 1.15.1“ unten). Davor **1.15.0** (versionCode 32, Reiter **Bots**), 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Abschnitt „Release 1.14.0“), 1.13.0
+**1.15.2** (versionCode 34) ist das aktuelle Release auf `main`: APR im Pool-Finder korrigiert (Abschnitt
+„Release 1.15.2“ unten). Davor 1.15.1 (versionCode 33, Dollarwerte im Swap und klarere Beträge der Bots, Abschnitt
+„Release 1.15.1“), **1.15.0** (versionCode 32, Reiter **Bots**), 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Abschnitt „Release 1.14.0“), 1.13.0
 (versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
 **Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
 Der Keystore lag nur im Scratchpad der Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
@@ -43,7 +44,62 @@ er zusammengeführt. **Vor einem Release `git branch -r` prüfen:** `for b in $(
 origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Bekannt und **bewusst nicht** übernommen
 (alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
 `claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
-Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.1.
+Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2.
+
+### Release 1.15.2 (APR im Pool-Finder)
+
+Auftrag (zwei Screenshots: blackhole.xyz zeigt für CL1-AUSD/USDC „APR 2.5%“, der Pool-Finder der App für denselben
+Pool 15.787 % und für einen jungen ETH-Pool auf Uniswap V4 auf Base, Quelle KyberSwap, 24.480 %): „Das passt doch
+nicht wirklich“.
+
+Ursachen:
+- **KyberSwap Earn:** `lpApr`/`apr` ist bei jungen oder kleinen Pools, vor allem Uniswap V4, um das 6- bis 600-Fache
+  überhöht. Beispiel: TVL 12.752 $ und `earnFee` 75,7 $ am Tag ergeben 216 % aus Gebühren, KyberSwap meldet 111.558 %.
+  Die Launchpad-V4-Pools auf Base haben alle dieselbe Liquidität (3,876e22). Auf Ethereum ist `lpApr` ≈ 0,75 ×
+  `earnFee` × 365 / TVL (Protokollgebühr). Auf L2s ist `earnFee` schon netto: ≈ 0,833 × Volumen × Gebühr bei Uniswap,
+  0,68 bei PancakeSwap.
+- **DefiLlama `apyMean30d`** ist ein ungewichteter Schnitt der Tage. Tage mit fast leerem Pool und beendete Rewards
+  zählen voll. AUSD/USDC: Schnitt 15.786,7 %, heute 2,89 % (nur Rewards, `apyBase7d` 0).
+
+Änderungen:
+- `kyberFeeApr` (`pool-sources.ts`):
+  - Tag = min(`lpApr`, `earnFee` × 365 / TVL).
+  - Woche = min(`allApr7d` − Reward, Gebühr je Dollar Volumen × `volume7d` / 7 × 365 / TVL). Die Gebühr je Dollar
+    ist `earnFee` / `volume1d`, sonst `feeTier`.
+  - `apy` = Tag + Reward, `apyBase7d` = Woche.
+- `meanDistorted` (`pools.ts`): Der Schnitt zählt nicht, wenn er über `MEAN_FACTOR` (2) × max(`apy`, `apyBase7d` +
+  `apyReward`) + `MEAN_MARGIN` (10) liegt; `steadyApy` ist dann undefined.
+- `shownWindow(pool, window)`: 30 Tage nur mit gültigem Schnitt, sonst 7 Tage (mit `apyBase7d`) oder 24 h. Danach
+  richten sich `windowApy`, die Sortierung `apy30` (`comparableApy`), `dailyPer1000` und die besten Pools.
+- Karte: Die Beschriftung nennt den gezeigten Zeitraum („APR 7 T“). Ein verzerrter Ø 30 Tage steht durchgestrichen da
+  (`.pool-stat.mean-off`, `<s>`, aria-label „…, verzerrt, zählt nicht“). Erklärt unter „Wie die APR zu lesen ist“.
+- Fixture `kyber-earn-pools.json`: Der künstliche Pool `0x1111…` hat jetzt `earnFee` 140.321,5. Seine Gebühren sind
+  so absurd wie seine APR, er bleibt ausgeschlossen.
+
+Live geprüft (nur lesen, Skripte danach gelöscht):
+- Mit dem neuen Code: AUSD/USDC 2,89 % (Zeitraum 7 T); 151 von 2.580 Pools mit Schnitt gelten als verzerrt. Oben in
+  der Liste stehen jetzt echte hohe Gebühren-APR kleiner Meme-Pools (z. B. auf BSC); der Standard hat keinen TVL-Filter.
+- **Aero auf Base on-chain** über echte 24 h. Gerechnet wie DefiLlamas Adapter `aero-slipstream` (Quelltext über
+  raw.githubusercontent.com; die GitHub-API ist für fremde Repos gesperrt): AERO aus der Differenz von
+  `voter.projectedCumulativeRewardShare(gauge)` × (1 − Referral) × Preis × 365 / TVL. Neue Gauges haben kein
+  `rewardRate()`.
+  - USDC/cbBTC CL50: 124,6 %, DefiLlama 123,6 %.
+  - O/USDC CL200: 1.363 %, DefiLlama 1.367 %.
+  - WETH/USDC CL50/CL100 und AERO/USDC liegen 20–30 % über DefiLlama. DefiLlama nimmt einen älteren TVL, die AERO je
+    Tag stimmen.
+- Merkl stimmt mit den anderen Quellen überein. GeckoTerminal rechnet Volumen × Gebühr / TVL.
+- **Base hat jetzt 0,2-s-Blöcke**: 43.200 Blöcke sind 2,4 h, 24 h sind 432.000 Blöcke. Der Rebalancer rechnet mit
+  echten Blockzeiten (`stakeTiming`). Betroffen ist nur die V4-Positionssuche über Logs (`LOG_SPANS`): Sie deckt auf
+  Base weniger Tage ab, der Hinweis „nur die letzten Tage“ stimmt weiter.
+- Nicht prüfbar: Blackhole, Pharaoh und Thena on-chain (kein RPC für Avalanche und BSC in der Sandbox).
+- Auffällig, nicht geändert: DefiLlama zeigt für viele Uniswap-V3-Pools auf OP Mainnet `apy` 0 (24 h), aber 7 Tage > 0.
+
+**Tests für 1.15.2 (alle grün):**
+- `npm test` (229) und `tsc`.
+- `npm run test:app`: 102 ✔, „3272 in 507 Multicall3-Anfragen“. Neuer Screenshot `13b-pool-mittel-verzerrt`: Der
+  XRP-Pool mit Schnitt 80 % zeigt „12 % APR 24 h“.
+- `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert, Zertifikat geprüft.
+- e2e nicht erneut (nur Pool-Finder geändert). Nicht am Gerät geprüft.
 
 ### Release 1.15.1 (Dollarwerte im Swap, Beträge der Bots)
 
@@ -94,7 +150,7 @@ gezahlt wird?“ Antwort: in der Währung bei „Zahlen mit“.
   dessen Preis frühere Szenarien verschoben haben, und ohne Arbitrage gleicht ihn niemand an. Der Test prüft deshalb
   nur einen Bereich.
 
-### Als Nächstes (Auftrag vom 16.12.2026, nach 1.15.1)
+### Als Nächstes (Auftrag vom 16.12.2026, nach 1.15.2)
 
 „Der Bot-Bereich muss detaillierter dargestellt werden, mit Erklärung, was der Bot tut“, „Funktionieren denn alle
 Bots?“, „Stimmen die APR im Bereich Pools alle?“ Geplant als 1.16.0:
@@ -105,11 +161,8 @@ Bots?“, „Stimmen die APR im Bereich Pools alle?“ Geplant als 1.16.0:
      Schritt.
 2. Gas-Wächter, Stop-Loss, Trailing-Stop und Kauf-Limit in den App-Test aufnehmen. Bisher sind sie nur in Unit-Tests
    geprüft.
-3. APR im Pool-Finder live prüfen:
-   - die Quellen gegeneinander vergleichen,
-   - die Zuordnung in `mergePools` prüfen,
-   - die Einheiten prüfen,
-   - die Gebühren einiger Base-Pools on-chain messen.
+3. ~~APR im Pool-Finder live prüfen~~: erledigt mit 1.15.2 (siehe dort). Offen bleibt die Prüfung on-chain für
+   Avalanche und BSC (Blackhole, Pharaoh, Thena); dafür braucht die Umgebung deren RPCs.
 
 ### Release 1.15.0 (Bots)
 
@@ -171,7 +224,7 @@ Nicht erneut gelaufen: `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v
 hat nur den lesenden Helfer `walletTokens` dazubekommen, Trader und DEX-Adapter sind unverändert). Nicht am Gerät
 geprüft.
 
-### Offen nach 1.15.0 (gilt weiter nach 1.15.1)
+### Offen nach 1.15.0 (gilt weiter nach 1.15.2)
 
 1. **Am Handy prüfen** (nur der Nutzer): Reiter Bots (Leiste mit acht Reitern), einen Sparplan erst im Testmodus,
    dann mit kleinem Betrag automatisch; „Vorher fragen“ mit Benachrichtigung; Zins-Optimierer mit einem kleinen Betrag;
@@ -1411,6 +1464,8 @@ Release:
 - **Texte im Reiter Bots:** Zwischen Zahl und „$“/„%“ steht ein geschütztes Leerzeichen (`glueUnits`). Regexe im
   App-Test, die Text aus dem DOM lesen, brauchen `\s\$` statt ` \$`; Benachrichtigungen und gespeicherte Texte haben
   normale Leerzeichen.
+- **APR aus den Quellen:** `lpApr`/`apr` von KyberSwap Earn nie direkt übernehmen (`kyberFeeApr` deckelt mit den
+  Gebühren eines Tages), DefiLlamas `apyMean30d` nur über `steadyApy`/`windowApy` lesen (`meanDistorted`).
 - **Bots und Beträge:** Getippte Beträge der Bots immer über `normalizeAmount` (bots.ts) speichern und lesen; `parseAmount`
   aus `trader.ts` liest „1.000“ als 1.
 - **Optik prüfen ohne ganzen Test:** `node scripts/preview-css.mjs <screenshot-name>` (siehe Release 1.14.0).

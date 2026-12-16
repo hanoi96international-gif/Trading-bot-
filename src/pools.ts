@@ -25,6 +25,12 @@ export const GAMBLE_APY = 300;
 export const MAX_FEE = 30_000;
 /** With less history than this (days), the 30-day mean says little. */
 export const MIN_DAYS_FOR_MEAN = 7;
+/**
+ * The 30-day mean counts only up to this many times the APR of the last days, plus MEAN_MARGIN points (the mirror of
+ * isSpike: a mean that far above the last days is distorted or out of date, see meanDistorted).
+ */
+export const MEAN_FACTOR = 2;
+export const MEAN_MARGIN = 10;
 
 /** One entry of the yields list, only the fields the finder uses (Yields.java keeps just these). */
 export interface YieldPool {
@@ -432,10 +438,27 @@ export function fromLlama(pool: FinderPool): boolean {
   return !pool.sources || pool.sources[0] === 'defillama';
 }
 
-/** The 30-day mean, if there is enough history for it to mean something. */
+/** The APR of the last days: the higher of the APR now and that of the last 7 days (fees of 7 days, rewards now). */
+function recentApy(pool: FinderPool): number {
+  return Math.max(pool.apy, pool.apyBase7d !== undefined ? pool.apyBase7d + (pool.apyReward ?? 0) : 0);
+}
+
+/**
+ * DefiLlama's 30-day mean does not fit the last days: more than MEAN_FACTOR times the APR now and of the last 7 days
+ * (plus MEAN_MARGIN points). The mean counts every day the same, also the days a pool held next to nothing (a day at
+ * 25,000 % on 100 $ weighs more than a month at 3 % on 19,000 $), and rewards that have ended since. The APR of the
+ * last days is the better guess then; the mean is left out (shown struck through).
+ */
+export function meanDistorted(pool: FinderPool): boolean {
+  if (pool.apyMean30d === undefined || (pool.days !== undefined && pool.days < MIN_DAYS_FOR_MEAN)) return false;
+  return pool.apyMean30d > MEAN_FACTOR * recentApy(pool) + MEAN_MARGIN;
+}
+
+/** The 30-day mean, if there is enough history for it to mean something and it fits the last days. */
 export function steadyApy(pool: FinderPool): number | undefined {
   if (pool.apyMean30d === undefined) return undefined;
   if (pool.days !== undefined && pool.days < MIN_DAYS_FOR_MEAN) return undefined;
+  if (meanDistorted(pool)) return undefined;
   return pool.apyMean30d;
 }
 
@@ -450,11 +473,26 @@ export type ApyWindow = '24h' | '7d' | '30d';
 
 export const WINDOW_NAMES: Record<ApyWindow, string> = { '24h': '24 h', '7d': '7 T', '30d': '30 T' };
 
-/** The APR over a window, as far as DefiLlama has it (otherwise the APR now). */
+/**
+ * The window whose APR a pool shows for the one asked for: the 30-day mean where it counts (steadyApy), else the 7 days
+ * where a source has them, else the APR now. The card names the window shown, not the one asked for.
+ */
+export function shownWindow(pool: FinderPool, window: ApyWindow | undefined): ApyWindow {
+  if (window === '30d' && steadyApy(pool) !== undefined) return '30d';
+  if ((window === '30d' || window === '7d') && pool.apyBase7d !== undefined) return '7d';
+  return '24h';
+}
+
+/** The APR over a window, as far as the sources have it (see shownWindow). */
 export function windowApy(pool: FinderPool, window: ApyWindow | undefined): number {
-  if (window === '30d') return steadyApy(pool) ?? pool.apy;
-  if (window === '7d' && pool.apyBase7d !== undefined) return pool.apyBase7d + (pool.apyReward ?? 0);
-  return pool.apy;
+  switch (shownWindow(pool, window)) {
+    case '30d':
+      return steadyApy(pool)!;
+    case '7d':
+      return pool.apyBase7d! + (pool.apyReward ?? 0);
+    default:
+      return pool.apy;
+  }
 }
 
 /**
@@ -552,7 +590,7 @@ function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindo
     case 'tvl':
       return pool.tvlUsd;
     case 'apy30':
-      return steadyApy(pool) ?? pool.apy;
+      return comparableApy(pool);
     case 'fees':
       return pool.apyBase ?? 0;
     case 'earn':
@@ -637,9 +675,9 @@ export interface PoolRef {
   tickSpacing?: number;
 }
 
-/** APR for comparing pools: the 30-day mean where there is enough history, else the APR now. */
+/** APR for comparing pools: the 30-day mean where it counts, else that of the last 7 days, else the APR now. */
 export function comparableApy(pool: FinderPool): number {
-  return steadyApy(pool) ?? pool.apy;
+  return windowApy(pool, '30d');
 }
 
 /**
