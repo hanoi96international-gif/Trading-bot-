@@ -62,6 +62,8 @@ const GAS = { wrap: 60_000n, approve: 70_000n, swap: 260_000n, unwrap: 60_000n, 
  * DEX's router, at Uniswap V4 through the UniversalRouter; an approval, wrapping and unwrapping the gas coin.
  */
 const TYPICAL_GAS = { direct: 150_000n, directV4: 180_000n, aggregator: 250_000n, approve: 46_000n, wrap: 45_000n, unwrap: 40_000n };
+/** Tokens tried between two direct pools (the wrapped gas coin and stablecoins): each costs the quotes of two pools. */
+const MAX_BETWEEN = 5;
 /** Gas coin kept back when ETH is used for a trade: the following steps still need gas. */
 const RESERVE_STEPS = 6n;
 export const DEFAULT_SLIPPAGE = 0.5;
@@ -623,7 +625,12 @@ export class Trader {
    */
   private async bestTwoStep(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth?: string): Promise<TwoStep | undefined> {
     const exclude = new Set([getAddress(tokenIn), getAddress(tokenOut)]);
-    const between = [...new Set([...(weth ? [getAddress(weth)] : []), ...knownStables(chainId).slice(0, 2)])].filter((address) => !exclude.has(address));
+    // the oracle's stablecoins: the chain's known ones and those it learned from the wallet (test chains)
+    const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
+    const stables = oracle?.stableAddresses?.() ?? knownStables(chainId);
+    const between = [...new Set([...(weth ? [getAddress(weth)] : []), ...stables.map((address) => getAddress(address))])]
+      .filter((address) => !exclude.has(address))
+      .slice(0, MAX_BETWEEN);
     const tries = await Promise.all(
       between.map(async (mid) => {
         const first = await this.bestQuote(chainId, tokenIn, mid, amountIn);

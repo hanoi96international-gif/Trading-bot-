@@ -513,7 +513,7 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
     provider: () => provider,
     requireEngine: () => ({ address: user.address, sendLock: () => lock, signerOn: () => user }),
     fees: async () => ({ tip: 1_000_000n, maxFee: 5_000_000_000n }),
-    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined }),
+    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined, stableAddresses: () => [usdcAddress] }),
     token: async (_chain: string, address: string) => {
       const token = new Contract(address, ERC20_ABI, provider);
       return { symbol: (await token.symbol()) as string, decimals: Number(await token.decimals()) };
@@ -580,6 +580,25 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
   const createdB = await trader.create(createB, progress);
   assert.ok((await positionOf(BigInt(createdB.tokenId))).liquidity > 0n);
   ok(`V5: App tauscht ETH ↔ USDC direkt im V4-Pool und legt Positionen an (#${created.tokenId} ETH/USDC, #${createdB.tokenId} USDC/TKN)`);
+
+  // ETH -> TKN: no pool of the pair, so in two steps through USDC (pool A, then pool B), the minimum checked again
+  // before the second step (the chain without an aggregator, like Robinhood Chain)
+  const twoStep = await trader.prepareSwap({ chainId: '8453', amount: '0,05', tokenOut: otherAddress });
+  assert.equal(twoStep.via, 'pool');
+  assert.equal(twoStep.next?.mid.address, usdcAddress, 'über USDC');
+  assert.equal(twoStep.pool, poolIdOf(keyA));
+  assert.equal(twoStep.next?.pool, poolIdOf(keyB));
+  assert.ok(twoStep.lines.some((line) => line.includes('in zwei Schritten über USDC')), twoStep.lines.join('\n'));
+  const tknBefore = await balanceOf(otherAddress, user.address);
+  const usdcMid = await balanceOf(usdcAddress, user.address);
+  // (the position above left its rest as WETH: only what the swap adds counts)
+  const wethMid = await balanceOf(wethAddress, user.address);
+  const viaUsdc = await trader.swap(twoStep, progress);
+  assert.equal((await balanceOf(otherAddress, user.address)) - tknBefore, viaUsdc.received);
+  assert.ok(viaUsdc.received >= twoStep.minOut, 'mindestens der angezeigte Betrag');
+  assert.equal(await balanceOf(usdcAddress, user.address), usdcMid, 'kein USDC bleibt liegen');
+  assert.equal(await balanceOf(wethAddress, user.address), wethMid, 'kein WETH bleibt liegen');
+  ok(`V5: ETH → USDC → TKN in zwei Schritten (${(Number(viaUsdc.received) / 1e18).toFixed(4)} TKN für 0,05 ETH)`);
 
   // a position the app could take over: the bot reads it like any other
   const lines: string[] = [];

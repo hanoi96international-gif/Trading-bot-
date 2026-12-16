@@ -180,6 +180,11 @@ export class PriceOracle {
     return this.stables.has(getAddress(address));
   }
 
+  /** The dollar stablecoins the oracle prices with: the chain's known ones, then those learned (test chains). */
+  stableAddresses(): string[] {
+    return [...this.stables];
+  }
+
   /**
    * Dollar price of one whole token, undefined if no pool leads to a stablecoin. The pools of all stablecoins are
    * asked together (the provider batches the reads); the first stablecoin with a pool gives the price. A price

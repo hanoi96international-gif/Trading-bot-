@@ -528,29 +528,55 @@ Balancer, Camelot …):
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
-### ETF: tokenisierte ETFs, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0)
+### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0)
 
-Token, die einen ETF, Gold, Silber oder einen Rohstoff abbilden, auf den Chains der App. **Einen MSCI World mit
-nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind Fälschungen). Am
-nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne USA (MSCI EAFE:
-IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+Token, die einen ETF, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains der App.
+**Einen MSCI World mit nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind
+Fälschungen). Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne
+USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
 
-- **Quellen:** Der Katalog (379 Token) stammt aus CoinGecko (Kategorien tokenisierte ETFs und ETPs, Gold, Silber,
-  Rohstoffe, Uran; die Fonds der Emittenten Ondo, xStocks, Robinhood und bStocks) mit Adressen je Chain. Kurse,
-  Liquidität und der größte Pool jedes Tokens kommen live von **GeckoTerminal** (nicht nur DefiLlama; die meisten
-  dieser Pools stehen dort gar nicht). Die App fragt nacheinander mit Pausen (GeckoTerminal erlaubt ohne Schlüssel
-  nur wenige Abfragen in der Minute) und hält die Daten eine Stunde.
-- **Auswahl:** Gruppen Welt, USA, Länder, Branchen, Anleihen, Krypto, Edelmetalle, Rohstoffe; Chips „Handelbar“
-  (Standard: mindestens 10 Tsd. $ Liquidität auf einer Chain), Edelmetalle, S&P 500; Chain, Emittent, Suche (auch
-  nach Ticker, Emittent oder Adresse), Sortierung nach Liquidität, Volumen, Marktwert oder Name.
-- **Karte:** Kurs, Liquidität, Volumen, Marktwert, Emittent, welchem Fonds er folgt, die Chains mit ihrem größten
-  Pool (Link zu GeckoTerminal) und zugeklappt, was der Token beim Emittenten ist (Deckung, wer kaufen darf,
-  Rücknahme).
+**Neu in 1.17.0:**
+
+- **Pools mit Ertrag:** Jede Karte zeigt die bis zu drei besten Pools des Tokens mit ihrer APR, in die der Bot
+  einzahlen kann (ab 10 Tsd. $ TVL, ohne Gambles; die APR kommt aus dem Pool-Finder, Ø 30 Tage, wo es ihn gibt), mit
+  **„Im Bot anlegen“** und „Zum Pool“. Ein Paar mit Stablecoin ist markiert. Einzahlen geht auch **nur mit dem
+  ETF-Token**: Die App tauscht den passenden Teil in den anderen Token des Pools. Beispiele vom 16.12.2026: SPY/USDG
+  auf Aero (Robinhood Chain) gut 80 % (fast nur AERO, gestaked), GLD/USDG und USO/USDG auf Uniswap V3. **Einseitiges
+  Staking mit Zins gibt es für ETF- und Gold-Token nicht:** Aave, Morpho (auch für QQQ und SPY auf der Robinhood
+  Chain), Fluid und Compound nehmen sie nur als Sicherheit, ohne Zins (DefiLlama).
+- Chip **„Mit Ertrag“** (nur Token mit einem solchen Pool) und Sortierung nach **APR**.
+- **Krypto-Körbe** (eigene Gruppe und Chip): Index-Token, deren Vertrag den Korb selbst hält. Der Inhalt steht auf der
+  Karte, gelesen aus dem Vertrag (Stand des Katalogs), z. B. **LCAP** (CF Large Cap, Base): BTC 39 %, ETH 21 %, XRP
+  14 %, HYPE 13 %, SOL 9 %, DOGE 2 %; **CMC20** (CoinMarketCap 20, BNB Chain): BTC 70 %, ETH 13 %, BNB 4,5 %, XRP
+  3,7 % …; dazu DPI, BED und MVI von Index Coop. Die Suche findet einen Korb auch über seine Bestandteile („XRP“,
+  „HYPE“). Körbe aus Aktien-Token (MAG7, KI-Infrastruktur, Robotik …) stehen unter USA bzw. Branchen.
+- **Europa** (eigene Gruppe): ETFs auf Europa (DAX, MSCI Deutschland, Frankreich, Großbritannien, Euro Stoxx 50,
+  FTSE Europe) und die **UCITS**-Token von Backed (bCSPX = iShares Core S&P 500 UCITS, Anleihen in Euro und Dollar).
+  Auf den Chains der App haben sie gerade keine nennenswerte Liquidität (gehandelt vor allem auf Solana und beim
+  Emittenten); ohne den Chip „Handelbar“ sind sie zu sehen.
+- **Fonds:** Auswahl nach dem Anbieter des ETFs (iShares, SPDR, Vanguard, Invesco, 21Shares, Global X …), neben dem
+  **Emittenten** des Tokens (Ondo, xStocks, Robinhood …). Denselben ETF gibt es oft von mehreren Emittenten.
+- **ARKB heißt jetzt TBIT:** 21Shares hat den Bitcoin-ETF zum 15.12.2026 umbenannt („21Shares Bitcoin ETF“); die
+  Suche findet beide Ticker.
+
+- **Quellen:** Der Katalog (437 Token) stammt aus CoinGecko (Kategorien tokenisierte ETFs, ETPs und geschlossene
+  Fonds, Gold, Silber, Rohstoffe, Uran, Index-Token; die Fonds der Emittenten Ondo, xStocks, Robinhood, bStocks,
+  Anchored, Reality, Dinari, Backpack, WisdomTree und Superstate) mit Adressen je Chain, die Liquidität vom Stand des
+  Katalogs von DexScreener. Kurse, Liquidität und der größte Pool jedes Tokens kommen in der App live von
+  **GeckoTerminal**. Die App fragt nacheinander mit Pausen (GeckoTerminal erlaubt ohne Schlüssel nur wenige Abfragen
+  in der Minute) und hält die Daten eine Stunde.
+- **Auswahl:** Gruppen Welt, USA, Europa, Länder, Branchen, Anleihen, Krypto-ETFs, Krypto-Körbe, Edelmetalle,
+  Rohstoffe; Chips „Handelbar“ (Standard: mindestens 10 Tsd. $ Liquidität auf einer Chain), „Mit Ertrag“,
+  Krypto-Körbe, Edelmetalle, S&P 500; Chain, Fonds, Emittent, Suche (auch nach Ticker, Anbieter, Emittent,
+  Bestandteil eines Korbs oder Adresse), Sortierung nach Liquidität, APR, Volumen, Marktwert oder Name.
+- **Karte:** Kurs, Liquidität, Volumen, Marktwert, Emittent, welchem Fonds er folgt (oder „Korb“), Anbieter, der
+  Korb, die Chains mit ihrem größten Pool (Link zu GeckoTerminal), die Pools mit Ertrag und zugeklappt, was der Token
+  beim Emittenten ist (Deckung, wer kaufen darf, Rücknahme).
 - **Kaufen** öffnet den Swap mit dem Token als Ziel und dem größten Guthaben auf seiner Chain zum Bezahlen (der
-  beste Weg wird wie immer gewählt). Ohne Guthaben auf der Chain zeigt die App den Weg über die Bridge. **Pools**
-  öffnet den Pool-Finder mit den Pools dieses Tokens.
-- Gerade liquide sind z. B. PAXG (Ethereum, Base), XAUt (Ethereum, BSC), DGLD, SPY, QQQ, GLD, SLV, USO und SGOV auf
-  der Robinhood Chain, QQQB, SPYB und FXIon auf BSC.
+  beste Weg wird wie immer gewählt, auf der Robinhood Chain auch über USDG oder WETH). Ohne Guthaben auf der Chain
+  zeigt die App den Weg über die Bridge. **Pools** öffnet den Pool-Finder mit allen Pools dieses Tokens.
+- Gerade liquide sind z. B. PAXG und XAUt (Ethereum), SPY, QQQ, GLD, USO, SLV und SGOV auf der Robinhood Chain, QQQB,
+  SPYB, FXIon und CMC20 auf BNB Chain, LCAP auf Base.
 
 **Was du wissen solltest:** Ein tokenisierter ETF ist kein Anteil am ETF, sondern eine Forderung gegen den
 Emittenten (Emittentenrisiko). Am DEX kann der Kurs vom ETF abweichen, vor allem außerhalb der Börsenzeiten und bei
@@ -845,7 +871,13 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   erst nach **„Jetzt senden“** und Fingerabdruck/PIN wird signiert. Im Verlauf steht jede Überweisung mit Hash.
 - **Tauschen** (ab 1.7.0, ab 1.14.0 im Reiter „Swap“ wie bei KyberSwap): Oben „Du zahlst“ mit Betrag, Token und
   Chain (antippen wählt einen anderen Token der Wallet), Guthaben und „Max“, darunter „Du bekommst“ mit dem
-  Ziel-Token (Liste der Chain oder eigene Adresse). Schon beim Tippen fragt die App den Kurs ab und zeigt, was
+  Ziel-Token. **Ab 1.17.0** öffnet ein Tippen darauf die **Token-Auswahl mit Suche**: zuerst die Token deiner Wallet,
+  dann die bekannten Token der Chain nach Art (Stablecoins, Krypto, Aktien, ETFs und Fonds, Edelmetalle, Rohstoffe)
+  mit Logo und Liquidität; die Suche findet Symbol, Name, Emittent oder Adresse. Die Liste umfasst die 500 größten
+  Coins, Dollar- und Euro-Stablecoins und die Aktien-, ETF- und Gold-Token der Emittenten, jeweils nur an der
+  Adresse, die CoinGecko für sie nennt (Token gleichen Namens an anderen Adressen sind Fälschungen), und nur mit
+  Liquidität an DEXen. Auf der Robinhood Chain sind das z. B. NVDA, AAPL, HOOD, TSLA, META, GOOGL, AMZN, MSFT, SPY und
+  QQQ. Eine eigene Adresse geht weiter über die Suche. Gekaufte Token zeigt die Wallet danach im Guthaben. Schon beim Tippen fragt die App den Kurs ab und zeigt, was
   herauskommt (ab 1.15.1 auch in Dollar, dahinter der Unterschied zum Einsatz in Prozent: Poolgebühr und
   Preiswirkung), was mindestens herauskommt (auch in Dollar), den Kurs, das geschätzte Gas, den besten Weg und alle
   verglichenen Wege mit ihrem Gas. Gewählt wird der Weg, der **nach Abzug des Gases** am meisten bringt; bringt ein
@@ -860,7 +892,11 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   KyberSwap, richtige Token und Betrag, diese Wallet als Empfänger, keine Gebühr an Dritte, Mindestbetrag nicht
   kleiner als angezeigt. Freigegeben wird nur der getauschte Betrag. Gibt der Tausch weniger als das Minimum,
   bricht die Chain ihn ab. KyberSwap gibt es auf Ethereum, OP Mainnet, BNB Chain, Unichain, Polygon, Base, Arbitrum
-  und Avalanche; sonst und ohne Antwort tauscht die App direkt im Pool.
+  und Avalanche; sonst und ohne Antwort tauscht die App direkt im Pool. **Ab 1.17.0** tauscht sie dort, wo es keinen
+  Aggregator gibt (Robinhood Chain), auch in **zwei Schritten** über WETH oder einen Stablecoin, z. B. ETH → USDG →
+  NVDA, jeweils im besten Pool von Aero, Uniswap V3 oder V4. Das sind zwei Transaktionen. Der zweite Schritt geht
+  nur raus, wenn er das bestätigte Minimum noch bringt; sonst bleibt der Zwischen-Token im Wallet, und die App sagt
+  es.
 - **Logos** (ab 1.7.1): Token (ETH, USDC, USDT, DAI, EURC, cbBTC, WBTC, AERO, CAKE, UNI, OP, ARB, XRP und weitere),
   Chains (Base, Ethereum, Arbitrum, OP Mainnet, Ink, Robinhood Chain, Arc und die übrigen Chains des Pool-Finders) und
   DEXe (Aero, Uniswap, PancakeSwap …) stehen in der Wallet (mit kleinem Chain-Logo am Token), bei den Positionen, im
@@ -1323,10 +1359,18 @@ und den Positions-Schutz (erst Testmodus, dann Auflösen) durch. Auflösen ist i
 
 ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sortierung, Zuordnung über die Adresse
 `rwaTokenAt`, Abfragen bei GeckoTerminal `rwaLiveUrls`/`parseRwaLive`), `src/rwa-data.ts` (Katalog, erzeugt mit
-`NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs <cache-ordner>` aus CoinGecko und GeckoTerminal; ohne Cache etwa
-30 Minuten wegen der Abfragegrenzen), `src/app/rwa-market.ts` (Live-Daten, gedrosselt, 1 h gespeichert; seine Pools
-gehen über `parseGeckoTopPools` in den Pool-Finder) und `src/app/rwa-ui.ts` (`EtfView`). Tests:
-`test/rwa.test.ts` mit einer echten Antwort von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`).
+`NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs <cache-ordner>` aus CoinGecko, DexScreener und den Verträgen der
+Index-Token: `totalAssets()` der Reserve-Folios, `getComponents()` der Sets von Index Coop; CoinGecko braucht
+Pausen, ein Lauf ohne Cache dauert etwa 20 Minuten), `src/app/rwa-market.ts` (Live-Daten, gedrosselt, 1 h
+gespeichert; seine Pools gehen über `parseGeckoTopPools` in den Pool-Finder) und `src/app/rwa-ui.ts` (`EtfView`; die
+Pools mit Ertrag kommen über `PoolFinder.poolsWith` und `earningPools` in `src/pools.ts`). Tests: `test/rwa.test.ts`
+mit einer echten Antwort von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`).
+
+Token-Liste des Swaps (ab 1.17.0): `src/token-list.ts` (`listedTokens`, `listedToken`, `searchListed`) und
+`src/token-list-data.ts`, erzeugt mit `NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs <cache-ordner>` aus CoinGecko
+(Coins, Kategorien, Adressen, Logos), DexScreener (Liquidität, `scripts/dexscreener.mjs`, etwa 300 Abfragen in der
+Minute) und den Verträgen (Nachkommastellen, wo die Umgebung ein RPC hat; sonst liest die App sie). Der Weg über einen
+Zwischen-Token ist `bestTwoStep` im Trader (`SwapPlan.next`).
 
 Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für die Seiten der DEXe (aero.xyz, app.uniswap.org,
 pancake.xyz, www.sushi.com, QuickSwap, Camelot, Pharaoh, Blackhole, Thena) und DefiLlama. Vor jeder Seite setzt

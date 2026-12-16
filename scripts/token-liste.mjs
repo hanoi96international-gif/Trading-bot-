@@ -201,7 +201,14 @@ for (const entry of candidates.values()) byChain.set(entry.chain.chainId, [...(b
 const market = new Map();
 for (const [chainId, addresses] of byChain) {
   const directOnly = DIRECT_ONLY_CHAINS.has(chainId);
-  const tokens = await dexscreenerTokens(cached, chainId, addresses, directOnly ? appDex : undefined, Math.min(...Object.values(MIN_LIQUIDITY)) / 5);
+  const tokens = await dexscreenerTokens(
+    cached,
+    chainId,
+    addresses,
+    directOnly ? appDex : undefined,
+    Math.min(...Object.values(MIN_LIQUIDITY)) / 5,
+    Math.max(...Object.values(MIN_LIQUIDITY)),
+  );
   for (const [address, token] of tokens) {
     market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: directOnly ? token.directLiquidity : token.liquidity });
   }

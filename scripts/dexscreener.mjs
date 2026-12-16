@@ -27,10 +27,11 @@ const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 
  * Liquidity of tokens on one chain: per address (small letters) the sum over its pools, the volume of a day, the price
  * of a pool where it is the base token, and its symbol and name as the contract writes them. `direct` keeps only pools
  * of DEXes the app swaps in itself (chains without an aggregator): it gets DexScreener's DEX id and labels ("v3").
- * Tokens whose pool of the first pass has less than `minFirstUsd` are not asked for further. `cached(name, url,
- * waitMs)` is the script's cache of answers.
+ * Tokens whose pool of the first pass has less than `minFirstUsd` are not asked for further; without `direct`, those
+ * with `enoughUsd` in that pool neither (its numbers stand for the token). `cached(name, url, waitMs)` is the script's
+ * cache of answers.
  */
-export async function dexscreenerTokens(cached, chainId, addresses, direct, minFirstUsd = 0) {
+export async function dexscreenerTokens(cached, chainId, addresses, direct, minFirstUsd = 0, enoughUsd = Infinity) {
   const chain = DEXSCREENER_CHAINS[chainId];
   const out = new Map();
   if (!chain) return out;
@@ -43,13 +44,30 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
     for (const pair of Array.isArray(pairs) ? pairs : []) {
       for (const side of [pair.baseToken, pair.quoteToken]) {
         const address = side?.address?.toLowerCase();
-        if (address && part.includes(address)) traded.set(address, Math.max(traded.get(address) ?? 0, Number(pair.liquidity?.usd) || 0));
+        if (!address || !part.includes(address)) continue;
+        const liquidity = Number(pair.liquidity?.usd) || 0;
+        if (liquidity < (traded.get(address)?.liquidity ?? -1)) continue;
+        traded.set(address, { liquidity, symbol: side.symbol, name: side.name, volume: Number(pair.volume?.h24) || 0, base: side === pair.baseToken, price: Number(pair.priceUsd) || undefined });
       }
     }
   }
-  // second pass: every pool of each traded token (from `minFirstUsd` in the pool of the first pass on)
+  // second pass: every pool of each traded token (from `minFirstUsd` in the pool of the first pass on); without
+  // `direct`, a token whose first pool alone has `enoughUsd` keeps that pool's numbers (a lower bound)
   for (const address of unique) {
-    if (!traded.has(address) || traded.get(address) < minFirstUsd) continue;
+    const first = traded.get(address);
+    if (!first || first.liquidity < minFirstUsd) continue;
+    if (!direct && first.liquidity >= enoughUsd) {
+      out.set(address, {
+        symbol: first.symbol,
+        name: first.name,
+        liquidity: first.liquidity,
+        directLiquidity: 0,
+        volume: first.volume,
+        price: first.base ? first.price : undefined,
+        top: undefined,
+      });
+      continue;
+    }
     const pairs = await cached(`ds-pairs-${chain}-${address}.json`, `https://api.dexscreener.com/token-pairs/v1/${chain}/${address}`, PAUSE_MS);
     const token = { symbol: undefined, name: undefined, liquidity: 0, directLiquidity: 0, volume: 0, price: undefined, top: undefined };
     for (const pair of Array.isArray(pairs) ? pairs : []) {
