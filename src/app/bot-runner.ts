@@ -44,6 +44,7 @@ import {
   limitProblem,
   meanPrice,
   nextSchedule,
+  normalizeAmount,
   orderNote,
   parseState,
   percentText,
@@ -500,11 +501,13 @@ export class BotRunner {
       state.note = `Nächster Kauf ${whenText(state.nextAt, now)}.`;
       return;
     }
+    // "Jetzt prüfen" before the planned turn is an extra run: the turn stays where it is
+    const early = state.nextAt !== undefined && state.nextAt > now;
     // the schedule keeps the time of this turn, also when a proposal is confirmed later or lapses
     state.nextAt ??= now;
     const { chainId } = bot;
     const advance = () => {
-      state.nextAt = nextSchedule(state.nextAt ?? now, bot.everyHours, now);
+      if (!early) state.nextAt = nextSchedule(state.nextAt ?? now, bot.everyHours, now);
     };
     const [inMeta, outMeta, priceIn, priceOut] = await Promise.all([
       this.meta(chainId, bot.tokenIn),
@@ -525,7 +528,7 @@ export class BotRunner {
         return;
       }
     }
-    let amount = parseAmount(bot.amount, inMeta.decimals);
+    let amount = parseAmount(normalizeAmount(bot.amount), inMeta.decimals);
     const factor = bot.dipBoost && priceOut !== undefined ? dipFactor(priceOut, meanPrice(state, now)) : 1;
     if (factor !== 1) amount = (amount * BigInt(Math.round(factor * 100))) / 100n;
     if (priceIn !== undefined && ctx.mode !== 'test') {
@@ -601,7 +604,7 @@ export class BotRunner {
     if (state.orderLeft === undefined) {
       const amount = sell
         ? ((await this.spendable(chainId, meta)) * BigInt(Math.round(bot.sellPercent * 100))) / 10_000n
-        : parseAmount(bot.buyAmount, quoteMeta.decimals);
+        : parseAmount(normalizeAmount(bot.buyAmount), quoteMeta.decimals);
       state.orderLeft = amount.toString();
       state.orderTotal = state.orderLeft;
       this.log(bot, 'info', `ausgelöst (${why}): ${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol}.`);
@@ -753,7 +756,7 @@ export class BotRunner {
     const skip = (state.skip ??= {});
     for (const [id, until] of Object.entries(skip)) if (until <= now) delete skip[id];
     // what lies idle in the wallet, and in the vault the bot parks in
-    const keep = bot.keep.trim() ? parseAmount(bot.keep, meta.decimals) : 0n;
+    const keep = bot.keep.trim() ? parseAmount(normalizeAmount(bot.keep), meta.decimals) : 0n;
     const spendable = await this.spendable(chainId, meta);
     const idle = spendable > keep ? spendable - keep : 0n;
     let parked: VaultInfo | undefined;
@@ -906,6 +909,8 @@ export class BotRunner {
       state.note ??= `Nächste Ernte ${whenText(state.nextAt, now)}.`;
       return;
     }
+    // "Jetzt prüfen" before the planned turn is an extra run: the turn stays where it is
+    const early = state.nextAt !== undefined && state.nextAt > now;
     state.nextAt ??= now;
     const requester = this.hooks.requester;
     if (!requester) throw new BotError('Diese Version der App kann Merkl nicht abfragen. Bitte die App aktualisieren.');
@@ -984,7 +989,7 @@ export class BotRunner {
     }
     if (notes.length) state.note = notes.join(' · ');
     // a chain that waits (rebalance, Merkl's update) is asked again soon, else at the next turn
-    state.nextAt = busy ? now + 5 * 60_000 : nextSchedule(state.nextAt ?? now, bot.everyHours, now);
+    state.nextAt = busy ? now + 5 * 60_000 : early ? state.nextAt : nextSchedule(state.nextAt ?? now, bot.everyHours, now);
   }
 
   /**
@@ -1306,7 +1311,8 @@ export class BotRunner {
     switch (bot.kind) {
       case 'dca':
       case 'harvest':
-        state.nextAt = nextSchedule(state.nextAt ?? now, bot.everyHours, now);
+        // a proposal of "Jetzt prüfen" before the planned turn leaves that turn as it is
+        if (state.nextAt === undefined || state.nextAt <= now) state.nextAt = nextSchedule(state.nextAt ?? now, bot.everyHours, now);
         break;
       case 'order':
         // nothing of it was sent yet: it starts over (the condition must hold twice again, the amount anew)

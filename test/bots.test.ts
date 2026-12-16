@@ -10,6 +10,8 @@ import {
   type OrderBot,
   type VaultChoice,
   YIELD_BETTER_FOR_MS,
+  amountInput,
+  amountLabel,
   backoffMs,
   botSummary,
   checkBot,
@@ -24,6 +26,7 @@ import {
   loadBots,
   meanPrice,
   nextSchedule,
+  normalizeAmount,
   orderNote,
   parseState,
   recordAction,
@@ -112,6 +115,9 @@ test('bots: settings are checked before they are saved', () => {
   const yieldBot = { ...dca(), kind: 'yield' as const, token: USDC, keep: '', minAdvantage: 1, minTvlUsd: 1e6, withRewards: false };
   checkBot(yieldBot);
   checkBot({ ...yieldBot, keep: '100,5' });
+  checkBot({ ...yieldBot, keep: '45.403' });
+  checkBot(dca({ amount: '1.234,5' }));
+  throwsSetting(dca({ amount: '1,000,000' }), /Betrag je Kauf/);
   throwsSetting({ ...yieldBot, token: 'native' }, /geparkt/);
   throwsSetting({ ...yieldBot, keep: 'viel' }, /im Wallet bleibt/);
 });
@@ -284,11 +290,28 @@ test('bots: saved bots and states are read leniently', () => {
   assert.equal(dayKey(NOON), '2026-12-16');
 });
 
+test('bots: amounts typed in German are read as in the rest of the app', () => {
+  // a dot before exactly three digits groups thousands: "45.403" to keep in the wallet is 45403, not 45.4
+  assert.deepEqual(
+    ['45.403', '1.000.000', '1.234,5', '1234,5', '0,5', '0.5', '12.5', '0.500', '1 000', '100'].map(normalizeAmount),
+    ['45403', '1000000', '1234.5', '1234.5', '0.5', '0.5', '12.5', '0.500', '1000', '100'],
+  );
+  assert.equal(normalizeAmount('1,000,000'), '1,000,000', 'ambiguous: left for checkBot to refuse');
+  assert.deepEqual(['45403', '1234.5', '0.001', '1000000'].map(amountLabel), ['45.403', '1.234,5', '0,001', '1.000.000']);
+  assert.equal(amountLabel('viel'), 'viel');
+  assert.deepEqual(['45403', '1234.5', ''].map(amountInput), ['45403', '1234,5', '']);
+});
+
 test('bots: texts of the cards', () => {
   assert.equal(botSummary(dca()), '50 USDC → WETH täglich');
   assert.equal(botSummary(dca({ maxPriceUsd: 3500, dipBoost: true, everyHours: 168 })), '50 USDC → WETH wöchentlich, nur bis 3.500,00 $, mehr bei Rücksetzern');
   assert.equal(botSummary(order()), 'Verkauft 50 % der WETH in USDC, sobald WETH 4.000,00 $ erreicht');
   assert.equal(botSummary(order({ type: 'alarm-below', priceUsd: 0.00123 })), 'Meldet, wenn WETH unter 0,00123 $ fällt');
+  const yieldBot = { ...dca(), kind: 'yield' as const, token: USDC, keep: '45403', minAdvantage: 1, minTvlUsd: 1e6, withRewards: false };
+  assert.equal(botSummary(yieldBot), 'Parkt USDC im besten Vault, 45.403 USDC bleiben im Wallet');
+  assert.equal(botSummary({ ...yieldBot, keep: '' }), 'Parkt USDC im besten Vault');
+  assert.equal(botSummary(dca({ amount: '1500.25' })), '1.500,25 USDC → WETH täglich');
+  assert.equal(botSummary(order({ type: 'limit-buy', buyAmount: '2500' })), 'Kauft WETH für 2.500 USDC, sobald WETH höchstens 4.000,00 $ kostet');
   assert.equal(tokenLabel({}, WETH), '0x4200…0006');
   assert.equal(tokenLabel({}, 'native'), 'Gas-Coin');
   assert.deepEqual([1, 4, 24, 72, 168].map(everyText), ['stündlich', 'alle 4 Stunden', 'täglich', 'alle 3 Tage', 'wöchentlich']);

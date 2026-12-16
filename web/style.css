@@ -2006,7 +2006,8 @@ details[open] > summary::after {
 
 .tabbar button {
   position: relative;
-  flex: 1;
+  /* the width follows the label: "Übersicht" and "Positionen" need more room than "DEXe" or "Bots" */
+  flex: 1 1 auto;
   max-width: 120px;
   display: flex;
   flex-direction: column;
@@ -2067,9 +2068,17 @@ details[open] > summary::after {
 }
 
 @media (max-width: 340px) {
+  .tab-icon {
+    width: 32px;
+  }
+
   .tab-label {
     font-size: 8.5px;
     letter-spacing: -0.1px;
+  }
+
+  .tab-dot {
+    right: calc(50% - 18px);
   }
 }
 

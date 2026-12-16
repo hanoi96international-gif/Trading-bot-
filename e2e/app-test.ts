@@ -8,13 +8,16 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  AbiCoder,
   Contract,
   Interface,
   JsonRpcProvider,
   MaxUint256,
   type Signer,
   Wallet,
+  formatUnits,
   getAddress,
+  keccak256,
   parseUnits,
   verifyMessage,
 } from 'ethers';
@@ -220,6 +223,10 @@ await moveTo(base);
 }
 await mine(5, 180);
 
+// Merkl's Distributor for the harvest bot (a mock with the real proof check; the test sets the root of its tree)
+const merkl = await deploy(d.deployer, 'Mocks', [], {}, 'MockMerklDistributor');
+const merklAddress = await merkl.getAddress();
+
 // ------------------------------------------------------------------ the app in Chromium
 const contracts = JSON.stringify({
   positionManager: npmAddress,
@@ -227,6 +234,7 @@ const contracts = JSON.stringify({
   quoter: await d.quoter.getAddress(),
   swapPriorityFeeGwei: 0,
   rewardToken: await d.aero.getAddress(),
+  merklDistributor: merklAddress,
   // a position that looks gone leaves the app after a few seconds here (3 minutes in the app)
   endingConfirmSeconds: 4,
 });
@@ -482,6 +490,9 @@ await context.exposeFunction('__nodePost', async (url: string, body: string) => 
 // approval and the deposit really go out on anvil (the deposit contract has no code there), the status says arrived
 const apiCalls: { method: string; url: string; body: string }[] = [];
 const usdcAddress = await d.usdc.getAddress();
+const wethAddress = await d.weth.getAddress();
+/** Merkl's reward of the wallet (the harvest bot): set by the test with the root of the Distributor's tree. */
+let merklReward: { amount: bigint; proofs: string[]; root: string } | undefined;
 const RELAY_USER = '03508bb71268bba25ecacc8f620e01866650532c';
 const RELAY_USDC = '833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const RELAY_DEPOSIT = '0x4cD00E387622C35bDDB9b4c962C136462338BC31';
@@ -533,6 +544,30 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       apyReward: 10 + 10 * Math.sin(n / 9),
     }));
     return { status: 200, body: JSON.stringify({ status: 'success', data }) };
+  }
+  if (url.startsWith('https://api.merkl.xyz/v4/users/')) {
+    // Merkl's rewards of the wallet, in the format of Merkl's API (claimed stays 0: the API lags behind a claim)
+    const reward = merklReward;
+    const data = reward
+      ? [
+          {
+            chain: { id: 8453, name: 'Base' },
+            rewards: [
+              {
+                root: reward.root,
+                recipient: bot.address,
+                amount: reward.amount.toString(),
+                claimed: '0',
+                pending: '0',
+                proofs: reward.proofs,
+                distributionChainId: 8453,
+                token: { chainId: 8453, address: wethAddress, decimals: 18, symbol: 'WETH', price: 3000 },
+              },
+            ],
+          },
+        ]
+      : [];
+    return { status: 200, body: JSON.stringify(data) };
   }
   return { status: 503, body: '{"message":"Test: kein Netz"}' };
 });
@@ -1933,6 +1968,215 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
 }
 
+// ================================================================== bots
+console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernte-Bot, Not-Aus ===');
+{
+  type SavedBot = { id: string; kind: string; mode: string; type?: string; enabled: boolean };
+  type SavedState = { history?: { text: string; test?: boolean; ok: boolean }[]; done?: boolean; note?: string; pending?: unknown; vault?: { address: string } };
+  const authCount = async (title: string) => ((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === title).length;
+  const notes = async () => (await page.evaluate(() => (window as any).__notifications)) as string[];
+  const savedBots = async () => (JSON.parse((await storage()).einstellungen!).bots ?? []) as SavedBot[];
+  const botState = async (id: string) => JSON.parse((await storage())[`bot/${id}`] ?? '{}') as SavedState;
+  const history = async (id: string) => ((await botState(id)).history ?? []).map((entry) => `${entry.test ? 'Test|' : ''}${entry.ok ? 'ok' : 'nein'}|${entry.text}`);
+  const card = (id: string) => page.locator(`section.bots-card[data-id="${id}"]`);
+  const balance = async (token: Contract) => (await token.balanceOf(bot.address)) as bigint;
+  const status = page.locator('section.bots-status');
+  /** The form of a new bot, once its token lists are loaded. */
+  const newBot = async (name: string, select?: string) => {
+    await page.getByRole('button', { name: `${name} anlegen`, exact: true }).click();
+    const form = page.locator('.dialog', { hasText: `${name} anlegen` });
+    await form.waitFor();
+    if (select) await until(`Token im Formular ${name}`, async () => !(await form.getByLabel(select, { exact: true }).locator('option').allInnerTexts()).includes('Lade Token …'), 30);
+    return form;
+  };
+  /** The bot added last (the list in the settings). */
+  const added = async (count: number) => {
+    await until(`${count} Bots angelegt`, async () => (await savedBots()).length === count, 10);
+    return (await savedBots()).at(-1)!;
+  };
+
+  await gotoTab('Bots');
+  await status.waitFor();
+  assert.ok((await status.innerText()).includes('Noch kein Bot angelegt'), await status.innerText());
+  assert.equal(await page.locator('button.bots-template').count(), 5, 'fünf Vorlagen');
+  await shot('30-bots-leer');
+  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), fünf Vorlagen');
+
+  // savings plan 100 USDC -> WETH: new bots start in test mode, they work everything out and send nothing
+  const usdcStart = await balance(d.usdc);
+  const wethStart = await balance(d.weth);
+  let dialog = await newBot('Sparplan', 'Zahlen mit');
+  await dialog.getByLabel('Zahlen mit', { exact: true }).selectOption({ label: 'USDC' });
+  await dialog.getByLabel('Kaufen', { exact: true }).selectOption({ label: 'WETH' });
+  await dialog.getByLabel('Betrag je Kauf').fill('100');
+  await shot('31-sparplan-anlegen');
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const dca = await added(1);
+  assert.equal(dca.mode, 'test', 'neuer Bot im Testmodus');
+  const dcaCard = card(dca.id);
+  await dcaCard.waitFor();
+  assert.ok((await dcaCard.innerText()).includes('100 USDC → WETH täglich'), await dcaCard.innerText());
+  // the bots run after each pass of the position bots; "Jetzt prüfen" runs one at once
+  await dcaCard.getByRole('button', { name: 'Jetzt prüfen' }).click();
+  await until('Test des Sparplans', async () => (await history(dca.id)).some((line) => /^Test\|ok\|Test: 100 USDC → WETH$/.test(line)), 60);
+  assert.equal(await balance(d.usdc), usdcStart, 'im Testmodus nichts getauscht');
+  assert.equal(await balance(d.weth), wethStart);
+  await dcaCard.locator('summary', { hasText: 'Verlauf' }).click();
+  await until('Verlauf auf der Karte', async () => /Test: 100 USDC → WETH[\s\S]*Test, nichts gesendet/.test(await dcaCard.innerText()), 10);
+  await shot('32-sparplan-test');
+  ok('Sparplan im Testmodus: rechnet 100 USDC → WETH mit echtem Kurs durch, im Verlauf „Test, nichts gesendet“, kein Tausch');
+
+  // automatic: confirmed once with fingerprint/PIN, then the next pass buys for real (one purchase, the next tomorrow)
+  await dcaCard.getByRole('button', { name: 'Bearbeiten' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Sparplan bearbeiten' });
+  await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await until('Automatik gespeichert', async () => (await savedBots())[0]?.mode === 'auto', 10);
+  assert.equal(await authCount('Bot automatisch handeln lassen'), 1, 'Automatik mit Fingerabdruck/PIN bestätigt');
+  await until('Sparplan kauft', async () => (await balance(d.weth)) > wethStart, 90);
+  assert.equal(usdcStart - (await balance(d.usdc)), usdc('100'), 'genau 100 USDC ausgegeben');
+  const bought = Number(formatUnits((await balance(d.weth)) - wethStart, 18));
+  assert.ok(bought > 0.01 && bought < 0.1, `etwa 0,03 WETH für 100 USDC: ${bought}`);
+  await until('Kauf auf der Karte', async () => /Gekauft: [\d,.]+ WETH für 100 USDC/.test(await dcaCard.innerText()), 30);
+  assert.ok((await notes()).some((note) => /^Sparplan · Base: 100 USDC → [\d,.]+ WETH/.test(note)), 'Meldung nach dem Kauf');
+  assert.ok(/Sparplan/.test((await storage()).walletHistory ?? ''), 'Kauf im Verlauf der Wallet');
+  await sleep(6000); // a few more passes: no second purchase today
+  assert.equal(usdcStart - (await balance(d.usdc)), usdc('100'), 'nur ein Kauf');
+  await until('nächster Kauf auf der Karte', async () => /Nächster Kauf morgen \d\d:\d\d/.test(await dcaCard.innerText()), 10);
+  assert.ok(!/nächste Prüfung/.test(await dcaCard.innerText()), `Zeitpunkt nur einmal: ${await dcaCard.innerText()}`);
+  await shot('33-sparplan-gekauft');
+  ok(`Sparplan automatisch (einmal mit Fingerabdruck/PIN bestätigt): 100 USDC → ${bought.toFixed(5)} WETH im Pool, Meldung, Verlauf der Wallet, der nächste Kauf erst morgen`);
+
+  // price alarm: reports once when the condition held twice in a row (at least 10 s apart)
+  dialog = await newBot('Kurs-Order', 'Token');
+  await dialog.getByLabel('Art der Order').selectOption({ label: 'Preisalarm über' });
+  await dialog.getByLabel('Token', { exact: true }).selectOption({ label: 'WETH' });
+  await until('Kurs im Formular', async () => /Kurs jetzt: [\d.,]+\s\$/.test(await dialog.innerText()), 30);
+  assert.ok(await dialog.getByLabel('Gegen-Token', { exact: true }).isHidden(), 'ein Alarm braucht keinen Gegen-Token');
+  assert.ok(await dialog.getByLabel('Modus Testmodus').isHidden(), 'ein Alarm meldet nur: kein Modus');
+  await dialog.getByLabel('Auslösepreis in Dollar').fill('100');
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const alarm = await added(2);
+  await until('Preisalarm', async () => (await notes()).some((note) => /^Kurs-Order · Base: Preisalarm über: WETH kostet [\d.,]+ \$ \(über 100,00 \$\)\.$/.test(note)), 60);
+  await until('Alarm erledigt', async () => (await botState(alarm.id)).done === true, 10);
+  await until('Alarm auf der Karte', async () => /Ausgelöst .* bei [\d.,]+\s\$/.test(await card(alarm.id).innerText()), 10);
+  assert.ok(/Nur Meldung/.test(await card(alarm.id).innerText()) && !/Testmodus/.test(await card(alarm.id).innerText()), await card(alarm.id).innerText());
+  ok('Preisalarm: meldet sich einmal, wenn WETH über 100 $ liegt (zweimal hintereinander geprüft), dann erledigt');
+
+  // take-profit in the mode "ask": the bot proposes, the overview says so, the user confirms with fingerprint/PIN
+  dialog = await newBot('Kurs-Order', 'Token');
+  assert.equal(await dialog.getByLabel('Art der Order').inputValue(), 'take-profit');
+  await dialog.getByLabel('Token', { exact: true }).selectOption({ label: 'WETH' });
+  await dialog.getByLabel('Gegen-Token', { exact: true }).selectOption({ label: 'USDC' });
+  await dialog.getByLabel('Auslösepreis in Dollar').fill('100');
+  await dialog.getByLabel('Anteil in Prozent').fill('1');
+  await dialog.getByLabel('Höchstens je Aktion in Dollar').fill('5000');
+  await dialog.getByLabel('Höchstens am Tag in Dollar').fill('10000');
+  await dialog.getByRole('button', { name: 'Modus Vorher fragen' }).click();
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const takeProfit = await added(3);
+  assert.equal(takeProfit.mode, 'ask');
+  const proposals = page.locator('section.bots-proposals');
+  await until('Vorschlag', async () => (await proposals.count()) === 1, 60);
+  const proposalText = await proposals.innerText();
+  assert.ok(/Ein Vorschlag wartet[\s\S]*[\d,.]+ WETH → USDC verkaufen \(Gewinnmitnahme, Kurs [\d.,]+\s\$\)/.test(proposalText), proposalText);
+  assert.ok((await notes()).some((note) => note.startsWith('Kurs-Order · Base: Vorschlag: ')), 'Meldung mit dem Vorschlag');
+  await shot('34-bots-vorschlag');
+  await gotoTab('Übersicht');
+  const notice = page.locator('section.bots-notice');
+  await notice.waitFor();
+  assert.ok((await notice.innerText()).includes('Ein Bot wartet auf deine Bestätigung.'), await notice.innerText());
+  assert.equal(await page.locator('nav.tabbar [aria-label="Bots"] .tab-dot').count(), 1, 'Punkt am Reiter Bots');
+  await notice.getByRole('button', { name: 'Ansehen' }).click();
+  await page.locator('nav.tabbar [aria-selected="true"][aria-label="Bots"]').waitFor();
+  const usdcBeforeSale = await balance(d.usdc);
+  const wethBeforeSale = await balance(d.weth);
+  await proposals.getByRole('button', { name: 'Ausführen' }).click();
+  await until('Gewinnmitnahme verkauft', async () => (await balance(d.usdc)) > usdcBeforeSale, 90);
+  const sold = wethBeforeSale - (await balance(d.weth));
+  assert.ok(sold > 0n && sold <= wethBeforeSale / 100n + 1n, `höchstens 1 % der WETH verkauft: ${formatUnits(sold, 18)}`);
+  assert.equal(await authCount('Vorschlag ausführen'), 1, 'Vorschlag mit Fingerabdruck/PIN ausgeführt');
+  await until('Order erledigt', async () => (await botState(takeProfit.id)).done === true, 30);
+  await until('kein Vorschlag mehr', async () => (await proposals.count()) === 0, 10);
+  assert.equal(await page.locator('nav.tabbar [aria-label="Bots"] .tab-dot').count(), 0, 'kein Punkt mehr am Reiter');
+  ok(`Gewinnmitnahme „Vorher fragen“: Vorschlag mit Meldung, Hinweis auf der Übersicht und Punkt am Reiter, mit Fingerabdruck/PIN ausgeführt (${formatUnits(sold, 18)} WETH → USDC)`);
+
+  // yield optimizer: parks what lies idle in the best vault the app can deposit to (the finder's Morpho vault)
+  const sharesBefore = (await vault.balanceOf(bot.address)) as bigint;
+  const usdcIdle = await balance(d.usdc);
+  const keep = usdcIdle / 1_000_000n - 300n; // whole USDC: about 300 USDC lie idle
+  dialog = await newBot('Zins-Optimierer', 'Token');
+  // only tokens with a vault the app can deposit to on the chain
+  assert.deepEqual(await dialog.getByLabel('Token', { exact: true }).locator('option').allInnerTexts(), ['USDC']);
+  await until('Zahl der Vaults', async () => (await dialog.innerText()).includes('1 Vault im Vault-Finder'), 10);
+  await dialog.getByLabel('Bleibt im Wallet').fill(String(keep));
+  await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+  await shot('35-zins-optimierer');
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const yieldBot = await added(4);
+  assert.equal(await authCount('Bot automatisch handeln lassen'), 2, 'Automatik mit Fingerabdruck/PIN bestätigt');
+  await until('Zins-Optimierer parkt', async () => ((await vault.balanceOf(bot.address)) as bigint) > sharesBefore, 90);
+  const parked = usdcIdle - (await balance(d.usdc));
+  assert.ok(parked > 0n && parked <= usdcIdle - keep * 1_000_000n, `höchstens 300 USDC geparkt: ${formatUnits(parked, 6)}`);
+  assert.equal((await d.usdc.allowance(bot.address, vaultAddress)) as bigint, 0n, 'Freigabe nur für den Betrag');
+  await until('Vault auf der Karte', async () => (await card(yieldBot.id).innerText()).includes('Geparkt in Steakhouse USDC (Morpho)'), 30);
+  assert.equal(getAddress((await botState(yieldBot.id)).vault!.address), getAddress(vaultAddress));
+  assert.ok((await notes()).some((note) => /^Zins-Optimierer · Base: [\d.,]+ USDC in Steakhouse USDC geparkt \(Morpho, [\d,]+ %\)$/.test(note)), 'Meldung nach dem Parken');
+  assert.ok(/geparkt/.test((await storage()).walletHistory ?? ''), 'im Verlauf der Wallet');
+  ok(`Zins-Optimierer automatisch: ${formatUnits(parked, 6)} USDC (was über „Bleibt im Wallet“ liegt) in den Morpho-Vault des Vault-Finders, Freigabe nur für den Betrag`);
+
+  // harvest bot: Merkl's reward (0.05 WETH in the Distributor's tree) claimed with its proof, then swapped to USDC
+  const rewardAmount = weth('0.05');
+  const coder = AbiCoder.defaultAbiCoder();
+  const leaf = (user: string, token: string, amount: bigint) => keccak256(coder.encode(['address', 'address', 'uint256'], [user, token, amount]));
+  const ownLeaf = leaf(bot.address, wethAddress, rewardAmount);
+  const otherLeaf = leaf(trader.address, wethAddress, weth('1'));
+  const root = keccak256(coder.encode(['bytes32', 'bytes32'], BigInt(ownLeaf) < BigInt(otherLeaf) ? [ownLeaf, otherLeaf] : [otherLeaf, ownLeaf]));
+  await (await merkl.setRoot(root)).wait();
+  await (await d.weth.mint(merklAddress, weth('2'))).wait();
+  merklReward = { amount: rewardAmount, proofs: [otherLeaf], root };
+  dialog = await newBot('Ernte-Bot');
+  assert.equal(await dialog.getByRole('button', { name: 'Base', exact: true }).getAttribute('aria-pressed'), 'true', 'Chain der Positionen vorgewählt');
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const harvest = await added(5);
+  // test mode: Merkl is asked, the Distributor's root and the claim are checked, nothing is sent
+  await until('Test der Ernte', async () => (await history(harvest.id)).some((line) => /^Test\|ok\|Test: Merkl-Rewards auf Base abholen \(0,05 WETH, ≈ 150 \$\) und in einen Stablecoin tauschen$/.test(line)), 60);
+  assert.equal(((await merkl.claimed(bot.address, wethAddress)) as { amount: bigint }).amount, 0n, 'im Testmodus nicht abgeholt');
+  assert.ok(apiCalls.some((call) => call.url === `https://api.merkl.xyz/v4/users/${bot.address}/rewards?chainId=8453`), 'Merkl gefragt');
+  const wethBeforeHarvest = await balance(d.weth);
+  const usdcBeforeHarvest = await balance(d.usdc);
+  await card(harvest.id).getByRole('button', { name: 'Bearbeiten' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Ernte-Bot bearbeiten' });
+  await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await until('Rewards abgeholt', async () => ((await merkl.claimed(bot.address, wethAddress)) as { amount: bigint }).amount === rewardAmount, 90);
+  await until('Rewards getauscht', async () => (await history(harvest.id)).some((line) => /^ok\|0,05 WETH → [\d.,]+ USDC/.test(line)), 60);
+  assert.equal(await balance(d.weth), wethBeforeHarvest, 'nur die abgeholten WETH getauscht');
+  assert.ok((await balance(d.usdc)) > usdcBeforeHarvest, 'USDC aus den Rewards');
+  assert.ok(/Merkl-Rewards abgeholt \(0,05 WETH\)/.test((await storage()).walletHistory ?? ''), 'Abholen im Verlauf der Wallet');
+  assert.ok((await notes()).some((note) => note.startsWith('Ernte-Bot · Base: Merkl-Rewards abgeholt: 0,05 WETH')), 'Meldung nach dem Abholen');
+  // Merkl's API still says nothing was claimed: the Distributor's count prevents a second claim
+  await card(harvest.id).getByRole('button', { name: 'Jetzt prüfen' }).click();
+  await until('nichts mehr offen', async () => /Base: 0,00 \$ offen, holt ab 5,00 \$/.test((await botState(harvest.id)).note ?? ''), 30);
+  assert.equal(await balance(d.weth), wethBeforeHarvest, 'kein zweites Abholen');
+  ok('Ernte-Bot: Merkl-Rewards (0,05 WETH) erst im Testmodus geprüft, dann mit Beweis beim Distributor abgeholt und in USDC getauscht; kein zweites Abholen, obwohl Merkls API nachhinkt');
+
+  // emergency stop: one switch stops all bots; on again only with fingerprint/PIN
+  await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();
+  await until('Not-Aus', async () => (await status.innerText()).includes('Not-Aus ist an'), 10);
+  assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, true, 'Not-Aus gespeichert');
+  assert.ok(await dcaCard.getByRole('button', { name: 'Jetzt prüfen' }).isDisabled(), '„Jetzt prüfen“ gesperrt');
+  await shot('36-bots-not-aus');
+  await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();
+  await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
+  assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
+  assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
+  assert.ok((await status.innerText()).includes('5 von 5 Bots an'), await status.innerText());
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot('37-bots');
+  ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');
+}
+
 // ================================================================== key vault not readable at the start
 console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) ===');
 await page.evaluate(() => localStorage.setItem('__tresorKaputt', '1'));
@@ -1975,8 +2219,10 @@ assert.equal(saved.__tresor, undefined, 'Schlüssel gelöscht');
 assert.equal(saved[stateKey], undefined, 'Positionsdaten gelöscht');
 assert.equal(saved.walletHistory, undefined, 'Verlauf der Wallet gelöscht');
 assert.equal(saved.myVaults, undefined, '„Meine Vaults“ gelöscht');
+assert.ok(!Object.keys(saved).some((key) => key.startsWith('bot/')), 'Zustände der Bots gelöscht');
+assert.deepEqual(JSON.parse(saved.einstellungen ?? '{}').bots ?? [], [], 'Bots gelöscht');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), false, 'Hintergrunddienst aus');
-ok('Wallet entfernt: Schlüssel und Positionsdaten gelöscht, Hintergrunddienst aus');
+ok('Wallet entfernt: Schlüssel, Positionsdaten und Bots gelöscht, Hintergrunddienst aus');
 
 assert.ok(rpcCalls.batched > 0 && rpcCalls.inBatches > rpcCalls.batched * 2, `Multicall3 genutzt: ${JSON.stringify(rpcCalls)}`);
 ok(

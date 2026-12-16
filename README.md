@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0) sowie **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0) sowie **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -23,6 +23,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
+| Bots: Sparplan, Kurs-Orders, Gas-Wächter, Zins-Optimierer, Ernte-Bot (Merkl) | ja (ab 1.15.0) | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
 
 ## Was der Bot genau macht
@@ -192,7 +193,7 @@ Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Un
 ### Aufbau der App
 
 Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Conan Money“ (antippen
-überspringt das). Unten gibt es sieben Reiter:
+überspringt das). Unten gibt es acht Reiter (bis 1.14.1 sieben):
 
 | Reiter | Was dort steht |
 |---|---|
@@ -201,11 +202,12 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 | **DEXe** | ab 1.14.0 alle DEXe als Kacheln mit Logo, Zahl der Chains und deiner Positionen dort: Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral. Darunter der gewählte DEX: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), „Pools im Finder“, vorhandene Position hinzufügen, suchen (siehe unten) |
 | **Pools** | Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus vier Quellen, ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
 | **Swap** (ab 1.14.0, vorher „Bridge“) | **Tauschen** wie bei KyberSwap („Du zahlst“, „Du bekommst“ mit Kurs schon beim Tippen, der beste Weg wird bei jedem Tausch automatisch gewählt, die letzten Tausche darunter) und **Bridge** zwischen Chains über Relay (siehe unten) |
+| **Bots** (ab 1.15.0) | Statuskarte „Automatik“ mit dem Not-Aus („Bots aktiv“), offene Vorschläge, eine Karte je Bot (Modus, Limits, was er zuletzt tat, „Jetzt prüfen“, „Bearbeiten“, Verlauf) und Vorlagen für neue Bots (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
 | **Optionen** (Einstellungen) | Sicherheit (App-Sperre), Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
 
 Ein Punkt an einem Reiter zeigt, dass dort etwas zu tun ist (eine angehaltene Position, ein Update, eine
-fehlende Berechtigung). Die Zurück-Taste des Handys führt zur Übersicht.
+fehlende Berechtigung, ein Vorschlag eines Bots). Die Zurück-Taste des Handys führt zur Übersicht.
 
 Seit 1.6.0 ist die Oberfläche aufgeräumt. Jede **Position** zeigt oben das Wichtigste: Wert, APR (grün die, die
 gerade verdient) und ungefähr den Ertrag pro Tag. Darunter steht die Range als Balken mit dem aktuellen Preis,
@@ -826,6 +828,56 @@ Auswahl.
   ohne Schlüssel keine Angebote mehr. „Schlüssel eintragen“ führt direkt zur Einstellung. Antwortet Relay mit
   „gedrosselt“ (429) oder „abgeschaltet“ (410), sagt die App, dass der Schlüssel hilft.
 
+### Bots (Reiter „Bots“, ab 1.15.0)
+
+Neben dem Bot für die Positionen hat die App fünf Bots, die selbstständig handeln können. **Jeder neue Bot startet im
+Testmodus:** Er rechnet alles mit echten Kursen durch und schreibt in seinen Verlauf, was er getan hätte („Test,
+nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unter „Bearbeiten“ den Modus änderst:
+
+- **Testmodus:** nur durchrechnen.
+- **Vorher fragen:** Der Bot schlägt jede Aktion vor (Benachrichtigung, Hinweis auf der Übersicht, Punkt am Reiter).
+  Unter „Bots“ stehen die Vorschläge mit „Ausführen“ (Fingerabdruck/PIN) und „Verwerfen“. Ein Vorschlag gilt eine
+  Stunde; beim Ausführen rechnet der Bot mit den Kursen von dann neu.
+- **Automatisch:** Der Bot handelt allein, aber nur innerhalb seiner Limits. Das bestätigst du einmal mit
+  Fingerabdruck/PIN.
+
+| Bot | Was er tut |
+|---|---|
+| **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins |
+| **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat |
+| **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber |
+| **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen |
+| **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
+
+So schützen sich die Bots:
+
+- **Limits je Bot:** höchstens je Aktion und je Tag in Dollar, dazu höchstens 24 Aktionen am Tag. Ist das Limit
+  erreicht, meldet sich der Bot einmal und macht am nächsten Tag weiter.
+- **Tauschen** über denselben Weg wie im Reiter Swap (direkte Pools aller DEXe, KyberSwap, Velora; der beste nach
+  Gas). Verlöre ein Tausch deutlich mehr Wert, als die Slippage erlaubt, tauscht der Bot nicht. Kostet das Gas mehr
+  als 5 % des Betrags (beim Gas-Wächter 15 %), lässt der Sparplan den Kauf aus.
+- **Rücksicht auf die Positionen:** Läuft auf der Chain ein Rebalance, warten die Bots. Was die Positionen als Rest im
+  Wallet halten, fassen sie nicht an, und vom Gas-Coin bleibt genug für etwa 20 weitere Tausche.
+- **Gasgrenze der Chain** (Optionen → Netzwerke): darüber warten die Bots, außer Stop-Loss, Trailing-Stop und
+  Gas-Wächter, die nicht warten dürfen.
+- **Nach 5 Fehlern in Folge** schaltet sich ein Bot aus und meldet sich.
+- **Not-Aus:** Der Schalter „Bots aktiv“ oben im Reiter hält sofort alle Bots an, offene Vorschläge verfallen. Wieder
+  einschalten geht nur mit Fingerabdruck/PIN.
+- Die Bots laufen zusammen mit dem **„Bot im Hintergrund“** (Übersicht): nach jeder Prüfung der Positionen, im
+  Hintergrund also etwa jede Minute. „Jetzt prüfen“ an einem Bot geht immer.
+- Meldungen kommen als Benachrichtigung und, wenn eingerichtet, über Telegram. Was ein Bot getan hat, steht in seinem
+  Verlauf, im Protokoll und im Verlauf der Wallet (mit Link zum Block-Explorer). „Wallet entfernen“ löscht auch die
+  Bots.
+
+Bewusst nicht dabei: **Arbitrage und MEV** (dort gewinnen Profis mit eigenen Servern direkt an den Knoten, eine
+Handy-App käme immer zu spät), **Memecoin-Sniping** (die meisten neuen Token sind Betrug, der Verlust ist fast sicher)
+und **Copy-Trading** (die Tausche fremder Wallets kämen später und teurer an als beim Original).
+
+**Was du wissen solltest:** Die Bots handeln mit echtem Geld. Lass einen neuen Bot ein paar Tage im Testmodus laufen
+und setze die Limits klein. Kurs-Orders prüfen nur, wenn die App läuft (im Hintergrund etwa jede Minute, im
+Tiefschlaf von Android auch seltener). Ein Stop-Loss ersetzt deshalb keine Order an einer Börse: Bei einem schnellen
+Kurssturz verkauft er unter dem Auslösepreis.
+
 ### Sicherheit
 
 - **App-Sperre (ab 1.4.0):** Die App fragt beim Öffnen und nach einer wählbaren Zeit im Hintergrund (sofort,
@@ -842,8 +894,9 @@ Auswahl.
 - Während der Eingabe sperrt die App Screenshots und Bildschirmaufnahmen.
 - Der Bot verbindet sich nur mit den RPC-Adressen der Chains deiner Positionen und, wenn eingerichtet, mit
   Telegram. Der Pool-Finder lädt die öffentliche Pool-Liste von DefiLlama (`yields.llama.fi`, ohne Wallet-Adresse
-  oder andere Daten von dir). Tauschen fragt KyberSwap (`aggregator-api.kyberswap.com`), die Bridge Relay
-  (`api.relay.link`); beide bekommen dafür die Adresse der Wallet, Token und Betrag. Fehlende Logos kommen von den
+  oder andere Daten von dir). Tauschen fragt KyberSwap (`aggregator-api.kyberswap.com`) und Velora (`api.paraswap.io`),
+  die Bridge Relay (`api.relay.link`); sie bekommen dafür die Adresse der Wallet, Token und Betrag. Der Ernte-Bot fragt
+  Merkl (`api.merkl.xyz`) mit der Adresse der Wallet nach ihren Rewards. Fehlende Logos kommen von den
   oben genannten Logo-Seiten. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur aero.xyz,
   app.uniswap.org, pancakeswap.finance und www.sushi.com, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
@@ -1160,6 +1213,18 @@ von github.com/trustwallet/assets (beide MIT), als data:-URLs; fehlende Logos fr
 über `Http.request` (nur diese beiden Hosts); `src/app/tx.ts` sendet eine Transaktion und wartet auf die Quittung.
 `AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
 (Fingerabdruck, Gesicht oder PIN; Android 8 und 9: PIN-Bildschirm des Systems).
+
+Bots (ab 1.15.0): `src/bots.ts` enthält nur Regeln ohne Netz (Typen und Prüfung der Einstellungen, Limits je Aktion
+und Tag, Zeitplan, Rücksetzer-Faktor, Auslösen der Kurs-Orders, Schritt des Zins-Optimierers, Auswahl der
+Merkl-Rewards, Texte), `src/merkl.ts` die Merkl-API (`/v4/users/{Adresse}/rewards`) und den Distributor (`claim`,
+`getMerkleRoot`, `claimed`). `src/app/bot-runner.ts` (`BotRunner`) führt die Bots aus: nach jedem Durchlauf der
+Positionen (drittes Argument von `CycleDriver`), Tausche über `Trader.prepareSwap`/`swap`, Vaults über `VaultTrader`,
+das Abholen über `sendAndWait` unter der Nonce-Sperre der Chain; Kurs-Orders lesen Kurse, die höchstens 5 Sekunden alt
+sind (`PriceOracle.usd(address, maxAgeMs)`). `src/app/bots-ui.ts` ist der Reiter (CSS-Klassen mit dem Präfix
+`bots-`). Tests: `test/bots.test.ts`, `test/merkl.test.ts` (eine echte Antwort von Merkl als Fixture) und
+`test/bot-runner.test.ts` (der Ausführer mit nachgebauter Engine, Wallet und Trader). Der App-Test spielt Sparplan,
+Kurs-Orders, Zins-Optimierer, Ernte-Bot und Not-Aus gegen die lokale Chain durch, mit einem nachgebauten
+Merkl-Distributor (`MockMerklDistributor` in `e2e/Mocks.sol`, dieselbe Prüfung des Beweises wie das Original).
 
 Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz, app.uniswap.org, pancakeswap.finance und www.sushi.com. Vor jeder Seite setzt
 sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Conan Money“

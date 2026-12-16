@@ -14,12 +14,14 @@ import {
   NATIVE,
   ORDER_TYPE_NAMES,
   type OrderType,
+  amountInput,
   botSummary,
   dollarText,
   everyText,
   isAlarm,
   isSell,
   newBotId,
+  normalizeAmount,
   priceUsdText,
   tokenLabel,
 } from '../bots.ts';
@@ -96,13 +98,15 @@ export class BotsView {
   page(): Child[] {
     const runner = this.hooks.runner;
     const bots = runner.list();
-    return [
+    const parts = [
       this.statusCard(),
       this.proposalsCard(),
       ...bots.map((bot) => this.botCard(bot, runner.state(bot.id))),
       this.templatesCard(bots.length === 0),
       this.aboutCard(),
     ];
+    for (const part of parts) if (part) glueUnits(part);
+    return parts;
   }
 
   /** Something on the tab needs a look (a proposal waits, a bot stopped with an error). */
@@ -133,7 +137,7 @@ export class BotsView {
       },
       { actions: 0, usd: 0 },
     );
-    const testing = on.filter((bot) => bot.mode === 'test').length;
+    const testing = on.filter((bot) => bot.mode === 'test' && !isAlarmBot(bot)).length;
     const badge = halted
       ? h('span', { class: 'badge bad' }, 'Not-Aus')
       : !on.length
@@ -294,9 +298,10 @@ export class BotsView {
             `Fehler ${state.failures} von 5: ${state.lastError}${state.retryAt && bot.enabled ? ` Nächster Versuch ${whenText(state.retryAt, now)}.` : ''}`,
           )
         : null;
+    const nextText = state.nextAt !== undefined ? whenText(state.nextAt, now) : '';
     const next =
-      bot.enabled && !state.done && !state.pending && state.nextAt !== undefined && state.nextAt > now && bot.kind !== 'order'
-        ? h('span', { class: 'small muted' }, `nächste Prüfung ${whenText(state.nextAt, now)}`)
+      bot.enabled && !state.done && !state.pending && state.nextAt !== undefined && state.nextAt > now && bot.kind !== 'order' && !state.note?.includes(nextText)
+        ? h('span', { class: 'small muted' }, `nächste Prüfung ${nextText}`)
         : null;
     return h(
       'section',
@@ -311,7 +316,7 @@ export class BotsView {
       h(
         'div',
         { class: 'bots-meta' },
-        h('span', { class: `badge ${modeClass}` }, BOT_MODE_NAMES[bot.mode]),
+        isAlarmBot(bot) ? h('span', { class: 'badge' }, 'Nur Meldung') : h('span', { class: `badge ${modeClass}` }, BOT_MODE_NAMES[bot.mode]),
         ...chains.map((chainId) => h('span', { class: 'bots-chain' }, inlineLogo(chainLogoUrl(chainId)), chainLabel(chainId))),
         isAlarmBot(bot) ? null : h('span', { class: 'small muted' }, `bis ${dollarText(bot.maxTradeUsd)} je Aktion · ${dollarText(bot.maxDayUsd)} am Tag`),
       ),
@@ -504,7 +509,9 @@ export class BotsView {
     const body = h('div', { class: 'bots-form-body' });
     const tokenSelects: { select: HTMLSelectElement; value: BotToken | undefined; native: boolean; filter?: (choice: TokenChoice) => boolean }[] = [];
     const tokenSelect = (label: string, value: BotToken | undefined, native = true, filter?: (choice: TokenChoice) => boolean) => {
-      const select = h('select', { 'aria-label': label }, h('option', { value: '' }, 'Lade Token …'));
+      // until the list is loaded the bot's own token stays chosen (saving early keeps it)
+      const known = value ? labels[value.toLowerCase()] : undefined;
+      const select = h('select', { 'aria-label': label }, h('option', { value: known ? value! : '' }, known ?? 'Lade Token …'));
       tokenSelects.push({ select, value, native, filter });
       return select;
     };
@@ -543,7 +550,7 @@ export class BotsView {
         const dca = base.kind === 'dca' ? base : undefined;
         const tokenIn = tokenSelect('Zahlen mit', dca?.tokenIn);
         const tokenOut = tokenSelect('Kaufen', dca?.tokenOut);
-        const amount = h('input', { type: 'text', inputmode: 'decimal', value: dca?.amount ?? '', placeholder: '50', 'aria-label': 'Betrag je Kauf', autocomplete: 'off' });
+        const amount = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(dca?.amount ?? ''), placeholder: '50', 'aria-label': 'Betrag je Kauf', autocomplete: 'off' });
         const every = h('select', { 'aria-label': 'Wie oft' }, ...INTERVALS.map(([hours, text]) => h('option', { value: String(hours), selected: hours === (dca?.everyHours ?? 24) }, text)));
         const maxPrice = h('input', { type: 'text', inputmode: 'decimal', value: dca?.maxPriceUsd ? numInput(dca.maxPriceUsd) : '', placeholder: 'keine', 'aria-label': 'Kaufgrenze in Dollar', autocomplete: 'off' });
         const dip = h('input', { type: 'checkbox', checked: dca?.dipBoost ?? false, 'aria-label': 'Mehr bei Rücksetzern' });
@@ -558,7 +565,7 @@ export class BotsView {
           kind: 'dca',
           tokenIn: tokenIn.value,
           tokenOut: tokenOut.value,
-          amount: amount.value.trim(),
+          amount: normalizeAmount(amount.value),
           everyHours: Number(every.value),
           maxPriceUsd: maxPrice.value.trim() ? parseNumber(maxPrice.value) : 0,
           dipBoost: dip.checked,
@@ -573,7 +580,7 @@ export class BotsView {
         const now = h('p', { class: 'small muted bots-price-now' });
         const trail = h('input', { type: 'text', inputmode: 'decimal', value: numInput(order?.trailPercent ?? 5), 'aria-label': 'Abstand in Prozent', autocomplete: 'off' });
         const sellPercent = h('input', { type: 'text', inputmode: 'decimal', value: numInput(order?.sellPercent ?? 100), 'aria-label': 'Anteil in Prozent', autocomplete: 'off' });
-        const buyAmount = h('input', { type: 'text', inputmode: 'decimal', value: order?.buyAmount ?? '', placeholder: '100', 'aria-label': 'Betrag des Kaufs', autocomplete: 'off' });
+        const buyAmount = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(order?.buyAmount ?? ''), placeholder: '100', 'aria-label': 'Betrag des Kaufs', autocomplete: 'off' });
         const priceField = field('Auslösepreis in $ je Token', priceInput);
         const trailField = field('Abstand unter dem Höchstkurs (%)', trail);
         const sellField = field('Anteil, der verkauft wird (%)', sellPercent);
@@ -588,6 +595,7 @@ export class BotsView {
           quoteField.classList.toggle('hidden', isAlarm(type));
           quoteField.querySelector('span')!.textContent = type === 'limit-buy' ? 'Bezahlen mit' : 'Verkaufen in';
           limitsBox.classList.toggle('hidden', isAlarm(type));
+          modeBox.classList.toggle('hidden', isAlarm(type));
         };
         orderType.addEventListener('change', showType);
         token.addEventListener('change', () => {
@@ -596,7 +604,7 @@ export class BotsView {
           const value = token.value;
           if (!value) return;
           void this.priceOf(chainId, value).then((usd) => {
-            if (usd !== undefined && token.value === value) now.textContent = `Kurs jetzt: ${priceUsdText(usd)}`;
+            if (usd !== undefined && token.value === value) now.textContent = glue(`Kurs jetzt: ${priceUsdText(usd)}`);
           });
         });
         append(body, [
@@ -620,7 +628,7 @@ export class BotsView {
             priceUsd: type === 'trailing' ? 0 : parseNumber(priceInput.value),
             trailPercent: parseNumber(trail.value),
             sellPercent: parseNumber(sellPercent.value),
-            buyAmount: buyAmount.value.trim(),
+            buyAmount: normalizeAmount(buyAmount.value),
           };
         };
         break;
@@ -645,7 +653,7 @@ export class BotsView {
         const vaultCount = (choice: TokenChoice) =>
           this.hooks.finder().vaults.filter((vault) => vault.deposit && vault.chainId === chainSelect.value && vault.asset?.toLowerCase() === choice.token.toLowerCase()).length;
         const token = tokenSelect('Token', yieldBot?.token, false, (choice) => vaultCount(choice) > 0);
-        const keep = h('input', { type: 'text', inputmode: 'decimal', value: yieldBot?.keep ?? '', placeholder: '0', 'aria-label': 'Bleibt im Wallet', autocomplete: 'off' });
+        const keep = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(yieldBot?.keep ?? ''), placeholder: '0', 'aria-label': 'Bleibt im Wallet', autocomplete: 'off' });
         const advantage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(yieldBot?.minAdvantage ?? 1), 'aria-label': 'Wechsel ab Prozentpunkten', autocomplete: 'off' });
         const tvl = h(
           'select',
@@ -675,7 +683,7 @@ export class BotsView {
           ...common(),
           kind: 'yield',
           token: token.value,
-          keep: keep.value.trim(),
+          keep: normalizeAmount(keep.value),
           minAdvantage: parseNumber(advantage.value),
           minTvlUsd: Number(tvl.value),
           withRewards: rewards.checked,
@@ -732,6 +740,12 @@ export class BotsView {
       labels: { ...labels },
     });
 
+    const modeBox = h(
+      'div',
+      { class: 'bots-mode-box' },
+      h('div', { class: 'field' }, h('span', {}, 'Modus'), h('div', { class: 'segmented compact bots-modes' }, ...modeButtons)),
+      modeHint,
+    );
     const multiChain = kind === 'gas' || kind === 'harvest';
     this.hooks.openDialog(
       existing ? `${BOT_KIND_NAMES[kind]} bearbeiten` : `${BOT_KIND_NAMES[kind]} anlegen`,
@@ -739,8 +753,7 @@ export class BotsView {
         h('p', { class: 'small muted' }, TEMPLATES.find((template) => template.kind === kind)!.text),
         multiChain ? null : field('Chain', chainSelect),
         body,
-        h('div', { class: 'field' }, h('span', {}, 'Modus'), h('div', { class: 'segmented compact bots-modes' }, ...modeButtons)),
-        modeHint,
+        modeBox,
         limitsBox,
         message,
       ],
@@ -768,7 +781,7 @@ export class BotsView {
           this.hooks.toast(
             existing
               ? 'Gespeichert.'
-              : `${BOT_KIND_NAMES[kind]} angelegt${bot.mode === 'test' ? ' (Testmodus)' : ''}.${this.hooks.backgroundOn() ? '' : ' Er läuft, sobald der Bot im Hintergrund an ist.'}`,
+              : `${BOT_KIND_NAMES[kind]} angelegt${bot.mode === 'test' && !isAlarmBot(bot) ? ' (Testmodus)' : ''}.${this.hooks.backgroundOn() ? '' : ' Er läuft, sobald der Bot im Hintergrund an ist.'}`,
           );
           this.version++;
           return true;
@@ -920,6 +933,24 @@ function usesToken(bot: BotSettings, token: string): boolean {
 
 function isAlarmBot(bot: BotSettings): boolean {
   return bot.kind === 'order' && isAlarm(bot.type);
+}
+
+/** A number and its unit, "$" or "%", stay on one line ("3.001,95 $" broke before the "$" on narrow cards). */
+const UNIT_GAP = /(\d) ([$%])/g;
+
+function glue(text: string): string {
+  return text.replace(UNIT_GAP, '$1 $2');
+}
+
+/** glue() for every text of a card (notes, history, proposals, summaries), wherever it comes from. */
+function glueUnits(root: Node): void {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue;
+    if (!text || !text.includes(' ')) continue;
+    const glued = glue(text);
+    if (glued !== text) node.nodeValue = glued;
+  }
 }
 
 function amountText(value: number): string {

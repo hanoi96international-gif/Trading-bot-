@@ -271,6 +271,33 @@ test('bot runner: an unanswered proposal lapses after an hour, a dropped one wai
   assert.equal(world.sent.length, 0);
 });
 
+test('bot runner: "Jetzt prüfen" before the planned turn is an extra run and keeps the turn', async () => {
+  const world = makeWorld([dca()]);
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  const planned = START + 24 * 3_600_000;
+  assert.equal(world.runner.state('bot-dca-1').nextAt, planned);
+  // an hour later the user buys once more by hand: the next turn stays tomorrow at 9:00
+  now += 3_600_000;
+  await world.runner.checkNow('bot-dca-1');
+  assert.equal(world.sent.length, 2);
+  assert.equal(world.runner.state('bot-dca-1').nextAt, planned);
+  // in the mode "ask" such a proposal may lapse: the turn stays as well
+  const bot = world.runner.find('bot-dca-1')!;
+  world.runner.update({ ...bot, mode: 'ask' });
+  await world.runner.run(); // a changed bot plans anew from now: it proposes
+  const state = world.runner.state('bot-dca-1');
+  assert.ok(state.pending);
+  const turn = state.nextAt!;
+  world.runner.dismiss('bot-dca-1');
+  assert.equal(state.nextAt, turn + 24 * 3_600_000, 'a proposal of the turn: the next turn');
+  now += 2 * 3_600_000;
+  await world.runner.checkNow('bot-dca-1');
+  assert.ok(world.runner.state('bot-dca-1').pending);
+  world.runner.dismiss('bot-dca-1');
+  assert.equal(world.runner.state('bot-dca-1').nextAt, turn + 24 * 3_600_000, 'an early proposal leaves the turn');
+});
+
 test('bot runner: "Automatisch" sends within the limits of an action and of the day', async () => {
   const world = makeWorld([dca({ amount: '150', maxTradeUsd: 100, maxDayUsd: 150, everyHours: 1 })]);
   await world.runner.run();

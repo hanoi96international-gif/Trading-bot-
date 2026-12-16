@@ -268,7 +268,7 @@ export const DEFAULT_LIMITS: Record<BotKind, { maxTradeUsd: number; maxDayUsd: n
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const nonNegative = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const isToken = (value: unknown): value is string => value === NATIVE || (typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value));
-const amountText = (value: unknown): boolean => typeof value === 'string' && /^\d+([.,]\d+)?$/.test(value.trim()) && Number(value.replace(',', '.')) > 0;
+const amountText = (value: unknown): boolean => typeof value === 'string' && /^\d+(\.\d+)?$/.test(normalizeAmount(value)) && Number(normalizeAmount(value)) > 0;
 
 /** Checks a bot's settings before they are saved; throws with a sentence for the user. */
 export function checkBot(bot: BotSettings): void {
@@ -304,7 +304,7 @@ export function checkBot(bot: BotSettings): void {
       return;
     case 'yield':
       if (!isToken(bot.token) || bot.token === NATIVE) fail('Bitte den Token wählen, der geparkt wird.');
-      if (!(typeof bot.keep === 'string' && (bot.keep.trim() === '' || /^\d+([.,]\d+)?$/.test(bot.keep.trim())))) fail('Bitte eingeben, wie viel im Wallet bleibt (oder leer lassen).');
+      if (!(typeof bot.keep === 'string' && (bot.keep.trim() === '' || /^\d+(\.\d+)?$/.test(normalizeAmount(bot.keep))))) fail('Bitte eingeben, wie viel im Wallet bleibt (oder leer lassen).');
       if (!nonNegative(bot.minAdvantage)) fail('Der Vorsprung für einen Wechsel muss 0 oder mehr Prozentpunkte sein.');
       if (!nonNegative(bot.minTvlUsd)) fail('Die Mindest-TVL muss 0 oder mehr sein.');
       return;
@@ -583,12 +583,42 @@ export function tokenLabel(bot: Pick<BotCommon, 'labels'>, token: BotToken): str
   return token === NATIVE ? 'Gas-Coin' : `${token.slice(0, 6)}…${token.slice(-4)}`;
 }
 
+/**
+ * An amount typed into a bot's form as the bot stores it: "1.000" (German thousands) is "1000", "1.234,5" and
+ * "1234,5" are "1234.5", "0.5" stays. Like the number fields of the app (parseDecimal): a dot before exactly three
+ * digits groups thousands. Text that is no amount comes back without spaces (checkBot refuses it).
+ */
+export function normalizeAmount(text: string): string {
+  let t = text.replace(/[\s  ]/g, '');
+  const comma = t.lastIndexOf(',');
+  const dot = t.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) t = comma > dot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  else if (comma >= 0) {
+    if (t.indexOf(',') === comma) t = t.replace(',', '.');
+  } else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  return t;
+}
+
+/** A stored amount to read ("45403.5" → "45.403,5"), digit for digit. */
+export function amountLabel(text: string): string {
+  const amount = normalizeAmount(text);
+  if (!/^\d+(\.\d+)?$/.test(amount)) return text;
+  const [whole, fraction] = amount.split('.') as [string, string | undefined];
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return fraction ? `${grouped},${fraction}` : grouped;
+}
+
+/** A stored amount for a form field: decimal comma, no thousands dots ("45403.5" → "45403,5"). */
+export function amountInput(text: string): string {
+  return normalizeAmount(text).replace('.', ',');
+}
+
 /** One line on what the bot does ("50 USDC → WETH täglich"). */
 export function botSummary(bot: BotSettings): string {
   switch (bot.kind) {
     case 'dca':
       return (
-        `${bot.amount} ${tokenLabel(bot, bot.tokenIn)} → ${tokenLabel(bot, bot.tokenOut)} ${everyText(bot.everyHours)}` +
+        `${amountLabel(bot.amount)} ${tokenLabel(bot, bot.tokenIn)} → ${tokenLabel(bot, bot.tokenOut)} ${everyText(bot.everyHours)}` +
         (bot.maxPriceUsd > 0 ? `, nur bis ${priceUsdText(bot.maxPriceUsd)}` : '') +
         (bot.dipBoost ? ', mehr bei Rücksetzern' : '')
       );
@@ -601,7 +631,7 @@ export function botSummary(bot: BotSettings): string {
         case 'alarm-below':
           return `Meldet, wenn ${token} unter ${priceUsdText(bot.priceUsd)} fällt`;
         case 'limit-buy':
-          return `Kauft ${token} für ${bot.buyAmount} ${quote}, sobald ${token} höchstens ${priceUsdText(bot.priceUsd)} kostet`;
+          return `Kauft ${token} für ${amountLabel(bot.buyAmount)} ${quote}, sobald ${token} höchstens ${priceUsdText(bot.priceUsd)} kostet`;
         case 'take-profit':
           return `Verkauft ${percentText(bot.sellPercent)} der ${token} in ${quote}, sobald ${token} ${priceUsdText(bot.priceUsd)} erreicht`;
         case 'stop-loss':
@@ -614,7 +644,7 @@ export function botSummary(bot: BotSettings): string {
     case 'gas':
       return `Kauft Gas nach, sobald es unter ${dollarText(bot.minUsd)} fällt (bis ${dollarText(bot.targetUsd)})`;
     case 'yield':
-      return `Parkt ${tokenLabel(bot, bot.token)} im besten Vault${bot.keep.trim() ? `, ${bot.keep} bleiben im Wallet` : ''}`;
+      return `Parkt ${tokenLabel(bot, bot.token)} im besten Vault${bot.keep.trim() ? `, ${amountLabel(bot.keep)} ${tokenLabel(bot, bot.token)} bleiben im Wallet` : ''}`;
     case 'harvest':
       return (
         `Holt Merkl-Rewards ab ${dollarText(bot.minUsd)} ab, ${everyText(bot.everyHours)}` +

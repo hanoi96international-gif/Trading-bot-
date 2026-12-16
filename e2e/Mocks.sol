@@ -283,3 +283,49 @@ contract MockVault is ERC20 {
     require(token.transfer(receiver, assets), 'transfer');
   }
 }
+
+/// Merkl's Distributor for the app test (the harvest bot): the same claim, proof check and `claimed` as the real
+/// one (github.com/AngleProtocol/merkl-contracts, Distributor.sol), the root set by the test.
+contract MockMerklDistributor {
+  struct Claim {
+    uint208 amount;
+    uint48 timestamp;
+    bytes32 merkleRoot;
+  }
+
+  bytes32 public root;
+  mapping(address => mapping(address => Claim)) public claimed;
+
+  function setRoot(bytes32 root_) external {
+    root = root_;
+  }
+
+  function getMerkleRoot() public view returns (bytes32) {
+    return root;
+  }
+
+  function claim(address[] calldata users, address[] calldata tokens, uint256[] calldata amounts, bytes32[][] calldata proofs) external {
+    uint256 count = users.length;
+    require(count != 0 && count == tokens.length && count == amounts.length && count == proofs.length, 'InvalidLengths');
+    for (uint256 i; i < count; i++) {
+      address user = users[i];
+      address token = tokens[i];
+      uint256 amount = amounts[i];
+      require(msg.sender == user || tx.origin == user, 'NotWhitelisted');
+      bytes32 leaf = keccak256(abi.encode(user, token, amount));
+      require(verifyProof(leaf, proofs[i]), 'InvalidProof');
+      uint256 toSend = amount - claimed[user][token].amount;
+      claimed[user][token] = Claim(uint208(amount), uint48(block.timestamp), root);
+      require(IERC20(token).transfer(user, toSend), 'transfer');
+    }
+  }
+
+  function verifyProof(bytes32 leaf, bytes32[] calldata proof) internal view returns (bool) {
+    bytes32 current = leaf;
+    for (uint256 i; i < proof.length; i++) {
+      current = current < proof[i] ? keccak256(abi.encode(current, proof[i])) : keccak256(abi.encode(proof[i], current));
+    }
+    require(root != bytes32(0), 'InvalidUninitializedRoot');
+    return current == root;
+  }
+}
