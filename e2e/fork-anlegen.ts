@@ -25,6 +25,11 @@ interface ForkChain {
   swapIn: string;
   /** Pools of each DEX to try in turn; `other` is the second token (default: the wrapped gas coin). */
   targets: { dex: DexId; keys: number[]; other?: string }[];
+  /**
+   * Swaps from the stablecoin the app must make on this chain (best way, then sent): `dex` is the DEX the best way
+   * must take, if given (Robinhood Chain: Uniswap V4, whose newer UniversalRouter decodes swaps differently).
+   */
+  swaps?: { token: string; symbol: string; amount: string; dex?: DexId }[];
 }
 
 const FORK_CHAINS: Record<string, ForkChain> = {
@@ -104,6 +109,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'aero', keys: [50, 100] },
       { dex: 'uniswap-v3', keys: [500, 3000], other: '0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec' },
     ],
+    // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
+    swaps: [{ token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' }],
   },
   '130': {
     rpc: 'https://mainnet.unichain.org',
@@ -189,6 +196,18 @@ if (process.env.FORK_DEAL) {
   const { received } = await trader.swap(plan, log);
   assert.ok(received >= plan.minOut, 'mindestens der Mindestbetrag');
   results.push(`${NAME}: Tausch ${chain.swapIn} Gas-Coin → ${formatUnits(received, stableDecimals)} ${chain.stableSymbol} (${plan.wayLabel})`);
+}
+
+// ------------------------------------------------------------------ swaps from the stablecoin (the best way)
+for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
+  const plan = await trader.prepareSwap({ chainId: CHAIN_ID, tokenIn: STABLE, tokenOut: swap.token, amount: swap.amount, slippagePercent: 0.5 });
+  console.log(`=== ${swap.amount} ${chain.stableSymbol} → ${swap.symbol} ===\n${plan.lines.join('\n')}`);
+  if (swap.dex) assert.equal(plan.dex, swap.dex, `bester Weg über ${swap.dex} (ist ${plan.wayLabel})`);
+  const before = (await erc20(swap.token).balanceOf(me)) as bigint;
+  const { received } = await trader.swap(plan, log);
+  assert.ok(received >= plan.minOut, `${swap.symbol}: mindestens der Mindestbetrag`);
+  assert.equal(((await erc20(swap.token).balanceOf(me)) as bigint) - before, received, `${swap.symbol}: im Wallet`);
+  results.push(`${NAME}: Tausch ${swap.amount} ${chain.stableSymbol} → ${swap.symbol} über ${plan.wayLabel} (${received} von mindestens ${plan.minOut})`);
 }
 
 // ------------------------------------------------------------------ positions: 300 of the stablecoin each, ±5 %

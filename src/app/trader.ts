@@ -1404,7 +1404,7 @@ export class Trader {
     const v4 = await this.v4(chainId);
     if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
     const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
-    return v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum: minOut, weth: v4.weth, deadline });
+    return v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum: minOut, weth: v4.weth, deadline, hopPrice: v4.hopPrice });
   }
 
   /**

@@ -1453,6 +1453,7 @@ export class Rebalancer {
             amountOutMinimum: params.amountOutMinimum,
             weth: this.v4.weth,
             deadline: params.deadline,
+            hopPrice: this.v4.hopPrice,
           })
         : this.dex.swapData(params),
     };
@@ -1923,6 +1924,7 @@ export class Rebalancer {
             amountOutMinimum: params.amountOutMinimum,
             weth: this.v4.weth,
             deadline: params.deadline,
+            hopPrice: this.v4.hopPrice,
           })
         : this.dex.swapData(params),
     };

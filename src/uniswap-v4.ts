@@ -1,7 +1,9 @@
 // Uniswap V4 for the bot: pool keys and ids, the exact liquidity math of the contracts, the calls of the
 // PositionManager (modifyLiquidities with a list of actions) and the UniversalRouter (V4_SWAP), and reading pools
 // and positions through StateView. Sources: github.com/Uniswap/v4-core 1.0.2, v4-periphery 1.0.3 and
-// universal-router 2.0.0 (the deployed versions).
+// universal-router 2.0.0 (the deployed versions). Newer routers (universal-router after 2.1, on Robinhood Chain)
+// decode a swap with a per-hop minimum price (v4-periphery main, IV4Router.ExactInputSingleParams.minHopPriceX36):
+// UniswapV4.init reads which one the chain has (routerChecksHopPrice).
 //
 // The native coin (currency address 0, ETH on most chains) is kept as WETH in the wallet: every amount the bot
 // receives from a V4 pool is wrapped inside the same transaction and every amount it pays in is unwrapped there.
@@ -381,6 +383,28 @@ export interface V4SwapInput {
   amountOutMinimum: bigint;
   weth: string;
   deadline: bigint;
+  /**
+   * The router checks a minimum price per hop (universal-router after 2.1): its ExactInputSingleParams carry
+   * minHopPriceX36 before hookData. Sent as 0 (no price check; amountOutMinimum still applies). A router decodes
+   * only its own layout: the other one reverts without a reason.
+   */
+  hopPrice?: boolean;
+}
+
+const SWAP_SINGLE_TYPE = `tuple(${KEY_TYPE} poolKey, bool zeroForOne, uint128 amountIn, uint128 amountOutMinimum, bytes hookData)`;
+const SWAP_SINGLE_HOP_PRICE_TYPE =
+  `tuple(${KEY_TYPE} poolKey, bool zeroForOne, uint128 amountIn, uint128 amountOutMinimum, uint256 minHopPriceX36, bytes hookData)`;
+
+/** Selector of V4TooLittleReceivedPerHopSingle(uint256,uint256): only routers with the per-hop price check have it. */
+const HOP_PRICE_ERROR = '4713c18b';
+
+/** Whether a UniversalRouter (its runtime code) decodes swaps with the per-hop minimum price. */
+export function routerChecksHopPrice(code: string): boolean {
+  const hex = code.toLowerCase().replace(/^0x/, '');
+  for (let at = hex.indexOf(HOP_PRICE_ERROR); at >= 0; at = hex.indexOf(HOP_PRICE_ERROR, at + 1)) {
+    if (at % 2 === 0) return true;
+  }
+  return false;
 }
 
 /**
@@ -393,8 +417,12 @@ export function swapData(input: V4SwapInput): string {
   const [currencyIn, currencyOut] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
   const swap = new ActionList().add(
     ACTIONS.SWAP_EXACT_IN_SINGLE,
-    [`tuple(${KEY_TYPE} poolKey, bool zeroForOne, uint128 amountIn, uint128 amountOutMinimum, bytes hookData)`],
-    [[keyTuple(key), zeroForOne, input.amountIn, input.amountOutMinimum, '0x']],
+    [input.hopPrice ? SWAP_SINGLE_HOP_PRICE_TYPE : SWAP_SINGLE_TYPE],
+    [
+      input.hopPrice
+        ? [keyTuple(key), zeroForOne, input.amountIn, input.amountOutMinimum, 0n, '0x']
+        : [keyTuple(key), zeroForOne, input.amountIn, input.amountOutMinimum, '0x'],
+    ],
   );
   const commands: number[] = [];
   const inputs: string[] = [];
@@ -453,6 +481,8 @@ export class UniswapV4 {
   readonly permit2: Contract;
   /** Wrapped native coin of the PositionManager (WETH, WBNB …): stands for the native coin in the wallet. */
   weth = '';
+  /** The UniversalRouter decodes swaps with a per-hop minimum price (`V4SwapInput.hopPrice`). */
+  hopPrice = false;
   private readonly keys = new Map<string, PoolKey>();
 
   constructor(
@@ -473,13 +503,14 @@ export class UniswapV4 {
     if ((await this.provider.getCode(positionManager)) === '0x') {
       return `Unter ${positionManager} gibt es keinen Uniswap-V4-Position-Manager. Stimmt die RPC-URL?`;
     }
-    const [manager, viewManager, quoterManager, routerManager, permit2, weth] = await Promise.all([
+    const [manager, viewManager, quoterManager, routerManager, permit2, weth, routerCode] = await Promise.all([
       this.npm.poolManager(),
       this.stateView.poolManager(),
       this.quoter.poolManager(),
       this.router.poolManager(),
       this.npm.permit2(),
       this.npm.WETH9(),
+      this.provider.getCode(swapRouter),
     ]);
     const pm = getAddress(manager);
     if (getAddress(viewManager) !== pm || getAddress(quoterManager) !== pm || getAddress(routerManager) !== pm) {
@@ -487,6 +518,7 @@ export class UniswapV4 {
     }
     if (getAddress(permit2) !== getAddress(PERMIT2)) return `Der Uniswap-V4-Position-Manager nutzt ein unbekanntes Permit2 (${permit2}).`;
     this.weth = getAddress(weth);
+    this.hopPrice = routerChecksHopPrice(routerCode);
     return undefined;
   }
 

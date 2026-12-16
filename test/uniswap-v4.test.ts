@@ -30,6 +30,7 @@ import {
   sqrtPriceX96AtTick,
   swapFeePips,
   swapData,
+  routerChecksHopPrice,
   withdrawData,
 } from '../src/uniswap-v4.ts';
 
@@ -196,6 +197,22 @@ test('swaps through the UniversalRouter: native coin in as WETH (unwrapped), out
   const plain = decode(swapData({ key: pairKey(TOKEN, USDC, 3000, 60), zeroForOne: false, amountIn: 7n, amountOutMinimum: 6n, weth: WETH, deadline: 5n }));
   assert.deepEqual(plain.commands, [COMMANDS.V4_SWAP]);
   assert.deepEqual(swapActions(plain.inputs[0]!).actions, [ACTIONS.SWAP_EXACT_IN_SINGLE, ACTIONS.SETTLE_ALL, ACTIONS.TAKE_ALL]);
+
+  // newer routers (Robinhood Chain): the single swap carries minHopPriceX36 (0: no check) before hookData
+  const hop = decode(
+    swapData({ key: pairKey(TOKEN, USDC, 100, 1), zeroForOne: true, amountIn: 7n, amountOutMinimum: 6n, weth: WETH, deadline: 5n, hopPrice: true }),
+  );
+  const [hopParams] = coder.decode([`tuple(${KEY_TYPE},bool,uint128,uint128,uint256,bytes)`], swapActions(hop.inputs[0]!).params[0]!);
+  assert.deepEqual([hopParams[1], hopParams[2], hopParams[3], hopParams[4], hopParams[5]], [true, 7n, 6n, 0n, '0x']);
+});
+
+test('tells routers with the per-hop price check by their code', () => {
+  // selector of V4TooLittleReceivedPerHopSingle(uint256,uint256), byte-aligned in the code
+  assert.equal(routerChecksHopPrice('0x60806040634713c18b5f'), true);
+  assert.equal(routerChecksHopPrice('0x6080604063' + '8b063d73'), false);
+  // only at a byte boundary
+  assert.equal(routerChecksHopPrice('0x64713c18b0'), false);
+  assert.equal(routerChecksHopPrice('0x'), false);
 });
 
 test('price after a quoted swap and other small things', () => {
