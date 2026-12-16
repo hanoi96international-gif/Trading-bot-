@@ -174,11 +174,12 @@ Inhalt:
 
 **Tests für 1.18.0:**
 - `npm test` (259; neu `test/gauge-pools.test.ts` mit 8 Tests, up. in `dex-adapter.test.ts`) und `tsc`.
-- `npm run test:app`: läuft beim Commit noch (bisher grün bis zu den Bots); neu geprüft: Quelle „Chain“ (7 Pools,
+- `npm run test:app`: 120 ✔, „5524 in 794 Multicall3-Anfragen, 370 einzeln“ (mehr als in 1.17.0: die Chain-Quelle
+  des Pool-Finders liest die Gauge-Pools mit). Neu geprüft: Quelle „Chain“ (7 Pools,
   AERO/USDC nur aus der Chain, Tabelle „APR je Range“ mit 4 fallenden Werten, „aero.xyz zeigt“), „Zum Pool“ direkt über
   die Adresse aus der Chain, 11 DEX-Kacheln und 12 Browser-Seiten (mit up.), ETF-Reiter zeigt VTx ohne Chip, „Nur
   handelbare“ blendet aus, Europa mit Hinweis `.etf-untraded` (Screenshot `13h-etf-europa`).
-- `npm run e2e` (Aero): läuft beim Commit noch (der Rebalancer hat nur Zweige für `classicGauges` bekommen).
+- `npm run e2e` (Aero A–I, S, T, L, X): 48 ✔ (der Rebalancer hat nur Zweige für `classicGauges` bekommen).
 - `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert, Zertifikat geprüft.
 - Nicht erneut: `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4`, Forks. Nicht am Gerät geprüft.
 
