@@ -1,15 +1,15 @@
 {
-  "versionCode": 36,
-  "versionName": "1.16.1",
-  "apk": "aero-bot-1.16.1.apk",
-  "size": 2440895,
-  "sha256": "1270de20cb6d3537b2fdc434db65896acb8dd07d7a046ac1e64f1a9ee26f9927",
+  "versionCode": 37,
+  "versionName": "1.17.0",
+  "apk": "aero-bot-1.17.0.apk",
+  "size": 2491255,
+  "sha256": "5a93cbdf8b790fd483ed35a044191cf1b16069283477b3003f30a78fc022b6e1",
   "minSdk": 26,
   "notes": [
-    "Leisten im Pool-Finder (BTC, ETH, Stables …) springen beim Wischen nicht mehr zurück, aufgeklappte Abschnitte bleiben offen",
-    "Die Seite baut sich nicht mehr unter dem Finger neu auf (auch nicht beim Schwung-Scrollen oder beim Markieren von Text)",
-    "Pool-Finder und ETF-Reiter laufen flüssig: Sie werden nicht mehr bei jeder Prüfung der Positionen neu aufgebaut",
-    "PancakeSwap hat die Adresse gewechselt (pancake.xyz): öffnet wieder im Browser der App mit Wallet, „Zum Pool“ führt direkt dorthin",
-    "Springt eine Seite im Browser der App nach außen, bleibt keine leere Seite mehr stehen"
+    "ETF-Reiter: Jeder Token zeigt seine Pools mit APR, mit „Im Bot anlegen“ (auch nur mit dem ETF-Token); Chip „Mit Ertrag“ und Sortierung nach APR",
+    "Krypto-Körbe mit ihrem Inhalt aus dem Vertrag (LCAP: BTC, ETH, XRP, HYPE, SOL …; CMC20, DPI, BED …) und KI-Körbe (BUILDOUT, POWER, ROBOTS)",
+    "Neue Gruppe Europa (DAX, MSCI Deutschland, Euro Stoxx 50 …) mit UCITS-Token, Auswahl nach Fondsanbieter (iShares, SPDR, Vanguard, 21Shares …); ARKB heißt jetzt TBIT",
+    "Swap: Token-Auswahl mit Suche und allen bekannten Token der Chain, auf der Robinhood Chain z. B. NVDA, AAPL, TSLA, META, SPY, QQQ",
+    "Tauschen auf der Robinhood Chain auch über USDG oder WETH (ETH → USDG → NVDA); gekaufte Token erscheinen im Wallet"
   ]
 }

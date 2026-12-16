@@ -29,10 +29,12 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, released ist 1.16.1)
+## Stand und offene Punkte (16.12.2026, released ist 1.17.0)
 
-**1.16.1** (versionCode 36) ist das aktuelle Release auf `main` (Abschnitt „Release 1.16.1“ unten: flüssiger, Leisten
-springen nicht zurück, pancake.xyz). Davor **1.16.0** (versionCode 35, Bots erklärt, Positions-Schutz, ETF-Reiter), 1.15.2
+**1.17.0** (versionCode 37) ist das aktuelle Release auf `main` (Abschnitt „1.17.0“ direkt unten: ETF-Reiter mit
+Pools und APR, Krypto-Körbe, Europa, Fondsanbieter, Token-Auswahl im Swap, Tausch über einen Zwischen-Token).
+Davor **1.16.1** (versionCode 36, Abschnitt „Release 1.16.1“ unten: flüssiger, Leisten springen nicht zurück,
+pancake.xyz), **1.16.0** (versionCode 35, Bots erklärt, Positions-Schutz, ETF-Reiter), 1.15.2
 (versionCode 34, APR im Pool-Finder), 1.15.1 (versionCode 33, Dollarwerte im Swap), **1.15.0** (versionCode 32, Reiter
 **Bots**), 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Swap, DEXe und Pools), 1.13.0
 (versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
@@ -45,14 +47,26 @@ er zusammengeführt. **Vor einem Release `git branch -r` prüfen:** `for b in $(
 origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Bekannt und **bewusst nicht** übernommen
 (alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
 `claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
-Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2,
+Anfragen für Relay), `claude/modest-hypatia-imx90o` (27 Commits einer alten, mit main nicht verwandten Historie bis
+1.3.0, Stand 14.12.2026). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2,
 `claude/beautiful-gauss-uamb92` in 1.16.0, `claude/gallant-euler-eeyr0k` in 1.16.1. Ohne eigene Commits (Stand
 16.12.2026): `claude/busy-mayer-5ci8vi`, `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`,
-`claude/laughing-lamport-dxvvam`, `claude/modest-hypatia-imx90o`.
+`claude/laughing-lamport-dxvvam`. `claude/sharp-lovelace-ipnhtz` ist in 1.17.0 enthalten.
 
-### In Arbeit: 1.17.0 auf `claude/sharp-lovelace-ipnhtz` (noch nicht released, Stand 16.12.2026 abends)
+### 1.17.0 (released 16.12.2026 abends, Branch `claude/sharp-lovelace-ipnhtz`)
 
-Fertig auf dem Branch (alles committet und gepusht; Einzelheiten unten unter „Weitere Aufträge“):
+Als Nächstes (Reihenfolge nach Wunsch des Nutzers):
+1. **Position erhöhen, verringern und Claim** (Auftrag unten unter „Weitere Aufträge“, Entwurf siehe dort): eigenes
+   Release. Im Rebalancer gibt es dafür schon die Bausteine: Compound mit Budget (`beginCompound`), Auflösen mit Tausch
+   in einen Token (`stepExitSwap`), `recordPayout`, `claimCall` (Pharaoh), `unfarm` mit `keep` (Algebra).
+2. Token-Liste neu erzeugen mit den Kategorien für verpackte und gebrückte Token (Punkt 2 unten); der Lauf am
+   16.12. hing an CoinGeckos 429.
+3. Reiter Pools: das kompaktere gemeinsame Layout für Pools/Vaults/ETF (Suche und Filter-Knopf, eine
+   Kategorie-Leiste, entfernbare Filter-Chips), zu Beginn der Session geplant und noch nicht gebaut.
+4. Am Handy prüfen (nur der Nutzer): ETF-Karten mit „Pools mit Ertrag“ und „Im Bot anlegen“, Token-Auswahl im Swap,
+   ein Tausch ETH → NVDA auf der Robinhood Chain (zwei Transaktionen).
+
+Inhalt (Einzelheiten unten unter „Weitere Aufträge“):
 - **ETF-Katalog neu** (`scripts/rwa-katalog.mjs` → `src/rwa-data.ts`, 437 Token, 59 ab 10 Tsd. $ Liquidität):
   - Arten `europe` und `index` (Gruppen Europa, auch UCITS über `RwaToken.ucits`, und Krypto-Körbe).
   - Neue Emittenten `reserve`, `indexcoop`, `alongside`, `sosovalue`, `coinbase` (Aktien-Token „…c“ auf Base).
@@ -70,19 +84,25 @@ Fertig auf dem Branch (alles committet und gepusht; Einzelheiten unten unter „
   (`LIST_LOOK_MS`, `remember`), Logos der Liste in `tokenAvatar`.
 - README (ETF-Abschnitt, Tauschen, „Für Entwickler“) aktualisiert.
 
-Geprüft: `npm test` (249) und `tsc` grün; `npm run e2e:uniswap-v4` grün, neu in V5 „ETH → USDC → TKN in zwei
-Schritten“. **Offen vor dem Release:**
-1. `npm run test:app` lief zuletzt nach einer Korrektur neu (vorher scheiterte nur `getByLabel('Zu')` an meinem Knopf,
-   der jetzt „Ziel-Token wählen“ heißt). Neue Prüfungen: Token-Auswahl im Swap (`18b-token-auswahl`), Pools mit
-   Ertrag bei PAXG und Chip „Mit Ertrag“ (`13f-etf-ertrag`), Europa, Krypto-Körbe (`13g-etf-koerbe`), Fonds iShares,
-   Suche „arkb“ → TBIT.
-2. Token-Liste neu erzeugen, wenn CoinGecko wieder antwortet: Sie bekommt zusätzlich die Kategorien
+**Tests für 1.17.0 (alle grün):**
+- `npm test` (249) und `tsc`.
+- `npm run e2e:uniswap-v4` (V1–V6, neu in V5 „ETH → USDC → TKN in zwei Schritten“).
+- `npm run test:app`: 120 ✔, „6314 in 780 Multicall3-Anfragen, 374 einzeln“ (mehr als vorher: das Wallet liest alle
+  15 min die Guthaben der Token-Liste). Neu geprüft: Token-Auswahl im Swap (`18b-token-auswahl`), Pools mit Ertrag
+  bei PAXG und Chip „Mit Ertrag“ (`13f-etf-ertrag`), Europa, Krypto-Körbe (`13g-etf-koerbe`), Fonds iShares, Suche
+  „arkb“ → TBIT. Stolperstein: Überschriften mit `text-transform: uppercase` liefert `innerText` in Großbuchstaben;
+  `getByLabel('Zu')` passt auch auf „…zum…“ (deshalb heißt der Knopf „Ziel-Token wählen“).
+- `assembleRelease`/`lintRelease`: 0 Lint-Hinweise. Signiert, Zertifikat geprüft. Java unverändert (kein
+  `-Xlint`-Lauf nötig). Die Pool-Zeile der ETF-Karte wurde nach dem App-Test nur im CSS geändert (geprüft mit
+  `preview-css.mjs 13f-etf-ertrag`).
+- Nicht erneut: `npm run e2e` (Aero), `e2e:uniswap`, `e2e:pancake`, `e2e:sushi` (Rebalancer unverändert). Nicht am
+  Gerät geprüft.
+
+**Token-Liste neu erzeugen**, wenn CoinGecko wieder antwortet: Sie bekommt zusätzlich die Kategorien
    `wrapped-tokens`, `bridged-weth`, `bridged-wbtc`, `bridged-usdc`, `bridged-usdt`, `bridged-dai` (WETH, WBTC, cbBTC,
    gebrückte Stablecoins fehlten, weil CoinGeckos Rangliste sie auslässt; in der Auswahl stehen sie bisher über
    `knownTokens`). Aufruf: `NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs <cache-ordner>`; der Lauf am 16.12.
    scheiterte an CoinGeckos 429 bei `bridged-usdc`. Nachkommastellen sind meist unbekannt (-1), die App liest sie.
-3. Version 1.17.0 (versionCode 37), `assembleRelease`/`lintRelease`, Zertifikat, `release.mjs`, Push auf main.
-4. Danach Aufgabe „Position erhöhen, verringern, Claim“ (unten), geplant als eigenes Release.
 
 **Frage des Nutzers** (mit Foto seines Broker-Depots; Beträge privat): „Ist der ai etf und die anderen 21shares etf
 etc implementiert?“ Ergebnis der Suche im Katalog und in CoinGeckos Liste (16.12.2026):

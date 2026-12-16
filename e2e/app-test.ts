@@ -1770,7 +1770,10 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   const picker = page.locator('.dialog.picker');
   await picker.waitFor();
   const pickerText = await picker.innerText();
-  for (const part of ['Token auf Base', 'Im Wallet und bekannt', 'Stablecoins', 'Krypto']) assert.ok(pickerText.includes(part), `Token-Auswahl: ${part}\n${pickerText.slice(0, 400)}`);
+  // (the headings of the sections are upper case by CSS, innerText too)
+  for (const part of ['Token auf Base', 'Im Wallet und bekannt', 'Stablecoins', 'Krypto']) {
+    assert.ok(pickerText.toLowerCase().includes(part.toLowerCase()), `Token-Auswahl: ${part}\n${pickerText.slice(0, 400)}`);
+  }
   await shot('18b-token-auswahl');
   await picker.getByLabel('Token suchen').fill('weth');
   await until('Suche nach WETH', async () => (await picker.locator('.token-pick').first().getAttribute('aria-label')) === 'WETH wählen');
