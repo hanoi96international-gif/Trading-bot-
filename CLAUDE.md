@@ -29,7 +29,98 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, released ist 1.18.0)
+## Stand und offene Punkte (16.12.2026 spät, released ist 1.18.0, 1.19.0 in Arbeit)
+
+### In Arbeit: 1.19.0 (versionCode 39) auf `claude/confident-gauss-qezdi3`, noch NICHT released
+
+Aufträge des Nutzers in dieser Session (mit Screenshot des Swap-Reiters: USDG → SPY auf der Robinhood Chain, „Bester
+Weg: Uniswap V4 0,01 %“):
+- „Weiter mit Übergabe / Versuch dieses Mal alles zu lösen / Nimm ebenfalls Design Änderungen mit auf / Position
+  erhöhen, verringern und claimeb soll auch endlich umgesetzt werden / Bei swap schlägt der uniswap Pool immer fehl /
+  Weiter ist das etf Thema wichtig“.
+- „Zap in und zap out mit einem beliebigen vorhandenen Token / Das umwandeln soll dann automatisiert sein“.
+- Zum Schluss: „Direkt alles sichern und Übergabe aktualisieren“ (Session-Limit).
+- Der Nutzer hat den Keystore hochgeladen. Er lag im Scratchpad und ist mit der Session weg: für das Release neu
+  anfordern.
+
+Fertig und gepusht (nur auf dem Branch, nicht auf main):
+1. **ee22648 Swap über Uniswap V4 auf der Robinhood Chain repariert:**
+   - Der UniversalRouter dort (universal-router ≥ 2.2) hat in `ExactInputSingleParams` das Feld
+     `uint256 minHopPriceX36`. Die App schickte das alte Format, deshalb scheiterte jeder V4-Tausch.
+   - `UniswapV4.hopPrice` erkennt den neuen Router am Fehler-Selektor `0x4713c18b` in seinem Code
+     (`routerChecksHopPrice`). `v4SwapCall` (Trader) und `v4SwapData` (Rebalancer) setzen das Feld dann auf 0.
+   - Fork-Test: `FORK_CHAIN=4663 npm run fork:anlegen` tauscht jetzt auch USDG → SPY (`ForkChain.swaps`).
+2. **7b279b2 Erhöhen, Verringern, Abholen mit Zap in und Zap out:**
+   - Rebalancer: `requestIncrease(a0, a1, {now})`, `requestDecrease(share, {to, zapTo, now})`, `requestClaim(zapTo)`,
+     `cancelRequest()`, `userPending`, `takePayout()`. `kind: 'decrease' | 'claim'`; Erhöhen ist ein Compound mit
+     `added0/added1`. Neuer Schritt `claim` (`stepClaim`): Aero `claimEmissions(account, recipient, ids)`, up.
+     `getReward(id)`, Farm über `collectData`, Pharaoh über `claimCall`, V4 `withdrawData` mit Liquidität 0, sonst
+     `collect`. Reihenfolge in `tick`: exit → decrease → claim → increase → Stake-Schalter. Es läuft immer nur ein
+     Auftrag (`assertFree`), auch im Beobachten-Modus und über der Gasgrenze (`userOperation`).
+   - Mindest-Stakezeit (Aero, `waitsForStakeTime`): Erhöhen und Verringern warten bis zu ihrem Ende (Notiz an der
+     Karte); „Nicht warten“ (`now`) warnt und geht sofort. Abholen wartet immer, sonst verfielen die AERO.
+   - Gewinn/Verlust: Erhöhen zählt als negative, Verringern und Abholen als positive Auszahlung (`recordPoolPayout`).
+   - **Zap out:** Mit `zapTo` (Adresse oder 'native') speichert der Bot `state.payout`. Die Engine reicht es nach jeder
+     Prüfung an `onPayout` weiter (`handOverPayout`), die Oberfläche an `ZapQueue` (`src/app/zap.ts`, Speicher
+     `zapQueue`). Getauscht wird über den `Trader` (bester Weg aller DEXe und Aggregatoren, auch über einen
+     Zwischen-Token); WETH → ETH wird 1:1 umgewandelt. Ein Token bleibt im Wallet, wenn er weniger als das Doppelte
+     seines Gases wert ist, beim Tausch mehr als 3 % verlöre (`ZAP_MAX_LOSS_PERCENT`) oder dreimal scheiterte.
+     Aufträge älter als 7 Tage fallen weg; während eines Rebalance auf der Chain wartet die Warteschlange.
+   - **Zap in:** Erhöhen mit jedem Token des Wallets. Token des Paars gehen direkt hinein, ETH wird bei einem
+     WETH-Pool umgewandelt (`trader.wrapNative`). Jeder andere Token wird erst in den Pool-Token getauscht, der mehr
+     bringt (`zapInPlan`, Dialog „Tauschen und Position erhöhen?“), dann folgt `requestIncrease`.
+   - Oberfläche (`ui.ts`): An der Positionskarte `.position-ops` (Erhöhen, Verringern, Abholen) bzw.
+     `.position-request` („… wartet“, Knopf „Abbrechen“). Dialoge `increaseDialog`, `decreaseDialog` (Chips 10, 25,
+     50, 75 %; 100 % öffnet „Auflösen“), `claimDialog`, `exitDialog`. Alle mit „Auszahlen als“ (`payoutField`): beide
+     Token behalten; ein Pool-Token (der Bot tauscht im Pool der Position); Gas-Coin, Stablecoins, Token des Wallets
+     oder „Anderen Token wählen …“ (Zap out). Hinweis `.zap-notice` auf der Übersicht, eigene Symbole im Verlauf,
+     CSS in `web/style.css`.
+   - README: Abschnitte „Erhöhen, Verringern, Abholen“, „Mindest-Stakezeit (Aero)“, „Zap“ und ein Absatz für
+     Entwickler.
+
+Tests (Stand beim Sichern):
+- Grün: `tsc`, `npm test` (260), `test/zap.test.ts` (9), `e2e:uniswap`, `e2e:pancake` und `e2e:sushi` (je U1–U5;
+  neu U5: Abholen, 30 % in USDC verringern, mit 0,5 WETH erhöhen), `e2e:uniswap-v4` (V1–V7; neu V7: Abholen,
+  halbieren, mit 1.500 USDC erhöhen, keine stehenden Freigaben).
+- `npm run e2e` (Aero): A bis X und P1/P2 grün. P3 scheiterte an einer zu strengen Prüfung (siehe Stolpersteine,
+  „Staken sammelt Gebühren ein“); im Test korrigiert, Staub bis 0,0005 WETH ist erlaubt. **Der neue Lauf war beim
+  Sichern noch nicht fertig.**
+- `npm run test:app`: neuer Abschnitt „Erhöhen, Verringern, Abholen (Zap)“ (Screenshots 12b–12e): Abholen wartet in
+  der Mindest-Stakezeit, Abbrechen, Abholen, 25 % in USDC verringern, Zap in mit 300 AERO, Zap out von 20 % in AERO.
+  Abholen und Verringern sind grün. **Zap in scheiterte:** Nach „Erhöhen“ mit 300 AERO kam der Dialog „Tauschen und
+  Position erhöhen?“ nicht innerhalb von 30 s. Ursache offen: die Meldung im Dialog ansehen (`.dialog .error`), etwa
+  ob `prepareSwap` für AERO → USDC bzw. AERO → WETH über den lokalen AERO/USDC-Pool scheitert. Zap out und der Rest
+  des App-Tests liefen deshalb nicht.
+- Nicht gelaufen: Android-Build (`assembleRelease`/`lintRelease` mit `-Xlint:all`), Release, Prüfung am Handy.
+
+Offen, in dieser Reihenfolge:
+1. Zap in im App-Test reparieren (siehe Tests), dann `npm run e2e` und `npm run test:app` ganz grün bekommen (die
+   Logs dieser Session sind weg: neu laufen lassen).
+2. **Design** (Auftrag „Design Änderungen mit aufnehmen“): Reiter Pools kompakt für Pools, Vaults und ETF (Suche mit
+   Filter-Knopf, eine Kategorie-Leiste, entfernbare Filter-Chips), siehe „1.17.0 → Als Nächstes“, Punkt 3.
+3. **ETF-Analyse** (Auftrag „Weiter ist das etf Thema wichtig“; Plan unten unter „Als Nächstes: vollständige Analyse
+   …“, noch nicht begonnen). Braucht die fehlenden Hosts unten.
+4. **Release 1.19.0** (versionCode 39): Keystore vom Nutzer, Build, `node scripts/release.mjs …`, Zertifikat prüfen,
+   README und Übergabe, Push auf main nach der Vorfahren-Prüfung.
+
+**Umgebung** (Stand 16.12.2026 spät, laut `get_environment`):
+- Die persönliche Umgebung „Trading-bot-“ hat jetzt die Id `env_013qUU7gmuiNfVY6Vp3pkHne` und **kein Setup-Skript**
+  (`has_setup_script` false).
+- Erlaubt außer Paket-Registries und GitHub: dl.google.com, mainnet.base.org, base-rpc.publicnode.com,
+  ethereum-rpc.publicnode.com, arb1.arbitrum.io, mainnet.optimism.io, bsc-rpc.publicnode.com,
+  bsc-dataseed.bnbchain.org, polygon-bor-rpc.publicnode.com, avalanche-c-chain-rpc.publicnode.com, api.avax.network,
+  mainnet.unichain.org, rpc.mainnet.chain.robinhood.com, yields.llama.fi, api.llama.fi, api.relay.link,
+  aggregator-api.kyberswap.com, icons.llamao.fi, blackhole.xyz, www.blackhole.xyz, thena.fi, www.thena.fi.
+- **Es fehlen** für Katalog, Token-Liste und Pool-Finder: api.coingecko.com, api.dexscreener.com,
+  api.geckoterminal.com, earn-service.kyberswap.com, api.merkl.xyz, rpc-gel.inkonchain.com (Ink) und
+  rpc.mainnet.arc.io (Arc). Mit `update_environment` vorschlagen.
+- Die Werkzeuge kamen in dieser Session von Hand nach `/opt/conan-tools`, mit den Schritten aus „Umgebung
+  einrichten“ (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, `maven-mirror.gradle`, `xlint.gradle`), danach
+  `npm ci`, `android/local.properties` und `e2e/vorbereiten.sh`. Vorschlag: diese Schritte als Setup-Skript speichern,
+  die Schritte im Checkout hinter `if [ -d Trading-bot- ]` und mit `|| echo`, damit ein Fehler den Start nicht stoppt.
+
+### Stand 1.18.0 (released)
+
 
 **1.18.0** (versionCode 38) ist das aktuelle Release auf `main` (Abschnitt „1.18.0“ direkt unten: Pool-Finder liest
 alle Pools mit Gauge von der Chain, APR je Range wie auf aero.xyz erklärt, DEX up. auf der Robinhood Chain,
@@ -54,8 +145,10 @@ Anfragen für Relay), `claude/modest-hypatia-imx90o` (27 Commits einer alten, mi
 1.7.1, Stand 14.12.2026; frühere Übergaben nannten ihn „ohne eigene Commits“). `claude/great-hopper-co1nu8` ist ganz
 in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gauss-uamb92` in 1.16.0,
 `claude/gallant-euler-eeyr0k` in 1.16.1, `claude/sharp-lovelace-ipnhtz` in 1.17.0, `claude/ecstatic-gauss-jrb0n0` in
-1.18.0. Ohne eigene Commits (Stand 16.12.2026): `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`,
-`claude/laughing-lamport-dxvvam`.
+1.18.0. Ohne eigene Commits (Stand 16.12.2026): `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`.
+`claude/laughing-lamport-dxvvam` hat dagegen 53 Commits, die nicht auf main sind (geprüft am 16.12.2026 spät; frühere
+Übergaben nannten ihn „ohne eigene Commits“; Inhalt noch nicht angesehen). `claude/confident-gauss-qezdi3` trägt die
+Arbeit für 1.19.0 (siehe oben).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0)
 
@@ -2067,6 +2160,10 @@ Release:
   `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
 ## Stolpersteine
+
+- **Staken sammelt Gebühren ein (Aero):** `CLGauge._deposit` schickt die offenen Gebühren der Position an den
+  Besitzer. Nach „Verringern, alles in USDC“ kommt deshalb beim Wieder-Staken etwas vom anderen Token ins Wallet (die
+  Gebühren aus dem eigenen Tausch des Bots). Das ist Staub; die Tests erlauben ihn.
 
 - **App-Icon bleibt das Foto der Katze.** Keine monochrome Ebene ins adaptive Icon: Mit „Designten Symbolen“
   (Android 13+) zeigte der Launcher sonst die statt des Fotos. Der Nutzer will ausdrücklich seine Katze
