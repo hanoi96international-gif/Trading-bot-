@@ -95,7 +95,7 @@ export interface MerklRewards {
  * Categories of the finder. Precious metals, commodities and funds (tokenized ETFs) are told by the token's address
  * (the catalog of src/rwa.ts), never by its symbol: there are fakes with the names of real ones.
  */
-export type PoolCategory = 'btc' | 'eth' | 'xrp' | 'stable' | 'metal' | 'commodity' | 'etf';
+export type PoolCategory = 'btc' | 'eth' | 'xrp' | 'stable' | 'metal' | 'commodity' | 'index' | 'etf';
 /** What the finder can show: one category or every pair. */
 export type PoolGroup = 'all' | PoolCategory;
 
@@ -106,6 +106,7 @@ export const CATEGORY_NAMES: Record<PoolCategory, string> = {
   stable: 'Stables',
   metal: 'Edelmetalle',
   commodity: 'Rohstoffe',
+  index: 'Krypto-Körbe',
   etf: 'ETFs',
 };
 
@@ -370,10 +371,12 @@ const RWA_LABELS: Record<RwaKind, string> = {
   commodities: 'Rohstoff',
   world: 'ETF',
   usa: 'ETF',
+  europe: 'ETF',
   regions: 'ETF',
   sectors: 'ETF',
   bonds: 'ETF',
   crypto: 'ETF',
+  index: 'Index',
 };
 
 /**
@@ -406,7 +409,7 @@ export function classify(symbol: string, chainId?: string, addresses?: readonly 
   return { categories, kind: labels.length === 1 ? `${labels[0]}/${labels[0]}` : labels.join('/') };
 }
 
-const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'ETF', 'EUR', 'USD', 'Stable', 'Andere'];
+const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'Index', 'ETF', 'EUR', 'USD', 'Stable', 'Andere'];
 function kindOrder(a: string, b: string): number {
   return KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b);
 }
@@ -713,6 +716,36 @@ export interface PoolRef {
 /** APR for comparing pools: the 30-day mean where it counts, else that of the last 7 days, else the APR now. */
 export function comparableApy(pool: FinderPool): number {
   return windowApy(pool, '30d');
+}
+
+/** A pool counts as earning for a token (tab "ETF") from this much TVL on: smaller ones are gone with one trade. */
+export const ETF_POOL_MIN_TVL = 10_000;
+
+/** A pool of a token that earns, with the APR it is shown and compared with. */
+export interface EarningPool {
+  pool: FinderPool;
+  apr: number;
+  /** The other token is a dollar or euro stablecoin (the usual pair: the token's price in dollars). */
+  stable: boolean;
+}
+
+/**
+ * The pools of a token that earn: the bot can manage them, they have at least ETF_POOL_MIN_TVL and no gamble APR;
+ * the highest APR first (the 30-day mean where it counts, else the last days), the bigger pool first among equals.
+ */
+export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
+  return pools
+    .filter((pool) => pool.bot !== undefined && pool.tvlUsd >= ETF_POOL_MIN_TVL && !isGamble(pool))
+    .map((pool) => ({
+      pool,
+      apr: comparableApy(pool),
+      stable: tokensOf(pool.pair).some((symbol) => {
+        const asset = assetOf(symbol);
+        return asset === 'USD' || asset === 'EUR';
+      }),
+    }))
+    .filter((entry) => entry.apr > 0)
+    .sort((a, b) => b.apr - a.apr || b.pool.tvlUsd - a.pool.tvlUsd);
 }
 
 /**

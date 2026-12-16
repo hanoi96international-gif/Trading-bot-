@@ -313,3 +313,35 @@ test('search by token address, SushiSwap V3 for the bot, chain ids for logos eve
   assert.equal(botDex({ project: 'sushiswap-v3', chain: 'BSC' }), 'sushi-v3');
   assert.equal(botDex({ project: 'sushiswap-v3', chain: 'Avalanche' }), undefined, 'SushiSwap V3 dort nicht geprüft');
 });
+
+test('the pools of a token that earn (tab ETF): only pools of the bot, enough TVL, no gambles, the best APR first', async () => {
+  const { earningPools, ETF_POOL_MIN_TVL } = await import('../src/pools.ts');
+  const pool = (id: string, overrides: Record<string, unknown>) =>
+    ({
+      id,
+      chain: 'Robinhood Chain',
+      chainId: '4663',
+      project: 'uniswap-v3',
+      dex: 'Uniswap V3',
+      pair: 'SPY/USDG',
+      categories: ['etf'],
+      kind: 'ETF/USD',
+      tvlUsd: 500_000,
+      apy: 10,
+      bot: 'uniswap-v3',
+      url: '',
+      ...overrides,
+    }) as unknown as Parameters<typeof earningPools>[0][number];
+  const found = earningPools([
+    pool('small', { tvlUsd: ETF_POOL_MIN_TVL - 1, apy: 90 }),
+    pool('notbot', { bot: undefined, apy: 80 }),
+    pool('gamble', { apy: 500 }),
+    pool('weth', { pair: 'WETH/SPY', apy: 40 }),
+    pool('aero', { project: 'aero-slipstream', dex: 'Aero Slipstream', bot: 'aero', apy: 83 }),
+    pool('none', { apy: 0 }),
+  ]);
+  assert.deepEqual(found.map((entry) => entry.pool.id), ['aero', 'weth']);
+  assert.equal(found[0]!.stable, true);
+  assert.equal(found[1]!.stable, false);
+  assert.equal(found[0]!.apr, 83);
+});

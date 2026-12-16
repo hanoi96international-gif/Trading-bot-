@@ -1,7 +1,8 @@
-// The ETF finder in the tab "Pools" (switch "ETF"): tokenized ETFs, precious metals and commodities on the chains of
-// the app, from the catalog (src/rwa-data.ts: CoinGecko's lists and the tokens of the issuers) with the live price
-// and liquidity of GeckoTerminal. "Kaufen" opens the swap with the token as the target, "Pools" the pool finder with
-// the token's address.
+// The ETF finder in the tab "Pools" (switch "ETF"): tokenized ETFs, index tokens (baskets of coins or stocks),
+// precious metals and commodities on the chains of the app, from the catalog (src/rwa-data.ts: CoinGecko's lists, the
+// tokens of the issuers and the baskets read from the index tokens' contracts) with the live price and liquidity of
+// GeckoTerminal. Each token shows its pools that earn (the pool finder's APR) with "Im Bot anlegen"; "Kaufen" opens
+// the swap with the token as the target, "Pools" the pool finder with the token's address.
 import { chainInfo, chainLabel } from '../chains.ts';
 import {
   RWA_FUND_NOTE,
@@ -21,11 +22,13 @@ import {
   hiddenIlliquid,
   rankRwa,
   rwaLogoUrl,
+  rwaProviders,
 } from '../rwa.ts';
 import { RWA_SNAPSHOT_DATE, RWA_TOKENS } from '../rwa-data.ts';
-import { h, num } from './dom.ts';
+import { ETF_POOL_MIN_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, shownWindow, tokensOf } from '../pools.ts';
+import { h, num, percent } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
-import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
+import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { RwaMarketState } from './rwa-market.ts';
 
 export interface EtfViewHooks {
@@ -40,6 +43,16 @@ export interface EtfViewHooks {
   openUrl(url: string): void;
   /** The app can send transactions on this chain. */
   chainReady(chainId: string): boolean;
+  /** Pools of the pool finder with this token that the bot can manage (on any of the token's chains). */
+  pools(token: RwaToken): readonly FinderPool[];
+  /** The pool finder reads its lists right now. */
+  poolsLoading(): boolean;
+  /** Reads the pool finder's lists if they are old: the APR of the tokens' pools comes from there. */
+  loadPools(): void;
+  /** "Im Bot anlegen" in one of the token's pools. */
+  createPosition(pool: FinderPool): void;
+  /** The pool's page. */
+  openPool(pool: FinderPool): void;
   changed(): void;
 }
 
@@ -53,6 +66,9 @@ export class EtfView {
 
   constructor(private readonly hooks: EtfViewHooks) {}
 
+  /** APR of a token's best pool (for the choice "Mit Ertrag" and the order by APR). */
+  private readonly aprOf = (token: RwaToken): number | undefined => earningPools(this.hooks.pools(token))[0]?.apr;
+
   /** Search set from outside (the pool finder's hint). */
   search(query: string, group: RwaGroup = 'all'): void {
     this.filter.query = query;
@@ -64,6 +80,8 @@ export class EtfView {
   finderCard(): HTMLElement {
     const state = this.hooks.market();
     const filter = this.filter;
+    // the APR of the pools comes from the pool finder's lists
+    this.hooks.loadPools();
     const set = (patch: Partial<RwaFilter>) => {
       Object.assign(filter, patch);
       this.shown = SHOWN_STEP;
@@ -126,6 +144,8 @@ export class EtfView {
       'div',
       { class: 'tag-chips etf-chips', role: 'group', 'aria-label': 'Auswahl' },
       chip('Handelbar', 'wave', Boolean(filter.tradableOnly), () => set({ tradableOnly: !filter.tradableOnly }), 'Nur handelbare'),
+      chip('Mit Ertrag', 'sprout', Boolean(filter.withYield), () => set({ withYield: !filter.withYield }), 'Nur mit Pool, der Ertrag bringt'),
+      chip('Krypto-Körbe', 'dice', filter.group === 'index', () => set({ group: filter.group === 'index' ? 'all' : 'index' })),
       chip('Edelmetalle', 'medal', filter.group === 'metals', () => set({ group: filter.group === 'metals' ? 'all' : 'metals' })),
       chip('S&P 500', 'trend', /s&p 500/i.test(filter.query ?? ''), () => {
         const on = /s&p 500/i.test(filter.query ?? '');
@@ -136,6 +156,7 @@ export class EtfView {
       chainLabel(a).localeCompare(chainLabel(b)),
     );
     const issuers = [...new Set(RWA_TOKENS.map((token) => token.issuer))].sort((a, b) => RWA_ISSUERS[a].name.localeCompare(RWA_ISSUERS[b].name));
+    const providers = rwaProviders();
     const pick = (label: string, logo: string | undefined, fallback: IconName, value: string, options: [string, string][], onPick: (value: string) => void) =>
       h(
         'label',
@@ -148,8 +169,8 @@ export class EtfView {
         ),
         icon('down'),
       );
-    const sortNames: Record<RwaSort, string> = { liquidity: 'Liquidität', volume: 'Volumen 24 h', marketcap: 'Marktwert', name: 'Name' };
-    const sortLabels: Record<RwaSort, string> = { liquidity: 'Liquidität', volume: 'Volumen', marketcap: 'Marktwert', name: 'Name' };
+    const sortNames: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen 24 h', marketcap: 'Marktwert', name: 'Name' };
+    const sortLabels: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen', marketcap: 'Marktwert', name: 'Name' };
     const current = filter.sort ?? 'liquidity';
     const sorts = h('div', { class: 'segmented compact sorts', role: 'group', 'aria-label': 'Sortierung' });
     for (const sort of Object.keys(sortLabels) as RwaSort[]) {
@@ -190,6 +211,14 @@ export class EtfView {
           (chain) => set({ chain: chain || undefined }),
         ),
         pick(
+          'Fonds',
+          undefined,
+          'layers',
+          filter.provider ?? '',
+          [['', 'Alle Fonds'], ...providers.map((provider): [string, string] => [provider, provider])],
+          (provider) => set({ provider: provider || undefined }),
+        ),
+        pick(
           'Emittent',
           undefined,
           'shield',
@@ -224,6 +253,21 @@ export class EtfView {
         h(
           'p',
           { class: 'small muted' },
+          '„Fonds“ ist der Anbieter des ETFs (iShares, SPDR, Vanguard, 21Shares …), „Emittent“ der Herausgeber des Tokens ' +
+            '(Ondo, xStocks, Robinhood …): Denselben ETF gibt es oft von mehreren Emittenten, auf verschiedenen Chains.',
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
+          '„Mit Ertrag“: Token mit einem Pool, den der Bot verwalten kann, ab ' +
+            `${compact(ETF_POOL_MIN_TVL)} TVL, ohne Gamble-APR. Die APR kommt aus dem Pool-Finder (Ø 30 Tage, wo es ihn gibt, ` +
+            'sonst die letzten Tage). Einzahlen geht auch nur mit dem ETF-Token: Die App tauscht den passenden Teil in den ' +
+            'anderen Token. Einseitiges Staking mit Zins gibt es für ETF-Token nicht: Lending-Märkte wie Aave oder Morpho ' +
+            'nehmen Gold- und Aktien-Token nur als Sicherheit, ohne Zins.',
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
           `„Handelbar“: auf einer Chain der App mindestens ${compact(RWA_TRADABLE_USD)} Liquidität in DEX-Pools. Die meisten ` +
             'Token werden vor allem beim Emittenten oder auf Solana gehandelt; auf den DEXen der App ist bei kleiner ' +
             'Liquidität schon ein Kauf von einigen hundert Dollar teuer (die App zeigt den Kurs vor dem Tausch). Nur über ' +
@@ -235,9 +279,13 @@ export class EtfView {
 
   private results(): HTMLElement {
     const state = this.hooks.market();
-    const listed = rankRwa(this.filter, state.live, chainLabel);
+    const listed = rankRwa(this.filter, state.live, chainLabel, RWA_TOKENS, this.aprOf);
     const box = h('div', { class: 'etf-results' });
-    const hidden = hiddenIlliquid(this.filter, state.live, chainLabel);
+    const hidden = hiddenIlliquid(this.filter, state.live, chainLabel, this.aprOf);
+    if (this.filter.withYield && this.hooks.poolsLoading() && !listed.length) {
+      box.appendChild(h('p', { class: 'muted empty-list' }, 'Die Pool-Listen werden geladen …'));
+      return box;
+    }
     if (!listed.length) {
       box.appendChild(
         h(
@@ -278,6 +326,91 @@ export class EtfView {
       );
     }
     return box;
+  }
+
+  /** "Korb: BTC 42 % · ETH 25 % · …": what one token of an index holds (read from its contract with the catalog). */
+  private basketLine(token: RwaToken): HTMLElement {
+    const parts = token.basket ?? [];
+    const shown = parts.slice(0, 8);
+    const rest = parts.slice(8).reduce((sum, part) => sum + part.share, 0);
+    return h(
+      'p',
+      { class: 'small etf-basket' },
+      h('span', { class: 'muted' }, 'Korb: '),
+      shown.map((part) => `${part.symbol} ${share(part.share)}`).join(' · '),
+      rest > 0 ? ` · ${parts.length - shown.length} weitere ${share(rest)}` : '',
+      h('span', { class: 'muted' }, ` (Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')})`),
+    );
+  }
+
+  /** The token's pools that earn (the bot can manage them), with "Im Bot anlegen" and the way in with one token. */
+  private yieldBox(token: RwaToken): HTMLElement {
+    const pools = earningPools(this.hooks.pools(token));
+    const loading = this.hooks.poolsLoading();
+    const best = pools.slice(0, 3);
+    const poolRow = ({ pool, apr, stable }: EarningPool) => {
+      const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)} %` : '';
+      return h(
+        'li',
+        { class: 'etf-pool', 'data-key': pool.id },
+        pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens),
+        h(
+          'div',
+          { class: 'etf-pool-main' },
+          h('strong', {}, pool.pair),
+          h('span', { class: 'small muted' }, [pool.dex, key, pool.chainId ? chainLabel(pool.chainId) : pool.chain].filter(Boolean).join(' · ')),
+          stable ? h('span', { class: 'etf-pool-tag small' }, 'mit Stablecoin') : null,
+        ),
+        h(
+          'div',
+          { class: 'etf-pool-apr' },
+          h('strong', { class: 'good' }, percent(apr)),
+          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]} · TVL ${compact(pool.tvlUsd)}`),
+        ),
+        h(
+          'div',
+          { class: 'etf-pool-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'small-button etf-create',
+              'aria-label': `Im Bot anlegen: ${pool.pair} ${pool.dex}`,
+              onclick: () => this.hooks.createPosition(pool),
+            },
+            icon('plus'),
+            'Im Bot anlegen',
+          ),
+          h(
+            'button',
+            { type: 'button', class: 'secondary small-button etf-open-pool', 'aria-label': `Pool ${pool.pair} öffnen`, onclick: () => this.hooks.openPool(pool) },
+            'Zum Pool',
+          ),
+        ),
+      );
+    };
+    return h(
+      'div',
+      { class: 'etf-yield' },
+      h('div', { class: 'etf-yield-head' }, icon('sprout'), h('strong', {}, 'Pools mit Ertrag')),
+      best.length
+        ? h('ul', { class: 'etf-pool-list' }, ...best.map(poolRow))
+        : h(
+            'p',
+            { class: 'small muted' },
+            loading
+              ? 'Die Pool-Listen werden geladen …'
+              : `Kein Pool mit Ertrag, den der Bot verwalten kann (ab ${compact(ETF_POOL_MIN_TVL)} TVL). „Pools“ zeigt alle Pools mit dem Token.`,
+          ),
+      best.length
+        ? h(
+            'p',
+            { class: 'small muted' },
+            `Einzahlen geht auch nur mit ${token.symbol}: Die App tauscht den passenden Teil in den anderen Token des Pools. ` +
+              (pools.length > best.length ? `${num(pools.length - best.length, 0)} weitere unter „Pools“.` : ''),
+          )
+        : null,
+    );
   }
 
   private row(entry: RwaListed): HTMLElement {
@@ -337,10 +470,13 @@ export class EtfView {
         stat('Volumen 24 h', entry.volumeUsd > 0 ? compact(entry.volumeUsd) : '–'),
         stat('Marktwert', token.marketCapUsd ? compact(token.marketCapUsd) : '–'),
         stat('Emittent', issuer.name),
-        stat(issuer.fund ? 'Folgt' : 'Art', token.ticker ?? RWA_KIND_NAMES[token.kind]),
-        stat('Chains', num(token.chains.length, 0)),
+        stat(issuer.fund ? 'Folgt' : 'Art', token.basket ? 'Korb' : (token.ticker ?? RWA_KIND_NAMES[token.kind])),
+        token.provider ? stat('Fonds', token.provider) : stat('Chains', num(token.chains.length, 0)),
       ),
+      token.basket ? this.basketLine(token) : null,
+      token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
       h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows),
+      this.yieldBox(token),
       h(
         'div',
         { class: 'pool-actions' },
@@ -390,6 +526,11 @@ export class EtfView {
       ),
     );
   }
+}
+
+/** A part of a basket: "42 %", "0,8 %". */
+function share(value: number): string {
+  return `${num(value * 100, value < 0.1 ? 1 : 0)} %`;
 }
 
 /** A price: cents for small, no cents for big values. */

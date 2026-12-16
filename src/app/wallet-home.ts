@@ -145,9 +145,10 @@ export class WalletHome {
       this.oracle(chainId),
       // a token that does not exist on this chain (or answers strangely) is skipped
       Promise.all(addresses.map((address) => this.token(chainId, address).catch(() => null))),
-      Promise.all(listed.map((token) => balanceOf(token.address).catch(() => undefined))),
+      // no contract there (a test chain) counts as nothing; a balance that could not be read is unknown
+      Promise.all(listed.map((token) => balanceOf(token.address).catch((error: unknown) => (isDefinite(error) ? 0n : undefined)))),
     ]);
-    // a balance that could not be read stays held: the token does not vanish for a bad answer
+    // an unknown balance stays held: the token does not vanish for a bad answer
     const holding = listed.filter((token, index) => listedAmounts[index] !== 0n);
     this.listedHeld.set(chainId, { at: lookAtAll ? Date.now() : held!.at, addresses: new Set(holding.map((token) => token.address)) });
     const known = addresses.flatMap((address, index) => (metas[index] ? [{ address, ...metas[index]! }] : []));

@@ -5,7 +5,20 @@
 // are fakes with the names of real funds (a "URTHon" with a made-up price of hundreds of millions of dollars).
 import { RWA_TOKENS } from './rwa-data.ts';
 
-export type RwaKind = 'world' | 'usa' | 'regions' | 'sectors' | 'bonds' | 'crypto' | 'gold' | 'silver' | 'pgm' | 'energy' | 'commodities';
+export type RwaKind =
+  | 'world'
+  | 'usa'
+  | 'europe'
+  | 'regions'
+  | 'sectors'
+  | 'bonds'
+  | 'crypto'
+  | 'index'
+  | 'gold'
+  | 'silver'
+  | 'pgm'
+  | 'energy'
+  | 'commodities';
 
 export type RwaIssuer =
   | 'ondo'
@@ -25,7 +38,17 @@ export type RwaIssuer =
   | 'kinesis'
   | 'gtsa'
   | 'vnx'
+  | 'reserve'
+  | 'indexcoop'
+  | 'alongside'
+  | 'sosovalue'
   | 'other';
+
+/** One part of an index token's basket ("BTC" with 0.42 of its value). */
+export interface RwaBasketPart {
+  symbol: string;
+  share: number;
+}
 
 /** A token on one chain, with the liquidity of its DEX pools when the catalog was made. */
 export interface RwaChain {
@@ -45,6 +68,17 @@ export interface RwaToken {
   kind: RwaKind;
   /** Ticker of the fund the token follows ("SPY"), for funds. */
   ticker?: string;
+  /** Who runs the fund the token follows ("iShares", "SPDR", "21Shares"), where known. */
+  provider?: string;
+  /** A UCITS fund (EU rules, like the ETFs of European brokers). */
+  ucits?: boolean;
+  /** Ticker before a rename ("ARKB" of TBIT): the search still finds it. */
+  formerly?: string;
+  /**
+   * What one token holds, by value, the largest first (share 0 … 1), read from the token's contract when the catalog
+   * was made (index tokens: Reserve's folios, Index Coop's sets).
+   */
+  basket?: RwaBasketPart[];
   marketCapUsd?: number;
   /** Path of the logo at CoinGecko's image server ("9519/small/paxgold.png"). */
   image?: string;
@@ -55,10 +89,12 @@ export interface RwaToken {
 export const RWA_KIND_NAMES: Record<RwaKind, string> = {
   world: 'Welt',
   usa: 'USA',
+  europe: 'Europa',
   regions: 'Länder',
   sectors: 'Branchen',
   bonds: 'Anleihen',
   crypto: 'Krypto-ETFs',
+  index: 'Krypto-Korb',
   gold: 'Gold',
   silver: 'Silber',
   pgm: 'Platin & Palladium',
@@ -70,10 +106,12 @@ export const RWA_KIND_NAMES: Record<RwaKind, string> = {
 const KIND_WORDS: Record<RwaKind, string> = {
   world: 'welt world weltweit msci acwi global industrieländer eafe',
   usa: 'usa us amerika s&p 500 sp500 nasdaq',
+  europe: 'europa europe eu euro eurozone stoxx dax deutschland germany frankreich france großbritannien uk ftse',
   regions: 'länder land schwellenländer emerging markets region',
   sectors: 'branche branchen sektor themen',
   bonds: 'anleihen anleihe bonds treasury geldmarkt zins',
   crypto: 'krypto crypto bitcoin ether',
+  index: 'korb körbe basket index indizes dtf krypto-index krypto crypto top',
   gold: 'gold edelmetall edelmetalle',
   silver: 'silber silver edelmetall edelmetalle',
   pgm: 'platin palladium platinum edelmetall edelmetalle',
@@ -82,16 +120,29 @@ const KIND_WORDS: Record<RwaKind, string> = {
 };
 
 /** The groups of the tab "ETF". */
-export type RwaGroup = 'all' | 'world' | 'usa' | 'regions' | 'sectors' | 'bonds' | 'crypto' | 'metals' | 'commodities';
+export type RwaGroup =
+  | 'all'
+  | 'world'
+  | 'usa'
+  | 'europe'
+  | 'regions'
+  | 'sectors'
+  | 'bonds'
+  | 'crypto'
+  | 'index'
+  | 'metals'
+  | 'commodities';
 
 export const RWA_GROUP_NAMES: Record<RwaGroup, string> = {
   all: 'Alle',
   world: 'Welt',
   usa: 'USA',
+  europe: 'Europa',
   regions: 'Länder',
   sectors: 'Branchen',
   bonds: 'Anleihen',
-  crypto: 'Krypto',
+  crypto: 'Krypto-ETFs',
+  index: 'Krypto-Körbe',
   metals: 'Edelmetalle',
   commodities: 'Rohstoffe',
 };
@@ -99,16 +150,19 @@ export const RWA_GROUP_NAMES: Record<RwaGroup, string> = {
 const GROUP_KINDS: Record<Exclude<RwaGroup, 'all'>, readonly RwaKind[]> = {
   world: ['world'],
   usa: ['usa'],
+  europe: ['europe'],
   regions: ['regions'],
   sectors: ['sectors'],
   bonds: ['bonds'],
   crypto: ['crypto'],
+  index: ['index'],
   metals: ['gold', 'silver', 'pgm'],
   commodities: ['energy', 'commodities'],
 };
 
-export function inRwaGroup(kind: RwaKind, group: RwaGroup): boolean {
-  return group === 'all' || GROUP_KINDS[group].includes(kind);
+/** Whether a token is in a group; "Europa" also holds the UCITS funds (the ETFs of European brokers). */
+export function inRwaGroup(token: Pick<RwaToken, 'kind' | 'ucits'>, group: RwaGroup): boolean {
+  return group === 'all' || GROUP_KINDS[group].includes(token.kind) || (group === 'europe' && token.ucits === true);
 }
 
 export interface RwaIssuerInfo {
@@ -206,6 +260,30 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
     fund: false,
   },
   vnx: { name: 'VNX', note: 'Gold-Token von VNX Commodities (Liechtenstein).', url: 'https://vnx.li', fund: false },
+  reserve: {
+    name: 'Reserve',
+    note:
+      'Index-DTF auf dem Reserve-Protokoll: Der Vertrag (Folio) hält den Korb selbst, jeder Token ist ein Anteil daran. ' +
+      'Ausgeben und einlösen kann jeder zum Wert des Korbs auf app.reserve.org, ohne Konto. Die Gewichte ändert der ' +
+      'Verwalter des Index über Abstimmungen; eine Gebühr im Jahr zieht der Vertrag selbst ab.',
+    url: 'https://app.reserve.org',
+    fund: true,
+  },
+  indexcoop: {
+    name: 'Index Coop',
+    note:
+      'Index-Token auf Set Protocol: Der Vertrag hält die Bestandteile, ausgeben und einlösen zum Wert des Korbs. Die ' +
+      'älteren Index-Token haben kaum noch Liquidität an DEXen.',
+    url: 'https://indexcoop.com',
+    fund: true,
+  },
+  alongside: { name: 'Alongside', note: 'AMKT folgt dem Krypto-Markt nach Marktwert; Ausgabe und Rücknahme über Alongside.', fund: true },
+  sosovalue: {
+    name: 'SoSoValue',
+    note: 'SSI-Token von SoSoValue: ein Korb aus Krypto-Werten auf Base. Deckung und Rücknahme über SoSoValue selbst prüfen.',
+    url: 'https://sosovalue.com',
+    fund: true,
+  },
   other: { name: 'Andere', note: 'Kleiner oder wenig bekannter Emittent: Deckung und Einlösung selbst prüfen.', fund: false },
 };
 
@@ -254,7 +332,7 @@ export function rwaMarkets(token: RwaToken, live: ReadonlyMap<string, RwaLive>):
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd);
 }
 
-export type RwaSort = 'liquidity' | 'volume' | 'marketcap' | 'name';
+export type RwaSort = 'liquidity' | 'apr' | 'volume' | 'marketcap' | 'name';
 
 export interface RwaFilter {
   group: RwaGroup;
@@ -262,8 +340,12 @@ export interface RwaFilter {
   /** Chain id. */
   chain?: string;
   issuer?: RwaIssuer;
+  /** The fund's provider ("iShares"). */
+  provider?: string;
   /** Only tokens with at least RWA_TRADABLE_USD of liquidity on one chain. */
   tradableOnly?: boolean;
+  /** Only tokens with a pool that earns (an APR the caller knows, see rankRwa). */
+  withYield?: boolean;
   sort?: RwaSort;
   ascending?: boolean;
 }
@@ -274,6 +356,8 @@ export interface RwaListed {
   markets: RwaMarketRow[];
   liquidityUsd: number;
   volumeUsd: number;
+  /** APR of the token's best pool (from the pool finder), if it has one. */
+  apr?: number;
 }
 
 function searchText(token: RwaToken, chainName: (chainId: string) => string): string {
@@ -281,6 +365,11 @@ function searchText(token: RwaToken, chainName: (chainId: string) => string): st
     token.symbol,
     token.name,
     token.ticker ?? '',
+    token.formerly ?? '',
+    token.provider ?? '',
+    token.ucits ? 'ucits' : '',
+    // an index token is found by its parts too ("xrp", "hype")
+    ...(token.basket ?? []).map((part) => part.symbol),
     RWA_ISSUERS[token.issuer].name,
     RWA_KIND_NAMES[token.kind],
     KIND_WORDS[token.kind],
@@ -290,18 +379,23 @@ function searchText(token: RwaToken, chainName: (chainId: string) => string): st
     .toLowerCase();
 }
 
-/** The tokens of a filter, in its order (the most liquid first by default). */
+/**
+ * The tokens of a filter, in its order (the most liquid first by default). `aprOf` tells the APR of a token's best
+ * pool (the pool finder's data): for the choice "with yield" and the order by APR.
+ */
 export function rankRwa(
   filter: RwaFilter,
   live: ReadonlyMap<string, RwaLive>,
   chainName: (chainId: string) => string = (chainId) => chainId,
   tokens: readonly RwaToken[] = RWA_TOKENS,
+  aprOf?: (token: RwaToken) => number | undefined,
 ): RwaListed[] {
   const words = (filter.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   const listed: RwaListed[] = [];
   for (const token of tokens) {
-    if (!inRwaGroup(token.kind, filter.group)) continue;
+    if (!inRwaGroup(token, filter.group)) continue;
     if (filter.issuer && token.issuer !== filter.issuer) continue;
+    if (filter.provider && token.provider !== filter.provider) continue;
     if (words.length) {
       const text = searchText(token, chainName);
       if (!words.every((word) => text.includes(word))) continue;
@@ -311,12 +405,20 @@ export function rankRwa(
     if (!markets.length) continue;
     const liquidityUsd = Math.max(...markets.map((market) => market.liquidityUsd));
     if (filter.tradableOnly && liquidityUsd < RWA_TRADABLE_USD) continue;
+    const apr = aprOf?.(token);
+    if (filter.withYield && !(apr !== undefined && apr > 0)) continue;
     const volumeUsd = markets.reduce((sum, market) => sum + (market.volumeUsd ?? 0), 0);
-    listed.push({ token, markets, liquidityUsd, volumeUsd });
+    listed.push({ token, markets, liquidityUsd, volumeUsd, ...(apr !== undefined ? { apr } : {}) });
   }
   const sort = filter.sort ?? 'liquidity';
   const value = (entry: RwaListed): number =>
-    sort === 'volume' ? entry.volumeUsd : sort === 'marketcap' ? (entry.token.marketCapUsd ?? 0) : entry.liquidityUsd;
+    sort === 'apr'
+      ? (entry.apr ?? -1)
+      : sort === 'volume'
+        ? entry.volumeUsd
+        : sort === 'marketcap'
+          ? (entry.token.marketCapUsd ?? 0)
+          : entry.liquidityUsd;
   listed.sort((a, b) =>
     sort === 'name'
       ? (filter.ascending ? -1 : 1) * b.token.symbol.localeCompare(a.token.symbol)
@@ -326,9 +428,14 @@ export function rankRwa(
 }
 
 /** How many tokens of a filter are hidden only for too little liquidity. */
-export function hiddenIlliquid(filter: RwaFilter, live: ReadonlyMap<string, RwaLive>, chainName?: (chainId: string) => string): number {
+export function hiddenIlliquid(
+  filter: RwaFilter,
+  live: ReadonlyMap<string, RwaLive>,
+  chainName?: (chainId: string) => string,
+  aprOf?: (token: RwaToken) => number | undefined,
+): number {
   if (!filter.tradableOnly) return 0;
-  return rankRwa({ ...filter, tradableOnly: false }, live, chainName).length - rankRwa(filter, live, chainName).length;
+  return rankRwa({ ...filter, tradableOnly: false }, live, chainName, RWA_TOKENS, aprOf).length - rankRwa(filter, live, chainName, RWA_TOKENS, aprOf).length;
 }
 
 // ------------------------------------------------------------------ the pool finder
@@ -346,12 +453,20 @@ export function rwaTokenAt(chainId: string | undefined, address: string | undefi
 }
 
 /** What a pool's token counts as in the pool finder: precious metal, commodity or (any other) fund. */
-export type RwaPoolCategory = 'metal' | 'commodity' | 'etf';
+export type RwaPoolCategory = 'metal' | 'commodity' | 'index' | 'etf';
 
 export function rwaPoolCategory(kind: RwaKind): RwaPoolCategory {
   if (kind === 'gold' || kind === 'silver' || kind === 'pgm') return 'metal';
   if (kind === 'energy' || kind === 'commodities') return 'commodity';
+  if (kind === 'index') return 'index';
   return 'etf';
+}
+
+/** The providers of the funds in the catalog, the most tokens first (for the choice in the tab). */
+export function rwaProviders(tokens: readonly RwaToken[] = RWA_TOKENS): string[] {
+  const counts = new Map<string, number>();
+  for (const token of tokens) if (token.provider) counts.set(token.provider, (counts.get(token.provider) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([provider]) => provider);
 }
 
 // ------------------------------------------------------------------ GeckoTerminal

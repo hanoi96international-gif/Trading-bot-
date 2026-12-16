@@ -143,6 +143,27 @@ export class PoolFinder {
     this.onChange();
   }
 
+  /** The pools by their tokens (chain id and address), built again when the list changes. */
+  private index?: { pools: readonly FinderPool[]; byToken: Map<string, FinderPool[]> };
+
+  /** The pools of the whole list with a token (chain id and contract address). */
+  poolsWith(chainId: string, address: string): readonly FinderPool[] {
+    if (this.index?.pools !== this.pools) {
+      const byToken = new Map<string, FinderPool[]>();
+      for (const pool of this.pools) {
+        if (!pool.chainId || !pool.tokens) continue;
+        for (const token of pool.tokens) {
+          const key = `${pool.chainId}:${token.toLowerCase()}`;
+          const list = byToken.get(key);
+          if (list) list.push(pool);
+          else byToken.set(key, [pool]);
+        }
+      }
+      this.index = { pools: this.pools, byToken };
+    }
+    return this.index.byToken.get(`${chainId}:${address.toLowerCase()}`) ?? [];
+  }
+
   /** Ids of the pools with a star. */
   favorites(): ReadonlySet<string> {
     return new Set(this.favoritePools.keys());

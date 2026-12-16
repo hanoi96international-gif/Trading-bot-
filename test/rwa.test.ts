@@ -122,7 +122,7 @@ test('the ETF list: groups, search, only tradable, order', () => {
   const none = new Map();
   const metals = rankRwa({ group: 'metals', tradableOnly: true }, none);
   assert.ok(metals.length > 3);
-  assert.ok(metals.every((entry) => inRwaGroup(entry.token.kind, 'metals') && entry.liquidityUsd >= RWA_TRADABLE_USD));
+  assert.ok(metals.every((entry) => inRwaGroup(entry.token, 'metals') && entry.liquidityUsd >= RWA_TRADABLE_USD));
   assert.equal(metals[0]!.token.symbol, 'PAXG', 'am meisten Liquidität zuerst');
   assert.ok(hiddenIlliquid({ group: 'metals', tradableOnly: true }, none) > 0);
   assert.equal(hiddenIlliquid({ group: 'metals' }, none), 0);
@@ -206,4 +206,40 @@ test('the live data in the app: one call after the other, a refused one again, k
   } finally {
     useDelay(undefined);
   }
+});
+
+test('Europa holds the UCITS funds too; the fund provider, the basket and an old ticker are found; yield and APR order', () => {
+  const none = new Map();
+  const token = (id: string, overrides: Partial<(typeof RWA_TOKENS)[number]>) => ({
+    id,
+    symbol: id.toUpperCase(),
+    name: id,
+    issuer: 'xstocks' as const,
+    kind: 'usa' as const,
+    chains: [{ chainId: '1', address: `0x${id.padStart(40, '0').slice(-40).replace(/[^0-9a-f]/g, 'a')}`, liquidityUsd: 50_000 }],
+    ...overrides,
+  });
+  const tokens = [
+    token('ewgx', { name: 'iShares MSCI Germany xStock', kind: 'europe', ticker: 'EWG', provider: 'iShares' }),
+    token('bcspx', { name: 'Backed CSPX Core S&P 500', issuer: 'backed', kind: 'usa', ticker: 'CSPX', provider: 'iShares', ucits: true }),
+    token('lcap', { name: 'CF Large Cap Index', issuer: 'reserve', kind: 'index', basket: [{ symbol: 'BTC', share: 0.6 }, { symbol: 'XRP', share: 0.1 }] }),
+    token('arkb', { symbol: 'ARKB', name: '21Shares Bitcoin ETF (Dinari Tokenized ETF)', issuer: 'dinari', kind: 'crypto', ticker: 'TBIT', provider: '21Shares', formerly: 'ARKB' }),
+    token('spy', { name: 'SPDR S&P 500 ETF Trust', issuer: 'robinhood', ticker: 'SPY', provider: 'SPDR' }),
+  ];
+  const symbols = (filter: Parameters<typeof rankRwa>[0], aprOf?: (t: (typeof tokens)[number]) => number | undefined) =>
+    rankRwa(filter, none, undefined, tokens, aprOf as never).map((entry) => entry.token.id);
+  assert.deepEqual(symbols({ group: 'europe' }).sort(), ['bcspx', 'ewgx']);
+  assert.ok(inRwaGroup({ kind: 'usa', ucits: true }, 'europe'));
+  assert.ok(!inRwaGroup({ kind: 'usa' }, 'europe'));
+  assert.deepEqual(symbols({ group: 'all', provider: 'iShares' }).sort(), ['bcspx', 'ewgx']);
+  assert.deepEqual(symbols({ group: 'all', query: 'xrp' }), ['lcap'], 'Korb über seine Teile');
+  assert.deepEqual(symbols({ group: 'index' }), ['lcap']);
+  assert.deepEqual(symbols({ group: 'all', query: 'arkb' }), ['arkb'], 'alter Ticker');
+  assert.deepEqual(symbols({ group: 'all', query: 'tbit 21shares' }), ['arkb']);
+  assert.deepEqual(symbols({ group: 'all', query: 'ucits' }), ['bcspx']);
+  // only with a pool that earns, the best APR first
+  const apr = (t: (typeof tokens)[number]) => ({ spy: 83, lcap: 13.5, ewgx: 0 })[t.id as 'spy'];
+  assert.deepEqual(symbols({ group: 'all', withYield: true, sort: 'apr' }, apr), ['spy', 'lcap']);
+  assert.deepEqual(symbols({ group: 'all', withYield: true, sort: 'apr', ascending: true }, apr), ['lcap', 'spy']);
+  assert.equal(rankRwa({ group: 'all', withYield: true }, none, undefined, tokens).length, 0, 'ohne APR-Daten nichts mit Ertrag');
 });

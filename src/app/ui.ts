@@ -5,6 +5,17 @@ import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { knownTokens, poolStableIndex } from '../prices.ts';
+import {
+  LISTED_KINDS,
+  LISTED_KIND_NAMES,
+  type ListedKind,
+  type ListedToken,
+  TOKEN_LIST_DATE,
+  issuerName,
+  listedToken,
+  listedTokens,
+  searchListed,
+} from '../token-list.ts';
 import type { PnlValue } from '../pnl.ts';
 import {
   type ApyWindow,
@@ -158,6 +169,8 @@ export class AppUi {
   private readonly toastBox = h('div', { class: 'toasts', role: 'status' });
   private dialog?: HTMLElement;
   private dialogClosed?: () => void;
+  /** The open dialog is a picker: closing it leaves the page as it is (a form keeps what was typed). */
+  private dialogKeepsPage = false;
   private statusTimer?: ReturnType<typeof setInterval>;
   private aprTimer?: ReturnType<typeof setInterval>;
   private liveTimer?: ReturnType<typeof setInterval>;
@@ -297,6 +310,22 @@ export class AppUi {
       },
       openUrl: (url) => platform.openUrl(url),
       chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
+      pools: (token) => {
+        const seen = new Set<string>();
+        const pools: FinderPool[] = [];
+        for (const chain of token.chains) {
+          for (const pool of hooks.poolFinder.poolsWith(chain.chainId, chain.address)) {
+            if (seen.has(pool.id)) continue;
+            seen.add(pool.id);
+            pools.push(pool);
+          }
+        }
+        return pools;
+      },
+      poolsLoading: () => hooks.poolFinder.state().loading,
+      loadPools: () => hooks.poolFinder.refreshIfOlder(30 * 60_000),
+      createPosition: (pool) => this.createDialog(pool),
+      openPool: (pool) => void this.openPoolPage(pool),
       // at once after a tap; a list or holdings that arrive in the background wait until no finger is on the page
       changed: () => this.update(true),
     });
@@ -2325,6 +2354,33 @@ export class AppUi {
           });
       }, 600);
     };
+    // the choice of the token to buy: a sheet with the token list of the chain and a search
+    const pickTarget = () => {
+      const token = chosen();
+      this.tokenPicker(token.chainId, {
+        exclude: token.address ?? 'native',
+        options: [...to.options].map((option) => ({ value: option.value, label: option.textContent ?? '' })),
+        onPick: (value, symbol) => {
+          if (![...to.options].some((option) => option.value === value)) {
+            const option = h('option', { value }, symbol);
+            to.insertBefore(option, [...to.options].find((entry) => entry.value === 'custom') ?? null);
+            // a token by its address alone: its symbol as the contract tells it
+            if (!listedToken(token.chainId, value)) {
+              void this.wallet
+                .token(token.chainId, value)
+                .then((meta) => {
+                  if (meta) option.textContent = meta.symbol;
+                  showTokens();
+                })
+                .catch(() => undefined);
+            }
+          }
+          to.value = value;
+          to.dispatchEvent(new Event('change'));
+        },
+      });
+    };
+    const pickButton = h('button', { type: 'button', class: 'swap-pick', 'aria-label': 'Token zum Kaufen wählen', onclick: pickTarget });
     const fillTargets = () => {
       const token = chosen();
       const chainId = token.chainId;
@@ -2478,7 +2534,7 @@ export class AppUi {
           'div',
           { class: 'swap-box get' },
           h('div', { class: 'swap-box-head' }, h('span', {}, 'Du bekommst'), h('span', { class: 'swap-box-side muted' }, 'bester Weg, automatisch')),
-          h('div', { class: 'swap-box-main' }, out, h('span', { class: 'swap-token' }, getLogo, getSymbol, icon('down'), to)),
+          h('div', { class: 'swap-box-main' }, out, h('span', { class: 'swap-token picks' }, getLogo, getSymbol, icon('down'), to, pickButton)),
           h('div', { class: 'swap-box-foot' }, outUsd),
         ),
         customField,
@@ -2489,7 +2545,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
+          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Wo es keinen Aggregator gibt (Robinhood Chain), tauscht sie auch in zwei Schritten über WETH oder einen Stablecoin, z. B. ETH → USDG → NVDA. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
         ),
       ],
       submit,
@@ -2508,6 +2564,8 @@ export class AppUi {
       () => {
         void this.runTrade('Tausch bestätigen', async (progress) => {
           const result = await this.trader.swap(plan, progress);
+          // the wallet shows the token bought from now on, also one that is on no list
+          if (!plan.nativeOut) this.wallet.remember(plan.chainId, plan.tokenOut.address);
           const title = `${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(result.received, plan.tokenOut.decimals)} ${plan.symbolOut}`;
           this.history.add({
             at: Date.now(),
@@ -4902,6 +4960,184 @@ export class AppUi {
     });
   }
 
+  /**
+   * The choice of a token to buy on a chain: the wallet's tokens there first, then the token list (stablecoins, coins,
+   * stocks, funds, metals) by kind with its logo and liquidity, and a search over symbol, name, issuer and address. A
+   * contract address that is on no list can be taken as well (the swap checks it like any other token).
+   */
+  private tokenPicker(
+    chainId: string,
+    choice: {
+      /** The token paid (its address, or "native"): not offered. */
+      exclude: string;
+      /** The choices of the form (gas coin, wallet, positions, known tokens), by value and label. */
+      options: { value: string; label: string }[];
+      onPick: (value: string, symbol: string) => void;
+    },
+  ): void {
+    const exclude = choice.exclude.toLowerCase();
+    const listed = listedTokens(chainId).filter((token) => token.address.toLowerCase() !== exclude);
+    const held = new Map(
+      (this.balances?.tokens ?? [])
+        .filter((token) => token.chainId === chainId && token.amount > 0n)
+        .map((token) => [(token.address ?? 'native').toLowerCase(), token] as const),
+    );
+    const own = choice.options.filter((option) => option.value !== 'custom' && option.value.toLowerCase() !== exclude);
+    const isAddress = (value: string) => /^0x[0-9a-fA-F]{40}$/.test(value);
+    const pick = (value: string, symbol: string) => {
+      this.closeDialog(false);
+      choice.onPick(value, symbol);
+    };
+    const row = (value: string, symbol: string, name: string | undefined, side: string | undefined) =>
+      h(
+        'button',
+        { type: 'button', class: 'nav-row token-pick', 'aria-label': `${symbol} wählen`, onclick: () => pick(value, symbol) },
+        h('span', { class: 'nav-icon' }, tokenAvatar(symbol, chainId, isAddress(value) ? value : undefined, undefined, false)),
+        h('span', { class: 'nav-main' }, h('strong', {}, symbol), name ? h('span', { class: 'small muted' }, name) : null),
+        side ? h('span', { class: 'token-pick-side small' }, side) : null,
+      );
+    const heldText = (value: string) => {
+      const token = held.get(value.toLowerCase());
+      return token ? formatAmount(token.amount, token.decimals) : undefined;
+    };
+    const listedRow = (token: ListedToken) => {
+      const issuer = issuerName(token.issuer);
+      return row(
+        token.address,
+        token.symbol,
+        issuer ? `${token.name} · ${issuer}` : token.name,
+        heldText(token.address) ?? `Liq. ${compactUsd(token.liquidityUsd)}`,
+      );
+    };
+    const ownRow = (option: { value: string; label: string }) => {
+      const entry = listedToken(chainId, option.value);
+      if (entry) return listedRow(entry);
+      const name = option.value === 'native' ? `Gas-Coin von ${chainLabel(chainId)}` : isAddress(option.value) ? shortAddress(option.value) : undefined;
+      return row(option.value, option.label, name, heldText(option.value));
+    };
+    const kinds = LISTED_KINDS.filter((kind) => listed.some((token) => token.kind === kind));
+    let kind: ListedKind | 'all' = 'all';
+    const search = h('input', {
+      type: 'search',
+      placeholder: 'Name, Symbol oder Adresse (0x…)',
+      'aria-label': 'Token suchen',
+      autocomplete: 'off',
+      autocapitalize: 'off',
+      spellcheck: false,
+      enterkeyhint: 'search',
+    });
+    const chips = h('div', { class: 'segmented groups wide token-pick-kinds' });
+    const list = h('div', { class: 'token-pick-list' });
+    const SHOWN = 12;
+    const drawChips = () => {
+      clear(chips);
+      for (const value of ['all', ...kinds] as const) {
+        chips.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              class: kind === value ? 'active' : '',
+              'aria-pressed': String(kind === value),
+              onclick: () => {
+                kind = value;
+                drawChips();
+                draw();
+              },
+            },
+            value === 'all' ? 'Alle' : LISTED_KIND_NAMES[value],
+          ),
+        );
+      }
+    };
+    const head = (title: string) => h('h3', { class: 'token-pick-head' }, title);
+    const draw = () => {
+      const query = search.value.trim();
+      const content: Child[] = [];
+      const ofKind = kind === 'all' ? listed : listed.filter((token) => token.kind === kind);
+      if (query) {
+        const lower = query.toLowerCase();
+        const listedAt = new Set(listed.map((token) => token.address.toLowerCase()));
+        const ownHits = kind === 'all' ? own.filter((option) => !listedAt.has(option.value.toLowerCase()) && (option.label.toLowerCase().includes(lower) || option.value.toLowerCase() === lower)) : [];
+        const hits = searchListed(ofKind, query).slice(0, 100);
+        content.push(...ownHits.map(ownRow), ...hits.map(listedRow));
+        if (!content.length && isAddress(query)) {
+          content.push(row(query, shortAddress(query), 'Token an dieser Adresse: die App prüft ihn beim Tausch', undefined));
+        }
+        if (!content.length) content.push(h('p', { class: 'small muted' }, 'Nichts gefunden. Mit der Adresse des Tokens (0x…) geht es immer.'));
+      } else if (kind === 'all') {
+        // the wallet's tokens and the form's other choices first, then the list by kind (the most liquid first)
+        const shown = new Set<string>();
+        const first = own.filter((option) => held.has(option.value.toLowerCase()) || option.value === 'native' || !listedToken(chainId, option.value));
+        for (const option of first) shown.add(option.value.toLowerCase());
+        if (first.length) content.push(head('Im Wallet und bekannt'), ...first.map(ownRow));
+        for (const value of kinds) {
+          const all = listed.filter((token) => token.kind === value && !shown.has(token.address.toLowerCase()));
+          if (!all.length) continue;
+          content.push(head(LISTED_KIND_NAMES[value]), ...all.slice(0, SHOWN).map(listedRow));
+          if (all.length > SHOWN) {
+            content.push(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'link token-pick-more',
+                  onclick: () => {
+                    kind = value;
+                    drawChips();
+                    draw();
+                  },
+                },
+                `Alle ${all.length} zeigen`,
+              ),
+            );
+          }
+        }
+      } else {
+        content.push(...ofKind.map(listedRow));
+      }
+      clear(list);
+      append(list, content);
+    };
+    let typing: ReturnType<typeof setTimeout> | undefined;
+    search.addEventListener('input', () => {
+      clearTimeout(typing);
+      typing = setTimeout(draw, 150);
+    });
+    drawChips();
+    draw();
+    this.openPicker(`Token auf ${chainLabel(chainId)}`, [
+      h('div', { class: 'search-box' }, icon('search'), search),
+      kinds.length ? chips : null,
+      list,
+      h(
+        'p',
+        { class: 'small muted' },
+        `Die Liste kommt von CoinGecko (Adressen) und GeckoTerminal (Liquidität, Stand ${TOKEN_LIST_DATE.split('-').reverse().join('.')}): nur die echten Verträge, Token mit gleichem Namen an anderen Adressen sind Fälschungen. Aktien- und Fonds-Token handeln rund um die Uhr, die Börse nicht: Nach Wochenenden springt der Kurs oft.`,
+      ),
+    ]);
+  }
+
+  /** A sheet to choose from: "Schließen" only, and closing it does not draw the page again. */
+  private openPicker(title: string, content: Child[]): void {
+    this.closeDialog(false);
+    const box = h(
+      'div',
+      { class: 'overlay' },
+      h(
+        'div',
+        { class: 'dialog picker', role: 'dialog', 'aria-label': title },
+        h('h2', {}, title),
+        ...content,
+        h('div', { class: 'actions end' }, h('button', { type: 'button', class: 'secondary', onclick: () => this.closeDialog(false) }, 'Schließen')),
+      ),
+    );
+    this.dialog = box;
+    this.dialogKeepsPage = true;
+    this.root.appendChild(box);
+    document.body.classList.add('modal');
+  }
+
   private openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void): void {
     this.closeDialog(false);
     const box = h(
@@ -4943,6 +5179,7 @@ export class AppUi {
     closed?.();
     this.dialog?.remove();
     this.dialog = undefined;
+    this.dialogKeepsPage = false;
     document.body.classList.remove('modal');
     if (render) this.render(true);
   }
@@ -4950,7 +5187,7 @@ export class AppUi {
   /** Back button of the phone: closes an open dialog. True if there was one. */
   back(): boolean {
     if (this.dialog) {
-      this.closeDialog(true);
+      this.closeDialog(!this.dialogKeepsPage);
       return true;
     }
     if (this.engine && this.tab !== 'start') {
@@ -5161,7 +5398,6 @@ function permissionRow(label: string, ok: boolean, action: string, onClick: () =
   );
 }
 
-/** "850 Tsd. $", "12,3 Mio. $", "1,2 Mrd. $". */
 /** The tab a position is shown in. */
 function tabOf(_slot: SlotStatus): Tab {
   return 'positionen';
@@ -5173,6 +5409,7 @@ function dexLabel(slot: SlotStatus): string {
   return dex === 'aero' ? '' : `${dexInfo(dex).name} · `;
 }
 
+/** "850 Tsd. $", "12,3 Mio. $", "1,2 Mrd. $". */
 function compactUsd(value: number): string {
   const abs = Math.abs(value);
   if (abs >= 1e9) return `${num(value / 1e9, 1)} Mrd. $`;

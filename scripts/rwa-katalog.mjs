@@ -1,15 +1,20 @@
-// Writes src/rwa-data.ts: tokenized ETFs, precious metals and commodities on the chains of the app, with their
-// contract addresses and a snapshot of their liquidity on DEXes. Sources: CoinGecko's categories (with the addresses
-// of each coin on every chain) and GeckoTerminal (price, liquidity and volume of the tokens on DEXes).
+// Writes src/rwa-data.ts: tokenized ETFs, index tokens (baskets of coins or stocks), precious metals and commodities
+// on the chains of the app, with their contract addresses and a snapshot of their liquidity on DEXes. Sources:
+// CoinGecko's categories (with the addresses of each coin on every chain), GeckoTerminal (price, liquidity and volume
+// of the tokens on DEXes) and the index tokens' own contracts (what their basket holds: Reserve's folios, Index
+// Coop's sets), read over public RPCs.
 //
 //   NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs [cache-folder]
 //
-// Needs api.coingecko.com and api.geckoterminal.com. Both limit the requests a minute: the script waits between
-// them and keeps every answer in the cache folder (default: a temporary folder), so a second run reads them again
-// from there (delete the folder for fresh data).
+// Needs api.coingecko.com, api.geckoterminal.com and the RPCs below. CoinGecko and GeckoTerminal limit the requests a
+// minute: the script waits between them and keeps every answer in the cache folder (default: a temporary folder),
+// so a second run reads them from there (delete the folder for fresh data). scripts/token-liste.mjs shares the
+// folder's CoinGecko answers.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Interface } from 'ethers';
 
 const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
 mkdirSync(CACHE, { recursive: true });
@@ -30,31 +35,112 @@ const CHAINS = {
   arc: { chainId: '5042', network: 'arc' },
 };
 
+/** Public RPCs to read the baskets of index tokens (chains without one here keep their token without a basket). */
+const RPCS = {
+  8453: 'https://mainnet.base.org',
+  1: 'https://ethereum-rpc.publicnode.com',
+  56: 'https://bsc-rpc.publicnode.com',
+  42161: 'https://arb1.arbitrum.io/rpc',
+};
+
 /** Categories whose coins are all taken (unless left out below). */
 const CATEGORIES = [
   'tokenized-exchange-traded-funds-etfs',
   'tokenized-exchange-traded-product-etps',
   'tokenized-commodity-exchange-traded-products-etps',
+  'tokenized-closed-end-funds-cefs',
   'tokenized-gold',
   'tokenized-silver',
   'tokenized-commodities',
   'tokenized-uranium',
 ];
 /** Issuers' categories: only their funds are taken (they also hold single stocks). */
-const ISSUER_CATEGORIES = ['ondo-tokenized-assets', 'xstocks-ecosystem', 'robinhood-chain-stocks-ecosystem', 'bstocks-ecosystem'];
-const FUND = /\b(etf|etp|trust|fund|index|xstock of)\b|spdr|ishares|vanguard|invesco/i;
+const ISSUER_CATEGORIES = [
+  'ondo-tokenized-assets',
+  'xstocks-ecosystem',
+  'robinhood-chain-stocks-ecosystem',
+  'bstocks-ecosystem',
+  'anchored-ecosystem',
+  'reality-ecosystem',
+  'dinari-ecosystem',
+  'backpack-securities-ecosystem',
+  'wisdomtree-ecosystem',
+  'superstate-ecosystem',
+  'tokenized-stock',
+];
+/** Index tokens: baskets of coins (and a few of stocks). */
+const INDEX_CATEGORIES = ['index-coin', 'reserve-ecosystem'];
+const FUND =
+  /\b(etf|etp|etc|trust|fund|index|xstock of|ucits|msci|ftse|stoxx|dax|s&p|nasdaq|russell|treasury|t-bill|bond|dtf|portfolio)\b|spdr|ishares|vanguard|invesco|global x/i;
+
+/**
+ * Tokens CoinGecko keeps in no category above: Backed's tokens of UCITS funds (the ETFs of European brokers) and the
+ * index tokens with a known basket.
+ */
+const EXTRA_IDS = [
+  'backed-cspx-core-s-p-500',
+  'backed-ib01-treasury-bond-0-1yr',
+  'backed-ibta-treasury-bond-1-3yr',
+  'backed-erna-bond',
+  'backed-ernx-bond',
+  'backed-govies-0-6-months-euro',
+  'backed-high-high-yield-corp-bond',
+  'backed-swiss-domestic-government-bond-0-3',
+  'backed-zpr1-1-3-month-t-bill',
+  'global-x-dax-germany-xstock',
+  'ishares-msci-france-xstock',
+  'ishares-msci-germany-xstock',
+  'ishares-msci-united-kingdom-xstock',
+  'spdr-euro-stoxx-50-xstock',
+  'vanguard-ftse-europe-etf-xstock',
+];
+
+/**
+ * Index tokens: their issuer, what they count as, and how their contract tells its basket (Reserve's folio:
+ * totalAssets(); Index Coop's set: getComponents() and the units of each). Others of the index categories count as
+ * baskets of coins without a basket read.
+ */
+const INDEX = {
+  'cf-large-cap-index': { issuer: 'reserve', kind: 'index', basket: 'folio' },
+  'coinmarketcap-20-index-dtf': { issuer: 'reserve', kind: 'index', basket: 'folio' },
+  'bloomberg-galaxy-crypto-index': { issuer: 'reserve', kind: 'index', basket: 'folio' },
+  'reserve-magnificent-7-dtf': { issuer: 'reserve', kind: 'usa', basket: 'folio' },
+  'reserve-ai-infrastructure-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
+  'reserve-ai-power-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
+  'reserve-ai-photonics-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
+  'reserve-robotics-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
+  'reserve-ai-capacity-and-neocloud-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
+  'defipulse-index': { issuer: 'indexcoop', kind: 'index', basket: 'set' },
+  'metaverse-index': { issuer: 'indexcoop', kind: 'index', basket: 'set' },
+  'bankless-bed-index': { issuer: 'indexcoop', kind: 'index', basket: 'set' },
+  'index-avalanche-defi': { issuer: 'indexcoop', kind: 'index', basket: 'set' },
+  'alongside-crypto-market-index': { issuer: 'alongside', kind: 'index' },
+  'mag7-ssi': { issuer: 'sosovalue', kind: 'index' },
+  'defi-ssi': { issuer: 'sosovalue', kind: 'index' },
+  'meme-ssi': { issuer: 'sosovalue', kind: 'index' },
+  'dynamic-crypto-index': { issuer: 'other', kind: 'index' },
+  'ondo-magnificent-7-and-crypto-portfolio': { issuer: 'ondo', kind: 'index' },
+};
+/** Tokens of the index categories that hold no basket (governance tokens, stablecoins, yield tokens). */
+const NOT_INDEX = /^(index-cooperative|reserve-rights-token|electronic-usd|reserve|eth-plus|hyusd|bsdeth|usd3|rsr|ethplus|.*-dao)$/;
 
 /** CoinGecko ids that are no commodity or fund (tokens of platforms, memes, unclear prices). */
 const LEFT_OUT = new Set(['brickken', 'labs-on-gold', 'bingold-token', 'gold-dao', 'jersey-mike-s-subs-xstock', 'fundrise-innovation-fund-llc-xstock']);
 /** Leveraged and inverse products: for trading over a day, not for holding (left out). */
-const LEVERAGED = /\b(2x|3x|bull|bear|ultrapro|ultra|inverse|daily target|vix)\b|proshares short|short (qqq|s&p|bitcoin|dow)/i;
+const LEVERAGED = /\b(2x|3x|5x|bull|bear|ultrapro|ultra|inverse|daily target|vix)\b|proshares short|short (qqq|s&p|bitcoin|dow)/i;
 
-async function cached(name, url, waitMs) {
+/** Funds that changed name and ticker: the search still finds the old ones. */
+const RENAMED = {
+  // 21Shares ended ARK's part on 15.12.2026: "ARK 21Shares Bitcoin ETF" (ARKB) is "21Shares Bitcoin ETF" (TBIT)
+  ARKB: { ticker: 'TBIT', provider: '21Shares', name: (name) => name.replace(/ARK\s*21\s*(Shares)?\s*Bitcoin ETF/i, '21Shares Bitcoin ETF') },
+};
+
+async function cached(name, url, waitMs, init) {
   const file = join(CACHE, name);
   if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
   for (let attempt = 0; attempt < 6; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, attempt ? 30_000 : waitMs));
-    const response = await fetch(url, { headers: { accept: 'application/json' } });
+    const response = await fetch(url, { headers: { accept: 'application/json' }, ...init });
     if (response.status === 429 || response.status >= 500) {
       console.error(`${response.status} ${url}, warte …`);
       continue;
@@ -67,13 +153,15 @@ async function cached(name, url, waitMs) {
   throw new Error(`keine Antwort: ${url}`);
 }
 
+const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12);
+
 const coinList = await cached('cg-coins-list.json', 'https://api.coingecko.com/api/v3/coins/list?include_platform=true', 0);
 const platforms = new Map(coinList.map((coin) => [coin.id, coin.platforms ?? {}]));
 
 /** All coins of a category (250 a page). */
 async function category(id) {
   const coins = [];
-  for (let page = 1; page < 10; page++) {
+  for (let page = 1; page < 12; page++) {
     const list = await cached(`cg-${id}-${page}.json`, `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=${id}&per_page=250&page=${page}`, 25_000);
     if (!Array.isArray(list)) throw new Error(`${id}: ${JSON.stringify(list).slice(0, 200)}`);
     coins.push(...list);
@@ -91,23 +179,37 @@ const found = (coin, id) => {
 };
 for (const id of CATEGORIES) for (const coin of await category(id)) found(coin, id);
 for (const id of ISSUER_CATEGORIES) for (const coin of await category(id)) if (FUND.test(coin.name) && !coins.has(coin.id)) found(coin, id);
+for (const id of INDEX_CATEGORIES) for (const coin of await category(id)) if (!NOT_INDEX.test(coin.id) && (INDEX[coin.id] || id === 'index-coin')) found(coin, 'index');
+const extraIds = [...new Set([...EXTRA_IDS, ...Object.keys(INDEX)])].filter((id) => !coins.has(id));
+if (extraIds.length) {
+  const list = await cached(
+    `cg-ids-${hashOf(extraIds.join(','))}.json`,
+    `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${extraIds.join(',')}&per_page=250`,
+    25_000,
+  );
+  for (const coin of list) found(coin, INDEX[coin.id] ? 'index' : 'extra');
+}
 
-// ------------------------------------------------------------------ issuer, kind and the fund's ticker
+// ------------------------------------------------------------------ issuer, kind, provider and the fund's ticker
 
 function issuerOf(coin) {
+  if (INDEX[coin.id]) return INDEX[coin.id].issuer;
   const name = coin.name;
   const symbol = coin.symbol.toLowerCase();
   if (/ondo/i.test(name)) return 'ondo';
   if (/xstock/i.test(name)) return 'xstocks';
-  if (/robinhood token/i.test(name)) return 'robinhood';
+  if (/robinhood/i.test(name)) return 'robinhood';
   if (/bstocks/i.test(name)) return 'bstocks';
   if (/dinari/i.test(name)) return 'dinari';
   if (/reality/i.test(name)) return 'reality';
   if (/^backed /i.test(name)) return 'backed';
   if (/st0x/i.test(name)) return 'st0x';
-  if (/anchored/i.test(name)) return 'anchored';
+  if (/anchored|astock/i.test(name)) return 'anchored';
   if (/backpack/i.test(name)) return 'backpack';
   if (/\beqx\b/i.test(name)) return 'eqx';
+  if (/\bdtf\b|^reserve /i.test(name)) return 'reserve';
+  if (/index coop|defi pulse|metaverse index|bankless .*index/i.test(name)) return 'indexcoop';
+  if (/\.ssi$/i.test(symbol)) return 'sosovalue';
   if (symbol === 'paxg') return 'paxos';
   if (symbol === 'xaut' || symbol === 'xaut0') return 'tether';
   if (symbol === 'xaum' || symbol === 'xagm') return 'matrixdock';
@@ -148,16 +250,19 @@ function tickerOf(coin, issuer) {
 
 /** Funds by the ticker they follow, where the name does not say it ("SPY (bStocks Tokenized Stock)"). */
 const TICKER_KINDS = {
-  usa: 'SPY IVV VOO SPYM SPLG QQQ QQQM VTI ITOT SCHB SCHX RSP IWM IWB IWF IWD DIA MDY IJH IJR VUG VTV SCHD SPMO MTUM QUAL USMV VIG DGRO NOBL OEF',
+  usa: 'SPY IVV VOO SPYM SPLG QQQ QQQM VTI ITOT SCHB SCHX RSP IWM IWB IWF IWD DIA MDY IJH IJR VUG VTV SCHD SPMO MTUM QUAL USMV VIG DGRO NOBL OEF CSPX',
   world: 'URTH ACWI VT IOO EFA IEFA VEA VXUS',
-  regions: 'EEM IEMG VWO FXI MCHI KWEB EWJ EWY EWT EWZ EWG EWU INDA KSTR',
-  bonds: 'SGOV BIL SHV TLT IEF SHY AGG BND TIP LQD HYG',
+  europe: 'VGK FEZ EZU IEV IEUR HEDJ EWG EWQ EWU EWI EWP EWL EWN EWD EUFN DAX FLGR',
+  regions: 'EEM IEMG VWO FXI MCHI KWEB EWJ EWY EWT EWZ INDA KSTR',
+  bonds: 'SGOV BIL SHV TLT IEF SHY AGG BND TIP LQD HYG IB01 IBTA ERNA ERNX C3M HIGH CSBGC3 ZPR1',
 };
 const TICKER_KIND = new Map(Object.entries(TICKER_KINDS).flatMap(([kind, list]) => list.split(' ').map((ticker) => [ticker, kind])));
 
 function kindOf(coin, ticker) {
+  if (INDEX[coin.id]) return INDEX[coin.id].kind;
   const name = coin.name.toLowerCase();
   const categories = categoriesOf.get(coin.id) ?? new Set();
+  if (categories.has('index')) return 'index';
   if (/miners|rare earth|uranium|copper|commodit|emerald|agricult|\bmetals?\b/.test(name)) return 'commodities';
   if (ticker && TICKER_KIND.has(ticker)) return TICKER_KIND.get(ticker);
   if (categories.has('tokenized-gold')) return 'gold';
@@ -168,12 +273,80 @@ function kindOf(coin, ticker) {
   if (/platinum|palladium/.test(name)) return 'pgm';
   if (/\boil\b|brent|natural gas/.test(name)) return 'energy';
   if (categories.has('tokenized-commodities') && !FUND.test(coin.name)) return 'commodities';
-  if (/bitcoin|ethereum|\bether\b|crypto/.test(name)) return 'crypto';
-  if (/bond|treasury|t-bill|tips|clo\b|income|floating rate|aggregate|money market|high yield|\bib01\b|\bibta\b|\$ treasury/.test(name)) return 'bonds';
+  if (/bitcoin|ethereum|\bether\b|crypto|solana|\bxrp\b/.test(name)) return 'crypto';
+  if (/bond|treasury|t-bill|tips|clo\b|income|floating rate|aggregate|money market|high yield|govies|\$ treasury/.test(name)) return 'bonds';
+  if (/europe|euro stoxx|eurozone|germany|\bdax\b|france|united kingdom|\buk\b|italy|spain|switzerland|netherlands|sweden/.test(name)) return 'europe';
   if (/\bworld\b|acwi|eafe|total international|ex-us/.test(name)) return 'world';
   if (/emerging|china|japan|korea|taiwan|brazil|india|star market|country rotation|international/.test(name)) return 'regions';
   if (/s&p 500|sp500|s&p500|nasdaq|qqq|russell|total stock|total us|total market|mid ?cap|small[- ]cap|large cap|dow jones|value etf|growth|dividend|factor|momentum|core s&p|us equity|vanguard xstock|sharia/.test(name)) return 'usa';
   return 'sectors';
+}
+
+/** Who runs the fund ("iShares"), from the name or the ticker. */
+const PROVIDER_NAMES = [
+  [/ishares|blackrock/i, 'iShares'],
+  [/spdr|select sector|state street/i, 'SPDR'],
+  [/vanguard/i, 'Vanguard'],
+  [/invesco|powershares/i, 'Invesco'],
+  [/21\s*shares/i, '21Shares'],
+  [/\bark\b/i, 'ARK'],
+  [/vaneck/i, 'VanEck'],
+  [/global x/i, 'Global X'],
+  [/wisdomtree/i, 'WisdomTree'],
+  [/schwab/i, 'Schwab'],
+  [/proshares/i, 'ProShares'],
+  [/franklin/i, 'Franklin Templeton'],
+  [/fidelity/i, 'Fidelity'],
+  [/grayscale/i, 'Grayscale'],
+  [/bitwise/i, 'Bitwise'],
+  [/amundi/i, 'Amundi'],
+  [/xtrackers/i, 'Xtrackers'],
+  [/j\.?p\.? ?morgan/i, 'JPMorgan'],
+  [/pimco/i, 'PIMCO'],
+  [/sprott/i, 'Sprott'],
+  [/first trust/i, 'First Trust'],
+  [/janus/i, 'Janus Henderson'],
+  [/t\.? ?rowe/i, 'T. Rowe Price'],
+  [/united states (oil|natural gas|copper|brent)|uscf|us copper/i, 'USCF'],
+  [/direxion/i, 'Direxion'],
+  [/defiance/i, 'Defiance'],
+  [/roundhill/i, 'Roundhill'],
+  [/yieldmax/i, 'YieldMax'],
+  [/dimensional/i, 'Dimensional'],
+  [/kraneshares/i, 'KraneShares'],
+  [/pacer/i, 'Pacer'],
+  [/goldman/i, 'Goldman Sachs'],
+  [/coinshares/i, 'CoinShares'],
+  [/abrdn|aberdeen/i, 'abrdn'],
+  [/tema /i, 'Tema'],
+];
+const TICKER_PROVIDERS = {
+  SPDR: 'SPY SPYM SPLG GLD GLDM DIA MDY XLK XLF XLE XLV XLY XLP XLI XLB XLU XLRE XLC SPDW SPEM KRE XBI XOP XME FEZ BIL SPMO',
+  iShares:
+    'IVV IWM IWB IWF IWD IJH IJR EFA IEFA IEMG EEM EWJ EWY EWT EWZ EWG EWU EWQ EWI EWP EWL EWN EWD EZU IEV IEUR INDA MCHI FXI SLV IAU IBIT ETHA TLT IEF SHY AGG TIP LQD HYG SGOV SHV ITOT URTH ACWI IOO USMV MTUM QUAL OEF DGRO CSPX IB01 IBTA ERNA ERNX',
+  Vanguard: 'VOO VTI VT VEA VWO VXUS VGK VUG VTV VIG BND VB VO VYM VNQ',
+  Invesco: 'QQQ QQQM RSP DBC PDBC',
+  Schwab: 'SCHB SCHX SCHD',
+  '21Shares': 'TBIT ARKB',
+  'Global X': 'DAX URA COPX',
+  VanEck: 'GDX GDXJ SMH',
+  Grayscale: 'GBTC ETHE',
+  Fidelity: 'FBTC',
+  Bitwise: 'BITB',
+  ProShares: 'TQQQ SQQQ NOBL',
+  USCF: 'USO UNG CPER BNO',
+  'T. Rowe Price': 'TTEQ',
+  KraneShares: 'KWEB KSTR',
+  WisdomTree: 'HEDJ',
+};
+const TICKER_PROVIDER = new Map(
+  Object.entries(TICKER_PROVIDERS).flatMap(([provider, list]) => list.split(' ').map((ticker) => [ticker, provider])),
+);
+
+function providerOf(coin, ticker, issuer) {
+  if (issuer === 'reserve' || issuer === 'indexcoop' || issuer === 'alongside' || issuer === 'sosovalue') return undefined;
+  for (const [pattern, provider] of PROVIDER_NAMES) if (pattern.test(coin.name)) return provider;
+  return ticker ? TICKER_PROVIDER.get(ticker) : undefined;
 }
 
 // ------------------------------------------------------------------ addresses on the chains of the app
@@ -188,57 +361,155 @@ for (const coin of coins.values()) {
   }
   if (!chains.length) continue;
   const issuer = issuerOf(coin);
-  const ticker = tickerOf(coin, issuer);
-  entries.push({ coin, issuer, kind: kindOf(coin, ticker), ticker, chains });
+  let ticker = tickerOf(coin, issuer);
+  let name = coin.name.replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  let formerly;
+  let provider = providerOf(coin, ticker, issuer);
+  const renamed = ticker && RENAMED[ticker];
+  if (renamed) {
+    formerly = ticker;
+    ticker = renamed.ticker;
+    provider = renamed.provider;
+    name = renamed.name(name);
+  }
+  const kind = kindOf(coin, ticker);
+  // Backed's bTokens follow UCITS funds (bCSPX: iShares Core S&P 500 UCITS ETF); single stocks are no funds
+  const ucits = /ucits/i.test(coin.name) || (issuer === 'backed' && ticker !== undefined && TICKER_KIND.has(ticker));
+  entries.push({ coin, issuer, kind, ticker, name, formerly, provider, ucits, chains });
 }
 
 // ------------------------------------------------------------------ liquidity on DEXes (GeckoTerminal)
+
+/** GeckoTerminal's tokens of one network, 30 a request: price, liquidity, volume, decimals. */
+async function geckoTokens(network, addresses) {
+  const out = new Map();
+  const unique = [...new Set(addresses.map((address) => address.toLowerCase()))].sort();
+  for (let start = 0; start < unique.length; start += 30) {
+    const part = unique.slice(start, start + 30);
+    const body = await cached(
+      `gt-${network}-${hashOf(part.join(','))}.json`,
+      `https://api.geckoterminal.com/api/v2/networks/${network}/tokens/multi/${part.join(',')}?include=top_pools`,
+      6_000,
+    );
+    for (const token of body.data ?? []) {
+      const a = token.attributes;
+      out.set(a.address.toLowerCase(), {
+        symbol: a.symbol,
+        decimals: a.decimals,
+        reserve: Number(a.total_reserve_in_usd) || 0,
+        volume: Number(a.volume_usd?.h24) || 0,
+        price: Number(a.price_usd) || undefined,
+      });
+    }
+  }
+  return out;
+}
 
 const byNetwork = new Map();
 for (const entry of entries) for (const chain of entry.chains) byNetwork.set(chain.network, [...(byNetwork.get(chain.network) ?? []), chain.address]);
 const market = new Map();
 for (const [network, addresses] of byNetwork) {
-  const unique = [...new Set(addresses)].sort();
-  for (let start = 0; start < unique.length; start += 30) {
-    const part = unique.slice(start, start + 30);
-    const body = await cached(
-      `gt-${network}-${start / 30}.json`,
-      `https://api.geckoterminal.com/api/v2/networks/${network}/tokens/multi/${part.join(',')}?include=top_pools`,
-      6_000,
-    );
-    const pools = new Map((body.included ?? []).map((pool) => [pool.id, pool]));
-    for (const token of body.data ?? []) {
-      const a = token.attributes;
-      const top = (token.relationships?.top_pools?.data ?? []).map((ref) => pools.get(ref.id)).find(Boolean);
-      market.set(`${network}:${a.address.toLowerCase()}`, {
-        symbol: a.symbol,
-        reserve: Number(a.total_reserve_in_usd) || 0,
-        volume: Number(a.volume_usd?.h24) || 0,
-        price: Number(a.price_usd) || undefined,
-        dex: top?.relationships?.dex?.data?.id,
-      });
+  for (const [address, live] of await geckoTokens(network, addresses)) market.set(`${network}:${address}`, live);
+}
+
+// ------------------------------------------------------------------ baskets of index tokens (their contracts)
+
+const FOLIO = new Interface(['function totalAssets() view returns (address[] assets, uint256[] amounts)']);
+const SET = new Interface([
+  'function getComponents() view returns (address[])',
+  'function getTotalComponentRealUnits(address component) view returns (int256)',
+]);
+
+async function ethCall(chainId, to, data) {
+  const body = await cached(`rpc-${chainId}-${hashOf(`${to}:${data}`)}.json`, RPCS[chainId], 300, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }),
+  });
+  if (body.error || typeof body.result !== 'string') throw new Error(body.error?.message ?? 'keine Antwort');
+  return body.result;
+}
+
+/** "cbBTC" -> "BTC", "WETH" -> "ETH": what a part of a basket is. */
+function partName(symbol) {
+  const upper = symbol.toUpperCase();
+  const named = { WETH: 'ETH', WBTC: 'BTC', BTCB: 'BTC', 'BTC.B': 'BTC', WBNB: 'BNB', WAVAX: 'AVAX', WPOL: 'POL', WMATIC: 'POL' }[upper];
+  if (named) return named;
+  return /^CB[A-Z]{2,}$/.test(upper) ? upper.slice(2) : symbol;
+}
+
+/** What one token of an index holds, by value; undefined where its contract cannot be read here. */
+async function basketOf(entry) {
+  const how = INDEX[entry.coin.id]?.basket;
+  if (!how) return undefined;
+  for (const chain of entry.chains) {
+    if (!RPCS[chain.chainId]) continue;
+    try {
+      let parts;
+      if (how === 'folio') {
+        const [assets, amounts] = FOLIO.decodeFunctionResult('totalAssets', await ethCall(chain.chainId, chain.address, FOLIO.encodeFunctionData('totalAssets')));
+        parts = assets.map((asset, index) => ({ address: asset.toLowerCase(), amount: amounts[index] }));
+      } else {
+        const [components] = SET.decodeFunctionResult('getComponents', await ethCall(chain.chainId, chain.address, SET.encodeFunctionData('getComponents')));
+        parts = [];
+        for (const component of components) {
+          const data = SET.encodeFunctionData('getTotalComponentRealUnits', [component]);
+          const [units] = SET.decodeFunctionResult('getTotalComponentRealUnits', await ethCall(chain.chainId, chain.address, data));
+          parts.push({ address: component.toLowerCase(), amount: units > 0n ? units : 0n });
+        }
+      }
+      const tokens = await geckoTokens(chain.network, parts.map((part) => part.address));
+      const valued = parts
+        .map((part) => {
+          const token = tokens.get(part.address);
+          if (!token?.price || !Number.isInteger(token.decimals)) return undefined;
+          return { symbol: partName(token.symbol), value: (Number(part.amount) / 10 ** token.decimals) * token.price };
+        })
+        .filter((part) => part && part.value > 0);
+      const total = valued.reduce((sum, part) => sum + part.value, 0);
+      if (!total) continue;
+      const bySymbol = new Map();
+      for (const part of valued) bySymbol.set(part.symbol, (bySymbol.get(part.symbol) ?? 0) + part.value / total);
+      return [...bySymbol]
+        .map(([symbol, share]) => ({ symbol, share: Math.round(share * 1000) / 1000 }))
+        .filter((part) => part.share >= 0.005)
+        .sort((a, b) => b.share - a.share);
+    } catch (error) {
+      console.error(`Korb von ${entry.coin.id} auf ${chain.chainId}: ${error.message}`);
     }
   }
+  return undefined;
+}
+
+const baskets = new Map();
+for (const entry of entries) {
+  const basket = await basketOf(entry);
+  if (basket?.length) baskets.set(entry.coin.id, basket);
 }
 
 // ------------------------------------------------------------------ write
 
 const rounded = (value) => (value >= 1000 ? Math.round(value) : Math.round(value * 100) / 100);
 const out = entries
-  .map(({ coin, issuer, kind, ticker, chains }) => {
+  .map(({ coin, issuer, kind, ticker, name, formerly, provider, ucits, chains }) => {
     const listed = chains.map((chain) => ({ chain, live: market.get(`${chain.network}:${chain.address}`) }));
     // GeckoTerminal mostly has the symbol as the contract writes it ("SPYon"), CoinGecko in small letters; all small
     // letters is upper case, Ondo's "on" stays small
     const written = listed.map(({ live }) => live?.symbol).find((s) => s && s.toLowerCase() === coin.symbol.toLowerCase() && /[A-Z]/.test(s));
     const symbol = written ?? (issuer === 'ondo' && /on$/i.test(coin.symbol) ? `${coin.symbol.slice(0, -2).toUpperCase()}on` : coin.symbol.toUpperCase());
     const image = /\/coins\/images\/(\d+\/)(?:thumb|small|large)\/([^?]+)/.exec(coin.image ?? '');
+    const basket = baskets.get(coin.id);
     return {
       id: coin.id,
       symbol,
-      name: coin.name.replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim(),
+      name,
       issuer,
       kind,
       ...(ticker ? { ticker } : {}),
+      ...(provider ? { provider } : {}),
+      ...(ucits ? { ucits: true } : {}),
+      ...(formerly ? { formerly } : {}),
+      ...(basket ? { basket } : {}),
       ...(coin.market_cap ? { marketCapUsd: Math.round(coin.market_cap) } : {}),
       ...(image ? { image: `${image[1]}small/${image[2]}` } : {}),
       chains: listed
@@ -256,12 +527,16 @@ const out = entries
 const today = new Date().toISOString().slice(0, 10);
 writeFileSync(
   OUT,
-  `// Generated by scripts/rwa-katalog.mjs on ${today} from CoinGecko (categories, addresses) and GeckoTerminal\n` +
-    `// (liquidity on DEXes at that time). Do not edit by hand: run the script again.\n` +
+  `// Generated by scripts/rwa-katalog.mjs on ${today} from CoinGecko (categories, addresses), GeckoTerminal (liquidity\n` +
+    `// on DEXes at that time) and the index tokens' contracts (baskets). Do not edit by hand: run the script again.\n` +
     `import type { RwaToken } from './rwa.ts';\n\n` +
     `export const RWA_SNAPSHOT_DATE = '${today}';\n\n` +
     `export const RWA_TOKENS: readonly RwaToken[] = ${JSON.stringify(out, null, 1).replace(/\n\s*/g, ' ').replace(/\{ "id"/g, '\n  { "id"')};\n`,
 );
 const kinds = {};
 for (const entry of out) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
-console.log(`${out.length} Token geschrieben (${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')}), davon ${out.filter((e) => e.chains[0].liquidityUsd >= 10_000).length} mit mindestens 10 Tsd. $ Liquidität`);
+console.log(
+  `${out.length} Token geschrieben (${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')}), ` +
+    `davon ${out.filter((e) => e.chains[0].liquidityUsd >= 10_000).length} mit mindestens 10 Tsd. $ Liquidität, ` +
+    `${baskets.size} mit Korb, ${out.filter((e) => e.provider).length} mit Anbieter`,
+);
