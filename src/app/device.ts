@@ -11,6 +11,10 @@ export interface BackgroundStatus {
   sdk: number;
   /** The app is on the screen (from version 1.2.4 on; older Java sides leave it out). */
   appVisible?: boolean;
+  /** The web app (iPhone, iPad): no background, the bot checks while the app is open. */
+  web?: boolean;
+  /** Web app: the browser can show notifications here (on iOS only from the home screen). */
+  notificationsPossible?: boolean;
 }
 
 /** Update of the app from GitHub (Updater.java). */

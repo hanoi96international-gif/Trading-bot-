@@ -89,9 +89,21 @@ export function tokenLogoUrl(symbol: string, chainId?: string, address?: string)
   return TOKEN_LOGOS[upper] ?? TOKEN_LOGOS[TOKEN_ALIASES[upper] ?? ''];
 }
 
+/** Path of the page's logo service: Logos.java on Android, the service worker of the web app (sw.js). */
+let logoPath = '/logo';
+
+/** The web app lives in a folder of its host (GitHub Pages): its logo service is relative to the page. */
+export function setLogoService(path: string): void {
+  logoPath = path;
+}
+
+function isServiceLogo(url: string): boolean {
+  return url.startsWith(`${logoPath}?`);
+}
+
 /** Address of the page's logo service for a list of sources, the first that answers with a picture wins. */
 function logoService(sources: string[]): string {
-  return `/logo?${sources.map((source) => `src=${encodeURIComponent(source)}`).join('&')}`;
+  return `${logoPath}?${sources.map((source) => `src=${encodeURIComponent(source)}`).join('&')}`;
 }
 
 /** The logo of a token by its contract, fetched by the app (undefined for the gas coin or without a chain). */
@@ -155,7 +167,7 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
 function img(url: string, className: string, onMissing?: () => void): HTMLImageElement {
   const element = h('img', { class: className, src: url, alt: '', 'aria-hidden': 'true' });
   element.decoding = 'async';
-  if (url.startsWith('/logo?')) element.loading = 'lazy';
+  if (isServiceLogo(url)) element.loading = 'lazy';
   element.addEventListener('error', () => {
     element.remove();
     onMissing?.();
@@ -183,7 +195,7 @@ export function tokenAvatar(symbol: string, chainId?: string, address?: string, 
     asset ?? tokenLogoUrl(symbol, chainId, address) ?? remoteLogoUrl(logoUrl ?? listed?.logoUrl) ?? remoteTokenLogoUrl(chainId, address);
   const avatar = h('span', { class: `token-avatar${url ? ' has-logo' : ''}`, 'aria-hidden': 'true' });
   if (url) {
-    const remote = url.startsWith('/logo?');
+    const remote = isServiceLogo(url);
     // a logo that has to be fetched shows the letter until it is there (and stays so if there is none)
     if (remote) initial(avatar, symbol);
     const logo = img(url, 'token-logo', () => {

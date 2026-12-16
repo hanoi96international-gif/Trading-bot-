@@ -4769,3 +4769,58 @@ button.bots-template .icon-svg {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* ------------------------------------------------------------------ web app (iPhone, iPad): start and lock */
+
+.web-boot {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: calc(18px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.web-boot h1.brand {
+  margin: 6px 0 4px;
+}
+
+.web-boot .card .field {
+  margin-top: 10px;
+}
+
+.web-boot .card .actions {
+  margin-top: 12px;
+}
+
+.web-boot .card .actions button {
+  flex: 1;
+}
+
+.web-passkey {
+  width: 100%;
+  margin: 10px 0 4px;
+}
+
+button.link.web-reset {
+  margin-top: 12px;
+}
+
+/* the lock after a while in the background covers the whole app */
+.overlay.web-lock {
+  z-index: 60;
+}
+
+.overlay.web-lock.full {
+  background: var(--bg);
+  align-items: center;
+}
+
+.overlay.web-lock.full .dialog {
+  border-radius: 22px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.overlay.web-lock.full .dialog::before {
+  display: none;
+}

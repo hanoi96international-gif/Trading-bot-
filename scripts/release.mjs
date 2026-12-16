@@ -9,7 +9,7 @@
 // Without notes the notes of release/version.json are kept, but only for the same version.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -62,6 +62,23 @@ copyFileSync(BUILT, join(OUT, 'aero-bot.apk'));
 writeFileSync(join(OUT, 'aero-bot.apk.sha256'), `${sha256}  ${apk}\n${sha256}  aero-bot.apk\n`);
 const info = { versionCode, versionName, apk, size: bytes.length, sha256, minSdk, notes };
 writeFileSync(infoFile, `${JSON.stringify(info, null, 2)}\n`);
+
+// the web app for iPhone and iPad (dist/pwa from npm run build:web) goes to docs/, which GitHub Pages serves
+const PWA = join(ROOT, 'dist', 'pwa');
+const DOCS = join(ROOT, 'docs');
+if (existsSync(join(PWA, 'app.js'))) {
+  const built = JSON.parse(readFileSync(join(PWA, 'version.json'), 'utf8'));
+  if (built.versionCode !== versionCode) fail(`dist/pwa ist Version ${built.versionCode}, nicht ${versionCode}: zuerst npm run build:web.`);
+  rmSync(DOCS, { recursive: true, force: true });
+  mkdirSync(DOCS, { recursive: true });
+  cpSync(PWA, DOCS, { recursive: true });
+  // GitHub Pages without Jekyll: the files as they are
+  writeFileSync(join(DOCS, '.nojekyll'), '');
+  writeFileSync(join(DOCS, 'version.json'), `${JSON.stringify({ ...built, notes }, null, 2)}\n`);
+  console.log(`docs/: Web-App ${built.versionName} (Service Worker ${built.sw}) für GitHub Pages`);
+} else {
+  console.warn('Hinweis: dist/pwa fehlt (npm run build:web), die Web-App in docs/ bleibt, wie sie ist.');
+}
 
 const readmeFile = join(ROOT, 'README.md');
 const readme = readFileSync(readmeFile, 'utf8');

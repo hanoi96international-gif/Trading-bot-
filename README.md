@@ -152,6 +152,10 @@ Transaktionen zu unterschreiben. Wer diesen Schlüssel hat, hat volle Kontrolle 
 5. Den Schlüssel **nur** in die App oder in die Datei `.env` auf dem Rechner des Bots eintragen.
    Nie in einen Chat, eine E-Mail oder ein Online-Dokument kopieren.
 
+Für **iPhone und iPad** gibt es die App ab 1.19.0 als **Web-App**: dieselbe Oberfläche und derselbe Bot, über
+Safari zum Home-Bildschirm hinzugefügt. Der Bot prüft dort nur, solange die App offen ist (siehe
+[„iPhone und iPad“](#iphone-und-ipad-web-app-ab-1190)).
+
 In der App geht statt des Schlüssels auch die **Seed-Phrase** (geheime Wiederherstellungsphrase). Die App
 leitet daraus die Konten genauso ab wie MetaMask (Konto 1, Konto 2, …), du wählst das Bot-Konto, und sie
 speichert nur dessen privaten Schlüssel. Bedenke aber: Die Seed-Phrase öffnet **alle** Konten deiner
@@ -1140,8 +1144,9 @@ aktuell (API 36). Was hilft:
 
 ### Grenzen
 
-- **Nur Android** (ab Android 8). Auf dem iPhone lässt Apple keine App dauerhaft im Hintergrund laufen und
-  selbst Transaktionen senden. Für iPhone-Nutzer ist der Bot auf einem Rechner die Lösung.
+- Die Android-App läuft ab Android 8. Auf dem iPhone lässt Apple keine App dauerhaft im Hintergrund laufen und
+  selbst Transaktionen senden. Für iPhone und iPad gibt es die Web-App (siehe „iPhone und iPad“), die nur prüft,
+  solange sie offen ist; dauerhaft im Hintergrund geht es dort nur mit dem Bot auf einem Rechner.
 - Im Tiefschlaf (Doze) entscheidet Android, wann Apps aufwachen. Mit „Akku-Optimierung aus“ und „Genaue
   Weckzeiten“ klappt es meist im Intervall, im ungünstigsten Fall alle 10 bis 15 Minuten. Mit „Handy wach
   halten“ sofort.
@@ -1180,6 +1185,58 @@ keyPassword=…
 
 Updates lassen sich nur mit **demselben** Keystore installieren. Geht er verloren, muss die App deinstalliert
 und neu eingerichtet werden.
+
+## iPhone und iPad (Web-App, ab 1.19.0)
+
+Apple erlaubt Apps außerhalb des App Stores nur mit Entwicklerkonto. Deshalb gibt es Conan Money für iPhone und iPad
+als **Web-App**: dieselbe Oberfläche und derselbe Bot wie in der Android-App, geladen von GitHub Pages und auf dem
+Home-Bildschirm wie eine App.
+
+### Installieren
+
+1. Auf dem iPhone in **Safari** öffnen:
+   **[hanoi96international-gif.github.io/Trading-bot-](https://hanoi96international-gif.github.io/Trading-bot-/)**.
+2. Unten auf **„Teilen“** (Quadrat mit Pfeil) tippen, dann **„Zum Home-Bildschirm“** und „Hinzufügen“.
+3. Conan Money ab jetzt **nur über das neue Symbol** öffnen. Nur dort bleiben die Daten dauerhaft gespeichert
+   (Safari löscht die Daten normaler Webseiten nach einigen Wochen ohne Besuch), und nur dort sind
+   Benachrichtigungen möglich.
+
+Voraussetzung ist iOS bzw. iPadOS 16.4 oder neuer; Face ID zum Entsperren braucht iOS 18.
+
+### Tresor: Passwort und Face ID
+
+Beim ersten Start legst du ein **Passwort für den Tresor** fest (mindestens 8 Zeichen). Damit verschlüsselt die
+App den privaten Schlüssel bzw. die Seed-Phrase (AES-256-GCM, das Passwort mit PBKDF2 und 600.000 Runden). Danach
+kannst du **Face ID** einrichten: Die App legt dafür einen Passkey an, der den Tresor ebenfalls öffnet. Es gibt
+keinen Server, der das Passwort kennt. **Vergisst du es (und Face ID geht nicht mehr), ist der Schlüssel auf diesem
+Gerät weg**: „Passwort vergessen?“ löscht dann den Tresor, und du trägst die Wallet neu ein. Halte deshalb den
+privaten Schlüssel bzw. die Seed-Phrase wie gewohnt selbst bereit.
+
+Face ID bzw. das Passwort braucht die App beim Öffnen, nach der eingestellten Zeit (Optionen → Sicherheit, Standard
+1 Minute) und vor Überweisungen, Tauschen, neuen Positionen und „Wallet entfernen“.
+
+### Was anders ist als auf Android
+
+- **Kein Hintergrund:** iOS hält Web-Apps an, sobald sie nicht im Vordergrund sind. Der Bot prüft deine
+  Positionen deshalb nur, **solange die App offen ist**, beim Zurückkehren sofort. Unter Optionen → „Bot und
+  Benachrichtigungen“ hält **„Bildschirm anlassen“** das Display an, solange die App vorne ist. Wer rund um die
+  Uhr rebalancen will: ein altes iPhone oder iPad am Ladegerät mit offener App, ein Android-Handy mit der
+  Android-App oder der Bot auf einem Rechner.
+- **Kein Browser mit Wallet:** aero.xyz und die anderen DEX-Seiten öffnen sich in Safari, ohne die Wallet der
+  App. Positionen legst du in der App über den Pool-Finder an („Im Bot anlegen“), oder auf der Seite mit einer
+  anderen Wallet und fügst sie dann mit der Nummer hinzu.
+- **Läuft nur einmal:** Ist die App schon in einem anderen Tab oder Fenster offen, zeigt die zweite „Schon
+  geöffnet“; zwei Bots für dieselben Positionen gibt es so nicht.
+- **Updates:** Die Web-App sucht wie die Android-App nach einer neuen Version (Datei `docs/version.json` dieses
+  Repositorys) und zeigt „Update verfügbar“; „Jetzt aktualisieren“ lädt sie neu. Anders als bei der APK prüft
+  hier keine Signatur, was GitHub Pages ausliefert. Schütze deshalb dein GitHub-Konto mit Zwei-Faktor-Anmeldung:
+  Wer in dieses Repository schreiben kann, kann die Web-App ändern.
+- Dienste, die keine Anfragen aus dem Browser zulassen, fehlen in der Web-App; das Tauschen nimmt dann die direkten
+  Pools.
+
+Positionen, Einstellungen und Protokoll liegen nur auf dem Gerät (IndexedDB von Safari). Eine Wallet, die schon in
+der Android-App läuft, kannst du zusätzlich auf dem iPhone eintragen. Lass aber nicht beide Bots dieselben
+Positionen verwalten: Stelle sie auf einem der beiden auf „Beobachten“.
 
 ## Bot auf einem Rechner (Kommandozeile)
 
@@ -1348,6 +1405,7 @@ gerade kein Rebalance offen ist.
 npm test            # Unit-Tests (Range-, Swap-, APR- und Gewinn/Verlust-Rechnung, Einstellungen, Browser-Wallet, ABI-Abgleich)
 npm run check       # TypeScript-Typprüfung
 npm run build:web   # Oberfläche der App bauen (dist/web, wird ins Android-Projekt kopiert)
+npm run test:web    # Web-App für iPhone und iPad in Chromium prüfen (nach build:web)
 npm run release -- "Was neu ist" "Noch etwas"   # nach ./gradlew assembleRelease: release/ mit APK, Prüfsumme, version.json
 ```
 
@@ -1362,6 +1420,17 @@ Aufbau der App: Oberfläche und Bot-Kern (dieselben TypeScript-Dateien wie beim 
 plus `src/rebalancer.ts`) laufen in einer WebView ohne eigenen Netzzugang (Content-Security-Policy
 `connect-src 'none'`). Netzwerk, Speicher, Schlüssel-Tresor, Weckalarme und Hintergrunddienst kommen aus
 dem Java-Teil in `android/app/src/main/java/de/aerobot/rebalancer/`.
+
+Web-App für iPhone und iPad (ab 1.19.0): `npm run build:web` baut zusätzlich `dist/pwa` aus `src/app/web-main.ts`.
+`src/app/web-platform.ts` spielt dort den Java-Teil: Es baut dasselbe Objekt `AeroNative` wie `NativeBridge.java`
+(Speicher in IndexedDB, Netz über `fetch` mit denselben erlaubten Hosts wie `Http.java`, die DefiLlama-Liste gefiltert
+wie in `Yields.java`, Benachrichtigungen und Logo-Dienst über den Service Worker `web/pwa/sw.js`, Sperre und
+Bestätigen mit Face ID oder Passwort, Web Locks gegen eine zweite Instanz), danach startet `main.ts` unverändert.
+`src/app/web-vault.ts` verschlüsselt den Schlüssel: ein zufälliger Datenschlüssel, verschlossen einmal mit dem
+Passwort (PBKDF2-SHA256, 600.000 Runden) und einmal mit der PRF-Ausgabe eines Passkeys (HKDF), jeweils AES-256-GCM
+mit dem Zweck als zusätzlichen Daten. `scripts/release.mjs` kopiert `dist/pwa` nach `docs/`, das GitHub Pages
+ausliefert (Einstellung des Repositorys: Pages, Branch `main`, Ordner `/docs`). `npm run test:web` prüft die
+Web-App in Chromium mit iPhone-Maßen und einem virtuellen Passkey (Tresor, Face ID, zweiter Tab, Service Worker).
 
 Name und Logo (ab 1.5.0 „Conan Money“): Der Paketname bleibt `de.aerobot.rebalancer`, sonst ließe sich die App nicht
 über die alte installieren. Das Logo liegt als `src/assets/logo.webp` (Kopf der Oberfläche und Wallet-Icon nach

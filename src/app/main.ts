@@ -52,7 +52,10 @@ declare global {
 /** Coming back to the app after this long reads the pool list again. */
 const POOLS_ON_RESUME_MS = 5 * 60_000;
 
-function start(): void {
+/** Set by scripts/build-web.mjs for the web app: there web-main.ts starts the app once the vault is open. */
+declare const __AERO_WEB__: boolean | undefined;
+
+export function start(): void {
   window.__aeroStarted = true;
   const root = document.getElementById('app');
   if (!root) return;
@@ -383,4 +386,4 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   if (startProblem) ui.toast(startProblem, true);
 }
 
-start();
+if (typeof __AERO_WEB__ === 'undefined' || !__AERO_WEB__) start();

@@ -1,0 +1,249 @@
+// The web app for iPhone and iPad (dist/pwa, src/app/web-main.ts) in Chromium, in the size of an iPhone:
+// vault with password (and Face ID through a virtual passkey with PRF, where Chromium has one), the wallet set up,
+// reload and unlock, wrong password, the vault holds no readable key, a second tab, confirmation of an action,
+// the logo service of the service worker and DefiLlama's list filtered like Yields.java.
+// Run after `npm run build:web`: npm run test:web
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { extname, join, normalize } from 'node:path';
+import { Wallet } from 'ethers';
+
+const ROOT = join(import.meta.dirname, '..');
+const PWA = join(ROOT, 'dist', 'pwa');
+const SHOTS = process.env.SCREENSHOTS ?? join(ROOT, 'dist', 'screenshots');
+const PORT = Number(process.env.WEB_PORT ?? 8590);
+/** Like GitHub Pages: the app in a folder of the host. */
+const BASE = '/Trading-bot-/';
+const URL_APP = `http://localhost:${PORT}${BASE}`;
+const PASSWORD = 'katze-conan-2026';
+
+if (!existsSync(join(PWA, 'app.js'))) {
+  console.error('dist/pwa fehlt: zuerst npm run build:web');
+  process.exit(1);
+}
+mkdirSync(SHOTS, { recursive: true });
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
+};
+const server = createServer((req, res) => {
+  const path = decodeURIComponent((req.url ?? '/').split('?')[0]!);
+  if (!path.startsWith(BASE)) {
+    res.writeHead(404).end();
+    return;
+  }
+  const file = normalize(join(PWA, path.slice(BASE.length) || 'index.html'));
+  if (!file.startsWith(PWA) || !existsSync(file)) {
+    res.writeHead(404).end();
+    return;
+  }
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+});
+await new Promise<void>((resolve) => server.listen(PORT, '127.0.0.1', resolve));
+
+const passed: string[] = [];
+const ok = (text: string) => {
+  passed.push(text);
+  console.log(`✔ ${text}`);
+};
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const browser = await chromium.launch();
+const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+// nothing leaves the computer: RPCs and APIs are refused, DefiLlama's list is a small stand-in
+const yields = {
+  status: 'success',
+  data: [
+    { pool: 'a', chain: 'Base', project: 'aero-slipstream', symbol: 'WETH-USDC', tvlUsd: 5_000_000, apy: 30, exposure: 'multi', extra: 'weg' },
+    { pool: 'b', chain: 'Base', project: 'aero-slipstream', symbol: 'TINY-USDC', tvlUsd: 500, apy: 300, exposure: 'multi' },
+    { pool: 'c', chain: 'Base', project: 'morpho-blue', symbol: 'USDC', tvlUsd: 2_000_000, apy: 6, exposure: 'single' },
+    { pool: 'd', chain: 'Base', project: 'aave-v3', symbol: 'WETH', tvlUsd: 9_000_000, apy: 0, exposure: 'single' },
+  ],
+};
+await context.route('**/*', (route: any) => {
+  const url = new URL(route.request().url());
+  if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return route.continue();
+  if (url.href === 'https://yields.llama.fi/pools') return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(yields) });
+  return route.abort();
+});
+const page = await context.newPage();
+const errors: string[] = [];
+page.on('pageerror', (error: Error) => errors.push(error.message));
+
+// a virtual passkey with PRF (Face ID on the iPhone), where this Chromium has one
+let passkey = false;
+try {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true },
+  });
+  passkey = true;
+} catch (error) {
+  console.log(`(kein virtueller Passkey mit PRF in diesem Chromium: ${String(error).split('\n')[0]})`);
+}
+
+async function until(what: string, check: () => Promise<boolean>, seconds = 30): Promise<void> {
+  const started = Date.now();
+  while (!(await check())) {
+    if (Date.now() - started > seconds * 1000) throw new Error(`Zeitüberschreitung: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+// ------------------------------------------------------------------ first start: the vault
+await page.goto(URL_APP);
+await page.getByRole('heading', { name: 'Passwort für den Tresor' }).waitFor();
+await page.screenshot({ path: join(SHOTS, 'web-1-tresor.png') });
+await page.getByLabel('Neues Passwort').fill('kurz');
+await page.getByLabel('Passwort wiederholen').fill('kurz');
+await page.getByRole('button', { name: 'Tresor anlegen' }).click();
+await page.getByText('mindestens 8 Zeichen.').waitFor();
+await page.getByLabel('Neues Passwort').fill(PASSWORD);
+await page.getByLabel('Passwort wiederholen').fill(`${PASSWORD}x`);
+await page.getByRole('button', { name: 'Tresor anlegen' }).click();
+await page.getByText('nicht gleich').waitFor();
+await page.getByLabel('Passwort wiederholen').fill(PASSWORD);
+await page.getByRole('button', { name: 'Tresor anlegen' }).click();
+let faceId = false;
+if (passkey) {
+  const offer = page.getByRole('button', { name: 'Face ID einrichten' });
+  await Promise.race([offer.waitFor({ timeout: 20_000 }), page.getByText('Conan Money einrichten').waitFor({ timeout: 20_000 })]);
+  if (await offer.isVisible()) {
+    await page.screenshot({ path: join(SHOTS, 'web-2-face-id.png') });
+    await offer.click();
+    await page.getByText('Conan Money einrichten').waitFor({ timeout: 20_000 }).catch(async () => {
+      throw new Error(`Face ID nicht eingerichtet: ${await page.locator('.error').allInnerTexts()}`);
+    });
+    faceId = true;
+  }
+}
+await page.getByText('Conan Money einrichten').waitFor({ timeout: 20_000 });
+ok(`Erster Start: Passwort für den Tresor (zu kurz und ungleich abgelehnt)${faceId ? ', Face ID über einen Passkey mit PRF eingerichtet' : ''}, dann die Einrichtung der App`);
+
+// ------------------------------------------------------------------ the wallet
+const wallet = Wallet.createRandom();
+await page.locator('textarea').first().fill(wallet.privateKey);
+await page.getByRole('button', { name: 'Speichern und weiter' }).click();
+await until('Übersicht mit der Adresse', async () => (await page.locator('.address-pill').count()) > 0);
+const short = wallet.address.slice(2, 6).toLowerCase();
+assert.ok((await page.locator('.address-pill').first().innerText()).toLowerCase().includes(short), 'Adresse der Wallet');
+await page.screenshot({ path: join(SHOTS, 'web-3-uebersicht.png') });
+// what the browser stores: the vault holds no readable key, the settings are in IndexedDB
+const stored = await page.evaluate(
+  () =>
+    new Promise<string>((resolve, reject) => {
+      const open = indexedDB.open('conan-money');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction(['kv', 'vault'], 'readonly');
+        const all: unknown[] = [];
+        tx.objectStore('vault').get('record').onsuccess = (event) => all.push((event.target as IDBRequest).result);
+        tx.objectStore('kv').getAllKeys().onsuccess = (event) => all.push((event.target as IDBRequest).result);
+        tx.objectStore('kv').getAll().onsuccess = (event) => all.push((event.target as IDBRequest).result);
+        tx.oncomplete = () => resolve(JSON.stringify(all));
+      };
+    }),
+);
+assert.ok(!stored.toLowerCase().includes(wallet.privateKey.slice(2).toLowerCase()), 'kein lesbarer Schlüssel im Speicher');
+const [vaultRecord, kvKeys] = JSON.parse(stored) as [Record<string, unknown>, string[]];
+assert.ok(vaultRecord.secret && (!faceId || vaultRecord.passkey), `Tresor in IndexedDB: ${Object.keys(vaultRecord)}`);
+assert.ok(kvKeys.includes('protokoll'), `Daten der App in IndexedDB: ${kvKeys.join(', ')}`);
+assert.equal(await page.evaluate(() => localStorage.length), 0, 'nichts im localStorage');
+ok('Wallet eingetragen: Übersicht mit der Adresse; im Speicher des Browsers liegt der Schlüssel nur verschlüsselt (IndexedDB)');
+
+// ------------------------------------------------------------------ a second tab: refused (the bot would run twice)
+const second = await context.newPage();
+await second.goto(URL_APP);
+await second.getByRole('heading', { name: 'Schon geöffnet' }).waitFor();
+await second.close();
+ok('Zweiter Tab: „Schon geöffnet“, die App läuft nur einmal');
+
+// ------------------------------------------------------------------ confirmation of an action (fingerprint/PIN on Android)
+const confirmed = page.evaluate(
+  () =>
+    new Promise<boolean>((resolve) => {
+      const w = window as any;
+      const original = w.__aeroConfirm;
+      w.__aeroConfirm = (id: number, approved: boolean) => {
+        if (id === 4711) resolve(approved);
+        else original?.(id, approved);
+      };
+      w.AeroNative.authenticate(4711, 'Senden bestätigen');
+    }),
+);
+const lock = page.locator('.web-lock');
+await lock.waitFor();
+await lock.getByLabel('Passwort des Tresors').fill('falsch-falsch');
+await lock.getByRole('button', { name: 'Bestätigen', exact: true }).click();
+await lock.getByText('Das Passwort stimmt nicht.').waitFor();
+await lock.getByLabel('Passwort des Tresors').fill(PASSWORD);
+await lock.getByRole('button', { name: 'Bestätigen', exact: true }).click();
+assert.equal(await confirmed, true);
+ok('Bestätigen einer Aktion: falsches Passwort abgelehnt, richtiges bestätigt');
+
+// ------------------------------------------------------------------ service worker: logo service, files kept
+await until('Service Worker aktiv', () => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active)));
+await page.reload();
+await page.getByRole('heading', { name: 'Entsperren' }).waitFor();
+assert.ok(await page.evaluate(() => Boolean(navigator.serviceWorker.controller)), 'Seite vom Service Worker');
+const refused = await page.evaluate(async () => (await fetch(`logo?src=${encodeURIComponent('https://evil.example/x.png')}`)).status);
+assert.equal(refused, 404, 'fremde Logo-Quelle abgelehnt');
+ok('Service Worker: hält die Dateien der App, Logo-Dienst lehnt fremde Quellen ab');
+
+// ------------------------------------------------------------------ unlock after a reload
+await page.screenshot({ path: join(SHOTS, 'web-4-entsperren.png') });
+await page.getByLabel('Passwort', { exact: true }).fill('nicht-das-passwort');
+await page.getByRole('button', { name: 'Entsperren', exact: true }).click();
+await page.getByText('Das Passwort stimmt nicht.').waitFor();
+if (faceId) {
+  await page.getByRole('button', { name: 'Mit Face ID entsperren' }).click();
+} else {
+  await page.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Entsperren', exact: true }).click();
+}
+await until('Übersicht nach dem Entsperren', async () => (await page.locator('.address-pill').count()) > 0);
+assert.ok((await page.locator('.address-pill').first().innerText()).toLowerCase().includes(short));
+ok(`Neu geladen: falsches Passwort abgelehnt, ${faceId ? 'mit Face ID (Passkey)' : 'mit dem Passwort'} entsperrt, dieselbe Wallet`);
+
+// ------------------------------------------------------------------ DefiLlama's list, filtered like Yields.java
+const pools = await page.evaluate(
+  () =>
+    new Promise<any[]>((resolve, reject) => {
+      const w = window as any;
+      const original = w.__aeroHttp;
+      w.__aeroHttp = (id: number, status: number, body: string | null, error: string | null) => {
+        if (id !== 9001) return original?.(id, status, body, error);
+        if (error) reject(new Error(error));
+        else resolve(JSON.parse(body!));
+      };
+      w.AeroNative.yieldPools(9001, 20_000);
+    }),
+);
+assert.deepEqual(
+  pools.map((pool) => pool.pool),
+  ['a', 'c'],
+);
+assert.equal(pools[0].extra, undefined, 'nur die Felder der Finder');
+ok('DefiLlama-Liste: wie Yields.java gefiltert (kleine Pools und Märkte ohne Zins raus)');
+
+// ------------------------------------------------------------------ settings: background as on the iPhone
+await page.locator('nav.tabbar').getByRole('tab', { name: 'Einstellungen', exact: true }).click();
+await page.getByText('Bot und Benachrichtigungen').waitFor();
+assert.ok((await page.locator('main').innerText()).includes('Bildschirm anlassen'));
+await page.screenshot({ path: join(SHOTS, 'web-5-optionen.png'), fullPage: true });
+ok('Optionen: Karte „Bot und Benachrichtigungen“ mit „Bildschirm anlassen“ statt der Android-Berechtigungen');
+
+assert.deepEqual(errors, [], `Fehler der Seite: ${errors.join(' | ')}`);
+await browser.close();
+server.close();
+console.log(`\n${passed.length} ✔ (Web-App)`);

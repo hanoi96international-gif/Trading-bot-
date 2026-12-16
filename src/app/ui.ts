@@ -622,7 +622,7 @@ export class AppUi {
         h(
           'p',
           {},
-          'Der Schlüssel bleibt verschlüsselt auf diesem Handy (Android-Keystore) und lässt sich nicht wieder anzeigen. Von einer Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert, nicht die Phrase. Der Bot sendet von sich aus nur Transaktionen für deine Positionen; alles, was du im Browser der App auf aero.xyz machst, bestätigst du selbst.',
+          `Der Schlüssel bleibt verschlüsselt auf diesem ${this.isWeb() ? 'Gerät (mit dem Passwort des Tresors)' : 'Handy (Android-Keystore)'} und lässt sich nicht wieder anzeigen. Von einer Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert, nicht die Phrase. Der Bot sendet von sich aus nur Transaktionen für deine Positionen; alles, was du im Browser der App auf aero.xyz machst, bestätigst du selbst.`,
         ),
       ),
       h('section', { class: 'card' }, h('div', { class: 'tabs' }, tabKey, tabSeed), keyPane, seedPane, message, save),
@@ -784,6 +784,11 @@ export class AppUi {
     if (changed && !scrollTo) window.scrollTo(0, 0);
   }
 
+  /** The web app (iPhone, iPad, src/app/web-platform.ts) rather than the Android app. */
+  private isWeb(): boolean {
+    return this.hooks.platform.backgroundStatus()?.web === true;
+  }
+
   /** A dot at a tab where something needs a look: a position with a problem, an update or a missing permission. */
   private attention(status: EngineStatus, update: UpdateStatus | undefined): Record<Tab, boolean> {
     const background = this.hooks.platform.backgroundStatus();
@@ -795,7 +800,12 @@ export class AppUi {
       swap: false,
       bots: this.botsView.attention(),
       verlauf: false,
-      einstellungen: Boolean(background && (!background.notifications || !background.batteryOptimizationOff || !background.exactAlarms)),
+      einstellungen: Boolean(
+        background &&
+          (background.web
+            ? background.notificationsPossible && !background.notifications
+            : !background.notifications || !background.batteryOptimizationOff || !background.exactAlarms),
+      ),
     };
   }
 
@@ -1767,6 +1777,19 @@ export class AppUi {
   private notificationCard(): HTMLElement | null {
     const background = this.hooks.platform.backgroundStatus();
     if (!background || background.notifications) return null;
+    if (background.web && !background.notificationsPossible) {
+      // iPhone in Safari: notifications (and lasting storage) only for the app on the home screen
+      return h(
+        'section',
+        { class: 'card warn-card web-install' },
+        h('h2', {}, 'Zum Home-Bildschirm hinzufügen'),
+        h(
+          'p',
+          { class: 'small' },
+          'Tippe in Safari auf „Teilen“ und dann auf „Zum Home-Bildschirm“, und öffne Conan Money über das neue Symbol. Nur dort gibt es Benachrichtigungen, und die Daten bleiben dauerhaft gespeichert.',
+        ),
+      );
+    }
     return h(
       'section',
       { class: 'card warn-card' },
@@ -1899,7 +1922,11 @@ export class AppUi {
           h('span', { class: 'mono' }, status.address),
           icon('copy'),
         ),
-        h('p', { class: 'small muted' }, 'Tippen kopiert die Adresse. Der Schlüssel liegt verschlüsselt im Android-Keystore und lässt sich nicht anzeigen.'),
+        h(
+          'p',
+          { class: 'small muted' },
+          `Tippen kopiert die Adresse. Der Schlüssel liegt verschlüsselt ${this.isWeb() ? 'im Tresor (Passwort oder Face ID)' : 'im Android-Keystore'} und lässt sich nicht anzeigen.`,
+        ),
         h('div', { class: 'actions' }, removeWallet),
       ),
     ];
@@ -3116,9 +3143,17 @@ export class AppUi {
             { class: 'warning small' },
             '⚠ Auf dem Handy ist keine Displaysperre eingerichtet. Richte in den Android-Einstellungen eine PIN, ein Muster oder einen Fingerabdruck ein: erst dann kann die App sich sperren und Überweisungen absichern.',
           ),
-      switchRow('App-Sperre', enabled, 'Fingerabdruck, Gesicht oder PIN beim Öffnen. Der Bot läuft gesperrt weiter.'),
+      switchRow(
+        'App-Sperre',
+        enabled,
+        this.isWeb() ? 'Face ID oder Passwort, wenn du nach der Zeit unten zurückkommst. Der Bot läuft gesperrt weiter.' : 'Fingerabdruck, Gesicht oder PIN beim Öffnen. Der Bot läuft gesperrt weiter.',
+      ),
       h('label', { class: 'field inline' }, h('span', {}, 'Sperren nach'), timeout),
-      switchRow('Transaktionen bestätigen', confirmTx, 'Überweisungen, Transaktionen im Browser und „Wallet entfernen“ nur mit Fingerabdruck oder PIN.'),
+      switchRow(
+        'Transaktionen bestätigen',
+        confirmTx,
+        this.isWeb() ? 'Überweisungen, Tausche und „Wallet entfernen“ nur mit Face ID oder dem Passwort.' : 'Überweisungen, Transaktionen im Browser und „Wallet entfernen“ nur mit Fingerabdruck oder PIN.',
+      ),
     );
   }
 
@@ -3181,7 +3216,13 @@ export class AppUi {
         h('div', { class: 'bar' }, fill),
       );
     } else if (update.state === 'installing') {
-      progress = h('div', { class: 'progress small' }, 'Geprüft. Android fragt jetzt, ob die App aktualisiert werden soll: „Aktualisieren“ bzw. „Installieren“ tippen.');
+      progress = h(
+        'div',
+        { class: 'progress small' },
+        this.isWeb()
+          ? 'Die neue Version wird geladen, die Seite startet gleich neu.'
+          : 'Geprüft. Android fragt jetzt, ob die App aktualisiert werden soll: „Aktualisieren“ bzw. „Installieren“ tippen.',
+      );
     } else if (update.state === 'permission') {
       progress = h(
         'div',
@@ -3209,7 +3250,9 @@ export class AppUi {
       h(
         'p',
         { class: 'small muted' },
-        'Die App lädt die neue Version von GitHub, prüft Prüfsumme und Signatur und übergibt sie an Android. Einstellungen, Schlüssel und Positionen bleiben; die App startet neu und der Bot läuft danach von selbst weiter.',
+        this.isWeb()
+          ? 'Die Web-App lädt die neue Version von GitHub Pages und startet neu. Einstellungen, Tresor und Positionen bleiben; der Bot läuft danach weiter, solange die App offen ist.'
+          : 'Die App lädt die neue Version von GitHub, prüft Prüfsumme und Signatur und übergibt sie an Android. Einstellungen, Schlüssel und Positionen bleiben; die App startet neu und der Bot läuft danach von selbst weiter.',
       ),
     );
   }
@@ -3561,13 +3604,17 @@ export class AppUi {
   private backgroundCard(status: EngineStatus, compact: boolean): HTMLElement {
     const settings = this.hooks.settings;
     const background = this.hooks.platform.backgroundStatus();
+    // the web app (iPhone): no background; the bot checks while the app is open
+    const web = background?.web === true;
     const running = h('input', { type: 'checkbox', checked: settings.running, 'aria-label': 'Bot im Hintergrund' });
     const setRunning = (on: boolean) =>
       this.act(() => {
         this.hooks.setRunning(on);
         if (on) this.askNotifications();
         return on
-          ? 'Der Bot läuft jetzt im Hintergrund, auch wenn die App geschlossen ist.'
+          ? web
+            ? 'Der Bot prüft jetzt, solange die App offen ist.'
+            : 'Der Bot läuft jetzt im Hintergrund, auch wenn die App geschlossen ist.'
           : 'Bot ist aus: es wird nichts mehr geprüft oder gesendet.';
       });
     running.addEventListener('change', () => {
@@ -3584,10 +3631,15 @@ export class AppUi {
     awake.addEventListener('change', () => {
       this.act(() => {
         this.hooks.updateAppSettings({ keepAwake: awake.checked });
+        if (web) return awake.checked ? 'Der Bildschirm bleibt an, solange die App offen ist und der Bot läuft.' : 'Der Bildschirm darf wieder ausgehen.';
         return awake.checked ? 'Das Handy bleibt wach, solange der Bot läuft.' : 'Das Handy darf wieder schlafen.';
       });
     });
-    const permissions = background
+    const permissions = web
+      ? background!.notificationsPossible
+        ? [{ label: 'Benachrichtigungen', ok: background!.notifications, action: 'Erlauben', run: () => this.hooks.platform.requestNotifications() }]
+        : []
+      : background
       ? [
           { label: 'Benachrichtigungen', ok: background.notifications, action: 'Erlauben', run: () => this.hooks.platform.requestNotifications() },
           {
@@ -3609,13 +3661,33 @@ export class AppUi {
           'Bot im Hintergrund',
           running,
           settings.running
-            ? `Aktiv, auch bei geschlossener App · prüft alle ${num(settings.intervalSeconds, 0)} s · zuletzt ${time(status.lastCycleAt)}`
+            ? `${web ? 'Aktiv, solange die App offen ist' : 'Aktiv, auch bei geschlossener App'} · prüft alle ${num(settings.intervalSeconds, 0)} s · zuletzt ${time(status.lastCycleAt)}`
             : 'Aus: es wird nichts geprüft und nichts gesendet.',
         ),
         ...missing.map((entry) => permissionRow(entry.label, entry.ok, entry.action, entry.run)),
       );
     }
-    const card = h('section', { class: 'card' }, h('h2', {}, 'Hintergrund und Berechtigungen'));
+    const card = h('section', { class: 'card' }, h('h2', {}, web ? 'Bot und Benachrichtigungen' : 'Hintergrund und Berechtigungen'));
+    if (web) {
+      append(card, [
+        ...permissions.map((entry) => permissionRow(entry.label, entry.ok, entry.action, entry.run)),
+        switchRow(
+          'Bildschirm anlassen',
+          awake,
+          'Hält den Bildschirm an, solange die App offen ist und der Bot läuft: Er prüft dann durchgehend. Am besten am Ladekabel.',
+        ),
+        this.details(
+          'iphone-hintergrund',
+          'Warum läuft der Bot auf dem iPhone nicht im Hintergrund?',
+          h(
+            'p',
+            { class: 'small' },
+            'iOS hält Web-Apps an, sobald sie nicht mehr auf dem Bildschirm sind; auch eine eigene App dürfte nicht dauernd im Hintergrund laufen. Rund um die Uhr geht es so: ein altes iPhone oder iPad am Ladekabel mit offener App und „Bildschirm anlassen“, ein Android-Handy mit der Android-App, oder der Rechner-Bot auf einem PC oder Server (siehe README). Kommst du zurück in die App, holt der Bot eine fällige Prüfung sofort nach.',
+          ),
+        ),
+      ]);
+      return card;
+    }
     if (background) {
       append(card, permissions.map((entry) => permissionRow(entry.label, entry.ok, entry.action, entry.run)));
       card.appendChild(

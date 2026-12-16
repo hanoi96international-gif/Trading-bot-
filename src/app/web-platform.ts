@@ -1,0 +1,863 @@
+// The app in a browser: the iPhone and iPad version (a web app on the home screen, see README „iPhone und
+// iPad“). A browser has no Java side, so this file plays it: it builds the same object `AeroNative` that
+// NativeBridge.java offers, and the rest of the app runs unchanged.
+//
+// What differs from Android:
+// - Storage in IndexedDB (read into memory at the start, written right after each change).
+// - The private key is encrypted with the user's password or passkey (web-vault.ts), not with the Android Keystore.
+// - No background: the bot checks while the app is open. "Bildschirm anlassen" keeps the screen on (Wake Lock).
+// - No browser with the app's wallet: DEX pages open in Safari.
+// - Updates come with the service worker (sw.js), not as an APK.
+import type { AeroNativeBridge, LockStatus, UpdateStatus } from './device.ts';
+import { h } from './dom.ts';
+import { setLogoService } from './logos.ts';
+import {
+  type OpenVault,
+  type VaultRecord,
+  VaultError,
+  checkPassword,
+  createVault,
+  fromBase64,
+  isVaultRecord,
+  openWithPassword,
+  openWithPrf,
+  toBase64,
+  withPasskey,
+  withSecret,
+} from './web-vault.ts';
+
+/** Version of this build, set by scripts/build-web.mjs. */
+declare const __AERO_VERSION__: { name: string; code: number } | undefined;
+
+const DB_NAME = 'conan-money';
+const KV = 'kv';
+const VAULT = 'vault';
+const VAULT_KEY = 'record';
+/** Lock settings of the web app (kv). */
+const LOCK_KEY = '__webLock';
+/** Same as API_HOSTS in Http.java: the only hosts `httpRequest` may reach. */
+export const API_HOSTS = new Set([
+  'api.relay.link',
+  'aggregator-api.kyberswap.com',
+  'yields.llama.fi',
+  'earn-service.kyberswap.com',
+  'api.merkl.xyz',
+  'api.geckoterminal.com',
+  'api.paraswap.io',
+  'api.gopluslabs.io',
+]);
+const YIELDS_URL = 'https://yields.llama.fi/pools';
+
+// ------------------------------------------------------------------ IndexedDB
+
+function request<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB'));
+  });
+}
+
+function openDb(): Promise<IDBDatabase> {
+  const req = indexedDB.open(DB_NAME, 1);
+  req.onupgradeneeded = () => {
+    const db = req.result;
+    if (!db.objectStoreNames.contains(KV)) db.createObjectStore(KV);
+    if (!db.objectStoreNames.contains(VAULT)) db.createObjectStore(VAULT);
+  };
+  return request(req);
+}
+
+async function readAll(db: IDBDatabase): Promise<Map<string, string>> {
+  const store = db.transaction(KV, 'readonly').objectStore(KV);
+  const [keys, values] = await Promise.all([request(store.getAllKeys()), request(store.getAll())]);
+  const map = new Map<string, string>();
+  keys.forEach((key, index) => {
+    if (typeof key === 'string' && typeof values[index] === 'string') map.set(key, values[index] as string);
+  });
+  return map;
+}
+
+function write(db: IDBDatabase, storeName: string, key: string, value: unknown | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
+    if (value === undefined) store.delete(key);
+    else store.put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB abgebrochen'));
+  });
+}
+
+/**
+ * Key-value storage: answers from memory at once (the app reads synchronously, like from Storage.java) and writes
+ * each change to IndexedDB right away, in order. IndexedDB commits within milliseconds; the bot's next step after a
+ * write is a request over the network, which takes longer.
+ */
+class WebStore {
+  private queue: Promise<void> = Promise.resolve();
+  private failed = false;
+
+  constructor(
+    private readonly db: IDBDatabase,
+    readonly data: Map<string, string>,
+    private readonly onError: (message: string) => void,
+  ) {}
+
+  get(key: string): string | null {
+    return this.data.has(key) ? this.data.get(key)! : null;
+  }
+
+  set(key: string, value: string): boolean {
+    if (this.failed) return false;
+    this.data.set(key, value);
+    this.enqueue(key, value);
+    return true;
+  }
+
+  remove(key: string): void {
+    this.data.delete(key);
+    this.enqueue(key, undefined);
+  }
+
+  private enqueue(key: string, value: string | undefined): void {
+    this.queue = this.queue
+      .then(() => write(this.db, KV, key, value))
+      .catch((error: unknown) => {
+        // the next write reports it to the bot (storageSet false): it must not send what it could not store
+        this.failed = true;
+        this.onError(`Speichern fehlgeschlagen (${key}): ${error instanceof Error ? error.message : String(error)}`);
+      });
+  }
+}
+
+// ------------------------------------------------------------------ DefiLlama's yields list (as Yields.java)
+
+/** Same limits as Yields.java (MIN_TVL_USD, MIN_VAULT_TVL_USD, MAX_POOLS). */
+const MIN_TVL_USD = 1_000;
+const MIN_VAULT_TVL_USD = 100_000;
+const MAX_POOLS = 20_000;
+const YIELD_STRINGS = ['pool', 'chain', 'project', 'symbol', 'poolMeta', 'exposure', 'ilRisk'];
+const YIELD_NUMBERS = [
+  'tvlUsd',
+  'apy',
+  'apyBase',
+  'apyReward',
+  'apyMean30d',
+  'apyBase7d',
+  'apyPct1D',
+  'apyPct7D',
+  'apyPct30D',
+  'volumeUsd1d',
+  'volumeUsd7d',
+  'sigma',
+  'il7d',
+  'count',
+];
+
+/**
+ * The pools of DefiLlama's list the finders may show, with the fields they read: liquidity pools of two or more
+ * tokens with enough TVL, single-token vaults and markets with more TVL and a yield. Same rules as Yields.java.
+ */
+export function filterYields(body: string): unknown[] {
+  const parsed = JSON.parse(body) as { data?: unknown };
+  const result: Record<string, unknown>[] = [];
+  if (!Array.isArray(parsed.data)) return result;
+  for (const item of parsed.data as Record<string, unknown>[]) {
+    if (result.length >= MAX_POOLS) break;
+    if (typeof item !== 'object' || item === null) continue;
+    const pool: Record<string, unknown> = {};
+    for (const name of YIELD_STRINGS) if (typeof item[name] === 'string') pool[name] = item[name];
+    for (const name of YIELD_NUMBERS) if (typeof item[name] === 'number' && Number.isFinite(item[name])) pool[name] = item[name];
+    if (Array.isArray(item.underlyingTokens)) pool.underlyingTokens = item.underlyingTokens.filter((token) => typeof token === 'string');
+    for (const name of ['stablecoin', 'outlier']) if (typeof item[name] === 'boolean') pool[name] = item[name];
+    if (typeof pool.pool !== 'string' || typeof pool.symbol !== 'string') continue;
+    const tvl = typeof pool.tvlUsd === 'number' ? pool.tvlUsd : -1;
+    const apy = typeof pool.apy === 'number' ? pool.apy : -1;
+    if (pool.exposure === 'single') {
+      if (tvl >= MIN_VAULT_TVL_USD && apy > 0.05) result.push(pool);
+      continue;
+    }
+    if (pool.exposure !== undefined && pool.exposure !== 'multi') continue;
+    if (tvl < MIN_TVL_USD) continue;
+    result.push(pool);
+  }
+  return result;
+}
+
+// ------------------------------------------------------------------ small screens of their own
+
+const root = () => document.getElementById('app')!;
+
+function screen(...children: (Node | string | null)[]): HTMLElement {
+  const box = h('main', { class: 'web-boot' }, ...children);
+  const app = root();
+  app.textContent = '';
+  app.appendChild(box);
+  return box;
+}
+
+function brand(): HTMLElement {
+  return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: 'icon-192.png', alt: '' }), 'Conan Money');
+}
+
+function passwordInput(label: string, autocomplete: string): HTMLInputElement {
+  return h('input', { type: 'password', autocomplete, 'aria-label': label, placeholder: label }) as HTMLInputElement;
+}
+
+function isIos(): boolean {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function standalone(): boolean {
+  return (navigator as { standalone?: boolean }).standalone === true || matchMedia('(display-mode: standalone)').matches;
+}
+
+/** In Safari, not yet on the home screen: how to get it there (storage and notifications need that on iOS). */
+function homeScreenHint(): HTMLElement | null {
+  if (!isIos() || standalone()) return null;
+  return h(
+    'section',
+    { class: 'card warn-card web-install' },
+    h('h2', {}, 'Zum Home-Bildschirm hinzufügen'),
+    h(
+      'p',
+      { class: 'small' },
+      'Tippe in Safari unten auf „Teilen“ (Quadrat mit Pfeil) und dann auf „Zum Home-Bildschirm“. Öffne Conan Money danach nur noch über das neue Symbol: Nur dort bleiben Daten dauerhaft gespeichert und Benachrichtigungen sind möglich.',
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ passkey (Face ID / Touch ID) with PRF
+
+interface PrfResults {
+  prf?: { enabled?: boolean; results?: { first?: ArrayBuffer } };
+}
+
+async function passkeyPossible(): Promise<boolean> {
+  try {
+    return typeof PublicKeyCredential !== 'undefined' && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+  } catch {
+    return false;
+  }
+}
+
+/** Face ID: the PRF output of the passkey `id` for `salt`, or an error the user can read. */
+async function passkeyPrf(id: string, salt: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  let credential: PublicKeyCredential | null;
+  try {
+    credential = (await navigator.credentials.get({
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: [{ type: 'public-key', id: fromBase64(id) }],
+        userVerification: 'required',
+        timeout: 60_000,
+        extensions: { prf: { eval: { first: salt } } } as AuthenticationExtensionsClientInputs,
+      },
+    })) as PublicKeyCredential | null;
+  } catch (error) {
+    throw new VaultError(`Face ID / Passkey abgebrochen (${error instanceof Error ? error.name : 'Fehler'}).`);
+  }
+  const first = (credential?.getClientExtensionResults() as PrfResults | undefined)?.prf?.results?.first;
+  if (!first) throw new VaultError('Dieses Gerät gibt für den Passkey keinen Schlüssel heraus (PRF). Entsperre mit dem Passwort.');
+  return new Uint8Array(first);
+}
+
+/** A new passkey for the vault; its PRF output for `salt` (asked again if the creation does not give it). */
+async function createPasskey(salt: Uint8Array<ArrayBuffer>): Promise<{ id: string; prf: Uint8Array<ArrayBuffer> }> {
+  let credential: PublicKeyCredential | null;
+  try {
+    credential = (await navigator.credentials.create({
+      publicKey: {
+        rp: { name: 'Conan Money' },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Conan Money Tresor', displayName: 'Conan Money Tresor' },
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },
+          { type: 'public-key', alg: -257 },
+        ],
+        authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' },
+        timeout: 60_000,
+        extensions: { prf: { eval: { first: salt } } } as AuthenticationExtensionsClientInputs,
+      },
+    })) as PublicKeyCredential | null;
+  } catch (error) {
+    throw new VaultError(`Passkey nicht angelegt (${error instanceof Error ? error.name : 'Fehler'}).`);
+  }
+  if (!credential) throw new VaultError('Passkey nicht angelegt.');
+  const id = toBase64(new Uint8Array(credential.rawId));
+  const results = credential.getClientExtensionResults() as PrfResults;
+  if (results.prf?.enabled === false) throw new VaultError('Dieses Gerät kann mit Passkeys keinen Schlüssel ableiten (PRF fehlt). Das Passwort reicht.');
+  const first = results.prf?.results?.first;
+  return { id, prf: first ? new Uint8Array(first) : await passkeyPrf(id, salt) };
+}
+
+// ------------------------------------------------------------------ the bridge
+
+interface WebState {
+  db: IDBDatabase;
+  store: WebStore;
+  vault: OpenVault;
+}
+
+interface LockSettings {
+  enabled: boolean;
+  timeoutSeconds: number;
+  confirmTransactions: boolean;
+}
+
+function appApi(): { onAlarm?(): void; onResume?(): void; onPause?(): void; onUpdate?(): void } | undefined {
+  return (window as unknown as { aeroApp?: { onAlarm?(): void; onResume?(): void; onPause?(): void; onUpdate?(): void } }).aeroApp;
+}
+
+function toast(text: string): void {
+  let box = document.querySelector('.web-toasts');
+  if (!box) {
+    box = h('div', { class: 'toasts web-toasts', role: 'status' });
+    document.body.appendChild(box);
+  }
+  const item = h('div', { class: 'toast' }, text);
+  box.appendChild(item);
+  setTimeout(() => item.remove(), 4500);
+}
+
+async function fetchText(url: string, init: RequestInit, timeoutMs: number): Promise<{ status: number; body: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+    return { status: response.status, body: await response.text() };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('Zeitüberschreitung');
+    // a browser does not tell why (no network, refused, CORS): the same wording for all
+    throw new Error(`Keine Verbindung zu ${new URL(url).host} (${error instanceof Error ? error.message : String(error)})`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Secure origins only: https, or http to the own computer and the home network (as the settings allow). */
+function allowedUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(parsed.hostname));
+  } catch {
+    return false;
+  }
+}
+
+function makeBridge(state: WebState, version: { name: string; code: number }): AeroNativeBridge {
+  const answer = (id: number, promise: Promise<{ status: number; body: string }>) => {
+    promise.then(
+      (response) => window.__aeroHttp?.(id, response.status, response.body, null),
+      (error: unknown) => window.__aeroHttp?.(id, 0, null, error instanceof Error ? error.message : String(error)),
+    );
+  };
+  const later = (fn: () => void) => setTimeout(fn, 0);
+
+  // background: only while the page runs; the alarm of the next check is a timer of the page
+  let botEnabled = false;
+  let keepAwake = false;
+  let alarm: ReturnType<typeof setTimeout> | undefined;
+  let alarmAt = 0;
+  let wakeLock: { release(): Promise<void> } | undefined;
+  const syncWakeLock = async () => {
+    const wanted = botEnabled && keepAwake && document.visibilityState === 'visible';
+    if (!wanted) {
+      void wakeLock?.release().catch(() => undefined);
+      wakeLock = undefined;
+      return;
+    }
+    if (wakeLock) return;
+    try {
+      const sentinel = await (navigator as { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void>; addEventListener(type: string, fn: () => void): void }> } }).wakeLock?.request('screen');
+      if (sentinel) {
+        wakeLock = sentinel;
+        sentinel.addEventListener('release', () => {
+          if (wakeLock === sentinel) wakeLock = undefined;
+        });
+      }
+    } catch {
+      // not allowed right now (low battery mode, page in the background): asked again when the page is shown
+    }
+  };
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      void syncWakeLock();
+      appApi()?.onResume?.();
+      // timers of a page in the background stop: a check that was due runs now
+      if (botEnabled && alarmAt && Date.now() >= alarmAt) {
+        clearTimeout(alarm);
+        alarmAt = 0;
+        appApi()?.onAlarm?.();
+      }
+      if (lockOnReturn(hiddenAt)) void showLock();
+    } else {
+      hiddenAt = Date.now();
+      appApi()?.onPause?.();
+    }
+  });
+
+  const lockSettings = (): LockSettings => {
+    try {
+      const parsed = JSON.parse(state.store.get(LOCK_KEY) ?? '') as LockSettings;
+      if (typeof parsed.enabled === 'boolean') return parsed;
+    } catch {
+      // the defaults below
+    }
+    return { enabled: true, timeoutSeconds: 60, confirmTransactions: true };
+  };
+  const lockOnReturn = (since: number) => {
+    const lock = lockSettings();
+    return lock.enabled && since > 0 && Date.now() - since >= lock.timeoutSeconds * 1000;
+  };
+  /** Password or passkey again; resolves true when one opened the vault. */
+  const confirmOwner = (title: string, full: boolean) =>
+    new Promise<boolean>((resolve) => {
+      const record = state.vault.record;
+      const password = passwordInput('Passwort des Tresors', 'current-password');
+      const message = h('p', { class: 'error small', role: 'alert' });
+      let box: HTMLElement;
+      const done = (ok: boolean) => {
+        box.remove();
+        resolve(ok);
+      };
+      const tryPassword = async () => {
+        message.textContent = '';
+        try {
+          await openWithPassword(record, password.value);
+          done(true);
+        } catch (error) {
+          message.textContent = error instanceof Error ? error.message : String(error);
+        }
+      };
+      const tryPasskey = async () => {
+        message.textContent = '';
+        try {
+          await openWithPrf(record, await passkeyPrf(record.passkey!.id, fromBase64(record.passkey!.salt)));
+          done(true);
+        } catch (error) {
+          message.textContent = error instanceof Error ? error.message : String(error);
+        }
+      };
+      password.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') void tryPassword();
+      });
+      box = h(
+        'div',
+        { class: `overlay web-lock${full ? ' full' : ''}` },
+        h(
+          'div',
+          { class: 'dialog', role: 'dialog', 'aria-label': title },
+          h('h2', {}, title),
+          record.passkey ? h('button', { type: 'button', class: 'primary web-passkey', onclick: () => void tryPasskey() }, 'Mit Face ID bestätigen') : null,
+          h('label', { class: 'field' }, h('span', {}, 'Passwort'), password),
+          message,
+          h(
+            'div',
+            { class: 'actions end' },
+            full ? null : h('button', { type: 'button', class: 'secondary', onclick: () => done(false) }, 'Abbrechen'),
+            h('button', { type: 'button', class: record.passkey ? 'secondary' : 'primary', onclick: () => void tryPassword() }, 'Bestätigen'),
+          ),
+        ),
+      );
+      document.body.appendChild(box);
+      if (!record.passkey) password.focus();
+    });
+  let locked = false;
+  const showLock = async () => {
+    if (locked) return;
+    locked = true;
+    await confirmOwner('Conan Money ist gesperrt', true);
+    locked = false;
+  };
+
+  // updates: the service worker keeps the app; version.json next to it says what is new
+  let update: UpdateStatus = { currentCode: version.code, currentName: version.name, notes: [], available: false, state: 'idle', progress: 0 };
+  const changed = (next: Partial<UpdateStatus>) => {
+    update = { ...update, ...next };
+    appApi()?.onUpdate?.();
+  };
+
+  const saveVault = (open: OpenVault) => {
+    state.vault = open;
+    write(state.db, VAULT, VAULT_KEY, open.record).catch((error: unknown) =>
+      toast(`Der Schlüssel konnte nicht gespeichert werden: ${error instanceof Error ? error.message : String(error)}`),
+    );
+  };
+
+  return {
+    storageGet: (key) => state.store.get(key),
+    storageSet: (key, value) => state.store.set(key, value),
+    storageRemove: (key) => state.store.remove(key),
+    vaultLoad: () => state.vault.secret ?? null,
+    vaultSave: (secret) => {
+      state.vault = { ...state.vault, secret };
+      withSecret(state.vault, secret).then(saveVault, (error: unknown) => toast(`Verschlüsseln fehlgeschlagen: ${String(error)}`));
+      return true;
+    },
+    vaultClear: () => {
+      state.vault = { ...state.vault, secret: undefined };
+      withSecret(state.vault, undefined).then(saveVault, () => undefined);
+    },
+    httpPost: (id, url, body, timeoutMs) => {
+      if (!allowedUrl(url)) {
+        later(() => window.__aeroHttp?.(id, 0, null, 'Nur https-Adressen (oder http zum eigenen Rechner).'));
+        return;
+      }
+      answer(id, fetchText(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body }, timeoutMs));
+    },
+    yieldPools: (id, timeoutMs) => {
+      answer(
+        id,
+        fetchText(YIELDS_URL, { method: 'GET', headers: { accept: 'application/json' } }, timeoutMs).then((response) =>
+          response.status === 200 ? { status: 200, body: JSON.stringify(filterYields(response.body)) } : { status: response.status, body: '' },
+        ),
+      );
+    },
+    httpRequest: (id, method, url, body, headersJson, timeoutMs) => {
+      let host = '';
+      try {
+        host = new URL(url).host;
+      } catch {
+        // refused below
+      }
+      if (!url.startsWith('https://') || !API_HOSTS.has(host)) {
+        later(() => window.__aeroHttp?.(id, 0, null, `Adresse nicht erlaubt: ${host || url}`));
+        return;
+      }
+      let headers: Record<string, string> = {};
+      try {
+        headers = JSON.parse(headersJson || '{}') as Record<string, string>;
+      } catch {
+        // no headers
+      }
+      const init: RequestInit = { method, headers: { accept: 'application/json', ...headers } };
+      if (method === 'POST') {
+        init.body = body;
+        (init.headers as Record<string, string>)['content-type'] = 'application/json';
+      }
+      answer(id, fetchText(url, init, timeoutMs));
+    },
+    notify: (title, text) => {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      void navigator.serviceWorker?.ready
+        .then((registration) => registration.showNotification(title, { body: text, icon: 'icon-192.png', tag: title.slice(0, 40) }))
+        .catch(() => undefined);
+    },
+    backgroundStatus: () =>
+      JSON.stringify({
+        notifications: typeof Notification !== 'undefined' && Notification.permission === 'granted',
+        batteryOptimizationOff: true,
+        exactAlarms: true,
+        serviceRunning: botEnabled && document.visibilityState === 'visible',
+        sdk: 0,
+        appVisible: document.visibilityState === 'visible',
+        web: true,
+        notificationsPossible: typeof Notification !== 'undefined' && (standalone() || !isIos()),
+      }),
+    requestNotifications: () => {
+      if (typeof Notification === 'undefined') {
+        toast(isIos() ? 'Benachrichtigungen gibt es nur, wenn die App über das Symbol auf dem Home-Bildschirm geöffnet ist.' : 'Dieser Browser kann keine Benachrichtigungen.');
+        return;
+      }
+      void Notification.requestPermission().then(() => appApi()?.onUpdate?.());
+    },
+    requestBatteryExemption: () => undefined,
+    requestExactAlarms: () => undefined,
+    openAppSettings: () => toast('Auf dem iPhone: Einstellungen → Mitteilungen → Conan Money.'),
+    setBotEnabled: (enabled, awake) => {
+      botEnabled = enabled;
+      keepAwake = awake;
+      if (!enabled) {
+        clearTimeout(alarm);
+        alarmAt = 0;
+      }
+      void syncWakeLock();
+    },
+    cycleBegin: () => undefined,
+    cycleEnd: (seconds) => {
+      clearTimeout(alarm);
+      if (!botEnabled) return;
+      alarmAt = Date.now() + seconds * 1000;
+      alarm = setTimeout(() => {
+        alarmAt = 0;
+        appApi()?.onAlarm?.();
+      }, seconds * 1000);
+    },
+    timer: (id, ms) => {
+      setTimeout(() => window.__aeroTimer?.(id), ms);
+    },
+    takeRestartNote: () => null,
+    setSecure: () => undefined,
+    openUrl: (url) => {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    },
+    copyText: (text) => {
+      void navigator.clipboard?.writeText(text).catch(() => toast('Kopieren ging nicht.'));
+    },
+    appVersion: () => version.name,
+    openBrowser: (url) => {
+      toast('Auf dem iPhone öffnet sich die Seite in Safari, ohne die Wallet der App.');
+      window.open(url, '_blank', 'noopener,noreferrer');
+    },
+    walletRespond: () => undefined,
+    walletConfirm: (id) => later(() => window.__aeroConfirm?.(id, false)),
+    toast,
+    updateStatus: () => JSON.stringify(update),
+    updateCheck: () => {
+      changed({ state: 'checking', error: undefined, message: undefined });
+      fetchText(`version.json?t=${Date.now()}`, { method: 'GET', cache: 'no-store' }, 20_000)
+        .then((response) => {
+          if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+          const latest = JSON.parse(response.body) as { versionCode?: number; versionName?: string; notes?: string[] };
+          const code = Number(latest.versionCode ?? 0);
+          changed({
+            state: 'idle',
+            checkedAt: Date.now(),
+            latestCode: code,
+            latestName: latest.versionName,
+            notes: Array.isArray(latest.notes) ? latest.notes.filter((note) => typeof note === 'string') : [],
+            available: code > version.code,
+            message: code > version.code ? undefined : 'Du hast die neueste Version.',
+          });
+        })
+        .catch((error: unknown) => changed({ state: 'idle', error: `Keine Antwort beim Suchen nach Updates: ${error instanceof Error ? error.message : String(error)}` }));
+    },
+    updateInstall: () => {
+      changed({ state: 'installing', progress: 50 });
+      void installUpdate().catch((error: unknown) =>
+        changed({ state: 'idle', error: `Update ging nicht: ${error instanceof Error ? error.message : String(error)}` }),
+      );
+    },
+    lockStatus: () => JSON.stringify({ available: true, ...lockSettings() } satisfies LockStatus),
+    setLock: (enabled, timeoutSeconds, confirmTransactions) => {
+      state.store.set(LOCK_KEY, JSON.stringify({ enabled, timeoutSeconds, confirmTransactions }));
+    },
+    authenticate: (id, title) => {
+      if (!lockSettings().confirmTransactions && !/Sperre|Wallet entfernen/i.test(title)) {
+        later(() => window.__aeroConfirm?.(id, true));
+        return;
+      }
+      void confirmOwner(title, false).then((ok) => window.__aeroConfirm?.(id, ok));
+    },
+  };
+}
+
+/** The new service worker takes over, then the page loads again with the new files. */
+async function installUpdate(): Promise<void> {
+  const registration = await navigator.serviceWorker?.getRegistration();
+  if (!registration) {
+    location.reload();
+    return;
+  }
+  await registration.update();
+  const worker = registration.waiting ?? registration.installing;
+  if (!worker) {
+    location.reload();
+    return;
+  }
+  navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+  const activate = () => worker.postMessage({ type: 'skipWaiting' });
+  if (worker.state === 'installed') activate();
+  else worker.addEventListener('statechange', () => worker.state === 'installed' && activate());
+}
+
+// ------------------------------------------------------------------ start
+
+/** Asks for the password (or Face ID) until the vault opens; a new vault the first time. */
+async function unlock(db: IDBDatabase, record: VaultRecord | undefined): Promise<OpenVault> {
+  if (!record) return firstVault(db);
+  return new Promise((resolve) => {
+    const password = passwordInput('Passwort', 'current-password');
+    const message = h('p', { class: 'error', role: 'alert' });
+    const busy = (on: boolean) => buttons.forEach((button) => (button.disabled = on));
+    const open = async (how: () => Promise<OpenVault>) => {
+      message.textContent = '';
+      busy(true);
+      try {
+        resolve(await how());
+      } catch (error) {
+        message.textContent = error instanceof Error ? error.message : String(error);
+        busy(false);
+      }
+    };
+    const byPassword = () => open(() => openWithPassword(record, password.value));
+    const byPasskey = () => open(async () => openWithPrf(record, await passkeyPrf(record.passkey!.id, fromBase64(record.passkey!.salt))));
+    password.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') void byPassword();
+    });
+    const passkeyButton = record.passkey ? h('button', { type: 'button', class: 'primary web-passkey', onclick: () => void byPasskey() }, 'Mit Face ID entsperren') : null;
+    const passwordButton = h('button', { type: 'button', class: record.passkey ? 'secondary' : 'primary', onclick: () => void byPassword() }, 'Entsperren');
+    const buttons = [passkeyButton, passwordButton].filter((button): button is HTMLButtonElement => button !== null);
+    const reset = h('button', { type: 'button', class: 'link web-reset' }, 'Passwort vergessen?');
+    reset.addEventListener('click', () => {
+      if (
+        confirm(
+          'Tresor löschen? Der verschlüsselte Schlüssel wird von diesem Gerät gelöscht. Danach legst du ein neues Passwort fest und trägst die Wallet neu ein (privater Schlüssel oder Seed-Phrase). Guthaben und Positionen auf der Chain bleiben.',
+        )
+      ) {
+        void write(db, VAULT, VAULT_KEY, undefined).then(() => resolve(firstVault(db)));
+      }
+    });
+    screen(
+      brand(),
+      homeScreenHint(),
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', {}, 'Entsperren'),
+        h('p', { class: 'small muted' }, 'Der Schlüssel der Wallet liegt verschlüsselt auf diesem Gerät.'),
+        passkeyButton,
+        h('label', { class: 'field' }, h('span', {}, 'Passwort'), password),
+        message,
+        h('div', { class: 'actions' }, passwordButton),
+        reset,
+      ),
+    );
+    if (!record.passkey) password.focus();
+  });
+}
+
+/** The first start on this device: a password for the vault, Face ID if wanted. */
+async function firstVault(db: IDBDatabase): Promise<OpenVault> {
+  return new Promise((resolve) => {
+    const password = passwordInput('Neues Passwort', 'new-password');
+    const repeat = passwordInput('Passwort wiederholen', 'new-password');
+    const message = h('p', { class: 'error', role: 'alert' });
+    const create = h('button', { type: 'button', class: 'primary' }, 'Tresor anlegen');
+    create.addEventListener('click', async () => {
+      message.textContent = '';
+      try {
+        checkPassword(password.value, repeat.value);
+      } catch (error) {
+        message.textContent = (error as Error).message;
+        return;
+      }
+      create.disabled = true;
+      create.textContent = 'Wird verschlüsselt …';
+      try {
+        const open = await createVault(password.value);
+        await write(db, VAULT, VAULT_KEY, open.record);
+        resolve(await offerPasskey(db, open));
+      } catch (error) {
+        message.textContent = `Ging nicht: ${error instanceof Error ? error.message : String(error)}`;
+        create.disabled = false;
+        create.textContent = 'Tresor anlegen';
+      }
+    });
+    screen(
+      brand(),
+      homeScreenHint(),
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', {}, 'Passwort für den Tresor'),
+        h(
+          'p',
+          { class: 'small' },
+          'Auf dem iPhone gibt es keinen Android-Schlüsselspeicher. Deshalb verschlüsselt Conan Money den Schlüssel deiner Wallet mit einem Passwort, das nur du kennst. Ohne Passwort (oder Face ID) lässt er sich nicht lesen, auch nicht von anderen Seiten im Browser.',
+        ),
+        h('label', { class: 'field' }, h('span', {}, 'Passwort (mindestens 8 Zeichen)'), password),
+        h('label', { class: 'field' }, h('span', {}, 'Wiederholen'), repeat),
+        message,
+        h('div', { class: 'actions' }, create),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Passwort vergessen heißt: Wallet neu eintragen. Halte deine Seed-Phrase oder den privaten Schlüssel bereit.',
+        ),
+      ),
+    );
+    password.focus();
+  });
+}
+
+/** Face ID (a passkey with PRF) as a second way to open the vault, where the device has it. */
+async function offerPasskey(db: IDBDatabase, open: OpenVault): Promise<OpenVault> {
+  if (!(await passkeyPossible())) return open;
+  return new Promise((resolve) => {
+    const message = h('p', { class: 'error', role: 'alert' });
+    const add = h('button', { type: 'button', class: 'primary web-passkey' }, 'Face ID einrichten');
+    add.addEventListener('click', async () => {
+      message.textContent = '';
+      add.disabled = true;
+      try {
+        const salt = crypto.getRandomValues(new Uint8Array(32));
+        const passkey = await createPasskey(salt);
+        const next = await withPasskey(open, passkey.id, salt, passkey.prf);
+        await write(db, VAULT, VAULT_KEY, next.record);
+        resolve(next);
+      } catch (error) {
+        message.textContent = error instanceof Error ? error.message : String(error);
+        add.disabled = false;
+      }
+    });
+    screen(
+      brand(),
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', {}, 'Mit Face ID entsperren?'),
+        h(
+          'p',
+          { class: 'small' },
+          'Die App legt dafür einen Passkey an (iCloud-Schlüsselbund). Er öffnet den Tresor wie das Passwort; das Passwort bleibt als zweiter Weg.',
+        ),
+        message,
+        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'secondary', onclick: () => resolve(open) }, 'Später'), add),
+      ),
+    );
+  });
+}
+
+/** One copy of the app at a time: two tabs would run the bot twice (and send twice). */
+async function onlyCopy(): Promise<boolean> {
+  const locks = (navigator as { locks?: { request(name: string, options: { ifAvailable: boolean }, fn: (lock: unknown) => Promise<void>): Promise<void> } }).locks;
+  if (!locks) return true;
+  return new Promise((resolve) => {
+    void locks.request('conan-money-app', { ifAvailable: true }, (lock) => {
+      resolve(lock !== null);
+      // held as long as the page lives
+      return lock === null ? Promise.resolve() : new Promise<void>(() => undefined);
+    });
+  });
+}
+
+/** Starts the web app: storage, vault, bridge, then the app itself (`start` of main.ts). */
+export async function bootWebApp(start: () => void): Promise<void> {
+  const version = typeof __AERO_VERSION__ === 'undefined' ? { name: 'web', code: 0 } : __AERO_VERSION__;
+  setLogoService('logo');
+  if (!(await onlyCopy())) {
+    screen(brand(), h('section', { class: 'card warn-card' }, h('h2', {}, 'Schon geöffnet'), h('p', { class: 'small' }, 'Conan Money läuft schon in einem anderen Tab oder Fenster. Schließe dieses hier: Zweimal würde der Bot doppelt handeln.')));
+    return;
+  }
+  if ('serviceWorker' in navigator) void navigator.serviceWorker.register('sw.js').catch(() => undefined);
+  void (navigator.storage as { persist?: () => Promise<boolean> } | undefined)?.persist?.().catch(() => false);
+  let db: IDBDatabase;
+  let data: Map<string, string>;
+  let record: VaultRecord | undefined;
+  try {
+    db = await openDb();
+    data = await readAll(db);
+    const stored = await request(db.transaction(VAULT, 'readonly').objectStore(VAULT).get(VAULT_KEY));
+    record = isVaultRecord(stored) ? stored : undefined;
+  } catch (error) {
+    screen(
+      brand(),
+      h(
+        'section',
+        { class: 'card warn-card' },
+        h('h2', {}, 'Speicher nicht verfügbar'),
+        h('p', { class: 'small' }, `Der Browser lässt die App nichts speichern (${error instanceof Error ? error.message : String(error)}). Privates Surfen aus? Über das Symbol auf dem Home-Bildschirm öffnen.`),
+      ),
+    );
+    return;
+  }
+  const vault = await unlock(db, record);
+  const store = new WebStore(db, data, (message) => toast(message));
+  window.AeroNative = makeBridge({ db, store, vault }, version);
+  root().textContent = '';
+  start();
+}
