@@ -258,7 +258,7 @@ export class BotRunner {
     state.retryAt = undefined;
     state.lastError = undefined;
     state.told = undefined;
-    if (bot.kind === 'order') {
+    if (bot.kind === 'order' || bot.kind === 'guard') {
       state.done = undefined;
       state.orderLeft = undefined;
       state.orderTotal = undefined;

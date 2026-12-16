@@ -595,6 +595,11 @@ test('bot runner: the protection in the test mode only says when it would close;
   assert.equal(state.done, true);
   assert.match(state.history[0]!.text, /^Test: WETH\/USDC auflösen \(Nachlaufender Schutz, WETH 3\.100,00 \$\)$/);
   assert.match(state.note!, /Im Testmodus ausgelöst bei 3\.100,00 \$: die Position bleibt/);
+  // „Bearbeiten“ starts it again (here: automatic)
+  world.runner.update(guardBot({ mode: 'auto', trigger: 'trailing', priceUsd: 0 }));
+  const again = world.runner.state('bot-guard-1');
+  assert.equal(again.done, undefined);
+  assert.equal(again.peakUsd, undefined);
   // the second protection watches a position that is not in the app (any more)
   const gone = world.runner.state('bot-guard-2');
   assert.equal(gone.done, true);
