@@ -191,9 +191,13 @@ api.dexscreener.com, earn-service.kyberswap.com, api.merkl.xyz, robinhoodchain.b
 mainnet.base.org, ethereum-rpc.publicnode.com, bsc-rpc.publicnode.com, polygon-bor-rpc.publicnode.com,
 api.avax.network, arb1.arbitrum.io, mainnet.optimism.io, mainnet.unichain.org, rpc.mainnet.chain.robinhood.com,
 rpc-gel.inkonchain.com. **Nicht** darin (anders als die Übergabe zu 1.17.0 schrieb): pancake.xyz, icons.llamao.fi,
-aggregator-api.kyberswap.com, api.paraswap.io, api.gopluslabs.io, der RPC von Arc. **Ein Setup-Skript ist an der
-Umgebung nicht gespeichert** (`has_setup_script` false): `/opt/conan-tools` fehlte zu Beginn, die Werkzeuge kamen von
-Hand mit den Schritten aus „Umgebung einrichten“ (etwa 5 min).
+aggregator-api.kyberswap.com, api.paraswap.io, api.gopluslabs.io, der RPC von Arc. **Setup-Skript:** Zu Beginn war
+keins gespeichert (`has_setup_script` false, `/opt/conan-tools` fehlte; die Werkzeuge kamen von Hand, etwa 5 min). Am
+Ende der Session (nach dem Release) hat der Nutzer ein Skript gespeichert, das nur die Werkzeuge nach
+`/opt/conan-tools` legt (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, `maven-mirror.gradle`, `xlint.gradle`).
+Noch nicht in einer neuen Session bestätigt: erst `ls /opt/conan-tools` prüfen. `npm ci`, `android/local.properties`
+(`sdk.dir=/opt/conan-tools/android-sdk`) und `PATH=/opt/conan-tools/tools:$PATH SOLC=/opt/conan-tools/tools/solc-0.7.6
+bash e2e/vorbereiten.sh` macht das Skript nicht, die laufen von Hand.
 
 ### 1.17.0 (released 16.12.2026 abends, Branch `claude/sharp-lovelace-ipnhtz`)
 
