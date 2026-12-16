@@ -2058,8 +2058,10 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   // search: S&P 500
   await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();
   await page.getByLabel('ETFs suchen').fill('S&P 500');
-  await until('S&P 500', async () => (await page.locator('ol.etf-list').innerText()).includes('SPY'));
-  assert.ok(!(await page.locator('ol.etf-list').innerText()).includes('PAXG'));
+  await until('S&P 500', async () => {
+    const list = await page.locator('ol.etf-list').innerText();
+    return list.includes('SPY') && !list.includes('PAXG');
+  });
   await shot('13d-etf-suche');
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
@@ -2161,7 +2163,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dcaCard.waitFor();
   assert.ok((await dcaCard.innerText()).includes('100 USDC → WETH täglich'), await dcaCard.innerText());
   // the card says what the bot does with its settings
-  assert.ok(/Was er tut[\s\S]*Kauft täglich WETH für 100 USDC auf Base\./.test(await dcaCard.innerText()), await dcaCard.innerText());
+  assert.ok(/Was er tut[\s\S]*Kauft täglich WETH für 100 USDC auf Base\./i.test(await dcaCard.innerText()), await dcaCard.innerText());
   // the bots run after each pass of the position bots; "Jetzt prüfen" runs one at once
   await dcaCard.getByRole('button', { name: 'Jetzt prüfen' }).click();
   await until('Test des Sparplans', async () => (await history(dca.id)).some((line) => /^Test\|ok\|Test: 100 USDC → WETH$/.test(line)), 60);

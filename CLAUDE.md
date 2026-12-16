@@ -37,7 +37,7 @@ Alles liegt auf dem Branch `claude/beautiful-gauss-uamb92`, **noch nicht auf mai
 während der App-Test lief („Nach dem App Test sofort die App bauen“).
 
 **Weiter so:**
-1. `npm build:web`, dann `npm run test:app` bis grün. **`test:app` baut das Web-Paket nicht selbst**: Zwei Läufe
+1. `npm run build:web`, dann `npm run test:app` bis grün. **`test:app` baut das Web-Paket nicht selbst**: Zwei Läufe
    scheiterten am veralteten `dist/web/app.js`. Bis einschließlich Vaults ist alles grün, offen sind der
    ETF-Abschnitt und die neuen Bot-Szenarien (Kauf-Limit, Stop-Loss, Trailing, Gas-Wächter, Positions-Schutz). Der
    Locator „Alle“ im Pool-Finder braucht `exact: true` (sonst trifft er auch „Edelmetalle“).
