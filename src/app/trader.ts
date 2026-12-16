@@ -326,7 +326,7 @@ export class Trader {
     const slippage = request.slippagePercent ?? DEFAULT_SLIPPAGE;
     const [native, balanceIn, { tip, maxFee }] = await Promise.all([
       provider.getBalance(engine.address),
-      inRef ? this.balanceOf(chainId, inRef.address, engine.address) : Promise.resolve(0n),
+      inRef ? this.heldBalance(chainId, inRef.address, engine.address) : Promise.resolve(0n),
       this.wallet.fees(provider),
     ]);
     const gas = (inRef ? 0n : GAS.wrap) + GAS.approve + GAS.swap + (outRef ? 0n : GAS.unwrap);
@@ -796,8 +796,8 @@ export class Trader {
     const { address0, address1 } = found;
     const [token0, token1] = await Promise.all([this.tokenRef(chainId, address0), this.tokenRef(chainId, address1)]);
     const [raw0, raw1, native, weth, { maxFee }] = await Promise.all([
-      this.balanceOf(chainId, token0.address, engine.address),
-      this.balanceOf(chainId, token1.address, engine.address),
+      this.heldBalance(chainId, token0.address, engine.address),
+      this.heldBalance(chainId, token1.address, engine.address),
       provider.getBalance(engine.address),
       this.wrappedGas(chainId),
       this.wallet.fees(provider),
@@ -1021,8 +1021,8 @@ export class Trader {
     if (budget0 > fresh.balance0) throw new TradeError(`So viel ${info.token0.symbol} hat die Wallet nicht (${formatAmount(fresh.balance0, info.token0.decimals)}).`);
     if (budget1 > fresh.balance1) throw new TradeError(`So viel ${info.token1.symbol} hat die Wallet nicht (${formatAmount(fresh.balance1, info.token1.decimals)}).`);
     const raw = [
-      await this.balanceOf(chainId, info.token0.address, engine.address),
-      await this.balanceOf(chainId, info.token1.address, engine.address),
+      await this.heldBalance(chainId, info.token0.address, engine.address),
+      await this.heldBalance(chainId, info.token1.address, engine.address),
     ];
     const wrap = fresh.ethFor === undefined ? 0n : max0((fresh.ethFor === 0 ? budget0 : budget1) - raw[fresh.ethFor]!);
 
@@ -1459,7 +1459,7 @@ export class Trader {
 
   /** What the wallet holds of a token (at the block of its last transaction while that is recent). */
   walletBalance(chainId: string, token: string): Promise<bigint> {
-    return this.balanceOf(chainId, getAddress(token), this.wallet.requireEngine().address);
+    return this.heldBalance(chainId, getAddress(token), this.wallet.requireEngine().address);
   }
 
   private async wrappedGas(chainId: string): Promise<TokenRef | undefined> {
@@ -1492,6 +1492,21 @@ export class Trader {
   private async balanceOf(chainId: string, token: string, account: string): Promise<bigint> {
     const blockTag = this.wallet.requireEngine().sendLock(chainId).readTag;
     return (await new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(account, { blockTag })) as bigint;
+  }
+
+  /**
+   * What the wallet holds now, for "is there enough" and the amounts offered: the more of the block of its last
+   * transaction (a lagging node may not know it yet) and the newest block (tokens that came in after it, which the
+   * first does not show for a minute). Differences before and after an own transaction keep to balanceOf.
+   */
+  private async heldBalance(chainId: string, token: string, account: string): Promise<bigint> {
+    const blockTag = this.wallet.requireEngine().sendLock(chainId).readTag;
+    const contract = new Contract(token, ERC20_ABI, this.wallet.provider(chainId));
+    if (blockTag === 'latest') return (await contract.balanceOf(account)) as bigint;
+    const [atTx, newest] = await Promise.allSettled([contract.balanceOf(account, { blockTag }), contract.balanceOf(account)]);
+    if (atTx.status === 'rejected') throw atTx.reason;
+    const held = atTx.value as bigint;
+    return newest.status === 'fulfilled' && (newest.value as bigint) > held ? (newest.value as bigint) : held;
   }
 
   /** Approval of exactly what the next step needs (none if enough is approved already). */

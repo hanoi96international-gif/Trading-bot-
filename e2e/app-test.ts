@@ -797,7 +797,15 @@ await until(
   60,
 );
 assert.equal(await gauge['earned(address,uint256[])']!(bot.address, [newId]), 0n, 'earned() in der Mindest-Stakezeit 0');
-await card.locator('.rewards-hero').screenshot({ path: join(SHOTS, '4b-gesperrte-rewards.png') });
+// the card may be drawn anew while the screenshot waits for it to stand still: try again then
+for (let attempt = 1; ; attempt++) {
+  try {
+    await card.locator('.rewards-hero').screenshot({ path: join(SHOTS, '4b-gesperrte-rewards.png'), timeout: 10_000 });
+    break;
+  } catch (error) {
+    if (attempt === 3) throw error;
+  }
+}
 ok(`Mindest-Stakezeit: Karte zeigt die gesperrten AERO-Rewards („${(await card.locator('.rewards-hero').innerText()).replace(/\s+/g, ' ')}“)`);
 
 // ================================================================== compound
@@ -975,9 +983,13 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   await until('Einsatz', async () => /Einsatz ≈/.test(await dialog.innerText()), 10);
   await shot('12e-erhoehen-zap');
   await dialog.getByRole('button', { name: 'Erhöhen' }).click();
+  const first = dialog;
   dialog = page.locator('.dialog', { hasText: 'Tauschen und Position erhöhen?' });
-  await dialog.waitFor({ timeout: 30_000 });
-  assert.ok(/Tauschen in (USDC|WETH)/.test(await dialog.innerText()), await dialog.innerText());
+  await dialog.waitFor({ timeout: 30_000 }).catch(async (error) => {
+    throw new Error(`${error}\nDialog „erhöhen“: ${await first.locator('.error').innerText().catch(() => '(weg)')}`);
+  });
+  // headings are upper case by CSS (innerText follows text-transform)
+  assert.ok(/Tauschen in (USDC|WETH)/i.test(await dialog.innerText()), await dialog.innerText());
   await dialog.getByRole('button', { name: 'Jetzt erhöhen' }).click();
   await until('erhöht', () => done(length + 1), 180);
   length++;
@@ -996,7 +1008,7 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   await card.locator('.decrease-position').click();
   dialog = page.locator('.dialog', { hasText: /(WETH|USDC)\/(WETH|USDC) verringern/ });
   await dialog.waitFor();
-  await dialog.getByLabel('Anteil in %').fill('20');
+  await dialog.getByLabel('Anteil in Prozent').fill('20');
   await dialog.getByLabel('Auszahlen als').selectOption(getAddress(await d.aero.getAddress()));
   assert.ok(/über den besten Weg/.test(await dialog.locator('.payout-note').innerText()));
   await dialog.getByRole('button', { name: 'Verringern' }).click();
@@ -1250,7 +1262,8 @@ await gotoTab('Übersicht');
 const summary = page.locator('.summary-row');
 await until('Kurzliste', async () => (await summary.count()) === 3, 10);
 const overview = await page.locator('main').innerText();
-assert.ok(overview.includes('Zuletzt') && overview.includes('Compound'), 'die letzten Rebalances/Compounds auf der Übersicht');
+// the last three operations: here the increase and decrease of the zap section came last
+assert.ok(overview.includes('Zuletzt') && /Compound|Rebalance|Erhöht|Verringert/.test(overview), 'die letzten Abläufe auf der Übersicht');
 assert.equal(await page.locator('section.position').count(), 0, 'Positionskarten nur im Reiter „Positionen“');
 await shot('8-uebersicht');
 await summary.nth(1).click();
