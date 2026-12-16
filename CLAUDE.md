@@ -73,6 +73,37 @@ Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
     (Katalog-Skript für Index-Token) wurde nie gepusht und ist verloren.
 - Danach, mit dem Keystore: „Weiter bitte alle etfs aufnehmen und den Bereich Pools komplett umbauen und optimieren“.
 
+**Weitere Aufträge (16.12.2026 abends, Session auf `claude/sharp-lovelace-ipnhtz`):**
+- „Im Bereich Swap sind bei Robin hood chain nur eth und usdg … Die bekannten Token sollten alle hinterlegt sein / Nvda,
+  aapl, hook etc etc“ (gemeint HOOD). Umsetzung (Stand des Branches):
+  - `scripts/token-liste.mjs` → `src/token-list-data.ts`: je Chain die 500 größten Coins, Dollar- und Euro-Stablecoins,
+    Aktien-, Fonds- und Metall-Token der Emittenten (CoinGecko-Kategorien, nur deren Adressen), behalten ab Liquidität
+    (GeckoTerminal; auf Chains ohne Aggregator nur Pools von Aero/Uniswap). `src/token-list.ts` (`listedTokens`,
+    `listedToken`, `searchListed`).
+  - Swap: Knopf über der Pille „Du bekommst“ öffnet `tokenPicker` (Suche, Abschnitte, Logos, Liquidität); das `select`
+    „Zu“ bleibt für den Wert (App-Test). `openPicker`: Schließen zeichnet die Seite nicht neu.
+  - Trader: `bestTwoStep` (über WETH oder einen Stablecoin, ETH → USDG → NVDA), immer ohne Aggregator (Robinhood), sonst
+    nur als Ausweg; `SwapPlan.next`, `swapInPool`, `quoteLeg`. Zwei Transaktionen; der zweite Schritt geht nur raus, wenn
+    er das Minimum noch bringt (sonst bleibt der Zwischen-Token im Wallet, mit Meldung).
+  - Wallet: Guthaben aller Token der Liste alle 15 min (`LIST_LOOK_MS`), dazwischen nur die gehaltenen; nach einem Tausch
+    `wallet.remember`. Logos: Aktien/Fonds der Liste zeigen das CoinGecko-Logo zuerst (`tokenAvatar`).
+- „Arkb heißt jetzt TBIT“: stimmt (21Shares, seit 15.12.2026 „21Shares Bitcoin ETF“, Ticker TBIT; ARK ist raus).
+  Katalog: `RENAMED` im Skript, `RwaToken.formerly`.
+- Mit Foto einer gestakten Aero-Position auf der Robinhood Chain: „Man muss die Position auch erhöhen und reduzieren
+  können. Entweder als ein Token oder beide Token“, dann „Nicht nur compound sondern auch claim“. Noch offen (nach den
+  ETFs): Rebalancer-Abläufe für Erhöhen (Wallet-Beträge, ein Token wird ins Verhältnis getauscht; gestaked: entstaken →
+  increase → staken, Mindest-Stakezeit), Verringern (Anteil, beide Token oder in einen getauscht) und Claim (Rewards
+  bzw. Gebühren ins Wallet, ohne Compound); Knöpfe an der Positionskarte.
+- „Am wichtigsten sind mir wirklich die korrekte Abbildung von den etfs!!!! Pool mit apr, single sided staking, und das
+  erwerben eines etf token. Krypto baskets fehlen noch komplett wie es scheint“. Umsetzung: ETF-Karte mit „Pools mit
+  Ertrag“ (`earningPools` in `pools.ts`: Bot-fähig, ab 10 Tsd. $ TVL, ohne Gambles, APR wie `comparableApy`) und „Im
+  Bot anlegen“, Chips „Mit Ertrag“ und „Krypto-Körbe“, Sortierung APR, Filter „Fonds“ (Anbieter), Korb-Zeile,
+  Gruppen Europa (auch UCITS) und Krypto-Körbe, Pool-Finder-Gruppe „Krypto-Körbe“ (`PoolCategory` `index`).
+  - **Einseitig:** Laut DefiLlama (16.12.2026) gibt es für ETF- und Gold-Token kein einseitiges Staking mit Zins: Aave,
+    Morpho (auch QQQ und SPY auf der Robinhood Chain), Fluid, Lista, Compound und Frankencoin nehmen sie nur als
+    Sicherheit (0 % APY). Einseitig einzahlen geht über „Im Bot anlegen“ nur mit dem ETF-Token (die App tauscht den
+    passenden Teil).
+
 **Recherche** (nur lesen: on-chain über die RPCs der Umgebung, CoinGecko, GeckoTerminal, DefiLlama-Snapshot):
 - **Krypto-Index-Token:** Reserve „Index DTFs“ halten den Korb im Vertrag (Folio, `totalAssets()` → Token und Mengen).
   - **LCAP** (CF Large Cap Index), Base `0x4da9a0f397db1397902070f93a4d6ddbc0e0e6e8`, auch auf Ink:
