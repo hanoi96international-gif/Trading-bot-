@@ -153,16 +153,69 @@ gezahlt wird?“ Antwort: in der Währung bei „Zahlen mit“.
 ### Als Nächstes (Auftrag vom 16.12.2026, nach 1.15.2)
 
 „Der Bot-Bereich muss detaillierter dargestellt werden, mit Erklärung, was der Bot tut“, „Funktionieren denn alle
-Bots?“, „Stimmen die APR im Bereich Pools alle?“ Geplant als 1.16.0:
+Bots?“ Geplant als 1.16.0. Die Session hat nach dem Release von 1.15.2 auf Wunsch des Nutzers („Sofort alles sichern
+und Übergabe schreiben“) hier aufgehört: Der Plan unten ist fertig, Code dafür gibt es noch nicht.
 
-1. Reiter Bots ausführlicher:
-   - Jede Vorlage erklärt, wann der Bot handelt, was er tut und wie er schützt, mit einem Beispiel.
-   - Jede Bot-Karte sagt in einem Satz, was der Bot mit diesen Einstellungen tut, dazu Modus, Limits und den nächsten
-     Schritt.
-2. Gas-Wächter, Stop-Loss, Trailing-Stop und Kauf-Limit in den App-Test aufnehmen. Bisher sind sie nur in Unit-Tests
-   geprüft.
+1. **Reiter Bots ausführlicher** (`src/app/bots-ui.ts`, Texte in `src/bots.ts`):
+   - **Vorlagen** (`templatesCard`) als Liste statt Kacheln. Je Zeile: Symbol, Name, Kurztext und ein Knopf
+     „Anlegen“. Der Knopf behält die Klasse `bots-template` und das aria-label `${Name} anlegen`: Der App-Test zählt
+     5 davon und klickt über diesen Namen. Darunter zugeklappt „So arbeitet er“ mit Wann / Was / Schutz / Beispiel
+     (`dl`). Ein `details` darf nicht in einem `button` liegen, deshalb keine Kacheln mehr.
+   - **Formular** (`editDialog`): statt des Kurztexts dieselbe Erklärung, bei neuen Bots aufgeklappt.
+   - **Bot-Karte** (`botCard`):
+     - Block „Was er tut“ aus einer neuen reinen Funktion `botExplanation(bot, { chainName, gasSymbol })` in
+       `bots.ts`: Sätze mit den Einstellungen. `bots.ts` importiert nichts, Chain-Namen kommen als Parameter.
+     - Dazu `modeExplanation(bot)`.
+     - Limits mit dem Verbrauch von heute. Nur Anzeige: `state.day === dayKey(now)` ? `dayUsd`/`dayActions` : 0.
+     - Die Statuszeile (`state.note`) als „Stand“ beschriften.
+     - `botSummary` bleibt als Untertitel; der App-Test sucht „100 USDC → WETH täglich“.
+   - Unit-Tests für `botExplanation` und `modeExplanation`.
+2. **Gas-Wächter, Stop-Loss, Trailing-Stop und Kauf-Limit in den App-Test** (Kurse über Tausche in den lokalen Pools
+   bewegen). Bisher sind sie nur in Unit-Tests geprüft. Danach Release 1.16.0.
 3. ~~APR im Pool-Finder live prüfen~~: erledigt mit 1.15.2 (siehe dort). Offen bleibt die Prüfung on-chain für
    Avalanche und BSC (Blackhole, Pharaoh, Thena); dafür braucht die Umgebung deren RPCs.
+
+**Was die Bots tun** (in `bot-runner.ts` nachgelesen, Grundlage für die Texte):
+
+- **Sparplan:**
+  - Der erste Kauf kommt beim ersten Durchlauf nach dem Anlegen (`nextAt` leer), danach alle `everyHours`.
+    Verpasste Termine werden nicht nachgeholt (`nextSchedule`).
+  - Über der Kaufgrenze lässt er den Kauf aus.
+  - „Mehr bei Rücksetzern“: das 1,5-Fache bei einem Kurs mindestens 10 % unter dem 30-Tage-Schnitt, die Hälfte
+    mindestens 20 % darüber, erst ab 7 Tageskursen.
+  - Außerhalb des Testmodus wird der Betrag auf den Platz der Limits gekürzt (`cutToRoom`). Bei zu wenig Guthaben
+    lässt er den Kauf aus.
+  - Das Gas darf höchstens 5 % des Betrags kosten.
+- **Kurs-Order:**
+  - Kurse sind höchstens 5 s alt. Er löst aus, wenn die Bedingung bei zwei Prüfungen mindestens 10 s auseinander
+    gilt.
+  - Ein Verkauf nimmt beim ersten Auslösen den Anteil des verfügbaren Guthabens (ohne den Rest der Positionen). Dann
+    geht es in Schritten innerhalb der Limits weiter, danach ist die Order erledigt.
+  - Stop-Loss, Trailing-Stop und Gas-Wächter sind `urgent`: Sie handeln auch über der Gasgrenze der Chain.
+  - Der Preisalarm meldet sich einmal.
+- **Gas-Wächter:**
+  - Prüft alle 10 min, handelt auf einer Chain je Durchlauf.
+  - Unter `minUsd` kauft er bis `targetUsd` nach, bezahlt mit dem Stablecoin mit den meisten Dollar.
+  - Das Gas darf höchstens 15 % kosten.
+- **Zins-Optimierer:**
+  - Prüft alle 6 h.
+  - Kommt in Frage: ein Vault des Vault-Finders, in den die App einzahlen kann, mit dem gleichen Token, TVL ab
+    `minTvlUsd` und mindestens 14 Tagen Daten.
+  - Der Zins ist min(Basis, Schnitt), ohne Rewards (`countedApy`).
+  - Er zahlt ab 20 $ ein.
+  - Er wechselt, wenn ein anderer Vault 24 h lang mindestens `minAdvantage` Punkte besser ist und der Mehrertrag
+    eines Monats mindestens 3 × das Gas ist (1 Mio. Gas-Einheiten).
+- **Ernte-Bot:**
+  - Prüft jede Chain alle `everyHours`.
+  - Er fragt die Merkl-API. Die Root der API muss gleich der Root am Vertrag sein. Abgeholt wird `amount − claimed`.
+  - Das Abholen zählt nicht gegen die Limits (`limited: false`).
+  - Getauscht wird nur, was das Abholen gebracht hat, innerhalb der Limits.
+
+Kleinigkeiten:
+- Der Screenshot `30-bots-leer` zeigt noch Meldungen (Toasts) aus dem Vault-Test. Vor dem Screenshot warten, bis sie
+  weg sind.
+- In allen Screenshots stehen Leerzeichen um Bindestriche („Zins - Optimierer“, „Pool - Finder“). Vermutlich liegt
+  das an der Schrift im Headless-Chromium; am Gerät nicht geprüft.
 
 ### Release 1.15.0 (Bots)
 
