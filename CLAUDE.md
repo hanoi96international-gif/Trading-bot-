@@ -39,7 +39,10 @@ Der Keystore lag nur im Scratchpad der Session; eine neue Session braucht ihn f�
 **Parallele Sessions:** Der Branch `claude/great-hopper-co1nu8` (Swap-Reiter, Meta-Aggregator, Pool-Finder mit vier
 Quellen) entstand parallel zu 1.13.0 und wurde nie released; der Nutzer meldete, dass das Gebaute fehlt. In 1.14.0 ist
 er zusammengef체hrt. **Vor einem Release `git branch -r` pr체fen:** `for b in $(git branch -r); do git rev-list --count
-origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind.
+origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Bekannt und **bewusst nicht** 체bernommen
+(alte Zwischenst채nde, deren Inhalt sp채ter anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
+`claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
+Anfragen f체r Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten.
 
 ### Release 1.14.0 (Swap, DEXe und Pools wie bei KyberSwap)
 
