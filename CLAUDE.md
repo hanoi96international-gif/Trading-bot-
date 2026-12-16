@@ -152,6 +152,9 @@ Tests für 1.19.0:
 - `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert,
   Zertifikat geprüft (SHA-256 wie unten).
 - Aus der ersten Session (Code seitdem nur im Trader geändert): `e2e:uniswap`, `e2e:pancake`, `e2e:sushi` (U1–U5).
+- Nach dem Release nur noch Texte der Web-App geändert (Schalter „Bot“ statt „Bot im Hintergrund“, Hinweis ohne
+  „Browser“; Zweige über `isWeb()`), `docs/` neu, `test:web` und `npm test` erneut grün. Die APK in `release/` ist aus
+  dem Stand davor gebaut; für Android ändert sich dadurch nichts.
 - Nicht geprüft: am Handy, in Safari auf einem echten iPhone (nur Chromium mit iPhone-Maßen), GitHub Pages live
   (muss der Nutzer erst einschalten), CORS der Dienste außerhalb der Allowlist.
 

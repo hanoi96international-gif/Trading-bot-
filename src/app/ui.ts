@@ -1630,7 +1630,9 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Noch keine Position. Lege eine im Reiter „Pools“ an („Im Bot anlegen“), auf der Seite eines DEX (oben „Browser“) oder füge im Reiter „Positionen“ eine vorhandene hinzu.',
+          this.isWeb()
+            ? 'Noch keine Position. Lege eine im Reiter „Pools“ an („Im Bot anlegen“) oder füge im Reiter „Positionen“ eine vorhandene hinzu.'
+            : 'Noch keine Position. Lege eine im Reiter „Pools“ an („Im Bot anlegen“), auf der Seite eines DEX (oben „Browser“) oder füge im Reiter „Positionen“ eine vorhandene hinzu.',
         ),
       );
       return card;
@@ -3658,7 +3660,7 @@ export class AppUi {
         'section',
         { class: `card bot-card${settings.running ? ' on' : ''}` },
         switchRow(
-          'Bot im Hintergrund',
+          web ? 'Bot' : 'Bot im Hintergrund',
           running,
           settings.running
             ? `${web ? 'Aktiv, solange die App offen ist' : 'Aktiv, auch bei geschlossener App'} · prüft alle ${num(settings.intervalSeconds, 0)} s · zuletzt ${time(status.lastCycleAt)}`
@@ -5993,7 +5995,7 @@ export class AppUi {
     this.act(() => {
       this.engine!.updatePosition(id, { mode });
       if (mode === 'automatisch') this.askNotifications();
-      if (mode === 'automatisch' && !this.hooks.settings.running) return 'Modus gespeichert. Schalte unter „Übersicht“ noch „Bot im Hintergrund“ ein.';
+      if (mode === 'automatisch' && !this.hooks.settings.running) return `Modus gespeichert. Schalte unter „Übersicht“ noch ${this.botSwitchName()} ein.`;
       return 'Modus gespeichert.';
     });
   }
@@ -6001,8 +6003,13 @@ export class AppUi {
   /** Actions that send transactions need the running bot. */
   private botRunning(): boolean {
     if (this.hooks.settings.running) return true;
-    this.toast('Schalte zuerst unter „Übersicht“ „Bot im Hintergrund“ ein.', true);
+    this.toast(`Schalte zuerst unter „Übersicht“ ${this.botSwitchName()} ein.`, true);
     return false;
+  }
+
+  /** The bot's switch on the overview: the web app has no background, so it is just „Bot“ there. */
+  private botSwitchName(): string {
+    return this.isWeb() ? '„Bot“' : '„Bot im Hintergrund“';
   }
 
   private act(action: () => unknown, success?: string): void {
