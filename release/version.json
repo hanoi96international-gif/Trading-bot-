@@ -1,13 +1,16 @@
 {
-  "versionCode": 34,
-  "versionName": "1.15.2",
-  "apk": "aero-bot-1.15.2.apk",
-  "size": 2378723,
-  "sha256": "8e0738584ea960b05bc06036aa35a910e30df8b121472c7d396a13f3af59b46d",
+  "versionCode": 35,
+  "versionName": "1.16.0",
+  "apk": "aero-bot-1.16.0.apk",
+  "size": 2439527,
+  "sha256": "5656400c9552f6e8d0c4311fd7b7c7f6312b0e0892eb47e5151f3170570677a7",
   "minSdk": 26,
   "notes": [
-    "Pools: APR von KyberSwap Earn aus den echten Gebühren (Gebühren eines Tages × 365 / TVL); KyberSwaps eigene Zahl war bei jungen Uniswap-V4-Pools oft ein Vielfaches",
-    "Pools: ein verzerrter 30-Tage-Schnitt (mehr als doppelt so hoch wie die letzten Tage, z. B. nach beendeten Rewards) zählt nicht mehr; er steht durchgestrichen da, es gilt die APR der letzten 7 Tage bzw. von heute",
-    "Pools: die Karte nennt den Zeitraum der gezeigten APR (z. B. „APR 7 T“)"
+    "Bots: jede Vorlage und jeder Bot erklärt, was er tut (wann, was, Schutz, Beispiel), mit den Limits von heute und Vorschlägen „Passt zu dir“",
+    "Neuer Bot „Positions-Schutz“: löst eine Position bei einer Kursgrenze oder nachlaufend auf und hält so lange den automatischen Rebalance an",
+    "„Auflösen“ an der Positionskarte: holt Liquidität, Gebühren und Rewards ab, auf Wunsch in den Stablecoin des Paars; die Position steht danach unter „Beendete Positionen“",
+    "Neuer Reiter ETF (Pools → ETF): tokenisierte ETFs, Aktien-Indizes, Gold, Silber und Rohstoffe mit Live-Kurs, Liquidität, „Kaufen“ und „Pools“",
+    "Pool-Finder: Gruppen Edelmetalle, Rohstoffe und ETFs (nur echte Token, erkannt an der Adresse)",
+    "Übersicht ohne „Beste Pools“; der Knopf „Browser“ (statt aero.xyz) öffnet alle DEX-Seiten, DefiLlama und LlamaSwap mit der Wallet"
   ]
 }

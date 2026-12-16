@@ -3751,19 +3751,16 @@ export class AppUi {
     );
     if (guard && view && !view.empty) {
       const state = this.bots.state(guard.id);
-      card.appendChild(
-        h(
-          'p',
-          { class: `small position-guard${guard.enabled && !state.done ? '' : ' off'}` },
-          icon('shield'),
-          h(
-            'span',
-            {},
-            `${guard.enabled && !state.done ? 'Geschützt' : 'Schutz aus'}: ${botSummary(guard)}` +
-              (guard.enabled && !state.done && guard.mode !== 'auto' ? ` (${guard.mode === 'test' ? 'Testmodus' : 'fragt vorher'})` : ''),
-          ),
-        ),
-      );
+      const watching = guard.enabled && !state.done;
+      // a protection that went off is done until "Bearbeiten" starts it again: in the test mode the position stays
+      const text = watching
+        ? `Geschützt: ${botSummary(guard)}${guard.mode !== 'auto' ? ` (${guard.mode === 'test' ? 'Testmodus' : 'fragt vorher'})` : ''}`
+        : !guard.enabled
+          ? `Schutz aus: ${botSummary(guard)}`
+          : guard.mode === 'test'
+            ? `Schutz im Testmodus ausgelöst: ${botSummary(guard)}. Die Position bleibt; „Bearbeiten“ im Reiter Bots startet ihn neu.`
+            : `Schutz ausgelöst: ${botSummary(guard)}. Die Position wird aufgelöst.`;
+      card.appendChild(h('p', { class: `small position-guard${watching ? '' : ' off'}` }, icon('shield'), h('span', {}, text)));
     }
     card.appendChild(actions);
     return card;

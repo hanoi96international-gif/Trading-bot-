@@ -163,7 +163,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.15.2.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.15.2.apk).
+   [Conan Money herunterladen (aero-bot-1.16.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.16.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -284,8 +284,8 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
   „Automatisch“ schaltet die App den Bot im Hintergrund gleich mit ein. Ab dann läuft alles von selbst.
 - Bot und Browser senden über dieselbe Wallet nacheinander, nie gleichzeitig, damit sich ihre
   Transaktionen nicht in die Quere kommen.
-- Der Browser öffnet nur aero.xyz. Links zu anderen Seiten (X, Discord, Docs) öffnen sich im normalen
-  Browser des Handys, und andere Seiten bekommen die Wallet nie.
+- Der Browser öffnet nur die Seiten aus der Liste (die DEXe, DefiLlama und LlamaSwap). Links zu anderen Seiten
+  (X, Discord, Docs) öffnen sich im normalen Browser des Handys, und andere Seiten bekommen die Wallet nie.
 
 ### Positionen und Modus
 

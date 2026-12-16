@@ -2416,7 +2416,9 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('Hinweis auf der Karte', async () => /Im Testmodus ausgelöst bei/.test(await card(guard.id).innerText()), 10);
   await gotoTab('Positionen');
   const guardedCard = page.locator('section.position', { hasText: `#${guardedId}` });
-  assert.ok(/Geschützt: /.test(await guardedCard.locator('.position-guard').innerText()), 'die Position nennt ihren Schutz');
+  // the test run is done until "Bearbeiten": the card says it went off and that the position stays
+  const guardLine = await guardedCard.locator('.position-guard').innerText();
+  assert.ok(/Schutz im Testmodus ausgelöst: Löst WETH\/USDC auf, wenn WETH auf .*Die Position bleibt/.test(guardLine), `die Position nennt ihren Schutz: ${guardLine}`);
   await gotoTab('Bots');
   await shot('38-schutz-test');
   // automatic: closes the position (unstake, withdraw, collect, WETH -> USDC), the slot leaves the app

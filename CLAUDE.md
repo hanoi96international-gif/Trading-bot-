@@ -29,36 +29,97 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026, 1.16.0 in Arbeit, released ist 1.15.2)
+## Stand und offene Punkte (16.12.2026, released ist 1.16.0)
 
-### In Arbeit: Release 1.16.0 (versionCode 35), Stand der Übergabe
+**1.16.0** (versionCode 35) ist das aktuelle Release auf `main` (Abschnitt „Release 1.16.0“ unten). Davor 1.15.2
+(versionCode 34, APR im Pool-Finder), 1.15.1 (versionCode 33, Dollarwerte im Swap), **1.15.0** (versionCode 32, Reiter
+**Bots**), 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Swap, DEXe und Pools), 1.13.0
+(versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
+**Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
+Der Keystore lag nur im Scratchpad der Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
 
-Alles liegt auf dem Branch `claude/beautiful-gauss-uamb92`, **noch nicht auf main**. Die Session endete am Limit,
-während der App-Test lief („Nach dem App Test sofort die App bauen“).
+**Parallele Sessions:** Der Branch `claude/great-hopper-co1nu8` (Swap-Reiter, Meta-Aggregator, Pool-Finder mit vier
+Quellen) entstand parallel zu 1.13.0 und wurde nie released; der Nutzer meldete, dass das Gebaute fehlt. In 1.14.0 ist
+er zusammengeführt. **Vor einem Release `git branch -r` prüfen:** `for b in $(git branch -r); do git rev-list --count
+origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Bekannt und **bewusst nicht** übernommen
+(alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
+`claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
+Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2,
+`claude/beautiful-gauss-uamb92` in 1.16.0. Ohne eigene Commits (Stand 16.12.2026): `claude/busy-mayer-5ci8vi`,
+`claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`, `claude/laughing-lamport-dxvvam`,
+`claude/modest-hypatia-imx90o`.
 
-**Weiter so:**
-1. `npm run build:web`, dann `npm run test:app` bis grün. **`test:app` baut das Web-Paket nicht selbst.**
-   Letzter Stand (Lauf mit Commit 2a5b5ef, danach endete die Session; das Ergebnis ist nicht gesehen):
-   - Grün bis einschließlich ETF-Finder (ETF-Liste, Live-Kurse, Gruppen, Suche, „Pools“, „Kaufen“) und Vorlagen
-     der Bots.
-   - Der letzte Fehler war die Prüfung „Was er tut“: Die Überschrift steht per CSS in Großbuchstaben, `innerText`
-     liefert „WAS ER TUT“. Die Regex hat jetzt `/i`.
-   - Danach noch nie durchgelaufen: Kauf-Limit, Stop-Loss, Trailing (per `moveTo` ±70 Ticks), Gas-Wächter,
-     Positions-Schutz (Test, dann automatisch auflösen), „10 von 10 Bots an“. Dort sind weitere Anpassungen am Test
-     möglich (Texte und Labels).
-   - Nicht parallel zu Gradle laufen lassen: Dann scheitert „Neustart der App“ an der Zeit.
-2. Gebaut ist schon (vor dem letzten Testlauf, mit dem Endstand des App-Codes):
-   - `versionCode` 35, `versionName` 1.16.0.
-   - `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, 0 javac-Warnungen.
-   - APK signiert, Zertifikat geprüft (SHA-256 wie unten).
-   Offen:
-   - `node scripts/release.mjs "…"` (schreibt `release/`, `version.json`, README-Link).
-   - Nach Code-Änderungen neu bauen; eine neue Session braucht dafür den Keystore neu vom Nutzer.
-   - Commit, `git merge-base --is-ancestor origin/main HEAD`, Push auf main.
-3. README für 1.16.0 ist geschrieben (Commit „README für 1.16.0“): Bewertung der Bots, Positions-Schutz, Auflösen,
-   Browser, ETF-Abschnitt, Pool-Gruppen, „Für Entwickler“.
-4. Danach (Auftrag des Nutzers, ausdrücklich erst nach ETFs und Bots): **Krypto-Baskets** recherchieren
-   (Index-Token, die XRP, SOL, BTC und HYPE enthalten), ggf. in den ETF-Reiter.
+### Als Nächstes: Index-Token und ETFs mit APR (geplant als 1.17.0)
+
+Aufträge des Nutzers (16.12.2026, nach dem App-Test von 1.16.0):
+- Krypto-Baskets recherchieren: Index-Token, die XRP, SOL, BTC und HYPE enthalten; gegebenenfalls in den ETF-Reiter.
+- „Am besten index token und etf wie msci world wo es apr gibt. Zum Beispiel als pair mit USDc oder einem anderen
+  stable“.
+- Rückfragen, schon beantwortet:
+  - Ein MSCI-World-Token ist nicht eingebaut: Es gibt keinen handelbaren (siehe „Recherche-Ergebnis ETFs“ unter 1.16.0;
+    `URTHon` führt CoinGecko gar nicht, die Gruppe „Welt“ hat nur MSCI EAFE und VTx mit unter 400 $ Liquidität).
+  - „Was ist SPY?“: S&P-500-ETF von State Street; der Token von Robinhood auf der Robinhood Chain ist der nächste
+    Ersatz für den MSCI World (gut 70 % USA) mit echtem Handel und APR.
+
+**Recherche** (nur lesen: on-chain über die RPCs der Umgebung, CoinGecko, GeckoTerminal, DefiLlama-Snapshot):
+- **Krypto-Index-Token:** Reserve „Index DTFs“ halten den Korb im Vertrag (Folio, `totalAssets()` → Token und Mengen).
+  - **LCAP** (CF Large Cap Index), Base `0x4da9a0f397db1397902070f93a4d6ddbc0e0e6e8`, auch auf Ink:
+    - Korb: BTC, ETH, XRP, ADA, SOL, DOGE, HYPE (auf Base als cbBTC, WETH, cbXRP, cbADA, SOL, cbDOGE, HYPE).
+      Kurs ≈ 3,75 $.
+    - Pools: LCAP/eUSD auf Curve (306 Tsd. $, 14,5 %, vor allem Rewards; Curve kann der Bot nicht), LCAP/USDC im
+      alten Aerodrome (145 Tsd. $, 0 %), LCAP/WETH Aero CL200 (23 Tsd. $, 13,5 %).
+  - **CMC20** (CoinMarketCap 20), BSC `0x2f8a339b5889ffac4c5a956787cda593b3c36867`:
+    - Korb: 16 Token (BTCB, ETH, BNB, XRP, SOL, TRX, DOGE, ADA, HYPE, LINK, XLM, BCH, UNI, AVAX, ZEC, LTC).
+      Kurs ≈ 88,6 $.
+    - **CMC20/USDT 0,05 % PancakeSwap V3** (`0xb4bd7ec1df39806df478d0ce540580a118671eea`): 469 Tsd. $, Volumen um
+      485 Tsd. $ am Tag (≈ 12 % für LPs). Den Pool kann der Bot verwalten.
+    - Kopie auf Base (`0xa0a8481fc246cd12f75227abb96220ff5360fad3`): CMC20/WETH Uniswap V3, 334 Tsd. $, 3–5 %.
+  - BGCI (Base) und DFX (Ethereum) von Reserve halten gerade nur USDC. DPI, MVI, BED, AMKT und DCI haben kaum
+    Liquidität.
+  - **Körbe aus tokenisierten Aktien** (auch Reserve-Folios):
+    - MAG7 auf Base `0xcef8db49e456f872e288e1c042f916e9ced7c781`: Tesla, Apple, Alphabet, Meta, Nvidia, Amazon,
+      Microsoft (als „…c“-Token).
+    - KI-Körbe auf BSC: BUILDOUT `0xd7ce7a841310982acd976d1a6fe7bb6063c5689d` (20 Ondo-Aktien), dazu POWER, PHOTON,
+      ROBOTS, NEOCLOUD.
+  - MAG7.ssi (SoSoValue, Base) und zMAG7 sind keine Folios (`totalAssets` revertiert).
+- **ETF- und Rohstoff-Token mit Stablecoin-Paar und APR** (DefiLlama-Snapshot 16.12.2026):
+
+  | Pool | Chain, DEX | TVL | APR |
+  |---|---|---|---|
+  | SPY/USDG CL10 | Robinhood Chain, Aero | 643 Tsd. $ | 78 % (fast nur AERO) |
+  | SPY/USDG 0,05 % und 0,01 % | Robinhood Chain, Uniswap V4 | 679 und 211 Tsd. $ | 8 und 10 % |
+  | QQQ/USDG 0,05 % | Robinhood Chain, Uniswap V3 | 1,1 Mio. $ | 5,9 % |
+  | GLD/USDG 0,3 % | Robinhood Chain, Uniswap V3 | 1,5 Mio. $ | 13 % |
+  | USO/USDG 0,3 % | Robinhood Chain, Uniswap V3 | 1,1 Mio. $ | 30 % |
+  | PAXG/USDC CL10 | Base, Aero | 888 Tsd. $ | 8 % |
+  | PAXG/USDC 0,05 % | Base, PancakeSwap V3 | 916 Tsd. $ | 13,8 % (mit CAKE; die holt der Bot nicht) |
+  | XAUt/USDT 0,3 % | Ethereum, Uniswap V3 | 1,3 Mio. $ | 6,9 % |
+  | XAUt/USDT CL10 | Ethereum, Aero | 338 Tsd. $ | 21 % (AERO) |
+  | QQQB/USDC 0,3 % | BSC, Uniswap V3 | 211 Tsd. $ | 10,3 % |
+
+**Plan für 1.17.0:**
+1. **Katalog** (`scripts/rwa-katalog.mjs`, danach neu erzeugen):
+   - Art `index` („Krypto-Index“), Emittenten `reserve`, `indexcoop`, `alongside`.
+   - Körbe (`RwaToken.basket`: Symbol und Anteil am Wert) über `totalAssets()` und Kurse von GeckoTerminal.
+   - Die Aktien-Körbe von Reserve als Fonds (USA bzw. Branchen).
+2. **ETF-Reiter:**
+   - Je Token der beste Stablecoin-Pool aus dem Pool-Finder (nur Pools, die der Bot verwalten kann; TVL ab
+     10 Tsd. $; keine Gambles), mit APR und „Im Bot anlegen“.
+   - Chip „Mit Ertrag“ und Sortierung „APR“.
+   - Zeile „Korb: BTC x % · …“; die Suche findet Index-Token auch über ihre Bestandteile („XRP“, „HYPE“).
+3. **Pool-Finder:** Gruppe „Index“ (`PoolCategory` `index`).
+4. Unit-Tests, App-Test, README, Release.
+
+**Umgebung:** Die persönliche Umgebung „Trading-bot-“ heißt jetzt `env_01AQLqryzTsPAUeviujCdrU5` (die Ids aus
+früheren Übergaben gibt es nicht mehr). Sie erlaubt zusätzlich zu den Paket-Registries, GitHub und Googles Hosts:
+- dl.google.com, yields.llama.fi, api.coingecko.com, api.geckoterminal.com
+- RPCs: mainnet.base.org, ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com
+
+Die Werkzeuge liegen unter **`/opt/conan-tools`** (`android-sdk`, `gradle-8.14.9`, `tools` mit anvil und solc 0.7.6,
+`maven-mirror.gradle`, `xlint.gradle`), installiert mit dem Skript unter „Umgebung einrichten“. Der Keystore lag im
+Scratchpad (`keys/`), `android/keystore.properties` zeigt dorthin.
+
+### Release 1.16.0 (Bots erklärt, Positions-Schutz, Auflösen, ETF-Reiter)
 
 **Aufträge des Nutzers für 1.16.0:**
 - „Weiter Mit Übergabe“ (Plan unten).
@@ -72,7 +133,7 @@ während der App-Test lief („Nach dem App Test sofort die App bauen“).
 - Erlaubnis, Umgebungen freizuschalten.
 - Krypto-Baskets (siehe oben).
 
-**Committet** (f3e4609, 34b3a26):
+**Inhalt:**
 - **Positionen auflösen:** Rebalancer-Ablauf `kind: 'exit'` (`src/state.ts`, `src/rebalancer.ts`):
   - Aus Gauge oder Farm holen, die ganze Liquidität abziehen, Gebühren und Rewards einsammeln.
   - Wahlweise in den Stablecoin des Paars tauschen (`poolStableIndex` in `prices.ts`). Liegt der Tausch mehr als
@@ -86,6 +147,8 @@ während der App-Test lief („Nach dem App Test sofort die App bauen“).
   - Hält den automatischen Rebalance an, solange die Bedingung gilt (`GUARD_HOLD_MS`).
   - Ohne Limits, `urgent`.
   - Knopf „Schutz“ an der Positionskarte, `p.position-guard` „Geschützt: …“.
+  - Nach dem Auslösen ist ein Schutz erledigt (`state.done`), auch im Testmodus. Die Karte sagt dann „Schutz im
+    Testmodus ausgelöst: … Die Position bleibt; „Bearbeiten“ im Reiter Bots startet ihn neu.“ (vorher „Schutz aus“).
   - „Bearbeiten“ startet einen erledigten Schutz neu (`update()` setzt `done`, `armedAt`, `peakUsd` zurück).
 - **Reiter Bots ausführlich:**
   - Vorlagen als Liste (`button.bots-template`, jetzt **6**) mit „So arbeitet er“ (`BOT_GUIDES`).
@@ -97,7 +160,6 @@ während der App-Test lief („Nach dem App Test sofort die App bauen“).
     LlamaSwap, Adressfeld; fremde Seiten im Handy-Browser).
   - `BrowserPane.java` hat ein Menü ☰ mit denselben Seiten (`SITES`).
 
-**Noch nicht committet** (beim Schreiben dieser Übergabe; wird mit ihr committet):
 - **ETF-Reiter** (Reiter Pools, dritter Knopf „ETF“ neben Pools und Vaults, `finderMode 'etfs'`):
   - `src/rwa.ts` (rein):
     - Typen `RwaToken`/`RwaKind`/`RwaIssuer`.
@@ -194,34 +256,13 @@ während der App-Test lief („Nach dem App Test sofort die App bauen“).
   - Hebel und Loops: Liquidationsrisiko.
   - Funding-Arbitrage: braucht Perps oder eine Börse.
 
-**Umgebung:** Die persönliche Umgebung „Trading-bot-“ ist neu (env_01HpbdDU33BWccBuRtRC5nJt, ohne Setup-Skript;
-die alte aus dem Abschnitt „Umgebung einrichten“ gab es nicht mehr). Sie erlaubt zusätzlich zu Registries und
-GitHub:
-- dl.google.com, yields.llama.fi
-- RPCs: bsc-rpc.publicnode.com, mainnet.base.org, api.avax.network, ethereum-rpc.publicnode.com,
-  arb1.arbitrum.io, rpc.mainnet.chain.robinhood.com, polygon-bor-rpc.publicnode.com, mainnet.optimism.io,
-  mainnet.unichain.org, rpc-gel.inkonchain.com
-- APIs: api.geckoterminal.com, api.coingecko.com
-
-Werkzeuge lagen im Scratchpad (`android-sdk`, `gradle-8.14.9`, `tools` mit anvil und solc, `maven-mirror.gradle`,
-`xlint.gradle`, Keystore unter `keys/`). Eine neue Session braucht sie und den Keystore neu (Schritte unter
-„Umgebung einrichten“).
-
-
-**1.15.2** (versionCode 34) ist das aktuelle Release auf `main`: APR im Pool-Finder korrigiert (Abschnitt
-„Release 1.15.2“ unten). Davor 1.15.1 (versionCode 33, Dollarwerte im Swap und klarere Beträge der Bots, Abschnitt
-„Release 1.15.1“), **1.15.0** (versionCode 32, Reiter **Bots**), 1.14.1 (versionCode 31, Feinschliff), **1.14.0** (versionCode 30, Abschnitt „Release 1.14.0“), 1.13.0
-(versionCode 29, Blackhole CLMM und Thena Integral), 1.12.0 (versionCode 28, Pharaoh V3), 1.11.2 (versionCode 27).
-**Vor jedem Push auf main prüfen, ob main weitergelaufen ist** (`git merge-base --is-ancestor origin/main HEAD`).
-Der Keystore lag nur im Scratchpad der Session; eine neue Session braucht ihn für ein Release erneut vom Nutzer.
-
-**Parallele Sessions:** Der Branch `claude/great-hopper-co1nu8` (Swap-Reiter, Meta-Aggregator, Pool-Finder mit vier
-Quellen) entstand parallel zu 1.13.0 und wurde nie released; der Nutzer meldete, dass das Gebaute fehlt. In 1.14.0 ist
-er zusammengeführt. **Vor einem Release `git branch -r` prüfen:** `for b in $(git branch -r); do git rev-list --count
-origin/main..$b; done` zeigt Branches mit Commits, die nicht auf main sind. Bekannt und **bewusst nicht** übernommen
-(alte Zwischenstände, deren Inhalt später anders released wurde): `wip-mehrere-chains` (Basis 1.0.4),
-`claude/hopeful-euler-lexxz8` (Basis 1.2.3, Positionssuche beim Start), `claude/lucid-hawking-861ivi` (Basis 1.6.0,
-Anfragen für Relay). `claude/great-hopper-co1nu8` ist ganz in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2.
+**Tests für 1.16.0 (alle grün, auf dem Endstand):**
+- `npm test` (242) und `tsc`.
+- `npm run test:app`: 120 ✔, „4417 in 712 Multicall3-Anfragen, 368 einzeln“. Erstmals ganz durch, mit Kauf-Limit,
+  Stop-Loss, Trailing, Gas-Wächter, Positions-Schutz (Test, dann automatisch aufgelöst) und „10 von 10 Bots an“.
+- `npm run e2e` (Aero A–I, S, T, L und X: 48 ✔, gut 5 min).
+- `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert, Zertifikat geprüft.
+- Nicht erneut: `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4` und die Fork-Tests. Nicht am Gerät geprüft.
 
 ### Release 1.15.2 (APR im Pool-Finder)
 
