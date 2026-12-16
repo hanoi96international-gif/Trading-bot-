@@ -163,10 +163,9 @@ früheren Übergaben gibt es nicht mehr). Sie erlaubt zusätzlich zu den Paket-R
 - pancakeswap.finance, pancake.xyz, www.pancake.xyz (seit 1.16.1, für die Prüfung der Umleitung)
 
 Die Werkzeuge liegen unter **`/opt/conan-tools`** (`android-sdk`, `gradle-8.14.9`, `tools` mit anvil und solc 0.7.6,
-`maven-mirror.gradle`, `xlint.gradle`). In dieser Session von Hand installiert mit den Schritten unter „Umgebung
-einrichten“: An der Umgebung ist **kein** Setup-Skript gespeichert (`get_environment`: `has_setup_script` false; die
-frühere Übergabe hielt das für erledigt). Der Keystore lag im Scratchpad (`keys/`), `android/keystore.properties`
-zeigt dorthin.
+`maven-mirror.gradle`, `xlint.gradle`). Das Setup-Skript dafür ist seit dem 16.12.2026 (nach 1.16.1) an der Umgebung
+gespeichert (siehe „Umgebung einrichten“); vorher stand dort keins, obwohl eine frühere Übergabe das meldete. Der
+Keystore lag im Scratchpad (`keys/`), `android/keystore.properties` zeigt dorthin.
 
 ### Release 1.16.1 (flüssiger, Leisten springen nicht zurück, pancake.xyz)
 
@@ -1653,12 +1652,17 @@ tsx-Skripte, die `src/` importieren, müssen im Repo liegen (aus dem Scratchpad:
 und die Uniswap-V4-Artefakte (`npm pack` von v4-core, v4-periphery, universal-router; `e2e/uniswap-v4-artefakte.mjs`
 schreibt `e2e/uniswap-v4-artefakte/`, gitignored).
 
-**Werkzeuge unter `/opt/conan-tools`:** Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6 und die Init-Skripte
-`maven-mirror.gradle` und `xlint.gradle`, dazu `npm ci`, `android/local.properties` und `e2e/vorbereiten.sh`. In einer
-neuen Session also `S=/opt/conan-tools` statt des Scratchpads. **Stand 16.12.2026 ist an der Umgebung kein
-Setup-Skript gespeichert** (`get_environment`: `has_setup_script` false), obwohl die vorige Übergabe das meldete: Erst
-mit `ls /opt/conan-tools` prüfen, sonst die Schritte unten mit `S=/opt/conan-tools` ausführen (etwa 5 min). Der
-Keystore kommt weiter vom Nutzer.
+**Setup-Skript der Umgebung (gespeichert am 16.12.2026 nach 1.16.1):** Es läuft, wenn ein Container frisch gebaut
+wird, und legt Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6 und die Init-Skripte `maven-mirror.gradle` und
+`xlint.gradle` nach **`/opt/conan-tools`**. Ist der Checkout `Trading-bot-` da, folgen `npm ci`,
+`android/local.properties` und `e2e/vorbereiten.sh`; scheitert dieser Teil, startet die Session trotzdem (Meldung
+„Vorbereitung fehlgeschlagen“). In einer neuen Session also `S=/opt/conan-tools` statt des Scratchpads.
+- Von Hand in der Session vom 16.12. geprüft (aus `/home/user`, danach 245 Tests grün).
+- Ob es beim Start einer neuen Session läuft, ist noch **nicht** bestätigt: erst mit `ls /opt/conan-tools` prüfen,
+  sonst die Schritte unten mit `S=/opt/conan-tools` ausführen (etwa 5 min).
+- Eine frühere Übergabe meldete schon einmal ein gespeichertes Skript; an der Umgebung stand damals aber keins.
+
+Der Keystore kommt weiter vom Nutzer.
 
 In der Sandbox sind vorhanden:
 
