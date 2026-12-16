@@ -197,10 +197,10 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 
 | Reiter | Was dort steht |
 |---|---|
-| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, aero.xyz, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances, der beste Pool je Kategorie |
+| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, Browser, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances (ab 1.16.0 ohne „Beste Pools“: der Pool-Finder ist einen Tipp entfernt) |
 | **Positionen** (ab 1.14.0, vorher „Aero“) | alle Positionen aller DEXe mit allen Daten und Einstellungen |
 | **DEXe** | ab 1.14.0 alle DEXe als Kacheln mit Logo, Zahl der Chains und deiner Positionen dort: Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral. Darunter der gewählte DEX: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), „Pools im Finder“, vorhandene Position hinzufügen, suchen (siehe unten) |
-| **Pools** | Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus vier Quellen, ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
+| **Pools** | Umschalter **Pools | Vaults | ETF** (ETF ab 1.16.0: tokenisierte ETFs, Edelmetalle und Rohstoffe, siehe unten). Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus vier Quellen, ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
 | **Swap** (ab 1.14.0, vorher „Bridge“) | **Tauschen** wie bei KyberSwap („Du zahlst“, „Du bekommst“ mit Kurs schon beim Tippen, der beste Weg wird bei jedem Tausch automatisch gewählt, die letzten Tausche darunter) und **Bridge** zwischen Chains über Relay (siehe unten) |
 | **Bots** (ab 1.15.0) | Statuskarte „Automatik“ mit dem Not-Aus („Bots aktiv“), offene Vorschläge, eine Karte je Bot (Modus, Limits, was er zuletzt tat, „Jetzt prüfen“, „Bearbeiten“, Verlauf) und Vorlagen für neue Bots (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
@@ -259,7 +259,10 @@ braucht keine Blocknummer mehr, sobald sie vorbei ist.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
-Auf der Übersicht in der Wallet-Karte auf **aero.xyz** tippen oder im Reiter „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Es öffnet sich aero.xyz in einem Browser innerhalb
+Auf der Übersicht in der Wallet-Karte auf **Browser** tippen (ab 1.16.0; die Liste nennt alle Seiten, die die Wallet
+der App bekommen: die Seiten aller DEXe, DefiLlama und LlamaSwap, dazu ein Feld für jede andere Adresse, die dann im
+normalen Browser des Handys aufgeht) oder im Reiter „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Im Browser
+der App wechselt das Menü ☰ zwischen diesen Seiten. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
 **Conan Money** (bis 1.4.0 „Aero-Bot“, oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
 aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
@@ -298,6 +301,13 @@ verschiedenen Chains. Jede hat einen eigenen **Modus**:
 - **Automatisch:** Der Bot rebalanced und compoundet selbst. Lass ihn vorher eine Weile beobachten.
 
 „Jetzt neu aufstellen“ rebalanced sofort, auch wenn die Position gerade im Bereich ist.
+
+**„Auflösen“ (ab 1.16.0):** Der Bot holt die Position aus Gauge bzw. Farm, zieht die ganze Liquidität ab, sammelt
+Gebühren und Rewards ein und legt keine neue an. Wahlweise tauscht er alles in den Stablecoin des Paars (im Pool der
+Position; läge der Tausch mehr als 5 % unter dem Marktkurs, bleibt der Token im Wallet) oder behält beide Token.
+Danach ist die Position aus der App und steht im Reiter „Verlauf“ unter „Beendete Positionen“; ihr Ergebnis zählt
+weiter im Gewinn/Verlust. Läuft die Mindest-Stakezeit noch, nennt der Dialog die AERO, die verfallen. Bestätigt wird
+mit Fingerabdruck/PIN. „Schutz“ an derselben Karte legt einen Positions-Schutz an (siehe Bots).
 
 **Geschlossene Positionen verschwinden von selbst (ab 1.2.4):** Schließt du eine Position auf aero.xyz, ziehst du
 ihre ganze Liquidität ab oder schickst du sie an eine andere Wallet, merkt die App das bei der nächsten Prüfung. Die
@@ -384,6 +394,11 @@ nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
 ### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0 und 1.14.0)
+
+**Neu in 1.16.0:** Gruppen **Edelmetalle**, **Rohstoffe** und **ETFs** neben BTC, ETH, XRP und Stables. Ein Pool
+kommt hinein, wenn einer seiner Token im Katalog des ETF-Reiters steht, erkannt an der Adresse, nie am Namen. Dazu
+nimmt der Finder die liquidesten Pools dieser Token von GeckoTerminal auf (z. B. XAUt/USDT auf PancakeSwap, PAXG/XAUt
+auf Uniswap, GLD/USDG und USO/USDG auf der Robinhood Chain), soweit der Bot sie verwalten kann.
 
 **Neu in 1.15.2 (APR korrigiert):**
 
@@ -512,6 +527,36 @@ Balancer, Camelot …):
 
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
+
+### ETF: tokenisierte ETFs, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0)
+
+Token, die einen ETF, Gold, Silber oder einen Rohstoff abbilden, auf den Chains der App. **Einen MSCI World mit
+nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind Fälschungen). Am
+nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne USA (MSCI EAFE:
+IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+
+- **Quellen:** Der Katalog (379 Token) stammt aus CoinGecko (Kategorien tokenisierte ETFs und ETPs, Gold, Silber,
+  Rohstoffe, Uran; die Fonds der Emittenten Ondo, xStocks, Robinhood und bStocks) mit Adressen je Chain. Kurse,
+  Liquidität und der größte Pool jedes Tokens kommen live von **GeckoTerminal** (nicht nur DefiLlama; die meisten
+  dieser Pools stehen dort gar nicht). Die App fragt nacheinander mit Pausen (GeckoTerminal erlaubt ohne Schlüssel
+  nur wenige Abfragen in der Minute) und hält die Daten eine Stunde.
+- **Auswahl:** Gruppen Welt, USA, Länder, Branchen, Anleihen, Krypto, Edelmetalle, Rohstoffe; Chips „Handelbar“
+  (Standard: mindestens 10 Tsd. $ Liquidität auf einer Chain), Edelmetalle, S&P 500; Chain, Emittent, Suche (auch
+  nach Ticker, Emittent oder Adresse), Sortierung nach Liquidität, Volumen, Marktwert oder Name.
+- **Karte:** Kurs, Liquidität, Volumen, Marktwert, Emittent, welchem Fonds er folgt, die Chains mit ihrem größten
+  Pool (Link zu GeckoTerminal) und zugeklappt, was der Token beim Emittenten ist (Deckung, wer kaufen darf,
+  Rücknahme).
+- **Kaufen** öffnet den Swap mit dem Token als Ziel und dem größten Guthaben auf seiner Chain zum Bezahlen (der
+  beste Weg wird wie immer gewählt). Ohne Guthaben auf der Chain zeigt die App den Weg über die Bridge. **Pools**
+  öffnet den Pool-Finder mit den Pools dieses Tokens.
+- Gerade liquide sind z. B. PAXG (Ethereum, Base), XAUt (Ethereum, BSC), DGLD, SPY, QQQ, GLD, SLV, USO und SGOV auf
+  der Robinhood Chain, QQQB, SPYB und FXIon auf BSC.
+
+**Was du wissen solltest:** Ein tokenisierter ETF ist kein Anteil am ETF, sondern eine Forderung gegen den
+Emittenten (Emittentenrisiko). Am DEX kann der Kurs vom ETF abweichen, vor allem außerhalb der Börsenzeiten und bei
+wenig Liquidität. Viele Emittenten verkaufen nicht an Personen in den USA oder Großbritannien. Gold-Token wie PAXG und
+XAUt stehen für eine Feinunze im Tresor des Emittenten. Nur Token aus der Liste der App zählen, und zwar über ihre
+Adresse: Es gibt Fälschungen mit den Namen echter ETFs.
 
 ### Vaults (Reiter „Pools“ → „Vaults“, ab 1.10.0)
 
@@ -850,7 +895,10 @@ Auswahl.
 
 ### Bots (Reiter „Bots“, ab 1.15.0)
 
-Neben dem Bot für die Positionen hat die App fünf Bots, die selbstständig handeln können. **Jeder neue Bot startet im
+Neben dem Bot für die Positionen hat die App sechs Bots (bis 1.15.2 fünf), die selbstständig handeln können. Ab 1.16.0
+steht bei jeder Vorlage zugeklappt „So arbeitet er“ (wann er handelt, was er tut, wie er sich schützt, ein Beispiel,
+für wen er passt), auf jeder Bot-Karte „Was er tut“ in Sätzen mit seinen Einstellungen und der Verbrauch der Limits
+von heute; „Passt zu dir“ empfiehlt Bots nach deinem Wallet (Position ohne Schutz, untätige Stablecoins, wenig Gas). **Jeder neue Bot startet im
 Testmodus:** Er rechnet alles mit echten Kursen durch und schreibt in seinen Verlauf, was er getan hätte („Test,
 nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unter „Bearbeiten“ den Modus änderst:
 
@@ -867,6 +915,7 @@ nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unt
 | **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat |
 | **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber |
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen |
+| **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 
 So schützen sich die Bots:
@@ -892,6 +941,21 @@ So schützen sich die Bots:
 Bewusst nicht dabei: **Arbitrage und MEV** (dort gewinnen Profis mit eigenen Servern direkt an den Knoten, eine
 Handy-App käme immer zu spät), **Memecoin-Sniping** (die meisten neuen Token sind Betrug, der Verlust ist fast sicher)
 und **Copy-Trading** (die Tausche fremder Wallets kämen später und teurer an als beim Original).
+
+**Wie sinnvoll sind die Bots?** (Prüfung für 1.16.0)
+
+| Bot | Bewertung |
+|---|---|
+| Zins-Optimierer | sinnvoll: Stablecoins, die im Wallet liegen, verdienen Zinsen ohne Verlust durch Preisbewegung; gewechselt wird nur, wenn der Mehrertrag das Gas klar deckt |
+| Ernte-Bot | sinnvoll, wenn Merkl-Rewards anfallen (z. B. bei Morpho); kleine Beträge lohnen wegen des Gases nicht, deshalb die Schwelle |
+| Sparplan | sinnvoll als Disziplin (Kauf zu vielen Kursen); er schlägt den Markt nicht |
+| Kurs-Order | Kauf-Limit, Gewinnmitnahme und Preisalarm sinnvoll; Stop-Loss und Trailing-Stop sind kein Stop an einer Börse (Prüfung etwa jede Minute) |
+| Gas-Wächter | sinnvoll: Bot und Positionen stehen nie ohne Gas da |
+| Positions-Schutz | die wichtigste Ergänzung: Das meiste Geld liegt in den Positionen, und bei einem Kurssturz kauft der Rebalancer sonst immer wieder den fallenden Token nach |
+
+Geprüft und nicht gebaut: Grid-Trading (eine konzentrierte Position ist schon ein Raster aus Kauf- und
+Verkaufskursen), Hebel und Kredit-Schleifen (Liquidation bei einem Kurssturz), Funding-Arbitrage (braucht Perps oder
+eine Börse), dazu die schon genannten Arbitrage, Sniping und Copy-Trading.
 
 **Was du wissen solltest:** Die Bots handeln mit echtem Geld. Lass einen neuen Bot ein paar Tage im Testmodus laufen
 und setze die Limits klein. Kurs-Orders prüfen nur, wenn die App läuft (im Hintergrund etwa jede Minute, im
@@ -1245,6 +1309,16 @@ sind (`PriceOracle.usd(address, maxAgeMs)`). `src/app/bots-ui.ts` ist der Reiter
 `test/bot-runner.test.ts` (der Ausführer mit nachgebauter Engine, Wallet und Trader). Der App-Test spielt Sparplan,
 Kurs-Orders, Zins-Optimierer, Ernte-Bot und Not-Aus gegen die lokale Chain durch, mit einem nachgebauten
 Merkl-Distributor (`MockMerklDistributor` in `e2e/Mocks.sol`, dieselbe Prüfung des Beweises wie das Original).
+Ab 1.16.0 spielt er auch Kauf-Limit, Stop-Loss, Trailing-Stop (Kurs per Tausch im lokalen Pool bewegt), Gas-Wächter
+und den Positions-Schutz (erst Testmodus, dann Auflösen) durch. Auflösen ist im Rebalancer der Ablauf `kind: 'exit'`
+(`src/state.ts`), der Schutz `GuardBot` in `src/bots.ts`; e2e-Szenario X in `e2e/lokaler-test.ts`.
+
+ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sortierung, Zuordnung über die Adresse
+`rwaTokenAt`, Abfragen bei GeckoTerminal `rwaLiveUrls`/`parseRwaLive`), `src/rwa-data.ts` (Katalog, erzeugt mit
+`NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs <cache-ordner>` aus CoinGecko und GeckoTerminal; ohne Cache etwa
+30 Minuten wegen der Abfragegrenzen), `src/app/rwa-market.ts` (Live-Daten, gedrosselt, 1 h gespeichert; seine Pools
+gehen über `parseGeckoTopPools` in den Pool-Finder) und `src/app/rwa-ui.ts` (`EtfView`). Tests:
+`test/rwa.test.ts` mit einer echten Antwort von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`).
 
 Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für aero.xyz, app.uniswap.org, pancakeswap.finance und www.sushi.com. Vor jeder Seite setzt
 sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Conan Money“

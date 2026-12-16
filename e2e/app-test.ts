@@ -2029,7 +2029,8 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   // read at the start, but GeckoTerminal had no data yet: the catalog's liquidity, no prices
   await until('Stand des Katalogs', async () => /Liquidität vom \d\d\.\d\d\.\d{4} \(Kurse noch nicht geladen\)/.test(await page.locator('.etf-finder .finder-state').innerText()), 60);
   assert.ok((await etfs.first().innerText()).includes('PAXG'), 'am meisten Liquidität zuerst');
-  assert.ok(!(await page.locator('.etf-finder').innerText()).includes('Kurse nicht geladen:'), 'kein Fehler, nur keine Daten');
+  const etfError = await page.locator('.etf-finder .alert.warn').allInnerTexts();
+  assert.deepEqual(etfError, [], `kein Fehler, nur keine Daten; Aufrufe: ${apiCalls.filter((call) => call.url.includes('/tokens/multi/')).length}`);
   // "Kurse aktualisieren": PAXG on Ethereum with price and its pool
   rwaLive = true;
   const callsBefore = apiCalls.length;
