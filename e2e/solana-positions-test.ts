@@ -1,0 +1,489 @@
+// The Solana position bot (src/app/solana-positions.ts) end to end against the real programs of Orca and Raydium in
+// LiteSVM, with the app's own wallet and RPC code: open with one token, rebalance after the price left the range
+// (Orca keeps the NFT, Raydium opens a new one), compound, increase, decrease, exit; a crash mid-rebalance whose
+// transaction the node has forgotten; a lagging node; a pool Raydium switched off; finding the positions again.
+// The bot's own accounting is checked to the unit: what it keeps as its rest is exactly what is in the wallet beyond
+// the user's own money.
+// Before: NODE_USE_ENV_PROXY=1 npx tsx e2e/solana-artefakte.ts
+import assert from 'node:assert/strict';
+import { OUT_OF_RANGE_MS, SolanaPositions, type SolanaSlot } from '../src/app/solana-positions.ts';
+import type { SolanaSwapPlan } from '../src/app/solana-swap.ts';
+import { type SolanaHolding, type SolanaTokenInfo, SolanaWallet } from '../src/app/solana-wallet.ts';
+import type { PostFn } from '../src/http.ts';
+import type { ClmmPool } from '../src/solana/clmm.ts';
+import { priceOfSqrt, sqrtPriceAtTick } from '../src/solana/clmm-math.ts';
+import { type SolanaKeypair, newSolanaKeypair } from '../src/solana/keys.ts';
+import {
+  NATIVE_SOL,
+  TOKEN_2022_PROGRAM,
+  USDC_MINT,
+  WSOL_MINT,
+  associatedTokenAddress,
+  closeTokenAccount,
+  createAssociatedTokenAccountIdempotent,
+  setComputeUnitLimit,
+  syncNative,
+  transferSol,
+} from '../src/solana/programs.ts';
+import { parseRaydiumPool, parseRaydiumPosition, raydiumPositionAddress } from '../src/solana/raydium-clmm.ts';
+import { SolanaRpc, sendAndConfirm } from '../src/solana/rpc.ts';
+import { compileLegacyMessage, parseTransaction, transactionId, unsignedTransaction } from '../src/solana/tx.ts';
+import { orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
+import { useDelay } from '../src/timers.ts';
+import { poolSwap } from './solana-swaps.ts';
+import { SOLANA_PROGRAMS, SvmChain, TEST_POOLS } from './solana-svm.ts';
+
+let passed = 0;
+function ok(name: string): void {
+  passed++;
+  console.log(`✔ ${name}`);
+}
+
+const chain = new SvmChain(SOLANA_PROGRAMS);
+// the bot waits for confirmations with the app's timer: here at once (the chain confirms each send immediately)
+useDelay(() => new Promise((resolve) => setImmediate(resolve)));
+const clock = { now: chain.time * 1000 };
+function advance(ms: number): void {
+  clock.now += ms;
+  chain.setTime(Math.floor(clock.now / 1000));
+}
+
+function readPool(address: string, dex: 'orca' | 'raydium'): ClmmPool {
+  const data = chain.get(address)!.data;
+  return dex === 'orca' ? parseOrcaPool(address, data) : parseRaydiumPool(address, data);
+}
+
+const SOL_USD = priceOfSqrt(readPool(TEST_POOLS.solUsdc.address, 'raydium').sqrtPrice, 9, 6);
+
+/** Jupiter's token list as the wallet sees it: prices of USDC and SOL (the bot derives the other side from the pool). */
+const tokens = {
+  available: false,
+  holdings: async () => [],
+  info: async (mints: string[]) =>
+    new Map(
+      mints.flatMap((mint): [string, SolanaTokenInfo][] => {
+        const price = mint === USDC_MINT ? 1 : mint === WSOL_MINT ? SOL_USD : undefined;
+        if (price === undefined) return [];
+        const symbol = mint === USDC_MINT ? 'USDC' : 'SOL';
+        return [[mint, { mint, symbol, decimals: mint === USDC_MINT ? 6 : 9, program: chain.get(mint)!.owner, usdPrice: price, verified: true } as SolanaTokenInfo]];
+      }),
+    ),
+};
+
+/**
+ * Swaps for the bot directly in its pool (the app's trader asks Jupiter, Raydium and Relay; the bot only needs the
+ * trader's interface: prepare, and swap that reports the signed transaction and what it brings before it goes out).
+ */
+function poolTrader(wallet: () => SolanaWallet, owner: SolanaKeypair, poolAddress: string, dex: 'orca' | 'raydium') {
+  return {
+    prepare: async (holding: SolanaHolding, out: string, amount: bigint) => ({ holding, out, amount }) as unknown as SolanaSwapPlan,
+    swap: async (
+      plan: SolanaSwapPlan,
+      onStatus?: (text: string) => void,
+      onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void,
+    ) => {
+      const { holding, out, amount } = plan as unknown as { holding: SolanaHolding; out: string; amount: bigint };
+      const sell = holding.mint === NATIVE_SOL ? WSOL_MINT : holding.mint;
+      const buy = out === NATIVE_SOL ? WSOL_MINT : out;
+      const pool = readPool(poolAddress, dex);
+      const programA = chain.get(pool.mintA)!.owner;
+      const programB = chain.get(pool.mintB)!.owner;
+      const address = owner.address;
+      const wsol = associatedTokenAddress(address, WSOL_MINT);
+      const solInvolved = sell === WSOL_MINT || buy === WSOL_MINT;
+      const instructions = [
+        setComputeUnitLimit(1_400_000),
+        createAssociatedTokenAccountIdempotent(address, address, pool.mintA, programA),
+        createAssociatedTokenAccountIdempotent(address, address, pool.mintB, programB),
+        ...(sell === WSOL_MINT ? [transferSol(address, wsol, amount), syncNative(wsol)] : []),
+        poolSwap({ owner: address, pool, programA, programB, aToB: sell === pool.mintA, amount, exists: (account) => chain.get(account) !== undefined }),
+        ...(solInvolved ? [closeTokenAccount(wsol, address, address)] : []),
+      ];
+      const rpc = wallet().rpc;
+      const { blockhash, lastValidBlockHeight } = await rpc.latestBlockhash();
+      const unsigned = unsignedTransaction(compileLegacyMessage(address, instructions, blockhash));
+      const target = buy === WSOL_MINT ? address : associatedTokenAddress(address, buy, buy === pool.mintA ? programA : programB);
+      const before = await rpc.accounts([target]);
+      const simulation = await rpc.simulate(unsigned, [target]);
+      assert.equal(simulation.err, null, `Tausch in der Simulation: ${JSON.stringify(simulation.err)} ${simulation.logs.slice(-3).join(' ')}`);
+      const amountOf = (account: (typeof before)[number]) =>
+        !account ? 0n : buy === WSOL_MINT ? account.lamports : new DataView(account.data.buffer, account.data.byteOffset).getBigUint64(64, true);
+      const received = amountOf(simulation.accounts[0]) - amountOf(before[0]) + (buy === WSOL_MINT ? 5_000n : 0n);
+      const signed = wallet().sign(parseTransaction(unsigned));
+      onSigned?.({ signature: transactionId(signed), lastValidBlockHeight, received });
+      const signature = await sendAndConfirm(rpc, signed, lastValidBlockHeight, onStatus);
+      return { signature, source: 'jupiter' as const, received, costLamports: 0n };
+    },
+  };
+}
+
+interface Bot {
+  positions: SolanaPositions;
+  wallet: SolanaWallet;
+  logs: string[];
+  storage: Map<string, string>;
+}
+
+/** The bot as the app sets it up, over its own RPC (`post` may be a crashing or lagging node). */
+function startBot(owner: SolanaKeypair, poolAddress: string, dex: 'orca' | 'raydium', storage = new Map<string, string>(), post: PostFn = chain.post): Bot {
+  const wallet = new SolanaWallet(new SolanaRpc(post, ['http://svm']), tokens as never, owner);
+  const logs: string[] = [];
+  const positions = new SolanaPositions({
+    storage: { get: (key) => storage.get(key), set: (key, value) => void storage.set(key, value), remove: (key) => void storage.delete(key) },
+    requester: undefined,
+    log: (level, text) => {
+      logs.push(`[${level}] ${text}`);
+      if (process.env.LOG) console.log(`  [${level}] ${text}`);
+    },
+    changed: () => undefined,
+    now: () => clock.now,
+    quickRetryMs: [1, 1],
+  });
+  positions.attach(wallet, poolTrader(() => wallet, owner, poolAddress, dex) as never);
+  return { positions, wallet, logs, storage };
+}
+
+/** A stranger who trades in the pools: fees for the positions, and moves the price out of their range. */
+const stranger = newSolanaKeypair();
+chain.airdrop(stranger.address, 50_000_000_000n);
+const strangerFunded = new Set<string>();
+function strangerSwap(poolAddress: string, dex: 'orca' | 'raydium', aToB: boolean, amount: bigint, sqrtPriceLimit?: bigint): void {
+  const pool = readPool(poolAddress, dex);
+  const programA = chain.get(pool.mintA)!.owner;
+  const programB = chain.get(pool.mintB)!.owner;
+  if (!strangerFunded.has(poolAddress)) {
+    chain.fund(stranger, pool.mintA, programA, chain.tokenAmount(pool.vaultA) * 20n);
+    chain.fund(stranger, pool.mintB, programB, chain.tokenAmount(pool.vaultB) * 20n);
+    strangerFunded.add(poolAddress);
+  }
+  const ix = poolSwap({ owner: stranger.address, pool, programA, programB, aToB, amount, exists: (account) => chain.get(account) !== undefined, sqrtPriceLimit });
+  try {
+    chain.send(stranger, [setComputeUnitLimit(1_400_000), ix]);
+  } catch (error) {
+    if (process.env.DEBUG_SWAP) console.log('swap', { tick: pool.tickCurrent, aToB, amount, limit: sqrtPriceLimit, keys: ix.keys.slice(13).map((key) => key.pubkey) });
+    throw error;
+  }
+}
+
+/** Pushes the price below the position's range (a sale of token A that stops three tick spacings under it). */
+function priceBelow(slotPool: string, dex: 'orca' | 'raydium', tickLower: number): void {
+  const pool = readPool(slotPool, dex);
+  strangerSwap(slotPool, dex, true, chain.tokenAmount(pool.vaultA) * 10n, sqrtPriceAtTick(tickLower - 3 * pool.tickSpacing, dex));
+  assert.ok(readPool(slotPool, dex).tickCurrent < tickLower, 'Preis unter der Range');
+}
+
+/** Trades back and forth inside the range until the position has `usd` of earnings. */
+async function earn(bot: Bot, slot: SolanaSlot, usd: number): Promise<void> {
+  const pool = readPool(slot.pool, slot.dex);
+  // back and forth within ±0.5 % of the price now (a large pool's next tick arrays may not be in the snapshot)
+  const center = pool.sqrtPrice;
+  for (let round = 0; round < 120; round++) {
+    const view = await bot.positions.read(slot);
+    if ((view.earnedUsd ?? 0) >= usd) return;
+    strangerSwap(slot.pool, slot.dex, true, chain.tokenAmount(pool.vaultA) / 20n, (center * 9975n) / 10000n);
+    strangerSwap(slot.pool, slot.dex, false, chain.tokenAmount(pool.vaultB) / 20n, (center * 10025n) / 10000n);
+  }
+  assert.fail('keine Erträge');
+}
+
+function walletAmount(owner: string, mint: string): bigint {
+  if (mint === WSOL_MINT) return chain.get(owner)?.lamports ?? 0n;
+  const program = chain.get(mint)!.owner;
+  return chain.tokenAmount(associatedTokenAddress(owner, mint, program));
+}
+
+function positionOf(slot: SolanaSlot) {
+  const address = slot.dex === 'orca' ? orcaPositionAddress(slot.mint) : raydiumPositionAddress(slot.mint);
+  const account = chain.get(address);
+  if (!account) return undefined;
+  return slot.dex === 'orca' ? parseOrcaPosition(address, account.data) : parseRaydiumPosition(address, account.data);
+}
+
+/** The bot's rest of a token is exactly what the wallet holds beyond the user's own money. */
+function assertBotRest(slot: SolanaSlot, owner: string, user: { a: bigint; b: bigint }, label: string): void {
+  const pool = readPool(slot.pool, slot.dex);
+  for (const [side, mint, rest] of [
+    ['A', pool.mintA, slot.leftoverA],
+    ['B', pool.mintB, slot.leftoverB],
+  ] as const) {
+    if (mint === WSOL_MINT) continue; // SOL also pays fees and rents
+    const own = side === 'A' ? user.a : user.b;
+    assert.equal(walletAmount(owner, mint) - BigInt(rest ?? '0'), own, `${label}: Rest des Bots ${side} passt genau`);
+  }
+}
+
+// ---------------------------------------------------------------- Orca: GLDx/USDC
+
+async function orcaScenario(): Promise<void> {
+  const { address } = TEST_POOLS.gldx;
+  const owner = newSolanaKeypair();
+  chain.airdrop(owner.address, 2_000_000_000n);
+  let pool = readPool(address, 'orca');
+  const usdcSide = pool.mintA === USDC_MINT ? 'A' : 'B';
+  const gldx = usdcSide === 'A' ? pool.mintB : pool.mintA;
+  // the user has 1.500 USDC and some GLDx of their own; 1.000 USDC go into the position
+  chain.fund(owner, USDC_MINT, chain.get(USDC_MINT)!.owner, 1_500_000_000n);
+  chain.fund(owner, gldx, chain.get(gldx)!.owner, 12_345_678n);
+  const bot = startBot(owner, address, 'orca');
+  const steps: string[] = [];
+  const slot = await bot.positions.create(
+    { dex: 'orca', pool: address, amountA: usdcSide === 'A' ? 1_000_000_000n : 0n, amountB: usdcSide === 'B' ? 1_000_000_000n : 0n, rangePercent: 2, mode: 'automatisch' },
+    (text) => steps.push(text),
+  );
+  let position = positionOf(slot)!;
+  pool = readPool(address, 'orca');
+  assert.ok(position.liquidity > 0n && position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper, 'Position um den Preis');
+  assert.ok(steps.includes('Lege die Position an …'));
+  // the user's own money stays: of the USDC at most 1.000 left, the GLDx only grew by the swap's rest
+  const usdcLeft = walletAmount(owner.address, USDC_MINT);
+  assert.ok(usdcLeft >= 500_000_000n && usdcLeft < 510_000_000n, `USDC danach ${usdcLeft}`);
+  assert.equal(slot.leftoverA, undefined, 'der Rest beim Anlegen gehört dem Nutzer');
+  const user = { a: walletAmount(owner.address, pool.mintA), b: walletAmount(owner.address, pool.mintB) };
+  const mint = slot.mint;
+  ok(`Orca GLDx/USDC: mit 1.000 USDC angelegt (getauscht, Range ±2 %), ${bot.logs.length} Meldungen`);
+
+  // the price leaves the range: after 10 minutes the bot moves the same position to a new range around the price
+  priceBelow(address, 'orca', position.tickLower);
+  await bot.positions.run();
+  assert.equal(slot.job, undefined);
+  assert.ok(slot.outSince, 'außerhalb bemerkt');
+  advance(OUT_OF_RANGE_MS + 1_000);
+  await bot.positions.run();
+  assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
+  assert.equal(slot.mint, mint, 'Orca: dasselbe NFT');
+  position = positionOf(slot)!;
+  pool = readPool(address, 'orca');
+  assert.ok(position.liquidity > 0n && position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper, 'neue Range um den Preis');
+  assertBotRest(slot, owner.address, user, 'Rebalance');
+  const view = await bot.positions.read(slot);
+  const restUsd = (Number(slot.leftoverA ?? 0) / 10 ** view.tokenA.decimals) * (view.tokenA.usdPrice ?? 0) + (Number(slot.leftoverB ?? 0) / 10 ** view.tokenB.decimals) * (view.tokenB.usdPrice ?? 0);
+  assert.ok(restUsd < (view.valueUsd ?? 0) * 0.02, `Rest ${restUsd.toFixed(2)} $ von ${view.valueUsd?.toFixed(2)} $`);
+  assert.ok(slot.history.some((entry) => /Neue Range um den Preis/.test(entry.text)));
+  ok(`Orca GLDx/USDC: Rebalance in die neue Range (gleiches NFT), Rest des Bots ${restUsd.toFixed(2)} $ und genau im Wallet`);
+
+  // earnings, then the compound after its hours
+  await earn(bot, slot, 2);
+  const before = positionOf(slot)!.liquidity;
+  advance(slot.compoundHours * 3_600_000 + 1_000);
+  await bot.positions.run();
+  assert.equal(slot.job, undefined, `Compound fertig (${slot.lastError ?? ''})`);
+  assert.ok(positionOf(slot)!.liquidity > before, 'mehr Liquidität');
+  assert.ok(slot.lastCompoundAt === clock.now, 'Compound vermerkt');
+  assertBotRest(slot, owner.address, user, 'Compound');
+  ok('Orca GLDx/USDC: Compound (Gebühren abgeholt, getauscht, in dieselbe Position)');
+
+  // the user puts 300 USDC more in; the bot's rest stays the bot's
+  const restBefore = { a: slot.leftoverA, b: slot.leftoverB };
+  const liquidityBefore = positionOf(slot)!.liquidity;
+  const usdcBefore = walletAmount(owner.address, USDC_MINT);
+  await bot.positions.increase(slot.id, usdcSide === 'A' ? 300_000_000n : 0n, usdcSide === 'B' ? 300_000_000n : 0n, () => undefined);
+  assert.ok(positionOf(slot)!.liquidity > liquidityBefore, 'erhöht');
+  assert.deepEqual({ a: slot.leftoverA, b: slot.leftoverB }, restBefore, 'Rest des Bots unverändert');
+  const usedUsdc = usdcBefore - walletAmount(owner.address, USDC_MINT);
+  assert.ok(usedUsdc <= 300_000_000n && usedUsdc > 290_000_000n, `USDC genommen: ${usedUsdc}`);
+  ok(`Orca GLDx/USDC: um 300 USDC erhöht (${(Number(usedUsdc) / 1e6).toFixed(2)} USDC genommen)`);
+
+  // 50 % out, then the rest (closes the position)
+  const full = positionOf(slot)!.liquidity;
+  await bot.positions.decrease(slot.id, 5_000, () => undefined);
+  assert.equal(positionOf(slot)!.liquidity, full - (full * 5_000n) / 10_000n, 'halbe Liquidität');
+  await bot.positions.exit(slot.id, () => undefined);
+  assert.equal(bot.positions.list.length, 0, 'aus der App');
+  assert.equal(chain.get(orcaPositionAddress(mint)), undefined, 'Position geschlossen');
+  assert.equal(chain.get(associatedTokenAddress(owner.address, mint, TOKEN_2022_PROGRAM)), undefined, 'NFT-Konto geschlossen');
+  ok('Orca GLDx/USDC: 50 % abgezogen, dann aufgelöst (Position und NFT geschlossen)');
+}
+
+// ---------------------------------------------------------------- Raydium: QQQx/USDC, crash mid-rebalance
+
+async function raydiumScenario(): Promise<void> {
+  const { address } = TEST_POOLS.qqqx;
+  const owner = newSolanaKeypair();
+  chain.airdrop(owner.address, 2_000_000_000n);
+  let pool = readPool(address, 'raydium');
+  const qqqx = pool.mintA === USDC_MINT ? pool.mintB : pool.mintA;
+  const qqqxSide = pool.mintA === qqqx ? 'A' : 'B';
+  chain.fund(owner, qqqx, chain.get(qqqx)!.owner, 300_000_000n); // 3 QQQx (8 decimals)
+  chain.fund(owner, USDC_MINT, chain.get(USDC_MINT)!.owner, 77_000_000n); // the user's own
+  const storage = new Map<string, string>();
+  const first = startBot(owner, address, 'raydium', storage);
+  const slot = await first.positions.create(
+    { dex: 'raydium', pool: address, amountA: qqqxSide === 'A' ? 200_000_000n : 0n, amountB: qqqxSide === 'B' ? 200_000_000n : 0n, rangePercent: 2, mode: 'automatisch' },
+    () => undefined,
+  );
+  const oldMint = slot.mint;
+  let position = positionOf(slot)!;
+  const user = { a: walletAmount(owner.address, pool.mintA), b: walletAmount(owner.address, pool.mintB) };
+  ok('Raydium QQQx/USDC: mit 2 QQQx angelegt');
+
+  // Raydium switched taking out off in this pool: the bot waits and says why
+  priceBelow(address, 'raydium', position.tickLower);
+  const poolAccount = chain.get(address)!;
+  const blocked = Uint8Array.from(poolAccount.data);
+  const statusOffset = 389; // the pool's status byte (raydium-clmm.ts)
+  assert.equal(blocked[statusOffset], 0);
+  blocked[statusOffset] = 0b10; // bit 1: decrease liquidity off
+  chain.set(address, { ...poolAccount, data: blocked });
+  await first.positions.run();
+  advance(OUT_OF_RANGE_MS + 1_000);
+  await first.positions.run();
+  assert.equal(slot.job, undefined, 'kein Rebalance, solange der Pool gesperrt ist');
+  assert.match(first.positions.error(slot.id) ?? '', /Raydium hat in diesem Pool gerade gesperrt: Abziehen/);
+  await assert.rejects(first.positions.decrease(slot.id, 2_500, () => undefined), /gesperrt: Abziehen/);
+  blocked[statusOffset] = 0;
+  chain.set(address, { ...chain.get(address)!, data: blocked });
+  ok('Raydium QQQx/USDC: Pool mit gesperrtem Abziehen: der Bot wartet und sagt warum');
+
+  // the app dies right after the withdrawal went out; the node forgets the signature and the blockhash expires
+  let sends = 0;
+  let dead = false;
+  const dying: PostFn = async (url, body, timeout) => {
+    if (dead) return new Promise(() => undefined);
+    const method = (JSON.parse(body) as { method: string }).method;
+    const answer = await chain.post(url, body, timeout);
+    if (method === 'sendTransaction' && ++sends === 1) dead = true;
+    return answer;
+  };
+  const dyingBot = startBot(owner, address, 'raydium', storage, dying);
+  void dyingBot.positions.run();
+  for (let i = 0; i < 10_000 && !dead; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(dead, 'die Abhebung ging raus');
+  const stored = JSON.parse(storage.get('solanaPositions')!)[0] as SolanaSlot;
+  assert.equal(stored.job?.step, 'withdraw');
+  assert.ok(stored.job?.out?.signature, 'die Transaktion ist vor dem Senden gespeichert');
+  assert.equal(chain.get(raydiumPositionAddress(oldMint)), undefined, 'auf der Chain ist sie gelandet');
+  chain.forgetStatuses();
+  chain.advanceHeight(500);
+
+  const second = startBot(owner, address, 'raydium', storage);
+  const again = second.positions.list[0]!;
+  await second.positions.run();
+  assert.equal(again.job, undefined, `Rebalance nach dem Neustart fertig (${again.lastError ?? ''})`);
+  assert.notEqual(again.mint, oldMint, 'Raydium: neue Position (neues NFT)');
+  position = positionOf(again)!;
+  pool = readPool(address, 'raydium');
+  assert.ok(position.liquidity > 0n && position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper, 'neue Range um den Preis');
+  assert.equal(chain.get(associatedTokenAddress(owner.address, oldMint, TOKEN_2022_PROGRAM)), undefined, 'altes NFT-Konto geschlossen');
+  assertBotRest(again, owner.address, user, 'Rebalance nach Absturz');
+  ok('Raydium QQQx/USDC: Absturz nach dem Abziehen, Knoten kennt die Signatur nicht mehr: Kette entscheidet, nichts doppelt, neue Position');
+
+  // finding the positions of the wallet again (a new installation)
+  const fresh = startBot(owner, address, 'raydium');
+  const found = await fresh.positions.discover();
+  assert.deepEqual(
+    found.map((entry) => [entry.dex, entry.pool, entry.mint]),
+    [['raydium', address, again.mint]],
+  );
+  await second.positions.exit(again.id, () => undefined);
+  assert.equal(chain.get(raydiumPositionAddress(again.mint)), undefined);
+  ok('Raydium QQQx/USDC: Position über die Token-Konten der Wallet gefunden, dann aufgelöst');
+}
+
+// ---------------------------------------------------------------- Orca with SOL, over a lagging node
+
+async function lagScenario(): Promise<void> {
+  const { address } = TEST_POOLS.solQqqx;
+  const owner = newSolanaKeypair();
+  chain.airdrop(owner.address, 6_000_000_000n);
+  let pool = readPool(address, 'orca');
+  const solSide = pool.mintA === WSOL_MINT ? 'A' : 'B';
+  const other = solSide === 'A' ? pool.mintB : pool.mintA;
+  chain.fund(owner, other, chain.get(other)!.owner, 4_321n); // the user's own
+  chain.lagReads = 4;
+  try {
+    const bot = startBot(owner, address, 'orca');
+    const slot = await bot.positions.create(
+      { dex: 'orca', pool: address, amountA: solSide === 'A' ? 3_000_000_000n : 0n, amountB: solSide === 'B' ? 3_000_000_000n : 0n, rangePercent: 1, mode: 'automatisch' },
+      () => undefined,
+    );
+    let position = positionOf(slot)!;
+    const solLeft = walletAmount(owner.address, WSOL_MINT);
+    assert.ok(solLeft > 2_900_000_000n && solLeft < 3_100_000_000n, `SOL danach ${solLeft}`);
+    assert.equal(chain.get(associatedTokenAddress(owner.address, WSOL_MINT)), undefined, 'kein Wrapped-SOL-Konto übrig');
+    const user = { a: walletAmount(owner.address, pool.mintA), b: walletAmount(owner.address, pool.mintB) };
+    ok('Orca SOL/QQQx über einen hinkenden Knoten: mit 3 SOL angelegt (verpackt und entpackt)');
+
+    const mint = slot.mint;
+    priceBelow(address, 'orca', position.tickLower);
+    // the lagging node shows the old price for a few reads: the bot notices a little later
+    for (let i = 0; i < 4 && slot.outSince === undefined; i++) await bot.positions.run();
+    assert.ok(slot.outSince, 'außerhalb bemerkt');
+    advance(OUT_OF_RANGE_MS + 1_000);
+    await bot.positions.run();
+    for (let i = 0; i < 3 && slot.job; i++) {
+      // a step that failed on old data pauses; the next round goes on
+      slot.retryAt = undefined;
+      await bot.positions.run();
+    }
+    assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
+    assert.equal(slot.mint, mint);
+    position = positionOf(slot)!;
+    pool = readPool(address, 'orca');
+    assert.ok(position.liquidity > 0n && position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper, 'neue Range um den Preis');
+    assertBotRest(slot, owner.address, user, 'Rebalance über hinkenden Knoten');
+    assert.equal(chain.get(associatedTokenAddress(owner.address, WSOL_MINT)), undefined, 'kein Wrapped-SOL-Konto übrig');
+    ok('Orca SOL/QQQx über einen hinkenden Knoten: Rebalance, Rest des Bots genau (Budget aus den Simulationen, nicht aus Guthaben)');
+    chain.lagReads = 0;
+    await bot.positions.exit(slot.id, () => undefined);
+    ok('Orca SOL/QQQx: aufgelöst');
+  } finally {
+    chain.lagReads = 0;
+  }
+}
+
+// ---------------------------------------------------------------- Raydium with SOL and a running reward
+
+async function raydiumSolScenario(): Promise<void> {
+  const { address } = TEST_POOLS.solUsdc;
+  chain.reviveRaydiumRewards(address);
+  const owner = newSolanaKeypair();
+  chain.airdrop(owner.address, 1_000_000_000n);
+  let pool = readPool(address, 'raydium');
+  const usdcSide = pool.mintA === USDC_MINT ? 'A' : 'B';
+  chain.fund(owner, USDC_MINT, chain.get(USDC_MINT)!.owner, 800_000_000n);
+  const bot = startBot(owner, address, 'raydium');
+  const slot = await bot.positions.create(
+    { dex: 'raydium', pool: address, amountA: usdcSide === 'A' ? 600_000_000n : 0n, amountB: usdcSide === 'B' ? 600_000_000n : 0n, rangePercent: 3, mode: 'automatisch' },
+    () => undefined,
+  );
+  let position = positionOf(slot)!;
+  assert.equal(chain.get(associatedTokenAddress(owner.address, WSOL_MINT)), undefined, 'kein Wrapped-SOL-Konto übrig');
+  const user = { a: walletAmount(owner.address, pool.mintA), b: walletAmount(owner.address, pool.mintB) };
+  ok('Raydium SOL/USDC: mit 600 USDC angelegt');
+
+  // a day of trades and rewards, then the compound (fees in; the reward token goes to the wallet)
+  await earn(bot, slot, 1.5);
+  const reward = pool.rewards.find((entry) => entry.emissionsPerSecondX64 > 0n);
+  const rewardBefore = reward ? walletAmount(owner.address, reward.mint) : 0n;
+  const before = position.liquidity;
+  advance(slot.compoundHours * 3_600_000 + 1_000);
+  await bot.positions.run();
+  assert.equal(slot.job, undefined, `Compound fertig (${slot.lastError ?? ''})`);
+  position = positionOf(slot)!;
+  assert.ok(position.liquidity > before, 'mehr Liquidität');
+  if (reward) assert.ok(walletAmount(owner.address, reward.mint) > rewardBefore, 'Reward im Wallet');
+  assertBotRest(slot, owner.address, user, 'Compound');
+  ok(`Raydium SOL/USDC: Compound${reward ? ', Reward abgeholt' : ''}`);
+
+  // out of range: closed and opened again (SOL wrapped and unwrapped in the same transactions)
+  const oldMint = slot.mint;
+  priceBelow(address, 'raydium', position.tickLower);
+  await bot.positions.run();
+  advance(OUT_OF_RANGE_MS + 1_000);
+  await bot.positions.run();
+  assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
+  assert.notEqual(slot.mint, oldMint);
+  position = positionOf(slot)!;
+  pool = readPool(address, 'raydium');
+  assert.ok(position.liquidity > 0n && position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper, 'neue Range um den Preis');
+  assertBotRest(slot, owner.address, user, 'Rebalance');
+  assert.equal(chain.get(associatedTokenAddress(owner.address, WSOL_MINT)), undefined, 'kein Wrapped-SOL-Konto übrig');
+  await bot.positions.exit(slot.id, () => undefined);
+  ok('Raydium SOL/USDC: Rebalance (neue Position), aufgelöst');
+}
+
+await orcaScenario();
+await raydiumScenario();
+await raydiumSolScenario();
+await lagScenario();
+console.log(`${passed} Prüfungen grün`);

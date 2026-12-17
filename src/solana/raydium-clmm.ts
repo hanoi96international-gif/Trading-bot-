@@ -96,6 +96,15 @@ export function parseRaydiumPool(address: string, data: Uint8Array): ClmmPool {
   };
 }
 
+/** Actions Raydium can switch off for a pool: the bit of each in the pool's `status` (set = off). */
+const POOL_STATUS_BITS = { open: 0, decrease: 1, collectFee: 2, collectReward: 3, swap: 4 } as const;
+export type RaydiumPoolAction = keyof typeof POOL_STATUS_BITS;
+
+/** True if the pool allows the action (Orca pools have no such switches). */
+export function raydiumAllows(pool: ClmmPool, action: RaydiumPoolAction): boolean {
+  return pool.dex !== 'raydium' || ((pool.status ?? 0) & (1 << POOL_STATUS_BITS[action])) === 0;
+}
+
 /** Swap fee of a pool's config in millionths. */
 export function parseRaydiumFeeRate(data: Uint8Array): number {
   const l = new Layout(data);
@@ -290,5 +299,7 @@ export function raydiumClosePosition(accounts: RaydiumPositionAccounts, nftProgr
     meta(accounts.position, true),
     meta(SYSTEM_PROGRAM),
     meta(nftProgram === TOKEN_2022_PROGRAM ? TOKEN_2022_PROGRAM : TOKEN_PROGRAM),
+    // read only when the NFT is frozen (pools of restricted assets): the pool is its freeze authority and thaws it
+    meta(accounts.pool.address),
   ]);
 }

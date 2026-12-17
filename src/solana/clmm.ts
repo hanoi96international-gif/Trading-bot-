@@ -44,7 +44,7 @@ export interface ClmmPool {
   config: string;
   /** Raydium: the observation account the pool writes to. */
   observation?: string;
-  /** Raydium: bitmap of initialized tick arrays (decides whether the bitmap extension account is needed). */
+  /** Raydium: actions switched off for the pool, one bit each (see `raydiumAllows`). */
   status?: number;
 }
 

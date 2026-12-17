@@ -154,11 +154,13 @@ export function collectPlan(keys: PositionKeys): Instruction[] {
 }
 
 /**
- * Takes all liquidity out with fees and rewards; `close` also closes the position and burns the NFT (its rent comes
- * back). Orca keeps an open, empty position for `resetPlan`.
+ * Takes liquidity out (all of it, or `liquidity`) with fees and rewards; `close` also closes the position and burns
+ * the NFT (its rent comes back), only after taking all out. Orca keeps an open, empty position for `resetPlan`.
  */
-export function withdrawPlan(keys: PositionKeys, minA: bigint, minB: bigint, close: boolean): Instruction[] {
+export function withdrawPlan(keys: PositionKeys, minA: bigint, minB: bigint, close: boolean, liquidity = keys.position.liquidity): Instruction[] {
   const { owner, pool, position } = keys;
+  if (liquidity < 0n || liquidity > position.liquidity) throw new RangeError('Mehr Liquidität, als die Position hat.');
+  if (close && liquidity !== position.liquidity) throw new RangeError('Schließen geht nur, wenn alles abgezogen wird.');
   const rewards = rewardAccounts(keys);
   const create = [...poolAccounts(owner, pool, keys.programA, keys.programB), ...rewards.map((r) => createAssociatedTokenAccountIdempotent(owner, owner, r.mint, r.program))];
   let body: Instruction[];
@@ -167,7 +169,7 @@ export function withdrawPlan(keys: PositionKeys, minA: bigint, minB: bigint, clo
     const lower = orcaArray(pool, position.tickLower);
     const upper = orcaArray(pool, position.tickUpper);
     body = [
-      ...(position.liquidity > 0n ? [orcaDecreaseLiquidity(accounts, lower, upper, position.liquidity, minA, minB)] : []),
+      ...(liquidity > 0n ? [orcaDecreaseLiquidity(accounts, lower, upper, liquidity, minA, minB)] : []),
       orcaCollectFees(accounts),
       ...pool.rewards.map((reward, i) => orcaCollectReward(accounts, reward, rewards[i]!.account, rewards[i]!.program)),
       ...(close ? [orcaClosePosition(accounts, keys.nftProgram)] : []),
@@ -175,7 +177,7 @@ export function withdrawPlan(keys: PositionKeys, minA: bigint, minB: bigint, clo
   } else {
     const accounts = raydiumAccounts(keys);
     body = [
-      raydiumDecreaseLiquidity(accounts, position.liquidity, minA, minB, rewards.map((r) => r.account)),
+      raydiumDecreaseLiquidity(accounts, liquidity, minA, minB, rewards.map((r) => r.account)),
       ...(close ? [raydiumClosePosition(accounts, keys.nftProgram)] : []),
     ];
   }

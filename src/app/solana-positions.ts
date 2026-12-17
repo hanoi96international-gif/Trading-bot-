@@ -34,7 +34,7 @@ import {
   isTokenProgram,
   parseTokenAccount,
 } from '../solana/programs.ts';
-import { type RawAccount, type SolanaRpc, sendAndConfirm } from '../solana/rpc.ts';
+import { type RawAccount, type SolanaRpc, SolanaSendError, sendAndConfirm } from '../solana/rpc.ts';
 import {
   type Instruction,
   MAX_TRANSACTION_BYTES,
@@ -60,11 +60,14 @@ import {
   RAYDIUM_TICKS_PER_ARRAY,
   parseRaydiumFeeRate,
   parseRaydiumPool,
+  type RaydiumPoolAction,
   parseRaydiumPosition,
+  raydiumAllows,
   raydiumPositionAddress,
   raydiumTickArrayAddress,
   raydiumTickGrowth,
 } from '../solana/raydium-clmm.ts';
+import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
 import type { SolanaTrader } from './solana-swap.ts';
 import { type SolanaTokenInfo, type SolanaWallet, simulationText } from './solana-wallet.ts';
@@ -88,8 +91,14 @@ const SLIPPAGE_BPS = 50;
 const WITHDRAW_PRICE_BAND = 25n; // in 1/10000 of the square root price: ±0.25 % ≈ ±0.5 % price
 const HISTORY_MAX = 30;
 const RETRY_MINUTES = [5, 15, 30, 60];
-/** A swap whose transaction is not confirmed after this long either landed (balances show it) or never will. */
-const SWAP_SETTLE_MS = 3 * 60_000;
+/** A failed step is tried again after these pauses (a node that did not answer, a price that moved) before it pauses. */
+const QUICK_RETRY_MS = [3_000, 10_000];
+/**
+ * A swap moves the price, so the first deposit rarely takes everything: a rest worth at least this share of what went
+ * in (in 1/10000) is swapped into the ratio and put in too, at most `MAX_TOP_UPS` times.
+ */
+const TOP_UP_SHARE_BPS = 50;
+const MAX_TOP_UPS = 2;
 const VIEW_MAX_AGE_MS = 60_000;
 
 export type SolanaPositionMode = 'beobachten' | 'automatisch';
@@ -101,27 +110,52 @@ export interface SolanaHistoryEntry {
   error?: boolean;
 }
 
+/**
+ * A transaction of a job that went out (saved before it was sent). Its changes to the wallet's tokens A and B come
+ * from the simulation before signing (raw, + in, − out; SOL with fees and rents): once it landed they go into the
+ * budget, so the job never depends on balances a lagging node shows.
+ */
+export interface SolanaOutgoing {
+  signature: string;
+  /** It may still land until the block height passes this. */
+  lastValid: number;
+  changeA: string;
+  changeB: string;
+  /** The position before (see `positionMark`): after a restart, a changed position shows that it landed. */
+  mark?: string;
+  /** A swap: the side it sold, how much, and the wallet's balance of it before. */
+  sold?: { side: 'A' | 'B'; amount: string; balance: string };
+  at: number;
+}
+
 export interface SolanaJob {
-  kind: 'rebalance' | 'compound' | 'create';
+  kind: 'rebalance' | 'compound' | 'create' | 'increase';
   /** withdraw: take out (rebalance) or collect (compound); swap: into the ratio of the range; deposit: put in. */
   step: 'withdraw' | 'swap' | 'deposit';
   startedAt: number;
   /** Raw amounts of token A and B the job may put into the position (bigint as text). */
   budgetA: string;
   budgetB: string;
-  /** Balances of A and B before the transaction that is out (to measure what it moved, also after a restart). */
-  before?: { a: string; b: string; at: number };
-  /** The transaction that is out: it may still land until the block height passes `lastValid`. */
-  pending?: { signature: string; lastValid: number };
-  /** The swap that is out: which side was sold and how much. */
-  swap?: { sell: 'A' | 'B'; amount: string };
-  /** Range of the new position (rebalance, create). */
+  /** The transaction that is out. */
+  out?: SolanaOutgoing;
+  /** A transaction of the job landed (it cannot simply be dropped any more). */
+  progressed?: boolean;
+  /** The old position is closed (Raydium rebalance, or closed elsewhere): the deposit opens a new one. */
+  closed?: boolean;
+  /** Range of the deposit (rebalance, create: new; compound, increase: the position's own). */
   tickLower?: number;
   tickUpper?: number;
   /** Mint of a new position (Raydium rebalance, create): only its address; its key signed once and is gone. */
   newMint?: string;
   /** Times the price left the planned range before the deposit (a new range each time, at most 3). */
   rounds?: number;
+  /** Deposits that landed: after each, the rest is swapped into the ratio and put in too (at most `MAX_TOP_UPS`). */
+  deposits?: number;
+  /** Raw amounts of A and B the deposits put in. */
+  usedA?: string;
+  usedB?: string;
+  /** Signature of the last deposit. */
+  lastSignature?: string;
 }
 
 export interface SolanaSlot {
@@ -178,7 +212,10 @@ export interface SolanaPositionView {
   upper?: number;
   inRange: boolean;
   valueUsd?: number;
+  /** Open fees and rewards in dollars (rewards without a known price are left out; undefined: fees not priced). */
   earnedUsd?: number;
+  /** What a compound would put back in: the fees and rewards paid in the pool's own tokens, in dollars. */
+  compoundUsd?: number;
   /** Fee of the pool in millionths. */
   feeRate?: number;
   /** The wallet does not hold the position's NFT (sent away). */
@@ -348,6 +385,8 @@ export interface SolanaPositionsHooks {
   /** Something changed (draw the page again). */
   changed(): void;
   now?(): number;
+  /** Pauses before the quick retries of a failed step (tests make them short). */
+  quickRetryMs?: number[];
 }
 
 export class SolanaPositions {
@@ -577,7 +616,9 @@ export class SolanaPositions {
     }
     const valueA = usd(tokenA, amountA);
     const valueB = usd(tokenB, amountB);
-    const earnedParts = [usd(tokenA, feeA), usd(tokenB, feeB), ...rewards.map((reward) => reward.usd)];
+    const feeUsd = usd(tokenA, feeA) !== undefined && usd(tokenB, feeB) !== undefined ? usd(tokenA, feeA)! + usd(tokenB, feeB)! : undefined;
+    const rewardUsd = (own: boolean) =>
+      rewards.filter((reward) => (reward.mint === pool.mintA || reward.mint === pool.mintB) === own).reduce((sum, reward) => sum + (reward.usd ?? 0), 0);
     const view: SolanaPositionView = {
       slot,
       pool,
@@ -594,7 +635,8 @@ export class SolanaPositions {
       upper: position ? priceOfSqrt(sqrtPriceAtTick(position.tickUpper, pool.dex), tokenA.decimals, tokenB.decimals) : undefined,
       inRange: position ? position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper : false,
       valueUsd: valueA === undefined || valueB === undefined ? undefined : valueA + valueB,
-      earnedUsd: earnedParts.every((part) => part !== undefined) ? earnedParts.reduce((sum, part) => sum! + part!, 0) : undefined,
+      earnedUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + rewardUsd(false),
+      compoundUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true),
       feeRate,
       notOwned,
       keys,
@@ -767,7 +809,21 @@ export class SolanaPositions {
     return { a: amount(pool.mintA, accA), b: amount(pool.mintB, accB), sol };
   }
 
-  /** What a deposit may use: the budget, but never more than the wallet holds (and SOL keeps its reserve). */
+  /**
+   * The wallet's balances for a step. Right after a transaction a node may still show the balances before it: while a
+   * token (not SOL) shows less than the budget, the balances are read again after a short pause (up to three times).
+   */
+  private async held(pool: ClmmPool, programA: string, programB: string, job: SolanaJob): Promise<{ a: bigint; b: bigint; sol: bigint }> {
+    let held = await this.snapshot(pool, programA, programB);
+    const short = () => (pool.mintA !== WSOL_MINT && held.a < big(job.budgetA)) || (pool.mintB !== WSOL_MINT && held.b < big(job.budgetB));
+    for (let look = 0; look < 3 && job.progressed && short(); look++) {
+      await sleep((this.hooks.quickRetryMs ?? QUICK_RETRY_MS)[0] ?? 0);
+      held = await this.snapshot(pool, programA, programB);
+    }
+    return held;
+  }
+
+  /** What a deposit or swap may use: the budget, but never more than the wallet holds (and SOL keeps its reserve). */
   private available(pool: ClmmPool, held: { a: bigint; b: bigint }, budgetA: bigint, budgetB: bigint): { a: bigint; b: bigint } {
     const room = (mint: string, amount: bigint) => (mint === WSOL_MINT ? positive(amount - SOL_RESERVE) : amount);
     return { a: min(budgetA, room(pool.mintA, held.a)), b: min(budgetB, room(pool.mintB, held.b)) };
@@ -775,15 +831,16 @@ export class SolanaPositions {
 
   /**
    * Builds, simulates, checks and sends one of the bot's own transactions. `spend` is the most of each token it may
-   * take from the wallet (SOL: lamports on top of fees and rents). The job (if any) keeps the signature before it goes
-   * out.
+   * take from the wallet (SOL: lamports on top of fees and rents). Returns what the simulation showed it does to the
+   * wallet's tokens A and B (raw: + in, − out; SOL with fees and rents). With a job, the transaction and these changes
+   * are saved before it goes out: after a restart the job knows what it waits for and what it brought.
    */
   private async send(
     instructions: Instruction[],
     spend: Map<string, bigint>,
     progress: (text: string) => void,
-    options: { job?: SolanaJob; signer?: SolanaKeypair; watch?: string[] } = {},
-  ): Promise<string> {
+    options: { pool: ClmmPool; watch: string[]; job?: SolanaJob; mark?: string; signer?: SolanaKeypair },
+  ): Promise<{ signature: string; changeA: bigint; changeB: bigint }> {
     const { wallet, rpc } = this.need();
     const owner = wallet.address;
     const { blockhash, lastValidBlockHeight } = await rpc.latestBlockhash();
@@ -797,33 +854,34 @@ export class SolanaPositions {
     }
     const allowed = new Set([WHIRLPOOL_PROGRAM, RAYDIUM_CLMM_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM]);
     if (instructionPrograms(message).some((program) => !allowed.has(program))) throw new SolanaPositionError('Die Transaktion ruft ein unbekanntes Programm auf.');
+    const watched = await wallet.watchList(message, options.watch);
+    const before = await rpc.accounts(watched);
+    progress('Simuliere die Transaktion …');
+    const simulation = await rpc.simulate(unsigned, watched);
+    if (simulation.err) throw new SolanaPositionError(`Die Simulation scheitert: ${simulationText(simulation.err, simulation.logs)}`);
+    const changes = checkOwnSimulation(owner, watched, before, simulation.accounts, spend, MAX_SOL_COST + messageFee(message));
+    const changeOf = (mint: string) => (mint === WSOL_MINT ? changes.sol : (changes.tokens.get(mint) ?? 0n));
+    const changeA = changeOf(options.pool.mintA);
+    const changeB = changeOf(options.pool.mintB);
+    let transaction = parseTransaction(unsigned);
+    if (options.signer) transaction = addSignature(transaction, options.signer);
+    const signed = wallet.sign(transaction);
+    const signature = transactionId(signed);
+    if (options.job) {
+      options.job.out = { signature, lastValid: lastValidBlockHeight, changeA: changeA.toString(), changeB: changeB.toString(), mark: options.mark, at: this.now() };
+      this.save();
+    }
+    progress('Sende …');
     try {
-      const watched = await wallet.watchList(message, options.watch ?? []);
-      const before = await rpc.accounts(watched);
-      progress('Simuliere die Transaktion …');
-      const simulation = await rpc.simulate(unsigned, watched);
-      if (simulation.err) throw new SolanaPositionError(`Die Simulation scheitert: ${simulationText(simulation.err, simulation.logs)}`);
-      checkOwnSimulation(owner, watched, before, simulation.accounts, spend, MAX_SOL_COST + messageFee(message));
-      let transaction = parseTransaction(unsigned);
-      if (options.signer) transaction = addSignature(transaction, options.signer);
-      const signed = wallet.sign(transaction);
-      if (options.job) {
-        options.job.pending = { signature: transactionId(signed), lastValid: lastValidBlockHeight };
-        this.save();
-      }
-      progress('Sende …');
-      const signature = await sendAndConfirm(rpc, signed, lastValidBlockHeight, progress);
-      if (options.job) options.job.pending = undefined;
-      return signature;
+      await sendAndConfirm(rpc, signed, lastValidBlockHeight, progress);
     } catch (error) {
-      // not sent, refused, failed on the chain or expired: nothing happened, the step starts again
-      if (options.job) {
-        options.job.pending = undefined;
-        options.job.before = undefined;
-        options.job.newMint = undefined;
-      }
+      // refused or failed on the chain: nothing happened, the step starts again. Expired: the chain decides next round
+      // (a lagging node may have missed it).
+      if (options.job && !(error instanceof SolanaSendError && error.expired)) dropOut(options.job);
+      this.save();
       throw error;
     }
+    return { signature, changeA, changeB };
   }
 
   /** Token accounts the checks of a transaction look at: the pool's tokens, wrapped SOL and the rewards. */
@@ -844,9 +902,13 @@ export class SolanaPositions {
     return this.exclusive(async () => {
       const slot = this.slotOf(id);
       if (slot.job) throw new SolanaPositionError('Gerade läuft ein Vorgang dieser Position.');
-      const view = await this.read(slot);
-      const keys = this.keysOf(view);
-      const signature = await this.send(collectPlan(keys), new Map(), progress, { watch: this.watch(keys) });
+      const { signature } = await this.unsent(async () => {
+        const view = await this.read(slot);
+        const keys = this.keysOf(view);
+        const blocked = poolBlocked(view.pool, ['collectFee', 'collectReward']);
+        if (blocked) throw new SolanaPositionError(blocked);
+        return this.send(collectPlan(keys), new Map(), progress, { pool: keys.pool, watch: this.watch(keys) });
+      });
       this.note(slot, 'Gebühren und Rewards abgeholt.', signature);
       this.save();
       this.hooks.log('info', `Gebühren und Rewards abgeholt: ${this.label(slot)}.`, this.label(slot));
@@ -856,19 +918,44 @@ export class SolanaPositions {
     });
   }
 
-  /** Takes everything out, collects and closes the position (its rent comes back); the app forgets it. */
-  exit(id: string, progress: (text: string) => void): Promise<string> {
+  /**
+   * Takes `shareBps` (1…10000) of the liquidity out with all fees and rewards; 100 % also closes the position (its
+   * rent comes back) and the app forgets it. What comes out stays in the wallet as it is.
+   */
+  decrease(id: string, shareBps: number, progress: (text: string) => void): Promise<string> {
     return this.exclusive(async () => {
+      if (!Number.isInteger(shareBps) || shareBps <= 0 || shareBps > 10_000) throw new SolanaPositionError('Der Anteil muss zwischen 0 und 100 % liegen.');
       const slot = this.slotOf(id);
       if (slot.job) throw new SolanaPositionError('Gerade läuft ein Vorgang dieser Position.');
-      const view = await this.read(slot);
-      const keys = this.keysOf(view);
-      const minimum = withdrawMinimums(view.pool, keys.position);
-      const signature = await this.send(withdrawPlan(keys, minimum.a, minimum.b, true), new Map(), progress, { watch: this.watch(keys) });
-      this.hooks.log('meldung', `Solana-Position aufgelöst: ${this.label(slot)}. Alles liegt im Wallet.`, this.label(slot));
-      this.remove(id);
+      const all = shareBps === 10_000;
+      const { signature } = await this.unsent(async () => {
+        const view = await this.read(slot);
+        const keys = this.keysOf(view);
+        const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward']);
+        if (blocked) throw new SolanaPositionError(blocked);
+        const liquidity = all ? keys.position.liquidity : (keys.position.liquidity * BigInt(shareBps)) / 10_000n;
+        if (!all && liquidity === 0n) throw new SolanaPositionError('Der Anteil ist zu klein für die Position.');
+        const minimum = withdrawMinimums(view.pool, { ...keys.position, liquidity });
+        return this.send(withdrawPlan(keys, minimum.a, minimum.b, all, liquidity), new Map(), progress, { pool: keys.pool, watch: this.watch(keys) });
+      });
+      if (all) {
+        this.hooks.log('meldung', `Solana-Position aufgelöst: ${this.label(slot)}. Alles liegt im Wallet.`, this.label(slot));
+        this.remove(id);
+        return signature;
+      }
+      const percent = (shareBps / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 });
+      this.note(slot, `${percent} % abgezogen, mit Gebühren und Rewards; liegt im Wallet.`, signature);
+      this.save();
+      this.hooks.log('info', `${this.label(slot)}: ${percent} % abgezogen.`, this.label(slot));
+      await this.read(slot).catch(() => undefined);
+      this.bump();
       return signature;
     });
+  }
+
+  /** Takes everything out, collects and closes the position (its rent comes back); the app forgets it. */
+  exit(id: string, progress: (text: string) => void): Promise<string> {
+    return this.decrease(id, 10_000, progress);
   }
 
   /** Opens a new position with the amounts (the bot swaps into the ratio first); it starts in `mode`. */
@@ -881,6 +968,8 @@ export class SolanaPositions {
       const pool = await this.readPool(rpc, input.dex, input.pool);
       const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
       for (const info of mints.values()) if (info.blocked) throw new SolanaPositionError(`Diesen Pool kann die App nicht: ${info.blocked}.`);
+      const blocked = poolBlocked(pool, ['open']);
+      if (blocked) throw new SolanaPositionError(blocked);
       if (input.amountA <= 0n && input.amountB <= 0n) throw new SolanaPositionError('Der Betrag muss größer als 0 sein.');
       const slot: SolanaSlot = {
         id: `sol-${input.dex}-${this.now().toString(36)}`,
@@ -897,11 +986,52 @@ export class SolanaPositions {
       this.slots.push(slot);
       this.save();
       this.bump();
-      await this.runJob(slot, progress);
+      try {
+        await this.runJob(slot, progress);
+      } catch (error) {
+        // nothing went out: the app forgets the attempt (the money never left the wallet)
+        if (slot.job && !slot.job.progressed && !slot.job.out) {
+          this.slots = this.slots.filter((entry) => entry !== slot);
+          this.save();
+          this.bump();
+        }
+        throw error;
+      }
       if (slot.job) throw new SolanaPositionError(slot.lastError ?? 'Das Anlegen ist noch nicht fertig; der Bot macht weiter.');
       // nothing opened (too little for any liquidity): the slot is gone again, the history says why
       if (!slot.mint) throw new SolanaPositionError(slot.history[0]?.text ?? 'Keine Position angelegt.');
       return slot;
+    });
+  }
+
+  /** Puts more into the position (in its range; the bot swaps into the ratio first). */
+  increase(id: string, amountA: bigint, amountB: bigint, progress: (text: string) => void): Promise<void> {
+    return this.exclusive(async () => {
+      const slot = this.slotOf(id);
+      if (slot.job) throw new SolanaPositionError('Gerade läuft ein Vorgang dieser Position.');
+      if (amountA <= 0n && amountB <= 0n) throw new SolanaPositionError('Der Betrag muss größer als 0 sein.');
+      const view = await this.read(slot);
+      this.keysOf(view);
+      const blocked = poolBlocked(view.pool, ['open']);
+      if (blocked) throw new SolanaPositionError(blocked);
+      slot.job = { kind: 'increase', step: 'swap', startedAt: this.now(), budgetA: amountA.toString(), budgetB: amountB.toString() };
+      this.note(slot, 'Erhöhen gestartet.');
+      this.save();
+      try {
+        await this.runJob(slot, progress);
+      } catch (error) {
+        // nothing went out: the position stays as it was, no pause
+        if (slot.job && !slot.job.progressed && !slot.job.out) {
+          slot.job = undefined;
+          slot.failures = 0;
+          slot.retryAt = undefined;
+          slot.lastError = undefined;
+          this.save();
+          this.bump();
+        }
+        throw error;
+      }
+      if (slot.job) throw new SolanaPositionError(slot.lastError ?? 'Das Erhöhen ist noch nicht fertig; der Bot macht weiter.');
     });
   }
 
@@ -925,14 +1055,31 @@ export class SolanaPositions {
       slot.retryAt = undefined;
       slot.lastError = undefined;
       this.note(slot, 'Vorgang abgebrochen; was er abgezogen hatte, liegt im Wallet.');
-      // a position being opened, or a Raydium position already closed for its rebalance, is gone
-      if (!slot.mint || (job.kind === 'rebalance' && slot.dex === 'raydium' && job.step !== 'withdraw')) {
+      // a position being opened, or one already closed for its rebalance, is gone
+      if (!slot.mint || job.closed) {
         this.slots = this.slots.filter((entry) => entry !== slot);
         this.views.delete(slot.id);
       }
       this.save();
       this.bump();
     });
+  }
+
+  /**
+   * Runs an action of the user again (after a short pause, twice) when its simulation failed: right after another
+   * transaction a node may show the position as it was before (nothing was sent then).
+   */
+  private async unsent<T>(run: () => Promise<T>): Promise<T> {
+    const pauses = this.hooks.quickRetryMs ?? QUICK_RETRY_MS;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await run();
+      } catch (error) {
+        const simulation = error instanceof SolanaPositionError && error.message.startsWith('Die Simulation scheitert');
+        if (!simulation || attempt >= pauses.length) throw error;
+        await sleep(pauses[attempt]!);
+      }
+    }
   }
 
   private slotOf(id: string): SolanaSlot {
@@ -969,10 +1116,21 @@ export class SolanaPositions {
   /** Starts a rebalance or compound if the position needs one (only in "Automatisch"). */
   private decide(slot: SolanaSlot, view: SolanaPositionView): void {
     if (slot.mode !== 'automatisch' || !view.position || view.notOwned) return;
+    // an empty position (everything taken out by hand) has nothing to look after
+    if (view.position.liquidity === 0n) return;
     if (!view.inRange) {
-      slot.outSince ??= this.now();
-      this.save();
-      if (this.now() - slot.outSince >= OUT_OF_RANGE_MS) this.startJob(slot, 'rebalance');
+      if (slot.outSince === undefined) {
+        slot.outSince = this.now();
+        this.save();
+      }
+      if (this.now() - slot.outSince < OUT_OF_RANGE_MS) return;
+      const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', 'open']);
+      if (blocked) {
+        // Raydium switched the pool off: the position stays as it is until it is on again
+        this.errors.set(slot.id, `${blocked} Der Bot wartet.`);
+        return;
+      }
+      this.startJob(slot, 'rebalance');
       return;
     }
     if (slot.outSince !== undefined) {
@@ -980,7 +1138,7 @@ export class SolanaPositions {
       this.save();
     }
     const due = slot.compoundHours > 0 && this.now() - (slot.lastCompoundAt ?? slot.addedAt) >= slot.compoundHours * 3_600_000;
-    if (due && (view.earnedUsd ?? 0) >= MIN_COMPOUND_USD) this.startJob(slot, 'compound');
+    if (due && (view.compoundUsd ?? 0) >= MIN_COMPOUND_USD && !poolBlocked(view.pool, ['collectFee', 'collectReward', 'open'])) this.startJob(slot, 'compound');
   }
 
   private startJob(slot: SolanaSlot, kind: 'rebalance' | 'compound'): void {
@@ -992,103 +1150,150 @@ export class SolanaPositions {
     this.hooks.log('info', `${kind === 'rebalance' ? 'Rebalance' : 'Compound'} gestartet: ${this.label(slot)}.`, this.label(slot));
   }
 
-  /** Runs the job of a slot as far as it gets; errors pause it (5, 15, 30, 60 minutes). */
+  /**
+   * Runs the job of a slot as far as it gets. A failed step is tried again at once (twice, after a few seconds: a
+   * node that did not answer, a price that moved); then the job pauses (5, 15, 30, 60 minutes).
+   */
   private async runJob(slot: SolanaSlot, progress: (text: string) => void): Promise<void> {
-    try {
-      for (let guard = 0; slot.job && guard < 8; guard++) {
+    const quick = this.hooks.quickRetryMs ?? QUICK_RETRY_MS;
+    let retried = 0;
+    for (let guard = 0; slot.job && guard < 16; guard++) {
+      try {
         const waiting = await this.step(slot, slot.job, progress);
         this.save();
         this.bump();
         if (waiting) return;
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (retried < quick.length) {
+          progress(`${text} Neuer Versuch …`);
+          await sleep(quick[retried]!);
+          retried++;
+          continue;
+        }
+        slot.failures = (slot.failures ?? 0) + 1;
+        const minutes = RETRY_MINUTES[Math.min(slot.failures - 1, RETRY_MINUTES.length - 1)]!;
+        slot.retryAt = this.now() + minutes * 60_000;
+        slot.lastError = text;
+        this.note(slot, `Fehler: ${text} Neuer Versuch in ${minutes} min.`, undefined, true);
+        this.save();
+        this.hooks.log('warnung', `${this.label(slot)}: ${text} Neuer Versuch in ${minutes} min.`, this.label(slot));
+        this.bump();
+        throw error;
       }
+    }
+    if (!slot.job) {
       slot.failures = 0;
       slot.retryAt = undefined;
       slot.lastError = undefined;
       this.save();
-    } catch (error) {
-      const text = error instanceof Error ? error.message : String(error);
-      slot.failures = (slot.failures ?? 0) + 1;
-      const minutes = RETRY_MINUTES[Math.min(slot.failures - 1, RETRY_MINUTES.length - 1)]!;
-      slot.retryAt = this.now() + minutes * 60_000;
-      slot.lastError = text;
-      this.note(slot, `Fehler: ${text} Neuer Versuch in ${minutes} min.`, undefined, true);
-      this.save();
-      this.hooks.log('warnung', `${this.label(slot)}: ${text} Neuer Versuch in ${minutes} min.`, this.label(slot));
-      this.bump();
-      throw error;
     }
   }
 
-  /** Did the transaction that is out land, fail or may it still come? True: wait (it may still land). */
-  private async unresolved(job: SolanaJob): Promise<boolean> {
-    if (!job.pending) return false;
+  /**
+   * The transaction that is out (saved before it went out): `landed`, `again` (it failed or expired without landing)
+   * or `wait` (it may still land).
+   */
+  private async settle(slot: SolanaSlot, job: SolanaJob, out: SolanaOutgoing): Promise<'landed' | 'again' | 'wait'> {
     const { rpc } = this.need();
-    const state = await rpc.status(job.pending.signature).catch(() => undefined);
-    if (state?.confirmed) {
-      job.pending = undefined;
-      return false;
-    }
+    const state = await rpc.status(out.signature).catch(() => undefined);
+    if (state?.confirmed && !state.err) return 'landed';
     if (state?.err) {
-      job.pending = undefined;
-      job.before = undefined;
-      return false;
+      dropOut(job);
+      return 'again';
     }
     const height = await rpc.blockHeight();
-    if (height <= job.pending.lastValid) return true;
-    // expired: it never landed, unless the node forgot it (the state of the chain decides below)
-    job.pending = undefined;
-    return false;
+    if (height <= out.lastValid) return 'wait';
+    // expired: a node keeps the status of a transaction only for a few minutes, so the chain tells
+    if (await this.outLanded(slot, job, out)) return 'landed';
+    dropOut(job);
+    return 'again';
+  }
+
+  /** Did an expired transaction land? A new position exists, the position changed, or the sold token left. */
+  private async outLanded(slot: SolanaSlot, job: SolanaJob, out: SolanaOutgoing): Promise<boolean> {
+    const { rpc } = this.need();
+    if (out.sold) {
+      const pool = await this.readPool(rpc, slot.dex, slot.pool);
+      const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
+      const held = await this.snapshot(pool, mints.get(pool.mintA)!.program, mints.get(pool.mintB)!.program);
+      const now = out.sold.side === 'A' ? held.a : held.b;
+      return big(out.sold.balance) - now >= (big(out.sold.amount) * 99n) / 100n;
+    }
+    if (job.newMint) {
+      const [account] = await rpc.accounts([positionAddressOf(slot.dex, job.newMint)]);
+      return account !== undefined;
+    }
+    return positionMark(await this.positionOf(slot)) !== out.mark;
+  }
+
+  /** The position account of the slot as it is on the chain (undefined: closed). */
+  private async positionOf(slot: SolanaSlot): Promise<ClmmPosition | undefined> {
+    if (!slot.mint) return undefined;
+    const address = positionAddressOf(slot.dex, slot.mint);
+    const [account] = await this.need().rpc.accounts([address]);
+    if (!account) return undefined;
+    return slot.dex === 'orca' ? parseOrcaPosition(address, account.data) : parseRaydiumPosition(address, account.data);
+  }
+
+  /** A transaction of the job landed: its changes (from the simulation) go into the budget, the job moves on. */
+  private landed(slot: SolanaSlot, job: SolanaJob, out: SolanaOutgoing): void {
+    const changeA = big(out.changeA);
+    const changeB = big(out.changeB);
+    job.out = undefined;
+    job.progressed = true;
+    job.budgetA = positive(big(job.budgetA) + changeA).toString();
+    job.budgetB = positive(big(job.budgetB) + changeB).toString();
+    if (job.step === 'deposit') {
+      // in: the position (a new one is the slot's now); the rest may still be topped up (see the swap step)
+      job.usedA = (big(job.usedA) + positive(-changeA)).toString();
+      job.usedB = (big(job.usedB) + positive(-changeB)).toString();
+      if (job.newMint) {
+        slot.mint = job.newMint;
+        slot.nftAccount = undefined;
+        job.newMint = undefined;
+        job.closed = false;
+      }
+      job.deposits = (job.deposits ?? 0) + 1;
+      job.lastSignature = out.signature;
+      job.step = 'swap';
+      return;
+    }
+    if (job.step === 'withdraw') {
+      this.note(slot, job.kind === 'rebalance' ? 'Liquidität, Gebühren und Rewards abgezogen.' : 'Gebühren und Rewards abgeholt.', out.signature);
+      job.step = 'swap';
+    } else {
+      this.note(slot, 'Getauscht ins Verhältnis der Range.', out.signature);
+      job.step = 'deposit';
+    }
   }
 
   /** One step of a job; true when it has to wait for a transaction that is out. */
   private async step(slot: SolanaSlot, job: SolanaJob, progress: (text: string) => void): Promise<boolean> {
-    if (await this.unresolved(job)) return true;
-    const { rpc } = this.need();
+    if (job.out) {
+      const state = await this.settle(slot, job, job.out);
+      if (state === 'wait') return true;
+      if (state === 'landed') {
+        this.landed(slot, job, job.out!);
+        return false;
+      }
+    }
     if (job.step === 'withdraw') {
-      // `before` still set: the transaction went out before a restart and landed or expired (its balances tell)
-      if (!job.before) {
-        const view = await this.read(slot);
-        if (!view.position) {
-          if (job.kind !== 'rebalance') throw new SolanaPositionError('Die Position gibt es nicht mehr.');
-          // closed meanwhile (elsewhere): only the bot's leftovers go into the new one
-        } else {
-          const keys = this.keysOf(view);
-          const held = await this.snapshot(keys.pool, keys.programA, keys.programB);
-          job.before = { a: held.a.toString(), b: held.b.toString(), at: this.now() };
-          if (job.kind === 'rebalance') {
-            progress('Ziehe die Liquidität ab …');
-            const minimum = withdrawMinimums(keys.pool, keys.position);
-            // Raydium: closed and opened again (new NFT); Orca keeps the empty position and moves its range
-            const signature = await this.send(withdrawPlan(keys, minimum.a, minimum.b, slot.dex === 'raydium'), new Map(), progress, { job, watch: this.watch(keys) });
-            this.note(slot, 'Liquidität, Gebühren und Rewards abgezogen.', signature);
-          } else {
-            progress('Hole Gebühren und Rewards ab …');
-            const signature = await this.send(collectPlan(keys), new Map(), progress, { job, watch: this.watch(keys) });
-            this.note(slot, 'Gebühren und Rewards abgeholt.', signature);
-          }
-        }
-      }
-      if (job.before) {
-        const pool = await this.readPool(rpc, slot.dex, slot.pool);
-        const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
-        const after = await this.snapshot(pool, mints.get(pool.mintA)!.program, mints.get(pool.mintB)!.program);
-        job.budgetA = (big(job.budgetA) + positive(after.a - big(job.before.a))).toString();
-        job.budgetB = (big(job.budgetB) + positive(after.b - big(job.before.b))).toString();
-        job.before = undefined;
-      }
-      job.step = 'swap';
+      await this.withdrawStep(slot, job, progress);
       return false;
     }
-
+    const { rpc } = this.need();
     const pool = await this.readPool(rpc, slot.dex, slot.pool);
     const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
     const programA = mints.get(pool.mintA)!.program;
     const programB = mints.get(pool.mintB)!.program;
-    if (job.kind === 'compound') {
-      // the position's own range
-      const view = this.views.get(slot.id) ?? (await this.read(slot));
-      job.tickLower ??= view.position?.tickLower;
-      job.tickUpper ??= view.position?.tickUpper;
+    // compound, increase and a top-up go into the position's own range
+    const ownRange = job.kind === 'compound' || job.kind === 'increase' || (job.deposits ?? 0) > 0;
+    if (ownRange && (job.tickLower === undefined || job.tickUpper === undefined)) {
+      const position = await this.positionOf(slot);
+      if (!position) throw new SolanaPositionError('Die Position gibt es nicht mehr.');
+      job.tickLower = position.tickLower;
+      job.tickUpper = position.tickUpper;
     }
     if (job.tickLower === undefined || job.tickUpper === undefined) {
       const range = rangeAround(pool, slot.rangePercent, slot.rangePercent);
@@ -1099,135 +1304,101 @@ export class SolanaPositions {
     const sqrtUpper = sqrtPriceAtTick(job.tickUpper, pool.dex);
 
     if (job.step === 'swap') {
-      if (job.swap && job.before) {
-        // a swap was out: its balances show whether it landed
-        const held = await this.snapshot(pool, programA, programB);
-        const sold = job.swap.sell === 'A' ? big(job.before.a) - held.a : big(job.before.b) - held.b;
-        if (sold * 100n >= big(job.swap.amount) * 99n) {
-          this.booked(job, held);
-          job.step = 'deposit';
-          return false;
-        }
-        if (this.now() - job.before.at < SWAP_SETTLE_MS) return true;
-        job.swap = undefined;
-        job.before = undefined;
+      if (job.deposits && !this.worthTopUp(pool, job)) {
+        this.finish(slot, job, undefined, job.lastSignature);
+        return false;
       }
-      const held = await this.snapshot(pool, programA, programB);
+      const held = await this.held(pool, programA, programB, job);
       const use = this.available(pool, held, big(job.budgetA), big(job.budgetB));
       const swap = swapForRange(pool.sqrtPrice, sqrtLower, sqrtUpper, use.a, use.b);
       if (swap) await this.swapStep(slot, job, pool, swap, held, progress);
-      job.step = 'deposit';
+      else job.step = 'deposit';
       return false;
     }
 
     // deposit
-    if (pool.tickCurrent < job.tickLower || pool.tickCurrent >= job.tickUpper) {
-      if (job.kind !== 'compound' && (job.rounds ?? 0) < 3) {
-        // the price left the planned range meanwhile: a new range around it
-        job.rounds = (job.rounds ?? 0) + 1;
-        job.tickLower = undefined;
-        job.tickUpper = undefined;
-        job.step = 'swap';
-        return false;
-      }
+    if ((pool.tickCurrent < job.tickLower || pool.tickCurrent >= job.tickUpper) && !ownRange && (job.rounds ?? 0) < 3) {
+      // the price left the planned range meanwhile: a new range around it
+      job.rounds = (job.rounds ?? 0) + 1;
+      job.tickLower = undefined;
+      job.tickUpper = undefined;
+      job.step = 'swap';
+      return false;
     }
-    const landed = await this.depositLanded(slot, job);
-    if (landed === 'wait') return true;
-    if (landed === 'done') return false;
-    const held = await this.snapshot(pool, programA, programB);
+    const held = await this.held(pool, programA, programB, job);
     if (pool.mintA !== WSOL_MINT && pool.mintB !== WSOL_MINT && held.sol < SOL_NEEDED) {
       throw new SolanaPositionError('Zu wenig SOL in der Wallet für Gebühren und Miete (mindestens 0,015 SOL).');
     }
     const use = this.available(pool, held, big(job.budgetA), big(job.budgetB));
     const amounts = depositAmounts(pool.dex, pool.sqrtPrice, job.tickLower, job.tickUpper, use.a, use.b);
     if (amounts.liquidity <= 0n) {
-      this.finish(slot, job, 'Nichts einzuzahlen; die Beträge bleiben im Wallet.', undefined, 0n, 0n);
+      this.finish(slot, job, job.deposits ? undefined : 'Nichts einzuzahlen; die Beträge bleiben im Wallet.', job.lastSignature);
       return false;
     }
-    job.before = { a: held.a.toString(), b: held.b.toString(), at: this.now() };
     const spend = new Map<string, bigint>();
     if (pool.mintA !== WSOL_MINT) spend.set(pool.mintA, amounts.maxA);
     if (pool.mintB !== WSOL_MINT) spend.set(pool.mintB, amounts.maxB);
     const solIn = (pool.mintA === WSOL_MINT ? amounts.maxA : 0n) + (pool.mintB === WSOL_MINT ? amounts.maxB : 0n);
+    if (solIn > 0n) spend.set(NATIVE_SOL, solIn);
     const owner = this.need().wallet.address;
     const input = { owner, pool, programA, programB, liquidity: amounts.liquidity, maxA: amounts.maxA, maxB: amounts.maxB };
     const watch = this.watch({ owner, pool, programA, programB });
-    let signature: string;
-    if (job.kind === 'compound') {
-      const view = await this.read(slot);
-      progress('Zahle in die Position ein …');
-      signature = await this.sendWithSol(increasePlan(this.keysOf(view), input), spend, solIn, progress, { job, watch });
-    } else if (job.kind === 'rebalance' && slot.dex === 'orca') {
+    // the position as it is: increase and moving the range keep the NFT (Orca), all else opens a new one
+    const keep = ownRange || (job.kind === 'rebalance' && slot.dex === 'orca' && !job.closed);
+    if (keep) {
       const view = await this.read(slot);
       const keys = this.keysOf(view);
-      progress('Verschiebe die Range und zahle ein …');
-      // the price came back into the old range: the position stays where it is
+      const mark = positionMark(keys.position);
       const same = keys.position.tickLower === job.tickLower && keys.position.tickUpper === job.tickUpper;
-      const plan = same ? increasePlan(keys, input) : resetPlan(keys, { ...input, tickLower: job.tickLower, tickUpper: job.tickUpper });
-      signature = await this.sendWithSol(plan, spend, solIn, progress, { job, watch });
+      if (same) {
+        progress('Zahle in die Position ein …');
+        await this.send(increasePlan(keys, input), spend, progress, { pool, watch, job, mark });
+      } else {
+        // Orca: the empty position moves to the new range (the NFT stays)
+        progress('Verschiebe die Range und zahle ein …');
+        await this.send(resetPlan(keys, { ...input, tickLower: job.tickLower, tickUpper: job.tickUpper }), spend, progress, { pool, watch, job, mark });
+      }
     } else {
       const mint = newSolanaKeypair();
       job.newMint = mint.address;
       this.save();
       progress('Lege die Position an …');
       const plan = openPlan({ ...input, mint: mint.address, tickLower: job.tickLower, tickUpper: job.tickUpper });
-      signature = await this.sendWithSol(plan.instructions, spend, solIn, progress, { job, watch, signer: mint });
+      await this.send(plan.instructions, spend, progress, { pool, watch, job, signer: mint });
     }
-    const after = await this.snapshot(pool, programA, programB);
-    const usedA = positive(big(job.before.a) - after.a);
-    const usedB = positive(big(job.before.b) - after.b);
-    this.finish(slot, job, undefined, signature, usedA, usedB);
+    this.landed(slot, job, job.out!);
     return false;
   }
 
-  private sendWithSol(
-    instructions: Instruction[],
-    spend: Map<string, bigint>,
-    solIn: bigint,
-    progress: (text: string) => void,
-    options: { job: SolanaJob; signer?: SolanaKeypair; watch: string[] },
-  ): Promise<string> {
-    if (solIn > 0n) spend.set(NATIVE_SOL, solIn);
-    return this.send(instructions, spend, progress, options);
-  }
-
-  /**
-   * A deposit went out before a restart (`before` is still set): `done` if it landed (the job is finished), `wait` if
-   * that cannot be told yet, `again` if it did not land.
-   */
-  private async depositLanded(slot: SolanaSlot, job: SolanaJob): Promise<'done' | 'wait' | 'again'> {
-    if (!job.before) return 'again';
-    const { rpc } = this.need();
-    if (job.newMint) {
-      const address = slot.dex === 'orca' ? orcaPositionAddress(job.newMint) : raydiumPositionAddress(job.newMint);
-      const [account] = await rpc.accounts([address]);
-      if (!account) {
-        job.before = undefined;
-        job.newMint = undefined;
-        return 'again';
-      }
-    } else if (job.kind === 'rebalance') {
-      const view = await this.read(slot);
-      const position = view.position;
-      if (!position || position.liquidity === 0n || position.tickLower !== job.tickLower || position.tickUpper !== job.tickUpper) {
-        job.before = undefined;
-        return 'again';
-      }
-    } else if (this.now() - job.before.at < SWAP_SETTLE_MS) {
-      // a compound that is out shows only in the balances, once it landed
-      return 'wait';
+  /** Takes the liquidity out (rebalance) or collects the earnings (compound). */
+  private async withdrawStep(slot: SolanaSlot, job: SolanaJob, progress: (text: string) => void): Promise<void> {
+    const view = await this.read(slot);
+    if (!view.position) {
+      if (job.kind !== 'rebalance') throw new SolanaPositionError('Die Position gibt es nicht mehr.');
+      // closed meanwhile (elsewhere): only the bot's leftovers go into a new one
+      job.closed = true;
+      job.step = 'swap';
+      return;
     }
-    const pool = await this.readPool(rpc, slot.dex, slot.pool);
-    const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
-    const after = await this.snapshot(pool, mints.get(pool.mintA)!.program, mints.get(pool.mintB)!.program);
-    const usedA = positive(big(job.before.a) - after.a);
-    const usedB = positive(big(job.before.b) - after.b);
-    if (job.kind === 'compound' && usedA === 0n && usedB === 0n) {
-      job.before = undefined;
-      return 'again';
+    const keys = this.keysOf(view);
+    const watch = this.watch(keys);
+    const mark = positionMark(keys.position);
+    if (job.kind === 'rebalance') {
+      const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', 'open']);
+      if (blocked) throw new SolanaPositionError(blocked);
+      progress('Ziehe die Liquidität ab …');
+      const minimum = withdrawMinimums(keys.pool, keys.position);
+      // Raydium: closed and opened again (new NFT); Orca keeps the empty position and moves its range
+      const close = slot.dex === 'raydium';
+      await this.send(withdrawPlan(keys, minimum.a, minimum.b, close), new Map(), progress, { pool: keys.pool, watch, job, mark });
+      if (close) job.closed = true;
+    } else {
+      const blocked = poolBlocked(view.pool, ['collectFee', 'collectReward']);
+      if (blocked) throw new SolanaPositionError(blocked);
+      progress('Hole Gebühren und Rewards ab …');
+      await this.send(collectPlan(keys), new Map(), progress, { pool: keys.pool, watch, job, mark });
     }
-    this.finish(slot, job, undefined, undefined, usedA, usedB);
-    return 'done';
+    this.landed(slot, job, job.out!);
   }
 
   private async swapStep(
@@ -1247,69 +1418,112 @@ export class SolanaPositions {
     if (!holding) throw new SolanaPositionError('Den Token zum Tauschen hat die Wallet nicht.');
     progress('Hole Angebote zum Tauschen …');
     const plan = await this.trader.prepare(holding, buyMint === WSOL_MINT ? NATIVE_SOL : buyMint, swap.amount, SLIPPAGE_BPS);
-    job.before = { a: held.a.toString(), b: held.b.toString(), at: this.now() };
-    job.swap = { sell: swap.sell, amount: swap.amount.toString() };
-    this.save();
-    let result: Awaited<ReturnType<SolanaTrader['swap']>>;
+    const balance = swap.sell === 'A' ? held.a : held.b;
     try {
-      result = await this.trader.swap(plan, progress);
+      await this.trader.swap(plan, progress, (sent) => {
+        const sold = (-swap.amount).toString();
+        const got = sent.received.toString();
+        job.out = {
+          signature: sent.signature,
+          lastValid: sent.lastValidBlockHeight,
+          changeA: swap.sell === 'A' ? sold : got,
+          changeB: swap.sell === 'A' ? got : sold,
+          sold: { side: swap.sell, amount: swap.amount.toString(), balance: balance.toString() },
+          at: this.now(),
+        };
+        this.save();
+      });
     } catch (error) {
-      // no source passed the checks, or its transaction failed or expired: nothing was swapped
-      job.before = undefined;
-      job.swap = undefined;
+      // no source passed the checks, or its transaction failed: nothing was swapped (expired: the chain decides)
+      if (!(error instanceof SolanaSendError && error.expired)) dropOut(job);
+      this.save();
       throw error;
     }
-    const mints = await this.mintInfos(this.need().rpc, [pool.mintA, pool.mintB]);
-    const after = await this.snapshot(pool, mints.get(pool.mintA)!.program, mints.get(pool.mintB)!.program);
-    this.booked(job, after);
-    this.note(slot, `Getauscht ins Verhältnis der Range.`, result.signature);
+    if (!job.out) throw new SolanaPositionError('Der Tausch hat keine Transaktion gemeldet.');
+    this.landed(slot, job, job.out);
   }
 
-  /** A swap landed: the budget follows the balances (what it sold and what it got). */
-  private booked(job: SolanaJob, after: { a: bigint; b: bigint }): void {
-    const before = job.before!;
-    const changeA = after.a - big(before.a);
-    const changeB = after.b - big(before.b);
-    job.budgetA = positive(big(job.budgetA) + changeA).toString();
-    job.budgetB = positive(big(job.budgetB) + changeB).toString();
-    job.before = undefined;
-    job.swap = undefined;
+  /** Whether the rest after a deposit is worth another swap and deposit (the price moved with the swap). */
+  private worthTopUp(pool: ClmmPool, job: SolanaJob): boolean {
+    if ((job.deposits ?? 0) > MAX_TOP_UPS) return false;
+    const price = Number(pool.sqrtPrice) / 2 ** 64;
+    const inB = (a: bigint, b: bigint) => Number(a) * price * price + Number(b);
+    // SOL also paid fees and rents: only the other token counts as rest then
+    const restA = pool.mintA === WSOL_MINT ? 0n : big(job.budgetA);
+    const restB = pool.mintB === WSOL_MINT ? 0n : big(job.budgetB);
+    return inB(restA, restB) * 10_000 >= inB(big(job.usedA), big(job.usedB)) * TOP_UP_SHARE_BPS;
   }
 
-  private finish(slot: SolanaSlot, job: SolanaJob, text: string | undefined, signature: string | undefined, usedA: bigint, usedB: bigint): void {
-    slot.leftoverA = positive(big(job.budgetA) - usedA).toString();
-    slot.leftoverB = positive(big(job.budgetB) - usedB).toString();
-    if (job.newMint) {
-      slot.mint = job.newMint;
-      slot.nftAccount = undefined;
+  private finish(slot: SolanaSlot, job: SolanaJob, text: string | undefined, signature: string | undefined): void {
+    // a rebalance's and compound's rest is the bot's (it goes into the next one); a create's or increase's is the user's
+    if (job.kind === 'rebalance' || job.kind === 'compound') {
+      slot.leftoverA = job.budgetA;
+      slot.leftoverB = job.budgetB;
     }
+    const moved = job.kind === 'rebalance' && slot.dex === 'raydium';
     const done =
       text ??
       (job.kind === 'create'
         ? 'Position angelegt.'
-        : job.kind === 'compound'
-          ? 'Erträge eingezahlt (Compound).'
-          : slot.dex === 'orca'
-            ? 'Neue Range um den Preis, alles wieder eingezahlt.'
-            : 'Neue Position um den Preis angelegt, alles wieder eingezahlt.');
+        : job.kind === 'increase'
+          ? 'Position erhöht.'
+          : job.kind === 'compound'
+            ? 'Erträge eingezahlt (Compound).'
+            : moved || !job.deposits
+              ? 'Neue Position um den Preis angelegt, alles wieder eingezahlt.'
+              : 'Neue Range um den Preis, alles wieder eingezahlt.');
     if (job.kind === 'compound') slot.lastCompoundAt = this.now();
+    const label = this.label(slot);
     slot.outSince = undefined;
     slot.job = undefined;
     this.views.delete(slot.id);
     this.note(slot, done, signature);
     this.save();
-    this.hooks.log(job.kind === 'create' ? 'info' : 'meldung', `${this.label(slot)}: ${done}`, this.label(slot));
-    if (!slot.mint || (job.kind === 'rebalance' && slot.dex === 'raydium' && !job.newMint)) {
-      // nothing was opened (create without a deposit, or the old Raydium position is closed): the slot goes
+    this.hooks.log(job.kind === 'create' || job.kind === 'increase' ? 'info' : 'meldung', `${label}: ${done}`, label);
+    if (!slot.mint || job.closed) {
+      // nothing was opened (create without a deposit, or the old position is closed and no new one): the slot goes
       this.slots = this.slots.filter((entry) => entry !== slot);
       this.save();
     }
   }
 }
 
+function dropOut(job: SolanaJob): void {
+  job.out = undefined;
+  job.newMint = undefined;
+}
+
+function positionAddressOf(dex: ClmmDex, mint: string): string {
+  return dex === 'orca' ? orcaPositionAddress(mint) : raydiumPositionAddress(mint);
+}
+
+/** Everything a transaction of the bot changes in a position (to tell later whether it landed). */
+export function positionMark(position: ClmmPosition | undefined): string {
+  if (!position) return 'geschlossen';
+  return [
+    position.liquidity,
+    position.tickLower,
+    position.tickUpper,
+    position.feeCheckpointA,
+    position.feeCheckpointB,
+    position.feeOwedA,
+    position.feeOwedB,
+    ...position.rewards.flatMap((reward) => [reward.checkpoint, reward.owed]),
+  ].join(':');
+}
+
+/** Why the pool does not allow the actions now (Raydium can switch them off), or undefined. */
+export function poolBlocked(pool: ClmmPool, actions: RaydiumPoolAction[]): string | undefined {
+  const off = actions.filter((action) => !raydiumAllows(pool, action));
+  if (!off.length) return undefined;
+  const names: Record<RaydiumPoolAction, string> = { open: 'Einzahlen', decrease: 'Abziehen', collectFee: 'Gebühren abholen', collectReward: 'Rewards abholen', swap: 'Tauschen' };
+  return `Raydium hat in diesem Pool gerade gesperrt: ${off.map((action) => names[action]).join(', ')}.`;
+}
+
 /**
  * Checks the simulation of one of the bot's own transactions: the wallet's token accounts stay its own, no one gets
- * a right on them, at most `spend` of each token leaves (SOL: `spend` of NATIVE_SOL plus `maxSolCost`).
+ * a right on them, at most `spend` of each token leaves (SOL: `spend` of NATIVE_SOL plus `maxSolCost`). Returns the
+ * changes: SOL (lamports of the wallet and its wrapped SOL) and each token (raw).
  */
 export function checkOwnSimulation(
   owner: string,
@@ -1318,7 +1532,7 @@ export function checkOwnSimulation(
   after: (RawAccount | undefined)[],
   spend: Map<string, bigint>,
   maxSolCost: bigint,
-): void {
+): { sol: bigint; tokens: Map<string, bigint> } {
   if (addresses[0] !== owner || after.length !== addresses.length) throw new SolanaPositionError('Die Simulation hat nicht alle Konten der Wallet gezeigt.');
   if (after[0] && after[0].owner !== SYSTEM_PROGRAM) throw new SolanaPositionError('Die Transaktion würde die Wallet einem Programm übergeben.');
   let sol = (after[0]?.lamports ?? 0n) - (before[0]?.lamports ?? 0n);
@@ -1343,4 +1557,5 @@ export function checkOwnSimulation(
   for (const [mint, change] of tokens) {
     if (change < 0n && -change > (spend.get(mint) ?? 0n)) throw new SolanaPositionError('Die Transaktion würde mehr Token aus der Wallet nehmen als geplant.');
   }
+  return { sol, tokens };
 }

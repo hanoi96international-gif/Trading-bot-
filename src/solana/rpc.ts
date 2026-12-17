@@ -216,7 +216,15 @@ export class SolanaRpc {
 }
 
 /** The transaction failed on the chain or expired (text for the user). */
-export class SolanaSendError extends Error {}
+export class SolanaSendError extends Error {
+  /** It expired without a status: it did not land, unless the node that answered lags (the chain then tells). */
+  constructor(
+    message: string,
+    readonly expired = false,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Sends a signed transaction and sends it again every few seconds until it is confirmed or its blockhash expired
@@ -257,7 +265,7 @@ export async function sendAndConfirm(
         // one last look: it may have landed in the last blocks
         const last = await rpc.status(signature).catch(() => undefined);
         if (last?.confirmed && !last.err) return signature;
-        throw new SolanaSendError('Die Transaktion kam nicht rechtzeitig in einen Block (abgelaufen). Es wurde nichts ausgeführt.');
+        throw new SolanaSendError('Die Transaktion kam nicht rechtzeitig in einen Block (abgelaufen). Es wurde nichts ausgeführt.', true);
       }
       rpc.send(signed).catch(() => undefined);
     }

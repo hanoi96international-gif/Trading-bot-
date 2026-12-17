@@ -223,7 +223,7 @@ function fakeOrca() {
   const setLiquidity = (data: Uint8Array, value: bigint) => {
     for (let i = 0; i < 16; i++) data[72 + i] = Number((value >> BigInt(8 * i)) & 0xffn);
   };
-  const state = { a: 0n, b: 0n, sol: 2_000_000_000n, sent: [] as string[], crashAfter: '', signers: [] as (string | undefined)[] };
+  const state = { a: 0n, b: 0n, sol: 2_000_000_000n, sent: [] as string[], crashAfter: '', crashed: false, signers: [] as (string | undefined)[] };
   const decimals = (mint: string) => (mint === USDC_MINT ? 6 : 8);
   const mintAccount = (mint: string): RawAccount => {
     const data = new Uint8Array(82);
@@ -275,17 +275,25 @@ function fakeOrca() {
   const priceRaw = () => (Number(parseOrcaPool(orcaPool.address, poolData).sqrtPrice) / 2 ** 64) ** 2;
   const trader = {
     prepare: async (holding: { mint: string }, _out: string, amount: bigint) => ({ amount, sellA: holding.mint === pool.mintA }),
-    swap: async (plan: { amount: bigint; sellA: boolean }) => {
+    swap: async (
+      plan: { amount: bigint; sellA: boolean },
+      _status: unknown,
+      onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void,
+    ) => {
       // at the pool's price less 0.3 %
+      const received = plan.sellA
+        ? BigInt(Math.floor(Number(plan.amount) * priceRaw() * 0.997))
+        : BigInt(Math.floor((Number(plan.amount) / priceRaw()) * 0.997));
+      onSigned?.({ signature: 'swap-sig', lastValidBlockHeight: 100, received });
       if (plan.sellA) {
         state.a -= plan.amount;
-        state.b += BigInt(Math.floor(Number(plan.amount) * priceRaw() * 0.997));
+        state.b += received;
       } else {
         state.b -= plan.amount;
-        state.a += BigInt(Math.floor((Number(plan.amount) / priceRaw()) * 0.997));
+        state.a += received;
       }
       state.sent.push('swap');
-      return { signature: 'swap-sig', source: 'jupiter', received: 0n, costLamports: 0n };
+      return { signature: 'swap-sig', source: 'jupiter', received, costLamports: 0n };
     },
   };
   /** Plays the Whirlpool program on the fake chain: what the bot's own transactions do. */
@@ -345,6 +353,13 @@ function fakeOrca() {
   return { owner, pool, position, state, wallet, trader, effects, positionData, positions, priceRaw };
 }
 
+/** The transactions in order: `first`, then at most two top-ups (swap the rest into the ratio, put it in). */
+function assertSent(sent: string[], first: string[]): void {
+  assert.deepEqual(sent.slice(0, first.length), first);
+  const rest = sent.slice(first.length);
+  assert.ok(rest.length <= 4 && rest.every((entry, i) => entry === (i % 2 ? 'increase' : 'swap')), `danach nur Nachlegen: ${rest.join(', ')}`);
+}
+
 function memoryStorage() {
   const map = new Map<string, string>();
   return { map, get: (key: string) => map.get(key), set: (key: string, value: string) => void map.set(key, value), remove: (key: string) => void map.delete(key) };
@@ -352,27 +367,46 @@ function memoryStorage() {
 
 function botOn(fake: ReturnType<typeof fakeOrca>, storage: ReturnType<typeof memoryStorage>, clock: { now: number }) {
   const logs: string[] = [];
-  const positions = new SolanaPositions({ storage, requester: undefined, log: (_level, text) => logs.push(text), changed: () => undefined, now: () => clock.now });
+  const positions = new SolanaPositions({
+    storage,
+    requester: undefined,
+    log: (_level, text) => logs.push(text),
+    changed: () => undefined,
+    now: () => clock.now,
+    quickRetryMs: [1, 1],
+  });
   positions.attach(fake.wallet as never, fake.trader as never);
+  type Out = { signature: string; lastValid: number; changeA: string; changeB: string; mark?: string; at: number };
   const internal = positions as unknown as {
-    send: (instructions: Instruction[], spend: Map<string, bigint>, progress: unknown, options: { job?: { pending?: unknown }; signer?: { address: string } }) => Promise<string>;
+    send: (
+      instructions: Instruction[],
+      spend: Map<string, bigint>,
+      progress: unknown,
+      options: { job?: { out?: Out }; mark?: string; signer?: { address: string } },
+    ) => Promise<{ signature: string; changeA: bigint; changeB: bigint }>;
     snapshot: () => Promise<{ a: bigint; b: bigint; sol: bigint }>;
     save: () => void;
   };
   internal.snapshot = async () => ({ a: fake.state.a, b: fake.state.b, sol: fake.state.sol });
   internal.send = async (instructions, _spend, _progress, options) => {
-    if (options.job) {
-      options.job.pending = { signature: `sig-${fake.state.sent.length}`, lastValid: 100 };
-      internal.save();
-    }
+    // the changes the simulation would show: the effects on a copy of the balances
+    const before = { a: fake.state.a, b: fake.state.b };
     fake.state.signers.push(options.signer?.address);
     fake.effects(instructions);
-    if (fake.state.crashAfter && fake.state.sent.includes(fake.state.crashAfter)) {
-      fake.state.crashAfter = '';
-      throw new Error('App beendet');
+    const signature = `sig-${fake.state.sent.length}`;
+    const changeA = fake.state.a - before.a;
+    const changeB = fake.state.b - before.b;
+    if (options.job) {
+      options.job.out = { signature, lastValid: 100, changeA: changeA.toString(), changeB: changeB.toString(), mark: options.mark, at: clock.now };
+      internal.save();
     }
-    if (options.job) options.job.pending = undefined;
-    return `sig-${fake.state.sent.length}`;
+    if (fake.state.crashAfter && fake.state.sent.includes(fake.state.crashAfter)) {
+      // the app dies here: this instance never goes on (a later one starts from the storage)
+      fake.state.crashAfter = '';
+      fake.state.crashed = true;
+      return new Promise<never>(() => undefined);
+    }
+    return { signature, changeA, changeB };
   };
   return { positions, logs };
 }
@@ -394,7 +428,7 @@ test('Bot: Orca-Position außerhalb der Range wird nach 10 Minuten rebalanced (g
   clock.now += OUT_OF_RANGE_MS + 1_000;
   await positions.run();
   assert.equal(slot.job, undefined, `fertig (${slot.lastError ?? ''})`);
-  assert.deepEqual(fake.state.sent, ['decrease', 'swap', 'reset', 'increase']);
+  assertSent(fake.state.sent, ['decrease', 'swap', 'reset', 'increase']);
   const after = parseOrcaPosition(orcaPosition.address, fake.positionData);
   assert.equal(slot.mint, fake.position.mint, 'Orca: dasselbe NFT');
   assert.ok(after.tickLower <= fake.pool.tickCurrent && fake.pool.tickCurrent < after.tickUpper, 'neue Range um den Preis');
@@ -403,7 +437,7 @@ test('Bot: Orca-Position außerhalb der Range wird nach 10 Minuten rebalanced (g
   const price = (Number(fake.pool.sqrtPrice) / 2 ** 64) ** 2;
   const total = Number(view.amountA) * price;
   const left = Number(BigInt(slot.leftoverA ?? '0')) * price + Number(BigInt(slot.leftoverB ?? '0'));
-  assert.ok(left / total < 0.03, `Rest ${((left / total) * 100).toFixed(2)} %`);
+  assert.ok(left / total < 0.005, `Rest ${((left / total) * 100).toFixed(2)} %`);
   assert.equal(left, Number(fake.state.a) * price + Number(fake.state.b), 'der Rest ist genau, was im Wallet liegt');
   assert.ok(logs.some((text) => /Neue Range um den Preis/.test(text)));
   assert.ok(JSON.parse(storage.map.get(SOLANA_POSITIONS_KEY)!)[0].history.length >= 4, 'Verlauf gespeichert');
@@ -420,10 +454,12 @@ test('Bot: nach einem Absturz mitten im Rebalance macht er beim nächsten Start 
   clock.now += OUT_OF_RANGE_MS + 1_000;
   // the app dies right after the deposit landed, before it noted the end of the job
   fake.state.crashAfter = 'increase';
-  await first.positions.run();
+  void first.positions.run();
+  for (let i = 0; i < 1000 && !fake.state.crashed; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(fake.state.crashed);
   const stored = JSON.parse(storage.map.get(SOLANA_POSITIONS_KEY)!)[0];
   assert.equal(stored.job.step, 'deposit');
-  assert.ok(stored.job.pending && stored.job.before, 'die Transaktion und die Guthaben davor sind gespeichert');
+  assert.ok(stored.job.out?.signature && BigInt(stored.job.out.changeA) < 0n, 'die Transaktion und was sie bewegt, sind gespeichert');
 
   // a new start: the bot looks at the chain and finishes the job
   clock.now += 60_000;
@@ -432,7 +468,8 @@ test('Bot: nach einem Absturz mitten im Rebalance macht er beim nächsten Start 
   restored.retryAt = undefined;
   await second.positions.run();
   assert.equal(restored.job, undefined, `fertig (${restored.lastError ?? ''})`);
-  assert.deepEqual(fake.state.sent, ['decrease', 'swap', 'reset', 'increase'], 'nichts doppelt gesendet');
+  assertSent(fake.state.sent, ['decrease', 'swap', 'reset', 'increase']);
+  assert.equal(fake.state.sent.filter((entry) => entry === 'reset').length, 1, 'nichts doppelt gesendet');
   assert.ok(restored.history.some((entry) => /Neue Range/.test(entry.text)));
 });
 
@@ -444,19 +481,20 @@ test('Anlegen nur mit USDC: der Bot tauscht ins Verhältnis und legt eine neue O
   const { positions, logs } = botOn(fake, storage, clock);
   const steps: string[] = [];
   const slot = await positions.create({ dex: 'orca', pool: fake.pool.address, amountA: 0n, amountB: 500_000_000n, rangePercent: 5, mode: 'automatisch' }, (text) => steps.push(text));
-  assert.deepEqual(fake.state.sent, ['swap', 'open', 'increase']);
+  assertSent(fake.state.sent, ['swap', 'open', 'increase']);
   assert.equal(slot.job, undefined);
   assert.ok(slot.mint && slot.mint !== fake.position.mint, 'ein neues NFT');
-  assert.equal(fake.state.signers.at(-1), slot.mint, 'das neue NFT hat die Transaktion mit unterschrieben');
+  assert.ok(fake.state.signers.includes(slot.mint), 'das neue NFT hat die Transaktion mit unterschrieben');
   const view = await positions.read(slot);
   assert.ok(view.position && view.position.liquidity > 0n && view.inRange && !view.notOwned, 'die neue Position gehört der Wallet und liegt um den Preis');
   // ±5 %: about 513 ticks below the price and 488 above
   assert.ok(Math.abs(view.pool.tickCurrent - view.position.tickLower - 513) <= 4 && Math.abs(view.position.tickUpper - view.pool.tickCurrent - 488) <= 4, 'Range ±5 %');
   // what stayed in the wallet is the leftover of the bot, small against the 500 USDC
   const left = Number(fake.state.a) * fake.priceRaw() + Number(fake.state.b);
-  assert.ok(left / 500e6 < 0.03, `Rest ${((left / 500e6) * 100).toFixed(2)} %`);
-  assert.equal(BigInt(slot.leftoverA!), fake.state.a);
-  assert.equal(BigInt(slot.leftoverB!), fake.state.b);
+  assert.ok(left / 500e6 < 0.005, `Rest ${((left / 500e6) * 100).toFixed(2)} %`);
+  // the rest of an opening is the user's money (it stays in the wallet), not the bot's
+  assert.equal(slot.leftoverA, undefined);
+  assert.equal(slot.leftoverB, undefined);
   assert.equal(JSON.parse(storage.map.get(SOLANA_POSITIONS_KEY)!)[0].mint, slot.mint, 'gespeichert');
   assert.ok(steps.includes('Lege die Position an …'), steps.join(' | '));
   assert.ok(logs.some((text) => /Position angelegt/.test(text)));

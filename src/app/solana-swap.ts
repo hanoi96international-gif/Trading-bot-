@@ -25,6 +25,7 @@ import {
   parseLookupTable,
   parseTransaction,
   serializeTransaction,
+  transactionId,
   unsignedTransaction,
   MAX_TRANSACTION_BYTES,
 } from '../solana/tx.ts';
@@ -398,7 +399,12 @@ export class SolanaTrader {
    * Swaps with the best quote; if its transaction cannot be built or fails the check, the next source whose
    * offer still reaches the shown minimum takes over.
    */
-  async swap(plan: SolanaSwapPlan, onStatus?: (text: string) => void): Promise<SolanaSwapResult> {
+  async swap(
+    plan: SolanaSwapPlan,
+    onStatus?: (text: string) => void,
+    /** Called with the signed transaction's id just before it goes out (a bot saves it to find it after a restart). */
+    onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void,
+  ): Promise<SolanaSwapResult> {
     const shownMinimum = plan.quotes[0].minOut;
     const reasons: string[] = [];
     for (const quote of plan.quotes) {
@@ -413,6 +419,7 @@ export class SolanaTrader {
       }
       onStatus?.(`Sende über ${SOURCE_NAMES[quote.source]} …`);
       const signed = this.wallet.sign(checked.transaction);
+      onSigned?.({ signature: transactionId(signed), lastValidBlockHeight: checked.lastValidBlockHeight, received: checked.received });
       const signature = await sendAndConfirm(this.wallet.rpc, signed, checked.lastValidBlockHeight, onStatus);
       return { signature, source: quote.source, received: checked.received, costLamports: checked.costLamports };
     }

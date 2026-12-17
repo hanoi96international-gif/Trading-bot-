@@ -108,7 +108,7 @@ export class SolanaPositionsView {
     }
     if (error) lines.push(h('p', { class: 'small warning' }, `Nicht lesbar: ${error}`));
     if (job) {
-      const kind = job.kind === 'create' ? 'Anlegen' : job.kind === 'compound' ? 'Compound' : 'Rebalance';
+      const kind = job.kind === 'create' ? 'Anlegen' : job.kind === 'increase' ? 'Erhöhen' : job.kind === 'compound' ? 'Compound' : 'Rebalance';
       lines.push(
         h(
           'p',
@@ -217,6 +217,8 @@ export class SolanaPositionsView {
       h(
         'div',
         { class: 'position-ops' },
+        h('button', { type: 'button', class: 'secondary small-button', disabled: busy || !view?.position || view.notOwned, onclick: () => view && this.increaseDialog(view) }, 'Erhöhen'),
+        h('button', { type: 'button', class: 'secondary small-button', disabled: busy || !view?.position || view.notOwned, onclick: () => view && this.decreaseDialog(view) }, 'Verringern'),
         action('Abholen', 'Gebühren und Rewards abholen', (progress) => positions.collect(slot.id, progress)),
         action('Rebalance', 'Jetzt rebalancen', (progress) => positions.rebalanceNow(slot.id, progress), [
           h('p', {}, `Der Bot zieht alles ab, tauscht ins Verhältnis einer neuen Range (±${slot.rangePercent} % um den Preis) und zahlt wieder ein.`),
@@ -366,6 +368,104 @@ export class SolanaPositionsView {
         h('p', { class: 'small' }, `TVL ${money(pool.tvlUsd)}`, pool.apr !== undefined ? ` · APR 24 h ${pool.apr.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : ''),
       ),
       h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool) }, 'Anlegen'),
+    );
+  }
+
+  /** More into the position, with token A, B or both (the bot swaps into the ratio of its range first). */
+  increaseDialog(view: SolanaPositionView): void {
+    const holdingOf = (mint: string) => this.hooks.holdings().find((holding) => holding.mint === (mint === WSOL_MINT ? NATIVE_SOL : mint) && holding.amount > 0n);
+    const sides = [
+      { side: 'A' as const, token: view.tokenA, holding: holdingOf(view.tokenA.mint) },
+      { side: 'B' as const, token: view.tokenB, holding: holdingOf(view.tokenB.mint) },
+    ];
+    if (!sides.some((entry) => entry.holding)) {
+      this.hooks.toast(`Die Solana-Wallet hat weder ${view.tokenA.symbol} noch ${view.tokenB.symbol}. Erst tauschen (Reiter Swap → Solana).`, true);
+      return;
+    }
+    const fields = sides.map((entry) => {
+      const input = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': `Betrag ${entry.token.symbol}`, autocomplete: 'off', disabled: !entry.holding });
+      const max = entry.holding
+        ? h('button', { type: 'button', class: 'link small', onclick: () => void (input.value = String(entry.holding!.uiAmount).replace('.', ',')) }, `Max ${amountText(entry.holding.uiAmount)}`)
+        : h('span', { class: 'small muted' }, 'nicht im Wallet');
+      return { entry, input, row: h('label', { class: 'field' }, h('span', {}, entry.token.symbol), input, max) };
+    });
+    const message = h('p', { class: 'error', role: 'alert' });
+    this.hooks.openDialog(
+      `${view.tokenA.symbol}/${view.tokenB.symbol} erhöhen`,
+      [
+        ...fields.map((field) => field.row),
+        h('p', { class: 'small muted' }, 'Einer der beiden Token genügt: Der Bot tauscht den passenden Teil ins Verhältnis der Range und zahlt in dieselbe Position ein. Was nicht hineinpasst, bleibt im Wallet.'),
+        view.inRange ? null : h('p', { class: 'small warning' }, 'Der Preis liegt außerhalb der Range: Die Position nimmt gerade nur einen der beiden Token.'),
+        message,
+      ],
+      'Erhöhen',
+      () => {
+        const amounts = { A: 0n, B: 0n };
+        try {
+          for (const { entry, input } of fields) {
+            if (!entry.holding || !input.value.trim()) continue;
+            const raw = rawAmount(input.value, entry.holding);
+            if (raw > entry.holding.amount) throw new Error(`So viel ${entry.token.symbol} hat die Wallet nicht.`);
+            amounts[entry.side] = raw;
+          }
+          if (amounts.A <= 0n && amounts.B <= 0n) throw new Error('Bitte einen Betrag eintragen.');
+        } catch (error) {
+          message.textContent = this.hooks.errorText(error);
+          return false;
+        }
+        void this.hooks.runTrade('Solana-Position erhöhen', async (progress) => {
+          await this.hooks.positions.increase(view.slot.id, amounts.A, amounts.B, progress);
+          this.hooks.toast(`Position erhöht: ${this.hooks.positions.label(view.slot)}.`);
+          this.hooks.reloadBalances();
+        });
+        return true;
+      },
+    );
+  }
+
+  /** Takes a share of the liquidity out (with all fees and rewards); 100 % closes the position. */
+  decreaseDialog(view: SolanaPositionView): void {
+    let share = 25;
+    const shares = [10, 25, 50, 75, 100];
+    const note = h('p', { class: 'small muted' });
+    const describe = () => {
+      const part = (amount: bigint) => (amount * BigInt(share)) / 100n;
+      note.textContent =
+        `Etwa ${units(part(view.amountA), view.tokenA.decimals)} ${view.tokenA.symbol} + ${units(part(view.amountB), view.tokenB.decimals)} ${view.tokenB.symbol} kommen ins Wallet, dazu alle offenen Gebühren und Rewards.` +
+        (share === 100 ? ' Die Position wird geschlossen (die Miete kommt zurück), die App vergisst sie.' : '');
+    };
+    const chips = h(
+      'div',
+      { class: 'segmented solana-share-chips', role: 'group', 'aria-label': 'Anteil' },
+      ...shares.map((percent) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: percent === share ? 'active' : '',
+            onclick: (event: Event) => {
+              share = percent;
+              for (const button of chips.querySelectorAll('button')) button.classList.toggle('active', button === event.currentTarget);
+              describe();
+            },
+          },
+          `${percent} %`,
+        ),
+      ),
+    );
+    describe();
+    this.hooks.openDialog(
+      `${view.tokenA.symbol}/${view.tokenB.symbol} verringern`,
+      [h('div', { class: 'field' }, h('span', {}, 'Anteil abziehen'), chips), note],
+      'Abziehen',
+      () => {
+        void this.hooks.runTrade('Solana-Position verringern', async (progress) => {
+          await this.hooks.positions.decrease(view.slot.id, share * 100, progress);
+          this.hooks.toast(share === 100 ? `Position aufgelöst: ${this.hooks.positions.label(view.slot)}.` : `${share} % abgezogen: ${this.hooks.positions.label(view.slot)}.`);
+          this.hooks.reloadBalances();
+        });
+        return true;
+      },
     );
   }
 
