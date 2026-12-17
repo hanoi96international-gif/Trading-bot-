@@ -5,7 +5,7 @@
 // key (poolKeys) and its hook may not change amounts (hookProblem). The fee read there makes the pool finder's APR
 // (volume × fee / liquidity) from DexScreener's live numbers in the app (src/rwa.ts, RWA_POOLS).
 import { Contract, JsonRpcProvider, Network, getAddress, type Provider } from 'ethers';
-import { DEX_IDS, type DexId, dexContracts } from '../src/dexes.ts';
+import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing } from '../src/dexes.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../src/dex-adapter.ts';
 import { UniswapV4, hookProblem } from '../src/uniswap-v4.ts';
 
@@ -26,7 +26,7 @@ export interface CheckedPool {
   dex: DexId;
   /** Fee of a swap for the liquidity providers in millionths, read when the catalog was made. */
   fee: number;
-  /** Tick spacing where the DEX keys its pools by it (Aero, up., Pharaoh, Blackhole). */
+  /** Tick spacing where the DEX keys its pools by it (Aero, up., Pharaoh, Ramses, Blackhole). */
   tickSpacing?: number;
   /** Token addresses in the pool's order (small letters; Uniswap V4: 0x0 for the native coin). */
   tokens: [string, string];
@@ -107,7 +107,7 @@ async function checkV3(pair: ScreenedPair, provider: Provider): Promise<CheckedP
     retry(() => contract.fee()),
     retry(() => adapter.poolKey(pair.address, provider)),
   ]);
-  const keyed = dex === 'aero' || dex === 'up' || dex === 'pharaoh-v3' || dex === 'blackhole-clmm';
+  const keyed = keyedByTickSpacing(dex);
   return {
     chainId: pair.chainId,
     address: pair.address.toLowerCase(),

@@ -108,6 +108,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     targets: [
       { dex: 'aero', keys: [50, 100] },
       { dex: 'uniswap-v3', keys: [500, 3000], other: '0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec' },
+      // Ramses V3: no quoter on the chain (the app's own in eth_call); USDG/SPY CL1, its largest pool (December 2026)
+      { dex: 'ramses-v3', keys: [1], other: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c' },
     ],
     // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
     swaps: [{ token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' }],

@@ -23,6 +23,7 @@ import {
   CAMELOT_V3_ADAPTER,
   PANCAKE_V3_ADAPTER,
   PHARAOH_V3_ADAPTER,
+  RAMSES_V3_ADAPTER,
   QUICKSWAP_V3_ADAPTER,
   THENA_ADAPTER,
   UNISWAP_V3_ADAPTER,
@@ -33,6 +34,7 @@ import {
 import { BOT_DEX_IDS, dexChainIds, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { keyLabel } from '../src/app/trader.ts';
 import { botDex, findPool, poolKeyOf } from '../src/pools.ts';
+import { SWAP_QUOTER_ADDRESS, SWAP_QUOTER_CODE } from '../src/swap-quoter.ts';
 
 const A = '0x00000000000000000000000000000000000000a1';
 const B = '0x00000000000000000000000000000000000000b2';
@@ -323,6 +325,53 @@ test('Pharaoh V3: tick spacing as key, mint without start price, Aero-style swap
   assert.ok(findPool(one as never, { dex: 'pharaoh-v3', chainId: '43114', tokens: [B, A], tickSpacing: 10 }));
   const two = [...one, { bot: 'pharaoh-v3', chainId: '43114', tokens: [A, B], fee: 100 }];
   assert.equal(findPool(two as never, { dex: 'pharaoh-v3', chainId: '43114', tokens: [A, B], tickSpacing: 10 }), undefined);
+});
+
+test('Ramses V3 (Robinhood Chain): Pharaoh without rewards, quotes by the own quoter placed in eth_call', async () => {
+  assert.equal(dexAdapter('ramses-v3'), RAMSES_V3_ADAPTER);
+  assert.ok(BOT_DEX_IDS.includes('ramses-v3'));
+  assert.deepEqual(dexChainIds('ramses-v3'), ['4663']);
+  assert.ok(keyedByTickSpacing('ramses-v3') && !onePoolPerPair('ramses-v3') && RAMSES_V3_ADAPTER.dynamicFee && !RAMSES_V3_ADAPTER.gauges);
+  assert.equal(RAMSES_V3_ADAPTER.positionRewards, undefined, 'its voter is 0: no rewards');
+  assert.equal(dexInfo('ramses-v3').positionRewards, undefined);
+  assert.equal(keyLabel('ramses-v3', 1), 'CL1');
+  const contracts = dexContracts('ramses-v3', '4663')!;
+  assert.equal(contracts.quoter, SWAP_QUOTER_ADDRESS);
+  // mint and swap as at Pharaoh (selectors seen in the deployed position manager and router)
+  assert.equal(RAMSES_V3_ADAPTER.mintData, PHARAOH_V3_ADAPTER.mintData);
+  assert.equal(RAMSES_V3_ADAPTER.swapData, PHARAOH_V3_ADAPTER.swapData);
+  // the code has the quote and the callback of a Uniswap V3 pool
+  assert.ok(SWAP_QUOTER_CODE.includes(new Interface(['function quote(address,bool,uint256)']).getFunction('quote')!.selector.slice(2)));
+  assert.ok(SWAP_QUOTER_CODE.includes('fa461e33'), 'uniswapV3SwapCallback');
+
+  // the quote: one eth_call with the code at the quoter's address, direction from the token order
+  const POOL = '0x9896AF2F6fED9939aCc87637b973b6484E6619D8';
+  const USDG = '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168';
+  const GLD = '0xC9a981FEE1F9DEc688bb123ccDeCc63D0deBFC4e';
+  const iface = new Interface(['function quote(address pool, bool zeroForOne, uint256 amountIn) returns (uint256 amountOut, uint160 sqrtPriceX96After)']);
+  const calls: unknown[][] = [];
+  const runner = {
+    send: async (method: string, params: unknown[]) => {
+      assert.equal(method, 'eth_call');
+      calls.push(params);
+      return iface.encodeFunctionResult('quote', [296434617886994100n, 4314292578080784263107485215637844n]);
+    },
+  };
+  const quoter = new Contract(contracts.quoter, [], runner as never);
+  const result = await RAMSES_V3_ADAPTER.quote(quoter, { pool: POOL, tokenIn: USDG, tokenOut: GLD, key: 1, amountIn: 100_000_000n }, ME);
+  assert.deepEqual(result, { amountOut: 296434617886994100n, sqrtPriceX96After: 4314292578080784263107485215637844n });
+  const [tx, block, override] = calls[0] as [{ to: string; from: string; data: string }, string, Record<string, { code: string }>];
+  assert.equal(tx.to, SWAP_QUOTER_ADDRESS);
+  assert.equal(tx.from, ME);
+  assert.equal(block, 'latest');
+  assert.equal(override[SWAP_QUOTER_ADDRESS]!.code, SWAP_QUOTER_CODE);
+  const args = iface.decodeFunctionData('quote', tx.data);
+  assert.equal(args[0], POOL);
+  assert.equal(args[1], true, 'USDG is token0: zero for one');
+  assert.equal(args[2], 100_000_000n);
+  // a signer's provider answers too
+  await RAMSES_V3_ADAPTER.quote(new Contract(contracts.quoter, [], { provider: runner } as never), { pool: POOL, tokenIn: GLD, tokenOut: USDG, key: 1, amountIn: 1n }, ME);
+  assert.equal(iface.decodeFunctionData('quote', (calls[1]![0] as { data: string }).data)[1], false);
 });
 
 test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quote with the deployer', async () => {

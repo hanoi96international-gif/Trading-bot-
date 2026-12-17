@@ -337,6 +337,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'camelot-v3': 'camelot-v3',
   'quickswap-v3': 'quickswap-v3',
   'pharaoh-v3': 'pharaoh-v3',
+  'ramses-v3': 'ramses-v3',
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
   up: 'up',
@@ -816,7 +817,7 @@ function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]):
 
 /** The finder's entry of a pool: same chain, DEX, token pair and fee tier or tick spacing. */
 export function findPool(pools: readonly FinderPool[], ref: PoolRef): FinderPool | undefined {
-  if (ref.dex === 'pharaoh-v3') {
+  if (ref.dex === 'pharaoh-v3' || ref.dex === 'ramses-v3') {
     // DefiLlama names only the (dynamic) fee of a Pharaoh pool, not its tick spacing: only a pair with one pool there
     // is surely the position's own
     const same = pools.filter((pool) => pool.bot === ref.dex && samePair(pool, ref.chainId, ref.tokens));

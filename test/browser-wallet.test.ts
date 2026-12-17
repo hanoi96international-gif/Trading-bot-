@@ -202,6 +202,9 @@ test('app.uniswap.org gets the wallet too; a sign-in counts for the site that as
   assert.equal(isWalletOrigin('http://pancake.xyz'), false);
   assert.equal(isWalletOrigin('https://www.phar.gg'), true);
   assert.equal(isWalletOrigin('https://phar.gg'), true);
+  assert.equal(isWalletOrigin('https://www.ramses.xyz'), true);
+  assert.equal(isWalletOrigin('https://ramses.xyz'), true);
+  assert.equal(isWalletOrigin('https://ramses.xyz.evil.com'), false);
   assert.equal(isWalletOrigin('https://phar.gg.evil.com'), false);
   assert.equal(isWalletOrigin('http://www.phar.gg'), false);
   // Blackhole (its app runs on blackhole.xyz itself) and Thena (www.thena.fi leads to thena.fi)

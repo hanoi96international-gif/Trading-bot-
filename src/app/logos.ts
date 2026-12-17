@@ -157,6 +157,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('quickswap')) return DEX_EXTRA_LOGOS['quickswap-v3'];
   if (lower.startsWith('camelot')) return DEX_EXTRA_LOGOS['camelot-v3'];
   if (lower.startsWith('pharaoh')) return DEX_EXTRA_LOGOS['pharaoh-v3'];
+  // Ramses: DefiLlama's protocol of its CL pools (the phone's logo service fetches it)
+  if (lower.startsWith('ramses')) return protocolLogoUrl('ramses-cl-v2');
   if (lower.startsWith('blackhole')) return DEX_EXTRA_LOGOS['blackhole-clmm'];
   if (lower.startsWith('thena')) return DEX_EXTRA_LOGOS['thena-integral'];
   // up. (Robinhood Chain): DefiLlama's protocol "up"

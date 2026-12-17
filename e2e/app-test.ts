@@ -13,6 +13,7 @@ import {
   Interface,
   JsonRpcProvider,
   MaxUint256,
+  Mnemonic,
   type Signer,
   Wallet,
   formatUnits,
@@ -22,6 +23,21 @@ import {
   verifyMessage,
 } from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
+import { unpackKeys } from '../src/app/vault-secret.ts';
+import { encodeBase64 } from '../src/solana/base.ts';
+import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic } from '../src/solana/keys.ts';
+import {
+  TOKEN_PROGRAM,
+  USDC_MINT,
+  WSOL_MINT,
+  associatedTokenAddress,
+  createAssociatedTokenAccountIdempotent,
+  setComputeUnitLimit,
+  setComputeUnitPrice,
+} from '../src/solana/programs.ts';
+import { SOLANA_RPCS } from '../src/solana/rpc.ts';
+import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
+import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WEB = join(ROOT, 'dist', 'web');
@@ -470,7 +486,21 @@ await context.route(`${AERO}/**`, (route: any) =>
 );
 // reads of the app: batched through Multicall3 (aggregate3) or alone
 const rpcCalls = { batched: 0, inBatches: 0, alone: 0 };
+// Solana: a small chain in memory (see solana-mock.ts); the seed phrase's account 3 (Phantom's path) has 2 SOL
+const SOL_PAIR = solanaFromMnemonic(Mnemonic.fromPhrase(SEED), 2);
+const SOL_PRICE = 150;
+/** PAX Gold on Solana (the ETF tab buys it there). */
+const PAXG_SOL = '5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW';
+const solana = new SolanaMock();
+solana.addMint(USDC_MINT, 6);
+solana.addMint(WSOL_MINT, 9);
+solana.addMint(PAXG_SOL, 8);
+solana.setLamports(SOL_PAIR.address, 2_000_000_000n);
+/** The pool the mock swap of "Jupiter" pays the SOL into. */
+const SOL_POOL = newSolanaKeypair().address;
+solana.setLamports(SOL_POOL, 1_000_000_000_000n);
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
+  if (SOLANA_RPCS.includes(url)) return { status: 200, body: solana.handle(body) };
   try {
     const request = JSON.parse(body) as { method?: string; params?: [{ to?: string; data?: string }] };
     if (request.method === 'eth_call') {
@@ -518,6 +548,72 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       .replaceAll(RELAY_USER, bot.address.slice(2).toLowerCase())
       .replaceAll(RELAY_USDC, usdcAddress.slice(2).toLowerCase());
   const { pathname } = new URL(url);
+  if (url.startsWith('https://lite-api.jup.ag/')) {
+    // Jupiter: token list, quotes and the swap transaction (paid into the mock pool, see solana-mock.ts)
+    const params = new URL(url).searchParams;
+    if (pathname === '/tokens/v2/search') {
+      const terms = (params.get('query') ?? '').toLowerCase().split(',');
+      const list = [
+        { id: WSOL_MINT, symbol: 'SOL', name: 'Wrapped SOL', decimals: 9, tokenProgram: TOKEN_PROGRAM, usdPrice: SOL_PRICE, isVerified: true },
+        { id: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 1, isVerified: true },
+        { id: PAXG_SOL, symbol: 'PAXG', name: 'Paxos Gold', decimals: 8, tokenProgram: TOKEN_PROGRAM, usdPrice: 3600, isVerified: true },
+      ].filter((token) => terms.some((term) => term === token.id.toLowerCase() || term === token.symbol.toLowerCase()));
+      return { status: 200, body: JSON.stringify(list) };
+    }
+    if (pathname === '/swap/v1/quote') {
+      if (params.get('inputMint') !== WSOL_MINT || params.get('outputMint') !== USDC_MINT) return { status: 400, body: '{"error":"Could not find any route"}' };
+      const amount = BigInt(params.get('amount')!);
+      const out = (amount * BigInt(SOL_PRICE)) / 1000n;
+      const minimum = (out * (10_000n - BigInt(params.get('slippageBps')!))) / 10_000n;
+      return {
+        status: 200,
+        body: JSON.stringify({
+          inputMint: WSOL_MINT,
+          inAmount: amount.toString(),
+          outputMint: USDC_MINT,
+          outAmount: out.toString(),
+          otherAmountThreshold: minimum.toString(),
+          swapMode: 'ExactIn',
+          slippageBps: Number(params.get('slippageBps')),
+          priceImpactPct: '0.0001',
+          routePlan: [{ swapInfo: { ammKey: SOL_POOL, label: 'Orca Whirlpool', inputMint: WSOL_MINT, outputMint: USDC_MINT, inAmount: amount.toString(), outAmount: out.toString() }, percent: 100 }],
+        }),
+      };
+    }
+    if (pathname === '/swap/v1/swap') {
+      const request = JSON.parse(body) as { quoteResponse: { inAmount: string; outAmount: string }; userPublicKey: string };
+      const user = request.userPublicKey;
+      const blockhash = JSON.parse(solana.handle(JSON.stringify({ id: 0, method: 'getLatestBlockhash', params: [] }))).result.value;
+      const message = compileLegacyMessage(
+        user,
+        [
+          setComputeUnitLimit(150_000),
+          setComputeUnitPrice(10_000n),
+          createAssociatedTokenAccountIdempotent(user, user, USDC_MINT, TOKEN_PROGRAM),
+          {
+            programId: MOCK_JUPITER_PROGRAM,
+            keys: [
+              { pubkey: user, isSigner: true, isWritable: true },
+              { pubkey: SOL_POOL, isSigner: false, isWritable: true },
+              { pubkey: associatedTokenAddress(user, USDC_MINT, TOKEN_PROGRAM), isSigner: false, isWritable: true },
+              { pubkey: USDC_MINT, isSigner: false, isWritable: false },
+            ],
+            data: mockSwapData(BigInt(request.quoteResponse.inAmount), BigInt(request.quoteResponse.outAmount)),
+          },
+        ],
+        blockhash.blockhash,
+      );
+      return { status: 200, body: JSON.stringify({ swapTransaction: encodeBase64(unsignedTransaction(message)), lastValidBlockHeight: blockhash.lastValidBlockHeight }) };
+    }
+    return { status: 404, body: '{"error":"not found"}' };
+  }
+  if (url.startsWith('https://transaction-v1.raydium.io/')) {
+    // Raydium's router has no way for this pair (the app shows it among the failed sources)
+    return { status: 200, body: JSON.stringify({ id: 'test', success: false, version: 'V1', msg: 'ROUTE_NOT_FOUND' }) };
+  }
+  if (url.startsWith('https://api.relay.link/quote/v2') && body.includes('"originChainId":792703809')) {
+    return { status: 400, body: '{"message":"No routes found","errorCode":"NO_SWAP_ROUTES_FOUND"}' };
+  }
   if (url.startsWith('https://api.relay.link/')) {
     if (pathname === '/chains') return { status: 200, body: fixture('relay-chains.json') };
     if (pathname === '/currencies/v2') return { status: 200, body: '[]' };
@@ -656,11 +752,11 @@ await accountRow.locator('input').check();
 await page.getByRole('button', { name: 'Speichern und weiter' }).click();
 await page.getByText('Bot im Hintergrund').waitFor();
 let saved = await storage();
-assert.equal(saved.__tresor, KEYS[2], 'nur der Schlüssel des gewählten Kontos im Tresor');
+assert.deepEqual(unpackKeys(saved.__tresor!), { evm: KEYS[2], solana: exportPrivateKey(SOL_PAIR) }, 'nur die Schlüssel des gewählten Kontos im Tresor (EVM und Solana)');
 assert.ok(!JSON.stringify(saved).includes('junk'), 'Seed-Phrase darf nirgends gespeichert sein');
 assert.equal(await page.evaluate(() => (window as any).__secure), false);
 assert.ok((await text()).includes('noch keine Position'));
-ok('Einrichtung über Seed-Phrase: Konto 3 gewählt, nur dessen Schlüssel gespeichert, Seed-Phrase nicht');
+ok('Einrichtung über Seed-Phrase: Konto 3 gewählt, nur dessen Schlüssel gespeichert (EVM und Solana wie Phantom), Seed-Phrase nicht');
 
 // the local chain stands in for Base: its RPC URL goes into the network settings
 await gotoTab('Einstellungen');
@@ -1035,7 +1131,7 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 12, 'zehn DEX-Seiten, DefiLlama und LlamaSwap');
+  assert.equal(await sites.locator('button.browser-site').count(), 13, 'elf DEX-Seiten, DefiLlama und LlamaSwap');
   for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
@@ -1053,7 +1149,7 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 11, 'alle DEXe als Kacheln');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 12, 'alle DEXe als Kacheln (mit Ramses V3)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 await shot('22-dexe');
@@ -2387,6 +2483,82 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   await missing.getByRole('button', { name: 'Anderen Token tauschen' }).click();
   await page.locator('.swap-card select[aria-label="Von"]').waitFor();
   ok('ETF kaufen: Swap mit dem Token als Ziel, ohne Guthaben auf der Chain der Weg über die Bridge');
+  await gotoTab('Pools');
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
+}
+
+// ================================================================== solana
+console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF auf Solana kaufen ===');
+{
+  await gotoTab('Übersicht');
+  const solCard = page.locator('section.solana-card');
+  const solTotal = async () => solCard.locator('.solana-total').innerText();
+  // the seed phrase's account 3 on Solana (Phantom's path), 2 SOL at 150 $
+  await until('Solana-Guthaben', async () => /^300,00\s\$$/.test(await solTotal()), 60);
+  await solCard.getByRole('button', { name: 'Solana-Adresse kopieren' }).click();
+  assert.equal(await page.evaluate(() => (window as any).__copied), SOL_PAIR.address, 'Adresse wie in Phantom (Konto 3)');
+  assert.match(await page.locator('section.wallet-card .wallet-split').innerText(), /Solana\s+300,00\s\$/, 'Solana im Gesamtguthaben');
+  await shot('39-solana-wallet');
+
+  // send: refused to the own address, then 0,25 SOL to another wallet, signed by the app and checked by the node
+  const RECIPIENT = newSolanaKeypair().address;
+  await solCard.locator('.quick-actions').getByRole('button', { name: 'Senden' }).click();
+  const dialog = page.locator('.dialog');
+  await dialog.getByLabel('Empfänger').fill(SOL_PAIR.address);
+  await dialog.getByLabel('Betrag', { exact: true }).fill('0,25');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await dialog.getByText('Das ist die eigene Adresse').waitFor();
+  await dialog.getByLabel('Empfänger').fill(RECIPIENT);
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await page.getByRole('dialog', { name: 'Senden bestätigen' }).waitFor();
+  const sendText = await dialog.innerText();
+  assert.ok(sendText.includes('0,25 SOL') && sendText.includes(RECIPIENT) && /Gebühr 0,0000\d+ SOL/.test(sendText), sendText);
+  await dialog.getByRole('button', { name: 'Senden', exact: true }).click();
+  await until('SOL angekommen', async () => solana.lamports(RECIPIENT) === 250_000_000n, 60);
+  const sendFee = 1_750_000_000n - solana.lamports(SOL_PAIR.address);
+  assert.ok(sendFee >= 5_000n && sendFee < 50_000n, `Gebühr ${sendFee} Lamports`);
+  assert.equal(((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === 'Senden auf Solana').length, 1, 'Senden mit Fingerabdruck/PIN');
+  await until('Guthaben nach dem Senden', async () => /^262,[45]\d\s\$$/.test(await solTotal()), 60);
+  ok(`Solana: Wallet aus der Seed-Phrase wie Phantom, Guthaben im Gesamtguthaben, 0,25 SOL gesendet (simuliert, signiert, bestätigt; Gebühr ${sendFee} Lamports)`);
+
+  // swap SOL -> USDC: all sources asked, Raydium and Relay without a way, Jupiter's transaction checked by simulation
+  await solCard.locator('.quick-actions').getByRole('button', { name: 'Tauschen' }).click();
+  await page.locator('.swap-modes').getByRole('button', { name: 'Solana' }).waitFor();
+  const swap = page.locator('section.solana-swap');
+  await swap.getByLabel('Zu').waitFor();
+  assert.equal(await swap.getByLabel('Von').inputValue(), '11111111111111111111111111111111', 'zahlt mit SOL');
+  await swap.getByLabel('Zu').selectOption(USDC_MINT);
+  await swap.getByLabel('Betrag', { exact: true }).fill('0,5');
+  await swap.getByRole('button', { name: 'Angebote holen' }).click();
+  const plan = swap.locator('.solana-plan');
+  await plan.waitFor({ timeout: 30_000 });
+  const planText = await plan.innerText();
+  assert.ok(planText.includes('75 USDC') && planText.includes('Jupiter') && planText.includes('Orca Whirlpool'), planText);
+  assert.equal(await plan.locator('tr.swap-quote.failed').count(), 2, 'Raydium und Relay ohne Weg');
+  assert.ok(planText.includes('ROUTE_NOT_FOUND') && planText.includes('No routes found'), planText);
+  await shot('40-solana-tauschen');
+  await plan.getByRole('button', { name: 'Tauschen über Jupiter' }).click();
+  await page.getByRole('dialog', { name: 'Tauschen auf Solana' }).getByRole('button', { name: 'Tauschen', exact: true }).click();
+  await until('USDC auf Solana', async () => solana.tokenBalance(SOL_PAIR.address, USDC_MINT) === 75_000_000n, 60);
+  const swapCost = 1_250_000_000n - solana.lamports(SOL_PAIR.address);
+  // fee and the new token account (rent)
+  assert.ok(swapCost > 2_039_280n && swapCost < 2_100_000n, `Kosten ${swapCost} Lamports`);
+  assert.equal(solana.landed.length, 2, 'zwei Transaktionen auf Solana');
+  await gotoTab('Übersicht');
+  await until('USDC auf der Solana-Karte', async () => (await solCard.locator('.solana-token', { hasText: 'USDC' }).count()) === 1, 60);
+  assert.match(await solCard.locator('.solana-token', { hasText: 'USDC' }).innerText(), /75,00\s\$/);
+  ok('Solana-Tausch: Jupiter, Raydium und Relay gefragt, Jupiters Transaktion vor dem Signieren geprüft und simuliert, 0,5 SOL → 75 USDC');
+
+  // the ETF tab buys PAXG on Solana: the swap opens in the Solana mode with PAXG as the target
+  await gotoTab('Pools');
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
+  const paxgCard = page.locator('ol.etf-list > li.etf').first();
+  await paxgCard.getByRole('button', { name: 'PAXG auf Solana kaufen' }).click();
+  await swap.getByLabel('Zu').waitFor();
+  assert.equal(await page.locator('nav.tabbar [aria-selected="true"]').getAttribute('aria-label'), 'Swap');
+  assert.equal(await swap.getByLabel('Zu').inputValue(), PAXG_SOL, 'PAXG auf Solana als Ziel');
+  ok('ETF auf Solana kaufen: der Swap öffnet sich im Modus Solana mit dem Token als Ziel');
+  await page.locator('.swap-modes').getByRole('button', { name: 'Tauschen', exact: true }).click();
   await gotoTab('Pools');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
 }

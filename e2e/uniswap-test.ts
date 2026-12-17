@@ -18,6 +18,7 @@ import { fileDocument } from '../src/files.ts';
 import type { Notifier } from '../src/notify.ts';
 import { Rebalancer } from '../src/rebalancer.ts';
 import { type BotState, StateStore } from '../src/state.ts';
+import { quoteWithCode } from '../src/swap-quoter.ts';
 import { KEYS, TestWallet, deploy } from './deploy.ts';
 
 const BOT = fileURLToPath(new URL('..', import.meta.url));
@@ -316,6 +317,23 @@ function ok(message: string): void {
   const start = await tick();
   const [lower, upper] = [Math.floor((start - 30_000) / SPACING) * SPACING, Math.floor((start + 30_000) / SPACING) * SPACING];
   await mintPosition(lp, lower, upper, amounts('2000', '6000000'));
+}
+
+// ================================================================== the app's own quoter (Ramses V3) against QuoterV2
+if (!PANCAKE_DEX) {
+  // the code of src/swap-quoter.ts placed in eth_call (a state override) quotes like the DEX's QuoterV2: same
+  // amount out and price after, in both directions (PancakeSwap's pools call another callback)
+  const quoterV2 = new Contract(quoterAddress, ['function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96)) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)'], provider);
+  for (const [tokenIn, tokenOut, amount] of [
+    [wethAddress, await usdcToken.getAddress(), weth('3')],
+    [await usdcToken.getAddress(), wethAddress, usdc('25000')],
+  ] as const) {
+    const expected = await quoterV2.quoteExactInputSingle.staticCall({ tokenIn, tokenOut, amountIn: amount, fee: FEE, sqrtPriceLimitX96: 0n });
+    const own = await quoteWithCode(provider, poolAddress, BigInt(tokenIn) < BigInt(tokenOut), amount, lp.address);
+    assert.equal(own.amountOut, expected.amountOut as bigint, 'Betrag wie QuoterV2');
+    assert.equal(own.sqrtPriceX96After, expected.sqrtPriceX96After as bigint, 'Preis danach wie QuoterV2');
+  }
+  ok(`Eigener Quoter (State-Override, für Ramses V3) rechnet wie der QuoterV2 von ${DEX_NAME}: Betrag und Preis danach, beide Richtungen`);
 }
 
 // ================================================================== U1: rebalance with the real start command

@@ -40,6 +40,7 @@ import {
   V4_POSITION_MANAGER_ABI,
   V4_QUOTER_ABI,
 } from './abis.ts';
+import { type RawCaller, quoteWithCode } from './swap-quoter.ts';
 import { isDefinite } from './apr.ts';
 import type { DexId } from './dexes.ts';
 import { marginalPriceAfter, MARGINAL_PART, priceAfter } from './uniswap-v4.ts';
@@ -540,6 +541,27 @@ export const PHARAOH_V3_ADAPTER: DexAdapter = {
   },
 };
 
+/** The provider behind a contract's runner, for a raw call (a signer's provider, or the provider itself). */
+function rawCaller(contract: Contract): RawCaller {
+  const runner = contract.runner as (Partial<RawCaller> & { provider?: Partial<RawCaller> | null }) | null;
+  const caller = typeof runner?.send === 'function' ? runner : runner?.provider;
+  if (!caller || typeof caller.send !== 'function') throw new Error('Kein RPC für den Quoter.');
+  return caller as RawCaller;
+}
+
+/**
+ * Ramses V3 (ramses.xyz, Robinhood Chain): Pharaoh's code without rewards (its voter is 0). It has no quoter on the
+ * chain: the quote runs the code of src/swap-quoter.ts at an empty address inside eth_call.
+ */
+export const RAMSES_V3_ADAPTER: DexAdapter = {
+  ...PHARAOH_V3_ADAPTER,
+  id: 'ramses-v3',
+  name: 'Ramses V3',
+  positionRewards: undefined,
+  quote: async (quoter, input, from) =>
+    quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from),
+};
+
 const integralNpm = new Interface(INTEGRAL_POSITION_MANAGER_ABI);
 const integralRouter = new Interface(INTEGRAL_ROUTER_ABI);
 
@@ -745,6 +767,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return CAMELOT_V3_ADAPTER;
     case 'pharaoh-v3':
       return PHARAOH_V3_ADAPTER;
+    case 'ramses-v3':
+      return RAMSES_V3_ADAPTER;
     case 'blackhole-clmm':
       return BLACKHOLE_ADAPTER;
     case 'thena-integral':

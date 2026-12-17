@@ -22,9 +22,14 @@
 // contracts (December 2026): position manager, SwapRouter and QuoterV2 report the same factory and pool deployer.
 // up. (up33.io, Robinhood Chain) is a fork of the first Aerodrome Slipstream: pools keyed by tick spacing, classic
 // gauges that pay UP at a fixed rate (rewardRate, periodFinish) without a minimum stake time; its contracts were
-// found from the deployer's nonces and checked on-chain (December 2026): all report the same factory.
+// found from the deployer's nonces and checked on-chain (December 2026): all report the same factory. Ramses V3
+// (ramses.xyz, Robinhood Chain) is Pharaoh's code (github.com/RamsesExchange/ramses-v3-contracts): position manager
+// 0x2eBd…6590 and SwapRouter 0xFCBB…D2Ae report the pool deployer 0x4b37…Dca9, whose factory 0xE0c4…54A8 knows the
+// pools (their addresses follow the source's init code hash); its voter is 0, so no rewards. It has no quoter on the
+// chain: quotes run the code of src/swap-quoter.ts in eth_call (December 2026).
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
+import { SWAP_QUOTER_ADDRESS } from './swap-quoter.ts';
 
 export type DexId =
   | 'aero'
@@ -37,7 +42,8 @@ export type DexId =
   | 'pharaoh-v3'
   | 'blackhole-clmm'
   | 'thena-integral'
-  | 'up';
+  | 'up'
+  | 'ramses-v3';
 
 export const DEX_IDS: readonly DexId[] = [
   'aero',
@@ -51,6 +57,7 @@ export const DEX_IDS: readonly DexId[] = [
   'blackhole-clmm',
   'thena-integral',
   'up',
+  'ramses-v3',
 ];
 
 /**
@@ -345,6 +352,21 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  'ramses-v3': {
+    id: 'ramses-v3',
+    name: 'Ramses V3',
+    url: 'https://www.ramses.xyz',
+    gauges: false,
+    chains: {
+      // pool deployer 0x4b37…Dca9 (factory 0xE0c4…54A8, voter 0), WETH9 0x0Bd7…AcAD73; the quoter is code the app
+      // places in eth_call (src/swap-quoter.ts)
+      '4663': {
+        positionManager: '0x2eBd7B85a4E08D5B508b04BA147976C94afE6590',
+        swapRouter: '0xFCBBe2Af83F94e7E2a9C35a535B3A04719aFD2Ae',
+        quoter: SWAP_QUOTER_ADDRESS,
+      },
+    },
+  },
   'blackhole-clmm': {
     id: 'blackhole-clmm',
     name: 'Blackhole',
@@ -388,9 +410,9 @@ export function onePoolPerPair(id: DexId | undefined): boolean {
   return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral';
 }
 
-/** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh, Blackhole), not by fee tier. */
+/** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh, Ramses, Blackhole), not by fee tier. */
 export function keyedByTickSpacing(id: DexId | undefined): boolean {
-  return (id ?? 'aero') === 'aero' || id === 'up' || id === 'pharaoh-v3' || id === 'blackhole-clmm';
+  return (id ?? 'aero') === 'aero' || id === 'up' || id === 'pharaoh-v3' || id === 'ramses-v3' || id === 'blackhole-clmm';
 }
 
 /** Staking is Algebra farming (Blackhole, Thena): the position stays in the wallet, see src/algebra-farming.ts. */

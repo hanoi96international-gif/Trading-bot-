@@ -96,6 +96,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'quickswap-v3',
     'camelot-v3',
     'pharaoh-v3',
+    'ramses-v3',
     'blackhole-clmm',
     'thena-integral',
     'up',

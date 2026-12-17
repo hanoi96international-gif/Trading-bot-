@@ -550,6 +550,7 @@ const DEX_PROJECTS: Record<DexId, string> = {
   'quickswap-v3': 'quickswap-v3',
   'camelot-v3': 'camelot-v3',
   'pharaoh-v3': 'pharaoh-v3',
+  'ramses-v3': 'ramses-v3',
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
   up: 'up',
@@ -657,7 +658,7 @@ function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): Fin
   if (onePoolPerPair(pool.bot)) return candidates.length === 1 ? candidates[0] : undefined;
   // pools read from the chain know their tick spacing, DefiLlama names it ("CL100 - dynamic fee")
   if (pool.bot === 'aero' && pool.tickSpacing !== undefined) return candidates.find((candidate) => candidate.tickSpacing === pool.tickSpacing);
-  if (pool.fee === undefined || pool.bot === 'aero' || pool.bot === 'pharaoh-v3') return undefined;
+  if (pool.fee === undefined || pool.bot === 'aero' || pool.bot === 'pharaoh-v3' || pool.bot === 'ramses-v3') return undefined;
   if (pool.bot === 'uniswap-v4') {
     let best: FinderPool | undefined;
     for (const candidate of candidates) {

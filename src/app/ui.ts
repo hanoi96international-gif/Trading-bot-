@@ -1431,7 +1431,7 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
-            'Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral (Pools mit Farm) auf den Chains der App. Gebühren ' +
+            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM und Thena Integral (Pools mit Farm) auf den Chains der App. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
             'solange der Preis in ihrer Range ist.',
         ),
@@ -3409,6 +3409,8 @@ export class AppUi {
         return ['Gebühren', 'Dynamische Gebühr', 'Algebra'];
       case 'pharaoh-v3':
         return ['PHAR-Rewards ohne Staken', 'Gebühren', 'Dynamische Gebühr', 'Pools nach Tick-Spacing'];
+      case 'ramses-v3':
+        return ['Gebühren', 'Kein Gauge', 'Dynamische Gebühr', 'Pools nach Tick-Spacing'];
       case 'blackhole-clmm':
       case 'thena-integral':
         return [`${info.farming ?? 'Reward'}-Rewards in der Farm`, 'Gebühren an die Voter', 'Dynamische Gebühr', 'Algebra Integral'];
@@ -3436,6 +3438,8 @@ export class AppUi {
         return `Kein Gauge: ${info.name}-Positionen verdienen Handelsgebühren. ${info.name} läuft auf Algebra: ein Pool je Paar mit wechselnder Gebühr, die sich nach der Schwankung richtet. Farming-Belohnungen (Incentives) holt der Bot nicht ab.`;
       case 'pharaoh-v3':
         return 'Pharaoh läuft auf Ramses V3: Pools nach Tick-Spacing wie bei Aero, Gebühr wechselt. Den Großteil des Ertrags zahlt das Gauge als PHAR direkt an die Position, ohne Staken. Der Bot holt die PHAR bei jedem Rebalance und Compound ab und zahlt sie getauscht wieder ein. Andere Rewards des Gauges (z. B. xPHAR) holst du auf phar.gg.';
+      case 'ramses-v3':
+        return 'Ramses V3 auf der Robinhood Chain (ramses.xyz) ist derselbe Code wie Pharaoh: Pools nach Tick-Spacing, Gebühr wechselt. Rewards gibt es dort noch nicht, Ramses-Positionen verdienen Handelsgebühren. Ramses hat auf der Robinhood Chain keinen Quoter; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (eigener kleiner Quoter, nur in der Simulation, nie auf der Chain).';
       case 'blackhole-clmm':
         return 'Blackhole läuft auf Algebra Integral: Pools nach Tick-Spacing (CL1, CL50, CL200), Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter, die Position verdient nur in der Farm: BLACK-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die BLACK ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm.';
       case 'thena-integral':

@@ -50,7 +50,8 @@ import java.util.Set;
 
 /**
  * The app's browser for aero.xyz, app.uniswap.org, PancakeSwap (pancake.xyz, before pancakeswap.finance),
- * www.sushi.com, quickswap.exchange, app.camelot.exchange, www.phar.gg, blackhole.xyz, thena.fi, up33.io and DefiLlama
+ * www.sushi.com, quickswap.exchange, app.camelot.exchange, www.phar.gg, www.ramses.xyz, blackhole.xyz, thena.fi, up33.io
+ * and DefiLlama
  * (defillama.com, swap.defillama.com), drawn over the app. Pages of these sites get a wallet provider (inpage.js) that
  * passes their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn
  * here, outside of the web page. Other sites open in the phone's browser and get no wallet. Main thread only.
@@ -63,7 +64,7 @@ final class BrowserPane {
                     "https://aero.xyz", "https://*.aero.xyz", "https://app.uniswap.org", "https://pancakeswap.finance",
                     "https://pancake.xyz", "https://www.pancake.xyz",
                     "https://www.sushi.com", "https://quickswap.exchange", "https://app.camelot.exchange",
-                    "https://www.phar.gg", "https://phar.gg", "https://blackhole.xyz", "https://www.blackhole.xyz",
+                    "https://www.phar.gg", "https://phar.gg", "https://www.ramses.xyz", "https://ramses.xyz", "https://blackhole.xyz", "https://www.blackhole.xyz",
                     "https://thena.fi", "https://www.thena.fi", "https://up33.io", "https://www.up33.io",
                     "https://app.up33.io", "https://up33.xyz", "https://www.up33.xyz", "https://defillama.com",
                     "https://swap.defillama.com")));
@@ -106,6 +107,7 @@ final class BrowserPane {
             {"QuickSwap", "https://quickswap.exchange"},
             {"Camelot", "https://app.camelot.exchange"},
             {"Pharaoh", "https://www.phar.gg"},
+            {"Ramses", "https://www.ramses.xyz"},
             {"Blackhole", "https://blackhole.xyz"},
             {"Thena", "https://thena.fi"},
             {"up.", "https://www.up33.io"},
@@ -123,6 +125,7 @@ final class BrowserPane {
                 || host.equals("pancakeswap.finance") || host.equals("pancake.xyz") || host.equals("www.pancake.xyz")
                 || host.equals("www.sushi.com") || host.equals("quickswap.exchange")
                 || host.equals("app.camelot.exchange") || host.equals("www.phar.gg") || host.equals("phar.gg")
+                || host.equals("www.ramses.xyz") || host.equals("ramses.xyz")
                 || host.equals("blackhole.xyz") || host.equals("www.blackhole.xyz") || host.equals("thena.fi")
                 || host.equals("www.thena.fi") || host.equals("up33.io") || host.equals("www.up33.io")
                 || host.equals("app.up33.io") || host.equals("up33.xyz") || host.equals("www.up33.xyz")
