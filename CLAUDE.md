@@ -29,11 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 abends, released ist 1.21.1)
+## Stand und offene Punkte (17.12.2026 nachts, released ist 1.21.1; Solana-Positionen halb fertig auf dem Branch)
 
 ### Als Nächstes (Reihenfolge)
 
-1. **Solana-Positionen** (letzte Stufe des Solana-Plans, mit dem Nutzer klären): Positionen auf Orca (Whirlpool),
+1. **Solana-Positionen** (begonnen, Stand im Abschnitt „In Arbeit: Solana-Positionen“ unten; vom Nutzer gewünscht): Positionen auf Orca (Whirlpool),
    Raydium (CLMM) und Meteora (DLMM) anzeigen, anlegen und rebalancen. Das ist ein eigener Bot-Kern für Solana (andere
    Konten, Tick-Arrays bzw. Bins, keine NFTs bei Meteora). Die Hosts api.orca.so und dlmm-api.meteora.ag sind in der
    Umgebung schon erlaubt. Lohnen würde es für QQQx (2,3 Mio. $), XAUt0, SPYx und GLDx.
@@ -59,6 +59,59 @@ aktualisieren.
    nur Sideloading; im Hintergrund läuft auf iOS trotzdem nichts. Benachrichtigungen bei geschlossener App nur mit Web
    Push von einem Server (gibt es nicht). GitHub Pages ist an (Branch `main`, Ordner `/docs`), Adresse
    `https://hanoi96international-gif.github.io/Trading-bot-/`.
+
+### In Arbeit: Solana-Positionen (Branch `claude/festive-ramanujan-5i6cty`, nicht released)
+
+Auftrag: „Ja“ auf „Soll ich mit den Solana-Positionen (Orca, Raydium, Meteora) als Nächstes anfangen?“. Reihenfolge:
+Raydium CLMM zuerst, dann Orca Whirlpool, Meteora DLMM später. Ziel-Release 1.22.0 (versionCode 43).
+
+**Fertig und getestet (Commits 6c…, 9a60d63 und der Sicherungs-Commit danach):**
+- `src/solana/raydium-clmm.ts`: Konten (Pool 1544 Byte, Position 281, Tick-Array 60 Ticks à 168 Byte ab Offset 44,
+  AmmConfig), PDAs (Tick-Array mit Start als big-endian i32), Mathe (Q64, `sqrtPriceAtTick` exakt wie das Programm,
+  Gebühren/Rewards je Range), Instruktionen (open_position_with_token22_nft, increase/decrease_liquidity_v2,
+  close_position, swap_v2), **`simulateSwap`** (Tausch-Schleife über die geladenen Tick-Arrays; im LiteSVM-Test bei 8
+  Tauschen auf die Einheit gleich Programm) und `tickAtSqrtPrice`.
+- `src/solana/clmm-plan.ts`: `rangeAround`, `ratioSwap` (Schätzung), **`planSwap`** (Bisektion mit `simulateSwap`,
+  Range um den Preis nach dem eigenen Tausch), `liquidityWithinBand` (Band jetzt in ppm; der Bot nimmt Breite × 500
+  ppm, 5…1000), `outOfRange`, `withSlippage`.
+- `src/app/solana-positions.ts` (`SolanaPositions`, Speicher `solanaPositions`): Läufe create/rebalance/compound/
+  increase/decrease/collect/exit mit Schritten (SOL-Pools: `unwrap` am Ende von Auszahlungen), Simulation +
+  `checkMessage`/`checkSimulation` vor jedem Senden, `pending` vor dem Senden gespeichert, Fehlerpausen 1/5/15/60 min,
+  nach 5 Fehlern Halt; sofortige Neuberechnung (2×, `QUICK_RETRIES`), wenn vor dem Senden etwas scheiterte (Pool hat
+  sich bewegt). Auto-Rebalance nach 60 s außerhalb, Compound nach `compoundHours` ab 1 $ Gebühren. **Neu, noch nicht
+  getestet:** `exclusive` (eine Warteschlange), `open(request, onStatus)`, `perform(id, kind, options, onStatus)`,
+  `resume(id, onStatus)` für die Oberfläche; `run()` läuft über dieselbe Warteschlange.
+- `src/app/raydium-pools.ts` (neu, ungetestet): `raydiumPools(requester, mint)` über api-v3.raydium.io
+  (`/pools/info/mint`), `parseRaydiumPools` (nur CLMM, ohne dynamische Gebühr, ab 1.000 $ TVL); Fixture
+  `test/fixtures/raydium-clmm-pools.json` (echte Antwort QQQx, 3 Pools). Test dafür fehlt noch.
+- Tests: `test/solana-clmm.test.ts` (6), `npm test` 298 grün, `tsc` grün. **`npm run e2e:solana`** (neu; holt mit
+  `e2e/solana-artefakte.ts` die Programme Raydium CLMM und Token-2022 und einen Snapshot der Pools von Mainnet, braucht
+  `NODE_USE_ENV_PROXY=1`): `e2e/solana-clmm-test.ts` 6 ✔ (Beträge und Gebühren exakt, Tausch exakt wie simuliert),
+  `e2e/solana-positions-test.ts` 8 ✔ (Anlegen 3949 von 3953 $ in der Position, Rebalance nach Preissturz 99,9 % Wert,
+  Compound, Verringern, Auflösen, SOL/SPYx mit nativem SOL anlegen, rebalancen, auflösen). Läuft mit LiteSVM
+  (devDependency `litesvm`, Binding `litesvm/dist/internal.js`).
+
+**Als Nächstes (in dieser Reihenfolge):**
+1. Oberfläche (geplant, noch kein Code): neue Datei `src/app/solana-positions-ui.ts` (Klasse
+   `SolanaPositionsView`), von `SolanaView` (`solana-ui.ts`) gebaut mit `rpc`, `tokens.info` als Preise, Signer
+   `wallet.sign`; `SolanaViewHooks` braucht dafür `storage` und `notify`. Karten im Reiter Positionen (nach den
+   EVM-Karten in `ui.ts` Fall `'positionen'`, Klassen wie `.card.position`, `.range-box`, `.position-ops`,
+   `data-key` = Slot-Id): Wert, offene Gebühren, Range-Balken, Modus, Lauf/Fehler mit „Jetzt weiter“, Knöpfe Erhöhen,
+   Verringern (Chips 10/25/50/75, 100 % = Auflösen), Abholen, Auflösen, Einstellungen (Modus Auto nur mit
+   Fingerabdruck, Range, Compound, Slippage), Verlauf mit Solscan, „Aus der App entfernen“. Dialoge über
+   `hooks.runTrade` → `bot.open`/`perform`. Pool-Auswahl aus `raydiumPools` (TVL, APR 24 h/7 T/30 T), erreichbar aus
+   der ETF-Karte („Auf Solana anlegen“ neben `.etf-buy-solana`) und aus dem Reiter Positionen; „Position hinzufügen“
+   per NFT-Mint (`bot.adopt`). Miete beachten: Position ≈ `POSITION_RENT` (kommt zurück), neue Tick-Arrays je
+   `TICK_ARRAY_RENT` ≈ 0,072 SOL (kommt nicht zurück) → im Dialog nennen, SOL-Max um diese Reserve kürzen.
+   `ui.runBots()` ruft zusätzlich `solanaView.runPositions()` (Minimum der Sekunden). „Solana-Wallet entfernen“ ruft
+   `bot.clear()`. Überblick: Solana-Positionen im Gesamtguthaben und in der Kurzliste. `pageSignature`: Version der
+   Solana-Ansicht erhöhen, wenn der Bot etwas ändert.
+2. App-Test (`e2e/app-test.ts`, `SolanaMock` kennt Raydium CLMM nicht: entweder LiteSVM als RPC hinter dem Mock oder
+   nur Oberfläche mit nachgespielten Antworten), README, dann Orca Whirlpool (`whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc`,
+   andere Tick-Mathe, 88 Ticks je Array, PDA mit Start als String), Release 1.22.0.
+- Hinweis: xStocks haben Token-2022 „Scaled UI Amount“; der Bot rechnet in Roh-Beträgen, Dollarwerte nehmen
+  Rohbetrag × Jupiter-Preis (Multiplikator ≈ 1, nicht berücksichtigt).
+- Der Keystore lag im Scratchpad dieser Session (`keys/`); eine neue Session braucht ihn vom Nutzer.
 
 ### 1.21.0 (released 17.12.2026 abends, Branch `claude/festive-ramanujan-5i6cty`)
 

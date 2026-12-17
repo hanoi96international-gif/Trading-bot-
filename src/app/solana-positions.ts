@@ -210,6 +210,7 @@ export function formatRaw(amount: bigint, decimals: number): string {
 export class SolanaPositions {
   private slots: SolanaSlot[] = [];
   private running = false;
+  private queue: Promise<unknown> = Promise.resolve();
   /** Last views read (for the screen). */
   private views = new Map<string, SolanaPositionView>();
 
@@ -530,9 +531,54 @@ export class SolanaPositions {
 
   // ---- the bot ----
 
+  /** Runs one job at a time: the bot's pass and what the user asked for never send at the same moment. */
+  private exclusive<T>(job: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(job, job);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Creates a position and runs it at once (the user waits for it; errors are thrown). */
+  open(request: Parameters<SolanaPositions['create']>[0], onStatus: (text: string) => void): Promise<SolanaSlot> {
+    return this.exclusive(async () => {
+      const slot = await this.create(request);
+      await this.continueRun(slot, onStatus);
+      return slot;
+    });
+  }
+
+  /** Asks for a run and runs it at once (the user waits for it; errors are thrown). */
+  perform(
+    id: string,
+    kind: Exclude<SolanaRunKind, 'create'>,
+    options: Parameters<SolanaPositions['request']>[2],
+    onStatus: (text: string) => void,
+  ): Promise<void> {
+    return this.exclusive(async () => {
+      this.request(id, kind, options);
+      await this.continueRun(this.slot(id)!, onStatus);
+      await this.refresh().catch(() => undefined);
+    });
+  }
+
+  /** Goes on with a run that stopped after errors ("Jetzt weiter"). */
+  resume(id: string, onStatus: (text: string) => void): Promise<void> {
+    return this.exclusive(async () => {
+      this.retry(id);
+      const slot = this.slot(id);
+      if (slot?.run) await this.continueRun(slot, onStatus);
+      await this.refresh().catch(() => undefined);
+    });
+  }
+
   /** One pass: continues runs and checks every position. Seconds until it wants to look again (undefined: idle). */
   async run(): Promise<number | undefined> {
-    if (this.running || !this.hooks.signer()) return undefined;
+    if (!this.hooks.signer() || !this.list().length) return undefined;
+    if (this.running) return 5;
+    return this.exclusive(() => this.pass());
+  }
+
+  private async pass(): Promise<number | undefined> {
     this.running = true;
     let soonest: number | undefined;
     const want = (seconds: number) => {

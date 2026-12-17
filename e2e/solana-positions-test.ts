@@ -191,6 +191,17 @@ async function main(): Promise<void> {
   const wsolAccount = associatedTokenAddress(wallet.address, WSOL_MINT, TOKEN_PROGRAM);
   assert.equal(chain.get(wsolAccount), undefined, 'kein Wrapped SOL übrig');
   ok(`SOL-Pool angelegt mit nativem SOL (${Number(spent) / 1e9} SOL ausgegeben), Rest wieder als SOL`);
+  // a rebalance by hand in the SOL pool (the wrapped SOL of the old position goes straight into the new one)
+  const solMint = solSlot.nftMint;
+  bot.update(solSlot.id, { rangePercent: 3 });
+  bot.request(solSlot.id, 'rebalance');
+  await bot.continueRun(solSlot);
+  solSlot = bot.slot(solSlot.id)!;
+  assert.equal(solSlot.run, undefined, `Rebalance SOL-Pool fertig (${solSlot.run?.error})`);
+  assert.notEqual(solSlot.nftMint, solMint);
+  await bot.refresh();
+  assert.ok(bot.view(solSlot.id)!.inRange);
+  ok('SOL-Pool rebalanced (±3 %)');
   bot.request(solSlot.id, 'exit');
   await bot.continueRun(solSlot);
   solSlot = bot.slot(solSlot.id)!;

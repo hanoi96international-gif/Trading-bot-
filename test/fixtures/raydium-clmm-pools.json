@@ -1,0 +1,335 @@
+{
+ "id": "a1f4ed70-5c18-4e51-a8f6-5ec0a33eefda",
+ "success": true,
+ "data": {
+  "count": 5,
+  "data": [
+   {
+    "type": "Concentrated",
+    "programId": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "id": "GMjGLWzvK75LPetrgAmdeXnvxc4fUuQPwJxeQqTDU1aG",
+    "mintA": {
+     "chainId": 101,
+     "address": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+     "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+     "logoURI": "https://img-v1.raydium.io/icon/Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ.png",
+     "symbol": "QQQx",
+     "name": "Nasdaq xStock",
+     "decimals": 8,
+     "tags": [
+      "hasFreeze"
+     ],
+     "extensions": {
+      "tips": {
+       "text": "This is a Backed tokenized equity.",
+       "link": "https://assets.backed.fi/products",
+       "icon": "https://img-v1.raydium.io/share/backed.png"
+      }
+     }
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://img-v1.raydium.io/icon/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v.png",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "decimals": 6,
+     "tags": [
+      "hasFreeze"
+     ],
+     "extensions": {}
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [],
+    "price": 651.852813677279,
+    "mintAmountA": 1994.56588783,
+    "mintAmountB": 1011049.077596,
+    "feeRate": 0.001,
+    "openTime": "0",
+    "tvl": 2311212.46,
+    "day": {
+     "volume": 490015.32942319126,
+     "volumeQuote": 490459.4746841602,
+     "volumeFee": 490.0206743063059,
+     "apr": 7.74,
+     "feeApr": 7.74,
+     "priceMin": 624.4535273710477,
+     "priceMax": 654.5868976089993,
+     "rewardApr": []
+    },
+    "week": {
+     "volume": 5025725.120964424,
+     "volumeQuote": 5033791.305542732,
+     "volumeFee": 5025.782906785713,
+     "apr": 6.52,
+     "feeApr": 6.52,
+     "priceMin": 581.8181818181819,
+     "priceMax": 663.6363636363636,
+     "rewardApr": []
+    },
+    "month": {
+     "volume": 27842830.502788603,
+     "volumeQuote": 27874574.491616003,
+     "volumeFee": 27843.22716499594,
+     "apr": 14.46,
+     "feeApr": 14.46,
+     "priceMin": 581.8181818181819,
+     "priceMax": 700,
+     "rewardApr": []
+    },
+    "pooltype": [
+     "RWA",
+     "Clmm"
+    ],
+    "farmUpcomingCount": 0,
+    "farmOngoingCount": 0,
+    "farmFinishedCount": 0,
+    "config": {
+     "id": "DrdecJVzkaRsf1TQu1g7iFncaokikVTHqpzPjenjRySY",
+     "index": 10,
+     "protocolFeeRate": 120000,
+     "tradeFeeRate": 1000,
+     "tickSpacing": 10,
+     "fundFeeRate": 40000,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "burnPercent": 0,
+    "launchMigratePool": false,
+    "tips": [
+     {
+      "text": "Providing xStocks earns xPoints.",
+      "link": "https://defi.xstocks.fi/points",
+      "icon": "https://img-v1.raydium.io/share/xstocks-pool-tips.png"
+     }
+    ],
+    "feeOn": "Both",
+    "hasDynamicFee": false
+   },
+   {
+    "type": "Concentrated",
+    "programId": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "id": "FknDV1F5n6QaA7rLmjquDjuU6wcPMNm5RYq7zWbqhpZw",
+    "mintA": {
+     "chainId": 101,
+     "address": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+     "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+     "logoURI": "https://img-v1.raydium.io/icon/Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ.png",
+     "symbol": "QQQx",
+     "name": "Nasdaq xStock",
+     "decimals": 8,
+     "tags": [
+      "hasFreeze"
+     ],
+     "extensions": {
+      "tips": {
+       "text": "This is a Backed tokenized equity.",
+       "link": "https://assets.backed.fi/products",
+       "icon": "https://img-v1.raydium.io/share/backed.png"
+      }
+     }
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://img-v1.raydium.io/icon/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v.png",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "decimals": 6,
+     "tags": [
+      "hasFreeze"
+     ],
+     "extensions": {}
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [],
+    "price": 652.4009623433786,
+    "mintAmountA": 34.33536821,
+    "mintAmountB": 22204.999241,
+    "feeRate": 0.0025,
+    "openTime": "0",
+    "tvl": 44586.61,
+    "day": {
+     "volume": 10342.473369523312,
+     "volumeQuote": 10354.967147954721,
+     "volumeFee": 25.85643194560381,
+     "apr": 21.17,
+     "feeApr": 21.17,
+     "priceMin": 624.6658191771669,
+     "priceMax": 654.2505174437891,
+     "rewardApr": []
+    },
+    "week": {
+     "volume": 96480.96953855174,
+     "volumeQuote": 96698.44875382468,
+     "volumeFee": 241.20601876558482,
+     "apr": 16.23,
+     "feeApr": 16.23,
+     "priceMin": 624.6658191771669,
+     "priceMax": 659.0722416672589,
+     "rewardApr": []
+    },
+    "month": {
+     "volume": 568416.8383516874,
+     "volumeQuote": 569353.6534910001,
+     "volumeFee": 1421.0656873095027,
+     "apr": 38.25,
+     "feeApr": 38.25,
+     "priceMin": 609.1378692074098,
+     "priceMax": 677.6453415595603,
+     "rewardApr": []
+    },
+    "pooltype": [
+     "RWA",
+     "Clmm"
+    ],
+    "farmUpcomingCount": 0,
+    "farmOngoingCount": 0,
+    "farmFinishedCount": 0,
+    "config": {
+     "id": "E64NGkDLLCdQ2yFNPcavaKptrEgmiQaNykUuLC1Qgwyp",
+     "index": 1,
+     "protocolFeeRate": 120000,
+     "tradeFeeRate": 2500,
+     "tickSpacing": 60,
+     "fundFeeRate": 40000,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "burnPercent": 0,
+    "launchMigratePool": false,
+    "tips": [
+     {
+      "text": "Providing xStocks earns xPoints.",
+      "link": "https://defi.xstocks.fi/points",
+      "icon": "https://img-v1.raydium.io/share/xstocks-pool-tips.png"
+     }
+    ],
+    "feeOn": "Both",
+    "hasDynamicFee": false
+   },
+   {
+    "type": "Concentrated",
+    "programId": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "id": "B6FEtQdwsq8Wuw4G52pW9WEWEA7ALGfyUgXDRKigDSHH",
+    "mintA": {
+     "chainId": 101,
+     "address": "So11111111111111111111111111111111111111112",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://img-v1.raydium.io/icon/So11111111111111111111111111111111111111112.png",
+     "symbol": "WSOL",
+     "name": "Wrapped SOL",
+     "decimals": 9,
+     "tags": [],
+     "extensions": {}
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+     "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+     "logoURI": "https://img-v1.raydium.io/icon/Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ.png",
+     "symbol": "QQQx",
+     "name": "Nasdaq xStock",
+     "decimals": 8,
+     "tags": [
+      "hasFreeze"
+     ],
+     "extensions": {
+      "tips": {
+       "text": "This is a Backed tokenized equity.",
+       "link": "https://assets.backed.fi/products",
+       "icon": "https://img-v1.raydium.io/share/backed.png"
+      }
+     }
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [],
+    "price": 0.08731529831980982,
+    "mintAmountA": 675.104078393,
+    "mintAmountB": 4.88516011,
+    "feeRate": 0.0025,
+    "openTime": "0",
+    "tvl": 41670.2,
+    "day": {
+     "volume": 3731.827478033001,
+     "volumeQuote": 5.8354847211981475,
+     "volumeFee": 9.331336975316956,
+     "apr": 8.17,
+     "feeApr": 8.17,
+     "priceMin": 0.08324348927723826,
+     "priceMax": 0.08970046452026269,
+     "rewardApr": []
+    },
+    "week": {
+     "volume": 75092.63296944853,
+     "volumeQuote": 117.25896979150554,
+     "volumeFee": 187.74624905787218,
+     "apr": 13.52,
+     "feeApr": 13.52,
+     "priceMin": 0.08324348927723826,
+     "priceMax": 0.09532062391681108,
+     "rewardApr": []
+    },
+    "month": {
+     "volume": 653960.3506484962,
+     "volumeQuote": 1007.5253275000005,
+     "volumeFee": 1634.9663140046237,
+     "apr": 47.08,
+     "feeApr": 47.08,
+     "priceMin": 0.08003239900360218,
+     "priceMax": 0.1193234753736072,
+     "rewardApr": []
+    },
+    "pooltype": [
+     "RWA",
+     "Clmm"
+    ],
+    "farmUpcomingCount": 0,
+    "farmOngoingCount": 0,
+    "farmFinishedCount": 0,
+    "config": {
+     "id": "E64NGkDLLCdQ2yFNPcavaKptrEgmiQaNykUuLC1Qgwyp",
+     "index": 1,
+     "protocolFeeRate": 120000,
+     "tradeFeeRate": 2500,
+     "tickSpacing": 60,
+     "fundFeeRate": 40000,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "burnPercent": 0,
+    "launchMigratePool": false,
+    "tips": [
+     {
+      "text": "Providing xStocks earns xPoints.",
+      "link": "https://defi.xstocks.fi/points",
+      "icon": "https://img-v1.raydium.io/share/xstocks-pool-tips.png"
+     }
+    ],
+    "feeOn": "Both",
+    "hasDynamicFee": false
+   }
+  ],
+  "hasNextPage": true
+ }
+}
