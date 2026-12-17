@@ -17,6 +17,7 @@ export const DEXSCREENER_CHAINS = {
   57073: 'ink',
   4663: 'robinhood',
   5042: 'arc',
+  5000: 'mantle',
 };
 
 /** Pause between two requests: about 240 a minute, below DexScreener's limit. */

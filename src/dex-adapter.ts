@@ -363,6 +363,14 @@ export const SUSHI_V3_ADAPTER: DexAdapter = feeKeyedAdapter('sushi-v3', 'SushiSw
   staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
 });
 
+/** Fluxion (Mantle): SushiSwap's kind of Uniswap V3 copy (first SwapRouter), fee tiers 0.05/0.3/1 % only. */
+export const FLUXION_FEE_TIERS: readonly number[] = [500, 3000, 10000];
+export const FLUXION_ADAPTER: DexAdapter = feeKeyedAdapter('fluxion', 'Fluxion', FLUXION_FEE_TIERS, {
+  abi: PANCAKE_ROUTER_ABI,
+  data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
+  staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
+});
+
 const algebraNpm = new Interface(ALGEBRA_POSITION_MANAGER_ABI);
 const algebraRouter = new Interface(ALGEBRA_ROUTER_ABI);
 
@@ -759,6 +767,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return PANCAKE_V3_ADAPTER;
     case 'sushi-v3':
       return SUSHI_V3_ADAPTER;
+    case 'fluxion':
+      return FLUXION_ADAPTER;
     case 'uniswap-v4':
       return UNISWAP_V4_ADAPTER;
     case 'quickswap-v3':

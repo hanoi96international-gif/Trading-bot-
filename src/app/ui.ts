@@ -3558,6 +3558,8 @@ export class AppUi {
         return 'Kein Gauge: der Bot verdient mit PancakeSwap-Positionen Handelsgebühren. CAKE-Farming (MasterChef) macht er nicht, eine dort gestakte Position liegt nicht mehr im Wallet.';
       case 'sushi-v3':
         return 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.';
+      case 'fluxion':
+        return 'Fluxion ist der DEX auf Mantle für tokenisierte Aktien und ETFs (gewrappte xStocks wie wSPYx und wQQQx), eine Kopie von Uniswap V3. Kein Gauge: Positionen verdienen Handelsgebühren (Stufen 0,05 %, 0,3 % und 1 %). Gas bezahlst du in MNT.';
       case 'uniswap-v4':
         return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und mit Hooks, die keine Beträge verändern dürfen (ab 1.11.0; Hooks mit solchen Rechten lehnt er ab). Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts.';
       case 'quickswap-v3':

@@ -38,6 +38,7 @@ const CHAINS = {
   robinhood: { chainId: '4663', network: 'robinhood' },
   arc: { chainId: '5042', network: 'arc' },
   'x-layer': { chainId: '196', network: 'x-layer' },
+  mantle: { chainId: '5000', network: 'mantle' },
 };
 
 /** Public RPCs to read the baskets of index tokens (chains without one here keep their token without a basket). */

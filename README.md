@@ -169,7 +169,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.23.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.23.0.apk).
+   [Conan Money herunterladen (aero-bot-1.24.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.24.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -432,7 +432,9 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0 und 1.23.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0 und 1.24.0)
+
+**Neu in 1.24.0:** Pools von Fluxion auf Mantle (21 am 17.12.2026), mit „Im Bot anlegen“.
 
 **Neu in 1.23.0 (Solana):** Unter „Chain“ gibt es **Solana**: die Whirlpools von **Orca** und die konzentrierten
 Pools von **Raydium** (CLMM) aus DefiLlama, beim Test am 17.12.2026 gut 1.300 Pools, darunter die xStocks (QQQx,
@@ -608,6 +610,13 @@ Token, die einen ETF, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohst
 **Einen MSCI World mit nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind
 Fälschungen). Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne
 USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+
+**Neu in 1.24.0 (Mantle):** Die Chain **Mantle** mit **Fluxion** (app.fluxion.network, eine Kopie von Uniswap V3 mit
+den Stufen 0,05 %, 0,3 % und 1 %). Dort liegen wQQQx/USDC und wSPYx/USDC mit je etwa 105 Tsd. $; die APR war am
+17.12.2026 klein (0,3 bis 0,7 %). Der Bot kann dort Positionen anlegen und rebalancen, der Browser der App hat die
+Wallet für app.fluxion.network. **HyperEVM** (Nest CL, wSPYx/USDC 84 Tsd. $) ist bewusst nicht dabei: Nest gibt alle
+Gebühren an die Voter, eine Position verdient nur NEST über Nests eigenes Reward-System, dessen Verträge nicht
+dokumentiert sind. Eine Position des Bots verdiente dort nichts.
 
 **Neu in 1.23.0 (X Layer, Ink, Solana):**
 
@@ -959,6 +968,7 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Unichain | Uniswap V3 (neu in 1.10.0) und V4 |
 | Ink | Aero, Uniswap V3 und V4 (neu in 1.23.0) |
 | X Layer (neu in 1.23.0, Gas in OKB) | Uniswap V3 und V4 |
+| Mantle (neu in 1.24.0, Gas in MNT) | Fluxion |
 | Arc | Aero |
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,

@@ -43,7 +43,8 @@ export type DexId =
   | 'blackhole-clmm'
   | 'thena-integral'
   | 'up'
-  | 'ramses-v3';
+  | 'ramses-v3'
+  | 'fluxion';
 
 export const DEX_IDS: readonly DexId[] = [
   'aero',
@@ -58,6 +59,7 @@ export const DEX_IDS: readonly DexId[] = [
   'thena-integral',
   'up',
   'ramses-v3',
+  'fluxion',
 ];
 
 /**
@@ -315,6 +317,23 @@ export const DEXES: Record<DexId, DexInfo> = {
     url: 'https://pancake.xyz',
     gauges: false,
     chains: { '8453': PANCAKE_V3, '1': PANCAKE_V3, '42161': PANCAKE_V3, '56': PANCAKE_V3 },
+  },
+  // Fluxion (fluxion.network, Mantle): a copy of Uniswap V3 with the first SwapRouter (deadline in the parameters,
+  // no factoryV2) like SushiSwap V3, fee tiers 0.05/0.3/1 %. Addresses from its docs
+  // (fluxion-network.gitbook.io, developer-resources), checked on-chain 17.12.2026: position manager ("Fluxion
+  // Positions NFT"), SwapRouter and QuoterV2 report the factory 0xF883…737C, WETH9 = WMNT 0x78c1…4cb8.
+  fluxion: {
+    id: 'fluxion',
+    name: 'Fluxion',
+    url: 'https://app.fluxion.network',
+    gauges: false,
+    chains: {
+      '5000': {
+        positionManager: '0x2b70C4e7cA8E920435A5dB191e066E9E3AFd8DB3',
+        swapRouter: '0x5628a59dF0ECAC3f3171f877A94bEb26BA6DFAa0',
+        quoter: '0x3E4eE18Ac7280813236a1EB850679Da5322E14CE',
+      },
+    },
   },
   'sushi-v3': {
     id: 'sushi-v3',

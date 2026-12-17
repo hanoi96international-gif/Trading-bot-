@@ -538,6 +538,7 @@ export const DEXSCREENER_CHAINS: Record<string, string> = {
   '57073': 'ink',
   '4663': 'robinhood',
   '5042': 'arc',
+  '5000': 'mantle',
 };
 
 /** DefiLlama's project of each DEX (the finder names DEXes by it). */
@@ -547,6 +548,7 @@ const DEX_PROJECTS: Record<DexId, string> = {
   'uniswap-v4': 'uniswap-v4',
   'pancake-v3': 'pancakeswap-amm-v3',
   'sushi-v3': 'sushiswap-v3',
+  fluxion: 'fluxion-network',
   'quickswap-v3': 'quickswap-v3',
   'camelot-v3': 'camelot-v3',
   'pharaoh-v3': 'pharaoh-v3',

@@ -8,14 +8,23 @@ import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './
 
 
 /**
- * The wrapped xStocks (Backed, "Wrapped … xStock"): one address on every chain, traded in Uniswap pools on X Layer
- * and Ink, which the catalog script does not read yet (checked on-chain 17.12.2026: name, symbol, 18 decimals;
- * liquidity of their pools that day from DefiLlama and DexScreener). They join the catalog's xStock of the same fund.
+ * The wrapped xStocks (Backed, "Wrapped … xStock"): one address on most chains (another one on Mantle), traded in
+ * Uniswap pools on X Layer and Ink and in Fluxion's on Mantle, which the catalog script does not read yet (checked
+ * on-chain 17.12.2026: name, symbol, 18 decimals; liquidity of their pools that day from DefiLlama and DexScreener).
+ * They join the catalog's xStock of the same fund.
  */
-const WRAPPED_XSTOCKS: Record<string, { address: string; chains: Array<[chainId: string, liquidityUsd: number]> }> = {
-  'sp500-xstock': { address: '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', chains: [['196', 3_695_103], ['57073', 1_749_474]] },
-  'nasdaq-xstock': { address: '0x4c1ae29c159838fc1b224636e28e086eb69101f7', chains: [['196', 3_061_589], ['57073', 710_662]] },
-  'ishares-silver-trust-xstock': { address: '0xb842eacb35fd9c1beda53749072ef22823f2ca8c', chains: [['196', 116_405]] },
+const WRAPPED_XSTOCKS: Record<string, Array<[chainId: string, address: string, liquidityUsd: number]>> = {
+  'sp500-xstock': [
+    ['196', '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', 3_695_103],
+    ['57073', '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', 1_749_474],
+    ['5000', '0xc88fcd8b874fdb3256e8b55b3decb8c24eab4c02', 105_019],
+  ],
+  'nasdaq-xstock': [
+    ['196', '0x4c1ae29c159838fc1b224636e28e086eb69101f7', 3_061_589],
+    ['57073', '0x4c1ae29c159838fc1b224636e28e086eb69101f7', 710_662],
+    ['5000', '0xdbd9232fee15351068fe02f0683146e16d9f2cea', 105_630],
+  ],
+  'ishares-silver-trust-xstock': [['196', '0xb842eacb35fd9c1beda53749072ef22823f2ca8c', 116_405]],
 };
 
 /**
@@ -40,9 +49,9 @@ export const RWA_POOLS: readonly RwaPool[] = [...GENERATED_POOLS, ...EXTRA_POOLS
 export const RWA_TOKENS: readonly RwaToken[] = GENERATED_TOKENS.map((token) => {
   const wrapped = WRAPPED_XSTOCKS[token.id];
   if (!wrapped) return token;
-  const added = wrapped.chains
+  const added = wrapped
     .filter(([chainId]) => !token.chains.some((chain) => chain.chainId === chainId))
-    .map(([chainId, liquidityUsd]): RwaChain => ({ chainId, address: wrapped.address, liquidityUsd }));
+    .map(([chainId, address, liquidityUsd]): RwaChain => ({ chainId, address, liquidityUsd }));
   return { ...token, chains: [...token.chains, ...added].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
 });
 
@@ -572,6 +581,7 @@ export const RWA_NETWORKS: Record<string, string> = {
   '4663': 'robinhood',
   '5042': 'arc',
   '196': 'x-layer',
+  '5000': 'mantle',
 };
 
 /** Tokens read live: those with at least this much liquidity when the catalog was made (others are not traded). */

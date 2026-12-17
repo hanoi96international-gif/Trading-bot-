@@ -143,6 +143,19 @@ export const CHAINS: readonly ChainInfo[] = [
     aero: false,
   },
   {
+    // Mantle: Fluxion (a Uniswap V3 copy) with the wrapped xStocks; gas in MNT, whose gwei are not comparable with
+    // those of the ETH chains (about 50 gwei of MNT on 17.12.2026, a fraction of a cent per transaction)
+    id: '5000',
+    name: 'Mantle',
+    rpcUrl: 'https://rpc.mantle.xyz',
+    fallbackRpcUrls: ['https://mantle-rpc.publicnode.com'],
+    explorer: 'https://mantlescan.xyz',
+    gasSymbol: 'MNT',
+    lowBalance: '1',
+    maxGasGwei: 0,
+    aero: false,
+  },
+  {
     // gas is paid in USDC; its base fee is not comparable with the gwei of the ETH chains
     id: '5042',
     name: 'Arc',

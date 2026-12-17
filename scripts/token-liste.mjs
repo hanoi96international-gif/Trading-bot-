@@ -37,6 +37,7 @@ const CHAINS = {
   robinhood: { chainId: '4663', network: 'robinhood' },
   arc: { chainId: '5042', network: 'arc' },
   'x-layer': { chainId: '196', network: 'x-layer' },
+  mantle: { chainId: '5000', network: 'mantle' },
 };
 
 /** Chains where the app swaps only in its own pools (no aggregator there): only their liquidity counts. */

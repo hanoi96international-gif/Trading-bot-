@@ -68,6 +68,12 @@ const KNOWN: Record<string, { weth: string; stables: string[]; others?: string[]
     stables: ['0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7'],
     others: ['0x49D5c2BdFfac6CE2BFdB6640F4F80f226bc10bAB', '0x152b9d0FdC40C096757F570A51E494bd4b943E50'],
   },
+  // Mantle: WMNT, USDC, USDT, USDT0 (Fluxion's pools, read on-chain December 2026)
+  '5000': {
+    weth: '0x78c1b0C915c4FAA5FffA6CAbf0219DA63d7f4cb8',
+    stables: ['0x09Bc4E0D864854c6aFB6eB9A9cdF58aC190D0dF9', '0x201EBa5CC46D216Ce6DC03F6a759e8E766e956aE', '0x779Ded0c9e1022225f8E0630b35a9b54bE713736'],
+    others: ['0xdEAddEaDdeadDEadDEADDEAddEADDEAddead1111', '0xCAbAE6f6Ea1ecaB08Ad02fE02ce9A44F09aebfA2'], // WETH, WBTC
+  },
   '196': {
     weth: '0xe538905cf8410324e03A5A23C1c177a474D59b2b', // WOKB
     // USDC, USDG, USD₮0

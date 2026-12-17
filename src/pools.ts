@@ -346,6 +346,7 @@ const DEX_NAMES: Record<string, string> = {
   'quickswap-v3': 'QuickSwap V3',
   'quickswap-dex': 'QuickSwap',
   'orca-dex': 'Orca',
+  'fluxion-network': 'Fluxion',
   'raydium-amm': 'Raydium',
 };
 
@@ -356,6 +357,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'uniswap-v4': 'uniswap-v4',
   'pancakeswap-amm-v3': 'pancake-v3',
   'sushiswap-v3': 'sushi-v3',
+  'fluxion-network': 'fluxion',
   'camelot-v3': 'camelot-v3',
   'quickswap-v3': 'quickswap-v3',
   'pharaoh-v3': 'pharaoh-v3',

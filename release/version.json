@@ -1,14 +1,12 @@
 {
-  "versionCode": 44,
-  "versionName": "1.23.0",
-  "apk": "aero-bot-1.23.0.apk",
-  "size": 2577291,
-  "sha256": "43b140269e8209e823e697d95c5fdbe6bebd515fbbbfd2c3361ce17e4b600267",
+  "versionCode": 45,
+  "versionName": "1.24.0",
+  "apk": "aero-bot-1.24.0.apk",
+  "size": 2578087,
+  "sha256": "20cc62d58ef6b04bad8f35cfa7fef5a087fef2fe2f32488a9e01dc580b956013",
   "minSdk": 26,
   "notes": [
-    "Web-App sucht selbst nach Updates (beim Start und beim Zurückkehren)",
-    "Positionen der Wallet: Suche je DEX, Aero zuerst, gefundene erscheinen sofort",
-    "Solana im Pool-Finder: Orca und Raydium, „Im Bot anlegen“",
-    "Neue Chain X Layer und Uniswap auf Ink: gewrappte xStocks (wQQQx, wSPYx) im Bot und im ETF-Reiter"
+    "Neue Chain Mantle mit dem DEX Fluxion: gewrappte xStocks (wQQQx, wSPYx) im Bot und im ETF-Reiter",
+    "Browser der App mit Wallet für app.fluxion.network"
   ]
 }

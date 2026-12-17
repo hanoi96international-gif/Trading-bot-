@@ -2,7 +2,7 @@
 // (src/app/trader.ts) for each DEX of the bot there, wrapped gas coin/stablecoin pools with only the stablecoin in
 // (the app swaps the right part), Aero staked in its gauge. A fresh random wallet gets the gas coin from anvil.
 // FORK_DEAL=1 puts 2000 USDC into the wallet instead of swapping (fewer requests to the public RPC).
-// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 57073 (Ink), 4663
+// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 5000 (Mantle), 57073 (Ink), 4663
 // (Robinhood Chain) or 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -132,6 +132,17 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     targets: [{ dex: 'uniswap-v3', keys: [500], other: '0x4c1ae29c159838fc1b224636e28e086eb69101f7' }],
     swaps: [{ token: '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', symbol: 'wSPYx', amount: '50' }],
   },
+  // Mantle: Fluxion (a Uniswap V3 copy) with the wrapped xStocks against USDC; gas in MNT (December 2026)
+  '5000': {
+    rpc: 'https://rpc.mantle.xyz',
+    wrapped: '0x78c1b0C915c4FAA5FffA6CAbf0219DA63d7f4cb8',
+    stable: '0x09Bc4E0D864854c6aFB6eB9A9cdF58aC190D0dF9',
+    stableSymbol: 'USDC',
+    // the WMNT/USDC pool of Fluxion is thin (December 2026): run with FORK_DEAL=1
+    swapIn: '600',
+    targets: [{ dex: 'fluxion', keys: [3000], other: '0xc88FcD8B874fDb3256E8B55b3decB8c24EAb4c02' }],
+    swaps: [{ token: '0xdbD9232fee15351068Fe02F0683146e16D9f2cEa', symbol: 'wQQQx', amount: '30', dex: 'fluxion' }],
+  },
   // Ink: Uniswap V3 with the wrapped SP500 xStock against USDG (December 2026)
   '57073': {
     rpc: 'https://rpc-gel.inkonchain.com',
@@ -205,12 +216,22 @@ const log = (text: string) => console.log(`  … ${text}`);
 const stableDecimals = Number(await new Contract(STABLE, ['function decimals() view returns (uint8)'], provider).decimals());
 const stableUnits = (value: string) => parseUnits(value, stableDecimals);
 if (process.env.FORK_DEAL) {
-  // fewer requests to the public RPC: the stablecoin straight into the wallet (Circle's USDC keeps balances in the
-  // mapping at slot 9, the top bit is its blacklist flag), no swap first
-  const slot = keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'uint256'], [me, 9]));
-  await provider.send('anvil_setStorageAt', [STABLE, slot, zeroPadValue(toBeHex(stableUnits('2000')), 32)]);
-  assert.equal((await erc20(STABLE).balanceOf(me)) as bigint, stableUnits('2000'), 'USDC per Speicher gesetzt (Slot 9)');
-  results.push(`${NAME}: 2.000 ${chain.stableSymbol} per Speicher ins Wallet (ohne Tausch)`);
+  // fewer requests to the public RPC (or no pool deep enough for the gas coin): the stablecoin straight into the
+  // wallet, no swap first. The balances' mapping slot: 9 for Circle's USDC (the top bit is its blacklist flag), else
+  // the first of 0…30 whose entry for the wallet becomes its balance
+  let found: number | undefined;
+  for (const index of [9, ...Array.from({ length: 31 }, (_, i) => i).filter((i) => i !== 9)]) {
+    const slot = keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'uint256'], [me, index]));
+    const before = (await provider.send('eth_getStorageAt', [STABLE, slot, 'latest'])) as string;
+    await provider.send('anvil_setStorageAt', [STABLE, slot, zeroPadValue(toBeHex(stableUnits('2000')), 32)]);
+    if (((await erc20(STABLE).balanceOf(me)) as bigint) === stableUnits('2000')) {
+      found = index;
+      break;
+    }
+    await provider.send('anvil_setStorageAt', [STABLE, slot, zeroPadValue(before, 32)]);
+  }
+  assert.ok(found !== undefined, `${chain.stableSymbol} per Speicher gesetzt`);
+  results.push(`${NAME}: 2.000 ${chain.stableSymbol} per Speicher ins Wallet (Slot ${found}, ohne Tausch)`);
 } else {
   const plan = await trader.prepareSwap({ chainId: CHAIN_ID, tokenOut: STABLE, amount: chain.swapIn, slippagePercent: 0.5 });
   console.log(`=== ${NAME} ===\n${plan.lines.join('\n')}`);

@@ -29,7 +29,7 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 abends, released ist 1.23.0)
+## Stand und offene Punkte (17.12.2026 abends, released ist 1.24.0)
 
 ### Als Nächstes (Reihenfolge)
 
@@ -44,6 +44,28 @@ aktualisieren.
    „Scaled UI Amount“ (Multiplikator ≈ 1, von der App bisher nicht berücksichtigt: angezeigte Mengen können minimal
    abweichen).
 3. Metric, Design, weitere DEXe, iOS: wie unter „1.21.0 → Als Nächstes“ (Punkte 3–6 der alten Liste unten).
+
+### 1.24.0 (17.12.2026, Branch `claude/hopeful-meitner-6yexf5`)
+
+Auftrag: „Mantle und HyperEVM auch einbauen“ (die Chains mit gewrappten xStocks aus der Analyse zu 1.23.0).
+
+- **Mantle** (5000, RPC rpc.mantle.xyz und mantle-rpc.publicnode.com, beide CORS `*`; rpc.mantle.xyz: `eth_getLogs`
+  höchstens 10.000 Blöcke; Gas in MNT ≈ 50 gwei, `maxGasGwei` 0 wie Arc) mit DEX **Fluxion** (`fluxion`,
+  `FLUXION_ADAPTER` = SushiSwaps Art: erster SwapRouter, Stufen 500/3000/10000, kein 100). Adressen aus
+  fluxion-network.gitbook.io (developer-resources): NPM `0x2b70…8DB3` („Fluxion Positions NFT“), SwapRouter
+  `0x5628…FAa0`, QuoterV2 `0x3E4e…14CE`, Factory `0xF883…737C`, WMNT `0x78c1…4cb8`; an der Chain geprüft (alle melden
+  die Factory, Kurs 100 USDC → wSPYx). DefiLlama `fluxion-network`. Browser mit Wallet für app.fluxion.network.
+  Gewrappte xStocks haben auf Mantle **andere Adressen** (wSPYx `0xc88f…4c02`, wQQQx `0xdbd9…2cea`).
+- Fork: `FORK_CHAIN=5000 FORK_DEAL=1 npm run fork:anlegen` (Pool WMNT/USDC ist dünn: 4.000 MNT → 174 USDC; FORK_DEAL
+  sucht jetzt den Speicherplatz des Guthabens selbst, Slot 9 passt auch hier): Kauf wQQQx, Position USDC/wSPYx 0,3 %
+  mit 300 USDC, Rest ≈ 0,05.
+- **HyperEVM nicht eingebaut:** Nest CL (`nest-cl`, Factory `0xF77B…b1F3`) ist Algebra Integral, `communityFee` 1000
+  (alle Gebühren an die Voter), am Pool keine Algebra-Farm (`plugin().incentive()` = 0); die NEST-APR kommt aus Nests
+  Backend (DefiLlama-Adapter liest blaze.nest.aegas.it). Ohne Nests Reward-Verträge verdiente eine Bot-Position nichts.
+  Wenn gewünscht: Nests Gauge/Voter finden (Nest-Doku, Explorer), dann wie Blackhole einbauen.
+- Tests: `npm test` (307), `tsc`, `npm run test:app` grün (140 ✔; Browser-Dialog jetzt 14 Seiten, 13 DEX-Kacheln),
+  Fork Mantle (oben), `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0/0. Signiert, Zertifikat
+  geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.23.0 (17.12.2026, Branch `claude/hopeful-meitner-6yexf5`)
 
@@ -398,9 +420,8 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
-und Uniswap auf Ink mit den gewrappten xStocks) ist das
-aktuelle Release; davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
+**1.24.0** (versionCode 45: Mantle mit Fluxion) ist das aktuelle Release; davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
+und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
 Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,
 alle Pools der ETF-Token mit DexScreener, Solana nur als Info), **1.19.0** (versionCode 39: Erhöhen, Verringern,
 Abholen mit Zap, V4-Tausch auf der Robinhood Chain, Web-App für iPhone und iPad), **1.18.0** (versionCode 38, Abschnitt „1.18.0“ unten: Pool-Finder liest
