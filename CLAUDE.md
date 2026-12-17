@@ -29,7 +29,7 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 abends, released ist 1.21.0)
+## Stand und offene Punkte (17.12.2026 abends, released ist 1.21.1)
 
 ### Als Nächstes (Reihenfolge)
 
@@ -114,6 +114,11 @@ api.mainnet-beta.solana.com, lite-api.jup.ag, transaction-v1.raydium.io, api-v3.
 open-api.openocean.finance, api.relay.link, api.orca.so, dlmm-api.meteora.ag (zusätzlich zu den Hosts unter 1.20.0).
 Das Setup-Skript lief (`/opt/conan-tools`, `node_modules`, e2e-Artefakte waren da). Der Keystore kam aus dem
 Scratchpad der Session davor (`keys/`); in einer neuen Session ist er weg.
+
+**1.21.1** (versionCode 42, gleich danach): nur CSS. Im Tausch auf Solana stand „Du bekommst …“ grau, weil
+`.solana-plan` die Klasse `.swap-out` des EVM-Tauschs mitbenutzt (dort grau bis zum Kurs, `white-space: nowrap`);
+`.solana-plan .swap-out` setzt jetzt Farbe und Umbruch. Geprüft mit `preview-css.mjs 40-solana-tauschen`, Build mit
+`-Xlint:all` (0/0), signiert, Zertifikat geprüft.
 
 Tests für 1.21.0:
 - `npm test` (292; neu `test/solana.test.ts`, `test/solana-app.test.ts` mit echten Antworten von Jupiter, Raydium
@@ -309,7 +314,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.21.0** (versionCode 41) ist das aktuelle Release auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
+**1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) ist das aktuelle Release auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
 Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,
 alle Pools der ETF-Token mit DexScreener, Solana nur als Info), **1.19.0** (versionCode 39: Erhöhen, Verringern,
 Abholen mit Zap, V4-Tausch auf der Robinhood Chain, Web-App für iPhone und iPad), **1.18.0** (versionCode 38, Abschnitt „1.18.0“ unten: Pool-Finder liest

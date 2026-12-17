@@ -4939,6 +4939,9 @@ button.link.web-reset {
 .solana-plan .swap-out {
   font-size: 18px;
   margin: 0 0 4px;
+  color: var(--text);
+  white-space: normal;
+  overflow: visible;
 }
 
 .solana-plan .primary {

@@ -1,15 +1,12 @@
 {
-  "versionCode": 41,
-  "versionName": "1.21.0",
-  "apk": "aero-bot-1.21.0.apk",
-  "size": 2551671,
-  "sha256": "b8dca2178fa08c9abf15bf9c1f1f88d957134dad7a9f890ba5e176fdc18c8b1e",
+  "versionCode": 42,
+  "versionName": "1.21.1",
+  "apk": "aero-bot-1.21.1.apk",
+  "size": 2551687,
+  "sha256": "9ea37b8ad40153d48050b308824460e277a8b79a23fae42e9365f15371ec2d57",
   "minSdk": 26,
   "notes": [
-    "Solana-Wallet: aus der Seed-Phrase wie Phantom, mit privatem Schlüssel oder neu; Guthaben (auch xStocks), Empfangen, Senden",
-    "Tauschen auf Solana über Jupiter, Raydium und Relay gleichzeitig, jede Transaktion vor dem Signieren geprüft und simuliert",
-    "Bridge zwischen den EVM-Chains und Solana (Relay)",
-    "ETF-Reiter: „Auf Solana kaufen“ (z. B. QQQx, SPYx, GLDx)",
-    "Neuer DEX Ramses V3 auf der Robinhood Chain (SPY/USDG, GLD/USDG, QQQ/USDG …), mit eigenem Quoter in der Simulation"
+    "Tauschen auf Solana: das Ergebnis „Du bekommst …“ steht jetzt hell statt grau",
+    "Aus 1.21.0: Solana-Wallet (Guthaben, Empfangen, Senden), Tauschen über Jupiter, Raydium und Relay, Bridge mit Solana, „Auf Solana kaufen“ im ETF-Reiter, DEX Ramses V3 auf der Robinhood Chain"
   ]
 }

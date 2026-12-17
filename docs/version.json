@@ -1,12 +1,9 @@
 {
-  "versionCode": 41,
-  "versionName": "1.21.0-web",
-  "sw": "41-4c32afbed023",
+  "versionCode": 42,
+  "versionName": "1.21.1-web",
+  "sw": "42-83c3ff7a6886",
   "notes": [
-    "Solana-Wallet: aus der Seed-Phrase wie Phantom, mit privatem Schlüssel oder neu; Guthaben (auch xStocks), Empfangen, Senden",
-    "Tauschen auf Solana über Jupiter, Raydium und Relay gleichzeitig, jede Transaktion vor dem Signieren geprüft und simuliert",
-    "Bridge zwischen den EVM-Chains und Solana (Relay)",
-    "ETF-Reiter: „Auf Solana kaufen“ (z. B. QQQx, SPYx, GLDx)",
-    "Neuer DEX Ramses V3 auf der Robinhood Chain (SPY/USDG, GLD/USDG, QQQ/USDG …), mit eigenem Quoter in der Simulation"
+    "Tauschen auf Solana: das Ergebnis „Du bekommst …“ steht jetzt hell statt grau",
+    "Aus 1.21.0: Solana-Wallet (Guthaben, Empfangen, Senden), Tauschen über Jupiter, Raydium und Relay, Bridge mit Solana, „Auf Solana kaufen“ im ETF-Reiter, DEX Ramses V3 auf der Robinhood Chain"
   ]
 }
