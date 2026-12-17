@@ -1,9 +1,8 @@
 {
-  "versionCode": 45,
-  "versionName": "1.24.0-web",
-  "sw": "45-15feb41b865d",
+  "versionCode": 46,
+  "versionName": "1.24.1-web",
+  "sw": "46-b974285e58cb",
   "notes": [
-    "Neue Chain Mantle mit dem DEX Fluxion: gewrappte xStocks (wQQQx, wSPYx) im Bot und im ETF-Reiter",
-    "Browser der App mit Wallet für app.fluxion.network"
+    "Orca und Raydium (Solana) im Reiter DEXe: Karte mit Seite, Merkmalen, Pools im Finder und Hinzufügen über die Adresse"
   ]
 }

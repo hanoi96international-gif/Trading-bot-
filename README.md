@@ -169,7 +169,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.24.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.24.0.apk).
+   [Conan Money herunterladen (aero-bot-1.24.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.24.1.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1156,6 +1156,9 @@ Dort liegt ein großer Teil der Liquidität der xStocks: QQQx/USDC bei Raydium m
 Orca. Sie stehen im Reiter „Positionen“ unter **„Solana-Positionen“** mit Wert, Range, Beträgen und den offenen
 Gebühren und Rewards.
 
+- **Reiter DEXe (ab 1.24.1):** Orca und Raydium haben dort eigene Kacheln (Chain Solana, Zahl deiner Positionen) mit
+  einer Karte: Seite des DEX (öffnet sich ohne die Wallet der App), was eine Position dort tut, „Pools im Finder“
+  (Chain Solana und der DEX vorgewählt) und Hinzufügen einer bestehenden Position über ihre Adresse.
 - **Anlegen:** Im **Pool-Finder** (Reiter „Pools“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca und die
   konzentrierten Pools von Raydium aus DefiLlama; **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
   aus dem Finder zuerst, markiert). Oder Reiter „Pools“ → „ETF“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den

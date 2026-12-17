@@ -29,7 +29,7 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 abends, released ist 1.24.0)
+## Stand und offene Punkte (17.12.2026 abends, released ist 1.24.1)
 
 ### Als Nächstes (Reihenfolge)
 
@@ -44,6 +44,15 @@ aktualisieren.
    „Scaled UI Amount“ (Multiplikator ≈ 1, von der App bisher nicht berücksichtigt: angezeigte Mengen können minimal
    abweichen).
 3. Metric, Design, weitere DEXe, iOS: wie unter „1.21.0 → Als Nächstes“ (Punkte 3–6 der alten Liste unten).
+
+### 1.24.1 (17.12.2026, Branch `claude/hopeful-meitner-6yexf5`)
+
+Auftrag: „Die Solana dexes müssen auch hinzugefügt werden“ (gemeint: Reiter DEXe). `otherDex` ist jetzt
+`DexId | ClmmDex`; `dexPicker` hängt Kacheln `.solana-dex-tile` für Orca und Raydium an (Zahl aus
+`solanaView.positions.list`), `solanaDexCard` (`section.solana-dex`: Seite aus `SOLANA_DEXES` in
+`solana-positions-ui.ts`, Merkmale, Text, „Pools im Finder“ mit Chain Solana, „Deine Positionen“) und darunter
+`SolanaView.addSection()` (Hinzufügen per Adresse bzw. „Solana-Wallet einrichten“). Logos über DefiLlamas `orca` und
+`raydium`. App-Test: 15 DEX-Kacheln, neue Prüfung „DEXe: Orca und Raydium“, Screenshot `22b-dexe-orca`; grün mit 142 ✔ (71 Prüfungen). `npm test` 307, Build mit `-Xlint:all`: 0/0, signiert, Zertifikat geprüft. Nicht am Gerät.
 
 ### 1.24.0 (17.12.2026, Branch `claude/hopeful-meitner-6yexf5`)
 
@@ -420,7 +429,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.24.0** (versionCode 45: Mantle mit Fluxion) ist das aktuelle Release; davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
+**1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe) ist das aktuelle Release; davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
 Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,
 alle Pools der ETF-Token mit DexScreener, Solana nur als Info), **1.19.0** (versionCode 39: Erhöhen, Verringern,

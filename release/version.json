@@ -1,12 +1,11 @@
 {
-  "versionCode": 45,
-  "versionName": "1.24.0",
-  "apk": "aero-bot-1.24.0.apk",
-  "size": 2578087,
-  "sha256": "20cc62d58ef6b04bad8f35cfa7fef5a087fef2fe2f32488a9e01dc580b956013",
+  "versionCode": 46,
+  "versionName": "1.24.1",
+  "apk": "aero-bot-1.24.1.apk",
+  "size": 2578583,
+  "sha256": "51479725cf0278da3f327839584ded7ea2ce98a03caf9a4e95270cb9699aed8e",
   "minSdk": 26,
   "notes": [
-    "Neue Chain Mantle mit dem DEX Fluxion: gewrappte xStocks (wQQQx, wSPYx) im Bot und im ETF-Reiter",
-    "Browser der App mit Wallet für app.fluxion.network"
+    "Orca und Raydium (Solana) im Reiter DEXe: Karte mit Seite, Merkmalen, Pools im Finder und Hinzufügen über die Adresse"
   ]
 }

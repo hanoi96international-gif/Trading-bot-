@@ -1167,10 +1167,25 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 13, 'alle DEXe als Kacheln (mit Ramses V3 und Fluxion)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 15, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Orca und Raydium)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 await shot('22-dexe');
+// the Solana DEXes: a card with Solana as its chain and the pools of the finder; without a Solana wallet the way to one
+await page.locator('.dex-tile.solana-dex-tile', { hasText: 'Orca' }).click();
+{
+  const card = page.locator('section.solana-dex');
+  await card.waitFor();
+  const text = await card.innerText();
+  assert.ok(text.includes('Orca') && text.includes('Solana') && text.includes('www.orca.so'), text);
+  assert.equal(await card.getByRole('button', { name: 'Pools im Finder' }).count(), 1);
+  assert.equal(await page.locator('section.solana-add').count(), 1, 'Hinzufügen bzw. Solana-Wallet einrichten');
+  await shot('22b-dexe-orca');
+  // (not clicked here: it would leave the finder's filter on Solana for the checks of the finder below)
+  await page.locator('.dex-tile', { hasText: 'Aero' }).first().click();
+  await page.locator('section.aero').waitFor();
+}
+ok('DEXe: Orca und Raydium als Kacheln (Solana), Karte mit Seite, Merkmalen und „Pools im Finder“');
 await page.locator('section.aero').getByRole('button', { name: 'Öffnen' }).click();
 assert.equal(await page.evaluate(() => (window as any).__browser), AERO);
 const aero = await context.newPage();

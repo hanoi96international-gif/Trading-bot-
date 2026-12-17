@@ -46,6 +46,20 @@ function priceText(value: number | undefined): string {
   return value.toLocaleString('de-DE', { maximumSignificantDigits: value >= 1 ? 6 : 4 });
 }
 
+/** The Solana DEXes of the app in the tab "DEXe": their site and what positions there do. */
+export const SOLANA_DEXES: Record<ClmmDex, { url: string; features: string[]; text: string }> = {
+  orca: {
+    url: 'https://www.orca.so',
+    features: ['Gebühren', 'Whirlpools', 'Rewards des Pools', 'Position behält ihr NFT'],
+    text: 'Orca ist der größte DEX für konzentrierte Liquidität auf Solana (Whirlpools); dort handeln auch die xStocks (GLDx, SPYx). Positionen verdienen die Gebühren und die Rewards, die ein Pool vergibt. Beim Rebalance setzt der Bot die Range derselben Position neu, das NFT bleibt. Die Seite öffnet sich ohne die Wallet der App; anlegen geht hier über den Pool-Finder.',
+  },
+  raydium: {
+    url: 'https://raydium.io/clmm/',
+    features: ['Gebühren', 'CLMM', 'Rewards des Pools', 'Neue Position beim Rebalance'],
+    text: 'Raydium CLMM sind die konzentrierten Pools von Raydium (die klassischen Pools kann der Bot nicht); dort liegt QQQx/USDC mit der größten Liquidität der xStocks. Positionen verdienen die Gebühren und die Rewards des Pools. Beim Rebalance schließt der Bot die Position und öffnet eine neue. Fehlt für eine Range ein Tick-Array, kostet es einmalig etwa 0,027 SOL. Die Seite öffnet sich ohne die Wallet der App.',
+  },
+};
+
 function poolUrl(slot: Pick<SolanaSlot, 'dex' | 'pool'>): string {
   return slot.dex === 'orca' ? `https://www.orca.so/pools/${slot.pool}` : `https://raydium.io/clmm/create-position/?pool_id=${slot.pool}`;
 }
@@ -273,6 +287,19 @@ export class SolanaPositionsView {
         ),
       ),
     );
+  }
+
+  /** Adding a position by address and searching the wallet (tab "DEXe" of a Solana DEX); a note without a wallet. */
+  addSection(): HTMLElement {
+    if (!this.hooks.hasWallet()) {
+      return h(
+        'section',
+        { class: 'card solana-add' },
+        h('p', { class: 'small muted' }, 'Für Positionen auf Solana braucht die App eine Solana-Wallet.'),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.hooks.setupWallet() }, 'Solana-Wallet einrichten'),
+      );
+    }
+    return this.addCard();
   }
 
   private addCard(): HTMLElement {

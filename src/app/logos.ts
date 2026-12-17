@@ -155,6 +155,9 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('balancer')) return DEX_LOGOS.balancer;
   if (lower.startsWith('sushi')) return DEX_LOGOS.sushiswap;
   if (lower.startsWith('fluxion')) return protocolLogoUrl('fluxion-network');
+  // the Solana DEXes of the app: DefiLlama's protocols "orca" and "raydium"
+  if (lower.startsWith('orca')) return protocolLogoUrl('orca');
+  if (lower.startsWith('raydium')) return protocolLogoUrl('raydium');
   if (lower.startsWith('curve')) return TOKEN_LOGOS.CRV;
   if (lower.startsWith('quickswap')) return DEX_EXTRA_LOGOS['quickswap-v3'];
   if (lower.startsWith('camelot')) return DEX_EXTRA_LOGOS['camelot-v3'];

@@ -174,6 +174,11 @@ export class SolanaView {
   }
 
   /** Pools of a token on Orca and Raydium to open a position in (ETF tab). */
+  /** Adding a Solana position (tab "DEXe" of Orca or Raydium). */
+  addSection(): HTMLElement {
+    return this.positionsView.addSection();
+  }
+
   /** "Im Bot anlegen" at a Solana pool of the pool finder. */
   pairPoolsDialog(pair: Parameters<SolanaPositionsView['pairPoolsDialog']>[0]): void {
     if (this.wallet && !this.balances) this.refresh(0);

@@ -46,6 +46,9 @@ import {
   steadyApy,
   windowApy,
 } from '../pools.ts';
+import type { ClmmDex } from '../solana/clmm.ts';
+import { DEX_NAMES as SOLANA_DEX_NAMES } from './solana-positions.ts';
+import { SOLANA_DEXES } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, OperationKind, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
@@ -257,7 +260,8 @@ export class AppUi {
   private readonly newPositions: string[] = [];
   private tab: Tab = 'start';
   /** DEX shown in the tab "DEXe" (its browser card and the form to add a position). */
-  private otherDex: DexId = 'aero';
+  /** The DEX shown in the tab "DEXe": one of the bot's EVM DEXes or a Solana DEX. */
+  private otherDex: DexId | ClmmDex = 'aero';
   /** Tab "Swap": swapping on a chain or bridging to another. */
   private swapMode: SwapMode = 'swap';
   /** The swap card of the tab, kept across redraws while the balances stay the same (else the inputs were lost). */
@@ -886,8 +890,13 @@ export class AppUi {
         break;
       }
       case 'dexe': {
-        const mine = status.slots.filter((slot) => slotDex(slot.settings) === this.otherDex).length;
-        content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.dexCard(this.otherDex, mine), this.addCard(this.otherDex)];
+        const shown = this.otherDex;
+        if (shown === 'orca' || shown === 'raydium') {
+          content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.solanaDexCard(shown), this.solanaView.addSection()];
+          break;
+        }
+        const mine = status.slots.filter((slot) => slotDex(slot.settings) === shown).length;
+        content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.dexCard(shown, mine), this.addCard(shown)];
         break;
       }
       case 'pools':
@@ -3518,7 +3527,80 @@ export class AppUi {
         ),
       );
     }
+    // the Solana DEXes (their own bot, src/app/solana-positions.ts)
+    for (const dex of ['orca', 'raydium'] as ClmmDex[]) {
+      const count = this.solanaView.positions.list.filter((slot) => slot.dex === dex).length;
+      const logo = dexLogoUrl(dex);
+      grid.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `dex-tile solana-dex-tile${dex === this.otherDex ? ' active' : ''}`,
+            'aria-label': SOLANA_DEX_NAMES[dex],
+            'aria-pressed': String(dex === this.otherDex),
+            onclick: () => {
+              this.otherDex = dex;
+              this.render(true);
+            },
+          },
+          h('span', { class: 'dex-tile-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, SOLANA_DEX_NAMES[dex].charAt(0))),
+          h('span', { class: 'dex-tile-name' }, SOLANA_DEX_NAMES[dex]),
+          h('span', { class: 'dex-tile-sub' }, 'Solana'),
+          count ? h('span', { class: 'dex-tile-count', title: `${count} ${count === 1 ? 'Position' : 'Positionen'}` }, String(count)) : null,
+        ),
+      );
+    }
     return grid;
+  }
+
+  /** The card of a Solana DEX in the tab "DEXe": its site, what positions there do, its pools and the own ones. */
+  private solanaDexCard(dex: ClmmDex): HTMLElement {
+    const info = SOLANA_DEXES[dex];
+    const name = SOLANA_DEX_NAMES[dex];
+    const logo = dexLogoUrl(dex);
+    const positions = this.solanaView.positions.list.filter((slot) => slot.dex === dex).length;
+    const finderName = this.hooks.poolFinder.state().pools.find((pool) => pool.solana === dex)?.dex;
+    return h(
+      'section',
+      { class: 'card dex-detail solana-dex' },
+      h(
+        'div',
+        { class: 'dex-detail-head' },
+        h('span', { class: 'dex-detail-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, name.charAt(0))),
+        h('div', { class: 'dex-detail-name' }, h('h2', {}, name), h('span', { class: 'small muted' }, new URL(info.url).hostname)),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.hooks.platform.openUrl(info.url) }, 'Öffnen', icon('external')),
+      ),
+      h('div', { class: 'dex-chains' }, h('span', { class: 'chain-chip' }, inlineLogo(chainLogoUrl('solana')), 'Solana')),
+      h('div', { class: 'dex-features' }, ...info.features.map((feature, index) => h('span', { class: `badge${index === 0 ? ' ok' : ''}` }, feature))),
+      h(
+        'p',
+        { class: 'small muted' },
+        positions
+          ? `Deine ${name}-Positionen stehen im Reiter „Positionen“ unter „Solana-Positionen“.`
+          : `Lege eine ${name}-Position aus dem Pool-Finder an (Chain „Solana“, „Im Bot anlegen“) oder füge unten eine bestehende über ihre Adresse hinzu. Sie erscheint im Reiter „Positionen“ unter „Solana-Positionen“; der Bot beobachtet sie oder rebalanced und compoundet sie automatisch.`,
+      ),
+      h('p', { class: 'small muted' }, info.text),
+      h(
+        'div',
+        { class: 'dex-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary',
+            onclick: () => {
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', tag: undefined, query: finderName ? '' : name };
+              this.finderMode = 'pools';
+              this.showTab('pools');
+            },
+          },
+          icon('search'),
+          'Pools im Finder',
+        ),
+        positions ? h('button', { type: 'button', class: 'secondary', onclick: () => this.showTab('positionen') }, icon('drop'), `Deine Positionen (${positions})`) : null,
+      ),
+    );
   }
 
   /** What the bot earns with positions of a DEX, as short chips. */
