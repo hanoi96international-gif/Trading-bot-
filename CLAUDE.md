@@ -60,9 +60,13 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   Ungeprüft: Spot-Links `app.hyperliquid.xyz/trade/<TOKEN>/<QUOTE>`, HyperEVM-Adressen on-chain (RPC war 403).
 - **Tests:** `npm test` 345 (neu `test/portfolio.test.ts`, Portfolio in `bot-runner.test.ts`, `hyperliquid-funds.test.ts`),
   `tsc`, `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, signiert, Zertifikat geprüft.
-  **App-Test:** lief mit dem Stand vor den Gruppen Krypto/Aktien an (Log nicht ausgewertet, die Session endete);
-  neu darin: ETF-Block Hyperliquid, Schritt Portfolio-Trader (Papier, dann Kauf WETH automatisch), 8 Vorlagen,
-  „12 von 12 Bots an“. **Offen:** Die Klicks auf die alten Gruppen „BTC“/„ETH“ im Pool-Finder-Teil von
+  **App-Test** (gestartet vor den Gruppen Krypto/Aktien, mitten im Lauf neu gebaut): 73 ✔ bis einschließlich
+  „ETF: Märkte auf Hyperliquid“, Bots bis „Kauf mit echtem Geld“ des Lern-Traders (Kurs fehlte kurz, `noPriceYet`
+  half). **Gescheitert an „Verkauf am Stopp“** (`e2e/app-test.ts` ~3376): Nach `moveTo(tick ∓ 100)` zeigte die Karte
+  „Kauf 3.002,19 $, jetzt 3.140,70 $ (+4,61 %)“, der Kurs des Bots stieg also statt um 1 % zu fallen. Vermutung: Das
+  Orakel bewertet WETH aus einem anderen lokalen Pool als dem bewegten (siehe Hinweis unter 1.15.1). Nicht
+  untersucht. Danach nicht gelaufen: Schritt Portfolio-Trader (neu), Not-Aus („12 von 12 Bots an“), Tresor, Wallet
+  entfernen. **Offen:** Die Klicks auf die alten Gruppen „BTC“/„ETH“ im Pool-Finder-Teil von
   `e2e/app-test.ts` (um Zeile 1637, 1671, 1707) auf „Krypto“ umstellen, dann `npm run build:web && npm run test:app`.
   Nicht am Gerät, nicht mit echtem Geld.
 - **Umgebung:** `env_013qUU7gmuiNfVY6Vp3pkHne`, ohne Setup-Skript (Werkzeuge von Hand nach `/opt/conan-tools`),
