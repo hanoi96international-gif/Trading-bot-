@@ -29,10 +29,14 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 abends, released ist 1.24.2)
+## Stand und offene Punkte (17.12.2026 nachts, released ist 1.25.0)
 
 ### Als Nächstes (Reihenfolge)
 
+00. **Am iPhone prüfen (nur der Nutzer), aus 1.25.0:** WalletConnect: auf aero.xyz bzw. jup.ag in Safari
+   „WalletConnect“ → „Copy link“ → App: Optionen → „Mit Seiten verbinden“ → „Link einfügen“ → Verbinden; eine
+   Signatur bzw. kleine Transaktion bestätigen (App nach dem Klick auf der Seite nach vorne holen). Positionssuche bei
+   jedem Start (Aero-Position der Wallet erscheint im Modus „Nur beobachten“). Lern-Trader im Testmodus anlegen.
 0. **Am iPhone prüfen (nur der Nutzer):** Web-App 1.23.0 (Optionen → „Nach Updates suchen“, falls die Update-Karte
    nicht von selbst kommt; danach sucht sie selbst), Aero-Position der Wallet erscheint im Modus „Nur beobachten“;
    Pool-Finder → Chain „Solana“ → „Im Bot anlegen“; Chain „X Layer“ (WQQQX/USDC) mit kleinem Betrag (Gas in OKB).
@@ -44,6 +48,61 @@ aktualisieren.
    „Scaled UI Amount“ (Multiplikator ≈ 1, von der App bisher nicht berücksichtigt: angezeigte Mengen können minimal
    abweichen).
 3. Metric, Design, weitere DEXe, iOS: wie unter „1.21.0 → Als Nächstes“ (Punkte 3–6 der alten Liste unten).
+
+### 1.25.0 (released 17.12.2026 nachts, Branch `claude/intelligent-davinci-87wtw0`)
+
+Aufträge (mit Keystore): „App Test mit dem trader bot und dann aktualisieren“, dann „Es müssen bei jedem Start ALLE
+Pools gefunden werden die die wallet besitzt / Ich kann wenn ich in DEXes einen Anbieter auswählen mich mit der wallet
+nicht einloggen … Die Fragen nach Meta mask oder phantom und bei wallet Connect geht auch nix / Bei Solana das selbe“,
+präzisiert: gemeint ist die **iPhone-Web-App** („In android ist das drin“). Dann „parallel den bot weiterbauen“,
+Projekt-ID von Reown vom Nutzer: `a071f5de62f61fe2741f35b21a12965d` (als `APP_PROJECT_ID` in
+`src/app/walletconnect-ui.ts`; eine Projekt-ID ist kein Geheimnis, DEX-Seiten liefern ihre offen aus).
+
+**WalletConnect (neu, `src/walletconnect/`, ohne das SDK):**
+- `crypto.ts`: Link `wc:` (auch Deep-Links mit `uri=`), X25519, HKDF-SHA256, ChaCha20-Poly1305, Umschläge Typ 0/1,
+  Relay-JWT (EdDSA, did:key). Testvektoren aus den offiziellen Paketen (`test/walletconnect-crypto.test.ts`).
+- `client.ts` (`WalletConnect`): Relay `wss://relay.walletconnect.org` (irn_subscribe/batchSubscribe/publish,
+  irn_subscription quittiert), Pairing, `approve` (Antwort Tag 1101 auf dem Pairing-Thema, dann wc_sessionSettle
+  1102), Anfragen (wc_sessionRequest), Ping, Event, Delete; Zustand im Speicher `walletconnect` (Seed, Pairings,
+  Sessions, Vorschläge, offene Anfragen, `handled` = beantwortete Ids gegen doppelte Zustellung). Session 7 Tage.
+  `approvedNamespaces`: Schnittmenge mit den Chains der App, Solana Mainnet (auch alte Kennung `4sGj…`).
+- Stolpersteine: Die neuen offiziellen Clients (sign-client 2.26) schicken Vorschlag und Zusage über eigene
+  Relay-Methoden `wc_proposeSession`/`wc_approveSession` und abonnieren das Thema dabei **nicht** selbst (der Relay
+  tut es). `approval()` des offiziellen Clients verliert eine Antwort, die vor dem Aufruf kommt (im Test sofort
+  aufrufen). Playwrights `routeWebSocket` gilt nur für Seiten, die danach geladen werden.
+- `src/app/walletconnect-ui.ts` (`WalletConnectView`): Karte „Mit Seiten verbinden“ in Optionen (auf dem iPhone auch
+  unter jeder DEX-Karte), „Link einfügen“ (Zwischenablage), Vorschlag mit Name/Adresse laut Seite (unbekannte Seite
+  gelb), Anfragen über eine zweite `BrowserWallet` mit `anyPage` bzw. `SolanaDappWallet` und einem Dialog der App
+  (`confirm` → `authenticate`). Fehlercodes: 4001 → 5000 „User rejected.“, 4200 → 5101, Chain → 5100. Solana:
+  signMessage (base58 ↔ base64), signTransaction (Antwort `signature` + `transaction`), signAllTransactions,
+  signAndSendTransaction, getAccounts. Verbindung zum Relay nur, solange die App vorne ist (`wake`/`sleep` über
+  `onVisible`, `pausedByHost`, `showDashboard`); „Wallet entfernen“ trennt alle Sessions.
+- CSP: PWA und Android-Seite erlauben jetzt `wss://relay.walletconnect.org wss://relay.walletconnect.com`.
+
+**Positionen bei jedem Start:** `ui.ts` `autoFindPositions(minAgeMs)` (Merker `positionSearch:<adresse>` =
+`at:<zeit>`, wieder nach 2 min, beim Zurückkehren nach 30 min), Engine merkt von Hand entfernte Positionen
+(`entfernt:<adresse>`, `removedByHand`, gelöscht mit der Wallet), die Suche lässt sie aus. Solana ebenso
+(`SolanaPositions` `solanaRemoved`, Suche über `SolanaWallet.tokenAccounts()`: RPC, sonst Jupiters
+`/ultra/v1/holdings`; in der Web-App ungeprüft mit einer echten Solana-Position).
+
+**Lern-Trader** (aus dem WIP 94b78fe der Session davor, Branch `claude/nifty-lamport-03lrkb`, ganz enthalten):
+`src/trading/` (Kerzen von Hyperliquid/GeckoTerminal, 344 Varianten, Backtest, Lernen, Level Rookie → Glory),
+`bot-runner.ts` `stepTrader`/`traderTrade`, Karte `trader-ui.ts`. Neu in dieser Session: `resumeLive` und Knopf
+„Echtes Geld wieder erlauben“ nach dem Not-Stopp (vorher nur Bearbeiten → Speichern), README-Abschnitt.
+**HyperEVM** (Chain 999, aus demselben WIP): Project X, HyperSwap V3 (eigener Quoter per State-Override), Ramses V3
+mit QuoterV2 und RAM-Rewards an der Position; „Position anlegen“ nennt jetzt PHAR/RAM-Rewards (`stakeLine`).
+
+**Tests:** `npm test` (329), `tsc`, `npm run e2e:walletconnect` (12 ✔, Relay im Speicher) und **live gegen den
+echten Relay** (`WC_LIVE=1 NODE_USE_ENV_PROXY=1 npm run e2e:walletconnect`, 12 ✔, mit der Projekt-ID),
+`FORK_CHAIN=999 FORK_DEAL=1 npm run fork:anlegen` (Project X, HyperSwap, Ramses je 300 USDC, Rest ≤ 0,02; Tausch USDC →
+UBTC), `npm run test:app` (neu: WalletConnect mit dem offiziellen Client als Seite: Verbinden, personal_sign,
+Ablehnen, Freigabe als Transaktion gemined, Solana-Nachricht, App im Hintergrund, Trennen; Lern-Trader mit echtem
+Geld: Level Trader eingespielt, Kauf WETH mit 25 % von 750 $, Stopp nach 1 % Rückgang, Verlust im Kapital und im
+Buch), `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0/0, signiert, Zertifikat geprüft. Nicht am
+Gerät, nicht mit echtem Geld.
+
+**Umgebung** (`env_01HpbdDU33BWccBuRtRC5nJt`): in dieser Session ergänzt rpc.hyperliquid.xyz, rpc.hypurrscan.io,
+api.hyperliquid.xyz, relay.walletconnect.org. Setup-Skript lief (`/opt/conan-tools`).
 
 ### 1.24.2 (released 17.12.2026 abends, Branch `claude/hopeful-meitner-6yexf5`) und was danach offen ist
 
@@ -497,8 +556,9 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne PRF in der Web-App, Solana-Wallet im Browser der
-Android-App) ist das aktuelle Release; davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
+**1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Lern-Trader, HyperEVM) ist das aktuelle Release; davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
+PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
 Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,
 alle Pools der ETF-Token mit DexScreener, Solana nur als Info), **1.19.0** (versionCode 39: Erhöhen, Verringern,

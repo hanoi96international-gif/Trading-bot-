@@ -1307,6 +1307,24 @@ export class BotRunner {
   }
 
   /**
+   * The learning trader's kill switch (its book fell too far below its peak with real money): the user looked at it
+   * and allows real money again. The level still decides whether and how much.
+   */
+  resumeLive(id: string): void {
+    const bot = this.find(id);
+    if (!bot || bot.kind !== 'trader') throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    const learner = this.learner(id);
+    if (!learner?.halted) return;
+    learner.halted = undefined;
+    this.saveLearner(id, learner);
+    const state = this.state(id);
+    note(state, { at: Date.now(), test: false, ok: true, text: 'Echtes Geld wieder erlaubt (nach dem Stopp wegen des Rückgangs des Buchs).', chainId: bot.chainId });
+    this.saveState(id, state);
+    this.log(bot, 'info', 'Echtes Geld wieder erlaubt.');
+    this.touch();
+  }
+
+  /**
    * Assigns the learning trader a budget (again): its capital is this from now on, also while a trade is open (the
    * trade's cost counts in it). The results so far stay in its history.
    */

@@ -293,6 +293,32 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
 - Der Browser öffnet nur die Seiten aus der Liste (die DEXe, DefiLlama und LlamaSwap). Links zu anderen Seiten
   (X, Discord, Docs) öffnen sich im normalen Browser des Handys, und andere Seiten bekommen die Wallet nie.
 
+### Mit Seiten verbinden: WalletConnect (ab 1.25.0)
+
+Auf dem **iPhone** öffnen sich die DEX-Seiten in Safari, und dort gibt es die Wallet der App nicht: Die Seiten
+fragten nach MetaMask oder Phantom, und „WalletConnect“ führte zu nichts. Ab 1.25.0 ist die App selbst eine
+WalletConnect-Wallet (EVM und Solana). So meldest du dich an, z. B. auf aero.xyz, pancake.xyz oder jup.ag:
+
+1. Auf der Seite in Safari „Connect“ bzw. „Wallet verbinden“ antippen und **WalletConnect** wählen.
+2. Unter dem QR-Code **„Copy link“** (bzw. das Kopier-Symbol) antippen.
+3. In Conan Money: Optionen (oder im Reiter „DEXe“ unter der Karte des DEX) → **„Mit Seiten verbinden“** →
+   „Mit einer Seite verbinden“ → **„Link einfügen“**.
+4. Die App zeigt, wer sich verbinden will (Name und Adresse, so wie die Seite sie angibt; eine Seite, die die App
+   nicht kennt, ist gelb markiert) und mit welchen Chains. „Verbinden“, dann zurück zu Safari: Die Seite ist mit
+   deiner Adresse angemeldet.
+5. **Jede Transaktion und Signatur** der Seite kommt in die App: Nach „Swap“, „Einzahlen“ usw. auf der Seite zur App
+   wechseln. Dort steht dieselbe Prüfung wie im Browser der Android-App (Klartext, gelbe Warnungen, Simulation bei
+   Solana), bestätigt mit Face ID / Touch ID bzw. Fingerabdruck, dann zurück zur Seite. Solange die App im
+   Hintergrund ist, wartet die Anfrage beim Relay von WalletConnect und erscheint, sobald du die App öffnest.
+6. Unter „Mit Seiten verbinden“ stehen alle verbundenen Seiten; **„Trennen“** meldet die App dort ab. Eine
+   Verbindung gilt 7 Tage. Positionen, die du so auf einer Seite anlegst, nimmt die App von selbst auf (wie aus dem
+   Browser).
+
+Auf **Android** geht das ebenso, für Seiten außerhalb des Browsers der App (z. B. in Chrome); im Browser der App
+bleibt die Wallet wie bisher direkt in der Seite. Die App bringt eine Projekt-ID für WalletConnect mit (Reown, der
+Betreiber von WalletConnect, verlangt eine); unter „Eigene Projekt-ID“ lässt sich eine andere eintragen. Über den
+Relay laufen nur verschlüsselte Nachrichten zwischen App und Seite, der Schlüssel bleibt in der App.
+
 ### Positionen und Modus
 
 Positionen, die du im Browser der App anlegst, kommen von selbst (siehe oben). Ältere Positionen oder solche,
@@ -300,9 +326,12 @@ die du mit MetaMask angelegt hast, fügst du unter **„Vorhandene Position hinz
 die Nummer eintragen (sie steht auf aero.xyz bei der Position, z. B. `#12345`) und „Hinzufügen“. Danach
 fragt die App wie oben, wie der Bot sie verwalten soll. Alle Positionen der Wallet findet **„Positionen der Wallet
 suchen (alle DEXe, auch gestakte)“**; ab 1.22.0 auch die in einem Gauge von Aero oder up. gestakten (deren NFT liegt
-im Gauge, nicht im Wallet). **Auf einem neuen Gerät** ohne Positionen (eine neue Installation, die Web-App auf dem
-iPhone neben der Android-App) sucht die App ab 1.22.0 beim ersten Start von selbst und übernimmt alles im Modus „Nur
-beobachten“; antwortet eine Chain nicht, sucht sie bei den nächsten Starts noch einmal (höchstens dreimal). Du kannst
+im Gauge, nicht im Wallet). **Ab 1.25.0 sucht die App bei jedem Start** von selbst
+(und wenn sie nach mehr als einer halben Stunde wieder nach vorne kommt) alle Positionen der Wallet auf allen DEXen
+und Chains, auch die gestakten, auf Android wie auf dem iPhone, und übernimmt neue im Modus „Nur beobachten“
+(bis 1.24.2 nur beim ersten Start auf einem Gerät ohne Positionen). Eine Position, die du **von Hand entfernt**
+hast, holt die Suche nicht zurück; fügst du sie selbst wieder hinzu, gilt das nicht mehr. Ebenso die Positionen der
+Solana-Wallet (Orca, Raydium). Du kannst
 beliebig viele Positionen hinzufügen, auch auf verschiedenen Chains. Jede hat einen eigenen **Modus**:
 
 - **Aus:** Der Bot lässt sie in Ruhe.
@@ -614,9 +643,10 @@ USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World 
 **Neu in 1.24.0 (Mantle):** Die Chain **Mantle** mit **Fluxion** (app.fluxion.network, eine Kopie von Uniswap V3 mit
 den Stufen 0,05 %, 0,3 % und 1 %). Dort liegen wQQQx/USDC und wSPYx/USDC mit je etwa 105 Tsd. $; die APR war am
 17.12.2026 klein (0,3 bis 0,7 %). Der Bot kann dort Positionen anlegen und rebalancen, der Browser der App hat die
-Wallet für app.fluxion.network. **HyperEVM** (Nest CL, wSPYx/USDC 84 Tsd. $) ist bewusst nicht dabei: Nest gibt alle
-Gebühren an die Voter, eine Position verdient nur NEST über Nests eigenes Reward-System, dessen Verträge nicht
-dokumentiert sind. Eine Position des Bots verdiente dort nichts.
+Wallet für app.fluxion.network. **Nest CL auf HyperEVM** (wSPYx/USDC 84 Tsd. $) ist bewusst nicht dabei: Nest gibt
+alle Gebühren an die Voter, eine Position verdient nur NEST über Nests eigenes Reward-System, dessen Verträge nicht
+dokumentiert sind. Eine Position des Bots verdiente dort nichts. Ab 1.25.0 kennt die App HyperEVM mit Project X,
+HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
 
 **Neu in 1.23.0 (X Layer, Ink, Solana):**
 
@@ -969,11 +999,14 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Ink | Aero, Uniswap V3 und V4 (neu in 1.23.0) |
 | X Layer (neu in 1.23.0, Gas in OKB) | Uniswap V3 und V4 |
 | Mantle (neu in 1.24.0, Gas in MNT) | Fluxion |
+| HyperEVM (neu in 1.25.0, Gas in HYPE) | Project X, HyperSwap V3, Ramses V3 (mit RAM-Rewards an der Position) |
 | Arc | Aero |
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
 BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
-Camelot, Aero; seit 1.21.0 auch Ramses V3), ohne echtes Geld.
+Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3), ohne
+echtes Geld. Project X und HyperSwap haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
+Quoter (siehe Ramses V3 auf der Robinhood Chain).
 
 Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe
 „Solana“ unter „Wallet“). Positionen auf Orca und Raydium verwaltet ab 1.22.0 ein eigener Bot (siehe
@@ -1170,10 +1203,10 @@ Gebühren und Rewards.
   kostet es einmalig etwa 0,027 SOL (bleibt im Pool, kommt nicht zurück; bei Orca weniger). Der Bot liest die Miete
   an der Chain und rechnet sie beim Tausch und Einzahlen mit ein.
 - **Vorhandene Positionen:** Beim ersten Start mit einer Solana-Wallet sucht die App in ihr die Positionen von Orca
-  und Raydium (deren NFTs) und übernimmt sie im Modus „Nur beobachten“. Später: **„Positionen der Solana-Wallet
-  suchen“**, oder die Adresse der Position bzw. ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der
-  Position) und **„Hinzufügen“**. In der Web-App liefert der Solana-Knoten die Token-Konten nicht; dort geht es nur
-  über die Adresse.
+  und Raydium (deren NFTs) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
+  entfernte bleiben draußen). Später: **„Positionen der Solana-Wallet suchen“**, oder die Adresse der Position bzw.
+  ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der Position) und **„Hinzufügen“**. In der Web-App
+  liefert der Solana-Knoten die Token-Konten nicht; dort fragt die App ab 1.25.0 Jupiter nach den Token der Wallet.
 - **Modus:** „Nur beobachten“ (Standard) oder **„Automatisch“** (mit Rückfrage; nur auf einem Gerät einschalten).
   Automatisch rebalanced der Bot, wenn der Preis 10 Minuten außerhalb der Range liegt: Er zieht alles ab (mit
   Gebühren und Rewards), tauscht ins Verhältnis einer neuen Range um den Preis (Breite wie unter „Range“
@@ -1264,6 +1297,43 @@ nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unt
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen |
 | **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
+| **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
+
+#### Lern-Trader: Road to Glory (ab 1.25.0)
+
+Der Lern-Trader handelt einen Token (z. B. ETH, cbBTC, AERO, HYPE) gegen einen Stablecoin, nur Kaufen und
+Verkaufen: kein Hebel, kein Leerverkauf. Er rät nicht, er misst:
+
+- **Bibliothek:** 344 Varianten bekannter Einstiege (Trendfolge wie EMA-Kreuz und Donchian-Ausbruch, Rückkehr zum
+  Mittel wie RSI und Bollinger, Kerzenmuster, Fibonacci), je mit üblichen Parametern und Ausstiegen (Stopp unter dem
+  Einstieg nach ATR, Ziel, nachlaufender Stopp, Zeitlimit).
+- **Kerzen:** von Hyperliquid für die großen Coins (bis 2.500 Kerzen), sonst vom größten DEX-Pool des Tokens bei
+  GeckoTerminal (ab 25 Tsd. $ Liquidität). Kerzen von 1 Stunde, 4 Stunden oder 1 Tag; der Bot lernt etwa 90 Sekunden
+  nach dem Schluss jeder Kerze.
+- **Lernen:** Jede Variante wird mit Kosten (0,3 % je Kauf und Verkauf) an allen Kerzen getestet. Nur Trades nach dem
+  Start zählen als echter Test, alte zählen mit der Zeit weniger, und ein Backtest-Trade zählt nur 0,3. Er handelt die
+  Variante mit der besten vorsichtig geschätzten Rendite je Trade, und nur, wenn diese nach Kosten über null liegt.
+  Ein kleines Modell lernt dazu, wann Signale eher scheitern; es darf erst mitreden, wenn es nachweislich besser rät.
+- **Rückblick:** Ein neuer Bot spielt zuerst die Vergangenheit Kerze für Kerze durch (was er gelernt und verdient
+  hätte, wenn er damals gestartet wäre) und startet mit dem Level, das ihm das gibt; die Kurve auf der Karte zeigt sein
+  Buch gegen „Token halten“.
+- **Level:** Rookie (nur Papier) → Lehrling (10 Trades mit Gewinn nach Kosten, Papier) → **Trader** (20 Trades, zu
+  95 % sicher besser als Zufall, Profitfaktor 1,3: echtes Geld, höchstens 25 % des Kapitals je Trade) → Profi
+  (40 Trades, 97,5 %, 1,4: 50 %) → Glory (80 Trades, 99 %, 1,5: bis 100 %, höchstens ein Viertel-Kelly, mindestens
+  10 %). Fällt das Buch zurück, verliert er das Level wieder. Echtes Geld zusätzlich erst nach 5 eigenen Trades seit
+  dem Anlegen (der Rückblick allein reicht nicht).
+- **Budget:** Du weist ihm Geld zu („Budget ändern“ auf der Karte); er handelt nur damit und mit dem, was er damit
+  verdient. Gewinne erhöhen sein Kapital, Verluste senken es; andere Bots lassen das Budget in Ruhe.
+- **Schutz:** Stopp, Ziel und nachlaufender Stopp einer offenen Position prüft er bei jedem Durchlauf (im Hintergrund
+  etwa jede Minute) und verkauft sofort, auch über der Gasgrenze. Liegt sein Buch nach einem Trade mit echtem Geld
+  mehr als erlaubt unter dem Höchststand (Standard 25 %), stoppt das echte Geld, bis du ihn neu startest
+  (Bearbeiten → Speichern). Limits wie bei allen Bots (Standard 1.000 $ je Aktion, 3.000 $ am Tag).
+- **Modi:** Im Testmodus handelt er immer nur auf dem Papier, auch als Trader. „Vorher fragen“ schlägt jeden echten
+  Kauf und Verkauf vor (gilt eine Stunde), „Automatisch“ handelt allein.
+
+Ehrlich gesagt: Bekannte Einstiege haben nach Kosten meist keinen dauerhaften Vorteil. Findet der Bot keinen,
+bleibt er auf dem Papier, und das ist gewollt. Geprüft im App-Test mit echten Tauschen auf einer lokalen Chain
+(Kauf mit 25 % des Kapitals, Verkauf am Stopp, Verlust im Kapital und im Buch), nicht mit echtem Geld.
 
 So schützen sich die Bots:
 
@@ -1449,9 +1519,10 @@ Face ID / Touch ID bzw. das Passwort braucht die App beim Öffnen, nach der eing
   Benachrichtigungen“ hält **„Bildschirm anlassen“** das Display an, solange die App vorne ist. Wer rund um die
   Uhr rebalancen will: ein altes iPhone oder iPad am Ladegerät mit offener App, ein Android-Handy mit der
   Android-App oder der Bot auf einem Rechner.
-- **Kein Browser mit Wallet:** aero.xyz und die anderen DEX-Seiten öffnen sich in Safari, ohne die Wallet der
-  App. Positionen legst du in der App über den Pool-Finder an („Im Bot anlegen“), oder auf der Seite mit einer
-  anderen Wallet und fügst sie dann mit der Nummer hinzu.
+- **Kein Browser mit Wallet, dafür WalletConnect (ab 1.25.0):** aero.xyz und die anderen DEX-Seiten öffnen sich in
+  Safari, ohne die Wallet der App. Anmelden geht dort über **WalletConnect** (siehe „Mit Seiten verbinden“ oben):
+  Link auf der Seite kopieren, in der App einfügen, jede Transaktion in der App bestätigen. Positionen legst du
+  außerdem in der App über den Pool-Finder an („Im Bot anlegen“).
 - **Läuft nur einmal:** Ist die App schon in einem anderen Tab oder Fenster offen, zeigt die zweite „Schon
   geöffnet“; zwei Bots für dieselben Positionen gibt es so nicht. Ab 1.24.2 fragt die neue Kopie die alte zuerst:
   Antwortet sie nicht (eine angehaltene App im Hintergrund, ein altes Fenster nach einem Update), übernimmt die neue
@@ -1463,11 +1534,12 @@ Face ID / Touch ID bzw. das Passwort braucht die App beim Öffnen, nach der eing
   Wer in dieses Repository schreiben kann, kann die Web-App ändern.
 - Dienste, die keine Anfragen aus dem Browser zulassen, fehlen in der Web-App; das Tauschen nimmt dann die direkten
   Pools.
-- **Positionen (ab 1.22.0):** Beim ersten Start ohne Positionen sucht die App alle Positionen der Wallet auf allen
-  DEXen und Chains, auch die gestakten, und übernimmt sie im Modus „Nur beobachten“ (bis 1.21.1 kamen sie nur von
-  Hand dazu, gestakte gar nicht). Ab 1.23.0 erscheinen gefundene Positionen gleich je DEX (Aero zuerst), und der
-  Knopf nennt den DEX, den die Suche gerade fragt; eine abgebrochene Suche läuft beim nächsten Start weiter.
-  Solana-Positionen fügst du in der Web-App über ihre Adresse hinzu.
+- **Positionen (ab 1.22.0, bei jedem Start ab 1.25.0):** Bei jedem Start (und nach mehr als einer halben Stunde im
+  Hintergrund) sucht die App alle Positionen der Wallet auf allen DEXen und Chains, auch die gestakten, und übernimmt
+  neue im Modus „Nur beobachten“ (bis 1.24.2 nur beim ersten Start ohne Positionen, bis 1.21.1 nur von Hand). Ab
+  1.23.0 erscheinen gefundene Positionen gleich je DEX (Aero zuerst), und der Knopf nennt den DEX, den die Suche
+  gerade fragt. Die Positionen der Solana-Wallet sucht die App ab 1.25.0 über Jupiter (der Solana-Knoten der
+  Web-App liefert die Token-Konten nicht); sonst fügst du sie über ihre Adresse hinzu.
 
 Positionen, Einstellungen und Protokoll liegen nur auf dem Gerät (IndexedDB von Safari). Eine Wallet, die schon in
 der Android-App läuft, kannst du zusätzlich auf dem iPhone eintragen. Lass aber nicht beide Bots dieselben
@@ -1641,6 +1713,7 @@ npm test            # Unit-Tests (Range-, Swap-, APR- und Gewinn/Verlust-Rechnun
 npm run check       # TypeScript-Typprüfung
 npm run build:web   # Oberfläche der App bauen (dist/web, wird ins Android-Projekt kopiert)
 npm run test:web    # Web-App für iPhone und iPad in Chromium prüfen (nach build:web)
+npm run e2e:walletconnect   # die WalletConnect-Wallet der App gegen den offiziellen Client von WalletConnect
 npm run release -- "Was neu ist" "Noch etwas"   # nach ./gradlew assembleRelease: release/ mit APK, Prüfsumme, version.json
 ```
 
@@ -1653,8 +1726,25 @@ Sobald das in `main` ist, zeigen die installierten Apps „Update verfügbar“.
 
 Aufbau der App: Oberfläche und Bot-Kern (dieselben TypeScript-Dateien wie beim Rechner-Bot, `src/app/`
 plus `src/rebalancer.ts`) laufen in einer WebView ohne eigenen Netzzugang (Content-Security-Policy
-`connect-src 'none'`). Netzwerk, Speicher, Schlüssel-Tresor, Weckalarme und Hintergrunddienst kommen aus
-dem Java-Teil in `android/app/src/main/java/de/aerobot/rebalancer/`.
+`connect-src 'none'`, ab 1.25.0 nur der WebSocket zum Relay von WalletConnect). Netzwerk, Speicher,
+Schlüssel-Tresor, Weckalarme und Hintergrunddienst kommen aus dem Java-Teil in
+`android/app/src/main/java/de/aerobot/rebalancer/`.
+
+WalletConnect (ab 1.25.0): `src/walletconnect/` ist eine eigene, kleine Wallet-Seite des Sign-Protokolls v2 (ohne
+das SDK): `crypto.ts` (Link `wc:…`, X25519, HKDF, ChaCha20-Poly1305, Umschläge Typ 0/1, JWT des Relays mit
+did:key), `client.ts` (Relay über WebSocket, Pairing, Session, Anfragen, Antworten, Ereignisse; Zustand im Speicher
+`walletconnect`, beantwortete Anfragen merkt er sich, falls der Relay sie noch einmal liefert). `src/app/
+walletconnect-ui.ts` verbindet das mit der App: Karte „Mit Seiten verbinden“, Vorschlag, und für Anfragen dieselbe
+`BrowserWallet` (mit `anyPage`) bzw. `SolanaDappWallet` wie der Browser der App, mit einem Dialog der App statt des
+Android-Dialogs. Die App verbindet sich nur, solange sie vorne ist; der Relay hält Anfragen bis dahin.
+`e2e/walletconnect-test.ts` prüft gegen `@walletconnect/sign-client` (wie DEX-Seiten es benutzen) über einen Relay
+im Speicher (`e2e/walletconnect-relay.ts`; die neueren Clients schicken Vorschlag und Zusage mit eigenen
+Relay-Methoden `wc_proposeSession`/`wc_approveSession` und abonnieren das Thema dabei nicht selbst). Im App-Test
+leitet Playwright den WebSocket der Seite dorthin um (`routeWebSocket` gilt nur für Seiten, die danach geladen
+werden).
+
+Lern-Trader (ab 1.25.0): `src/trading/` (Kerzen, Indikatoren, Bibliothek der Einstiege, Backtest, Statistik, Lernen
+und Level), ausgeführt von `src/app/bot-runner.ts` (`stepTrader`, `traderTrade`), Karte in `src/app/trader-ui.ts`.
 
 Web-App für iPhone und iPad (ab 1.19.0): `npm run build:web` baut zusätzlich `dist/pwa` aus `src/app/web-main.ts`.
 `src/app/web-platform.ts` spielt dort den Java-Teil: Es baut dasselbe Objekt `AeroNative` wie `NativeBridge.java`

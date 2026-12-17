@@ -24,7 +24,7 @@ import {
 } from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 import { unpackKeys } from '../src/app/vault-secret.ts';
-import { decodeBase64, encodeBase64 } from '../src/solana/base.ts';
+import { decodeBase58, decodeBase64, encodeBase58, encodeBase64 } from '../src/solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic } from '../src/solana/keys.ts';
 import {
   TOKEN_2022_PROGRAM,
@@ -40,7 +40,11 @@ import { SOLANA_RPCS } from '../src/solana/rpc.ts';
 import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
-import { type EnterDecision, LIVE_LEVEL, closePosition, newLearner, openPosition, serializeLearner } from '../src/trading/learner.ts';
+import { startMockRelay } from './walletconnect-relay.ts';
+import { SignClient } from '@walletconnect/sign-client';
+import { ed25519 } from '@noble/curves/ed25519';
+import WebSocket from 'ws';
+import { type EnterDecision, LIVE_LEVEL, OWN_TRADES_FOR_LIVE, parseLearner, serializeLearner } from '../src/trading/learner.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WEB = join(ROOT, 'dist', 'web');
@@ -485,6 +489,19 @@ await context.route(`${ORIGIN}/**`, (route: any) => {
   if (!existsSync(file) || path.includes('..')) return route.fulfill({ status: 404, body: '' });
   const type = file.endsWith('.html') ? 'text/html' : file.endsWith('.js') ? 'text/javascript' : 'text/css';
   return route.fulfill({ status: 200, body: readFileSync(file), contentType: type });
+});
+// the relay of WalletConnect in memory: the page's WebSocket to wss://relay.walletconnect.org goes there (routed from
+// the start: Playwright routes the WebSockets of pages loaded after this)
+const wcRelay = await startMockRelay();
+await context.routeWebSocket(/^wss:\/\/relay\.walletconnect\.(org|com)\//, (route: any) => {
+  const upstream = new WebSocket(`${wcRelay.url}/${new URL(route.url()).search}`);
+  const queued: string[] = [];
+  upstream.on('open', () => queued.splice(0).forEach((message) => upstream.send(message)));
+  upstream.on('message', (data) => route.send(String(data)));
+  upstream.on('close', () => route.close().catch(() => undefined));
+  upstream.on('error', () => undefined);
+  route.onMessage((message: string) => (upstream.readyState === WebSocket.OPEN ? upstream.send(String(message)) : queued.push(String(message))));
+  route.onClose(() => upstream.close());
 });
 // aero.xyz in the app's browser: an empty page; the test sends the requests a real dApp would send
 await context.route(`${AERO}/**`, (route: any) =>
@@ -2713,6 +2730,129 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await gotoTab('Pools');
 }
 
+// ================================================================== WalletConnect
+console.log('\n=== WalletConnect: eine Seite außerhalb des Browsers der App (wie Safari auf dem iPhone) ===');
+{
+  // the DEX page: the official client of WalletConnect, as DEX pages use it
+  const dex = await SignClient.init({
+    projectId: 'b'.repeat(32),
+    relayUrl: wcRelay.url,
+    metadata: { name: 'Test-DEX', description: 'DEX im Test', url: 'https://dex.example', icons: [] },
+    storageOptions: { database: ':memory:' },
+    telemetryEnabled: false,
+    logger: 'silent',
+  } as Parameters<typeof SignClient.init>[0]);
+  const deleted: string[] = [];
+  dex.on('session_delete', (event) => deleted.push(event.topic));
+  const wcDialog = (name: string) => page.getByRole('dialog', { name });
+  const authsOf = async (title: string) => ((await page.evaluate(() => (window as any).__auths)) as string[]).filter((entry) => entry === title).length;
+
+  const { uri, approval: approvalOf } = await dex.connect({
+    optionalNamespaces: {
+      eip155: { chains: ['eip155:8453', 'eip155:424242'], methods: ['eth_sendTransaction', 'personal_sign'], events: ['chainChanged', 'accountsChanged'] },
+      solana: { chains: ['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'], methods: ['solana_signMessage', 'solana_signTransaction'], events: [] },
+    },
+  });
+  const approval = approvalOf();
+  await gotoTab('Einstellungen');
+  const wcCard = page.locator('section.wc-card');
+  assert.ok((await wcCard.innerText()).includes('Keine Seite verbunden'), await wcCard.innerText());
+  await wcCard.getByRole('button', { name: 'Mit einer Seite verbinden' }).click();
+  await wcDialog('Mit einer Seite verbinden').getByLabel('WalletConnect-Link').fill(uri!);
+  await shot('41-walletconnect-link');
+  await wcDialog('Mit einer Seite verbinden').getByRole('button', { name: 'Verbinden', exact: true }).click();
+  const ask = wcDialog('Verbindung zulassen?');
+  await ask.waitFor({ timeout: 30_000 }).catch(async (error: unknown) => {
+    // what the app said and what reached the relay
+    console.log('Meldungen:', await page.locator('.toast').allInnerTexts());
+    console.log('Protokoll:', JSON.parse((await storage()).protokoll ?? '[]').slice(-12).map((entry: { text: string }) => entry.text));
+    console.log('Relay:', wcRelay.connections.length, 'Verbindungen', JSON.stringify(wcRelay.published));
+    console.log('Gespeichert:', (await storage()).walletconnect?.slice(0, 400));
+    throw error;
+  });
+  const askText = await ask.innerText();
+  for (const part of ['Test-DEX möchte sich mit der Wallet der App verbinden', 'https://dex.example', 'Base', 'Diese Seite kennt die App nicht', SOL_PAIR.address]) assert.ok(askText.includes(part), `${part}: ${askText}`);
+  assert.ok(!askText.includes('424242'), 'eine Chain, die die App nicht kennt, bleibt draußen');
+  await shot('42-walletconnect-zulassen');
+  await ask.getByRole('button', { name: 'Verbinden', exact: true }).click();
+  const session = await approval;
+  assert.deepEqual(session.namespaces.eip155!.accounts, [`eip155:8453:${bot.address}`]);
+  assert.deepEqual(session.namespaces.solana!.accounts, [`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:${SOL_PAIR.address}`]);
+  assert.equal(session.peer.metadata.name, 'Conan Money');
+  await until('Verbindung in der Karte', async () => (await wcCard.innerText()).includes('Test-DEX'), 20);
+  ok('WalletConnect: Link der Seite eingefügt, Verbindung mit Name, Adresse und Warnung bestätigt; die Seite sieht die EVM-Adresse (nur Base, die unbekannte Chain bleibt draußen) und die Solana-Adresse');
+
+  // a signature: the app's dialog, then the page gets it (and it is the wallet's)
+  const signed = dex.request<string>({ topic: session.topic, chainId: 'eip155:8453', request: { method: 'personal_sign', params: ['0x48616c6c6f20446578', bot.address] } });
+  const signDialog = wcDialog('Nachricht signieren?');
+  await signDialog.waitFor({ timeout: 30_000 });
+  assert.ok((await signDialog.innerText()).includes('Hallo Dex'), await signDialog.innerText());
+  assert.ok((await signDialog.innerText()).includes('über WalletConnect'));
+  await signDialog.getByRole('button', { name: 'Signieren', exact: true }).click();
+  assert.equal(verifyMessage('Hallo Dex', await signed), getAddress(bot.address), 'Signatur der Wallet');
+
+  // the user says no: the page gets "rejected" (5000)
+  const refused = assert.rejects(
+    dex.request({ topic: session.topic, chainId: 'eip155:8453', request: { method: 'personal_sign', params: ['0x4e6f63686d616c', bot.address] } }),
+    (error: { code?: number }) => error.code === 5000,
+  );
+  await signDialog.waitFor({ timeout: 30_000 });
+  await signDialog.getByRole('button', { name: 'Abbrechen' }).click();
+  await refused;
+
+  // a transaction: described like in the app's browser, sent by the app, its hash goes to the page
+  const SPENDER = '0x000000000000000000000000000000000000dEaD';
+  const approveData = new Interface(['function approve(address spender, uint256 amount)']).encodeFunctionData('approve', [SPENDER, 5_000_000n]);
+  const authsBefore = await authsOf('Transaktion senden?');
+  const sent = dex.request<string>({ topic: session.topic, chainId: 'eip155:8453', request: { method: 'eth_sendTransaction', params: [{ from: bot.address, to: usdcAddress, data: approveData }] } });
+  const txDialog = wcDialog('Transaktion senden?');
+  await txDialog.waitFor({ timeout: 60_000 });
+  const txText = await txDialog.innerText();
+  assert.ok(/Freigabe|Erlaubnis|approve/i.test(txText) && txText.includes('USDC'), txText);
+  await shot('43-walletconnect-transaktion');
+  await txDialog.getByRole('button', { name: 'Senden', exact: true }).click();
+  const hash = await sent;
+  assert.match(hash, /^0x[0-9a-f]{64}$/);
+  await until('Transaktion gemined', async () => (await provider.getTransactionReceipt(hash))?.status === 1, 60);
+  assert.equal(await (d.usdc.connect(provider) as Contract).allowance(bot.address, SPENDER), 5_000_000n, 'Freigabe auf der Chain');
+  assert.equal((await authsOf('Transaktion senden?')) - authsBefore, 1, 'mit Fingerabdruck/PIN bestätigt');
+  ok('WalletConnect: Nachricht signiert (Signatur der Wallet), abgelehnt (Seite bekommt 5000), Freigabe als Transaktion beschrieben, mit Fingerabdruck/PIN gesendet und gemined');
+
+  // Solana: a message signed with the Solana key
+  const message = new TextEncoder().encode('Hallo Solana');
+  const solanaSigned = dex.request<{ signature: string }>({
+    topic: session.topic,
+    chainId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+    request: { method: 'solana_signMessage', params: { message: encodeBase58(message), pubkey: SOL_PAIR.address } },
+  });
+  const solDialog = wcDialog('Nachricht unterschreiben?');
+  await solDialog.waitFor({ timeout: 30_000 });
+  await solDialog.getByRole('button', { name: 'Unterschreiben', exact: true }).click();
+  const { signature } = await solanaSigned;
+  assert.ok(ed25519.verify(decodeBase58(signature), message, decodeBase58(SOL_PAIR.address)), 'Solana-Signatur der Wallet');
+  ok('WalletConnect: Solana-Nachricht mit dem Solana-Schlüssel unterschrieben');
+
+  // the app goes to the background (the iPhone suspends it): the page's request waits at the relay
+  await page.evaluate(() => (window as any).aeroApp.onPause());
+  await sleep(300);
+  const later = dex.request<string>({ topic: session.topic, chainId: 'eip155:8453', request: { method: 'personal_sign', params: ['0x5370c3a474', bot.address] } });
+  await sleep(1500);
+  assert.equal(await signDialog.count(), 0, 'kein Dialog, solange die App weg ist');
+  await page.evaluate(() => (window as any).aeroApp.onResume());
+  await signDialog.waitFor({ timeout: 30_000 });
+  await signDialog.getByRole('button', { name: 'Signieren', exact: true }).click();
+  assert.equal(verifyMessage('Spät', await later), getAddress(bot.address));
+  ok('WalletConnect: App im Hintergrund, die Anfrage wartete am Relay und kam beim Zurückkehren');
+
+  // disconnecting in the app: the page learns it
+  await gotoTab('Einstellungen');
+  await wcCard.getByRole('button', { name: 'Verbindung mit Test-DEX trennen' }).click();
+  await until('Seite getrennt', async () => deleted.includes(session.topic), 20);
+  await until('Karte ohne Verbindung', async () => (await wcCard.innerText()).includes('Keine Seite verbunden'), 20);
+  ok('WalletConnect: in der App getrennt, die Seite bekommt session_delete');
+  await dex.core.relayer.transportClose().catch(() => undefined);
+}
+
 // ================================================================== bots
 console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernte-Bot, Not-Aus ===');
 {
@@ -3089,6 +3229,87 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await shot('38b-lern-trader');
   }
   ok('Lern-Trader: im Testmodus angelegt (WETH/USDC, 4-Stunden-Kerzen, Budget 500 $), Rückblick über die Kerzen von Hyperliquid, Karte mit Road to Glory und Kurve; Budget über „Budget ändern“ auf 750 $');
+
+  // with real money: the learner at the level "Trader" with its own trades (written into its saved state, as if it had
+  // earned them) and a buy signal of EMA-Kreuz 9/21 (stop 2 ATR); automatic: it buys WETH with 25 % of its capital of
+  // 750 $, then WETH falls in the pool and it sells at the stop, the loss lowers its capital
+  {
+    const traderCard = card(learnBot.id);
+    await traderCard.getByRole('button', { name: 'Bearbeiten' }).click();
+    dialog = page.locator('.dialog', { hasText: 'Lern-Trader bearbeiten' });
+    await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+    await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+    await until('Lern-Trader automatisch', async () => (await savedBots()).some((entry) => entry.id === learnBot.id && entry.mode === 'auto'), 10);
+    const before = await storage();
+    const learner = parseLearner(before[`botlearn/${learnBot.id}`], Date.now());
+    assert.ok(learner.evaluated > 0, 'Lernstand gespeichert');
+    learner.level = LIVE_LEVEL;
+    learner.ownTrades = Math.max(learner.ownTrades, OWN_TRADES_FOR_LIVE);
+    learner.halted = undefined;
+    learner.position = undefined;
+    const traderState = JSON.parse(before[`bot/${learnBot.id}`]!) as { lastPrice?: number; trade?: unknown; nextAt?: number };
+    const wethUsd = traderState.lastPrice!;
+    assert.ok(wethUsd > 0, 'Kurs von WETH gemerkt');
+    const decision: EnterDecision = {
+      action: 'enter',
+      variant: 'ema-cross:9-21:A',
+      atr: wethUsd * 0.0025,
+      signalTime: learner.evaluated,
+      live: true,
+      fraction: 0.25,
+      why: 'Einstieg: EMA-Kreuz 9/21 (Test).',
+    };
+    traderState.trade = { action: 'enter', at: Date.now(), why: decision.why, decision };
+    // no new candle in between (the replay's learning stays as it is)
+    traderState.nextAt = Date.now() + 3_600_000;
+    const usdcBeforeBuy = await balance(d.usdc);
+    const wethBeforeBuy = await balance(d.weth);
+    await page
+      .evaluate(
+        ([learnKey, learnText, stateKey, stateText]) => {
+          const native = (window as any).AeroNative;
+          native.storageSet(learnKey, learnText);
+          native.storageSet(stateKey, stateText);
+          location.reload();
+        },
+        [`botlearn/${learnBot.id}`, serializeLearner(learner), `bot/${learnBot.id}`, JSON.stringify(traderState)],
+      )
+      .catch(() => undefined);
+    await page.waitForLoadState();
+    await until('Kauf mit echtem Geld', async () => (await history(learnBot.id)).some((line) => /^ok\|Kauf: /.test(line)), 180);
+    const spent = usdcBeforeBuy - (await balance(d.usdc));
+    const boughtWeth = (await balance(d.weth)) - wethBeforeBuy;
+    assert.ok(spent > usdc('180') && spent <= usdc('187.5'), `25 % von 750 $: ${formatUnits(spent, 6)} USDC`);
+    assert.ok(boughtWeth > 0n, 'WETH gekauft');
+    const afterBuy = await botState(learnBot.id) as { holding?: { amount: string; usd: number } };
+    assert.equal(afterBuy.holding?.amount, boughtWeth.toString(), 'der Bot weiß, was er hält');
+    const bought = parseLearner((await storage())[`botlearn/${learnBot.id}`], Date.now());
+    assert.equal(bought.position?.live, true, 'Position mit echtem Geld');
+    assert.ok(bought.position!.stop < bought.position!.entry, 'Stopp unter dem Kaufkurs');
+    await gotoTab('Bots');
+    await until('Karte mit offener Position', async () => /WETH/.test(await card(learnBot.id).innerText()), 30);
+    await card(learnBot.id).scrollIntoViewIfNeeded();
+    await shot('38c-lern-trader-kauf');
+
+    // WETH 1 % cheaper in the pool: below the stop (0,5 % under the buy), the bot sells all it bought
+    const wethFirstNow = getAddress(await token0.getAddress()) === getAddress(wethAddress);
+    const tickBeforeStop = await tick();
+    await moveTo(wethFirstNow ? tickBeforeStop - 100 : tickBeforeStop + 100);
+    const usdcBeforeSell = await balance(d.usdc);
+    await until('Verkauf am Stopp', async () => (await history(learnBot.id)).some((line) => /^ok\|Verkauf: /.test(line)), 180);
+    assert.equal(await balance(d.weth), wethBeforeBuy, 'alles verkauft, was er gekauft hat');
+    assert.ok((await balance(d.usdc)) > usdcBeforeSell, 'USDC aus dem Verkauf');
+    const afterSell = await botState(learnBot.id) as { holding?: unknown; capitalUsd?: number; profitUsd?: number };
+    assert.equal(afterSell.holding, undefined);
+    assert.ok((afterSell.profitUsd ?? 0) < 0 && (afterSell.capitalUsd ?? 750) < 750, `Verlust senkt das Kapital: ${JSON.stringify(afterSell)}`);
+    const sold = parseLearner((await storage())[`botlearn/${learnBot.id}`], Date.now());
+    assert.equal(sold.position, undefined);
+    assert.equal(sold.trades[0]?.live, true, 'echter Trade im Buch');
+    assert.equal(sold.trades[0]?.reason, 'stop');
+    assert.ok(sold.trades[0]!.ret < 0, 'mit Verlust');
+    await moveTo(tickBeforeStop);
+    ok(`Lern-Trader mit echtem Geld (Level Trader, automatisch): Kauf von WETH für ${formatUnits(spent, 6)} USDC (25 % von 750 $), Stopp nach 1 % Rückgang, alles verkauft, Verlust ${(afterSell.profitUsd ?? 0).toFixed(2)} $ im Kapital und als echter Trade im Buch`);
+  }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN
   await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();

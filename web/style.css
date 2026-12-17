@@ -5358,3 +5358,71 @@ button.link.web-reset {
 .solana-range-chips {
   flex-wrap: wrap;
 }
+
+/* WalletConnect: pages outside the app's browser (Safari on the iPhone) */
+.wc-card h2 .icon-svg {
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+}
+
+.wc-steps {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wc-lines {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.wc-lines li {
+  padding: 8px 10px;
+  background: var(--card2);
+  border-radius: 10px;
+}
+
+.wc-sessions {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wc-session {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--card2);
+  border-radius: 12px;
+}
+
+.wc-session-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.wc-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--warn-soft);
+  border-radius: 12px;
+}

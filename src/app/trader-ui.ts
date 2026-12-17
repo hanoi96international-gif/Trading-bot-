@@ -33,7 +33,16 @@ const EXIT_NAMES: Record<string, string> = {
 export function traderBlock(bot: TraderBot, state: BotState, learner: LearnerState | undefined, hooks: TraderViewHooks): HTMLElement {
   const symbol = tokenLabel(bot, bot.token);
   const parts: Child[] = [roadToGlory(bot, learner), budgetBox(bot, state, hooks)];
-  if (learner?.halted) parts.push(h('p', { class: 'alert warn small trader-halted' }, icon('shield'), learner.halted));
+  if (learner?.halted) {
+    parts.push(
+      h('p', { class: 'alert warn small trader-halted' }, icon('shield'), learner.halted),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { type: 'button', class: 'secondary', onclick: () => resumeDialog(bot, hooks) }, 'Echtes Geld wieder erlauben'),
+      ),
+    );
+  }
   if (!learner) {
     parts.push(
       h(
@@ -149,6 +158,34 @@ function budgetBox(bot: TraderBot, state: BotState, hooks: TraderViewHooks): HTM
         : `Gehandelt wird nur mit dem Kapital in ${quote}. Andere Bots fassen das freie Budget nicht an.`,
     ),
     warn,
+  );
+}
+
+/** After the kill switch: real money again, once the user looked at the book (with fingerprint/PIN). */
+function resumeDialog(bot: TraderBot, hooks: TraderViewHooks): void {
+  hooks.openDialog(
+    'Echtes Geld wieder erlauben?',
+    [
+      h(
+        'p',
+        { class: 'small' },
+        'Der Bot hat das echte Geld gestoppt, weil sein Buch nach einem Verlust zu weit unter dem Höchststand lag. Erlaubst du es wieder, handelt er mit echtem Geld, sobald sein Level das hergibt (ab Trader), mit dem Kapital von jetzt.',
+      ),
+      h('p', { class: 'small muted' }, 'Sieh dir vorher die letzten Trades und die Kurve an. Weniger Risiko: ein kleineres Budget zuweisen.'),
+    ],
+    'Erlauben',
+    () => {
+      void hooks.authenticate('Echtes Geld erlauben').then((ok) => {
+        if (!ok) return;
+        try {
+          hooks.runner.resumeLive(bot.id);
+          hooks.toast('Echtes Geld wieder erlaubt.');
+        } catch (error) {
+          hooks.toast((error as Error).message, true);
+        }
+      });
+      return true;
+    },
   );
 }
 

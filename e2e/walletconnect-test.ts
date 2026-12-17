@@ -3,11 +3,14 @@
 // EVM and Solana accounts, requests answered with a result and with "rejected", events, the app suspended (iOS) with
 // a request waiting at the relay, disconnecting from both sides.
 // npm run e2e:walletconnect
+// WC_LIVE=1 NODE_USE_ENV_PROXY=1 npm run e2e:walletconnect: the same over the real relay of WalletConnect
+// (relay.walletconnect.org, with the app's project id; Node's own WebSocket, which takes the proxy)
 import assert from 'node:assert/strict';
 import { SignClient } from '@walletconnect/sign-client';
 import WebSocket from 'ws';
-import { approvedNamespaces, type SocketLike, WalletConnect, type WcProposal, type WcRequest } from '../src/walletconnect/client.ts';
-import { startMockRelay } from './walletconnect-relay.ts';
+import { RELAY_URL, approvedNamespaces, type SocketLike, WalletConnect, type WcProposal, type WcRequest } from '../src/walletconnect/client.ts';
+import { APP_PROJECT_ID } from '../src/app/walletconnect-ui.ts';
+import { type MockRelay, startMockRelay } from './walletconnect-relay.ts';
 
 const EVM = '0x1111111111111111111111111111111111111111';
 const SOLANA = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
@@ -29,17 +32,22 @@ async function until<T>(what: string, read: () => T | undefined | false, ms = 15
   }
 }
 
-const relay = await startMockRelay();
+const LIVE = process.env.WC_LIVE === '1';
+const relay: MockRelay | undefined = LIVE ? undefined : await startMockRelay();
+const relayUrl = relay?.url ?? RELAY_URL;
+const projectId = LIVE ? APP_PROJECT_ID : 'a'.repeat(32);
+/** The wallet's socket: the `ws` package for the relay in memory, Node's own WebSocket (with the proxy) for the real one. */
+const socket = (url: string): SocketLike => (LIVE ? (new globalThis.WebSocket(url) as unknown as SocketLike) : (new WebSocket(url) as unknown as SocketLike));
 const store = new Map<string, string>();
 const proposals: WcProposal[] = [];
 const requests: WcRequest[] = [];
 const logs: string[] = [];
 const wallet = new WalletConnect({
   storage: { get: (key) => store.get(key), set: (key, value) => void store.set(key, value), remove: (key) => void store.delete(key) },
-  projectId: () => 'a'.repeat(32),
+  projectId: () => projectId,
   metadata: { name: 'Conan Money', url: 'https://hanoi96international-gif.github.io/Trading-bot-/', icons: [] },
-  relayUrl: relay.url,
-  socket: (url) => new WebSocket(url) as unknown as SocketLike,
+  relayUrl,
+  socket,
   onProposal: (proposal) => proposals.push(proposal),
   onRequest: (request) => requests.push(request),
   onChange: () => undefined,
@@ -47,8 +55,8 @@ const wallet = new WalletConnect({
 });
 
 const dapp = await SignClient.init({
-  projectId: 'b'.repeat(32),
-  relayUrl: relay.url,
+  projectId: LIVE ? APP_PROJECT_ID : 'b'.repeat(32),
+  relayUrl,
   metadata: { name: 'Test-DEX', description: 'DEX im Test', url: 'https://dex.example', icons: ['https://dex.example/icon.png'] },
   storageOptions: { database: ':memory:' },
   telemetryEnabled: false,
@@ -122,7 +130,7 @@ try {
   // ---------------------------------------------------------------- the app suspended (iPhone): the request waits at the relay
   wallet.close();
   const later = dapp.request<string>({ topic: session.topic, chainId: 'eip155:8453', request: { method: 'personal_sign', params: ['0x01', EVM] } });
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await new Promise((resolve) => setTimeout(resolve, LIVE ? 3000 : 500));
   assert.equal(requests.filter((entry) => entry.method === 'personal_sign').length, 1);
   wallet.wake();
   const fourth = await until('Anfrage nach dem Aufwachen', () => requests.filter((entry) => entry.method === 'personal_sign')[1]);
@@ -133,10 +141,10 @@ try {
   // ---------------------------------------------------------------- state survives a restart of the app
   const restarted = new WalletConnect({
     storage: { get: (key) => store.get(key), set: (key, value) => void store.set(key, value), remove: (key) => void store.delete(key) },
-    projectId: () => 'a'.repeat(32),
+    projectId: () => projectId,
     metadata: { name: 'Conan Money', url: 'https://hanoi96international-gif.github.io/Trading-bot-/' },
-    relayUrl: relay.url,
-    socket: (url) => new WebSocket(url) as unknown as SocketLike,
+    relayUrl,
+    socket,
     onProposal: () => undefined,
     onRequest: (request) => requests.push(request),
     onChange: () => undefined,
@@ -166,10 +174,10 @@ try {
   const proposalsSeen: WcProposal[] = [];
   const third2 = new WalletConnect({
     storage: { get: (key) => store.get(key), set: (key, value) => void store.set(key, value), remove: (key) => void store.delete(key) },
-    projectId: () => 'a'.repeat(32),
+    projectId: () => projectId,
     metadata: { name: 'Conan Money', url: 'https://example.org' },
-    relayUrl: relay.url,
-    socket: (url) => new WebSocket(url) as unknown as SocketLike,
+    relayUrl,
+    socket,
     onProposal: (entry) => proposalsSeen.push(entry),
     onRequest: () => undefined,
     onChange: () => undefined,
@@ -205,11 +213,11 @@ try {
   );
   ok('Verlangte Chains, die die App nicht kennt: Absage mit Grund');
   third2.close();
-  assert.ok(relay.connections.every((url) => /auth=/.test(url) && /projectId=/.test(url)));
-  console.log(`\nWalletConnect: ${checks} Prüfungen grün.`);
+  if (relay) assert.ok(relay.connections.every((url) => /auth=/.test(url) && /projectId=/.test(url)));
+  console.log(`\nWalletConnect${LIVE ? ' (echter Relay)' : ''}: ${checks} Prüfungen grün.`);
 } finally {
   wallet.close();
   await dapp.core.relayer.transportClose().catch(() => undefined);
-  await relay.close();
+  await relay?.close();
 }
 process.exit(0);

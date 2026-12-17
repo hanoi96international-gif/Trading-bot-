@@ -1092,7 +1092,9 @@ export class Trader {
         `Ins Verhältnis tauschen: ${formatAmount(swap.amountIn, tin.decimals)} ${tin.symbol} gegen mindestens ${formatAmount(swap.minOut, tout.decimals)} ${tout.symbol}`,
       );
     }
-    lines.push(stakeLine(fresh, stake));
+    // Pharaoh and Ramses (where its gauges pay): rewards to the position itself, no staking
+    const positionReward = dexContractsOn(fresh.dex, chainId, this.contracts).rewardToken ? dexInfo(fresh.dex).positionRewards : undefined;
+    lines.push(stakeLine(fresh, stake, positionReward));
     lines.push(`Gas: höchstens etwa ${formatAmount(gas * maxFee, 18)} ${gasSymbol}`);
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
     if (impact >= 1) {
@@ -1536,7 +1538,8 @@ export class Trader {
 
 /** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
 /** What the new position earns: in the gauge or farm, or not staked. */
-function stakeLine(info: PoolInfo, stake: boolean): string {
+function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): string {
+  if (positionReward && !info.gauge && !info.farm) return `Verdient Handelsgebühren und ${positionReward}-Rewards (ohne Staken; der Bot holt sie beim Rebalance ab)`;
   if (info.farm || farmingDex(info.dex)) {
     const reward = info.farm?.reward ?? dexInfo(info.dex).farming ?? 'Rewards';
     const without = info.feesToVoters

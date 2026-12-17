@@ -866,6 +866,11 @@ test('bot runner: the budget and the open trade of a learning trader are kept fr
   assert.equal(world.sent.length, 0);
   assert.match(world.runner.state('bot-dca-1').note!, /Zu wenig USDC für den Kauf \(500 von 600\)/);
   assert.match(world.runner.state('bot-trader-1').note!, /echtes Geld gestoppt/);
+  // allowed again from the card (resumeLive), or by saving the trader again
+  world.runner.resumeLive('bot-trader-1');
+  assert.equal(world.runner.learner('bot-trader-1')!.halted, undefined);
+  assert.ok(world.runner.state('bot-trader-1').history.some((entry) => /^Echtes Geld wieder erlaubt/.test(entry.text)), 'im Verlauf');
+  world.runner.learner('bot-trader-1')!.halted = 'Das Buch liegt 30 % unter seinem Höchststand.';
   // saving the trader again ends the stop of the kill switch; in the test mode it keeps nothing for itself
   world.runner.update({ ...traderOf(world), mode: 'test' });
   assert.equal(world.runner.learner('bot-trader-1')!.halted, undefined);
