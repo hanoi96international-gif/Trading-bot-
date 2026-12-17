@@ -3225,7 +3225,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await until('Budget gespeichert', async () => (JSON.parse((await storage()).einstellungen!).bots as { id: string; budgetUsd?: number }[]).some((b) => b.id === learnBot.id && b.budgetUsd === 750), 10);
     assert.ok((await history(learnBot.id)).some((line) => /^ok\|Budget zugewiesen: 750 \$ \(Kapital vorher 500 \$\)/.test(line)), (await history(learnBot.id)).join('\n'));
     assert.equal(await authCount('Budget erhöhen'), 0, 'im Testmodus ohne Fingerabdruck/PIN');
-    await until('neues Budget auf der Karte', async () => (await traderCard.innerText()).includes('750 $'), 10);
+    // a protected space between the number and "$" (glueUnits)
+    await until('neues Budget auf der Karte', async () => /750\s\$/.test(await traderCard.innerText()), 10);
     await traderCard.scrollIntoViewIfNeeded();
     await shot('38b-lern-trader');
   }

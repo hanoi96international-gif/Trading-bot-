@@ -1,10 +1,11 @@
 {
-  "versionCode": 47,
-  "versionName": "1.24.2-web",
-  "sw": "47-c973be8f5ef4",
+  "versionCode": 48,
+  "versionName": "1.25.0-web",
+  "sw": "48-9d4a89b522df",
   "notes": [
-    "iPhone/iPad: „Schon geöffnet“ bleibt nicht mehr hängen (eine angehaltene oder alte Kopie wird übernommen, sonst „Hier öffnen“)",
-    "iPhone/iPad: Touch ID auf älteren Geräten ohne iOS 18 (Geräte-Schlüssel statt Passkey-Schlüssel), Texte „Face ID / Touch ID“",
-    "Android: Solana-Wallet im Browser der App für Orca, Raydium und Jupiter (jede Transaktion vorher simuliert und angezeigt)"
+    "Mit Seiten verbinden (WalletConnect): auf dem iPhone in Safari mit der Wallet der App anmelden (EVM und Solana), jede Transaktion bestätigst du in der App",
+    "Die App sucht die Positionen der Wallet bei jedem Start (auch Solana, auch auf dem iPhone); von Hand entfernte bleiben draußen",
+    "Neuer Bot: Lern-Trader „Road to Glory“ – lernt aus über 300 Einstiegen, handelt zuerst auf dem Papier, echtes Geld erst ab Level Trader und nur mit seinem Budget",
+    "Neue Chain HyperEVM mit Project X, HyperSwap V3 und Ramses V3"
   ]
 }

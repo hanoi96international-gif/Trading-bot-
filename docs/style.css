@@ -4387,6 +4387,314 @@ button.bots-template .icon-svg {
   height: 16px;
 }
 
+/* ------------------------------------------------------------------ learning trader (1.25.0) */
+
+.bots-icon.kind-trader {
+  background: linear-gradient(135deg, rgba(245, 185, 66, 0.22), rgba(91, 140, 255, 0.2));
+  color: var(--warn);
+}
+
+.trader-block {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 12px 0 4px;
+}
+
+.trader-block .bots-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.trader-block .bots-stats {
+  margin: 4px 0 6px;
+}
+
+.trader-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 420px) {
+  .trader-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.trader-glory {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, rgba(245, 185, 66, 0.08), rgba(245, 185, 66, 0.02));
+  border: 1px solid rgba(245, 185, 66, 0.18);
+}
+
+.trader-road {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  position: relative;
+}
+
+/* the road between the steps */
+.trader-road::before {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: 10%;
+  right: 10%;
+  height: 2px;
+  background: var(--line-strong);
+}
+
+.trader-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.trader-step-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--card2);
+  color: var(--muted);
+  border: 2px solid var(--line-strong);
+  z-index: 1;
+}
+
+.trader-step-dot .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.trader-step-name {
+  font-size: 11px;
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trader-step.done .trader-step-dot {
+  background: var(--good-soft);
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.trader-step.now .trader-step-dot {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: #1b1405;
+  box-shadow: 0 0 0 4px rgba(245, 185, 66, 0.2);
+}
+
+.trader-step.now .trader-step-name {
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* from "Trader" on the bot may trade with real money */
+.trader-step.live:not(.done):not(.now) .trader-step-dot {
+  border-style: dashed;
+}
+
+.trader-level-text {
+  margin: 0 0 6px;
+}
+
+.trader-next .small.muted {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.trader-needs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trader-need {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+
+.trader-need-value {
+  color: var(--text);
+  text-align: right;
+}
+
+.trader-bar {
+  grid-column: 1 / -1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--card3);
+  overflow: hidden;
+}
+
+.trader-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.trader-bar-fill.ok {
+  background: var(--good);
+}
+
+.trader-budget .row.space {
+  align-items: center;
+}
+
+.trader-budget .bots-label {
+  margin-bottom: 0;
+}
+
+.trader-budget-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.trader-budget-button .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.trader-budget p {
+  margin: 4px 0 0;
+}
+
+.trader-budget-input {
+  gap: 8px;
+  align-items: center;
+}
+
+.trader-halted {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+}
+
+.trader-halted .icon-svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+.trader-curve {
+  display: block;
+  width: 100%;
+  height: 64px;
+  margin: 4px 0 6px;
+}
+
+.trader-curve-base {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.trader-curve-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.trader-curve-line.up {
+  stroke: var(--good);
+}
+
+.trader-curve-line.down {
+  stroke: var(--bad);
+}
+
+.trader-curve-level {
+  stroke: var(--card);
+  stroke-width: 1.5;
+}
+
+.trader-curve-level.up {
+  fill: var(--warn);
+}
+
+.trader-curve-level.down {
+  fill: var(--muted);
+}
+
+.trader-champion p {
+  margin: 0 0 4px;
+}
+
+.trader-top,
+.trader-trades {
+  margin: 8px 0 2px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trader-top {
+  padding-left: 20px;
+  list-style: decimal;
+}
+
+.trader-top li,
+.trader-trades li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.trader-top li.lead > span:first-child {
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.trader-trades li {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 1px 8px;
+}
+
+.trader-trades li .muted {
+  grid-column: 2;
+}
+
+.trader-trade-ret {
+  grid-row: span 2;
+  font-weight: 700;
+}
+
+.trader-trades li.win .trader-trade-ret {
+  color: var(--good);
+}
+
+.trader-trades li.loss .trader-trade-ret {
+  color: var(--bad);
+}
+
 /* ------------------------------------------------------------------ ETF finder (1.16.0) */
 
 /* many groups (pools: with metals, commodities and ETFs): one row that scrolls and fades at the edge */
@@ -5049,4 +5357,72 @@ button.link.web-reset {
 
 .solana-range-chips {
   flex-wrap: wrap;
+}
+
+/* WalletConnect: pages outside the app's browser (Safari on the iPhone) */
+.wc-card h2 .icon-svg {
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+}
+
+.wc-steps {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wc-lines {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.wc-lines li {
+  padding: 8px 10px;
+  background: var(--card2);
+  border-radius: 10px;
+}
+
+.wc-sessions {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wc-session {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--card2);
+  border-radius: 12px;
+}
+
+.wc-session-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.wc-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--warn-soft);
+  border-radius: 12px;
 }
