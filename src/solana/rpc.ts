@@ -6,7 +6,7 @@ import { decodeBase64, encodeBase64 } from './base.ts';
 import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from './programs.ts';
 import { transactionId } from './tx.ts';
 
-/** Public nodes without a key; both allow requests from a browser (CORS). */
+/** Public nodes without a key; in a browser (web app) only publicnode answers, see NODE_REFUSES. */
 export const SOLANA_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
 const TIMEOUT_MS = 20_000;
 const ACCOUNTS_PER_CALL = 10;

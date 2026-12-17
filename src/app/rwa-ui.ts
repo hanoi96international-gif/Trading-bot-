@@ -349,7 +349,7 @@ export class EtfView {
     );
   }
 
-  /** The token's liquidity on Solana (catalog): only shown, the app has no Solana wallet. */
+  /** The token's liquidity on Solana (catalog), with a button to buy it there with the app's Solana wallet. */
   private solanaLine(token: RwaToken, solana: NonNullable<RwaToken['solana']>): HTMLElement {
     const dexes = (solana.dexes ?? []).map((dex) => dex.charAt(0).toUpperCase() + dex.slice(1));
     return h(

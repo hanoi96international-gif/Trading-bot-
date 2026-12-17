@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0) sowie **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains (Relay) und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0) und **Ramses V3** (ab 1.21.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -19,9 +19,10 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche) und Thena Integral (BNB Chain) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM oder Thena Integral über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), up. und Ramses V3 (Robinhood Chain) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up. oder Ramses V3 über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
-| Bridge zwischen Chains (Relay) | ja (ab 1.8.0) | nein |
+| Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
+| Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
 | Bots: Sparplan, Kurs-Orders, Gas-Wächter, Zins-Optimierer, Ernte-Bot (Merkl) | ja (ab 1.15.0) | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
@@ -450,7 +451,7 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 - **Edelmetalle vollständiger:** Mit der neuen Quelle stehen auch die Gold-Pools von up. und kleine Aero-Pools in der
   Gruppe (beim Test 60 Pools mit Gold- und Silber-Token, die der Bot verwalten kann: Ethereum, Base, BNB Chain,
   Robinhood Chain, Arbitrum, Avalanche). Nicht dabei sind Pools, die der Bot nicht verwalten kann (Curve, Uniswap V2,
-  Uniswap V4 mit Hook, Ramses, Metric …).
+  Uniswap V4 mit Hook, Metric …; Ramses V3 kann der Bot seit 1.21.0).
 
 **Neu in 1.20.0:** Alle Pools der Token des ETF-Katalogs, die der Bot verwalten kann (211 am 17.12.2026, auch
 Uniswap V4 ohne Hook-Rechte), mit den Zahlen von **DexScreener** (Quelle „DexScreener“ an der Karte). Damit stehen
@@ -619,15 +620,20 @@ USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World 
   von **DexScreener** (Liquidität, Volumen, daraus die Gebühren-APR; 30 Pools je Abfrage, etwa zehn Abfragen), noch
   vor GeckoTerminal. So stehen auch die großen V4-Pools im Pool-Finder und auf den Karten, die GeckoTerminal nicht
   zuordnet: z. B. PAXG/XAUt (Ethereum, 2,2 Mio. $), XAUt/USDT (Ethereum), SPY/USDG (Robinhood Chain), DGLD/USDC.
-- **Solana (nur zur Info):** Auf der Karte steht, wie viel Liquidität der Token auf Solana hat und an welchen DEXen
-  (Stand des Katalogs). Nur 11 Token des Katalogs werden dort gehandelt: Nasdaq xStock (QQQx) 2,3 Mio. $, Tether
-  Gold 539 Tsd. $, SP500 xStock (SPYx) 367 Tsd. $, VNX Gold, Gold xStock (GLDx), Matrixdock Gold, PAX Gold, TQQQx,
-  USOon, SPYon, SLVx. Die App hat **kein Solana-Wallet** (Solana braucht andere Schlüssel, andere Token und andere
-  DEXe); kaufen kannst du dort mit einer Solana-Wallet wie Phantom.
+- **Solana:** Auf der Karte steht, wie viel Liquidität der Token auf Solana hat und an welchen DEXen (Stand des
+  Katalogs). Nur 11 Token des Katalogs werden dort gehandelt: Nasdaq xStock (QQQx) 2,3 Mio. $, Tether Gold
+  539 Tsd. $, SP500 xStock (SPYx) 367 Tsd. $, VNX Gold, Gold xStock (GLDx), Matrixdock Gold, PAX Gold, TQQQx, USOon,
+  SPYon, SLVx. **Ab 1.21.0** hat die App eine Solana-Wallet: **„Auf Solana kaufen“** öffnet den Tausch auf Solana
+  mit dem Token als Ziel (siehe „Solana“ unten).
 - **Was es nicht gibt (geprüft):** einen MSCI-World-Token mit Handel (siehe oben); europäische ETFs mit Liquidität
   auf den Chains der App; Pools, die der Bot nicht verwalten kann (Uniswap V2, z. B. PAXG/WETH 8,9 Mio. $;
-  PancakeSwap V2; Curve; Metric; Ramses V3 auf der Robinhood Chain; Uniswap V4 mit Hook-Rechten; Pools mit mehr als
-  3 % Gebühr). Fonds nur für geprüfte Anleger (BUIDL, OUSG, Spiko …) stehen bewusst nicht im Katalog.
+  PancakeSwap V2; Curve; Metric; Uniswap V4 mit Hook-Rechten; Pools mit mehr als 3 % Gebühr). **Ab 1.21.0** kann der
+  Bot **Ramses V3** auf der Robinhood Chain (7 Pools mit ETF-Token, z. B. SPY/USDG 223 Tsd. $, GLD/USDG, QQQ/USDG,
+  SGOV/USDG). **Metric** (große Pools: QQQB/USDT 589 Tsd. $ auf BNB Chain, QQQ/USDG 415 Tsd. $ und SPY/USDG
+  342 Tsd. $ auf der Robinhood Chain, PAXG/USDC 313 Tsd. $ auf Ethereum) ist kein Pool-Typ, den die App kennt: Die
+  Verträge sind nicht veröffentlicht und antworten auf keine der Abfragen von Uniswap V2/V3, Algebra oder Liquidity
+  Book. Ohne Quelltext baut die App dafür nichts ein (sie müsste Geld an Verträge geben, deren Verhalten niemand
+  prüfen kann). Fonds nur für geprüfte Anleger (BUIDL, OUSG, Spiko …) stehen bewusst nicht im Katalog.
 
 **Neu in 1.18.0:**
 
@@ -880,6 +886,28 @@ suchen oder direkt aus dem Pool-Finder. Rechner-Bot: `DEX=up`. Die Verträge sin
 (Position-Manager, SwapRouter und QuoterV2 melden dieselbe Factory); an einer echten Position ist up. noch nicht
 geprüft.
 
+### Ramses V3 auf der Robinhood Chain (Reiter „DEXe“, ab 1.21.0)
+
+**Ramses V3** (ramses.xyz) ist ein DEX auf der **Robinhood Chain** mit demselben Code wie Pharaoh V3 (Pools nach
+Tick-Spacing, dynamische Gebühr). Dort liegen Pools mit den ETF-Token von Robinhood: SPY/USDG (223 Tsd. $ am
+17.12.2026), GLD/USDG, QQQ/USDG, SGOV/USDG, WETH/SPY. Der Bot kann Rebalance, Compound, Nachlegen, Erhöhen,
+Verringern, Abholen, Tauschen und „Position anlegen“. Die Unterschiede:
+
+- **Keine Rewards:** Auf der Robinhood Chain hat Ramses keinen Voter und keine Gauges. Positionen verdienen nur die
+  Handelsgebühren; zu staken gibt es nichts.
+- **Eigener Quoter:** Ramses hat auf der Robinhood Chain keinen Quoter-Vertrag. Die App rechnet Tausche deshalb mit
+  einem eigenen kleinen Quoter (`scripts/quoter/SwapQuoter.sol`), den sie **nur in der Simulation** (`eth_call` mit
+  State-Override) an eine freie Adresse legt: Er tauscht im echten Pool und bricht den Tausch gleich wieder ab; zurück
+  kommen der Betrag und der Preis danach. Auf der Chain wird dabei nichts angelegt, gesendet wird nur der normale
+  Tausch über den SwapRouter von Ramses.
+- Die Pools mit ETF-Token stehen im Pool-Finder (mit den Zahlen von DexScreener, wie die übrigen Pools des
+  ETF-Katalogs).
+
+Oben im Reiter „DEXe“ Ramses V3 wählen: anlegen auf www.ramses.xyz im Browser der App (mit der Wallet), hinzufügen
+per Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=ramses-v3`. Geprüft auf einer Kopie
+der Robinhood Chain mit den echten Verträgen (Position SPY/USDG CL1 mit 300 USDG angelegt, Rest fast 0) und im lokalen
+Test (der eigene Quoter rechnet genau wie der QuoterV2 von Uniswap); an einer echten Position noch nicht.
+
 ### Weitere Chains (ab 1.8.0)
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
@@ -895,7 +923,7 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Ethereum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
 | Arbitrum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (neu in 1.11.0) |
 | OP Mainnet | Aero, Uniswap V3 und V4, SushiSwap V3 |
-| Robinhood Chain | Aero, Uniswap V3 und V4 (neu in 1.10.0) |
+| Robinhood Chain | Aero, Uniswap V3 und V4 (neu in 1.10.0), up. (neu in 1.18.0), Ramses V3 (neu in 1.21.0) |
 | BNB Chain | Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Thena Integral (neu in 1.13.0) |
 | Polygon | Uniswap V3 und V4, SushiSwap V3, QuickSwap V3 (neu in 1.11.0) |
 | Avalanche | Uniswap V3 und V4, Pharaoh V3 (neu in 1.12.0), Blackhole CLMM (neu in 1.13.0) |
@@ -904,7 +932,10 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
 BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
-Camelot, Aero), ohne echtes Geld.
+Camelot, Aero; seit 1.21.0 auch Ramses V3), ohne echtes Geld.
+
+Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe
+„Solana“ unter „Wallet“), Positionen auf Orca, Raydium oder Meteora verwaltet sie noch nicht.
 
 ### Range und APR
 
@@ -1032,6 +1063,49 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 - **Letzte Transaktionen** (ab 1.7.0): Überweisungen, Tausche, Bridges und neue Positionen aus der App mit Status;
   antippen öffnet den Block-Explorer. Sie liegen nur auf dem Handy (höchstens 50).
 
+### Solana: Wallet, Senden, Tauschen (ab 1.21.0)
+
+Neben der Wallet für die EVM-Chains hat die App eine **Solana-Wallet**. Auf Solana werden viele tokenisierte ETFs
+gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 Mio. $ Liquidität, SPYx, GLDx …).
+
+- **Einrichten:** Übersicht → Karte „Solana“ → **„Solana-Wallet einrichten“**. Drei Wege:
+  - aus der **Seed-Phrase** (dieselben Wörter wie bei MetaMask oder Phantom; die App leitet das Konto ab wie Phantom,
+    m/44′/501′/n′/0′, „Konto Nr.“ wie dort Konto 1, 2 …; „Adresse anzeigen“ zeigt vorher, welches Konto es wird),
+  - mit dem **privaten Schlüssel** aus Phantom oder Solflare (Base58; auch die Liste aus 64 Zahlen von solana-keygen),
+  - **neu** (eine leere Wallet; danach den Schlüssel sichern).
+
+  Wer die Wallet der App aus einer Seed-Phrase einrichtet, bekommt das Solana-Konto mit derselben Nummer gleich mit.
+  Der Schlüssel liegt verschlüsselt im selben Tresor wie der der EVM-Wallet (Android-Keystore bzw. Tresor der
+  Web-App); die Seed-Phrase wird nicht gespeichert. Unter „Mehr“: **„Schlüssel anzeigen“** (nach Fingerabdruck/PIN,
+  zum Import in Phantom oder Solflare) und „Solana-Wallet entfernen“ (das Geld bleibt auf der Adresse).
+- **Guthaben:** SOL und alle Token, auch Token-2022 wie die xStocks, mit Namen, Logo und Dollarwert (von Jupiter).
+  Token, die Jupiter nicht geprüft hat, tragen „nicht geprüft“. Der Wert zählt im Gesamtguthaben mit (Aufteilung
+  „Solana“).
+- **Empfangen:** Adresse als QR-Code. Nur für SOL und Solana-Token; von einer EVM-Chain kommt Geld nur über die
+  Bridge hierher (siehe unten).
+- **Senden:** SOL oder einen Token an eine Solana-Adresse. Die App lehnt die eigene Adresse ab, warnt bei einer
+  Programmadresse (z. B. einem Multisig-Tresor), legt das Token-Konto des Empfängers an, wenn es fehlt (etwa
+  0,002 SOL), und simuliert die Überweisung. Erst danach zeigt sie Betrag und Gebühr, und nach „Senden“ und
+  Fingerabdruck/PIN wird signiert.
+- **Tauschen** (Reiter „Swap“ → „Solana“, oder „Tauschen“ an der Solana-Karte): „Von“ ein Token der Wallet, „Zu“ ein
+  bekannter Token oder einer aus der Suche (Name, Symbol, Adresse), Betrag, höchste Slippage (0,1 bis 3 %, Standard
+  0,5 %). **„Angebote holen“** fragt gleichzeitig **Jupiter** (Aggregator über die meisten DEXe von Solana: Orca,
+  Raydium, Meteora …), **Raydium** (eigener Router) und **Relay**. Das Angebot mit den meisten Token gewinnt, die
+  anderen stehen zum Vergleich darunter, auch mit dem Grund, wenn eine Quelle keinen Weg hat. Ein Angebot gilt 30
+  Sekunden, danach rechnet die App neu.
+- **Geprüft vor dem Signieren** (Senden, Tauschen und Bridge): Die Transaktion muss von dieser Wallet bezahlt werden,
+  darf keine weitere Unterschrift brauchen und nur die bekannten Programme ihrer Quelle aufrufen (System, Token,
+  Token-2022, Token-Konten, Compute-Budget, Memo und den Router der Quelle; die Gebühr für schnellere Aufnahme
+  höchstens 0,001 SOL). Dann simuliert die App sie an der Chain: Danach dürfen die Konten der Wallet höchstens den
+  Betrag (plus Gebühr und neue Token-Konten) weniger haben, beim Tausch mindestens das Minimum mehr, und kein
+  Token-Konto darf einen neuen Bevollmächtigten oder Besitzer bekommen. Sonst lehnt sie ab.
+- **ETF auf Solana kaufen:** Im Reiter „Pools“ → „ETF“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
+  Solana kaufen“**; er öffnet den Tausch mit dem Token als Ziel.
+
+Noch nicht dabei: Positionen auf Orca, Raydium oder Meteora für den Bot, NFTs, Staking von SOL. Gelesen wird über
+solana-rpc.publicnode.com (in der Android-App als Ausweich auch api.mainnet-beta.solana.com, das Anfragen aus dem
+Browser ablehnt); Namen, Preise und Logos kommen von Jupiter. Die Web-App für das iPhone kann dasselbe.
+
 ### Bridge (Reiter „Swap“ → „Bridge“, ab 1.8.0)
 
 Token von einer Chain auf eine andere bringen (z. B. USDC von Base nach Arbitrum, ETH von Base nach BNB Chain als
@@ -1045,6 +1119,10 @@ Auswahl.
   senden“** und Fingerabdruck/PIN sendet die App sie (ist das Angebot älter als 45 Sekunden, holt sie vorher ein neues
   und fragt noch einmal, wenn es schlechter ist). Danach steht der Auftrag unter „Unterwegs“, bis Relay „Angekommen“
   meldet; im Verlauf steht jede Bridge mit Status.
+- **Solana (ab 1.21.0):** Solana steht in der Auswahl gleich nach den Chains der App, in beide Richtungen. Nach Solana
+  geht das Geld an die Solana-Wallet der App (oder an eine andere Solana-Adresse als Empfänger); von Solana sendet die
+  App mit ihrer Solana-Wallet und lässt 0,01 SOL für Gebühren und neue Konten übrig. Die Transaktion von Relay auf
+  Solana prüft und simuliert die App wie einen Tausch (siehe „Solana“).
 - **Geprüft vor dem Signieren:** Token, Chains, Betrag und Empfänger wie eingegeben; nur Transaktionen von dieser
   Wallet auf der Start-Chain; eine Freigabe nur für den Token, höchstens für den Betrag und nur für den Vertrag, an
   den die Einzahlung geht; nicht mehr ETH als eingegeben. Signaturen ohne Transaktion lehnt die App ab.
@@ -1470,6 +1548,32 @@ mit dem Zweck als zusätzlichen Daten. `scripts/release.mjs` kopiert `dist/pwa` 
 ausliefert (Einstellung des Repositorys: Pages, Branch `main`, Ordner `/docs`). `npm run test:web` prüft die
 Web-App in Chromium mit iPhone-Maßen und einem virtuellen Passkey (Tresor, Face ID, zweiter Tab, Service Worker).
 
+Solana (ab 1.21.0), ohne `@solana/web3.js` (nur `@noble/curves` und `@noble/hashes`):
+- `src/solana/`: `base.ts` (Base58, Base64, compact-u16), `keys.ts` (ed25519, Ableitung wie Phantom über SLIP-0010
+  m/44'/501'/n'/0', Import als Base58 oder Zahlenliste), `programs.ts` (System, Token, Token-2022, Token-Konten
+  (ATA, PDA), Compute-Budget, Memo), `tx.ts` (Nachrichten legacy und v0 mit Lookup-Tables, lesen und bauen),
+  `rpc.ts` (`SolanaRpc` über mehrere Knoten: publicnode lehnt `getTokenAccountsByOwner` ab und gibt höchstens 10
+  Konten je `getMultipleAccounts`; `sendAndConfirm`), `guard.ts` (`checkMessage`: Gebühr zahlt die Wallet, sie
+  unterschreibt allein, nur erlaubte Programme; `checkSimulation`: Konten der Wallet nach der Simulation).
+- `src/app/solana-wallet.ts` (Guthaben, Senden; ohne Token-Konten vom Knoten die Liste von Jupiter
+  `/ultra/v1/holdings`), `src/app/solana-swap.ts` (`SolanaTrader`: Jupiter, Raydium und Relay gleichzeitig,
+  `SOURCE_PROGRAMS` je Quelle), `src/app/solana-ui.ts` (`SolanaView`: Karte auf der Übersicht, Modus „Solana“ des
+  Reiters Swap). Der Schlüssel liegt im Tresor neben dem der EVM-Wallet (`src/app/vault-secret.ts`,
+  `packKeys`/`unpackKeys`). Bridge: `relaySolanaStep` in `src/app/relay.ts`, `prepareFromSolana` in
+  `src/app/bridge.ts` (Relay-Chain 792703809).
+- Tests: `test/solana.test.ts` (Testvektor von SLIP-0010, die Adresse, die Phantom für die bekannte Test-Phrase zeigt, Transaktionen), `test/solana-app.test.ts` (mit
+  echten Antworten von Jupiter, Raydium und Relay in `test/fixtures/`). Im App-Test spielt `e2e/solana-mock.ts`
+  (`SolanaMock`) eine Solana-Chain im Speicher nach: Guthaben, Token-Konten, Simulation, Senden mit Prüfung der
+  Unterschrift und ein Tausch-Programm unter der Adresse von Jupiter.
+
+Ramses V3 (ab 1.21.0): `RAMSES_V3_ADAPTER` in `src/dex-adapter.ts` ist der von Pharaoh ohne PHAR-Rewards und mit
+eigenem Quoter. `src/swap-quoter.ts` legt den Code von `scripts/quoter/SwapQuoter.sol` (solc 0.7.6,
+`--optimize --bin-runtime`) per State-Override an `SWAP_QUOTER_ADDRESS` und ruft `quote(pool, zeroForOne,
+amountIn)` mit `eth_call`; der Vertrag ruft `swap` am Pool und bricht im Callback mit Betrag und Preis ab. Das geht
+mit jedem Pool im Stil von Uniswap V3 (Callback `uniswapV3SwapCallback`; nicht PancakeSwap). `e2e/uniswap-test.ts`
+vergleicht ihn mit dem QuoterV2, `FORK_CHAIN=4663 FORK_DEXES=ramses-v3 npm run fork:anlegen` legt eine Position mit
+den echten Verträgen an.
+
 Name und Logo (ab 1.5.0 „Conan Money“): Der Paketname bleibt `de.aerobot.rebalancer`, sonst ließe sich die App nicht
 über die alte installieren. Das Logo liegt als `src/assets/logo.webp` (Kopf der Oberfläche und Wallet-Icon nach
 EIP-6963; `scripts/build-web.mjs` bündelt es als data:-URL), als App-Icon in `res/mipmap-*/ic_launcher_photo.webp`
@@ -1579,7 +1683,7 @@ Minute) und den Verträgen (Nachkommastellen, wo die Umgebung ein RPC hat; sonst
 Zwischen-Token ist `bestTwoStep` im Trader (`SwapPlan.next`).
 
 Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für die Seiten der DEXe (aero.xyz, app.uniswap.org,
-pancake.xyz, www.sushi.com, QuickSwap, Camelot, Pharaoh, Blackhole, Thena) und DefiLlama. Vor jeder Seite setzt
+pancake.xyz, www.sushi.com, QuickSwap, Camelot, Pharaoh, Blackhole, Thena, up., Ramses) und DefiLlama. Vor jeder Seite setzt
 sie `src/inpage/provider.ts` ein, einen EIP-1193-Provider, der sich auch per EIP-6963 als „Conan Money“
 (mit dem Logo) meldet. Dessen Anfragen gehen über einen `WebMessageListener` (nur für `https://aero.xyz` mit Subdomains und
 `https://app.uniswap.org`, `https://pancake.xyz`, `https://pancakeswap.finance`, `https://www.sushi.com` und den übrigen)
