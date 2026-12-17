@@ -2,7 +2,6 @@
 // are asked at once, the most tokens win. Before signing, every transaction is checked (it pays from this wallet,
 // needs no other signer, calls only the known programs of its source) and simulated on the chain: the wallet's
 // accounts afterwards must show at most the amount spent, at least the minimum received, no new delegate or owner.
-import { getBytes } from 'ethers';
 import { decodeBase64 } from '../solana/base.ts';
 import { SolanaGuardError, checkMessage, checkSimulation, messageFee } from '../solana/guard.ts';
 import {
@@ -30,7 +29,7 @@ import {
   MAX_TRANSACTION_BYTES,
 } from '../solana/tx.ts';
 import type { Requester } from './relay.ts';
-import { RELAY_API } from './relay.ts';
+import { RELAY_API, type RelaySolanaStep, relaySolanaStep } from './relay.ts';
 import { JUPITER_API, type SolanaHolding, type SolanaWallet, simulationText } from './solana-wallet.ts';
 
 export const RAYDIUM_TRADE_API = 'https://transaction-v1.raydium.io';
@@ -116,47 +115,18 @@ export function parseRaydiumQuote(json: unknown): SolanaSwapQuote {
   return { source: 'raydium', outAmount, minOut, priceImpactPct: Number.isFinite(impact) ? impact : undefined, route: hops > 1 ? `${hops} Pools` : '1 Pool', data: json };
 }
 
-interface RelayInstructionJson {
-  programId: string;
-  keys: { pubkey: string; isSigner: boolean; isWritable: boolean }[];
-  data: string;
-}
-
 /** Relay's quote with Solana as origin: one transaction step made of instructions (and lookup tables). */
 export function parseRelaySolanaQuote(
   json: unknown,
   wallet: string,
 ): { outAmount: bigint; minOut: bigint; instructions: Instruction[]; tables: string[]; requestId?: string } {
-  const quote = json as {
-    message?: string;
-    steps?: { kind?: string; requestId?: string; items?: { data?: { instructions?: RelayInstructionJson[]; addressLookupTableAddresses?: string[] } }[] }[];
-    details?: { currencyOut?: { amount?: unknown; minimumAmount?: unknown } };
-  };
-  const steps = quote.steps ?? [];
-  if (steps.length !== 1 || steps[0].kind !== 'transaction' || steps[0].items?.length !== 1) {
-    throw new SolanaSwapError(quote.message ?? 'Relay schlägt einen Ablauf vor, den die App nicht kennt.');
-  }
-  const data = steps[0].items[0].data;
-  const raw = data?.instructions ?? [];
-  if (!raw.length) throw new SolanaSwapError('Relay liefert keine Transaktion.');
-  const instructions = raw.map((instruction) => {
-    if (typeof instruction.programId !== 'string' || !Array.isArray(instruction.keys) || typeof instruction.data !== 'string') {
-      throw new SolanaSwapError('Relay liefert eine unlesbare Anweisung.');
-    }
-    for (const key of instruction.keys) {
-      // only the wallet may be a signer: nobody else signs this transaction
-      if (key.isSigner && key.pubkey !== wallet) throw new SolanaSwapError('Relay verlangt eine fremde Unterschrift.');
-    }
-    return {
-      programId: instruction.programId,
-      keys: instruction.keys.map((key) => ({ pubkey: key.pubkey, isSigner: key.isSigner === true, isWritable: key.isWritable === true })),
-      data: getBytes(`0x${instruction.data.replace(/^0x/, '')}`),
-    };
-  });
+  const quote = json as { message?: string; steps?: unknown; details?: { currencyOut?: { amount?: unknown; minimumAmount?: unknown } } };
+  if (!Array.isArray(quote.steps)) throw new SolanaSwapError(quote.message ?? 'Relay liefert keinen Weg.');
+  const step = relaySolanaStep(quote.steps, wallet);
   const outAmount = bigintOf(quote.details?.currencyOut?.amount);
   const minOut = bigintOf(quote.details?.currencyOut?.minimumAmount);
   if (outAmount === undefined || minOut === undefined) throw new SolanaSwapError('Relay nennt keinen Betrag.');
-  return { outAmount, minOut, instructions, tables: data?.addressLookupTableAddresses ?? [], requestId: steps[0].requestId };
+  return { outAmount, minOut, ...step };
 }
 
 export class SolanaTrader {
@@ -305,30 +275,82 @@ export class SolanaTrader {
       // the blockhash Raydium chose is at most this old: valid for 150 blocks after it
       return { transaction: parseTransaction(decodeBase64(answer.data[0].transaction)), lastValidBlockHeight: height + 150 };
     }
-    const relay = quote.data as ReturnType<typeof parseRelaySolanaQuote>;
-    const tableAccounts = relay.tables.length ? await this.wallet.rpc.accounts(relay.tables) : [];
-    const tables = relay.tables.flatMap((table, i) => {
+    return this.compileRelay(quote.data as RelaySolanaStep);
+  }
+
+  /** Relay's instructions as a v0 transaction with a fresh blockhash and its lookup tables read from the chain. */
+  private async compileRelay(step: RelaySolanaStep): Promise<{ transaction: ParsedTransaction; lastValidBlockHeight: number }> {
+    const tableAccounts = step.tables.length ? await this.wallet.rpc.accounts(step.tables) : [];
+    const tables = step.tables.flatMap((table, i) => {
       const parsed = tableAccounts[i] ? parseLookupTable(table, tableAccounts[i]!.data) : undefined;
       return parsed ? [parsed] : [];
     });
     const { blockhash, lastValidBlockHeight } = await this.wallet.rpc.latestBlockhash();
-    const message = compileV0Message(address, relay.instructions, blockhash, tables);
+    const message = compileV0Message(this.wallet.address, step.instructions, blockhash, tables);
     const bytes = unsignedTransaction(message);
     if (bytes.length > MAX_TRANSACTION_BYTES) throw new SolanaSwapError('Die Transaktion von Relay wäre zu groß.');
     return { transaction: parseTransaction(bytes), lastValidBlockHeight };
   }
 
-  /** Accounts the check watches: the wallet, its accounts of both tokens, and all other token accounts it holds. */
-  private watched(plan: SolanaSwapPlan): string[] {
+  /**
+   * Sends the deposit of a bridge from Solana (Relay's instructions), checked like a swap: only Relay's programs,
+   * and in the simulation no more than the amount of the token leaves the wallet (plus fees), nothing else changes.
+   * Returns the signature.
+   */
+  async sendRelayStep(step: RelaySolanaStep, spend: { mint: string; amount: bigint }, onStatus?: (text: string) => void): Promise<string> {
+    onStatus?.('Prüfe die Transaktion von Relay …');
+    const built = await this.checkRelayStep(step, spend);
+    onStatus?.('Sende an Relay …');
+    return sendAndConfirm(this.wallet.rpc, this.wallet.sign(built.transaction), built.lastValidBlockHeight, onStatus);
+  }
+
+  /** Builds Relay's transaction and checks it by simulation (see `sendRelayStep`); sends nothing. */
+  async checkRelayStep(step: RelaySolanaStep, spend: { mint: string; amount: bigint }): Promise<{ transaction: ParsedTransaction; lastValidBlockHeight: number; solChange: bigint }> {
+    const built = await this.compileRelay(step);
     const address = this.wallet.address;
-    const list = new Set<string>([address]);
-    list.add(associatedTokenAddress(address, WSOL_MINT, TOKEN_PROGRAM));
+    const candidates = new Set<string>([associatedTokenAddress(address, WSOL_MINT, TOKEN_PROGRAM)]);
+    for (const holding of this.wallet.known?.holdings ?? []) {
+      if (holding.mint === NATIVE_SOL) continue;
+      for (const account of holding.accounts) candidates.add(account.address);
+    }
+    try {
+      checkMessage(built.transaction.message, address, SOURCE_PROGRAMS.relay);
+      const list = await this.wallet.watchList(built.transaction.message, candidates);
+      const before = await this.wallet.rpc.accounts(list);
+      const unsigned = serializeTransaction(
+        built.transaction.signatures.map(() => new Uint8Array(64)),
+        built.transaction.messageBytes,
+      );
+      const simulation = await this.wallet.rpc.simulate(unsigned, list);
+      if (simulation.err) throw new SolanaSwapError(`Simulation scheitert: ${simulationText(simulation.err, simulation.logs)}`);
+      const networkFee = messageFee(built.transaction.message);
+      const result = checkSimulation(list, before, simulation.accounts, {
+        owner: address,
+        programs: SOURCE_PROGRAMS.relay,
+        spend: { mint: spend.mint === NATIVE_SOL ? undefined : spend.mint, amount: spend.amount },
+        maxSolCost: networkFee + MAX_ACCOUNT_RENT,
+        networkFee,
+      });
+      return { ...built, solChange: result.solChange };
+    } catch (error) {
+      if (error instanceof SolanaGuardError) throw new SolanaSwapError(error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * Accounts the check may watch: its accounts of both tokens and all other token accounts it holds (the wallet
+   * itself comes first in `watchList`, which keeps only those the transaction can write).
+   */
+  private candidates(plan: SolanaSwapPlan): Set<string> {
+    const address = this.wallet.address;
+    const list = new Set<string>([associatedTokenAddress(address, WSOL_MINT, TOKEN_PROGRAM)]);
     if (plan.output.mint !== NATIVE_SOL) list.add(associatedTokenAddress(address, plan.output.mint, plan.output.program));
     for (const holding of this.wallet.known?.holdings ?? []) {
       if (holding.mint === NATIVE_SOL) continue;
       for (const account of holding.accounts) list.add(account.address);
     }
-    return [...list].slice(0, 40);
+    return list;
   }
 
   /** Builds, checks and simulates one quote; returns what it would do. */
@@ -341,7 +363,7 @@ export class SolanaTrader {
       if (error instanceof SolanaGuardError) throw new SolanaSwapError(error.message);
       throw error;
     }
-    const watched = this.watched(plan);
+    const watched = await this.wallet.watchList(built.transaction.message, this.candidates(plan));
     const before = await this.wallet.rpc.accounts(watched);
     const unsigned = serializeTransaction(
       built.transaction.signatures.map(() => new Uint8Array(64)),

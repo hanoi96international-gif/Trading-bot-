@@ -2,13 +2,28 @@
 // send, and the status of the transfer. The quote is checked before anything is shown: only plain transactions
 // on the chain the money leaves from, sent from this wallet, an approval of exactly the amount to the contract the
 // deposit goes to, no more coin than the amount, and the money arrives at the address the user chose.
-import { Interface, formatUnits, getAddress, isAddress } from 'ethers';
+import { Interface, formatUnits, getAddress, getBytes, isAddress } from 'ethers';
+import { SOLANA_RELAY_ID } from '../chains.ts';
+import { isSolanaAddress } from '../solana/base.ts';
+import type { Instruction } from '../solana/tx.ts';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
 
 export const RELAY_API = 'https://api.relay.link';
-/** Relay names the gas coin of every chain with the zero address. */
+/** Relay names the gas coin of every EVM chain with the zero address. */
 export const NATIVE = '0x0000000000000000000000000000000000000000';
+/** Relay's id of Solana and its name for SOL (the system program). */
+export const SOLANA_CHAIN_ID = SOLANA_RELAY_ID;
+export const SOLANA_NATIVE = '11111111111111111111111111111111';
+
+/** The gas coin's address on a chain in Relay's words. */
+export function nativeOf(chainId: string): string {
+  return chainId === SOLANA_CHAIN_ID ? SOLANA_NATIVE : NATIVE;
+}
+
+export function isNativeToken(token: { chainId: string; address: string }): boolean {
+  return token.address === nativeOf(token.chainId);
+}
 const TIMEOUT_MS = 25_000;
 const CHAINS_TTL_MS = 6 * 3600_000;
 const approveIface = new Interface(['function approve(address spender, uint256 amount)']);
@@ -32,6 +47,8 @@ export interface RelayToken {
 export interface RelayChain {
   id: string;
   name: string;
+  /** EVM chains and Solana (Relay's other kinds of chains are left out). */
+  vm: 'evm' | 'svm';
   gas: RelayToken;
   iconUrl?: string;
   explorerUrl?: string;
@@ -93,6 +110,15 @@ export interface BridgeQuote {
   txs: BridgeTx[];
   /** Status endpoint (path on the Relay API). */
   statusPath?: string;
+  /** From Solana: the instructions of the one transaction (`txs` is empty then). */
+  solana?: RelaySolanaStep;
+}
+
+/** Relay's transaction on Solana: instructions and the lookup tables to compile them with. */
+export interface RelaySolanaStep {
+  instructions: Instruction[];
+  tables: string[];
+  requestId?: string;
 }
 
 export type BridgeState = 'waiting' | 'depositing' | 'pending' | 'submitted' | 'success' | 'failure' | 'refund' | 'unknown';
@@ -118,7 +144,7 @@ export class RelayClient {
     return this.requester !== undefined;
   }
 
-  /** EVM chains Relay serves (cached for hours). */
+  /** EVM chains and Solana as Relay serves them (cached for hours). */
   chains(): Promise<RelayChain[]> {
     if (!this.chainList || Date.now() - this.chainList.at > CHAINS_TTL_MS) {
       const chains = this.get('/chains').then((raw) => parseChains(raw));
@@ -135,6 +161,7 @@ export class RelayClient {
     const text = term.trim();
     const body: Record<string, unknown> = { chainIds: [Number(chainId)], limit: 30 };
     if (isAddress(text)) body.address = text.toLowerCase();
+    else if (chainId === SOLANA_CHAIN_ID && isSolanaAddress(text)) body.address = text;
     else if (text) body.term = text;
     else body.defaultList = true;
     const raw = await this.post('/currencies/v2', body);
@@ -228,12 +255,15 @@ export function parseChains(raw: unknown): RelayChain[] {
   if (!Array.isArray(list)) throw new RelayError('Relay hat keine Liste der Chains geschickt.');
   const out: RelayChain[] = [];
   for (const entry of list as Record<string, unknown>[]) {
-    if (entry?.vmType !== 'evm' || entry.disabled === true || typeof entry.id !== 'number') continue;
+    if (entry?.disabled === true || typeof entry.id !== 'number') continue;
     const id = String(entry.id);
+    // EVM chains and Solana; Relay's other chains (Bitcoin, Tron, Eclipse …) need wallets the app does not have
+    const vm = entry.vmType === 'evm' ? 'evm' : entry.vmType === 'svm' && id === SOLANA_CHAIN_ID ? 'svm' : undefined;
+    if (!vm) continue;
     const currency = (entry.currency ?? {}) as Record<string, unknown>;
     const gas: RelayToken = {
       chainId: id,
-      address: NATIVE,
+      address: nativeOf(id),
       symbol: typeof currency.symbol === 'string' ? currency.symbol : 'ETH',
       name: typeof currency.name === 'string' ? currency.name : undefined,
       decimals: typeof currency.decimals === 'number' ? currency.decimals : 18,
@@ -247,7 +277,8 @@ export function parseChains(raw: unknown): RelayChain[] {
     out.push({
       id,
       name: String(entry.displayName ?? entry.name ?? id),
-      gas: featured.find((token) => token.address === NATIVE) ?? gas,
+      vm,
+      gas: featured.find((token) => token.address === gas.address) ?? gas,
       iconUrl: typeof entry.iconUrl === 'string' ? entry.iconUrl : undefined,
       explorerUrl: typeof entry.explorerUrl === 'string' ? entry.explorerUrl : undefined,
       depositEnabled: entry.depositEnabled !== false,
@@ -261,11 +292,14 @@ export function parseToken(raw: unknown): RelayToken | undefined {
   const entry = raw as Record<string, unknown> | undefined;
   if (!entry || typeof entry.symbol !== 'string' || typeof entry.decimals !== 'number') return undefined;
   const address = typeof entry.address === 'string' ? entry.address : '';
-  if (!isAddress(address)) return undefined;
+  const chainId = String(entry.chainId);
+  const solana = chainId === SOLANA_CHAIN_ID;
+  if (solana ? !isSolanaAddress(address) : !isAddress(address)) return undefined;
   const metadata = (entry.metadata ?? {}) as Record<string, unknown>;
   return {
-    chainId: String(entry.chainId),
-    address: address.toLowerCase() === NATIVE ? NATIVE : getAddress(address.toLowerCase()),
+    chainId,
+    // base58 on Solana is case-sensitive
+    address: solana ? address : address.toLowerCase() === NATIVE ? NATIVE : getAddress(address.toLowerCase()),
     symbol: entry.symbol,
     name: typeof entry.name === 'string' ? entry.name : undefined,
     decimals: entry.decimals,
@@ -274,8 +308,46 @@ export function parseToken(raw: unknown): RelayToken | undefined {
   };
 }
 
-function sameAddress(a: unknown, b: string): boolean {
-  return typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
+/** Same address: 0x addresses in any case, Solana's exactly. */
+export function sameAddress(a: unknown, b: string): boolean {
+  if (typeof a !== 'string') return false;
+  return a.startsWith('0x') && b.startsWith('0x') ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+interface RelayInstructionJson {
+  programId?: unknown;
+  keys?: { pubkey?: unknown; isSigner?: unknown; isWritable?: unknown }[];
+  data?: unknown;
+}
+
+/**
+ * The one transaction of a quote with Solana as origin. Only the wallet may sign: Relay's instructions name no other
+ * signer, so nobody else can add anything to what the app signs.
+ */
+export function relaySolanaStep(steps: unknown, wallet: string): RelaySolanaStep {
+  const list = steps as { kind?: unknown; requestId?: unknown; items?: { data?: { instructions?: unknown; addressLookupTableAddresses?: unknown } }[] }[];
+  if (!Array.isArray(list) || list.length !== 1 || list[0]?.kind !== 'transaction' || list[0].items?.length !== 1) {
+    throw new RelayError('Relay schlägt auf Solana einen Ablauf vor, den die App nicht kennt.');
+  }
+  const data = list[0].items[0]?.data;
+  const raw = Array.isArray(data?.instructions) ? (data.instructions as RelayInstructionJson[]) : [];
+  if (!raw.length) throw new RelayError('Relay liefert keine Transaktion.');
+  const instructions = raw.map((instruction) => {
+    if (typeof instruction.programId !== 'string' || !isSolanaAddress(instruction.programId) || !Array.isArray(instruction.keys) || typeof instruction.data !== 'string') {
+      throw new RelayError('Relay liefert eine unlesbare Anweisung.');
+    }
+    const keys = instruction.keys.map((key) => {
+      if (typeof key.pubkey !== 'string' || !isSolanaAddress(key.pubkey)) throw new RelayError('Relay liefert eine unlesbare Anweisung.');
+      // only the wallet may be a signer: nobody else signs this transaction
+      if (key.isSigner === true && key.pubkey !== wallet) throw new RelayError('Relay verlangt eine fremde Unterschrift.');
+      return { pubkey: key.pubkey, isSigner: key.isSigner === true, isWritable: key.isWritable === true };
+    });
+    if (!/^(0x)?([0-9a-fA-F]{2})*$/.test(instruction.data)) throw new RelayError('Relay liefert eine unlesbare Anweisung.');
+    return { programId: instruction.programId, keys, data: getBytes(`0x${instruction.data.replace(/^0x/, '')}`) };
+  });
+  const tables = Array.isArray(data?.addressLookupTableAddresses) ? (data.addressLookupTableAddresses as unknown[]) : [];
+  if (!tables.every((table) => typeof table === 'string' && isSolanaAddress(table))) throw new RelayError('Relay nennt unlesbare Lookup-Tabellen.');
+  return { instructions, tables: tables as string[], requestId: typeof list[0].requestId === 'string' ? list[0].requestId : undefined };
 }
 
 function bigintOf(value: unknown, what: string): bigint {
@@ -330,6 +402,28 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
   }
   const amountOut = bigintOf(currencyOut.amount, 'Ziel-Betrag');
   const minOut = bigintOf(currencyOut.minimumAmount ?? currencyOut.amount, 'Mindestbetrag');
+  const fees = parseFees(quote);
+  const impact = (details.totalImpact ?? {}) as Record<string, unknown>;
+  const base = {
+    request,
+    operation: typeof details.operation === 'string' ? details.operation : 'bridge',
+    tokenIn,
+    tokenOut,
+    amountIn,
+    amountOut,
+    minOut,
+    usdIn: numberOf(currencyIn.amountUsd),
+    usdOut: numberOf(currencyOut.amountUsd),
+    impactPercent: numberOf(impact.percent),
+    seconds: numberOf(details.timeEstimate),
+    fees,
+  };
+  if (request.fromChainId === SOLANA_CHAIN_ID) {
+    // what leaves the wallet is checked by simulating the transaction before it is signed (SolanaTrader)
+    const solana = relaySolanaStep(steps, request.user);
+    const requestId = solana.requestId;
+    return { ...base, requestId, txs: [], solana, statusPath: requestId ? `/intents/status/v3?requestId=${encodeURIComponent(requestId)}` : undefined };
+  }
 
   const txs: BridgeTx[] = [];
   let statusPath: string | undefined;
@@ -386,7 +480,10 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
   if (coin > (request.fromToken === NATIVE ? request.amount : 0n)) {
     throw new RelayError('Relay will mehr Coin senden lassen als den Betrag. Abgebrochen.');
   }
+  return { ...base, requestId, txs, statusPath };
+}
 
+function parseFees(quote: Record<string, unknown>): BridgeFee[] {
   const fees: BridgeFee[] = [];
   const rawFees = (quote.fees ?? {}) as Record<string, Record<string, unknown>>;
   for (const [key, label] of Object.entries(FEE_LABELS)) {
@@ -397,24 +494,7 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
     if (amount === 0n) continue;
     fees.push({ label, amount: formatUnits(amount, currency.decimals), symbol: currency.symbol, usd: numberOf(fee.amountUsd) });
   }
-  const impact = (details.totalImpact ?? {}) as Record<string, unknown>;
-  return {
-    request,
-    requestId,
-    operation: typeof details.operation === 'string' ? details.operation : 'bridge',
-    tokenIn,
-    tokenOut,
-    amountIn,
-    amountOut,
-    minOut,
-    usdIn: numberOf(currencyIn.amountUsd),
-    usdOut: numberOf(currencyOut.amountUsd),
-    impactPercent: numberOf(impact.percent),
-    seconds: numberOf(details.timeEstimate),
-    fees,
-    txs,
-    statusPath,
-  };
+  return fees;
 }
 
 export function parseStatus(raw: unknown): BridgeStatus {

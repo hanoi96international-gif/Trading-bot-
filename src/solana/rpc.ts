@@ -9,6 +9,7 @@ import { transactionId } from './tx.ts';
 /** Public nodes without a key; both allow requests from a browser (CORS). */
 export const SOLANA_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
 const TIMEOUT_MS = 20_000;
+const ACCOUNTS_PER_CALL = 10;
 /** Answers of a node that cannot serve this call (but another may). */
 // (api.mainnet-beta.solana.com answers "Access forbidden" to pages in a browser, the web app's requests)
 const NODE_REFUSES = /personal token|request blocked|access forbidden|not (?:allowed|supported|available)|method not found|disabled|rate limit|too many requests/i;
@@ -157,15 +158,18 @@ export class SolanaRpc {
   }
 
   async accounts(addresses: string[]): Promise<(RawAccount | undefined)[]> {
-    const out: (RawAccount | undefined)[] = [];
-    for (let i = 0; i < addresses.length; i += 100) {
-      const result = await this.call<{ value: (RpcAccountJson | null)[] }>('getMultipleAccounts', [
-        addresses.slice(i, i + 100),
-        { encoding: 'base64', commitment: 'confirmed' },
-      ]);
-      out.push(...result.value.map(rawAccount));
-    }
-    return out;
+    // publicnode answers at most 10 accounts per call
+    const chunks: string[][] = [];
+    for (let i = 0; i < addresses.length; i += ACCOUNTS_PER_CALL) chunks.push(addresses.slice(i, i + ACCOUNTS_PER_CALL));
+    const results = await Promise.all(
+      chunks.map((chunk) =>
+        this.call<{ value: (RpcAccountJson | null)[] }>('getMultipleAccounts', [chunk, { encoding: 'base64', commitment: 'confirmed' }]),
+      ),
+    );
+    return results.flatMap((result, i) => {
+      if (!Array.isArray(result.value) || result.value.length !== chunks[i].length) throw new SolanaRpcError('Unerwartete Antwort (Konten).', 0);
+      return result.value.map(rawAccount);
+    });
   }
 
   /** Program (Token or Token-2022) and decimals of a mint. */

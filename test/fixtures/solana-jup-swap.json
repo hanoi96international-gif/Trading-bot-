@@ -1,0 +1,24 @@
+{
+ "swapTransaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAGCSGdyVm/ps60JAc5I3ljgNa0lJ6GcAvfBpwj3oKE142JJJ11KgIBQmcAtm3FpmQVPU0vwDQHgtRpdwnRvk0Lpl+PqKdCfizXfLWoxSD0DDGRIo/LoDYW9o12CttavoUVfgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAEedVb8jHAbu50xW7OaBUH/bGy3qP0jlECsc2iVrwTjwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpjJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fm0P/on9df2SnTAmx8pWHneSwmrNt/J3VFLMhqns4zl6KHN3w9fdp0ra8sRih1PULN1DdkNSWO3JpU/wzgMdE5vCAQABQLAXBUABAAJAyIHAAAAAAAABwYAAQARAwYBAQMCAAEMAgAAAADh9QUAAAAABgEBAREHBgACABQDBgEBBRgGAAECBRQFCAUTABIPAQILCQ0GDA4KEAUj5RfLl3rjrSoBAAAAGmQAAQDh9QUAAAAAJdlVAAAAAAAyAAAGAwEAAAEJAQMuV9nRZODdvdSxaI3RBOzyizWFIWtmkeJ0UZHY7y7QCHh0dndwcnVzBAB5Tns=",
+ "lastValidBlockHeight": 460538745,
+ "prioritizationFeeLamports": 2556,
+ "computeUnitLimit": 1400000,
+ "loadedAccountsDataSize": 0,
+ "loadedAccountsDataSizeLimit": null,
+ "transactionVersion": 0,
+ "prioritizationType": {
+  "computeBudget": {
+   "microLamports": 1826,
+   "estimatedMicroLamports": 1826
+  }
+ },
+ "simulationSlot": 482536554,
+ "dynamicSlippageReport": null,
+ "simulationError": {
+  "errorCode": "TRANSACTION_ERROR",
+  "error": "This account may not be used to pay transaction fees"
+ },
+ "addressesByLookupTableAddress": null,
+ "timeTaken": 0.015261063,
+ "createAtaTimeTaken": 0.007445812
+}

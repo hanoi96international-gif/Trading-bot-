@@ -23,7 +23,18 @@ import {
   transferSol,
 } from '../solana/programs.ts';
 import { type SolanaRpc, type TokenHolding, sendAndConfirm } from '../solana/rpc.ts';
-import { type Instruction, compileLegacyMessage, parseMessage, parseTransaction, signTransaction, unsignedTransaction } from '../solana/tx.ts';
+import {
+  type Instruction,
+  type LookupTable,
+  type ParsedMessage,
+  compileLegacyMessage,
+  parseLookupTable,
+  parseMessage,
+  parseTransaction,
+  signTransaction,
+  unsignedTransaction,
+  writableAccounts,
+} from '../solana/tx.ts';
 import type { Requester } from './relay.ts';
 
 export const JUPITER_API = 'https://lite-api.jup.ag';
@@ -370,7 +381,7 @@ export class SolanaWallet {
     costLamports: bigint,
   ): Promise<void> {
     checkMessage(message, this.address, new Set([SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM]));
-    const watched = [this.address, ...(token ? token.accounts.map((account) => account.address) : [])];
+    const watched = await this.watchList(message, token ? token.accounts.map((account) => account.address) : []);
     const before = await this.rpc.accounts(watched);
     const result = await this.rpc.simulate(unsignedTransaction(compileLegacyMessage(this.address, instructions, message.recentBlockhash)), watched);
     if (result.err) throw new SolanaWalletError(`Die Simulation scheitert: ${simulationText(result.err, result.logs)}`);
@@ -393,6 +404,27 @@ export class SolanaWallet {
     const { blockhash, lastValidBlockHeight } = await this.rpc.latestBlockhash();
     const transaction = parseTransaction(unsignedTransaction(compileLegacyMessage(this.address, plan.instructions, blockhash)));
     return sendAndConfirm(this.rpc, this.sign(transaction), lastValidBlockHeight, onStatus);
+  }
+
+  /**
+   * The accounts a check compares before and after a simulation: the wallet and those of `candidates` (its token
+   * accounts, also ones that do not exist yet) that the transaction may write. An account it cannot write cannot
+   * change, and the node returns at most as many accounts as the transaction has.
+   */
+  async watchList(message: ParsedMessage, candidates: Iterable<string>): Promise<string[]> {
+    let tables: LookupTable[] = [];
+    if (message.lookups.length) {
+      const addresses = message.lookups.map((lookup) => lookup.table);
+      const accounts = await this.rpc.accounts(addresses);
+      tables = addresses.flatMap((address, i) => {
+        const table = accounts[i] ? parseLookupTable(address, accounts[i]!.data) : undefined;
+        return table ? [table] : [];
+      });
+    }
+    const writable = writableAccounts(message, tables);
+    const list = [this.address];
+    for (const address of candidates) if (address !== this.address && writable.has(address) && !list.includes(address)) list.push(address);
+    return list;
   }
 
   /** Signs a transaction that was checked before (only the wallet's own code calls this). */

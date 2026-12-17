@@ -13,6 +13,7 @@ import { type Child, amount as amountText, h, money, shortAddress, time } from '
 import type { LogBuffer } from './engine.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
+import type { SolanaSide } from './bridge.ts';
 import type { Requester } from './relay.ts';
 import { SOURCE_NAMES, type SolanaSwapPlan, SolanaTrader } from './solana-swap.ts';
 import {
@@ -56,6 +57,8 @@ export interface SolanaViewHooks {
   openBridge(): void;
   /** Draw the page again. */
   changed(): void;
+  /** Keeps a sent transaction in the wallet's history (with a link to Solscan). */
+  record(entry: { kind: 'send' | 'swap'; title: string; detail?: string; signature: string }): void;
   log: LogBuffer;
   errorText(error: unknown): string;
 }
@@ -166,6 +169,17 @@ export class SolanaView {
 
   get address(): string | undefined {
     return this.wallet?.address;
+  }
+
+  /** Wallet and trader for the bridge (undefined without a Solana wallet). */
+  side(): SolanaSide | undefined {
+    return this.wallet && this.trader ? { address: this.wallet.address, wallet: this.wallet, trader: this.trader } : undefined;
+  }
+
+  /** Reads the balances again soon (after a bridge). */
+  reload(): void {
+    this.balances = undefined;
+    this.refresh(0);
   }
 
   /** Dollar value of the Solana wallet (undefined: no wallet or not read yet). */
@@ -456,6 +470,7 @@ export class SolanaView {
             this.hooks.openDialog('Senden bestätigen', lines, 'Senden', () => {
               void this.hooks.runTrade('Senden auf Solana', async (progress) => {
                 const signature = await wallet.send(plan, progress);
+                this.hooks.record({ kind: 'send', title: `${amountText(plan.uiAmount)} ${plan.symbol} gesendet`, detail: `an ${shortAddress(plan.to)}`, signature });
                 this.hooks.log.push('meldung', undefined, `Solana: ${amountText(plan.uiAmount)} ${plan.symbol} an ${plan.to} gesendet: ${SOLSCAN}/tx/${signature}`);
                 this.hooks.toast(`Gesendet: ${amountText(plan.uiAmount)} ${plan.symbol}.`);
                 this.balances = undefined;
@@ -822,6 +837,12 @@ export class SolanaView {
         void this.hooks.runTrade('Tauschen auf Solana', async (progress) => {
           const result = await trader.swap(plan, progress);
           const got = `${units(result.received, out.decimals)} ${out.symbol}`;
+          this.hooks.record({
+            kind: 'swap',
+            title: `${units(plan.input.amount, plan.input.decimals)} ${plan.input.symbol} → ${got}`,
+            detail: `über ${SOURCE_NAMES[result.source]}`,
+            signature: result.signature,
+          });
           this.hooks.log.push(
             'meldung',
             undefined,

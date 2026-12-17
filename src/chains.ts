@@ -151,6 +151,14 @@ export function chainInfo(id: bigint | string): ChainInfo | undefined {
   return CHAINS.find((chain) => chain.id === key);
 }
 
+/** Relay's id of Solana: the app keeps Solana's transfers (bridge) in the same history as the EVM chains'. */
+export const SOLANA_RELAY_ID = '792703809';
+
 export function chainLabel(id: bigint | string): string {
-  return chainInfo(id)?.name ?? `Chain ${id}`;
+  return chainInfo(id)?.name ?? (String(id) === SOLANA_RELAY_ID ? 'Solana' : `Chain ${id}`);
+}
+
+/** Block explorer of a chain of the app, or Solscan for Solana. */
+export function explorerOf(id: string): string | undefined {
+  return chainInfo(id)?.explorer ?? (id === SOLANA_RELAY_ID ? 'https://solscan.io' : undefined);
 }

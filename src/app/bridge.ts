@@ -4,8 +4,12 @@
 import { Contract, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
+import { isSolanaAddress } from '../solana/base.ts';
+import { NATIVE_SOL } from '../solana/programs.ts';
 import { sleep } from '../timers.ts';
-import { type BridgeQuote, type BridgeStatus, NATIVE, RelayClient, RelayError, type RelayToken, isFinal } from './relay.ts';
+import { type BridgeQuote, type BridgeStatus, NATIVE, RelayClient, RelayError, type RelayToken, SOLANA_CHAIN_ID, isFinal } from './relay.ts';
+import type { SolanaTrader } from './solana-swap.ts';
+import type { SolanaWallet } from './solana-wallet.ts';
 import { sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount } from './wallet-home.ts';
 
@@ -15,6 +19,15 @@ export class BridgeError extends Error {}
 const GAS_RESERVE = 400_000n;
 /** A quote older than this is asked for again before it is sent. */
 export const QUOTE_MAX_AGE_MS = 45_000;
+/** SOL kept for the fee and new token accounts when bridging from Solana. */
+const SOL_RESERVE = 10_000_000n;
+
+/** The app's Solana wallet, if one is set up (Solana card on the overview). */
+export interface SolanaSide {
+  address: string;
+  wallet: SolanaWallet;
+  trader: SolanaTrader;
+}
 
 export interface BridgeInput {
   from: RelayToken;
@@ -44,10 +57,27 @@ export class Bridge {
   constructor(
     private readonly wallet: WalletHome,
     readonly relay: RelayClient,
+    private readonly solana: () => SolanaSide | undefined = () => undefined,
   ) {}
+
+  /** The Solana wallet, if the app has one. */
+  get solanaSide(): SolanaSide | undefined {
+    return this.solana();
+  }
+
+  /** Lamports and the amount of a token in the Solana wallet. */
+  private async solanaBalance(token: RelayToken): Promise<{ lamports: bigint; amount: bigint } | undefined> {
+    const side = this.solana();
+    if (!side) return undefined;
+    const balances = side.wallet.known && Date.now() - side.wallet.known.updatedAt < 30_000 ? side.wallet.known : await side.wallet.balances();
+    const lamports = balances.holdings.find((holding) => holding.mint === NATIVE_SOL)?.amount ?? 0n;
+    const amount = token.address === NATIVE_SOL ? lamports : (balances.holdings.find((holding) => holding.mint === token.address)?.amount ?? 0n);
+    return { lamports, amount };
+  }
 
   /** Balance of a token in this wallet on a chain the app can read (undefined: no RPC there). */
   async balance(token: RelayToken): Promise<bigint | undefined> {
+    if (token.chainId === SOLANA_CHAIN_ID) return (await this.solanaBalance(token))?.amount;
     if (!chainInfo(token.chainId)) return undefined;
     const me = this.wallet.requireEngine().address;
     const provider = this.wallet.provider(token.chainId);
@@ -58,6 +88,10 @@ export class Bridge {
   /** Most of a token that can be bridged: the balance, for the gas coin minus the gas of the deposit. */
   async max(token: RelayToken): Promise<bigint> {
     const balance = (await this.balance(token)) ?? 0n;
+    if (token.chainId === SOLANA_CHAIN_ID) {
+      if (token.address !== NATIVE_SOL) return balance;
+      return balance > SOL_RESERVE ? balance - SOL_RESERVE : 0n;
+    }
     if (token.address !== NATIVE) return balance;
     const { maxFee } = await this.wallet.fees(this.wallet.provider(token.chainId));
     const reserve = GAS_RESERVE * maxFee * 2n;
@@ -68,7 +102,14 @@ export class Bridge {
   async prepare(input: BridgeInput): Promise<BridgePlan> {
     const engine = this.wallet.requireEngine();
     const { from, to } = input;
-    if (!chainInfo(from.chainId)) throw new BridgeError(`Von ${chainName(from.chainId)} kann die App nicht senden (kein Netzwerk eingerichtet).`);
+    const fromSolana = from.chainId === SOLANA_CHAIN_ID;
+    const toSolana = to.chainId === SOLANA_CHAIN_ID;
+    const side = this.solana();
+    if (fromSolana ? !side : !chainInfo(from.chainId)) {
+      throw new BridgeError(
+        fromSolana ? 'Von Solana sendet die App erst mit einer Solana-Wallet (Übersicht → Solana-Wallet einrichten).' : `Von ${chainName(from.chainId)} kann die App nicht senden (kein Netzwerk eingerichtet).`,
+      );
+    }
     if (from.chainId === to.chainId && from.address === to.address) throw new BridgeError('Start und Ziel sind gleich.');
     let amount: bigint;
     try {
@@ -78,8 +119,18 @@ export class Bridge {
     }
     if (amount <= 0n) throw new BridgeError('Der Betrag muss größer als 0 sein.');
     const recipientText = (input.recipient ?? '').trim();
-    if (recipientText && !isAddress(recipientText)) throw new BridgeError('Die Empfänger-Adresse ist keine gültige Adresse (0x…).');
-    const recipient = recipientText ? getAddress(recipientText.toLowerCase()) : engine.address;
+    let recipient: string;
+    if (toSolana) {
+      if (recipientText && !isSolanaAddress(recipientText)) throw new BridgeError('Die Empfänger-Adresse ist keine Solana-Adresse.');
+      const own = recipientText || side?.address;
+      if (!own) throw new BridgeError('Ziel Solana: Richte zuerst die Solana-Wallet ein (Übersicht) oder trag eine Solana-Adresse als Empfänger ein.');
+      recipient = own;
+    } else {
+      if (recipientText && !isAddress(recipientText)) throw new BridgeError('Die Empfänger-Adresse ist keine gültige Adresse (0x…).');
+      recipient = recipientText ? getAddress(recipientText.toLowerCase()) : engine.address;
+    }
+    const ownRecipient = recipient === (toSolana ? side?.address : engine.address);
+    if (fromSolana) return this.prepareFromSolana(input, side!, amount, recipient, ownRecipient);
     const provider = this.wallet.provider(from.chainId);
     const gasSymbol = chainInfo(from.chainId)?.gasSymbol ?? 'ETH';
     const [native, balance, { maxFee }] = await Promise.all([
@@ -109,13 +160,48 @@ export class Bridge {
     } catch (error) {
       throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
     }
-    return { quote, input, at: Date.now(), ...describe(quote, recipient !== engine.address, gasCost, gasSymbol) };
+    return { quote, input, at: Date.now(), ...describe(quote, !ownRecipient, `höchstens etwa ${formatAmount(gasCost * 2n, 18)} ${gasSymbol}`) };
+  }
+
+  private async prepareFromSolana(input: BridgeInput, side: SolanaSide, amount: bigint, recipient: string, ownRecipient: boolean): Promise<BridgePlan> {
+    const { from, to } = input;
+    const held = await this.solanaBalance(from);
+    if (!held) throw new BridgeError('Die Solana-Wallet ist nicht lesbar.');
+    if (from.address === NATIVE_SOL) {
+      if (amount + SOL_RESERVE > held.lamports) throw new BridgeError(`So viel SOL hat die Wallet nicht, mit Gebühren (${formatAmount(held.lamports, 9)} SOL).`);
+    } else {
+      if (amount > held.amount) throw new BridgeError(`So viel ${from.symbol} hat die Solana-Wallet nicht (${formatAmount(held.amount, from.decimals)}).`);
+      if (held.lamports < SOL_RESERVE / 2n) throw new BridgeError('Zu wenig SOL für die Gebühr auf Solana.');
+    }
+    let quote: BridgeQuote;
+    try {
+      quote = await this.relay.quote({
+        user: side.address,
+        recipient,
+        fromChainId: from.chainId,
+        toChainId: to.chainId,
+        fromToken: from.address,
+        toToken: to.address,
+        amount,
+        slippagePercent: input.slippagePercent,
+      });
+    } catch (error) {
+      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
+    }
+    return { quote, input, at: Date.now(), ...describe(quote, !ownRecipient, 'meist unter 0,001 SOL (ein neues Konto bei Relay einmalig etwas mehr)') };
   }
 
   /** Sends the approval (if one is needed) and the deposit, one after the other, inside the send lock. */
   async execute(plan: BridgePlan, progress: (text: string) => void): Promise<BridgeResult> {
-    const engine = this.wallet.requireEngine();
     const { quote } = plan;
+    if (quote.solana) {
+      const side = this.solana();
+      if (!side || side.address !== quote.request.user) throw new BridgeError('Die Solana-Wallet hat sich geändert. Bitte neu berechnen.');
+      progress(`An Relay senden (${formatAmount(quote.amountIn, quote.tokenIn.decimals)} ${quote.tokenIn.symbol}) …`);
+      const signature = await side.trader.sendRelayStep(quote.solana, { mint: quote.request.fromToken, amount: quote.amountIn }, progress);
+      return { hashes: [signature], depositHash: signature };
+    }
+    const engine = this.wallet.requireEngine();
     const chainId = quote.request.fromChainId;
     const fail = (message: string) => new BridgeError(message);
     return engine.sendLock(chainId).run(async () => {
@@ -162,10 +248,11 @@ export class Bridge {
 
 /** Name of a chain: the app's, or Relay's, or the id. */
 export function chainName(chainId: string, relayName?: string): string {
+  if (chainId === SOLANA_CHAIN_ID) return 'Solana';
   return chainInfo(chainId) ? chainLabel(chainId) : (relayName ?? `Chain ${chainId}`);
 }
 
-function describe(quote: BridgeQuote, otherRecipient: boolean, gasCost: bigint, gasSymbol: string): { lines: string[]; warnings: string[] } {
+function describe(quote: BridgeQuote, otherRecipient: boolean, gasText: string): { lines: string[]; warnings: string[] } {
   const { tokenIn, tokenOut } = quote;
   const fromChain = chainName(tokenIn.chainId);
   const toChain = chainName(tokenOut.chainId);
@@ -178,14 +265,20 @@ function describe(quote: BridgeQuote, otherRecipient: boolean, gasCost: bigint, 
   if (quote.seconds !== undefined) lines.push(`Dauer: etwa ${quote.seconds < 60 ? `${Math.max(1, Math.round(quote.seconds))} s` : `${Math.round(quote.seconds / 60)} min`}`);
   const feeUsd = quote.fees.find((fee) => fee.label.startsWith('Relay'))?.usd;
   if (feeUsd !== undefined) lines.push(`Relay-Gebühr: ${feeUsd.toLocaleString('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 })}`);
-  lines.push(`Gas: höchstens etwa ${formatAmount(gasCost * 2n, 18)} ${gasSymbol}`);
-  lines.push(`${quote.txs.length === 1 ? 'Eine Transaktion' : `${quote.txs.length} Transaktionen`} (${quote.txs.map((tx) => (tx.approve ? 'Freigabe' : 'Einzahlung')).join(', ')})`);
+  lines.push(`${quote.solana ? 'Gebühr' : 'Gas'}: ${gasText}`);
+  lines.push(
+    quote.solana
+      ? 'Eine Transaktion auf Solana (vor dem Senden simuliert: es geht nicht mehr als der Betrag ab)'
+      : `${quote.txs.length === 1 ? 'Eine Transaktion' : `${quote.txs.length} Transaktionen`} (${quote.txs.map((tx) => (tx.approve ? 'Freigabe' : 'Einzahlung')).join(', ')})`,
+  );
   const warnings: string[] = [];
   if (otherRecipient) warnings.push(`Das Geld geht an ${quote.request.recipient}, nicht an diese Wallet.`);
   if (quote.impactPercent !== undefined && quote.impactPercent < -3) {
     warnings.push(`Du bekommst etwa ${Math.abs(quote.impactPercent).toLocaleString('de-DE', { maximumFractionDigits: 1 })} % weniger Wert, als du gibst.`);
   }
-  if (!chainInfo(tokenOut.chainId)) warnings.push(`${toChain} ist in der App nicht eingerichtet: das Guthaben dort zeigt die App nicht an (die Adresse ist dieselbe).`);
+  if (!chainInfo(tokenOut.chainId) && tokenOut.chainId !== SOLANA_CHAIN_ID) {
+    warnings.push(`${toChain} ist in der App nicht eingerichtet: das Guthaben dort zeigt die App nicht an (die Adresse ist dieselbe).`);
+  }
   return { lines, warnings };
 }
 

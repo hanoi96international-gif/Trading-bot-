@@ -242,6 +242,27 @@ export interface LookupTable {
   addresses: string[];
 }
 
+/**
+ * Accounts the transaction may write: the static ones marked writable and the writable entries of its lookup tables
+ * (`tables` must hold every table it uses). Only these can change when it runs.
+ */
+export function writableAccounts(message: ParsedMessage, tables: LookupTable[]): Set<string> {
+  const out = new Set<string>();
+  message.staticKeys.forEach((key, index) => {
+    if (isStaticWritable(message, index)) out.add(key);
+  });
+  for (const lookup of message.lookups) {
+    const table = tables.find((entry) => entry.address === lookup.table);
+    if (!table) throw new SolanaFormatError(`Lookup-Tabelle ${lookup.table} fehlt.`);
+    for (const index of lookup.writable) {
+      const address = table.addresses[index];
+      if (address === undefined) throw new SolanaFormatError(`Lookup-Tabelle ${lookup.table} hat keinen Eintrag ${index}.`);
+      out.add(address);
+    }
+  }
+  return out;
+}
+
 /** Reads an address lookup table account (56-byte header, then 32 bytes per address). */
 export function parseLookupTable(address: string, data: Uint8Array): LookupTable | undefined {
   if (data.length < 56 || (data.length - 56) % 32 !== 0) return undefined;

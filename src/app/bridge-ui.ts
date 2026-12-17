@@ -1,13 +1,25 @@
 // The tab "Bridge": money from one chain to another (or into another token) through Relay. A form keeps its
 // values across the app's redraws; the quote is shown in full and confirmed (fingerprint or PIN with the app lock)
 // before anything is sent, and a transfer under way is followed until it arrived.
-import { chainInfo, chainLabel } from '../chains.ts';
+import { chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, plainAmount } from './bridge.ts';
 import { type Child, append, clock, h, money, relative } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, remoteLogoUrl, tokenAvatar } from './logos.ts';
-import { type BridgeStatus, NATIVE, type RelayChain, RelayError, type RelayToken, STATE_TEXT, isFinal } from './relay.ts';
+import {
+  type BridgeStatus,
+  NATIVE,
+  type RelayChain,
+  RelayError,
+  type RelayToken,
+  SOLANA_CHAIN_ID,
+  STATE_TEXT,
+  isFinal,
+  isNativeToken,
+  nativeOf,
+  sameAddress,
+} from './relay.ts';
 import type { WalletHistory } from './wallet-history.ts';
 import { type WalletToken, formatAmount } from './wallet-home.ts';
 
@@ -154,17 +166,23 @@ export class BridgeView {
       });
   }
 
-  /** Chains money can leave from: those the app has a network for and Relay takes deposits on. */
-  private fromChains(): RelayChain[] {
-    return (this.chains ?? []).filter((chain) => chain.depositEnabled && chainInfo(chain.id));
+  /** The app can send from this chain: a network of the app, or Solana with the app's Solana wallet. */
+  private canSend(chainId: string): boolean {
+    return chainId === SOLANA_CHAIN_ID ? this.hooks.bridge.solanaSide !== undefined : chainInfo(chainId) !== undefined;
   }
 
-  /** Every EVM chain of Relay; the app's own first. */
+  /** Chains money can leave from: those the app has a network (or the Solana wallet) for and Relay takes deposits on. */
+  private fromChains(): RelayChain[] {
+    return (this.chains ?? []).filter((chain) => chain.depositEnabled && this.canSend(chain.id));
+  }
+
+  /** Every EVM chain of Relay and Solana; the app's own first, then Solana. */
   private toChains(): RelayChain[] {
     const all = this.chains ?? [];
     const own = all.filter((chain) => chainInfo(chain.id));
-    const other = all.filter((chain) => !chainInfo(chain.id)).sort((a, b) => a.name.localeCompare(b.name));
-    return [...own, ...other];
+    const solana = all.filter((chain) => chain.id === SOLANA_CHAIN_ID);
+    const other = all.filter((chain) => !chainInfo(chain.id) && chain.id !== SOLANA_CHAIN_ID).sort((a, b) => a.name.localeCompare(b.name));
+    return [...own, ...solana, ...other];
   }
 
   private chain(id: string): RelayChain | undefined {
@@ -182,11 +200,17 @@ export class BridgeView {
     const chain = this.chain(chainId);
     const out = new Map<string, RelayToken>();
     const add = (token: RelayToken) => {
-      const key = token.address.toLowerCase();
+      // base58 on Solana is case-sensitive
+      const key = chainId === SOLANA_CHAIN_ID ? token.address : token.address.toLowerCase();
       if (!out.has(key)) out.set(key, token);
     };
     if (chain) add(chain.gas);
     else add({ chainId, address: NATIVE, symbol: chainInfo(chainId)?.gasSymbol ?? 'ETH', decimals: 18 });
+    if (withWallet && chainId === SOLANA_CHAIN_ID) {
+      for (const holding of this.hooks.bridge.solanaSide?.wallet.known?.holdings ?? []) {
+        if (holding.amount > 0n) add({ chainId, address: holding.mint, symbol: holding.symbol, name: holding.name, decimals: holding.decimals, logoUrl: holding.logoUrl });
+      }
+    }
     if (withWallet) {
       for (const token of this.hooks.walletTokens()) {
         if (token.chainId === chainId && token.address && token.amount > 0n) {
@@ -218,7 +242,7 @@ export class BridgeView {
   }
 
   private token(chainId: string, address: string, withWallet: boolean): RelayToken | undefined {
-    return this.tokenChoices(chainId, withWallet).find((token) => token.address.toLowerCase() === address.toLowerCase());
+    return this.tokenChoices(chainId, withWallet).find((token) => sameAddress(token.address, address));
   }
 
   private changedForm(): void {
@@ -232,23 +256,27 @@ export class BridgeView {
     const form = this.form;
     const fromChains = this.fromChains();
     const fromTokens = this.tokenChoices(form.fromChain, true);
-    if (!fromTokens.some((token) => token.address === form.fromToken)) form.fromToken = fromTokens[0]?.address ?? NATIVE;
+    if (!fromTokens.some((token) => token.address === form.fromToken)) form.fromToken = fromTokens[0]?.address ?? nativeOf(form.fromChain);
     const toTokens = this.tokenChoices(form.toChain, false);
-    if (!toTokens.some((token) => token.address === form.toToken)) form.toToken = toTokens[0]?.address ?? NATIVE;
+    if (!toTokens.some((token) => token.address === form.toToken)) form.toToken = toTokens[0]?.address ?? nativeOf(form.toChain);
     const fromToken = this.token(form.fromChain, form.fromToken, true)!;
     const toToken = this.token(form.toChain, form.toToken, false)!;
 
     const fromChainSelect = chainSelect('Von Chain', fromChains, form.fromChain, (id) => {
       form.fromChain = id;
-      form.fromToken = NATIVE;
+      form.fromToken = nativeOf(id);
       form.amount = '';
-      if (form.toChain === id && form.toToken === NATIVE) form.toToken = this.tokenChoices(id, false).find((token) => token.address !== NATIVE)?.address ?? NATIVE;
+      if (form.toChain === id && form.toToken === nativeOf(id)) {
+        form.toToken = this.tokenChoices(id, false).find((token) => token.address !== nativeOf(id))?.address ?? nativeOf(id);
+      }
       this.changedForm();
       this.bump();
     });
     const toChainSelect = chainSelect('Nach Chain', this.toChains(), form.toChain, (id) => {
       form.toChain = id;
-      form.toToken = NATIVE;
+      form.toToken = nativeOf(id);
+      // an address of the other kind of chain cannot receive here
+      if (form.recipient && (id === SOLANA_CHAIN_ID) !== !form.recipient.trim().startsWith('0x')) form.recipient = '';
       this.search = '';
       this.changedForm();
       this.bump();
@@ -301,8 +329,13 @@ export class BridgeView {
         class: 'icon-button bridge-flip',
         'aria-label': 'Richtung tauschen',
         onclick: () => {
-          if (!chainInfo(form.toChain)) {
-            this.hooks.toast(`Von ${this.chain(form.toChain)?.name ?? form.toChain} kann die App nicht senden.`, true);
+          if (!this.canSend(form.toChain)) {
+            this.hooks.toast(
+              form.toChain === SOLANA_CHAIN_ID
+                ? 'Von Solana sendet die App erst mit einer Solana-Wallet (Übersicht → Solana-Wallet einrichten).'
+                : `Von ${this.chain(form.toChain)?.name ?? form.toChain} kann die App nicht senden.`,
+              true,
+            );
             return;
           }
           [form.fromChain, form.toChain] = [form.toChain, form.fromChain];
@@ -317,7 +350,7 @@ export class BridgeView {
 
     const recipient = h('input', {
       type: 'text',
-      placeholder: '0x… (leer: diese Wallet)',
+      placeholder: form.toChain === SOLANA_CHAIN_ID ? 'Solana-Adresse (leer: deine Solana-Wallet)' : '0x… (leer: diese Wallet)',
       'aria-label': 'Empfänger',
       autocomplete: 'off',
       spellcheck: false,
@@ -640,7 +673,7 @@ export class BridgeView {
         'ul',
         { class: 'wallet-txs' },
         ...list.map((tx) => {
-          const explorer = chainInfo(tx.chainId)?.explorer;
+          const explorer = explorerOf(tx.chainId);
           return h(
             'li',
             { class: `wallet-tx${tx.status === 'failed' ? ' failed' : ''}` },
@@ -675,7 +708,7 @@ function errorText(error: unknown): string {
 }
 
 function tokenAddress(token: RelayToken): string | undefined {
-  return token.address === NATIVE ? undefined : token.address;
+  return isNativeToken(token) || token.chainId === SOLANA_CHAIN_ID ? undefined : token.address;
 }
 
 function chainBadge(chain: RelayChain | undefined): HTMLElement {
@@ -691,9 +724,11 @@ function chainBadge(chain: RelayChain | undefined): HTMLElement {
 
 function chainSelect(label: string, chains: readonly RelayChain[], value: string, onChange: (id: string) => void): HTMLSelectElement {
   const select = h('select', { 'aria-label': label });
-  const own = chains.filter((chain) => chainInfo(chain.id));
-  const other = chains.filter((chain) => !chainInfo(chain.id));
-  const option = (chain: RelayChain) => h('option', { value: chain.id, selected: chain.id === value }, chainInfo(chain.id) ? chainLabel(chain.id) : chain.name);
+  // Solana counts as the app's own (it has a Solana wallet, or can get one)
+  const isOwn = (chain: RelayChain) => chainInfo(chain.id) !== undefined || chain.id === SOLANA_CHAIN_ID;
+  const own = chains.filter(isOwn);
+  const other = chains.filter((chain) => !isOwn(chain));
+  const option = (chain: RelayChain) => h('option', { value: chain.id, selected: chain.id === value }, chainInfo(chain.id) || chain.id === SOLANA_CHAIN_ID ? chainLabel(chain.id) : chain.name);
   if (own.length && other.length) {
     const group = (name: string, list: RelayChain[]) => {
       const element = document.createElement('optgroup');
@@ -712,7 +747,7 @@ function chainSelect(label: string, chains: readonly RelayChain[], value: string
 function tokenSelect(label: string, tokens: readonly RelayToken[], value: string, onChange: (address: string) => void): HTMLSelectElement {
   const select = h('select', { 'aria-label': label });
   for (const token of tokens) {
-    select.appendChild(h('option', { value: token.address, selected: token.address === value }, token.address === NATIVE ? token.symbol : `${token.symbol}${token.name && token.name !== token.symbol ? ` · ${token.name}` : ''}`));
+    select.appendChild(h('option', { value: token.address, selected: token.address === value }, isNativeToken(token) ? token.symbol : `${token.symbol}${token.name && token.name !== token.symbol ? ` · ${token.name}` : ''}`));
   }
   bindChange(select, onChange);
   return select;

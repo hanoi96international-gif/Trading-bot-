@@ -3,7 +3,7 @@
 import { getAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
-import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
+import { CHAINS, chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { knownStables, knownTokens, poolStableIndex } from '../prices.ts';
 import {
   LISTED_KINDS,
@@ -96,7 +96,7 @@ import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
 import { SolanaView } from './solana-ui.ts';
 import { packKeys, unpackKeys } from './vault-secret.ts';
-import { RelayClient } from './relay.ts';
+import { RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
 import {
   DEFAULT_SLIPPAGE,
   type CreatePlan,
@@ -408,7 +408,7 @@ export class AppUi {
       changed: () => this.update(true),
     });
     this.bridgeView = new BridgeView({
-      bridge: new Bridge(this.wallet, relay),
+      bridge: new Bridge(this.wallet, relay, () => this.solanaView.side()),
       history: this.history,
       log: hooks.log,
       walletTokens: () => this.balances?.tokens ?? [],
@@ -421,6 +421,7 @@ export class AppUi {
       },
       reloadBalances: (chainIds) => {
         for (const chainId of chainIds) if (chainInfo(chainId)) this.walletChains.add(chainId);
+        if (chainIds.includes(SOLANA_CHAIN_ID)) this.solanaView.reload();
         this.loadBalances(0);
       },
       hasApiKey: () => Boolean(hooks.settings.relayApiKey),
@@ -458,6 +459,7 @@ export class AppUi {
       },
       openBridge: () => this.openSwapTab('bridge'),
       changed: () => this.update(true),
+      record: ({ kind, title, detail, signature }) => this.history.add({ at: Date.now(), chainId: SOLANA_CHAIN_ID, kind, title, detail, hash: signature, status: 'ok' }),
       log: hooks.log,
       errorText: (error) => tradeErrorText(error),
     });
@@ -2190,7 +2192,7 @@ export class AppUi {
     if (!list.length) return null;
     const icons: Record<WalletTx['kind'], IconName> = { send: 'up', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault', claim: 'gift' };
     const row = (tx: WalletTx) => {
-      const explorer = chainInfo(tx.chainId)?.explorer;
+      const explorer = explorerOf(tx.chainId);
       const state =
         tx.status === 'pending'
           ? h('span', { class: 'badge warn' }, 'läuft')

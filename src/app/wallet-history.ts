@@ -1,6 +1,7 @@
 // The wallet's own transactions from the app (transfers, swaps, bridges, new positions, vaults): kept on the
 // phone, shown in the wallet card with a link to the block explorer. The bot's rebalances and compounds stay in the
 // protocol.
+import { SOLANA_RELAY_ID } from '../chains.ts';
 import type { KeyValueStorage } from './platform.ts';
 
 export type WalletTxKind = 'send' | 'swap' | 'position' | 'bridge' | 'vault' | 'claim';
@@ -65,7 +66,8 @@ function isWalletTx(value: unknown): value is WalletTx {
     typeof tx.chainId === 'string' &&
     typeof tx.title === 'string' &&
     typeof tx.hash === 'string' &&
-    /^0x[0-9a-fA-F]{64}$/.test(tx.hash) &&
+    // a transaction hash, or a signature on Solana (bridges and swaps from the Solana wallet)
+    (/^0x[0-9a-fA-F]{64}$/.test(tx.hash) || (tx.chainId === SOLANA_RELAY_ID && /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(tx.hash))) &&
     (tx.kind === 'send' || tx.kind === 'swap' || tx.kind === 'position' || tx.kind === 'bridge' || tx.kind === 'vault' || tx.kind === 'claim') &&
     (tx.status === 'pending' || tx.status === 'ok' || tx.status === 'failed')
   );
