@@ -723,3 +723,114 @@ export function swapInstruction(params: {
     data: concatBytes(ix('swap_v2'), u64Bytes(params.amount), u64Bytes(params.minimumOut), u128Bytes(params.sqrtPriceLimitX64 ?? 0n), Uint8Array.of(1)),
   };
 }
+
+// ---- swap simulation (the program's swap loop over the loaded tick arrays, without sending anything) ----
+
+/** The tick whose square root price is at or below `sqrtPriceX64` (as the program's `get_tick_at_sqrt_price`). */
+export function tickAtSqrtPrice(sqrtPriceX64: bigint): number {
+  const sqrt = Number(sqrtPriceX64) / 2 ** 64;
+  let tick = Math.floor((2 * Math.log(sqrt)) / Math.log(1.0001));
+  tick = Math.min(MAX_TICK, Math.max(MIN_TICK, tick));
+  while (tick < MAX_TICK && sqrtPriceAtTick(tick + 1) <= sqrtPriceX64) tick++;
+  while (tick > MIN_TICK && sqrtPriceAtTick(tick) > sqrtPriceX64) tick--;
+  return tick;
+}
+
+export interface SwapSimulation {
+  amountIn: bigint;
+  amountOut: bigint;
+  sqrtPriceX64: bigint;
+  tickCurrent: number;
+  liquidity: bigint;
+  /** False if the loaded tick arrays end before the whole amount was swapped (the program would fail). */
+  complete: boolean;
+}
+
+const FEE_DENOMINATOR = 1_000_000n;
+
+/**
+ * Exact input swap of `amount` through the pool as the program computes it, crossing the initialized ticks of the
+ * given arrays (the arrays the swap instruction gets, in its direction). `feeRate` in millionths.
+ */
+export function simulateSwap(pool: ClmmPool, arrays: ClmmTickArray[], zeroForOne: boolean, amount: bigint, feeRate: number): SwapSimulation {
+  const spacing = pool.tickSpacing;
+  const span = TICK_ARRAY_SIZE * spacing;
+  const ticks = new Map<number, bigint>();
+  let low = Infinity;
+  let high = -Infinity;
+  for (const array of arrays) {
+    low = Math.min(low, array.startTickIndex);
+    high = Math.max(high, array.startTickIndex + span);
+    for (let i = 0; i < TICK_ARRAY_SIZE; i++) {
+      const tick = array.tick(i);
+      if (tick.liquidityGross > 0n) ticks.set(array.startTickIndex + i * spacing, tick.liquidityNet);
+    }
+  }
+  const sorted = [...ticks.keys()].sort((a, b) => a - b);
+  const fee = BigInt(feeRate);
+  let remaining = amount;
+  let out = 0n;
+  let sqrt = pool.sqrtPriceX64;
+  let tick = pool.tickCurrent;
+  let liquidity = pool.liquidity;
+  // the program walks only through arrays it got; the edge of the last one is where it would stop
+  const edge = zeroForOne ? Math.max(low, MIN_TICK) : Math.min(high - spacing, MAX_TICK);
+  let complete = true;
+  while (remaining > 0n) {
+    let next: number | undefined;
+    if (zeroForOne) {
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        if (sorted[i]! <= tick) {
+          next = sorted[i];
+          break;
+        }
+      }
+    } else {
+      next = sorted.find((t) => t > tick);
+    }
+    const target = next ?? edge;
+    if ((zeroForOne && target > tick) || (!zeroForOne && target <= tick)) {
+      complete = false;
+      break;
+    }
+    const sqrtTarget = sqrtPriceAtTick(target);
+    const lessFee = (remaining * (FEE_DENOMINATOR - fee)) / FEE_DENOMINATOR;
+    let stepIn: bigint;
+    let stepOut: bigint;
+    let sqrtNext: bigint;
+    if (liquidity === 0n) {
+      sqrtNext = sqrtTarget;
+      stepIn = 0n;
+      stepOut = 0n;
+    } else {
+      const toTarget = zeroForOne ? amount0Delta(sqrtTarget, sqrt, liquidity, true) : amount1Delta(sqrt, sqrtTarget, liquidity, true);
+      if (lessFee >= toTarget) sqrtNext = sqrtTarget;
+      else if (zeroForOne) {
+        const numerator = liquidity << 64n;
+        sqrtNext = mulDivCeil(numerator, sqrt, numerator + lessFee * sqrt);
+      } else sqrtNext = sqrt + (lessFee << 64n) / liquidity;
+      stepIn = zeroForOne ? amount0Delta(sqrtNext, sqrt, liquidity, true) : amount1Delta(sqrt, sqrtNext, liquidity, true);
+      stepOut = zeroForOne ? amount1Delta(sqrtNext, sqrt, liquidity, false) : amount0Delta(sqrt, sqrtNext, liquidity, false);
+    }
+    const reached = sqrtNext === sqrtTarget;
+    const stepFee = reached ? mulDivCeil(stepIn, fee, FEE_DENOMINATOR - fee) : remaining - stepIn;
+    remaining -= stepIn + stepFee;
+    if (remaining < 0n) remaining = 0n;
+    out += stepOut;
+    sqrt = sqrtNext;
+    if (reached) {
+      if (next === undefined) {
+        // the edge of the loaded arrays
+        complete = remaining === 0n;
+        tick = zeroForOne ? target - 1 : target;
+        break;
+      }
+      const net = ticks.get(next)!;
+      liquidity = zeroForOne ? liquidity - net : liquidity + net;
+      tick = zeroForOne ? next - 1 : next;
+    } else {
+      tick = tickAtSqrtPrice(sqrt);
+    }
+  }
+  return { amountIn: amount - remaining, amountOut: out, sqrtPriceX64: sqrt, tickCurrent: tick, liquidity, complete };
+}

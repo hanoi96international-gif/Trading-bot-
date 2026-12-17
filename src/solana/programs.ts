@@ -120,3 +120,26 @@ export function parseTokenAccount(data: Uint8Array): TokenAccountData | undefine
     closeAuthority: view.getUint32(129, true) === 1 ? key(133) : undefined,
   };
 }
+
+/** Makes the token amount of a wrapped SOL account match its lamports (after SOL was sent to it). */
+export function syncNative(account: string): Instruction {
+  return { programId: TOKEN_PROGRAM, keys: [{ pubkey: account, isSigner: false, isWritable: true }], data: Uint8Array.of(17) };
+}
+
+/** Closes a token account (empty, or wrapped SOL) and sends its lamports to `destination`. */
+export function closeTokenAccount(account: string, destination: string, owner: string, tokenProgram = TOKEN_PROGRAM): Instruction {
+  return {
+    programId: tokenProgram,
+    keys: [
+      { pubkey: account, isSigner: false, isWritable: true },
+      { pubkey: destination, isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: true, isWritable: false },
+    ],
+    data: Uint8Array.of(9),
+  };
+}
+
+/** Lamports an account of `size` bytes must hold to exist (two years of rent, as the runtime requires). */
+export function rentExempt(size: number): bigint {
+  return BigInt(size + 128) * 6_960n;
+}

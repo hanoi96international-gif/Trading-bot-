@@ -22,6 +22,7 @@
     "e2e:algebra-fork": "tsx e2e/algebra-fork.ts",
     "e2e:pharaoh-fork": "tsx e2e/pharaoh-fork.ts",
     "e2e:integral-fork": "tsx e2e/integral-fork.ts",
+    "e2e:solana": "tsx e2e/solana-artefakte.ts && tsx e2e/solana-clmm-test.ts && tsx e2e/solana-positions-test.ts",
     "build:web": "node scripts/build-web.mjs",
     "test:app": "tsx e2e/app-test.ts",
     "release": "node scripts/release.mjs",

@@ -85,20 +85,36 @@ async function main(): Promise<void> {
   chain.setTokenAmount(traderTokens[1], 300_000n * 10n ** 6n);
   const config = pool.ammConfig;
   const extension = chain.get(clmm.bitmapExtensionAddress(pool.address)) ? clmm.bitmapExtensionAddress(pool.address) : undefined;
+  const feeRate = clmm.parseAmmConfig(chain.get(config)!.data).tradeFeeRate;
+  let simulated = 0;
   async function swap(zeroForOne: boolean, amount: bigint): Promise<void> {
     const now = await readPool(pool.address);
     const starts = clmm.swapTickArrayStarts(now, zeroForOne, 4);
     const arrays = starts.map((start) => clmm.tickArrayAddress(now.address, start)).filter((address) => chain.get(address));
+    // the app's simulation of the swap must give what the program does
+    const simulation = clmm.simulateSwap(now, arrays.map((address) => clmm.parseTickArray(chain.get(address)!.data)), zeroForOne, amount, feeRate);
+    const outAccount = traderTokens[zeroForOne ? 1 : 0];
+    const before = chain.tokenAmount(outAccount);
     sendAs(trader, [
       clmm.swapInstruction({ owner: trader.address, tokens: { ...tokens, pool: now }, config, zeroForOne, amount, minimumOut: 0n, tickArrays: arrays, bitmapExtension: extension }),
     ]);
+    const done = await readPool(pool.address);
+    assert.ok(simulation.complete);
+    assert.equal(chain.tokenAmount(outAccount) - before, simulation.amountOut, 'Tausch wie simuliert');
+    assert.equal(done.sqrtPriceX64, simulation.sqrtPriceX64, 'Preis nach dem Tausch wie simuliert');
+    assert.equal(done.tickCurrent, simulation.tickCurrent, 'Tick nach dem Tausch wie simuliert');
+    assert.equal(done.liquidity, simulation.liquidity, 'Liquidität nach dem Tausch wie simuliert');
+    simulated++;
   }
   for (let i = 0; i < 3; i++) {
     await swap(false, 100_000n * 10n ** 6n);
     await swap(true, 150n * 10n ** 8n);
   }
+  // a large sale across many ticks
+  await swap(true, 300n * 10n ** 8n);
+  await swap(false, 200_000n * 10n ** 6n);
   let after = await readPool(pool.address);
-  ok(`Fremde Tausche im echten Pool, Preis jetzt ${clmm.priceOf(after.sqrtPriceX64, after.decimals0, after.decimals1).toFixed(2)}`);
+  ok(`Fremde Tausche im echten Pool, alle ${simulated} genau wie simuliert, Preis jetzt ${clmm.priceOf(after.sqrtPriceX64, after.decimals0, after.decimals1).toFixed(2)}`);
 
   // fees the app computes = fees a decrease of 0 pays
   const lowerStart = clmm.tickArrayStartIndex(tickLower, pool.tickSpacing);

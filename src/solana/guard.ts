@@ -32,8 +32,8 @@ export interface GuardExpectation {
   owner: string;
   /** Programs the transaction may call directly. */
   programs: ReadonlySet<string>;
-  /** Mint that may leave the wallet (undefined: SOL, `none`: nothing but the fee). */
-  spend?: { mint?: string; amount: bigint } | 'none';
+  /** Mint that may leave the wallet (undefined: SOL, `none`: nothing but the fee); a list for several tokens. */
+  spend?: { mint?: string; amount: bigint } | { mint?: string; amount: bigint }[] | 'none';
   /** Mint that must arrive (undefined mint: SOL) and the minimum. */
   receive?: { mint?: string; minimum: bigint };
   /** Most SOL the wallet may pay on top of a SOL amount it spends: fees and new token accounts (rent). */
@@ -49,10 +49,14 @@ export interface GuardResult {
   tokenChanges: Map<string, bigint>;
 }
 
-/** Static checks: the wallet pays, signs alone and only known programs are called. */
-export function checkMessage(message: ParsedMessage, owner: string, programs: ReadonlySet<string>): void {
+/**
+ * Static checks: the wallet pays, signs alone (or with keys the app made for this transaction, `extraSigners`) and
+ * only known programs are called.
+ */
+export function checkMessage(message: ParsedMessage, owner: string, programs: ReadonlySet<string>, extraSigners: string[] = []): void {
   if (message.staticKeys[0] !== owner) throw new SolanaGuardError('Die Transaktion lässt nicht diese Wallet zahlen.');
-  if (message.numRequiredSignatures !== 1) {
+  const signers = message.staticKeys.slice(1, message.numRequiredSignatures);
+  if (message.numRequiredSignatures !== 1 + extraSigners.length || signers.some((key) => !extraSigners.includes(key))) {
     throw new SolanaGuardError('Die Transaktion braucht weitere Unterschriften; die App unterschreibt nur allein.');
   }
   const unknown = instructionPrograms(message).filter((program) => !programs.has(program));
@@ -102,14 +106,14 @@ export function checkSimulation(
     tokenChanges.set(mint, (tokenChanges.get(mint) ?? 0n) + change);
   }
 
-  const spend = expect.spend === 'none' ? undefined : expect.spend;
-  const spentSol = spend && spend.mint === undefined ? spend.amount : 0n;
+  const spends = expect.spend === 'none' || expect.spend === undefined ? [] : Array.isArray(expect.spend) ? expect.spend : [expect.spend];
+  const spentSol = spends.find((entry) => entry.mint === undefined)?.amount ?? 0n;
   if (-solChange > spentSol + expect.maxSolCost) {
     throw new SolanaGuardError(`Die Transaktion würde mehr SOL kosten als erwartet (${-solChange} statt höchstens ${spentSol + expect.maxSolCost} Lamports).`);
   }
   for (const [mint, change] of tokenChanges) {
     if (change >= 0n) continue;
-    const allowed = spend?.mint === mint ? spend.amount : 0n;
+    const allowed = spends.find((entry) => entry.mint === mint)?.amount ?? 0n;
     if (-change > allowed) throw new SolanaGuardError('Die Transaktion würde mehr Token aus der Wallet nehmen als angegeben.');
   }
   if (expect.receive) {
