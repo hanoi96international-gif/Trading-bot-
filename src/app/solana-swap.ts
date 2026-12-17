@@ -1,0 +1,404 @@
+// Swapping on Solana over several sources: Jupiter (aggregator of most DEXes), Raydium's own router and Relay. All
+// are asked at once, the most tokens win. Before signing, every transaction is checked (it pays from this wallet,
+// needs no other signer, calls only the known programs of its source) and simulated on the chain: the wallet's
+// accounts afterwards must show at most the amount spent, at least the minimum received, no new delegate or owner.
+import { getBytes } from 'ethers';
+import { decodeBase64 } from '../solana/base.ts';
+import { SolanaGuardError, checkMessage, checkSimulation, messageFee } from '../solana/guard.ts';
+import {
+  ASSOCIATED_TOKEN_PROGRAM,
+  COMPUTE_BUDGET_PROGRAM,
+  MEMO_PROGRAM,
+  MEMO_PROGRAM_V1,
+  NATIVE_SOL,
+  RELAY_SOLANA_CHAIN_ID,
+  SYSTEM_PROGRAM,
+  TOKEN_2022_PROGRAM,
+  TOKEN_PROGRAM,
+  WSOL_MINT,
+  associatedTokenAddress,
+} from '../solana/programs.ts';
+import { sendAndConfirm } from '../solana/rpc.ts';
+import {
+  type Instruction,
+  type ParsedTransaction,
+  compileV0Message,
+  parseLookupTable,
+  parseTransaction,
+  serializeTransaction,
+  unsignedTransaction,
+  MAX_TRANSACTION_BYTES,
+} from '../solana/tx.ts';
+import type { Requester } from './relay.ts';
+import { RELAY_API } from './relay.ts';
+import { JUPITER_API, type SolanaHolding, type SolanaWallet, simulationText } from './solana-wallet.ts';
+
+export const RAYDIUM_TRADE_API = 'https://transaction-v1.raydium.io';
+export const RAYDIUM_API = 'https://api-v3.raydium.io';
+const TIMEOUT_MS = 25_000;
+export const JUPITER_PROGRAM = 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
+export const RAYDIUM_ROUTER = 'routeUGWgWzqBWFcrCfv8tritsqukccJPu3q5GPP3xS';
+/** Relay's deposit program on Solana (bridge and swaps start with a deposit there). */
+export const RELAY_DEPOSIT_PROGRAM = '99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2';
+const BASE_PROGRAMS = [SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, MEMO_PROGRAM, MEMO_PROGRAM_V1];
+/** Programs each source may call directly (what they call inside is up to these audited routers). */
+export const SOURCE_PROGRAMS: Record<SolanaSwapSource, ReadonlySet<string>> = {
+  jupiter: new Set([...BASE_PROGRAMS, JUPITER_PROGRAM]),
+  raydium: new Set([...BASE_PROGRAMS, RAYDIUM_ROUTER]),
+  relay: new Set([...BASE_PROGRAMS, JUPITER_PROGRAM, RELAY_DEPOSIT_PROGRAM]),
+};
+/** Highest priority fee the app lets Jupiter set (0,001 SOL). */
+const JUPITER_MAX_PRIORITY_LAMPORTS = 1_000_000;
+/** Cap of what a swap may cost in SOL beyond the amount: fee and up to three new token accounts (Token-2022 ones are bigger). */
+const MAX_ACCOUNT_RENT = 9_000_000n;
+
+export type SolanaSwapSource = 'jupiter' | 'raydium' | 'relay';
+export const SOURCE_NAMES: Record<SolanaSwapSource, string> = { jupiter: 'Jupiter', raydium: 'Raydium', relay: 'Relay' };
+
+export class SolanaSwapError extends Error {}
+
+export interface SolanaSwapQuote {
+  source: SolanaSwapSource;
+  outAmount: bigint;
+  minOut: bigint;
+  priceImpactPct?: number;
+  /** DEXes of the route ("Orca, Raydium CLMM"). */
+  route?: string;
+  /** What the source needs to build the transaction. */
+  data: unknown;
+}
+
+export interface SolanaSwapPlan {
+  input: { mint: string; symbol: string; decimals: number; amount: bigint; usd?: number };
+  output: { mint: string; symbol: string; decimals: number; program: string; usdPrice?: number };
+  slippageBps: number;
+  /** Successful quotes, the most tokens first. */
+  quotes: SolanaSwapQuote[];
+  failed: { source: SolanaSwapSource; reason: string }[];
+  at: number;
+}
+
+export interface SolanaSwapResult {
+  signature: string;
+  source: SolanaSwapSource;
+  /** Received (raw), as the simulation showed it. */
+  received: bigint;
+  /** SOL paid beyond the amount: fee and new accounts (lamports). */
+  costLamports: bigint;
+}
+
+const apiMint = (mint: string) => (mint === NATIVE_SOL ? WSOL_MINT : mint);
+const relayCurrency = (mint: string) => (mint === NATIVE_SOL || mint === WSOL_MINT ? SYSTEM_PROGRAM : mint);
+
+function bigintOf(value: unknown): bigint | undefined {
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  return undefined;
+}
+
+export function parseJupiterQuote(json: unknown): SolanaSwapQuote {
+  const quote = json as { outAmount?: unknown; otherAmountThreshold?: unknown; priceImpactPct?: unknown; routePlan?: { swapInfo?: { label?: string } }[]; error?: string };
+  const outAmount = bigintOf(quote.outAmount);
+  const minOut = bigintOf(quote.otherAmountThreshold);
+  if (outAmount === undefined || minOut === undefined) throw new SolanaSwapError(quote.error ?? 'kein Angebot');
+  const labels = [...new Set((quote.routePlan ?? []).map((step) => step.swapInfo?.label).filter((label): label is string => !!label))];
+  const impact = Number(quote.priceImpactPct);
+  return { source: 'jupiter', outAmount, minOut, priceImpactPct: Number.isFinite(impact) ? impact * 100 : undefined, route: labels.join(', ') || undefined, data: json };
+}
+
+export function parseRaydiumQuote(json: unknown): SolanaSwapQuote {
+  const answer = json as { success?: boolean; msg?: string; data?: { outputAmount?: unknown; otherAmountThreshold?: unknown; priceImpactPct?: unknown; routePlan?: unknown[] } };
+  const outAmount = bigintOf(answer.data?.outputAmount);
+  const minOut = bigintOf(answer.data?.otherAmountThreshold);
+  if (!answer.success || outAmount === undefined || minOut === undefined) throw new SolanaSwapError(answer.msg ?? 'kein Angebot');
+  const impact = Number(answer.data?.priceImpactPct);
+  const hops = answer.data?.routePlan?.length ?? 1;
+  return { source: 'raydium', outAmount, minOut, priceImpactPct: Number.isFinite(impact) ? impact : undefined, route: hops > 1 ? `${hops} Pools` : '1 Pool', data: json };
+}
+
+interface RelayInstructionJson {
+  programId: string;
+  keys: { pubkey: string; isSigner: boolean; isWritable: boolean }[];
+  data: string;
+}
+
+/** Relay's quote with Solana as origin: one transaction step made of instructions (and lookup tables). */
+export function parseRelaySolanaQuote(
+  json: unknown,
+  wallet: string,
+): { outAmount: bigint; minOut: bigint; instructions: Instruction[]; tables: string[]; requestId?: string } {
+  const quote = json as {
+    message?: string;
+    steps?: { kind?: string; requestId?: string; items?: { data?: { instructions?: RelayInstructionJson[]; addressLookupTableAddresses?: string[] } }[] }[];
+    details?: { currencyOut?: { amount?: unknown; minimumAmount?: unknown } };
+  };
+  const steps = quote.steps ?? [];
+  if (steps.length !== 1 || steps[0].kind !== 'transaction' || steps[0].items?.length !== 1) {
+    throw new SolanaSwapError(quote.message ?? 'Relay schlägt einen Ablauf vor, den die App nicht kennt.');
+  }
+  const data = steps[0].items[0].data;
+  const raw = data?.instructions ?? [];
+  if (!raw.length) throw new SolanaSwapError('Relay liefert keine Transaktion.');
+  const instructions = raw.map((instruction) => {
+    if (typeof instruction.programId !== 'string' || !Array.isArray(instruction.keys) || typeof instruction.data !== 'string') {
+      throw new SolanaSwapError('Relay liefert eine unlesbare Anweisung.');
+    }
+    for (const key of instruction.keys) {
+      // only the wallet may be a signer: nobody else signs this transaction
+      if (key.isSigner && key.pubkey !== wallet) throw new SolanaSwapError('Relay verlangt eine fremde Unterschrift.');
+    }
+    return {
+      programId: instruction.programId,
+      keys: instruction.keys.map((key) => ({ pubkey: key.pubkey, isSigner: key.isSigner === true, isWritable: key.isWritable === true })),
+      data: getBytes(`0x${instruction.data.replace(/^0x/, '')}`),
+    };
+  });
+  const outAmount = bigintOf(quote.details?.currencyOut?.amount);
+  const minOut = bigintOf(quote.details?.currencyOut?.minimumAmount);
+  if (outAmount === undefined || minOut === undefined) throw new SolanaSwapError('Relay nennt keinen Betrag.');
+  return { outAmount, minOut, instructions, tables: data?.addressLookupTableAddresses ?? [], requestId: steps[0].requestId };
+}
+
+export class SolanaTrader {
+  constructor(
+    private readonly wallet: SolanaWallet,
+    private readonly requester: Requester | undefined,
+  ) {}
+
+  get available(): boolean {
+    return this.requester !== undefined;
+  }
+
+  private async api(method: 'GET' | 'POST', url: string, body?: unknown): Promise<unknown> {
+    if (!this.requester) throw new SolanaSwapError('Diese App-Version kann nicht tauschen. Bitte die App aktualisieren.');
+    const response = await this.requester({ method, url, body: body === undefined ? undefined : JSON.stringify(body) }, TIMEOUT_MS);
+    let json: unknown;
+    try {
+      json = JSON.parse(response.body);
+    } catch {
+      throw new SolanaSwapError(`HTTP ${response.status}`);
+    }
+    if (response.status !== 200) {
+      const message = (json as { message?: string; error?: string; msg?: string }) ?? {};
+      throw new SolanaSwapError(message.message ?? message.error ?? message.msg ?? `HTTP ${response.status}`);
+    }
+    return json;
+  }
+
+  /** Asks all sources at once; throws only if none has an offer. */
+  async prepare(input: SolanaHolding, outputMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapPlan> {
+    if (outputMint === input.mint || apiMint(outputMint) === apiMint(input.mint)) throw new SolanaSwapError('Von und Zu sind derselbe Token.');
+    if (amount <= 0n) throw new SolanaSwapError('Der Betrag muss größer als 0 sein.');
+    if (amount > input.amount) throw new SolanaSwapError('So viel hat die Wallet nicht.');
+    const infos = await this.wallet.tokens.info([apiMint(outputMint), apiMint(input.mint)]).catch(() => new Map());
+    const outInfo = infos.get(apiMint(outputMint));
+    let outProgram = outInfo?.program;
+    let outDecimals = outInfo?.decimals;
+    if (outputMint === NATIVE_SOL) {
+      outProgram = TOKEN_PROGRAM;
+      outDecimals = 9;
+    } else if (outProgram === undefined || outDecimals === undefined) {
+      const mint = await this.wallet.rpc.mintInfo(outputMint);
+      if (!mint) throw new SolanaSwapError('Diesen Token gibt es auf Solana nicht.');
+      outProgram = mint.program;
+      outDecimals = mint.decimals;
+    }
+    const inPrice = infos.get(apiMint(input.mint))?.usdPrice;
+    const sources: [SolanaSwapSource, () => Promise<SolanaSwapQuote>][] = [
+      ['jupiter', () => this.jupiterQuote(input.mint, outputMint, amount, slippageBps)],
+      ['raydium', () => this.raydiumQuote(input.mint, outputMint, amount, slippageBps)],
+      ['relay', () => this.relayQuote(input.mint, outputMint, amount, slippageBps)],
+    ];
+    const results = await Promise.allSettled(sources.map(([, ask]) => ask()));
+    const quotes: SolanaSwapQuote[] = [];
+    const failed: SolanaSwapPlan['failed'] = [];
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled') quotes.push(result.value);
+      else failed.push({ source: sources[i][0], reason: shortReason(result.reason) });
+    });
+    if (!quotes.length) throw new SolanaSwapError(`Kein Angebot: ${failed.map((f) => `${SOURCE_NAMES[f.source]} ${f.reason}`).join('; ')}`);
+    quotes.sort((a, b) => (a.outAmount === b.outAmount ? 0 : a.outAmount > b.outAmount ? -1 : 1));
+    const uiIn = input.amount > 0n ? (input.uiAmount * Number(amount)) / Number(input.amount) : 0;
+    return {
+      input: { mint: input.mint, symbol: input.symbol, decimals: input.decimals, amount, usd: inPrice !== undefined ? uiIn * inPrice : undefined },
+      output: { mint: outputMint, symbol: outputMint === NATIVE_SOL ? 'SOL' : (outInfo?.symbol ?? outputMint.slice(0, 4)), decimals: outDecimals, program: outProgram, usdPrice: outInfo?.usdPrice },
+      slippageBps,
+      quotes,
+      failed,
+      at: Date.now(),
+    };
+  }
+
+  private async jupiterQuote(inputMint: string, outputMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapQuote> {
+    const query = new URLSearchParams({
+      inputMint: apiMint(inputMint),
+      outputMint: apiMint(outputMint),
+      amount: amount.toString(),
+      slippageBps: String(slippageBps),
+      restrictIntermediateTokens: 'true',
+    });
+    return parseJupiterQuote(await this.api('GET', `${JUPITER_API}/swap/v1/quote?${query}`));
+  }
+
+  private async raydiumQuote(inputMint: string, outputMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapQuote> {
+    const query = new URLSearchParams({
+      inputMint: apiMint(inputMint),
+      outputMint: apiMint(outputMint),
+      amount: amount.toString(),
+      slippageBps: String(slippageBps),
+      txVersion: 'V0',
+    });
+    return parseRaydiumQuote(await this.api('GET', `${RAYDIUM_TRADE_API}/compute/swap-base-in?${query}`));
+  }
+
+  private async relayQuote(inputMint: string, outputMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapQuote> {
+    const body = {
+      user: this.wallet.address,
+      recipient: this.wallet.address,
+      originChainId: RELAY_SOLANA_CHAIN_ID,
+      destinationChainId: RELAY_SOLANA_CHAIN_ID,
+      originCurrency: relayCurrency(inputMint),
+      destinationCurrency: relayCurrency(outputMint),
+      tradeType: 'EXACT_INPUT',
+      amount: amount.toString(),
+      slippageTolerance: String(slippageBps),
+    };
+    const json = await this.api('POST', `${RELAY_API}/quote/v2`, body);
+    const parsed = parseRelaySolanaQuote(json, this.wallet.address);
+    return { source: 'relay', outAmount: parsed.outAmount, minOut: parsed.minOut, route: 'Relay', data: parsed };
+  }
+
+  /** Builds the transaction of a quote (fresh blockhash where the app builds it). */
+  private async build(quote: SolanaSwapQuote, plan: SolanaSwapPlan): Promise<{ transaction: ParsedTransaction; lastValidBlockHeight: number }> {
+    const address = this.wallet.address;
+    if (quote.source === 'jupiter') {
+      const answer = (await this.api('POST', `${JUPITER_API}/swap/v1/swap`, {
+        quoteResponse: quote.data,
+        userPublicKey: address,
+        wrapAndUnwrapSol: true,
+        dynamicComputeUnitLimit: true,
+        prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: JUPITER_MAX_PRIORITY_LAMPORTS, priorityLevel: 'high' } },
+      })) as { swapTransaction?: string; lastValidBlockHeight?: number };
+      if (!answer.swapTransaction || !Number.isInteger(answer.lastValidBlockHeight)) throw new SolanaSwapError('Jupiter liefert keine Transaktion.');
+      return { transaction: parseTransaction(decodeBase64(answer.swapTransaction)), lastValidBlockHeight: answer.lastValidBlockHeight! };
+    }
+    if (quote.source === 'raydium') {
+      const fee = (await this.api('GET', `${RAYDIUM_API}/main/auto-fee`).catch(() => undefined)) as { data?: { default?: { h?: number } } } | undefined;
+      const unitPrice = Math.min(Math.max(Number(fee?.data?.default?.h) || 10_000, 1_000), 1_000_000);
+      const inputIsSol = plan.input.mint === NATIVE_SOL;
+      const outputIsSol = plan.output.mint === NATIVE_SOL;
+      const holding = this.wallet.known?.holdings.find((entry) => entry.mint === plan.input.mint);
+      const answer = (await this.api('POST', `${RAYDIUM_TRADE_API}/transaction/swap-base-in`, {
+        computeUnitPriceMicroLamports: String(unitPrice),
+        swapResponse: quote.data,
+        txVersion: 'V0',
+        wallet: address,
+        wrapSol: inputIsSol,
+        unwrapSol: outputIsSol,
+        inputAccount: inputIsSol ? undefined : holding?.accounts[0]?.address,
+        outputAccount: undefined,
+      })) as { success?: boolean; msg?: string; data?: { transaction?: string }[] };
+      if (!answer.success || answer.data?.length !== 1 || !answer.data[0].transaction) {
+        throw new SolanaSwapError(answer.msg ?? 'Raydium liefert mehr als eine Transaktion.');
+      }
+      const height = await this.wallet.rpc.blockHeight();
+      // the blockhash Raydium chose is at most this old: valid for 150 blocks after it
+      return { transaction: parseTransaction(decodeBase64(answer.data[0].transaction)), lastValidBlockHeight: height + 150 };
+    }
+    const relay = quote.data as ReturnType<typeof parseRelaySolanaQuote>;
+    const tableAccounts = relay.tables.length ? await this.wallet.rpc.accounts(relay.tables) : [];
+    const tables = relay.tables.flatMap((table, i) => {
+      const parsed = tableAccounts[i] ? parseLookupTable(table, tableAccounts[i]!.data) : undefined;
+      return parsed ? [parsed] : [];
+    });
+    const { blockhash, lastValidBlockHeight } = await this.wallet.rpc.latestBlockhash();
+    const message = compileV0Message(address, relay.instructions, blockhash, tables);
+    const bytes = unsignedTransaction(message);
+    if (bytes.length > MAX_TRANSACTION_BYTES) throw new SolanaSwapError('Die Transaktion von Relay wäre zu groß.');
+    return { transaction: parseTransaction(bytes), lastValidBlockHeight };
+  }
+
+  /** Accounts the check watches: the wallet, its accounts of both tokens, and all other token accounts it holds. */
+  private watched(plan: SolanaSwapPlan): string[] {
+    const address = this.wallet.address;
+    const list = new Set<string>([address]);
+    list.add(associatedTokenAddress(address, WSOL_MINT, TOKEN_PROGRAM));
+    if (plan.output.mint !== NATIVE_SOL) list.add(associatedTokenAddress(address, plan.output.mint, plan.output.program));
+    for (const holding of this.wallet.known?.holdings ?? []) {
+      if (holding.mint === NATIVE_SOL) continue;
+      for (const account of holding.accounts) list.add(account.address);
+    }
+    return [...list].slice(0, 40);
+  }
+
+  /** Builds, checks and simulates one quote; returns what it would do. */
+  async check(quote: SolanaSwapQuote, plan: SolanaSwapPlan): Promise<{ transaction: ParsedTransaction; lastValidBlockHeight: number; received: bigint; costLamports: bigint }> {
+    const built = await this.build(quote, plan);
+    const address = this.wallet.address;
+    try {
+      checkMessage(built.transaction.message, address, SOURCE_PROGRAMS[quote.source]);
+    } catch (error) {
+      if (error instanceof SolanaGuardError) throw new SolanaSwapError(error.message);
+      throw error;
+    }
+    const watched = this.watched(plan);
+    const before = await this.wallet.rpc.accounts(watched);
+    const unsigned = serializeTransaction(
+      built.transaction.signatures.map(() => new Uint8Array(64)),
+      built.transaction.messageBytes,
+    );
+    const simulation = await this.wallet.rpc.simulate(unsigned, watched);
+    if (simulation.err) throw new SolanaSwapError(`Simulation scheitert: ${simulationText(simulation.err, simulation.logs)}`);
+    const inputIsSol = plan.input.mint === NATIVE_SOL;
+    const networkFee = messageFee(built.transaction.message);
+    let result: ReturnType<typeof checkSimulation>;
+    try {
+      result = checkSimulation(watched, before, simulation.accounts, {
+        owner: address,
+        programs: SOURCE_PROGRAMS[quote.source],
+        spend: { mint: inputIsSol ? undefined : plan.input.mint, amount: plan.input.amount },
+        receive: { mint: plan.output.mint === NATIVE_SOL ? undefined : plan.output.mint, minimum: quote.minOut },
+        maxSolCost: networkFee + MAX_ACCOUNT_RENT,
+        networkFee,
+      });
+    } catch (error) {
+      if (error instanceof SolanaGuardError) throw new SolanaSwapError(error.message);
+      throw error;
+    }
+    const spentSol = inputIsSol ? plan.input.amount : 0n;
+    const received =
+      plan.output.mint === NATIVE_SOL ? result.solChange + spentSol + networkFee : (result.tokenChanges.get(plan.output.mint) ?? 0n);
+    const costLamports = -(result.solChange + spentSol) + (plan.output.mint === NATIVE_SOL ? received : 0n);
+    return { transaction: built.transaction, lastValidBlockHeight: built.lastValidBlockHeight, received, costLamports: costLamports > 0n ? costLamports : 0n };
+  }
+
+  /**
+   * Swaps with the best quote; if its transaction cannot be built or fails the check, the next source whose
+   * offer still reaches the shown minimum takes over.
+   */
+  async swap(plan: SolanaSwapPlan, onStatus?: (text: string) => void): Promise<SolanaSwapResult> {
+    const shownMinimum = plan.quotes[0].minOut;
+    const reasons: string[] = [];
+    for (const quote of plan.quotes) {
+      if (quote.outAmount < shownMinimum) break;
+      onStatus?.(`Prüfe die Transaktion von ${SOURCE_NAMES[quote.source]} …`);
+      let checked: Awaited<ReturnType<SolanaTrader['check']>>;
+      try {
+        checked = await this.check(quote, plan);
+      } catch (error) {
+        reasons.push(`${SOURCE_NAMES[quote.source]}: ${shortReason(error)}`);
+        continue;
+      }
+      onStatus?.(`Sende über ${SOURCE_NAMES[quote.source]} …`);
+      const signed = this.wallet.sign(checked.transaction);
+      const signature = await sendAndConfirm(this.wallet.rpc, signed, checked.lastValidBlockHeight, onStatus);
+      return { signature, source: quote.source, received: checked.received, costLamports: checked.costLamports };
+    }
+    throw new SolanaSwapError(`Kein Weg hat die Prüfung bestanden. ${reasons.join(' · ')}`);
+  }
+}
+
+export function shortReason(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+}

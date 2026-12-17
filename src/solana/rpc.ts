@@ -9,6 +9,8 @@ import { transactionId } from './tx.ts';
 /** Public nodes without a key; both allow requests from a browser (CORS). */
 export const SOLANA_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
 const TIMEOUT_MS = 20_000;
+/** Answers of a node that cannot serve this call (but another may). */
+const NODE_REFUSES = /personal token|request blocked|not (?:allowed|supported|available)|method not found|disabled|rate limit|too many requests/i;
 
 /** The node answered with an error (not a network problem): asking another node would give the same. */
 export class SolanaRpcError extends Error {
@@ -86,8 +88,11 @@ export class SolanaRpc {
           throw new Error(`${hostOf(url)} antwortet unlesbar (HTTP ${response.status})`);
         }
         if (json.error) {
-          // 429 inside the body, or "node is behind": another node may answer
-          if (json.error.code === 429 || json.error.code === -32005) throw new Error(`${hostOf(url)}: ${json.error.message}`);
+          // 429 inside the body, "node is behind", or a method this node does not serve without a key (publicnode
+          // refuses getTokenAccountsByOwner): another node may answer
+          if (json.error.code === 429 || json.error.code === -32005 || NODE_REFUSES.test(json.error.message)) {
+            throw new Error(`${hostOf(url)}: ${json.error.message}`);
+          }
           throw new SolanaRpcError(json.error.message, json.error.code, json.error.data);
         }
         if (!('result' in json)) throw new Error(`${hostOf(url)} antwortet ohne Ergebnis`);
