@@ -2667,7 +2667,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await until('Solana-Position entfernt', async () => (await solPosition.count()) === 0 && (await savedSolana()).length === 0, 10);
   await solPositions.getByLabel('Adresse der Solana-Position').fill(ORCA_POOL);
   await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();
-  await until('Pool statt Position abgelehnt', async () => ((await page.evaluate(() => (window as any).__toasts ?? [])) as string[]).some((text) => /keine Position \(ein Pool\?\)/.test(text)), 30);
+  // the app's own notice (a toast in the page, not Android's)
+  await until('Pool statt Position abgelehnt', async () => (await page.locator('.toast', { hasText: /keine Position \(ein Pool\?\)/ }).count()) > 0, 30);
   await solPositions.getByLabel('Adresse der Solana-Position').fill(ORCA_POSITION);
   await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();
   await until('über die Adresse hinzugefügt', async () => (await solPosition.count()) === 1 && (await savedSolana()).length === 1, 30);
