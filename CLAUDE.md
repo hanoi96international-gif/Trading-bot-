@@ -45,6 +45,63 @@ aktualisieren.
    abweichen).
 3. Metric, Design, weitere DEXe, iOS: wie unter „1.21.0 → Als Nächstes“ (Punkte 3–6 der alten Liste unten).
 
+### In Arbeit nach 1.24.1 (17.12.2026 abends, Branch `claude/hopeful-meitner-6yexf5`, noch nicht released)
+
+Aufträge: „Die iOS App funktioniert noch nicht so gut / Verbinden mit wallet auf pcs und Solana funktioniert nur
+bedingt / Das muss alles optimiert werden / Sind wirklich alle Edelmetalle und etf erfasst …“, dann „Was ist mit Hype?
+… Finde Hype dexes und binde die ein“, dann zwei Fotos vom iPhone/iPad: „Schon geöffnet“ bleibt stehen, und auf einem
+älteren iPad (nur Touch ID) scheitert „Face ID einrichten“ („keinen Schlüssel heraus (PRF)“). „Beides beheben aber
+erstmal alles sichern“.
+
+**Stand Solana-Wallet im Browser der App (gesichert, nicht released):**
+- Befund PancakeSwap (Playwright mit inpage.js gegen pancake.xyz): Die EVM-Seite verbindet sich mit der App-Wallet,
+  der Dialog „Connect“ steht aber fest auf „Solana only“ und listet nur feste Solana-Wallets (Phantom, Binance,
+  Solflare, Backpack …); „Conan Money“ erscheint dort nicht, auch nicht mit Wallet Standard.
+- Neu `src/app/solana-dapp-wallet.ts` (`SolanaDappWallet`: connect, signTransaction, signAndSendTransaction,
+  signMessage; Simulation über alle beschreibbaren Konten, `dappEffects` zeigt SOL- und Token-Änderungen, lehnt
+  Übergabe der Wallet/eines Token-Kontos ab, warnt bei Delegate/Close-Authority und unbekannten Programmen;
+  Nachrichten, die eine Transaktion sind, werden abgelehnt). `SolanaWallet.signOwn`, `signMessage`,
+  `writableAccounts`. `BrowserWallet` leitet `solana_…` an `hooks.solana` weiter (main.ts, `ui.solanaWallet()`).
+- `src/inpage/provider.ts` meldet „Conan Money“ zusätzlich nach dem Wallet Standard an (`wallet-standard:register-wallet`
+  und `app-ready`, Features standard:connect/disconnect/events, solana:signTransaction/signAndSendTransaction/
+  signMessage).
+- Wallet-Seiten (TS `isWalletOrigin` und `BrowserPane.java`): www.orca.so, orca.so, raydium.io, jup.ag, www.jup.ag;
+  Menü des Browsers mit Orca, Raydium, Jupiter.
+- Live geprüft: **jup.ag listet „Conan Money“ unter „Installed“ und verbindet sich** („Wallet Connected“). Orca und
+  Raydium zeigen vorher eine Zustimmung zu ihren Bedingungen (im Test nicht stellvertretend bestätigt).
+- Offen: Unit-Tests für `solana-dapp-wallet.ts`, App-Test, Signieren live (nur mit leerer Test-Wallet), Texte der
+  DEX-Karten von Orca/Raydium („öffnet sich ohne die Wallet“ stimmt auf Android nicht mehr; `openPage` statt
+  `openUrl`), README.
+
+**Stand HYPE (HyperEVM, Chain 999), nur recherchiert:**
+- DefiLlama „Hyperliquid L1“: Project X 32,6 Mio. $ (Uniswap-V3-Kopie, NPM `0xeaD19AE861c29bBb2101E834922B2FEee69B9091`
+  „PRJX V3 Positions NFT“, Factory `0xFf7B3e8C00e57ea31477c32A5B52a58Eea47b072`), Nest CL 18 Mio. $ (nicht für den Bot,
+  siehe 1.24.0), HyperSwap V3 7 Mio. $ (Uniswap-V3-Kopie, NPM `0x6eDA206207c09e5428F281761DdC0D300851fBC8`, Factory
+  `0xB1c0fa0B789320044A6F623cFe5eBda9562602E3`), KittenSwap 1,8 Mio. $ (Algebra Integral, Factory
+  `0x5f95E92c338e6453111Fc55ee66D4AafccE661A7`), Ramses 1,7 Mio. $ (Ramses-V3-Code wie Pharaoh, Rewards RAM
+  `0x555570a286F15EbDFE42B66eDE2f724Aa1AB5555`), Hybra 0,4 Mio. $ (Slipstream-artig, Pools als Minimal-Proxy,
+  `slot0` mit 6 Feldern).
+- Ramses-Doku (www.ramses.xyz/docs/contract-addresses), Block mit Factory `0x07E60782535752be279929e2DFfDd136Db2e6b45`:
+  PoolDeployer `0x301d2E3c7Db5904b3971cf9C36195e37c5a14873`, GaugeFactory `0xE17988013E15d29B655634Da0056ba27BA4D3E27`,
+  PositionManager `0xB3F77C5134D643483253D22E0Ca24627aE42ED51`, QuoterV2 `0x403Bf94fe505cA0F0b1563C350B57dCeC8303ECd`,
+  SwapRouter `0x76D91074B46fF76E04FE59a90526a40009943fd2`, UniversalRouter `0xc43b33b5DF826A48DAE764817647824ED4f476a7`.
+  Achtung: Die Seite ordnet je Chain „Legacy, CL, Access, Governance“; welcher RAM/Voter zu HyperEVM gehört, an der
+  Chain prüfen (DefiLlama nennt RAM `0x5555…5555`).
+- Router und Quoter von Project X und HyperSwap noch nicht gefunden (Swaps laufen fast nur über Aggregatoren
+  `0x8549…04ea`, `0x278d…D8F2`, `0x9e9e…d331`); Dokus docs.hyperswap.exchange, app.hyperswap.exchange, prjx.com
+  (antwortete nicht). Ausweg: eigener Quoter per State-Override (`src/swap-quoter.ts`), wenn der RPC das kann.
+- RPC: rpc.hyperliquid.xyz/evm (`eth_getLogs` bis 1000 Blöcke), hyperliquid.drpc.org (nur 100 Blöcke frei). WHYPE
+  `0x5555555555555555555555555555555555555555`, USDC `0xb88339CB7199b77E23DB6E890353E22632Ba630f`, USD₮0
+  `0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb`, UBTC `0x9fdbda0a5e284c32744d2f17ee5c74b284993463`.
+
+**Gemeldete Fehler der Web-App (als Nächstes):**
+- „Schon geöffnet“ bleibt stehen (`onlyCopy` in `web-platform.ts`: Web Lock `conan-money-app` mit `ifAvailable`; ein
+  angehaltenes oder altes Fenster hält ihn). Plan: andere Instanz per BroadcastChannel fragen; antwortet keine, den
+  Lock mit `steal` übernehmen; sonst Knopf „Hier öffnen“ (steal), die alte Instanz lädt neu und zeigt die Karte.
+- Älteres iPad mit Touch ID: Passkey ohne PRF (erst iOS/iPadOS 18). Texte nennen nur Face ID. Plan: neutrale Texte
+  („Face ID oder Touch ID“), PRF vorher erkennen und ohne PRF einen anderen Weg anbieten oder ehrlich sagen, dass nur das
+  Passwort geht.
+
 ### 1.24.1 (17.12.2026, Branch `claude/hopeful-meitner-6yexf5`)
 
 Auftrag: „Die Solana dexes müssen auch hinzugefügt werden“ (gemeint: Reiter DEXe). `otherDex` ist jetzt

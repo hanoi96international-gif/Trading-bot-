@@ -269,6 +269,11 @@ export class SolanaView {
     return this.wallet?.address;
   }
 
+  /** The Solana wallet for the pages of the app's browser (undefined until it is set up). */
+  get current(): SolanaWallet | undefined {
+    return this.wallet;
+  }
+
   /** Wallet and trader for the bridge (undefined without a Solana wallet). */
   side(): SolanaSide | undefined {
     return this.wallet && this.trader ? { address: this.wallet.address, wallet: this.wallet, trader: this.trader } : undefined;

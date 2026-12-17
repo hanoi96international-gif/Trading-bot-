@@ -4,7 +4,7 @@
 import { formatUnits, parseUnits } from 'ethers';
 import { isOnCurve, isSolanaAddress, publicKeyBytes } from '../solana/base.ts';
 import { SolanaGuardError, checkMessage, checkSimulation, messageFee } from '../solana/guard.ts';
-import type { SolanaKeypair } from '../solana/keys.ts';
+import { type SolanaKeypair, signBytes } from '../solana/keys.ts';
 import {
   ASSOCIATED_TOKEN_PROGRAM,
   COMPUTE_BUDGET_PROGRAM,
@@ -27,10 +27,12 @@ import {
   type Instruction,
   type LookupTable,
   type ParsedMessage,
+  addSignature,
   compileLegacyMessage,
   parseLookupTable,
   parseMessage,
   parseTransaction,
+  serializeTransaction,
   signTransaction,
   unsignedTransaction,
   writableAccounts,
@@ -412,6 +414,14 @@ export class SolanaWallet {
    * change, and the node returns at most as many accounts as the transaction has.
    */
   async watchList(message: ParsedMessage, candidates: Iterable<string>): Promise<string[]> {
+    const writable = new Set(await this.writableAccounts(message));
+    const list = [this.address];
+    for (const address of candidates) if (address !== this.address && writable.has(address) && !list.includes(address)) list.push(address);
+    return list;
+  }
+
+  /** Every account the transaction can write: its writable static keys and those of its lookup tables. */
+  async writableAccounts(message: ParsedMessage): Promise<string[]> {
     let tables: LookupTable[] = [];
     if (message.lookups.length) {
       const addresses = message.lookups.map((lookup) => lookup.table);
@@ -421,15 +431,25 @@ export class SolanaWallet {
         return table ? [table] : [];
       });
     }
-    const writable = writableAccounts(message, tables);
-    const list = [this.address];
-    for (const address of candidates) if (address !== this.address && writable.has(address) && !list.includes(address)) list.push(address);
-    return list;
+    return [...writableAccounts(message, tables)];
   }
 
   /** Signs a transaction that was checked before (only the wallet's own code calls this). */
   sign(transaction: ReturnType<typeof parseTransaction>): Uint8Array {
     return signTransaction(transaction, this.pair);
+  }
+
+  /**
+   * The wallet's own signature in its slot of a transaction a page built and the user agreed to; the other
+   * signatures stay as they are, also empty ones (the page adds them later).
+   */
+  signOwn(transaction: ReturnType<typeof parseTransaction>): Uint8Array {
+    return serializeTransaction(addSignature(transaction, this.pair).signatures, transaction.messageBytes);
+  }
+
+  /** Signature of a message a page asked for (the user agreed; it is no transaction, checked before). */
+  signMessage(message: Uint8Array): Uint8Array {
+    return signBytes(this.pair, message);
   }
 }
 

@@ -1,4 +1,5 @@
-// Wallet provider for aero.xyz in the app's browser (EIP-1193, announced with EIP-6963 and as window.ethereum).
+// Wallet provider for aero.xyz in the app's browser (EIP-1193, announced with EIP-6963 and as window.ethereum), and
+// a Solana wallet for Solana pages (Wallet Standard).
 // The app puts this script into the page before the page's own scripts run. It only passes requests on: through
 // `window.aeroWallet` (a message channel the app offers only to aero.xyz) to the app, which shows every transaction
 // and signature to the user and answers. No key or secret is ever in the page.
@@ -180,4 +181,142 @@ const ICON = LOGO;
   // chain and account known early (some pages read provider.chainId right away)
   void request({ method: 'eth_chainId' }).catch(() => undefined);
   void request({ method: 'eth_accounts' }).catch(() => undefined);
+
+  // ---------------------------------------------------------------- Solana (Wallet Standard)
+  // The same wallet for Solana pages (orca.so, raydium.io, jup.ag, PancakeSwap on Solana): registered with the
+  // Wallet Standard, which Solana's wallet adapters list by themselves. Requests go to the app as "solana_…"; the app
+  // simulates every transaction and asks the user (src/app/solana-dapp-wallet.ts).
+  const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const fromBase58 = (text: string): Uint8Array => {
+    let value = 0n;
+    for (const char of text) {
+      const digit = ALPHABET.indexOf(char);
+      if (digit < 0) throw new Error('Base58');
+      value = value * 58n + BigInt(digit);
+    }
+    const bytes: number[] = [];
+    while (value > 0n) {
+      bytes.unshift(Number(value & 0xffn));
+      value >>= 8n;
+    }
+    for (const char of text) {
+      if (char !== '1') break;
+      bytes.unshift(0);
+    }
+    return new Uint8Array(bytes);
+  };
+  const toBase64 = (bytes: Uint8Array): string => {
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  };
+  const fromBase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+
+  const SOLANA_CHAINS = Object.freeze(['solana:mainnet']) as readonly string[];
+  const SOLANA_FEATURES = Object.freeze(['solana:signAndSendTransaction', 'solana:signTransaction', 'solana:signMessage']) as readonly string[];
+  type SolanaAccount = { address: string; publicKey: Uint8Array; chains: readonly string[]; features: readonly string[]; label?: string };
+  let solanaAccount: SolanaAccount | null = null;
+  const solanaListeners = new Set<(properties: { accounts?: SolanaAccount[] }) => void>();
+  const solanaChanged = () => {
+    for (const listener of [...solanaListeners]) {
+      try {
+        listener({ accounts: solanaAccount ? [solanaAccount] : [] });
+      } catch {
+        // a listener of the page
+      }
+    }
+  };
+  const solanaRequest = <T>(method: string, params: Record<string, unknown> = {}): Promise<T> =>
+    request({ method: `solana_${method}`, params: [params] }) as Promise<T>;
+  const useAccount = (address: string | undefined) => {
+    const next = address
+      ? Object.freeze({ address, publicKey: fromBase58(address), chains: SOLANA_CHAINS, features: SOLANA_FEATURES, label: 'Conan Money' })
+      : null;
+    if ((next?.address ?? null) === (solanaAccount?.address ?? null)) return;
+    solanaAccount = next;
+    solanaChanged();
+  };
+  type Input = { account?: SolanaAccount; transaction?: Uint8Array; message?: Uint8Array };
+  const solanaWallet = {
+    version: '1.0.0' as const,
+    name: 'Conan Money',
+    icon: ICON,
+    chains: SOLANA_CHAINS,
+    get accounts() {
+      return solanaAccount ? [solanaAccount] : [];
+    },
+    features: {
+      'standard:connect': {
+        version: '1.0.0',
+        connect: async () => {
+          const answer = await solanaRequest<{ address: string }>('connect');
+          useAccount(answer.address);
+          return { accounts: solanaAccount ? [solanaAccount] : [] };
+        },
+      },
+      'standard:disconnect': {
+        version: '1.0.0',
+        disconnect: async () => {
+          useAccount(undefined);
+        },
+      },
+      'standard:events': {
+        version: '1.0.0',
+        on: (event: string, listener: (properties: { accounts?: SolanaAccount[] }) => void) => {
+          if (event !== 'change') return () => undefined;
+          solanaListeners.add(listener);
+          return () => solanaListeners.delete(listener);
+        },
+      },
+      'solana:signTransaction': {
+        version: '1.0.0',
+        supportedTransactionVersions: ['legacy', 0],
+        signTransaction: async (...inputs: Input[]) => {
+          const out: { signedTransaction: Uint8Array }[] = [];
+          for (const input of inputs) {
+            const answer = await solanaRequest<{ transaction: string }>('signTransaction', { transaction: toBase64(input.transaction!) });
+            out.push({ signedTransaction: fromBase64(answer.transaction) });
+          }
+          return out;
+        },
+      },
+      'solana:signAndSendTransaction': {
+        version: '1.0.0',
+        supportedTransactionVersions: ['legacy', 0],
+        signAndSendTransaction: async (...inputs: Input[]) => {
+          const out: { signature: Uint8Array }[] = [];
+          for (const input of inputs) {
+            const answer = await solanaRequest<{ signature: string }>('signAndSendTransaction', { transaction: toBase64(input.transaction!) });
+            out.push({ signature: fromBase58(answer.signature) });
+          }
+          return out;
+        },
+      },
+      'solana:signMessage': {
+        version: '1.0.0',
+        signMessage: async (...inputs: Input[]) => {
+          const out: { signedMessage: Uint8Array; signature: Uint8Array }[] = [];
+          for (const input of inputs) {
+            const answer = await solanaRequest<{ signature: string }>('signMessage', { message: toBase64(input.message!) });
+            out.push({ signedMessage: input.message!, signature: fromBase64(answer.signature) });
+          }
+          return out;
+        },
+      },
+    },
+  };
+  Object.defineProperty(w, '__aeroSolanaWallet', { value: solanaWallet });
+  const registerSolana = (api: { register?: (wallet: unknown) => unknown } | undefined) => {
+    try {
+      api?.register?.(solanaWallet);
+    } catch {
+      // the page's wallet list refused it
+    }
+  };
+  try {
+    w.dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: registerSolana }));
+  } catch {
+    // no CustomEvent: only the app-ready way below
+  }
+  w.addEventListener('wallet-standard:app-ready', (event) => registerSolana((event as CustomEvent).detail));
 })();

@@ -98,6 +98,7 @@ import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
 import { SolanaView } from './solana-ui.ts';
+import type { SolanaWallet } from './solana-wallet.ts';
 import { packKeys, unpackKeys } from './vault-secret.ts';
 import { RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
 import {
@@ -3827,6 +3828,11 @@ export class AppUi {
     }
     if (isWalletOrigin(origin)) this.openBrowser(url);
     else this.hooks.platform.openUrl(url);
+  }
+
+  /** The Solana wallet of the app (the Solana pages of the browser sign with it). */
+  solanaWallet(): SolanaWallet | undefined {
+    return this.solanaView.current;
   }
 
   /** "Im Bot anlegen" of the pool finder: the EVM dialog, or the pools of the pair on Orca or Raydium. */

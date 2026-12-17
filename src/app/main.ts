@@ -1,5 +1,6 @@
 // Start of the app page: loads settings and key, shows the setup or the overview and runs the bot.
 // On Android the page lives in a background service, so the bot keeps running when the app is closed.
+import { SolanaDappWallet } from './solana-dapp-wallet.ts';
 import { BrowserWallet } from './browser-wallet.ts';
 import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
 import { type CycleHost, CycleDriver, Engine, LogBuffer } from './engine.ts';
@@ -275,6 +276,14 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       log.push(warning ? 'warnung' : 'info', undefined, text);
       log.flush();
     },
+    solana: new SolanaDappWallet({
+      wallet: () => ui.solanaWallet(),
+      confirm: (request) => platform.walletConfirm(request),
+      log: (text, warning) => {
+        log.push(warning ? 'warnung' : 'info', undefined, text);
+        log.flush();
+      },
+    }),
   });
 
   /**

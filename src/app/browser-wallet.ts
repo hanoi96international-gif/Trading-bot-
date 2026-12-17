@@ -1,6 +1,7 @@
 // Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz, app.uniswap.org, PancakeSwap and www.sushi.com with the
 // app's key, so the user can connect, open positions and stake there. Every transaction and signature needs the user's OK in a dialog of
 // the app itself (the page cannot draw over it). Positions minted this way are added to the app.
+import { SolanaDappError, type SolanaDappWallet } from './solana-dapp-wallet.ts';
 import {
   Contract,
   Interface,
@@ -49,6 +50,8 @@ export interface WalletHooks {
   /** The outcome of a transaction of the browser was looked at (it need not be looked at again). */
   checked?(hash: string): void;
   log(text: string, warning?: boolean): void;
+  /** The Solana side for Solana pages (Wallet Standard requests "solana_…"). */
+  solana?: SolanaDappWallet;
 }
 
 export interface WalletAnswer {
@@ -120,7 +123,8 @@ export function isAeroOrigin(origin: string): boolean {
 /**
  * The sites that get the wallet: aero.xyz (with subdomains), app.uniswap.org, PancakeSwap (pancake.xyz, before
  * pancakeswap.finance), www.sushi.com, quickswap.exchange, app.camelot.exchange, www.phar.gg, www.ramses.xyz,
- * blackhole.xyz, thena.fi, up33.io, app.fluxion.network and DefiLlama, over https (BrowserPane.isWalletSite).
+ * blackhole.xyz, thena.fi, up33.io, app.fluxion.network, the Solana DEXes orca.so, raydium.io and jup.ag, and DefiLlama,
+ * over https (BrowserPane.isWalletSite).
  */
 export function isWalletOrigin(origin: string): boolean {
   const host = httpsHost(origin);
@@ -149,6 +153,12 @@ export function isWalletOrigin(origin: string): boolean {
     // up. (Robinhood Chain): app and docs
     // Fluxion (Mantle)
     host === 'app.fluxion.network' ||
+    // Solana DEXes (their Solana wallet: solana-dapp-wallet.ts)
+    host === 'www.orca.so' ||
+    host === 'orca.so' ||
+    host === 'raydium.io' ||
+    host === 'jup.ag' ||
+    host === 'www.jup.ag' ||
     host === 'up33.io' ||
     host === 'www.up33.io' ||
     host === 'app.up33.io' ||
@@ -215,11 +225,16 @@ export class BrowserWallet {
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
       if (!isWalletOrigin(origin)) {
-        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, ramses.xyz, blackhole.xyz, thena.fi, up33.io, app.fluxion.network und DefiLlama.');
+        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, ramses.xyz, blackhole.xyz, thena.fi, up33.io, app.fluxion.network, orca.so, raydium.io, jup.ag und DefiLlama.');
+      }
+      if (method.startsWith('solana_')) {
+        if (!this.hooks.solana) throw new WalletError(UNSUPPORTED, 'Diese App-Version hat keine Solana-Wallet im Browser.');
+        return { result: await this.hooks.solana.handle(method.slice('solana_'.length), Array.isArray(params) ? params[0] : params, origin) };
       }
       return await this.dispatch(method, Array.isArray(params) ? params : params === undefined ? [] : [params], origin);
     } catch (error) {
       if (error instanceof WalletError) return { error: { code: error.code, message: error.message, data: error.data } };
+      if (error instanceof SolanaDappError) return { error: { code: error.code, message: error.message } };
       return { error: { code: INTERNAL, message: error instanceof Error ? error.message : String(error) } };
     }
   }
