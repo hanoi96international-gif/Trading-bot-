@@ -4479,7 +4479,7 @@ button.bots-template .icon-svg {
   margin: 0;
 }
 
-/* the same token on Solana: its liquidity there, only shown (no Solana wallet in the app) */
+/* the same token on Solana: its liquidity there and the way to buy it with the app's Solana wallet */
 .etf-solana {
   display: flex;
   flex-wrap: wrap;
@@ -4840,4 +4840,111 @@ button.link.web-reset {
 
 .overlay.web-lock.full .dialog::before {
   display: none;
+}
+
+/* ------------------------------------------------------------------ Solana (1.21.0) */
+
+.solana-card {
+  background: linear-gradient(165deg, #1d1838 0%, #17152a 55%, var(--card) 100%);
+  border-color: rgba(153, 69, 255, 0.24);
+}
+
+.solana-card .quick-actions {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.solana-card .quick-icon {
+  width: 46px;
+  height: 46px;
+  background: linear-gradient(135deg, #9945ff 0%, #14b8a6 100%);
+  box-shadow: 0 4px 14px rgba(153, 69, 255, 0.3);
+}
+
+.solana-card .quick-label {
+  font-size: 12px;
+}
+
+.solana-address {
+  margin-top: 6px;
+}
+
+.solana-total {
+  font-size: 28px;
+}
+
+.solana-empty .primary {
+  width: 100%;
+}
+
+.solana-more {
+  margin-top: 10px;
+}
+
+.solana-more .row {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.solana-preview {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.solana-swap .field {
+  margin-bottom: 10px;
+}
+
+.solana-swap .row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.solana-search {
+  margin: 4px 0 12px;
+}
+
+.solana-search .row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.solana-found {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.solana-found li + li {
+  border-top: 1px solid var(--line);
+}
+
+.solana-found button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.solana-plan {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.solana-plan .swap-out {
+  font-size: 18px;
+  margin: 0 0 4px;
+}
+
+.solana-plan .primary {
+  margin-top: 12px;
+}
+
+.etf-solana .etf-buy-solana {
+  margin-left: auto;
 }

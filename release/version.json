@@ -1,13 +1,15 @@
 {
-  "versionCode": 40,
-  "versionName": "1.20.0",
-  "apk": "aero-bot-1.20.0.apk",
-  "size": 2525843,
-  "sha256": "69d691633568299a804b8c2d094a98cf6db60d657d4725b19ae28c60f2425b4d",
+  "versionCode": 41,
+  "versionName": "1.21.0",
+  "apk": "aero-bot-1.21.0.apk",
+  "size": 2551671,
+  "sha256": "b8dca2178fa08c9abf15bf9c1f1f88d957134dad7a9f890ba5e176fdc18c8b1e",
   "minSdk": 26,
   "notes": [
-    "ETF-Katalog vollständig: 480 Token aus der ganzen Liste von CoinGecko (u. a. Vanguard S&P 500, Platin, Palladium, die neuen Fonds der Robinhood Chain); Firmen wie MSCI Inc. sind raus",
-    "Alle Pools der ETF- und Gold-Token, die der Bot verwalten kann (auch Uniswap V4), mit Zahlen von DexScreener im Pool-Finder und auf den ETF-Karten",
-    "ETF-Karte zeigt die Liquidität auf Solana (nur zur Info)"
+    "Solana-Wallet: aus der Seed-Phrase wie Phantom, mit privatem Schlüssel oder neu; Guthaben (auch xStocks), Empfangen, Senden",
+    "Tauschen auf Solana über Jupiter, Raydium und Relay gleichzeitig, jede Transaktion vor dem Signieren geprüft und simuliert",
+    "Bridge zwischen den EVM-Chains und Solana (Relay)",
+    "ETF-Reiter: „Auf Solana kaufen“ (z. B. QQQx, SPYx, GLDx)",
+    "Neuer DEX Ramses V3 auf der Robinhood Chain (SPY/USDG, GLD/USDG, QQQ/USDG …), mit eigenem Quoter in der Simulation"
   ]
 }

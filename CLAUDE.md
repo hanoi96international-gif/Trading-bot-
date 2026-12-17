@@ -29,42 +29,106 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026, released ist 1.20.0)
+## Stand und offene Punkte (17.12.2026 abends, released ist 1.21.0)
 
 ### Als Nächstes (Reihenfolge)
 
-1. **GitHub Pages einschalten (nur der Nutzer, sonst gibt es die iPhone-App nicht):** Repository → Settings → Pages →
-   „Deploy from a branch“, Branch `main`, Ordner `/docs`, Save. Die Web-App liegt dann unter
-   `https://hanoi96international-gif.github.io/Trading-bot-/`. Aus der Sandbox ging das nicht: `gh api
-   repos/…/pages` lehnt der Proxy ab („not permitted through this proxy“), und `*.github.io` ist nicht erlaubt.
-   Danach am iPhone prüfen: Safari → Teilen → „Zum Home-Bildschirm“, Tresor-Passwort, Face ID, Wallet, eine
-   Position beobachten, ein kleiner Tausch. Stand 17.12.2026 morgens: Der Nutzer bekam „404 There isn't a GitHub
-   Pages site here“; `gh api repos/hanoi96international-gif/Trading-bot-` meldet `has_pages: false` (Pages noch aus,
-   `docs/` liegt auf main). Die Schritte stehen in der Antwort an ihn; die Adresse braucht `/Trading-bot-/` am Ende.
-2. **ETF-Analyse:** mit 1.20.0 erledigt (Abschnitt „1.20.0“ unten). Offen daraus, erst mit dem Nutzer klären:
-   - **Solana weiter** (Stufen: Wallet mit ed25519, Tausch über Jupiter, Positionen auf Orca/Raydium/Meteora). Bisher
-     nur die Anzeige der Liquidität im ETF-Reiter. Lohnen würde es vor allem für QQQx (2,3 Mio. $) und SPYx.
-   - **Neue DEXe für ETF-Pools:** Metric (große ETF-Pools: QQQB/USDT 589 Tsd. $ BSC, QQQ/USDG 415 Tsd. $ und
-     SPY/USDG 342 Tsd. $ Robinhood, PAXG/USDC 313 Tsd. $ Ethereum; Art des DEX noch unbekannt), Ramses V3 auf der
-     Robinhood Chain (Adressen unter 1.20.0, Quoter fehlt), Uniswap V2 (PAXG/WETH 8,9 Mio. $; der Bot kann nur
-     konzentrierte Liquidität).
-3. **Design** (Auftrag „Design Änderungen mit aufnehmen“ aus der Session vor 1.19.0, noch nicht gebaut): Reiter Pools
+1. **Solana-Positionen** (letzte Stufe des Solana-Plans, mit dem Nutzer klären): Positionen auf Orca (Whirlpool),
+   Raydium (CLMM) und Meteora (DLMM) anzeigen, anlegen und rebalancen. Das ist ein eigener Bot-Kern für Solana (andere
+   Konten, Tick-Arrays bzw. Bins, keine NFTs bei Meteora). Die Hosts api.orca.so und dlmm-api.meteora.ag sind in der
+   Umgebung schon erlaubt. Lohnen würde es für QQQx (2,3 Mio. $), XAUt0, SPYx und GLDx.
+2. **Am Handy prüfen (nur der Nutzer):**
+   - Aus 1.21.0: Solana-Wallet einrichten (Seed-Phrase: dieselbe Adresse wie Phantom, Konto 1 = Nr. 1), Guthaben mit
+     xStocks, ein kleiner Tausch SOL → USDC (welche Quelle gewinnt), „Auf Solana kaufen“ im ETF-Reiter, Bridge Base →
+     Solana und zurück mit kleinem Betrag, eine Ramses-Position (SPY/USDG) anlegen und rebalancen lassen.
+   - Auf dem iPhone (Web-App, GitHub Pages läuft laut Nutzer): dasselbe für Solana; ob Jupiter, Raydium und
+     publicnode Anfragen aus Safari zulassen (CORS, aus der Sandbox nicht prüfbar, weil der Proxy den Origin nicht
+     ändert und kein Header gefälscht werden darf).
+   - Die offenen Punkte aus 1.20.0 und davor.
+3. **Metric** (DEX mit großen ETF-Pools, siehe 1.21.0 → „Metric“): nur mit veröffentlichtem Quelltext oder einer
+   Doku einbauen. Vorher nicht.
+4. **Design** (Auftrag „Design Änderungen mit aufnehmen“ aus der Session vor 1.19.0, noch nicht gebaut): Reiter Pools
    kompakt für Pools, Vaults und ETF (Suche mit Filter-Knopf, eine Kategorie-Leiste, entfernbare Filter-Chips), siehe
    „1.17.0 → Als Nächstes“, Punkt 3.
-4. **iOS weiter** (optional, mit dem Nutzer klären):
-   - In Safari am Gerät prüfen, welche Dienste Anfragen aus dem Browser zulassen (CORS). Aus der Sandbox geprüft und
-     erlaubt: yields.llama.fi, api.geckoterminal.com, api.coingecko.com, api.dexscreener.com, mainnet.base.org,
-     ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com. **Nicht prüfbar** (Host gesperrt):
-     KyberSwap (Aggregator und Earn), api.paraswap.io (Velora), api.relay.link, api.merkl.xyz, api.gopluslabs.io,
-     die übrigen RPCs. Fehlt CORS, scheitert nur die eine Quelle (Tauschen nimmt dann die
-     direkten Pools; Bridge ginge nicht).
-   - Eine echte iOS-App (Capacitor o. ä.) bräuchte einen Mac mit Xcode und ein Apple-Entwicklerkonto (99 $ im Jahr),
-     ohne Konto nur Sideloading (AltStore/Sideloadly, alle 7 Tage neu signieren). Auch dann läuft auf iOS nichts
-     dauerhaft im Hintergrund; der Gewinn gegenüber der Web-App wäre klein (Browser mit Wallet für aero.xyz).
-   - Benachrichtigungen bei geschlossener App gingen nur mit Web Push von einem Server; es gibt keinen.
-5. Am Handy prüfen (nur der Nutzer): aus 1.20.0 ETF-Karten mit den Pools von DexScreener (z. B. GLD, SPY, PAXG/XAUt
-   auf Uniswap V4) und der Solana-Zeile (QQQx, SPYx); aus 1.19.0 Erhöhen, Verringern, Abholen, Zap in/out an einer echten Position,
-   ein Tausch über Uniswap V4 auf der Robinhood Chain (USDG → SPY); dazu die offenen Punkte der Releases davor.
+5. **Weitere DEXe für ETF-Pools:** Uniswap V2 (PAXG/WETH 8,9 Mio. $; der Bot kann nur konzentrierte Liquidität),
+   Curve.
+6. **iOS weiter** (optional): In Safari am Gerät prüfen, welche Dienste Anfragen aus dem Browser zulassen (CORS; aus
+   der Sandbox geprüft und erlaubt: yields.llama.fi, api.geckoterminal.com, api.coingecko.com, api.dexscreener.com,
+   mainnet.base.org, ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com; fehlt CORS, scheitert nur
+   die eine Quelle). Eine echte iOS-App bräuchte Mac, Xcode und ein Apple-Entwicklerkonto (99 $ im Jahr), ohne Konto
+   nur Sideloading; im Hintergrund läuft auf iOS trotzdem nichts. Benachrichtigungen bei geschlossener App nur mit Web
+   Push von einem Server (gibt es nicht). GitHub Pages ist an (Branch `main`, Ordner `/docs`), Adresse
+   `https://hanoi96international-gif.github.io/Trading-bot-/`.
+
+### 1.21.0 (released 17.12.2026 abends, Branch `claude/festive-ramanujan-5i6cty`)
+
+Aufträge: „Alles erledigen / Solana hat aber nicht nur Jupiter als Quelle“, dann „Läuft, weiter mit allem“ (GitHub
+Pages ist an, die Web-App läuft) und „Weiter“. Umgesetzt: Solana in Stufen (Wallet, Tausch über mehrere Quellen,
+Bridge; Positionen fehlen noch), Ramses V3 als DEX, Metric geprüft und bewusst nicht eingebaut.
+
+**Solana** (ohne `@solana/web3.js`, nur `@noble/curves`/`@noble/hashes`; Aufbau in der README unter „Für
+Entwickler“):
+- Kern `src/solana/`: Base58, Schlüssel wie Phantom (SLIP-0010, m/44'/501'/n'/0'; „Konto 1“ = Index 0), Nachrichten
+  legacy und v0 mit Lookup-Tables, RPC über mehrere Knoten, `guard.ts` (`checkMessage`, `checkSimulation`).
+- Tresor: `vault-secret.ts` speichert den EVM-Schlüssel, optional danach `\nsolana:` + Solana-Schlüssel
+  (`packKeys`/`unpackKeys`). Beim Einrichten aus einer Seed-Phrase kommt das Solana-Konto mit derselben Nummer mit.
+- App: Karte „Solana“ auf der Übersicht (Einrichten über Seed-Phrase, Schlüssel oder neu; Empfangen, Senden,
+  Tauschen; „Mehr“ → Schlüssel anzeigen/entfernen), Reiter Swap mit drittem Modus „Solana“ (`SwapMode` `solana`),
+  ETF-Karte mit Knopf „Auf Solana kaufen“ (`.etf-buy-solana`), Bridge mit Solana (Relay-Chain 792703809, SOL =
+  `11111111111111111111111111111111`) in beide Richtungen.
+- **Tausch-Quellen:** Jupiter (lite-api.jup.ag, ohne Schlüssel), Raydium (transaction-v1.raydium.io, api-v3), Relay.
+  Alle gleichzeitig, die meisten Token gewinnen. Erlaubte Programme je Quelle `SOURCE_PROGRAMS`; die Simulation
+  beobachtet nur die beschreibbaren Konten der Wallet (`watchList`). **OpenOcean** antwortete aus der Sandbox mit 403
+  (nicht eingebaut; die Sperre nicht mit gefälschten Headern umgehen, das wurde zu Recht abgelehnt).
+- **Stolpersteine Solana-RPC (am 17.12.2026 live gesehen):** solana-rpc.publicnode.com lehnt `getTokenAccountsByOwner`
+  ab und gibt höchstens 10 Konten je `getMultipleAccounts` (deshalb Bündel zu 10, Token-Guthaben dann über Jupiters
+  `/ultra/v1/holdings`); `simulateTransaction` nimmt nur so viele Adressen in `accounts`, wie die Transaktion Konten
+  hat („Too many accounts provided; max 2“); api.mainnet-beta.solana.com antwortet Anfragen aus dem Browser mit 403
+  „Access forbidden“ (die Web-App nimmt nur publicnode). Raydiums Router baute manchmal Transaktionen, die in der
+  Simulation scheitern („NotEnoughTickArrayAccount“, CLMM): Die App zeigt das als Fehler dieser Quelle, die anderen
+  bleiben.
+- Im App-Test: `e2e/solana-mock.ts` (`SolanaMock`) spielt Solana im Speicher (Guthaben, Token-Konten, Simulation,
+  Senden mit Prüfung der Unterschrift, ein Tausch-Programm unter Jupiters Adresse); Jupiter, Raydium und Relay
+  antworten über `__apiRequest` (Raydium ROUTE_NOT_FOUND, Relay „No routes found“).
+
+**Ramses V3** (Robinhood Chain, `ramses-v3`):
+- Gleicher Code wie Pharaoh (github.com/RamsesExchange/ramses-v3-contracts; POOL_INIT_CODE_HASH
+  `0x892f127e…c685` passt zu den Pools). Adressen in `dexes.ts` (Position-Manager `0x2eBd…6590`, SwapRouter
+  `0xFCBB…D2Ae`); Voter 0, also keine Rewards (`RAMSES_V3_ADAPTER` = Pharaoh ohne `positionRewards`).
+- **Kein Quoter auf der Chain:** `src/swap-quoter.ts` legt `scripts/quoter/SwapQuoter.sol` (solc 0.7.6) per
+  State-Override an `0x…5a3e5a` und ruft ihn mit `eth_call` (der Robinhood-RPC und anvil können State-Overrides).
+  Solche Aufrufe haben drei Parameter und laufen deshalb nicht über Multicall3. Der Quoter geht mit jedem Pool mit
+  `uniswapV3SwapCallback` (nicht PancakeSwap: anderer Callback).
+- 7 Ramses-Pools mit ETF-Token in `RWA_POOLS` (218 Einträge; `scripts/rwa-pools.ts` nimmt jetzt `keyedByTickSpacing`).
+  Browser mit Wallet für www.ramses.xyz und ramses.xyz, Logo über DefiLlamas `ramses-cl-v2`.
+
+**Metric** (geprüft 17.12.2026, nicht eingebaut): große ETF-Pools (QQQB/USDT 588 Tsd. $ BSC `0xff2857Ee…676D`,
+QQQ/USDG 415 Tsd. $ Robinhood `0x74f5f207…5774`, SPY/USDG 342 Tsd. $ Robinhood `0x13783E80…E666`, PAXG/USDC
+313 Tsd. $ Ethereum `0xdBE13620…f334`, XAUt/PAXG 98 Tsd. $ Ethereum; SPYB/USDT und XAUT0/USDT auf BSC). Der Pool
+`0x74f5…5774` hat 20.024 Byte Code ohne einen der Selektoren token0, token1, slot0, liquidity, factory, getActiveId,
+getReserves, tickSpacing, fee, getBinStep, getTokenX, positions, owner, implementation, globalState (alle revertieren).
+Ein eigener, nicht veröffentlichter Pool-Typ; ohne Quelltext gibt die App dort kein Geld hinein.
+
+**Umgebung** (Id `env_01AQLqryzTsPAUeviujCdrU5`): in dieser Session ergänzt solana-rpc.publicnode.com,
+api.mainnet-beta.solana.com, lite-api.jup.ag, transaction-v1.raydium.io, api-v3.raydium.io,
+open-api.openocean.finance, api.relay.link, api.orca.so, dlmm-api.meteora.ag (zusätzlich zu den Hosts unter 1.20.0).
+Das Setup-Skript lief (`/opt/conan-tools`, `node_modules`, e2e-Artefakte waren da). Der Keystore kam aus dem
+Scratchpad der Session davor (`keys/`); in einer neuen Session ist er weg.
+
+Tests für 1.21.0:
+- `npm test` (292; neu `test/solana.test.ts`, `test/solana-app.test.ts` mit echten Antworten von Jupiter, Raydium
+  und Relay, Ramses in `dex-adapter.test.ts` und `browser-wallet.test.ts`) und `tsc`.
+- `npm run test:app`: grün, 134 ✔ (67 Prüfungen), „6842 in 909 Multicall3-Anfragen, 483 einzeln“. Neu: Solana-Wallet
+  aus der Seed-Phrase, Senden (Gebühr 11000 Lamports), Tausch SOL → USDC über Jupiter mit Raydium und Relay im
+  Vergleich, „Auf Solana kaufen“, 13 Browser-Seiten und 12 DEX-Kacheln (mit Ramses). Screenshots
+  `39-solana-wallet`, `40-solana-tauschen`. Vorher `npm run build:web`.
+- `npm run test:web`: 8 ✔.
+- `npm run e2e:uniswap` (U1–U5 und neu: der eigene Quoter rechnet in beiden Richtungen wie der QuoterV2).
+- `FORK_CHAIN=4663 FORK_DEXES=ramses-v3 npm run fork:anlegen`: Ramses SPY/USDG CL1 mit 300 USDG, Rest ≈ 0.
+- `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert,
+  Zertifikat geprüft.
+- Nicht erneut: `npm run e2e` (Aero), `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4` (Rebalancer, Engine und Trader
+  unverändert). Nicht am Gerät, nicht mit echtem Geld auf Solana (nur Simulation und Mock).
 
 ### 1.20.0 (released 17.12.2026, Branch `claude/festive-ramanujan-5i6cty`)
 
@@ -245,8 +309,9 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.20.0** (versionCode 40) ist das aktuelle Release auf `main` (Abschnitt oben: ETF-Katalog aus der ganzen Liste,
-alle Pools der ETF-Token mit DexScreener, Solana nur als Info). Davor **1.19.0** (versionCode 39: Erhöhen, Verringern,
+**1.21.0** (versionCode 41) ist das aktuelle Release auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
+Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,
+alle Pools der ETF-Token mit DexScreener, Solana nur als Info), **1.19.0** (versionCode 39: Erhöhen, Verringern,
 Abholen mit Zap, V4-Tausch auf der Robinhood Chain, Web-App für iPhone und iPad), **1.18.0** (versionCode 38, Abschnitt „1.18.0“ unten: Pool-Finder liest
 alle Pools mit Gauge von der Chain, APR je Range wie auf aero.xyz erklärt, DEX up. auf der Robinhood Chain,
 ETF-Reiter zeigt alle Token). Davor **1.17.0** (versionCode 37, Abschnitt „1.17.0“ unten: ETF-Reiter mit Pools und

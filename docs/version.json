@@ -1,10 +1,12 @@
 {
-  "versionCode": 40,
-  "versionName": "1.20.0-web",
-  "sw": "40-6c7f79dabe3c",
+  "versionCode": 41,
+  "versionName": "1.21.0-web",
+  "sw": "41-4c32afbed023",
   "notes": [
-    "ETF-Katalog vollständig: 480 Token aus der ganzen Liste von CoinGecko (u. a. Vanguard S&P 500, Platin, Palladium, die neuen Fonds der Robinhood Chain); Firmen wie MSCI Inc. sind raus",
-    "Alle Pools der ETF- und Gold-Token, die der Bot verwalten kann (auch Uniswap V4), mit Zahlen von DexScreener im Pool-Finder und auf den ETF-Karten",
-    "ETF-Karte zeigt die Liquidität auf Solana (nur zur Info)"
+    "Solana-Wallet: aus der Seed-Phrase wie Phantom, mit privatem Schlüssel oder neu; Guthaben (auch xStocks), Empfangen, Senden",
+    "Tauschen auf Solana über Jupiter, Raydium und Relay gleichzeitig, jede Transaktion vor dem Signieren geprüft und simuliert",
+    "Bridge zwischen den EVM-Chains und Solana (Relay)",
+    "ETF-Reiter: „Auf Solana kaufen“ (z. B. QQQx, SPYx, GLDx)",
+    "Neuer DEX Ramses V3 auf der Robinhood Chain (SPY/USDG, GLD/USDG, QQQ/USDG …), mit eigenem Quoter in der Simulation"
   ]
 }

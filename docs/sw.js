@@ -3,7 +3,7 @@
 // logo service that Logos.java is on Android (logo?src=…&src=…: the first source with a picture wins).
 'use strict';
 
-const VERSION = '40-6c7f79dabe3c';
+const VERSION = '41-4c32afbed023';
 const SHELL = `shell-${VERSION}`;
 const LOGOS = 'logos-1';
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'check.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
@@ -15,6 +15,7 @@ const LOGO_HOSTS = new Set([
   'assets.relay.link',
   'coin-images.coingecko.com',
   'assets.coingecko.com',
+  'static.datapi.jup.ag',
 ]);
 const MAX_LOGO_BYTES = 400 * 1024;
 const LOGO_DAYS = 30;
