@@ -87,6 +87,24 @@ export function transferChecked(
   };
 }
 
+/** Makes a wrapped SOL account's token amount follow its lamports (after SOL was sent into it). */
+export function syncNative(account: string): Instruction {
+  return { programId: TOKEN_PROGRAM, keys: [{ pubkey: account, isSigner: false, isWritable: true }], data: Uint8Array.of(17) };
+}
+
+/** Closes a token account; its lamports (for wrapped SOL also the SOL in it) go to `destination`. */
+export function closeTokenAccount(account: string, destination: string, owner: string, tokenProgram = TOKEN_PROGRAM): Instruction {
+  return {
+    programId: tokenProgram,
+    keys: [
+      { pubkey: account, isSigner: false, isWritable: true },
+      { pubkey: destination, isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: true, isWritable: false },
+    ],
+    data: Uint8Array.of(9),
+  };
+}
+
 export function setComputeUnitLimit(units: number): Instruction {
   return { programId: COMPUTE_BUDGET_PROGRAM, keys: [], data: concatBytes(Uint8Array.of(2), u32(units)) };
 }

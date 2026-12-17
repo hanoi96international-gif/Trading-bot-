@@ -63,6 +63,12 @@ export class SolanaMock {
     this.accounts.set(mint, { lamports: 1_461_600n, owner: program, data: mintData(decimals) });
   }
 
+  /** An account as it is on mainnet (a pool, a position, a tick array, a mint with its decimals). */
+  setAccount(address: string, account: { lamports: bigint; owner: string; data: Uint8Array }, decimals?: number): void {
+    this.accounts.set(address, { lamports: account.lamports, owner: account.owner, data: account.data.slice() });
+    if (decimals !== undefined) this.decimals.set(address, decimals);
+  }
+
   setLamports(address: string, lamports: bigint): void {
     const account = this.accounts.get(address);
     if (account) account.lamports = lamports;

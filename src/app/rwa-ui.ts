@@ -39,6 +39,8 @@ export interface EtfViewHooks {
   buy(token: RwaToken, market: RwaMarketRow): void;
   /** Opens the tab Swap at "Solana" with this token (its mint) as the target. */
   buySolana(token: RwaToken, mint: string): void;
+  /** Pools of this token on Orca and Raydium, to open a position there. */
+  solanaPools(token: RwaToken, mint: string): void;
   /** Opens the pool finder searching for this token. */
   showPools(token: RwaToken, market: RwaMarketRow): void;
   /** A page in the phone's browser. */
@@ -372,6 +374,16 @@ export class EtfView {
           onclick: () => this.hooks.buySolana(token, solana.address),
         },
         'Auf Solana kaufen',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'small-button etf-solana-pools',
+          'aria-label': `Pools mit ${token.symbol} auf Solana`,
+          onclick: () => this.hooks.solanaPools(token, solana.address),
+        },
+        'Pools auf Solana',
       ),
     );
   }

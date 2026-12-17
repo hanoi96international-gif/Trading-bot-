@@ -2,7 +2,7 @@
 // values across the app's redraws; the quote is shown in full and confirmed (fingerprint or PIN with the app lock)
 // before anything is sent, and a transfer under way is followed until it arrived.
 import { chainInfo, chainLabel, explorerOf } from '../chains.ts';
-import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, plainAmount } from './bridge.ts';
+import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, destinationNote, plainAmount } from './bridge.ts';
 import { type Child, append, clock, h, money, relative } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { icon } from './icons.ts';
@@ -364,6 +364,8 @@ export class BridgeView {
         this.bump();
       }
     });
+    // the line under "Nach" names the receiving wallet: redraw once the field is left
+    recipient.addEventListener('change', () => this.bump());
     const slippage = h(
       'select',
       { 'aria-label': 'Slippage' },
@@ -375,6 +377,13 @@ export class BridgeView {
     });
 
     const searchBox = this.searchBox(form.toChain);
+    const destination = destinationNote({
+      fromChain: form.fromChain,
+      toChain: form.toChain,
+      recipient: form.recipient,
+      evmAddress: this.hooks.bridge.evmAddress,
+      solanaAddress: this.hooks.bridge.solanaSide?.address,
+    });
     const quote = h(
       'button',
       { type: 'button', class: 'primary wide', disabled: this.quoting || this.hooks.busy() },
@@ -412,6 +421,7 @@ export class BridgeView {
         ),
         h('div', { class: 'bridge-pickers' }, chainBadge(this.chain(form.toChain)), toChainSelect, tokenAvatar(toToken.symbol, form.toChain, tokenAddress(toToken), toToken.logoUrl, false), toTokenSelect),
         searchBox,
+        destination ? h('p', { class: `small bridge-destination ${destination.warn ? 'warning' : 'muted'}` }, destination.text) : null,
       ),
       h('details', { class: 'bridge-more' }, h('summary', {}, 'Empfänger und Slippage'), h('label', { class: 'field' }, h('span', {}, 'Empfänger'), recipient), h('label', { class: 'field' }, h('span', {}, 'Höchste Slippage'), slippage)),
       this.message ? h('p', { class: 'error small' }, this.message) : null,

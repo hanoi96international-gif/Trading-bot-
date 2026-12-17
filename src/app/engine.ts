@@ -4,11 +4,13 @@
 import { Contract, type JsonRpcApiProvider, Wallet, ZeroAddress, formatEther, getAddress, parseEther } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
-import { type DexId, dexInfo, isDexId } from '../dexes.ts';
+import { BOT_DEX_IDS, type DexId, dexInfo, isDexId } from '../dexes.ts';
 import { Chain, SendLock, describeError } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { type Config, ConfigError } from '../config.ts';
 import { isInRange } from '../math.ts';
+import { MULTICALL3 } from '../multicall.ts';
+import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
@@ -214,6 +216,8 @@ export interface FoundPosition {
   id: string;
   pair: string;
   inRange: boolean;
+  /** In a gauge of Aero or up. (the gauge holds the NFT). */
+  staked?: boolean;
 }
 
 /** Connection to one chain. Created on first use, connected when a check needs it. */
@@ -255,6 +259,8 @@ export interface PositionPayout extends Payout {
 export class Engine {
   private readonly connections = new Map<string, Connection>();
   private readonly slots = new Map<string, Slot>();
+  /** Pools of the gauge factories, for the search of staked positions (a factory only adds pools). */
+  private readonly poolLists: PoolListMemory = new Map();
   /** Problem with the own RPC URL of version 1 whose chain is not known yet. */
   private legacyError?: string;
   private lastCycleAt?: number;
@@ -819,9 +825,9 @@ export class Engine {
   }
 
   /**
-   * Positions of the wallet with liquidity that are not staked (staked ones belong to the gauge), on all chains.
-   * `failed`: chains that could not be asked. `partial`: chains where not all were found (Uniswap V4: only the
-   * recent blocks can be searched, older positions go by number).
+   * Positions of the wallet with liquidity on all chains of one DEX: those in the wallet and, for Aero and up., those
+   * staked in a gauge. `failed`: chains that could not be asked. `partial`: chains where not all were found (Uniswap
+   * V4: only the recent blocks can be searched, older positions go by number).
    */
   async findPositions(dex: DexId = 'aero'): Promise<{ found: FoundPosition[]; failed: string[]; partial: string[] }> {
     const found: FoundPosition[] = [];
@@ -840,6 +846,24 @@ export class Engine {
       if (!result.value.complete) partial.push(label);
     });
     return { found, failed, partial };
+  }
+
+  /**
+   * All positions of the wallet the bot can manage, on every DEX and chain (also staked ones) that the app does not
+   * manage yet: a new installation (the web app next to the Android app) finds them itself. One DEX after the other,
+   * its chains at once.
+   */
+  async findAllPositions(): Promise<{ found: FoundPosition[]; failed: string[]; partial: string[] }> {
+    const found: FoundPosition[] = [];
+    const failed = new Set<string>();
+    const partial = new Set<string>();
+    for (const dex of BOT_DEX_IDS) {
+      const result = await this.findPositions(dex);
+      found.push(...result.found);
+      for (const label of result.failed) failed.add(label);
+      for (const label of result.partial) partial.add(label);
+    }
+    return { found, failed: [...failed], partial: [...partial] };
   }
 
   private async findOn(chainId: string, dex: DexId): Promise<{ found: FoundPosition[]; complete: boolean }> {
@@ -901,16 +925,22 @@ export class Engine {
     const npm = new Contract(npmAddress, adapter.positionManagerAbi, provider);
     const [balance, factoryAddress] = await Promise.all([npm.balanceOf(this.address), factoryOf(adapter, npmAddress, provider)]);
     const count = Number(balance);
-    if (!count) return { found: [], complete: true };
     const factory = new Contract(getAddress(factoryAddress), adapter.factoryAbi, provider);
     // every rebalance leaves an empty NFT behind: the newest 100 (they are appended at the end), newest first
     const indexes = Array.from({ length: Math.min(count, 100) }, (_, i) => count - 1 - i);
-    const ids = (await Promise.all(indexes.map((index) => npm.tokenOfOwnerByIndex(this.address, index)))) as bigint[];
-    const open = ids.filter((tokenId) => !this.manages(chainId, tokenId.toString(), dex));
-    const positions = await Promise.all(open.map((tokenId) => npm.positions(tokenId)));
-    const live = open.flatMap((tokenId, i) => (positions[i].liquidity === 0n ? [] : [{ tokenId, position: positions[i] }]));
+    const [ids, staked] = await Promise.all([
+      Promise.all(indexes.map((index) => npm.tokenOfOwnerByIndex(this.address, index))) as Promise<bigint[]>,
+      // Aero and up.: a staked position's NFT lies in the gauge, every gauge lists its depositors' ids
+      adapter.gauges
+        ? stakedPositions((data) => provider.call({ to: MULTICALL3, data }), getAddress(factoryAddress), this.address, this.poolLists)
+        : Promise.resolve([]),
+    ]);
+    const entries = [...ids.map((tokenId) => ({ tokenId, staked: false })), ...staked.map(({ tokenId }) => ({ tokenId, staked: true }))];
+    const open = entries.filter(({ tokenId }) => !this.manages(chainId, tokenId.toString(), dex));
+    const positions = await Promise.all(open.map(({ tokenId }) => npm.positions(tokenId)));
+    const live = open.flatMap((entry, i) => (positions[i].liquidity === 0n ? [] : [{ ...entry, position: positions[i] }]));
     const found = await Promise.all(
-      live.map(async ({ tokenId, position }): Promise<FoundPosition | undefined> => {
+      live.map(async ({ tokenId, staked: inGauge, position }): Promise<FoundPosition | undefined> => {
         const poolAddress = await adapter.poolOf(factory, position.token0, position.token1, adapter.positionKey(position));
         // a pool the bot does not know (Algebra Integral: its own deployer) is not for the bot
         if (poolAddress === ZeroAddress) return undefined;
@@ -926,6 +956,7 @@ export class Engine {
           id: tokenId.toString(),
           pair: `${symbol0}/${symbol1}`,
           inRange: isInRange(Number(slot0.tick), Number(position.tickLower), Number(position.tickUpper)),
+          ...(inGauge ? { staked: true } : {}),
         };
       }),
     );

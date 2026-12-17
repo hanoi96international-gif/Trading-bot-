@@ -15,6 +15,9 @@ import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
 import type { SolanaSide } from './bridge.ts';
 import type { Requester } from './relay.ts';
+import type { KeyValueStorage } from './platform.ts';
+import { SolanaPositions } from './solana-positions.ts';
+import { SolanaPositionsView } from './solana-positions-ui.ts';
 import { SOURCE_NAMES, type SolanaSwapPlan, SolanaTrader } from './solana-swap.ts';
 import {
   type SolanaBalances,
@@ -27,7 +30,16 @@ import {
 } from './solana-wallet.ts';
 
 export const SOLSCAN = 'https://solscan.io';
+
+/** An NFT (a position of Orca or Raydium and the like: one unit, no decimals, no price): not a token to send or swap. */
+export function isNft(holding: SolanaHolding): boolean {
+  return holding.mint !== NATIVE_SOL && holding.decimals === 0 && holding.amount === 1n && holding.usd === undefined;
+}
+
 const BALANCES_MAX_AGE_MS = 60_000;
+/** Mark of the automatic search for positions per Solana wallet ("done:<time>" or "try:<n>"). */
+const POSITION_SEARCH_KEY = 'solanaPositionSearch';
+const AUTO_SEARCH_TRIES = 3;
 /** A plan older than this is asked for again before it is sent. */
 const PLAN_MAX_AGE_MS = 30_000;
 /** SOL that "Max" leaves for fees and new token accounts. */
@@ -37,6 +49,8 @@ const SLIPPAGES = [10, 50, 100, 300];
 export interface SolanaViewHooks {
   requester: Requester | undefined;
   post: PostFn;
+  /** The app's storage (the Solana positions live here). */
+  storage: KeyValueStorage;
   /** The Solana key from the vault (Phantom's format) or undefined. */
   loadSecret(): string | undefined;
   /** Stores (undefined: removes) the Solana key in the vault next to the EVM key; throws if that fails. */
@@ -123,11 +137,51 @@ export class SolanaView {
   /** A token chosen in a search or from the ETF tab (kept in the list of targets). */
   private extra?: Choice;
   private swapElement?: { key: string; element: HTMLElement };
+  /** Positions on Orca and Raydium, with the bot that rebalances them. */
+  readonly positions: SolanaPositions;
+  private readonly positionsView: SolanaPositionsView;
 
   constructor(private readonly hooks: SolanaViewHooks) {
     this.rpc = new SolanaRpc(hooks.post);
     this.tokens = new SolanaTokens(hooks.requester);
+    this.positions = new SolanaPositions({
+      storage: hooks.storage,
+      requester: hooks.requester,
+      log: (level, text, label) => {
+        hooks.log.push(level, undefined, text, label);
+        hooks.log.flush();
+      },
+      changed: () => hooks.changed(),
+    });
+    this.positionsView = new SolanaPositionsView({
+      positions: this.positions,
+      holdings: () => this.balances?.holdings ?? [],
+      hasWallet: () => this.wallet !== undefined,
+      setupWallet: () => this.setupDialog(),
+      toast: (text, error) => hooks.toast(text, error),
+      openDialog: (title, content, action, onAction, onClose) => hooks.openDialog(title, content, action, onAction, onClose),
+      runTrade: (title, run) => hooks.runTrade(title, run),
+      openUrl: (url) => hooks.openUrl(url),
+      reloadBalances: () => this.reload(),
+      errorText: (error) => hooks.errorText(error),
+    });
     this.reloadKey();
+  }
+
+  /** The section "Solana-Positionen" of the tab Positionen. */
+  positionsSection(): HTMLElement | null {
+    return this.positionsView.section();
+  }
+
+  /** Pools of a token on Orca and Raydium to open a position in (ETF tab). */
+  poolsDialog(mint: string, symbol: string): void {
+    if (this.wallet && !this.balances) this.refresh(0);
+    this.positionsView.poolsDialog(mint, symbol);
+  }
+
+  /** The bot's round for the Solana positions (after each check of the EVM positions). */
+  async runPositions(): Promise<void> {
+    if (this.wallet) await this.positions.run();
   }
 
   private bump(): void {
@@ -165,6 +219,39 @@ export class SolanaView {
       this.balances = undefined;
       this.plan = undefined;
     }
+    this.positions.attach(this.wallet, this.trader);
+    if (this.wallet && this.wallet.address !== old) setTimeout(() => this.autoFindPositions(), 0);
+  }
+
+  /**
+   * Once per Solana wallet (a new installation, positions opened in Phantom): its positions of Orca and Raydium come
+   * into the app in "Nur beobachten". A node of the web app lists no token accounts: after a few tries the app stops
+   * (adding by address stays).
+   */
+  private autoFindPositions(): void {
+    const wallet = this.wallet;
+    if (!wallet || this.positions.list.length) return;
+    const key = `${POSITION_SEARCH_KEY}:${wallet.address}`;
+    const mark = this.hooks.storage.get(key);
+    const tries = mark?.startsWith('try:') ? Number(mark.slice(4)) || 0 : 0;
+    if ((mark && !mark.startsWith('try:')) || tries >= AUTO_SEARCH_TRIES) return;
+    void this.positions.discover().then(
+      async (found) => {
+        const added: string[] = [];
+        for (const entry of found) {
+          try {
+            added.push(this.positions.label(await this.positions.add(entry)));
+          } catch {
+            // the NFT is no longer in this wallet
+          }
+        }
+        this.hooks.storage.set(key, `done:${Date.now()}`);
+        if (added.length) {
+          this.hooks.toast(`${added.length === 1 ? '1 Solana-Position' : `${added.length} Solana-Positionen`} gefunden und hinzugefügt (Modus „Nur beobachten“): ${added.join(', ')}.`);
+        }
+      },
+      () => this.hooks.storage.set(key, `try:${tries + 1}`),
+    );
   }
 
   get address(): string | undefined {
@@ -182,9 +269,10 @@ export class SolanaView {
     this.refresh(0);
   }
 
-  /** Dollar value of the Solana wallet (undefined: no wallet or not read yet). */
+  /** Dollar value of the Solana wallet with its positions (undefined: no wallet or not read yet). */
   totalUsd(): number | undefined {
-    return this.wallet ? this.balances?.totalUsd : undefined;
+    if (!this.wallet || !this.balances) return undefined;
+    return this.balances.totalUsd + this.positions.totalUsd();
   }
 
   holdings(): SolanaHolding[] {
@@ -215,7 +303,7 @@ export class SolanaView {
   }
 
   signature(): unknown[] {
-    return [this.version, this.wallet?.address, this.balances?.updatedAt, this.loading];
+    return [this.version, this.wallet?.address, this.balances?.updatedAt, this.loading, ...this.positions.signature()];
   }
 
   // ------------------------------------------------------------------ overview card
@@ -241,8 +329,10 @@ export class SolanaView {
     const quick = (name: Parameters<typeof icon>[0], label: string, onclick: () => void) =>
       h('button', { type: 'button', class: 'quick', onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     const rows = h('ul', { class: 'wallet-tokens solana-tokens' });
+    const nfts = (balances?.holdings ?? []).filter(isNft).length;
+    const inPositions = this.positions.totalUsd();
     for (const holding of balances?.holdings ?? []) {
-      if (holding.mint !== NATIVE_SOL && holding.amount === 0n) continue;
+      if ((holding.mint !== NATIVE_SOL && holding.amount === 0n) || isNft(holding)) continue;
       rows.appendChild(
         h(
           'li',
@@ -293,6 +383,15 @@ export class SolanaView {
       ),
       this.loadError ? h('p', { class: 'small warning' }, `Solana nicht erreichbar: ${this.loadError}`) : null,
       rows,
+      inPositions > 0 || nfts
+        ? h(
+            'p',
+            { class: 'small muted solana-nfts' },
+            inPositions > 0 ? `In Positionen: ${money(inPositions)}` : '',
+            inPositions > 0 && nfts ? ' · ' : '',
+            nfts ? `${nfts} ${nfts === 1 ? 'NFT' : 'NFTs'} (Positionen stehen im Reiter Positionen)` : '',
+          )
+        : null,
       h(
         'details',
         { class: 'solana-more' },
@@ -423,7 +522,7 @@ export class SolanaView {
   private sendDialog(): void {
     const wallet = this.wallet;
     if (!wallet) return;
-    const holdings = (this.balances?.holdings ?? []).filter((holding) => holding.amount > 0n);
+    const holdings = (this.balances?.holdings ?? []).filter((holding) => holding.amount > 0n && !isNft(holding));
     if (!holdings.length) {
       this.hooks.toast(this.balances ? 'Kein Guthaben auf Solana.' : 'Guthaben wird noch gelesen …', true);
       this.refresh(0);
@@ -527,8 +626,11 @@ export class SolanaView {
     this.hooks.openDialog(
       'Solana-Wallet entfernen?',
       [
-        h('p', {}, `Die App vergisst den Schlüssel von ${shortAddress(address)}.`),
+        h('p', {}, `Die App vergisst den Schlüssel von ${shortAddress(address)}${this.positions.list.length ? ' und ihre Solana-Positionen (auf der Chain bleiben sie, wie sie sind)' : ''}.`),
         h('p', { class: 'small warning' }, 'Das Geld bleibt auf der Adresse. Ohne gesicherten Schlüssel oder Seed-Phrase kommst du danach nicht mehr heran.'),
+        this.positions.busy()
+          ? h('p', { class: 'small warning' }, 'Achtung: Gerade läuft ein Rebalance oder Compound auf Solana. Was schon abgezogen ist, bleibt dann in der Wallet.')
+          : null,
       ],
       'Entfernen',
       () => {
@@ -540,6 +642,7 @@ export class SolanaView {
             this.hooks.toast(this.hooks.errorText(error), true);
             return;
           }
+          this.positions.clear();
           this.reloadKey();
           this.hooks.log.push('info', undefined, `Solana-Wallet ${address} entfernt.`);
           this.hooks.toast('Solana-Wallet entfernt.');
@@ -593,7 +696,7 @@ export class SolanaView {
         h('button', { type: 'button', class: 'primary', onclick: () => this.setupDialog() }, 'Solana-Wallet einrichten'),
       );
     }
-    const holdings = (this.balances?.holdings ?? []).filter((holding) => holding.amount > 0n || holding.mint === NATIVE_SOL);
+    const holdings = (this.balances?.holdings ?? []).filter((holding) => (holding.amount > 0n || holding.mint === NATIVE_SOL) && !isNft(holding));
     const from = holdings.find((holding) => holding.mint === this.form.from) ?? holdings[0];
     if (from && from.mint !== this.form.from) this.form.from = from.mint;
     const fromSelect = h(

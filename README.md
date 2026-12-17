@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0) und **Ramses V3** (ab 1.21.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0) und **Ramses V3** (ab 1.21.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -23,6 +23,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
+| Solana-Positionen auf Orca und Raydium: anzeigen, anlegen, rebalancen, Compound | ja (ab 1.22.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
 | Bots: Sparplan, Kurs-Orders, Gas-Wächter, Zins-Optimierer, Ernte-Bot (Merkl) | ja (ab 1.15.0) | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
@@ -297,9 +298,12 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
 Positionen, die du im Browser der App anlegst, kommen von selbst (siehe oben). Ältere Positionen oder solche,
 die du mit MetaMask angelegt hast, fügst du unter **„Vorhandene Position hinzufügen“** hinzu: Netzwerk wählen,
 die Nummer eintragen (sie steht auf aero.xyz bei der Position, z. B. `#12345`) und „Hinzufügen“. Danach
-fragt die App wie oben, wie der Bot sie verwalten soll. Ungestakte Positionen findet auch „Ungestakte
-Positionen der Wallet auf allen Chains suchen“. Du kannst beliebig viele Positionen hinzufügen, auch auf
-verschiedenen Chains. Jede hat einen eigenen **Modus**:
+fragt die App wie oben, wie der Bot sie verwalten soll. Alle Positionen der Wallet findet **„Positionen der Wallet
+suchen (alle DEXe, auch gestakte)“**; ab 1.22.0 auch die in einem Gauge von Aero oder up. gestakten (deren NFT liegt
+im Gauge, nicht im Wallet). **Auf einem neuen Gerät** ohne Positionen (eine neue Installation, die Web-App auf dem
+iPhone neben der Android-App) sucht die App ab 1.22.0 beim ersten Start von selbst und übernimmt alles im Modus „Nur
+beobachten“; antwortet eine Chain nicht, sucht sie bei den nächsten Starts noch einmal (höchstens dreimal). Du kannst
+beliebig viele Positionen hinzufügen, auch auf verschiedenen Chains. Jede hat einen eigenen **Modus**:
 
 - **Aus:** Der Bot lässt sie in Ruhe.
 - **Nur beobachten:** Der Bot prüft und schreibt ins Protokoll, was er tun würde, sendet aber nichts.
@@ -1102,9 +1106,55 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
 - **ETF auf Solana kaufen:** Im Reiter „Pools“ → „ETF“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
   Solana kaufen“**; er öffnet den Tausch mit dem Token als Ziel.
 
-Noch nicht dabei: Positionen auf Orca, Raydium oder Meteora für den Bot, NFTs, Staking von SOL. Gelesen wird über
+Positionen auf Orca und Raydium: siehe nächsten Abschnitt (ab 1.22.0). Noch nicht dabei: Meteora, Staking von SOL.
+Die NFTs der Positionen stehen nicht in der Token-Liste der Karte (ab 1.22.0); sie zeigt „In Positionen“. Gelesen wird über
 solana-rpc.publicnode.com (in der Android-App als Ausweich auch api.mainnet-beta.solana.com, das Anfragen aus dem
 Browser ablehnt); Namen, Preise und Logos kommen von Jupiter. Die Web-App für das iPhone kann dasselbe.
+
+### Solana-Positionen: Orca und Raydium (ab 1.22.0)
+
+Positionen mit konzentrierter Liquidität auf Solana, in den Pools von **Orca** (Whirlpools) und **Raydium** (CLMM).
+Dort liegt ein großer Teil der Liquidität der xStocks: QQQx/USDC bei Raydium mit rund 2,3 Mio. $, GLDx und SPYx bei
+Orca. Sie stehen im Reiter „Positionen“ unter **„Solana-Positionen“** mit Wert, Range, Beträgen und den offenen
+Gebühren und Rewards.
+
+- **Anlegen:** Reiter „Pools“ → „ETF“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
+  Pools des Tokens (ab 1.000 $ Liquidität, die größten zuerst, mit Gebühr, TVL und APR der letzten 24 Stunden). Bei
+  einem Pool **„Anlegen“**: Token der Wallet und Betrag, Range um den Preis (±1 bis ±20 %, Standard ±5 %) und
+  wahlweise „Automatisch rebalancen und Erträge einzahlen“. Der Bot tauscht den passenden Teil in den anderen Token
+  (über Jupiter, Raydium oder Relay wie beim Tauschen), legt die Position an und zahlt ein. Kosten: Gebühren und die
+  Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück); fehlt bei Raydium ein Tick-Array für die Range,
+  kostet es einmalig etwa 0,027 SOL (bleibt im Pool).
+- **Vorhandene Positionen:** Beim ersten Start mit einer Solana-Wallet sucht die App in ihr die Positionen von Orca
+  und Raydium (deren NFTs) und übernimmt sie im Modus „Nur beobachten“. Später: **„Positionen der Solana-Wallet
+  suchen“**, oder die Adresse der Position bzw. ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der
+  Position) und **„Hinzufügen“**. In der Web-App liefert der Solana-Knoten die Token-Konten nicht; dort geht es nur
+  über die Adresse.
+- **Modus:** „Nur beobachten“ (Standard) oder **„Automatisch“** (mit Rückfrage; nur auf einem Gerät einschalten).
+  Automatisch rebalanced der Bot, wenn der Preis 10 Minuten außerhalb der Range liegt: Er zieht alles ab (mit
+  Gebühren und Rewards), tauscht ins Verhältnis einer neuen Range um den Preis (Breite wie unter „Range“
+  eingestellt) und zahlt wieder ein. Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
+  verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Alle 12, 24 oder 72 Stunden (oder
+  nie) zahlt er die Erträge wieder ein (Compound, ab 1 $). Rewards in anderen Token als denen des Paars bleiben im
+  Wallet.
+- **Knöpfe an der Karte:** „Abholen“ (Gebühren und Rewards ins Wallet), „Rebalance“ (sofort, auch in „Nur
+  beobachten“), „Auflösen“ (alles abziehen und die Position schließen; Token und Miete kommen ins Wallet), dazu „Auf
+  Orca“ bzw. „Auf Raydium“, „Solscan“ und „Entfernen“ (nur aus der App).
+- **Geprüft vor dem Signieren:** Jede Transaktion ruft nur Orca bzw. Raydium, Token, Token-2022, Token-Konten,
+  System, Compute-Budget und Memo auf, und die App simuliert sie vorher: Die Konten der Wallet bleiben ihre, und es
+  geht höchstens ab, was der Schritt braucht (dazu Gebühren und Miete, zusammen höchstens 0,1 SOL). Beim Abziehen
+  gelten Mindestbeträge (was bei ±0,5 % Preis herauskäme), beim Einzahlen Höchstbeträge. Token mit einem Programm
+  im Transfer-Hook oder mit einer Transfergebühr nimmt die App nicht (die xStocks haben den Hook ohne Programm).
+- **Abstürze:** Jeder Schritt (Abziehen, Tauschen, Einzahlen) wird vor dem Senden gespeichert. Nach einem Neustart
+  prüft die App an der Chain, ob die letzte Transaktion angekommen ist, und macht dort weiter, ohne etwas doppelt zu
+  senden. Scheitert ein Schritt, versucht sie es nach 5, 15, 30 und 60 Minuten wieder. „Abbrechen“ an der Karte
+  beendet einen laufenden Vorgang; was schon abgezogen ist, liegt dann im Wallet.
+- Der Bot prüft die Solana-Positionen nach jeder Prüfung der Positionen auf den EVM-Chains: auf Android im
+  Hintergrund, in der Web-App nur, solange sie offen ist. „Wallet entfernen“ und „Solana-Wallet entfernen“ nehmen
+  sie aus der App (auf der Chain bleiben sie).
+
+Noch nicht dabei: Meteora (DLMM, Bins statt Ticks), Erhöhen und Verringern einzelner Solana-Positionen, Tausch der
+Rewards in die Token des Paars.
 
 ### Bridge (Reiter „Swap“ → „Bridge“, ab 1.8.0)
 
@@ -1123,6 +1173,11 @@ Auswahl.
   geht das Geld an die Solana-Wallet der App (oder an eine andere Solana-Adresse als Empfänger); von Solana sendet die
   App mit ihrer Solana-Wallet und lässt 0,01 SOL für Gebühren und neue Konten übrig. Die Transaktion von Relay auf
   Solana prüft und simuliert die App wie einen Tausch (siehe „Solana“).
+- **Wohin das Geld geht (ab 1.22.0):** Solana hat eine eigene Adresse; die der EVM-Wallet (0x…) gilt auf allen
+  EVM-Chains. Nach Solana sendet die App von der EVM-Adresse an Relay und nennt als Empfänger die Solana-Adresse der
+  App, Relay zahlt dort aus; zurück sendet sie mit dem Solana-Schlüssel an die EVM-Adresse. Unter dem Formular steht
+  das Ziel („Geht an deine Solana-Wallet … (Solana hat eine eigene Adresse)“ bzw. „Geht an deine Wallet 0x…“), eine
+  andere Adresse unter „Empfänger und Slippage“ steht gelb da, und die Bestätigung nennt die ganze Adresse.
 - **Geprüft vor dem Signieren:** Token, Chains, Betrag und Empfänger wie eingegeben; nur Transaktionen von dieser
   Wallet auf der Start-Chain; eine Freigabe nur für den Token, höchstens für den Betrag und nur für den Vertrag, an
   den die Einzahlung geht; nicht mehr ETH als eingegeben. Signaturen ohne Transaktion lehnt die App ab.
@@ -1349,6 +1404,9 @@ Face ID bzw. das Passwort braucht die App beim Öffnen, nach der eingestellten Z
   Wer in dieses Repository schreiben kann, kann die Web-App ändern.
 - Dienste, die keine Anfragen aus dem Browser zulassen, fehlen in der Web-App; das Tauschen nimmt dann die direkten
   Pools.
+- **Positionen (ab 1.22.0):** Beim ersten Start ohne Positionen sucht die App alle Positionen der Wallet auf allen
+  DEXen und Chains, auch die gestakten, und übernimmt sie im Modus „Nur beobachten“ (bis 1.21.1 kamen sie nur von
+  Hand dazu, gestakte gar nicht). Solana-Positionen fügst du in der Web-App über ihre Adresse hinzu.
 
 Positionen, Einstellungen und Protokoll liegen nur auf dem Gerät (IndexedDB von Safari). Eine Wallet, die schon in
 der Android-App läuft, kannst du zusätzlich auf dem iPhone eintragen. Lass aber nicht beide Bots dieselben
@@ -1565,6 +1623,23 @@ Solana (ab 1.21.0), ohne `@solana/web3.js` (nur `@noble/curves` und `@noble/hash
   echten Antworten von Jupiter, Raydium und Relay in `test/fixtures/`). Im App-Test spielt `e2e/solana-mock.ts`
   (`SolanaMock`) eine Solana-Chain im Speicher nach: Guthaben, Token-Konten, Simulation, Senden mit Prüfung der
   Unterschrift und ein Tausch-Programm unter der Adresse von Jupiter.
+
+Solana-Positionen (ab 1.22.0): `src/solana/clmm-math.ts` (Q64.64, Ticks, Liquidität und Beträge wie die Programme),
+`layout.ts` (Anchor-Konten und Instruktionen), `whirlpool.ts` und `raydium-clmm.ts` (Pools, Positionen, Tick-Arrays,
+PDAs, Instruktionen), `clmm.ts` (`pendingEarnings`), `clmm-plan.ts` (Abholen, Abziehen, Anlegen, bei Orca Verschieben
+über `reset_position_range`, Einzahlen; `rangeAround`, `swapForRange`, `depositAmounts`). `src/app/solana-positions.ts`
+(`SolanaPositions`: Lesen, Suchen, Knöpfe und der Bot als Ablauf withdraw → swap → deposit; jeder Schritt im `job`
+gespeichert, die Transaktion vor dem Senden in `job.pending`; `checkOwnSimulation`), `src/app/solana-positions-ui.ts`
+(Karten, Dialoge), Speicher `solanaPositions`. Tests: `test/solana-positions.test.ts` (echte Konten eines Orca- und
+eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
+Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
+an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Positionen der Wallet finden (ab 1.22.0): `Engine.findAllPositions` sucht auf allen Chains und DEXen; gestakte
+Positionen von Aero und up. über `src/staked-positions.ts` (alle Pools der Factory → `gauge()` → `stakedValues(owner)`,
+über Multicall3; die Liste der Pools bleibt im Speicher). `autoFindPositions` in `ui.ts` (Marke
+`positionSearch:<adresse>`: `done:<zeit>` oder `try:<n>`, höchstens 3 Versuche) und in `solana-ui.ts`
+(`solanaPositionSearch:<adresse>`).
 
 Ramses V3 (ab 1.21.0): `RAMSES_V3_ADAPTER` in `src/dex-adapter.ts` ist der von Pharaoh ohne PHAR-Rewards und mit
 eigenem Quoter. `src/swap-quoter.ts` legt den Code von `scripts/quoter/SwapQuoter.sol` (solc 0.7.6,

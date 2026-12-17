@@ -49,6 +49,7 @@ export const API_HOSTS = new Set([
   'lite-api.jup.ag',
   'transaction-v1.raydium.io',
   'api-v3.raydium.io',
+  'api.orca.so',
 ]);
 const YIELDS_URL = 'https://yields.llama.fi/pools';
 

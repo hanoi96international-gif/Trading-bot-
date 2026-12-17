@@ -173,6 +173,18 @@ export function signTransaction(transaction: ParsedTransaction, pair: SolanaKeyp
   return serializeTransaction(signatures, transaction.messageBytes);
 }
 
+/**
+ * Adds the signature of `pair` (a second signer the app made itself, e.g. the mint of a new position NFT) and leaves
+ * the others as they are; the wallet signs last with `signTransaction`.
+ */
+export function addSignature(transaction: ParsedTransaction, pair: SolanaKeypair): ParsedTransaction {
+  const { message } = transaction;
+  const index = message.staticKeys.slice(0, message.numRequiredSignatures).indexOf(pair.address);
+  if (index < 0) throw new SolanaFormatError('Dieser Schlüssel muss die Transaktion nicht unterschreiben.');
+  const signatures = transaction.signatures.map((signature, i) => (i === index ? signBytes(pair, transaction.messageBytes) : signature));
+  return parseTransaction(serializeTransaction(signatures, transaction.messageBytes));
+}
+
 /** First signature, which is the id of the transaction (base58). */
 export function transactionId(signed: Uint8Array): string {
   return encodeBase58(parseTransaction(signed).signatures[0]);

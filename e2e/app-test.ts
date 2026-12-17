@@ -24,9 +24,10 @@ import {
 } from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 import { unpackKeys } from '../src/app/vault-secret.ts';
-import { encodeBase64 } from '../src/solana/base.ts';
+import { decodeBase64, encodeBase64 } from '../src/solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic } from '../src/solana/keys.ts';
 import {
+  TOKEN_2022_PROGRAM,
   TOKEN_PROGRAM,
   USDC_MINT,
   WSOL_MINT,
@@ -37,6 +38,7 @@ import {
 } from '../src/solana/programs.ts';
 import { SOLANA_RPCS } from '../src/solana/rpc.ts';
 import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
+import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -256,12 +258,15 @@ const contracts = JSON.stringify({
 });
 
 /** Stand-in for the Java side (NativeBridge.java); runs in the page before the app. */
-function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string; finderTokensJson: string }): void {
+function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contractsJson: string; finderTokensJson: string; searchedKey: string }): void {
   const w = window as any;
   const store: Record<string, string> = JSON.parse(localStorage.getItem('__fake') ?? '{}');
   const save = () => localStorage.setItem('__fake', JSON.stringify(store));
   if (!store.vertraege) {
     store.vertraege = contractsJson;
+    // the search for the wallet's positions ran on this device before: the test adds them one by one (the scenario
+    // "Neues Gerät" at the end removes this mark)
+    store[searchedKey] = 'vorher';
     save();
     // CycleWatch.java started the page again because a check hung: the new page writes it into its log
     w.__restartNote = 'Der Prüflauf kam seit 7 min nicht weiter';
@@ -491,6 +496,8 @@ const SOL_PAIR = solanaFromMnemonic(Mnemonic.fromPhrase(SEED), 2);
 const SOL_PRICE = 150;
 /** PAX Gold on Solana (the ETF tab buys it there). */
 const PAXG_SOL = '5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW';
+/** Gold xStock on Solana: its pool with USDC on Orca and a position in it are real accounts of mainnet (fixtures). */
+const GLDX_SOL = 'Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re';
 const solana = new SolanaMock();
 solana.addMint(USDC_MINT, 6);
 solana.addMint(WSOL_MINT, 9);
@@ -557,6 +564,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         { id: WSOL_MINT, symbol: 'SOL', name: 'Wrapped SOL', decimals: 9, tokenProgram: TOKEN_PROGRAM, usdPrice: SOL_PRICE, isVerified: true },
         { id: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 1, isVerified: true },
         { id: PAXG_SOL, symbol: 'PAXG', name: 'Paxos Gold', decimals: 8, tokenProgram: TOKEN_PROGRAM, usdPrice: 3600, isVerified: true },
+        { id: GLDX_SOL, symbol: 'GLDx', name: 'Gold xStock', decimals: 8, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 336, isVerified: true },
       ].filter((token) => terms.some((term) => term === token.id.toLowerCase() || term === token.symbol.toLowerCase()));
       return { status: 200, body: JSON.stringify(list) };
     }
@@ -606,6 +614,15 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       return { status: 200, body: JSON.stringify({ swapTransaction: encodeBase64(unsignedTransaction(message)), lastValidBlockHeight: blockhash.lastValidBlockHeight }) };
     }
     return { status: 404, body: '{"error":"not found"}' };
+  }
+  if (url.startsWith('https://api-v3.raydium.io/pools/info/mint')) {
+    // Raydium has no concentrated pool of GLDx (the catalog lists only Orca)
+    return { status: 200, body: JSON.stringify({ id: 'test', success: true, data: { count: 0, data: [], hasNextPage: false } }) };
+  }
+  if (url.startsWith('https://api.orca.so/v2/solana/pools')) {
+    // Orca's real answer for GLDx (17.12.2026, the two largest pools)
+    const token = new URL(url).searchParams.get('token');
+    return { status: 200, body: token === GLDX_SOL ? fixture('orca-pools-gldx.json') : JSON.stringify({ data: [], meta: { cursor: { previous: null, next: null } } }) };
   }
   if (url.startsWith('https://transaction-v1.raydium.io/')) {
     // Raydium's router has no way for this pair (the app shows it among the failed sources)
@@ -693,6 +710,7 @@ await context.addInitScript('window.__name = (target) => target;');
 await context.addInitScript(fakeNative, {
   contractsJson: contracts,
   finderTokensJson: JSON.stringify([await d.weth.getAddress(), await d.usdc.getAddress()]),
+  searchedKey: `positionSearch:${bot.address.toLowerCase()}`,
 });
 
 const page = await context.newPage();
@@ -2458,7 +2476,7 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
 
   // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
-  await etfs.first().getByRole('button', { name: 'Pools mit PAXG' }).click();
+  await etfs.first().getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
   await page.getByRole('heading', { name: 'Pool-Finder' }).waitFor();
   assert.equal(await page.getByLabel('Pools suchen').inputValue(), PAXG_ETH);
   const goldPool = page.locator('ol.pool-list > li.pool', { hasText: 'PAXG/XAUt' });
@@ -2559,8 +2577,102 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.equal(await swap.getByLabel('Zu').inputValue(), PAXG_SOL, 'PAXG auf Solana als Ziel');
   ok('ETF auf Solana kaufen: der Swap öffnet sich im Modus Solana mit dem Token als Ziel');
   await page.locator('.swap-modes').getByRole('button', { name: 'Tauschen', exact: true }).click();
+
+  // positions on Solana: the pools of GLDx from the ETF tab (Orca answers with its real list, Raydium has none), the
+  // form to open one, and a real Orca position of GLDx/USDC (its accounts from mainnet) that the wallet's search finds
+  type FixtureAccount = { address: string; owner: string; lamports: string; data: string };
+  const fixtureAccount = (entry: FixtureAccount) => ({ lamports: BigInt(entry.lamports), owner: entry.owner, data: decodeBase64(entry.data) });
+  const accountFixture = (name: string) => JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', `${name}.json`), 'utf8')) as FixtureAccount;
+  for (const name of ['solana-orca-pool', 'solana-orca-position', 'solana-orca-tickarray-lower', 'solana-orca-tickarray-upper']) {
+    const entry = accountFixture(name);
+    solana.setAccount(entry.address, fixtureAccount(entry));
+  }
+  const mints = JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'solana-mints.json'), 'utf8')) as FixtureAccount[];
+  solana.setAccount(GLDX_SOL, fixtureAccount(mints.find((entry) => entry.address === GLDX_SOL)!), 8);
+  const ORCA_POOL = accountFixture('solana-orca-pool').address;
+  const ORCA_POSITION = accountFixture('solana-orca-position').address;
+  const ORCA_NFT = parseOrcaPosition(ORCA_POSITION, fixtureAccount(accountFixture('solana-orca-position')).data).mint;
+  solana.addMint(ORCA_NFT, 0, TOKEN_2022_PROGRAM);
+  solana.setTokens(SOL_PAIR.address, ORCA_NFT, 1n, TOKEN_2022_PROGRAM);
+
   await gotoTab('Pools');
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
+  await page.getByLabel('ETFs suchen').fill('gldx');
+  const gldxCard = page.locator('ol.etf-list > li.etf', { has: page.getByRole('button', { name: 'Pools mit GLDx auf Solana' }) });
+  await until('GLDx im ETF-Finder', async () => (await gldxCard.count()) === 1, 30);
+  await gldxCard.getByRole('button', { name: 'Pools mit GLDx auf Solana' }).click();
+  const poolsDialog = page.getByRole('dialog', { name: 'GLDx: Pools auf Solana' });
+  await until('Pools auf Solana', async () => (await poolsDialog.locator('.solana-pool').count()) === 2, 30);
+  const poolRows = await poolsDialog.locator('.solana-pool').allInnerTexts();
+  assert.match(poolRows[0]!, /GLDx\/USDC[\s\S]*Orca · 0,04 %[\s\S]*TVL \S+[\s\S]*APR 24 h \d/, poolRows[0]);
+  assert.match(poolRows[1]!, /GLDx\/PAXG[\s\S]*Orca · 0,01 %/, poolRows[1]);
+  assert.ok(apiCalls.some((call) => call.url.includes(`mint1=${GLDX_SOL}`)), 'Raydium gefragt');
+  await shot('42-solana-pools');
+  await poolsDialog.getByRole('button', { name: 'In GLDx/USDC (Orca) anlegen' }).click();
+  const createDialog = page.getByRole('dialog', { name: 'GLDx/USDC auf Orca anlegen' });
+  await createDialog.waitFor();
+  const payWith = await createDialog.getByLabel('Einzahlen mit').locator('option').allInnerTexts();
+  assert.equal(payWith.length, 1, 'nur USDC liegt in der Wallet');
+  assert.match(payWith[0]!, /^USDC \(75/);
+  assert.match(await createDialog.innerText(), /±5 %[\s\S]*Kosten: Gebühren und die Miete der Position/);
+  await createDialog.getByLabel('Betrag', { exact: true }).fill('100');
+  await createDialog.getByRole('button', { name: 'Anlegen' }).click();
+  await createDialog.getByText('So viel hat die Wallet nicht.').waitFor();
+  await shot('43-solana-anlegen');
+  await createDialog.getByRole('button', { name: 'Abbrechen' }).click();
+  await page.getByLabel('ETFs suchen').fill('');
+  await page.getByLabel('ETFs suchen').press('Enter');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
+  ok('Pools auf Solana: der ETF-Reiter fragt Raydium und Orca (echte Antwort von Orca für GLDx), „Anlegen“ öffnet das Formular mit den Token der Wallet');
+
+  // the wallet's search finds the position (its NFT is in the wallet) and adds it in "Nur beobachten"
+  await gotoTab('Positionen');
+  const solPositions = page.locator('section.solana-positions');
+  await solPositions.waitFor();
+  const solPosition = solPositions.locator('section.solana-position');
+  assert.equal(await solPosition.count(), 0, 'noch keine Solana-Position');
+  await solPositions.getByRole('button', { name: 'Positionen der Solana-Wallet suchen' }).click();
+  await until('Solana-Position gefunden', async () => (await solPosition.count()) === 1, 30);
+  await until('Solana-Position gelesen', async () => /Im Bereich/.test(await solPosition.innerText()), 30);
+  const positionText = await solPosition.innerText();
+  assert.ok(positionText.includes('GLDx/USDC') && positionText.includes('Orca · Solana · Nur beobachten'), positionText);
+  assert.match(positionText, /Preis 336,\d+ USDC je GLDx · Range 32\d,\d+ bis 34\d,\d+/, positionText);
+  assert.match(positionText, /[\d.,]+ GLDx \+ [\d.,]+ USDC/, positionText);
+  assert.match(positionText, /Offene Gebühren und Rewards:\s+[\d.,]+\s\$/, positionText);
+  const savedSolana = async () => JSON.parse((await storage()).solanaPositions ?? '[]') as { dex: string; pool: string; mint: string; mode: string; job?: unknown; lastError?: string }[];
+  assert.deepEqual((await savedSolana()).map((slot) => [slot.dex, slot.pool, slot.mint, slot.mode]), [['orca', ORCA_POOL, ORCA_NFT, 'beobachten']]);
+  await shot('44-solana-position');
+
+  // "Automatisch" asks first; the bot then reads it on its rounds (in range, nothing to do)
+  await solPosition.locator('.solana-modes').getByRole('button', { name: 'Automatisch' }).click();
+  const autoDialog = page.getByRole('dialog', { name: 'Automatisch rebalancen?' });
+  assert.match(await autoDialog.innerText(), /±\d+(,\d)? % um den Preis/);
+  await autoDialog.getByRole('button', { name: 'Einschalten' }).click();
+  await until('Solana-Position automatisch', async () => (await savedSolana())[0]?.mode === 'automatisch', 10);
+  await sleep(6_000);
+  assert.equal((await savedSolana())[0]?.job, undefined, 'im Bereich: nichts zu tun');
+  assert.equal((await savedSolana())[0]?.lastError, undefined);
+  await solPosition.locator('.solana-modes').getByRole('button', { name: 'Nur beobachten' }).click();
+  await until('wieder Nur beobachten', async () => (await savedSolana())[0]?.mode === 'beobachten', 10);
+
+  // the NFT is no token of the Solana card (nothing to send or swap there); the card names it
+  await gotoTab('Übersicht');
+  await until('NFT der Position in der Solana-Karte', async () => /In Positionen: [\d.,]+\s\$ · 1 NFT/.test(await solCard.locator('.solana-nfts').innerText().catch(() => '')), 90);
+  assert.equal(await solCard.locator(`li.solana-token[data-key="${ORCA_NFT}"]`).count(), 0, 'das NFT steht nicht in der Token-Liste');
+
+  // removed from the app and added again by the position's address
+  await gotoTab('Positionen');
+  await solPosition.getByRole('button', { name: 'Entfernen', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Aus der App entfernen?' }).getByRole('button', { name: 'Entfernen' }).click();
+  await until('Solana-Position entfernt', async () => (await solPosition.count()) === 0 && (await savedSolana()).length === 0, 10);
+  await solPositions.getByLabel('Adresse der Solana-Position').fill(ORCA_POOL);
+  await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();
+  await until('Pool statt Position abgelehnt', async () => ((await page.evaluate(() => (window as any).__toasts ?? [])) as string[]).some((text) => /keine Position \(ein Pool\?\)/.test(text)), 30);
+  await solPositions.getByLabel('Adresse der Solana-Position').fill(ORCA_POSITION);
+  await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();
+  await until('über die Adresse hinzugefügt', async () => (await solPosition.count()) === 1 && (await savedSolana()).length === 1, 30);
+  ok('Solana-Positionen: Orca-Position (GLDx/USDC, echte Konten) über die Suche der Wallet gefunden, Range, Beträge und Erträge gelesen, „Automatisch“ mit Rückfrage, das NFT nicht als Token; entfernt und über die Adresse wieder hinzugefügt (ein Pool wird abgelehnt)');
+  await gotoTab('Pools');
 }
 
 // ================================================================== bots
@@ -2961,10 +3073,51 @@ assert.equal(saved.__tresor, undefined, 'Schlüssel gelöscht');
 assert.equal(saved[stateKey], undefined, 'Positionsdaten gelöscht');
 assert.equal(saved.walletHistory, undefined, 'Verlauf der Wallet gelöscht');
 assert.equal(saved.myVaults, undefined, '„Meine Vaults“ gelöscht');
+assert.equal(saved.solanaPositions, undefined, 'Solana-Positionen gelöscht');
 assert.ok(!Object.keys(saved).some((key) => key.startsWith('bot/')), 'Zustände der Bots gelöscht');
 assert.deepEqual(JSON.parse(saved.einstellungen ?? '{}').bots ?? [], [], 'Bots gelöscht');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), false, 'Hintergrunddienst aus');
-ok('Wallet entfernt: Schlüssel, Positionsdaten und Bots gelöscht, Hintergrunddienst aus');
+ok('Wallet entfernt: Schlüssel, Positionsdaten (auch die Solana-Positionen) und Bots gelöscht, Hintergrunddienst aus');
+
+// ================================================================== a new device: the app finds the positions itself
+console.log('\n=== Neues Gerät: Positionen der Wallet finden ===');
+// like the web app on an iPhone next to the Android app: nothing of this wallet on the device (the network settings
+// stay, the local chain stands in for Base)
+await page
+  .evaluate((key) => {
+    const all = JSON.parse(localStorage.getItem('__fake') ?? '{}');
+    delete all.beendet;
+    delete all[key];
+    localStorage.setItem('__fake', JSON.stringify(all));
+    location.reload();
+  }, `positionSearch:${bot.address.toLowerCase()}`)
+  .catch(() => undefined);
+await page.waitForLoadState();
+await page.getByText('Conan Money einrichten').waitFor();
+await page.locator('textarea').first().fill(KEYS[2]!);
+await page.getByRole('button', { name: 'Speichern und weiter' }).click();
+await page.getByText('Bot im Hintergrund').waitFor();
+await until(
+  'Positionen von selbst gefunden',
+  async () => (JSON.parse((await storage()).einstellungen!).slots as unknown[]).length > 0 && ((await storage())[`positionSearch:${bot.address.toLowerCase()}`] ?? '') !== '',
+  120,
+);
+const foundSlots = JSON.parse((await storage()).einstellungen!).slots as { positionId: string; mode: string }[];
+// the positions the wallet still has staked (#zapId was sent away above): the NFT lies in a gauge, not in the wallet
+const stakedFound: string[] = [];
+for (const slot of foundSlots) {
+  if (getAddress(await d.npm.ownerOf(BigInt(slot.positionId))) !== getAddress(bot.address)) stakedFound.push(slot.positionId);
+}
+assert.ok(stakedFound.length > 0, `eine gestakte Position ist dabei (${foundSlots.map((slot) => slot.positionId).join(', ')})`);
+const stakedId = stakedFound[0]!;
+assert.ok(foundSlots.every((slot) => slot.mode === 'beobachten'), 'alle nur beobachtet: auf dem zweiten Gerät rebalanced der Bot nicht');
+const searchToasts: string[] = await page.evaluate(() => (window as any).__toasts ?? []);
+assert.ok(searchToasts.some((toast) => /gefunden und hinzugefügt \(Modus „Nur beobachten“\)/.test(toast)), 'Hinweis');
+await gotoTab('Positionen');
+const foundCard = page.locator('section.position', { hasText: `#${stakedId}` });
+await until('gefundene Karte gestaked', async () => (await foundCard.count()) === 1 && (await foundCard.innerText()).includes('Gestaked · verdient AERO'), 90);
+await shot('41-positionen-gefunden');
+ok(`Neues Gerät (wie die Web-App auf dem iPhone): ${foundSlots.length} Position(en) der Wallet von selbst gefunden, auch die gestakte #${stakedId}, alle „Nur beobachten“`);
 
 assert.ok(rpcCalls.batched > 0 && rpcCalls.inBatches > rpcCalls.batched * 2, `Multicall3 genutzt: ${JSON.stringify(rpcCalls)}`);
 ok(

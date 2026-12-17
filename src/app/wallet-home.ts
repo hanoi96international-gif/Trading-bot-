@@ -454,6 +454,11 @@ export class WalletHome {
     return provider;
   }
 
+  /** The wallet's address, or undefined before a wallet is set up. */
+  engineAddress(): string | undefined {
+    return this.hooks.engine()?.address;
+  }
+
   requireEngine(): Engine {
     const engine = this.hooks.engine();
     if (!engine) throw new SendError('Richte zuerst die Wallet in der App ein.');

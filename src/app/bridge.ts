@@ -65,6 +65,11 @@ export class Bridge {
     return this.solana();
   }
 
+  /** The address of the app's wallet on the EVM chains, once it is set up. */
+  get evmAddress(): string | undefined {
+    return this.wallet.engineAddress();
+  }
+
   /** Lamports and the amount of a token in the Solana wallet. */
   private async solanaBalance(token: RelayToken): Promise<{ lamports: bigint; amount: bigint } | undefined> {
     const side = this.solana();
@@ -252,6 +257,42 @@ export function chainName(chainId: string, relayName?: string): string {
   return chainInfo(chainId) ? chainLabel(chainId) : (relayName ?? `Chain ${chainId}`);
 }
 
+/** "7xKX…abcd" for a Solana address, "0x1234…abcd" for an EVM one. */
+export function shortDestination(address: string): string {
+  return address.startsWith('0x') ? `${address.slice(0, 6)}…${address.slice(-4)}` : `${address.slice(0, 4)}…${address.slice(-4)}`;
+}
+
+export interface DestinationNote {
+  text: string;
+  /** Not the app's own wallet, or no wallet there yet. */
+  warn: boolean;
+}
+
+/**
+ * Where the money goes, shown under "Nach" before a quote is asked for. Solana has its own address (another key,
+ * base58), so a transfer between the EVM chains and Solana names the wallet it arrives in; between EVM chains the
+ * address stays the same and nothing is shown unless another recipient is typed.
+ */
+export function destinationNote(input: { fromChain: string; toChain: string; recipient: string; evmAddress?: string; solanaAddress?: string }): DestinationNote | undefined {
+  const toSolana = input.toChain === SOLANA_CHAIN_ID;
+  const crossing = toSolana !== (input.fromChain === SOLANA_CHAIN_ID);
+  const typed = input.recipient.trim();
+  const own = toSolana ? input.solanaAddress : input.evmAddress;
+  if (typed) {
+    const valid = toSolana ? isSolanaAddress(typed) : isAddress(typed);
+    if (!valid) return undefined;
+    const same = toSolana ? typed === own : own !== undefined && typed.toLowerCase() === own.toLowerCase();
+    if (!same) return { text: `Geht an ${shortDestination(typed)}, nicht an deine Wallet.`, warn: true };
+  }
+  if (!crossing) return undefined;
+  if (toSolana) {
+    if (!own) return { text: 'Keine Solana-Wallet in der App: auf der Übersicht einrichten oder unter „Empfänger und Slippage“ eine Solana-Adresse eintragen.', warn: true };
+    return { text: `Geht an deine Solana-Wallet ${shortDestination(own)} (Solana hat eine eigene Adresse).`, warn: false };
+  }
+  if (!own) return undefined;
+  return { text: `Geht an deine Wallet ${shortDestination(own)} (dieselbe Adresse auf allen EVM-Chains).`, warn: false };
+}
+
 function describe(quote: BridgeQuote, otherRecipient: boolean, gasText: string): { lines: string[]; warnings: string[] } {
   const { tokenIn, tokenOut } = quote;
   const fromChain = chainName(tokenIn.chainId);
@@ -265,6 +306,10 @@ function describe(quote: BridgeQuote, otherRecipient: boolean, gasText: string):
   if (quote.seconds !== undefined) lines.push(`Dauer: etwa ${quote.seconds < 60 ? `${Math.max(1, Math.round(quote.seconds))} s` : `${Math.round(quote.seconds / 60)} min`}`);
   const feeUsd = quote.fees.find((fee) => fee.label.startsWith('Relay'))?.usd;
   if (feeUsd !== undefined) lines.push(`Relay-Gebühr: ${feeUsd.toLocaleString('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 })}`);
+  // between the EVM chains and Solana the address changes: name the wallet that receives (in full, to compare)
+  if (!otherRecipient && (tokenIn.chainId === SOLANA_CHAIN_ID) !== (tokenOut.chainId === SOLANA_CHAIN_ID)) {
+    lines.push(`An: deine ${tokenOut.chainId === SOLANA_CHAIN_ID ? 'Solana-Wallet' : 'Wallet'} ${quote.request.recipient}`);
+  }
   lines.push(`${quote.solana ? 'Gebühr' : 'Gas'}: ${gasText}`);
   lines.push(
     quote.solana
