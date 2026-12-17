@@ -173,6 +173,20 @@ export function signTransaction(transaction: ParsedTransaction, pair: SolanaKeyp
   return serializeTransaction(signatures, transaction.messageBytes);
 }
 
+/**
+ * Signs a transaction the app built itself with all its signers (the wallet and keys it made for this transaction,
+ * such as the mint of a new position NFT). Every required signer must be among `pairs`.
+ */
+export function signWithAll(messageBytes: Uint8Array, pairs: SolanaKeypair[]): Uint8Array {
+  const message = parseMessage(messageBytes);
+  const signatures = message.staticKeys.slice(0, message.numRequiredSignatures).map((key) => {
+    const pair = pairs.find((entry) => entry.address === key);
+    if (!pair) throw new SolanaFormatError('Der Transaktion fehlt eine Unterschrift.');
+    return signBytes(pair, messageBytes);
+  });
+  return serializeTransaction(signatures, messageBytes);
+}
+
 /** First signature, which is the id of the transaction (base58). */
 export function transactionId(signed: Uint8Array): string {
   return encodeBase58(parseTransaction(signed).signatures[0]);
