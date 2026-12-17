@@ -20,7 +20,18 @@ import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } fro
  * Blackhole, Thena and up. (their reward tokens BLACK, THE and UP trade mostly there).
  */
 const AERO_MARKETS = new Set(['8453', '10']);
-const PRICE_DEX_IDS: readonly DexId[] = ['uniswap-v3', 'pancake-v3', 'pharaoh-v3', 'blackhole-clmm', 'thena-integral', 'up'];
+const PRICE_DEX_IDS: readonly DexId[] = [
+  'uniswap-v3',
+  'pancake-v3',
+  'pharaoh-v3',
+  'blackhole-clmm',
+  'thena-integral',
+  'up',
+  'fluxion',
+  'project-x',
+  'hyperswap-v3',
+  'ramses-v3',
+];
 const aeroKeys = async (factory: Contract): Promise<number[]> => ((await factory.tickSpacings()) as bigint[]).map(Number);
 /**
  * How long the wallet looks only at the tokens of the token list it held, before it looks at all of them again (a

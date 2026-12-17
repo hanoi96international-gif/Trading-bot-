@@ -21,6 +21,7 @@ import {
   type GasBot,
   type HarvestBot,
   MAX_FAILURES,
+  MAX_HISTORY,
   type MerklClaimable,
   NATIVE,
   ORDER_CHECK_MS,
@@ -29,11 +30,17 @@ import {
   type OrderBot,
   PROPOSAL_MS,
   type RewardToSwap,
+  TRADER_COST_PER_SIDE,
+  type BotAction,
+  type TraderBot,
+  type TraderMarket,
+  type TraderOrder,
   type VaultChoice,
   YIELD_CHECK_MS,
   YIELD_SKIP_MS,
   type YieldBot,
   backoffMs,
+  candleText,
   checkBot,
   checkGuard,
   checkOrder,
@@ -57,6 +64,8 @@ import {
   rollDay,
   roomUsd,
   samplePrice,
+  traderCapital,
+  traderTradeUsd,
   yieldStep,
 } from '../bots.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
@@ -83,6 +92,41 @@ import { type AppSettings, type ContractSettings, knownChainIds, maxGasOf } from
 import { type Progress, type SwapPlan, TradeError, type Trader, parseAmount } from './trader.ts';
 import { sleep } from '../timers.ts';
 import { sendAndWait } from './tx.ts';
+import {
+  type Candle,
+  GECKO_MAX_CANDLES,
+  TIMEFRAME_MS,
+  type Timeframe,
+  cleanCandles,
+  geckoNetwork,
+  geckoOhlcvUrl,
+  geckoTokenPoolsUrl,
+  hyperliquidCandleRequest,
+  hyperliquidCoin,
+  mergeCandles,
+  parseGeckoOhlcv,
+  parseGeckoTopPool,
+  parseHyperliquidCandles,
+} from '../trading/candles.ts';
+import {
+  type Decision,
+  type EnterDecision,
+  LEVELS,
+  LIVE_LEVEL,
+  type LearnerState,
+  MIN_CANDLES,
+  OWN_TRADES_FOR_LIVE,
+  type StepOptions,
+  checkPrice,
+  closePosition,
+  learn,
+  mayTradeLive,
+  openPosition,
+  parseLearner,
+  replay,
+  serializeLearner,
+} from '../trading/learner.ts';
+import { variantById, variantName } from '../trading/strategies.ts';
 import type { VaultInfo, VaultTrader } from './vault-trader.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
@@ -123,6 +167,35 @@ const FINDER_MAX_AGE_MS = 12 * 3_600_000;
 const ORDER_PRICE_MAX_AGE_MS = 5_000;
 /** An automatic rebalance of a protected position waits this long once its protection's limit is reached. */
 const GUARD_HOLD_MS = 3 * 60_000;
+/** The learning trader keeps at most this many candles (4 hours: more than a year). */
+export const TRADER_CANDLES = 2500;
+/** It looks at a closed candle this long after its close (the sources need a moment for it). */
+const CANDLE_SETTLE_MS = 90_000;
+/** A candle that is not there yet is asked for again after this. */
+const CANDLE_RETRY_MS = 3 * 60_000;
+/** Candle sources that do not answer are asked again after this (an open position is watched meanwhile). */
+const CANDLE_FAIL_MS = 5 * 60_000;
+const CANDLE_TIMEOUT_MS = 30_000;
+/** The largest pool of a token at GeckoTerminal is looked up again after this. */
+const MARKET_MAX_AGE_MS = 7 * 86_400_000;
+/** Pools with less liquidity give candles that are mostly noise (and swaps that cost too much). */
+const TRADER_MIN_POOL_USD = 25_000;
+/** Hyperliquid's coin is the token only if its price is this close to the app's (a token may just share the name). */
+const SAME_COIN_RATIO = 0.15;
+/** A trade with real money smaller than this (dollars) runs on paper. */
+const TRADER_MIN_TRADE_USD = 10;
+/** Points of the book's curve kept for the card. */
+const CURVE_POINTS = 120;
+
+/** Why a position of the learning trader was closed, for its history. */
+const EXIT_TEXTS: Record<string, string> = {
+  stop: 'Stopp',
+  trail: 'Trailing-Stopp',
+  target: 'Ziel erreicht',
+  signal: 'Ausstiegssignal',
+  time: 'Zeitlimit',
+  reset: 'Lernstand fehlte',
+};
 
 export interface BotRunnerHooks {
   settings: AppSettings;
@@ -188,9 +261,20 @@ export function botStateKey(id: string): string {
   return `bot/${id}`;
 }
 
+/** What the learning trader learnt (src/trading/learner.ts), kept apart from its state: it is larger. */
+export function learnerKey(id: string): string {
+  return `botlearn/${id}`;
+}
+
+/** The learning trader's candles (it adds the new ones at each candle). */
+export function candlesKey(id: string): string {
+  return `botcandles/${id}`;
+}
+
 export class BotRunner {
   private busy = false;
   private readonly states = new Map<string, BotState>();
+  private readonly learners = new Map<string, LearnerState | null>();
   /** Raised at every change of a bot or its state (the page's redraw). */
   version = 0;
 
@@ -239,6 +323,7 @@ export class BotRunner {
     this.hooks.settings.bots = [...bots, bot];
     this.states.delete(bot.id);
     this.hooks.storage.remove(botStateKey(bot.id));
+    this.forgetLearner(bot.id);
     this.hooks.saveSettings();
     this.log(bot, 'info', `angelegt (${modeText(bot)}).`);
     this.touch();
@@ -251,8 +336,15 @@ export class BotRunner {
     const index = bots.findIndex((other) => other.id === bot.id);
     if (index < 0) throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
     const before = bots[index]!;
-    this.hooks.settings.bots = bots.map((other, at) => (at === index ? bot : other));
     const state = this.state(bot.id);
+    // the learning trader starts over with another market; what it bought with real money is sold first
+    const newMarket =
+      bot.kind === 'trader' &&
+      (before.kind !== 'trader' || bot.chainId !== before.chainId || bot.token !== before.token || bot.quote !== before.quote || bot.timeframe !== before.timeframe);
+    if (newMarket && state.holding) {
+      throw new BotSettingsError('Der Bot hält noch Token aus einem Trade mit echtem Geld. Chain, Token und Kerzen lassen sich ändern, sobald er verkauft hat.');
+    }
+    this.hooks.settings.bots = bots.map((other, at) => (at === index ? bot : other));
     state.pending = undefined;
     state.failures = 0;
     state.retryAt = undefined;
@@ -266,6 +358,31 @@ export class BotRunner {
       state.peakUsd = undefined;
     }
     if (bot.chainId !== before.chainId || (bot.kind === 'yield' && before.kind === 'yield' && bot.token !== before.token)) state.vault = undefined;
+    if (bot.kind === 'trader') {
+      if (state.trade?.action === 'enter') state.trade = undefined;
+      if (newMarket) {
+        this.forgetLearner(bot.id);
+        state.market = undefined;
+        state.curve = undefined;
+        state.nextAt = undefined;
+        state.watchPrice = undefined;
+        state.trade = undefined;
+      } else {
+        // saving again starts the real money after the kill switch
+        const learner = this.learner(bot.id);
+        if (learner?.halted) {
+          learner.halted = undefined;
+          this.saveLearner(bot.id, learner);
+        }
+      }
+      // a new budget is the bot's capital from now on (also while a trade is open)
+      if (before.kind === 'trader' && bot.budgetUsd !== before.budgetUsd) {
+        const capital = traderCapital(before, state).capital;
+        state.capitalUsd = bot.budgetUsd;
+        state.budgetSetUsd = bot.budgetUsd;
+        note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(bot.budgetUsd)} (Kapital vorher ${dollarText(capital)}).`, chainId: bot.chainId });
+      }
+    }
     // a new schedule starts now
     if ((bot.kind === 'dca' || bot.kind === 'harvest') && JSON.stringify(bot) !== JSON.stringify(before)) state.nextAt = undefined;
     this.saveState(bot.id, state);
@@ -280,6 +397,7 @@ export class BotRunner {
     this.hooks.settings.bots = this.list().filter((other) => other.id !== id);
     this.states.delete(id);
     this.hooks.storage.remove(botStateKey(id));
+    this.forgetLearner(id);
     this.hooks.saveSettings();
     this.log(bot, 'info', 'gelöscht.');
     this.touch();
@@ -322,7 +440,10 @@ export class BotRunner {
 
   /** Everything (the wallet leaves the app). */
   clearAll(): void {
-    for (const bot of this.list()) this.hooks.storage.remove(botStateKey(bot.id));
+    for (const bot of this.list()) {
+      this.hooks.storage.remove(botStateKey(bot.id));
+      this.forgetLearner(bot.id);
+    }
     this.states.clear();
     this.hooks.settings.bots = [];
     this.hooks.settings.botsHalted = false;
@@ -445,6 +566,8 @@ export class BotRunner {
       else if (state.retryAt !== undefined) at = state.retryAt;
       // a price order looks at every pass; one whose condition held is confirmed soon
       else if (bot.kind === 'order' || bot.kind === 'guard') at = state.armedAt !== undefined || state.orderLeft !== undefined ? now + ORDER_CHECK_MS : Infinity;
+      // the learning trader watches an open position at every pass, else it waits for the next candle
+      else if (bot.kind === 'trader') at = state.watchPrice || state.trade ? now + ORDER_CHECK_MS : (state.nextAt ?? now);
       else at = state.nextAt ?? now;
       if (bot.kind === 'harvest' && state.toSwap?.length) at = Math.min(at, now + 60_000);
       next = Math.min(next, at);
@@ -499,6 +622,8 @@ export class BotRunner {
         return this.stepHarvest(bot, state, now, ctx);
       case 'guard':
         return this.stepGuard(bot, state, now, ctx);
+      case 'trader':
+        return this.stepTrader(bot, state, now, ctx);
     }
   }
 
@@ -1156,6 +1281,432 @@ export class BotRunner {
     return acted;
   }
 
+  // ---------------------------------------------------------------- learning trader
+
+  /** What the learning trader learnt so far (undefined: it has not started yet). */
+  learner(id: string): LearnerState | undefined {
+    if (!this.learners.has(id)) {
+      const raw = this.hooks.storage.get(learnerKey(id));
+      const parsed = raw ? parseLearner(raw, Date.now()) : undefined;
+      // a learner that never looked at a candle (or could not be read) starts over with the replay
+      this.learners.set(id, parsed && parsed.evaluated > 0 ? parsed : null);
+    }
+    return this.learners.get(id) ?? undefined;
+  }
+
+  private saveLearner(id: string, learner: LearnerState): void {
+    if (!this.find(id)) return; // deleted meanwhile
+    this.learners.set(id, learner);
+    this.hooks.storage.set(learnerKey(id), serializeLearner(learner));
+  }
+
+  private forgetLearner(id: string): void {
+    this.learners.delete(id);
+    this.hooks.storage.remove(learnerKey(id));
+    this.hooks.storage.remove(candlesKey(id));
+  }
+
+  /**
+   * Assigns the learning trader a budget (again): its capital is this from now on, also while a trade is open (the
+   * trade's cost counts in it). The results so far stay in its history.
+   */
+  setBudget(id: string, usd: number): void {
+    const bot = this.find(id);
+    if (!bot || bot.kind !== 'trader') throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    if (!(Number.isFinite(usd) && usd > 0)) throw new BotSettingsError('Bitte dem Bot ein Budget über 0 $ zuweisen.');
+    const state = this.state(id);
+    const before = traderCapital(bot, state).capital;
+    bot.budgetUsd = usd;
+    state.capitalUsd = usd;
+    state.budgetSetUsd = usd;
+    note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(usd)} (Kapital vorher ${dollarText(before)}).`, chainId: bot.chainId });
+    this.saveState(id, state);
+    this.hooks.saveSettings();
+    this.log(bot, 'info', `Budget ${dollarText(usd)} zugewiesen (Kapital vorher ${dollarText(before)}).`);
+    this.touch();
+  }
+
+  /**
+   * One look of the learning trader: at each closed candle it learns (the first time it replays the past) and
+   * decides; between candles it watches the stop and the target of an open position. Below the level "Trader", and
+   * in the test mode always, it trades on paper; else it buys and sells with real money within its budget.
+   */
+  private async stepTrader(bot: TraderBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    // a buy or sell with real money that waits (to be sent, or for the user in the mode "ask") goes first
+    if (state.trade) return this.traderTrade(bot, state, state.trade, now, ctx);
+    if (ctx.confirmed) throw new BotSkip('Der Vorschlag ist nicht mehr offen.');
+    const { chainId } = bot;
+    const opts = traderOptions(bot, now);
+    const [meta, quoteMeta] = await Promise.all([this.meta(chainId, bot.token), this.meta(chainId, bot.quote)]);
+    await this.checkTraderTokens(chainId, meta, quoteMeta);
+    let learner = this.learner(bot.id);
+    let decision: Decision | undefined;
+    let candleProblem: string | undefined;
+    let lastClose: number | undefined;
+    if (!learner || ctx.force || (state.nextAt ?? 0) <= now) {
+      const tfMs = TIMEFRAME_MS[bot.timeframe];
+      const closeAt = Math.floor(now / tfMs) * tfMs;
+      try {
+        const candles = await this.traderCandles(bot, meta, state, now);
+        lastClose = candles[candles.length - 1]?.c;
+        if (candles.length < MIN_CANDLES) {
+          state.nextAt = closeAt + tfMs + CANDLE_SETTLE_MS;
+          throw new BotSkip(`Erst ${candles.length} Kerzen von ${meta.symbol} (${state.market?.label ?? 'Kursdaten'}): der Bot braucht ${MIN_CANDLES}. Er versucht es nach der nächsten Kerze wieder.`);
+        }
+        const levelBefore = learner?.level;
+        if (!learner) learner = this.startLearner(bot, state, candles, opts, meta.symbol);
+        else decision = learn(learner, candles, opts).decision;
+        if (levelBefore !== undefined && learner.level !== levelBefore) this.levelChanged(bot, state, learner, levelBefore, now);
+        // the newest closed candle may come a little late (GeckoTerminal): then the bot asks again soon
+        const fresh = candles[candles.length - 1]!.t >= closeAt - tfMs;
+        state.nextAt = fresh ? closeAt + tfMs + CANDLE_SETTLE_MS : now + CANDLE_RETRY_MS;
+        this.saveLearner(bot.id, learner);
+      } catch (error) {
+        // without anything learnt there is nothing else to do; with it, an open position is still watched
+        if (!learner || error instanceof BotSkip) throw error;
+        candleProblem = `Kursdaten gerade nicht abrufbar (${errorText(error)}). Der Bot fragt in 5 Minuten wieder; eine offene Position prüft er weiter.`;
+        state.nextAt = now + CANDLE_FAIL_MS;
+      }
+    }
+    if (!learner) return;
+    // the price of now: paper trades fill at it, stops and targets between candles are checked with it
+    const price = (await this.usd(chainId, bot.token, learner.position ? ORDER_PRICE_MAX_AGE_MS : undefined)) ?? lastClose ?? state.lastPrice;
+    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+    state.lastPrice = price;
+    const position = learner.position;
+    const hit = position ? checkPrice(learner, price) : undefined;
+    if (position && (decision?.action === 'exit' || hit)) {
+      const reason = decision?.action === 'exit' ? decision.reason : hit!;
+      const why = decision?.action === 'exit' ? decision.why : `${EXIT_TEXTS[reason]}: ${meta.symbol} kostet ${priceUsdText(price)}.`;
+      await this.traderExit(bot, state, learner, reason, why, price, now, ctx, meta.symbol);
+    } else if (!position && decision?.action === 'enter') {
+      await this.traderEnter(bot, state, learner, decision, price, now, ctx, meta.symbol);
+    } else if (!position && state.holding && !state.trade) {
+      // tokens of a trade with real money, but the learner lost its position (it started over): they are sold
+      state.trade = { action: 'exit', at: now, why: 'Der Lernstand ist neu: der Bot verkauft, was er noch aus einem Trade hält.', reason: 'reset' };
+      await this.traderTrade(bot, state, state.trade, now, ctx);
+    }
+    state.watchPrice = Boolean(learner.position);
+    this.saveLearner(bot.id, learner);
+    if (!state.trade && !state.pending) state.note = traderNote(learner, decision, price, meta.symbol, now);
+    if (candleProblem) throw new BotSkip(candleProblem);
+  }
+
+  /** The learner's first look: it lives through the past candle by candle (where a new bot stands now). */
+  private startLearner(bot: TraderBot, state: BotState, candles: Candle[], opts: StepOptions, symbol: string): LearnerState {
+    const { state: learner, curve } = replay(candles, opts);
+    state.curve = thinCurve(
+      curve.map((point): [number, number, number] => [point.t, point.equity, point.level]),
+      CURVE_POINTS,
+    );
+    const info = learner.replay;
+    const text = info
+      ? `Rückblick über ${info.candles} ${candleText(bot.timeframe)} (${dateText(info.from)} bis ${dateText(info.to)}): Buch ${signedPercent(info.book)}, ${symbol} halten ${signedPercent(info.hold)}, ${info.trades} Trades. Start als ${LEVELS[learner.level]!.name}.`
+      : `Rückblick: zu wenige Kerzen von ${symbol}.`;
+    note(state, { at: opts.now, test: true, paper: true, ok: true, text, chainId: bot.chainId });
+    this.log(bot, 'info', text);
+    return learner;
+  }
+
+  private levelChanged(bot: TraderBot, state: BotState, learner: LearnerState, before: number, now: number): void {
+    const level = LEVELS[learner.level]!;
+    const up = learner.level > before;
+    let text = up ? `Road to Glory: Level ${level.name} erreicht. ${level.text}` : `Level gesunken auf ${level.name}: sein Buch erfüllt ${LEVELS[before]!.name} nicht mehr.`;
+    if (up && learner.level >= LIVE_LEVEL) {
+      text += bot.mode === 'test' ? ' Im Testmodus bleibt alles auf dem Papier.' : mayTradeLive(learner) ? '' : ` Echtes Geld nach ${OWN_TRADES_FOR_LIVE} eigenen Trades seit dem Anlegen.`;
+    }
+    note(state, { at: now, test: true, paper: true, ok: up, text, chainId: bot.chainId });
+    this.tell(bot, text);
+  }
+
+  /** A buy: with real money when the level allows it and the mode is not the test mode, else on paper. */
+  private async traderEnter(bot: TraderBot, state: BotState, learner: LearnerState, decision: EnterDecision, price: number, now: number, ctx: StepContext, symbol: string): Promise<void> {
+    if (decision.live && ctx.mode !== 'test') {
+      const capital = traderCapital(bot, state);
+      if (traderTradeUsd(capital, decision.fraction) >= TRADER_MIN_TRADE_USD) {
+        state.trade = { action: 'enter', at: now, why: decision.why, decision };
+        return this.traderTrade(bot, state, state.trade, now, ctx);
+      }
+      return this.paperEnter(bot, state, learner, decision, price, now, symbol, capital.capital < TRADER_MIN_TRADE_USD ? 'Das Budget ist aufgebraucht: der Trade läuft auf dem Papier.' : 'Zu wenig freies Budget: der Trade läuft auf dem Papier.');
+    }
+    this.paperEnter(bot, state, learner, decision, price, now, symbol);
+  }
+
+  private paperEnter(bot: TraderBot, state: BotState, learner: LearnerState, decision: EnterDecision, price: number, now: number, symbol: string, why?: string): void {
+    const position = openPosition(learner, decision, price, now, false);
+    if (!position) return;
+    const variant = variantById(decision.variant);
+    const text =
+      `Papier-Kauf: ${symbol} zu ${priceUsdText(price)} · Stopp ${priceUsdText(position.stop)}${position.target > 0 ? ` · Ziel ${priceUsdText(position.target)}` : ''}` +
+      ` (${variant ? variantName(variant) : decision.variant})${why ? `. ${why}` : ''}`;
+    note(state, { at: now, test: true, paper: true, ok: true, text, chainId: bot.chainId });
+    this.log(bot, 'info', text);
+    if (why) this.tellOnce(bot, state, why, now);
+  }
+
+  /** A sell: what the bot bought with real money is sold, a paper position is closed in its book. */
+  private async traderExit(bot: TraderBot, state: BotState, learner: LearnerState, reason: string, why: string, price: number, now: number, ctx: StepContext, symbol: string): Promise<void> {
+    if (learner.position?.live && state.holding) {
+      state.trade = { action: 'exit', at: now, why, reason };
+      return this.traderTrade(bot, state, state.trade, now, ctx);
+    }
+    this.paperExit(bot, state, learner, reason, price, now, symbol);
+  }
+
+  private paperExit(bot: TraderBot, state: BotState, learner: LearnerState, reason: string, price: number, now: number, symbol: string, extra?: string): void {
+    const level = learner.level;
+    const trade = closePosition(learner, price, reason, now, traderOptions(bot, now));
+    if (!trade) return;
+    this.curvePoint(state, learner, now);
+    const text = `Papier-Verkauf: ${symbol} zu ${priceUsdText(price)} · ${signedPercent(trade.ret)} (${EXIT_TEXTS[reason] ?? reason})${extra ? `. ${extra}` : ''}`;
+    note(state, { at: now, test: true, paper: true, ok: true, text, chainId: bot.chainId });
+    this.log(bot, 'info', text);
+    if (learner.level !== level) this.levelChanged(bot, state, learner, level, now);
+  }
+
+  /** Sends (or proposes, or in the test mode only notes) a buy or sell of the learning trader with real money. */
+  private async traderTrade(bot: TraderBot, state: BotState, order: TraderOrder, now: number, ctx: StepContext): Promise<void> {
+    const { chainId } = bot;
+    const learner = this.learner(bot.id);
+    const [meta, quoteMeta] = await Promise.all([this.meta(chainId, bot.token), this.meta(chainId, bot.quote)]);
+    const [price, quotePrice] = await Promise.all([this.usd(chainId, bot.token, ORDER_PRICE_MAX_AGE_MS), this.usd(chainId, bot.quote, ORDER_PRICE_MAX_AGE_MS)]);
+    // the budget is counted in dollars of the stablecoin
+    const stable = quotePrice ?? 1;
+    if (order.action === 'enter') {
+      const decision = order.decision;
+      // a buy is worth its signal only until the next candle
+      if (!learner || !decision || learner.position || now - order.at > TIMEFRAME_MS[bot.timeframe]) {
+        state.trade = undefined;
+        if (ctx.confirmed) throw new BotSkip('Der Kauf ist nicht mehr aktuell: sein Signal ist älter als eine Kerze.');
+        return;
+      }
+      if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+      const paper = (why: string) => {
+        state.trade = undefined;
+        this.paperEnter(bot, state, learner, decision, price, now, meta.symbol, why);
+        state.watchPrice = Boolean(learner.position);
+        this.saveLearner(bot.id, learner);
+      };
+      // the level (or the kill switch) may have changed since the decision: then it stays on paper
+      if (!mayTradeLive(learner)) return paper('Echtes Geld ist gerade nicht erlaubt: der Trade läuft auf dem Papier.');
+      const capital = traderCapital(bot, state);
+      let amount = toUnits(traderTradeUsd(capital, decision.fraction) / stable, quoteMeta.decimals);
+      const cut = this.cutToRoom(bot, state, amount, quoteMeta.decimals, stable, now);
+      if (cut === undefined) return paper('Das Tageslimit des Bots ist erreicht: der Trade läuft auf dem Papier.');
+      amount = cut;
+      const available = await this.spendable(chainId, quoteMeta, bot.id);
+      if (available < amount) amount = available;
+      const usd = toNumber(amount, quoteMeta.decimals) * stable;
+      if (usd < TRADER_MIN_TRADE_USD) {
+        return paper(`Zu wenig ${quoteMeta.symbol} im Wallet für den Kauf (${formatAmount(available, quoteMeta.decimals)} frei): der Trade läuft auf dem Papier.`);
+      }
+      let plan: SwapPlan;
+      try {
+        plan = await this.planSwap(chainId, quoteMeta, meta, amount, bot.slippagePercent, stable, price);
+        await this.weighGas(chainId, usd, MAX_GAS_SHARE);
+      } catch (error) {
+        if (error instanceof BotSkip) return paper(`${error.message} Der Trade läuft auf dem Papier.`);
+        throw error;
+      }
+      const variant = variantById(decision.variant);
+      const share = capital.capital > 0 ? usd / capital.capital : 0;
+      await this.act(bot, state, ctx, {
+        chainId,
+        title: `${meta.symbol} kaufen für ${formatAmount(amount, quoteMeta.decimals)} ${quoteMeta.symbol} (${variant ? variantName(variant) : 'Einstieg'})`,
+        lines: [
+          order.why,
+          `Level ${LEVELS[learner.level]!.name}: ${percentText(share * 100)} des Kapitals von ${dollarText(capital.capital)}.`,
+          'Stopp und Ziel setzt der Bot zum Kaufkurs; er prüft sie bei jedem Durchlauf.',
+          ...swapLines(plan),
+        ],
+        usd,
+        limited: true,
+        run: async (progress) => {
+          const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
+          const result = await this.swap(plan, BOT_KIND_NAMES.trader, progress);
+          const tokens = toNumber(result.received, plan.tokenOut.decimals);
+          const at = Date.now();
+          state.trade = undefined;
+          state.holding = { amount: result.received.toString(), decimals: plan.tokenOut.decimals, usd: usd + gas, at };
+          openPosition(learner, decision, tokens > 0 ? usd / tokens : price, at, true);
+          state.watchPrice = true;
+          this.saveLearner(bot.id, learner);
+          return { text: `Kauf: ${result.text}`, usd, hash: result.hash };
+        },
+        after: (outcome) => {
+          // the test mode sends nothing: the buy runs on paper
+          if (outcome === 'tested') paper('Im Testmodus läuft der Trade auf dem Papier.');
+        },
+      });
+      return;
+    }
+    const reason = order.reason ?? 'signal';
+    const holding = state.holding;
+    const position = learner?.position;
+    const close = (exit: number, extra?: string) => {
+      state.trade = undefined;
+      state.holding = undefined;
+      if (learner && position) {
+        this.paperExit(bot, state, learner, reason, exit, now, meta.symbol, extra);
+        state.watchPrice = Boolean(learner.position);
+        this.saveLearner(bot.id, learner);
+      }
+    };
+    if (!holding) return close(price ?? position?.entry ?? 0);
+    const want = BigInt(holding.amount);
+    const free = await this.spendable(chainId, meta, bot.id);
+    const amount = want < free ? want : free;
+    if (amount === 0n || (price !== undefined && toNumber(amount, meta.decimals) * price < 0.5)) {
+      // the tokens left the wallet (sent away, sold by hand): the trade ends at the price of now
+      const text = `${meta.symbol} aus dem Trade ist nicht mehr im Wallet: der Bot beendet den Trade zum Kurs von jetzt.`;
+      this.addProfit(bot, state, price !== undefined ? toNumber(want, meta.decimals) * price - holding.usd : 0);
+      close(price ?? position?.entry ?? 0, text);
+      this.tell(bot, text);
+      return;
+    }
+    const plan = await this.planSwap(chainId, meta, quoteMeta, amount, bot.slippagePercent, price, stable);
+    await this.act(bot, state, ctx, {
+      chainId,
+      title: `${formatAmount(amount, meta.decimals)} ${meta.symbol} verkaufen (${EXIT_TEXTS[reason] ?? reason})`,
+      lines: [order.why, `Gekauft für ${dollarText(holding.usd)} (mit Gas).`, ...swapLines(plan)],
+      usd: price !== undefined ? toNumber(amount, meta.decimals) * price : undefined,
+      // it sells only what it bought itself; a stop must not wait for the limits of the day or for cheaper gas
+      limited: false,
+      urgent: reason === 'stop' || reason === 'trail',
+      run: async (progress) => {
+        const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
+        const result = await this.swap(plan, BOT_KIND_NAMES.trader, progress);
+        const usdOut = toNumber(result.received, quoteMeta.decimals) * stable;
+        // the share of the holding sold (all of it, unless the wallet held less)
+        const cost = holding.usd * (want > 0n ? Number(amount) / Number(want) : 1);
+        const profit = usdOut - gas - cost;
+        const ret = cost > 0 ? profit / cost : 0;
+        const tokens = toNumber(amount, meta.decimals);
+        const at = Date.now();
+        state.trade = undefined;
+        state.holding = undefined;
+        this.addProfit(bot, state, profit);
+        if (learner?.position) {
+          const level = learner.level;
+          closePosition(learner, tokens > 0 ? usdOut / tokens : (price ?? learner.position.entry), reason, at, traderOptions(bot, at), ret);
+          this.curvePoint(state, learner, at);
+          if (learner.level !== level) this.levelChanged(bot, state, learner, level, at);
+          state.watchPrice = Boolean(learner.position);
+          this.saveLearner(bot.id, learner);
+        }
+        return { text: `Verkauf: ${result.text} · ${signedPercent(ret)} (${signedDollars(profit)})`, usd: usdOut, hash: result.hash };
+      },
+      after: (outcome) => {
+        // the test mode sends nothing: the tokens stay in the wallet, the bot stops managing them and closes on paper
+        if (outcome === 'tested') close(price ?? holding.usd / Math.max(1e-18, toNumber(want, meta.decimals)), `Testmodus: ${meta.symbol} bleibt im Wallet, der Bot verwaltet es nicht mehr`);
+      },
+    });
+  }
+
+  /** The result of a trade with real money changes the capital (and the bot's total). */
+  private addProfit(bot: TraderBot, state: BotState, profit: number): void {
+    const { capital } = traderCapital(bot, state);
+    state.capitalUsd = Math.max(0, capital + profit);
+    state.budgetSetUsd = bot.budgetUsd;
+    state.profitUsd = (state.profitUsd ?? 0) + profit;
+  }
+
+  private curvePoint(state: BotState, learner: LearnerState, at: number): void {
+    state.curve = thinCurve([...(state.curve ?? []), [at, Number(learner.equity.toPrecision(7)), learner.level]], CURVE_POINTS);
+  }
+
+  /** The stablecoin must be one the app knows (the budget is in dollars); the token must be none. */
+  private async checkTraderTokens(chainId: string, meta: TokenMeta, quoteMeta: TokenMeta): Promise<void> {
+    const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
+    if (!oracle) return;
+    if (quoteMeta.address && !oracle.isStable(quoteMeta.address)) throw new BotError(`${quoteMeta.symbol} ist kein Stablecoin, den die App kennt: der Lern-Trader rechnet sein Budget in Dollar.`);
+    if (meta.address && oracle.isStable(meta.address)) throw new BotError(`${meta.symbol} ist ein Stablecoin: sein Kurs schwankt kaum, da gibt es nichts zu handeln.`);
+  }
+
+  /** Candles of the traded token: the stored ones and the new ones of its market (closed candles only). */
+  private async traderCandles(bot: TraderBot, meta: TokenMeta, state: BotState, now: number): Promise<Candle[]> {
+    let market = await this.traderMarket(bot, meta, state, now);
+    let candles = await this.marketCandles(bot, market, now);
+    if (market.source === 'hyperliquid') {
+      // a token that only shares the coin's name (or a wrapped coin that lost its peg): its own pool counts
+      const price = await this.usd(bot.chainId, bot.token);
+      const close = candles[candles.length - 1]?.c;
+      if (price !== undefined && close !== undefined && Math.abs(close / price - 1) > SAME_COIN_RATIO) {
+        this.log(bot, 'info', `${meta.symbol} kostet ${priceUsdText(price)}, ${market.id} bei Hyperliquid ${priceUsdText(close)}: der Bot nimmt die Kerzen des Pools von ${meta.symbol}.`);
+        state.market = { ...market, notCoin: market.id };
+        market = await this.traderMarket(bot, meta, state, now);
+        candles = await this.marketCandles(bot, market, now);
+      }
+    }
+    state.market = market;
+    this.hooks.storage.set(
+      candlesKey(bot.id),
+      JSON.stringify({ key: candleKey(bot, market), candles: candles.map((c) => [c.t, round8(c.o), round8(c.h), round8(c.l), round8(c.c), round8(c.v)]) }),
+    );
+    return candles;
+  }
+
+  /** Where the candles come from: Hyperliquid for its coins, else the token's largest pool at GeckoTerminal. */
+  private async traderMarket(bot: TraderBot, meta: TokenMeta, state: BotState, now: number): Promise<TraderMarket> {
+    const known = state.market;
+    const coin = hyperliquidCoin(meta.symbol);
+    if (coin && known?.notCoin !== coin) return known?.source === 'hyperliquid' && known.id === coin ? known : { source: 'hyperliquid', id: coin, label: `${coin} bei Hyperliquid`, at: now };
+    const address = (meta.address ?? (await this.hooks.wallet.oracle(bot.chainId).catch(() => undefined))?.gasWethAddress)?.toLowerCase();
+    const network = geckoNetwork(bot.chainId);
+    if (!network || !address) throw new BotError(`Für ${meta.symbol} auf ${chainLabel(bot.chainId)} gibt es keine Kursdaten (weder bei Hyperliquid noch bei GeckoTerminal).`);
+    if (known?.source === 'gecko' && known.token === address && now - known.at < MARKET_MAX_AGE_MS) return known;
+    const body = await this.apiJson({ method: 'GET', url: geckoTokenPoolsUrl(network, address), headers: { accept: 'application/json' } }, 'GeckoTerminal');
+    const pool = parseGeckoTopPool(body, address);
+    if (!pool) throw new BotError(`GeckoTerminal kennt keinen Pool mit ${meta.symbol} auf ${chainLabel(bot.chainId)}.`);
+    if (pool.reserveUsd < TRADER_MIN_POOL_USD) {
+      throw new BotError(`Der größte Pool von ${meta.symbol} (${pool.name}) hat nur ${dollarText(pool.reserveUsd)} Liquidität: zu wenig für verlässliche Kerzen und günstige Tausche.`);
+    }
+    return { source: 'gecko', id: pool.address.toLowerCase(), label: `${pool.name} bei GeckoTerminal`, network, token: address, at: now, notCoin: known?.notCoin };
+  }
+
+  private async marketCandles(bot: TraderBot, market: TraderMarket, now: number): Promise<Candle[]> {
+    const tfMs = TIMEFRAME_MS[bot.timeframe];
+    const stored = this.storedCandles(bot.id, candleKey(bot, market));
+    const last = stored.length ? stored[stored.length - 1]!.t : undefined;
+    const count = last === undefined ? TRADER_CANDLES : Math.min(TRADER_CANDLES, Math.ceil((now - last) / tfMs) + 3);
+    let fresh: Candle[];
+    if (market.source === 'hyperliquid') {
+      fresh = parseHyperliquidCandles(await this.apiJson(hyperliquidCandleRequest(market.id, bot.timeframe, count, now), 'Hyperliquid'), bot.timeframe, now);
+    } else {
+      const url = geckoOhlcvUrl(market.network!, market.id, bot.timeframe, market.token!, Math.min(count, GECKO_MAX_CANDLES));
+      fresh = parseGeckoOhlcv(await this.apiJson({ method: 'GET', url, headers: { accept: 'application/json' } }, 'GeckoTerminal'), bot.timeframe, now);
+    }
+    return cleanCandles(mergeCandles(stored, fresh, TRADER_CANDLES), tfMs, now);
+  }
+
+  private storedCandles(id: string, key: string): Candle[] {
+    try {
+      const raw = this.hooks.storage.get(candlesKey(id));
+      if (!raw) return [];
+      const data = JSON.parse(raw) as { key?: unknown; candles?: unknown };
+      if (data.key !== key || !Array.isArray(data.candles)) return [];
+      return data.candles
+        .filter((row): row is number[] => Array.isArray(row) && row.length >= 6)
+        .map((row) => ({ t: Number(row[0]), o: Number(row[1]), h: Number(row[2]), l: Number(row[3]), c: Number(row[4]), v: Number(row[5]) }));
+    } catch {
+      return [];
+    }
+  }
+
+  /** A request to a data service (JSON). */
+  private async apiJson(request: ApiRequest, source: string): Promise<unknown> {
+    const requester = this.hooks.requester;
+    if (!requester) throw new BotError('Diese Version der App kann keine Kursdaten laden. Bitte die App aktualisieren.');
+    const response = await requester(request, CANDLE_TIMEOUT_MS);
+    if (response.status === 429) throw new BotError(`${source}: gerade zu viele Anfragen.`);
+    if (response.status < 200 || response.status >= 300) throw new BotError(`${source} antwortet mit ${response.status || 'keiner Verbindung'}.`);
+    try {
+      return JSON.parse(response.body) as unknown;
+    } catch {
+      throw new BotError(`${source}: unlesbare Antwort.`);
+    }
+  }
+
   // ---------------------------------------------------------------- acting
 
   /** Test, propose or send a plan, by the mode; within the limits, the gas limit and only while the chain is free. */
@@ -1295,16 +1846,34 @@ export class BotRunner {
    * What a bot may use of a token: the balance minus what the position bots keep in the wallet for their positions,
    * and for the gas coin minus the gas of the next transactions.
    */
-  private async spendable(chainId: string, meta: TokenMeta): Promise<bigint> {
+  private async spendable(chainId: string, meta: TokenMeta, self?: string): Promise<bigint> {
+    const kept = this.traderReserved(chainId, meta, self);
     if (meta.token === NATIVE) {
       const provider = this.hooks.wallet.provider(chainId);
       const [balance, { maxFee }] = await Promise.all([this.balance(chainId, NATIVE), this.hooks.wallet.fees(provider)]);
-      const reserve = NATIVE_RESERVE_TXS * SWAP_GAS * maxFee;
+      const reserve = NATIVE_RESERVE_TXS * SWAP_GAS * maxFee + kept;
       return balance > reserve ? balance - reserve : 0n;
     }
     const balance = await this.balance(chainId, meta.token);
-    const reserved = this.engine().positionTokensOn(chainId).get(meta.token.toLowerCase()) ?? 0n;
+    const reserved = (this.engine().positionTokensOn(chainId).get(meta.token.toLowerCase()) ?? 0n) + kept;
     return balance > reserved ? balance - reserved : 0n;
+  }
+
+  /**
+   * What the learning traders (but `self`) keep of a token for themselves: the free part of their budget in their
+   * stablecoin (a dollar a token) and the tokens of their open trade. Only traders that trade with real money (on,
+   * not in the test mode): other bots leave this alone.
+   */
+  private traderReserved(chainId: string, meta: TokenMeta, self?: string): bigint {
+    let kept = 0n;
+    const token = meta.token.toLowerCase();
+    for (const bot of this.list()) {
+      if (bot.kind !== 'trader' || bot.id === self || !bot.enabled || bot.mode === 'test' || bot.chainId !== chainId) continue;
+      const state = this.state(bot.id);
+      if (bot.quote.toLowerCase() === token) kept += toUnits(traderCapital(bot, state).free, meta.decimals);
+      if (state.holding && bot.token.toLowerCase() === token) kept += BigInt(state.holding.amount);
+    }
+    return kept;
   }
 
   private async balance(chainId: string, token: BotToken): Promise<bigint> {
@@ -1428,6 +1997,11 @@ export class BotRunner {
         state.retryAt = now + 3_600_000;
         this.engineOrUndefined()?.holdRebalance(bot.slotId, undefined);
         break;
+      case 'trader':
+        // a buy waits for no one (its signal passed); a sell is proposed again in a while
+        if (state.trade?.action === 'enter') state.trade = undefined;
+        else if (state.trade) state.retryAt = now + 15 * 60_000;
+        break;
     }
   }
 
@@ -1482,6 +2056,8 @@ export function botTokens(bot: BotSettings): BotToken[] {
       return [bot.token, bot.quote];
     case 'yield':
       return [bot.token];
+    case 'trader':
+      return [bot.token, bot.quote];
     default:
       return [];
   }
@@ -1491,6 +2067,66 @@ export function botTokens(bot: BotSettings): BotToken[] {
 export function countedApy(vault: FinderVault, withRewards: boolean): number {
   const steady = vaultSteadyApy(vault);
   return withRewards ? steady : Math.min(vault.apyBase ?? vault.apy, steady);
+}
+
+/** The learner's options of a bot: its candles, the costs of a swap and its limit for the fall of its book. */
+function traderOptions(bot: TraderBot, now: number): StepOptions {
+  return { timeframe: bot.timeframe, costs: { perSide: TRADER_COST_PER_SIDE }, maxDrawdown: bot.maxDrawdownPercent / 100, now };
+}
+
+/** Storage key of a market's candles (other market or length: the stored candles do not count). */
+function candleKey(bot: TraderBot, market: TraderMarket): string {
+  return `${market.source}:${market.id}:${bot.timeframe}`;
+}
+
+/** What the learning trader does now, for its card. */
+export function traderNote(learner: LearnerState, decision: Decision | undefined, price: number, symbol: string, now: number): string {
+  const level = LEVELS[learner.level]!.name;
+  const halted = learner.halted ? ' · echtes Geld gestoppt' : '';
+  const position = learner.position;
+  if (position) {
+    return (
+      `${level}${halted} · hält ${symbol} (${position.live ? 'echtes Geld' : 'Papier'}) seit ${whenText(position.entryAt, now).replace(/^(um|am) /, '')}: ` +
+      `Kauf ${priceUsdText(position.entry)}, jetzt ${priceUsdText(price)} (${signedPercent(price / position.entry - 1)}), Stopp ${priceUsdText(position.stop)}` +
+      `${position.target > 0 ? `, Ziel ${priceUsdText(position.target)}` : ''}.`
+    );
+  }
+  if (decision?.action === 'none' && decision.why !== 'Keine neue Kerze.') return `${level}${halted} · ${decision.why}`;
+  const champion = learner.summary?.champion;
+  return `${level}${halted} · ${champion ? `Wartet auf ein Signal von ${champion.name}.` : 'Kein Einstieg hat nach Kosten einen belastbaren Vorteil. Der Bot wartet und lernt weiter.'}`;
+}
+
+/** At most `max` points, spread evenly; the newest stays. */
+export function thinCurve<T>(points: T[], max: number): T[] {
+  if (points.length <= max) return points;
+  const step = (points.length - 1) / (max - 1);
+  const out: T[] = [];
+  for (let i = 0; i < max - 1; i++) out.push(points[Math.round(i * step)]!);
+  out.push(points[points.length - 1]!);
+  return out;
+}
+
+/** An entry of the history that does not count for the limits (paper trades, the learner's notes, a new budget). */
+function note(state: BotState, action: BotAction): void {
+  state.history.unshift(action);
+  if (state.history.length > MAX_HISTORY) state.history.length = MAX_HISTORY;
+}
+
+/** "+2,8 %", "−1,25 %" (a share: 0,028). */
+export function signedPercent(share: number): string {
+  return `${share >= 0 ? '+' : '−'}${percentText(Math.abs(share) * 100)}`;
+}
+
+function signedDollars(value: number): string {
+  return `${value >= 0 ? '+' : '−'}${dollarText(Math.abs(value))}`;
+}
+
+function dateText(at: number): string {
+  return new Date(at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function round8(value: number): number {
+  return Number.isFinite(value) ? Number(value.toPrecision(8)) : 0;
 }
 
 function modeText(bot: BotSettings): string {

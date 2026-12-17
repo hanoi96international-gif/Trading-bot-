@@ -238,6 +238,7 @@ const APP_CHAIN_IDS: Record<string, string> = {
   BSC: '56',
   Binance: '56',
   Xlayer: '196',
+  'Hyperliquid L1': '999',
 };
 
 /** EVM chain ids of DefiLlama's chain names (for the logos of the tokens on chains the app has no network for). */
@@ -348,6 +349,9 @@ const DEX_NAMES: Record<string, string> = {
   'orca-dex': 'Orca',
   'fluxion-network': 'Fluxion',
   'raydium-amm': 'Raydium',
+  'project-x': 'Project X',
+  'hyperswap-v3': 'HyperSwap V3',
+  'ramses-cl-v2': 'Ramses V3',
 };
 
 /** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
@@ -362,6 +366,10 @@ const BOT_SLUGS: Record<string, DexId> = {
   'quickswap-v3': 'quickswap-v3',
   'pharaoh-v3': 'pharaoh-v3',
   'ramses-v3': 'ramses-v3',
+  // Ramses on HyperEVM (DefiLlama names its pools there "ramses-cl-v2"; the contracts are Ramses V3's)
+  'ramses-cl-v2': 'ramses-v3',
+  'project-x': 'project-x',
+  'hyperswap-v3': 'hyperswap-v3',
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
   up: 'up',

@@ -1,9 +1,12 @@
 // Bots of the app: rules that act on their own, next to the position bots (rebalance, compound). This module holds
 // their settings, their saved state and every decision that needs no network (when a bot is due, whether a price
 // order fires, which vault is better, what fits the limits). src/app/bot-runner.ts reads the chain and carries the
-// decisions out.
+// decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
+import type { Timeframe } from './trading/candles.ts';
+import type { EnterDecision } from './trading/learner.ts';
+import { allVariants } from './trading/strategies.ts';
 
-export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard';
+export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'trader';
 
 /**
  * How a bot acts: "test" only works out what it would do (nothing is sent), "ask" proposes it and waits for the
@@ -18,6 +21,7 @@ export const BOT_KIND_NAMES: Record<BotKind, string> = {
   yield: 'Zins-Optimierer',
   harvest: 'Ernte-Bot',
   guard: 'Positions-Schutz',
+  trader: 'Lern-Trader',
 };
 
 export const BOT_MODE_NAMES: Record<BotMode, string> = { test: 'Testmodus', ask: 'Vorher fragen', auto: 'Automatisch' };
@@ -153,7 +157,30 @@ export type GuardTrigger = 'price' | 'trailing';
 
 export const GUARD_TRIGGER_NAMES: Record<GuardTrigger, string> = { price: 'Kurs-Grenze', trailing: 'Nachlaufender Schutz' };
 
-export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot;
+/**
+ * The learning trader ("Road to Glory", src/trading/): tests a library of well-known entries (trend following,
+ * breakouts, mean reversion, candle patterns, Fibonacci) on the candles of `token`, trades the one with a real edge
+ * after costs, buying `token` with `quote` (a stablecoin) and selling it back, and keeps its own book. Real money
+ * only from the level "Trader" of that book on, with a share of `budgetUsd`; spot only, no leverage, no shorts.
+ */
+export interface TraderBot extends BotCommon {
+  kind: 'trader';
+  /** The token traded (contract, or "native" for the gas coin). */
+  token: BotToken;
+  /** What the bot buys with and sells into: a stablecoin of the chain. */
+  quote: string;
+  /**
+   * Money assigned to the bot (dollars of the stablecoin): it trades only with this and with what it earns with it.
+   * Other bots leave it alone while the bot is not in the test mode. A new budget sets its capital anew.
+   */
+  budgetUsd: number;
+  /** Length of a candle. */
+  timeframe: Timeframe;
+  /** Real money stops once the book lies this many percent below its peak after a trade with real money. */
+  maxDrawdownPercent: number;
+}
+
+export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | TraderBot;
 
 // ------------------------------------------------------------------ state
 
@@ -169,6 +196,8 @@ export interface BotAction {
   usd?: number;
   chainId?: string;
   hash?: string;
+  /** A trade of the learning trader on paper (nothing sent), or a note of its learning. */
+  paper?: boolean;
 }
 
 /** What a bot in the mode "ask" proposes; the app works it out again when the user confirms. */
@@ -225,7 +254,58 @@ export interface BotState {
   toSwap?: RewardToSwap[];
   /** Last price of the token the bot watches (dollars), for its card. */
   lastPrice?: number;
+  /** Lern-Trader: tokens it bought with real money and still holds (base units), and what they cost in dollars. */
+  holding?: TraderHolding;
+  /** Lern-Trader: its capital now (the budget plus the results of its trades with real money; a trade's cost included). */
+  capitalUsd?: number;
+  /** Lern-Trader: the budget the capital was set to last (a new budget in the settings sets the capital anew). */
+  budgetSetUsd?: number;
+  /** Lern-Trader: result of all its trades with real money, in dollars (gas included). */
+  profitUsd?: number;
+  /** Lern-Trader: a buy or sell with real money that waits to be sent (in the mode "ask": for the user). */
+  trade?: TraderOrder;
+  /** Lern-Trader: where its candles come from. */
+  market?: TraderMarket;
+  /** Lern-Trader: a position is open, its stop and target are checked at every pass. */
+  watchPrice?: boolean;
+  /** Lern-Trader: equity of its book over time for its card ([time, equity, level]; replay first). */
+  curve?: [number, number, number][];
   history: BotAction[];
+}
+
+export interface TraderHolding {
+  /** Base units of the token bought. */
+  amount: string;
+  decimals: number;
+  /** Dollars paid (the stablecoin spent and the gas of the swap). */
+  usd: number;
+  at: number;
+}
+
+export interface TraderOrder {
+  action: 'enter' | 'exit';
+  at: number;
+  /** "Einstieg: EMA-Kreuz 9/21 · Stopp 2 ATR." */
+  why: string;
+  /** Enter: what the learner decided (the variant, ATR and chart levels of the signal, the share of the budget). */
+  decision?: EnterDecision;
+  /** Exit: stop, trail, target, signal, time. */
+  reason?: string;
+}
+
+export interface TraderMarket {
+  /** "hyperliquid": the coin's market there; "gecko": the largest DEX pool of the token at GeckoTerminal. */
+  source: 'hyperliquid' | 'gecko';
+  /** Hyperliquid coin ("ETH") or the pool's address. */
+  id: string;
+  /** Hyperliquid's coin of this name had another price than the token: the token's own pool counts. */
+  notCoin?: string;
+  /** "ETH bei Hyperliquid", "AERO / USDC bei GeckoTerminal". */
+  label: string;
+  network?: string;
+  /** The token whose price the candles show (GeckoTerminal). */
+  token?: string;
+  at: number;
 }
 
 /** A claimed reward that still has to be swapped: only what the claim brought, never more of the wallet's own. */
@@ -295,7 +375,31 @@ export const DEFAULT_LIMITS: Record<BotKind, { maxTradeUsd: number; maxDayUsd: n
   harvest: { maxTradeUsd: 1000, maxDayUsd: 2500 },
   // the protection closes the whole position, whatever its value: no limits of its own (kept for the type)
   guard: { maxTradeUsd: 1_000_000_000, maxDayUsd: 1_000_000_000 },
+  trader: { maxTradeUsd: 1000, maxDayUsd: 3000 },
 };
+
+/** Costs the learning trader counts per buy and per sell (pool fee, price impact and gas of a swap): 0,3 %. */
+export const TRADER_COST_PER_SIDE = 0.003;
+/** Candle lengths of the learning trader. */
+export const TRADER_TIMEFRAMES: readonly Timeframe[] = ['1h', '4h', '1d'];
+
+/** The learning trader's capital: what it has now, what lies in its open trade and what is free for the next one. */
+export function traderCapital(bot: Pick<TraderBot, 'budgetUsd'>, state: Pick<BotState, 'capitalUsd' | 'budgetSetUsd' | 'holding'>): { capital: number; inTrade: number; free: number } {
+  const capital = state.capitalUsd !== undefined && state.budgetSetUsd === bot.budgetUsd ? state.capitalUsd : bot.budgetUsd;
+  const inTrade = state.holding?.usd ?? 0;
+  return { capital, inTrade, free: Math.max(0, capital - inTrade) };
+}
+
+/** Dollars of the next trade with real money: the level's share of the capital, at most what is free. */
+export function traderTradeUsd(capital: { capital: number; free: number }, fraction: number): number {
+  if (!(fraction > 0)) return 0;
+  return Math.max(0, Math.min(capital.free, capital.capital * fraction));
+}
+
+/** "4-Stunden-Kerzen". */
+export function candleText(timeframe: Timeframe): string {
+  return timeframe === '1h' ? 'Stunden-Kerzen' : timeframe === '4h' ? '4-Stunden-Kerzen' : 'Tages-Kerzen';
+}
 
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const nonNegative = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -354,6 +458,14 @@ export function checkBot(bot: BotSettings): void {
       } else if (bot.trigger === 'trailing') {
         if (!(bot.trailPercent >= 1 && bot.trailPercent <= 90)) fail('Der Abstand zum Höchststand muss zwischen 1 und 90 % liegen.');
       } else fail('Bitte wählen, wann der Schutz auslöst.');
+      return;
+    case 'trader':
+      if (!isToken(bot.token)) fail('Bitte den Token wählen, den der Bot handelt.');
+      if (!isToken(bot.quote) || bot.quote === NATIVE) fail('Bitte den Stablecoin wählen, mit dem der Bot kauft.');
+      if (bot.token.toLowerCase() === bot.quote.toLowerCase()) fail('Der Token und der Stablecoin sind derselbe.');
+      if (!positive(bot.budgetUsd)) fail('Bitte dem Bot ein Budget über 0 $ zuweisen.');
+      if (!TRADER_TIMEFRAMES.includes(bot.timeframe)) fail('Bitte die Länge der Kerzen wählen.');
+      if (!(bot.maxDrawdownPercent >= 5 && bot.maxDrawdownPercent <= 50)) fail('Der erlaubte Rückgang des Buchs muss zwischen 5 und 50 % liegen.');
       return;
   }
 }
@@ -728,6 +840,8 @@ export function botSummary(bot: BotSettings): string {
         bot.trigger === 'trailing' ? `${token} ${percentText(bot.trailPercent)} unter seinen Höchstkurs fällt` : `${token} auf ${priceUsdText(bot.priceUsd)} fällt`;
       return `Löst ${bot.pair} auf, wenn ${when}${bot.sell ? `, und tauscht in ${tokenLabel(bot, bot.other)}` : ''}`;
     }
+    case 'trader':
+      return `${tokenLabel(bot, bot.token)}/${tokenLabel(bot, bot.quote)} mit ${candleText(bot.timeframe)}, Budget ${dollarText(bot.budgetUsd)}`;
   }
   return BOT_KIND_NAMES[(bot as BotSettings).kind];
 }
@@ -745,6 +859,20 @@ export interface BotGuide {
 }
 
 export const BOT_GUIDES: Record<BotKind, BotGuide> = {
+  trader: {
+    short:
+      'Lernt aus über 300 bekannten Einstiegen (Trendfolge, Ausbrüche, Rückkehr zum Mittel, Kerzenmuster, Fibonacci), handelt nur den mit echtem Vorteil nach Kosten und steigt Level für Level auf: Road to Glory.',
+    when:
+      'Lernt bei jeder geschlossenen Kerze (1 Stunde, 4 Stunden oder 1 Tag), etwa eine Minute nach ihrem Schluss. Stopp, Ziel und Trailing-Stopp einer offenen Position prüft er bei jedem Durchlauf (im Hintergrund etwa jede Minute).',
+    what:
+      'Testet jeden Einstieg mit Kosten an den Kerzen des Tokens (Hyperliquid oder der größte DEX-Pool bei GeckoTerminal). Nur Trades nach dem Start zählen als echter Test, alte zählen mit der Zeit weniger. Er handelt den Einstieg mit dem besten vorsichtig geschätzten Gewinn je Trade: kauft den Token mit dem Stablecoin und verkauft bei Stopp, Ziel, Ausstiegssignal oder Zeitlimit. Ein kleines Modell lernt dazu, wann Signale eher scheitern, und darf erst mitreden, wenn es nachweislich besser rät.',
+    safety:
+      'Er handelt nur mit dem Budget, das du ihm zuweist, und beginnt auf dem Papier. Echtes Geld erst ab Level Trader (20 Trades im eigenen Buch, zu 95 % sicher besser als Zufall, Profitfaktor 1,3) und nach 5 eigenen Trades seit dem Anlegen, dann mit einem Teil des Budgets (höchstens ein Viertel-Kelly). Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf. Liegt das Buch nach einem Verlust zu weit unter dem Höchststand, stoppt das echte Geld, bis du ihn neu startest.',
+    example:
+      'ETH gegen USDC mit 4-Stunden-Kerzen und einem Budget von 500 $: der Bot spielt zuerst die letzten Monate durch, handelt dann auf dem Papier und kauft erst mit echtem Geld (zuerst höchstens 125 $ je Trade), wenn sein eigenes Buch es hergibt. Gewinne erhöhen sein Kapital, Verluste senken es.',
+    fits:
+      'Für alle, die automatisch handeln lassen wollen, ohne zu raten. Kein Bot wird ein perfekter Trader: bekannte Einstiege haben nach Kosten meist keinen dauerhaften Vorteil. Dann bleibt er auf dem Papier, und das ist gewollt.',
+  },
   guard: {
     short: 'Stop-Loss für eine Position: löst sie auf, wenn ein Token zu stark fällt, und tauscht ihn in den anderen Token des Paars.',
     when:
@@ -889,12 +1017,33 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         'Damit ist der Schutz erledigt: die App verwaltet die Position nicht mehr.',
       ];
     }
+    case 'trader': {
+      const token = tokenLabel(bot, bot.token);
+      const quote = tokenLabel(bot, bot.quote);
+      return [
+        `Lernt aus ${candleText(bot.timeframe)} von ${token} und handelt ${token} gegen ${quote} auf ${chain}.`,
+        `Testet ${allVariants().length} Varianten bekannter Einstiege und kauft nur, wenn eine nach Kosten (${percentText(TRADER_COST_PER_SIDE * 100)} je Kauf und Verkauf) einen belastbaren Vorteil hat.`,
+        `Handelt nur mit seinem Budget von ${dollarText(bot.budgetUsd)} und dem, was er damit verdient; andere Bots fassen es nicht an, solange er nicht im Testmodus ist.`,
+        'Echtes Geld erst ab Level Trader: je Trade höchstens 25 % seines Kapitals (Profi 50 %, Glory 100 %), dazu höchstens ein Viertel-Kelly und mindestens 10 %.',
+        `Liegt das Buch nach einem Trade mit echtem Geld ${percentText(bot.maxDrawdownPercent)} unter seinem Höchststand, stoppt das echte Geld.`,
+      ];
+    }
   }
 }
 
 /** What the bot's mode means for it. */
 export function modeExplanation(bot: BotSettings): string {
   if (bot.kind === 'order' && isAlarm(bot.type)) return 'Nur Meldung: meldet sich einmal, wenn der Kurs erreicht ist, und handelt nicht.';
+  if (bot.kind === 'trader') {
+    switch (bot.mode) {
+      case 'test':
+        return 'Testmodus: lernt und handelt nur auf dem Papier, auch wenn er Level Trader erreicht. Es wird nichts gesendet.';
+      case 'ask':
+        return 'Vorher fragen: unter Level Trader handelt er auf dem Papier; danach schlägt er jeden Kauf und Verkauf mit einer Benachrichtigung vor (gilt eine Stunde).';
+      case 'auto':
+        return 'Automatisch: unter Level Trader handelt er auf dem Papier; danach kauft und verkauft er allein, innerhalb der Limits.';
+    }
+  }
   switch (bot.mode) {
     case 'test':
       return bot.kind === 'guard'

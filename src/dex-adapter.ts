@@ -40,7 +40,7 @@ import {
   V4_POSITION_MANAGER_ABI,
   V4_QUOTER_ABI,
 } from './abis.ts';
-import { type RawCaller, quoteWithCode } from './swap-quoter.ts';
+import { type RawCaller, SWAP_QUOTER_ADDRESS, quoteWithCode } from './swap-quoter.ts';
 import { isDefinite } from './apr.ts';
 import type { DexId } from './dexes.ts';
 import { marginalPriceAfter, MARGINAL_PART, priceAfter } from './uniswap-v4.ts';
@@ -371,6 +371,27 @@ export const FLUXION_ADAPTER: DexAdapter = feeKeyedAdapter('fluxion', 'Fluxion',
   staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
 });
 
+/**
+ * Project X and HyperSwap V3 (HyperEVM): copies of Uniswap V3 with the first SwapRouter (deadline in the parameters)
+ * and no quoter on the chain: the quote runs the code of src/swap-quoter.ts at an empty address inside eth_call.
+ */
+function hyperEvmV3Adapter(id: DexId, name: string, tiers: readonly number[]): DexAdapter {
+  return {
+    ...feeKeyedAdapter(id, name, tiers, {
+      abi: PANCAKE_ROUTER_ABI,
+      data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
+      staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
+    }),
+    quote: async (quoter, input, from) =>
+      quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from),
+  };
+}
+
+/** Project X has a fifth fee tier of 2 % (tick spacing 400). */
+export const PROJECT_X_FEE_TIERS: readonly number[] = [100, 500, 3000, 10000, 20000];
+export const PROJECT_X_ADAPTER: DexAdapter = hyperEvmV3Adapter('project-x', 'Project X', PROJECT_X_FEE_TIERS);
+export const HYPERSWAP_V3_ADAPTER: DexAdapter = hyperEvmV3Adapter('hyperswap-v3', 'HyperSwap V3', UNISWAP_FEE_TIERS);
+
 const algebraNpm = new Interface(ALGEBRA_POSITION_MANAGER_ABI);
 const algebraRouter = new Interface(ALGEBRA_ROUTER_ABI);
 
@@ -558,16 +579,30 @@ function rawCaller(contract: Contract): RawCaller {
 }
 
 /**
- * Ramses V3 (ramses.xyz, Robinhood Chain): Pharaoh's code without rewards (its voter is 0). It has no quoter on the
- * chain: the quote runs the code of src/swap-quoter.ts at an empty address inside eth_call.
+ * Ramses V3 (ramses.xyz): Pharaoh's code. On Robinhood Chain without rewards (its voter is 0) and without a quoter on
+ * the chain: the quote runs the code of src/swap-quoter.ts at an empty address inside eth_call. On HyperEVM with a
+ * QuoterV2 and gauges that pay RAM to the positions (Pharaoh's rewards: earned per position, getReward at the
+ * position manager).
  */
 export const RAMSES_V3_ADAPTER: DexAdapter = {
   ...PHARAOH_V3_ADAPTER,
   id: 'ramses-v3',
   name: 'Ramses V3',
-  positionRewards: undefined,
+  positionRewards: {
+    ...PHARAOH_V3_ADAPTER.positionRewards!,
+    symbol: 'RAM',
+    gaugeOf: async (pool, provider) => {
+      const factory = getAddress(await new Contract(pool, FACTORY_GETTER_ABI, provider).factory());
+      const voter = getAddress(await new Contract(factory, PHARAOH_FACTORY_ABI, provider).voter());
+      // Robinhood Chain: no voter, no gauges
+      if (voter === ZeroAddress) return ZeroAddress;
+      return getAddress(await new Contract(voter, PHARAOH_VOTER_ABI, provider).gaugeForPool(pool));
+    },
+  },
   quote: async (quoter, input, from) =>
-    quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from),
+    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
+      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+      : PHARAOH_V3_ADAPTER.quote(quoter, input, from),
 };
 
 const integralNpm = new Interface(INTEGRAL_POSITION_MANAGER_ABI);
@@ -769,6 +804,10 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return SUSHI_V3_ADAPTER;
     case 'fluxion':
       return FLUXION_ADAPTER;
+    case 'project-x':
+      return PROJECT_X_ADAPTER;
+    case 'hyperswap-v3':
+      return HYPERSWAP_V3_ADAPTER;
     case 'uniswap-v4':
       return UNISWAP_V4_ADAPTER;
     case 'quickswap-v3':

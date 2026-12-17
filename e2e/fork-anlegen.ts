@@ -2,7 +2,7 @@
 // (src/app/trader.ts) for each DEX of the bot there, wrapped gas coin/stablecoin pools with only the stablecoin in
 // (the app swaps the right part), Aero staked in its gauge. A fresh random wallet gets the gas coin from anvil.
 // FORK_DEAL=1 puts 2000 USDC into the wallet instead of swapping (fewer requests to the public RPC).
-// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 5000 (Mantle), 57073 (Ink), 4663
+// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 5000 (Mantle), 999 (HyperEVM), 57073 (Ink), 4663
 // (Robinhood Chain) or 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -142,6 +142,21 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     swapIn: '600',
     targets: [{ dex: 'fluxion', keys: [3000], other: '0xc88FcD8B874fDb3256E8B55b3decB8c24EAb4c02' }],
     swaps: [{ token: '0xdbD9232fee15351068Fe02F0683146e16D9f2cEa', symbol: 'wQQQx', amount: '30', dex: 'fluxion' }],
+  },
+  // HyperEVM: Project X, HyperSwap V3 and Ramses V3 (RAM rewards to the position) with WHYPE/USDC; gas in HYPE
+  // (December 2026). Swaps take the app's own quoter (state override at the fork) or Ramses' QuoterV2.
+  '999': {
+    rpc: 'https://rpc.hypurrscan.io',
+    wrapped: '0x5555555555555555555555555555555555555555',
+    stable: '0xb88339CB7199b77E23DB6E890353E22632Ba630f',
+    stableSymbol: 'USDC',
+    swapIn: '20',
+    targets: [
+      { dex: 'project-x', keys: [500, 3000] },
+      { dex: 'hyperswap-v3', keys: [3000, 500] },
+      { dex: 'ramses-v3', keys: [5, 100] },
+    ],
+    swaps: [{ token: '0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463', symbol: 'UBTC', amount: '50' }],
   },
   // Ink: Uniswap V3 with the wrapped SP500 xStock against USDG (December 2026)
   '57073': {

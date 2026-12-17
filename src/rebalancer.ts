@@ -544,7 +544,12 @@ export class Rebalancer {
   ) {
     this.oneShot = options.oneShot ?? false;
     this.hints = HINTS[options.ui ?? 'cli'];
-    this.dex = dexAdapter(cfg.dex);
+    const adapter = dexAdapter(cfg.dex);
+    // a DEX that pays rewards to the positions on some chains only (Ramses V3: on HyperEVM, not on Robinhood Chain)
+    this.dex =
+      adapter.positionRewards && !(cfg.rewardToken ?? dexContracts(adapter.id, chain.chainId.toString())?.rewardToken)
+        ? { ...adapter, positionRewards: undefined }
+        : adapter;
     if (cfg.dex === 'uniswap-v4') {
       this.v4 = new UniswapV4(
         { positionManager: cfg.positionManager, stateView: cfg.stateView ?? '', quoter: cfg.quoter, swapRouter: cfg.swapRouter },

@@ -20,6 +20,8 @@ import { PostRpcProvider } from '../src/app/platform.ts';
 import {
   AERO_ADAPTER,
   BLACKHOLE_ADAPTER,
+  HYPERSWAP_V3_ADAPTER,
+  PROJECT_X_ADAPTER,
   CAMELOT_V3_ADAPTER,
   PANCAKE_V3_ADAPTER,
   PHARAOH_V3_ADAPTER,
@@ -330,10 +332,22 @@ test('Pharaoh V3: tick spacing as key, mint without start price, Aero-style swap
 test('Ramses V3 (Robinhood Chain): Pharaoh without rewards, quotes by the own quoter placed in eth_call', async () => {
   assert.equal(dexAdapter('ramses-v3'), RAMSES_V3_ADAPTER);
   assert.ok(BOT_DEX_IDS.includes('ramses-v3'));
-  assert.deepEqual(dexChainIds('ramses-v3'), ['4663']);
+  assert.deepEqual(dexChainIds('ramses-v3'), ['999', '4663']);
   assert.ok(keyedByTickSpacing('ramses-v3') && !onePoolPerPair('ramses-v3') && RAMSES_V3_ADAPTER.dynamicFee && !RAMSES_V3_ADAPTER.gauges);
-  assert.equal(RAMSES_V3_ADAPTER.positionRewards, undefined, 'its voter is 0: no rewards');
-  assert.equal(dexInfo('ramses-v3').positionRewards, undefined);
+  // RAM rewards on HyperEVM; on Robinhood Chain no reward token (the rebalancer drops the rewards there) and a voter 0
+  assert.equal(RAMSES_V3_ADAPTER.positionRewards?.symbol, 'RAM');
+  assert.equal(dexInfo('ramses-v3').positionRewards, 'RAM');
+  assert.equal(dexContracts('ramses-v3', '4663')!.rewardToken, undefined);
+  assert.equal(dexContracts('ramses-v3', '999')!.rewardToken, '0x555570a286F15EbDFE42B66eDE2f724Aa1AB5555');
+  const voterZero = {
+    call: async (tx: { to: string; data: string }) => {
+      const selector = tx.data.slice(0, 10);
+      if (selector === new Interface(['function factory()']).getFunction('factory')!.selector) return AbiCoder.defaultAbiCoder().encode(['address'], [A]);
+      if (selector === new Interface(['function voter()']).getFunction('voter')!.selector) return AbiCoder.defaultAbiCoder().encode(['address'], [ZeroAddress]);
+      throw new Error(`unexpected call ${selector}`);
+    },
+  };
+  assert.equal(await RAMSES_V3_ADAPTER.positionRewards!.gaugeOf(B, voterZero as never), ZeroAddress, 'no voter: no gauge');
   assert.equal(keyLabel('ramses-v3', 1), 'CL1');
   const contracts = dexContracts('ramses-v3', '4663')!;
   assert.equal(contracts.quoter, SWAP_QUOTER_ADDRESS);
@@ -343,6 +357,7 @@ test('Ramses V3 (Robinhood Chain): Pharaoh without rewards, quotes by the own qu
   // the code has the quote and the callback of a Uniswap V3 pool
   assert.ok(SWAP_QUOTER_CODE.includes(new Interface(['function quote(address,bool,uint256)']).getFunction('quote')!.selector.slice(2)));
   assert.ok(SWAP_QUOTER_CODE.includes('fa461e33'), 'uniswapV3SwapCallback');
+  assert.ok(SWAP_QUOTER_CODE.includes('fa85398b'), 'hyperswapV3SwapCallback');
 
   // the quote: one eth_call with the code at the quoter's address, direction from the token order
   const POOL = '0x9896AF2F6fED9939aCc87637b973b6484E6619D8';
@@ -372,6 +387,60 @@ test('Ramses V3 (Robinhood Chain): Pharaoh without rewards, quotes by the own qu
   // a signer's provider answers too
   await RAMSES_V3_ADAPTER.quote(new Contract(contracts.quoter, [], { provider: runner } as never), { pool: POOL, tokenIn: GLD, tokenOut: USDG, key: 1, amountIn: 1n }, ME);
   assert.equal(iface.decodeFunctionData('quote', (calls[1]![0] as { data: string }).data)[1], false);
+
+  // HyperEVM: the QuoterV2 of Ramses there (Pharaoh's quoteExactInputSingle with the tick spacing)
+  const hyper = dexContracts('ramses-v3', '999')!;
+  assert.notEqual(hyper.quoter, SWAP_QUOTER_ADDRESS);
+  const pharaohQuoter = new Interface(PHARAOH_V3_ADAPTER.quoterAbi);
+  const seen: string[] = [];
+  const quoterRunner = {
+    call: async (tx: { to: string; data: string }) => {
+      seen.push(tx.to);
+      const parsed = pharaohQuoter.parseTransaction({ data: tx.data })!;
+      assert.equal(parsed.name, 'quoteExactInputSingle');
+      assert.equal(parsed.args[0].tickSpacing, 5n);
+      return pharaohQuoter.encodeFunctionResult('quoteExactInputSingle', [65_279_354n, 123n, 1, 100_000n]);
+    },
+  };
+  const WHYPE = '0x5555555555555555555555555555555555555555';
+  const USDC = '0xb88339CB7199b77E23DB6E890353E22632Ba630f';
+  const quoted = await RAMSES_V3_ADAPTER.quote(new Contract(hyper.quoter, PHARAOH_V3_ADAPTER.quoterAbi, quoterRunner as never), { pool: POOL, tokenIn: WHYPE, tokenOut: USDC, key: 5, amountIn: 10n ** 18n }, ME);
+  assert.deepEqual(quoted, { amountOut: 65_279_354n, sqrtPriceX96After: 123n });
+  assert.equal(getAddress(seen[0]!), getAddress(hyper.quoter));
+});
+
+test('Project X and HyperSwap V3 (HyperEVM): Uniswap V3 copies with the first SwapRouter and the own quoter', async () => {
+  for (const [dex, adapter, tiers] of [
+    ['project-x', PROJECT_X_ADAPTER, [100, 500, 3000, 10000, 20000]],
+    ['hyperswap-v3', HYPERSWAP_V3_ADAPTER, [100, 500, 3000, 10000]],
+  ] as const) {
+    assert.equal(dexAdapter(dex), adapter);
+    assert.ok(BOT_DEX_IDS.includes(dex));
+    assert.deepEqual(dexChainIds(dex), ['999']);
+    assert.ok(!keyedByTickSpacing(dex) && !onePoolPerPair(dex) && !adapter.gauges && !adapter.dynamicFee && !adapter.positionRewards);
+    const contracts = dexContracts(dex, '999')!;
+    assert.equal(contracts.quoter, SWAP_QUOTER_ADDRESS, 'no quoter on the chain');
+    // the first SwapRouter: exactInputSingle with the deadline in the parameters (selector 0x414bf389)
+    const data = adapter.swapData({ tokenIn: A, tokenOut: B, key: 500, recipient: ME, deadline: 99n, amountIn: 5n, amountOutMinimum: 4n });
+    assert.equal(data.slice(0, 10), '0x414bf389');
+    // only the enabled tiers of the factory
+    const factory = { feeAmountTickSpacing: async (fee: bigint | number) => (tiers.includes(Number(fee) as never) ? 10n : 0n) };
+    assert.deepEqual(await adapter.keys(factory as never), [...tiers]);
+    // the quote runs the app's code at the empty address
+    const iface = new Interface(['function quote(address pool, bool zeroForOne, uint256 amountIn) returns (uint256 amountOut, uint160 sqrtPriceX96After)']);
+    const calls: unknown[][] = [];
+    const runner = { send: async (_method: string, params: unknown[]) => (calls.push(params), iface.encodeFunctionResult('quote', [7n, 8n])) };
+    const result = await adapter.quote(new Contract(contracts.quoter, [], runner as never), { pool: A, tokenIn: B, tokenOut: A, key: 500, amountIn: 3n }, ME);
+    assert.deepEqual(result, { amountOut: 7n, sqrtPriceX96After: 8n });
+    assert.equal((calls[0]![2] as Record<string, { code: string }>)[SWAP_QUOTER_ADDRESS]!.code, SWAP_QUOTER_CODE);
+  }
+  assert.equal(dexInfo('project-x').url, 'https://www.prjx.com');
+  assert.equal(dexInfo('hyperswap-v3').url, 'https://app.hyperswap.exchange');
+  // DefiLlama's slugs of the pools on HyperEVM ("Hyperliquid L1"), Ramses there named "ramses-cl-v2"
+  assert.equal(botDex({ project: 'project-x', chain: 'Hyperliquid L1', poolMeta: '0.05%' }), 'project-x');
+  assert.equal(botDex({ project: 'hyperswap-v3', chain: 'Hyperliquid L1', poolMeta: '0.3%' }), 'hyperswap-v3');
+  assert.equal(botDex({ project: 'ramses-cl-v2', chain: 'Hyperliquid L1', poolMeta: 'CL 0.15%' }), 'ramses-v3');
+  assert.equal(botDex({ project: 'ramses-cl-v2', chain: 'Arbitrum', poolMeta: 'CL 0.15%' }), undefined, 'no contracts there');
 });
 
 test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quote with the deployer', async () => {

@@ -535,6 +535,26 @@ const RELAY_USER = '03508bb71268bba25ecacc8f620e01866650532c';
 const RELAY_USDC = '833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const RELAY_DEPOSIT = '0x4cD00E387622C35bDDB9b4c962C136462338BC31';
 let relayStatusCalls = 0;
+/** Price of ETH the test's Hyperliquid candles end at (the learning trader compares them with the wallet's price). */
+let ethCandlePrice = 3000;
+
+/** Hyperliquid's candleSnapshot, played by the test: a walk of ETH that ends at `ethCandlePrice` (each candle by its time). */
+function hyperliquidCandles(body: string): unknown[] {
+  const { req } = JSON.parse(body) as { req: { coin: string; interval: string; startTime: number; endTime: number } };
+  const ms = ({ '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000 } as Record<string, number>)[req.interval];
+  if (req.coin !== 'ETH' || !ms) return [];
+  const rows: unknown[] = [];
+  let close = ethCandlePrice;
+  // from the newest closed candle back
+  for (let t = Math.floor(req.endTime / ms) * ms - ms; t >= req.startTime; t -= ms) {
+    const k = t / ms;
+    const open = close / Math.exp(0.03 * Math.sin(k * 12.9898) * Math.cos(k * 78.233));
+    const [h, l] = [Math.max(open, close) * 1.003, Math.min(open, close) * 0.997];
+    rows.push({ t, T: t + ms - 1, s: 'ETH', i: req.interval, o: String(open), c: String(close), h: String(h), l: String(l), v: '100', n: 5 });
+    close = open;
+  }
+  return rows.reverse();
+}
 // an ERC-4626 vault of USDC (stands in for a Morpho vault on Base), with money of the market in it
 const vault = await deploy(d.deployer, 'Mocks', [usdcAddress, 'Steakhouse USDC', 'steakUSDC', 6], {}, 'MockVault');
 const vaultAddress = await vault.getAddress();
@@ -555,6 +575,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       .replaceAll(RELAY_USER, bot.address.slice(2).toLowerCase())
       .replaceAll(RELAY_USDC, usdcAddress.slice(2).toLowerCase());
   const { pathname } = new URL(url);
+  if (url === 'https://api.hyperliquid.xyz/info') return { status: 200, body: JSON.stringify(hyperliquidCandles(body)) };
   if (url.startsWith('https://lite-api.jup.ag/')) {
     // Jupiter: token list, quotes and the swap transaction (paid into the mock pool, see solana-mock.ts)
     const params = new URL(url).searchParams;
@@ -1149,8 +1170,8 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 14, 'zwölf DEX-Seiten (mit Fluxion), DefiLlama und LlamaSwap');
-  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'LlamaSwap']) {
+  assert.equal(await sites.locator('button.browser-site').count(), 16, 'vierzehn DEX-Seiten (mit Fluxion, Project X und HyperSwap), DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
   await shot('5a-browser');
@@ -1167,7 +1188,7 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 15, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Orca und Raydium)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 17, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Orca und Raydium)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 await shot('22-dexe');
@@ -2721,7 +2742,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await gotoTab('Bots');
   await status.waitFor();
   assert.ok((await status.innerText()).includes('Noch kein Bot angelegt'), await status.innerText());
-  assert.equal(await page.locator('button.bots-template').count(), 6, 'sechs Vorlagen');
+  assert.equal(await page.locator('button.bots-template').count(), 7, 'sieben Vorlagen');
   // each template says how it works (folded)
   const guide = page.locator('.bots-templates details', { hasText: 'So arbeitet er' }).first();
   await guide.locator('summary').click();
@@ -2730,7 +2751,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // the screenshot without the messages of the vault test
   await until('keine Meldungen mehr', async () => (await page.locator('.toasts > *').count()) === 0, 30);
   await shot('30-bots-leer');
-  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), sechs Vorlagen mit „So arbeitet er“');
+  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), sieben Vorlagen mit „So arbeitet er“');
 
   // savings plan 100 USDC -> WETH: new bots start in test mode, they work everything out and send nothing
   const usdcStart = await balance(d.usdc);
@@ -2924,6 +2945,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // buy limit: WETH costs less than the limit, so it buys for 50 USDC (automatic)
   dialog = await orderForm('Kauf-Limit');
   const wethNow = await formPrice(dialog);
+  // the learning trader below compares Hyperliquid's ETH with the wallet's price of WETH
+  ethCandlePrice = wethNow;
   await dialog.getByLabel('Auslösepreis in Dollar').fill(priceText(wethNow * 1.5));
   await dialog.getByLabel('Betrag des Kaufs').fill('50');
   await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
@@ -3031,6 +3054,41 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await gotoTab('Bots');
   ok(`Positions-Schutz: im Testmodus nur gerechnet, automatisch #${guardedId} aufgelöst (aus dem Gauge, Liquidität 0, aus der App, unter „Beendete Positionen“)`);
 
+  // learning trader: replays the past on Hyperliquid's candles (played by the test), learns on paper; a new budget
+  const botsBefore = (await savedBots()).length;
+  dialog = await newBot('Lern-Trader', 'Token, den der Bot handelt');
+  await dialog.getByLabel('Token, den der Bot handelt', { exact: true }).selectOption({ label: 'WETH' });
+  await dialog.getByLabel('Kauft mit (Stablecoin)', { exact: true }).selectOption({ label: 'USDC' });
+  assert.equal(await dialog.getByLabel('Budget in Dollar', { exact: true }).inputValue(), '500');
+  assert.equal(await dialog.getByLabel('Kerzen', { exact: true }).inputValue(), '4h');
+  assert.ok(/Frei im Wallet: [\d.,]+ USDC/.test(await dialog.innerText()), 'freies USDC unter dem Budget');
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const trader = await added(botsBefore + 1);
+  assert.equal(trader.kind, 'trader');
+  assert.equal(trader.mode, 'test', 'neue Bots starten im Testmodus');
+  await until('Rückblick des Lern-Traders', async () => (await history(trader.id)).some((line) => /\|Rückblick über \d+ 4-Stunden-Kerzen/.test(line)), 120);
+  assert.ok(apiCalls.some((call) => call.url === 'https://api.hyperliquid.xyz/info' && /"coin":"ETH","interval":"4h"/.test(call.body)), 'Kerzen von Hyperliquid');
+  {
+    const traderCard = card(trader.id);
+    await until('Karte des Lern-Traders', async () => (await traderCard.locator('ol.trader-road li').count()) === 5, 30);
+    const text = await traderCard.innerText();
+    for (const part of ['Road to Glory', 'Rookie', 'Glory', 'Zugewiesen', 'Im Testmodus bleibt das Budget unberührt']) assert.ok(text.includes(part), `${part}: ${text}`);
+    assert.equal(await traderCard.locator('svg.trader-curve').count(), 1, 'Kurve des Buchs');
+    assert.equal(await traderCard.locator('[aria-current="step"]').count(), 1, 'Level jetzt markiert');
+    await traderCard.getByRole('button', { name: 'Budget ändern' }).click();
+    const budget = page.locator('.dialog', { hasText: 'Budget zuweisen' });
+    await budget.waitFor();
+    await budget.getByLabel('Budget in Dollar', { exact: true }).fill('750');
+    await budget.getByRole('button', { name: 'Zuweisen', exact: true }).click();
+    await until('Budget gespeichert', async () => (JSON.parse((await storage()).einstellungen!).bots as { id: string; budgetUsd?: number }[]).some((b) => b.id === trader.id && b.budgetUsd === 750), 10);
+    assert.ok((await history(trader.id)).some((line) => /^ok\|Budget zugewiesen: 750 \$ \(Kapital vorher 500 \$\)/.test(line)), (await history(trader.id)).join('\n'));
+    assert.equal(await authCount('Budget erhöhen'), 0, 'im Testmodus ohne Fingerabdruck/PIN');
+    await until('neues Budget auf der Karte', async () => (await traderCard.innerText()).includes('750 $'), 10);
+    await traderCard.scrollIntoViewIfNeeded();
+    await shot('38b-lern-trader');
+  }
+  ok('Lern-Trader: im Testmodus angelegt (WETH/USDC, 4-Stunden-Kerzen, Budget 500 $), Rückblick über die Kerzen von Hyperliquid, Karte mit Road to Glory und Kurve; Budget über „Budget ändern“ auf 750 $');
+
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN
   await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();
   await until('Not-Aus', async () => (await status.innerText()).includes('Not-Aus ist an'), 10);
@@ -3041,7 +3099,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
-  assert.ok((await status.innerText()).includes('10 von 10 Bots an'), await status.innerText());
+  assert.ok((await status.innerText()).includes('11 von 11 Bots an'), await status.innerText());
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');

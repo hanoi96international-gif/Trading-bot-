@@ -98,7 +98,7 @@ test('a global change keeps the objects of the positions (later changes of a pos
 
 test('every app chain has a public RPC; own RPC URL and gas limit per chain', () => {
   const settings = defaultSettings();
-  assert.deepEqual(knownChainIds(settings), ['8453', '1', '4663', '42161', '10', '57073', '56', '137', '43114', '130', '196', '5000', '5042']);
+  assert.deepEqual(knownChainIds(settings), ['8453', '1', '4663', '42161', '10', '57073', '56', '137', '43114', '130', '196', '5000', '999', '5042']);
   assert.equal(rpcUrlOf(settings, '4663'), 'https://rpc.mainnet.chain.robinhood.com');
   assert.equal(maxGasOf(settings, '1'), 5);
   assert.equal(maxGasOf(settings, '5042'), 0);

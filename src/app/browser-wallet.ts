@@ -123,7 +123,8 @@ export function isAeroOrigin(origin: string): boolean {
 /**
  * The sites that get the wallet: aero.xyz (with subdomains), app.uniswap.org, PancakeSwap (pancake.xyz, before
  * pancakeswap.finance), www.sushi.com, quickswap.exchange, app.camelot.exchange, www.phar.gg, www.ramses.xyz,
- * blackhole.xyz, thena.fi, up33.io, app.fluxion.network, the Solana DEXes orca.so, raydium.io and jup.ag, and DefiLlama,
+ * blackhole.xyz, thena.fi, up33.io, app.fluxion.network, www.prjx.com, app.hyperswap.exchange, the Solana DEXes orca.so,
+ * raydium.io and jup.ag, and DefiLlama,
  * over https (BrowserPane.isWalletSite).
  */
 export function isWalletOrigin(origin: string): boolean {
@@ -153,6 +154,10 @@ export function isWalletOrigin(origin: string): boolean {
     // up. (Robinhood Chain): app and docs
     // Fluxion (Mantle)
     host === 'app.fluxion.network' ||
+    // Project X and HyperSwap (HyperEVM; Ramses there: ramses.xyz above)
+    host === 'www.prjx.com' ||
+    host === 'prjx.com' ||
+    host === 'app.hyperswap.exchange' ||
     // Solana DEXes (their Solana wallet: solana-dapp-wallet.ts)
     host === 'www.orca.so' ||
     host === 'orca.so' ||
@@ -225,7 +230,7 @@ export class BrowserWallet {
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
       if (!isWalletOrigin(origin)) {
-        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, ramses.xyz, blackhole.xyz, thena.fi, up33.io, app.fluxion.network, orca.so, raydium.io, jup.ag und DefiLlama.');
+        throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, ramses.xyz, blackhole.xyz, thena.fi, up33.io, app.fluxion.network, prjx.com, app.hyperswap.exchange, orca.so, raydium.io, jup.ag und DefiLlama.');
       }
       if (method.startsWith('solana_')) {
         if (!this.hooks.solana) throw new WalletError(UNSUPPORTED, 'Diese App-Version hat keine Solana-Wallet im Browser.');

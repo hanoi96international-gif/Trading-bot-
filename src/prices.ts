@@ -74,6 +74,13 @@ const KNOWN: Record<string, { weth: string; stables: string[]; others?: string[]
     stables: ['0x09Bc4E0D864854c6aFB6eB9A9cdF58aC190D0dF9', '0x201EBa5CC46D216Ce6DC03F6a759e8E766e956aE', '0x779Ded0c9e1022225f8E0630b35a9b54bE713736'],
     others: ['0xdEAddEaDdeadDEadDEADDEAddEADDEAddead1111', '0xCAbAE6f6Ea1ecaB08Ad02fE02ce9A44F09aebfA2'], // WETH, WBTC
   },
+  // HyperEVM: WHYPE, USDC (Circle), USD₮0, UBTC and UETH (Unit), the tokens of the largest pools of Project X,
+  // HyperSwap and Ramses (read on-chain 17.12.2026)
+  '999': {
+    weth: '0x5555555555555555555555555555555555555555',
+    stables: ['0xb88339CB7199b77E23DB6E890353E22632Ba630f', '0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb'],
+    others: ['0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463', '0xBe6727B535545C67d5cAa73dEa54865B92CF7907'],
+  },
   '196': {
     weth: '0xe538905cf8410324e03A5A23C1c177a474D59b2b', // WOKB
     // USDC, USDG, USD₮0

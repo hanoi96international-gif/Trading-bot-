@@ -93,6 +93,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'pancake-v3',
     'sushi-v3',
     'fluxion',
+    'project-x',
+    'hyperswap-v3',
     'uniswap-v4',
     'quickswap-v3',
     'camelot-v3',

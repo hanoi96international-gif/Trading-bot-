@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, formatUnits, parseUnits } from 'ethers';
-import { type BotSettings, type DcaBot, type GuardBot, type OrderBot, NATIVE } from '../src/bots.ts';
-import { BotRunner, type BotRunnerHooks, botStateKey } from '../src/app/bot-runner.ts';
+import { type BotSettings, type BotState, type DcaBot, type GuardBot, type OrderBot, type TraderBot, NATIVE, emptyState, traderCapital } from '../src/bots.ts';
+import { BotRunner, type BotRunnerHooks, botStateKey, candlesKey, learnerKey } from '../src/app/bot-runner.ts';
+import type { ApiRequest } from '../src/app/device.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { LogBuffer } from '../src/app/engine.ts';
 import { memoryStorage } from '../src/app/platform.ts';
@@ -12,6 +13,8 @@ import type { AppSettings } from '../src/app/settings.ts';
 import { type SwapPlan, TradeError, type Trader } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import type { WalletHistory, WalletTx } from '../src/app/wallet-history.ts';
+import type { Candle } from '../src/trading/candles.ts';
+import { type EnterDecision, type LearnerState, LIVE_LEVEL, closePosition, newLearner, openPosition, serializeLearner } from '../src/trading/learner.ts';
 
 const WALLET = '0x00000000000000000000000000000000000000aa';
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -54,6 +57,9 @@ interface World {
   slots: unknown[];
   exits: { id: string; to?: string; reason?: string }[];
   holds: Map<string, number | undefined>;
+  /** Candles of Hyperliquid's ETH market (the learning trader's data) and the requests for them. */
+  candles: Candle[];
+  api: ApiRequest[];
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -83,6 +89,8 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     slots: [],
     exits: [],
     holds: new Map(),
+    candles: [],
+    api: [],
   } as unknown as World;
   const engine = {
     address: WALLET,
@@ -179,6 +187,17 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     notify: (title, text) => world.messages.push(`${title}: ${text}`),
     saveSettings: () => undefined,
     changed: () => undefined,
+    // Hyperliquid's candleSnapshot: the candles of the world in the asked time span
+    requester: async (request) => {
+      world.api.push(request);
+      if (request.url !== 'https://api.hyperliquid.xyz/info') return { status: 404, body: '' };
+      const { req } = JSON.parse(request.body ?? '{}') as { req: { coin: string; startTime: number; endTime: number } };
+      if (req.coin !== 'ETH') return { status: 200, body: '[]' };
+      const rows = world.candles
+        .filter((c) => c.t >= req.startTime && c.t <= req.endTime)
+        .map((c) => ({ t: c.t, T: c.t + H4 - 1, s: 'ETH', i: '4h', o: String(c.o), c: String(c.c), h: String(c.h), l: String(c.l), v: String(c.v), n: 10 }));
+      return { status: 200, body: JSON.stringify(rows) };
+    },
   };
   world.runner = new BotRunner(hooks);
   return world;
@@ -621,4 +640,248 @@ test('bot runner: a proposal of the protection keeps the rebalance waiting; a dr
   assert.equal(world.holds.get('pos-8453-7'), undefined);
   assert.equal(world.runner.state('bot-guard-1').retryAt, now + 3_600_000);
   assert.equal(world.exits.length, 0);
+});
+
+// ---------------------------------------------------------------- the learning trader
+
+const H4 = 14_400_000;
+const DAY = 86_400_000;
+/** Open time of the newest closed 4-hour candle at START. */
+const LAST_T = Math.floor(START / H4) * H4 - H4;
+
+function traderBot(patch: Partial<TraderBot> = {}): TraderBot {
+  return {
+    id: 'bot-trader-1',
+    kind: 'trader',
+    enabled: true,
+    mode: 'auto',
+    chainId: '8453',
+    maxTradeUsd: 1000,
+    maxDayUsd: 3000,
+    slippagePercent: 0.5,
+    createdAt: START,
+    token: WETH,
+    quote: USDC,
+    budgetUsd: 500,
+    timeframe: '4h',
+    maxDrawdownPercent: 25,
+    ...patch,
+  };
+}
+
+/** 4-hour candles of a random walk up to the newest closed candle at START, the last close at `last`. */
+function walk(count: number, last: number, seed = 7): Candle[] {
+  let s = seed;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  const closes: number[] = [];
+  let price = 1;
+  for (let i = 0; i < count; i++) {
+    price *= Math.exp(0.02 * (rnd() * 2 - 1));
+    closes.push(price);
+  }
+  const scale = last / closes[count - 1]!;
+  return closes.map((close, i) => {
+    const c = close * scale;
+    const o = (i ? closes[i - 1]! : close) * scale;
+    return { t: LAST_T - (count - 1 - i) * H4, o, h: Math.max(o, c) * 1.004, l: Math.min(o, c) * 0.996, c, v: 100 + 50 * rnd() };
+  });
+}
+
+const ENTER: EnterDecision = { action: 'enter', variant: 'ema-cross:9-21:B', atr: 60, signalTime: LAST_T, live: true, fraction: 0.25, why: 'Einstieg: EMA 9/21.' };
+
+/** A learner after weeks on paper: its book earns the level Trader and it has its own trades. */
+function liveLearner(): LearnerState {
+  const learner = newLearner(START - 60 * DAY);
+  const paper: EnterDecision = { ...ENTER, live: false, fraction: 0 };
+  for (let i = 0; i < 25; i++) {
+    const at = START - 50 * DAY + i * DAY;
+    openPosition(learner, paper, 3000, at, false);
+    closePosition(learner, i % 5 === 4 ? 2970 : 3111, 'signal', at + H4, { costs: { perSide: 0.003 }, maxDrawdown: 0.25 });
+  }
+  learner.evaluated = LAST_T;
+  return learner;
+}
+
+/** Stores what a trader learnt and its state (the next candle far away: no candles are asked for). */
+function preset(world: World, learner: LearnerState, state: Partial<BotState>): void {
+  world.storage.set(learnerKey('bot-trader-1'), serializeLearner(learner));
+  world.storage.set(botStateKey('bot-trader-1'), JSON.stringify({ ...emptyState(), nextAt: START + 10 * DAY, ...state }));
+}
+
+const traderOf = (world: World) => world.runner.find('bot-trader-1') as TraderBot;
+
+test('bot runner: a learning trader first lives through the past, then learns at each candle, on paper below Trader', async () => {
+  const world = makeWorld([traderBot()]);
+  world.candles = walk(700, 3000);
+  await world.runner.run();
+  const state = world.runner.state('bot-trader-1');
+  assert.equal(state.lastError, undefined, state.lastError);
+  // one request: the 4-hour candles of ETH at Hyperliquid (WETH is ETH there)
+  assert.equal(world.api.length, 1);
+  const body = JSON.parse(world.api[0]!.body!) as { type: string; req: { coin: string; interval: string } };
+  assert.deepEqual([body.type, body.req.coin, body.req.interval], ['candleSnapshot', 'ETH', '4h']);
+  assert.equal(state.market?.source, 'hyperliquid');
+  const learner = world.runner.learner('bot-trader-1')!;
+  assert.equal(learner.evaluated, LAST_T);
+  assert.ok(learner.level < LIVE_LEVEL, 'a random walk earns no real money');
+  const first = state.history[state.history.length - 1]!;
+  // it lives through the second half; the first half is the backtest it starts with
+  assert.match(first.text, /^Rückblick über 350 4-Stunden-Kerzen .*Start als /);
+  assert.equal(first.paper, true);
+  assert.ok((state.curve?.length ?? 0) > 1);
+  assert.equal(world.sent.length, 0);
+  // the next look comes once the next candle closed (and a minute and a half more)
+  assert.equal(state.nextAt, LAST_T + 2 * H4 + 90_000);
+  assert.ok(world.storage.get(learnerKey('bot-trader-1')));
+  assert.equal((JSON.parse(world.storage.get(candlesKey('bot-trader-1'))!) as { candles: unknown[] }).candles.length, 700);
+  // before that: no request
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(world.api.length, 1);
+  // a new candle: only the newest candles are asked for
+  now = state.nextAt!;
+  const last = world.candles[world.candles.length - 1]!;
+  world.candles.push({ t: last.t + H4, o: last.c, h: last.c * 1.01, l: last.c * 0.99, c: last.c * 1.002, v: 120 });
+  await world.runner.run();
+  assert.equal(world.api.length, 2);
+  const again = JSON.parse(world.api[1]!.body!) as { req: { startTime: number } };
+  assert.ok(again.req.startTime > LAST_T - 10 * H4, 'only a few candles');
+  assert.equal(world.runner.learner('bot-trader-1')!.evaluated, LAST_T + H4);
+  assert.equal(world.runner.state('bot-trader-1').lastError, undefined);
+  // whatever it decided: below the level Trader nothing is sent
+  assert.equal(world.sent.length, 0);
+  assert.equal(world.runner.state('bot-trader-1').holding, undefined);
+});
+
+test('bot runner: a learning trader at the level Trader buys with its budget, a new budget counts at once, the sale books the result', async () => {
+  const world = makeWorld([traderBot()]);
+  const learner = liveLearner();
+  assert.ok(learner.level >= LIVE_LEVEL, `level ${learner.level}`);
+  preset(world, learner, { trade: { action: 'enter', at: now, why: ENTER.why, decision: ENTER } });
+  await world.runner.run();
+  let state = world.runner.state('bot-trader-1');
+  assert.equal(state.lastError, undefined, state.lastError);
+  // a quarter of the budget of 500 $: 125 USDC → WETH
+  assert.equal(world.sent.length, 1);
+  assert.equal(usdc(world.sent[0]!.amountIn), 125);
+  assert.equal(world.sent[0]!.symbolOut, 'WETH');
+  assert.equal(state.trade, undefined);
+  assert.equal(state.holding!.amount, world.sent[0]!.quoteOut.toString());
+  assert.ok(state.holding!.usd >= 125 && state.holding!.usd < 125.1, String(state.holding!.usd));
+  assert.match(state.history[0]!.text, /^Kauf: 125 USDC → 0,04166/);
+  assert.equal(state.dayUsd, 125);
+  assert.equal(world.history[0]!.kind, 'swap');
+  let position = world.runner.learner('bot-trader-1')!.position!;
+  assert.equal(position.live, true);
+  assert.ok(Math.abs(position.entry - 3000) < 0.01);
+  assert.ok(Math.abs(position.stop - 2820) < 0.01, String(position.stop)); // 3 ATR below the fill
+  // a new budget while the trade is open: the capital is the new budget, the trade's cost counts in it
+  world.runner.setBudget('bot-trader-1', 800);
+  state = world.runner.state('bot-trader-1');
+  assert.equal(traderOf(world).budgetUsd, 800);
+  const capital = traderCapital(traderOf(world), state);
+  assert.equal(capital.capital, 800);
+  assert.ok(Math.abs(capital.free - 675) < 0.1, String(capital.free));
+  assert.match(state.history[0]!.text, /^Budget zugewiesen: 800 \$ \(Kapital vorher 500 \$\)/);
+  assert.throws(() => world.runner.setBudget('bot-trader-1', 0), /Budget über 0/);
+  // while it holds tokens of a trade its market stays
+  assert.throws(() => world.runner.update({ ...traderOf(world), timeframe: '1d' }), /hält noch Token/);
+  // the price rises: the trailing stop (3 ATR) follows
+  world.prices.set(WETH.toLowerCase(), 3300);
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  position = world.runner.learner('bot-trader-1')!.position!;
+  assert.ok(Math.abs(position.stop - 3120) < 0.01, String(position.stop));
+  assert.equal(position.trailed, true);
+  assert.match(world.runner.state('bot-trader-1').note!, /hält WETH \(echtes Geld\)/);
+  // it falls back to the trailing stop: everything it bought is sold
+  world.prices.set(WETH.toLowerCase(), 3100);
+  now += 60_000;
+  await world.runner.run();
+  state = world.runner.state('bot-trader-1');
+  assert.equal(state.lastError, undefined, state.lastError);
+  assert.equal(world.sent.length, 2);
+  assert.equal(world.sent[1]!.symbolIn, 'WETH');
+  assert.equal(world.sent[1]!.amountIn, world.sent[0]!.quoteOut);
+  assert.equal(state.holding, undefined);
+  // 125 $ became ≈ 129,17 $: the result (after gas) goes into the capital
+  const profit = state.profitUsd!;
+  assert.ok(profit > 4.1 && profit < 4.2, String(profit));
+  assert.ok(Math.abs(state.capitalUsd! - (800 + profit)) < 1e-6);
+  assert.match(state.history[0]!.text, /^Verkauf: 0,04166\d* WETH → 129,1\d* USDC .*· \+3,3\d* % \(\+4,1\d \$\)/);
+  const after = world.runner.learner('bot-trader-1')!;
+  assert.equal(after.position, undefined);
+  assert.equal(after.trades[0]!.live, true);
+  assert.equal(after.trades[0]!.reason, 'trail');
+  assert.ok(Math.abs(after.trades[0]!.ret - profit / 125.01) < 0.001, String(after.trades[0]!.ret));
+  assert.equal(state.watchPrice, false);
+});
+
+test('bot runner: a learning trader asks first in the mode "ask", trades on paper in the test mode and below 10 $', async () => {
+  const world = makeWorld([traderBot({ mode: 'ask' })]);
+  preset(world, liveLearner(), { trade: { action: 'enter', at: now, why: ENTER.why, decision: ENTER } });
+  await world.runner.run();
+  let state = world.runner.state('bot-trader-1');
+  assert.equal(world.sent.length, 0);
+  assert.match(state.pending!.title, /^WETH kaufen für 125 USDC/);
+  const text = await world.runner.confirm('bot-trader-1', () => undefined);
+  assert.match(text, /^Kauf: 125 USDC → /);
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.runner.learner('bot-trader-1')!.position!.live, true);
+  // the test mode sends nothing: the same buy runs on paper
+  const test = makeWorld([traderBot({ mode: 'test' })]);
+  preset(test, liveLearner(), { trade: { action: 'enter', at: now, why: ENTER.why, decision: ENTER } });
+  await test.runner.run();
+  state = test.runner.state('bot-trader-1');
+  assert.equal(test.sent.length, 0);
+  assert.equal(state.holding, undefined);
+  assert.equal(test.runner.learner('bot-trader-1')!.position!.live, false);
+  assert.ok(state.history.some((entry) => entry.paper && /^Papier-Kauf: WETH zu 3\.000,00 \$.*Testmodus/.test(entry.text)));
+  // a budget whose share is below 10 $ trades on paper too
+  const small = makeWorld([traderBot({ budgetUsd: 30 })]);
+  preset(small, liveLearner(), { trade: { action: 'enter', at: now, why: ENTER.why, decision: ENTER } });
+  await small.runner.run();
+  assert.equal(small.sent.length, 0);
+  assert.equal(small.runner.learner('bot-trader-1')!.position!.live, false);
+  // a buy whose signal is older than a candle is dropped
+  const late = makeWorld([traderBot()]);
+  preset(late, liveLearner(), { trade: { action: 'enter', at: now - H4 - 60_000, why: ENTER.why, decision: ENTER } });
+  await late.runner.run();
+  assert.equal(late.sent.length, 0);
+  assert.equal(late.runner.state('bot-trader-1').trade, undefined);
+  assert.equal(late.runner.learner('bot-trader-1')!.position, undefined);
+});
+
+test('bot runner: the budget and the open trade of a learning trader are kept from the other bots; saving restarts real money', async () => {
+  const world = makeWorld([traderBot(), dca({ amount: '600', maxTradeUsd: 1000, maxDayUsd: 2000 })]);
+  const learner = liveLearner();
+  learner.halted = 'Das Buch liegt 30 % unter seinem Höchststand.';
+  preset(world, learner, {});
+  await world.runner.run();
+  // 1000 USDC in the wallet, 500 of them the trader's budget
+  assert.equal(world.sent.length, 0);
+  assert.match(world.runner.state('bot-dca-1').note!, /Zu wenig USDC für den Kauf \(500 von 600\)/);
+  assert.match(world.runner.state('bot-trader-1').note!, /echtes Geld gestoppt/);
+  // saving the trader again ends the stop of the kill switch; in the test mode it keeps nothing for itself
+  world.runner.update({ ...traderOf(world), mode: 'test' });
+  assert.equal(world.runner.learner('bot-trader-1')!.halted, undefined);
+  await world.runner.checkNow('bot-dca-1');
+  assert.equal(world.sent.length, 1);
+  assert.equal(usdc(world.sent[0]!.amountIn), 600);
+  // the tokens of its open trade stay too: a take-profit order sells only the other WETH
+  const other = makeWorld([traderBot(), order({ sellPercent: 100, maxTradeUsd: 10_000, maxDayUsd: 20_000 })]);
+  const holding = liveLearner();
+  holding.position = { variant: ENTER.variant, entryAt: now, signalTime: LAST_T, entry: 3000, stop: 2000, target: 0, trail: 0, atr: 60, high: 3000, bars: 0, maxBars: 0, live: true };
+  preset(other, holding, { holding: { amount: parseUnits('0.5', 18).toString(), decimals: 18, usd: 1500, at: now }, watchPrice: true });
+  other.prices.set(WETH.toLowerCase(), 3600);
+  await other.runner.run();
+  now += 20_000;
+  await other.runner.run();
+  assert.equal(other.sent.length, 1);
+  assert.equal(formatUnits(other.sent[0]!.amountIn, 18), '1.5');
+  assert.ok(other.runner.state('bot-trader-1').holding, 'the trader still holds its tokens');
 });

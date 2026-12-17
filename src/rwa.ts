@@ -582,6 +582,7 @@ export const RWA_NETWORKS: Record<string, string> = {
   '5042': 'arc',
   '196': 'x-layer',
   '5000': 'mantle',
+  '999': 'hyperevm',
 };
 
 /** Tokens read live: those with at least this much liquidity when the catalog was made (others are not traded). */

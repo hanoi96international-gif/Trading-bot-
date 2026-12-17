@@ -3620,7 +3620,10 @@ export class AppUi {
       case 'pharaoh-v3':
         return ['PHAR-Rewards ohne Staken', 'Gebühren', 'Dynamische Gebühr', 'Pools nach Tick-Spacing'];
       case 'ramses-v3':
-        return ['Gebühren', 'Kein Gauge', 'Dynamische Gebühr', 'Pools nach Tick-Spacing'];
+        return ['RAM-Rewards ohne Staken (HyperEVM)', 'Gebühren', 'Dynamische Gebühr', 'Pools nach Tick-Spacing'];
+      case 'project-x':
+      case 'hyperswap-v3':
+        return ['Gebühren', 'Kein Gauge', 'HyperEVM', 'Gas in HYPE'];
       case 'blackhole-clmm':
       case 'thena-integral':
         return [`${info.farming ?? 'Reward'}-Rewards in der Farm`, 'Gebühren an die Voter', 'Dynamische Gebühr', 'Algebra Integral'];
@@ -3651,7 +3654,11 @@ export class AppUi {
       case 'pharaoh-v3':
         return 'Pharaoh läuft auf Ramses V3: Pools nach Tick-Spacing wie bei Aero, Gebühr wechselt. Den Großteil des Ertrags zahlt das Gauge als PHAR direkt an die Position, ohne Staken. Der Bot holt die PHAR bei jedem Rebalance und Compound ab und zahlt sie getauscht wieder ein. Andere Rewards des Gauges (z. B. xPHAR) holst du auf phar.gg.';
       case 'ramses-v3':
-        return 'Ramses V3 auf der Robinhood Chain (ramses.xyz) ist derselbe Code wie Pharaoh: Pools nach Tick-Spacing, Gebühr wechselt. Rewards gibt es dort noch nicht, Ramses-Positionen verdienen Handelsgebühren. Ramses hat auf der Robinhood Chain keinen Quoter; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (eigener kleiner Quoter, nur in der Simulation, nie auf der Chain).';
+        return 'Ramses V3 (ramses.xyz) ist derselbe Code wie Pharaoh: Pools nach Tick-Spacing, Gebühr wechselt. Auf HyperEVM zahlt das Gauge RAM direkt an die Position, ohne Staken (oft der größte Teil des Ertrags); der Bot holt die RAM bei jedem Rebalance und Compound ab und zahlt sie getauscht wieder ein. Auf der Robinhood Chain gibt es noch keine Rewards, dort verdienen Ramses-Positionen Handelsgebühren; Ramses hat dort keinen Quoter, die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (eigener kleiner Quoter, nur in der Simulation, nie auf der Chain).';
+      case 'project-x':
+        return 'Project X ist der größte DEX auf HyperEVM (der EVM von Hyperliquid), eine Kopie von Uniswap V3: Kein Gauge, Positionen verdienen Handelsgebühren (Stufen 0,01 % bis 2 %). Einen Quoter hat Project X nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. Gas bezahlst du in HYPE.';
+      case 'hyperswap-v3':
+        return 'HyperSwap V3 auf HyperEVM (der EVM von Hyperliquid) ist eine Kopie von Uniswap V3: Kein Gauge, Positionen verdienen Handelsgebühren (Stufen 0,01 % bis 1 %). Einen Quoter hat HyperSwap nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. Gas bezahlst du in HYPE.';
       case 'blackhole-clmm':
         return 'Blackhole läuft auf Algebra Integral: Pools nach Tick-Spacing (CL1, CL50, CL200), Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter, die Position verdient nur in der Farm: BLACK-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die BLACK ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm.';
       case 'thena-integral':

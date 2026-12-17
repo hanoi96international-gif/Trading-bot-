@@ -138,8 +138,10 @@ export function chainLogoUrl(chain: string): string | undefined {
   const lower = name.toLowerCase();
   const bundled = CHAIN_BY_LOWER.get(lower) ?? CHAIN_LOGOS[CHAIN_ALIASES[lower] ?? ''];
   if (bundled) return bundled;
-  // other chains: DefiLlama's icon by the chain's name (fetched by the app, a letter if it has none)
-  return logoService([`https://icons.llamao.fi/icons/chains/rsz_${encodeURIComponent(lower)}?w=48&h=48`]);
+  // other chains: DefiLlama's icon by the chain's name (fetched by the app, a letter if it has none); HyperEVM is
+  // DefiLlama's "Hyperliquid L1" with the icon "hyperliquid"
+  const llama = lower === 'hyperevm' || lower === 'hyperliquid l1' ? 'hyperliquid' : lower;
+  return logoService([`https://icons.llamao.fi/icons/chains/rsz_${encodeURIComponent(llama)}?w=48&h=48`]);
 }
 
 /**
@@ -155,6 +157,9 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('balancer')) return DEX_LOGOS.balancer;
   if (lower.startsWith('sushi')) return DEX_LOGOS.sushiswap;
   if (lower.startsWith('fluxion')) return protocolLogoUrl('fluxion-network');
+  // HyperEVM: DefiLlama's protocols "project-x" and "hyperswap-v3"
+  if (lower.startsWith('project x') || lower.startsWith('project-x') || lower === 'prjx') return protocolLogoUrl('project-x');
+  if (lower.startsWith('hyperswap')) return protocolLogoUrl('hyperswap-v3');
   // the Solana DEXes of the app: DefiLlama's protocols "orca" and "raydium"
   if (lower.startsWith('orca')) return protocolLogoUrl('orca');
   if (lower.startsWith('raydium')) return protocolLogoUrl('raydium');

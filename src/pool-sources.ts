@@ -388,6 +388,7 @@ const GECKO_NETWORKS: Record<string, string> = {
   arbitrum: '42161',
   avax: '43114',
   robinhood: '4663',
+  hyperevm: '999',
 };
 
 /**
@@ -539,6 +540,7 @@ export const DEXSCREENER_CHAINS: Record<string, string> = {
   '4663': 'robinhood',
   '5042': 'arc',
   '5000': 'mantle',
+  '999': 'hyperevm',
 };
 
 /** DefiLlama's project of each DEX (the finder names DEXes by it). */
@@ -549,6 +551,8 @@ const DEX_PROJECTS: Record<DexId, string> = {
   'pancake-v3': 'pancakeswap-amm-v3',
   'sushi-v3': 'sushiswap-v3',
   fluxion: 'fluxion-network',
+  'project-x': 'project-x',
+  'hyperswap-v3': 'hyperswap-v3',
   'quickswap-v3': 'quickswap-v3',
   'camelot-v3': 'camelot-v3',
   'pharaoh-v3': 'pharaoh-v3',

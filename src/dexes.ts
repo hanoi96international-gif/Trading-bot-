@@ -26,7 +26,11 @@
 // (ramses.xyz, Robinhood Chain) is Pharaoh's code (github.com/RamsesExchange/ramses-v3-contracts): position manager
 // 0x2eBd…6590 and SwapRouter 0xFCBB…D2Ae report the pool deployer 0x4b37…Dca9, whose factory 0xE0c4…54A8 knows the
 // pools (their addresses follow the source's init code hash); its voter is 0, so no rewards. It has no quoter on the
-// chain: quotes run the code of src/swap-quoter.ts in eth_call (December 2026).
+// chain: quotes run the code of src/swap-quoter.ts in eth_call (December 2026). On HyperEVM Ramses V3 has the same
+// contracts with a QuoterV2 and a voter whose gauges pay RAM to the positions (like Pharaoh's PHAR). Project X and
+// HyperSwap V3 (HyperEVM) are copies of Uniswap V3 with the first SwapRouter; their routers were found from the
+// senders of their pools' Swap events (both report their factory and WHYPE), neither has a quoter on the chain
+// (HyperSwap's app quotes through its own server), so quotes run the code of src/swap-quoter.ts (December 2026).
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 import { SWAP_QUOTER_ADDRESS } from './swap-quoter.ts';
@@ -44,7 +48,9 @@ export type DexId =
   | 'thena-integral'
   | 'up'
   | 'ramses-v3'
-  | 'fluxion';
+  | 'fluxion'
+  | 'project-x'
+  | 'hyperswap-v3';
 
 export const DEX_IDS: readonly DexId[] = [
   'aero',
@@ -60,6 +66,8 @@ export const DEX_IDS: readonly DexId[] = [
   'up',
   'ramses-v3',
   'fluxion',
+  'project-x',
+  'hyperswap-v3',
 ];
 
 /**
@@ -335,6 +343,36 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  // Project X (prjx.com, HyperEVM): position manager "PRJX V3 Positions NFT-V1" and SwapRouter (exactInputSingle
+  // with deadline) report the factory 0xFf7B…b072 and WHYPE; fee tiers 0.01/0.05/0.3/1/2 % (checked 17.12.2026)
+  'project-x': {
+    id: 'project-x',
+    name: 'Project X',
+    url: 'https://www.prjx.com',
+    gauges: false,
+    chains: {
+      '999': {
+        positionManager: '0xeaD19AE861c29bBb2101E834922B2FEee69B9091',
+        swapRouter: '0x1EbDFC75FfE3ba3de61E7138a3E8706aC841Af9B',
+        quoter: SWAP_QUOTER_ADDRESS,
+      },
+    },
+  },
+  // HyperSwap V3 (hyperswap.exchange, HyperEVM): position manager "Hyperswap V3 Positions NFT-V1" and SwapRouter
+  // report the factory 0xB1c0…02E3 and WHYPE; fee tiers 0.01/0.05/0.3/1 % (checked 17.12.2026)
+  'hyperswap-v3': {
+    id: 'hyperswap-v3',
+    name: 'HyperSwap V3',
+    url: 'https://app.hyperswap.exchange',
+    gauges: false,
+    chains: {
+      '999': {
+        positionManager: '0x6eDA206207c09e5428F281761DdC0D300851fBC8',
+        swapRouter: '0x4E2960a8cd19B467b82d26D83fAcb0fAE26b094D',
+        quoter: SWAP_QUOTER_ADDRESS,
+      },
+    },
+  },
   'sushi-v3': {
     id: 'sushi-v3',
     name: 'SushiSwap V3',
@@ -406,6 +444,7 @@ export const DEXES: Record<DexId, DexInfo> = {
     name: 'Ramses V3',
     url: 'https://www.ramses.xyz',
     gauges: false,
+    positionRewards: 'RAM',
     chains: {
       // pool deployer 0x4b37…Dca9 (factory 0xE0c4…54A8, voter 0), WETH9 0x0Bd7…AcAD73; the quoter is code the app
       // places in eth_call (src/swap-quoter.ts)
@@ -413,6 +452,14 @@ export const DEXES: Record<DexId, DexInfo> = {
         positionManager: '0x2eBd7B85a4E08D5B508b04BA147976C94afE6590',
         swapRouter: '0xFCBBe2Af83F94e7E2a9C35a535B3A04719aFD2Ae',
         quoter: SWAP_QUOTER_ADDRESS,
+      },
+      // HyperEVM: pool deployer 0x301d…4873 (factory 0x07E6…6b45, voter 0x9aab…D843), WETH9 WHYPE; the gauges pay
+      // RAM to the positions (checked 17.12.2026: rate of the WHYPE/USDC CL5 gauge 0.73 RAM a second)
+      '999': {
+        positionManager: '0xB3F77C5134D643483253D22E0Ca24627aE42ED51',
+        swapRouter: '0x76D91074B46fF76E04FE59a90526a40009943fd2',
+        quoter: '0x403Bf94fe505cA0F0b1563C350B57dCeC8303ECd',
+        rewardToken: '0x555570a286F15EbDFE42B66eDE2f724Aa1AB5555', // RAM
       },
     },
   },

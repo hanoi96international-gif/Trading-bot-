@@ -156,6 +156,21 @@ export const CHAINS: readonly ChainInfo[] = [
     aero: false,
   },
   {
+    // HyperEVM (Hyperliquid's EVM): Project X, HyperSwap V3 and Ramses V3; gas in HYPE (base fee 0.1 gwei on
+    // 17.12.2026, a HYPE was worth about 65 $). Its small blocks hold 3 million gas, enough for every transaction of
+    // the bot. rpc.hyperliquid.xyz limits the requests per minute; both RPCs allow state overrides (the quoter of
+    // Project X and HyperSwap is code of the app, src/swap-quoter.ts).
+    id: '999',
+    name: 'HyperEVM',
+    rpcUrl: 'https://rpc.hyperliquid.xyz/evm',
+    fallbackRpcUrls: ['https://rpc.hypurrscan.io'],
+    explorer: 'https://hyperevmscan.io',
+    gasSymbol: 'HYPE',
+    lowBalance: '0.02',
+    maxGasGwei: 20,
+    aero: false,
+  },
+  {
     // gas is paid in USDC; its base fee is not comparable with the gwei of the ETH chains
     id: '5042',
     name: 'Arc',

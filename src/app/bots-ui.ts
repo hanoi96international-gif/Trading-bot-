@@ -18,6 +18,7 @@ import {
   NATIVE,
   ORDER_TYPE_NAMES,
   type OrderType,
+  TRADER_TIMEFRAMES,
   amountInput,
   botExplanation,
   botSummary,
@@ -30,8 +31,10 @@ import {
   normalizeAmount,
   priceUsdText,
   tokenLabel,
+  traderCapital,
   usedToday,
 } from '../bots.ts';
+import type { Timeframe } from '../trading/candles.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { knownTokens } from '../prices.ts';
 import type { BotRunner } from './bot-runner.ts';
@@ -41,6 +44,7 @@ import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
+import { traderBlock } from './trader-ui.ts';
 import { DEFAULT_SLIPPAGE } from './trader.ts';
 import type { WalletHome, WalletToken } from './wallet-home.ts';
 
@@ -83,10 +87,20 @@ export interface BotPosition {
   stable?: number;
 }
 
-const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield' };
+const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield', trader: 'trend' };
 
-/** Order of the templates: the money in positions first (most of it is there), then idle money, then trading. */
-const TEMPLATE_ORDER: BotKind[] = ['guard', 'yield', 'harvest', 'dca', 'order', 'gas'];
+/**
+ * Order of the templates: the learning trader first (the app's own trader), then the money in positions (most of it
+ * is there), then idle money, then trading by rules.
+ */
+const TEMPLATE_ORDER: BotKind[] = ['trader', 'guard', 'yield', 'harvest', 'dca', 'order', 'gas'];
+
+/** Candle lengths of the learning trader in its form. */
+const TIMEFRAME_CHOICES: Record<Timeframe, string> = {
+  '1h': 'Stunden-Kerzen (schnell, mehr Rauschen)',
+  '4h': '4-Stunden-Kerzen (empfohlen)',
+  '1d': 'Tages-Kerzen (ruhig, wenige Trades)',
+};
 
 /** Idle stablecoins worth parking (dollars), for the recommendation of the yield optimizer. */
 const IDLE_STABLE_USD = 100;
@@ -345,6 +359,7 @@ export class BotsView {
       ),
       stand,
       error,
+      bot.kind === 'trader' ? traderBlock(bot, state, runner.learner(bot.id), this.hooks) : null,
       h(
         'div',
         { class: 'bots-explain' },
@@ -389,7 +404,9 @@ export class BotsView {
                 `${title} löschen?`,
                 bot.kind === 'guard'
                   ? 'Der Schutz und sein Verlauf werden aus der App entfernt. Die Position bleibt und wird weiter verwaltet, nur ohne Schutz.'
-                  : 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft oder geparkt hat, bleibt im Wallet bzw. im Vault.',
+                  : bot.kind === 'trader'
+                    ? 'Der Bot, sein Lernstand und sein Verlauf werden aus der App entfernt. Was er mit echtem Geld gekauft hat, bleibt im Wallet.'
+                    : 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft oder geparkt hat, bleibt im Wallet bzw. im Vault.',
                 'Löschen',
                 () => {
                   runner.remove(bot.id);
@@ -468,12 +485,16 @@ export class BotsView {
         return h(
           'li',
           { class: entry.test ? 'test' : entry.ok ? 'ok' : 'failed' },
-          h('span', { class: 'bots-history-icon', 'aria-hidden': 'true' }, icon(entry.test ? 'search' : entry.ok ? 'check' : 'close')),
+          h('span', { class: 'bots-history-icon', 'aria-hidden': 'true' }, icon(entry.test ? (entry.paper ? 'trend' : 'search') : entry.ok ? 'check' : 'close')),
           h(
             'span',
             { class: 'bots-history-main' },
             h('span', {}, entry.text),
-            h('span', { class: 'small muted' }, [relative(entry.at), entry.usd !== undefined ? dollarText(entry.usd) : '', entry.test ? 'Test, nichts gesendet' : ''].filter(Boolean).join(' · ')),
+            h(
+              'span',
+              { class: 'small muted' },
+              [relative(entry.at), entry.usd !== undefined ? dollarText(entry.usd) : '', entry.test ? (entry.paper ? 'Papier, nichts gesendet' : 'Test, nichts gesendet') : ''].filter(Boolean).join(' · '),
+            ),
           ),
           explorer
             ? h(
@@ -629,12 +650,14 @@ export class BotsView {
       native: boolean;
       filter?: (choice: TokenChoice) => boolean;
       prefer?: Prefer;
+      /** Only the stablecoins the prices know, or none of them. */
+      stables?: 'only' | 'none';
     }[] = [];
-    const tokenSelect = (label: string, value: BotToken | undefined, native = true, filter?: (choice: TokenChoice) => boolean, prefer?: Prefer) => {
+    const tokenSelect = (label: string, value: BotToken | undefined, native = true, filter?: (choice: TokenChoice) => boolean, prefer?: Prefer, stables?: 'only' | 'none') => {
       // until the list is loaded the bot's own token stays chosen (saving early keeps it)
       const known = value ? labels[value.toLowerCase()] : undefined;
       const select = h('select', { 'aria-label': label }, h('option', { value: known ? value! : '' }, known ?? 'Lade Token …'));
-      tokenSelects.push({ select, value, native, filter, prefer });
+      tokenSelects.push({ select, value, native, filter, prefer, stables });
       return select;
     };
     const fillTokens = async () => {
@@ -642,9 +665,16 @@ export class BotsView {
       const extra = tokenSelects.map((entry) => entry.value).filter((token): token is string => Boolean(token && token !== NATIVE));
       const choices = await this.tokenChoices(chainId, extra);
       const stable = tokenSelects.some((entry) => entry.prefer === 'stable') ? await this.preferredStable(chainId, choices) : undefined;
+      const oracle = tokenSelects.some((entry) => entry.stables) ? await this.hooks.wallet.oracle(chainId).catch(() => undefined) : undefined;
+      const isStable = (choice: TokenChoice) => choice.token !== NATIVE && Boolean(oracle?.isStable(choice.token));
       if (chainSelect.value !== chainId) return; // changed meanwhile
       for (const entry of tokenSelects) {
-        const list = choices.filter((choice) => (entry.native || choice.token !== NATIVE) && (!entry.filter || entry.filter(choice)));
+        const list = choices.filter(
+          (choice) =>
+            (entry.native || choice.token !== NATIVE) &&
+            (!entry.filter || entry.filter(choice)) &&
+            (!entry.stables || !oracle || (entry.stables === 'only') === isStable(choice)),
+        );
         // the token chosen before (if this chain has it), the bot's own, else a sensible one: not twice the gas coin
         const shown = list.some((choice) => sameToken(choice.token, entry.select.value)) ? entry.select.value : undefined;
         const current = shown || entry.value || (entry.prefer === 'stable' ? stable : entry.prefer === 'native' ? NATIVE : undefined);
@@ -1042,6 +1072,60 @@ export class BotsView {
       }
     }
 
+    if (kind === 'trader') {
+      const trader = base.kind === 'trader' ? base : undefined;
+      const token = tokenSelect('Token, den der Bot handelt', trader?.token, true, undefined, 'native', 'none');
+      const quote = tokenSelect('Kauft mit (Stablecoin)', trader?.quote, false, undefined, 'stable', 'only');
+      const budget = moneyInput(trader?.budgetUsd ?? 500, 'Budget in Dollar');
+      const budgetHint = h('span', { class: 'small muted bots-amount-usd', role: 'status' });
+      const timeframe = h(
+        'select',
+        { 'aria-label': 'Kerzen' },
+        ...TRADER_TIMEFRAMES.map((value) => h('option', { value, selected: value === (trader?.timeframe ?? '4h') }, TIMEFRAME_CHOICES[value])),
+      );
+      const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: numInput(trader?.maxDrawdownPercent ?? 25), 'aria-label': 'Echtes Geld stoppen ab Rückgang in Prozent', autocomplete: 'off' });
+      const showBudget = () => {
+        const symbol = quote.value ? (quote.selectedOptions[0]?.textContent ?? '') : '';
+        const held = this.hooks.walletTokens().find((entry) => entry.chainId === chainSelect.value && entry.address !== undefined && sameToken(entry.address, quote.value));
+        const value = parseNumber(budget.value);
+        const limit = parseNumber(maxTrade.value);
+        const parts: string[] = [];
+        if (symbol) parts.push(`Frei im Wallet: ${amountText(held ? Number(held.amount) / 10 ** held.decimals : 0)} ${symbol}`);
+        if (value > 0 && limit > 0 && value > limit) parts.push(`je Trade höchstens ${dollarText(limit)} (Limit je Aktion)`);
+        budgetHint.textContent = glue(parts.join(' · '));
+      };
+      quote.addEventListener('change', showBudget);
+      budget.addEventListener('input', showBudget);
+      maxTrade.addEventListener('input', showBudget);
+      const capital = trader ? traderCapital(trader, this.hooks.runner.state(trader.id)) : undefined;
+      append(body, [
+        h('div', { class: 'bots-two' }, field('Token, den der Bot handelt', token), field('Kauft mit (Stablecoin)', quote)),
+        h('label', { class: 'field' }, h('span', {}, 'Budget in $'), budget, budgetHint),
+        h(
+          'p',
+          { class: 'small muted' },
+          capital
+            ? `Kapital jetzt ${dollarText(capital.capital)}. Ein neues Budget setzt das Kapital auf diesen Betrag. Ändern geht jederzeit, auch an der Karte („Budget ändern“).`
+            : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Du kannst es jederzeit ändern („Budget ändern“ an seiner Karte).',
+        ),
+        h('div', { class: 'bots-two' }, field('Kerzen', timeframe), field('Echtes Geld stoppen ab Rückgang (%)', drawdown)),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Kursdaten: Hyperliquid für große Coins (BTC, ETH, SOL, HYPE …), sonst der größte Pool des Tokens bei GeckoTerminal. Beim ersten Durchlauf spielt der Bot die Vergangenheit durch (Rückblick); das dauert einige Sekunden.',
+        ),
+      ]);
+      build = () => ({
+        ...common(),
+        kind: 'trader',
+        token: token.value,
+        quote: quote.value,
+        budgetUsd: parseNumber(budget.value),
+        timeframe: timeframe.value as Timeframe,
+        maxDrawdownPercent: parseNumber(drawdown.value),
+      });
+    }
+
     const limitsBox = h(
       'div',
       { class: 'bots-limits' },
@@ -1135,6 +1219,10 @@ export class BotsView {
       if (twin) throw new Error('Diese Position hat schon einen Positions-Schutz. Bearbeite ihn, statt einen zweiten anzulegen.');
     }
     if (bot.kind === 'yield' && !bot.token) throw new Error('Auf dieser Chain gibt es keinen Token mit einem Vault, in den die App einzahlen kann.');
+    if (bot.kind === 'trader') {
+      if (!bot.quote) throw new Error('Auf dieser Chain kennt die App keinen Stablecoin im Wallet. Wähle eine andere Chain.');
+      if (!bot.token) throw new Error('Bitte den Token wählen, den der Bot handelt.');
+    }
   }
 
   private defaults(kind: BotKind, chains: string[], preset?: { slotId?: string }): BotSettings {
@@ -1160,6 +1248,8 @@ export class BotsView {
         return { ...common, kind, token: '', keep: '', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false };
       case 'harvest':
         return { ...common, kind, chains: positionChains.length ? positionChains : [chainId], minUsd: 5, target: 'stable', everyHours: 24 };
+      case 'trader':
+        return { ...common, kind, token: '', quote: '', budgetUsd: 500, timeframe: '4h', maxDrawdownPercent: 25 };
       case 'guard': {
         // the position asked for, else the first one without a protection
         const positions = this.hooks.positions();
@@ -1307,6 +1397,8 @@ function usesToken(bot: BotSettings, token: string): boolean {
       return key === bot.token.toLowerCase();
     case 'guard':
       return key === bot.token.toLowerCase() || key === bot.other.toLowerCase();
+    case 'trader':
+      return key === bot.token.toLowerCase() || key === bot.quote.toLowerCase();
     default:
       return false;
   }

@@ -11,6 +11,7 @@ import {
   MAX_ACTIONS_PER_DAY,
   type MerklClaimable,
   type OrderBot,
+  type TraderBot,
   type VaultChoice,
   YIELD_BETTER_FOR_MS,
   amountInput,
@@ -40,6 +41,8 @@ import {
   roomUsd,
   samplePrice,
   tokenLabel,
+  traderCapital,
+  traderTradeUsd,
   usedToday,
   yieldStep,
 } from '../src/bots.ts';
@@ -117,6 +120,27 @@ function guard(patch: Partial<GuardBot> = {}): GuardBot {
     trailPercent: 15,
     sell: true,
     labels: { [USDC.toLowerCase()]: 'USDC', [O.toLowerCase()]: 'O' },
+    ...patch,
+  };
+}
+
+function trader(patch: Partial<TraderBot> = {}): TraderBot {
+  return {
+    id: 'bot-trader-1',
+    kind: 'trader',
+    enabled: true,
+    mode: 'test',
+    chainId: '8453',
+    maxTradeUsd: 1000,
+    maxDayUsd: 3000,
+    slippagePercent: 0.5,
+    createdAt: NOON,
+    token: WETH,
+    quote: USDC,
+    budgetUsd: 500,
+    timeframe: '4h',
+    maxDrawdownPercent: 25,
+    labels: { [USDC.toLowerCase()]: 'USDC', [WETH.toLowerCase()]: 'WETH' },
     ...patch,
   };
 }
@@ -423,4 +447,40 @@ test('bots: the use of the limits shown on the card is the one of today', () => 
   recordAction(state, { at: NOON, test: false, ok: true, text: 'a', usd: 40 });
   assert.deepEqual(usedToday(state, NOON), { usd: 40, actions: 1 });
   assert.deepEqual(usedToday(state, NOON + DAY), { usd: 0, actions: 0 });
+});
+
+test('bots: the learning trader is checked, explained and counts its capital in its budget', () => {
+  checkBot(trader());
+  checkBot(trader({ token: 'native' }));
+  throwsSetting(trader({ quote: 'native' }), /Stablecoin wählen/);
+  throwsSetting(trader({ quote: WETH.toLowerCase() }), /derselbe/);
+  throwsSetting(trader({ budgetUsd: 0 }), /Budget über 0/);
+  throwsSetting(trader({ budgetUsd: Number.NaN }), /Budget über 0/);
+  throwsSetting(trader({ timeframe: '15m' as never }), /Länge der Kerzen/);
+  throwsSetting(trader({ maxDrawdownPercent: 60 }), /zwischen 5 und 50/);
+  assert.equal(botSummary(trader()), 'WETH/USDC mit 4-Stunden-Kerzen, Budget 500 $');
+  const lines = botExplanation(trader({ timeframe: '1d', budgetUsd: 1200 }), CTX);
+  assert.equal(lines[0], 'Lernt aus Tages-Kerzen von WETH und handelt WETH gegen USDC auf Base.');
+  assert.match(lines[1]!, /^Testet \d+ Varianten bekannter Einstiege .*\(0,3 % je Kauf und Verkauf\)/);
+  assert.match(lines[2]!, /Budget von 1\.200 \$/);
+  assert.match(lines[3]!, /höchstens 25 % seines Kapitals/);
+  assert.match(lines[4]!, /25 % unter seinem Höchststand/);
+  assert.match(modeExplanation(trader()), /^Testmodus: lernt und handelt nur auf dem Papier/);
+  assert.match(modeExplanation(trader({ mode: 'auto' })), /unter Level Trader handelt er auf dem Papier/);
+  // capital: the budget until the bot traded with real money; the open trade's cost counts in it
+  const state = emptyState();
+  assert.deepEqual(traderCapital(trader(), state), { capital: 500, inTrade: 0, free: 500 });
+  state.capitalUsd = 540;
+  state.budgetSetUsd = 500;
+  state.holding = { amount: '1', decimals: 18, usd: 135, at: NOON };
+  assert.deepEqual(traderCapital(trader(), state), { capital: 540, inTrade: 135, free: 405 });
+  assert.equal(traderTradeUsd(traderCapital(trader(), state), 0.25), 135);
+  assert.equal(traderTradeUsd({ capital: 540, free: 100 }, 0.25), 100, 'at most what is free');
+  assert.equal(traderTradeUsd({ capital: 540, free: 405 }, 0), 0, 'no share: paper');
+  // a new budget in the settings sets the capital anew
+  assert.deepEqual(traderCapital(trader({ budgetUsd: 800 }), state), { capital: 800, inTrade: 135, free: 665 });
+  // the state keeps the trader's fields when stored
+  const again = parseState(JSON.stringify(state));
+  assert.deepEqual(again.holding, state.holding);
+  assert.equal(again.capitalUsd, 540);
 });
