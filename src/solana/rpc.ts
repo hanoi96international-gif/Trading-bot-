@@ -1,0 +1,255 @@
+// JSON-RPC of Solana over the app's POST (Java side or fetch), with a second node when one does not answer.
+import type { PostFn } from '../http.ts';
+import { hostOf } from '../http.ts';
+import { sleep } from '../timers.ts';
+import { decodeBase64, encodeBase64 } from './base.ts';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from './programs.ts';
+import { transactionId } from './tx.ts';
+
+/** Public nodes without a key; both allow requests from a browser (CORS). */
+export const SOLANA_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
+const TIMEOUT_MS = 20_000;
+
+/** The node answered with an error (not a network problem): asking another node would give the same. */
+export class SolanaRpcError extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+    readonly data?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+export interface RawAccount {
+  lamports: bigint;
+  owner: string;
+  data: Uint8Array;
+  executable: boolean;
+}
+
+export interface TokenHolding {
+  /** The token account. */
+  account: string;
+  mint: string;
+  program: string;
+  amount: bigint;
+  decimals: number;
+  /** Amount for people (Token-2022 with a scaled amount, e.g. xStocks after a split, already applied). */
+  uiAmount: string;
+}
+
+export interface Simulation {
+  err: unknown;
+  logs: string[];
+  unitsConsumed?: number;
+  /** Accounts after the simulation, in the order asked for (undefined: does not exist). */
+  accounts: (RawAccount | undefined)[];
+}
+
+interface RpcAccountJson {
+  lamports: number;
+  owner: string;
+  data: [string, string] | { parsed?: unknown; program?: string };
+  executable: boolean;
+}
+
+function rawAccount(json: RpcAccountJson | null): RawAccount | undefined {
+  if (!json) return undefined;
+  const data = Array.isArray(json.data) ? decodeBase64(json.data[0]) : new Uint8Array();
+  return { lamports: BigInt(json.lamports), owner: json.owner, data, executable: json.executable };
+}
+
+export class SolanaRpc {
+  private next = 0;
+  private id = 1;
+
+  constructor(
+    private readonly post: PostFn,
+    private readonly urls: string[] = SOLANA_RPCS,
+  ) {}
+
+  /** One call; on a network error, 429 or 5xx the next node is asked (each at most once). */
+  async call<T>(method: string, params: unknown[]): Promise<T> {
+    let lastError: Error | undefined;
+    for (let attempt = 0; attempt < this.urls.length; attempt++) {
+      const url = this.urls[(this.next + attempt) % this.urls.length];
+      try {
+        const response = await this.post(url, JSON.stringify({ jsonrpc: '2.0', id: this.id++, method, params }), TIMEOUT_MS);
+        if (response.status === 429 || response.status >= 500 || response.status === 0) {
+          throw new Error(`${hostOf(url)} antwortet mit HTTP ${response.status}`);
+        }
+        let json: { result?: T; error?: { code: number; message: string; data?: unknown } };
+        try {
+          json = JSON.parse(response.body) as typeof json;
+        } catch {
+          throw new Error(`${hostOf(url)} antwortet unlesbar (HTTP ${response.status})`);
+        }
+        if (json.error) {
+          // 429 inside the body, or "node is behind": another node may answer
+          if (json.error.code === 429 || json.error.code === -32005) throw new Error(`${hostOf(url)}: ${json.error.message}`);
+          throw new SolanaRpcError(json.error.message, json.error.code, json.error.data);
+        }
+        if (!('result' in json)) throw new Error(`${hostOf(url)} antwortet ohne Ergebnis`);
+        this.next = (this.next + attempt) % this.urls.length;
+        return json.result as T;
+      } catch (error) {
+        if (error instanceof SolanaRpcError) throw error;
+        lastError = error as Error;
+      }
+    }
+    this.next = (this.next + 1) % this.urls.length;
+    throw lastError ?? new Error('Kein Solana-Knoten erreichbar.');
+  }
+
+  async balance(address: string): Promise<bigint> {
+    const result = await this.call<{ value: number }>('getBalance', [address, { commitment: 'confirmed' }]);
+    return BigInt(result.value);
+  }
+
+  /** All token accounts of `owner` (Token and Token-2022), also empty ones. */
+  async tokenHoldings(owner: string): Promise<TokenHolding[]> {
+    const lists = await Promise.all(
+      [TOKEN_PROGRAM, TOKEN_2022_PROGRAM].map(async (program) => {
+        const result = await this.call<{
+          value: {
+            pubkey: string;
+            account: {
+              data: { parsed?: { info?: { mint?: string; tokenAmount?: { amount: string; decimals: number; uiAmountString?: string } } } };
+            };
+          }[];
+        }>('getTokenAccountsByOwner', [owner, { programId: program }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+        const holdings: TokenHolding[] = [];
+        for (const entry of result.value) {
+          const info = entry.account.data.parsed?.info;
+          const amount = info?.tokenAmount;
+          if (!info?.mint || !amount) continue;
+          holdings.push({
+            account: entry.pubkey,
+            mint: info.mint,
+            program,
+            amount: BigInt(amount.amount),
+            decimals: amount.decimals,
+            uiAmount: amount.uiAmountString ?? '0',
+          });
+        }
+        return holdings;
+      }),
+    );
+    return lists.flat();
+  }
+
+  async latestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+    const result = await this.call<{ value: { blockhash: string; lastValidBlockHeight: number } }>('getLatestBlockhash', [
+      { commitment: 'confirmed' },
+    ]);
+    return result.value;
+  }
+
+  async blockHeight(): Promise<number> {
+    return this.call<number>('getBlockHeight', [{ commitment: 'confirmed' }]);
+  }
+
+  async accounts(addresses: string[]): Promise<(RawAccount | undefined)[]> {
+    const out: (RawAccount | undefined)[] = [];
+    for (let i = 0; i < addresses.length; i += 100) {
+      const result = await this.call<{ value: (RpcAccountJson | null)[] }>('getMultipleAccounts', [
+        addresses.slice(i, i + 100),
+        { encoding: 'base64', commitment: 'confirmed' },
+      ]);
+      out.push(...result.value.map(rawAccount));
+    }
+    return out;
+  }
+
+  /** Program (Token or Token-2022) and decimals of a mint. */
+  async mintInfo(mint: string): Promise<{ program: string; decimals: number } | undefined> {
+    const [account] = await this.accounts([mint]);
+    if (!account || (account.owner !== TOKEN_PROGRAM && account.owner !== TOKEN_2022_PROGRAM) || account.data.length < 82) return undefined;
+    return { program: account.owner, decimals: account.data[44] };
+  }
+
+  /** Runs the transaction without sending it (no signature needed) and returns the given accounts afterwards. */
+  async simulate(transaction: Uint8Array, addresses: string[]): Promise<Simulation> {
+    const result = await this.call<{
+      value: { err: unknown; logs: string[] | null; unitsConsumed?: number; accounts?: (RpcAccountJson | null)[] | null };
+    }>('simulateTransaction', [
+      encodeBase64(transaction),
+      {
+        encoding: 'base64',
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: 'confirmed',
+        accounts: { encoding: 'base64', addresses },
+      },
+    ]);
+    const value = result.value;
+    return { err: value.err, logs: value.logs ?? [], unitsConsumed: value.unitsConsumed, accounts: (value.accounts ?? []).map(rawAccount) };
+  }
+
+  async send(signed: Uint8Array): Promise<string> {
+    return this.call<string>('sendTransaction', [
+      encodeBase64(signed),
+      { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 0 },
+    ]);
+  }
+
+  async status(signature: string): Promise<{ confirmed: boolean; err: unknown } | undefined> {
+    const result = await this.call<{ value: ({ err: unknown; confirmationStatus?: string } | null)[] }>('getSignatureStatuses', [
+      [signature],
+      { searchTransactionHistory: false },
+    ]);
+    const entry = result.value[0];
+    if (!entry) return undefined;
+    return { confirmed: entry.confirmationStatus === 'confirmed' || entry.confirmationStatus === 'finalized', err: entry.err };
+  }
+}
+
+/** The transaction failed on the chain or expired (text for the user). */
+export class SolanaSendError extends Error {}
+
+/**
+ * Sends a signed transaction and sends it again every few seconds until it is confirmed or its blockhash expired
+ * (then it can never land: safe to build a new one).
+ */
+export async function sendAndConfirm(
+  rpc: SolanaRpc,
+  signed: Uint8Array,
+  lastValidBlockHeight: number,
+  onStatus?: (text: string) => void,
+): Promise<string> {
+  const signature = transactionId(signed);
+  try {
+    await rpc.send(signed);
+  } catch (error) {
+    if (error instanceof SolanaRpcError) throw new SolanaSendError(`Der Knoten lehnt die Transaktion ab: ${error.message}`);
+    // no answer: it may have arrived; keep checking and sending below
+  }
+  onStatus?.('Wartet auf Bestätigung …');
+  for (let round = 0; ; round++) {
+    await sleep(2_000);
+    let state: Awaited<ReturnType<SolanaRpc['status']>>;
+    try {
+      state = await rpc.status(signature);
+    } catch {
+      continue;
+    }
+    if (state?.err) throw new SolanaSendError(`Die Transaktion ist gescheitert (${JSON.stringify(state.err)}).`);
+    if (state?.confirmed) return signature;
+    if (round % 2 === 1) {
+      let height: number | undefined;
+      try {
+        height = await rpc.blockHeight();
+      } catch {
+        // checked again next round
+      }
+      if (height !== undefined && height > lastValidBlockHeight) {
+        // one last look: it may have landed in the last blocks
+        const last = await rpc.status(signature).catch(() => undefined);
+        if (last?.confirmed && !last.err) return signature;
+        throw new SolanaSendError('Die Transaktion kam nicht rechtzeitig in einen Block (abgelaufen). Es wurde nichts ausgeführt.');
+      }
+      rpc.send(signed).catch(() => undefined);
+    }
+  }
+}
