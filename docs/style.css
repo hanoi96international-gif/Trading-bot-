@@ -2478,6 +2478,11 @@ body.modal .tabbar {
   gap: 8px;
 }
 
+.bridge-destination {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .bridge-pickers {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) 28px minmax(0, 1fr);
@@ -4950,4 +4955,98 @@ button.link.web-reset {
 
 .etf-solana .etf-buy-solana {
   margin-left: auto;
+}
+
+/* Solana positions in the tab Positionen (Orca, Raydium) and the pools of a token on Solana */
+.solana-positions .section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 20px 4px 10px;
+  font-size: 16px;
+}
+
+.solana-position .solana-range {
+  margin: 8px 0 2px;
+}
+
+.solana-position .solana-range.good {
+  color: var(--good);
+}
+
+.solana-position .solana-range.warning {
+  color: var(--warn);
+}
+
+.solana-position .solana-earnings {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--good-soft);
+}
+
+.solana-job {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.solana-controls {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.solana-controls .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.solana-controls .field.inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.solana-controls .position-ops {
+  margin-top: 0;
+}
+
+.solana-controls .position-ops .small-button {
+  width: 100%;
+}
+
+.solana-controls p {
+  margin: 0;
+}
+
+.solana-add .row {
+  display: flex;
+  gap: 8px;
+}
+
+.solana-add .row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.solana-pool {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.solana-pool p {
+  margin: 2px 0 0;
+}
+
+.solana-range-chips {
+  flex-wrap: wrap;
 }

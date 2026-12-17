@@ -1,9 +1,11 @@
 {
-  "versionCode": 42,
-  "versionName": "1.21.1-web",
-  "sw": "42-83c3ff7a6886",
+  "versionCode": 43,
+  "versionName": "1.22.0-web",
+  "sw": "43-b9472ad026d2",
   "notes": [
-    "Tauschen auf Solana: das Ergebnis „Du bekommst …“ steht jetzt hell statt grau",
-    "Aus 1.21.0: Solana-Wallet (Guthaben, Empfangen, Senden), Tauschen über Jupiter, Raydium und Relay, Bridge mit Solana, „Auf Solana kaufen“ im ETF-Reiter, DEX Ramses V3 auf der Robinhood Chain"
+    "Solana-Positionen auf Orca und Raydium: anzeigen, anlegen, automatisch rebalancen, Compound",
+    "Solana-Positionen erhöhen und verringern",
+    "Genaue Abrechnung über die Simulation jeder Transaktion, sicher nach Absturz oder bei hinkenden Knoten",
+    "Miete neuer Tick-Arrays wird an der Chain gelesen und eingeplant"
   ]
 }

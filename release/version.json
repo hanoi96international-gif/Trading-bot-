@@ -1,12 +1,14 @@
 {
-  "versionCode": 42,
-  "versionName": "1.21.1",
-  "apk": "aero-bot-1.21.1.apk",
-  "size": 2551687,
-  "sha256": "9ea37b8ad40153d48050b308824460e277a8b79a23fae42e9365f15371ec2d57",
+  "versionCode": 43,
+  "versionName": "1.22.0",
+  "apk": "aero-bot-1.22.0.apk",
+  "size": 2575307,
+  "sha256": "ebcfc015b191d938001b1aa0bc1a8d7d22410344131f8c7a26a235f07790a110",
   "minSdk": 26,
   "notes": [
-    "Tauschen auf Solana: das Ergebnis „Du bekommst …“ steht jetzt hell statt grau",
-    "Aus 1.21.0: Solana-Wallet (Guthaben, Empfangen, Senden), Tauschen über Jupiter, Raydium und Relay, Bridge mit Solana, „Auf Solana kaufen“ im ETF-Reiter, DEX Ramses V3 auf der Robinhood Chain"
+    "Solana-Positionen auf Orca und Raydium: anzeigen, anlegen, automatisch rebalancen, Compound",
+    "Solana-Positionen erhöhen und verringern",
+    "Genaue Abrechnung über die Simulation jeder Transaktion, sicher nach Absturz oder bei hinkenden Knoten",
+    "Miete neuer Tick-Arrays wird an der Chain gelesen und eingeplant"
   ]
 }
