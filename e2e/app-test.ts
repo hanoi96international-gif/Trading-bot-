@@ -769,9 +769,19 @@ const gotoTab = async (label: string) => {
   await page.locator(`nav.tabbar [aria-selected="true"][aria-label="${label}"]`).waitFor();
 };
 const text = () => page.locator('main').innerText();
+/** A check that ran into a reload of the page (its context went away): it counts as "not yet". */
+async function settled(check: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await check();
+  } catch (error) {
+    if (/Execution context was destroyed|navigation|Target closed|frame was detached/i.test(String(error))) return false;
+    throw error;
+  }
+}
+
 async function until(what: string, check: () => Promise<boolean>, seconds = 120): Promise<void> {
   const started = Date.now();
-  while (!(await check())) {
+  while (!(await settled(check))) {
     if (Date.now() - started > seconds * 1000) {
       await shot('fehler');
       // the end of the app's log says why (it is stored in the fake storage of the page)

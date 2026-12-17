@@ -243,7 +243,7 @@ const APP_CHAIN_IDS: Record<string, string> = {
 
 /** EVM chain ids of DefiLlama's chain names (for the logos of the tokens on chains the app has no network for). */
 const NETWORK_IDS: Record<string, string> = {
-  Ethereum: '1', BSC: '56', Base: '8453', 'Hyperliquid L1': '999', Ink: '57073', 'Robinhood Chain': '4663',
+  Ethereum: '1', BSC: '56', Base: '8453', 'Hyperliquid L1': '999', HyperEVM: '999', Ink: '57073', 'Robinhood Chain': '4663',
   Arbitrum: '42161', Avalanche: '43114', Sei: '1329', Stable: '988', Plasma: '9745', Arc: '5042', Linea: '59144',
   Monad: '143', Xlayer: '196', Polygon: '137', Tempo: '4217', 'Plume Mainnet': '98866', Gnosis: '100', 'OP Mainnet': '10',
   Optimism: '10', Bob: '60808', Cronos: '25', Berachain: '80094', Flare: '14', Fraxtal: '252', Mantle: '5000',
@@ -395,6 +395,25 @@ export function appChainId(chain: string): string | undefined {
   return APP_CHAIN_IDS[chain];
 }
 
+/** DefiLlama's names that the app shows by the name of its own chain (the other sources use the app's names). */
+const SHOWN_CHAIN_NAMES: Record<string, string> = { Optimism: 'OP Mainnet', Xlayer: 'X Layer', 'Hyperliquid L1': 'HyperEVM' };
+
+/** The name the finders show for a chain of DefiLlama ("Hyperliquid L1" → "HyperEVM"). */
+export function displayChain(chain: string): string {
+  return SHOWN_CHAIN_NAMES[chain] ?? chain;
+}
+
+/** Other words the search finds a chain by (its gas coin, its old or company name). */
+const CHAIN_SEARCH_WORDS: Record<string, string> = {
+  '999': 'HYPERLIQUID HYPE',
+  '196': 'XLAYER OKX OKB',
+  '56': 'BNB BINANCE',
+  '10': 'OPTIMISM',
+  '137': 'MATIC POL',
+  '43114': 'AVAX',
+  '5000': 'MNT',
+};
+
 /**
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
  * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
@@ -537,7 +556,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     const sigma = finite(pool.sigma);
     result.push({
       id: pool.pool,
-      chain: pool.chain === 'Optimism' ? 'OP Mainnet' : pool.chain === 'Xlayer' ? 'X Layer' : pool.chain,
+      chain: displayChain(pool.chain),
       chainId: appChainId(pool.chain),
       project: pool.project,
       dex: dexName(pool.project),
@@ -741,7 +760,7 @@ function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindo
 function matches(pool: FinderPool, words: string[]): boolean {
   if (!words.length) return true;
   const tokens = pool.pair.toUpperCase().split('/');
-  const text = `${pool.dex} ${pool.chain} ${pool.kind} ${pool.poolMeta ?? ''}`.toUpperCase();
+  const text = `${pool.dex} ${pool.chain} ${CHAIN_SEARCH_WORDS[pool.chainId ?? ''] ?? ''} ${pool.kind} ${pool.poolMeta ?? ''}`.toUpperCase();
   const addresses = (pool.tokens ?? []).map((address) => address.toUpperCase());
   return words.every((word) =>
     // a token address (or its start, at least 0x and 6 characters)

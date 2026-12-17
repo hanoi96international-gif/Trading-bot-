@@ -1,7 +1,7 @@
 // Vault finder: where a single token earns the most, safely enough. The data is the same yields list of DefiLlama
 // as the pool finder (Yields.java keeps the single-token entries with at least MIN_VAULT_TVL_USD of them); this
 // part keeps the lending markets, savings and strategy vaults of known protocols on EVM chains.
-import { type YieldPool, appChainId, assetOf, isEvm, networkIdOf } from './pools.ts';
+import { type YieldPool, appChainId, assetOf, displayChain, isEvm, networkIdOf } from './pools.ts';
 
 /** Vaults with less money in them are left out (Yields.java filters the same). */
 export const MIN_VAULT_TVL_USD = 100_000;
@@ -178,7 +178,7 @@ export function finderVaults(list: readonly YieldPool[]): FinderVault[] {
     const sigma = finite(pool.sigma);
     result.push({
       id: pool.pool,
-      chain: pool.chain === 'Optimism' ? 'OP Mainnet' : pool.chain,
+      chain: displayChain(pool.chain),
       chainId,
       networkId: networkIdOf(pool.chain),
       project: pool.project,

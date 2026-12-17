@@ -376,3 +376,21 @@ test('Solana in the finder: Orca whirlpools and Raydium concentrated pools, fund
   // "Nur Bot-fähige" keeps them: the app can open a position there
   assert.equal(rankPools([orca!], { group: 'all', botOnly: true }).length, 1);
 });
+
+test('HyperEVM: DefiLlama\'s "Hyperliquid L1" shows by the app\'s name, the search finds it as Hyperliquid', () => {
+  const whype = '0x5555555555555555555555555555555555555555';
+  const usdc = '0xb88339CB7199b77E23DB6E890353E22632Ba630f';
+  const pools = finderPools([
+    base({ pool: 'h', chain: 'Hyperliquid L1', project: 'project-x', symbol: 'WHYPE-USDC', poolMeta: '0.05%', underlyingTokens: [whype, usdc] }),
+    base({ pool: 'x', chain: 'Xlayer', project: 'uniswap-v3', symbol: 'WOKB-USDC', poolMeta: '0.3%', underlyingTokens: ['0xe538905cf8410324e03a5a23c1c177a474d59b2b', '0x74b7f16337b8972027f6196a17a631ac6de26d22'] }),
+  ]);
+  const hype = pools.find((pool) => pool.id === 'h')!;
+  assert.equal(hype.chain, 'HyperEVM');
+  assert.equal(hype.chainId, '999');
+  assert.equal(hype.networkId, '999');
+  assert.equal(hype.bot, 'project-x');
+  assert.equal(pools.find((pool) => pool.id === 'x')!.chain, 'X Layer');
+  assert.deepEqual(rankPools(pools, { group: 'all', query: 'hyperliquid' }).map((pool) => pool.id), ['h']);
+  assert.deepEqual(rankPools(pools, { group: 'all', chain: 'HyperEVM' }).map((pool) => pool.id), ['h']);
+  assert.deepEqual(rankPools(pools, { group: 'all', query: 'okx' }).map((pool) => pool.id), ['x']);
+});

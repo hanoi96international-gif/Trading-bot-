@@ -19,6 +19,8 @@ import { type FinderVault, finderVaults, keepBestVaults } from '../vaults.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
 import type { RwaMarket } from './rwa-market.ts';
+import { CHAINS } from '../chains.ts';
+import { BOT_DEX_IDS } from '../dexes.ts';
 
 /** Version 1.13 keeps pools of more sources than DefiLlama and only those for the bot ("poolfinder2" is not read). */
 const STORAGE_KEY = 'poolfinder3';
@@ -35,6 +37,12 @@ const KEPT_PER_CATEGORY = 100;
 /** Uniswap V4 pools of Merkl whose hook is looked up at KyberSwap, at most. */
 const MAX_HOOK_LOOKUPS = 25;
 const ZERO = '0x0000000000000000000000000000000000000000';
+/**
+ * The rules the kept list was made with: the app's chains and DEXes (and a number raised when the filters change). A
+ * list saved by an app with other rules is shown, but read again at once (an update that adds a chain shows its pools
+ * at the next start, not only when the kept list is old).
+ */
+export const FINDER_RULES = `1|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
 
 export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
 
@@ -74,6 +82,8 @@ export interface PoolFinderState {
 }
 
 interface Saved {
+  /** FINDER_RULES of the app that saved it (missing before 1.25.1). */
+  rules?: string;
   updatedAt: number;
   checked: number;
   pools: FinderPool[];
@@ -130,7 +140,8 @@ export class PoolFinder {
         if (Array.isArray(saved.pools)) {
           this.pools = saved.pools;
           this.vaults = Array.isArray(saved.vaults) ? saved.vaults : [];
-          this.updatedAt = saved.updatedAt;
+          // made with other rules: shown until the new reading, which starts at once
+          this.updatedAt = saved.rules === FINDER_RULES ? saved.updatedAt : undefined;
           this.checked = saved.checked;
           this.sources = Array.isArray(saved.sources) ? saved.sources : [];
         }
@@ -353,6 +364,7 @@ export class PoolFinder {
         }
         if (changed) this.saveFavorites();
         const saved: Saved = {
+          rules: FINDER_RULES,
           updatedAt: this.updatedAt,
           checked: this.checked ?? 0,
           pools: keepBest(this.pools, KEPT_PER_CATEGORY),
