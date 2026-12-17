@@ -51,6 +51,7 @@ interface NativeSvm {
   addProgram(id: Uint8Array, bytes: Uint8Array): void;
   airdrop(address: Uint8Array, lamports: bigint): unknown;
   latestBlockhash(): string;
+  minimumBalanceForRentExemption(dataLen: bigint): bigint;
   expireBlockhash(): void;
   sendLegacyTransaction(bytes: Uint8Array): NativeMeta | NativeFailed;
   sendVersionedTransaction(bytes: Uint8Array): NativeMeta | NativeFailed;
@@ -336,6 +337,8 @@ export class SvmChain {
         return reply({ context: { slot: 1 }, value: { blockhash: this.svm.latestBlockhash(), lastValidBlockHeight: this.height + 150 } });
       case 'getBlockHeight':
         return reply(this.height);
+      case 'getMinimumBalanceForRentExemption':
+        return reply(Number(this.svm.minimumBalanceForRentExemption(BigInt(params[0] as number))));
       case 'getSlot':
         return reply(Number(this.svm.getClock().slot));
       case 'getTokenAccountsByOwner': {

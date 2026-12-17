@@ -257,6 +257,7 @@ function fakeOrca() {
     accounts,
     status: async () => ({ confirmed: true, err: null }),
     blockHeight: async () => 1,
+    rentExempt: async (bytes: number) => BigInt(bytes + 128) * 2575n,
   };
   const wallet = {
     address: owner.address,

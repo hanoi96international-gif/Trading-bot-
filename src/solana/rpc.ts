@@ -66,6 +66,7 @@ function rawAccount(json: RpcAccountJson | null): RawAccount | undefined {
 
 export class SolanaRpc {
   private next = 0;
+  private readonly rents = new Map<number, bigint>();
   private id = 1;
 
   constructor(
@@ -144,6 +145,15 @@ export class SolanaRpc {
       }),
     );
     return lists.flat();
+  }
+
+  /** Lamports an account of `bytes` bytes must hold (rent exemption); asked once per size. */
+  async rentExempt(bytes: number): Promise<bigint> {
+    const known = this.rents.get(bytes);
+    if (known !== undefined) return known;
+    const lamports = BigInt(await this.call<number>('getMinimumBalanceForRentExemption', [bytes, { commitment: 'confirmed' }]));
+    this.rents.set(bytes, lamports);
+    return lamports;
   }
 
   async latestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {

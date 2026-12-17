@@ -1124,7 +1124,8 @@ Gebühren und Rewards.
   wahlweise „Automatisch rebalancen und Erträge einzahlen“. Der Bot tauscht den passenden Teil in den anderen Token
   (über Jupiter, Raydium oder Relay wie beim Tauschen), legt die Position an und zahlt ein. Kosten: Gebühren und die
   Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück); fehlt bei Raydium ein Tick-Array für die Range,
-  kostet es einmalig etwa 0,027 SOL (bleibt im Pool).
+  kostet es einmalig etwa 0,027 SOL (bleibt im Pool, kommt nicht zurück; bei Orca weniger). Der Bot liest die Miete
+  an der Chain und rechnet sie beim Tausch und Einzahlen mit ein.
 - **Vorhandene Positionen:** Beim ersten Start mit einer Solana-Wallet sucht die App in ihr die Positionen von Orca
   und Raydium (deren NFTs) und übernimmt sie im Modus „Nur beobachten“. Später: **„Positionen der Solana-Wallet
   suchen“**, oder die Adresse der Position bzw. ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der

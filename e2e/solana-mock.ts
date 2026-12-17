@@ -141,6 +141,9 @@ export class SolanaMock {
       }
       case 'getLatestBlockhash':
         return { ...context, value: { blockhash: encodeBase58(new Uint8Array(32).fill(7)), lastValidBlockHeight: this.height + 150 } };
+      case 'getMinimumBalanceForRentExemption':
+        // (bytes + 128) × 2.575 lamports, as mainnet answered in December 2026 (10.240 bytes: 0,0267 SOL)
+        return Math.ceil(((params[0] as number) + 128) * 2575);
       case 'getBlockHeight':
         return this.height;
       case 'simulateTransaction': {

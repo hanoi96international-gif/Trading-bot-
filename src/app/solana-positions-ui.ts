@@ -163,7 +163,7 @@ export class SolanaPositionsView {
                 'Automatisch rebalancen?',
                 [
                   h('p', {}, `Liegt der Preis 10 Minuten außerhalb der Range, zieht der Bot alles ab, tauscht ins Verhältnis einer neuen Range (±${slot.rangePercent} % um den Preis) und zahlt wieder ein. Alle ${slot.compoundHours || 24} Stunden zahlt er die Erträge wieder ein (ab 1 $).`),
-                  h('p', { class: 'small muted' }, 'Nur auf einem Gerät einschalten. Jede Transaktion kostet ein wenig SOL; ein neues Tick-Array bei Raydium kostet einmalig etwa 0,027 SOL (bleibt im Pool).'),
+                  h('p', { class: 'small muted' }, 'Nur auf einem Gerät einschalten. Jede Transaktion kostet ein wenig SOL; braucht eine neue Range ein Tick-Array, das es im Pool noch nicht gibt, kostet es einmalig Miete (Raydium etwa 0,027 SOL, Orca weniger; bleibt im Pool, kommt nicht zurück).'),
                 ],
                 'Einschalten',
                 () => {
@@ -510,7 +510,7 @@ export class SolanaPositionsView {
         h('p', { class: 'small muted' }, 'Der Bot tauscht den passenden Teil in den anderen Token (über Jupiter, Raydium oder Relay) und legt die Position an.'),
         h('div', { class: 'field' }, h('span', {}, 'Range um den Preis'), chips),
         h('label', { class: 'switch-row' }, auto, h('span', {}, 'Automatisch rebalancen und Erträge einzahlen')),
-        h('p', { class: 'small muted' }, `Kosten: Gebühren und die Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück)${pool.dex === 'raydium' ? '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwa 0,027 SOL' : ''}.`),
+        h('p', { class: 'small muted' }, `Kosten: Gebühren und die Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück)${pool.dex === 'raydium' ? '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwa 0,027 SOL (kommt nicht zurück)' : '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwas Miete (kommt nicht zurück)'}.`),
         message,
       ],
       'Anlegen',

@@ -11,7 +11,7 @@ import type { SolanaSwapPlan } from '../src/app/solana-swap.ts';
 import { type SolanaHolding, type SolanaTokenInfo, SolanaWallet } from '../src/app/solana-wallet.ts';
 import type { PostFn } from '../src/http.ts';
 import type { ClmmPool } from '../src/solana/clmm.ts';
-import { priceOfSqrt, sqrtPriceAtTick } from '../src/solana/clmm-math.ts';
+import { priceOfSqrt, sqrtPriceAtTick, tickArrayStart } from '../src/solana/clmm-math.ts';
 import { type SolanaKeypair, newSolanaKeypair } from '../src/solana/keys.ts';
 import {
   NATIVE_SOL,
@@ -25,7 +25,7 @@ import {
   syncNative,
   transferSol,
 } from '../src/solana/programs.ts';
-import { parseRaydiumPool, parseRaydiumPosition, raydiumPositionAddress } from '../src/solana/raydium-clmm.ts';
+import { RAYDIUM_TICKS_PER_ARRAY, parseRaydiumPool, parseRaydiumPosition, raydiumPositionAddress, raydiumTickArrayAddress } from '../src/solana/raydium-clmm.ts';
 import { SolanaRpc, sendAndConfirm } from '../src/solana/rpc.ts';
 import { compileLegacyMessage, parseTransaction, transactionId, unsignedTransaction } from '../src/solana/tx.ts';
 import { orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
@@ -480,6 +480,24 @@ async function raydiumSolScenario(): Promise<void> {
   assert.equal(chain.get(associatedTokenAddress(owner.address, WSOL_MINT)), undefined, 'kein Wrapped-SOL-Konto übrig');
   await bot.positions.exit(slot.id, () => undefined);
   ok('Raydium SOL/USDC: Rebalance (neue Position), aufgelöst');
+
+  // a wide range (±20 %): both of its tick arrays are new; their rent is asked at the chain, allowed and paid
+  const rent = chain.svm.minimumBalanceForRentExemption(10_240n);
+  const solBefore = walletAmount(owner.address, WSOL_MINT);
+  const wide = await bot.positions.create(
+    { dex: 'raydium', pool: address, amountA: usdcSide === 'A' ? 100_000_000n : 0n, amountB: usdcSide === 'B' ? 100_000_000n : 0n, rangePercent: 20, mode: 'beobachten' },
+    () => undefined,
+  );
+  const widePosition = positionOf(wide)!;
+  pool = readPool(address, 'raydium');
+  const arrays = [widePosition.tickLower, widePosition.tickUpper].map((tick) => raydiumTickArrayAddress(address, tickArrayStart(tick, pool.tickSpacing, RAYDIUM_TICKS_PER_ARRAY)));
+  assert.ok(arrays.every((array) => chain.get(array)?.lamports === rent), 'beide Tick-Arrays neu angelegt');
+  const paid = solBefore - walletAmount(owner.address, WSOL_MINT);
+  // the swap's SOL went in (a rest below 0,5 % stays with the user), the rest of the SOL paid rents and fees
+  assert.equal(wide.job, undefined, `angelegt (${wide.lastError ?? ''})`);
+  assert.ok(widePosition.liquidity > 0n && paid > 0n && paid < 2n * rent + 30_000_000n, `SOL bezahlt ${paid}`);
+  await bot.positions.exit(wide.id, () => undefined);
+  ok(`Raydium SOL/USDC: ±20 % mit zwei neuen Tick-Arrays angelegt (Miete je ${(Number(rent) / 1e9).toFixed(4)} SOL von der Chain, Wallet −${(Number(paid) / 1e9).toFixed(4)} SOL), aufgelöst`);
 }
 
 await orcaScenario();

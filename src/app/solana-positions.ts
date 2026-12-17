@@ -70,7 +70,7 @@ import {
 import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
 import type { SolanaTrader } from './solana-swap.ts';
-import { type SolanaTokenInfo, type SolanaWallet, simulationText } from './solana-wallet.ts';
+import { type SolanaTokenInfo, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
 
 export const SOLANA_POSITIONS_KEY = 'solanaPositions';
 export const DEX_NAMES: Record<ClmmDex, string> = { orca: 'Orca', raydium: 'Raydium' };
@@ -82,10 +82,17 @@ export const DEFAULT_COMPOUND_HOURS = 24;
 const MIN_COMPOUND_USD = 1;
 /** SOL the wallet keeps for fees and new accounts when SOL is one of the pool's tokens. */
 const SOL_RESERVE = 30_000_000n;
-/** SOL the wallet needs for one of the bot's transactions (fee, a new position and tick arrays). */
+/** SOL the wallet needs for one of the bot's transactions (fee and a new position; missing tick arrays come on top). */
 const SOL_NEEDED = 15_000_000n;
 /** Most SOL a transaction of the bot may cost beyond SOL it puts into a position (fees and rents). */
 const MAX_SOL_COST = 100_000_000n;
+/**
+ * Size of a tick array a new range may need (its rent stays with the pool, it does not come back): Raydium's have
+ * 10.240 bytes; Orca creates the dynamic kind, which starts much smaller than a fixed one (9.988 bytes, the upper
+ * bound). The rent per size comes from the chain (it fell in 2026: 10.240 bytes cost 0,0267 SOL in December).
+ */
+const RAYDIUM_TICK_ARRAY_BYTES = 10_240;
+const ORCA_TICK_ARRAY_BYTES = 9_988;
 const SLIPPAGE_BPS = 50;
 /** A withdrawal must bring at least the amounts at ±0.5 % price, less this share. */
 const WITHDRAW_PRICE_BAND = 25n; // in 1/10000 of the square root price: ±0.25 % ≈ ±0.5 % price
@@ -823,9 +830,12 @@ export class SolanaPositions {
     return held;
   }
 
-  /** What a deposit or swap may use: the budget, but never more than the wallet holds (and SOL keeps its reserve). */
-  private available(pool: ClmmPool, held: { a: bigint; b: bigint }, budgetA: bigint, budgetB: bigint): { a: bigint; b: bigint } {
-    const room = (mint: string, amount: bigint) => (mint === WSOL_MINT ? positive(amount - SOL_RESERVE) : amount);
+  /**
+   * What a deposit or swap may use: the budget, but never more than the wallet holds (and SOL keeps its reserve and
+   * the rent of tick arrays the range still needs).
+   */
+  private available(pool: ClmmPool, held: { a: bigint; b: bigint }, budgetA: bigint, budgetB: bigint, rent = 0n): { a: bigint; b: bigint } {
+    const room = (mint: string, amount: bigint) => (mint === WSOL_MINT ? positive(amount - SOL_RESERVE - rent) : amount);
     return { a: min(budgetA, room(pool.mintA, held.a)), b: min(budgetB, room(pool.mintB, held.b)) };
   }
 
@@ -839,7 +849,7 @@ export class SolanaPositions {
     instructions: Instruction[],
     spend: Map<string, bigint>,
     progress: (text: string) => void,
-    options: { pool: ClmmPool; watch: string[]; job?: SolanaJob; mark?: string; signer?: SolanaKeypair },
+    options: { pool: ClmmPool; watch: string[]; job?: SolanaJob; mark?: string; signer?: SolanaKeypair; rent?: bigint },
   ): Promise<{ signature: string; changeA: bigint; changeB: bigint }> {
     const { wallet, rpc } = this.need();
     const owner = wallet.address;
@@ -859,7 +869,7 @@ export class SolanaPositions {
     progress('Simuliere die Transaktion …');
     const simulation = await rpc.simulate(unsigned, watched);
     if (simulation.err) throw new SolanaPositionError(`Die Simulation scheitert: ${simulationText(simulation.err, simulation.logs)}`);
-    const changes = checkOwnSimulation(owner, watched, before, simulation.accounts, spend, MAX_SOL_COST + messageFee(message));
+    const changes = checkOwnSimulation(owner, watched, before, simulation.accounts, spend, MAX_SOL_COST + (options.rent ?? 0n) + messageFee(message));
     const changeOf = (mint: string) => (mint === WSOL_MINT ? changes.sol : (changes.tokens.get(mint) ?? 0n));
     const changeA = changeOf(options.pool.mintA);
     const changeB = changeOf(options.pool.mintB);
@@ -882,6 +892,17 @@ export class SolanaPositions {
       throw error;
     }
     return { signature, changeA, changeB };
+  }
+
+  /** Rent of the tick arrays of a range that do not exist yet (the deposit creates them). */
+  private async tickArrayRent(pool: ClmmPool, tickLower: number, tickUpper: number): Promise<bigint> {
+    const per = pool.dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY;
+    const starts = [...new Set([tickLower, tickUpper].map((tick) => tickArrayStart(tick, pool.tickSpacing, per)))];
+    const addresses = starts.map((start) => (pool.dex === 'orca' ? orcaTickArrayAddress(pool.address, start) : raydiumTickArrayAddress(pool.address, start)));
+    const accounts = await this.need().rpc.accounts(addresses);
+    const missing = BigInt(accounts.filter((account) => !account).length);
+    if (missing === 0n) return 0n;
+    return missing * (await this.need().rpc.rentExempt(pool.dex === 'raydium' ? RAYDIUM_TICK_ARRAY_BYTES : ORCA_TICK_ARRAY_BYTES));
   }
 
   /** Token accounts the checks of a transaction look at: the pool's tokens, wrapped SOL and the rewards. */
@@ -1309,7 +1330,8 @@ export class SolanaPositions {
         return false;
       }
       const held = await this.held(pool, programA, programB, job);
-      const use = this.available(pool, held, big(job.budgetA), big(job.budgetB));
+      const rent = await this.tickArrayRent(pool, job.tickLower, job.tickUpper);
+      const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
       const swap = swapForRange(pool.sqrtPrice, sqrtLower, sqrtUpper, use.a, use.b);
       if (swap) await this.swapStep(slot, job, pool, swap, held, progress);
       else job.step = 'deposit';
@@ -1326,10 +1348,11 @@ export class SolanaPositions {
       return false;
     }
     const held = await this.held(pool, programA, programB, job);
-    if (pool.mintA !== WSOL_MINT && pool.mintB !== WSOL_MINT && held.sol < SOL_NEEDED) {
-      throw new SolanaPositionError('Zu wenig SOL in der Wallet für Gebühren und Miete (mindestens 0,015 SOL).');
+    const rent = await this.tickArrayRent(pool, job.tickLower, job.tickUpper);
+    if (pool.mintA !== WSOL_MINT && pool.mintB !== WSOL_MINT && held.sol < SOL_NEEDED + rent) {
+      throw new SolanaPositionError(`Zu wenig SOL in der Wallet für Gebühren und Miete (mindestens ${formatSol(SOL_NEEDED + rent)} SOL).`);
     }
-    const use = this.available(pool, held, big(job.budgetA), big(job.budgetB));
+    const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
     const amounts = depositAmounts(pool.dex, pool.sqrtPrice, job.tickLower, job.tickUpper, use.a, use.b);
     if (amounts.liquidity <= 0n) {
       this.finish(slot, job, job.deposits ? undefined : 'Nichts einzuzahlen; die Beträge bleiben im Wallet.', job.lastSignature);
@@ -1356,7 +1379,7 @@ export class SolanaPositions {
       } else {
         // Orca: the empty position moves to the new range (the NFT stays)
         progress('Verschiebe die Range und zahle ein …');
-        await this.send(resetPlan(keys, { ...input, tickLower: job.tickLower, tickUpper: job.tickUpper }), spend, progress, { pool, watch, job, mark });
+        await this.send(resetPlan(keys, { ...input, tickLower: job.tickLower, tickUpper: job.tickUpper }), spend, progress, { pool, watch, job, mark, rent });
       }
     } else {
       const mint = newSolanaKeypair();
@@ -1364,7 +1387,7 @@ export class SolanaPositions {
       this.save();
       progress('Lege die Position an …');
       const plan = openPlan({ ...input, mint: mint.address, tickLower: job.tickLower, tickUpper: job.tickUpper });
-      await this.send(plan.instructions, spend, progress, { pool, watch, job, signer: mint });
+      await this.send(plan.instructions, spend, progress, { pool, watch, job, signer: mint, rent });
     }
     this.landed(slot, job, job.out!);
     return false;
