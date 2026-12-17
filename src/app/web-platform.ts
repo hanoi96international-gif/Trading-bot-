@@ -43,6 +43,7 @@ export const API_HOSTS = new Set([
   'earn-service.kyberswap.com',
   'api.merkl.xyz',
   'api.geckoterminal.com',
+  'api.dexscreener.com',
   'api.paraswap.io',
   'api.gopluslabs.io',
 ]);

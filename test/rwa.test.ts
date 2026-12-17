@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { parseGeckoTopPools } from '../src/pool-sources.ts';
+import { dexscreenerPoolUrls, dexscreenerPools, parseDexscreenerPools, parseGeckoTopPools } from '../src/pool-sources.ts';
 import { classify } from '../src/pools.ts';
 import {
+  type RwaPool,
   RWA_ISSUERS,
   RWA_KIND_NAMES,
   RWA_NETWORKS,
@@ -178,7 +179,8 @@ test('the live data in the app: one call after the other, a refused one again, k
       },
     };
     let changes = 0;
-    const market = new RwaMarket(platform as never, () => changes++);
+    // without pools of the catalog: only GeckoTerminal (DexScreener's part is the next test)
+    const market = new RwaMarket(platform as never, () => changes++, 2_500, []);
     await market.refresh();
     const urls = rwaLiveUrls();
     assert.equal(calls.length, urls.length + 1, 'ein Aufruf zweimal');
@@ -195,11 +197,11 @@ test('the live data in the app: one call after the other, a refused one again, k
     // younger than an hour: not read again; a new start reads it from storage
     await market.refresh();
     assert.equal(calls.length, urls.length + 1);
-    const again = new RwaMarket(platform as never, () => undefined);
+    const again = new RwaMarket(platform as never, () => undefined, 2_500, []);
     assert.equal(again.state().live.size, state.live.size);
     assert.equal(again.topPools()[0]?.id, '1:0xc756bba710d45647715079ce50aa16aab36ded42');
     // nothing answers: an error, the old data stays
-    const broken = new RwaMarket({ ...platform, request: async () => ({ status: 503, body: '' }) } as never, () => undefined);
+    const broken = new RwaMarket({ ...platform, request: async () => ({ status: 503, body: '' }) } as never, () => undefined, 2_500, []);
     await broken.refresh(0);
     assert.match(broken.state().error ?? '', /Kurse nicht geladen: HTTP 503/);
     assert.equal(broken.state().live.size, state.live.size);
@@ -242,4 +244,86 @@ test('Europa holds the UCITS funds too; the fund provider, the basket and an old
   assert.deepEqual(symbols({ group: 'all', withYield: true, sort: 'apr' }, apr), ['spy', 'lcap']);
   assert.deepEqual(symbols({ group: 'all', withYield: true, sort: 'apr', ascending: true }, apr), ['lcap', 'spy']);
   assert.equal(rankRwa({ group: 'all', withYield: true }, none, undefined, tokens).length, 0, 'ohne APR-Daten nichts mit Ertrag');
+});
+
+test('DexScreener: Pools des Katalogs mit APR aus der gespeicherten Gebühr', () => {
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-pairs.json', import.meta.url), 'utf8'));
+  const USDG = '0x5fc5360d0400a0fd4f2af552add042d716f1d168';
+  const GLD = '0xc9a981fee1f9dec688bb123ccdecc63d0debfc4e';
+  const SPY = '0x117cc2133c37b721f49de2a7a74833232b3b4c0c';
+  const catalog: RwaPool[] = [
+    { chainId: '4663', address: '0x7a6a053eccf1446a2633e05aa6d40d09381997ec', dex: 'uniswap-v3', fee: 3000, tokens: [USDG, GLD] },
+    { chainId: '4663', address: '0xfe2a80bb5618fd14984b92ca6d45bf5ba67443ddb1435e28b2e48df2fc1526cd', dex: 'uniswap-v4', fee: 500, tokens: [SPY, USDG] },
+    // Aero comes from the chain source (rewards of staking), not from DexScreener
+    { chainId: '4663', address: '0x4a9b7ccba4a3cd9ee604afa95d3dfa77d0d593e5', dex: 'aero', fee: 400, tickSpacing: 10, tokens: [SPY, USDG] },
+  ];
+  const screened = dexscreenerPools(catalog);
+  assert.deepEqual(screened.map((pool) => pool.dex), ['uniswap-v3', 'uniswap-v4']);
+  const urls = dexscreenerPoolUrls(screened);
+  assert.equal(urls.length, 1);
+  assert.match(urls[0]!.url, /^https:\/\/api\.dexscreener\.com\/latest\/dex\/pairs\/robinhood\/0x7a6a.*,0xfe2a/);
+  const known = new Map(screened.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
+  const pools = parseDexscreenerPools(fixture, '4663', known);
+  // the Ramses pool of the answer is not in the catalog: left out
+  assert.equal(pools.length, 2);
+  const gld = pools.find((pool) => pool.bot === 'uniswap-v3')!;
+  assert.equal(gld.pair, 'USDG/GLD', 'Symbole in der Reihenfolge der Token des Pools');
+  assert.deepEqual(gld.tokens, [USDG, GLD]);
+  assert.equal(gld.fee, 3000);
+  assert.deepEqual(gld.sources, ['dexscreener']);
+  assert.equal(gld.id, `4663:${catalog[0]!.address}`);
+  const expected = ((152365.55 * 3000) / 1_000_000 / 1504611.79) * 365 * 100;
+  assert.ok(Math.abs(gld.apy - expected) < 1e-9, `APR ${gld.apy}`);
+  assert.ok(gld.categories.includes('metal'), 'GLD zählt als Edelmetall');
+  assert.match(gld.url, /^https:\/\/dexscreener\.com\/robinhood\/0x7a6a/);
+  const spy = pools.find((pool) => pool.bot === 'uniswap-v4')!;
+  assert.equal(spy.address, catalog[1]!.address, 'V4: die Pool-Id');
+  assert.equal(spy.pair, 'SPY/USDG');
+  assert.throws(() => parseDexscreenerPools({}, '4663', known), /unerwartete Antwort/);
+  assert.deepEqual(parseDexscreenerPools({ pairs: null }, '4663', known), [], 'keine Pools: nichts');
+});
+
+test('DexScreener in the app: its calls come first, the pool finder gets the pools at once; kept without an answer', async () => {
+  const { RwaMarket } = await import('../src/app/rwa-market.ts');
+  const { useDelay } = await import('../src/timers.ts');
+  useDelay(async () => undefined);
+  try {
+    const answer = readFileSync(new URL('./fixtures/dexscreener-pairs.json', import.meta.url), 'utf8');
+    const catalog: RwaPool[] = [
+      {
+        chainId: '4663',
+        address: '0x7a6a053eccf1446a2633e05aa6d40d09381997ec',
+        dex: 'uniswap-v3',
+        fee: 3000,
+        tokens: ['0x5fc5360d0400a0fd4f2af552add042d716f1d168', '0xc9a981fee1f9dec688bb123ccdecc63d0debfc4e'],
+      },
+    ];
+    const store = new Map<string, string>();
+    const calls: string[] = [];
+    let screenerUp = true;
+    const platform = {
+      storage: { get: (key: string) => store.get(key), set: (key: string, value: string) => void store.set(key, value), remove: (key: string) => void store.delete(key) },
+      request: async (call: { url: string }) => {
+        calls.push(call.url);
+        if (call.url.startsWith('https://api.dexscreener.com/')) return screenerUp ? { status: 200, body: answer } : { status: 503, body: '' };
+        return { status: 200, body: '{"data":[]}' };
+      },
+    };
+    const market = new RwaMarket(platform as never, () => undefined, 0, catalog);
+    const seen: number[] = [];
+    market.onLoaded(() => seen.push(market.topPools().length));
+    await market.refresh();
+    assert.match(calls[0]!, /^https:\/\/api\.dexscreener\.com\/latest\/dex\/pairs\/robinhood\/0x7a6a/);
+    assert.equal(calls.length, rwaLiveUrls().length + 1);
+    assert.deepEqual(seen, [1, 1], 'vor GeckoTerminal und am Ende');
+    assert.equal(market.topPools()[0]?.pair, 'USDG/GLD');
+    assert.equal(market.state().done, market.state().total);
+    // DexScreener does not answer: its pools of the last reading stay
+    screenerUp = false;
+    await market.refresh(0);
+    assert.equal(market.state().error, undefined, 'GeckoTerminal hat geantwortet');
+    assert.equal(market.topPools()[0]?.pair, 'USDG/GLD');
+  } finally {
+    useDelay(undefined);
+  }
 });

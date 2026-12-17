@@ -1,13 +1,15 @@
 // Writes src/rwa-data.ts: tokenized ETFs, index tokens (baskets of coins or stocks), precious metals and commodities
 // on the chains of the app, with their contract addresses and a snapshot of their liquidity on DEXes. Sources:
-// CoinGecko's categories (with the addresses of each coin on every chain), Robinhood's token factory on Robinhood
-// Chain (its funds CoinGecko does not list yet), DexScreener (price, liquidity and volume of the tokens on DEXes,
-// scripts/dexscreener.mjs) and the index tokens' own contracts (what their basket holds: Reserve's folios, Index
-// Coop's sets), read over public RPCs.
+// CoinGecko's categories and its whole list of coins (with the addresses of each coin on every chain: the categories
+// miss many funds of the issuers), Robinhood's token factory on Robinhood Chain (its funds CoinGecko does not list yet),
+// DexScreener (price, liquidity and volume of the tokens on DEXes, every pool of each token, the liquidity on Solana;
+// scripts/dexscreener.mjs), the pools' own contracts (which of them the bot can manage, scripts/rwa-pools.ts) and the
+// index tokens' own contracts (what their basket holds: Reserve's folios, Index Coop's sets), read over public RPCs.
 //
-//   NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs [cache-folder]
+//   NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs [cache-folder]
 //
-// Needs api.coingecko.com, api.dexscreener.com and the RPCs below. CoinGecko allows only a few requests a minute: the
+// (tsx: the pool check uses the app's DEX code from src/.) Needs api.coingecko.com, api.dexscreener.com and the RPCs
+// below. CoinGecko allows only a few requests a minute: the
 // script waits between them and keeps every answer in the cache folder (default: a temporary folder), so a second run
 // reads them from there (delete the folder for fresh data). scripts/token-liste.mjs shares the folder's answers.
 import { createHash } from 'node:crypto';
@@ -16,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AbiCoder, Interface } from 'ethers';
 import { dexscreenerTokens } from './dexscreener.mjs';
+import { checkPools } from './rwa-pools.ts';
 
 const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
 mkdirSync(CACHE, { recursive: true });
@@ -42,7 +45,11 @@ const RPCS = {
   1: 'https://ethereum-rpc.publicnode.com',
   56: 'https://bsc-rpc.publicnode.com',
   42161: 'https://arb1.arbitrum.io/rpc',
+  4663: 'https://rpc.mainnet.chain.robinhood.com',
+  57073: 'https://rpc-gel.inkonchain.com',
 };
+/** Pools of the tokens from this liquidity on are checked and kept for the pool finder (RWA_POOLS). */
+const POOL_MIN_USD = 1_000;
 
 /** Categories whose coins are all taken (unless left out below). */
 const CATEGORIES = [
@@ -72,7 +79,23 @@ const ISSUER_CATEGORIES = [
 /** Index tokens: baskets of coins (and a few of stocks). */
 const INDEX_CATEGORIES = ['index-coin', 'reserve-ecosystem'];
 const FUND =
-  /\b(etf|etp|etc|trust|fund|index|xstock of|ucits|msci|ftse|stoxx|dax|s&p|nasdaq|russell|treasury|t-bill|bond|dtf|portfolio)\b|spdr|ishares|vanguard|invesco|global x/i;
+  /\b(etf|etp|etc|etn|trust|fund|index|xstock of|ucits|msci|ftse|stoxx|dax|s&p|nasdaq|russell|treasury|t-bill|bond|dtf|portfolio)\b|spdr|ishares|vanguard|invesco|global x\b/i;
+/** Physical metal funds whose names say no "ETF" ("abrdn Physical Platinum Shares xStock"). */
+const PHYSICAL = /\b(physical|shares)\b.*\b(gold|silver|platinum|palladium|precious metals?)\b|\b(gold|silver|platinum|palladium|precious metals?)\b.*\b(shares|trust|etf|etc|etp)\b/i;
+/**
+ * Tokens of the issuers of tokenized stocks and funds, by their names: in CoinGecko's whole list the funds among them
+ * are taken too (its categories miss many, e.g. Vanguard's S&P 500 xStock or most of Reality's funds).
+ */
+const ISSUER_MARK = /xstock|\(ondo tokeni[sz]ed|ondo tokenized (etf|stock)\)|dinari tokenized|bstocks|\(reality\)|\bastock\b|^backed |robinhood token|backpack securities|st0x/i;
+/**
+ * Companies whose names look like funds: REITs ("Digital Realty Trust"), banks ("Northern Trust"), the index
+ * providers and fund companies themselves ("MSCI", "Nasdaq Inc.", "Invesco Ltd."). A name with "ETF", "fund" or
+ * "index" stays a fund.
+ */
+const COMPANY =
+  /\b(inc|ltd|limited|corp|corporation|plc|holdings|company|llc|n\.v|s\.a)\b\.?|(realty|property|properties|residential|investment|northern) trust\b|^(msci|s&p global|invesco|blackrock|state street|franklin resources|t\. ?rowe price( group)?|wisdomtree|janus henderson( group)?|cboe global markets|intercontinental exchange|cme group)( inc| ltd| corp| group)?\.?\s*(xstock|astock|tokenized stock.*|\(.*\)|• robinhood token)?$/i;
+const FUND_WORD = /\b(etf|etp|etn|etc|fund|index|ucits|bond|treasury|spdr|ishares)\b/i;
+const isCompany = (name) => COMPANY.test(name.replace(/\b(etf|fund|funds) trust\b/gi, '')) && !FUND_WORD.test(name);
 
 /**
  * Tokens CoinGecko keeps in no category above: Backed's tokens of UCITS funds (the ETFs of European brokers) and the
@@ -94,6 +117,11 @@ const EXTRA_IDS = [
   'ishares-msci-united-kingdom-xstock',
   'spdr-euro-stoxx-50-xstock',
   'vanguard-ftse-europe-etf-xstock',
+  // gold and platinum tokens CoinGecko keeps in no category: PAXGy (PAXG that earns), Unitas Gold (XGLD, a pool with
+  // XAUt on BNB Chain), Gram Platinum
+  'paxgy',
+  'unitas-gold',
+  'gram-platinum',
 ];
 
 /**
@@ -189,11 +217,20 @@ for (const id of INDEX_CATEGORIES) {
     if (INDEX[coin.id] || (id === 'index-coin' && (BASKET_NAME.test(coin.name) || /\.ssi$/i.test(coin.symbol)))) found(coin, 'index');
   }
 }
-const extraIds = [...new Set([...EXTRA_IDS, ...Object.keys(INDEX)])].filter((id) => !coins.has(id));
-if (extraIds.length) {
+/** Funds of the issuers in CoinGecko's whole list that no category above holds (by name, on a chain of the app). */
+const listed = coinList.filter((coin) => {
+  if (coins.has(coin.id) || LEFT_OUT.has(coin.id)) return false;
+  const name = coin.name.replace(/&amp;/g, '&');
+  if (!ISSUER_MARK.test(name) || !(FUND.test(name) || PHYSICAL.test(name)) || LEVERAGED.test(name) || isCompany(name)) return false;
+  return Object.entries(coin.platforms ?? {}).some(([platform, address]) => CHAINS[platform] && address);
+});
+console.log(`Aus der ganzen Liste: ${listed.length} Fonds ohne Kategorie`);
+const extraIds = [...new Set([...EXTRA_IDS, ...Object.keys(INDEX), ...listed.map((coin) => coin.id)])].filter((id) => !coins.has(id));
+for (let start = 0; start < extraIds.length; start += 100) {
+  const part = extraIds.slice(start, start + 100);
   const list = await cached(
-    `cg-ids-${hashOf(extraIds.join(','))}.json`,
-    `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${extraIds.join(',')}&per_page=250`,
+    `cg-ids-${hashOf(part.join(','))}.json`,
+    `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${part.join(',')}&per_page=250`,
     25_000,
   );
   for (const coin of list) found(coin, INDEX[coin.id] ? 'index' : 'extra');
@@ -281,9 +318,10 @@ function kindOf(coin, ticker) {
   if (categories.has('tokenized-gold')) return 'gold';
   if (categories.has('tokenized-silver')) return 'silver';
   if (categories.has('tokenized-uranium')) return 'commodities';
-  if (/gold/.test(name) || coin.symbol.toLowerCase() === 'paxg' || coin.symbol.toLowerCase().startsWith('xau')) return 'gold';
+  if (/gold/.test(name) || coin.symbol.toLowerCase().startsWith('paxg') || coin.symbol.toLowerCase().startsWith('xau')) return 'gold';
   if (/silver/.test(name) || ['kag', 'xagm'].includes(coin.symbol.toLowerCase())) return 'silver';
   if (/platinum|palladium/.test(name)) return 'pgm';
+  if (/precious metals/.test(name)) return 'gold';
   if (/\boil\b|brent|natural gas/.test(name)) return 'energy';
   if (categories.has('tokenized-commodities') && !FUND.test(coin.name)) return 'commodities';
   if (/bitcoin|ethereum|\bether\b|crypto|solana|\bxrp\b/.test(name)) return 'crypto';
@@ -368,7 +406,7 @@ function providerOf(coin, ticker, issuer) {
 
 const entries = [];
 for (const coin of coins.values()) {
-  if (LEFT_OUT.has(coin.id) || LEVERAGED.test(coin.name) || /^wrapped /i.test(coin.name)) continue;
+  if (LEFT_OUT.has(coin.id) || LEVERAGED.test(coin.name) || /^wrapped /i.test(coin.name) || isCompany(coin.name.replace(/&amp;/g, '&'))) continue;
   const chains = [];
   for (const [platform, address] of Object.entries(platforms.get(coin.id) ?? {})) {
     const chain = CHAINS[platform];
@@ -448,7 +486,7 @@ async function robinhoodTokens() {
     for (const token of await robinhoodTokens()) {
       // "Tema Space Innovators ETF • Robinhood Token": the fund by its name (single stocks are left out)
       const fund = token.name.replace(/\s*•\s*Robinhood Token$/i, '');
-      if (listed.has(token.address) || !FUND.test(fund) || LEVERAGED.test(fund)) continue;
+      if (listed.has(token.address) || !FUND.test(fund) || LEVERAGED.test(fund) || isCompany(fund)) continue;
       const coin = { id: `robinhood-chain-${token.symbol.toLowerCase()}`, symbol: token.symbol, name: token.name };
       const ticker = token.symbol.toUpperCase();
       entries.push({
@@ -477,11 +515,56 @@ async function robinhoodTokens() {
 const byChain = new Map();
 for (const entry of entries) for (const chain of entry.chains) byChain.set(chain.chainId, [...(byChain.get(chain.chainId) ?? []), chain.address]);
 const market = new Map();
+/** Every pool of the tokens from POOL_MIN_USD on (checked below). */
+const screenedPairs = [];
 for (const [chainId, addresses] of byChain) {
   for (const [address, token] of await dexscreenerTokens(cached, chainId, addresses)) {
     market.set(`${chainId}:${address}`, { symbol: token.symbol, reserve: token.liquidity, volume: token.volume, price: token.price });
+    for (const pair of token.pairs ?? []) if (pair.liquidityUsd >= POOL_MIN_USD) screenedPairs.push({ chainId, ...pair });
   }
 }
+
+// ------------------------------------------------------------------ pools the bot can manage (checked on the chains)
+
+const cachedPool = async (name, read) => {
+  const file = join(CACHE, name);
+  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  const value = await read();
+  writeFileSync(file, JSON.stringify(value));
+  return value;
+};
+// fees above 3 % (some V4 pools ask up to 50 %) are traps: the pool finder leaves them out too (MAX_FEE)
+const pools = (await checkPools(screenedPairs, RPCS, cachedPool)).filter((pool) => pool.fee <= 30_000).sort(
+  (a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address),
+);
+console.log(`Pools: ${screenedPairs.length} ab ${POOL_MIN_USD} $ bei DexScreener, davon ${pools.length} für den Bot`);
+
+// ------------------------------------------------------------------ Solana (only shown: the app has no Solana wallet)
+
+/** Liquidity of the tokens on Solana by their mint address (case matters there): sum over pools, the DEXes. */
+async function solanaLiquidity(addresses) {
+  const out = new Map();
+  const unique = [...new Set(addresses)].sort();
+  for (let start = 0; start < unique.length; start += 30) {
+    const part = unique.slice(start, start + 30);
+    const pairs = await cached(`ds-tokens-solana-${hashOf(part.join(','))}.json`, `https://api.dexscreener.com/tokens/v1/solana/${part.join(',')}`, 250);
+    for (const pair of Array.isArray(pairs) ? pairs : []) {
+      for (const side of [pair.baseToken, pair.quoteToken]) {
+        if (!part.includes(side?.address)) continue;
+        const entry = out.get(side.address) ?? { liquidity: 0, dexes: new Set() };
+        entry.liquidity += Number(pair.liquidity?.usd) || 0;
+        if (pair.dexId) entry.dexes.add(pair.dexId);
+        out.set(side.address, entry);
+      }
+    }
+  }
+  return out;
+}
+const solanaAddress = (coin) => {
+  const address = platforms.get(coin.id)?.solana;
+  return typeof address === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address) ? address : undefined;
+};
+const solana = await solanaLiquidity(entries.map((entry) => solanaAddress(entry.coin)).filter(Boolean));
 
 // ------------------------------------------------------------------ baskets of index tokens (their contracts)
 
@@ -585,6 +668,8 @@ const out = entries
     const symbol = written ?? writtenSymbol(coin.symbol, issuer);
     const image = /\/coins\/images\/(\d+\/)(?:thumb|small|large)\/([^?]+)/.exec(coin.image ?? '');
     const basket = baskets.get(coin.id);
+    const onSolana = solanaAddress(coin);
+    const solanaLive = onSolana ? solana.get(onSolana) : undefined;
     return {
       id: coin.id,
       symbol,
@@ -599,6 +684,16 @@ const out = entries
       ...(coin.market_cap ? { marketCapUsd: Math.round(coin.market_cap) } : {}),
       ...(image ? { image: `${image[1]}small/${image[2]}` } : {}),
       ...(fromChain ? { fromChain: true } : {}),
+      // only where it trades there (most of the issuers' tokens exist on Solana without a pool)
+      ...(onSolana && (solanaLive?.liquidity ?? 0) >= POOL_MIN_USD
+        ? {
+            solana: {
+              address: onSolana,
+              liquidityUsd: rounded(solanaLive?.liquidity ?? 0),
+              ...(solanaLive?.dexes.size ? { dexes: [...solanaLive.dexes].sort() } : {}),
+            },
+          }
+        : {}),
       chains: listed
         .map(({ chain, live }) => ({
           chainId: chain.chainId,
@@ -615,15 +710,19 @@ const today = new Date().toISOString().slice(0, 10);
 writeFileSync(
   OUT,
   `// Generated by scripts/rwa-katalog.mjs on ${today} from CoinGecko (categories, addresses), DexScreener (liquidity\n` +
-    `// on DEXes at that time) and the index tokens' contracts (baskets). Do not edit by hand: run the script again.\n` +
-    `import type { RwaToken } from './rwa.ts';\n\n` +
+    `// on DEXes and on Solana at that time, the tokens' pools), the pools' contracts (those the bot can manage) and the\n` +
+    `// index tokens' contracts (baskets). Do not edit by hand: run the script again.\n` +
+    `import type { RwaPool, RwaToken } from './rwa.ts';\n\n` +
     `export const RWA_SNAPSHOT_DATE = '${today}';\n\n` +
-    `export const RWA_TOKENS: readonly RwaToken[] = ${JSON.stringify(out, null, 1).replace(/\n\s*/g, ' ').replace(/\{ "id"/g, '\n  { "id"')};\n`,
+    `export const RWA_TOKENS: readonly RwaToken[] = ${JSON.stringify(out, null, 1).replace(/\n\s*/g, ' ').replace(/\{ "id"/g, '\n  { "id"')};\n\n` +
+    `/** Pools of these tokens the bot can manage (checked on the chains), from ${POOL_MIN_USD} $ liquidity on. */\n` +
+    `export const RWA_POOLS: readonly RwaPool[] = ${JSON.stringify(pools, null, 1).replace(/\n\s*/g, ' ').replace(/\{ "chainId"/g, '\n  { "chainId"')};\n`,
 );
 const kinds = {};
 for (const entry of out) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
 console.log(
   `${out.length} Token geschrieben (${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')}), ` +
     `davon ${out.filter((e) => e.chains[0].liquidityUsd >= 10_000).length} mit mindestens 10 Tsd. $ Liquidität, ` +
-    `${baskets.size} mit Korb, ${out.filter((e) => e.provider).length} mit Anbieter`,
+    `${baskets.size} mit Korb, ${out.filter((e) => e.provider).length} mit Anbieter, ` +
+    `${out.filter((e) => e.solana?.liquidityUsd).length} mit Liquidität auf Solana, ${pools.length} Pools für den Bot`,
 );

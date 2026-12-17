@@ -347,6 +347,18 @@ export class EtfView {
     );
   }
 
+  /** The token's liquidity on Solana (catalog): only shown, the app has no Solana wallet. */
+  private solanaLine(solana: NonNullable<RwaToken['solana']>): HTMLElement {
+    const dexes = (solana.dexes ?? []).map((dex) => dex.charAt(0).toUpperCase() + dex.slice(1));
+    return h(
+      'p',
+      { class: 'small etf-solana' },
+      inlineLogo(chainLogoUrl('solana')) ?? '',
+      h('span', {}, h('strong', {}, `Solana: ${compact(solana.liquidityUsd)}`), dexes.length ? ` Liquidität (${dexes.join(', ')})` : ' Liquidität'),
+      h('span', { class: 'muted' }, ` · Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')}, nur zur Info: Die App hat kein Solana-Wallet.`),
+    );
+  }
+
   /** The token's pools that earn (the bot can manage them), with "Im Bot anlegen" and the way in with one token. */
   private yieldBox(token: RwaToken): HTMLElement {
     const pools = earningPools(this.hooks.pools(token));
@@ -480,6 +492,7 @@ export class EtfView {
       token.basket ? this.basketLine(token) : null,
       token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
       h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows),
+      token.solana && token.solana.liquidityUsd > 0 ? this.solanaLine(token.solana) : null,
       best.liquidityUsd > 0
         ? this.yieldBox(token)
         : h(

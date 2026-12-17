@@ -1,11 +1,10 @@
 {
-  "versionCode": 39,
-  "versionName": "1.19.0-web",
-  "sw": "39-343862ab4491",
+  "versionCode": 40,
+  "versionName": "1.20.0-web",
+  "sw": "40-6c7f79dabe3c",
   "notes": [
-    "Position erhöhen, verringern und Erträge abholen, direkt an der Positionskarte",
-    "Zap: mit jedem Token des Wallets erhöhen; Auszahlungen tauscht die App automatisch in den Token deiner Wahl",
-    "Tauschen über Uniswap V4 auf der Robinhood Chain repariert",
-    "Neu: Conan Money für iPhone und iPad als Web-App (README, Abschnitt „iPhone und iPad“)"
+    "ETF-Katalog vollständig: 480 Token aus der ganzen Liste von CoinGecko (u. a. Vanguard S&P 500, Platin, Palladium, die neuen Fonds der Robinhood Chain); Firmen wie MSCI Inc. sind raus",
+    "Alle Pools der ETF- und Gold-Token, die der Bot verwalten kann (auch Uniswap V4), mit Zahlen von DexScreener im Pool-Finder und auf den ETF-Karten",
+    "ETF-Karte zeigt die Liquidität auf Solana (nur zur Info)"
   ]
 }

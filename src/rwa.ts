@@ -3,6 +3,7 @@
 // is, search and order of the tab "ETF", the live data of GeckoTerminal (price, liquidity, the pool with the most
 // liquidity) and the categories the pool finder gives pools of these tokens. Matched by contract address only: there
 // are fakes with the names of real funds (a "URTHon" with a made-up price of hundreds of millions of dollars).
+import type { DexId } from './dexes.ts';
 import { RWA_TOKENS } from './rwa-data.ts';
 
 export type RwaKind =
@@ -85,8 +86,31 @@ export interface RwaToken {
   image?: string;
   /** Read from the issuer's factory on the chain, not (yet) listed at CoinGecko. */
   fromChain?: boolean;
+  /**
+   * The same token on Solana (mint address), with its DEX liquidity there when the catalog was made: only shown, the
+   * app has no Solana wallet.
+   */
+  solana?: { address: string; liquidityUsd: number; dexes?: string[] };
   /** Most liquidity first. */
   chains: RwaChain[];
+}
+
+/**
+ * A pool of a catalog token that the bot can manage, checked on its chain when the catalog was made (its factory is
+ * the DEX's, a Uniswap V4 pool's hook may not change amounts). The pool finder reads its live numbers (DexScreener)
+ * and makes its APR with this fee.
+ */
+export interface RwaPool {
+  chainId: string;
+  /** Pool contract, or the pool id of a Uniswap V4 pool (small letters). */
+  address: string;
+  dex: DexId;
+  /** Fee of a swap for the liquidity providers in millionths (dynamic fees: when the catalog was made). */
+  fee: number;
+  /** Tick spacing where the DEX keys its pools by it (Aero, up., Pharaoh, Blackhole). */
+  tickSpacing?: number;
+  /** Token addresses in the pool's order (small letters; Uniswap V4: 0x0 for the native coin). */
+  tokens: [string, string];
 }
 
 export const RWA_KIND_NAMES: Record<RwaKind, string> = {

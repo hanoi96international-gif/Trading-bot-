@@ -25,7 +25,8 @@ const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 
 
 /**
  * Liquidity of tokens on one chain: per address (small letters) the sum over its pools, the volume of a day, the price
- * of a pool where it is the base token, and its symbol and name as the contract writes them. `direct` keeps only pools
+ * of a pool where it is the base token, its symbol and name as the contract writes them, and its pools (`pairs`:
+ * address, DexScreener's DEX id and labels, liquidity). `direct` keeps only pools
  * of DEXes the app swaps in itself (chains without an aggregator): it gets DexScreener's DEX id and labels ("v3").
  * Tokens whose pool of the first pass has less than `minFirstUsd` are not asked for further; without `direct`, those
  * with `enoughUsd` in that pool neither (its numbers stand for the token). `cached(name, url, waitMs)` is the script's
@@ -65,11 +66,12 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
         volume: first.volume,
         price: first.base ? first.price : undefined,
         top: undefined,
+        pairs: [],
       });
       continue;
     }
     const pairs = await cached(`ds-pairs-${chain}-${address}.json`, `https://api.dexscreener.com/token-pairs/v1/${chain}/${address}`, PAUSE_MS);
-    const token = { symbol: undefined, name: undefined, liquidity: 0, directLiquidity: 0, volume: 0, price: undefined, top: undefined };
+    const token = { symbol: undefined, name: undefined, liquidity: 0, directLiquidity: 0, volume: 0, price: undefined, top: undefined, pairs: [] };
     for (const pair of Array.isArray(pairs) ? pairs : []) {
       const base = pair.baseToken?.address?.toLowerCase() === address;
       const side = base ? pair.baseToken : pair.quoteToken?.address?.toLowerCase() === address ? pair.quoteToken : undefined;
@@ -81,6 +83,7 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
       token.volume += Number(pair.volume?.h24) || 0;
       if (direct?.(pair.dexId ?? '', pair.labels ?? [])) token.directLiquidity += liquidity;
       if (base && token.price === undefined && Number(pair.priceUsd) > 0) token.price = Number(pair.priceUsd);
+      if (typeof pair.pairAddress === 'string') token.pairs.push({ address: pair.pairAddress, dexId: pair.dexId ?? '', labels: pair.labels ?? [], liquidityUsd: liquidity });
       if (!token.top || liquidity > token.top.liquidity) {
         token.top = { address: pair.pairAddress, dex: pair.dexId, name: `${pair.baseToken?.symbol}/${pair.quoteToken?.symbol}`, liquidity };
       }

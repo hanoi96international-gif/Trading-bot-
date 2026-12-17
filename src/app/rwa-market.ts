@@ -1,11 +1,14 @@
 // Live data of the tokenized ETFs, metals and commodities (the tab "ETF" and the pool finder): price, liquidity and
 // the pool with the most liquidity of each token of the catalog that had liquidity when it was made, from
-// GeckoTerminal ("tokens/multi", 30 tokens a call). GeckoTerminal allows few calls a minute without a key: the calls go
-// one after the other with a pause, a refused one is tried once more after a longer pause, and the answers are kept
-// for an hour (also between starts of the app).
+// GeckoTerminal ("tokens/multi", 30 tokens a call), and the numbers of every pool of these tokens the bot can manage
+// (the catalog's RWA_POOLS) from DexScreener ("pairs", 30 pools a call). GeckoTerminal allows few calls a minute
+// without a key: the calls go one after the other with a pause, a refused one is tried once more after a longer
+// pause, and the answers are kept for an hour (also between starts of the app). DexScreener allows far more; its
+// calls come first.
 import { type FinderPool } from '../pools.ts';
-import { parseGeckoTopPools } from '../pool-sources.ts';
-import { type RwaLive, parseRwaLive, rwaLiveUrls } from '../rwa.ts';
+import { dexscreenerPoolUrls, dexscreenerPools, parseDexscreenerPools, parseGeckoTopPools } from '../pool-sources.ts';
+import { type RwaLive, type RwaPool, parseRwaLive, rwaLiveUrls } from '../rwa.ts';
+import { RWA_POOLS } from '../rwa-data.ts';
 import { sleep } from '../timers.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
 
@@ -16,6 +19,8 @@ const TIMEOUT_MS = 30_000;
 /** Pause between two calls, and before the second try of a refused one. */
 const PAUSE_MS = 2_500;
 const RETRY_PAUSE_MS = 20_000;
+/** Pause between two of DexScreener's calls (it allows about 300 a minute). */
+const SCREENER_PAUSE_MS = 400;
 
 export interface RwaMarketState {
   live: ReadonlyMap<string, RwaLive>;
@@ -51,6 +56,7 @@ export class RwaMarket {
     private readonly platform: AppPlatform,
     private readonly onChange: () => void,
     private readonly pauseMs = PAUSE_MS,
+    private readonly catalogPools: readonly RwaPool[] = RWA_POOLS,
   ) {
     try {
       const text = platform.storage.get(STORAGE_KEY);
@@ -84,7 +90,10 @@ export class RwaMarket {
     this.loaded.push(listener);
   }
 
-  /** Pools of the DEXes the bot can manage that GeckoTerminal named as the most liquid of a token (pool finder). */
+  /**
+   * Pools of the DEXes the bot can manage (pool finder): those GeckoTerminal named as the most liquid of a token, and
+   * all of the catalog's with DexScreener's numbers.
+   */
   topPools(): readonly FinderPool[] {
     return this.pools;
   }
@@ -100,39 +109,69 @@ export class RwaMarket {
       return Promise.resolve();
     }
     const calls = rwaLiveUrls();
+    const screened = dexscreenerPools(this.catalogPools);
+    const screenerCalls = dexscreenerPoolUrls(screened);
+    const known = new Map(screened.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
     this.done = 0;
-    this.total = calls.length;
+    this.total = screenerCalls.length + calls.length;
     const live = new Map<string, RwaLive>();
     const pools = new Map<string, FinderPool>();
+    const screenedPools = new Map<string, FinderPool>();
     let failed: string | undefined;
     let answered = 0;
+    let geckoAnswered = 0;
+    let screenerAnswered = 0;
+    const before = this.pools;
     this.running = (async () => {
       try {
+        for (const [index, call] of screenerCalls.entries()) {
+          if (index > 0) await sleep(SCREENER_PAUSE_MS);
+          try {
+            const raw = await this.get(request.bind(this.platform), call.url);
+            for (const pool of parseDexscreenerPools(raw, call.chainId, known)) screenedPools.set(pool.id, pool);
+            answered++;
+            screenerAnswered++;
+          } catch (error) {
+            failed = error instanceof Error ? error.message : String(error);
+          }
+          this.done = index + 1;
+        }
+        // the pool finder gets these at once (GeckoTerminal's calls take a minute or more)
+        if (screenedPools.size) {
+          this.pools = [...this.pools.filter((pool) => !screenedPools.has(pool.id) && pool.sources?.[0] !== 'dexscreener'), ...screenedPools.values()];
+          for (const listener of this.loaded) listener();
+        }
         for (const [index, call] of calls.entries()) {
           if (index > 0) await sleep(this.pauseMs);
           try {
             const raw = await this.get(request.bind(this.platform), call.url);
             for (const [key, value] of parseRwaLive(raw, call.chainId)) live.set(key, value);
             answered++;
+            geckoAnswered++;
             for (const pool of parseGeckoTopPools(raw, call.network)) pools.set(pool.id, pool);
           } catch (error) {
             failed = error instanceof Error ? error.message : String(error);
           }
-          this.done = index + 1;
+          this.done = screenerCalls.length + index + 1;
           // what came so far replaces the old data of these tokens
           for (const [key, value] of live) this.live.set(key, value);
           this.onChange();
         }
-        if (!answered && calls.length) {
+        if (!answered && calls.length + screenerCalls.length) {
           this.error = `Kurse nicht geladen: ${failed ?? 'keine Antwort'}.`;
           return;
         }
-        this.error = undefined;
-        this.live = live;
+        // without GeckoTerminal's answers the prices of the last reading stay (DexScreener brought the pools)
+        this.error = geckoAnswered || !calls.length ? undefined : `Kurse nicht geladen: ${failed ?? 'keine Antwort'}.`;
+        if (geckoAnswered || !calls.length) this.live = live;
+        // GeckoTerminal's numbers first where both name a pool (its fee is the pool's own of now)
+        for (const [id, pool] of screenedPools) if (!pools.has(id)) pools.set(id, pool);
+        // without any of DexScreener's answers its pools of the last reading stay
+        if (!screenerAnswered) for (const pool of before) if (pool.sources?.[0] === 'dexscreener' && !pools.has(pool.id)) pools.set(pool.id, pool);
         this.pools = [...pools.values()];
         this.updatedAt = Date.now();
         try {
-          const saved: Saved = { updatedAt: this.updatedAt, live: [...live], pools: this.pools };
+          const saved: Saved = { updatedAt: this.updatedAt, live: [...this.live], pools: this.pools };
           this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
         } catch {
           // shown now, read again at the next start

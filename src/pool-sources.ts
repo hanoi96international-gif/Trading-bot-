@@ -1,8 +1,9 @@
 // More sources for the pool finder than DefiLlama's yields list: KyberSwap's pool explorer (KyberSwap Earn: the pools
 // with the highest APR, the most volume, the most fees, the steadiest and those with reward campaigns), Merkl (pools
-// with reward campaigns, paid on top of the fees) and GeckoTerminal (the pools with the most trading right now). They
-// name each pool's address; DefiLlama does not, its entries are matched by chain, DEX, tokens and fee tier. All of
-// them are read without a key; only pools the bot can deposit into are kept.
+// with reward campaigns, paid on top of the fees), GeckoTerminal (the pools with the most trading right now) and
+// DexScreener (the live numbers of every pool of the ETF catalog's tokens the bot can manage, src/rwa.ts RWA_POOLS).
+// They name each pool's address; DefiLlama does not, its entries are matched by chain, DEX, tokens and fee tier. All
+// of them are read without a key; only pools the bot can deposit into are kept.
 import { getAddress, isAddress } from 'ethers';
 import { chainInfo } from './chains.ts';
 import { type DexId, dexContracts, onePoolPerPair } from './dexes.ts';
@@ -16,6 +17,7 @@ import {
   dexName,
 } from './pools.ts';
 import { knownWeth } from './prices.ts';
+import type { RwaPool } from './rwa.ts';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 /** How KyberSwap and others write the native coin. */
@@ -517,6 +519,124 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
     trending: trending || undefined,
     url: `https://www.geckoterminal.com/${network}/pools/${address.toLowerCase()}`,
   });
+}
+
+// ------------------------------------------------------------------ DexScreener (pools of the ETF catalog)
+
+export const DEXSCREENER_API = 'https://api.dexscreener.com';
+
+/** DexScreener's names of the chains of the app. */
+export const DEXSCREENER_CHAINS: Record<string, string> = {
+  '1': 'ethereum',
+  '8453': 'base',
+  '42161': 'arbitrum',
+  '10': 'optimism',
+  '56': 'bsc',
+  '137': 'polygon',
+  '43114': 'avalanche',
+  '130': 'unichain',
+  '57073': 'ink',
+  '4663': 'robinhood',
+  '5042': 'arc',
+};
+
+/** DefiLlama's project of each DEX (the finder names DEXes by it). */
+const DEX_PROJECTS: Record<DexId, string> = {
+  aero: 'aero-slipstream',
+  'uniswap-v3': 'uniswap-v3',
+  'uniswap-v4': 'uniswap-v4',
+  'pancake-v3': 'pancakeswap-amm-v3',
+  'sushi-v3': 'sushiswap-v3',
+  'quickswap-v3': 'quickswap-v3',
+  'camelot-v3': 'camelot-v3',
+  'pharaoh-v3': 'pharaoh-v3',
+  'blackhole-clmm': 'blackhole-clmm',
+  'thena-integral': 'thena-integral',
+  up: 'up',
+};
+
+/**
+ * Pools whose live numbers come from DexScreener: all of the catalog's but those with a gauge read from the chain
+ * (Aero, up.: their APR is the rewards of staking, not the fees).
+ */
+export function dexscreenerPools(pools: readonly RwaPool[]): RwaPool[] {
+  return pools.filter((pool) => pool.dex !== 'aero' && pool.dex !== 'up' && DEXSCREENER_CHAINS[pool.chainId] !== undefined);
+}
+
+/** DexScreener's calls for the live numbers of pools: up to 30 pools of one chain each. */
+export function dexscreenerPoolUrls(pools: readonly RwaPool[]): { chainId: string; url: string }[] {
+  const byChain = new Map<string, string[]>();
+  for (const pool of pools) byChain.set(pool.chainId, [...(byChain.get(pool.chainId) ?? []), pool.address]);
+  const urls: { chainId: string; url: string }[] = [];
+  for (const [chainId, addresses] of [...byChain].sort(([a], [b]) => a.localeCompare(b))) {
+    const chain = DEXSCREENER_CHAINS[chainId];
+    if (!chain) continue;
+    const sorted = [...new Set(addresses)].sort();
+    for (let start = 0; start < sorted.length; start += 30) {
+      urls.push({ chainId, url: `${DEXSCREENER_API}/latest/dex/pairs/${chain}/${sorted.slice(start, start + 30).join(',')}` });
+    }
+  }
+  return urls;
+}
+
+type ScreenerPair = {
+  pairAddress?: unknown;
+  baseToken?: { address?: unknown; symbol?: unknown };
+  quoteToken?: { address?: unknown; symbol?: unknown };
+  liquidity?: { usd?: unknown };
+  volume?: { h24?: unknown };
+  pairCreatedAt?: unknown;
+};
+
+/**
+ * DexScreener's answer for pools of one chain (`known`: the catalog's pools by "chainId:address"): the finder's
+ * entries, the APR from the last day's volume and the fee kept in the catalog (fees only, like GeckoTerminal's).
+ */
+export function parseDexscreenerPools(raw: unknown, chainId: string, known: ReadonlyMap<string, RwaPool>): FinderPool[] {
+  const pairs = (raw as { pairs?: unknown } | undefined)?.pairs;
+  if (pairs === null) return [];
+  if (!Array.isArray(pairs)) throw new Error('unerwartete Antwort');
+  const chain = DEXSCREENER_CHAINS[chainId];
+  const out: FinderPool[] = [];
+  for (const pair of pairs as ScreenerPair[]) {
+    const address = typeof pair?.pairAddress === 'string' ? pair.pairAddress.toLowerCase() : '';
+    const pool = known.get(`${chainId}:${address}`);
+    if (!pool || !chain) continue;
+    const symbolOf = new Map<string, string>();
+    for (const side of [pair.baseToken, pair.quoteToken]) {
+      if (typeof side?.address === 'string' && typeof side.symbol === 'string') symbolOf.set(side.address.toLowerCase(), side.symbol);
+    }
+    const symbols = pool.tokens.map((token) => symbolOf.get(token));
+    if (symbols.some((symbol) => !symbol)) continue;
+    const tvl = finite(pair.liquidity?.usd);
+    const volume = finite(pair.volume?.h24) ?? 0;
+    if (tvl === undefined || tvl <= 0) continue;
+    const fees = (volume * pool.fee) / 1_000_000;
+    const apy = (fees / tvl) * 365 * 100;
+    const created = finite(pair.pairCreatedAt);
+    const entered = entry({
+      source: 'dexscreener',
+      chainId,
+      dex: pool.dex,
+      project: DEX_PROJECTS[pool.dex],
+      address: pool.address,
+      symbols: symbols as string[],
+      tokens: [...pool.tokens],
+      fee: pool.fee,
+      tvlUsd: tvl,
+      apy,
+      apyBase: apy,
+      volumeUsd1d: volume,
+      feesUsd1d: fees,
+      createdAt: created,
+      url: `https://dexscreener.com/${chain}/${pool.address}`,
+    });
+    if (entered) {
+      if (pool.tickSpacing !== undefined) entered.tickSpacing = pool.tickSpacing;
+      out.push(entered);
+    }
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ merge

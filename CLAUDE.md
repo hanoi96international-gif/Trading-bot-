@@ -29,7 +29,7 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (16.12.2026 nachts, released ist 1.19.0)
+## Stand und offene Punkte (17.12.2026, released ist 1.20.0)
 
 ### Als Nächstes (Reihenfolge)
 
@@ -38,25 +38,97 @@ aktualisieren.
    `https://hanoi96international-gif.github.io/Trading-bot-/`. Aus der Sandbox ging das nicht: `gh api
    repos/…/pages` lehnt der Proxy ab („not permitted through this proxy“), und `*.github.io` ist nicht erlaubt.
    Danach am iPhone prüfen: Safari → Teilen → „Zum Home-Bildschirm“, Tresor-Passwort, Face ID, Wallet, eine
-   Position beobachten, ein kleiner Tausch.
-2. **ETF-Analyse** (oberste Priorität laut Nutzer, Plan unten unter „Als Nächstes: vollständige Analyse …“, noch nicht
-   begonnen). Braucht Hosts, die der Umgebung fehlen (siehe „Umgebung“ unter 1.19.0).
+   Position beobachten, ein kleiner Tausch. Stand 17.12.2026 morgens: Der Nutzer bekam „404 There isn't a GitHub
+   Pages site here“; `gh api repos/hanoi96international-gif/Trading-bot-` meldet `has_pages: false` (Pages noch aus,
+   `docs/` liegt auf main). Die Schritte stehen in der Antwort an ihn; die Adresse braucht `/Trading-bot-/` am Ende.
+2. **ETF-Analyse:** mit 1.20.0 erledigt (Abschnitt „1.20.0“ unten). Offen daraus, erst mit dem Nutzer klären:
+   - **Solana weiter** (Stufen: Wallet mit ed25519, Tausch über Jupiter, Positionen auf Orca/Raydium/Meteora). Bisher
+     nur die Anzeige der Liquidität im ETF-Reiter. Lohnen würde es vor allem für QQQx (2,3 Mio. $) und SPYx.
+   - **Neue DEXe für ETF-Pools:** Metric (große ETF-Pools: QQQB/USDT 589 Tsd. $ BSC, QQQ/USDG 415 Tsd. $ und
+     SPY/USDG 342 Tsd. $ Robinhood, PAXG/USDC 313 Tsd. $ Ethereum; Art des DEX noch unbekannt), Ramses V3 auf der
+     Robinhood Chain (Adressen unter 1.20.0, Quoter fehlt), Uniswap V2 (PAXG/WETH 8,9 Mio. $; der Bot kann nur
+     konzentrierte Liquidität).
 3. **Design** (Auftrag „Design Änderungen mit aufnehmen“ aus der Session vor 1.19.0, noch nicht gebaut): Reiter Pools
    kompakt für Pools, Vaults und ETF (Suche mit Filter-Knopf, eine Kategorie-Leiste, entfernbare Filter-Chips), siehe
    „1.17.0 → Als Nächstes“, Punkt 3.
 4. **iOS weiter** (optional, mit dem Nutzer klären):
    - In Safari am Gerät prüfen, welche Dienste Anfragen aus dem Browser zulassen (CORS). Aus der Sandbox geprüft und
-     erlaubt: yields.llama.fi, api.geckoterminal.com, api.coingecko.com, mainnet.base.org,
+     erlaubt: yields.llama.fi, api.geckoterminal.com, api.coingecko.com, api.dexscreener.com, mainnet.base.org,
      ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com. **Nicht prüfbar** (Host gesperrt):
      KyberSwap (Aggregator und Earn), api.paraswap.io (Velora), api.relay.link, api.merkl.xyz, api.gopluslabs.io,
-     api.dexscreener.com, die übrigen RPCs. Fehlt CORS, scheitert nur die eine Quelle (Tauschen nimmt dann die
+     die übrigen RPCs. Fehlt CORS, scheitert nur die eine Quelle (Tauschen nimmt dann die
      direkten Pools; Bridge ginge nicht).
    - Eine echte iOS-App (Capacitor o. ä.) bräuchte einen Mac mit Xcode und ein Apple-Entwicklerkonto (99 $ im Jahr),
      ohne Konto nur Sideloading (AltStore/Sideloadly, alle 7 Tage neu signieren). Auch dann läuft auf iOS nichts
      dauerhaft im Hintergrund; der Gewinn gegenüber der Web-App wäre klein (Browser mit Wallet für aero.xyz).
    - Benachrichtigungen bei geschlossener App gingen nur mit Web Push von einem Server; es gibt keinen.
-5. Am Handy prüfen (nur der Nutzer): aus 1.19.0 Erhöhen, Verringern, Abholen, Zap in/out an einer echten Position,
+5. Am Handy prüfen (nur der Nutzer): aus 1.20.0 ETF-Karten mit den Pools von DexScreener (z. B. GLD, SPY, PAXG/XAUt
+   auf Uniswap V4) und der Solana-Zeile (QQQx, SPYx); aus 1.19.0 Erhöhen, Verringern, Abholen, Zap in/out an einer echten Position,
    ein Tausch über Uniswap V4 auf der Robinhood Chain (USDG → SPY); dazu die offenen Punkte der Releases davor.
+
+### 1.20.0 (released 17.12.2026, Branch `claude/festive-ramanujan-5i6cty`)
+
+Auftrag: „Weiter“ nach 1.19.0, also die ETF-Analyse (Wortlaut unter „Als Nächstes: vollständige Analyse …“).
+
+Inhalt:
+- **Katalog** (`scripts/rwa-katalog.mjs`, jetzt `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <cache>`, weil
+  `scripts/rwa-pools.ts` den DEX-Code aus `src/` nimmt): 480 Token (vorher 437), 57 ab 10 Tsd. $ Liquidität.
+  - **Ganze Liste von CoinGecko** (`coins/list?include_platform=true`, 20.782 Coins): Token mit `ISSUER_MARK` im Namen
+    (xStock, Ondo, Dinari, bStocks, Reality, aStock, Backed, Robinhood, Backpack, ST0x) und `FUND` oder `PHYSICAL`,
+    auf einer Chain der App, nicht gehebelt, keine Firma. 51 Fonds kamen so dazu; Marktdaten über
+    `coins/markets?ids=` in Bündeln zu 100. `EXTRA_IDS` neu: paxgy, unitas-gold (XGLD), gram-platinum.
+  - **Firmen raus** (`isCompany`: `COMPANY` ohne `FUND_WORD`): MSCI, Nasdaq Inc., S&P Global, Digital Realty, VIDA
+    Global („global x“ im Namen; `FUND` hat jetzt `global x\b`). „Nasdaq xStock“ (QQQx) bleibt ein Fonds.
+  - **Pools:** `dexscreenerTokens` liefert jetzt alle Paare je Token (`pairs`). Jedes Paar ab `POOL_MIN_USD` (1.000 $)
+    prüft `checkPools` an der Chain: V3-artig über `pool.factory()` gegen `factoryOf` jedes DEX der Chain, dann
+    token0/token1/fee/`poolKey`; V4 über `poolKeys` des PositionManagers (nur Pools mit einer Position dieses
+    Managers), `hookProblem`, dynamische Gebühr über `StateView.getSlot0`. Gebühr über 3 % fällt weg. Ergebnis je Pool
+    im Cache (`pool-<chain>-<adresse>.json`, null = nicht für den Bot). Am 17.12.2026: 394 Pools, **211 für den Bot**
+    (Uniswap V3 83, V4 79, PancakeSwap V3 32, Aero 16, up. 1; Robinhood 73, Ethereum 65, BSC 53, Base 17, Arbitrum
+    3), 93 mit Gold/Silber. Ausgabe `RWA_POOLS` (`RwaPool` in `src/rwa.ts`).
+  - **Solana:** `tokens/v1/solana` (je 30 Mints) für Token mit Solana-Adresse in CoinGecko; `RwaToken.solana`
+    (Adresse, Liquidität, DEXe) nur ab 1.000 $. 11 Token: QQQx 2,3 Mio. $, XAUt0 539 Tsd., SPYx 367 Tsd., VNXAU 225
+    Tsd., GLDx 145 Tsd., XAUM 126 Tsd., PAXG 110 Tsd., TQQQx 66 Tsd., USOon 55 Tsd., SPYon 12 Tsd., SLVx 3 Tsd.
+  - Lauf am 17.12.2026: gut eine Stunde, fast nur wegen CoinGeckos 429 (jede Abfrage bis zu 12-mal im
+    Minutenabstand). Der Cache lag im Scratchpad (weg mit der Session).
+- **App:** `src/app/rwa-market.ts` fragt vor GeckoTerminal DexScreener nach den Pools aus `RWA_POOLS` ohne Aero und up.
+  (`dexscreenerPools`; die kommen mit Rewards aus der Quelle „Chain“): `latest/dex/pairs/{chain}/{≤30 Adressen}`,
+  400 ms Pause, etwa 10 Abfragen. `parseDexscreenerPools` baut `FinderPool` mit Quelle `dexscreener`, Gebühr aus dem
+  Katalog, APR = Volumen 24 h × Gebühr / TVL. Die Pools gehen sofort an den Pool-Finder (`onLoaded`), GeckoTerminals
+  Zahlen gewinnen für denselben Pool. Ohne Antwort von DexScreener bleiben dessen Pools vom letzten Mal.
+  `api.dexscreener.com` in `Http.java` und `web-platform.ts` (`API_HOSTS`; CORS `*`, aus der Sandbox geprüft).
+- **ETF-Karte:** Zeile `.etf-solana` (Solana-Logo, Liquidität, DEXe, „nur zur Info: Die App hat kein Solana-Wallet“).
+- README: „Neu in 1.20.0“ im ETF-Abschnitt und im Pool-Finder, Absatz für Entwickler.
+
+**Recherche (17.12.2026, nur lesen):**
+- **Ramses V3 auf der Robinhood Chain** (gleicher Code wie Pharaoh, Pools nach Tick-Spacing): Factory
+  `0xE0c4ceb92d08CA985bB70fe0a22fEb121A9854A8` (Voter 0, also keine Rewards), Pool-Deployer
+  `0x4b37359BF291AbE8453692DB58d515a8b013Dca9`, Position-Manager `0x2eBd7B85a4E08D5B508b04BA147976C94afE6590`
+  („Ramses V3 Non Fungible Position“, WETH9 `0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73`), SwapRouter
+  `0xFCBBe2Af83F94e7E2a9C35a535B3A04719aFD2Ae`, accessHub `0x83341F891f898cb5E0cacC8a70501BBa83d9CecF`; Tick-Spacings
+  1/5/10/50/100/200 → Gebühren 100/250/500/3000/10000/20000. **Kein Quoter gefunden** (RPC ohne Archiv, die Getter
+  des Hubs nennen keinen). Deshalb nicht als DEX eingebaut; mit Quoter wäre es ein Adapter wie `PHARAOH_ADAPTER`.
+- Robinhood-RPC: `eth_getLogs` höchstens 100.000 Blöcke mit Adress-Liste und 10.000 Logs je Abfrage.
+- Weitere ETF-Token, die es gibt, aber ohne Liquidität: die neuen xStocks (VOOx, SGOVx …), Krypto-Körbe CDETI, CAI,
+  ARBI, LOCKON; MEMEX hat 16 Tsd. $.
+
+**Umgebung** (Stand 17.12.2026, laut `get_environment`, Id `env_01AQLqryzTsPAUeviujCdrU5`): in dieser Session ergänzt
+api.dexscreener.com, rpc.mainnet.chain.robinhood.com, earn-service.kyberswap.com, api.merkl.xyz,
+rpc-gel.inkonchain.com (zusätzlich zu den Hosts unter 1.19.0). Setup-Skript wie unter 1.19.0. Für einen schnelleren
+Katalog-Lauf: Demo-Schlüssel von CoinGecko über `request_credential` (siehe 1.18.0).
+
+Tests für 1.20.0:
+- `npm test` (276; neu in `test/rwa.test.ts`: `parseDexscreenerPools` mit echter Antwort
+  `test/fixtures/dexscreener-pairs.json`, `RwaMarket` fragt DexScreener zuerst und behält dessen Pools ohne Antwort)
+  und `tsc`.
+- `npm run test:app`: grün, 128 ✔ (64 Prüfungen), „6940 in 900 Multicall3-Anfragen, 480 einzeln“. Neu: DexScreener
+  antwortet für GLD/USDG (Fixture), die GLD-Karte zeigt „USDG/GLD · Uniswap V3“ mit APR (Screenshot
+  `13i-etf-dexscreener`). **Vorher `npm run build:web`:** `test:app` baut nicht selbst, sonst testet er das alte
+  `dist/web/app.js` (so lief der erste Versuch ins Leere).
+- `npm run test:web`: 8 ✔.
+- `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert,
+  Zertifikat geprüft.
+- Nicht erneut: e2e-Suiten und Forks (Bot-Kern, Trader und DEX-Adapter unverändert). Nicht am Gerät geprüft.
 
 ### 1.19.0 (released 16.12.2026 nachts, Branch `claude/festive-ramanujan-5i6cty`)
 
@@ -173,8 +245,9 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.19.0** (versionCode 39) ist das aktuelle Release auf `main` (Abschnitt oben: Erhöhen, Verringern, Abholen mit Zap,
-V4-Tausch auf der Robinhood Chain, Web-App für iPhone und iPad). Davor **1.18.0** (versionCode 38, Abschnitt „1.18.0“ unten: Pool-Finder liest
+**1.20.0** (versionCode 40) ist das aktuelle Release auf `main` (Abschnitt oben: ETF-Katalog aus der ganzen Liste,
+alle Pools der ETF-Token mit DexScreener, Solana nur als Info). Davor **1.19.0** (versionCode 39: Erhöhen, Verringern,
+Abholen mit Zap, V4-Tausch auf der Robinhood Chain, Web-App für iPhone und iPad), **1.18.0** (versionCode 38, Abschnitt „1.18.0“ unten: Pool-Finder liest
 alle Pools mit Gauge von der Chain, APR je Range wie auf aero.xyz erklärt, DEX up. auf der Robinhood Chain,
 ETF-Reiter zeigt alle Token). Davor **1.17.0** (versionCode 37, Abschnitt „1.17.0“ unten: ETF-Reiter mit Pools und
 APR, Krypto-Körbe, Europa, Fondsanbieter, Token-Auswahl im Swap, Tausch über einen Zwischen-Token), **1.16.1**
@@ -202,7 +275,11 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten.
 
-### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0)
+### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
+
+Umgesetzt in 1.20.0 (siehe dort): Punkt 1 (ganze Liste, Robinhood-Fabrik; Ondo/xStocks/Dinari/bStocks/Reality über
+ihre Namen in der ganzen Liste statt über ihre Fabriken), Punkt 2 bis auf neue DEXe (DexScreener-Paare, V4 mit
+Hook-Prüfung; die V4-Pools mit Hook-Rechten bleiben draußen), Punkt 3 nur die erste Stufe (Anzeige).
 
 Wortlaut des Nutzers (16.12.2026 abends, kurz vor dem Limit der Session, **oberste Priorität**):
 „Msci world alternativen bzw. allgemein für etfs finden und krypto Körbe, Edelmetalle wie Silber etc und Rohstoffe /

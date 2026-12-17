@@ -72,7 +72,7 @@ export interface YieldPool {
 }
 
 /** Where the finder has a pool from. */
-export type PoolSource = 'defillama' | 'kyberswap' | 'merkl' | 'geckoterminal' | 'chain';
+export type PoolSource = 'defillama' | 'kyberswap' | 'merkl' | 'geckoterminal' | 'chain' | 'dexscreener';
 
 export const SOURCE_NAMES: Record<PoolSource, string> = {
   defillama: 'DefiLlama',
@@ -80,6 +80,7 @@ export const SOURCE_NAMES: Record<PoolSource, string> = {
   merkl: 'Merkl',
   geckoterminal: 'GeckoTerminal',
   chain: 'Chain',
+  dexscreener: 'DexScreener',
 };
 
 /**

@@ -4479,6 +4479,23 @@ button.bots-template .icon-svg {
   margin: 0;
 }
 
+/* the same token on Solana: its liquidity there, only shown (no Solana wallet in the app) */
+.etf-solana {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--card);
+  line-height: 1.45;
+}
+
+.etf-solana .inline-logo {
+  flex: none;
+}
+
 /* a token without any DEX pool on the chains of the app: where to get it instead */
 .etf-untraded {
   display: flex;

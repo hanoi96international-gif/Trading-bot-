@@ -24,11 +24,12 @@ import java.util.Set;
 final class Http {
     /**
      * The APIs request() may reach: Relay (bridge), KyberSwap and Velora (swap routes), DefiLlama (pool and vault
-     * details), KyberSwap Earn, Merkl and GeckoTerminal (pool lists), GoPlus (token check before a new position).
+     * details), KyberSwap Earn, Merkl and GeckoTerminal (pool lists), DexScreener (pools of the ETF tokens), GoPlus
+     * (token check before a new position).
      */
     private static final Set<String> API_HOSTS = new HashSet<>(Arrays.asList(
             "api.relay.link", "aggregator-api.kyberswap.com", "yields.llama.fi", "earn-service.kyberswap.com",
-            "api.merkl.xyz", "api.geckoterminal.com", "api.paraswap.io", "api.gopluslabs.io"));
+            "api.merkl.xyz", "api.geckoterminal.com", "api.dexscreener.com", "api.paraswap.io", "api.gopluslabs.io"));
 
     private static final int MAX_BODY = 32 * 1024 * 1024;
 

@@ -508,6 +508,8 @@ const VAULT_PAGE = `https://app.morpho.org/base/vault/${vaultAddress}`;
 const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
 /** GeckoTerminal has data for PAXG only from the ETF test on (the pool finder's tests before count without it). */
 let rwaLive = false;
+/** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
+const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
 await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string) => {
   apiCalls.push({ method, url, body });
   const fixture = (name: string) => readFileSync(join(ROOT, 'test', 'fixtures', name), 'utf8');
@@ -556,6 +558,13 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return rwaLive && url.includes('/networks/eth/') && url.includes(PAXG_ETH)
       ? { status: 200, body: fixture('gecko-rwa-tokens.json') }
       : { status: 200, body: '{"data":[],"included":[]}' };
+  }
+  if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/')) {
+    // DexScreener's numbers of the catalog's pools: GLD/USDG (Uniswap V3) and SPY/USDG (Uniswap V4) on Robinhood
+    // Chain (a real answer), the others without data
+    return rwaLive && url.includes('/pairs/robinhood/') && url.toLowerCase().includes(GLD_POOL)
+      ? { status: 200, body: fixture('dexscreener-pairs.json') }
+      : { status: 200, body: '{"schemaVersion":"1.0.0","pairs":null}' };
   }
   if (url.startsWith('https://api.merkl.xyz/v4/users/')) {
     // Merkl's rewards of the wallet, in the format of Merkl's API (claimed stays 0: the API lags behind a claim)
@@ -2273,6 +2282,23 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   });
   await shot('13f-etf-ertrag');
   await page.getByRole('button', { name: 'Nur mit Pool, der Ertrag bringt' }).click();
+  // every pool of the catalog's tokens the bot can manage, with DexScreener's numbers: GLD/USDG of Robinhood (not
+  // among GeckoTerminal's top pools in this test)
+  {
+    const screener = apiCalls.slice(callsBefore).filter((call) => call.url.startsWith('https://api.dexscreener.com/latest/dex/pairs/'));
+    assert.ok(screener.length >= 1 && screener.length <= 20, `${screener.length} Abfragen bei DexScreener`);
+    assert.ok(screener.every((call) => call.url.split('/pairs/')[1]!.split('/')[1]!.split(',').length <= 30));
+    await page.getByLabel('ETFs suchen').fill('SPDR Gold');
+    await until('Suche „SPDR Gold“', async () => (await etfs.count()) >= 1 && !(await etfs.first().innerText()).includes('PAX Gold'));
+    const gld = page.locator('ol.etf-list > li.etf', { hasText: 'Robinhood' }).filter({ has: page.locator('.etf-pool', { hasText: 'USDG/GLD' }) });
+    await until('GLD/USDG aus DexScreener', async () => (await gld.count()) >= 1, 30);
+    const row = await gld.first().locator('.etf-pool', { hasText: 'USDG/GLD' }).innerText();
+    assert.ok(row.includes('Uniswap V3') && row.includes('Robinhood') && /\d+,\d+\s%/.test(row), row);
+    await shot('13i-etf-dexscreener');
+    await page.getByLabel('ETFs suchen').fill('');
+    await page.getByLabel('ETFs suchen').press('Enter');
+    await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
+  }
   const multi = apiCalls.slice(callsBefore).filter((call) => call.url.includes('/tokens/multi/'));
   assert.ok(multi.length >= 1 && multi.length <= 15, `${multi.length} Abfragen bei GeckoTerminal`);
   assert.ok(multi.every((call) => call.url.split('/tokens/multi/')[1]!.split('?')[0]!.split(',').length <= 30));
@@ -2333,7 +2359,7 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
-  ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche');
+  ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
 
   // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
   await etfs.first().getByRole('button', { name: 'Pools mit PAXG' }).click();

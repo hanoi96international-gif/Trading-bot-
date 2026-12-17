@@ -167,7 +167,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.19.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.19.0.apk).
+   [Conan Money herunterladen (aero-bot-1.20.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.20.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -204,7 +204,7 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 | **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, Browser, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances (ab 1.16.0 ohne „Beste Pools“: der Pool-Finder ist einen Tipp entfernt) |
 | **Positionen** (ab 1.14.0, vorher „Aero“) | alle Positionen aller DEXe mit allen Daten und Einstellungen |
 | **DEXe** | ab 1.14.0 alle DEXe als Kacheln mit Logo, Zahl der Chains und deiner Positionen dort: Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral. Darunter der gewählte DEX: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), „Pools im Finder“, vorhandene Position hinzufügen, suchen (siehe unten) |
-| **Pools** | Umschalter **Pools | Vaults | ETF** (ETF ab 1.16.0: tokenisierte ETFs, Edelmetalle und Rohstoffe, siehe unten). Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus vier Quellen, ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
+| **Pools** | Umschalter **Pools | Vaults | ETF** (ETF ab 1.16.0: tokenisierte ETFs, Edelmetalle und Rohstoffe, siehe unten). Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus sechs Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal, Chain, DexScreener), ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
 | **Swap** (ab 1.14.0, vorher „Bridge“) | **Tauschen** wie bei KyberSwap („Du zahlst“, „Du bekommst“ mit Kurs schon beim Tippen, der beste Weg wird bei jedem Tausch automatisch gewählt, die letzten Tausche darunter) und **Bridge** zwischen Chains über Relay (siehe unten) |
 | **Bots** (ab 1.15.0) | Statuskarte „Automatik“ mit dem Not-Aus („Bots aktiv“), offene Vorschläge, eine Karte je Bot (Modus, Limits, was er zuletzt tat, „Jetzt prüfen“, „Bearbeiten“, Verlauf) und Vorlagen für neue Bots (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
@@ -427,7 +427,7 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0 und 1.18.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0 und 1.20.0)
 
 **Neu in 1.18.0 (alle Pools mit Gauge, APR je Range):**
 
@@ -451,6 +451,11 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
   Gruppe (beim Test 60 Pools mit Gold- und Silber-Token, die der Bot verwalten kann: Ethereum, Base, BNB Chain,
   Robinhood Chain, Arbitrum, Avalanche). Nicht dabei sind Pools, die der Bot nicht verwalten kann (Curve, Uniswap V2,
   Uniswap V4 mit Hook, Ramses, Metric …).
+
+**Neu in 1.20.0:** Alle Pools der Token des ETF-Katalogs, die der Bot verwalten kann (211 am 17.12.2026, auch
+Uniswap V4 ohne Hook-Rechte), mit den Zahlen von **DexScreener** (Quelle „DexScreener“ an der Karte). Damit stehen
+jetzt z. B. PAXG/XAUt und XAUt/USDT (Uniswap V4, Ethereum), SPY/USDG (Uniswap V4, Robinhood Chain) und die kleinen
+PancakeSwap-Pools mit XAUt auf BNB Chain in den Gruppen Edelmetalle, ETFs und Rohstoffe. Siehe „ETF“ unten.
 
 **Neu in 1.16.0:** Gruppen **Edelmetalle**, **Rohstoffe** und **ETFs** neben BTC, ETH, XRP und Stables. Ein Pool
 kommt hinein, wenn einer seiner Token im Katalog des ETF-Reiters steht, erkannt an der Adresse, nie am Namen. Dazu
@@ -585,12 +590,44 @@ Balancer, Camelot …):
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
-### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0, erweitert in 1.17.0 und 1.18.0)
+### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0, erweitert in 1.17.0, 1.18.0 und 1.20.0)
 
 Token, die einen ETF, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains der App.
 **Einen MSCI World mit nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind
 Fälschungen). Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne
 USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+
+**Neu in 1.20.0 (vollständige Analyse):**
+
+- **Katalog neu: 480 Token** (vorher 437). Die Kategorien von CoinGecko sind unvollständig; deshalb durchsucht der
+  Katalog jetzt die **ganze Liste** von CoinGecko (20.782 Coins mit ihren Adressen je Chain) nach den Token der
+  Emittenten (xStocks, Ondo, Dinari, bStocks, Reality, Anchored, Backed, Robinhood, Backpack, ST0x), die einen Fonds
+  oder ein physisches Metall abbilden. Neu sind unter anderem **Vanguard S&P 500 (VOOx)**, Vanguard Growth (VUGx),
+  Vanguard Total International (VXUSx), iShares 0–3 Monate (SGOVx), Halbleiter (SOXXx, SMHx), Südkorea (EWYx),
+  Rüstung (ITAx), Öl und Gas (XOPx), **Platin und Palladium** (PPLTx, PALLx, SPPP, GRAMP), Franklin-Gold (FGDLx),
+  Junior-Silberminen (SILJ), viele Fonds von Reality auf Arbitrum und die sechs Fonds der Robinhood Chain, die
+  CoinGecko noch nicht führt (NASA, DRAM, JEPQ, BND, RVI, WEEK). Dazu Gold-Token außerhalb aller Kategorien:
+  **PAXGy** (verzinstes PAXG, Pool mit PAXG 1,86 Mio. $ auf Ethereum) und **XGLD** (Unitas Gold, Pool mit XAUt
+  290 Tsd. $ auf BNB Chain).
+- **Keine Firmen mehr:** Aktien von Firmen, deren Namen wie Fonds klingen, sind raus (MSCI Inc., Nasdaq Inc.,
+  S&P Global, Digital Realty Trust, Vida Global).
+- **Alle Pools der ETF-Token:** Für jeden Token holt der Katalog **alle** Pools bei DexScreener (nicht nur den
+  größten) und prüft an der Chain, welche der Bot verwalten kann: Factory des DEX, Gebühr, bei Uniswap V4 der Hook
+  (nur Hooks ohne Rechte an den Beträgen). Am 17.12.2026: 394 Pools ab 1.000 $, davon **211 für den Bot** (Uniswap V3
+  83, **Uniswap V4 79**, PancakeSwap V3 32, Aero 16, up. 1; Robinhood Chain 73, Ethereum 65, BNB Chain 53, Base 17,
+  Arbitrum 3), darunter 93 mit Gold- oder Silber-Token. Die App holt für diese Pools beim Laden der Kurse die Zahlen
+  von **DexScreener** (Liquidität, Volumen, daraus die Gebühren-APR; 30 Pools je Abfrage, etwa zehn Abfragen), noch
+  vor GeckoTerminal. So stehen auch die großen V4-Pools im Pool-Finder und auf den Karten, die GeckoTerminal nicht
+  zuordnet: z. B. PAXG/XAUt (Ethereum, 2,2 Mio. $), XAUt/USDT (Ethereum), SPY/USDG (Robinhood Chain), DGLD/USDC.
+- **Solana (nur zur Info):** Auf der Karte steht, wie viel Liquidität der Token auf Solana hat und an welchen DEXen
+  (Stand des Katalogs). Nur 11 Token des Katalogs werden dort gehandelt: Nasdaq xStock (QQQx) 2,3 Mio. $, Tether
+  Gold 539 Tsd. $, SP500 xStock (SPYx) 367 Tsd. $, VNX Gold, Gold xStock (GLDx), Matrixdock Gold, PAX Gold, TQQQx,
+  USOon, SPYon, SLVx. Die App hat **kein Solana-Wallet** (Solana braucht andere Schlüssel, andere Token und andere
+  DEXe); kaufen kannst du dort mit einer Solana-Wallet wie Phantom.
+- **Was es nicht gibt (geprüft):** einen MSCI-World-Token mit Handel (siehe oben); europäische ETFs mit Liquidität
+  auf den Chains der App; Pools, die der Bot nicht verwalten kann (Uniswap V2, z. B. PAXG/WETH 8,9 Mio. $;
+  PancakeSwap V2; Curve; Metric; Ramses V3 auf der Robinhood Chain; Uniswap V4 mit Hook-Rechten; Pools mit mehr als
+  3 % Gebühr). Fonds nur für geprüfte Anleger (BUIDL, OUSG, Spiko …) stehen bewusst nicht im Katalog.
 
 **Neu in 1.18.0:**
 
@@ -628,11 +665,12 @@ USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World 
 - **ARKB heißt jetzt TBIT:** 21Shares hat den Bitcoin-ETF zum 15.12.2026 umbenannt („21Shares Bitcoin ETF“); die
   Suche findet beide Ticker.
 
-- **Quellen:** Der Katalog (437 Token) stammt aus CoinGecko (Kategorien tokenisierte ETFs, ETPs und geschlossene
-  Fonds, Gold, Silber, Rohstoffe, Uran, Index-Token; die Fonds der Emittenten Ondo, xStocks, Robinhood, bStocks,
-  Anchored, Reality, Dinari, Backpack, WisdomTree und Superstate) mit Adressen je Chain, die Liquidität vom Stand des
-  Katalogs von DexScreener. Kurse, Liquidität und der größte Pool jedes Tokens kommen in der App live von
-  **GeckoTerminal**. Die App fragt nacheinander mit Pausen (GeckoTerminal erlaubt ohne Schlüssel nur wenige Abfragen
+- **Quellen:** Der Katalog (480 Token, Stand 17.12.2026) stammt aus CoinGecko (Kategorien tokenisierte ETFs, ETPs
+  und geschlossene Fonds, Gold, Silber, Rohstoffe, Uran, Index-Token; die Fonds der Emittenten Ondo, xStocks,
+  Robinhood, bStocks, Anchored, Reality, Dinari, Backpack, WisdomTree und Superstate; seit 1.20.0 auch die ganze Liste
+  der Coins) und der Fabrik von Robinhood an der Chain, mit Adressen je Chain; die Liquidität vom Stand des Katalogs
+  und alle Pools der Token von DexScreener. Kurse, Liquidität und der größte Pool jedes Tokens kommen in der App live
+  von **GeckoTerminal**, die Zahlen der Pools für den Bot von **DexScreener**. Die App fragt nacheinander mit Pausen (GeckoTerminal erlaubt ohne Schlüssel nur wenige Abfragen
   in der Minute) und hält die Daten eine Stunde.
 - **Auswahl:** Gruppen Welt, USA, Europa, Länder, Branchen, Anleihen, Krypto-ETFs, Krypto-Körbe, Edelmetalle,
   Rohstoffe; Chips „Handelbar“ (nur Token mit mindestens 10 Tsd. $ Liquidität auf einer Chain; seit 1.18.0 nicht mehr
@@ -640,8 +678,8 @@ USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World 
   Krypto-Körbe, Edelmetalle, S&P 500; Chain, Fonds, Emittent, Suche (auch nach Ticker, Anbieter, Emittent,
   Bestandteil eines Korbs oder Adresse), Sortierung nach Liquidität, APR, Volumen, Marktwert oder Name.
 - **Karte:** Kurs, Liquidität, Volumen, Marktwert, Emittent, welchem Fonds er folgt (oder „Korb“), Anbieter, der
-  Korb, die Chains mit ihrem größten Pool (Link zu GeckoTerminal), die Pools mit Ertrag und zugeklappt, was der Token
-  beim Emittenten ist (Deckung, wer kaufen darf, Rücknahme).
+  Korb, die Chains mit ihrem größten Pool (Link zu GeckoTerminal), die Liquidität auf Solana (nur Info), die Pools mit
+  Ertrag und zugeklappt, was der Token beim Emittenten ist (Deckung, wer kaufen darf, Rücknahme).
 - **Kaufen** öffnet den Swap mit dem Token als Ziel und dem größten Guthaben auf seiner Chain zum Bezahlen (der
   beste Weg wird wie immer gewählt, auf der Robinhood Chain auch über USDG oder WETH). Ohne Guthaben auf der Chain
   zeigt die App den Weg über die Bridge. **Pools** öffnet den Pool-Finder mit allen Pools dieses Tokens.
@@ -1520,13 +1558,19 @@ Trader. Tests: `test/zap.test.ts`, e2e-Szenario P in `e2e/lokaler-test.ts` (Aero
 `e2e/uniswap-test.ts` (auch PancakeSwap und SushiSwap) und V7 in `e2e/uniswap-v4-test.ts`.
 
 ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sortierung, Zuordnung über die Adresse
-`rwaTokenAt`, Abfragen bei GeckoTerminal `rwaLiveUrls`/`parseRwaLive`), `src/rwa-data.ts` (Katalog, erzeugt mit
-`NODE_USE_ENV_PROXY=1 node scripts/rwa-katalog.mjs <cache-ordner>` aus CoinGecko, DexScreener und den Verträgen der
-Index-Token: `totalAssets()` der Reserve-Folios, `getComponents()` der Sets von Index Coop; CoinGecko braucht
-Pausen, ein Lauf ohne Cache dauert etwa 20 Minuten), `src/app/rwa-market.ts` (Live-Daten, gedrosselt, 1 h
-gespeichert; seine Pools gehen über `parseGeckoTopPools` in den Pool-Finder) und `src/app/rwa-ui.ts` (`EtfView`; die
-Pools mit Ertrag kommen über `PoolFinder.poolsWith` und `earningPools` in `src/pools.ts`). Tests: `test/rwa.test.ts`
-mit einer echten Antwort von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`).
+`rwaTokenAt`, Abfragen bei GeckoTerminal `rwaLiveUrls`/`parseRwaLive`), `src/rwa-data.ts` (Katalog `RWA_TOKENS` und
+seit 1.20.0 `RWA_POOLS`, erzeugt mit `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <cache-ordner>` aus
+CoinGecko (Kategorien und die ganze Liste), der Fabrik von Robinhood, DexScreener (Liquidität, alle Paare je Token,
+Solana) und den Verträgen: `scripts/rwa-pools.ts` prüft jeden Pool gegen die Factory der DEXe der App bzw. über
+`poolKeys` des V4-PositionManagers und `hookProblem`; die Index-Token über `totalAssets()` der Reserve-Folios und
+`getComponents()` der Sets von Index Coop. CoinGecko braucht Pausen und drosselt stark, ein Lauf ohne Cache dauerte
+am 17.12.2026 gut eine Stunde), `src/app/rwa-market.ts` (Live-Daten: erst DexScreener für `RWA_POOLS`
+(`dexscreenerPools`, `dexscreenerPoolUrls`, `parseDexscreenerPools` in `src/pool-sources.ts`, Quelle `dexscreener`,
+APR aus Volumen × Gebühr / TVL; Aero und up. kommen mit ihren Rewards aus der Quelle „Chain“), dann GeckoTerminal,
+gedrosselt, 1 h gespeichert; seine Pools gehen über `topPools()` in den Pool-Finder) und `src/app/rwa-ui.ts`
+(`EtfView`; die Pools mit Ertrag kommen über `PoolFinder.poolsWith` und `earningPools` in `src/pools.ts`). Tests:
+`test/rwa.test.ts` mit echten Antworten von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`) und DexScreener
+(`test/fixtures/dexscreener-pairs.json`).
 
 Token-Liste des Swaps (ab 1.17.0): `src/token-list.ts` (`listedTokens`, `listedToken`, `searchListed`) und
 `src/token-list-data.ts`, erzeugt mit `NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs <cache-ordner>` aus CoinGecko

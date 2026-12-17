@@ -1,0 +1,99 @@
+{
+ "schemaVersion": "1.0.0",
+ "pairs": [
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "url": "https://dexscreener.com/robinhood/0x7a6a053eccf1446a2633e05aa6d40d09381997ec",
+   "pairAddress": "0x7A6A053eCCf1446A2633E05aA6D40D09381997ec",
+   "labels": [
+    "v3"
+   ],
+   "baseToken": {
+    "address": "0xC9a981FEE1F9DEc688bb123ccDeCc63D0deBFC4e",
+    "name": "SPDR Gold Shares Tokenized ETF (Robinhood)",
+    "symbol": "GLD"
+   },
+   "quoteToken": {
+    "address": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+    "name": "Global Dollar",
+    "symbol": "USDG"
+   },
+   "priceUsd": "336.25",
+   "volume": {
+    "h24": 152365.55,
+    "h6": 12543.67,
+    "h1": 0.02
+   },
+   "liquidity": {
+    "base": 3841.6097,
+    "quote": 212846,
+    "usd": 1504611.79
+   },
+   "pairCreatedAt": 1787328421000
+  },
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "url": "https://dexscreener.com/robinhood/0xfe2a80bb5618fd14984b92ca6d45bf5ba67443ddb1435e28b2e48df2fc1526cd",
+   "pairAddress": "0xfe2a80bb5618fd14984b92ca6d45bf5ba67443ddb1435e28b2e48df2fc1526cd",
+   "labels": [
+    "v4"
+   ],
+   "baseToken": {
+    "address": "0x117cc2133c37B721F49dE2A7a74833232B3B4C0C",
+    "name": "SPDR S&P 500 Trust Tokenized ETF (Robinhood)",
+    "symbol": "SPY"
+   },
+   "quoteToken": {
+    "address": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+    "name": "Global Dollar",
+    "symbol": "USDG"
+   },
+   "priceUsd": "699.60",
+   "volume": {
+    "h24": 44465.42,
+    "h6": 7801.2
+   },
+   "liquidity": {
+    "base": 2458.5284,
+    "quote": 69212,
+    "usd": 1789204.7
+   },
+   "pairCreatedAt": 1784014110000
+  },
+  {
+   "chainId": "robinhood",
+   "dexId": "ramses",
+   "url": "https://dexscreener.com/robinhood/0x38453c115607463ac284820ce959831042f3df4e",
+   "pairAddress": "0x38453c115607463Ac284820Ce959831042f3Df4E",
+   "labels": [
+    "v3"
+   ],
+   "baseToken": {
+    "address": "0x117cc2133c37B721F49dE2A7a74833232B3B4C0C",
+    "name": "SPDR S&P 500 Trust Tokenized ETF (Robinhood)",
+    "symbol": "SPY"
+   },
+   "quoteToken": {
+    "address": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+    "name": "Global Dollar",
+    "symbol": "USDG"
+   },
+   "priceUsd": "701.46",
+   "volume": {
+    "h24": 655885.56,
+    "h6": 103638.89,
+    "h1": 10102.06,
+    "m5": 576.05
+   },
+   "liquidity": {
+    "base": 261.002554,
+    "quote": 39220,
+    "usd": 222305.06
+   },
+   "pairCreatedAt": 1787177497000
+  }
+ ],
+ "pair": null
+}

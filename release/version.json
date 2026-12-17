@@ -1,14 +1,13 @@
 {
-  "versionCode": 39,
-  "versionName": "1.19.0",
-  "apk": "aero-bot-1.19.0.apk",
-  "size": 2509383,
-  "sha256": "48b09e41a545055b0706e03b3be8aabc1f33d860d155dce46d20fd644aa76037",
+  "versionCode": 40,
+  "versionName": "1.20.0",
+  "apk": "aero-bot-1.20.0.apk",
+  "size": 2525843,
+  "sha256": "69d691633568299a804b8c2d094a98cf6db60d657d4725b19ae28c60f2425b4d",
   "minSdk": 26,
   "notes": [
-    "Position erhöhen, verringern und Erträge abholen, direkt an der Positionskarte",
-    "Zap: mit jedem Token des Wallets erhöhen; Auszahlungen tauscht die App automatisch in den Token deiner Wahl",
-    "Tauschen über Uniswap V4 auf der Robinhood Chain repariert",
-    "Neu: Conan Money für iPhone und iPad als Web-App (README, Abschnitt „iPhone und iPad“)"
+    "ETF-Katalog vollständig: 480 Token aus der ganzen Liste von CoinGecko (u. a. Vanguard S&P 500, Platin, Palladium, die neuen Fonds der Robinhood Chain); Firmen wie MSCI Inc. sind raus",
+    "Alle Pools der ETF- und Gold-Token, die der Bot verwalten kann (auch Uniswap V4), mit Zahlen von DexScreener im Pool-Finder und auf den ETF-Karten",
+    "ETF-Karte zeigt die Liquidität auf Solana (nur zur Info)"
   ]
 }
