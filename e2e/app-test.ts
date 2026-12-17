@@ -3213,7 +3213,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     const traderCard = card(learnBot.id);
     await until('Karte des Lern-Traders', async () => (await traderCard.locator('ol.trader-road li').count()) === 5, 30);
     const text = await traderCard.innerText();
-    for (const part of ['Road to Glory', 'Rookie', 'Glory', 'Zugewiesen', 'Im Testmodus bleibt das Budget unberührt']) assert.ok(text.includes(part), `${part}: ${text}`);
+    // headings are set in capitals by the CSS (innerText gives them so)
+    for (const part of ['Road to Glory', 'Rookie', 'Glory', 'Zugewiesen', 'Im Testmodus bleibt das Budget unberührt']) assert.ok(text.toLowerCase().includes(part.toLowerCase()), `${part}: ${text}`);
     assert.equal(await traderCard.locator('svg.trader-curve').count(), 1, 'Kurve des Buchs');
     assert.equal(await traderCard.locator('[aria-current="step"]').count(), 1, 'Level jetzt markiert');
     await traderCard.getByRole('button', { name: 'Budget ändern' }).click();
