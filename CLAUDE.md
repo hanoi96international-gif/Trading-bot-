@@ -29,7 +29,7 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 abends, released ist 1.24.1)
+## Stand und offene Punkte (17.12.2026 abends, released ist 1.24.2)
 
 ### Als Nächstes (Reihenfolge)
 
@@ -45,7 +45,7 @@ aktualisieren.
    abweichen).
 3. Metric, Design, weitere DEXe, iOS: wie unter „1.21.0 → Als Nächstes“ (Punkte 3–6 der alten Liste unten).
 
-### In Arbeit nach 1.24.1 (17.12.2026 abends, Branch `claude/hopeful-meitner-6yexf5`, noch nicht released)
+### 1.24.2 (released 17.12.2026 abends, Branch `claude/hopeful-meitner-6yexf5`) und was danach offen ist
 
 Aufträge: „Die iOS App funktioniert noch nicht so gut / Verbinden mit wallet auf pcs und Solana funktioniert nur
 bedingt / Das muss alles optimiert werden / Sind wirklich alle Edelmetalle und etf erfasst …“, dann „Was ist mit Hype?
@@ -53,7 +53,7 @@ bedingt / Das muss alles optimiert werden / Sind wirklich alle Edelmetalle und e
 älteren iPad (nur Touch ID) scheitert „Face ID einrichten“ („keinen Schlüssel heraus (PRF)“). „Beides beheben aber
 erstmal alles sichern“.
 
-**Stand Solana-Wallet im Browser der App (gesichert, nicht released):**
+**Solana-Wallet im Browser der App (in 1.24.2 released, für Android):**
 - Befund PancakeSwap (Playwright mit inpage.js gegen pancake.xyz): Die EVM-Seite verbindet sich mit der App-Wallet,
   der Dialog „Connect“ steht aber fest auf „Solana only“ und listet nur feste Solana-Wallets (Phantom, Binance,
   Solflare, Backpack …); „Conan Money“ erscheint dort nicht, auch nicht mit Wallet Standard.
@@ -94,13 +94,24 @@ erstmal alles sichern“.
   `0x5555555555555555555555555555555555555555`, USDC `0xb88339CB7199b77E23DB6E890353E22632Ba630f`, USD₮0
   `0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb`, UBTC `0x9fdbda0a5e284c32744d2f17ee5c74b284993463`.
 
-**Gemeldete Fehler der Web-App (als Nächstes):**
-- „Schon geöffnet“ bleibt stehen (`onlyCopy` in `web-platform.ts`: Web Lock `conan-money-app` mit `ifAvailable`; ein
-  angehaltenes oder altes Fenster hält ihn). Plan: andere Instanz per BroadcastChannel fragen; antwortet keine, den
-  Lock mit `steal` übernehmen; sonst Knopf „Hier öffnen“ (steal), die alte Instanz lädt neu und zeigt die Karte.
-- Älteres iPad mit Touch ID: Passkey ohne PRF (erst iOS/iPadOS 18). Texte nennen nur Face ID. Plan: neutrale Texte
-  („Face ID oder Touch ID“), PRF vorher erkennen und ohne PRF einen anderen Weg anbieten oder ehrlich sagen, dass nur das
-  Passwort geht.
+**Gemeldete Fehler der Web-App: behoben in 1.24.2** (versionCode 47):
+- „Schon geöffnet“ blieb stehen (Web Lock `conan-money-app` mit `ifAvailable`, ein angehaltenes oder altes Fenster
+  hielt ihn). Jetzt `onlyCopy` in `web-platform.ts`: erst `ifAvailable`; sonst fragt die neue Kopie über den
+  BroadcastChannel `conan-money-app` („alive?“, 1,5 s, `ALIVE_WAIT_MS`); ohne Antwort übernimmt sie mit `steal`, sonst
+  Karte mit „Hier öffnen“ (`steal`). Eine Kopie, der der Lock genommen wird (AbortError), lädt neu und findet die andere
+  lebend (Karte). Stolperstein im Test: `Page.setWebLifecycleState frozen` hält in Chromium den BroadcastChannel der
+  App-Seite nicht an; der Test bildet die stumme Kopie mit einer Seite nach, die den Lock hält und nicht antwortet.
+- Älteres iPad mit Touch ID (Passkey ohne PRF): `prfSupported` (`getClientCapabilities`), `createPasskey(salt, askPrf)`
+  gibt ohne PRF nur die Id; dann **Geräte-Schlüssel** (`newDeviceKey`: AES-256-GCM, nicht exportierbar, in IndexedDB
+  `vault`/`device-key`; `VaultRecord.device` = Passkey-Id und versiegelter Datenschlüssel; `openWithDeviceKey`,
+  `withDeviceKey`), freigegeben nach `passkeyCheck` (Assertion mit userVerification). `openByDevice` für Entsperren
+  und `confirmOwner`. Texte „Face ID / Touch ID“ (`BIOMETRIC`). Tresore ohne Face ID / Touch ID: Angebot nach dem
+  Entsperren mit Passwort, „Nicht mehr fragen“ (kv `__webBiometricDeclined`). „Passwort vergessen?“ löscht auch den
+  Geräte-Schlüssel.
+- Tests: `test/web-vault.test.ts` (Geräte-Schlüssel), `test/solana-dapp-wallet.test.ts` (neu, 3), `npm test` 311,
+  `npm run test:web` 11 ✔ (neu: „Hier öffnen“, stumme Kopie, iPad ohne PRF mit virtuellem Passkey `hasPrf: false`),
+  `npm run test:app` 142 ✔ (71 Prüfungen), `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0/0,
+  signiert, Zertifikat geprüft. Nicht am Gerät.
 
 ### 1.24.1 (17.12.2026, Branch `claude/hopeful-meitner-6yexf5`)
 
@@ -486,7 +497,8 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe) ist das aktuelle Release; davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
+**1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne PRF in der Web-App, Solana-Wallet im Browser der
+Android-App) ist das aktuelle Release; davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
 Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,
 alle Pools der ETF-Token mit DexScreener, Solana nur als Info), **1.19.0** (versionCode 39: Erhöhen, Verringern,

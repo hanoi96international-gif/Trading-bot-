@@ -169,7 +169,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.24.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.24.1.apk).
+   [Conan Money herunterladen (aero-bot-1.24.2.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.24.2.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1426,16 +1426,20 @@ Home-Bildschirm wie eine App.
 
 Voraussetzung ist iOS bzw. iPadOS 16.4 oder neuer; Face ID zum Entsperren braucht iOS 18.
 
-### Tresor: Passwort und Face ID
+### Tresor: Passwort und Face ID / Touch ID
 
 Beim ersten Start legst du ein **Passwort für den Tresor** fest (mindestens 8 Zeichen). Damit verschlüsselt die
 App den privaten Schlüssel bzw. die Seed-Phrase (AES-256-GCM, das Passwort mit PBKDF2 und 600.000 Runden). Danach
-kannst du **Face ID** einrichten: Die App legt dafür einen Passkey an, der den Tresor ebenfalls öffnet. Es gibt
-keinen Server, der das Passwort kennt. **Vergisst du es (und Face ID geht nicht mehr), ist der Schlüssel auf diesem
-Gerät weg**: „Passwort vergessen?“ löscht dann den Tresor, und du trägst die Wallet neu ein. Halte deshalb den
+kannst du **Face ID / Touch ID** einrichten: Die App legt dafür einen Passkey an, der den Tresor ebenfalls öffnet.
+Ab iOS/iPadOS 18 liefert der Passkey selbst den Schlüssel (PRF). Ältere Geräte (z. B. ein iPad mit Touch ID ohne
+iPadOS 18) können das nicht; dort legt die App ab 1.24.2 einen **Geräte-Schlüssel** an, den Safari speichert und
+nicht herausgibt, und benutzt ihn erst nach Touch ID / Face ID. Das ist etwas schwächer als mit PRF, das Passwort
+bleibt der zweite Weg. Wer beim ersten Start „Später“ gewählt hat, bekommt das Angebot nach dem Entsperren mit dem
+Passwort noch einmal („Nicht mehr fragen“ beendet es). Es gibt keinen Server, der das Passwort kennt. **Vergisst du
+es (und Face ID / Touch ID geht nicht mehr), ist der Schlüssel auf diesem Gerät weg**: „Passwort vergessen?“ löscht dann den Tresor, und du trägst die Wallet neu ein. Halte deshalb den
 privaten Schlüssel bzw. die Seed-Phrase wie gewohnt selbst bereit.
 
-Face ID bzw. das Passwort braucht die App beim Öffnen, nach der eingestellten Zeit (Optionen → Sicherheit, Standard
+Face ID / Touch ID bzw. das Passwort braucht die App beim Öffnen, nach der eingestellten Zeit (Optionen → Sicherheit, Standard
 1 Minute) und vor Überweisungen, Tauschen, neuen Positionen und „Wallet entfernen“.
 
 ### Was anders ist als auf Android
@@ -1449,7 +1453,9 @@ Face ID bzw. das Passwort braucht die App beim Öffnen, nach der eingestellten Z
   App. Positionen legst du in der App über den Pool-Finder an („Im Bot anlegen“), oder auf der Seite mit einer
   anderen Wallet und fügst sie dann mit der Nummer hinzu.
 - **Läuft nur einmal:** Ist die App schon in einem anderen Tab oder Fenster offen, zeigt die zweite „Schon
-  geöffnet“; zwei Bots für dieselben Positionen gibt es so nicht.
+  geöffnet“; zwei Bots für dieselben Positionen gibt es so nicht. Ab 1.24.2 fragt die neue Kopie die alte zuerst:
+  Antwortet sie nicht (eine angehaltene App im Hintergrund, ein altes Fenster nach einem Update), übernimmt die neue
+  sofort. Läuft die andere wirklich, übernimmt **„Hier öffnen“** die App; die andere hält dann an.
 - **Updates:** Die Web-App sucht wie die Android-App nach einer neuen Version (Datei `docs/version.json` dieses
   Repositorys): ab 1.23.0 von selbst beim Start, beim Zurückkehren in die App (höchstens alle 5 Minuten) und
   während sie offen ist (bis 1.22.0 nur über Optionen → „Nach Updates suchen“). Sie zeigt „Update verfügbar“; „Jetzt aktualisieren“ lädt sie neu. Anders als bei der APK prüft

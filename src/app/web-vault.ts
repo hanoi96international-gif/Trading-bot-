@@ -1,9 +1,16 @@
 // The key vault of the web app (iPhone, iPad): there is no Android Keystore in a browser, so the private key is
 // encrypted with a key that only the user can bring: a password (PBKDF2) or, where the device can, a passkey with
-// the PRF extension (Face ID, Touch ID). What lies in the browser's storage is useless without one of them.
+// the PRF extension (Face ID, Touch ID; iOS 18 and later). What lies in the browser's storage is useless without one
+// of them.
+//
+// Devices without PRF (older iPads and iPhones with Touch ID) get a device key instead: a non-extractable AES key that
+// the browser keeps in its own storage (Safari wraps it with a key of the device's keychain), released by the page
+// only after Face ID / Touch ID confirmed a passkey of the vault. Weaker than PRF (the check guards the use of the key,
+// the key does not come from the passkey), stronger than no lock; the password stays the second way.
 //
 // A random data key encrypts the secret; the data key itself is sealed once with the key from the password and
-// once with the key from the passkey, so either opens the vault and the secret is encrypted only once.
+// once with the key from the passkey (or the device key), so either opens the vault and the secret is encrypted only
+// once.
 
 /** OWASP's count for PBKDF2 with SHA-256 (2023): about half a second on a phone. */
 export const PASSWORD_ITERATIONS = 600_000;
@@ -22,6 +29,8 @@ export interface VaultRecord {
   password: Sealed;
   /** The data key, sealed with the key from the passkey's PRF output. */
   passkey?: { id: string; salt: string; sealed: Sealed };
+  /** Devices without PRF: the data key sealed with the device key; `id` is the passkey whose check releases it. */
+  device?: { id: string; sealed: Sealed };
   /** JSON {"key": string | null}, sealed with the data key. */
   secret: Sealed;
 }
@@ -145,6 +154,29 @@ export async function openWithPrf(record: VaultRecord, prfOutput: Uint8Array<Arr
   return { record, dataKey, secret: await openSecret(dataKey, record) };
 }
 
+/** A new device key: AES-256-GCM, not extractable (the browser stores it, the page can only use it). */
+export async function newDeviceKey(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+export async function openWithDeviceKey(record: VaultRecord, deviceKey: CryptoKey): Promise<OpenVault> {
+  if (!record.device) throw new VaultError('Für diesen Tresor ist kein Face ID / Touch ID eingerichtet.');
+  let dataKey: Uint8Array<ArrayBuffer>;
+  try {
+    dataKey = await unseal(deviceKey, record.device.sealed, 'data-key');
+  } catch {
+    throw new VaultError('Der Geräte-Schlüssel passt nicht zu diesem Tresor. Entsperre mit dem Passwort.');
+  }
+  return { record, dataKey, secret: await openSecret(dataKey, record) };
+}
+
+/** The record with the data key sealed with the device key (instead of a PRF passkey). */
+export async function withDeviceKey(open: OpenVault, id: string, deviceKey: CryptoKey): Promise<OpenVault> {
+  const sealed = await seal(deviceKey, open.dataKey as Uint8Array<ArrayBuffer>, 'data-key');
+  const { passkey: _passkey, ...record } = open.record;
+  return { ...open, record: { ...record, device: { id, sealed } } };
+}
+
 /** The record with a new secret (or none). */
 export async function withSecret(open: OpenVault, secret: string | undefined): Promise<OpenVault> {
   const record = { ...open.record, secret: await sealSecret(open.dataKey as Uint8Array<ArrayBuffer>, secret) };
@@ -154,11 +186,12 @@ export async function withSecret(open: OpenVault, secret: string | undefined): P
 /** The record with the data key sealed for a passkey too. */
 export async function withPasskey(open: OpenVault, id: string, salt: Uint8Array<ArrayBuffer>, prfOutput: Uint8Array<ArrayBuffer>): Promise<OpenVault> {
   const sealed = await seal(await prfKey(prfOutput), open.dataKey as Uint8Array<ArrayBuffer>, 'data-key');
-  return { ...open, record: { ...open.record, passkey: { id, salt: toBase64(salt), sealed } } };
+  const { device: _device, ...record } = open.record;
+  return { ...open, record: { ...record, passkey: { id, salt: toBase64(salt), sealed } } };
 }
 
 export function withoutPasskey(open: OpenVault): OpenVault {
-  const { passkey: _passkey, ...record } = open.record;
+  const { passkey: _passkey, device: _device, ...record } = open.record;
   return { ...open, record };
 }
 

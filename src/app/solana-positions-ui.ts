@@ -51,12 +51,12 @@ export const SOLANA_DEXES: Record<ClmmDex, { url: string; features: string[]; te
   orca: {
     url: 'https://www.orca.so',
     features: ['Gebühren', 'Whirlpools', 'Rewards des Pools', 'Position behält ihr NFT'],
-    text: 'Orca ist der größte DEX für konzentrierte Liquidität auf Solana (Whirlpools); dort handeln auch die xStocks (GLDx, SPYx). Positionen verdienen die Gebühren und die Rewards, die ein Pool vergibt. Beim Rebalance setzt der Bot die Range derselben Position neu, das NFT bleibt. Die Seite öffnet sich ohne die Wallet der App; anlegen geht hier über den Pool-Finder.',
+    text: 'Orca ist der größte DEX für konzentrierte Liquidität auf Solana (Whirlpools); dort handeln auch die xStocks (GLDx, SPYx). Positionen verdienen die Gebühren und die Rewards, die ein Pool vergibt. Beim Rebalance setzt der Bot die Range derselben Position neu, das NFT bleibt. Auf Android öffnet sich die Seite im Browser der App mit ihrer Solana-Wallet (jede Transaktion wird vorher simuliert und angezeigt), auf dem iPhone in Safari ohne sie.',
   },
   raydium: {
     url: 'https://raydium.io/clmm/',
     features: ['Gebühren', 'CLMM', 'Rewards des Pools', 'Neue Position beim Rebalance'],
-    text: 'Raydium CLMM sind die konzentrierten Pools von Raydium (die klassischen Pools kann der Bot nicht); dort liegt QQQx/USDC mit der größten Liquidität der xStocks. Positionen verdienen die Gebühren und die Rewards des Pools. Beim Rebalance schließt der Bot die Position und öffnet eine neue. Fehlt für eine Range ein Tick-Array, kostet es einmalig etwa 0,027 SOL. Die Seite öffnet sich ohne die Wallet der App.',
+    text: 'Raydium CLMM sind die konzentrierten Pools von Raydium (die klassischen Pools kann der Bot nicht); dort liegt QQQx/USDC mit der größten Liquidität der xStocks. Positionen verdienen die Gebühren und die Rewards des Pools. Beim Rebalance schließt der Bot die Position und öffnet eine neue. Fehlt für eine Range ein Tick-Array, kostet es einmalig etwa 0,027 SOL. Auf Android öffnet sich die Seite im Browser der App mit ihrer Solana-Wallet, auf dem iPhone in Safari ohne sie.',
   },
 };
 

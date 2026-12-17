@@ -19,9 +19,12 @@ import {
   createVault,
   fromBase64,
   isVaultRecord,
+  newDeviceKey,
+  openWithDeviceKey,
   openWithPassword,
   openWithPrf,
   toBase64,
+  withDeviceKey,
   withPasskey,
   withSecret,
 } from './web-vault.ts';
@@ -33,6 +36,12 @@ const DB_NAME = 'conan-money';
 const KV = 'kv';
 const VAULT = 'vault';
 const VAULT_KEY = 'record';
+/** The device key of a vault on a device without PRF (a CryptoKey the browser stores, see web-vault.ts). */
+const DEVICE_KEY = 'device-key';
+/** What the dialogs call the device's own unlocking (the web cannot tell Face ID from Touch ID). */
+const BIOMETRIC = 'Face ID / Touch ID';
+/** kv: the user does not want Face ID / Touch ID for the vault (not offered again after unlocking). */
+const BIOMETRIC_DECLINED = '__webBiometricDeclined';
 /** Lock settings of the web app (kv). */
 const LOCK_KEY = '__webLock';
 /** Same as API_HOSTS in Http.java: the only hosts `httpRequest` may reach. */
@@ -247,7 +256,7 @@ async function passkeyPossible(): Promise<boolean> {
   }
 }
 
-/** Face ID: the PRF output of the passkey `id` for `salt`, or an error the user can read. */
+/** Face ID / Touch ID: the PRF output of the passkey `id` for `salt`, or an error the user can read. */
 async function passkeyPrf(id: string, salt: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   let credential: PublicKeyCredential | null;
   try {
@@ -261,15 +270,47 @@ async function passkeyPrf(id: string, salt: Uint8Array<ArrayBuffer>): Promise<Ui
       },
     })) as PublicKeyCredential | null;
   } catch (error) {
-    throw new VaultError(`Face ID / Passkey abgebrochen (${error instanceof Error ? error.name : 'Fehler'}).`);
+    throw new VaultError(`${BIOMETRIC} abgebrochen (${error instanceof Error ? error.name : 'Fehler'}).`);
   }
   const first = (credential?.getClientExtensionResults() as PrfResults | undefined)?.prf?.results?.first;
   if (!first) throw new VaultError('Dieses Gerät gibt für den Passkey keinen Schlüssel heraus (PRF). Entsperre mit dem Passwort.');
   return new Uint8Array(first);
 }
 
-/** A new passkey for the vault; its PRF output for `salt` (asked again if the creation does not give it). */
-async function createPasskey(salt: Uint8Array<ArrayBuffer>): Promise<{ id: string; prf: Uint8Array<ArrayBuffer> }> {
+/** Face ID / Touch ID confirms the passkey `id` (devices without PRF: this check releases the device key). */
+async function passkeyCheck(id: string): Promise<void> {
+  let credential: Credential | null;
+  try {
+    credential = await navigator.credentials.get({
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: [{ type: 'public-key', id: fromBase64(id) }],
+        userVerification: 'required',
+        timeout: 60_000,
+      },
+    });
+  } catch (error) {
+    throw new VaultError(`${BIOMETRIC} abgebrochen (${error instanceof Error ? error.name : 'Fehler'}).`);
+  }
+  if (!credential) throw new VaultError(`${BIOMETRIC} abgebrochen.`);
+}
+
+/** True or false where the browser says whether passkeys can give a key (PRF); undefined where it cannot tell. */
+async function prfSupported(): Promise<boolean | undefined> {
+  try {
+    const caps = await (PublicKeyCredential as unknown as { getClientCapabilities?: () => Promise<Record<string, boolean>> }).getClientCapabilities?.();
+    const value = caps?.['extension:prf'];
+    return typeof value === 'boolean' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A new passkey for the vault and, where the device can, its PRF output for `salt` (asked again if the creation does
+ * not give it). `prf` is undefined on devices without PRF: the passkey then guards the device key.
+ */
+async function createPasskey(salt: Uint8Array<ArrayBuffer>, askPrf: boolean): Promise<{ id: string; prf?: Uint8Array<ArrayBuffer> }> {
   let credential: PublicKeyCredential | null;
   try {
     credential = (await navigator.credentials.create({
@@ -283,7 +324,7 @@ async function createPasskey(salt: Uint8Array<ArrayBuffer>): Promise<{ id: strin
         ],
         authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' },
         timeout: 60_000,
-        extensions: { prf: { eval: { first: salt } } } as AuthenticationExtensionsClientInputs,
+        ...(askPrf ? { extensions: { prf: { eval: { first: salt } } } as AuthenticationExtensionsClientInputs } : {}),
       },
     })) as PublicKeyCredential | null;
   } catch (error) {
@@ -291,10 +332,27 @@ async function createPasskey(salt: Uint8Array<ArrayBuffer>): Promise<{ id: strin
   }
   if (!credential) throw new VaultError('Passkey nicht angelegt.');
   const id = toBase64(new Uint8Array(credential.rawId));
+  if (!askPrf) return { id };
   const results = credential.getClientExtensionResults() as PrfResults;
-  if (results.prf?.enabled === false) throw new VaultError('Dieses Gerät kann mit Passkeys keinen Schlüssel ableiten (PRF fehlt). Das Passwort reicht.');
   const first = results.prf?.results?.first;
-  return { id, prf: first ? new Uint8Array(first) : await passkeyPrf(id, salt) };
+  if (first) return { id, prf: new Uint8Array(first) };
+  // the creation said nothing or "no": the device key takes over; a "yes" without output is asked once more
+  if (results.prf?.enabled !== true) return { id };
+  try {
+    return { id, prf: await passkeyPrf(id, salt) };
+  } catch {
+    return { id };
+  }
+}
+
+/** Opens the vault with Face ID / Touch ID: the passkey's PRF key, or the device key after the passkey's check. */
+async function openByDevice(db: IDBDatabase, record: VaultRecord): Promise<OpenVault> {
+  if (record.passkey) return openWithPrf(record, await passkeyPrf(record.passkey.id, fromBase64(record.passkey.salt)));
+  if (!record.device) throw new VaultError(`Für diesen Tresor ist kein ${BIOMETRIC} eingerichtet.`);
+  await passkeyCheck(record.device.id);
+  const key = await request(db.transaction(VAULT, 'readonly').objectStore(VAULT).get(DEVICE_KEY));
+  if (!(key instanceof CryptoKey)) throw new VaultError('Der Geräte-Schlüssel fehlt auf diesem Gerät. Entsperre mit dem Passwort.');
+  return openWithDeviceKey(record, key);
 }
 
 // ------------------------------------------------------------------ the bridge
@@ -444,7 +502,7 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
       const tryPasskey = async () => {
         message.textContent = '';
         try {
-          await openWithPrf(record, await passkeyPrf(record.passkey!.id, fromBase64(record.passkey!.salt)));
+          await openByDevice(state.db, record);
           done(true);
         } catch (error) {
           message.textContent = error instanceof Error ? error.message : String(error);
@@ -460,19 +518,21 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
           'div',
           { class: 'dialog', role: 'dialog', 'aria-label': title },
           h('h2', {}, title),
-          record.passkey ? h('button', { type: 'button', class: 'primary web-passkey', onclick: () => void tryPasskey() }, 'Mit Face ID bestätigen') : null,
+          record.passkey || record.device
+            ? h('button', { type: 'button', class: 'primary web-passkey', onclick: () => void tryPasskey() }, `Mit ${BIOMETRIC} bestätigen`)
+            : null,
           h('label', { class: 'field' }, h('span', {}, 'Passwort'), password),
           message,
           h(
             'div',
             { class: 'actions end' },
             full ? null : h('button', { type: 'button', class: 'secondary', onclick: () => done(false) }, 'Abbrechen'),
-            h('button', { type: 'button', class: record.passkey ? 'secondary' : 'primary', onclick: () => void tryPassword() }, 'Bestätigen'),
+            h('button', { type: 'button', class: record.passkey || record.device ? 'secondary' : 'primary', onclick: () => void tryPassword() }, 'Bestätigen'),
           ),
         ),
       );
       document.body.appendChild(box);
-      if (!record.passkey) password.focus();
+      if (!record.passkey && !record.device) password.focus();
     });
   let locked = false;
   const showLock = async () => {
@@ -698,7 +758,7 @@ async function installUpdate(): Promise<void> {
 
 // ------------------------------------------------------------------ start
 
-/** Asks for the password (or Face ID) until the vault opens; a new vault the first time. */
+/** Asks for the password (or Face ID / Touch ID) until the vault opens; a new vault the first time. */
 async function unlock(db: IDBDatabase, record: VaultRecord | undefined): Promise<OpenVault> {
   if (!record) return firstVault(db);
   return new Promise((resolve) => {
@@ -716,12 +776,13 @@ async function unlock(db: IDBDatabase, record: VaultRecord | undefined): Promise
       }
     };
     const byPassword = () => open(() => openWithPassword(record, password.value));
-    const byPasskey = () => open(async () => openWithPrf(record, await passkeyPrf(record.passkey!.id, fromBase64(record.passkey!.salt))));
+    const byPasskey = () => open(() => openByDevice(db, record));
     password.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') void byPassword();
     });
-    const passkeyButton = record.passkey ? h('button', { type: 'button', class: 'primary web-passkey', onclick: () => void byPasskey() }, 'Mit Face ID entsperren') : null;
-    const passwordButton = h('button', { type: 'button', class: record.passkey ? 'secondary' : 'primary', onclick: () => void byPassword() }, 'Entsperren');
+    const biometric = Boolean(record.passkey || record.device);
+    const passkeyButton = biometric ? h('button', { type: 'button', class: 'primary web-passkey', onclick: () => void byPasskey() }, `Mit ${BIOMETRIC} entsperren`) : null;
+    const passwordButton = h('button', { type: 'button', class: biometric ? 'secondary' : 'primary', onclick: () => void byPassword() }, 'Entsperren');
     const buttons = [passkeyButton, passwordButton].filter((button): button is HTMLButtonElement => button !== null);
     const reset = h('button', { type: 'button', class: 'link web-reset' }, 'Passwort vergessen?');
     reset.addEventListener('click', () => {
@@ -730,7 +791,7 @@ async function unlock(db: IDBDatabase, record: VaultRecord | undefined): Promise
           'Tresor löschen? Der verschlüsselte Schlüssel wird von diesem Gerät gelöscht. Danach legst du ein neues Passwort fest und trägst die Wallet neu ein (privater Schlüssel oder Seed-Phrase). Guthaben und Positionen auf der Chain bleiben.',
         )
       ) {
-        void write(db, VAULT, VAULT_KEY, undefined).then(() => resolve(firstVault(db)));
+        void Promise.all([write(db, VAULT, VAULT_KEY, undefined), write(db, VAULT, DEVICE_KEY, undefined)]).then(() => resolve(firstVault(db)));
       }
     });
     screen(
@@ -748,11 +809,11 @@ async function unlock(db: IDBDatabase, record: VaultRecord | undefined): Promise
         reset,
       ),
     );
-    if (!record.passkey) password.focus();
+    if (!biometric) password.focus();
   });
 }
 
-/** The first start on this device: a password for the vault, Face ID if wanted. */
+/** The first start on this device: a password for the vault, Face ID / Touch ID if wanted. */
 async function firstVault(db: IDBDatabase): Promise<OpenVault> {
   return new Promise((resolve) => {
     const password = passwordInput('Neues Passwort', 'new-password');
@@ -789,7 +850,7 @@ async function firstVault(db: IDBDatabase): Promise<OpenVault> {
         h(
           'p',
           { class: 'small' },
-          'Auf dem iPhone gibt es keinen Android-Schlüsselspeicher. Deshalb verschlüsselt Conan Money den Schlüssel deiner Wallet mit einem Passwort, das nur du kennst. Ohne Passwort (oder Face ID) lässt er sich nicht lesen, auch nicht von anderen Seiten im Browser.',
+          'Auf dem iPhone und iPad gibt es keinen Android-Schlüsselspeicher. Deshalb verschlüsselt Conan Money den Schlüssel deiner Wallet mit einem Passwort, das nur du kennst. Ohne Passwort (oder Face ID / Touch ID) lässt er sich nicht lesen, auch nicht von anderen Seiten im Browser.',
         ),
         h('label', { class: 'field' }, h('span', {}, 'Passwort (mindestens 8 Zeichen)'), password),
         h('label', { class: 'field' }, h('span', {}, 'Wiederholen'), repeat),
@@ -806,19 +867,31 @@ async function firstVault(db: IDBDatabase): Promise<OpenVault> {
   });
 }
 
-/** Face ID (a passkey with PRF) as a second way to open the vault, where the device has it. */
-async function offerPasskey(db: IDBDatabase, open: OpenVault): Promise<OpenVault> {
+/**
+ * Face ID / Touch ID as a second way to open the vault, where the device has it: a passkey with PRF (iOS 18 and later),
+ * else a passkey whose check releases the device key (web-vault.ts).
+ */
+async function offerPasskey(db: IDBDatabase, open: OpenVault, decline?: () => void): Promise<OpenVault> {
   if (!(await passkeyPossible())) return open;
+  const prf = await prfSupported();
   return new Promise((resolve) => {
     const message = h('p', { class: 'error', role: 'alert' });
-    const add = h('button', { type: 'button', class: 'primary web-passkey' }, 'Face ID einrichten');
+    const add = h('button', { type: 'button', class: 'primary web-passkey' }, `${BIOMETRIC} einrichten`);
     add.addEventListener('click', async () => {
       message.textContent = '';
       add.disabled = true;
       try {
         const salt = crypto.getRandomValues(new Uint8Array(32));
-        const passkey = await createPasskey(salt);
-        const next = await withPasskey(open, passkey.id, salt, passkey.prf);
+        const passkey = await createPasskey(salt, prf !== false);
+        let next: OpenVault;
+        if (passkey.prf) {
+          next = await withPasskey(open, passkey.id, salt, passkey.prf);
+          await write(db, VAULT, DEVICE_KEY, undefined);
+        } else {
+          const key = await newDeviceKey();
+          await write(db, VAULT, DEVICE_KEY, key);
+          next = await withDeviceKey(open, passkey.id, key);
+        }
         await write(db, VAULT, VAULT_KEY, next.record);
         resolve(next);
       } catch (error) {
@@ -831,40 +904,135 @@ async function offerPasskey(db: IDBDatabase, open: OpenVault): Promise<OpenVault
       h(
         'section',
         { class: 'card' },
-        h('h2', {}, 'Mit Face ID entsperren?'),
+        h('h2', {}, `Mit ${BIOMETRIC} entsperren?`),
         h(
           'p',
           { class: 'small' },
-          'Die App legt dafür einen Passkey an (iCloud-Schlüsselbund). Er öffnet den Tresor wie das Passwort; das Passwort bleibt als zweiter Weg.',
+          'Die App legt dafür einen Passkey an (iCloud-Schlüsselbund). Ab iOS 18 öffnet er den Tresor mit einem eigenen Schlüssel. Auf älteren Geräten gibt Face ID / Touch ID einen Geräte-Schlüssel frei, den Safari selbst schützt und nicht herausgibt. Das Passwort bleibt der zweite Weg.',
         ),
         message,
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'secondary', onclick: () => resolve(open) }, 'Später'), add),
+        decline
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'link web-no-biometric',
+                onclick: () => {
+                  decline();
+                  resolve(open);
+                },
+              },
+              'Nicht mehr fragen',
+            )
+          : null,
       ),
     );
   });
 }
 
-/** One copy of the app at a time: two tabs would run the bot twice (and send twice). */
-async function onlyCopy(): Promise<boolean> {
-  const locks = (navigator as { locks?: { request(name: string, options: { ifAvailable: boolean }, fn: (lock: unknown) => Promise<void>): Promise<void> } }).locks;
-  if (!locks) return true;
+// ------------------------------------------------------------------ one copy at a time
+
+const APP_LOCK = 'conan-money-app';
+const APP_CHANNEL = 'conan-money-app';
+/** How long a running copy has to answer before a new one takes over (a frozen or old window does not answer). */
+const ALIVE_WAIT_MS = 1_500;
+
+interface AppLocks {
+  request(name: string, options: { ifAvailable?: boolean; steal?: boolean }, fn: (lock: unknown) => Promise<void>): Promise<void>;
+}
+
+/**
+ * Takes the app's lock and holds it as long as the page lives; resolves false if another copy holds it (without
+ * `steal`). If another copy takes it later, this one reloads: it then finds the other one alive and shows the card.
+ */
+function holdLock(locks: AppLocks, steal: boolean): Promise<boolean> {
   return new Promise((resolve) => {
-    void locks.request('conan-money-app', { ifAvailable: true }, (lock) => {
-      resolve(lock !== null);
-      // held as long as the page lives
-      return lock === null ? Promise.resolve() : new Promise<void>(() => undefined);
-    });
+    locks
+      .request(APP_LOCK, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
+        resolve(lock !== null);
+        return lock === null ? Promise.resolve() : new Promise<void>(() => undefined);
+      })
+      .catch((error: unknown) => {
+        if ((error as { name?: string } | null)?.name === 'AbortError') {
+          // another copy took over: stop here at once (no further check of the bot runs in this window)
+          location.reload();
+          return;
+        }
+        resolve(true);
+      });
   });
+}
+
+/** The copy that holds the lock answers the question of a new one. */
+function answerOthers(): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const channel = new BroadcastChannel(APP_CHANNEL);
+  channel.onmessage = (event: MessageEvent) => {
+    if ((event.data as { type?: string } | null)?.type === 'alive?') channel.postMessage({ type: 'alive' });
+  };
+}
+
+/** True if a running copy answers (a frozen one, e.g. an old window after an update, does not). */
+function otherAlive(): Promise<boolean> {
+  if (typeof BroadcastChannel === 'undefined') return Promise.resolve(true);
+  const channel = new BroadcastChannel(APP_CHANNEL);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      channel.close();
+      resolve(false);
+    }, ALIVE_WAIT_MS);
+    channel.onmessage = (event: MessageEvent) => {
+      if ((event.data as { type?: string } | null)?.type !== 'alive') return;
+      clearTimeout(timer);
+      channel.close();
+      resolve(true);
+    };
+    channel.postMessage({ type: 'alive?' });
+  });
+}
+
+/**
+ * One copy of the app at a time: two tabs would run the bot twice (and send twice). A copy that does not answer is
+ * taken over at once; a running one only when the user says so here ("Hier öffnen"), which stops the other one.
+ */
+async function onlyCopy(): Promise<void> {
+  const locks = (navigator as { locks?: AppLocks }).locks;
+  if (!locks) return;
+  if (await holdLock(locks, false)) {
+    answerOthers();
+    return;
+  }
+  if (await otherAlive()) {
+    await new Promise<void>((resolve) => {
+      const here = h('button', { type: 'button', class: 'primary web-take-over' }, 'Hier öffnen');
+      here.addEventListener('click', () => resolve());
+      screen(
+        brand(),
+        h(
+          'section',
+          { class: 'card warn-card' },
+          h('h2', {}, 'Schon geöffnet'),
+          h(
+            'p',
+            { class: 'small' },
+            'Conan Money läuft schon in einem anderen Tab oder Fenster. Zweimal gleichzeitig würde der Bot doppelt handeln. Mit „Hier öffnen“ läuft die App hier weiter, das andere Fenster hält an.',
+          ),
+          h('div', { class: 'actions' }, here),
+        ),
+      );
+    });
+    root().textContent = '';
+  }
+  await holdLock(locks, true);
+  answerOthers();
 }
 
 /** Starts the web app: storage, vault, bridge, then the app itself (`start` of main.ts). */
 export async function bootWebApp(start: () => void): Promise<void> {
   const version = typeof __AERO_VERSION__ === 'undefined' ? { name: 'web', code: 0 } : __AERO_VERSION__;
   setLogoService('logo');
-  if (!(await onlyCopy())) {
-    screen(brand(), h('section', { class: 'card warn-card' }, h('h2', {}, 'Schon geöffnet'), h('p', { class: 'small' }, 'Conan Money läuft schon in einem anderen Tab oder Fenster. Schließe dieses hier: Zweimal würde der Bot doppelt handeln.')));
-    return;
-  }
+  await onlyCopy();
   if ('serviceWorker' in navigator) void navigator.serviceWorker.register('sw.js').catch(() => undefined);
   void (navigator.storage as { persist?: () => Promise<boolean> } | undefined)?.persist?.().catch(() => false);
   let db: IDBDatabase;
@@ -887,7 +1055,14 @@ export async function bootWebApp(start: () => void): Promise<void> {
     );
     return;
   }
-  const vault = await unlock(db, record);
+  let vault = await unlock(db, record);
+  // a vault from before (or after "Später"): Face ID / Touch ID offered again, until set up or declined
+  if (record && !vault.record.passkey && !vault.record.device && data.get(BIOMETRIC_DECLINED) !== '1') {
+    vault = await offerPasskey(db, vault, () => {
+      data.set(BIOMETRIC_DECLINED, '1');
+      void write(db, KV, BIOMETRIC_DECLINED, '1').catch(() => undefined);
+    });
+  }
   const store = new WebStore(db, data, (message) => toast(message));
   window.AeroNative = makeBridge({ db, store, vault }, version);
   root().textContent = '';

@@ -2125,7 +2125,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          `Tippen kopiert die Adresse. Der Schlüssel liegt verschlüsselt ${this.isWeb() ? 'im Tresor (Passwort oder Face ID)' : 'im Android-Keystore'} und lässt sich nicht anzeigen.`,
+          `Tippen kopiert die Adresse. Der Schlüssel liegt verschlüsselt ${this.isWeb() ? 'im Tresor (Passwort oder Face ID / Touch ID)' : 'im Android-Keystore'} und lässt sich nicht anzeigen.`,
         ),
         h('div', { class: 'actions' }, removeWallet),
       ),
@@ -3350,13 +3350,13 @@ export class AppUi {
       switchRow(
         'App-Sperre',
         enabled,
-        this.isWeb() ? 'Face ID oder Passwort, wenn du nach der Zeit unten zurückkommst. Der Bot läuft gesperrt weiter.' : 'Fingerabdruck, Gesicht oder PIN beim Öffnen. Der Bot läuft gesperrt weiter.',
+        this.isWeb() ? 'Face ID / Touch ID oder Passwort, wenn du nach der Zeit unten zurückkommst. Der Bot läuft gesperrt weiter.' : 'Fingerabdruck, Gesicht oder PIN beim Öffnen. Der Bot läuft gesperrt weiter.',
       ),
       h('label', { class: 'field inline' }, h('span', {}, 'Sperren nach'), timeout),
       switchRow(
         'Transaktionen bestätigen',
         confirmTx,
-        this.isWeb() ? 'Überweisungen, Tausche und „Wallet entfernen“ nur mit Face ID oder dem Passwort.' : 'Überweisungen, Transaktionen im Browser und „Wallet entfernen“ nur mit Fingerabdruck oder PIN.',
+        this.isWeb() ? 'Überweisungen, Tausche und „Wallet entfernen“ nur mit Face ID / Touch ID oder dem Passwort.' : 'Überweisungen, Transaktionen im Browser und „Wallet entfernen“ nur mit Fingerabdruck oder PIN.',
       ),
     );
   }
@@ -3570,7 +3570,7 @@ export class AppUi {
         { class: 'dex-detail-head' },
         h('span', { class: 'dex-detail-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, name.charAt(0))),
         h('div', { class: 'dex-detail-name' }, h('h2', {}, name), h('span', { class: 'small muted' }, new URL(info.url).hostname)),
-        h('button', { type: 'button', class: 'primary', onclick: () => this.hooks.platform.openUrl(info.url) }, 'Öffnen', icon('external')),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.openPage(info.url) }, 'Öffnen', icon('external')),
       ),
       h('div', { class: 'dex-chains' }, h('span', { class: 'chain-chip' }, inlineLogo(chainLogoUrl('solana')), 'Solana')),
       h('div', { class: 'dex-features' }, ...info.features.map((feature, index) => h('span', { class: `badge${index === 0 ? ' ok' : ''}` }, feature))),

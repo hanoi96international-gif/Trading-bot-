@@ -115,7 +115,7 @@ await page.getByLabel('Passwort wiederholen').fill(PASSWORD);
 await page.getByRole('button', { name: 'Tresor anlegen' }).click();
 let faceId = false;
 if (passkey) {
-  const offer = page.getByRole('button', { name: 'Face ID einrichten' });
+  const offer = page.getByRole('button', { name: 'Face ID / Touch ID einrichten' });
   await Promise.race([offer.waitFor({ timeout: 20_000 }), page.getByText('Conan Money einrichten').waitFor({ timeout: 20_000 })]);
   if (await offer.isVisible()) {
     await page.screenshot({ path: join(SHOTS, 'web-2-face-id.png') });
@@ -165,8 +165,9 @@ ok('Wallet eingetragen: Übersicht mit der Adresse; im Speicher des Browsers lie
 const second = await context.newPage();
 await second.goto(URL_APP);
 await second.getByRole('heading', { name: 'Schon geöffnet' }).waitFor();
+assert.equal(await second.getByRole('button', { name: 'Hier öffnen' }).count(), 1, 'Knopf „Hier öffnen“');
 await second.close();
-ok('Zweiter Tab: „Schon geöffnet“, die App läuft nur einmal');
+ok('Zweiter Tab: „Schon geöffnet“ mit „Hier öffnen“, die App läuft nur einmal');
 
 // ------------------------------------------------------------------ confirmation of an action (fingerprint/PIN on Android)
 const confirmed = page.evaluate(
@@ -206,7 +207,7 @@ await page.getByLabel('Passwort', { exact: true }).fill('nicht-das-passwort');
 await page.getByRole('button', { name: 'Entsperren', exact: true }).click();
 await page.getByText('Das Passwort stimmt nicht.').waitFor();
 if (faceId) {
-  await page.getByRole('button', { name: 'Mit Face ID entsperren' }).click();
+  await page.getByRole('button', { name: 'Mit Face ID / Touch ID entsperren' }).click();
 } else {
   await page.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
   await page.getByRole('button', { name: 'Entsperren', exact: true }).click();
@@ -242,6 +243,105 @@ await page.getByText('Bot und Benachrichtigungen').waitFor();
 assert.ok((await page.locator('main').innerText()).includes('Bildschirm anlassen'));
 await page.screenshot({ path: join(SHOTS, 'web-5-optionen.png'), fullPage: true });
 ok('Optionen: Karte „Bot und Benachrichtigungen“ mit „Bildschirm anlassen“ statt der Android-Berechtigungen');
+
+// ------------------------------------------------------------------ "Hier öffnen": the new copy takes over, the old one stops
+{
+  const other = await context.newPage();
+  await other.goto(URL_APP);
+  await other.getByRole('heading', { name: 'Schon geöffnet' }).waitFor();
+  await other.getByRole('button', { name: 'Hier öffnen' }).click();
+  await other.getByRole('heading', { name: 'Entsperren' }).waitFor();
+  // the first window reloads and finds the other copy alive
+  await page.getByRole('heading', { name: 'Schon geöffnet' }).waitFor({ timeout: 20_000 });
+  await other.close();
+  // the closed copy held the lock: the next start takes it without asking
+  await page.reload();
+  await page.getByRole('heading', { name: 'Entsperren' }).waitFor({ timeout: 20_000 });
+  ok('„Hier öffnen“: die neue Kopie übernimmt, die alte lädt neu und zeigt „Schon geöffnet“; ohne laufende Kopie startet die App gleich');
+
+  // a copy that holds the app but does not answer (an old version from before this check, an iPhone app suspended in
+  // the background): a new start takes over at once, the old one learns it when it runs again
+  await page.close();
+  const stale = await context.newPage();
+  await stale.goto(`${URL_APP}manifest.webmanifest`);
+  await stale.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const w = window as any;
+        w.__lost = 'held';
+        void navigator.locks
+          .request('conan-money-app', (lock: unknown) => {
+            resolve();
+            return lock ? new Promise(() => undefined) : Promise.resolve();
+          })
+          .catch((error: Error) => (w.__lost = error.name));
+      }),
+  );
+  const fresh = await context.newPage();
+  await fresh.goto(URL_APP);
+  await fresh.getByRole('heading', { name: 'Entsperren' }).waitFor({ timeout: 20_000 });
+  assert.equal(await fresh.getByRole('heading', { name: 'Schon geöffnet' }).count(), 0, 'keine Karte bei einer Kopie, die nicht antwortet');
+  assert.equal(await stale.evaluate(() => (window as any).__lost), 'AbortError', 'die alte Kopie verliert die App');
+  await stale.close();
+  await fresh.close();
+  ok('Alte oder angehaltene Kopie, die nicht antwortet: die neue übernimmt ohne Rückfrage, die alte verliert die App');
+}
+
+// ------------------------------------------------------------------ an older iPad: Touch ID without PRF
+{
+  const ipad = await browser.newContext({ viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+  await ipad.route('**/*', (route: any) => {
+    const url = new URL(route.request().url());
+    return url.hostname === 'localhost' || url.hostname === '127.0.0.1' ? route.continue() : route.abort();
+  });
+  const tab = await ipad.newPage();
+  tab.on('pageerror', (error: Error) => errors.push(`iPad: ${error.message}`));
+  let virtual = false;
+  try {
+    const cdp = await ipad.newCDPSession(tab);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: false, automaticPresenceSimulation: true },
+    });
+    virtual = true;
+  } catch (error) {
+    console.log(`(kein virtueller Passkey in diesem Chromium: ${String(error).split('\n')[0]})`);
+  }
+  if (virtual) {
+    await tab.goto(URL_APP);
+    await tab.getByLabel('Neues Passwort').fill(PASSWORD);
+    await tab.getByLabel('Passwort wiederholen').fill(PASSWORD);
+    await tab.getByRole('button', { name: 'Tresor anlegen' }).click();
+    await tab.getByRole('button', { name: 'Face ID / Touch ID einrichten' }).click();
+    await tab.getByText('Conan Money einrichten').waitFor({ timeout: 20_000 }).catch(async () => {
+      throw new Error(`Touch ID ohne PRF nicht eingerichtet: ${await tab.locator('.error').allInnerTexts()}`);
+    });
+    const kept = await tab.evaluate(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const open = indexedDB.open('conan-money');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('vault', 'readonly');
+            const out: string[] = [];
+            tx.objectStore('vault').get('record').onsuccess = (event) => out.push(Object.keys((event.target as IDBRequest).result ?? {}).join(','));
+            tx.objectStore('vault').get('device-key').onsuccess = (event) => {
+              const key = (event.target as IDBRequest).result as CryptoKey | undefined;
+              out.push(key instanceof CryptoKey ? `CryptoKey extractable=${key.extractable}` : 'kein Schlüssel');
+            };
+            tx.oncomplete = () => resolve(out.join(' | '));
+          };
+        }),
+    );
+    assert.ok(/device/.test(kept) && !/passkey/.test(kept) && kept.includes('CryptoKey extractable=false'), `Tresor ohne PRF: ${kept}`);
+    await tab.reload();
+    await tab.getByRole('button', { name: 'Mit Face ID / Touch ID entsperren' }).click();
+    await tab.getByText('Conan Money einrichten').waitFor({ timeout: 20_000 });
+    await tab.screenshot({ path: join(SHOTS, 'web-6-touch-id.png') });
+    ok('Älteres iPad (Passkey ohne PRF): Touch ID eingerichtet über einen Geräte-Schlüssel, der nicht auslesbar ist; nach dem Neuladen damit entsperrt');
+  }
+  await ipad.close();
+}
 
 assert.deepEqual(errors, [], `Fehler der Seite: ${errors.join(' | ')}`);
 await browser.close();

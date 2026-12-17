@@ -1,8 +1,10 @@
 {
-  "versionCode": 46,
-  "versionName": "1.24.1-web",
-  "sw": "46-b974285e58cb",
+  "versionCode": 47,
+  "versionName": "1.24.2-web",
+  "sw": "47-c973be8f5ef4",
   "notes": [
-    "Orca und Raydium (Solana) im Reiter DEXe: Karte mit Seite, Merkmalen, Pools im Finder und Hinzufügen über die Adresse"
+    "iPhone/iPad: „Schon geöffnet“ bleibt nicht mehr hängen (eine angehaltene oder alte Kopie wird übernommen, sonst „Hier öffnen“)",
+    "iPhone/iPad: Touch ID auf älteren Geräten ohne iOS 18 (Geräte-Schlüssel statt Passkey-Schlüssel), Texte „Face ID / Touch ID“",
+    "Android: Solana-Wallet im Browser der App für Orca, Raydium und Jupiter (jede Transaktion vorher simuliert und angezeigt)"
   ]
 }

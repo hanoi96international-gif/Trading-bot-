@@ -6,9 +6,13 @@ import {
   checkPassword,
   createVault,
   isVaultRecord,
+  newDeviceKey,
+  openWithDeviceKey,
   openWithPassword,
   openWithPrf,
+  withDeviceKey,
   withPasskey,
+  withoutPasskey,
   withPassword,
   withSecret,
 } from '../src/app/web-vault.ts';
@@ -90,4 +94,23 @@ test('filterYields keeps what Yields.java keeps, with the fields the finders rea
     stablecoin: false,
   });
   assert.equal(filterYields('{"status":"error"}').length, 0);
+});
+
+test('devices without PRF: the device key opens the vault, it cannot be read out, the password still opens it', async () => {
+  const open = await withSecret(await createVault('richtig-lang', 1_000), '0xabc');
+  const key = await newDeviceKey();
+  assert.equal(key.extractable, false, 'der Geräte-Schlüssel ist nicht auslesbar');
+  await assert.rejects(crypto.subtle.exportKey('raw', key));
+  const withDevice = await withDeviceKey(open, 'cred-1', key);
+  assert.equal(withDevice.record.device?.id, 'cred-1');
+  assert.equal(withDevice.record.passkey, undefined);
+  assert.ok(isVaultRecord(withDevice.record));
+  assert.equal((await openWithDeviceKey(withDevice.record, key)).secret, '0xabc');
+  assert.equal((await openWithPassword(withDevice.record, 'richtig-lang')).secret, '0xabc');
+  // another device's key (or a new one after "Passwort vergessen") does not open it
+  await assert.rejects(openWithDeviceKey(withDevice.record, await newDeviceKey()), VaultError);
+  // a PRF passkey later replaces the device key, removing Face ID / Touch ID removes both
+  const prf = await withPasskey(withDevice, 'cred-2', new Uint8Array(32), new Uint8Array(32).fill(7));
+  assert.equal(prf.record.device, undefined);
+  assert.equal(withoutPasskey(withDevice).record.device, undefined);
 });
