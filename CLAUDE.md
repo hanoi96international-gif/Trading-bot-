@@ -29,36 +29,48 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 abends, released ist 1.21.1)
+## Stand und offene Punkte (17.12.2026 nachts, released ist 1.22.0)
 
 ### Als Nächstes (Reihenfolge)
 
-1. **Solana-Positionen** (letzte Stufe des Solana-Plans, mit dem Nutzer klären): Positionen auf Orca (Whirlpool),
-   Raydium (CLMM) und Meteora (DLMM) anzeigen, anlegen und rebalancen. Das ist ein eigener Bot-Kern für Solana (andere
-   Konten, Tick-Arrays bzw. Bins, keine NFTs bei Meteora). Die Hosts api.orca.so und dlmm-api.meteora.ag sind in der
-   Umgebung schon erlaubt. Lohnen würde es für QQQx (2,3 Mio. $), XAUt0, SPYx und GLDx.
-2. **Am Handy prüfen (nur der Nutzer):**
-   - Aus 1.21.0: Solana-Wallet einrichten (Seed-Phrase: dieselbe Adresse wie Phantom, Konto 1 = Nr. 1), Guthaben mit
-     xStocks, ein kleiner Tausch SOL → USDC (welche Quelle gewinnt), „Auf Solana kaufen“ im ETF-Reiter, Bridge Base →
-     Solana und zurück mit kleinem Betrag, eine Ramses-Position (SPY/USDG) anlegen und rebalancen lassen.
-   - Auf dem iPhone (Web-App, GitHub Pages läuft laut Nutzer): dasselbe für Solana; ob Jupiter, Raydium und
-     publicnode Anfragen aus Safari zulassen (CORS, aus der Sandbox nicht prüfbar, weil der Proxy den Origin nicht
-     ändert und kein Header gefälscht werden darf).
-   - Die offenen Punkte aus 1.20.0 und davor.
-3. **Metric** (DEX mit großen ETF-Pools, siehe 1.21.0 → „Metric“): nur mit veröffentlichtem Quelltext oder einer
-   Doku einbauen. Vorher nicht.
-4. **Design** (Auftrag „Design Änderungen mit aufnehmen“ aus der Session vor 1.19.0, noch nicht gebaut): Reiter Pools
-   kompakt für Pools, Vaults und ETF (Suche mit Filter-Knopf, eine Kategorie-Leiste, entfernbare Filter-Chips), siehe
-   „1.17.0 → Als Nächstes“, Punkt 3.
-5. **Weitere DEXe für ETF-Pools:** Uniswap V2 (PAXG/WETH 8,9 Mio. $; der Bot kann nur konzentrierte Liquidität),
-   Curve.
-6. **iOS weiter** (optional): In Safari am Gerät prüfen, welche Dienste Anfragen aus dem Browser zulassen (CORS; aus
-   der Sandbox geprüft und erlaubt: yields.llama.fi, api.geckoterminal.com, api.coingecko.com, api.dexscreener.com,
-   mainnet.base.org, ethereum-rpc.publicnode.com, arb1.arbitrum.io, bsc-rpc.publicnode.com; fehlt CORS, scheitert nur
-   die eine Quelle). Eine echte iOS-App bräuchte Mac, Xcode und ein Apple-Entwicklerkonto (99 $ im Jahr), ohne Konto
-   nur Sideloading; im Hintergrund läuft auf iOS trotzdem nichts. Benachrichtigungen bei geschlossener App nur mit Web
-   Push von einem Server (gibt es nicht). GitHub Pages ist an (Branch `main`, Ordner `/docs`), Adresse
-   `https://hanoi96international-gif.github.io/Trading-bot-/`.
+1. **Am Handy prüfen (nur der Nutzer):** Solana-Positionen aus 1.22.0 mit kleinem Betrag: eine Orca- und eine
+   Raydium-Position anlegen (ETF-Reiter → „Pools auf Solana“), „Automatisch“, Erhöhen, Verringern, Auflösen; dazu die
+   offenen Punkte aus 1.21.0 (unten) und davor.
+2. **Solana weiter:** Meteora (DLMM, Bins); Tausch der Rewards in die Token des Paars; xStocks sind Token-2022 mit
+   „Scaled UI Amount“ (Multiplikator ≈ 1, von der App bisher nicht berücksichtigt: angezeigte Mengen können minimal
+   abweichen).
+3. Metric, Design, weitere DEXe, iOS: wie unter „1.21.0 → Als Nächstes“ (Punkte 3–6 der alten Liste unten).
+
+### 1.22.0 (released 17.12.2026 nachts, Branch `claude/affectionate-ptolemy-suli0r`)
+
+Auftrag (mit Keystore): „Weiter mit Übergabe / Bitte beachte das es für Solana mehrere branches gibt / Bitte alle
+Ergebnisse überprüfen und nun korrekt umsetzen / Dann die App bauen“.
+
+**Zwei parallele Branches** für Solana-Positionen:
+- `claude/elegant-wozniak-dsuaoe` (Orca und Raydium mit Oberfläche, WIP-Commit 638412c): **Basis**, ganz enthalten.
+- `claude/festive-ramanujan-5i6cty` (3 Commits 463bfd4, 9a60d63, 958e23f; nur Raydium, Kern in LiteSVM getestet):
+  **bewusst nicht gemergt**. Inhalt neu auf der Basis umgesetzt, das LiteSVM-Gerüst übernommen und ausgebaut.
+
+**Inhalt** (`src/solana/whirlpool.ts`, `raydium-clmm.ts`, `clmm.ts`, `clmm-plan.ts`, `clmm-math.ts`,
+`src/app/solana-positions.ts`, `solana-positions-ui.ts`):
+- Bot-Kern für Solana: Aufträge `rebalance | compound | create | increase` (`SolanaJob`), jede Transaktion mit den
+  Änderungen aus ihrer Simulation vor dem Senden gespeichert (`job.out`), Budget erst nach Ankunft; abgelaufene
+  Transaktion mit vergessenem Status entscheidet die Chain (`positionMark`, neues Positionskonto, Guthaben des
+  verkauften Tokens). Nachlegen (Rest ≥ 0,5 %, höchstens 2-mal), schnelle Wiederholungen 3/10 s, dann Pausen 5/15/30/60
+  min. Raydium-Pool-Status (Byte 389, `raydiumAllows`) wird beachtet. Orca behält beim Rebalance das NFT
+  (reset_position_range), Raydium schließt und öffnet neu (close_position braucht das Pool-Konto, wenn das NFT
+  eingefroren ist).
+- **Miete fehlender Tick-Arrays** von der Chain (`SolanaRpc.rentExempt`, `getMinimumBalanceForRentExemption`): am
+  17.12.2026 kosten 10.240 Byte (Raydium) 0,0267 SOL, ältere Arrays halten noch 0,0722 SOL (Miete wurde 2026 gesenkt).
+- Oberfläche: „Erhöhen“ und „Verringern“ (10/25/50/75/100 %) an der Positionskarte.
+
+**Tests:** `npm test` (305), `tsc`, `npm run e2e:solana` (neu; LiteSVM mit den echten Programmen von Orca und Raydium
+und Konten von Mainnet: `e2e/solana-artefakte.ts` lädt sie einmal, `SOLANA_REFRESH=1` neu; braucht
+`NODE_USE_ENV_PROXY=1`): `solana-clmm-test.ts` 42 Prüfungen, `solana-positions-test.ts` 16 Prüfungen (Anlegen,
+Rebalance, Compound mit Reward, Erhöhen, Verringern, Auflösen, Absturz mit vergessenen Signaturen, gesperrter Pool,
+hinkender Knoten, zwei neue Tick-Arrays). App-Test und Build siehe unten. Nicht am Gerät, nicht mit echtem Geld.
+
+**Umgebung** (`env_01HpbdDU33BWccBuRtRC5nJt`): ergänzt solana-rpc.publicnode.com, api.orca.so, api-v3.raydium.io.
 
 ### 1.21.0 (released 17.12.2026 abends, Branch `claude/festive-ramanujan-5i6cty`)
 
@@ -314,7 +326,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) ist das aktuelle Release auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
+**1.22.0** (versionCode 43, Solana-Positionen) ist das aktuelle Release; davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
 Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,
 alle Pools der ETF-Token mit DexScreener, Solana nur als Info), **1.19.0** (versionCode 39: Erhöhen, Verringern,
 Abholen mit Zap, V4-Tausch auf der Robinhood Chain, Web-App für iPhone und iPad), **1.18.0** (versionCode 38, Abschnitt „1.18.0“ unten: Pool-Finder liest

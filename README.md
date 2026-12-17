@@ -939,7 +939,8 @@ BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, 
 Camelot, Aero; seit 1.21.0 auch Ramses V3), ohne echtes Geld.
 
 Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe
-„Solana“ unter „Wallet“), Positionen auf Orca, Raydium oder Meteora verwaltet sie noch nicht.
+„Solana“ unter „Wallet“). Positionen auf Orca und Raydium verwaltet ab 1.22.0 ein eigener Bot (siehe
+„Solana-Positionen“); Meteora noch nicht.
 
 ### Range und APR
 
@@ -1154,7 +1155,15 @@ Gebühren und Rewards.
   Hintergrund, in der Web-App nur, solange sie offen ist. „Wallet entfernen“ und „Solana-Wallet entfernen“ nehmen
   sie aus der App (auf der Chain bleiben sie).
 
-Noch nicht dabei: Meteora (DLMM, Bins statt Ticks), Erhöhen und Verringern einzelner Solana-Positionen, Tausch der
+- **Erhöhen und Verringern:** An der Karte einer Solana-Position „Erhöhen“ (Beträge je Token, „Max“; ein Token
+  allein wird ins Verhältnis getauscht) und „Verringern“ (10, 25, 50, 75 oder 100 %; 100 % schließt die Position).
+- **Genau abgerechnet:** Der Bot bucht jede Transaktion mit den Änderungen aus ihrer Simulation, gespeichert vor dem
+  Senden. Nach einem Absturz oder wenn ein Knoten eine Signatur nicht mehr kennt, entscheidet der Zustand an der Chain,
+  ob sie angekommen ist; nichts geht doppelt raus. Bleibt nach dem Einzahlen mehr als 0,5 % übrig, tauscht er den Rest
+  und legt ihn nach (höchstens zweimal). Sperrt Raydium an einem Pool Abziehen oder Einzahlen, wartet der Bot und sagt
+  warum.
+
+Noch nicht dabei: Meteora (DLMM, Bins statt Ticks), Tausch der
 Rewards in die Token des Paars.
 
 ### Bridge (Reiter „Swap“ → „Bridge“, ab 1.8.0)
