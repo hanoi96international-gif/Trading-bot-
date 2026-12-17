@@ -49,6 +49,7 @@ import {
 import { DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, OperationKind, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
+import { exportPrivateKey, solanaFromMnemonic } from '../solana/keys.ts';
 import type { ApiRequest, AppPlatform, BackgroundStatus, LockStatus, UpdateStatus } from './device.ts';
 import { KyberClient } from './aggregator.ts';
 import { VeloraClient } from './velora.ts';
@@ -93,6 +94,8 @@ import type { PoolFinder } from './pool-finder.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
+import { SolanaView } from './solana-ui.ts';
+import { packKeys, unpackKeys } from './vault-secret.ts';
 import { RelayClient } from './relay.ts';
 import {
   DEFAULT_SLIPPAGE,
@@ -171,6 +174,8 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
 const AERO_URL = 'https://aero.xyz';
 
 type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'swap' | 'bots' | 'verlauf' | 'einstellungen';
+/** Tab "Swap": swapping on an EVM chain, on Solana or bridging between chains. */
+type SwapMode = 'swap' | 'solana' | 'bridge';
 const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
   { id: 'start', label: 'Übersicht', icon: 'home' },
   { id: 'positionen', label: 'Positionen', icon: 'drop' },
@@ -246,7 +251,7 @@ export class AppUi {
   /** DEX shown in the tab "DEXe" (its browser card and the form to add a position). */
   private otherDex: DexId = 'aero';
   /** Tab "Swap": swapping on a chain or bridging to another. */
-  private swapMode: 'swap' | 'bridge' = 'swap';
+  private swapMode: SwapMode = 'swap';
   /** The swap card of the tab, kept across redraws while the balances stay the same (else the inputs were lost). */
   private swapCard?: { element: HTMLElement; balances: string };
   /** Filters of the pool finder (for this run of the app). */
@@ -264,6 +269,8 @@ export class AppUi {
   private readonly history: WalletHistory;
   /** The tab "Bridge" (Relay). */
   private readonly bridgeView: BridgeView;
+  /** Solana: the wallet card on the overview and the mode "Solana" of the tab Swap. */
+  private readonly solanaView: SolanaView;
   /** Links to the pages of pools and vaults (DefiLlama's details). */
   private readonly poolDetails: PoolDetailsClient;
   /** The vault finder and "Meine Vaults" (tab "Pools", switch "Vaults"). */
@@ -363,6 +370,10 @@ export class AppUi {
       market: () => hooks.rwaMarket.state(),
       refresh: () => void hooks.rwaMarket.refresh(0),
       buy: (token, market) => this.buyToken(token.symbol, market.chainId, market.address),
+      buySolana: (token, mint) => {
+        this.solanaView.preset({ mint, symbol: token.symbol });
+        this.openSwapTab('solana');
+      },
       showPools: (token, market) => {
         this.poolFilter.query = market.address;
         this.poolFilter.group = 'all';
@@ -418,6 +429,37 @@ export class AppUi {
       setBusy: (busy) => {
         this.trading = busy;
       },
+    });
+    this.solanaView = new SolanaView({
+      requester,
+      post: platform.post,
+      loadSecret: () => {
+        const secret = platform.vault.load();
+        return secret ? unpackKeys(secret).solana : undefined;
+      },
+      saveSecret: (solana) => {
+        const secret = platform.vault.load();
+        if (!secret) throw new WalletInputError('Erst die Wallet der App einrichten, dann Solana.');
+        platform.vault.save(packKeys({ evm: unpackKeys(secret).evm, solana }));
+      },
+      toast: (text, error) => this.toast(text, error),
+      openDialog: (title, content, action, onAction, onClose) => this.openDialog(title, content, action, onAction, onClose),
+      runTrade: (title, run) => this.runTrade(title, run),
+      // showing or removing a key always asks for the fingerprint or PIN if the phone has one
+      authenticate: (title) => (platform.lockStatus()?.available ? platform.authenticate(title) : Promise.resolve(true)),
+      setSecure: (secure) => platform.setSecure(secure),
+      copyText: (text) => platform.copyText(text),
+      openUrl: (url) => platform.openUrl(url),
+      qr: (text) => qrSvg(text),
+      secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
+      openSwap: (preset) => {
+        if (preset) this.solanaView.preset(preset);
+        this.openSwapTab('solana');
+      },
+      openBridge: () => this.openSwapTab('bridge'),
+      changed: () => this.update(true),
+      log: hooks.log,
+      errorText: (error) => tradeErrorText(error),
     });
     this.bots = new BotRunner({
       settings: hooks.settings,
@@ -527,6 +569,7 @@ export class AppUi {
     const accounts = h('div', { class: 'accounts' });
     const message = h('p', { class: 'error', role: 'alert' });
     let chosen: { address: string; privateKey: string } | undefined;
+    let chosenIndex: number | undefined;
     let mode: 'key' | 'seed' = 'key';
 
     const keyPane = h('div', {}, keyInput);
@@ -567,6 +610,7 @@ export class AppUi {
         const radio = h('input', { type: 'radio', name: 'konto', value: String(account.index) });
         radio.addEventListener('change', () => {
           chosen = accountFromSeed(phrase, account.index);
+          chosenIndex = account.index;
         });
         accounts.appendChild(
           h('label', { class: 'account' }, radio, h('span', {}, `Konto ${account.index + 1}`), h('code', {}, shortAddress(account.address))),
@@ -597,7 +641,9 @@ export class AppUi {
       try {
         const account = mode === 'key' ? accountFromPrivateKey(keyInput.value) : chosen;
         if (!account) throw new WalletInputError('Lass dir die Konten anzeigen und wähle eins aus.');
-        this.hooks.platform.vault.save(account.privateKey);
+        // from a seed phrase the app keeps the Solana account with the same number too (derived like Phantom)
+        const solana = mode === 'seed' && mnemonic && chosenIndex !== undefined ? exportPrivateKey(solanaFromMnemonic(mnemonic, chosenIndex)) : undefined;
+        this.hooks.platform.vault.save(packKeys({ evm: account.privateKey, solana }));
         keyInput.value = '';
         seedInput.value = '';
         mnemonic = undefined;
@@ -622,7 +668,7 @@ export class AppUi {
         h(
           'p',
           {},
-          `Der Schlüssel bleibt verschlüsselt auf diesem ${this.isWeb() ? 'Gerät (mit dem Passwort des Tresors)' : 'Handy (Android-Keystore)'} und lässt sich nicht wieder anzeigen. Von einer Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert, nicht die Phrase. Der Bot sendet von sich aus nur Transaktionen für deine Positionen; alles, was du im Browser der App auf aero.xyz machst, bestätigst du selbst.`,
+          `Der Schlüssel bleibt verschlüsselt auf diesem ${this.isWeb() ? 'Gerät (mit dem Passwort des Tresors)' : 'Handy (Android-Keystore)'} und lässt sich nicht wieder anzeigen. Von einer Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert (dazu das Solana-Konto mit derselben Nummer, abgeleitet wie in Phantom), nicht die Phrase. Der Bot sendet von sich aus nur Transaktionen für deine Positionen; alles, was du im Browser der App auf aero.xyz machst, bestätigst du selbst.`,
         ),
       ),
       h('section', { class: 'card' }, h('div', { class: 'tabs' }, tabKey, tabSeed), keyPane, seedPane, message, save),
@@ -732,9 +778,13 @@ export class AppUi {
         break;
       case 'swap':
         content = [
-          pageHeader(this.swapMode === 'bridge' ? 'Bridge' : 'Tauschen'),
+          pageHeader(this.swapMode === 'bridge' ? 'Bridge' : this.swapMode === 'solana' ? 'Tauschen auf Solana' : 'Tauschen'),
           this.swapModes(),
-          ...(this.swapMode === 'bridge' ? this.bridgeView.page() : [this.swapTabCard(), this.recentSwapsCard()]),
+          ...(this.swapMode === 'bridge'
+            ? this.bridgeView.page()
+            : this.swapMode === 'solana'
+              ? [this.solanaView.swapCard()]
+              : [this.swapTabCard(), this.recentSwapsCard()]),
         ];
         break;
       case 'bots':
@@ -755,6 +805,7 @@ export class AppUi {
         content = [
           this.header(status),
           this.walletCard(status),
+          this.solanaView.card(),
           update ? this.updateCard(update, status) : null,
           this.notificationCard(),
           this.botProposalsNotice(),
@@ -865,6 +916,7 @@ export class AppUi {
       this.pnlPeriod,
       this.otherDex,
       this.bridgeView.version,
+      this.solanaView.signature(),
       this.bots.version,
       this.botsView.version,
       this.zaps.list().map((job) => job.tokens.filter((token) => !token.done).length),
@@ -898,7 +950,7 @@ export class AppUi {
 
   /** Switch of the tab "Swap": swapping on a chain or bridging to another. */
   private swapModes(): HTMLElement {
-    const mode = (id: 'swap' | 'bridge', label: string) =>
+    const mode = (id: SwapMode, label: string) =>
       h(
         'button',
         {
@@ -911,11 +963,17 @@ export class AppUi {
         },
         label,
       );
-    return h('div', { class: 'segmented swap-modes', role: 'group', 'aria-label': 'Tauschen oder Bridge' }, mode('swap', 'Tauschen'), mode('bridge', 'Bridge'));
+    return h(
+      'div',
+      { class: 'segmented swap-modes', role: 'group', 'aria-label': 'Tauschen, Solana oder Bridge' },
+      mode('swap', 'Tauschen'),
+      mode('solana', 'Solana'),
+      mode('bridge', 'Bridge'),
+    );
   }
 
   /** Opens the tab "Swap" at swapping or bridging. */
-  private openSwapTab(mode: 'swap' | 'bridge', preset?: { chainId: string; address: string; symbol: string }): void {
+  private openSwapTab(mode: SwapMode, preset?: { chainId: string; address: string; symbol: string }): void {
     this.swapMode = mode;
     // a preset target stays until the swap is opened another way (the bridge on the way keeps it)
     if (preset || mode === 'swap') {
@@ -1821,7 +1879,7 @@ export class AppUi {
       const open = this.engine?.rebalanceOpen();
       this.confirm(
         'Wallet aus der App entfernen?',
-        'Der Schlüssel wird von diesem Handy gelöscht und alle Positionen werden aus der App entfernt. Positionen und Guthaben auf der Chain bleiben, wie sie sind.' +
+        `Der Schlüssel wird von diesem ${this.isWeb() ? 'Gerät' : 'Handy'} gelöscht${this.solanaView.address ? ' (auch der Solana-Schlüssel)' : ''} und alle Positionen werden aus der App entfernt. Positionen und Guthaben auf der Chain bleiben, wie sie sind.` +
           (open ? ' Achtung: Gerade läuft ein Rebalance oder Compound. Was schon abgezogen ist, bleibt dann in der Wallet, bis du es selbst wieder einzahlst.' : ''),
         'Entfernen',
         async () => {
@@ -1832,6 +1890,7 @@ export class AppUi {
             this.vaultView.clear();
             this.bots.clearAll();
             this.zaps.clear();
+            this.solanaView.reloadKey();
             this.toast('Wallet entfernt.');
           } catch (error) {
             this.toast(errorText(error), true);
@@ -1995,7 +2054,8 @@ export class AppUi {
     const holdings = walletHoldings(status);
     const vaults = this.vaultView.holdings();
     const vaultUsd = this.vaultView.holdingsUsd();
-    const total = balances ? balances.totalUsd + holdings.usd + vaultUsd : undefined;
+    const solanaUsd = this.solanaView.totalUsd();
+    const total = balances ? balances.totalUsd + holdings.usd + vaultUsd + (solanaUsd ?? 0) : undefined;
     const split = h(
       'div',
       { class: 'wallet-split' },
@@ -2007,6 +2067,9 @@ export class AppUi {
         ? h('span', { class: 'split-part staked' }, h('span', { class: 'muted' }, 'davon gestaked '), h('strong', {}, money(holdings.stakedUsd)))
         : null,
       vaults.length ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Vaults '), h('strong', {}, money(vaultUsd))) : null,
+      solanaUsd !== undefined && solanaUsd > 0
+        ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Solana '), h('strong', {}, money(solanaUsd)))
+        : null,
     );
     const vaultRows = vaults.length
       ? h(

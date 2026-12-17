@@ -22,6 +22,7 @@ import { PostRpcProvider } from './platform.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { RwaMarket } from './rwa-market.ts';
 import { AppUi, errorText } from './ui.ts';
+import { unpackKeys } from './vault-secret.ts';
 import { useDelay } from '../timers.ts';
 
 /** What the Java side calls on the page. */
@@ -313,9 +314,10 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   let vaultFailed = false;
   const loadKey = (): string | undefined => {
     try {
-      const key = platform.vault.load();
+      const secret = platform.vault.load();
       vaultFailed = false;
-      return key;
+      // the vault may hold the Solana key too (vault-secret.ts); the engine only gets the EVM key
+      return secret ? unpackKeys(secret).evm || undefined : undefined;
     } catch (error) {
       vaultFailed = true;
       log.push('warnung', undefined, `Der gespeicherte Schlüssel ist gerade nicht lesbar (${errorText(error)}).`);

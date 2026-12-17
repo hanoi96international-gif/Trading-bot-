@@ -36,7 +36,8 @@ final class Logos {
             "icons.llamao.fi",
             "assets.relay.link",
             "coin-images.coingecko.com",
-            "assets.coingecko.com"));
+            "assets.coingecko.com",
+            "static.datapi.jup.ag"));
     private static final int MAX_BYTES = 400 * 1024;
     private static final int MAX_SOURCES = 3;
     /** A logo no source has is asked for again after this time. */

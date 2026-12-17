@@ -46,6 +46,9 @@ export const API_HOSTS = new Set([
   'api.dexscreener.com',
   'api.paraswap.io',
   'api.gopluslabs.io',
+  'lite-api.jup.ag',
+  'transaction-v1.raydium.io',
+  'api-v3.raydium.io',
 ]);
 const YIELDS_URL = 'https://yields.llama.fi/pools';
 

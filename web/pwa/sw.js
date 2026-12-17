@@ -15,6 +15,7 @@ const LOGO_HOSTS = new Set([
   'assets.relay.link',
   'coin-images.coingecko.com',
   'assets.coingecko.com',
+  'static.datapi.jup.ag',
 ]);
 const MAX_LOGO_BYTES = 400 * 1024;
 const LOGO_DAYS = 30;

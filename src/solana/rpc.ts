@@ -10,7 +10,8 @@ import { transactionId } from './tx.ts';
 export const SOLANA_RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
 const TIMEOUT_MS = 20_000;
 /** Answers of a node that cannot serve this call (but another may). */
-const NODE_REFUSES = /personal token|request blocked|not (?:allowed|supported|available)|method not found|disabled|rate limit|too many requests/i;
+// (api.mainnet-beta.solana.com answers "Access forbidden" to pages in a browser, the web app's requests)
+const NODE_REFUSES = /personal token|request blocked|access forbidden|not (?:allowed|supported|available)|method not found|disabled|rate limit|too many requests/i;
 
 /** The node answered with an error (not a network problem): asking another node would give the same. */
 export class SolanaRpcError extends Error {

@@ -37,6 +37,8 @@ export interface EtfViewHooks {
   refresh(): void;
   /** Opens the swap with this token as the target. */
   buy(token: RwaToken, market: RwaMarketRow): void;
+  /** Opens the tab Swap at "Solana" with this token (its mint) as the target. */
+  buySolana(token: RwaToken, mint: string): void;
   /** Opens the pool finder searching for this token. */
   showPools(token: RwaToken, market: RwaMarketRow): void;
   /** A page in the phone's browser. */
@@ -348,14 +350,29 @@ export class EtfView {
   }
 
   /** The token's liquidity on Solana (catalog): only shown, the app has no Solana wallet. */
-  private solanaLine(solana: NonNullable<RwaToken['solana']>): HTMLElement {
+  private solanaLine(token: RwaToken, solana: NonNullable<RwaToken['solana']>): HTMLElement {
     const dexes = (solana.dexes ?? []).map((dex) => dex.charAt(0).toUpperCase() + dex.slice(1));
     return h(
-      'p',
+      'div',
       { class: 'small etf-solana' },
       inlineLogo(chainLogoUrl('solana')) ?? '',
-      h('span', {}, h('strong', {}, `Solana: ${compact(solana.liquidityUsd)}`), dexes.length ? ` Liquidität (${dexes.join(', ')})` : ' Liquidität'),
-      h('span', { class: 'muted' }, ` · Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')}, nur zur Info: Die App hat kein Solana-Wallet.`),
+      h(
+        'span',
+        {},
+        h('strong', {}, `Solana: ${compact(solana.liquidityUsd)}`),
+        dexes.length ? ` Liquidität (${dexes.join(', ')})` : ' Liquidität',
+        h('span', { class: 'muted' }, ` · Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')}`),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'small-button etf-buy-solana',
+          'aria-label': `${token.symbol} auf Solana kaufen`,
+          onclick: () => this.hooks.buySolana(token, solana.address),
+        },
+        'Auf Solana kaufen',
+      ),
     );
   }
 
@@ -492,7 +509,7 @@ export class EtfView {
       token.basket ? this.basketLine(token) : null,
       token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
       h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows),
-      token.solana && token.solana.liquidityUsd > 0 ? this.solanaLine(token.solana) : null,
+      token.solana && token.solana.liquidityUsd > 0 ? this.solanaLine(token, token.solana) : null,
       best.liquidityUsd > 0
         ? this.yieldBox(token)
         : h(

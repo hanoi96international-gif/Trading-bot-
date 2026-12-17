@@ -1,0 +1,840 @@
+// Solana in the app: the card on the overview (set up with a seed phrase, a key from Phantom or a new one; balances,
+// receive, send) and the mode "Solana" of the tab Swap (best of Jupiter, Raydium and Relay). The key is kept in the
+// app's vault next to the EVM key (see vault-secret.ts); only signed transactions leave the phone.
+import { formatUnits } from 'ethers';
+import type { PostFn } from '../http.ts';
+import { RWA_TOKENS } from '../rwa-data.ts';
+import { isSolanaAddress } from '../solana/base.ts';
+import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPrivateKey, type SolanaKeypair } from '../solana/keys.ts';
+import { NATIVE_SOL, SOL_DECIMALS, USDC_MINT, USDT_MINT } from '../solana/programs.ts';
+import { SolanaRpc } from '../solana/rpc.ts';
+import { parseSeedPhrase } from '../wallet.ts';
+import { type Child, amount as amountText, h, money, shortAddress, time } from './dom.ts';
+import type { LogBuffer } from './engine.ts';
+import { icon } from './icons.ts';
+import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
+import type { Requester } from './relay.ts';
+import { SOURCE_NAMES, type SolanaSwapPlan, SolanaTrader } from './solana-swap.ts';
+import {
+  type SolanaBalances,
+  type SolanaHolding,
+  type SolanaTokenInfo,
+  SolanaTokens,
+  SolanaWallet,
+  formatSol,
+  rawAmount,
+} from './solana-wallet.ts';
+
+export const SOLSCAN = 'https://solscan.io';
+const BALANCES_MAX_AGE_MS = 60_000;
+/** A plan older than this is asked for again before it is sent. */
+const PLAN_MAX_AGE_MS = 30_000;
+/** SOL that "Max" leaves for fees and new token accounts. */
+const SOL_RESERVE = 10_000_000n;
+const SLIPPAGES = [10, 50, 100, 300];
+
+export interface SolanaViewHooks {
+  requester: Requester | undefined;
+  post: PostFn;
+  /** The Solana key from the vault (Phantom's format) or undefined. */
+  loadSecret(): string | undefined;
+  /** Stores (undefined: removes) the Solana key in the vault next to the EVM key; throws if that fails. */
+  saveSecret(secret: string | undefined): void;
+  toast(text: string, error?: boolean): void;
+  openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void): void;
+  /** Fingerprint or PIN, one trade at a time, each step as a message. */
+  runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void>;
+  authenticate(title: string): Promise<boolean>;
+  /** Blocks screenshots while a key is on the screen. */
+  setSecure(secure: boolean): void;
+  copyText(text: string): void;
+  openUrl(url: string): void;
+  qr(text: string): Element;
+  secretField(rows: number, placeholder: string, label: string): HTMLTextAreaElement;
+  /** Opens the tab Swap at "Solana", with a token to buy. */
+  openSwap(preset?: { mint: string; symbol: string }): void;
+  openBridge(): void;
+  /** Draw the page again. */
+  changed(): void;
+  log: LogBuffer;
+  errorText(error: unknown): string;
+}
+
+interface Choice {
+  mint: string;
+  symbol: string;
+  name?: string;
+  logoUrl?: string;
+  verified: boolean;
+}
+
+/** Tokens to buy without a search: SOL, the dollar stablecoins and the ETF tokens with a pool on Solana. */
+function baseChoices(): Choice[] {
+  const out: Choice[] = [
+    { mint: NATIVE_SOL, symbol: 'SOL', name: 'Solana', verified: true },
+    { mint: USDC_MINT, symbol: 'USDC', name: 'USD Coin', verified: true },
+    { mint: USDT_MINT, symbol: 'USDT', name: 'Tether', verified: true },
+  ];
+  const etfs = RWA_TOKENS.filter((token) => token.solana && token.solana.liquidityUsd >= 1_000).sort(
+    (a, b) => b.solana!.liquidityUsd - a.solana!.liquidityUsd,
+  );
+  for (const token of etfs) out.push({ mint: token.solana!.address, symbol: token.symbol, name: token.name, verified: true });
+  return out;
+}
+
+function solanaAvatar(symbol: string, logoUrl?: string): HTMLElement {
+  const avatar = tokenAvatar(symbol, undefined, undefined, logoUrl, false);
+  const badge = chainLogoUrl('solana');
+  if (badge) {
+    const img = document.createElement('img');
+    img.className = 'chain-badge';
+    img.alt = '';
+    img.src = badge;
+    avatar.appendChild(img);
+  }
+  return avatar;
+}
+
+function units(raw: bigint, decimals: number): string {
+  return amountText(Number(formatUnits(raw, decimals)));
+}
+
+export class SolanaView {
+  /** Goes up with every change, part of the page's signature. */
+  version = 0;
+  private readonly rpc: SolanaRpc;
+  private readonly tokens: SolanaTokens;
+  private wallet?: SolanaWallet;
+  private trader?: SolanaTrader;
+  private keyError = '';
+  private balances?: SolanaBalances;
+  private loading = false;
+  private loadError = '';
+  private readonly form = { from: NATIVE_SOL, to: USDC_MINT, amount: '', slippageBps: 50 };
+  private plan?: SolanaSwapPlan;
+  private quoting = false;
+  private swapMessage = '';
+  private search = '';
+  private searching = false;
+  private found: Choice[] = [];
+  /** A token chosen in a search or from the ETF tab (kept in the list of targets). */
+  private extra?: Choice;
+  private swapElement?: { key: string; element: HTMLElement };
+
+  constructor(private readonly hooks: SolanaViewHooks) {
+    this.rpc = new SolanaRpc(hooks.post);
+    this.tokens = new SolanaTokens(hooks.requester);
+    this.reloadKey();
+  }
+
+  private bump(): void {
+    this.version++;
+    this.hooks.changed();
+  }
+
+  /** Reads the key from the vault again (after setting up or removing it). */
+  reloadKey(): void {
+    this.keyError = '';
+    let secret: string | undefined;
+    try {
+      secret = this.hooks.loadSecret();
+    } catch (error) {
+      this.keyError = `Der gespeicherte Solana-Schlüssel ist gerade nicht lesbar (${this.hooks.errorText(error)}).`;
+    }
+    const old = this.wallet?.address;
+    if (!secret) {
+      this.wallet = undefined;
+      this.trader = undefined;
+    } else {
+      try {
+        const pair = solanaFromPrivateKey(secret);
+        if (pair.address !== old) {
+          this.wallet = new SolanaWallet(this.rpc, this.tokens, pair);
+          this.trader = new SolanaTrader(this.wallet, this.hooks.requester);
+        }
+      } catch (error) {
+        this.wallet = undefined;
+        this.trader = undefined;
+        this.keyError = `Der gespeicherte Solana-Schlüssel ist ungültig (${this.hooks.errorText(error)}).`;
+      }
+    }
+    if (this.wallet?.address !== old) {
+      this.balances = undefined;
+      this.plan = undefined;
+    }
+  }
+
+  get address(): string | undefined {
+    return this.wallet?.address;
+  }
+
+  /** Dollar value of the Solana wallet (undefined: no wallet or not read yet). */
+  totalUsd(): number | undefined {
+    return this.wallet ? this.balances?.totalUsd : undefined;
+  }
+
+  holdings(): SolanaHolding[] {
+    return this.balances?.holdings ?? [];
+  }
+
+  /** Reads the balances if they are older than `maxAgeMs`. */
+  refresh(maxAgeMs = BALANCES_MAX_AGE_MS): void {
+    const wallet = this.wallet;
+    if (!wallet || this.loading) return;
+    if (this.balances && Date.now() - this.balances.updatedAt < maxAgeMs) return;
+    this.loading = true;
+    wallet
+      .balances()
+      .then((balances) => {
+        if (this.wallet === wallet) {
+          this.balances = balances;
+          this.loadError = '';
+        }
+      })
+      .catch((error: unknown) => {
+        this.loadError = this.hooks.errorText(error);
+      })
+      .finally(() => {
+        this.loading = false;
+        this.bump();
+      });
+  }
+
+  signature(): unknown[] {
+    return [this.version, this.wallet?.address, this.balances?.updatedAt, this.loading];
+  }
+
+  // ------------------------------------------------------------------ overview card
+
+  card(): HTMLElement {
+    if (!this.wallet) {
+      return h(
+        'section',
+        { class: 'card solana-card solana-empty' },
+        h('div', { class: 'wallet-head' }, h('span', { class: 'label logo-line' }, inlineLogo(chainLogoUrl('solana')) ?? '', 'Solana')),
+        this.keyError ? h('p', { class: 'small warning' }, this.keyError) : null,
+        h(
+          'p',
+          { class: 'small muted' },
+          'Eine Solana-Wallet in der App: SOL und Token wie die xStocks (QQQx, SPYx, GLDx) halten, senden und über Jupiter, Raydium oder Relay tauschen, per Bridge zwischen Solana und den EVM-Chains wechseln.',
+        ),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.setupDialog() }, 'Solana-Wallet einrichten'),
+      );
+    }
+    setTimeout(() => this.refresh(), 0);
+    const address = this.wallet.address;
+    const balances = this.balances;
+    const quick = (name: Parameters<typeof icon>[0], label: string, onclick: () => void) =>
+      h('button', { type: 'button', class: 'quick', onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
+    const rows = h('ul', { class: 'wallet-tokens solana-tokens' });
+    for (const holding of balances?.holdings ?? []) {
+      if (holding.mint !== NATIVE_SOL && holding.amount === 0n) continue;
+      rows.appendChild(
+        h(
+          'li',
+          { class: 'wallet-token solana-token', 'data-key': holding.mint },
+          solanaAvatar(holding.symbol, holding.logoUrl),
+          h(
+            'span',
+            { class: 'wallet-symbol' },
+            h('strong', {}, holding.symbol),
+            h('span', { class: 'small muted' }, holding.verified ? 'Solana' : 'Solana · nicht geprüft'),
+          ),
+          h(
+            'span',
+            { class: 'wallet-values' },
+            h('span', { class: 'wallet-usd' }, holding.usd === undefined ? '–' : money(holding.usd)),
+            h('span', { class: 'wallet-amount small muted' }, amountText(holding.uiAmount)),
+          ),
+        ),
+      );
+    }
+    const state = this.loading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : '';
+    return h(
+      'section',
+      { class: 'card solana-card' },
+      h('div', { class: 'wallet-head' }, h('span', { class: 'label logo-line' }, inlineLogo(chainLogoUrl('solana')) ?? '', 'Solana'), h('span', { class: 'small muted' }, state)),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'address-pill solana-address',
+          'aria-label': 'Solana-Adresse kopieren',
+          onclick: () => {
+            this.hooks.copyText(address);
+            this.hooks.toast('Solana-Adresse kopiert.');
+          },
+        },
+        icon('copy'),
+        shortAddress(address),
+      ),
+      h('div', { class: 'wallet-total solana-total' }, balances ? money(balances.totalUsd) : '…'),
+      h(
+        'div',
+        { class: 'quick-actions' },
+        quick('down', 'Empfangen', () => this.receiveDialog()),
+        quick('up', 'Senden', () => this.sendDialog()),
+        quick('swap', 'Tauschen', () => this.hooks.openSwap()),
+        quick('bridge', 'Bridge', () => this.hooks.openBridge()),
+      ),
+      this.loadError ? h('p', { class: 'small warning' }, `Solana nicht erreichbar: ${this.loadError}`) : null,
+      rows,
+      h(
+        'details',
+        { class: 'solana-more' },
+        h('summary', {}, 'Mehr'),
+        h(
+          'div',
+          { class: 'row' },
+          h('button', { type: 'button', class: 'secondary', onclick: () => this.hooks.openUrl(`${SOLSCAN}/account/${address}`) }, 'Auf Solscan'),
+          h('button', { type: 'button', class: 'secondary', onclick: () => void this.exportDialog() }, 'Schlüssel anzeigen'),
+          h('button', { type: 'button', class: 'secondary danger', onclick: () => void this.removeDialog() }, 'Solana-Wallet entfernen'),
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ dialogs
+
+  private setupDialog(): void {
+    type Mode = 'seed' | 'key' | 'new';
+    let mode: Mode = 'seed';
+    let fresh: SolanaKeypair | undefined;
+    const message = h('p', { class: 'error', role: 'alert' });
+    const seedInput = this.hooks.secretField(4, '12 oder 24 Wörter, durch Leerzeichen getrennt', 'Seed-Phrase');
+    const index = h('input', { type: 'number', min: '1', max: '100', value: '1', 'aria-label': 'Konto Nr.', inputmode: 'numeric' });
+    const preview = h('p', { class: 'small mono solana-preview' });
+    const keyInput = this.hooks.secretField(3, 'Privater Schlüssel aus Phantom oder Solflare (Base58)', 'Solana-Schlüssel');
+    const freshLine = h('p', { class: 'small mono solana-preview' });
+    const panes: Record<Mode, HTMLElement> = {
+      seed: h(
+        'div',
+        {},
+        seedInput,
+        h('label', { class: 'field' }, h('span', {}, 'Konto Nr. (wie in Phantom: Konto 1, 2, …)'), index),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary',
+            onclick: () => {
+              message.textContent = '';
+              try {
+                preview.textContent = solanaFromMnemonic(parseSeedPhrase(seedInput.value), Number(index.value) - 1).address;
+              } catch (error) {
+                message.textContent = this.hooks.errorText(error);
+              }
+            },
+          },
+          'Adresse anzeigen',
+        ),
+        preview,
+        h('p', { class: 'small muted' }, 'Dieselben Wörter wie bei MetaMask oder Phantom: Die App leitet das Solana-Konto so ab wie Phantom (m/44′/501′/n′/0′). Die Wörter werden nicht gespeichert, nur der Schlüssel des Kontos.'),
+      ),
+      key: h('div', { class: 'hidden' }, keyInput, h('p', { class: 'small muted' }, 'Phantom: Einstellungen → Konto → Privaten Schlüssel anzeigen. Auch das Format von solana-keygen (Liste aus 64 Zahlen) geht.')),
+      new: h('div', { class: 'hidden' }, freshLine, h('p', { class: 'small muted' }, 'Eine neue, leere Wallet. Sichere danach den Schlüssel (Solana-Karte → Mehr → Schlüssel anzeigen), sonst ist das Geld weg, wenn das Handy verloren geht.')),
+    };
+    const tabs = (['seed', 'key', 'new'] as Mode[]).map((id) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: id === mode ? 'tab active' : 'tab',
+          onclick: () => {
+            mode = id;
+            message.textContent = '';
+            if (id === 'new' && !fresh) {
+              fresh = newSolanaKeypair();
+              freshLine.textContent = fresh.address;
+            }
+            tabs.forEach((tab, i) => tab.classList.toggle('active', (['seed', 'key', 'new'] as Mode[])[i] === id));
+            for (const [name, pane] of Object.entries(panes)) pane.classList.toggle('hidden', name !== id);
+          },
+        },
+        id === 'seed' ? 'Seed-Phrase' : id === 'key' ? 'Schlüssel' : 'Neu',
+      ),
+    );
+    this.hooks.setSecure(true);
+    this.hooks.openDialog(
+      'Solana-Wallet einrichten',
+      [h('div', { class: 'tabs' }, ...tabs), panes.seed, panes.key, panes.new, message],
+      'Speichern',
+      () => {
+        message.textContent = '';
+        let pair: SolanaKeypair;
+        try {
+          if (mode === 'seed') pair = solanaFromMnemonic(parseSeedPhrase(seedInput.value), Number(index.value) - 1);
+          else if (mode === 'key') pair = solanaFromPrivateKey(keyInput.value);
+          else pair = fresh ?? newSolanaKeypair();
+          this.hooks.saveSecret(exportPrivateKey(pair));
+        } catch (error) {
+          message.textContent = this.hooks.errorText(error);
+          return false;
+        }
+        seedInput.value = '';
+        keyInput.value = '';
+        this.reloadKey();
+        this.hooks.log.push('info', undefined, `Solana-Wallet ${pair.address} eingerichtet.`);
+        this.hooks.toast(`Solana-Wallet ${shortAddress(pair.address)} gespeichert.`);
+        this.bump();
+        return true;
+      },
+      () => this.hooks.setSecure(false),
+    );
+  }
+
+  private receiveDialog(): void {
+    const address = this.wallet?.address;
+    if (!address) return;
+    this.hooks.openDialog(
+      'Empfangen auf Solana',
+      [
+        h('div', { class: 'qr' }, this.hooks.qr(address)),
+        h('p', { class: 'mono center address-groups' }, address),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Nur für Solana: SOL und Solana-Token (SPL). Von Base, Ethereum oder einer anderen EVM-Chain kommt Geld nur über eine Bridge hierher (Swap → Bridge, Ziel Solana).',
+        ),
+      ],
+      'Adresse kopieren',
+      () => {
+        this.hooks.copyText(address);
+        this.hooks.toast('Solana-Adresse kopiert.');
+        return true;
+      },
+    );
+  }
+
+  private sendDialog(): void {
+    const wallet = this.wallet;
+    if (!wallet) return;
+    const holdings = (this.balances?.holdings ?? []).filter((holding) => holding.amount > 0n);
+    if (!holdings.length) {
+      this.hooks.toast(this.balances ? 'Kein Guthaben auf Solana.' : 'Guthaben wird noch gelesen …', true);
+      this.refresh(0);
+      return;
+    }
+    const select = h('select', { 'aria-label': 'Token' }, ...holdings.map((holding, i) => h('option', { value: String(i) }, `${holding.symbol} (${amountText(holding.uiAmount)})`)));
+    const to = h('input', { type: 'text', placeholder: 'Solana-Adresse des Empfängers', 'aria-label': 'Empfänger', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
+    const value = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off' });
+    const message = h('p', { class: 'error', role: 'alert' });
+    const max = h('button', {
+      type: 'button',
+      class: 'link small',
+      onclick: () => {
+        const holding = holdings[Number(select.value)];
+        if (holding.mint === NATIVE_SOL) {
+          const rest = holding.amount > SOL_RESERVE ? holding.amount - SOL_RESERVE : 0n;
+          value.value = formatUnits(rest, SOL_DECIMALS).replace('.', ',');
+        } else {
+          value.value = String(holding.uiAmount).replace('.', ',');
+        }
+      },
+    }, 'Max');
+    this.hooks.openDialog(
+      'Senden auf Solana',
+      [
+        h('label', { class: 'field' }, h('span', {}, 'Token'), select),
+        h('label', { class: 'field' }, h('span', {}, 'An'), to),
+        h('label', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row' }, value, max)),
+        message,
+      ],
+      'Weiter',
+      () => {
+        const holding = holdings[Number(select.value)];
+        message.textContent = 'Prüfe …';
+        wallet
+          .prepareSend({ mint: holding.mint, to: to.value, amount: value.value })
+          .then((plan) => {
+            const lines: Child[] = [
+              h('p', {}, h('strong', {}, `${amountText(plan.uiAmount)} ${plan.symbol}`), plan.usd !== undefined ? ` (≈ ${money(plan.usd)})` : ''),
+              h('p', { class: 'small mono' }, `an ${plan.to}`),
+              h('p', { class: 'small muted' }, `Gebühr ${formatSol(plan.costLamports)} SOL${plan.createsAccount ? ' (davon ≈ 0,002 SOL für das Token-Konto des Empfängers)' : ''}`),
+              plan.offCurve ? h('p', { class: 'small warning' }, 'Diese Adresse ist keine normale Wallet, sondern eine Programmadresse (z. B. ein Multisig-Tresor). Sende nur, wenn du sicher bist.') : null,
+            ];
+            this.hooks.openDialog('Senden bestätigen', lines, 'Senden', () => {
+              void this.hooks.runTrade('Senden auf Solana', async (progress) => {
+                const signature = await wallet.send(plan, progress);
+                this.hooks.log.push('meldung', undefined, `Solana: ${amountText(plan.uiAmount)} ${plan.symbol} an ${plan.to} gesendet: ${SOLSCAN}/tx/${signature}`);
+                this.hooks.toast(`Gesendet: ${amountText(plan.uiAmount)} ${plan.symbol}.`);
+                this.balances = undefined;
+                this.refresh(0);
+              });
+              return true;
+            });
+          })
+          .catch((error: unknown) => {
+            message.textContent = this.hooks.errorText(error);
+          });
+        return false;
+      },
+    );
+  }
+
+  private async exportDialog(): Promise<void> {
+    if (!(await this.hooks.authenticate('Solana-Schlüssel anzeigen'))) return;
+    let secret: string | undefined;
+    try {
+      secret = this.hooks.loadSecret();
+    } catch (error) {
+      this.hooks.toast(this.hooks.errorText(error), true);
+      return;
+    }
+    if (!secret) return;
+    const field = h('textarea', { rows: 3, class: 'secret mono', 'aria-label': 'Solana-Schlüssel' });
+    field.readOnly = true;
+    field.value = secret;
+    this.hooks.setSecure(true);
+    this.hooks.openDialog(
+      'Solana-Schlüssel',
+      [
+        h('p', { class: 'small warning' }, 'Wer diesen Schlüssel hat, hat das Geld. Nie weitergeben, nicht als Foto speichern.'),
+        field,
+        h('p', { class: 'small muted' }, 'In Phantom oder Solflare: Konto hinzufügen → Privaten Schlüssel importieren.'),
+      ],
+      'Kopieren',
+      () => {
+        this.hooks.copyText(secret!);
+        this.hooks.toast('Schlüssel kopiert. Lösche ihn danach aus der Zwischenablage.');
+        return true;
+      },
+      () => {
+        field.value = '';
+        this.hooks.setSecure(false);
+      },
+    );
+  }
+
+  private async removeDialog(): Promise<void> {
+    const address = this.wallet?.address;
+    if (!address) return;
+    this.hooks.openDialog(
+      'Solana-Wallet entfernen?',
+      [
+        h('p', {}, `Die App vergisst den Schlüssel von ${shortAddress(address)}.`),
+        h('p', { class: 'small warning' }, 'Das Geld bleibt auf der Adresse. Ohne gesicherten Schlüssel oder Seed-Phrase kommst du danach nicht mehr heran.'),
+      ],
+      'Entfernen',
+      () => {
+        void this.hooks.authenticate('Solana-Wallet entfernen').then((ok) => {
+          if (!ok) return;
+          try {
+            this.hooks.saveSecret(undefined);
+          } catch (error) {
+            this.hooks.toast(this.hooks.errorText(error), true);
+            return;
+          }
+          this.reloadKey();
+          this.hooks.log.push('info', undefined, `Solana-Wallet ${address} entfernt.`);
+          this.hooks.toast('Solana-Wallet entfernt.');
+          this.bump();
+        });
+        return true;
+      },
+    );
+  }
+
+  // ------------------------------------------------------------------ swap
+
+  /** Opens the swap form with a token to buy (ETF tab, "Auf Solana kaufen"). */
+  preset(target: { mint: string; symbol: string }): void {
+    this.extra = { mint: target.mint, symbol: target.symbol, verified: true };
+    this.form.to = target.mint;
+    if (this.form.from === target.mint) this.form.from = NATIVE_SOL;
+    this.plan = undefined;
+    this.swapMessage = '';
+  }
+
+  private choices(): Choice[] {
+    const out = new Map<string, Choice>();
+    for (const choice of baseChoices()) out.set(choice.mint, choice);
+    for (const holding of this.balances?.holdings ?? []) {
+      if (!out.has(holding.mint)) out.set(holding.mint, { mint: holding.mint, symbol: holding.symbol, name: holding.name, logoUrl: holding.logoUrl, verified: holding.verified });
+    }
+    if (this.extra && !out.has(this.extra.mint)) out.set(this.extra.mint, this.extra);
+    return [...out.values()];
+  }
+
+  private changed(): void {
+    this.plan = undefined;
+    this.swapMessage = '';
+  }
+
+  /** The swap form, kept while nothing in it changed (a redraw of the page would else take the focus while typing). */
+  swapCard(): HTMLElement {
+    this.refresh();
+    const key = this.signature().join('|');
+    if (this.swapElement?.key !== key) this.swapElement = { key, element: this.buildSwapCard() };
+    return this.swapElement.element;
+  }
+
+  private buildSwapCard(): HTMLElement {
+    if (!this.wallet || !this.trader) {
+      return h(
+        'section',
+        { class: 'card swap-card solana-swap' },
+        h('p', {}, 'Tauschen auf Solana braucht eine Solana-Wallet in der App.'),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.setupDialog() }, 'Solana-Wallet einrichten'),
+      );
+    }
+    const holdings = (this.balances?.holdings ?? []).filter((holding) => holding.amount > 0n || holding.mint === NATIVE_SOL);
+    const from = holdings.find((holding) => holding.mint === this.form.from) ?? holdings[0];
+    if (from && from.mint !== this.form.from) this.form.from = from.mint;
+    const fromSelect = h(
+      'select',
+      { 'aria-label': 'Von' },
+      ...holdings.map((holding) => h('option', { value: holding.mint, selected: holding.mint === this.form.from }, `${holding.symbol} (${amountText(holding.uiAmount)})`)),
+    );
+    fromSelect.addEventListener('change', () => {
+      this.form.from = fromSelect.value;
+      this.changed();
+      this.bump();
+    });
+    const choices = this.choices().filter((choice) => choice.mint !== this.form.from);
+    if (!choices.some((choice) => choice.mint === this.form.to)) this.form.to = choices[0]?.mint ?? USDC_MINT;
+    const toSelect = h(
+      'select',
+      { 'aria-label': 'Zu' },
+      ...choices.map((choice) =>
+        h('option', { value: choice.mint, selected: choice.mint === this.form.to }, `${choice.symbol}${choice.name && choice.name !== choice.symbol ? ` · ${choice.name}` : ''}${choice.verified ? '' : ' (nicht geprüft)'}`),
+      ),
+    );
+    toSelect.addEventListener('change', () => {
+      this.form.to = toSelect.value;
+      this.changed();
+      this.bump();
+    });
+    const amountInput = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off', value: this.form.amount });
+    const planHolder = h('div', { class: 'solana-plan-holder' }, this.planBox());
+    amountInput.addEventListener('input', () => {
+      this.form.amount = amountInput.value;
+      // an offer for another amount must not stay on the screen
+      if (this.plan) {
+        this.plan = undefined;
+        planHolder.replaceChildren();
+      }
+    });
+    const max = h(
+      'button',
+      {
+        type: 'button',
+        class: 'link small',
+        onclick: () => {
+          if (!from) return;
+          if (from.mint === NATIVE_SOL) {
+            const rest = from.amount > SOL_RESERVE ? from.amount - SOL_RESERVE : 0n;
+            this.form.amount = formatUnits(rest, SOL_DECIMALS).replace('.', ',');
+          } else {
+            this.form.amount = String(from.uiAmount).replace('.', ',');
+          }
+          this.changed();
+          this.bump();
+        },
+      },
+      'Max',
+    );
+    const slippage = h(
+      'select',
+      { 'aria-label': 'Höchste Slippage' },
+      ...SLIPPAGES.map((bps) => h('option', { value: String(bps), selected: bps === this.form.slippageBps }, `${(bps / 100).toLocaleString('de-DE')} %`)),
+    );
+    slippage.addEventListener('change', () => {
+      this.form.slippageBps = Number(slippage.value);
+      this.changed();
+      this.bump();
+    });
+    const searchInput = h('input', { type: 'search', placeholder: 'Token suchen (Name, Symbol, Adresse)', 'aria-label': 'Solana-Token suchen', value: this.search });
+    searchInput.addEventListener('input', () => {
+      this.search = searchInput.value;
+    });
+    searchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') this.runSearch();
+    });
+    return h(
+      'section',
+      { class: 'card swap-card solana-swap' },
+      h('p', { class: 'small muted logo-line' }, inlineLogo(chainLogoUrl('solana')) ?? '', `Solana · ${shortAddress(this.wallet.address)}`),
+      h('label', { class: 'field' }, h('span', {}, 'Von'), fromSelect),
+      h('label', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row' }, amountInput, max)),
+      h('label', { class: 'field' }, h('span', {}, 'Zu'), toSelect),
+      h(
+        'details',
+        { class: 'solana-search' },
+        h('summary', {}, 'Anderen Token suchen'),
+        h('div', { class: 'row' }, searchInput, h('button', { type: 'button', class: 'secondary', disabled: this.searching, onclick: () => this.runSearch() }, this.searching ? 'sucht …' : 'Suchen')),
+        this.found.length
+          ? h(
+              'ul',
+              { class: 'solana-found' },
+              ...this.found.slice(0, 12).map((choice) =>
+                h(
+                  'li',
+                  {},
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'link',
+                      onclick: () => {
+                        this.extra = choice;
+                        this.form.to = choice.mint;
+                        this.changed();
+                        this.bump();
+                      },
+                    },
+                    solanaAvatar(choice.symbol, choice.logoUrl),
+                    ` ${choice.symbol}`,
+                    h('span', { class: 'small muted' }, ` ${choice.name ?? ''} · ${shortAddress(choice.mint)}${choice.verified ? '' : ' · nicht geprüft'}`),
+                  ),
+                ),
+              ),
+            )
+          : null,
+      ),
+      h('label', { class: 'field' }, h('span', {}, 'Höchste Slippage'), slippage),
+      h(
+        'button',
+        { type: 'button', class: 'primary wide', disabled: this.quoting, onclick: () => this.getQuote() },
+        this.quoting ? 'Frage Jupiter, Raydium und Relay …' : 'Angebote holen',
+      ),
+      this.swapMessage ? h('p', { class: 'small warning', role: 'alert' }, this.swapMessage) : null,
+      planHolder,
+    );
+  }
+
+  private runSearch(): void {
+    const term = this.search.trim();
+    if (!term || this.searching) return;
+    this.searching = true;
+    this.bump();
+    const known = isSolanaAddress(term) ? [term] : undefined;
+    const ask = known ? this.tokens.info(known).then((map) => [...map.values()]) : this.tokens.search(term);
+    ask
+      .then((infos: SolanaTokenInfo[]) => {
+        this.found = infos.map((info) => ({ mint: info.mint, symbol: info.symbol, name: info.name, logoUrl: info.logoUrl, verified: info.verified }));
+        if (!this.found.length) this.swapMessage = 'Nichts gefunden.';
+      })
+      .catch((error: unknown) => {
+        this.swapMessage = this.hooks.errorText(error);
+      })
+      .finally(() => {
+        this.searching = false;
+        this.bump();
+      });
+  }
+
+  private getQuote(): void {
+    const trader = this.trader;
+    const holding = this.balances?.holdings.find((entry) => entry.mint === this.form.from);
+    if (!trader || this.quoting) return;
+    if (!holding) {
+      this.swapMessage = 'Guthaben wird noch gelesen …';
+      this.refresh(0);
+      this.bump();
+      return;
+    }
+    let raw: bigint;
+    try {
+      raw = rawAmount(this.form.amount, holding);
+    } catch (error) {
+      this.swapMessage = this.hooks.errorText(error);
+      this.bump();
+      return;
+    }
+    this.quoting = true;
+    this.swapMessage = '';
+    this.plan = undefined;
+    this.bump();
+    trader
+      .prepare(holding, this.form.to, raw, this.form.slippageBps)
+      .then((plan) => {
+        this.plan = plan;
+      })
+      .catch((error: unknown) => {
+        this.swapMessage = this.hooks.errorText(error);
+      })
+      .finally(() => {
+        this.quoting = false;
+        this.bump();
+      });
+  }
+
+  private planBox(): HTMLElement | null {
+    const plan = this.plan;
+    if (!plan) return null;
+    const best = plan.quotes[0];
+    const out = plan.output;
+    const usdOut = out.usdPrice !== undefined ? Number(formatUnits(best.outAmount, out.decimals)) * out.usdPrice : undefined;
+    const choice = this.choices().find((entry) => entry.mint === out.mint);
+    return h(
+      'div',
+      { class: 'solana-plan' },
+      h(
+        'p',
+        { class: 'swap-out' },
+        'Du bekommst ',
+        h('strong', {}, `${units(best.outAmount, out.decimals)} ${out.symbol}`),
+        usdOut !== undefined ? h('span', { class: 'small muted' }, ` ≈ ${money(usdOut)}`) : null,
+      ),
+      h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
+      best.priceImpactPct !== undefined && best.priceImpactPct > 1
+        ? h('p', { class: 'small warning' }, `Preiswirkung ${best.priceImpactPct.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %: der Pool ist für diesen Betrag dünn.`)
+        : null,
+      choice && !choice.verified ? h('p', { class: 'small warning' }, 'Jupiter hat diesen Token nicht geprüft. Es gibt viele Fälschungen mit echten Namen: Adresse prüfen.') : null,
+      h(
+        'table',
+        { class: 'swap-quotes solana-quotes' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Weg'), h('th', {}, out.symbol))),
+        h(
+          'tbody',
+          {},
+          ...plan.quotes.map((quote, i) =>
+            h('tr', { class: i === 0 ? 'swap-quote best' : 'swap-quote' }, h('td', {}, i === 0 ? icon('check') : '', ` ${SOURCE_NAMES[quote.source]}`), h('td', {}, units(quote.outAmount, out.decimals))),
+          ),
+          ...plan.failed.map((failure) => h('tr', { class: 'swap-quote failed' }, h('td', {}, SOURCE_NAMES[failure.source]), h('td', { class: 'small muted' }, failure.reason))),
+        ),
+      ),
+      h('button', { type: 'button', class: 'primary wide', onclick: () => this.confirmSwap() }, `Tauschen über ${SOURCE_NAMES[best.source]}`),
+    );
+  }
+
+  private confirmSwap(): void {
+    const plan = this.plan;
+    const trader = this.trader;
+    if (!plan || !trader) return;
+    if (Date.now() - plan.at > PLAN_MAX_AGE_MS) {
+      this.hooks.toast('Das Angebot ist älter als 30 s: neu berechnet.');
+      this.getQuote();
+      return;
+    }
+    const best = plan.quotes[0];
+    const out = plan.output;
+    this.hooks.openDialog(
+      'Tauschen auf Solana',
+      [
+        h('p', {}, `${units(plan.input.amount, plan.input.decimals)} ${plan.input.symbol}${plan.input.usd !== undefined ? ` (≈ ${money(plan.input.usd)})` : ''}`),
+        h('p', {}, '→ ', h('strong', {}, `${units(best.outAmount, out.decimals)} ${out.symbol}`), ` (mindestens ${units(best.minOut, out.decimals)})`),
+        h('p', { class: 'small muted' }, `Über ${SOURCE_NAMES[best.source]}. Vor dem Senden simuliert die App die Transaktion auf der Chain und prüft, dass nicht mehr abgeht und mindestens das Minimum ankommt. Gebühr meist unter 0,001 SOL; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.`),
+      ],
+      'Tauschen',
+      () => {
+        void this.hooks.runTrade('Tauschen auf Solana', async (progress) => {
+          const result = await trader.swap(plan, progress);
+          const got = `${units(result.received, out.decimals)} ${out.symbol}`;
+          this.hooks.log.push(
+            'meldung',
+            undefined,
+            `Solana: ${units(plan.input.amount, plan.input.decimals)} ${plan.input.symbol} → ${got} über ${SOURCE_NAMES[result.source]}: ${SOLSCAN}/tx/${result.signature}`,
+          );
+          this.hooks.toast(`Getauscht über ${SOURCE_NAMES[result.source]}: ${got}.`);
+          this.plan = undefined;
+          this.form.amount = '';
+          this.balances = undefined;
+          this.refresh(0);
+        });
+        return true;
+      },
+    );
+  }
+}

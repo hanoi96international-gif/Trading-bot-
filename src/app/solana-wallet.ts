@@ -2,7 +2,7 @@
 // prices from Jupiter, sending SOL and tokens. The key stays in this object; nothing leaves the phone but the signed
 // transaction.
 import { formatUnits, parseUnits } from 'ethers';
-import { isOnCurve, publicKeyBytes } from '../solana/base.ts';
+import { isOnCurve, isSolanaAddress, publicKeyBytes } from '../solana/base.ts';
 import { SolanaGuardError, checkMessage, checkSimulation, messageFee } from '../solana/guard.ts';
 import type { SolanaKeypair } from '../solana/keys.ts';
 import {
@@ -22,7 +22,7 @@ import {
   transferChecked,
   transferSol,
 } from '../solana/programs.ts';
-import { type SolanaRpc, sendAndConfirm } from '../solana/rpc.ts';
+import { type SolanaRpc, type TokenHolding, sendAndConfirm } from '../solana/rpc.ts';
 import { type Instruction, compileLegacyMessage, parseMessage, parseTransaction, signTransaction, unsignedTransaction } from '../solana/tx.ts';
 import type { Requester } from './relay.ts';
 
@@ -116,6 +116,27 @@ export function parseJupiterTokens(json: unknown): SolanaTokenInfo[] {
   return out;
 }
 
+/** Token accounts in Jupiter's answer of /ultra/v1/holdings (only those of the two token programs). */
+export function parseJupiterHoldings(json: unknown): TokenHolding[] {
+  const tokens = (json as { tokens?: unknown } | null)?.tokens;
+  if (!tokens || typeof tokens !== 'object') throw new SolanaWalletError('Unerwartete Antwort von Jupiter (Guthaben).');
+  const out: TokenHolding[] = [];
+  for (const [mint, list] of Object.entries(tokens as Record<string, unknown>)) {
+    if (!isSolanaAddress(mint) || !Array.isArray(list)) continue;
+    for (const entry of list as Record<string, unknown>[]) {
+      const program = entry.programId;
+      if (program !== TOKEN_PROGRAM && program !== TOKEN_2022_PROGRAM) continue;
+      if (typeof entry.account !== 'string' || !isSolanaAddress(entry.account)) continue;
+      if (typeof entry.amount !== 'string' || !/^\d+$/.test(entry.amount)) continue;
+      const decimals = Number(entry.decimals);
+      if (!Number.isInteger(decimals) || decimals < 0 || decimals > 30) continue;
+      const ui = typeof entry.uiAmountString === 'string' ? entry.uiAmountString : String(entry.uiAmount ?? '0');
+      out.push({ account: entry.account, mint, program, amount: BigInt(entry.amount), decimals, uiAmount: ui });
+    }
+  }
+  return out;
+}
+
 /** Names, logos and prices of Solana tokens from Jupiter (keyless), cached a few minutes. */
 export class SolanaTokens {
   private readonly cache = new Map<string, { at: number; info: SolanaTokenInfo | null }>();
@@ -124,6 +145,15 @@ export class SolanaTokens {
 
   get available(): boolean {
     return this.requester !== undefined;
+  }
+
+  /**
+   * The token accounts of a wallet from Jupiter: the way when no RPC node serves getTokenAccountsByOwner (publicnode
+   * wants a token for it, the official node refuses requests from a browser).
+   */
+  async holdings(owner: string): Promise<TokenHolding[]> {
+    const json = (await this.get(`/ultra/v1/holdings/${owner}`)) as { tokens?: Record<string, unknown> };
+    return parseJupiterHoldings(json);
   }
 
   private async get(path: string): Promise<unknown> {
@@ -206,7 +236,13 @@ export class SolanaWallet {
   }
 
   async balances(): Promise<SolanaBalances> {
-    const [lamports, accounts] = await Promise.all([this.rpc.balance(this.address), this.rpc.tokenHoldings(this.address)]);
+    const [lamports, accounts] = await Promise.all([
+      this.rpc.balance(this.address),
+      this.rpc.tokenHoldings(this.address).catch((error: unknown) =>
+        // no node serves the token accounts: Jupiter's list (the amounts are checked again by the simulation of a send)
+        this.tokens.available ? this.tokens.holdings(this.address) : Promise.reject(error),
+      ),
+    ]);
     const byMint = new Map<string, SolanaHolding>();
     for (const account of accounts) {
       const held = byMint.get(account.mint);
