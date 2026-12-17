@@ -41,16 +41,16 @@ const base = (overrides: Partial<YieldPool>): YieldPool => ({
 test('tokens and categories of a symbol', () => {
   assert.deepEqual(tokensOf('cbBTC-USDC'), ['cbBTC', 'USDC']);
   assert.deepEqual(tokensOf('WETH / USDC'), ['WETH', 'USDC']);
-  assert.deepEqual(classify('cbBTC-USDC'), { categories: ['btc'], kind: 'BTC/Stable' });
-  assert.deepEqual(classify('cbBTC-WETH'), { categories: ['btc', 'eth'], kind: 'BTC/ETH' });
-  assert.deepEqual(classify('WETH-wstETH'), { categories: ['eth'], kind: 'ETH/ETH' });
+  assert.deepEqual(classify('cbBTC-USDC'), { categories: ['crypto'], kind: 'BTC/Stable' });
+  assert.deepEqual(classify('cbBTC-WETH'), { categories: ['crypto'], kind: 'BTC/ETH' });
+  assert.deepEqual(classify('WETH-wstETH'), { categories: ['crypto'], kind: 'ETH/ETH' });
   assert.deepEqual(classify('USDC-USDT'), { categories: ['stable'], kind: 'USD/USD' });
   assert.deepEqual(classify('EURC-USDC'), { categories: ['stable'], kind: 'EUR/USD' });
   assert.deepEqual(classify('DAI-USDC-USDT'), { categories: ['stable'], kind: 'USD/USD' });
-  assert.deepEqual(classify('XRP-USDC'), { categories: ['xrp'], kind: 'XRP/Stable' });
-  assert.deepEqual(classify('AERO-USDC'), { categories: [], kind: 'Stable/Andere' }, 'nur unter „Alle“');
+  assert.deepEqual(classify('XRP-USDC'), { categories: ['crypto'], kind: 'XRP/Stable' });
+  assert.deepEqual(classify('AERO-USDC'), { categories: ['crypto'], kind: 'Stable/Andere' }, 'auch andere Coins sind Krypto');
   assert.equal(classify('USDC'), undefined, 'ein einzelner Token ist kein Pool');
-  assert.deepEqual(classify('WETH-AERO'), { categories: ['eth'], kind: 'ETH/Andere' });
+  assert.deepEqual(classify('WETH-AERO'), { categories: ['crypto'], kind: 'ETH/Andere' });
 });
 
 test('DEX names, fee tiers and tick spacings', () => {
@@ -93,7 +93,7 @@ test('only DEX pools on EVM chains with enough TVL and a sane APY; DefiLlama out
   assert.equal(uni.dex, 'Uniswap V3');
   assert.equal(uni.fee, 500);
   assert.equal(uni.chainId, '42161');
-  assert.deepEqual(uni.categories, ['btc', 'eth']);
+  assert.deepEqual(uni.categories, ['crypto']);
   assert.equal(uni.bot, 'uniswap-v3');
   assert.equal(uni.url, 'https://defillama.com/yields/pool/uni');
 });
@@ -186,18 +186,18 @@ test('ranking per group, filter and search; the kept list covers every filter', 
   ];
   const pools = finderPools(list);
   const ids = (filter: Parameters<typeof rankPools>[1]) => rankPools(pools, filter).map((pool) => pool.id);
-  assert.deepEqual(ids({ group: 'btc' }), ['c', 'a', 'b']);
-  assert.deepEqual(ids({ group: 'btc', sort: 'apy30' }), ['c', 'b', 'a']);
-  assert.deepEqual(ids({ group: 'btc', sort: 'tvl' }), ['b', 'a', 'c']);
-  assert.deepEqual(ids({ group: 'btc', sort: 'fees' }), ['c', 'b', 'a']);
-  assert.deepEqual(ids({ group: 'btc', sort: 'volume' }), ['b', 'c', 'a']);
-  assert.deepEqual(ids({ group: 'btc', chain: 'Base' }), ['a', 'b']);
-  assert.deepEqual(ids({ group: 'btc', dex: 'Uniswap V3' }), ['c']);
-  assert.deepEqual(ids({ group: 'btc', minTvlUsd: 100_000 }), ['a', 'b']);
+  assert.deepEqual(ids({ group: 'crypto', query: 'btc' }), ['c', 'a', 'b']);
+  assert.deepEqual(ids({ group: 'crypto', query: 'btc', sort: 'apy30' }), ['c', 'b', 'a']);
+  assert.deepEqual(ids({ group: 'crypto', query: 'btc', sort: 'tvl' }), ['b', 'a', 'c']);
+  assert.deepEqual(ids({ group: 'crypto', query: 'btc', sort: 'fees' }), ['c', 'b', 'a']);
+  assert.deepEqual(ids({ group: 'crypto', query: 'btc', sort: 'volume' }), ['b', 'c', 'a']);
+  assert.deepEqual(ids({ group: 'crypto', query: 'btc', chain: 'Base' }), ['a', 'b']);
+  assert.deepEqual(ids({ group: 'crypto', dex: 'Uniswap V3' }), ['c']);
+  assert.deepEqual(ids({ group: 'crypto', query: 'btc', minTvlUsd: 100_000 }), ['a', 'b']);
   assert.deepEqual(ids({ group: 'all', botOnly: true }), ['f', 'c', 'a', 'b', 'e', 'd'], 'PancakeSwap V3 auf Base ist bot-fähig');
-  assert.deepEqual(ids({ group: 'eth' }), ['b']);
+  assert.deepEqual(ids({ group: 'crypto' }), ['f', 'c', 'a', 'b']);
   assert.deepEqual(ids({ group: 'stable' }), ['e', 'd']);
-  assert.deepEqual(ids({ group: 'xrp' }), []);
+  assert.deepEqual(ids({ group: 'stock' }), []);
   assert.deepEqual(ids({ group: 'all' }), ['f', 'c', 'a', 'b', 'e', 'd']);
   assert.deepEqual(ids({ group: 'all', query: 'eurc' }), ['e']);
   assert.deepEqual(ids({ group: 'all', query: ' usdc  pancake' }), ['e']);
@@ -393,4 +393,13 @@ test('HyperEVM: DefiLlama\'s "Hyperliquid L1" shows by the app\'s name, the sear
   assert.deepEqual(rankPools(pools, { group: 'all', query: 'hyperliquid' }).map((pool) => pool.id), ['h']);
   assert.deepEqual(rankPools(pools, { group: 'all', chain: 'HyperEVM' }).map((pool) => pool.id), ['h']);
   assert.deepEqual(rankPools(pools, { group: 'all', query: 'okx' }).map((pool) => pool.id), ['x']);
+});
+
+test('tokenized stocks by their address: group "Aktien"', () => {
+  const NVDA = '0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec';
+  const USDG = '0x5fc5b4a3b9c1a2f4b6cad5e1f0bde24fc2b1d168';
+  assert.deepEqual(classify('NVDA-USDG', '4663', [NVDA, USDG]), { categories: ['stock'], kind: 'Aktie/Stable' });
+  assert.deepEqual(classify('NVDA-WETH', '4663', [NVDA, '0x0000000000000000000000000000000000000001']), { categories: ['crypto', 'stock'], kind: 'ETH/Aktie' });
+  // the name alone is no stock (fakes)
+  assert.deepEqual(classify('NVDA-USDG', '4663', ['0x0000000000000000000000000000000000000002', USDG]), { categories: ['crypto'], kind: 'Stable/Andere' });
 });

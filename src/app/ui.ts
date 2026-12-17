@@ -95,6 +95,7 @@ import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
+import type { HlFunds } from './hl-funds.ts';
 import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
 import { SolanaView } from './solana-ui.ts';
@@ -220,6 +221,8 @@ export interface UiHooks {
   poolFinder: PoolFinder;
   /** Live data of the tokenized ETFs, metals and commodities (the ETF finder). */
   rwaMarket: RwaMarket;
+  /** Hyperliquid's index, ETF, commodity and interest-rate markets (the ETF finder's card "Auf Hyperliquid"). */
+  hlFunds: HlFunds;
   /** Contracts of the DEXes (Aero's by default, a test chain's own). */
   contracts: ContractSettings;
 }
@@ -386,7 +389,13 @@ export class AppUi {
     });
     this.etfView = new EtfView({
       market: () => hooks.rwaMarket.state(),
-      refresh: () => void hooks.rwaMarket.refresh(0),
+      refresh: () => {
+        void hooks.rwaMarket.refresh(0);
+        void hooks.hlFunds.refresh(0);
+      },
+      hl: () => hooks.hlFunds.state(),
+      // after the drawing that asks (a reading tells its start at once, which would draw the page within the drawing)
+      loadHl: () => void Promise.resolve().then(() => hooks.hlFunds.refresh()),
       buy: (token, market) => this.buyToken(token.symbol, market.chainId, market.address),
       solanaPools: (token, mint) => this.solanaView.poolsDialog(mint, token.symbol),
       buySolana: (token, mint) => {
@@ -426,8 +435,9 @@ export class AppUi {
       // at once after a tap; a list or holdings that arrive in the background wait until no finger is on the page
       changed: () => this.update(true),
     });
+    const bridge = new Bridge(this.wallet, relay, () => this.solanaView.side());
     this.bridgeView = new BridgeView({
-      bridge: new Bridge(this.wallet, relay, () => this.solanaView.side()),
+      bridge,
       history: this.history,
       log: hooks.log,
       walletTokens: () => this.balances?.tokens ?? [],
@@ -496,6 +506,7 @@ export class AppUi {
       poolDetails: this.poolDetails,
       history: this.history,
       requester,
+      bridge,
       finder: () => hooks.poolFinder.state(),
       refreshFinder: (maxAgeMs) => hooks.poolFinder.refreshIfOlder(maxAgeMs),
       notify: (title, text) => this.botMessage(title, text),
@@ -936,7 +947,7 @@ export class AppUi {
           this.finderMode === 'vaults'
             ? [pageHeader('Vault-Finder'), this.finderModes(), this.vaultView.myVaultsCard(), this.vaultView.finderCard(), this.llamaCard()]
             : this.finderMode === 'etfs'
-              ? [pageHeader('ETF-Finder'), this.finderModes(), this.etfView.finderCard()]
+              ? [pageHeader('ETF-Finder'), this.finderModes(), this.etfView.finderCard(), this.etfView.hlCard()]
               : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard(), this.llamaCard()];
         break;
       case 'swap':
@@ -1112,7 +1123,7 @@ export class AppUi {
       this.finderMode,
       this.vaultView.version,
       this.etfView.version,
-      ...(this.finderMode === 'etfs' ? rwaSignature(this.hooks.rwaMarket.state()) : []),
+      ...(this.finderMode === 'etfs' ? [...rwaSignature(this.hooks.rwaMarket.state()), this.hooks.hlFunds.version] : []),
     ];
   }
 

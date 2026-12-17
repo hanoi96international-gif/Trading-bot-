@@ -22,6 +22,7 @@ import { ChainPools, gaugeTargets } from './chain-pools.ts';
 import { PostRpcProvider } from './platform.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { RwaMarket } from './rwa-market.ts';
+import { HlFunds } from './hl-funds.ts';
 import { AppUi, errorText } from './ui.ts';
 import { unpackKeys } from './vault-secret.ts';
 import { useDelay } from '../timers.ts';
@@ -169,6 +170,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   // the pool finder reads its list at every start of the app (and when the app comes back after a while)
   // the live prices of the tokenized ETFs and metals (tab "Pools", switch "ETF"); their pools join the pool finder
   const rwaMarket = new RwaMarket(platform, () => ui.update());
+  // Hyperliquid's index, ETF, commodity and interest-rate markets (read when the tab "ETF" is shown, kept 15 minutes)
+  const hlFunds = new HlFunds(platform, () => ui.update());
   // all pools with a gauge of Aero and up., straight from the chains (DefiLlama lists only the bigger ones)
   const chainPools = new ChainPools(
     () => gaugeTargets(settings, contracts),
@@ -181,6 +184,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const ui = new AppUi(root, {
     poolFinder,
     rwaMarket,
+    hlFunds,
     contracts,
     platform,
     settings,

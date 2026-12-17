@@ -5426,3 +5426,298 @@ button.link.web-reset {
   background: var(--warn-soft);
   border-radius: 12px;
 }
+
+/* ------------------------------------------------------------------ ETF finder: the card "Auf Hyperliquid" */
+
+.hl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hl-head h2 {
+  margin: 0;
+}
+
+.hl-head .inline-logo,
+.hl-head .icon-svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.hl-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hl-list .hl-market {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.hl-list .token-avatar {
+  flex: none;
+}
+
+.hl-list .pool-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.hl-list .pool-name {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: normal;
+}
+
+.hl-list .pool-apr {
+  text-align: right;
+}
+
+.hl-list .pool-apr strong {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+.hl-list .pool-apr .small {
+  display: block;
+  font-size: 11px;
+}
+
+.hl-list .pool-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 8px;
+  padding: 10px 12px;
+  background: var(--card);
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+/* "Perp" or "Spot": where the market is traded */
+.hl-venue {
+  flex: none;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.hl-venue.spot {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.hl-lever,
+.hl-warning {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  line-height: 1.45;
+}
+
+.hl-lever {
+  background: var(--card);
+  color: var(--muted);
+}
+
+.hl-warning {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.hl-lever .icon-svg,
+.hl-warning .icon-svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+
+.hl-note {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.hl-list .pool-actions {
+  flex-wrap: wrap;
+  justify-content: stretch;
+}
+
+.hl-list .pool-actions .small-button {
+  min-height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.hl-list .pool-actions .hl-open {
+  flex: 1.5 1 0;
+}
+
+.hl-list .pool-actions .hl-catalog {
+  flex: 1 1 0;
+}
+
+.hl-list .pool-actions .icon-only {
+  flex: none;
+  width: 40px;
+  padding: 0;
+}
+
+.hl-list .pool-actions .icon-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.hl-more {
+  width: 100%;
+}
+
+/* portfolio trader (bots tab): coins with their trend, target and holding */
+.portfolio-coins .row.space {
+  align-items: baseline;
+  gap: 8px;
+}
+
+.portfolio-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.portfolio-coin {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+  border-left: 3px solid var(--line-strong);
+}
+
+.portfolio-coin.wanted {
+  border-left-color: var(--good);
+}
+
+.portfolio-coin-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portfolio-coin-head .small.muted {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.portfolio-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.portfolio-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.portfolio-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--card3);
+  border: 1px solid var(--line-strong);
+}
+
+.portfolio-dot.on {
+  background: var(--good);
+  border-color: var(--good);
+}
+
+.portfolio-coin-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 4px;
+}
+
+.portfolio-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  color: var(--muted);
+}
+
+.portfolio-chain .inline-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.portfolio-blocked {
+  margin: 4px 0 0;
+}
+
+.portfolio-bridge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.portfolio-bridge .icon-svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.portfolio-years {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.portfolio-years .good {
+  color: var(--good);
+}
+
+.portfolio-years .bad {
+  color: var(--bad);
+}
+
+.portfolio-coin-chips .chip {
+  min-width: 52px;
+  justify-content: center;
+}

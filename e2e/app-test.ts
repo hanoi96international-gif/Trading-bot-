@@ -566,7 +566,9 @@ function hyperliquidCandles(body: string): unknown[] {
   // from the newest closed candle back
   for (let t = Math.floor(req.endTime / ms) * ms - ms; t >= req.startTime; t -= ms) {
     const k = t / ms;
-    const open = close / Math.exp(0.03 * Math.sin(k * 12.9898) * Math.cos(k * 78.233));
+    // daily candles rise (the portfolio trader's rule sees ETH above its averages), the others only wobble
+    const drift = req.interval === '1d' ? 1.004 : 1;
+    const open = close / drift / Math.exp(0.03 * Math.sin(k * 12.9898) * Math.cos(k * 78.233));
     const [h, l] = [Math.max(open, close) * 1.003, Math.min(open, close) * 0.997];
     rows.push({ t, T: t + ms - 1, s: 'ETH', i: req.interval, o: String(open), c: String(close), h: String(h), l: String(l), v: '100', n: 5 });
     close = open;
@@ -593,7 +595,19 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       .replaceAll(RELAY_USER, bot.address.slice(2).toLowerCase())
       .replaceAll(RELAY_USDC, usdcAddress.slice(2).toLowerCase());
   const { pathname } = new URL(url);
-  if (url === 'https://api.hyperliquid.xyz/info') return { status: 200, body: JSON.stringify(hyperliquidCandles(body)) };
+  if (url === 'https://api.hyperliquid.xyz/info') {
+    // the ETF tab's markets of Hyperliquid: real answers, cut to a few markets (test/fixtures/hl-*.json); the other
+    // perp DEXes of the list answer without markets
+    const info = JSON.parse(body) as { type?: string; dex?: string };
+    if (info.type === 'spotMetaAndAssetCtxs') return { status: 200, body: fixture('hl-spot.json') };
+    if (info.type === 'perpDexs') return { status: 200, body: fixture('hl-perp-dexs.json') };
+    if (info.type === 'metaAndAssetCtxs') {
+      const metas: Record<string, string> = { '': 'hl-meta-main.json', xyz: 'hl-meta-xyz.json', para: 'hl-meta-para.json', vntl: 'hl-meta-vntl.json' };
+      const name = metas[info.dex ?? ''];
+      return { status: 200, body: name ? fixture(name) : JSON.stringify([{ universe: [], marginTables: [], collateralToken: 0 }, []]) };
+    }
+    return { status: 200, body: JSON.stringify(hyperliquidCandles(body)) };
+  }
   if (url.startsWith('https://lite-api.jup.ag/')) {
     // Jupiter: token list, quotes and the swap transaction (paid into the mock pool, see solana-mock.ts)
     const params = new URL(url).searchParams;
@@ -1542,7 +1556,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await old.count(), 0, 'altes Aerodrome-Slipstream: nicht gezeigt (der Bot kann dort nicht einzahlen)');
   // groups
   const groups = finder.locator('.segmented.groups button');
-  assert.deepEqual(await groups.allInnerTexts(), ['Alle', 'BTC', 'ETH', 'XRP', 'Stables', 'Edelmetalle', 'Rohstoffe', 'Krypto-Körbe', 'ETFs']);
+  assert.deepEqual(await groups.allInnerTexts(), ['Alle', 'Krypto', 'Stables', 'Aktien', 'Edelmetalle', 'Rohstoffe', 'Krypto-Körbe', 'ETFs']);
   // the app draws the page anew every few seconds: a row swiped sideways and an opened section stay as they were, and
   // while a finger is on the screen no drawing comes (it would end the swipe); before, the row jumped back at once
   {
@@ -2539,6 +2553,57 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
   ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
 
+  // ETF: the markets of Hyperliquid (perps of the HIP-3 DEXes and of Hyperliquid's own, fund and gold tokens on
+  // HyperCore) under the catalog, with the same group and search; only shown, the button "Hyperliquid" opens the market in the browser
+  {
+    const hl = page.locator('section.hl-card');
+    const markets = hl.locator('ol.hl-list > li.hl-market');
+    await until('Märkte von Hyperliquid', async () => (await markets.count()) === 10, 60);
+    assert.ok(apiCalls.some((call) => call.url === 'https://api.hyperliquid.xyz/info' && /"type":"metaAndAssetCtxs","dex":"xyz"/.test(call.body)), 'Märkte von XYZ gefragt');
+    assert.match(await hl.locator('.hl-count').innerText(), /^20 Märkte auf Hyperliquid · 14 Perps, 6 Token auf HyperCore · 4 eingestellte ausgeblendet$/);
+    const nasdaq = await markets.first().innerText();
+    assert.ok(/XYZ100[\s\S]*Perp[\s\S]*Nasdaq 100 · XYZ/.test(nasdaq), nasdaq);
+    assert.equal(await markets.first().locator('.pool-stat').count(), 6, 'Volumen, Open Interest, Funding, Hebel, Art, Sicherheit');
+    assert.match(await hl.locator('.hl-state').innerText(), /^Kurse, Volumen und Funding von Hyperliquid, Stand /);
+    await hl.getByRole('button', { name: /^Mehr von Hyperliquid/ }).click();
+    await until('alle 20', async () => (await markets.count()) === 20);
+    // the search of the tab finds them by German words, the group of the tab chooses them
+    await page.getByLabel('ETFs suchen').fill('öl');
+    await until('Öl auf Hyperliquid', async () => (await markets.count()) === 1 && (await markets.first().innerText()).includes('Rohöl WTI'));
+    await page.getByLabel('ETFs suchen').fill('hyperliquid');
+    await until('alle Märkte, kein Token des Katalogs', async () => (await markets.count()) === 10 && (await page.locator('ol.etf-list').count()) === 0);
+    await shot('13j-etf-hyperliquid');
+    // the doubt about HyperCore's "SPY"
+    const spy = markets.filter({ has: page.locator('.pool-pair strong', { hasText: /^SPY$/ }) });
+    await page.getByLabel('ETFs suchen').fill('spy');
+    await until('SPY auf HyperCore', async () => (await spy.count()) === 1);
+    assert.match(await spy.locator('.hl-warning').innerText(), /Herausgeber unbekannt/);
+    assert.match(await spy.innerText(), /Gehandelt gegen\s+USDC/);
+    await page.getByLabel('ETFs suchen').fill('');
+    await page.getByLabel('ETFs suchen').press('Enter');
+    await page.locator('.segmented.etf-groups').getByRole('button', { name: 'Edelmetalle', exact: true }).click();
+    await until('Gold auf Hyperliquid', async () => {
+      const kinds = await markets.locator('.fee-pill').allInnerTexts();
+      return kinds.length === 4 && kinds.every((kind) => kind === 'Gold');
+    });
+    // Tether Gold on HyperCore is the catalog's XAUt0 on HyperEVM: "Auf HyperEVM" shows its card
+    const xaut = markets.filter({ has: page.locator('.pool-pair strong', { hasText: /^XAUT0$/ }) });
+    await xaut.getByRole('button', { name: 'XAUt0 auf HyperEVM im ETF-Katalog' }).click();
+    await until('XAUt0 im Katalog', async () => {
+      const text = await page.locator('ol.etf-list').innerText().catch(() => '');
+      return text.includes('XAUt0') && text.includes('HyperEVM');
+    });
+    // the market's page on Hyperliquid, in the phone's browser
+    await page.getByLabel('ETFs suchen').fill('');
+    await page.getByLabel('ETFs suchen').press('Enter');
+    await page.locator('.segmented.etf-groups').getByRole('button', { name: 'USA', exact: true }).click();
+    await hl.getByRole('button', { name: 'S&P 500 (xyz:SP500) auf Hyperliquid öffnen' }).click();
+    await until('Seite von Hyperliquid', async () => (await page.evaluate(() => (window as any).__opened)) === 'https://app.hyperliquid.xyz/trade/xyz:SP500', 10);
+    await page.locator('.segmented.etf-groups').getByRole('button', { name: 'Alle', exact: true }).click();
+    await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
+  }
+  ok('ETF: Märkte auf Hyperliquid (Perps von XYZ, Paragon und Hyperliquid, Token auf HyperCore mit Warnung), Gruppe und Suche des Reiters, XAUt0 auf HyperEVM im Katalog');
+
   // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
   await etfs.first().getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
   await page.getByRole('heading', { name: 'Pool-Finder' }).waitFor();
@@ -2893,7 +2958,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await gotoTab('Bots');
   await status.waitFor();
   assert.ok((await status.innerText()).includes('Noch kein Bot angelegt'), await status.innerText());
-  assert.equal(await page.locator('button.bots-template').count(), 7, 'sieben Vorlagen');
+  assert.equal(await page.locator('button.bots-template').count(), 8, 'acht Vorlagen');
   // each template says how it works (folded)
   const guide = page.locator('.bots-templates details', { hasText: 'So arbeitet er' }).first();
   await guide.locator('summary').click();
@@ -2902,7 +2967,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // the screenshot without the messages of the vault test
   await until('keine Meldungen mehr', async () => (await page.locator('.toasts > *').count()) === 0, 30);
   await shot('30-bots-leer');
-  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), sieben Vorlagen mit „So arbeitet er“');
+  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), acht Vorlagen mit „So arbeitet er“');
 
   // savings plan 100 USDC -> WETH: new bots start in test mode, they work everything out and send nothing
   const usdcStart = await balance(d.usdc);
@@ -3323,6 +3388,62 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     ok(`Lern-Trader mit echtem Geld (Level Trader, automatisch): Kauf von WETH für ${formatUnits(spent, 6)} USDC (25 % von 750 $), Stopp nach 1 % Rückgang, alles verkauft, Verlust ${(afterSell.profitUsd ?? 0).toFixed(2)} $ im Kapital und als echter Trade im Buch`);
   }
 
+  // portfolio trader: only ETH on Base (the other coins have no candles in the test); first on paper with the review of
+  // the rule, then automatic: it buys WETH with its budget of 300 $ in the local pool
+  {
+    const before = (await savedBots()).length;
+    dialog = await newBot('Portfolio-Trader');
+    const coinChips = dialog.locator('.portfolio-coin-chips .chip');
+    assert.equal(await dialog.locator('.portfolio-coin-chips .chip.selected').count(), 9, 'neun Coins vorgewählt');
+    for (const chip of await coinChips.all()) {
+      const name = await chip.getAttribute('aria-label');
+      if ((await chip.getAttribute('aria-pressed')) === 'true' && name !== 'ETH') await chip.click();
+    }
+    for (const chip of await dialog.locator('.bots-chain-chips .chip').all()) {
+      const name = await chip.getAttribute('aria-label');
+      if (((await chip.getAttribute('aria-pressed')) === 'true') !== (name === 'Base')) await chip.click();
+    }
+    await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('300');
+    await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    const pfBot = (await added(before + 1)) as SavedBot & { coins?: string[]; chains?: string[]; risk?: string };
+    assert.equal(pfBot.kind, 'portfolio');
+    assert.deepEqual(pfBot.coins, ['ETH']);
+    assert.deepEqual(pfBot.chains, ['8453']);
+    assert.equal(pfBot.risk, 'calm');
+    assert.equal(pfBot.mode, 'test');
+    await until('Rückblick des Portfolio-Traders', async () => (await history(pfBot.id)).some((line) => /\|Rückblick über \d+ Tage/.test(line)), 120);
+    assert.ok(apiCalls.some((call) => call.url === 'https://api.hyperliquid.xyz/info' && /"coin":"ETH","interval":"1d"/.test(call.body)), 'Tageskerzen von Hyperliquid');
+    await until('Papier-Kauf', async () => (await history(pfBot.id)).some((line) => /^Test\|ok\|Papier-Kauf: ETH/.test(line)), 60);
+    const pfCard = card(pfBot.id);
+    await until('Karte des Portfolio-Traders', async () => (await pfCard.locator('li.portfolio-coin').count()) === 1, 30);
+    const text = await pfCard.innerText();
+    for (const part of ['Wert jetzt', 'Ergebnis Papier', 'Rückblick', 'Nur halten', 'Größter Rückgang']) assert.ok(text.toLowerCase().includes(part.toLowerCase()), `${part}: ${text}`);
+    assert.equal(await pfCard.locator('svg.trader-curve').count(), 1, 'Kurve des Rückblicks');
+    assert.equal(await pfCard.locator('li.portfolio-coin.wanted').count(), 1, 'ETH im Aufwärtstrend');
+    await pfCard.scrollIntoViewIfNeeded();
+    await shot('38d-portfolio-trader');
+
+    await pfCard.getByRole('button', { name: 'Bearbeiten' }).click();
+    dialog = page.locator('.dialog', { hasText: 'Portfolio-Trader bearbeiten' });
+    await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+    const usdcBefore = await balance(d.usdc);
+    const wethBefore = await balance(d.weth);
+    await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+    await until('Portfolio-Trader automatisch', async () => (await savedBots()).some((entry) => entry.id === pfBot.id && entry.mode === 'auto'), 10);
+    await until('Kauf mit echtem Geld', async () => (await history(pfBot.id)).some((line) => /^ok\|Kauf ETH: /.test(line)), 180);
+    const spent = usdcBefore - (await balance(d.usdc));
+    const bought = (await balance(d.weth)) - wethBefore;
+    // "calm" takes less of a coin that swings hard: at most the whole budget
+    assert.ok(spent > usdc('10') && spent <= usdc('300'), `Kauf: ${formatUnits(spent, 6)} USDC`);
+    assert.ok(bought > 0n, 'WETH gekauft');
+    const pfState = (await botState(pfBot.id)) as SavedState & { portfolio?: { paper: boolean; holdings: Record<string, { amount: string; chainId: string }> } };
+    assert.equal(pfState.portfolio?.paper, false);
+    assert.equal(pfState.portfolio?.holdings.ETH?.amount, bought.toString(), 'der Bot weiß, was er hält');
+    assert.equal(pfState.portfolio?.holdings.ETH?.chainId, '8453');
+    await until('Karte mit WETH auf Base', async () => /Hält\s[\s\S]*Base/.test(await card(pfBot.id).innerText()), 30);
+    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $), Rückblick über die Tageskerzen von Hyperliquid, Papier-Kauf; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC`);
+  }
+
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN
   await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();
   await until('Not-Aus', async () => (await status.innerText()).includes('Not-Aus ist an'), 10);
@@ -3333,7 +3454,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
-  assert.ok((await status.innerText()).includes('11 von 11 Bots an'), await status.innerText());
+  assert.ok((await status.innerText()).includes('12 von 12 Bots an'), await status.innerText());
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');

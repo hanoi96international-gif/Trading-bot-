@@ -169,7 +169,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.25.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.25.0.apk).
+   [Conan Money herunterladen (aero-bot-1.26.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.26.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -633,12 +633,21 @@ Balancer, Camelot …):
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
-### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0, erweitert in 1.17.0, 1.18.0, 1.20.0 und 1.23.0)
+### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0, erweitert in 1.17.0, 1.18.0, 1.20.0, 1.23.0 und 1.26.0)
 
 Token, die einen ETF, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains der App.
 **Einen MSCI World mit nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind
 Fälschungen). Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne
 USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+
+**Neu in 1.26.0 (Hyperliquid):** Die Karte „Auf Hyperliquid“ zeigt alle Indizes (S&P 500, Nasdaq 100, Russell 2000,
+Nikkei, KOSPI …), ETFs (auch gehebelte wie TQQQ), Branchenkörbe, Zinsen, Rohstoffe (Gold, Silber, Öl, Gas, Kupfer …)
+und Krypto-Indizes der Börsen auf Hyperliquid (XYZ, Paragon …) und die Token auf HyperCore (XAUt0, wSPYx, wQQQx,
+THBILL; SPY/QQQ/GLD/SLV mit Warnung: Herausgeber unbekannt), mit Kurs, 24 h, Volumen, Open Interest und Funding. Es
+sind Perps (Derivate mit Hebel); die App handelt sie nicht, „Hyperliquid“ öffnet den Markt im Browser. XAUt0, wSPYx,
+wQQQx und THBILL stehen auch mit HyperEVM im Katalog. Im **Pool-Finder** heißen die Gruppen jetzt Krypto (BTC, ETH,
+XRP und alle anderen Coins), Stables, **Aktien** (tokenisierte Aktien wie NVDA, AAPL, TSLA, an ihrer Adresse erkannt),
+Edelmetalle, Rohstoffe, Krypto-Körbe und ETFs.
 
 **Neu in 1.24.0 (Mantle):** Die Chain **Mantle** mit **Fluxion** (app.fluxion.network, eine Kopie von Uniswap V3 mit
 den Stufen 0,05 %, 0,3 % und 1 %). Dort liegen wQQQx/USDC und wSPYx/USDC mit je etwa 105 Tsd. $; die APR war am
@@ -1297,7 +1306,28 @@ nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unt
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen |
 | **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
+| **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
 | **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
+
+#### Portfolio-Trader: alle Chains (ab 1.26.0)
+
+Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und Chains:
+
+- **Regel** (`src/trading/portfolio.ts`): Jeder Coin bekommt bis zu einem gleichen Teil des Budgets, und zwar so viel,
+  wie sein Tagesschluss über seinen Durchschnitten von 50, 100 und 200 Tagen liegt (über allen dreien: der ganze Teil,
+  über zweien: zwei Drittel, unter allen: nichts, das Geld bleibt in Stablecoins). „Ruhig“ nimmt weniger von Coins,
+  die stark schwanken. Kleine Abweichungen (unter einem Viertel des Teils) lässt er, das spart Gebühren.
+- **Gemessen** an echten Tageskursen von Hyperliquid mit 0,3 % Kosten je Tausch (9 Coins): seit Juni 2021 Regel
+  „Normal“ +64 % (größter Rückgang 46 %), „Ruhig“ +62 % (30 %), nur Halten +15 % (79 %); seit 2023 Regel +120 % bzw.
+  +88 %, Halten +185 %; seit 2025 Regel +8 % bzw. +5 %, Halten −44 %. Der Lern-Trader kam in derselben Messung je Coin
+  im Mittel auf −15 %. Die Regel verpasst den Anfang von Anstiegen und schützt vor tiefen Abstürzen.
+- **Ablauf:** Nach jedem Tagesschluss (UTC) liest er die Tageskerzen und rechnet die Regel; beim Anlegen rechnet er sie
+  über die letzten Jahre durch (Rückblick auf der Karte). Er kauft jeden Coin auf der Chain, wo Stablecoins und Gas
+  im Wallet liegen (ETH auf Base, Arbitrum, OP …, BNB auf BSC, HYPE auf HyperEVM usw.); fehlen dort Stablecoins,
+  bringt er welche über Relay von einer anderen Chain hin. Je Durchlauf eine Änderung mit echtem Geld.
+- **Schutz:** Limits wie bei allen Bots, Not-Stopp (Standard: 35 % unter dem Höchststand verkauft er alles und nimmt
+  kein echtes Geld mehr, bis du es erlaubst), was er gekauft hat, fassen andere Bots nicht an. Im Testmodus kauft er
+  nur auf dem Papier.
 
 #### Lern-Trader: Road to Glory (ab 1.25.0)
 
@@ -1742,6 +1772,10 @@ im Speicher (`e2e/walletconnect-relay.ts`; die neueren Clients schicken Vorschla
 Relay-Methoden `wc_proposeSession`/`wc_approveSession` und abonnieren das Thema dabei nicht selbst). Im App-Test
 leitet Playwright den WebSocket der Seite dorthin um (`routeWebSocket` gilt nur für Seiten, die danach geladen
 werden).
+
+Portfolio-Trader (ab 1.26.0): Regel und Rückblick in `src/trading/portfolio.ts`, ausgeführt von
+`src/app/bot-runner.ts` (`stepPortfolio`, `portfolioBuy`, `portfolioSell`, `portfolioBridge`), Karte in
+`src/app/portfolio-ui.ts`. Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
 
 Lern-Trader (ab 1.25.0): `src/trading/` (Kerzen, Indikatoren, Bibliothek der Einstiege, Backtest, Statistik, Lernen
 und Level), ausgeführt von `src/app/bot-runner.ts` (`stepTrader`, `traderTrade`), Karte in `src/app/trader-ui.ts`.

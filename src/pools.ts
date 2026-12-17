@@ -6,6 +6,7 @@ import { CHAINS } from './chains.ts';
 import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
+import { listedToken } from './token-list.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
 export const YIELDS_URL = 'https://yields.llama.fi/pools';
@@ -139,18 +140,19 @@ export interface MerklRewards {
 }
 
 /**
- * Categories of the finder. Precious metals, commodities and funds (tokenized ETFs) are told by the token's address
- * (the catalog of src/rwa.ts), never by its symbol: there are fakes with the names of real ones.
+ * Categories of the finder. Tokenized stocks, precious metals, commodities and funds (tokenized ETFs) are told by the
+ * token's address (the token list of src/token-list.ts, the catalog of src/rwa.ts), never by its symbol: there are
+ * fakes with the names of real ones. Every other token that is not a stablecoin counts as crypto (BTC, ETH, XRP,
+ * AERO, memecoins …).
  */
-export type PoolCategory = 'btc' | 'eth' | 'xrp' | 'stable' | 'metal' | 'commodity' | 'index' | 'etf';
+export type PoolCategory = 'crypto' | 'stable' | 'stock' | 'metal' | 'commodity' | 'index' | 'etf';
 /** What the finder can show: one category or every pair. */
 export type PoolGroup = 'all' | PoolCategory;
 
 export const CATEGORY_NAMES: Record<PoolCategory, string> = {
-  btc: 'BTC',
-  eth: 'ETH',
-  xrp: 'XRP',
+  crypto: 'Krypto',
   stable: 'Stables',
+  stock: 'Aktien',
   metal: 'Edelmetalle',
   commodity: 'Rohstoffe',
   index: 'Krypto-Körbe',
@@ -484,25 +486,31 @@ const RWA_LABELS: Record<RwaKind, string> = {
 
 /**
  * Categories of a pool and a short description of its pair; undefined for a single token. With the chain and the
- * token addresses (in the order of the symbols) tokenized metals, commodities and funds are recognized.
+ * token addresses (in the order of the symbols) tokenized stocks, metals, commodities and funds are recognized.
  */
 export function classify(
   symbol: string,
   chainId?: string,
   addresses?: readonly string[],
   find: (address: string) => ReturnType<typeof rwaTokenAt> = (address) => rwaTokenAt(chainId, address),
+  isStock: (address: string) => boolean = (address) => listedToken(chainId, address)?.kind === 'stock',
 ): { categories: PoolCategory[]; kind: string } | undefined {
   const tokens = tokensOf(symbol);
   if (tokens.length < 2) return undefined;
   const found = (addresses ?? []).map(find);
+  const inOrder = addresses?.length === tokens.length;
   // the catalog's token of each symbol, when the addresses are in the order of the symbols
-  const funds = addresses?.length === tokens.length ? found : tokens.map(() => undefined);
-  const assets = tokens.map((token, index) => (funds[index] ? 'other' : assetOf(token)));
+  const funds = inOrder ? found : tokens.map(() => undefined);
+  const stocks = (addresses ?? []).map((address, index) => !found[index] && isStock(address));
+  const stockAt = (index: number) => inOrder && stocks[index] === true;
+  const assets = tokens.map((token, index) => (funds[index] || stockAt(index) ? 'other' : assetOf(token)));
   const categories: PoolCategory[] = [];
-  if (assets.includes('BTC')) categories.push('btc');
-  if (assets.includes('ETH')) categories.push('eth');
-  if (assets.includes('XRP')) categories.push('xrp');
+  // crypto: a coin that is no stablecoin, fund or stock (also when the addresses are missing or out of order)
+  // (addresses out of order with a fund or stock among them: only the coins the symbol names surely)
+  const unsure = !inOrder && (found.some(Boolean) || stocks.some(Boolean));
+  if (assets.some((asset, index) => asset !== 'USD' && asset !== 'EUR' && !funds[index] && !stockAt(index) && !(unsure && asset === 'other'))) categories.push('crypto');
   if (assets.every((asset) => asset === 'USD' || asset === 'EUR')) categories.push('stable');
+  if (stocks.some(Boolean)) categories.push('stock');
   for (const fund of found) {
     const category = fund && rwaPoolCategory(fund.kind);
     if (category && !categories.includes(category)) categories.push(category);
@@ -510,6 +518,7 @@ export function classify(
   const label = (asset: Asset, index: number): string => {
     const fund = funds[index];
     if (fund) return RWA_LABELS[fund.kind];
+    if (stockAt(index)) return 'Aktie';
     if (asset === 'USD' || asset === 'EUR') return categories.includes('stable') ? asset : 'Stable';
     return asset === 'other' ? 'Andere' : asset;
   };
@@ -519,10 +528,17 @@ export function classify(
 
 /** classify for a Solana pool: tokenized funds and metals by their mint (the catalog's Solana addresses). */
 function classifySolana(symbol: string, mints: readonly string[]): { categories: PoolCategory[]; kind: string } | undefined {
-  return classify(symbol, undefined, mints, rwaTokenOnSolana);
+  return classify(symbol, undefined, mints, rwaTokenOnSolana, () => false);
 }
 
-const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'Index', 'ETF', 'EUR', 'USD', 'Stable', 'Andere'];
+/** Categories and kind of a pool again, with the rules of now (a list saved by an older app). */
+export function reclassify(pool: FinderPool): FinderPool {
+  const symbol = pool.pair.replaceAll('/', '-');
+  const kind = pool.solana ? classifySolana(symbol, pool.tokens ?? []) : classify(symbol, pool.chainId, pool.tokens);
+  return kind ? { ...pool, ...kind } : pool;
+}
+
+const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Aktie', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'Index', 'ETF', 'EUR', 'USD', 'Stable', 'Andere'];
 function kindOrder(a: string, b: string): number {
   return KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b);
 }

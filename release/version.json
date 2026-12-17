@@ -1,14 +1,14 @@
 {
-  "versionCode": 48,
-  "versionName": "1.25.0",
-  "apk": "aero-bot-1.25.0.apk",
-  "size": 2631187,
-  "sha256": "0c96120245d3eccdf5ec5c6a02bac16c458b796251b192d3c2908332da081a34",
+  "versionCode": 49,
+  "versionName": "1.26.0",
+  "apk": "aero-bot-1.26.0.apk",
+  "size": 2649371,
+  "sha256": "feb2c65fa12bb533cdda94c8701fef56642f8192df989a53e9a3eb7bc0d2b96e",
   "minSdk": 26,
   "notes": [
-    "Mit Seiten verbinden (WalletConnect): auf dem iPhone in Safari mit der Wallet der App anmelden (EVM und Solana), jede Transaktion bestätigst du in der App",
-    "Die App sucht die Positionen der Wallet bei jedem Start (auch Solana, auch auf dem iPhone); von Hand entfernte bleiben draußen",
-    "Neuer Bot: Lern-Trader „Road to Glory“ – lernt aus über 300 Einstiegen, handelt zuerst auf dem Papier, echtes Geld erst ab Level Trader und nur mit seinem Budget",
-    "Neue Chain HyperEVM mit Project X, HyperSwap V3 und Ramses V3"
+    "Neuer Bot „Portfolio-Trader (alle Chains)“: Budget freigeben, er kauft und verkauft BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI und Gold selbst nach einer gemessenen Trendregel (50/100/200 Tage), auf Base, Arbitrum, BSC, HyperEVM usw., bringt Stablecoins über Relay zur richtigen Chain, mit Rückblick und Not-Stopp",
+    "Pool-Finder: Gruppen Krypto, Stables, Aktien (NVDA, AAPL, TSLA …), Edelmetalle, Rohstoffe, Krypto-Körbe, ETFs",
+    "ETF-Reiter: alle Indizes, ETFs, Rohstoffe und Zinsen auf Hyperliquid; XAUt0, wSPYx, wQQQx und THBILL auf HyperEVM",
+    "Lern-Trader: kurz fehlender Kurs ist kein Fehler mehr"
   ]
 }

@@ -8,24 +8,47 @@ import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './
 
 
 /**
- * The wrapped xStocks (Backed, "Wrapped … xStock"): one address on most chains (another one on Mantle), traded in
- * Uniswap pools on X Layer and Ink and in Fluxion's on Mantle, which the catalog script does not read yet (checked
- * on-chain 17.12.2026: name, symbol, 18 decimals; liquidity of their pools that day from DefiLlama and DexScreener).
- * They join the catalog's xStock of the same fund.
+ * The catalog's tokens on chains the catalog script does not read yet (liquidity of their pools on 17.12.2026 from
+ * DefiLlama and DexScreener). They join the catalog's token of the same fund or metal:
+ * - The wrapped xStocks (Backed, "Wrapped … xStock"): one address on most chains (another one on Mantle), traded in
+ *   Uniswap pools on X Layer and Ink and in Fluxion's on Mantle (checked on-chain: name, symbol, 18 decimals), and in
+ *   Nest's on HyperEVM.
+ * - Tether Gold on HyperEVM (XAUt0 over LayerZero): pools of Project X, HyperSwap and Ramses.
+ * The HyperEVM addresses are those HyperCore's token list gives its tokens (evmContract) and DefiLlama's pools hold.
  */
-const WRAPPED_XSTOCKS: Record<string, Array<[chainId: string, address: string, liquidityUsd: number]>> = {
+const EXTRA_CHAINS: Record<string, Array<[chainId: string, address: string, liquidityUsd: number]>> = {
   'sp500-xstock': [
     ['196', '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', 3_695_103],
     ['57073', '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', 1_749_474],
     ['5000', '0xc88fcd8b874fdb3256e8b55b3decb8c24eab4c02', 105_019],
+    ['999', '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', 84_186],
   ],
   'nasdaq-xstock': [
     ['196', '0x4c1ae29c159838fc1b224636e28e086eb69101f7', 3_061_589],
     ['57073', '0x4c1ae29c159838fc1b224636e28e086eb69101f7', 710_662],
     ['5000', '0xdbd9232fee15351068fe02f0683146e16d9f2cea', 105_630],
+    ['999', '0x4c1ae29c159838fc1b224636e28e086eb69101f7', 17_717],
   ],
   'ishares-silver-trust-xstock': [['196', '0xb842eacb35fd9c1beda53749072ef22823f2ca8c', 116_405]],
+  'tether-gold-tokens': [['999', '0xf4d9235269a96aadafc9adae454a0618ebe37949', 239_464]],
 };
+
+/**
+ * Tokens the catalog script does not know: THBILL, Theo's fund of short US government bonds on HyperEVM (also on
+ * HyperCore's spot market), with its pool USD₮0/THBILL of Project X (about 24 Tsd. $ on 17.12.2026 by DefiLlama).
+ */
+const EXTRA_TOKENS: readonly RwaToken[] = [
+  {
+    id: 'theo-short-duration-us-treasury-fund',
+    symbol: 'THBILL',
+    name: 'Theo Short Duration US Treasury Fund',
+    issuer: 'other',
+    kind: 'bonds',
+    provider: 'Theo',
+    fromChain: true,
+    chains: [{ chainId: '999', address: '0xfdd22ce6d1f66bc0ec89b20bf16ccb6670f55a5a', liquidityUsd: 24_015 }],
+  },
+];
 
 /**
  * Pools of the wrapped xStocks the bot can manage that DefiLlama does not list: wSPYx/USDG 0,05 % of Uniswap V3 on Ink
@@ -45,15 +68,18 @@ const EXTRA_POOLS: readonly RwaPool[] = [
 /** The pools of the catalog's tokens the bot can manage: the generated ones and those above. */
 export const RWA_POOLS: readonly RwaPool[] = [...GENERATED_POOLS, ...EXTRA_POOLS];
 
-/** The catalog of tokenized funds, metals and commodities: the generated one with the wrapped xStocks. */
-export const RWA_TOKENS: readonly RwaToken[] = GENERATED_TOKENS.map((token) => {
-  const wrapped = WRAPPED_XSTOCKS[token.id];
-  if (!wrapped) return token;
-  const added = wrapped
-    .filter(([chainId]) => !token.chains.some((chain) => chain.chainId === chainId))
-    .map(([chainId, address, liquidityUsd]): RwaChain => ({ chainId, address, liquidityUsd }));
-  return { ...token, chains: [...token.chains, ...added].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
-});
+/** The catalog of tokenized funds, metals and commodities: the generated one with the chains and tokens above. */
+export const RWA_TOKENS: readonly RwaToken[] = [
+  ...GENERATED_TOKENS.map((token) => {
+    const extra = EXTRA_CHAINS[token.id];
+    if (!extra) return token;
+    const added = extra
+      .filter(([chainId]) => !token.chains.some((chain) => chain.chainId === chainId))
+      .map(([chainId, address, liquidityUsd]): RwaChain => ({ chainId, address, liquidityUsd }));
+    return { ...token, chains: [...token.chains, ...added].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
+  }),
+  ...EXTRA_TOKENS,
+];
 
 export type RwaKind =
   | 'world'
@@ -133,7 +159,7 @@ export interface RwaToken {
   marketCapUsd?: number;
   /** Path of the logo at CoinGecko's image server ("9519/small/paxgold.png"). */
   image?: string;
-  /** Read from the issuer's factory on the chain, not (yet) listed at CoinGecko. */
+  /** Read from the issuer's factory on the chain or added by hand, not (yet) listed at CoinGecko (no page there). */
   fromChain?: boolean;
   /**
    * The same token on Solana (mint address), with its DEX liquidity there when the catalog was made: only shown, the
@@ -179,7 +205,7 @@ export const RWA_KIND_NAMES: Record<RwaKind, string> = {
 };
 
 /** Words that find a kind in the search besides its name. */
-const KIND_WORDS: Record<RwaKind, string> = {
+export const RWA_KIND_WORDS: Record<RwaKind, string> = {
   world: 'welt world weltweit msci acwi global industrieländer eafe',
   usa: 'usa us amerika s&p 500 sp500 nasdaq',
   europe: 'europa europe eu euro eurozone stoxx dax deutschland germany frankreich france großbritannien uk ftse',
@@ -456,7 +482,7 @@ function searchText(token: RwaToken, chainName: (chainId: string) => string): st
     ...(token.basket ?? []).map((part) => part.symbol),
     RWA_ISSUERS[token.issuer].name,
     RWA_KIND_NAMES[token.kind],
-    KIND_WORDS[token.kind],
+    RWA_KIND_WORDS[token.kind],
     ...token.chains.map((chain) => `${chain.address} ${chainName(chain.chainId)}`),
   ]
     .join(' ')

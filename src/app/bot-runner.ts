@@ -28,6 +28,9 @@ import {
   ORDER_DUST_USD,
   ORDER_TYPE_NAMES,
   type OrderBot,
+  type PortfolioBook,
+  type PortfolioBot,
+  type PortfolioHolding,
   PROPOSAL_MS,
   type RewardToSwap,
   TRADER_COST_PER_SIDE,
@@ -59,6 +62,7 @@ import {
   orderNote,
   parseState,
   percentText,
+  portfolioCapital,
   priceUsdText,
   recordAction,
   rollDay,
@@ -127,6 +131,18 @@ import {
   serializeLearner,
 } from '../trading/learner.ts';
 import { variantById, variantName } from '../trading/strategies.ts';
+import {
+  KEPT_DAYS,
+  PORTFOLIO_COST_PER_SIDE,
+  type PortfolioMove,
+  REVIEW_DAYS,
+  isWrappedGas,
+  portfolioCoin,
+  portfolioMoves,
+  portfolioSignals,
+  reviewPortfolio,
+} from '../trading/portfolio.ts';
+import type { BridgeInput, BridgePlan } from './bridge.ts';
 import type { VaultInfo, VaultTrader } from './vault-trader.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
@@ -184,8 +200,24 @@ const TRADER_MIN_POOL_USD = 25_000;
 const SAME_COIN_RATIO = 0.15;
 /** A trade with real money smaller than this (dollars) runs on paper. */
 const TRADER_MIN_TRADE_USD = 10;
+/** A price that cannot be read yet is asked for again after this. */
+const NO_PRICE_RETRY_MS = 30_000;
 /** Points of the book's curve kept for the card. */
 const CURVE_POINTS = 120;
+const DAY_MS = 86_400_000;
+/** Between the coins' candle requests of the portfolio trader (Hyperliquid's limits). */
+const CANDLE_PAUSE_MS = 250;
+/** The portfolio trader's stored daily closes. */
+const PORTFOLIO_CANDLES_KEY = 'portfolio-1d';
+/** Smaller changes of a holding are left out: they cost more in gas and fees than they bring. */
+export const PORTFOLIO_MIN_TRADE_USD = 10;
+/** A bridge for the portfolio trader is given this long to arrive before it brings more. */
+const BRIDGE_WAIT_MS = 20 * 60_000;
+/** How often the portfolio trader values its coins (the kill switch) when the rule wants nothing. */
+const PORTFOLIO_LOOK_MS = 5 * 60_000;
+const PORTFOLIO_PAPER_LOOK_MS = 30 * 60_000;
+/** A coin it cannot buy now (no stablecoin, no gas): it looks again after this. */
+const PORTFOLIO_BLOCKED_MS = 15 * 60_000;
 
 /** Why a position of the learning trader was closed, for its history. */
 const EXIT_TEXTS: Record<string, string> = {
@@ -209,6 +241,8 @@ export interface BotRunnerHooks {
   poolDetails: PoolDetailsClient;
   history: WalletHistory;
   requester?: Requester;
+  /** Relay, for the portfolio trader's stablecoins to another chain. */
+  bridge?: BotBridge;
   /** Vaults of the vault finder (DefiLlama). */
   finder(): PoolFinderState;
   /** Reads the finder's list again if it is older than this. */
@@ -218,6 +252,12 @@ export interface BotRunnerHooks {
   saveSettings(): void;
   /** A bot's state changed: the open app draws it again. */
   changed(): void;
+}
+
+/** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
+export interface BotBridge {
+  prepare(input: BridgeInput): Promise<BridgePlan>;
+  execute(plan: BridgePlan, progress: (text: string) => void): Promise<{ depositHash: string }>;
 }
 
 /** How one step of a bot runs. */
@@ -383,6 +423,7 @@ export class BotRunner {
         note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(bot.budgetUsd)} (Kapital vorher ${dollarText(capital)}).`, chainId: bot.chainId });
       }
     }
+    if (bot.kind === 'portfolio') this.portfolioChanged(bot, before, state);
     // a new schedule starts now
     if ((bot.kind === 'dca' || bot.kind === 'harvest') && JSON.stringify(bot) !== JSON.stringify(before)) state.nextAt = undefined;
     this.saveState(bot.id, state);
@@ -568,6 +609,8 @@ export class BotRunner {
       else if (bot.kind === 'order' || bot.kind === 'guard') at = state.armedAt !== undefined || state.orderLeft !== undefined ? now + ORDER_CHECK_MS : Infinity;
       // the learning trader watches an open position at every pass, else it waits for the next candle
       else if (bot.kind === 'trader') at = state.watchPrice || state.trade ? now + ORDER_CHECK_MS : (state.nextAt ?? now);
+      // the portfolio trader makes one change of real money a pass while the rule wants more
+      else if (bot.kind === 'portfolio') at = state.portfolio?.todo && !state.portfolio.paper ? now + ORDER_CHECK_MS : (state.nextAt ?? now);
       else at = state.nextAt ?? now;
       if (bot.kind === 'harvest' && state.toSwap?.length) at = Math.min(at, now + 60_000);
       next = Math.min(next, at);
@@ -606,7 +649,8 @@ export class BotRunner {
   }
 
   private async step(bot: BotSettings, state: BotState, now: number, ctx: StepContext): Promise<void> {
-    const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : [bot.chainId];
+    // the portfolio trader leaves out on its own the chains the app does not know (and needs none on paper)
+    const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : bot.kind === 'portfolio' ? [] : [bot.chainId];
     const known = knownChainIds(this.hooks.settings);
     for (const chainId of chains) if (!known.includes(chainId)) throw new BotError(`${chainLabel(chainId)} ist in der App nicht eingerichtet.`);
     switch (bot.kind) {
@@ -624,6 +668,8 @@ export class BotRunner {
         return this.stepGuard(bot, state, now, ctx);
       case 'trader':
         return this.stepTrader(bot, state, now, ctx);
+      case 'portfolio':
+        return this.stepPortfolio(bot, state, now, ctx);
     }
   }
 
@@ -1312,6 +1358,20 @@ export class BotRunner {
    */
   resumeLive(id: string): void {
     const bot = this.find(id);
+    if (bot?.kind === 'portfolio') {
+      const state = this.state(id);
+      const book = state.portfolio;
+      if (!book?.halted) return;
+      book.halted = undefined;
+      // the kill switch measures from the capital of now
+      book.peakUsd = book.equityUsd;
+      note(state, { at: Date.now(), test: false, ok: true, text: 'Echtes Geld wieder erlaubt (nach dem Not-Stopp).', chainId: bot.chainId });
+      state.retryAt = undefined;
+      this.saveState(id, state);
+      this.log(bot, 'info', 'Echtes Geld wieder erlaubt.');
+      this.touch();
+      return;
+    }
     if (!bot || bot.kind !== 'trader') throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
     const learner = this.learner(id);
     if (!learner?.halted) return;
@@ -1330,13 +1390,18 @@ export class BotRunner {
    */
   setBudget(id: string, usd: number): void {
     const bot = this.find(id);
-    if (!bot || bot.kind !== 'trader') throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    if (!bot || (bot.kind !== 'trader' && bot.kind !== 'portfolio')) throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
     if (!(Number.isFinite(usd) && usd > 0)) throw new BotSettingsError('Bitte dem Bot ein Budget über 0 $ zuweisen.');
     const state = this.state(id);
-    const before = traderCapital(bot, state).capital;
+    const before = bot.kind === 'trader' ? traderCapital(bot, state).capital : portfolioCapital(bot, state).capital;
     bot.budgetUsd = usd;
     state.capitalUsd = usd;
     state.budgetSetUsd = usd;
+    if (bot.kind === 'portfolio' && state.portfolio) {
+      // the kill switch measures from the new budget (and what the coins are worth on top of it)
+      state.portfolio.peakUsd = usd + Math.max(0, (state.portfolio.investedUsd ?? 0) - portfolioCapital(bot, state).inCoins);
+      state.retryAt = undefined;
+    }
     note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(usd)} (Kapital vorher ${dollarText(before)}).`, chainId: bot.chainId });
     this.saveState(id, state);
     this.hooks.saveSettings();
@@ -1389,7 +1454,7 @@ export class BotRunner {
     if (!learner) return;
     // the price of now: paper trades fill at it, stops and targets between candles are checked with it
     const price = (await this.usd(chainId, bot.token, learner.position ? ORDER_PRICE_MAX_AGE_MS : undefined)) ?? lastClose ?? state.lastPrice;
-    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+    if (price === undefined) return noPriceYet(state, meta.symbol, chainId, now);
     state.lastPrice = price;
     const position = learner.position;
     const hit = position ? checkPrice(learner, price) : undefined;
@@ -1498,7 +1563,7 @@ export class BotRunner {
         if (ctx.confirmed) throw new BotSkip('Der Kauf ist nicht mehr aktuell: sein Signal ist älter als eine Kerze.');
         return;
       }
-      if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+      if (price === undefined) return noPriceYet(state, meta.symbol, chainId, now);
       const paper = (why: string) => {
         state.trade = undefined;
         this.paperEnter(bot, state, learner, decision, price, now, meta.symbol, why);
@@ -1725,6 +1790,462 @@ export class BotRunner {
     }
   }
 
+  // ---------------------------------------------------------------- portfolio trader
+
+  /**
+   * One look of the portfolio trader: after each daily close it reads the coins' daily candles and works out the
+   * rule (src/trading/portfolio.ts); at every pass it compares what it holds with the rule's targets and makes one
+   * change (in the test mode all of them, on paper). It buys on the chain where the wallet has stablecoins and gas,
+   * and brings stablecoins over Relay to a coin's chain where there are none.
+   */
+  private async stepPortfolio(bot: PortfolioBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const paper = bot.mode === 'test';
+    const book = (state.portfolio ??= { paper, holdings: {} });
+    if (book.paper !== paper) this.portfolioModeChanged(bot, state, book, paper, now);
+    if (!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) await this.portfolioDay(bot, state, book, now);
+    const signals = book.signals ?? [];
+    if (!signals.length) throw new BotSkip('Noch keine Kursdaten der Coins: der Bot versucht es in 5 Minuten wieder.');
+    const closeOf = new Map(signals.map((signal) => [signal.coin, signal.close]));
+    // what each holding is worth now
+    const values = new Map<string, number>();
+    for (const [coin, holding] of Object.entries(book.holdings)) {
+      const price = (!book.paper ? await this.usdOfAddress(holding.chainId, holding.token) : undefined) ?? closeOf.get(coin) ?? holding.price;
+      if (price !== undefined) holding.price = price;
+      values.set(coin, toNumber(BigInt(holding.amount), holding.decimals) * (holding.price ?? 0));
+    }
+    const capital = portfolioCapital(bot, state);
+    const invested = [...values.values()].reduce((sum, value) => sum + value, 0);
+    const equity = capital.free + invested;
+    book.equityUsd = round2(equity);
+    book.investedUsd = round2(invested);
+    book.peakUsd = Math.max(book.peakUsd ?? capital.capital, equity);
+    // the kill switch: everything is sold, no real money until the user allows it again
+    const fall = book.peakUsd > 0 ? 1 - equity / book.peakUsd : 0;
+    if (!book.halted && fall * 100 >= bot.maxDrawdownPercent) {
+      book.halted =
+        `Das Kapital liegt ${percentText(fall * 100)} unter seinem Höchststand (erlaubt sind ${percentText(bot.maxDrawdownPercent)}). ` +
+        (book.paper ? 'Auf dem Papier verkauft der Bot alles.' : 'Der Bot verkauft alles und nimmt kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst.');
+      note(state, { at: now, test: book.paper, paper: book.paper, ok: false, text: `Not-Stopp: ${book.halted}`, chainId: bot.chainId });
+      this.tell(bot, `Not-Stopp: ${book.halted}`);
+    }
+    const moves = portfolioMoves({ signals, coins: bot.coins, held: values, equityUsd: equity, minUsd: PORTFOLIO_MIN_TRADE_USD, sellAll: Boolean(book.halted) });
+    book.todo = moves.length;
+    const blocked: Record<string, string> = {};
+    let acted = false;
+    if (ctx.confirmed && !moves.length) throw new BotSkip('Es ist nichts mehr zu tun: der Vorschlag ist erledigt.');
+    for (const move of moves) {
+      const signal = signals.find((entry) => entry.coin === move.coin);
+      if (book.paper) {
+        this.paperMove(bot, state, book, move, signal?.close ?? book.holdings[move.coin]?.price, now);
+        continue;
+      }
+      if (move.action === 'sell') {
+        await this.portfolioSell(bot, state, book, move, book.holdings[move.coin]?.price, now, ctx);
+        acted = true;
+        break;
+      }
+      const free = portfolioCapital(bot, state).free;
+      if (free < PORTFOLIO_MIN_TRADE_USD) {
+        blocked[move.coin] = `Das Budget ist im Einsatz (frei ${dollarText(free)}).`;
+        continue;
+      }
+      let result: true | string;
+      try {
+        result = await this.portfolioBuy(bot, state, book, move, Math.min(move.usd, free), signal?.close, now, ctx);
+      } catch (error) {
+        // a coin that cannot be bought now (gas too dear for the amount, too little in the wallet) leaves the others
+        if (!(error instanceof BotSkip)) throw error;
+        result = error.message;
+      }
+      if (result === true) {
+        acted = true;
+        break;
+      }
+      blocked[move.coin] = result;
+    }
+    book.blocked = Object.keys(blocked).length ? blocked : undefined;
+    if (acted) return;
+    if (ctx.confirmed) throw new BotSkip(Object.values(blocked)[0] ?? 'Es ist nichts mehr zu tun.');
+    if (!state.pending) state.note = portfolioNote(bot, book, now, state.nextAt);
+    // the value of the coins (for the kill switch) is looked at every few minutes; what cannot be bought now later
+    const later = book.paper ? PORTFOLIO_PAPER_LOOK_MS : Object.keys(blocked).length ? PORTFOLIO_BLOCKED_MS : PORTFOLIO_LOOK_MS;
+    state.retryAt = Math.min(now + later, state.nextAt ?? Infinity);
+    if (state.retryAt <= now) state.retryAt = undefined;
+  }
+
+  /** The test mode was switched on or off: the paper and the real holdings are two separate books. */
+  private portfolioModeChanged(bot: PortfolioBot, state: BotState, book: PortfolioBook, paper: boolean, now: number): void {
+    const coins = Object.keys(book.holdings);
+    if (coins.length) {
+      const text = paper
+        ? `Testmodus: ${coins.join(', ')} aus echten Käufen ${coins.length === 1 ? 'bleibt' : 'bleiben'} im Wallet; der Bot verwaltet ${coins.length === 1 ? 'es' : 'sie'} nicht mehr und rechnet auf dem Papier weiter.`
+        : 'Ab jetzt echtes Geld: das Papier-Depot ist aufgelöst, der Bot kauft nach seiner Regel mit dem Budget.';
+      note(state, { at: now, test: false, ok: true, text, chainId: bot.chainId });
+      this.log(bot, 'info', text);
+    }
+    book.holdings = {};
+    book.paper = paper;
+    book.halted = undefined;
+    book.peakUsd = bot.budgetUsd;
+    book.curve = undefined;
+    state.capitalUsd = bot.budgetUsd;
+    state.budgetSetUsd = bot.budgetUsd;
+  }
+
+  /** The user saved the portfolio trader: other coins or risk mean a new rule, another budget a new capital. */
+  private portfolioChanged(bot: PortfolioBot, before: BotSettings, state: BotState): void {
+    const book = state.portfolio;
+    const old = before.kind === 'portfolio' ? before : undefined;
+    if (!old || old.risk !== bot.risk || old.coins.join() !== bot.coins.join()) {
+      if (book) {
+        book.signals = undefined;
+        book.review = undefined;
+        book.blocked = undefined;
+      }
+      state.nextAt = undefined;
+      // coins it holds but no longer trades stay in the wallet: the bot sells only what it manages
+      for (const coin of Object.keys(book?.holdings ?? {})) {
+        if (bot.coins.includes(coin)) continue;
+        note(state, { at: Date.now(), test: book!.paper, paper: book!.paper, ok: true, text: `${coin} ist nicht mehr dabei: ${book!.paper ? 'auf dem Papier verkauft' : 'bleibt im Wallet, der Bot verwaltet es nicht mehr'}.`, chainId: bot.chainId });
+        if (book!.paper) {
+          const holding = book!.holdings[coin]!;
+          this.addPortfolioProfit(bot, state, toNumber(BigInt(holding.amount), holding.decimals) * (holding.price ?? 0) * (1 - PORTFOLIO_COST_PER_SIDE) - holding.usd);
+        }
+        delete book!.holdings[coin];
+      }
+    }
+    if (old && old.budgetUsd !== bot.budgetUsd) {
+      const capital = portfolioCapital(old, state).capital;
+      state.capitalUsd = bot.budgetUsd;
+      state.budgetSetUsd = bot.budgetUsd;
+      if (book) book.peakUsd = undefined;
+      note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(bot.budgetUsd)} (Kapital vorher ${dollarText(capital)}).`, chainId: bot.chainId });
+    }
+    // saving again allows real money after the kill switch
+    if (book?.halted) {
+      book.halted = undefined;
+      book.peakUsd = undefined;
+    }
+  }
+
+  /** After a daily close: the coins' candles, the rule's signals (and the review of a new bot). */
+  private async portfolioDay(bot: PortfolioBot, state: BotState, book: PortfolioBook, now: number): Promise<void> {
+    const dayStart = Math.floor(now / DAY_MS) * DAY_MS;
+    const stored = this.storedCloses(bot.id);
+    const full = !book.review;
+    const closes = new Map<string, [number, number][]>();
+    const failed: string[] = [];
+    for (const coin of bot.coins) {
+      const have = stored.get(coin) ?? [];
+      const last = have.length ? have[have.length - 1]![0] : undefined;
+      // yesterday's candle is there already (a look after a start): nothing to ask for
+      if (!full && last !== undefined && last >= dayStart - DAY_MS) {
+        closes.set(coin, have);
+        continue;
+      }
+      const count = full || last === undefined ? REVIEW_DAYS : Math.min(REVIEW_DAYS, Math.ceil((now - last) / DAY_MS) + 3);
+      try {
+        const body = await this.apiJson(hyperliquidCandleRequest(coin, '1d', count, now), 'Hyperliquid');
+        const fresh = parseHyperliquidCandles(body, '1d', now).map((candle): [number, number] => [candle.t, candle.c]);
+        const merged = new Map(have);
+        for (const [t, c] of fresh) merged.set(t, c);
+        closes.set(coin, [...merged].sort((a, b) => a[0] - b[0]));
+      } catch (error) {
+        failed.push(coin);
+        if (have.length) closes.set(coin, have);
+        this.log(bot, 'info', `Tageskerzen von ${coin} gerade nicht abrufbar (${errorText(error)}).`);
+      }
+      if (this.hooks.requester) await sleep(CANDLE_PAUSE_MS);
+    }
+    this.hooks.storage.set(
+      candlesKey(bot.id),
+      JSON.stringify({ key: PORTFOLIO_CANDLES_KEY, closes: Object.fromEntries([...closes].map(([coin, rows]) => [coin, rows.slice(-KEPT_DAYS).map(([t, c]) => [t, round8(c)])])) }),
+    );
+    if (full) {
+      const review = reviewPortfolio(closes, bot.coins, bot.risk);
+      if (review) {
+        book.review = review;
+        const text =
+          `Rückblick über ${review.days} Tage (${dateText(review.from)} bis ${dateText(review.to)}): die Regel ${signedPercent(review.total)} (höchstens ${percentText(review.maxDrawdown * 100)} unter dem Höchststand), ` +
+          `die Coins nur halten ${signedPercent(review.hold)} (höchstens ${percentText(review.holdDrawdown * 100)} darunter). Nach Kosten von ${percentText(PORTFOLIO_COST_PER_SIDE * 100)} je Tausch.`;
+        note(state, { at: now, test: true, paper: true, ok: true, text, chainId: bot.chainId });
+        this.log(bot, 'info', text);
+      }
+    }
+    const signals = portfolioSignals(closes, bot.coins, bot.risk);
+    if (signals.length) {
+      book.signals = signals;
+      const equity = portfolioCapital(bot, state).free + Object.values(book.holdings).reduce((sum, holding) => sum + toNumber(BigInt(holding.amount), holding.decimals) * (holding.price ?? 0), 0);
+      book.curve = thinCurve([...(book.curve ?? []), [now, round2(equity)]], CURVE_POINTS);
+    }
+    // the newest closed day must be yesterday's; else (the source lags, a coin did not answer) it asks again soon
+    const fresh = signals.length === bot.coins.length && signals.every((signal) => signal.t >= dayStart - DAY_MS);
+    const young = bot.coins.filter((coin) => (closes.get(coin)?.length ?? 0) > 0 && !signals.some((signal) => signal.coin === coin));
+    state.nextAt = fresh || (!failed.length && young.length + signals.length === bot.coins.length) ? dayStart + DAY_MS + CANDLE_SETTLE_MS : now + CANDLE_FAIL_MS;
+  }
+
+  private storedCloses(id: string): Map<string, [number, number][]> {
+    try {
+      const raw = this.hooks.storage.get(candlesKey(id));
+      const data = raw ? (JSON.parse(raw) as { key?: unknown; closes?: Record<string, unknown> }) : undefined;
+      if (!data || data.key !== PORTFOLIO_CANDLES_KEY || !data.closes) return new Map();
+      const out = new Map<string, [number, number][]>();
+      for (const [coin, rows] of Object.entries(data.closes)) {
+        if (!Array.isArray(rows)) continue;
+        out.set(
+          coin,
+          rows.filter((row): row is number[] => Array.isArray(row) && row.length >= 2 && Number(row[1]) > 0).map((row): [number, number] => [Number(row[0]), Number(row[1])]),
+        );
+      }
+      return out;
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** A buy or sell on paper (the test mode): at the day's close, with the costs of a swap. */
+  private paperMove(bot: PortfolioBot, state: BotState, book: PortfolioBook, move: PortfolioMove, price: number | undefined, now: number): void {
+    if (!(price !== undefined && price > 0)) return;
+    const coin = portfolioCoin(move.coin);
+    if (move.action === 'buy') {
+      const usd = Math.min(move.usd, portfolioCapital(bot, state).free);
+      if (usd < PORTFOLIO_MIN_TRADE_USD) return;
+      const held = book.holdings[move.coin];
+      const venue = held ? undefined : (coin?.venues.find((entry) => bot.chains.includes(entry.chainId)) ?? coin?.venues[0]);
+      const holding: PortfolioHolding = held ?? { chainId: venue?.chainId ?? bot.chainId, token: venue?.token ?? '', symbol: venue?.symbol ?? move.coin, amount: '0', decimals: 18, usd: 0, at: now };
+      const tokens = (usd * (1 - PORTFOLIO_COST_PER_SIDE)) / price;
+      holding.amount = (BigInt(holding.amount) + toUnits(tokens, 18)).toString();
+      holding.usd += usd;
+      holding.price = price;
+      book.holdings[move.coin] = holding;
+      const text = `Papier-Kauf: ${move.coin} für ${dollarText(usd)} zu ${priceUsdText(price)} (${move.why}).`;
+      note(state, { at: now, test: true, paper: true, ok: true, text, usd, chainId: holding.chainId });
+      this.log(bot, 'info', text);
+      return;
+    }
+    const holding = book.holdings[move.coin];
+    if (!holding) return;
+    const held = BigInt(holding.amount);
+    const amount = shareOf(held, move.share);
+    const usdOut = toNumber(amount, holding.decimals) * price * (1 - PORTFOLIO_COST_PER_SIDE);
+    const cost = holding.usd * (held > 0n ? Number(amount) / Number(held) : 1);
+    this.addPortfolioProfit(bot, state, usdOut - cost);
+    this.takeOut(book, move.coin, amount, cost);
+    const text = `Papier-Verkauf: ${move.coin} für ${dollarText(usdOut)} zu ${priceUsdText(price)} · ${signedDollars(usdOut - cost)} (${move.why}).`;
+    note(state, { at: now, test: true, paper: true, ok: usdOut >= cost, text, usd: usdOut, chainId: holding.chainId });
+    this.log(bot, 'info', text);
+  }
+
+  /** Lowers a holding by what was sold (and its cost); an emptied holding goes. */
+  private takeOut(book: PortfolioBook, coin: string, amount: bigint, cost: number): void {
+    const holding = book.holdings[coin];
+    if (!holding) return;
+    const left = BigInt(holding.amount) - amount;
+    if (left <= 0n) delete book.holdings[coin];
+    else {
+      holding.amount = left.toString();
+      holding.usd = Math.max(0, holding.usd - cost);
+    }
+  }
+
+  private addPortfolioProfit(bot: PortfolioBot, state: BotState, profit: number): void {
+    const { capital } = portfolioCapital(bot, state);
+    state.capitalUsd = Math.max(0, capital + profit);
+    state.budgetSetUsd = bot.budgetUsd;
+    state.profitUsd = (state.profitUsd ?? 0) + profit;
+  }
+
+  /** A sell with real money: the coin goes back into the main stablecoin of its chain. */
+  private async portfolioSell(bot: PortfolioBot, state: BotState, book: PortfolioBook, move: PortfolioMove, price: number | undefined, now: number, ctx: StepContext): Promise<void> {
+    const holding = book.holdings[move.coin]!;
+    const { chainId } = holding;
+    const meta = await this.meta(chainId, holding.token);
+    const held = BigInt(holding.amount);
+    const want = shareOf(held, move.share);
+    const free = await this.spendable(chainId, meta, bot.id);
+    const amount = want < free ? want : free;
+    if (amount === 0n || (price !== undefined && toNumber(amount, meta.decimals) * price < 0.5)) {
+      // the coins left the wallet (sent away, sold by hand): the bot stops counting them at the price of now
+      const value = price !== undefined ? toNumber(held, meta.decimals) * price : 0;
+      this.addPortfolioProfit(bot, state, value - holding.usd);
+      delete book.holdings[move.coin];
+      const text = `${meta.symbol} (${move.coin}) ist nicht mehr im Wallet auf ${chainLabel(chainId)}: der Bot zählt es nicht mehr.`;
+      note(state, { at: now, test: false, ok: false, text, chainId });
+      this.tell(bot, text);
+      return;
+    }
+    const stable = await this.mainStable(chainId);
+    if (!stable) throw new BotError(`Auf ${chainLabel(chainId)} kennt die App keinen Stablecoin, in den der Bot ${meta.symbol} verkaufen kann.`);
+    const plan = await this.planSwap(chainId, meta, stable, amount, bot.slippagePercent, price, 1);
+    await this.act(bot, state, ctx, {
+      chainId,
+      title: `${formatAmount(amount, meta.decimals)} ${meta.symbol} verkaufen auf ${chainLabel(chainId)} (${move.coin}: ${move.why})`,
+      lines: [`Gekauft für ${dollarText(holding.usd)} (mit Gas).`, ...swapLines(plan)],
+      usd: price !== undefined ? toNumber(amount, meta.decimals) * price : undefined,
+      // it sells only what it bought itself; the kill switch must not wait for the limits or for cheaper gas
+      limited: false,
+      urgent: Boolean(book.halted),
+      run: async (progress) => {
+        const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
+        const result = await this.swap(plan, BOT_KIND_NAMES.portfolio, progress);
+        const usdOut = toNumber(result.received, stable.decimals);
+        const cost = holding.usd * (held > 0n ? Number(amount) / Number(held) : 1);
+        const profit = usdOut - gas - cost;
+        this.addPortfolioProfit(bot, state, profit);
+        this.takeOut(book, move.coin, amount, cost);
+        return { text: `Verkauf ${move.coin}: ${result.text} · ${signedDollars(profit)}`, usd: usdOut, hash: result.hash };
+      },
+    });
+  }
+
+  /**
+   * A buy with real money on the chain where the wallet has stablecoins for it (and gas). Returns true when it acted
+   * (sent, proposed, tested or hit a limit), else why it cannot buy the coin now.
+   */
+  private async portfolioBuy(bot: PortfolioBot, state: BotState, book: PortfolioBook, move: PortfolioMove, usdWanted: number, close: number | undefined, now: number, ctx: StepContext): Promise<true | string> {
+    const choice = await this.portfolioVenue(bot, book, move.coin, usdWanted);
+    if ('problem' in choice) {
+      if (choice.bridgeTo) return this.portfolioBridge(bot, state, book, move.coin, choice.bridgeTo, usdWanted, now, ctx);
+      return choice.problem;
+    }
+    const { chainId, meta, stable } = choice;
+    let amount = toUnits(usdWanted, stable.decimals);
+    if (amount > stable.balance) amount = stable.balance;
+    const cut = this.cutToRoom(bot, state, amount, stable.decimals, 1, now);
+    if (cut === undefined) {
+      this.limitReached(bot, state, limitProblem(bot, state, MIN_ACTION_USD, now) ?? 'Das Tageslimit des Bots ist erreicht: er kauft morgen weiter.', now);
+      return true;
+    }
+    amount = cut;
+    const usd = toNumber(amount, stable.decimals);
+    if (usd < PORTFOLIO_MIN_TRADE_USD) return `Zu wenig ${stable.symbol} auf ${chainLabel(chainId)} (${dollarText(usd)}).`;
+    const price = (await this.usdOfAddress(chainId, meta.address!)) ?? close;
+    const plan = await this.planSwap(chainId, stable, meta, amount, bot.slippagePercent, 1, price);
+    await this.weighGas(chainId, usd, MAX_GAS_SHARE);
+    await this.act(bot, state, ctx, {
+      chainId,
+      title: `${move.coin} kaufen für ${formatAmount(amount, stable.decimals)} ${stable.symbol} auf ${chainLabel(chainId)} (${move.why})`,
+      lines: [`Kapital ${dollarText(book.equityUsd ?? portfolioCapital(bot, state).capital)}, ${bot.coins.length} Coins zu je ${percentText(100 / bot.coins.length)}.`, ...swapLines(plan)],
+      usd,
+      limited: true,
+      run: async (progress) => {
+        const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
+        const result = await this.swap(plan, BOT_KIND_NAMES.portfolio, progress);
+        const holding: PortfolioHolding = book.holdings[move.coin] ?? { chainId, token: meta.address!, symbol: meta.symbol, amount: '0', decimals: meta.decimals, usd: 0, at: Date.now() };
+        holding.amount = (BigInt(holding.amount) + result.received).toString();
+        holding.usd += usd + gas;
+        if (price !== undefined) holding.price = price;
+        book.holdings[move.coin] = holding;
+        return { text: `Kauf ${move.coin}: ${result.text}`, usd, hash: result.hash };
+      },
+    });
+    return true;
+  }
+
+  /**
+   * Where to buy a coin: on the chain of what the bot already holds of it, else on the chain of the coin with the
+   * most stablecoins in the wallet (and gas for the swap). Without one: the chain to bring stablecoins to.
+   */
+  private async portfolioVenue(
+    bot: PortfolioBot,
+    book: PortfolioBook,
+    coin: string,
+    usd: number,
+  ): Promise<{ chainId: string; meta: TokenMeta; stable: TokenMeta & { balance: bigint } } | { problem: string; bridgeTo?: string }> {
+    const known = knownChainIds(this.hooks.settings);
+    const held = book.holdings[coin];
+    const venues = (portfolioCoin(coin)?.venues ?? []).filter((venue) => bot.chains.includes(venue.chainId) && known.includes(venue.chainId) && (!held || held.chainId === venue.chainId));
+    if (!venues.length) return { problem: held ? `${coin} liegt auf ${chainLabel(held.chainId)}, die der Bot nicht mehr nutzen soll.` : `${coin} gibt es auf keiner der gewählten Chains.` };
+    const options: { chainId: string; meta: TokenMeta; stable?: TokenMeta & { balance: bigint }; usd: number; gas: boolean }[] = [];
+    for (const venue of venues) {
+      try {
+        const token = isWrappedGas(venue) ? (await this.hooks.wallet.oracle(venue.chainId))?.gasWethAddress : venue.token;
+        if (!token) continue;
+        const [meta, stables, gas] = await Promise.all([this.meta(venue.chainId, token), this.stables(venue.chainId), this.hasGas(venue.chainId)]);
+        const stable = stables.filter((entry) => entry.address?.toLowerCase() !== meta.address?.toLowerCase()).sort((a, b) => toNumber(b.balance, b.decimals) - toNumber(a.balance, a.decimals))[0];
+        options.push({ chainId: venue.chainId, meta, stable, usd: stable ? toNumber(stable.balance, stable.decimals) : 0, gas });
+      } catch (error) {
+        this.log(bot, 'info', `${coin} auf ${chainLabel(venue.chainId)} gerade nicht prüfbar (${errorText(error)}).`);
+      }
+    }
+    const usable = options.filter((option) => option.gas && option.stable && option.usd >= PORTFOLIO_MIN_TRADE_USD);
+    // enough for the whole buy first, then the most
+    const best = usable.find((option) => option.usd >= usd) ?? usable.sort((a, b) => b.usd - a.usd)[0];
+    if (best) return { chainId: best.chainId, meta: best.meta, stable: best.stable! };
+    const withGas = options.find((option) => option.gas);
+    if (!withGas) {
+      const names = venues.map((venue) => chainLabel(venue.chainId)).join(', ');
+      return { problem: `Für ${coin} fehlt Gas auf ${names}.` };
+    }
+    return { problem: `Kein Stablecoin auf ${chainLabel(withGas.chainId)} für ${coin}.`, bridgeTo: withGas.chainId };
+  }
+
+  /** Brings stablecoins over Relay to a coin's chain (from the chain with the most of them). True when it acted. */
+  private async portfolioBridge(bot: PortfolioBot, state: BotState, book: PortfolioBook, coin: string, toChain: string, usd: number, now: number, ctx: StepContext): Promise<true | string> {
+    const bridge = this.hooks.bridge;
+    const where = chainLabel(toChain);
+    if (!bridge) return `Kein Stablecoin auf ${where} für ${coin}.`;
+    if (book.bridge && now - book.bridge.at < BRIDGE_WAIT_MS) return `Stablecoins für ${book.bridge.coin} sind über Relay unterwegs nach ${chainLabel(book.bridge.toChain)}.`;
+    const known = knownChainIds(this.hooks.settings);
+    let source: { chainId: string; stable: TokenMeta & { balance: bigint }; usd: number } | undefined;
+    for (const chainId of bot.chains) {
+      if (chainId === toChain || !known.includes(chainId)) continue;
+      try {
+        if (!(await this.hasGas(chainId))) continue;
+        for (const stable of await this.stables(chainId)) {
+          const value = toNumber(stable.balance, stable.decimals);
+          if (!source || value > source.usd) source = { chainId, stable, usd: value };
+        }
+      } catch {
+        // a chain that does not answer is left out
+      }
+    }
+    if (!source || source.usd < PORTFOLIO_MIN_TRADE_USD) return `Kein Stablecoin auf ${where} für ${coin}, und auf den anderen Chains auch nicht genug.`;
+    const target = await this.mainStable(toChain);
+    if (!target?.address) return `Auf ${where} kennt die App keinen Stablecoin.`;
+    // a little more than the buy: Relay's fee comes off
+    let amount = toUnits(usd * 1.01 + 0.5, source.stable.decimals);
+    if (amount > source.stable.balance) amount = source.stable.balance;
+    const cut = this.cutToRoom(bot, state, amount, source.stable.decimals, 1, now);
+    if (cut === undefined) {
+      this.limitReached(bot, state, 'Das Tageslimit des Bots ist erreicht.', now);
+      return true;
+    }
+    amount = cut;
+    const value = toNumber(amount, source.stable.decimals);
+    const from = { chainId: source.chainId, address: source.stable.address!, symbol: source.stable.symbol, decimals: source.stable.decimals };
+    const to = { chainId: toChain, address: target.address, symbol: target.symbol, decimals: target.decimals };
+    let plan: BridgePlan;
+    try {
+      plan = await bridge.prepare({ from, to, amount: formatUnits(amount, source.stable.decimals), slippagePercent: bot.slippagePercent });
+    } catch (error) {
+      throw new BotError(`Bridge nach ${where}: ${errorText(error)}`);
+    }
+    const fromChain = source.chainId;
+    await this.act(bot, state, ctx, {
+      chainId: fromChain,
+      title: `${formatAmount(amount, from.decimals)} ${from.symbol} von ${chainLabel(fromChain)} nach ${where} bringen (für ${coin})`,
+      lines: [...plan.lines, ...plan.warnings.map((warning) => `⚠ ${warning}`)],
+      usd: value,
+      limited: true,
+      run: async (progress) => {
+        const result = await bridge.execute(plan, (text) => progress(text));
+        book.bridge = { at: Date.now(), fromChain, toChain, usd: value, hash: result.depositHash, coin };
+        const title = `${formatAmount(amount, from.decimals)} ${from.symbol} → ${where}`;
+        this.hooks.history.add({ at: Date.now(), chainId: fromChain, kind: 'bridge', title, detail: `${BOT_KIND_NAMES.portfolio} · Relay`, hash: result.depositHash, status: 'ok' });
+        return { text: `Bridge: ${title} über Relay (für ${coin})`, usd: value, hash: result.depositHash };
+      },
+    });
+    return true;
+  }
+
+  /** The wallet has gas for a few swaps on the chain. */
+  private async hasGas(chainId: string): Promise<boolean> {
+    const provider = this.hooks.wallet.provider(chainId);
+    const [balance, { maxFee }] = await Promise.all([this.balance(chainId, NATIVE), this.hooks.wallet.fees(provider)]);
+    return balance >= SWAP_GAS * 3n * maxFee;
+  }
+
   // ---------------------------------------------------------------- acting
 
   /** Test, propose or send a plan, by the mode; within the limits, the gas limit and only while the chain is free. */
@@ -1891,6 +2412,13 @@ export class BotRunner {
       if (bot.quote.toLowerCase() === token) kept += toUnits(traderCapital(bot, state).free, meta.decimals);
       if (state.holding && bot.token.toLowerCase() === token) kept += BigInt(state.holding.amount);
     }
+    // the coins the portfolio traders bought with real money are theirs to sell
+    for (const bot of this.list()) {
+      if (bot.kind !== 'portfolio' || bot.id === self || !bot.enabled) continue;
+      const book = this.state(bot.id).portfolio;
+      if (!book || book.paper) continue;
+      for (const holding of Object.values(book.holdings)) if (holding.chainId === chainId && holding.token.toLowerCase() === token) kept += BigInt(holding.amount);
+    }
     return kept;
   }
 
@@ -2014,6 +2542,10 @@ export class BotRunner {
         state.armedAt = undefined;
         state.retryAt = now + 3_600_000;
         this.engineOrUndefined()?.holdRebalance(bot.slotId, undefined);
+        break;
+      case 'portfolio':
+        // the rule still wants it: proposed again in a while
+        state.retryAt = now + 15 * 60_000;
         break;
       case 'trader':
         // a buy waits for no one (its signal passed); a sell is proposed again in a while
@@ -2174,7 +2706,43 @@ export function whenText(at: number, now = Date.now()): string {
   return `am ${date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} ${time}`;
 }
 
+/**
+ * No price for the token right now (the price oracle reads its pools anew after a start): no failure, the bot tries
+ * again in half a minute.
+ */
+function noPriceYet(state: BotState, symbol: string, chainId: string, now: number): never {
+  state.retryAt = now + NO_PRICE_RETRY_MS;
+  throw new BotSkip(`Gerade kein Kurs für ${symbol} auf ${chainLabel(chainId)}: der Bot versucht es in einer halben Minute wieder.`);
+}
+
 function errorText(error: unknown): string {
   if (error instanceof BotError || error instanceof TradeError || error instanceof BotSettingsError) return error.message;
   return shortError(error);
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** `share` (0..1) of an amount; all of it at 1 (no rounding left behind). */
+function shareOf(amount: bigint, share: number): bigint {
+  if (share >= 0.9999) return amount;
+  if (!(share > 0)) return 0n;
+  return (amount * BigInt(Math.round(share * 1_000_000))) / 1_000_000n;
+}
+
+/** The portfolio trader's line under its name: what it holds and when it looks again. */
+export function portfolioNote(bot: PortfolioBot, book: PortfolioBook, now: number, nextAt?: number): string {
+  if (book.halted) return `Not-Stopp: ${book.halted}`;
+  const held = Object.keys(book.holdings);
+  const signals = book.signals ?? [];
+  const wanted = signals.filter((signal) => signal.weight > 0).map((signal) => signal.coin);
+  const parts = [
+    held.length ? `${book.paper ? 'Auf dem Papier: ' : 'Hält '}${held.join(', ')}` : book.paper ? 'Auf dem Papier noch nichts gekauft' : 'Hält gerade nichts',
+    wanted.length ? `Regel will ${wanted.length} von ${bot.coins.length} Coins` : signals.length ? 'Regel: alle Coins im Abwärtstrend, das Geld bleibt in Stablecoins' : 'wartet auf Kursdaten',
+  ];
+  const blocked = Object.keys(book.blocked ?? {});
+  if (blocked.length) parts.push(`nicht kaufbar: ${blocked.join(', ')}`);
+  if (nextAt !== undefined && nextAt > now) parts.push(`nächste Tageskerze ${whenText(nextAt, now)}`);
+  return `${parts.join(' · ')}.`;
 }

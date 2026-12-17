@@ -55,10 +55,10 @@ test('pools of tokenized metals, commodities and funds: by address only, never b
   assert.deepEqual(classify('PAXG-USDC', '8453', [PAXG_BASE, USDC_BASE]), { categories: ['metal'], kind: 'Gold/Stable' });
   // a token that only calls itself PAXG is no gold
   assert.deepEqual(classify('PAXG-USDC', '8453', ['0x1111111111111111111111111111111111111111', USDC_BASE]), {
-    categories: [],
+    categories: ['crypto'],
     kind: 'Stable/Andere',
   });
-  assert.deepEqual(classify('PAXG-USDC'), { categories: [], kind: 'Stable/Andere' }, 'ohne Adressen keine Zuordnung');
+  assert.deepEqual(classify('PAXG-USDC'), { categories: ['crypto'], kind: 'Stable/Andere' }, 'ohne Adressen kein Metall');
   // fund and oil on Robinhood Chain
   const spy = RWA_TOKENS.find((token) => token.symbol === 'SPY' && token.issuer === 'robinhood')!;
   const uso = RWA_TOKENS.find((token) => token.symbol === 'USO' && token.issuer === 'robinhood')!;
@@ -67,7 +67,7 @@ test('pools of tokenized metals, commodities and funds: by address only, never b
   assert.deepEqual(classify('USO-USDG', '4663', [uso.chains[0]!.address, usdg]), { categories: ['commodity'], kind: 'Öl/Stable' });
   // gold against ETH: both groups
   assert.deepEqual(classify('PAXG-WETH', '1', [PAXG_ETH, '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2']), {
-    categories: ['eth', 'metal'],
+    categories: ['crypto', 'metal'],
     kind: 'ETH/Gold',
   });
   // addresses in another number than the symbols: the categories still count

@@ -4,9 +4,10 @@
 // decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
 import type { Timeframe } from './trading/candles.ts';
 import type { EnterDecision } from './trading/learner.ts';
+import { DEFAULT_PORTFOLIO_COINS, PORTFOLIO_COINS, PORTFOLIO_RISK_NAMES, type CoinSignal, type PortfolioReview, type PortfolioRisk } from './trading/portfolio.ts';
 import { allVariants } from './trading/strategies.ts';
 
-export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'trader';
+export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'trader' | 'portfolio';
 
 /**
  * How a bot acts: "test" only works out what it would do (nothing is sent), "ask" proposes it and waits for the
@@ -22,6 +23,7 @@ export const BOT_KIND_NAMES: Record<BotKind, string> = {
   harvest: 'Ernte-Bot',
   guard: 'Positions-Schutz',
   trader: 'Lern-Trader',
+  portfolio: 'Portfolio-Trader',
 };
 
 export const BOT_MODE_NAMES: Record<BotMode, string> = { test: 'Testmodus', ask: 'Vorher fragen', auto: 'Automatisch' };
@@ -180,7 +182,24 @@ export interface TraderBot extends BotCommon {
   maxDrawdownPercent: number;
 }
 
-export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | TraderBot;
+/**
+ * The portfolio trader (src/trading/portfolio.ts): holds the chosen large coins while their trend points up, on any
+ * of its chains, bought with the stablecoins there and sold back into them. Its budget is all it trades with.
+ * `chainId` is the chain it shows first (the one with the most of its money when it was created).
+ */
+export interface PortfolioBot extends BotCommon {
+  kind: 'portfolio';
+  /** Coins it may hold (ids of PORTFOLIO_COINS). */
+  coins: string[];
+  /** Chains it may trade on (the coins are bought where the wallet has stablecoins and gas). */
+  chains: string[];
+  budgetUsd: number;
+  risk: PortfolioRisk;
+  /** Everything is sold, and no real money is used any more, once its capital lies this many percent below its peak. */
+  maxDrawdownPercent: number;
+}
+
+export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | TraderBot | PortfolioBot;
 
 // ------------------------------------------------------------------ state
 
@@ -270,7 +289,49 @@ export interface BotState {
   watchPrice?: boolean;
   /** Lern-Trader: equity of its book over time for its card ([time, equity, level]; replay first). */
   curve?: [number, number, number][];
+  /** Portfolio-Trader: its holdings, the rule's signals and its review. */
+  portfolio?: PortfolioBook;
   history: BotAction[];
+}
+
+/** What the portfolio trader holds of one coin (on the chain it bought it on). */
+export interface PortfolioHolding {
+  chainId: string;
+  token: string;
+  symbol: string;
+  /** Base units. */
+  amount: string;
+  decimals: number;
+  /** Dollars it cost (with the gas of the swaps); less after a part was sold. */
+  usd: number;
+  at: number;
+  /** Last price seen (dollars), for the card and the paper book. */
+  price?: number;
+}
+
+export interface PortfolioBook {
+  /** Holdings on paper (the test mode): nothing of it is in the wallet. */
+  paper: boolean;
+  holdings: Record<string, PortfolioHolding>;
+  /** The rule after the last daily close. */
+  signals?: CoinSignal[];
+  /** Coins the bot cannot buy right now, and why ("kein USDC auf einer Chain mit BTC"). */
+  blocked?: Record<string, string>;
+  /** Highest capital (dollars) since the budget was set: the kill switch measures from it. */
+  peakUsd?: number;
+  /** Capital and value in coins at the last pass, for the card. */
+  equityUsd?: number;
+  investedUsd?: number;
+  /** The kill switch fired: it sells everything and uses no real money until the user allows it again. */
+  halted?: string;
+  /** The rule over the past, worked out when the bot was created (and once a month). */
+  review?: PortfolioReview;
+  /** Capital over time ([time, dollars]). */
+  curve?: [number, number][];
+  /** Money on its way to another chain over Relay. */
+  bridge?: { at: number; fromChain: string; toChain: string; usd: number; hash?: string; coin: string };
+  /** Changes the rule wants at the last pass (the card shows "n Schritte offen"). */
+  todo?: number;
 }
 
 export interface TraderHolding {
@@ -376,6 +437,8 @@ export const DEFAULT_LIMITS: Record<BotKind, { maxTradeUsd: number; maxDayUsd: n
   // the protection closes the whole position, whatever its value: no limits of its own (kept for the type)
   guard: { maxTradeUsd: 1_000_000_000, maxDayUsd: 1_000_000_000 },
   trader: { maxTradeUsd: 1000, maxDayUsd: 3000 },
+  // building the portfolio up takes one swap per coin: a day must hold the whole budget
+  portfolio: { maxTradeUsd: 1000, maxDayUsd: 5000 },
 };
 
 /** Costs the learning trader counts per buy and per sell (pool fee, price impact and gas of a swap): 0,3 %. */
@@ -394,6 +457,16 @@ export function traderCapital(bot: Pick<TraderBot, 'budgetUsd'>, state: Pick<Bot
 export function traderTradeUsd(capital: { capital: number; free: number }, fraction: number): number {
   if (!(fraction > 0)) return 0;
   return Math.max(0, Math.min(capital.free, capital.capital * fraction));
+}
+
+/**
+ * The portfolio trader's money: its capital (budget plus results), what it paid for what it holds and what is free.
+ * Paper holdings count only for a bot in the test mode.
+ */
+export function portfolioCapital(bot: Pick<PortfolioBot, 'budgetUsd'>, state: Pick<BotState, 'capitalUsd' | 'budgetSetUsd' | 'portfolio'>): { capital: number; inCoins: number; free: number } {
+  const capital = state.capitalUsd !== undefined && state.budgetSetUsd === bot.budgetUsd ? state.capitalUsd : bot.budgetUsd;
+  const inCoins = Object.values(state.portfolio?.holdings ?? {}).reduce((sum, holding) => sum + holding.usd, 0);
+  return { capital, inCoins, free: Math.max(0, capital - inCoins) };
 }
 
 /** "4-Stunden-Kerzen". */
@@ -466,6 +539,18 @@ export function checkBot(bot: BotSettings): void {
       if (!positive(bot.budgetUsd)) fail('Bitte dem Bot ein Budget über 0 $ zuweisen.');
       if (!TRADER_TIMEFRAMES.includes(bot.timeframe)) fail('Bitte die Länge der Kerzen wählen.');
       if (!(bot.maxDrawdownPercent >= 5 && bot.maxDrawdownPercent <= 50)) fail('Der erlaubte Rückgang des Buchs muss zwischen 5 und 50 % liegen.');
+      return;
+    case 'portfolio':
+      if (!Array.isArray(bot.coins) || !bot.coins.length) fail('Bitte mindestens einen Coin wählen.');
+      if (bot.coins.some((coin) => !PORTFOLIO_COINS.some((known) => known.id === coin))) fail('Ein gewählter Coin ist der App nicht bekannt.');
+      if (new Set(bot.coins).size !== bot.coins.length) fail('Ein Coin ist doppelt gewählt.');
+      if (!Array.isArray(bot.chains) || !bot.chains.length || bot.chains.some((chain) => !/^\d+$/.test(chain))) fail('Bitte mindestens eine Chain wählen.');
+      if (!bot.coins.some((coin) => PORTFOLIO_COINS.find((known) => known.id === coin)!.venues.some((venue) => bot.chains.includes(venue.chainId)))) {
+        fail('Keiner der Coins ist auf den gewählten Chains zu haben.');
+      }
+      if (!positive(bot.budgetUsd)) fail('Bitte dem Bot ein Budget über 0 $ zuweisen.');
+      if (bot.risk !== 'calm' && bot.risk !== 'normal') fail('Bitte das Risiko wählen.');
+      if (!(bot.maxDrawdownPercent >= 10 && bot.maxDrawdownPercent <= 60)) fail('Der Not-Stopp muss zwischen 10 und 60 % Rückgang liegen.');
       return;
   }
 }
@@ -842,6 +927,8 @@ export function botSummary(bot: BotSettings): string {
     }
     case 'trader':
       return `${tokenLabel(bot, bot.token)}/${tokenLabel(bot, bot.quote)} mit ${candleText(bot.timeframe)}, Budget ${dollarText(bot.budgetUsd)}`;
+    case 'portfolio':
+      return `${bot.coins.join(', ')} über ${bot.chains.length} ${bot.chains.length === 1 ? 'Chain' : 'Chains'}, Budget ${dollarText(bot.budgetUsd)}`;
   }
   return BOT_KIND_NAMES[(bot as BotSettings).kind];
 }
@@ -859,6 +946,20 @@ export interface BotGuide {
 }
 
 export const BOT_GUIDES: Record<BotKind, BotGuide> = {
+  portfolio: {
+    short:
+      'Budget freigeben, den Rest macht der Bot: hält Bitcoin, Ethereum und andere große Coins, solange ihr Trend steigt, und verkauft sie, wenn er dreht. Auf allen deinen Chains.',
+    when:
+      'Rechnet einmal am Tag nach dem Tagesschluss (UTC) mit den Tageskerzen von Hyperliquid. Danach kauft oder verkauft er einen Coin je Durchlauf (im Hintergrund etwa jede Minute), bis alles stimmt.',
+    what:
+      'Jeder Coin bekommt den gleichen Anteil des Kapitals. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin.',
+    safety:
+      'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Er ändert einen Coin erst, wenn das Ziel ein Viertel seines Anteils entfernt ist (weniger Tausche), und nie unter 10 $. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf.',
+    example:
+      '1.000 $ auf 9 Coins: je 111 $ je Coin. Steht BTC über allen drei Durchschnitten, hält er BTC für 111 $; fällt der Kurs unter den 50-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von 2021 bis 2026: +64 % bei höchstens 46 % Rückgang, die Coins nur zu halten +15 % bei 79 % Rückgang.',
+    fits:
+      'Für alle, die Geld in Krypto halten wollen, aber nicht jeden Absturz mitmachen. In einem starken Anstieg verdient er weniger als bloßes Halten, weil er erst kauft, wenn der Trend steht. Kein Bot kann Gewinne versprechen.',
+  },
   trader: {
     short:
       'Lernt aus über 300 bekannten Einstiegen (Trendfolge, Ausbrüche, Rückkehr zum Mittel, Kerzenmuster, Fibonacci), handelt nur den mit echtem Vorteil nach Kosten und steigt Level für Level auf: Road to Glory.',
@@ -1028,12 +1129,34 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         `Liegt das Buch nach einem Trade mit echtem Geld ${percentText(bot.maxDrawdownPercent)} unter seinem Höchststand, stoppt das echte Geld.`,
       ];
     }
+    case 'portfolio': {
+      const coins = bot.coins.length;
+      return [
+        `Hält ${bot.coins.join(', ')}: jeder Coin bekommt ein ${coins === 1 ? 'ganzes' : `${coins}tel`} des Kapitals von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient).`,
+        'Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt (0, ein, zwei oder drei Drittel). Er rechnet einmal am Tag nach dem Tagesschluss.',
+        bot.risk === 'calm'
+          ? 'Ruhig: schwankt ein Coin mehr als 50 % im Jahr, nimmt er entsprechend weniger davon.'
+          : 'Normal: der Anteil hängt nur vom Trend ab.',
+        `Kauft auf ${list(bot.chains)}, wo das Wallet Stablecoins und Gas hat; fehlen sie, schickt er Stablecoins über Relay auf die Chain des Coins.`,
+        `Fällt sein Kapital ${percentText(bot.maxDrawdownPercent)} unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst.`,
+      ];
+    }
   }
 }
 
 /** What the bot's mode means for it. */
 export function modeExplanation(bot: BotSettings): string {
   if (bot.kind === 'order' && isAlarm(bot.type)) return 'Nur Meldung: meldet sich einmal, wenn der Kurs erreicht ist, und handelt nicht.';
+  if (bot.kind === 'portfolio') {
+    switch (bot.mode) {
+      case 'test':
+        return 'Testmodus: rechnet jeden Tag mit echten Kursen und hält die Coins nur auf dem Papier. Es wird nichts gesendet.';
+      case 'ask':
+        return 'Vorher fragen: schlägt jeden Kauf und Verkauf mit einer Benachrichtigung vor (gilt eine Stunde); du führst ihn im Reiter Bots aus.';
+      case 'auto':
+        return 'Automatisch: kauft und verkauft allein, innerhalb der Limits. Den Not-Stopp löst er auch über der Gasgrenze aus.';
+    }
+  }
   if (bot.kind === 'trader') {
     switch (bot.mode) {
       case 'test':

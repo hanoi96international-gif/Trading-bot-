@@ -29,12 +29,14 @@ import {
   modeExplanation,
   newBotId,
   normalizeAmount,
+  portfolioCapital,
   priceUsdText,
   tokenLabel,
   traderCapital,
   usedToday,
 } from '../bots.ts';
 import type { Timeframe } from '../trading/candles.ts';
+import { DEFAULT_PORTFOLIO_COINS, PORTFOLIO_COINS, PORTFOLIO_RISK_NAMES, type PortfolioRisk } from '../trading/portfolio.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { knownTokens } from '../prices.ts';
 import type { BotRunner } from './bot-runner.ts';
@@ -44,6 +46,7 @@ import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
+import { portfolioBlock } from './portfolio-ui.ts';
 import { traderBlock } from './trader-ui.ts';
 import { DEFAULT_SLIPPAGE } from './trader.ts';
 import type { WalletHome, WalletToken } from './wallet-home.ts';
@@ -87,19 +90,25 @@ export interface BotPosition {
   stable?: number;
 }
 
-const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield', trader: 'trend' };
+const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield', trader: 'medal', portfolio: 'trend' };
 
 /**
- * Order of the templates: the learning trader first (the app's own trader), then the money in positions (most of it
- * is there), then idle money, then trading by rules.
+ * Order of the templates: the portfolio trader first (budget in, it trades on all chains), the learning trader, then
+ * the money in positions (most of it is there), then idle money, then trading by rules.
  */
-const TEMPLATE_ORDER: BotKind[] = ['trader', 'guard', 'yield', 'harvest', 'dca', 'order', 'gas'];
+const TEMPLATE_ORDER: BotKind[] = ['portfolio', 'trader', 'guard', 'yield', 'harvest', 'dca', 'order', 'gas'];
 
 /** Candle lengths of the learning trader in its form. */
 const TIMEFRAME_CHOICES: Record<Timeframe, string> = {
   '1h': 'Stunden-Kerzen (schnell, mehr Rauschen)',
   '4h': '4-Stunden-Kerzen (empfohlen)',
   '1d': 'Tages-Kerzen (ruhig, wenige Trades)',
+};
+
+/** Risk of the portfolio trader in its form. */
+const PORTFOLIO_RISK_TEXTS: Record<PortfolioRisk, string> = {
+  calm: 'Ruhig: weniger in stark schwankenden Coins (empfohlen)',
+  normal: 'Normal: volle Anteile nach dem Trend',
 };
 
 /** Idle stablecoins worth parking (dollars), for the recommendation of the yield optimizer. */
@@ -317,7 +326,7 @@ export class BotsView {
       runner.setEnabled(bot.id, turnOn);
     });
     const title = bot.kind === 'order' ? ORDER_TYPE_NAMES[bot.type] : BOT_KIND_NAMES[bot.kind];
-    const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : [bot.chainId];
+    const chains = bot.kind === 'gas' || bot.kind === 'harvest' || bot.kind === 'portfolio' ? bot.chains : [bot.chainId];
     const modeClass = bot.mode === 'auto' ? 'ok' : bot.mode === 'ask' ? 'busy' : 'warn';
     const now = Date.now();
     const standText = state.note ?? (state.done ? 'Erledigt.' : bot.enabled ? 'Startet beim nächsten Durchlauf.' : 'Aus.');
@@ -360,6 +369,7 @@ export class BotsView {
       stand,
       error,
       bot.kind === 'trader' ? traderBlock(bot, state, runner.learner(bot.id), this.hooks) : null,
+      bot.kind === 'portfolio' ? portfolioBlock(bot, state, this.hooks) : null,
       h(
         'div',
         { class: 'bots-explain' },
@@ -406,6 +416,8 @@ export class BotsView {
                   ? 'Der Schutz und sein Verlauf werden aus der App entfernt. Die Position bleibt und wird weiter verwaltet, nur ohne Schutz.'
                   : bot.kind === 'trader'
                     ? 'Der Bot, sein Lernstand und sein Verlauf werden aus der App entfernt. Was er mit echtem Geld gekauft hat, bleibt im Wallet.'
+                    : bot.kind === 'portfolio'
+                      ? 'Der Bot und sein Verlauf werden aus der App entfernt. Die Coins, die er mit echtem Geld gekauft hat, bleiben im Wallet (verkauft wird nichts).'
                     : 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft oder geparkt hat, bleibt im Wallet bzw. im Vault.',
                 'Löschen',
                 () => {
@@ -734,7 +746,7 @@ export class BotsView {
         h('option', { value: type, selected: base.kind === 'order' && base.type === type }, ORDER_TYPE_NAMES[type]),
       ),
     );
-    const chainChips = this.chainChips(base.kind === 'gas' || base.kind === 'harvest' ? base.chains : [base.chainId], chains);
+    const chainChips = this.chainChips(base.kind === 'gas' || base.kind === 'harvest' || base.kind === 'portfolio' ? base.chains : [base.chainId], chains);
     let build: () => BotSettings;
 
     switch (kind) {
@@ -1072,6 +1084,61 @@ export class BotsView {
       }
     }
 
+    if (kind === 'portfolio') {
+      const portfolio = base.kind === 'portfolio' ? base : undefined;
+      const picked = new Set(portfolio?.coins ?? DEFAULT_PORTFOLIO_COINS);
+      const coinChips = h(
+        'div',
+        { class: 'chips portfolio-coin-chips' },
+        ...PORTFOLIO_COINS.map((coin) => {
+          const chip = h(
+            'button',
+            { type: 'button', class: `chip${picked.has(coin.id) ? ' selected' : ''}`, 'aria-pressed': String(picked.has(coin.id)), 'aria-label': coin.id, title: coin.name },
+            coin.id,
+          );
+          chip.addEventListener('click', () => {
+            if (picked.has(coin.id)) picked.delete(coin.id);
+            else picked.add(coin.id);
+            chip.classList.toggle('selected', picked.has(coin.id));
+            chip.setAttribute('aria-pressed', String(picked.has(coin.id)));
+          });
+          return chip;
+        }),
+      );
+      const budget = moneyInput(portfolio?.budgetUsd ?? 1000, 'Budget in Dollar');
+      const risk = h(
+        'select',
+        { 'aria-label': 'Risiko' },
+        ...(Object.keys(PORTFOLIO_RISK_NAMES) as PortfolioRisk[]).map((value) => h('option', { value, selected: value === (portfolio?.risk ?? 'calm') }, PORTFOLIO_RISK_TEXTS[value])),
+      );
+      const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: numInput(portfolio?.maxDrawdownPercent ?? 35), 'aria-label': 'Not-Stopp ab Rückgang in Prozent', autocomplete: 'off' });
+      const capital = portfolio ? portfolioCapital(portfolio, this.hooks.runner.state(portfolio.id)) : undefined;
+      append(body, [
+        h('div', { class: 'field' }, h('span', {}, 'Coins'), coinChips),
+        h('p', { class: 'small muted' }, 'Jeder Coin bekommt bis zu einem gleichen Teil des Budgets, je nach seinem Trend. Mehr Coins verteilen das Risiko.'),
+        h('div', { class: 'field' }, h('span', {}, 'Chains, auf denen er kauft'), chainChips.element),
+        h('p', { class: 'small muted' }, 'Er kauft jeden Coin auf einer dieser Chains, wo Stablecoins und Gas im Wallet liegen; fehlen dort Stablecoins, bringt er welche über Relay von einer anderen hin.'),
+        h('label', { class: 'field' }, h('span', {}, 'Budget in $'), budget),
+        h(
+          'p',
+          { class: 'small muted' },
+          capital
+            ? `Kapital jetzt ${dollarText(capital.capital)}. Ein neues Budget setzt das Kapital auf diesen Betrag.`
+            : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Ändern geht jederzeit („Budget ändern“ an seiner Karte).',
+        ),
+        h('div', { class: 'bots-two' }, field('Risiko', risk), field('Not-Stopp ab Rückgang (%)', drawdown)),
+      ]);
+      build = () => ({
+        ...common(chainChips.value()[0] ?? chainSelect.value),
+        kind: 'portfolio',
+        coins: PORTFOLIO_COINS.map((coin) => coin.id).filter((id) => picked.has(id)),
+        chains: chainChips.value(),
+        budgetUsd: parseNumber(budget.value),
+        risk: risk.value as PortfolioRisk,
+        maxDrawdownPercent: parseNumber(drawdown.value),
+      });
+    }
+
     if (kind === 'trader') {
       const trader = base.kind === 'trader' ? base : undefined;
       const token = tokenSelect('Token, den der Bot handelt', trader?.token, true, undefined, 'native', 'none');
@@ -1152,7 +1219,7 @@ export class BotsView {
       h('div', { class: 'field' }, h('span', {}, 'Modus'), h('div', { class: 'segmented compact bots-modes' }, ...modeButtons)),
       modeHint,
     );
-    const multiChain = kind === 'gas' || kind === 'harvest';
+    const multiChain = kind === 'gas' || kind === 'harvest' || kind === 'portfolio';
     if (kind === 'guard') limitsBox.classList.add('hidden');
     this.hooks.openDialog(
       existing ? `${BOT_KIND_NAMES[kind]} bearbeiten` : `${BOT_KIND_NAMES[kind]} anlegen`,
@@ -1219,6 +1286,7 @@ export class BotsView {
       if (twin) throw new Error('Diese Position hat schon einen Positions-Schutz. Bearbeite ihn, statt einen zweiten anzulegen.');
     }
     if (bot.kind === 'yield' && !bot.token) throw new Error('Auf dieser Chain gibt es keinen Token mit einem Vault, in den die App einzahlen kann.');
+    if (bot.kind === 'portfolio' && !bot.chains.length) throw new Error('Bitte mindestens eine Chain wählen.');
     if (bot.kind === 'trader') {
       if (!bot.quote) throw new Error('Auf dieser Chain kennt die App keinen Stablecoin im Wallet. Wähle eine andere Chain.');
       if (!bot.token) throw new Error('Bitte den Token wählen, den der Bot handelt.');
@@ -1250,6 +1318,11 @@ export class BotsView {
         return { ...common, kind, chains: positionChains.length ? positionChains : [chainId], minUsd: 5, target: 'stable', everyHours: 24 };
       case 'trader':
         return { ...common, kind, token: '', quote: '', budgetUsd: 500, timeframe: '4h', maxDrawdownPercent: 25 };
+      case 'portfolio': {
+        // the chains of the default coins the app knows (the user picks fewer if the wallet is elsewhere)
+        const usable = chains.filter((id) => PORTFOLIO_COINS.some((coin) => DEFAULT_PORTFOLIO_COINS.includes(coin.id) && coin.venues.some((venue) => venue.chainId === id)));
+        return { ...common, kind, coins: [...DEFAULT_PORTFOLIO_COINS], chains: usable.length ? usable : [chainId], budgetUsd: 1000, risk: 'calm', maxDrawdownPercent: 35 };
+      }
       case 'guard': {
         // the position asked for, else the first one without a protection
         const positions = this.hooks.positions();

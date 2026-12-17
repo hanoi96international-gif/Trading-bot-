@@ -418,7 +418,7 @@ test('the pools read from the chain enrich DefiLlama\'s entry of the same pool a
     tokens: [WETH, USDC],
     tickSpacing: 100,
     poolMeta: 'CL100 - dynamic fee',
-    categories: ['eth'],
+    categories: ['crypto'],
     kind: 'ETH/USD',
     tvlUsd: 410_000,
     apy: 120,

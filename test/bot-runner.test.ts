@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, formatUnits, parseUnits } from 'ethers';
-import { type BotSettings, type BotState, type DcaBot, type GuardBot, type OrderBot, type TraderBot, NATIVE, emptyState, traderCapital } from '../src/bots.ts';
+import { type BotSettings, type BotState, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type TraderBot, NATIVE, emptyState, traderCapital } from '../src/bots.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey, candlesKey, learnerKey } from '../src/app/bot-runner.ts';
+import type { BridgeInput, BridgePlan } from '../src/app/bridge.ts';
 import type { ApiRequest } from '../src/app/device.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { LogBuffer } from '../src/app/engine.ts';
@@ -19,9 +20,14 @@ import { type EnterDecision, type LearnerState, LIVE_LEVEL, closePosition, newLe
 const WALLET = '0x00000000000000000000000000000000000000aa';
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const WETH = '0x4200000000000000000000000000000000000006';
+const ARB = '0x912CE59144191C1204E64559FE8253a0e49E6548';
+/** USDC on Arbitrum: known to the app, none of it in the wallet. */
+const ARB_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
 const TOKENS: Record<string, { symbol: string; decimals: number }> = {
   [USDC.toLowerCase()]: { symbol: 'USDC', decimals: 6 },
   [WETH.toLowerCase()]: { symbol: 'WETH', decimals: 18 },
+  [ARB.toLowerCase()]: { symbol: 'ARB', decimals: 18 },
+  [ARB_USDC.toLowerCase()]: { symbol: 'USDC', decimals: 6 },
 };
 const START = new Date(2026, 11, 16, 9, 0, 0).getTime();
 
@@ -60,6 +66,10 @@ interface World {
   /** Candles of Hyperliquid's ETH market (the learning trader's data) and the requests for them. */
   candles: Candle[];
   api: ApiRequest[];
+  /** Daily candles by coin (the portfolio trader's data). */
+  daily: Map<string, Candle[]>;
+  /** Bridges the portfolio trader asked for. */
+  bridged: BridgeInput[];
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -91,6 +101,8 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     holds: new Map(),
     candles: [],
     api: [],
+    daily: new Map(),
+    bridged: [],
   } as unknown as World;
   const engine = {
     address: WALLET,
@@ -115,7 +127,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
   const oracle = {
     gasWethAddress: WETH,
     usd: async (address: string) => world.prices.get(address.toLowerCase()),
-    isStable: (address: string) => address.toLowerCase() === USDC.toLowerCase(),
+    isStable: (address: string) => address.toLowerCase() === USDC.toLowerCase() || address.toLowerCase() === ARB_USDC.toLowerCase(),
     learn: () => undefined,
   };
   const wallet = {
@@ -191,13 +203,26 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     requester: async (request) => {
       world.api.push(request);
       if (request.url !== 'https://api.hyperliquid.xyz/info') return { status: 404, body: '' };
-      const { req } = JSON.parse(request.body ?? '{}') as { req: { coin: string; startTime: number; endTime: number } };
+      const { req } = JSON.parse(request.body ?? '{}') as { req: { coin: string; interval: string; startTime: number; endTime: number } };
+      if (req.interval === '1d') {
+        const rows = (world.daily.get(req.coin) ?? [])
+          .filter((c) => c.t >= req.startTime && c.t <= req.endTime)
+          .map((c) => ({ t: c.t, T: c.t + DAY - 1, s: req.coin, i: '1d', o: String(c.o), c: String(c.c), h: String(c.h), l: String(c.l), v: String(c.v), n: 10 }));
+        return { status: 200, body: JSON.stringify(rows) };
+      }
       if (req.coin !== 'ETH') return { status: 200, body: '[]' };
       const rows = world.candles
         .filter((c) => c.t >= req.startTime && c.t <= req.endTime)
         .map((c) => ({ t: c.t, T: c.t + H4 - 1, s: 'ETH', i: '4h', o: String(c.o), c: String(c.c), h: String(c.h), l: String(c.l), v: String(c.v), n: 10 }));
       return { status: 200, body: JSON.stringify(rows) };
     },
+  };
+  hooks.bridge = {
+    prepare: async (input) => {
+      world.bridged.push(input);
+      return { quote: {} as BridgePlan['quote'], input, at: Date.now(), lines: ['Über Relay'], warnings: [] };
+    },
+    execute: async () => ({ depositHash: `0x${'3'.repeat(64)}` }),
   };
   world.runner = new BotRunner(hooks);
   return world;
@@ -889,4 +914,119 @@ test('bot runner: the budget and the open trade of a learning trader are kept fr
   assert.equal(other.sent.length, 1);
   assert.equal(formatUnits(other.sent[0]!.amountIn, 18), '1.5');
   assert.ok(other.runner.state('bot-trader-1').holding, 'the trader still holds its tokens');
+});
+
+// ------------------------------------------------------------------ portfolio trader
+
+/** Daily candles of a coin up to yesterday: `days` of them ending at `last`, rising (step > 0) or falling. */
+function dailyTo(days: number, last: number, step: number): Candle[] {
+  const end = Math.floor(START / DAY) * DAY - DAY;
+  return Array.from({ length: days }, (_, i) => {
+    const c = last / (1 + step) ** (days - 1 - i);
+    return { t: end - (days - 1 - i) * DAY, o: c, h: c * 1.01, l: c * 0.99, c, v: 1000 };
+  });
+}
+
+function portfolioBot(patch: Partial<PortfolioBot> = {}): PortfolioBot {
+  return {
+    id: 'bot-portfolio-1',
+    kind: 'portfolio',
+    enabled: true,
+    mode: 'auto',
+    chainId: '8453',
+    coins: ['ETH'],
+    chains: ['8453'],
+    budgetUsd: 500,
+    risk: 'normal',
+    maxDrawdownPercent: 35,
+    maxTradeUsd: 1000,
+    maxDayUsd: 5000,
+    slippagePercent: 0.5,
+    createdAt: START,
+    ...patch,
+  };
+}
+
+test('bot runner: the portfolio trader reviews the rule, then buys on paper in the test mode and sells when the trend breaks', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 1000 })]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  await world.runner.run();
+  const state = world.runner.state('bot-portfolio-1');
+  const book = state.portfolio!;
+  assert.ok(book.review, 'review of the past');
+  assert.ok(state.history.some((entry) => /^Rückblick über \d+ Tage/.test(entry.text)));
+  assert.equal(book.signals?.[0]?.up, 3);
+  assert.ok(book.holdings.ETH, 'bought on paper');
+  assert.equal(world.asked.length + world.sent.length, 0, 'nothing sent in the test mode');
+  assert.match(state.history[0]!.text, /^Papier-Kauf: ETH für 1\.000 \$ zu 3\.000,00 \$/);
+  // a day later ETH fell far below its averages: the paper sells, with the loss in the capital
+  now = START + DAY;
+  world.daily.set('ETH', [...dailyTo(500, 3000, 0.003), ...dailyTo(1, 1500, 0).map((c) => ({ ...c, t: c.t + DAY }))]);
+  await world.runner.run();
+  const after = world.runner.state('bot-portfolio-1');
+  assert.equal(after.portfolio!.signals?.[0]?.up, 0);
+  assert.equal(after.portfolio!.holdings.ETH, undefined);
+  assert.match(after.history[0]!.text, /^Papier-Verkauf: ETH/);
+  assert.ok(after.capitalUsd! < 520 && after.capitalUsd! > 480, `capital ${after.capitalUsd}`);
+  assert.equal(world.sent.length, 0);
+});
+
+test('bot runner: the portfolio trader buys with real money, keeps it from other bots and stops everything at the kill switch', async () => {
+  const world = makeWorld([portfolioBot()]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.sent[0]!.symbolIn, 'USDC');
+  assert.equal(world.sent[0]!.symbolOut, 'WETH');
+  assert.equal(usdc(world.sent[0]!.amountIn), 500);
+  const state = world.runner.state('bot-portfolio-1');
+  const holding = state.portfolio!.holdings.ETH!;
+  assert.equal(holding.chainId, '8453');
+  assert.equal(holding.token, WETH);
+  assert.ok(holding.usd >= 500);
+  // the rule is content: a pass later nothing is sent
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  // ETH halves: the kill switch sells all of it, even above the gas limit
+  world.prices.set(WETH.toLowerCase(), 1500);
+  state.retryAt = undefined;
+  await world.runner.run();
+  const halted = world.runner.state('bot-portfolio-1');
+  assert.match(halted.portfolio!.halted ?? '', /unter seinem Höchststand/);
+  assert.equal(world.sent.length, 2);
+  assert.equal(world.sent[1]!.symbolIn, 'WETH');
+  assert.equal(halted.portfolio!.holdings.ETH, undefined);
+  assert.ok(halted.profitUsd! < -200, `profit ${halted.profitUsd}`);
+  assert.ok(world.messages.some((text) => /Not-Stopp/.test(text)));
+  // no buying after the stop until the user allows it again
+  world.prices.set(WETH.toLowerCase(), 3000);
+  halted.retryAt = undefined;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  world.runner.resumeLive('bot-portfolio-1');
+  await world.runner.run();
+  assert.equal(world.sent.length, 3);
+  assert.equal(world.sent[2]!.symbolOut, 'WETH');
+});
+
+test('bot runner: the portfolio trader brings stablecoins over Relay to a coin\'s chain that has none', async () => {
+  const world = makeWorld([portfolioBot({ coins: ['ARB'], chains: ['8453', '42161'] })]);
+  world.prices.set(ARB.toLowerCase(), 0.5);
+  world.daily.set('ARB', dailyTo(500, 0.5, 0.003));
+  await world.runner.run();
+  assert.equal(world.sent.length, 0);
+  assert.equal(world.bridged.length, 1);
+  const input = world.bridged[0]!;
+  assert.equal(input.from.chainId, '8453');
+  assert.equal(input.from.symbol, 'USDC');
+  assert.equal(input.to.chainId, '42161');
+  assert.ok(Number(input.amount) > 500 && Number(input.amount) < 510, input.amount);
+  const state = world.runner.state('bot-portfolio-1');
+  assert.equal(state.portfolio!.bridge?.toChain, '42161');
+  assert.ok(world.history.some((entry) => entry.kind === 'bridge'));
+  // while the money is on its way it does not bridge again
+  state.retryAt = undefined;
+  await world.runner.run();
+  assert.equal(world.bridged.length, 1);
+  assert.match(world.runner.state('bot-portfolio-1').portfolio!.blocked?.ARB ?? '', /unterwegs/);
 });

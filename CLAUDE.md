@@ -29,9 +29,49 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 nachts, released ist 1.25.0)
+## Stand und offene Punkte (17.12.2026 nachts, released ist 1.26.0)
+
+### 1.26.0 (released 17.12.2026 nachts, Branch `claude/optimistic-mayer-9eitxy`, versionCode 49)
+
+Aufträge (mit Keystore): App-Test 1.25.0 weiter; „Der trading bot muss blockchain übergreifen von alleine arbeiten …
+fast nutzlos … Budget freigeben und den Rest macht der bot“; Foto: „In den Pools ist hyperliquid noch nicht drin“;
+„Die ganzen etf von hyperliquid etc müssen unbedingt alle erfasst werden“; „Baue parallel am bot weiter“; Foto der
+Gruppenleiste: „Btc, eth, xrp als krypto zusammenfassen … Reiter Aktien … nvda, ant etc“, Reihenfolge „krypto,
+stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schonmal bauen Sitzung ist bei 90%“.
+
+- **Messung** (Walk-Forward, Tageskerzen von Hyperliquid für 33 Coins, 0,3 % Kosten): Lern-Trader je Coin im Mittel
+  −17 %, Median −15 %, 4/33 im Plus, 0/33 erreichten „Trader“. Pool-Auswahl, Momentum-Rotation und adaptive
+  Durchschnitte schlechter als eine feste Ensemble-Trendregel (SMA 50/100/200, Gewicht = Anteil × Durchschnitte
+  darunter; „Ruhig“ = Vol-Deckel 50 %; Band 25 %). Zahlen in der README (Portfolio-Trader). Skripte nicht im Repo.
+- **Portfolio-Trader** (`kind: 'portfolio'`): `src/trading/portfolio.ts` (Coins mit Venues je Chain, `'weth'` = WETH
+  der Chain über `oracle.gasWethAddress`; Signale, `portfolioMoves`, `reviewPortfolio`), `bots.ts` (`PortfolioBot`,
+  `PortfolioBook` in `state.portfolio`, `portfolioCapital`), `bot-runner.ts` (`stepPortfolio`: Tageskerzen über
+  `candlesKey` als `portfolio-1d`, Rückblick beim ersten Mal, Papier im Testmodus, echt je Durchlauf eine Änderung;
+  Kauf auf der Chain mit den meisten Stablecoins und Gas, sonst `portfolioBridge` über `hooks.bridge` (Relay, wartet
+  20 min); Not-Stopp `maxDrawdownPercent` verkauft alles, `resumeLive`; Bestände in `traderReserved`),
+  `portfolio-ui.ts` (Karte), Formular in `bots-ui.ts` (Coin-Chips, Chain-Chips, Budget, Risiko, Not-Stopp).
+- **Lern-Trader:** fehlender Kurs ist `BotSkip` mit 30 s (`noPriceYet`), vorher `BotError` mit 5 min Pause (ließ den
+  App-Test bei „Kauf mit echtem Geld“ scheitern).
+- **Pool-Finder:** HyperEVM als Chain (`displayChain`, `NETWORK_IDS`); Gruppen `crypto | stable | stock | metal |
+  commodity | index | etf` (`classify`: Aktien über `listedToken(...).kind === 'stock'`, Krypto = jeder andere Coin
+  außer Stablecoins); `FINDER_RULES` 2, alte Listen werden beim Laden mit `reclassify` neu eingeteilt.
+- **ETF-Reiter Hyperliquid** (Agent der Session): `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts` (Speicher
+  `hlFunds`), Karte `section.hl-card` in `rwa-ui.ts`, `rwa.ts` `EXTRA_CHAINS` (HyperEVM) und `EXTRA_TOKENS` (THBILL).
+  Ungeprüft: Spot-Links `app.hyperliquid.xyz/trade/<TOKEN>/<QUOTE>`, HyperEVM-Adressen on-chain (RPC war 403).
+- **Tests:** `npm test` 345 (neu `test/portfolio.test.ts`, Portfolio in `bot-runner.test.ts`, `hyperliquid-funds.test.ts`),
+  `tsc`, `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, signiert, Zertifikat geprüft.
+  **App-Test:** lief mit dem Stand vor den Gruppen Krypto/Aktien an (Log nicht ausgewertet, die Session endete);
+  neu darin: ETF-Block Hyperliquid, Schritt Portfolio-Trader (Papier, dann Kauf WETH automatisch), 8 Vorlagen,
+  „12 von 12 Bots an“. **Offen:** Die Klicks auf die alten Gruppen „BTC“/„ETH“ im Pool-Finder-Teil von
+  `e2e/app-test.ts` (um Zeile 1637, 1671, 1707) auf „Krypto“ umstellen, dann `npm run build:web && npm run test:app`.
+  Nicht am Gerät, nicht mit echtem Geld.
+- **Umgebung:** `env_013qUU7gmuiNfVY6Vp3pkHne`, ohne Setup-Skript (Werkzeuge von Hand nach `/opt/conan-tools`),
+  `api.hyperliquid.xyz` erlaubt.
 
 ### Als Nächstes (Reihenfolge)
+
+000. **Nach 1.26.0:** App-Test zu Ende bringen (siehe oben), Portfolio-Trader am Handy im Testmodus anlegen (Rückblick,
+   Papier-Käufe), dann mit kleinem Budget automatisch; die Bridge-Strecke ist nur in Unit-Tests geprüft.
 
 00. **Am iPhone prüfen (nur der Nutzer), aus 1.25.0:** WalletConnect: auf aero.xyz bzw. jup.ag in Safari
    „WalletConnect“ → „Copy link“ → App: Optionen → „Mit Seiten verbinden“ → „Link einfügen“ → Verbinden; eine
@@ -556,8 +596,8 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
-Lern-Trader, HyperEVM) ist das aktuelle Release; davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
+**1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter) ist das aktuelle Release; davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
 Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,

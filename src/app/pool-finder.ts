@@ -2,7 +2,7 @@
 // and GeckoTerminal, and the pools with a gauge of Aero and up. from the chains themselves (src/gauge-pools.ts) at
 // every start of the app and on the button "Aktualisieren". The merged list (only pools the bot can deposit into)
 // stays in memory for the search; the best pools of each group are kept for the next start.
-import { type FinderPool, type PoolSource, type YieldPool, SOURCE_NAMES, finderPools, keepBest } from '../pools.ts';
+import { type FinderPool, type PoolSource, type YieldPool, SOURCE_NAMES, finderPools, keepBest, reclassify } from '../pools.ts';
 import {
   type TrendingMark,
   geckoUrls,
@@ -42,7 +42,7 @@ const ZERO = '0x0000000000000000000000000000000000000000';
  * list saved by an app with other rules is shown, but read again at once (an update that adds a chain shows its pools
  * at the next start, not only when the kept list is old).
  */
-export const FINDER_RULES = `1|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
+export const FINDER_RULES = `2|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
 
 export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
 
@@ -138,9 +138,9 @@ export class PoolFinder {
       if (text) {
         const saved = JSON.parse(text) as Saved;
         if (Array.isArray(saved.pools)) {
-          this.pools = saved.pools;
+          // made with other rules: shown (in the groups of now) until the new reading, which starts at once
+          this.pools = saved.rules === FINDER_RULES ? saved.pools : saved.pools.map(reclassify);
           this.vaults = Array.isArray(saved.vaults) ? saved.vaults : [];
-          // made with other rules: shown until the new reading, which starts at once
           this.updatedAt = saved.rules === FINDER_RULES ? saved.updatedAt : undefined;
           this.checked = saved.checked;
           this.sources = Array.isArray(saved.sources) ? saved.sources : [];

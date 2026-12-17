@@ -2,7 +2,9 @@
 // precious metals and commodities on the chains of the app, from the catalog (src/rwa-data.ts: CoinGecko's lists, the
 // tokens of the issuers and the baskets read from the index tokens' contracts) with the live price and liquidity of
 // GeckoTerminal. Each token shows its pools that earn (the pool finder's APR) with "Im Bot anlegen"; "Kaufen" opens
-// the swap with the token as the target, "Pools" the pool finder with the token's address.
+// the swap with the token as the target, "Pools" the pool finder with the token's address. Below, the card "Auf
+// Hyperliquid": the index, ETF, commodity and interest-rate markets of Hyperliquid (perps of the HIP-3 DEXes, fund
+// and gold tokens on HyperCore), only shown, with the same group and search.
 import { chainInfo, chainLabel } from '../chains.ts';
 import {
   RWA_FUND_NOTE,
@@ -24,12 +26,15 @@ import {
   rankRwa,
   rwaLogoUrl,
   rwaProviders,
+  rwaTokenAt,
 } from '../rwa.ts';
 import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
+import { HL_FUND_TYPE_NAMES, type HlMarket, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
 import { ETF_POOL_MIN_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, shownWindow, tokensOf } from '../pools.ts';
 import { h, num, percent } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
+import type { HlFundsState } from './hl-funds.ts';
 import type { RwaMarketState } from './rwa-market.ts';
 
 export interface EtfViewHooks {
@@ -54,6 +59,10 @@ export interface EtfViewHooks {
   poolsLoading(): boolean;
   /** Reads the pool finder's lists if they are old: the APR of the tokens' pools comes from there. */
   loadPools(): void;
+  /** Hyperliquid's index, ETF, commodity and interest-rate markets. */
+  hl(): HlFundsState;
+  /** Reads Hyperliquid's markets if they are older than 15 minutes. */
+  loadHl(): void;
   /** "Im Bot anlegen" in one of the token's pools. */
   createPosition(pool: FinderPool): void;
   /** The pool's page. */
@@ -62,6 +71,8 @@ export interface EtfViewHooks {
 }
 
 const SHOWN_STEP = 25;
+/** Markets of Hyperliquid shown at first, and more with each tap. */
+const HL_STEP = 10;
 
 export class EtfView {
   /** Changes when the list should be drawn again (part of the tab's signature). */
@@ -70,6 +81,7 @@ export class EtfView {
   // them looked as if they did not exist
   private readonly filter: RwaFilter = { group: 'all', tradableOnly: false, sort: 'liquidity' };
   private shown = SHOWN_STEP;
+  private hlShown = HL_STEP;
 
   constructor(private readonly hooks: EtfViewHooks) {}
 
@@ -81,6 +93,7 @@ export class EtfView {
     this.filter.query = query;
     this.filter.group = group;
     this.shown = SHOWN_STEP;
+    this.hlShown = HL_STEP;
     this.version++;
   }
 
@@ -89,9 +102,11 @@ export class EtfView {
     const filter = this.filter;
     // the APR of the pools comes from the pool finder's lists
     this.hooks.loadPools();
+    this.hooks.loadHl();
     const set = (patch: Partial<RwaFilter>) => {
       Object.assign(filter, patch);
       this.shown = SHOWN_STEP;
+      this.hlShown = HL_STEP;
       this.version++;
       this.hooks.changed();
     };
@@ -123,8 +138,10 @@ export class EtfView {
       typing = setTimeout(() => {
         filter.query = search.value;
         this.shown = SHOWN_STEP;
+        this.hlShown = HL_STEP;
         const list = document.querySelector('.etf-results');
         if (list) list.replaceWith(this.results());
+        document.querySelector('.hl-card')?.replaceWith(this.hlCard());
       }, 250);
     });
     search.addEventListener('change', () => {
@@ -335,6 +352,215 @@ export class EtfView {
       );
     }
     return box;
+  }
+
+  /**
+   * The card "Auf Hyperliquid" under the finder: Hyperliquid's markets of the chosen group and search (an empty element
+   * where a choice of the finder belongs to the catalog only: chain other than HyperEVM, fund, issuer, yield).
+   */
+  hlCard(): HTMLElement {
+    const filter = this.filter;
+    if ((filter.chain && filter.chain !== '999') || filter.issuer || filter.provider || filter.withYield) return h('div', { class: 'hl-card' });
+    const state = this.hooks.hl();
+    const markets = rankHlMarkets(state.markets, { group: filter.group, query: filter.query });
+    const delisted = rankHlMarkets(state.markets, { group: filter.group, query: filter.query, withDelisted: true }).length - markets.length;
+    const perps = markets.filter((market) => market.venue === 'perp').length;
+    const list = h('ol', { class: 'hl-list' });
+    for (const market of markets.slice(0, this.hlShown)) list.appendChild(this.hlRow(market));
+    const stamp = state.updatedAt ? new Date(state.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : undefined;
+    return h(
+      'section',
+      { class: 'card hl-card' },
+      h('div', { class: 'hl-head' }, inlineLogo(chainLogoUrl('999')) ?? icon('layers'), h('h2', {}, 'Auf Hyperliquid')),
+      h(
+        'p',
+        { class: 'small muted' },
+        'Indizes, ETFs, Rohstoffe und Zinsen als Perps (Derivate mit Hebel) und als Token auf HyperCore. Gehandelt wird auf ' +
+          'Hyperliquid mit einem Konto dort, nicht in der App.',
+      ),
+      markets.length
+        ? h(
+            'p',
+            { class: 'small muted hl-count' },
+            `${num(markets.length, 0)} ${markets.length === 1 ? 'Markt' : 'Märkte'} auf Hyperliquid · ${num(perps, 0)} ${perps === 1 ? 'Perp' : 'Perps'}, ` +
+              `${num(markets.length - perps, 0)} Token auf HyperCore` +
+              (delisted ? ` · ${num(delisted, 0)} eingestellte ausgeblendet` : ''),
+          )
+        : h(
+            'p',
+            { class: 'muted hl-empty' },
+            state.loading && !state.markets.length
+              ? 'Die Märkte von Hyperliquid werden geladen …'
+              : state.markets.length
+                ? filter.query
+                  ? `Auf Hyperliquid passt nichts zu „${filter.query.trim()}“.`
+                  : 'Auf Hyperliquid nichts für diese Auswahl.'
+                : 'Noch keine Märkte von Hyperliquid geladen.',
+          ),
+      markets.length ? list : null,
+      markets.length > this.hlShown
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'secondary hl-more',
+              onclick: () => {
+                this.hlShown += HL_STEP;
+                this.version++;
+                this.hooks.changed();
+              },
+            },
+            `Mehr von Hyperliquid (${num(markets.length - this.hlShown, 0)} weitere)`,
+          )
+        : null,
+      h(
+        'p',
+        { class: 'small muted hl-state' },
+        state.loading
+          ? 'Märkte von Hyperliquid werden geladen …'
+          : state.error
+            ? state.error
+            : stamp
+              ? `Kurse, Volumen und Funding von Hyperliquid, Stand ${stamp}`
+              : '',
+      ),
+      h(
+        'details',
+        { class: 'hl-help' },
+        h('summary', { class: 'small muted' }, 'Was Perps auf Hyperliquid sind'),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Ein Perp ist ein Terminkontrakt ohne Laufzeit: Du hältst keinen Fonds und kein Metall, sondern eine Wette auf den ' +
+            'Kurs, mit Hebel. Damit der Kurs dem Vorbild folgt, zahlen Käufer und Verkäufer einander stündlich eine ' +
+            'Finanzierungsrate (Funding, hier aufs Jahr gerechnet; positiv: Käufer zahlen). Mit Hebel verliert man schnell ' +
+            'alles, was man einsetzt (Liquidation).',
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Die Märkte mit Präfix (xyz:, para: …) betreiben eigene Börsen auf Hyperliquid (HIP-3, zum Beispiel XYZ und Paragon); ' +
+            'sie bestimmen den Kurs über ihr eigenes Orakel und zahlen in ihrer Sicherheit (USDC, USDH …). Außerhalb der ' +
+            'Börsenzeiten kann der Kurs springen.',
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Die Token auf HyperCore sind echte Token, die man halten und auf HyperEVM bringen kann. Bei manchen ist unklar, wer ' +
+            'sie ausgibt; die Zeile sagt es. Die App handelt auf Hyperliquid nicht: Der Knopf „Hyperliquid“ zeigt den Markt ' +
+            'im Browser des Handys.',
+        ),
+      ),
+    );
+  }
+
+  private hlRow(market: HlMarket): HTMLElement {
+    const stat = (label: string, value: string, className = '') =>
+      h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
+    const change = hlChange(market);
+    const funding = hlFundingYearly(market);
+    const catalog = market.evmAddress ? rwaTokenAt('999', market.evmAddress) : undefined;
+    const explorer = chainInfo('999')?.explorer;
+    const stats =
+      market.venue === 'perp'
+        ? [
+            stat('Volumen 24 h', market.volumeUsd > 0 ? compact(market.volumeUsd) : '–'),
+            stat('Open Interest', market.openInterestUsd ? compact(market.openInterestUsd) : '–'),
+            stat('Funding p. a.', funding !== undefined ? percent(funding) : '–', funding !== undefined && funding < 0 ? 'earn' : ''),
+            stat('Hebel bis', market.maxLeverage ? `${num(market.maxLeverage, 0)}×` : '–'),
+            stat('Folgt', HL_FUND_TYPE_NAMES[market.type]),
+            stat('Sicherheit', market.collateral ?? '–'),
+          ]
+        : [
+            stat('Volumen 24 h', market.volumeUsd > 0 ? compact(market.volumeUsd) : '–'),
+            stat('Gehandelt gegen', market.quote ?? 'USDC'),
+            stat('Auf HyperEVM', market.evmAddress ? 'ja' : 'nein'),
+          ];
+    const lever = market.leverage
+      ? market.leverage < 0
+        ? `Gehebelter Short-ETF (${num(market.leverage, 0)}×): steigt, wenn das Vorbild fällt; verliert bei schwankenden Kursen über die Zeit an Wert.`
+        : `Gehebelter ETF (${num(market.leverage, 0)}×): verliert bei schwankenden Kursen über die Zeit an Wert.`
+      : undefined;
+    return h(
+      'li',
+      // the key keeps the row when the list is sorted anew (page-memory.ts)
+      { class: 'hl-market', 'data-key': `hl:${market.id}` },
+      h(
+        'div',
+        { class: 'pool-head' },
+        h('span', { class: 'pool-logos' }, tokenAvatar(market.ticker, '999', market.evmAddress)),
+        h(
+          'div',
+          { class: 'pool-name' },
+          h(
+            'div',
+            { class: 'pool-pair' },
+            h('strong', {}, market.ticker),
+            h('span', { class: 'fee-pill' }, RWA_KIND_NAMES[market.kind]),
+            h('span', { class: `hl-venue ${market.venue}` }, market.venue === 'perp' ? 'Perp' : 'Spot'),
+          ),
+          h('div', { class: 'pool-venue small muted' }, h('span', { class: 'pool-venue-text' }, `${market.name} · ${market.dexName}`)),
+        ),
+        h(
+          'div',
+          { class: 'pool-apr' },
+          h('strong', {}, market.priceUsd !== undefined ? usd(market.priceUsd) : '–'),
+          h(
+            'span',
+            { class: `small ${change === undefined ? 'muted' : change >= 0 ? 'good' : 'bad'}` },
+            change === undefined ? 'Kurs' : `${percent(change, true)} 24 h`,
+          ),
+        ),
+      ),
+      h('div', { class: 'pool-stats' }, ...stats),
+      lever ? h('p', { class: 'small hl-lever' }, icon('info'), lever) : null,
+      market.note ? h('p', { class: 'small muted hl-note' }, market.note) : null,
+      market.warning ? h('p', { class: 'small hl-warning' }, icon('shield'), market.warning) : null,
+      h(
+        'div',
+        { class: 'pool-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'small-button hl-open',
+            'aria-label': `${market.name} (${market.id}) auf Hyperliquid öffnen`,
+            onclick: () => this.hooks.openUrl(hlTradeUrl(market)),
+          },
+          icon('external'),
+          'Hyperliquid',
+        ),
+        catalog
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'secondary small-button hl-catalog',
+                'aria-label': `${catalog.symbol} auf HyperEVM im ETF-Katalog`,
+                onclick: () => {
+                  this.search(market.evmAddress!);
+                  this.hooks.changed();
+                  window.scrollTo(0, 0);
+                },
+              },
+              'HyperEVM',
+            )
+          : null,
+        market.evmAddress && explorer
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'secondary small-button icon-only hl-explorer',
+                'aria-label': `${market.ticker} auf HyperEVM im Explorer`,
+                title: 'Vertrag auf HyperEVM im Explorer',
+                onclick: () => this.hooks.openUrl(`${explorer}/token/${market.evmAddress}`),
+              },
+              icon('external'),
+            )
+          : null,
+      ),
+    );
   }
 
   /** "Korb: BTC 42 % · ETH 25 % · …": what one token of an index holds (read from its contract with the catalog). */
