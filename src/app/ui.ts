@@ -100,6 +100,7 @@ import { BridgeView } from './bridge-ui.ts';
 import { SolanaView } from './solana-ui.ts';
 import type { SolanaWallet } from './solana-wallet.ts';
 import { packKeys, unpackKeys } from './vault-secret.ts';
+import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import { RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
 import {
   DEFAULT_SLIPPAGE,
@@ -119,10 +120,12 @@ import { type WalletTx, WalletHistory } from './wallet-history.ts';
 import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
 const STATUS_MS = 2000;
-/** Storage key (with the wallet address): the search for the wallet's positions ran on this device. */
+/** Storage key (with the wallet address): when the search for the wallet's positions last ran on this device. */
 const POSITION_SEARCH_KEY = 'positionSearch';
-/** Starts at which the automatic search runs again when a chain did not answer. */
-const AUTO_SEARCH_TRIES = 3;
+/** The search for the wallet's positions runs at every start, but not twice within this time (a reload). */
+const SEARCH_AGAIN_MS = 2 * 60_000;
+/** ... and when the app comes back to the screen after this long (the web app stays open for days). */
+const SEARCH_ON_RETURN_MS = 30 * 60_000;
 const APR_MS = 30_000;
 /** APR younger than this is not read again by the timer (each check reads it anyway). */
 const APR_FRESH_MS = 25_000;
@@ -284,6 +287,8 @@ export class AppUi {
   private readonly bridgeView: BridgeView;
   /** Solana: the wallet card on the overview and the mode "Solana" of the tab Swap. */
   private readonly solanaView: SolanaView;
+  /** Pages outside the app's browser (Safari on the iPhone) over WalletConnect; set by main.ts. */
+  private walletConnect?: WalletConnectView;
   /** Links to the pages of pools and vaults (DefiLlama's details). */
   private readonly poolDetails: PoolDetailsClient;
   /** The vault finder and "Meine Vaults" (tab "Pools", switch "Vaults"). */
@@ -466,6 +471,7 @@ export class AppUi {
       setSecure: (secure) => platform.setSecure(secure),
       copyText: (text) => platform.copyText(text),
       openUrl: (url) => platform.openUrl(url),
+      openPage: (url) => this.openPage(url),
       qr: (text) => qrSvg(text),
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
       openSwap: (preset) => {
@@ -704,28 +710,23 @@ export class AppUi {
     void this.refreshAprAll();
     this.refreshLive(0);
     this.autoFindPositions();
+    this.walletConnect?.wake();
   }
 
   /**
-   * A device without any position (a new installation, the web app on the iPhone next to the Android app): looks once
-   * per wallet for the positions of the wallet on all DEXes and chains and adds them in "Beobachten". Not if positions
-   * ended here before (someone removed them on purpose); the button "Positionen suchen" stays for that.
+   * At every start of the app, and when it comes back after a while: looks for the wallet's positions on all DEXes and
+   * chains (also staked and farmed ones) and adds the new ones in "Nur beobachten" (positions opened elsewhere, on
+   * another device, in another wallet app). Positions removed here by hand stay out (the engine remembers them). Not
+   * again within `minAgeMs` of the last search (a reload, a quick switch to another app).
    */
-  private autoFindPositions(): void {
+  private autoFindPositions(minAgeMs = SEARCH_AGAIN_MS): void {
     const engine = this.engine;
-    if (!engine) return;
-    const status = engine.status();
-    const key = `${POSITION_SEARCH_KEY}:${status.address.toLowerCase()}`;
-    // "done:<time>" once every chain answered, "try:<n>" after a search some chain did not answer (again at the next
-    // start, at most AUTO_SEARCH_TRIES times)
-    const mark = this.hooks.platform.storage.get(key);
-    const tries = mark?.startsWith('try:') ? Number(mark.slice(4)) || 0 : 0;
-    // positions from a search that did not finish (the iPhone suspends the page) do not stop the next one
-    if ((status.slots.length && !mark) || status.ended.length || (mark && !mark.startsWith('try:')) || tries >= AUTO_SEARCH_TRIES) return;
-    this.hooks.platform.storage.set(key, `try:${tries + 1}`);
-    void this.findAndAddAll(true).then((complete) => {
-      this.hooks.platform.storage.set(key, complete ? `done:${Date.now()}` : `try:${tries + 1}`);
-    });
+    if (!engine || this.searchingAll) return;
+    const key = `${POSITION_SEARCH_KEY}:${engine.status().address.toLowerCase()}`;
+    const last = Number(this.hooks.platform.storage.get(key)?.match(/^(?:done|at):(\d+)$/)?.[1]);
+    if (Number.isFinite(last) && Date.now() - last < minAgeMs) return;
+    this.hooks.platform.storage.set(key, `at:${Date.now()}`);
+    void this.findAndAddAll(true);
   }
 
   /**
@@ -841,10 +842,40 @@ export class AppUi {
     this.onVisible();
   }
 
+  /** WalletConnect: main.ts gives the wallets of the app's browser, made for any page with the app's dialog. */
+  attachWalletConnect(make: Pick<WalletConnectViewHooks, 'evm' | 'solana'>): void {
+    const { platform, settings } = this.hooks;
+    this.walletConnect = new WalletConnectView({
+      storage: platform.storage,
+      projectId: () => settings.walletConnectProjectId || APP_PROJECT_ID,
+      ownProjectId: () => settings.walletConnectProjectId,
+      setProjectId: (id) => this.hooks.updateAppSettings({ walletConnectProjectId: id }),
+      evmAddress: () => this.engine?.address,
+      solanaAddress: () => this.solanaView.address,
+      evmChainIds: () => knownChainIds(settings),
+      evm: make.evm,
+      solana: make.solana,
+      openDialog: (title, content, action, onAction, onClose) => this.openDialog(title, content, action, onAction, onClose),
+      closeDialog: () => this.closeDialog(true),
+      authenticate: (title) => this.authenticate(title),
+      toast: (text, error) => this.toast(text, error),
+      changed: () => this.update(true),
+      log: (text, warning) => {
+        this.hooks.log.push(warning ? 'warnung' : 'info', undefined, text);
+        this.hooks.log.flush();
+      },
+      openUrl: (url) => platform.openUrl(url),
+      isWeb: () => this.isWeb(),
+      relayUrl: (window as { __wcRelay?: string }).__wcRelay,
+    });
+    if (this.engine && !this.hidden()) this.walletConnect.wake();
+  }
+
   /** The app went to the background. */
   pausedByHost(): void {
     this.paused = true;
     this.memory.reset();
+    this.walletConnect?.sleep();
   }
 
   private hidden(): boolean {
@@ -893,11 +924,11 @@ export class AppUi {
       case 'dexe': {
         const shown = this.otherDex;
         if (shown === 'orca' || shown === 'raydium') {
-          content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.solanaDexCard(shown), this.solanaView.addSection()];
+          content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, this.solanaView.addSection()];
           break;
         }
         const mine = status.slots.filter((slot) => slotDex(slot.settings) === shown).length;
-        content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.dexCard(shown, mine), this.addCard(shown)];
+        content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.dexCard(shown, mine), this.isWeb() ? this.walletConnect?.card() : null, this.addCard(shown)];
         break;
       }
       case 'pools':
@@ -929,6 +960,7 @@ export class AppUi {
         content = [
           pageHeader('Einstellungen'),
           this.securityCard(),
+          this.walletConnect?.card(),
           this.backgroundCard(status, false),
           ...this.settingsCards(status, update),
         ];
@@ -1051,6 +1083,8 @@ export class AppUi {
       this.otherDex,
       this.bridgeView.version,
       this.solanaView.signature(),
+      this.walletConnect?.version,
+      settings.walletConnectProjectId,
       this.bots.version,
       this.botsView.version,
       this.zaps.list().map((job) => job.tokens.filter((token) => !token.done).length),
@@ -2027,6 +2061,7 @@ export class AppUi {
             this.history.clear();
             this.vaultView.clear();
             this.bots.clearAll();
+            await this.walletConnect?.clear().catch(() => undefined);
             this.zaps.clear();
             this.solanaView.positions.clear();
             this.solanaView.reloadKey();
@@ -6383,10 +6418,18 @@ export class AppUi {
   }
 
   private onVisible(): void {
-    if (this.hidden() || !this.engine) return;
+    if (this.hidden()) {
+      // the relay keeps what pages send until the app is in front again
+      this.walletConnect?.sleep();
+      return;
+    }
+    if (!this.engine) return;
+    this.walletConnect?.wake();
     this.update(true);
     this.refreshLive(5000);
     void this.refreshAprAll();
+    this.autoFindPositions(SEARCH_ON_RETURN_MS);
+    this.solanaView.autoFindPositions(SEARCH_ON_RETURN_MS);
   }
 }
 

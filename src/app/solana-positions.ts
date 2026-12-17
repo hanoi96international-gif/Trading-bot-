@@ -73,6 +73,9 @@ import type { SolanaTrader } from './solana-swap.ts';
 import { type SolanaTokenInfo, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
 
 export const SOLANA_POSITIONS_KEY = 'solanaPositions';
+/** Position NFTs (mints) removed from the app by hand: the search for the wallet's positions leaves them out. */
+export const SOLANA_REMOVED_KEY = 'solanaRemoved';
+const MAX_REMOVED = 300;
 export const DEX_NAMES: Record<ClmmDex, string> = { orca: 'Orca', raydium: 'Raydium' };
 /** Rebalance only after the price stayed outside the range this long (no ping-pong at the edge). */
 export const OUT_OF_RANGE_MS = 10 * 60_000;
@@ -305,6 +308,15 @@ export function withdrawMinimums(pool: ClmmPool, position: ClmmPosition): { a: b
   return { a: a - a / 1000n, b: b - b / 1000n };
 }
 
+function loadMints(text: string | undefined): string[] {
+  try {
+    const parsed = JSON.parse(text ?? '[]') as unknown;
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string' && isSolanaAddress(entry)) : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Parses the stored slots; broken entries are left out. */
 export function loadSlots(text: string | undefined): SolanaSlot[] {
   if (!text) return [];
@@ -408,8 +420,11 @@ export class SolanaPositions {
   private queue: Promise<unknown> = Promise.resolve();
   private reading = false;
 
+  private removedMints: string[];
+
   constructor(private readonly hooks: SolanaPositionsHooks) {
     this.slots = loadSlots(hooks.storage.get(SOLANA_POSITIONS_KEY));
+    this.removedMints = loadMints(hooks.storage.get(SOLANA_REMOVED_KEY));
   }
 
   private now(): number {
@@ -435,9 +450,11 @@ export class SolanaPositions {
   /** The wallet was removed: the app forgets its positions (they stay on the chain as they are). */
   clear(): void {
     this.slots = [];
+    this.removedMints = [];
     this.views.clear();
     this.errors.clear();
     this.hooks.storage.remove(SOLANA_POSITIONS_KEY);
+    this.hooks.storage.remove(SOLANA_REMOVED_KEY);
     this.bump();
   }
 
@@ -685,13 +702,15 @@ export class SolanaPositions {
     const { wallet, rpc } = this.need();
     let holdings: Awaited<ReturnType<SolanaRpc['tokenHoldings']>>;
     try {
-      holdings = await rpc.tokenHoldings(wallet.address);
+      // the node, else Jupiter's list of the wallet's token accounts (the web app has no node that lists them)
+      holdings = await wallet.tokenAccounts();
     } catch {
       throw new SolanaPositionError(
-        'Kein Solana-Knoten liefert gerade die Token-Konten der Wallet (in der Web-App nur über einen Knoten mit Schlüssel). Füge die Position über ihre Adresse hinzu (auf orca.so bzw. raydium.io unter der Position).',
+        'Weder ein Solana-Knoten noch Jupiter liefern gerade die Token-Konten der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so bzw. raydium.io unter der Position) oder such später noch einmal.',
       );
     }
-    const known = new Set(this.slots.map((slot) => slot.mint));
+    // positions in the app and those removed by hand
+    const known = new Set([...this.slots.map((slot) => slot.mint), ...this.removedMints]);
     const nfts = holdings.filter((holding) => holding.amount === 1n && holding.decimals === 0 && !known.has(holding.mint));
     if (!nfts.length) return [];
     const addresses = nfts.flatMap((nft) => [orcaPositionAddress(nft.mint), raydiumPositionAddress(nft.mint)]);
@@ -758,12 +777,23 @@ export class SolanaPositions {
     this.note(slot, 'In die App übernommen (Nur beobachten).');
     this.slots.push(slot);
     this.save();
+    if (this.removedMints.includes(slot.mint)) {
+      // added again by hand: the search may find it from now on
+      this.removedMints = this.removedMints.filter((mint) => mint !== slot.mint);
+      this.hooks.storage.set(SOLANA_REMOVED_KEY, JSON.stringify(this.removedMints));
+    }
     this.hooks.log('info', `Solana-Position übernommen: ${this.label(slot)}.`, this.label(slot));
     this.bump();
     return slot;
   }
 
-  remove(id: string): void {
+  /** Takes the position out of the app; `byHand`: the search for the wallet's positions does not bring it back. */
+  remove(id: string, byHand = false): void {
+    const slot = this.slots.find((entry) => entry.id === id);
+    if (byHand && slot) {
+      this.removedMints = [slot.mint, ...this.removedMints.filter((mint) => mint !== slot.mint)].slice(0, MAX_REMOVED);
+      this.hooks.storage.set(SOLANA_REMOVED_KEY, JSON.stringify(this.removedMints));
+    }
     this.slots = this.slots.filter((slot) => slot.id !== id);
     this.views.delete(id);
     this.save();

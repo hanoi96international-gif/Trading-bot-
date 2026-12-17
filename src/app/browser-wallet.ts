@@ -52,6 +52,11 @@ export interface WalletHooks {
   log(text: string, warning?: boolean): void;
   /** The Solana side for Solana pages (Wallet Standard requests "solana_…"). */
   solana?: SolanaDappWallet;
+  /**
+   * Any page may ask (WalletConnect: the user pasted the page's link; its address is what the page says, so the
+   * dialogs name it as that). Without it only the sites of the app's browser (isWalletOrigin).
+   */
+  anyPage?: boolean;
 }
 
 export interface WalletAnswer {
@@ -229,7 +234,7 @@ export class BrowserWallet {
   /** Answers one request of the page; never throws. */
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
-      if (!isWalletOrigin(origin)) {
+      if (!this.hooks.anyPage && !isWalletOrigin(origin)) {
         throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, ramses.xyz, blackhole.xyz, thena.fi, up33.io, app.fluxion.network, prjx.com, app.hyperswap.exchange, orca.so, raydium.io, jup.ag und DefiLlama.');
       }
       if (method.startsWith('solana_')) {

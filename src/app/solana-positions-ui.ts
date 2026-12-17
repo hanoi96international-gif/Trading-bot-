@@ -32,6 +32,8 @@ export interface SolanaPositionsUiHooks {
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void): void;
   runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void>;
   openUrl(url: string): void;
+  /** A DEX page (Orca, Raydium): in the app's browser with the Solana wallet where the app can. */
+  openPage(url: string): void;
   /** Balances changed: read them again. */
   reloadBalances(): void;
   errorText(error: unknown): string;
@@ -246,7 +248,7 @@ export class SolanaPositionsView {
       h(
         'p',
         { class: 'small' },
-        h('button', { type: 'button', class: 'link small', onclick: () => this.hooks.openUrl(poolUrl(slot)) }, `Auf ${DEX_NAMES[slot.dex]}`),
+        h('button', { type: 'button', class: 'link small', onclick: () => this.hooks.openPage(poolUrl(slot)) }, `Auf ${DEX_NAMES[slot.dex]}`),
         ' · ',
         h('button', { type: 'button', class: 'link small', onclick: () => this.hooks.openUrl(`${SOLSCAN}/token/${slot.mint}`) }, 'Solscan'),
         ' · ',
@@ -257,7 +259,7 @@ export class SolanaPositionsView {
             class: 'link small',
             onclick: () =>
               this.hooks.openDialog('Aus der App entfernen?', [h('p', {}, 'Die Position bleibt auf der Chain, wie sie ist; die App zeigt und verwaltet sie nur nicht mehr.')], 'Entfernen', () => {
-                positions.remove(slot.id);
+                positions.remove(slot.id, true);
                 return true;
               }),
           },

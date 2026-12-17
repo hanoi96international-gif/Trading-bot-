@@ -203,6 +203,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       syncBackground();
       await driver?.stop();
       engine?.stop();
+      engine?.forgetRemoved();
       for (const slot of settings.slots) platform.storage.remove(stateKey(slot.id));
       settings.slots = [];
       save();
@@ -284,6 +285,27 @@ function run(root: HTMLElement, platform: AppPlatform): void {
         log.flush();
       },
     }),
+  });
+
+  // WalletConnect: pages outside the app's browser (Safari on the iPhone) with the same checks and the app's own dialog
+  const logLine = (text: string, warning?: boolean) => {
+    log.push(warning ? 'warnung' : 'info', undefined, text);
+    log.flush();
+  };
+  ui.attachWalletConnect({
+    evm: (confirm) =>
+      new BrowserWallet({
+        engine: () => engine,
+        settings,
+        contracts,
+        post: platform.post,
+        confirm,
+        minted: (chainId, tokenId, dex) => void adoptMinted(chainId, tokenId, dex),
+        checked: markChecked,
+        log: logLine,
+        anyPage: true,
+      }),
+    solana: (confirm) => new SolanaDappWallet({ wallet: () => ui.solanaWallet(), confirm, log: logLine }),
   });
 
   /**

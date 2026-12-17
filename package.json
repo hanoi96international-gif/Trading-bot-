@@ -27,9 +27,11 @@
     "test:app": "tsx e2e/app-test.ts",
     "release": "node scripts/release.mjs",
     "fork:vaults": "tsx e2e/fork-vaults.ts",
-    "test:web": "tsx e2e/web-app-test.ts"
+    "test:web": "tsx e2e/web-app-test.ts",
+    "e2e:walletconnect": "tsx e2e/walletconnect-test.ts"
   },
   "dependencies": {
+    "@noble/ciphers": "1.3.0",
     "@noble/curves": "1.2.0",
     "@noble/hashes": "1.3.2",
     "ethers": "6.17.0",
@@ -38,6 +40,7 @@
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "@walletconnect/sign-client": "2.26.2",
     "esbuild": "0.28.2",
     "litesvm": "^1.6.4",
     "typescript": "5.9.3"

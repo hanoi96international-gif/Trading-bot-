@@ -39,7 +39,8 @@ export function isNft(holding: SolanaHolding): boolean {
 const BALANCES_MAX_AGE_MS = 60_000;
 /** Mark of the automatic search for positions per Solana wallet ("done:<time>" or "try:<n>"). */
 const POSITION_SEARCH_KEY = 'solanaPositionSearch';
-const AUTO_SEARCH_TRIES = 3;
+/** The search for the wallet's Solana positions runs at every start, but not twice within this time (a reload). */
+const SEARCH_AGAIN_MS = 2 * 60_000;
 /** A plan older than this is asked for again before it is sent. */
 const PLAN_MAX_AGE_MS = 30_000;
 /** SOL that "Max" leaves for fees and new token accounts. */
@@ -64,6 +65,8 @@ export interface SolanaViewHooks {
   setSecure(secure: boolean): void;
   copyText(text: string): void;
   openUrl(url: string): void;
+  /** A DEX page: in the app's browser with the wallet where the app can (Android), else in the phone's browser. */
+  openPage(url: string): void;
   qr(text: string): Element;
   secretField(rows: number, placeholder: string, label: string): HTMLTextAreaElement;
   /** Opens the tab Swap at "Solana", with a token to buy. */
@@ -133,6 +136,8 @@ export class SolanaView {
   private swapMessage = '';
   private search = '';
   private searching = false;
+  /** The search for the wallet's Solana positions is under way. */
+  private findingPositions = false;
   private found: Choice[] = [];
   /** A token chosen in a search or from the ETF tab (kept in the list of targets). */
   private extra?: Choice;
@@ -162,6 +167,7 @@ export class SolanaView {
       openDialog: (title, content, action, onAction, onClose) => hooks.openDialog(title, content, action, onAction, onClose),
       runTrade: (title, run) => hooks.runTrade(title, run),
       openUrl: (url) => hooks.openUrl(url),
+      openPage: (url) => hooks.openPage(url),
       reloadBalances: () => this.reload(),
       errorText: (error) => hooks.errorText(error),
     });
@@ -235,34 +241,40 @@ export class SolanaView {
   }
 
   /**
-   * Once per Solana wallet (a new installation, positions opened in Phantom): its positions of Orca and Raydium come
-   * into the app in "Nur beobachten". A node of the web app lists no token accounts: after a few tries the app stops
-   * (adding by address stays).
+   * At every start, and when the app comes back after a while: the Solana wallet's positions of Orca and Raydium that
+   * are not in the app yet (opened in Phantom, on another device) come in as "Nur beobachten". Positions removed here
+   * by hand stay out. Not again within `minAgeMs` of the last search.
    */
-  private autoFindPositions(): void {
+  autoFindPositions(minAgeMs = SEARCH_AGAIN_MS): void {
     const wallet = this.wallet;
-    if (!wallet || this.positions.list.length) return;
+    if (!wallet || this.findingPositions) return;
     const key = `${POSITION_SEARCH_KEY}:${wallet.address}`;
-    const mark = this.hooks.storage.get(key);
-    const tries = mark?.startsWith('try:') ? Number(mark.slice(4)) || 0 : 0;
-    if ((mark && !mark.startsWith('try:')) || tries >= AUTO_SEARCH_TRIES) return;
-    void this.positions.discover().then(
-      async (found) => {
+    const last = Number(this.hooks.storage.get(key)?.match(/^(?:done|at):(\d+)$/)?.[1]);
+    if (Number.isFinite(last) && Date.now() - last < minAgeMs) return;
+    this.hooks.storage.set(key, `at:${Date.now()}`);
+    this.findingPositions = true;
+    void this.positions
+      .discover()
+      .then(async (found) => {
         const added: string[] = [];
         for (const entry of found) {
           try {
             added.push(this.positions.label(await this.positions.add(entry)));
           } catch {
-            // the NFT is no longer in this wallet
+            // the NFT is no longer in this wallet, or the position was added meanwhile
           }
         }
-        this.hooks.storage.set(key, `done:${Date.now()}`);
         if (added.length) {
           this.hooks.toast(`${added.length === 1 ? '1 Solana-Position' : `${added.length} Solana-Positionen`} gefunden und hinzugefügt (Modus „Nur beobachten“): ${added.join(', ')}.`);
         }
-      },
-      () => this.hooks.storage.set(key, `try:${tries + 1}`),
-    );
+      })
+      .catch(() => {
+        // no node and no Jupiter: the next start searches again
+        this.hooks.storage.remove(key);
+      })
+      .finally(() => {
+        this.findingPositions = false;
+      });
   }
 
   get address(): string | undefined {

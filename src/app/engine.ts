@@ -208,6 +208,17 @@ export interface EndedStatus extends Omit<EndedPosition, 'stats'> {
 const ENDED_KEY = 'beendet';
 /** Ended positions kept (the oldest go first). */
 const MAX_ENDED = 100;
+/** Positions removed from the app by hand (per wallet): the search for the wallet's positions leaves them out. */
+const REMOVED_KEY = 'entfernt';
+const MAX_REMOVED = 300;
+
+interface RemovedPosition {
+  chainId: string;
+  dex: DexId;
+  /** The position's numbers while the app had it (a rebalance gives it a new one). */
+  ids: string[];
+  at: number;
+}
 
 export interface FoundPosition {
   dex: DexId;
@@ -268,6 +279,7 @@ export class Engine {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly signer: Wallet;
   private ended: EndedPosition[];
+  private removed: RemovedPosition[];
 
   constructor(
     privateKey: string,
@@ -276,6 +288,7 @@ export class Engine {
     this.signer = new Wallet(privateKey);
     for (const settings of opts.settings.slots) this.slots.set(settings.id, this.createSlot(settings));
     this.ended = loadEnded(opts.platform.storage);
+    this.removed = loadRemoved(opts.platform.storage, this.removedKey());
   }
 
   get address(): string {
@@ -502,6 +515,21 @@ export class Engine {
     );
   }
 
+  /** True if the user took this position out of the app by hand: the search does not bring it back. */
+  removedByHand(chainId: string, positionId: string, dex: DexId = 'aero'): boolean {
+    return this.removed.some((entry) => entry.dex === dex && entry.chainId === chainId && entry.ids.includes(positionId));
+  }
+
+  /** The wallet goes: its list of positions removed by hand goes with it. */
+  forgetRemoved(): void {
+    this.removed = [];
+    this.opts.platform.storage.remove(this.removedKey());
+  }
+
+  private removedKey(): string {
+    return `${REMOVED_KEY}:${this.address.toLowerCase()}`;
+  }
+
   // ---------------------------------------------------------------- actions from the app
 
   addPosition(chainInput: unknown, input: unknown, dexInput: unknown = 'aero'): Promise<SlotStatus> {
@@ -540,6 +568,11 @@ export class Engine {
     this.slots.set(settings.id, slot);
     this.opts.settings.slots.push(settings);
     this.saveSettings();
+    if (this.removedByHand(chainId, positionId, dex)) {
+      // added again: the search may find it from now on
+      this.removed = this.removed.filter((entry) => !(entry.dex === dex && entry.chainId === chainId && entry.ids.includes(positionId)));
+      this.opts.platform.storage.set(this.removedKey(), JSON.stringify(this.removed));
+    }
     this.opts.log.flush();
     this.wake();
     return this.status().slots.find((entry) => entry.id === settings.id)!;
@@ -582,6 +615,10 @@ export class Engine {
     if (!force && this.slotRebalanceOpen(slot)) {
       throw new ValidationError('Während eines Rebalance oder Compound kann die Position nicht entfernt werden. Lass ihn erst fertig laufen.');
     }
+    // the search for the wallet's positions (at every start) must not bring it back
+    this.removed.unshift({ chainId: slot.settings.chainId, dex: slotDex(slot.settings), ids: this.slotTokenIds(slot), at: Date.now() });
+    this.removed = this.removed.slice(0, MAX_REMOVED);
+    this.opts.platform.storage.set(this.removedKey(), JSON.stringify(this.removed));
     this.forget(slot, 'von Hand aus der App entfernt');
     this.appLog('info', `${this.label(slot)} wird nicht mehr verwaltet.`);
     this.opts.log.flush();
@@ -898,7 +935,7 @@ export class Engine {
         provider,
       );
       const { ids, complete } = await findOwnedPositions(provider, npmAddress, this.address);
-      const open = ids.filter((tokenId) => !this.manages(chainId, tokenId.toString(), dex));
+      const open = ids.filter((tokenId) => !this.manages(chainId, tokenId.toString(), dex) && !this.removedByHand(chainId, tokenId.toString(), dex));
       const positions = await Promise.all(open.map((tokenId) => v4.position(tokenId)));
       // pools with a hook that may change amounts are not for the bot
       const live = positions.filter((position) => position && position.liquidity > 0n && !hookProblem(position.key.hooks));
@@ -936,7 +973,9 @@ export class Engine {
         : Promise.resolve([]),
     ]);
     const entries = [...ids.map((tokenId) => ({ tokenId, staked: false })), ...staked.map(({ tokenId }) => ({ tokenId, staked: true }))];
-    const open = entries.filter(({ tokenId }) => !this.manages(chainId, tokenId.toString(), dex));
+    const open = entries.filter(
+      ({ tokenId }) => !this.manages(chainId, tokenId.toString(), dex) && !this.removedByHand(chainId, tokenId.toString(), dex),
+    );
     const positions = await Promise.all(open.map(({ tokenId }) => npm.positions(tokenId)));
     const live = open.flatMap((entry, i) => (positions[i].liquidity === 0n ? [] : [{ ...entry, position: positions[i] }]));
     const found = await Promise.all(
@@ -1418,6 +1457,23 @@ function total(slots: SlotStatus[], ended: EndedPosition[], now: number): Engine
   const pnl = totalProfitAndLoss(sources, now);
   if (!pnl.length) return undefined;
   return { unit: 'USD', pnl, value, positions, ended: endedCount, skipped };
+}
+
+function loadRemoved(storage: KeyValueStorage, key: string): RemovedPosition[] {
+  try {
+    const parsed = JSON.parse(storage.get(key) ?? '[]') as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is RemovedPosition =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        typeof (entry as RemovedPosition).chainId === 'string' &&
+        typeof (entry as RemovedPosition).dex === 'string' &&
+        Array.isArray((entry as RemovedPosition).ids),
+    );
+  } catch {
+    return [];
+  }
 }
 
 function loadEnded(storage: KeyValueStorage): EndedPosition[] {

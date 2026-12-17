@@ -40,6 +40,7 @@ import { SOLANA_RPCS } from '../src/solana/rpc.ts';
 import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
+import { type EnterDecision, LIVE_LEVEL, closePosition, newLearner, openPosition, serializeLearner } from '../src/trading/learner.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WEB = join(ROOT, 'dist', 'web');
@@ -3063,13 +3064,13 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.equal(await dialog.getByLabel('Kerzen', { exact: true }).inputValue(), '4h');
   assert.ok(/Frei im Wallet: [\d.,]+ USDC/.test(await dialog.innerText()), 'freies USDC unter dem Budget');
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
-  const trader = await added(botsBefore + 1);
-  assert.equal(trader.kind, 'trader');
-  assert.equal(trader.mode, 'test', 'neue Bots starten im Testmodus');
-  await until('Rückblick des Lern-Traders', async () => (await history(trader.id)).some((line) => /\|Rückblick über \d+ 4-Stunden-Kerzen/.test(line)), 120);
+  const learnBot = await added(botsBefore + 1);
+  assert.equal(learnBot.kind, 'trader');
+  assert.equal(learnBot.mode, 'test', 'neue Bots starten im Testmodus');
+  await until('Rückblick des Lern-Traders', async () => (await history(learnBot.id)).some((line) => /\|Rückblick über \d+ 4-Stunden-Kerzen/.test(line)), 120);
   assert.ok(apiCalls.some((call) => call.url === 'https://api.hyperliquid.xyz/info' && /"coin":"ETH","interval":"4h"/.test(call.body)), 'Kerzen von Hyperliquid');
   {
-    const traderCard = card(trader.id);
+    const traderCard = card(learnBot.id);
     await until('Karte des Lern-Traders', async () => (await traderCard.locator('ol.trader-road li').count()) === 5, 30);
     const text = await traderCard.innerText();
     for (const part of ['Road to Glory', 'Rookie', 'Glory', 'Zugewiesen', 'Im Testmodus bleibt das Budget unberührt']) assert.ok(text.includes(part), `${part}: ${text}`);
@@ -3080,8 +3081,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await budget.waitFor();
     await budget.getByLabel('Budget in Dollar', { exact: true }).fill('750');
     await budget.getByRole('button', { name: 'Zuweisen', exact: true }).click();
-    await until('Budget gespeichert', async () => (JSON.parse((await storage()).einstellungen!).bots as { id: string; budgetUsd?: number }[]).some((b) => b.id === trader.id && b.budgetUsd === 750), 10);
-    assert.ok((await history(trader.id)).some((line) => /^ok\|Budget zugewiesen: 750 \$ \(Kapital vorher 500 \$\)/.test(line)), (await history(trader.id)).join('\n'));
+    await until('Budget gespeichert', async () => (JSON.parse((await storage()).einstellungen!).bots as { id: string; budgetUsd?: number }[]).some((b) => b.id === learnBot.id && b.budgetUsd === 750), 10);
+    assert.ok((await history(learnBot.id)).some((line) => /^ok\|Budget zugewiesen: 750 \$ \(Kapital vorher 500 \$\)/.test(line)), (await history(learnBot.id)).join('\n'));
     assert.equal(await authCount('Budget erhöhen'), 0, 'im Testmodus ohne Fingerabdruck/PIN');
     await until('neues Budget auf der Karte', async () => (await traderCard.innerText()).includes('750 $'), 10);
     await traderCard.scrollIntoViewIfNeeded();

@@ -248,14 +248,18 @@ export class SolanaWallet {
     return this.last;
   }
 
+  /**
+   * All token accounts of the wallet: from the node, else from Jupiter's list (publicnode wants a token for
+   * getTokenAccountsByOwner, the official node refuses browsers; the amounts are checked again by every simulation).
+   */
+  tokenAccounts(): Promise<TokenHolding[]> {
+    return this.rpc
+      .tokenHoldings(this.address)
+      .catch((error: unknown) => (this.tokens.available ? this.tokens.holdings(this.address) : Promise.reject(error)));
+  }
+
   async balances(): Promise<SolanaBalances> {
-    const [lamports, accounts] = await Promise.all([
-      this.rpc.balance(this.address),
-      this.rpc.tokenHoldings(this.address).catch((error: unknown) =>
-        // no node serves the token accounts: Jupiter's list (the amounts are checked again by the simulation of a send)
-        this.tokens.available ? this.tokens.holdings(this.address) : Promise.reject(error),
-      ),
-    ]);
+    const [lamports, accounts] = await Promise.all([this.rpc.balance(this.address), this.tokenAccounts()]);
     const byMint = new Map<string, SolanaHolding>();
     for (const account of accounts) {
       const held = byMint.get(account.mint);

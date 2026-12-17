@@ -50,6 +50,8 @@ export interface AppSettings {
   telegramChatId?: string;
   /** Key of the Relay API (bridge): with it the app asks /quote/v3, without it the older /quote/v2. */
   relayApiKey?: string;
+  /** Project id of WalletConnect (Reown): the relay over which pages outside the app's browser reach the wallet. */
+  walletConnectProjectId?: string;
   intervalSeconds: number;
   maxRebalancesPerDay: number;
   /** Android: keep the processor awake while the bot runs (reacts at once even in deep sleep, uses more battery). */
@@ -472,6 +474,12 @@ export function applyGlobalPatch(settings: AppSettings, patch: Record<string, un
         const chatId = String(value ?? '').trim();
         if (chatId && !/^-?\d{1,20}$/.test(chatId)) throw new ValidationError('Die Telegram-Chat-ID besteht aus Ziffern.');
         next.telegramChatId = chatId || undefined;
+        break;
+      }
+      case 'walletConnectProjectId': {
+        const id = String(value ?? '').trim().toLowerCase();
+        if (id && !/^[0-9a-f]{32}$/.test(id)) throw new ValidationError('Die Projekt-ID von WalletConnect hat 32 Zeichen (0–9, a–f).');
+        next.walletConnectProjectId = id || undefined;
         break;
       }
       case 'relayApiKey': {
