@@ -131,6 +131,18 @@ export const CHAINS: readonly ChainInfo[] = [
     aero: false,
   },
   {
+    // X Layer (OKX): Uniswap V3 and V4 with the wrapped xStocks (wQQQx, wSPYx …); gas in OKB
+    id: '196',
+    name: 'X Layer',
+    rpcUrl: 'https://rpc.xlayer.tech',
+    fallbackRpcUrls: ['https://xlayerrpc.okx.com'],
+    explorer: 'https://www.oklink.com/xlayer',
+    gasSymbol: 'OKB',
+    lowBalance: '0.002',
+    maxGasGwei: 1,
+    aero: false,
+  },
+  {
     // gas is paid in USDC; its base fee is not comparable with the gwei of the ETH chains
     id: '5042',
     name: 'Arc',

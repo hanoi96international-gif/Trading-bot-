@@ -4,7 +4,47 @@
 // liquidity) and the categories the pool finder gives pools of these tokens. Matched by contract address only: there
 // are fakes with the names of real funds (a "URTHon" with a made-up price of hundreds of millions of dollars).
 import type { DexId } from './dexes.ts';
-import { RWA_TOKENS } from './rwa-data.ts';
+import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './rwa-data.ts';
+
+
+/**
+ * The wrapped xStocks (Backed, "Wrapped … xStock"): one address on every chain, traded in Uniswap pools on X Layer
+ * and Ink, which the catalog script does not read yet (checked on-chain 17.12.2026: name, symbol, 18 decimals;
+ * liquidity of their pools that day from DefiLlama and DexScreener). They join the catalog's xStock of the same fund.
+ */
+const WRAPPED_XSTOCKS: Record<string, { address: string; chains: Array<[chainId: string, liquidityUsd: number]> }> = {
+  'sp500-xstock': { address: '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', chains: [['196', 3_695_103], ['57073', 1_749_474]] },
+  'nasdaq-xstock': { address: '0x4c1ae29c159838fc1b224636e28e086eb69101f7', chains: [['196', 3_061_589], ['57073', 710_662]] },
+  'ishares-silver-trust-xstock': { address: '0xb842eacb35fd9c1beda53749072ef22823f2ca8c', chains: [['196', 116_405]] },
+};
+
+/**
+ * Pools of the wrapped xStocks the bot can manage that DefiLlama does not list: wSPYx/USDG 0,05 % of Uniswap V3 on Ink
+ * (factory 0x6408…3424, about 62 Tsd. $ on 17.12.2026; the other fee tiers there are empty). DexScreener reads its
+ * numbers like those of the catalog's pools.
+ */
+const EXTRA_POOLS: readonly RwaPool[] = [
+  {
+    chainId: '57073',
+    address: '0x06fb000fe9c6505eb3b2cdf52445d8c7d5690f47',
+    dex: 'uniswap-v3',
+    fee: 500,
+    tokens: ['0xe343167631d89b6ffc58b88d6b7fb0228795491d', '0xe7e553cd128f0011777323a0b44a7b96ea1cb540'],
+  },
+];
+
+/** The pools of the catalog's tokens the bot can manage: the generated ones and those above. */
+export const RWA_POOLS: readonly RwaPool[] = [...GENERATED_POOLS, ...EXTRA_POOLS];
+
+/** The catalog of tokenized funds, metals and commodities: the generated one with the wrapped xStocks. */
+export const RWA_TOKENS: readonly RwaToken[] = GENERATED_TOKENS.map((token) => {
+  const wrapped = WRAPPED_XSTOCKS[token.id];
+  if (!wrapped) return token;
+  const added = wrapped.chains
+    .filter(([chainId]) => !token.chains.some((chain) => chain.chainId === chainId))
+    .map(([chainId, liquidityUsd]): RwaChain => ({ chainId, address: wrapped.address, liquidityUsd }));
+  return { ...token, chains: [...token.chains, ...added].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
+});
 
 export type RwaKind =
   | 'world'
@@ -487,6 +527,18 @@ export function rwaTokenAt(chainId: string | undefined, address: string | undefi
   return byAddress.get(rwaKey(chainId, address));
 }
 
+let bySolanaMint: Map<string, RwaToken> | undefined;
+
+/** The catalog's token with this mint on Solana (xStocks and others listed there). */
+export function rwaTokenOnSolana(mint: string | undefined): RwaToken | undefined {
+  if (!mint) return undefined;
+  if (!bySolanaMint) {
+    bySolanaMint = new Map();
+    for (const token of RWA_TOKENS) if (token.solana) bySolanaMint.set(token.solana.address, token);
+  }
+  return bySolanaMint.get(mint);
+}
+
 /** What a pool's token counts as in the pool finder: precious metal, commodity or (any other) fund. */
 export type RwaPoolCategory = 'metal' | 'commodity' | 'index' | 'etf';
 
@@ -519,6 +571,7 @@ export const RWA_NETWORKS: Record<string, string> = {
   '57073': 'ink',
   '4663': 'robinhood',
   '5042': 'arc',
+  '196': 'x-layer',
 };
 
 /** Tokens read live: those with at least this much liquidity when the catalog was made (others are not traded). */

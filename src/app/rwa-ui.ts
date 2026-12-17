@@ -9,6 +9,7 @@ import {
   RWA_GROUP_NAMES,
   RWA_ISSUERS,
   RWA_KIND_NAMES,
+  RWA_TOKENS,
   RWA_TRADABLE_USD,
   RWA_WORLD_NOTE,
   type RwaFilter,
@@ -24,7 +25,7 @@ import {
   rwaLogoUrl,
   rwaProviders,
 } from '../rwa.ts';
-import { RWA_SNAPSHOT_DATE, RWA_TOKENS } from '../rwa-data.ts';
+import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { ETF_POOL_MIN_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, shownWindow, tokensOf } from '../pools.ts';
 import { h, num, percent } from './dom.ts';
 import { type IconName, icon } from './icons.ts';

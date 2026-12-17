@@ -3,7 +3,7 @@
 // app's vault next to the EVM key (see vault-secret.ts); only signed transactions leave the phone.
 import { formatUnits } from 'ethers';
 import type { PostFn } from '../http.ts';
-import { RWA_TOKENS } from '../rwa-data.ts';
+import { RWA_TOKENS } from '../rwa.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPrivateKey, type SolanaKeypair } from '../solana/keys.ts';
 import { NATIVE_SOL, SOL_DECIMALS, USDC_MINT, USDT_MINT } from '../solana/programs.ts';
@@ -174,6 +174,12 @@ export class SolanaView {
   }
 
   /** Pools of a token on Orca and Raydium to open a position in (ETF tab). */
+  /** "Im Bot anlegen" at a Solana pool of the pool finder. */
+  pairPoolsDialog(pair: Parameters<SolanaPositionsView['pairPoolsDialog']>[0]): void {
+    if (this.wallet && !this.balances) this.refresh(0);
+    this.positionsView.pairPoolsDialog(pair);
+  }
+
   poolsDialog(mint: string, symbol: string): void {
     if (this.wallet && !this.balances) this.refresh(0);
     this.positionsView.poolsDialog(mint, symbol);

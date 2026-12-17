@@ -211,7 +211,7 @@ export class PoolFinder {
   private withFavorites(pools: readonly FinderPool[]): readonly FinderPool[] {
     if (!this.favoritePools.size) return pools;
     const ids = new Set(pools.map((pool) => pool.id));
-    const missing = [...this.favoritePools.values()].filter((pool) => !ids.has(pool.id) && pool.bot !== undefined);
+    const missing = [...this.favoritePools.values()].filter((pool) => !ids.has(pool.id) && (pool.bot !== undefined || pool.solana !== undefined));
     return missing.length ? [...pools, ...missing] : pools;
   }
 
@@ -442,7 +442,7 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
     got.trending ?? [],
   );
   const ids = new Set(merged.map((pool) => pool.id));
-  const carried = previous.filter((pool) => !ids.has(pool.id) && pool.bot !== undefined && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
+  const carried = previous.filter((pool) => !ids.has(pool.id) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
   return carried.length ? [...merged, ...carried] : merged;
 }
 

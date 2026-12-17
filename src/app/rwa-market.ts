@@ -8,7 +8,7 @@
 import { type FinderPool } from '../pools.ts';
 import { dexscreenerPoolUrls, dexscreenerPools, parseDexscreenerPools, parseGeckoTopPools } from '../pool-sources.ts';
 import { type RwaLive, type RwaPool, parseRwaLive, rwaLiveUrls } from '../rwa.ts';
-import { RWA_POOLS } from '../rwa-data.ts';
+import { RWA_POOLS } from '../rwa.ts';
 import { sleep } from '../timers.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
 

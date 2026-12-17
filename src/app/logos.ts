@@ -40,6 +40,7 @@ const CHAIN_ALIASES: Record<string, string> = {
   era: 'zkSync Era',
   'world chain': 'World Chain',
   robinhood: 'Robinhood Chain',
+  xlayer: 'X Layer',
 };
 
 const CHAIN_BY_LOWER = new Map(Object.entries(CHAIN_LOGOS).map(([name, url]) => [name.toLowerCase(), url]));
@@ -138,7 +139,7 @@ export function chainLogoUrl(chain: string): string | undefined {
   const bundled = CHAIN_BY_LOWER.get(lower) ?? CHAIN_LOGOS[CHAIN_ALIASES[lower] ?? ''];
   if (bundled) return bundled;
   // other chains: DefiLlama's icon by the chain's name (fetched by the app, a letter if it has none)
-  return /^\d+$/.test(chain) ? undefined : logoService([`https://icons.llamao.fi/icons/chains/rsz_${encodeURIComponent(lower)}?w=48&h=48`]);
+  return logoService([`https://icons.llamao.fi/icons/chains/rsz_${encodeURIComponent(lower)}?w=48&h=48`]);
 }
 
 /**

@@ -345,3 +345,34 @@ test('the pools of a token that earn (tab ETF): only pools of the bot, enough TV
   assert.equal(found[1]!.stable, false);
   assert.equal(found[0]!.apr, 83);
 });
+
+test('Solana in the finder: Orca whirlpools and Raydium concentrated pools, funds by their mint', () => {
+  const SOL = 'So11111111111111111111111111111111111111112';
+  const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+  const solana = (overrides: Partial<YieldPool>): YieldPool =>
+    base({ chain: 'Solana', project: 'orca-dex', symbol: 'SOL-USDC', underlyingTokens: [SOL, USDC], apyReward: 0, ...overrides });
+  const [orca, raydium, spy] = finderPools([
+    solana({ pool: 'orca' }),
+    solana({ pool: 'raydium', project: 'raydium-amm', poolMeta: 'Concentrated - 0.05%' }),
+    solana({ pool: 'spy', symbol: 'SPYx-USDC', underlyingTokens: [SPYX, USDC] }),
+    // the constant-product AMM of Raydium, Meteora's bins and EVM-style addresses are not for the app
+    solana({ pool: 'standard', project: 'raydium-amm', poolMeta: 'Standard - 0.25%' }),
+    solana({ pool: 'meteora', project: 'meteora-dlmm' }),
+    solana({ pool: 'bad', underlyingTokens: ['0x0000000000000000000000000000000000000001', USDC] }),
+  ]);
+  assert.equal(orca?.solana, 'orca');
+  assert.equal(orca?.chain, 'Solana');
+  assert.equal(orca?.chainId, undefined);
+  assert.equal(orca?.bot, undefined);
+  assert.deepEqual(orca?.tokens, [SOL, USDC]);
+  assert.equal(orca?.dex, 'Orca');
+  assert.equal(raydium?.solana, 'raydium');
+  assert.equal(raydium?.fee, 500);
+  assert.ok(spy?.categories.includes('etf'));
+  assert.equal(spy?.kind, 'ETF/Stable');
+  assert.equal(finderPools([solana({ pool: 'x', project: 'raydium-amm', poolMeta: 'Standard - 0.25%' })]).length, 0);
+  assert.equal(finderPools([solana({ pool: 'x', project: 'meteora-dlmm' })]).length, 0);
+  // "Nur Bot-fähige" keeps them: the app can open a position there
+  assert.equal(rankPools([orca!], { group: 'all', botOnly: true }).length, 1);
+});

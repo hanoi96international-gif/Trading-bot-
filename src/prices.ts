@@ -48,7 +48,7 @@ const KNOWN: Record<string, { weth: string; stables: string[]; others?: string[]
   // Ink: USDC (Circle), USD₮0 and the bridged USDC.e, as Aero's pools there hold them (read on-chain, December 2026)
   '57073': {
     weth: '0x4200000000000000000000000000000000000006',
-    stables: ['0x2D270e6886d130D724215A266106e6832161EAEd', '0x0200C29006150606B650577BBE7B6248F58470c1', '0xF1815bd50389c46847f0Bda824eC8da914045D14'],
+    stables: ['0x2D270e6886d130D724215A266106e6832161EAEd', '0x0200C29006150606B650577BBE7B6248F58470c1', '0xF1815bd50389c46847f0Bda824eC8da914045D14', '0xe343167631d89B6Ffc58B88d6b7fB0228795491D'], // + USDG (Uniswap pools of the wrapped xStocks)
   },
   // Robinhood Chain: WETH9 of the Aero router and USDG (Global Dollar, the quote token of the stock pools there);
   // other stablecoins are found by symbol in the managed pools
@@ -67,6 +67,12 @@ const KNOWN: Record<string, { weth: string; stables: string[]; others?: string[]
     weth: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7', // WAVAX
     stables: ['0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7'],
     others: ['0x49D5c2BdFfac6CE2BFdB6640F4F80f226bc10bAB', '0x152b9d0FdC40C096757F570A51E494bd4b943E50'],
+  },
+  '196': {
+    weth: '0xe538905cf8410324e03A5A23C1c177a474D59b2b', // WOKB
+    // USDC, USDG, USD₮0
+    stables: ['0xb6ceceab302e2e4948951ee7843fc24e92933061', '0x4ae46a509f6b1d9056937ba4500cb143933d2dc8', '0x779ded0c9e1022225f8e0630b35a9b54be713736'],
+    others: ['0xb7c00000bcdeef966b20b3d884b98e64d2b06b4f', '0xe7b000003a45145decf8a28fc755ad5ec5ea025a'], // xBTC, xETH
   },
   '130': {
     weth: '0x4200000000000000000000000000000000000006',

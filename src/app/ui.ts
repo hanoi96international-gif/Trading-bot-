@@ -46,7 +46,7 @@ import {
   steadyApy,
   windowApy,
 } from '../pools.ts';
-import { DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
+import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, OperationKind, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import { exportPrivateKey, solanaFromMnemonic } from '../solana/keys.ts';
@@ -244,6 +244,8 @@ export class AppUi {
   private adding = false;
   /** The search over all DEXes and chains runs (button "Positionen suchen", or by itself on a new device). */
   private searchingAll = false;
+  /** The DEX the search for the wallet's positions is asking right now (shown on its button). */
+  private searchingDex: DexId | undefined;
   /** The app's browser covers the page: dialogs wait until it is closed. */
   private browserOpen = false;
   /** "Nach Updates suchen" was tapped: its answer comes as a message. */
@@ -713,7 +715,9 @@ export class AppUi {
     // start, at most AUTO_SEARCH_TRIES times)
     const mark = this.hooks.platform.storage.get(key);
     const tries = mark?.startsWith('try:') ? Number(mark.slice(4)) || 0 : 0;
-    if (status.slots.length || status.ended.length || (mark && !mark.startsWith('try:')) || tries >= AUTO_SEARCH_TRIES) return;
+    // positions from a search that did not finish (the iPhone suspends the page) do not stop the next one
+    if ((status.slots.length && !mark) || status.ended.length || (mark && !mark.startsWith('try:')) || tries >= AUTO_SEARCH_TRIES) return;
+    this.hooks.platform.storage.set(key, `try:${tries + 1}`);
     void this.findAndAddAll(true).then((complete) => {
       this.hooks.platform.storage.set(key, complete ? `done:${Date.now()}` : `try:${tries + 1}`);
     });
@@ -732,17 +736,29 @@ export class AppUi {
     if (!auto) this.toast('Suche Positionen der Wallet auf allen DEXen und Chains …');
     let complete = false;
     try {
-      const { found, failed, partial } = await engine.findAllPositions();
+      // one DEX after the other (Aero first), each found position added at once: it shows before the slow DEXes
+      // (Uniswap V4 reads logs) have answered, and a search cut short by iOS keeps what it found
       const added: string[] = [];
       const problems: string[] = [];
-      for (const entry of found) {
-        try {
-          await engine.addPosition(entry.chainId, entry.id, entry.dex);
-          added.push(`${entry.pair} (${dexInfo(entry.dex).name}, ${entry.chainName})`);
-        } catch (error) {
-          problems.push(`#${entry.id} ${entry.pair}: ${errorText(error)}`);
+      const failedSet = new Set<string>();
+      const partialSet = new Set<string>();
+      for (const dex of BOT_DEX_IDS) {
+        this.searchingDex = dex;
+        this.update(true);
+        const result = await engine.findPositions(dex);
+        for (const label of result.failed) failedSet.add(label);
+        for (const label of result.partial) partialSet.add(label);
+        for (const entry of result.found) {
+          try {
+            await engine.addPosition(entry.chainId, entry.id, entry.dex);
+            added.push(`${entry.pair} (${dexInfo(entry.dex).name}, ${entry.chainName})`);
+          } catch (error) {
+            problems.push(`#${entry.id} ${entry.pair}: ${errorText(error)}`);
+          }
         }
       }
+      const failed = [...failedSet];
+      const partial = [...partialSet];
       complete = !failed.length;
       if (added.length) {
         void this.refreshAprAll();
@@ -774,6 +790,7 @@ export class AppUi {
       if (!auto) this.toast(errorText(error), true);
     } finally {
       this.searchingAll = false;
+      this.searchingDex = undefined;
       this.render(true);
     }
     return complete;
@@ -784,7 +801,9 @@ export class AppUi {
     return h(
       'button',
       { type: 'button', class: 'link search-all-positions', disabled: this.searchingAll, onclick: () => void this.findAndAddAll(false) },
-      this.searchingAll ? 'Suche Positionen der Wallet …' : 'Positionen der Wallet suchen (alle DEXe, auch gestakte)',
+      this.searchingAll
+        ? `Suche Positionen der Wallet …${this.searchingDex ? ` (${dexInfo(this.searchingDex).name})` : ''}`
+        : 'Positionen der Wallet suchen (alle DEXe, auch gestakte)',
     );
   }
 
@@ -1015,6 +1034,7 @@ export class AppUi {
       settings.intervalSeconds,
       this.found,
       this.searchingAll,
+      this.searchingDex,
       this.logShown,
       this.logImportant,
       this.pnlPeriod,
@@ -1720,8 +1740,10 @@ export class AppUi {
       h(
         'div',
         { class: 'pool-actions' },
-        pool.bot && pool.chainId && pool.tokens?.length === 2
-          ? h('button', { type: 'button', class: 'primary small-button create-position', onclick: () => this.createDialog(pool) }, icon('plus'), 'Im Bot anlegen')
+        (pool.bot && pool.chainId) || pool.solana
+          ? pool.tokens?.length === 2
+            ? h('button', { type: 'button', class: 'primary small-button create-position', onclick: () => this.createFromFinder(pool) }, icon('plus'), 'Im Bot anlegen')
+            : null
           : null,
         h(
           'button',
@@ -3721,6 +3743,22 @@ export class AppUi {
     }
     if (isWalletOrigin(origin)) this.openBrowser(url);
     else this.hooks.platform.openUrl(url);
+  }
+
+  /** "Im Bot anlegen" of the pool finder: the EVM dialog, or the pools of the pair on Orca or Raydium. */
+  private createFromFinder(pool: FinderPool): void {
+    if (!pool.solana) {
+      this.createDialog(pool);
+      return;
+    }
+    this.solanaView.pairPoolsDialog({
+      dex: pool.solana,
+      mintA: pool.tokens![0]!,
+      mintB: pool.tokens![1]!,
+      label: pool.pair,
+      ...(pool.fee !== undefined ? { feeRate: pool.fee } : {}),
+      tvlUsd: pool.tvlUsd,
+    });
   }
 
   /**

@@ -109,7 +109,7 @@ test('the calls for the live data: only tokens with liquidity, 30 a call, one ne
   assert.ok(urls.length > 0 && urls.length <= 15, `${urls.length} Aufrufe`);
   for (const { network, chainId, url } of urls) {
     assert.equal(RWA_NETWORKS[chainId], network);
-    const match = /\/networks\/([a-z_]+)\/tokens\/multi\/([0-9a-fx,]+)\?include=top_pools$/.exec(url);
+    const match = /\/networks\/([a-z_-]+)\/tokens\/multi\/([0-9a-fx,]+)\?include=top_pools$/.exec(url);
     assert.ok(match, url);
     assert.equal(match![1], network);
     const addresses = match![2]!.split(',');
@@ -326,4 +326,13 @@ test('DexScreener in the app: its calls come first, the pool finder gets the poo
   } finally {
     useDelay(undefined);
   }
+});
+
+test('the wrapped xStocks on X Layer and Ink belong to the catalog xStock of the same fund', () => {
+  const spy = rwaTokenAt('196', '0xe7e553cd128f0011777323a0b44a7b96ea1cb540');
+  assert.equal(spy?.id, 'sp500-xstock');
+  assert.equal(rwaTokenAt('57073', '0x4c1ae29c159838fc1b224636e28e086eb69101f7')?.id, 'nasdaq-xstock');
+  // the most liquid chain first: the wrapped token on X Layer, no longer an xStock without a pool
+  assert.equal(spy?.chains[0]?.chainId, '196');
+  assert.ok(rwaLiveUrls().some(({ network, url }) => network === 'x-layer' && url.includes('0xe7e553cd128f0011777323a0b44a7b96ea1cb540')));
 });

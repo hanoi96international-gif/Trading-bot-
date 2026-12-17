@@ -169,7 +169,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.22.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.22.0.apk).
+   [Conan Money herunterladen (aero-bot-1.23.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.23.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -432,7 +432,14 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0 und 1.20.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0 und 1.23.0)
+
+**Neu in 1.23.0 (Solana):** Unter „Chain“ gibt es **Solana**: die Whirlpools von **Orca** und die konzentrierten
+Pools von **Raydium** (CLMM) aus DefiLlama, beim Test am 17.12.2026 gut 1.300 Pools, darunter die xStocks (QQQx,
+SPYx, GLDx) und Gold (XAUt0, PAXG, VNXAU) in den Gruppen ETFs und Edelmetalle (erkannt an ihrer Solana-Adresse aus
+dem ETF-Katalog). „Im Bot anlegen“ öffnet die Pools des Paars bei Orca bzw. Raydium mit „Anlegen“ (siehe
+„Solana-Positionen“); dafür braucht es die Solana-Wallet. Meteora (DLMM) und Raydiums klassische Pools fehlen: Dort
+kann die App keine Position verwalten.
 
 **Neu in 1.18.0 (alle Pools mit Gauge, APR je Range):**
 
@@ -595,12 +602,30 @@ Balancer, Camelot …):
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
-### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0, erweitert in 1.17.0, 1.18.0 und 1.20.0)
+### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0, erweitert in 1.17.0, 1.18.0, 1.20.0 und 1.23.0)
 
 Token, die einen ETF, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains der App.
 **Einen MSCI World mit nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind
 Fälschungen). Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne
 USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+
+**Neu in 1.23.0 (X Layer, Ink, Solana):**
+
+- **Gewrappte xStocks** (wSPYx, wQQQx, wSLVx; „Wrapped … xStock“, eine Adresse auf allen Chains) gehören jetzt zum
+  Katalog, beim xStock desselben Fonds. Gehandelt werden sie vor allem auf **X Layer** (der Chain von OKX) in
+  Uniswap-V3-Pools: am 17.12.2026 WQQQX/USDC 2,5 Mio. $ (12,4 % APR), USDG/WSPYX 2,2 Mio. $ (6,4 %), dazu Paare mit
+  Aktien-Token. Auf **Ink** liegen sie in Uniswap-Pools mit USDG (wQQQx 0,5 Mio. $, wSPYx 0,35 Mio. $ in V4, wSPYx/USDG
+  0,05 % in V3). Die App kennt dafür die Chain X Layer und Uniswap V3 und V4 auf Ink und X Layer (Adressen aus
+  Uniswaps Liste, an der Chain geprüft); der Bot kann dort Positionen anlegen und rebalancen.
+- **Solana im Pool-Finder** (siehe dort): auch die Pools der xStocks bei Orca und Raydium (QQQx/USDC 2,3 Mio. $,
+  SPYx/USDC 1,9 Mio. $, GLDx/USDC 0,6 Mio. $ …).
+- **Warum so wenige?** Von 480 Token des Katalogs (423 Fonds) haben am 17.12.2026 nur 49 überhaupt einen DEX-Pool bei
+  DefiLlama, 36 ab 100 Tsd. $. Je Emittent mit Pool ab 10 Tsd. $: Ondo 4 von 135, Reality 0 von 99, Dinari 5 von 78,
+  xStocks 4 von 34, Robinhood 7 von 24, bStocks 1 von 15, Backed 0 von 9. Die meisten Fonds-Token werden beim
+  Emittenten zum Fondspreis ausgegeben und zurückgenommen (mit KYC, nicht für US-Personen) und an Börsen wie Kraken,
+  Bybit oder Bitget gehandelt; eine DEX-Liquidität gibt es nur, wo ein Market-Maker oder Anreize sie stellen. Für
+  Liquiditätsanbieter ist sie riskant: Die Aktie handelt nur zu Börsenzeiten, der Token rund um die Uhr, und
+  Kurslücken treffen die Position.
 
 **Neu in 1.20.0 (vollständige Analyse):**
 
@@ -932,7 +957,9 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Polygon | Uniswap V3 und V4, SushiSwap V3, QuickSwap V3 (neu in 1.11.0) |
 | Avalanche | Uniswap V3 und V4, Pharaoh V3 (neu in 1.12.0), Blackhole CLMM (neu in 1.13.0) |
 | Unichain | Uniswap V3 (neu in 1.10.0) und V4 |
-| Ink, Arc | Aero |
+| Ink | Aero, Uniswap V3 und V4 (neu in 1.23.0) |
+| X Layer (neu in 1.23.0, Gas in OKB) | Uniswap V3 und V4 |
+| Arc | Aero |
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
 BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
@@ -1119,7 +1146,9 @@ Dort liegt ein großer Teil der Liquidität der xStocks: QQQx/USDC bei Raydium m
 Orca. Sie stehen im Reiter „Positionen“ unter **„Solana-Positionen“** mit Wert, Range, Beträgen und den offenen
 Gebühren und Rewards.
 
-- **Anlegen:** Reiter „Pools“ → „ETF“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
+- **Anlegen:** Im **Pool-Finder** (Reiter „Pools“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca und die
+  konzentrierten Pools von Raydium aus DefiLlama; **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
+  aus dem Finder zuerst, markiert). Oder Reiter „Pools“ → „ETF“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
   Pools des Tokens (ab 1.000 $ Liquidität, die größten zuerst, mit Gebühr, TVL und APR der letzten 24 Stunden). Bei
   einem Pool **„Anlegen“**: Token der Wallet und Betrag, Range um den Preis (±1 bis ±20 %, Standard ±5 %) und
   wahlweise „Automatisch rebalancen und Erträge einzahlen“. Der Bot tauscht den passenden Teil in den anderen Token
@@ -1409,14 +1438,17 @@ Face ID bzw. das Passwort braucht die App beim Öffnen, nach der eingestellten Z
 - **Läuft nur einmal:** Ist die App schon in einem anderen Tab oder Fenster offen, zeigt die zweite „Schon
   geöffnet“; zwei Bots für dieselben Positionen gibt es so nicht.
 - **Updates:** Die Web-App sucht wie die Android-App nach einer neuen Version (Datei `docs/version.json` dieses
-  Repositorys) und zeigt „Update verfügbar“; „Jetzt aktualisieren“ lädt sie neu. Anders als bei der APK prüft
+  Repositorys): ab 1.23.0 von selbst beim Start, beim Zurückkehren in die App (höchstens alle 5 Minuten) und
+  während sie offen ist (bis 1.22.0 nur über Optionen → „Nach Updates suchen“). Sie zeigt „Update verfügbar“; „Jetzt aktualisieren“ lädt sie neu. Anders als bei der APK prüft
   hier keine Signatur, was GitHub Pages ausliefert. Schütze deshalb dein GitHub-Konto mit Zwei-Faktor-Anmeldung:
   Wer in dieses Repository schreiben kann, kann die Web-App ändern.
 - Dienste, die keine Anfragen aus dem Browser zulassen, fehlen in der Web-App; das Tauschen nimmt dann die direkten
   Pools.
 - **Positionen (ab 1.22.0):** Beim ersten Start ohne Positionen sucht die App alle Positionen der Wallet auf allen
   DEXen und Chains, auch die gestakten, und übernimmt sie im Modus „Nur beobachten“ (bis 1.21.1 kamen sie nur von
-  Hand dazu, gestakte gar nicht). Solana-Positionen fügst du in der Web-App über ihre Adresse hinzu.
+  Hand dazu, gestakte gar nicht). Ab 1.23.0 erscheinen gefundene Positionen gleich je DEX (Aero zuerst), und der
+  Knopf nennt den DEX, den die Suche gerade fragt; eine abgebrochene Suche läuft beim nächsten Start weiter.
+  Solana-Positionen fügst du in der Web-App über ihre Adresse hinzu.
 
 Positionen, Einstellungen und Protokoll liegen nur auf dem Gerät (IndexedDB von Safari). Eine Wallet, die schon in
 der Android-App läuft, kannst du zusätzlich auf dem iPhone eintragen. Lass aber nicht beide Bots dieselben

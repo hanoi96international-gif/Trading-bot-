@@ -5,6 +5,7 @@ import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
 import { type Child, amount as amountText, h, money, shortAddress, time } from './dom.ts';
 import { chainLogoUrl, inlineLogo, pairLogos } from './logos.ts';
+import type { ClmmDex } from '../solana/clmm.ts';
 import {
   DEFAULT_RANGE_PERCENT,
   DEX_NAMES,
@@ -356,10 +357,38 @@ export class SolanaPositionsView {
       });
   }
 
-  private poolRow(pool: SolanaPoolOffer): HTMLElement {
+  /**
+   * "Im Bot anlegen" at a Solana pool of the pool finder: the pools of the pair on its DEX, the one DefiLlama means
+   * (same fee, closest TVL) first and marked.
+   */
+  pairPoolsDialog(pair: { dex: ClmmDex; mintA: string; mintB: string; label: string; feeRate?: number; tvlUsd?: number }): void {
+    if (!this.hooks.hasWallet()) {
+      this.hooks.setupWallet();
+      return;
+    }
+    const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, `Lese die Pools von ${DEX_NAMES[pair.dex]} …`));
+    this.hooks.openDialog(`${pair.label} auf ${DEX_NAMES[pair.dex]}`, [list], 'Schließen', () => true);
+    this.hooks.positions
+      .poolsForPair(pair.mintA, pair.mintB, pair.dex, { feeRate: pair.feeRate, tvlUsd: pair.tvlUsd })
+      .then((pools) => {
+        list.replaceChildren(
+          ...(pools.length
+            ? [
+                h('p', { class: 'small muted' }, 'Der erste ist der Pool aus dem Pool-Finder; die anderen haben eine andere Gebühr.'),
+                ...pools.slice(0, 8).map((pool, index) => this.poolRow(pool, index === 0)),
+              ]
+            : [h('p', { class: 'small muted' }, `Kein Pool des Paars mit mindestens 1.000 $ Liquidität bei ${DEX_NAMES[pair.dex]}.`)]),
+        );
+      })
+      .catch((error: unknown) => {
+        list.replaceChildren(h('p', { class: 'error' }, this.hooks.errorText(error)));
+      });
+  }
+
+  private poolRow(pool: SolanaPoolOffer, chosen = false): HTMLElement {
     return h(
       'div',
-      { class: 'solana-pool' },
+      { class: chosen ? 'solana-pool chosen' : 'solana-pool' },
       h(
         'div',
         {},

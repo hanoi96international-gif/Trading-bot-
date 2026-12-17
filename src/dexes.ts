@@ -205,6 +205,20 @@ export const DEXES: Record<DexId, DexInfo> = {
         swapRouter: '0x73855d06DE49d0fe4A9c42636Ba96c62da12FF9C',
         quoter: '0x385A5cf5F83e99f7BB2852b6A19C3538b9FA7658',
       },
+      // Ink (deployments/57073.md, checked on-chain 17.12.2026: factory 0x6408…3424 for all three, SwapRouter02 with
+      // factoryV2 0 (no V2 there), WETH9 0x4200…0006)
+      '57073': {
+        positionManager: '0xC0836E5B058BBE22ae2266e1AC488A1A0fD8DCE8',
+        swapRouter: '0x177778F19E89dD1012BdBe603F144088A95C4B53',
+        quoter: '0x96b572D2d880cf2Fa2563651BD23ADE6f5516652',
+      },
+      // X Layer (github.com/Uniswap/contracts deployments/196.md, checked on-chain 17.12.2026: factory 0x4B2a…6804
+      // for all three, SwapRouter02 with factoryV2 0xDf38…7E95, WETH9 = WOKB 0xe538…9b2b)
+      '196': {
+        positionManager: '0x315e413a11ab0df498ef83873012430ca36638ae',
+        swapRouter: '0x4f0c28f5926afda16bf2506d5d9e57ea190f9bca',
+        quoter: '0xd1b797d92d87b688193a2b976efc8d577d204343',
+      },
     },
   },
   'uniswap-v4': {
@@ -276,6 +290,22 @@ export const DEXES: Record<DexId, DexInfo> = {
         '0x86e8631A016F9068C3f085fAF484Ee3F5fDee8f2',
         '0x333E3C607B141b18fF6de9f258db6e77fE7491E0',
         '0xEf740bf23aCaE26f6492B10de645D6B98dC8Eaf3',
+      ),
+      // Ink (deployments/57073.md; PositionManager, StateView and V4Quoter report the PoolManager, checked on-chain)
+      '57073': v4(
+        '0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32',
+        '0x1b35d13a2e2528f192637f14b05f0dc0e7deb566',
+        '0x76fd297e2d437cd7f76d50f01afe6160f86e9990',
+        '0x8928074CA1b241D8Ec02815881c1Af11E8bC5219',
+        '0x661E93cca42AfacB172121EF892830cA3b70F08d',
+      ),
+      // X Layer (deployments/196.md; PositionManager, StateView and V4Quoter report the PoolManager, checked on-chain)
+      '196': v4(
+        '0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32',
+        '0xcf1eafc6928dc385a342e7c6491d371d2871458b',
+        '0x76fd297e2d437cd7f76d50f01afe6160f86e9990',
+        '0x8928074ca1b241d8ec02815881c1af11e8bc5219',
+        '0x1cd182C94fcF42277B80DBB9060F88024809E61E',
       ),
     },
   },

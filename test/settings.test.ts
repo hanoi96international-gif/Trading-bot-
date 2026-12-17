@@ -98,7 +98,7 @@ test('a global change keeps the objects of the positions (later changes of a pos
 
 test('every app chain has a public RPC; own RPC URL and gas limit per chain', () => {
   const settings = defaultSettings();
-  assert.deepEqual(knownChainIds(settings), ['8453', '1', '4663', '42161', '10', '57073', '56', '137', '43114', '130', '5042']);
+  assert.deepEqual(knownChainIds(settings), ['8453', '1', '4663', '42161', '10', '57073', '56', '137', '43114', '130', '196', '5042']);
   assert.equal(rpcUrlOf(settings, '4663'), 'https://rpc.mainnet.chain.robinhood.com');
   assert.equal(maxGasOf(settings, '1'), 5);
   assert.equal(maxGasOf(settings, '5042'), 0);
@@ -222,9 +222,9 @@ test('Uniswap positions: own slot id per DEX, the contracts of the DEX on the sl
   assert.equal(slotContracts(uni, CONTRACTS).positionManager, '0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1');
   assert.equal(slotContracts({ ...uni, chainId: '1' }, CONTRACTS).swapRouter, '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45');
   // a chain without Uniswap in the app: no contracts, the bot then reports a missing position manager
-  assert.equal(slotContracts({ ...uni, chainId: '57073' }, CONTRACTS).positionManager, '');
+  assert.equal(slotContracts({ ...uni, chainId: '5042' }, CONTRACTS).positionManager, '');
   const settings = defaultSettings();
-  assert.deepEqual(dexChainIds(settings, 'uniswap-v3', CONTRACTS).sort(), ['1', '10', '130', '137', '42161', '43114', '4663', '56', '8453']);
+  assert.deepEqual(dexChainIds(settings, 'uniswap-v3', CONTRACTS).sort(), ['1', '10', '130', '137', '196', '42161', '43114', '4663', '56', '57073', '8453']);
   // Aero only where it has its own contracts (not on BNB Chain, Polygon, Avalanche, Unichain)
   assert.deepEqual(dexChainIds(settings, 'aero', CONTRACTS), ['8453', '1', '4663', '42161', '10', '57073', '5042']);
   const config = slotConfig(settings, uni, CONTRACTS);

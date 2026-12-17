@@ -5,7 +5,7 @@
 import { CHAINS } from './chains.ts';
 import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
-import { type RwaKind, rwaPoolCategory, rwaTokenAt } from './rwa.ts';
+import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
 export const YIELDS_URL = 'https://yields.llama.fi/pools';
@@ -200,6 +200,8 @@ export interface FinderPool {
   days?: number;
   /** The bot can manage a position in this pool (DEX and chain of the app). */
   bot?: DexId;
+  /** A concentrated pool on Solana the app can open a position in (Orca whirlpool, Raydium CLMM); tokens are mints. */
+  solana?: SolanaClmmDex;
   /** Page of the pool at its source (DefiLlama, KyberSwap, Merkl, GeckoTerminal). */
   url: string;
   /** Pool contract, or the pool id of a Uniswap V4 pool, where a source names it (DefiLlama does not). */
@@ -235,6 +237,7 @@ const APP_CHAIN_IDS: Record<string, string> = {
   'OP Mainnet': '10',
   BSC: '56',
   Binance: '56',
+  Xlayer: '196',
 };
 
 /** EVM chain ids of DefiLlama's chain names (for the logos of the tokens on chains the app has no network for). */
@@ -243,7 +246,7 @@ const NETWORK_IDS: Record<string, string> = {
   Arbitrum: '42161', Avalanche: '43114', Sei: '1329', Stable: '988', Plasma: '9745', Arc: '5042', Linea: '59144',
   Monad: '143', Xlayer: '196', Polygon: '137', Tempo: '4217', 'Plume Mainnet': '98866', Gnosis: '100', 'OP Mainnet': '10',
   Optimism: '10', Bob: '60808', Cronos: '25', Berachain: '80094', Flare: '14', Fraxtal: '252', Mantle: '5000',
-  Katana: '747474', Etherlink: '42793', Sonic: '146', Celo: '42220', MegaETH: '4326', Unichain: '130', Kava: '2222',
+  Katana: '747474', Etherlink: '42793', Sonic: '146', Celo: '42220', MegaETH: '4326', Unichain: '130', 'X Layer': '196', Kava: '2222',
   Flow: '747', Fantom: '250', Rootstock: '30', RSK: '30', CORE: '1116', Scroll: '534352', 'ZKsync Era': '324',
   Conflux: '1030', Boba: '288', Astar: '592', Hemi: '43111', 'Cronos zkEVM': '388', 'World Chain': '480', Manta: '169',
   Metis: '1088', Telos: '40', Shape: '360', Rollux: '570', Opbnb: '204', Taiko: '167000', Soneium: '1868',
@@ -304,6 +307,23 @@ export function tokensOf(symbol: string): string[] {
 }
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/** The DEXes on Solana the app has positions for. */
+export type SolanaClmmDex = 'orca' | 'raydium';
+
+/**
+ * DefiLlama's Solana pools the app can open a position in: Orca's whirlpools ("orca-dex" lists only those) and
+ * Raydium's concentrated pools ("raydium-amm" with poolMeta "Concentrated - 0.05%"; "Standard" and "Legacy" are
+ * the constant-product AMMs). Meteora (DLMM, bins) is not for the app yet.
+ */
+export function solanaDex(pool: Pick<YieldPool, 'chain' | 'project'> & { poolMeta?: string | null }): SolanaClmmDex | undefined {
+  if (pool.chain !== 'Solana') return undefined;
+  const slug = pool.project.toLowerCase();
+  if (slug === 'orca-dex') return 'orca';
+  if (slug === 'raydium-amm' && /^concentrated\b/i.test(pool.poolMeta ?? '')) return 'raydium';
+  return undefined;
+}
 
 /** A pool on an EVM chain: known non-EVM chains and pools with other than 0x token addresses are left out. */
 export function isEvm(pool: YieldPool): boolean {
@@ -325,6 +345,8 @@ const DEX_NAMES: Record<string, string> = {
   'pancakeswap-amm-v4': 'PancakeSwap Infinity',
   'quickswap-v3': 'QuickSwap V3',
   'quickswap-dex': 'QuickSwap',
+  'orca-dex': 'Orca',
+  'raydium-amm': 'Raydium',
 };
 
 /** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
@@ -388,6 +410,7 @@ export function botDex(
  * tier of at most MAX_FEE.
  */
 export function depositable(pool: FinderPool): boolean {
+  if (pool.solana) return pool.tokens?.length === 2 && Number.isFinite(pool.apy) && pool.apy <= MAX_APY;
   return (
     pool.bot !== undefined &&
     pool.chainId !== undefined &&
@@ -434,10 +457,15 @@ const RWA_LABELS: Record<RwaKind, string> = {
  * Categories of a pool and a short description of its pair; undefined for a single token. With the chain and the
  * token addresses (in the order of the symbols) tokenized metals, commodities and funds are recognized.
  */
-export function classify(symbol: string, chainId?: string, addresses?: readonly string[]): { categories: PoolCategory[]; kind: string } | undefined {
+export function classify(
+  symbol: string,
+  chainId?: string,
+  addresses?: readonly string[],
+  find: (address: string) => ReturnType<typeof rwaTokenAt> = (address) => rwaTokenAt(chainId, address),
+): { categories: PoolCategory[]; kind: string } | undefined {
   const tokens = tokensOf(symbol);
   if (tokens.length < 2) return undefined;
-  const found = (addresses ?? []).map((address) => rwaTokenAt(chainId, address));
+  const found = (addresses ?? []).map(find);
   // the catalog's token of each symbol, when the addresses are in the order of the symbols
   const funds = addresses?.length === tokens.length ? found : tokens.map(() => undefined);
   const assets = tokens.map((token, index) => (funds[index] ? 'other' : assetOf(token)));
@@ -460,6 +488,11 @@ export function classify(symbol: string, chainId?: string, addresses?: readonly 
   return { categories, kind: labels.length === 1 ? `${labels[0]}/${labels[0]}` : labels.join('/') };
 }
 
+/** classify for a Solana pool: tokenized funds and metals by their mint (the catalog's Solana addresses). */
+function classifySolana(symbol: string, mints: readonly string[]): { categories: PoolCategory[]; kind: string } | undefined {
+  return classify(symbol, undefined, mints, rwaTokenOnSolana);
+}
+
 const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'Index', 'ETF', 'EUR', 'USD', 'Stable', 'Andere'];
 function kindOrder(a: string, b: string): number {
   return KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b);
@@ -475,23 +508,26 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     if (!pool || typeof pool.pool !== 'string' || typeof pool.symbol !== 'string' || typeof pool.project !== 'string') continue;
     if (typeof pool.chain !== 'string') continue;
     if (pool.exposure && pool.exposure !== 'multi') continue;
-    if (!isEvm(pool) || !isDex(pool.project)) continue;
+    const onSolana = solanaDex(pool);
+    if (!onSolana && (!isEvm(pool) || !isDex(pool.project))) continue;
     const tvl = finite(pool.tvlUsd);
     if (tvl === undefined || tvl < MIN_TVL_USD) continue;
     const apyBase = finite(pool.apyBase);
     const apyReward = finite(pool.apyReward);
     const apy = finite(pool.apy) ?? (apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined);
     if (apy === undefined || apy < 0 || apy > MAX_APY) continue;
-    const tokens = Array.isArray(pool.underlyingTokens) && pool.underlyingTokens.every((t) => typeof t === 'string' && EVM_ADDRESS.test(t))
+    const address = onSolana ? SOLANA_ADDRESS : EVM_ADDRESS;
+    const tokens = Array.isArray(pool.underlyingTokens) && pool.underlyingTokens.every((t) => typeof t === 'string' && address.test(t))
       ? pool.underlyingTokens
       : undefined;
-    const kind = classify(pool.symbol, appChainId(pool.chain), tokens);
+    if (onSolana && tokens?.length !== 2) continue;
+    const kind = onSolana ? classifySolana(pool.symbol, tokens!) : classify(pool.symbol, appChainId(pool.chain), tokens);
     if (!kind) continue;
     const days = finite(pool.count);
     const sigma = finite(pool.sigma);
     result.push({
       id: pool.pool,
-      chain: pool.chain === 'Optimism' ? 'OP Mainnet' : pool.chain,
+      chain: pool.chain === 'Optimism' ? 'OP Mainnet' : pool.chain === 'Xlayer' ? 'X Layer' : pool.chain,
       chainId: appChainId(pool.chain),
       project: pool.project,
       dex: dexName(pool.project),
@@ -514,7 +550,8 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       ilRisk: pool.ilRisk === 'yes' ? true : pool.ilRisk === 'no' ? false : undefined,
       networkId: NETWORK_IDS[pool.chain],
       days,
-      bot: botDex(pool),
+      bot: onSolana ? undefined : botDex(pool),
+      ...(onSolana ? { solana: onSolana } : {}),
       url: `https://defillama.com/yields/pool/${encodeURIComponent(pool.pool)}`,
       sources: ['defillama'],
     });
@@ -719,7 +756,7 @@ export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): Fin
         (!filter.chain || pool.chain === filter.chain) &&
         (!filter.dex || pool.dex === filter.dex) &&
         pool.tvlUsd >= (filter.minTvlUsd ?? 0) &&
-        (!filter.botOnly || pool.bot !== undefined) &&
+        (!filter.botOnly || pool.bot !== undefined || pool.solana !== undefined) &&
         matches(pool, words),
     )
     .sort((a, b) => {

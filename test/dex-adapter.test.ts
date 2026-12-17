@@ -43,13 +43,13 @@ const ME = '0x00000000000000000000000000000000000000c3';
 test('DEX list: Aero on every app chain, Uniswap V3 with its own contracts per chain', () => {
   assert.equal(dexAdapter('aero'), AERO_ADAPTER);
   assert.equal(dexAdapter('uniswap-v3'), UNISWAP_V3_ADAPTER);
-  assert.deepEqual(dexChainIds('uniswap-v3').sort(), ['1', '10', '130', '137', '42161', '43114', '4663', '56', '8453']);
+  assert.deepEqual(dexChainIds('uniswap-v3').sort(), ['1', '10', '130', '137', '196', '42161', '43114', '4663', '56', '57073', '8453']);
   // Robinhood Chain: Uniswap's own deployment (not the address of the other chains)
   assert.equal(dexContracts('uniswap-v3', '4663')?.positionManager, '0x73991a25C818Bf1f1128dEAaB1492D45638DE0D3');
   assert.ok(dexChainIds('aero').includes('8453'));
   assert.equal(dexContracts('uniswap-v3', '8453')?.swapRouter, '0x2626664c2603336E57B271c5C0b26F421741e481');
   assert.equal(dexContracts('uniswap-v3', '42161')?.positionManager, '0xC36442b4a4522E871399CD717aBDD847Ab11FE88');
-  assert.equal(dexContracts('uniswap-v3', '57073'), undefined);
+  assert.equal(dexContracts('uniswap-v3', '5042'), undefined);
 });
 
 test('Uniswap V3: mint by fee tier without start price, swap inside a multicall with deadline', () => {

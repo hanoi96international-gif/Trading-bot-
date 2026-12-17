@@ -311,6 +311,10 @@ interface LockSettings {
   confirmTransactions: boolean;
 }
 
+/** The automatic look for a new version: a few seconds after the start, then at most every 5 min (on return). */
+const UPDATE_FIRST_LOOK_MS = 4_000;
+const UPDATE_LOOK_MS = 5 * 60_000;
+
 function appApi(): { onAlarm?(): void; onResume?(): void; onPause?(): void; onUpdate?(): void } | undefined {
   return (window as unknown as { aeroApp?: { onAlarm?(): void; onResume?(): void; onPause?(): void; onUpdate?(): void } }).aeroApp;
 }
@@ -485,6 +489,47 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
     appApi()?.onUpdate?.();
   };
 
+  /**
+   * Looks at version.json next to the app. `quiet` (the automatic look at the start, on return and hourly, like
+   * Updater.java on Android): no message unless there is a new version, and errors are kept to itself.
+   */
+  let lookedAt = 0;
+  const checkForUpdate = (quiet: boolean) => {
+    if (update.state !== 'idle') return;
+    lookedAt = Date.now();
+    if (!quiet) changed({ state: 'checking', error: undefined, message: undefined });
+    fetchText(`version.json?t=${Date.now()}`, { method: 'GET', cache: 'no-store' }, 20_000)
+      .then((response) => {
+        if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+        const latest = JSON.parse(response.body) as { versionCode?: number; versionName?: string; notes?: string[] };
+        const code = Number(latest.versionCode ?? 0);
+        const available = code > version.code;
+        if (quiet && !available) return;
+        // the service worker of the new version starts loading its files now: "Jetzt aktualisieren" is quick then
+        if (available) void navigator.serviceWorker?.getRegistration().then((registration) => registration?.update()).catch(() => undefined);
+        changed({
+          state: 'idle',
+          checkedAt: Date.now(),
+          latestCode: code,
+          latestName: latest.versionName,
+          notes: Array.isArray(latest.notes) ? latest.notes.filter((note) => typeof note === 'string') : [],
+          available,
+          message: available ? undefined : 'Du hast die neueste Version.',
+        });
+      })
+      .catch((error: unknown) => {
+        if (!quiet) changed({ state: 'idle', error: `Keine Antwort beim Suchen nach Updates: ${error instanceof Error ? error.message : String(error)}` });
+      });
+  };
+  const lookForUpdate = () => {
+    if (Date.now() - lookedAt >= UPDATE_LOOK_MS) checkForUpdate(true);
+  };
+  setTimeout(lookForUpdate, UPDATE_FIRST_LOOK_MS);
+  setInterval(lookForUpdate, UPDATE_LOOK_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') lookForUpdate();
+  });
+
   const saveVault = (open: OpenVault) => {
     state.vault = open;
     write(state.db, VAULT, VAULT_KEY, open.record).catch((error: unknown) =>
@@ -611,25 +656,7 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
     walletConfirm: (id) => later(() => window.__aeroConfirm?.(id, false)),
     toast,
     updateStatus: () => JSON.stringify(update),
-    updateCheck: () => {
-      changed({ state: 'checking', error: undefined, message: undefined });
-      fetchText(`version.json?t=${Date.now()}`, { method: 'GET', cache: 'no-store' }, 20_000)
-        .then((response) => {
-          if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
-          const latest = JSON.parse(response.body) as { versionCode?: number; versionName?: string; notes?: string[] };
-          const code = Number(latest.versionCode ?? 0);
-          changed({
-            state: 'idle',
-            checkedAt: Date.now(),
-            latestCode: code,
-            latestName: latest.versionName,
-            notes: Array.isArray(latest.notes) ? latest.notes.filter((note) => typeof note === 'string') : [],
-            available: code > version.code,
-            message: code > version.code ? undefined : 'Du hast die neueste Version.',
-          });
-        })
-        .catch((error: unknown) => changed({ state: 'idle', error: `Keine Antwort beim Suchen nach Updates: ${error instanceof Error ? error.message : String(error)}` }));
-    },
+    updateCheck: () => checkForUpdate(false),
     updateInstall: () => {
       changed({ state: 'installing', progress: 50 });
       void installUpdate().catch((error: unknown) =>

@@ -1,11 +1,11 @@
 {
-  "versionCode": 43,
-  "versionName": "1.22.0-web",
-  "sw": "43-b9472ad026d2",
+  "versionCode": 44,
+  "versionName": "1.23.0-web",
+  "sw": "44-8ecb78e88b74",
   "notes": [
-    "Solana-Positionen auf Orca und Raydium: anzeigen, anlegen, automatisch rebalancen, Compound",
-    "Solana-Positionen erhöhen und verringern",
-    "Genaue Abrechnung über die Simulation jeder Transaktion, sicher nach Absturz oder bei hinkenden Knoten",
-    "Miete neuer Tick-Arrays wird an der Chain gelesen und eingeplant"
+    "Web-App sucht selbst nach Updates (beim Start und beim Zurückkehren)",
+    "Positionen der Wallet: Suche je DEX, Aero zuerst, gefundene erscheinen sofort",
+    "Solana im Pool-Finder: Orca und Raydium, „Im Bot anlegen“",
+    "Neue Chain X Layer und Uniswap auf Ink: gewrappte xStocks (wQQQx, wSPYx) im Bot und im ETF-Reiter"
   ]
 }

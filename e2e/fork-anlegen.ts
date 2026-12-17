@@ -2,7 +2,7 @@
 // (src/app/trader.ts) for each DEX of the bot there, wrapped gas coin/stablecoin pools with only the stablecoin in
 // (the app swaps the right part), Aero staked in its gauge. A fresh random wallet gets the gas coin from anvil.
 // FORK_DEAL=1 puts 2000 USDC into the wallet instead of swapping (fewer requests to the public RPC).
-// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 4663
+// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 57073 (Ink), 4663
 // (Robinhood Chain) or 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -121,6 +121,25 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     stableSymbol: 'USDC',
     swapIn: '0.5',
     targets: [{ dex: 'uniswap-v3', keys: [500, 3000, 100] }],
+  },
+  // X Layer: the wrapped xStocks in Uniswap V3; WQQQX/USDC 0.05 % is the largest (December 2026)
+  '196': {
+    rpc: 'https://rpc.xlayer.tech',
+    wrapped: '0xe538905cf8410324e03A5A23C1c177a474D59b2b',
+    stable: '0xb6ceceab302e2e4948951ee7843fc24e92933061',
+    stableSymbol: 'USDC',
+    swapIn: '12',
+    targets: [{ dex: 'uniswap-v3', keys: [500], other: '0x4c1ae29c159838fc1b224636e28e086eb69101f7' }],
+    swaps: [{ token: '0xe7e553cd128f0011777323a0b44a7b96ea1cb540', symbol: 'wSPYx', amount: '50' }],
+  },
+  // Ink: Uniswap V3 with the wrapped SP500 xStock against USDG (December 2026)
+  '57073': {
+    rpc: 'https://rpc-gel.inkonchain.com',
+    wrapped: '0x4200000000000000000000000000000000000006',
+    stable: '0xe343167631d89B6Ffc58B88d6b7fB0228795491D',
+    stableSymbol: 'USDG',
+    swapIn: '0.25',
+    targets: [{ dex: 'uniswap-v3', keys: [500], other: '0xe7e553cd128f0011777323a0b44a7b96ea1cb540' }],
   },
 };
 

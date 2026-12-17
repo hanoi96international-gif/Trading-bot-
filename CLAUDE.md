@@ -29,10 +29,14 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 nachts, released ist 1.22.0)
+## Stand und offene Punkte (17.12.2026 abends, released ist 1.23.0)
 
 ### Als Nächstes (Reihenfolge)
 
+0. **Am iPhone prüfen (nur der Nutzer):** Web-App 1.23.0 (Optionen → „Nach Updates suchen“, falls die Update-Karte
+   nicht von selbst kommt; danach sucht sie selbst), Aero-Position der Wallet erscheint im Modus „Nur beobachten“;
+   Pool-Finder → Chain „Solana“ → „Im Bot anlegen“; Chain „X Layer“ (WQQQX/USDC) mit kleinem Betrag (Gas in OKB).
+   Fork-Test für X Layer und Ink steht aus (`FORK_CHAIN=196 npm run fork:anlegen`, braucht ggf. Anpassung).
 1. **Am Handy prüfen (nur der Nutzer):** Solana-Positionen aus 1.22.0 mit kleinem Betrag: eine Orca- und eine
    Raydium-Position anlegen (ETF-Reiter → „Pools auf Solana“), „Automatisch“, Erhöhen, Verringern, Auflösen; dazu die
    offenen Punkte aus 1.21.0 (unten) und davor.
@@ -40,6 +44,70 @@ aktualisieren.
    „Scaled UI Amount“ (Multiplikator ≈ 1, von der App bisher nicht berücksichtigt: angezeigte Mengen können minimal
    abweichen).
 3. Metric, Design, weitere DEXe, iOS: wie unter „1.21.0 → Als Nächstes“ (Punkte 3–6 der alten Liste unten).
+
+### 1.23.0 (17.12.2026, Branch `claude/hopeful-meitner-6yexf5`)
+
+Aufträge (mit Keystore und Screenshots der Web-App auf dem iPhone): „In iOS App werden wallet Positionen immer noch
+nicht angezeigt / Habe aber auf aero bereits eine Position mit der wallet / weiter mit Übergabe und alles optimieren“,
+dann (Foto der Chain-Auswahl im Pool-Finder) „Solana fehlt vollständig hier“.
+
+**Ursache „Positionen fehlen“:** Auf dem iPhone lief noch eine Version vor 1.22.0 (die Karte „Noch keine Position“
+hatte keinen Knopf „Positionen der Wallet suchen“). GitHub Pages lieferte 1.22.0 seit 16:34 UTC aus; die Web-App
+suchte aber **nur über Optionen → „Nach Updates suchen“** nach einer neuen Version, nie von selbst.
+- `web-platform.ts`: `checkForUpdate(quiet)` beim Start (nach 4 s), bei `visibilitychange` und per Intervall,
+  höchstens alle 5 min (`UPDATE_LOOK_MS`); still ohne neue Version und bei Fehlern; mit neuer Version lädt
+  `registration.update()` den neuen Service Worker vor. Die Oberfläche zeigt dann die Update-Karte und eine Meldung
+  (`updateChanged`).
+- `ui.ts` `findAndAddAll`: sucht DEX für DEX (`BOT_DEX_IDS`, Aero zuerst) und fügt Gefundenes sofort hinzu; der
+  Knopf nennt den DEX (`searchingDex`). `autoFindPositions` setzt `try:<n>` vor der Suche und sucht auch weiter,
+  wenn eine abgebrochene Suche schon Positionen hinzugefügt hat.
+- Live geprüft (nur lesen): `stakedPositions` findet eine gestakte Aero-Position auf der Robinhood Chain in < 0,5 s
+  (Factory dort `0xc63d…E136`, 181 Pools; Base `0x9CB2…7a76`, 822 Pools); alle RPCs der App erlauben CORS für
+  `hanoi96international-gif.github.io`. Die echte Wallet des Nutzers ist nicht bekannt (nur `0x0BE8…D016` im
+  Screenshot), nicht mit ihr geprüft.
+- Stolperstein: Ein NFT-Transfer an einen Vertrag ist nicht immer Staken (EIP-7702-Wallets, Proxys); Staker findet man
+  über das Event `Deposit(address,uint256,uint128)` (`0x1c8a…f211`) der Gauges. Robinhood-RPC: `eth_getLogs` ohne
+  Adresse höchstens 30.000 Blöcke; base-rpc.publicnode.com höchstens 10 Adressen je Abfrage.
+
+**Solana im Pool-Finder:**
+- `pools.ts`: `solanaDex` (DefiLlama `orca-dex` → Orca, `raydium-amm` mit poolMeta „Concentrated …“ → Raydium),
+  `FinderPool.solana`, Token = Mints, `chainId`/`bot` bleiben leer. `depositable` und `botOnly` lassen sie zu;
+  `classify` nimmt eine Suchfunktion (`rwaTokenOnSolana` in `rwa.ts` über `RwaToken.solana.address`). Live:
+  1.347 Solana-Pools (656 Orca, 691 Raydium), 33 mit ETF/Metall-Token.
+- „Im Bot anlegen“ (`createFromFinder`) → `SolanaView.pairPoolsDialog` → `SolanaPositions.poolsForPair` (Raydium
+  `pools/info/mint?mint1&mint2`, Orca `v2/solana/pools?tokensBothOf=a,b`, live geprüft), der Pool mit gleicher Gebühr
+  und nächstem TVL zuerst (`.solana-pool.chosen`), dann `createDialog` aus 1.22.0.
+- Meteora DLMM und Raydiums klassische AMMs bleiben draußen.
+
+**ETFs (Frage „Es kann doch nicht sein, dass es nur so wenige tokenisierte ETF auf DEXen gibt“):**
+- Analyse mit DefiLlama (17.12.2026): von 480 Katalog-Token haben 49 einen DEX-Pool, 36 ab 100 Tsd. $; je Emittent mit
+  Pool ab 10 Tsd. $: Ondo 4/135, Reality 0/99, Dinari 5/78, xStocks 4/34, Robinhood 7/24, bStocks 1/15, Backed 0/9.
+- **Fund: gewrappte xStocks** (wSPYx `0xe7e5…b540`, wQQQx `0x4c1a…01f7`, wSLVx `0xb842…a8c`; gleiche Adresse auf allen
+  Chains, 18 Stellen) auf **X Layer** (Uniswap V3: WQQQX/USDC 2,5 Mio. $, USDG/WSPYX 2,2 Mio. $; 60 Bot-Pools, 18 mit
+  ETF) und **Ink** (Uniswap V4 wQQQx/USDG 519 Tsd. $, wSPYx/USDG 345 Tsd. $; V3 wSPYx/USDG 0,05 % 62 Tsd. $). Auch auf
+  Mantle, Ethereum (Metric), HyperEVM; nicht in der App.
+- Neu: Chain **X Layer** (196, RPC rpc.xlayer.tech + xlayerrpc.okx.com, beide CORS `*`, Gas OKB ≈ 0,02 gwei, Explorer
+  oklink) mit Uniswap V3 und V4; **Uniswap V3 und V4 auf Ink**. Adressen aus github.com/Uniswap/contracts
+  `deployments/196.md` bzw. `57073.md`, an der Chain geprüft (NPM, SwapRouter02, QuoterV2 → Factory; V4 →
+  PoolManager `0x360E…FB32`; Kurs 100 USDC → wQQQx). Preise: `prices.ts` '196' (WOKB, USDC/USDG/USD₮0), Ink + USDG.
+  DefiLlama-Chain „Xlayer“ → '196' (angezeigt „X Layer“), GeckoTerminal `x-layer`.
+- Katalog: `WRAPPED_XSTOCKS` und `EXTRA_POOLS` in `src/rwa.ts` (von Hand, `RWA_TOKENS`/`RWA_POOLS` jetzt aus `rwa.ts`
+  importieren, nicht aus `rwa-data.ts`). `scripts/rwa-katalog.mjs` und `token-liste.mjs` kennen `x-layer` für den
+  nächsten Lauf (nicht ausgeführt). Nicht geprüft: Uniswap-App-Slug für X Layer („Zum Pool“ nimmt DefiLlamas Link),
+  ein Fork-Test auf X Layer/Ink.
+
+**Tests:** `npm test` (307; neu „Solana in the finder“ in `test/pools.test.ts`, gewrappte xStocks in `test/rwa.test.ts`),
+`tsc`, `npm run test:app` grün (140 ✔ = 70 Prüfungen, „8321 in 1110 Multicall3-Anfragen, 493 einzeln“; die Prüfung
+„Neues Gerät“ wartet jetzt auf den Protokolleintrag, weil Positionen je DEX dazukommen), `npm run test:web` 8 ✔,
+`FORK_CHAIN=196 npm run fork:anlegen` (12 OKB → 971,55 USDC, 50 USDC → wSPYx über USDG, Position WQQQX/USDC 0,05 %
+mit 300 USDC, Rest ≈ 0,09) und `FORK_CHAIN=57073` (Position wSPYx/USDG 0,05 % mit 300 USDG, Rest ≈ 0,01).
+`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert,
+Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
+
+**Umgebung** (`env_017UvjgaNP1eUXaP1VAJ9LDp`, die Ids früherer Übergaben stimmen nicht mehr): in dieser Session
+ergänzt hanoi96international-gif.github.io, die RPCs (Robinhood, base-rpc.publicnode.com, OP, Ink, Arbitrum/Polygon/
+Avalanche/Unichain über publicnode, Unichain, Arc, base.drpc.org, 1rpc.io), api.orca.so, api-v3.raydium.io,
+solana-rpc.publicnode.com, lite-api.jup.ag. Setup-Skript lief (`/opt/conan-tools`, `node_modules`).
 
 ### 1.22.0 (released 17.12.2026 nachts, Branch `claude/affectionate-ptolemy-suli0r`)
 
@@ -330,7 +398,9 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.22.0** (versionCode 43, Solana-Positionen) ist das aktuelle Release; davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
+**1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
+und Uniswap auf Ink mit den gewrappten xStocks) ist das
+aktuelle Release; davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
 Jupiter, Raydium und Relay, Bridge mit Solana, Ramses V3). Davor **1.20.0** (versionCode 40: ETF-Katalog aus der ganzen Liste,
 alle Pools der ETF-Token mit DexScreener, Solana nur als Info), **1.19.0** (versionCode 39: Erhöhen, Verringern,
 Abholen mit Zap, V4-Tausch auf der Robinhood Chain, Web-App für iPhone und iPad), **1.18.0** (versionCode 38, Abschnitt „1.18.0“ unten: Pool-Finder liest

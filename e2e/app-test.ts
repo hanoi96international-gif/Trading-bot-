@@ -3100,7 +3100,10 @@ await page.getByRole('button', { name: 'Speichern und weiter' }).click();
 await page.getByText('Bot im Hintergrund').waitFor();
 await until(
   'Positionen von selbst gefunden',
-  async () => (JSON.parse((await storage()).einstellungen!).slots as unknown[]).length > 0 && ((await storage())[`positionSearch:${bot.address.toLowerCase()}`] ?? '') !== '',
+  // positions come in one DEX after the other; the search is over when the log names what it added
+  async () =>
+    (JSON.parse((await storage()).einstellungen!).slots as unknown[]).length > 0 &&
+    (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ text?: string }>).some((entry) => /der Wallet gefunden und hinzugefügt/.test(entry.text ?? '')),
   120,
 );
 const foundSlots = JSON.parse((await storage()).einstellungen!).slots as { positionId: string; mode: string }[];

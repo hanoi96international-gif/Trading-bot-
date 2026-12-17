@@ -802,6 +802,41 @@ export class SolanaPositions {
     return pools.filter((pool) => pool.tvlUsd >= 1_000).sort((a, b) => b.tvlUsd - a.tvlUsd);
   }
 
+  /**
+   * Pools of a pair on one DEX (or both), the one most like `like` first: the same fee tier, then the closest TVL
+   * (DefiLlama names Raydium's fee but not Orca's, and no pool address).
+   */
+  async poolsForPair(mintA: string, mintB: string, dex?: ClmmDex, like?: { feeRate?: number; tvlUsd?: number }): Promise<SolanaPoolOffer[]> {
+    const requester = this.hooks.requester;
+    if (!requester) throw new SolanaPositionError('Diese App-Version kann keine Pools abfragen. Bitte die App aktualisieren.');
+    const get = async (url: string) => {
+      const response = await requester({ method: 'GET', url }, 20_000);
+      if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+      return JSON.parse(response.body) as unknown;
+    };
+    const asks: Promise<SolanaPoolOffer[]>[] = [];
+    if (dex !== 'orca') {
+      asks.push(
+        get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mintA}&mint2=${mintB}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=20&page=1`).then(parseRaydiumPools),
+      );
+    }
+    if (dex !== 'raydium') {
+      asks.push(get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools));
+    }
+    const answers = await Promise.allSettled(asks);
+    if (answers.every((answer) => answer.status === 'rejected')) {
+      throw new SolanaPositionError(dex ? `${DEX_NAMES[dex]} antwortet gerade nicht.` : 'Weder Raydium noch Orca antworten gerade.');
+    }
+    const pair = new Set([mintA, mintB]);
+    const pools = answers
+      .flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : []))
+      .filter((pool) => pair.has(pool.mintA) && pair.has(pool.mintB) && pool.mintA !== pool.mintB && pool.tvlUsd >= 1_000);
+    const distance = (pool: SolanaPoolOffer) =>
+      (like?.feeRate !== undefined && pool.feeRate !== like.feeRate ? 1e6 : 0) +
+      (like?.tvlUsd ? Math.abs(Math.log((pool.tvlUsd + 1) / (like.tvlUsd + 1))) : 0);
+    return pools.sort((a, b) => (like ? distance(a) - distance(b) : 0) || b.tvlUsd - a.tvlUsd);
+  }
+
   // ---------------------------------------------------------------- transactions
 
   /** Balances of the pool's tokens in the wallet; SOL counts the wallet's lamports and its wrapped SOL. */

@@ -36,6 +36,7 @@ const CHAINS = {
   ink: { chainId: '57073', network: 'ink' },
   robinhood: { chainId: '4663', network: 'robinhood' },
   arc: { chainId: '5042', network: 'arc' },
+  'x-layer': { chainId: '196', network: 'x-layer' },
 };
 
 /** Chains where the app swaps only in its own pools (no aggregator there): only their liquidity counts. */
