@@ -68,7 +68,12 @@ Ergebnisse überprüfen und nun korrekt umsetzen / Dann die App bauen“.
 und Konten von Mainnet: `e2e/solana-artefakte.ts` lädt sie einmal, `SOLANA_REFRESH=1` neu; braucht
 `NODE_USE_ENV_PROXY=1`): `solana-clmm-test.ts` 42 Prüfungen, `solana-positions-test.ts` 16 Prüfungen (Anlegen,
 Rebalance, Compound mit Reward, Erhöhen, Verringern, Auflösen, Absturz mit vergessenen Signaturen, gesperrter Pool,
-hinkender Knoten, zwei neue Tick-Arrays). App-Test und Build siehe unten. Nicht am Gerät, nicht mit echtem Geld.
+hinkender Knoten, zwei neue Tick-Arrays). `npm run test:app`: bis einschließlich „Wallet entfernen“ grün (68 ✔, mit
+Solana-Positionen); zwei Prüfungen aus dem WIP-Branch suchten Meldungen der Seite unter den Android-Toasts
+(`__toasts`) und sind korrigiert (`.toast` in der Seite bzw. Protokoll). **Der letzte Abschnitt „Neues Gerät“ lief nach
+der Korrektur nicht mehr ganz durch (Session-Limit): in der nächsten Session `npm run build:web && npm run test:app`.**
+`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen. Signiert,
+Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 **Umgebung** (`env_01HpbdDU33BWccBuRtRC5nJt`): ergänzt solana-rpc.publicnode.com, api.orca.so, api-v3.raydium.io.
 

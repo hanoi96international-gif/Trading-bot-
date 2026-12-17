@@ -3112,8 +3112,9 @@ for (const slot of foundSlots) {
 assert.ok(stakedFound.length > 0, `eine gestakte Position ist dabei (${foundSlots.map((slot) => slot.positionId).join(', ')})`);
 const stakedId = stakedFound[0]!;
 assert.ok(foundSlots.every((slot) => slot.mode === 'beobachten'), 'alle nur beobachtet: auf dem zweiten Gerät rebalanced der Bot nicht');
-const searchToasts: string[] = await page.evaluate(() => (window as any).__toasts ?? []);
-assert.ok(searchToasts.some((toast) => /gefunden und hinzugefügt \(Modus „Nur beobachten“\)/.test(toast)), 'Hinweis');
+// the notice is a toast in the page (gone after a few seconds); the log keeps it
+const searchLog = JSON.parse((await storage()).protokoll ?? '[]') as Array<{ text?: string }>;
+assert.ok(searchLog.some((entry) => /der Wallet gefunden und hinzugefügt/.test(entry.text ?? '')), 'Hinweis im Protokoll');
 await gotoTab('Positionen');
 const foundCard = page.locator('section.position', { hasText: `#${stakedId}` });
 await until('gefundene Karte gestaked', async () => (await foundCard.count()) === 1 && (await foundCard.innerText()).includes('Gestaked · verdient AERO'), 90);
