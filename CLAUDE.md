@@ -748,6 +748,16 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 AAA. **Als Nächstes (Session):** alle Pool-Karten so ausführlich wie Aero („APR je Range“ für jeden Pool, siehe oben),
    Release 1.35.0; dann die weiteren Farmen der Reihe (Nest CL …, unter 1.31.0).
 
+AAA1. **Offener Punkt (Meldung des Nutzers nach 1.34.0): „Die Logos sind immer noch grau“.** Grau ist der Ersatz des
+   Logo-Dienstes (`Logos.java` bzw. Service Worker der Web-App), wenn das Laden scheitert. Betroffen sind die DEXe ohne
+   eingebautes Logo, die `dexLogoUrl` (`src/app/logos.ts`) über `protocolLogoUrl` aus dem Netz holt: up. (`up`), Ramses
+   (`ramses-cl-v2`), Fluxion (`fluxion-network`), Project X (`project-x`), HyperSwap (`hyperswap-v3`), Fables
+   (`fables`), Orca, Raydium; im App-Test (Screenshot `23d-dexe-fables`) ebenso, dort antwortet der Test aber immer grau.
+   Vorgehen: auf dem Gerät klären, ob nur diese oder auch Token-Logos grau sind (Foto); prüfen, ob die URLs von
+   icons.llamao.fi für diese Slugs antworten (Slug falsch, Umleitung, Format); am besten alle mit
+   `scripts/dex-logos.mjs` in `src/app/dex-logo-data.ts` einbauen (braucht icons.llamao.fi in der Umgebung, bisher nicht
+   erlaubt) und im App-Test prüfen, dass die Kacheln im Reiter DEXe `data:`-Logos haben.
+
 AAA0. **Nach 1.34.0 (nur der Nutzer):** Reiter DEXe → Fables; Pool-Finder, Chain „Robinhood Chain“, Protokoll Fables
    („APR je Range“); eine kleine Fables-Position mit zwei Token (z. B. USDG/GLD) anlegen und staken, Rebalance und
    FABLES im Protokoll beobachten (Android; in der Web-App ohne FABLES-Abholung).
