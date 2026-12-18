@@ -327,7 +327,7 @@ let gldFirstId: string | undefined;
   const tokens = [info.token0.address, info.token1.address];
   // swaps back and forth inside the range: the position earns fees
   const gldDecimals = Number(await erc20(GLD).decimals());
-  await give(GLD, whale.address, parseUnits('40', gldDecimals));
+  await give(GLD, whale.address, parseUnits('400', gldDecimals));
   for (let i = 0; i < 10; i++) {
     await swap(range.key, USDG, parseUnits('5000', 6));
     await swap(range.key, GLD, parseUnits('15', gldDecimals));

@@ -29,7 +29,65 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 nachts, released ist 1.32.0)
+## Stand und offene Punkte (18.12.2026 nachts, released ist 1.32.0; Fables in Arbeit)
+
+### WIP Fables (Branch `claude/wizardly-maxwell-lyk1it`, geplant als 1.33.0 / versionCode 60, nicht released)
+
+Auftrag (mit Keystore): „Weiter / Alles der Reihe nach abarbeiten“, also die Farmen aus `notes/farming-analyse.md`
+einzeln, jede mit eigenem Release, zuerst **Fables** (Robinhood Chain). Danach „Alles sichern und Übergabe
+aktualisieren“ (dieser Stand). Fakten zu Fables (Adressen, Ablauf, Quellen) stehen in `notes/farming-analyse.md`
+unter „Befunde an der Chain“ und im Kopf von `src/fables.ts`.
+
+**Gebaut** (Commit 21e540e und folgende):
+- `src/fables.ts`: Hook-Liste (9 alte mit `stake` aus 4 Argumenten, 4 neue mit 5), `rangeIdOf`, `positionLabel`
+  (Range-Nummern haben bis 78 Stellen; Anzeige „#956193…77f9“), Calldata (deposit, withdraw, claimFees, stake,
+  unstake, Stream-Claim), `FablesLedger` (Range über `rangeKey` der Hooks, Anteile, gestaked, Gebühren, Claim-Gebühr,
+  `earning` über das Ballot-Gate, Registry 10 min), `FablesStream` (Beweis-Datei von S3, ein Abruf für alle Positionen
+  je `fetchJson`, Wurzel muss unter den letzten 3 am Stream sein).
+- DEX `fables` in `dexes.ts` (`ledgerDex`, `v4Dex`, Verträge von Uniswap V4 auf 4663, `gaugeReward` FABLES),
+  `FABLES_ADAPTER` = Uniswap-V4-Adapter. Rebalancer: Zweige für Abziehen (entstakt selbst), Gebühren abholen,
+  Einzahlen über den Hook (Freigabe an den Hook), Staken, FABLES abholen und tauschen (ohne Beweise: Protokoll „bleiben
+  auf fables.fi abholbar“), Erhöhen/Verringern/Abholen. Positionsnummer ist die Range-Id (Rechner-Bot: `POSITION_ID`
+  dezimal oder 0x-hex).
+- **Uniswap V4 allgemein:** dynamische Gebühr eines Hooks (StateView meldet 0) aus einem dritten, kleinen Kurs
+  (`impliedFeePips`); vorher stimmte das Verhältnis beim Tausch nicht (Rest 3,3 % statt ≈ 1,65 %).
+- Engine: Positionssuche über den Indexer von fables.fi (nur wenn die Wallet auf 4663 schon Transaktionen hat, jede
+  Range an der Chain geprüft); nur Android und Rechner-Bot (`EngineOptions.apiRequest`), nicht die Web-App (kein CORS).
+  `Http.java` erlaubt fables-proofs.s3.amazonaws.com und www.fables.fi.
+- Trader („Position anlegen“): Pool aus der Registry, ETH-Pools abgelehnt, Einzahlen und Staken; Id aus dem
+  `Deposited`-Event.
+- Pool-Finder: DefiLlama-Projekt `fables`, APR je Range = `apyReward` für jede Breite (`fablesGauge`, `flatApr`),
+  Hinweis auf Fee Credits; „Zum Pool“ → `www.fables.fi/deposit/<poolId>`. DEX-Karte, Browser mit Wallet für
+  www.fables.fi (BrowserPane-Menü), README-Abschnitt „Fables auf der Robinhood Chain“.
+- Fix: Prüfsumme der FABLES-Adresse in `dexes.ts` (getAddress warf), neuer Test „every address of dexes.ts is a valid
+  address“.
+
+**Geprüft:** `tsc`, `npm test` 417 (neu `test/fables.test.ts` mit 9 Tests und Fixture `fables-stream.json`,
+`impliedFeePips`, Adressen). **Fork-Test** `npm run e2e:fables-fork` (Port 8559, Robinhood-Fork über
+rpc.mainnet.chain.robinhood.com, Token vom PoolManager per Impersonation): Teil 1 grün (USDG/cbBTC, neuer Hook: Trader
+legt 300 USDG ±3 % an und staket, Rechner-Bot rebalanced mit Tausch, Nachlegen und Staken, Rest 0,05 USDG;
+Beobachten-Lauf). Teil 2 (USDG/GLD, alter Hook): Anlegen und Compound der Gebühren grün; danach scheiterte das
+Hinausschieben des Preises, weil der Test-Wal zu wenig GLD hatte (40 → 400 GLD erhöht, Lauf neu gestartet, Ergebnis
+unten unter „Offen“). Teile 2b (Abholen, Verringern 50 %, Erhöhen im Prozess) und 3 (FABLES-Claim einer echten Wallet
+aus der Beweis-Datei) liefen noch nie ganz durch.
+
+**Offen, der Reihe nach:**
+1. Fork-Test ganz grün (Log im Scratchpad `fables-fork.log`; in einer neuen Session neu starten:
+   `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=/opt/conan-tools/tools:$PATH npm run e2e:fables-fork`,
+   dauert etwa 15 min).
+2. README „Für Entwickler“ (Fables-Aufbau, Fork-Test), `npm run test:app` (eine DEX-Kachel und eine Browser-Seite mehr:
+   Zählungen im App-Test anpassen), `npm run test:web`, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`,
+   Release 1.33.0 (versionCode 60) mit Zertifikatsprüfung, vorher `git fetch origin main` und `git branch -r`.
+3. Grenzen (in README und Antwort nennen): Pools mit nativem ETH nicht; FABLES gelten je Wallet für alle
+   Fables-Positionen (dieselbe offene Summe kann an mehreren Karten stehen); Web-App ohne FABLES-Claim und ohne Suche;
+   der Endpunkt der echten APR (`/api/staked-apr`) ist nicht eingebaut.
+4. Danach die nächste Farm: Nest CL (HyperEVM), siehe Reihenfolge unter 1.31.0.
+
+**Umgebung:** Setup-Skript lief (`/opt/conan-tools`); `npm ci`, `android/local.properties` und `e2e/vorbereiten.sh`
+von Hand. Erlaubt u. a. www.fables.fi, api.openchain.xyz, rpc.mainnet.chain.robinhood.com; **nicht** fables.fi (ohne
+www) und icons.llamao.fi (Fables-Logo fällt auf Buchstaben zurück). Keystore im Scratchpad dieser Session (`keys/`),
+in einer neuen Session weg.
+
 
 ### 1.32.0 (released 18.12.2026 nachts, Branch `claude/eager-newton-159yqj`, versionCode 59): Geld des Portfolio-Traders
 
@@ -543,6 +601,8 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   `api.hyperliquid.xyz` erlaubt, seit 1.26.2 auch rpc.hyperliquid.xyz und rpc.hypurrscan.io.
 
 ### Als Nächstes (Reihenfolge)
+
+A00. **Fables fertigstellen und als 1.33.0 releasen** (Abschnitt „WIP Fables“ oben, Punkte 1–3), danach Nest CL.
 
 AA. **Nach 1.32.0 (nur der Nutzer):** Portfolio-Trader „Bearbeiten“ → „Geld aus“ wählen (z. B. USDC auf Base), Budget
    passend zu den Coins (die Warnung nennt die Grenze: ab 10 $ je Coin ganze Anteile, ab 30 $ je Coin wie gemessen);
@@ -1134,7 +1194,7 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
 f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0, 1.30.0 und der WIP-Commit 673b18d) ist
-ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0) und `claude/eager-newton-159yqj` (1.32.0).
+ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0) und `claude/eager-newton-159yqj` (1.32.0). `claude/wizardly-maxwell-lyk1it` trägt den unfertigen Stand von Fables (nicht auf main).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 
