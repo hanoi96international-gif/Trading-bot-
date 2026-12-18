@@ -3711,8 +3711,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     // the review with the chart tools on top (they inform, the trend decides)
     const toolRows = pfCard.locator('.portfolio-tools-list li');
     assert.equal(await toolRows.count(), 5, 'fünf Zusatz-Werkzeuge im Rückblick');
-    const toolsText = await pfCard.locator('.portfolio-tools').innerText();
-    for (const part of ['Zusatz-Werkzeuge', 'Fibonacci', 'RSI', 'MACD', 'ADX', 'Überkauft abbauen', 'Punkte']) assert.ok(toolsText.includes(part) || toolsText.includes(part.toUpperCase()), `${part}: ${toolsText}`);
+    const toolsText = (await pfCard.locator('.portfolio-tools').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    for (const part of ['Zusatz-Werkzeuge', 'Fibonacci', 'RSI', 'MACD', 'ADX', 'Überkauft abbauen', 'größter Rückgang', 'Regel']) assert.ok(toolsText.includes(part) || toolsText.includes(part.toUpperCase()), `${part}: ${toolsText}`);
     await pfCard.scrollIntoViewIfNeeded();
     await shot('38d-portfolio-trader');
     // the coin's chart analysis, folded under its row
@@ -3720,7 +3720,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(await analysis.count(), 1, 'Analyse je Coin');
     await analysis.locator('summary').click();
     await until('Analyse aufgeklappt', async () => (await analysis.getAttribute('open')) !== null, 5);
-    const analysisText = await analysis.innerText();
+    // the bots tab glues numbers and units with a no-break space
+    const analysisText = (await analysis.innerText()).replace(/[\u00a0\u202f]/g, ' ');
     for (const part of ['Fibonacci', 'Fibonacci-Stufen', '23,6 %', '61,8 %', 'RSI (14)', 'MACD', 'ADX (14)', 'Bollinger (20, 2)', 'entscheiden nicht mit']) assert.ok(analysisText.includes(part), `${part}: ${analysisText}`);
     assert.match(analysisText, /Unterstützung|Widerstand/);
     await analysis.scrollIntoViewIfNeeded();

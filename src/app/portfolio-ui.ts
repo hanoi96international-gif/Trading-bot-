@@ -307,14 +307,19 @@ function toolsBox(review: NonNullable<NonNullable<BotState['portfolio']>['review
       { class: 'portfolio-tools-list small' },
       ...tools.map((entry) => {
         const points = (entry.total - review.total) * 100;
-        const diff = `${points >= 0 ? '+' : '−'}${Math.abs(points).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Punkte`;
+        const rounded = Math.round(Math.abs(points) * 10) / 10;
+        const diff = rounded === 0 ? 'wie die Regel allein' : `${points > 0 ? '+' : '−'}${rounded.toLocaleString('de-DE')} Punkte gegenüber der Regel`;
         return h(
           'li',
           { 'data-key': entry.tool },
-          h('span', { class: 'portfolio-tool-name' }, PORTFOLIO_TOOLS[entry.tool].name),
-          h('span', {}, `${signedPercent(entry.total)} (höchstens −${percentText(entry.maxDrawdown)})`),
-          h('span', { class: points >= 0.5 ? 'good' : points <= -0.5 ? 'bad' : 'muted' }, diff),
-          h('span', { class: 'muted portfolio-tool-text' }, PORTFOLIO_TOOLS[entry.tool].text),
+          h('div', { class: 'portfolio-tool-head' }, h('span', { class: 'portfolio-tool-name' }, PORTFOLIO_TOOLS[entry.tool].name), h('strong', {}, signedPercent(entry.total))),
+          h(
+            'div',
+            {},
+            h('span', { class: rounded === 0 ? 'muted' : points > 0 ? 'good' : 'bad' }, diff),
+            h('span', { class: 'muted' }, ` · größter Rückgang −${percentText(entry.maxDrawdown)}`),
+          ),
+          h('div', { class: 'muted portfolio-tool-text' }, PORTFOLIO_TOOLS[entry.tool].text),
         );
       }),
     ),

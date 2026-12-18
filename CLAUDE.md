@@ -29,69 +29,67 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 abends, released ist 1.28.1, 1.29.0 halb fertig auf dem Branch)
+## Stand und offene Punkte (18.12.2026 abends, released ist 1.29.0)
 
-### 1.29.0 in Arbeit (NICHT released, WIP-Commit auf `claude/optimistic-mayer-9eitxy`, main = 1.28.1)
+### 1.29.0 (released 18.12.2026 abends, Branch `claude/sleepy-hypatia-raj8qc`, versionCode 55)
 
-Aufträge: „Weiter mit Verbesserungen. Insbesondere mit dem automatischen trading bot“ (= Portfolio-Trader), dann
-mitten in der Arbeit: „Baue Fibonacci etc bei der Analyse ein“, dann „Übergabe sofort alles sichern“.
+Aufträge (in der Session davor auf `claude/optimistic-mayer-9eitxy`, WIP-Commit f53bc14): „Weiter mit Verbesserungen.
+Insbesondere mit dem automatischen trading bot“ (= Portfolio-Trader), dann „Baue Fibonacci etc bei der Analyse ein“,
+dann „Übergabe sofort alles sichern“. In dieser Session (mit Keystore und Fotos der letzten Antwort): „Weiter mit
+bereits bearbeiteten Branch“: Der Session-Branch `claude/sleepy-hypatia-raj8qc` beginnt auf f53bc14 und hat alles davon.
 
-**Messung** (Hyperliquid-Tageskerzen von 20 Coins, 0,3 % je Tausch, drei Coin-Gruppen: Standard 9, ohne Gold 8,
-breit 16 mit SOL/XRP/DOGE/ADA/LTC/ARB/OP; Zeiträume 2021-06..2026-12, Bär 2021-06..2022-12, Bulle 2023..2024,
-2025..2026). Werkzeuge im Repo, **nicht committen beim Release** (vorher löschen): `scripts/tmp-hl-candles-fetch.mjs`
-(lädt `candles-1d.json`: `NODE_USE_ENV_PROXY=1 node scripts/tmp-hl-candles-fetch.mjs BTC ETH …`),
-`scripts/tmp-portfolio-research.ts` (Simulator mit Varianten als JSON, `npx tsx … <candles> '@varianten.json'
-default|nogold|broad`), `scripts/tmp-review-check.ts` (Rückblick der App mit allen Werkzeugen).
-- **Anteile nach Schwankung** (1/Volatilität 60 Tage, höchstens 2× gleicher Anteil, Rest anteilig verteilt): robust
-  besser. Simulator mit Drift, Ruhig: Standard +70,5 % (DD 30,8 %) → +72,9 % (28,4 %), ohne Gold 75,4 → 77,2 %,
-  breit 55,0 → 61,7 %; Normal: 65,3 % (DD 47 %) → 70,9 % (42,5 %). 30-Tage-Volatilität schlechter, 90 ≈ 60. Ohne
-  Deckel bekäme PAXG gut ein Drittel (deshalb 2×, vorab gewählt). **Eingebaut** (`portfolioSlots`, `SLOT_VOL_DAYS`,
-  `SLOT_CAP`, `CoinSignal.slot`/`vol60`).
-- **Zinsen auf freies Geld** (4 % im Jahr angenommen): größter Gewinn, rein additiv: Standard Ruhig +70,5 → +99 %,
-  DD 26,2 %, Sharpe 0,72. **Noch nicht gebaut** (Plan: freie Stablecoins in einen sicheren ERC-4626-Vault des
-  Vault-Finders parken wie `stepYield`/`yieldStep`, TVL groß, ≥ 14 Tage Daten, keine Sperrfrist; vor einem Kauf
-  abheben; Zinsen als Gewinn über `addPortfolioProfit`; Schalter im Formular, für alte Bots aus; Papier simuliert
-  Zinsen). Achtung: Der Zins-Optimierer-Bot würde dieselben Stablecoins parken.
-- **Fibonacci, RSI, MACD, ADX als Zusatz** (Auftrag „Fibonacci etc“): **keins hält über Gruppen, Zeiträume und beide
-  Risiken.** Rückblick der App ab 2021-06 (Regel → mit Werkzeug), Ruhig Standard/ohne Gold/breit: Regel 76,5/79,6/
-  63,4 %; Fibonacci-Stimme (Kurs über 61,8-%-Rücksetzer der 200 Tage) 80,2/86,1/51,0; RSI(14)>50 79,2/92,9/72,0;
-  MACD 66,7/65,9/65,5; ADX<20 halb 66,8/72,8/56,2; Überkauft (RSI>80 halb) 56,6/59,8/43,5. Normal: Regel 74,4/
-  76,1/54,0; Fibonacci 63,2/54,4/33,2; RSI 67,1/57,4/53,5. Auch Fibonacci-Veto (unter 61,8/78,6 % verkaufen) und
-  Fibonacci-Einstieg (erst nach 23,6 % Rücksetzer kaufen) neutral bis schlechter. RSI 10/21/28 und Schwelle 45/55
-  getestet: RSI hilft nur mit Ruhig. **Entscheidung:** Werkzeuge entscheiden nicht mit; die Karte zeigt sie als
-  Analyse, der Rückblick rechnet für die Coins des Bots aus, was jedes gebracht hätte. Dem Nutzer ehrlich sagen
-  (Zahlen oben); RSI-Stimme nur für „Ruhig“ wäre eine Option, wenn er es will (11 von 12 Feldern besser, mit Normal 9
-  von 12 schlechter).
+**Messung** (Hyperliquid-Tageskerzen, am 18.12.2026 neu geladen, 0,3 % je Tausch, drei Coin-Gruppen: Standard 9,
+ohne Gold 8, breit 16 mit SOL/XRP/DOGE/ADA/LTC/ARB/OP; PAXG gibt es bei Hyperliquid erst ab 27.03.2025). Rückblick
+der App (`reviewPortfolio`) ab 2021-06 / 2023 / 2025, Werte Ruhig/Normal:
+- **Anteile nach Schwankung** (1/Volatilität 60 Tage, höchstens 2× gleicher Anteil, Rest anteilig): Standard ab 2021
+  76,5 % (DD 28,4) / 74,4 % (42,5) statt gleich verteilt 73,9 % (30,8) / 72,0 % (47,0); breit 63,4 / 54,0 statt
+  55,0 / 46,5; ab 2023 Standard 106,4 / 124,1 statt 100,9 / 127,2; ab 2025 11,8 / 11,6 statt 9,5 / 11,4. Mehr in 17
+  von 18 Feldern (gemessen mit `SLOT_CAP = 1`, das ergibt gleiche Anteile). Halten: ab 2021 +16,2 % (DD 79,1), ab 2023
+  +195 %, ab 2025 −39,9 %. Stand Dezember 2026 (alle 9 Coins 0/3, Abwärtstrend): Anteile PAXG 22,2 % (Deckel), BTC
+  11,1, ETH/BNB 10,8, LINK 10,2, AVAX 9,9, HYPE 9,5, AAVE 8,2, UNI 7,3.
+- **Fibonacci, RSI, MACD, ADX, Überkauft als Zusatz:** keins hält über Gruppen, Zeiträume und beide Risiken. Ab 2021
+  Ruhig Standard/ohne Gold/breit: Regel 76,5/79,6/63,4 %; Fibonacci-Stimme 80,2/86,1/51,0; RSI>50 79,2/92,9/72,0;
+  MACD 66,7/65,9/65,5; ADX<20 halb 66,8/72,8/56,2; Überkauft (RSI>80 halb) 56,6/59,8/43,5. Normal: Regel 74,4/76,1/
+  54,0; Fibonacci 63,2/54,4/33,2; RSI 67,1/57,4/53,5. **Entscheidung:** Werkzeuge entscheiden nicht mit; die Karte
+  zeigt sie als Analyse, der Rückblick rechnet aus, was jedes gebracht hätte. Eine RSI-Stimme nur für „Ruhig“ wäre eine
+  Option, wenn der Nutzer es will (11 von 12 Feldern besser, mit Normal 9 von 12 schlechter).
+- **Zinsen auf freies Geld** (Simulator der Session davor, 4 % im Jahr angenommen): größter Gewinn, rein additiv:
+  Standard Ruhig +70,5 → +99 %, DD 26,2 %. **Nicht gebaut** (siehe „Als Nächstes“).
+- Die Messskripte (`scripts/tmp-*`) sind vor dem Release gelöscht; sie liegen im Commit f53bc14
+  (`git show f53bc14:scripts/tmp-portfolio-research.ts`, `tmp-review-check.ts`, `tmp-hl-candles-fetch.mjs`). Aufruf:
+  Kerzen laden mit `NODE_USE_ENV_PROXY=1 node scripts/tmp-hl-candles-fetch.mjs BTC ETH …` (schreibt `candles-1d.json`
+  ins aktuelle Verzeichnis), dann `npx tsx scripts/tmp-review-check.ts <candles>` (Skripte, die `src/` importieren,
+  müssen im Repo liegen).
 
-**Schon im Code (kompiliert, `tsc` grün):**
+**Inhalt:**
 - `src/trading/analysis.ts` (neu): `analyseCoin(rows)` → Fibonacci-Schwung der 200 Tage (`fibSwing`: Hoch/Tief mit
   Datum, Aufwärts/Abwärts, Tiefe, Stufen 23,6/38,2/50/61,8/78,6 %), Unterstützung/Widerstand (nächste Stufe bzw.
-  50/100/200-Tage-Schnitt), RSI(14), MACD(12,26,9), ADX(14), Bollinger(20,2); `analysisLines(a, money, date)` Klartext
-  je Werkzeug; `DailyRow` = `[t, close, high?, low?]`, `highsLows` nimmt den Schluss, wo Hoch/Tief fehlen.
-- `src/trading/portfolio.ts`: Slots nach Schwankung, `PORTFOLIO_RULE = 2`, `PortfolioTool`/`PORTFOLIO_TOOLS`,
+  50/100/200-Tage-Schnitt, Hoch/Tief der 200 Tage), RSI(14), MACD(12,26,9), ADX(14), Bollinger(20,2);
+  `analysisLines(a, money, date)` Klartext je Werkzeug; `DailyRow` = `[t, close, high?, low?]`, `highsLows` nimmt den
+  Schluss, wo Hoch/Tief fehlen oder unsinnig sind.
+- `src/trading/portfolio.ts`: `portfolioSlots` (`SLOT_VOL_DAYS` 60, `SLOT_CAP` 2, Coins ohne Signal halten ihren
+  gleichen Anteil frei), `CoinSignal.slot`/`vol60`/`analysis`, `PORTFOLIO_RULE = 2`, `PortfolioTool`/`PORTFOLIO_TOOLS`,
   `Series.trend(i, tool)`, `runRule` (Rückblick mit Drift der Bestände wie im Wallet), `reviewPortfolio(…, tools)` →
-  `review.tools`, `CoinSignal.analysis`, Text „Ziel x % seines Anteils“ (Band bleibt ¼ des gleichen Anteils, wie
-  gemessen), Kopfkommentar mit neuen Zahlen.
+  `review.tools`; Band bleibt ¼ des gleichen Anteils; Text „Ziel x % seines Anteils“.
+- `bot-runner.ts`: Tageskerzen `[t, c, h, l]` (alte `[t, c]` werden weiter gelesen), `portfolioRuleChanged`
+  (`book.rule` ≠ `PORTFOLIO_RULE` → Signale und Rückblick weg, Kerzen und Rückblick neu, Notiz „Neue Regel: …“ nur für
+  Bots mit Beständen oder Kurve), Rückblick mit allen Werkzeugen (Protokoll „Zusatz-Werkzeuge im Rückblick …“), Kauf
+  nennt den Anteil des Coins. `PortfolioBook.rule` in `src/bots.ts`.
+- Karte (`portfolio-ui.ts`): je Coin „Anteil“ (`.portfolio-slot`) und `details.portfolio-analysis` („Analyse ETH“,
+  `dl.portfolio-analysis-list`), Kopfzeile „Ruhig · Anteile x bis y %“, Liste `.portfolio-tools-list` „Zusatz-Werkzeuge
+  (entscheiden nicht mit)“ mit Punkten gegenüber der Regel, „Ehrlich gesagt“ ergänzt. Texte in `BOT_GUIDES.portfolio`,
+  `botExplanation`, Formular (`bots-ui.ts`). README (Portfolio-Trader, Für Entwickler).
 
-**Offen (in dieser Reihenfolge):**
-1. `bot-runner.ts`: Tageskerzen mit Hoch/Tief speichern (`portfolioDay`: `[t, c, h, l]` aus
-   `parseHyperliquidCandles`, Speicher `candlesKey` mit 4 Werten, `storedCloses` liest Index 2/3, `merged` als Map
-   der Zeilen); in `stepPortfolio` `book.rule !== PORTFOLIO_RULE` → `signals`/`review` weg, `nextAt` undefined, Notiz
-   „Neue Regel …“, `book.rule` setzen (Feld in `PortfolioBook`, `src/bots.ts`); `reviewPortfolio(closes, coins, risk,
-   PORTFOLIO_COST_PER_SIDE, undefined, 120, Object.keys(PORTFOLIO_TOOLS))`; Protokolltext des Rückblicks mit
-   Werkzeugen. Rückblick mit Werkzeugen dauert am Rechner 100–400 ms (6 Läufe).
-2. Oberfläche `src/app/portfolio-ui.ts`: je Coin `<details>` „Analyse“ (`analysisLines`), Anteil je Coin aus
-   `signal.slot` statt `1/coins.length` (Zeile „je Coin bis …“), im Rückblick Tabelle „Zusatz-Werkzeuge (entscheiden
-   nicht mit)“ aus `review.tools`, „Ehrlich gesagt“ ergänzen; Texte in `src/bots.ts` (`BOT_GUIDES.portfolio`,
-   `botExplanation` „jeder Coin bekommt höchstens …“, Beispiel mit 1.000 $) und `bots-ui.ts` (Hinweis unter den Coins).
-3. Tests: `test/portfolio.test.ts` Test 1 schlägt fehl (erwartet Gewicht genau 0,5; jetzt Slot nach Schwankung) →
-   anpassen; neu: `portfolioSlots` (Deckel 2×, junge Coins behalten ihren Anteil), `analyseCoin`/`fibSwing`
-   (Aufwärts/Abwärts, Stufen, Unterstützung), Werkzeuge im Rückblick; `bot-runner.test.ts` (Regelversion, Kerzen mit
-   Hoch/Tief); App-Test Abschnitt Portfolio (Analyse aufklappen, Werkzeugtabelle).
-4. README (Portfolio-Trader: Anteile nach Schwankung, Analyse, Werkzeug-Messung), Übergabe, Release 1.29.0
-   (versionCode 55), tmp-Skripte vorher löschen.
-5. Danach: Zinsen auf freies Geld (siehe oben).
+**Tests:** `npm test` 382 (neu: `portfolioSlots`, Signale mit Anteil und Analyse, `fibSwing` Auf/Ab, Analyse und
+Klartext, Werkzeuge im Rückblick; `bot-runner.test.ts`: Kerzen mit Hoch/Tief, Werkzeuge, Regelwechsel eines alten
+Bots), `tsc`, @@APPTEST@@
+`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`, signiert, Zertifikat geprüft. Nicht am Gerät, nicht
+mit echtem Geld.
 
+**Umgebung** (laut `get_environment`: `env_01HpbdDU33BWccBuRtRC5nJt`, „Trading-bot-“, mit api.hyperliquid.xyz,
+rpc.hyperliquid.xyz, relay.walletconnect.org u. a.): Das gespeicherte Setup-Skript legt nur die Werkzeuge nach
+`/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, Init-Skripte); `npm ci`,
+`android/local.properties` und `e2e/vorbereiten.sh` liefen von Hand (etwa 5 min, siehe „Umgebung einrichten“).
 
 ### 1.28.1 (released 18.12.2026 nachmittags, Branch `claude/optimistic-mayer-9eitxy`, versionCode 54)
 
@@ -300,6 +298,17 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   `api.hyperliquid.xyz` erlaubt, seit 1.26.2 auch rpc.hyperliquid.xyz und rpc.hypurrscan.io.
 
 ### Als Nächstes (Reihenfolge)
+
+A. **Zinsen auf freies Geld im Portfolio-Trader** (Messung unter 1.29.0: größter Gewinn): freie Stablecoins des
+   Budgets in einen sicheren ERC-4626-Vault des Vault-Finders parken wie `stepYield`/`yieldStep` (TVL groß, ≥ 14 Tage
+   Daten, keine Sperrfrist, gleicher Stablecoin), vor einem Kauf abheben, Zinsen als Gewinn über `addPortfolioProfit`;
+   Schalter im Formular (für alte Bots aus), Papier simuliert die Zinsen mit dem APY des Vaults. Achtung: Der
+   Zins-Optimierer-Bot würde dieselben Stablecoins parken (`traderReserved` bzw. Budget des Portfolio-Traders
+   ausnehmen). Unit-Tests, App-Test mit `MockVault`.
+
+B. **Nach 1.29.0 (nur der Nutzer):** Karte des Portfolio-Traders: „Neue Regel …“ im Verlauf, Anteile je Coin, „Analyse
+   BTC“ aufklappen, Rückblick mit „Zusatz-Werkzeuge (entscheiden nicht mit)“. Bei Wunsch: RSI-Stimme nur für „Ruhig“
+   (siehe Messung).
 
 00000. **Nach 1.28.1 (nur der Nutzer):** Beobachten, ob der automatische Rebalance noch hängt; wenn ja, ein Foto des
    Protokolls (Reiter Verlauf) der Stelle schicken lassen (siehe 1.28.1 „Offen“). In der iPhone-Web-App: Benachrichtigungen
@@ -837,7 +846,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -869,7 +878,8 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 1.18.0. Ohne eigene Commits (Stand 16.12.2026): `claude/focused-archimedes-wvqhc0`, `claude/funny-mccarthy-8qznlp`.
 `claude/laughing-lamport-dxvvam` hat 53 Commits, die nicht auf main sind: eine alte, mit main nicht verwandte
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
-ganz in 1.19.0 enthalten.
+ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
+f53bc14) ist ganz in 1.29.0 enthalten.
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

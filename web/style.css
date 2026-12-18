@@ -5798,15 +5798,21 @@ button.link.web-reset {
 }
 
 .portfolio-tools-list li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
   font-variant-numeric: tabular-nums;
+}
+
+.portfolio-tool-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
 }
 
 .portfolio-tool-name {
   font-weight: 600;
-  min-width: 90px;
 }
 
 .portfolio-tools-list .good {
@@ -5818,6 +5824,6 @@ button.link.web-reset {
 }
 
 .portfolio-tool-text {
-  flex-basis: 100%;
+  margin-top: 2px;
   font-size: 12px;
 }

@@ -1383,14 +1383,31 @@ nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unt
 
 Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und Chains:
 
-- **Regel** (`src/trading/portfolio.ts`): Jeder Coin bekommt bis zu einem gleichen Teil des Budgets, und zwar so viel,
-  wie sein Tagesschluss über seinen Durchschnitten von 50, 100 und 200 Tagen liegt (über allen dreien: der ganze Teil,
+- **Regel** (`src/trading/portfolio.ts`): Jeder Coin bekommt einen Anteil des Budgets und hält davon so viel, wie
+  sein Tagesschluss über seinen Durchschnitten von 50, 100 und 200 Tagen liegt (über allen dreien: der ganze Anteil,
   über zweien: zwei Drittel, unter allen: nichts, das Geld bleibt in Stablecoins). „Ruhig“ nimmt weniger von Coins,
-  die stark schwanken. Kleine Abweichungen (unter einem Viertel des Teils) lässt er, das spart Gebühren.
-- **Gemessen** an echten Tageskursen von Hyperliquid mit 0,3 % Kosten je Tausch (9 Coins): seit Juni 2021 Regel
-  „Normal“ +64 % (größter Rückgang 46 %), „Ruhig“ +62 % (30 %), nur Halten +15 % (79 %); seit 2023 Regel +120 % bzw.
-  +88 %, Halten +185 %; seit 2025 Regel +8 % bzw. +5 %, Halten −44 %. Der Lern-Trader kam in derselben Messung je Coin
-  im Mittel auf −15 %. Die Regel verpasst den Anfang von Anstiegen und schützt vor tiefen Abstürzen.
+  die stark schwanken. Kleine Abweichungen (unter einem Viertel des gleichen Anteils) lässt er, das spart Gebühren.
+- **Anteile nach Schwankung (ab 1.29.0):** Ruhige Coins bekommen mehr vom Kapital, stark schwankende weniger
+  (im Verhältnis 1 / Schwankung der letzten 60 Tage), keiner mehr als das Doppelte des gleichen Anteils; ohne diesen
+  Deckel bekäme Gold gut ein Drittel. Beispiel Dezember 2026 mit 9 Coins: Gold 22 %, BTC 11 %, UNI 7 % (gleich
+  verteilt wären es je 11 %). Bis 1.28.1 bekam jeder Coin den gleichen Anteil.
+- **Gemessen** an echten Tageskursen von Hyperliquid mit 0,3 % Kosten je Tausch (Stand 18.12.2026, 9 Coins BTC, ETH,
+  BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold): seit Juni 2021 Regel „Ruhig“ +76,5 % (größter Rückgang 28 %), „Normal“
+  +74,4 % (43 %), nur Halten +16 % (79 %); seit 2023 Regel +106 % bzw. +124 %, Halten +195 %; seit 2025 Regel +12 %
+  bzw. +12 %, Halten −40 %. Gegenüber gleichen Anteilen (seit 2021 „Ruhig“ +73,9 % bei 31 % Rückgang) brachten die
+  Anteile nach Schwankung in 17 von 18 Fällen mehr (8, 9 und 16 Coins, drei Zeiträume, beide Risiken), mit 16 Coins
+  seit 2021 +63 % statt +55 %. Der Lern-Trader kam in derselben Messung je Coin im Mittel auf −15 %. Die Regel
+  verpasst den Anfang von Anstiegen und schützt vor tiefen Abstürzen.
+- **Analyse je Coin (ab 1.29.0,** `src/trading/analysis.ts`**):** Auf der Karte unter jedem Coin aufklappbar:
+  Fibonacci-Stufen (23,6 bis 78,6 %) des Anstiegs bzw. Falls der letzten 200 Tage und wie weit der Kurs davon
+  abgegeben bzw. aufgeholt hat, die nächste Unterstützung und der nächste Widerstand (Fibonacci-Stufen, Hoch und Tief,
+  50/100/200-Tage-Schnitt), RSI (14), MACD (12, 26, 9), ADX (14) und Bollinger (20, 2), jeweils in Klartext.
+- **Zusatz-Werkzeuge im Rückblick:** Der Rückblick rechnet für die Coins des Bots aus, was jedes Werkzeug zusätzlich
+  zur Regel gebracht hätte (Fibonacci als vierte Stimme, RSI über 50, MACD über der Signallinie, halber Anteil bei ADX
+  unter 20, halber Anteil bei RSI über 80). **Sie entscheiden nicht mit:** In der Messung hielt keins über Coin-Gruppen,
+  Zeiträume und beide Risiken. Fibonacci brachte mit 9 Coins seit 2021 +80 % statt +77 %, mit 16 Coins +51 % statt
+  +63 % und mit „Normal“ bis zu 22 Punkte weniger; RSI über 50 half nur mit „Ruhig“; Verkaufen bei „überkauft“
+  kostete überall 15 bis 20 Punkte.
 - **Ablauf:** Nach jedem Tagesschluss (UTC) liest er die Tageskerzen und rechnet die Regel; beim Anlegen rechnet er sie
   über die letzten Jahre durch (Rückblick auf der Karte). Er kauft jeden Coin auf der Chain, wo Stablecoins und Gas
   im Wallet liegen (ETH auf Base, Arbitrum, OP …, BNB auf BSC, HYPE auf HyperEVM usw.); fehlen dort Stablecoins,
@@ -1855,7 +1872,11 @@ werden).
 
 Portfolio-Trader (ab 1.26.0): Regel und Rückblick in `src/trading/portfolio.ts`, ausgeführt von
 `src/app/bot-runner.ts` (`stepPortfolio`, `portfolioBuy`, `portfolioSell`, `portfolioBridge`), Karte in
-`src/app/portfolio-ui.ts`. Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
+`src/app/portfolio-ui.ts`. Ab 1.29.0: Anteile nach Schwankung (`portfolioSlots`, `SLOT_VOL_DAYS` 60, `SLOT_CAP` 2,
+`CoinSignal.slot`), Analyse je Coin in `src/trading/analysis.ts` (`analyseCoin`, `fibSwing`, `analysisLines`), die
+Werkzeuge des Rückblicks `PORTFOLIO_TOOLS` (`reviewPortfolio(…, tools)` → `review.tools`). Gespeicherte Tageskerzen
+sind `[Zeit, Schluss, Hoch, Tief]` (vorher `[Zeit, Schluss]`); `PORTFOLIO_RULE` (2) steht im Buch (`book.rule`), ein
+Bot mit älterer Regel liest die Kerzen neu und rechnet den Rückblick neu. Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
 
 HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK
 `hyperliquid/utils/signing.py`: Überweisungen als lesbare EIP-712-Daten „HyperliquidSignTransaction“, Orders und
