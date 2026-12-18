@@ -41,7 +41,7 @@ Selektor gegen den Bytecode, Zahlen mit Quelle und Datum; was nicht prüfbar ist
 Empfehlung). Gewünscht ist auch die APR je Range (wie aero.xyz) für alle Farm-Pools im Pool-Finder. In dieser Session
 (mit Keystore): „Weiter“, „Baue parallel die DEX Liste ab mit farms die analysiert wurde“, dann **„Erstmal alles sichern
 und danach alles der Reihe nach abarbeiten nicht auf einmal“**: keine parallelen Agenten mehr, eins nach dem anderen,
-jede Farm mit eigenem Release.
+jede Farm mit eigenem Release. Danach „Alles sichern“ und „Übergabe aktualisieren“ (Stand unten).
 
 - **Analyse:** `notes/farming-analyse.md` (Rangliste aus DefiLlama vom 18.12.2026 mit Stand je Kandidat; die übrigen
   Kandidaten sind an der Chain noch nicht fertig geprüft). Skripte in `notes/farming-skripte/`.
@@ -67,10 +67,25 @@ jede Farm mit eigenem Release.
   `test/gauge-pools.test.ts`), `npm run e2e:pancake` (U1–U5), `npm run e2e:pancake-farm-fork` (echter MasterChef:
   Rebalance holt 3,28 CAKE beim Verlassen der Farm, tauscht, legt neu an, wieder in der Farm; CAKE-APR der neuen
   Position 210 %; Compound in der Farm ohne Verlassen), `FORK_DEAL=1 FORK_CHAIN=56 FORK_DEXES=pancake-v3
-  E2E_PORT=8558 npm run fork:anlegen` (Trader legt an und bringt in die Farm, Rest ≈ 0,11 USDT), `npm run test:app`
-  (läuft beim Sichern), `assembleRelease`/`lintRelease` (noch nicht gelaufen). Nicht am Gerät, nicht mit echtem Geld; der
+  E2E_PORT=8558 npm run fork:anlegen` (Trader legt an und bringt in die Farm, Rest ≈ 0,11 USDT). `npm run test:app`:
+  erster Lauf scheiterte nur an der alten Prüfung „kein CAKE-Farming“ der PancakeSwap-Karte (angepasst: Karte nennt
+  „CAKE-Rewards in der Farm“, „Gebühren auch in der Farm“, „Farmen auf BNB Chain“, „MasterChef V3“); der zweite Lauf
+  war beim Sichern bei 53 ✔ ohne Fehler (bis „ETF-Finder“, die PancakeSwap-Prüfung grün), aber nicht zu Ende.
+  `assembleRelease`/`lintRelease` noch nicht gelaufen. Nicht am Gerät, nicht mit echtem Geld; der
   Schalter „In die Farm“ in der App nur auf dem Fork (Rechner-Bot und Trader), nicht im App-Test (bräuchte eine
   nachgebaute Farm).
+- **Release 1.31.0, offene Schritte (der Reihe nach):** (1) `npm run test:app` ganz durchlaufen lassen (vorher
+  `npm run build:web`, falls `dist/web` fehlt; braucht `PATH=/opt/conan-tools/tools:$PATH`), Zahl der ✔ und die Zeile
+  „… in … Multicall3-Anfragen“ hier eintragen; (2) `npm run build:web` (dist/pwa muss versionCode 58 haben, sonst
+  bricht `release.mjs` ab); (3) Keystore vom Nutzer, `android/keystore.properties` mit absolutem `storeFile`;
+  (4) `cd android && /opt/conan-tools/gradle-8.14.9/bin/gradle --no-daemon -q -I /opt/conan-tools/maven-mirror.gradle
+  -I /opt/conan-tools/xlint.gradle --rerun-tasks assembleRelease lintRelease` (0 Lint-Hinweise, 0 javac-Warnungen
+  erwartet); (5) `node scripts/release.mjs "CAKE-Farm von PancakeSwap auf BNB Chain: der Bot bringt Positionen in die
+  Farm, rebalanced und macht Compound darin" "Pool-Finder: CAKE-Farmen mit APR je Range" "In der Farm behält eine
+  Position ihre Gebühren, die CAKE kommen dazu"`; (6) `apksigner verify --print-certs` (SHA-256 wie unten);
+  (7) in dieser Übergabe Überschrift „released“, Testergebnisse, Liste „Releases und Branches“ (dort steht 1.31.0
+  noch als „in Arbeit“) anpassen; (8) committen, Branch pushen, `git fetch origin main && git merge-base
+  --is-ancestor origin/main HEAD`, dann `git push origin claude/festive-ritchie-lr7bct:main`.
 - **Parallele Agenten gestoppt:** Für Nest CL, Fables, Algebra-Farmen (KittenSwap, Hydrex, Supernova) und Gauge-Farmen
   (Hybra, Alandale, Alien Base, Arrowfarm) liefen kurz Agenten in Worktrees (`.claude/worktrees/`, gitignored); sie
   hatten nur recherchiert, **kein Code**. Erste Hinweise: Alien Base belohnt wohl ERC-20-LP-Token (ALM/Bunni) statt
