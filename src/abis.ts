@@ -204,6 +204,26 @@ export const ALGEBRA_QUOTER_ABI = [
   'function quoteExactInputSingle(address tokenIn, address tokenOut, uint256 amountIn, uint160 limitSqrtPrice) returns (uint256 amountOut, uint16 fee)',
 ] as const;
 
+// Nest CL (HyperEVM, app.usenest.xyz): pools of Algebra Integral (globalState with community fee and plugin, fee()),
+// but position manager and router of Algebra 1.x without the deployer (ALGEBRA_POSITION_MANAGER_ABI and
+// ALGEBRA_ROUTER_ABI), one pool per pair (poolByPair). Its QuoterV2 takes a struct without the deployer and gives the
+// price after the swap. Selectors checked against the deployed bytecode (19.12.2026): mint 0x9cc1a283, exactInputSingle
+// 0xbc651188, quoteExactInputSingle 0x5e5e6e0f; a quote of 1 WHYPE gave 66.47 USDC with fee 1000.
+export const NEST_QUOTER_ABI = [
+  'function factory() view returns (address)',
+  'function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint160 limitSqrtPrice) params) returns (uint256 amountOut, uint256 amountIn, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate, uint16 fee)',
+] as const;
+
+/**
+ * Nest's GaugeRewarder: pays the NEST the wallet earned (all its positions, counted by Nest's server) against a
+ * signature of that server. totalAmount is what the wallet earned in all, claimed() what it has taken.
+ */
+export const NEST_REWARDER_ABI = [
+  'function token() view returns (address)',
+  'function claimed(address user) view returns (uint256)',
+  'function claim(uint256 totalAmount, uint256 deadline, bytes32 identifier, bytes signature)',
+] as const;
+
 // Algebra Integral 1.2 (Blackhole CLMM on Avalanche, Thena Integral on BSC; github.com/cryptoalgebra/Algebra): pools
 // come from the factory's default deployer (poolByPair) or from custom deployers (customPoolByPair), so positions,
 // mint, router and quoter carry the deployer (address 0 = default pool). globalState has the community fee (1000 =

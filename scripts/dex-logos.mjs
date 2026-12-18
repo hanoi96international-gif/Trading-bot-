@@ -19,6 +19,7 @@ const DEXES = {
   'project-x': 'project-x',
   'hyperswap-v3': 'hyperswap-v3',
   fables: 'fables',
+  'nest-cl': 'nest-cl',
   // the Solana DEXes of the app
   orca: 'orca',
   raydium: 'raydium',

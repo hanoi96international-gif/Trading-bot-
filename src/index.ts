@@ -77,6 +77,11 @@ async function main(): Promise<void> {
       if (!response.ok) throw new Error(`${new URL(url).host} antwortet mit HTTP ${response.status}`);
       return response.json();
     },
+    // Nest: the signed claim of the wallet's NEST and the reports of the bot's liquidity transactions
+    apiGet: async (url) => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      return { status: response.status, body: await response.text() };
+    },
   });
 
   if (oneShot) {

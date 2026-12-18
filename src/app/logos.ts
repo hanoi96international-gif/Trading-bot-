@@ -57,6 +57,7 @@ const ADDRESS_LOGOS: Record<string, string> = {
   '4663:0x57c0e45cb534413d1c20a4240955d6bb250bb4f1': DEX_EXTRA_LOGOS.up!, // UP
   '999:0x555570a286f15ebdfe42b66ede2f724aa1ab5555': DEX_EXTRA_LOGOS['ramses-v3']!, // RAM
   '4663:0xb63d07cef74be747231d601bb2faa6b252c68106': DEX_EXTRA_LOGOS.fables!, // FABLES
+  '999:0x07c57e32a3c29d5659bda1d3efc2e7bf004e3035': DEX_EXTRA_LOGOS['nest-cl']!, // NEST
 };
 
 /** Trust Wallet's folder names of the chains (github.com/trustwallet/assets/blockchains). */
@@ -180,6 +181,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower === 'up' || lower === 'up.' || lower.startsWith('up v') || lower.startsWith('up (')) return DEX_EXTRA_LOGOS.up;
   // Fables (Robinhood Chain): DefiLlama's protocol "fables"
   if (lower.startsWith('fables')) return DEX_EXTRA_LOGOS.fables;
+  // Nest (HyperEVM): DefiLlama's protocol "nest-cl"
+  if (lower === 'nest' || lower.startsWith('nest cl') || lower.startsWith('nest-cl')) return DEX_EXTRA_LOGOS['nest-cl'];
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

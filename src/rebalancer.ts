@@ -126,6 +126,7 @@ import {
   unstakeCall as fablesUnstakeCall,
   withdrawCall as fablesWithdrawCall,
 } from './fables.ts';
+import { type ApiGet, NEST_REWARDER, NestRewards, claimCall as nestClaimCall } from './nest.ts';
 
 /** A fee APR still being measured: the first reading looks back at the pool's fee growth of the past (src/apr.ts). */
 const FEE_APR_PENDING =
@@ -269,6 +270,11 @@ export interface RebalancerOptions {
   fetchJson?: FetchJson;
   /** Fables: where the proofs come from (the web app reaches only the copy on GitHub). Default: fables-proofs, then the copy. */
   fablesSources?: readonly StreamSource[];
+  /**
+   * Nest: GET with status and body (the server's signed claim of the wallet's NEST, and the reports of the bot's
+   * liquidity transactions). Without it the bot cannot claim NEST (they stay claimable on app.usenest.xyz).
+   */
+  apiGet?: ApiGet;
 }
 
 /** A range with its bounds as human prices (token1 per token0). */
@@ -551,6 +557,12 @@ export class Rebalancer {
    */
   private readonly fables?: FablesLedger;
   private readonly fablesStream?: FablesStream;
+  /**
+   * Nest: NEST for the whole wallet, counted by Nest's server and paid by its rewarder against the server's signature
+   * (src/nest.ts). `nestWallet` marks the DEX, `nest` the way to the server (missing where it cannot be reached).
+   */
+  private readonly nestWallet: boolean;
+  private readonly nest?: NestRewards;
   private readonly tokens = new Map<string, TokenInfo>();
   private readonly pendingTokens = new Map<string, Promise<TokenInfo>>();
   private readonly pools = new Map<string, PoolMeta>();
@@ -630,6 +642,8 @@ export class Rebalancer {
       this.fables = new FablesLedger(chain.provider);
       if (options.fetchJson) this.fablesStream = new FablesStream(chain.provider, options.fetchJson, undefined, undefined, options.fablesSources);
     }
+    this.nestWallet = dexInfo(cfg.dex).walletRewards === true && (cfg.rewardToken ?? dexContracts(adapter.id, chain.chainId.toString())?.rewardToken) !== undefined;
+    if (this.nestWallet && options.apiGet) this.nest = new NestRewards(chain.provider, options.apiGet);
     this.npm = new Contract(cfg.positionManager, this.dex.positionManagerAbi, chain.provider);
     this.router = new Contract(cfg.swapRouter, this.dex.routerAbi, chain.provider);
     this.quoter = new Contract(cfg.quoter, this.dex.quoterAbi, chain.provider);
@@ -1087,8 +1101,8 @@ export class Rebalancer {
       pool: position.pool,
       gauge: position.gauge,
       stakeAfter,
-      // Fables: the unstake step claims the wallet's FABLES first (a withdraw unstakes the shares itself)
-      step: position.staked || this.fables ? 'unstake' : 'withdraw',
+      // Fables and Nest: the unstake step claims the wallet's FABLES or NEST first (a withdraw unstakes the shares itself)
+      step: position.staked || this.fables || this.nest ? 'unstake' : 'withdraw',
       budget0: '0',
       budget1: '0',
       manual: manual || undefined,
@@ -1414,13 +1428,13 @@ export class Rebalancer {
       !leftovers &&
       (position.staked
         ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0 || ((this.farms || this.fables) && (view.fees0 > 0 || view.fees1 > 0)))
-        : !(view.fees0 > 0 || view.fees1 > 0 || ((this.dex.positionRewards !== undefined || this.fables) && (view.rewards ?? 0) > 0)));
+        : !(view.fees0 > 0 || view.fees1 > 0 || ((this.unstakedRewards || this.fables) && (view.rewards ?? 0) > 0)));
     if (nothing) {
       this.compoundRequested = false;
       this.state.lastCompoundAt = now;
       this.save();
       this.out.log(
-        `Compound: ${position.staked ? `keine ${this.rewardSymbol()}-Rewards` : this.dex.positionRewards ? `keine Gebühren und ${this.dex.positionRewards.symbol}-Rewards` : 'keine Gebühren'} zum Einzahlen, nächster Versuch in ` +
+        `Compound: ${position.staked ? `keine ${this.rewardSymbol()}-Rewards` : this.unstakedRewards ? `keine Gebühren und ${this.rewardSymbol()}-Rewards` : 'keine Gebühren'} zum Einzahlen, nächster Versuch in ` +
           `${formatNumber(this.cfg.compoundHours)} h.`,
       );
       return false;
@@ -1489,7 +1503,7 @@ export class Rebalancer {
       if (this.farms || this.fables) value += view.fees0 * usd0 + view.fees1 * usd1;
     } else {
       value += view.fees0 * usd0 + view.fees1 * usd1;
-      if ((this.dex.positionRewards || this.fables) && (view.rewards ?? 0) > 0) {
+      if ((this.unstakedRewards || this.fables) && (view.rewards ?? 0) > 0) {
         const reward = this.rewardTokenAddress();
         const usd = reward ? await oracle.usd(getAddress(reward)).catch(() => undefined) : undefined;
         if (usd === undefined) return undefined;
@@ -1509,7 +1523,7 @@ export class Rebalancer {
     const earned = position.staked
       ? `${formatTokens(view.rewards ?? 0)} ${view.rewardSymbol ?? this.rewardSymbol()}-Rewards` +
         ((this.farms || this.fables) && (view.fees0 > 0 || view.fees1 > 0) ? `, ${fees}` : '')
-      : (this.dex.positionRewards || this.fables) && (view.rewards ?? 0) > 0
+      : (this.unstakedRewards || this.fables) && (view.rewards ?? 0) > 0
         ? `${fees}, ${formatTokens(view.rewards!)} ${view.rewardSymbol ?? this.rewardSymbol()}-Rewards`
         : fees;
     const left0 = BigInt(this.state.leftover0);
@@ -1559,7 +1573,7 @@ export class Rebalancer {
       pool: position.pool,
       gauge: position.gauge,
       stakeAfter,
-      step: position.staked || this.fables ? 'unstake' : 'collect',
+      step: position.staked || this.fables || this.nest ? 'unstake' : 'collect',
       // leftovers of earlier rebalances go into the position as well (an increase adds tokens of the wallet)
       budget0: min(BigInt(this.state.leftover0) + added0, balance0).toString(),
       budget1: min(BigInt(this.state.leftover1) + added1, balance1).toString(),
@@ -1666,8 +1680,8 @@ export class Rebalancer {
       pool: position.pool,
       gauge: position.gauge,
       stakeAfter: false,
-      // Fables: the unstake step claims the wallet's FABLES first (a withdraw unstakes the shares itself)
-      step: position.staked || this.fables ? 'unstake' : 'withdraw',
+      // Fables and Nest: the unstake step claims the wallet's FABLES or NEST first (a withdraw unstakes the shares itself)
+      step: position.staked || this.fables || this.nest ? 'unstake' : 'withdraw',
       budget0: '0',
       budget1: '0',
       tickLower: position.tickLower,
@@ -1875,6 +1889,12 @@ export class Rebalancer {
     if (this.fables) {
       await this.claimFables(rb);
       return;
+    }
+    if (this.nest && !rb.claimedFarm) {
+      // Nest: the wallet's NEST first (all its Nest positions), then the fees of the position
+      if (await this.claimNest(rb, 'claim')) return;
+      rb.claimedFarm = true;
+      this.save();
     }
     const tokenId = BigInt(rb.oldTokenId);
     const holder = await this.holderOf(tokenId);
@@ -2257,6 +2277,17 @@ export class Rebalancer {
       await this.unstakeFables(rb);
       return;
     }
+    if (this.nest && !rb.claimedFarm) {
+      // Nest, first step of a rebalance, compound or exit: the wallet's NEST (the position itself is never staked)
+      if (await this.claimNest(rb, 'unstake')) return;
+      rb.claimedFarm = true;
+      this.save();
+    }
+    if (this.nest) {
+      rb.step = this.afterUnstake(rb);
+      this.save();
+      return;
+    }
     if (this.farming) {
       await this.unfarm(rb, this.farming);
       return;
@@ -2358,7 +2389,7 @@ export class Rebalancer {
     if (rb.kind !== 'compound') return 'withdraw';
     // Algebra farming and Fables: a compound collects the fees next (a farmed position keeps them; Fables has fees
     // booked for unstaked shares)
-    if (this.farming || this.fables) return 'collect';
+    if (this.farming || this.fables || this.nest) return 'collect';
     // the MasterChef: a compound that stays farmed has its fees already, one that leaves collects them now
     if (this.chef && !rb.stakeAfter) return 'collect';
     return rb.rewardAmount ? 'swapReward' : 'swap';
@@ -3105,12 +3136,21 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         break;
       case 'unstake': {
+        if (this.nest && getAddress(receipt.to ?? ZeroAddress) === NEST_REWARDER) {
+          // the rewarder pays the NEST to the wallet: into the budget where NEST is a token of the pool, else swapped
+          // next (swapReward); the operation's next step follows
+          rb.pendingTx = undefined;
+          await this.takeWalletRewards(rb, receipt, token0, token1);
+          this.afterNestClaim(receipt);
+          rb.claimedFarm = true;
+          break;
+        }
         if (this.fables) {
           rb.pendingTx = undefined;
           if (getAddress(receipt.to ?? ZeroAddress) === FABLES_STREAM) {
             // the stream mints the FABLES to the wallet: into the budget where FABLES is a token of the pool, else
             // swapped next (swapReward); the unstake part of the step comes next
-            await this.takeFablesRewards(rb, receipt, token0, token1);
+            await this.takeWalletRewards(rb, receipt, token0, token1);
             rb.claimedFarm = true;
           } else {
             rb.step = this.afterUnstake(rb);
@@ -3131,6 +3171,7 @@ export class Rebalancer {
         const got1 = netTokenFlow(receipt, token1, this.account, this.flowSource(rb));
         const balances = await this.balances(meta);
         rb.pendingTx = undefined;
+        this.reportToNest('decrease', receipt, rb.pool);
         if (this.dex.positionRewards) await this.takeRewards(rb, receipt, token0, token1);
         this.out.log(`Abgezogen: ${this.fmt(got0, meta.token0)} und ${this.fmt(got1, meta.token1)}`);
         if (rb.kind === 'decrease') {
@@ -3195,6 +3236,7 @@ export class Rebalancer {
         const used1 = -netTokenFlow(receipt, token1, this.account);
         rb.pendingTx = undefined;
         rb.newTokenId = tokenId.toString();
+        this.reportToNest('add', receipt);
         this.state.leftover0 = max0(BigInt(rb.budget0) - used0).toString();
         this.state.leftover1 = max0(BigInt(rb.budget1) - used1).toString();
         rb.budget0 = '0';
@@ -3207,6 +3249,7 @@ export class Rebalancer {
         const used0 = -netTokenFlow(receipt, token0, this.account);
         const used1 = -netTokenFlow(receipt, token1, this.account);
         rb.pendingTx = undefined;
+        this.reportToNest('add', receipt);
         this.state.leftover0 = (BigInt(this.state.leftover0) + max0(BigInt(rb.budget0) - used0)).toString();
         this.state.leftover1 = (BigInt(this.state.leftover1) + max0(BigInt(rb.budget1) - used1)).toString();
         rb.budget0 = '0';
@@ -3236,8 +3279,9 @@ export class Rebalancer {
           this.out.log(`${info.symbol}-Rewards erhalten: ${this.fmt(amount, info)}`);
         }
         if (got0 > 0n || got1 > 0n) this.out.log(`Erhalten: ${this.fmt(got0, meta.token0)} und ${this.fmt(got1, meta.token1)}`);
-        if ((this.farming || this.fables) && !rb.claimedFarm) {
-          // the farm (Fables: the stream) paid: the fees come next
+        if (this.nest && getAddress(receipt.to ?? ZeroAddress) === NEST_REWARDER) this.afterNestClaim(receipt);
+        if ((this.farming || this.fables || this.nest) && !rb.claimedFarm) {
+          // the farm (Fables: the stream, Nest: its rewarder) paid: the fees come next
           rb.claimedFarm = true;
           break;
         }
@@ -4344,6 +4388,20 @@ export class Rebalancer {
           return { reward, rewardSymbol, rewardsNote: `Beweise von Fables gerade nicht lesbar (${describeError(error)}).`, unknown: true };
         }
       }
+      if (this.nestWallet) {
+        // Nest: the NEST of the whole wallet (all its Nest positions), as Nest's server counts them
+        const rewardSymbol = reward?.symbol ?? this.rewardSymbol();
+        if (!this.nest) {
+          return { reward, rewardSymbol, rewardsNote: 'Den Server von Nest erreicht der Bot hier nicht; die NEST stehen auf app.usenest.xyz.', unknown: false };
+        }
+        try {
+          const owed = await this.nest.owed(this.account);
+          return { reward, rewards: Number(formatUnits(owed.amount, reward?.decimals ?? 18)), rewardSymbol, rewardsAsOf: owed.asOf, unknown: false };
+        } catch (error) {
+          // shown as unknown, but the compound must not take it for "nothing to do"
+          return { reward, rewardSymbol, rewardsNote: `Server von Nest gerade nicht lesbar (${describeError(error)}).`, unknown: true };
+        }
+      }
       if (this.dex.positionRewards) {
         // Pharaoh: the gauge pays the position itself, no staking
         if (position.liquidity === 0n && !this.state.rebalance) return { reward, unknown: false };
@@ -4501,7 +4559,7 @@ export class Rebalancer {
       tokenAddresses: [
         meta.token0.address,
         meta.token1.address,
-        ...((this.dex.gauges || this.dex.positionRewards || this.farms || this.fables) && this.rewardTokenAddress()
+        ...((this.dex.gauges || this.unstakedRewards || this.farms || this.fables) && this.rewardTokenAddress()
           ? [getAddress(this.rewardTokenAddress()!)]
           : []),
       ],
@@ -4517,7 +4575,7 @@ export class Rebalancer {
       // Fables: its hook sets the fee at every swap (the pool stores none; its key holds V4's marker of a dynamic fee)
       feeTier: this.dex.gauges || this.fables ? undefined : this.dex.dynamicFee ? pool.fee : meta.key,
       dynamicFee: this.dex.dynamicFee || this.fables ? true : undefined,
-      positionRewards: this.dex.positionRewards !== undefined || undefined,
+      positionRewards: this.unstakedRewards || undefined,
       farming: this.farms || undefined,
       amount0,
       amount1,
@@ -4553,16 +4611,21 @@ export class Rebalancer {
 
   private rewardTokenAddress(): string | undefined {
     const chainId = this.chain.chainId.toString();
-    if (this.dex.positionRewards || this.farming || this.chef || this.dex.classicGauges || this.fables) {
+    if (this.unstakedRewards || this.farming || this.chef || this.dex.classicGauges || this.fables) {
       return this.cfg.rewardToken ?? dexContracts(this.dex.id, chainId)?.rewardToken;
     }
     return this.cfg.rewardToken ?? this.state.rewardToken ?? REWARD_TOKENS[chainId];
   }
 
-  /** Symbol of the token the position earns: AERO in the gauge, the farm's reward (BLACK, THE), Pharaoh's PHAR. */
+  /** Symbol of the token the position earns: AERO in the gauge, the farm's reward (BLACK, THE), Pharaoh's PHAR, NEST. */
   private rewardSymbol(): string {
     const info = dexInfo(this.dex.id);
-    return info.farming ?? this.dex.positionRewards?.symbol ?? info.gaugeReward ?? 'AERO';
+    return info.farming ?? this.dex.positionRewards?.symbol ?? (this.nestWallet ? info.positionRewards : undefined) ?? info.gaugeReward ?? 'AERO';
+  }
+
+  /** Rewards paid without staking: by the pool's gauge to the position (Pharaoh, Ramses) or for the whole wallet (Nest). */
+  private get unstakedRewards(): boolean {
+    return this.dex.positionRewards !== undefined || this.nestWallet;
   }
 
   /** Name of a step for the log and the app (Algebra farming: "Farm" instead of "Gauge"). */
@@ -4709,6 +4772,13 @@ export class Rebalancer {
         notes.push(
           `Dazu kommen ${this.dex.positionRewards.symbol}-Rewards des Gauges (oft der größte Teil des Ertrags), hier nicht im APR; ` +
             'ihren APR zeigt der Pool-Finder (DefiLlama). Der Bot holt sie bei jedem Rebalance und Compound ab.',
+        );
+      }
+      if (this.nestWallet) {
+        notes.push(
+          'In den Pools mit Emissionen gehen die Handelsgebühren an die Voter. Die Position verdient NEST, solange der Preis in ihrer ' +
+            'Range liegt; die zählt der Server von Nest für die ganze Wallet (hier nicht messbar). Ihren APR zeigt der Pool-Finder ' +
+            '(DefiLlama, Ø des Pools); der Bot holt die NEST bei jedem Rebalance und Compound ab.',
         );
       }
     } else {
@@ -5062,6 +5132,53 @@ export class Rebalancer {
     };
   }
 
+  // ---------------------------------------------------------------- Nest (NEST for the whole wallet)
+
+  /**
+   * Nest: claims the NEST the wallet earned (one claim pays those of all its Nest positions) as the step's transaction.
+   * False when there is nothing to send: no NEST, the server did not answer or its signature is about to end, or the
+   * claim would fail. The NEST stay claimable then (next operation, or on app.usenest.xyz); the operation goes on.
+   */
+  private async claimNest(rb: RebalanceState, step: 'unstake' | 'claim'): Promise<boolean> {
+    const nest = this.nest!;
+    let owed;
+    try {
+      owed = await nest.owed(this.account, true, this.chain.readTag);
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      this.throttledLog(`NEST-Rewards lassen sich gerade nicht abholen (${describeError(error)}). Sie bleiben abholbar.`, 'nest-claim');
+      return false;
+    }
+    if (!owed.claim) return false;
+    const request = { to: NEST_REWARDER, data: nestClaimCall(owed.claim) };
+    try {
+      await this.simulate(() => this.chain.provider.call({ ...request, from: this.account }), request);
+    } catch (error) {
+      if (isNoAnswer(error) || error instanceof LaggingNodeError) throw error;
+      this.out.warn(`Die NEST-Rewards ließen sich nicht abholen (${describeError(error)}). Sie bleiben auf app.usenest.xyz abholbar.`);
+      return false;
+    }
+    const reward = await this.tokenInfo(getAddress(this.rewardTokenAddress()!));
+    const receipt = await this.send(rb, step, `${this.fmt(owed.amount, reward)}-Rewards abholen (für die ganze Wallet)`, request);
+    await this.complete(rb, step, receipt);
+    return true;
+  }
+
+  /** After a claim of NEST: the card asks the server again, and the server hears of the claim like from Nest's app. */
+  private afterNestClaim(receipt: TransactionReceipt): void {
+    this.nest?.forget(this.account);
+    void this.nest?.notify('claim', receipt.hash, this.chain.chainId.toString());
+  }
+
+  /**
+   * Nest's app reports each liquidity transaction to Nest's server, which counts the positions' NEST from them; the bot
+   * does the same (best effort: a failed report changes nothing on the chain).
+   */
+  private reportToNest(kind: 'add' | 'decrease', receipt: TransactionReceipt, pool?: string): void {
+    if (!this.nest) return;
+    void this.nest.notify(kind, receipt.hash, this.chain.chainId.toString(), pool);
+  }
+
   // ---------------------------------------------------------------- Fables (positions in the ledger of a V4 hook)
 
   /** Number of a position in texts: Fables' range ids have 78 digits, the short form names them. */
@@ -5305,8 +5422,11 @@ export class Rebalancer {
     return true;
   }
 
-  /** Fables: the FABLES a claim of the stream minted to the wallet go into the budget (a token of the pool) or are swapped next. */
-  private async takeFablesRewards(rb: RebalanceState, receipt: TransactionReceipt, token0: string, token1: string): Promise<void> {
+  /**
+   * Fables and Nest: the FABLES or NEST a claim for the whole wallet paid go into the budget (a token of the pool) or are
+   * swapped next.
+   */
+  private async takeWalletRewards(rb: RebalanceState, receipt: TransactionReceipt, token0: string, token1: string): Promise<void> {
     const reward = getAddress(this.rewardTokenAddress()!);
     for (const [token, amount] of incomingTransfers(receipt, this.account, [])) {
       if (amount === 0n || token !== reward) continue;
@@ -5317,7 +5437,8 @@ export class Rebalancer {
         rb.rewardToken = token;
         rb.rewardAmount = (BigInt(rb.rewardAmount ?? '0') + amount).toString();
       }
-      this.out.log(`FABLES-Rewards erhalten: ${this.fmt(amount, await this.tokenInfo(token))}`);
+      const info = await this.tokenInfo(token);
+      this.out.log(`${info.symbol}-Rewards erhalten: ${this.fmt(amount, info)}`);
     }
   }
 

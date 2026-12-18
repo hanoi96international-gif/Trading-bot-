@@ -19,6 +19,7 @@ import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Reba
 import { type HistoryEntry, type Payout, StateStore, type Stats } from '../state.ts';
 import { UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
 import { FABLES_INDEXER_URL, FablesLedger, positionLabel, type FetchJson, parseIndexerRanges } from '../fables.ts';
+import type { ApiGet } from '../nest.ts';
 import type { HttpResponse } from '../http.ts';
 import type { ApiRequest } from './device.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
@@ -1159,6 +1160,18 @@ export class Engine {
     return this.fablesFetch;
   }
 
+  /** GET over apiRequest with status and body (Nest: the server answers 400 for a wallet without NEST); shared by all bots. */
+  private nestGet?: ApiGet;
+  private apiGet(): ApiGet | undefined {
+    const request = this.opts.apiRequest;
+    if (!request) return undefined;
+    this.nestGet ??= async (url) => {
+      const response = await request({ method: 'GET', url }, 30_000);
+      return { status: response.status, body: response.body };
+    };
+    return this.nestGet;
+  }
+
   // ---------------------------------------------------------------- cycle
 
   private nextDelay(now = Date.now()): number {
@@ -1432,6 +1445,7 @@ export class Engine {
     return new Rebalancer(slot.cfg, chain, store, out, this.address, {
       ui: 'app',
       fetchJson: this.fetchJson(),
+      apiGet: this.apiGet(),
       ...(this.opts.fablesDirect === false ? { fablesSources: ['mirror'] as const } : {}),
     });
   }

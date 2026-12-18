@@ -34,6 +34,7 @@ import {
   betterPool,
   betterPoolElsewhere,
   fablesPoolApr,
+  nestPoolApr,
   comparableApy,
   dailyPer1000,
   feesPerDay,
@@ -404,6 +405,12 @@ export class AppUi {
         ? async (chainId, poolId) => {
             const response = await requester({ method: 'GET', url: kyberPoolUrl(chainId, poolId), headers: { accept: 'application/json' } }, 20_000);
             return response.status === 200 ? parseKyberV4Key(JSON.parse(response.body)) : undefined;
+          }
+        : undefined,
+      apiGet: requester
+        ? async (url) => {
+            const response = await requester({ method: 'GET', url }, 30_000);
+            return { status: response.status, body: response.body };
           }
         : undefined,
     });
@@ -3941,6 +3948,8 @@ export class AppUi {
         return ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'Keine Mindest-Stakezeit'];
       case 'fables':
         return ['FABLES-Rewards beim Staken', 'Keine NFTs (Anteile)', 'Dynamische Gebühr', 'Keine Mindest-Stakezeit'];
+      case 'nest-cl':
+        return ['NEST-Rewards ohne Staken', 'Gebühren an die Voter', 'Dynamische Gebühr', 'HyperEVM'];
       default:
         return ['Gebühren', 'Kein Gauge'];
     }
@@ -3987,6 +3996,14 @@ export class AppUi {
           (this.isWeb()
             ? 'In der Web-App erreicht die App fables.fi nicht: Die FABLES liest sie aus einer Kopie der Beweise auf GitHub (alle 15 min neu, jeder Beweis an der Chain geprüft); Positionen sucht sie hier nicht.'
             : '')
+        );
+      case 'nest-cl':
+        return (
+          'Nest (usenest.xyz) ist ein ve(3,3)-DEX auf HyperEVM aus Algebra-Integral-Pools: ein Pool je Paar, Gebühr wechselt. In den Pools mit ' +
+          'Emissionen gehen die Handelsgebühren ganz an die Voter; die Position verdient NEST, solange der Preis in ihrer Range liegt, ohne Staken ' +
+          '(sie bleibt in deinem Wallet). Die NEST zählt der Server von Nest für die ganze Wallet und zahlt sie mit seiner Unterschrift aus; der Bot ' +
+          'holt sie bei jedem Rebalance und Compound ab (eine Abholung gilt für alle Nest-Positionen der Wallet) und zahlt sie getauscht wieder ein. ' +
+          'Antwortet der Server nicht, bleiben die NEST auf app.usenest.xyz abholbar. Gas bezahlst du in HYPE.'
         );
       default:
         return 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.';
@@ -4653,7 +4670,7 @@ export class AppUi {
             now.perDayUsd !== undefined && current?.earning !== 'nichts'
               ? h('span', { class: 'small muted' }, `≈ ${money(now.perDayUsd)} pro Tag`)
               : null,
-            now.finder ? h('span', { class: 'small muted fables-apr' }, 'FABLES laut DefiLlama (Ø der Range)') : null,
+            now.finder ? h('span', { class: 'small muted fables-apr' }, now.finder) : null,
           ),
         ),
         rewardsHero(view, slot.chainId),
@@ -5064,14 +5081,24 @@ export class AppUi {
    * The APR a position earns now and what that makes a day. Fables: what staked shares earn is settled off-chain (the
    * bot cannot measure it); the pool finder has it from DefiLlama (`finder`).
    */
-  private earningNow(slot: SlotStatus, view: PositionView): { apr?: number; perDayUsd?: number; finder?: boolean } {
+  private earningNow(slot: SlotStatus, view: PositionView): { apr?: number; perDayUsd?: number; finder?: string } {
     const current = view.apr?.current;
     if (!current) return {};
+    const perDay = (apr: number) => (current.valueUsd !== undefined ? (apr / 100 / 365) * current.valueUsd : undefined);
+    if (slotDex(slot.settings) === 'nest-cl' && current.earning === 'gebuehren') {
+      // Nest: the NEST are counted off-chain for the wallet; the finder has the pool's NEST APR from DefiLlama
+      const tokens = view.tokenAddresses?.slice(0, 2);
+      const nest = tokens && tokens.length === 2 ? nestPoolApr(this.hooks.poolFinder.state().pools, slot.chainId, tokens) : undefined;
+      if (nest !== undefined) {
+        const apr = (current.fees ?? 0) + nest;
+        return { apr, perDayUsd: perDay(apr), finder: `${view.rewardSymbol ?? 'NEST'} laut DefiLlama (Ø des Pools)` };
+      }
+    }
     const apr = earningApr(current, slotDex(slot.settings));
     if (apr !== undefined || current.earning !== 'aero') return { apr, perDayUsd: current.perDayUsd };
     const finder = this.fablesApr(slot, view);
     if (finder === undefined) return {};
-    return { apr: finder, perDayUsd: current.valueUsd !== undefined ? (finder / 100 / 365) * current.valueUsd : undefined, finder: true };
+    return { apr: finder, perDayUsd: perDay(finder), finder: 'FABLES laut DefiLlama (Ø der Range)' };
   }
 
   /** Fables: the APR of staked liquidity in range of the position's pool, from the pool finder (DefiLlama). */
@@ -7255,7 +7282,7 @@ function valueBlock(view: PositionView): HTMLElement {
  * Rewards (staked) or trading fees (unstaked) the position earned and has not paid out yet: their value in the
  * unit of the position, and the token amounts.
  */
-function openEarnings(view: PositionView): { label: string; value?: number; unit: string; detail: string } | undefined {
+function openEarnings(view: PositionView, withRewards = true): { label: string; value?: number; unit: string; detail: string } | undefined {
   if (view.empty && !view.staked && view.fees0 === 0 && view.fees1 === 0) return undefined;
   const usd = view.unit === 'USD' && view.usd0 !== undefined && view.usd1 !== undefined;
   const unit = usd ? 'USD' : view.token1;
@@ -7264,7 +7291,7 @@ function openEarnings(view: PositionView): { label: string; value?: number; unit
     const all = stakedRewards(view);
     if (all === undefined || view.earningsUnknown) return { label: `${symbol}-Rewards`, unit, detail: view.rewardsNote ?? 'gerade nicht lesbar' };
     const fees = view.farming && (view.fees0 > 0 || view.fees1 > 0) && usd ? view.fees0 * view.usd0! + view.fees1 * view.usd1! : 0;
-    const value = usd && view.rewardUsd !== undefined ? all * view.rewardUsd + fees : undefined;
+    const value = usd && view.rewardUsd !== undefined ? (withRewards ? all * view.rewardUsd : 0) + fees : undefined;
     const locked = lockedNote(view);
     const feeText = fees > 0 ? ` + ${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}` : '';
     // Fables: the FABLES of the whole wallet, settled hourly (an earlier settlement: the least it earned)
@@ -7282,15 +7309,22 @@ function openEarnings(view: PositionView): { label: string; value?: number; unit
     };
   }
   if (view.positionRewards) {
-    // Pharaoh: fees and the rewards the gauge pays the position, together (in dollars only)
+    // Pharaoh: fees and the rewards the gauge pays the position, together (in dollars only); Nest: the NEST of the
+    // whole wallet as Nest's server counts them
     const symbol = view.rewardSymbol ?? 'Rewards';
     const label = `Gebühren und ${symbol}-Rewards`;
-    if (view.earningsUnknown || view.rewards === undefined) return { label, unit, detail: 'gerade nicht lesbar' };
+    if (view.earningsUnknown || view.rewards === undefined) return { label, unit, detail: view.rewardsNote ?? 'gerade nicht lesbar' };
     const value =
       usd && view.rewardUsd !== undefined
-        ? view.fees0 * view.usd0! + view.fees1 * view.usd1! + view.rewards * view.rewardUsd
+        ? view.fees0 * view.usd0! + view.fees1 * view.usd1! + (withRewards ? view.rewards * view.rewardUsd : 0)
         : undefined;
-    return { label, value, unit: 'USD', detail: `${amount(view.rewards)} ${symbol} + ${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}` };
+    const wallet = view.rewardsAsOf !== undefined ? ` (ganze Wallet) · Stand ${time(view.rewardsAsOf)}` : '';
+    return {
+      label,
+      value,
+      unit: 'USD',
+      detail: `${amount(view.rewards)} ${symbol}${wallet} + ${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}`,
+    };
   }
   if (view.earningsUnknown) return { label: 'Gebühren', unit, detail: 'gerade nicht lesbar' };
   const value = usd ? view.fees0 * view.usd0! + view.fees1 * view.usd1! : view.fees0 * view.price + view.fees1;
@@ -7323,15 +7357,13 @@ function rewardsHero(view: PositionView, chainId?: string): HTMLElement | null {
 function openTotal(status: EngineStatus): HTMLElement | null {
   let sum = 0;
   let count = 0;
-  let fablesCounted = false;
+  let walletCounted = false;
   for (const slot of status.slots) {
     const view = slot.bot?.position;
-    // Fables: every staked position shows the FABLES of the whole wallet; counted once
-    if (view?.staked && view.rewardsAsOf !== undefined) {
-      if (fablesCounted) continue;
-      fablesCounted = true;
-    }
-    const open = view ? openEarnings(view) : undefined;
+    // Fables and Nest: every position shows the FABLES or NEST of the whole wallet; counted once (the fees of each)
+    const wallet = view?.rewardsAsOf !== undefined;
+    const open = view ? openEarnings(view, !wallet || !walletCounted) : undefined;
+    if (wallet) walletCounted = true;
     if (open?.value !== undefined && open.unit === 'USD') {
       sum += open.value;
       count++;
@@ -7371,8 +7403,8 @@ function walletHoldings(status: EngineStatus): {
   for (const slot of status.slots) {
     const view = slot.bot?.position;
     if (!view || !view.inWallet || (view.empty && !view.staked && view.fees0 === 0 && view.fees1 === 0)) continue;
-    // Fables: the FABLES of the whole wallet stand at every staked position; in the total once
-    const wallet = view.staked && view.rewardsAsOf !== undefined;
+    // Fables and Nest: the FABLES or NEST of the whole wallet stand at every position; in the total once
+    const wallet = view.rewardsAsOf !== undefined;
     rows.push({ slot, view, usd: positionWorthUsd(view, !wallet || !fablesCounted) });
     if (wallet) fablesCounted = true;
   }

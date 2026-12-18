@@ -66,6 +66,7 @@ export const API_HOSTS = new Set([
   'api-v3.raydium.io',
   'api.orca.so',
   'api.hyperliquid.xyz',
+  'app.usenest.xyz',
 ]);
 const YIELDS_URL = 'https://yields.llama.fi/pools';
 

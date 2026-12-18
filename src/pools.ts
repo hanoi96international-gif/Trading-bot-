@@ -393,6 +393,7 @@ const DEX_NAMES: Record<string, string> = {
   'project-x': 'Project X',
   'hyperswap-v3': 'HyperSwap V3',
   'ramses-cl-v2': 'Ramses V3',
+  'nest-cl': 'Nest CL',
 };
 
 /** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
@@ -413,6 +414,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'hyperswap-v3': 'hyperswap-v3',
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
+  'nest-cl': 'nest-cl',
   up: 'up',
   fables: 'fables',
 };
@@ -937,6 +939,15 @@ export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
  */
 export function fablesPoolApr(pools: readonly FinderPool[], chainId: string, tokens: readonly string[]): number | undefined {
   const same = pools.filter((pool) => pool.bot === 'fables' && pool.gauge?.farm === 'fables' && samePair(pool, chainId, tokens));
+  return same.length === 1 ? same[0]!.apyReward : undefined;
+}
+
+/**
+ * What liquidity of the Nest pool of a pair earns in NEST (percent a year, DefiLlama: the pool's NEST over its whole
+ * TVL, so a position in range earns more). Nest has one pool per pair; undefined without exactly one in the finder.
+ */
+export function nestPoolApr(pools: readonly FinderPool[], chainId: string, tokens: readonly string[]): number | undefined {
+  const same = pools.filter((pool) => pool.bot === 'nest-cl' && samePair(pool, chainId, tokens));
   return same.length === 1 ? same[0]!.apyReward : undefined;
 }
 

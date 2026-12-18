@@ -8,6 +8,7 @@ import {
   INTEGRAL_POSITION_MANAGER_ABI,
   INTEGRAL_QUOTER_ABI,
   INTEGRAL_ROUTER_ABI,
+  NEST_QUOTER_ABI,
   PHARAOH_POSITION_MANAGER_ABI,
   PHARAOH_ROUTER_ABI,
   PANCAKE_ROUTER_ABI,
@@ -21,6 +22,7 @@ import {
   AERO_ADAPTER,
   BLACKHOLE_ADAPTER,
   HYPERSWAP_V3_ADAPTER,
+  NEST_CL_ADAPTER,
   PROJECT_X_ADAPTER,
   CAMELOT_V3_ADAPTER,
   PANCAKE_V3_ADAPTER,
@@ -659,6 +661,82 @@ test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quo
   assert.equal(botDex({ project: 'thena-integral', chain: 'BSC', apyReward: null }), undefined);
   assert.equal(botDex({ project: 'blackhole-clmm', chain: 'Avalanche', poolMeta: 'CL - 200' }), 'blackhole-clmm');
   assert.equal(botDex({ project: 'blackhole-clmm', chain: 'Base' }), undefined, 'only on Avalanche');
+});
+
+test('Nest CL (HyperEVM): mint and swap of Algebra 1.x, pools of Algebra Integral, a quote with the price after', async () => {
+  assert.equal(dexAdapter('nest-cl'), NEST_CL_ADAPTER);
+  assert.ok(BOT_DEX_IDS.includes('nest-cl'));
+  assert.deepEqual(dexChainIds('nest-cl'), ['999']);
+  assert.ok(onePoolPerPair('nest-cl') && !keyedByTickSpacing('nest-cl') && !farmingDex('nest-cl'));
+  assert.equal(dexInfo('nest-cl').positionRewards, 'NEST');
+  assert.equal(dexInfo('nest-cl').walletRewards, true);
+  assert.equal(dexContracts('nest-cl', '999')?.rewardToken, '0x07c57E32a3C29D5659bda1d3EFC2E7BF004E3035');
+  assert.ok(!NEST_CL_ADAPTER.gauges && NEST_CL_ADAPTER.dynamicFee && NEST_CL_ADAPTER.onePoolPerPair && !NEST_CL_ADAPTER.positionRewards);
+  assert.deepEqual(await NEST_CL_ADAPTER.keys({} as never), [0]);
+  assert.equal(NEST_CL_ADAPTER.positionKey({} as never), 0);
+  assert.equal(keyLabel('nest-cl', 0), 'dyn. Gebühr');
+  assert.equal(await NEST_CL_ADAPTER.poolOf({ poolByPair: async (a: string, b: string) => (a === A && b === B ? ME : ZeroAddress) } as never, A, B, 0), getAddress(ME));
+  // the position manager and router of Algebra 1.x: no deployer (selectors of the deployed contracts)
+  const mint = new Interface(ALGEBRA_POSITION_MANAGER_ABI).parseTransaction({
+    data: NEST_CL_ADAPTER.mintData({
+      token0: A,
+      token1: B,
+      key: 0,
+      tickLower: -50,
+      tickUpper: 50,
+      amount0Desired: 5n,
+      amount1Desired: 6n,
+      amount0Min: 1n,
+      amount1Min: 2n,
+      recipient: ME,
+      deadline: 1234n,
+    }),
+  })!;
+  assert.equal(mint.selector, '0x9cc1a283');
+  const swap = new Interface(ALGEBRA_ROUTER_ABI).parseTransaction({
+    data: NEST_CL_ADAPTER.swapData({ tokenIn: A, tokenOut: B, key: 0, recipient: ME, deadline: 999n, amountIn: 10n, amountOutMinimum: 9n }),
+  })!;
+  assert.equal(swap.selector, '0xbc651188');
+  assert.equal(swap.args[0].amountOutMinimum, 9n);
+  // a fake Integral pool and Nest's QuoterV2 (a struct without deployer) behind a provider
+  const coder = AbiCoder.defaultAbiCoder();
+  const Q96 = 2n ** 96n;
+  const quoter = new Interface(NEST_QUOTER_ABI);
+  assert.equal(quoter.getFunction('quoteExactInputSingle')!.selector, '0x5e5e6e0f');
+  const provider = new PostRpcProvider(
+    'https://rpc.example',
+    async (_url, body) => {
+      const { id: requestId, params } = JSON.parse(body) as { id: number; params: { data: string }[] };
+      const data = params[0]!.data;
+      const selector = data.slice(0, 10);
+      let value: string;
+      if (selector === id('globalState()').slice(0, 10)) value = coder.encode(['uint160', 'int24', 'uint16', 'uint8', 'uint16', 'bool'], [Q96, 0, 1120, 213, 1000, true]);
+      else if (selector === id('fee()').slice(0, 10)) value = coder.encode(['uint16'], [1000]);
+      else if (selector === quoter.getFunction('quoteExactInputSingle')!.selector) {
+        const params = quoter.decodeFunctionData('quoteExactInputSingle', data)[0];
+        assert.equal(params.tokenIn, getAddress(A));
+        value = coder.encode(
+          ['uint256', 'uint256', 'uint160', 'uint32', 'uint256', 'uint16'],
+          [(params.amountIn * 97n) / 100n, params.amountIn, (Q96 * 98n) / 100n, 2, 90_000, 1000],
+        );
+      } else throw new Error(`unexpected call ${selector}`);
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, result: value }) };
+    },
+    999n,
+    { batchCalls: false },
+  );
+  try {
+    const pool = NEST_CL_ADAPTER.pool(A, provider);
+    assert.equal((await pool.slot0()).sqrtPriceX96, Q96);
+    assert.equal(await pool.fee(), 1000n, 'the plugin fee of the next swap, not the last one');
+    const quote = await NEST_CL_ADAPTER.quote(new Contract(B, NEST_QUOTER_ABI, provider), { pool: A, tokenIn: A, tokenOut: B, key: 0, amountIn: 10n ** 18n }, ME);
+    assert.equal(quote.amountOut, 97n * 10n ** 16n);
+    assert.equal(quote.sqrtPriceX96After, (Q96 * 98n) / 100n);
+  } finally {
+    provider.destroy();
+  }
+  // the finder: DefiLlama's project nest-cl on HyperEVM
+  assert.equal(botDex({ project: 'nest-cl', chain: 'Hyperliquid L1', poolMeta: '0.3%' }), 'nest-cl');
 });
 
 test('up. (Robinhood Chain): the first Slipstream of Aero, tick spacing as key, quoter with the tick spacing, UP from the gauge', async () => {

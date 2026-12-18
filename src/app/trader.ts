@@ -8,6 +8,7 @@ import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingD
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
+import { type ApiGet, notifyNest } from '../nest.ts';
 import { stakeData as chefStakeData } from '../masterchef.ts';
 import {
   FABLES_HOOK_ABI,
@@ -187,6 +188,8 @@ export interface PoolTarget {
 export interface TraderOptions {
   /** Key of a Uniswap V4 pool by its id, where the PositionManager does not know it (KyberSwap's pool details). */
   v4KeyLookup?: (chainId: string, poolId: string) => Promise<V4KeyParts | undefined>;
+  /** Nest: a new position is reported to Nest's server like its app does (the server counts the NEST from it). */
+  apiGet?: ApiGet;
 }
 
 export interface PoolInfo {
@@ -1362,6 +1365,7 @@ export class Trader {
       const ids = info.dex === 'fables' ? fablesDeposited(receipt.logs, info, plan, me) : mintedPositions(receipt.logs, contracts.positionManager, me);
       if (!ids.length) throw new TradeError('Die neue Position ist in der Transaktion nicht zu finden. Suche sie im Reiter unter „Positionen der Wallet suchen“.');
       const tokenId = ids[0]!;
+      if (dexInfo(info.dex).walletRewards && this.options.apiGet) void notifyNest(this.options.apiGet, 'add', receipt.hash, chainId);
       let staked = false;
       if (plan.stake && info.farm) {
         try {

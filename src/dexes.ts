@@ -30,7 +30,9 @@
 // contracts with a QuoterV2 and a voter whose gauges pay RAM to the positions (like Pharaoh's PHAR). Project X and
 // HyperSwap V3 (HyperEVM) are copies of Uniswap V3 with the first SwapRouter; their routers were found from the
 // senders of their pools' Swap events (both report their factory and WHYPE), neither has a quoter on the chain
-// (HyperSwap's app quotes through its own server), so quotes run the code of src/swap-quoter.ts (December 2026).
+// (HyperSwap's app quotes through its own server), so quotes run the code of src/swap-quoter.ts (December 2026). Nest CL
+// (HyperEVM) is a ve(3,3) DEX on Algebra Integral pools with the position manager and router of Algebra 1.x; all swap
+// fees of its pools with emissions go to the voters, NEST is paid for the whole wallet (src/nest.ts).
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 import { SWAP_QUOTER_ADDRESS } from './swap-quoter.ts';
@@ -51,6 +53,7 @@ export type DexId =
   | 'fluxion'
   | 'project-x'
   | 'hyperswap-v3'
+  | 'nest-cl'
   | 'fables';
 
 export const DEX_IDS: readonly DexId[] = [
@@ -69,6 +72,7 @@ export const DEX_IDS: readonly DexId[] = [
   'fluxion',
   'project-x',
   'hyperswap-v3',
+  'nest-cl',
   'fables',
 ];
 
@@ -132,6 +136,12 @@ export interface DexInfo {
    * it together with the fees.
    */
   positionRewards?: string;
+  /**
+   * Nest: the rewards (positionRewards) are paid for the whole wallet, not by the position: Nest's server counts what
+   * the wallet's positions earned while in range, its GaugeRewarder pays them against the server's signature
+   * (src/nest.ts). The bot claims them before a rebalance or compound like Aero's rewards.
+   */
+  walletRewards?: boolean;
   /** Symbol of the token the gauges pay to staked positions, when it is not AERO (up.: UP, Fables: FABLES). */
   gaugeReward?: string;
   /**
@@ -524,6 +534,26 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  'nest-cl': {
+    id: 'nest-cl',
+    name: 'Nest',
+    url: 'https://app.usenest.xyz',
+    gauges: false,
+    positionRewards: 'NEST',
+    walletRewards: true,
+    chains: {
+      // Nest CL: factory 0xF77B…b1F3 (pool deployer 0x6012…3Fec, one pool per pair), WNativeToken WHYPE, voter
+      // 0x566b…a901 (poolToGauge); the gauges hand their NEST to the GaugeRewarder, which pays the wallets against a
+      // signature of Nest's server (src/nest.ts). Position manager, SwapRouter and QuoterV2 from
+      // docs.usenest.xyz (7.4 Contracts), all three report the factory (checked on-chain 19.12.2026)
+      '999': {
+        positionManager: '0xEAF58788a405F3253814b4559391a22bE8616250',
+        swapRouter: '0xaA26B8e5Cadd04430c32787eCC3AA325e99681e9',
+        quoter: '0xBea20609A4772311c5b81F814Cd4f9ECaEF5DFAd',
+        rewardToken: '0x07c57E32a3C29D5659bda1d3EFC2E7BF004E3035', // NEST
+      },
+    },
+  },
   'blackhole-clmm': {
     id: 'blackhole-clmm',
     name: 'Blackhole',
@@ -564,7 +594,7 @@ export const DEXES: Record<DexId, DexInfo> = {
 
 /** Algebra DEXes: one pool per pair (no fee tier or tick spacing), its fee changes with the volatility. */
 export function onePoolPerPair(id: DexId | undefined): boolean {
-  return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral';
+  return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral' || id === 'nest-cl';
 }
 
 /** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh, Ramses, Blackhole), not by fee tier. */

@@ -15,6 +15,7 @@ import {
   INTEGRAL_POOL_ABI,
   INTEGRAL_POSITION_MANAGER_ABI,
   INTEGRAL_QUOTER_ABI,
+  NEST_QUOTER_ABI,
   INTEGRAL_ROUTER_ABI,
   PANCAKE_FEE_TIERS,
   PANCAKE_ROUTER_ABI,
@@ -779,6 +780,25 @@ export const BLACKHOLE_ADAPTER: DexAdapter = algebraIntegralAdapter('blackhole-c
  */
 export const THENA_ADAPTER: DexAdapter = algebraIntegralAdapter('thena-integral', 'Thena', { deployers: {}, defaultPools: true });
 
+/**
+ * Nest CL (HyperEVM): position manager and router of Algebra 1.x (no deployer), pools of Algebra Integral (fee() is the
+ * plugin's dynamic fee; at the pools with emissions the community fee is 1000, so all swap fees go to the voters), its
+ * QuoterV2 gives the price after the swap. No gauges or farms for the positions: NEST is paid for the whole wallet by
+ * Nest's GaugeRewarder (src/nest.ts).
+ */
+export const NEST_CL_ADAPTER: DexAdapter = {
+  ...algebraAdapter('nest-cl', 'Nest'),
+  quoterAbi: NEST_QUOTER_ABI,
+  pool: integralPool,
+  quote: async (quoter, input, from) => {
+    const result = await quoter.quoteExactInputSingle.staticCall(
+      { tokenIn: input.tokenIn, tokenOut: input.tokenOut, amountIn: input.amountIn, limitSqrtPrice: 0n },
+      { from },
+    );
+    return { amountOut: result.amountOut as bigint, sqrtPriceX96After: result.sqrtPriceX96After as bigint };
+  },
+};
+
 function v4Only(what: string): never {
   throw new Error(`Uniswap V4: ${what} läuft über src/uniswap-v4.ts, nicht über den V3-Adapter.`);
 }
@@ -849,6 +869,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return BLACKHOLE_ADAPTER;
     case 'thena-integral':
       return THENA_ADAPTER;
+    case 'nest-cl':
+      return NEST_CL_ADAPTER;
     default:
       throw new Error(`Unbekannter DEX ${String(id)}`);
   }
