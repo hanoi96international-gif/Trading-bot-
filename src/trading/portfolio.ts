@@ -1,16 +1,20 @@
 // The portfolio trader (bot kind "portfolio"): holds the large coins while their trend points up and sells them when
-// it turns, across the app's chains. One rule, measured on real daily candles of Hyperliquid (December 2026, 33
-// coins, 0,3 % costs per swap): each coin gets an equal share of the capital; of that share it holds as much as the
-// number of its moving averages (50, 100 and 200 days) the close lies above, so 0, 1/3, 2/3 or all of it. The average
-// of three lengths, not the best one: choosing the best length afterwards looked better on the past and worse after
-// it (a walk-forward choice of the length lost against the fixed average). On BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE,
-// UNI and PAXG from June 2021 on: +64 % at most 46 % below its peak (calm risk, volatility capped at 50 % a year:
-// +62 %, at most 30 % below), holding the same coins +15 % at most 79 % below; from 2023 on the rule +120 % (calm
-// +88 %), holding +185 % (at most 56 % below); from 2025 on the rule +8 %, holding -44 %. It does not beat holding
-// in a strong rise; it cuts the falls. The library of the learning trader (344 entries, chosen per coin) lost on 29
-// of 33 coins over the same candles.
+// it turns, across the app's chains. One rule, measured on real daily candles of Hyperliquid (December 2026, 0,3 %
+// costs per swap): of its slot each coin holds as much as the number of its moving averages (50, 100 and 200 days)
+// the close lies above, so 0, 1/3, 2/3 or all of it. The average of three lengths, not the best one: choosing the
+// best length afterwards looked better on the past and worse after it. The slots follow the coins' calm (since 1.29.0):
+// in proportion to 1/volatility of 60 days, at most twice the equal share, so gold or Bitcoin hold more than a coin
+// that swings three times as hard; on 8, 9 and 16 coins and in each part of the years this gained a few points and
+// cut the falls (9 coins from June 2021, calm risk: +73 % at most 28 % below instead of +71 % and 31 %; 16 coins +62 %
+// instead of +55 %). On BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI and PAXG from June 2021 on the review gives +77 %
+// at most 28 % below (calm, volatility capped at 50 % a year; normal +74 % at most 43 % below), holding the same
+// coins +16 % at most 79 % below; from 2023 on +106 % (holding +195 %), from 2025 on +12 % (holding -40 %). It does
+// not beat holding in a strong rise; it cuts the falls. Fibonacci, RSI, MACD and ADX on top of it did not hold up
+// (src/trading/analysis.ts, PORTFOLIO_TOOLS): they inform. The learning trader's library (344 entries, chosen per
+// coin) lost on 29 of 33 coins over the same candles.
 // Pure: no network; src/app/bot-runner.ts reads the candles and trades.
-import { sma } from './indicators.ts';
+import { type CoinAnalysis, type DailyRow, analyseCoin, fibSwing, highsLows } from './analysis.ts';
+import { adx, macd, rsi, sma } from './indicators.ts';
 
 /** Where a coin is bought: the token on a chain ("weth": the chain's wrapped gas coin, as the price oracle names it). */
 export interface CoinVenue {
@@ -131,8 +135,16 @@ export function isWrappedGas(venue: CoinVenue): boolean {
 export const TREND_DAYS: readonly number[] = [50, 100, 200];
 /** A coin needs this many daily closes before it counts (the shortest average and some more). */
 export const MIN_DAYS = 101;
-/** Days of the volatility (annualised spread of the daily log returns). */
+/** Days of the volatility (annualised spread of the daily log returns) for the calm risk. */
 export const VOL_DAYS = 30;
+/** Version of the rule: a bot whose book was worked out with an older one reviews and signals again. */
+export const PORTFOLIO_RULE = 2;
+/** Days of the volatility that sets a coin's slot (calmer coins get more of the capital). */
+export const SLOT_VOL_DAYS = 60;
+/** No slot is larger than this many equal shares (gold, the calmest coin, would else take a third of everything). */
+export const SLOT_CAP = 2;
+/** A coin counts as swinging at least this much for its slot (a stablecoin-like series would else take it all). */
+const MIN_SLOT_VOL = 0.05;
 /** Calm risk: a coin's position is cut so its volatility counts as at most this (50 % a year). */
 export const CALM_VOL_TARGET = 0.5;
 /** A coin's holding changes only once its target is this share of its slot away from what it holds. */
@@ -162,23 +174,60 @@ export interface CoinSignal {
   of: number;
   /** Annualised volatility of the last 30 days. */
   vol?: number;
+  /** Annualised volatility of the last 60 days (it sets the slot). */
+  vol60?: number;
   /** Change over 30 days. */
   change30?: number;
-  /** Share of the capital the bot wants in this coin (0 … 1/number of coins). */
+  /** The coin's slot: the share of the capital it holds in a full uptrend (calmer coins more, at most twice the equal share). */
+  slot?: number;
+  /** Share of the capital the bot wants in this coin (0 … its slot). */
   weight: number;
+  /** Fibonacci levels, support and resistance, RSI, MACD, ADX and Bollinger after the close (they inform, the trend decides). */
+  analysis?: CoinAnalysis;
 }
 
-function annualVol(closes: ArrayLike<number>, i: number): number | undefined {
-  if (i < VOL_DAYS) return undefined;
+function annualVol(closes: ArrayLike<number>, i: number, days = VOL_DAYS): number | undefined {
+  if (i < days) return undefined;
   let s1 = 0;
   let s2 = 0;
-  for (let k = i - VOL_DAYS + 1; k <= i; k++) {
+  for (let k = i - days + 1; k <= i; k++) {
     const r = Math.log(closes[k]! / closes[k - 1]!);
     s1 += r;
     s2 += r * r;
   }
-  const variance = Math.max(0, s2 / VOL_DAYS - (s1 / VOL_DAYS) ** 2);
+  const variance = Math.max(0, s2 / days - (s1 / days) ** 2);
   return Math.sqrt(variance * 365);
+}
+
+/**
+ * The coins' slots from their 60-day volatility: each coin with a signal gets a part of (coins with a signal / all
+ * coins) in proportion to 1/volatility, so a calm coin (gold) holds more than a wild one; no slot is more than twice
+ * the equal share (what is over goes to the others in proportion). Coins without a signal yet (too young) keep their
+ * equal share free. A coin without a volatility counts as swinging like the average of the others.
+ */
+export function portfolioSlots(vols: ReadonlyMap<string, number | undefined>, all: number): Map<string, number> {
+  const slots = new Map<string, number>();
+  if (!vols.size || !(all > 0)) return slots;
+  const known = [...vols.values()].filter((vol): vol is number => vol !== undefined && Number.isFinite(vol));
+  const fallback = known.length ? known.reduce((sum, vol) => sum + vol, 0) / known.length : 1;
+  const inverse = new Map([...vols].map(([coin, vol]) => [coin, 1 / Math.max(MIN_SLOT_VOL, vol !== undefined && Number.isFinite(vol) ? vol : fallback)]));
+  const sum = [...inverse.values()].reduce((total, value) => total + value, 0);
+  const share = 1 / all;
+  for (const [coin, value] of inverse) slots.set(coin, (value / sum) * (vols.size * share));
+  const cap = SLOT_CAP * share;
+  for (let round = 0; round < 20; round++) {
+    let excess = 0;
+    let room = 0;
+    for (const [coin, slot] of slots) {
+      if (slot > cap) {
+        excess += slot - cap;
+        slots.set(coin, cap);
+      } else if (slot < cap) room += slot;
+    }
+    if (excess < 1e-12 || room <= 0) break;
+    for (const [coin, slot] of slots) if (slot < cap) slots.set(coin, slot + (excess * slot) / room);
+  }
+  return slots;
 }
 
 /** The share of one coin from its trend (and its volatility with the calm risk). */
@@ -192,11 +241,25 @@ export function weightOf(up: number, of: number, vol: number | undefined, share:
 /** Averages of a series, computed once (the review walks over all days). */
 class Series {
   readonly averages: Float64Array[];
-  constructor(readonly closes: Float64Array) {
-    this.averages = TREND_DAYS.map((n) => sma(closes, n));
+  readonly closes: Float64Array;
+  readonly high: Float64Array;
+  readonly low: Float64Array;
+  private readonly memo = new Map<string, Float64Array>();
+  private times?: number[];
+  constructor(readonly rows: readonly DailyRow[]) {
+    const { high, low, close } = highsLows(rows);
+    this.closes = close;
+    this.high = high;
+    this.low = low;
+    this.averages = TREND_DAYS.map((n) => sma(close, n));
   }
-  /** Signal at day `i` (its close): undefined while too young. */
-  signal(i: number, share: number, risk: PortfolioRisk): { up: number; of: number; vol?: number; weight: number } | undefined {
+  private series(key: string, make: () => Float64Array): Float64Array {
+    let out = this.memo.get(key);
+    if (!out) this.memo.set(key, (out = make()));
+    return out;
+  }
+  /** Trend and volatility at day `i` (its close), with a tool on top (the review's comparison): undefined while too young. */
+  trend(i: number, tool?: PortfolioTool): Trend | undefined {
     if (i + 1 < MIN_DAYS) return undefined;
     let up = 0;
     let of = 0;
@@ -207,29 +270,95 @@ class Series {
       if (this.closes[i]! > value) up++;
     }
     if (!of) return undefined;
-    const vol = annualVol(this.closes, i);
-    return { up, of, vol, weight: weightOf(up, of, vol, share, risk) };
+    let factor = 1;
+    const close = this.closes[i]!;
+    if (tool === 'fibonacci') {
+      const swing = fibSwing((this.times ??= this.rows.map((row) => row[0])), this.high, this.low, close, i);
+      if (swing) {
+        of++;
+        // held above the 61,8 % pullback of a rise, or won back 38,2 % of a fall
+        if ((close - swing.low) / (swing.high - swing.low) > 1 - FIB_HOLD) up++;
+      }
+    } else if (tool === 'rsi' || tool === 'overbought') {
+      const value = this.series('rsi14', () => rsi(this.closes, 14))[i]!;
+      if (Number.isFinite(value)) {
+        if (tool === 'rsi') {
+          of++;
+          if (value > 50) up++;
+        } else if (value > 80) factor = 0.5;
+      }
+    } else if (tool === 'macd') {
+      const m = this.series('macd', () => macd(this.closes, 12, 26, 9).hist)[i]!;
+      if (Number.isFinite(m)) {
+        of++;
+        if (m > 0) up++;
+      }
+    } else if (tool === 'adx') {
+      const value = this.series('adx', () => adx(this.high, this.low, this.closes, 14).adx)[i]!;
+      if (Number.isFinite(value) && value < 20) factor = 0.5;
+    }
+    return { up, of, factor, vol: annualVol(this.closes, i), vol60: annualVol(this.closes, i, SLOT_VOL_DAYS) };
   }
 }
 
-/** Daily closes of a coin, oldest first ([open time, close]). */
-export type DailyCloses = readonly (readonly [number, number])[];
+/** The Fibonacci tool counts a coin as up while it holds above this retracement of its 200-day rise (61,8 %). */
+const FIB_HOLD = 0.618;
+
+/**
+ * Chart tools the review puts on top of the rule, one at a time, to show what each would have changed on the bot's
+ * coins. Measured on real daily candles (June 2021 to December 2026, 8, 9 and 16 coins), none made the rule better
+ * in a way that held: Fibonacci and MACD helped some sets of coins and cost others up to 11 points, RSI above 50
+ * helped with the calm risk and cost with the normal one, trimming an overbought coin cost 15 to 20 points, the ADX
+ * filter cut the falls a little and the gains more. So they do not decide; the card shows them as analysis.
+ */
+export type PortfolioTool = 'fibonacci' | 'rsi' | 'macd' | 'adx' | 'overbought';
+
+export const PORTFOLIO_TOOLS: Record<PortfolioTool, { name: string; text: string }> = {
+  fibonacci: { name: 'Fibonacci', text: 'vierte Stimme: Kurs über dem 61,8-%-Rücksetzer des Anstiegs der 200 Tage (bzw. 38,2 % eines Falls aufgeholt)' },
+  rsi: { name: 'RSI', text: 'vierte Stimme: RSI (14) über 50' },
+  macd: { name: 'MACD', text: 'vierte Stimme: MACD über seiner Signallinie' },
+  adx: { name: 'ADX', text: 'halber Anteil, solange der ADX (14) unter 20 liegt (kein klarer Trend)' },
+  overbought: { name: 'Überkauft abbauen', text: 'halber Anteil, solange der RSI (14) über 80 liegt' },
+};
+
+interface Trend {
+  up: number;
+  of: number;
+  /** Multiplies the weight (a tool that halves it). */
+  factor?: number;
+  vol?: number;
+  vol60?: number;
+}
+
+/** Slots and weights of the coins with a trend at one day. */
+function weigh<K>(trends: ReadonlyMap<K, Trend>, all: number, risk: PortfolioRisk): Map<K, { slot: number; weight: number }> {
+  const slots = portfolioSlots(new Map([...trends].map(([key, trend]) => [String(key), trend.vol60])), all);
+  const out = new Map<K, { slot: number; weight: number }>();
+  for (const [key, trend] of trends) {
+    const slot = slots.get(String(key)) ?? 0;
+    out.set(key, { slot, weight: weightOf(trend.up, trend.of, trend.vol, slot, risk) * (trend.factor ?? 1) });
+  }
+  return out;
+}
+
+/** Daily candles of a coin, oldest first ([open time, close, high, low]; high and low where the source gave them). */
+export type DailyCloses = readonly DailyRow[];
 
 /** The signals after the newest close of each coin (coins with too few days get none). */
 export function portfolioSignals(closes: ReadonlyMap<string, DailyCloses>, coins: readonly string[], risk: PortfolioRisk): CoinSignal[] {
-  const share = coins.length ? 1 / coins.length : 0;
-  const out: CoinSignal[] = [];
+  const trends = new Map<string, Trend & { t: number; close: number; change30?: number; analysis?: CoinAnalysis }>();
   for (const coin of coins) {
     const rows = closes.get(coin);
     if (!rows || rows.length < MIN_DAYS) continue;
-    const series = new Series(Float64Array.from(rows, (row) => row[1]));
+    const series = new Series(rows);
     const i = rows.length - 1;
-    const signal = series.signal(i, share, risk);
-    if (!signal) continue;
+    const trend = series.trend(i);
+    if (!trend) continue;
     const change30 = i >= 30 ? rows[i]![1] / rows[i - 30]![1] - 1 : undefined;
-    out.push({ coin, t: rows[i]![0], close: rows[i]![1], ...signal, change30 });
+    trends.set(coin, { ...trend, t: rows[i]![0], close: rows[i]![1], change30, analysis: analyseCoin(rows) });
   }
-  return out;
+  const weights = weigh(trends, coins.length, risk);
+  return [...trends].map(([coin, { factor: _factor, ...trend }]): CoinSignal => ({ coin, ...trend, ...weights.get(coin)! }));
 }
 
 /** A change of one coin's holding that the rule wants. */
@@ -245,7 +374,7 @@ export interface PortfolioMove {
 
 /**
  * What to buy and sell now: each coin's target (weight × capital) against what it holds. A coin changes only once
- * the gap is a quarter of its slot (fewer swaps for the same result), and never for less than `minUsd`; a coin whose
+ * the gap is a quarter of an equal share (fewer swaps for the same result), and never for less than `minUsd`; a coin whose
  * target is 0 is sold whole. Sells come first (their money pays the buys).
  */
 export function portfolioMoves(args: {
@@ -278,9 +407,12 @@ export function portfolioMoves(args: {
       continue;
     }
     const gap = target - value;
+    // the band is a quarter of the equal share (as measured), whatever the coin's own slot
     if (Math.abs(gap) < Math.max(minUsd, REBALANCE_BAND * slot)) continue;
-    if (gap > 0) buys.push({ coin, action: 'buy', usd: gap, share: 0, why: `${trend}: Ziel ${Math.round((target / Math.max(slot, 1e-9)) * 100)} % des Anteils` });
-    else sells.push({ coin, action: 'sell', usd: -gap, share: value > 0 ? Math.min(1, -gap / value) : 0, why: `${trend}: Ziel ${Math.round((target / Math.max(slot, 1e-9)) * 100)} % des Anteils` });
+    const own = (signal?.slot ?? share) * equityUsd;
+    const why = `${trend}: Ziel ${Math.round((target / Math.max(own, 1e-9)) * 100)} % seines Anteils`;
+    if (gap > 0) buys.push({ coin, action: 'buy', usd: gap, share: 0, why });
+    else sells.push({ coin, action: 'sell', usd: -gap, share: value > 0 ? Math.min(1, -gap / value) : 0, why });
   }
   sells.sort((a, b) => b.usd - a.usd);
   buys.sort((a, b) => b.usd - a.usd);
@@ -307,30 +439,20 @@ export interface PortfolioReview {
   coins: number;
   /** Equity of the rule over time ([time, equity]), thinned. */
   curve: [number, number][];
+  /** The rule with each chart tool on top (one at a time), over the same days and costs. */
+  tools?: { tool: PortfolioTool; total: number; maxDrawdown: number; trades: number }[];
 }
 
-/**
- * The rule over the past, as the bot would have traded it: each day's weights from the closes up to the day before,
- * swaps at the day's open (close of the day before) with the costs per side, the band as live. `startAt`: first day
- * of the review (the averages need the days before it).
- */
-export function reviewPortfolio(closes: ReadonlyMap<string, DailyCloses>, coins: readonly string[], risk: PortfolioRisk, costPerSide = PORTFOLIO_COST_PER_SIDE, startAt?: number, curvePoints = 120): PortfolioReview | undefined {
-  const share = coins.length ? 1 / coins.length : 0;
-  const data = coins
-    .map((coin) => {
-      const rows = closes.get(coin) ?? [];
-      const index = new Map<number, number>();
-      rows.forEach((row, i) => index.set(row[0], i));
-      return { coin, rows, index, series: new Series(Float64Array.from(rows, (row) => row[1])) };
-    })
-    .filter((entry) => entry.rows.length >= MIN_DAYS);
-  if (!data.length) return undefined;
-  const days = [...new Set(data.flatMap((entry) => entry.rows.map((row) => row[0])))].sort((a, b) => a - b);
-  // the review starts once the first coin has its averages (or at `startAt`)
-  const firstReady = Math.min(...data.map((entry) => entry.rows[MIN_DAYS - 1]![0]));
-  const start = Math.max(firstReady, startAt ?? 0);
-  const timeline = days.filter((t) => t > start);
-  if (timeline.length < 30) return undefined;
+interface ReviewCoin {
+  coin: string;
+  rows: DailyCloses;
+  index: Map<number, number>;
+  series: Series;
+}
+
+/** The rule (with a tool on top, for the comparison) over the days of `timeline`. */
+function runRule(data: readonly ReviewCoin[], timeline: readonly number[], all: number, risk: PortfolioRisk, costPerSide: number, tool?: PortfolioTool): { curve: [number, number][]; maxDrawdown: number; trades: number; exposure: number } {
+  const share = all ? 1 / all : 0;
   const held = new Map<string, number>();
   let equity = 1;
   let peak = 1;
@@ -338,23 +460,20 @@ export function reviewPortfolio(closes: ReadonlyMap<string, DailyCloses>, coins:
   let trades = 0;
   let exposureSum = 0;
   const curve: [number, number][] = [];
-  const years = new Map<number, [number, number]>();
-  // holding: equal dollars in each coin that has a price at the start, coins that start later join with equal money
-  const holdStart = new Map<string, number>();
-  let holdValue = 1;
-  let holdPeak = 1;
-  let holdDrawdown = 0;
   for (const t of timeline) {
     const want = new Map<string, number>();
+    const trends = new Map<string, Trend>();
     for (const entry of data) {
       const i = entry.index.get(t);
       if (i === undefined || i < 1) continue;
-      const signal = entry.series.signal(i - 1, share, risk);
-      if (!signal) continue;
-      let weight = signal.weight;
-      const old = held.get(entry.coin) ?? 0;
+      const trend = entry.series.trend(i - 1, tool);
+      if (trend) trends.set(entry.coin, trend);
+    }
+    for (const [coin, { weight: target }] of weigh(trends, all, risk)) {
+      let weight = target;
+      const old = held.get(coin) ?? 0;
       if (weight > 0 && old > 0 && Math.abs(weight - old) < REBALANCE_BAND * share) weight = old;
-      if (weight > 0) want.set(entry.coin, weight);
+      if (weight > 0) want.set(coin, weight);
     }
     let turnover = 0;
     for (const coin of new Set([...held.keys(), ...want.keys()])) {
@@ -367,47 +486,107 @@ export function reviewPortfolio(closes: ReadonlyMap<string, DailyCloses>, coins:
     for (const [coin, weight] of want) held.set(coin, weight);
     let ret = 0;
     let invested = 0;
+    for (const entry of data) {
+      const i = entry.index.get(t);
+      if (i === undefined || i < 1) continue;
+      const weight = held.get(entry.coin) ?? 0;
+      ret += weight * (entry.rows[i]![1] / entry.rows[i - 1]![1] - 1);
+      invested += weight;
+    }
+    equity *= 1 + ret;
+    exposureSum += invested;
+    // the holdings drift with their prices until the band says otherwise (as in the wallet)
+    for (const entry of data) {
+      const i = entry.index.get(t);
+      const weight = held.get(entry.coin);
+      if (i === undefined || i < 1 || weight === undefined) continue;
+      held.set(entry.coin, (weight * (entry.rows[i]![1] / entry.rows[i - 1]![1])) / (1 + ret));
+    }
+    peak = Math.max(peak, equity);
+    maxDrawdown = Math.max(maxDrawdown, 1 - equity / peak);
+    curve.push([t, equity]);
+  }
+  return { curve, maxDrawdown, trades, exposure: timeline.length ? exposureSum / timeline.length : 0 };
+}
+
+/**
+ * The rule over the past, as the bot would have traded it: each day's weights from the closes up to the day before,
+ * swaps at the day's open (close of the day before) with the costs per side, the band as live, the holdings drifting
+ * with their prices. `startAt`: first day of the review (the averages need the days before it). With `tools`, each
+ * chart tool on top of the rule as well (PORTFOLIO_TOOLS), for the comparison on the card.
+ */
+export function reviewPortfolio(
+  closes: ReadonlyMap<string, DailyCloses>,
+  coins: readonly string[],
+  risk: PortfolioRisk,
+  costPerSide = PORTFOLIO_COST_PER_SIDE,
+  startAt?: number,
+  curvePoints = 120,
+  tools: readonly PortfolioTool[] = [],
+): PortfolioReview | undefined {
+  const data: ReviewCoin[] = coins
+    .map((coin) => {
+      const rows = closes.get(coin) ?? [];
+      const index = new Map<number, number>();
+      rows.forEach((row, i) => index.set(row[0], i));
+      return { coin, rows, index, series: new Series(rows) };
+    })
+    .filter((entry) => entry.rows.length >= MIN_DAYS);
+  if (!data.length) return undefined;
+  const days = [...new Set(data.flatMap((entry) => entry.rows.map((row) => row[0])))].sort((a, b) => a - b);
+  // the review starts once the first coin has its averages (or at `startAt`)
+  const firstReady = Math.min(...data.map((entry) => entry.rows[MIN_DAYS - 1]![0]));
+  const start = Math.max(firstReady, startAt ?? 0);
+  const timeline = days.filter((t) => t > start);
+  if (timeline.length < 30) return undefined;
+  const rule = runRule(data, timeline, coins.length, risk, costPerSide);
+  // holding: equal dollars in each coin that has a price at the start, coins that start later join with equal money
+  let holdValue = 1;
+  let holdPeak = 1;
+  let holdDrawdown = 0;
+  for (const t of timeline) {
     let holdRet = 0;
     let holdCount = 0;
     for (const entry of data) {
       const i = entry.index.get(t);
       if (i === undefined || i < 1) continue;
-      const r = entry.rows[i]![1] / entry.rows[i - 1]![1] - 1;
-      const weight = held.get(entry.coin) ?? 0;
-      ret += weight * r;
-      invested += weight;
-      if (!holdStart.has(entry.coin)) holdStart.set(entry.coin, t);
-      holdRet += r;
+      holdRet += entry.rows[i]![1] / entry.rows[i - 1]![1] - 1;
       holdCount++;
     }
-    equity *= 1 + ret;
-    exposureSum += invested;
     holdValue *= 1 + (holdCount ? holdRet / holdCount : 0);
-    peak = Math.max(peak, equity);
-    maxDrawdown = Math.max(maxDrawdown, 1 - equity / peak);
     holdPeak = Math.max(holdPeak, holdValue);
     holdDrawdown = Math.max(holdDrawdown, 1 - holdValue / holdPeak);
+  }
+  const years = new Map<number, [number, number]>();
+  let before = 1;
+  for (const [t, equity] of rule.curve) {
     const year = new Date(t).getUTCFullYear();
     const span = years.get(year);
     if (span) span[1] = equity;
-    else years.set(year, [curve.length ? curve[curve.length - 1]![1] : 1, equity]);
-    curve.push([t, equity]);
+    else years.set(year, [before, equity]);
+    before = equity;
   }
-  const step = Math.max(1, Math.ceil(curve.length / curvePoints));
-  const thin = curve.filter((_, i) => i % step === 0 || i === curve.length - 1).map(([t, value]): [number, number] => [t, round(value)]);
+  const equity = rule.curve[rule.curve.length - 1]![1];
+  const step = Math.max(1, Math.ceil(rule.curve.length / curvePoints));
+  const thin = rule.curve.filter((_, i) => i % step === 0 || i === rule.curve.length - 1).map(([t, value]): [number, number] => [t, round(value)]);
+  const compared = tools.map((tool) => {
+    const run = runRule(data, timeline, coins.length, risk, costPerSide, tool);
+    return { tool, total: round(run.curve[run.curve.length - 1]![1] - 1), maxDrawdown: round(run.maxDrawdown), trades: run.trades };
+  });
   return {
     from: timeline[0]!,
     to: timeline[timeline.length - 1]!,
     days: timeline.length,
     total: round(equity - 1),
     hold: round(holdValue - 1),
-    maxDrawdown: round(maxDrawdown),
+    maxDrawdown: round(rule.maxDrawdown),
     holdDrawdown: round(holdDrawdown),
     years: [...years].map(([year, [from, to]]): [number, number] => [year, round(to / from - 1)]),
-    trades,
-    exposure: round(exposureSum / timeline.length),
+    trades: rule.trades,
+    exposure: round(rule.exposure),
     coins: data.length,
     curve: thin,
+    ...(compared.length ? { tools: compared } : {}),
   };
 }
 

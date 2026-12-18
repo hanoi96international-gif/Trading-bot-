@@ -29,7 +29,69 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 nachmittags, released ist 1.28.1)
+## Stand und offene Punkte (18.12.2026 abends, released ist 1.28.1, 1.29.0 halb fertig auf dem Branch)
+
+### 1.29.0 in Arbeit (NICHT released, WIP-Commit auf `claude/optimistic-mayer-9eitxy`, main = 1.28.1)
+
+Aufträge: „Weiter mit Verbesserungen. Insbesondere mit dem automatischen trading bot“ (= Portfolio-Trader), dann
+mitten in der Arbeit: „Baue Fibonacci etc bei der Analyse ein“, dann „Übergabe sofort alles sichern“.
+
+**Messung** (Hyperliquid-Tageskerzen von 20 Coins, 0,3 % je Tausch, drei Coin-Gruppen: Standard 9, ohne Gold 8,
+breit 16 mit SOL/XRP/DOGE/ADA/LTC/ARB/OP; Zeiträume 2021-06..2026-12, Bär 2021-06..2022-12, Bulle 2023..2024,
+2025..2026). Werkzeuge im Repo, **nicht committen beim Release** (vorher löschen): `scripts/tmp-hl-candles-fetch.mjs`
+(lädt `candles-1d.json`: `NODE_USE_ENV_PROXY=1 node scripts/tmp-hl-candles-fetch.mjs BTC ETH …`),
+`scripts/tmp-portfolio-research.ts` (Simulator mit Varianten als JSON, `npx tsx … <candles> '@varianten.json'
+default|nogold|broad`), `scripts/tmp-review-check.ts` (Rückblick der App mit allen Werkzeugen).
+- **Anteile nach Schwankung** (1/Volatilität 60 Tage, höchstens 2× gleicher Anteil, Rest anteilig verteilt): robust
+  besser. Simulator mit Drift, Ruhig: Standard +70,5 % (DD 30,8 %) → +72,9 % (28,4 %), ohne Gold 75,4 → 77,2 %,
+  breit 55,0 → 61,7 %; Normal: 65,3 % (DD 47 %) → 70,9 % (42,5 %). 30-Tage-Volatilität schlechter, 90 ≈ 60. Ohne
+  Deckel bekäme PAXG gut ein Drittel (deshalb 2×, vorab gewählt). **Eingebaut** (`portfolioSlots`, `SLOT_VOL_DAYS`,
+  `SLOT_CAP`, `CoinSignal.slot`/`vol60`).
+- **Zinsen auf freies Geld** (4 % im Jahr angenommen): größter Gewinn, rein additiv: Standard Ruhig +70,5 → +99 %,
+  DD 26,2 %, Sharpe 0,72. **Noch nicht gebaut** (Plan: freie Stablecoins in einen sicheren ERC-4626-Vault des
+  Vault-Finders parken wie `stepYield`/`yieldStep`, TVL groß, ≥ 14 Tage Daten, keine Sperrfrist; vor einem Kauf
+  abheben; Zinsen als Gewinn über `addPortfolioProfit`; Schalter im Formular, für alte Bots aus; Papier simuliert
+  Zinsen). Achtung: Der Zins-Optimierer-Bot würde dieselben Stablecoins parken.
+- **Fibonacci, RSI, MACD, ADX als Zusatz** (Auftrag „Fibonacci etc“): **keins hält über Gruppen, Zeiträume und beide
+  Risiken.** Rückblick der App ab 2021-06 (Regel → mit Werkzeug), Ruhig Standard/ohne Gold/breit: Regel 76,5/79,6/
+  63,4 %; Fibonacci-Stimme (Kurs über 61,8-%-Rücksetzer der 200 Tage) 80,2/86,1/51,0; RSI(14)>50 79,2/92,9/72,0;
+  MACD 66,7/65,9/65,5; ADX<20 halb 66,8/72,8/56,2; Überkauft (RSI>80 halb) 56,6/59,8/43,5. Normal: Regel 74,4/
+  76,1/54,0; Fibonacci 63,2/54,4/33,2; RSI 67,1/57,4/53,5. Auch Fibonacci-Veto (unter 61,8/78,6 % verkaufen) und
+  Fibonacci-Einstieg (erst nach 23,6 % Rücksetzer kaufen) neutral bis schlechter. RSI 10/21/28 und Schwelle 45/55
+  getestet: RSI hilft nur mit Ruhig. **Entscheidung:** Werkzeuge entscheiden nicht mit; die Karte zeigt sie als
+  Analyse, der Rückblick rechnet für die Coins des Bots aus, was jedes gebracht hätte. Dem Nutzer ehrlich sagen
+  (Zahlen oben); RSI-Stimme nur für „Ruhig“ wäre eine Option, wenn er es will (11 von 12 Feldern besser, mit Normal 9
+  von 12 schlechter).
+
+**Schon im Code (kompiliert, `tsc` grün):**
+- `src/trading/analysis.ts` (neu): `analyseCoin(rows)` → Fibonacci-Schwung der 200 Tage (`fibSwing`: Hoch/Tief mit
+  Datum, Aufwärts/Abwärts, Tiefe, Stufen 23,6/38,2/50/61,8/78,6 %), Unterstützung/Widerstand (nächste Stufe bzw.
+  50/100/200-Tage-Schnitt), RSI(14), MACD(12,26,9), ADX(14), Bollinger(20,2); `analysisLines(a, money, date)` Klartext
+  je Werkzeug; `DailyRow` = `[t, close, high?, low?]`, `highsLows` nimmt den Schluss, wo Hoch/Tief fehlen.
+- `src/trading/portfolio.ts`: Slots nach Schwankung, `PORTFOLIO_RULE = 2`, `PortfolioTool`/`PORTFOLIO_TOOLS`,
+  `Series.trend(i, tool)`, `runRule` (Rückblick mit Drift der Bestände wie im Wallet), `reviewPortfolio(…, tools)` →
+  `review.tools`, `CoinSignal.analysis`, Text „Ziel x % seines Anteils“ (Band bleibt ¼ des gleichen Anteils, wie
+  gemessen), Kopfkommentar mit neuen Zahlen.
+
+**Offen (in dieser Reihenfolge):**
+1. `bot-runner.ts`: Tageskerzen mit Hoch/Tief speichern (`portfolioDay`: `[t, c, h, l]` aus
+   `parseHyperliquidCandles`, Speicher `candlesKey` mit 4 Werten, `storedCloses` liest Index 2/3, `merged` als Map
+   der Zeilen); in `stepPortfolio` `book.rule !== PORTFOLIO_RULE` → `signals`/`review` weg, `nextAt` undefined, Notiz
+   „Neue Regel …“, `book.rule` setzen (Feld in `PortfolioBook`, `src/bots.ts`); `reviewPortfolio(closes, coins, risk,
+   PORTFOLIO_COST_PER_SIDE, undefined, 120, Object.keys(PORTFOLIO_TOOLS))`; Protokolltext des Rückblicks mit
+   Werkzeugen. Rückblick mit Werkzeugen dauert am Rechner 100–400 ms (6 Läufe).
+2. Oberfläche `src/app/portfolio-ui.ts`: je Coin `<details>` „Analyse“ (`analysisLines`), Anteil je Coin aus
+   `signal.slot` statt `1/coins.length` (Zeile „je Coin bis …“), im Rückblick Tabelle „Zusatz-Werkzeuge (entscheiden
+   nicht mit)“ aus `review.tools`, „Ehrlich gesagt“ ergänzen; Texte in `src/bots.ts` (`BOT_GUIDES.portfolio`,
+   `botExplanation` „jeder Coin bekommt höchstens …“, Beispiel mit 1.000 $) und `bots-ui.ts` (Hinweis unter den Coins).
+3. Tests: `test/portfolio.test.ts` Test 1 schlägt fehl (erwartet Gewicht genau 0,5; jetzt Slot nach Schwankung) →
+   anpassen; neu: `portfolioSlots` (Deckel 2×, junge Coins behalten ihren Anteil), `analyseCoin`/`fibSwing`
+   (Aufwärts/Abwärts, Stufen, Unterstützung), Werkzeuge im Rückblick; `bot-runner.test.ts` (Regelversion, Kerzen mit
+   Hoch/Tief); App-Test Abschnitt Portfolio (Analyse aufklappen, Werkzeugtabelle).
+4. README (Portfolio-Trader: Anteile nach Schwankung, Analyse, Werkzeug-Messung), Übergabe, Release 1.29.0
+   (versionCode 55), tmp-Skripte vorher löschen.
+5. Danach: Zinsen auf freies Geld (siehe oben).
+
 
 ### 1.28.1 (released 18.12.2026 nachmittags, Branch `claude/optimistic-mayer-9eitxy`, versionCode 54)
 
