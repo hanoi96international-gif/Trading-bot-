@@ -495,7 +495,7 @@ export class VaultView {
           h(
             'div',
             { class: 'pool-venue small muted' },
-            inlineLogo(protocolLogoUrl(vault.project), 'dex'),
+            inlineLogo(protocolLogoUrl(vault.project), 'dex', vault.protocol),
             h('span', { class: 'pool-venue-text' }, `${vault.protocol} · ${vault.chain}`),
           ),
         ),

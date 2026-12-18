@@ -176,15 +176,26 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 
-function img(url: string, className: string, onMissing?: () => void): HTMLImageElement {
+function img(url: string, className: string, onMissing?: () => HTMLElement | void): HTMLImageElement {
   const element = h('img', { class: className, src: url, alt: '', 'aria-hidden': 'true' });
   element.decoding = 'async';
   if (isServiceLogo(url)) element.loading = 'lazy';
   element.addEventListener('error', () => {
-    element.remove();
-    onMissing?.();
+    // a stand-in (the name's letters) takes its place, else it goes
+    const stand = onMissing?.();
+    if (stand) element.replaceWith(stand);
+    else element.remove();
   });
   return element;
+}
+
+/** The letters of a name on its colour, in place of a missing logo ("Project X" → "PX", "Ramses V3" → "R"). */
+export function logoMark(name: string, kind?: string): HTMLElement {
+  const words = name.replace(/\b(V\d+|CLMM|CL|DEX|Integral|Finance|Exchange)\b/gi, ' ').trim().split(/[\s.\-_]+/).filter(Boolean);
+  const letters = (words.length > 1 ? words.slice(0, 2).map((word) => word.charAt(0)).join('') : (words[0] ?? name).slice(0, 2)).toUpperCase();
+  const mark = h('span', { class: `${kind ? `inline-logo ${kind}` : 'inline-logo'} logo-mark`, 'aria-hidden': 'true' }, letters);
+  mark.style.background = tokenColor(name);
+  return mark;
 }
 
 /** The round sign with the token's mark or first letter (also shown while its logo loads, and if it has none). */
@@ -255,8 +266,9 @@ export function pairSymbols(pair: string): string[] {
  * Small logo before a name (chain or DEX), nothing if there is none. `kind` "dex" draws it as a rounded square
  * (DEX logos are often square: a circle would cut their corners off).
  */
-export function inlineLogo(url: string | undefined, kind?: string): HTMLElement | null {
-  return url ? img(url, kind ? `inline-logo ${kind}` : 'inline-logo') : null;
+export function inlineLogo(url: string | undefined, kind?: string, name?: string): HTMLElement | null {
+  if (!url) return name ? logoMark(name, kind) : null;
+  return img(url, kind ? `inline-logo ${kind}` : 'inline-logo', name ? () => logoMark(name, kind) : undefined);
 }
 
 const TOKEN_MARKS: Record<string, string> = {

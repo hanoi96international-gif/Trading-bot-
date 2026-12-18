@@ -20,6 +20,7 @@ import {
   nativeOf,
   sameAddress,
 } from './relay.ts';
+import { readableAmounts } from './log-text.ts';
 import type { WalletHistory } from './wallet-history.ts';
 import { type WalletToken, formatAmount } from './wallet-home.ts';
 
@@ -697,7 +698,7 @@ export class BridgeView {
             'li',
             { class: `wallet-tx${tx.status === 'failed' ? ' failed' : ''}` },
             h('span', { class: 'tx-icon tx-bridge', 'aria-hidden': 'true' }, icon('bridge')),
-            h('span', { class: 'tx-main' }, h('strong', {}, tx.title), h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · '))),
+            h('span', { class: 'tx-main' }, h('strong', {}, readableAmounts(tx.title)), h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · '))),
             tx.status === 'pending' ? h('span', { class: 'badge warn' }, 'läuft') : tx.status === 'failed' ? h('span', { class: 'badge bad' }, 'fehlgeschlagen') : null,
             explorer
               ? h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Im Explorer öffnen', onclick: () => this.hooks.openUrl(`${explorer}/tx/${tx.hash}`) }, icon('external'))

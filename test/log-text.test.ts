@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { logParts, shortHex } from '../src/app/log-text.ts';
+import { logParts, readableAmounts, shortHex } from '../src/app/log-text.ts';
 
 const HASH = '0x877415ea61cb9bde002f113539052da74fd7804edf8622715794a3f548953c01';
 const ADDRESS = '0x84eA74d481Ee0A5332c457a4d796187F6Ba67fEB';
@@ -43,4 +43,11 @@ test('protocol: other links show their host', () => {
     { kind: 'link', text: 'example.org', url: 'https://www.example.org/a/b' },
   ]);
   assert.equal(shortHex('0x1234'), '0x1234');
+});
+
+test('readableAmounts: long amounts with a point become German, German numbers stay', () => {
+  assert.equal(readableAmounts('301.350867 USDC → 300.242842835173440355 AERO'), '301,3509 USDC → 300,2428 AERO');
+  assert.equal(readableAmounts('0.173951140619455296 WETH'), '0,173951 WETH');
+  assert.equal(readableAmounts('1.500 USDC · 0,699877 WETH · 1.192,48 $'), '1.500 USDC · 0,699877 WETH · 1.192,48 $');
+  assert.equal(readableAmounts('12.345.678 Gas'), '12.345.678 Gas');
 });

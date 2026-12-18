@@ -148,6 +148,39 @@ export function hyperliquidCandleRequest(coin: string, timeframe: Timeframe, cou
   return { method: 'POST', url: HYPERLIQUID_INFO_URL, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } };
 }
 
+/** All perpetuals with funding and open interest (one request for every coin). */
+export function hyperliquidContextsRequest(): { method: 'POST'; url: string; body: string; headers: Record<string, string> } {
+  return { method: 'POST', url: HYPERLIQUID_INFO_URL, body: JSON.stringify({ type: 'metaAndAssetCtxs' }), headers: { 'content-type': 'application/json' } };
+}
+
+/** Funding and open interest of a perpetual on Hyperliquid. */
+export interface PerpContext {
+  /** Funding per year (0.11 = 11 %; Hyperliquid pays it every hour, positive: the longs pay the shorts). */
+  funding: number;
+  /** Open interest in dollars (contracts × mark price). */
+  openInterestUsd: number;
+}
+
+/** The perpetuals of a metaAndAssetCtxs answer: [{ universe: [{ name }] }, [{ funding, openInterest, markPx }]]. */
+export function parseHyperliquidContexts(body: unknown): Map<string, PerpContext> {
+  const out = new Map<string, PerpContext>();
+  if (!Array.isArray(body) || body.length < 2) throw new Error('Hyperliquid: unerwartete Antwort (keine Märkte)');
+  const universe = (body[0] as { universe?: unknown } | null)?.universe;
+  const contexts = body[1];
+  if (!Array.isArray(universe) || !Array.isArray(contexts)) throw new Error('Hyperliquid: unerwartete Antwort (keine Märkte)');
+  universe.forEach((asset, i) => {
+    const name = (asset as { name?: unknown } | null)?.name;
+    const ctx = contexts[i] as Record<string, unknown> | undefined;
+    if (typeof name !== 'string' || !ctx) return;
+    const funding = Number(ctx.funding);
+    const openInterest = Number(ctx.openInterest);
+    const mark = Number(ctx.markPx);
+    if (!Number.isFinite(funding)) return;
+    out.set(name, { funding: funding * 24 * 365, openInterestUsd: Number.isFinite(openInterest) && Number.isFinite(mark) ? openInterest * mark : 0 });
+  });
+  return out;
+}
+
 /** Candles of a candleSnapshot answer: [{ t, T, s, i, o, c, h, l, v, n }] with prices as strings. */
 export function parseHyperliquidCandles(body: unknown, timeframe: Timeframe, now: number): Candle[] {
   if (!Array.isArray(body)) throw new Error('Hyperliquid: unerwartete Antwort (keine Liste von Kerzen)');

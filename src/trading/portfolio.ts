@@ -184,6 +184,9 @@ export interface CoinSignal {
   weight: number;
   /** Fibonacci levels, support and resistance, RSI, MACD, ADX and Bollinger after the close (they inform, the trend decides). */
   analysis?: CoinAnalysis;
+  /** Funding of the coin's perpetual on Hyperliquid (per year) and its open interest (dollars): information only. */
+  funding?: number;
+  openInterestUsd?: number;
 }
 
 function annualVol(closes: ArrayLike<number>, i: number, days = VOL_DAYS): number | undefined {
@@ -311,7 +314,7 @@ const FIB_HOLD = 0.618;
  * helped with the calm risk and cost with the normal one, trimming an overbought coin cost 15 to 20 points, the ADX
  * filter cut the falls a little and the gains more. So they do not decide; the card shows them as analysis.
  */
-export type PortfolioTool = 'fibonacci' | 'rsi' | 'macd' | 'adx' | 'overbought';
+export type PortfolioTool = 'fibonacci' | 'rsi' | 'macd' | 'adx' | 'overbought' | 'market';
 
 export const PORTFOLIO_TOOLS: Record<PortfolioTool, { name: string; text: string }> = {
   fibonacci: { name: 'Fibonacci', text: 'vierte Stimme: Kurs über dem 61,8-%-Rücksetzer des Anstiegs der 200 Tage (bzw. 38,2 % eines Falls aufgeholt)' },
@@ -319,7 +322,41 @@ export const PORTFOLIO_TOOLS: Record<PortfolioTool, { name: string; text: string
   macd: { name: 'MACD', text: 'vierte Stimme: MACD über seiner Signallinie' },
   adx: { name: 'ADX', text: 'halber Anteil, solange der ADX (14) unter 20 liegt (kein klarer Trend)' },
   overbought: { name: 'Überkauft abbauen', text: 'halber Anteil, solange der RSI (14) über 80 liegt' },
+  market: { name: 'Bitcoin-Marktlage', text: 'halber Anteil für alle Coins außer Bitcoin und Gold, solange Bitcoin unter seinem 200-Tage-Schnitt liegt' },
 };
+
+/**
+ * The market tool (measured in December 2026 like the others): altcoins at half their weight while Bitcoin closes
+ * below its 200-day average cut the largest fall in all six measurements from June 2021 (calm 9 coins 28 → 25 %,
+ * normal 43 → 35 %) and helped in the bear market of 2021/22, but cost 10 to 15 points in the rise of 2023/24; over
+ * the whole time +2 to +10 points with the calm risk and −1 to +10 with the normal one. A trade of gain for calm,
+ * so it informs as well. Coins it leaves alone: Bitcoin itself and gold.
+ */
+export const MARKET_FREE_COINS: readonly string[] = ['BTC', 'PAXG'];
+
+/** Where Bitcoin stands against its 200-day average after the newest close (the market tool and the card). */
+export interface MarketRegime {
+  /** Time of the newest daily candle. */
+  t: number;
+  close: number;
+  average200: number;
+  /** Bitcoin below its 200-day average: the market tool would halve the altcoins. */
+  below: boolean;
+  /** First day of the current side of the average. */
+  since: number;
+}
+
+/** Bitcoin's side of its 200-day average (undefined with fewer than 200 days). */
+export function marketRegime(btc: DailyCloses): MarketRegime | undefined {
+  if (btc.length < 200) return undefined;
+  const closes = Float64Array.from(btc, (row) => row[1]);
+  const average = sma(closes, 200);
+  const last = btc.length - 1;
+  const below = closes[last]! < average[last]!;
+  let first = last;
+  while (first > 0 && Number.isFinite(average[first - 1]!) && closes[first - 1]! < average[first - 1]! === below) first--;
+  return { t: btc[last]![0], close: closes[last]!, average200: average[last]!, below, since: btc[first]![0] };
+}
 
 interface Trend {
   up: number;
@@ -441,6 +478,8 @@ export interface PortfolioReview {
   curve: [number, number][];
   /** The rule with each chart tool on top (one at a time), over the same days and costs. */
   tools?: { tool: PortfolioTool; total: number; maxDrawdown: number; trades: number }[];
+  /** The rule with interest on the money not in coins (percent a year, the vault's or assumed). */
+  cash?: { apy: number; total: number; maxDrawdown: number };
 }
 
 interface ReviewCoin {
@@ -450,8 +489,20 @@ interface ReviewCoin {
   series: Series;
 }
 
-/** The rule (with a tool on top, for the comparison) over the days of `timeline`. */
-function runRule(data: readonly ReviewCoin[], timeline: readonly number[], all: number, risk: PortfolioRisk, costPerSide: number, tool?: PortfolioTool): { curve: [number, number][]; maxDrawdown: number; trades: number; exposure: number } {
+/**
+ * The rule (with a tool on top, for the comparison) over the days of `timeline`. `btc`: Bitcoin's candles for the
+ * market tool; `cashApy`: interest on the money not in coins (percent a year).
+ */
+function runRule(
+  data: readonly ReviewCoin[],
+  timeline: readonly number[],
+  all: number,
+  risk: PortfolioRisk,
+  costPerSide: number,
+  tool?: PortfolioTool,
+  extra: { btc?: ReviewCoin; cashApy?: number } = {},
+): { curve: [number, number][]; maxDrawdown: number; trades: number; exposure: number } {
+  const cashDaily = (extra.cashApy ?? 0) / 100 / 365;
   const share = all ? 1 / all : 0;
   const held = new Map<string, number>();
   let equity = 1;
@@ -466,8 +517,15 @@ function runRule(data: readonly ReviewCoin[], timeline: readonly number[], all: 
     for (const entry of data) {
       const i = entry.index.get(t);
       if (i === undefined || i < 1) continue;
-      const trend = entry.series.trend(i - 1, tool);
+      const trend = entry.series.trend(i - 1, tool === 'market' ? undefined : tool);
       if (trend) trends.set(entry.coin, trend);
+    }
+    if (tool === 'market' && extra.btc) {
+      const j = extra.btc.index.get(t);
+      const average = j !== undefined && j >= 1 ? extra.btc.series.averages[TREND_DAYS.indexOf(200)]![j - 1]! : NaN;
+      if (Number.isFinite(average) && extra.btc.series.closes[j! - 1]! < average) {
+        for (const [coin, trend] of trends) if (!MARKET_FREE_COINS.includes(coin)) trend.factor = (trend.factor ?? 1) * 0.5;
+      }
     }
     for (const [coin, { weight: target }] of weigh(trends, all, risk)) {
       let weight = target;
@@ -493,7 +551,8 @@ function runRule(data: readonly ReviewCoin[], timeline: readonly number[], all: 
       ret += weight * (entry.rows[i]![1] / entry.rows[i - 1]![1] - 1);
       invested += weight;
     }
-    equity *= 1 + ret;
+    // the money not in coins earns the vault's interest
+    equity *= 1 + ret + Math.max(0, 1 - invested) * cashDaily;
     exposureSum += invested;
     // the holdings drift with their prices until the band says otherwise (as in the wallet)
     for (const entry of data) {
@@ -523,6 +582,7 @@ export function reviewPortfolio(
   startAt?: number,
   curvePoints = 120,
   tools: readonly PortfolioTool[] = [],
+  options: { btc?: DailyCloses; cashApy?: number } = {},
 ): PortfolioReview | undefined {
   const data: ReviewCoin[] = coins
     .map((coin) => {
@@ -569,10 +629,16 @@ export function reviewPortfolio(
   const equity = rule.curve[rule.curve.length - 1]![1];
   const step = Math.max(1, Math.ceil(rule.curve.length / curvePoints));
   const thin = rule.curve.filter((_, i) => i % step === 0 || i === rule.curve.length - 1).map(([t, value]): [number, number] => [t, round(value)]);
-  const compared = tools.map((tool) => {
-    const run = runRule(data, timeline, coins.length, risk, costPerSide, tool);
-    return { tool, total: round(run.curve[run.curve.length - 1]![1] - 1), maxDrawdown: round(run.maxDrawdown), trades: run.trades };
-  });
+  const btcRows = closes.get('BTC') ?? options.btc;
+  const btc = btcRows && btcRows.length >= 200 ? { coin: 'BTC', rows: btcRows, index: new Map(btcRows.map((row, i) => [row[0], i])), series: new Series(btcRows) } : undefined;
+  const compared = tools
+    .filter((tool) => tool !== 'market' || btc)
+    .map((tool) => {
+      const run = runRule(data, timeline, coins.length, risk, costPerSide, tool, { btc });
+      return { tool, total: round(run.curve[run.curve.length - 1]![1] - 1), maxDrawdown: round(run.maxDrawdown), trades: run.trades };
+    });
+  const cashApy = options.cashApy;
+  const cashRun = cashApy !== undefined && cashApy > 0 ? runRule(data, timeline, coins.length, risk, costPerSide, undefined, { cashApy }) : undefined;
   return {
     from: timeline[0]!,
     to: timeline[timeline.length - 1]!,
@@ -587,11 +653,46 @@ export function reviewPortfolio(
     coins: data.length,
     curve: thin,
     ...(compared.length ? { tools: compared } : {}),
+    ...(cashRun ? { cash: { apy: cashApy!, total: round(cashRun.curve[cashRun.curve.length - 1]![1] - 1), maxDrawdown: round(cashRun.maxDrawdown) } } : {}),
   };
 }
 
 function round(value: number): number {
   return Number(value.toPrecision(6));
+}
+
+/**
+ * Funding of a coin's perpetual in words: "+43,8 % im Jahr, hoch: …". Measured from May 2023 (Hyperliquid's hourly
+ * rates of 16 coins), halving a coin while its funding of the last week was above 30 or 50 % a year cost 6 to 40
+ * points (high funding comes with strong rises), buying more on negative funding changed next to nothing: it informs.
+ */
+export function fundingText(funding: number, openInterestUsd?: number): string {
+  const rate = `${funding >= 0 ? '+' : '−'}${(Math.abs(funding) * 100).toFixed(1).replace('.', ',')} % im Jahr`;
+  const mood =
+    funding > 0.3
+      ? 'hoch: viele setzen mit Hebel auf steigende Kurse (oft spät in einem Anstieg)'
+      : funding > 0.15
+        ? 'erhöht: mehr Käufer mit Hebel als üblich'
+        : funding >= 0.05
+          ? 'normal (Grundsatz von Hyperliquid ≈ 11 %)'
+          : funding >= 0
+            ? 'niedrig: wenig Lust auf Hebel'
+            : 'negativ: viele setzen auf fallende Kurse (die Short-Seite zahlt)';
+  const open = openInterestUsd && openInterestUsd > 0 ? ` · offene Kontrakte ${compactDollars(openInterestUsd)}` : '';
+  return `${rate}, ${mood}${open}`;
+}
+
+/** "3,0 Mio. $", "2,2 Mrd. $", "850 Tsd. $". */
+function compactDollars(value: number): string {
+  const [div, unit] = value >= 1e9 ? [1e9, 'Mrd.'] : value >= 1e6 ? [1e6, 'Mio.'] : [1e3, 'Tsd.'];
+  const amount = value / div;
+  return `${(amount >= 100 ? amount.toFixed(0) : amount.toFixed(1)).replace('.', ',')} ${unit} $`;
+}
+
+/** "Bitcoin 12,3 % unter seinem 200-Tage-Schnitt". */
+export function marketText(market: MarketRegime): string {
+  const gap = (market.close / market.average200 - 1) * 100;
+  return `Bitcoin ${Math.abs(gap).toFixed(1).replace('.', ',')} % ${gap < 0 ? 'unter' : 'über'} seinem 200-Tage-Schnitt`;
 }
 
 /** "Trend 2/3: über dem 50- und 100-Tage-Schnitt". */

@@ -4,7 +4,7 @@
 // decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
 import type { Timeframe } from './trading/candles.ts';
 import type { EnterDecision } from './trading/learner.ts';
-import { DEFAULT_PORTFOLIO_COINS, PORTFOLIO_COINS, PORTFOLIO_RISK_NAMES, type CoinSignal, type PortfolioReview, type PortfolioRisk } from './trading/portfolio.ts';
+import { DEFAULT_PORTFOLIO_COINS, PORTFOLIO_COINS, PORTFOLIO_RISK_NAMES, type CoinSignal, type MarketRegime, type PortfolioReview, type PortfolioRisk } from './trading/portfolio.ts';
 import { allVariants } from './trading/strategies.ts';
 
 export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'trader' | 'portfolio';
@@ -197,6 +197,11 @@ export interface PortfolioBot extends BotCommon {
   risk: PortfolioRisk;
   /** Everything is sold, and no real money is used any more, once its capital lies this many percent below its peak. */
   maxDrawdownPercent: number;
+  /**
+   * The money not in coins earns interest in a large stablecoin vault of the vault finder (taken out before a buy).
+   * Undefined: off (bots created before 1.30.0).
+   */
+  parkCash?: boolean;
 }
 
 export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | TraderBot | PortfolioBot;
@@ -334,6 +339,38 @@ export interface PortfolioBook {
   todo?: number;
   /** Version of the rule the signals and the review were worked out with (PORTFOLIO_RULE; undefined: before 1.29.0). */
   rule?: number;
+  /** Where the money not in coins earns interest (`parkCash`). */
+  cash?: PortfolioCash;
+  /** Interest earned on the money not in coins so far (dollars; on paper with the vault's rate). */
+  interestUsd?: number;
+  /** Not before this time does the bot look again for a vault to park in (none fitted, or the gas was too dear). */
+  parkLookAt?: number;
+  /** Bitcoin against its 200-day average after the last daily close (the market on the card). */
+  market?: MarketRegime;
+}
+
+/** The vault the portfolio trader parks its free money in. */
+export interface PortfolioCash {
+  /** On paper (the test mode): the interest is worked out with the vault's rate, nothing is sent. */
+  paper: boolean;
+  chainId: string;
+  name: string;
+  protocol: string;
+  /** DefiLlama's id of the vault. */
+  poolId: string;
+  /** Interest per year (percent, without reward tokens). */
+  apy: number;
+  /** Paper: when the interest was added last. */
+  at: number;
+  /** Real money: the vault's address and its stablecoin. */
+  address?: string;
+  token?: string;
+  symbol?: string;
+  decimals?: number;
+  /** Real money: dollars put in and not yet taken out (the interest is what the vault holds above them). */
+  inUsd?: number;
+  /** Real money: what the shares are worth at the last look (dollars). */
+  valueUsd?: number;
 }
 
 export interface TraderHolding {
@@ -553,6 +590,7 @@ export function checkBot(bot: BotSettings): void {
       if (!positive(bot.budgetUsd)) fail('Bitte dem Bot ein Budget über 0 $ zuweisen.');
       if (bot.risk !== 'calm' && bot.risk !== 'normal') fail('Bitte das Risiko wählen.');
       if (!(bot.maxDrawdownPercent >= 10 && bot.maxDrawdownPercent <= 60)) fail('Der Not-Stopp muss zwischen 10 und 60 % Rückgang liegen.');
+      if (bot.parkCash !== undefined && typeof bot.parkCash !== 'boolean') fail('Die Einstellung „Freies Geld verzinsen“ ist ungültig.');
       return;
   }
 }
@@ -954,11 +992,11 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     when:
       'Rechnet einmal am Tag nach dem Tagesschluss (UTC) mit den Tageskerzen von Hyperliquid. Danach kauft oder verkauft er einen Coin je Durchlauf (im Hintergrund etwa jede Minute), bis alles stimmt.',
     what:
-      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX und Bollinger; sie entscheidet nicht mit.',
+      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Was nicht in Coins steckt, parkt er auf Wunsch in einem großen Stablecoin-Vault und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX, Bollinger und dem Funding auf Hyperliquid, dazu die Bitcoin-Marktlage; sie entscheiden nicht mit.',
     safety:
       'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Er ändert einen Coin erst, wenn das Ziel ein Viertel des gleichen Anteils entfernt ist (weniger Tausche), und nie unter 10 $. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf.',
     example:
-      '1.000 $ auf 9 Coins: gleich verteilt wären es 111 $ je Coin; nach der Schwankung bekam Gold (PAXG) im Dezember 2026 222 $, BTC 111 $ und UNI 73 $. Steht BTC über allen drei Durchschnitten, hält er BTC für seinen ganzen Anteil; fällt der Kurs unter den 50-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von Juni 2021 bis Dezember 2026 (Ruhig): +77 % bei höchstens 28 % Rückgang, die Coins nur zu halten +16 % bei 79 % Rückgang.',
+      '1.000 $ auf 9 Coins: gleich verteilt wären es 111 $ je Coin; nach der Schwankung bekam Gold (PAXG) im Dezember 2026 222 $, BTC 111 $ und UNI 73 $. Steht BTC über allen drei Durchschnitten, hält er BTC für seinen ganzen Anteil; fällt der Kurs unter den 50-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von Juni 2021 bis Dezember 2026 (Ruhig): +77 % bei höchstens 28 % Rückgang, mit 4 % Zinsen auf das freie Geld etwa +100 %; die Coins nur zu halten +16 % bei 79 % Rückgang.',
     fits:
       'Für alle, die Geld in Krypto halten wollen, aber nicht jeden Absturz mitmachen. In einem starken Anstieg verdient er weniger als bloßes Halten, weil er erst kauft, wenn der Trend steht. Kein Bot kann Gewinne versprechen.',
   },
@@ -1143,6 +1181,10 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
           ? 'Ruhig: schwankt ein Coin mehr als 50 % im Jahr, nimmt er entsprechend weniger davon.'
           : 'Normal: der Anteil hängt nur vom Trend ab.',
         `Kauft auf ${list(bot.chains)}, wo das Wallet Stablecoins und Gas hat; fehlen sie, schickt er Stablecoins über Relay auf die Chain des Coins.`,
+        bot.parkCash
+          ? 'Was nicht in Coins steckt, parkt er in einem großen Stablecoin-Vault (ab 5 Mio. $, ohne Sperrfrist) und verdient Zinsen; vor einem Kauf holt er das Nötige heraus.'
+          : 'Was nicht in Coins steckt, bleibt als Stablecoin im Wallet (ohne Zinsen).',
+        'Bitcoin-Marktlage und Funding der Coins zeigt die Karte als Information; sie entscheiden nicht mit.',
         `Fällt sein Kapital ${percentText(bot.maxDrawdownPercent)} unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst.`,
       ];
     }

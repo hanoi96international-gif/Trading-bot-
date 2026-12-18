@@ -232,7 +232,7 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 
 | Reiter | Was dort steht |
 |---|---|
-| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar mit Wallet, Positionen und gestaktem Anteil, Empfangen, Senden, Tauschen, Bridge, Browser, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances (ab 1.16.0 ohne „Beste Pools“: der Pool-Finder ist einen Tipp entfernt) |
+| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar, ab 1.30.0 mit Verlauf als kleine Kurve und Änderung über 24 h, 7 T, 30 T oder alles; dazu Wallet, Positionen und gestakter Anteil, Empfangen, Senden, Tauschen, Bridge, Browser, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances (ab 1.16.0 ohne „Beste Pools“: der Pool-Finder ist einen Tipp entfernt) |
 | **Positionen** (ab 1.14.0, vorher „Aero“) | alle Positionen aller DEXe mit allen Daten und Einstellungen |
 | **DEXe** | ab 1.14.0 alle DEXe als Kacheln mit Logo, Zahl der Chains und deiner Positionen dort: Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral. Darunter der gewählte DEX: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), „Pools im Finder“, vorhandene Position hinzufügen, suchen (siehe unten) |
 | **Pools** | Umschalter **Pools | Vaults | ETF** (ETF ab 1.16.0: tokenisierte ETFs, Edelmetalle und Rohstoffe, siehe unten). Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus sechs Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal, Chain, DexScreener), ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
@@ -1408,6 +1408,20 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   Zeiträume und beide Risiken. Fibonacci brachte mit 9 Coins seit 2021 +80 % statt +77 %, mit 16 Coins +51 % statt
   +63 % und mit „Normal“ bis zu 22 Punkte weniger; RSI über 50 half nur mit „Ruhig“; Verkaufen bei „überkauft“
   kostete überall 15 bis 20 Punkte.
+- **Zinsen auf freies Geld (ab 1.30.0, Schalter „Freies Geld verzinsen“, für neue Bots an):** Was nicht in Coins
+  steckt, parkt er in einem großen Stablecoin-Vault des Vault-Finders (in der App einzahlbar, ab 5 Mio. $ TVL,
+  mindestens 14 Tage Daten, ohne Sperrfrist, bester Zins ohne Reward-Token) auf einer seiner Chains, wo das Wallet den
+  Stablecoin hat; er parkt erst, wenn nichts zu kaufen ist und ein Monat Zinsen das Gas dreimal deckt. Vor einem Kauf
+  holt er das Nötige heraus, die Zinsen zählen als Gewinn. Gemessen seit Juni 2021 mit 4 % Zinsen: „Ruhig“ +102 % statt
+  +73 % bei 25 statt 28 % größtem Rückgang. Im Testmodus rechnet er die Zinsen des besten Vaults auf dem Papier; die
+  Karte zeigt Vault, Zins und die Zinsen bisher, der Rückblick die Regel mit Zinsen. Bots aus älteren Versionen lassen
+  das freie Geld im Wallet, bis du den Schalter einschaltest; ausgeschaltet holt er alles aus dem Vault zurück.
+- **Marktwissen (ab 1.30.0):** Die Karte zeigt die **Bitcoin-Marktlage** (Bitcoin über oder unter seinem
+  200-Tage-Schnitt, seit wann) und je Coin das **Funding** seiner Perps auf Hyperliquid (im Jahr, mit Einordnung und
+  offenen Kontrakten). Beides entscheidet nicht mit: Ein halber Anteil für Altcoins, solange Bitcoin unter seinem
+  Schnitt liegt (Werkzeug „Bitcoin-Marktlage“ im Rückblick), senkte seit 2021 in allen sechs Messungen den größten
+  Rückgang (z. B. 28 → 25 %), kostete aber im Anstieg 2023/24 10 bis 15 Punkte; Coins bei hohem Funding (über 30 % im
+  Jahr) zu halbieren kostete seit 2023 6 bis 40 Punkte, mehr kaufen bei negativem Funding änderte fast nichts.
 - **Ablauf:** Nach jedem Tagesschluss (UTC) liest er die Tageskerzen und rechnet die Regel; beim Anlegen rechnet er sie
   über die letzten Jahre durch (Rückblick auf der Karte). Er kauft jeden Coin auf der Chain, wo Stablecoins und Gas
   im Wallet liegen (ETH auf Base, Arbitrum, OP …, BNB auf BSC, HYPE auf HyperEVM usw.); fehlen dort Stablecoins,
@@ -1876,7 +1890,13 @@ Portfolio-Trader (ab 1.26.0): Regel und Rückblick in `src/trading/portfolio.ts`
 `CoinSignal.slot`), Analyse je Coin in `src/trading/analysis.ts` (`analyseCoin`, `fibSwing`, `analysisLines`), die
 Werkzeuge des Rückblicks `PORTFOLIO_TOOLS` (`reviewPortfolio(…, tools)` → `review.tools`). Gespeicherte Tageskerzen
 sind `[Zeit, Schluss, Hoch, Tief]` (vorher `[Zeit, Schluss]`); `PORTFOLIO_RULE` (2) steht im Buch (`book.rule`), ein
-Bot mit älterer Regel liest die Kerzen neu und rechnet den Rückblick neu. Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
+Bot mit älterer Regel liest die Kerzen neu und rechnet den Rückblick neu. Ab 1.30.0: freies Geld im Vault
+(`PortfolioBot.parkCash`, `PortfolioBook.cash`/`interestUsd`, `parkCash`/`unparkCash`/`paperInterest`/`readCash` im
+Bot-Runner, Vaults über `cashVaults` aus dem Vault-Finder), Rückblick mit Zinsen (`reviewPortfolio(…, { cashApy })` →
+`review.cash`), Bitcoin immer mitgeladen (`marketRegime` → `book.market`, Werkzeug `market`), Funding aus
+`metaAndAssetCtxs` (`parseHyperliquidContexts` in `src/trading/candles.ts` → `CoinSignal.funding`,
+`openInterestUsd`). Gesamtguthaben über die Zeit: `src/app/worth-history.ts` (Speicher `gesamtwertVerlauf`).
+Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
 
 HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK
 `hyperliquid/utils/signing.py`: Überweisungen als lesbare EIP-712-Daten „HyperliquidSignTransaction“, Orders und

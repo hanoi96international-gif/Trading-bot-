@@ -88,9 +88,10 @@ import {
 } from './dom.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, PositionPayout, SlotStatus } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
+import { WORTH_KEY, WORTH_SPANS, type WorthHistory, addWorth, parseWorth, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
 import { type IconName, icon } from './icons.ts';
-import { logParts } from './log-text.ts';
+import { logParts, readableAmounts } from './log-text.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
@@ -320,6 +321,10 @@ export class AppUi {
   private readonly walletChains = new Set<string>(['8453']);
   /** Period of the profit/loss of all positions on the overview. */
   private pnlPeriod = 'Gesamt';
+  /** The wallet's total over time (overview), the span shown, and when it was last written to the storage. */
+  private worth?: WorthHistory;
+  private worthSpan = '24 h';
+  private worthSavedAt = 0;
   /** Protocol: everything, or only messages and warnings. */
   private logImportant = false;
 
@@ -1125,6 +1130,7 @@ export class AppUi {
       this.logShown,
       this.logImportant,
       this.pnlPeriod,
+      this.worthSpan,
       this.otherDex,
       this.bridgeView.version,
       this.hyperCore.version,
@@ -1275,7 +1281,7 @@ export class AppUi {
             h(
               'div',
               { class: 'event-main' },
-              h('strong', {}, tx.title),
+              h('strong', {}, readableAmounts(tx.title)),
               h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), dateTime(tx.at)].filter(Boolean).join(' · ')),
             ),
           ),
@@ -1796,7 +1802,7 @@ export class AppUi {
           h(
             'div',
             { class: 'pool-venue small muted' },
-            inlineLogo(dexLogoUrl(pool.dex, pool.project), 'dex'),
+            inlineLogo(dexLogoUrl(pool.dex, pool.project), 'dex', pool.dex),
             h('span', { class: 'pool-venue-text' }, `${pool.dex} · ${pool.chain}`),
           ),
         ),
@@ -2133,6 +2139,8 @@ export class AppUi {
           try {
             await this.hooks.removeWallet();
             this.history.clear();
+            this.worth = undefined;
+            this.hooks.platform.storage.remove(WORTH_KEY);
             this.vaultView.clear();
             this.bots.clearAll();
             await this.walletConnect?.clear().catch(() => undefined);
@@ -2312,6 +2320,15 @@ export class AppUi {
     const vaultUsd = this.vaultView.holdingsUsd();
     const solanaUsd = this.solanaView.totalUsd();
     const total = balances ? balances.totalUsd + holdings.usd + vaultUsd + (solanaUsd ?? 0) + (coreUsd ?? 0) : undefined;
+    // the total over time: only once everything is read (a chain or a position missing would look like a loss)
+    const complete =
+      total !== undefined &&
+      !this.balancesLoading &&
+      !balances!.failed.length &&
+      status.slots.every((slot) => slot.error || slot.bot?.position) &&
+      holdings.rows.every((row) => row.usd !== undefined) &&
+      vaults.every((vault) => vault.usd !== undefined);
+    if (complete) this.recordWorth([this.balancesKey, solanaUsd !== undefined, coreUsd !== undefined, vaults.length].join('|'), total!);
     const split = h(
       'div',
       { class: 'wallet-split' },
@@ -2399,6 +2416,7 @@ export class AppUi {
       { class: 'card wallet-card' },
       h('div', { class: 'wallet-head' }, h('span', { class: 'label' }, 'Gesamtguthaben'), h('span', { class: 'small muted' }, state)),
       h('div', { class: 'wallet-total' }, total !== undefined ? money(total) : '…'),
+      this.worthBox(),
       split,
       h(
         'div',
@@ -2428,6 +2446,61 @@ export class AppUi {
         'Alle Chains lesen',
       ),
       this.walletHistoryList(),
+    );
+  }
+
+  /** Adds the total of now to its history (in the storage at most every few minutes). */
+  private recordWorth(key: string, usd: number): void {
+    const now = Date.now();
+    const before = (this.worth ??= parseWorth(this.hooks.platform.storage.get(WORTH_KEY)));
+    this.worth = addWorth(before, key, now, usd);
+    const grew = this.worth.points.length !== (before?.points.length ?? 0) || this.worth.key !== before?.key;
+    if (grew || now - this.worthSavedAt > 5 * 60_000) {
+      this.worthSavedAt = now;
+      this.hooks.platform.storage.set(WORTH_KEY, JSON.stringify(this.worth));
+    }
+  }
+
+  /** The change of the total over a span with a small chart, under the total of the wallet card. */
+  private worthBox(): HTMLElement | null {
+    const history = (this.worth ??= parseWorth(this.hooks.platform.storage.get(WORTH_KEY)));
+    const now = Date.now();
+    const span = WORTH_SPANS.find((entry) => entry.label === this.worthSpan) ?? WORTH_SPANS[0]!;
+    const change = worthChange(history, now, span.ms);
+    if (!change) return h('p', { class: 'small muted worth-start' }, 'Der Verlauf des Gesamtguthabens beginnt jetzt; hier steht bald, wie er sich ändert.');
+    const cls = change.change > 0.005 ? 'good' : change.change < -0.005 ? 'bad' : '';
+    // younger than the span: from when the line goes
+    const since = span.ms === undefined || change.since > now - span.ms * 0.98 ? `seit ${relativeStart(change.since, now)}` : span.label;
+    const spans = h('div', { class: 'segmented worth-spans', role: 'group', 'aria-label': 'Zeitraum des Verlaufs' });
+    for (const entry of WORTH_SPANS) {
+      spans.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: entry === span ? 'active' : '',
+            'aria-label': `Verlauf ${entry.label}`,
+            onclick: () => {
+              this.worthSpan = entry.label;
+              this.render(true);
+            },
+          },
+          entry.label,
+        ),
+      );
+    }
+    return h(
+      'div',
+      { class: `worth ${cls}` },
+      h(
+        'div',
+        { class: 'worth-change' },
+        h('strong', {}, money(change.change, 'USD', true)),
+        h('span', {}, `(${percent(change.share * 100, true)})`),
+        h('span', { class: 'muted' }, since),
+      ),
+      sparkline(change.points),
+      spans,
     );
   }
 
@@ -2462,7 +2535,7 @@ export class AppUi {
         h(
           'span',
           { class: 'tx-main' },
-          h('strong', {}, tx.title),
+          h('strong', {}, readableAmounts(tx.title)),
           h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · ')),
         ),
         state,
@@ -3146,7 +3219,7 @@ export class AppUi {
     this.openDialog(
       `Position anlegen · ${pool.pair}`,
       [
-        h('div', { class: 'trade-preview' }, pairLogos(pairSymbols(pool.pair), 'normal', pool.networkId, pool.tokens), h('span', { class: 'logo-line small muted' }, inlineLogo(dexLogoUrl(pool.dex), 'dex'), inlineLogo(chainLogoUrl(pool.chain)), `${pool.dex} · ${pool.chain}`)),
+        h('div', { class: 'trade-preview' }, pairLogos(pairSymbols(pool.pair), 'normal', pool.networkId, pool.tokens), h('span', { class: 'logo-line small muted' }, inlineLogo(dexLogoUrl(pool.dex), 'dex', pool.dex), inlineLogo(chainLogoUrl(pool.chain)), `${pool.dex} · ${pool.chain}`)),
         h(
           'p',
           { class: 'small muted' },
@@ -3640,7 +3713,7 @@ export class AppUi {
               this.render(true);
             },
           },
-          h('span', { class: 'dex-tile-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, info.name.charAt(0))),
+          h('span', { class: 'dex-tile-logo' }, inlineLogo(logo, 'dex', info.name)),
           h('span', { class: 'dex-tile-name' }, info.name),
           h('span', { class: 'dex-tile-sub' }, `${chains} ${chains === 1 ? 'Chain' : 'Chains'}`),
           count ? h('span', { class: 'dex-tile-count', title: `${count} ${count === 1 ? 'Position' : 'Positionen'}` }, String(count)) : null,
@@ -3664,7 +3737,7 @@ export class AppUi {
               this.render(true);
             },
           },
-          h('span', { class: 'dex-tile-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, SOLANA_DEX_NAMES[dex].charAt(0))),
+          h('span', { class: 'dex-tile-logo' }, inlineLogo(logo, 'dex', SOLANA_DEX_NAMES[dex])),
           h('span', { class: 'dex-tile-name' }, SOLANA_DEX_NAMES[dex]),
           h('span', { class: 'dex-tile-sub' }, 'Solana'),
           count ? h('span', { class: 'dex-tile-count', title: `${count} ${count === 1 ? 'Position' : 'Positionen'}` }, String(count)) : null,
@@ -3687,7 +3760,7 @@ export class AppUi {
       h(
         'div',
         { class: 'dex-detail-head' },
-        h('span', { class: 'dex-detail-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, name.charAt(0))),
+        h('span', { class: 'dex-detail-logo' }, inlineLogo(logo, 'dex', name)),
         h('div', { class: 'dex-detail-name' }, h('h2', {}, name), h('span', { class: 'small muted' }, new URL(info.url).hostname)),
         h('button', { type: 'button', class: 'primary', onclick: () => this.openPage(info.url) }, 'Öffnen', icon('external')),
       ),
@@ -3806,7 +3879,7 @@ export class AppUi {
       h(
         'div',
         { class: 'dex-detail-head' },
-        h('span', { class: 'dex-detail-logo' }, logo ? inlineLogo(logo, 'dex') : h('span', { class: 'dex-letter' }, info.name.charAt(0))),
+        h('span', { class: 'dex-detail-logo' }, inlineLogo(logo, 'dex', info.name)),
         h('div', { class: 'dex-detail-name' }, h('h2', {}, info.name), h('span', { class: 'small muted' }, host)),
         h('button', { type: 'button', class: 'primary', onclick: () => this.openBrowser(url) }, 'Öffnen', icon('external')),
       ),
@@ -6469,11 +6542,16 @@ export class AppUi {
   }
 
   toast(text: string, error = false): void {
-    const item = h('div', { class: `toast${error ? ' bad' : ''}` }, text);
+    // the same words again: the one on screen goes, the new one starts its time
+    for (const shown of [...this.toastBox.children]) if (shown.textContent === text) shown.remove();
+    const item: HTMLElement = h('div', { class: `toast${error ? ' bad' : ''}`, title: 'Antippen zum Schließen', onclick: () => item.remove() }, icon(error ? 'info' : 'check'), h('span', {}, text));
     this.toastBox.appendChild(item);
     // at most two at a time, so they never pile up over a dialog
     while (this.toastBox.children.length > 2) this.toastBox.firstElementChild!.remove();
-    setTimeout(() => item.remove(), error ? 7000 : 3500);
+    setTimeout(() => {
+      item.classList.add('leaving');
+      setTimeout(() => item.remove(), 200);
+    }, error ? 7000 : 3500);
   }
 
   private async refreshAprAll(): Promise<void> {
@@ -7055,4 +7133,39 @@ function brand(text: string): HTMLElement {
 /** What of the live data of the ETF finder changes its page. */
 function rwaSignature(state: RwaMarketState): unknown[] {
   return [state.updatedAt, state.loading, state.done, state.error, state.live.size];
+}
+
+/** "14:20" today, else "12.12." (the start of a younger line of the total). */
+function relativeStart(at: number, now: number): string {
+  const date = new Date(at);
+  return now - at < 20 * 3_600_000 ? time(at) : `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.`;
+}
+
+/** A small line of the total over time, with the area under it (no axes: the change stands above it). */
+function sparkline(points: readonly [number, number][]): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const width = 300;
+  const height = 46;
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('class', 'worth-line');
+  svg.setAttribute('aria-hidden', 'true');
+  const t0 = points[0]![0];
+  const t1 = points[points.length - 1]![0];
+  const values = points.map((point) => point[1]);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const range = high - low || Math.max(1, high * 0.01);
+  const x = (t: number) => (t1 > t0 ? ((t - t0) / (t1 - t0)) * width : width);
+  const y = (v: number) => 4 + (1 - (v - low) / range) * (height - 8);
+  const line = points.map(([t, v], i) => `${i ? 'L' : 'M'}${x(t).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
+  const area = document.createElementNS(ns, 'path');
+  area.setAttribute('d', `${line} L${width} ${height} L0 ${height} Z`);
+  area.setAttribute('class', 'worth-area');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', line);
+  path.setAttribute('class', 'worth-stroke');
+  svg.append(area, path);
+  return svg;
 }

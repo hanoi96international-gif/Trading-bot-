@@ -674,17 +674,19 @@ let ethCandlePrice = 3000;
 function hyperliquidCandles(body: string): unknown[] {
   const { req } = JSON.parse(body) as { req: { coin: string; interval: string; startTime: number; endTime: number } };
   const ms = ({ '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000 } as Record<string, number>)[req.interval];
-  if (req.coin !== 'ETH' || !ms) return [];
+  // Bitcoin: daily candles that fall (the portfolio trader's market: below the 200-day average)
+  const btc = req.coin === 'BTC' && req.interval === '1d';
+  if ((req.coin !== 'ETH' && !btc) || !ms) return [];
   const rows: unknown[] = [];
-  let close = ethCandlePrice;
+  let close = btc ? 45000 : ethCandlePrice;
   // from the newest closed candle back
   for (let t = Math.floor(req.endTime / ms) * ms - ms; t >= req.startTime; t -= ms) {
     const k = t / ms;
     // daily candles rise (the portfolio trader's rule sees ETH above its averages), the others only wobble
-    const drift = req.interval === '1d' ? 1.004 : 1;
+    const drift = btc ? 0.997 : req.interval === '1d' ? 1.004 : 1;
     const open = close / drift / Math.exp(0.03 * Math.sin(k * 12.9898) * Math.cos(k * 78.233));
     const [h, l] = [Math.max(open, close) * 1.003, Math.min(open, close) * 0.997];
-    rows.push({ t, T: t + ms - 1, s: 'ETH', i: req.interval, o: String(open), c: String(close), h: String(h), l: String(l), v: '100', n: 5 });
+    rows.push({ t, T: t + ms - 1, s: req.coin, i: req.interval, o: String(open), c: String(close), h: String(h), l: String(l), v: '100', n: 5 });
     close = open;
   }
   return rows.reverse();
@@ -734,6 +736,16 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     if (info.type === 'metaAndAssetCtxs') {
       const metas: Record<string, string> = { '': 'hl-meta-main.json', xyz: 'hl-meta-xyz.json', para: 'hl-meta-para.json', vntl: 'hl-meta-vntl.json' };
       const name = metas[info.dex ?? ''];
+      if (!info.dex) {
+        // Hyperliquid's own perps with ETH and BTC (the portfolio trader reads their funding; the ETF tab skips them)
+        const [meta, contexts] = JSON.parse(fixture(name!)) as [{ universe: unknown[] }, unknown[]];
+        meta.universe.push({ name: 'BTC', szDecimals: 5, maxLeverage: 40 }, { name: 'ETH', szDecimals: 4, maxLeverage: 25 });
+        contexts.push(
+          { funding: '0.0000125', openInterest: '48000', markPx: '45000', oraclePx: '45000', prevDayPx: '45500', dayNtlVlm: '3000000000', premium: '0.0' },
+          { funding: '0.0000412', openInterest: '700000', markPx: '3000', oraclePx: '3000', prevDayPx: '2990', dayNtlVlm: '1000000000', premium: '0.0' },
+        );
+        return { status: 200, body: JSON.stringify([meta, contexts]) };
+      }
       return { status: 200, body: name ? fixture(name) : JSON.stringify([{ universe: [], marginTables: [], collateralToken: 0 }, []]) };
     }
     return { status: 200, body: JSON.stringify(hyperliquidCandles(body)) };
@@ -1608,6 +1620,8 @@ const overview = await page.locator('main').innerText();
 // the last three operations: here the increase and decrease of the zap section came last
 assert.ok(overview.includes('Zuletzt') && /Compound|Rebalance|Erhöht|Verringert/.test(overview), 'die letzten Abläufe auf der Übersicht');
 assert.equal(await page.locator('section.position').count(), 0, 'Positionskarten nur im Reiter „Positionen“');
+// the total over time under the total of the wallet card (a line once two readings are there)
+await until('Verlauf des Gesamtguthabens', async () => (await page.locator('.wallet-card .worth, .wallet-card .worth-start').count()) === 1, 30);
 await shot('8-uebersicht');
 await summary.nth(1).click();
 await page.locator('nav.tabbar [aria-selected="true"][aria-label="Positionen"]').waitFor();
@@ -3710,9 +3724,15 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.match(await pfCard.locator('.portfolio-slot').innerText(), /Anteil\s+100\s%/);
     // the review with the chart tools on top (they inform, the trend decides)
     const toolRows = pfCard.locator('.portfolio-tools-list li');
-    assert.equal(await toolRows.count(), 5, 'fünf Zusatz-Werkzeuge im Rückblick');
+    assert.equal(await toolRows.count(), 6, 'sechs Zusatz-Werkzeuge im Rückblick (mit der Bitcoin-Marktlage)');
     const toolsText = (await pfCard.locator('.portfolio-tools').innerText()).replace(/[\u00a0\u202f]/g, ' ');
-    for (const part of ['Zusatz-Werkzeuge', 'Fibonacci', 'RSI', 'MACD', 'ADX', 'Überkauft abbauen', 'größter Rückgang', 'Regel']) assert.ok(toolsText.includes(part) || toolsText.includes(part.toUpperCase()), `${part}: ${toolsText}`);
+    for (const part of ['Zusatz-Werkzeuge', 'Fibonacci', 'RSI', 'MACD', 'ADX', 'Überkauft abbauen', 'Bitcoin-Marktlage', 'größter Rückgang', 'Regel']) assert.ok(toolsText.includes(part) || toolsText.includes(part.toUpperCase()), `${part}: ${toolsText}`);
+    assert.ok(apiCalls.some((call) => call.url === 'https://api.hyperliquid.xyz/info' && /"coin":"BTC","interval":"1d"/.test(call.body)), 'Tageskerzen von Bitcoin für die Marktlage');
+    // the market (Bitcoin fell below its 200-day average), the free money on paper with the vault's interest
+    const marketText = (await pfCard.locator('.portfolio-market').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(marketText, /Marktlage:\s*Bitcoin [\d,]+ % unter seinem 200-Tage-Schnitt/);
+    await until('Papier-Zinsen', async () => /Freies Geld auf dem Papier verzinst mit [\d,]+\s%.*Steakhouse USDC/.test((await pfCard.locator('.portfolio-cash').innerText()).replace(/[\u00a0\u202f]/g, ' ')), 30);
+    assert.match((await pfCard.locator('.portfolio-cash-review').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Zinsen auf das freie Geld: [+−][\d.,]+ % statt/);
     await pfCard.scrollIntoViewIfNeeded();
     await shot('38d-portfolio-trader');
     // the coin's chart analysis, folded under its row
@@ -3723,6 +3743,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     // the bots tab glues numbers and units with a no-break space
     const analysisText = (await analysis.innerText()).replace(/[\u00a0\u202f]/g, ' ');
     for (const part of ['Fibonacci', 'Fibonacci-Stufen', '23,6 %', '61,8 %', 'RSI (14)', 'MACD', 'ADX (14)', 'Bollinger (20, 2)', 'entscheiden nicht mit']) assert.ok(analysisText.includes(part), `${part}: ${analysisText}`);
+    // funding of ETH's perpetual: 0,00412 % an hour is 36,1 % a year
+    assert.match(analysisText, /Funding\s*\+36,1 % im Jahr, hoch: .* offene Kontrakte 2,1 Mrd\. \$/);
     assert.match(analysisText, /Unterstützung|Widerstand/);
     await analysis.scrollIntoViewIfNeeded();
     await shot('38e-portfolio-analyse');
@@ -3745,7 +3767,18 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(pfState.portfolio?.holdings.ETH?.amount, bought.toString(), 'der Bot weiß, was er hält');
     assert.equal(pfState.portfolio?.holdings.ETH?.chainId, '8453');
     await until('Karte mit WETH auf Base', async () => /Hält\s[\s\S]*Base/.test(await card(pfBot.id).innerText()), 30);
-    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $), Rückblick mit fünf Zusatz-Werkzeugen über die Tageskerzen von Hyperliquid, Analyse mit Fibonacci, RSI, MACD, ADX; Papier-Kauf; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC`);
+    // the rest of the budget waits in the vault until the next buy (Steakhouse USDC: 50 Mio. $, 7,5 %)
+    let parked = '';
+    if (usdc('300') - spent >= usdc('60')) {
+      const vaultBefore = (await vault.balanceOf(bot.address)) as bigint;
+      await until('freies Geld geparkt', async () => (await history(pfBot.id)).some((line) => /^ok\|.*freies Geld in Steakhouse USDC geparkt/.test(line)), 120);
+      assert.ok(((await vault.balanceOf(bot.address)) as bigint) > vaultBefore, 'Anteile am Vault dazu');
+      await until('Karte mit dem Vault', async () => /Freies Geld: [\d.,]+\s\$ in Steakhouse USDC/.test((await card(pfBot.id).locator('.portfolio-cash').innerText()).replace(/[\u00a0\u202f]/g, ' ')), 30);
+      await card(pfBot.id).locator('.portfolio-cash').scrollIntoViewIfNeeded();
+      await shot('38f-portfolio-zinsen');
+      parked = `, den Rest (${formatUnits(usdc('300') - spent, 6)} USDC) in Steakhouse USDC geparkt`;
+    }
+    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $), Rückblick mit sechs Zusatz-Werkzeugen und Zinsen über die Tageskerzen von Hyperliquid, Marktlage, Analyse mit Fibonacci, RSI, MACD, ADX, Funding; Papier-Kauf; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC${parked}`);
   }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN

@@ -63,3 +63,16 @@ export function logParts(text: string): LogPart[] {
   if (last < text.length) push({ kind: 'text', text: text.slice(last) });
   return parts;
 }
+
+/**
+ * Amounts a source wrote with a decimal point and many decimals ("300.242842835173440355 AERO") in the German style
+ * with at most 4 decimals ("300,2428 AERO"). German numbers ("1.500", "0,6999") stay: a point there is followed by
+ * groups of three digits.
+ */
+export function readableAmounts(text: string): string {
+  return text.replace(/(?<![\d.,])(\d+\.\d{4,})(?![\d.,]\d)/g, (number) => {
+    const value = Number(number);
+    if (!Number.isFinite(value)) return number;
+    return value.toLocaleString('de-DE', { maximumFractionDigits: value >= 1 ? 4 : 6 });
+  });
+}

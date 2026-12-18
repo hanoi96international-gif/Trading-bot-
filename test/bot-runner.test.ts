@@ -12,6 +12,7 @@ import { LogBuffer } from '../src/app/engine.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import type { AppSettings } from '../src/app/settings.ts';
 import { type SwapPlan, TradeError, type Trader } from '../src/app/trader.ts';
+import type { VaultInfo } from '../src/app/vault-trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import type { WalletHistory, WalletTx } from '../src/app/wallet-history.ts';
 import type { Candle } from '../src/trading/candles.ts';
@@ -71,6 +72,9 @@ interface World {
   daily: Map<string, Candle[]>;
   /** Bridges the portfolio trader asked for. */
   bridged: BridgeInput[];
+  /** Vaults of the finder, and the one vault of the world (USDC, shares 1:1 when put in). */
+  finderVaults: unknown[];
+  vault: { shares: bigint; assets: bigint };
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -104,6 +108,8 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     api: [],
     daily: new Map(),
     bridged: [],
+    finderVaults: [],
+    vault: { shares: 0n, assets: 0n },
   } as unknown as World;
   const engine = {
     address: WALLET,
@@ -191,11 +197,52 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     log,
     wallet,
     trader,
-    vaults: {} as BotRunnerHooks['vaults'],
-    vaultBook: {} as BotRunnerHooks['vaultBook'],
-    poolDetails: {} as BotRunnerHooks['poolDetails'],
+    vaults: {
+      inspect: async (chainId: string, address: string) => ({
+        chainId,
+        address,
+        name: 'Steak USDC',
+        symbol: 'sUSDC',
+        decimals: 6,
+        asset: { address: USDC, symbol: 'USDC', decimals: 6 },
+        totalAssets: parseUnits('20000000', 6),
+        shares: world.vault.shares,
+        assets: world.vault.assets,
+        balance: world.balances.get(USDC.toLowerCase()) ?? 0n,
+      }),
+      planDeposit: async (info: VaultInfo, amountText: string) => {
+        const amount = parseUnits(amountText, 6);
+        return { info, amount, wrap: 0n, shares: amount, lines: ['In den Vault'], warnings: [] };
+      },
+      deposit: async (plan: { amount: bigint }) => {
+        world.balances.set(USDC.toLowerCase(), world.balances.get(USDC.toLowerCase())! - plan.amount);
+        world.vault.shares += plan.amount;
+        world.vault.assets += plan.amount;
+        return { hashes: [`0x${'4'.repeat(64)}`], hash: `0x${'4'.repeat(64)}`, shares: plan.amount };
+      },
+      planWithdraw: async (info: VaultInfo, all: boolean, amountText: string) => ({
+        info,
+        shares: all ? world.vault.shares : undefined,
+        assets: all ? world.vault.assets : parseUnits(amountText, 6),
+        unwrap: false,
+        lines: ['Aus dem Vault'],
+        warnings: [],
+      }),
+      withdraw: async (plan: { shares?: bigint; assets: bigint }) => {
+        const received = plan.assets;
+        if (plan.shares !== undefined) world.vault = { shares: 0n, assets: 0n };
+        else {
+          world.vault.shares -= (world.vault.shares * received) / world.vault.assets;
+          world.vault.assets -= received;
+        }
+        world.balances.set(USDC.toLowerCase(), world.balances.get(USDC.toLowerCase())! + received);
+        return { hashes: [`0x${'5'.repeat(64)}`], hash: `0x${'5'.repeat(64)}`, received };
+      },
+    } as unknown as BotRunnerHooks['vaults'],
+    vaultBook: { add: () => undefined } as unknown as BotRunnerHooks['vaultBook'],
+    poolDetails: { details: async () => ({ address: '0x00000000000000000000000000000000000057ea' }) } as unknown as BotRunnerHooks['poolDetails'],
     history,
-    finder: () => ({ pools: [], vaults: [] }) as unknown as ReturnType<BotRunnerHooks['finder']>,
+    finder: () => ({ pools: [], vaults: world.finderVaults, updatedAt: Date.now() }) as unknown as ReturnType<BotRunnerHooks['finder']>,
     refreshFinder: () => undefined,
     notify: (title, text) => world.messages.push(`${title}: ${text}`),
     saveSettings: () => undefined,
@@ -204,7 +251,16 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     requester: async (request) => {
       world.api.push(request);
       if (request.url !== 'https://api.hyperliquid.xyz/info') return { status: 404, body: '' };
-      const { req } = JSON.parse(request.body ?? '{}') as { req: { coin: string; interval: string; startTime: number; endTime: number } };
+      const { req, type } = JSON.parse(request.body ?? '{}') as { type: string; req: { coin: string; interval: string; startTime: number; endTime: number } };
+      // the perpetuals with funding (an hour's rate) and open interest
+      if (type === 'metaAndAssetCtxs') {
+        const universe = [{ name: 'BTC' }, { name: 'ETH' }];
+        const contexts = [
+          { funding: '0.0000125', openInterest: '100', markPx: '45000' },
+          { funding: '0.00005', openInterest: '1000', markPx: '3000' },
+        ];
+        return { status: 200, body: JSON.stringify([{ universe }, contexts]) };
+      }
       if (req.interval === '1d') {
         const rows = (world.daily.get(req.coin) ?? [])
           .filter((c) => c.t >= req.startTime && c.t <= req.endTime)
@@ -978,10 +1034,21 @@ test('bot runner: the portfolio trader reviews the rule, then buys on paper in t
 test('bot runner: the portfolio trader keeps highs and lows, reviews the chart tools and works anew after a rule change', async () => {
   const world = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 1000, risk: 'calm' })]);
   world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  // Bitcoin falls: below its 200-day average (the market on the card, the market tool in the review)
+  world.daily.set('BTC', dailyTo(500, 45000, -0.002));
   await world.runner.run();
   const state = world.runner.state('bot-portfolio-1');
   const book = state.portfolio!;
   assert.equal(book.rule, PORTFOLIO_RULE);
+  assert.equal(book.market?.below, true);
+  assert.ok(book.market!.close < book.market!.average200);
+  assert.ok(book.signals!.every((signal) => signal.coin !== 'BTC'), 'Bitcoin informs, the bot does not trade it');
+  // funding of ETH's perpetual: 0,005 % an hour is 43,8 % a year
+  assert.ok(Math.abs(book.signals![0]!.funding! - 0.438) < 1e-9);
+  assert.equal(book.signals![0]!.openInterestUsd, 3_000_000);
+  // the review counts interest on the free money (4 % assumed without a vault)
+  assert.equal(book.review!.cash?.apy, 4);
+  assert.ok(book.review!.cash!.total >= book.review!.total);
   assert.ok(!state.history.some((entry) => /Neue Regel/.test(entry.text)), 'a new bot needs no word about the rule');
   // the review with each chart tool, and the analysis of the coin
   assert.deepEqual(
@@ -1009,10 +1076,86 @@ test('bot runner: the portfolio trader keeps highs and lows, reviews the chart t
   assert.equal(after.portfolio!.rule, PORTFOLIO_RULE);
   assert.ok(after.history.some((entry) => /^Neue Regel: Ruhige Coins bekommen jetzt mehr/.test(entry.text)));
   assert.ok(after.portfolio!.review!.tools?.length, 'reviewed anew');
-  assert.equal(world.api.length, asked + 1, 'the candles once more');
+  assert.equal(world.api.length, asked + 3, 'the candles of ETH and BTC once more, and the funding');
   assert.equal(after.portfolio!.holdings.ETH!.amount, held);
   const again = JSON.parse(world.storage.get(candlesKey('bot-portfolio-1'))!) as { closes: Record<string, number[][]> };
   assert.equal(again.closes.ETH!.at(-1)!.length, 4);
+});
+
+test('bot runner: the portfolio trader parks its free money in a vault, takes it out for a buy and books the interest', async () => {
+  const world = makeWorld([portfolioBot({ parkCash: true })]);
+  world.finderVaults = [
+    { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', project: 'morpho-blue', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true },
+    // too small for the free money
+    { id: 'vault-small', name: 'Small USDC', protocol: 'Euler', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 400_000, apy: 9, apyBase: 9, apyMean30d: 9, days: 300, deposit: true },
+  ];
+  // ETH falls: nothing to buy, the budget is parked
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  const state = world.runner.state('bot-portfolio-1');
+  const book = state.portfolio!;
+  assert.equal(world.sent.length, 0);
+  assert.equal(world.vault.assets, parseUnits('500', 6));
+  assert.equal(book.cash?.name, 'Steak USDC');
+  assert.equal(book.cash?.inUsd, 500);
+  assert.ok(world.history.some((entry) => /freies Geld in Steak USDC geparkt/.test(entry.title)));
+  // the vault earns 5 USDC; the capital counts it at once
+  world.vault.assets += parseUnits('5', 6);
+  state.retryAt = undefined;
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-portfolio-1').portfolio!.equityUsd, 505);
+  // a day later ETH jumped above its averages: first the money comes out of the vault (with the interest as profit),
+  // then the buy
+  now = START + DAY;
+  world.daily.set('ETH', [...dailyTo(500, 3000, -0.003), ...dailyTo(1, 30000, 0).map((c) => ({ ...c, t: c.t + DAY }))]);
+  world.runner.state('bot-portfolio-1').retryAt = undefined;
+  await world.runner.run();
+  const out = world.runner.state('bot-portfolio-1');
+  assert.equal(world.sent.length, 0, 'out of the vault first');
+  assert.equal(world.vault.assets, 0n);
+  assert.equal(out.portfolio!.cash, undefined);
+  assert.ok(Math.abs(out.portfolio!.interestUsd! - 5) < 1e-9);
+  assert.ok(Math.abs(out.capitalUsd! - 505) < 1e-9);
+  assert.ok(out.history.some((entry) => /aus Steak USDC geholt \(für den Kauf von ETH\) · Zinsen \+5/.test(entry.text)));
+  out.retryAt = undefined;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(usdc(world.sent[0]!.amountIn), 505);
+});
+
+test('bot runner: the portfolio trader takes its money out of the vault when parking is switched off, and earns on paper in the test mode', async () => {
+  const vault = { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true };
+  const world = makeWorld([portfolioBot({ parkCash: true })]);
+  world.finderVaults = [vault];
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  assert.equal(world.vault.assets, parseUnits('500', 6));
+  (world.settings.bots![0] as PortfolioBot).parkCash = false;
+  world.vault.assets += parseUnits('2', 6);
+  const state = world.runner.state('bot-portfolio-1');
+  state.retryAt = undefined;
+  await world.runner.run();
+  const after = world.runner.state('bot-portfolio-1');
+  assert.equal(world.vault.assets, 0n);
+  assert.equal(after.portfolio!.cash, undefined);
+  assert.ok(after.history.some((entry) => /Zinsen auf freies Geld ausgeschaltet/.test(entry.text)));
+  assert.equal(world.balances.get(USDC.toLowerCase()), parseUnits('1002', 6));
+
+  // on paper: the free money earns the best vault's rate, nothing is sent
+  const paper = makeWorld([portfolioBot({ mode: 'test', parkCash: true, budgetUsd: 1000 })]);
+  paper.finderVaults = [vault];
+  paper.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await paper.runner.run();
+  const book = paper.runner.state('bot-portfolio-1').portfolio!;
+  assert.equal(book.cash?.paper, true);
+  assert.equal(book.cash?.apy, 5);
+  book.cash!.at -= 365 * DAY;
+  paper.runner.state('bot-portfolio-1').retryAt = undefined;
+  await paper.runner.run();
+  const earned = paper.runner.state('bot-portfolio-1');
+  assert.ok(Math.abs(earned.portfolio!.interestUsd! - 50) < 0.01, `${earned.portfolio!.interestUsd}`);
+  assert.ok(Math.abs(earned.capitalUsd! - 1050) < 0.01);
+  assert.equal(paper.vault.assets, 0n);
 });
 
 test('bot runner: the portfolio trader buys with real money, keeps it from other bots and stops everything at the kill switch', async () => {

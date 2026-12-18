@@ -1113,6 +1113,8 @@ export class BotsView {
       );
       const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: numInput(portfolio?.maxDrawdownPercent ?? 35), 'aria-label': 'Not-Stopp ab Rückgang in Prozent', autocomplete: 'off' });
       const capital = portfolio ? portfolioCapital(portfolio, this.hooks.runner.state(portfolio.id)) : undefined;
+      // new bots park their free money; bots of an older app keep what they had until the user switches it on
+      const park = h('input', { type: 'checkbox', checked: portfolio ? Boolean(portfolio.parkCash) : true, 'aria-label': 'Freies Geld verzinsen' });
       append(body, [
         h('div', { class: 'field' }, h('span', {}, 'Coins'), coinChips),
         h('p', { class: 'small muted' }, 'Jeder Coin bekommt einen Teil des Budgets: ruhige Coins mehr, stark schwankende weniger (höchstens das Doppelte des gleichen Teils). Wie viel er davon hält, sagt sein Trend. Mehr Coins verteilen das Risiko.'),
@@ -1127,10 +1129,16 @@ export class BotsView {
             : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Ändern geht jederzeit („Budget ändern“ an seiner Karte).',
         ),
         h('div', { class: 'bots-two' }, field('Risiko', risk), field('Not-Stopp ab Rückgang (%)', drawdown)),
+        switchLine(
+          'Freies Geld verzinsen',
+          park,
+          'Was nicht in Coins steckt, parkt er in einem großen Stablecoin-Vault des Vault-Finders (ab 5 Mio. $, ohne Sperrfrist) und holt es vor einem Kauf zurück. Im Rückblick seit 2021 machte das aus +73 % etwa +100 %.',
+        ),
       ]);
       build = () => ({
         ...common(chainChips.value()[0] ?? chainSelect.value),
         kind: 'portfolio',
+        parkCash: park.checked,
         coins: PORTFOLIO_COINS.map((coin) => coin.id).filter((id) => picked.has(id)),
         chains: chainChips.value(),
         budgetUsd: parseNumber(budget.value),
@@ -1321,7 +1329,7 @@ export class BotsView {
       case 'portfolio': {
         // the chains of the default coins the app knows (the user picks fewer if the wallet is elsewhere)
         const usable = chains.filter((id) => PORTFOLIO_COINS.some((coin) => DEFAULT_PORTFOLIO_COINS.includes(coin.id) && coin.venues.some((venue) => venue.chainId === id)));
-        return { ...common, kind, coins: [...DEFAULT_PORTFOLIO_COINS], chains: usable.length ? usable : [chainId], budgetUsd: 1000, risk: 'calm', maxDrawdownPercent: 35 };
+        return { ...common, kind, coins: [...DEFAULT_PORTFOLIO_COINS], chains: usable.length ? usable : [chainId], budgetUsd: 1000, risk: 'calm', maxDrawdownPercent: 35, parkCash: true };
       }
       case 'guard': {
         // the position asked for, else the first one without a protection

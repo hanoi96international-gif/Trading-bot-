@@ -6,7 +6,18 @@
 import { type BotState, type PortfolioBot, dollarText, portfolioCapital, priceUsdText } from '../bots.ts';
 import { chainLabel } from '../chains.ts';
 import { type CoinAnalysis, analysisLines } from '../trading/analysis.ts';
-import { type CoinSignal, PORTFOLIO_COST_PER_SIDE, PORTFOLIO_RISK_NAMES, PORTFOLIO_TOOLS, SLOT_CAP, portfolioCoin, trendText } from '../trading/portfolio.ts';
+import {
+  type CoinSignal,
+  type MarketRegime,
+  PORTFOLIO_COST_PER_SIDE,
+  PORTFOLIO_RISK_NAMES,
+  PORTFOLIO_TOOLS,
+  SLOT_CAP,
+  fundingText,
+  marketText,
+  portfolioCoin,
+  trendText,
+} from '../trading/portfolio.ts';
 import { signedPercent } from './bot-runner.ts';
 import { type Child, h, numInput, parseNumber } from './dom.ts';
 import { icon } from './icons.ts';
@@ -24,6 +35,9 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
     );
   }
   parts.push(capitalBox(bot, state, hooks));
+  const cash = cashLine(bot, state);
+  if (cash) parts.push(cash);
+  if (book?.market) parts.push(marketLine(book.market));
   if (book?.bridge && Date.now() - book.bridge.at < 30 * 60_000) {
     parts.push(
       h(
@@ -88,6 +102,36 @@ function capitalBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
         : `Der Bot kauft mit Stablecoins aus dem Wallet auf ${bot.chains.map(chainLabel).join(', ')}; was er gekauft hat, fassen andere Bots nicht an. Fehlt auf der Chain eines Coins ein Stablecoin, bringt er welche über Relay hin.`,
     ),
   );
+}
+
+/** Where the free money earns interest (or why not). */
+function cashLine(bot: PortfolioBot, state: BotState): HTMLElement | null {
+  const book = state.portfolio;
+  const cash = book?.cash;
+  const earned = (book?.interestUsd ?? 0) + (cash && !cash.paper ? (cash.valueUsd ?? 0) - (cash.inUsd ?? 0) : 0);
+  const so = Math.abs(earned) >= 0.005 ? ` · bisher ${signedDollars(earned)}` : '';
+  let text: string;
+  if (!bot.parkCash) {
+    const review = book?.review?.cash;
+    text =
+      'Freies Geld bleibt ohne Zinsen als Stablecoin im Wallet.' +
+      (review ? ` Mit „Freies Geld verzinsen“ (Bearbeiten) hätte die Regel im Rückblick ${signedPercent(review.total)} statt ${signedPercent(book!.review!.total)} gebracht.` : '');
+  } else if (cash?.paper) {
+    text = `Freies Geld auf dem Papier verzinst mit ${percentText(cash.apy / 100)} im Jahr (${cash.name}, ${cash.protocol}, ${chainLabel(cash.chainId)})${so}.`;
+  } else if (cash) {
+    text = `Freies Geld: ${dollarText(cash.valueUsd ?? cash.inUsd ?? 0)} in ${cash.name} (${cash.protocol}, ${chainLabel(cash.chainId)}), ${percentText(cash.apy / 100)} Zinsen im Jahr${so}. Vor einem Kauf holt der Bot das Nötige heraus.`;
+  } else {
+    text = `Freies Geld verzinsen: an. Der Bot parkt es, sobald nichts zu kaufen ist, in einem großen Stablecoin-Vault (ab 5 Mio. $)${so}.`;
+  }
+  return h('p', { class: `small portfolio-cash${cash ? ' on' : ' muted'}` }, icon('sprout'), h('span', {}, text));
+}
+
+/** Bitcoin against its 200-day average: the mood of the market. */
+function marketLine(market: MarketRegime): HTMLElement {
+  const text = market.below
+    ? `${marketText(market)} (seit ${shortDate(market.since)}): die anderen Coins fallen dann meist mit. Der Bot folgt weiter dem Trend jedes Coins; das Werkzeug „Bitcoin-Marktlage“ im Rückblick zeigt, was ein halber Anteil gebracht hätte.`
+    : `${marketText(market)} (seit ${shortDate(market.since)}): Aufwärtsphase des Markts.`;
+  return h('p', { class: `small portfolio-market ${market.below ? 'down' : 'up'}` }, icon('trend'), h('span', {}, h('strong', {}, 'Marktlage: '), text));
 }
 
 /** After the kill switch: real money again (or on paper: start again), with fingerprint/PIN. */
@@ -254,7 +298,12 @@ function analysisBox(bot: PortfolioBot, signal: CoinSignal, analysis: CoinAnalys
   const box = hooks.folded(
     `portfolio-analysis-${bot.id}-${signal.coin}`,
     `Analyse ${signal.coin}`,
-    h('dl', { class: 'portfolio-analysis-list small' }, ...lines.flatMap((line) => [h('dt', {}, line.tool), h('dd', {}, line.text)])),
+    h(
+      'dl',
+      { class: 'portfolio-analysis-list small' },
+      ...lines.flatMap((line) => [h('dt', {}, line.tool), h('dd', {}, line.text)]),
+      ...(signal.funding !== undefined ? [h('dt', {}, 'Funding'), h('dd', {}, `${fundingText(signal.funding, signal.openInterestUsd)} (Perps auf Hyperliquid)`)] : []),
+    ),
     h('p', { class: 'small muted' }, `Tageskerzen bis ${shortDate(signal.t)}. Die Werkzeuge entscheiden nicht mit: über die Käufe entscheidet der Trend (${trendText(signal)}).`),
   );
   box.classList.add('portfolio-analysis');
@@ -290,6 +339,13 @@ function reviewBox(bot: PortfolioBot, review: NonNullable<NonNullable<BotState['
       ? h('p', { class: 'small portfolio-years' }, ...review.years.map(([year, change]) => h('span', { class: change >= 0 ? 'good' : 'bad' }, `${year}: ${signedPercent(change)}`)))
       : null,
     review.tools?.length ? toolsBox(review) : null,
+    review.cash
+      ? h(
+          'p',
+          { class: 'small portfolio-cash-review' },
+          `Mit ${percentText(review.cash.apy / 100)} Zinsen auf das freie Geld: ${signedPercent(review.cash.total)} statt ${signedPercent(review.total)} (größter Rückgang −${percentText(review.cash.maxDrawdown)}).`,
+        )
+      : null,
     h('p', { class: 'small muted' }, `Regel „${PORTFOLIO_RISK_NAMES[bot.risk]}“, so wie der Bot sie heute rechnet. Vergangene Kurse sagen wenig über die Zukunft.`),
   );
 }

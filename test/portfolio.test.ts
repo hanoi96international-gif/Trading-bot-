@@ -15,6 +15,7 @@ import {
   portfolioMoves,
   portfolioSignals,
   portfolioSlots,
+  marketRegime,
   reviewPortfolio,
   trendText,
   weightOf,
@@ -239,9 +240,10 @@ test('portfolio: the review puts each chart tool on top of the rule, over the sa
   const tools = Object.keys(PORTFOLIO_TOOLS) as PortfolioTool[];
   const review = reviewPortfolio(closes, ['X', 'Y'], 'calm', undefined, undefined, 120, tools)!;
   assert.equal(review.total, plain.total);
+  // without Bitcoin's candles there is no market tool
   assert.deepEqual(
     review.tools!.map((entry) => entry.tool),
-    tools,
+    tools.filter((tool) => tool !== 'market'),
   );
   for (const entry of review.tools!) {
     assert.ok(Number.isFinite(entry.total) && entry.maxDrawdown >= 0 && entry.maxDrawdown < 1, entry.tool);
@@ -249,4 +251,29 @@ test('portfolio: the review puts each chart tool on top of the rule, over the sa
   }
   // a fourth vote or a halved share changes the result
   assert.ok(review.tools!.some((entry) => entry.total !== review.total));
+});
+
+test('portfolio: the market tool halves the altcoins while Bitcoin is below its 200-day average; the review counts interest on free money', () => {
+  // Bitcoin rises for 400 days, then falls for 300; X follows it, gold (PAXG) does not
+  const btcPrices = [...wobbly(400, 100, 0.004, 0.02), ...wobbly(300, 100 * 1.004 ** 400, -0.004, 0.02)];
+  const btc = series(btcPrices);
+  const closes = new Map([
+    ['X', series(btcPrices.map((price, i) => price * (1 + 0.1 * Math.sin(i / 30))))],
+    ['PAXG', series(btcPrices.map((_, i) => 1000 * 1.0005 ** i))],
+  ]);
+  const plain = reviewPortfolio(closes, ['X', 'PAXG'], 'normal')!;
+  const review = reviewPortfolio(closes, ['X', 'PAXG'], 'normal', undefined, undefined, 120, ['market'], { btc, cashApy: 5 })!;
+  const market = review.tools!.find((entry) => entry.tool === 'market')!;
+  assert.ok(market, 'with Bitcoin the market tool runs');
+  assert.notEqual(market.total, review.total);
+  // with interest on the money not in coins the rule earns more, the fall is no larger
+  assert.equal(review.cash?.apy, 5);
+  assert.ok(review.cash!.total > plain.total);
+  assert.ok(review.cash!.maxDrawdown <= plain.maxDrawdown + 1e-9);
+  // Bitcoin's side of its average now: below (it fell for 300 days), since the day it crossed
+  const regime = marketRegime(btc)!;
+  assert.equal(regime.below, true);
+  assert.ok(regime.close < regime.average200);
+  assert.ok(regime.since > btc[400]![0] && regime.since <= btc[btc.length - 1]![0]);
+  assert.equal(marketRegime(btc.slice(0, 150)), undefined);
 });
