@@ -29,7 +29,27 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (17.12.2026 nachts, released ist 1.26.0)
+## Stand und offene Punkte (18.12.2026 früh, released ist 1.26.1)
+
+### 1.26.1 (released 18.12.2026 früh, Branch `claude/optimistic-mayer-9eitxy`, versionCode 50)
+
+Auftrag „Weiter“ (App-Test aus 1.26.0 zu Ende bringen).
+
+- **Portfolio-Trader:** Nach Papier-Käufen und -Verkäufen (und nach einer echten Änderung) rechnet `stepPortfolio`
+  `equityUsd`/`investedUsd` gleich neu; vorher zeigte die Karte bis zum nächsten Durchlauf (Testmodus bis 30 min)
+  „In Coins –“ und den Wert vor dem Kauf. Texte für einen einzelnen Coin („höchstens das ganze Kapital“, „1 Coin,
+  1 Kauf oder Verkauf“; vorher „ein ganzes“, „ein 9tel“).
+- **Nur für Tests:** `ContractSettings.wrappedGas` (WETH der lokalen Chain). Der Portfolio-Trader nimmt für ETH sonst
+  `oracle.gasWethAddress`, auf der Test-Chain (Chain-Id 8453) die echte Base-Adresse ohne Code.
+- **App-Test ganz grün:** 160 ✔ (80 Prüfungen), „21353 in 1331 Multicall3-Anfragen, 561 einzeln“. Ursache des
+  Abbruchs in 1.26.0: Der Lern-Trader kaufte im CL50-Pool (3.002 $), das Orakel las den tieferen CL100-Pool (3.140 $),
+  den der Test allein bewegte. Jetzt gleicht der Test beide Pools vor dem Kauf an (`moveTo(target, tickSpacing)`) und
+  bewegt beide zum Stopp. Pool-Finder-Teil: Gruppe „Krypto“ (alle Pools außer dem Stable-Pool), BTC und WETH über die
+  Suche. Neu grün: Portfolio-Trader (Rückblick, Papier-Kauf, automatisch WETH für 300 USDC), Not-Aus „12 von 12 Bots
+  an“, Tresor, Wallet entfernen, Neues Gerät.
+- `npm test` 345, `tsc`, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, signiert,
+  Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
+
 
 ### 1.26.0 (released 17.12.2026 nachts, Branch `claude/optimistic-mayer-9eitxy`, versionCode 49)
 
@@ -62,20 +82,16 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   `tsc`, `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Lint-Hinweise, signiert, Zertifikat geprüft.
   **App-Test** (gestartet vor den Gruppen Krypto/Aktien, mitten im Lauf neu gebaut): 73 ✔ bis einschließlich
   „ETF: Märkte auf Hyperliquid“, Bots bis „Kauf mit echtem Geld“ des Lern-Traders (Kurs fehlte kurz, `noPriceYet`
-  half). **Gescheitert an „Verkauf am Stopp“** (`e2e/app-test.ts` ~3376): Nach `moveTo(tick ∓ 100)` zeigte die Karte
-  „Kauf 3.002,19 $, jetzt 3.140,70 $ (+4,61 %)“, der Kurs des Bots stieg also statt um 1 % zu fallen. Vermutung: Das
-  Orakel bewertet WETH aus einem anderen lokalen Pool als dem bewegten (siehe Hinweis unter 1.15.1). Nicht
-  untersucht. Danach nicht gelaufen: Schritt Portfolio-Trader (neu), Not-Aus („12 von 12 Bots an“), Tresor, Wallet
-  entfernen. **Offen:** Die Klicks auf die alten Gruppen „BTC“/„ETH“ im Pool-Finder-Teil von
-  `e2e/app-test.ts` (um Zeile 1637, 1671, 1707) auf „Krypto“ umstellen, dann `npm run build:web && npm run test:app`.
-  Nicht am Gerät, nicht mit echtem Geld.
+  half), gescheitert an „Verkauf am Stopp“; behoben und ganz grün in 1.26.1 (siehe dort). Nicht am Gerät, nicht mit
+  echtem Geld.
 - **Umgebung:** `env_013qUU7gmuiNfVY6Vp3pkHne`, ohne Setup-Skript (Werkzeuge von Hand nach `/opt/conan-tools`),
   `api.hyperliquid.xyz` erlaubt.
 
 ### Als Nächstes (Reihenfolge)
 
-000. **Nach 1.26.0:** App-Test zu Ende bringen (siehe oben), Portfolio-Trader am Handy im Testmodus anlegen (Rückblick,
-   Papier-Käufe), dann mit kleinem Budget automatisch; die Bridge-Strecke ist nur in Unit-Tests geprüft.
+000. **Nach 1.26.1 (nur der Nutzer):** Portfolio-Trader am Handy im Testmodus anlegen (Rückblick, Papier-Käufe), dann
+   mit kleinem Budget automatisch; die Bridge-Strecke (Relay) ist nur in Unit-Tests geprüft, der Kauf mit echtem Geld
+   im App-Test nur auf der lokalen Chain.
 
 00. **Am iPhone prüfen (nur der Nutzer), aus 1.25.0:** WalletConnect: auf aero.xyz bzw. jup.ag in Safari
    „WalletConnect“ → „Copy link“ → App: Optionen → „Mit Seiten verbinden“ → „Link einfügen“ → Verbinden; eine
@@ -600,7 +616,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter) ist das aktuelle Release; davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+**1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün) ist das aktuelle Release; davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

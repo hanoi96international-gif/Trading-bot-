@@ -959,6 +959,9 @@ test('bot runner: the portfolio trader reviews the rule, then buys on paper in t
   assert.ok(book.holdings.ETH, 'bought on paper');
   assert.equal(world.asked.length + world.sent.length, 0, 'nothing sent in the test mode');
   assert.match(state.history[0]!.text, /^Papier-Kauf: ETH für 1\.000 \$ zu 3\.000,00 \$/);
+  // the card shows the book after the buy at once: all in ETH, less the cost of the swap
+  assert.equal(book.investedUsd, 997);
+  assert.equal(book.equityUsd, 997);
   // a day later ETH fell far below its averages: the paper sells, with the loss in the capital
   now = START + DAY;
   world.daily.set('ETH', [...dailyTo(500, 3000, 0.003), ...dailyTo(1, 1500, 0).map((c) => ({ ...c, t: c.t + DAY }))]);

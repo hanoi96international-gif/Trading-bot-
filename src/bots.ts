@@ -1132,7 +1132,9 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
     case 'portfolio': {
       const coins = bot.coins.length;
       return [
-        `Hält ${bot.coins.join(', ')}: jeder Coin bekommt ein ${coins === 1 ? 'ganzes' : `${coins}tel`} des Kapitals von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient).`,
+        coins === 1
+          ? `Hält ${bot.coins[0]}: höchstens das ganze Kapital von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient).`
+          : `Hält ${bot.coins.join(', ')}: jeder Coin bekommt höchstens ${percentText(100 / coins)} des Kapitals von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient).`,
         'Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt (0, ein, zwei oder drei Drittel). Er rechnet einmal am Tag nach dem Tagesschluss.',
         bot.risk === 'calm'
           ? 'Ruhig: schwankt ein Coin mehr als 50 % im Jahr, nimmt er entsprechend weniger davon.'

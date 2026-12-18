@@ -162,16 +162,18 @@ function sqrtAtTick(t: number): bigint {
   return BigInt(Math.floor(Math.sqrt(1.0001 ** t) * 2 ** 48)) * 2n ** 48n;
 }
 
-/** Moves the pool price to `target` with one big trade (the price limit stops it there). */
-async function moveTo(target: number): Promise<void> {
-  const zeroForOne = target < (await tick());
+/** Moves the pool price to `target` with one big trade (the price limit stops it there); the CL100 pool by default. */
+async function moveTo(target: number, tickSpacing = 100): Promise<void> {
+  const now = tickSpacing === 100 ? await tick() : Number((await pool50.pool.slot0()).tick);
+  if (now === target) return;
+  const zeroForOne = target < now;
   const [tokenIn, tokenOut] = zeroForOne ? [token0, token1] : [token1, token0];
   await approveMax(tokenIn, trader, routerAddress);
   await (
     await (d.router.connect(trader) as Contract).exactInputSingle({
       tokenIn: await tokenIn.getAddress(),
       tokenOut: await tokenOut.getAddress(),
-      tickSpacing: 100,
+      tickSpacing,
       recipient: trader.address,
       deadline: 2n ** 40n,
       amountIn: (await tokenIn.symbol()) === 'WETH' ? weth('50000') : usdc('150000000'),
@@ -258,6 +260,8 @@ const contracts = JSON.stringify({
   swapPriorityFeeGwei: 0,
   rewardToken: await d.aero.getAddress(),
   merklDistributor: merklAddress,
+  // the local WETH stands in for Base's (the portfolio trader buys it for ETH)
+  wrappedGas: await d.weth.getAddress(),
   // a position that looks gone leaves the app after a few seconds here (3 minutes in the app)
   endingConfirmSeconds: 4,
 });
@@ -1634,11 +1638,15 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await finder.locator('.segmented.windows').getByRole('button', { name: '24 h' }).click();
   await finder.getByRole('button', { name: 'Stables' }).click();
   await until('Stables', async () => (await finder.innerText()).includes('EURC/USDC') && (await rows.count()) === 1, 10);
-  await finder.getByRole('button', { name: 'BTC' }).click();
+  // one group for all crypto (BTC, ETH, XRP and the rest): every pool but the stable one
+  await finder.getByRole('button', { name: 'Krypto', exact: true }).click();
+  await until('Krypto', async () => (await rows.count()) === ALL_POOLS - 1 && !(await finder.innerText()).includes('EURC/USDC'), 10);
+  await finder.getByLabel('Pools suchen').fill('btc');
   await until('BTC', async () => (await rows.count()) === 2, 10);
   assert.ok((await rows.first().innerText()).includes('cbBTC/USDC'));
   assert.equal(await rows.first().locator('.pool-apr strong').innerText(), `${40 + callsAtStart} %`);
   // search across groups
+  await finder.getByLabel('Pools suchen').fill('');
   await finder.getByRole('button', { name: 'Alle', exact: true }).click();
   await finder.getByLabel('Pools suchen').fill('eurc');
   await until('Suche', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('EURC/USDC'), 10);
@@ -1668,7 +1676,8 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.match(await finder.locator('.finder-sources').innerText(), /Quellen: DefiLlama 6/);
   assert.match(await finder.locator('.finder-sources').innerText(), /Chain 3/);
   await shot('13-pool-finder');
-  await finder.getByRole('button', { name: 'BTC' }).click();
+  await finder.getByLabel('Pools suchen').fill('cbbtc');
+  await until('nur cbBTC/USDC', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('cbBTC/USDC'), 10);
   await finder.getByRole('button', { name: 'Aktualisieren' }).click();
   await until('neu gelesen', async () => (await yieldCalls()) === callsAtStart + 1, 10);
   await until('neue Werte', async () => (await rows.first().locator('.pool-apr strong').innerText()) === `${41 + callsAtStart} %`, 10);
@@ -1704,13 +1713,14 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('Seite des Pools', async () => (await page.evaluate(() => (window as any).__browser)) === BTC_POOL_PAGE, 10);
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
   // the pool's address comes from the chain source: the Aero pool page at once, without asking DefiLlama for a link
-  await finder.locator('.segmented.groups button', { hasText: 'ETH' }).click();
+  await finder.getByLabel('Pools suchen').fill('weth');
+  await until('WETH-Pools', async () => (await rows.filter({ hasText: 'CL50' }).count()) >= 1, 10);
   await rows.filter({ hasText: 'CL50' }).first().getByRole('button', { name: 'Pool bei Aero öffnen' }).click();
   const pool50Page = `https://app.aero.xyz/pools/8453-${await pool50.pool.getAddress()}`;
   await until('Aero-Seite aus der Adresse', async () => (await page.evaluate(() => (window as any).__browser)) === pool50Page, 10);
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
   assert.ok(!apiCalls.some((call) => call.url === 'https://yields.llama.fi/poolsEnriched?pool=eth-aero-50'), 'Adresse aus der Chain, DefiLlama nicht gefragt');
-  ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Alle/BTC/ETH/XRP/Stables, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, nur Pools, in die der Bot einzahlen kann (altes Aerodrome und Curve nicht), Sortierung nach TVL und APR auf/ab (auch über den Knopf „Hoch zuerst“/„Niedrig zuerst“), Gambles, Quellen; die seitlich geschobene Leiste und ein aufgeklappter Abschnitt bleiben beim Neuzeichnen, unter dem Finger wird nicht neu gezeichnet, eine Abfrage der Positionen baut die Seite nicht neu auf`);
+  ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Gruppen Alle/Krypto/Stables/Aktien/…, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, nur Pools, in die der Bot einzahlen kann (altes Aerodrome und Curve nicht), Sortierung nach TVL und APR auf/ab (auch über den Knopf „Hoch zuerst“/„Niedrig zuerst“), Gambles, Quellen; die seitlich geschobene Leiste und ein aufgeklappter Abschnitt bleiben beim Neuzeichnen, unter dem Finger wird nicht neu gezeichnet, eine Abfrage der Positionen baut die Seite nicht neu auf`);
 }
 
 // sign-in message (SIWE)
@@ -3339,6 +3349,9 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     traderState.trade = { action: 'enter', at: Date.now(), why: decision.why, decision };
     // no new candle in between (the replay's learning stays as it is)
     traderState.nextAt = Date.now() + 3_600_000;
+    // both WETH/USDC pools at one price (nobody arbitrages them here): the bot buys in the cheaper one, the wallet
+    // takes its price from the deeper one
+    await moveTo(await tick(), 50);
     const usdcBeforeBuy = await balance(d.usdc);
     const wethBeforeBuy = await balance(d.weth);
     await page
@@ -3371,7 +3384,10 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     // WETH 1 % cheaper in the pool: below the stop (0,5 % under the buy), the bot sells all it bought
     const wethFirstNow = getAddress(await token0.getAddress()) === getAddress(wethAddress);
     const tickBeforeStop = await tick();
-    await moveTo(wethFirstNow ? tickBeforeStop - 100 : tickBeforeStop + 100);
+    const tick50BeforeStop = Number((await pool50.pool.slot0()).tick);
+    const stopTick = wethFirstNow ? tickBeforeStop - 100 : tickBeforeStop + 100;
+    await moveTo(stopTick);
+    await moveTo(stopTick, 50);
     const usdcBeforeSell = await balance(d.usdc);
     await until('Verkauf am Stopp', async () => (await history(learnBot.id)).some((line) => /^ok\|Verkauf: /.test(line)), 180);
     assert.equal(await balance(d.weth), wethBeforeBuy, 'alles verkauft, was er gekauft hat');
@@ -3385,6 +3401,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(sold.trades[0]?.reason, 'stop');
     assert.ok(sold.trades[0]!.ret < 0, 'mit Verlust');
     await moveTo(tickBeforeStop);
+    await moveTo(tick50BeforeStop, 50);
     ok(`Lern-Trader mit echtem Geld (Level Trader, automatisch): Kauf von WETH für ${formatUnits(spent, 6)} USDC (25 % von 750 $), Stopp nach 1 % Rückgang, alles verkauft, Verlust ${(afterSell.profitUsd ?? 0).toFixed(2)} $ im Kapital und als echter Trade im Buch`);
   }
 

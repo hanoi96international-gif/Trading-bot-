@@ -88,6 +88,8 @@ export interface ContractSettings {
   algebra?: DexContracts;
   /** Only for tests: Merkl's Distributor on the local chain. */
   merklDistributor?: string;
+  /** Only for tests: the local chain's WETH, which the portfolio trader buys for ETH (the chain's own has no code there). */
+  wrappedGas?: string;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {

@@ -245,7 +245,7 @@ function reviewBox(bot: PortfolioBot, review: NonNullable<NonNullable<BotState['
     h(
       'p',
       { class: 'small muted' },
-      `${review.coins} Coins, ${review.trades} Käufe und Verkäufe, im Schnitt ${percentText(review.exposure)} in Coins; nach Kosten von ${percentText(PORTFOLIO_COST_PER_SIDE)} je Tausch. ` +
+      `${review.coins} ${review.coins === 1 ? 'Coin' : 'Coins'}, ${review.trades} ${review.trades === 1 ? 'Kauf oder Verkauf' : 'Käufe und Verkäufe'}, im Schnitt ${percentText(review.exposure)} in Coins; nach Kosten von ${percentText(PORTFOLIO_COST_PER_SIDE)} je Tausch. ` +
         (better
           ? 'Die Regel lag über dem Halten der Coins.'
           : 'Halten lag diesmal vorn (in starken Anstiegen ist die Regel nicht immer ganz dabei); sie fiel dafür deutlich weniger tief.'),

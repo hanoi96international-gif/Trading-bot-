@@ -1864,6 +1864,12 @@ export class BotRunner {
       blocked[move.coin] = result;
     }
     book.blocked = Object.keys(blocked).length ? blocked : undefined;
+    // the card shows the book as it is after the changes (paper ones at once, a real one until the next look)
+    if (moves.length && (book.paper || acted)) {
+      const inCoins = Object.values(book.holdings).reduce((sum, holding) => sum + toNumber(BigInt(holding.amount), holding.decimals) * (holding.price ?? 0), 0);
+      book.investedUsd = round2(inCoins);
+      book.equityUsd = round2(portfolioCapital(bot, state).free + inCoins);
+    }
     if (acted) return;
     if (ctx.confirmed) throw new BotSkip(Object.values(blocked)[0] ?? 'Es ist nichts mehr zu tun.');
     if (!state.pending) state.note = portfolioNote(bot, book, now, state.nextAt);
@@ -2159,7 +2165,7 @@ export class BotRunner {
     const options: { chainId: string; meta: TokenMeta; stable?: TokenMeta & { balance: bigint }; usd: number; gas: boolean }[] = [];
     for (const venue of venues) {
       try {
-        const token = isWrappedGas(venue) ? (await this.hooks.wallet.oracle(venue.chainId))?.gasWethAddress : venue.token;
+        const token = isWrappedGas(venue) ? (this.hooks.contracts.wrappedGas ?? (await this.hooks.wallet.oracle(venue.chainId))?.gasWethAddress) : venue.token;
         if (!token) continue;
         const [meta, stables, gas] = await Promise.all([this.meta(venue.chainId, token), this.stables(venue.chainId), this.hasGas(venue.chainId)]);
         const stable = stables.filter((entry) => entry.address?.toLowerCase() !== meta.address?.toLowerCase()).sort((a, b) => toNumber(b.balance, b.decimals) - toNumber(a.balance, a.decimals))[0];
