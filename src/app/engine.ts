@@ -11,6 +11,7 @@ import { type Config, ConfigError } from '../config.ts';
 import { isInRange } from '../math.ts';
 import { type CoreRequest, HyperBigBlocks } from '../hypercore-blocks.ts';
 import { MULTICALL3 } from '../multicall.ts';
+import { farmedPositions } from '../masterchef.ts';
 import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
@@ -1034,10 +1035,13 @@ export class Engine {
     const indexes = Array.from({ length: Math.min(count, 100) }, (_, i) => count - 1 - i);
     const [ids, staked] = await Promise.all([
       Promise.all(indexes.map((index) => npm.tokenOfOwnerByIndex(this.address, index))) as Promise<bigint[]>,
-      // Aero and up.: a staked position's NFT lies in the gauge, every gauge lists its depositors' ids
-      adapter.gauges
-        ? stakedPositions((data) => provider.call({ to: MULTICALL3, data }), getAddress(factoryAddress), this.address, this.poolLists)
-        : Promise.resolve([]),
+      // Aero and up.: a staked position's NFT lies in the gauge, every gauge lists its depositors' ids; PancakeSwap: a
+      // farmed one lies in the MasterChef, which lists them per wallet
+      adapter.masterChef && contracts.masterChef
+        ? farmedPositions(contracts.masterChef, provider, this.address).then((ids) => ids.map((tokenId) => ({ tokenId })))
+        : adapter.gauges
+          ? stakedPositions((data) => provider.call({ to: MULTICALL3, data }), getAddress(factoryAddress), this.address, this.poolLists)
+          : Promise.resolve([]),
     ]);
     const entries = [...ids.map((tokenId) => ({ tokenId, staked: false })), ...staked.map(({ tokenId }) => ({ tokenId, staked: true }))];
     const open = entries.filter(

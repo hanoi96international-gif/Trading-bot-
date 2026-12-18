@@ -94,6 +94,11 @@ export interface DexContracts {
   rewardToken?: string;
   /** Algebra farming: the bonus token of the farms (Blackhole: BLACK again, Thena: WBNB), to find a farm's key. */
   bonusRewardToken?: string;
+  /**
+   * PancakeSwap V3: the MasterChef V3 that farms positions for CAKE (the NFT lies in it while farmed, see
+   * src/masterchef.ts). rewardToken is then CAKE of the chain.
+   */
+  masterChef?: string;
 }
 
 /** Permit2 (Uniswap): the same address on every chain. */
@@ -110,10 +115,16 @@ export interface DexInfo {
    */
   gauges: boolean;
   /**
-   * Symbol of the reward token of Algebra farming (BLACK, THE): staking is farming, the position stays in the wallet
-   * (src/algebra-farming.ts); unset for Aero's gauges.
+   * Symbol of the reward token of a farm (BLACK, THE, CAKE): staking is called farming. Algebra farming: the position
+   * stays in the wallet (src/algebra-farming.ts); MasterChef (masterChef): the NFT lies in the MasterChef. Unset for
+   * Aero's gauges.
    */
   farming?: string;
+  /**
+   * PancakeSwap V3: the farm is the MasterChef V3 of the chain (DexContracts.masterChef). A farmed position still
+   * earns its swap fees, on top of CAKE.
+   */
+  masterChef?: boolean;
   /**
    * Symbol of the token a gauge pays to the positions themselves, without staking (Pharaoh: PHAR); the bot collects
    * it together with the fees.
@@ -143,6 +154,24 @@ const PANCAKE_V3: DexContracts = {
   swapRouter: '0x1b81D678ffb9C0263b24A97847620C99d213eB14',
   quoter: '0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997',
 };
+
+/**
+ * PancakeSwap's MasterChef V3 and CAKE per chain. Checked on-chain 18.12.2026: nonfungiblePositionManager() is the
+ * position manager above, CAKE() the token; BNB Chain and Ethereum from the deployments of pancake-v3-contracts,
+ * Base and Arbitrum through pool.lmPool().masterChef(). Farms run only where a pool has allocation points (December
+ * 2026: BNB Chain, 54 pools; Ethereum, Base and Arbitrum ended on 15.11.2026, totalAllocPoint 0).
+ */
+export const PANCAKE_MASTERCHEFS: Record<string, { masterChef: string; cake: string }> = {
+  '56': { masterChef: '0x556B9306565093C855AEA9AE92A594704c2Cd59e', cake: '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82' },
+  '1': { masterChef: '0x556B9306565093C855AEA9AE92A594704c2Cd59e', cake: '0x152649eA73beAb28c5b49B26eb48f7EAD6d4c898' },
+  '8453': { masterChef: '0xC6A2Db661D5a5690172d8eB0a7DEA2d3008665A3', cake: '0x3055913c90Fcc1A6CE9a358911721eEb942013A1' },
+  '42161': { masterChef: '0x5e09ACf80C0296740eC5d6F643005a4ef8DaA694', cake: '0x1b896893dfc86bb67Cf57767298b9073D2c1bA2c' },
+};
+
+function pancake(chainId: string): DexContracts {
+  const { masterChef, cake } = PANCAKE_MASTERCHEFS[chainId]!;
+  return { ...PANCAKE_V3, masterChef, rewardToken: cake };
+}
 
 /** SushiSwap V3: QuoterV2 has the same address on most chains. */
 const SUSHI_QUOTER = '0xb1E835Dc2785b52265711e17fCCb0fd018226a6e';
@@ -323,8 +352,11 @@ export const DEXES: Record<DexId, DexInfo> = {
     id: 'pancake-v3',
     name: 'PancakeSwap V3',
     url: 'https://pancake.xyz',
-    gauges: false,
-    chains: { '8453': PANCAKE_V3, '1': PANCAKE_V3, '42161': PANCAKE_V3, '56': PANCAKE_V3 },
+    // the CAKE farms of the MasterChef V3 (the position's NFT lies in it while farmed)
+    gauges: true,
+    farming: 'CAKE',
+    masterChef: true,
+    chains: { '8453': pancake('8453'), '1': pancake('1'), '42161': pancake('42161'), '56': pancake('56') },
   },
   // Fluxion (fluxion.network, Mantle): a copy of Uniswap V3 with the first SwapRouter (deadline in the parameters,
   // no factoryV2) like SushiSwap V3, fee tiers 0.05/0.3/1 %. Addresses from its docs
@@ -513,7 +545,13 @@ export function keyedByTickSpacing(id: DexId | undefined): boolean {
 
 /** Staking is Algebra farming (Blackhole, Thena): the position stays in the wallet, see src/algebra-farming.ts. */
 export function farmingDex(id: DexId | undefined): boolean {
-  return dexInfo(id).farming !== undefined;
+  const info = dexInfo(id);
+  return info.farming !== undefined && !info.masterChef;
+}
+
+/** Staking is a MasterChef farm (PancakeSwap V3: CAKE): the NFT lies in the MasterChef, see src/masterchef.ts. */
+export function masterChefDex(id: DexId | undefined): boolean {
+  return dexInfo(id).masterChef === true;
 }
 
 export function dexInfo(id: DexId | undefined): DexInfo {
