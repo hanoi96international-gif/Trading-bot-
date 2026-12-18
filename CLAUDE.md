@@ -64,17 +64,19 @@ unter „Befunde an der Chain“ und im Kopf von `src/fables.ts`.
 
 **Geprüft:** `tsc`, `npm test` 417 (neu `test/fables.test.ts` mit 9 Tests und Fixture `fables-stream.json`,
 `impliedFeePips`, Adressen). **Fork-Test** `npm run e2e:fables-fork` (Port 8559, Robinhood-Fork über
-rpc.mainnet.chain.robinhood.com, Token vom PoolManager per Impersonation): Teil 1 grün (USDG/cbBTC, neuer Hook: Trader
-legt 300 USDG ±3 % an und staket, Rechner-Bot rebalanced mit Tausch, Nachlegen und Staken, Rest 0,05 USDG;
-Beobachten-Lauf). Teil 2 (USDG/GLD, alter Hook): Anlegen und Compound der Gebühren grün; danach scheiterte das
-Hinausschieben des Preises, weil der Test-Wal zu wenig GLD hatte (40 → 400 GLD erhöht, Lauf neu gestartet, Ergebnis
-unten unter „Offen“). Teile 2b (Abholen, Verringern 50 %, Erhöhen im Prozess) und 3 (FABLES-Claim einer echten Wallet
-aus der Beweis-Datei) liefen noch nie ganz durch.
+rpc.mainnet.chain.robinhood.com, Token vom PoolManager per Impersonation) **ganz grün** (etwa 5 min):
+(1) USDG/cbBTC, neuer Hook: Trader legt 300 USDG ±3 % an und staket (Rest ≈ 5 USDG, wie bei Uniswap V4 durch das
+Band von ±0,05 %), Rechner-Bot rebalanced mit Tausch, Nachlegen und Staken (Rest 0,05 USDG), Beobachten-Lauf;
+(2) USDG/GLD, alter Hook: ungestaked angelegt, Compound der Gebühren (claimFees, Anteile +0,06 %), Rebalance mit
+Staken; (2b) im Prozess: Abholen ohne Erträge (gestaked und ohne FABLES im Stream: Meldung „keine offenen Erträge“),
+Verringern um 50 % (Rest bleibt gestaked), Erhöhen mit 100 USDG (Tausch, Einzahlen, Nachlegen, wieder gestaked);
+(3) FABLES-Claim einer echten Wallet aus der Beweis-Datei (1508 Wallets), Betrag wie von der App gerechnet.
+Im Test korrigiert: Der Wal braucht 400 GLD, und der Rest nach einem Rebalance zählt den Rest des Compounds davor mit
+(der Bot führt ihn als eigenen Rest weiter).
 
 **Offen, der Reihe nach:**
-1. Fork-Test ganz grün (Log im Scratchpad `fables-fork.log`; in einer neuen Session neu starten:
-   `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=/opt/conan-tools/tools:$PATH npm run e2e:fables-fork`,
-   dauert etwa 15 min).
+1. ~~Fork-Test~~ (grün; Aufruf: `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=/opt/conan-tools/tools:$PATH
+   npm run e2e:fables-fork`).
 2. README „Für Entwickler“ (Fables-Aufbau, Fork-Test), `npm run test:app` (eine DEX-Kachel und eine Browser-Seite mehr:
    Zählungen im App-Test anpassen), `npm run test:web`, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`,
    Release 1.33.0 (versionCode 60) mit Zertifikatsprüfung, vorher `git fetch origin main` und `git branch -r`.

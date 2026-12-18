@@ -270,8 +270,18 @@ async function until(run: ReturnType<typeof startBot>, done: () => boolean, ms: 
   assert.equal(await run.exited, 0, 'Bot beendet sauber');
 }
 
-/** After a rebalance: the old range empty with its fees claimed, the new one around the price, the rest as booked. */
-async function checkRebalanced(old: FablesRange, state: BotState, before: bigint[], tokens: string[], staked: boolean) {
+/**
+ * After a rebalance: the old range empty with its fees claimed, the new one around the price, the rest as booked.
+ * `booked` is the bot's own rest before the run (a compound's rest stays the bot's and is counted again).
+ */
+async function checkRebalanced(
+  old: FablesRange,
+  state: BotState,
+  before: bigint[],
+  tokens: string[],
+  staked: boolean,
+  booked: [bigint, bigint] = [0n, 0n],
+) {
   const next = BigInt(state.tokenId!);
   assert.notEqual(next, old.id, 'neue Range');
   const range = (await ledger.range(next))!;
@@ -285,8 +295,8 @@ async function checkRebalanced(old: FablesRange, state: BotState, before: bigint
   const gone = await ledger.holding(old, bot.address);
   assert.deepEqual([gone.shares, gone.staked, gone.owed0, gone.owed1], [0n, 0n, 0n, 0n], 'alte Range leer, Gebühren abgeholt');
   const after = [(await erc20(tokens[0]!).balanceOf(bot.address)) as bigint, (await erc20(tokens[1]!).balanceOf(bot.address)) as bigint];
-  assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest token0 = Wallet-Änderung');
-  assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest token1 = Wallet-Änderung');
+  assert.equal(after[0]! - before[0]!, BigInt(state.leftover0) - booked[0], 'Rest token0 = Wallet-Änderung');
+  assert.equal(after[1]! - before[1]!, BigInt(state.leftover1) - booked[1], 'Rest token1 = Wallet-Änderung');
   return range;
 }
 const balances = async (tokens: string[]) => Promise.all(tokens.map(async (token) => (await erc20(token).balanceOf(bot.address)) as bigint));
@@ -348,7 +358,8 @@ let gldFirstId: string | undefined;
   const run = startBot('gld', range.id.toString(), 'nein', { STAKEN: 'ja' });
   await until(run, () => run.state()?.history.length === 2 && !run.state()?.rebalance, 600_000);
   const state = run.state()!;
-  const next = await checkRebalanced(range, state, before, tokens, true);
+  const booked: [bigint, bigint] = [BigInt(afterCompound.leftover0), BigInt(afterCompound.leftover1)];
+  const next = await checkRebalanced(range, state, before, tokens, true, booked);
   results.push(
     `USDG/GLD (alter Hook ${range.hook.slice(0, 8)}…): ungestaked angelegt, Compound der Gebühren (Anteile +` +
       `${((Number(held.shares) / Number(sharesBefore) - 1) * 100).toFixed(2)} %), Preis auf Tick ${moved}, Rebalance in Range ` +
@@ -398,8 +409,14 @@ let gldFirstId: string | undefined;
   };
   const start = await ledger.holding(range, bot.address);
   assert.equal(start.staked, start.shares, 'gestaked vor den Aufträgen');
+  // staked shares earn no fees (they go to the voters) and the fork's wallet has no FABLES in the stream: nothing to claim
+  const historyBefore = (JSON.parse(readFileSync(stateFile, 'utf8')) as BotState).history.length;
   app.requestClaim();
-  await run('claim');
+  await app.tick();
+  const afterClaim = JSON.parse(readFileSync(stateFile, 'utf8')) as BotState;
+  assert.equal(afterClaim.rebalance, undefined, 'kein Auftrag offen');
+  assert.equal(afterClaim.history.length, historyBefore, 'nichts abgeholt, kein Eintrag');
+  assert.ok(lines.some((line) => /keine offenen Erträge/.test(line)), 'Meldung „keine offenen Erträge“');
   assert.deepEqual(await ledger.holding(range, bot.address), start, 'Abholen ändert die Anteile nicht');
   const before = await balances([USDG, GLD]);
   app.requestDecrease(50);
@@ -417,7 +434,7 @@ let gldFirstId: string | undefined;
   assert.equal(more.staked, more.shares, 'wieder ganz gestaked');
   const spent = decreased[0]! - (await balances([USDG, GLD]))[0]!;
   assert.ok(spent >= (add * 98n) / 100n, `die USDG sind eingezahlt (${spent})`);
-  results.push(`USDG/GLD: Abholen, Verringern um 50 % (Rest gestaked) und Erhöhen mit 100 USDG (wieder gestaked) über die Aufträge der App`);
+  results.push(`USDG/GLD: Abholen ohne Erträge (Meldung), Verringern um 50 % (Rest gestaked) und Erhöhen mit 100 USDG (wieder gestaked) über die Aufträge der App`);
 }
 
 function run2Done(run: ReturnType<typeof startBot>): boolean {
