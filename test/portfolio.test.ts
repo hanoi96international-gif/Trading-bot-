@@ -213,8 +213,9 @@ test('analysis: support, resistance and the indicators in plain words; highs and
   assert.equal(top.resistance, undefined);
   const lines = analysisLines(top, (usd) => `${usd.toFixed(0)} $`, () => 'Tag');
   const tools = lines.map((line) => line.tool);
-  for (const tool of ['Fibonacci', 'Fibonacci-Stufen', 'Marken', 'RSI (14)', 'MACD', 'ADX (14)', 'Bollinger (20, 2)']) assert.ok(tools.includes(tool), tool);
-  assert.match(lines.find((line) => line.tool === 'Marken')!.text, /kein Widerstand darüber \(neues Hoch\)/);
+  for (const tool of ['Fibonacci', 'Fibonacci-Stufen', 'Kursmarken', 'RSI (14)', 'MACD', 'ADX (14)', 'Bollinger (20, 2)']) assert.ok(tools.includes(tool), tool);
+  assert.match(lines.find((line) => line.tool === 'Kursmarken')!.text, /kein Widerstand darüber \(neues Hoch\)/);
+  assert.equal(lines.find((line) => line.tool === 'Fibonacci-Stufen')!.text.split('\n').length, 5);
   assert.match(lines.find((line) => line.tool === 'RSI (14)')!.text, /überkauft/);
   // rows without high and low (stored before 1.29.0), or with nonsense: the close
   const plain = highsLows([

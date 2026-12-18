@@ -76,14 +76,18 @@ der App (`reviewPortfolio`) ab 2021-06 / 2023 / 2025, Werte Ruhig/Normal:
   Bots mit Beständen oder Kurve), Rückblick mit allen Werkzeugen (Protokoll „Zusatz-Werkzeuge im Rückblick …“), Kauf
   nennt den Anteil des Coins. `PortfolioBook.rule` in `src/bots.ts`.
 - Karte (`portfolio-ui.ts`): je Coin „Anteil“ (`.portfolio-slot`) und `details.portfolio-analysis` („Analyse ETH“,
-  `dl.portfolio-analysis-list`), Kopfzeile „Ruhig · Anteile x bis y %“, Liste `.portfolio-tools-list` „Zusatz-Werkzeuge
+  `dl.portfolio-analysis-list`, Zeilen „Fibonacci-Stufen“ und „Kursmarken“ mit Zeilenumbrüchen, `white-space: pre-line`), Kopfzeile „Ruhig · Anteile x bis y %“, Liste `.portfolio-tools-list` „Zusatz-Werkzeuge
   (entscheiden nicht mit)“ mit Punkten gegenüber der Regel, „Ehrlich gesagt“ ergänzt. Texte in `BOT_GUIDES.portfolio`,
   `botExplanation`, Formular (`bots-ui.ts`). README (Portfolio-Trader, Für Entwickler).
 
 **Tests:** `npm test` 382 (neu: `portfolioSlots`, Signale mit Anteil und Analyse, `fibSwing` Auf/Ab, Analyse und
 Klartext, Werkzeuge im Rückblick; `bot-runner.test.ts`: Kerzen mit Hoch/Tief, Werkzeuge, Regelwechsel eines alten
-Bots), `tsc`, @@APPTEST@@
-`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`, signiert, Zertifikat geprüft. Nicht am Gerät, nicht
+Bots), `tsc`, `npm run test:app` ganz grün 174 ✔ (87 Prüfungen; neu: Anteil 100 % bei einem Coin, fünf
+Zusatz-Werkzeuge im Rückblick, „Analyse ETH“ aufgeklappt mit Fibonacci-Stufen, Kursmarken, RSI, MACD, ADX, Bollinger;
+Screenshots `38d-portfolio-trader`, `38e-portfolio-analyse`; „21557 in 1370 Multicall3-Anfragen, 565 einzeln“),
+`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert,
+Zertifikat geprüft. Stolperstein im App-Test: Der Reiter Bots klebt Zahl und „%“ mit geschütztem Leerzeichen
+(`glueUnits`); Texte vor dem Vergleich mit `.replace(/[\u00a0\u202f]/g, ' ')` angleichen. Nicht am Gerät, nicht
 mit echtem Geld.
 
 **Umgebung** (laut `get_environment`: `env_01HpbdDU33BWccBuRtRC5nJt`, „Trading-bot-“, mit api.hyperliquid.xyz,

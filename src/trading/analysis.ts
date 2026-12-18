@@ -164,16 +164,18 @@ export function analysisLines(a: CoinAnalysis, money: (usd: number) => string, d
       ? `der Kurs hat ${ratioText(f.depth)} davon wieder abgegeben (${fibZone(f.depth)})`
       : `der Kurs hat ${ratioText(f.depth)} davon wieder aufgeholt (${fibZone(f.depth)})`;
     lines.push({ tool: 'Fibonacci', text: `${move}: ${where}.` });
-    const levels = f.levels.map((level) => `${ratioText(level.ratio)} ${money(level.price)}`).join(' · ');
+    // one level a line (the card keeps the line breaks)
+    const levels = f.levels.map((level) => `${ratioText(level.ratio)}: ${money(level.price)}`).join('\n');
     lines.push({ tool: 'Fibonacci-Stufen', text: levels });
   }
   if (a.support || a.resistance) {
     const parts = [a.support ? `Unterstützung ${money(a.support.price)} (${a.support.name})` : 'keine Unterstützung darunter', a.resistance ? `Widerstand ${money(a.resistance.price)} (${a.resistance.name})` : 'kein Widerstand darüber (neues Hoch)'];
-    lines.push({ tool: 'Marken', text: parts.join(' · ') });
+    lines.push({ tool: 'Kursmarken', text: parts.join('\n') });
   }
   if (a.rsi !== undefined) {
+    // read as shown: a RSI of 69,6 shows as 70 and counts as overbought
     const value = Math.round(a.rsi);
-    const reading = a.rsi >= 70 ? 'überkauft' : a.rsi <= 30 ? 'überverkauft' : a.rsi >= 50 ? 'Schwung eher aufwärts' : 'Schwung eher abwärts';
+    const reading = value >= 70 ? 'überkauft' : value <= 30 ? 'überverkauft' : value >= 50 ? 'Schwung eher aufwärts' : 'Schwung eher abwärts';
     lines.push({ tool: 'RSI (14)', text: `${value}: ${reading}` });
   }
   if (a.macd) {
@@ -181,9 +183,10 @@ export function analysisLines(a: CoinAnalysis, money: (usd: number) => string, d
     lines.push({ tool: 'MACD', text: `${reading}; Abstand ${a.macd.rising ? 'wächst' : 'schrumpft'}` });
   }
   if (a.adx) {
-    const strength = a.adx.adx < 20 ? 'kein klarer Trend' : a.adx.adx < 40 ? 'Trend' : 'starker Trend';
+    const value = Math.round(a.adx.adx);
+    const strength = value < 20 ? 'kein klarer Trend' : value < 40 ? 'Trend' : 'starker Trend';
     const direction = a.adx.plusDi > a.adx.minusDi ? 'aufwärts' : 'abwärts';
-    lines.push({ tool: 'ADX (14)', text: `${Math.round(a.adx.adx)}: ${strength}${a.adx.adx >= 20 ? ` ${direction}` : ''}` });
+    lines.push({ tool: 'ADX (14)', text: `${value}: ${strength}${value >= 20 ? ` ${direction}` : ''}` });
   }
   if (a.bollinger) {
     const b = a.bollinger.percentB;

@@ -5780,6 +5780,7 @@ button.link.web-reset {
 .portfolio-analysis-list dd {
   margin: 0;
   min-width: 0;
+  white-space: pre-line;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
