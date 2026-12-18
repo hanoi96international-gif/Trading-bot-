@@ -582,8 +582,10 @@ export class UniswapV4 {
   }
 
   /** Active liquidity and global fee growth of a pool (for the fee APR). */
-  async feeGrowth(poolId: string): Promise<[bigint, bigint, bigint]> {
-    const [liquidity, globals] = await Promise.all([this.stateView.getLiquidity(poolId), this.stateView.getFeeGrowthGlobals(poolId)]);
+  /** Active liquidity and fee growth of a pool, now or at a past block. */
+  async feeGrowth(poolId: string, blockTag?: number): Promise<[bigint, bigint, bigint]> {
+    const at = blockTag !== undefined ? [{ blockTag }] : [];
+    const [liquidity, globals] = await Promise.all([this.stateView.getLiquidity(poolId, ...at), this.stateView.getFeeGrowthGlobals(poolId, ...at)]);
     return [liquidity as bigint, globals.feeGrowthGlobal0 as bigint, globals.feeGrowthGlobal1 as bigint];
   }
 

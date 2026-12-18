@@ -166,7 +166,9 @@ test('fee APR of pools without tapes: from the growth of feeGrowthGlobal, only a
   const provider = new PostRpcProvider(
     'https://rpc.example',
     async (_url, body) => {
-      const { id: requestId, params } = JSON.parse(body) as { id: number; params: { data: string }[] };
+      const { id: requestId, method, params } = JSON.parse(body) as { id: number; method: string; params: { data: string }[] };
+      // a node without old blocks (the reader looks back first): it measures from now on
+      if (method !== 'eth_call') return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, error: { code: -32000, message: 'header not found' } }) };
       const data = params[0]!.data.slice(0, 10);
       const value =
         data === id('liquidity()').slice(0, 10)
@@ -196,6 +198,72 @@ test('fee APR of pools without tapes: from the growth of feeGrowthGlobal, only a
     assert.ok(Math.abs(rates.fees1PerSecond! - 1000) < 1e-9, `fees1 ${rates.fees1PerSecond}`);
     assert.equal(rates.feeWindow, 600);
     assert.equal(rates.stakedLiquidity, 0);
+  } finally {
+    provider.destroy();
+  }
+});
+
+test('fee APR of pools without tapes: a sample of the past, so the rate comes with the second reading', async () => {
+  const coder = AbiCoder.defaultAbiCoder();
+  const Q128 = 2n ** 128n;
+  // a chain of one block every 2 s; the node keeps the state of the last 30 minutes (900 blocks)
+  const LATEST = 100_000;
+  const timeOf = (number: number) => 1_700_000_000 + number * 2;
+  const growthAt = (number: number) => BigInt(number) * Q128; // 1 per liquidity unit and block
+  const asked: string[] = [];
+  const block = (number: number) => ({
+    number: `0x${number.toString(16)}`,
+    hash: `0x${number.toString(16).padStart(64, '0')}`,
+    parentHash: `0x${(number - 1).toString(16).padStart(64, '0')}`,
+    timestamp: `0x${timeOf(number).toString(16)}`,
+    nonce: '0x0000000000000000',
+    difficulty: '0x0',
+    gasLimit: '0x1c9c380',
+    gasUsed: '0x0',
+    miner: ZeroAddress,
+    extraData: '0x',
+    baseFeePerGas: '0x1',
+    transactions: [],
+  });
+  const provider = new PostRpcProvider(
+    'https://rpc.example',
+    async (_url, body) => {
+      const { id: requestId, method, params } = JSON.parse(body) as { id: number; method: string; params: unknown[] };
+      const reply = (result: unknown) => ({ status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, result }) });
+      if (method === 'eth_getBlockByNumber') {
+        const tag = params[0] as string;
+        return reply(block(tag === 'latest' ? LATEST : Number(tag)));
+      }
+      const tag = params[1] as string;
+      const number = tag === 'latest' ? LATEST : Number(tag);
+      asked.push(tag === 'latest' ? 'latest' : `${(LATEST - number) * 2} s`);
+      if (LATEST - number > 900) return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, error: { code: -32000, message: 'missing trie node' } }) };
+      const data = (params[0] as { data: string }).data.slice(0, 10);
+      const value = data === id('liquidity()').slice(0, 10) ? coder.encode(['uint128'], [1000n]) : coder.encode(['uint256'], [growthAt(number)]);
+      return reply(value);
+    },
+    1n,
+    { batchCalls: false },
+  );
+  let now = timeOf(LATEST) * 1000;
+  const reader = new FeeGrowthReader(provider, () => now);
+  try {
+    const first = await reader.rates(A);
+    assert.equal(first.fees0PerSecond, undefined, 'the first reading does not wait for the past');
+    await reader.settled();
+    // an hour back the node had no state any more, 20 minutes back it had
+    assert.ok(asked.includes('3600 s') && asked.includes('1200 s'), asked.join(', '));
+    now += 15_000;
+    const rates = await reader.rates(A);
+    // 1 per unit and block = 0.5 per second, times 1000 active liquidity (the reading is at the same block)
+    assert.equal(rates.feeWindow, 1215);
+    assert.ok(Math.abs(rates.fees0PerSecond! - (600 * 1000) / 1215) < 1e-6, `fees0 ${rates.fees0PerSecond}`);
+    // the past is asked for once a run
+    const before = asked.length;
+    now += 60_000;
+    await reader.rates(A);
+    await reader.settled();
+    assert.equal(asked.length - before, 3, 'liquidity and the fee growth of now');
   } finally {
     provider.destroy();
   }

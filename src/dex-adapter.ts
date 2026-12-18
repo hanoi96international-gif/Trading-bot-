@@ -80,18 +80,26 @@ export interface QuoteInput {
   amountIn: bigint;
 }
 
+/** Where a read of the past asks: at that block. */
+export interface AtBlock {
+  blockTag?: number;
+}
+
 /** The view functions of a V3-style pool the bot reads (Algebra's are mapped onto these names). */
 export interface PoolContract {
   slot0(): Promise<{ sqrtPriceX96: bigint; tick: bigint }>;
   /** Fee of a swap in millionths (Algebra: the current dynamic fee). */
   fee(): Promise<bigint>;
-  liquidity(): Promise<bigint>;
+  liquidity(at?: AtBlock): Promise<bigint>;
   token0(): Promise<string>;
   token1(): Promise<string>;
   tickSpacing(): Promise<bigint>;
-  feeGrowthGlobal0X128(): Promise<bigint>;
-  feeGrowthGlobal1X128(): Promise<bigint>;
+  feeGrowthGlobal0X128(at?: AtBlock): Promise<bigint>;
+  feeGrowthGlobal1X128(at?: AtBlock): Promise<bigint>;
 }
+
+/** A contract call with a block only where one is given (ethers takes the overrides as an extra argument). */
+const atBlock = (at: AtBlock | undefined): [] | [AtBlock] => (at?.blockTag !== undefined ? [{ blockTag: at.blockTag }] : []);
 
 export interface DexAdapter {
   readonly id: DexId;
@@ -419,12 +427,12 @@ function algebraPool(address: string, provider: Provider): PoolContract {
       return { sqrtPriceX96: price, tick };
     },
     fee: async () => (await state()).fee,
-    liquidity: () => pool.liquidity(),
+    liquidity: (at) => pool.liquidity(...atBlock(at)),
     token0: () => pool.token0(),
     token1: () => pool.token1(),
     tickSpacing: () => pool.tickSpacing(),
-    feeGrowthGlobal0X128: () => pool.totalFeeGrowth0Token(),
-    feeGrowthGlobal1X128: () => pool.totalFeeGrowth1Token(),
+    feeGrowthGlobal0X128: (at) => pool.totalFeeGrowth0Token(...atBlock(at)),
+    feeGrowthGlobal1X128: (at) => pool.totalFeeGrowth1Token(...atBlock(at)),
   };
 }
 
@@ -642,12 +650,12 @@ function integralPool(address: string, provider: Provider): PoolContract {
         return (await state()).lastFee;
       }
     },
-    liquidity: () => pool.liquidity(),
+    liquidity: (at) => pool.liquidity(...atBlock(at)),
     token0: () => pool.token0(),
     token1: () => pool.token1(),
     tickSpacing: () => pool.tickSpacing(),
-    feeGrowthGlobal0X128: () => pool.totalFeeGrowth0Token(),
-    feeGrowthGlobal1X128: () => pool.totalFeeGrowth1Token(),
+    feeGrowthGlobal0X128: (at) => pool.totalFeeGrowth0Token(...atBlock(at)),
+    feeGrowthGlobal1X128: (at) => pool.totalFeeGrowth1Token(...atBlock(at)),
   };
 }
 

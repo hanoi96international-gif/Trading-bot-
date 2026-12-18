@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.32.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.32.0.apk).
+   [Conan Money herunterladen (aero-bot-1.33.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.33.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -490,7 +490,16 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0 und 1.31.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0 und 1.33.0)
+
+**Neu in 1.33.0:** Die CAKE-Farmen sind so ausführlich wie die Pools von Aero. DefiLlama führt PancakeSwap V3 auf der
+BNB Chain nicht; deshalb fragt der Pool-Finder nach dem Lesen der Chain **DexScreener** nach dem Volumen der letzten
+24 Stunden (zwei Abfragen für alle 54 Farmen). Daraus kommen Volumen, Gebühren/Tag, Volumen/TVL, die Gebühren-APR und
+die Zeile „Gebühren“ in „APR je Range“, dazu eine Zeile **„Zusammen“** (CAKE in der Farm und die Gebühren). Die
+Gebühren sind **netto**: PancakeSwap behält von jeder Gebühr einen Teil für das Protokoll (am 18.12.2026 34 % bei
+0,05 %, 33 % bei 0,01 %, 32 % bei 0,25 % und 1 %); die App liest den Anteil an jedem Pool (`slot0`) und rechnet mit
+dem Rest. Die Gebührenpille zeigt die Stufe („0,05 %“) statt des Tick-Spacings, und der Hinweis „Besserer Pool“ findet
+die Farm einer PancakeSwap-Position.
 
 **Neu in 1.31.0:** Die **CAKE-Farmen** von PancakeSwap auf der BNB Chain kommen aus dem MasterChef (Quelle „Chain“,
 54 Farmen am 18.12.2026), mit „APR je Range“ wie bei Aero. Anders als bei Aero behält eine Position in der Farm ihre
@@ -852,7 +861,9 @@ Aktien-Token gegen USDG) und **Unichain**: Rebalance, Compound, Rest nachlegen, 
 - **Hinzufügen:** Positionsnummer und Chain eintragen, oder „Uniswap-Positionen der Wallet auf allen Chains suchen“.
 - **Unterschiede zu Aero:** Uniswap hat kein Gauge, also kein Staken und keine AERO-Rewards; die Position verdient
   Handelsgebühren. Pools haben eine **Gebührenstufe** (0,01 %, 0,05 %, 0,3 %, 1 %) statt Tick-Spacing; die Karte
-  zeigt sie an. Die Gebühren-APR misst die App selbst aus dem Pool (feeGrowthGlobal), der erste Wert kommt nach etwa
+  zeigt sie an. Die Gebühren-APR misst die App selbst aus dem Pool (feeGrowthGlobal). Ab 1.33.0 liest sie dafür beim
+  ersten Mal auch den Stand von vor einer Stunde (sonst 20 bzw. 11 Minuten), dann steht die APR schon bei der nächsten
+  Prüfung da; kennt der RPC keine älteren Blöcke (Polygon, Robinhood Chain), kommt der erste Wert nach etwa
   10 Minuten, solange die App läuft.
 - **Verträge:** NonfungiblePositionManager, SwapRouter02 und QuoterV2 von Uniswap (Adressen in `src/dexes.ts`).
   Getauscht wird nur im Pool der Position bzw. in einem Uniswap-Pool derselben Token.
@@ -920,10 +931,15 @@ zusammen gut 3.100 CAKE am Tag.
   Aufrufe an den Position-Manager weiter, die CAKE holt der Bot im selben Aufruf ab (harvest).
 - **APR:** Die Karte zeigt die CAKE-APR der Position aus den Raten der Farm (CAKE je Sekunde für den Pool, geteilt
   durch die gefarmte Liquidität im Bereich der Position), ohne veCAKE-Boost. Mit Boost gibt es bis zu doppelt so viel
-  CAKE; den Boost stellt man auf pancake.xyz ein, die App ändert ihn nicht.
+  CAKE; den Boost stellt man auf pancake.xyz ein, die App ändert ihn nicht. Ab 1.33.0 ist die große Zahl „APR live“
+  einer gefarmten Position **CAKE und Gebühren zusammen** (vorher nur CAKE), wie im Schalter darunter, und die
+  Gebühren-APR steht schon ab der zweiten Prüfung da (die App liest den Stand des Pools von vor einer Stunde).
 - **Pool-Finder:** Die CAKE-Farmen der BNB Chain liest er direkt aus dem MasterChef (Quelle „Chain“), mit „APR je
-  Range“ wie bei Aero: In der Farm zählen CAKE und Gebühren zusammen, die Gebühren kommen aus den anderen Quellen
-  (DefiLlama, KyberSwap Earn).
+  Range“ wie bei Aero: In der Farm zählen CAKE und Gebühren zusammen. Die Gebühren kommen ab 1.33.0 aus dem Volumen
+  der letzten 24 Stunden bei DexScreener, ohne den Anteil des Protokolls (siehe Pool-Finder).
+- **Reiter DEXe** (ab 1.33.0): Unter der Karte von PancakeSwap steht „CAKE-Farmen“ mit der Zahl der Farmen, den CAKE
+  eines Tages in Dollar und den drei Farmen mit der besten APR einer neuen Position (1.000 $, ±1,5 %, CAKE und
+  Gebühren, ab 100 Tsd. $ TVL), jede mit „Anlegen“. Dieselbe Karte gibt es für Aero und up. („Pools mit Gauge“).
 - **Geprüft** auf einem Fork der BNB Chain mit dem echten MasterChef (`npm run e2e:pancake-farm-fork`): Rebalance
   mit CAKE beim Verlassen der Farm, Tausch, neue Position wieder in der Farm, Compound in der Farm. Nicht mit echtem
   Geld.
@@ -2081,6 +2097,16 @@ den MasterChef V3): Entstaken ist `withdraw(tokenId, to)` (holt die CAKE mit), C
 einem `multicall`), ohne die Farm zu verlassen. Die Rate einer Farm ist `getLatestPeriodInfo(pool).cakePerSecond`
 (mit 1e12 zusätzlicher Genauigkeit), geteilt durch `lmPool().lmLiquidity()` (die gefarmte Liquidität im Bereich);
 der Pool-Finder liest alle Farmen über `poolLength`/`poolInfo(pid)` (`scanChefPools` in `src/gauge-pools.ts`).
+Ab 1.33.0 liest `scanChefPools` auch das sechste Wort von `slot0` (`feeProtocol`: je 16 Bit der Anteil des Protokolls
+für token0 und token1 in Zehntausendsteln, `PancakeV3Pool.swap` zieht `feeAmount * feeProtocol / 10000` ab;
+`GaugePoolRead.lpFeeShare`, `GaugeAprs.lpFeeShare`). `PoolFinder.loadScreener` (`src/app/pool-finder.ts`) fragt nach
+dem Lesen der Chain DexScreener nach den Farmen (`farmScreenerPools`, `dexscreenerPoolUrls`, `parseDexscreenerPools`
+in `src/pool-sources.ts`); `mergePools` nimmt dann die Gebühren eines Tages über den TVL der Chain als `apyBase`.
+GeckoTerminal und DexScreener (Pools des ETF-Katalogs) rechnen PancakeSwap-Gebühren mit dem Startwert des Pools
+(`lpShare`). Gebühren-APR ohne Tapes (`FeeGrowthReader` in `src/apr.ts`, Uniswap, PancakeSwap, SushiSwap, up. …): Beim
+ersten Lesen eines Pools sucht er im Hintergrund `feeGrowthGlobal` von vor einer Stunde (sonst 20 bzw. 11 Minuten;
+Blockzeit aus zwei Block-Köpfen), die nächste Prüfung hat dann schon eine Rate; ein Knoten ohne den alten Zustand lässt
+es beim Messen.
 
 Uniswap V4 (`src/uniswap-v4.ts`) ist anders gebaut: ein PoolManager für alle Pools (Pool = Schlüssel aus Token,
 Gebühr, Tick-Spacing und Hook, die Id ist dessen Hash), Positionen im PositionManager, der `modifyLiquidities` mit

@@ -14,7 +14,8 @@
 // the end of the week, fees are not measured there. PancakeSwap's CAKE farms (MasterChef V3, BNB Chain) come the same
 // way: the pools of the MasterChef with allocation points, CAKE per second of each pool's current period and the farmed
 // liquidity at the price (the pool's liquidity mining pool); a farmed position keeps its fees, which are not measured
-// here (the other sources of the finder bring them).
+// here (DexScreener's volume of the last day and the other sources of the finder bring them; the protocol's share of
+// the fee, read from slot0, is taken off).
 import { Interface, ZeroAddress, getAddress } from 'ethers';
 import type { DexId } from './dexes.ts';
 import { type FinderPool, MAX_APY, classify, dexName } from './pools.ts';
@@ -55,6 +56,15 @@ const CHEF_ABI = new Interface([
   'function getLatestPeriodInfo(address pool) view returns (uint256 cakePerSecond, uint256 endTime)',
 ]);
 const LM_ABI = new Interface(['function lmPool() view returns (address)', 'function lmLiquidity() view returns (uint128)']);
+/** slot0 of a PancakeSwap V3 pool: the protocol's share of the swap fee in its sixth word. */
+const PANCAKE_POOL_ABI = new Interface([
+  'function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint32 feeProtocol, bool unlocked)',
+]);
+/**
+ * PancakeV3Pool: feeProtocol holds the protocol's share of a swap's fee for each direction in 16 bits (token0 low,
+ * token1 high), in ten-thousandths ("feeAmount * feeProtocol / PROTOCOL_FEE_DENOMINATOR" in swap).
+ */
+const PROTOCOL_FEE_DENOMINATOR = 10_000;
 /** cakePerSecond of the MasterChef carries 12 more decimals. */
 const CHEF_RATE_PRECISION = 1e12;
 const ERC20 = new Interface([
@@ -130,6 +140,11 @@ export interface GaugePoolRead {
   fees1PerDay?: number;
   volume0PerDay?: number;
   volume1PerDay?: number;
+  /**
+   * PancakeSwap: the share of the swap fee the liquidity keeps (0 … 1, the mean of both directions), the rest goes to
+   * the protocol; undefined: all of it (or not read).
+   */
+  lpFeeShare?: number;
 }
 
 /** What one chain and DEX gave. */
@@ -466,10 +481,12 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
   const reads: GaugePoolRead[] = [];
   pools.forEach(({ pool, fee }, index) => {
     const at = (offset: number) => answers[index * PER_POOL + offset];
-    const slot = decode(POOL_ABI, 'slot0', at(0));
+    const full = decode(PANCAKE_POOL_ABI, 'slot0', at(0));
+    const slot = full ?? decode(POOL_ABI, 'slot0', at(0));
     const liquidity = uint(POOL_ABI, 'liquidity', at(1));
     if (!slot || liquidity === undefined) return;
     const period = decode(CHEF_ABI, 'getLatestPeriodInfo', at(4));
+    const lpFeeShare = full ? feeShareOf(Number(full[5] as bigint)) : undefined;
     const running = period !== undefined && Number(period[1] as bigint) * 1000 > now;
     reads.push({
       address: pool,
@@ -484,9 +501,19 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
       balance0: uint(ERC20, 'balanceOf', at(2)) ?? 0n,
       balance1: uint(ERC20, 'balanceOf', at(3)) ?? 0n,
       emissionsPerSecond: period === undefined ? undefined : running ? Number(period[0] as bigint) / CHEF_RATE_PRECISION : 0,
+      ...(lpFeeShare !== undefined ? { lpFeeShare } : {}),
     });
   });
   return finishScan(target, memory, tokenSet, reads, length);
+}
+
+/** The share of a swap's fee the liquidity keeps from PancakeSwap's feeProtocol (both directions, mean). */
+export function feeShareOf(feeProtocol: number): number | undefined {
+  const share0 = (feeProtocol % 65_536) / PROTOCOL_FEE_DENOMINATOR;
+  const share1 = Math.floor(feeProtocol / 65_536) / PROTOCOL_FEE_DENOMINATOR;
+  if (!(share0 >= 0 && share0 <= 1 && share1 >= 0 && share1 <= 1)) return undefined;
+  // in ten-thousandths, as the pool counts it
+  return Math.round((1 - (share0 + share1) / 2) * PROTOCOL_FEE_DENOMINATOR * 2) / (PROTOCOL_FEE_DENOMINATOR * 2);
 }
 
 /** Emissions per second over the window of an answer of the gauge tape (at least 10 minutes of it). */
@@ -675,6 +702,8 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
       pair: `${symbol0}/${symbol1}`,
       tokens,
       tickSpacing: read.tickSpacing,
+      // PancakeSwap's pools are told apart by their fee tier (the pill shows "0,05 %", not the tick spacing)
+      ...(scan.target.masterChef ? { fee: read.fee } : {}),
       categories: kind.categories,
       kind: kind.kind,
       tvlUsd: numbers.tvlUsd,
@@ -699,6 +728,7 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
         stakedShare: Math.round(stakedShare * 1000) / 1000,
         reward: names.reward,
         ...(scan.target.masterChef ? { farm: 'masterchef' as const } : {}),
+        ...(read.lpFeeShare !== undefined ? { lpFeeShare: read.lpFeeShare } : {}),
       },
     });
   }

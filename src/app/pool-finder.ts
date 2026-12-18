@@ -1,10 +1,13 @@
 // The pool finder of the app: reads DefiLlama's yields list (through the Java side), the lists of KyberSwap, Merkl
-// and GeckoTerminal, and the pools with a gauge of Aero and up. from the chains themselves (src/gauge-pools.ts) at
+// and GeckoTerminal, and the pools with a gauge of Aero and up. and PancakeSwap's CAKE farms from the chains themselves
+// (src/gauge-pools.ts; the farms' volume of the last day from DexScreener) at
 // every start of the app and on the button "Aktualisieren". The merged list (only pools the bot can deposit into)
 // stays in memory for the search; the best pools of each group are kept for the next start.
 import { type FinderPool, type PoolSource, type YieldPool, SOURCE_NAMES, finderPools, keepBest, reclassify } from '../pools.ts';
 import {
   type TrendingMark,
+  dexscreenerPoolUrls,
+  farmScreenerPools,
   geckoUrls,
   kyberListUrls,
   kyberPoolUrl,
@@ -14,6 +17,7 @@ import {
   parseKyberPools,
   parseKyberV4Key,
   parseMerklPools,
+  parseDexscreenerPools,
 } from '../pool-sources.ts';
 import { type FinderVault, finderVaults, keepBestVaults } from '../vaults.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
@@ -98,6 +102,8 @@ interface Got {
   merkl?: FinderPool[];
   gecko?: FinderPool[];
   chain?: FinderPool[];
+  /** DexScreener's numbers of the CAKE farms read from the chain (volume, fees of the last day). */
+  screener?: FinderPool[];
   /** GeckoTerminal's most liquid pools of the tokenized metals, commodities and funds. */
   rwa?: readonly FinderPool[];
   trending?: TrendingMark[];
@@ -117,6 +123,8 @@ export class PoolFinder {
   /** What the sources brought at the last reading, and the list before it (the pools of the tokenized assets join later). */
   private lastGot?: Got;
   private lastPrevious: readonly FinderPool[] = [];
+  /** DexScreener's numbers of the farms at the last reading that answered (kept when it does not answer). */
+  private lastScreener?: FinderPool[];
 
   constructor(
     private readonly platform: AppPlatform,
@@ -332,6 +340,10 @@ export class PoolFinder {
             if (!pools.length && failed.length) throw new Error(failed.join(', '));
             got.chain = pools;
             statuses.set('chain', { source: 'chain', ...(failed.length ? { note: `ohne ${failed.join(', ')}` } : {}) });
+            show();
+            // the CAKE farms: their volume and fees of the last day from DexScreener (DefiLlama has no PancakeSwap V3
+            // pools on BNB Chain)
+            if (request) got.screener = (await this.loadScreener(request, pools)) ?? this.lastScreener;
           } catch (error) {
             missing('chain', reason(error));
           }
@@ -397,6 +409,25 @@ export class PoolFinder {
     return [...pools.values()];
   }
 
+  /** DexScreener's numbers of the farms among the pools read from the chain; undefined if it did not answer. */
+  private async loadScreener(request: Requester, pools: readonly FinderPool[]): Promise<FinderPool[] | undefined> {
+    const known = farmScreenerPools(pools);
+    if (!known.size) return [];
+    const found: FinderPool[] = [];
+    let answered = false;
+    for (const { chainId, url } of dexscreenerPoolUrls([...known.values()])) {
+      try {
+        found.push(...parseDexscreenerPools(await getJson(request, url), chainId, known));
+        answered = true;
+      } catch {
+        // the other calls may still answer
+      }
+    }
+    if (!answered) return undefined;
+    this.lastScreener = found;
+    return found;
+  }
+
   private async loadMerkl(request: Requester): Promise<FinderPool[]> {
     return parseMerklPools(await getJson(request, merklUrl()));
   }
@@ -450,7 +481,7 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   if (got.chain) have.add('chain');
   const merged = mergePools(
     got.llama ?? [],
-    [got.chain ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.rwa ?? [])], got.merkl ?? []],
+    [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.rwa ?? [])], got.merkl ?? []],
     got.trending ?? [],
   );
   const ids = new Set(merged.map((pool) => pool.id));

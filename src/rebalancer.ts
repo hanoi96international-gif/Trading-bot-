@@ -108,6 +108,9 @@ import {
   withdrawData,
 } from './uniswap-v4.ts';
 
+/** A fee APR still being measured: the first reading looks back at the pool's fee growth of the past (src/apr.ts). */
+const FEE_APR_PENDING =
+  'Gebühren-APR: kommt mit der nächsten Prüfung, wenn der RPC ältere Blöcke kennt; sonst misst die App selbst, solange sie läuft (erster Wert nach etwa 10 Minuten).';
 // decreaseLiquidity, collect, increaseLiquidity, multicall and approve are the same at Aero and Uniswap V3; mint,
 // swaps and quotes go through the DEX adapter
 const npmIface = new Interface(POSITION_MANAGER_ABI);
@@ -593,7 +596,7 @@ export class Rebalancer {
       const problem = await this.v4.init();
       if (problem) throw new ConfigError(problem);
       this.oracle = await this.v4Oracle();
-      this.feeReader = new FeeGrowthReader(provider, undefined, (poolId) => this.v4!.feeGrowth(poolId));
+      this.feeReader = new FeeGrowthReader(provider, undefined, (poolId, blockTag) => this.v4!.feeGrowth(poolId, blockTag));
     } else {
       await this.initV3();
     }
@@ -641,9 +644,10 @@ export class Rebalancer {
     } else if (this.dex.gauges) this.aprReader = this.dex.classicGauges ? new ClassicGaugeReader(provider) : new AprReader(provider, factoryAddress);
     else {
       const dex = this.dex;
-      this.feeReader = new FeeGrowthReader(provider, undefined, (address) => {
+      this.feeReader = new FeeGrowthReader(provider, undefined, (address, blockTag) => {
         const pool = dex.pool(address, provider);
-        return Promise.all([pool.liquidity(), pool.feeGrowthGlobal0X128(), pool.feeGrowthGlobal1X128()]);
+        const at = { blockTag };
+        return Promise.all([pool.liquidity(at), pool.feeGrowthGlobal0X128(at), pool.feeGrowthGlobal1X128(at)]);
       });
     }
   }
@@ -4518,7 +4522,7 @@ export class Rebalancer {
       if (farm.feesToVoters) {
         notes.push(`Die Handelsgebühren des Pools gehen ganz an die Voter: Positionen verdienen nur ${symbol} in der Farm.`);
       } else if (rates.fees0PerSecond === undefined) {
-        notes.push('Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).');
+        notes.push(FEE_APR_PENDING);
       }
     } else if (this.chef) {
       const symbol = view.rewardSymbol;
@@ -4532,12 +4536,12 @@ export class Rebalancer {
         );
       }
       if (rates.fees0PerSecond === undefined) {
-        notes.push('Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).');
+        notes.push(FEE_APR_PENDING);
       }
     } else if (!this.dex.gauges) {
       view.feesOnly = true;
       if (rates.fees0PerSecond === undefined) {
-        notes.push('Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).');
+        notes.push(FEE_APR_PENDING);
       }
       if (this.dex.positionRewards) {
         notes.push(
@@ -4554,7 +4558,7 @@ export class Rebalancer {
       if (rates.fees0PerSecond === undefined) {
         notes.push(
           this.dex.classicGauges
-            ? 'Gebühren-APR: wird gemessen, solange die App läuft (erster Wert nach etwa 10 Minuten).'
+            ? FEE_APR_PENDING
             : 'Gebühren-APR: das Pool-Tape liefert für diesen Pool keine Daten.',
         );
       }

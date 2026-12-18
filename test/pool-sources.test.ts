@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   dexPoolUrl,
+  dexscreenerPoolUrls,
+  farmScreenerPools,
   feeInName,
+  lpShare,
   kyberListUrls,
   mergePools,
   merklUrl,
@@ -11,8 +14,9 @@ import {
   parseKyberPools,
   parseKyberV4Key,
   parseMerklPools,
+  parseDexscreenerPools,
 } from '../src/pool-sources.ts';
-import { type YieldPool, dailyPer1000, depositable, feesPerDay, finderPools, isGamble, poolTags, rankPools } from '../src/pools.ts';
+import { type FinderPool, type YieldPool, dailyPer1000, findPool, depositable, feesPerDay, finderPools, isGamble, poolTags, rankPools } from '../src/pools.ts';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
@@ -193,4 +197,65 @@ test('earnings of 1,000 $ shrink in a small pool, fees a day, page of a pool at 
   assert.equal(dexPoolUrl({ bot: 'pancake-v3', chainId: '56', address: '0xabc' }), 'https://pancake.xyz/info/v3/pairs/0xabc');
   assert.equal(dexPoolUrl({ bot: 'camelot-v3', chainId: '42161', address: '0xabc' }), undefined);
   assert.equal(dexPoolUrl({ bot: 'uniswap-v3', chainId: '8453' }), undefined);
+});
+
+test('CAKE farms: their volume of the day from DexScreener, the fees the liquidity keeps over the chain\'s TVL', () => {
+  const USDT = '0x55d398326f99059fF775485246999027B3197955';
+  const WBNB = '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c';
+  // two farms as the chain reads them (src/gauge-pools.ts): USDT/WBNB 0.05 % (34 % of the fee to the protocol, read
+  // at the pool) and 0.01 % (the share not read: PancakeSwap's as its pools start)
+  const farm = (address: string, fee: number, tvlUsd: number, lpFeeShare?: number): FinderPool => ({
+    id: `chain:56:${address.toLowerCase()}`,
+    chain: 'BSC',
+    chainId: '56',
+    project: 'pancakeswap-amm-v3',
+    dex: 'PancakeSwap V3',
+    pair: 'USDT/WBNB',
+    tokens: [USDT, WBNB],
+    tickSpacing: fee === 500 ? 10 : 1,
+    fee,
+    categories: ['crypto'],
+    kind: 'BNB/Stable',
+    tvlUsd,
+    apy: 50,
+    apyReward: 50,
+    networkId: '56',
+    bot: 'pancake-v3',
+    url: 'x',
+    address,
+    sources: ['chain'],
+    gauge: { rewardsUsdYear: 1000, ranges: [{ percent: 1.5, stakedUsd: 1000, activeUsd: 2000 }], stakedShare: 0.5, reward: 'CAKE', farm: 'masterchef', ...(lpFeeShare !== undefined ? { lpFeeShare } : {}) },
+  });
+  const chain = [farm('0x36696169C63e42cd08ce11f5deeBbCeBae652050', 500, 7_500_000, 0.66), farm('0x172fcD41E0913e95784454622d1c3724f546f849', 100, 3_300_000)];
+  const known = farmScreenerPools(chain);
+  assert.equal(known.size, 2);
+  const urls = dexscreenerPoolUrls([...known.values()]);
+  assert.equal(urls.length, 1, 'one call for both');
+  assert.match(urls[0]!.url, /^https:\/\/api\.dexscreener\.com\/latest\/dex\/pairs\/bsc\/0x172f.*,0x3669/);
+  const screened = parseDexscreenerPools(fixture('dexscreener-bsc-farms.json'), '56', known);
+  assert.equal(screened.length, 2);
+  const usdtWbnb = screened.find((pool) => pool.fee === 500)!;
+  assert.equal(usdtWbnb.pair, 'USDT/WBNB', 'in the order of the pool');
+  assert.deepEqual(usdtWbnb.sources, ['dexscreener']);
+  // 1,557,548 $ of a day × 0.05 % × 66 %
+  assert.ok(Math.abs(usdtWbnb.feesUsd1d! - 1557548.22 * 0.0005 * 0.66) < 1e-6, `${usdtWbnb.feesUsd1d}`);
+  const small = screened.find((pool) => pool.fee === 100)!;
+  assert.equal(lpShare('pancake-v3', 100), 0.67);
+  assert.ok(Math.abs(small.feesUsd1d! - small.volumeUsd1d! * 0.0001 * 0.67) < 1e-6, 'without the share read: as the pool starts');
+  assert.equal(lpShare('uniswap-v3', 500), 1, 'the other DEXes: all of the fee');
+  // joined: volume, fees, fee APR over the chain's TVL, the fees of the range table; the CAKE stay
+  const merged = mergePools([], [chain, screened]);
+  assert.equal(merged.length, 2);
+  const joined = merged.find((pool) => pool.fee === 500)!;
+  assert.equal(joined.id, chain[0]!.id);
+  assert.deepEqual(joined.sources, ['chain', 'dexscreener']);
+  assert.equal(joined.volumeUsd1d, 1557548.22);
+  const feeApr = ((usdtWbnb.feesUsd1d! * 365) / 7_500_000) * 100;
+  assert.ok(Math.abs(joined.apyBase! - feeApr) < 0.01, `${joined.apyBase} vs ${feeApr}`);
+  assert.ok(Math.abs(joined.apy - (50 + joined.apyBase!)) < 1e-9);
+  assert.equal(joined.apyReward, 50);
+  assert.ok(Math.abs(joined.gauge!.feesUsdYear! - usdtWbnb.feesUsd1d! * 365) < 1e-6);
+  // with the fee tier the finder tells the position's own farm from the other pool of the pair
+  assert.equal(findPool(merged, { chainId: '56', dex: 'pancake-v3', tokens: [WBNB, USDT], fee: 100 })?.id, chain[1]!.id);
+  assert.equal(findPool(merged, { chainId: '56', dex: 'pancake-v3', tokens: [USDT, WBNB], fee: 500 })?.id, chain[0]!.id);
 });

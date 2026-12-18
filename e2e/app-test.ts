@@ -2418,14 +2418,40 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.equal(await finder.locator('li.pool', { hasText: 'Arbitrum' }).getByRole('button', { name: 'Im Bot anlegen' }).count(), 1, 'Uniswap auf Arbitrum auch');
   ok('Pool-Finder: „Im Bot anlegen“ an Bot-fähigen Pools öffnet den Dialog für genau diesen Pool');
 
-  // DEXe: PancakeSwap V3 next to Uniswap V3
+  // DEXe: the gauges of Aero as the pool finder read them (1.33.0): how many, AERO of a day, the best APR ±1.5 %
   await gotoTab('DEXe');
+  await page.locator('.dex-picker').getByRole('button', { name: 'Aero', exact: true }).click();
+  {
+    const farms = page.locator('section.dex-farms');
+    await until('Gauges im Reiter DEXe', async () => (await farms.locator('.dex-farm-stats').count()) === 1, 20);
+    const farmText = (await farms.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(farmText, /Pools mit Gauge \(AERO\)/i, farmText);
+    const shown = Number(/POOLS\s+(\d+)/i.exec(farmText)?.[1]);
+    assert.ok(shown >= 3, `Zahl der Pools: ${farmText}`);
+    assert.match(farmText, /AERO am Tag\s+≈/i, farmText);
+    const best = farms.locator('li.dex-farm');
+    assert.ok((await best.count()) >= 1, `beste Pools: ${farmText}`);
+    // sorted by the APR of a new position ±1.5 %
+    const aprs = (await best.locator('.dex-farm-apr').allInnerTexts()).map((value) => Number(value.replace(/[^\d,]/g, '').replace(',', '.')));
+    assert.deepEqual(aprs, [...aprs].sort((a, b) => b - a), `absteigend: ${aprs.join(', ')}`);
+    await shot('22a-dexe-aero-gauges');
+    // "Anlegen" opens the dialog for that pool
+    const pair = await best.first().locator('.dex-farm-name strong').innerText();
+    await best.first().getByRole('button', { name: 'Anlegen' }).click();
+    const create = page.locator('.dialog', { hasText: `Position anlegen · ${pair}` });
+    await create.getByText('Preis jetzt').waitFor({ timeout: 60_000 });
+    await create.getByRole('button', { name: 'Abbrechen' }).click();
+  }
+  ok('DEXe: Karte „Pools mit Gauge (AERO)“ mit Zahl der Pools, AERO am Tag und den besten Pools nach APR ±1,5 %; „Anlegen“ öffnet den Dialog des Pools');
+  // PancakeSwap V3 next to Uniswap V3
   await page.locator('.dex-picker').getByRole('button', { name: 'PancakeSwap V3' }).click();
   await until('PancakeSwap', async () => (await text()).includes('pancake.xyz'), 10);
   // 1.31.0: the CAKE farm of the MasterChef V3 (BNB Chain); the card names it, a farmed position keeps its fees
-  for (const part of ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'MasterChef V3']) {
+  for (const part of ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'MasterChef V3', 'behält PancakeSwap einen Teil']) {
     assert.ok((await text()).includes(part), `PancakeSwap-Karte nennt „${part}“`);
   }
+  // the test chain has no BNB Chain: the farms card says where its numbers come from
+  assert.match(await page.locator('section.dex-farms').innerText(), /CAKE-Farmen[\s\S]*Pool-Finder/i);
   await shot('23-dexe-pancakeswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'SushiSwap V3' }).click();
   await until('SushiSwap', async () => (await text()).includes('www.sushi.com'), 10);

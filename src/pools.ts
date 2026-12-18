@@ -112,6 +112,11 @@ export interface GaugeAprs {
    * veCAKE boosts of others: a position without a boost gets the APR shown). Unset: an Aero-like gauge.
    */
   farm?: 'masterchef';
+  /**
+   * PancakeSwap: the share of the swap fee the liquidity keeps (read at the pool), the rest goes to the protocol.
+   * `feesUsdYear` is already after it.
+   */
+  lpFeeShare?: number;
 }
 
 /** The size of the position the finder shows the APR of a range for. */

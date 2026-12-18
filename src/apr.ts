@@ -311,6 +311,14 @@ const FEE_GROWTH_ABI = [
 const FEE_GROWTH_MIN_WINDOW = 600;
 const FEE_GROWTH_MAX_WINDOW = 86_400;
 const Q128 = 2 ** 128;
+/**
+ * How far back the first reading looks for a sample of the past (seconds, tried in this order): an hour, 20 minutes,
+ * just over the minimum. Public nodes keep the state of the last blocks only (live 18.12.2026: Base, BNB Chain, OP,
+ * Avalanche, Unichain an hour and more, Arbitrum 30 minutes, Ethereum 12 minutes, Polygon and Robinhood Chain none).
+ */
+const PAST_SAMPLE_AGES = [3600, 1200, 660] as const;
+/** Blocks between the two headers the block time is taken from. */
+const BLOCK_TIME_SPAN = 1000;
 
 interface FeeGrowthSample {
   at: number;
@@ -318,32 +326,61 @@ interface FeeGrowthSample {
   growth1: bigint;
 }
 
+/** Reads active liquidity and global fee growth of a pool by its key, now or at a past block. */
+export type FeeGrowthRead = (pool: string, blockTag?: number) => Promise<[bigint, bigint, bigint]>;
+
 /**
  * Fee rates of pools without tapes (Uniswap V3): the pool's fee growth per unit of liquidity (feeGrowthGlobal) is
  * sampled at every reading; the rate is the growth between the oldest sample of the last 24 hours and now, times
- * the active liquidity. The first rate comes after FEE_GROWTH_MIN_WINDOW. Samples live in memory (a restart of the
- * app starts measuring again).
+ * the active liquidity. The first reading of a pool also asks, in the background, for its fee growth at a block of the
+ * past (an hour ago, else less), so the fee APR is there from the next reading on; a node without that state leaves it
+ * to the measuring, whose first rate comes after FEE_GROWTH_MIN_WINDOW. Samples live in memory (a restart of the app
+ * looks back again).
  */
 export class FeeGrowthReader {
   private readonly samples = new Map<string, FeeGrowthSample[]>();
+  /** Pools whose past was looked for in this run (once each, it worked or not). */
+  private readonly pastAsked = new Set<string>();
+  /** The lookups for the past still running. */
+  private readonly lookingBack = new Map<string, Promise<void>>();
 
   /**
-   * `read` gives active liquidity and global fee growth of a pool by its key; by default it asks the pool contract
-   * at that address (Uniswap V3 and its forks). Uniswap V4 passes its StateView reader (pools keyed by id).
+   * `read` gives active liquidity and global fee growth of a pool by its key (at a block, if given); by default it
+   * asks the pool contract at that address (Uniswap V3 and its forks). Uniswap V4 passes its StateView reader (pools
+   * keyed by id).
    */
   constructor(
     private readonly provider: Provider,
     private readonly now: () => number = () => Date.now(),
-    private readonly read?: (pool: string) => Promise<[bigint, bigint, bigint]>,
+    private readonly read?: FeeGrowthRead,
   ) {}
 
+  private readAt(poolAddress: string, blockTag?: number): Promise<[bigint, bigint, bigint]> {
+    if (this.read) return this.read(poolAddress, blockTag);
+    const pool = new Contract(poolAddress, FEE_GROWTH_ABI, this.provider);
+    const at = blockTag !== undefined ? [{ blockTag }] : [];
+    return Promise.all([pool.liquidity(...at), pool.feeGrowthGlobal0X128(...at), pool.feeGrowthGlobal1X128(...at)]) as Promise<
+      [bigint, bigint, bigint]
+    >;
+  }
+
   async rates(poolAddress: string): Promise<PoolRates> {
-    const [liquidity, growth0, growth1] = this.read
-      ? await this.read(poolAddress)
-      : await (() => {
-          const pool = new Contract(poolAddress, FEE_GROWTH_ABI, this.provider);
-          return Promise.all([pool.liquidity(), pool.feeGrowthGlobal0X128(), pool.feeGrowthGlobal1X128()]) as Promise<[bigint, bigint, bigint]>;
-        })();
+    const [liquidity, growth0, growth1] = await this.readAt(poolAddress);
+    if (!this.pastAsked.has(poolAddress)) {
+      this.pastAsked.add(poolAddress);
+      // in the background: the check of the position does not wait for it, the next reading has the rate
+      this.lookingBack.set(
+        poolAddress,
+        this.pastSample(poolAddress).then((past) => {
+          this.lookingBack.delete(poolAddress);
+          if (!past) return;
+          const list = this.samples.get(poolAddress) ?? [];
+          const at = this.now() / 1000 - past.age;
+          if (!list.length || at < list[0]!.at) list.unshift({ at, growth0: past.growth0, growth1: past.growth1 });
+          this.samples.set(poolAddress, list);
+        }),
+      );
+    }
     const at = this.now() / 1000;
     const list = this.samples.get(poolAddress) ?? [];
     while (list.length > 1 && at - list[1]!.at >= FEE_GROWTH_MAX_WINDOW) list.shift();
@@ -352,17 +389,54 @@ export class FeeGrowthReader {
     if (!last || at - last.at >= 60) list.push({ at, growth0, growth1 });
     this.samples.set(poolAddress, list);
     const rates: PoolRates = { liquidity: Number(liquidity), stakedLiquidity: 0, unstakedFee: 0 };
-    const first = list[0]!;
-    const seconds = at - first.at;
+    const oldest = list[0]!;
+    const seconds = at - oldest.at;
     if (seconds >= FEE_GROWTH_MIN_WINDOW) {
       // fee growth wraps around in the contract (unchecked arithmetic): a negative difference is a wrap
       const delta = (now: bigint, then: bigint) => (now >= then ? now - then : now + (1n << 256n) - then);
       const active = Number(liquidity);
-      rates.fees0PerSecond = (Number(delta(growth0, first.growth0)) / Q128 / seconds) * active;
-      rates.fees1PerSecond = (Number(delta(growth1, first.growth1)) / Q128 / seconds) * active;
+      rates.fees0PerSecond = (Number(delta(growth0, oldest.growth0)) / Q128 / seconds) * active;
+      rates.fees1PerSecond = (Number(delta(growth1, oldest.growth1)) / Q128 / seconds) * active;
       rates.feeWindow = Math.round(seconds);
     }
     return rates;
+  }
+
+  /** Waits for the lookups of the past still running (tests; the app does not wait). */
+  async settled(): Promise<void> {
+    await Promise.all(this.lookingBack.values());
+  }
+
+  /**
+   * The pool's fee growth at a block of the past and how long ago that was (by the chain's clock, from the newest
+   * block): the block time from two headers, then the oldest of PAST_SAMPLE_AGES the node still has the state of.
+   * Undefined if none (a node keeps only the newest state, a young local chain): measuring starts now.
+   */
+  private async pastSample(poolAddress: string): Promise<{ age: number; growth0: bigint; growth1: bigint } | undefined> {
+    try {
+      const latest = await this.provider.getBlock('latest');
+      if (!latest || latest.number < 2) return undefined;
+      const back = Math.min(BLOCK_TIME_SPAN, latest.number - 1);
+      const earlier = await this.provider.getBlock(latest.number - back);
+      if (!earlier || !(latest.timestamp > earlier.timestamp)) return undefined;
+      const blockTime = (latest.timestamp - earlier.timestamp) / back;
+      for (const age of PAST_SAMPLE_AGES) {
+        const number = Math.max(1, latest.number - Math.ceil(age / blockTime));
+        try {
+          const [block, [, growth0, growth1]] = await Promise.all([this.provider.getBlock(number), this.readAt(poolAddress, number)]);
+          if (!block) continue;
+          const seconds = latest.timestamp - block.timestamp;
+          // the chain is younger than that (a test chain), or its blocks came slower: measuring needs it this old
+          if (seconds < FEE_GROWTH_MIN_WINDOW) return undefined;
+          return { age: seconds, growth0, growth1 };
+        } catch {
+          // the node no longer has the state of that block: a younger one
+        }
+      }
+    } catch {
+      // no headers: measuring starts now
+    }
+    return undefined;
   }
 }
 

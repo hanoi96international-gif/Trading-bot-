@@ -49,7 +49,7 @@ import {
 import type { ClmmDex } from '../solana/clmm.ts';
 import { DEX_NAMES as SOLANA_DEX_NAMES } from './solana-positions.ts';
 import { SOLANA_DEXES } from './solana-positions-ui.ts';
-import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, onePoolPerPair } from '../dexes.ts';
+import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, OperationKind, PositionView } from '../rebalancer.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import { exportPrivateKey, solanaFromMnemonic } from '../solana/keys.ts';
@@ -163,6 +163,21 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       h('th', {}, label),
       ...widths.map((width) => h('td', {}, bigPercent(rangeApr(gauge, width, RANGE_APR_USD, staked)))),
     );
+  // a farmed PancakeSwap position gets both: the CAKE and its fees
+  const both =
+    chef && gauge.rewardsUsdYear !== undefined && gauge.feesUsdYear !== undefined
+      ? h(
+          'tr',
+          { class: 'range-apr-total' },
+          h('th', {}, 'Zusammen'),
+          ...widths.map((width) => {
+            const cake = rangeApr(gauge, width, RANGE_APR_USD, true);
+            const fees = rangeApr(gauge, width, RANGE_APR_USD, false);
+            return h('td', {}, h('strong', {}, bigPercent(cake !== undefined && fees !== undefined ? cake + fees : undefined)));
+          }),
+        )
+      : null;
+  const protocol = chef && gauge.lpFeeShare !== undefined && gauge.lpFeeShare < 1 ? Math.round((1 - gauge.lpFeeShare) * 100) : undefined;
   return h(
     'div',
     { class: 'range-aprs' },
@@ -176,6 +191,7 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
         {},
         gauge.rewardsUsdYear !== undefined ? row(`${chef ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`, true) : null,
         gauge.feesUsdYear !== undefined ? row(chef ? 'Gebühren' : 'Ohne Staken', false) : null,
+        both,
       ),
     ),
     h(
@@ -184,7 +200,10 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       gauge.tick !== undefined && !chef ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
       chef
         ? `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm. ` +
-            'In der Farm behält eine Position ihre Gebühren (sie kommen zu den CAKE dazu). Mit veCAKE-Boost gibt es bis zu doppelt so viel CAKE; die Zahlen rechnen ohne Boost.'
+            'In der Farm behält eine Position ihre Gebühren (sie kommen zu den CAKE dazu). Mit veCAKE-Boost gibt es bis zu doppelt so viel CAKE; die Zahlen rechnen ohne Boost.' +
+            (gauge.feesUsdYear !== undefined
+              ? ` Gebühren aus dem Volumen der letzten 24 Stunden${protocol !== undefined ? `, ohne den Anteil des Protokolls (${protocol} %)` : ''}.`
+              : '')
         : `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
       gauge.feesUsdYear === undefined ? (chef ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.') : '',
     ),
@@ -972,7 +991,14 @@ export class AppUi {
           break;
         }
         const mine = status.slots.filter((slot) => slotDex(slot.settings) === shown).length;
-        content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.dexCard(shown, mine), this.isWeb() ? this.walletConnect?.card() : null, this.addCard(shown)];
+        content = [
+          pageHeader('DEXe'),
+          this.dexPicker(status.slots),
+          this.dexCard(shown, mine),
+          this.farmsCard(shown),
+          this.isWeb() ? this.walletConnect?.card() : null,
+          this.addCard(shown),
+        ];
         break;
       }
       case 'pools':
@@ -1720,7 +1746,8 @@ export class AppUi {
     const apr = windowApy(pool, window);
     // the card names the window of the number it shows: without a 30-day mean that counts, the 7 days or the day
     const shown = shownWindow(pool, window);
-    const feeLabel = pool.tickSpacing
+    // Aero, Pharaoh …: the tick spacing tells the pools apart; the others by their fee tier
+    const feeLabel = pool.tickSpacing && (pool.fee === undefined || (pool.bot !== undefined && keyedByTickSpacing(pool.bot)))
       ? `CL${pool.tickSpacing}`
       : pool.fee !== undefined
         ? `${num(pool.fee / 10_000, 2)} %`
@@ -1928,7 +1955,7 @@ export class AppUi {
     for (const slot of status.slots) {
       const view = slot.bot?.position;
       const current = view?.apr?.current;
-      const apr = current?.earning === 'aero' ? current.aero : current?.earning === 'gebuehren' ? current.fees : undefined;
+      const apr = current && current.earning !== 'nichts' ? earningApr(current, slotDex(slot.settings)) : undefined;
       const value = view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : '–';
       const open = view ? openEarnings(view) : undefined;
       card.appendChild(
@@ -3856,7 +3883,7 @@ export class AppUi {
       case 'up':
         return 'up. (up33.io) ist der eigene DEX der Robinhood Chain, ein Ableger von Aerodrome Slipstream: Pools nach Tick-Spacing, gestakte Positionen verdienen UP statt der Gebühren (die gehen an die Voter, ungestakt bekommt eine Position 90 % ihrer Gebühren). Der Bot rebalanced, compoundet und staked sie wieder; eine Mindest-Stakezeit gibt es dort nicht. Den UP-APR rechnet die App aus der Reward-Rate des Gauges, wie up. und aero.xyz.';
       case 'pancake-v3':
-        return 'PancakeSwap-Positionen verdienen Handelsgebühren, in der Farm (MasterChef V3) dazu CAKE. Der Bot bringt neue Positionen in die Farm, holt sie für einen Rebalance heraus (die CAKE kommen mit und werden in die Pool-Tokens getauscht) und bringt die neue wieder hinein; Compound, Erhöhen, Verringern und Abholen gehen, ohne die Farm zu verlassen. In der Farm liegt das NFT im MasterChef, die Position bleibt deine. CAKE-Farmen laufen gerade nur auf der BNB Chain (auf Base, Ethereum und Arbitrum endeten sie im November 2026). Der APR rechnet ohne veCAKE-Boost.';
+        return 'PancakeSwap-Positionen verdienen Handelsgebühren, in der Farm (MasterChef V3) dazu CAKE. Der Bot bringt neue Positionen in die Farm, holt sie für einen Rebalance heraus (die CAKE kommen mit und werden in die Pool-Tokens getauscht) und bringt die neue wieder hinein; Compound, Erhöhen, Verringern und Abholen gehen, ohne die Farm zu verlassen. In der Farm liegt das NFT im MasterChef, die Position bleibt deine. CAKE-Farmen laufen gerade nur auf der BNB Chain (auf Base, Ethereum und Arbitrum endeten sie im November 2026). Der APR rechnet ohne veCAKE-Boost. Von jeder Gebühr behält PancakeSwap einen Teil (32 bis 34 %, je Pool gelesen); die App rechnet mit dem, was der Liquidität bleibt.';
       case 'sushi-v3':
         return 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.';
       case 'fluxion':
@@ -3943,6 +3970,110 @@ export class AppUi {
         positions
           ? h('button', { type: 'button', class: 'secondary', onclick: () => this.showTab('positionen') }, icon('drop'), `Deine Positionen (${positions})`)
           : null,
+      ),
+    );
+  }
+
+  /**
+   * The farms or gauges of a DEX as the pool finder read them from the chain (PancakeSwap's CAKE farms, Aero's and
+   * up.'s gauges): how many, the rewards of a day, the best APR of a new position ±1.5 % (in the farm with its fees,
+   * in Aero's gauge the rewards), with "Im Bot anlegen". Null for DEXes without such pools.
+   */
+  private farmsCard(dex: DexId): HTMLElement | null {
+    if (dex !== 'aero' && dex !== 'up' && dex !== 'pancake-v3') return null;
+    const state = this.hooks.poolFinder.state();
+    const pools = state.pools.filter((pool) => pool.bot === dex && pool.gauge && pool.sources?.includes('chain'));
+    const chef = dex === 'pancake-v3';
+    const reward = pools[0]?.gauge?.reward ?? (chef ? 'CAKE' : dex === 'up' ? 'UP' : 'AERO');
+    const title = chef ? `${reward}-Farmen` : `Pools mit Gauge (${reward})`;
+    if (!pools.length) {
+      return h(
+        'section',
+        { class: 'card dex-farms' },
+        h('h2', {}, title),
+        h(
+          'p',
+          { class: 'small muted' },
+          state.loading
+            ? 'Der Pool-Finder liest sie gerade von der Chain …'
+            : 'Noch keine Zahlen: Der Pool-Finder liest sie beim Öffnen des Reiters „Pools“ von der Chain.',
+        ),
+      );
+    }
+    const WIDTH = 1.5;
+    const aprOf = (pool: FinderPool): number | undefined => {
+      const gauge = pool.gauge!;
+      const staked = rangeApr(gauge, WIDTH, RANGE_APR_USD, true);
+      if (staked === undefined) return undefined;
+      // a farmed position keeps its fees, a position in Aero's gauge gives them up
+      return gauge.farm === 'masterchef' ? staked + (rangeApr(gauge, WIDTH, RANGE_APR_USD, false) ?? 0) : staked;
+    };
+    const perDay = pools.reduce((sum, pool) => sum + (pool.gauge!.rewardsUsdYear ?? 0) / 365, 0);
+    const chains = [...new Set(pools.map((pool) => pool.chainId!).filter(Boolean))];
+    const MIN_TVL = 100_000;
+    const best = pools
+      .filter((pool) => pool.tvlUsd >= MIN_TVL && (pool.gauge!.rewardsUsdYear ?? 0) > 0)
+      .map((pool) => ({ pool, apr: aprOf(pool) }))
+      .filter((each): each is { pool: FinderPool; apr: number } => each.apr !== undefined && Number.isFinite(each.apr))
+      .sort((a, b) => b.apr - a.apr)
+      .slice(0, 3);
+    const feePill = (pool: FinderPool) =>
+      pool.fee !== undefined && !keyedByTickSpacing(dex) ? `${num(pool.fee / 10_000, 2)} %` : pool.tickSpacing ? `CL${pool.tickSpacing}` : '';
+    const withFees = pools.filter((pool) => pool.gauge!.feesUsdYear !== undefined).length;
+    return h(
+      'section',
+      { class: 'card dex-farms' },
+      h('h2', {}, title),
+      h(
+        'div',
+        { class: 'dex-farm-stats' },
+        h('div', { class: 'stat' }, h('span', { class: 'label' }, chef ? 'Farmen' : 'Pools'), h('strong', {}, num(pools.length, 0))),
+        h('div', { class: 'stat' }, h('span', { class: 'label' }, `${reward} am Tag`), h('strong', {}, `≈ ${compactUsd(perDay)}`)),
+        h('div', { class: 'stat' }, h('span', { class: 'label' }, chains.length === 1 ? 'Chain' : 'Chains'), h('strong', {}, chains.length === 1 ? chainLabel(chains[0]!) : num(chains.length, 0))),
+      ),
+      best.length
+        ? h(
+            'div',
+            { class: 'dex-farm-best' },
+            h(
+              'p',
+              { class: 'small muted' },
+              `Beste APR einer neuen Position (${money(RANGE_APR_USD)}, ±${num(WIDTH)} %, ab ${compactUsd(MIN_TVL)} TVL)${chef ? ': CAKE in der Farm und die Gebühren' : `: ${reward} gestaked`}`,
+            ),
+            h(
+              'ol',
+              { class: 'dex-farm-list' },
+              ...best.map(({ pool, apr }) =>
+                h(
+                  'li',
+                  { class: 'dex-farm' },
+                  pairLogos(pairSymbols(pool.pair), 'small', pool.networkId, pool.tokens),
+                  h(
+                    'span',
+                    { class: 'dex-farm-name' },
+                    h('strong', {}, pool.pair),
+                    h('span', { class: 'small muted' }, [feePill(pool), chainLabel(pool.chainId!), `TVL ${compactUsd(pool.tvlUsd)}`].filter(Boolean).join(' · ')),
+                  ),
+                  h('strong', { class: 'dex-farm-apr good' }, bigPercent(apr)),
+                  h(
+                    'button',
+                    { type: 'button', class: 'primary small-button create-position', onclick: () => this.createFromFinder(pool) },
+                    icon('plus'),
+                    'Anlegen',
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null,
+      h(
+        'p',
+        { class: 'small muted' },
+        'Gilt nur, solange der Preis in der Range bleibt. ',
+        chef
+          ? `Gebühren aus dem Volumen der letzten 24 Stunden (${withFees} von ${pools.length} Farmen), ohne den Anteil des Protokolls; CAKE ohne veCAKE-Boost. `
+          : '',
+        state.updatedAt ? `Stand ${clock(state.updatedAt)}.` : '',
       ),
     );
   }
@@ -4424,7 +4555,7 @@ export class AppUi {
       const worth = valueOf(view);
       const apr = view.apr;
       const current = apr?.current;
-      const earning = current?.earning === 'aero' ? current.aero : current?.earning === 'gebuehren' ? current.fees : current ? 0 : undefined;
+      const earning = current ? earningApr(current, slotDex(slot.settings)) : undefined;
       append(card, [
         h(
           'div',
@@ -4747,7 +4878,7 @@ export class AppUi {
     const live = slot.settings.mode === 'automatisch';
     // PancakeSwap's MasterChef: a farmed position earns CAKE and keeps its fees
     const chef = dexInfo(slotDex(slot.settings)).masterChef === true;
-    const farmApr = chef && current?.aero !== undefined ? current.aero + (current.fees ?? 0) : current?.aero;
+    const farmApr = current ? stakedApr(current, slotDex(slot.settings)) : undefined;
     const group = h('div', { class: 'segmented stake-switch', role: 'group', 'aria-label': 'Erträge' });
     for (const stake of [true, false]) {
       const value = stake ? farmApr : current?.fees;
@@ -6916,6 +7047,22 @@ function lockedNote(view: PositionView): string | undefined {
 }
 
 /** Value of the position with the rest in the wallet and the open fees or rewards, in dollars when prices are known. */
+/**
+ * The APR of a staked position: the rewards, and in a farm (PancakeSwap's MasterChef, Algebra's farms) the fees on
+ * top, which a farmed position keeps (a position in Aero's gauge gives them to the voters). Like the bot's earnings
+ * of a day.
+ */
+function stakedApr(current: NonNullable<NonNullable<PositionView['apr']>['current']>, dex: DexId): number | undefined {
+  const info = dexInfo(dex);
+  const farm = info.masterChef === true || info.farming !== undefined;
+  return farm && current.aero !== undefined ? current.aero + (current.fees ?? 0) : current.aero;
+}
+
+/** The APR a position earns now: staked (in the gauge or farm) or the fees; 0 out of its range. */
+function earningApr(current: NonNullable<NonNullable<PositionView['apr']>['current']>, dex: DexId): number | undefined {
+  return current.earning === 'aero' ? stakedApr(current, dex) : current.earning === 'gebuehren' ? current.fees : 0;
+}
+
 function valueOf(view: PositionView): { total: number; unit: string } {
   const usd = view.unit === 'USD' && view.usd0 !== undefined && view.usd1 !== undefined;
   const unit = usd ? 'USD' : view.token1;

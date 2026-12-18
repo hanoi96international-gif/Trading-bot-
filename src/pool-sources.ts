@@ -500,7 +500,9 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
   const tvl = finite(attributes.reserve_in_usd);
   const volume = finite((attributes.volume_usd as Record<string, unknown> | undefined)?.h24);
   if (!tokens || tvl === undefined || tvl <= 0 || volume === undefined || fee === undefined) return undefined;
-  const apy = ((volume * fee) / 1_000_000 / tvl) * 365 * 100;
+  // what the liquidity keeps of the fees (PancakeSwap gives the protocol a share)
+  const fees = ((volume * fee) / 1_000_000) * lpShare(dex.dex, fee);
+  const apy = (fees / tvl) * 365 * 100;
   const created = typeof attributes.pool_created_at === 'string' ? Date.parse(attributes.pool_created_at) : NaN;
   return entry({
     source: 'geckoterminal',
@@ -515,14 +517,24 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
     apy,
     apyBase: apy,
     volumeUsd1d: volume,
-    feesUsd1d: (volume * fee) / 1_000_000,
+    feesUsd1d: fees,
     createdAt: Number.isFinite(created) ? created : undefined,
     trending: trending || undefined,
     url: `https://www.geckoterminal.com/${network}/pools/${address.toLowerCase()}`,
   });
 }
 
-// ------------------------------------------------------------------ DexScreener (pools of the ETF catalog)
+/**
+ * The share of a swap's fee a PancakeSwap V3 pool leaves the liquidity, as the pool starts (PancakeV3Pool.initialize:
+ * the protocol takes 33 % at 0.01 %, 34 % at 0.05 %, 32 % else; the factory's owner can change it, the CAKE farms
+ * read it at the pool). The other DEXes of the finder: all of it.
+ */
+export function lpShare(dex: DexId, fee: number): number {
+  if (dex !== 'pancake-v3') return 1;
+  return fee === 100 ? 0.67 : fee === 500 ? 0.66 : 0.68;
+}
+
+// ------------------------------------------------------------------ DexScreener (pools of the ETF catalog, CAKE farms)
 
 export const DEXSCREENER_API = 'https://api.dexscreener.com';
 
@@ -571,7 +583,7 @@ export function dexscreenerPools(pools: readonly RwaPool[]): RwaPool[] {
 }
 
 /** DexScreener's calls for the live numbers of pools: up to 30 pools of one chain each. */
-export function dexscreenerPoolUrls(pools: readonly RwaPool[]): { chainId: string; url: string }[] {
+export function dexscreenerPoolUrls(pools: readonly Pick<RwaPool, 'chainId' | 'address'>[]): { chainId: string; url: string }[] {
   const byChain = new Map<string, string[]>();
   for (const pool of pools) byChain.set(pool.chainId, [...(byChain.get(pool.chainId) ?? []), pool.address]);
   const urls: { chainId: string; url: string }[] = [];
@@ -584,6 +596,31 @@ export function dexscreenerPoolUrls(pools: readonly RwaPool[]): { chainId: strin
     }
   }
   return urls;
+}
+
+/** A pool DexScreener is asked about: the catalog's, or a CAKE farm read from the chain (with its share of the fee). */
+export type ScreenerPool = RwaPool & { lpFeeShare?: number };
+
+/**
+ * The CAKE farms of the chain's list as pools to ask DexScreener about (by "chainId:address"): DefiLlama has no
+ * PancakeSwap V3 pools on BNB Chain, so their volume and fees come from there.
+ */
+export function farmScreenerPools(pools: readonly FinderPool[]): Map<string, ScreenerPool> {
+  const known = new Map<string, ScreenerPool>();
+  for (const pool of pools) {
+    if (pool.gauge?.farm !== 'masterchef' || !pool.chainId || !pool.address || pool.fee === undefined || pool.tokens?.length !== 2) continue;
+    if (!pool.bot || DEXSCREENER_CHAINS[pool.chainId] === undefined) continue;
+    const address = pool.address.toLowerCase();
+    known.set(`${pool.chainId}:${address}`, {
+      chainId: pool.chainId,
+      address,
+      dex: pool.bot,
+      fee: pool.fee,
+      tokens: [pool.tokens[0]!.toLowerCase(), pool.tokens[1]!.toLowerCase()],
+      ...(pool.gauge.lpFeeShare !== undefined ? { lpFeeShare: pool.gauge.lpFeeShare } : {}),
+    });
+  }
+  return known;
 }
 
 type ScreenerPair = {
@@ -599,7 +636,7 @@ type ScreenerPair = {
  * DexScreener's answer for pools of one chain (`known`: the catalog's pools by "chainId:address"): the finder's
  * entries, the APR from the last day's volume and the fee kept in the catalog (fees only, like GeckoTerminal's).
  */
-export function parseDexscreenerPools(raw: unknown, chainId: string, known: ReadonlyMap<string, RwaPool>): FinderPool[] {
+export function parseDexscreenerPools(raw: unknown, chainId: string, known: ReadonlyMap<string, ScreenerPool>): FinderPool[] {
   const pairs = (raw as { pairs?: unknown } | undefined)?.pairs;
   if (pairs === null) return [];
   if (!Array.isArray(pairs)) throw new Error('unerwartete Antwort');
@@ -618,7 +655,8 @@ export function parseDexscreenerPools(raw: unknown, chainId: string, known: Read
     const tvl = finite(pair.liquidity?.usd);
     const volume = finite(pair.volume?.h24) ?? 0;
     if (tvl === undefined || tvl <= 0) continue;
-    const fees = (volume * pool.fee) / 1_000_000;
+    // what the liquidity keeps: the share read at the pool, else PancakeSwap's as its pools start
+    const fees = ((volume * pool.fee) / 1_000_000) * (pool.lpFeeShare ?? lpShare(pool.dex, pool.fee));
     const apy = (fees / tvl) * 365 * 100;
     const created = finite(pair.pairCreatedAt);
     const entered = entry({
@@ -687,10 +725,17 @@ function enrich(target: FinderPool, other: FinderPool): void {
   target.createdAt ??= other.createdAt;
   target.tickSpacing ??= other.tickSpacing;
   target.gauge ??= other.gauge;
-  // a pool read from the chain without its fees (PancakeSwap's CAKE farms): the fee APR of the other source
-  if (target.sources?.[0] === 'chain' && target.apyBase === undefined && other.apyBase !== undefined && Number.isFinite(other.apyBase)) {
-    target.apyBase = other.apyBase;
-    target.apy += other.apyBase;
+  // a pool read from the chain without its fees (PancakeSwap's CAKE farms): the other source's fees of the last day
+  // over the chain's TVL (the same money the CAKE APR is counted on), else its fee APR
+  if (target.sources?.[0] === 'chain' && target.apyBase === undefined) {
+    const apyBase =
+      other.feesUsd1d !== undefined && Number.isFinite(other.feesUsd1d) && target.tvlUsd > 0
+        ? ((other.feesUsd1d * 365) / target.tvlUsd) * 100
+        : other.apyBase;
+    if (apyBase !== undefined && Number.isFinite(apyBase)) {
+      target.apyBase = apyBase >= 100 ? Math.round(apyBase) : Math.round(apyBase * 100) / 100;
+      target.apy += target.apyBase;
+    }
   }
   if (target.gauge && target.gauge.feesUsdYear === undefined && target.gauge.farm === 'masterchef' && other.feesUsd1d !== undefined) {
     target.gauge = { ...target.gauge, feesUsdYear: other.feesUsd1d * 365 };

@@ -29,9 +29,70 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 nachts, released ist 1.32.0; danach in Arbeit, siehe nächster Abschnitt)
+## Stand und offene Punkte (18.12.2026 nachts, released ist 1.33.0; danach Fables, siehe nächster Abschnitt)
 
-### Nach 1.32.0 (in Arbeit, nicht released, Branch `claude/eager-newton-159yqj`)
+### Als Nächstes: Fables aus dem parallelen Branch übernehmen (geplant 1.34.0, versionCode 61)
+
+Eine parallele Session hat **Fables** (Robinhood Chain) fast fertig gebaut: Branch `claude/wizardly-maxwell-lyk1it`
+(3 Commits bis 18340b9, Stand 18.12.2026 21:54 UTC, nicht released, dort als 1.33.0 geplant). Die Übergabe dieser
+Session stand nur auf jenem Branch (seine CLAUDE.md, Abschnitt „WIP Fables“): Fork-Test `npm run e2e:fables-fork`
+ganz grün, `npm test` 417; offen dort: README „Für Entwickler“, Zählungen im App-Test (eine DEX-Kachel und eine
+Browser-Seite mehr), `test:web`, Build, Release, Grenzen nennen (ETH-Pools nicht, FABLES je Wallet, Web-App ohne
+Claim und Suche, `/api/staked-apr` nicht eingebaut). **Vorgehen:** den Branch in den eigenen mergen. Ein Probe-Merge
+auf 1.33.0 ergab Konflikte nur in `CLAUDE.md`, `notes/farming-analyse.md` (beide Seiten haben einen Fables-Abschnitt
+ergänzt) und `src/pools.ts` (`GaugeAprs.farm` dort `'masterchef' | 'fables'` mit `flatApr`, hier `lpFeeShare`: beides
+behalten). Danach prüfen, dass `rangeAprBox`, `farmsCard` und `enrich` mit `farm: 'fables'` richtig sind (Fables-Pools
+kommen aus DefiLlama, nicht aus der Chain-Quelle), dann alle Tests, Release **1.34.0**. Danach die nächste Farm (Nest
+CL, siehe Reihenfolge unter 1.31.0).
+
+### 1.33.0 (released 18.12.2026 nachts, Branch `claude/funny-cerf-k015h3`, versionCode 60): PancakeSwap so ausführlich wie Aero
+
+Auftrag (mit Keystore): „Weiter mit Übergabe und alles der Reihe nach abarbeiten“, also Punkt 3 des Abschnitts unten
+(„Pancake wird nicht so ausführlich angezeigt wie aero“, alle vier Stellen).
+
+- **Pool-Finder:** `scanChefPools` liest `slot0` ganz (`PANCAKE_POOL_ABI`, Wort 5 `feeProtocol`, Rückfall auf zwei
+  Felder) → `GaugePoolRead.lpFeeShare` (`feeShareOf`; live 18.12.2026: 31 Farmen 0,68, 13× 0,66, 10× 0,67, wie die
+  Startwerte in `PancakeV3Pool.initialize`; am Quelltext geprüft: `feeAmount * feeProtocol / 10000`, 16 Bit je
+  Richtung). `gaugeFinderPools` setzt bei Chef-Pools `fee` und `gauge.lpFeeShare`; Pille `feeLabel` zeigt CL… nur bei
+  `keyedByTickSpacing`. `PoolFinder.loadScreener` fragt nach dem Lesen der Chain DexScreener (`farmScreenerPools`,
+  `ScreenerPool` mit `lpFeeShare`, 2 Abfragen für 54 Farmen; ohne Antwort die Zahlen der letzten Antwort), `compose`
+  nimmt `got.screener` gleich nach `got.chain`; `enrich` rechnet `apyBase` einer Chain-Entry aus `feesUsd1d` und dem
+  TVL der Chain. `lpShare(dex, fee)` (Startwerte) für GeckoTerminal und den DexScreener-Weg der ETF-Pools bei
+  PancakeSwap. „APR je Range“: Zeile **„Zusammen“** (`tr.range-apr-total`) bei Chef-Pools, Hinweis zum Anteil des
+  Protokolls. Live geprüft: 54 Farmen, alle mit Volumen und Gebühren-APR.
+- **Positionskarte:** `stakedApr`/`earningApr` in `ui.ts` (MasterChef und Algebra-Farm: Rewards + Gebühren, wie
+  `perDayUsd` im Rebalancer), für „APR live“, die Kurzliste und den Schalter in `earningsBox`.
+- **Gebühren-APR ohne Wartezeit** (für alle DEXe ohne Tapes, gewählt Möglichkeit (a) unten): `FeeGrowthReader` sucht
+  beim ersten Lesen eines Pools im Hintergrund (`lookingBack`, `settled()` für Tests) `feeGrowthGlobal` von vor
+  3600/1200/660 s (Blockzeit aus zwei Block-Köpfen 1000 Blöcke auseinander; Alter nach der Uhr der Chain); Lesefunktion
+  `FeeGrowthRead(pool, blockTag?)`, `PoolContract` mit `AtBlock`, `UniswapV4.feeGrowth(poolId, blockTag?)`. Live
+  18.12.2026 (Zustand älterer Blöcke): mainnet.base.org, base-rpc/bsc-rpc/avalanche-c-chain-rpc.publicnode.com,
+  mainnet.optimism.io, mainnet.unichain.org ≥ 60 min, arb1.arbitrum.io 30 min, ethereum-rpc.publicnode.com 12 min,
+  polygon-bor-rpc.publicnode.com und rpc.mainnet.chain.robinhood.com keine (dort misst die App wie bisher). HTTP 403
+  und „missing trie node“ pausieren einen RPC im `PostRpcProvider` nicht. Hinweistext `FEE_APR_PENDING`.
+  Möglichkeit (b) (älteste Probe im Zustand speichern) ist nicht gebaut.
+- **Reiter DEXe:** `farmsCard(dex)` (`section.dex-farms`) für Aero, up. und PancakeSwap aus den Chain-Pools des
+  Pool-Finders: Zahl, Rewards am Tag in Dollar, Chain(s), die drei besten Pools ab 100 Tsd. $ TVL nach APR einer neuen
+  Position 1.000 $ ±1,5 % (Farm: CAKE + Gebühren, Aero: gestaked) mit „Anlegen“ (`createFromFinder`). Text der
+  PancakeSwap-Karte nennt den Anteil des Protokolls.
+- README: Pool-Finder „Neu in 1.33.0“, CAKE-Farm (APR, Pool-Finder, Reiter DEXe), Uniswap V3 (Gebühren-APR), Für
+  Entwickler.
+
+**Tests:** `tsc`, `npm test` 408 (neu: Protokollgebühr und `fee` in `test/gauge-pools.test.ts`, „CAKE farms … from
+DexScreener“ in `test/pool-sources.test.ts` mit echter Antwort `test/fixtures/dexscreener-bsc-farms.json`, „a sample of
+the past“ in `test/dex-adapter.test.ts`), `npm run test:app` ganz grün 176 ✔ (88 Prüfungen, „21673 in 1402
+Multicall3-Anfragen, 596 einzeln“; neu: Karte „Pools mit Gauge (AERO)“ im Reiter DEXe mit „Anlegen“, Screenshot
+`22a-dexe-aero-gauges`; PancakeSwap-Karte nennt den Anteil des Protokolls), `npm run test:web` 12 ✔,
+`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert,
+Zertifikat geprüft. Live (nur lesen): Pipeline Chain → DexScreener → Merge für alle 54 Farmen; Rückblick der Gebühren
+auf BSC (USDT/WBNB 0,05 %: ≈ 548 $/Tag, DexScreener netto 514 $), Base und Polygon (ohne). Nicht am Gerät, nicht mit
+echtem Geld; die PancakeSwap-Karte im Reiter DEXe nicht im App-Test mit Zahlen (die Test-Chain hat keine BNB Chain),
+nur die gleiche Karte für Aero.
+
+**Umgebung:** Setup-Skript lief (`/opt/conan-tools`, `node_modules`, `local.properties`, e2e-Artefakte waren da).
+Keystore aus dem Upload dieser Session im Scratchpad (`keys/`).
+
+### Aufträge nach 1.32.0 (Befund und Plan; Punkt 3 in 1.33.0 umgesetzt, Fables im parallelen Branch)
 
 Aufträge nach 1.32.0: „Weiter“ (nächste Farm der Reihe: Fables), dann **„Pancake wird nicht so ausführlich angezeigt
 wie aero“** (Rückfrage beantwortet: **alle vier Stellen**: Pool-Finder (Pool-Karten), Positionskarte, Reiter DEXe,
@@ -604,8 +665,12 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **In Arbeit (Session):** PancakeSwap so ausführlich wie Aero (Plan oben unter „Nach 1.32.0“, Punkt 3), Release
-   1.33.0; danach Fables (Analyse in `notes/farming-analyse.md`), dann die weiteren Farmen der Reihe (unter 1.31.0).
+AAA. **Als Nächstes (Session):** Fables aus `claude/wizardly-maxwell-lyk1it` übernehmen und als 1.34.0 releasen
+   (siehe oben), dann die weiteren Farmen der Reihe (unter 1.31.0).
+
+AAB. **Nach 1.33.0 (nur der Nutzer):** Pool-Finder, Chain „BNB Chain“, Protokoll PancakeSwap: Pille „0,05 %“,
+   Volumen, Gebühren/Tag, „APR je Range“ mit „Zusammen“; Reiter DEXe → PancakeSwap: Karte „CAKE-Farmen“; an einer
+   gefarmten Position „APR live“ = CAKE + Gebühren, die Gebühren-APR ab der zweiten Prüfung.
 
 AA. **Nach 1.32.0 (nur der Nutzer):** Portfolio-Trader „Bearbeiten“ → „Geld aus“ wählen (z. B. USDC auf Base), Budget
    passend zu den Coins (die Warnung nennt die Grenze: ab 10 $ je Coin ganze Anteile, ab 30 $ je Coin wie gemessen);
@@ -1163,7 +1228,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -1197,7 +1262,8 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
 f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0, 1.30.0 und der WIP-Commit 673b18d) ist
-ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0) und `claude/eager-newton-159yqj` (1.32.0).
+ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0) und `claude/funny-cerf-k015h3` (1.33.0).
+`claude/wizardly-maxwell-lyk1it` (Fables, 3 Commits bis 18340b9) ist **nicht** auf main: als Nächstes übernehmen (siehe oben).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

@@ -3732,6 +3732,17 @@ table.range-apr-table tbody th {
   white-space: normal;
 }
 
+table.range-apr-table tr.range-apr-total th,
+table.range-apr-table tr.range-apr-total td {
+  border-top: 1px solid var(--line-strong);
+  color: var(--text);
+}
+
+table.range-apr-table tr.range-apr-total td strong {
+  color: var(--good);
+  font-weight: 700;
+}
+
 .range-aprs-note {
   margin: 6px 0 0;
 }
@@ -6071,4 +6082,63 @@ button.link.web-reset {
 .wallet-reserved {
   color: var(--warn);
   overflow-wrap: anywhere;
+}
+
+/* Reiter DEXe: die Farmen bzw. Gauges eines DEX aus dem Pool-Finder */
+.dex-farm-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 6px 0 10px;
+}
+
+.dex-farm-stats strong {
+  font-size: 17px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.dex-farm-best > p {
+  margin: 0 0 6px;
+}
+
+ol.dex-farm-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+
+li.dex-farm {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.dex-farm-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dex-farm-name strong {
+  overflow-wrap: anywhere;
+}
+
+.dex-farm-apr {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+li.dex-farm .create-position {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+li.dex-farm .create-position .icon-svg {
+  width: 14px;
+  height: 14px;
 }

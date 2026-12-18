@@ -480,6 +480,7 @@ test('PancakeSwap: the CAKE farms of the MasterChef, their rate while the period
     'function getLatestPeriodInfo(address pool) view returns (uint256 cakePerSecond, uint256 endTime)',
     'function lmPool() view returns (address)',
     'function lmLiquidity() view returns (uint128)',
+    'function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint32 feeProtocol, bool unlocked)',
   ]);
   const CHEF = at(40);
   const USDT = at(41);
@@ -522,7 +523,10 @@ test('PancakeSwap: the CAKE farms of the MasterChef, their rate while the period
       if (farm && parsed.name === 'lmPool') return answer(chefAbi, [farm.lm]);
       if (farm && parsed.name === 'slot0') {
         const tick = tickOf(farm.price, 18, 18);
-        return answer(abi, [sqrtPriceX96AtTick(tick), tick]);
+        // PancakeV3Pool: 34 % of a swap's fee to the protocol at 0.05 % (both directions), 32 % at 0.25 %; the third
+        // farm answers like a pool without the protocol's word
+        if (farm.fee === 2500) return answer(abi, [sqrtPriceX96AtTick(tick), tick]);
+        return answer(chefAbi, [sqrtPriceX96AtTick(tick), tick, 0, 1, 1, 3400 + 3400 * 65536, true]);
       }
       if (farm && parsed.name === 'liquidity') return answer(abi, [farm.liquidity]);
       if (byLm.has(to) && parsed.name === 'lmLiquidity') return answer(chefAbi, [byLm.get(to)!.lmLiquidity]);
@@ -548,6 +552,8 @@ test('PancakeSwap: the CAKE farms of the MasterChef, their rate while the period
   assert.equal(usdtWbnb.unstakedFee, 0);
   assert.equal(usdtWbnb.tickSpacing, 10);
   assert.equal(scan.pools[1]!.emissionsPerSecond, 0, 'period over');
+  assert.equal(usdtWbnb.lpFeeShare, 0.66, 'the liquidity keeps 66 % of the fee');
+  assert.equal(scan.pools[1]!.lpFeeShare, undefined, 'slot0 without the protocol word: not known');
   assert.ok(Math.abs(scan.prices.get(WBNB.toLowerCase())! - 600) < 1);
   assert.ok(Math.abs(scan.prices.get(CAKE.toLowerCase())! - 2) < 0.01, 'CAKE priced from its farm');
   const entries = gaugeFinderPools(scan, { chain: 'BSC', project: 'pancakeswap-amm-v3', reward: 'CAKE', url: (address) => address }, 1000);
@@ -555,6 +561,9 @@ test('PancakeSwap: the CAKE farms of the MasterChef, their rate while the period
   assert.equal(entry.bot, 'pancake-v3');
   assert.equal(entry.gauge!.farm, 'masterchef');
   assert.equal(entry.gauge!.reward, 'CAKE');
+  assert.equal(entry.fee, 500, 'the fee tier tells the pool apart (the pill: 0,05 %)');
+  assert.equal(entry.tickSpacing, 10);
+  assert.equal(entry.gauge!.lpFeeShare, 0.66);
   // 1 CAKE a second at 2 $ over 1.2 million dollars of TVL
   assert.ok(Math.abs(entry.apyReward! - ((365 * 86400 * 2) / 1_200_000) * 100) < 0.5);
   assert.ok(rangeApr(entry.gauge!, 1.5, 1000, true)! > rangeApr(entry.gauge!, 10, 1000, true)!, 'narrower pays more');
@@ -565,7 +574,12 @@ test('PancakeSwap: the CAKE farms of the MasterChef, their rate while the period
   // the fees of another source join the chain's entry: APR and the fees of the range table
   const kyber = { ...entry, id: 'kyber', sources: ['kyberswap'], apy: 12, apyBase: 12, apyReward: undefined, gauge: undefined, feesUsd1d: 400 } as FinderPool;
   const merged = mergePools([], [entries, [kyber]]).find((pool) => pool.address === at(50))!;
-  assert.equal(merged.apyBase, 12);
-  assert.ok(Math.abs(merged.apy - (entry.apy + 12)) < 1e-9);
+  // the other source's fees of a day over the chain's TVL (the money the CAKE are counted on)
+  const feeApr = Math.round(((400 * 365) / entry.tvlUsd) * 100 * 100) / 100;
+  assert.equal(merged.apyBase, feeApr);
+  assert.ok(Math.abs(merged.apy - (entry.apy + feeApr)) < 1e-9);
   assert.equal(merged.gauge!.feesUsdYear, 400 * 365);
+  // a source without fees in dollars: its fee APR
+  const plain = mergePools([], [entries, [{ ...kyber, feesUsd1d: undefined }]]).find((pool) => pool.address === at(50))!;
+  assert.equal(plain.apyBase, 12);
 });

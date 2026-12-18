@@ -1,15 +1,14 @@
 {
-  "versionCode": 59,
-  "versionName": "1.32.0",
-  "apk": "aero-bot-1.32.0.apk",
-  "size": 2688483,
-  "sha256": "98f0c73adeac44260e0b496a6fc98abbefbc2adb2642bbc4346765ad1cc38b57",
+  "versionCode": 60,
+  "versionName": "1.33.0",
+  "apk": "aero-bot-1.33.0.apk",
+  "size": 2690347,
+  "sha256": "e125f36af0744b7c3a88d4d8da44583b5bb293485788f769cddb76f4ee58b5b5",
   "minSdk": 26,
   "notes": [
-    "Portfolio-Trader: „Geld aus“ – du wählst vorher, aus welchem Stablecoin auf welcher Chain sein Budget kommt (z. B. USDC auf Base)",
-    "Karte „Im Wallet für den Bot“ zeigt, welches Geld für ihn zurückgelegt ist; die Wallet zeigt unter jedem Token, wie viel davon Bots gehört",
-    "Warnung bei zu kleinem Budget: Käufe unter 10 $ lässt der Bot aus, Formular und Karte nennen die Grenze",
-    "Freies Geld wird schon ab 10 $ verzinst; die Karte sagt, warum noch nicht geparkt wurde",
-    "CAKE-Farm von PancakeSwap auf der BNB Chain mit APR je Range im Pool-Finder (aus 1.31.0)"
+    "CAKE-Farmen im Pool-Finder so ausführlich wie Aero: Volumen, Gebühren/Tag und Gebühren-APR (von DexScreener, ohne den Anteil des Protokolls), Gebührenstufe statt Tick-Spacing, in „APR je Range“ die Zeile „Zusammen“",
+    "Positionskarte: „APR live“ einer gefarmten PancakeSwap-Position zeigt CAKE und Gebühren zusammen",
+    "Gebühren-APR bei Uniswap, PancakeSwap, SushiSwap und Co. schon ab der zweiten Prüfung (die App liest den Stand des Pools von vor einer Stunde)",
+    "Reiter DEXe: Karte mit den Farmen bzw. Gauges eines DEX (Zahl, Rewards am Tag, beste APR mit „Anlegen“)"
   ]
 }

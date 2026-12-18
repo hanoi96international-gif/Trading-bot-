@@ -1,0 +1,67 @@
+{
+ "schemaVersion": "1.0.0",
+ "pairs": [
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "url": "https://dexscreener.com/bsc/0x36696169c63e42cd08ce11f5deebbcebae652050",
+   "pairAddress": "0x36696169C63e42cd08ce11f5deeBbCeBae652050",
+   "labels": [
+    "v3"
+   ],
+   "baseToken": {
+    "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+    "name": "Wrapped BNB",
+    "symbol": "WBNB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceUsd": "446.41",
+   "volume": {
+    "h24": 1557548.22,
+    "h6": 351253.13,
+    "h1": 67829.09
+   },
+   "liquidity": {
+    "base": 16061,
+    "quote": 515177,
+    "usd": 7685322.78
+   },
+   "pairCreatedAt": 1680352272000
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "url": "https://dexscreener.com/bsc/0x172fcd41e0913e95784454622d1c3724f546f849",
+   "pairAddress": "0x172fcD41E0913e95784454622d1c3724f546f849",
+   "labels": [
+    "v3"
+   ],
+   "baseToken": {
+    "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+    "name": "Wrapped BNB",
+    "symbol": "WBNB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceUsd": "446.23",
+   "volume": {
+    "h24": 43469284.77,
+    "h6": 10867612.62,
+    "h1": 2068324.33
+   },
+   "liquidity": {
+    "base": 5798.414,
+    "quote": 717122,
+    "usd": 3304594.6
+   },
+   "pairCreatedAt": 1680703943000
+  }
+ ]
+}
