@@ -39,6 +39,11 @@ sie, sobald nichts zu kaufen ist“): „Weiter“, dann „Es wird nirgendwo an
 geblockt wird. Also 30 usdc auf base oder so was man vorher auswählen muss. Passiert bei dem Bot gerade überhaupt
 irgendwas?“
 
+**Zwei Sessions mit derselben Version:** Gebaut als 1.31.0 (versionCode 58, Commit 87401a3). Beim Push lag auf main
+schon das 1.31.0 der parallelen Session `claude/festive-ritchie-lr7bct` (CAKE-Farm, ebenfalls versionCode 58). main
+zusammengeführt (Quellcode ohne Konflikte, nur CLAUDE.md und Build-Ergebnisse), als **1.32.0** (versionCode 59)
+released. Vor einem Release also auch kurz vor dem Bauen `git fetch origin main` prüfen.
+
 **Befund (Antwort an den Nutzer):** Mit 20 $ auf 15 Coins ist ein Anteil etwa 1,33 $, höchstens 2,67 $; Käufe unter
 `PORTFOLIO_MIN_TRADE_USD` (10 $) lässt der Bot aus: Er hätte nie gekauft, auch nicht bei steigenden Trends. Parken
 erst ab 50 $ (`PORTFOLIO_CASH_MIN_USD`), die Karte sagte trotzdem „parkt sie, sobald nichts zu kaufen ist“. In der
