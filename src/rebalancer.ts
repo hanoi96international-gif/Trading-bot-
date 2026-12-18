@@ -20,6 +20,7 @@ import {
   UNISWAP_POSITION_MANAGER_ABI,
 } from './abis.ts';
 import {
+  BlockGasError,
   type Chain,
   LaggingNodeError,
   PendingError,
@@ -2216,16 +2217,49 @@ export class Rebalancer {
     // Pharaoh: the position's rewards come with it (the old position stays as an empty NFT, so nothing is lost); a
     // decrease leaves them on the position that stays
     const claim = rb.kind === 'decrease' ? undefined : await this.claimCall(rb.pool, tokenId);
-    if (claim) calls.push(claim);
     const what = rb.kind === 'decrease' ? `${rb.share} % der Liquidität abziehen` : 'Liquidität abziehen';
-    const label = claim
-      ? `${what}, Gebühren und ${this.dex.positionRewards!.symbol}-Rewards einsammeln`
-      : `${what} und Gebühren einsammeln`;
-    const receipt = await this.send(rb, 'withdraw', label, {
-      to: this.cfg.positionManager,
-      data: npmIface.encodeFunctionData('multicall', [calls]),
-    });
+    const receipt = await this.withOrWithoutClaim(
+      rb,
+      'withdraw',
+      calls,
+      claim,
+      `${what}, Gebühren und ${this.dex.positionRewards?.symbol}-Rewards einsammeln`,
+      `${what} und Gebühren einsammeln`,
+      tokenId,
+    );
     await this.complete(rb, 'withdraw', receipt);
+  }
+
+  /**
+   * Sends the position manager's multicall of `calls`, with Pharaoh's/Ramses' claim of the position's rewards at the
+   * end. Where the claim makes it larger than a block of the chain holds (a Ramses position on HyperEVM that has not
+   * been touched for a while), it goes without: the rewards stay on the position and can be claimed on the DEX's site.
+   */
+  private async withOrWithoutClaim(
+    rb: RebalanceState,
+    kind: TxKind,
+    calls: string[],
+    claim: string | undefined,
+    labelWithClaim: string,
+    label: string,
+    tokenId: bigint,
+  ): Promise<TransactionReceipt> {
+    const request = (list: string[]) => ({
+      to: this.cfg.positionManager,
+      data: list.length === 1 ? list[0]! : npmIface.encodeFunctionData('multicall', [list]),
+    });
+    if (!claim) return this.send(rb, kind, label, request(calls));
+    try {
+      return await this.send(rb, kind, labelWithClaim, request([...calls, claim]));
+    } catch (error) {
+      if (!(error instanceof BlockGasError)) throw error;
+      const site = dexInfo(this.dex.id).url.replace(/^https:\/\/(www\.)?/, '');
+      this.out.warn(
+        `${error.message} Ohne das Abholen der ${this.dex.positionRewards!.symbol}-Rewards passt sie: Die Rewards bleiben ` +
+          `an Position #${tokenId}, du kannst sie auf ${site} abholen.`,
+      );
+      return this.send(rb, kind, label, request(calls));
+    }
   }
 
   /** Uniswap V4: decrease to 0 and take both tokens (the fees come with it); the native coin comes as WETH. */
@@ -2298,10 +2332,15 @@ export class Rebalancer {
       return;
     }
     const claim = await this.claimCall(rb.pool, BigInt(rb.oldTokenId));
-    const receipt = await this.send(rb, 'collect', claim ? `Gebühren und ${this.dex.positionRewards!.symbol}-Rewards einsammeln` : 'Gebühren einsammeln', {
-      to: this.cfg.positionManager,
-      data: claim ? npmIface.encodeFunctionData('multicall', [[collect, claim]]) : collect,
-    });
+    const receipt = await this.withOrWithoutClaim(
+      rb,
+      'collect',
+      [collect],
+      claim,
+      `Gebühren und ${this.dex.positionRewards?.symbol}-Rewards einsammeln`,
+      'Gebühren einsammeln',
+      BigInt(rb.oldTokenId),
+    );
     await this.complete(rb, 'collect', receipt);
   }
 

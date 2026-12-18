@@ -159,8 +159,15 @@ export class Chain {
   }
 
   async baseFee(): Promise<bigint> {
-    const block = await this.provider.getBlock('latest');
-    return block?.baseFeePerGas ?? 0n;
+    try {
+      const block = await this.provider.getBlock('latest');
+      return block?.baseFeePerGas ?? 0n;
+    } catch (error) {
+      // a node without the block it has just named ("invalid block height" on HyperEVM): the gas price instead (the
+      // base fee plus a tip at most, so the fee cap only comes out a little higher)
+      if (!isNoAnswer(error)) throw error;
+      return BigInt(await this.provider.send('eth_gasPrice', []));
+    }
   }
 
   async suggestedPriorityFee(): Promise<bigint> {
@@ -190,7 +197,7 @@ export class Chain {
         maxFeePerGas: baseFee * 2n + tip,
       };
       const estimate = await this.estimateAfterLastTx(tx);
-      tx.gasLimit = (estimate * 13n) / 10n + 20_000n + (options.extraGas ?? 0n);
+      tx.gasLimit = fitGasLimit(this.chainId, estimate, (estimate * 13n) / 10n + 20_000n + (options.extraGas ?? 0n));
       const raw = await wallet.signTransaction(tx);
       const signedHash = Transaction.from(raw).hash;
       if (!signedHash) throw new Error('Signierte Transaktion hat keinen Hash.');
@@ -405,14 +412,48 @@ export function mintedTokenId(receipt: TransactionReceipt, positionManager: stri
 
 export function describeError(error: unknown): string {
   if (error instanceof Error) {
-    const e = error as Error & { shortMessage?: string; reason?: string | null; info?: { error?: { message?: string } } };
+    const e = error as Error & {
+      shortMessage?: string;
+      reason?: string | null;
+      info?: { error?: { message?: string } };
+      error?: { message?: unknown };
+    };
     const parts = [e.shortMessage ?? e.message];
     if (e.reason && !parts[0]!.includes(e.reason)) parts.push(`Grund: ${e.reason}`);
-    const inner = e.info?.error?.message;
+    // the node's own words: in info.error for calls, in error for other requests (ethers' "could not coalesce
+    // error" says nothing without them, e.g. "exceeds block gas limit" of a sent transaction)
+    const inner = e.info?.error?.message ?? (typeof e.error?.message === 'string' ? e.error.message : undefined);
     if (inner && !parts.some((part) => part.includes(inner))) parts.push(inner);
     return parts.join(' – ');
   }
   return String(error);
+}
+
+/** The transaction needs more gas than one block of the chain holds: no node takes it (HyperEVM: 3 million). */
+export class BlockGasError extends Error {
+  constructor(
+    readonly needed: bigint,
+    readonly limit: bigint,
+    chainName: string,
+  ) {
+    super(
+      `Die Transaktion braucht ${Number(needed).toLocaleString('de-DE')} Gas, ein Block von ${chainName} fasst höchstens ` +
+        `${Number(limit).toLocaleString('de-DE')}.`,
+    );
+    this.name = 'BlockGasError';
+  }
+}
+
+/**
+ * Gas limit of a transaction: the estimate with headroom (`padded`), but at most what one block of the chain holds,
+ * since nodes refuse more ("exceeds block gas limit"). An estimate above that cannot be sent at all: BlockGasError.
+ */
+export function fitGasLimit(chainId: bigint | string, estimate: bigint, padded: bigint): bigint {
+  const cap = chainInfo(chainId)?.txGasLimit;
+  if (cap === undefined) return padded;
+  const limit = BigInt(cap);
+  if (estimate > limit) throw new BlockGasError(estimate, limit, chainLabel(chainId));
+  return padded < limit ? padded : limit;
 }
 
 /**
@@ -428,7 +469,7 @@ export function isDefiniteRejection(error: unknown): boolean {
   if (!isError(error, 'UNKNOWN_ERROR')) return false;
   const message = (error as { error?: { message?: unknown } }).error?.message;
   if (typeof message !== 'string') return false;
-  if (/time ?out|timed out|upstream|gateway|unavailable|temporar|try again|rate|too many|busy|overload|internal/i.test(message)) {
+  if (/time ?out|timed out|upstream|gateway|unavailable|temporar|try again|rate|too many|busy|overload|internal|invalid block (?:height|number)/i.test(message)) {
     return false;
   }
   return /fee|underpriced|gas|intrinsic|invalid|exceeds|nonce|insufficient|tip|chain ?id|signature|sender|too large|oversized|not supported/i.test(
@@ -438,7 +479,7 @@ export function isDefiniteRejection(error: unknown): boolean {
 
 /** What nodes and gateways say when they have trouble themselves (overloaded, rate limit, not synced). */
 const NODE_TROUBLE =
-  /time ?out|timed out|upstream|gateway|unavailable|temporar|try again|rate|too many|limit exceeded|busy|overload|capacity|internal|header not found|block not found|unknown block|block .{0,40}not (?:found|available)|missing trie node|syncing|not synced|connection/i;
+  /time ?out|timed out|upstream|gateway|unavailable|temporar|try again|rate|too many|limit exceeded|busy|overload|capacity|internal|header not found|block not found|unknown block|block .{0,40}not (?:found|available)|invalid block (?:height|number)|missing trie node|syncing|not synced|connection/i;
 
 /**
  * The network gave no usable answer: no connection, timeout, HTTP error, rate limit, a broken reply or a node in

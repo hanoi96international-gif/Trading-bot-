@@ -1,12 +1,13 @@
 {
-  "versionCode": 50,
-  "versionName": "1.26.1",
-  "apk": "aero-bot-1.26.1.apk",
-  "size": 2649491,
-  "sha256": "670fbb3f78553587b775c7be9487116933fa88f6886c0fb695f298b2fe631d60",
+  "versionCode": 51,
+  "versionName": "1.26.2",
+  "apk": "aero-bot-1.26.2.apk",
+  "size": 2649999,
+  "sha256": "65308964afa38ae906284c750861f93bdfe19e281d02a06ee6e20053e7a019eb",
   "minSdk": 26,
   "notes": [
-    "Portfolio-Trader: die Karte zeigt Wert, Anteil in Coins und Ergebnis gleich nach einem Kauf (vorher erst nach bis zu 30 Minuten)",
-    "Texte des Portfolio-Traders für einen einzelnen Coin"
+    "HyperEVM: Positionen, die fast einen ganzen Block an Gas brauchen (ältere Ramses-Positionen), lassen sich wieder abziehen und auflösen; die App fragt nie mehr Gas an, als ein Block fasst",
+    "HyperEVM: „invalid block height“ der Node zählt nicht mehr als Fehler, der Bot fragt einfach neu",
+    "Fehlermeldungen nennen die Antwort der Node statt „could not coalesce error“"
   ]
 }

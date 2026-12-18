@@ -2,7 +2,7 @@
 // position), the bridge and the aggregator swaps. The caller holds the chain's send lock (engine.sendLock), so the
 // nonce cannot clash with the bot or a transfer.
 import { Transaction, type TransactionReceipt } from 'ethers';
-import { nextNonce, waitForBlock } from '../chain.ts';
+import { BlockGasError, fitGasLimit, nextNonce, waitForBlock } from '../chain.ts';
 import { sleep } from '../timers.ts';
 import type { PostRpcProvider } from './platform.ts';
 import { type WalletHome, shortError } from './wallet-home.ts';
@@ -32,8 +32,9 @@ export async function sendAndWait(
     const estimate = BigInt(
       await provider.send('eth_estimateGas', [{ from: engine.address, to: tx.to, data: tx.data, value: `0x${value.toString(16)}` }]),
     );
-    gasLimit = (estimate * 13n) / 10n + 20_000n;
+    gasLimit = fitGasLimit(chainId, estimate, (estimate * 13n) / 10n + 20_000n);
   } catch (error) {
+    if (error instanceof BlockGasError) throw fail(error.message);
     throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
   }
   const { tip, maxFee } = await wallet.fees(provider);

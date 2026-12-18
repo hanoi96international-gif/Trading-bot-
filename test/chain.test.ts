@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type TransactionReceipt, zeroPadValue, toBeHex } from 'ethers';
 import { PostRpcProvider } from '../src/app/platform.ts';
-import { TRANSFER_TOPIC, isDefiniteRejection, mintedTokenId, netTokenFlow } from '../src/chain.ts';
+import { BlockGasError, TRANSFER_TOPIC, describeError, fitGasLimit, isDefiniteRejection, isNoAnswer, mintedTokenId, netTokenFlow } from '../src/chain.ts';
 
 const WALLET = '0x1111111111111111111111111111111111111111';
 const POOL = '0x2222222222222222222222222222222222222222';
@@ -91,4 +91,26 @@ test('isDefiniteRejection: without a clear refusal the transaction may have arri
   assert.equal(isDefiniteRejection(await sendRawError(() => ({ status: 502, body: 'Bad Gateway' }))), false, 'HTTP 502');
   assert.equal(isDefiniteRejection(await sendRawError(() => new Error('Zeitüberschreitung'))), false, 'Netzwerk weg');
   assert.equal(isDefiniteRejection(await sendRawError(() => ({ status: 200, body: '<html>' }))), false, 'kein JSON');
+});
+
+// HyperEVM's answers as seen on 18.12.2026 (rpc.hyperliquid.xyz and rpc.hypurrscan.io)
+test('HyperEVM: "exceeds block gas limit" is a refusal the app names, "invalid block height" a node in trouble', async () => {
+  const tooBig = await sendRawError(nodeSays('exceeds block gas limit'));
+  assert.equal(isDefiniteRejection(tooBig), true);
+  assert.equal(isNoAnswer(tooBig), false);
+  // ethers says only "could not coalesce error"; the node's words come with it
+  assert.match(describeError(tooBig), /could not coalesce error – exceeds block gas limit/);
+  const behind = await sendRawError((id) => ({ status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message: 'invalid block height: 54207211' } }) }));
+  assert.equal(isDefiniteRejection(behind), false);
+  assert.equal(isNoAnswer(behind), true, 'asked again, no failure');
+  assert.match(describeError(behind), /invalid block height/);
+});
+
+test('fitGasLimit: never above what a block of HyperEVM holds; more than that cannot be sent', () => {
+  // the withdrawal of an old Ramses position: 2.93 million gas, with the headroom 3.8 million (refused by the node)
+  assert.equal(fitGasLimit('999', 2_934_533n, 3_834_892n), 3_000_000n);
+  assert.equal(fitGasLimit('999', 200_000n, 280_000n), 280_000n);
+  assert.throws(() => fitGasLimit('999', 3_100_000n, 4_050_000n), (error: unknown) => error instanceof BlockGasError && /fasst höchstens 3\.000\.000/.test(error.message));
+  // chains whose blocks hold far more: the estimate with its headroom as before
+  assert.equal(fitGasLimit('8453', 2_934_533n, 3_834_892n), 3_834_892n);
 });

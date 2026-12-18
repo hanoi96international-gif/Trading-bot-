@@ -18,7 +18,7 @@ import {
   toUtf8String,
 } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI, PERMIT2_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
-import { TRANSFER_TOPIC, nextNonce } from '../chain.ts';
+import { TRANSFER_TOPIC, fitGasLimit, nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
@@ -390,6 +390,12 @@ export class BrowserWallet {
     const given = tx.gas ?? tx.gasLimit;
     let gasLimit = (estimate * 12n) / 10n + 10_000n;
     if (given !== undefined && given !== null && BigInt(String(given)) > gasLimit) gasLimit = BigInt(String(given));
+    // never above what a block holds (HyperEVM: 3 million), the node would refuse it
+    try {
+      gasLimit = fitGasLimit(chainId, estimate, gasLimit);
+    } catch (error) {
+      throw new WalletError(INTERNAL, error instanceof Error ? error.message : String(error));
+    }
     const block = await provider.getBlock('latest');
     const baseFee = block?.baseFeePerGas ?? 0n;
     let tip: bigint;

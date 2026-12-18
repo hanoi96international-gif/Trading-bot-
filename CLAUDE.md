@@ -29,7 +29,38 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 früh, released ist 1.26.1)
+## Stand und offene Punkte (18.12.2026 früh, released ist 1.26.2)
+
+### 1.26.2 (released 18.12.2026 früh, Branch `claude/optimistic-mayer-9eitxy`, versionCode 51)
+
+Auftrag mit Foto einer Benachrichtigung („Auflösen pausiert: 5 Fehler beim Schritt „Liquidität abziehen“. Letzter
+Fehler: could not coalesce error“, Ramses-V3-Position WHYPE/USD₮0 auf HyperEVM) und einem Foto von ramses.xyz („Enable
+big blocks … Make sure your Hypercore account has at least 0.1 HYPE“): „Direkt lösen“.
+
+- **Ursache:** HyperEVMs kleine Blöcke (einer je Sekunde) fassen 3.000.000 Gas; die Nodes lehnen jede Transaktion mit
+  höherem Gaslimit ab („exceeds block gas limit“), außer der Absender ist über HyperCore (`evmUserModify`, mindestens
+  0,1 HYPE auf HyperCore) auf die großen Blöcke (30 Mio., einer je Minute) umgestellt. Das Abziehen einer älteren
+  Ramses-Position kostet 2,75 Mio. Gas (decreaseLiquidity; getReward allein 2,32 Mio., alles zusammen 2,93 Mio.), die
+  App gab 30 % + 20.000 dazu (3,8 Mio.). ethers meldet die Ablehnung als „could not coalesce error“, `describeError`
+  las die Meldung der Node nur aus `info.error`, nicht aus `error` (UNKNOWN_ERROR). Daneben antwortet
+  rpc.hyperliquid.xyz etwa jedes 40. Mal auf `eth_getBlockByNumber('latest')` mit „invalid block height: N“.
+- **Lösung:** `ChainInfo.txGasLimit` (HyperEVM 3.000.000), `fitGasLimit` in `chain.ts` (Chain.send, `tx.ts`
+  sendAndWait, `browser-wallet.ts`): Limit = Schätzung mit Puffer, höchstens die Blockgrenze; Schätzung darüber →
+  `BlockGasError` mit Klartext. Rebalancer `withOrWithoutClaim`: Passt der Multicall mit dem Abholen der
+  Pharaoh/Ramses-Rewards nicht in einen Block, geht er ohne (Warnung, Rewards bleiben an der alten Position).
+  `NODE_TROUBLE` und `isDefiniteRejection`: „invalid block height/number“ ist ein Knotenproblem (neuer Versuch, kein
+  Fehler); `Chain.baseFee()` nimmt dann `eth_gasPrice`. `describeError` hängt die Meldung der Node aus `error.message` an.
+- **Geprüft:** HyperEVM-Fork mit `anvil --gas-limit 3000000` und genau dieser Position (NFT per Impersonation in ein
+  Test-Wallet, Kurs aus dem Bereich geschoben, Rechner-Bot `DEX=ramses-v3`): Abziehen mit Limit 3.000.000, verbraucht
+  2.785.352, 84,8 RAM abgeholt und getauscht, neue Position angelegt (Skript nicht im Repo). Gemessen: in etwa jedem
+  fünften kleinen Block ist Platz für knapp 3 Mio. Gas. `npm test` 347 (neu: HyperEVM-Antworten in
+  `test/chain.test.ts`), `tsc`, App-Test, `assembleRelease`/`lintRelease` mit `-Xlint:all`: 0 Hinweise, signiert,
+  Zertifikat geprüft. Nicht am Gerät.
+- **Offen:** Positionen, deren Abziehen allein mehr als 3 Mio. Gas braucht, gehen nur über die großen Blöcke (HyperCore-
+  Aktion `evmUserModify` mit `usingBigBlocks: true`, signiert wie Hyperliquids L1-Aktionen; nicht eingebaut). Der
+  Browser der App signiert diese Aktion für ramses.xyz bisher nicht („Failed to switch block size“), ob wegen der
+  Signatur (EIP-712, chainId 1337) oder fehlender 0,1 HYPE auf HyperCore, ist ungeprüft.
+
 
 ### 1.26.1 (released 18.12.2026 früh, Branch `claude/optimistic-mayer-9eitxy`, versionCode 50)
 
@@ -85,7 +116,7 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   half), gescheitert an „Verkauf am Stopp“; behoben und ganz grün in 1.26.1 (siehe dort). Nicht am Gerät, nicht mit
   echtem Geld.
 - **Umgebung:** `env_013qUU7gmuiNfVY6Vp3pkHne`, ohne Setup-Skript (Werkzeuge von Hand nach `/opt/conan-tools`),
-  `api.hyperliquid.xyz` erlaubt.
+  `api.hyperliquid.xyz` erlaubt, seit 1.26.2 auch rpc.hyperliquid.xyz und rpc.hypurrscan.io.
 
 ### Als Nächstes (Reihenfolge)
 
@@ -616,7 +647,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün) ist das aktuelle Release; davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+**1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar) ist das aktuelle Release; davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

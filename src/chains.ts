@@ -24,6 +24,11 @@ export interface ChainInfo {
   maxGasGwei: number;
   /** Aero runs on the chain (default); false for chains of the other DEXes only. */
   aero?: boolean;
+  /**
+   * Most gas one transaction may ask for, where a block holds little: nodes refuse more ("exceeds block gas limit").
+   * Undefined: blocks hold far more than any transaction of the app needs.
+   */
+  txGasLimit?: number;
 }
 
 export const CHAINS: readonly ChainInfo[] = [
@@ -157,9 +162,12 @@ export const CHAINS: readonly ChainInfo[] = [
   },
   {
     // HyperEVM (Hyperliquid's EVM): Project X, HyperSwap V3 and Ramses V3; gas in HYPE (base fee 0.1 gwei on
-    // 17.12.2026, a HYPE was worth about 65 $). Its small blocks hold 3 million gas, enough for every transaction of
-    // the bot. rpc.hyperliquid.xyz limits the requests per minute; both RPCs allow state overrides (the quoter of
-    // Project X and HyperSwap is code of the app, src/swap-quoter.ts).
+    // 17.12.2026, a HYPE was worth about 65 $). Its small blocks (one a second) hold 3 million gas, and the nodes
+    // refuse a transaction asking for more unless its sender moved to the big blocks (30 million, one a minute). A
+    // Ramses position that has not been touched for a while needs nearly all of it to be withdrawn (2.9 million on
+    // 18.12.2026). rpc.hyperliquid.xyz limits the requests per minute and sometimes answers "invalid block height"
+    // for the block it has just named; both RPCs allow state overrides (the quoter of Project X and HyperSwap is code
+    // of the app, src/swap-quoter.ts).
     id: '999',
     name: 'HyperEVM',
     rpcUrl: 'https://rpc.hyperliquid.xyz/evm',
@@ -169,6 +177,7 @@ export const CHAINS: readonly ChainInfo[] = [
     lowBalance: '0.02',
     maxGasGwei: 20,
     aero: false,
+    txGasLimit: 3_000_000,
   },
   {
     // gas is paid in USDC; its base fee is not comparable with the gwei of the ETH chains

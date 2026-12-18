@@ -1,9 +1,10 @@
 {
-  "versionCode": 50,
-  "versionName": "1.26.1-web",
-  "sw": "50-420314dcfe7d",
+  "versionCode": 51,
+  "versionName": "1.26.2-web",
+  "sw": "51-318a971891fc",
   "notes": [
-    "Portfolio-Trader: die Karte zeigt Wert, Anteil in Coins und Ergebnis gleich nach einem Kauf (vorher erst nach bis zu 30 Minuten)",
-    "Texte des Portfolio-Traders für einen einzelnen Coin"
+    "HyperEVM: Positionen, die fast einen ganzen Block an Gas brauchen (ältere Ramses-Positionen), lassen sich wieder abziehen und auflösen; die App fragt nie mehr Gas an, als ein Block fasst",
+    "HyperEVM: „invalid block height“ der Node zählt nicht mehr als Fehler, der Bot fragt einfach neu",
+    "Fehlermeldungen nennen die Antwort der Node statt „could not coalesce error“"
   ]
 }
