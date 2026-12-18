@@ -67,7 +67,7 @@ final class BrowserPane {
                     "https://www.sushi.com", "https://quickswap.exchange", "https://app.camelot.exchange",
                     "https://www.phar.gg", "https://phar.gg", "https://www.ramses.xyz", "https://ramses.xyz", "https://blackhole.xyz", "https://www.blackhole.xyz",
                     "https://thena.fi", "https://www.thena.fi", "https://up33.io", "https://www.up33.io",
-                    "https://app.up33.io", "https://up33.xyz", "https://www.up33.xyz", "https://app.fluxion.network", "https://www.prjx.com", "https://prjx.com",
+                    "https://app.up33.io", "https://up33.xyz", "https://www.up33.xyz", "https://www.fables.fi", "https://app.fluxion.network", "https://www.prjx.com", "https://prjx.com",
                     "https://app.hyperswap.exchange", "https://www.orca.so", "https://orca.so",
                     "https://raydium.io", "https://jup.ag", "https://www.jup.ag", "https://defillama.com",
                     "https://swap.defillama.com")));
@@ -114,6 +114,7 @@ final class BrowserPane {
             {"Blackhole", "https://blackhole.xyz"},
             {"Thena", "https://thena.fi"},
             {"up.", "https://www.up33.io"},
+            {"Fables", "https://www.fables.fi"},
             {"Fluxion", "https://app.fluxion.network"},
             {"Project X (HyperEVM)", "https://www.prjx.com"},
             {"HyperSwap (HyperEVM)", "https://app.hyperswap.exchange"},
@@ -137,7 +138,7 @@ final class BrowserPane {
                 || host.equals("www.ramses.xyz") || host.equals("ramses.xyz")
                 || host.equals("blackhole.xyz") || host.equals("www.blackhole.xyz") || host.equals("thena.fi")
                 || host.equals("www.thena.fi") || host.equals("up33.io") || host.equals("www.up33.io")
-                || host.equals("app.up33.io") || host.equals("up33.xyz") || host.equals("www.up33.xyz")
+                || host.equals("app.up33.io") || host.equals("up33.xyz") || host.equals("www.up33.xyz") || host.equals("www.fables.fi")
                 || host.equals("app.fluxion.network") || host.equals("www.prjx.com") || host.equals("prjx.com")
                 || host.equals("app.hyperswap.exchange") || host.equals("www.orca.so") || host.equals("orca.so")
                 || host.equals("raydium.io") || host.equals("jup.ag") || host.equals("www.jup.ag")

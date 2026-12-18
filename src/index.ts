@@ -3,7 +3,7 @@ import { JsonRpcProvider, Wallet, getAddress } from 'ethers';
 import { Chain, describeError } from './chain.ts';
 import { chainInfo } from './chains.ts';
 import { ConfigError, readConfig } from './config.ts';
-import { dexContracts, dexInfo } from './dexes.ts';
+import { dexContracts, dexInfo, v4Dex } from './dexes.ts';
 import { fileDocument } from './files.ts';
 import { HyperBigBlocks } from './hypercore-blocks.ts';
 import { acquireLock } from './lock.ts';
@@ -46,10 +46,10 @@ async function main(): Promise<void> {
       cfg.swapRouter ||= own.swapRouter;
       cfg.quoter ||= own.quoter;
       cfg.stateView ||= own.stateView;
-    } else if (!cfg.positionManager || !cfg.swapRouter || !cfg.quoter || (cfg.dex === 'uniswap-v4' && !cfg.stateView)) {
+    } else if (!cfg.positionManager || !cfg.swapRouter || !cfg.quoter || (v4Dex(cfg.dex) && !cfg.stateView)) {
       throw new ConfigError(
         `${dexInfo(cfg.dex).name} kennt der Bot auf Chain ${network.chainId} nicht. Setze POSITION_MANAGER_ADRESSE, ROUTER_ADRESSE und QUOTER_ADRESSE` +
-          (cfg.dex === 'uniswap-v4' ? ' sowie STATEVIEW_ADRESSE.' : '.'),
+          (v4Dex(cfg.dex) ? ' sowie STATEVIEW_ADRESSE.' : '.'),
       );
     }
   }
@@ -69,7 +69,15 @@ async function main(): Promise<void> {
     });
   }
   if (!oneShot) acquireLock(`${cfg.stateFile}.lock`, 'Der Bot');
-  const bot = new Rebalancer(cfg, chain, new StateStore(fileDocument(cfg.stateFile), oneShot), out, account, { oneShot });
+  const bot = new Rebalancer(cfg, chain, new StateStore(fileDocument(cfg.stateFile), oneShot), out, account, {
+    oneShot,
+    // Fables: the proofs of the FABLES rewards (one file for all wallets)
+    fetchJson: async (url) => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      if (!response.ok) throw new Error(`${new URL(url).host} antwortet mit HTTP ${response.status}`);
+      return response.json();
+    },
+  });
 
   if (oneShot) {
     await bot.init();

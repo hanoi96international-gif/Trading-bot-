@@ -10,6 +10,13 @@ import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
 import { stakeData as chefStakeData } from '../masterchef.ts';
 import {
+  FABLES_HOOK_ABI,
+  FablesLedger,
+  depositCall as fablesDepositCall,
+  rangeIdOf,
+  stakeCall as fablesStakeCall,
+} from '../fables.ts';
+import {
   applySlippage,
   depositMinimums,
   estimateSwap,
@@ -291,6 +298,7 @@ export class Trader {
   private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
   /** Algebra farming per DEX and chain, connected once per provider (undefined: the DEX has none there). */
   private readonly farmings = new Map<string, { provider: unknown; farming: Promise<AlgebraFarming | undefined> }>();
+  private readonly fablesLedgers = new Map<string, { provider: unknown; ledger: FablesLedger }>();
 
   constructor(
     private readonly wallet: WalletHome,
@@ -781,8 +789,7 @@ export class Trader {
     const contracts = dexContractsOn(target.dex, target.chainId, this.contracts);
     if (!contracts.positionManager) throw new TradeError(`${dexInfo(target.dex).name} gibt es für den Bot auf ${chainLabel(target.chainId)} nicht.`);
     if (target.tokens.length !== 2) throw new TradeError('Die Token-Adressen des Pools sind nicht bekannt.');
-    const found = target.dex === 'uniswap-v4' ? await this.locateV4(target) : await this.locateV3(target, contracts.positionManager);
-    return found.pool;
+    return (await this.locate(target, contracts.positionManager)).pool;
   }
 
   /** Reads the pool of a finder entry and what the wallet holds of its tokens. */
@@ -793,7 +800,7 @@ export class Trader {
     if (!contracts.positionManager) throw new TradeError(`${dexInfo(dex).name} gibt es für den Bot auf ${chainLabel(chainId)} nicht.`);
     if (target.tokens.length !== 2) throw new TradeError('Die Token-Adressen des Pools sind nicht bekannt.');
     const provider = this.wallet.provider(chainId);
-    const found = dex === 'uniswap-v4' ? await this.locateV4(target) : await this.locateV3(target, contracts.positionManager);
+    const found = await this.locate(target, contracts.positionManager);
     const { address0, address1 } = found;
     const [token0, token1] = await Promise.all([this.tokenRef(chainId, address0), this.tokenRef(chainId, address1)]);
     const [raw0, raw1, native, weth, { maxFee }] = await Promise.all([
@@ -818,7 +825,13 @@ export class Trader {
         : ZeroAddress
       : adapter?.gauges
         ? await adapter.gaugeOf(found.pool, provider).catch(() => ZeroAddress)
-        : ZeroAddress;
+        : dex === 'fables'
+          ? // Fables: shares are staked in the pool's hook, once votes made the market's gauge earn
+            await this.fablesLedger(chainId)
+              .earning(found.pool)
+              .then((earning) => (earning ? found.v4Key!.hooks : ZeroAddress))
+              .catch(() => ZeroAddress)
+          : ZeroAddress;
     const { farm, feesToVoters } = farmingDex(dex) ? await this.farmOf(chainId, dex, found.pool) : { farm: undefined, feesToVoters: undefined };
     const sqrtPriceX96 = found.sqrtPriceX96;
     const sqrtP = sqrtPriceX96ToNumber(sqrtPriceX96);
@@ -953,6 +966,60 @@ export class Trader {
    * The Uniswap V4 pool of the pair without hook (the bot manages no pool with hook): the known key, else the fee
    * tier of the finder or the usual ones, the one with the most liquidity. Its native coin counts as WETH.
    */
+  private locate(target: PoolTarget, positionManager: string): Promise<LocatedPool> {
+    if (target.dex === 'fables') return this.locateFables(target);
+    return target.dex === 'uniswap-v4' ? this.locateV4(target) : this.locateV3(target, positionManager);
+  }
+
+  /** Fables' ledger of the chain (kept per provider). */
+  private fablesLedger(chainId: string): FablesLedger {
+    const provider = this.wallet.provider(chainId);
+    let entry = this.fablesLedgers.get(chainId);
+    if (!entry || entry.provider !== provider) {
+      entry = { provider, ledger: new FablesLedger(provider) };
+      this.fablesLedgers.set(chainId, entry);
+    }
+    return entry.ledger;
+  }
+
+  /**
+   * A Fables pool of the pair from Fables' registry (the one named, else the one with the most liquidity). Pools with
+   * native ETH are not for the bot yet: their hook takes ETH as value, the bot keeps WETH.
+   */
+  private async locateFables(target: PoolTarget): Promise<LocatedPool> {
+    const v4 = await this.v4(target.chainId);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`);
+    const ledger = this.fablesLedger(target.chainId);
+    const wanted = target.v4Key ? poolIdOf(target.v4Key) : target.address?.toLowerCase();
+    const listed = (await ledger.poolsFor(target.tokens[0]!, target.tokens[1]!, v4.weth)).filter((pool) => !wanted || pool.poolId === wanted);
+    const pools = await Promise.all(
+      listed.map(async ({ key, poolId }) => {
+        const [slot0, liquidity] = await Promise.all([v4.slot0(poolId), v4.stateView.getLiquidity(poolId) as Promise<bigint>]);
+        return slot0.sqrtPriceX96 === 0n ? undefined : { key, poolId, liquidity, slot0 };
+      }),
+    );
+    let found: NonNullable<(typeof pools)[number]> | undefined;
+    for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
+    if (!found) throw new TradeError('Diesen Pool gibt es bei Fables nicht (oder er ist nicht mehr aktiv).');
+    if (found.key.currency0 === ZeroAddress) {
+      throw new TradeError('Fables-Pools mit ETH nimmt der Bot noch nicht: Ihr Hook will ETH statt WETH. Pools mit zwei Token (z. B. USDG) gehen.');
+    }
+    const { key, poolId, slot0 } = found;
+    v4.rememberKey(key);
+    return {
+      pool: poolId,
+      key: key.fee,
+      v4Key: key,
+      tickSpacing: key.tickSpacing,
+      // the dynamic fee now (with Uniswap's protocol fee), not the marker of the key
+      fee: slot0.fee,
+      sqrtPriceX96: slot0.sqrtPriceX96,
+      tick: slot0.tick,
+      address0: getAddress(key.currency0),
+      address1: getAddress(key.currency1),
+    };
+  }
+
   private async locateV4(target: PoolTarget): Promise<LocatedPool> {
     const v4 = await this.v4(target.chainId);
     if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`);
@@ -1254,10 +1321,14 @@ export class Trader {
       ]);
       const amount0 = budget0 < balance0 ? budget0 : balance0;
       const amount1 = budget1 < balance1 ? budget1 : balance1;
-      const receipt = info.v4Key
-        ? await this.mintV4(plan, amount0, amount1, progress)
-        : await this.mintV3(plan, amount0, amount1, progress);
-      const ids = mintedPositions(receipt.logs, contracts.positionManager, me);
+      const receipt =
+        info.dex === 'fables'
+          ? await this.mintFables(plan, amount0, amount1, progress)
+          : info.v4Key
+            ? await this.mintV4(plan, amount0, amount1, progress)
+            : await this.mintV3(plan, amount0, amount1, progress);
+      // Fables: no NFT, the position is the wallet's shares of the range
+      const ids = info.dex === 'fables' ? fablesDeposited(receipt.logs, info, plan, me) : mintedPositions(receipt.logs, contracts.positionManager, me);
       if (!ids.length) throw new TradeError('Die neue Position ist in der Transaktion nicht zu finden. Suche sie im Reiter unter „Positionen der Wallet suchen“.');
       const tokenId = ids[0]!;
       let staked = false;
@@ -1270,6 +1341,18 @@ export class Trader {
         } catch (error) {
           // the position exists: the bot can farm it later (switch in the position card)
           progress(`Farmen hat nicht geklappt (${error instanceof Error ? error.message : String(error)}). Die Position ist angelegt, in die Farm geht sie später über die Positionskarte.`);
+        }
+      } else if (plan.stake && info.gauge && info.dex === 'fables') {
+        try {
+          // the shares stay in the wallet, staked in the hook (it pays FABLES instead of the fees)
+          progress('Staken …');
+          const ledger = this.fablesLedger(chainId);
+          const range = { key: info.v4Key!, hook: info.gauge, tickLower: plan.tickLower, tickUpper: plan.tickUpper };
+          const holding = await ledger.holding({ ...range, id: BigInt(tokenId), hook: info.gauge, poolId: info.pool }, me);
+          await this.send(chainId, info.gauge, fablesStakeCall(range, holding.shares - holding.staked, await ledger.legacy(info.gauge)));
+          staked = true;
+        } catch (error) {
+          progress(`Staken hat nicht geklappt (${error instanceof Error ? error.message : String(error)}). Die Position ist angelegt, staken geht später in der Positionskarte.`);
         }
       } else if (plan.stake && info.gauge && masterChefDex(info.dex)) {
         try {
@@ -1396,6 +1479,39 @@ export class Trader {
     }
     progress('Position anlegen …');
     return this.sendForReceipt(chainId, contracts.positionManager, data);
+  }
+
+  /**
+   * Deposit at Fables: the hook takes the tokens (approved to it, the amounts at most) for shares of the range, the
+   * liquidity the amounts pay for within a small price band.
+   */
+  private async mintFables(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress) {
+    const { info } = plan;
+    const chainId = info.chainId;
+    const key = info.v4Key!;
+    const me = this.wallet.requireEngine().address;
+    const v4 = await this.v4(chainId);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+    await this.approve(chainId, info.token0, key.hooks, amount0, progress);
+    await this.approve(chainId, info.token1, key.hooks, amount1, progress);
+    const { sqrtPriceX96 } = await v4.slot0(info.pool);
+    const liquidity = liquidityWithinBand(
+      sqrtPriceX96,
+      sqrtPriceX96AtTick(plan.tickLower),
+      sqrtPriceX96AtTick(plan.tickUpper),
+      amount0,
+      amount1,
+      Math.min(plan.slippagePercent, DEPOSIT_PRICE_TOLERANCE_PERCENT),
+    );
+    if (liquidity === 0n) throw new TradeError('Die Beträge reichen für diese Range nicht.');
+    const data = fablesDepositCall({ key, hook: key.hooks, tickLower: plan.tickLower, tickUpper: plan.tickUpper }, liquidity, amount0, amount1, await this.deadline(chainId));
+    try {
+      await this.wallet.provider(chainId).call({ to: key.hooks, data, from: me });
+    } catch (error) {
+      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
+    }
+    progress('Position anlegen …');
+    return this.sendForReceipt(chainId, key.hooks, data);
   }
 
   /** Uniswap V4 of the chain (contracts checked once per provider), or undefined. */
@@ -1559,7 +1675,33 @@ export class Trader {
 
 /** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
 /** What the new position earns: in the gauge or farm, or not staked. */
+/**
+ * The range a Fables deposit gave the wallet shares of: its hook's Deposited event for this wallet, checked against
+ * the range the plan asked for (the id is the hash of pool and ticks).
+ */
+function fablesDeposited(logs: readonly { address: string; topics: readonly string[]; data: string }[], info: PoolInfo, plan: CreatePlan, me: string): string[] {
+  const wanted = rangeIdOf(info.pool, plan.tickLower, plan.tickUpper);
+  for (const log of logs) {
+    if (getAddress(log.address) !== getAddress(info.v4Key!.hooks)) continue;
+    const parsed = (() => {
+      try {
+        return FABLES_HOOK_ABI.parseLog({ topics: [...log.topics], data: log.data });
+      } catch {
+        return null;
+      }
+    })();
+    if (parsed?.name === 'Deposited' && getAddress(parsed.args.owner as string) === getAddress(me) && (parsed.args.rangeId as bigint) === wanted) {
+      return [wanted.toString()];
+    }
+  }
+  return [];
+}
+
 function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): string {
+  if (info.dex === 'fables') {
+    if (stake) return 'Danach staken: verdient FABLES statt Handelsgebühren (die Anteile bleiben in deinem Wallet, abziehen geht jederzeit)';
+    return info.gauge ? 'Nicht staken: verdient Handelsgebühren' : 'Der Markt verdient gerade keine FABLES (keine Stimmen): verdient Handelsgebühren';
+  }
   if (positionReward && !info.gauge && !info.farm) return `Verdient Handelsgebühren und ${positionReward}-Rewards (ohne Staken; der Bot holt sie beim Rebalance ab)`;
   if (masterChefDex(info.dex)) {
     const reward = dexInfo(info.dex).farming ?? 'CAKE';
@@ -1578,7 +1720,8 @@ function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): str
 }
 
 export function keyLabel(dex: DexId, key: number): string {
-  if (onePoolPerPair(dex)) return 'dyn. Gebühr';
+  // Fables: every pool has a dynamic fee (the key holds V4's marker 0x800000)
+  if (onePoolPerPair(dex) || dex === 'fables') return 'dyn. Gebühr';
   return keyedByTickSpacing(dex) ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
 }
 

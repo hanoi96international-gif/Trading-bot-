@@ -45,6 +45,65 @@ behalten). Danach prüfen, dass `rangeAprBox`, `farmsCard` und `enrich` mit `far
 kommen aus DefiLlama, nicht aus der Chain-Quelle), dann alle Tests, Release **1.34.0**. Danach die nächste Farm (Nest
 CL, siehe Reihenfolge unter 1.31.0).
 
+### WIP Fables (Stand des Branches `claude/wizardly-maxwell-lyk1it` vor dem Merge; dort als 1.33.0 geplant, jetzt 1.34.0)
+
+Auftrag (mit Keystore): „Weiter / Alles der Reihe nach abarbeiten“, also die Farmen aus `notes/farming-analyse.md`
+einzeln, jede mit eigenem Release, zuerst **Fables** (Robinhood Chain). Danach „Alles sichern und Übergabe
+aktualisieren“ (dieser Stand). Fakten zu Fables (Adressen, Ablauf, Quellen) stehen in `notes/farming-analyse.md`
+unter „Befunde an der Chain“ und im Kopf von `src/fables.ts`.
+
+**Gebaut** (Commit 21e540e und folgende):
+- `src/fables.ts`: Hook-Liste (9 alte mit `stake` aus 4 Argumenten, 4 neue mit 5), `rangeIdOf`, `positionLabel`
+  (Range-Nummern haben bis 78 Stellen; Anzeige „#956193…77f9“), Calldata (deposit, withdraw, claimFees, stake,
+  unstake, Stream-Claim), `FablesLedger` (Range über `rangeKey` der Hooks, Anteile, gestaked, Gebühren, Claim-Gebühr,
+  `earning` über das Ballot-Gate, Registry 10 min), `FablesStream` (Beweis-Datei von S3, ein Abruf für alle Positionen
+  je `fetchJson`, Wurzel muss unter den letzten 3 am Stream sein).
+- DEX `fables` in `dexes.ts` (`ledgerDex`, `v4Dex`, Verträge von Uniswap V4 auf 4663, `gaugeReward` FABLES),
+  `FABLES_ADAPTER` = Uniswap-V4-Adapter. Rebalancer: Zweige für Abziehen (entstakt selbst), Gebühren abholen,
+  Einzahlen über den Hook (Freigabe an den Hook), Staken, FABLES abholen und tauschen (ohne Beweise: Protokoll „bleiben
+  auf fables.fi abholbar“), Erhöhen/Verringern/Abholen. Positionsnummer ist die Range-Id (Rechner-Bot: `POSITION_ID`
+  dezimal oder 0x-hex).
+- **Uniswap V4 allgemein:** dynamische Gebühr eines Hooks (StateView meldet 0) aus einem dritten, kleinen Kurs
+  (`impliedFeePips`); vorher stimmte das Verhältnis beim Tausch nicht (Rest 3,3 % statt ≈ 1,65 %).
+- Engine: Positionssuche über den Indexer von fables.fi (nur wenn die Wallet auf 4663 schon Transaktionen hat, jede
+  Range an der Chain geprüft); nur Android und Rechner-Bot (`EngineOptions.apiRequest`), nicht die Web-App (kein CORS).
+  `Http.java` erlaubt fables-proofs.s3.amazonaws.com und www.fables.fi.
+- Trader („Position anlegen“): Pool aus der Registry, ETH-Pools abgelehnt, Einzahlen und Staken; Id aus dem
+  `Deposited`-Event.
+- Pool-Finder: DefiLlama-Projekt `fables`, APR je Range = `apyReward` für jede Breite (`fablesGauge`, `flatApr`),
+  Hinweis auf Fee Credits; „Zum Pool“ → `www.fables.fi/deposit/<poolId>`. DEX-Karte, Browser mit Wallet für
+  www.fables.fi (BrowserPane-Menü), README-Abschnitt „Fables auf der Robinhood Chain“.
+- Fix: Prüfsumme der FABLES-Adresse in `dexes.ts` (getAddress warf), neuer Test „every address of dexes.ts is a valid
+  address“.
+
+**Geprüft:** `tsc`, `npm test` 417 (neu `test/fables.test.ts` mit 9 Tests und Fixture `fables-stream.json`,
+`impliedFeePips`, Adressen). **Fork-Test** `npm run e2e:fables-fork` (Port 8559, Robinhood-Fork über
+rpc.mainnet.chain.robinhood.com, Token vom PoolManager per Impersonation) **ganz grün** (etwa 5 min):
+(1) USDG/cbBTC, neuer Hook: Trader legt 300 USDG ±3 % an und staket (Rest ≈ 5 USDG, wie bei Uniswap V4 durch das
+Band von ±0,05 %), Rechner-Bot rebalanced mit Tausch, Nachlegen und Staken (Rest 0,05 USDG), Beobachten-Lauf;
+(2) USDG/GLD, alter Hook: ungestaked angelegt, Compound der Gebühren (claimFees, Anteile +0,06 %), Rebalance mit
+Staken; (2b) im Prozess: Abholen ohne Erträge (gestaked und ohne FABLES im Stream: Meldung „keine offenen Erträge“),
+Verringern um 50 % (Rest bleibt gestaked), Erhöhen mit 100 USDG (Tausch, Einzahlen, Nachlegen, wieder gestaked);
+(3) FABLES-Claim einer echten Wallet aus der Beweis-Datei (1508 Wallets), Betrag wie von der App gerechnet.
+Im Test korrigiert: Der Wal braucht 400 GLD, und der Rest nach einem Rebalance zählt den Rest des Compounds davor mit
+(der Bot führt ihn als eigenen Rest weiter).
+
+**Offen, der Reihe nach:**
+1. ~~Fork-Test~~ (grün; Aufruf: `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=/opt/conan-tools/tools:$PATH
+   npm run e2e:fables-fork`).
+2. README „Für Entwickler“ (Fables-Aufbau, Fork-Test), `npm run test:app` (eine DEX-Kachel und eine Browser-Seite mehr:
+   Zählungen im App-Test anpassen), `npm run test:web`, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`,
+   Release 1.33.0 (versionCode 60) mit Zertifikatsprüfung, vorher `git fetch origin main` und `git branch -r`.
+3. Grenzen (in README und Antwort nennen): Pools mit nativem ETH nicht; FABLES gelten je Wallet für alle
+   Fables-Positionen (dieselbe offene Summe kann an mehreren Karten stehen); Web-App ohne FABLES-Claim und ohne Suche;
+   der Endpunkt der echten APR (`/api/staked-apr`) ist nicht eingebaut.
+4. Danach die nächste Farm: Nest CL (HyperEVM), siehe Reihenfolge unter 1.31.0.
+
+**Umgebung:** Setup-Skript lief (`/opt/conan-tools`); `npm ci`, `android/local.properties` und `e2e/vorbereiten.sh`
+von Hand. Erlaubt u. a. www.fables.fi, api.openchain.xyz, rpc.mainnet.chain.robinhood.com; **nicht** fables.fi (ohne
+www) und icons.llamao.fi (Fables-Logo fällt auf Buchstaben zurück). Keystore im Scratchpad dieser Session (`keys/`),
+in einer neuen Session weg.
+
 ### 1.33.0 (released 18.12.2026 nachts, Branch `claude/funny-cerf-k015h3`, versionCode 60): PancakeSwap so ausführlich wie Aero
 
 Auftrag (mit Keystore): „Weiter mit Übergabe und alles der Reihe nach abarbeiten“, also Punkt 3 des Abschnitts unten

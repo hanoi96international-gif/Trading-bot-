@@ -5,6 +5,7 @@ import {
   type TransactionReceipt,
   type TransactionRequest,
   ZeroAddress,
+  ZeroHash,
   formatEther,
   formatUnits,
   getAddress,
@@ -107,6 +108,23 @@ import {
   swapData as v4SwapData,
   withdrawData,
 } from './uniswap-v4.ts';
+import {
+  FABLES_HOOK_ABI,
+  FABLES_STREAM,
+  FablesLedger,
+  FablesStream,
+  type FablesRange,
+  type FetchJson,
+  type StreamOwed,
+  claimFeesCall as fablesClaimFeesCall,
+  fablesPendingFees,
+  depositCall as fablesDepositCall,
+  shortRangeId,
+  stakeCall as fablesStakeCall,
+  streamClaimCall,
+  unstakeCall as fablesUnstakeCall,
+  withdrawCall as fablesWithdrawCall,
+} from './fables.ts';
 
 /** A fee APR still being measured: the first reading looks back at the pool's fee growth of the past (src/apr.ts). */
 const FEE_APR_PENDING =
@@ -243,6 +261,11 @@ export interface RebalancerOptions {
   oneShot?: boolean;
   /** Where the user changes settings (command line or app); only changes the wording of hints. */
   ui?: 'cli' | 'app';
+  /**
+   * Fables: GET of a JSON file (the proofs of the emission stream, the same file for every wallet). Without it the bot
+   * cannot claim FABLES (they stay claimable on fables.fi).
+   */
+  fetchJson?: FetchJson;
 }
 
 /** A range with its bounds as human prices (token1 per token0). */
@@ -510,6 +533,12 @@ export class Rebalancer {
   private readonly dex: DexAdapter;
   /** Uniswap V4: its contracts and calls (positions, pools and swaps work differently from the V3-style DEXes). */
   private readonly v4?: UniswapV4;
+  /**
+   * Fables: the ledgers of its hooks (a position is a range of a pool, its id the range id; pools, quotes and swaps go
+   * through `v4`) and the emission stream (FABLES for the whole wallet, claimed with a proof of fables.fi's file).
+   */
+  private readonly fables?: FablesLedger;
+  private readonly fablesStream?: FablesStream;
   private readonly tokens = new Map<string, TokenInfo>();
   private readonly pendingTokens = new Map<string, Promise<TokenInfo>>();
   private readonly pools = new Map<string, PoolMeta>();
@@ -579,11 +608,15 @@ export class Rebalancer {
       adapter.positionRewards && !(cfg.rewardToken ?? dexContracts(adapter.id, chain.chainId.toString())?.rewardToken)
         ? { ...adapter, positionRewards: undefined }
         : adapter;
-    if (cfg.dex === 'uniswap-v4') {
+    if (cfg.dex === 'uniswap-v4' || cfg.dex === 'fables') {
       this.v4 = new UniswapV4(
         { positionManager: cfg.positionManager, stateView: cfg.stateView ?? '', quoter: cfg.quoter, swapRouter: cfg.swapRouter },
         chain.provider,
       );
+    }
+    if (cfg.dex === 'fables') {
+      this.fables = new FablesLedger(chain.provider);
+      if (options.fetchJson) this.fablesStream = new FablesStream(chain.provider, options.fetchJson);
     }
     this.npm = new Contract(cfg.positionManager, this.dex.positionManagerAbi, chain.provider);
     this.router = new Contract(cfg.swapRouter, this.dex.routerAbi, chain.provider);
@@ -734,7 +767,7 @@ export class Rebalancer {
     if (configured && configured !== this.state.configuredPositionId) {
       if (this.state.rebalance) {
         throw new ConfigError(
-          `In ${this.cfg.stateFile} ist noch ein Rebalance von Position #${this.state.rebalance.oldTokenId} offen. ` +
+          `In ${this.cfg.stateFile} ist noch ein Rebalance von Position #${this.idText(this.state.rebalance.oldTokenId)} offen. ` +
             `Setze POSITION_ID wieder auf ${this.state.configuredPositionId ?? '(leer)'} und lass ihn fertig laufen.`,
         );
       }
@@ -745,7 +778,7 @@ export class Rebalancer {
     if (!this.state.tokenId) {
       const found = await this.findPosition();
       this.state.tokenId = found.toString();
-      this.out.log(`Position #${found} automatisch gefunden.`);
+      this.out.log(`Position #${this.idText(found)} automatisch gefunden.`);
     }
     let position: PositionData;
     try {
@@ -786,8 +819,15 @@ export class Rebalancer {
         (this.cfg.testMode ? `${this.hints.observeMode}: es werden keine Transaktionen gesendet` : 'LIVE: der Bot handelt selbst'),
     );
     this.out.log(
-      `Position #${position.tokenId}: ${meta.token0.symbol}/${meta.token1.symbol}, ` +
-        (this.dex.gauges
+      `Position #${this.idText(position.tokenId)}: ${meta.token0.symbol}/${meta.token1.symbol}, ` +
+        (this.fables
+          ? `Fables, dynamische Gebühr, Tick-Spacing ${meta.tickSpacing}, ` +
+            (position.staked
+              ? 'gestaked (verdient FABLES statt Handelsgebühren)'
+              : position.gauge !== ZeroAddress
+                ? 'nicht gestaked (verdient Handelsgebühren)'
+                : 'das Gauge des Pools verdient gerade nichts')
+          : this.dex.gauges
           ? `Tick-Spacing ${meta.tickSpacing}, ${position.staked ? 'im Gauge gestaked' : 'nicht gestaked'}`
           : this.dex.dynamicFee
             ? `dynamische Gebühr (gerade ${formatNumber(pool.fee / 10_000)} %), Tick-Spacing ${meta.tickSpacing}` +
@@ -808,7 +848,7 @@ export class Rebalancer {
                 : '')),
     );
     this.out.log(this.describeRange(meta, pool, position.tickLower, position.tickUpper));
-    if (meta.v4 && BigInt(meta.v4.hooks) !== 0n) {
+    if (meta.v4 && BigInt(meta.v4.hooks) !== 0n && !this.fables) {
       this.out.log(
         `Der Pool hat einen Hook (${meta.v4.hooks}) ohne Rechte an den Beträgen: er kann Ein- und Auszahlungen oder Tausche ` +
           'nur ablehnen, nicht verändern. Gebühr, Preis und Mindestbeträge prüft der Bot wie immer.',
@@ -853,7 +893,7 @@ export class Rebalancer {
       // what the user (or a protection bot) asked for runs in the observe mode as well
       if (this.cfg.testMode && !this.userOperation(this.state.rebalance)) {
         this.heartbeat(
-          `Ein ${this.operationName(this.state.rebalance)} von Position #${this.state.rebalance.oldTokenId} ist offen ` +
+          `Ein ${this.operationName(this.state.rebalance)} von Position #${this.idText(this.state.rebalance.oldTokenId)} ist offen ` +
             `(Schritt: ${this.stepName(this.state.rebalance.step)}). ${this.hints.openInObserveMode}`,
         );
         return;
@@ -866,27 +906,27 @@ export class Rebalancer {
     const manual = this.manualRequested;
     if (!position.mine) {
       // sent to another wallet (and maybe staked there): nothing here is the bot's to move any more
-      this.dropRequests(`Position #${position.tokenId} gehört nicht mehr zu diesem Wallet`);
+      this.dropRequests(`Position #${this.idText(position.tokenId)} gehört nicht mehr zu diesem Wallet`);
       this.manualRequested = false;
       this.compoundRequested = false;
       this.stakeRequested = undefined;
       this.exitRequested = undefined;
       this.throttledLog(
-        `Position #${position.tokenId} gehört nicht mehr zur Wallet ${this.account}. ${this.hints.otherPosition}`,
+        `Position #${this.idText(position.tokenId)} gehört nicht mehr zur Wallet ${this.account}. ${this.hints.otherPosition}`,
         'not-in-wallet',
       );
       return;
     }
     if (position.liquidity === 0n) {
-      this.dropRequests(`Position #${position.tokenId} hat keine Liquidität mehr`);
+      this.dropRequests(`Position #${this.idText(position.tokenId)} hat keine Liquidität mehr`);
       this.manualRequested = false;
       this.compoundRequested = false;
       this.stakeRequested = undefined;
       this.exitRequested = undefined;
       this.heartbeat(
         this.state.exited
-          ? `Position #${position.tokenId} ist aufgelöst, die Tokens liegen im Wallet.`
-          : `Position #${position.tokenId} hat keine Liquidität mehr. ${this.hints.otherPosition}`,
+          ? `Position #${this.idText(position.tokenId)} ist aufgelöst, die Tokens liegen im Wallet.`
+          : `Position #${this.idText(position.tokenId)} hat keine Liquidität mehr. ${this.hints.otherPosition}`,
       );
       return;
     }
@@ -918,7 +958,7 @@ export class Rebalancer {
       this.previewShown = false;
       this.limitNotified = false;
       this.save();
-      await this.out.notify(`Position #${position.tokenId} ist wieder im Bereich, kein Rebalance nötig.`);
+      await this.out.notify(`Position #${this.idText(position.tokenId)} ist wieder im Bereich, kein Rebalance nötig.`);
     }
     if (inRange && !manual) {
       if (await this.compoundDue(position, meta)) {
@@ -934,7 +974,7 @@ export class Rebalancer {
       this.state.outOfRangeSince = now;
       this.save();
       await this.out.notify(
-        `⚠️ Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) ist aus dem Bereich. ` +
+        `⚠️ Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) ist aus dem Bereich. ` +
           this.describeRange(meta, pool, position.tickLower, position.tickUpper),
       );
     }
@@ -1035,7 +1075,8 @@ export class Rebalancer {
       pool: position.pool,
       gauge: position.gauge,
       stakeAfter,
-      step: position.staked ? 'unstake' : 'withdraw',
+      // Fables: the unstake step claims the wallet's FABLES first (a withdraw unstakes the shares itself)
+      step: position.staked || this.fables ? 'unstake' : 'withdraw',
       budget0: '0',
       budget1: '0',
       manual: manual || undefined,
@@ -1045,7 +1086,7 @@ export class Rebalancer {
     this.noAnswer = 0;
     this.save();
     await this.out.notify(
-      `🔄 Starte ${manual ? 'manuellen ' : ''}Rebalance von Position #${position.tokenId} ` +
+      `🔄 Starte ${manual ? 'manuellen ' : ''}Rebalance von Position #${this.idText(position.tokenId)} ` +
         `(${meta.token0.symbol}/${meta.token1.symbol}). Neue Range: ${this.describeRangeSetting()}.`,
     );
     await this.runRebalance();
@@ -1360,8 +1401,8 @@ export class Rebalancer {
     const nothing =
       !leftovers &&
       (position.staked
-        ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0 || (this.farms && (view.fees0 > 0 || view.fees1 > 0)))
-        : !(view.fees0 > 0 || view.fees1 > 0 || (this.dex.positionRewards !== undefined && (view.rewards ?? 0) > 0)));
+        ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0 || ((this.farms || this.fables) && (view.fees0 > 0 || view.fees1 > 0)))
+        : !(view.fees0 > 0 || view.fees1 > 0 || ((this.dex.positionRewards !== undefined || this.fables) && (view.rewards ?? 0) > 0)));
     if (nothing) {
       this.compoundRequested = false;
       this.state.lastCompoundAt = now;
@@ -1432,11 +1473,11 @@ export class Rebalancer {
       const usd = reward ? await oracle.usd(getAddress(reward)).catch(() => undefined) : undefined;
       if (usd === undefined) return undefined;
       value += (view.rewards ?? 0) * usd;
-      // a farmed position keeps earning fees where the pool leaves some to the LPs
-      if (this.farms) value += view.fees0 * usd0 + view.fees1 * usd1;
+      // a farmed position keeps earning fees where the pool leaves some to the LPs (Fables: booked before the stake)
+      if (this.farms || this.fables) value += view.fees0 * usd0 + view.fees1 * usd1;
     } else {
       value += view.fees0 * usd0 + view.fees1 * usd1;
-      if (this.dex.positionRewards && (view.rewards ?? 0) > 0) {
+      if ((this.dex.positionRewards || this.fables) && (view.rewards ?? 0) > 0) {
         const reward = this.rewardTokenAddress();
         const usd = reward ? await oracle.usd(getAddress(reward)).catch(() => undefined) : undefined;
         if (usd === undefined) return undefined;
@@ -1455,9 +1496,9 @@ export class Rebalancer {
     const fees = `Gebühren ${formatTokens(view.fees0)} ${meta.token0.symbol} und ${formatTokens(view.fees1)} ${meta.token1.symbol}`;
     const earned = position.staked
       ? `${formatTokens(view.rewards ?? 0)} ${view.rewardSymbol ?? this.rewardSymbol()}-Rewards` +
-        (this.farms && (view.fees0 > 0 || view.fees1 > 0) ? `, ${fees}` : '')
-      : this.dex.positionRewards && (view.rewards ?? 0) > 0
-        ? `${fees}, ${formatTokens(view.rewards!)} ${view.rewardSymbol ?? this.dex.positionRewards.symbol}-Rewards`
+        ((this.farms || this.fables) && (view.fees0 > 0 || view.fees1 > 0) ? `, ${fees}` : '')
+      : (this.dex.positionRewards || this.fables) && (view.rewards ?? 0) > 0
+        ? `${fees}, ${formatTokens(view.rewards!)} ${view.rewardSymbol ?? this.rewardSymbol()}-Rewards`
         : fees;
     const left0 = BigInt(this.state.leftover0);
     const left1 = BigInt(this.state.leftover1);
@@ -1470,7 +1511,7 @@ export class Rebalancer {
       if (this.compoundPreviewShown && !manual) return;
       this.compoundPreviewShown = true;
       await this.out.notify(
-        `${this.hints.observeMode}: Compound für Position #${position.tokenId} wäre fällig (${what}). ` +
+        `${this.hints.observeMode}: Compound für Position #${this.idText(position.tokenId)} wäre fällig (${what}). ` +
           `Ein echter Lauf würde sie wieder in die Position einzahlen. ${this.hints.goLive}`,
       );
       return;
@@ -1483,7 +1524,7 @@ export class Rebalancer {
     this.compoundRequested = false;
     this.compoundPreviewShown = false;
     await this.out.notify(
-      `🔁 Compound von Position #${position.tokenId}: ${what} werden wieder eingezahlt ` +
+      `🔁 Compound von Position #${this.idText(position.tokenId)}: ${what} werden wieder eingezahlt ` +
         `(${this.describeRange(meta, pool, position.tickLower, position.tickUpper)}).`,
     );
     await this.runRebalance();
@@ -1506,7 +1547,7 @@ export class Rebalancer {
       pool: position.pool,
       gauge: position.gauge,
       stakeAfter,
-      step: position.staked ? 'unstake' : 'collect',
+      step: position.staked || this.fables ? 'unstake' : 'collect',
       // leftovers of earlier rebalances go into the position as well (an increase adds tokens of the wallet)
       budget0: min(BigInt(this.state.leftover0) + added0, balance0).toString(),
       budget1: min(BigInt(this.state.leftover1) + added1, balance1).toString(),
@@ -1532,16 +1573,16 @@ export class Rebalancer {
       this.stakeRequested = undefined;
       this.out.warn(
         this.farms
-          ? `Der Pool ${meta.token0.symbol}/${meta.token1.symbol} hat gerade keine Farm: Position #${position.tokenId} ` +
+          ? `Der Pool ${meta.token0.symbol}/${meta.token1.symbol} hat gerade keine Farm: Position #${this.idText(position.tokenId)} ` +
               'kann nicht gestaked werden.'
-          : `Für den Pool ${meta.token0.symbol}/${meta.token1.symbol} gibt es kein Gauge: Position #${position.tokenId} ` +
+          : `Für den Pool ${meta.token0.symbol}/${meta.token1.symbol} gibt es kein Gauge: Position #${this.idText(position.tokenId)} ` +
               'kann nicht gestaked werden und verdient Handelsgebühren.',
       );
       return;
     }
     if (position.staked === stake) {
       this.stakeRequested = undefined;
-      this.out.log(`Position #${position.tokenId} ist schon ${stake ? 'gestaked' : 'entstaked'}.`);
+      this.out.log(`Position #${this.idText(position.tokenId)} ist schon ${stake ? 'gestaked' : 'entstaked'}.`);
       return;
     }
     const what = this.chef
@@ -1557,7 +1598,7 @@ export class Rebalancer {
         : `entstaken: sie verdient dann Handelsgebühren statt ${reward}-Rewards`;
     if (this.cfg.testMode) {
       this.stakeRequested = undefined;
-      await this.out.notify(`${this.hints.observeMode}: Position #${position.tokenId} würde ich jetzt ${what}. ${this.hints.goLive}`);
+      await this.out.notify(`${this.hints.observeMode}: Position #${this.idText(position.tokenId)} würde ich jetzt ${what}. ${this.hints.goLive}`);
       return;
     }
     if (position.staked) {
@@ -1574,7 +1615,7 @@ export class Rebalancer {
     this.stakeRequested = undefined;
     this.compoundRequested = false;
     await this.out.notify(
-      `🔀 Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) ${stake ? 'staken' : 'entstaken'}: ` +
+      `🔀 Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) ${stake ? 'staken' : 'entstaken'}: ` +
         `${stake ? `verdient danach ${reward}-Rewards` : this.farming ? 'verdient danach keine Rewards' : 'verdient danach Handelsgebühren'}. Offene ` +
         `${position.staked ? `${reward}-Rewards` : 'Gebühren'} und der Rest im Wallet werden dabei wieder eingezahlt ` +
         `(${this.describeRange(meta, pool, position.tickLower, position.tickUpper)}).`,
@@ -1613,7 +1654,8 @@ export class Rebalancer {
       pool: position.pool,
       gauge: position.gauge,
       stakeAfter: false,
-      step: position.staked ? 'unstake' : 'withdraw',
+      // Fables: the unstake step claims the wallet's FABLES first (a withdraw unstakes the shares itself)
+      step: position.staked || this.fables ? 'unstake' : 'withdraw',
       budget0: '0',
       budget1: '0',
       tickLower: position.tickLower,
@@ -1625,7 +1667,7 @@ export class Rebalancer {
     this.save();
     const other = target && (target === meta.token0 ? meta.token1 : meta.token0);
     await this.out.notify(
-      `🚪 Löse Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) auf` +
+      `🚪 Löse Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) auf` +
         (request.reason ? ` (${request.reason})` : '') +
         `: ${position.staked ? (this.farms ? 'aus der Farm, ' : 'aus dem Gauge, ') : ''}Liquidität und Erträge abziehen` +
         (other
@@ -1657,7 +1699,7 @@ export class Rebalancer {
     const timing = await this.stakeTiming(window, Date.now()).catch(() => undefined);
     const until = timing?.leftSeconds === undefined ? `Block ${window.endBlock}` : `ca. ${clockTime(Date.now() + timing.leftSeconds * 1000)}`;
     this.requestNote = `wartet auf das Ende der Mindest-Stakezeit (bis ${until}), sonst verfallen die ${reward}-Rewards`;
-    this.throttledLog(`${what} von Position #${position.tokenId} ${this.requestNote}.`, `request-wait-${what}`);
+    this.throttledLog(`${what} von Position #${this.idText(position.tokenId)} ${this.requestNote}.`, `request-wait-${what}`);
     return true;
   }
 
@@ -1690,7 +1732,7 @@ export class Rebalancer {
     const inRange = isInRange(pool.tick, position.tickLower, position.tickUpper);
     const parts = [add0 > 0n ? this.fmt(add0, meta.token0) : undefined, add1 > 0n ? this.fmt(add1, meta.token1) : undefined].filter(Boolean);
     await this.out.notify(
-      `➕ Erhöhe Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}): ${parts.join(' und ')} ` +
+      `➕ Erhöhe Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol}): ${parts.join(' und ')} ` +
         (inRange
           ? 'werden passend getauscht und eingezahlt, '
           : 'gehen hinein, soweit sie passen (der Preis ist außerhalb der Range, der Rest bleibt für den nächsten Rebalance), ') +
@@ -1716,7 +1758,8 @@ export class Rebalancer {
     this.stakeRequested = undefined;
     // an Aero gauge cannot take liquidity out of a staked position: out of it and back in. A farmed position stays in
     // its farm (the farming center follows a change of the liquidity; the MasterChef decreases it itself).
-    const viaGauge = position.staked && !this.farms;
+    // Fables: the hook takes the shares out itself (unstaked ones first), the rest stays staked
+    const viaGauge = position.staked && !this.farms && !this.fables;
     const share = Math.min(99, Math.max(1, Math.round(request.share)));
     this.state.rebalance = {
       kind: 'decrease',
@@ -1741,7 +1784,7 @@ export class Rebalancer {
     this.save();
     const other = target && (target === meta.token0 ? meta.token1 : meta.token0);
     await this.out.notify(
-      `➖ Verringere Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) um ${share} %: ` +
+      `➖ Verringere Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) um ${share} %: ` +
         `${viaGauge ? 'aus dem Gauge, ' : ''}${share} % der Liquidität und alle offenen Gebühren abziehen` +
         (other
           ? `, dann ${other.symbol} in ${target!.symbol} tauschen`
@@ -1770,10 +1813,11 @@ export class Rebalancer {
     const reward = view.rewardSymbol ?? this.rewardSymbol();
     const rewards = view.rewards ?? 0;
     // in an Aero gauge only the gauge pays (the fees of a staked position go to the voters); farms keep the fees
-    const inGauge = position.staked && !this.farms;
+    // Fables: fees booked for unstaked shares (or from before the stake) are the wallet's
+    const inGauge = position.staked && !this.farms && !this.fables;
     const fees = !inGauge && (view.fees0 > 0 || view.fees1 > 0);
     if (!(rewards > 0) && !fees) {
-      this.out.warn(`Position #${position.tokenId} hat gerade keine offenen Erträge zum Abholen.`);
+      this.out.warn(`Position #${this.idText(position.tokenId)} hat gerade keine offenen Erträge zum Abholen.`);
       return;
     }
     this.manualRequested = false;
@@ -1803,7 +1847,7 @@ export class Rebalancer {
       fees ? `Gebühren ${formatTokens(view.fees0)} ${meta.token0.symbol} und ${formatTokens(view.fees1)} ${meta.token1.symbol}` : undefined,
     ].filter(Boolean);
     await this.out.notify(
-      `💰 Hole die Erträge von Position #${position.tokenId} (${meta.token0.symbol}/${meta.token1.symbol}) ab: ${what.join(', ')}` +
+      `💰 Hole die Erträge von Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) ab: ${what.join(', ')}` +
         (request.zapTo ? ', danach in den gewählten Token tauschen.' : '; sie gehen so in dein Wallet.') +
         (position.staked ? ` Die Position bleibt ${this.farms ? 'in der Farm' : 'gestaked'}.` : ''),
     );
@@ -1816,6 +1860,10 @@ export class Rebalancer {
    * manager the fees (and Pharaoh's rewards). The farm goes first, then the fees, each in its own transaction.
    */
   private async stepClaim(rb: RebalanceState): Promise<void> {
+    if (this.fables) {
+      await this.claimFables(rb);
+      return;
+    }
     const tokenId = BigInt(rb.oldTokenId);
     const holder = await this.holderOf(tokenId);
     if (!this.farming && rb.gauge !== ZeroAddress && holder === rb.gauge) {
@@ -1934,8 +1982,8 @@ export class Rebalancer {
     const paid = parts.length ? `In dein Wallet: ${parts.join(', ')}.` : 'Es kam nichts heraus.';
     await this.out.notify(
       kind === 'claim'
-        ? `✅ Erträge von Position #${rb.oldTokenId} abgeholt. ${paid}` + (this.state.payout ? ' Die App tauscht sie gleich in den gewählten Token.' : '')
-        : `✅ Position #${rb.oldTokenId} ist um ${rb.share} % verringert${staked ? ' und wieder gestaked' : ''}. ${paid}` +
+        ? `✅ Erträge von Position #${this.idText(rb.oldTokenId)} abgeholt. ${paid}` + (this.state.payout ? ' Die App tauscht sie gleich in den gewählten Token.' : '')
+        : `✅ Position #${this.idText(rb.oldTokenId)} ist um ${rb.share} % verringert${staked ? ' und wieder gestaked' : ''}. ${paid}` +
             (this.state.payout ? ' Die App tauscht das gleich in den gewählten Token.' : ''),
     );
   }
@@ -2096,7 +2144,7 @@ export class Rebalancer {
       reward ? this.fmt(BigInt(rb.rewardKept!), reward) : undefined,
     ].filter(Boolean);
     await this.out.notify(
-      `✅ Position #${rb.oldTokenId} (${meta.token0.symbol}/${meta.token1.symbol}) ist aufgelöst. ` +
+      `✅ Position #${this.idText(rb.oldTokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) ist aufgelöst. ` +
         (parts.length ? `In deinem Wallet: ${parts.join(', ')}.` : 'Nichts übrig.') +
         (this.state.payout ? ' Die App tauscht das gleich in den gewählten Token.' : '') +
         ' Der Bot verwaltet sie nicht mehr, die App nimmt sie gleich aus der Liste.',
@@ -2193,6 +2241,10 @@ export class Rebalancer {
   }
 
   private async stepUnstake(rb: RebalanceState): Promise<void> {
+    if (this.fables) {
+      await this.unstakeFables(rb);
+      return;
+    }
     if (this.farming) {
       await this.unfarm(rb, this.farming);
       return;
@@ -2292,7 +2344,9 @@ export class Rebalancer {
   /** The step after the unstake: the compound of a farmed position collects its fees first (it keeps earning them). */
   private afterUnstake(rb: RebalanceState): Step {
     if (rb.kind !== 'compound') return 'withdraw';
-    if (this.farming) return 'collect';
+    // Algebra farming and Fables: a compound collects the fees next (a farmed position keeps them; Fables has fees
+    // booked for unstaked shares)
+    if (this.farming || this.fables) return 'collect';
     // the MasterChef: a compound that stays farmed has its fees already, one that leaves collects them now
     if (this.chef && !rb.stakeAfter) return 'collect';
     return rb.rewardAmount ? 'swapReward' : 'swap';
@@ -2304,6 +2358,10 @@ export class Rebalancer {
     if (await this.abortIfGone(rb, tokenId, holder)) return;
     // a decrease of a position farmed in the MasterChef goes through it (the position stays farmed)
     const manager = this.managerFor(holder);
+    if (this.fables) {
+      await this.withdrawFables(rb, tokenId);
+      return;
+    }
     if (this.v4) {
       await this.withdrawV4(rb, tokenId);
       return;
@@ -2316,7 +2374,7 @@ export class Rebalancer {
       this.state.outOfRangeSince = undefined;
       this.save();
       await this.out.notify(
-        `Position #${tokenId} ist leer, sie wurde wohl von Hand aufgelöst. Ich breche den Rebalance ab und ` +
+        `Position #${this.idText(tokenId)} ist leer, sie wurde wohl von Hand aufgelöst. Ich breche den Rebalance ab und ` +
           `rühre die Tokens im Wallet nicht an. ${this.hints.newPosition}`,
       );
       return;
@@ -2390,7 +2448,7 @@ export class Rebalancer {
       const site = dexInfo(this.dex.id).url.replace(/^https:\/\/(www\.)?/, '');
       this.out.warn(
         `${error.message} Ohne das Abholen der ${this.dex.positionRewards!.symbol}-Rewards passt sie: Die Rewards bleiben ` +
-          `an Position #${tokenId}, du kannst sie auf ${site} abholen.`,
+          `an Position #${this.idText(tokenId)}, du kannst sie auf ${site} abholen.`,
       );
       return this.send(rb, kind, label, request(calls));
     }
@@ -2406,7 +2464,7 @@ export class Rebalancer {
       this.state.outOfRangeSince = undefined;
       this.save();
       await this.out.notify(
-        `Position #${tokenId} ist leer, sie wurde wohl von Hand aufgelöst. Ich breche den Rebalance ab und ` +
+        `Position #${this.idText(tokenId)} ist leer, sie wurde wohl von Hand aufgelöst. Ich breche den Rebalance ab und ` +
           `rühre die Tokens im Wallet nicht an. ${this.hints.newPosition}`,
       );
       return;
@@ -2439,6 +2497,11 @@ export class Rebalancer {
   }
 
   private async stepCollect(rb: RebalanceState): Promise<void> {
+    if (this.fables) {
+      // after a withdraw the wallet holds no shares any more, but the fees booked for it: no check of the holder
+      await this.collectFables(rb);
+      return;
+    }
     const holder = await this.holderOf(BigInt(rb.oldTokenId));
     if (await this.abortIfGone(rb, BigInt(rb.oldTokenId), holder)) return;
     if (this.v4) {
@@ -2504,6 +2567,10 @@ export class Rebalancer {
       rb.rewardAmount = undefined;
       rb.step = 'swap';
       this.save();
+      return;
+    }
+    if (this.fables && amount > 0n) {
+      await this.swapFablesReward(rb, reward, amount, meta);
       return;
     }
     const route = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
@@ -2692,6 +2759,10 @@ export class Rebalancer {
     const amount0 = min(BigInt(rb.budget0), balance0);
     const amount1 = min(BigInt(rb.budget1), balance1);
     if (amount0 === 0n && amount1 === 0n) throw new Error('Im Wallet liegen keine Tokens für die neue Position.');
+    if (this.fables) {
+      await this.depositFables(rb, meta, pool, amount0, amount1, 'mint');
+      return;
+    }
     if (this.v4) {
       await this.depositV4(rb, meta, pool, amount0, amount1, 'mint');
       return;
@@ -2748,6 +2819,12 @@ export class Rebalancer {
       amount1Min: 0n,
       deadline: await this.deadline(),
     };
+    if (this.fables) {
+      const pool = await this.readPool(rb.pool);
+      if (await this.depositFables(rb, meta, pool, amount0, amount1, 'increase')) return;
+      await this.keepAsLeftovers(rb);
+      return;
+    }
     if (this.v4) {
       const pool = await this.readPool(rb.pool);
       if (await this.depositV4(rb, meta, pool, amount0, amount1, 'increase', tokenId)) return;
@@ -2799,7 +2876,7 @@ export class Rebalancer {
     const receipt = await this.send(
       rb,
       'increase',
-      `In Position #${tokenId} einzahlen: ${this.fmt(expected.amount0, meta.token0)} und ${this.fmt(expected.amount1, meta.token1)}` +
+      `In Position #${this.idText(tokenId)} einzahlen: ${this.fmt(expected.amount0, meta.token0)} und ${this.fmt(expected.amount1, meta.token1)}` +
         (manager.address === this.cfg.positionManager ? '' : ' (sie bleibt in der Farm)'),
       { to: manager.address, data: npmIface.encodeFunctionData('increaseLiquidity', [params]) },
     );
@@ -2889,13 +2966,17 @@ export class Rebalancer {
     const label =
       kind === 'mint'
         ? `Neue Position anlegen: ${this.describeTicks(meta, rb.tickLower!, rb.tickUpper!)}`
-        : `In Position #${tokenId} einzahlen: ${this.fmt(expected.amount0, meta.token0)} und ${this.fmt(expected.amount1, meta.token1)}`;
+        : `In Position #${this.idText(tokenId!)} einzahlen: ${this.fmt(expected.amount0, meta.token0)} und ${this.fmt(expected.amount1, meta.token1)}`;
     const receipt = await this.send(rb, kind, label, request);
     await this.complete(rb, kind, receipt);
     return true;
   }
 
   private async stepStake(rb: RebalanceState): Promise<void> {
+    if (this.fables) {
+      await this.stakeFables(rb);
+      return;
+    }
     if (this.farming) {
       await this.enterFarm(rb, this.farming);
       return;
@@ -2943,7 +3024,7 @@ export class Rebalancer {
       return;
     }
     if (!(await chef.active(rb.pool))) {
-      this.out.warn(`Der Pool hat gerade keine CAKE-Farm: Position #${tokenId} bleibt im Wallet und verdient Handelsgebühren.`);
+      this.out.warn(`Der Pool hat gerade keine CAKE-Farm: Position #${this.idText(tokenId)} bleibt im Wallet und verdient Handelsgebühren.`);
       await this.finish(rb, false);
       return;
     }
@@ -2968,13 +3049,13 @@ export class Rebalancer {
     }
     const farm = await farming.activeFarm(rb.pool);
     if (!farm) {
-      this.out.warn(`Der Pool hat gerade keine Farm: Position #${tokenId} bleibt ungestaked und verdient so nichts.`);
+      this.out.warn(`Der Pool hat gerade keine Farm: Position #${this.idText(tokenId)} bleibt ungestaked und verdient so nichts.`);
       await this.finish(rb, false);
       return;
     }
     if (rb.tickLower !== undefined && rb.tickUpper !== undefined && rb.tickUpper - rb.tickLower < farm.minimalPositionWidth) {
       this.out.warn(
-        `Die Farm nimmt nur Positionen ab ${farm.minimalPositionWidth} Ticks Breite: Position #${tokenId} bleibt ungestaked. ` +
+        `Die Farm nimmt nur Positionen ab ${farm.minimalPositionWidth} Ticks Breite: Position #${this.idText(tokenId)} bleibt ungestaked. ` +
           'Stell eine breitere Range ein.',
       );
       await this.finish(rb, false);
@@ -3012,6 +3093,18 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         break;
       case 'unstake': {
+        if (this.fables) {
+          rb.pendingTx = undefined;
+          if (getAddress(receipt.to ?? ZeroAddress) === FABLES_STREAM) {
+            // the stream mints the FABLES to the wallet: into the budget where FABLES is a token of the pool, else
+            // swapped next (swapReward); the unstake part of the step comes next
+            await this.takeFablesRewards(rb, receipt, token0, token1);
+            rb.claimedFarm = true;
+          } else {
+            rb.step = this.afterUnstake(rb);
+          }
+          break;
+        }
         // fees still owed to the NFT are paid out on unstake, rewards come from elsewhere (minted by the voter)
         rb.pendingTx = undefined;
         rb.budget0 = (BigInt(rb.budget0) + netTokenFlow(receipt, token0, this.account, this.flowSource(rb))).toString();
@@ -3033,10 +3126,16 @@ export class Rebalancer {
           rb.budget0 = min(BigInt(rb.budget0) + got0, balances[0]).toString();
           rb.budget1 = min(BigInt(rb.budget1) + got1, balances[1]).toString();
           rb.step = rb.rewardAmount ? 'swapReward' : 'swap';
+          // Fables books the fees on withdraw: they are claimed next (nothing to claim, no transaction)
+          if (this.fables) rb.step = 'collect';
           this.save();
           return;
         }
         this.addWithdrawn(rb, got0, got1, balances);
+        if (this.fables) {
+          rb.step = 'collect';
+          this.save();
+        }
         return;
       }
       case 'collect': {
@@ -3078,7 +3177,7 @@ export class Rebalancer {
         break;
       }
       case 'mint': {
-        const tokenId = mintedTokenId(receipt, this.cfg.positionManager, this.account);
+        const tokenId = this.fables ? this.depositedRange(receipt, meta, rb) : mintedTokenId(receipt, this.cfg.positionManager, this.account);
         if (tokenId === undefined) throw new Error(`Neue Positions-ID nicht im Beleg ${receipt.hash} gefunden.`);
         const used0 = -netTokenFlow(receipt, token0, this.account);
         const used1 = -netTokenFlow(receipt, token1, this.account);
@@ -3088,7 +3187,7 @@ export class Rebalancer {
         this.state.leftover1 = max0(BigInt(rb.budget1) - used1).toString();
         rb.budget0 = '0';
         rb.budget1 = '0';
-        this.out.log(`Neue Position #${tokenId}: ${this.fmt(used0, meta.token0)} und ${this.fmt(used1, meta.token1)} eingezahlt.`);
+        this.out.log(`Neue Position #${this.idText(tokenId)}: ${this.fmt(used0, meta.token0)} und ${this.fmt(used1, meta.token1)} eingezahlt.`);
         await this.afterDeposit(rb);
         return;
       }
@@ -3125,8 +3224,8 @@ export class Rebalancer {
           this.out.log(`${info.symbol}-Rewards erhalten: ${this.fmt(amount, info)}`);
         }
         if (got0 > 0n || got1 > 0n) this.out.log(`Erhalten: ${this.fmt(got0, meta.token0)} und ${this.fmt(got1, meta.token1)}`);
-        if (this.farming && !rb.claimedFarm) {
-          // the farm paid: the fees at the position manager come next
+        if ((this.farming || this.fables) && !rb.claimedFarm) {
+          // the farm (Fables: the stream) paid: the fees come next
           rb.claimedFarm = true;
           break;
         }
@@ -3291,28 +3390,28 @@ export class Rebalancer {
       const reward = this.view?.rewardSymbol ?? this.rewardSymbol();
       await this.out.notify(
         staked
-          ? `✅ Position #${newTokenId} ist ${this.farms ? 'in der Farm' : 'gestaked'} und verdient jetzt ${reward}-Rewards. Rest im Wallet: ${rest}.`
+          ? `✅ Position #${this.idText(newTokenId)} ist ${this.farms ? 'in der Farm' : 'gestaked'} und verdient jetzt ${reward}-Rewards. Rest im Wallet: ${rest}.`
           : this.farming
-            ? `✅ Position #${newTokenId} ist aus der Farm und verdient jetzt keine ${reward}-Rewards mehr. Rest im Wallet: ${rest}.`
+            ? `✅ Position #${this.idText(newTokenId)} ist aus der Farm und verdient jetzt keine ${reward}-Rewards mehr. Rest im Wallet: ${rest}.`
             : this.chef
-            ? `✅ Position #${newTokenId} ist aus der Farm und verdient jetzt nur noch Handelsgebühren. Rest im Wallet: ${rest}.`
-            : `✅ Position #${newTokenId} ist entstaked und verdient jetzt Handelsgebühren. Rest im Wallet: ${rest}.`,
+            ? `✅ Position #${this.idText(newTokenId)} ist aus der Farm und verdient jetzt nur noch Handelsgebühren. Rest im Wallet: ${rest}.`
+            : `✅ Position #${this.idText(newTokenId)} ist entstaked und verdient jetzt Handelsgebühren. Rest im Wallet: ${rest}.`,
       );
       return;
     }
     if (increase) {
-      await this.out.notify(`✅ Position #${newTokenId}${staked ? (this.farms ? ' (in der Farm)' : ' (gestaked)') : ''} ist erhöht. Rest im Wallet: ${rest}.`);
+      await this.out.notify(`✅ Position #${this.idText(newTokenId)}${staked ? (this.farms ? ' (in der Farm)' : ' (gestaked)') : ''} ist erhöht. Rest im Wallet: ${rest}.`);
       return;
     }
     if (rb.kind === 'compound') {
       await this.out.notify(
-        `✅ Compound fertig: Position #${newTokenId}${staked ? ' (gestaked)' : ''} ist aufgestockt. ` +
+        `✅ Compound fertig: Position #${this.idText(newTokenId)}${staked ? ' (gestaked)' : ''} ist aufgestockt. ` +
           `Rest im Wallet: ${rest}.`,
       );
       return;
     }
     await this.out.notify(
-      `✅ Rebalance fertig. Neue Position #${newTokenId}${staked ? ' (gestaked)' : ''}: ` +
+      `✅ Rebalance fertig. Neue Position #${this.idText(newTokenId)}${staked ? ' (gestaked)' : ''}: ` +
         `${this.describeTicks(meta, rb.tickLower!, rb.tickUpper!)}. Rest im Wallet für den nächsten Rebalance: ${rest}.`,
     );
   }
@@ -3327,7 +3426,7 @@ export class Rebalancer {
     if (!(error instanceof PositionGoneError) || !rb) throw error;
     const withdrawn = rb.step !== 'unstake' && (rb.step !== 'withdraw' || rb.pendingTx?.kind === 'withdraw');
     if ((rb.kind === undefined || rb.kind === 'exit') && withdrawn) {
-      this.out.log(`Position #${rb.oldTokenId} gibt es nicht mehr (auf aero.xyz aufgelöst). Der Rebalance braucht sie nicht mehr.`);
+      this.out.log(`Position #${this.idText(rb.oldTokenId)} gibt es nicht mehr (auf aero.xyz aufgelöst). Der Rebalance braucht sie nicht mehr.`);
       return {
         tokenId: BigInt(rb.oldTokenId),
         tickLower: rb.tickLower ?? this.state.start?.tickLower ?? 0,
@@ -3356,6 +3455,7 @@ export class Rebalancer {
 
   /** Who holds the position now; undefined if it no longer exists (emptied and burned by hand on aero.xyz). */
   private async holderOf(tokenId: bigint, blockTag: number | 'latest' = 'latest'): Promise<string | undefined> {
+    if (this.fables) return this.fablesHolder(tokenId, blockTag);
     try {
       return getAddress(await this.npm.ownerOf(tokenId, { blockTag }));
     } catch (error) {
@@ -3402,12 +3502,12 @@ export class Rebalancer {
     const ownGauge = holder === rb.gauge && !stakedElsewhere;
     const where =
       holder === undefined
-        ? `Position #${tokenId} gibt es nicht mehr (auf aero.xyz aufgelöst).`
+        ? `Position #${this.idText(tokenId)} gibt es nicht mehr (auf aero.xyz aufgelöst).`
         : stakedElsewhere
-          ? `Position #${tokenId} ist für eine andere Wallet gestaked.`
+          ? `Position #${this.idText(tokenId)} ist für eine andere Wallet gestaked.`
           : ownGauge
-            ? `Position #${tokenId} wurde inzwischen von Hand gestaked.`
-            : `Position #${tokenId} ist nicht mehr im Wallet, sie gehört jetzt ${holder}.`;
+            ? `Position #${this.idText(tokenId)} wurde inzwischen von Hand gestaked.`
+            : `Position #${this.idText(tokenId)} ist nicht mehr im Wallet, sie gehört jetzt ${holder}.`;
     await this.out.notify(
       `${where} Ich breche den ${this.operationName(rb)} ab, die Tokens bleiben im Wallet.` +
         (ownGauge ? '' : ` ${this.hints.otherPosition}`),
@@ -3744,6 +3844,10 @@ export class Rebalancer {
   }
 
   private async positionTicks(tokenId: bigint): Promise<{ tickLower: number; tickUpper: number }> {
+    if (this.fables) {
+      const range = await this.fablesRange(tokenId);
+      return { tickLower: range.tickLower, tickUpper: range.tickUpper };
+    }
     if (this.v4) {
       const position = await this.v4.position(tokenId);
       return position ? { tickLower: position.tickLower, tickUpper: position.tickUpper } : { tickLower: 0, tickUpper: 0 };
@@ -3754,6 +3858,7 @@ export class Rebalancer {
 
   private async positionLiquidity(tokenId: bigint): Promise<bigint> {
     const blockTag = this.chain.readTag;
+    if (this.fables) return this.fables.shares(await this.fablesRange(tokenId), this.account, blockTag);
     if (this.v4) return (await this.npm.getPositionLiquidity(tokenId, { blockTag })) as bigint;
     return (await this.npm.positions(tokenId, { blockTag })).liquidity as bigint;
   }
@@ -4074,8 +4179,8 @@ export class Rebalancer {
       stakeAfter ? (this.farms ? 'neue Position in die Farm bringen' : 'neue Position im Gauge staken') : undefined,
     ].filter((step): step is string => step !== undefined);
     const headline = manual
-      ? `${this.hints.observeMode}: Vorschau für Position #${position.tokenId}, es wird nichts gesendet.`
-      : `${this.hints.observeMode}: Position #${position.tokenId} ist ` +
+      ? `${this.hints.observeMode}: Vorschau für Position #${this.idText(position.tokenId)}, es wird nichts gesendet.`
+      : `${this.hints.observeMode}: Position #${this.idText(position.tokenId)} ist ` +
         `${this.oneShot ? '' : `seit über ${durationText(this.cfg.waitSeconds)} `}aus dem Bereich.`;
     await this.out.notify(
       [
@@ -4176,6 +4281,16 @@ export class Rebalancer {
     const rewardAddress = this.rewardTokenAddress();
     const usd = (address: string) => this.oracle!.usd(address).catch(() => undefined);
     const feesRead = (async () => {
+      if (this.fables) {
+        // Fables: fees booked for the wallet and what its unstaked shares earned since (the staked ones' go to the voters)
+        if (position.liquidity === 0n && position.tokensOwed0 === 0n && position.tokensOwed1 === 0n) return { fees0: 0, fees1: 0, unknown: false };
+        try {
+          const owed = await this.fablesFees(await this.fablesRange(position.tokenId), 'latest');
+          return { fees0: Number(formatUnits(owed.amount0, dec0)), fees1: Number(formatUnits(owed.amount1, dec1)), unknown: false };
+        } catch {
+          return { fees0: 0, fees1: 0, unknown: true };
+        }
+      }
       // a farmed position stays in the wallet and keeps its fees (most farmed pools give them all to the voters); one
       // in the MasterChef keeps them as well, its user collects them through it
       const inChef = this.chef !== undefined && position.staked && position.mine;
@@ -4196,6 +4311,21 @@ export class Rebalancer {
     })();
     const rewardRead = (async () => {
       const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
+      if (this.fables) {
+        // FABLES are the wallet's (all its Fables positions), claimable once an hour's settlement is posted
+        if (!this.fablesStream) return { reward, unknown: false };
+        try {
+          const owed = await this.fablesOwed();
+          return {
+            reward,
+            rewards: Number(formatUnits(owed?.amount ?? 0n, reward?.decimals ?? 18)),
+            rewardSymbol: reward?.symbol ?? this.rewardSymbol(),
+            unknown: false,
+          };
+        } catch {
+          return { reward, unknown: true }; // shown as 0, but the compound must not take it for "nothing to do"
+        }
+      }
       if (this.dex.positionRewards) {
         // Pharaoh: the gauge pays the position itself, no staking
         if (position.liquidity === 0n && !this.state.rebalance) return { reward, unknown: false };
@@ -4363,8 +4493,9 @@ export class Rebalancer {
       staked: position.staked,
       hasGauge: position.gauge !== ZeroAddress,
       // Algebra and Pharaoh: the fee the pool takes right now (it follows the volatility)
-      feeTier: this.dex.gauges ? undefined : this.dex.dynamicFee ? pool.fee : meta.key,
-      dynamicFee: this.dex.dynamicFee || undefined,
+      // Fables: its hook sets the fee at every swap (the pool stores none; its key holds V4's marker of a dynamic fee)
+      feeTier: this.dex.gauges || this.fables ? undefined : this.dex.dynamicFee ? pool.fee : meta.key,
+      dynamicFee: this.dex.dynamicFee || this.fables ? true : undefined,
       positionRewards: this.dex.positionRewards !== undefined || undefined,
       farming: this.farms || undefined,
       amount0,
@@ -4398,7 +4529,7 @@ export class Rebalancer {
 
   private rewardTokenAddress(): string | undefined {
     const chainId = this.chain.chainId.toString();
-    if (this.dex.positionRewards || this.farming || this.chef || this.dex.classicGauges) {
+    if (this.dex.positionRewards || this.farming || this.chef || this.dex.classicGauges || this.fables) {
       return this.cfg.rewardToken ?? dexContracts(this.dex.id, chainId)?.rewardToken;
     }
     return this.cfg.rewardToken ?? this.state.rewardToken ?? REWARD_TOKENS[chainId];
@@ -4464,7 +4595,7 @@ export class Rebalancer {
       if ((await this.positionEarned(pool, tokenId)) === 0n) return undefined;
     } catch (error) {
       if (isNoAnswer(error)) throw error;
-      this.out.warn(`${rewards.symbol}-Rewards von Position #${tokenId} ließen sich nicht lesen (${describeError(error)}). Sie bleiben an der Position.`);
+      this.out.warn(`${rewards.symbol}-Rewards von Position #${this.idText(tokenId)} ließen sich nicht lesen (${describeError(error)}). Sie bleiben an der Position.`);
       return undefined;
     }
     return rewards.claimData(tokenId, [getAddress(token)]);
@@ -4542,6 +4673,13 @@ export class Rebalancer {
       view.feesOnly = true;
       if (rates.fees0PerSecond === undefined) {
         notes.push(FEE_APR_PENDING);
+      }
+      if (this.fables) {
+        notes.push(
+          'Gestakte Anteile verdienen FABLES statt Handelsgebühren (die Gebühren gehen an die Voter), ungestakte die Gebühren ' +
+            'abzüglich der Claim-Fee. FABLES werden nach dem Kapital im Bereich verteilt (gleich für jede Breite, solange der Preis ' +
+            'drin ist), stündlich für die ganze Wallet abgerechnet und durch die Fee Credits gedeckelt; ihren APR zeigt der Pool-Finder.',
+        );
       }
       if (this.dex.positionRewards) {
         notes.push(
@@ -4712,6 +4850,12 @@ export class Rebalancer {
   // ---------------------------------------------------------------- reading
 
   private async findPosition(): Promise<bigint> {
+    if (this.fables) {
+      throw new ConfigError(
+        'Fables-Positionen (Ranges im Ledger eines Hooks) lassen sich nicht über das Wallet aufzählen. Trage die Range-ID als ' +
+          'POSITION_ID ein (die App findet sie über fables.fi).',
+      );
+    }
     if (this.v4) {
       throw new ConfigError(
         'Uniswap-V4-Positionen lassen sich nicht über das Wallet aufzählen. Trage POSITION_ID ein: die Nummer steht ' +
@@ -4757,11 +4901,12 @@ export class Rebalancer {
       );
     }
     throw new ConfigError(
-      `Mehrere Positionen gefunden: ${candidates.map((id) => `#${id}`).join(', ')}. Trage die gewünschte als POSITION_ID ein.`,
+      `Mehrere Positionen gefunden: ${candidates.map((id) => `#${this.idText(id)}`).join(', ')}. Trage die gewünschte als POSITION_ID ein.`,
     );
   }
 
   private async readPosition(tokenId: bigint): Promise<PositionData> {
+    if (this.fables) return this.readPositionFables(tokenId);
     if (this.v4) return this.readPositionV4(tokenId);
     // the reads that need only the id (and the pool, once known) go out together; errors in the old order
     const knownPool = this.positionPools.get(tokenId);
@@ -4785,10 +4930,10 @@ export class Rebalancer {
       if (!isError(error, 'CALL_EXCEPTION') || !isInvalidTokenRevert(error.reason)) throw error;
       throw new PositionGoneError(
         this.dex.gauges
-          ? `Position #${tokenId} gibt es im Aero-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
+          ? `Position #${this.idText(tokenId)} gibt es im Aero-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
               'Nummer, auf aero.xyz aufgelöst, oder eine alte Aerodrome-/Velodrome-Position, die du zuerst auf aero.xyz ' +
               'migrieren musst.'
-          : `Position #${tokenId} gibt es im ${this.dex.name}-Position-Manager auf ${this.chain.chainName} nicht (mehr): ` +
+          : `Position #${this.idText(tokenId)} gibt es im ${this.dex.name}-Position-Manager auf ${this.chain.chainName} nicht (mehr): ` +
               'falsche Nummer, oder bei Uniswap aufgelöst.',
         tokenId.toString(),
       );
@@ -4799,7 +4944,7 @@ export class Rebalancer {
     if (this.farming) {
       if (pool === ZeroAddress) {
         throw new ConfigError(
-          `Position #${tokenId} liegt in einem Pool mit eigenem Deployer, den der Bot bei ${this.dex.name} nicht kennt: ` +
+          `Position #${this.idText(tokenId)} liegt in einem Pool mit eigenem Deployer, den der Bot bei ${this.dex.name} nicht kennt: ` +
             'diesen Pool verwaltet er nicht.',
         );
       }
@@ -4862,18 +5007,18 @@ export class Rebalancer {
     const position = positionRead.value;
     if (!position) {
       throw new PositionGoneError(
-        `Position #${tokenId} gibt es im Uniswap-V4-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
+        `Position #${this.idText(tokenId)} gibt es im Uniswap-V4-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
           'Nummer, oder bei Uniswap aufgelöst.',
         tokenId.toString(),
       );
     }
     const { key } = position;
     const hookRefused = hookProblem(key.hooks);
-    if (hookRefused) throw new ConfigError(`Position #${tokenId}: ${hookRefused}`);
+    if (hookRefused) throw new ConfigError(`Position #${this.idText(tokenId)}: ${hookRefused}`);
     if (isNativeCurrency(key.currency0) && getAddress(key.currency1) === v4.weth) {
       // the bot keeps the native coin as its wrapped token: both sides would be the same token in the wallet
       const wrapped = await this.tokenInfo(v4.weth);
-      throw new ConfigError(`Position #${tokenId} liegt im Pool ${nativeSymbol(wrapped.symbol)}/${wrapped.symbol}: den verwaltet der Bot nicht.`);
+      throw new ConfigError(`Position #${this.idText(tokenId)} liegt im Pool ${nativeSymbol(wrapped.symbol)}/${wrapped.symbol}: den verwaltet der Bot nicht.`);
     }
     if (ownerRead.status === 'rejected') throw ownerRead.reason;
     const owner = getAddress(ownerRead.value);
@@ -4893,6 +5038,383 @@ export class Rebalancer {
     };
   }
 
+  // ---------------------------------------------------------------- Fables (positions in the ledger of a V4 hook)
+
+  /** Number of a position in texts: Fables' range ids have 78 digits, the short form names them. */
+  private idText(id: bigint | string | number): string {
+    return this.fables ? shortRangeId(BigInt(id)) : String(id);
+  }
+
+  /** Fables: the range of a position (pool, ticks, hook). A range no Fables hook knows is no position. */
+  private async fablesRange(tokenId: bigint): Promise<FablesRange> {
+    const range = await this.fables!.range(tokenId);
+    if (!range) {
+      throw new PositionGoneError(
+        `Position #${this.idText(tokenId)} gibt es bei Fables auf ${this.chain.chainName} nicht: falsche Nummer, oder eine Range ohne Einzahlung.`,
+        tokenId.toString(),
+      );
+    }
+    this.v4!.rememberKey(range.key);
+    return range;
+  }
+
+  /**
+   * Fables: the wallet's shares of a range are its liquidity, the staked part makes it "staked". The "gauge" is the
+   * hook while the pool's gauge earns (the hook refuses stakes otherwise) or while shares are staked. A range the
+   * wallet has no shares in is an empty position of the wallet (like an NFT emptied by hand).
+   */
+  private async readPositionFables(tokenId: bigint): Promise<PositionData> {
+    const fables = this.fables!;
+    const range = await this.fablesRange(tokenId);
+    if (isNativeCurrency(range.key.currency0)) {
+      throw new ConfigError(
+        `Position #${this.idText(tokenId)} liegt in einem Fables-Pool mit nativem ETH: den verwaltet der Bot noch nicht ` +
+          '(nur Pools aus zwei ERC-20-Token, z. B. mit USDG).',
+      );
+    }
+    const [holding, earning] = await Promise.all([fables.holding(range, this.account), fables.earning(range.poolId)]);
+    this.positionPools.set(tokenId, range.poolId);
+    return {
+      tokenId,
+      tickLower: range.tickLower,
+      tickUpper: range.tickUpper,
+      liquidity: holding.shares,
+      tokensOwed0: holding.owed0,
+      tokensOwed1: holding.owed1,
+      pool: range.poolId,
+      gauge: earning || holding.staked > 0n ? range.hook : ZeroAddress,
+      owner: this.account,
+      staked: holding.staked > 0n,
+      mine: true,
+    };
+  }
+
+  /** Fables: the wallet holds the position while it has shares of the range (undefined: withdrawn, by hand or by the bot). */
+  private async fablesHolder(tokenId: bigint, blockTag: number | 'latest'): Promise<string | undefined> {
+    const range = await this.fablesRange(tokenId);
+    return (await this.fables!.shares(range, this.account, blockTag)) > 0n ? this.account : undefined;
+  }
+
+  /** Fees claimFees would pay now for the wallet's shares of the range (net of the claim fee). */
+  private async fablesFees(range: FablesRange, blockTag: number | 'latest' = this.chain.readTag): Promise<{ amount0: bigint; amount1: bigint }> {
+    const fables = this.fables!;
+    const [holding, state, pending, claimFee] = await Promise.all([
+      fables.holding(range, this.account, blockTag),
+      fables.rangeState(range, blockTag),
+      this.v4!.feesOwedAt(range.hook, ZeroHash, range.poolId, range.tickLower, range.tickUpper),
+      fables.claimFeeBps(range),
+    ]);
+    return fablesPendingFees(holding, state, pending, claimFee);
+  }
+
+  /** FABLES the wallet can claim from the stream (undefined: no proofs file, see RebalancerOptions.fetchJson). */
+  private async fablesOwed(forClaim = false): Promise<StreamOwed | undefined> {
+    if (!this.fablesStream) return undefined;
+    // a claim takes a file of the last hour at most: the stream accepts proofs of its latest few roots only
+    return this.fablesStream.owed(this.account, forClaim ? 50 * 60_000 : undefined, forClaim ? this.chain.readTag : 'latest');
+  }
+
+  /**
+   * FABLES to claim before an operation: undefined when the proofs of fables.fi cannot be had (the web app cannot reach
+   * them, or the file did not come or did not fit). The FABLES stay claimable then (next operation, or on fables.fi);
+   * the operation goes on without them.
+   */
+  private async fablesClaimable(): Promise<StreamOwed | undefined> {
+    if (!this.fablesStream) {
+      this.throttledLog('FABLES-Rewards holt die App hier nicht ab (die Beweise von fables.fi sind nicht erreichbar). Sie bleiben auf fables.fi abholbar.', 'fables-proofs');
+      return undefined;
+    }
+    try {
+      return await this.fablesOwed(true);
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      this.throttledLog(`FABLES-Rewards lassen sich gerade nicht abholen (${describeError(error)}). Sie bleiben abholbar.`, 'fables-proofs');
+      return undefined;
+    }
+  }
+
+  /**
+   * Fables, first step of every operation but a decrease: the FABLES the wallet earned are claimed from the stream
+   * (they go into the position like Aero's rewards; one claim takes those of all the wallet's Fables positions). A
+   * compound that ends unstaked unstakes the shares (a withdraw unstakes them itself). No transaction for nothing.
+   */
+  private async unstakeFables(rb: RebalanceState): Promise<void> {
+    const tokenId = BigInt(rb.oldTokenId);
+    const range = await this.fablesRange(tokenId);
+    if (!rb.claimedFarm) {
+      const owed = await this.fablesClaimable();
+      if (owed?.leaf && owed.amount > 0n) {
+        const reward = await this.tokenInfo(getAddress(this.rewardTokenAddress()!));
+        const request = { to: FABLES_STREAM, data: streamClaimCall(owed.leaf) };
+        await this.simulate(() => this.chain.provider.call({ ...request, from: this.account }), request);
+        const receipt = await this.send(rb, 'unstake', `${this.fmt(owed.amount, reward)}-Rewards abholen (für die ganze Wallet)`, request);
+        await this.complete(rb, 'unstake', receipt);
+        return;
+      }
+      rb.claimedFarm = true;
+      this.save();
+    }
+    const holding = await this.fables!.holding(range, this.account, this.chain.readTag);
+    if (rb.kind === 'compound' && !rb.stakeAfter && holding.staked > 0n) {
+      const receipt = await this.send(rb, 'unstake', 'Position entstaken (verdient danach Handelsgebühren)', {
+        to: range.hook,
+        data: fablesUnstakeCall(range, holding.staked),
+      });
+      await this.complete(rb, 'unstake', receipt);
+      return;
+    }
+    rb.step = this.afterUnstake(rb);
+    this.save();
+  }
+
+  /**
+   * Fables: withdraw the shares (staked ones are unstaked by the hook). Plain withdraw, never paused; the fees it books
+   * are claimed next (collect). The tokens come from the PoolManager.
+   */
+  private async withdrawFables(rb: RebalanceState, tokenId: bigint): Promise<void> {
+    const range = await this.fablesRange(tokenId);
+    const holding = await this.fables!.holding(range, this.account, this.chain.readTag);
+    if (holding.shares === 0n) {
+      this.state.rebalance = undefined;
+      this.state.outOfRangeSince = undefined;
+      this.save();
+      await this.out.notify(
+        `Position #${this.idText(tokenId)} ist leer, sie wurde wohl auf fables.fi abgezogen. Ich breche den Rebalance ab und ` +
+          `rühre die Tokens im Wallet nicht an. ${this.hints.newPosition}`,
+      );
+      return;
+    }
+    const pool = await this.readPool(rb.pool);
+    const remove = rb.kind === 'decrease' ? (holding.shares * BigInt(Math.round((rb.share ?? 0) * 100))) / 10_000n : holding.shares;
+    const expected = amountsForLiquidityExact(remove, pool.sqrtPriceX96, sqrtPriceX96AtTick(range.tickLower), sqrtPriceX96AtTick(range.tickUpper), false);
+    const mins = this.withdrawMins(expected, remove, pool, range.tickLower, range.tickUpper);
+    const data = fablesWithdrawCall(range, remove, this.account, mins.amount0, mins.amount1, await this.deadline());
+    const label = rb.kind === 'decrease' ? `${rb.share} % der Liquidität abziehen` : 'Liquidität abziehen';
+    const receipt = await this.send(rb, 'withdraw', label, { to: range.hook, data });
+    await this.complete(rb, 'withdraw', receipt);
+  }
+
+  /**
+   * Fables: claim the fees booked for the wallet in the range (after a withdraw, or in a compound). Nothing to claim:
+   * no transaction. A claim the hook refuses (a paused pool) leaves the fees claimable on fables.fi and goes on.
+   */
+  private async collectFables(rb: RebalanceState): Promise<void> {
+    const range = await this.fablesRange(BigInt(rb.oldTokenId));
+    const next = (): void => {
+      rb.step = rb.kind === 'decrease' || rb.kind === 'exit' ? (rb.rewardAmount ? 'swapReward' : 'swap') : rb.rewardAmount ? 'swapReward' : 'swap';
+      this.save();
+    };
+    const fees = await this.fablesFees(range);
+    if (fees.amount0 === 0n && fees.amount1 === 0n) {
+      next();
+      return;
+    }
+    const request = { to: range.hook, data: fablesClaimFeesCall(range, this.account, await this.fables!.claimFeeBps(range)) };
+    try {
+      await this.simulate(() => this.chain.provider.call({ ...request, from: this.account }), request);
+    } catch (error) {
+      if (isNoAnswer(error) || error instanceof LaggingNodeError) throw error;
+      this.out.warn(`Die Gebühren der Range ließen sich nicht abholen (${describeError(error)}). Sie bleiben auf fables.fi abholbar.`);
+      next();
+      return;
+    }
+    const receipt = await this.send(rb, 'collect', 'Gebühren abholen', request);
+    await this.complete(rb, 'collect', receipt);
+  }
+
+  /**
+   * Fables mint or increase: the hook takes liquidity (shares) and the most it may take of each token, like a V4 mint
+   * (liquidityWithinBand); the tokens are allowed to the hook itself (ERC-20 approval, only the amount). The new
+   * position is the range of the new ticks. Returns false if nothing fits (increase only).
+   */
+  private async depositFables(
+    rb: RebalanceState,
+    meta: PoolMeta,
+    pool: PoolView,
+    amount0: bigint,
+    amount1: bigint,
+    kind: 'mint' | 'increase',
+  ): Promise<boolean> {
+    if (amount0 === 0n && amount1 === 0n) return false;
+    const range = this.fables!.rangeOf(meta.v4!, rb.tickLower!, rb.tickUpper!);
+    const sqrtA = sqrtPriceX96AtTick(range.tickLower);
+    const sqrtB = sqrtPriceX96AtTick(range.tickUpper);
+    const liquidity = liquidityWithinBand(pool.sqrtPriceX96, sqrtA, sqrtB, amount0, amount1, Math.min(this.cfg.slippagePercent, DEPOSIT_PRICE_TOLERANCE_PERCENT));
+    if (liquidity === 0n) {
+      if (kind === 'mint') throw new Error('Die Tokens im Wallet reichen nicht für die neue Position.');
+      if (isInRange(pool.tick, range.tickLower, range.tickUpper)) {
+        this.out.log('Für eine Einzahlung fehlt einer der beiden Token, die Beträge bleiben als Rest im Wallet.');
+      } else {
+        this.out.warn('Der Preis hat den Bereich verlassen, die Tokens bleiben für den Rebalance im Wallet.');
+      }
+      return false;
+    }
+    const expected = amountsForLiquidityExact(liquidity, pool.sqrtPriceX96, sqrtA, sqrtB, true);
+    await this.ensureAllowance(rb, meta.token0, range.hook, amount0, 'Fables-Hook');
+    await this.ensureAllowance(rb, meta.token1, range.hook, amount1, 'Fables-Hook');
+    const request = { to: range.hook, data: fablesDepositCall(range, liquidity, amount0, amount1, await this.deadline()) };
+    try {
+      await this.simulate(() => this.chain.provider.call({ ...request, from: this.account }), request);
+    } catch (error) {
+      if (kind === 'mint' || isNoAnswer(error)) throw error;
+      const now = await this.readPool(rb.pool);
+      if (isInRange(now.tick, range.tickLower, range.tickUpper)) throw error;
+      this.out.warn('Der Preis hat den Bereich verlassen, die Tokens bleiben für den Rebalance im Wallet.');
+      return false;
+    }
+    const label =
+      kind === 'mint'
+        ? `Neue Position anlegen: ${this.describeTicks(meta, range.tickLower, range.tickUpper)}`
+        : `In Position #${this.idText(range.id)} einzahlen: ${this.fmt(expected.amount0, meta.token0)} und ${this.fmt(expected.amount1, meta.token1)}`;
+    const receipt = await this.send(rb, kind, label, request);
+    await this.complete(rb, kind, receipt);
+    return true;
+  }
+
+  /** Fables: the FABLES a claim of the stream minted to the wallet go into the budget (a token of the pool) or are swapped next. */
+  private async takeFablesRewards(rb: RebalanceState, receipt: TransactionReceipt, token0: string, token1: string): Promise<void> {
+    const reward = getAddress(this.rewardTokenAddress()!);
+    for (const [token, amount] of incomingTransfers(receipt, this.account, [])) {
+      if (amount === 0n || token !== reward) continue;
+      this.state.rewardToken = token;
+      if (token === token0) rb.budget0 = (BigInt(rb.budget0) + amount).toString();
+      else if (token === token1) rb.budget1 = (BigInt(rb.budget1) + amount).toString();
+      else {
+        rb.rewardToken = token;
+        rb.rewardAmount = (BigInt(rb.rewardAmount ?? '0') + amount).toString();
+      }
+      this.out.log(`FABLES-Rewards erhalten: ${this.fmt(amount, await this.tokenInfo(token))}`);
+    }
+  }
+
+  /** Fables: the range a deposit paid into (its id is the new position), if the hook booked it for the wallet. */
+  private depositedRange(receipt: TransactionReceipt, meta: PoolMeta, rb: RebalanceState): bigint | undefined {
+    const range = this.fables!.rangeOf(meta.v4!, rb.tickLower!, rb.tickUpper!);
+    for (const log of receipt.logs) {
+      if (getAddress(log.address) !== range.hook) continue;
+      const parsed = (() => {
+        try {
+          return FABLES_HOOK_ABI.parseLog(log);
+        } catch {
+          return undefined;
+        }
+      })();
+      if (parsed?.name === 'Deposited' && getAddress(parsed.args.owner as string) === this.account && (parsed.args.rangeId as bigint) === range.id) {
+        return range.id;
+      }
+    }
+    return undefined;
+  }
+
+  /** Fables: FABLES into a token of the position through a Fables pool (UniversalRouter, Permit2), else kept in the wallet. */
+  private async swapFablesReward(rb: RebalanceState, reward: TokenInfo, amount: bigint, meta: PoolMeta): Promise<void> {
+    const route = await this.fablesRewardRoute(reward, amount, meta);
+    if (!route) {
+      await this.recordPayout(reward, amount);
+      this.out.warn(`Für ${this.fmt(amount, reward)} gibt es keinen Fables-Pool zu ${meta.token0.symbol} oder ${meta.token1.symbol}. Die Rewards bleiben in deinem Wallet.`);
+      rb.rewardAmount = undefined;
+      rb.step = 'swap';
+      this.save();
+      return;
+    }
+    const v4 = this.v4!;
+    await this.ensureSpender(rb, reward, this.cfg.swapRouter, amount, 'Router');
+    const amountOutMinimum = applySlippage(route.amountOut, this.cfg.slippagePercent);
+    const data = v4SwapData({
+      key: route.key,
+      zeroForOne: route.zeroForOne,
+      amountIn: amount,
+      amountOutMinimum,
+      weth: v4.weth,
+      deadline: await this.deadline(),
+      hopPrice: v4.hopPrice,
+    });
+    const label = `Tausche ${this.fmt(amount, reward)} gegen mindestens ${this.fmt(amountOutMinimum, route.tokenOut)}`;
+    const receipt = await this.sendSwap(rb, 'swapReward', label, { to: this.cfg.swapRouter, data });
+    await this.complete(rb, 'swapReward', receipt);
+  }
+
+  /** Fables: stake the unstaked shares of the new range, while the pool's gauge earns (else they stay unstaked). */
+  private async stakeFables(rb: RebalanceState): Promise<void> {
+    const tokenId = BigInt(rb.newTokenId!);
+    const range = await this.fablesRange(tokenId);
+    const fables = this.fables!;
+    const [holding, earning] = await Promise.all([fables.holding(range, this.account, this.chain.readTag), fables.earning(range.poolId)]);
+    const unstaked = holding.shares - holding.staked;
+    if (unstaked <= 0n) {
+      await this.finish(rb, holding.shares > 0n);
+      return;
+    }
+    if (!earning) {
+      this.out.warn(`Das Gauge des Pools verdient gerade nichts: Position #${this.idText(tokenId)} bleibt ungestaked und verdient Handelsgebühren.`);
+      await this.finish(rb, holding.staked > 0n);
+      return;
+    }
+    const receipt = await this.send(rb, 'stake', `Position staken (verdient ${this.rewardSymbol()} statt Handelsgebühren)`, {
+      to: range.hook,
+      data: fablesStakeCall(range, unstaked, await fables.legacy(range.hook)),
+    });
+    await this.complete(rb, 'stake', receipt);
+  }
+
+  /** Fables claim: the stream's FABLES first (claimedFarm), then the fees of the range. */
+  private async claimFables(rb: RebalanceState): Promise<void> {
+    const range = await this.fablesRange(BigInt(rb.oldTokenId));
+    if (!rb.claimedFarm) {
+      const owed = await this.fablesClaimable();
+      if (owed?.leaf && owed.amount > 0n) {
+        const reward = await this.tokenInfo(getAddress(this.rewardTokenAddress()!));
+        const request = { to: FABLES_STREAM, data: streamClaimCall(owed.leaf) };
+        await this.simulate(() => this.chain.provider.call({ ...request, from: this.account }), request);
+        const receipt = await this.send(rb, 'claim', `${this.fmt(owed.amount, reward)}-Rewards abholen (für die ganze Wallet)`, request);
+        await this.complete(rb, 'claim', receipt);
+        return;
+      }
+      rb.claimedFarm = true;
+      this.save();
+    }
+    const fees = await this.fablesFees(range);
+    if (fees.amount0 === 0n && fees.amount1 === 0n) {
+      await this.finishPayout(rb, rb.stakeAfter);
+      return;
+    }
+    const receipt = await this.send(rb, 'claim', 'Gebühren abholen', {
+      to: range.hook,
+      data: fablesClaimFeesCall(range, this.account, await this.fables!.claimFeeBps(range)),
+    });
+    await this.complete(rb, 'claim', receipt);
+  }
+
+  /**
+   * Fables: the best pool of Fables from the reward (FABLES) to one of the position's tokens (the launch pool
+   * USDG/FABLES, mostly); undefined if there is none with a quote.
+   */
+  private async fablesRewardRoute(
+    reward: TokenInfo,
+    amount: bigint,
+    meta: PoolMeta,
+  ): Promise<{ tokenOut: TokenInfo; key: PoolKey; zeroForOne: boolean; amountOut: bigint } | undefined> {
+    const pool = await this.readPool(meta.address);
+    const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+    const v4 = this.v4!;
+    const candidates = (
+      await Promise.all([meta.token0, meta.token1].map(async (tokenOut) => (await this.fables!.poolsFor(reward.address, tokenOut.address, v4.weth)).map((found) => ({ tokenOut, key: found.key }))))
+    ).flat();
+    const routes = await Promise.all(
+      candidates.map(async ({ tokenOut, key }) => {
+        if (isNativeCurrency(key.currency0)) return undefined;
+        const zeroForOne = getAddress(key.currency0) === reward.address;
+        const quote = await this.quoteIn({ pool: meta.address, tokenIn: reward.address, tokenOut: tokenOut.address, key: 0, amountIn: amount }, { key, zeroForOne }, true);
+        if (!quote || quote.amountOut === 0n) return undefined;
+        const value = tokenOut === meta.token1 ? Number(quote.amountOut) : Number(quote.amountOut) * sqrtP * sqrtP;
+        return { tokenOut, key, zeroForOne, amountOut: quote.amountOut, value };
+      }),
+    );
+    let best: (typeof routes)[number];
+    for (const route of routes) if (route && (!best || route.value > best.value)) best = route;
+    return best;
+  }
+
   private async stakedForMe(gauge: string, tokenId: bigint): Promise<boolean> {
     if (this.chef && gauge === this.chef.address) return (await this.chef.userOf(tokenId)) === this.account;
     return new Contract(gauge, GAUGE_ABI, this.chain.provider).stakedContains(this.account, tokenId);
@@ -4900,7 +5422,7 @@ export class Rebalancer {
 
   private async assertOwnership(position: PositionData): Promise<void> {
     if (!position.mine) {
-      throw new NotInWalletError(`Position #${position.tokenId} gehört nicht zur Wallet ${this.account}.`, position.tokenId.toString());
+      throw new NotInWalletError(`Position #${this.idText(position.tokenId)} gehört nicht zur Wallet ${this.account}.`, position.tokenId.toString());
     }
   }
 
@@ -4915,7 +5437,13 @@ export class Rebalancer {
     const cached = this.pools.get(address);
     if (cached) return cached;
     if (this.v4) {
-      const key = await this.v4.poolKey(address);
+      const key = await this.v4.poolKey(address).catch(async (error: unknown) => {
+        // Fables: a pool without positions of Uniswap's PositionManager is named by the registry of Fables
+        const listed = this.fables && (await this.fables.pools()).find((pool) => pool.poolId === address.toLowerCase());
+        if (!listed) throw error;
+        this.v4!.rememberKey(listed.key);
+        return listed.key;
+      });
       const [token0, token1] = await Promise.all([
         this.tokenInfo(this.v4.bookToken(key.currency0)),
         this.tokenInfo(this.v4.bookToken(key.currency1)),
@@ -4989,7 +5517,7 @@ export class Rebalancer {
     quiet = false,
   ): Promise<{ blocksLeft: bigint; blocksStaked: bigint; endBlock: bigint; depositBlock: bigint } | undefined> {
     // Algebra's farms and the first Slipstream (up.) have no minimum stake time
-    if (this.farming || this.chef || this.dex.classicGauges) return undefined;
+    if (this.farming || this.chef || this.dex.classicGauges || this.fables) return undefined;
     try {
       const provider = this.chain.provider;
       const gauge = new Contract(position.gauge, GAUGE_ABI, provider);

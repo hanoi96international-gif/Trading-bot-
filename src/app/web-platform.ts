@@ -45,7 +45,10 @@ const BIOMETRIC = 'Face ID / Touch ID';
 const BIOMETRIC_DECLINED = '__webBiometricDeclined';
 /** Lock settings of the web app (kv). */
 const LOCK_KEY = '__webLock';
-/** Same as API_HOSTS in Http.java: the only hosts `httpRequest` may reach. */
+/**
+ * Same as API_HOSTS in Http.java: the only hosts `httpRequest` may reach. Not here: Fables' fables-proofs.s3.amazonaws.com
+ * and www.fables.fi, which allow no other site (no CORS); the web app does not ask them (main.ts, `apiRequest`).
+ */
 export const API_HOSTS = new Set([
   'api.relay.link',
   'aggregator-api.kyberswap.com',

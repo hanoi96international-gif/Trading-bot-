@@ -1387,8 +1387,8 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 16, 'vierzehn DEX-Seiten (mit Fluxion, Project X und HyperSwap), DefiLlama und LlamaSwap');
-  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'LlamaSwap']) {
+  assert.equal(await sites.locator('button.browser-site').count(), 17, 'fünfzehn DEX-Seiten (mit Fluxion, Project X, HyperSwap und Fables), DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
   await shot('5a-browser');
@@ -1405,7 +1405,7 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 17, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Orca und Raydium)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 18, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Orca und Raydium)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 await shot('22-dexe');
@@ -2459,6 +2459,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('Uniswap V4', async () => (await text()).includes('Pools ohne Hook'), 10);
   assert.ok((await text()).includes('Permit2') && (await text()).includes('Vorhandene Uniswap V4-Position hinzufügen'), await text());
   await shot('23b-dexe-uniswap-v4');
+  // Fables (1.34.0): Uniswap V4 pools with its hook on the Robinhood Chain, FABLES when staked
+  await page.locator('.dex-picker').getByRole('button', { name: 'Fables', exact: true }).click();
+  await until('Fables', async () => (await text()).includes('www.fables.fi'), 10);
+  for (const part of ['FABLES-Rewards beim Staken', 'Keine NFTs (Anteile)', 'Robinhood Chain', 'Fee Credits', 'Pools mit ETH verwaltet der Bot noch nicht']) {
+    assert.ok((await text()).includes(part), `Fables-Karte nennt „${part}“`);
+  }
+  await shot('23d-dexe-fables');
   // Algebra DEXes (one pool per pair, dynamic fee)
   await page.locator('.dex-picker').getByRole('button', { name: 'Camelot V3' }).click();
   await until('Camelot', async () => (await text()).includes('app.camelot.exchange') && (await text()).includes('Algebra'), 10);
@@ -2468,7 +2475,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await shot('23c-dexe-quickswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
   await until('Uniswap', async () => (await text()).includes('app.uniswap.org') && !(await text()).includes('Pools ohne Hook'), 10);
-  ok('Reiter DEXe: Uniswap V3 und V4, PancakeSwap V3 (mit CAKE-Farm), SushiSwap V3, QuickSwap V3 und Camelot V3 zur Auswahl');
+  ok('Reiter DEXe: Uniswap V3 und V4, Fables, PancakeSwap V3 (mit CAKE-Farm), SushiSwap V3, QuickSwap V3 und Camelot V3 zur Auswahl');
 }
 
 // ================================================================== bridge with Relay (played)
