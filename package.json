@@ -23,6 +23,7 @@
     "e2e:algebra-fork": "tsx e2e/algebra-fork.ts",
     "e2e:pharaoh-fork": "tsx e2e/pharaoh-fork.ts",
     "e2e:integral-fork": "tsx e2e/integral-fork.ts",
+    "e2e:pancake-farm-fork": "tsx e2e/pancake-farm-fork.ts",
     "build:web": "node scripts/build-web.mjs",
     "test:app": "tsx e2e/app-test.ts",
     "release": "node scripts/release.mjs",

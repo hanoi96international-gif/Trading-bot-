@@ -3327,7 +3327,13 @@ export class AppUi {
                 stake,
                 `${dexInfo(read.dex).name} zahlt ${read.farm.reward} nur für Positionen in der Farm${read.feesToVoters ? '; die Handelsgebühren des Pools gehen an die Voter' : ''}. Die Position bleibt dabei in deinem Wallet.`,
               )
-            : read.gauge
+            : read.gauge && dexInfo(read.dex).masterChef
+              ? switchRow(
+                  `In die Farm (${dexInfo(read.dex).farming}-Rewards)`,
+                  stake,
+                  `${dexInfo(read.dex).name} zahlt ${dexInfo(read.dex).farming} nur für Positionen im MasterChef (der Farm); dort verdient die Position weiter ihre Handelsgebühren. Ohne veCAKE-Boost gerechnet.`,
+                )
+              : read.gauge
               ? switchRow(
                   'Staken (Rewards statt Handelsgebühren)',
                   stake,
@@ -3819,6 +3825,8 @@ export class AppUi {
       case 'blackhole-clmm':
       case 'thena-integral':
         return [`${info.farming ?? 'Reward'}-Rewards in der Farm`, 'Gebühren an die Voter', 'Dynamische Gebühr', 'Algebra Integral'];
+      case 'pancake-v3':
+        return ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'Keine Mindest-Stakezeit'];
       default:
         return ['Gebühren', 'Kein Gauge'];
     }
@@ -3833,7 +3841,7 @@ export class AppUi {
       case 'up':
         return 'up. (up33.io) ist der eigene DEX der Robinhood Chain, ein Ableger von Aerodrome Slipstream: Pools nach Tick-Spacing, gestakte Positionen verdienen UP statt der Gebühren (die gehen an die Voter, ungestakt bekommt eine Position 90 % ihrer Gebühren). Der Bot rebalanced, compoundet und staked sie wieder; eine Mindest-Stakezeit gibt es dort nicht. Den UP-APR rechnet die App aus der Reward-Rate des Gauges, wie up. und aero.xyz.';
       case 'pancake-v3':
-        return 'Kein Gauge: der Bot verdient mit PancakeSwap-Positionen Handelsgebühren. CAKE-Farming (MasterChef) macht er nicht, eine dort gestakte Position liegt nicht mehr im Wallet.';
+        return 'PancakeSwap-Positionen verdienen Handelsgebühren, in der Farm (MasterChef V3) dazu CAKE. Der Bot bringt neue Positionen in die Farm, holt sie für einen Rebalance heraus (die CAKE kommen mit und werden in die Pool-Tokens getauscht) und bringt die neue wieder hinein; Compound, Erhöhen, Verringern und Abholen gehen, ohne die Farm zu verlassen. In der Farm liegt das NFT im MasterChef, die Position bleibt deine. CAKE-Farmen laufen gerade nur auf der BNB Chain (auf Base, Ethereum und Arbitrum endeten sie im November 2026). Der APR rechnet ohne veCAKE-Boost.';
       case 'sushi-v3':
         return 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.';
       case 'fluxion':
@@ -4722,9 +4730,12 @@ export class AppUi {
     const wanted = switching ? switching === 'staken' : bot.stakeRequested;
     const target = wanted ?? view.staked;
     const live = slot.settings.mode === 'automatisch';
+    // PancakeSwap's MasterChef: a farmed position earns CAKE and keeps its fees
+    const chef = dexInfo(slotDex(slot.settings)).masterChef === true;
+    const farmApr = chef && current?.aero !== undefined ? current.aero + (current.fees ?? 0) : current?.aero;
     const group = h('div', { class: 'segmented stake-switch', role: 'group', 'aria-label': 'Erträge' });
     for (const stake of [true, false]) {
-      const value = stake ? current?.aero : current?.fees;
+      const value = stake ? farmApr : current?.fees;
       group.appendChild(
         h(
           'button',
@@ -4747,7 +4758,11 @@ export class AppUi {
                     ? `Jetzt staken (${reward}-Rewards)?`
                     : 'Jetzt entstaken (Gebühren)?',
                 [
-                  farming
+                  chef
+                    ? stake
+                      ? `Der Bot zahlt offene Gebühren und den Rest im Wallet wieder ein und bringt die Position in die Farm (das NFT liegt dann im MasterChef, die Position bleibt deine). Danach verdient sie ${reward}-Rewards und weiter Handelsgebühren.`
+                      : `Der Bot nimmt die Position aus der Farm. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position nur noch Handelsgebühren.`
+                    : farming
                     ? stake
                       ? `Der Bot zahlt offene Gebühren und den Rest im Wallet wieder ein und bringt die Position in die Farm (sie bleibt in deinem Wallet). Danach verdient sie ${reward}-Rewards.`
                       : `Der Bot nimmt die Position aus der Farm. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position keine ${reward}-Rewards mehr; die Handelsgebühren der Farm-Pools gehen meist ganz an die Voter.`
@@ -4770,7 +4785,15 @@ export class AppUi {
           h(
             'span',
             { class: 'apr-name' },
-            farming ? (stake ? `${reward}-Rewards (Farm)` : 'Gebühren (ohne Farm)') : stake ? `${reward}-Rewards (staken)` : 'Gebühren (entstaken)',
+            farming
+              ? stake
+                ? chef
+                  ? `${reward} + Gebühren (Farm)`
+                  : `${reward}-Rewards (Farm)`
+                : 'Gebühren (ohne Farm)'
+              : stake
+                ? `${reward}-Rewards (staken)`
+                : 'Gebühren (entstaken)',
           ),
           h('strong', {}, apr ? percent(value) : '…'),
         ),
@@ -4779,15 +4802,17 @@ export class AppUi {
     let state = farming
       ? view.staked
         ? `In der Farm · verdient ${reward}`
-        : `Nicht in der Farm · verdient keine ${reward}-Rewards`
+        : chef
+          ? `Nicht in der Farm · verdient nur Gebühren`
+          : `Nicht in der Farm · verdient keine ${reward}-Rewards`
       : view.staked
         ? `Gestaked · verdient ${reward}`
         : 'Nicht gestaked · verdient Gebühren';
     if (switching || wanted !== undefined) {
       const action = farming ? (target ? 'In die Farm bringen' : 'Aus der Farm nehmen') : target ? 'Staken' : 'Entstaken';
       state = `${action} ${switching ? 'läuft' : 'ist angefordert'} (Fortschritt im Protokoll).`;
-    } else if (current?.aero !== undefined && current.fees !== undefined) {
-      const better = current.aero >= current.fees;
+    } else if (farmApr !== undefined && current?.fees !== undefined) {
+      const better = farmApr >= current.fees;
       if (better !== view.staked) state += ` · ${better ? `${reward}-Rewards` : 'Gebühren'} bringen gerade mehr`;
     }
     return h(
@@ -6837,7 +6862,7 @@ interface HistoryItem {
  */
 /**
  * The setting "Erträge" of a position: stay as it is, stake (Aero's gauge) or farm (Algebra farming: Blackhole,
- * Thena), or not.
+ * Thena; PancakeSwap's MasterChef), or not.
  */
 function stakeSelect(dex: DexId, selected: string, rewardSymbol: string | undefined, now: 'jetzt' | 'bisher'): HTMLSelectElement {
   const farm = dexInfo(dex).farming;
@@ -6847,7 +6872,15 @@ function stakeSelect(dex: DexId, selected: string, rewardSymbol: string | undefi
     { 'aria-label': 'Erträge' },
     h('option', { value: 'auto', selected: selected === 'auto' }, farm ? `wie ${now} (in der Farm bleibt in der Farm)` : `wie ${now} (gestaked bleibt gestaked)`),
     h('option', { value: 'ja', selected: selected === 'ja' }, farm ? `${reward}-Rewards (in die Farm)` : `${reward}-Rewards (staken)`),
-    h('option', { value: 'nein', selected: selected === 'nein' }, farm ? 'nicht farmen (verdient dann meist nichts)' : 'Handelsgebühren (nicht staken)'),
+    h(
+      'option',
+      { value: 'nein', selected: selected === 'nein' },
+      farm
+        ? dexInfo(dex).masterChef
+          ? 'nicht farmen (verdient nur Handelsgebühren)'
+          : 'nicht farmen (verdient dann meist nichts)'
+        : 'Handelsgebühren (nicht staken)',
+    ),
   ) as HTMLSelectElement;
 }
 

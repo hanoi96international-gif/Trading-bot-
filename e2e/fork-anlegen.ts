@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
-import { type DexId, dexContracts, farmingDex, keyedByTickSpacing } from '../src/dexes.ts';
+import { type DexId, dexContracts, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
+import { MasterChef } from '../src/masterchef.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
@@ -285,7 +286,7 @@ for (const { dex, keys, other } of targets) {
         amount0: stableIs0 ? '300' : '',
         amount1: stableIs0 ? '' : '300',
         rangePercent: 5,
-        stake: dex === 'aero' || farmingDex(dex),
+        stake: dex === 'aero' || farmingDex(dex) || masterChefDex(dex),
       });
       info = found;
       break;
@@ -310,7 +311,12 @@ for (const { dex, keys, other } of targets) {
   );
   const owner = getAddress(await npm.ownerOf(BigInt(result.tokenId)));
   if (dex === 'aero') assert.equal(owner, getAddress(info.gauge!), 'Aero: im Gauge gestaked');
-  else assert.equal(owner, me, `${dex}: Position in der Wallet`);
+  else if (masterChefDex(dex) && info.gauge) {
+    // PancakeSwap with a CAKE farm (BNB Chain): the NFT lies in the MasterChef, booked for the wallet
+    assert.ok(result.staked, `${dex}: in die Farm gebracht`);
+    assert.equal(owner, getAddress(info.gauge), `${dex}: im MasterChef`);
+    assert.equal(await new MasterChef(info.gauge, provider).userOf(BigInt(result.tokenId)), me, `${dex}: für die Wallet gebucht`);
+  } else assert.equal(owner, me, `${dex}: Position in der Wallet`);
   if (farmingDex(dex)) {
     // farmed: the NFT stays in the wallet, the position manager names the farming center
     assert.ok(info.farm && result.staked, `${dex}: in die Farm gebracht`);
@@ -324,7 +330,7 @@ for (const { dex, keys, other } of targets) {
   const restValue = getAddress(t0.address) === getAddress(STABLE) ? rest0 + rest1 / plan.info.price : rest1 + rest0 * plan.info.price;
   assert.ok(restValue < 9, `${dex}: Rest ${restValue.toFixed(2)} ${chain.stableSymbol} (über 3 %)`);
   results.push(
-    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit 300 ${chain.stableSymbol}, ±5 %${result.staked ? (info.farm ? ', in der Farm' : ', gestaked') : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
+    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit 300 ${chain.stableSymbol}, ±5 %${result.staked ? (info.farm || masterChefDex(dex) ? ', in der Farm' : ', gestaked') : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
   );
 }
 

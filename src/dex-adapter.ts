@@ -42,6 +42,7 @@ import {
 } from './abis.ts';
 import { type RawCaller, SWAP_QUOTER_ADDRESS, quoteWithCode } from './swap-quoter.ts';
 import { isDefinite } from './apr.ts';
+import { chefGaugeOf } from './masterchef.ts';
 import type { DexId } from './dexes.ts';
 import { marginalPriceAfter, MARGINAL_PART, priceAfter } from './uniswap-v4.ts';
 
@@ -107,6 +108,11 @@ export interface DexAdapter {
    * the reward rate at the gauge, no minimum stake time and no tapes. Unset: Aero's Metadex gauges.
    */
   readonly classicGauges?: boolean;
+  /**
+   * PancakeSwap V3: the farms of the MasterChef V3 (src/masterchef.ts). gaugeOf names the MasterChef of a pool whose
+   * farm pays CAKE; a farmed position's NFT lies there (like in Aero's gauges) and keeps earning fees.
+   */
+  readonly masterChef?: boolean;
   /** One pool per pair (Algebra): no fee tier or tick spacing tells pools apart, the key is always 0. */
   readonly onePoolPerPair?: boolean;
   /** The fee of a pool changes (Algebra, Pharaoh): shown as read from the pool, not as the key. */
@@ -350,11 +356,16 @@ function pancakeSwapParams(input: SwapInput) {
   return { ...uniSwapParams(input), deadline: input.deadline };
 }
 
-export const PANCAKE_V3_ADAPTER: DexAdapter = feeKeyedAdapter('pancake-v3', 'PancakeSwap V3', PANCAKE_FEE_TIERS, {
-  abi: PANCAKE_ROUTER_ABI,
-  data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
-  staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
-});
+export const PANCAKE_V3_ADAPTER: DexAdapter = {
+  ...feeKeyedAdapter('pancake-v3', 'PancakeSwap V3', PANCAKE_FEE_TIERS, {
+    abi: PANCAKE_ROUTER_ABI,
+    data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
+    staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
+  }),
+  masterChef: true,
+  // the "gauge" of a pool is the MasterChef while its farm pays CAKE
+  gaugeOf: chefGaugeOf,
+};
 
 /** SushiSwap V3: Uniswap V3's fee tiers, the first SwapRouter (deadline in the parameters, like PancakeSwap's). */
 export const SUSHI_V3_ADAPTER: DexAdapter = feeKeyedAdapter('sushi-v3', 'SushiSwap V3', UNISWAP_FEE_TIERS, {
