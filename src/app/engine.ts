@@ -33,6 +33,7 @@ import {
   parseChainId,
   parsePositionId,
   resolveLegacyChain,
+  publicRpcsOnly,
   rpcFallbacksOf,
   rpcUrlOf,
   saveSettings,
@@ -1112,6 +1113,7 @@ export class Engine {
     const chain = chainLabel(conn.chainId);
     conn.provider = new PostRpcProvider(url, this.opts.platform.post, conn.chainId, {
       fallbacks,
+      relayTransactions: publicRpcsOnly(this.opts.settings, conn.id),
       firstChecked: actual !== undefined,
       onSwitch: (message) => this.appLog('info', `${chain}: ${message}`),
     });

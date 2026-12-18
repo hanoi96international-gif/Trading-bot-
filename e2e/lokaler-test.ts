@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, MaxUint256, Wallet, formatUnits, getAddress, parseEther, parseUnits, toQuantity, type Signer } from 'ethers';
+import { Contract, JsonRpcProvider, MaxUint256, Transaction, Wallet, formatUnits, getAddress, parseEther, parseUnits, toQuantity, type Signer } from 'ethers';
 import { Chain } from '../src/chain.ts';
 import { readConfig } from '../src/config.ts';
 import { fileDocument } from '../src/files.ts';
@@ -166,15 +166,6 @@ function readState(file: string): BotState {
   return JSON.parse(readFileSync(file, 'utf8')) as BotState;
 }
 
-/** As if the first "nonce used, transaction unknown" had been seen two minutes ago (the bot waits a minute). */
-function backdateDropped(file: string): void {
-  const state = readState(file);
-  const pending = state.rebalance!.pendingTx!;
-  assert.ok(pending.droppedSince, 'beim ersten Mal noch nicht neu senden');
-  pending.droppedSince -= 120_000;
-  writeFileSync(file, JSON.stringify(state, null, 2));
-}
-
 function env(extra: Record<string, string>): Record<string, string> {
   return {
     RPC_URL: RPC,
@@ -204,6 +195,13 @@ const LAGGING_READS: Record<string, number> = { eth_call: 1, eth_estimateGas: 1,
 class CrashProvider extends JsonRpcProvider {
   blockBroadcast = false;
   /**
+   * > 0: a busy chain. Transactions with a lower priority fee are taken by the node (it answers with the hash) but
+   * never get into a block (held here), like a swap with the minimal fee while blocks are full.
+   */
+  minTip = 0n;
+  /** Signed transactions the busy chain took and never mined. */
+  readonly held: string[] = [];
+  /**
    * > 0: for this long after each receipt the state reads come from a node one block behind (public RPCs answer
    * from several nodes). Reads at a later block fail there with "header not found". eth_blockNumber is not
    * affected, as if another node answered it.
@@ -214,6 +212,13 @@ class CrashProvider extends JsonRpcProvider {
   private lagUntil = 0;
   private lagBlock = 0;
   override async send(method: string, params: Array<any> | Record<string, any>): Promise<any> {
+    if (method === 'eth_sendRawTransaction' && this.minTip > 0n && Array.isArray(params)) {
+      const tx = Transaction.from(params[0] as string);
+      if ((tx.maxPriorityFeePerGas ?? 0n) < this.minTip) {
+        if (!this.held.includes(tx.hash!)) this.held.push(tx.hash!);
+        return tx.hash;
+      }
+    }
     const index = LAGGING_READS[method];
     if (index !== undefined && Array.isArray(params) && Date.now() < this.lagUntil) {
       const tag = params[index];
@@ -279,6 +284,8 @@ async function inProcessBot(
     everyBroadcast?: () => Promise<void>;
     lagMs?: number;
     onProvider?: (provider: CrashProvider) => void;
+    /** Wait this long (ms) for a block before a transaction goes out again with higher fees. */
+    speedUpMs?: number;
   } = {},
 ): Promise<Rebalancer> {
   const cfg = readConfig(env({ PRIVATE_KEY: key, ...extraEnv }));
@@ -291,7 +298,9 @@ async function inProcessBot(
   const wallet = new Wallet(key, p);
   const out = notifier(prefix, lines);
   const store = options.store ?? new StateStore(fileDocument(cfg.stateFile));
-  const bot = new Rebalancer(cfg, new Chain(p, wallet, 8453n, out.log), store, out, wallet.address);
+  const chain = new Chain(p, wallet, 8453n, out.log);
+  chain.speedUpMs = options.speedUpMs;
+  const bot = new Rebalancer(cfg, chain, store, out, wallet.address);
   await bot.init();
   return bot;
 }
@@ -425,6 +434,8 @@ const foreignB = await balances(botB.address);
   const run1 = await inProcessBot('B1', KEYS[4]!, extra, lines, {
     store: new FreezingStore(stateB, (s) => s.rebalance?.pendingTx?.kind === 'withdraw'),
     blockBroadcast: true,
+    // the run waits for the transaction and sends it again with higher fees: that save is where the process died
+    speedUpMs: 2000,
   });
   await run1.tick();
   assert.equal(readState(stateB).rebalance?.pendingTx?.kind, 'withdraw');
@@ -483,18 +494,21 @@ console.log('\n=== C: signierte Transaktion geht verloren (Nonce anderweitig ben
   const run1 = await inProcessBot('C1', KEYS[4]!, extra, lines, {
     store: new FreezingStore(stateB, (s) => s.rebalance?.pendingTx?.kind === 'withdraw'),
     blockBroadcast: true,
+    speedUpMs: 2000,
   });
   await run1.tick();
   const lost = readState(stateB).rebalance!.pendingTx!;
   // something else is sent from the wallet with the same nonce
   await (await botB.sendTransaction({ to: botB.address, value: 0n, nonce: lost.nonce })).wait();
   const run2 = await inProcessBot('C2', KEYS[4]!, extra, lines);
+  const started = Date.now();
   await run2.tick();
   // a lagging node looks the same for a moment: the step is sent again only when it still looks so a minute later
-  assert.equal(readState(stateB).rebalance?.pendingTx?.hash, lost.hash, 'noch nicht neu gesendet');
-  backdateDropped(stateB);
-  const run3 = await inProcessBot('C3', KEYS[4]!, extra, lines);
-  await run3.tick();
+  // (the run waits for that minute itself, the next check could come late)
+  const waited = lines.findIndex((line) => line.includes('Ich prüfe in einer Minute noch einmal'));
+  const resent = lines.findIndex((line) => line.includes('nicht ausgeführt'));
+  assert.ok(waited >= 0 && waited < resent, 'erst geprüft, dann neu gesendet');
+  assert.ok(Date.now() - started >= 60_000, 'neu gesendet erst nach einer Minute');
   state = readState(stateB);
   assert.equal(state.rebalance, undefined);
   assert.equal(state.history.length, 2);
@@ -505,7 +519,7 @@ console.log('\n=== C: signierte Transaktion geht verloren (Nonce anderweitig ben
   const after = await balances(botB.address);
   assert.equal(after[0] - foreignB[0], BigInt(state.leftover0), 'Reste korrekt übernommen (token0)');
   assert.equal(after[1] - foreignB[1], BigInt(state.leftover1), 'Reste korrekt übernommen (token1)');
-  ok(`C: verlorene Transaktion erst nach zweiter Prüfung neu gesendet: #${id} -> #${state.tokenId}, Reste mitverwendet`);
+  ok(`C: verlorene Transaktion erst nach einer Minute neu gesendet, im selben Durchlauf: #${id} -> #${state.tokenId}, Reste mitverwendet`);
 }
 
 // ================================================================== D: status check
@@ -561,6 +575,7 @@ console.log('\n=== E: Position wird während des Rebalance von Hand aufgelöst =
   const run1 = await inProcessBot('E1', KEYS[4]!, extra, lines, {
     store: new FreezingStore(stateB, (s) => s.rebalance?.pendingTx?.kind === 'withdraw'),
     blockBroadcast: true,
+    speedUpMs: 2000,
   });
   await run1.tick();
   const nonce = readState(stateB).rebalance!.pendingTx!.nonce;
@@ -577,11 +592,9 @@ console.log('\n=== E: Position wird während des Rebalance von Hand aufgelöst =
   await (await npm.multicall(calls, { nonce })).wait();
   const wallet = await balances(botB.address);
   const run2 = await inProcessBot('E2', KEYS[4]!, extra, lines);
+  // the stored withdrawal never went out and its nonce is used: after a minute (in this run) the step is looked at
+  // again, and the position is empty
   await run2.tick();
-  backdateDropped(stateB);
-  const run3 = await inProcessBot('E3', KEYS[4]!, extra, lines);
-  await run3.tick();
-  await run3.tick();
   const state = readState(stateB);
   assert.equal(state.rebalance, undefined, 'Rebalance muss abgebrochen sein');
   assert.equal(state.tokenId, id.toString());
@@ -951,6 +964,51 @@ console.log('\n=== L: gestakte Position, das RPC liefert nach jeder Transaktion 
   console.log(`  ${lagging!.staleAnswers} alte Antworten des RPC, Rest im Wallet ${((rest / total) * 100).toFixed(3)} % des Werts`);
   assert.ok(rest / total < 0.01, 'Rest unter 1 % (volle Summe eingezahlt)');
   ok(`L: nachhinkendes RPC: entstaken, abziehen, tauschen, anlegen, staken in einem Durchlauf (#${id} -> #${newId})`);
+}
+
+// ================================================================== W: a swap waits for its block (busy chain)
+console.log('\n=== W: volle Chain: der Tausch mit minimaler Priority-Fee kommt nicht in einen Block ===');
+{
+  const botW = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botW.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(botW.address, weth('10'))).wait();
+  await (await d.usdc.mint(botW.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botW, base - 500, base + 500, amounts('1', '3000'));
+  const foreign = await balances(botW.address);
+  await moveTo(base + 500 + 300);
+
+  const stateW = join(WORK, 'w.json');
+  const lines: string[] = [];
+  let busy: CrashProvider | undefined;
+  const bot = await inProcessBot('W', botW.privateKey, { ZUSTAND_DATEI: stateW, POSITION_ID: id.toString() }, lines, {
+    // the swap goes out with 1 wei priority fee, the other steps with the node's usual one
+    onProvider: (p) => {
+      busy = p;
+      p.minTip = 1000n;
+    },
+    speedUpMs: 3000,
+  });
+  const started = Date.now();
+  await bot.tick();
+  const seconds = (Date.now() - started) / 1000;
+  const state = readState(stateW);
+  assert.ok(busy!.held.length >= 1, 'der Tausch mit minimaler Fee muss liegengeblieben sein');
+  for (const hash of busy!.held) assert.equal(await provider.getTransactionReceipt(hash), null);
+  assert.equal(state.rebalance, undefined, 'Rebalance muss im selben Durchlauf fertig sein');
+  assert.equal(state.history.length, 1);
+  assert.ok(lines.some((line) => /mit höherer Gebühr neu gesendet/.test(line)), 'neu gesendet mit höherer Gebühr');
+  assert.ok(!lines.some((line) => /abgebrochen|angehalten|pausiert|hängt seit/.test(line)), 'kein Abbruch, keine Pause');
+  const newId = BigInt(state.tokenId!);
+  assert.equal((await positionOf(id)).liquidity, 0n, 'alte Position muss leer sein');
+  assert.ok((await positionOf(newId)).liquidity > 0n);
+  const after = await balances(botW.address);
+  assert.equal(after[0] - foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+  assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+  const rest = await value(undefined, BigInt(state.leftover0), BigInt(state.leftover1));
+  const total = await value(newId, BigInt(state.leftover0), BigInt(state.leftover1));
+  assert.ok(rest / total < 0.01, 'Rest unter 1 % (volle Summe eingezahlt)');
+  ok(`W: Tausch blieb mit minimaler Fee liegen, nach 3 s mit höherer Gebühr neu gesendet, Rebalance in einem Durchlauf (${seconds.toFixed(0)} s, #${id} -> #${newId})`);
 }
 
 // ================================================================== X: exit (close the position)

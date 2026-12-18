@@ -71,7 +71,9 @@ Dabei gilt:
   vom letzten Mal. Anderes Guthaben im Wallet fasst er nicht an. Er sendet nie etwas an fremde Adressen.
 - Jede Transaktion wird vor dem Senden vermerkt. Stürzt der Bot ab, wird die App beendet oder fällt der
   Strom aus, macht er beim nächsten Start **an derselben Stelle weiter**, ohne etwas doppelt auszuführen.
-- Hängt eine Transaktion länger als 15 Minuten, bricht er sie mit einer Ersatz-Transaktion ab.
+- Kommt eine Transaktion nicht in einen Block, sendet er sie nach 45 Sekunden noch einmal mit höherer Gebühr
+  (dieselbe Transaktion, ab 1.28.1; siehe „Hängende Transaktionen“). Hängt sie trotzdem länger als 15 Minuten,
+  bricht er sie mit einer Ersatz-Transaktion ab.
 - Wurde die Position zwischendurch von Hand aufgelöst, bricht er ab und rührt nichts an. Dasselbe gilt,
   wenn sie mitten in einem Rebalance oder Compound das Wallet verlässt (an eine andere Adresse geschickt,
   auf aero.xyz gestaked oder geschlossen): Er zahlt nie in eine Position ein, die nicht mehr deinem Wallet
@@ -116,6 +118,31 @@ Dabei gilt:
   Mindest-Stakezeit“).
 - **Preis springt aus dem neuen Bereich:** Die Pause ist erst 3 min lang, bei Wiederholung 8 und 15 min (bisher
   immer 15 min).
+
+**Hängende Transaktionen (ab 1.28.1):** Bisher wartete der Bot bei einer Transaktion, die nicht in einen Block kam,
+bis zu 15 Minuten, bevor er etwas tat. Dazwischen beendete er die Prüfung, und im Hintergrund kam die nächste oft
+erst Minuten später (Android lässt Wecker im Standby nur ab und zu klingeln). Die Position stand so lange auf
+„in Arbeit“. Ursachen sind meist zu niedrige Gebühren: Der Grundpreis für Gas steigt nach dem Signieren, oder volle
+Blöcke nehmen erst Transaktionen mit mehr Priority-Fee (der Tausch geht mit 1 wei raus, siehe „MEV-Steuer“). Jetzt:
+
+- **Schneller nachsenden:** Ist eine Transaktion nach 45 Sekunden nicht im Block (auf HyperEVM mit großen Blöcken
+  nach 2,5 Minuten), signiert der Bot **dieselbe** Transaktion noch einmal mit höherer Gebühr: gleiche Nonce, gleicher
+  Inhalt, mindestens ein Viertel mehr und mindestens die übliche Gebühr der Chain. Nur eine Version kann in einen
+  Block kommen, und jede bewirkt dasselbe; der Bot achtet auf alle. Das geht bis zu viermal, im Protokoll steht
+  „mit höherer Gebühr neu gesendet“. Erst wenn auch das nicht hilft, bricht er sie nach 15 Minuten ab.
+- **Im selben Durchlauf warten:** Solange eine Transaktion offen ist, prüft der Bot weiter, statt den Durchlauf zu
+  beenden (bis zu 10 Minuten am Stück; das Handy bleibt dafür wach). Danach geht es sofort mit dem nächsten Schritt
+  weiter.
+- **An alle Knoten:** Eine signierte Transaktion geht an alle öffentlichen RPCs der Chain, nicht nur an einen. Ein
+  Knoten kann sie annehmen und trotzdem nicht weitergeben. Mit einer eigenen RPC-URL in den Einstellungen geht sie
+  nur dorthin (das kann eine private RPC sein).
+- **Ältere Transaktion blockiert:** Hängt eine frühere Transaktion der Wallet (z. B. aus dem Browser der App oder
+  einem anderen Bot), wartet jede spätere dahinter. Der Bot meldet das und ersetzt sie nach 5 Minuten durch eine
+  leere Transaktion an die eigene Adresse.
+- Auch Tausche, Bots, Zap und Bridge der App senden eine wartende Transaktion nach 45 Sekunden mit höherer Gebühr
+  neu.
+- **HyperEVM:** Die großen Blöcke haben einen eigenen Grundpreis für Gas (`eth_bigBlockGasPrice`). Eine Wallet auf
+  großen Blöcken zahlt jetzt den höheren der beiden.
 
 **Zu dünne Pools beim Rebalance (ab 1.11.0):** In einem Pool mit wenig Liquidität kann schon der Tausch ins
 Verhältnis den Preis weit verschieben. Bisher tauschte der Bot dann trotzdem alles: Der Preis lief aus der neuen
@@ -1741,7 +1768,8 @@ startet und fertig ist, und wenn etwas schiefgeht.
   immer wieder alles verfallen zu lassen. Bei sehr engen Ranges in stark schwankenden Pools (z. B. ±1,5 %) lohnt
   eine breitere Range: Sie bleibt länger als die 50 Minuten im Bereich.
 - **MEV-Steuer:** Aero kann auf Swaps mit hoher Priority-Fee eine Zusatzgebühr erheben. Der Bot sendet
-  Swaps deshalb mit 1 wei Priority-Fee. Wird so ein Swap nicht aufgenommen, nimmt er beim nächsten Mal
+  Swaps deshalb mit 1 wei Priority-Fee. Kommt so ein Swap nach 45 Sekunden nicht in einen Block, sendet er ihn mit der
+  üblichen Fee neu (ab 1.28.1; vorher erst nach 15 Minuten), und die weiteren Swaps desselben Rebalance zahlen gleich
   die übliche Fee.
 - **Kleine Reste** (unter 0,3 % der Position) bleiben im Wallet und fließen in den nächsten Rebalance.
 - **Keine Garantie.** Smart Contracts, Börsen und dieser Bot können Fehler haben. Nutze nur Geld, dessen
@@ -1830,6 +1858,17 @@ HyperCore, bei „missing“ 0,1 HYPE an `0x2222…2222`, `evmUserModify`, warte
 Quittung zurück). Die Engine hält eins je Chain mit großen Blöcken (`Engine.bigBlockSwitch`, gemerkt unter
 `grosseBloecke:<chain>:<adresse>`, zurückgeschaltet auch am Ende jedes Durchlaufs); der Browser der App
 (`browser-wallet.ts`) und der Rechner-Bot (`src/index.ts`) nutzen dasselbe.
+
+Hängende Transaktionen (ab 1.28.1): `Chain.sendOnce` wartet `speedUpAfterMs()` (45 s, mit großen Blöcken 150 s) auf
+die Quittung und wirft dann `PendingError`. `Rebalancer.settlePending` fragt `Chain.checkPending(tx, waitMs)` (alle
+Versionen: `PendingTx.replaced`; Status `pending` mit `waitsFor`, wenn eine frühere Nonce der Wallet offen ist),
+beschleunigt mit `Chain.speedUp` (gleiche Nonce und gleicher Inhalt, Gebühren aus `fasterFees`; die neue Version wird
+vor dem Senden gespeichert), höchstens `MAX_SPEED_UPS` mal, und ersetzt eine blockierende frühere Transaktion nach
+`BLOCKED_CANCEL_MS` (`Chain.cancel`). `runRebalance` bleibt dabei im Durchlauf (`RUN_BUDGET_MS` 10 min).
+`sendAndWait` (`src/app/tx.ts`) beschleunigt ebenso. `PostRpcProvider` mit `relayTransactions` (nur ohne eigene
+RPC-URL, `publicRpcsOnly`) schickt `eth_sendRawTransaction` zusätzlich an die anderen RPCs der Chain. Test:
+`test/speed-up.test.ts`, Szenario W in `e2e/lokaler-test.ts` (`CrashProvider.minTip`: eine volle Chain nimmt den
+Tausch mit 1 wei an und baut ihn nie in einen Block ein).
 
 Lern-Trader (ab 1.25.0): `src/trading/` (Kerzen, Indikatoren, Bibliothek der Einstiege, Backtest, Statistik, Lernen
 und Level), ausgeführt von `src/app/bot-runner.ts` (`stepTrader`, `traderTrade`), Karte in `src/app/trader-ui.ts`.

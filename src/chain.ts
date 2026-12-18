@@ -99,6 +99,38 @@ export interface SignedTx {
   maxPriorityFeePerGas: string;
 }
 
+/** A signed transaction that is not mined yet. */
+export interface OpenTx extends SignedTx {
+  /** Earlier versions of it (same nonce and content, lower fees): any one of them may be the one that is mined. */
+  replaced?: string[];
+}
+
+/**
+ * A transaction that is not in a block after this long is signed again with higher fees: same nonce, same content,
+ * so only one of the versions can be mined and each has the same effect. Fees that were right when it was signed
+ * can be too low a few blocks later (the base fee rose, the block is full of transactions that pay more).
+ */
+export const SPEED_UP_MS = 45_000;
+/** The same for a wallet on HyperEVM's big blocks: one comes about every minute. */
+export const SPEED_UP_BIG_BLOCKS_MS = 150_000;
+
+/**
+ * Fees of a new version of a waiting transaction: a quarter more than before (nodes take a replacement only if both
+ * fees are at least 10 % higher), at least the node's tip and twice the base fee of now.
+ */
+export function fasterFees(
+  before: { tip: bigint; maxFee: bigint },
+  now: { baseFee: bigint; tip: bigint },
+): { tip: bigint; maxFee: bigint } {
+  const tip = max((before.tip * 5n) / 4n + 1n, now.tip);
+  return { tip, maxFee: max((before.maxFee * 5n) / 4n + 1n, now.baseFee * 2n + tip) };
+}
+
+export type SpeedUpResult =
+  | { status: 'sent'; tx: SignedTx }
+  /** The node refused the new version (the old one may be mined meanwhile: "nonce too low"). */
+  | { status: 'refused'; message: string };
+
 export interface SendOptions {
   label: string;
   /** Fixed priority fee in wei; otherwise the node's suggestion is used. */
@@ -133,7 +165,8 @@ export class RevertedError extends Error {
 export type PendingStatus =
   | { status: 'success'; receipt: TransactionReceipt }
   | { status: 'reverted'; receipt: TransactionReceipt }
-  | { status: 'pending' }
+  /** Not in a block yet; `waitsFor`: the nonce of an earlier transaction of the wallet that is not mined either. */
+  | { status: 'pending'; waitsFor?: number }
   /** In a block according to the node, but the receipt is not served yet. */
   | { status: 'unconfirmed' }
   | { status: 'dropped' };
@@ -152,6 +185,8 @@ export class Chain {
 
   /** HyperEVM: moves the wallet to the big blocks for a transaction that needs them (see send). */
   bigBlocks?: BigBlockSwitch;
+  /** Tests: wait this long (ms) for a block before a transaction is sent again with higher fees. */
+  speedUpMs?: number;
 
   get chainName(): string {
     return chainLabel(this.chainId);
@@ -162,15 +197,33 @@ export class Chain {
   }
 
   async baseFee(): Promise<bigint> {
+    let base: bigint;
     try {
       const block = await this.provider.getBlock('latest');
-      return block?.baseFeePerGas ?? 0n;
+      base = block?.baseFeePerGas ?? 0n;
     } catch (error) {
       // a node without the block it has just named ("invalid block height" on HyperEVM): the gas price instead (the
       // base fee plus a tip at most, so the fee cap only comes out a little higher)
       if (!isNoAnswer(error)) throw error;
-      return BigInt(await this.provider.send('eth_gasPrice', []));
+      base = BigInt(await this.provider.send('eth_gasPrice', []));
     }
+    // HyperEVM: the big blocks have a base fee of their own; a wallet on them must pay that one
+    if (this.wallet && (await usesBigBlocks(this.provider, this.chainId, this.wallet.address))) {
+      try {
+        const big = BigInt(await this.provider.send('eth_bigBlockGasPrice', []));
+        if (big > base) base = big;
+      } catch {
+        // not known to this node: the base fee of the small blocks
+      }
+    }
+    return base;
+  }
+
+  /** How long a transaction may wait for its block before it is sent again with higher fees. */
+  async speedUpAfterMs(): Promise<number> {
+    if (this.speedUpMs !== undefined) return this.speedUpMs;
+    if (this.wallet && (await usesBigBlocks(this.provider, this.chainId, this.wallet.address))) return SPEED_UP_BIG_BLOCKS_MS;
+    return SPEED_UP_MS;
   }
 
   async suggestedPriorityFee(): Promise<bigint> {
@@ -254,7 +307,8 @@ export class Chain {
       return signedHash;
     });
     this.log(`${options.label}: gesendet ${this.txLink(hash)}`);
-    const receipt = await this.waitForReceipt(hash, 3 * 60_000);
+    // not mined in time: the caller looks after it (checkPending, speedUp)
+    const receipt = await this.waitForReceipt(hash, await this.speedUpAfterMs());
     if (!receipt) throw new PendingError(hash);
     this.sendLock.settled(receipt.blockNumber, nonce);
     if (receipt.status !== 1) throw new RevertedError(hash, this.txLink(hash), receipt);
@@ -311,10 +365,16 @@ export class Chain {
   }
 
   /** Polls for the receipt (plain requests only, no block subscriptions that keep timers running). */
-  async waitForReceipt(hash: string, timeoutMs: number): Promise<TransactionReceipt | null> {
+  waitForReceipt(hash: string, timeoutMs: number): Promise<TransactionReceipt | null> {
+    return this.waitForAnyReceipt([hash], timeoutMs);
+  }
+
+  /** Polls for the receipt of any of these transactions (versions of one with the same nonce). */
+  async waitForAnyReceipt(hashes: string[], timeoutMs: number): Promise<TransactionReceipt | null> {
     const end = Date.now() + timeoutMs;
     for (;;) {
-      const receipt = await this.provider.getTransactionReceipt(hash);
+      const receipts = await Promise.all(hashes.map((hash) => this.provider.getTransactionReceipt(hash)));
+      const receipt = receipts.find((each) => each !== null);
       if (receipt) return receipt;
       const left = end - Date.now();
       if (left <= 0) return null;
@@ -322,22 +382,29 @@ export class Chain {
     }
   }
 
-  /** Finds out what happened to a transaction that was signed before a restart or timeout. */
-  async checkPending(tx: { hash: string; raw: string; nonce: number }): Promise<PendingStatus> {
+  /**
+   * Finds out what happened to a transaction that was signed before a restart or timeout, or that waits for its
+   * block: mined (any of its versions), still waiting (sent again, then waited for at most `waitMs`), in a block
+   * without a receipt yet, or replaced by another transaction with its nonce.
+   */
+  async checkPending(tx: OpenTx, waitMs = 60_000): Promise<PendingStatus> {
     const wallet = this.requireWallet();
+    const hashes = [tx.hash, ...(tx.replaced ?? []).filter((hash) => hash !== tx.hash)];
     const mined = (receipt: TransactionReceipt): PendingStatus => {
       this.sendLock.settled(receipt.blockNumber, tx.nonce);
       return { status: receipt.status === 1 ? 'success' : 'reverted', receipt };
     };
-    let receipt = await this.provider.getTransactionReceipt(tx.hash);
+    let receipt = await this.waitForAnyReceipt(hashes, 0);
     if (receipt) return mined(receipt);
     const latestNonce = await this.provider.getTransactionCount(wallet.address, 'latest');
     if (latestNonce > tx.nonce) {
       // The nonce is used. Either by this transaction (receipt not indexed yet) or by another one.
-      receipt = await this.waitForReceipt(tx.hash, 15_000);
+      receipt = await this.waitForAnyReceipt(hashes, 15_000);
       if (receipt) return mined(receipt);
-      const known = await this.provider.getTransaction(tx.hash);
-      if (known?.blockNumber != null) return { status: 'unconfirmed' };
+      for (const hash of hashes) {
+        const known = await this.provider.getTransaction(hash);
+        if (known?.blockNumber != null) return { status: 'unconfirmed' };
+      }
       return { status: 'dropped' };
     }
     try {
@@ -345,33 +412,78 @@ export class Chain {
     } catch {
       // already known to the node, or not accepted; both are fine here
     }
-    receipt = await this.waitForReceipt(tx.hash, 60_000);
+    receipt = await this.waitForAnyReceipt(hashes, waitMs);
     if (receipt) return mined(receipt);
-    return { status: 'pending' };
+    // a nonce below this one is not mined either: an earlier transaction of the wallet holds this one back
+    return latestNonce < tx.nonce ? { status: 'pending', waitsFor: latestNonce } : { status: 'pending' };
   }
 
-  /** Replaces a stuck transaction with an empty one to the own address (same nonce, higher fees). */
+  /**
+   * Signs the transaction again with higher fees (same nonce, same content) and sends it. `onSigned` gets the new
+   * version before it goes out, so it can be stored first: whichever version is mined, it is known.
+   */
+  async speedUp(tx: OpenTx, onSigned: (next: SignedTx) => void): Promise<SpeedUpResult> {
+    const wallet = this.requireWallet();
+    return this.sendLock.run(async () => {
+      const old = Transaction.from(tx.raw);
+      const { tip, maxFee } = fasterFees(
+        { tip: BigInt(tx.maxPriorityFeePerGas), maxFee: BigInt(tx.maxFeePerGas) },
+        { baseFee: await this.baseFee(), tip: await this.suggestedPriorityFee() },
+      );
+      const raw = await wallet.signTransaction({
+        type: 2,
+        chainId: this.chainId,
+        nonce: tx.nonce,
+        to: old.to ?? undefined,
+        value: old.value,
+        data: old.data,
+        gasLimit: old.gasLimit,
+        accessList: old.accessList ?? undefined,
+        maxPriorityFeePerGas: tip,
+        maxFeePerGas: maxFee,
+      });
+      const hash = Transaction.from(raw).hash;
+      if (!hash) throw new Error('Signierte Transaktion hat keinen Hash.');
+      const next: SignedTx = { hash, raw, nonce: tx.nonce, maxFeePerGas: maxFee.toString(), maxPriorityFeePerGas: tip.toString() };
+      onSigned(next);
+      try {
+        await this.provider.broadcastTransaction(raw);
+      } catch (error) {
+        // a clear no (fee still too low, not enough for gas, an older version mined meanwhile): the older versions
+        // stay; no clear answer: it may have arrived like any other version
+        if (!isAlreadyKnown(error) && isDefiniteRejection(error)) return { status: 'refused', message: describeError(error) };
+      }
+      return { status: 'sent', tx: next };
+    });
+  }
+
+  /**
+   * Replaces a stuck transaction with an empty one to the own address (same nonce, higher fees). Without its fees
+   * (a transaction of the wallet the bot did not send itself) the cancel pays well above the current fees.
+   */
   async cancel(tx: { nonce: number; maxFeePerGas: string; maxPriorityFeePerGas: string }): Promise<string> {
     const wallet = this.requireWallet();
-    const baseFee = await this.baseFee();
-    const suggested = await this.suggestedPriorityFee();
-    const oldTip = BigInt(tx.maxPriorityFeePerGas);
-    const oldMax = BigInt(tx.maxFeePerGas);
-    const tip = max(max((oldTip * 15n) / 10n + 1n, suggested * 2n), parseUnits('0.001', 'gwei'));
-    const maxFee = max(max((oldMax * 15n) / 10n + 1n, baseFee * 3n + tip), tip);
-    const raw = await wallet.signTransaction({
-      to: wallet.address,
-      value: 0n,
-      from: wallet.address,
-      chainId: this.chainId,
-      type: 2,
-      nonce: tx.nonce,
-      gasLimit: 21_000n,
-      maxPriorityFeePerGas: tip,
-      maxFeePerGas: maxFee,
+    return this.sendLock.run(async () => {
+      const baseFee = await this.baseFee();
+      const suggested = await this.suggestedPriorityFee();
+      const oldTip = BigInt(tx.maxPriorityFeePerGas);
+      const oldMax = BigInt(tx.maxFeePerGas);
+      const tip = max(max((oldTip * 15n) / 10n + 1n, suggested * 2n), parseUnits('0.001', 'gwei'));
+      const maxFee = max(max((oldMax * 15n) / 10n + 1n, baseFee * 3n + tip), tip);
+      const raw = await wallet.signTransaction({
+        to: wallet.address,
+        value: 0n,
+        from: wallet.address,
+        chainId: this.chainId,
+        type: 2,
+        nonce: tx.nonce,
+        gasLimit: 21_000n,
+        maxPriorityFeePerGas: tip,
+        maxFeePerGas: maxFee,
+      });
+      const response = await this.provider.broadcastTransaction(raw);
+      return response.hash;
     });
-    const response = await this.provider.broadcastTransaction(raw);
-    return response.hash;
   }
 
   requireWallet(): Wallet {

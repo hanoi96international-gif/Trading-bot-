@@ -13,7 +13,7 @@ import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
 import type { Engine } from './engine.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
-import { type AppSettings, type ContractSettings, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+import { type AppSettings, type ContractSettings, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
 /**
  * Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap, Pharaoh,
@@ -460,7 +460,10 @@ export class WalletHome {
     if (known && known.url === url) return known.provider;
     known?.provider.destroy();
     this.oracles.delete(chainId);
-    const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), { fallbacks: rpcFallbacksOf(this.hooks.settings, chainId) });
+    const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), {
+      fallbacks: rpcFallbacksOf(this.hooks.settings, chainId),
+      relayTransactions: publicRpcsOnly(this.hooks.settings, chainId),
+    });
     this.providers.set(chainId, { url, provider });
     return provider;
   }

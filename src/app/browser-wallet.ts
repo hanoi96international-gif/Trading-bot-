@@ -26,7 +26,7 @@ import { sqrtPriceAtTick } from '../math.ts';
 import { sleep } from '../timers.ts';
 import type { Engine } from './engine.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
-import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
 /** What the dialog of the app shows before a transaction or signature. */
 export interface ConfirmRequest {
@@ -332,7 +332,10 @@ export class BrowserWallet {
     const known = this.providers.get(chainId);
     if (known && known.url === url) return known.provider;
     known?.provider.destroy();
-    const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), { fallbacks: rpcFallbacksOf(this.hooks.settings, chainId) });
+    const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), {
+      fallbacks: rpcFallbacksOf(this.hooks.settings, chainId),
+      relayTransactions: publicRpcsOnly(this.hooks.settings, chainId),
+    });
     this.providers.set(chainId, { url, provider });
     return provider;
   }

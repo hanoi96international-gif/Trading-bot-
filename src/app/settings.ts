@@ -238,6 +238,11 @@ export function rpcFallbacksOf(settings: AppSettings, chainId: string): string[]
   return [...(own ? [info.rpcUrl] : []), ...(info.fallbackRpcUrls ?? [])].filter((url) => !sameUrl(url, own));
 }
 
+/** True if the app sends to the chain's public RPCs only (no own RPC URL): signed transactions may go to all of them. */
+export function publicRpcsOnly(settings: AppSettings, chainId: string): boolean {
+  return !settings.chains[chainId]?.rpcUrl;
+}
+
 export function maxGasOf(settings: AppSettings, chainId: string): number {
   return settings.chains[chainId]?.maxGasGwei ?? chainInfo(chainId)?.maxGasGwei ?? 0;
 }

@@ -62,6 +62,11 @@ export interface RpcOptions {
   firstChecked?: boolean;
   /** False: every eth_call goes out on its own (no Multicall3). */
   batchCalls?: boolean;
+  /**
+   * A signed transaction goes to the backup RPCs too (only the chain's public RPCs: an own RPC can be a private one
+   * that keeps transactions out of the public mempool).
+   */
+  relayTransactions?: boolean;
 }
 
 /** At most this many calls in one Multicall3 call (the gas of an eth_call is limited by the RPC). */
@@ -274,6 +279,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       const result = await this.postTo(endpoint, body);
       if (!(result instanceof Unanswered)) {
         if (failed && last && failed !== endpoint) this.note(failed, endpoint, last);
+        if (sending && this.options.relayTransactions) this.relay(body, endpoint);
         return { ...result, url: endpoint.url };
       }
       last = result;
@@ -283,6 +289,22 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       if (sending && result.status !== 429) break;
     }
     throw last?.error ?? makeError(`RPC ${hostOf(this.endpoints[0]!.url)} nicht erreichbar`, 'NETWORK_ERROR', { event: 'request' });
+  }
+
+  /**
+   * Sends a signed transaction to the other RPCs of the chain as well, without waiting for them: a node can take a
+   * transaction and still not pass it on to the others (or the sequencer), and then it never gets into a block. The
+   * same signed transaction can be mined only once, whoever passes it on.
+   */
+  private relay(body: string, done: Endpoint): void {
+    const now = Date.now();
+    for (const endpoint of this.endpoints) {
+      if (endpoint === done || endpoint.pausedUntil > now) continue;
+      void (async () => {
+        if (!endpoint.checked && !(await this.check(endpoint))) return;
+        await this.post(endpoint.url, body, this.timeoutMs);
+      })().catch(() => undefined);
+    }
   }
 
   /** The first RPC (in the given order) that is not paused. */

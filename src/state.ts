@@ -15,6 +15,13 @@ export interface PendingTx {
   cancelHash?: string;
   /** First time the nonce looked used by another transaction (confirmed only a while later). */
   droppedSince?: number;
+  /** Earlier versions of this transaction (same nonce and content, lower fees): one of them may be mined. */
+  replaced?: string[];
+  /** How often it was sent again with higher fees, and when last. */
+  bumps?: number;
+  bumpedAt?: number;
+  /** First time an earlier transaction of the wallet (this nonce) was seen holding it back. */
+  waitsFor?: { nonce: number; since: number; cancelSentAt?: number };
 }
 
 /**

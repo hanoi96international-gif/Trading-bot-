@@ -74,6 +74,7 @@ import { PriceOracle, type PriceSource } from './prices.ts';
 import {
   type BotState,
   type Payout,
+  type PendingTx,
   type RebalanceState,
   type StateStore,
   type Stats,
@@ -110,12 +111,23 @@ const MAX_UINT128 = (1n << 128n) - 1n;
 const DEADLINE_SECONDS = 600;
 const MAX_FAILURES = 5;
 /**
- * One run of an operation goes on through all its steps (approvals, top-ups, a few retries) instead of waiting for
- * the next check after each problem: in the background the next check can come late. It ends after this time (the
- * app keeps the phone awake for a check for 12 minutes; a transaction can take 3 minutes more).
+ * One run of an operation goes on through all its steps (approvals, top-ups, a few retries, waiting for a
+ * transaction) instead of waiting for the next check after each problem: in the background the next check can come
+ * minutes late (Android lets alarms in standby fire only now and then). It ends after this time; the app keeps the
+ * phone awake as long as the run makes requests (CycleWatch.java). Ten minutes hold about ten transactions in
+ * HyperEVM's big blocks.
  */
-const RUN_BUDGET_MS = 6 * 60_000;
-const MAX_ROUNDS = 40;
+const RUN_BUDGET_MS = 10 * 60_000;
+const MAX_ROUNDS = 60;
+/** A transaction that waits for its block is sent again with higher fees at most this often (see Chain.speedUp). */
+const MAX_SPEED_UPS = 4;
+/** One look at a transaction that waits for its block waits at most this long for the receipt. */
+const PENDING_LOOK_MS = 30_000;
+/**
+ * An earlier transaction of the wallet that is not mined holds every later one back (nonces go in order). After
+ * this long it is replaced by an empty one, so the operation can go on.
+ */
+const BLOCKED_CANCEL_MS = 5 * 60_000;
 /** Pauses before a failed step is tried again in the same run; after these the next check goes on. */
 const RETRY_PAUSES_MS = [2_000, 4_000, 8_000, 15_000];
 /** After MAX_FAILURES in a row the operation waits, each time longer, and then goes on by itself. */
@@ -2040,9 +2052,10 @@ export class Rebalancer {
       }
       try {
         if (rb.pendingTx) {
-          // still open after settlePending waited a minute for it: the next run looks again (in 20 s with the app
-          // open), so the other positions are checked in between
-          if (!(await this.settlePending(rb))) return;
+          // not mined yet: this run waits for it (and sends it again with higher fees after a while) instead of
+          // ending, since in the background the next check can come minutes late
+          const looked = Date.now();
+          if (!(await this.settlePending(rb)) && Date.now() - looked < 2000) await sleep(2000);
           continue;
         }
         // what the user asked for (an exit protects the money) does not wait for gas below the limit
@@ -3285,7 +3298,8 @@ export class Rebalancer {
   /** Looks up a transaction that was signed earlier (before a restart or a timeout). */
   private async settlePending(rb: RebalanceState): Promise<boolean> {
     const pending = rb.pendingTx!;
-    const result = await this.chain.checkPending(pending);
+    const speedUpMs = await this.chain.speedUpAfterMs();
+    const result = await this.chain.checkPending(pending, Math.min(PENDING_LOOK_MS, speedUpMs));
     switch (result.status) {
       case 'success':
         await this.complete(rb, pending.kind, result.receipt);
@@ -3325,9 +3339,19 @@ export class Rebalancer {
         pending.droppedSince = undefined;
         this.throttledLog(`Transaktion ${this.chain.txLink(pending.hash)} ist im Block, die Node liefert den Beleg noch nicht.`);
         return false;
-      case 'pending':
+      case 'pending': {
         pending.droppedSince = undefined;
-        if (!pending.cancelSentAt && Date.now() - pending.sentAt > STUCK_MS) {
+        if (result.waitsFor !== undefined) {
+          await this.unblock(rb, pending, result.waitsFor);
+          return false;
+        }
+        pending.waitsFor = undefined;
+        const now = Date.now();
+        if (!pending.cancelSentAt && (pending.bumps ?? 0) < MAX_SPEED_UPS && now - (pending.bumpedAt ?? pending.sentAt) >= speedUpMs) {
+          await this.speedUp(rb, pending);
+          return false;
+        }
+        if (!pending.cancelSentAt && now - pending.sentAt > STUCK_MS) {
           const hash = await this.chain.cancel(pending);
           pending.cancelSentAt = Date.now();
           pending.cancelHash = hash;
@@ -3337,6 +3361,80 @@ export class Rebalancer {
           this.throttledLog(`Warte auf Bestätigung von ${this.chain.txLink(pending.hash)}`);
         }
         return false;
+      }
+    }
+  }
+
+  /**
+   * The transaction waits for its block longer than usual: the fees it was signed with are too low by now (the base
+   * fee rose, the blocks are full of transactions that pay more). It goes out again, same nonce and content, with
+   * higher fees; whichever version is mined, settlePending finds it.
+   */
+  private async speedUp(rb: RebalanceState, pending: PendingTx): Promise<void> {
+    const waited = durationText((Date.now() - pending.sentAt) / 1000);
+    const result = await this.chain.speedUp(pending, (next) => {
+      // stored before it goes out
+      pending.replaced = [...(pending.replaced ?? []), next.hash];
+      pending.bumps = (pending.bumps ?? 0) + 1;
+      pending.bumpedAt = Date.now();
+      this.save();
+    });
+    if (result.status === 'refused' && /nonce too low|nonce has already been used|already known/i.test(result.message)) {
+      // one of the versions is in a block meanwhile: the next look finds its receipt
+      this.out.log(`Transaktion ${this.chain.txLink(pending.hash)} ist inzwischen in einem Block, ich hole die Quittung.`);
+      return;
+    }
+    if (result.status === 'refused') {
+      this.out.warn(
+        `Transaktion ${this.chain.txLink(pending.hash)} wartet seit ${waited} auf ihren Block. Mit höherer Gebühr nimmt ` +
+          `die Node sie nicht an (${result.message}). Ich prüfe weiter.`,
+      );
+      return;
+    }
+    const next = result.tx;
+    pending.replaced = [...(pending.replaced ?? []).filter((hash) => hash !== next.hash), pending.hash];
+    pending.hash = next.hash;
+    pending.raw = next.raw;
+    pending.maxFeePerGas = next.maxFeePerGas;
+    pending.maxPriorityFeePerGas = next.maxPriorityFeePerGas;
+    // a swap waited with the minimal priority fee (busy chain): the further swaps of this operation pay the usual one
+    if (pending.kind === 'swap' || pending.kind === 'swapReward') rb.normalSwapTip = true;
+    this.save();
+    this.out.log(
+      `Transaktion nach ${waited} noch nicht im Block: mit höherer Gebühr neu gesendet (gleiche Transaktion, ` +
+        `${formatUnits(BigInt(next.maxPriorityFeePerGas), 'gwei')} gwei Priority-Fee): ${this.chain.txLink(next.hash)}`,
+    );
+  }
+
+  /**
+   * An earlier transaction of the wallet (nonce `nonce`, sent by the app's browser, another bot of the app or
+   * another wallet app with the same key) is not mined, and the bot's transaction waits behind it. After a while it
+   * is replaced by an empty transaction to the own address, once.
+   */
+  private async unblock(rb: RebalanceState, pending: PendingTx, nonce: number): Promise<void> {
+    const now = Date.now();
+    if (pending.waitsFor?.nonce !== nonce) pending.waitsFor = { nonce, since: now };
+    const blocked = pending.waitsFor;
+    if (blocked.cancelSentAt || now - blocked.since < BLOCKED_CANCEL_MS) {
+      this.save();
+      this.throttledLog(
+        `${this.chain.txLink(pending.hash)} wartet auf eine frühere Transaktion deiner Wallet (Nonce ${nonce}), die noch ` +
+          'nicht im Block ist.',
+        'waits-for',
+      );
+      return;
+    }
+    blocked.cancelSentAt = now;
+    this.save();
+    try {
+      const hash = await this.chain.cancel({ nonce, maxFeePerGas: '0', maxPriorityFeePerGas: '0' });
+      this.out.warn(
+        `Eine frühere Transaktion deiner Wallet (Nonce ${nonce}) hängt seit über ${durationText((now - blocked.since) / 1000)} ` +
+          `und hält den Schritt „${this.stepName(rb.step)}“ auf. Ich ersetze sie durch eine leere ` +
+          `Transaktion: ${this.chain.txLink(hash)}`,
+      );
+    } catch (error) {
+      this.out.warn(`Die hängende Transaktion mit Nonce ${nonce} ließ sich nicht ersetzen (${describeError(error)}). Ich warte weiter.`);
     }
   }
 

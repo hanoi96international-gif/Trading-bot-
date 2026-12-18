@@ -29,7 +29,44 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 vormittags, released ist 1.28.0)
+## Stand und offene Punkte (18.12.2026 nachmittags, released ist 1.28.0; 1.28.1 fertig getestet, nicht released)
+
+### 1.28.1 (NICHT released, Stand 18.12.2026 nachmittags, Branch `claude/optimistic-mayer-9eitxy`, versionCode 54)
+
+Auftrag: „Der automatische rebalance hängt sich oft auf / Das muss dringend behoben werden“. Rückfrage beantwortet:
+Symptom „lange in Arbeit“ und „Transaktion hängt“, auf allen Chains (Base, Robinhood Chain, HyperEVM). Kein Protokoll
+vom Gerät; die Ursachen sind aus dem Code hergeleitet.
+
+- **Ursachen:** (1) Eine Transaktion, die nicht in einen Block kam, blieb mit ihren Gebühren liegen: `sendOnce`
+  wartete 3 min, `settlePending` schickte dieselbe Rohtransaktion nur erneut und brach erst nach `STUCK_MS` (15 min)
+  mit einer leeren Transaktion ab. Tausche gehen mit 1 wei Priority-Fee raus (MEV-Steuer), Gebühren-Obergrenze
+  2 × Grundpreis + Tip. (2) Nach 60 s Warten in `settlePending` endete der Durchlauf; im Hintergrund kommt der
+  nächste Wecker im Standby oft erst Minuten später. (3) Die Rohtransaktion ging nur an eine RPC.
+- **Lösung:** `Chain.speedUp` (gleiche Nonce und gleicher Inhalt, Gebühren `fasterFees`: +25 %, mindestens Tip der
+  Node und 2 × Grundpreis jetzt; neue Version vor dem Senden gespeichert in `PendingTx.replaced`), nach
+  `speedUpAfterMs()` 45 s (große Blöcke 150 s), höchstens 4-mal; `checkPending(tx, waitMs)` prüft alle Versionen,
+  Status `pending` mit `waitsFor` (frühere Nonce der Wallet offen) → `unblock` ersetzt sie nach 5 min einmal durch
+  eine leere Transaktion. `runRebalance` bleibt bei offener Transaktion im Durchlauf, `RUN_BUDGET_MS` 10 min (vorher
+  6), `MAX_ROUNDS` 60. Ein beschleunigter Tausch setzt `normalSwapTip`. `sendAndWait` (`tx.ts`: Tausch, Bots, Zap,
+  Bridge) beschleunigt ebenso. `PostRpcProvider.relayTransactions` (nur ohne eigene RPC-URL, `publicRpcsOnly`)
+  schickt `eth_sendRawTransaction` auch an die anderen RPCs. `Chain.baseFee` nimmt mit großen Blöcken
+  `eth_bigBlockGasPrice`, falls höher (live 18.12.2026: kleine Blöcke 0,49 gwei, große 0,1 gwei, Tip 0).
+  `Chain.cancel` läuft jetzt unter dem `SendLock`.
+- **Tests:** `test/speed-up.test.ts` (6), e2e Szenario **W** (volle Chain: `CrashProvider.minTip` nimmt den Tausch mit
+  1 wei an und baut ihn nie ein; Bot sendet nach 3 s mit 1 gwei neu, Rebalance in einem Durchlauf, 7 s). B, C, E
+  angepasst: C wartet die Minute bis „nicht ausgeführt“ im selben Durchlauf (vorher zweiter Durchlauf mit
+  zurückdatiertem `droppedSince`). `npm test` 372, `tsc`, `npm run e2e` ganz grün, `npm run test:app` 172 ✔. **Noch
+  nicht:** Gradle-Build mit `-Xlint:all`, `scripts/release.mjs`, Zertifikat, Push auf main (der Nutzer hat den Release
+  unterbrochen). Nicht am Gerät, nicht mit echtem Geld.
+- **Beispiel des Nutzers (iPhone-Web-App, Aero auf Base, an der Chain nachgelesen):** Entstaken, Abziehen und Tausch
+  in 18 s, dann 27 min keine Transaktion, danach Anlegen, Nachlegen und Staken in 80 s. Keine Transaktion hing: iOS
+  hält die Web-App an, sobald sie nicht vorne ist (vermutlich App geöffnet → überfällige Prüfung → Rebalance →
+  App verlassen). 1.28.1 ändert daran nichts. Dem Nutzer vorgeschlagen (wartet auf Antwort): während eines Rebalance
+  den Bildschirm anlassen (Wake Lock in `web-platform.ts`), Hinweis „App vorne lassen“, Protokolleintrag „angehalten
+  von … bis …“ nach einer Pause durch iOS; danach 1.28.1 releasen.
+- **Offen:** Ein Protokoll eines Hängers vom Handy fehlt weiter. Hängt es noch, zeigt das Protokoll jetzt „mit höherer
+  Gebühr neu gesendet“, „wartet auf eine frühere Transaktion deiner Wallet“ oder „läuft schon …, ich mache gleich
+  weiter“; danach gezielt weiter.
 
 ### 1.28.0 (released 18.12.2026 vormittags, Branch `claude/optimistic-mayer-9eitxy`, versionCode 53)
 
@@ -192,6 +229,9 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   `api.hyperliquid.xyz` erlaubt, seit 1.26.2 auch rpc.hyperliquid.xyz und rpc.hypurrscan.io.
 
 ### Als Nächstes (Reihenfolge)
+
+00000. **Nach 1.28.1 (nur der Nutzer):** Beobachten, ob der automatische Rebalance noch hängt; wenn ja, ein Foto des
+   Protokolls (Reiter Verlauf) der Stelle schicken lassen (siehe 1.28.1 „Offen“).
 
 0000. **Nach 1.27.0/1.28.0 (nur der Nutzer):** In der Wallet HYPE auf HyperCore sehen; im Reiter Bridge die Karte
    „HYPE zwischen HyperEVM und HyperCore“; die Wallet steht seit dem Auflösen auf großen Blöcken (jede Transaktion
@@ -725,7 +765,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser) ist das aktuelle Release; davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+**1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf) ist fertig getestet, aber noch nicht released; das aktuelle Release ist **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

@@ -2,7 +2,16 @@
 // position), the bridge and the aggregator swaps. The caller holds the chain's send lock (engine.sendLock), so the
 // nonce cannot clash with the bot or a transfer.
 import { Transaction, type TransactionReceipt } from 'ethers';
-import { BlockGasError, fitGasLimit, nextNonce, usesBigBlocks, waitForBlock } from '../chain.ts';
+import {
+  BlockGasError,
+  SPEED_UP_BIG_BLOCKS_MS,
+  SPEED_UP_MS,
+  fasterFees,
+  fitGasLimit,
+  nextNonce,
+  usesBigBlocks,
+  waitForBlock,
+} from '../chain.ts';
 import { sleep } from '../timers.ts';
 import type { PostRpcProvider } from './platform.ts';
 import { type WalletHome, shortError } from './wallet-home.ts';
@@ -13,13 +22,21 @@ export interface TxRequest {
   value?: bigint;
 }
 
-/** Throws `fail(message)` when the transaction would revert, cannot be sent, failed or was not mined in time. */
+/** A transaction that waits for its block is sent again with higher fees at most this often. */
+const MAX_SPEED_UPS = 4;
+
+/**
+ * Throws `fail(message)` when the transaction would revert, cannot be sent, failed or was not mined in time. One that
+ * waits for its block longer than usual goes out again with higher fees (same nonce and content).
+ */
 export async function sendAndWait(
   wallet: WalletHome,
   chainId: string,
   tx: TxRequest,
   fail: (message: string) => Error,
   timeoutMs = 10 * 60_000,
+  /** Tests: wait this long (ms) for a block before the transaction goes out again with higher fees. */
+  speedUpAfterMs?: number,
 ): Promise<TransactionReceipt> {
   const engine = wallet.requireEngine();
   const provider: PostRpcProvider = wallet.provider(chainId);
@@ -37,32 +54,52 @@ export async function sendAndWait(
     if (error instanceof BlockGasError) throw fail(error.message);
     throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
   }
-  const { tip, maxFee } = await wallet.fees(provider);
+  let fees = await wallet.fees(provider);
   const nonce = await nextNonce(provider, engine.address, lock);
-  const raw = await engine.signerOn(provider).signTransaction({
-    type: 2,
-    chainId: BigInt(chainId),
-    nonce,
-    to: tx.to,
-    value,
-    data: tx.data,
-    gasLimit,
-    maxFeePerGas: maxFee,
-    maxPriorityFeePerGas: tip,
-  });
+  const sign = (tip: bigint, maxFee: bigint) =>
+    engine.signerOn(provider).signTransaction({
+      type: 2,
+      chainId: BigInt(chainId),
+      nonce,
+      to: tx.to,
+      value,
+      data: tx.data,
+      gasLimit,
+      maxFeePerGas: maxFee,
+      maxPriorityFeePerGas: tip,
+    });
+  const raw = await sign(fees.tip, fees.maxFee);
   const hash = Transaction.from(raw).hash!;
   try {
     await provider.send('eth_sendRawTransaction', [raw]);
   } catch (error) {
     if (!/already known|known transaction/i.test(shortError(error))) throw fail(`Senden fehlgeschlagen: ${shortError(error)}`);
   }
-  const end = Date.now() + timeoutMs;
+  // every version of it (same nonce and content): whichever is mined
+  const hashes = [hash];
+  const speedUpMs = speedUpAfterMs ?? ((await usesBigBlocks(provider, chainId, engine.address)) ? SPEED_UP_BIG_BLOCKS_MS : SPEED_UP_MS);
+  let lastSent = Date.now();
+  const end = lastSent + timeoutMs;
   while (Date.now() < end) {
-    const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
+    const receipts = await Promise.all(hashes.map((each) => provider.getTransactionReceipt(each).catch(() => null)));
+    const receipt = receipts.find((each) => each !== null);
     if (receipt) {
       lock.settled(receipt.blockNumber, nonce);
-      if (receipt.status !== 1) throw fail(`Transaktion fehlgeschlagen: ${hash}`);
+      if (receipt.status !== 1) throw fail(`Transaktion fehlgeschlagen: ${receipt.hash}`);
       return receipt;
+    }
+    if (hashes.length <= MAX_SPEED_UPS && Date.now() - lastSent >= speedUpMs) {
+      lastSent = Date.now();
+      try {
+        const now = await wallet.fees(provider);
+        const next = fasterFees({ tip: fees.tip, maxFee: fees.maxFee }, { baseFee: now.maxFee - now.tip, tip: now.tip });
+        const faster = await sign(next.tip, next.maxFee);
+        hashes.push(Transaction.from(faster).hash!);
+        await provider.send('eth_sendRawTransaction', [faster]);
+        fees = next;
+      } catch {
+        // refused (fee still too low, an older version mined meanwhile) or no answer: the versions sent go on
+      }
     }
     await sleep(1500);
   }
