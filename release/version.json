@@ -1,14 +1,15 @@
 {
-  "versionCode": 57,
-  "versionName": "1.30.1",
-  "apk": "aero-bot-1.30.1.apk",
-  "size": 2681351,
-  "sha256": "53fc25f04081b75497aa9ea826f15eac8d49a177e985762401ee22718973a763",
+  "versionCode": 58,
+  "versionName": "1.31.0",
+  "apk": "aero-bot-1.31.0.apk",
+  "size": 2685147,
+  "sha256": "b96fa5580903f705369c837e2ecb731e90854745dfaee6ca589210e4107bf69b",
   "minSdk": 26,
   "notes": [
-    "Portfolio-Trader: Zinsen auf freies Geld nur mit deiner Zustimmung („Zinsen erlauben …“ auf der Karte)",
-    "Karten von Portfolio-Trader und Zins-Optimierer zeigen Vault, Eingezahlt, Wert jetzt, APR und Zinsen bisher",
-    "Jeder Bot zählt und holt nur seine eigenen Anteile am Vault; deine eigene Einzahlung bleibt unberührt",
-    "Das freie Geld des Portfolio-Traders ist für alle anderen Bots gesperrt"
+    "Portfolio-Trader: „Geld aus“ – du wählst vorher, aus welchem Stablecoin sein Budget kommt (z. B. USDC auf Base); er kauft nur damit",
+    "Karte „Im Wallet für den Bot“: welcher Stablecoin auf welcher Chain für ihn zurückgelegt ist, was im Vault und was in Coins steckt, und was im Wallet fehlt",
+    "Wallet-Liste: unter jedem Token, wie viel davon die Bots für sich halten",
+    "Warnung, wenn das Budget für die Coins zu klein ist (unter 10 $ je Kauf kauft er nicht)",
+    "Freies Geld parken schon ab 10 $; die Karte sagt, warum gerade nicht geparkt wird"
   ]
 }

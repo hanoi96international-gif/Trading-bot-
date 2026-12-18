@@ -3726,6 +3726,18 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     dialog = await newBot('Portfolio-Trader');
     const coinChips = dialog.locator('.portfolio-coin-chips .chip');
     assert.equal(await dialog.locator('.portfolio-coin-chips .chip.selected').count(), 9, 'neun Coins vorgewählt');
+    // where its money comes from: the stablecoin with the most in the wallet, picked beforehand
+    const sourceSelect = dialog.getByLabel('Geld aus', { exact: true });
+    await until('Geld aus: USDC auf Base', async () => /^USDC auf Base · [\d.,]+ im Wallet$/.test(((await sourceSelect.locator('option:checked').innerText().catch(() => '')) || '').trim()), 15).catch(async (error) => {
+      throw new Error(`${(error as Error).message}\nAuswahl: ${await sourceSelect.evaluate((element) => [...(element as HTMLSelectElement).options].map((option) => `${option.selected ? '*' : ''}${option.text}`).join(' | ')).catch(() => '?')}`);
+    });
+    // a budget too small for its coins: the form says it would buy nothing
+    const budgetHint = dialog.locator('.portfolio-budget-hint');
+    await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('20');
+    await until('Hinweis: zu kleines Budget', async () => /^So kauft er nie: Mit 20,00 \$ auf 9 Coins ist ein Anteil etwa 2,22 \$, höchstens 4,44 \$\. Käufe unter 10,00 \$ lässt er aus/.test((await budgetHint.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 5);
+    assert.ok(await budgetHint.evaluate((element) => element.classList.contains('warn')), 'als Warnung');
+    await budgetHint.scrollIntoViewIfNeeded();
+    await shot('38a-portfolio-budget-klein');
     for (const chip of await coinChips.all()) {
       const name = await chip.getAttribute('aria-label');
       if ((await chip.getAttribute('aria-pressed')) === 'true' && name !== 'ETH') await chip.click();
@@ -3743,11 +3755,15 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await dialog.locator('.portfolio-coin-chips .chip[aria-label="SOL"]').click();
     await until('Hinweis weg', async () => !(await missingHint.isVisible()), 5);
     await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('300');
+    await until('Hinweis: Geld aus USDC auf Base', async () => /^Sein freies Geld \(was nicht in Coins steckt\) legt er in USDC auf Base für sich zurück; dort liegen [\d.,]+ USDC\.$/.test((await budgetHint.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 5);
     // interest on the free money only with the user's consent: off in a new bot
     assert.equal(await dialog.getByLabel('Freies Geld verzinsen').isChecked(), false, 'Zinsen nur mit Zustimmung');
     await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
-    const pfBot = (await added(before + 1)) as SavedBot & { coins?: string[]; chains?: string[]; risk?: string; parkCash?: boolean };
+    const pfBot = (await added(before + 1)) as SavedBot & { coins?: string[]; chains?: string[]; risk?: string; parkCash?: boolean; source?: { chainId: string; token: string; symbol?: string } };
     assert.ok(!pfBot.parkCash, 'ohne Zustimmung kein Parken');
+    assert.equal(pfBot.source?.chainId, '8453');
+    assert.equal(pfBot.source?.token.toLowerCase(), usdcAddress.toLowerCase());
+    assert.equal(pfBot.source?.symbol, 'USDC');
     assert.equal(pfBot.kind, 'portfolio');
     assert.deepEqual(pfBot.coins, ['ETH']);
     assert.deepEqual(pfBot.chains, ['8453']);
@@ -3761,6 +3777,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     const text = await pfCard.innerText();
     for (const part of ['Wert jetzt', 'Ergebnis Papier', 'Rückblick', 'Nur halten', 'Größter Rückgang']) assert.ok(text.toLowerCase().includes(part.toLowerCase()), `${part}: ${text}`);
     assert.equal(await pfCard.locator('svg.trader-curve').count(), 1, 'Kurve des Rückblicks');
+    // in the test mode nothing of the wallet is kept for it
+    assert.match((await pfCard.locator('.portfolio-wallet').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Im Wallet für den Bot\s*Geld aus USDC auf Base\s*Testmodus: Er rechnet nur auf dem Papier/i);
     assert.equal(await pfCard.locator('li.portfolio-coin.wanted').count(), 1, 'ETH im Aufwärtstrend');
     // one coin: its slot is the whole capital
     assert.match(await pfCard.locator('.portfolio-slot').innerText(), /Anteil\s+100\s%/);
@@ -3843,9 +3861,24 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
       assert.equal(BigInt(liveCash?.shares ?? '0'), parkedShares, 'der Bot kennt seine eigenen Anteile');
       await card(pfBot.id).locator('.portfolio-cash-box').scrollIntoViewIfNeeded();
       await shot('38f-portfolio-zinsen');
+      // which money of the wallet is the bot's: its vault and its coins (the rest of its budget), locked for other bots
+      const walletBox = card(pfBot.id).locator('.portfolio-wallet');
+      await until('Im Wallet für den Bot', async () => /Steakhouse USDC[\s\S]*in Coins/.test((await walletBox.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 60);
+      const walletText = (await walletBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+      for (const part of ['Geld aus USDC auf Base', 'für die anderen Bots gesperrt']) assert.ok(walletText.includes(part), `${part}: ${walletText}`);
+      await walletBox.scrollIntoViewIfNeeded();
+      await shot('38g-portfolio-wallet');
+      // the wallet's list on the overview names what the bot holds
+      await gotoTab('Übersicht');
+      const reserved = page.locator('.wallet-token .wallet-reserved', { hasText: 'für Portfolio-Trader' });
+      await until('Wallet: WETH für den Portfolio-Trader', async () => (await reserved.count()) > 0, 60);
+      assert.match((await reserved.first().innerText()).replace(/[\u00a0\u202f]/g, ' '), /^[\d.,]+ für .*Portfolio-Trader/);
+      await reserved.first().scrollIntoViewIfNeeded();
+      await shot('8b-wallet-fuer-bots');
+      await gotoTab('Bots');
     }
     cheapTips = false;
-    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $; 37 Coins zur Wahl, Hinweis bei SOL ohne BNB Chain), Rückblick mit sechs Zusatz-Werkzeugen und Zinsen über die Tageskerzen von Hyperliquid, Marktlage, Analyse mit Fibonacci, RSI, MACD, ADX, Funding; Papier-Kauf; Zinsen erst nach Zustimmung auf der Karte (Dialog nennt Vault und APR), Papier-Zinsen; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC („Ruhig“ bei starker Schwankung), den Rest in Steakhouse USDC geparkt (${formatUnits(parkedShares, 6)} eigene Anteile, Karte mit Eingezahlt, Wert, APR, Zinsen)`);
+    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $; 37 Coins zur Wahl, Hinweis bei SOL ohne BNB Chain), Rückblick mit sechs Zusatz-Werkzeugen und Zinsen über die Tageskerzen von Hyperliquid, Marktlage, Analyse mit Fibonacci, RSI, MACD, ADX, Funding; Papier-Kauf; Zinsen erst nach Zustimmung auf der Karte (Dialog nennt Vault und APR), Papier-Zinsen; Geld aus USDC auf Base vorgewählt, Warnung bei 20 $ auf 9 Coins; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC („Ruhig“ bei starker Schwankung), den Rest in Steakhouse USDC geparkt (${formatUnits(parkedShares, 6)} eigene Anteile, Karte mit Eingezahlt, Wert, APR, Zinsen), „Im Wallet für den Bot“ und Zeile in der Wallet`);
   }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN

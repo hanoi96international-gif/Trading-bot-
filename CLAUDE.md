@@ -29,7 +29,64 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.1)
+## Stand und offene Punkte (18.12.2026 nachts, released ist 1.31.0)
+
+### 1.31.0 (released 18.12.2026 nachts, Branch `claude/eager-newton-159yqj`, versionCode 58)
+
+Auftrag (mit Keystore und drei Fotos eines Portfolio-Traders: 15 Coins, 10 Chains, Budget 20 $, automatisch, Zinsen
+erlaubt, Karte „Hält gerade nichts … Freies Geld verzinsen: erlaubt. 20,00 $ liegen gerade im Wallet; der Bot parkt
+sie, sobald nichts zu kaufen ist“): „Weiter“, dann „Es wird nirgendwo angezeigt welcher Wert aus den wallet für den bot
+geblockt wird. Also 30 usdc auf base oder so was man vorher auswählen muss. Passiert bei dem Bot gerade überhaupt
+irgendwas?“
+
+**Befund (Antwort an den Nutzer):** Mit 20 $ auf 15 Coins ist ein Anteil etwa 1,33 $, höchstens 2,67 $; Käufe unter
+`PORTFOLIO_MIN_TRADE_USD` (10 $) lässt der Bot aus: Er hätte nie gekauft, auch nicht bei steigenden Trends. Parken
+erst ab 50 $ (`PORTFOLIO_CASH_MIN_USD`), die Karte sagte trotzdem „parkt sie, sobald nichts zu kaufen ist“. In der
+iPhone-Web-App laufen Bots nur, solange die App offen ist.
+
+**Inhalt:**
+- **Geld aus** (`PortfolioBot.source` = Chain, Stablecoin, Symbol; Formular `select[aria-label="Geld aus"]`, neue Bots:
+  der Stablecoin mit den meisten Dollar auf den gewählten Chains, bestehende behalten ihre Wahl, ohne Quelle
+  „Automatisch“ wie bis 1.30.1). In der Auswahl stehen nur Token, die das Orakel als Stablecoin kennt; kennt es auf
+  einer Chain keinen (Test-Chain), die nach `isStableSymbol`.
+- **Eigenes Geld je Ort:** `PortfolioBook.spots` (Dollar in anderen Stablecoins als der Quelle: Bridge-Ziel,
+  Verkaufserlös, aus dem Vault), gebucht von `creditSpot`/`debitSpot`. `workOutReserve` gibt je Bot `BotReserve`
+  (`parts`, `wantedUsd`, `missingUsd`): erst `spots`, dann die Quelle, ohne Quelle die größten Stablecoins.
+  Mit Quelle zahlen Kauf, Bridge und Parken nur aus dem eigenen Teil (`ownStables`, `ownReserve`); andere Stablecoins
+  des Wallets fasst er nicht an. Wechsel der Quelle → Notiz im Verlauf; neues Buch (Modus) löscht `spots`.
+- **Anzeige:** Karte Block `.portfolio-wallet` „Im Wallet für den Bot“ (Quelle, `li.portfolio-wallet-part` je
+  Stablecoin mit Chain-Logo, Vault, „in Coins“, Warnung `.portfolio-wallet-missing`, „für die anderen Bots gesperrt“),
+  Testmodus/aus mit eigenem Satz. `BotRunner.portfolioWallet(id)` und `walletReserved(chainId, token, decimals)` lesen
+  den zuletzt gerechneten Stand (`reserveShown`, neu nach 60 s oder nach jeder Transaktion, dann `touch`), Übersicht:
+  `.wallet-reserved` unter dem Token („20,00 für Portfolio-Trader“, auch Coins der Bots und Budget des Lern-Traders).
+- **Zu kleines Budget:** `portfolioBudgetCheck`/`portfolioBudgetText` (`src/trading/portfolio.ts`, dorthin zog
+  `PORTFOLIO_MIN_TRADE_USD`): `never` (größter Anteil < 10 $), `some`, `whole` (Drittel < 10 $), `ok`; Warnung
+  `.portfolio-small` auf der Karte und `.portfolio-budget-hint` im Formular (live bei Budget und Coins).
+- **Parken:** `PORTFOLIO_CASH_MIN_USD` 10 statt 50 (die Gas-Regel „ein Monat Zinsen ≥ 3 × Gas“ bleibt);
+  `PortfolioBook.parkNote` mit dem Grund (Karte: „noch nicht geparkt: … Nächster Versuch …“); mit Quelle nur dort.
+- Texte: `BOT_GUIDES.portfolio.safety`, README (Portfolio-Trader: „Geld aus“, „Was im Wallet für ihn liegt“, „Zu kleines
+  Budget“; Für Entwickler).
+
+**Tests:** `npm test` 399 (neu: `portfolioBudgetCheck` in `portfolio.test.ts`; `bot-runner.test.ts`: Quelle und
+Anzeige, fehlendes Geld, Testmodus hält nichts, mit Quelle kein fremdes Geld, Bridge bleibt eigenes Geld und Kauf von
+dort, Parken ab 40 $, 20 $ scheitert an der Gas-Regel mit Grund, unter 10 $), `tsc`, `npm run test:app` ganz grün 174 ✔ (87 Prüfungen, „21725 in 1400 Multicall3-Anfragen, 580 einzeln“; neu: „Geld aus“
+im Formular mit USDC auf Base vorgewählt und gespeichert, Warnung bei 20 $ auf 9 Coins, Karte `.portfolio-wallet` im
+Testmodus und automatisch mit Vault und Coins, `.wallet-reserved` auf der Übersicht; Screenshots
+`38a-portfolio-budget-klein`, `38g-portfolio-wallet`, `8b-wallet-fuer-bots`), `npm run test:web` grün,
+`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert,
+Zertifikat geprüft. Stolperstein im App-Test: `d.usdc` ist ein Vertrag, die Adresse steht in `usdcAddress`; das Orakel
+der Test-Chain kennt den lokalen USDC anfangs nicht als Stablecoin (deshalb die Auswahl nach Symbol). Nicht am Gerät,
+nicht mit echtem Geld.
+
+**Offen:** Ergebnis der Farming-Analyse aus der Session davor fehlt (lag im Scratchpad, verloren); bei Bedarf neu
+machen (weitere DEXe mit eigenem Reward-Token, APR je Range wie Aero/up. auch für Pharaoh/Ramses/Blackhole/Thena).
+Die Bridge-Strecke des Portfolio-Traders und das Parken auf einer echten Chain sind weiter nur in Unit- und App-Test
+geprüft.
+
+**Umgebung** (`env_013qUU7gmuiNfVY6Vp3pkHne`, „Trading-bot-“, laut `get_environment` ohne Setup-Skript): Werkzeuge von
+Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, Init-Skripte), `npm ci`,
+`android/local.properties`, `e2e/vorbereiten.sh` (zusammen etwa 5 min). Keystore aus dem Upload dieser Session im
+Scratchpad.
 
 ### 1.30.1 (released 18.12.2026 abends, Branch `claude/ecstatic-knuth-3r4wah`, versionCode 57)
 
@@ -423,6 +480,11 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   `api.hyperliquid.xyz` erlaubt, seit 1.26.2 auch rpc.hyperliquid.xyz und rpc.hypurrscan.io.
 
 ### Als Nächstes (Reihenfolge)
+
+AA. **Nach 1.31.0 (nur der Nutzer):** Portfolio-Trader „Bearbeiten“ → „Geld aus“ wählen (z. B. USDC auf Base), Budget
+   passend zu den Coins (die Warnung nennt die Grenze: ab 10 $ je Coin ganze Anteile, ab 30 $ je Coin wie gemessen);
+   Karte „Im Wallet für den Bot“ und Zeile „… für Portfolio-Trader“ in der Wallet ansehen; Grund, warum nicht geparkt
+   wird, auf der Karte.
 
 A. **Nach 1.30.1 (nur der Nutzer):** Portfolio-Trader: Zinsen nur nach „Zinsen erlauben …“ (Häkchen im Formular für
    neue Bots aus), Karte mit Vault, Eingezahlt, Wert jetzt, APR, Zinsen bisher; Zins-Optimierer-Karte ebenso; Bots
@@ -970,7 +1032,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.31.0** (versionCode 58: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -1004,7 +1066,7 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
 f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0, 1.30.0 und der WIP-Commit 673b18d) ist
-ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1).
+ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1) und `claude/eager-newton-159yqj` (1.31.0).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

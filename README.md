@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.30.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.30.1.apk).
+   [Conan Money herunterladen (aero-bot-1.31.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.31.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1437,6 +1437,20 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
     **APR** und **Zinsen bisher**, dazu was das bei der APR von jetzt am Tag und im Monat bringt; daneben, was noch
     ohne Zinsen im Wallet liegt. Ohne Zustimmung nennt sie den Vault und die APR, die möglich wären. Im Testmodus
     rechnet er die Zinsen des besten Vaults auf dem Papier.
+- **Geld aus (ab 1.31.0):** Im Formular wählst du vorher, aus welchem Stablecoin sein Budget kommt, etwa „USDC auf
+  Base“ (vorgewählt ist der Stablecoin mit den meisten Dollar auf den gewählten Chains; „Automatisch“ verteilt wie bis
+  1.30.1 auf die Stablecoins seiner Chains, die größten zuerst). Sein freies Geld legt er dort für sich zurück, kauft
+  nur damit und bringt nur das über Relay auf die Chain eines Coins; was er hingebracht oder für verkaufte Coins
+  bekommen hat, bleibt dort seins (`PortfolioBook.spots`). Andere Stablecoins des Wallets fasst er nicht an.
+- **Was im Wallet für ihn liegt (ab 1.31.0):** Die Karte zeigt im Block „Im Wallet für den Bot“, welcher Stablecoin
+  auf welcher Chain für ihn zurückgelegt ist (für die anderen Bots gesperrt, für dich nicht), was im Vault und was in
+  Coins steckt, und warnt, wenn im Wallet ein Teil seines Budgets fehlt. In der Wallet-Liste auf der Übersicht steht
+  unter jedem Token, wie viel davon die Bots für sich halten („20,00 für Portfolio-Trader“).
+- **Zu kleines Budget (ab 1.31.0):** Käufe unter 10 $ lässt er aus (Gas und Gebühren). Formular und Karte sagen, wenn
+  das Budget für die Coins zu klein ist: Mit 20 $ auf 15 Coins ist ein Anteil etwa 1,33 $, höchstens 2,67 $, so kauft
+  er nie. Ab 10 $ je Coin kauft er ganze Anteile, ab 30 $ je Coin folgt er der Regel in Dritteln wie im Rückblick.
+  Parken im Vault geht ab 1.31.0 schon ab 10 $ freiem Geld (vorher 50 $), wenn ein Monat Zinsen das Gas dreimal
+  deckt; warum er gerade nicht parkt, steht auf der Karte.
 - **Marktwissen (ab 1.30.0):** Die Karte zeigt die **Bitcoin-Marktlage** (Bitcoin über oder unter seinem
   200-Tage-Schnitt, seit wann) und je Coin das **Funding** seiner Perps auf Hyperliquid (im Jahr, mit Einordnung und
   offenen Kontrakten). Beides entscheidet nicht mit: Ein halber Anteil für Altcoins, solange Bitcoin unter seinem
@@ -1922,6 +1936,12 @@ Bücher älterer Versionen einmal aus, `VaultTrader.planWithdraw(…, ownShares)
 Geld der Portfolio-Trader ist über `spendable` → `portfolioReserved`/`workOutReserve` für alle anderen Bots gesperrt,
 Zustimmung `BotRunner.setParkCash`, Anzeige `parkedBox` in `portfolio-ui.ts` (auch für den Zins-Optimierer:
 `ParkedVault.inUsd`/`valueUsd`/`apy`/`earnedUsd`), `cashChoices` und `finderVault` für die Karte.
+Ab 1.31.0: Quelle `PortfolioBot.source` (Formular „Geld aus“), `PortfolioBook.spots` (Dollar in anderen Stablecoins,
+gebucht von `creditSpot`/`debitSpot` bei Verkauf, Bridge, Kauf, Vault), `workOutReserve` gibt je Bot `BotReserve`
+(Teile, gewünscht, fehlend; erst `spots`, dann die Quelle, ohne Quelle die größten), `ownStables` begrenzt Kauf, Bridge
+und Parken auf das eigene Geld, `portfolioWallet`/`walletReserved` für Karte und Wallet-Liste (einmal je Minute neu,
+dann `touch`), `portfolioBudgetCheck`/`portfolioBudgetText` und `PORTFOLIO_MIN_TRADE_USD` in `src/trading/portfolio.ts`,
+`PortfolioBook.parkNote`, `PORTFOLIO_CASH_MIN_USD` 10.
 Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
 
 HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK

@@ -2290,13 +2290,22 @@ export class AppUi {
     const items: { usd?: number; element: HTMLElement }[] = [];
     for (const token of balances?.tokens ?? []) {
       const avatar = tokenAvatar(token.symbol, token.chainId, token.address);
+      // what of it the bots keep for themselves (locked for the other bots, not for the user)
+      const kept = token.address ? this.bots.walletReserved(token.chainId, token.address, token.decimals) : undefined;
+      const keptAmount = kept && kept.amount > 0n ? (kept.amount < token.amount ? kept.amount : token.amount) : 0n;
       items.push({
         usd: token.usd,
         element: h(
           'li',
           { class: 'wallet-token' },
           avatar,
-          h('span', { class: 'wallet-symbol' }, h('strong', {}, token.symbol), h('span', { class: 'small muted' }, chainLabel(token.chainId))),
+          h(
+            'span',
+            { class: 'wallet-symbol' },
+            h('strong', {}, token.symbol),
+            h('span', { class: 'small muted' }, chainLabel(token.chainId)),
+            keptAmount > 0n ? h('span', { class: 'small wallet-reserved' }, `${formatAmount(keptAmount, token.decimals)} für ${kept!.bots.join(', ')}`) : null,
+          ),
           h(
             'span',
             { class: 'wallet-values' },

@@ -460,6 +460,50 @@ export interface PortfolioMove {
   why: string;
 }
 
+/** Smaller changes of a holding are left out: they cost more in gas and fees than they bring (dollars). */
+export const PORTFOLIO_MIN_TRADE_USD = 10;
+
+/** What a budget allows with this many coins: their share, and whether the bot can buy at all. */
+export interface PortfolioBudgetCheck {
+  /** Equal share of a coin, and the largest one a calm coin gets (SLOT_CAP times as much). */
+  equalUsd: number;
+  mostUsd: number;
+  /** From this budget a whole equal share is a buy, and from this one a third of it (one moving average more). */
+  wholeUsd: number;
+  thirdsUsd: number;
+  /**
+   * never: even the largest share is below the smallest buy; some: only the calm coins' larger shares reach it;
+   * whole: it buys and sells only whole shares, not in thirds; ok: it follows the rule as measured.
+   */
+  level: 'never' | 'some' | 'whole' | 'ok';
+}
+
+/** The words for a budget too small for its coins (undefined: it is large enough). */
+export function portfolioBudgetText(check: PortfolioBudgetCheck, budgetUsd: number, coins: number, money: (usd: number) => string, minUsd = PORTFOLIO_MIN_TRADE_USD): string | undefined {
+  const shares = `Mit ${money(budgetUsd)} auf ${coins} ${coins === 1 ? 'Coin' : 'Coins'} ist ein Anteil etwa ${money(check.equalUsd)}${coins > 1 ? `, höchstens ${money(check.mostUsd)}` : ''}`;
+  const small = `Käufe unter ${money(minUsd)} lässt er aus (Gas und Gebühren fräßen sie auf)`;
+  switch (check.level) {
+    case 'never':
+      return `So kauft er nie: ${shares}. ${small}. Ab ${money(check.wholeUsd)} kauft er ganze Anteile, ab ${money(check.thirdsUsd)} folgt er der Regel in Dritteln wie im Rückblick. Oder weniger Coins wählen.`;
+    case 'some':
+      return `Er kauft fast nichts: ${shares}. ${small}; nur die ruhigsten Coins mit größerem Anteil kommen darüber. Ab ${money(check.wholeUsd)} kauft er jeden Coin, ab ${money(check.thirdsUsd)} folgt er der Regel in Dritteln.`;
+    case 'whole':
+      return `${shares}: Er kauft und verkauft nur ganze Anteile, nicht in Dritteln wie im Rückblick (${small.charAt(0).toLowerCase()}${small.slice(1)}). Ab ${money(check.thirdsUsd)} folgt er der Regel ganz.`;
+    default:
+      return undefined;
+  }
+}
+
+export function portfolioBudgetCheck(budgetUsd: number, coins: number, minUsd = PORTFOLIO_MIN_TRADE_USD): PortfolioBudgetCheck {
+  const n = Math.max(1, coins);
+  const equalUsd = budgetUsd / n;
+  const mostUsd = Math.min(budgetUsd, equalUsd * SLOT_CAP);
+  const wholeUsd = minUsd * n;
+  const thirdsUsd = 3 * minUsd * n;
+  const level = mostUsd < minUsd ? 'never' : equalUsd < minUsd ? 'some' : equalUsd / 3 < minUsd ? 'whole' : 'ok';
+  return { equalUsd, mostUsd, wholeUsd, thirdsUsd, level };
+}
+
 /**
  * What to buy and sell now: each coin's target (weight × capital) against what it holds. A coin changes only once
  * the gap is a quarter of an equal share (fewer swaps for the same result), and never for less than `minUsd`; a coin whose

@@ -139,6 +139,7 @@ import type { DailyRow } from '../trading/analysis.ts';
 import {
   KEPT_DAYS,
   PORTFOLIO_COST_PER_SIDE,
+  PORTFOLIO_MIN_TRADE_USD,
   PORTFOLIO_RULE,
   PORTFOLIO_TOOLS,
   marketRegime,
@@ -218,16 +219,18 @@ const DAY_MS = 86_400_000;
 const CANDLE_PAUSE_MS = 250;
 /** The portfolio trader's stored daily closes. */
 const PORTFOLIO_CANDLES_KEY = 'portfolio-1d';
-/** Smaller changes of a holding are left out: they cost more in gas and fees than they bring. */
-export const PORTFOLIO_MIN_TRADE_USD = 10;
+export { PORTFOLIO_MIN_TRADE_USD };
 /** A bridge for the portfolio trader is given this long to arrive before it brings more. */
 const BRIDGE_WAIT_MS = 20 * 60_000;
 /** How often the portfolio trader values its coins (the kill switch) when the rule wants nothing. */
 const PORTFOLIO_LOOK_MS = 5 * 60_000;
 /** The portfolio trader parks its free money only in vaults this large (dollars, TVL) that ask for no waiting time. */
 const PORTFOLIO_CASH_MIN_TVL = 5_000_000;
-/** It parks from this many dollars, and only if a month's interest pays the gas of putting in and taking out 3 times. */
-const PORTFOLIO_CASH_MIN_USD = 50;
+/**
+ * It parks from this many dollars (50 before 1.31.0), and only if a month's interest pays the gas of putting in and
+ * taking out 3 times.
+ */
+export const PORTFOLIO_CASH_MIN_USD = 10;
 /** Interest the review counts on the free money before a vault is known (percent a year). */
 const PORTFOLIO_CASH_ASSUMED_APY = 4;
 /** Without a vault that fits (or with dear gas) it looks again after this long. */
@@ -307,6 +310,34 @@ interface BotPlan {
   after?(outcome: 'done' | 'tested'): void;
 }
 
+/** A part of a portfolio trader's free money in the wallet: a stablecoin on a chain. */
+interface ReservePart {
+  chainId: string;
+  meta: TokenMeta;
+  amount: bigint;
+}
+
+/** A portfolio trader's free money in the wallet (`workOutReserve`): where it lies, and what is missing. */
+interface BotReserve {
+  parts: Map<string, ReservePart>;
+  /** Dollars it keeps outside coins and its vault, and what of it the wallet lacks. */
+  wantedUsd: number;
+  missingUsd: number;
+}
+
+/** For the card: what lies in the wallet for a portfolio trader. */
+export interface PortfolioWalletView {
+  at: number;
+  parts: { chainId: string; address: string; symbol: string; amount: number }[];
+  wantedUsd: number;
+  missingUsd: number;
+}
+
+/** "8453:0xabc…" (lower case): a stablecoin of the portfolio trader's free money. */
+export function spotKey(chainId: string, token: string): string {
+  return `${chainId}:${token.toLowerCase()}`;
+}
+
 interface TokenMeta {
   token: BotToken;
   /** Contract (the wrapped coin's address is not used for the gas coin). */
@@ -333,7 +364,10 @@ export class BotRunner {
   private busy = false;
   private readonly states = new Map<string, BotState>();
   /** The portfolio traders' free money in the wallet (`workOutReserve`), until the next pass or transaction. */
-  private reserve?: Promise<Map<string, Map<string, bigint>>>;
+  private reserve?: Promise<Map<string, BotReserve>>;
+  /** The last one worked out, for the cards and the wallet (they draw without waiting). */
+  private reserveShown?: { at: number; data: Map<string, BotReserve> };
+  private reserveLoading = false;
   private readonly learners = new Map<string, LearnerState | null>();
   /** Raised at every change of a bot or its state (the page's redraw). */
   version = 0;
@@ -386,6 +420,7 @@ export class BotRunner {
     this.forgetLearner(bot.id);
     this.hooks.saveSettings();
     this.log(bot, 'info', `angelegt (${modeText(bot)}).`);
+    this.forgetReserve();
     this.touch();
   }
 
@@ -449,6 +484,7 @@ export class BotRunner {
     this.saveState(bot.id, state);
     this.hooks.saveSettings();
     this.log(bot, 'info', `geändert (${modeText(bot)}).`);
+    this.forgetReserve();
     this.touch();
   }
 
@@ -461,6 +497,7 @@ export class BotRunner {
     this.forgetLearner(id);
     this.hooks.saveSettings();
     this.log(bot, 'info', 'gelöscht.');
+    this.forgetReserve();
     this.touch();
   }
 
@@ -477,6 +514,7 @@ export class BotRunner {
     this.saveState(id, state);
     this.hooks.saveSettings();
     this.log(bot, 'info', enabled ? 'eingeschaltet.' : 'ausgeschaltet.');
+    this.forgetReserve();
     this.touch();
   }
 
@@ -1495,6 +1533,7 @@ export class BotRunner {
     this.saveState(id, state);
     this.hooks.saveSettings();
     this.log(bot, 'info', `Budget ${dollarText(usd)} zugewiesen (Kapital vorher ${dollarText(before)}).`);
+    this.forgetReserve();
     this.touch();
   }
 
@@ -1984,6 +2023,8 @@ export class BotRunner {
     }
     if (!book.paper && bot.parkCash && !book.halted && !moves.some((move) => move.action === 'buy') && (await this.parkCash(bot, state, book, now, ctx))) return;
     if (ctx.confirmed) throw new BotSkip(Object.values(blocked)[0] ?? 'Es ist nichts mehr zu tun: der Vorschlag ist erledigt.');
+    // what lies in the wallet for it, for the card (worked out once a pass)
+    if (!book.paper) await this.portfolioReserve().catch(() => undefined);
     if (!state.pending) state.note = portfolioNote(bot, book, now, state.nextAt);
     // the value of the coins (for the kill switch) is looked at every few minutes; what cannot be bought now later
     const later = book.paper ? PORTFOLIO_PAPER_LOOK_MS : Object.keys(blocked).length ? PORTFOLIO_BLOCKED_MS : PORTFOLIO_LOOK_MS;
@@ -2030,6 +2071,9 @@ export class BotRunner {
     book.cash = undefined;
     book.interestUsd = undefined;
     book.parkLookAt = undefined;
+    book.parkNote = undefined;
+    // a new book: its money starts in its source again
+    book.spots = undefined;
     book.holdings = {};
     book.paper = paper;
     book.halted = undefined;
@@ -2067,6 +2111,19 @@ export class BotRunner {
       state.budgetSetUsd = bot.budgetUsd;
       if (book) book.peakUsd = undefined;
       note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(bot.budgetUsd)} (Kapital vorher ${dollarText(capital)}).`, chainId: bot.chainId });
+    }
+    // another source: its free money is kept (and parked) from there now; what it brought elsewhere stays its
+    const sourceKey = (entry?: PortfolioBot) => (entry?.source ? spotKey(entry.source.chainId, entry.source.token) : '');
+    if (old && sourceKey(old) !== sourceKey(bot)) {
+      const text = bot.source
+        ? `Geld aus ${bot.source.symbol ?? 'Stablecoin'} auf ${chainLabel(bot.source.chainId)}: dort legt der Bot sein freies Geld zurück und kauft nur damit.`
+        : 'Geld aus: automatisch, aus den Stablecoins seiner Chains (die größten zuerst).';
+      note(state, { at: Date.now(), test: false, ok: true, text, chainId: bot.source?.chainId ?? bot.chainId });
+      if (book) {
+        book.parkLookAt = undefined;
+        book.parkNote = undefined;
+        book.blocked = undefined;
+      }
     }
     // saving again allows real money after the kill switch
     if (book?.halted) {
@@ -2273,6 +2330,7 @@ export class BotRunner {
         const profit = usdOut - gas - cost;
         this.addPortfolioProfit(bot, state, profit);
         this.takeOut(book, move.coin, amount, cost);
+        this.creditSpot(bot, book, chainId, stable.address, usdOut);
         return { text: `Verkauf ${move.coin}: ${result.text} · ${signedDollars(profit)}`, usd: usdOut, hash: result.hash };
       },
     });
@@ -2316,6 +2374,7 @@ export class BotRunner {
         holding.usd += usd + gas;
         if (price !== undefined) holding.price = price;
         book.holdings[move.coin] = holding;
+        this.debitSpot(book, chainId, stable.address, usd);
         return { text: `Kauf ${move.coin}: ${result.text}`, usd, hash: result.hash };
       },
     });
@@ -2342,7 +2401,8 @@ export class BotRunner {
         const token = isWrappedGas(venue) ? (this.hooks.contracts.wrappedGas ?? (await this.hooks.wallet.oracle(venue.chainId))?.gasWethAddress) : venue.token;
         if (!token) continue;
         const [meta, stables, gas] = await Promise.all([this.meta(venue.chainId, token), this.stables(venue.chainId, bot.id), this.hasGas(venue.chainId)]);
-        const stable = stables.filter((entry) => entry.address?.toLowerCase() !== meta.address?.toLowerCase()).sort((a, b) => toNumber(b.balance, b.decimals) - toNumber(a.balance, a.decimals))[0];
+        const pool = await this.ownStables(bot, venue.chainId, stables.filter((entry) => entry.address?.toLowerCase() !== meta.address?.toLowerCase()));
+        const stable = pool.sort((a, b) => toNumber(b.balance, b.decimals) - toNumber(a.balance, a.decimals))[0];
         options.push({ chainId: venue.chainId, meta, stable, usd: stable ? toNumber(stable.balance, stable.decimals) : 0, gas });
       } catch (error) {
         this.log(bot, 'info', `${coin} auf ${chainLabel(venue.chainId)} gerade nicht prüfbar (${errorText(error)}).`);
@@ -2360,6 +2420,16 @@ export class BotRunner {
     return { problem: `Kein Stablecoin auf ${chainLabel(withGas.chainId)} für ${coin}.`, bridgeTo: withGas.chainId };
   }
 
+  /**
+   * With a source (`bot.source`) a portfolio trader pays only with its own free money: the stablecoins kept for it in
+   * the wallet, at most as much as is kept. Without one: whatever other bots leave (as before 1.31.0).
+   */
+  private async ownStables(bot: PortfolioBot, chainId: string, stables: (TokenMeta & { balance: bigint })[]): Promise<(TokenMeta & { balance: bigint })[]> {
+    if (!bot.source) return stables;
+    const own = await Promise.all(stables.map((stable) => this.ownReserve(bot.id, chainId, stable.address!)));
+    return stables.map((stable, index) => ({ ...stable, balance: stable.balance < own[index]! ? stable.balance : own[index]! })).filter((stable) => stable.balance > 0n);
+  }
+
   /** Brings stablecoins over Relay to a coin's chain (from the chain with the most of them). True when it acted. */
   private async portfolioBridge(bot: PortfolioBot, state: BotState, book: PortfolioBook, coin: string, toChain: string, usd: number, now: number, ctx: StepContext): Promise<true | string> {
     const bridge = this.hooks.bridge;
@@ -2372,7 +2442,7 @@ export class BotRunner {
       if (chainId === toChain || !known.includes(chainId)) continue;
       try {
         if (!(await this.hasGas(chainId))) continue;
-        for (const stable of await this.stables(chainId, bot.id)) {
+        for (const stable of await this.ownStables(bot, chainId, await this.stables(chainId, bot.id))) {
           const value = toNumber(stable.balance, stable.decimals);
           if (!source || value > source.usd) source = { chainId, stable, usd: value };
         }
@@ -2380,7 +2450,11 @@ export class BotRunner {
         // a chain that does not answer is left out
       }
     }
-    if (!source || source.usd < PORTFOLIO_MIN_TRADE_USD) return `Kein Stablecoin auf ${where} für ${coin}, und auf den anderen Chains auch nicht genug.`;
+    if (!source || source.usd < PORTFOLIO_MIN_TRADE_USD) {
+      return bot.source
+        ? `Kein Stablecoin auf ${where} für ${coin}, und für den Bot liegen im Wallet keine ${dollarText(PORTFOLIO_MIN_TRADE_USD)} ${bot.source.symbol ?? 'Stablecoins'} auf ${chainLabel(bot.source.chainId)}.`
+        : `Kein Stablecoin auf ${where} für ${coin}, und auf den anderen Chains auch nicht genug.`;
+    }
     const target = await this.mainStable(toChain);
     if (!target?.address) return `Auf ${where} kennt die App keinen Stablecoin.`;
     // a little more than the buy: Relay's fee comes off
@@ -2411,6 +2485,10 @@ export class BotRunner {
       run: async (progress) => {
         const result = await bridge.execute(plan, (text) => progress(text));
         book.bridge = { at: Date.now(), fromChain, toChain, usd: value, hash: result.depositHash, coin };
+        // its free money is on the other chain now (less Relay's fee)
+        this.debitSpot(book, fromChain, from.address, value);
+        const arrives = typeof plan.quote?.amountOut === 'bigint' ? toNumber(plan.quote.amountOut, to.decimals) : value;
+        this.creditSpot(bot, book, toChain, to.address, Math.min(value, arrives));
         const title = `${formatAmount(amount, from.decimals)} ${from.symbol} → ${where}`;
         this.hooks.history.add({ at: Date.now(), chainId: fromChain, kind: 'bridge', title, detail: `${BOT_KIND_NAMES.portfolio} · Relay`, hash: result.depositHash, status: 'ok' });
         return { text: `Bridge: ${title} über Relay (für ${coin})`, usd: value, hash: result.depositHash };
@@ -2505,10 +2583,14 @@ export class BotRunner {
   private async parkCash(bot: PortfolioBot, state: BotState, book: PortfolioBook, now: number, ctx: StepContext): Promise<boolean> {
     if (book.parkLookAt !== undefined && book.parkLookAt > now && !ctx.force) return false;
     const room = portfolioCapital(bot, state).free - (book.cash?.inUsd ?? 0);
-    if (room < PORTFOLIO_CASH_MIN_USD) return false;
+    if (room < PORTFOLIO_CASH_MIN_USD) {
+      if (!book.cash) book.parkNote = { at: now, text: `Unter ${dollarText(PORTFOLIO_CASH_MIN_USD)} freiem Geld parkt er nicht (frei sind ${dollarText(Math.max(0, room))}).` };
+      return false;
+    }
     this.freshFinder(now);
     const later = (why: string): false => {
       book.parkLookAt = now + PORTFOLIO_PARK_LOOK_MS;
+      book.parkNote = { at: now, text: why.charAt(0).toUpperCase() + why.slice(1) };
       this.log(bot, 'info', `Freies Geld nicht geparkt: ${why}`);
       return false;
     };
@@ -2516,12 +2598,13 @@ export class BotRunner {
     // the vault in use takes more; else the stablecoin (and chain) with the most money that has a vault
     type Option = { chainId: string; stable: TokenMeta & { balance: bigint }; vault: FinderVault & { counted: number }; usd: number };
     let option: Option | undefined;
-    const chains = book.cash ? [book.cash.chainId] : bot.chains.filter((chainId) => knownChainIds(this.hooks.settings).includes(chainId));
+    const chains = book.cash ? [book.cash.chainId] : bot.source ? [bot.source.chainId] : bot.chains.filter((chainId) => knownChainIds(this.hooks.settings).includes(chainId));
     for (const chainId of chains) {
       try {
         if (this.engine().chainBusy(chainId) || !(await this.hasGas(chainId))) continue;
-        for (const stable of await this.stables(chainId, bot.id)) {
+        for (const stable of await this.ownStables(bot, chainId, await this.stables(chainId, bot.id))) {
           if (book.cash && stable.address?.toLowerCase() !== book.cash.token?.toLowerCase()) continue;
+          if (!book.cash && bot.source && stable.address?.toLowerCase() !== bot.source.token.toLowerCase()) continue;
           const vault = book.cash ? this.cashVaults(bot, state, chainId, stable.address).find((entry) => entry.id === book.cash!.poolId) : this.cashVaults(bot, state, chainId, stable.address)[0];
           const usd = Math.min(room, toNumber(stable.balance, stable.decimals));
           if (!vault || usd < PORTFOLIO_CASH_MIN_USD) continue;
@@ -2531,7 +2614,13 @@ export class BotRunner {
         this.log(bot, 'info', `${chainLabel(chainId)} gerade nicht prüfbar (${errorText(error)}).`);
       }
     }
-    if (!option) return later('kein großer Stablecoin-Vault für die Stablecoins im Wallet (ab 5 Mio. $, mindestens 14 Tage Daten).');
+    if (!option) {
+      return later(
+        bot.source
+          ? `kein großer Vault für ${bot.source.symbol ?? 'den Stablecoin'} auf ${chainLabel(bot.source.chainId)} (ab 5 Mio. $, mindestens 14 Tage Daten), oder dort liegt gerade kein Gas.`
+          : 'kein großer Stablecoin-Vault für die Stablecoins im Wallet (ab 5 Mio. $, mindestens 14 Tage Daten).',
+      );
+    }
     const { chainId, stable, vault, usd } = option;
     const gas = (await this.gasUsd(chainId, MOVE_GAS)) ?? 0;
     const month = (usd * vault.counted) / 100 / 12;
@@ -2553,6 +2642,7 @@ export class BotRunner {
       return false;
     }
     book.parkLookAt = undefined;
+    book.parkNote = undefined;
     const value = toNumber(amount, stable.decimals);
     await this.act(bot, state, ctx, {
       chainId,
@@ -2581,6 +2671,7 @@ export class BotRunner {
         };
         cash.inUsd = round2((cash.inUsd ?? 0) + value);
         cash.valueUsd = round2((cash.valueUsd ?? 0) + value);
+        this.debitSpot(book, chainId, stable.address, value);
         cash.shares = (ownBefore + result.shares).toString();
         book.cash = cash;
         this.hooks.vaultBook.add({
@@ -2646,6 +2737,7 @@ export class BotRunner {
         cash.valueUsd = round2(Math.max(0, value - received));
         cash.shares = left.toString();
         if (left === 0n) book.cash = undefined;
+        this.creditSpot(bot, book, cash.chainId, cash.token, received);
         const text = `${formatAmount(result.received, decimals)} ${cash.symbol ?? ''} aus ${cash.name} geholt (${why}) · Zinsen ${signedDollars(interest)}`;
         this.hooks.history.add({ at: Date.now(), chainId: cash.chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.portfolio} · ${cash.protocol}`, hash: result.hash, status: 'ok' });
         return { text, usd: received, hash: result.hash };
@@ -2736,8 +2828,10 @@ export class BotRunner {
     try {
       done = await plan.run(ctx.progress ?? (() => undefined));
     } finally {
-      // the wallet (and a book) changed: the free money of the portfolio traders is worked out again
+      // the wallet (and a book) changed: the free money of the portfolio traders is worked out again (the cards show
+      // the old one until then)
       this.reserve = undefined;
+      if (this.reserveShown) this.reserveShown = { ...this.reserveShown, at: 0 };
     }
     recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash });
     state.note = done.text;
@@ -2868,14 +2962,19 @@ export class BotRunner {
     if (!this.walletPortfolios().some((bot) => bot.id !== self && bot.chains.includes(chainId))) return 0n;
     const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
     if (!oracle?.isStable(meta.address)) return 0n;
-    const key = `${chainId}:${meta.address.toLowerCase()}`;
+    const key = spotKey(chainId, meta.address);
     let kept = 0n;
-    for (const [id, amounts] of await this.portfolioReserve()) if (id !== self) kept += amounts.get(key) ?? 0n;
+    for (const [id, reserve] of await this.portfolioReserve()) if (id !== self) kept += reserve.parts.get(key)?.amount ?? 0n;
     return kept;
   }
 
+  /** What a portfolio trader keeps for itself of a stablecoin (its free money there). */
+  private async ownReserve(id: string, chainId: string, token: string): Promise<bigint> {
+    return (await this.portfolioReserve()).get(id)?.parts.get(spotKey(chainId, token))?.amount ?? 0n;
+  }
+
   /** The portfolio traders' free money in the wallet, worked out once a pass (and again after each transaction). */
-  private portfolioReserve(): Promise<Map<string, Map<string, bigint>>> {
+  private portfolioReserve(): Promise<Map<string, BotReserve>> {
     if (!this.reserve) {
       const reserve = this.workOutReserve();
       // a chain that did not answer: no guess, the next ask reads again
@@ -2889,20 +2988,21 @@ export class BotRunner {
 
   /**
    * Each portfolio trader's free money (its budget outside coins and outside its vault) is a number of dollars, not a
-   * token: it keeps them in the stablecoins of its chains, the largest first (where it buys first), after what the
+   * token. It keeps them first where it brought or got money itself (`spots`), then in its source (`bot.source`);
+   * without a source in the stablecoins of its chains, the largest first (where it buys first). All after what the
    * position bots, the learning traders and the portfolio traders before it keep. Per bot: chain:token → amount.
    */
-  private async workOutReserve(): Promise<Map<string, Map<string, bigint>>> {
-    const result = new Map<string, Map<string, bigint>>();
+  private async workOutReserve(): Promise<Map<string, BotReserve>> {
+    const result = new Map<string, BotReserve>();
     const known = knownChainIds(this.hooks.settings);
-    const left = new Map<string, { chainId: string; meta: TokenMeta; amount: bigint }>();
+    const left = new Map<string, ReservePart>();
     const loaded = new Set<string>();
     for (const bot of this.walletPortfolios()) {
       const state = this.state(bot.id);
       const book = state.portfolio!;
       const parked = book.cash && !book.cash.paper ? (book.cash.inUsd ?? 0) : 0;
-      let usd = portfolioCapital(bot, state).free - parked;
-      if (!(usd > 0)) continue;
+      const wantedUsd = Math.max(0, portfolioCapital(bot, state).free - parked);
+      let usd = wantedUsd;
       const chains = bot.chains.filter((chainId) => known.includes(chainId));
       await Promise.all(
         chains
@@ -2913,25 +3013,130 @@ export class BotRunner {
             for (const meta of await this.stableMetas(chainId)) {
               const balance = await this.balance(chainId, meta.token);
               const taken = (positions.get(meta.token.toLowerCase()) ?? 0n) + this.traderReserved(chainId, meta);
-              left.set(`${chainId}:${meta.address!.toLowerCase()}`, { chainId, meta, amount: balance > taken ? balance - taken : 0n });
+              left.set(spotKey(chainId, meta.address!), { chainId, meta, amount: balance > taken ? balance - taken : 0n });
             }
           }),
       );
-      const mine = new Map<string, bigint>();
-      const options = [...left.entries()]
-        .filter(([, entry]) => chains.includes(entry.chainId) && entry.amount > 0n)
-        .sort(([, a], [, b]) => toNumber(b.amount, b.meta.decimals) - toNumber(a.amount, a.meta.decimals));
-      for (const [key, entry] of options) {
-        if (!(usd > 0)) break;
-        const wanted = toUnits(usd, entry.meta.decimals);
-        const take = wanted < entry.amount ? wanted : entry.amount;
-        mine.set(key, take);
-        entry.amount -= take;
-        usd -= toNumber(take, entry.meta.decimals);
+      const parts = new Map<string, ReservePart>();
+      const take = (key: string, dollars: number): void => {
+        const entry = left.get(key);
+        if (!entry || !(dollars > 0) || entry.amount <= 0n || !chains.includes(entry.chainId)) return;
+        const wanted = toUnits(dollars, entry.meta.decimals);
+        const amount = wanted < entry.amount ? wanted : entry.amount;
+        if (amount <= 0n) return;
+        parts.set(key, { chainId: entry.chainId, meta: entry.meta, amount: (parts.get(key)?.amount ?? 0n) + amount });
+        entry.amount -= amount;
+        usd -= toNumber(amount, entry.meta.decimals);
+      };
+      for (const [key, dollars] of Object.entries(book.spots ?? {})) take(key, Math.min(dollars, usd));
+      if (bot.source) take(spotKey(bot.source.chainId, bot.source.token), usd);
+      else {
+        const options = [...left.entries()]
+          .filter(([, entry]) => chains.includes(entry.chainId) && entry.amount > 0n)
+          .sort(([, a], [, b]) => toNumber(b.amount, b.meta.decimals) - toNumber(a.amount, a.meta.decimals));
+        for (const [key] of options) {
+          if (!(usd > 0.005)) break;
+          take(key, usd);
+        }
       }
-      result.set(bot.id, mine);
+      result.set(bot.id, { parts, wantedUsd, missingUsd: usd > 0.01 ? usd : 0 });
     }
+    this.reserveShown = { at: Date.now(), data: result };
     return result;
+  }
+
+  /**
+   * For the card: what lies in the wallet for a portfolio trader (its free money), as last worked out. Older than a
+   * minute (or never worked out): it is worked out again in the background, and the page is drawn anew then.
+   */
+  portfolioWallet(id: string): PortfolioWalletView | undefined {
+    this.refreshReserveShown();
+    const shown = this.reserveShown;
+    const reserve = shown?.data.get(id);
+    if (!shown || !reserve) return undefined;
+    return {
+      at: shown.at,
+      parts: [...reserve.parts.values()]
+        .map((part) => ({ chainId: part.chainId, address: part.meta.address!, symbol: part.meta.symbol, amount: toNumber(part.amount, part.meta.decimals) }))
+        // a rest of rounding is no money worth naming
+        .filter((part) => part.amount >= 0.005)
+        .sort((a, b) => b.amount - a.amount),
+      wantedUsd: reserve.wantedUsd,
+      missingUsd: reserve.missingUsd,
+    };
+  }
+
+  /**
+   * For the wallet's list: what of a token the bots keep for themselves (the portfolio traders' free money and coins,
+   * the learning traders' budget and coins), with the names of the bots. Nothing for bots in the test mode or off.
+   */
+  walletReserved(chainId: string, address: string, decimals: number): { amount: bigint; bots: string[] } {
+    this.refreshReserveShown();
+    const token = address.toLowerCase();
+    let amount = 0n;
+    const bots = new Set<string>();
+    for (const [id, reserve] of this.reserveShown?.data ?? []) {
+      const part = reserve.parts.get(spotKey(chainId, token));
+      if (!part || part.amount <= 0n) continue;
+      amount += part.amount;
+      const bot = this.find(id);
+      if (bot) bots.add(BOT_KIND_NAMES[bot.kind]);
+    }
+    for (const bot of this.list()) {
+      if (!bot.enabled || bot.mode === 'test') continue;
+      const state = this.state(bot.id);
+      let kept = 0n;
+      if (bot.kind === 'trader' && bot.chainId === chainId) {
+        if (bot.quote.toLowerCase() === token) kept += toUnits(traderCapital(bot, state).free, decimals);
+        if (state.holding && bot.token.toLowerCase() === token) kept += BigInt(state.holding.amount);
+      }
+      if (bot.kind === 'portfolio' && state.portfolio && !state.portfolio.paper) {
+        for (const holding of Object.values(state.portfolio.holdings)) if (holding.chainId === chainId && holding.token.toLowerCase() === token) kept += BigInt(holding.amount);
+      }
+      if (kept > 0n) {
+        amount += kept;
+        bots.add(BOT_KIND_NAMES[bot.kind]);
+      }
+    }
+    return { amount, bots: [...bots] };
+  }
+
+  /** Works out the portfolio traders' free money again for the page, at most once a minute. */
+  private refreshReserveShown(): void {
+    if (this.reserveLoading || (this.reserveShown && Date.now() - this.reserveShown.at < 60_000)) return;
+    if (!this.walletPortfolios().length) {
+      if (this.reserveShown?.data.size !== 0) this.reserveShown = { at: Date.now(), data: new Map() };
+      return;
+    }
+    if (!this.engineOrUndefined()) return;
+    this.reserveLoading = true;
+    void this.portfolioReserve()
+      .catch(() => undefined)
+      .finally(() => {
+        this.reserveLoading = false;
+        this.touch();
+      });
+  }
+
+  /** Books money of a portfolio trader that went into a stablecoin other than its source (a sell, a bridge, out of the vault). */
+  private creditSpot(bot: PortfolioBot, book: PortfolioBook, chainId: string, token: string | undefined, usd: number): void {
+    if (!token || !(usd > 0)) return;
+    const key = spotKey(chainId, token);
+    if (bot.source && spotKey(bot.source.chainId, bot.source.token) === key) return;
+    const spots = (book.spots ??= {});
+    spots[key] = round2((spots[key] ?? 0) + usd);
+  }
+
+  /** Money of a portfolio trader that left a stablecoin (a buy, a bridge, into the vault): first what it had there. */
+  private debitSpot(book: PortfolioBook, chainId: string, token: string | undefined, usd: number): void {
+    if (!token || !book.spots) return;
+    const key = spotKey(chainId, token);
+    const had = book.spots[key];
+    if (had === undefined) return;
+    const rest = round2(had - usd);
+    if (rest > 0.01) book.spots[key] = rest;
+    else delete book.spots[key];
+    if (!Object.keys(book.spots).length) book.spots = undefined;
   }
 
   /**
@@ -3002,6 +3207,12 @@ export class BotRunner {
     const candidates = new Set<string>(knownTokens(chainId).map((address) => address.toLowerCase()));
     for (const token of this.engine().positionTokensOn(chainId).keys()) candidates.add(token);
     for (const bot of this.list()) for (const token of botTokens(bot)) if (token !== NATIVE && bot.chainId === chainId) candidates.add(token.toLowerCase());
+    // a portfolio trader's source and where it brought money (stablecoins the price list may not name)
+    for (const bot of this.list()) {
+      if (bot.kind !== 'portfolio') continue;
+      if (bot.source?.chainId === chainId) candidates.add(bot.source.token.toLowerCase());
+      for (const key of Object.keys(this.state(bot.id).portfolio?.spots ?? {})) if (key.startsWith(`${chainId}:`)) candidates.add(key.slice(chainId.length + 1));
+    }
     const metas = await Promise.all([...candidates].map((token) => this.meta(chainId, token).catch(() => undefined)));
     return metas.filter((meta): meta is TokenMeta => meta !== undefined && oracle.isStable(meta.address!));
   }
@@ -3128,6 +3339,12 @@ export class BotRunner {
     if (!this.find(id)) return; // deleted meanwhile
     this.hooks.storage.set(botStateKey(id), JSON.stringify(state));
     this.version++;
+  }
+
+  /** A bot or its budget changed: the money kept for the portfolio traders is worked out again. */
+  private forgetReserve(): void {
+    this.reserve = undefined;
+    this.reserveShown = undefined;
   }
 
   private touch(): void {

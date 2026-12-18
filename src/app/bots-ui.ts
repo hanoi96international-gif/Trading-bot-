@@ -37,9 +37,16 @@ import {
   usedToday,
 } from '../bots.ts';
 import type { Timeframe } from '../trading/candles.ts';
-import { DEFAULT_PORTFOLIO_COINS, PORTFOLIO_COINS, PORTFOLIO_RISK_NAMES, type PortfolioRisk } from '../trading/portfolio.ts';
+import {
+  DEFAULT_PORTFOLIO_COINS,
+  PORTFOLIO_COINS,
+  PORTFOLIO_RISK_NAMES,
+  type PortfolioRisk,
+  portfolioBudgetCheck,
+  portfolioBudgetText,
+} from '../trading/portfolio.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
-import { knownTokens } from '../prices.ts';
+import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { whenText } from './bot-runner.ts';
 import { type Child, append, h, money, numInput, parseNumber, relative } from './dom.ts';
@@ -1131,6 +1138,7 @@ export class BotsView {
             chip.classList.toggle('selected', picked.has(coin.id));
             chip.setAttribute('aria-pressed', String(picked.has(coin.id)));
             showMissing();
+            showBudget();
           });
           return chip;
         }),
@@ -1150,6 +1158,76 @@ export class BotsView {
       chainChips.element.addEventListener('click', showMissing);
       showMissing();
       const budget = moneyInput(portfolio?.budgetUsd ?? 1000, 'Budget in Dollar');
+      // where its money comes from: a stablecoin of the wallet on one of its chains (new bots: the largest), or automatic
+      const source = h('select', { 'aria-label': 'Geld aus' }, h('option', { value: '' }, 'Automatisch: Stablecoins seiner Chains, die meisten zuerst'));
+      type SourceChoice = { chainId: string; token: string; symbol: string; amount: number };
+      let sourceChoices: SourceChoice[] = [];
+      const keyOf = (choice: { chainId: string; token: string }) => `${choice.chainId}:${choice.token.toLowerCase()}`;
+      // a bot that exists keeps what it has (also "automatic"); a new one starts with the largest stablecoin
+      let wantedSource = existing?.kind === 'portfolio' ? (existing.source ? keyOf(existing.source) : '') : undefined;
+      const budgetHint = h('p', { class: 'small portfolio-budget-hint', role: 'status' });
+      const showBudget = () => {
+        const usd = parseNumber(budget.value);
+        const coins = picked.size;
+        const lines: string[] = [];
+        const check = Number.isFinite(usd) && usd > 0 && coins ? portfolioBudgetCheck(usd, coins) : undefined;
+        const small = check ? portfolioBudgetText(check, usd, coins, dollarText) : undefined;
+        if (small) lines.push(small);
+        const chosen = sourceChoices.find((choice) => keyOf(choice) === source.value);
+        if (chosen && Number.isFinite(usd) && usd > 0) {
+          const amount = chosen.amount.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          lines.push(
+            `Sein freies Geld (was nicht in Coins steckt) legt er in ${chosen.symbol} auf ${chainLabel(chosen.chainId)} für sich zurück; dort liegen ${amount} ${chosen.symbol}.` +
+              (!existing && chosen.amount < usd ? ` Es fehlen ${dollarText(usd - chosen.amount)}: er kauft dann nur mit dem, was da ist.` : ''),
+          );
+        } else if (!source.value && Number.isFinite(usd) && usd > 0) {
+          lines.push('Automatisch: Er legt sein freies Geld in den Stablecoins seiner Chains zurück, die meisten zuerst; welche genau, zeigt seine Karte.');
+        }
+        budgetHint.textContent = lines.join(' ');
+        budgetHint.hidden = !lines.length;
+        budgetHint.classList.toggle('alert', Boolean(small && check && (check.level === 'never' || check.level === 'some')));
+        budgetHint.classList.toggle('warn', Boolean(small && check && (check.level === 'never' || check.level === 'some')));
+      };
+      budget.addEventListener('input', showBudget);
+      source.addEventListener('change', () => {
+        wantedSource = source.value;
+        showBudget();
+      });
+      const fillSources = async () => {
+        const chains = chainChips.value();
+        const tokens = this.hooks.walletTokens().filter((token) => token.address !== undefined && chains.includes(token.chainId));
+        const found: SourceChoice[] = [];
+        for (const chainId of [...new Set(tokens.map((token) => token.chainId))]) {
+          const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
+          const onChain = tokens.filter((token) => token.chainId === chainId);
+          // the stablecoins the prices know; only without any of them those called like one (a test chain)
+          const known = onChain.filter((token) => oracle?.isStable(token.address!));
+          for (const token of known.length ? known : onChain.filter((token) => isStableSymbol(token.symbol))) {
+            found.push({ chainId, token: token.address!, symbol: token.symbol, amount: Number(token.amount) / 10 ** token.decimals });
+          }
+        }
+        // the source a bot has stays a choice, also when the wallet holds none of it now
+        if (portfolio?.source && chains.includes(portfolio.source.chainId) && !found.some((choice) => keyOf(choice) === keyOf(portfolio.source!))) {
+          found.push({ chainId: portfolio.source.chainId, token: portfolio.source.token, symbol: portfolio.source.symbol ?? 'Stablecoin', amount: 0 });
+        }
+        found.sort((a, b) => b.amount - a.amount);
+        sourceChoices = found;
+        const want = wantedSource ?? (found[0] ? keyOf(found[0]) : '');
+        source.replaceChildren(
+          h('option', { value: '' }, 'Automatisch: Stablecoins seiner Chains, die meisten zuerst'),
+          ...found.map((choice) =>
+            h(
+              'option',
+              { value: keyOf(choice), selected: keyOf(choice) === want },
+              `${choice.symbol} auf ${chainLabel(choice.chainId)} · ${choice.amount.toLocaleString('de-DE', { maximumFractionDigits: 2 })} im Wallet`,
+            ),
+          ),
+        );
+        if (!found.some((choice) => keyOf(choice) === want)) source.value = '';
+        showBudget();
+      };
+      chainChips.element.addEventListener('click', () => void fillSources());
+      void fillSources();
       const risk = h(
         'select',
         { 'aria-label': 'Risiko' },
@@ -1179,6 +1257,8 @@ export class BotsView {
             ? `Kapital jetzt ${dollarText(capital.capital)}. Ein neues Budget setzt das Kapital auf diesen Betrag.`
             : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Ändern geht jederzeit („Budget ändern“ an seiner Karte).',
         ),
+        field('Geld aus', source),
+        budgetHint,
         h('div', { class: 'bots-two' }, field('Risiko', risk), field('Not-Stopp ab Rückgang (%)', drawdown)),
         switchLine(
           'Freies Geld verzinsen',
@@ -1194,6 +1274,10 @@ export class BotsView {
         parkCash: park.checked,
         coins: PORTFOLIO_COINS.map((coin) => coin.id).filter((id) => picked.has(id)),
         chains: chainChips.value(),
+        source: (() => {
+          const chosen = sourceChoices.find((choice) => keyOf(choice) === source.value);
+          return chosen ? { chainId: chosen.chainId, token: chosen.token, symbol: chosen.symbol } : undefined;
+        })(),
         budgetUsd: parseNumber(budget.value),
         risk: risk.value as PortfolioRisk,
         maxDrawdownPercent: parseNumber(drawdown.value),

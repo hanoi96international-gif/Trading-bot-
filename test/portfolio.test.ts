@@ -12,6 +12,8 @@ import {
   type PortfolioTool,
   SLOT_CAP,
   isWrappedGas,
+  portfolioBudgetCheck,
+  portfolioBudgetText,
   portfolioMoves,
   portfolioSignals,
   portfolioSlots,
@@ -276,4 +278,27 @@ test('portfolio: the market tool halves the altcoins while Bitcoin is below its 
   assert.ok(regime.close < regime.average200);
   assert.ok(regime.since > btc[400]![0] && regime.since <= btc[btc.length - 1]![0]);
   assert.equal(marketRegime(btc.slice(0, 150)), undefined);
+});
+
+test('portfolio: a budget too small for its coins buys nothing, or only whole shares', () => {
+  const money = (usd: number) => `${usd.toFixed(2)} $`;
+  // 20 $ on 15 coins (the user's bot): a share of 1.33 $, at most 2.67 $, below the smallest buy of 10 $
+  const tiny = portfolioBudgetCheck(20, 15);
+  assert.equal(tiny.level, 'never');
+  assert.ok(Math.abs(tiny.equalUsd - 20 / 15) < 1e-9);
+  assert.ok(Math.abs(tiny.mostUsd - 40 / 15) < 1e-9);
+  assert.equal(tiny.wholeUsd, 150);
+  assert.equal(tiny.thirdsUsd, 450);
+  assert.match(portfolioBudgetText(tiny, 20, 15, money)!, /^So kauft er nie: Mit 20\.00 \$ auf 15 Coins ist ein Anteil etwa 1\.33 \$, höchstens 2\.67 \$\. Käufe unter 10\.00 \$ lässt er aus.*Ab 150\.00 \$.*ab 450\.00 \$/);
+  // 50 $ on 9: only the calm coins' larger shares reach 10 $
+  assert.equal(portfolioBudgetCheck(50, 9).level, 'some');
+  // 100 $ on 9 and 20 $ on one coin: whole shares only
+  assert.equal(portfolioBudgetCheck(100, 9).level, 'whole');
+  const one = portfolioBudgetCheck(20, 1);
+  assert.equal(one.level, 'whole');
+  assert.equal(one.mostUsd, 20, 'one coin gets at most the whole budget');
+  assert.match(portfolioBudgetText(one, 20, 1, money)!, /auf 1 Coin ist ein Anteil etwa 20\.00 \$: Er kauft/);
+  // 1000 $ on 9: the rule as measured
+  assert.equal(portfolioBudgetCheck(1000, 9).level, 'ok');
+  assert.equal(portfolioBudgetText(portfolioBudgetCheck(1000, 9), 1000, 9, money), undefined);
 });

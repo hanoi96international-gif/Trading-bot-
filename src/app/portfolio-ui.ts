@@ -11,6 +11,8 @@ import {
   type MarketRegime,
   PORTFOLIO_COST_PER_SIDE,
   PORTFOLIO_RISK_NAMES,
+  portfolioBudgetCheck,
+  portfolioBudgetText,
   PORTFOLIO_TOOLS,
   SLOT_CAP,
   fundingText,
@@ -18,7 +20,7 @@ import {
   portfolioCoin,
   trendText,
 } from '../trading/portfolio.ts';
-import { signedPercent } from './bot-runner.ts';
+import { PORTFOLIO_CASH_MIN_USD, signedPercent, whenText } from './bot-runner.ts';
 import { type Child, h, numInput, parseNumber } from './dom.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
@@ -35,6 +37,9 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
     );
   }
   parts.push(capitalBox(bot, state, hooks));
+  const small = budgetWarning(bot, state);
+  if (small) parts.push(small);
+  parts.push(walletBox(bot, state, hooks));
   parts.push(cashLine(bot, state, hooks));
   if (book?.market) parts.push(marketLine(book.market));
   if (book?.bridge && Date.now() - book.bridge.at < 30 * 60_000) {
@@ -98,9 +103,87 @@ function capitalBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
       { class: 'small muted' },
       paper
         ? 'Im Testmodus kauft und verkauft der Bot nur auf dem Papier, zu den Tagesschlusskursen und mit den Kosten eines Tauschs.'
-        : `Der Bot kauft mit Stablecoins aus dem Wallet auf ${bot.chains.map(chainLabel).join(', ')}; was er gekauft hat, fassen andere Bots nicht an. Fehlt auf der Chain eines Coins ein Stablecoin, bringt er welche über Relay hin.`,
+        : bot.source
+          ? `Der Bot kauft mit seinem Geld aus ${sourceText(bot)} (und was er selbst woanders hingebracht hat); was er gekauft hat, fassen andere Bots nicht an. Gibt es einen Coin dort nicht, bringt er sein Geld über Relay auf dessen Chain.`
+          : `Der Bot kauft mit Stablecoins aus dem Wallet auf ${bot.chains.map(chainLabel).join(', ')}; was er gekauft hat, fassen andere Bots nicht an. Fehlt auf der Chain eines Coins ein Stablecoin, bringt er welche über Relay hin.`,
     ),
   );
+}
+
+/** "USDC auf Base". */
+function sourceText(bot: PortfolioBot): string {
+  return bot.source ? `${bot.source.symbol ?? 'Stablecoin'} auf ${chainLabel(bot.source.chainId)}` : 'den Stablecoins seiner Chains';
+}
+
+/** "20,00" (a stablecoin's amount). */
+function tokenAmountText(amount: number): string {
+  return amount.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** A budget too small for its coins: it would buy nothing (or only whole shares). */
+function budgetWarning(bot: PortfolioBot, state: BotState): HTMLElement | null {
+  const book = state.portfolio;
+  const equity = book?.equityUsd ?? portfolioCapital(bot, state).capital;
+  const text = portfolioBudgetText(portfolioBudgetCheck(equity, bot.coins.length), equity, bot.coins.length, dollarText);
+  if (!text) return null;
+  const level = portfolioBudgetCheck(equity, bot.coins.length).level;
+  return h('p', { class: `small alert ${level === 'never' || level === 'some' ? 'warn' : 'info'} portfolio-small` }, icon('info'), text);
+}
+
+/**
+ * Which money of the wallet is the bot's: the stablecoins kept for it (for the other bots locked), what lies in its
+ * vault and in coins, and what the wallet lacks of its budget.
+ */
+function walletBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): HTMLElement {
+  const book = state.portfolio;
+  const capital = portfolioCapital(bot, state);
+  const cash = book?.cash && !book.cash.paper ? book.cash : undefined;
+  const parts: Child[] = [
+    h(
+      'div',
+      { class: 'row space portfolio-wallet-head' },
+      h('span', { class: 'bots-label' }, 'Im Wallet für den Bot'),
+      h('span', { class: 'small muted portfolio-source' }, bot.source ? `Geld aus ${sourceText(bot)}` : 'Geld aus: automatisch'),
+    ),
+  ];
+  const line = (text: string) => h('p', { class: 'small muted portfolio-wallet-note' }, text);
+  if (bot.mode === 'test') {
+    parts.push(line('Testmodus: Er rechnet nur auf dem Papier, im Wallet legt er nichts für sich zurück.'));
+  } else if (!bot.enabled) {
+    parts.push(line('Ausgeschaltet: Im Wallet ist nichts für ihn zurückgelegt.'));
+  } else {
+    const view = book && !book.paper ? hooks.runner.portfolioWallet(bot.id) : undefined;
+    if (!view) {
+      parts.push(line(book && !book.paper ? 'Wird gerade gelesen …' : `Beim nächsten Durchlauf legt er ${dollarText(capital.free)} aus ${sourceText(bot)} für sich zurück.`));
+    } else {
+      const rows: Child[] = view.parts.map((part) =>
+        h(
+          'li',
+          { class: 'portfolio-wallet-part' },
+          inlineLogo(chainLogoUrl(part.chainId)),
+          h('strong', {}, `${tokenAmountText(part.amount)} ${part.symbol}`),
+          h('span', { class: 'small muted' }, ` auf ${chainLabel(part.chainId)}`),
+        ),
+      );
+      if (cash) rows.push(h('li', { class: 'portfolio-wallet-part' }, icon('vault'), h('strong', {}, dollarText(cash.valueUsd ?? cash.inUsd ?? 0)), h('span', { class: 'small muted' }, ` in ${cash.name} (${chainLabel(cash.chainId)})`)));
+      if (capital.inCoins > 0) rows.push(h('li', { class: 'portfolio-wallet-part' }, icon('trend'), h('strong', {}, dollarText(book?.investedUsd ?? capital.inCoins)), h('span', { class: 'small muted' }, ' in Coins (Liste unten)')));
+      parts.push(rows.length ? h('ul', { class: 'portfolio-wallet-list' }, ...rows) : line('Gerade nichts: sein ganzes Budget steckt in Coins.'));
+      if (view.missingUsd >= 0.01) {
+        parts.push(
+          h(
+            'p',
+            { class: 'small alert warn portfolio-wallet-missing' },
+            icon('info'),
+            `Im Wallet fehlen ${dollarText(view.missingUsd)} seines Budgets: ` +
+              (bot.source ? `Auf ${chainLabel(bot.source.chainId)} liegt nicht genug ${bot.source.symbol ?? 'Stablecoin'} (oder andere Bots halten es). ` : 'Auf seinen Chains liegen nicht genug freie Stablecoins. ') +
+              'Er kauft nur mit dem, was da ist. Lege nach oder setze das Budget kleiner („Budget ändern“).',
+          ),
+        );
+      }
+      parts.push(line(`Diese Stablecoins sind für die anderen Bots gesperrt; du selbst kannst weiter darüber verfügen. ${view.at ? `Stand ${whenText(view.at).replace(/^um /, '')}.` : 'Wird neu gelesen …'}`));
+    }
+  }
+  return h('div', { class: 'portfolio-wallet' }, ...parts);
 }
 
 /** What lies in a vault for a bot, for its card: where, how much went in, what it is worth, at which rate. */
@@ -193,9 +276,17 @@ function cashLine(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): H
     );
   } else {
     const best = hooks.runner.cashChoices(bot.id)[0];
+    const now = Date.now();
+    const why = book?.parkNote;
+    const lookAt = book?.parkLookAt;
     text =
-      `Freies Geld verzinsen: erlaubt. ${dollarText(capital.free)} liegen gerade im Wallet; der Bot parkt sie, sobald nichts zu kaufen ist` +
-      (best ? `, zurzeit in ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}) mit ${rateText(best.counted)}.` : ', in einem großen Stablecoin-Vault (ab 5 Mio. $).') +
+      `Freies Geld verzinsen: erlaubt. ${dollarText(capital.free)} liegen gerade im Wallet` +
+      (capital.free < PORTFOLIO_CASH_MIN_USD
+        ? `; unter ${dollarText(PORTFOLIO_CASH_MIN_USD)} parkt er nicht.`
+        : why
+          ? `, noch nicht geparkt: ${why.text}${lookAt !== undefined && lookAt > now ? ` Nächster Versuch ${whenText(lookAt, now)}.` : ''}`
+          : `; der Bot parkt sie beim nächsten Durchlauf, wenn nichts zu kaufen ist` +
+            (best ? `, wohl in ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}) mit ${rateText(best.counted)}.` : ', in einem großen Stablecoin-Vault (ab 5 Mio. $).')) +
       (Math.abs(interest) >= 0.005 ? ` Zinsen bisher ${signedDollars(interest)}.` : '');
   }
   const button = bot.parkCash

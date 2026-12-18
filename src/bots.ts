@@ -203,6 +203,20 @@ export interface PortfolioBot extends BotCommon {
    * Undefined: off.
    */
   parkCash?: boolean;
+  /**
+   * Where its money lies in the wallet at the start: one stablecoin on one of its chains ("USDC auf Base", since
+   * 1.31.0). It keeps its free money there (and where it brought or got money itself: `PortfolioBook.spots`), buys
+   * and bridges only from it. Undefined: the stablecoins of its chains, the largest first (as before 1.31.0).
+   */
+  source?: PortfolioSource;
+}
+
+/** The stablecoin the portfolio trader's money comes from. */
+export interface PortfolioSource {
+  chainId: string;
+  /** Contract of the stablecoin. */
+  token: string;
+  symbol?: string;
 }
 
 export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | TraderBot | PortfolioBot;
@@ -346,6 +360,13 @@ export interface PortfolioBook {
   interestUsd?: number;
   /** Not before this time does the bot look again for a vault to park in (none fitted, or the gas was too dear). */
   parkLookAt?: number;
+  /** Why the free money is not parked now (for the card), since 1.31.0. */
+  parkNote?: { at: number; text: string };
+  /**
+   * Dollars of its free money in stablecoins other than its source: what it brought there over Relay or got for coins
+   * it sold ("chainId:token" in lower case → dollars). Its free money is kept there first, the rest in the source.
+   */
+  spots?: Record<string, number>;
   /** Bitcoin against its 200-day average after the last daily close (the market on the card). */
   market?: MarketRegime;
 }
@@ -608,6 +629,10 @@ export function checkBot(bot: BotSettings): void {
       }
       if (!positive(bot.budgetUsd)) fail('Bitte dem Bot ein Budget über 0 $ zuweisen.');
       if (bot.risk !== 'calm' && bot.risk !== 'normal') fail('Bitte das Risiko wählen.');
+      if (bot.source !== undefined) {
+        if (!bot.source || !/^\d+$/.test(bot.source.chainId) || !/^0x[0-9a-fA-F]{40}$/.test(bot.source.token)) fail('Bitte wählen, aus welchem Stablecoin das Geld kommt.');
+        if (!bot.chains.includes(bot.source.chainId)) fail('Die Chain, aus der das Geld kommt, muss eine der gewählten Chains sein.');
+      }
       if (!(bot.maxDrawdownPercent >= 10 && bot.maxDrawdownPercent <= 60)) fail('Der Not-Stopp muss zwischen 10 und 60 % Rückgang liegen.');
       if (bot.parkCash !== undefined && typeof bot.parkCash !== 'boolean') fail('Die Einstellung „Freies Geld verzinsen“ ist ungültig.');
       return;
@@ -1013,7 +1038,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     what:
       'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Was nicht in Coins steckt, parkt er auf Wunsch in einem großen Stablecoin-Vault und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX, Bollinger und dem Funding auf Hyperliquid, dazu die Bitcoin-Marktlage; sie entscheiden nicht mit.',
     safety:
-      'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Er ändert einen Coin erst, wenn das Ziel ein Viertel des gleichen Anteils entfernt ist (weniger Tausche), und nie unter 10 $. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf.',
+      'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Sein Geld kommt aus dem Stablecoin, den du unter „Geld aus“ wählst (etwa USDC auf Base); die Karte zeigt, was im Wallet für ihn zurückgelegt ist. Er ändert einen Coin erst, wenn das Ziel ein Viertel des gleichen Anteils entfernt ist (weniger Tausche), und nie unter 10 $: Mit weniger als 10 $ je Coin kauft er also kaum etwas. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf.',
     example:
       '1.000 $ auf 9 Coins: gleich verteilt wären es 111 $ je Coin; nach der Schwankung bekam Gold (PAXG) im Dezember 2026 222 $, BTC 111 $ und UNI 73 $. Steht BTC über allen drei Durchschnitten, hält er BTC für seinen ganzen Anteil; fällt der Kurs unter den 50-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von Juni 2021 bis Dezember 2026 (Ruhig): +77 % bei höchstens 28 % Rückgang, mit 4 % Zinsen auf das freie Geld etwa +100 %; die Coins nur zu halten +16 % bei 79 % Rückgang.',
     fits:

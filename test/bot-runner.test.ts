@@ -1425,3 +1425,110 @@ test('bot runner: the portfolio trader brings stablecoins over Relay to a coin\'
   assert.equal(world.bridged.length, 1);
   assert.match(world.runner.state('bot-portfolio-1').portfolio!.blocked?.ARB ?? '', /unterwegs/);
 });
+
+/** The card's view of a portfolio trader's money in the wallet, once worked out anew. */
+async function walletView(runner: BotRunner, id: string): Promise<NonNullable<ReturnType<BotRunner['portfolioWallet']>>> {
+  for (let i = 0; i < 200; i++) {
+    const view = runner.portfolioWallet(id);
+    if (view && view.at > 0) return view;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error('no view of the wallet');
+}
+
+test('bot runner: the portfolio trader keeps its free money in the stablecoin chosen as its source and shows it', async () => {
+  const world = makeWorld([portfolioBot({ parkCash: false, source: { chainId: '8453', token: USDC, symbol: 'USDC' } })]);
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  assert.equal(world.sent.length, 0);
+  const view = world.runner.portfolioWallet('bot-portfolio-1')!;
+  assert.deepEqual(view.parts, [{ chainId: '8453', address: USDC, symbol: 'USDC', amount: 500 }]);
+  assert.equal(view.wantedUsd, 500);
+  assert.equal(view.missingUsd, 0);
+  // the wallet's list names it
+  const kept = world.runner.walletReserved('8453', USDC, 6);
+  assert.equal(kept.amount, parseUnits('500', 6));
+  assert.deepEqual(kept.bots, ['Portfolio-Trader']);
+  assert.equal(world.runner.walletReserved('8453', WETH, 18).amount, 0n);
+  // a budget larger than the wallet: what is missing shows
+  const short = makeWorld([portfolioBot({ parkCash: false, budgetUsd: 1500, source: { chainId: '8453', token: USDC, symbol: 'USDC' } })]);
+  short.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await short.runner.run();
+  const lacking = short.runner.portfolioWallet('bot-portfolio-1')!;
+  assert.equal(lacking.parts[0]!.amount, 1000);
+  assert.equal(lacking.missingUsd, 500);
+  // in the test mode nothing is kept
+  const paper = makeWorld([portfolioBot({ mode: 'test', source: { chainId: '8453', token: USDC, symbol: 'USDC' } })]);
+  paper.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await paper.runner.run();
+  assert.equal(paper.runner.walletReserved('8453', USDC, 6).amount, 0n);
+});
+
+test('bot runner: with a source the portfolio trader pays only with its own money, never with other stablecoins of the wallet', async () => {
+  // its money is to come from USDC on Arbitrum, where the wallet holds none: the 1000 USDC on Base are not its
+  const world = makeWorld([portfolioBot({ chains: ['8453', '42161'], source: { chainId: '42161', token: ARB_USDC, symbol: 'USDC' } })]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  await world.runner.run();
+  assert.equal(world.sent.length, 0);
+  assert.equal(world.bridged.length, 0);
+  assert.match(world.runner.state('bot-portfolio-1').portfolio!.blocked?.ETH ?? '', /für den Bot liegen im Wallet keine 10,00 \$ USDC auf Arbitrum/);
+  assert.equal(world.runner.portfolioWallet('bot-portfolio-1')!.missingUsd, 500);
+  // the same bot with USDC on Base as its source buys there
+  const base = makeWorld([portfolioBot({ chains: ['8453', '42161'], source: { chainId: '8453', token: USDC, symbol: 'USDC' } })]);
+  base.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  await base.runner.run();
+  assert.equal(base.sent.length, 1);
+  assert.equal(usdc(base.sent[0]!.amountIn), 500);
+});
+
+test('bot runner: money the portfolio trader bridged stays its own on the other chain, and buys take it from there first', async () => {
+  const world = makeWorld([portfolioBot({ coins: ['ARB'], chains: ['8453', '42161'], source: { chainId: '8453', token: USDC, symbol: 'USDC' } })]);
+  world.prices.set(ARB.toLowerCase(), 0.5);
+  world.prices.set(ARB_USDC.toLowerCase(), 1);
+  world.daily.set('ARB', dailyTo(500, 0.5, 0.003));
+  await world.runner.run();
+  assert.equal(world.bridged.length, 1);
+  const book = world.runner.state('bot-portfolio-1').portfolio!;
+  const sent = Number(world.bridged[0]!.amount);
+  assert.ok(Math.abs(book.spots![`42161:${ARB_USDC.toLowerCase()}`]! - sent) < 0.01, JSON.stringify(book.spots));
+  // the money arrives (the test wallet keeps balances by token): kept on Arbitrum first, the rest on Base
+  world.balances.set(USDC.toLowerCase(), world.balances.get(USDC.toLowerCase())! - parseUnits(world.bridged[0]!.amount, 6));
+  world.balances.set(ARB_USDC.toLowerCase(), parseUnits(world.bridged[0]!.amount, 6));
+  world.runner.state('bot-portfolio-1').retryAt = undefined;
+  now += 21 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1, 'bought ARB with the bridged USDC');
+  assert.equal(world.sent[0]!.symbolIn, 'USDC');
+  const after = world.runner.state('bot-portfolio-1').portfolio!;
+  assert.ok(after.holdings.ARB);
+  // what it bought there is booked off the money it had there
+  const left = after.spots?.[`42161:${ARB_USDC.toLowerCase()}`] ?? 0;
+  assert.ok(left < sent - 400, `left ${left}`);
+});
+
+test('bot runner: the portfolio trader parks from 10 $ of free money, and says why not below', async () => {
+  // 40 $ (the old minimum was 50 $): a month of interest pays three times the gas
+  const world = makeWorld([portfolioBot({ parkCash: true, budgetUsd: 40, source: { chainId: '8453', token: USDC, symbol: 'USDC' } })]);
+  world.finderVaults = [STEAK_VAULT];
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  const book = world.runner.state('bot-portfolio-1').portfolio!;
+  assert.equal(world.vault.assets, parseUnits('40', 6));
+  assert.equal(book.cash?.inUsd, 40);
+  assert.equal(book.parkNote, undefined);
+  // the money in the vault is not kept in the wallet any more
+  assert.equal((await walletView(world.runner, 'bot-portfolio-1')).parts.length, 0);
+  // 20 $: the interest does not pay the gas, the card says so
+  const twenty = makeWorld([portfolioBot({ parkCash: true, budgetUsd: 20 })]);
+  twenty.finderVaults = [STEAK_VAULT];
+  twenty.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await twenty.runner.run();
+  assert.equal(twenty.vault.assets, 0n);
+  assert.match(twenty.runner.state('bot-portfolio-1').portfolio!.parkNote?.text ?? '', /^0,08 \$ Zinsen im Monat lohnen das Gas \(0,03 \$ rein und raus\) nicht\.$/);
+  const tiny = makeWorld([portfolioBot({ parkCash: true, budgetUsd: 8 })]);
+  tiny.finderVaults = [STEAK_VAULT];
+  tiny.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await tiny.runner.run();
+  assert.equal(tiny.vault.assets, 0n);
+  assert.match(tiny.runner.state('bot-portfolio-1').portfolio!.parkNote?.text ?? '', /^Unter 10,00 \$ freiem Geld parkt er nicht/);
+});
