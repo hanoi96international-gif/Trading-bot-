@@ -3,13 +3,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { knownWeth } from '../src/prices.ts';
+import { analyseCoin, analysisLines, fibSwing, fibZone, highsLows } from '../src/trading/analysis.ts';
 import {
   DEFAULT_PORTFOLIO_COINS,
   PORTFOLIO_COINS,
+  PORTFOLIO_TOOLS,
   type DailyCloses,
+  type PortfolioTool,
+  SLOT_CAP,
   isWrappedGas,
   portfolioMoves,
   portfolioSignals,
+  portfolioSlots,
   reviewPortfolio,
   trendText,
   weightOf,
@@ -38,7 +43,9 @@ test('portfolio: a coin above its 50/100/200-day averages gets its share, one be
   const down = signals.find((signal) => signal.coin === 'DOWN')!;
   assert.equal(up.up, 3);
   assert.equal(up.of, 3);
-  assert.equal(up.weight, 0.5);
+  // both swing alike, so both get an equal slot
+  assert.ok(Math.abs(up.slot! - 0.5) < 1e-9 && Math.abs(down.slot! - 0.5) < 1e-9);
+  assert.ok(Math.abs(up.weight - 0.5) < 1e-9);
   assert.equal(down.up, 0);
   assert.equal(down.weight, 0);
   assert.match(trendText(up), /3\/3: über allen/);
@@ -114,4 +121,131 @@ test('portfolio: every coin has a venue on an app chain; "weth" is the chain\'s 
   }
   const eth = PORTFOLIO_COINS.find((coin) => coin.id === 'ETH')!;
   assert.ok(eth.venues.some((venue) => venue.chainId === '8453') && eth.venues.some((venue) => venue.chainId === '42161'));
+});
+
+/** A price on a rise of `step` a day whose daily moves swing by `wobble` (alternating up and down). */
+function wobbly(days: number, start: number, step: number, wobble: number): number[] {
+  return Array.from({ length: days }, (_, i) => start * (1 + step) ** i * (1 + (i % 2 ? wobble : -wobble)));
+}
+
+test('portfolio: calm coins get larger slots, none more than twice the equal share', () => {
+  // in proportion to 1/volatility: 20 % gets twice of 40 %
+  const two = portfolioSlots(new Map([['CALM', 0.2], ['WILD', 0.4]]), 2);
+  assert.ok(Math.abs(two.get('CALM')! - 2 / 3) < 1e-9 && Math.abs(two.get('WILD')! - 1 / 3) < 1e-9);
+  // gold-like coin among wild ones: capped at twice the equal share, the rest goes to the others in proportion
+  const four = portfolioSlots(new Map([['GOLD', 0.1], ['A', 0.8], ['B', 0.8], ['C', 1.6]]), 4);
+  assert.ok(Math.abs(four.get('GOLD')! - SLOT_CAP / 4) < 1e-9, `gold ${four.get('GOLD')}`);
+  assert.ok(Math.abs([...four.values()].reduce((sum, slot) => sum + slot, 0) - 1) < 1e-9);
+  assert.ok(Math.abs(four.get('A')! - 2 * four.get('C')!) < 1e-9);
+  // two of three coins have a signal: they share two thirds, the young one keeps its third free
+  const young = portfolioSlots(new Map([['A', 0.5], ['B', 0.5]]), 3);
+  assert.ok(Math.abs(young.get('A')! - 1 / 3) < 1e-9 && Math.abs(young.get('B')! - 1 / 3) < 1e-9);
+  // a coin without a volatility counts as swinging like the average of the others
+  const unknown = portfolioSlots(new Map<string, number | undefined>([['A', 0.4], ['B', 0.8], ['C', undefined]]), 3);
+  assert.ok(Math.abs(unknown.get('C')! - portfolioSlots(new Map([['A', 0.4], ['B', 0.8], ['C', 0.6]]), 3).get('C')!) < 1e-9);
+  assert.equal(portfolioSlots(new Map(), 3).size, 0);
+});
+
+test('portfolio: the signals give the calmer coin the larger slot and carry the analysis', () => {
+  const closes = new Map([
+    ['CALM', series(wobbly(260, 100, 0.003, 0.004))],
+    ['WILD', series(wobbly(260, 100, 0.003, 0.03))],
+  ]);
+  const signals = portfolioSignals(closes, ['CALM', 'WILD'], 'normal');
+  const calm = signals.find((signal) => signal.coin === 'CALM')!;
+  const wild = signals.find((signal) => signal.coin === 'WILD')!;
+  assert.ok(calm.vol60! < wild.vol60!);
+  // with two coins the cap (twice a half) does not bite: the calm one gets most
+  assert.ok(calm.slot! > 0.8 && wild.slot! < 0.2, `calm slot ${calm.slot}`);
+  assert.ok(calm.weight > wild.weight);
+  assert.ok(Math.abs(calm.slot! + wild.slot! - 1) < 1e-9);
+  assert.ok(calm.analysis?.fib && calm.analysis.rsi !== undefined);
+  // the band of a move is a quarter of the equal share; the reason names the target of the coin's own slot
+  const moves = portfolioMoves({ signals, coins: ['CALM', 'WILD'], held: new Map(), equityUsd: 1000, minUsd: 10 });
+  const buy = moves.find((move) => move.coin === 'CALM')!;
+  assert.equal(buy.action, 'buy');
+  assert.ok(Math.abs(buy.usd - calm.weight * 1000) < 1e-6);
+  assert.match(buy.why, /Trend 3\/3: Ziel 100 % seines Anteils/);
+});
+
+test('analysis: Fibonacci levels of a rise and of a fall, and where the close lies', () => {
+  const t = Array.from({ length: 200 }, (_, i) => T0 + i * DAY);
+  // a rise from 100 (day 10) to 200 (day 150), then back to 150: half of it given back
+  const close = t.map((_, i) => (i <= 10 ? 100 : i <= 150 ? 100 + ((i - 10) / 140) * 100 : 200 - ((i - 150) / 49) * 50));
+  const rise = fibSwing(t, close, close, close[199]!, 199)!;
+  assert.equal(rise.upswing, true);
+  assert.equal(rise.high, 200);
+  assert.equal(rise.low, 100);
+  assert.equal(rise.highAt, t[150]);
+  assert.ok(Math.abs(rise.depth - 0.5) < 1e-9);
+  assert.deepEqual(
+    rise.levels.map((level) => Math.round(level.price * 10) / 10),
+    [176.4, 161.8, 150, 138.2, 121.4],
+  );
+  // a fall: the levels are recoveries from the low
+  const down = close.map((value) => 300 - value);
+  const fall = fibSwing(t, down, down, down[199]!, 199)!;
+  assert.equal(fall.upswing, false);
+  assert.deepEqual(
+    fall.levels.map((level) => Math.round(level.price * 10) / 10),
+    [123.6, 138.2, 150, 161.8, 178.6],
+  );
+  // fewer than 200 days: no swing
+  assert.equal(fibSwing(t, close, close, close[150]!, 150), undefined);
+  assert.equal(fibZone(0.1), 'unter 23,6 %');
+  assert.equal(fibZone(0.45), 'zwischen 38,2 % und 50 %');
+  assert.equal(fibZone(0.9), 'über 78,6 %');
+});
+
+test('analysis: support, resistance and the indicators in plain words; highs and lows fall back to the close', () => {
+  const rows = wobbly(260, 100, 0.003, 0.01).map((close, i) => [T0 + i * DAY, close, close * 1.01, close * 0.99] as const);
+  const a = analyseCoin(rows)!;
+  assert.ok(a.fib && a.fib.upswing);
+  assert.ok(a.support && a.support.price < a.close);
+  assert.ok(a.rsi! > 0 && a.rsi! < 100);
+  assert.ok(a.macd && a.adx && a.bollinger);
+  assert.deepEqual(
+    a.averages.map((avg) => avg.days),
+    [50, 100, 200],
+  );
+  // a new high: no resistance above but the levels under it
+  const top = analyseCoin(rows.map((row, i) => (i === rows.length - 1 ? [row[0], row[1] * 1.5, row[1] * 1.5, row[3]] as const : row)))!;
+  assert.equal(top.resistance, undefined);
+  const lines = analysisLines(top, (usd) => `${usd.toFixed(0)} $`, () => 'Tag');
+  const tools = lines.map((line) => line.tool);
+  for (const tool of ['Fibonacci', 'Fibonacci-Stufen', 'Marken', 'RSI (14)', 'MACD', 'ADX (14)', 'Bollinger (20, 2)']) assert.ok(tools.includes(tool), tool);
+  assert.match(lines.find((line) => line.tool === 'Marken')!.text, /kein Widerstand darüber \(neues Hoch\)/);
+  assert.match(lines.find((line) => line.tool === 'RSI (14)')!.text, /überkauft/);
+  // rows without high and low (stored before 1.29.0), or with nonsense: the close
+  const plain = highsLows([
+    [T0, 10],
+    [T0 + DAY, 12, 11, 13],
+    [T0 + 2 * DAY, 11, 12, 10],
+  ]);
+  assert.deepEqual([...plain.high], [10, 12, 12]);
+  assert.deepEqual([...plain.low], [10, 12, 10]);
+  assert.equal(analyseCoin([]), undefined);
+});
+
+test('portfolio: the review puts each chart tool on top of the rule, over the same days', () => {
+  const prices = [...wobbly(400, 100, 0.004, 0.02), ...wobbly(300, 100 * 1.004 ** 400, -0.004, 0.02)];
+  const closes = new Map([
+    ['X', series(prices)],
+    ['Y', series(prices.map((price, i) => price * (1 + 0.3 * Math.sin(i / 40))))],
+  ]);
+  const plain = reviewPortfolio(closes, ['X', 'Y'], 'calm')!;
+  assert.equal(plain.tools, undefined);
+  const tools = Object.keys(PORTFOLIO_TOOLS) as PortfolioTool[];
+  const review = reviewPortfolio(closes, ['X', 'Y'], 'calm', undefined, undefined, 120, tools)!;
+  assert.equal(review.total, plain.total);
+  assert.deepEqual(
+    review.tools!.map((entry) => entry.tool),
+    tools,
+  );
+  for (const entry of review.tools!) {
+    assert.ok(Number.isFinite(entry.total) && entry.maxDrawdown >= 0 && entry.maxDrawdown < 1, entry.tool);
+    assert.ok(entry.trades > 0, entry.tool);
+  }
+  // a fourth vote or a halved share changes the result
+  assert.ok(review.tools!.some((entry) => entry.total !== review.total));
 });

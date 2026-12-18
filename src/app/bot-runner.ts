@@ -131,10 +131,14 @@ import {
   serializeLearner,
 } from '../trading/learner.ts';
 import { variantById, variantName } from '../trading/strategies.ts';
+import type { DailyRow } from '../trading/analysis.ts';
 import {
   KEPT_DAYS,
   PORTFOLIO_COST_PER_SIDE,
+  PORTFOLIO_RULE,
+  PORTFOLIO_TOOLS,
   type PortfolioMove,
+  type PortfolioTool,
   REVIEW_DAYS,
   isWrappedGas,
   portfolioCoin,
@@ -1800,8 +1804,9 @@ export class BotRunner {
    */
   private async stepPortfolio(bot: PortfolioBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
     const paper = bot.mode === 'test';
-    const book = (state.portfolio ??= { paper, holdings: {} });
+    const book = (state.portfolio ??= { paper, holdings: {}, rule: PORTFOLIO_RULE });
     if (book.paper !== paper) this.portfolioModeChanged(bot, state, book, paper, now);
+    if (book.rule !== PORTFOLIO_RULE) this.portfolioRuleChanged(bot, state, book, now);
     if (!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) await this.portfolioDay(bot, state, book, now);
     const signals = book.signals ?? [];
     if (!signals.length) throw new BotSkip('Noch keine Kursdaten der Coins: der Bot versucht es in 5 Minuten wieder.');
@@ -1879,6 +1884,27 @@ export class BotRunner {
     if (state.retryAt <= now) state.retryAt = undefined;
   }
 
+  /**
+   * The app brought a newer rule (src/trading/portfolio.ts, PORTFOLIO_RULE): the signals and the review were worked
+   * out with the old one, so the bot reads the candles again (now with highs and lows) and reviews anew; what it holds
+   * stays and follows the new targets.
+   */
+  private portfolioRuleChanged(bot: PortfolioBot, state: BotState, book: PortfolioBook, now: number): void {
+    const old = book.rule;
+    book.rule = PORTFOLIO_RULE;
+    book.signals = undefined;
+    book.review = undefined;
+    book.blocked = undefined;
+    state.nextAt = undefined;
+    // a bot that never had signals (created a moment ago with an older app) needs no word about it
+    if (old === undefined && !Object.keys(book.holdings).length && !book.curve) return;
+    const text =
+      'Neue Regel: Ruhige Coins bekommen jetzt mehr vom Kapital, stark schwankende weniger (höchstens das Doppelte des gleichen Anteils); ' +
+      'dazu zeigt die Karte je Coin eine Analyse mit Fibonacci, RSI, MACD und ADX. Der Bot rechnet den Rückblick neu, was er hält, folgt den neuen Zielen.';
+    note(state, { at: now, test: false, ok: true, text, chainId: bot.chainId });
+    this.log(bot, 'info', text);
+  }
+
   /** The test mode was switched on or off: the paper and the real holdings are two separate books. */
   private portfolioModeChanged(bot: PortfolioBot, state: BotState, book: PortfolioBook, paper: boolean, now: number): void {
     const coins = Object.keys(book.holdings);
@@ -1939,7 +1965,7 @@ export class BotRunner {
     const dayStart = Math.floor(now / DAY_MS) * DAY_MS;
     const stored = this.storedCloses(bot.id);
     const full = !book.review;
-    const closes = new Map<string, [number, number][]>();
+    const closes = new Map<string, DailyRow[]>();
     const failed: string[] = [];
     for (const coin of bot.coins) {
       const have = stored.get(coin) ?? [];
@@ -1952,10 +1978,9 @@ export class BotRunner {
       const count = full || last === undefined ? REVIEW_DAYS : Math.min(REVIEW_DAYS, Math.ceil((now - last) / DAY_MS) + 3);
       try {
         const body = await this.apiJson(hyperliquidCandleRequest(coin, '1d', count, now), 'Hyperliquid');
-        const fresh = parseHyperliquidCandles(body, '1d', now).map((candle): [number, number] => [candle.t, candle.c]);
-        const merged = new Map(have);
-        for (const [t, c] of fresh) merged.set(t, c);
-        closes.set(coin, [...merged].sort((a, b) => a[0] - b[0]));
+        const merged = new Map(have.map((row) => [row[0], row]));
+        for (const candle of parseHyperliquidCandles(body, '1d', now)) merged.set(candle.t, [candle.t, candle.c, candle.h, candle.l]);
+        closes.set(coin, [...merged.values()].sort((a, b) => a[0] - b[0]));
       } catch (error) {
         failed.push(coin);
         if (have.length) closes.set(coin, have);
@@ -1965,10 +1990,13 @@ export class BotRunner {
     }
     this.hooks.storage.set(
       candlesKey(bot.id),
-      JSON.stringify({ key: PORTFOLIO_CANDLES_KEY, closes: Object.fromEntries([...closes].map(([coin, rows]) => [coin, rows.slice(-KEPT_DAYS).map(([t, c]) => [t, round8(c)])])) }),
+      JSON.stringify({
+        key: PORTFOLIO_CANDLES_KEY,
+        closes: Object.fromEntries([...closes].map(([coin, rows]) => [coin, rows.slice(-KEPT_DAYS).map(([t, c, h, l]) => (h !== undefined && l !== undefined ? [t, round8(c), round8(h), round8(l)] : [t, round8(c)]))])),
+      }),
     );
     if (full) {
-      const review = reviewPortfolio(closes, bot.coins, bot.risk);
+      const review = reviewPortfolio(closes, bot.coins, bot.risk, PORTFOLIO_COST_PER_SIDE, undefined, 120, Object.keys(PORTFOLIO_TOOLS) as PortfolioTool[]);
       if (review) {
         book.review = review;
         const text =
@@ -1976,6 +2004,10 @@ export class BotRunner {
           `die Coins nur halten ${signedPercent(review.hold)} (höchstens ${percentText(review.holdDrawdown * 100)} darunter). Nach Kosten von ${percentText(PORTFOLIO_COST_PER_SIDE * 100)} je Tausch.`;
         note(state, { at: now, test: true, paper: true, ok: true, text, chainId: bot.chainId });
         this.log(bot, 'info', text);
+        if (review.tools?.length) {
+          const tools = review.tools.map((entry) => `${PORTFOLIO_TOOLS[entry.tool].name} ${signedPercent(entry.total)}`).join(', ');
+          this.log(bot, 'info', `Zusatz-Werkzeuge im Rückblick (entscheiden nicht mit): ${tools}; die Regel allein ${signedPercent(review.total)}.`);
+        }
       }
     }
     const signals = portfolioSignals(closes, bot.coins, bot.risk);
@@ -1990,17 +2022,24 @@ export class BotRunner {
     state.nextAt = fresh || (!failed.length && young.length + signals.length === bot.coins.length) ? dayStart + DAY_MS + CANDLE_SETTLE_MS : now + CANDLE_FAIL_MS;
   }
 
-  private storedCloses(id: string): Map<string, [number, number][]> {
+  /** The stored daily candles: [time, close] (before 1.29.0) or [time, close, high, low]. */
+  private storedCloses(id: string): Map<string, DailyRow[]> {
     try {
       const raw = this.hooks.storage.get(candlesKey(id));
       const data = raw ? (JSON.parse(raw) as { key?: unknown; closes?: Record<string, unknown> }) : undefined;
       if (!data || data.key !== PORTFOLIO_CANDLES_KEY || !data.closes) return new Map();
-      const out = new Map<string, [number, number][]>();
+      const out = new Map<string, DailyRow[]>();
       for (const [coin, rows] of Object.entries(data.closes)) {
         if (!Array.isArray(rows)) continue;
         out.set(
           coin,
-          rows.filter((row): row is number[] => Array.isArray(row) && row.length >= 2 && Number(row[1]) > 0).map((row): [number, number] => [Number(row[0]), Number(row[1])]),
+          rows
+            .filter((row): row is number[] => Array.isArray(row) && row.length >= 2 && Number(row[1]) > 0)
+            .map((row): DailyRow => {
+              const high = Number(row[2]);
+              const low = Number(row[3]);
+              return row.length >= 4 && high > 0 && low > 0 ? [Number(row[0]), Number(row[1]), high, low] : [Number(row[0]), Number(row[1])];
+            }),
         );
       }
       return out;
@@ -2131,7 +2170,7 @@ export class BotRunner {
     await this.act(bot, state, ctx, {
       chainId,
       title: `${move.coin} kaufen für ${formatAmount(amount, stable.decimals)} ${stable.symbol} auf ${chainLabel(chainId)} (${move.why})`,
-      lines: [`Kapital ${dollarText(book.equityUsd ?? portfolioCapital(bot, state).capital)}, ${bot.coins.length} Coins zu je ${percentText(100 / bot.coins.length)}.`, ...swapLines(plan)],
+      lines: [`Kapital ${dollarText(book.equityUsd ?? portfolioCapital(bot, state).capital)}, Anteil von ${move.coin} ${percentText(100 * (book.signals?.find((signal) => signal.coin === move.coin)?.slot ?? 1 / bot.coins.length))} (gleich verteilt wären es ${percentText(100 / bot.coins.length)}).`, ...swapLines(plan)],
       usd,
       limited: true,
       run: async (progress) => {

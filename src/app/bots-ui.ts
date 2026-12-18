@@ -1115,7 +1115,7 @@ export class BotsView {
       const capital = portfolio ? portfolioCapital(portfolio, this.hooks.runner.state(portfolio.id)) : undefined;
       append(body, [
         h('div', { class: 'field' }, h('span', {}, 'Coins'), coinChips),
-        h('p', { class: 'small muted' }, 'Jeder Coin bekommt bis zu einem gleichen Teil des Budgets, je nach seinem Trend. Mehr Coins verteilen das Risiko.'),
+        h('p', { class: 'small muted' }, 'Jeder Coin bekommt einen Teil des Budgets: ruhige Coins mehr, stark schwankende weniger (höchstens das Doppelte des gleichen Teils). Wie viel er davon hält, sagt sein Trend. Mehr Coins verteilen das Risiko.'),
         h('div', { class: 'field' }, h('span', {}, 'Chains, auf denen er kauft'), chainChips.element),
         h('p', { class: 'small muted' }, 'Er kauft jeden Coin auf einer dieser Chains, wo Stablecoins und Gas im Wallet liegen; fehlen dort Stablecoins, bringt er welche über Relay von einer anderen hin.'),
         h('label', { class: 'field' }, h('span', {}, 'Budget in $'), budget),

@@ -16,6 +16,7 @@ import type { WalletHome } from '../src/app/wallet-home.ts';
 import type { WalletHistory, WalletTx } from '../src/app/wallet-history.ts';
 import type { Candle } from '../src/trading/candles.ts';
 import { type EnterDecision, type LearnerState, LIVE_LEVEL, closePosition, newLearner, openPosition, serializeLearner } from '../src/trading/learner.ts';
+import { PORTFOLIO_RULE, PORTFOLIO_TOOLS } from '../src/trading/portfolio.ts';
 
 const WALLET = '0x00000000000000000000000000000000000000aa';
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -972,6 +973,46 @@ test('bot runner: the portfolio trader reviews the rule, then buys on paper in t
   assert.match(after.history[0]!.text, /^Papier-Verkauf: ETH/);
   assert.ok(after.capitalUsd! < 520 && after.capitalUsd! > 480, `capital ${after.capitalUsd}`);
   assert.equal(world.sent.length, 0);
+});
+
+test('bot runner: the portfolio trader keeps highs and lows, reviews the chart tools and works anew after a rule change', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 1000, risk: 'calm' })]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  await world.runner.run();
+  const state = world.runner.state('bot-portfolio-1');
+  const book = state.portfolio!;
+  assert.equal(book.rule, PORTFOLIO_RULE);
+  assert.ok(!state.history.some((entry) => /Neue Regel/.test(entry.text)), 'a new bot needs no word about the rule');
+  // the review with each chart tool, and the analysis of the coin
+  assert.deepEqual(
+    book.review!.tools!.map((entry) => entry.tool),
+    Object.keys(PORTFOLIO_TOOLS),
+  );
+  assert.ok(world.log.since(0).some((entry) => /Zusatz-Werkzeuge im Rückblick \(entscheiden nicht mit\): Fibonacci/.test(entry.text)));
+  const analysis = book.signals![0]!.analysis!;
+  assert.ok(analysis.fib?.upswing && analysis.rsi !== undefined && analysis.adx !== undefined);
+  assert.ok(Math.abs(analysis.fib.high - 3000 * 1.01) < 1e-6, `high of the swing ${analysis.fib.high}`);
+  assert.equal(book.signals![0]!.slot, 1);
+  // the stored candles carry the high and the low
+  const stored = JSON.parse(world.storage.get(candlesKey('bot-portfolio-1'))!) as { closes: Record<string, number[][]> };
+  assert.deepEqual(stored.closes.ETH!.at(-1), [dailyTo(1, 3000, 0)[0]!.t, 3000, 3030, 2970]);
+  // a bot of an older app: closes only, no rule; it reads the candles again and reviews anew, its holdings stay
+  stored.closes.ETH = stored.closes.ETH!.map((row) => row.slice(0, 2));
+  world.storage.set(candlesKey('bot-portfolio-1'), JSON.stringify(stored));
+  book.rule = undefined;
+  book.review!.tools = undefined;
+  const asked = world.api.length;
+  const held = book.holdings.ETH!.amount;
+  state.retryAt = undefined;
+  await world.runner.run();
+  const after = world.runner.state('bot-portfolio-1');
+  assert.equal(after.portfolio!.rule, PORTFOLIO_RULE);
+  assert.ok(after.history.some((entry) => /^Neue Regel: Ruhige Coins bekommen jetzt mehr/.test(entry.text)));
+  assert.ok(after.portfolio!.review!.tools?.length, 'reviewed anew');
+  assert.equal(world.api.length, asked + 1, 'the candles once more');
+  assert.equal(after.portfolio!.holdings.ETH!.amount, held);
+  const again = JSON.parse(world.storage.get(candlesKey('bot-portfolio-1'))!) as { closes: Record<string, number[][]> };
+  assert.equal(again.closes.ETH!.at(-1)!.length, 4);
 });
 
 test('bot runner: the portfolio trader buys with real money, keeps it from other bots and stops everything at the kill switch', async () => {

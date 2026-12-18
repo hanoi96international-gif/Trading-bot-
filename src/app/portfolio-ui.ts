@@ -1,9 +1,12 @@
 // The portfolio trader's part of its card in the tab "Bots": its capital (and the budget the user changes whenever
-// he likes), the coins with their trend and the share the rule wants, what it holds where, the review of the rule
-// over the past and some honest words. The rule is in src/trading/portfolio.ts, the trading in bot-runner.ts.
+// he likes), the coins with their trend, their slot and the share the rule wants, what it holds where, each coin's
+// chart analysis (Fibonacci, support and resistance, RSI, MACD, ADX, Bollinger), the review of the rule over the past
+// with what the chart tools would have changed, and some honest words. The rule is in src/trading/portfolio.ts, the
+// analysis in src/trading/analysis.ts, the trading in bot-runner.ts.
 import { type BotState, type PortfolioBot, dollarText, portfolioCapital, priceUsdText } from '../bots.ts';
 import { chainLabel } from '../chains.ts';
-import { PORTFOLIO_COST_PER_SIDE, PORTFOLIO_RISK_NAMES, portfolioCoin, trendText } from '../trading/portfolio.ts';
+import { type CoinAnalysis, analysisLines } from '../trading/analysis.ts';
+import { type CoinSignal, PORTFOLIO_COST_PER_SIDE, PORTFOLIO_RISK_NAMES, PORTFOLIO_TOOLS, SLOT_CAP, portfolioCoin, trendText } from '../trading/portfolio.ts';
 import { signedPercent } from './bot-runner.ts';
 import { type Child, h, numInput, parseNumber } from './dom.ts';
 import { icon } from './icons.ts';
@@ -31,7 +34,7 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
       ),
     );
   }
-  parts.push(coinTable(bot, state));
+  parts.push(coinTable(bot, state, hooks));
   if (book?.review) parts.push(reviewBox(bot, book.review));
   else {
     parts.push(
@@ -174,7 +177,7 @@ function budgetDialog(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks
 
 // ------------------------------------------------------------------ coins
 
-function coinTable(bot: PortfolioBot, state: BotState): HTMLElement {
+function coinTable(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): HTMLElement {
   const book = state.portfolio;
   const signals = new Map((book?.signals ?? []).map((signal) => [signal.coin, signal]));
   const equity = book?.equityUsd ?? portfolioCapital(bot, state).capital;
@@ -203,6 +206,7 @@ function coinTable(bot: PortfolioBot, state: BotState): HTMLElement {
         'div',
         { class: 'portfolio-coin-facts small' },
         h('span', {}, h('span', { class: 'muted' }, 'Kurs '), signal ? priceUsdText(signal.close) : '–'),
+        h('span', { class: 'portfolio-slot' }, h('span', { class: 'muted' }, 'Anteil '), signal?.slot !== undefined ? percentText(signal.slot) : '–'),
         h('span', {}, h('span', { class: 'muted' }, 'Ziel '), signal ? (signal.weight > 0 ? `${percentText(signal.weight)} · ${dollarText(signal.weight * equity)}` : '0 (abwarten)') : '–'),
         h(
           'span',
@@ -213,16 +217,48 @@ function coinTable(bot: PortfolioBot, state: BotState): HTMLElement {
         ),
       ),
       blocked ? h('p', { class: 'small warning portfolio-blocked' }, blocked) : null,
+      signal?.analysis ? analysisBox(bot, signal, signal.analysis, hooks) : null,
     );
   });
   const todo = book?.todo && !book.paper ? h('p', { class: 'small muted' }, `${book.todo} ${book.todo === 1 ? 'Änderung' : 'Änderungen'} offen: der Bot macht eine je Durchlauf.`) : null;
   return h(
     'div',
     { class: 'portfolio-coins' },
-    h('div', { class: 'row space' }, h('span', { class: 'bots-label' }, 'Coins'), h('span', { class: 'small muted' }, `${PORTFOLIO_RISK_NAMES[bot.risk]} · je Coin bis ${percentText(1 / bot.coins.length)}`)),
+    h('div', { class: 'row space' }, h('span', { class: 'bots-label' }, 'Coins'), h('span', { class: 'small muted portfolio-slots' }, slotsText(bot, [...signals.values()]))),
     h('ul', { class: 'portfolio-list' }, ...rows),
+    bot.coins.length > 1
+      ? h(
+          'p',
+          { class: 'small muted' },
+          `Anteil: so viel vom Kapital bekommt ein Coin, wenn er über allen drei Durchschnitten liegt. Ruhige Coins bekommen mehr, stark schwankende weniger (nach der Schwankung der letzten 60 Tage), keiner mehr als das ${SLOT_CAP === 2 ? 'Doppelte' : `${SLOT_CAP}-Fache`} des gleichen Anteils (${percentText(Math.min(1, SLOT_CAP / bot.coins.length))}).`,
+        )
+      : null,
     todo,
   );
+}
+
+/** "Ruhig · Anteile 6 bis 22 %" (equal shares while no signals are there). */
+function slotsText(bot: PortfolioBot, signals: CoinSignal[]): string {
+  const slots = signals.map((signal) => signal.slot).filter((slot): slot is number => slot !== undefined);
+  const risk = PORTFOLIO_RISK_NAMES[bot.risk];
+  if (!slots.length || bot.coins.length === 1) return `${risk} · je Coin bis ${percentText(1 / bot.coins.length)}`;
+  const low = Math.min(...slots);
+  const high = Math.max(...slots);
+  return Math.round(low * 100) === Math.round(high * 100) ? `${risk} · je Coin ${percentText(low)}` : `${risk} · Anteile ${percentText(low)} bis ${percentText(high)}`;
+}
+
+/** A coin's chart analysis, folded under its row: it informs, the trend decides. */
+function analysisBox(bot: PortfolioBot, signal: CoinSignal, analysis: CoinAnalysis, hooks: TraderViewHooks): HTMLElement | null {
+  const lines = analysisLines(analysis, priceUsdText, shortDate);
+  if (!lines.length) return null;
+  const box = hooks.folded(
+    `portfolio-analysis-${bot.id}-${signal.coin}`,
+    `Analyse ${signal.coin}`,
+    h('dl', { class: 'portfolio-analysis-list small' }, ...lines.flatMap((line) => [h('dt', {}, line.tool), h('dd', {}, line.text)])),
+    h('p', { class: 'small muted' }, `Tageskerzen bis ${shortDate(signal.t)}. Die Werkzeuge entscheiden nicht mit: über die Käufe entscheidet der Trend (${trendText(signal)}).`),
+  );
+  box.classList.add('portfolio-analysis');
+  return box;
 }
 
 // ------------------------------------------------------------------ review
@@ -253,7 +289,41 @@ function reviewBox(bot: PortfolioBot, review: NonNullable<NonNullable<BotState['
     review.years.length
       ? h('p', { class: 'small portfolio-years' }, ...review.years.map(([year, change]) => h('span', { class: change >= 0 ? 'good' : 'bad' }, `${year}: ${signedPercent(change)}`)))
       : null,
+    review.tools?.length ? toolsBox(review) : null,
     h('p', { class: 'small muted' }, `Regel „${PORTFOLIO_RISK_NAMES[bot.risk]}“, so wie der Bot sie heute rechnet. Vergangene Kurse sagen wenig über die Zukunft.`),
+  );
+}
+
+/** What each chart tool would have changed on top of the rule, over the same days and costs. */
+function toolsBox(review: NonNullable<NonNullable<BotState['portfolio']>['review']>): HTMLElement {
+  const tools = review.tools ?? [];
+  const helped = tools.filter((entry) => entry.total > review.total + 0.005).length;
+  return h(
+    'div',
+    { class: 'portfolio-tools' },
+    h('span', { class: 'bots-label' }, 'Zusatz-Werkzeuge (entscheiden nicht mit)'),
+    h(
+      'ul',
+      { class: 'portfolio-tools-list small' },
+      ...tools.map((entry) => {
+        const points = (entry.total - review.total) * 100;
+        const diff = `${points >= 0 ? '+' : '−'}${Math.abs(points).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Punkte`;
+        return h(
+          'li',
+          { 'data-key': entry.tool },
+          h('span', { class: 'portfolio-tool-name' }, PORTFOLIO_TOOLS[entry.tool].name),
+          h('span', {}, `${signedPercent(entry.total)} (höchstens −${percentText(entry.maxDrawdown)})`),
+          h('span', { class: points >= 0.5 ? 'good' : points <= -0.5 ? 'bad' : 'muted' }, diff),
+          h('span', { class: 'muted portfolio-tool-text' }, PORTFOLIO_TOOLS[entry.tool].text),
+        );
+      }),
+    ),
+    h(
+      'p',
+      { class: 'small muted' },
+      `Jedes Werkzeug einzeln zur Regel dazu, über dieselben Tage und Kosten. ${helped ? `Hier hätten ${helped} von ${tools.length} etwas gebracht; ` : 'Hier hätte keins etwas gebracht; '}` +
+        'gemessen über 8, 9 und 16 Coins, mehrere Zeiträume und beide Risiken hielt keins: was mit den einen Coins half, kostete mit anderen. Deshalb zeigt der Bot sie als Analyse und rechnet mit dem Trend allein.',
+    ),
   );
 }
 
@@ -265,6 +335,11 @@ function honestList(): HTMLElement {
     h('li', {}, 'Gemessen an echten Tageskursen (Hyperliquid, Juni 2021 bis Dezember 2026, nach Kosten): weniger tiefe Rückgänge als Halten und über die ganze Zeit mehr; in einem starken, ruhigen Anstieg liegt Halten vorn.'),
     h('li', {}, 'Ohne Hebel, ohne Leerverkauf, nur mit dem Budget, das du zuweist. Der Not-Stopp verkauft alles, wenn das Kapital zu weit fällt; ein Kurssturz zwischen zwei Prüfungen trifft ihn trotzdem.'),
     h('li', {}, 'Er handelt höchstens einmal am Tag je Coin nennenswert; zwischen zwei Tagesschlüssen bleibt alles, wie es ist.'),
+    h(
+      'li',
+      {},
+      'Fibonacci, RSI, MACD und ADX zeigt er je Coin als Analyse. Als Zusatz zur Regel hat keins davon in der Messung verlässlich geholfen: Fibonacci brachte mit 9 Coins ein paar Punkte und kostete mit 16 Coins 12, Verkaufen bei „überkauft“ kostete überall 15 bis 20 Punkte.',
+    ),
   );
 }
 
@@ -307,6 +382,11 @@ function percentText(share: number): string {
 
 function signedDollars(value: number): string {
   return `${value >= 0 ? '+' : '−'}${dollarText(Math.abs(value))}`;
+}
+
+/** "18.12.26". */
+function shortDate(at: number): string {
+  return new Date(at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: 'UTC' });
 }
 
 function dateText(at: number): string {

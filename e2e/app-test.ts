@@ -3706,8 +3706,25 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     for (const part of ['Wert jetzt', 'Ergebnis Papier', 'Rückblick', 'Nur halten', 'Größter Rückgang']) assert.ok(text.toLowerCase().includes(part.toLowerCase()), `${part}: ${text}`);
     assert.equal(await pfCard.locator('svg.trader-curve').count(), 1, 'Kurve des Rückblicks');
     assert.equal(await pfCard.locator('li.portfolio-coin.wanted').count(), 1, 'ETH im Aufwärtstrend');
+    // one coin: its slot is the whole capital
+    assert.match(await pfCard.locator('.portfolio-slot').innerText(), /Anteil\s+100\s%/);
+    // the review with the chart tools on top (they inform, the trend decides)
+    const toolRows = pfCard.locator('.portfolio-tools-list li');
+    assert.equal(await toolRows.count(), 5, 'fünf Zusatz-Werkzeuge im Rückblick');
+    const toolsText = await pfCard.locator('.portfolio-tools').innerText();
+    for (const part of ['Zusatz-Werkzeuge', 'Fibonacci', 'RSI', 'MACD', 'ADX', 'Überkauft abbauen', 'Punkte']) assert.ok(toolsText.includes(part) || toolsText.includes(part.toUpperCase()), `${part}: ${toolsText}`);
     await pfCard.scrollIntoViewIfNeeded();
     await shot('38d-portfolio-trader');
+    // the coin's chart analysis, folded under its row
+    const analysis = pfCard.locator('details.portfolio-analysis');
+    assert.equal(await analysis.count(), 1, 'Analyse je Coin');
+    await analysis.locator('summary').click();
+    await until('Analyse aufgeklappt', async () => (await analysis.getAttribute('open')) !== null, 5);
+    const analysisText = await analysis.innerText();
+    for (const part of ['Fibonacci', 'Fibonacci-Stufen', '23,6 %', '61,8 %', 'RSI (14)', 'MACD', 'ADX (14)', 'Bollinger (20, 2)', 'entscheiden nicht mit']) assert.ok(analysisText.includes(part), `${part}: ${analysisText}`);
+    assert.match(analysisText, /Unterstützung|Widerstand/);
+    await analysis.scrollIntoViewIfNeeded();
+    await shot('38e-portfolio-analyse');
 
     await pfCard.getByRole('button', { name: 'Bearbeiten' }).click();
     dialog = page.locator('.dialog', { hasText: 'Portfolio-Trader bearbeiten' });
@@ -3727,7 +3744,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(pfState.portfolio?.holdings.ETH?.amount, bought.toString(), 'der Bot weiß, was er hält');
     assert.equal(pfState.portfolio?.holdings.ETH?.chainId, '8453');
     await until('Karte mit WETH auf Base', async () => /Hält\s[\s\S]*Base/.test(await card(pfBot.id).innerText()), 30);
-    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $), Rückblick über die Tageskerzen von Hyperliquid, Papier-Kauf; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC`);
+    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $), Rückblick mit fünf Zusatz-Werkzeugen über die Tageskerzen von Hyperliquid, Analyse mit Fibonacci, RSI, MACD, ADX; Papier-Kauf; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC`);
   }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN

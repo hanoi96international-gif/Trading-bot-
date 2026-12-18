@@ -5754,3 +5754,70 @@ button.link.web-reset {
   min-width: 52px;
   justify-content: center;
 }
+
+/* a coin's chart analysis (folded under its row) and the chart tools of the review */
+.portfolio-analysis {
+  margin-top: 4px;
+}
+
+.portfolio-analysis > summary {
+  padding: 2px 0;
+  font-size: 13px;
+}
+
+.portfolio-analysis-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 10px;
+  margin: 4px 0 6px;
+}
+
+.portfolio-analysis-list dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.portfolio-analysis-list dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.portfolio-tools {
+  margin-top: 10px;
+}
+
+.portfolio-tools-list {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.portfolio-tools-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.portfolio-tool-name {
+  font-weight: 600;
+  min-width: 90px;
+}
+
+.portfolio-tools-list .good {
+  color: var(--good);
+}
+
+.portfolio-tools-list .bad {
+  color: var(--bad);
+}
+
+.portfolio-tool-text {
+  flex-basis: 100%;
+  font-size: 12px;
+}

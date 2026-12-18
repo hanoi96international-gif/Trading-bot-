@@ -332,6 +332,8 @@ export interface PortfolioBook {
   bridge?: { at: number; fromChain: string; toChain: string; usd: number; hash?: string; coin: string };
   /** Changes the rule wants at the last pass (the card shows "n Schritte offen"). */
   todo?: number;
+  /** Version of the rule the signals and the review were worked out with (PORTFOLIO_RULE; undefined: before 1.29.0). */
+  rule?: number;
 }
 
 export interface TraderHolding {
@@ -952,11 +954,11 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     when:
       'Rechnet einmal am Tag nach dem Tagesschluss (UTC) mit den Tageskerzen von Hyperliquid. Danach kauft oder verkauft er einen Coin je Durchlauf (im Hintergrund etwa jede Minute), bis alles stimmt.',
     what:
-      'Jeder Coin bekommt den gleichen Anteil des Kapitals. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin.',
+      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX und Bollinger; sie entscheidet nicht mit.',
     safety:
-      'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Er ändert einen Coin erst, wenn das Ziel ein Viertel seines Anteils entfernt ist (weniger Tausche), und nie unter 10 $. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf.',
+      'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Er ändert einen Coin erst, wenn das Ziel ein Viertel des gleichen Anteils entfernt ist (weniger Tausche), und nie unter 10 $. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf.',
     example:
-      '1.000 $ auf 9 Coins: je 111 $ je Coin. Steht BTC über allen drei Durchschnitten, hält er BTC für 111 $; fällt der Kurs unter den 50-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von 2021 bis 2026: +64 % bei höchstens 46 % Rückgang, die Coins nur zu halten +15 % bei 79 % Rückgang.',
+      '1.000 $ auf 9 Coins: gleich verteilt wären es 111 $ je Coin; nach der Schwankung bekam Gold (PAXG) im Dezember 2026 222 $, BTC 111 $ und UNI 73 $. Steht BTC über allen drei Durchschnitten, hält er BTC für seinen ganzen Anteil; fällt der Kurs unter den 50-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von Juni 2021 bis Dezember 2026 (Ruhig): +77 % bei höchstens 28 % Rückgang, die Coins nur zu halten +16 % bei 79 % Rückgang.',
     fits:
       'Für alle, die Geld in Krypto halten wollen, aber nicht jeden Absturz mitmachen. In einem starken Anstieg verdient er weniger als bloßes Halten, weil er erst kauft, wenn der Trend steht. Kein Bot kann Gewinne versprechen.',
   },
@@ -1134,8 +1136,9 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
       return [
         coins === 1
           ? `Hält ${bot.coins[0]}: höchstens das ganze Kapital von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient).`
-          : `Hält ${bot.coins.join(', ')}: jeder Coin bekommt höchstens ${percentText(100 / coins)} des Kapitals von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient).`,
+          : `Hält ${bot.coins.join(', ')}: jeder Coin bekommt einen Anteil des Kapitals von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient), ruhige mehr und stark schwankende weniger, höchstens ${percentText(Math.min(100, 200 / coins))} (gleich verteilt wären es ${percentText(100 / coins)}).`,
         'Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt (0, ein, zwei oder drei Drittel). Er rechnet einmal am Tag nach dem Tagesschluss.',
+        'Fibonacci, Unterstützung und Widerstand, RSI, MACD, ADX und Bollinger zeigt er je Coin als Analyse; sie entscheiden nicht mit (gemessen hat keins die Regel verlässlich verbessert).',
         bot.risk === 'calm'
           ? 'Ruhig: schwankt ein Coin mehr als 50 % im Jahr, nimmt er entsprechend weniger davon.'
           : 'Normal: der Anteil hängt nur vom Trend ab.',
