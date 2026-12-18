@@ -13,7 +13,7 @@ aus ihrem Ordner (nicht im Repo, `curl -o notes/farming-skripte/pools.json https
 | DEX (DefiLlama) | Chain | Pools mit Rewards | TVL | Rewards im Jahr | Reward-Token | Stand im Bot |
 |---|---|---|---|---|---|---|
 | aero-slipstream | Base u. a. | 245 | 107,8 Mio. $ | 125,7 Mio. $ | AERO | drin |
-| fables | Robinhood | 23 | 2,65 Mio. $ | 10,7 Mio. $ (TVL-gewichtet ~400 %) | `0xb63d…8106` | offen |
+| fables | Robinhood | 23 | 2,65 Mio. $ | 10,7 Mio. $ (TVL-gewichtet ~400 %) | FABLES `0xb63d…8106` | an der Chain geprüft (siehe unten), Einbau läuft |
 | pharaoh-v3 | Avalanche | 6 | 11,3 Mio. $ | 7,3 Mio. $ | PHAR | drin (1.12.0) |
 | nest-cl | HyperEVM | 31 | 20,4 Mio. $ | 6,6 Mio. $ | NEST `0x07c5…3035` | offen |
 | ramses-cl-v2 | HyperEVM | 19 | 1,8 Mio. $ | 2,9 Mio. $ | RAM | drin (Ramses V3, 1.25.0) |
@@ -39,3 +39,51 @@ Lending, Vaults. Project X und HyperSwap (HyperEVM) haben laut DefiLlama keine R
   Sweeper-Verträge (Code `0xef0100…`); deren `onERC721Received` leitet ein NFT weiter, `safeTransferFrom` an die
   Test-Wallet revertiert dann ohne Fehlertext. Im Fork deshalb `anvil_setCode(wallet, '0x')`.
 - Die übrigen Kandidaten sind an der Chain noch nicht fertig geprüft (Teilergebnisse in `notes/farming-skripte/t*.js`).
+
+## Fables (Robinhood Chain), geprüft am 18.12.2026
+
+Quellen: Verträge an der Chain (rpc.mainnet.chain.robinhood.com), Selektoren aus dem Bytecode über
+api.openchain.xyz, DefiLlama-Adapter `src/adaptors/fables/index.js` und `math.js` (yield-server, master), Code und
+Doku der Seite www.fables.fi (Bundles unter `/assets/`), Dateien unter fables-proofs.s3.amazonaws.com. Skripte in
+`notes/farming-skripte/fables/` (CommonJS, `NODE_USE_ENV_PROXY=1 node <datei>.cjs`).
+
+**Aufbau (anders als Aero/CAKE):** Uniswap-V4-Pools (PoolManager `0x8366…0951`, StateView `0xf333…673b`, wie in
+`dexes.ts`) mit einem Fables-Hook. Der Hook hat nur `beforeInitialize` und `beforeSwap` (Adressbits `0x2080`, keine
+„returns delta“-Rechte) und setzt die dynamische Gebühr (`fee` = `0x800000`, gerade 0,6 % im Pool `0xfed6…`, Deckel
+`maxFee` 5 %). **Derselbe Hook führt das Buch der Positionen:** Eine Position ist kein NFT, sondern ein Anteil an einer
+Range (ERC-6909 im Hook, Id `rangeId(poolId, tickLower, tickUpper)`, ein Anteil = eine Einheit Liquidität). Der Hook
+hält die Liquidität selbst im PoolManager.
+
+- Hooks: `0x08E5…a080` (die meisten der 88 Pools, `NativeNotSupported`), dazu eigene Hooks einzelner Pools, z. B.
+  ETH/USDG `0x06a8…6080` (natives ETH, eigener Code mit `weth()`). Liste: Registry `0x159a…ef3`
+  `activePools()` → (PoolKey, poolId, active), 88 aktiv.
+- Funktionen am Hook (Selektor im Bytecode, Name aus openchain): `deposit(key,tl,tu,liquidity,amount0Max,amount1Max,
+  deadline)`, `withdraw(key,tl,tu,liquidity,to,amount0Min,amount1Min,deadline)`, `withdrawAndClaim(…, uint16 maxClaimFeeBps)`
+  (nur Haupt-Hook), `claimFees(key,tl,tu,to,uint16 maxClaimFeeBps)`, `stake(key,tl,tu,liquidity)` (ETH-Hook) bzw.
+  `stake(key,tl,tu,liquidity,uint256)` (Haupt-Hook; echte Aufrufe mit 0), `unstake(key,tl,tu,liquidity)`,
+  `rangeId`, `rangeKey(id)`, `userPosition(id,user)`, ERC-6909 `balanceOf`/`transfer`/`approve`/`setOperator`.
+  Echte Transaktionen dekodiert: `stake` 150.822 Gas, `withdrawAndClaim` 193.371, `claimFees` 221.420.
+- Token gehen beim Einzahlen direkt vom Wallet an den PoolManager (ERC-20-Freigabe an den Hook, kein Permit2).
+- Lens `0xE44c…ED6c` (aus dem Code der Seite): `userRanges(hook, owner, ids)` gibt je Range Key, Ticks, `shares`,
+  `staked`, offene Gebühren, Beträge, im Bereich ja/nein; an der Chain gelesen.
+- **Gestakt** heißt: Die Anteile bleiben im Wallet (`balanceOf` unverändert), alle Swap-Gebühren gehen an die Voter, die
+  Position verdient FABLES. **Ungestakt** behält sie die Gebühren abzüglich der Claim-Fee (`claimFeeBps` 1000 = 10 %).
+  Staken geht nur, wenn der Voter `0x7157…338e` den Gauge als `isGaugeEarning(poolId)` führt.
+- **FABLES-Rewards:** wöchentliches Budget (Stream `0x4aa5…a14c` `weeklyBudget(2971)` = 9.298.827 FABLES; Epoche 2971
+  läuft bis Di 22.12.2026), je Pool aus `fables-proofs.s3.amazonaws.com/budgets/<woche>.json` (`lpBudgets`, `refDepth`,
+  `refTick`; ETH/USDG 2,47 Mio. FABLES in der Woche). Stündlich verteilt auf die im Bereich gestakte Liquidität (laut
+  Doku über „Fee Credits“: höchstens der Anteil am Bereich, begrenzt durch die erzeugten Gebühren × Multiplikator), unter
+  `refDepth` anteilig weniger. Abholen je **Wallet** über alle Positionen: Stream `claim(uint8 kind, uint256 id, uint256
+  cumulative, bytes32[] proof)`, `kind` 0 = Wallet (`id` = Adresse als Zahl), 1 = veFABLES-Lock; zahlt
+  `cumulative − claimedOf(keyOf(kind,id))`, gemintet vom Minter `0x3c16…d422`. Beweise in
+  `…/stream/latest.json` (2,6 MB, alle Blätter), Blatt = `keccak256(keccak256(abi.encode(uint8,uint256,uint256)))`,
+  Beweis mit sortierten Paaren. Geprüft: 200 Blätter gegen die Wurzel, Wurzel = `rootAt(rootCount−1)` (stündlich neu),
+  `keyOf` wie berechnet. Echter Claim: 94.472 Gas.
+- Preis FABLES laut Budgetdatei (`meta.fablesUsd1e18`): 0,0109 $.
+- **CORS:** www.fables.fi und das S3-Bucket schicken keinen `Access-Control-Allow-Origin`: Die iPhone-Web-App kann
+  Beweise, Budgets und den Indexer nicht lesen (nur die Android-App und der Rechner-Bot).
+- Ein Forken der Robinhood Chain scheiterte früher an Aero (ArbSys); für Fables noch nicht versucht.
+
+**Folgen für den Einbau:** eigener Positionstyp (Range-Anteile am Hook statt NFT), Rebalance = `unstake` →
+`withdrawAndClaim` → Tausch → `deposit` → `stake`; FABLES wie Merkl über Beweise abholen; APR je Range aus Budget und
+gestakter Tiefe (Indexer `www.fables.fi/api/indexer?op=stakeddepth`). Pools mit nativem ETH brauchen einen eigenen Weg.

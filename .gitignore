@@ -26,3 +26,5 @@ android/app/src/main/assets/web/
 
 # worktrees of Claude Code agents
 .claude/
+notes/farming-skripte/fables/sigcache.json
+notes/farming-skripte/fables/stream-latest.json
