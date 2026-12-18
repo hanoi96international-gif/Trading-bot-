@@ -29,9 +29,9 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 nachts, released ist 1.30.1, Release 1.31.0 in Arbeit)
+## Stand und offene Punkte (18.12.2026 nachts, released ist 1.31.0)
 
-### 1.31.0 (Release in Arbeit: App-Test läuft, APK noch nicht gebaut; Branch `claude/festive-ritchie-lr7bct`, versionCode 58): CAKE-Farm
+### 1.31.0 (released 18.12.2026 nachts, Branch `claude/festive-ritchie-lr7bct`, versionCode 58): CAKE-Farm
 
 Aufträge nach 1.30.1: „Bist du dir sicher bei den Pools, dass es keine weiteren Farming-Pools wie bei Aero gibt? In
 Aero wird die APR für einzelne Intervalle angezeigt. Es gibt doch auch andere Anbieter, die den DEX-Token als Belohnung
@@ -67,25 +67,13 @@ jede Farm mit eigenem Release. Danach „Alles sichern“ und „Übergabe aktua
   `test/gauge-pools.test.ts`), `npm run e2e:pancake` (U1–U5), `npm run e2e:pancake-farm-fork` (echter MasterChef:
   Rebalance holt 3,28 CAKE beim Verlassen der Farm, tauscht, legt neu an, wieder in der Farm; CAKE-APR der neuen
   Position 210 %; Compound in der Farm ohne Verlassen), `FORK_DEAL=1 FORK_CHAIN=56 FORK_DEXES=pancake-v3
-  E2E_PORT=8558 npm run fork:anlegen` (Trader legt an und bringt in die Farm, Rest ≈ 0,11 USDT). `npm run test:app`:
-  erster Lauf scheiterte nur an der alten Prüfung „kein CAKE-Farming“ der PancakeSwap-Karte (angepasst: Karte nennt
-  „CAKE-Rewards in der Farm“, „Gebühren auch in der Farm“, „Farmen auf BNB Chain“, „MasterChef V3“); der zweite Lauf
-  war beim Sichern bei 53 ✔ ohne Fehler (bis „ETF-Finder“, die PancakeSwap-Prüfung grün), aber nicht zu Ende.
-  `assembleRelease`/`lintRelease` noch nicht gelaufen. Nicht am Gerät, nicht mit echtem Geld; der
+  E2E_PORT=8558 npm run fork:anlegen` (Trader legt an und bringt in die Farm, Rest ≈ 0,11 USDT). `npm run test:app` ganz grün,
+  174 ✔ (87 Prüfungen), „21726 in 1376 Multicall3-Anfragen, 574 einzeln“ (die alte Prüfung „kein CAKE-Farming“ der
+  PancakeSwap-Karte ersetzt: Karte nennt „CAKE-Rewards in der Farm“, „Gebühren auch in der Farm“, „Farmen auf BNB
+  Chain“, „MasterChef V3“), `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0
+  javac-Warnungen, signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld; der
   Schalter „In die Farm“ in der App nur auf dem Fork (Rechner-Bot und Trader), nicht im App-Test (bräuchte eine
   nachgebaute Farm).
-- **Release 1.31.0, offene Schritte (der Reihe nach):** (1) `npm run test:app` ganz durchlaufen lassen (vorher
-  `npm run build:web`, falls `dist/web` fehlt; braucht `PATH=/opt/conan-tools/tools:$PATH`), Zahl der ✔ und die Zeile
-  „… in … Multicall3-Anfragen“ hier eintragen; (2) `npm run build:web` (dist/pwa muss versionCode 58 haben, sonst
-  bricht `release.mjs` ab); (3) Keystore vom Nutzer, `android/keystore.properties` mit absolutem `storeFile`;
-  (4) `cd android && /opt/conan-tools/gradle-8.14.9/bin/gradle --no-daemon -q -I /opt/conan-tools/maven-mirror.gradle
-  -I /opt/conan-tools/xlint.gradle --rerun-tasks assembleRelease lintRelease` (0 Lint-Hinweise, 0 javac-Warnungen
-  erwartet); (5) `node scripts/release.mjs "CAKE-Farm von PancakeSwap auf BNB Chain: der Bot bringt Positionen in die
-  Farm, rebalanced und macht Compound darin" "Pool-Finder: CAKE-Farmen mit APR je Range" "In der Farm behält eine
-  Position ihre Gebühren, die CAKE kommen dazu"`; (6) `apksigner verify --print-certs` (SHA-256 wie unten);
-  (7) in dieser Übergabe Überschrift „released“, Testergebnisse, Liste „Releases und Branches“ (dort steht 1.31.0
-  noch als „in Arbeit“) anpassen; (8) committen, Branch pushen, `git fetch origin main && git merge-base
-  --is-ancestor origin/main HEAD`, dann `git push origin claude/festive-ritchie-lr7bct:main`.
 - **Parallele Agenten gestoppt:** Für Nest CL, Fables, Algebra-Farmen (KittenSwap, Hydrex, Supernova) und Gauge-Farmen
   (Hybra, Alandale, Alien Base, Arrowfarm) liefen kurz Agenten in Worktrees (`.claude/worktrees/`, gitignored); sie
   hatten nur recherchiert, **kein Code**. Erste Hinweise: Alien Base belohnt wohl ERC-20-LP-Token (ALM/Bunni) statt
@@ -1041,7 +1029,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist (bis 1.31.0 auf main liegt) **1.30.1**; 1.31.0 (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range) ist in Arbeit; zuvor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

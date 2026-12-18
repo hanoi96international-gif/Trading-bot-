@@ -1,11 +1,10 @@
 {
-  "versionCode": 57,
-  "versionName": "1.30.1-web",
-  "sw": "57-c44c85b4fa03",
+  "versionCode": 58,
+  "versionName": "1.31.0-web",
+  "sw": "58-cd381811bacb",
   "notes": [
-    "Portfolio-Trader: Zinsen auf freies Geld nur mit deiner Zustimmung („Zinsen erlauben …“ auf der Karte)",
-    "Karten von Portfolio-Trader und Zins-Optimierer zeigen Vault, Eingezahlt, Wert jetzt, APR und Zinsen bisher",
-    "Jeder Bot zählt und holt nur seine eigenen Anteile am Vault; deine eigene Einzahlung bleibt unberührt",
-    "Das freie Geld des Portfolio-Traders ist für alle anderen Bots gesperrt"
+    "CAKE-Farm von PancakeSwap auf der BNB Chain: der Bot bringt Positionen in die Farm, rebalanced und macht Compound darin",
+    "Pool-Finder: die CAKE-Farmen mit APR je Range",
+    "In der Farm behält eine Position ihre Gebühren, die CAKE kommen dazu"
   ]
 }
