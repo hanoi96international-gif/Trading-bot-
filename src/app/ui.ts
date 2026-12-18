@@ -3984,7 +3984,9 @@ export class AppUi {
           'statt der Gebühren (die gehen an die Voter); verteilt wird stündlich nach dem Wert der gestakten Liquidität in der Range, höchstens so viel, ' +
           'wie die eigenen Gebühren an Fee Credits bringen. Die FABLES holt der Bot mit dem Beweis von fables.fi bei jedem Rebalance und Compound ab ' +
           '(eine Abholung gilt für alle Fables-Positionen der Wallet) und zahlt sie getauscht wieder ein. Pools mit ETH verwaltet der Bot noch nicht. ' +
-          (this.isWeb() ? 'In der Web-App erreicht die App fables.fi nicht: FABLES holst du dort auf fables.fi ab.' : '')
+          (this.isWeb()
+            ? 'In der Web-App erreicht die App fables.fi nicht: Die FABLES liest sie aus einer Kopie der Beweise auf GitHub (alle 15 min neu, jeder Beweis an der Chain geprüft); Positionen sucht sie hier nicht.'
+            : '')
         );
       default:
         return 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.';

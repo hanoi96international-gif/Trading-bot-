@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { AbiCoder, Interface, ZeroAddress, getAddress } from 'ethers';
 import { PostRpcProvider } from '../src/app/platform.ts';
@@ -11,6 +14,7 @@ import {
   FablesLedger,
   FablesStream,
   claimFeesCall,
+  fablesMirrorUrl,
   depositCall,
   fablesEpoch,
   parseIndexerRanges,
@@ -188,6 +192,107 @@ test('stream: owed = cumulative less claimed, only for a root the stream holds; 
   const all = await new FablesStream(fablesChain({ root: file.root, claimed: leaf.cumulative }).provider, fetchJson).owed(getAddress(address));
   assert.deepEqual([all.amount, all.leaf], [0n, undefined]);
   await assert.rejects(new FablesStream(fablesChain({}).provider, fetchJson).owed(getAddress(address)), /keinem aktuellen Root/);
+});
+
+/** The stream alone, with the roots it posted (one an hour) and what the wallet claimed. */
+function streamChain(roots: { root: string; asOf: number }[], claimed = 0n) {
+  return new PostRpcProvider(
+    'https://rpc.example',
+    async (_url, body) => {
+      type Request = { id: number; method: string; params: [{ to: string; data: string }, ...unknown[]] };
+      const parsed = JSON.parse(body) as Request | Request[];
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      const answers = list.map(({ id, params }) => {
+        const data = params[0].data;
+        const name = getAddress(params[0].to) === FABLES_STREAM ? FABLES_STREAM_ABI.getFunction(data.slice(0, 10))?.name : undefined;
+        let result: string | undefined;
+        if (name === 'claimedOf') result = coder.encode(['uint256'], [claimed]);
+        if (name === 'rootCount') result = coder.encode(['uint256'], [roots.length]);
+        if (name === 'rootAt') {
+          const entry = roots[Number(FABLES_STREAM_ABI.decodeFunctionData('rootAt', data)[0])];
+          if (entry) result = FABLES_STREAM_ABI.encodeFunctionResult('rootAt', [entry.root, 0n, entry.asOf]);
+        }
+        return result === undefined
+          ? { jsonrpc: '2.0', id, error: { code: 3, message: 'execution reverted', data: '0x' } }
+          : { jsonrpc: '2.0', id, result };
+      });
+      return { status: 200, body: JSON.stringify(Array.isArray(parsed) ? answers : answers[0]) };
+    },
+    4663n,
+    { batchCalls: false },
+  );
+}
+
+test('stream: the web app reads its part of the copy on GitHub; Android falls back to it; an older settlement and the kept leaf give the least the wallet earned', async () => {
+  const json = JSON.parse(readFileSync(new URL('./fixtures/fables-stream.json', import.meta.url), 'utf8'));
+  const file = parseStreamFile(json);
+  const [address, leaf] = [...file.leaves][0]!;
+  const wallet = getAddress(address);
+  const other = (n: number) => `0x${n.toString(16).padStart(64, '0')}`;
+  // the file's root is the latest
+  const latest = streamChain([{ root: other(1), asOf: file.asOf - 7200 }, { root: other(2), asOf: file.asOf - 3600 }, { root: file.root, asOf: file.asOf }], 5n);
+
+  // the web app: the part of the copy that holds the wallet, nothing from S3
+  const asked: string[] = [];
+  const mirrorOnly = new FablesStream(latest, async (url) => (asked.push(url), json), undefined, undefined, ['mirror']);
+  const fromMirror = await mirrorOnly.owed(wallet);
+  assert.equal(fromMirror.amount, leaf.cumulative - 5n);
+  assert.ok(fromMirror.leaf, 'claimable: the root is one of the latest');
+  assert.deepEqual(asked, [fablesMirrorUrl(wallet)]);
+  assert.match(asked[0]!, /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/Trading-bot-\/fables-daten\/stream\/[0-9a-f]{2}\.json$/);
+  assert.equal(fromMirror.keep?.root, file.root);
+
+  // Android: S3 does not answer, the copy does
+  const fallback = await new FablesStream(latest, async (url) => {
+    if (url.includes('s3.amazonaws.com')) throw new Error('keine Antwort');
+    return json;
+  }).owed(wallet);
+  assert.equal(fallback.amount, leaf.cumulative - 5n);
+  assert.equal(fallback.atLeast, undefined);
+
+  // six newer roots since the file: not claimable, but the stream posted it, so the amount is the least earned
+  const later = streamChain(
+    [{ root: file.root, asOf: file.asOf }, ...[1, 2, 3, 4, 5, 6].map((hours) => ({ root: other(hours + 10), asOf: file.asOf + hours * 3600 }))],
+    5n,
+  );
+  const older = await new FablesStream(later, async () => json).owed(wallet);
+  assert.equal(older.amount, leaf.cumulative - 5n);
+  assert.equal(older.atLeast, true);
+  assert.equal(older.leaf, undefined, 'no claim with an old root');
+
+  // no file at all: the kept leaf
+  const offline = new FablesStream(later, async () => {
+    throw new Error('keine Antwort');
+  });
+  const kept = (await offline.owed(wallet, undefined, 'latest', older.keep)) ;
+  assert.deepEqual([kept.amount, kept.atLeast, kept.asOf], [leaf.cumulative - 5n, true, file.asOf]);
+  // a kept leaf of another wallet or with a root the stream never posted is not taken
+  await assert.rejects(offline.owed(ME, undefined, 'latest', older.keep), /keine Antwort/);
+  await assert.rejects(offline.owed(wallet, undefined, 'latest', { ...older.keep!, root: other(99) }), /keine Antwort/);
+  await assert.rejects(offline.owed(wallet, undefined, 'latest', { ...older.keep!, cumulative: (leaf.cumulative + 1n).toString() }), /keine Antwort/);
+});
+
+test('mirror script: splits the proofs file by the first byte of the wallet, each part a file the app reads and checks', () => {
+  const fixture = new URL('./fixtures/fables-stream.json', import.meta.url).pathname;
+  const out = mkdtempSync(join(tmpdir(), 'fables-spiegel-'));
+  try {
+    const script = new URL('../scripts/fables-spiegel.mjs', import.meta.url).pathname;
+    const first = execFileSync(process.execPath, [script, out], { env: { ...process.env, FABLES_QUELLE: fixture, GITHUB_OUTPUT: '' }, encoding: 'utf8' });
+    assert.match(first, /changed=true/);
+    const file = parseStreamFile(JSON.parse(readFileSync(fixture, 'utf8')));
+    const [address, leaf] = [...file.leaves][0]!;
+    const part = parseStreamFile(JSON.parse(readFileSync(join(out, 'stream', `${address.slice(2, 4)}.json`), 'utf8')));
+    assert.equal(part.root, file.root);
+    assert.equal(part.asOf, file.asOf);
+    assert.deepEqual(part.leaves.get(address), leaf);
+    assert.ok(verifyStreamProof(part.leaves.get(address)!, part.root));
+    assert.equal(readFileSync(join(out, 'stream', '00.json'), 'utf8').length > 0, true, 'every part exists (an empty one too)');
+    // the same root again: nothing to publish
+    const again = execFileSync(process.execPath, [script, out, join(out, 'stream', 'index.json')], { env: { ...process.env, FABLES_QUELLE: fixture, GITHUB_OUTPUT: '' }, encoding: 'utf8' });
+    assert.match(again, /changed=false/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 });
 
 test('position labels: NFT ids as they are, a range id shortened', () => {

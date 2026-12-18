@@ -29,23 +29,80 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 nachts, released ist 1.34.0; danach „alle Pool-Karten wie Aero“, siehe nächster Abschnitt)
+## Stand und offene Punkte (18.12.2026 spät nachts, released ist 1.34.0; 1.35.0 gebaut und gesichert, aber NICHT released)
 
-### Als Nächstes: alle Pool-Karten so ausführlich wie Aero (Auftrag nach 1.34.0, geplant 1.35.0)
+### 1.35.0 in Arbeit (Branch `claude/funny-cerf-k015h3`, gesichert, nicht released; geplant versionCode 62)
 
-Auftrag (Foto einer Aero-Karte im Pool-Finder: O/USDC CL200 mit „APR 24 h“, Balken Gebühren/Rewards, Tabelle „APR je
-Range“ mit „Gestaked (AERO)“ und „Ohne Staken“ für ±0,5/1,5/3,5/10 %, sechs Zahlen, Abzeichen, Knöpfe): **„Alles muss
-so aussehen wie das“**. Befund: Die Tabelle haben nur Pools mit `gauge` (Chain-Quelle: Aero, up., CAKE-Farmen; Fables
-über `fablesGauge`). Uniswap V3/V4, SushiSwap, PancakeSwap ohne Farm, QuickSwap, Camelot, Pharaoh, Blackhole, Thena,
-Ramses, Fluxion, Project X, HyperSwap (aus DefiLlama, KyberSwap, GeckoTerminal, Merkl) haben sie nicht (Screenshot
-`13-pool-finder`: WBTC/WETH Uniswap, XRP/USDT PancakeSwap). **Plan:** für die gezeigten Karten im Hintergrund Preis,
-Tick-Spacing und Liquidität am Preis lesen (`Trader.locate` wie „Im Bot anlegen“, dazu `liquidity()` bzw.
-`StateView.getLiquidity`, Preise über das Orakel), daraus wie `gaugePoolNumbers` die Liquidität je Breite; Zeilen
-„Gebühren“ (Gebühren des Tages wie „Gebühren/Tag“), bei Rewards aus DefiLlama/Merkl „Rewards (PHAR)“ bzw. „In der Farm
-(BLACK/THE)“ auf die Liquidität am Preis verteilt (geschätzt), „Zusammen“. Aero/up. ohne Chain-Daten ausnehmen (dort
-gehen Rewards nur an gestakte Liquidität). Im App-Test gibt es keinen Uniswap-Pool auf der Test-Chain: entweder Uniswap
-V3 dort aufbauen (Artefakte aus `e2e/vorbereiten.sh`) oder die Tabelle über Unit-Tests und eine Live-Prüfung belegen.
-Danach Nest CL (Reihenfolge unter 1.31.0).
+Aufträge nach 1.34.0, der Reihe nach:
+1. Foto einer Aero-Karte im Pool-Finder (O/USDC CL200 mit „APR je Range“): **„Alles muss so aussehen wie das“**.
+2. „Die Logos sind immer noch grau / Bitte in die offenen Punkte aufnehmen“ (aufgenommen als AAA1, nicht behoben).
+3. Foto der Web-App (iPhone) mit einer gestakten Fables-Position USDG/NVDA: „Offene AERO-Rewards · gerade nicht lesbar“
+   mit Aero-Logo, „APR live –“. Dann „Finde einen Weg das auch für iOS umzusetzen“, „Fables-Karte reparieren und
+   1.35.0 bauen“, **„Fables muss immer lesbar sein“**, zuletzt „Alles sichern und Übergabe aktualisieren“.
+
+**Gebaut (alles im Branch, Commits 0b4faf5 und folgende):**
+- **APR je Range für jeden Pool:** `src/app/range-reader.ts` (`RangeReader`: liest für die gezeigten Karten ohne `gauge`
+  im Hintergrund Preis, Tick-Spacing und Liquidität am Preis, je 4 parallel, 10 min gemerkt; nicht für Aero/up. ohne
+  Chain-Daten, Solana und Pools ohne Bot-DEX), `Trader.poolDepth` (über `locate` wie „Im Bot anlegen“, `liquidity()`
+  bzw. `StateView.getLiquidity`, Preise über das Orakel), `poolDepthGauge` in `src/gauge-pools.ts` (Liquidität je
+  Breite wie `gaugePoolNumbers`, `GaugeAprs.plain` `'position'` bzw. `'farm'`). Zeilen „Gebühren“, „Rewards (PHAR/RAM/
+  Merkl)“ bzw. „In der Farm (BLACK/THE)“, „Zusammen“, Hinweis „Gilt nur, solange der Preis in der Range bleibt …“,
+  Platzhalter `.range-aprs.pending`; „Im Bot anlegen“ zeigt die erwartete APR. Fehler behoben: `feesPerDay` nahm ohne
+  `apyBase` die ganze APR (mit Rewards), jetzt `apy − apyReward`. Live (nur lesen) plausibel für Uniswap, PancakeSwap,
+  SushiSwap, Camelot, HyperSwap, Pharaoh (PHAR), Ramses (RAM), Blackhole/Thena (Farm).
+- **Fables-Karte:** Rebalancer setzt bei Fables immer `rewardSymbol` (FABLES) und nimmt die FABLES-Adresse in
+  `tokenAddresses` (Logo, Preis); neue Felder `PositionView.rewardsAtLeast`, `rewardsAsOf`, `rewardsNote`. Karte:
+  „x FABLES (ganze Wallet) · Stand hh:mm“, bei älterer Abrechnung „mindestens …“, sonst der Grund statt „gerade nicht
+  lesbar“. `openTotal` und `walletHoldings` zählen die FABLES der Wallet nur einmal. „APR live“ einer gestakten
+  Fables-Position aus dem Pool-Finder (`fablesPoolApr` in `pools.ts`: DefiLlama, ein Pool je Paar, am 18.12.2026 geprüft
+  24 Pools ohne Doppel), Zeile „FABLES laut DefiLlama (Ø der Range)“, auch Kurzliste und Schalter Erträge
+  (`earningNow`, `fablesApr` in `ui.ts`).
+- **FABLES in der Web-App (iOS) und immer lesbar:** S3 (`fables-proofs.s3.amazonaws.com`) erlaubt CORS nur für
+  `https://www.fables.fi` (geprüft). Deshalb `scripts/fables-spiegel.mjs` + `.github/workflows/fables-spiegel.yml`
+  (alle 15 min, Minuten 4/19/34/49; teilt die Datei nach dem ersten Byte der Adresse in 256 Teile `stream/<xx>.json`
+  plus `stream/index.json`, nur bei neuem Root; pusht mit `GITHUB_TOKEN` einen einzelnen Commit mit `-f` auf den Branch
+  **`fables-daten`**). Live: 1508 Wallets, 2,0 MB, Teile 8–12 KB. raw.githubusercontent.com hat CORS `*`.
+  `FablesStream(provider, fetchJson, now, keepMs, sources)`: Quellen `'fables'` (S3) und `'mirror'`
+  (`fablesMirrorUrl(account)`); Android und Rechner-Bot S3, dann Kopie; Web-App nur Kopie (`EngineOptions.fablesDirect`
+  false in `main.ts`, `apiRequest` jetzt auch in der Web-App; `findFables` fragt den Indexer dort nicht).
+  Rückfall: höchster Stand einer älteren Datei oder des gemerkten Blatts (`BotState.fablesProof`, `KeptStreamLeaf`,
+  gespeichert bei neuem Root), wenn der Stream dessen Root in der letzten Woche gebucht hat (`posted`: Index aus den
+  Stunden seit `asOf` ± 2) → `atLeast`, kein Claim (Claim nur mit einem der 3 neuesten Roots, `CLAIM_ROOT_DEPTH`).
+  Hosts: `raw.githubusercontent.com` in `API_HOSTS` (`web-platform.ts`) und `Http.java`. Texte in `ui.ts` (DEX-Karte)
+  und README angepasst.
+
+**Geprüft:** `tsc`; `npm test` 424 (neu: `poolDepthGauge`, `test/range-reader.test.ts`, in `test/fables.test.ts` die
+Quellen/Rückfälle und das Spiegel-Skript mit der Fixture); `npm run test:app` ganz grün 176 ✔ **auf dem Stand vor den
+Fables-Änderungen** (Pool-Finder-Prüfung neu: Uniswap V3 auf der Test-Chain mit Factory und NPM aus `.soldeps`,
+Pool WETH/USDC 0,3 %, Tabelle mit 4 fallenden Werten, Screenshot `13j-pool-uniswap-range`, erwartete APR beim Anlegen;
+„22083 in 1428 Multicall3-Anfragen, 618 einzeln“). Spiegel-Skript live gegen S3. Push mit Workflow-Datei auf den
+Branch angenommen.
+
+**Offen für 1.35.0, der Reihe nach:**
+1. `npm run build:web`, `npm run test:app` (nach den Fables-Änderungen erneut), `npm run test:web`.
+2. Gradle `assembleRelease`/`lintRelease` mit `-I xlint.gradle --rerun-tasks` (Java geändert: `Http.java`).
+3. versionCode 62 / 1.35.0, `node scripts/release.mjs …`, Zertifikat prüfen, CLAUDE.md, Push Branch und main
+   (vorher `git fetch origin main` und Vorfahren-Prüfung). Keystore lag im Scratchpad dieser Session (`keys/`).
+4. **Nach dem Push auf main:** Der Workflow läuft erst von main aus (Zeitplan gilt nur auf dem Standard-Branch).
+   Prüfen, dass der Branch `fables-daten` entsteht: `git ls-remote origin fables-daten` und
+   `https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/fables-daten/stream/index.json`. Die
+   Actions-API ist für diese Sessions gesperrt („not permitted through this proxy“): Läufe sieht nur der Nutzer
+   (Reiter Actions). Falls der Push des Jobs scheitert: Settings → Actions → General → Workflow permissions „Read and
+   write“ (die Datei fordert `contents: write` an). Bis der Branch da ist, zeigt die Web-App den Grund statt FABLES.
+   Öffentliche Repos: Zeitpläne stoppen nach 60 Tagen ohne Aktivität im Repo.
+5. Nicht gebaut: **Fables-Positionssuche in der Web-App.** Idee: derselbe Job liest die ERC-6909-`Transfer` der 13
+   Hooks (`Transfer(address,address,address,uint256,uint256)`, `to` und `id` indiziert) und schreibt je Wallet die
+   Range-Nummern (`ranges/<xx>.json`), die App prüft jede an der Chain wie die Kandidaten des Indexers. Gemessen:
+   Robinhood Chain ≈ 0,106 s je Block, Stream seit 2026-10-20 (erster Root), also ≈ 48 Mio. Blöcke ≈ 480 Abfragen
+   `eth_getLogs` zu 100.000 Blöcken für den ersten Lauf, danach eine je Lauf. Die Messung des ganzen Laufs hat der
+   Nutzer abgebrochen (dauerte zu lange); nicht weiter verfolgt.
+6. Danach: graue Logos (AAA1), dann Nest CL (Reihenfolge unter 1.31.0).
+
+### Auftrag „alle Pool-Karten so ausführlich wie Aero“ (Befund vor dem Bau, umgesetzt oben)
+
+Befund: Die Tabelle hatten nur Pools mit `gauge` (Chain-Quelle: Aero, up., CAKE-Farmen; Fables über `fablesGauge`).
+Uniswap V3/V4, SushiSwap, PancakeSwap ohne Farm, QuickSwap, Camelot, Pharaoh, Blackhole, Thena, Ramses, Fluxion,
+Project X, HyperSwap (aus DefiLlama, KyberSwap, GeckoTerminal, Merkl) hatten sie nicht (Screenshot `13-pool-finder`).
 
 ### 1.34.0 (released 18.12.2026 nachts, Branch `claude/funny-cerf-k015h3`, versionCode 61): Fables
 
@@ -745,8 +802,8 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** alle Pool-Karten so ausführlich wie Aero („APR je Range“ für jeden Pool, siehe oben),
-   Release 1.35.0; dann die weiteren Farmen der Reihe (Nest CL …, unter 1.31.0).
+AAA. **Als Nächstes (Session):** 1.35.0 fertig testen und releasen (Liste „Offen für 1.35.0“ oben), danach den Branch
+   `fables-daten` prüfen; dann graue Logos (AAA1) und die weiteren Farmen der Reihe (Nest CL …, unter 1.31.0).
 
 AAA1. **Offener Punkt (Meldung des Nutzers nach 1.34.0): „Die Logos sind immer noch grau“.** Grau ist der Ersatz des
    Logo-Dienstes (`Logos.java` bzw. Service Worker der Web-App), wenn das Laden scheitert. Betroffen sind die DEXe ohne

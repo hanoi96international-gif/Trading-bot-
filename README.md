@@ -1101,9 +1101,18 @@ Pool-Finder) und Tauschen. Die Unterschiede:
 - **Positionen finden:** Die Suche fragt den Indexer von fables.fi nach den Ranges der Wallet (das ist die einzige
   Anfrage mit der Adresse der Wallet, und nur, wenn die Wallet auf der Robinhood Chain schon Transaktionen hat) und
   prüft jede Range an der Chain.
-- **Web-App (iPhone/iPad):** fables.fi und die Beweis-Datei erlauben keine Anfragen aus anderen Seiten (kein CORS).
-  In der Web-App holt der Bot deshalb keine FABLES ab (auf fables.fi bleiben sie abholbar) und sucht keine
-  Fables-Positionen; Rebalance, Compound der Gebühren und Staken gehen.
+- **Web-App (iPhone/iPad, ab 1.35.0):** fables.fi und die Beweis-Datei auf S3 erlauben keine Anfragen aus anderen
+  Seiten (kein CORS). Ein GitHub-Job kopiert die Beweis-Datei alle 15 min auf den Branch `fables-daten`, aufgeteilt
+  nach dem ersten Byte der Adresse; die Web-App liest dort nur ihren Teil (wenige KB) und prüft jeden Beweis gegen die
+  Roots des Stream-Vertrags. So zeigt und holt sie die FABLES wie die Android-App. Die Android-App nimmt die Kopie,
+  wenn S3 nicht antwortet. Fables-Positionen sucht die Web-App weiter nicht (der Indexer von fables.fi ist nicht
+  erreichbar): anlegen in der App oder die Nummer der Range eintragen.
+- **Immer lesbar (ab 1.35.0):** Der Bot merkt sich den zuletzt geprüften Beweis der Wallet. Kommt keine Datei der
+  neuesten Abrechnung (kein Netz, Kopie verspätet), zeigt die Karte die FABLES einer früheren Abrechnung, die der
+  Stream in der letzten Woche gebucht hat, als „mindestens …“ mit ihrer Uhrzeit (abgeholt wird nur mit einem der drei
+  neuesten Roots). Die Karte nennt die FABLES der ganzen Wallet; in den Summen der Übersicht zählen sie einmal.
+  „APR live“ einer gestakten Position kommt aus dem Pool-Finder (DefiLlama: FABLES über die gestakte Liquidität in der
+  Range, ein Pool je Paar).
 
 Oben im Reiter „DEXe“ Fables wählen: anlegen auf www.fables.fi im Browser der App (mit der Wallet), hinzufügen per
 Nummer der Range, suchen (Android) oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=fables` mit
@@ -2175,8 +2184,13 @@ gebuchte Gebühren, die Claim-Fee und über das Ballot-Gate, ob der Markt gerade
 `withdrawAndClaim`. Der Rebalancer hat eigene Zweige: Abziehen über den Hook (entstaket selbst), `claimFees` für die
 gebuchten Gebühren, Einzahlen mit Freigabe an den Hook (nicht Permit2), Staken, FABLES abholen. `FablesStream` holt die
 Beweis-Datei (`FABLES_PROOFS_URL`, eine für alle Wallets, je Durchlauf einmal) und nimmt sie nur, wenn ihre Wurzel unter
-den letzten drei des Stream-Vertrags ist; abgeholt wird `kumuliert − claimedOf(keyOf(0, wallet))`. Ohne `fetchJson`
-(Web-App: kein CORS bei S3 und fables.fi) bleibt der Claim aus. Positionssuche (`Engine.findFables`): Indexer von
+den letzten drei des Stream-Vertrags ist; abgeholt wird `kumuliert − claimedOf(keyOf(0, wallet))`. Quellen
+(`StreamSource`): S3 und die Kopie auf GitHub (`FABLES_MIRROR_URL`, Teil `<erstes Byte der Adresse>.json`, geschrieben
+von `scripts/fables-spiegel.mjs` im Workflow `.github/workflows/fables-spiegel.yml` auf den Branch `fables-daten`, ein
+Commit, mit `-f` ersetzt); die Web-App nur die Kopie (`EngineOptions.fablesDirect` false). Ohne Datei der neuesten
+Roots nimmt `owed` den höchsten Stand einer älteren Datei oder des gemerkten Blatts (`BotState.fablesProof`), wenn der
+Stream dessen Root in der letzten Woche gebucht hat (`posted`: Index aus den Stunden seit der Abrechnung ± 2), als
+`atLeast` ohne Claim. Positionssuche (`Engine.findFables`): Indexer von
 fables.fi (`FABLES_INDEXER_URL`, nur wenn die Wallet auf 4663 schon Transaktionen hat), jede Range an der Chain
 geprüft. Uniswap V4 allgemein: Die dynamische Gebühr eines Hooks meldet StateView als 0; `UniswapV4.quote` liest sie aus
 einem dritten, kleinen Kurs (`impliedFeePips`). Pool-Finder: DefiLlama-Projekt `fables`, „APR je Range“ aus
