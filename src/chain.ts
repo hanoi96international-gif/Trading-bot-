@@ -197,7 +197,8 @@ export class Chain {
         maxFeePerGas: baseFee * 2n + tip,
       };
       const estimate = await this.estimateAfterLastTx(tx);
-      tx.gasLimit = fitGasLimit(this.chainId, estimate, (estimate * 13n) / 10n + 20_000n + (options.extraGas ?? 0n));
+      const bigBlocks = await usesBigBlocks(this.provider, this.chainId, wallet.address);
+      tx.gasLimit = fitGasLimit(this.chainId, estimate, (estimate * 13n) / 10n + 20_000n + (options.extraGas ?? 0n), bigBlocks);
       const raw = await wallet.signTransaction(tx);
       const signedHash = Transaction.from(raw).hash;
       if (!signedHash) throw new Error('Signierte Transaktion hat keinen Hash.');
@@ -435,10 +436,16 @@ export class BlockGasError extends Error {
     readonly needed: bigint,
     readonly limit: bigint,
     chainName: string,
+    /** The chain has bigger blocks the wallet could move to (HyperEVM). */
+    bigBlocks?: number,
   ) {
     super(
       `Die Transaktion braucht ${Number(needed).toLocaleString('de-DE')} Gas, ein Block von ${chainName} fasst höchstens ` +
-        `${Number(limit).toLocaleString('de-DE')}.`,
+        `${Number(limit).toLocaleString('de-DE')}.` +
+        (bigBlocks && BigInt(bigBlocks) > limit
+          ? ` Große Blöcke (${Number(bigBlocks).toLocaleString('de-DE')} Gas) gibt es mit „Große Blöcke einschalten“ in der ` +
+            'Wallet unter HyperCore (dafür muss HYPE auf HyperCore liegen).'
+          : ''),
     );
     this.name = 'BlockGasError';
   }
@@ -446,14 +453,44 @@ export class BlockGasError extends Error {
 
 /**
  * Gas limit of a transaction: the estimate with headroom (`padded`), but at most what one block of the chain holds,
- * since nodes refuse more ("exceeds block gas limit"). An estimate above that cannot be sent at all: BlockGasError.
+ * since nodes refuse more ("exceeds block gas limit"); with `bigBlocks` (the sender moved to the chain's big blocks)
+ * what a big block holds. An estimate above that cannot be sent at all: BlockGasError.
  */
-export function fitGasLimit(chainId: bigint | string, estimate: bigint, padded: bigint): bigint {
-  const cap = chainInfo(chainId)?.txGasLimit;
+export function fitGasLimit(chainId: bigint | string, estimate: bigint, padded: bigint, bigBlocks = false): bigint {
+  const info = chainInfo(chainId);
+  const cap = bigBlocks ? (info?.bigBlockGasLimit ?? info?.txGasLimit) : info?.txGasLimit;
   if (cap === undefined) return padded;
   const limit = BigInt(cap);
-  if (estimate > limit) throw new BlockGasError(estimate, limit, chainLabel(chainId));
+  if (estimate > limit) throw new BlockGasError(estimate, limit, chainLabel(chainId), bigBlocks ? undefined : info?.bigBlockGasLimit);
   return padded < limit ? padded : limit;
+}
+
+/** How long the answer of eth_usingBigBlocks counts (the switch is rare; after it the app forgets the answer). */
+const BIG_BLOCKS_TTL_MS = 2 * 60_000;
+const bigBlockAnswers = new Map<string, { at: number; on: boolean }>();
+
+/**
+ * True if `address` moved to the big blocks of a chain that has them (HyperEVM: HyperCore's evmUserModify); the
+ * nodes then take transactions up to the big block's gas. False on other chains; an RPC that cannot tell counts as
+ * the last answer (at first: small blocks).
+ */
+export async function usesBigBlocks(provider: { send(method: string, params: unknown[]): Promise<unknown> }, chainId: bigint | string, address: string): Promise<boolean> {
+  if (chainInfo(chainId)?.bigBlockGasLimit === undefined) return false;
+  const key = `${chainId}:${address.toLowerCase()}`;
+  const known = bigBlockAnswers.get(key);
+  if (known && Date.now() - known.at < BIG_BLOCKS_TTL_MS) return known.on;
+  try {
+    const on = (await provider.send('eth_usingBigBlocks', [address])) === true;
+    bigBlockAnswers.set(key, { at: Date.now(), on });
+    return on;
+  } catch {
+    return known?.on ?? false;
+  }
+}
+
+/** The wallet switched between small and big blocks: ask the chain again at the next transaction. */
+export function forgetBigBlocks(chainId: bigint | string, address: string): void {
+  bigBlockAnswers.delete(`${chainId}:${address.toLowerCase()}`);
 }
 
 /**

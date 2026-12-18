@@ -29,6 +29,11 @@ export interface ChainInfo {
    * Undefined: blocks hold far more than any transaction of the app needs.
    */
   txGasLimit?: number;
+  /**
+   * Most gas one transaction may ask for once its sender moved to the chain's big blocks (HyperEVM: HyperCore's
+   * action evmUserModify; every transaction of that sender then waits for a big block).
+   */
+  bigBlockGasLimit?: number;
 }
 
 export const CHAINS: readonly ChainInfo[] = [
@@ -178,6 +183,7 @@ export const CHAINS: readonly ChainInfo[] = [
     maxGasGwei: 20,
     aero: false,
     txGasLimit: 3_000_000,
+    bigBlockGasLimit: 30_000_000,
   },
   {
     // gas is paid in USDC; its base fee is not comparable with the gwei of the ETH chains
@@ -202,9 +208,12 @@ export function chainInfo(id: bigint | string): ChainInfo | undefined {
 
 /** Relay's id of Solana: the app keeps Solana's transfers (bridge) in the same history as the EVM chains'. */
 export const SOLANA_RELAY_ID = '792703809';
+/** Relay's id of HyperCore (Hyperliquid's own chain under HyperEVM): transfers and swaps there in the history. */
+export const HYPERCORE_ID = '1337';
 
 export function chainLabel(id: bigint | string): string {
-  return chainInfo(id)?.name ?? (String(id) === SOLANA_RELAY_ID ? 'Solana' : `Chain ${id}`);
+  const key = String(id);
+  return chainInfo(id)?.name ?? (key === SOLANA_RELAY_ID ? 'Solana' : key === HYPERCORE_ID ? 'HyperCore' : `Chain ${id}`);
 }
 
 /** Block explorer of a chain of the app, or Solscan for Solana. */

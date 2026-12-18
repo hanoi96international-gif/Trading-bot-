@@ -169,7 +169,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.26.2.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.26.2.apk).
+   [Conan Money herunterladen (aero-bot-1.27.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.27.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1282,6 +1282,39 @@ Auswahl.
   ohne Schlüssel keine Angebote mehr. „Schlüssel eintragen“ führt direkt zur Einstellung. Antwortet Relay mit
   „gedrosselt“ (429) oder „abgeschaltet“ (410), sagt die App, dass der Schlüssel hilft.
 
+### HyperCore: HYPE in der Wallet, Bridge, Tauschen, große Blöcke (ab 1.27.0)
+
+HyperCore ist Hyperliquids eigene Chain unter HyperEVM: Dort liegen die Konten der Börse Hyperliquid (Spot und
+Perps). Deine Adresse (0x…) gilt auf beiden; das Guthaben auf HyperCore sieht man auf HyperEVM aber nicht.
+
+- **In der Wallet:** Die Token deines Spot-Kontos auf HyperCore (z. B. HYPE, USDC) stehen in der Token-Liste mit dem
+  Zusatz „HyperCore“ und ihrem Dollarwert (Kurs aus HyperCores Orderbuch) und zählen im Gesamtguthaben mit. Ein
+  Tipp auf die Zeile öffnet den Tausch auf HyperCore.
+- **Bridge (Reiter „Swap“ → „Bridge“, oberste Karte):** HYPE zwischen HyperEVM und HyperCore, in beide Richtungen.
+  Nach HyperCore sendet die App die HYPE auf HyperEVM an `0x2222…2222`, die Adresse, die HyperEVM an HyperCore
+  weiterreicht; sie kommen nach wenigen Sekunden an derselben Adresse auf HyperCore an („Max“ lässt 0,02 HYPE für Gas
+  auf HyperEVM). Zurück signiert die App eine Überweisung auf HyperCore an dieselbe Adresse (`spotSend`), ohne Gas.
+  Beim ersten Mal zieht HyperCore eine kleine einmalige Gebühr für das neue Konto ab. Von einer anderen Chain:
+  „HYPE von einer anderen Chain holen“ stellt das Relay-Formular darunter auf HYPE auf HyperEVM, danach weiter mit der
+  Karte oben (Relay bringt HYPE nicht direkt auf HyperCore).
+- **Tauschen (Reiter „Swap“ → „HyperCore“):** auf HyperCores Orderbuch, z. B. HYPE gegen USDC. „Kurs holen“ liest
+  das Orderbuch und zeigt, was etwa und mindestens ankommt. Die App sendet eine Order „sofort oder gar nicht“ (IOC)
+  mit Preisgrenze (die gewählte Slippage hinter der letzten Stufe des Buchs, die der Betrag braucht): Was bis zur
+  Grenze im Buch liegt, wird getauscht, der Rest verfällt. Vor dem Senden liest sie das Buch noch einmal und bricht
+  ab, wenn weniger als das gezeigte Minimum herauskäme. HyperCore nimmt Orders erst ab 10 $; die Gebühr (ca.
+  0,07 %) geht vom gekauften Token ab.
+- **Große Blöcke von HyperEVM:** Ein kleiner Block fasst höchstens 3 Mio. Gas (einer je Sekunde), ein großer 30 Mio.
+  (etwa einer je Minute). Eine ältere Ramses-Position braucht zum Auflösen manchmal mehr als 3 Mio. In der Wallet
+  (unter der Token-Liste) und in der Bridge-Karte steht, welche Blöcke deine Wallet nutzt, mit „Große Blöcke
+  einschalten“ bzw. „ausschalten“ (die Aktion `evmUserModify` auf HyperCore, von der App signiert). Dafür braucht die
+  Wallet ein Konto mit Guthaben auf HyperCore (ramses.xyz nennt 0,1 HYPE). Solange große Blöcke an sind, wartet jede
+  Transaktion der Wallet auf HyperEVM bis zu einer Minute, und die App erlaubt bis zu 30 Mio. Gas je Transaktion
+  (1.26.2 ließ nur 3 Mio. zu, auch mit großen Blöcken). Braucht eine Transaktion mehr als ein kleiner Block fasst,
+  nennt die Meldung den Schalter.
+- **Geprüft:** Die Signaturen sind gegen die Prüfwerte aus Hyperliquids SDK getestet und gegen Hyperliquids Server
+  (mit einem leeren Wegwerf-Schlüssel: der Server erkannte bei Überweisung, Order und Block-Schalter genau dessen
+  Adresse). Im App-Test spielt eine zweite lokale Chain HyperEVM, HyperCore prüft dort jede Signatur.
+
 ### Bots (Reiter „Bots“, ab 1.15.0)
 
 Neben dem Bot für die Positionen hat die App sechs Bots (bis 1.15.2 fünf), die selbstständig handeln können. Ab 1.16.0
@@ -1776,6 +1809,13 @@ werden).
 Portfolio-Trader (ab 1.26.0): Regel und Rückblick in `src/trading/portfolio.ts`, ausgeführt von
 `src/app/bot-runner.ts` (`stepPortfolio`, `portfolioBuy`, `portfolioSell`, `portfolioBridge`), Karte in
 `src/app/portfolio-ui.ts`. Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
+
+HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK
+`hyperliquid/utils/signing.py`: Überweisungen als lesbare EIP-712-Daten „HyperliquidSignTransaction“, Orders und
+`evmUserModify` als „L1-Aktion“ mit Domain „Exchange“ und Chain-Id 1337; Spot-Markt, Guthaben und Orderbuch lesen,
+`planCoreSwap`), Oberfläche in `src/app/hypercore-ui.ts` (`HyperCoreView`: Zeilen der Wallet, Bridge-Karte,
+Tausch-Karte, Schalter der Blöcke). Gaslimit auf HyperEVM: `fitGasLimit` und `usesBigBlocks` in `src/chain.ts`
+(`eth_usingBigBlocks`, zwei Minuten gemerkt). Im Verlauf hat HyperCore die Id 1337 (wie bei Relay).
 
 Lern-Trader (ab 1.25.0): `src/trading/` (Kerzen, Indikatoren, Bibliothek der Einstiege, Backtest, Statistik, Lernen
 und Level), ausgeführt von `src/app/bot-runner.ts` (`stepTrader`, `traderTrade`), Karte in `src/app/trader-ui.ts`.

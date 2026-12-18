@@ -98,11 +98,12 @@ import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import type { HlFunds } from './hl-funds.ts';
 import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
+import { HyperCoreView } from './hypercore-ui.ts';
 import { SolanaView } from './solana-ui.ts';
 import type { SolanaWallet } from './solana-wallet.ts';
 import { packKeys, unpackKeys } from './vault-secret.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
-import { RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
+import { NATIVE, RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
 import {
   DEFAULT_SLIPPAGE,
   type CreatePlan,
@@ -187,7 +188,7 @@ const AERO_URL = 'https://aero.xyz';
 
 type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'swap' | 'bots' | 'verlauf' | 'einstellungen';
 /** Tab "Swap": swapping on an EVM chain, on Solana or bridging between chains. */
-type SwapMode = 'swap' | 'solana' | 'bridge';
+type SwapMode = 'swap' | 'solana' | 'hypercore' | 'bridge';
 const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
   { id: 'start', label: 'Übersicht', icon: 'home' },
   { id: 'positionen', label: 'Positionen', icon: 'drop' },
@@ -288,6 +289,7 @@ export class AppUi {
   private readonly history: WalletHistory;
   /** The tab "Bridge" (Relay). */
   private readonly bridgeView: BridgeView;
+  private readonly hyperCore: HyperCoreView;
   /** Solana: the wallet card on the overview and the mode "Solana" of the tab Swap. */
   private readonly solanaView: SolanaView;
   /** Pages outside the app's browser (Safari on the iPhone) over WalletConnect; set by main.ts. */
@@ -459,6 +461,27 @@ export class AppUi {
       setBusy: (busy) => {
         this.trading = busy;
       },
+    });
+    this.hyperCore = new HyperCoreView({
+      request: requester,
+      wallet: this.wallet,
+      history: this.history,
+      log: hooks.log,
+      toast: (text, error) => this.toast(text, error),
+      openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
+      runTrade: (title, run) => this.runTrade(title, run),
+      reloadBalances: (chainIds) => {
+        for (const chainId of chainIds) if (chainInfo(chainId)) this.walletChains.add(chainId);
+        this.loadBalances(0);
+      },
+      relayToHyperEvm: () => {
+        this.bridgeView.presetTarget('999', NATIVE);
+        this.openSwapTab('bridge');
+      },
+      openSwap: () => this.openSwapTab('hypercore'),
+      openBridge: () => this.openSwapTab('bridge'),
+      // a reading that arrives in the background waits until no finger is on the page
+      changed: () => this.update(),
     });
     this.solanaView = new SolanaView({
       requester,
@@ -952,13 +975,23 @@ export class AppUi {
         break;
       case 'swap':
         content = [
-          pageHeader(this.swapMode === 'bridge' ? 'Bridge' : this.swapMode === 'solana' ? 'Tauschen auf Solana' : 'Tauschen'),
+          pageHeader(
+            this.swapMode === 'bridge'
+              ? 'Bridge'
+              : this.swapMode === 'solana'
+                ? 'Tauschen auf Solana'
+                : this.swapMode === 'hypercore'
+                  ? 'Tauschen auf HyperCore'
+                  : 'Tauschen',
+          ),
           this.swapModes(),
           ...(this.swapMode === 'bridge'
-            ? this.bridgeView.page()
+            ? [this.hyperCore.bridgeCard(), ...this.bridgeView.page()]
             : this.swapMode === 'solana'
               ? [this.solanaView.swapCard()]
-              : [this.swapTabCard(), this.recentSwapsCard()]),
+              : this.swapMode === 'hypercore'
+                ? [this.hyperCore.swapCard(), this.recentSwapsCard()]
+                : [this.swapTabCard(), this.recentSwapsCard()]),
         ];
         break;
       case 'bots':
@@ -1093,6 +1126,7 @@ export class AppUi {
       this.pnlPeriod,
       this.otherDex,
       this.bridgeView.version,
+      this.hyperCore.version,
       this.solanaView.signature(),
       this.walletConnect?.version,
       settings.walletConnectProjectId,
@@ -1144,9 +1178,10 @@ export class AppUi {
       );
     return h(
       'div',
-      { class: 'segmented swap-modes', role: 'group', 'aria-label': 'Tauschen, Solana oder Bridge' },
+      { class: 'segmented swap-modes', role: 'group', 'aria-label': 'Tauschen, Solana, HyperCore oder Bridge' },
       mode('swap', 'Tauschen'),
       mode('solana', 'Solana'),
+      mode('hypercore', 'HyperCore'),
       mode('bridge', 'Bridge'),
     );
   }
@@ -2215,10 +2250,13 @@ export class AppUi {
     setTimeout(() => this.loadBalances(), 0);
     const balances = this.balances;
     const rows = h('ul', { class: 'wallet-tokens' });
+    // the tokens on the chains and on HyperCore in one list, the most valuable first
+    const items: { usd?: number; element: HTMLElement }[] = [];
     for (const token of balances?.tokens ?? []) {
       const avatar = tokenAvatar(token.symbol, token.chainId, token.address);
-      rows.appendChild(
-        h(
+      items.push({
+        usd: token.usd,
+        element: h(
           'li',
           { class: 'wallet-token' },
           avatar,
@@ -2230,8 +2268,13 @@ export class AppUi {
             h('span', { class: 'wallet-amount small muted' }, formatAmount(token.amount, token.decimals)),
           ),
         ),
-      );
+      });
     }
+    const coreItems = this.hyperCore.walletItems();
+    items.push(...coreItems);
+    items.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
+    for (const item of items) rows.appendChild(item.element);
+    const coreUsd = this.hyperCore.totalUsd();
     const state = this.balancesLoading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : '';
     const quick = (name: IconName, label: string, onclick: () => void) =>
       h('button', { type: 'button', class: 'quick', onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
@@ -2240,7 +2283,7 @@ export class AppUi {
     const vaults = this.vaultView.holdings();
     const vaultUsd = this.vaultView.holdingsUsd();
     const solanaUsd = this.solanaView.totalUsd();
-    const total = balances ? balances.totalUsd + holdings.usd + vaultUsd + (solanaUsd ?? 0) : undefined;
+    const total = balances ? balances.totalUsd + holdings.usd + vaultUsd + (solanaUsd ?? 0) + (coreUsd ?? 0) : undefined;
     const split = h(
       'div',
       { class: 'wallet-split' },
@@ -2255,6 +2298,7 @@ export class AppUi {
       solanaUsd !== undefined && solanaUsd > 0
         ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Solana '), h('strong', {}, money(solanaUsd)))
         : null,
+      coreItems.length ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'HyperCore '), h('strong', {}, money(coreUsd))) : null,
     );
     const vaultRows = vaults.length
       ? h(
@@ -2339,10 +2383,11 @@ export class AppUi {
       ),
       positionRows,
       vaultRows,
-      (holdings.rows.length || vaults.length) && balances?.tokens.length ? h('h3', { class: 'wallet-section' }, 'Im Wallet') : null,
-      balances && !balances.tokens.length && !this.balancesLoading
+      (holdings.rows.length || vaults.length) && items.length ? h('h3', { class: 'wallet-section' }, 'Im Wallet') : null,
+      balances && !items.length && !this.balancesLoading
         ? h('p', { class: 'small muted' }, 'Kein Guthaben auf den gelesenen Chains.')
         : rows,
+      this.hyperCore.blocksLine(),
       balances?.failed.length ? h('p', { class: 'small warning' }, `Nicht erreichbar: ${balances.failed.join(', ')}`) : null,
       h(
         'button',

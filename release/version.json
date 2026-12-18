@@ -1,13 +1,16 @@
 {
-  "versionCode": 51,
-  "versionName": "1.26.2",
-  "apk": "aero-bot-1.26.2.apk",
-  "size": 2649999,
-  "sha256": "65308964afa38ae906284c750861f93bdfe19e281d02a06ee6e20053e7a019eb",
+  "versionCode": 52,
+  "versionName": "1.27.0",
+  "apk": "aero-bot-1.27.0.apk",
+  "size": 2659227,
+  "sha256": "ece690684b52e71cc5585b1f23baa1b9f564cacc999335bef81877f9427874db",
   "minSdk": 26,
   "notes": [
-    "HyperEVM: Positionen, die fast einen ganzen Block an Gas brauchen (ältere Ramses-Positionen), lassen sich wieder abziehen und auflösen; die App fragt nie mehr Gas an, als ein Block fasst",
-    "HyperEVM: „invalid block height“ der Node zählt nicht mehr als Fehler, der Bot fragt einfach neu",
-    "Fehlermeldungen nennen die Antwort der Node statt „could not coalesce error“"
+    "HYPE auf HyperCore in der Wallet (Token-Liste und Gesamtguthaben)",
+    "Bridge: HYPE zwischen HyperEVM und HyperCore in beide Richtungen",
+    "Swap: Tauschen auf HyperCore (Orderbuch, z. B. HYPE gegen USDC)",
+    "Große Blöcke von HyperEVM in der Wallet ein- und ausschalten",
+    "Mit großen Blöcken Gaslimit bis 30 Mio. (vorher fest 3 Mio.)",
+    "HYPE-Logo korrigiert"
   ]
 }

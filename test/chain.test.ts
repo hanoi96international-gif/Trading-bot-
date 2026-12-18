@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type TransactionReceipt, zeroPadValue, toBeHex } from 'ethers';
 import { PostRpcProvider } from '../src/app/platform.ts';
-import { BlockGasError, TRANSFER_TOPIC, describeError, fitGasLimit, isDefiniteRejection, isNoAnswer, mintedTokenId, netTokenFlow } from '../src/chain.ts';
+import { BlockGasError, TRANSFER_TOPIC, describeError, fitGasLimit, forgetBigBlocks, isDefiniteRejection, isNoAnswer, mintedTokenId, netTokenFlow, usesBigBlocks } from '../src/chain.ts';
 
 const WALLET = '0x1111111111111111111111111111111111111111';
 const POOL = '0x2222222222222222222222222222222222222222';
@@ -113,4 +113,39 @@ test('fitGasLimit: never above what a block of HyperEVM holds; more than that ca
   assert.throws(() => fitGasLimit('999', 3_100_000n, 4_050_000n), (error: unknown) => error instanceof BlockGasError && /fasst höchstens 3\.000\.000/.test(error.message));
   // chains whose blocks hold far more: the estimate with its headroom as before
   assert.equal(fitGasLimit('8453', 2_934_533n, 3_834_892n), 3_834_892n);
+  // the refusal names the way out: the big blocks
+  assert.throws(() => fitGasLimit('999', 3_100_000n, 4_050_000n), /Große Blöcke einschalten/);
+});
+
+test('fitGasLimit with the big blocks of HyperEVM: up to 30 million (ramses.xyz removed a position with 4.1 million)', () => {
+  assert.equal(fitGasLimit('999', 3_418_215n, 4_111_858n, true), 4_111_858n);
+  assert.equal(fitGasLimit('999', 29_000_000n, 37_700_000n, true), 30_000_000n);
+  assert.throws(() => fitGasLimit('999', 31_000_000n, 40_000_000n, true), (error: unknown) => error instanceof BlockGasError && !/Große Blöcke/.test(error.message));
+});
+
+test('usesBigBlocks asks HyperEVM once in a while; other chains never', async () => {
+  const asked: string[] = [];
+  let answer: unknown = true;
+  const provider = {
+    send: async (method: string) => {
+      asked.push(method);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+  };
+  assert.equal(await usesBigBlocks(provider, '8453', WALLET), false);
+  assert.deepEqual(asked, []);
+  assert.equal(await usesBigBlocks(provider, '999', WALLET), true);
+  answer = false;
+  // the answer counts for a while
+  assert.equal(await usesBigBlocks(provider, '999', WALLET), true);
+  assert.equal(asked.length, 1);
+  // after the switch the app asks again
+  forgetBigBlocks('999', WALLET);
+  assert.equal(await usesBigBlocks(provider, '999', WALLET), false);
+  assert.deepEqual(asked, ['eth_usingBigBlocks', 'eth_usingBigBlocks']);
+  // an RPC without the method (a test chain): small blocks
+  forgetBigBlocks('999', OTHER);
+  answer = new Error('method not found');
+  assert.equal(await usesBigBlocks(provider, '999', OTHER), false);
 });

@@ -29,7 +29,47 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 früh, released ist 1.26.2)
+## Stand und offene Punkte (18.12.2026 morgens, released ist 1.27.0)
+
+### 1.27.0 (released 18.12.2026 morgens, Branch `claude/optimistic-mayer-9eitxy`, versionCode 52)
+
+Auftrag: „Core hype muss auch angezeigt werden / Ohne Core Hype konnte ich die Position nicht auflösen / Bitte Hype
+auf der Core mit in Bridge und swap einfügen und bei tokenliste in wallet“.
+
+- **Befund an der Chain (nur lesen):** Die Ramses-Position aus 1.26.2 ist aufgelöst und verbrannt, aber über
+  ramses.xyz im Browser der App: Auf das HyperCore-Konto kamen HYPE von einer anderen Adresse (HyperCore zog beim
+  ersten Eingang eine Aktivierungsgebühr ab, `accountActivationGas`), dann „Enable big blocks“ (L1-Aktion, im Browser der App signiert), dann der
+  Multicall der Seite (getReward, decrease, collect, unwrap, sweep, burn) mit 4,1 Mio. Gaslimit, 3,25 Mio. verbraucht,
+  in einem großen Block. Die Wallet steht seitdem auf großen Blöcken (`eth_usingBigBlocks` true). **Fehler in 1.26.2:**
+  `fitGasLimit` kappte auch mit großen Blöcken bei 3 Mio. (Browser der App, Rebalancer, Trader).
+- **Gaslimit:** `ChainInfo.bigBlockGasLimit` (HyperEVM 30 Mio.), `usesBigBlocks(provider, chainId, address)` in
+  `chain.ts` (fragt `eth_usingBigBlocks`, 2 min gemerkt, `forgetBigBlocks` nach dem Umschalten); `fitGasLimit(…,
+  bigBlocks)` in Chain.send, `tx.ts`, `browser-wallet.ts`. `BlockGasError` nennt den Schalter „Große Blöcke einschalten“.
+- **HyperCore** (`src/hypercore.ts`): MessagePack, `actionHash`, `signL1Action` (Domain „Exchange“, Chain-Id 1337,
+  Agent `source` „a“), `signUserAction` (HyperliquidSignTransaction, signatureChainId 0xa4b1), `spotSendAction`,
+  `orderAction` (IOC), `bigBlocksAction` (evmUserModify), `parseSpotMarket`/`parseSpotBalances`/`parseBook`,
+  `planCoreSwap` (Buch ablaufen, Grenze = Slippage hinter der letzten nötigen Stufe, 5 signifikante Stellen und
+  höchstens 8 − szDecimals Nachkommastellen, Kauf: Größe so, dass Größe × Grenze ≤ Betrag; Mindestwert 10 $).
+  HYPE: Token 150, tokenId `0x0d01dc56dcaaca66ad901c959b4011ec`, 8 Stellen (Größen 2), Paar HYPE/USDC `@107` (Asset
+  10107). EVM → Core: HYPE an `0x2222…2222` auf HyperEVM; Core → EVM: `spotSend` an `0x2222…2222`.
+- **Oberfläche** (`src/app/hypercore-ui.ts`, `HyperCoreView`): Zeilen `li.wallet-core` in der Token-Liste der Wallet
+  (mit Dollarwert im Gesamtguthaben, Teil „HyperCore“ in `.wallet-split`), Karte `section.hypercore-bridge` oben im
+  Reiter Bridge (Richtung, Betrag, Max lässt 0,02 HYPE, „HYPE von einer anderen Chain holen“ stellt Relay auf HYPE auf
+  HyperEVM: `BridgeView.presetTarget`), Modus „HyperCore“ im Reiter Swap (`SwapMode` `hypercore`, Karte
+  `section.hypercore-swap`, „Kurs holen“ → `.core-plan`), Zeile `.core-blocks` mit Schalter `.core-blocks-switch`.
+  Verlauf: Chain-Id `1337` = „HyperCore“ (`HYPERCORE_ID` in `chains.ts`, Logo von Hyperliquid), Hash `core-<nonce>`.
+- **Geprüft:** Unit-Tests `test/hypercore.test.ts` mit den Vektoren aus `hyperliquid-python-sdk`
+  (tests/signing_test.py: Phantom-Agent, L1 dummy/Order mainnet und testnet, usdSend), Fixtures
+  `hypercore-spot.json`/`hypercore-book.json` (echt, gekürzt); `chain.test.ts` (große Blöcke). **Live gegen
+  api.hyperliquid.xyz/exchange mit einem Wegwerf-Schlüssel ohne Guthaben:** spotSend → „Must deposit before
+  performing actions. User: <eigene Adresse>“, Order und evmUserModify → „User or API Wallet <eigene Adresse> does not
+  exist.“ (Server stellt genau die Adresse wieder her). Relay kennt HYPE auf Chain 1337, hat aber keine Route
+  („NO_SWAP_ROUTES_FOUND“ von Base, HyperEVM und zurück). App-Test: zweite anvil-Chain mit Chain-Id 999
+  (`E2E_HYPER_PORT`, Standard PORT+40) unter den echten HyperEVM-RPC-Adressen, `eth_usingBigBlocks` gespielt,
+  HyperCore gespielt (`hyperCoreExchange` prüft jede Signatur): 1,5 HYPE hin, 0,5 zurück, Wallet-Zeile, Tausch
+  0,5 HYPE → USDC (vorher 0,1 HYPE: „ab 10 $“), große Blöcke an und aus. Nicht am Gerät, nicht mit echtem Geld.
+- **Offen:** Andere Token als HYPE zwischen HyperEVM und HyperCore (Systemadresse `0x20…<Index>`, USDC hat einen
+  eigenen Weg), Perps-Konto (USDC), automatisch große Blöcke einschalten, wenn ein Rebalance mehr als 3 Mio. braucht.
 
 ### 1.26.2 (released 18.12.2026 früh, Branch `claude/optimistic-mayer-9eitxy`, versionCode 51)
 
@@ -119,6 +159,10 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   `api.hyperliquid.xyz` erlaubt, seit 1.26.2 auch rpc.hyperliquid.xyz und rpc.hypurrscan.io.
 
 ### Als Nächstes (Reihenfolge)
+
+0000. **Nach 1.27.0 (nur der Nutzer):** In der Wallet HYPE auf HyperCore sehen; im Reiter Bridge die Karte
+   „HYPE zwischen HyperEVM und HyperCore“; die Wallet steht seit dem Auflösen auf großen Blöcken (jede Transaktion
+   auf HyperEVM wartet bis zu einer Minute): bei Bedarf in der Wallet „Große Blöcke ausschalten“.
 
 000. **Nach 1.26.1 (nur der Nutzer):** Portfolio-Trader am Handy im Testmodus anlegen (Rückblick, Papier-Käufe), dann
    mit kleinem Budget automatisch; die Bridge-Strecke (Relay) ist nur in Unit-Tests geprüft, der Kauf mit echtem Geld
@@ -647,7 +691,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar) ist das aktuelle Release; davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+**1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken) ist das aktuelle Release; davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

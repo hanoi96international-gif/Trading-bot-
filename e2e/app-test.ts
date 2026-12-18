@@ -19,8 +19,11 @@ import {
   formatUnits,
   getAddress,
   keccak256,
+  ZeroAddress,
   parseUnits,
+  toBeHex,
   verifyMessage,
+  verifyTypedData,
 } from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 import { unpackKeys } from '../src/app/vault-secret.ts';
@@ -37,6 +40,7 @@ import {
   setComputeUnitPrice,
 } from '../src/solana/programs.ts';
 import { SOLANA_RPCS } from '../src/solana/rpc.ts';
+import { AGENT_TYPES, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, actionHash } from '../src/hypercore.ts';
 import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
@@ -89,6 +93,28 @@ await new JsonRpcProvider(RPC, 8453, { staticNetwork: true }).send('anvil_setCod
   '0xcA11bde05977b3631167028862bE2a173976CA11',
   readFileSync(fileURLToPath(new URL('./multicall3.runtime.hex', import.meta.url)), 'utf8').trim(),
 ]);
+
+// a second chain stands in for HyperEVM (chain 999): the app reaches it under HyperEVM's real RPC addresses (see
+// __nodePost), HyperCore above it is played by the test (see __apiRequest)
+const HYPER_PORT = Number(process.env.E2E_HYPER_PORT ?? PORT + 40);
+const HYPER_RPC = `http://127.0.0.1:${HYPER_PORT}`;
+const hyperAnvil = spawn(ANVIL, ['--chain-id', '999', '--port', String(HYPER_PORT), '--silent'], { stdio: 'ignore' });
+process.on('exit', () => hyperAnvil.kill());
+const hyperProvider = new JsonRpcProvider(HYPER_RPC, 999, { staticNetwork: true });
+for (let i = 0; ; i++) {
+  try {
+    await hyperProvider.getBlockNumber();
+    break;
+  } catch {
+    if (i > 100) throw new Error('anvil für HyperEVM startet nicht');
+    await sleep(100);
+  }
+}
+await hyperProvider.send('anvil_setCode', [
+  '0xcA11bde05977b3631167028862bE2a173976CA11',
+  readFileSync(fileURLToPath(new URL('./multicall3.runtime.hex', import.meta.url)), 'utf8').trim(),
+]);
+const HYPEREVM_RPCS = ['https://rpc.hyperliquid.xyz/evm', 'https://rpc.hypurrscan.io'];
 
 const d = await deployAero(RPC);
 const provider = d.provider;
@@ -528,8 +554,74 @@ solana.setLamports(SOL_PAIR.address, 2_000_000_000n);
 /** The pool the mock swap of "Jupiter" pays the SOL into. */
 const SOL_POOL = newSolanaKeypair().address;
 solana.setLamports(SOL_POOL, 1_000_000_000_000n);
+/** HyperCore as the test plays it: the wallet's spot account, the big blocks, the signed actions it got. */
+const core = { usdc: 0, hypeSent: 0, bigBlocks: false, actions: [] as { type: string; signer: string; action: Record<string, unknown> }[] };
+/** HYPE of the wallet on HyperCore: what it sent to 0x2222…2222 on HyperEVM, less what went back and was sold. */
+async function coreHype(): Promise<number> {
+  return Number(formatUnits(await hyperProvider.getBalance(HYPE_SYSTEM_ADDRESS), 18)) - core.hypeSent;
+}
+/** HyperEVM's RPC: the local chain; eth_usingBigBlocks (only HyperEVM has it) answers HyperCore's switch. */
+async function hyperEvmPost(body: string): Promise<{ status: number; body: string }> {
+  const one = async (request: { id?: unknown; method?: string; params?: unknown[] }) => {
+    if (request.method === 'eth_usingBigBlocks') return { jsonrpc: '2.0', id: request.id, result: core.bigBlocks };
+    const response = await fetch(HYPER_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) });
+    return response.json();
+  };
+  const request = JSON.parse(body) as unknown;
+  const answer = Array.isArray(request) ? await Promise.all(request.map(one)) : await one(request as { method?: string });
+  return { status: 200, body: JSON.stringify(answer) };
+}
+
+/** HyperCore's /exchange: checks every signature (it must be the wallet's) and plays transfer, order and block switch. */
+async function hyperCoreExchange(body: string): Promise<{ status: number; body: string }> {
+  const { action, nonce, signature } = JSON.parse(body) as { action: Record<string, unknown> & { type: string }; nonce: number; signature: { r: string; s: string; v: number } };
+  const signer =
+    action.type === 'spotSend'
+      ? verifyTypedData(
+          { name: 'HyperliquidSignTransaction', version: '1', chainId: Number(action.signatureChainId), verifyingContract: ZeroAddress },
+          { 'HyperliquidTransaction:SpotSend': SPOT_SEND_FIELDS },
+          action,
+          signature,
+        )
+      : verifyTypedData(L1_DOMAIN, AGENT_TYPES, { source: 'a', connectionId: actionHash(action, nonce) }, signature);
+  core.actions.push({ type: action.type, signer, action });
+  const err = (response: string) => ({ status: 200, body: JSON.stringify({ status: 'err', response }) });
+  const done = (data?: unknown) => ({ status: 200, body: JSON.stringify({ status: 'ok', response: data === undefined ? { type: 'default' } : { type: 'order', data } }) });
+  if (signer !== bot.address) return err(`User or API Wallet ${signer.toLowerCase()} does not exist.`);
+  const hype = await coreHype();
+  if (hype <= 0 && core.usdc <= 0) return err(`Must deposit before performing actions. User: ${signer.toLowerCase()}`);
+  if (action.type === 'spotSend') {
+    assert.equal(action.destination, HYPE_SYSTEM_ADDRESS, 'HYPE an die Systemadresse');
+    assert.equal(action.token, 'HYPE:0x0d01dc56dcaaca66ad901c959b4011ec');
+    const amount = Number(action.amount);
+    if (amount > hype + 1e-9) return err('Insufficient balance for token transfer');
+    core.hypeSent += amount;
+    const balance = await hyperProvider.getBalance(bot.address);
+    await hyperProvider.send('anvil_setBalance', [bot.address, toBeHex(balance + parseUnits(String(action.amount), 18))]);
+    return done();
+  }
+  if (action.type === 'order') {
+    const order = (action.orders as { a: number; b: boolean; p: string; s: string; r: boolean; t: { limit: { tif: string } } }[])[0];
+    assert.equal(order.a, 10_107, 'HYPE/USDC ist Paar 107');
+    assert.equal(order.t.limit.tif, 'Ioc');
+    const size = Number(order.s);
+    // the book of the fixture: bids from 63.778
+    if (order.b || Number(order.p) > 63.778) return err('Order could not immediately match against any resting orders.');
+    if (size > hype + 1e-9) return err('Insufficient spot balance');
+    core.hypeSent += size;
+    core.usdc += size * 63.775 * (1 - 0.0007);
+    return done({ statuses: [{ filled: { totalSz: order.s, avgPx: '63.775', oid: 77 } }] });
+  }
+  if (action.type === 'evmUserModify') {
+    core.bigBlocks = action.usingBigBlocks === true;
+    return done();
+  }
+  return err(`unbekannte Aktion ${action.type}`);
+}
+
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
   if (SOLANA_RPCS.includes(url)) return { status: 200, body: solana.handle(body) };
+  if (HYPEREVM_RPCS.includes(url)) return hyperEvmPost(body);
   try {
     const request = JSON.parse(body) as { method?: string; params?: [{ to?: string; data?: string }] };
     if (request.method === 'eth_call') {
@@ -599,10 +691,22 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       .replaceAll(RELAY_USER, bot.address.slice(2).toLowerCase())
       .replaceAll(RELAY_USDC, usdcAddress.slice(2).toLowerCase());
   const { pathname } = new URL(url);
+  if (url === 'https://api.hyperliquid.xyz/exchange') return hyperCoreExchange(body);
   if (url === 'https://api.hyperliquid.xyz/info') {
     // the ETF tab's markets of Hyperliquid: real answers, cut to a few markets (test/fixtures/hl-*.json); the other
     // perp DEXes of the list answer without markets
-    const info = JSON.parse(body) as { type?: string; dex?: string };
+    const info = JSON.parse(body) as { type?: string; dex?: string; user?: string; coin?: string };
+    // HyperCore's spot account of the wallet (empty until HYPE came over from HyperEVM) and the HYPE/USDC book
+    if (info.type === 'spotClearinghouseState') {
+      assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: das eigene Konto');
+      const hype = await coreHype();
+      const balances = [
+        ...(core.usdc > 0 ? [{ coin: 'USDC', token: 0, total: core.usdc.toFixed(8), hold: '0.0', entryNtl: '0.0' }] : []),
+        ...(hype > 0 ? [{ coin: 'HYPE', token: 150, total: hype.toFixed(8), hold: '0.0', entryNtl: '0.0' }] : []),
+      ];
+      return { status: 200, body: JSON.stringify({ balances }) };
+    }
+    if (info.type === 'l2Book' && info.coin === '@107') return { status: 200, body: fixture('hypercore-book.json') };
     if (info.type === 'spotMetaAndAssetCtxs') return { status: 200, body: fixture('hl-spot.json') };
     if (info.type === 'perpDexs') return { status: 200, body: fixture('hl-perp-dexs.json') };
     if (info.type === 'metaAndAssetCtxs') {
@@ -2304,6 +2408,91 @@ console.log('\n=== Bridge (Relay, gespielt) ===');
   assert.equal(((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === 'Bridge bestätigen').length, 1, 'Bridge mit Fingerabdruck/PIN');
   await shot('25-bridge-angekommen');
   ok('Bridge: Angebot von Relay geprüft (Token, Betrag, Empfänger, Freigabe nur für den Einzahlungsvertrag), Freigabe genau 5 USDC und Einzahlung gesendet, Status „Angekommen“');
+}
+
+// ================================================================== HyperCore
+console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore, Tauschen, große Blöcke ===');
+{
+  const auths = async () => (await page.evaluate(() => (window as any).__auths)) as string[];
+  await hyperProvider.send('anvil_setBalance', [bot.address, toBeHex(parseUnits('2', 18))]);
+  await gotoTab('Swap');
+  await page.locator('.swap-modes').getByRole('button', { name: 'Bridge' }).click();
+  const card = page.locator('section.hypercore-bridge');
+  await card.waitFor({ timeout: 30_000 });
+  await until('HYPE auf HyperEVM gelesen', async () => /HyperEVM\s+2 HYPE/.test(await card.innerText()), 60);
+  assert.match(await card.innerText(), /HyperCore\s+0 HYPE/);
+  await card.getByLabel('HYPE-Betrag').fill('1,5');
+  await card.getByRole('button', { name: 'Nach HyperCore übertragen' }).click();
+  const confirm = page.locator('.dialog');
+  assert.match(await confirm.innerText(), /1,5 HYPE von HyperEVM nach HyperCore/);
+  await confirm.getByRole('button', { name: 'Übertragen' }).click();
+  await until('HYPE auf HyperCore', async () => /HyperCore\s+1,5 HYPE/.test(await page.locator('section.hypercore-bridge').innerText()), 90);
+  assert.equal(await hyperProvider.getBalance(HYPE_SYSTEM_ADDRESS), parseUnits('1.5', 18), 'an 0x2222…2222 auf HyperEVM');
+  assert.ok((await auths()).includes('HYPE nach HyperCore'), 'mit Fingerabdruck/PIN');
+  await shot('26a-hypercore-bridge');
+  ok('HyperCore-Bridge: 1,5 HYPE von HyperEVM an 0x2222…2222 gesendet, auf HyperCore angekommen');
+
+  // back to HyperEVM: a transfer signed by the wallet (the test checks the signature)
+  const evmBefore = await hyperProvider.getBalance(bot.address);
+  const bridge = page.locator('section.hypercore-bridge');
+  await bridge.getByRole('button', { name: 'Nach HyperEVM', exact: true }).click();
+  await page.locator('section.hypercore-bridge').getByLabel('HYPE-Betrag').fill('0,5');
+  await page.locator('section.hypercore-bridge').getByRole('button', { name: 'Nach HyperEVM übertragen' }).click();
+  await page.locator('.dialog').getByRole('button', { name: 'Übertragen' }).click();
+  await until('HYPE zurück auf HyperEVM', async () => /HyperCore\s+1 HYPE/.test(await page.locator('section.hypercore-bridge').innerText()), 90);
+  assert.equal((await hyperProvider.getBalance(bot.address)) - evmBefore, parseUnits('0.5', 18));
+  const send = core.actions.find((entry) => entry.type === 'spotSend')!;
+  assert.equal(send.signer, bot.address, 'von der Wallet signiert');
+  assert.equal(send.action.amount, '0.5');
+  ok('HyperCore-Bridge: 0,5 HYPE zurück nach HyperEVM (spotSend, von der Wallet signiert)');
+
+  // the wallet card lists HYPE on HyperCore and counts it in the total
+  await gotoTab('Übersicht');
+  const coreRow = page.locator('li.wallet-core');
+  await until('HYPE auf HyperCore in der Wallet', async () => (await coreRow.count()) === 1, 60);
+  assert.match(await coreRow.innerText(), /HYPE\s+HyperCore[\s\S]*63,7\d \$[\s\S]*\b1\b/);
+  assert.match(await page.locator('.wallet-split').innerText(), /HyperCore\s+63,7\d \$/);
+  await shot('26b-wallet-hypercore');
+  ok('Wallet: HYPE auf HyperCore in der Token-Liste, mit Dollarwert im Gesamtguthaben');
+
+  // swap on HyperCore: a tap on the row opens it
+  await coreRow.click();
+  const swap = page.locator('section.hypercore-swap');
+  await swap.waitFor({ timeout: 30_000 });
+  await until('Tausch-Formular', async () => (await swap.getByLabel('Betrag').count()) === 1, 30);
+  await swap.getByLabel('Betrag').fill('0,1');
+  await swap.getByRole('button', { name: 'Kurs holen' }).click();
+  await until('Mindestwert', async () => /ab 10 \$/.test(await page.locator('section.hypercore-swap').innerText()), 30);
+  await page.locator('section.hypercore-swap').getByLabel('Betrag').fill('0,5');
+  await page.locator('section.hypercore-swap').getByRole('button', { name: 'Kurs holen' }).click();
+  const plan = page.locator('.core-plan');
+  await plan.waitFor({ timeout: 30_000 });
+  assert.match(await plan.innerText(), /Du bekommst ≈ 31,8\d* USDC/);
+  await shot('26c-hypercore-tauschen');
+  await plan.getByRole('button', { name: 'Tauschen' }).click();
+  await page.locator('.dialog').getByRole('button', { name: 'Tauschen' }).click();
+  await until('Order ausgeführt', async () => core.usdc > 0, 60);
+  const order = core.actions.find((entry) => entry.type === 'order')!;
+  assert.equal(order.signer, bot.address);
+  const wire = (order.action.orders as { b: boolean; s: string; p: string }[])[0];
+  assert.deepEqual([wire.b, wire.s], [false, '0.5']);
+  assert.ok(Number(wire.p) < 63.778 && Number(wire.p) > 62, `Preisgrenze ${wire.p}`);
+  assert.ok((await auths()).includes('HYPE → USDC auf HyperCore'));
+  ok('Tauschen auf HyperCore: Mindestwert 10 $, 0,5 HYPE → USDC als IOC-Order mit Preisgrenze, von der Wallet signiert');
+
+  // HyperEVM's big blocks: switched on HyperCore, seen by eth_usingBigBlocks
+  await gotoTab('Übersicht');
+  const switchButton = page.locator('.core-blocks-switch');
+  await until('Schalter große Blöcke', async () => (await switchButton.count()) === 1, 90);
+  assert.equal(await switchButton.innerText(), 'Große Blöcke einschalten');
+  await switchButton.click();
+  await page.locator('.dialog').getByRole('button', { name: 'Einschalten' }).click();
+  await until('große Blöcke an', async () => core.bigBlocks && (await page.locator('.core-blocks').innerText()).includes('große Blöcke an'), 60);
+  assert.equal(core.actions.find((entry) => entry.type === 'evmUserModify')?.signer, bot.address);
+  await page.locator('.core-blocks-switch').click();
+  await page.locator('.dialog').getByRole('button', { name: 'Ausschalten' }).click();
+  await until('kleine Blöcke', async () => !core.bigBlocks, 60);
+  ok('Große Blöcke von HyperEVM: ein- und ausgeschaltet (evmUserModify, von der Wallet signiert)');
 }
 
 // ================================================================== vaults

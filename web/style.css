@@ -5257,6 +5257,21 @@ button.link.web-reset {
   overflow: visible;
 }
 
+/* HyperCore: the swap's plan and the line about HyperEVM's blocks */
+.core-plan {
+  margin-top: 12px;
+}
+.core-plan .swap-out {
+  font-size: 18px;
+  margin: 4px 0;
+  color: var(--text);
+  white-space: normal;
+  overflow: visible;
+}
+.core-blocks {
+  margin-top: 12px;
+}
+
 .solana-plan .primary {
   margin-top: 12px;
 }

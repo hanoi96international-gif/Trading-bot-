@@ -112,6 +112,15 @@ export class BridgeView {
 
   constructor(private readonly hooks: BridgeViewHooks) {}
 
+  /** Sets the target of the form (chain and token; the start stays), e.g. HYPE on HyperEVM for HyperCore. */
+  presetTarget(chainId: string, token: string): void {
+    this.form.toChain = chainId;
+    this.form.toToken = token;
+    if (this.form.fromChain === chainId) this.form.fromChain = this.fromChains().find((chain) => chain.id !== chainId)?.id ?? this.form.fromChain;
+    this.changedForm();
+    this.bump();
+  }
+
   /** The cards of the tab. */
   page(): Child[] {
     if (!this.hooks.bridge.relay.available) {
