@@ -93,6 +93,9 @@ const cake = getAddress(contracts.rewardToken!);
 const bot = new TestWallet(KEYS[5]!, provider);
 const whale = new TestWallet(KEYS[6]!, provider);
 const npm = new Contract(contracts.positionManager, UNISWAP_POSITION_MANAGER_ABI, bot);
+// the well-known test keys carry EIP-7702 delegations on real chains (sweepers whose onERC721Received passes an NFT
+// on): the fork's test wallets must be plain accounts, or the MasterChef's safeTransferFrom back to the wallet reverts
+for (const wallet of [bot, whale]) await provider.send('anvil_setCode', [wallet.address, '0x']);
 const factoryAddress = await factoryOf(adapter, contracts.positionManager, provider);
 assert.equal(await factoryOf(adapter, contracts.swapRouter, provider), factoryAddress, 'Router gehört zur selben Factory');
 const factory = new Contract(factoryAddress, adapter.factoryAbi, provider);
@@ -293,7 +296,7 @@ assert.equal(await chef.userOf(next), bot.address, 'für die Wallet gebucht');
 assert.equal(getAddress(await npm.ownerOf(id)), bot.address, 'alte Position zurück im Wallet');
 assert.equal((await npm.positions(id)).liquidity, 0n, 'alte Position leer');
 assert.equal(await chef.userOf(id), ZeroAddress, 'alte Position nicht mehr in der Farm');
-const cakeLine = /CAKE-Rewards erhalten: ([\d.,]+) CAKE/.exec(run.output);
+const cakeLine = /CAKE-Rewards erhalten: ([\d.,]+) CAKE/i.exec(run.output);
 assert.ok(cakeLine, 'CAKE beim Verlassen der Farm erhalten');
 assert.match(run.output, /aus der Farm nehmen/, 'Schritt „aus der Farm nehmen“');
 assert.match(run.output, /in die Farm bringen/, 'Schritt „in die Farm bringen“');
@@ -310,7 +313,7 @@ const observe = startBot(id, 'ja');
 await until(observe, () => /APR jetzt/.test(observe.output), 120_000);
 const aprLine = observe.output.split('\n').find((line) => line.includes('APR jetzt'));
 assert.ok(aprLine, 'APR-Zeile beim Start');
-const aprMatch = /CAKE-Rewards \(in der Farm\) ([\d.,]+) %, Handelsgebühren ([\d.,]+ %|unbekannt|–)/.exec(aprLine);
+const aprMatch = /CAKE-Rewards \(in der Farm\) ([\d.,]+) %, Handelsgebühren ([\d.,]+ %|unbekannt|–)/i.exec(aprLine);
 assert.ok(aprMatch, `APR-Zeile lesbar: ${aprLine}`);
 const cakeApr = Number(aprMatch[1]!.replace(/\./g, '').replace(',', '.'));
 assert.ok(cakeApr > 0, `CAKE-APR der neuen Position über 0 (${aprMatch[1]} %)`);
@@ -340,7 +343,7 @@ assert.ok(!/aus der Farm nehmen/.test(compound.output), 'Compound verlässt die 
 assert.equal((await erc20(cake).balanceOf(bot.address)) as bigint, cakeBefore, 'CAKE getauscht');
 assert.ok((await chef.pendingCake(next)) < owed, 'CAKE abgeholt');
 const gasCompound = gasBeforeCompound - (await provider.getBalance(bot.address));
-const compoundCake = /CAKE-Rewards erhalten: ([\d.,]+) CAKE/.exec(compound.output);
+const compoundCake = /CAKE-Rewards erhalten: ([\d.,]+) CAKE/i.exec(compound.output);
 console.log(
   `\n✔ PancakeSwap-Farm-Fork (BNB Chain): MasterChef und CAKE aus dexes.ts, Selektoren im Code, Position #${id} -> ` +
     `#${next} im echten Pool, mit ${cakeLine[1]} CAKE aus der Farm geholt, CAKE getauscht, neue Position wieder im ` +

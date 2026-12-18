@@ -31,34 +31,47 @@ aktualisieren.
 
 ## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.1, WIP 1.31.0 Farmen siehe unten)
 
-### WIP 1.31.0: Farmen (nicht released, Stand 18.12.2026 abends, Session mit Limit gesichert)
+### WIP 1.31.0: Farmen (nicht released, Stand 18.12.2026 abends, Branch `claude/festive-ritchie-lr7bct`)
 
 Aufträge nach 1.30.1: „Bist du dir sicher bei den Pools, dass es keine weiteren Farming-Pools wie bei Aero gibt? In
 Aero wird die APR für einzelne Intervalle angezeigt. Es gibt doch auch andere Anbieter, die den DEX-Token als Belohnung
 ausgeben … Das muss ganz genau analysiert werden“, dann „Cake Farm etc müssen mit eingearbeitet werden“, „Weiter, alle
 Farmen aus der Analyse einbauen“ und „Analyse abschließen, nix Ungeprüftes“ (jede Adresse an der Chain, jeder
 Selektor gegen den Bytecode, Zahlen mit Quelle und Datum; was nicht prüfbar ist, getrennt mit Grund, nicht als
-Empfehlung). Gewünscht ist auch die APR je Range (wie aero.xyz) für alle Farm-Pools im Pool-Finder.
+Empfehlung). Gewünscht ist auch die APR je Range (wie aero.xyz) für alle Farm-Pools im Pool-Finder. In dieser Session
+(mit Keystore): „Weiter“, „Baue parallel die DEX Liste ab mit farms die analysiert wurde“, dann **„Erstmal alles sichern
+und danach alles der Reihe nach abarbeiten nicht auf einmal“**: keine parallelen Agenten mehr, eins nach dem anderen.
 
-- **Analyse:** `notes/farming-analyse.md` (Bericht des Analyse-Agenten; Stand siehe dort, offene Prüfungen unter
-  „Noch zu prüfen“).
-- **CAKE-Farm (PancakeSwap MasterChef V3):** WIP-Commit 67e1a20 (Worktree-Branch `claude/cake-farm-wip`, Basis 6d1c258),
-  in diesen Branch gemergt (603e595, ohne Konflikte). Neu `src/masterchef.ts`, `e2e/pancake-farm-fork.ts`
-  (`npm run e2e:pancake-farm-fork`), Änderungen in rebalancer.ts, engine.ts, trader.ts, ui.ts, dex-adapter.ts, dexes.ts,
-  fork-anlegen.ts. Im Worktree waren `tsc` und `npm test` (389) grün; **nach dem Merge mit 1.30.1 nicht erneut geprüft.**
-  - MasterChef-Adressen auf BNB Chain, Ethereum, Base, Arbitrum an der Chain geprüft; **aktiv nur BNB Chain** (54 Pools,
+- **Analyse:** `notes/farming-analyse.md` (Rangliste aus DefiLlama vom 18.12.2026, Befunde an der Chain; die
+  Kandidaten sind an der Chain noch nicht fertig geprüft). Skripte in `notes/farming-skripte/`.
+- **CAKE-Farm (PancakeSwap MasterChef V3), Code fertig, Tests:**
+  - `src/masterchef.ts`, Zweige in rebalancer.ts, engine.ts, trader.ts, ui.ts, dex-adapter.ts, dexes.ts.
+    MasterChef-Adressen auf BNB Chain, Ethereum, Base, Arbitrum an der Chain geprüft; aktiv nur BNB Chain (54 Pools,
     gut 3.100 CAKE am Tag).
-  - Fork-Test grün bis: Vertragsprüfung, Staken, pendingCake > 0 nach 1 h, Preis aus der Range. **Scheitert** beim
-    Schritt „aus der Farm holen“: `withdraw(id, bot)` am MasterChef revertiert ohne Fehlertext (Ursache offen; auf dem
-    Fork von der Bot-Adresse nachstellen).
-  - Gebaut, nicht bewiesen: Rebalance/Compound/Erhöhen/Verringern/Abholen in der Farm, Wieder-Staken, CAKE-APR, offene
-    CAKE in der Anzeige, Positionssuche über den MasterChef, Trader staked nach dem Mint, Texte.
-  - Offen: withdraw-Fehler, `FORK_CHAIN=56 FORK_DEXES=pancake-v3 npm run fork:anlegen`, Pool-Finder (CAKE-Farmen mit APR je
-    Range, Zuordnung zu DefiLlama über die Gebühr), Unit-Tests für masterchef.ts, `e2e:pancake` erneut, App-Test (neue
-    Texte „CAKE + Gebühren (Farm)“, PancakeSwap-Karte; für „In die Farm“ eine nachgebaute Farm), README.
-- **Als Nächstes:** CAKE-Farm fertig (Fork-Test `e2e:pancake-farm-fork` gegen echte Verträge, App-Test für Schalter
-  „In die Farm“ und offene CAKE), danach jede Farm aus der Analyse (eigener Agent je Farm-Art in einem Worktree hat sich
-  bewährt), APR je Range im Pool-Finder für alle Farm-Pools, App-Test, README, Release 1.31.0 (versionCode 58).
+  - Der `withdraw`-Fehler der Session davor war ein **Testfehler**: Die anvil-Testschlüssel haben auf BNB Chain eine
+    EIP-7702-Delegation an einen Sweeper (`onERC721Received` leitet das NFT weiter). `e2e/pancake-farm-fork.ts` setzt
+    jetzt `anvil_setCode(wallet, '0x')`. Gilt für jeden Fork-Test, der ein NFT an eine Test-Wallet schickt.
+  - Grün: `tsc`, `npm test` (400, neu `test/masterchef.test.ts` mit 6 Tests), `npm run e2e:pancake` (U1–U5),
+    `npm run e2e:pancake-farm-fork` (echter MasterChef: Rebalance holt 3,28 CAKE beim Verlassen der Farm, tauscht,
+    legt neu an, wieder in der Farm; CAKE-APR der neuen Position 210 %; Compound in der Farm ohne Verlassen, Einzahlung
+    über den MasterChef). Die App schreibt jetzt überall „CAKE“ (der Token heißt „Cake“).
+  - Lief beim Sichern noch: `FORK_CHAIN=56 FORK_DEXES=pancake-v3 E2E_PORT=8558 npm run fork:anlegen` (Trader legt an
+    und bringt in die Farm). Erneut laufen lassen.
+  - Offen: Pool-Finder (CAKE-Farmen auf BNB Chain aus dem MasterChef lesen: `poolLength`/`poolInfo(pid)` ab pid 1,
+    `getLatestPeriodInfo(pool)`, `lmPool().lmLiquidity()`; APR je Range über `gaugePoolNumbers`/`gaugeFinderPools`
+    in `src/gauge-pools.ts`, aber gefarmte Liquidität behält ihre Gebühren; PancakeSwaps slot0 hat 7 Felder),
+    App-Test (Texte „CAKE“, PancakeSwap-Karte, Schalter „In die Farm“ braucht eine nachgebaute Farm), README.
+- **Parallele Agenten gestoppt:** Für Nest CL, Fables, Algebra-Farmen (KittenSwap, Hydrex, Supernova) und Gauge-Farmen
+  (Hybra, Alandale, Alien Base, Arrowfarm) liefen kurz Agenten in Worktrees (`.claude/worktrees/`, gitignored); sie
+  hatten nur recherchiert, **kein Code**. Erste Hinweise: Alien Base belohnt wohl ERC-20-LP-Token (ALM/Bunni) statt
+  eigener Positionen; der Voter von KittenSwap hat eigene Funktionsnamen.
+- **Als Nächstes, der Reihe nach:** (1) fork:anlegen BNB Chain grün, (2) CAKE-Farmen im Pool-Finder mit APR je Range,
+  (3) App-Test und README für die CAKE-Farm, Release 1.31.0 (versionCode 58) nur mit der CAKE-Farm, (4) danach je
+  Farm einzeln in der Reihenfolge der Rewards: Fables, Nest CL, KittenSwap, Hybra, Supernova (APR prüfen), Alandale,
+  Hydrex, Alien Base/Arrowfarm (nur wenn eigene Positionen Rewards bekommen); jede mit Prüfung an der Chain,
+  Fork-Test, eigenem Release.
+- **Umgebung:** in dieser Session ergänzt www.fables.fi, api.openchain.xyz, www.4byte.directory,
+  api.4byte.sourcify.dev. Keystore aus dem Upload dieser Session im Scratchpad.
 
 ### 1.30.1 (released 18.12.2026 abends, Branch `claude/ecstatic-knuth-3r4wah`, versionCode 57)
 

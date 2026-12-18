@@ -4215,7 +4215,8 @@ export class Rebalancer {
           return {
             reward,
             rewards: Number(formatUnits(earned, reward?.decimals ?? 18)),
-            rewardSymbol: reward?.symbol ?? this.rewardSymbol(),
+            // the token calls itself "Cake"; the app writes CAKE like PancakeSwap does
+            rewardSymbol: this.rewardSymbol(),
             unknown: false,
           };
         } catch {
@@ -4480,7 +4481,7 @@ export class Rebalancer {
         rb.rewardAmount = (BigInt(rb.rewardAmount ?? '0') + amount).toString();
       }
       const info = await this.tokenInfo(token);
-      this.out.log(`${this.dex.positionRewards || this.farms ? info.symbol : this.rewardSymbol()}-Rewards erhalten: ${this.fmt(amount, info)}`);
+      this.out.log(`${(this.dex.positionRewards || this.farms) && !this.chef ? info.symbol : this.rewardSymbol()}-Rewards erhalten: ${this.fmt(amount, info)}`);
     }
   }
 
@@ -4502,7 +4503,7 @@ export class Rebalancer {
     ]);
     const view: AprView = {
       updatedAt: Date.now(),
-      rewardSymbol: reward?.symbol ?? this.rewardSymbol(),
+      rewardSymbol: this.chef ? this.rewardSymbol() : (reward?.symbol ?? this.rewardSymbol()),
       current: { earning: 'nichts' },
       ranges: [],
       notes,
