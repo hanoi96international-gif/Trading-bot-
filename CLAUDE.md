@@ -29,9 +29,9 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 nachmittags, released ist 1.28.0; 1.28.1 fertig getestet, nicht released)
+## Stand und offene Punkte (18.12.2026 nachmittags, released ist 1.28.1)
 
-### 1.28.1 (NICHT released, Stand 18.12.2026 nachmittags, Branch `claude/optimistic-mayer-9eitxy`, versionCode 54)
+### 1.28.1 (released 18.12.2026 nachmittags, Branch `claude/optimistic-mayer-9eitxy`, versionCode 54)
 
 Auftrag: „Der automatische rebalance hängt sich oft auf / Das muss dringend behoben werden“. Rückfrage beantwortet:
 Symptom „lange in Arbeit“ und „Transaktion hängt“, auf allen Chains (Base, Robinhood Chain, HyperEVM). Kein Protokoll
@@ -55,9 +55,9 @@ vom Gerät; die Ursachen sind aus dem Code hergeleitet.
 - **Tests:** `test/speed-up.test.ts` (6), e2e Szenario **W** (volle Chain: `CrashProvider.minTip` nimmt den Tausch mit
   1 wei an und baut ihn nie ein; Bot sendet nach 3 s mit 1 gwei neu, Rebalance in einem Durchlauf, 7 s). B, C, E
   angepasst: C wartet die Minute bis „nicht ausgeführt“ im selben Durchlauf (vorher zweiter Durchlauf mit
-  zurückdatiertem `droppedSince`). `npm test` 372, `tsc`, `npm run e2e` ganz grün, `npm run test:app` 172 ✔. **Noch
-  nicht:** Gradle-Build mit `-Xlint:all`, `scripts/release.mjs`, Zertifikat, Push auf main (der Nutzer hat den Release
-  unterbrochen). Nicht am Gerät, nicht mit echtem Geld.
+  zurückdatiertem `droppedSince`). `npm run e2e` ganz grün. Endstand (mit der Web-App unten): `npm test` 376, `tsc`,
+  `npm run test:web` 12 ✔, `npm run test:app` 174 ✔ (87 Prüfungen), `assembleRelease`/`lintRelease` mit `-Xlint:all
+  --rerun-tasks`: 0/0, signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld, nicht in Safari.
 - **Beispiel des Nutzers (iPhone-Web-App, Aero auf Base, an der Chain nachgelesen):** Entstaken, Abziehen und Tausch
   in 18 s, dann 27 min keine Transaktion, danach Anlegen, Nachlegen und Staken in 80 s. Keine Transaktion hing: iOS
   hält die Web-App an, sobald sie nicht vorne ist (vermutlich App geöffnet → überfällige Prüfung → Rebalance →
@@ -240,7 +240,8 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 ### Als Nächstes (Reihenfolge)
 
 00000. **Nach 1.28.1 (nur der Nutzer):** Beobachten, ob der automatische Rebalance noch hängt; wenn ja, ein Foto des
-   Protokolls (Reiter Verlauf) der Stelle schicken lassen (siehe 1.28.1 „Offen“).
+   Protokolls (Reiter Verlauf) der Stelle schicken lassen (siehe 1.28.1 „Offen“). In der iPhone-Web-App: Benachrichtigungen
+   erlauben (sonst keine Erinnerung „Nicht fertig: App öffnen“), Bildschirm bleibt während eines Rebalance an.
 
 0000. **Nach 1.27.0/1.28.0 (nur der Nutzer):** In der Wallet HYPE auf HyperCore sehen; im Reiter Bridge die Karte
    „HYPE zwischen HyperEVM und HyperCore“; die Wallet steht seit dem Auflösen auf großen Blöcken (jede Transaktion
@@ -774,7 +775,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf) ist fertig getestet, aber noch nicht released; das aktuelle Release ist **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

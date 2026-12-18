@@ -1,12 +1,14 @@
 {
-  "versionCode": 53,
-  "versionName": "1.28.0",
-  "apk": "aero-bot-1.28.0.apk",
-  "size": 2664059,
-  "sha256": "0cf153199e86c92f5e3734873070deb70188668c2965754ea9ac0b5e54b980e6",
+  "versionCode": 54,
+  "versionName": "1.28.1",
+  "apk": "aero-bot-1.28.1.apk",
+  "size": 2666275,
+  "sha256": "d181d60cde4130adcbf83a0b16ce039e49e0fb94212ce913ba5bd8f416fb833b",
   "minSdk": 26,
   "notes": [
-    "Große Blöcke von selbst: Braucht eine Transaktion auf HyperEVM mehr als 3 Mio. Gas (Rebalance, Auflösen, Verringern oder eine Seite im Browser), schaltet die App dafür auf große Blöcke und danach zurück",
-    "Kennt HyperCore die Wallet noch nicht, sendet die App vorher 0,1 HYPE dorthin (mit Benachrichtigung)"
+    "Hängende Transaktionen: nach 45 Sekunden ohne Block sendet der Bot dieselbe Transaktion mit höherer Gebühr neu (bis zu viermal), statt bis zu 15 Minuten zu warten",
+    "Rebalance wartet im selben Durchlauf auf eine offene Transaktion und macht danach sofort weiter",
+    "Signierte Transaktionen gehen an alle öffentlichen RPCs der Chain; eine blockierende ältere Transaktion der Wallet wird nach 5 Minuten ersetzt",
+    "iPhone/iPad: Während eines Rebalance bleibt der Bildschirm an, ein Hinweis bittet, die App offen zu lassen, beim Verlassen kommt eine Erinnerung, und eine Pause durch iOS steht im Protokoll"
   ]
 }
