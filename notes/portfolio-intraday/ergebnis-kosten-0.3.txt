@@ -1,0 +1,16 @@
+4h calm Rückblick der App ab 2024-09-07:   33.0 % Rückgang   16.8 %
+4h calm   daily   2024-09-07..2026-12-18 Ergebnis   33.2 % Rückgang   17.4 % Änderungen   591 Umschlag 24.9
+4h calm   bar     2024-09-07..2026-12-18 Ergebnis   22.8 % Rückgang   20.9 % Änderungen  1290 Umschlag 54.3
+4h calm   buyOnly 2024-09-07..2026-12-18 Ergebnis   29.8 % Rückgang   19.2 % Änderungen   854 Umschlag 35.6
+4h normal Rückblick der App ab 2024-09-07:   46.6 % Rückgang   24.3 %
+4h normal daily   2024-09-07..2026-12-18 Ergebnis   46.0 % Rückgang   25.1 % Änderungen   635 Umschlag 29.4
+4h normal bar     2024-09-07..2026-12-18 Ergebnis   42.5 % Rückgang   26.6 % Änderungen  1384 Umschlag 62.7
+4h normal buyOnly 2024-09-07..2026-12-18 Ergebnis   47.7 % Rückgang   26.1 % Änderungen   917 Umschlag 41.8
+1h calm Rückblick der App ab 2026-05-25:    7.6 % Rückgang   14.3 %
+1h calm   daily   2026-05-25..2026-12-18 Ergebnis    7.7 % Rückgang   14.5 % Änderungen   105 Umschlag 4.3
+1h calm   bar     2026-05-25..2026-12-18 Ergebnis    3.1 % Rückgang   14.9 % Änderungen   452 Umschlag 18.3
+1h calm   buyOnly 2026-05-25..2026-12-18 Ergebnis    5.3 % Rückgang   14.8 % Änderungen   179 Umschlag 7.3
+1h normal Rückblick der App ab 2026-05-25:   10.3 % Rückgang   17.2 %
+1h normal daily   2026-05-25..2026-12-18 Ergebnis   10.3 % Rückgang   17.5 % Änderungen   109 Umschlag 4.7
+1h normal bar     2026-05-25..2026-12-18 Ergebnis    8.5 % Rückgang   17.8 % Änderungen   462 Umschlag 18.9
+1h normal buyOnly 2026-05-25..2026-12-18 Ergebnis   10.8 % Rückgang   17.8 % Änderungen   188 Umschlag 7.9

@@ -29,7 +29,67 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 nachts, released ist 1.32.0)
+## Stand und offene Punkte (18.12.2026 nachts, released ist 1.32.0; danach in Arbeit, siehe nächster Abschnitt)
+
+### Nach 1.32.0 (in Arbeit, nicht released, Branch `claude/eager-newton-159yqj`)
+
+Aufträge nach 1.32.0: „Weiter“ (nächste Farm der Reihe: Fables), dann **„Pancake wird nicht so ausführlich angezeigt
+wie aero“** (Rückfrage beantwortet: **alle vier Stellen**: Pool-Finder (Pool-Karten), Positionskarte, Reiter DEXe,
+Bot-Protokoll/Verlauf) und „Ist eine Tageskarte um 01:01 wirklich genug? Was ist, wenn sie mitten am Tag einen super
+Einstieg ergibt?“ (gemeint: der Portfolio-Trader). Dann „Sofort alle sichern“ und „Übergabe aktualisieren“: kein Code
+geändert, nur Notizen; **Reihenfolge danach: erst PancakeSwap (eigenes Release 1.33.0), dann Fables.**
+
+**1. Fables analysiert** (Commit f26e907, nur Notizen): `notes/farming-analyse.md` Abschnitt „Fables (Robinhood
+Chain)“ mit allen an der Chain geprüften Adressen, Selektoren, Gas und dem Claim über Merkle-Beweise; Skripte in
+`notes/farming-skripte/fables/`. Kurz: Uniswap-V4-Pools mit Fables-Hook (dynamische Gebühr), Anteile einer Range im
+Hook (ERC-6909, `deposit`/`withdraw`/`withdrawAndClaim`/`stake`/`unstake`), FABLES über stündliche Merkle-Roots am
+Stream-Vertrag, Beweise nur auf S3 (`fables-proofs.s3.amazonaws.com`) **ohne CORS** (die Web-App kann sie nicht lesen;
+Android über `Http.java` schon). Einbau noch nicht begonnen.
+
+**2. Tageskerze beim Portfolio-Trader** (Messung in `notes/portfolio-intraday/`, README mit Tabellen, Skript
+`intraday.ts`, Kerzen-Loader `fetch.mjs`): Regel der App über 4-h- (ab 2024-09) und 1-h-Kerzen (ab 2026-05), Prüfung am
+Tagesende (wie die App) gegen jede Kerze und „im Tag nur kaufen“. Mit 0,3 % je Seite: Ruhig 4 h 33,2 % (täglich) gegen
+22,8 % (alle 4 h) und 29,8 % (nur kaufen); Normal 46,0 gegen 42,5 und 47,7. Ohne Kosten wäre „alle 4 h“ bei Normal
+besser (72,0 gegen 59,5), die Kosten fressen das auf. **Entscheidung: bleibt bei einer Prüfung am Tag**, keine
+Änderung am Bot. Die Antwort an den Nutzer steht in der Session (Tabellen aus der README); in einer neuen Session
+nur nachreichen, falls er fragt.
+
+**3. PancakeSwap so ausführlich wie Aero** (Befund, noch nichts gebaut):
+- **Pool-Finder:** DefiLlama führt **keine** PancakeSwap-V3-Pools auf BNB Chain (nur Ethereum 41, Base 38, Arbitrum
+  26; auf BSC nur V2 `pancakeswap-amm`). Die 54 CAKE-Farmen kommen nur aus der Chain-Quelle (`scanChefPools`) und haben
+  deshalb kein Volumen, keine Gebühren/Tag, kein Volumen/TVL, kein Ø 30 Tage, keinen Verlauf, und in „APR je Range“
+  fehlt die Zeile Gebühren („Die Gebühren misst die App hier nicht.“). Die Gebühren-Pille zeigt **„CL10“** statt
+  „0,05 %“ (`gaugeFinderPools` setzt `tickSpacing`, nicht `fee`; `feeLabel` in `poolRow` nimmt zuerst `tickSpacing`);
+  ohne `fee` findet auch `betterPool` (pools.ts) die Farm nicht. **Plan:** `fee: read.fee` für Chef-Pools setzen,
+  `feeLabel` CL… nur für `keyedByTickSpacing`; nach dem Lesen der Chain die Farmen bei DexScreener nachschlagen
+  (`dexscreenerPoolUrls`/`parseDexscreenerPools` in `pool-sources.ts`, 54 Pools = 2 Abfragen, api.dexscreener.com ist
+  in `Http.java` und `API_HOSTS`, CORS `*`), als eigene Liste nach `got.chain` in `compose` (pool-finder.ts);
+  `enrich` füllt `volumeUsd1d`, `feesUsd1d`, `apyBase`, `gauge.feesUsdYear` (apyBase besser aus `feesUsd1d` und dem
+  TVL der Chain rechnen, nicht DexScreeners). **Gebühren netto:** PancakeSwap V3 gibt einen Teil an das Protokoll ab;
+  live gelesen am Pool USDT/WBNB 0,05 % (`0x36696169C63e42cd08ce11f5deeBbCeBae652050`): `slot0` Wort 5 (`feeProtocol`,
+  uint32, je 16 Bit für token0/token1) = `0x0d480d48` = 3400/3400. Laut Erinnerung an PancakeV3Pool.sol ist der Anteil
+  `feeProtocol / 10000` (also 34 % ans Protokoll, 66 % an die LPs); **vor dem Einbau am Quelltext prüfen**
+  (raw.githubusercontent.com, pancakeswap/pancake-v3-contracts, projects/v3-core/contracts/PancakeV3Pool.sol). Dafür
+  in `scanChefPools` das Wort 5 der slot0-Antwort lesen (neues Feld an `GaugePoolRead`).
+- **Positionskarte:** Der große APR („APR live“, `slotCard`) nimmt bei `earning === 'aero'` nur `current.aero`, bei
+  einer gefarmten PancakeSwap-Position also nur CAKE; `earningsBox` rechnet dort richtig CAKE + Gebühren
+  (`farmApr`). Angleichen.
+- **Protokoll:** Der Fork-Test (`npm run e2e:pancake-farm-fork`, lief grün) zeigt „APR jetzt: CAKE-Rewards (in der
+  Farm) 211 %, Handelsgebühren unbekannt“: `FeeGrowthReader` (apr.ts) misst erst nach 10 min (Proben nur im Speicher,
+  nach jedem Neustart von vorn); Aero hat die Pool-Tapes sofort. Möglichkeiten: (a) eine Probe aus der Vergangenheit
+  lesen (`eth_call` mit älterem Block): live geprüft, **bsc-rpc.publicnode.com** beantwortet bis etwa 5000 Blöcke
+  zurück (≈ 37 min), darüber „Archive requests require a personal token“; **bsc-dataseed.bnbchain.org** nur etwa 100
+  Blöcke („missing trie node“); also nur als Versuch mit Rückfall auf das Messen; (b) die älteste Probe im Zustand der
+  Position speichern (übersteht einen Neustart); (c) die 24-h-Gebühren aus dem Pool-Finder als Startwert. Noch nicht
+  entschieden; (a) oder (b) gelten für alle DEXe ohne Tapes (Uniswap, Sushi, …).
+- **Reiter DEXe:** `dexCard` ist für alle DEXe gleich (Chains, Merkmale, Text, „Pools im Finder“); Aero hat zusätzlich
+  die eigene Karte. Idee: bei PancakeSwap Zahlen aus dem Pool-Finder (Zahl der Farmen, CAKE am Tag, beste APR je
+  Range, Link zur besten Farm). Screenshot zum Vergleich: `23-dexe-pancakeswap` des App-Tests.
+- Danach testen wie üblich (`npm test`, `tsc`, `test:app` mit neuer Prüfung der Farm-Karte, `test:web`, Build mit
+  `-Xlint:all`, Zertifikat), Release 1.33.0 (versionCode 60), README.
+
+**Umgebung:** in dieser Session ergänzt (vom Nutzer bestätigt) api.openchain.xyz, api.4byte.sourcify.dev,
+www.fables.fi. Keystore aus dem Upload dieser Session im Scratchpad (in einer neuen Session weg).
 
 ### 1.32.0 (released 18.12.2026 nachts, Branch `claude/eager-newton-159yqj`, versionCode 59): Geld des Portfolio-Traders
 
@@ -543,6 +603,9 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
   `api.hyperliquid.xyz` erlaubt, seit 1.26.2 auch rpc.hyperliquid.xyz und rpc.hypurrscan.io.
 
 ### Als Nächstes (Reihenfolge)
+
+AAA. **In Arbeit (Session):** PancakeSwap so ausführlich wie Aero (Plan oben unter „Nach 1.32.0“, Punkt 3), Release
+   1.33.0; danach Fables (Analyse in `notes/farming-analyse.md`), dann die weiteren Farmen der Reihe (unter 1.31.0).
 
 AA. **Nach 1.32.0 (nur der Nutzer):** Portfolio-Trader „Bearbeiten“ → „Geld aus“ wählen (z. B. USDC auf Base), Budget
    passend zu den Coins (die Warnung nennt die Grenze: ab 10 $ je Coin ganze Anteile, ab 30 $ je Coin wie gemessen);
