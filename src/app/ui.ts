@@ -154,6 +154,8 @@ function bigPercent(value: number | undefined): string {
  */
 function rangeAprBox(gauge: GaugeAprs): HTMLElement {
   const widths = gauge.ranges.map((range) => range.percent);
+  // PancakeSwap's MasterChef: "in the farm", and a farmed position keeps its fees
+  const chef = gauge.farm === 'masterchef';
   const row = (label: string, staked: boolean) =>
     h(
       'tr',
@@ -172,16 +174,19 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       h(
         'tbody',
         {},
-        gauge.rewardsUsdYear !== undefined ? row(`Gestaked (${gauge.reward})`, true) : null,
-        gauge.feesUsdYear !== undefined ? row('Ohne Staken', false) : null,
+        gauge.rewardsUsdYear !== undefined ? row(`${chef ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`, true) : null,
+        gauge.feesUsdYear !== undefined ? row(chef ? 'Gebühren' : 'Ohne Staken', false) : null,
       ),
     ),
     h(
       'p',
       { class: 'small muted range-aprs-note' },
-      gauge.tick !== undefined ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
-      `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
-      gauge.feesUsdYear === undefined ? ' Gebühren für ungestakte Positionen misst die App hier nicht.' : '',
+      gauge.tick !== undefined && !chef ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
+      chef
+        ? `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm. ` +
+            'In der Farm behält eine Position ihre Gebühren (sie kommen zu den CAKE dazu). Mit veCAKE-Boost gibt es bis zu doppelt so viel CAKE; die Zahlen rechnen ohne Boost.'
+        : `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
+      gauge.feesUsdYear === undefined ? (chef ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.') : '',
     ),
   );
 }
@@ -3159,8 +3164,9 @@ export class AppUi {
       const apr = rangeApr(pool.gauge, range, size, stake.checked);
       if (apr === undefined) return;
       expected.textContent =
-        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `gestaked (${pool.gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
-        `für ${money(size)}, solange der Preis in der Range bleibt (Ertrag und Liquidität von jetzt).`;
+        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${pool.gauge.farm === 'masterchef' ? 'in der Farm' : 'gestaked'} (${pool.gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
+        `für ${money(size)}, solange der Preis in der Range bleibt (Ertrag und Liquidität von jetzt)` +
+        (stake.checked && pool.gauge.farm === 'masterchef' ? '; dazu kommen die Gebühren.' : '.');
     };
     const showValue = () => {
       showExpected();
