@@ -35,8 +35,7 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
     );
   }
   parts.push(capitalBox(bot, state, hooks));
-  const cash = cashLine(bot, state);
-  if (cash) parts.push(cash);
+  parts.push(cashLine(bot, state, hooks));
   if (book?.market) parts.push(marketLine(book.market));
   if (book?.bridge && Date.now() - book.bridge.at < 30 * 60_000) {
     parts.push(
@@ -104,26 +103,197 @@ function capitalBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
   );
 }
 
-/** Where the free money earns interest (or why not). */
-function cashLine(bot: PortfolioBot, state: BotState): HTMLElement | null {
+/** What lies in a vault for a bot, for its card: where, how much went in, what it is worth, at which rate. */
+export interface ParkedView {
+  name: string;
+  protocol: string;
+  chainId: string;
+  /** Interest only worked out (the test mode). */
+  paper?: boolean;
+  /** Dollars put in (undefined: not known, a vault of an older app). */
+  inUsd?: number;
+  /** What it is worth now (dollars). */
+  valueUsd: number;
+  /** Interest per year (percent, without reward tokens). */
+  apy: number;
+  /** Interest so far (dollars), with what earlier vaults brought. */
+  earnedUsd?: number;
+  /** The vault's total value locked (the finder's). */
+  tvlUsd?: number;
+}
+
+/** Where a bot's money lies in a vault: the vault, then put in, worth now, rate and interest so far. */
+export function parkedBox(view: ParkedView, className = ''): HTMLElement {
+  const perDay = (view.valueUsd * view.apy) / 100 / 365;
+  return h(
+    'div',
+    { class: `parked-box ${className}`.trim() },
+    h(
+      'div',
+      { class: 'parked-head' },
+      icon('vault'),
+      h(
+        'span',
+        {},
+        h('strong', {}, view.name),
+        h('span', { class: 'small muted' }, ` · ${view.protocol} · ${chainLabel(view.chainId)}${view.tvlUsd ? ` · TVL\u00a0${compactDollars(view.tvlUsd).replace(/ /g, '\u00a0')}` : ''}${view.paper ? ' · auf dem Papier' : ''}`),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'bots-stats parked-stats' },
+      stat(view.paper ? 'Gerechnet mit' : 'Eingezahlt', view.inUsd !== undefined ? dollarText(view.inUsd) : '–'),
+      stat('Wert jetzt', dollarText(view.valueUsd)),
+      stat('APR', `${rateText(view.apy)}`),
+      stat('Zinsen bisher', view.earnedUsd !== undefined ? signedDollars(view.earnedUsd) : '–'),
+    ),
+    perDay >= 0.005
+      ? h('p', { class: 'small muted parked-rate' }, `Bei der APR von jetzt ≈ ${dollarText(perDay)} am Tag, ≈ ${dollarText(perDay * 30)} im Monat (ohne Reward-Token; der Zins eines Vaults schwankt).`)
+      : null,
+  );
+}
+
+/** Where the free money earns interest (or why not), with the switch the user agrees with. */
+function cashLine(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): HTMLElement {
   const book = state.portfolio;
   const cash = book?.cash;
-  const earned = (book?.interestUsd ?? 0) + (cash && !cash.paper ? (cash.valueUsd ?? 0) - (cash.inUsd ?? 0) : 0);
-  const so = Math.abs(earned) >= 0.005 ? ` · bisher ${signedDollars(earned)}` : '';
+  const capital = portfolioCapital(bot, state);
+  const parkedIn = cash && !cash.paper ? (cash.inUsd ?? 0) : 0;
+  const inWallet = Math.max(0, capital.free - parkedIn);
+  const interest = (book?.interestUsd ?? 0) + (cash && !cash.paper ? (cash.valueUsd ?? 0) - (cash.inUsd ?? 0) : 0);
+  const parts: Child[] = [];
   let text: string;
   if (!bot.parkCash) {
     const review = book?.review?.cash;
+    const best = hooks.runner.cashChoices(bot.id)[0];
     text =
-      'Freies Geld bleibt ohne Zinsen als Stablecoin im Wallet.' +
-      (review ? ` Mit „Freies Geld verzinsen“ (Bearbeiten) hätte die Regel im Rückblick ${signedPercent(review.total)} statt ${signedPercent(book!.review!.total)} gebracht.` : '');
-  } else if (cash?.paper) {
-    text = `Freies Geld auf dem Papier verzinst mit ${percentText(cash.apy / 100)} im Jahr (${cash.name}, ${cash.protocol}, ${chainLabel(cash.chainId)})${so}.`;
+      `Freies Geld: ${dollarText(capital.free)} als Stablecoin im Wallet, ohne Zinsen; andere Bots fassen es nicht an.` +
+      (best ? ` Möglich wären gerade ${rateText(best.counted)} in ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}, TVL ${compactDollars(best.tvlUsd)}).` : '') +
+      (review ? ` Im Rückblick hätten Zinsen ${signedPercent(review.total)} statt ${signedPercent(book!.review!.total)} gebracht.` : '') +
+      (cash && !cash.paper ? ` Noch in ${cash.name}: ${dollarText(cash.valueUsd ?? cash.inUsd ?? 0)}; der Bot holt es beim nächsten Durchlauf zurück.` : '');
   } else if (cash) {
-    text = `Freies Geld: ${dollarText(cash.valueUsd ?? cash.inUsd ?? 0)} in ${cash.name} (${cash.protocol}, ${chainLabel(cash.chainId)}), ${percentText(cash.apy / 100)} Zinsen im Jahr${so}. Vor einem Kauf holt der Bot das Nötige heraus.`;
+    text = cash.paper
+      ? `Freies Geld verzinst auf dem Papier mit der APR des besten passenden Vaults.`
+      : `Freies Geld verzinst: Vor einem Kauf holt der Bot das Nötige heraus; er zählt nur seine eigenen Anteile.${inWallet >= 1 ? ` Im Wallet (noch ohne Zinsen): ${dollarText(inWallet)}.` : ''}`;
+    parts.push(
+      parkedBox(
+        {
+          name: cash.name,
+          protocol: cash.protocol,
+          chainId: cash.chainId,
+          paper: cash.paper,
+          inUsd: cash.paper ? capital.free : cash.inUsd,
+          valueUsd: cash.paper ? capital.free : (cash.valueUsd ?? cash.inUsd ?? 0),
+          apy: cash.apy,
+          earnedUsd: interest,
+          tvlUsd: hooks.runner.finderVault(cash.poolId)?.tvlUsd,
+        },
+        'portfolio-parked',
+      ),
+    );
   } else {
-    text = `Freies Geld verzinsen: an. Der Bot parkt es, sobald nichts zu kaufen ist, in einem großen Stablecoin-Vault (ab 5 Mio. $)${so}.`;
+    const best = hooks.runner.cashChoices(bot.id)[0];
+    text =
+      `Freies Geld verzinsen: erlaubt. ${dollarText(capital.free)} liegen gerade im Wallet; der Bot parkt sie, sobald nichts zu kaufen ist` +
+      (best ? `, zurzeit in ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}) mit ${rateText(best.counted)}.` : ', in einem großen Stablecoin-Vault (ab 5 Mio. $).') +
+      (Math.abs(interest) >= 0.005 ? ` Zinsen bisher ${signedDollars(interest)}.` : '');
   }
-  return h('p', { class: `small portfolio-cash${cash ? ' on' : ' muted'}` }, icon('sprout'), h('span', {}, text));
+  const button = bot.parkCash
+    ? h('button', { type: 'button', class: 'secondary small-button portfolio-cash-off', onclick: () => parkOffDialog(bot, state, hooks) }, 'Zinsen ausschalten')
+    : h('button', { type: 'button', class: 'secondary small-button portfolio-cash-allow', onclick: () => parkDialog(bot, state, hooks) }, icon('sprout'), 'Zinsen erlauben …');
+  return h(
+    'div',
+    { class: `portfolio-cash-box${bot.parkCash ? ' on' : ''}` },
+    h('p', { class: `small portfolio-cash${cash || bot.parkCash ? ' on' : ' muted'}` }, icon('sprout'), h('span', {}, text)),
+    ...parts,
+    h('div', { class: 'actions' }, button),
+  );
+}
+
+/** The user's consent to interest on the free money: what it does, what it risks, then (with real money) fingerprint/PIN. */
+function parkDialog(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): void {
+  const review = state.portfolio?.review;
+  const paper = bot.mode === 'test';
+  hooks.openDialog(
+    'Zinsen auf freies Geld erlauben?',
+    [
+      h(
+        'p',
+        { class: 'small' },
+        'Was von seinem Budget gerade nicht in Coins steckt, legt der Bot in einem großen Stablecoin-Vault des Vault-Finders an und holt es vor einem Kauf zurück.',
+      ),
+      h(
+        'ul',
+        { class: 'bots-lines small' },
+        h('li', {}, 'Nur Vaults mit mindestens 5 Mio. $, 14 Tagen Verlauf, ohne Sperrfrist, im gleichen Stablecoin und mit einem Monat Zinsen über dem Dreifachen des Gases.'),
+        h('li', {}, 'Er nimmt nur sein eigenes Budget und zählt und holt nur seine eigenen Anteile am Vault: Geld anderer Bots oder deine eigene Einzahlung im selben Vault bleiben, wo sie sind.'),
+        h('li', {}, 'Sein freies Geld ist für die anderen Bots gesperrt, auch für den Zins-Optimierer.'),
+        choiceLine(bot, state, hooks),
+        review?.cash ? h('li', {}, `Im Rückblick: ${signedPercent(review.cash.total)} statt ${signedPercent(review.total)} ohne Zinsen.`) : null,
+        h('li', {}, 'Risiko: Ein Vault ist ein Vertrag und kann Fehler haben; ist er gerade ausgeliehen, gibt er vielleicht nicht sofort alles frei. Ausschalten geht jederzeit.'),
+      ),
+      paper ? h('p', { class: 'small muted' }, 'Im Testmodus rechnet er die Zinsen nur auf dem Papier, mit dem Zins des besten passenden Vaults.') : null,
+    ],
+    'Erlauben',
+    () => {
+      const apply = () => {
+        try {
+          hooks.runner.setParkCash(bot.id, true);
+          hooks.toast('Zinsen auf freies Geld erlaubt.');
+        } catch (error) {
+          hooks.toast((error as Error).message, true);
+        }
+      };
+      if (paper) {
+        apply();
+        return true;
+      }
+      // real money into a vault is confirmed like a transaction
+      void hooks.authenticate('Zinsen auf freies Geld erlauben').then((ok) => {
+        if (ok) apply();
+      });
+      return true;
+    },
+  );
+}
+
+/** The vault the bot would use now, with its rate and what would go in. */
+function choiceLine(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): HTMLElement {
+  const best = hooks.runner.cashChoices(bot.id)[0];
+  const free = portfolioCapital(bot, state).free;
+  if (!best) return h('li', {}, 'Gerade passt kein Vault (die Daten des Vault-Finders fehlen oder kein Vault erfüllt die Regeln): dann bleibt das Geld im Wallet.');
+  return h(
+    'li',
+    { class: 'portfolio-cash-choice' },
+    `Jetzt wäre es ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}, TVL ${compactDollars(best.tvlUsd)}) mit ${rateText(best.counted)} im Jahr; frei sind ${dollarText(free)} (≈ ${dollarText((free * best.counted) / 100 / 12)} Zinsen im Monat).`,
+  );
+}
+
+/** Off again: the bot takes its own money out of the vault at its next look. */
+function parkOffDialog(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): void {
+  const cash = state.portfolio?.cash;
+  hooks.openDialog(
+    'Zinsen ausschalten?',
+    [
+      h(
+        'p',
+        { class: 'small' },
+        cash && !cash.paper
+          ? `Beim nächsten Durchlauf holt der Bot seine Anteile aus ${cash.name} (${dollarText(cash.valueUsd ?? cash.inUsd ?? 0)}); danach bleibt sein freies Geld als Stablecoin im Wallet.`
+          : 'Sein freies Geld bleibt dann als Stablecoin im Wallet, ohne Zinsen.',
+      ),
+    ],
+    'Ausschalten',
+    () => {
+      try {
+        hooks.runner.setParkCash(bot.id, false);
+        hooks.toast('Zinsen auf freies Geld ausgeschaltet.');
+      } catch (error) {
+        hooks.toast((error as Error).message, true);
+      }
+      return true;
+    },
+  );
 }
 
 /** Bitcoin against its 200-day average: the mood of the market. */
@@ -439,6 +609,19 @@ function stat(label: string, value: string): HTMLElement {
 /** A share (0..1) as "12 %". */
 function percentText(share: number): string {
   return `${(share * 100).toLocaleString('de-DE', { maximumFractionDigits: share < 0.1 ? 1 : 0 })} %`;
+}
+
+/** A rate in percent (5.123 → "5,12 %"). */
+function rateText(percent: number): string {
+  return `${percent.toLocaleString('de-DE', { maximumFractionDigits: percent < 10 ? 2 : 1 })} %`;
+}
+
+/** "20 Mio. $", "450 Tsd. $". */
+function compactDollars(usd: number): string {
+  if (usd >= 1e9) return `${(usd / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Mrd. $`;
+  if (usd >= 1e6) return `${(usd / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Mio. $`;
+  if (usd >= 1e3) return `${Math.round(usd / 1e3).toLocaleString('de-DE')} Tsd. $`;
+  return dollarText(usd);
 }
 
 function signedDollars(value: number): string {

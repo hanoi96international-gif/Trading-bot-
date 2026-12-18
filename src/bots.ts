@@ -437,6 +437,14 @@ export interface ParkedVault {
    * optimizer counts and moves only these. Undefined before 1.30.1.
    */
   shares?: string;
+  /** Dollars put into this vault (since 1.30.1; a switch carries what came out of the old one). */
+  inUsd?: number;
+  /** What its own shares were worth at the last look (dollars). */
+  valueUsd?: number;
+  /** The interest per year it counted for the vault at the last look (percent). */
+  apy?: number;
+  /** Interest of the vaults before this one, taken out at a switch (dollars). */
+  earnedUsd?: number;
 }
 
 export function emptyState(): BotState {

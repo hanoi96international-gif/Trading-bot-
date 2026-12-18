@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.30.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.30.0.apk).
+   [Conan Money herunterladen (aero-bot-1.30.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.30.1.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1370,7 +1370,7 @@ nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unt
 
 | Bot | Was er tut |
 |---|---|
-| **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins |
+| **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins. Ab 1.30.1 zeigt die Karte Vault, Protokoll, TVL, Eingezahlt, Wert jetzt, APR und Zinsen bisher (auch über Wechsel hinweg); er zählt und bewegt nur seine eigenen Anteile am Vault und lässt das freie Geld eines Portfolio-Traders in Ruhe |
 | **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat |
 | **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber |
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen |
@@ -1416,15 +1416,27 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   Zeiträume und beide Risiken. Fibonacci brachte mit 9 Coins seit 2021 +80 % statt +77 %, mit 16 Coins +51 % statt
   +63 % und mit „Normal“ bis zu 22 Punkte weniger; RSI über 50 half nur mit „Ruhig“; Verkaufen bei „überkauft“
   kostete überall 15 bis 20 Punkte.
-- **Zinsen auf freies Geld (ab 1.30.0, Schalter „Freies Geld verzinsen“, für neue Bots an):** Was nicht in Coins
-  steckt, parkt er in einem großen Stablecoin-Vault des Vault-Finders (in der App einzahlbar, ab 5 Mio. $ TVL,
-  mindestens 14 Tage Daten, ohne Sperrfrist, bester Zins ohne Reward-Token) auf einer seiner Chains, wo das Wallet den
-  Stablecoin hat; er parkt erst, wenn nichts zu kaufen ist und ein Monat Zinsen das Gas dreimal deckt. Vor einem Kauf
-  holt er das Nötige heraus, die Zinsen zählen als Gewinn. Gemessen seit Juni 2021 mit 4 % Zinsen: „Ruhig“ +102 % statt
-  +73 % bei 25 statt 28 % größtem Rückgang. Im Testmodus rechnet er die Zinsen des besten Vaults auf dem Papier; die
-  Karte zeigt Vault, Zins und die Zinsen bisher, der Rückblick die Regel mit Zinsen. Bots aus älteren Versionen lassen
-  das freie Geld im Wallet, bis du den Schalter einschaltest; ausgeschaltet holt er alles aus dem Vault zurück. Der
-  Zins-Optimierer lässt das freie Geld eines Portfolio-Traders mit echtem Geld in Ruhe (je Stablecoin seiner Chains).
+- **Zinsen auf freies Geld (ab 1.30.0; ab 1.30.1 nur mit deiner Zustimmung):** Was nicht in Coins steckt, parkt er
+  in einem großen Stablecoin-Vault des Vault-Finders (in der App einzahlbar, ab 5 Mio. $ TVL, mindestens 14 Tage
+  Daten, ohne Sperrfrist, bester Zins ohne Reward-Token) auf einer seiner Chains, wo das Wallet den Stablecoin hat; er
+  parkt erst, wenn nichts zu kaufen ist und ein Monat Zinsen das Gas dreimal deckt. Vor einem Kauf holt er das Nötige
+  heraus, die Zinsen zählen als Gewinn. Gemessen seit Juni 2021 mit 4 % Zinsen: „Ruhig“ +102 % statt +73 % bei 25 statt
+  28 % größtem Rückgang.
+  - **Zustimmung:** Ab 1.30.1 ist „Freies Geld verzinsen“ für neue Bots aus. Einschalten im Formular oder auf der
+    Karte mit „Zinsen erlauben …“: Der Dialog nennt den Vault, den er jetzt nehmen würde (Name, Protokoll, Chain, TVL,
+    APR), wie viel frei ist und was das im Monat brächte, und das Risiko (ein Vault ist ein Vertrag). Mit echtem Geld
+    bestätigst du mit Fingerabdruck/PIN. „Zinsen ausschalten“ holt beim nächsten Durchlauf alles aus dem Vault zurück.
+  - **Nur eigenes Geld:** Er zahlt nur aus seinem Budget ein und merkt sich seine eigenen Anteile am Vault. Er zählt
+    und holt nur diese: Liegen der Zins-Optimierer oder deine eigene Einzahlung im selben Vault, bleiben sie unberührt
+    (vor 1.30.1 rechneten beide Bots alle Anteile des Wallets zu ihren). Bücher aus 1.30.0 rechnen ihre Anteile einmal
+    aus dem eingezahlten Betrag.
+  - **Gesperrt für andere Bots:** Sein freies Geld (Budget außerhalb von Coins und Vault) ist für alle anderen Bots
+    gesperrt: Sparplan, Kurs-Order, Gas-Wächter, Lern-Trader und Zins-Optimierer sehen es nicht als verfügbar (vor
+    1.30.1 nur der Zins-Optimierer). Es liegt in den Stablecoins seiner Chains, die größten zuerst.
+  - **Anzeige:** Die Karte zeigt, wie viel wo liegt: Vault, Protokoll, Chain und TVL, **Eingezahlt**, **Wert jetzt**,
+    **APR** und **Zinsen bisher**, dazu was das bei der APR von jetzt am Tag und im Monat bringt; daneben, was noch
+    ohne Zinsen im Wallet liegt. Ohne Zustimmung nennt sie den Vault und die APR, die möglich wären. Im Testmodus
+    rechnet er die Zinsen des besten Vaults auf dem Papier.
 - **Marktwissen (ab 1.30.0):** Die Karte zeigt die **Bitcoin-Marktlage** (Bitcoin über oder unter seinem
   200-Tage-Schnitt, seit wann) und je Coin das **Funding** seiner Perps auf Hyperliquid (im Jahr, mit Einordnung und
   offenen Kontrakten). Beides entscheidet nicht mit: Ein halber Anteil für Altcoins, solange Bitcoin unter seinem
@@ -1905,6 +1917,11 @@ Bot-Runner, Vaults über `cashVaults` aus dem Vault-Finder), Rückblick mit Zins
 `review.cash`), Bitcoin immer mitgeladen (`marketRegime` → `book.market`, Werkzeug `market`), Funding aus
 `metaAndAssetCtxs` (`parseHyperliquidContexts` in `src/trading/candles.ts` → `CoinSignal.funding`,
 `openInterestUsd`). Gesamtguthaben über die Zeit: `src/app/worth-history.ts` (Speicher `gesamtwertVerlauf`).
+Ab 1.30.1: eigene Anteile je Bot (`PortfolioCash.shares`, `ParkedVault.shares`; `cashShares`/`yieldShares` rechnen
+Bücher älterer Versionen einmal aus, `VaultTrader.planWithdraw(…, ownShares)`, `withdraw` gibt `burned`), das freie
+Geld der Portfolio-Trader ist über `spendable` → `portfolioReserved`/`workOutReserve` für alle anderen Bots gesperrt,
+Zustimmung `BotRunner.setParkCash`, Anzeige `parkedBox` in `portfolio-ui.ts` (auch für den Zins-Optimierer:
+`ParkedVault.inUsd`/`valueUsd`/`apy`/`earnedUsd`), `cashChoices` und `finderVault` für die Karte.
 Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
 
 HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK

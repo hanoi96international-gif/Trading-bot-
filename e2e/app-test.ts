@@ -3411,11 +3411,21 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const parked = usdcIdle - (await balance(d.usdc));
   assert.ok(parked > 0n && parked <= usdcIdle - keep * 1_000_000n, `höchstens 300 USDC geparkt: ${formatUnits(parked, 6)}`);
   assert.equal((await d.usdc.allowance(bot.address, vaultAddress)) as bigint, 0n, 'Freigabe nur für den Betrag');
-  await until('Vault auf der Karte', async () => (await card(yieldBot.id).innerText()).includes('Geparkt in Steakhouse USDC (Morpho)'), 30);
-  assert.equal(getAddress((await botState(yieldBot.id)).vault!.address), getAddress(vaultAddress));
+  // the card shows where the money lies, what went in, its worth and the rate
+  const yieldBox = card(yieldBot.id).locator('.yield-parked');
+  await until('Vault auf der Karte', async () => (await yieldBox.innerText().catch(() => '')).includes('Steakhouse USDC'), 30);
+  const yieldBoxText = (await yieldBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  for (const part of ['Morpho', 'Base', 'Eingezahlt', 'Wert jetzt', 'APR', 'Zinsen bisher']) assert.ok(yieldBoxText.toLowerCase().includes(part.toLowerCase()), `${part}: ${yieldBoxText}`);
+  assert.match(yieldBoxText, /APR\s*[\d,]+ %/);
+  const parkedVault = (await botState(yieldBot.id)).vault as { address: string; inUsd?: number; valueUsd?: number; apy?: number; shares?: string };
+  assert.equal(getAddress(parkedVault.address), getAddress(vaultAddress));
+  assert.ok((parkedVault.inUsd ?? 0) > 0 && (parkedVault.apy ?? 0) > 0, `Buch des Vaults: ${JSON.stringify(parkedVault)}`);
+  assert.equal(BigInt(parkedVault.shares ?? '0'), ((await vault.balanceOf(bot.address)) as bigint) - sharesBefore, 'nur seine eigenen Anteile');
+  await card(yieldBot.id).scrollIntoViewIfNeeded();
+  await shot('35b-zins-optimierer-vault');
   assert.ok((await notes()).some((note) => /^Zins-Optimierer · Base: [\d.,]+ USDC in Steakhouse USDC geparkt \(Morpho, [\d,]+ %\)$/.test(note)), 'Meldung nach dem Parken');
   assert.ok(/geparkt/.test((await storage()).walletHistory ?? ''), 'im Verlauf der Wallet');
-  ok(`Zins-Optimierer automatisch: ${formatUnits(parked, 6)} USDC (was über „Bleibt im Wallet“ liegt) in den Morpho-Vault des Vault-Finders, Freigabe nur für den Betrag`);
+  ok(`Zins-Optimierer automatisch: ${formatUnits(parked, 6)} USDC (was über „Bleibt im Wallet“ liegt) in den Morpho-Vault des Vault-Finders, Freigabe nur für den Betrag, Karte mit Eingezahlt, Wert, APR und Zinsen, nur eigene Anteile`);
 
   // harvest bot: Merkl's reward (0.05 WETH in the Distributor's tree) claimed with its proof, then swapped to USDC
   const rewardAmount = weth('0.05');
@@ -3733,8 +3743,11 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await dialog.locator('.portfolio-coin-chips .chip[aria-label="SOL"]').click();
     await until('Hinweis weg', async () => !(await missingHint.isVisible()), 5);
     await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('300');
+    // interest on the free money only with the user's consent: off in a new bot
+    assert.equal(await dialog.getByLabel('Freies Geld verzinsen').isChecked(), false, 'Zinsen nur mit Zustimmung');
     await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
-    const pfBot = (await added(before + 1)) as SavedBot & { coins?: string[]; chains?: string[]; risk?: string };
+    const pfBot = (await added(before + 1)) as SavedBot & { coins?: string[]; chains?: string[]; risk?: string; parkCash?: boolean };
+    assert.ok(!pfBot.parkCash, 'ohne Zustimmung kein Parken');
     assert.equal(pfBot.kind, 'portfolio');
     assert.deepEqual(pfBot.coins, ['ETH']);
     assert.deepEqual(pfBot.chains, ['8453']);
@@ -3760,7 +3773,23 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     // the market (Bitcoin fell below its 200-day average), the free money on paper with the vault's interest
     const marketText = (await pfCard.locator('.portfolio-market').innerText()).replace(/[\u00a0\u202f]/g, ' ');
     assert.match(marketText, /Marktlage:\s*Bitcoin [\d,]+ % unter seinem 200-Tage-Schnitt/);
-    await until('Papier-Zinsen', async () => /Freies Geld auf dem Papier verzinst mit [\d,]+\s%.*Steakhouse USDC/.test((await pfCard.locator('.portfolio-cash').innerText()).replace(/[\u00a0\u202f]/g, ' ')), 30);
+    // without consent: the free money stays in the wallet; the card names the vault it could use
+    await until('Karte ohne Zinsen', async () => /ohne Zinsen; andere Bots fassen es nicht an\. Möglich wären gerade [\d,]+ % in Steakhouse USDC/.test((await pfCard.locator('.portfolio-cash').innerText()).replace(/[\u00a0\u202f]/g, ' ')), 30);
+    assert.equal(await pfCard.locator('.portfolio-parked').count(), 0);
+    await pfCard.scrollIntoViewIfNeeded();
+    await pfCard.getByRole('button', { name: 'Zinsen erlauben …' }).click();
+    const consent = page.locator('.dialog', { hasText: 'Zinsen auf freies Geld erlauben?' });
+    const consentText = (await consent.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(consentText, /Jetzt wäre es Steakhouse USDC \(Morpho, Base, TVL [\d,]+ Mio\. \$\) mit [\d,]+ % im Jahr; frei sind [\d.,]+ \$/);
+    for (const part of ['nur seine eigenen Anteile', 'für die anderen Bots gesperrt', 'Risiko']) assert.ok(consentText.includes(part), `${part}: ${consentText}`);
+    await shot('38c-zinsen-zustimmung');
+    await consent.getByRole('button', { name: 'Erlauben', exact: true }).click();
+    await until('Zustimmung gespeichert', async () => (await savedBots()).some((entry) => entry.id === pfBot.id && (entry as { parkCash?: boolean }).parkCash === true), 10);
+    const pfParked = pfCard.locator('.portfolio-parked');
+    await until('Papier-Zinsen', async () => /Steakhouse USDC/.test(await pfParked.innerText().catch(() => '')), 60);
+    const paperBox = (await pfParked.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    for (const part of ['auf dem Papier', 'Gerechnet mit', 'Wert jetzt', 'APR', 'Zinsen bisher']) assert.ok(paperBox.toLowerCase().includes(part.toLowerCase()), `${part}: ${paperBox}`);
+    assert.equal(await pfCard.getByRole('button', { name: 'Zinsen ausschalten' }).count(), 1);
     assert.match((await pfCard.locator('.portfolio-cash-review').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Zinsen auf das freie Geld: [+−][\d.,]+ % statt/);
     await pfCard.scrollIntoViewIfNeeded();
     await shot('38d-portfolio-trader');
@@ -3804,12 +3833,19 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
       await until('freies Geld geparkt', async () => (await history(pfBot.id)).some((line) => /^ok\|.*freies Geld in Steakhouse USDC geparkt/.test(line)), 120);
       parkedShares = ((await vault.balanceOf(bot.address)) as bigint) - vaultBefore;
       assert.ok(parkedShares > 0n, 'Anteile am Vault dazu');
-      await until('Karte mit dem Vault', async () => /Freies Geld: [\d.,]+\s\$ in Steakhouse USDC/.test((await card(pfBot.id).locator('.portfolio-cash').innerText()).replace(/[\u00a0\u202f]/g, ' ')), 30);
-      await card(pfBot.id).locator('.portfolio-cash').scrollIntoViewIfNeeded();
+      // the card: how much went into which vault, what it is worth, at which rate
+      const liveBox = card(pfBot.id).locator('.portfolio-parked');
+      await until('Karte mit dem Vault', async () => /Eingezahlt\s*[\d.,]+\s\$/.test((await liveBox.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 30);
+      const liveText = (await liveBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+      for (const part of ['Steakhouse USDC', 'Morpho', 'Base', 'Wert jetzt', 'Zinsen bisher']) assert.ok(liveText.includes(part), `${part}: ${liveText}`);
+      assert.match(liveText, /APR\s*[\d,]+ %/);
+      const liveCash = ((await botState(pfBot.id)) as { portfolio?: { cash?: { shares?: string; inUsd?: number } } }).portfolio?.cash;
+      assert.equal(BigInt(liveCash?.shares ?? '0'), parkedShares, 'der Bot kennt seine eigenen Anteile');
+      await card(pfBot.id).locator('.portfolio-cash-box').scrollIntoViewIfNeeded();
       await shot('38f-portfolio-zinsen');
     }
     cheapTips = false;
-    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $; 37 Coins zur Wahl, Hinweis bei SOL ohne BNB Chain), Rückblick mit sechs Zusatz-Werkzeugen und Zinsen über die Tageskerzen von Hyperliquid, Marktlage, Analyse mit Fibonacci, RSI, MACD, ADX, Funding; Papier-Kauf; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC („Ruhig“ bei starker Schwankung), den Rest in Steakhouse USDC geparkt (${formatUnits(parkedShares, 6)} Anteile)`);
+    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $; 37 Coins zur Wahl, Hinweis bei SOL ohne BNB Chain), Rückblick mit sechs Zusatz-Werkzeugen und Zinsen über die Tageskerzen von Hyperliquid, Marktlage, Analyse mit Fibonacci, RSI, MACD, ADX, Funding; Papier-Kauf; Zinsen erst nach Zustimmung auf der Karte (Dialog nennt Vault und APR), Papier-Zinsen; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC („Ruhig“ bei starker Schwankung), den Rest in Steakhouse USDC geparkt (${formatUnits(parkedShares, 6)} eigene Anteile, Karte mit Eingezahlt, Wert, APR, Zinsen)`);
   }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN

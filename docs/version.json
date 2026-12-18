@@ -1,13 +1,11 @@
 {
-  "versionCode": 56,
-  "versionName": "1.30.0-web",
-  "sw": "56-4309c8add750",
+  "versionCode": 57,
+  "versionName": "1.30.1-web",
+  "sw": "57-c44c85b4fa03",
   "notes": [
-    "Portfolio-Trader: freies Geld bringt Zinsen in einem großen Stablecoin-Vault (Schalter „Freies Geld verzinsen“), vor einem Kauf holt er es zurück",
-    "Portfolio-Trader: 37 Coins zur Wahl, mit XRP, SOL, DOGE, ADA, LTC und DeFi-Token",
-    "Portfolio-Trader: Bitcoin-Marktlage und Funding je Coin als Wissen auf der Karte, im Rückblick gerechnet",
-    "Übersicht: Verlauf des Gesamtguthabens (24 h, 7 Tage, 30 Tage, alles)",
-    "Schönere Meldungen, Ersatz-Logos und lesbare Zahlen im Verlauf",
-    "Zins-Optimierer: „Bleibt im Wallet: 0“ geht wieder; er lässt das freie Geld des Portfolio-Traders liegen"
+    "Portfolio-Trader: Zinsen auf freies Geld nur mit deiner Zustimmung („Zinsen erlauben …“ auf der Karte)",
+    "Karten von Portfolio-Trader und Zins-Optimierer zeigen Vault, Eingezahlt, Wert jetzt, APR und Zinsen bisher",
+    "Jeder Bot zählt und holt nur seine eigenen Anteile am Vault; deine eigene Einzahlung bleibt unberührt",
+    "Das freie Geld des Portfolio-Traders ist für alle anderen Bots gesperrt"
   ]
 }

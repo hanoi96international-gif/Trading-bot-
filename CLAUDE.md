@@ -29,43 +29,56 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.0, WIP 1.30.1 siehe unten)
+## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.1)
 
-### WIP 1.30.1 (nicht released, Branch `claude/sleepy-hypatia-raj8qc`, WIP-Commit nach 6d1c258)
+### 1.30.1 (released 18.12.2026 abends, Branch `claude/ecstatic-knuth-3r4wah`, versionCode 57)
 
-Auftrag: „Der Zinsen freies Geld bot ist nicht automatisch implementiert in den Portfolio bot korrekt? Nix das der eine
-bot dem anderen das Budget weg ist. Deswegen lieber als Option im Portfolio bot das man zustimmt …“. Gefundene Lücken
-in 1.30.0: (1) Vault-Anteile waren nicht je Bot getrennt: Portfolio-Trader (`readCash`/`unparkCash`) und
-Zins-Optimierer (Wechsel hebt „alles“ ab) zählten und hoben **alle** Anteile des Wallets am Vault ab, auch die des
-anderen Bots oder eigene Einzahlungen des Nutzers. (2) Das freie Geld des Portfolio-Traders war nur vor dem
+Aufträge: „Der Zinsen freies Geld bot ist nicht automatisch implementiert in den Portfolio bot korrekt? Nix das der
+eine bot dem anderen das Budget weg ist. Deswegen lieber als Option im Portfolio bot das man zustimmt …“ (Session auf
+`claude/sleepy-hypatia-raj8qc`, WIP-Commit 673b18d), in dieser Session „Weitermachen“ (mit Keystore) und „Es muss
+natürlich angezeigt werden wie viel mit wie viel apr in stable pools oder vaults eingezahlt wird etc.“. Dazu die Frage,
+ob es weitere Farming-DEXe wie Aero gibt (DEX-Token als Reward, APR je Intervall): **eine Analyse lief parallel im
+Hintergrund** (nur lesend, Scratchpad); ihr Ergebnis kommt in die nächste Übergabe, nichts davon ist in 1.30.1.
+
+**Gefundene Lücken in 1.30.0:** (1) Vault-Anteile waren nicht je Bot getrennt: Portfolio-Trader (`readCash`/
+`unparkCash`) und Zins-Optimierer (Wechsel hebt „alles“ ab) zählten und hoben **alle** Anteile des Wallets am Vault ab,
+auch die des anderen Bots oder eigene Einzahlungen des Nutzers. (2) Das freie Geld des Portfolio-Traders war nur vor dem
 Zins-Optimierer geschützt, nicht vor Sparplan, Gas-Wächter, Kurs-Order, Lern-Trader.
 
-**Schon gebaut (tsc grün, Tests noch nicht gelaufen):**
-- `vault-trader.ts`: `planWithdraw(…, ownShares?)` (alles = nur eigene Anteile, Teilbetrag ≤ Wert der eigenen),
-  `withdraw` gibt `burned` (verbrannte Anteile) zurück.
-- `bots.ts`: `PortfolioCash.shares`, `ParkedVault.shares` (eigene Anteile, Basiseinheiten); `parkCash` Doku: nur mit
-  Zustimmung; `botExplanation` sagt, dass andere Bots das freie Geld nicht anfassen.
-- `bot-runner.ts`: `cashShares` (Bücher aus 1.30.0: `inUsd` zum Kurs jetzt), `yieldShares` (vorher: Anteile des
-  Wallets minus die der Portfolio-Trader im selben Vault), `sharesWorth`/`sharesFor`; `rememberVault(…, added)`
-  addiert Anteile; `yieldSpendable` entfernt → `spendable` zieht für **alle** Bots `portfolioReserved` ab
-  (`workOutReserve`: freies Geld je Portfolio-Trader mit echtem Geld = frei − geparkt, verteilt auf die Stablecoins
-  seiner Chains, größte zuerst; Cache `this.reserve`, zurückgesetzt in `runBot`, `confirm`, nach jedem `act`-Lauf);
-  `stables(chainId, self)`, Portfolio-Aufrufe mit `bot.id`; neue Methode `setParkCash(id, on)`.
-- `bots-ui.ts`: Häkchen „Freies Geld verzinsen“ für neue Bots **aus**, Text als Zustimmung mit Risiko; Vorlage
-  `parkCash: false`.
+**Inhalt:**
+- **Eigene Anteile:** `vault-trader.ts` `planWithdraw(…, ownShares?)` (alles = nur eigene Anteile, Teilbetrag ≤ Wert der
+  eigenen), `withdraw` gibt `burned`. `PortfolioCash.shares`, `ParkedVault.shares`; `bot-runner.ts` `cashShares`
+  (Bücher aus 1.30.0: `inUsd` zum Kurs jetzt), `yieldShares` (vorher: Anteile des Wallets minus die der
+  Portfolio-Trader im selben Vault), `sharesWorth`/`sharesFor`, `rememberVault(…, added, usd)`.
+- **Freies Geld gesperrt:** `spendable` zieht für **alle** Bots `portfolioReserved` ab (`workOutReserve`: freies Geld
+  je Portfolio-Trader mit echtem Geld = frei − geparkt, verteilt auf die Stablecoins seiner Chains, größte zuerst;
+  Cache `this.reserve`, zurückgesetzt in `runBot`, `confirm`, nach jedem `act`); `stables(chainId, self)`.
+- **Zustimmung:** Häkchen „Freies Geld verzinsen“ für neue Bots **aus**; Karte mit „Zinsen erlauben …“ (Dialog: Regeln,
+  eigene Anteile, Sperre, Vault mit Name/Protokoll/Chain/TVL/APR jetzt und Zinsen im Monat (`cashChoices`), Rückblick,
+  Risiko; echtes Geld mit `authenticate`) bzw. „Zinsen ausschalten“; `BotRunner.setParkCash(id, on)`.
+- **Anzeige** (`parkedBox` in `portfolio-ui.ts`, Klassen `.parked-box`, `.portfolio-parked`, `.yield-parked`): Vault,
+  Protokoll, Chain, TVL (`runner.finderVault`), **Eingezahlt**, **Wert jetzt**, **APR**, **Zinsen bisher** (2×2),
+  ≈ je Tag und Monat; beim Portfolio-Trader zusätzlich, was noch ohne Zinsen im Wallet liegt, ohne Zustimmung der
+  mögliche Vault mit APR. Zins-Optimierer: `ParkedVault.inUsd/valueUsd/apy/earnedUsd` (in `stepYield` je Blick
+  gepflegt; ein Wechsel trägt die Zinsen des alten Vaults in `earnedUsd` weiter; ältere Zustände ohne `inUsd` zählen
+  ihren Wert beim nächsten Einzahlen als eingezahlt). Geparkt wird weiter nur in **Vaults**, nicht in Stable-Pools
+  (eine LP-Position bräuchte den Rebalancer und hat Risiko durch Preisbewegung).
 
-**Offen (in dieser Reihenfolge):**
-1. Karte (`portfolio-ui.ts` `cashLine`): Knopf „Zinsen erlauben …“ (Dialog mit Erklärung, `hooks.authenticate` bei
-   echtem Geld, dann `hooks.runner.setParkCash(bot.id, true)`) bzw. „Ausschalten“; Text bei „aus“: bleibt im Wallet,
-   andere Bots fassen es nicht an.
-2. Tests: `test/bot-runner.test.ts` Mock-Vault anpassen (`planWithdraw` mit `ownShares`, `withdraw` gibt `burned`,
-   „alles“ nur `plan.shares`); neue Tests: Portfolio und Zins-Optimierer im selben Vault (keiner nimmt die Anteile des
-   anderen), Sparplan/Gas-Wächter lassen das freie Geld des Portfolio-Traders liegen, Buch aus 1.30.0 ohne `shares`.
-   Den Test „yield optimizer leaves the free money …“ prüfen (läuft jetzt über `spendable`).
-3. App-Test `e2e/app-test.ts`: beim Anlegen des Portfolio-Traders das Häkchen „Freies Geld verzinsen“ setzen (sonst
-   keine Papier-Zinsen und kein Parken), ggf. Knopf auf der Karte prüfen.
-4. README (Portfolio-Trader: Zustimmung, getrennte Anteile, Sperre für andere Bots), versionCode 57 / 1.30.1, Build,
-   Zertifikat, Release.
+**Tests:** `npm test` 394 (neu in `bot-runner.test.ts`: Portfolio-Trader und Zins-Optimierer im selben Vault mit einer
+Einzahlung des Nutzers, Buch aus 1.30.0 ohne Anteile, Sparplan und Gas-Wächter lassen das freie Geld liegen,
+`setParkCash`, Buch des Zins-Optimierers mit Wechsel und altem Zustand; der Test-Vault rechnet jetzt mit Anteilspreis),
+`tsc`, `npm run test:app` ganz grün 174 ✔ (87 Prüfungen, „21701 in 1399 Multicall3-Anfragen, 576 einzeln“; neu:
+Häkchen aus, Karte ohne Zinsen nennt Steakhouse USDC mit APR, Dialog „Zinsen auf freies Geld erlauben?“, Papier-Box,
+`.portfolio-parked` mit echtem Geld und eigenen Anteilen = gemessene Anteile, `.yield-parked`; Screenshots
+`35b-zins-optimierer-vault`, `38c-zinsen-zustimmung`, `38f-portfolio-zinsen`), `npm run test:web` 12 ✔,
+`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert,
+Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
+
+**Offen:** Ergebnis der Farming-Analyse (siehe oben) einbauen, was sich lohnt. Die Bridge-Strecke des
+Portfolio-Traders und das Parken auf einer echten Chain sind weiter nur in Unit- und App-Test geprüft.
+
+**Umgebung:** Setup-Skript lief (`/opt/conan-tools`, `node_modules`, `local.properties`, e2e-Artefakte); Keystore aus
+dem Upload dieser Session im Scratchpad.
 
 ### 1.30.0 (released 18.12.2026 abends, Branch `claude/sleepy-hypatia-raj8qc`, versionCode 56)
 
@@ -411,9 +424,11 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-A. **Nach 1.30.0 (nur der Nutzer):** Portfolio-Trader: Schalter „Freies Geld verzinsen“ (alte Bots aus), Karte mit
-   „Freies Geld: … in …“ bzw. auf dem Papier, „Marktlage“, Analyse mit „Funding“; Übersicht mit dem Verlauf des
-   Gesamtguthabens (füllt sich erst mit der Zeit); Formular mit 37 Coins (XRP dabei, nicht vorgewählt).
+A. **Nach 1.30.1 (nur der Nutzer):** Portfolio-Trader: Zinsen nur nach „Zinsen erlauben …“ (Häkchen im Formular für
+   neue Bots aus), Karte mit Vault, Eingezahlt, Wert jetzt, APR, Zinsen bisher; Zins-Optimierer-Karte ebenso; Bots
+   teilen sich einen Vault, ohne einander Anteile wegzunehmen. Aus 1.30.0: „Marktlage“, Analyse mit „Funding“,
+   Übersicht mit dem Verlauf des Gesamtguthabens, Formular mit 37 Coins (XRP dabei, nicht vorgewählt).
+   Danach: Ergebnis der Farming-Analyse (weitere DEXe mit eigenem Reward-Token, APR je Range).
 
 B. **Nach 1.29.0 (nur der Nutzer):** Karte des Portfolio-Traders: „Neue Regel …“ im Verlauf, Anteile je Coin, „Analyse
    BTC“ aufklappen, Rückblick mit „Zusatz-Werkzeuge (entscheiden nicht mit)“. Bei Wunsch: RSI-Stimme nur für „Ruhig“
@@ -955,7 +970,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -988,7 +1003,8 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 `claude/laughing-lamport-dxvvam` hat 53 Commits, die nicht auf main sind: eine alte, mit main nicht verwandte
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
-f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0 und 1.30.0) ist auf main.
+f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0, 1.30.0 und der WIP-Commit 673b18d) ist
+ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

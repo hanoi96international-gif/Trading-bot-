@@ -75,6 +75,8 @@ interface World {
   /** Vaults of the finder, and the one vault of the world (USDC, shares 1:1 when put in). */
   finderVaults: unknown[];
   vault: { shares: bigint; assets: bigint };
+  /** Withdrawals asked for: everything or a part, and the caller's own shares. */
+  withdrawals: { all: boolean; own?: bigint }[];
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -110,6 +112,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     bridged: [],
     finderVaults: [],
     vault: { shares: 0n, assets: 0n },
+    withdrawals: [],
   } as unknown as World;
   const engine = {
     address: WALLET,
@@ -216,27 +219,32 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       },
       deposit: async (plan: { amount: bigint }) => {
         world.balances.set(USDC.toLowerCase(), world.balances.get(USDC.toLowerCase())! - plan.amount);
-        world.vault.shares += plan.amount;
+        // shares at the vault's price now (1:1 while it is empty)
+        const shares = world.vault.shares > 0n ? (plan.amount * world.vault.shares) / world.vault.assets : plan.amount;
+        world.vault.shares += shares;
         world.vault.assets += plan.amount;
-        return { hashes: [`0x${'4'.repeat(64)}`], hash: `0x${'4'.repeat(64)}`, shares: plan.amount };
+        return { hashes: [`0x${'4'.repeat(64)}`], hash: `0x${'4'.repeat(64)}`, shares };
       },
-      planWithdraw: async (info: VaultInfo, all: boolean, amountText: string) => ({
-        info,
-        shares: all ? world.vault.shares : undefined,
-        assets: all ? world.vault.assets : parseUnits(amountText, 6),
-        unwrap: false,
-        lines: ['Aus dem Vault'],
-        warnings: [],
-      }),
+      // like the vault trader: "all" is all of the caller's own shares (ownShares), never more than the wallet holds
+      planWithdraw: async (info: VaultInfo, all: boolean, amountText: string, _unwrap: boolean, ownShares?: bigint) => {
+        const mine = ownShares !== undefined && ownShares < world.vault.shares ? ownShares : world.vault.shares;
+        world.withdrawals.push({ all, own: ownShares });
+        return {
+          info,
+          shares: all ? mine : undefined,
+          assets: all ? (world.vault.shares > 0n ? (world.vault.assets * mine) / world.vault.shares : 0n) : parseUnits(amountText, 6),
+          unwrap: false,
+          lines: ['Aus dem Vault'],
+          warnings: [],
+        };
+      },
       withdraw: async (plan: { shares?: bigint; assets: bigint }) => {
-        const received = plan.assets;
-        if (plan.shares !== undefined) world.vault = { shares: 0n, assets: 0n };
-        else {
-          world.vault.shares -= (world.vault.shares * received) / world.vault.assets;
-          world.vault.assets -= received;
-        }
+        const burned = plan.shares ?? (world.vault.shares * plan.assets) / world.vault.assets;
+        const received = plan.shares !== undefined ? (world.vault.assets * burned) / world.vault.shares : plan.assets;
+        world.vault.shares -= burned;
+        world.vault.assets -= received;
         world.balances.set(USDC.toLowerCase(), world.balances.get(USDC.toLowerCase())! + received);
-        return { hashes: [`0x${'5'.repeat(64)}`], hash: `0x${'5'.repeat(64)}`, received };
+        return { hashes: [`0x${'5'.repeat(64)}`], hash: `0x${'5'.repeat(64)}`, received, burned };
       },
     } as unknown as BotRunnerHooks['vaults'],
     vaultBook: { add: () => undefined } as unknown as BotRunnerHooks['vaultBook'],
@@ -1187,6 +1195,175 @@ test('bot runner: the portfolio trader takes its money out of the vault when par
   assert.ok(Math.abs(earned.portfolio!.interestUsd! - 50) < 0.01, `${earned.portfolio!.interestUsd}`);
   assert.ok(Math.abs(earned.capitalUsd! - 1050) < 0.01);
   assert.equal(paper.vault.assets, 0n);
+});
+
+const STEAK_VAULT = {
+  id: 'vault-steak',
+  name: 'Steak USDC',
+  protocol: 'Morpho',
+  project: 'morpho-blue',
+  chainId: '8453',
+  asset: USDC,
+  assetSymbol: 'USDC',
+  group: 'stable',
+  tvlUsd: 20_000_000,
+  apy: 5,
+  apyBase: 5,
+  apyMean30d: 5,
+  days: 300,
+  deposit: true,
+};
+
+function yieldOptimizer(patch: Record<string, unknown> = {}): BotSettings {
+  return {
+    id: 'bot-yield-1',
+    kind: 'yield',
+    enabled: true,
+    mode: 'auto',
+    chainId: '8453',
+    token: USDC,
+    keep: '0',
+    minAdvantage: 1,
+    minTvlUsd: 1_000_000,
+    withRewards: false,
+    maxTradeUsd: 5000,
+    maxDayUsd: 10000,
+    slippagePercent: 0.5,
+    createdAt: START,
+    ...patch,
+  } as BotSettings;
+}
+
+test('bot runner: the portfolio trader and the yield optimizer share a vault, each counts and takes out only its own shares', async () => {
+  const world = makeWorld([portfolioBot({ parkCash: true }), yieldOptimizer()]);
+  world.finderVaults = [STEAK_VAULT];
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  // the user's own deposit of 200 USDC lies in the same vault already
+  world.vault = { shares: parseUnits('200', 6), assets: parseUnits('200', 6) };
+  await world.runner.run();
+  // the portfolio trader parks its 500, the optimizer the other 500 of the wallet
+  assert.equal(world.vault.assets, parseUnits('1200', 6));
+  const cash = world.runner.state('bot-portfolio-1').portfolio!.cash!;
+  assert.equal(cash.shares, parseUnits('500', 6).toString());
+  assert.equal(world.runner.state('bot-yield-1').vault?.shares, parseUnits('500', 6).toString());
+  // the vault earns 1 % on everything: each bot counts the interest of its own shares only
+  world.vault.assets = parseUnits('1212', 6);
+  world.runner.state('bot-portfolio-1').retryAt = undefined;
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-portfolio-1').portfolio!.cash!.valueUsd, 505);
+  // switched off: the portfolio trader takes out its 500 shares (505 USDC), the others stay in the vault
+  world.runner.setParkCash('bot-portfolio-1', false);
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-portfolio-1').portfolio!.cash, undefined);
+  assert.equal(world.withdrawals.at(-1)?.own, parseUnits('500', 6));
+  assert.equal(world.vault.shares, parseUnits('700', 6));
+  assert.equal(world.vault.assets, parseUnits('707', 6));
+  assert.ok(Math.abs(world.runner.state('bot-portfolio-1').portfolio!.interestUsd! - 5) < 1e-9);
+  // the optimizer still has its own 500 shares, and does not park the portfolio trader's 505 USDC now in the wallet
+  assert.equal(world.runner.state('bot-yield-1').vault?.shares, parseUnits('500', 6).toString());
+  assert.equal(world.balances.get(USDC.toLowerCase()), parseUnits('505', 6));
+});
+
+test('bot runner: a vault book of 1.30.0 without shares counts what it put in; the user\'s deposit stays in the vault', async () => {
+  const world = makeWorld([portfolioBot({ parkCash: true })]);
+  world.finderVaults = [STEAK_VAULT];
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  const book = world.runner.state('bot-portfolio-1').portfolio!;
+  assert.equal(book.cash?.inUsd, 500);
+  // a book of 1.30.0: no shares; the user put 300 USDC into the same vault by hand, the vault price is 1.02 now
+  book.cash!.shares = undefined;
+  world.vault = { shares: parseUnits('800', 6), assets: parseUnits('816', 6) };
+  world.runner.state('bot-portfolio-1').retryAt = undefined;
+  await world.runner.run();
+  const known = world.runner.state('bot-portfolio-1').portfolio!.cash!;
+  // 500 $ put in at the price now: 490.19… shares, worth 500 $ (the interest before is not known)
+  assert.equal(known.shares, ((parseUnits('500', 6) * parseUnits('800', 6)) / parseUnits('816', 6)).toString());
+  assert.equal(known.valueUsd, 500);
+  world.runner.setParkCash('bot-portfolio-1', false);
+  await world.runner.run();
+  assert.ok(world.vault.assets >= parseUnits('315.99', 6), `the user's deposit stays (${formatUnits(world.vault.assets, 6)})`);
+});
+
+test('bot runner: the free money of a portfolio trader is kept from a savings plan and the gas guard too', async () => {
+  // the portfolio trader buys nothing (ETH falls): 500 of the 1000 USDC are its free money
+  const plan = dca({ amount: '600', maxTradeUsd: 1000, maxDayUsd: 2000 });
+  const world = makeWorld([portfolioBot({ parkCash: false }), plan]);
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  assert.equal(world.sent.length, 0);
+  assert.match(world.runner.state('bot-dca-1').note ?? '', /Zu wenig USDC für den Kauf \(500 von 600\)/);
+  // without the portfolio trader the same plan buys
+  const alone = makeWorld([dca({ amount: '600', maxTradeUsd: 1000, maxDayUsd: 2000 })]);
+  await alone.runner.run();
+  assert.equal(alone.sent.length, 1);
+  // the gas guard: only 100 USDC beside the portfolio trader's 500, the top-up of 15 $ still works, 600 would not
+  const gas = makeWorld([portfolioBot({ parkCash: false }), { ...dca(), id: 'bot-gas-1', kind: 'gas', chains: ['8453'], minUsd: 5, targetUsd: 20, maxTradeUsd: 25, maxDayUsd: 60 } as BotSettings]);
+  gas.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  gas.balances.set(USDC.toLowerCase(), parseUnits('510', 6));
+  gas.balances.set('native', parseUnits('0.001', 18));
+  await gas.runner.run();
+  assert.equal(gas.sent.length, 0, 'the 10 USDC beside the free money are not enough for 17 $ of gas');
+  assert.match(gas.runner.state('bot-gas-1').note ?? '', /kein Stablecoin/);
+});
+
+test('bot runner: the yield optimizer books what it put in, the value and the rate; a switch carries the interest', async () => {
+  const world = makeWorld([yieldOptimizer()]);
+  world.finderVaults = [STEAK_VAULT];
+  await world.runner.run();
+  const parked = world.runner.state('bot-yield-1').vault!;
+  assert.equal(parked.inUsd, 1000);
+  assert.equal(parked.valueUsd, 1000);
+  assert.equal(parked.apy, 5);
+  // the vault earns 10 USDC: the next look sees the value
+  world.vault.assets += parseUnits('10', 6);
+  world.runner.state('bot-yield-1').nextAt = undefined;
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-yield-1').vault!.valueUsd, 1010);
+  assert.equal(world.runner.state('bot-yield-1').vault!.inUsd, 1000);
+  // a better vault for a day: the bot moves, the 10 $ of interest stay in its sum
+  world.finderVaults = [STEAK_VAULT, { ...STEAK_VAULT, id: 'vault-better', name: 'Better USDC', protocol: 'Euler', apy: 9, apyBase: 9, apyMean30d: 9 }];
+  world.runner.state('bot-yield-1').nextAt = undefined;
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-yield-1').vault!.id, 'vault-steak', 'waits a day first');
+  now += DAY + 60_000;
+  world.runner.state('bot-yield-1').nextAt = undefined;
+  await world.runner.run();
+  const moved = world.runner.state('bot-yield-1').vault!;
+  assert.equal(moved.id, 'vault-better');
+  assert.equal(moved.inUsd, 1010);
+  assert.equal(moved.valueUsd, 1010);
+  assert.equal(moved.apy, 9);
+  assert.equal(moved.earnedUsd, 10);
+
+  // a vault of an older app: no dollars put in known; the value counts as put in when more comes
+  const old = makeWorld([yieldOptimizer()]);
+  old.finderVaults = [STEAK_VAULT];
+  old.vault = { shares: parseUnits('400', 6), assets: parseUnits('404', 6) };
+  old.balances.set(USDC.toLowerCase(), parseUnits('100', 6));
+  old.runner.state('bot-yield-1').vault = { id: 'vault-steak', address: '0x00000000000000000000000000000000000057ea', name: 'Steak USDC', protocol: 'Morpho' };
+  await old.runner.run();
+  const known = old.runner.state('bot-yield-1').vault!;
+  // its 400 shares (the whole wallet's before 1.30.1) and those of the 100 USDC it put in now
+  assert.equal(known.shares, (parseUnits('400', 6) + (parseUnits('100', 6) * parseUnits('400', 6)) / parseUnits('404', 6)).toString());
+  assert.equal(known.inUsd, 504);
+  assert.equal(known.valueUsd, 504);
+  assert.equal(known.earnedUsd, undefined);
+});
+
+test('bot runner: interest on free money is switched on and off by the user; the note says so', async () => {
+  const world = makeWorld([portfolioBot()]);
+  world.finderVaults = [STEAK_VAULT];
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  // off by default: nothing goes into the vault
+  assert.equal(world.vault.assets, 0n);
+  world.runner.setParkCash('bot-portfolio-1', true);
+  assert.equal((world.settings.bots![0] as PortfolioBot).parkCash, true);
+  assert.ok(world.runner.state('bot-portfolio-1').history.some((entry) => /Zinsen auf freies Geld erlaubt/.test(entry.text)));
+  await world.runner.run();
+  assert.equal(world.vault.assets, parseUnits('500', 6));
+  assert.throws(() => world.runner.setParkCash('bot-missing', true), /gibt es nicht mehr/);
 });
 
 test('bot runner: the portfolio trader buys with real money, keeps it from other bots and stops everything at the kill switch', async () => {

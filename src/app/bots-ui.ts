@@ -14,6 +14,7 @@ import {
   type BotSettings,
   type BotState,
   type BotToken,
+  type YieldBot,
   DEFAULT_LIMITS,
   NATIVE,
   ORDER_TYPE_NAMES,
@@ -46,7 +47,7 @@ import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
-import { portfolioBlock } from './portfolio-ui.ts';
+import { parkedBox, portfolioBlock } from './portfolio-ui.ts';
 import { traderBlock } from './trader-ui.ts';
 import { DEFAULT_SLIPPAGE } from './trader.ts';
 import type { WalletHome, WalletToken } from './wallet-home.ts';
@@ -370,6 +371,7 @@ export class BotsView {
       error,
       bot.kind === 'trader' ? traderBlock(bot, state, runner.learner(bot.id), this.hooks) : null,
       bot.kind === 'portfolio' ? portfolioBlock(bot, state, this.hooks) : null,
+      bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
       h(
         'div',
         { class: 'bots-explain' },
@@ -462,6 +464,26 @@ export class BotsView {
     );
   }
 
+  /** The yield optimizer's vault: where, how much went in, what it is worth, at which rate. */
+  private yieldParked(bot: YieldBot, state: BotState): HTMLElement {
+    const vault = state.vault!;
+    const finder = this.hooks.runner.finderVault(vault.id);
+    const value = vault.valueUsd ?? 0;
+    return parkedBox(
+      {
+        name: vault.name,
+        protocol: vault.protocol,
+        chainId: bot.chainId,
+        inUsd: vault.inUsd,
+        valueUsd: value,
+        apy: vault.apy ?? (finder ? (bot.withRewards ? finder.apy : (finder.apyBase ?? finder.apy)) : 0),
+        earnedUsd: vault.inUsd !== undefined ? (vault.earnedUsd ?? 0) + value - vault.inUsd : vault.earnedUsd,
+        tvlUsd: finder?.tvlUsd,
+      },
+      'yield-parked',
+    );
+  }
+
   /** What the bot did so far, by its kind. */
   private botFacts(bot: BotSettings, state: BotState): HTMLElement | null {
     const facts: string[] = [];
@@ -475,7 +497,8 @@ export class BotsView {
         }
         break;
       case 'yield':
-        if (state.vault) facts.push(`Geparkt in ${state.vault.name} (${state.vault.protocol})`);
+        // the vault with its numbers stands above (yieldParked)
+        if (state.vault && state.vault.valueUsd === undefined) facts.push(`Geparkt in ${state.vault.name} (${state.vault.protocol})`);
         break;
       case 'harvest':
         if (state.toSwap?.length) facts.push(`Noch zu tauschen: ${state.toSwap.map((reward) => reward.symbol).join(', ')}`);

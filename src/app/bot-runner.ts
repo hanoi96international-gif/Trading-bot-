@@ -1062,6 +1062,12 @@ export class BotRunner {
     }
     const idleUsd = toNumber(idle, meta.decimals) * price;
     const parkedUsd = parked ? toNumber(sharesWorth(own, parked), meta.decimals) * price : 0;
+    if (state.vault) {
+      // the card shows what lies where at which rate
+      state.vault.valueUsd = round2(parkedUsd);
+      const current = this.vaultChoices(bot, state).find((choice) => choice.id === state.vault!.id);
+      if (current) state.vault.apy = round2(current.apy);
+    }
     const moveGasUsd = (await this.gasUsd(chainId, MOVE_GAS)) ?? 0;
     for (let attempt = 0; attempt < 3; attempt++) {
       const choices = this.vaultChoices(bot, state);
@@ -1104,7 +1110,7 @@ export class BotRunner {
           limited: true,
           run: async (progress) => {
             const result = await this.hooks.vaults.deposit(plan, progress);
-            this.rememberVault(bot, state, target, info, result.shares);
+            this.rememberVault(bot, state, target, info, result.shares, usdValue);
             const text = `${formatAmount(amount, meta.decimals)} ${meta.symbol} in ${target.name} geparkt (${target.protocol}, ${percentText(target.apy)})`;
             this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.yield} · ${target.protocol}`, hash: result.hash, status: 'ok' });
             return { text, usd: usdValue, hash: result.hash };
@@ -1128,6 +1134,9 @@ export class BotRunner {
           const withdrawn = await this.hooks.vaults.withdraw(out, progress);
           // what the vault did not give back (lent out) stays its own; the user sees it under "Meine Vaults"
           if (withdrawn.burned < own) this.log(bot, 'info', `${fromName} gab nicht alles frei: ${formatAmount(own - withdrawn.burned, from.decimals)} Anteile bleiben dort (siehe „Meine Vaults“).`);
+          // the interest of the old vault (known since 1.30.1) stays in the bot's sum
+          const old = state.vault;
+          const earned = (old?.earnedUsd ?? 0) + (old?.inUsd !== undefined && withdrawn.burned >= own ? toNumber(withdrawn.received, meta.decimals) * price - old.inUsd : 0);
           state.vault = undefined;
           this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: `${formatAmount(withdrawn.received, meta.decimals)} ${meta.symbol} aus ${fromName} abgehoben`, detail: BOT_KIND_NAMES.yield, hash: withdrawn.hash, status: 'ok' });
           this.reserve = undefined;
@@ -1136,7 +1145,8 @@ export class BotRunner {
           const amount = available > keep ? available - keep : 0n;
           const plan = await this.hooks.vaults.planDeposit(fresh, formatUnits(amount, meta.decimals));
           const result = await this.hooks.vaults.deposit(plan, progress);
-          this.rememberVault(bot, state, target, fresh, result.shares);
+          this.rememberVault(bot, state, target, fresh, result.shares, toNumber(amount, meta.decimals) * price);
+          state.vault!.earnedUsd = round2(earned);
           const text = `${formatAmount(amount, meta.decimals)} ${meta.symbol} von ${fromName} nach ${target.name} gewechselt (${percentText(target.apy)})`;
           this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.yield} · ${target.protocol}`, hash: result.hash, status: 'ok' });
           return { text, usd: usdValue, hash: result.hash };
@@ -1172,11 +1182,22 @@ export class BotRunner {
     return this.hooks.vaults.inspect(chainId, address, token);
   }
 
-  private rememberVault(bot: YieldBot, state: BotState, target: VaultChoice & { vault: FinderVault }, info: VaultInfo, added: bigint): void {
-    // more into the same vault adds to its own shares
+  private rememberVault(bot: YieldBot, state: BotState, target: VaultChoice & { vault: FinderVault }, info: VaultInfo, added: bigint, usd: number): void {
+    // more into the same vault adds to its own shares and to what it put in
     const same = state.vault && state.vault.address.toLowerCase() === info.address.toLowerCase() ? state.vault : undefined;
     const before = same ? (same.shares !== undefined ? BigInt(same.shares) : this.yieldShares(bot, same, info)) : 0n;
-    state.vault = { id: target.id, address: info.address, name: target.name, protocol: target.protocol, shares: (before + added).toString() };
+    state.vault = {
+      id: target.id,
+      address: info.address,
+      name: target.name,
+      protocol: target.protocol,
+      shares: (before + added).toString(),
+      // a vault of an older app knows nothing of what went in: then only from now on (its value counts as put in)
+      inUsd: round2((same ? (same.inUsd ?? same.valueUsd ?? 0) : 0) + usd),
+      valueUsd: round2((same?.valueUsd ?? 0) + usd),
+      apy: round2(target.apy),
+      earnedUsd: same?.earnedUsd,
+    };
     state.betterId = undefined;
     state.betterSince = undefined;
     // "Meine Vaults" shows it with its value
@@ -1418,10 +1439,18 @@ export class BotRunner {
     this.touch();
   }
 
-  /**
-   * Assigns the learning trader a budget (again): its capital is this from now on, also while a trade is open (the
-   * trade's cost counts in it). The results so far stay in its history.
-   */
+  /** The vault of the finder with this id (DefiLlama's), for the cards: its TVL and rate. */
+  finderVault(id: string): FinderVault | undefined {
+    return this.hooks.finder().vaults.find((vault) => vault.id === id);
+  }
+
+  /** The vaults a portfolio trader could park its free money in now, the best first (rate without reward tokens). */
+  cashChoices(id: string): (FinderVault & { counted: number })[] {
+    const bot = this.find(id);
+    if (!bot || bot.kind !== 'portfolio') return [];
+    return this.cashVaults(bot, this.state(id));
+  }
+
   /**
    * The portfolio trader's interest on free money, on or off (the user agrees on its card or in its form). Off: at
    * its next look the bot takes its own money out of the vault.
@@ -1444,6 +1473,10 @@ export class BotRunner {
     this.touch();
   }
 
+  /**
+   * Assigns the learning trader a budget (again): its capital is this from now on, also while a trade is open (the
+   * trade's cost counts in it). The results so far stay in its history.
+   */
   setBudget(id: string, usd: number): void {
     const bot = this.find(id);
     if (!bot || (bot.kind !== 'trader' && bot.kind !== 'portfolio')) throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
