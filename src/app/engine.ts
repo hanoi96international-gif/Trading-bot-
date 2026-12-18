@@ -5,10 +5,11 @@ import { Contract, type JsonRpcApiProvider, Wallet, ZeroAddress, formatEther, ge
 import { ERC20_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, dexInfo, isDexId } from '../dexes.ts';
-import { Chain, SendLock, describeError } from '../chain.ts';
+import { type BigBlockSwitch, Chain, SendLock, describeError } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { type Config, ConfigError } from '../config.ts';
 import { isInRange } from '../math.ts';
+import { type CoreRequest, HyperBigBlocks } from '../hypercore-blocks.ts';
 import { MULTICALL3 } from '../multicall.ts';
 import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
@@ -210,6 +211,8 @@ const ENDED_KEY = 'beendet';
 const MAX_ENDED = 100;
 /** Positions removed from the app by hand (per wallet): the search for the wallet's positions leaves them out. */
 const REMOVED_KEY = 'entfernt';
+/** Storage key prefix: the app moved the wallet to a chain's big blocks and moves it back. */
+const BIG_BLOCKS_KEY = 'grosseBloecke';
 const MAX_REMOVED = 300;
 
 interface RemovedPosition {
@@ -258,6 +261,8 @@ export interface EngineOptions {
   onChange?: () => void;
   /** An exit, decrease or claim paid out tokens the user wants in another token (zap out): the app swaps them. */
   onPayout?: (payout: PositionPayout) => void;
+  /** HTTP to HyperCore (platform.request): lets the app move the wallet to HyperEVM's big blocks when needed. */
+  coreRequest?: CoreRequest;
 }
 
 /** What a position paid out for the swap into another token, with where it comes from. */
@@ -280,6 +285,8 @@ export class Engine {
   private readonly signer: Wallet;
   private ended: EndedPosition[];
   private removed: RemovedPosition[];
+  /** Per chain with big blocks (HyperEVM): moves the wallet there for a transaction that needs them. */
+  private readonly bigBlockSwitches = new Map<string, HyperBigBlocks>();
 
   constructor(
     privateKey: string,
@@ -334,6 +341,10 @@ export class Engine {
         if (!this.slots.has(slot.settings.id)) continue; // removed meanwhile
         await this.check(slot);
       }
+    }
+    // back to HyperEVM's small blocks where the app moved the wallet for a transaction that is mined by now
+    for (const [chainId, blocks] of this.bigBlockSwitches) {
+      if (blocks.movedByApp) await blocks.release(this.connections.get(chainId)?.provider);
     }
     this.lastCycleAt = Date.now();
     this.lastReadAt = this.lastCycleAt;
@@ -524,6 +535,44 @@ export class Engine {
   forgetRemoved(): void {
     this.removed = [];
     this.opts.platform.storage.remove(this.removedKey());
+    for (const chainId of this.bigBlockSwitches.keys()) this.opts.platform.storage.remove(this.bigBlocksKey(chainId));
+  }
+
+  private bigBlocksKey(chainId: string): string {
+    return `${BIG_BLOCKS_KEY}:${chainId}:${this.address.toLowerCase()}`;
+  }
+
+  /**
+   * What moves the wallet to the chain's big blocks for a transaction too large for a small one (HyperEVM); undefined
+   * on chains without big blocks and in an app that cannot reach HyperCore. Shared by the bots and the browser.
+   */
+  bigBlockSwitch(chainId: string): BigBlockSwitch | undefined {
+    const request = this.opts.coreRequest;
+    if (!request || chainInfo(chainId)?.bigBlockGasLimit === undefined) return undefined;
+    let blocks = this.bigBlockSwitches.get(chainId);
+    if (!blocks) {
+      const storage = this.opts.platform.storage;
+      const key = this.bigBlocksKey(chainId);
+      blocks = new HyperBigBlocks({
+        chainId,
+        address: this.address,
+        signer: this.signer,
+        lock: this.connection(chainId).lock,
+        request,
+        log: (level, message) => {
+          this.appLog(level === 'warn' ? 'warnung' : level === 'notify' ? 'meldung' : 'info', message);
+          if (level === 'notify') this.opts.platform.notify(`HyperCore · ${chainLabel(chainId)}`, message);
+        },
+        memory: { get: () => storage.get(key) === '1', set: (on) => (on ? storage.set(key, '1') : storage.remove(key)) },
+      });
+      this.bigBlockSwitches.set(chainId, blocks);
+    }
+    return blocks;
+  }
+
+  /** The user switched HyperEVM's blocks by hand: the app does not switch them back. */
+  bigBlocksSetByHand(chainId: string): void {
+    this.opts.platform.storage.remove(this.bigBlocksKey(chainId));
   }
 
   private removedKey(): string {
@@ -1267,6 +1316,7 @@ export class Engine {
     const provider = conn.provider!;
     const out = this.notifier(slot);
     const chain = new Chain(provider, this.signer.connect(provider), conn.chainId, out.log, this.opts.receiptPollMs, conn.lock);
+    chain.bigBlocks = this.bigBlockSwitch(conn.id);
     const storage = this.opts.platform.storage;
     const key = stateKey(slot.settings.id);
     const store = new StateStore({ read: () => storage.get(key), write: (text) => storage.set(key, text) });

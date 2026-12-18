@@ -329,6 +329,7 @@ export class HyperCoreView {
       ? [
           'Ein großer Block von HyperEVM fasst 30 Mio. Gas statt 3 Mio. Das braucht eine Position, deren Abziehen mehr Gas kostet, als ein kleiner Block fasst (ältere Ramses-Positionen).',
           'Danach wartet jede Transaktion der Wallet auf HyperEVM auf den nächsten großen Block, etwa eine Minute. Wieder ausschalten geht hier.',
+          'Von Hand ist das selten nötig: Braucht eine Transaktion des Bots oder einer Seite im Browser der App mehr als 3 Mio. Gas, schaltet die App selbst für diese eine Transaktion um und danach zurück.',
           'HyperCore schaltet nur für eine Wallet mit Guthaben auf HyperCore um (ramses.xyz nennt mindestens 0,1 HYPE).',
         ]
       : ['Die Transaktionen der Wallet auf HyperEVM gehen wieder in die kleinen Blöcke: ein Block je Sekunde, höchstens 3 Mio. Gas je Transaktion.'];
@@ -351,6 +352,7 @@ export class HyperCoreView {
     const signature = await signL1Action(this.signer(), action, nonce);
     await this.exchange(exchangeBody(action, nonce, signature));
     forgetBigBlocks(HYPEREVM_ID, engine.address);
+    engine.bigBlocksSetByHand(HYPEREVM_ID);
     this.bigBlocks = on;
     this.hooks.log.push('info', undefined, on ? 'HyperEVM: große Blöcke eingeschaltet.' : 'HyperEVM: große Blöcke ausgeschaltet.');
     this.hooks.toast(on ? 'Große Blöcke eingeschaltet.' : 'Große Blöcke ausgeschaltet.');

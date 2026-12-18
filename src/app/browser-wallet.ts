@@ -18,7 +18,7 @@ import {
   toUtf8String,
 } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI, PERMIT2_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
-import { TRANSFER_TOPIC, fitGasLimit, nextNonce, usesBigBlocks } from '../chain.ts';
+import { BlockGasError, TRANSFER_TOPIC, fitGasLimit, nextNonce, usesBigBlocks } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
@@ -392,10 +392,14 @@ export class BrowserWallet {
     if (given !== undefined && given !== null && BigInt(String(given)) > gasLimit) gasLimit = BigInt(String(given));
     // never above what a block holds (HyperEVM: 3 million, 30 million with big blocks), the node would refuse it
     const bigBlocks = await usesBigBlocks(provider, chainId, engine.address);
+    // larger than a small block of HyperEVM: the wallet moves to the big blocks for it (and back once it is mined)
+    let blockSwitch: ReturnType<Engine['bigBlockSwitch']>;
     try {
       gasLimit = fitGasLimit(chainId, estimate, gasLimit, bigBlocks);
     } catch (error) {
-      throw new WalletError(INTERNAL, error instanceof Error ? error.message : String(error));
+      blockSwitch = error instanceof BlockGasError && error.fitsBigBlock ? engine.bigBlockSwitch(chainId) : undefined;
+      if (!blockSwitch) throw new WalletError(INTERNAL, error instanceof Error ? error.message : String(error));
+      gasLimit = fitGasLimit(chainId, estimate, gasLimit, true);
     }
     const block = await provider.getBlock('latest');
     const baseFee = block?.baseFeePerGas ?? 0n;
@@ -413,6 +417,13 @@ export class BrowserWallet {
     const lines = [...described.lines];
     if (value > 0n) lines.push(`Betrag: ${formatAmount(value, 18)} ${gasSymbol}`);
     lines.push(`Netzwerk: ${chainLabel(chainId)}`, `An: ${to}`, `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`);
+    if (blockSwitch) {
+      lines.push(
+        `Große Blöcke: Die Transaktion braucht ${Number(estimate).toLocaleString('de-DE')} Gas, mehr als ein kleiner Block von ` +
+          `${chainLabel(chainId)} fasst. Die App schaltet die Wallet dafür auf große Blöcke (bis zu einer Minute warten) und danach ` +
+          'wieder zurück. Kennt HyperCore die Wallet noch nicht, sendet sie vorher 0,1 HYPE dorthin.',
+      );
+    }
     await this.ask({
       title: described.lines.length ? 'Transaktion senden?' : 'Unbekannte Transaktion senden?',
       lines,
@@ -420,6 +431,9 @@ export class BrowserWallet {
       action: 'Senden',
     });
 
+    if (blockSwitch && !(await blockSwitch.enable(estimate, provider))) {
+      throw new WalletError(INTERNAL, 'Große Blöcke ließen sich nicht einschalten, die Transaktion ist nicht gesendet (Grund im Protokoll).');
+    }
     const signer = engine.signerOn(provider);
     const lock = engine.sendLock(chainId);
     const hash = await lock.run(async () => {
@@ -446,7 +460,7 @@ export class BrowserWallet {
       return signedHash;
     });
     this.hooks.log(`Browser: Transaktion auf ${chainLabel(chainId)} gesendet (${described.lines[0] ?? 'Vertragsaufruf'}): ${hash}`);
-    void this.watch(chainId, hash, engine.address);
+    void this.watch(chainId, hash, engine.address).then(() => blockSwitch?.release(provider));
     return hash;
   }
 

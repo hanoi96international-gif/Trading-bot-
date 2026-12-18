@@ -157,6 +157,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       onChange: () => ui.update(),
       // what an exit, decrease or claim paid out: swapped into the token the user chose (zap out)
       onPayout: (payout) => ui.takePayout(payout),
+      // HyperEVM: the wallet moves to the big blocks for a transaction larger than a small block holds
+      coreRequest: platform.request ? (request, timeoutMs) => platform.request!(request, timeoutMs) : undefined,
     });
     // the app's bots (tab "Bots") run after each pass over the positions
     driver = new CycleDriver(engine, host, () => ui.runBots());

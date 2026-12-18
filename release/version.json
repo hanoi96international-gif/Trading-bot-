@@ -1,16 +1,12 @@
 {
-  "versionCode": 52,
-  "versionName": "1.27.0",
-  "apk": "aero-bot-1.27.0.apk",
-  "size": 2659227,
-  "sha256": "ece690684b52e71cc5585b1f23baa1b9f564cacc999335bef81877f9427874db",
+  "versionCode": 53,
+  "versionName": "1.28.0",
+  "apk": "aero-bot-1.28.0.apk",
+  "size": 2664059,
+  "sha256": "0cf153199e86c92f5e3734873070deb70188668c2965754ea9ac0b5e54b980e6",
   "minSdk": 26,
   "notes": [
-    "HYPE auf HyperCore in der Wallet (Token-Liste und Gesamtguthaben)",
-    "Bridge: HYPE zwischen HyperEVM und HyperCore in beide Richtungen",
-    "Swap: Tauschen auf HyperCore (Orderbuch, z. B. HYPE gegen USDC)",
-    "Große Blöcke von HyperEVM in der Wallet ein- und ausschalten",
-    "Mit großen Blöcken Gaslimit bis 30 Mio. (vorher fest 3 Mio.)",
-    "HYPE-Logo korrigiert"
+    "Große Blöcke von selbst: Braucht eine Transaktion auf HyperEVM mehr als 3 Mio. Gas (Rebalance, Auflösen, Verringern oder eine Seite im Browser), schaltet die App dafür auf große Blöcke und danach zurück",
+    "Kennt HyperCore die Wallet noch nicht, sendet die App vorher 0,1 HYPE dorthin (mit Benachrichtigung)"
   ]
 }

@@ -29,7 +29,40 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 morgens, released ist 1.27.0)
+## Stand und offene Punkte (18.12.2026 vormittags, released ist 1.28.0)
+
+### 1.28.0 (released 18.12.2026 vormittags, Branch `claude/optimistic-mayer-9eitxy`, versionCode 53)
+
+Auftrag: „Weiter mit Verbesserungen“ (nach 1.27.0). Umgesetzt: der offene Punkt „automatisch große Blöcke
+einschalten“, im Bot und im Browser der App.
+
+- **Live geprüft (nur lesen):** `eth_estimateGas` auf rpc.hyperliquid.xyz schätzt auch für eine Adresse auf kleinen
+  Blöcken bis 30 Mio. (Schleife 200.000 Runden: 5.295.052; darüber „gas required exceeds: 30000000“). Die App erkennt
+  also vor dem Senden, dass ein großer Block nötig ist. Info `userRole` auf HyperCore: „missing“ für unbekannte
+  Adressen, sonst „user“/„vault“ usw.
+- **`src/hypercore-blocks.ts`** (`HyperBigBlocks implements BigBlockSwitch`): `enable(needed, provider)` (schon große
+  Blöcke → nichts; `userRole` „missing“ → `CORE_SEED` 0,1 HYPE an `0x2222…2222`, nur mit 0,05 HYPE Rest, unter dem
+  `SendLock`, Meldung `notify`; dann `evmUserModify` true, warten bis `eth_usingBigBlocks` true, 45 s), `release()`
+  (nur wenn die App umgeschaltet hat und `pending` = `latest` Nonce; von Hand zurückgeschaltet → nur vergessen).
+  `memory` hält „von der App umgeschaltet“ über einen Neustart (Speicher `grosseBloecke:<chain>:<adresse>`).
+- **`chain.ts`:** `BlockGasError.bigBlockLimit`/`fitsBigBlock`, Interface `BigBlockSwitch`, `Chain.bigBlocks`;
+  `Chain.send` = `sendOnce`, bei `BlockGasError` mit `fitsBigBlock` → `enable` → `sendOnce` → `release` (auch nach
+  Revert; bei `PendingError` später). Klappt `enable` nicht, wirft `send` den `BlockGasError` wie bisher (Rebalancer
+  `withOrWithoutClaim` geht dann ohne Claim).
+- **Engine:** `EngineOptions.coreRequest` (main.ts: `platform.request`), `bigBlockSwitch(chainId)` (eins je Chain mit
+  `bigBlockGasLimit`), `createBot` setzt `chain.bigBlocks`, am Ende jedes `cycle()` `release`, `bigBlocksSetByHand`
+  (Schalter in der Wallet: die App schaltet dann nicht zurück), `forgetRemoved` löscht den Merker.
+- **Browser** (`browser-wallet.ts`): Schätzung über 3 Mio. → Zeile „Große Blöcke: …“ in der Bestätigung, nach
+  „Senden“ `enable`, nach der Quittung (`watch`) `release`. **Rechner-Bot** (`src/index.ts`): `HyperBigBlocks` mit
+  `fetch`, `release` nach jedem `tick` (Merker nur im Speicher).
+- **Tests:** `test/hypercore-blocks.test.ts` (8: hin und zurück mit Gaslimit 5,22 Mio., schon an, Konto fehlt → 0,1
+  HYPE, zu wenig HYPE, wartende Transaktion, RPC antwortet nicht, von Hand zurück, Neustart), App-Test: Seite im Browser sendet knapp
+  4 Mio. Gas auf HyperEVM (Schleife per `anvil_setCode` an `0x…0b10c5`), das gespielte HyperEVM lehnt mehr als 3 Mio.
+  auf kleinen Blöcken ab („exceeds block gas limit“), `evmUserModify` true, dann false; ganz grün, 172 ✔ (86 Prüfungen;
+  der HyperCore-Teil liest HyperEVM jetzt mit Tippen auf die Richtung neu, sonst Wettlauf mit anvils Startguthaben).
+  `npm test` 366, `tsc`, Build mit `-Xlint:all`: 0 Hinweise, signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit
+  echtem Geld; der Bot-Weg (Rebalance) nur in Unit-Tests, nicht an einer echten großen Position.
+
 
 ### 1.27.0 (released 18.12.2026 morgens, Branch `claude/optimistic-mayer-9eitxy`, versionCode 52)
 
@@ -160,9 +193,10 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-0000. **Nach 1.27.0 (nur der Nutzer):** In der Wallet HYPE auf HyperCore sehen; im Reiter Bridge die Karte
+0000. **Nach 1.27.0/1.28.0 (nur der Nutzer):** In der Wallet HYPE auf HyperCore sehen; im Reiter Bridge die Karte
    „HYPE zwischen HyperEVM und HyperCore“; die Wallet steht seit dem Auflösen auf großen Blöcken (jede Transaktion
-   auf HyperEVM wartet bis zu einer Minute): bei Bedarf in der Wallet „Große Blöcke ausschalten“.
+   auf HyperEVM wartet bis zu einer Minute): in der Wallet „Große Blöcke ausschalten“, ab 1.28.0 schaltet die App
+   für zu große Transaktionen selbst um.
 
 000. **Nach 1.26.1 (nur der Nutzer):** Portfolio-Trader am Handy im Testmodus anlegen (Rückblick, Papier-Käufe), dann
    mit kleinem Budget automatisch; die Bridge-Strecke (Relay) ist nur in Unit-Tests geprüft, der Kauf mit echtem Geld
@@ -691,7 +725,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-**1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken) ist das aktuelle Release; davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+**1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser) ist das aktuelle Release; davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

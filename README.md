@@ -169,7 +169,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.27.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.27.0.apk).
+   [Conan Money herunterladen (aero-bot-1.28.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.28.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1309,8 +1309,16 @@ Perps). Deine Adresse (0x…) gilt auf beiden; das Guthaben auf HyperCore sieht 
   einschalten“ bzw. „ausschalten“ (die Aktion `evmUserModify` auf HyperCore, von der App signiert). Dafür braucht die
   Wallet ein Konto mit Guthaben auf HyperCore (ramses.xyz nennt 0,1 HYPE). Solange große Blöcke an sind, wartet jede
   Transaktion der Wallet auf HyperEVM bis zu einer Minute, und die App erlaubt bis zu 30 Mio. Gas je Transaktion
-  (1.26.2 ließ nur 3 Mio. zu, auch mit großen Blöcken). Braucht eine Transaktion mehr als ein kleiner Block fasst,
-  nennt die Meldung den Schalter.
+  (1.26.2 ließ nur 3 Mio. zu, auch mit großen Blöcken).
+- **Große Blöcke von selbst (ab 1.28.0):** Braucht eine Transaktion auf HyperEVM mehr als ein kleiner Block fasst
+  (Rebalance, Auflösen oder Verringern einer Position, auch im Rechner-Bot, oder eine Seite im Browser der App),
+  schaltet die App die Wallet für diese eine Transaktion auf große Blöcke und danach wieder auf kleine. Der Schalter
+  von Hand ist dafür nicht mehr nötig. Kennt HyperCore die Wallet noch nicht, sendet die App vorher 0,1 HYPE von
+  HyperEVM nach HyperCore (mit Benachrichtigung; sie bleiben dein Guthaben dort, zurück über die Bridge-Karte), aber
+  nur, wenn danach noch 0,05 HYPE für Gas auf HyperEVM bleiben. Im Browser nennt die Bestätigung das vorher.
+  Zurückgeschaltet wird erst, wenn keine Transaktion der Wallet mehr auf einen großen Block wartet, sonst beim
+  nächsten Durchlauf; hast du die großen Blöcke selbst eingeschaltet, bleiben sie an. Klappt das Umschalten nicht,
+  geht die Position ohne das Abholen der Rewards (wie in 1.26.2), und die Meldung sagt, warum.
 - **Geprüft:** Die Signaturen sind gegen die Prüfwerte aus Hyperliquids SDK getestet und gegen Hyperliquids Server
   (mit einem leeren Wegwerf-Schlüssel: der Server erkannte bei Überweisung, Order und Block-Schalter genau dessen
   Adresse). Im App-Test spielt eine zweite lokale Chain HyperEVM, HyperCore prüft dort jede Signatur.
@@ -1815,7 +1823,13 @@ HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Ak
 `evmUserModify` als „L1-Aktion“ mit Domain „Exchange“ und Chain-Id 1337; Spot-Markt, Guthaben und Orderbuch lesen,
 `planCoreSwap`), Oberfläche in `src/app/hypercore-ui.ts` (`HyperCoreView`: Zeilen der Wallet, Bridge-Karte,
 Tausch-Karte, Schalter der Blöcke). Gaslimit auf HyperEVM: `fitGasLimit` und `usesBigBlocks` in `src/chain.ts`
-(`eth_usingBigBlocks`, zwei Minuten gemerkt). Im Verlauf hat HyperCore die Id 1337 (wie bei Relay).
+(`eth_usingBigBlocks`, zwei Minuten gemerkt). Im Verlauf hat HyperCore die Id 1337 (wie bei Relay). Ab 1.28.0
+schaltet `Chain.send` bei einem `BlockGasError`, der in einen großen Block passt, über `Chain.bigBlocks` um
+(`BigBlockSwitch` in `src/chain.ts`, umgesetzt von `HyperBigBlocks` in `src/hypercore-blocks.ts`: `userRole` auf
+HyperCore, bei „missing“ 0,1 HYPE an `0x2222…2222`, `evmUserModify`, warten auf `eth_usingBigBlocks`, nach der
+Quittung zurück). Die Engine hält eins je Chain mit großen Blöcken (`Engine.bigBlockSwitch`, gemerkt unter
+`grosseBloecke:<chain>:<adresse>`, zurückgeschaltet auch am Ende jedes Durchlaufs); der Browser der App
+(`browser-wallet.ts`) und der Rechner-Bot (`src/index.ts`) nutzen dasselbe.
 
 Lern-Trader (ab 1.25.0): `src/trading/` (Kerzen, Indikatoren, Bibliothek der Einstiege, Backtest, Statistik, Lernen
 und Level), ausgeführt von `src/app/bot-runner.ts` (`stepTrader`, `traderTrade`), Karte in `src/app/trader-ui.ts`.

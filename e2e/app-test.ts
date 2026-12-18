@@ -15,6 +15,7 @@ import {
   MaxUint256,
   Mnemonic,
   type Signer,
+  Transaction,
   Wallet,
   formatUnits,
   getAddress,
@@ -564,6 +565,13 @@ async function coreHype(): Promise<number> {
 async function hyperEvmPost(body: string): Promise<{ status: number; body: string }> {
   const one = async (request: { id?: unknown; method?: string; params?: unknown[] }) => {
     if (request.method === 'eth_usingBigBlocks') return { jsonrpc: '2.0', id: request.id, result: core.bigBlocks };
+    // like HyperEVM's nodes: more gas than a small block holds only from a wallet on the big blocks
+    if (request.method === 'eth_sendRawTransaction') {
+      const tx = Transaction.from(String(request.params?.[0]));
+      if (tx.gasLimit > 3_000_000n && !core.bigBlocks) {
+        return { jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'exceeds block gas limit' } };
+      }
+    }
     const response = await fetch(HYPER_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) });
     return response.json();
   };
@@ -705,6 +713,10 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         ...(hype > 0 ? [{ coin: 'HYPE', token: 150, total: hype.toFixed(8), hold: '0.0', entryNtl: '0.0' }] : []),
       ];
       return { status: 200, body: JSON.stringify({ balances }) };
+    }
+    if (info.type === 'userRole') {
+      assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: die eigene Rolle');
+      return { status: 200, body: JSON.stringify({ role: (await coreHype()) > 0 || core.usdc > 0 ? 'user' : 'missing' }) };
     }
     if (info.type === 'l2Book' && info.coin === '@107') return { status: 200, body: fixture('hypercore-book.json') };
     if (info.type === 'spotMetaAndAssetCtxs') return { status: 200, body: fixture('hl-spot.json') };
@@ -2419,7 +2431,12 @@ console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore,
   await page.locator('.swap-modes').getByRole('button', { name: 'Bridge' }).click();
   const card = page.locator('section.hypercore-bridge');
   await card.waitFor({ timeout: 30_000 });
-  await until('HYPE auf HyperEVM gelesen', async () => /HyperEVM\s+2 HYPE/.test(await card.innerText()), 60);
+  // the card reads HyperEVM again once its last reading is a minute old (an earlier one may have seen anvil's start
+  // balance); a tap on the direction draws it again
+  await until('HYPE auf HyperEVM gelesen', async () => {
+    await card.getByRole('button', { name: 'Nach HyperCore', exact: true }).click();
+    return /HyperEVM\s+2 HYPE/.test(await card.innerText());
+  }, 150);
   assert.match(await card.innerText(), /HyperCore\s+0 HYPE/);
   await card.getByLabel('HYPE-Betrag').fill('1,5');
   await card.getByRole('button', { name: 'Nach HyperCore übertragen' }).click();
@@ -2493,6 +2510,47 @@ console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore,
   await page.locator('.dialog').getByRole('button', { name: 'Ausschalten' }).click();
   await until('kleine Blöcke', async () => !core.bigBlocks, 60);
   ok('Große Blöcke von HyperEVM: ein- und ausgeschaltet (evmUserModify, von der Wallet signiert)');
+
+  // a page in the app's browser sends a transaction of about 4 million gas: more than a small block holds, so the
+  // app moves the wallet to the big blocks for it and back once it is mined
+  // aero.xyz's page of the test is closed by now: its requests go straight into the app's wallet channel
+  const eth = async <T>(method: string, params: unknown[] = []): Promise<T> => {
+    const answer = await page.evaluate(
+      ([m, p]: readonly [string, unknown[]]) =>
+        new Promise<string>((resolve) => {
+          const w = window as any;
+          w.__walletIntercept = (_id: number, a: string) => {
+            w.__walletIntercept = undefined;
+            resolve(a);
+          };
+          w.aeroApp.walletRequest(4242, 'https://aero.xyz', JSON.stringify({ id: 1, method: m, params: p }));
+        }),
+      [method, params] as const,
+    );
+    const parsed = JSON.parse(answer) as { result?: T; error?: { message: string } };
+    if (parsed.error) throw new Error(parsed.error.message);
+    return parsed.result as T;
+  };
+  const BURNER = '0x00000000000000000000000000000000000b10c5';
+  await hyperProvider.send('anvil_setCode', [BURNER, '0x620249f05b600190038060045700']); // a loop of 150,000 rounds
+  await eth('wallet_switchEthereumChain', [{ chainId: '0x3e7' }]);
+  const switchesBefore = core.actions.filter((entry) => entry.type === 'evmUserModify').length;
+  const bigHash = await eth<string>('eth_sendTransaction', [{ from: bot.address, to: BURNER, data: '0x01' }]);
+  const bigConfirm = (await page.evaluate(() => (window as any).__confirms)).at(-1);
+  assert.ok(
+    bigConfirm.lines.some((line: string) => /^Große Blöcke: Die Transaktion braucht \d\.\d{3}\.\d{3} Gas, mehr als ein kleiner Block von HyperEVM fasst/.test(line)),
+    'die Bestätigung nennt die großen Blöcke',
+  );
+  const bigReceipt = await hyperProvider.waitForTransaction(bigHash, 1, 60_000);
+  assert.equal(bigReceipt?.status, 1);
+  assert.ok((await hyperProvider.getTransaction(bigHash))!.gasLimit > 3_000_000n, 'mehr Gas als ein kleiner Block fasst');
+  await until('zurück auf kleine Blöcke', async () => !core.bigBlocks, 60);
+  assert.deepEqual(
+    core.actions.filter((entry) => entry.type === 'evmUserModify').slice(switchesBefore).map((entry) => entry.action.usingBigBlocks),
+    [true, false],
+  );
+  await eth('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
+  ok('Browser: eine Seite sendet knapp 4 Mio. Gas auf HyperEVM, die App schaltet dafür auf große Blöcke und danach zurück');
 }
 
 // ================================================================== vaults

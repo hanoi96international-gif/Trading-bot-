@@ -150,6 +150,9 @@ export class Chain {
     readonly sendLock = new SendLock(),
   ) {}
 
+  /** HyperEVM: moves the wallet to the big blocks for a transaction that needs them (see send). */
+  bigBlocks?: BigBlockSwitch;
+
   get chainName(): string {
     return chainLabel(this.chainId);
   }
@@ -178,7 +181,30 @@ export class Chain {
     }
   }
 
+  /**
+   * Sends and waits for the receipt. A transaction larger than a small block of HyperEVM goes into a big block: with
+   * `bigBlocks` the wallet moves there for it and back once it is mined.
+   */
   async send(request: TransactionRequest, options: SendOptions): Promise<TransactionReceipt> {
+    try {
+      return await this.sendOnce(request, options);
+    } catch (error) {
+      if (!(error instanceof BlockGasError) || !error.fitsBigBlock || !this.bigBlocks) throw error;
+      if (!(await this.bigBlocks.enable(error.needed, this.provider))) throw error;
+    }
+    let receipt: TransactionReceipt;
+    try {
+      receipt = await this.sendOnce(request, options);
+    } catch (error) {
+      // mined but reverted: back to the small blocks; pending: later, once it is mined (release checks)
+      if (error instanceof RevertedError) await this.bigBlocks.release(this.provider);
+      throw error;
+    }
+    await this.bigBlocks.release(this.provider);
+    return receipt;
+  }
+
+  private async sendOnce(request: TransactionRequest, options: SendOptions): Promise<TransactionReceipt> {
     const wallet = this.requireWallet();
     let nonce = 0;
     const hash = await this.sendLock.run(async () => {
@@ -432,6 +458,9 @@ export function describeError(error: unknown): string {
 
 /** The transaction needs more gas than one block of the chain holds: no node takes it (HyperEVM: 3 million). */
 export class BlockGasError extends Error {
+  /** Gas of the chain's big blocks, if it has bigger ones the wallet could move to (HyperEVM): 30 million. */
+  readonly bigBlockLimit?: bigint;
+
   constructor(
     readonly needed: bigint,
     readonly limit: bigint,
@@ -448,7 +477,21 @@ export class BlockGasError extends Error {
           : ''),
     );
     this.name = 'BlockGasError';
+    if (bigBlocks && BigInt(bigBlocks) > limit) this.bigBlockLimit = BigInt(bigBlocks);
   }
+
+  /** True if the transaction fits a big block of the chain. */
+  get fitsBigBlock(): boolean {
+    return this.bigBlockLimit !== undefined && this.needed <= this.bigBlockLimit;
+  }
+}
+
+/** Moves the wallet to a chain's big blocks for a transaction that does not fit a small one (HyperEVM). */
+export interface BigBlockSwitch {
+  /** Puts the wallet on the big blocks; false if that is not possible (the reason is logged). */
+  enable(needed: bigint, provider: JsonRpcApiProvider): Promise<boolean>;
+  /** Back to the small blocks if `enable` moved the wallet there, once none of its transactions is pending. */
+  release(provider?: JsonRpcApiProvider): Promise<void>;
 }
 
 /**

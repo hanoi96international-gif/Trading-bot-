@@ -1,13 +1,9 @@
 {
-  "versionCode": 52,
-  "versionName": "1.27.0-web",
-  "sw": "52-ae04a22c5426",
+  "versionCode": 53,
+  "versionName": "1.28.0-web",
+  "sw": "53-d5a56571a4a7",
   "notes": [
-    "HYPE auf HyperCore in der Wallet (Token-Liste und Gesamtguthaben)",
-    "Bridge: HYPE zwischen HyperEVM und HyperCore in beide Richtungen",
-    "Swap: Tauschen auf HyperCore (Orderbuch, z. B. HYPE gegen USDC)",
-    "Große Blöcke von HyperEVM in der Wallet ein- und ausschalten",
-    "Mit großen Blöcken Gaslimit bis 30 Mio. (vorher fest 3 Mio.)",
-    "HYPE-Logo korrigiert"
+    "Große Blöcke von selbst: Braucht eine Transaktion auf HyperEVM mehr als 3 Mio. Gas (Rebalance, Auflösen, Verringern oder eine Seite im Browser), schaltet die App dafür auf große Blöcke und danach zurück",
+    "Kennt HyperCore die Wallet noch nicht, sendet die App vorher 0,1 HYPE dorthin (mit Benachrichtigung)"
   ]
 }
