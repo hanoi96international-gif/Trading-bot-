@@ -91,10 +91,11 @@ geprüft.
 
 **Umgebung** (`env_013qUU7gmuiNfVY6Vp3pkHne`, „Trading-bot-“, laut `get_environment` ohne Setup-Skript): Werkzeuge von
 Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, Init-Skripte), `npm ci`,
-`android/local.properties`, `e2e/vorbereiten.sh` (zusammen etwa 5 min). Am Ende der Session wurde dem Nutzer ein
-Setup-Skript für genau diese Schritte zum Speichern vorgeschlagen (vorher in dieser Session ganz durchlaufen); in
-einer neuen Session mit `get_environment` (`has_setup_script`) prüfen, ob er zugestimmt hat. Keystore aus dem Upload
-dieser Session im Scratchpad.
+`android/local.properties`, `e2e/vorbereiten.sh` (zusammen etwa 5 min). **Seit dem Ende dieser Session hat die
+Umgebung ein Setup-Skript** (vom Nutzer bestätigt): dieselben Schritte, jeder Werkzeug-Schritt nur, wenn er fehlt,
+Fehler brechen den Start nicht ab (Meldung „… fehlgeschlagen“, Logs in `/opt/conan-tools/*.log`). In dieser Session
+ganz durchgelaufen (Werkzeuge in einen leeren Ordner, dann mit Checkout); in einer frischen Session noch unbestätigt:
+erst `ls /opt/conan-tools` prüfen. Keystore aus dem Upload dieser Session im Scratchpad.
 
 ### 1.31.0 (released 18.12.2026 nachts, Branch `claude/festive-ritchie-lr7bct`, versionCode 58): CAKE-Farm
 
