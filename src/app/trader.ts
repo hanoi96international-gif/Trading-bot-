@@ -7,7 +7,8 @@ import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters } from '../algebra-farming.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
+import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
+import { stakeData as chefStakeData } from '../masterchef.ts';
 import {
   applySlippage,
   depositMinimums,
@@ -806,7 +807,18 @@ export class Trader {
     const reserve = (GAS.mint + GAS.stake + GAS.swap + 3n * GAS.approve) * maxFee * 2n;
     const ethAvailable = ethFor !== undefined && native > reserve ? native - reserve : 0n;
     const adapter = isV3Style(dex) ? dexAdapter(dex) : undefined;
-    const gauge = adapter?.gauges ? await adapter.gaugeOf(found.pool, provider).catch(() => ZeroAddress) : ZeroAddress;
+    // PancakeSwap: the "gauge" is the chain's MasterChef while the pool's farm pays CAKE (not on a test chain's own
+    // contracts, which have no MasterChef)
+    const gauge = adapter?.masterChef
+      ? contracts.masterChef
+        ? await adapter
+            .gaugeOf(found.pool, provider)
+            .then((chef) => (chef !== ZeroAddress && getAddress(chef) === getAddress(contracts.masterChef!) ? chef : ZeroAddress))
+            .catch(() => ZeroAddress)
+        : ZeroAddress
+      : adapter?.gauges
+        ? await adapter.gaugeOf(found.pool, provider).catch(() => ZeroAddress)
+        : ZeroAddress;
     const { farm, feesToVoters } = farmingDex(dex) ? await this.farmOf(chainId, dex, found.pool) : { farm: undefined, feesToVoters: undefined };
     const sqrtPriceX96 = found.sqrtPriceX96;
     const sqrtP = sqrtPriceX96ToNumber(sqrtPriceX96);
@@ -1259,6 +1271,15 @@ export class Trader {
           // the position exists: the bot can farm it later (switch in the position card)
           progress(`Farmen hat nicht geklappt (${error instanceof Error ? error.message : String(error)}). Die Position ist angelegt, in die Farm geht sie später über die Positionskarte.`);
         }
+      } else if (plan.stake && info.gauge && masterChefDex(info.dex)) {
+        try {
+          // the NFT goes to the MasterChef, which farms it for this wallet (no approval needed)
+          progress('In die Farm bringen …');
+          await this.send(chainId, contracts.positionManager, chefStakeData(me, info.gauge, BigInt(tokenId)));
+          staked = true;
+        } catch (error) {
+          progress(`Farmen hat nicht geklappt (${error instanceof Error ? error.message : String(error)}). Die Position ist angelegt, in die Farm geht sie später über die Positionskarte.`);
+        }
       } else if (plan.stake && info.gauge) {
         try {
           progress('Im Gauge staken …');
@@ -1540,6 +1561,11 @@ export class Trader {
 /** What the new position earns: in the gauge or farm, or not staked. */
 function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): string {
   if (positionReward && !info.gauge && !info.farm) return `Verdient Handelsgebühren und ${positionReward}-Rewards (ohne Staken; der Bot holt sie beim Rebalance ab)`;
+  if (masterChefDex(info.dex)) {
+    const reward = dexInfo(info.dex).farming ?? 'CAKE';
+    if (stake) return `Danach in die Farm bringen: verdient ${reward}-Rewards und weiter Handelsgebühren (das NFT liegt dann im MasterChef)`;
+    return info.gauge ? 'Nicht in die Farm: verdient nur Handelsgebühren' : `Der Pool hat gerade keine ${reward}-Farm: verdient Handelsgebühren`;
+  }
   if (info.farm || farmingDex(info.dex)) {
     const reward = info.farm?.reward ?? dexInfo(info.dex).farming ?? 'Rewards';
     const without = info.feesToVoters

@@ -205,8 +205,8 @@ export interface PortfolioBot extends BotCommon {
   parkCash?: boolean;
   /**
    * Where its money lies in the wallet at the start: one stablecoin on one of its chains ("USDC auf Base", since
-   * 1.31.0). It keeps its free money there (and where it brought or got money itself: `PortfolioBook.spots`), buys
-   * and bridges only from it. Undefined: the stablecoins of its chains, the largest first (as before 1.31.0).
+   * 1.32.0). It keeps its free money there (and where it brought or got money itself: `PortfolioBook.spots`), buys
+   * and bridges only from it. Undefined: the stablecoins of its chains, the largest first (as before 1.32.0).
    */
   source?: PortfolioSource;
 }
@@ -360,7 +360,7 @@ export interface PortfolioBook {
   interestUsd?: number;
   /** Not before this time does the bot look again for a vault to park in (none fitted, or the gas was too dear). */
   parkLookAt?: number;
-  /** Why the free money is not parked now (for the card), since 1.31.0. */
+  /** Why the free money is not parked now (for the card), since 1.32.0. */
   parkNote?: { at: number; text: string };
   /**
    * Dollars of its free money in stablecoins other than its source: what it brought there over Relay or got for coins

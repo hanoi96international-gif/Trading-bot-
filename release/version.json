@@ -2,14 +2,12 @@
   "versionCode": 58,
   "versionName": "1.31.0",
   "apk": "aero-bot-1.31.0.apk",
-  "size": 2685147,
-  "sha256": "b96fa5580903f705369c837e2ecb731e90854745dfaee6ca589210e4107bf69b",
+  "size": 2684587,
+  "sha256": "458f03526385928672dbbce4feb18b6303b96ef438d1ae487bc867b52ad29618",
   "minSdk": 26,
   "notes": [
-    "Portfolio-Trader: „Geld aus“ – du wählst vorher, aus welchem Stablecoin sein Budget kommt (z. B. USDC auf Base); er kauft nur damit",
-    "Karte „Im Wallet für den Bot“: welcher Stablecoin auf welcher Chain für ihn zurückgelegt ist, was im Vault und was in Coins steckt, und was im Wallet fehlt",
-    "Wallet-Liste: unter jedem Token, wie viel davon die Bots für sich halten",
-    "Warnung, wenn das Budget für die Coins zu klein ist (unter 10 $ je Kauf kauft er nicht)",
-    "Freies Geld parken schon ab 10 $; die Karte sagt, warum gerade nicht geparkt wird"
+    "CAKE-Farm von PancakeSwap auf der BNB Chain: der Bot bringt Positionen in die Farm, rebalanced und macht Compound darin",
+    "Pool-Finder: die CAKE-Farmen mit APR je Range",
+    "In der Farm behält eine Position ihre Gebühren, die CAKE kommen dazu"
   ]
 }

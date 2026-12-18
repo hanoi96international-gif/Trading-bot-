@@ -687,6 +687,14 @@ function enrich(target: FinderPool, other: FinderPool): void {
   target.createdAt ??= other.createdAt;
   target.tickSpacing ??= other.tickSpacing;
   target.gauge ??= other.gauge;
+  // a pool read from the chain without its fees (PancakeSwap's CAKE farms): the fee APR of the other source
+  if (target.sources?.[0] === 'chain' && target.apyBase === undefined && other.apyBase !== undefined && Number.isFinite(other.apyBase)) {
+    target.apyBase = other.apyBase;
+    target.apy += other.apyBase;
+  }
+  if (target.gauge && target.gauge.feesUsdYear === undefined && target.gauge.farm === 'masterchef' && other.feesUsd1d !== undefined) {
+    target.gauge = { ...target.gauge, feesUsdYear: other.feesUsd1d * 365 };
+  }
   if (other.trending) target.trending = true;
   if (other.merkl) target.merkl = other.merkl;
 }

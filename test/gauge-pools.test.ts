@@ -472,3 +472,100 @@ test('up.: the reward rate of the gauge until the end of its period', async () =
   assert.equal(entry.gauge!.feesUsdYear, undefined);
   assert.equal(entry.gauge!.reward, 'UP');
 });
+
+test('PancakeSwap: the CAKE farms of the MasterChef, their rate while the period runs, fees kept in the farm', async () => {
+  const chefAbi = new Interface([
+    'function poolLength() view returns (uint256)',
+    'function poolInfo(uint256 pid) view returns (uint256 allocPoint, address v3Pool, address token0, address token1, uint24 fee, uint256 totalLiquidity, uint256 totalBoostLiquidity)',
+    'function getLatestPeriodInfo(address pool) view returns (uint256 cakePerSecond, uint256 endTime)',
+    'function lmPool() view returns (address)',
+    'function lmLiquidity() view returns (uint128)',
+  ]);
+  const CHEF = at(40);
+  const USDT = at(41);
+  const WBNB = at(42);
+  const CAKE = at(43);
+  const meta: Record<string, { symbol: string; decimals: number }> = {
+    [USDT]: { symbol: 'USDT', decimals: 18 },
+    [WBNB]: { symbol: 'WBNB', decimals: 18 },
+    [CAKE]: { symbol: 'Cake', decimals: 18 },
+  };
+  // pid 1: USDT/WBNB at 600 $ with 1 CAKE a second (×1e12), pid 2: no allocation points, pid 3: CAKE/USDT at 2 $,
+  // period over
+  const farms = [
+    { pool: at(50), lm: at(60), alloc: 100n, token0: USDT, token1: WBNB, fee: 500, spacing: 10, price: 1 / 600, b0: 600_000n * E18, b1: 1000n * E18, rate: 10n ** 30n, end: NOW + 3600, liquidity: 10n ** 22n, lmLiquidity: 9n * 10n ** 21n },
+    { pool: at(51), lm: at(61), alloc: 0n, token0: USDT, token1: WBNB, fee: 100, spacing: 1, price: 1 / 600, b0: 0n, b1: 0n, rate: 0n, end: 0, liquidity: 0n, lmLiquidity: 0n },
+    { pool: at(52), lm: at(62), alloc: 50n, token0: CAKE, token1: USDT, fee: 2500, spacing: 50, price: 2, b0: 100_000n * E18, b1: 200_000n * E18, rate: 10n ** 30n, end: NOW - 1, liquidity: 10n ** 22n, lmLiquidity: 5n * 10n ** 21n },
+  ];
+  const byPool = new Map(farms.map((farm) => [farm.pool, farm]));
+  const byLm = new Map(farms.map((farm) => [farm.lm, farm]));
+  let requests = 0;
+  const call: MulticallFn = async (data) => {
+    requests++;
+    const [list] = multicall.decodeFunctionData('aggregate3', data) as unknown as [[string, boolean, string][]];
+    const rows = list.map(([rawTo, , callData]) => {
+      const to = getAddress(rawTo);
+      const parsed = chefAbi.parseTransaction({ data: callData }) ?? abi.parseTransaction({ data: callData });
+      if (!parsed) return [false, '0x'];
+      const farm = byPool.get(to);
+      const answer = (iface: Interface, values: unknown[]) => [true, iface.encodeFunctionResult(parsed.name, values)];
+      if (to === CHEF && parsed.name === 'poolLength') return answer(chefAbi, [farms.length]);
+      if (to === CHEF && parsed.name === 'poolInfo') {
+        const each = farms[Number(parsed.args[0]) - 1]!;
+        return answer(chefAbi, [each.alloc, each.pool, each.token0, each.token1, each.fee, 0n, 0n]);
+      }
+      if (to === CHEF && parsed.name === 'getLatestPeriodInfo') {
+        const each = byPool.get(getAddress(parsed.args[0] as string))!;
+        return answer(chefAbi, [each.rate, each.end]);
+      }
+      if (farm && parsed.name === 'tickSpacing') return answer(abi, [farm.spacing]);
+      if (farm && parsed.name === 'lmPool') return answer(chefAbi, [farm.lm]);
+      if (farm && parsed.name === 'slot0') {
+        const tick = tickOf(farm.price, 18, 18);
+        return answer(abi, [sqrtPriceX96AtTick(tick), tick]);
+      }
+      if (farm && parsed.name === 'liquidity') return answer(abi, [farm.liquidity]);
+      if (byLm.has(to) && parsed.name === 'lmLiquidity') return answer(chefAbi, [byLm.get(to)!.lmLiquidity]);
+      if (meta[to] && parsed.name === 'symbol') return answer(abi, [meta[to]!.symbol]);
+      if (meta[to] && parsed.name === 'decimals') return answer(abi, [meta[to]!.decimals]);
+      if (meta[to] && parsed.name === 'balanceOf') {
+        const each = byPool.get(getAddress(parsed.args[0] as string))!;
+        return answer(abi, [to === each.token0 ? each.b0 : each.b1]);
+      }
+      return [false, '0x'];
+    });
+    return multicall.encodeFunctionResult('aggregate3', [rows]);
+  };
+  const chefTarget: GaugeDexTarget = { chainId: '56', dex: 'pancake-v3', positionManager: NPM, rewardToken: CAKE, masterChef: CHEF, stables: [USDT] };
+  const memory = newScanMemory();
+  const scan = await scanGaugePools(call, chefTarget, memory, NOW * 1000);
+  assert.equal(scan.poolCount, 3);
+  assert.deepEqual(scan.pools.map((pool) => pool.address), [at(50), at(52)], 'only farms with allocation points');
+  const usdtWbnb = scan.pools[0]!;
+  assert.equal(usdtWbnb.gauge, CHEF);
+  assert.equal(usdtWbnb.emissionsPerSecond, 1e18, 'CAKE per second without the 12 extra decimals');
+  assert.equal(usdtWbnb.stakedLiquidity, 9n * 10n ** 21n, 'the farmed liquidity of the liquidity mining pool');
+  assert.equal(usdtWbnb.unstakedFee, 0);
+  assert.equal(usdtWbnb.tickSpacing, 10);
+  assert.equal(scan.pools[1]!.emissionsPerSecond, 0, 'period over');
+  assert.ok(Math.abs(scan.prices.get(WBNB.toLowerCase())! - 600) < 1);
+  assert.ok(Math.abs(scan.prices.get(CAKE.toLowerCase())! - 2) < 0.01, 'CAKE priced from its farm');
+  const entries = gaugeFinderPools(scan, { chain: 'BSC', project: 'pancakeswap-amm-v3', reward: 'CAKE', url: (address) => address }, 1000);
+  const entry = entries.find((pool) => pool.address === at(50))!;
+  assert.equal(entry.bot, 'pancake-v3');
+  assert.equal(entry.gauge!.farm, 'masterchef');
+  assert.equal(entry.gauge!.reward, 'CAKE');
+  // 1 CAKE a second at 2 $ over 1.2 million dollars of TVL
+  assert.ok(Math.abs(entry.apyReward! - ((365 * 86400 * 2) / 1_200_000) * 100) < 0.5);
+  assert.ok(rangeApr(entry.gauge!, 1.5, 1000, true)! > rangeApr(entry.gauge!, 10, 1000, true)!, 'narrower pays more');
+  // the second reading asks for no tick spacing, LM pool or token again
+  requests = 0;
+  await scanGaugePools(call, chefTarget, memory, NOW * 1000);
+  assert.equal(requests, 3, 'poolLength, poolInfo, the numbers');
+  // the fees of another source join the chain's entry: APR and the fees of the range table
+  const kyber = { ...entry, id: 'kyber', sources: ['kyberswap'], apy: 12, apyBase: 12, apyReward: undefined, gauge: undefined, feesUsd1d: 400 } as FinderPool;
+  const merged = mergePools([], [entries, [kyber]]).find((pool) => pool.address === at(50))!;
+  assert.equal(merged.apyBase, 12);
+  assert.ok(Math.abs(merged.apy - (entry.apy + 12)) < 1e-9);
+  assert.equal(merged.gauge!.feesUsdYear, 400 * 365);
+});

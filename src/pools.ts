@@ -105,8 +105,13 @@ export interface GaugeAprs {
   ranges: { percent: number; stakedUsd: number; activeUsd: number }[];
   /** Share of the liquidity at the price that is staked (0 … 1). */
   stakedShare: number;
-  /** Symbol of the reward token (AERO, UP). */
+  /** Symbol of the reward token (AERO, UP, CAKE). */
   reward: string;
+  /**
+   * PancakeSwap's MasterChef: farmed ("staked") positions keep their fees, `stakedShare` is the farmed share (with the
+   * veCAKE boosts of others: a position without a boost gets the APR shown). Unset: an Aero-like gauge.
+   */
+  farm?: 'masterchef';
 }
 
 /** The size of the position the finder shows the APR of a range for. */

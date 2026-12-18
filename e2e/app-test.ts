@@ -2422,7 +2422,10 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await gotoTab('DEXe');
   await page.locator('.dex-picker').getByRole('button', { name: 'PancakeSwap V3' }).click();
   await until('PancakeSwap', async () => (await text()).includes('pancake.xyz'), 10);
-  assert.ok((await text()).includes('CAKE-Farming'), 'Hinweis: kein CAKE-Farming');
+  // 1.31.0: the CAKE farm of the MasterChef V3 (BNB Chain); the card names it, a farmed position keeps its fees
+  for (const part of ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'MasterChef V3']) {
+    assert.ok((await text()).includes(part), `PancakeSwap-Karte nennt „${part}“`);
+  }
   await shot('23-dexe-pancakeswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'SushiSwap V3' }).click();
   await until('SushiSwap', async () => (await text()).includes('www.sushi.com'), 10);
@@ -2439,7 +2442,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await shot('23c-dexe-quickswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
   await until('Uniswap', async () => (await text()).includes('app.uniswap.org') && !(await text()).includes('Pools ohne Hook'), 10);
-  ok('Reiter DEXe: Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3 und Camelot V3 zur Auswahl');
+  ok('Reiter DEXe: Uniswap V3 und V4, PancakeSwap V3 (mit CAKE-Farm), SushiSwap V3, QuickSwap V3 und Camelot V3 zur Auswahl');
 }
 
 // ================================================================== bridge with Relay (played)

@@ -227,7 +227,7 @@ const PORTFOLIO_LOOK_MS = 5 * 60_000;
 /** The portfolio trader parks its free money only in vaults this large (dollars, TVL) that ask for no waiting time. */
 const PORTFOLIO_CASH_MIN_TVL = 5_000_000;
 /**
- * It parks from this many dollars (50 before 1.31.0), and only if a month's interest pays the gas of putting in and
+ * It parks from this many dollars (50 before 1.32.0), and only if a month's interest pays the gas of putting in and
  * taking out 3 times.
  */
 export const PORTFOLIO_CASH_MIN_USD = 10;
@@ -2422,7 +2422,7 @@ export class BotRunner {
 
   /**
    * With a source (`bot.source`) a portfolio trader pays only with its own free money: the stablecoins kept for it in
-   * the wallet, at most as much as is kept. Without one: whatever other bots leave (as before 1.31.0).
+   * the wallet, at most as much as is kept. Without one: whatever other bots leave (as before 1.32.0).
    */
   private async ownStables(bot: PortfolioBot, chainId: string, stables: (TokenMeta & { balance: bigint })[]): Promise<(TokenMeta & { balance: bigint })[]> {
     if (!bot.source) return stables;

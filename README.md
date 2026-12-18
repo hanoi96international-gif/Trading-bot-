@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0) und **Ramses V3** (ab 1.21.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0) und **Ramses V3** (ab 1.21.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -19,7 +19,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), up. und Ramses V3 (Robinhood Chain) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up. oder Ramses V3 über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), up. und Ramses V3 (Robinhood Chain) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up. oder Ramses V3 über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
@@ -490,7 +490,12 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0 und 1.24.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0 und 1.31.0)
+
+**Neu in 1.31.0:** Die **CAKE-Farmen** von PancakeSwap auf der BNB Chain kommen aus dem MasterChef (Quelle „Chain“,
+54 Farmen am 18.12.2026), mit „APR je Range“ wie bei Aero. Anders als bei Aero behält eine Position in der Farm ihre
+Gebühren: Die Tabelle zeigt „In der Farm (CAKE)“ mit CAKE und Gebühren und „Gebühren“ ohne Farm (ohne veCAKE-Boost
+gerechnet). Mehr unter „CAKE-Farm“ im Abschnitt PancakeSwap V3.
 
 **Neu in 1.24.0:** Pools von Fluxion auf Mantle (21 am 17.12.2026), mit „Im Bot anlegen“.
 
@@ -893,10 +898,35 @@ PancakeSwap V3 wählen: anlegen auf pancake.xyz (früher pancakeswap.finance, da
 der App, hinzufügen per Nummer oder suchen.
 
 - **Gebührenstufen** 0,01 %, 0,05 %, 0,25 % und 1 %. Der Bot verdient mit PancakeSwap-Positionen die
-  Handelsgebühren. **CAKE-Farming** (MasterChef) macht er nicht: eine dort eingezahlte Position liegt nicht mehr in
-  der Wallet, und der Bot kann sie nicht umstellen.
+  Handelsgebühren, auf BNB Chain ab 1.31.0 zusätzlich **CAKE** in der Farm (siehe unten). Bis 1.30.1 machte er kein
+  CAKE-Farming.
 - **Verträge:** NonfungiblePositionManager, SwapRouter (V3) und QuoterV2 von PancakeSwap (Adressen in
   `src/dexes.ts`, auf den Chains geprüft: dieselbe Factory, derselbe Deployer, WETH bzw. WBNB der Chain).
+
+#### CAKE-Farm (MasterChef V3, ab 1.31.0)
+
+Auf der **BNB Chain** zahlt PancakeSwap für Positionen in seinen Farmen **CAKE**, zusätzlich zu den
+Handelsgebühren. Die Farm ist der **MasterChef V3** (`0x556B…d59e`); auf Base, Ethereum und Arbitrum haben die
+MasterChefs keine laufenden Farmen mehr (Stand 18.12.2026). Am 18.12.2026 liefen auf der BNB Chain 54 Farmen mit
+zusammen gut 3.100 CAKE am Tag.
+
+- **In die Farm:** Der Schalter „In die Farm“ an der Positionskarte (oder „In die Farm (CAKE-Rewards)“ beim Anlegen)
+  schickt das NFT an den MasterChef. Die Position bleibt deine; nur du kannst sie dort wieder abholen. Anders als bei
+  Aero verdient eine gefarmte Position **weiter ihre Gebühren**, die CAKE kommen dazu. Es gibt keine
+  Mindest-Stakezeit.
+- **Rebalance:** Der Bot holt die Position aus der Farm (dabei kommen die offenen CAKE mit), zieht die Liquidität ab,
+  tauscht die CAKE in die Token des Pools, legt die neue Position an und bringt sie wieder in die Farm.
+- **Compound, Erhöhen, Verringern, Abholen** gehen, ohne die Farm zu verlassen: Der MasterChef reicht diese
+  Aufrufe an den Position-Manager weiter, die CAKE holt der Bot im selben Aufruf ab (harvest).
+- **APR:** Die Karte zeigt die CAKE-APR der Position aus den Raten der Farm (CAKE je Sekunde für den Pool, geteilt
+  durch die gefarmte Liquidität im Bereich der Position), ohne veCAKE-Boost. Mit Boost gibt es bis zu doppelt so viel
+  CAKE; den Boost stellt man auf pancake.xyz ein, die App ändert ihn nicht.
+- **Pool-Finder:** Die CAKE-Farmen der BNB Chain liest er direkt aus dem MasterChef (Quelle „Chain“), mit „APR je
+  Range“ wie bei Aero: In der Farm zählen CAKE und Gebühren zusammen, die Gebühren kommen aus den anderen Quellen
+  (DefiLlama, KyberSwap Earn).
+- **Geprüft** auf einem Fork der BNB Chain mit dem echten MasterChef (`npm run e2e:pancake-farm-fork`): Rebalance
+  mit CAKE beim Verlassen der Farm, Tausch, neue Position wieder in der Farm, Compound in der Farm. Nicht mit echtem
+  Geld.
 
 ### SushiSwap V3 (Reiter „DEXe“, ab 1.8.0)
 
@@ -1437,19 +1467,19 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
     **APR** und **Zinsen bisher**, dazu was das bei der APR von jetzt am Tag und im Monat bringt; daneben, was noch
     ohne Zinsen im Wallet liegt. Ohne Zustimmung nennt sie den Vault und die APR, die möglich wären. Im Testmodus
     rechnet er die Zinsen des besten Vaults auf dem Papier.
-- **Geld aus (ab 1.31.0):** Im Formular wählst du vorher, aus welchem Stablecoin sein Budget kommt, etwa „USDC auf
+- **Geld aus (ab 1.32.0):** Im Formular wählst du vorher, aus welchem Stablecoin sein Budget kommt, etwa „USDC auf
   Base“ (vorgewählt ist der Stablecoin mit den meisten Dollar auf den gewählten Chains; „Automatisch“ verteilt wie bis
   1.30.1 auf die Stablecoins seiner Chains, die größten zuerst). Sein freies Geld legt er dort für sich zurück, kauft
   nur damit und bringt nur das über Relay auf die Chain eines Coins; was er hingebracht oder für verkaufte Coins
   bekommen hat, bleibt dort seins (`PortfolioBook.spots`). Andere Stablecoins des Wallets fasst er nicht an.
-- **Was im Wallet für ihn liegt (ab 1.31.0):** Die Karte zeigt im Block „Im Wallet für den Bot“, welcher Stablecoin
+- **Was im Wallet für ihn liegt (ab 1.32.0):** Die Karte zeigt im Block „Im Wallet für den Bot“, welcher Stablecoin
   auf welcher Chain für ihn zurückgelegt ist (für die anderen Bots gesperrt, für dich nicht), was im Vault und was in
   Coins steckt, und warnt, wenn im Wallet ein Teil seines Budgets fehlt. In der Wallet-Liste auf der Übersicht steht
   unter jedem Token, wie viel davon die Bots für sich halten („20,00 für Portfolio-Trader“).
-- **Zu kleines Budget (ab 1.31.0):** Käufe unter 10 $ lässt er aus (Gas und Gebühren). Formular und Karte sagen, wenn
+- **Zu kleines Budget (ab 1.32.0):** Käufe unter 10 $ lässt er aus (Gas und Gebühren). Formular und Karte sagen, wenn
   das Budget für die Coins zu klein ist: Mit 20 $ auf 15 Coins ist ein Anteil etwa 1,33 $, höchstens 2,67 $, so kauft
   er nie. Ab 10 $ je Coin kauft er ganze Anteile, ab 30 $ je Coin folgt er der Regel in Dritteln wie im Rückblick.
-  Parken im Vault geht ab 1.31.0 schon ab 10 $ freiem Geld (vorher 50 $), wenn ein Monat Zinsen das Gas dreimal
+  Parken im Vault geht ab 1.32.0 schon ab 10 $ freiem Geld (vorher 50 $), wenn ein Monat Zinsen das Gas dreimal
   deckt; warum er gerade nicht parkt, steht auf der Karte.
 - **Marktwissen (ab 1.30.0):** Die Karte zeigt die **Bitcoin-Marktlage** (Bitcoin über oder unter seinem
   200-Tage-Schnitt, seit wann) und je Coin das **Funding** seiner Perps auf Hyperliquid (im Jahr, mit Einordnung und
@@ -1806,8 +1836,8 @@ Rebalance offen ist.
 | `PRUEF_INTERVALL_SEKUNDEN` | `30` | wie oft der Preis geprüft wird |
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | je Chain wie in der App | bei höherer Base-Fee wartet der Bot (`0` = egal). Ohne Eintrag ab 1.11.0 die Grenze der App für die Chain: 1 gwei auf Base und den anderen Aero-Chains, 5 auf Ethereum, 3 auf BNB Chain, 25 auf Avalanche, 500 auf Polygon (vorher überall 1) |
-| `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung) |
-| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm` oder `thena-integral`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden) |
+| `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung; bei PancakeSwap auf BNB Chain ab 1.31.0: in die CAKE-Farm) |
+| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm` oder `thena-integral`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |
@@ -1936,7 +1966,7 @@ Bücher älterer Versionen einmal aus, `VaultTrader.planWithdraw(…, ownShares)
 Geld der Portfolio-Trader ist über `spendable` → `portfolioReserved`/`workOutReserve` für alle anderen Bots gesperrt,
 Zustimmung `BotRunner.setParkCash`, Anzeige `parkedBox` in `portfolio-ui.ts` (auch für den Zins-Optimierer:
 `ParkedVault.inUsd`/`valueUsd`/`apy`/`earnedUsd`), `cashChoices` und `finderVault` für die Karte.
-Ab 1.31.0: Quelle `PortfolioBot.source` (Formular „Geld aus“), `PortfolioBook.spots` (Dollar in anderen Stablecoins,
+Ab 1.32.0: Quelle `PortfolioBot.source` (Formular „Geld aus“), `PortfolioBook.spots` (Dollar in anderen Stablecoins,
 gebucht von `creditSpot`/`debitSpot` bei Verkauf, Bridge, Kauf, Vault), `workOutReserve` gibt je Bot `BotReserve`
 (Teile, gewünscht, fehlend; erst `spots`, dann die Quelle, ohne Quelle die größten), `ownStables` begrenzt Kauf, Bridge
 und Parken auf das eigene Geld, `portfolioWallet`/`walletReserved` für Karte und Wallet-Liste (einmal je Minute neu,
@@ -2044,7 +2074,13 @@ und der Router (der alte V3-SwapRouter mit `deadline` in den Parametern statt Sw
 `multicall(deadline, …)`). SushiSwap V3 ist Uniswap V3 mit dem alten V3-SwapRouter. `BOT_DEX_IDS` in `src/dexes.ts`
 sind die DEXe, die der Bot verwalten kann. Der Rebalancer ruft für die V3-artigen DEXe nur den Adapter. Blackhole CLMM
 und Thena Integral (Algebra Integral, Pools und Positionen mit Deployer) farmen statt zu staken: `src/algebra-farming.ts`
-liest die Farm eines Pools und baut die Aufrufe am Farming-Center; die Position bleibt im Wallet.
+liest die Farm eines Pools und baut die Aufrufe am Farming-Center; die Position bleibt im Wallet. PancakeSwaps
+CAKE-Farm (ab 1.31.0, `src/masterchef.ts`, `DexContracts.masterChef`) nimmt das NFT dagegen auf (`safeTransferFrom` an
+den MasterChef V3): Entstaken ist `withdraw(tokenId, to)` (holt die CAKE mit), Compound, Erhöhen und Verringern laufen
+über die gleichnamigen Funktionen des MasterChefs (`harvest`, `collect`, `increaseLiquidity`, `decreaseLiquidity` in
+einem `multicall`), ohne die Farm zu verlassen. Die Rate einer Farm ist `getLatestPeriodInfo(pool).cakePerSecond`
+(mit 1e12 zusätzlicher Genauigkeit), geteilt durch `lmPool().lmLiquidity()` (die gefarmte Liquidität im Bereich);
+der Pool-Finder liest alle Farmen über `poolLength`/`poolInfo(pid)` (`scanChefPools` in `src/gauge-pools.ts`).
 
 Uniswap V4 (`src/uniswap-v4.ts`) ist anders gebaut: ein PoolManager für alle Pools (Pool = Schlüssel aus Token,
 Gebühr, Tick-Spacing und Hook, die Id ist dessen Hash), Positionen im PositionManager, der `modifyLiquidities` mit
@@ -2184,6 +2220,14 @@ Statusabfrage, die die Position über `POOL_ADRESSE` findet.
 holt dafür den Quelltext von [pancake-v3-contracts](https://github.com/pancakeswap/pancake-v3-contracts) (fester
 Commit) und kompiliert PoolDeployer, Factory, NonfungiblePositionManager, SwapRouter und QuoterV2 mit solc 0.7.6
 (`e2e/pancake-kompilieren.mjs`, prüft den Init-Code-Hash der Pools gegen den der echten Chains).
+
+**Test der CAKE-Farm** (`npm run e2e:pancake-farm-fork`, ab 1.31.0): Fork der BNB Chain (Port 8556, `FORK_URL`
+ändert das RPC) mit dem echten MasterChef V3 und dem echten USDT/WBNB-Pool 0,05 %. Prüft die Selektoren von
+`src/masterchef.ts` gegen den Code des MasterChefs, bringt eine enge Position in die Farm, lässt die Uhr eine Stunde
+laufen, schiebt den Preis heraus und lässt das Startkommando rebalancen (aus der Farm mit den CAKE, Tausch, neue
+Position wieder in der Farm), dann ein Compound in der Farm. Die bekannten Testschlüssel haben auf echten Chains eine
+EIP-7702-Delegation an einen „Sweeper“, der ein empfangenes NFT weiterschickt: Der Test setzt den Code der
+Test-Wallets mit `anvil_setCode` auf leer. Das gilt für jeden Fork-Test, der ein NFT an eine Test-Wallet schickt.
 
 **Test gegen SushiSwap V3** (`npm run e2e:sushi`): dieselben Szenarien mit `DEX=sushi-v3`, mit den Uniswap-Verträgen
 und dem ersten V3-SwapRouter aus `@uniswap/v3-periphery` (wie SushiSwap ihn auf den echten Chains nutzt).

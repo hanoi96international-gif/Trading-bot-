@@ -99,15 +99,26 @@ test('Uniswap V3: mint by fee tier without start price, swap inside a multicall 
 test('PancakeSwap V3: same contracts on Base, Ethereum, Arbitrum and BNB Chain, swap with the deadline in its parameters', async () => {
   assert.equal(dexAdapter('pancake-v3'), PANCAKE_V3_ADAPTER);
   assert.deepEqual(dexChainIds('pancake-v3').sort(), ['1', '42161', '56', '8453']);
+  // the MasterChef V3 and CAKE of each chain (checked on-chain 18.12.2026)
+  const chefs: Record<string, [string, string]> = {
+    '56': ['0x556B9306565093C855AEA9AE92A594704c2Cd59e', '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82'],
+    '1': ['0x556B9306565093C855AEA9AE92A594704c2Cd59e', '0x152649eA73beAb28c5b49B26eb48f7EAD6d4c898'],
+    '8453': ['0xC6A2Db661D5a5690172d8eB0a7DEA2d3008665A3', '0x3055913c90Fcc1A6CE9a358911721eEb942013A1'],
+    '42161': ['0x5e09ACf80C0296740eC5d6F643005a4ef8DaA694', '0x1b896893dfc86bb67Cf57767298b9073D2c1bA2c'],
+  };
   for (const chain of ['1', '8453', '42161', '56']) {
     assert.deepEqual(dexContracts('pancake-v3', chain), {
       positionManager: '0x46A15B0b27311cedF172AB29E4f4766fbE7F4364',
       swapRouter: '0x1b81D678ffb9C0263b24A97847620C99d213eB14',
       quoter: '0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997',
+      masterChef: chefs[chain]![0],
+      rewardToken: chefs[chain]![1],
     });
   }
   assert.equal(dexContracts('pancake-v3', '10'), undefined);
+  // the farms are the MasterChef's (gaugeOf names it), not Aero's gauges
   assert.equal(PANCAKE_V3_ADAPTER.gauges, false);
+  assert.equal(PANCAKE_V3_ADAPTER.masterChef, true);
 
   const router = new Interface(PANCAKE_ROUTER_ABI);
   const data = PANCAKE_V3_ADAPTER.swapData({

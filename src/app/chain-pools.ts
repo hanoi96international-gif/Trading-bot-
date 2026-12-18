@@ -1,10 +1,10 @@
-// The pools with a gauge of Aero (on all of its chains) and of up. (Robinhood Chain), read through the app's RPCs for
-// the pool finder (src/gauge-pools.ts). Base goes first: AERO's dollar price there is the price of the reward tokens on
+// The pools with a gauge of Aero (on all of its chains) and of up. (Robinhood Chain), and PancakeSwap's CAKE farms (BNB
+// Chain), read through the app's RPCs for the pool finder (src/gauge-pools.ts). Base goes first: AERO's dollar price there is the price of the reward tokens on
 // Aero's other chains (they are redeemed for AERO), which have no pools of their own.
 import type { Provider } from 'ethers';
 import { REWARD_TOKENS } from '../apr.ts';
 import { chainInfo } from '../chains.ts';
-import { dexContracts } from '../dexes.ts';
+import { PANCAKE_MASTERCHEFS, dexContracts } from '../dexes.ts';
 import { type GaugeDexTarget, type GaugeScan, gaugeFinderPools, newScanMemory, scanGaugePools } from '../gauge-pools.ts';
 import { MULTICALL3 } from '../multicall.ts';
 import { dexPoolUrl, geckoPoolUrl } from '../pool-sources.ts';
@@ -37,8 +37,22 @@ export function gaugeTargets(settings: AppSettings, contracts: ContractSettings)
   if (!test && up?.rewardToken && knownChainIds(settings).includes('4663')) {
     targets.push({ chainId: '4663', dex: 'up', positionManager: up.positionManager, rewardToken: up.rewardToken, classic: true, stables: knownStables('4663') });
   }
+  // PancakeSwap's farms pay CAKE on BNB Chain only (December 2026; the MasterChefs of the other chains have no
+  // allocation points)
+  const pancake = dexContracts('pancake-v3', '56');
+  const chef = PANCAKE_MASTERCHEFS['56'];
+  if (!test && pancake && chef && knownChainIds(settings).includes('56')) {
+    targets.push({ chainId: '56', dex: 'pancake-v3', positionManager: pancake.positionManager, rewardToken: chef.cake, masterChef: chef.masterChef, stables: knownStables('56') });
+  }
   return targets;
 }
+
+/** DefiLlama's slug (names and logos like its entries), the reward and the name in a failure note. */
+const FINDER_NAMES: Record<GaugeDexTarget['dex'], { project: string; reward: string; label: string }> = {
+  aero: { project: 'aero-slipstream', reward: 'AERO', label: 'Aero' },
+  up: { project: 'up', reward: 'UP', label: 'up.' },
+  'pancake-v3': { project: 'pancakeswap-amm-v3', reward: 'CAKE', label: 'PancakeSwap' },
+};
 
 export class ChainPools implements ChainPoolReader {
   /** Pools of each factory, tokens and tick spacing of each pool, symbols: they never change. */
@@ -73,8 +87,8 @@ export class ChainPools implements ChainPoolReader {
             scan,
             {
               chain: name,
-              project: target.dex === 'up' ? 'up' : 'aero-slipstream',
-              reward: target.dex === 'up' ? 'UP' : 'AERO',
+              project: FINDER_NAMES[target.dex].project,
+              reward: FINDER_NAMES[target.dex].reward,
               url: (address) =>
                 dexPoolUrl({ bot: target.dex, chainId: target.chainId, address }) ??
                 geckoPoolUrl(target.chainId, address) ??
@@ -85,7 +99,7 @@ export class ChainPools implements ChainPoolReader {
         );
         return scan;
       } catch (error) {
-        failed.push(`${target.dex === 'up' ? 'up.' : 'Aero'} ${name}: ${short(error)}`);
+        failed.push(`${FINDER_NAMES[target.dex].label} ${name}: ${short(error)}`);
         return undefined;
       }
     };
