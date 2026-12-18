@@ -18,6 +18,9 @@ import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, type Payout, StateStore, type Stats } from '../state.ts';
 import { UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
+import { FABLES_INDEXER_URL, FablesLedger, positionLabel, type FetchJson, parseIndexerRanges } from '../fables.ts';
+import type { HttpResponse } from '../http.ts';
+import type { ApiRequest } from './device.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
   type AppSettings,
@@ -265,6 +268,11 @@ export interface EngineOptions {
   onPayout?: (payout: PositionPayout) => void;
   /** HTTP to HyperCore (platform.request): lets the app move the wallet to HyperEVM's big blocks when needed. */
   coreRequest?: CoreRequest;
+  /**
+   * HTTP to the APIs of the DEXes (platform.request; Android only, the web app cannot reach these): Fables' proofs of
+   * the FABLES rewards and its indexer, which lists the ranges of a wallet.
+   */
+  apiRequest?: (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
 }
 
 /** What a position paid out for the swap into another token, with where it comes from. */
@@ -613,7 +621,7 @@ export class Engine {
 
   private async add(chainId: string, positionId: string, dex: DexId): Promise<SlotStatus> {
     if (this.manages(chainId, positionId, dex)) {
-      throw new ValidationError(`Position #${positionId} auf ${chainLabel(chainId)} wird schon verwaltet.`);
+      throw new ValidationError(`Position #${positionLabel(positionId)} auf ${chainLabel(chainId)} wird schon verwaltet.`);
     }
     const conn = this.connection(chainId);
     if (!conn.provider || conn.reconnect) {
@@ -995,6 +1003,7 @@ export class Engine {
       }
       return text;
     };
+    if (dex === 'fables') return { found: await this.findFables(chainId, provider, symbol), complete: true };
     if (dex === 'uniswap-v4') {
       // V4 positions cannot be listed by index: the Transfer logs of the recent blocks show them
       if (!contracts.stateView) return { found: [], complete: true };
@@ -1071,6 +1080,78 @@ export class Engine {
       }),
     );
     return { found: found.filter((position): position is FoundPosition => position !== undefined), complete: true };
+  }
+
+  /**
+   * Fables keeps positions as shares of a range in its hooks, not as NFTs: fables.fi's indexer lists the ranges of a
+   * wallet (the only call with the wallet's address, and only for a wallet that sent transactions on the chain: a
+   * deposit is one). Every range it names is read on-chain: the hook that knows it and the shares the wallet holds.
+   */
+  private async findFables(chainId: string, provider: JsonRpcApiProvider, symbol: (address: string) => Promise<string>): Promise<FoundPosition[]> {
+    const request = this.opts.apiRequest;
+    if (!request || (await provider.getTransactionCount(this.address)) === 0) return [];
+    const candidates: { rangeId: bigint; poolId: string }[] = [];
+    for (let page = 0; page < 5; page++) {
+      const response = await request(
+        {
+          method: 'POST',
+          url: FABLES_INDEXER_URL,
+          body: JSON.stringify({ op: 'ranges', address: this.address.toLowerCase(), off: String(page * 1000) }),
+          headers: { 'content-type': 'application/json' },
+        },
+        30_000,
+      );
+      if (response.status !== 200) throw new Error(`fables.fi antwortet mit HTTP ${response.status}`);
+      const ranges = parseIndexerRanges(JSON.parse(response.body));
+      candidates.push(...ranges);
+      if (ranges.length < 1000) break;
+    }
+    const ledger = new FablesLedger(provider);
+    const contracts = dexContractsOn('fables', chainId, this.opts.contracts);
+    const v4 = new UniswapV4(
+      { positionManager: contracts.positionManager, stateView: contracts.stateView!, quoter: contracts.quoter, swapRouter: contracts.swapRouter },
+      provider,
+    );
+    const open = [...new Map(candidates.map((candidate) => [candidate.rangeId.toString(), candidate])).values()].filter(
+      ({ rangeId }) => !this.manages(chainId, rangeId.toString(), 'fables') && !this.removedByHand(chainId, rangeId.toString(), 'fables'),
+    );
+    const found = await Promise.all(
+      open.map(async ({ rangeId }): Promise<FoundPosition | undefined> => {
+        const range = await ledger.range(rangeId);
+        if (!range) return undefined;
+        const holding = await ledger.holding(range, this.address);
+        // pools with native ETH take ETH as value: not for the bot (yet)
+        if (holding.shares === 0n || isNativeCurrency(range.key.currency0)) return undefined;
+        const [slot0, symbol0, symbol1] = await Promise.all([
+          v4.slot0(range.poolId),
+          symbol(getAddress(range.key.currency0)),
+          symbol(getAddress(range.key.currency1)),
+        ]);
+        return {
+          dex: 'fables',
+          chainId,
+          chainName: chainLabel(chainId),
+          id: rangeId.toString(),
+          pair: `${symbol0}/${symbol1}`,
+          inRange: isInRange(slot0.tick, range.tickLower, range.tickUpper),
+          ...(holding.staked > 0n ? { staked: true } : {}),
+        };
+      }),
+    );
+    return found.filter((position): position is FoundPosition => position !== undefined);
+  }
+
+  /** Fetches JSON over apiRequest; one function for all bots, so they share Fables' proofs file. */
+  private fablesFetch?: FetchJson;
+  private fetchJson(): FetchJson | undefined {
+    const request = this.opts.apiRequest;
+    if (!request) return undefined;
+    this.fablesFetch ??= async (url) => {
+      const response = await request({ method: 'GET', url }, 60_000);
+      if (response.status !== 200) throw new Error(`${new URL(url).host} antwortet mit HTTP ${response.status}`);
+      return JSON.parse(response.body) as unknown;
+    };
+    return this.fablesFetch;
   }
 
   // ---------------------------------------------------------------- cycle
@@ -1184,7 +1265,7 @@ export class Engine {
       const chain = chainLabel(slot.settings.chainId);
       if (error instanceof PositionGoneError) {
         slot.lastError = undefined;
-        answer = { ended: `Position #${error.tokenId} gibt es auf ${chain} nicht mehr (auf aero.xyz geschlossen).`, note: error.note };
+        answer = { ended: `Position #${positionLabel(error.tokenId)} gibt es auf ${chain} nicht mehr (auf aero.xyz geschlossen).`, note: error.note };
       } else if (error instanceof NotInWalletError) {
         slot.lastError = undefined;
         answer = { ended: notInWallet(error.tokenId) };
@@ -1219,7 +1300,7 @@ export class Engine {
     this.opts.onPayout({
       ...payout,
       chainId: slot.settings.chainId,
-      position: `${status.pair ?? 'Position'} #${status.tokenId ?? slot.settings.positionId}`,
+      position: `${status.pair ?? 'Position'} #${positionLabel(status.tokenId ?? slot.settings.positionId)}`,
     });
   }
 
@@ -1343,7 +1424,7 @@ export class Engine {
     const storage = this.opts.platform.storage;
     const key = stateKey(slot.settings.id);
     const store = new StateStore({ read: () => storage.get(key), write: (text) => storage.set(key, text) });
-    return new Rebalancer(slot.cfg, chain, store, out, this.address, { ui: 'app' });
+    return new Rebalancer(slot.cfg, chain, store, out, this.address, { ui: 'app', fetchJson: this.fetchJson() });
   }
 
   private notifier(slot: Slot): Notifier {
@@ -1376,7 +1457,7 @@ export class Engine {
 
   private label(slot: Slot): string {
     const current = slot.bot?.currentTokenId ?? slot.settings.positionId;
-    return current === slot.settings.positionId ? `#${current}` : `#${current} (vorher #${slot.settings.positionId})`;
+    return current === slot.settings.positionId ? `#${positionLabel(current)}` : `#${positionLabel(current)} (vorher #${positionLabel(slot.settings.positionId)})`;
   }
 
   /** " (Base)" when positions are on more than one chain. */
@@ -1561,7 +1642,7 @@ function loadEnded(storage: KeyValueStorage): EndedPosition[] {
 const MODE_NAMES = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 
 function notInWallet(tokenId: string): string {
-  return `Position #${tokenId} liegt nicht mehr in deiner Wallet (an eine andere Adresse geschickt oder für eine andere gestaked).`;
+  return `Position #${positionLabel(tokenId)} liegt nicht mehr in deiner Wallet (an eine andere Adresse geschickt oder für eine andere gestaked).`;
 }
 
 /**
@@ -1574,8 +1655,8 @@ export function endedReason(bot: Rebalancer, since: number): string | undefined 
   if (!view || view.tokenId !== bot.currentTokenId || view.updatedAt < since) return undefined;
   if (!view.inWallet) return notInWallet(view.tokenId);
   const exited = bot.status().exited;
-  if (view.empty && exited) return `Position #${view.tokenId} ist aufgelöst${exited.reason ? ` (${exited.reason})` : ''}.`;
-  if (view.empty) return `Position #${view.tokenId} ist leer: ihre ganze Liquidität wurde abgezogen (z. B. auf aero.xyz geschlossen).`;
+  if (view.empty && exited) return `Position #${positionLabel(view.tokenId)} ist aufgelöst${exited.reason ? ` (${exited.reason})` : ''}.`;
+  if (view.empty) return `Position #${positionLabel(view.tokenId)} ist leer: ihre ganze Liquidität wurde abgezogen (z. B. auf aero.xyz geschlossen).`;
   return undefined;
 }
 

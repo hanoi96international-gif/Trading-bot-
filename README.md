@@ -1044,6 +1044,47 @@ per Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot:
 der Robinhood Chain mit den echten Verträgen (Position SPY/USDG CL1 mit 300 USDG angelegt, Rest fast 0) und im lokalen
 Test (der eigene Quoter rechnet genau wie der QuoterV2 von Uniswap); an einer echten Position noch nicht.
 
+### Fables auf der Robinhood Chain (Reiter „DEXe“, ab 1.33.0)
+
+**Fables** (www.fables.fi) ist ein DEX auf der **Robinhood Chain** aus Uniswap-V4-Pools mit eigenem **Hook**. Die
+Gebühr setzt der Hook bei jedem Tausch (bei Aktien nach Handelszeiten, bei Krypto nach der Schwankung). Am 18.12.2026
+hatte Fables 24 Märkte mit zusammen gut 2,6 Mio. $ (DefiLlama), die meisten gegen USDG. Der Bot kann Rebalance,
+Compound, Nachlegen, Erhöhen, Verringern, Abholen, Staken und Entstaken, „Position anlegen“ (auch aus dem
+Pool-Finder) und Tauschen. Die Unterschiede:
+
+- **Keine NFTs:** Eine Position ist ein Bestand an **Anteilen einer Range** im Hook (ERC-6909), keine Nummer eines
+  NFTs. Die App nennt sie mit der Nummer der Range (`keccak256(poolId, tickLower, tickUpper)`, 78 Ziffern) und zeigt
+  sie gekürzt als „72dc50…84f2“. Hinzufügen per Nummer geht mit der Zahl oder mit `0x…`.
+- **Staken:** Gestakte Anteile verdienen **FABLES** statt der Gebühren (die gehen an die Voter). Staken geht nur in
+  Märkten, die durch Stimmen gerade FABLES verdienen. Es gibt keine Mindest-Stakezeit; Abziehen geht jederzeit und
+  entstaked die Anteile dabei selbst.
+- **FABLES:** Fables rechnet stündlich ab, verteilt nach dem Wert der gestakten Liquidität in der Range (jede Breite
+  bekommt dieselbe APR, solange der Preis drin ist) und höchstens so viel, wie die Gebühren der eigenen gestakten
+  Liquidität an **Fee Credits** bringen (der Faktor ist nicht veröffentlicht). Abgeholt wird über einen Beweis
+  (Merkle-Proof) aus einer Datei von fables.fi, die für alle Wallets dieselbe ist (`fables-proofs.s3.amazonaws.com`).
+  Der Bot holt die FABLES bei jedem Rebalance und Compound ab (eine Abholung gilt für **alle** Fables-Positionen der
+  Wallet), tauscht sie in die Token des Pools und zahlt sie mit ein. Vor dem Abholen prüft die App den Beweis gegen
+  einen der letzten Roots des Stream-Vertrags; nicht abgeholte FABLES verfallen nicht.
+- **Gebühren** einer ungestakten Position bucht der Hook beim Abziehen; der Bot holt sie danach mit `claimFees` ab
+  (abzüglich der Claim-Fee von Fables).
+- **Pools mit ETH** (z. B. ETH/USDG) verwaltet der Bot **noch nicht**: Ihr Hook will natives ETH, der Bot rechnet mit
+  WETH. Pools aus zwei Token (USDG/cbBTC, USDG/GLD, MCD/USDG …) gehen.
+- **Pool-Finder:** Die Fables-Pools kommen von DefiLlama (Projekt „fables“) mit „APR je Range“: gestaked überall
+  dieselbe Zahl (DefiLlamas Durchschnitt der Epoch für gestakte Liquidität in der Range). Die echte APR kann darunter
+  liegen, auch 0 (Fee Credits). Die Gebühren ungestakter Positionen misst die App dort nicht.
+- **Positionen finden:** Die Suche fragt den Indexer von fables.fi nach den Ranges der Wallet (das ist die einzige
+  Anfrage mit der Adresse der Wallet, und nur, wenn die Wallet auf der Robinhood Chain schon Transaktionen hat) und
+  prüft jede Range an der Chain.
+- **Web-App (iPhone/iPad):** fables.fi und die Beweis-Datei erlauben keine Anfragen aus anderen Seiten (kein CORS).
+  In der Web-App holt der Bot deshalb keine FABLES ab (auf fables.fi bleiben sie abholbar) und sucht keine
+  Fables-Positionen; Rebalance, Compound der Gebühren und Staken gehen.
+
+Oben im Reiter „DEXe“ Fables wählen: anlegen auf www.fables.fi im Browser der App (mit der Wallet), hinzufügen per
+Nummer der Range, suchen (Android) oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=fables` mit
+`POSITION_ID` = Nummer der Range. Geprüft auf einer Kopie der Robinhood Chain mit den echten Hooks, Pools, der
+Registry und dem Stream (`npm run e2e:fables-fork`, siehe „Für Entwickler“); an einer echten Position und mit echtem
+Geld noch nicht.
+
 ### Weitere Chains (ab 1.8.0)
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
@@ -1837,7 +1878,7 @@ Rebalance offen ist.
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | je Chain wie in der App | bei höherer Base-Fee wartet der Bot (`0` = egal). Ohne Eintrag ab 1.11.0 die Grenze der App für die Chain: 1 gwei auf Base und den anderen Aero-Chains, 5 auf Ethereum, 3 auf BNB Chain, 25 auf Avalanche, 500 auf Polygon (vorher überall 1) |
 | `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung; bei PancakeSwap auf BNB Chain ab 1.31.0: in die CAKE-Farm) |
-| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm` oder `thena-integral`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden) |
+| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm`, `thena-integral` oder `fables`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |

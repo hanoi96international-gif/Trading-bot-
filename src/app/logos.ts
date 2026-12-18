@@ -173,6 +173,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('thena')) return DEX_EXTRA_LOGOS['thena-integral'];
   // up. (Robinhood Chain): DefiLlama's protocol "up"
   if (lower === 'up' || lower === 'up.' || lower.startsWith('up v') || lower.startsWith('up (')) return protocolLogoUrl('up');
+  // Fables (Robinhood Chain): DefiLlama's protocol "fables" (without it the letters stand in)
+  if (lower.startsWith('fables')) return protocolLogoUrl('fables');
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

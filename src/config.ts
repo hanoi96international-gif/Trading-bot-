@@ -68,7 +68,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const positionIdText = text(env.POSITION_ID)?.replace(/^#/, '');
   let positionId: bigint | undefined;
   if (positionIdText) {
-    if (!/^\d+$/.test(positionIdText)) throw new ConfigError(`POSITION_ID "${positionIdText}" ist keine Zahl.`);
+    // a number, or (Fables: the id of a range) a hex number with 0x
+    if (!/^(\d+|0x[0-9a-fA-F]{1,64})$/.test(positionIdText)) throw new ConfigError(`POSITION_ID "${positionIdText}" ist keine Zahl.`);
     positionId = BigInt(positionIdText);
   }
 
@@ -103,6 +104,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'blackhole-clmm',
     'thena-integral',
     'up',
+    'fables',
   ];
   if (!(dexes as readonly string[]).includes(dexText)) throw new ConfigError(`DEX muss ${dexes.join(', ')} sein.`);
 

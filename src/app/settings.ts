@@ -351,7 +351,8 @@ export function stateKey(slotId: string): string {
 
 export function parsePositionId(value: unknown): string {
   const text = String(value ?? '').trim().replace(/^#/, '');
-  if (!/^\d{1,30}$/.test(text)) throw new ValidationError('Die Positionsnummer besteht nur aus Ziffern (z. B. 12345).');
+  // Fables names a position by the id of its range (up to 78 digits, fables.fi shows it in hex with 0x)
+  if (!/^(\d{1,78}|0x[0-9a-fA-F]{1,64})$/.test(text)) throw new ValidationError('Die Positionsnummer besteht nur aus Ziffern (z. B. 12345).');
   return BigInt(text).toString();
 }
 

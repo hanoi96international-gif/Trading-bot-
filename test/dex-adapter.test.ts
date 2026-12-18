@@ -33,7 +33,7 @@ import {
   UP_ADAPTER,
   dexAdapter,
 } from '../src/dex-adapter.ts';
-import { BOT_DEX_IDS, dexChainIds, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
+import { BOT_DEX_IDS, DEX_IDS, dexChainIds, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { keyLabel } from '../src/app/trader.ts';
 import { botDex, findPool, poolKeyOf } from '../src/pools.ts';
 import { SWAP_QUOTER_ADDRESS, SWAP_QUOTER_CODE } from '../src/swap-quoter.ts';
@@ -656,5 +656,16 @@ test('classic gauges (up.): the reward rate counts only until the end of its per
     assert.equal((await reader.rates(A, ZeroAddress)).emissionsPerSecond, undefined, 'no gauge');
   } finally {
     provider.destroy();
+  }
+});
+
+test('every address of dexes.ts is a valid address (mixed case with the right checksum)', () => {
+  for (const id of DEX_IDS) {
+    for (const [chainId, contracts] of Object.entries(dexInfo(id).chains)) {
+      for (const [name, value] of Object.entries(contracts ?? {})) {
+        if (typeof value !== 'string' || !value.startsWith('0x') || value.length !== 42) continue;
+        assert.doesNotThrow(() => getAddress(value), `${id} ${chainId} ${name}: ${value}`);
+      }
+    }
   }
 });

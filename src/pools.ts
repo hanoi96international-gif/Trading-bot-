@@ -105,13 +105,35 @@ export interface GaugeAprs {
   ranges: { percent: number; stakedUsd: number; activeUsd: number }[];
   /** Share of the liquidity at the price that is staked (0 … 1). */
   stakedShare: number;
-  /** Symbol of the reward token (AERO, UP, CAKE). */
+  /** Symbol of the reward token (AERO, UP, CAKE, FABLES). */
   reward: string;
   /**
    * PancakeSwap's MasterChef: farmed ("staked") positions keep their fees, `stakedShare` is the farmed share (with the
-   * veCAKE boosts of others: a position without a boost gets the APR shown). Unset: an Aero-like gauge.
+   * veCAKE boosts of others: a position without a boost gets the APR shown). Fables: staked shares earn FABLES instead
+   * of their fees, the same per dollar in range whatever the width (`flatApr`), capped by the Fee Credits of the
+   * wallet's own staked fees. Unset: an Aero-like gauge.
    */
-  farm?: 'masterchef';
+  farm?: 'masterchef' | 'fables';
+  /** Staked APR in percent that does not depend on the width of the range (Fables: the in-range average). */
+  flatApr?: number;
+}
+
+/** Widths of the finder's table "APR je Range" (± percent around the price), as src/gauge-pools.ts reads them. */
+export const FINDER_RANGES = [0.5, 1.5, 3.5, 10] as const;
+
+/**
+ * A Fables pool's "gauge" from DefiLlama's APR of the staked liquidity in range ("in-range average"): Fables shares a
+ * market's FABLES of an hour among the staked liquidity in range by its value, so every width gets the same APR while
+ * the price stays inside. What a wallet gets is capped by the Fee Credits its own staked fees build (fables.fi).
+ */
+export function fablesGauge(apyReward: number): GaugeAprs {
+  return {
+    ranges: FINDER_RANGES.map((percent) => ({ percent, stakedUsd: 0, activeUsd: 0 })),
+    stakedShare: 1,
+    reward: 'FABLES',
+    farm: 'fables',
+    flatApr: apyReward,
+  };
 }
 
 /** The size of the position the finder shows the APR of a range for. */
@@ -123,6 +145,7 @@ export const RANGE_APR_USD = 1000;
  * already there grows with the width.
  */
 export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, staked: boolean): number | undefined {
+  if (staked && gauge.flatApr !== undefined) return percent > 0 && amountUsd > 0 ? gauge.flatApr : undefined;
   const income = staked ? gauge.rewardsUsdYear : gauge.feesUsdYear;
   if (income === undefined || !(percent > 0) || !(amountUsd > 0)) return undefined;
   let nearest: GaugeAprs['ranges'][number] | undefined;
@@ -270,7 +293,7 @@ const DEX_PREFIXES = [
   'kim-', 'syncswap', 'izumi', 'iziswap', 'dackieswap', 'spookyswap', 'zyberswap', 'hydrex', 'katana', 'woofi',
   'vvs-', 'fluxion', 'sparkdex', 'hybra', 'supernova', 'kittenswap', 'hercules', 'icarus', 'shapeswap', 'smardex',
   'oswap', 'zkswap', 'pangolin', 'mdex', 'kyberswap', 'nest-', 'satsuma', 'metropolis', 'sovryn', 'clipper',
-  'velocore', 'swapr', 'honeyswap', 'spiritswap', 'beamswap', 'stellaswap', 'ubeswap', 'mento',
+  'velocore', 'swapr', 'honeyswap', 'spiritswap', 'beamswap', 'stellaswap', 'ubeswap', 'mento', 'fables',
 ];
 
 const BTC = new Set([
@@ -380,6 +403,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
   up: 'up',
+  fables: 'fables',
 };
 
 /** "aero-slipstream" -> "Aero Slipstream", "uniswap-v3" -> "Uniswap V3". */
@@ -430,7 +454,7 @@ const CHAIN_SEARCH_WORDS: Record<string, string> = {
  * other deployers (ALM pools with their own fees) that the bot does not know.
  */
 export function botDex(
-  pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?: string | null; apyReward?: number | null },
+  pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?: string | null; apyReward?: number | null; symbol?: string },
 ): DexId | undefined {
   const chainId = appChainId(pool.chain);
   if (!chainId) return undefined;
@@ -438,6 +462,8 @@ export function botDex(
   // a fee of 0 at DefiLlama is a pool whose hook sets the fee
   if (dex === 'uniswap-v4' && (/hook|dynamic/i.test(pool.poolMeta ?? '') || poolKeyOf(pool.poolMeta).fee === 0)) return undefined;
   if (dex === 'thena-integral' && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) return undefined;
+  // Fables' pools with native ETH (DefiLlama names them "ETH-…" with WETH as the token) take ETH as value: not yet for the bot
+  if (dex === 'fables' && pool.symbol !== undefined && tokensOf(pool.symbol).includes('ETH')) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;
 }
 
@@ -602,6 +628,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       days,
       bot: onSolana ? undefined : botDex(pool),
       ...(onSolana ? { solana: onSolana } : {}),
+      ...(pool.project.toLowerCase() === 'fables' && apyReward !== undefined ? { gauge: fablesGauge(apyReward) } : {}),
       url: `https://defillama.com/yields/pool/${encodeURIComponent(pool.pool)}`,
       sources: ['defillama'],
     });

@@ -1,5 +1,6 @@
 // Start of the app page: loads settings and key, shows the setup or the overview and runs the bot.
 // On Android the page lives in a background service, so the bot keeps running when the app is closed.
+import { positionLabel } from '../fables.ts';
 import { SolanaDappWallet } from './solana-dapp-wallet.ts';
 import { BrowserWallet } from './browser-wallet.ts';
 import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
@@ -186,6 +187,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       onPayout: (payout) => ui.takePayout(payout),
       // HyperEVM: the wallet moves to the big blocks for a transaction larger than a small block holds
       coreRequest: platform.request ? (request, timeoutMs) => platform.request!(request, timeoutMs) : undefined,
+      // Fables' proofs and indexer: the web app cannot reach them (no CORS), Android can
+      apiRequest: platform.request && !platform.backgroundStatus()?.web ? (request, timeoutMs) => platform.request!(request, timeoutMs) : undefined,
     });
     // the app's bots (tab "Bots") run after each pass over the positions
     driver = new CycleDriver(engine, host, () => ui.runBots());
@@ -257,22 +260,22 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       if (!current || current.manages(chainId, tokenId, dex)) return;
       try {
         const slot = await current.addPosition(chainId, tokenId, dex);
-        platform.toast(`Position #${tokenId} (${slot.chainName}) ist jetzt in der App. Lege dort fest, wie sie rebalanced wird.`);
+        platform.toast(`Position #${positionLabel(tokenId)} (${slot.chainName}) ist jetzt in der App. Lege dort fest, wie sie rebalanced wird.`);
         ui.newPosition(slot.id);
         return;
       } catch (error) {
         // a position the bot does not manage (pool with a hook, ETH/WETH): say why, once
         if (error instanceof UnmanageableError) {
-          log.push('info', undefined, `Neue Position #${tokenId} bleibt außerhalb der App: ${errorText(error)}`);
+          log.push('info', undefined, `Neue Position #${positionLabel(tokenId)} bleibt außerhalb der App: ${errorText(error)}`);
           log.flush();
-          platform.toast(`Position #${tokenId}: ${errorText(error)}`);
+          platform.toast(`Position #${positionLabel(tokenId)}: ${errorText(error)}`);
           return;
         }
         // the node of the app may not know the new block yet
         if (attempt >= 4) {
-          log.push('warnung', undefined, `Neue Position #${tokenId} konnte nicht übernommen werden: ${errorText(error)}`);
+          log.push('warnung', undefined, `Neue Position #${positionLabel(tokenId)} konnte nicht übernommen werden: ${errorText(error)}`);
           log.flush();
-          platform.toast(`Position #${tokenId} konnte nicht übernommen werden. Füge sie in der App von Hand hinzu.`);
+          platform.toast(`Position #${positionLabel(tokenId)} konnte nicht übernommen werden. Füge sie in der App von Hand hinzu.`);
           return;
         }
         await new Promise((resolve) => setTimeout(resolve, attempt * 5000));

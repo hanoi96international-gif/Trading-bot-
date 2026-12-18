@@ -1,5 +1,6 @@
 // The app's screens: wallet setup, overview of the positions with APR, range, compound and profit/loss,
 // dialogs for range and settings, log.
+import { positionLabel } from '../fables.ts';
 import { getAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
@@ -156,6 +157,7 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
   const widths = gauge.ranges.map((range) => range.percent);
   // PancakeSwap's MasterChef: "in the farm", and a farmed position keeps its fees
   const chef = gauge.farm === 'masterchef';
+  const fables = gauge.farm === 'fables';
   const row = (label: string, staked: boolean) =>
     h(
       'tr',
@@ -174,7 +176,7 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       h(
         'tbody',
         {},
-        gauge.rewardsUsdYear !== undefined ? row(`${chef ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`, true) : null,
+        gauge.rewardsUsdYear !== undefined || gauge.flatApr !== undefined ? row(`${chef ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`, true) : null,
         gauge.feesUsdYear !== undefined ? row(chef ? 'Gebühren' : 'Ohne Staken', false) : null,
       ),
     ),
@@ -182,11 +184,16 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       'p',
       { class: 'small muted range-aprs-note' },
       gauge.tick !== undefined && !chef ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
-      chef
+      fables
+        ? 'Fables verteilt die FABLES einer Stunde nach dem Wert der gestakten Liquidität in der Range: jede Breite bekommt dieselbe APR, ' +
+            'solange der Preis in der Range bleibt (DefiLlama: Durchschnitt der Epoch). Höchstens so viel, wie die Gebühren der eigenen gestakten ' +
+            'Liquidität an Fee Credits bringen (Faktor nicht veröffentlicht): Die echte APR kann darunter liegen, auch 0. Gestaked gehen die ' +
+            'Gebühren an die Voter; ungestakt behält die Position ihre Gebühren (misst die App hier nicht).'
+        : chef
         ? `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm. ` +
             'In der Farm behält eine Position ihre Gebühren (sie kommen zu den CAKE dazu). Mit veCAKE-Boost gibt es bis zu doppelt so viel CAKE; die Zahlen rechnen ohne Boost.'
         : `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
-      gauge.feesUsdYear === undefined ? (chef ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.') : '',
+      gauge.feesUsdYear === undefined && !fables ? (chef ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.') : '',
     ),
   );
 }
@@ -803,7 +810,7 @@ export class AppUi {
             await engine.addPosition(entry.chainId, entry.id, entry.dex);
             added.push(`${entry.pair} (${dexInfo(entry.dex).name}, ${entry.chainName})`);
           } catch (error) {
-            problems.push(`#${entry.id} ${entry.pair}: ${errorText(error)}`);
+            problems.push(`#${positionLabel(entry.id)} ${entry.pair}: ${errorText(error)}`);
           }
         }
       }
@@ -1979,7 +1986,7 @@ export class AppUi {
   private historyLine({ pair: pairName, chainName, entry, ended }: HistoryItem): HTMLElement {
     const kind = entry.staking ? 'stake' : entry.kind;
     const sign: IconName = entry.staking ? (entry.staking === 'gestaked' ? 'lock' : 'unlock') : HISTORY_ICONS[entry.kind];
-    const ids = entry.kind === 'rebalance' ? `#${entry.oldTokenId} → #${entry.newTokenId}` : `#${entry.newTokenId}`;
+    const ids = entry.kind === 'rebalance' ? `#${positionLabel(entry.oldTokenId)} → #${positionLabel(entry.newTokenId)}` : `#${positionLabel(entry.newTokenId)}`;
     const range = entry.kind === 'rebalance' && entry.priceLower !== undefined ? ` · ${price(entry.priceLower)} – ${price(entry.priceUpper)}` : '';
     return h(
       'li',
@@ -2411,7 +2418,7 @@ export class AppUi {
                     'span',
                     { class: 'small muted logo-line' },
                     view.staked ? h('span', { class: 'badge ok' }, view.farming ? 'in der Farm' : 'gestaked') : null,
-                    `#${view.tokenId} · ${dexLabel(slot)}${slot.chainName}`,
+                    `#${positionLabel(view.tokenId)} · ${dexLabel(slot)}${slot.chainName}`,
                   ),
                 ),
                 h(
@@ -3175,7 +3182,11 @@ export class AppUi {
       expected.textContent =
         `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${pool.gauge.farm === 'masterchef' ? 'in der Farm' : 'gestaked'} (${pool.gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
         `für ${money(size)}, solange der Preis in der Range bleibt (Ertrag und Liquidität von jetzt)` +
-        (stake.checked && pool.gauge.farm === 'masterchef' ? '; dazu kommen die Gebühren.' : '.');
+        (stake.checked && pool.gauge.farm === 'masterchef'
+          ? '; dazu kommen die Gebühren.'
+          : stake.checked && pool.gauge.farm === 'fables'
+            ? '; Durchschnitt der Epoch laut DefiLlama, gedeckelt durch die Fee Credits der eigenen Gebühren (kann weniger sein, auch 0).'
+            : '.');
     };
     const showValue = () => {
       showExpected();
@@ -3452,7 +3463,7 @@ export class AppUi {
       at: Date.now(),
       chainId: info.chainId,
       kind: 'position',
-      title: `Position #${result.tokenId} ${pair} angelegt`,
+      title: `Position #${positionLabel(result.tokenId)} ${pair} angelegt`,
       detail: `${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}${result.staked ? (info.farm ? ', in der Farm' : ', gestaked') : ''}`,
       hash: result.hash,
       status: 'ok',
@@ -3460,13 +3471,13 @@ export class AppUi {
     this.hooks.log.push(
       'meldung',
       undefined,
-      `Neue Position #${result.tokenId} ${pair} (${dexInfo(info.dex).name}, ${chainLabel(info.chainId)}) aus dem Pool-Finder angelegt${result.staked ? ` und ${stakedText}` : ''}: ${result.hash}`,
+      `Neue Position #${positionLabel(result.tokenId)} ${pair} (${dexInfo(info.dex).name}, ${chainLabel(info.chainId)}) aus dem Pool-Finder angelegt${result.staked ? ` und ${stakedText}` : ''}: ${result.hash}`,
     );
     const rest = [
       result.rest0 > 0n ? `${formatAmount(result.rest0, info.token0.decimals)} ${info.token0.symbol}` : '',
       result.rest1 > 0n ? `${formatAmount(result.rest1, info.token1.decimals)} ${info.token1.symbol}` : '',
     ].filter(Boolean);
-    this.toast(`Position #${result.tokenId} angelegt${result.staked ? ` und ${stakedText}` : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
+    this.toast(`Position #${positionLabel(result.tokenId)} angelegt${result.staked ? ` und ${stakedText}` : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
     const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex);
     void this.refreshAprAll();
     this.walletChains.add(info.chainId);
@@ -3842,6 +3853,8 @@ export class AppUi {
         return [`${info.farming ?? 'Reward'}-Rewards in der Farm`, 'Gebühren an die Voter', 'Dynamische Gebühr', 'Algebra Integral'];
       case 'pancake-v3':
         return ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'Keine Mindest-Stakezeit'];
+      case 'fables':
+        return ['FABLES-Rewards beim Staken', 'Keine NFTs (Anteile)', 'Dynamische Gebühr', 'Keine Mindest-Stakezeit'];
       default:
         return ['Gebühren', 'Kein Gauge'];
     }
@@ -3878,6 +3891,15 @@ export class AppUi {
         return 'Blackhole läuft auf Algebra Integral: Pools nach Tick-Spacing (CL1, CL50, CL200), Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter, die Position verdient nur in der Farm: BLACK-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die BLACK ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm.';
       case 'thena-integral':
         return 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot verwaltet nur die Standard-Pools von Thena (die mit Farm); Pools mit eigenem Deployer (ALM-Pools) nicht.';
+      case 'fables':
+        return (
+          'Fables (fables.fi) ist ein DEX auf der Robinhood Chain aus Uniswap-V4-Pools mit eigenem Hook: Gebühr wechselt (bei Aktien nach Handelszeiten), ' +
+          'eine Position ist kein NFT, sondern Anteile an einer Range im Hook (die App zeigt die Nummer der Range gekürzt). Gestaked verdient sie FABLES ' +
+          'statt der Gebühren (die gehen an die Voter); verteilt wird stündlich nach dem Wert der gestakten Liquidität in der Range, höchstens so viel, ' +
+          'wie die eigenen Gebühren an Fee Credits bringen. Die FABLES holt der Bot mit dem Beweis von fables.fi bei jedem Rebalance und Compound ab ' +
+          '(eine Abholung gilt für alle Fables-Positionen der Wallet) und zahlt sie getauscht wieder ein. Pools mit ETH verwaltet der Bot noch nicht. ' +
+          (this.isWeb() ? 'In der Web-App erreicht die App fables.fi nicht: FABLES holst du dort auf fables.fi ab.' : '')
+        );
       default:
         return 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.';
     }
@@ -4511,7 +4533,10 @@ export class AppUi {
                 : view.dynamicFee
                   ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
                   : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
-              view.farming && view.dynamicFee
+              // farms and Fables: staked or not above, the fee of the moment here
+              slotDex(slot.settings) === 'fables'
+                ? kv('Gebühr (dynamisch)', 'setzt der Hook bei jedem Tausch')
+                : view.farming && view.dynamicFee
                 ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
                 : null,
               view.penaltyEndBlock
@@ -4960,7 +4985,9 @@ export class AppUi {
         { class: 'small muted' },
         dex === 'aero'
           ? 'Für Positionen, die du nicht im Browser der App angelegt hast. Die Nummer steht auf aero.xyz bei der Position. Die Suche findet auch gestakte Positionen.'
-          : dex === 'uniswap-v4'
+          : dex === 'fables'
+            ? 'Fables-Positionen haben keine Nummer auf fables.fi: Die Suche fragt fables.fi nach den Ranges dieser Wallet (nur in der Android-App) und prüft jede an der Chain. Die Nummer einer Range (Zahl oder 0x…) kannst du auch eintragen.'
+            : dex === 'uniswap-v4'
             ? `Für V4-Positionen dieser Wallet, die du nicht in der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse). Die Suche reicht nur einige Tage zurück, V4-Positionen lassen sich nicht auflisten.`
             : `Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse).`,
       ),
@@ -4980,7 +5007,7 @@ export class AppUi {
           h(
             'button',
             { type: 'button', class: 'secondary', onclick: () => void this.add(entry.chainId, entry.id, dex) },
-            `${entry.chainName} #${entry.id} ${entry.pair} ${entry.inRange ? '(im Bereich' : '(außerhalb'}${entry.staked ? ', gestaked)' : ')'}`,
+            `${entry.chainName} #${positionLabel(entry.id)} ${entry.pair} ${entry.inRange ? '(im Bereich' : '(außerhalb'}${entry.staked ? ', gestaked)' : ')'}`,
           ),
         );
       }
@@ -5488,7 +5515,7 @@ export class AppUi {
           const swapped = await this.trader.swap(plan, progress);
           const title = `${formatAmount(plan.amountIn, plan.nativeIn ? 18 : plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(swapped.received, plan.tokenOut.decimals)} ${plan.symbolOut}`;
           this.history.add({ at: Date.now(), chainId, kind: 'swap', title, detail: `${plan.wayLabel} · zum Erhöhen`, hash: swapped.swapHash, status: 'ok' });
-          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${view.tokenId} zu erhöhen: ${title} (${plan.wayLabel}): ${swapped.swapHash}`);
+          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${positionLabel(view.tokenId)} zu erhöhen: ${title} (${plan.wayLabel}): ${swapped.swapHash}`);
           this.requestAfterSwap(slot.id, best === 0 ? swapped.received : 0n, best === 1 ? swapped.received : 0n, now, plan.symbolOut);
         });
         return true;

@@ -152,6 +152,8 @@ export function dexPoolUrl(pool: Pick<FinderPool, 'bot' | 'chainId' | 'address'>
       return chainId === '56' ? `https://pancake.xyz/info/v3/pairs/${address}` : undefined;
     case 'aero':
       return `https://app.aero.xyz/pools/${chainId}-${address}`;
+    case 'fables':
+      return chainId === '4663' ? `https://www.fables.fi/deposit/${address}` : undefined;
     default:
       return undefined;
   }
@@ -560,6 +562,7 @@ const DEX_PROJECTS: Record<DexId, string> = {
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
   up: 'up',
+  fables: 'fables',
 };
 
 /**

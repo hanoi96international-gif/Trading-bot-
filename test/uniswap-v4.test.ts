@@ -23,6 +23,7 @@ import {
   keysForPair,
   namedLogLimit,
   liquidityForAmounts,
+  impliedFeePips,
   marginalPriceAfter,
   pairKey,
   poolIdOf,
@@ -360,4 +361,23 @@ test('hooks: managed without "returns delta" rights (lowest 4 bits of the addres
   assert.ok(delta && /Beträge verändern/.test(delta) && /Tausche \(nachher\)/.test(delta), delta);
   const all = hookProblem('0x000000000000000000000000000000000000000f')!;
   assert.ok(/Einzahlungen/.test(all) && /Auszahlungen/.test(all) && /Tausche \(vorher\)/.test(all), all);
+});
+
+test('impliedFeePips: the fee a quote paid, from price and liquidity in range (dynamic fees set by a hook)', () => {
+  const L = 10n ** 18n;
+  const sqrtP = 2n ** 96n; // price 1
+  // 0.3 % fee, both directions: the output of a swap that crosses no tick, as the pool computes it
+  const inAfterFee = (amountIn: bigint) => (amountIn * 997n) / 1000n;
+  // zeroForOne: 1/√P' = 1/√P + Δx/L, out = L·(√P − √P')
+  const amountIn = 10n ** 12n;
+  const x = Number(inAfterFee(amountIn));
+  const next = 1 / (1 + x / Number(L));
+  const out0 = BigInt(Math.floor(Number(L) * (1 - next)));
+  assert.ok(Math.abs(impliedFeePips(sqrtP, L, true, amountIn, out0)! - 3000) <= 2);
+  // oneForZero: √P' = √P + Δy/L, out = L·(1/√P − 1/√P')
+  const up = 1 + x / Number(L);
+  const out1 = BigInt(Math.floor(Number(L) * (1 - 1 / up)));
+  assert.ok(Math.abs(impliedFeePips(sqrtP, L, false, amountIn, out1)! - 3000) <= 2);
+  assert.equal(impliedFeePips(sqrtP, L, true, amountIn, 10n), undefined, 'too little output to tell');
+  assert.equal(impliedFeePips(sqrtP, 0n, true, amountIn, out0), undefined, 'no liquidity');
 });

@@ -800,6 +800,12 @@ export const UNISWAP_V4_ADAPTER: DexAdapter = {
   quote: async () => v4Only('quote'),
 };
 
+/**
+ * Fables: pools of Uniswap V4 with Fables' hooks, positions in the hooks' ledgers (src/fables.ts). Like Uniswap V4 for
+ * the V3-style functions; the gauges are Fables' own (stake in the hook, FABLES from the stream).
+ */
+export const FABLES_ADAPTER: DexAdapter = { ...UNISWAP_V4_ADAPTER, id: 'fables', name: 'Fables' };
+
 /** The adapter of a DEX; an unknown id is refused (it would otherwise run Aero's calls against other contracts). */
 export function dexAdapter(id: DexId | undefined): DexAdapter {
   switch (id ?? 'aero') {
@@ -821,6 +827,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return HYPERSWAP_V3_ADAPTER;
     case 'uniswap-v4':
       return UNISWAP_V4_ADAPTER;
+    case 'fables':
+      return FABLES_ADAPTER;
     case 'quickswap-v3':
       return QUICKSWAP_V3_ADAPTER;
     case 'camelot-v3':
@@ -840,5 +848,6 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
 
 /** DEXes whose positions sit in a V3-style position manager (positions(), tokenOfOwnerByIndex, factory). */
 export function isV3Style(id: DexId | undefined): boolean {
-  return (id ?? 'aero') !== 'uniswap-v4';
+  const dex = id ?? 'aero';
+  return dex !== 'uniswap-v4' && dex !== 'fables';
 }

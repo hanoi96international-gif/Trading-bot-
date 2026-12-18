@@ -1,0 +1,466 @@
+// The bot with Fables on a local fork of Robinhood Chain (no real money: anvil copies the chain state, every
+// transaction stays local). Real hooks, pools, registry and stream of Fables:
+// 1. USDG/cbBTC (a hook of the current build): the app's „Position anlegen“ (src/app/trader.ts) deposits 300 USDG
+//    through the hook and stakes the shares; a large swap moves the price out of the range; the bot (start command,
+//    DEX=fables, POSITION_ID = the range id) withdraws, claims the booked fees, swaps, deposits around the price and
+//    stakes the new shares.
+// 2. USDG/GLD (a hook of the legacy build: the 4-argument stake): a position unstaked, swaps back and forth earn it
+//    fees, the bot compounds them (claimFees, then a deposit into the same range); then out of range and a rebalance
+//    that stakes the new position.
+// 3. FABLES: the proofs file of fables.fi (the same for every wallet) and a wallet of it with FABLES to claim: its
+//    claim through the stream mints exactly what the app computes (cumulative less claimed).
+// Usage: NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost npm run e2e:fables-fork (FORK_URL, E2E_PORT)
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Contract, JsonRpcProvider, MaxUint256, Network, Wallet, formatUnits, getAddress, parseEther, parseUnits } from 'ethers';
+import type { Engine } from '../src/app/engine.ts';
+import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
+import { type PoolInfo, Trader } from '../src/app/trader.ts';
+import { WalletHome } from '../src/app/wallet-home.ts';
+import { Chain, SendLock } from '../src/chain.ts';
+import { PERMIT2, dexContracts, dexInfo } from '../src/dexes.ts';
+import {
+  FABLES_CURRENT_HOOKS,
+  FABLES_LEGACY_HOOKS,
+  FABLES_PROOFS_URL,
+  FABLES_STREAM,
+  FABLES_STREAM_ABI,
+  FABLES_TOKEN,
+  FablesLedger,
+  FablesStream,
+  type FablesRange,
+  streamClaimCall,
+  streamKey,
+} from '../src/fables.ts';
+import { readConfig } from '../src/config.ts';
+import { fileDocument } from '../src/files.ts';
+import { Rebalancer } from '../src/rebalancer.ts';
+import { type BotState, StateStore } from '../src/state.ts';
+import { UniswapV4, permit2ApproveData, swapData } from '../src/uniswap-v4.ts';
+import { KEYS, TestWallet } from './deploy.ts';
+
+const CHAIN_ID = '4663';
+const DEX = 'fables';
+const USDG = getAddress('0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168');
+const CBBTC = getAddress('0xCEC185eB182c47d1bA1EFc84e6959e18cd620Be4');
+const GLD = getAddress('0xC9a981FEE1F9DEc688bb123ccDeCc63D0deBFC4e');
+const POOL_MANAGER = getAddress('0x8366a39CC670B4001A1121B8F6A443A643e40951');
+const BOT = fileURLToPath(new URL('..', import.meta.url));
+const ANVIL = process.env.ANVIL ?? 'anvil';
+const PORT = Number(process.env.E2E_PORT ?? 8559);
+const RPC = `http://127.0.0.1:${PORT}`;
+const WORK = mkdtempSync(join(tmpdir(), 'fables-fork-'));
+
+const anvil = spawn(
+  ANVIL,
+  [
+    '--fork-url',
+    process.env.FORK_URL ?? 'https://rpc.mainnet.chain.robinhood.com',
+    '--chain-id',
+    CHAIN_ID,
+    '--port',
+    String(PORT),
+    '--silent',
+    '--retries',
+    '20',
+    '--fork-retry-backoff',
+    '2000',
+  ],
+  { stdio: 'ignore' },
+);
+anvil.on('error', (error) => {
+  console.error(`anvil konnte nicht gestartet werden (${error.message}). Ist Foundry installiert?`);
+  process.exit(1);
+});
+process.on('exit', () => anvil.kill());
+const network = new Network(`fork-${CHAIN_ID}`, BigInt(CHAIN_ID));
+const provider = new JsonRpcProvider(RPC, network, { staticNetwork: network, pollingInterval: 200, cacheTimeout: -1 });
+for (let i = 0; ; i++) {
+  try {
+    await provider.getBlockNumber();
+    break;
+  } catch {
+    if (i > 300) throw new Error('anvil startet nicht');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/** The receipt of a transaction sent to the fork (asked again while the forked RPC refuses). */
+async function mined(sent: Promise<{ hash: string }>) {
+  const { hash } = await sent;
+  for (let i = 0; i < 300; i++) {
+    const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
+    if (receipt) {
+      assert.equal(receipt.status, 1, `Transaktion ${hash} gescheitert`);
+      return receipt;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`keine Quittung für ${hash}`);
+}
+
+const contracts = dexContracts(DEX, CHAIN_ID)!;
+assert.ok(contracts.stateView && contracts.rewardToken, 'Fables-Verträge in dexes.ts');
+assert.equal(getAddress(contracts.rewardToken!), getAddress(FABLES_TOKEN), 'FABLES als Reward');
+assert.equal(dexInfo(DEX).gaugeReward, 'FABLES');
+const v4 = new UniswapV4(
+  { positionManager: contracts.positionManager, stateView: contracts.stateView!, quoter: contracts.quoter, swapRouter: contracts.swapRouter },
+  provider,
+);
+assert.equal(await v4.init(), undefined, 'Uniswap V4 auf der Robinhood Chain');
+const ledger = new FablesLedger(provider);
+
+// the well-known test keys carry EIP-7702 delegations on real chains: the fork's test wallets are plain accounts
+const botKey = KEYS[5]!;
+const bot = new Wallet(botKey, provider);
+const whale = new TestWallet(KEYS[6]!, provider);
+for (const address of [bot.address, whale.address]) {
+  await provider.send('anvil_setCode', [address, '0x']);
+  await provider.send('anvil_setBalance', [address, `0x${parseEther('50').toString(16)}`]);
+}
+
+const erc20 = (address: string, signer: unknown = provider) =>
+  new Contract(
+    address,
+    [
+      'function balanceOf(address) view returns (uint256)',
+      'function transfer(address,uint256) returns (bool)',
+      'function approve(address,uint256) returns (bool)',
+      'function decimals() view returns (uint8)',
+    ],
+    signer as never,
+  );
+// tokens from the PoolManager: it holds what the V4 pools hold
+await provider.send('anvil_impersonateAccount', [POOL_MANAGER]);
+await provider.send('anvil_setBalance', [POOL_MANAGER, `0x${parseEther('10').toString(16)}`]);
+const manager = await provider.getSigner(POOL_MANAGER);
+const give = async (token: string, to: string, amount: bigint) => mined(erc20(token, manager).transfer(to, amount));
+
+await give(USDG, bot.address, parseUnits('1000', 6));
+await give(USDG, whale.address, parseUnits('200000', 6));
+
+// the whale swaps through the UniversalRouter (Permit2, as the app does)
+for (const token of [USDG, CBBTC, GLD]) {
+  await mined(erc20(token, whale).approve(PERMIT2, MaxUint256));
+  await mined(whale.sendTransaction({ to: PERMIT2, data: permit2ApproveData(token, contracts.swapRouter, 2n ** 160n - 1n, 2 ** 47) }));
+}
+async function swap(key: FablesRange['key'], tokenIn: string, amountIn: bigint) {
+  const zeroForOne = getAddress(key.currency0) === getAddress(tokenIn);
+  const data = swapData({ key, zeroForOne, amountIn, amountOutMinimum: 0n, weth: v4.weth, deadline: 2n ** 40n, hopPrice: v4.hopPrice });
+  await mined(whale.sendTransaction({ to: contracts.swapRouter, data }));
+}
+
+// the app's wallet part, with an engine that only signs; every request goes to the fork, never to the real chain
+const settings = defaultSettings();
+settings.chains[CHAIN_ID] = { rpcUrl: RPC };
+const sendLock = new SendLock();
+const engine = { address: bot.address, signerOn: (p: JsonRpcProvider) => new Wallet(botKey, p), sendLock: () => sendLock } as unknown as Engine;
+const wallet = new WalletHome({
+  engine: () => engine,
+  settings,
+  contracts: DEFAULT_CONTRACTS,
+  post: async (url, body) => {
+    if (url !== RPC) throw new Error(`nur der Fork: ${url}`);
+    const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    return { status: response.status, body: await response.text() };
+  },
+});
+const trader = new Trader(wallet, DEFAULT_CONTRACTS);
+const log = (text: string) => console.log(`  … ${text}`);
+
+/** „Position anlegen“ of the app: 300 USDG into the pool of USDG and `other`, ±3 %. */
+async function create(other: string, stake: boolean): Promise<{ info: PoolInfo; range: FablesRange }> {
+  const info = await trader.poolInfo({ chainId: CHAIN_ID, dex: DEX, tokens: [other, USDG] });
+  assert.ok(info.v4Key && info.v4Key.hooks !== '0x0000000000000000000000000000000000000000', 'Pool mit Hook');
+  if (stake) assert.equal(info.gauge, info.v4Key.hooks, 'Markt verdient FABLES: staken im Hook');
+  const usdgIs0 = getAddress(info.token0.address) === USDG;
+  const plan = await trader.planCreate({ info, amount0: usdgIs0 ? '300' : '', amount1: usdgIs0 ? '' : '300', rangePercent: 3, stake });
+  console.log(`\n=== Anlegen ${info.token0.symbol}/${info.token1.symbol} (Hook ${info.v4Key.hooks}) ===\n${plan.lines.join('\n')}`);
+  const before = (await erc20(USDG).balanceOf(bot.address)) as bigint;
+  const result = await trader.create(plan, log);
+  const used = before - ((await erc20(USDG).balanceOf(bot.address)) as bigint);
+  assert.ok(used > parseUnits('290', 6) && used <= parseUnits('300', 6), `USDG eingesetzt ${used}`);
+  // what the position did not take stays in the wallet: under 3 % of the 300 USDG
+  const rest0 = Number(formatUnits(result.rest0, info.token0.decimals));
+  const rest1 = Number(formatUnits(result.rest1, info.token1.decimals));
+  const restUsd = usdgIs0 ? rest0 + rest1 / plan.info.price : rest1 + rest0 * plan.info.price;
+  assert.ok(restUsd < 9, `Rest ${restUsd.toFixed(2)} USDG`);
+  console.log(`  Rest im Wallet ≈ ${restUsd.toFixed(2)} USDG`);
+  assert.equal(result.staked, stake, stake ? 'gestaked' : 'nicht gestaked');
+  const range = await ledger.range(BigInt(result.tokenId));
+  assert.ok(range, 'Hook kennt die Range');
+  assert.equal(getAddress(range.hook), getAddress(info.v4Key.hooks), 'Range im Hook des Pools');
+  assert.deepEqual([range.tickLower, range.tickUpper], [plan.tickLower, plan.tickUpper], 'Range wie geplant');
+  const holding = await ledger.holding(range, bot.address);
+  assert.ok(holding.shares > 0n, 'Anteile im Wallet');
+  assert.equal(holding.staked, stake ? holding.shares : 0n, stake ? 'alle Anteile gestaked' : 'nichts gestaked');
+  return { info, range };
+}
+
+/** Swaps `tokenIn` until the price leaves the range (each swap twice as big). */
+async function pushOut(range: FablesRange, tokenIn: string, start: bigint) {
+  let amount = start;
+  for (let i = 0; i < 8; i++) {
+    await swap(range.key, tokenIn, amount);
+    const { tick } = await v4.slot0(range.poolId);
+    if (tick < range.tickLower - range.key.tickSpacing || tick >= range.tickUpper + range.key.tickSpacing) return tick;
+    amount *= 2n;
+  }
+  throw new Error('Preis bleibt in der Range');
+}
+
+const stateFiles = new Map<string, string>();
+/** The bot's start command on the fork, with the proxy of this machine for fables.fi's proofs file. */
+function startBot(name: string, tokenId: string, testMode: 'ja' | 'nein', extra: Record<string, string> = {}) {
+  const stateFile = stateFiles.get(name) ?? join(WORK, `${name}.json`);
+  stateFiles.set(name, stateFile);
+  const passed = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => /^(https?_proxy|no_proxy|node_use_env_proxy|node_extra_ca_certs|ssl_cert_file)$/i.test(key)),
+  ) as Record<string, string>;
+  const child = spawn(join(BOT, 'node_modules', '.bin', 'tsx'), ['src/index.ts'], {
+    cwd: BOT,
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: process.env.HOME ?? '',
+      ...passed,
+      NO_PROXY: '127.0.0.1,localhost',
+      no_proxy: '127.0.0.1,localhost',
+      RPC_URL: RPC,
+      DEX,
+      TESTMODUS: testMode,
+      WARTEZEIT_SEKUNDEN: '0',
+      PRUEF_INTERVALL_SEKUNDEN: '5',
+      RANGE_BREITE_PROZENT: '3',
+      PRIVATE_KEY: botKey,
+      POSITION_ID: tokenId,
+      ZUSTAND_DATEI: stateFile,
+      ENV_DATEI: join(WORK, 'keine.env'),
+      ...extra,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const run = {
+    child,
+    output: '',
+    state: () => (existsSync(stateFile) ? (JSON.parse(readFileSync(stateFile, 'utf8')) as BotState) : undefined),
+    exited: new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code))),
+  };
+  const onData = (chunk: Buffer) => {
+    run.output += chunk.toString();
+    for (const line of chunk.toString().split('\n')) if (line.trim()) console.log(`  [Bot] ${line}`);
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  return run;
+}
+async function until(run: ReturnType<typeof startBot>, done: () => boolean, ms: number) {
+  const started = Date.now();
+  while (!done() && run.child.exitCode === null) {
+    if (Date.now() - started > ms) {
+      run.child.kill('SIGKILL');
+      throw new Error('Zeitüberschreitung');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  run.child.kill('SIGINT');
+  assert.equal(await run.exited, 0, 'Bot beendet sauber');
+}
+
+/** After a rebalance: the old range empty with its fees claimed, the new one around the price, the rest as booked. */
+async function checkRebalanced(old: FablesRange, state: BotState, before: bigint[], tokens: string[], staked: boolean) {
+  const next = BigInt(state.tokenId!);
+  assert.notEqual(next, old.id, 'neue Range');
+  const range = (await ledger.range(next))!;
+  assert.ok(range, 'Hook kennt die neue Range');
+  assert.equal(range.poolId, old.poolId, 'derselbe Pool');
+  const { tick } = await v4.slot0(range.poolId);
+  assert.ok(range.tickLower <= tick && tick < range.tickUpper, 'neue Range enthält den Preis');
+  const holding = await ledger.holding(range, bot.address);
+  assert.ok(holding.shares > 0n, 'Anteile der neuen Range');
+  assert.equal(holding.staked, staked ? holding.shares : 0n, staked ? 'neue Anteile gestaked' : 'neue Anteile nicht gestaked');
+  const gone = await ledger.holding(old, bot.address);
+  assert.deepEqual([gone.shares, gone.staked, gone.owed0, gone.owed1], [0n, 0n, 0n, 0n], 'alte Range leer, Gebühren abgeholt');
+  const after = [(await erc20(tokens[0]!).balanceOf(bot.address)) as bigint, (await erc20(tokens[1]!).balanceOf(bot.address)) as bigint];
+  assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest token0 = Wallet-Änderung');
+  assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest token1 = Wallet-Änderung');
+  return range;
+}
+const balances = async (tokens: string[]) => Promise.all(tokens.map(async (token) => (await erc20(token).balanceOf(bot.address)) as bigint));
+const results: string[] = [];
+/** The first range of USDG/GLD: the start command keeps its POSITION_ID (its state names the current one). */
+let gldFirstId: string | undefined;
+
+// ------------------------------------------------------------------ 1. USDG/cbBTC: staked, rebalance
+{
+  const { info, range } = await create(CBBTC, true);
+  assert.ok(FABLES_CURRENT_HOOKS.map((hook) => getAddress(hook)).includes(getAddress(range.hook)), 'Hook des aktuellen Builds');
+  const tokens = [info.token0.address, info.token1.address];
+  // USDG buys cbBTC: the price falls out of the range
+  const moved = await pushOut(range, USDG, parseUnits('20000', 6));
+  const before = await balances(tokens);
+  const run = startBot('cbbtc', range.id.toString(), 'nein');
+  await until(run, () => run.state()?.history.length === 1 && !run.state()?.rebalance, 600_000);
+  const state = run.state()!;
+  const next = await checkRebalanced(range, state, before, tokens, true);
+  assert.match(run.output, /Position staken \(verdient FABLES statt Handelsgebühren\)/, 'neue Anteile gestaked');
+  assert.ok(!/gescheitert|Fehler/i.test(run.output), 'ohne Fehler');
+  // observed: the start line names Fables and the staked shares (the fee APR comes after ten minutes of measuring)
+  const observe = startBot('cbbtc', range.id.toString(), 'ja');
+  await until(observe, () => /Im Bereich/.test(observe.output), 120_000);
+  assert.match(observe.output, /USDG\/cbBTC, Fables, dynamische Gebühr, Tick-Spacing \d+, gestaked \(verdient FABLES statt Handelsgebühren\)/);
+  results.push(
+    `USDG/cbBTC (Hook ${range.hook.slice(0, 8)}…): angelegt und gestaked, Preis auf Tick ${moved} geschoben, Rebalance ` +
+      `in Range ${next.tickLower}..${next.tickUpper} (gestaked), Rest ${formatUnits(BigInt(state.leftover0), info.token0.decimals)} ` +
+      `${info.token0.symbol} und ${formatUnits(BigInt(state.leftover1), info.token1.decimals)} ${info.token1.symbol}`,
+  );
+}
+
+// ------------------------------------------------------------------ 2. USDG/GLD: unstaked, compound, rebalance staked
+{
+  const { info, range } = await create(GLD, false);
+  gldFirstId = range.id.toString();
+  assert.ok(FABLES_LEGACY_HOOKS.map((hook) => getAddress(hook)).includes(getAddress(range.hook)), 'Hook des alten Builds');
+  const tokens = [info.token0.address, info.token1.address];
+  // swaps back and forth inside the range: the position earns fees
+  const gldDecimals = Number(await erc20(GLD).decimals());
+  await give(GLD, whale.address, parseUnits('40', gldDecimals));
+  for (let i = 0; i < 10; i++) {
+    await swap(range.key, USDG, parseUnits('5000', 6));
+    await swap(range.key, GLD, parseUnits('15', gldDecimals));
+  }
+  const sharesBefore = (await ledger.holding(range, bot.address)).shares;
+  const compound = startBot('gld', range.id.toString(), 'nein', { AUTO_COMPOUND_STUNDEN: '0.001', STAKEN: 'nein' });
+  await until(compound, () => run2Done(compound), 300_000);
+  const afterCompound = compound.state()!;
+  assert.equal(afterCompound.history.at(-1)?.kind, 'compound', 'Compound im Verlauf');
+  assert.equal(afterCompound.tokenId, range.id.toString(), 'Compound behält die Range');
+  const held = await ledger.holding(range, bot.address);
+  assert.ok(held.shares > sharesBefore, `Anteile eingezahlt (${sharesBefore} → ${held.shares})`);
+  assert.deepEqual([held.owed0, held.owed1], [0n, 0n], 'Gebühren abgeholt');
+  assert.match(compound.output, /Gebühren abholen/);
+  // out of the range, then a rebalance that stakes (the legacy hook's stake has 4 arguments)
+  const moved = await pushOut(range, GLD, parseUnits('5', gldDecimals));
+  const before = await balances(tokens);
+  const run = startBot('gld', range.id.toString(), 'nein', { STAKEN: 'ja' });
+  await until(run, () => run.state()?.history.length === 2 && !run.state()?.rebalance, 600_000);
+  const state = run.state()!;
+  const next = await checkRebalanced(range, state, before, tokens, true);
+  results.push(
+    `USDG/GLD (alter Hook ${range.hook.slice(0, 8)}…): ungestaked angelegt, Compound der Gebühren (Anteile +` +
+      `${((Number(held.shares) / Number(sharesBefore) - 1) * 100).toFixed(2)} %), Preis auf Tick ${moved}, Rebalance in Range ` +
+      `${next.tickLower}..${next.tickUpper} und gestaked`,
+  );
+}
+// ------------------------------------------------------------------ 2b. the same position: claim, decrease, increase
+{
+  const stateFile = stateFiles.get('gld')!;
+  const first = JSON.parse(readFileSync(stateFile, 'utf8')) as BotState & { positionId?: string };
+  const lines: string[] = [];
+  const out = {
+    log: (m: string) => (lines.push(m), console.log(`  [App] ${m}`)),
+    warn: (m: string) => (lines.push(m), console.log(`  [App WARNUNG] ${m}`)),
+    notify: async (m: string) => void (lines.push(m), console.log(`  [App MELDUNG] ${m}`)),
+  };
+  const cfg = readConfig({
+    RPC_URL: RPC,
+    DEX,
+    TESTMODUS: 'nein',
+    WARTEZEIT_SEKUNDEN: '0',
+    PRUEF_INTERVALL_SEKUNDEN: '5',
+    RANGE_BREITE_PROZENT: '3',
+    PRIVATE_KEY: botKey,
+    POSITION_ID: process.env.FABLES_GLD_ID ?? gldFirstId!,
+    ZUSTAND_DATEI: stateFile,
+    ENV_DATEI: join(WORK, 'keine.env'),
+  });
+  cfg.positionManager ||= contracts.positionManager;
+  cfg.swapRouter ||= contracts.swapRouter;
+  cfg.quoter ||= contracts.quoter;
+  cfg.stateView ||= contracts.stateView;
+  cfg.maxGasGwei = 0;
+  const p = new JsonRpcProvider(RPC, network, { staticNetwork: network, pollingInterval: 100, cacheTimeout: -1 });
+  const signer = new Wallet(botKey, p);
+  const fetchJson = async (url: string) => (await fetch(url, { signal: AbortSignal.timeout(60_000) })).json();
+  const app = new Rebalancer(cfg, new Chain(p, signer, BigInt(CHAIN_ID), out.log), new StateStore(fileDocument(stateFile)), out, signer.address, {
+    fetchJson,
+  });
+  await app.init();
+  const range = (await ledger.range(BigInt(first.tokenId!)))!;
+  const run = async (kind: string) => {
+    for (let i = 0; i < 6 && (i === 0 || app.status().rebalance); i++) await app.tick();
+    const state = JSON.parse(readFileSync(stateFile, 'utf8')) as BotState;
+    assert.equal(state.rebalance, undefined, `${kind} fertig`);
+    assert.equal(state.history.at(-1)?.kind, kind, `${kind} im Verlauf`);
+  };
+  const start = await ledger.holding(range, bot.address);
+  assert.equal(start.staked, start.shares, 'gestaked vor den Aufträgen');
+  app.requestClaim();
+  await run('claim');
+  assert.deepEqual(await ledger.holding(range, bot.address), start, 'Abholen ändert die Anteile nicht');
+  const before = await balances([USDG, GLD]);
+  app.requestDecrease(50);
+  await run('decrease');
+  const half = await ledger.holding(range, bot.address);
+  assert.ok(Math.abs(Number(half.shares) / Number(start.shares) - 0.5) < 0.001, `die Hälfte bleibt (${half.shares} von ${start.shares})`);
+  assert.equal(half.staked, half.shares, 'der Rest bleibt gestaked');
+  const decreased = await balances([USDG, GLD]);
+  assert.ok(decreased[0]! > before[0]! && decreased[1]! > before[1]!, 'beide Token ins Wallet');
+  const add = parseUnits('100', 6);
+  app.requestIncrease(add, 0n);
+  await run('increase');
+  const more = await ledger.holding(range, bot.address);
+  assert.ok(more.shares > half.shares, 'mehr Anteile');
+  assert.equal(more.staked, more.shares, 'wieder ganz gestaked');
+  const spent = decreased[0]! - (await balances([USDG, GLD]))[0]!;
+  assert.ok(spent >= (add * 98n) / 100n, `die USDG sind eingezahlt (${spent})`);
+  results.push(`USDG/GLD: Abholen, Verringern um 50 % (Rest gestaked) und Erhöhen mit 100 USDG (wieder gestaked) über die Aufträge der App`);
+}
+
+function run2Done(run: ReturnType<typeof startBot>): boolean {
+  const state = run.state();
+  return state?.history.length === 1 && !state.rebalance;
+}
+
+// ------------------------------------------------------------------ 3. FABLES from the stream, for a wallet of the file
+{
+  const fetchJson = async (url: string) => {
+    const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    assert.equal(response.status, 200, `${url}: HTTP ${response.status}`);
+    return response.json();
+  };
+  const stream = new FablesStream(provider, fetchJson);
+  const file = await stream.proofs();
+  const streamContract = new Contract(FABLES_STREAM, FABLES_STREAM_ABI, provider);
+  let claimer: { address: string; owed: bigint } | undefined;
+  const leaves = [...file.leaves.entries()];
+  for (let i = 0; i < leaves.length && !claimer; i += 50) {
+    const batch = leaves.slice(i, i + 50);
+    const claimed = await Promise.all(batch.map(([, leaf]) => streamContract.claimedOf(streamKey(leaf.kind, leaf.id)) as Promise<bigint>));
+    for (let j = 0; j < batch.length; j++) {
+      const owed = batch[j]![1].cumulative - claimed[j]!;
+      // a plain wallet (no code) with at least one FABLES open
+      if (owed >= parseEther('1') && (await provider.getCode(batch[j]![0])) === '0x') {
+        claimer = { address: getAddress(batch[j]![0]), owed };
+        break;
+      }
+    }
+  }
+  assert.ok(claimer, `eine Wallet mit offenen FABLES in ${FABLES_PROOFS_URL}`);
+  const owed = await stream.owed(claimer.address);
+  assert.equal(owed.amount, claimer.owed, 'App rechnet dasselbe wie die Kette');
+  await provider.send('anvil_impersonateAccount', [claimer.address]);
+  await provider.send('anvil_setBalance', [claimer.address, `0x${parseEther('1').toString(16)}`]);
+  const before = (await erc20(FABLES_TOKEN).balanceOf(claimer.address)) as bigint;
+  await mined((await provider.getSigner(claimer.address)).sendTransaction({ to: FABLES_STREAM, data: streamClaimCall(owed.leaf!) }));
+  const got = ((await erc20(FABLES_TOKEN).balanceOf(claimer.address)) as bigint) - before;
+  assert.equal(got, owed.amount, 'FABLES wie berechnet ins Wallet');
+  assert.equal((await stream.owed(claimer.address)).amount, 0n, 'danach nichts mehr offen');
+  results.push(`FABLES: Beweis-Datei (${file.leaves.size} Wallets, asOf ${file.asOf}), ${formatUnits(got, 18)} FABLES für eine Wallet daraus abgeholt`);
+}
+
+console.log(`\n✔ Fables-Fork (Robinhood Chain):\n${results.map((line) => `  • ${line}`).join('\n')}`);
+process.exit(0);

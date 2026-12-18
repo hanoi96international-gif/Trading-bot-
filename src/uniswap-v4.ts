@@ -541,6 +541,11 @@ export class UniswapV4 {
     return { tokenId, key, poolId, tickLower: decoded.tickLower, tickUpper: decoded.tickUpper, liquidity };
   }
 
+  /** Remembers the key of a pool (a Fables hook names it for its ranges). */
+  rememberKey(key: PoolKey): void {
+    this.keys.set(poolIdOf(key), key);
+  }
+
   /** Key of a pool by id (known from a position, or stored in the PositionManager for its positions' pools). */
   async poolKey(poolId: string): Promise<PoolKey> {
     const cached = this.keys.get(poolId);
@@ -570,9 +575,14 @@ export class UniswapV4 {
   /** Fees the position earned and would get with its next change (V4 pays them out with every change). */
   async feesOwed(position: Pick<V4Position, 'tokenId' | 'poolId' | 'tickLower' | 'tickUpper'>): Promise<{ amount0: bigint; amount1: bigint }> {
     const salt = zeroPadValue(toBeHex(position.tokenId), 32);
+    return this.feesOwedAt(this.addresses.positionManager, salt, position.poolId, position.tickLower, position.tickUpper);
+  }
+
+  /** Fees a liquidity position of the PoolManager (owner and salt) earned since its last change. */
+  async feesOwedAt(owner: string, salt: string, poolId: string, tickLower: number, tickUpper: number): Promise<{ amount0: bigint; amount1: bigint }> {
     const [info, inside] = await Promise.all([
-      this.stateView.getPositionInfo(position.poolId, this.addresses.positionManager, position.tickLower, position.tickUpper, salt),
-      this.stateView.getFeeGrowthInside(position.poolId, position.tickLower, position.tickUpper),
+      this.stateView.getPositionInfo(poolId, owner, tickLower, tickUpper, salt),
+      this.stateView.getFeeGrowthInside(poolId, tickLower, tickUpper),
     ]);
     const liquidity = info.liquidity as bigint;
     return {
@@ -609,15 +619,20 @@ export class UniswapV4 {
         .staticCall({ poolKey: keyTuple(key), zeroForOne, exactAmount: amount, hookData: '0x' }, { from })
         .then((result: { amountOut: bigint }) => result.amountOut as bigint);
     const extra = amountIn / MARGINAL_PART > 0n ? amountIn / MARGINAL_PART : 1n;
-    const [amountOut, slot0, liquidity, more] = await Promise.all([
+    // a dynamic fee (Fables …) is the hook's at every swap, not the pool's stored one: read it off a small quote
+    const dynamic = withPriceAfter && (key.fee & DYNAMIC_FEE_FLAG) !== 0;
+    const small = amountIn / FEE_PROBE_PART > 0n ? amountIn / FEE_PROBE_PART : 1n;
+    const [amountOut, slot0, liquidity, more, probe] = await Promise.all([
       quoteOf(amountIn),
       this.stateView.getSlot0(poolId),
       this.stateView.getLiquidity(poolId) as Promise<bigint>,
       // a second quote that fails (too little liquidity for more) leaves the estimate from the liquidity in range
       withPriceAfter ? quoteOf(amountIn + extra).catch(() => undefined) : undefined,
+      dynamic ? quoteOf(small).catch(() => undefined) : undefined,
     ]);
     const sqrtPriceX96 = slot0.sqrtPriceX96 as bigint;
-    const fee = swapFeePips(Number(slot0.protocolFee), Number(slot0.lpFee), zeroForOne);
+    const implied = probe === undefined ? undefined : impliedFeePips(sqrtPriceX96, liquidity, zeroForOne, small, probe);
+    const fee = implied ?? swapFeePips(Number(slot0.protocolFee), Number(slot0.lpFee), zeroForOne);
     const marginal =
       more === undefined ? undefined : marginalPriceAfter(sqrtPriceX96, zeroForOne, extra, more - amountOut, fee);
     return { amountOut, sqrtPriceX96After: marginal ?? priceAfter(sqrtPriceX96, liquidity, zeroForOne, amountOut) };
@@ -637,6 +652,10 @@ export class UniswapV4 {
 
 /** The second quote asks for this part more (1/1000 = 0.1 %). */
 export const MARGINAL_PART = 1000n;
+/** A key's fee with this bit is dynamic: the hook sets it (LPFeeLibrary.DYNAMIC_FEE_FLAG). */
+export const DYNAMIC_FEE_FLAG = 0x800000;
+/** The quote that tells a dynamic fee is for this part of the amount (small enough to cross no tick). */
+const FEE_PROBE_PART = 100n;
 /** Below this many units of output difference the marginal rate is too coarse. */
 const MARGINAL_MIN_OUT = 10_000n;
 const PIPS = 1_000_000n;
@@ -683,6 +702,32 @@ function sqrtBig(value: bigint): bigint {
     if (x >= next && x - next <= 1n) return x * x <= value ? x : next;
     x = next;
   }
+}
+
+/**
+ * The fee in pips a quote of `amountIn` → `amountOut` paid, from the pool's price and liquidity in range (no tick
+ * crossed): the input that moves the price as far as the output did, against the input. Undefined where the output is
+ * too small to tell it (rounding) or the numbers do not fit.
+ */
+export function impliedFeePips(sqrtPriceX96: bigint, liquidity: bigint, zeroForOne: boolean, amountIn: bigint, amountOut: bigint): number | undefined {
+  if (liquidity === 0n || amountIn <= 0n || amountOut < 1000n) return undefined;
+  const L = Number(liquidity);
+  const sqrtP = Number(sqrtPriceX96) / 2 ** 96;
+  const out = Number(amountOut);
+  let used: number;
+  if (zeroForOne) {
+    // token1 out moves √P down by Δy / L; token0 in (after the fee) is L·(1/√P' − 1/√P)
+    const next = sqrtP - out / L;
+    if (!(next > 0)) return undefined;
+    used = L * (1 / next - 1 / sqrtP);
+  } else {
+    // token0 out moves 1/√P up by Δx / L; token1 in (after the fee) is L·(√P' − √P)
+    const inverse = 1 / sqrtP - out / L;
+    if (!(inverse > 0)) return undefined;
+    used = L * (1 / inverse - sqrtP);
+  }
+  const fee = Math.round((1 - used / Number(amountIn)) * 1_000_000);
+  return Number.isFinite(fee) && fee >= 0 && fee < 1_000_000 ? fee : undefined;
 }
 
 /** Sqrt price after taking `amountOut` out of a pool with `liquidity` in range (no tick crossed). */

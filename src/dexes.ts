@@ -50,7 +50,8 @@ export type DexId =
   | 'ramses-v3'
   | 'fluxion'
   | 'project-x'
-  | 'hyperswap-v3';
+  | 'hyperswap-v3'
+  | 'fables';
 
 export const DEX_IDS: readonly DexId[] = [
   'aero',
@@ -68,11 +69,12 @@ export const DEX_IDS: readonly DexId[] = [
   'fluxion',
   'project-x',
   'hyperswap-v3',
+  'fables',
 ];
 
 /**
- * The DEXes whose positions the bot manages: the V3-style position managers and Uniswap V4 (pools without hook;
- * src/uniswap-v4.ts).
+ * The DEXes whose positions the bot manages: the V3-style position managers, Uniswap V4 (pools without hook;
+ * src/uniswap-v4.ts) and Fables (V4 pools whose hook keeps the positions, src/fables.ts).
  */
 export const BOT_DEX_IDS: readonly DexId[] = DEX_IDS;
 
@@ -130,8 +132,13 @@ export interface DexInfo {
    * it together with the fees.
    */
   positionRewards?: string;
-  /** Symbol of the token the gauges pay to staked positions, when it is not AERO (up.: UP). */
+  /** Symbol of the token the gauges pay to staked positions, when it is not AERO (up.: UP, Fables: FABLES). */
   gaugeReward?: string;
+  /**
+   * Fables: positions are ranges in the ledger of a V4 hook (ERC-6909 shares, no NFT); staked shares stay in the
+   * wallet, FABLES come from the emission stream for the whole wallet (src/fables.ts).
+   */
+  ledger?: boolean;
   /** Contracts by chain id (decimal). */
   chains: Record<string, DexContracts>;
 }
@@ -348,6 +355,28 @@ export const DEXES: Record<DexId, DexInfo> = {
       ),
     },
   },
+  fables: {
+    id: 'fables',
+    name: 'Fables',
+    url: 'https://www.fables.fi',
+    gauges: true,
+    gaugeReward: 'FABLES',
+    ledger: true,
+    chains: {
+      // Robinhood Chain: Uniswap V4 of the chain (Fables' pools are V4 pools with its hooks); FABLES checked on-chain
+      // 18.12.2026 (symbol, 18 decimals, minted to the wallet by a claim of the stream), see src/fables.ts
+      '4663': {
+        ...v4(
+          '0x8366a39CC670B4001A1121B8F6A443A643e40951',
+          '0x58daec3116aae6D93017bAAea7749052E8a04fA7',
+          '0xF3334192D15450CdD385c8B70e03f9A6bD9E673b',
+          '0x8Dc178eFB8111BB0973Dd9d722ebeFF267c98F94',
+          '0x204FAca1764B154221e35c0d20aBb3c525710498',
+        ),
+        rewardToken: '0xb63d07CEf74bE747231d601bb2FAa6B252c68106', // FABLES
+      },
+    },
+  },
   'pancake-v3': {
     id: 'pancake-v3',
     name: 'PancakeSwap V3',
@@ -547,6 +576,16 @@ export function keyedByTickSpacing(id: DexId | undefined): boolean {
 export function farmingDex(id: DexId | undefined): boolean {
   const info = dexInfo(id);
   return info.farming !== undefined && !info.masterChef;
+}
+
+/** Fables: positions in the ledger of a V4 hook (src/fables.ts). */
+export function ledgerDex(id: DexId | undefined): boolean {
+  return dexInfo(id).ledger === true;
+}
+
+/** Uniswap V4 and Fables: pools of the chain's PoolManager (src/uniswap-v4.ts reads, quotes and swaps them). */
+export function v4Dex(id: DexId | undefined): boolean {
+  return id === 'uniswap-v4' || id === 'fables';
 }
 
 /** Staking is a MasterChef farm (PancakeSwap V3: CAKE): the NFT lies in the MasterChef, see src/masterchef.ts. */
