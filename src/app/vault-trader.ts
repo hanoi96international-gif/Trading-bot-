@@ -248,13 +248,18 @@ export class VaultTrader {
     });
   }
 
-  /** Works out a withdrawal: everything (`all`, by shares) or `amountText` of the token. */
-  async planWithdraw(info: VaultInfo, all: boolean, amountText: string, unwrap: boolean): Promise<VaultWithdrawPlan> {
+  /**
+   * Works out a withdrawal: everything (`all`, by shares) or `amountText` of the token. `ownShares`: only these of the
+   * wallet's shares are the caller's (a bot that shares the vault with another bot or the user's own deposit).
+   */
+  async planWithdraw(info: VaultInfo, all: boolean, amountText: string, unwrap: boolean, ownShares?: bigint): Promise<VaultWithdrawPlan> {
     const engine = this.wallet.requireEngine();
     const { chainId, asset } = info;
     const provider = this.wallet.provider(chainId);
     const vault = new Contract(info.address, VAULT_ABI, provider);
-    if (info.shares === 0n) throw new TradeError('Keine Anteile an diesem Vault im Wallet.');
+    const mine = ownShares !== undefined && ownShares < info.shares ? ownShares : info.shares;
+    if (mine <= 0n) throw new TradeError('Keine Anteile an diesem Vault im Wallet.');
+    const mineAssets = mine === info.shares ? info.assets : (info.assets * mine) / info.shares;
     const warnings: string[] = [];
     let shares: bigint | undefined;
     let assets: bigint;
@@ -262,12 +267,12 @@ export class VaultTrader {
     // 0: then the simulation before sending decides
     if (all) {
       const max = (await (vault.maxRedeem(engine.address) as Promise<bigint>).catch(() => 0n)) as bigint;
-      shares = max > 0n && max < info.shares ? max : info.shares;
-      if (shares < info.shares) warnings.push('Der Vault gibt gerade nicht alles frei (verliehen): abgehoben wird, was geht, der Rest bleibt im Vault.');
+      shares = max > 0n && max < mine ? max : mine;
+      if (shares < mine) warnings.push('Der Vault gibt gerade nicht alles frei (verliehen): abgehoben wird, was geht, der Rest bleibt im Vault.');
       assets = (await (vault.previewRedeem(shares) as Promise<bigint>).catch(() => vault.convertToAssets(shares))) as bigint;
     } else {
       assets = parseAmount(amountText, asset.decimals);
-      if (assets > info.assets) throw new TradeError(`Im Vault sind nur ${formatAmount(info.assets, asset.decimals)} ${asset.symbol}.`);
+      if (assets > mineAssets) throw new TradeError(`Im Vault sind nur ${formatAmount(mineAssets, asset.decimals)} ${asset.symbol}.`);
       const max = (await (vault.maxWithdraw(engine.address) as Promise<bigint>).catch(() => 0n)) as bigint;
       if (max > 0n && assets > max) throw new TradeError(`Gerade höchstens ${formatAmount(max, asset.decimals)} ${asset.symbol} abhebbar.`);
     }
@@ -294,14 +299,15 @@ export class VaultTrader {
   }
 
   /** Sends the withdrawal (after the user confirmed it), then WETH back into ETH if asked. */
-  async withdraw(plan: VaultWithdrawPlan, progress: Progress): Promise<{ hashes: string[]; hash: string; received: bigint }> {
+  async withdraw(plan: VaultWithdrawPlan, progress: Progress): Promise<{ hashes: string[]; hash: string; received: bigint; burned: bigint }> {
     const engine = this.wallet.requireEngine();
     const { info } = plan;
     const { chainId, asset } = info;
     const token = new Contract(asset.address, ERC20_ABI, this.wallet.provider(chainId));
+    const vaultShares = new Contract(info.address, VAULT_ABI, this.wallet.provider(chainId));
     const hashes: string[] = [];
     return engine.sendLock(chainId).run(async () => {
-      const before = (await token.balanceOf(engine.address)) as bigint;
+      const [before, sharesBefore] = await Promise.all([token.balanceOf(engine.address) as Promise<bigint>, vaultShares.balanceOf(engine.address) as Promise<bigint>]);
       progress(`Hebe ${plan.shares !== undefined ? 'alles' : `${formatAmount(plan.assets, asset.decimals)} ${asset.symbol}`} ab …`);
       const data =
         plan.shares !== undefined
@@ -320,13 +326,16 @@ export class VaultTrader {
       }
       const hash = await this.send(chainId, info.address, data);
       hashes.push(hash);
-      const received = ((await token.balanceOf(engine.address)) as bigint) - before;
+      const [after, sharesAfter] = await Promise.all([token.balanceOf(engine.address) as Promise<bigint>, vaultShares.balanceOf(engine.address) as Promise<bigint>]);
+      const received = after - before;
+      // the shares the withdrawal took (a bot books only its own)
+      const burned = sharesBefore > sharesAfter ? sharesBefore - sharesAfter : 0n;
       if (received === 0n) throw new TradeError(`Der Vault hat nichts ausgezahlt (Tx ${hash}); die Auszahlung steht vielleicht in seiner Warteschlange, siehe Seite des Vaults.`);
       if (plan.unwrap && received > 0n) {
         progress(`${asset.symbol} in ${gasSymbol(chainId)} umwandeln …`);
         hashes.push(await this.send(chainId, asset.address, weth9.encodeFunctionData('withdraw', [received])));
       }
-      return { hashes, hash, received };
+      return { hashes, hash, received, burned };
     });
   }
 

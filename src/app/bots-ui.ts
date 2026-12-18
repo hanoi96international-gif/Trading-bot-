@@ -1134,8 +1134,8 @@ export class BotsView {
       );
       const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: numInput(portfolio?.maxDrawdownPercent ?? 35), 'aria-label': 'Not-Stopp ab Rückgang in Prozent', autocomplete: 'off' });
       const capital = portfolio ? portfolioCapital(portfolio, this.hooks.runner.state(portfolio.id)) : undefined;
-      // new bots park their free money; bots of an older app keep what they had until the user switches it on
-      const park = h('input', { type: 'checkbox', checked: portfolio ? Boolean(portfolio.parkCash) : true, 'aria-label': 'Freies Geld verzinsen' });
+      // interest on free money only with the user's consent: off until the box is ticked
+      const park = h('input', { type: 'checkbox', checked: portfolio ? Boolean(portfolio.parkCash) : false, 'aria-label': 'Freies Geld verzinsen' });
       append(body, [
         h('div', { class: 'field' }, h('span', {}, 'Coins'), coinChips),
         h(
@@ -1160,7 +1160,9 @@ export class BotsView {
         switchLine(
           'Freies Geld verzinsen',
           park,
-          'Was nicht in Coins steckt, parkt er in einem großen Stablecoin-Vault des Vault-Finders (ab 5 Mio. $, ohne Sperrfrist) und holt es vor einem Kauf zurück. Im Rückblick seit 2021 machte das aus +73 % etwa +100 %.',
+          'Nur mit deiner Zustimmung: Was von seinem Budget gerade nicht in Coins steckt, legt er in einem großen Stablecoin-Vault des Vault-Finders an (ab 5 Mio. $, ohne Sperrfrist, gleicher Stablecoin) und holt es vor einem Kauf zurück. ' +
+            'Er nimmt nur sein eigenes Budget und zählt nur seine eigenen Anteile; andere Bots (auch der Zins-Optimierer) fassen sein freies Geld nicht an. ' +
+            'Im Rückblick seit 2021 machte das aus +73 % etwa +100 %. Risiko: Ein Vault ist ein Vertrag und kann wie jeder Vertrag Fehler haben.',
         ),
       ]);
       build = () => ({
@@ -1357,7 +1359,7 @@ export class BotsView {
       case 'portfolio': {
         // the chains of the default coins the app knows (the user picks fewer if the wallet is elsewhere)
         const usable = chains.filter((id) => PORTFOLIO_COINS.some((coin) => DEFAULT_PORTFOLIO_COINS.includes(coin.id) && coin.venues.some((venue) => venue.chainId === id)));
-        return { ...common, kind, coins: [...DEFAULT_PORTFOLIO_COINS], chains: usable.length ? usable : [chainId], budgetUsd: 1000, risk: 'calm', maxDrawdownPercent: 35, parkCash: true };
+        return { ...common, kind, coins: [...DEFAULT_PORTFOLIO_COINS], chains: usable.length ? usable : [chainId], budgetUsd: 1000, risk: 'calm', maxDrawdownPercent: 35, parkCash: false };
       }
       case 'guard': {
         // the position asked for, else the first one without a protection

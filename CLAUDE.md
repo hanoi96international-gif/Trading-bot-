@@ -29,7 +29,43 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.0)
+## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.0, WIP 1.30.1 siehe unten)
+
+### WIP 1.30.1 (nicht released, Branch `claude/sleepy-hypatia-raj8qc`, WIP-Commit nach 6d1c258)
+
+Auftrag: „Der Zinsen freies Geld bot ist nicht automatisch implementiert in den Portfolio bot korrekt? Nix das der eine
+bot dem anderen das Budget weg ist. Deswegen lieber als Option im Portfolio bot das man zustimmt …“. Gefundene Lücken
+in 1.30.0: (1) Vault-Anteile waren nicht je Bot getrennt: Portfolio-Trader (`readCash`/`unparkCash`) und
+Zins-Optimierer (Wechsel hebt „alles“ ab) zählten und hoben **alle** Anteile des Wallets am Vault ab, auch die des
+anderen Bots oder eigene Einzahlungen des Nutzers. (2) Das freie Geld des Portfolio-Traders war nur vor dem
+Zins-Optimierer geschützt, nicht vor Sparplan, Gas-Wächter, Kurs-Order, Lern-Trader.
+
+**Schon gebaut (tsc grün, Tests noch nicht gelaufen):**
+- `vault-trader.ts`: `planWithdraw(…, ownShares?)` (alles = nur eigene Anteile, Teilbetrag ≤ Wert der eigenen),
+  `withdraw` gibt `burned` (verbrannte Anteile) zurück.
+- `bots.ts`: `PortfolioCash.shares`, `ParkedVault.shares` (eigene Anteile, Basiseinheiten); `parkCash` Doku: nur mit
+  Zustimmung; `botExplanation` sagt, dass andere Bots das freie Geld nicht anfassen.
+- `bot-runner.ts`: `cashShares` (Bücher aus 1.30.0: `inUsd` zum Kurs jetzt), `yieldShares` (vorher: Anteile des
+  Wallets minus die der Portfolio-Trader im selben Vault), `sharesWorth`/`sharesFor`; `rememberVault(…, added)`
+  addiert Anteile; `yieldSpendable` entfernt → `spendable` zieht für **alle** Bots `portfolioReserved` ab
+  (`workOutReserve`: freies Geld je Portfolio-Trader mit echtem Geld = frei − geparkt, verteilt auf die Stablecoins
+  seiner Chains, größte zuerst; Cache `this.reserve`, zurückgesetzt in `runBot`, `confirm`, nach jedem `act`-Lauf);
+  `stables(chainId, self)`, Portfolio-Aufrufe mit `bot.id`; neue Methode `setParkCash(id, on)`.
+- `bots-ui.ts`: Häkchen „Freies Geld verzinsen“ für neue Bots **aus**, Text als Zustimmung mit Risiko; Vorlage
+  `parkCash: false`.
+
+**Offen (in dieser Reihenfolge):**
+1. Karte (`portfolio-ui.ts` `cashLine`): Knopf „Zinsen erlauben …“ (Dialog mit Erklärung, `hooks.authenticate` bei
+   echtem Geld, dann `hooks.runner.setParkCash(bot.id, true)`) bzw. „Ausschalten“; Text bei „aus“: bleibt im Wallet,
+   andere Bots fassen es nicht an.
+2. Tests: `test/bot-runner.test.ts` Mock-Vault anpassen (`planWithdraw` mit `ownShares`, `withdraw` gibt `burned`,
+   „alles“ nur `plan.shares`); neue Tests: Portfolio und Zins-Optimierer im selben Vault (keiner nimmt die Anteile des
+   anderen), Sparplan/Gas-Wächter lassen das freie Geld des Portfolio-Traders liegen, Buch aus 1.30.0 ohne `shares`.
+   Den Test „yield optimizer leaves the free money …“ prüfen (läuft jetzt über `spendable`).
+3. App-Test `e2e/app-test.ts`: beim Anlegen des Portfolio-Traders das Häkchen „Freies Geld verzinsen“ setzen (sonst
+   keine Papier-Zinsen und kein Parken), ggf. Knopf auf der Karte prüfen.
+4. README (Portfolio-Trader: Zustimmung, getrennte Anteile, Sperre für andere Bots), versionCode 57 / 1.30.1, Build,
+   Zertifikat, Release.
 
 ### 1.30.0 (released 18.12.2026 abends, Branch `claude/sleepy-hypatia-raj8qc`, versionCode 56)
 

@@ -199,7 +199,8 @@ export interface PortfolioBot extends BotCommon {
   maxDrawdownPercent: number;
   /**
    * The money not in coins earns interest in a large stablecoin vault of the vault finder (taken out before a buy).
-   * Undefined: off (bots created before 1.30.0).
+   * Only with the user's consent (a switch in the form, a button on the card); off for new bots since 1.30.1.
+   * Undefined: off.
    */
   parkCash?: boolean;
 }
@@ -371,6 +372,11 @@ export interface PortfolioCash {
   inUsd?: number;
   /** Real money: what the shares are worth at the last look (dollars). */
   valueUsd?: number;
+  /**
+   * Real money: the bot's own shares of the vault (base units). Only these count and are taken out: the yield
+   * optimizer, another bot or the user may hold shares of the same vault. Undefined in books of 1.30.0.
+   */
+  shares?: string;
 }
 
 export interface TraderHolding {
@@ -426,6 +432,11 @@ export interface ParkedVault {
   address: string;
   name: string;
   protocol: string;
+  /**
+   * The bot's own shares (base units): a portfolio trader or the user may hold shares of the same vault, the yield
+   * optimizer counts and moves only these. Undefined before 1.30.1.
+   */
+  shares?: string;
 }
 
 export function emptyState(): BotState {
@@ -1182,8 +1193,9 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
           : 'Normal: der Anteil hängt nur vom Trend ab.',
         `Kauft auf ${list(bot.chains)}, wo das Wallet Stablecoins und Gas hat; fehlen sie, schickt er Stablecoins über Relay auf die Chain des Coins.`,
         bot.parkCash
-          ? 'Was nicht in Coins steckt, parkt er in einem großen Stablecoin-Vault (ab 5 Mio. $, ohne Sperrfrist) und verdient Zinsen; vor einem Kauf holt er das Nötige heraus.'
-          : 'Was nicht in Coins steckt, bleibt als Stablecoin im Wallet (ohne Zinsen).',
+          ? 'Mit deiner Zustimmung parkt er, was nicht in Coins steckt, in einem großen Stablecoin-Vault (ab 5 Mio. $, ohne Sperrfrist) und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Er zählt und holt nur seine eigenen Anteile am Vault.'
+          : 'Was nicht in Coins steckt, bleibt als Stablecoin im Wallet (ohne Zinsen); Zinsen nur, wenn du „Freies Geld verzinsen“ erlaubst.',
+        'Sein freies Geld fassen andere Bots nicht an (auch der Zins-Optimierer nicht): für sie ist es im Wallet gesperrt.',
         'Bitcoin-Marktlage und Funding der Coins zeigt die Karte als Information; sie entscheiden nicht mit.',
         `Fällt sein Kapital ${percentText(bot.maxDrawdownPercent)} unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst.`,
       ];
