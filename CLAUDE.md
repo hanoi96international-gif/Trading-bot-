@@ -29,7 +29,24 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.1)
+## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.1, WIP 1.31.0 Farmen siehe unten)
+
+### WIP 1.31.0: Farmen (nicht released, Stand 18.12.2026 abends, Session mit Limit gesichert)
+
+Aufträge nach 1.30.1: „Bist du dir sicher bei den Pools, dass es keine weiteren Farming-Pools wie bei Aero gibt? In
+Aero wird die APR für einzelne Intervalle angezeigt. Es gibt doch auch andere Anbieter, die den DEX-Token als Belohnung
+ausgeben … Das muss ganz genau analysiert werden“, dann „Cake Farm etc müssen mit eingearbeitet werden“, „Weiter, alle
+Farmen aus der Analyse einbauen“ und „Analyse abschließen, nix Ungeprüftes“ (jede Adresse an der Chain, jeder
+Selektor gegen den Bytecode, Zahlen mit Quelle und Datum; was nicht prüfbar ist, getrennt mit Grund, nicht als
+Empfehlung). Gewünscht ist auch die APR je Range (wie aero.xyz) für alle Farm-Pools im Pool-Finder.
+
+- **Analyse:** `notes/farming-analyse.md` (Bericht des Analyse-Agenten; Stand siehe dort, offene Prüfungen unter
+  „Noch zu prüfen“).
+- **CAKE-Farm (PancakeSwap MasterChef V3):** WIP-Commit(s) aus dem Worktree-Branch `claude/cake-farm-wip`, in diesen
+  Branch gemergt (Stand und offene Schritte siehe Commit-Nachricht und Abschnitt unten, sobald ergänzt).
+- **Als Nächstes:** CAKE-Farm fertig (Fork-Test `e2e:pancake-farm-fork` gegen echte Verträge, App-Test für Schalter
+  „In die Farm“ und offene CAKE), danach jede Farm aus der Analyse (eigener Agent je Farm-Art in einem Worktree hat sich
+  bewährt), APR je Range im Pool-Finder für alle Farm-Pools, App-Test, README, Release 1.31.0 (versionCode 58).
 
 ### 1.30.1 (released 18.12.2026 abends, Branch `claude/ecstatic-knuth-3r4wah`, versionCode 57)
 
