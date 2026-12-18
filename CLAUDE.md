@@ -42,8 +42,20 @@ Empfehlung). Gewünscht ist auch die APR je Range (wie aero.xyz) für alle Farm-
 
 - **Analyse:** `notes/farming-analyse.md` (Bericht des Analyse-Agenten; Stand siehe dort, offene Prüfungen unter
   „Noch zu prüfen“).
-- **CAKE-Farm (PancakeSwap MasterChef V3):** WIP-Commit(s) aus dem Worktree-Branch `claude/cake-farm-wip`, in diesen
-  Branch gemergt (Stand und offene Schritte siehe Commit-Nachricht und Abschnitt unten, sobald ergänzt).
+- **CAKE-Farm (PancakeSwap MasterChef V3):** WIP-Commit 67e1a20 (Worktree-Branch `claude/cake-farm-wip`, Basis 6d1c258),
+  in diesen Branch gemergt (603e595, ohne Konflikte). Neu `src/masterchef.ts`, `e2e/pancake-farm-fork.ts`
+  (`npm run e2e:pancake-farm-fork`), Änderungen in rebalancer.ts, engine.ts, trader.ts, ui.ts, dex-adapter.ts, dexes.ts,
+  fork-anlegen.ts. Im Worktree waren `tsc` und `npm test` (389) grün; **nach dem Merge mit 1.30.1 nicht erneut geprüft.**
+  - MasterChef-Adressen auf BNB Chain, Ethereum, Base, Arbitrum an der Chain geprüft; **aktiv nur BNB Chain** (54 Pools,
+    gut 3.100 CAKE am Tag).
+  - Fork-Test grün bis: Vertragsprüfung, Staken, pendingCake > 0 nach 1 h, Preis aus der Range. **Scheitert** beim
+    Schritt „aus der Farm holen“: `withdraw(id, bot)` am MasterChef revertiert ohne Fehlertext (Ursache offen; auf dem
+    Fork von der Bot-Adresse nachstellen).
+  - Gebaut, nicht bewiesen: Rebalance/Compound/Erhöhen/Verringern/Abholen in der Farm, Wieder-Staken, CAKE-APR, offene
+    CAKE in der Anzeige, Positionssuche über den MasterChef, Trader staked nach dem Mint, Texte.
+  - Offen: withdraw-Fehler, `FORK_CHAIN=56 FORK_DEXES=pancake-v3 npm run fork:anlegen`, Pool-Finder (CAKE-Farmen mit APR je
+    Range, Zuordnung zu DefiLlama über die Gebühr), Unit-Tests für masterchef.ts, `e2e:pancake` erneut, App-Test (neue
+    Texte „CAKE + Gebühren (Farm)“, PancakeSwap-Karte; für „In die Farm“ eine nachgebaute Farm), README.
 - **Als Nächstes:** CAKE-Farm fertig (Fork-Test `e2e:pancake-farm-fork` gegen echte Verträge, App-Test für Schalter
   „In die Farm“ und offene CAKE), danach jede Farm aus der Analyse (eigener Agent je Farm-Art in einem Worktree hat sich
   bewährt), APR je Range im Pool-Finder für alle Farm-Pools, App-Test, README, Release 1.31.0 (versionCode 58).
