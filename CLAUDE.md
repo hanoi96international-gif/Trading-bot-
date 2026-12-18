@@ -29,10 +29,34 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 spät nachts, released ist 1.34.0; 1.35.0 gebaut und gesichert, aber NICHT released)
+## Stand und offene Punkte (19.12.2026 früh, released ist 1.35.0; danach Nest CL in Arbeit)
 
-### 1.35.0 in Arbeit (Branch `claude/funny-cerf-k015h3`, gesichert, nicht released; geplant versionCode 62)
+### 1.35.0 (released 19.12.2026 früh, Branch `claude/ecstatic-clarke-tgemht`, versionCode 62)
 
+Gebaut auf `claude/funny-cerf-k015h3` (3 Commits bis 26cc66e, per Fast-Forward übernommen), fertig getestet und
+released in der Session auf `claude/ecstatic-clarke-tgemht`. Dort kamen dazu (Auftrag mit Keystore „Weiter mit
+Übergabe“, dann ein Foto der Web-App: **„Fehler in App“**, dann „Du hast alle Freigaben die du brauchst“):
+- **Reiter-Leiste der Web-App mitten im Bild** (Foto iPhone, Position mit „xAERO-Rewards (staken)“: Leiste bei ~61 %
+  der Höhe, links abgeschnitten „ersicht“, darunter die Seite). Ursache (hergeleitet, nicht am Gerät geprüft): iOS
+  zoomt bei Feldern unter 16 px (die App hat 15 px) beim Fokus hinein, und nach dem Schließen der Tastatur bleiben
+  feste Elemente oft an der alten Stelle. Lösung: `maximum-scale=1` in `web/pwa/index.html` (nur Web-App), 16 px in
+  Feldern auf iOS (`@supports (-webkit-touch-callout: none)`, `input.swap-amount` bleibt 28 px),
+  `src/app/web-viewport.ts` (`watchViewport` aus `web-main.ts`: misst Leiste gegen `visualViewport`, schiebt sie
+  über `--bar-shift-x/-y` nur nach unten zurück, nicht bei Zoom; `body.typing` blendet sie bei offener Tastatur aus;
+  `keyboardOpen` = Feld im Fokus und sichtbarer Bereich ≥ 120 px kürzer als `clientHeight`), `html.web-app` mit Platz
+  und einem Streifen in `--bg` unter der Statusleiste (das Foto zeigte Text unter der Uhr). Tests:
+  `test/web-viewport.test.ts` (5), `test:web` neu „Reiter-Leiste: bleibt unten …“ (verschiebt `visualViewport` per
+  Getter-Override). **„xAERO“ ist kein Fehler:** Auf Robinhood Chain, Ink, Ethereum (`0x9e14…29E2`), OP (`0xbdEa…4C54`)
+  und Arbitrum (`0x436a…EC82`) heißt Aeros Reward-Token an der Chain „xAERO“ (DexScreener, 19.12.2026); die Karte
+  zeigt das Symbol des Tokens (`reward?.symbol`). Auf Base liefern neue Gauges kein `rewardToken()` mehr (revert),
+  die App nimmt dort `REWARD_TOKENS` (nicht weiter verfolgt).
+- **Graue Logos (AAA1) behoben, soweit es DEXe/Chains betrifft:** `scripts/dex-logos.mjs` baut jetzt auch up.,
+  Ramses (`ramses-cl-v2`), Fluxion, Project X, HyperSwap, Fables, Orca, Raydium (`DEX_EXTRA_LOGOS`) und die Chains
+  X Layer, HyperEVM (`hyperliquid`), Solana (`CHAIN_EXTRA_LOGOS`) ein; `dexLogoUrl`/`chainLogoUrl` nehmen sie,
+  `ADDRESS_LOGOS` gibt UP, RAM und FABLES das Logo ihres DEX. App-Test prüft, dass alle 18 DEX-Kacheln `data:`-Logos
+  haben. Ob am Gerät auch Token-Logos grau sind, ist ungeklärt (Foto fehlt).
+
+Aufträge nach 1.34.0 (Session davor), der Reihe nach:
 Aufträge nach 1.34.0, der Reihe nach:
 1. Foto einer Aero-Karte im Pool-Finder (O/USDC CL200 mit „APR je Range“): **„Alles muss so aussehen wie das“**.
 2. „Die Logos sind immer noch grau / Bitte in die offenen Punkte aufnehmen“ (aufgenommen als AAA1, nicht behoben).
@@ -71,32 +95,37 @@ Aufträge nach 1.34.0, der Reihe nach:
   Hosts: `raw.githubusercontent.com` in `API_HOSTS` (`web-platform.ts`) und `Http.java`. Texte in `ui.ts` (DEX-Karte)
   und README angepasst.
 
-**Geprüft:** `tsc`; `npm test` 424 (neu: `poolDepthGauge`, `test/range-reader.test.ts`, in `test/fables.test.ts` die
-Quellen/Rückfälle und das Spiegel-Skript mit der Fixture); `npm run test:app` ganz grün 176 ✔ **auf dem Stand vor den
-Fables-Änderungen** (Pool-Finder-Prüfung neu: Uniswap V3 auf der Test-Chain mit Factory und NPM aus `.soldeps`,
-Pool WETH/USDC 0,3 %, Tabelle mit 4 fallenden Werten, Screenshot `13j-pool-uniswap-range`, erwartete APR beim Anlegen;
-„22083 in 1428 Multicall3-Anfragen, 618 einzeln“). Spiegel-Skript live gegen S3. Push mit Workflow-Datei auf den
-Branch angenommen.
+**Geprüft (Endstand 1.35.0):** `tsc`; `npm test` 429; `npm run test:app` ganz grün 176 ✔ (88 Prüfungen, „12174 in
+1371 Multicall3-Anfragen, 572 einzeln“; neu u. a. Uniswap V3 auf der Test-Chain mit „APR je Range“, Screenshot
+`13j-pool-uniswap-range`, und die eingebauten DEX-Logos); `npm run test:web` 13 ✔; `assembleRelease`/`lintRelease` mit
+`-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert, Zertifikat geprüft. Spiegel-Skript live gegen
+S3 (Session davor). Nicht am Gerät, nicht mit echtem Geld; die Korrektur der Reiter-Leiste nicht auf einem echten
+iPhone (nur Chromium mit nachgespieltem `visualViewport`).
 
-**Offen für 1.35.0, der Reihe nach:**
-1. `npm run build:web`, `npm run test:app` (nach den Fables-Änderungen erneut), `npm run test:web`.
-2. Gradle `assembleRelease`/`lintRelease` mit `-I xlint.gradle --rerun-tasks` (Java geändert: `Http.java`).
-3. versionCode 62 / 1.35.0, `node scripts/release.mjs …`, Zertifikat prüfen, CLAUDE.md, Push Branch und main
-   (vorher `git fetch origin main` und Vorfahren-Prüfung). Keystore lag im Scratchpad dieser Session (`keys/`).
-4. **Nach dem Push auf main:** Der Workflow läuft erst von main aus (Zeitplan gilt nur auf dem Standard-Branch).
-   Prüfen, dass der Branch `fables-daten` entsteht: `git ls-remote origin fables-daten` und
+**Nach dem Release offen:**
+1. **Branch `fables-daten` prüfen.** Der Workflow läuft erst von main aus (Zeitplan nur auf dem Standard-Branch):
+   `git ls-remote origin fables-daten` und
    `https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/fables-daten/stream/index.json`. Die
    Actions-API ist für diese Sessions gesperrt („not permitted through this proxy“): Läufe sieht nur der Nutzer
    (Reiter Actions). Falls der Push des Jobs scheitert: Settings → Actions → General → Workflow permissions „Read and
    write“ (die Datei fordert `contents: write` an). Bis der Branch da ist, zeigt die Web-App den Grund statt FABLES.
    Öffentliche Repos: Zeitpläne stoppen nach 60 Tagen ohne Aktivität im Repo.
-5. Nicht gebaut: **Fables-Positionssuche in der Web-App.** Idee: derselbe Job liest die ERC-6909-`Transfer` der 13
+2. Nicht gebaut: **Fables-Positionssuche in der Web-App.** Idee: derselbe Job liest die ERC-6909-`Transfer` der 13
    Hooks (`Transfer(address,address,address,uint256,uint256)`, `to` und `id` indiziert) und schreibt je Wallet die
    Range-Nummern (`ranges/<xx>.json`), die App prüft jede an der Chain wie die Kandidaten des Indexers. Gemessen:
    Robinhood Chain ≈ 0,106 s je Block, Stream seit 2026-10-20 (erster Root), also ≈ 48 Mio. Blöcke ≈ 480 Abfragen
    `eth_getLogs` zu 100.000 Blöcken für den ersten Lauf, danach eine je Lauf. Die Messung des ganzen Laufs hat der
    Nutzer abgebrochen (dauerte zu lange); nicht weiter verfolgt.
-6. Danach: graue Logos (AAA1), dann Nest CL (Reihenfolge unter 1.31.0).
+3. Nest CL (nächste Farm), dann die übrigen der Reihe (unter 1.31.0).
+
+**Umgebung (neu in dieser Session):** Die Session lief zuerst in der Umgebung „Default“ ohne freigegebene Hosts (die
+früheren Umgebungen „Trading-bot-“ gab es nicht mehr). Neu angelegt: persönliche Umgebung **„Trading-bot-“**
+(`env_01GqHDCoghTmmiFiPFwmzr1Y`) mit dl.google.com, icons.llamao.fi, yields.llama.fi, mainnet.base.org,
+base-rpc.publicnode.com, rpc.mainnet.chain.robinhood.com, api.dexscreener.com, www.fables.fi und (für Nest CL)
+rpc.hyperliquid.xyz, rpc.hypurrscan.io, blaze.nest.aegas.it, app.usenest.xyz, docs.usenest.xyz, usenest.xyz.
+Werkzeuge von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, `maven-mirror.gradle`,
+`xlint.gradle`), `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh` (zusammen etwa 5 min). Keystore aus
+dem Upload dieser Session im Scratchpad (`keys/`).
 
 ### Auftrag „alle Pool-Karten so ausführlich wie Aero“ (Befund vor dem Bau, umgesetzt oben)
 
@@ -802,10 +831,15 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** 1.35.0 fertig testen und releasen (Liste „Offen für 1.35.0“ oben), danach den Branch
-   `fables-daten` prüfen; dann graue Logos (AAA1) und die weiteren Farmen der Reihe (Nest CL …, unter 1.31.0).
+AAA. **Als Nächstes (Session):** Branch `fables-daten` prüfen (siehe 1.35.0 „Nach dem Release offen“), dann Nest CL
+   und die weiteren Farmen der Reihe (unter 1.31.0).
 
-AAA1. **Offener Punkt (Meldung des Nutzers nach 1.34.0): „Die Logos sind immer noch grau“.** Grau ist der Ersatz des
+AAA00. **Nach 1.35.0 (nur der Nutzer):** Web-App aktualisieren (Update-Karte bzw. Optionen → „Nach Updates suchen“),
+   in ein Feld tippen (z. B. „Erhöhen“), Tastatur schließen: Die Reiter-Leiste muss unten bleiben. Falls nicht: Foto.
+   Pool-Finder: „APR je Range“ an Uniswap-/PancakeSwap-Karten; Reiter DEXe: farbige Logos.
+
+AAA1. **(In 1.35.0 für DEXe, Chains und Reward-Token erledigt; Token-Logos ungeklärt.) Meldung des Nutzers nach
+   1.34.0: „Die Logos sind immer noch grau“.** Grau ist der Ersatz des
    Logo-Dienstes (`Logos.java` bzw. Service Worker der Web-App), wenn das Laden scheitert. Betroffen sind die DEXe ohne
    eingebautes Logo, die `dexLogoUrl` (`src/app/logos.ts`) über `protocolLogoUrl` aus dem Netz holt: up. (`up`), Ramses
    (`ramses-cl-v2`), Fluxion (`fluxion-network`), Project X (`project-x`), HyperSwap (`hyperswap-v3`), Fables
@@ -1379,7 +1413,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -1413,7 +1447,7 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
 f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0, 1.30.0 und der WIP-Commit 673b18d) ist
-ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0), `claude/funny-cerf-k015h3` (1.33.0, 1.34.0) und `claude/wizardly-maxwell-lyk1it` (Fables, in 1.34.0).
+ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0), `claude/funny-cerf-k015h3` (1.33.0, 1.34.0, WIP von 1.35.0), `claude/wizardly-maxwell-lyk1it` (Fables, in 1.34.0) und `claude/ecstatic-clarke-tgemht` (1.35.0).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

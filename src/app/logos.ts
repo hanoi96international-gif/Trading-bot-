@@ -6,7 +6,7 @@ import { getAddress } from 'ethers';
 import { HYPERCORE_ID, chainInfo } from '../chains.ts';
 import { listedToken } from '../token-list.ts';
 import { h } from './dom.ts';
-import { DEX_EXTRA_LOGOS, PROTOCOL_LOGOS } from './dex-logo-data.ts';
+import { CHAIN_EXTRA_LOGOS, DEX_EXTRA_LOGOS, PROTOCOL_LOGOS } from './dex-logo-data.ts';
 import { CHAIN_LOGOS, DEX_LOGOS, TOKEN_LOGOS } from './logo-data.ts';
 
 /** Wrapped and bridged forms that look like the token itself. */
@@ -54,6 +54,9 @@ const ADDRESS_LOGOS: Record<string, string> = {
   '43114:0x13a466998ce03db73abc2d4df3bbd845ed1f28e7': DEX_EXTRA_LOGOS['pharaoh-v3']!, // PHAR
   '43114:0xcd94a87696fac69edae3a70fe5725307ae1c43f6': DEX_EXTRA_LOGOS['blackhole-clmm']!, // BLACK
   '56:0xf4c8e32eadec4bfe97e0f595add0f4450a863a11': DEX_EXTRA_LOGOS['thena-integral']!, // THE
+  '4663:0x57c0e45cb534413d1c20a4240955d6bb250bb4f1': DEX_EXTRA_LOGOS.up!, // UP
+  '999:0x555570a286f15ebdfe42b66ede2f724aa1ab5555': DEX_EXTRA_LOGOS['ramses-v3']!, // RAM
+  '4663:0xb63d07cef74be747231d601bb2faa6b252c68106': DEX_EXTRA_LOGOS.fables!, // FABLES
 };
 
 /** Trust Wallet's folder names of the chains (github.com/trustwallet/assets/blockchains). */
@@ -141,7 +144,8 @@ export function chainLogoUrl(chain: string): string | undefined {
   // other chains: DefiLlama's icon by the chain's name (fetched by the app, a letter if it has none); HyperEVM is
   // DefiLlama's "Hyperliquid L1" with the icon "hyperliquid"
   const llama = lower === 'hyperevm' || lower === 'hypercore' || lower === 'hyperliquid l1' ? 'hyperliquid' : lower;
-  return logoService([`https://icons.llamao.fi/icons/chains/rsz_${encodeURIComponent(llama)}?w=48&h=48`]);
+  // X Layer, HyperEVM and Solana are built in (scripts/dex-logos.mjs)
+  return CHAIN_EXTRA_LOGOS[llama] ?? logoService([`https://icons.llamao.fi/icons/chains/rsz_${encodeURIComponent(llama)}?w=48&h=48`]);
 }
 
 /**
@@ -156,25 +160,26 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('pancake')) return DEX_LOGOS['pancake-v3'];
   if (lower.startsWith('balancer')) return DEX_LOGOS.balancer;
   if (lower.startsWith('sushi')) return DEX_LOGOS.sushiswap;
-  if (lower.startsWith('fluxion')) return protocolLogoUrl('fluxion-network');
+  // built in (scripts/dex-logos.mjs, DefiLlama's protocol icons): before, the phone fetched them and showed grey
+  if (lower.startsWith('fluxion')) return DEX_EXTRA_LOGOS.fluxion;
   // HyperEVM: DefiLlama's protocols "project-x" and "hyperswap-v3"
-  if (lower.startsWith('project x') || lower.startsWith('project-x') || lower === 'prjx') return protocolLogoUrl('project-x');
-  if (lower.startsWith('hyperswap')) return protocolLogoUrl('hyperswap-v3');
+  if (lower.startsWith('project x') || lower.startsWith('project-x') || lower === 'prjx') return DEX_EXTRA_LOGOS['project-x'];
+  if (lower.startsWith('hyperswap')) return DEX_EXTRA_LOGOS['hyperswap-v3'];
   // the Solana DEXes of the app: DefiLlama's protocols "orca" and "raydium"
-  if (lower.startsWith('orca')) return protocolLogoUrl('orca');
-  if (lower.startsWith('raydium')) return protocolLogoUrl('raydium');
+  if (lower.startsWith('orca')) return DEX_EXTRA_LOGOS.orca;
+  if (lower.startsWith('raydium')) return DEX_EXTRA_LOGOS.raydium;
   if (lower.startsWith('curve')) return TOKEN_LOGOS.CRV;
   if (lower.startsWith('quickswap')) return DEX_EXTRA_LOGOS['quickswap-v3'];
   if (lower.startsWith('camelot')) return DEX_EXTRA_LOGOS['camelot-v3'];
   if (lower.startsWith('pharaoh')) return DEX_EXTRA_LOGOS['pharaoh-v3'];
-  // Ramses: DefiLlama's protocol of its CL pools (the phone's logo service fetches it)
-  if (lower.startsWith('ramses')) return protocolLogoUrl('ramses-cl-v2');
+  // Ramses: DefiLlama's protocol of its CL pools ("ramses-cl-v2")
+  if (lower.startsWith('ramses')) return DEX_EXTRA_LOGOS['ramses-v3'];
   if (lower.startsWith('blackhole')) return DEX_EXTRA_LOGOS['blackhole-clmm'];
   if (lower.startsWith('thena')) return DEX_EXTRA_LOGOS['thena-integral'];
   // up. (Robinhood Chain): DefiLlama's protocol "up"
-  if (lower === 'up' || lower === 'up.' || lower.startsWith('up v') || lower.startsWith('up (')) return protocolLogoUrl('up');
-  // Fables (Robinhood Chain): DefiLlama's protocol "fables" (without it the letters stand in)
-  if (lower.startsWith('fables')) return protocolLogoUrl('fables');
+  if (lower === 'up' || lower === 'up.' || lower.startsWith('up v') || lower.startsWith('up (')) return DEX_EXTRA_LOGOS.up;
+  // Fables (Robinhood Chain): DefiLlama's protocol "fables"
+  if (lower.startsWith('fables')) return DEX_EXTRA_LOGOS.fables;
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

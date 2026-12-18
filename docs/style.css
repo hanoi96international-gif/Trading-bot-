@@ -2054,6 +2054,13 @@ details[open] > summary::after {
   background: rgba(14, 17, 23, 0.96);
   border-top: 1px solid var(--line);
   backdrop-filter: blur(12px);
+  /* web app on an iPhone: moved back to the bottom of the screen if iOS left it elsewhere (web-viewport.ts) */
+  transform: translate(var(--bar-shift-x, 0px), var(--bar-shift-y, 0px));
+}
+
+/* web app: while the keyboard is open the bar would stand in the middle of the page (web-viewport.ts) */
+body.typing .tabbar {
+  display: none;
 }
 
 .tabbar button {
@@ -6141,4 +6148,40 @@ li.dex-farm .create-position {
 li.dex-farm .create-position .icon-svg {
   width: 14px;
   height: 14px;
+}
+
+/* ------------------------------------------------------------------ web app (iPhone, iPad) */
+
+/*
+ * iOS zooms in on a field with text under 16 px when it gets the focus, and a web app on the home screen stays
+ * zoomed: the tab bar then stood in the middle of the screen, cut off at the left. 16 px in every field on iOS
+ * (-webkit-touch-callout exists only there); the large amount of the swap keeps its size.
+ */
+@supports (-webkit-touch-callout: none) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  input.swap-amount {
+    font-size: 28px !important;
+  }
+}
+
+/* the web app draws under the iPhone's status bar: room at the top, and a strip in the page colour behind the clock */
+.web-app .screen {
+  padding-top: calc(12px + env(safe-area-inset-top));
+}
+
+.web-app body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top);
+  background: var(--bg);
+  z-index: 20;
+  pointer-events: none;
 }

@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.34.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.34.0.apk).
+   [Conan Money herunterladen (aero-bot-1.35.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.35.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -501,6 +501,10 @@ Quelle Rewards, kommt eine Zeile **„Rewards (PHAR)“** bzw. **„In der Farm 
 Preis verteilt, geschätzt) und **„Zusammen“**. „Im Bot anlegen“ nennt dann die erwartete APR für die gewählte Range.
 Ausgenommen: Solana-Pools und Aero/up. ohne Daten der Chain. „Gebühren/Tag“ zählt bei Pools ohne Gebühren-APR in der
 Quelle (Thena) die Rewards nicht mehr als Gebühren.
+
+**Logos (1.35.0):** Die Logos von up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca und Raydium, der Chains
+X Layer, HyperEVM und Solana und der Reward-Token UP, RAM und FABLES sind jetzt in der App eingebaut. Vorher kamen sie
+erst aus dem Netz und blieben grau, wenn das scheiterte.
 
 **Neu in 1.33.0:** Die CAKE-Farmen sind so ausführlich wie die Pools von Aero. DefiLlama führt PancakeSwap V3 auf der
 BNB Chain nicht; deshalb fragt der Pool-Finder nach dem Lesen der Chain **DexScreener** nach dem Volumen der letzten
@@ -1813,6 +1817,12 @@ Face ID / Touch ID bzw. das Passwort braucht die App beim Öffnen, nach der eing
   während sie offen ist (bis 1.22.0 nur über Optionen → „Nach Updates suchen“). Sie zeigt „Update verfügbar“; „Jetzt aktualisieren“ lädt sie neu. Anders als bei der APK prüft
   hier keine Signatur, was GitHub Pages ausliefert. Schütze deshalb dein GitHub-Konto mit Zwei-Faktor-Anmeldung:
   Wer in dieses Repository schreiben kann, kann die Web-App ändern.
+- **Reiter-Leiste (ab 1.35.0):** Auf dem iPhone stand die Leiste unten nach dem Tippen in ein Feld manchmal mitten
+  im Bild und war links abgeschnitten („ersicht“). Ursache: iOS zoomt bei Feldern mit Schrift unter 16 px hinein
+  und lässt Leisten nach dem Schließen der Tastatur oft an der alten Stelle stehen. Jetzt haben die Felder auf iOS
+  16 px, die Web-App zoomt beim Tippen nicht mehr, die Leiste verschwindet, solange die Tastatur offen ist, und
+  rückt an die Unterkante zurück, falls iOS sie woanders lässt. Oben hält ein Streifen in der Farbe der App Text
+  von der Uhr und der Statusleiste fern.
 - Dienste, die keine Anfragen aus dem Browser zulassen, fehlen in der Web-App; das Tauschen nimmt dann die direkten
   Pools.
 - **Positionen (ab 1.22.0, bei jedem Start ab 1.25.0):** Bei jedem Start (und nach mehr als einer halben Stunde im
@@ -2093,6 +2103,16 @@ eine Erinnerung über den Service Worker und erkennt Pausen der Seite an einer L
 die Seite als angehalten; Desktop-Browser drosseln versteckte Timer auf etwa einen je Minute). Eine Pause geht über
 `onFrozen` als Warnung ins Protokoll der offenen Positionen (`frozenNote`). Android braucht das nicht
 (`setOperation` fehlt dort, der Hintergrunddienst läuft weiter).
+Ab 1.35.0 hält `src/app/web-viewport.ts` (`watchViewport`, aus `web-main.ts`) die Reiter-Leiste an der Unterkante:
+Es vergleicht bei jeder Änderung von `visualViewport`, beim Scrollen, bei Fokus und Klassenwechseln von body die
+Lage der Leiste mit dem sichtbaren Bereich und schiebt sie über `--bar-shift-x/-y` nach unten zurück (`barShift`,
+nie nach oben, nicht bei Zoom); bei offener Tastatur (`keyboardOpen`) trägt body die Klasse `typing`, die Leiste ist
+dann weg. Dazu `maximum-scale=1` in `web/pwa/index.html` und 16 px in Feldern auf iOS (`@supports
+(-webkit-touch-callout: none)` in `web/style.css`), damit iOS beim Tippen nicht zoomt; `html.web-app` gibt oben
+Platz für die Statusleiste. `npm run test:web` spielt den Fehler mit einem verschobenen `visualViewport` nach.
+Die Logos der DEXe, Chains und Reward-Token ohne Logo in `@web3icons/core` schreibt `scripts/dex-logos.mjs` nach
+`src/app/dex-logo-data.ts` (`DEX_EXTRA_LOGOS`, `PROTOCOL_LOGOS`, `CHAIN_EXTRA_LOGOS`); neu laufen lassen, wenn ein
+DEX dazukommt (braucht icons.llamao.fi).
 
 Solana (ab 1.21.0), ohne `@solana/web3.js` (nur `@noble/curves` und `@noble/hashes`):
 - `src/solana/`: `base.ts` (Base58, Base64, compact-u16), `keys.ts` (ed25519, Ableitung wie Phantom über SLIP-0010

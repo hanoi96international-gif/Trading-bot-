@@ -1459,6 +1459,13 @@ await gotoTab('DEXe');
 assert.equal(await page.locator('.dex-grid .dex-tile').count(), 18, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Orca und Raydium)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
+// every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
+// over the network and stayed grey when that failed)
+{
+  const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
+  assert.equal(logos.length, 18, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
+}
 await shot('22-dexe');
 // the Solana DEXes: a card with Solana as its chain and the pools of the finder; without a Solana wallet the way to one
 await page.locator('.dex-tile.solana-dex-tile', { hasText: 'Orca' }).click();

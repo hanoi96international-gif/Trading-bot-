@@ -244,6 +244,58 @@ assert.ok((await page.locator('main').innerText()).includes('Bildschirm anlassen
 await page.screenshot({ path: join(SHOTS, 'web-5-optionen.png'), fullPage: true });
 ok('Optionen: Karte „Bot und Benachrichtigungen“ mit „Bildschirm anlassen“ statt der Android-Berechtigungen');
 
+// ------------------------------------------------------------------ the tab bar stays at the bottom (web-viewport.ts)
+{
+  // iOS left the bar in the middle after the keyboard: played here by a visible area that iOS reports elsewhere
+  // (visualViewport.offsetTop/height); no named functions in the page (tsx's __name is missing there)
+  const bar = page.locator('nav.tabbar');
+  const bottom = async () => (await bar.boundingBox())!.y + (await bar.boundingBox())!.height;
+  assert.ok(await page.evaluate(() => document.documentElement.classList.contains('web-app')), 'Klasse web-app');
+  assert.ok(Math.abs((await bottom()) - 844) < 2, `Leiste unten (${await bottom()})`);
+  await page.evaluate(() => {
+    const w = window as any;
+    const proto = Object.getPrototypeOf(w.visualViewport);
+    for (const name of ['offsetTop', 'height']) {
+      const real = Object.getOwnPropertyDescriptor(proto, name)!.get!;
+      Object.defineProperty(proto, name, {
+        configurable: true,
+        get() {
+          const fake = w.__vv?.[name];
+          return fake ?? real.call(this);
+        },
+      });
+    }
+    w.__vv = { offsetTop: 300 };
+    w.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await until('Leiste folgt dem sichtbaren Bereich', async () => Math.abs((await bottom()) - 1144) < 2, 5);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__vv = {};
+    w.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await until('Leiste wieder an ihrem Platz', async () => Math.abs((await bottom()) - 844) < 2, 5);
+  // the keyboard opens (a field has the focus, the visible area is much shorter): the bar hides, and comes back
+  await page.evaluate(() => {
+    const w = window as any;
+    const field = document.createElement('input');
+    field.id = 'tastatur-test';
+    document.querySelector('main')!.append(field);
+    w.__vv = { height: 480 };
+    field.focus();
+  });
+  await until('Leiste weg, solange die Tastatur offen ist', async () => !(await bar.isVisible()), 5);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__vv = {};
+    (document.getElementById('tastatur-test') as HTMLInputElement).blur();
+  });
+  await until('Leiste nach der Tastatur wieder unten', async () => (await bar.isVisible()) && Math.abs((await bottom()) - 844) < 2, 5);
+  await page.evaluate(() => document.getElementById('tastatur-test')?.remove());
+  assert.ok(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bar-shift-y').trim() === '0px'));
+  ok('Reiter-Leiste: bleibt unten, wenn iOS den sichtbaren Bereich verschiebt; während der Tastatur ausgeblendet');
+}
+
 // ------------------------------------------------------------------ an operation of the bot runs: the screen stays on
 {
   // no named functions in here: the test runs through tsx, whose helper (__name) the page does not have

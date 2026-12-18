@@ -1,10 +1,11 @@
 {
-  "versionCode": 61,
-  "versionName": "1.34.0-web",
-  "sw": "61-6fda088c1ba0",
+  "versionCode": 62,
+  "versionName": "1.35.0-web",
+  "sw": "62-83750c80a3bd",
   "notes": [
-    "Fables (Robinhood Chain) im Bot: Positionen aus Anteilen einer Range anlegen, rebalancen, compounden, staken und FABLES abholen (Android und Rechner-Bot); Pools mit ETH noch nicht",
-    "Pool-Finder: Fables-Pools mit APR je Range; Reiter DEXe mit Fables und Browser mit Wallet für www.fables.fi",
-    "Uniswap V4: dynamische Gebühr eines Hooks beim Tausch richtig gerechnet"
+    "Reiter-Leiste der Web-App: bleibt auf dem iPhone unten (kein Zoom beim Tippen, Leiste weg bei offener Tastatur)",
+    "APR je Range für alle Pools im Pool-Finder (Uniswap, SushiSwap, PancakeSwap, Pharaoh, Ramses, Blackhole, Thena …)",
+    "FABLES immer lesbar, auch in der Web-App (Kopie der Beweise auf GitHub), Fables-Karte mit Stand",
+    "Logos von up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca, Raydium, X Layer, HyperEVM und Solana eingebaut"
   ]
 }
