@@ -80,8 +80,10 @@ Testmodus und automatisch mit Vault und Coins, `.wallet-reserved` auf der Übers
 `38a-portfolio-budget-klein`, `38g-portfolio-wallet`, `8b-wallet-fuer-bots`), `npm run test:web` grün,
 `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert,
 Zertifikat geprüft. Stolperstein im App-Test: `d.usdc` ist ein Vertrag, die Adresse steht in `usdcAddress`; das Orakel
-der Test-Chain kennt den lokalen USDC anfangs nicht als Stablecoin (deshalb die Auswahl nach Symbol). Nicht am Gerät,
-nicht mit echtem Geld.
+der Test-Chain kennt den lokalen USDC anfangs nicht als Stablecoin (deshalb die Auswahl nach Symbol). **Nach dem Merge
+mit 1.31.0 erneut:** `tsc`, `npm test` 406, `npm run test:app` ganz grün 174 ✔ („21771 in 1408 Multicall3-Anfragen, 588
+einzeln“), `npm run test:web` 13 ✔, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0/0, signiert,
+Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 **Offen:** Die Farming-Analyse liegt in `notes/farming-analyse.md` (von der parallelen Session, die 1.31.0 mit der
 CAKE-Farm released hat; deren Reihenfolge der nächsten Farmen steht unter 1.31.0). Die Bridge-Strecke des Portfolio-Traders und das Parken auf einer echten Chain sind weiter nur in Unit- und App-Test
@@ -89,8 +91,10 @@ geprüft.
 
 **Umgebung** (`env_013qUU7gmuiNfVY6Vp3pkHne`, „Trading-bot-“, laut `get_environment` ohne Setup-Skript): Werkzeuge von
 Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, Init-Skripte), `npm ci`,
-`android/local.properties`, `e2e/vorbereiten.sh` (zusammen etwa 5 min). Keystore aus dem Upload dieser Session im
-Scratchpad.
+`android/local.properties`, `e2e/vorbereiten.sh` (zusammen etwa 5 min). Am Ende der Session wurde dem Nutzer ein
+Setup-Skript für genau diese Schritte zum Speichern vorgeschlagen (vorher in dieser Session ganz durchlaufen); in
+einer neuen Session mit `get_environment` (`has_setup_script`) prüfen, ob er zugestimmt hat. Keystore aus dem Upload
+dieser Session im Scratchpad.
 
 ### 1.31.0 (released 18.12.2026 nachts, Branch `claude/festive-ritchie-lr7bct`, versionCode 58): CAKE-Farm
 

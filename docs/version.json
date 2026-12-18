@@ -1,10 +1,12 @@
 {
-  "versionCode": 58,
-  "versionName": "1.31.0-web",
-  "sw": "58-cd381811bacb",
+  "versionCode": 59,
+  "versionName": "1.32.0-web",
+  "sw": "59-e6f9897b1e78",
   "notes": [
-    "CAKE-Farm von PancakeSwap auf der BNB Chain: der Bot bringt Positionen in die Farm, rebalanced und macht Compound darin",
-    "Pool-Finder: die CAKE-Farmen mit APR je Range",
-    "In der Farm behält eine Position ihre Gebühren, die CAKE kommen dazu"
+    "Portfolio-Trader: „Geld aus“ – du wählst vorher, aus welchem Stablecoin auf welcher Chain sein Budget kommt (z. B. USDC auf Base)",
+    "Karte „Im Wallet für den Bot“ zeigt, welches Geld für ihn zurückgelegt ist; die Wallet zeigt unter jedem Token, wie viel davon Bots gehört",
+    "Warnung bei zu kleinem Budget: Käufe unter 10 $ lässt der Bot aus, Formular und Karte nennen die Grenze",
+    "Freies Geld wird schon ab 10 $ verzinst; die Karte sagt, warum noch nicht geparkt wurde",
+    "CAKE-Farm von PancakeSwap auf der BNB Chain mit APR je Range im Pool-Finder (aus 1.31.0)"
   ]
 }
