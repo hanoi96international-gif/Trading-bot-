@@ -5906,6 +5906,9 @@ button.link.web-reset {
 .portfolio-market.up .icon-svg {
   color: var(--good);
 }
+.portfolio-coin-missing {
+  color: var(--warn);
+}
 .portfolio-cash-review {
   margin: 6px 0 0;
   color: var(--good);

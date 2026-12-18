@@ -1123,6 +1123,37 @@ test('bot runner: the portfolio trader parks its free money in a vault, takes it
   assert.equal(usdc(world.sent[0]!.amountIn), 505);
 });
 
+test('bot runner: the yield optimizer leaves the free money of a portfolio trader with real money', async () => {
+  const yieldBot = {
+    id: 'bot-yield-1',
+    kind: 'yield',
+    enabled: true,
+    mode: 'auto',
+    chainId: '8453',
+    token: USDC,
+    keep: '0',
+    minAdvantage: 1,
+    minTvlUsd: 1_000_000,
+    withRewards: false,
+    maxTradeUsd: 5000,
+    maxDayUsd: 10000,
+    slippagePercent: 0.5,
+    createdAt: START,
+  } as BotSettings;
+  // the portfolio trader first (its book exists when the optimizer looks), parking switched off
+  const world = makeWorld([portfolioBot({ parkCash: false }), yieldBot]);
+  world.finderVaults = [
+    { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', project: 'morpho-blue', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true },
+  ];
+  // ETH falls: the portfolio trader buys nothing, its 500 $ stay free in the wallet
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-portfolio-1').portfolio?.paper, false);
+  // "0" in „Bleibt im Wallet“ keeps nothing (it failed at each run before 1.30.0)
+  assert.equal(world.vault.assets, parseUnits('500', 6), 'only what is not the portfolio trader\'s');
+  assert.equal(world.balances.get(USDC.toLowerCase()), parseUnits('500', 6));
+});
+
 test('bot runner: the portfolio trader takes its money out of the vault when parking is switched off, and earns on paper in the test mode', async () => {
   const vault = { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true };
   const world = makeWorld([portfolioBot({ parkCash: true })]);

@@ -1093,7 +1093,13 @@ export class BotsView {
         ...PORTFOLIO_COINS.map((coin) => {
           const chip = h(
             'button',
-            { type: 'button', class: `chip${picked.has(coin.id) ? ' selected' : ''}`, 'aria-pressed': String(picked.has(coin.id)), 'aria-label': coin.id, title: coin.name },
+            {
+              type: 'button',
+              class: `chip${picked.has(coin.id) ? ' selected' : ''}`,
+              'aria-pressed': String(picked.has(coin.id)),
+              'aria-label': coin.id,
+              title: `${coin.name} · ${coin.venues.map((venue) => `${venue.symbol} auf ${chainLabel(venue.chainId)}`).join(', ')}`,
+            },
             coin.id,
           );
           chip.addEventListener('click', () => {
@@ -1101,10 +1107,25 @@ export class BotsView {
             else picked.add(coin.id);
             chip.classList.toggle('selected', picked.has(coin.id));
             chip.setAttribute('aria-pressed', String(picked.has(coin.id)));
+            showMissing();
           });
           return chip;
         }),
       );
+      // picked coins none of the picked chains has: their share would stay free
+      const missing = h('p', { class: 'small portfolio-coin-missing', role: 'status' });
+      const showMissing = () => {
+        const chains = chainChips.value();
+        const lacking = PORTFOLIO_COINS.filter((coin) => picked.has(coin.id) && !coin.venues.some((venue) => chains.includes(venue.chainId)));
+        missing.hidden = !lacking.length;
+        missing.textContent = lacking.length
+          ? `Nicht auf den gewählten Chains: ${lacking.map((coin) => `${coin.id} (${[...new Set(coin.venues.map((venue) => chainLabel(venue.chainId)))].join(', ')})`).join(', ')}. ` +
+            'Wähle eine dieser Chains dazu, sonst bleibt der Anteil frei.'
+          : '';
+      };
+      // the chips of the chains change their choice before the click reaches the row
+      chainChips.element.addEventListener('click', showMissing);
+      showMissing();
       const budget = moneyInput(portfolio?.budgetUsd ?? 1000, 'Budget in Dollar');
       const risk = h(
         'select',
@@ -1117,8 +1138,15 @@ export class BotsView {
       const park = h('input', { type: 'checkbox', checked: portfolio ? Boolean(portfolio.parkCash) : true, 'aria-label': 'Freies Geld verzinsen' });
       append(body, [
         h('div', { class: 'field' }, h('span', {}, 'Coins'), coinChips),
-        h('p', { class: 'small muted' }, 'Jeder Coin bekommt einen Teil des Budgets: ruhige Coins mehr, stark schwankende weniger (höchstens das Doppelte des gleichen Teils). Wie viel er davon hält, sagt sein Trend. Mehr Coins verteilen das Risiko.'),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Jeder Coin bekommt einen Teil des Budgets: ruhige Coins mehr, stark schwankende weniger (höchstens das Doppelte des gleichen Teils). Wie viel er davon hält, sagt sein Trend. ' +
+            'Vorgewählt sind die 9 Coins, mit denen die Regel gemessen ist; mit mehr Coins (etwa XRP, SOL, DOGE) war der Rückblick seit 2021 meist schlechter. ' +
+            'XRP, SOL, DOGE, ADA, LTC, TRX, DOT und NEAR kauft er als Binance-Peg-Token auf der BNB Chain (XRP auch als cbXRP auf Base).',
+        ),
         h('div', { class: 'field' }, h('span', {}, 'Chains, auf denen er kauft'), chainChips.element),
+        missing,
         h('p', { class: 'small muted' }, 'Er kauft jeden Coin auf einer dieser Chains, wo Stablecoins und Gas im Wallet liegen; fehlen dort Stablecoins, bringt er welche über Relay von einer anderen hin.'),
         h('label', { class: 'field' }, h('span', {}, 'Budget in $'), budget),
         h(

@@ -1978,14 +1978,59 @@ details[open] > summary::after {
 }
 
 .toast {
-  background: #2a3140;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  background: rgba(42, 49, 64, 0.97);
   color: var(--text);
   border-radius: 14px;
   padding: 10px 14px;
   max-width: 520px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   font-size: 14px;
+  line-height: 1.4;
   border: 1px solid var(--line-strong);
+  pointer-events: auto;
+  cursor: pointer;
+  animation: toast-in 0.18s ease-out;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+
+.toast .icon-svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+  color: var(--good);
+}
+
+.toast.bad .icon-svg {
+  color: var(--bad);
+}
+
+.toast.leaving {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+    transition: none;
+  }
 }
 
 .toast.bad {
@@ -5827,4 +5872,118 @@ button.link.web-reset {
 .portfolio-tool-text {
   margin-top: 2px;
   font-size: 12px;
+}
+
+/* the portfolio trader's free money and the market (1.30.0) */
+.portfolio-cash,
+.portfolio-market {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 8px 0 0;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--card2);
+  line-height: 1.45;
+}
+.portfolio-cash .icon-svg,
+.portfolio-market .icon-svg {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+}
+.portfolio-cash.on {
+  background: var(--good-soft);
+}
+.portfolio-cash.on .icon-svg {
+  color: var(--good);
+}
+.portfolio-market.down .icon-svg {
+  color: var(--warn);
+  transform: scaleY(-1);
+}
+.portfolio-market.up .icon-svg {
+  color: var(--good);
+}
+.portfolio-coin-missing {
+  color: var(--warn);
+}
+.portfolio-cash-review {
+  margin: 6px 0 0;
+  color: var(--good);
+}
+
+/* letters of a name in place of a missing logo (DEX, protocol) */
+.logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 7px;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+}
+.dex-tile-logo .logo-mark,
+.dex-detail-logo .logo-mark {
+  font-size: 14px;
+}
+
+/* the total over time on the wallet card (1.30.0) */
+.worth {
+  margin: 2px 0 10px;
+}
+.worth-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 14px;
+}
+.worth.good .worth-change strong,
+.worth.good .worth-change span:not(.muted) {
+  color: var(--good);
+}
+.worth.bad .worth-change strong,
+.worth.bad .worth-change span:not(.muted) {
+  color: var(--bad);
+}
+.worth-line {
+  display: block;
+  width: 100%;
+  height: 46px;
+  margin: 8px 0 6px;
+  color: var(--accent);
+  overflow: visible;
+}
+.worth.good .worth-line {
+  color: var(--good);
+}
+.worth.bad .worth-line {
+  color: var(--bad);
+}
+.worth-stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.worth-area {
+  fill: currentColor;
+  fill-opacity: 0.1;
+  stroke: none;
+}
+.worth-spans {
+  margin-top: 2px;
+}
+.worth-spans button {
+  padding: 5px 0;
+  font-size: 12px;
+}
+.worth-start {
+  margin: 0 0 8px;
 }

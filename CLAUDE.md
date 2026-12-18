@@ -29,7 +29,79 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (18.12.2026 abends, released ist 1.29.0)
+## Stand und offene Punkte (18.12.2026 abends, released ist 1.30.0)
+
+### 1.30.0 (released 18.12.2026 abends, Branch `claude/sleepy-hypatia-raj8qc`, versionCode 56)
+
+Aufträge: „Den bot so gut wie es geht mit Wissen füttern / Bitte alles weiter optimieren / Kümmere dich zusätzlich um
+ein besseres Design der App“, dann (Foto des Formulars „Portfolio-Trader anlegen“) „Warum hat der bot so wenig coins
+zur Auswahl? Sollte man das nicht noch ausweiten“ und „Xrp soll dabei sein“.
+
+**Messung** (Simulator `scripts/tmp-portfolio-research.ts` aus f53bc14, erweitert um Funding: `FUNDING=<datei>`,
+`FROM2023=1`; Funding stündlich von Hyperliquid `fundingHistory` seit 2023-05 für 16 Coins; Werte Ruhig, Gruppen
+Standard 9 / ohne Gold 8 / breit 16, ab 2021-06, Rückgang in Klammern):
+- Regel: 72,9 % (28,4) / 77,2 (31,4) / 61,7 (28,6); Normal 70,9 (42,5) / 71,0 (47,0) / 56,8 (42,5).
+- **Bitcoin-Marktlage** (Altcoins halber Anteil, solange BTC unter seinem 200-Tage-Schnitt): Ruhig 74,6 (24,5) /
+  83,3 (27,2) / 67,6 (24,4); Normal 70,1 (35,0) / 70,1 (38,9) / 66,9 (37,3). Rückgang in allen 6 kleiner, im Fall
+  besser, im Anstieg 2023/24 10 bis 15 Punkte schlechter. **Entscheidung:** Anzeige und Werkzeug im Rückblick,
+  entscheidet nicht mit.
+- **Zinsen 4 % auf freies Geld:** Ruhig 102,2 (25,4) / 110,2 (28,6) / 89,6 (23,9). **Gebaut.**
+- **Funding** (ab 2023-06): Anteil halbieren bei 7-Tage-Funding über 30 % im Jahr: Standard Ruhig 67,7 statt 90,5,
+  Normal 75,3 statt 112,8, breit Normal 42,4 statt 81,5; ab 50 % kleinere Verluste; mehr kaufen bei negativem Funding
+  ≈ gleich. **Nur Anzeige.**
+- **Mehr Coins** (App-Rückblick `reviewPortfolio`): Standard 9 Ruhig/Normal ab 2021 76,5/74,4, ab 2023 106,4/124,1,
+  ab 2025 11,8/11,6; **mit XRP** 67,0/61,0, 96,2/120,5, 10,3/11,3 (in allen sechs schlechter); mit XRP und SOL
+  78,7/88,9, 102,2/123,1, 8,3/8,7; nur XRP −12,6/−44,7 (Halten −26,8). Vorauswahl bleibt bei 9, XRP ist wählbar.
+
+**Inhalt:**
+- **Zinsen auf freies Geld** (`PortfolioBot.parkCash`, Schalter „Freies Geld verzinsen“, neue Bots an, alte aus):
+  `bot-runner.ts` `parkCash`, `unparkCash`, `readCash`, `paperInterest`, `cashVaults` (Vault des Vault-Finders:
+  Gruppe Stable, einzahlbar, TVL ≥ 5 Mio. $, ≥ 14 Tage, ohne Sperrfrist, gleicher Stablecoin; ab 50 $; ein Monat Zinsen
+  ≥ 3 × Gas für 1 Mio. Gas, sonst nach 6 h wieder). Geparkt wird nur, wenn nichts zu kaufen ist; vor einem Kauf holt er
+  das Nötige heraus, bei Not-Stopp oder Schalter aus alles. Zinsen über `addPortfolioProfit` (`book.interestUsd`),
+  noch nicht abgeholte zählen im Wert. Papier: Zinsen mit dem APY des besten Vaults (`book.cash.paper`).
+  `PortfolioBook.cash` (`PortfolioCash`), `parkLookAt`. Rückblick mit dem APY (`review.cash`, sonst 4 %); Bots aus 1.29.0
+  rechnen ihren Rückblick einmal neu (`!book.review.cash`). Der **Zins-Optimierer** lässt das freie Geld eines
+  Portfolio-Traders mit echtem Geld liegen (`yieldSpendable`, je Stablecoin auf dessen Chains; vorher hätte er es
+  geparkt).
+- **Bitcoin-Marktlage:** `marketRegime`, `book.market` (BTC-Tageskerzen werden immer mitgeladen, Fehler dabei zählen
+  nicht), Werkzeug `market` in `PORTFOLIO_TOOLS`, `runRule(…, tool, { btc, cashApy })`, Karte `.portfolio-market`.
+- **Funding:** `hyperliquidContextsRequest`/`parseHyperliquidContexts` (`metaAndAssetCtxs`, Rate × 24 × 365),
+  `CoinSignal.funding`/`openInterestUsd`, `fundingText` (über 30 % hoch, über 15 % erhöht, ab 5 % normal), Zeile
+  „Funding“ in der Analyse je Coin.
+- **37 Coins zur Wahl** (vorher 15): XRP (Binance-Peg auf BNB Chain und cbXRP auf Base), SOL, DOGE, ADA, LTC, TRX, DOT,
+  NEAR (Binance-Peg auf BNB Chain), ENA, LDO, PENDLE (Arbitrum und Ethereum), CRV, ONDO, ENS, FET, INJ, ETHFI, MORPHO
+  (Base und Ethereum), SKY, VIRTUAL (Base), GMX (Arbitrum), WLFI. Geprüft am 18.12.2026: Symbol und Stellen an der
+  Chain, Preis der Adresse bei CoinGecko (Binance-Peg und cbXRP), Liquidität bei DexScreener ab 0,4 Mio. $, Tageskerzen
+  bei Hyperliquid. **Nicht** aufgenommen: SOL auf Base (`0x3119…cf82`, „Solana“, 1,9 Mio. $; CoinGecko drosselte,
+  Herkunft ungeprüft), cbDOGE/cbADA/cbLTC auf Base (zu wenig Liquidität), BCH, FIL, ATOM, EIGEN, ZRO, WLD, APE, RENDER
+  (ERC-20 RNDR), Coins mit Faktor bei Hyperliquid (kPEPE, kSHIB, kBONK). Formular: Hinweis
+  `.portfolio-coin-missing`, wenn ein gewählter Coin auf keiner gewählten Chain liegt; Text zur Vorauswahl.
+- **Design:** Verlauf des Gesamtguthabens auf der Übersicht (`src/app/worth-history.ts`, Speicher `gesamtwertVerlauf`,
+  ein Punkt je 30 min, 120 Tage; nur wenn alle Werte gelesen sind; Umschalter 24 h/7 T/30 T/Alles, Linie
+  `.worth-line`, gelöscht mit „Wallet entfernen“); Meldungen (Toasts) mit Symbol, gleiche Texte nur einmal, antippen
+  schließt, ein- und ausblenden; Ersatz-Logos mit Buchstaben (`logoMark`, `inlineLogo(url, kind, name)`) für DEXe und
+  Protokolle ohne Logo oder wenn das Laden scheitert; lange Zahlen im Verlauf der Wallet und der Bridge lesbar
+  (`readableAmounts` in `log-text.ts`).
+- **Fehler behoben:** Zins-Optimierer mit „Bleibt im Wallet: 0“ scheiterte bei jedem Durchlauf („Der Betrag muss größer
+  als 0 sein“, `parseAmount`); „0“ gilt jetzt wie ein leeres Feld.
+
+**Tests:** `npm test` 389 (neu: Marktlage und Zinsen im Rückblick, `marketRegime`; `bot-runner.test.ts`: Parken,
+Abheben für einen Kauf, Zinsen, Schalter aus, Papier-Zinsen, Zins-Optimierer lässt das freie Geld liegen (mit „0“);
+`readableAmounts`; `worth-history.test.ts`), `tsc`, `npm run test:app` ganz grün 174 ✔ (87 Prüfungen, „21834 in 1425 Multicall3-Anfragen, 647 einzeln“). Neu im App-Test: ETHs
+Tageskerzen schwanken im Test ±5 % (so kauft „Ruhig“ nur gut die Hälfte), Tipps wie auf Base (`cheapTips`, sonst
+lohnt das Gas das Parken von 143 $ nicht), Portfolio-Trader parkt den Rest in Steakhouse USDC (Screenshot
+`38f-portfolio-zinsen`), Marktlage, Papier-Zinsen, Funding in der Analyse, 37 Coins und Hinweis bei SOL ohne BNB
+Chain; Übersicht mit Verlauf (`8-uebersicht`). `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert, Zertifikat geprüft. Nicht am Gerät,
+nicht mit echtem Geld; die neuen Coins sind nur über Adresse und Liquidität geprüft, kein Kauf auf einem Fork.
+
+**Offen:** Die Bridge-Strecke des Portfolio-Traders und das Parken auf einer echten Chain (nur Unit- und App-Test).
+Funding als Entscheidung nur, wenn eine Messung über mehr Jahre trägt (Daten erst ab 2023-05).
+
+**Umgebung** wie unter 1.29.0 (Keystore aus dem Upload dieser Session im Scratchpad). Die Erweiterung des
+Simulators um Funding und die Skripte für Funding und Coin-Prüfung lagen nur im Scratchpad; der Simulator selbst liegt
+weiter in f53bc14.
+
 
 ### 1.29.0 (released 18.12.2026 abends, Branch `claude/sleepy-hypatia-raj8qc`, versionCode 55)
 
@@ -303,12 +375,9 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-A. **Zinsen auf freies Geld im Portfolio-Trader** (Messung unter 1.29.0: größter Gewinn): freie Stablecoins des
-   Budgets in einen sicheren ERC-4626-Vault des Vault-Finders parken wie `stepYield`/`yieldStep` (TVL groß, ≥ 14 Tage
-   Daten, keine Sperrfrist, gleicher Stablecoin), vor einem Kauf abheben, Zinsen als Gewinn über `addPortfolioProfit`;
-   Schalter im Formular (für alte Bots aus), Papier simuliert die Zinsen mit dem APY des Vaults. Achtung: Der
-   Zins-Optimierer-Bot würde dieselben Stablecoins parken (`traderReserved` bzw. Budget des Portfolio-Traders
-   ausnehmen). Unit-Tests, App-Test mit `MockVault`.
+A. **Nach 1.30.0 (nur der Nutzer):** Portfolio-Trader: Schalter „Freies Geld verzinsen“ (alte Bots aus), Karte mit
+   „Freies Geld: … in …“ bzw. auf dem Papier, „Marktlage“, Analyse mit „Funding“; Übersicht mit dem Verlauf des
+   Gesamtguthabens (füllt sich erst mit der Zeit); Formular mit 37 Coins (XRP dabei, nicht vorgewählt).
 
 B. **Nach 1.29.0 (nur der Nutzer):** Karte des Portfolio-Traders: „Neue Regel …“ im Verlauf, Anteile je Coin, „Analyse
    BTC“ aufklappen, Rückblick mit „Zusatz-Werkzeuge (entscheiden nicht mit)“. Bei Wunsch: RSI-Stimme nur für „Ruhig“
@@ -850,7 +919,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -883,7 +952,7 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 `claude/laughing-lamport-dxvvam` hat 53 Commits, die nicht auf main sind: eine alte, mit main nicht verwandte
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
-f53bc14) ist ganz in 1.29.0 enthalten.
+f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0 und 1.30.0) ist auf main.
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

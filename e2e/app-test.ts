@@ -637,6 +637,11 @@ async function hyperCoreExchange(body: string): Promise<{ status: number; body: 
   return err(`unbekannte Aktion ${action.type}`);
 }
 
+/**
+ * Tips of Base (0.001 gwei) from the portfolio trader's real money on: with anvil's 1 gwei, moving its free 140 $ into
+ * a vault and out again would cost more than a month of interest, and the bot rightly leaves it.
+ */
+let cheapTips = false;
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
   if (SOLANA_RPCS.includes(url)) return { status: 200, body: solana.handle(body) };
   if (HYPEREVM_RPCS.includes(url)) return hyperEvmPost(body);
@@ -653,7 +658,20 @@ await context.exposeFunction('__nodePost', async (url: string, body: string) => 
     // not JSON-RPC
   }
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-  return { status: response.status, body: await response.text() };
+  const text = await response.text();
+  // tips as on Base (0.001 gwei) instead of anvil's 1 gwei: a single (and batched) answer
+  if (cheapTips && body.includes('eth_maxPriorityFeePerGas')) {
+    try {
+      const requests = [JSON.parse(body)].flat() as { id?: unknown; method?: string }[];
+      const ids = new Set(requests.filter((entry) => entry.method === 'eth_maxPriorityFeePerGas').map((entry) => entry.id));
+      const answers = JSON.parse(text) as unknown;
+      for (const answer of [answers].flat() as { id?: unknown; result?: unknown }[]) if (ids.has(answer.id) && answer.result !== undefined) answer.result = '0xf4240';
+      return { status: response.status, body: JSON.stringify(answers) };
+    } catch {
+      // not JSON-RPC
+    }
+  }
+  return { status: response.status, body: text };
 });
 // the APIs the app reaches through Java (Http.request): KyberSwap does not answer (the app then swaps in a pool
 // directly), Relay answers with a recorded quote (USDC on Base to ETH on Arbitrum) made for the local chain: the
@@ -684,7 +702,10 @@ function hyperliquidCandles(body: string): unknown[] {
     const k = t / ms;
     // daily candles rise (the portfolio trader's rule sees ETH above its averages), the others only wobble
     const drift = btc ? 0.997 : req.interval === '1d' ? 1.004 : 1;
-    const open = close / drift / Math.exp(0.03 * Math.sin(k * 12.9898) * Math.cos(k * 78.233));
+    // ETH's daily candles swing hard (±5 % every other day): the calm risk buys only part of the budget, and the
+    // portfolio trader parks the rest in a vault
+    const wobble = req.interval === '1d' && !btc ? 0.05 * (k % 2 === 0 ? 1 : -1) : 0.03 * Math.sin(k * 12.9898) * Math.cos(k * 78.233);
+    const open = close / drift / Math.exp(wobble);
     const [h, l] = [Math.max(open, close) * 1.003, Math.min(open, close) * 0.997];
     rows.push({ t, T: t + ms - 1, s: req.coin, i: req.interval, o: String(open), c: String(close), h: String(h), l: String(l), v: '100', n: 5 });
     close = open;
@@ -3703,6 +3724,14 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
       const name = await chip.getAttribute('aria-label');
       if (((await chip.getAttribute('aria-pressed')) === 'true') !== (name === 'Base')) await chip.click();
     }
+    // 37 coins to pick (XRP among them); the form says when a picked coin is on none of the picked chains
+    assert.equal(await coinChips.count(), 37, 'Coins zur Wahl');
+    const missingHint = dialog.locator('.portfolio-coin-missing');
+    assert.equal(await missingHint.isVisible(), false, 'ETH gibt es auf Base');
+    await dialog.locator('.portfolio-coin-chips .chip[aria-label="SOL"]').click();
+    await until('Hinweis zu SOL', async () => /Nicht auf den gewählten Chains: SOL \(BNB Chain\)/.test(await missingHint.innerText().catch(() => '')), 5);
+    await dialog.locator('.portfolio-coin-chips .chip[aria-label="SOL"]').click();
+    await until('Hinweis weg', async () => !(await missingHint.isVisible()), 5);
     await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('300');
     await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
     const pfBot = (await added(before + 1)) as SavedBot & { coins?: string[]; chains?: string[]; risk?: string };
@@ -3754,13 +3783,14 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
     const usdcBefore = await balance(d.usdc);
     const wethBefore = await balance(d.weth);
+    cheapTips = true;
     await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
     await until('Portfolio-Trader automatisch', async () => (await savedBots()).some((entry) => entry.id === pfBot.id && entry.mode === 'auto'), 10);
     await until('Kauf mit echtem Geld', async () => (await history(pfBot.id)).some((line) => /^ok\|Kauf ETH: /.test(line)), 180);
     const spent = usdcBefore - (await balance(d.usdc));
     const bought = (await balance(d.weth)) - wethBefore;
-    // "calm" takes less of a coin that swings hard: at most the whole budget
-    assert.ok(spent > usdc('10') && spent <= usdc('300'), `Kauf: ${formatUnits(spent, 6)} USDC`);
+    // "calm" takes less of a coin that swings hard (ETH's daily candles: about 95 % a year): about half the budget
+    assert.ok(spent > usdc('100') && spent <= usdc('240'), `Kauf: ${formatUnits(spent, 6)} USDC`);
     assert.ok(bought > 0n, 'WETH gekauft');
     const pfState = (await botState(pfBot.id)) as SavedState & { portfolio?: { paper: boolean; holdings: Record<string, { amount: string; chainId: string }> } };
     assert.equal(pfState.portfolio?.paper, false);
@@ -3768,17 +3798,18 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(pfState.portfolio?.holdings.ETH?.chainId, '8453');
     await until('Karte mit WETH auf Base', async () => /Hält\s[\s\S]*Base/.test(await card(pfBot.id).innerText()), 30);
     // the rest of the budget waits in the vault until the next buy (Steakhouse USDC: 50 Mio. $, 7,5 %)
-    let parked = '';
-    if (usdc('300') - spent >= usdc('60')) {
+    let parkedShares: bigint;
+    {
       const vaultBefore = (await vault.balanceOf(bot.address)) as bigint;
       await until('freies Geld geparkt', async () => (await history(pfBot.id)).some((line) => /^ok\|.*freies Geld in Steakhouse USDC geparkt/.test(line)), 120);
-      assert.ok(((await vault.balanceOf(bot.address)) as bigint) > vaultBefore, 'Anteile am Vault dazu');
+      parkedShares = ((await vault.balanceOf(bot.address)) as bigint) - vaultBefore;
+      assert.ok(parkedShares > 0n, 'Anteile am Vault dazu');
       await until('Karte mit dem Vault', async () => /Freies Geld: [\d.,]+\s\$ in Steakhouse USDC/.test((await card(pfBot.id).locator('.portfolio-cash').innerText()).replace(/[\u00a0\u202f]/g, ' ')), 30);
       await card(pfBot.id).locator('.portfolio-cash').scrollIntoViewIfNeeded();
       await shot('38f-portfolio-zinsen');
-      parked = `, den Rest (${formatUnits(usdc('300') - spent, 6)} USDC) in Steakhouse USDC geparkt`;
     }
-    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $), Rückblick mit sechs Zusatz-Werkzeugen und Zinsen über die Tageskerzen von Hyperliquid, Marktlage, Analyse mit Fibonacci, RSI, MACD, ADX, Funding; Papier-Kauf; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC${parked}`);
+    cheapTips = false;
+    ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $; 37 Coins zur Wahl, Hinweis bei SOL ohne BNB Chain), Rückblick mit sechs Zusatz-Werkzeugen und Zinsen über die Tageskerzen von Hyperliquid, Marktlage, Analyse mit Fibonacci, RSI, MACD, ADX, Funding; Papier-Kauf; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC („Ruhig“ bei starker Schwankung), den Rest in Steakhouse USDC geparkt (${formatUnits(parkedShares, 6)} Anteile)`);
   }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN

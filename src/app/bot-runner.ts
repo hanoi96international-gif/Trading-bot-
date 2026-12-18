@@ -1037,8 +1037,10 @@ export class BotRunner {
     const skip = (state.skip ??= {});
     for (const [id, until] of Object.entries(skip)) if (until <= now) delete skip[id];
     // what lies idle in the wallet, and in the vault the bot parks in
-    const keep = bot.keep.trim() ? parseAmount(normalizeAmount(bot.keep), meta.decimals) : 0n;
-    const spendable = await this.spendable(chainId, meta);
+    // "0" keeps nothing like an empty field (parseAmount takes only amounts above 0)
+    const keepText = normalizeAmount(bot.keep.trim());
+    const keep = keepText && Number(keepText) > 0 ? parseAmount(keepText, meta.decimals) : 0n;
+    const spendable = await this.yieldSpendable(chainId, meta);
     const idle = spendable > keep ? spendable - keep : 0n;
     let parked: VaultInfo | undefined;
     if (state.vault) {
@@ -1118,7 +1120,7 @@ export class BotRunner {
           state.vault = undefined;
           this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: `${formatAmount(withdrawn.received, meta.decimals)} ${meta.symbol} aus ${fromName} abgehoben`, detail: BOT_KIND_NAMES.yield, hash: withdrawn.hash, status: 'ok' });
           const fresh = await this.hooks.vaults.inspect(chainId, info.address, meta.address);
-          const available = await this.spendable(chainId, meta);
+          const available = await this.yieldSpendable(chainId, meta);
           const amount = available > keep ? available - keep : 0n;
           const plan = await this.hooks.vaults.planDeposit(fresh, formatUnits(amount, meta.decimals));
           const result = await this.hooks.vaults.deposit(plan, progress);
@@ -2717,6 +2719,30 @@ export class BotRunner {
    * What a bot may use of a token: the balance minus what the position bots keep in the wallet for their positions,
    * and for the gas coin minus the gas of the next transactions.
    */
+  /**
+   * What the yield optimizer may park: the spendable amount without the free money of the portfolio traders (real
+   * money, outside their own vault) on a chain of theirs, if the token is a stablecoin. They buy with it and park it
+   * themselves; their free dollars are not tied to one stablecoin, so each stablecoin of their chains keeps them.
+   */
+  private async yieldSpendable(chainId: string, meta: TokenMeta): Promise<bigint> {
+    const spendable = await this.spendable(chainId, meta);
+    if (meta.token === NATIVE || !meta.address) return spendable;
+    let usd = 0;
+    for (const bot of this.list()) {
+      if (bot.kind !== 'portfolio' || !bot.enabled || bot.mode === 'test' || !bot.chains.includes(chainId)) continue;
+      const state = this.state(bot.id);
+      const book = state.portfolio;
+      if (!book || book.paper || book.halted) continue;
+      const parked = book.cash && !book.cash.paper ? (book.cash.inUsd ?? 0) : 0;
+      usd += Math.max(0, portfolioCapital(bot, state).free - parked);
+    }
+    if (!(usd > 0)) return spendable;
+    const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
+    if (!oracle?.isStable(meta.address)) return spendable;
+    const kept = toUnits(usd, meta.decimals);
+    return spendable > kept ? spendable - kept : 0n;
+  }
+
   private async spendable(chainId: string, meta: TokenMeta, self?: string): Promise<bigint> {
     const kept = this.traderReserved(chainId, meta, self);
     if (meta.token === NATIVE) {

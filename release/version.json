@@ -1,14 +1,16 @@
 {
-  "versionCode": 55,
-  "versionName": "1.29.0",
-  "apk": "aero-bot-1.29.0.apk",
-  "size": 2670191,
-  "sha256": "e16e2cc496b2c1ad570b75a4dd6bf4dea799bdc845e4cfd8ab8d0014de007412",
+  "versionCode": 56,
+  "versionName": "1.30.0",
+  "apk": "aero-bot-1.30.0.apk",
+  "size": 2678183,
+  "sha256": "d72e3d9c1a2e3ca46ad0b54ce10449828a04112edd0017318f29470a7c01a7de",
   "minSdk": 26,
   "notes": [
-    "Portfolio-Trader: ruhige Coins wie Gold oder Bitcoin bekommen mehr vom Kapital, stark schwankende weniger (höchstens das Doppelte des gleichen Anteils); im Rückblick seit 2021 mehr Ertrag bei kleineren Rückgängen",
-    "Analyse je Coin zum Aufklappen: Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX und Bollinger in Klartext",
-    "Der Rückblick zeigt, was Fibonacci, RSI, MACD und ADX zusätzlich gebracht hätten; sie entscheiden nicht mit, weil keins die Regel verlässlich verbessert hat",
-    "Bestehende Portfolio-Trader rechnen nach dem Update einmal neu (Hinweis „Neue Regel“ im Verlauf), was sie halten, bleibt"
+    "Portfolio-Trader: freies Geld bringt Zinsen in einem großen Stablecoin-Vault (Schalter „Freies Geld verzinsen“), vor einem Kauf holt er es zurück",
+    "Portfolio-Trader: 37 Coins zur Wahl, mit XRP, SOL, DOGE, ADA, LTC und DeFi-Token",
+    "Portfolio-Trader: Bitcoin-Marktlage und Funding je Coin als Wissen auf der Karte, im Rückblick gerechnet",
+    "Übersicht: Verlauf des Gesamtguthabens (24 h, 7 Tage, 30 Tage, alles)",
+    "Schönere Meldungen, Ersatz-Logos und lesbare Zahlen im Verlauf",
+    "Zins-Optimierer: „Bleibt im Wallet: 0“ geht wieder; er lässt das freie Geld des Portfolio-Traders liegen"
   ]
 }

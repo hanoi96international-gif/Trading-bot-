@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.29.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.29.0.apk).
+   [Conan Money herunterladen (aero-bot-1.30.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.30.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1398,6 +1398,14 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   Anteile nach Schwankung in 17 von 18 Fällen mehr (8, 9 und 16 Coins, drei Zeiträume, beide Risiken), mit 16 Coins
   seit 2021 +63 % statt +55 %. Der Lern-Trader kam in derselben Messung je Coin im Mittel auf −15 %. Die Regel
   verpasst den Anfang von Anstiegen und schützt vor tiefen Abstürzen.
+- **Coins zur Wahl (ab 1.30.0: 37):** die 9 vorgewählten, dazu AERO, ARB, OP, CAKE, POL, MNT, die großen Coins anderer
+  Chains als Token auf den Chains der App (XRP, SOL, DOGE, ADA, LTC, TRX, DOT, NEAR als Binance-Peg-Token auf der BNB
+  Chain, XRP auch als cbXRP auf Base) und DeFi-Token (ENA, LDO, PENDLE, CRV, ONDO, ENS, FET, INJ, ETHFI, MORPHO, SKY,
+  VIRTUAL, GMX, WLFI auf Ethereum, Arbitrum bzw. Base). Jede Adresse ist an der Chain und bei CoinGecko geprüft, jeder
+  Token hat mindestens 0,4 Mio. $ Liquidität und Tageskerzen bei Hyperliquid. Mehr Coins machten die Regel im Rückblick
+  nicht besser: mit XRP dazu seit 2021 „Ruhig“ +67 % statt +76,5 % (seit 2023 +96 % statt +106 %, in allen sechs
+  Messungen schlechter), mit 16 Coins (dazu SOL, XRP, DOGE, ADA, LTC, ARB, OP) +63 % statt +76,5 %. Das Formular sagt,
+  wenn ein gewählter Coin auf keiner gewählten Chain zu haben ist.
 - **Analyse je Coin (ab 1.29.0,** `src/trading/analysis.ts`**):** Auf der Karte unter jedem Coin aufklappbar:
   Fibonacci-Stufen (23,6 bis 78,6 %) des Anstiegs bzw. Falls der letzten 200 Tage und wie weit der Kurs davon
   abgegeben bzw. aufgeholt hat, die nächste Unterstützung und der nächste Widerstand (Fibonacci-Stufen, Hoch und Tief,
@@ -1415,7 +1423,8 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   holt er das Nötige heraus, die Zinsen zählen als Gewinn. Gemessen seit Juni 2021 mit 4 % Zinsen: „Ruhig“ +102 % statt
   +73 % bei 25 statt 28 % größtem Rückgang. Im Testmodus rechnet er die Zinsen des besten Vaults auf dem Papier; die
   Karte zeigt Vault, Zins und die Zinsen bisher, der Rückblick die Regel mit Zinsen. Bots aus älteren Versionen lassen
-  das freie Geld im Wallet, bis du den Schalter einschaltest; ausgeschaltet holt er alles aus dem Vault zurück.
+  das freie Geld im Wallet, bis du den Schalter einschaltest; ausgeschaltet holt er alles aus dem Vault zurück. Der
+  Zins-Optimierer lässt das freie Geld eines Portfolio-Traders mit echtem Geld in Ruhe (je Stablecoin seiner Chains).
 - **Marktwissen (ab 1.30.0):** Die Karte zeigt die **Bitcoin-Marktlage** (Bitcoin über oder unter seinem
   200-Tage-Schnitt, seit wann) und je Coin das **Funding** seiner Perps auf Hyperliquid (im Jahr, mit Einordnung und
   offenen Kontrakten). Beides entscheidet nicht mit: Ein halber Anteil für Altcoins, solange Bitcoin unter seinem

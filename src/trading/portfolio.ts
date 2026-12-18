@@ -111,15 +111,66 @@ export const PORTFOLIO_COINS: readonly PortfolioCoin[] = [
       { chainId: '8453', token: '0xe904AEA5E1b110c9174728fA2efFc8aeD19E98Ef', symbol: 'PAXG' },
     ],
   },
+  // the large coins of other chains, as tokens on the app's chains (Binance-Peg on BNB Chain, Coinbase's cbXRP on Base);
+  // checked on 18.12.2026: symbol and decimals on the chain, CoinGecko's price of the address, liquidity on DexScreener
+  // (from 0.4 Mio. $), Hyperliquid's daily candles since 2020/21
+  {
+    id: 'XRP',
+    name: 'XRP',
+    venues: [
+      { chainId: '56', token: '0x1D2F0da169ceB9fC7B3144628dB156f3F6c60dBE', symbol: 'XRP' },
+      { chainId: '8453', token: '0xcb585250f852C6c6bf90434AB21A00f02833a4af', symbol: 'cbXRP' },
+    ],
+  },
+  { id: 'SOL', name: 'Solana', venues: [{ chainId: '56', token: '0x570A5D26f7765Ecb712C0924E4De545B89fD43dF', symbol: 'SOL' }] },
+  { id: 'DOGE', name: 'Dogecoin', venues: [{ chainId: '56', token: '0xbA2aE424d960c26247Dd6c32edC70B295c744C43', symbol: 'DOGE' }] },
+  { id: 'ADA', name: 'Cardano', venues: [{ chainId: '56', token: '0x3EE2200Efb3400fAbB9AacF31297cBdD1d435D47', symbol: 'ADA' }] },
+  { id: 'LTC', name: 'Litecoin', venues: [{ chainId: '56', token: '0x4338665CBB7B2485A8855A139b75D5e34AB0DB94', symbol: 'LTC' }] },
+  { id: 'TRX', name: 'Tron', venues: [{ chainId: '56', token: '0xCE7de646e7208a4Ef112cb6ed5038FA6cC6b12e3', symbol: 'TRX' }] },
+  { id: 'DOT', name: 'Polkadot', venues: [{ chainId: '56', token: '0x7083609fCE4d1d8Dc0C979AAb8c869Ea2C873402', symbol: 'DOT' }] },
+  { id: 'NEAR', name: 'Near', venues: [{ chainId: '56', token: '0x1Fa4a73a3F0133f0025378af00236f3aBDEE5D63', symbol: 'NEAR' }] },
   { id: 'AERO', name: 'Aerodrome', venues: [{ chainId: '8453', token: '0x940181a94A35A4569E4529A3CDfB74e38FD98631', symbol: 'AERO' }] },
   { id: 'ARB', name: 'Arbitrum', venues: [{ chainId: '42161', token: '0x912CE59144191C1204E64559FE8253a0e49E6548', symbol: 'ARB' }] },
   { id: 'OP', name: 'Optimism', venues: [{ chainId: '10', token: '0x4200000000000000000000000000000000000042', symbol: 'OP' }] },
   { id: 'CAKE', name: 'PancakeSwap', venues: [{ chainId: '56', token: '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82', symbol: 'CAKE' }] },
   { id: 'POL', name: 'Polygon', venues: [{ chainId: '137', token: WETH, symbol: 'WPOL' }] },
   { id: 'MNT', name: 'Mantle', venues: [{ chainId: '5000', token: WETH, symbol: 'WMNT' }] },
+  // DeFi and other tokens of Ethereum, Arbitrum and Base (checked like the ones above; in the app's token list)
+  { id: 'ENA', name: 'Ethena', venues: [{ chainId: '1', token: '0x57e114B691Db790C35207b2e685D4A43181e6061', symbol: 'ENA' }] },
+  { id: 'LDO', name: 'Lido', venues: [{ chainId: '1', token: '0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32', symbol: 'LDO' }] },
+  {
+    id: 'PENDLE',
+    name: 'Pendle',
+    venues: [
+      { chainId: '42161', token: '0x0c880f6761F1af8d9Aa9C466984b80DAb9a8c9e8', symbol: 'PENDLE' },
+      { chainId: '1', token: '0x808507121B80c02388fAd14726482e061B8da827', symbol: 'PENDLE' },
+    ],
+  },
+  { id: 'CRV', name: 'Curve', venues: [{ chainId: '1', token: '0xD533a949740bb3306d119CC777fa900bA034cd52', symbol: 'CRV' }] },
+  { id: 'ONDO', name: 'Ondo', venues: [{ chainId: '1', token: '0xfAbA6f8e4a5E8Ab82F62fe7C39859FA577269BE3', symbol: 'ONDO' }] },
+  { id: 'ENS', name: 'Ethereum Name Service', venues: [{ chainId: '1', token: '0xC18360217D8F7Ab5e7c516566761Ea12Ce7F9D72', symbol: 'ENS' }] },
+  { id: 'FET', name: 'Artificial Superintelligence Alliance', venues: [{ chainId: '1', token: '0xaea46A60368A7bD060eec7DF8CBa43b7EF41Ad85', symbol: 'FET' }] },
+  { id: 'INJ', name: 'Injective', venues: [{ chainId: '1', token: '0xe28b3B32B6c345A34Ff64674606124Dd5Aceca30', symbol: 'INJ' }] },
+  { id: 'ETHFI', name: 'ether.fi', venues: [{ chainId: '1', token: '0xFe0c30065B384F05761f15d0CC899D4F9F9Cc0eB', symbol: 'ETHFI' }] },
+  {
+    id: 'MORPHO',
+    name: 'Morpho',
+    venues: [
+      { chainId: '8453', token: '0xBAa5CC21fd487B8Fcc2F632f3F4E8D37262a0842', symbol: 'MORPHO' },
+      { chainId: '1', token: '0x58D97B57BB95320F9a05dC918Aef65434969c2B2', symbol: 'MORPHO' },
+    ],
+  },
+  { id: 'SKY', name: 'Sky (früher Maker)', venues: [{ chainId: '1', token: '0x56072C95FAA701256059aa122697B133aDEd9279', symbol: 'SKY' }] },
+  { id: 'VIRTUAL', name: 'Virtuals Protocol', venues: [{ chainId: '8453', token: '0x0b3e328455c4059EEb9e3f84b5543F74E24e7E1b', symbol: 'VIRTUAL' }] },
+  { id: 'GMX', name: 'GMX', venues: [{ chainId: '42161', token: '0xfc5A1A6EB076a2C7aD06eD22C90d7E710E35ad0a', symbol: 'GMX' }] },
+  { id: 'WLFI', name: 'World Liberty Financial', venues: [{ chainId: '1', token: '0xdA5e1988097297dCdc1f90D4dFE7909e847CBeF6', symbol: 'WLFI' }] },
 ];
 
-/** The coins a new portfolio trader holds: the large ones and gold (on the past, the rule worked best with them). */
+/**
+ * The coins a new portfolio trader holds: the large ones and gold (on the past, the rule worked best with them; with
+ * XRP added it was worse in all six measurements, e.g. calm from June 2021 +67 % instead of +76.5 %, from 2023 +96 %
+ * instead of +106 %; 16 coins with SOL, XRP, DOGE, ADA, LTC, ARB and OP +63 % instead of +76.5 %).
+ */
 export const DEFAULT_PORTFOLIO_COINS: readonly string[] = ['BTC', 'ETH', 'BNB', 'AVAX', 'HYPE', 'LINK', 'AAVE', 'UNI', 'PAXG'];
 
 export function portfolioCoin(id: string): PortfolioCoin | undefined {
