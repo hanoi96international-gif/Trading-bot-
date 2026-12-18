@@ -1,0 +1,50 @@
+# Copies Fables' proofs file to the branch fables-daten (scripts/fables-spiegel.mjs): the web app reads the FABLES of
+# its wallet there (raw.githubusercontent.com allows every site, the file on S3 only www.fables.fi). The branch holds one
+# commit, replaced on every new root. The app checks every proof against the roots of the stream on-chain.
+name: Fables-Beweise spiegeln
+
+on:
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fables-spiegel
+  cancel-in-progress: false
+
+jobs:
+  spiegeln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Skript holen
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/fables-spiegel.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Bisherige Kopie lesen
+        run: |
+          if git fetch --depth=1 origin fables-daten; then
+            git show FETCH_HEAD:stream/index.json > "$RUNNER_TEMP/alt.json" || true
+          fi
+
+      - name: Beweis-Datei von S3 aufteilen
+        id: spiegel
+        run: node scripts/fables-spiegel.mjs "$RUNNER_TEMP/daten" "$RUNNER_TEMP/alt.json"
+
+      - name: Auf den Branch fables-daten
+        if: steps.spiegel.outputs.changed == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd "$RUNNER_TEMP/daten"
+          git init -q -b fables-daten
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -q -m "Fables-Beweise $(node -p "require('./stream/index.json').root")"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:fables-daten

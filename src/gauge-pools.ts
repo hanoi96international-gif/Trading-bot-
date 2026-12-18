@@ -18,7 +18,7 @@
 // the fee, read from slot0, is taken off).
 import { Interface, ZeroAddress, getAddress } from 'ethers';
 import type { DexId } from './dexes.ts';
-import { type FinderPool, MAX_APY, classify, dexName } from './pools.ts';
+import { FINDER_RANGES, type FinderPool, type GaugeAprs, MAX_APY, classify, dexName, feesPerDay } from './pools.ts';
 import { type BatchCall, aggregate3Data, decodeAggregate3 } from './multicall.ts';
 import { rangeFromPercent, sqrtPriceAtTick, sqrtPriceX96ToNumber } from './math.ts';
 import { isStableSymbol } from './prices.ts';
@@ -580,7 +580,7 @@ export function priceTokens(pools: readonly GaugePoolRead[], tokens: ReadonlyMap
 }
 
 /** Dollar value of one unit of liquidity between two ticks at the price sqrtP (raw). */
-function unitValue(sqrtP: number, tickLower: number, tickUpper: number, usd0: number, usd1: number, decimals0: number, decimals1: number): number {
+export function unitValue(sqrtP: number, tickLower: number, tickUpper: number, usd0: number, usd1: number, decimals0: number, decimals1: number): number {
   const sqrtA = sqrtPriceAtTick(tickLower);
   const sqrtB = sqrtPriceAtTick(tickUpper);
   const s = Math.min(Math.max(sqrtP, sqrtA), sqrtB);
@@ -733,4 +733,53 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
     });
   }
   return pools;
+}
+
+/** A pool's price and the liquidity at the price, read for the finder's APR by range (a pool without a gauge). */
+export interface PoolDepth {
+  tick: number;
+  sqrtPriceX96: bigint;
+  tickSpacing: number;
+  /** All the liquidity at the price. */
+  liquidity: bigint;
+  decimals0: number;
+  decimals1: number;
+  /** Dollar prices where the app knows them (one is enough: the other follows from the pool's price). */
+  usd0?: number;
+  usd1?: number;
+}
+
+/** Who gets the rewards a source counts for a pool without a gauge: positions in a farm, or every position in range. */
+export type PlainRewards = { symbol?: string; farm: boolean };
+
+/**
+ * The APR by the width of a new position in a pool whose rewards the app does not read from the chain (Uniswap,
+ * SushiSwap, PancakeSwap without farm, Algebra, Pharaoh …): the fees of the last day (as "Gebühren/Tag" shows them)
+ * and the rewards DefiLlama or Merkl count, shared by the liquidity at the price as it grows with the width, like
+ * Aero's table. Undefined without a dollar price for either token.
+ */
+export function poolDepthGauge(depth: PoolDepth, pool: FinderPool, rewards: PlainRewards): GaugeAprs | undefined {
+  const sqrtP = sqrtPriceX96ToNumber(depth.sqrtPriceX96);
+  // price of token0 in token1 (whole tokens)
+  const price = sqrtP * sqrtP * 10 ** (depth.decimals0 - depth.decimals1);
+  const usd1 = depth.usd1 ?? (depth.usd0 !== undefined && price > 0 ? depth.usd0 / price : undefined);
+  const usd0 = depth.usd0 ?? (usd1 !== undefined ? usd1 * price : undefined);
+  if (usd0 === undefined || usd1 === undefined || !(usd0 > 0) || !(usd1 > 0) || !(depth.tickSpacing > 0)) return undefined;
+  const active = Number(depth.liquidity);
+  const fees = feesPerDay(pool) * 365;
+  const rewardsYear = pool.apyReward !== undefined && pool.apyReward > 0 ? (pool.apyReward / 100) * pool.tvlUsd : undefined;
+  if (!Number.isFinite(fees) && rewardsYear === undefined) return undefined;
+  return {
+    feesUsdYear: Number.isFinite(fees) ? round(fees) : undefined,
+    rewardsUsdYear: round(rewardsYear),
+    ranges: FINDER_RANGES.map((percent) => {
+      const { tickLower, tickUpper } = rangeFromPercent(depth.tick, depth.tickSpacing, percent, percent);
+      const there = round(active * unitValue(sqrtP, tickLower, tickUpper, usd0, usd1, depth.decimals0, depth.decimals1)) ?? 0;
+      // the rewards go to the liquidity in range (a farm: the farmed part, here taken as all of it)
+      return { percent, stakedUsd: there, activeUsd: there };
+    }),
+    stakedShare: 1,
+    reward: rewards.symbol ?? '',
+    plain: rewards.farm ? 'farm' : 'position',
+  };
 }

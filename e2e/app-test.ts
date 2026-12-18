@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   AbiCoder,
   Contract,
+  ContractFactory,
   Interface,
   JsonRpcProvider,
   MaxUint256,
@@ -279,8 +280,53 @@ await mine(5, 180);
 const merkl = await deploy(d.deployer, 'Mocks', [], {}, 'MockMerklDistributor');
 const merklAddress = await merkl.getAddress();
 
+// Uniswap V3 next to Aero (factory, position manager and a WETH/USDC pool 0.3 % at the price of the CL100 pool): the
+// finder's APR by range of a pool without a gauge reads its liquidity at the price. Router and quoter stay at Base's
+// addresses without code here, so swaps keep the ways they had
+const UNI = fileURLToPath(new URL('./.soldeps/node_modules/@uniswap', import.meta.url));
+async function deployUniswap(path: string, args: unknown[]): Promise<Contract> {
+  const artifact = JSON.parse(readFileSync(`${UNI}/${path}`, 'utf8')) as { abi: unknown[]; bytecode: string };
+  const contract = await new ContractFactory(artifact.abi as never, artifact.bytecode, d.deployer).deploy(...args);
+  await contract.waitForDeployment();
+  return contract as unknown as Contract;
+}
+const uniFactory = await deployUniswap('v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json', []);
+const uniNpm = await deployUniswap('v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json', [
+  await uniFactory.getAddress(),
+  await d.weth.getAddress(),
+  await d.deployer.getAddress(),
+]);
+const uniNpmAddress = await uniNpm.getAddress();
+{
+  const [address0, address1] = [await token0.getAddress(), await token1.getAddress()];
+  await (await uniNpm.createAndInitializePoolIfNecessary(address0, address1, 3000, (await pool.slot0()).sqrtPriceX96)).wait();
+  const uniTick = Math.floor(Number((await pool.slot0()).tick) / 60) * 60;
+  await approveMax(token0, lp, uniNpmAddress);
+  await approveMax(token1, lp, uniNpmAddress);
+  await (
+    await (uniNpm.connect(lp) as Contract).mint({
+      token0: address0,
+      token1: address1,
+      fee: 3000,
+      tickLower: uniTick - 6_000,
+      tickUpper: uniTick + 6_000,
+      amount0Desired: amounts('100', '300000')[0],
+      amount1Desired: amounts('100', '300000')[1],
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: lp.address,
+      deadline: 2n ** 40n,
+    })
+  ).wait();
+}
+
 // ------------------------------------------------------------------ the app in Chromium
 const contracts = JSON.stringify({
+  uniswap: {
+    positionManager: uniNpmAddress,
+    swapRouter: '0x2626664c2603336E57B271c5C0b26F421741e481',
+    quoter: '0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a',
+  },
   positionManager: npmAddress,
   swapRouter: routerAddress,
   quoter: await d.quoter.getAddress(),
@@ -388,6 +434,11 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
         // an old Aerodrome pool (other contracts): the bot cannot deposit there, so the finder does not show it
         pool('old', 'Base', 'aerodrome-slipstream', 'WETH-USDC', 20, 19, 8_000_000),
         pool('sol', 'Solana', 'raydium-amm', 'cbBTC-USDC', 300, 200, 5_000_000),
+        // Uniswap V3's WETH/USDC pool of the local chain (only where the test asks for it: the finder's APR by range
+        // of a pool without a gauge)
+        ...(localStorage.getItem('__uniPool')
+          ? [{ ...pool('uni-base', 'Base', 'uniswap-v3', 'WETH-USDC', 24, 20, 4_000_000), underlyingTokens: local, poolMeta: '0.3%', apyBase: 24, apyReward: 0 }]
+          : []),
         { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single' },
         // a vault of the local USDC, depositable in the app (Morpho is ERC-4626)
         {
@@ -1893,7 +1944,37 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('Aero-Seite aus der Adresse', async () => (await page.evaluate(() => (window as any).__browser)) === pool50Page, 10);
   await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
   assert.ok(!apiCalls.some((call) => call.url === 'https://yields.llama.fi/poolsEnriched?pool=eth-aero-50'), 'Adresse aus der Chain, DefiLlama nicht gefragt');
-  ok(`Pool-Finder: beim Start geladen, „Aktualisieren“ liest neu, Gruppen Alle/Krypto/Stables/Aktien/…, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, nur Pools, in die der Bot einzahlen kann (altes Aerodrome und Curve nicht), Sortierung nach TVL und APR auf/ab (auch über den Knopf „Hoch zuerst“/„Niedrig zuerst“), Gambles, Quellen; die seitlich geschobene Leiste und ein aufgeklappter Abschnitt bleiben beim Neuzeichnen, unter dem Finger wird nicht neu gezeichnet, eine Abfrage der Positionen baut die Seite nicht neu auf`);
+  // a pool without a gauge (Uniswap V3): the APR by range from its fees of the day and the liquidity at the price,
+  // read for the cards on screen like Aero's table (1.35.0)
+  {
+    await page.evaluate(() => localStorage.setItem('__uniPool', '1'));
+    const before = await yieldCalls();
+    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await until('mit dem Uniswap-Pool neu gelesen', async () => (await yieldCalls()) === before + 1, 10);
+    const uni = rows.filter({ hasText: 'WETH/USDC' }).filter({ hasText: 'Uniswap' });
+    await until('Uniswap-Pool im Finder', async () => (await uni.count()) === 1, 20);
+    const box = uni.locator('.range-aprs:not(.pending)');
+    await until('APR je Range am Uniswap-Pool', async () => (await box.count()) === 1, 30);
+    const boxText = (await box.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.ok(boxText.includes('Gebühren') && boxText.includes('±10 %') && boxText.includes('Liquidität, die gerade am Preis liegt'), boxText);
+    assert.ok(!boxText.includes('Gestaked') && !boxText.includes('aero.xyz zeigt'), boxText);
+    const cells = (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
+    assert.equal(cells.length, 4, boxText);
+    assert.ok(cells.every((value, index) => value > 0 && (index === 0 || value <= cells[index - 1]!)), `enger = mehr: ${cells.join(', ')}`);
+    assert.equal(await uni.locator('.pool-stat').count(), 6, 'die sechs Zahlen wie bei Aero');
+    await uni.scrollIntoViewIfNeeded();
+    await shot('13j-pool-uniswap-range');
+    // "Im Bot anlegen" names the APR it expects for the range
+    await uni.getByRole('button', { name: 'Im Bot anlegen' }).click();
+    const create = page.locator('.dialog', { hasText: 'Position anlegen' });
+    await create.getByText('Preis jetzt').waitFor({ timeout: 60_000 });
+    await until('erwartete APR', async () => /Erwartete APR bei ±\d/.test(await create.locator('.create-apr').innerText()), 10);
+    await create.getByRole('button', { name: 'Abbrechen' }).click();
+    await page.evaluate(() => localStorage.removeItem('__uniPool'));
+    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await until('ohne den Uniswap-Pool', async () => (await yieldCalls()) === before + 2 && (await uni.count()) === 0, 20);
+  }
+  ok(`Pool-Finder: beim Start geladen, „APR je Range“ auch für einen Pool ohne Gauge (Uniswap V3: Gebühren auf die Liquidität am Preis) und als erwartete APR beim Anlegen, „Aktualisieren“ liest neu, Gruppen Alle/Krypto/Stables/Aktien/…, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, nur Pools, in die der Bot einzahlen kann (altes Aerodrome und Curve nicht), Sortierung nach TVL und APR auf/ab (auch über den Knopf „Hoch zuerst“/„Niedrig zuerst“), Gambles, Quellen; die seitlich geschobene Leiste und ein aufgeklappter Abschnitt bleiben beim Neuzeichnen, unter dem Finger wird nicht neu gezeichnet, eine Abfrage der Positionen baut die Seite nicht neu auf`);
 }
 
 // sign-in message (SIWE)

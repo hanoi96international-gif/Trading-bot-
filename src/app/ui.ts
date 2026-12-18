@@ -33,6 +33,7 @@ import {
   WINDOW_NAMES,
   betterPool,
   betterPoolElsewhere,
+  fablesPoolApr,
   comparableApy,
   dailyPer1000,
   feesPerDay,
@@ -96,6 +97,7 @@ import { logParts, readableAmounts } from './log-text.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
+import { RangeReader } from './range-reader.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import type { HlFunds } from './hl-funds.ts';
 import { Bridge } from './bridge.ts';
@@ -158,6 +160,8 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
   // PancakeSwap's MasterChef: "in the farm", and a farmed position keeps its fees
   const chef = gauge.farm === 'masterchef';
   const fables = gauge.farm === 'fables';
+  // no gauge read from the chain (Uniswap, Algebra, Pharaoh …): the fees and a source's rewards on the liquidity at the price
+  const plain = gauge.plain;
   const row = (label: string, staked: boolean) =>
     h(
       'tr',
@@ -165,9 +169,9 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       h('th', {}, label),
       ...widths.map((width) => h('td', {}, bigPercent(rangeApr(gauge, width, RANGE_APR_USD, staked)))),
     );
-  // a farmed PancakeSwap position gets both: the CAKE and its fees
+  // a farmed PancakeSwap position gets both: the CAKE and its fees; so does a position in a pool without a gauge
   const both =
-    chef && gauge.rewardsUsdYear !== undefined && gauge.feesUsdYear !== undefined
+    (chef || plain !== undefined) && gauge.rewardsUsdYear !== undefined && gauge.feesUsdYear !== undefined
       ? h(
           'tr',
           { class: 'range-apr-total' },
@@ -191,8 +195,17 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       h(
         'tbody',
         {},
-        gauge.rewardsUsdYear !== undefined || gauge.flatApr !== undefined ? row(`${chef ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`, true) : null,
-        gauge.feesUsdYear !== undefined ? row(chef ? 'Gebühren' : 'Ohne Staken', false) : null,
+        gauge.rewardsUsdYear !== undefined || gauge.flatApr !== undefined
+          ? row(
+              plain === 'position'
+                ? gauge.reward
+                  ? `Rewards (${gauge.reward})`
+                  : 'Rewards'
+                : `${chef || plain === 'farm' ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`,
+              true,
+            )
+          : null,
+        gauge.feesUsdYear !== undefined ? row(chef || plain ? 'Gebühren' : 'Ohne Staken', false) : null,
         both,
       ),
     ),
@@ -200,7 +213,15 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       'p',
       { class: 'small muted range-aprs-note' },
       gauge.tick !== undefined && !chef ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
-      fables
+      plain
+        ? 'Gilt nur, solange der Preis in der Range bleibt: die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
+            '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).' +
+            (gauge.rewardsUsdYear === undefined
+              ? ''
+              : plain === 'farm'
+                ? ` Die ${gauge.reward} laut DefiLlama bekommen Positionen in der Farm; gerechnet, als wäre die ganze Liquidität am Preis in der Farm (ist es weniger, gibt es mehr).`
+                : ` Die Rewards${gauge.reward ? ` (${gauge.reward})` : ''} laut ${gauge.reward === 'Merkl' ? 'Merkl' : 'DefiLlama'} auf die Liquidität am Preis verteilt (geschätzt).`)
+        : fables
         ? 'Fables verteilt die FABLES einer Stunde nach dem Wert der gestakten Liquidität in der Range: jede Breite bekommt dieselbe APR, ' +
             'solange der Preis in der Range bleibt (DefiLlama: Durchschnitt der Epoch). Höchstens so viel, wie die Gebühren der eigenen gestakten ' +
             'Liquidität an Fee Credits bringen (Faktor nicht veröffentlicht): Die echte APR kann darunter liegen, auch 0. Gestaked gehen die ' +
@@ -212,7 +233,7 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
               ? ` Gebühren aus dem Volumen der letzten 24 Stunden${protocol !== undefined ? `, ohne den Anteil des Protokolls (${protocol} %)` : ''}.`
               : '')
         : `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
-      gauge.feesUsdYear === undefined && !fables ? (chef ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.') : '',
+      gauge.feesUsdYear === undefined && !fables && !plain ? (chef ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.') : '',
     ),
   );
 }
@@ -317,6 +338,8 @@ export class AppUi {
   private readonly wallet: WalletHome;
   /** Swaps and new positions from the wallet. */
   private readonly trader: Trader;
+  /** APR by range of the shown pools without a gauge (their liquidity read in the background). */
+  private readonly rangeReader: RangeReader;
   /** The wallet's own transactions (transfers, swaps, bridges, new positions). */
   private readonly history: WalletHistory;
   /** The tab "Bridge" (Relay). */
@@ -384,6 +407,11 @@ export class AppUi {
           }
         : undefined,
     });
+    this.rangeReader = new RangeReader(
+      (pool) =>
+        this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, address: pool.address }),
+      () => this.update(),
+    );
     this.history = new WalletHistory(hooks.platform.storage);
     this.zaps = new ZapQueue({
       storage: platform.storage,
@@ -1202,6 +1230,7 @@ export class AppUi {
       this.finderMode,
       this.vaultView.version,
       this.etfView.version,
+      this.rangeReader.version,
       ...(this.finderMode === 'etfs' ? [...rwaSignature(this.hooks.rwaMarket.state()), this.hooks.hlFunds.version] : []),
     ];
   }
@@ -1721,7 +1750,10 @@ export class AppUi {
       return box;
     }
     const list = h('ol', { class: 'pool-list' });
-    ranked.slice(0, this.poolsShown).forEach((pool) => list.appendChild(this.poolRow(pool)));
+    const shownPools = ranked.slice(0, this.poolsShown);
+    // the APR by range of the cards on screen that have no gauge: their liquidity at the price, read in the background
+    if (this.engine) this.rangeReader.want(shownPools);
+    shownPools.forEach((pool) => list.appendChild(this.poolRow(pool)));
     box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} Pools`));
     box.appendChild(list);
     if (ranked.length > this.poolsShown) {
@@ -1801,6 +1833,18 @@ export class AppUi {
     }
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
+    // the APR by the width of a new position: read from the chain with the pool (gauges), else from the liquidity at
+    // the price the app reads for the cards on screen
+    const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
+    const rangeBox = gauge
+      ? rangeAprBox(gauge)
+      : this.rangeReader.pending(pool)
+        ? h(
+            'div',
+            { class: 'range-aprs pending' },
+            h('div', { class: 'range-aprs-head small' }, h('strong', {}, 'APR je Range'), h('span', { class: 'muted' }, ' · liest die Liquidität am Preis …')),
+          )
+        : null;
     const chainLogo = chainLogoUrl(pool.chain);
     const sources = pool.sources ?? ['defillama'];
     const youngDays = pool.createdAt ? (Date.now() - pool.createdAt) / 86_400_000 : undefined;
@@ -1853,7 +1897,7 @@ export class AppUi {
         ),
       ),
       split,
-      pool.gauge ? rangeAprBox(pool.gauge) : null,
+      rangeBox,
       h(
         'div',
         { class: 'pool-stats' },
@@ -1962,7 +2006,7 @@ export class AppUi {
     for (const slot of status.slots) {
       const view = slot.bot?.position;
       const current = view?.apr?.current;
-      const apr = current && current.earning !== 'nichts' ? earningApr(current, slotDex(slot.settings)) : undefined;
+      const apr = view && current && current.earning !== 'nichts' ? this.earningNow(slot, view).apr : undefined;
       const value = view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : '–';
       const open = view ? openEarnings(view) : undefined;
       card.appendChild(
@@ -3199,19 +3243,34 @@ export class AppUi {
     let payChoices: WalletToken[] = [];
     const showExpected = () => {
       expected.textContent = '';
-      if (!pool.gauge || !info) return;
+      // a pool without a gauge: the table the finder read from the liquidity at the price
+      const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
+      if (!gauge || !info) return;
       const v0 = parseNumber(amount0.value || '0');
       const v1 = parseNumber(amount1.value || '0');
       const usd = info.usd0 !== undefined && info.usd1 !== undefined && Number.isFinite(v0) && Number.isFinite(v1) ? v0 * info.usd0 + v1 * info.usd1 : 0;
       const size = usd > 0 ? usd : RANGE_APR_USD;
-      const apr = rangeApr(pool.gauge, range, size, stake.checked);
+      if (gauge.plain) {
+        const fees = rangeApr(gauge, range, size, false);
+        const rewards = rangeApr(gauge, range, size, true);
+        if (fees === undefined && rewards === undefined) return;
+        const parts = [
+          fees !== undefined ? `Gebühren ${bigPercent(fees)}` : '',
+          rewards !== undefined ? `${gauge.reward ? `${gauge.reward}-` : ''}Rewards ${bigPercent(rewards)}` : '',
+        ].filter(Boolean);
+        expected.textContent =
+          `Erwartete APR bei ±${num(range)} %: ${bigPercent((fees ?? 0) + (rewards ?? 0))}${parts.length > 1 ? ` (${parts.join(' + ')})` : ''} ` +
+          `für ${money(size)}, solange der Preis in der Range bleibt (Gebühren des letzten Tages und Liquidität am Preis von jetzt).`;
+        return;
+      }
+      const apr = rangeApr(gauge, range, size, stake.checked);
       if (apr === undefined) return;
       expected.textContent =
-        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${pool.gauge.farm === 'masterchef' ? 'in der Farm' : 'gestaked'} (${pool.gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
+        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${gauge.farm === 'masterchef' ? 'in der Farm' : 'gestaked'} (${gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
         `für ${money(size)}, solange der Preis in der Range bleibt (Ertrag und Liquidität von jetzt)` +
-        (stake.checked && pool.gauge.farm === 'masterchef'
+        (stake.checked && gauge.farm === 'masterchef'
           ? '; dazu kommen die Gebühren.'
-          : stake.checked && pool.gauge.farm === 'fables'
+          : stake.checked && gauge.farm === 'fables'
             ? '; Durchschnitt der Epoch laut DefiLlama, gedeckelt durch die Fee Credits der eigenen Gebühren (kann weniger sein, auch 0).'
             : '.');
     };
@@ -4577,7 +4636,8 @@ export class AppUi {
       const worth = valueOf(view);
       const apr = view.apr;
       const current = apr?.current;
-      const earning = current ? earningApr(current, slotDex(slot.settings)) : undefined;
+      const now = this.earningNow(slot, view);
+      const earning = now.apr;
       append(card, [
         h(
           'div',
@@ -4588,9 +4648,10 @@ export class AppUi {
             { class: 'stat end' },
             h('span', { class: 'label' }, apr ? 'APR live' : 'APR'),
             h('strong', { class: `stat-big${earning ? ' good' : ''}` }, apr ? percent(earning) : '…'),
-            current?.perDayUsd !== undefined && current.earning !== 'nichts'
-              ? h('span', { class: 'small muted' }, `≈ ${money(current.perDayUsd)} pro Tag`)
+            now.perDayUsd !== undefined && current?.earning !== 'nichts'
+              ? h('span', { class: 'small muted' }, `≈ ${money(now.perDayUsd)} pro Tag`)
               : null,
+            now.finder ? h('span', { class: 'small muted fables-apr' }, 'FABLES laut DefiLlama (Ø der Range)') : null,
           ),
         ),
         rewardsHero(view, slot.chainId),
@@ -4903,7 +4964,7 @@ export class AppUi {
     const live = slot.settings.mode === 'automatisch';
     // PancakeSwap's MasterChef: a farmed position earns CAKE and keeps its fees
     const chef = dexInfo(slotDex(slot.settings)).masterChef === true;
-    const farmApr = current ? stakedApr(current, slotDex(slot.settings)) : undefined;
+    const farmApr = current ? (stakedApr(current, slotDex(slot.settings)) ?? this.fablesApr(slot, view)) : undefined;
     const group = h('div', { class: 'segmented stake-switch', role: 'group', 'aria-label': 'Erträge' });
     for (const stake of [true, false]) {
       const value = stake ? farmApr : current?.fees;
@@ -4995,6 +5056,27 @@ export class AppUi {
       foot,
       ...notes,
     );
+  }
+
+  /**
+   * The APR a position earns now and what that makes a day. Fables: what staked shares earn is settled off-chain (the
+   * bot cannot measure it); the pool finder has it from DefiLlama (`finder`).
+   */
+  private earningNow(slot: SlotStatus, view: PositionView): { apr?: number; perDayUsd?: number; finder?: boolean } {
+    const current = view.apr?.current;
+    if (!current) return {};
+    const apr = earningApr(current, slotDex(slot.settings));
+    if (apr !== undefined || current.earning !== 'aero') return { apr, perDayUsd: current.perDayUsd };
+    const finder = this.fablesApr(slot, view);
+    if (finder === undefined) return {};
+    return { apr: finder, perDayUsd: current.valueUsd !== undefined ? (finder / 100 / 365) * current.valueUsd : undefined, finder: true };
+  }
+
+  /** Fables: the APR of staked liquidity in range of the position's pool, from the pool finder (DefiLlama). */
+  private fablesApr(slot: SlotStatus, view: PositionView): number | undefined {
+    const tokens = view.tokenAddresses?.slice(0, 2);
+    if (slotDex(slot.settings) !== 'fables' || !tokens || tokens.length < 2) return undefined;
+    return fablesPoolApr(this.hooks.poolFinder.state().pools, slot.chainId, tokens);
   }
 
   /**
@@ -7178,12 +7260,24 @@ function openEarnings(view: PositionView): { label: string; value?: number; unit
   if (view.staked) {
     const symbol = view.rewardSymbol ?? 'AERO';
     const all = stakedRewards(view);
-    if (all === undefined || view.earningsUnknown) return { label: `${symbol}-Rewards`, unit, detail: 'gerade nicht lesbar' };
+    if (all === undefined || view.earningsUnknown) return { label: `${symbol}-Rewards`, unit, detail: view.rewardsNote ?? 'gerade nicht lesbar' };
     const fees = view.farming && (view.fees0 > 0 || view.fees1 > 0) && usd ? view.fees0 * view.usd0! + view.fees1 * view.usd1! : 0;
     const value = usd && view.rewardUsd !== undefined ? all * view.rewardUsd + fees : undefined;
     const locked = lockedNote(view);
     const feeText = fees > 0 ? ` + ${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}` : '';
-    return { label: `${symbol}-Rewards`, value, unit: 'USD', detail: `${amount(all)} ${symbol}${feeText}${locked ? ` · ${locked}` : ''}` };
+    // Fables: the FABLES of the whole wallet, settled hourly (an earlier settlement: the least it earned)
+    const settled =
+      view.rewardsAsOf === undefined
+        ? ''
+        : view.rewardsAtLeast
+          ? ` (ganze Wallet) · Stand ${time(view.rewardsAsOf)}, die neueste Abrechnung ist gerade nicht lesbar`
+          : ` (ganze Wallet) · Stand ${time(view.rewardsAsOf)}`;
+    return {
+      label: `${symbol}-Rewards`,
+      value,
+      unit: 'USD',
+      detail: `${view.rewardsAtLeast ? 'mindestens ' : ''}${amount(all)} ${symbol}${feeText}${settled}${locked ? ` · ${locked}` : ''}`,
+    };
   }
   if (view.positionRewards) {
     // Pharaoh: fees and the rewards the gauge pays the position, together (in dollars only)
@@ -7227,8 +7321,14 @@ function rewardsHero(view: PositionView, chainId?: string): HTMLElement | null {
 function openTotal(status: EngineStatus): HTMLElement | null {
   let sum = 0;
   let count = 0;
+  let fablesCounted = false;
   for (const slot of status.slots) {
     const view = slot.bot?.position;
+    // Fables: every staked position shows the FABLES of the whole wallet; counted once
+    if (view?.staked && view.rewardsAsOf !== undefined) {
+      if (fablesCounted) continue;
+      fablesCounted = true;
+    }
     const open = view ? openEarnings(view) : undefined;
     if (open?.value !== undefined && open.unit === 'USD') {
       sum += open.value;
@@ -7249,12 +7349,12 @@ function openTotal(status: EngineStatus): HTMLElement | null {
  * Value of a position for the wallet's total, in dollars: its tokens and the open fees (unstaked) or rewards
  * (staked). The bot's leftovers are left out, they are in the wallet's balances already.
  */
-export function positionWorthUsd(view: PositionView): number | undefined {
+export function positionWorthUsd(view: PositionView, withRewards = true): number | undefined {
   if (view.usd0 === undefined || view.usd1 === undefined) return undefined;
   const worth = (amount0: number, amount1: number) => amount0 * view.usd0! + amount1 * view.usd1!;
   const fees = view.staked && !view.farming ? 0 : worth(view.fees0, view.fees1);
   const all = stakedRewards(view);
-  const rewards = earnsRewards(view) && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
+  const rewards = withRewards && earnsRewards(view) && all !== undefined && view.rewardUsd !== undefined ? all * view.rewardUsd : 0;
   return worth(view.amount0, view.amount1) + fees + rewards;
 }
 
@@ -7265,10 +7365,14 @@ function walletHoldings(status: EngineStatus): {
   stakedUsd: number;
 } {
   const rows: { slot: SlotStatus; view: PositionView; usd?: number }[] = [];
+  let fablesCounted = false;
   for (const slot of status.slots) {
     const view = slot.bot?.position;
     if (!view || !view.inWallet || (view.empty && !view.staked && view.fees0 === 0 && view.fees1 === 0)) continue;
-    rows.push({ slot, view, usd: positionWorthUsd(view) });
+    // Fables: the FABLES of the whole wallet stand at every staked position; in the total once
+    const wallet = view.staked && view.rewardsAsOf !== undefined;
+    rows.push({ slot, view, usd: positionWorthUsd(view, !wallet || !fablesCounted) });
+    if (wallet) fablesCounted = true;
   }
   rows.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
   const usd = rows.reduce((sum, row) => sum + (row.usd ?? 0), 0);

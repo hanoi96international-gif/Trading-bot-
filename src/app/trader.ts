@@ -45,6 +45,7 @@ import {
   sqrtPriceX96AtTick,
   swapData as v4SwapData,
 } from '../uniswap-v4.ts';
+import type { PoolDepth } from '../gauge-pools.ts';
 import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
 import { mintedPositions } from './browser-wallet.ts';
@@ -858,6 +859,36 @@ export class Trader {
       feesToVoters,
       usd0,
       usd1,
+    };
+  }
+
+  /**
+   * The pool a source named (found like for "Im Bot anlegen") with its price, tick spacing and the liquidity at the
+   * price, for the finder's APR by range. Reads nothing of the wallet.
+   */
+  async poolDepth(target: PoolTarget): Promise<PoolDepth> {
+    const { chainId, dex } = target;
+    const contracts = dexContractsOn(dex, chainId, this.contracts);
+    if (!contracts.positionManager) throw new TradeError(`${dexInfo(dex).name} gibt es für den Bot auf ${chainLabel(chainId)} nicht.`);
+    if (target.tokens.length !== 2) throw new TradeError('Die Token-Adressen des Pools sind nicht bekannt.');
+    const found = await this.locate(target, contracts.positionManager);
+    const liquidity = isV3Style(dex)
+      ? dexAdapter(dex).pool(found.pool, this.wallet.provider(chainId)).liquidity()
+      : this.v4(chainId).then((v4) => {
+          if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+          return v4.stateView.getLiquidity(found.pool) as Promise<bigint>;
+        });
+    const [held, token0, token1] = await Promise.all([liquidity, this.tokenRef(chainId, found.address0), this.tokenRef(chainId, found.address1)]);
+    const [usd0, usd1] = await Promise.all([this.usd(chainId, token0.address), this.usd(chainId, token1.address)]);
+    return {
+      tick: found.tick,
+      sqrtPriceX96: found.sqrtPriceX96,
+      tickSpacing: found.tickSpacing,
+      liquidity: held,
+      decimals0: token0.decimals,
+      decimals1: token1.decimals,
+      ...(usd0 !== undefined ? { usd0 } : {}),
+      ...(usd1 !== undefined ? { usd1 } : {}),
     };
   }
 

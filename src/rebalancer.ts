@@ -116,6 +116,7 @@ import {
   type FablesRange,
   type FetchJson,
   type StreamOwed,
+  type StreamSource,
   claimFeesCall as fablesClaimFeesCall,
   fablesPendingFees,
   depositCall as fablesDepositCall,
@@ -266,6 +267,8 @@ export interface RebalancerOptions {
    * cannot claim FABLES (they stay claimable on fables.fi).
    */
   fetchJson?: FetchJson;
+  /** Fables: where the proofs come from (the web app reaches only the copy on GitHub). Default: fables-proofs, then the copy. */
+  fablesSources?: readonly StreamSource[];
 }
 
 /** A range with its bounds as human prices (token1 per token0). */
@@ -351,6 +354,15 @@ export interface PositionView {
   /** Fees or rewards could not be read this time (RPC hiccup): unknown, not zero. */
   earningsUnknown?: boolean;
   rewardSymbol?: string;
+  /**
+   * Fables: `rewards` are those of an earlier settlement (no proofs file of the latest roots came): the least the wallet
+   * earned, not claimable until a newer file comes.
+   */
+  rewardsAtLeast?: boolean;
+  /** Fables: settlement the rewards are for (ms). */
+  rewardsAsOf?: number;
+  /** Why the rewards cannot be read (shown instead of a number). */
+  rewardsNote?: string;
   start?: RangeView & { percent: number };
   /** Range the next rebalance would use at the current price. */
   next: RangeView & { manual: boolean; below: number; above: number };
@@ -616,7 +628,7 @@ export class Rebalancer {
     }
     if (cfg.dex === 'fables') {
       this.fables = new FablesLedger(chain.provider);
-      if (options.fetchJson) this.fablesStream = new FablesStream(chain.provider, options.fetchJson);
+      if (options.fetchJson) this.fablesStream = new FablesStream(chain.provider, options.fetchJson, undefined, undefined, options.fablesSources);
     }
     this.npm = new Contract(cfg.positionManager, this.dex.positionManagerAbi, chain.provider);
     this.router = new Contract(cfg.swapRouter, this.dex.routerAbi, chain.provider);
@@ -4313,17 +4325,23 @@ export class Rebalancer {
       const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
       if (this.fables) {
         // FABLES are the wallet's (all its Fables positions), claimable once an hour's settlement is posted
-        if (!this.fablesStream) return { reward, unknown: false };
+        const rewardSymbol = reward?.symbol ?? this.rewardSymbol();
+        if (!this.fablesStream) {
+          return { reward, rewardSymbol, rewardsNote: 'Die Beweise von Fables erreicht der Bot hier nicht; die FABLES stehen auf fables.fi.', unknown: false };
+        }
         try {
           const owed = await this.fablesOwed();
           return {
             reward,
             rewards: Number(formatUnits(owed?.amount ?? 0n, reward?.decimals ?? 18)),
-            rewardSymbol: reward?.symbol ?? this.rewardSymbol(),
+            rewardSymbol,
+            rewardsAtLeast: owed?.atLeast,
+            rewardsAsOf: owed ? owed.asOf * 1000 : undefined,
             unknown: false,
           };
-        } catch {
-          return { reward, unknown: true }; // shown as 0, but the compound must not take it for "nothing to do"
+        } catch (error) {
+          // shown as unknown, but the compound must not take it for "nothing to do"
+          return { reward, rewardSymbol, rewardsNote: `Beweise von Fables gerade nicht lesbar (${describeError(error)}).`, unknown: true };
         }
       }
       if (this.dex.positionRewards) {
@@ -4418,10 +4436,13 @@ export class Rebalancer {
     );
     const [fees, staking, prices, aprResult] = await Promise.all([feesRead, rewardRead, pricesRead, aprRead]);
     const { fees0, fees1 } = fees;
-    const { reward, rewards, rewardsLocked, rewardSymbol, penaltyEndBlock, penaltyEndAt } = staking as typeof staking & {
+    const { reward, rewards, rewardsLocked, rewardSymbol, rewardsAtLeast, rewardsAsOf, rewardsNote, penaltyEndBlock, penaltyEndAt } = staking as typeof staking & {
       rewards?: number;
       rewardsLocked?: number;
       rewardSymbol?: string;
+      rewardsAtLeast?: boolean;
+      rewardsAsOf?: number;
+      rewardsNote?: string;
       penaltyEndBlock?: string;
       penaltyEndAt?: number;
     };
@@ -4480,7 +4501,7 @@ export class Rebalancer {
       tokenAddresses: [
         meta.token0.address,
         meta.token1.address,
-        ...((this.dex.gauges || this.dex.positionRewards || this.farms) && this.rewardTokenAddress()
+        ...((this.dex.gauges || this.dex.positionRewards || this.farms || this.fables) && this.rewardTokenAddress()
           ? [getAddress(this.rewardTokenAddress()!)]
           : []),
       ],
@@ -4507,6 +4528,9 @@ export class Rebalancer {
       rewardsLocked,
       earningsUnknown,
       rewardSymbol,
+      ...(rewardsAtLeast ? { rewardsAtLeast } : {}),
+      ...(rewardsAsOf !== undefined ? { rewardsAsOf } : {}),
+      ...(rewardsNote ? { rewardsNote } : {}),
       start: start && {
         ...rangeView(start.tickLower, start.tickUpper),
         percent: start.percent ?? symmetricPercent(start.tickLower, start.tickUpper),
@@ -5111,7 +5135,17 @@ export class Rebalancer {
   private async fablesOwed(forClaim = false): Promise<StreamOwed | undefined> {
     if (!this.fablesStream) return undefined;
     // a claim takes a file of the last hour at most: the stream accepts proofs of its latest few roots only
-    return this.fablesStream.owed(this.account, forClaim ? 50 * 60_000 : undefined, forClaim ? this.chain.readTag : 'latest');
+    const owed = await this.fablesStream.owed(this.account, forClaim ? 50 * 60_000 : undefined, forClaim ? this.chain.readTag : 'latest', this.state.fablesProof);
+    // the wallet's leaf is kept: when no file comes (no network, the copy late), the card still shows what it earned
+    if (owed.keep && (owed.keep.root !== this.state.fablesProof?.root) && BigInt(owed.keep.cumulative) >= BigInt(this.state.fablesProof?.cumulative ?? '0')) {
+      this.state.fablesProof = owed.keep;
+      try {
+        this.save();
+      } catch {
+        // kept next time
+      }
+    }
+    return owed;
   }
 
   /**

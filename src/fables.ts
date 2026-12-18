@@ -30,6 +30,15 @@ export const FABLES_LAUNCH_POOL = '0xcce8dcf7c4dcfee6b6588db724240d9d6a22ee456f9
 export const FABLES_SITE = 'https://www.fables.fi';
 /** Proofs of the latest root of the stream (about 2.6 MB in December 2026, the same file for every wallet). */
 export const FABLES_PROOFS_URL = 'https://fables-proofs.s3.amazonaws.com/stream/latest.json';
+/**
+ * Copy of the proofs file on GitHub (raw.githubusercontent.com allows every site; S3 allows only www.fables.fi): one
+ * file per first byte of the wallet address, written every 15 minutes by .github/workflows/fables-spiegel.yml. The web
+ * app reads only its own part; every proof is still checked against the roots the stream holds on-chain.
+ */
+export const FABLES_MIRROR_URL = 'https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/fables-daten/stream';
+export function fablesMirrorUrl(account: string): string {
+  return `${FABLES_MIRROR_URL}/${account.slice(2, 4).toLowerCase()}.json`;
+}
 /** Indexer of fables.fi (ranges of a wallet); a POST with the wallet's address. */
 export const FABLES_INDEXER_URL = `${FABLES_SITE}/api/indexer`;
 /** What staked liquidity in range earned in a settled week, per pool (percent a year). */
@@ -426,17 +435,43 @@ export function streamClaimCall(leaf: StreamLeaf): string {
 /** FABLES a wallet can claim now, with the leaf to claim them (undefined: none, or not in the file). */
 export interface StreamOwed {
   amount: bigint;
+  /** The leaf to claim with; only for a root the stream accepts claims for (its latest few). */
   leaf?: StreamLeaf;
-  /** Settlement the file is for (seconds). */
+  /** Settlement the amount is for (seconds). */
   asOf: number;
+  /**
+   * No proofs file of the latest roots came (or it was older): the amount is that of an earlier settlement the stream
+   * posted (the copy the bot kept, or an old file), a lower bound: what a wallet earned only grows. Not claimable.
+   */
+  atLeast?: boolean;
+  /** The wallet's leaf with its root, checked: for the bot to keep (shown when no file comes later). */
+  keep?: KeptStreamLeaf;
+}
+
+/** A wallet's leaf and the root it belongs to, as the bot keeps it (strings: it goes into the stored state). */
+export interface KeptStreamLeaf {
+  root: string;
+  asOf: number;
+  id: string;
+  cumulative: string;
+  proof: string[];
 }
 
 export type FetchJson = (url: string) => Promise<unknown>;
 
-/** Proofs files by the function that fetched them: the bots of all Fables positions share one download. */
-const FILES = new WeakMap<FetchJson, { at: number; file: Promise<StreamFile> }>();
+/** Where the proofs come from: fables-proofs on S3 (the whole file) and the copy on GitHub (the wallet's part). */
+export type StreamSource = 'fables' | 'mirror';
 
-/** Keeps the proofs file (the same for every wallet: fetching it tells fables.fi nothing about the wallet). */
+/** Proofs files by the function that fetched them and their address: the bots of all Fables positions share them. */
+const FILES = new WeakMap<FetchJson, Map<string, { at: number; file: Promise<StreamFile> }>>();
+
+/** How far back the stream's roots are searched for an older file or a kept leaf (hourly roots: a week). */
+const ROOT_HISTORY_HOURS = 24 * 7;
+
+/**
+ * Reads what a wallet earned. The proofs file is the same for every wallet (fetching it tells fables.fi nothing about
+ * the wallet); the copy on GitHub is split by the first byte of the address (GitHub sees that byte only).
+ */
 export class FablesStream {
   private readonly stream: Contract;
 
@@ -446,47 +481,101 @@ export class FablesStream {
     private readonly now: () => number = Date.now,
     /** How long a file is used for the display; a claim takes one at most `freshMs` old. */
     private readonly keepMs = 30 * 60_000,
+    /** In this order; the next one when a file does not come or is older than the roots the stream accepts. */
+    private readonly sources: readonly StreamSource[] = ['fables', 'mirror'],
   ) {
     this.stream = new Contract(FABLES_STREAM, FABLES_STREAM_ABI, provider);
   }
 
-  /** The proofs file, at most `maxAgeMs` old. */
-  async proofs(maxAgeMs = this.keepMs): Promise<StreamFile> {
+  /** The proofs file (from fables-proofs, or the part of the copy that holds `account`), at most `maxAgeMs` old. */
+  async proofs(maxAgeMs = this.keepMs, source: StreamSource = 'fables', account?: string): Promise<StreamFile> {
+    const url = source === 'mirror' ? fablesMirrorUrl(account ?? '0x00') : FABLES_PROOFS_URL;
     const now = this.now();
-    const kept = FILES.get(this.fetchJson);
+    let files = FILES.get(this.fetchJson);
+    if (!files) FILES.set(this.fetchJson, (files = new Map()));
+    const kept = files.get(url);
     if (kept && now - kept.at <= maxAgeMs) return kept.file;
-    const file = this.fetchJson(FABLES_PROOFS_URL).then(parseStreamFile);
+    const file = this.fetchJson(url).then(parseStreamFile);
     file.catch(() => {
-      if (FILES.get(this.fetchJson)?.file === file) FILES.delete(this.fetchJson);
+      if (files.get(url)?.file === file) files.delete(url);
     });
-    FILES.set(this.fetchJson, { at: now, file });
+    files.set(url, { at: now, file });
     return file;
   }
 
   /**
    * What `account` can claim: its leaf, checked against a root the stream holds now (one of the latest few) and the
-   * proof, less what it claimed already. `freshMs`: the file may be at most that old (before a claim).
+   * proof, less what it claimed already. `freshMs`: the file may be at most that old (before a claim). Without such a
+   * file (none came, or all were older), the most of an older file and `kept` whose root the stream posted in the
+   * last week, as a lower bound (`atLeast`, not claimable).
    */
-  async owed(account: string, freshMs?: number, blockTag: BlockTag = 'latest'): Promise<StreamOwed> {
-    const file = await this.proofs(freshMs);
-    const leaf = file.leaves.get(account.toLowerCase());
-    if (!leaf) return { amount: 0n, asOf: file.asOf };
-    if (!verifyStreamProof(leaf, file.root)) throw new Error('Der Beweis für die FABLES-Rewards passt nicht zur Datei von Fables.');
-    const [claimed, roots] = await Promise.all([
-      this.stream.claimedOf(streamKey(leaf.kind, leaf.id), { blockTag }) as Promise<bigint>,
-      this.recentRoots(blockTag),
-    ]);
-    if (!roots.includes(file.root)) {
-      // a file older than the roots the stream accepts (or not posted yet): fetched again next time
-      this.forget();
-      throw new Error('Die Beweis-Datei von Fables passt zu keinem aktuellen Root des Streams.');
+  async owed(account: string, freshMs?: number, blockTag: BlockTag = 'latest', kept?: KeptStreamLeaf): Promise<StreamOwed> {
+    const wallet = account.toLowerCase();
+    const roots = this.recentRoots(blockTag);
+    const claimed = this.claimed(account, blockTag);
+    roots.catch(() => undefined);
+    claimed.catch(() => undefined);
+    const older: { root: string; asOf: number; leaf?: StreamLeaf }[] = [];
+    let failure: unknown;
+    for (const source of this.sources) {
+      let file: StreamFile;
+      try {
+        file = await this.proofs(freshMs, source, account);
+      } catch (error) {
+        failure ??= error;
+        continue;
+      }
+      const leaf = file.leaves.get(wallet);
+      if (leaf && !verifyStreamProof(leaf, file.root)) {
+        this.forget(source, account);
+        failure ??= new Error('Der Beweis für die FABLES-Rewards passt nicht zur Datei von Fables.');
+        continue;
+      }
+      if (!(await roots).includes(file.root)) {
+        // a file older than the roots the stream accepts (or not posted yet): fetched again next time
+        this.forget(source, account);
+        older.push({ root: file.root, asOf: file.asOf, leaf });
+        continue;
+      }
+      if (!leaf) return { amount: 0n, asOf: file.asOf };
+      const done = await claimed;
+      return {
+        amount: leaf.cumulative > done ? leaf.cumulative - done : 0n,
+        leaf: leaf.cumulative > done ? leaf : undefined,
+        asOf: file.asOf,
+        keep: keptLeaf(leaf, file.root, file.asOf),
+      };
     }
-    return { amount: leaf.cumulative > claimed ? leaf.cumulative - claimed : 0n, leaf: leaf.cumulative > claimed ? leaf : undefined, asOf: file.asOf };
+    // nothing of the latest roots: an earlier settlement the stream posted still tells the least the wallet earned
+    const candidates = older.flatMap((file) => (file.leaf ? [{ root: file.root, asOf: file.asOf, leaf: file.leaf }] : []));
+    const fromKept = kept ? leafOfKept(kept, wallet) : undefined;
+    if (fromKept && verifyStreamProof(fromKept, kept!.root)) candidates.push({ root: kept!.root.toLowerCase(), asOf: kept!.asOf, leaf: fromKept });
+    candidates.sort((a, b) => (b.leaf.cumulative > a.leaf.cumulative ? 1 : b.leaf.cumulative < a.leaf.cumulative ? -1 : 0));
+    for (const candidate of candidates) {
+      if (!(await this.posted(candidate.root, candidate.asOf, blockTag))) continue;
+      const done = await claimed;
+      return {
+        amount: candidate.leaf.cumulative > done ? candidate.leaf.cumulative - done : 0n,
+        asOf: candidate.asOf,
+        atLeast: true,
+        keep: keptLeaf(candidate.leaf, candidate.root, candidate.asOf),
+      };
+    }
+    if (older.length && !failure) throw new Error('Die Beweis-Datei von Fables passt zu keinem aktuellen Root des Streams.');
+    throw failure ?? new Error('Die Beweis-Datei von Fables passt zu keinem aktuellen Root des Streams.');
   }
 
-  /** The next call fetches the file again. */
-  forget(): void {
-    FILES.delete(this.fetchJson);
+  /** The next call fetches the file(s) again. */
+  forget(source?: StreamSource, account?: string): void {
+    if (!source) {
+      FILES.delete(this.fetchJson);
+      return;
+    }
+    FILES.get(this.fetchJson)?.delete(source === 'mirror' ? fablesMirrorUrl(account ?? '0x00') : FABLES_PROOFS_URL);
+  }
+
+  private claimed(account: string, blockTag: BlockTag): Promise<bigint> {
+    return this.stream.claimedOf(streamKey(0, BigInt(account)), { blockTag }) as Promise<bigint>;
   }
 
   private async recentRoots(blockTag: BlockTag): Promise<string[]> {
@@ -495,6 +584,34 @@ export class FablesStream {
     const roots = await Promise.all(indexes.map((index) => this.stream.rootAt(index, { blockTag }) as Promise<{ root: string }>));
     return roots.map((entry) => entry.root.toLowerCase());
   }
+
+  /**
+   * True if the stream posted `root` (settlement `asOf`) in the last week: one root an hour, so its index is about the
+   * hours since; the roots around that index are read (five calls, not a week of them).
+   */
+  private async posted(root: string, asOf: number, blockTag: BlockTag): Promise<boolean> {
+    const count = Number(await this.stream.rootCount({ blockTag }));
+    if (count === 0) return false;
+    const latest = (await this.stream.rootAt(count - 1, { blockTag })) as { root: string; asOf: bigint };
+    const back = Math.round((Number(latest.asOf) - asOf) / 3600);
+    if (!(back >= 0 && back <= ROOT_HISTORY_HOURS)) return latest.root.toLowerCase() === root;
+    const indexes = [back - 2, back - 1, back, back + 1, back + 2].map((k) => count - 1 - k).filter((index) => index >= 0 && index < count);
+    const roots = await Promise.all(indexes.map((index) => this.stream.rootAt(index, { blockTag }) as Promise<{ root: string }>));
+    return roots.some((entry) => entry.root.toLowerCase() === root);
+  }
+}
+
+function keptLeaf(leaf: StreamLeaf, root: string, asOf: number): KeptStreamLeaf {
+  return { root, asOf, id: leaf.id.toString(), cumulative: leaf.cumulative.toString(), proof: [...leaf.proof] };
+}
+
+/** The leaf of a kept copy, if it is well-formed and the wallet's. */
+function leafOfKept(kept: KeptStreamLeaf, wallet: string): StreamLeaf | undefined {
+  if (!HASH.test(kept.root) || !UINT.test(kept.id) || !UINT.test(kept.cumulative) || !Array.isArray(kept.proof)) return undefined;
+  if (!kept.proof.every((step) => typeof step === 'string' && HASH.test(step))) return undefined;
+  const id = BigInt(kept.id);
+  if (`0x${id.toString(16).padStart(40, '0')}` !== wallet) return undefined;
+  return { kind: 0, id, cumulative: BigInt(kept.cumulative), proof: kept.proof };
 }
 
 // ---------------------------------------------------------------- APR and positions from fables.fi

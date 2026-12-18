@@ -269,10 +269,15 @@ export interface EngineOptions {
   /** HTTP to HyperCore (platform.request): lets the app move the wallet to HyperEVM's big blocks when needed. */
   coreRequest?: CoreRequest;
   /**
-   * HTTP to the APIs of the DEXes (platform.request; Android only, the web app cannot reach these): Fables' proofs of
-   * the FABLES rewards and its indexer, which lists the ranges of a wallet.
+   * HTTP to the APIs of the DEXes (platform.request): Fables' proofs of the FABLES rewards and its indexer, which lists
+   * the ranges of a wallet.
    */
   apiRequest?: (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
+  /**
+   * False: the app cannot reach fables.fi and its proofs on S3 (they allow no other site; the web app): FABLES come from
+   * the copy of the proofs on GitHub, and the search does not ask fables.fi's indexer.
+   */
+  fablesDirect?: boolean;
 }
 
 /** What a position paid out for the swap into another token, with where it comes from. */
@@ -1089,7 +1094,7 @@ export class Engine {
    */
   private async findFables(chainId: string, provider: JsonRpcApiProvider, symbol: (address: string) => Promise<string>): Promise<FoundPosition[]> {
     const request = this.opts.apiRequest;
-    if (!request || (await provider.getTransactionCount(this.address)) === 0) return [];
+    if (!request || this.opts.fablesDirect === false || (await provider.getTransactionCount(this.address)) === 0) return [];
     const candidates: { rangeId: bigint; poolId: string }[] = [];
     for (let page = 0; page < 5; page++) {
       const response = await request(
@@ -1424,7 +1429,11 @@ export class Engine {
     const storage = this.opts.platform.storage;
     const key = stateKey(slot.settings.id);
     const store = new StateStore({ read: () => storage.get(key), write: (text) => storage.set(key, text) });
-    return new Rebalancer(slot.cfg, chain, store, out, this.address, { ui: 'app', fetchJson: this.fetchJson() });
+    return new Rebalancer(slot.cfg, chain, store, out, this.address, {
+      ui: 'app',
+      fetchJson: this.fetchJson(),
+      ...(this.opts.fablesDirect === false ? { fablesSources: ['mirror'] as const } : {}),
+    });
   }
 
   private notifier(slot: Slot): Notifier {

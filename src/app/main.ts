@@ -187,8 +187,9 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       onPayout: (payout) => ui.takePayout(payout),
       // HyperEVM: the wallet moves to the big blocks for a transaction larger than a small block holds
       coreRequest: platform.request ? (request, timeoutMs) => platform.request!(request, timeoutMs) : undefined,
-      // Fables' proofs and indexer: the web app cannot reach them (no CORS), Android can
-      apiRequest: platform.request && !platform.backgroundStatus()?.web ? (request, timeoutMs) => platform.request!(request, timeoutMs) : undefined,
+      // Fables' proofs and indexer: Android reaches them; the web app not (no CORS), it reads the copy of the proofs on GitHub
+      apiRequest: platform.request ? (request, timeoutMs) => platform.request!(request, timeoutMs) : undefined,
+      fablesDirect: !platform.backgroundStatus()?.web,
     });
     // the app's bots (tab "Bots") run after each pass over the positions
     driver = new CycleDriver(engine, host, () => ui.runBots());

@@ -1,3 +1,5 @@
+import type { KeptStreamLeaf } from './fables.ts';
+
 export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake' | 'claim';
 export type TxKind = Step | 'approve';
 
@@ -156,6 +158,8 @@ export interface BotState {
   exited?: { at: number; reason?: string };
   /** What the last exit, decrease or claim paid out, kept until the app took it (to swap it into zapTo). */
   payout?: Payout;
+  /** Fables: the wallet's last checked leaf of the stream (shown as the least it earned when no proofs file comes). */
+  fablesProof?: KeptStreamLeaf;
   history: HistoryEntry[];
 }
 

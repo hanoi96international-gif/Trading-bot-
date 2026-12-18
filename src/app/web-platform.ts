@@ -47,9 +47,11 @@ const BIOMETRIC_DECLINED = '__webBiometricDeclined';
 const LOCK_KEY = '__webLock';
 /**
  * Same as API_HOSTS in Http.java: the only hosts `httpRequest` may reach. Not here: Fables' fables-proofs.s3.amazonaws.com
- * and www.fables.fi, which allow no other site (no CORS); the web app does not ask them (main.ts, `apiRequest`).
+ * and www.fables.fi, which allow no other site (no CORS); the web app reads the copy of the proofs on
+ * raw.githubusercontent.com instead (main.ts, `fablesDirect`).
  */
 export const API_HOSTS = new Set([
+  'raw.githubusercontent.com',
   'api.relay.link',
   'aggregator-api.kyberswap.com',
   'yields.llama.fi',

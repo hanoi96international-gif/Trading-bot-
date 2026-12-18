@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Interface, getAddress } from 'ethers';
-import { type GaugeDexTarget, type MulticallFn, gaugeFinderPools, gaugePoolNumbers, newScanMemory, priceTokens, readMany, scanGaugePools } from '../src/gauge-pools.ts';
+import { type GaugeDexTarget, type MulticallFn, gaugeFinderPools, gaugePoolNumbers, newScanMemory, poolDepthGauge, priceTokens, readMany, scanGaugePools } from '../src/gauge-pools.ts';
 import { mergePools } from '../src/pool-sources.ts';
 import { type FinderPool, type GaugeAprs, rangeApr } from '../src/pools.ts';
 import { sqrtPriceAtTick } from '../src/math.ts';
@@ -582,4 +582,55 @@ test('PancakeSwap: the CAKE farms of the MasterChef, their rate while the period
   // a source without fees in dollars: its fee APR
   const plain = mergePools([], [entries, [{ ...kyber, feesUsd1d: undefined }]]).find((pool) => pool.address === at(50))!;
   assert.equal(plain.apyBase, 12);
+});
+
+test('a pool without a gauge: fees and rewards of a source shared by the liquidity at the price, by width', () => {
+  // WETH (18) / USDC (6) at 3000 USDC per WETH, tick spacing 10, one unit of liquidity worth what the price says
+  const tick = Math.round(Math.log(3000 * 1e-12) / Math.log(1.0001));
+  const depth = {
+    tick,
+    sqrtPriceX96: sqrtPriceX96AtTick(tick),
+    tickSpacing: 10,
+    liquidity: 10n ** 17n,
+    decimals0: 18,
+    decimals1: 6,
+    usd1: 1,
+  };
+  const pool = {
+    id: 'p',
+    chain: 'Base',
+    project: 'uniswap-v3',
+    dex: 'Uniswap V3',
+    pair: 'WETH/USDC',
+    categories: ['crypto'],
+    kind: 'ETH/Stable',
+    tvlUsd: 10_000_000,
+    apy: 30,
+    apyBase: 20,
+    apyReward: 10,
+    feesUsd1d: 5000,
+    url: '',
+  } as unknown as FinderPool;
+  const gauge = poolDepthGauge(depth, pool, { symbol: 'PHAR', farm: false })!;
+  assert.equal(gauge.plain, 'position');
+  assert.equal(gauge.reward, 'PHAR');
+  // the fees of a year as "Gebühren/Tag" shows them, the rewards as DefiLlama counts them on the TVL
+  assert.equal(gauge.feesUsdYear, 5000 * 365);
+  assert.equal(gauge.rewardsUsdYear, 1_000_000);
+  // the liquidity at the price is worth more the wider the range, the same for rewards and fees
+  const values = gauge.ranges.map((range) => range.activeUsd);
+  assert.deepEqual([...values].sort((a, b) => a - b), values, values.join());
+  for (const range of gauge.ranges) assert.equal(range.stakedUsd, range.activeUsd);
+  // the price of WETH follows from the pool's price: over ±0.5 % each side holds about L·√P·0.0025 of USDC's value
+  // (1e17 · √(3000e-12) · 0.0025 / 1e6 ≈ 13,700 $), both together about 27,400 $
+  const narrow = gauge.ranges[0]!;
+  assert.ok(narrow.activeUsd > 26_000 && narrow.activeUsd < 29_000, String(narrow.activeUsd));
+  // narrower ranges earn more on 1000 $
+  const fees = gauge.ranges.map((range) => rangeApr(gauge, range.percent, 1000, false)!);
+  assert.ok(fees[0]! > fees[1]! && fees[1]! > fees[2]! && fees[2]! > fees[3]!, fees.join());
+  assert.equal(fees[0], (5000 * 365) / (narrow.activeUsd + 1000) * 100);
+  // without prices it cannot say anything; an Algebra farm names its rewards so
+  assert.equal(poolDepthGauge({ ...depth, usd1: undefined }, pool, { farm: false }), undefined);
+  assert.equal(poolDepthGauge(depth, { ...pool, apyReward: 0 }, { symbol: 'BLACK', farm: true })!.rewardsUsdYear, undefined);
+  assert.equal(poolDepthGauge(depth, pool, { symbol: 'BLACK', farm: true })!.plain, 'farm');
 });

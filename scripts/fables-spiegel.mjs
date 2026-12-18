@@ -1,0 +1,88 @@
+// Copies Fables' proofs file (the FABLES each wallet earned, with Merkle proofs) for the web app. S3 lets only
+// www.fables.fi read it from a browser; raw.githubusercontent.com lets every site. The copy is split by the first byte of
+// the wallet's address (256 files of a few KB): a phone fetches its part only, and GitHub sees only that byte. The app
+// checks every proof against a root the stream holds on-chain, so the copy cannot change what a wallet may claim.
+//
+// node scripts/fables-spiegel.mjs <out-dir> [previous-index.json]
+// Writes <out-dir>/stream/00.json … ff.json and stream/index.json; "changed=true|false" goes to $GITHUB_OUTPUT (the
+// workflow) and stdout: false when the previous index names the same root (nothing to publish).
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+// FABLES_QUELLE: another URL or a local file (tests)
+const SOURCE = process.env.FABLES_QUELLE ?? 'https://fables-proofs.s3.amazonaws.com/stream/latest.json';
+const HASH = /^0x[0-9a-fA-F]{64}$/;
+const UINT = /^\d{1,78}$/;
+
+const [out, previous] = process.argv.slice(2);
+async function report(changed) {
+  console.log(`changed=${changed}`);
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
+}
+
+if (!out) {
+  console.error('Aufruf: node scripts/fables-spiegel.mjs <ziel-ordner> [alter-index.json]');
+  process.exit(2);
+}
+
+async function fetchFile() {
+  if (!/^https?:/.test(SOURCE)) return JSON.parse(await readFile(SOURCE, 'utf8'));
+  let last;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const response = await fetch(SOURCE, { signal: AbortSignal.timeout(60_000) });
+      if (!response.ok) throw new Error(`S3 antwortet mit HTTP ${response.status}`);
+      return await response.json();
+    } catch (error) {
+      last = error;
+      await new Promise((resolve) => setTimeout(resolve, 5_000 * (attempt + 1)));
+    }
+  }
+  throw last;
+}
+
+const file = await fetchFile();
+if (typeof file?.root !== 'string' || !HASH.test(file.root) || !Array.isArray(file.leaves) || !UINT.test(String(file.asOf))) {
+  throw new Error('Die Beweis-Datei von Fables hat ein unbekanntes Format.');
+}
+const root = file.root.toLowerCase();
+const asOf = Number(file.asOf);
+
+let old;
+try {
+  if (previous) old = JSON.parse(await readFile(previous, 'utf8'));
+} catch {
+  // no copy yet
+}
+if (old?.root === root) {
+  console.log(`Root ${root} ist schon gespiegelt.`);
+  await report(false);
+  process.exit(0);
+}
+
+// wallets only (kind 0, an address as uint); the app reads nothing else
+const shards = new Map();
+for (let byte = 0; byte < 256; byte++) shards.set(byte.toString(16).padStart(2, '0'), []);
+let count = 0;
+for (const leaf of file.leaves) {
+  if (leaf?.kind !== 0 || typeof leaf.id !== 'string' || !UINT.test(leaf.id) || typeof leaf.cumulative !== 'string' || !UINT.test(leaf.cumulative)) continue;
+  if (!Array.isArray(leaf.proof) || !leaf.proof.every((step) => typeof step === 'string' && HASH.test(step))) continue;
+  const id = BigInt(leaf.id);
+  if (id >= 1n << 160n) continue;
+  const address = id.toString(16).padStart(40, '0');
+  shards.get(address.slice(0, 2)).push({ kind: 0, id: leaf.id, cumulative: leaf.cumulative, proof: leaf.proof });
+  count++;
+}
+if (count === 0) throw new Error('Die Beweis-Datei von Fables enthält keine Wallets.');
+
+const dir = join(out, 'stream');
+await mkdir(dir, { recursive: true });
+for (const [prefix, leaves] of shards) {
+  await writeFile(join(dir, `${prefix}.json`), JSON.stringify({ root, asOf: String(asOf), leaves }));
+}
+await writeFile(
+  join(dir, 'index.json'),
+  JSON.stringify({ root, asOf: String(asOf), wallets: count, source: SOURCE, copiedAt: new Date().toISOString() }, null, 1),
+);
+console.log(`${count} Wallets, Root ${root}, Abrechnung ${new Date(asOf * 1000).toISOString()}`);
+await report(true);

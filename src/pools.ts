@@ -121,6 +121,12 @@ export interface GaugeAprs {
   lpFeeShare?: number;
   /** Staked APR in percent that does not depend on the width of the range (Fables: the in-range average). */
   flatApr?: number;
+  /**
+   * No gauge read from the chain (Uniswap, SushiSwap, Algebra, Pharaoh …, src/gauge-pools.ts poolDepthGauge): the fees
+   * of the last day and the rewards a source counts, shared by the liquidity at the price. "farm": the rewards go to
+   * positions in a farm (Blackhole, Thena); "position": to every position in range (Pharaoh, Merkl campaigns).
+   */
+  plain?: 'farm' | 'position';
 }
 
 /** Widths of the finder's table "APR je Range" (± percent around the price), as src/gauge-pools.ts reads them. */
@@ -715,7 +721,9 @@ export function dailyPer1000(pool: FinderPool, window?: ApyWindow): number {
 /** Fees the whole pool earned in a day (dollars): KyberSwap's number, else from the fee APR and the TVL. */
 export function feesPerDay(pool: FinderPool): number {
   if (pool.feesUsd1d !== undefined) return pool.feesUsd1d;
-  return (((pool.apyBase ?? pool.apy) / 100) * pool.tvlUsd) / 365;
+  // without a fee APR the total less the rewards (DefiLlama names only the rewards of some farms: Thena)
+  const base = pool.apyBase ?? (pool.apyReward !== undefined ? Math.max(pool.apy - pool.apyReward, 0) : pool.apy);
+  return ((base / 100) * pool.tvlUsd) / 365;
 }
 
 /** A very high APR: a new or tiny pool, a token that may be worth nothing tomorrow. */
@@ -922,6 +930,16 @@ export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
  * Same chain and token pair. The native coin (address 0 at DefiLlama, in Uniswap V4 pools) counts as the chain's
  * wrapped coin: the bot keeps it as WETH, so an ETH/USDC pool of V4 compares with WETH/USDC elsewhere.
  */
+/**
+ * What staked liquidity in range of the Fables pool of a pair earns (percent a year): DefiLlama counts the FABLES of the
+ * last settled week over the staked liquidity in range, the same for every width; it has one pool per pair. The bot
+ * cannot read it (emissions are settled off-chain); undefined without exactly one such pool in the finder.
+ */
+export function fablesPoolApr(pools: readonly FinderPool[], chainId: string, tokens: readonly string[]): number | undefined {
+  const same = pools.filter((pool) => pool.bot === 'fables' && pool.gauge?.farm === 'fables' && samePair(pool, chainId, tokens));
+  return same.length === 1 ? same[0]!.apyReward : undefined;
+}
+
 function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]): boolean {
   if (pool.chainId !== chainId || pool.tokens?.length !== 2 || tokens.length < 2) return false;
   const weth = knownWeth(chainId)?.toLowerCase();

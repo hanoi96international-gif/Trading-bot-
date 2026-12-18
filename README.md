@@ -490,7 +490,17 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0 und 1.33.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0 und 1.35.0)
+
+**Neu in 1.35.0:** Jede Pool-Karte zeigt „APR je Range“ wie die Karten von Aero, auch bei Uniswap V3 und V4,
+SushiSwap, PancakeSwap ohne Farm, QuickSwap, Camelot, Pharaoh, Blackhole, Thena, Ramses, Fluxion, Project X und
+HyperSwap. Für die Karten auf dem Bildschirm liest die App im Hintergrund Preis, Tick-Abstand und die Liquidität am
+Preis von der Chain (solange das läuft, steht „liest die Liquidität am Preis …“ da). Die Zeile **„Gebühren“** teilt die
+Gebühren der letzten 24 Stunden (wie „Gebühren/Tag“) mit der Liquidität, die bei dieser Breite mitverdient; zählt die
+Quelle Rewards, kommt eine Zeile **„Rewards (PHAR)“** bzw. **„In der Farm (BLACK/THE)“** dazu (auf die Liquidität am
+Preis verteilt, geschätzt) und **„Zusammen“**. „Im Bot anlegen“ nennt dann die erwartete APR für die gewählte Range.
+Ausgenommen: Solana-Pools und Aero/up. ohne Daten der Chain. „Gebühren/Tag“ zählt bei Pools ohne Gebühren-APR in der
+Quelle (Thena) die Rewards nicht mehr als Gebühren.
 
 **Neu in 1.33.0:** Die CAKE-Farmen sind so ausführlich wie die Pools von Aero. DefiLlama führt PancakeSwap V3 auf der
 BNB Chain nicht; deshalb fragt der Pool-Finder nach dem Lesen der Chain **DexScreener** nach dem Volumen der letzten
@@ -2148,6 +2158,14 @@ GeckoTerminal und DexScreener (Pools des ETF-Katalogs) rechnen PancakeSwap-Gebü
 ersten Lesen eines Pools sucht er im Hintergrund `feeGrowthGlobal` von vor einer Stunde (sonst 20 bzw. 11 Minuten;
 Blockzeit aus zwei Block-Köpfen), die nächste Prüfung hat dann schon eine Rate; ein Knoten ohne den alten Zustand lässt
 es beim Messen.
+
+„APR je Range“ für Pools ohne Gauge (ab 1.35.0): `RangeReader` (`src/app/range-reader.ts`) liest für die gezeigten
+Karten (`poolResults`, `depthReadable`) im Hintergrund `Trader.poolDepth` (Pool wie „Im Bot anlegen“ über
+`locate`, dazu `liquidity()` bzw. `StateView.getLiquidity`, Preise über das Orakel), höchstens vier zugleich, 10 min
+gemerkt (`DEPTH_FRESH_MS`), die Seite über `version` in `poolSignature`. `poolDepthGauge` (`src/gauge-pools.ts`) baut
+daraus wie `gaugePoolNumbers` die Liquidität je Breite (`unitValue`, `rangeFromPercent`) und ein `GaugeAprs` mit
+`plain: 'position' | 'farm'` (`plainRewards`: Algebra-Farm, Rewards an der Position, Merkl); `rangeAprBox` zeigt dann
+„Gebühren“, „Rewards (…)“ bzw. „In der Farm (…)“ und „Zusammen“.
 
 Fables (ab 1.34.0, `src/fables.ts`, DEX `fables`, `FABLES_ADAPTER` = der Adapter von Uniswap V4) sind V4-Pools, deren
 Hook die Liquidität selbst hält: Eine Position ist eine Range (`rangeId = keccak256(abi.encode(poolId, tickLower,
