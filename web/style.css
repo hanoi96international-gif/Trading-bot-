@@ -5100,6 +5100,24 @@ button.bots-template .icon-svg {
   overflow-wrap: anywhere;
 }
 
+/* web app, overview: an operation runs, the app has to stay in front */
+.operation-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-color: rgba(240, 180, 60, 0.55);
+}
+
+.operation-notice > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.operation-hint {
+  margin: -4px 0 8px;
+}
+
 /* ------------------------------------------------------------------ web app (iPhone, iPad): start and lock */
 
 .web-boot {

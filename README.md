@@ -143,6 +143,8 @@ Blöcke nehmen erst Transaktionen mit mehr Priority-Fee (der Tausch geht mit 1 w
   neu.
 - **HyperEVM:** Die großen Blöcke haben einen eigenen Grundpreis für Gas (`eth_bigBlockGasPrice`). Eine Wallet auf
   großen Blöcken zahlt jetzt den höheren der beiden.
+- **iPhone und iPad (Web-App):** Dort hängt meist keine Transaktion, sondern iOS hält die App an, sobald sie nicht
+  vorne ist. Was die Web-App dagegen tut, steht unter „Was anders ist als auf Android“.
 
 **Zu dünne Pools beim Rebalance (ab 1.11.0):** In einem Pool mit wenig Liquidität kann schon der Tausch ins
 Verhältnis den Preis weit verschieben. Bisher tauschte der Bot dann trotzdem alles: Der Preis lief aus der neuen
@@ -1617,6 +1619,15 @@ Face ID / Touch ID bzw. das Passwort braucht die App beim Öffnen, nach der eing
   Benachrichtigungen“ hält **„Bildschirm anlassen“** das Display an, solange die App vorne ist. Wer rund um die
   Uhr rebalancen will: ein altes iPhone oder iPad am Ladegerät mit offener App, ein Android-Handy mit der
   Android-App oder der Bot auf einem Rechner.
+- **Während eines Rebalance (ab 1.28.1):** Ein Rebalance braucht mehrere Transaktionen nacheinander (meist 1–2
+  Minuten). Verlässt du die App mittendrin, hält iOS sie an, und die Position bleibt halb umgebaut „in Arbeit“, bis
+  du die App wieder öffnest. Deshalb jetzt:
+  - Der Bildschirm bleibt an, solange ein Rebalance oder Compound läuft, auch ohne „Bildschirm anlassen“.
+  - Auf der Übersicht steht „… läuft: App bitte offen lassen“, an der Position derselbe Hinweis.
+  - Gehst du trotzdem aus der App, kommt eine Benachrichtigung „Nicht fertig: App öffnen“ (wenn du
+    Benachrichtigungen erlaubt hast); sie verschwindet, sobald die App wieder vorne ist.
+  - Nach einer Pause steht im Protokoll „Die App lief von … bis … nicht“ mit dem Schritt, an dem es stand. So
+    unterscheidest du eine Pause durch iOS von einer hängenden Transaktion.
 - **Kein Browser mit Wallet, dafür WalletConnect (ab 1.25.0):** aero.xyz und die anderen DEX-Seiten öffnen sich in
   Safari, ohne die Wallet der App. Anmelden geht dort über **WalletConnect** (siehe „Mit Seiten verbinden“ oben):
   Link auf der Seite kopieren, in der App einfügen, jede Transaktion in der App bestätigen. Positionen legst du
@@ -1883,6 +1894,12 @@ Passwort (PBKDF2-SHA256, 600.000 Runden) und einmal mit der PRF-Ausgabe eines Pa
 mit dem Zweck als zusätzlichen Daten. `scripts/release.mjs` kopiert `dist/pwa` nach `docs/`, das GitHub Pages
 ausliefert (Einstellung des Repositorys: Pages, Branch `main`, Ordner `/docs`). `npm run test:web` prüft die
 Web-App in Chromium mit iPhone-Maßen und einem virtuellen Passkey (Tresor, Face ID, zweiter Tab, Service Worker).
+Ab 1.28.1 meldet `main.ts` offene Rebalances an die Plattform (`setOperation`, Text aus `engine.openOperations()`);
+`src/app/web-operation.ts` (`OperationWatch`) hält dann den Bildschirm an (Wake Lock), zeigt beim Verlassen der App
+eine Erinnerung über den Service Worker und erkennt Pausen der Seite an einer Lücke im Herzschlag (5 s, ab 90 s gilt
+die Seite als angehalten; Desktop-Browser drosseln versteckte Timer auf etwa einen je Minute). Eine Pause geht über
+`onFrozen` als Warnung ins Protokoll der offenen Positionen (`frozenNote`). Android braucht das nicht
+(`setOperation` fehlt dort, der Hintergrunddienst läuft weiter).
 
 Solana (ab 1.21.0), ohne `@solana/web3.js` (nur `@noble/curves` und `@noble/hashes`):
 - `src/solana/`: `base.ts` (Base58, Base64, compact-u16), `keys.ts` (ed25519, Ableitung wie Phantom über SLIP-0010

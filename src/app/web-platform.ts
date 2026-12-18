@@ -11,6 +11,7 @@
 import type { AeroNativeBridge, LockStatus, UpdateStatus } from './device.ts';
 import { h } from './dom.ts';
 import { setLogoService } from './logos.ts';
+import { BEAT_MS, OperationWatch } from './web-operation.ts';
 import {
   type OpenVault,
   type VaultRecord,
@@ -374,7 +375,7 @@ interface LockSettings {
 const UPDATE_FIRST_LOOK_MS = 4_000;
 const UPDATE_LOOK_MS = 5 * 60_000;
 
-function appApi(): { onAlarm?(): void; onResume?(): void; onPause?(): void; onUpdate?(): void } | undefined {
+function appApi(): { onAlarm?(): void; onResume?(): void; onPause?(): void; onUpdate?(): void; onFrozen?(from: number, to: number): void } | undefined {
   return (window as unknown as { aeroApp?: { onAlarm?(): void; onResume?(): void; onPause?(): void; onUpdate?(): void } }).aeroApp;
 }
 
@@ -429,9 +430,10 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
   let alarm: ReturnType<typeof setTimeout> | undefined;
   let alarmAt = 0;
   let wakeLock: { release(): Promise<void> } | undefined;
-  const syncWakeLock = async () => {
-    const wanted = botEnabled && keepAwake && document.visibilityState === 'visible';
-    if (!wanted) {
+  let wakeLockWanted = false;
+  const setScreenOn = async (on: boolean) => {
+    wakeLockWanted = on;
+    if (!on) {
       void wakeLock?.release().catch(() => undefined);
       wakeLock = undefined;
       return;
@@ -439,20 +441,50 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
     if (wakeLock) return;
     try {
       const sentinel = await (navigator as { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void>; addEventListener(type: string, fn: () => void): void }> } }).wakeLock?.request('screen');
-      if (sentinel) {
-        wakeLock = sentinel;
-        sentinel.addEventListener('release', () => {
-          if (wakeLock === sentinel) wakeLock = undefined;
-        });
+      if (!sentinel) return;
+      if (!wakeLockWanted) {
+        void sentinel.release().catch(() => undefined);
+        return;
       }
+      wakeLock = sentinel;
+      sentinel.addEventListener('release', () => {
+        if (wakeLock === sentinel) wakeLock = undefined;
+      });
     } catch {
       // not allowed right now (low battery mode, page in the background): asked again when the page is shown
     }
   };
+  const reminderOf = async (tag: string) => {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    return registration ? { registration, open: await registration.getNotifications({ tag }) } : undefined;
+  };
+  // iOS stops the page as soon as it leaves the front: the screen stays on while an operation of the bot is open, a
+  // reminder goes out when the app leaves the front in the middle of one, and the log says afterwards how long it waited
+  const watch = new OperationWatch({
+    now: () => Date.now(),
+    botEnabled: () => botEnabled,
+    keepAwake: () => keepAwake,
+    visible: () => document.visibilityState === 'visible',
+    setScreenOn: (on) => void setScreenOn(on),
+    remind: (title, text, tag) => {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      void reminderOf(tag)
+        .then((found) => found?.registration.showNotification(title, { body: text, icon: 'icon-192.png', tag }))
+        .catch(() => undefined);
+    },
+    forget: (tag) => {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      void reminderOf(tag)
+        .then((found) => found?.open.forEach((notification) => notification.close()))
+        .catch(() => undefined);
+    },
+    frozen: (from, to) => appApi()?.onFrozen?.(from, to),
+  });
+  setInterval(() => watch.beat(), BEAT_MS);
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      void syncWakeLock();
+      watch.shown();
       appApi()?.onResume?.();
       // timers of a page in the background stop: a check that was due runs now
       if (botEnabled && alarmAt && Date.now() >= alarmAt) {
@@ -463,6 +495,7 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
       if (lockOnReturn(hiddenAt)) void showLock();
     } else {
       hiddenAt = Date.now();
+      watch.hidden();
       appApi()?.onPause?.();
     }
   });
@@ -685,8 +718,9 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
         clearTimeout(alarm);
         alarmAt = 0;
       }
-      void syncWakeLock();
+      watch.sync();
     },
+    setOperation: (open, text) => watch.setOperation(open, text),
     cycleBegin: () => undefined,
     cycleEnd: (seconds) => {
       clearTimeout(alarm);

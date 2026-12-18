@@ -310,6 +310,7 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
   w.__timers = 0;
   w.__notifications = [];
   w.__cycles = { begin: 0, end: 0, summary: '' };
+  w.__operations = [];
   w.__lock = { available: true, enabled: true, timeoutSeconds: 60, confirmTransactions: true };
   w.__auths = [];
   w.__bot = { enabled: false, keepAwake: false };
@@ -422,6 +423,15 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
     timer: (id: number, ms: number) => {
       w.__timers++;
       setTimeout(() => w.__aeroTimer?.(id), ms);
+    },
+    // the web app keeps the screen on while an operation runs (web-operation.ts); the test notes what the page says
+    setOperation: (open: boolean, text: string) => {
+      w.__operations.push({ open, text });
+      // in the middle of the first operation the page stands still, as iOS does with a web app in the background
+      if (open && !w.__frozenSent) {
+        w.__frozenSent = true;
+        setTimeout(() => w.aeroApp?.onFrozen?.(Date.now() - 27 * 60_000, Date.now()), 0);
+      }
     },
     takeRestartNote: () => {
       const note = w.__restartNote ?? null;
@@ -1094,6 +1104,18 @@ assert.ok(done, `Benachrichtigung „Rebalanced“ (${notes.join(' | ')})`);
 assert.ok(done!.includes(`#${newId}`) && done!.includes('· Base: ✅ Rebalance fertig.'), done);
 assert.ok(notes.some((note) => note.startsWith('🔄 Rebalance startet · ')), 'Benachrichtigung beim Start');
 ok(`Automatischer Rebalance aus der App: #${firstId} -> #${newId}, ±1,5 %, gestaked, Benachrichtigung „${done!.split(':')[0]}“`);
+// the page told the platform about the operation (web app: screen on, reminder), and a stop of the page in its middle
+// is in the log with its times
+const operations = (await page.evaluate(() => (window as any).__operations)) as { open: boolean; text: string }[];
+assert.ok(operations.length >= 2 && operations[0].open && /^Rebalance (WETH\/USDC|USDC\/WETH)/.test(operations[0].text), JSON.stringify(operations));
+assert.equal(operations[operations.length - 1].open, false, 'danach nichts mehr offen');
+assert.ok(
+  (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ text?: string }>).some((entry) =>
+    /^Die App lief von \d\d:\d\d bis \d\d:\d\d nicht \(27 min\).*In dieser Zeit ging nichts weiter: Rebalance, Schritt „/.test(entry.text ?? ''),
+  ),
+  'Pause der Seite im Protokoll',
+);
+ok(`Web-App-Hinweise: ${operations.length} Meldungen an die Plattform („${operations[0].text}“), Pause der Seite im Protokoll`);
 
 // inside the minimum stake time (5 blocks here) earned() says 0: the card shows the rewards held back instead
 await mine(1, 120);

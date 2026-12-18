@@ -1016,6 +1016,7 @@ export class AppUi {
           this.solanaView.card(),
           update ? this.updateCard(update, status) : null,
           this.notificationCard(),
+          this.operationNotice(status),
           this.botProposalsNotice(),
           this.zapNotice(),
           this.backgroundCard(status, true),
@@ -2034,6 +2035,33 @@ export class AppUi {
         {},
         h('strong', {}, 'Tausch der Auszahlung läuft'),
         h('span', { class: 'small muted' }, ` ${lines.join(' · ')}. Die App tauscht über den besten Weg, sobald die Position fertig ist.`),
+      ),
+    );
+  }
+
+  /**
+   * Web app, overview: an operation runs. iOS stops the app as soon as it leaves the front, and the operation waits
+   * (its tokens out of the position) until the app is opened again.
+   */
+  private operationNotice(status: EngineStatus): HTMLElement | null {
+    if (!this.isWeb()) return null;
+    const open = status.slots.filter((slot) => slot.bot?.rebalance);
+    if (!open.length) return null;
+    const what = open.map((slot) => `${runningLabel(slot.bot!.rebalance!)} ${slot.bot?.pair ?? slot.label}`).join(', ');
+    return h(
+      'section',
+      { class: 'card notice-card operation-notice', role: 'status' },
+      h('span', { class: 'tx-icon', 'aria-hidden': 'true' }, icon('rebalance')),
+      h(
+        'span',
+        {},
+        h('strong', {}, `${what} läuft: App bitte offen lassen`),
+        h(
+          'span',
+          { class: 'small muted' },
+          ' Auf dem iPhone hält iOS die App an, sobald eine andere App vorne ist oder der Bildschirm gesperrt wird. Dann geht es erst ' +
+            'weiter, wenn du sie wieder öffnest. Der Bildschirm bleibt an, bis alles fertig ist (meist 1–2 Minuten).',
+        ),
       ),
     );
   }
@@ -4291,6 +4319,9 @@ export class AppUi {
           rb.pendingTx?.startsWith('https://') ? this.linkButton(rb.pendingTx, 'Transaktion ansehen') : null,
         ),
       );
+      if (this.isWeb()) {
+        card.appendChild(h('p', { class: 'small muted operation-hint' }, 'Lass die App offen, bis alles fertig ist: Im Hintergrund hält das iPhone sie an.'));
+      }
     }
 
     if (view && bot) {
@@ -6681,7 +6712,7 @@ function operationLabel(entry: { kind: OperationKind; staking?: 'gestaked' | 'en
 }
 
 /** Name of an open operation ("Erhöhen läuft"). */
-function runningLabel(rb: { kind: OperationKind; staking?: 'staken' | 'entstaken' }): string {
+export function runningLabel(rb: { kind: OperationKind; staking?: 'staken' | 'entstaken' }): string {
   if (rb.staking) return rb.staking === 'staken' ? 'Staken' : 'Entstaken';
   return RUNNING_LABELS[rb.kind];
 }

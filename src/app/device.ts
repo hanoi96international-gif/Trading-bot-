@@ -85,6 +85,12 @@ export interface AppPlatform extends Platform {
   delay?(ms: number): Promise<void>;
   /** Why the app started the page again (a check that hung), once. */
   takeRestartNote?(): string | undefined;
+  /**
+   * An operation of the bot is open (a rebalance, its tokens out of the position) or ended; `text` says which ("Rebalance
+   * USDC/ANTc"). The web app keeps the screen on meanwhile and reminds the user if it leaves the front (iOS stops it).
+   * Unset on Android: the background service goes on there.
+   */
+  setOperation?(open: boolean, text: string): void;
   /** Blocks screenshots and the preview in the app switcher (while a key is typed in). */
   setSecure(secure: boolean): void;
   openUrl(url: string): void;
@@ -144,6 +150,8 @@ export interface AeroNativeBridge {
   /** Answers through window.__aeroTimer(id) after `ms` (from version 1.11.1 on). */
   timer?(id: number, ms: number): void;
   takeRestartNote?(): string | null;
+  /** See AppPlatform.setOperation (web app only). */
+  setOperation?(open: boolean, text: string): void;
   setSecure(secure: boolean): void;
   openUrl(url: string): void;
   copyText(text: string): void;
@@ -299,6 +307,7 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
         return undefined;
       }
     },
+    setOperation: typeof bridge.setOperation === 'function' ? (open, text) => bridge.setOperation!(open, text) : undefined,
     setSecure: (secure) => bridge.setSecure(secure),
     openUrl: (url) => {
       if (/^https:\/\//.test(url)) bridge.openUrl(url);

@@ -61,9 +61,18 @@ vom Gerät; die Ursachen sind aus dem Code hergeleitet.
 - **Beispiel des Nutzers (iPhone-Web-App, Aero auf Base, an der Chain nachgelesen):** Entstaken, Abziehen und Tausch
   in 18 s, dann 27 min keine Transaktion, danach Anlegen, Nachlegen und Staken in 80 s. Keine Transaktion hing: iOS
   hält die Web-App an, sobald sie nicht vorne ist (vermutlich App geöffnet → überfällige Prüfung → Rebalance →
-  App verlassen). 1.28.1 ändert daran nichts. Dem Nutzer vorgeschlagen (wartet auf Antwort): während eines Rebalance
-  den Bildschirm anlassen (Wake Lock in `web-platform.ts`), Hinweis „App vorne lassen“, Protokolleintrag „angehalten
-  von … bis …“ nach einer Pause durch iOS; danach 1.28.1 releasen.
+  App verlassen). Auf „Ja alles verbessern“ dafür in 1.28.1 eingebaut:
+  - `src/app/web-operation.ts` (`OperationWatch`): Bildschirm an (Wake Lock), solange ein Rebalance/Compound offen ist,
+    auch ohne „Bildschirm anlassen“ (nur mit Bot an und App vorne); beim Verlassen der App eine Benachrichtigung
+    „Nicht fertig: App öffnen“ (Tag `conan-operation`, nur mit Erlaubnis), weg beim Zurückkehren; Herzschlag alle 5 s
+    (`BEAT_MS`), eine Lücke ab 90 s (`FROZEN_MS`) gilt als Pause der Seite → `onFrozen(from, to)`.
+  - `main.ts` `syncOperation` meldet offene Abläufe über `platform.setOperation(open, text)` (nur Web; Android hat
+    die Methode nicht), `engine.openOperations(note)` schreibt nach einer Pause „Die App lief von … bis … nicht …“
+    (`frozenNote`) als Warnung ins Protokoll jeder offenen Position.
+  - `ui.ts`: Karte `.operation-notice` auf der Übersicht („… läuft: App bitte offen lassen“) und `.operation-hint`
+    an der Position, nur in der Web-App.
+  - Tests: `test/web-operation.test.ts` (4), `test:web` (Wake Lock während `setOperation`), `test:app` (Meldungen an
+    die Plattform, Pause von 27 min im Protokoll).
 - **Offen:** Ein Protokoll eines Hängers vom Handy fehlt weiter. Hängt es noch, zeigt das Protokoll jetzt „mit höherer
   Gebühr neu gesendet“, „wartet auf eine frühere Transaktion deiner Wallet“ oder „läuft schon …, ich mache gleich
   weiter“; danach gezielt weiter.

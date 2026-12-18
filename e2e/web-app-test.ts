@@ -244,6 +244,38 @@ assert.ok((await page.locator('main').innerText()).includes('Bildschirm anlassen
 await page.screenshot({ path: join(SHOTS, 'web-5-optionen.png'), fullPage: true });
 ok('Optionen: Karte „Bot und Benachrichtigungen“ mit „Bildschirm anlassen“ statt der Android-Berechtigungen');
 
+// ------------------------------------------------------------------ an operation of the bot runs: the screen stays on
+{
+  // no named functions in here: the test runs through tsx, whose helper (__name) the page does not have
+  const screen = (await page.evaluate(async () => {
+    const w = window as any;
+    const calls = { requested: 0, released: 0 };
+    const lock: any = {};
+    const sentinel: any = {};
+    sentinel.release = async () => void calls.released++;
+    sentinel.addEventListener = () => undefined;
+    lock.request = async () => {
+      calls.requested++;
+      return sentinel;
+    };
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: lock });
+    const settings = JSON.parse(w.AeroNative.storageGet('einstellungen') ?? '{}');
+    w.AeroNative.setBotEnabled(true, false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const before = calls.requested;
+    w.AeroNative.setOperation(true, 'Rebalance WETH/USDC');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const during = calls.requested;
+    w.AeroNative.setOperation(false, '');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const released = calls.released;
+    w.AeroNative.setBotEnabled(Boolean(settings.running), Boolean(settings.keepAwake));
+    return { before, during, released };
+  })) as { before: number; during: number; released: number };
+  assert.deepEqual(screen, { before: 0, during: 1, released: 1 }, 'Bildschirm an nur während des Rebalance');
+  ok('Rebalance läuft: der Bildschirm bleibt an (Wake Lock), danach wieder frei; ohne „Bildschirm anlassen“');
+}
+
 // ------------------------------------------------------------------ "Hier öffnen": the new copy takes over, the old one stops
 {
   const other = await context.newPage();

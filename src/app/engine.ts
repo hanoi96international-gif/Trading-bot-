@@ -499,6 +499,23 @@ export class Engine {
     return [...this.slots.values()].some((slot) => this.slotRebalanceOpen(slot));
   }
 
+  /**
+   * The operations that run now, one per position: what they are (for the reminder of the web app) and a note in the
+   * position's log, if `note` gives one (the web app after iOS stopped it).
+   */
+  openOperations(note?: (rebalance: NonNullable<BotStatus['rebalance']>) => string): { label: string; pair?: string; rebalance: NonNullable<BotStatus['rebalance']> }[] {
+    const out: { label: string; pair?: string; rebalance: NonNullable<BotStatus['rebalance']> }[] = [];
+    for (const slot of this.slots.values()) {
+      if (!slot.bot?.rebalanceOpen) continue;
+      const status = slot.bot.status();
+      if (!status.rebalance) continue;
+      out.push({ label: this.label(slot), pair: status.pair, rebalance: status.rebalance });
+      if (note) this.slotLog(slot, 'warnung', note(status.rebalance));
+    }
+    if (note && out.length) this.opts.log.flush();
+    return out;
+  }
+
   stop(): void {
     for (const conn of this.connections.values()) {
       conn.provider?.destroy();

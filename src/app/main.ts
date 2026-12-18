@@ -23,7 +23,8 @@ import { PostRpcProvider } from './platform.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { RwaMarket } from './rwa-market.ts';
 import { HlFunds } from './hl-funds.ts';
-import { AppUi, errorText } from './ui.ts';
+import { AppUi, errorText, runningLabel } from './ui.ts';
+import { frozenNote } from './web-operation.ts';
 import { unpackKeys } from './vault-secret.ts';
 import { useDelay } from '../timers.ts';
 
@@ -35,6 +36,8 @@ interface AppApi {
   onResume(): void;
   /** The app went to the background (from version 1.2.4 on). */
   onPause?(): void;
+  /** Web app: the page did not run from `from` to `to` (iOS stops a web app that is not in front). */
+  onFrozen?(from: number, to: number): void;
   /** Back button: true if the page closed a dialog. */
   onBack(): boolean;
   /** Wallet request of aero.xyz in the app's browser; answered with AeroNative.walletRespond(id, …). */
@@ -112,10 +115,31 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const save = () => saveSettings(platform.storage, settings);
   const syncBackground = () => platform.setBotEnabled(settings.running, settings.keepAwake);
 
+  /**
+   * Web app: tells the platform whether an operation of the bot is open (a rebalance whose tokens are out of the
+   * position), so the screen stays on and the user gets a reminder when the app leaves the front.
+   */
+  let operationKey = '';
+  const syncOperation = () => {
+    if (!platform.setOperation) return;
+    const open = engine?.rebalanceOpen() ? engine.openOperations() : [];
+    const text = open.map((op) => `${runningLabel(op.rebalance)} ${op.pair ?? op.label}`).join(' und ');
+    const key = open.length ? `open:${text}` : '';
+    if (key === operationKey) return;
+    operationKey = key;
+    platform.setOperation(open.length > 0, text);
+  };
+  // a rebalance starts in the middle of a check: looked at every 2 s, and at each change
+  if (platform.setOperation) setInterval(syncOperation, 2000);
+
   const host: CycleHost = {
-    begin: () => platform.cycleBegin(),
+    begin: () => {
+      platform.cycleBegin();
+      syncOperation();
+    },
     end: (seconds, summary) => {
       platform.cycleEnd(seconds, summary);
+      syncOperation();
       ui.update();
     },
   };
@@ -154,7 +178,10 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       contracts,
       log,
       onWake: wake,
-      onChange: () => ui.update(),
+      onChange: () => {
+        syncOperation();
+        ui.update();
+      },
       // what an exit, decrease or claim paid out: swapped into the token the user chose (zap out)
       onPayout: (payout) => ui.takePayout(payout),
       // HyperEVM: the wallet moves to the big blocks for a transaction larger than a small block holds
@@ -385,6 +412,11 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       poolFinder.refreshIfOlder(POOLS_ON_RESUME_MS);
     },
     onPause: () => ui.pausedByHost(),
+    onFrozen: (from, to) => {
+      // iOS stopped the page: the positions in the middle of an operation say so in their log
+      const open = engine?.openOperations((rb) => frozenNote(from, to, `${runningLabel(rb)}, Schritt „${rb.stepName}“`)) ?? [];
+      if (open.length) ui.update();
+    },
     onBack: () => ui.back(),
     walletRequest,
     onBrowserClosed: () => ui.browserClosed(),
