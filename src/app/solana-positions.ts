@@ -16,6 +16,7 @@ import {
   binPrice,
   binsForPercent,
   feeRate as dlmmFeeRate,
+  percentOfBins,
   parseDlmmBinArray,
   parseDlmmPair,
   parseDlmmPosition,
@@ -966,13 +967,21 @@ export class SolanaPositions {
         throw new SolanaPositionError(`Das ist ein Konto von ${DEX_NAMES[dex]}, aber keine Position (ein Pool?). Gesucht ist die Adresse der Position oder ihres NFTs.`);
       }
     }
+    if (account.owner === METEORA_DLMM_PROGRAM) {
+      try {
+        const position = parseDlmmPosition(address, account.data);
+        return { dex: 'meteora', mint: address, pool: position.pair };
+      } catch {
+        throw new SolanaPositionError('Das ist ein Konto von Meteora, aber keine Position (ein Pool?). Gesucht ist die Adresse der Position.');
+      }
+    }
     if (isTokenProgram(account.owner)) {
       const addresses = [orcaPositionAddress(address), raydiumPositionAddress(address)];
       const [orca, raydium] = await rpc.accounts(addresses);
       if (orca?.owner === WHIRLPOOL_PROGRAM) return { dex: 'orca', mint: address, pool: parseOrcaPosition(addresses[0]!, orca.data).pool };
       if (raydium?.owner === RAYDIUM_CLMM_PROGRAM) return { dex: 'raydium', mint: address, pool: parseRaydiumPosition(addresses[1]!, raydium.data).pool };
     }
-    throw new SolanaPositionError('Keine Position von Orca oder Raydium (die App kennt Whirlpools und Raydium CLMM).');
+    throw new SolanaPositionError('Keine Position von Orca, Raydium oder Meteora (die App kennt Whirlpools, Raydium CLMM und Meteora DLMM).');
   }
 
   /** Adds a found position in "Nur beobachten"; checks that the wallet holds its NFT. */
@@ -991,8 +1000,14 @@ export class SolanaPositions {
       history: [],
     };
     const view = await this.read(slot);
-    if (view.notOwned) throw new SolanaPositionError('Das NFT dieser Position liegt nicht in der Solana-Wallet der App.');
-    if (view.position && view.lower !== undefined && view.upper !== undefined) {
+    if (view.notOwned) {
+      throw new SolanaPositionError(found.dex === 'meteora' ? 'Diese Position gehört nicht der Solana-Wallet der App.' : 'Das NFT dieser Position liegt nicht in der Solana-Wallet der App.');
+    }
+    if (view.position?.dex === 'meteora') {
+      // half the width in bins, as percent of the price
+      const side = Math.floor((view.position.tickUpper - view.position.tickLower - 1) / 2);
+      slot.rangePercent = Math.max(0.1, Math.round(percentOfBins(Math.max(side, 1), (view.pool as MeteoraPool).pair.binStep) * 10) / 10);
+    } else if (view.position && view.lower !== undefined && view.upper !== undefined) {
       // the range of the position as it is, for the next rebalance
       slot.rangePercent = Math.max(0.1, Math.round(widthPercent(view.position.tickLower, view.position.tickUpper) * 10) / 10);
     }

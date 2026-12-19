@@ -27,8 +27,9 @@ import {
 import type { Instruction } from './tx.ts';
 
 const UNIT_PRICE = 100_000n;
-const WITHDRAW_UNITS = 400_000;
-const DEPOSIT_UNITS = 600_000;
+// removing and claiming walk every bin of the position (69 bins: well over 400,000 units)
+const WITHDRAW_UNITS = 1_000_000;
+const DEPOSIT_UNITS = 800_000;
 /** What `initialize_bin_array` needs (measured ≈ 261,000 on the real program). */
 const BIN_ARRAY_UNITS = 300_000;
 /** Bins the active bin may move between planning and the deposit. */
