@@ -1,9 +1,9 @@
 {
-  "versionCode": 70,
-  "versionName": "1.42.0-web",
-  "sw": "70-74e784d05636",
+  "versionCode": 71,
+  "versionName": "1.43.0-web",
+  "sw": "71-65c6424422a5",
   "notes": [
-    "Uniswap V4 und Fables: Die Freigabe von Permit2 an Router und Position-Manager geht als Signatur in derselben Transaktion mit (bis zu drei Transaktionen weniger je Rebalance); Wallets mit EIP-7702-Delegation bekommen weiter eine Freigabe-Transaktion",
-    "Pools ETH/WETH bei Uniswap V4 bleiben draußen: es gibt nur einen kleinen (64 Tsd. $, 0,15 % APY)"
+    "HyperCore: USDC und alle mit HyperEVM verknüpften Token (z. B. USDT0, UBTC, UETH) zwischen HyperEVM und HyperCore übertragen",
+    "USDC zwischen Spot- und Perps-Konto von Hyperliquid verschieben, Perps-Konto in der Wallet und im Gesamtguthaben"
   ]
 }
