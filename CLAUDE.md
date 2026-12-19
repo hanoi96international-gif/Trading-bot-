@@ -46,9 +46,8 @@ Meteora-Positionen der Wallet gefunden, Abschnitt unten). Zuletzt **„Alles sic
 offen ist updaten“** (dieser Stand): Code von 1.49.0 committet und auf den Branch gepusht, **nicht released**.
 
 **Zuerst: Release 1.49.0 abschließen** (versionCode 77 und `versionName '1.49.0'` stehen schon in
-`android/app/build.gradle` auf dem Branch, `main` ist auf 1.48.0). Beim Sichern lief `npm run test:app` auf dem
-Endstand (`b732ba9`) noch (43 ✔ bis HyperCore, kein Fehler bis dahin); `npm run e2e:solana` auf dem Endstand ganz grün.
-Also: `npm run build:web`, `npm run test:app` ganz durch (erwartet 182 ✔ wie 1.48.0), dann der übliche Ablauf aus
+`android/app/build.gradle` auf dem Branch, `main` ist auf 1.48.0). Auf dem Endstand (`b732ba9`) sind `npm test`,
+`tsc`, `npm run e2e:solana` und `npm run test:app` ganz grün (Abschnitt 1.49.0). Offen ist nur der übliche Ablauf aus
 einer sauberen `git worktree` (unten „Ablauf eines Releases“): `npm test`, `tsc`, `npm run test:web`,
 `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks` (0 Lint-Hinweise), `node scripts/release.mjs …`,
 Zertifikat, Commit, Branch nach vorn, Push Branch, Vorfahren-Prüfung, Push nach `main`, `version.json` prüfen. Der
@@ -139,8 +138,9 @@ Die nächsten offenen Punkte unter Solana (README „Noch nicht dabei“, Meteor
   geschlossene nicht, eine fremde Wallet nichts; `e2e/solana-svm.ts` beantwortet dafür `getSignaturesForAddress`,
   `getTransaction` und `dataSlice`; der Raydium-Compound mit echtem Reward läuft durch den neuen Schritt, der Reward hat
   dort keinen Preis und bleibt), `npm run test:app` mit dem Reward-Tausch (`59e3a77`) ganz grün 182 ✔ („24558 in 1689
-  Multicall3-Anfragen, 646 einzeln“), mit der Suche (`b732ba9`) beim Sichern noch nicht durch (siehe oben;
-  `e2e/solana-mock.ts` antwortet auf `getSignaturesForAddress` mit []). Noch nicht: `test:web`, Build, Lint, Release.
+  Multicall3-Anfragen, 646 einzeln“) und auf dem Endstand mit der Suche (`b732ba9`) ganz grün 182 ✔ („24537 in 1688
+  Multicall3-Anfragen, 647 einzeln“; `e2e/solana-mock.ts` antwortet auf `getSignaturesForAddress` mit []). Noch
+  nicht: `test:web`, Build, Lint, Release.
   Nicht am Gerät, nicht mit echtem Geld, nicht mit einem echten Reward eines Pools mit Preis.
 
 ### 1.48.0 (released 19.12.2026 abends, Branch `claude/bold-dirac-3hmh3t`, versionCode 76): Meteora DLMM
