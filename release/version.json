@@ -1,12 +1,13 @@
 {
-  "versionCode": 74,
-  "versionName": "1.46.0",
-  "apk": "aero-bot-1.46.0.apk",
-  "size": 2797991,
-  "sha256": "87073b39a208eb89ecffec9350a9b1552fc391c843eeecd661f943702fef9fd8",
+  "versionCode": 75,
+  "versionName": "1.47.0",
+  "apk": "aero-bot-1.47.0.apk",
+  "size": 2798523,
+  "sha256": "59c9e377b264361a92013d089a8e9c7902edf217ae42812c56679773f7f9d449",
   "minSdk": 26,
   "notes": [
-    "Fables-Positionen werden jetzt über die Logs der Robinhood Chain gefunden, auch in der iPhone-Web-App",
-    "Die Suche merkt sich ihren Stand: danach nur Sekunden; bricht das RPC ab, macht sie beim nächsten Mal weiter"
+    "Solana: Mengen der xStocks (Token-2022 mit „Scaled UI Amount“) mit ihrem Faktor angezeigt und bewertet, wie bei Phantom und Jupiter",
+    "Solana-Positionen mit xStocks: Preis, Range, Mengen und Dollarwerte mit dem Faktor gerechnet",
+    "Tausch auf Solana: angezeigte Beträge von xStocks mit dem Faktor"
   ]
 }

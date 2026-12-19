@@ -1,9 +1,10 @@
 {
-  "versionCode": 74,
-  "versionName": "1.46.0-web",
-  "sw": "74-0b183f37251a",
+  "versionCode": 75,
+  "versionName": "1.47.0-web",
+  "sw": "75-2d4bfba02b29",
   "notes": [
-    "Fables-Positionen werden jetzt über die Logs der Robinhood Chain gefunden, auch in der iPhone-Web-App",
-    "Die Suche merkt sich ihren Stand: danach nur Sekunden; bricht das RPC ab, macht sie beim nächsten Mal weiter"
+    "Solana: Mengen der xStocks (Token-2022 mit „Scaled UI Amount“) mit ihrem Faktor angezeigt und bewertet, wie bei Phantom und Jupiter",
+    "Solana-Positionen mit xStocks: Preis, Range, Mengen und Dollarwerte mit dem Faktor gerechnet",
+    "Tausch auf Solana: angezeigte Beträge von xStocks mit dem Faktor"
   ]
 }
