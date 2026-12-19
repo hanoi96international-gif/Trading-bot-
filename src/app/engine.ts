@@ -23,6 +23,8 @@ import { FABLES_INDEXER_URL, FablesLedger, positionLabel, type FetchJson, parseI
 import type { ApiGet } from '../nest.ts';
 import type { HttpResponse } from '../http.ts';
 import type { ApiRequest } from './device.ts';
+import { KyberClient, type SwapAggregator } from './aggregator.ts';
+import { VeloraClient } from './velora.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
   type AppSettings,
@@ -1450,8 +1452,18 @@ export class Engine {
       ui: 'app',
       fetchJson: this.fetchJson(),
       apiGet: this.apiGet(),
+      aggregators: this.aggregators(),
       ...(this.opts.fablesDirect === false ? { fablesSources: ['mirror'] as const } : {}),
     });
+  }
+
+  /** KyberSwap and Velora for the reward swaps of the bots (over apiRequest); shared by all bots. */
+  private rewardAggregators?: readonly SwapAggregator[];
+  private aggregators(): readonly SwapAggregator[] {
+    const request = this.opts.apiRequest;
+    if (!request) return [];
+    this.rewardAggregators ??= [new KyberClient(request), new VeloraClient(request)];
+    return this.rewardAggregators;
   }
 
   private notifier(slot: Slot): Notifier {

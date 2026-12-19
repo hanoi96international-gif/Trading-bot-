@@ -52,7 +52,7 @@ import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceNam
 import { mintedPositions } from './browser-wallet.ts';
 import { money, percent } from './dom.ts';
 import { dexContractsOn } from './settings.ts';
-import { sendAndWait } from './tx.ts';
+import { approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 
 export class TradeError extends Error {}
@@ -60,7 +60,6 @@ export class TradeError extends Error {}
 const WETH_ABI = ['function deposit() payable', 'function withdraw(uint256 amount)'];
 const NFT_APPROVE_ABI = ['function approve(address to, uint256 tokenId)'];
 const weth9 = new Interface(WETH_ABI);
-const erc20 = new Interface(ERC20_ABI);
 const nft = new Interface(NFT_APPROVE_ABI);
 const gaugeIface = new Interface(GAUGE_ABI);
 /** Below this share of the value a swap to the ratio is not worth its gas. */
@@ -1690,12 +1689,13 @@ export class Trader {
 
   /** Approval of exactly what the next step needs (none if enough is approved already). */
   private async approve(chainId: string, token: TokenRef, spender: string, amount: bigint, progress: Progress): Promise<string | undefined> {
-    if (amount === 0n) return undefined;
     const me = this.wallet.requireEngine().address;
-    const allowance = (await new Contract(token.address, ERC20_ABI, this.wallet.provider(chainId)).allowance(me, spender)) as bigint;
-    if (allowance >= amount) return undefined;
-    progress(`${token.symbol} freigeben …`);
-    return this.send(chainId, token.address, erc20.encodeFunctionData('approve', [spender, amount]));
+    let hash: string | undefined;
+    for (const data of await approveCalls(this.wallet.provider(chainId), me, token.address, spender, amount)) {
+      progress(`${token.symbol} freigeben …`);
+      hash = await this.send(chainId, token.address, data);
+    }
+    return hash;
   }
 
   private async deadline(chainId: string): Promise<bigint> {

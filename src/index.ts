@@ -10,6 +10,8 @@ import { acquireLock } from './lock.ts';
 import { createNotifier } from './notify.ts';
 import { Rebalancer, watchDelay } from './rebalancer.ts';
 import { StateStore } from './state.ts';
+import { KyberClient, type Requester } from './app/aggregator.ts';
+import { VeloraClient } from './app/velora.ts';
 
 function loadEnvFile(path = process.env.ENV_DATEI ?? '.env'): void {
   if (existsSync(path)) process.loadEnvFile(path);
@@ -53,6 +55,11 @@ async function main(): Promise<void> {
       );
     }
   }
+  // HTTP for the APIs (HyperCore, KyberSwap, Velora)
+  const apiRequest: Requester = async (request, timeoutMs) => {
+    const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal: AbortSignal.timeout(timeoutMs) });
+    return { status: response.status, body: await response.text() };
+  };
   const chain = new Chain(provider, wallet, network.chainId, out.log);
   // HyperEVM: a transaction larger than a small block (3 million gas) goes into a big block, the wallet moves there for it
   if (wallet && !oneShot && chainInfo(network.chainId.toString())?.bigBlockGasLimit !== undefined) {
@@ -61,10 +68,7 @@ async function main(): Promise<void> {
       address: wallet.address,
       signer: wallet,
       lock: chain.sendLock,
-      request: async (request, timeoutMs) => {
-        const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal: AbortSignal.timeout(timeoutMs) });
-        return { status: response.status, body: await response.text() };
-      },
+      request: apiRequest,
       log: (level, message) => (level === 'info' ? out.log(message) : level === 'warn' ? out.warn(message) : void out.notify(message)),
     });
   }
@@ -82,6 +86,8 @@ async function main(): Promise<void> {
       const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
       return { status: response.status, body: await response.text() };
     },
+    // reward swaps over KyberSwap or Velora when they bring clearly more than the DEX's own pool
+    aggregators: [new KyberClient(apiRequest), new VeloraClient(apiRequest)],
   });
 
   if (oneShot) {

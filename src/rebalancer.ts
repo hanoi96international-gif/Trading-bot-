@@ -129,6 +129,7 @@ import {
 import { type ApiGet, NEST_REWARDER, NestRewards, claimCall as nestClaimCall } from './nest.ts';
 import { MULTICALL3 } from './multicall.ts';
 import type { RawCaller } from './swap-quoter.ts';
+import type { AggregatorRoute, SwapAggregator } from './app/aggregator.ts';
 import { HybraGauges, stakedInGauge, claimData as hybraClaimData, depositData as hybraDepositData, withdrawData as hybraWithdrawData } from './hybra.ts';
 
 /** A fee APR still being measured: the first reading looks back at the pool's fee growth of the past (src/apr.ts). */
@@ -278,6 +279,25 @@ export interface RebalancerOptions {
    * liquidity transactions). Without it the bot cannot claim NEST (they stay claimable on app.usenest.xyz).
    */
   apiGet?: ApiGet;
+  /**
+   * Aggregators (KyberSwap, Velora) that may swap the reward token when they bring clearly more than the DEX's own
+   * pool, or when the DEX has no pool from the reward token to the pair (e.g. NOVA, whose liquidity is in Supernova's
+   * basic pools). Without them the rewards are swapped only in the DEX's own pools, as before.
+   */
+  aggregators?: readonly SwapAggregator[];
+}
+
+/**
+ * An aggregator swaps the reward token only if it brings this much more than the DEX's own pool (its transaction costs
+ * more gas, and a direct pool is the simpler way).
+ */
+export const AGGREGATOR_REWARD_EDGE = 0.01;
+
+/** A way of an aggregator for the reward token. */
+interface RewardAggregatorRoute {
+  aggregator: SwapAggregator;
+  route: AggregatorRoute;
+  tokenOut: TokenInfo;
 }
 
 /** A range with its bounds as human prices (token1 per token0). */
@@ -620,6 +640,7 @@ export class Rebalancer {
   private readonly gasRecorded = new Set<string>();
   private readonly oneShot: boolean;
   private readonly hints: (typeof HINTS)['cli' | 'app'];
+  private readonly aggregators: readonly SwapAggregator[];
 
   constructor(
     private readonly cfg: Config,
@@ -631,6 +652,7 @@ export class Rebalancer {
   ) {
     this.oneShot = options.oneShot ?? false;
     this.hints = HINTS[options.ui ?? 'cli'];
+    this.aggregators = (options.aggregators ?? []).filter((aggregator) => aggregator.supports(chain.chainId.toString()));
     const adapter = dexAdapter(cfg.dex);
     // a DEX that pays rewards to the positions on some chains only (Ramses V3: on HyperEVM, not on Robinhood Chain)
     this.dex =
@@ -2630,6 +2652,8 @@ export class Rebalancer {
       return;
     }
     const route = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
+    const better = amount > 0n ? await this.aggregatorRewardRoute(reward, amount, meta, route) : undefined;
+    if (better && (await this.swapRewardWith(rb, reward, amount, better))) return;
     if (!route) {
       if (amount > 0n) {
         await this.recordPayout(reward, amount);
@@ -4112,6 +4136,72 @@ export class Rebalancer {
       await this.out.notify(text);
     }
     return chosen;
+  }
+
+  /**
+   * The best way of an aggregator from the reward token to token0 or token1 (compared by value in token1), if it brings
+   * at least AGGREGATOR_REWARD_EDGE more than the DEX's own pool or the DEX has none. An aggregator that does not answer
+   * or knows no way is left out.
+   */
+  private async aggregatorRewardRoute(
+    reward: TokenInfo,
+    amount: bigint,
+    meta: PoolMeta,
+    direct: { tokenOut: TokenInfo; amountOut: bigint } | undefined,
+  ): Promise<RewardAggregatorRoute | undefined> {
+    if (!this.aggregators.length) return undefined;
+    const pool = await this.readPool(meta.address);
+    const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+    const valueOf = (tokenOut: TokenInfo, amountOut: bigint) => (tokenOut === meta.token1 ? Number(amountOut) : Number(amountOut) * sqrtP * sqrtP);
+    const chainId = this.chain.chainId.toString();
+    const found = await Promise.all(
+      this.aggregators.flatMap((aggregator) =>
+        [meta.token0, meta.token1].map(async (tokenOut) => {
+          try {
+            const route = await aggregator.route(chainId, reward.address, tokenOut.address, amount, { in: reward.decimals, out: tokenOut.decimals });
+            return route && route.amountOut > 0n ? { aggregator, route, tokenOut, value: valueOf(tokenOut, route.amountOut) } : undefined;
+          } catch {
+            return undefined;
+          }
+        }),
+      ),
+    );
+    let best: (RewardAggregatorRoute & { value: number }) | undefined;
+    for (const option of found) if (option && Number.isFinite(option.value) && (!best || option.value > best.value)) best = option;
+    if (!best) return undefined;
+    const directValue = direct ? valueOf(direct.tokenOut, direct.amountOut) : 0;
+    return best.value > directValue * (1 + AGGREGATOR_REWARD_EDGE) ? best : undefined;
+  }
+
+  /**
+   * Swaps the reward token over an aggregator: the transaction from its API is checked (router, tokens, amount, this
+   * wallet as the receiver, the minimum) before it is signed. False if the aggregator gives no transaction now (the
+   * reward then goes the DEX's own way).
+   */
+  private async swapRewardWith(rb: RebalanceState, reward: TokenInfo, amount: bigint, way: RewardAggregatorRoute): Promise<boolean> {
+    const { aggregator, route, tokenOut } = way;
+    const minOut = applySlippage(route.amountOut, this.cfg.slippagePercent);
+    let tx: { to: string; data: string; value: bigint; minOut: bigint };
+    try {
+      tx = await aggregator.build(
+        route,
+        { tokenIn: reward.address, tokenOut: tokenOut.address, amountIn: amount, recipient: this.account, minOut },
+        this.cfg.slippagePercent,
+        await this.deadline(),
+      );
+    } catch (error) {
+      this.out.warn(`${aggregator.name} hat keinen Tausch für ${this.fmt(amount, reward)} gebaut (${describeError(error)}).`);
+      return false;
+    }
+    if (tx.value !== 0n || tx.minOut < minOut) {
+      this.out.warn(`${aggregator.name} hat einen anderen Tausch gebaut als angefragt. Nichts gesendet.`);
+      return false;
+    }
+    await this.ensureAllowance(rb, reward, tx.to, amount, aggregator.name);
+    const label = `Tausche ${this.fmt(amount, reward)} über ${aggregator.name} gegen mindestens ${this.fmt(tx.minOut, tokenOut)}`;
+    const receipt = await this.sendSwap(rb, 'swapReward', label, { to: tx.to, data: tx.data });
+    await this.complete(rb, 'swapReward', receipt);
+    return true;
   }
 
   /** Best direct pool from the reward token to token0 or token1, compared by value in token1. */

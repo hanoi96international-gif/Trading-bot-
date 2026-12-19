@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0), **Ramses V3** (ab 1.21.0), **Fables** (ab 1.34.0), **Nest** auf HyperEVM (ab 1.36.0), **KittenSwap** mit Farming auf HyperEVM (ab 1.37.0) und **Hybra** auf HyperEVM (ab 1.38.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0), **Ramses V3** (ab 1.21.0), **Fables** (ab 1.34.0), **Nest** auf HyperEVM (ab 1.36.0), **KittenSwap** mit Farming auf HyperEVM (ab 1.37.0), **Hybra** auf HyperEVM (ab 1.38.0) und **Supernova** mit Farming auf Ethereum (ab 1.39.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.38.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.38.0.apk).
+   [Conan Money herunterladen (aero-bot-1.39.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.39.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1212,6 +1212,43 @@ des Paars mit der meisten Liquidität). Rechner-Bot: `DEX=hybra`. Geprüft auf e
 Verträgen, Pools und Gauges von Hybra (`npm run e2e:hybra-fork`, „Position anlegen“ mit `FORK_CHAIN=999
 FORK_DEXES=hybra npm run fork:anlegen`); an einer echten Position und mit echtem Geld noch nicht.
 
+### Supernova auf Ethereum (Reiter „DEXe“, ab 1.39.0)
+
+**Supernova** (supernova.xyz) ist ein ve(3,3)-DEX auf **Ethereum** auf **Algebra Integral**, gebaut wie Blackhole:
+Pools nach Tick-Spacing (CL1, CL10, CL50, CL200, je ein eigener Deployer), die Gebühr setzt ein Plugin je Tausch neu,
+die **Farm** des Pools zahlt **NOVA**. Am 19.12.2026 hatte Supernova 52 Farmen; bei DefiLlama (Projekt „supernova-cl“)
+stehen fünf Pools, z. B. WETH/USDT, USDC/USDT und XAUt/USDT. Der Bot kann Rebalance, Compound, Nachlegen, Erhöhen,
+Verringern, Abholen, „Position anlegen“ (auch aus dem Pool-Finder) und Tauschen, alles wie bei Blackhole:
+
+- **Staken heißt Farmen:** Die Position kommt in die Farm des Pools und bleibt dabei in deinem Wallet. Die
+  Handelsgebühren gehen ganz an die Voter; außerhalb der Farm verdient eine Position nichts. Eine Mindest-Stakezeit gibt
+  es nicht.
+- **Rebalance:** aus der Farm holen und die NOVA abholen (eine Transaktion), abziehen, NOVA tauschen, neu anlegen,
+  wieder in die Farm. **Compound:** nur die NOVA abholen, die Position bleibt in der Farm.
+- **NOVA hat kaum Liquidität:** Der einzige Pool von Supernova mit NOVA (NOVA/USDT CL200) hielt am 19.12.2026 nur gut
+  600 $, NOVA selbst war zusammen gut 80 Tsd. $ wert. Seit 1.39.0 fragt der Bot beim Tausch der Rewards deshalb auch
+  **KyberSwap und Velora** (bei jedem DEX, nicht nur Supernova): Bringt deren Weg mindestens 1 % mehr als der Pool des
+  DEX (oder hat der DEX keinen), tauscht er dort. Die Freigabe gilt nur für den Betrag, die Transaktion wird vor dem
+  Senden geprüft wie beim Tauschen in der Wallet (Token, Betrag, Empfänger, Mindestbetrag). Ohne Antwort der
+  Aggregatoren bleibt es beim Pool des DEX.
+- **Die APR bei DefiLlama ist irreführend:** DefiLlama teilt die NOVA eines Jahres durch den Wert der Liquidität in
+  **einer** Tick-Spanne um den Preis (bis 85.000 %). Das bekommt nur eine Position genau so eng, solange der Preis darin
+  bleibt. Der Pool-Finder rechnet daraus die NOVA am Tag (über die Liquidität am Preis, an der Chain gelesen) und zeigt
+  „APR je Range“ für eine neue Position: am 19.12.2026 bei WETH/USDT mit 1.000 $ etwa 2.000 % bei ±0,5 %, 1.000 % bei
+  ±1,5 %, 500 % bei ±3,5 % und 190 % bei ±10 %. Die Farmen sind klein (die NOVA eines Tages waren gut 200 $ wert):
+  Schon einige tausend Dollar senken die APR stark, und der Kurs von NOVA kann schnell fallen.
+- **Kein Quoter an der Chain:** Die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (ihr
+  eigener kleiner Quoter). Gas bezahlst du in ETH (am 19.12.2026 um 0,06 gwei, ein Rebalance kostet also wenige Cent).
+
+Oben im Reiter „DEXe“ Supernova wählen: anlegen auf supernova.xyz im Browser der App (mit der Wallet), hinzufügen per
+Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=supernova-cl`. Geprüft auf einer Kopie
+von Ethereum mit den echten Verträgen, Pools und Farmen von Supernova (`FORK_CHAIN=1 npm run e2e:integral-fork`,
+„Position anlegen“ mit `FORK_CHAIN=1 FORK_DEXES=supernova-cl FORK_DEAL=1 npm run fork:anlegen`); an einer echten
+Position und mit echtem Geld noch nicht.
+
+**USDT auf Ethereum** nimmt eine neue Freigabe nur an, wenn die alte auf 0 steht. Der Bot konnte das schon; ab 1.39.0
+setzen auch „Tauschen“, „Position anlegen“ und die Vaults eine übrig gebliebene Freigabe erst auf 0.
+
 ### Weitere Chains (ab 1.8.0)
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
@@ -1224,7 +1261,7 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Chain | DEXe für den Bot |
 |---|---|
 | Base | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
-| Ethereum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
+| Ethereum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Supernova (neu in 1.39.0, NOVA in der Farm) |
 | Arbitrum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (neu in 1.11.0) |
 | OP Mainnet | Aero, Uniswap V3 und V4, SushiSwap V3 |
 | Robinhood Chain | Aero, Uniswap V3 und V4 (neu in 1.10.0), up. (neu in 1.18.0), Ramses V3 (neu in 1.21.0) |
@@ -1240,8 +1277,8 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
 BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
-Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3, seit 1.36.0 auch Nest, seit 1.37.0 KittenSwap, seit 1.38.0 Hybra), ohne
-echtes Geld. Project X, HyperSwap, KittenSwap und Hybra haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
+Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3, seit 1.36.0 auch Nest, seit 1.37.0 KittenSwap, seit 1.38.0 Hybra, seit 1.39.0 Supernova auf Ethereum), ohne
+echtes Geld. Project X, HyperSwap, KittenSwap, Hybra und Supernova haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
 Quoter (siehe Ramses V3 auf der Robinhood Chain).
 
 Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe
@@ -2327,6 +2364,25 @@ Aufrufe von ihr (`hybraStakedPositions` für die Suche der App, `stakedInGauge` 
 Ende der Periode liest `ClassicGaugeReader` bei Hybra am Pool (das Gauge hat kein `periodFinish()`), die Emissionen zählen
 mit dem Satz von rHYBR (`fixedConversionRate`); der Pool-Finder rechnet mit `HYBRA_REDEEM_SHARE` (0,8).
 
+Supernova (ab 1.39.0, DEX `supernova-cl`, `SUPERNOVA_ADAPTER` in `src/dex-adapter.ts`): Algebra Integral 1.2 wie
+Blackhole (`algebraIntegralAdapter` mit einem Deployer je Tick-Spacing, keine Standard-Pools), Farm über
+`src/algebra-farming.ts` (`incentiveKeys(pool)`, Key NOVA/NOVA/Pool/Nonce), Quote mit dem eigenen Quoter
+(`quoteWithCode`). Pool-Finder: DefiLlamas `apyReward` gilt dort für eine Tick-Spanne; `finderPools` legt ihn als
+`FinderPool.narrowReward` ab (nicht in `apy`), `poolDepthGauge` (`src/gauge-pools.ts`) rechnet daraus mit der
+Liquidität am Preis (eine Tick-Spanne, an der Chain gelesen) die Rewards im Jahr, `poolRow` zeigt die APR erst danach.
+Befunde und Skripte: `notes/farming-analyse.md` („Supernova CL“), `notes/farming-skripte/supernova/`.
+
+Rewards über Aggregatoren (ab 1.39.0, `RebalancerOptions.aggregators`; App: `Engine.aggregators()` mit `KyberClient`
+und `VeloraClient` über `apiRequest`, Rechner-Bot über `fetch`): `stepSwapReward` vergleicht den besten direkten Pool
+(`rewardRoute`) mit den Wegen der Aggregatoren zu token0 und token1 (`aggregatorRewardRoute`, Wert in token1 zum Preis
+des Pools); nur wenn ein Aggregator um `AGGREGATOR_REWARD_EDGE` (1 %) mehr bringt, baut `swapRewardWith` dessen
+Transaktion (geprüft vom Client, Mindestbetrag aus der eigenen Slippage, kein `value`), gibt genau den Betrag frei und
+sendet sie über `sendSwap`; Buchung wie beim Tausch im Pool. Scheitert der Bau, bleibt es beim Pool. Test: e2e-Szenario R
+in `e2e/lokaler-test.ts` (ein Test-Aggregator bietet mehr als der Pool AERO/USDC, seine Transaktion tauscht über den
+Router). `approveCalls`
+(`src/app/tx.ts`): Freigaben von Trader und Vaults setzen eine Rest-Freigabe erst auf 0, wenn der Token (USDT auf
+Ethereum) sonst ablehnt.
+
 KittenSwap (ab 1.37.0, DEX `kittenswap`, `KITTENSWAP_ADAPTER` in `src/dex-adapter.ts`): Algebra Integral 1.2 wie Thena
 (`algebraIntegralAdapter` mit den Standard-Pools, Deployer 0), Farm über `src/algebra-farming.ts` (Key aus
 `incentiveKeys(pool)`, KITTEN mit WHYPE als Bonus). Ohne Quoter an der Chain nimmt `quote` den eigenen Quoter
@@ -2526,7 +2582,7 @@ Tauschen ETH↔USDC direkt im V4-Pool und „Im Bot anlegen“ (Trader).
 getauscht und neu angelegt. Alles bleibt lokal.
 
 **Test mit Farming auf einer Kopie von Avalanche, BNB Chain bzw. HyperEVM** (`npm run e2e:integral-fork`, `FORK_CHAIN=43114`
-für Blackhole, `56` für Thena, `999` für KittenSwap): Eine Position kommt in die echte Farm, verdient eine Stunde, ein
+für Blackhole, `56` für Thena, `999` für KittenSwap, `1` für Supernova auf Ethereum): Eine Position kommt in die echte Farm, verdient eine Stunde, ein
 Verkauf schiebt den Preis aus der Range; der Bot holt sie aus der Farm, tauscht die Rewards, legt neu an und bringt sie
 wieder in die Farm. Danach ein Compound in der Farm (bei KittenSwap nach 12 Stunden, sonst lägen die KITTEN unter der
 Staubgrenze des Bots). Auf HyperEVM schicken die Test-Wallets höchstens 2,5 Mio. Gas (kleine Blöcke).

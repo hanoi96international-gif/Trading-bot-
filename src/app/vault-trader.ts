@@ -9,7 +9,7 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { knownWeth } from '../prices.ts';
 import type { SavedVault } from './my-vaults.ts';
 import { type Progress, TradeError, type TokenRef, parseAmount } from './trader.ts';
-import { sendAndWait } from './tx.ts';
+import { approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 
 export const VAULT_ABI = [
@@ -33,7 +33,6 @@ export const VAULT_ABI = [
 ] as const;
 
 const vaultIface = new Interface(VAULT_ABI);
-const erc20 = new Interface(ERC20_ABI);
 const weth9 = new Interface(['function deposit() payable', 'function withdraw(uint256 amount)']);
 /** Rough gas of each step (the "at most" line and the balance check). */
 const GAS = { wrap: 60_000n, approve: 70_000n, deposit: 450_000n, redeem: 450_000n, unwrap: 60_000n };
@@ -222,10 +221,9 @@ export class VaultTrader {
         progress(`${gasSymbol(chainId)} in ${asset.symbol} umwandeln …`);
         hashes.push(await this.send(chainId, asset.address, weth9.encodeFunctionData('deposit'), plan.wrap));
       }
-      const allowance = (await new Contract(asset.address, ERC20_ABI, provider).allowance(engine.address, info.address)) as bigint;
-      if (allowance < amount) {
+      for (const approve of await approveCalls(provider, engine.address, asset.address, info.address, amount)) {
         progress(`${asset.symbol} freigeben …`);
-        hashes.push(await this.send(chainId, asset.address, erc20.encodeFunctionData('approve', [info.address, amount])));
+        hashes.push(await this.send(chainId, asset.address, approve));
       }
       const data = vaultIface.encodeFunctionData('deposit', [amount, engine.address]);
       // what the deposit gives right now: no fewer shares than shown, else nothing is sent

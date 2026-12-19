@@ -13,6 +13,8 @@ import { fileDocument } from '../src/files.ts';
 import { symmetricPercent } from '../src/math.ts';
 import type { Notifier } from '../src/notify.ts';
 import { Rebalancer } from '../src/rebalancer.ts';
+import { AERO_ADAPTER } from '../src/dex-adapter.ts';
+import type { AggregatorRoute, SwapAggregator } from '../src/app/aggregator.ts';
 import { type BotState, StateStore } from '../src/state.ts';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 
@@ -286,6 +288,8 @@ async function inProcessBot(
     onProvider?: (provider: CrashProvider) => void;
     /** Wait this long (ms) for a block before a transaction goes out again with higher fees. */
     speedUpMs?: number;
+    /** Aggregators for the reward swap (scenario R). */
+    aggregators?: readonly SwapAggregator[];
   } = {},
 ): Promise<Rebalancer> {
   const cfg = readConfig(env({ PRIVATE_KEY: key, ...extraEnv }));
@@ -300,7 +304,7 @@ async function inProcessBot(
   const store = options.store ?? new StateStore(fileDocument(cfg.stateFile));
   const chain = new Chain(p, wallet, 8453n, out.log);
   chain.speedUpMs = options.speedUpMs;
-  const bot = new Rebalancer(cfg, chain, store, out, wallet.address);
+  const bot = new Rebalancer(cfg, chain, store, out, wallet.address, { aggregators: options.aggregators });
   await bot.init();
   return bot;
 }
@@ -1257,6 +1261,86 @@ console.log('\n=== P: Erträge abholen, erhöhen und verringern: gestaked (im Be
   assert.ok(valueIn / valueAdded > 0.97, `fast alles eingezahlt (${((valueIn / valueAdded) * 100).toFixed(2)} %)`);
   assert.equal(getAddress(await d.npm.ownerOf(id2)), botP.address, 'nicht gestaked');
   ok(`P: ungestakte Position #${id2} mit beiden Token erhöht (${((valueIn / valueAdded) * 100).toFixed(2)} % eingezahlt)`);
+}
+
+// ================================================================== R: the reward swap over an aggregator
+console.log('\n=== R: AERO über einen Aggregator getauscht, wenn er mehr bringt als der eigene Pool ===');
+{
+  // a pool AERO/USDC (1 USDC per AERO) with liquidity: the bot's own way for the AERO
+  const aeroPool = await createPool(d, d.aero, d.usdc, 100, 1);
+  const aeroIs0 = getAddress(await aeroPool.token0.getAddress()) === getAddress(await d.aero.getAddress());
+  await (await d.aero.mint(lp.address, parseEther('1000000'))).wait();
+  await approveMax(d.aero, lp, npmAddress);
+  await approveMax(d.usdc, lp, npmAddress);
+  const aeroTick = Number((await aeroPool.pool.slot0()).tick);
+  const aeroLp = [parseEther('500000'), usdc('500000')];
+  await (
+    await (d.npm.connect(lp) as Contract).mint({
+      token0: await aeroPool.token0.getAddress(),
+      token1: await aeroPool.token1.getAddress(),
+      tickSpacing: 100,
+      tickLower: Math.floor(aeroTick / 100) * 100 - 20_000,
+      tickUpper: Math.floor(aeroTick / 100) * 100 + 20_000,
+      amount0Desired: aeroIs0 ? aeroLp[0] : aeroLp[1],
+      amount1Desired: aeroIs0 ? aeroLp[1] : aeroLp[0],
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: lp.address,
+      deadline: 2n ** 40n,
+      sqrtPriceX96: 0n,
+    })
+  ).wait();
+  // the aggregator promises twice what the pool gives for USDC (nothing for WETH); its transaction swaps in the same
+  // pool through the router, so the bot's approval, transaction and accounting run as with a real one
+  const aeroAddress = getAddress(await d.aero.getAddress());
+  const usdcAddress = getAddress(await d.usdc.getAddress());
+  const asked: string[] = [];
+  let built = 0;
+  const aggregator: SwapAggregator = {
+    id: 'kyberswap',
+    name: 'Test-Aggregator',
+    supports: (chainId) => chainId === '8453',
+    route: async (chainId, tokenIn, tokenOut, amountIn) => {
+      asked.push(`${tokenIn}>${tokenOut}`);
+      if (getAddress(tokenIn!) !== aeroAddress || getAddress(tokenOut!) !== usdcAddress) return undefined;
+      return { aggregator: 'kyberswap', chainId, amountIn, amountOut: (amountIn / 10n ** 12n) * 2n, gas: 300_000n, sources: ['test'], summary: {} } satisfies AggregatorRoute;
+    },
+    build: async (route, expect) => {
+      built++;
+      assert.equal(getAddress(expect.recipient), getAddress(botR.address), 'an das eigene Wallet');
+      assert.equal(expect.amountIn, route.amountIn, 'genau der Betrag');
+      const data = AERO_ADAPTER.swapData({ tokenIn: aeroAddress, tokenOut: usdcAddress, key: 100, recipient: expect.recipient, deadline: 2n ** 40n, amountIn: expect.amountIn, amountOutMinimum: 0n });
+      return { to: routerAddress, data, value: 0n, amountOut: route.amountOut, minOut: expect.minOut };
+    },
+  };
+  const botR = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botR.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(botR.address, weth('10'))).wait();
+  await (await d.usdc.mint(botR.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botR, base - 500, base + 500, amounts('1', '3000'));
+  await (await (d.npm.connect(botR) as Contract).approve(gaugeAddress, id)).wait();
+  await (await (gauge.connect(botR) as Contract).deposit(id)).wait();
+  const foreign = await balances(botR.address);
+  await mine(1, 3600); // AERO emissions accrue
+  await mine(35); // past the minimum stake time
+  await moveTo(base - 500 - 300);
+  const stateR = join(WORK, 'r.json');
+  const lines: string[] = [];
+  const bot = await inProcessBot('R', botR.privateKey, { ZUSTAND_DATEI: stateR, POSITION_ID: id.toString() }, lines, { aggregators: [aggregator] });
+  await bot.tick();
+  const state = readState(stateR);
+  assert.equal(state.rebalance, undefined, 'Rebalance fertig');
+  assert.equal(built, 1, 'ein Tausch über den Aggregator');
+  assert.ok(asked.length >= 2, 'beide Token des Paars angefragt');
+  assert.ok(lines.some((line) => /Tausche [\d.,]+ AERO über Test-Aggregator gegen mindestens/.test(line)), 'Tausch über den Aggregator im Protokoll');
+  assert.equal((await d.aero.balanceOf(botR.address)) as bigint, 0n, 'alle AERO getauscht');
+  assert.equal((await d.aero.allowance(botR.address, routerAddress)) as bigint, 0n, 'Freigabe genau für den Betrag, aufgebraucht');
+  const after = await balances(botR.address);
+  assert.equal(after[0] - foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+  assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+  assert.ok(getAddress(await d.npm.ownerOf(BigInt(state.tokenId!))) === gaugeAddress, 'neue Position gestaked');
+  ok(`R: AERO beim Rebalance über einen Aggregator getauscht (der mehr bot als der Pool AERO/USDC), Freigabe nur für den Betrag`);
 }
 
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);

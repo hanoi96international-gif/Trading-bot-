@@ -24,7 +24,7 @@ aus ihrem Ordner (nicht im Repo, `curl -o notes/farming-skripte/pools.json https
 | hybra-v4 | HyperEVM | 13 | 0,37 Mio. $ | 0,28 Mio. $ | HYBR `0x067b…a9C8` (als rHYBR) | drin (1.38.0, siehe unten) |
 | thena-integral | BNB Chain | 10 | 0,5 Mio. $ | 0,20 Mio. $ | THE | drin (1.13.0) |
 | alien-base-v3 | Base | 8 | 0,34 Mio. $ | 0,06 Mio. $ | ALB | offen (Hinweis: Rewards evtl. nur für ALM-/LP-Token) |
-| alandale-v3 | Robinhood | 4 | 0,12 Mio. $ | 0,04 Mio. $ | `0xD1e8…AEeA` | offen |
+| alandale-v3 | Robinhood | 5 | 0,14 Mio. $ | 0,045 Mio. $ | LUTE `0xD1e8…AEeA` | an der Chain geprüft: wie Nest (LUTE für die Wallet über einen Server), Einbau offen (siehe unten) |
 | arrowfarm | Robinhood | 2 | 0,05 Mio. $ | 0,26 Mio. $ | `0x416D…7148` | offen (fremde Farm für LP anderer DEXe) |
 | Hydrex | Base | nicht bei DefiLlama gefunden | – | – | – | offen (Algebra mit Voter, Skripte t1/t2) |
 
@@ -251,3 +251,36 @@ e2e:integral-fork`). Alles an der Chain geprüft (nur lesen; Skripte `notes/farm
   ±1,5 % ≈ 310 %), und der NOVA-Kurs hängt an wenig Liquidität. Der Pool-Finder rechnet DefiLlamas Zahl deshalb auf die
   Rewards im Jahr zurück (APR × Wert einer Tick-Stufe) und zeigt die APR je Range wie bei den anderen Farmen.
 - **Gas:** am 19.12.2026 ≈ 0,06 gwei auf Ethereum, ein Rebalance mit Farm (≈ 1,5 Mio. Gas) also wenige Cent.
+
+## Alandale (Robinhood Chain), an der Chain geprüft am 19.12.2026 (Einbau offen)
+
+Skripte: `notes/farming-skripte/alandale/` (`s1` Voter, Minter und alle Pools mit Gauge, `s2` Implementierung hinter
+einem Proxy und Selektoren, `s3` was ein Gauge nimmt, `s4` Factory und Plugin, `s5` wohin die LUTE eines Gauges gehen,
+`s6` Position-Manager und Router aus den Events eines Pools). Quelle der DefiLlama-Zahlen: Adapter `alandale-v3` im
+Repository DefiLlama/yield-server (Subgraph bei Goldsky, Voter, Minter).
+
+- **Aufbau wie Nest:** Pools von Algebra Integral (Factory `0x16494A80E08Bcb9285D87b67149d7b01774D82F8`,
+  Pool-Deployer `0x2FAdF533d9A098310007978730554F842547FC5F`, Standard-Tick-Spacing 60, `globalState` mit sechs
+  Feldern, Gebühr vom Plugin), aber Position-Manager und Router ohne Deployer wie Algebra 1.x: Position-Manager
+  `0xe62a5F67516dBDBA2Aa28b1512C8Ff44E42cB5c3` („Alandale Positions NFT-V2“, LUTE-POS, `mint` mit zehn Feldern,
+  `farmingCenter()` 0), SwapRouter `0x8971d5A8F950F021e97583855925B021bfaE2b35` (`exactInputSingle` mit sieben
+  Feldern, WNative = WETH der Robinhood Chain). Einen Quoter haben wir nicht gefunden (eigener Quoter per
+  State-Override geht auf dem RPC der Robinhood Chain).
+- **Voter** `0x4cF1c47B95031cD2bb1d102021D8Ede60392971C` (Proxy, Implementierung `0x0d27…7d1b`, wie Blackholes
+  VoterV3: `pools(i)`, `poolToGauge`, `weightsPerEpoch`, `totalWeightsPerEpoch`), Minter `0x782355E7771A9Aa0834de4Ae981DCF3b7aeC11e6`
+  (`weekly` ≈ 10,98 Mio. LUTE, `teamRate` 5 %), LUTE `0xD1e861CC5Eee7eA88649206b74504D78CCD7AEeA` (18 Stellen).
+  67 Pools mit Gauge, viele Aktien- und Meme-Token gegen WETH oder USDG; alle mit `communityFee` 1000 (die
+  Handelsgebühren gehen ganz an die Voter).
+- **Rewards nicht im Gauge:** Die Gauges (Implementierung `0xac7b…067b`) sind klassische Gauges mit `TOKEN()` = Pool,
+  `totalSupply` 0 und `rewardRate` 0. Beim Verteilen der Epoche gibt das Gauge seine LUTE sofort weiter an
+  `0x8A76f49e091F21C896122B4879541930322b799D` (Beispiel: WETH/SPY, 774.888 LUTE in Block 139.896.873). Das ist ein
+  **GaugeRewarder** wie bei Nest (EIP-712-Name „GaugeRewarder“, Version 1, `token()` = LUTE, `signer()`
+  `0x9Fd7…b115`, `claimed(address)`, `claim(uint256,uint256,bytes)` 0x5eddd157, `claimFor(address,uint256,uint256,bytes)`).
+  Ein Server von Alandale zählt also, was jede Wallet im Bereich verdient, und signiert die Summe. Keine Algebra-Farm
+  (`farmingAddress` der Plugin-Factory 0, `incentive()` 0).
+- **Größe:** DefiLlama 19.12.2026: fünf Pools, zusammen etwa 136 Tsd. $ TVL und gut 45 Tsd. $ LUTE im Jahr (USDG/NET
+  76 Tsd. $ bei 11 %, WETH/SPY 23 Tsd. $ bei 31 %, WETH/LUTE 16 Tsd. $ bei 172 %, WETH/USDG und USDe/USDG je etwa
+  11 Tsd. $ bei 8 bzw. 14 %). DefiLlama rechnet die APR über den ganzen TVL (nicht über eine Tick-Spanne).
+- **Einbau:** wie Nest (`walletRewards`), dafür `src/nest.ts` auf mehrere Server und Rewarder verallgemeinern. Offen:
+  der Server von Alandale (vermutlich `app.alandale.xyz/api/blaze/claim/claim-data?publicAddress=` wie bei Nest) und
+  ob er CORS erlaubt; dafür muss app.alandale.xyz in der Umgebung freigegeben werden.

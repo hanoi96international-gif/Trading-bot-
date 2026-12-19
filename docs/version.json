@@ -1,9 +1,11 @@
 {
-  "versionCode": 66,
-  "versionName": "1.38.0-web",
-  "sw": "66-2f4ef8325a8d",
+  "versionCode": 67,
+  "versionName": "1.39.0-web",
+  "sw": "67-e4ca656d7c27",
   "notes": [
-    "Hybra auf HyperEVM: Rebalance, Compound, Erhöhen, Verringern und Abholen mit Staken im Gauge (HYBR, als rHYBR zu 80 % eingelöst), Position anlegen auch aus dem Pool-Finder mit APR je Range",
-    "Hybra im Reiter DEXe und im Browser der App (www.hybra.finance); gestakte Hybra-Positionen der Wallet werden gefunden"
+    "Supernova auf Ethereum: Farm mit NOVA-Rewards im Bot, im Trader und im Pool-Finder (APR je Range statt DefiLlamas Wert über eine Tick-Spanne)",
+    "Rewards beim Rebalance und Compound auch über KyberSwap oder Velora getauscht, wenn das mindestens 1 % mehr bringt als der Pool des DEX",
+    "USDT auf Ethereum: Tauschen, Position anlegen und Vaults setzen eine alte Freigabe erst auf 0",
+    "Browser mit Wallet für supernova.xyz"
   ]
 }

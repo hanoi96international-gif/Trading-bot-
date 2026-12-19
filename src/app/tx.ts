@@ -1,13 +1,15 @@
 // Signs one transaction of the app's wallet, sends it and waits until it is mined. Used by the trades (swap, new
 // position), the bridge and the aggregator swaps. The caller holds the chain's send lock (engine.sendLock), so the
 // nonce cannot clash with the bot or a transfer.
-import { Transaction, type TransactionReceipt } from 'ethers';
+import { Contract, Interface, Transaction, type Provider, type TransactionReceipt } from 'ethers';
+import { ERC20_ABI } from '../abis.ts';
 import {
   BlockGasError,
   SPEED_UP_BIG_BLOCKS_MS,
   SPEED_UP_MS,
   fasterFees,
   fitGasLimit,
+  isNoAnswer,
   nextNonce,
   usesBigBlocks,
   waitForBlock,
@@ -15,6 +17,29 @@ import {
 import { sleep } from '../timers.ts';
 import type { PostRpcProvider } from './platform.ts';
 import { type WalletHome, shortError } from './wallet-home.ts';
+
+const erc20 = new Interface(ERC20_ABI);
+
+/**
+ * The approve calls (calldata to the token) that let `spender` take `amount` of the token: none if it may already,
+ * else one for the amount. A token like USDT on Ethereum refuses a new allowance while the old one is not 0: then the
+ * allowance is set to 0 first. No answer from the network is no refusal (thrown, asked again later).
+ */
+export async function approveCalls(provider: Provider, owner: string, token: string, spender: string, amount: bigint): Promise<string[]> {
+  if (amount === 0n) return [];
+  const current = (await new Contract(token, ERC20_ABI, provider).allowance(owner, spender)) as bigint;
+  if (current >= amount) return [];
+  const approve = (value: bigint) => erc20.encodeFunctionData('approve', [spender, value]);
+  if (current > 0n) {
+    try {
+      await provider.estimateGas({ from: owner, to: token, data: approve(amount) });
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      return [approve(0n), approve(amount)];
+    }
+  }
+  return [approve(amount)];
+}
 
 export interface TxRequest {
   to: string;

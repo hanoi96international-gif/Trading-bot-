@@ -1,13 +1,15 @@
 // The bot with Algebra Integral and its eternal farming on a local fork of the chain (no real money: anvil copies the
-// chain state, every transaction stays local): Blackhole CLMM on Avalanche (default), Thena Integral on BNB Chain or
-// KittenSwap on HyperEVM (no quoter on the chain there: the bot's quotes run the own quoter of src/swap-quoter.ts).
+// chain state, every transaction stays local): Blackhole CLMM on Avalanche (default), Thena Integral on BNB Chain,
+// KittenSwap on HyperEVM or Supernova on Ethereum (no quoter on the chain at the last two: the bot's quotes run the own
+// quoter of src/swap-quoter.ts). On Ethereum the bot may swap the NOVA over KyberSwap or Velora (their real APIs, the
+// route built for the chain of now).
 // Checks the addresses of dexes.ts and the deployers of dex-adapter.ts (the start command takes them from there), the
 // Integral calls (positions and mint with deployer, router and QuoterV2 with deployer) and the farming: a position in
 // a real farm pool enters the real farm (approveForFarming, enterFarming as the app does it), earns the reward token
 // while the fork's clock runs an hour, a large swap moves the price out of its range, the bot leaves the farm and
 // takes the rewards in one transaction, withdraws, swaps the rewards, mints a new position around the price and
 // brings it into the farm again.
-// Usage: npm run e2e:integral-fork (FORK_CHAIN=43114 Blackhole, 56 Thena, 999 KittenSwap; FORK_URL overrides the RPC)
+// Usage: npm run e2e:integral-fork (FORK_CHAIN=43114 Blackhole, 56 Thena, 999 KittenSwap, 1 Supernova; FORK_URL overrides the RPC)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -85,6 +87,16 @@ const SETUPS: Record<string, ForkSetup> = {
     whale: '200000',
     compoundHours: 12,
     nextIdSlot: 16,
+  },
+  '1': {
+    dex: 'supernova-cl',
+    rpc: 'https://ethereum-rpc.publicnode.com',
+    wrapped: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', // WETH
+    other: '0xdAC17F958D2ee523a2206206994597C13D831ec7', // USDT
+    key: 10,
+    deployer: '0x1C798614ef4C6A8F8a1aaB25785714933E59E963',
+    amount: '0.5',
+    whale: '2000',
   },
 };
 
@@ -330,6 +342,10 @@ function startBot(tokenId: bigint, testMode: 'ja' | 'nein', extra: Record<string
       POSITION_ID: tokenId.toString(),
       ZUSTAND_DATEI: stateFile,
       ENV_DATEI: join(WORK, 'keine.env'),
+      // the aggregators' APIs (the reward swap) through the sandbox's proxy, the fork directly
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => /^(https?_proxy|no_proxy|node_use_env_proxy|node_extra_ca_certs|ssl_cert_file)$/i.test(name)),
+      ),
       ...extra,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -371,6 +387,8 @@ assert.ok(!(await farming.isFarmed(id)), 'alte Position nicht mehr in der Farm')
 assert.match(run.output, new RegExp(`${symbol}-Rewards erhalten`), `${symbol} beim Verlassen der Farm erhalten`);
 assert.match(run.output, /aus der Farm/, 'Schritt „aus der Farm holen“');
 assert.match(run.output, /in die Farm/, 'Schritt „in die Farm bringen“');
+const swappedWith = /über (KyberSwap|Velora)/.exec(run.output)?.[1];
+console.log(`${symbol} getauscht ${swappedWith ? `über ${swappedWith}` : 'im Pool des DEX'}`);
 const rewardAfter = (await erc20(reward).balanceOf(bot.address)) as bigint;
 assert.equal(rewardAfter, rewardBefore, `${symbol} getauscht, nichts bleibt im Wallet`);
 assert.ok(!run.output.includes('Quoter nicht verfügbar'), 'Quotes mit dem QuoterV2 von Algebra Integral bzw. dem eigenen Quoter');

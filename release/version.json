@@ -1,12 +1,14 @@
 {
-  "versionCode": 66,
-  "versionName": "1.38.0",
-  "apk": "aero-bot-1.38.0.apk",
-  "size": 2767939,
-  "sha256": "257761cf8df58cc2ae9ec89295c8c3876c82f57f24a0f62e7bb10219e5e3e7e9",
+  "versionCode": 67,
+  "versionName": "1.39.0",
+  "apk": "aero-bot-1.39.0.apk",
+  "size": 2774331,
+  "sha256": "8033025f6b0b98a7c86859458e6bc9784d9e1ddf9361a4f26ce54731d0083049",
   "minSdk": 26,
   "notes": [
-    "Hybra auf HyperEVM: Rebalance, Compound, Erhöhen, Verringern und Abholen mit Staken im Gauge (HYBR, als rHYBR zu 80 % eingelöst), Position anlegen auch aus dem Pool-Finder mit APR je Range",
-    "Hybra im Reiter DEXe und im Browser der App (www.hybra.finance); gestakte Hybra-Positionen der Wallet werden gefunden"
+    "Supernova auf Ethereum: Farm mit NOVA-Rewards im Bot, im Trader und im Pool-Finder (APR je Range statt DefiLlamas Wert über eine Tick-Spanne)",
+    "Rewards beim Rebalance und Compound auch über KyberSwap oder Velora getauscht, wenn das mindestens 1 % mehr bringt als der Pool des DEX",
+    "USDT auf Ethereum: Tauschen, Position anlegen und Vaults setzen eine alte Freigabe erst auf 0",
+    "Browser mit Wallet für supernova.xyz"
   ]
 }

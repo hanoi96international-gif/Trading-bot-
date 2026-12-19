@@ -35,6 +35,16 @@ interface ForkChain {
 }
 
 const FORK_CHAINS: Record<string, ForkChain> = {
+  // Ethereum: Supernova (Algebra Integral, a deployer per tick spacing) with WETH/USDT CL10, its largest farm
+  // (December 2026); the app farms the new position for NOVA. Swaps take the app's own quoter (state override).
+  '1': {
+    rpc: 'https://ethereum-rpc.publicnode.com',
+    wrapped: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    stable: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+    stableSymbol: 'USDT',
+    swapIn: '0.5',
+    targets: [{ dex: 'supernova-cl', keys: [10] }],
+  },
   '8453': {
     rpc: 'https://base-rpc.publicnode.com',
     wrapped: '0x4200000000000000000000000000000000000006',
