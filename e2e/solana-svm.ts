@@ -112,6 +112,8 @@ function errorText(error: unknown): unknown {
 export class SvmChain {
   readonly svm: NativeSvm;
   private readonly statuses = new Map<string, { err: unknown }>();
+  /** Landed transactions with their accounts, oldest first (getSignaturesForAddress, getTransaction). */
+  private readonly history: { signature: string; keys: string[] }[] = [];
   private height = 1_000;
   /** Logs of the last transaction that ran (also failed ones). */
   lastLogs: string[] = [];
@@ -211,6 +213,7 @@ export class SvmChain {
       throw new Error(`Transaktion gescheitert: ${errorText(result.err())}\n${this.lastLogs.slice(-12).join('\n')}`);
     }
     this.statuses.set(signature, { err: null });
+    this.history.push({ signature, keys });
     if (this.lagReads > 0) {
       this.stale = before;
       this.staleLeft = this.lagReads;
@@ -321,9 +324,10 @@ export class SvmChain {
     return { err: null, logs: meta.logs(), unitsConsumed: Number(meta.computeUnitsConsumed()), accounts };
   }
 
-  private json(account: SvmAccount | undefined): object | null {
+  private json(account: SvmAccount | undefined, slice?: { offset: number; length: number }): object | null {
     if (!account) return null;
-    return { lamports: Number(account.lamports), owner: account.owner, executable: account.executable, rentEpoch: 0, data: [encodeBase64(account.data), 'base64'] };
+    const data = slice ? account.data.slice(slice.offset, slice.offset + slice.length) : account.data;
+    return { lamports: Number(account.lamports), owner: account.owner, executable: account.executable, rentEpoch: 0, data: [encodeBase64(data), 'base64'] };
   }
 
   /** JSON-RPC as a node answers it (the calls the app makes). */
@@ -340,7 +344,8 @@ export class SvmChain {
         this.readCall();
         return reply({ context: { slot: 1 }, value: this.json(this.read(params[0] as string)) });
       case 'getMultipleAccounts': {
-        const value = (params[0] as string[]).map((address) => this.json(this.read(address)));
+        const slice = (params[1] as { dataSlice?: { offset: number; length: number } } | undefined)?.dataSlice;
+        const value = (params[0] as string[]).map((address) => this.json(this.read(address), slice));
         this.readCall();
         return reply({ context: { slot: 1 }, value });
       }
@@ -373,6 +378,19 @@ export class SvmChain {
         } catch (failure) {
           return error(-32002, `Transaction simulation failed: ${(failure as Error).message.split('\n')[0]}`);
         }
+      }
+      case 'getSignaturesForAddress': {
+        const options = (params[1] ?? {}) as { limit?: number; before?: string; until?: string };
+        const newest = [...this.history].reverse().filter((entry) => entry.keys.includes(params[0] as string));
+        const from = options.before ? newest.findIndex((entry) => entry.signature === options.before) + 1 : 0;
+        const to = options.until ? newest.findIndex((entry) => entry.signature === options.until) : -1;
+        const list = newest.slice(from, to < 0 ? undefined : to).slice(0, options.limit ?? 1000);
+        return reply(list.map((entry) => ({ signature: entry.signature, slot: 1, err: null, memo: null, blockTime: null, confirmationStatus: 'confirmed' })));
+      }
+      case 'getTransaction': {
+        const entry = this.history.find((item) => item.signature === params[0]);
+        if (!entry) return reply(null);
+        return reply({ slot: 1, transaction: { signatures: [entry.signature], message: { accountKeys: entry.keys } }, meta: { err: null, loadedAddresses: { writable: [], readonly: [] } } });
       }
       case 'getSignatureStatuses':
         return reply({

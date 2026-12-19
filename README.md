@@ -1538,7 +1538,7 @@ Gebühren und Rewards.
   kostet es einmalig etwa 0,027 SOL (bleibt im Pool, kommt nicht zurück; bei Orca weniger). Der Bot liest die Miete
   an der Chain und rechnet sie beim Tausch und Einzahlen mit ein.
 - **Vorhandene Positionen:** Beim ersten Start mit einer Solana-Wallet sucht die App in ihr die Positionen von Orca
-  und Raydium (deren NFTs) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
+  und Raydium (deren NFTs) und ab 1.49.0 die von Meteora (siehe unten) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
   entfernte bleiben draußen). Später: **„Positionen der Solana-Wallet suchen“**, oder die Adresse der Position bzw.
   ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der Position) und **„Hinzufügen“**. In der Web-App
   liefert der Solana-Knoten die Token-Konten nicht; dort fragt die App ab 1.25.0 Jupiter nach den Token der Wallet.
@@ -1595,9 +1595,12 @@ deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
 - **Rebalance:** Der Bot zieht alles ab, holt Gebühren und Rewards, schließt das Konto der Position (die Miete kommt
   zurück), tauscht ins Verhältnis und öffnet ein neues Konto um den Preis. Die Position bekommt dabei eine neue
   Adresse; die App führt sie unter der neuen weiter. Compound, Abholen, Erhöhen, Verringern und Auflösen wie oben.
-- **Vorhandene Positionen:** Die Suche der Wallet findet Meteora-Positionen nicht (sie sind kein NFT, und der
-  Solana-Knoten der App beantwortet die Suche nach Konten eines Programms nicht). Hinzufügen über die **Adresse der
-  Position** (auf app.meteora.ag bei der Position) im Reiter DEXe → Meteora oder unter „Solana-Positionen“.
+- **Vorhandene Positionen (ab 1.49.0 auch über die Suche):** Meteora-Positionen sind kein NFT, und der Solana-Knoten
+  der App nennt die Konten eines Programms nicht. Die Suche der Wallet liest deshalb ihre Transaktionen (die letzten
+  1.000) einzeln und nimmt die Positionskonten von Meteora, die der Wallet gehören. Der Knoten gibt eine Transaktion
+  je Anfrage: Beim ersten Mal liest die App 150 je Suche (etwa eine halbe Minute) und macht beim nächsten Start
+  weiter; danach liest sie nur noch die neuen. Oder hinzufügen über die **Adresse der Position** (auf app.meteora.ag
+  bei der Position) im Reiter DEXe → Meteora oder unter „Solana-Positionen“.
 - **Geprüft vor dem Signieren:** wie oben, zusätzlich darf jede Transaktion das Programm von Meteora aufrufen. Das
   Abziehen kennt bei Meteora keine Mindestbeträge an der Chain; die App simuliert es vorher und zeigt, was
   herauskommt.
@@ -2390,7 +2393,10 @@ PDAs, Instruktionen), `clmm.ts` (`pendingEarnings`), `clmm-plan.ts` (Abholen, Ab
 (`SolanaPositions`: Lesen, Suchen, Knöpfe und der Bot als Ablauf withdraw → reward → swap → deposit; jeder Schritt im
 `job` gespeichert, die Transaktion vor dem Senden in `job.out`; `checkOwnSimulation`; ab 1.49.0 merkt `send` andere
 Token, die eine Transaktion laut Simulation bringt, in `out.gained`, und `rewardStep` tauscht sie ab
-`REWARD_SWAP_MIN_USD` über den `SolanaTrader`), `src/app/solana-positions-ui.ts`
+`REWARD_SWAP_MIN_USD` über den `SolanaTrader`; `discoverMeteora` findet Meteora-Positionen über
+`getSignaturesForAddress` der Wallet, `getTransaction` einzeln mit `maxSupportedTransactionVersion` 1 (auf Mainnet
+gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) und den Kopf der Konten
+(`getMultipleAccounts` mit `dataSlice`, `positionHead`); Stand im Speicher `solanaMeteoraSearch`), `src/app/solana-positions-ui.ts`
 (Karten, Dialoge), Speicher `solanaPositions`. Tests: `test/solana-positions.test.ts` (echte Konten eines Orca- und
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind

@@ -238,6 +238,16 @@ async function scenario(): Promise<void> {
   const foreign = startBot(stranger2);
   await assert.rejects(foreign.positions.add(found), /gehört nicht/);
   ok(`Meteora SOL/USDC: Position per Adresse gefunden und übernommen (Nur beobachten, ±${added.rangePercent} %), fremde Wallet abgelehnt`);
+
+  // the app on a new device: the search finds the open position from the wallet's transactions (the closed ones not)
+  const fresh = startBot(owner);
+  const discovered = await fresh.positions.discover();
+  assert.deepEqual(discovered, [{ dex: 'meteora', mint: otherAddress, pool: PAIR }], 'genau die offene Position');
+  await fresh.positions.add(discovered[0]!);
+  assert.deepEqual(await fresh.positions.discover(), [], 'schon in der App: nicht noch einmal');
+  // a stranger's wallet does not find it
+  assert.deepEqual(await startBot(stranger2).positions.discover(), []);
+  ok('Meteora SOL/USDC: Suche der Wallet findet die offene Position aus ihren Transaktionen, geschlossene nicht, eine fremde Wallet nichts');
 }
 
 await scenario();

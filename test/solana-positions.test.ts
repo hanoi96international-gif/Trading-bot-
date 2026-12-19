@@ -19,6 +19,7 @@ import {
   SOLANA_POSITIONS_KEY,
   SolanaPositionError,
   SolanaPositions,
+  METEORA_SEARCH_KEY,
   checkOwnSimulation,
   loadSlots,
   mintInfoOf,
@@ -646,4 +647,73 @@ test('Mints: der Faktor der angezeigten Menge (Scaled UI Amount) aus dem echten 
   // the classic token program and Token-2022 without the extension: no factor
   assert.equal(mintUiMultiplier(TOKEN_PROGRAM, data, now), undefined);
   assert.equal(mintUiMultiplier(TOKEN_2022_PROGRAM, data.slice(0, 166), now), undefined);
+});
+
+test('Suche nach Meteora-Positionen: über die Transaktionen der Wallet, merkt sich den Stand, überspringt unlesbare, hält an einer Grenze an', async () => {
+  const owner = newSolanaKeypair().address;
+  const stranger = newSolanaKeypair().address;
+  const pair = newSolanaKeypair().address;
+  const mine = newSolanaKeypair().address;
+  const theirs = newSolanaKeypair().address;
+  const other = newSolanaKeypair().address;
+  const head = (who: string) => {
+    const data = new Uint8Array(72);
+    data.set([117, 176, 212, 199, 245, 180, 133, 182], 0);
+    data.set(decodeBase58(pair), 8);
+    data.set(decodeBase58(who), 40);
+    return { lamports: 1n, owner: 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo', data, executable: false };
+  };
+  // the wallet's transactions, newest first; tx-2 is in a format the node will not give, tx-4 hits a limit once
+  let history = ['tx-3', 'tx-2', 'tx-1'];
+  let limited = false;
+  const reads: string[] = [];
+  const rpc = {
+    signatures: async (_address: string, options: { until?: string }) => {
+      const to = options.until ? history.indexOf(options.until) : -1;
+      return history.slice(0, to < 0 ? undefined : to).map((signature) => ({ signature, slot: 1 }));
+    },
+    transactionAccounts: async (signature: string) => {
+      reads.push(signature);
+      if (signature === 'tx-2') throw new Error('solana-rpc.publicnode.com: Transaction version (2) is not supported by the requesting client');
+      if (signature === 'tx-4' && !limited) {
+        limited = true;
+        throw new Error('solana-rpc.publicnode.com antwortet mit HTTP 429');
+      }
+      if (signature === 'tx-1') return [owner, mine, theirs, 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo', 'SysvarRent111111111111111111111111111111111'];
+      if (signature === 'tx-4') return [owner, other, 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo'];
+      return [owner, newSolanaKeypair().address];
+    },
+    accountHeads: async (addresses: string[]) => addresses.map((address) => (address === mine || address === other ? head(owner) : address === theirs ? head(stranger) : undefined)),
+  };
+  const storage = memoryStorage();
+  const positions = new SolanaPositions({ storage, requester: undefined, log: () => undefined, changed: () => undefined, now: () => 1 });
+  positions.attach({ address: owner, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map() } } as never, undefined as never);
+
+  assert.deepEqual(await positions.discover(), [{ dex: 'meteora', mint: mine, pool: pair }], 'nur die eigene Position');
+  assert.deepEqual(reads, ['tx-3', 'tx-2', 'tx-1'], 'jede Transaktion einmal, die unlesbare übersprungen');
+  const state = JSON.parse(storage.map.get(METEORA_SEARCH_KEY)!);
+  assert.equal(state.newest, 'tx-3');
+  assert.deepEqual(state.pending, []);
+
+  // later: the found one is looked at again (it was not added), new transactions only; a limit stops for now
+  history = ['tx-5', 'tx-4', ...history];
+  reads.length = 0;
+  assert.deepEqual(await positions.discover(), [{ dex: 'meteora', mint: mine, pool: pair }], 'gemerkte Position wieder dabei');
+  assert.deepEqual(reads, ['tx-5', 'tx-4'], 'nur die neuen, an der Grenze angehalten');
+  assert.deepEqual(JSON.parse(storage.map.get(METEORA_SEARCH_KEY)!).pending, ['tx-4'], 'tx-4 wartet auf die nächste Suche');
+  reads.length = 0;
+  const third = await positions.discover();
+  assert.deepEqual(reads, ['tx-4']);
+  assert.deepEqual(
+    third.map((entry) => entry.mint).sort(),
+    [mine, other].sort(),
+    'beide Positionen der Wallet',
+  );
+  // another wallet starts from the beginning and finds only its own (in the same transaction)
+  positions.attach({ address: stranger, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map() } } as never, undefined as never);
+  assert.deepEqual(
+    (await positions.discover()).map((entry) => entry.mint),
+    [theirs],
+    'eine andere Wallet findet nur ihre eigene',
+  );
 });

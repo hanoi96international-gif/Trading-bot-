@@ -182,6 +182,21 @@ export class SolanaRpc {
     });
   }
 
+  /** The first `length` bytes of each account (`dataSlice`): enough to tell what an account is without its data. */
+  async accountHeads(addresses: string[], length: number): Promise<(RawAccount | undefined)[]> {
+    const chunks: string[][] = [];
+    for (let i = 0; i < addresses.length; i += ACCOUNTS_PER_CALL) chunks.push(addresses.slice(i, i + ACCOUNTS_PER_CALL));
+    const results = await Promise.all(
+      chunks.map((chunk) =>
+        this.call<{ value: (RpcAccountJson | null)[] }>('getMultipleAccounts', [chunk, { encoding: 'base64', commitment: 'confirmed', dataSlice: { offset: 0, length } }]),
+      ),
+    );
+    return results.flatMap((result, i) => {
+      if (!Array.isArray(result.value) || result.value.length !== chunks[i].length) throw new SolanaRpcError('Unerwartete Antwort (Konten).', 0);
+      return result.value.map(rawAccount);
+    });
+  }
+
   /** Program (Token or Token-2022), decimals and the factor of shown amounts (`mintUiMultiplier`) of a mint. */
   async mintInfo(mint: string): Promise<{ program: string; decimals: number; uiMultiplier?: number } | undefined> {
     const [account] = await this.accounts([mint]);
@@ -213,6 +228,35 @@ export class SolanaRpc {
       encodeBase64(signed),
       { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 0 },
     ]);
+  }
+
+  /**
+   * Signatures of transactions that touched `address`, newest first (at most `limit`, 1…1000): older than `before`,
+   * newer than `until`. Failed ones are left out.
+   */
+  async signatures(address: string, options: { limit?: number; before?: string; until?: string } = {}): Promise<{ signature: string; slot: number }[]> {
+    const config: Record<string, unknown> = { limit: Math.min(1000, Math.max(1, options.limit ?? 1000)), commitment: 'confirmed' };
+    if (options.before) config.before = options.before;
+    if (options.until) config.until = options.until;
+    const result = await this.call<{ signature: string; slot: number; err: unknown }[]>('getSignaturesForAddress', [address, config]);
+    if (!Array.isArray(result)) throw new SolanaRpcError('Unerwartete Antwort (Signaturen).', 0);
+    return result.filter((entry) => entry && typeof entry.signature === 'string' && !entry.err).map((entry) => ({ signature: entry.signature, slot: entry.slot }));
+  }
+
+  /**
+   * The accounts a landed transaction names (its own and those from lookup tables), or undefined if the node does not
+   * have it (too old, or not landed). Asks for transaction versions up to 1 (since 2026 on mainnet; with 0 the node
+   * refuses those); the answer has the same shape for all.
+   */
+  async transactionAccounts(signature: string): Promise<string[] | undefined> {
+    const result = await this.call<{
+      transaction?: { message?: { accountKeys?: unknown[] } };
+      meta?: { err?: unknown; loadedAddresses?: { writable?: string[]; readonly?: string[] } } | null;
+    } | null>('getTransaction', [signature, { encoding: 'json', maxSupportedTransactionVersion: 1, commitment: 'confirmed' }]);
+    if (!result) return undefined;
+    const keys = (result.transaction?.message?.accountKeys ?? []).map((key) => (typeof key === 'string' ? key : (key as { pubkey?: string })?.pubkey)).filter((key): key is string => typeof key === 'string');
+    const loaded = result.meta?.loadedAddresses;
+    return [...keys, ...(loaded?.writable ?? []), ...(loaded?.readonly ?? [])];
   }
 
   async status(signature: string): Promise<{ confirmed: boolean; err: unknown } | undefined> {

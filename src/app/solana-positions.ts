@@ -20,7 +20,9 @@ import {
   percentOfBins,
   parseDlmmBinArray,
   parseDlmmPair,
+  POSITION_HEAD_BYTES,
   parseDlmmPosition,
+  positionHead,
   positionHoldings,
   supportsLimitOrders,
 } from '../solana/meteora-dlmm.ts';
@@ -65,7 +67,7 @@ import {
   mintUiMultiplier,
   parseTokenAccount,
 } from '../solana/programs.ts';
-import { type RawAccount, type SolanaRpc, SolanaSendError, sendAndConfirm } from '../solana/rpc.ts';
+import { type RawAccount, type SolanaRpc, SolanaRpcError, SolanaSendError, sendAndConfirm } from '../solana/rpc.ts';
 import {
   type Instruction,
   MAX_TRANSACTION_BYTES,
@@ -107,6 +109,23 @@ export const SOLANA_POSITIONS_KEY = 'solanaPositions';
 /** Position NFTs (mints) removed from the app by hand: the search for the wallet's positions leaves them out. */
 export const SOLANA_REMOVED_KEY = 'solanaRemoved';
 const MAX_REMOVED = 300;
+/** Where the search for Meteora positions stands: the wallet, its newest transaction seen, those still to read. */
+export const METEORA_SEARCH_KEY = 'solanaMeteoraSearch';
+/** Transactions of the wallet one search reads (the node gives one per request); the next search goes on. */
+export const METEORA_SEARCH_PER_RUN = 150;
+/** At most this many of the wallet's transactions wait to be read (the oldest beyond fall out). */
+const METEORA_SEARCH_MAX_PENDING = 3000;
+const METEORA_SEARCH_GAP_MS = 100;
+/** Errors after which the search stops for now and goes on next time (a limit of the node, no answer). */
+const SEARCH_LATER = /HTTP (?:0|429|5\d\d)|rate limit|too many|personal token|request blocked|access forbidden|timeout|zeit|abgebrochen|erreichbar|unlesbar|ohne Ergebnis|fetch|network|netz/i;
+
+interface MeteoraSearchState {
+  address: string;
+  newest?: string;
+  pending: string[];
+  /** Positions found that are not in the app yet: looked at again each time (until they are in, closed or gone). */
+  found?: string[];
+}
 export const DEX_NAMES: Record<SolanaDex, string> = { orca: 'Orca', raydium: 'Raydium', meteora: 'Meteora' };
 
 /** Orca and Raydium (concentrated liquidity with an NFT) and Meteora DLMM (bins, the position is an account). */
@@ -548,6 +567,7 @@ export class SolanaPositions {
     this.errors.clear();
     this.hooks.storage.remove(SOLANA_POSITIONS_KEY);
     this.hooks.storage.remove(SOLANA_REMOVED_KEY);
+    this.hooks.storage.remove(METEORA_SEARCH_KEY);
     this.bump();
   }
 
@@ -942,21 +962,25 @@ export class SolanaPositions {
 
   /**
    * Positions of the wallet that are not in the app: NFTs in its token accounts whose position account exists on
-   * Orca or Raydium. Needs a node that lists the token accounts (Jupiter's list leaves NFTs out).
+   * Orca or Raydium (needs a node that lists the token accounts; Jupiter's list leaves NFTs out), and Meteora
+   * positions from the wallet's transactions (`discoverMeteora`). Fails only if neither part could be read.
    */
   async discover(): Promise<FoundSolanaPosition[]> {
-    const { wallet, rpc } = this.need();
-    let holdings: Awaited<ReturnType<SolanaRpc['tokenHoldings']>>;
-    try {
-      // the node, else Jupiter's list of the wallet's token accounts (the web app has no node that lists them)
-      holdings = await wallet.tokenAccounts();
-    } catch {
-      throw new SolanaPositionError(
-        'Weder ein Solana-Knoten noch Jupiter liefern gerade die Token-Konten der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so bzw. raydium.io unter der Position) oder such später noch einmal.',
-      );
-    }
     // positions in the app and those removed by hand
     const known = new Set([...this.slots.map((slot) => slot.mint), ...this.removedMints]);
+    const [nfts, meteora] = await Promise.allSettled([this.discoverNfts(known), this.discoverMeteora(known)]);
+    if (nfts.status === 'rejected' && meteora.status === 'rejected') {
+      throw new SolanaPositionError(
+        'Weder ein Solana-Knoten noch Jupiter liefern gerade die Token-Konten oder Transaktionen der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so, raydium.io bzw. app.meteora.ag unter der Position) oder such später noch einmal.',
+      );
+    }
+    return [...(nfts.status === 'fulfilled' ? nfts.value : []), ...(meteora.status === 'fulfilled' ? meteora.value : [])];
+  }
+
+  private async discoverNfts(known: Set<string>): Promise<FoundSolanaPosition[]> {
+    const { wallet, rpc } = this.need();
+    // the node, else Jupiter's list of the wallet's token accounts (the web app has no node that lists them)
+    const holdings = await wallet.tokenAccounts();
     const nfts = holdings.filter((holding) => holding.amount === 1n && holding.decimals === 0 && !known.has(holding.mint));
     if (!nfts.length) return [];
     const addresses = nfts.flatMap((nft) => [orcaPositionAddress(nft.mint), raydiumPositionAddress(nft.mint)]);
@@ -971,6 +995,72 @@ export class SolanaPositions {
         found.push({ dex: 'raydium', mint: nft.mint, pool: parseRaydiumPosition(addresses[2 * i + 1]!, raydium.data).pool, nftAccount: nft.account });
       }
     });
+    return found;
+  }
+
+  /**
+   * Meteora positions of the wallet. They are plain accounts (no NFT), and the public node does not list a program's
+   * accounts: the search reads the wallet's transactions one by one (the node gives one per request), takes the
+   * accounts of those that called Meteora and keeps the ones whose head says "position of this wallet". Where it
+   * stands is saved: the next search reads only what is new, and goes on with what is left (`METEORA_SEARCH_PER_RUN`
+   * at a time).
+   */
+  private async discoverMeteora(known: Set<string>): Promise<FoundSolanaPosition[]> {
+    const { wallet, rpc } = this.need();
+    const owner = wallet.address;
+    let state: MeteoraSearchState = { address: owner, pending: [] };
+    try {
+      const saved = JSON.parse(this.hooks.storage.get(METEORA_SEARCH_KEY) ?? 'null') as MeteoraSearchState | null;
+      if (saved && saved.address === owner && Array.isArray(saved.pending)) {
+        const strings = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : []);
+        state = { address: owner, newest: typeof saved.newest === 'string' ? saved.newest : undefined, pending: strings(saved.pending), found: strings(saved.found) };
+      }
+    } catch {
+      // unreadable: from the start
+    }
+    const keep = () => this.hooks.storage.set(METEORA_SEARCH_KEY, JSON.stringify(state));
+    const fresh = await rpc.signatures(owner, { until: state.newest, limit: 1000 });
+    if (fresh.length) {
+      state.newest = fresh[0]!.signature;
+      const pending = new Set(state.pending);
+      state.pending = [...fresh.map((entry) => entry.signature).filter((signature) => !pending.has(signature)), ...state.pending].slice(0, METEORA_SEARCH_MAX_PENDING);
+      keep();
+    }
+    const skip = new Set([owner, METEORA_DLMM_PROGRAM, SYSTEM_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM, ...known]);
+    const candidates = new Set<string>((state.found ?? []).filter((address) => !known.has(address)));
+    for (let read = 0; state.pending.length && read < METEORA_SEARCH_PER_RUN; read++) {
+      let keys: string[] | undefined;
+      try {
+        keys = await rpc.transactionAccounts(state.pending[0]!);
+      } catch (error) {
+        // a limit of the node or no answer: the rest waits for the next search
+        if (!(error instanceof SolanaRpcError) && SEARCH_LATER.test(String((error as Error)?.message))) {
+          if (!read && !candidates.size) throw error;
+          break;
+        }
+        // anything else about this one transaction (a format the node will not give): it is skipped
+      }
+      state.pending.shift();
+      if (keys?.includes(METEORA_DLMM_PROGRAM)) for (const key of keys) if (!skip.has(key) && !key.startsWith('Sysvar')) candidates.add(key);
+      if (read % 20 === 19) keep();
+      if (state.pending.length) await sleep(METEORA_SEARCH_GAP_MS);
+    }
+    keep();
+    if (!candidates.size) {
+      state.found = undefined;
+      keep();
+      return [];
+    }
+    const addresses = [...candidates];
+    const heads = await rpc.accountHeads(addresses, POSITION_HEAD_BYTES);
+    const found: FoundSolanaPosition[] = [];
+    heads.forEach((account, i) => {
+      if (account?.owner !== METEORA_DLMM_PROGRAM) return;
+      const head = positionHead(account.data);
+      if (head?.owner === owner) found.push({ dex: 'meteora', mint: addresses[i]!, pool: head.pair });
+    });
+    state.found = found.length ? found.map((entry) => entry.mint).slice(0, 50) : undefined;
+    keep();
     return found;
   }
 

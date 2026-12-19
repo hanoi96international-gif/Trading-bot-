@@ -242,6 +242,16 @@ export function parseDlmmPosition(address: string, data: Uint8Array): DlmmPositi
   return { address, pair: l.key(8), owner: l.key(40), lowerBinId, upperBinId, bins, feeOwner: l.key(8001), lockReleasePoint: l.u64(7992) };
 }
 
+/** Bytes at the start of a position account that tell it is one and whose it is (discriminator, pair, owner). */
+export const POSITION_HEAD_BYTES = 72;
+
+/** From the head of an account (see `POSITION_HEAD_BYTES`): the pair and owner if it is a Meteora position. */
+export function positionHead(data: Uint8Array): { pair: string; owner: string } | undefined {
+  if (data.length < POSITION_HEAD_BYTES) return undefined;
+  const l = new Layout(data);
+  return l.is(ACCOUNT.position) ? { pair: l.key(8), owner: l.key(40) } : undefined;
+}
+
 /** Price of a bin as raw Y per raw X: (1 + step/10000)^id. */
 export function binPrice(binId: number, binStep: number): number {
   return Math.pow(1 + binStep / 10_000, binId);
