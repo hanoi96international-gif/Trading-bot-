@@ -1438,8 +1438,8 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 17, 'fünfzehn DEX-Seiten (mit Fluxion, Project X, HyperSwap und Fables), DefiLlama und LlamaSwap');
-  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'LlamaSwap']) {
+  assert.equal(await sites.locator('button.browser-site').count(), 18, 'sechzehn DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables und Nest), DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
   await shot('5a-browser');
@@ -1456,14 +1456,14 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 18, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Orca und Raydium)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 19, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, Orca und Raydium)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 // every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
 // over the network and stayed grey when that failed)
 {
   const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
-  assert.equal(logos.length, 18, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.equal(logos.length, 19, `ein Logo je Kachel (${JSON.stringify(logos)})`);
   assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
 }
 await shot('22-dexe');
@@ -2554,6 +2554,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
     assert.ok((await text()).includes(part), `Fables-Karte nennt „${part}“`);
   }
   await shot('23d-dexe-fables');
+  // Nest (1.36.0): Algebra Integral pools on HyperEVM, NEST for the wallet while in range, counted by Nest's server
+  await page.locator('.dex-picker').getByRole('button', { name: 'Nest', exact: true }).click();
+  await until('Nest', async () => (await text()).includes('app.usenest.xyz'), 10);
+  for (const part of ['NEST-Rewards ohne Staken', 'Gebühren an die Voter', 'HyperEVM', 'für die ganze Wallet', 'Server von Nest']) {
+    assert.ok((await text()).includes(part), `Nest-Karte nennt „${part}“`);
+  }
+  await shot('23e-dexe-nest');
   // Algebra DEXes (one pool per pair, dynamic fee)
   await page.locator('.dex-picker').getByRole('button', { name: 'Camelot V3' }).click();
   await until('Camelot', async () => (await text()).includes('app.camelot.exchange') && (await text()).includes('Algebra'), 10);

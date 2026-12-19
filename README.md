@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0) und **Ramses V3** (ab 1.21.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0), **Ramses V3** (ab 1.21.0), **Fables** (ab 1.34.0) und **Nest** auf HyperEVM (ab 1.36.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -19,7 +19,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), up. und Ramses V3 (Robinhood Chain) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up. oder Ramses V3 über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), up., Ramses V3 und Fables (Robinhood Chain), Project X, HyperSwap V3, Ramses V3 und Nest (HyperEVM) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up., Ramses V3, Fables oder Nest über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
@@ -709,9 +709,9 @@ Edelmetalle, Rohstoffe, Krypto-Körbe und ETFs.
 **Neu in 1.24.0 (Mantle):** Die Chain **Mantle** mit **Fluxion** (app.fluxion.network, eine Kopie von Uniswap V3 mit
 den Stufen 0,05 %, 0,3 % und 1 %). Dort liegen wQQQx/USDC und wSPYx/USDC mit je etwa 105 Tsd. $; die APR war am
 17.12.2026 klein (0,3 bis 0,7 %). Der Bot kann dort Positionen anlegen und rebalancen, der Browser der App hat die
-Wallet für app.fluxion.network. **Nest CL auf HyperEVM** (wSPYx/USDC 84 Tsd. $) ist bewusst nicht dabei: Nest gibt
-alle Gebühren an die Voter, eine Position verdient nur NEST über Nests eigenes Reward-System, dessen Verträge nicht
-dokumentiert sind. Eine Position des Bots verdiente dort nichts. Ab 1.25.0 kennt die App HyperEVM mit Project X,
+Wallet für app.fluxion.network. **Nest CL auf HyperEVM** war damals nicht dabei (Nest gibt alle Gebühren an die
+Voter, die NEST kamen über ein nicht dokumentiertes Reward-System); seit 1.36.0 kann der Bot es (siehe „Nest auf
+HyperEVM“). Ab 1.25.0 kennt die App HyperEVM mit Project X,
 HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
 
 **Neu in 1.23.0 (X Layer, Ink, Solana):**
@@ -1124,6 +1124,38 @@ Nummer der Range, suchen (Android) oder aus dem Pool-Finder („Im Bot anlegen�
 Registry und dem Stream (`npm run e2e:fables-fork`, siehe „Für Entwickler“); an einer echten Position und mit echtem
 Geld noch nicht.
 
+### Nest auf HyperEVM (Reiter „DEXe“, ab 1.36.0)
+
+**Nest** (app.usenest.xyz) ist ein ve(3,3)-DEX auf **HyperEVM** aus Pools von **Algebra Integral**: ein Pool je Paar,
+die Gebühr setzt ein Plugin bei jedem Tausch neu. Am 19.12.2026 hatte Nest bei DefiLlama 36 Pools (Projekt „nest-cl“),
+z. B. WHYPE/USDC mit gut 40 % APR in NEST. Der Bot kann Rebalance, Compound, Nachlegen, Erhöhen, Verringern, Abholen,
+„Position anlegen“ (auch aus dem Pool-Finder) und Tauschen. Die Unterschiede:
+
+- **Kein Staken:** Die Position (ein NFT) bleibt in deinem Wallet und verdient **NEST**, solange der Preis in ihrer
+  Range liegt. In den Pools mit NEST gehen die **Handelsgebühren ganz an die Voter** (Anteil der Community 100 %):
+  Gebühren sammelt der Bot dort keine ein. Die Karte nennt beim Anlegen, ob der Pool seine Gebühren abgibt.
+- **NEST zählt der Server von Nest**, nicht ein Vertrag an der Chain, und zwar für die **ganze Wallet** (alle
+  Nest-Positionen zusammen). Die App fragt den Server (`app.usenest.xyz`, nur mit der Adresse der Wallet) nach dem
+  Stand und einer Unterschrift und holt die NEST damit am Vertrag von Nest ab (`GaugeRewarder`, die Unterschrift gilt
+  eine Stunde). Der Bot holt sie bei jedem Rebalance und Compound ab, tauscht sie in die Token des Pools und zahlt sie
+  mit ein. Eine Abholung gilt für alle Nest-Positionen der Wallet: Hast du mehrere, landet beim Compound alles in der
+  einen Position. „Abholen“ an der Karte holt die NEST ins Wallet (getauscht, wenn du „Auszahlen als“ wählst).
+- **Meldungen an Nest:** Wie die Seite von Nest meldet die App nach dem Anlegen, Erhöhen, Verringern und Abholen den
+  Hash der Transaktion an den Server von Nest (sonst zählt er die neue Range eventuell später). Antwortet der Server
+  nicht, läuft der Bot weiter; die NEST bleiben dann auf app.usenest.xyz abholbar.
+- **Karte:** „x NEST (ganze Wallet) · Stand hh:mm“ (der Stand des Servers). „APR live“ kommt aus dem Pool-Finder
+  (DefiLlama, Durchschnitt des Pools), solange der Preis in der Range ist. In den Summen der Übersicht zählen die NEST
+  der Wallet einmal.
+- **Pool-Finder:** Die Pools kommen von DefiLlama mit „APR je Range“ (die NEST des Pools geteilt durch die Liquidität
+  am Preis, je enger die Range, desto mehr, solange der Preis drin bleibt).
+
+Oben im Reiter „DEXe“ Nest wählen: anlegen auf app.usenest.xyz im Browser der App (mit der Wallet), hinzufügen per
+Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=nest-cl`. Geprüft auf einer Kopie von
+HyperEVM mit den echten Verträgen und Pools von Nest (`npm run e2e:nest-fork`, „Position anlegen“ mit
+`FORK_CHAIN=999 FORK_DEXES=nest-cl npm run fork:anlegen`); die Abholung dort mit einer eigenen Unterschrift (der
+Schlüssel von Nest ist auf der Kopie ersetzt). Mit dem echten Server nur gelesen; an einer echten Position und mit
+echtem Geld noch nicht.
+
 ### Weitere Chains (ab 1.8.0)
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
@@ -1147,12 +1179,12 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Ink | Aero, Uniswap V3 und V4 (neu in 1.23.0) |
 | X Layer (neu in 1.23.0, Gas in OKB) | Uniswap V3 und V4 |
 | Mantle (neu in 1.24.0, Gas in MNT) | Fluxion |
-| HyperEVM (neu in 1.25.0, Gas in HYPE) | Project X, HyperSwap V3, Ramses V3 (mit RAM-Rewards an der Position) |
+| HyperEVM (neu in 1.25.0, Gas in HYPE) | Project X, HyperSwap V3, Ramses V3 (mit RAM-Rewards an der Position), Nest (neu in 1.36.0, NEST für die Wallet) |
 | Arc | Aero |
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
 BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
-Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3), ohne
+Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3, seit 1.36.0 auch Nest), ohne
 echtes Geld. Project X und HyperSwap haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
 Quoter (siehe Ramses V3 auf der Robinhood Chain).
 
@@ -1923,7 +1955,7 @@ Rebalance offen ist.
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | je Chain wie in der App | bei höherer Base-Fee wartet der Bot (`0` = egal). Ohne Eintrag ab 1.11.0 die Grenze der App für die Chain: 1 gwei auf Base und den anderen Aero-Chains, 5 auf Ethereum, 3 auf BNB Chain, 25 auf Avalanche, 500 auf Polygon (vorher überall 1) |
 | `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung; bei PancakeSwap auf BNB Chain ab 1.31.0: in die CAKE-Farm) |
-| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm`, `thena-integral` oder `fables`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain; Fables: Robinhood Chain). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden), bei `fables` die Nummer der Range (dezimal oder `0x…`) |
+| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm`, `thena-integral`, `fables` oder `nest-cl`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain; Fables: Robinhood Chain; Nest: HyperEVM). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden), bei `fables` die Nummer der Range (dezimal oder `0x…`) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |
@@ -2217,6 +2249,19 @@ einem dritten, kleinen Kurs (`impliedFeePips`). Pool-Finder: DefiLlama-Projekt `
 `fablesGauge` (`GaugeAprs.flatApr`: jede Breite dieselbe APR). Nicht eingebaut: Pools mit nativem ETH (der Hook will
 ETH, der Bot rechnet mit WETH) und der Endpunkt der gemessenen APR (`fablesAprUrl`, `/api/staked-apr`).
 
+Nest (ab 1.36.0, DEX `nest-cl`, `NEST_CL_ADAPTER` in `src/dex-adapter.ts`, `src/nest.ts`): Pools von Algebra Integral
+(`globalState` mit sechs Feldern, `fee()` des Plugins), aber Position-Manager, Router und QuoterV2 von Algebra 1.x
+(ohne Deployer; der Quoter nimmt `(tokenIn, tokenOut, amountIn, limitSqrtPrice)` und nennt den Preis danach), ein Pool
+je Paar (`poolByPair`). `DexInfo.walletRewards`: Die NEST gehören der Wallet, nicht der Position. `NestRewards` fragt
+`/api/blaze/claim/claim-data?publicAddress=` (CORS `*`, 2 min gemerkt; HTTP 400 heißt „nichts abzuholen“) und zieht
+`claimed(user)` am `GaugeRewarder` (`0xfF01…22eA`) ab. Die Antwort ist ein laufender Gesamtbetrag mit einer
+EIP-712-Unterschrift (Domain „GaugeRewarder“, Version 1, `Claim(address user,uint256 totalAmount,uint256 deadline)`,
+eine Stunde gültig); ohne `identifier` geht sie an `claim(uint256,uint256,bytes)` (die Form mit `bytes32` lehnt der
+Vertrag mit einer Null dann ab). Der Rebalancer holt die NEST im ersten Schritt (`claimNest`, bei Rebalance, Compound,
+Auflösen und Abholen; scheitert es, geht der Ablauf ohne weiter) und tauscht sie wie andere Rewards (`swapReward`).
+Nach Mint, Erhöhen, Verringern und Abholen meldet er den Hash an `/api/listener/api/transaction-notification/`
+(`notifyNest`, wie die Seite von Nest; ohne Fehler bei keiner Antwort). Der Trader meldet eine neue Position ebenso.
+
 Uniswap V4 (`src/uniswap-v4.ts`) ist anders gebaut: ein PoolManager für alle Pools (Pool = Schlüssel aus Token,
 Gebühr, Tick-Spacing und Hook, die Id ist dessen Hash), Positionen im PositionManager, der `modifyLiquidities` mit
 einer Liste von Aktionen nimmt (DECREASE, MINT, INCREASE, SETTLE, TAKE, CLOSE_CURRENCY, WRAP, UNWRAP, SWEEP), Lesen
@@ -2371,6 +2416,14 @@ großer Tausch aus der Range, Rebalance über das Startkommando mit Tausch, Nach
 (2) USDG/GLD mit einem Hook des ersten Baus: ungestakt, Compound der Gebühren (`claimFees`, dann Einzahlen in dieselbe
 Range), Rebalance mit Staken, dann im Prozess Abholen, Verringern um 50 % und Erhöhen um 100 USDG; (3) FABLES-Claim
 einer echten Wallet aus der Beweis-Datei, Betrag wie von der App gerechnet.
+
+**Test von Nest** (`npm run e2e:nest-fork`, ab 1.36.0): Fork von HyperEVM (Port 8561, `FORK_URL` ändert das RPC)
+mit den echten Verträgen und Pools von Nest. Der Test ersetzt den Unterzeichner des `GaugeRewarder` (Speicherplatz
+0x100) durch einen eigenen Schlüssel und spielt den Server von Nest nach (Unterschriften wie der echte, Meldungen
+gezählt). Eine Position im Pool WHYPE/USDC, ein großer Verkauf aus der Range, dann ein Rebalance mit 1.000 NEST
+(abgeholt, getauscht, neu angelegt; Meldungen für Abholen, Abziehen und Anlegen), die Karte mit den offenen NEST, ein
+Compound mit 500 NEST und „Abholen“ von 200 NEST ins Wallet. „Position anlegen“ prüft `FORK_CHAIN=999
+FORK_DEXES=nest-cl npm run fork:anlegen` (300 USDC ±5 %, Meldung an den Server).
 
 **Test gegen SushiSwap V3** (`npm run e2e:sushi`): dieselben Szenarien mit `DEX=sushi-v3`, mit den Uniswap-Verträgen
 und dem ersten V3-SwapRouter aus `@uniswap/v3-periphery` (wie SushiSwap ihn auf den echten Chains nutzt).

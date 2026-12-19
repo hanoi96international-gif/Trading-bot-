@@ -4,7 +4,7 @@
 // and mint carries a minimum the chain enforces, approvals are for the amount needed only.
 import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
-import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters } from '../algebra-farming.ts';
+import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
@@ -836,7 +836,12 @@ export class Trader {
               .then((earning) => (earning ? found.v4Key!.hooks : ZeroAddress))
               .catch(() => ZeroAddress)
           : ZeroAddress;
-    const { farm, feesToVoters } = farmingDex(dex) ? await this.farmOf(chainId, dex, found.pool) : { farm: undefined, feesToVoters: undefined };
+    const { farm, feesToVoters } = farmingDex(dex)
+      ? await this.farmOf(chainId, dex, found.pool)
+      : dexInfo(dex).walletRewards
+        ? // Nest: pools with NEST emissions give all swap fees to the voters (community fee 100 %)
+          { farm: undefined, feesToVoters: await poolFeesToVoters(found.pool, provider).catch(() => undefined) }
+        : { farm: undefined, feesToVoters: undefined };
     const sqrtPriceX96 = found.sqrtPriceX96;
     const sqrtP = sqrtPriceX96ToNumber(sqrtPriceX96);
     const [usd0, usd1] = await Promise.all([this.usd(chainId, token0.address), this.usd(chainId, token1.address)]);
@@ -914,7 +919,7 @@ export class Trader {
     }
     const [farm, toVoters] = await Promise.all([
       entry.farming.then((farming) => farming && farming.activeFarm(pool).then((found) => found && { farming, found })).catch(() => undefined),
-      feesToVoters(pool, provider).catch(() => undefined),
+      poolFeesToVoters(pool, provider).catch(() => undefined),
     ]);
     return {
       farm: farm?.found && {
@@ -1736,6 +1741,11 @@ function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): str
   if (info.dex === 'fables') {
     if (stake) return 'Danach staken: verdient FABLES statt Handelsgebühren (die Anteile bleiben in deinem Wallet, abziehen geht jederzeit)';
     return info.gauge ? 'Nicht staken: verdient Handelsgebühren' : 'Der Markt verdient gerade keine FABLES (keine Stimmen): verdient Handelsgebühren';
+  }
+  if (dexInfo(info.dex).walletRewards) {
+    // Nest: NEST for the wallet while in range, counted by Nest's server
+    const fees = info.feesToVoters ? 'die Handelsgebühren dieses Pools gehen an die Voter' : 'dazu Handelsgebühren';
+    return `Verdient ${positionReward ?? 'Rewards'} für deine Wallet, solange der Preis in der Range ist (ohne Staken; ${fees}). Der Bot holt sie beim Rebalance und Compound ab`;
   }
   if (positionReward && !info.gauge && !info.farm) return `Verdient Handelsgebühren und ${positionReward}-Rewards (ohne Staken; der Bot holt sie beim Rebalance ab)`;
   if (masterChefDex(info.dex)) {

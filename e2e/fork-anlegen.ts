@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
-import { type DexId, dexContracts, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
+import { type DexId, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
 import { MasterChef } from '../src/masterchef.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
@@ -144,8 +144,9 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     targets: [{ dex: 'fluxion', keys: [3000], other: '0xc88FcD8B874fDb3256E8B55b3decB8c24EAb4c02' }],
     swaps: [{ token: '0xdbD9232fee15351068Fe02F0683146e16D9f2cEa', symbol: 'wQQQx', amount: '30', dex: 'fluxion' }],
   },
-  // HyperEVM: Project X, HyperSwap V3 and Ramses V3 (RAM rewards to the position) with WHYPE/USDC; gas in HYPE
-  // (December 2026). Swaps take the app's own quoter (state override at the fork) or Ramses' QuoterV2.
+  // HyperEVM: Project X, HyperSwap V3, Ramses V3 (RAM rewards to the position) and Nest CL (NEST for the wallet, the
+  // app tells Nest's server about the new position) with WHYPE/USDC; gas in HYPE (December 2026). Swaps take the app's
+  // own quoter (state override at the fork) or Ramses' QuoterV2.
   '999': {
     rpc: 'https://rpc.hypurrscan.io',
     wrapped: '0x5555555555555555555555555555555555555555',
@@ -156,6 +157,7 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'project-x', keys: [500, 3000] },
       { dex: 'hyperswap-v3', keys: [3000, 500] },
       { dex: 'ramses-v3', keys: [5, 100] },
+      { dex: 'nest-cl', keys: [0] },
     ],
     swaps: [{ token: '0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463', symbol: 'UBTC', amount: '50' }],
   },
@@ -221,7 +223,14 @@ const wallet = new WalletHome({
     return { status: response.status, body: await response.text() };
   },
 });
-const trader = new Trader(wallet, DEFAULT_CONTRACTS);
+// Nest's server: the app reports a new position (GET, best effort); here only recorded, never sent
+const notices: string[] = [];
+const trader = new Trader(wallet, DEFAULT_CONTRACTS, [], {
+  apiGet: async (url) => {
+    notices.push(url);
+    return { status: 200, body: '{}' };
+  },
+});
 const erc20 = (address: string) => new Contract(address, ['function balanceOf(address) view returns (uint256)'], provider);
 const results: string[] = [];
 /** Pools the app refused as too thin for the amount (shown at the end). */
@@ -317,6 +326,11 @@ for (const { dex, keys, other } of targets) {
     assert.equal(owner, getAddress(info.gauge), `${dex}: im MasterChef`);
     assert.equal(await new MasterChef(info.gauge, provider).userOf(BigInt(result.tokenId)), me, `${dex}: für die Wallet gebucht`);
   } else assert.equal(owner, me, `${dex}: Position in der Wallet`);
+  if (dexInfo(dex).walletRewards) {
+    // Nest counts NEST from its own index: the app tells the server about the mint
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(notices.some((url) => url.includes('/v3-liquidity?') && url.includes(result.hash)), `${dex}: Meldung an den Server`);
+  }
   if (farmingDex(dex)) {
     // farmed: the NFT stays in the wallet, the position manager names the farming center
     assert.ok(info.farm && result.staked, `${dex}: in die Farm gebracht`);

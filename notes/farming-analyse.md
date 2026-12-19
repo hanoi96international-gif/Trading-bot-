@@ -1,4 +1,4 @@
-# Farming-Analyse (Stand 18.12.2026 nachts, nicht abgeschlossen)
+# Farming-Analyse (Stand 19.12.2026, nicht abgeschlossen)
 
 Frage des Nutzers: Welche DEXe auf den Chains der App zahlen konzentrierten Positionen einen eigenen Reward-Token (wie
 Aero)? Ziel: alle tragfähigen Farmen in den Bot einbauen, mit APR je Range im Pool-Finder. Regel: nichts Ungeprüftes
@@ -13,9 +13,9 @@ aus ihrem Ordner (nicht im Repo, `curl -o notes/farming-skripte/pools.json https
 | DEX (DefiLlama) | Chain | Pools mit Rewards | TVL | Rewards im Jahr | Reward-Token | Stand im Bot |
 |---|---|---|---|---|---|---|
 | aero-slipstream | Base u. a. | 245 | 107,8 Mio. $ | 125,7 Mio. $ | AERO | drin |
-| fables | Robinhood | 23 | 2,65 Mio. $ | 10,7 Mio. $ (TVL-gewichtet ~400 %) | FABLES `0xb63d…8106` | **in Arbeit** (Bot, Trader, Pool-Finder, Fork-Test; geplant als 1.34.0) |
+| fables | Robinhood | 23 | 2,65 Mio. $ | 10,7 Mio. $ (TVL-gewichtet ~400 %) | FABLES `0xb63d…8106` | drin (1.34.0) |
 | pharaoh-v3 | Avalanche | 6 | 11,3 Mio. $ | 7,3 Mio. $ | PHAR | drin (1.12.0) |
-| nest-cl | HyperEVM | 31 | 20,4 Mio. $ | 6,6 Mio. $ | NEST `0x07c5…3035` | offen |
+| nest-cl | HyperEVM | 31 | 20,4 Mio. $ | 6,6 Mio. $ | NEST `0x07c5…3035` | drin (1.36.0, siehe unten) |
 | ramses-cl-v2 | HyperEVM | 19 | 1,8 Mio. $ | 2,9 Mio. $ | RAM | drin (Ramses V3, 1.25.0) |
 | CAKE-Farmen (MasterChef V3) | BNB Chain | 54 (an der Chain, DefiLlama führt PancakeSwap auf BNB Chain nicht) | – | ~3.100 CAKE am Tag | CAKE | **in 1.31.0 released** (Bot, Trader, Pool-Finder mit APR je Range; Fork-Test grün) |
 | kittenswap-algebra | HyperEVM | 4 | 0,45 Mio. $ | 0,62 Mio. $ | KITTEN `0x6182…9364` | offen |
@@ -107,3 +107,38 @@ hält die Liquidität selbst im PoolManager.
 **Folgen für den Einbau:** eigener Positionstyp (Range-Anteile am Hook statt NFT), Rebalance = `unstake` →
 `withdrawAndClaim` → Tausch → `deposit` → `stake`; FABLES wie Merkl über Beweise abholen; APR je Range aus Budget und
 gestakter Tiefe (Indexer `www.fables.fi/api/indexer?op=stakeddepth`). Pools mit nativem ETH brauchen einen eigenen Weg.
+
+## Nest CL (HyperEVM), geprüft am 19.12.2026
+
+Eingebaut in 1.36.0 (`src/nest.ts`, DEX `nest-cl`, Fork-Test `npm run e2e:nest-fork`). Alles an der Chain bzw. am
+Server von Nest geprüft (nur lesen; Unterschriften und Abholung nur auf einem Fork):
+
+- **Verträge:** Position-Manager `0xEAF58788a405F3253814b4559391a22bE8616250`, SwapRouter
+  `0xaA26B8e5Cadd04430c32787eCC3AA325e99681e9`, QuoterV2 `0xBea20609A4772311c5b81F814Cd4f9ECaEF5DFAd`; alle drei
+  melden `factory()` = `0xF77Bd082c627aA54591cF2f2EaA811fd1AB3b1F3` (Pool-Deployer `0x6012…3Fec`). Selektoren gegen
+  den Bytecode: `mint` 0x9cc1a283 (Algebra 1.x, ohne Deployer), `exactInputSingle` 0xbc651188, Quoter
+  `quoteExactInputSingle((tokenIn, tokenOut, amountIn, limitSqrtPrice))` 0x5e5e6e0f (gibt `sqrtPriceX96After`).
+- **Pools:** Algebra Integral (`globalState` mit sechs Feldern, `fee()` des Plugins), ein Pool je Paar
+  (`poolByPair`). WHYPE/USDC `0xBE512f5881b85c48D9C17BC5bb2bE047d156D696` (Tick-Spacing 5, `fee()` 1000,
+  `communityFee` 1000 = alle Gebühren an die Voter). Für den Tausch der NEST: NEST/WHYPE `0x535F…3Fa`, NEST/USDC
+  `0xdb54…8D`; NEST/USD₮0 gibt es nicht.
+- **NEST:** `0x07c57E32a3C29D5659bda1d3EFC2E7BF004E3035`. Positionen bleiben im Wallet (kein Staken) und verdienen
+  NEST, solange der Preis in ihrer Range ist; gezählt vom Server von Nest („Blaze“) für die ganze Wallet.
+- **Abholen:** `GET https://app.usenest.xyz/api/blaze/claim/claim-data?publicAddress=<adresse>` (CORS `*`) gibt
+  `{user, amount, timestamp, day, identifier, signature}`: `amount` ist der Gesamtbetrag seit Beginn (wächst mit jeder
+  Abfrage), `timestamp` die Frist (jetzt + 1 h); HTTP 400 „User has no points to claim“ für Wallets ohne NEST. Vertrag
+  `GaugeRewarder` (Proxy `0xfF0124cf664240e5573282511042d7033C3f22eA`, `token()` = NEST, `claimed(user)`, Unterzeichner
+  im Speicherplatz 0x100, gefunden mit `debug_traceCall`/prestateTracer auf einem Fork). EIP-712 aus einer echten
+  Unterschrift zurückgerechnet: Domain `{name: 'GaugeRewarder', version: '1', chainId: 999, verifyingContract}`, Typ
+  `Claim(address user,uint256 totalAmount,uint256 deadline)`. Mit `identifier` null passt die Unterschrift zu
+  `claim(uint256,uint256,bytes)` (0x5eddd157; `eth_call` aus einer echten Wallet ging durch, 103.534 Gas); die Form
+  `claim(uint256,uint256,bytes32,bytes)` (0xbbfe899f) mit Null lehnt der Vertrag ab (`InvalidSignature()`).
+- **Meldungen:** Die Seite von Nest meldet jede Transaktion an
+  `https://app.usenest.xyz/api/listener/api/transaction-notification/` (`v3-liquidity?transactionHash&chainId`,
+  `v3-decrease-liquidity?…&poolAddress&chainId`, `v3-burn?…`, `claim?claimTransaction&chainId`); der Server liest dann
+  den Beleg (bei falschem Hash „Failed to sync V3 liquidity transaction“). Die App meldet wie die Seite.
+- **DefiLlama:** Projekt `nest-cl` (36 Pools am 19.12.2026, `apyBase` leer, `apyReward` z. B. WHYPE/USDC 41,6 %,
+  `poolMeta` = Gebühr), Chain „Hyperliquid L1“; Logo-Slug `nest-cl`.
+- **Grenzen:** NEST gelten je Wallet für alle Nest-Positionen (ein Compound zieht alles in eine Position); ohne
+  Antwort des Servers keine Abholung (die NEST bleiben auf app.usenest.xyz abholbar); Gebühren verdient eine Position
+  in Pools mit NEST nicht.
