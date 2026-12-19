@@ -1761,6 +1761,11 @@ function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): str
     if (stake) return `Danach in die Farm bringen: verdient ${reward}-Rewards (die Position bleibt in deinem Wallet)`;
     return info.farm ? `Nicht in die Farm: ${without}` : `Der Pool hat gerade keine Farm: ${without}`;
   }
+  if (info.dex === 'hybra') {
+    // Hybra: unstaked positions earn no fees (unstakedFee 100 %), staked ones' fees go to the voters
+    if (stake) return 'Danach im Gauge staken: verdient HYBR (als rHYBR, die der Bot beim Abholen in HYBR einlöst, gerade zu 80 %)';
+    return info.gauge ? 'Nicht staken: verdient so nichts (die Handelsgebühren des Pools gehen an die Voter)' : 'Der Pool hat kein Gauge: verdient nichts';
+  }
   return stake ? 'Danach im Gauge staken: verdient Rewards statt Gebühren' : info.gauge ? 'Nicht staken: verdient Handelsgebühren' : 'Verdient Handelsgebühren (kein Gauge)';
 }
 

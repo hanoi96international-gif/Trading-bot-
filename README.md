@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0), **Ramses V3** (ab 1.21.0), **Fables** (ab 1.34.0), **Nest** auf HyperEVM (ab 1.36.0) und **KittenSwap** mit Farming auf HyperEVM (ab 1.37.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0), **Ramses V3** (ab 1.21.0), **Fables** (ab 1.34.0), **Nest** auf HyperEVM (ab 1.36.0), **KittenSwap** mit Farming auf HyperEVM (ab 1.37.0) und **Hybra** auf HyperEVM (ab 1.38.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -19,7 +19,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), up., Ramses V3 und Fables (Robinhood Chain), Project X, HyperSwap V3, Ramses V3, Nest und KittenSwap (HyperEVM) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up., Ramses V3, Fables, Nest oder KittenSwap über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), up., Ramses V3 und Fables (Robinhood Chain), Project X, HyperSwap V3, Ramses V3, Nest, KittenSwap und Hybra (HyperEVM) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up., Ramses V3, Fables, Nest, KittenSwap oder Hybra über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
@@ -1181,6 +1181,37 @@ einer Kopie von HyperEVM mit den echten Verträgen, Pools und Farmen von KittenS
 e2e:integral-fork`, „Position anlegen“ mit `FORK_CHAIN=999 FORK_DEXES=kittenswap npm run fork:anlegen`); an einer
 echten Position und mit echtem Geld noch nicht.
 
+### Hybra auf HyperEVM (Reiter „DEXe“, ab 1.38.0)
+
+**Hybra** (hybra.finance) ist ein ve(3,3)-DEX auf **HyperEVM**, ein Ableger von Blackhole mit Pools wie das erste
+Aerodrome Slipstream (wie up.): Pools nach Tick-Spacing (CL1 bis CL2000), die Gebühr setzt ein Modul je Tausch neu, ein
+**Gauge** je Pool zahlt **HYBR** an gestakte Positionen. Am 19.12.2026 hatte Hybra 67 Pools mit Gauge (DefiLlama:
+Projekt „hybra-v4“, 13 Pools ab 10 Tsd. $, z. B. WHYPE/USDC mit knapp 50 % APR in HYBR). Der Bot kann Rebalance,
+Compound, Nachlegen, Erhöhen, Verringern, Abholen, „Position anlegen“ (auch aus dem Pool-Finder) und Tauschen:
+
+- **Staken wie bei Aero:** Die gestakte Position liegt im Gauge. Die Handelsgebühren gehen bei Hybra ganz an die Voter;
+  anders als bei Aero verdient eine Position auch ungestakt keine Gebühren (unstakedFee 100 %). Eine Mindest-Stakezeit
+  gibt es nicht.
+- **rHYBR statt HYBR:** Das Gauge zahlt seine Rewards als rHYBR, die man beim Abholen einlöst: in HYBR zu gerade 80 %
+  (der Rest geht an die gHYBR-Halter), 1:1 nur als veHYBR mit der längsten Sperre oder als gHYBR (24 Stunden gesperrt,
+  danach nur über den kleinen Pool HYBR/gHYBR oder als gesperrtes veHYBR heraus). Der Bot nimmt **HYBR** und tauscht sie
+  wie AERO; die Karte und die APR zeigen, was nach dem Einlösen ankommt (der Satz wird an rHYBR gelesen), der Pool-Finder
+  rechnet DefiLlamas APR ebenso mit 80 %.
+- **Rebalance:** Position aus dem Gauge holen (die HYBR kommen in derselben Transaktion), abziehen, HYBR über den Pool
+  HYBR/WHYPE tauschen, neu anlegen und wieder staken. **Compound:** wie bei Aero entstaken, einzahlen, wieder staken.
+  **Abholen** ohne Entstaken geht über den GaugeManager von Hybra.
+- **Suche:** Hybras Gauges verraten ihre Staker nicht (kein `stakedValues`); `earned()` antwortet nur dem, der gestaked
+  hat. Die App fragt deshalb in einem simulierten Aufruf als deine Wallet (nur Lesen) alle NFTs in Hybras Gauges ab
+  (am 19.12.2026 gut 1.000, ein bis vier Anfragen).
+- **Kein Quoter an der Chain:** Die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (ihr eigener
+  kleiner Quoter). Gas bezahlst du in HYPE.
+
+Oben im Reiter „DEXe“ Hybra wählen: anlegen auf www.hybra.finance im Browser der App (mit der Wallet), hinzufügen per
+Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“; ohne Tick-Spacing in DefiLlamas Daten nimmt die App den Pool
+des Paars mit der meisten Liquidität). Rechner-Bot: `DEX=hybra`. Geprüft auf einer Kopie von HyperEVM mit den echten
+Verträgen, Pools und Gauges von Hybra (`npm run e2e:hybra-fork`, „Position anlegen“ mit `FORK_CHAIN=999
+FORK_DEXES=hybra npm run fork:anlegen`); an einer echten Position und mit echtem Geld noch nicht.
+
 ### Weitere Chains (ab 1.8.0)
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
@@ -1204,13 +1235,13 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Ink | Aero, Uniswap V3 und V4 (neu in 1.23.0) |
 | X Layer (neu in 1.23.0, Gas in OKB) | Uniswap V3 und V4 |
 | Mantle (neu in 1.24.0, Gas in MNT) | Fluxion |
-| HyperEVM (neu in 1.25.0, Gas in HYPE) | Project X, HyperSwap V3, Ramses V3 (mit RAM-Rewards an der Position), Nest (neu in 1.36.0, NEST für die Wallet), KittenSwap (neu in 1.37.0, KITTEN in der Farm) |
+| HyperEVM (neu in 1.25.0, Gas in HYPE) | Project X, HyperSwap V3, Ramses V3 (mit RAM-Rewards an der Position), Nest (neu in 1.36.0, NEST für die Wallet), KittenSwap (neu in 1.37.0, KITTEN in der Farm), Hybra (neu in 1.38.0, HYBR im Gauge) |
 | Arc | Aero |
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
 BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
-Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3, seit 1.36.0 auch Nest, seit 1.37.0 KittenSwap), ohne
-echtes Geld. Project X, HyperSwap und KittenSwap haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
+Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3, seit 1.36.0 auch Nest, seit 1.37.0 KittenSwap, seit 1.38.0 Hybra), ohne
+echtes Geld. Project X, HyperSwap, KittenSwap und Hybra haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
 Quoter (siehe Ramses V3 auf der Robinhood Chain).
 
 Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe
@@ -1985,7 +2016,7 @@ Rebalance offen ist.
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | je Chain wie in der App | bei höherer Base-Fee wartet der Bot (`0` = egal). Ohne Eintrag ab 1.11.0 die Grenze der App für die Chain: 1 gwei auf Base und den anderen Aero-Chains, 5 auf Ethereum, 3 auf BNB Chain, 25 auf Avalanche, 500 auf Polygon (vorher überall 1) |
 | `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung; bei PancakeSwap auf BNB Chain ab 1.31.0: in die CAKE-Farm) |
-| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm`, `thena-integral`, `fables`, `nest-cl` oder `kittenswap`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain; Fables: Robinhood Chain; Nest und KittenSwap: HyperEVM). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden), bei `fables` die Nummer der Range (dezimal oder `0x…`) |
+| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm`, `thena-integral`, `fables`, `nest-cl`, `kittenswap` oder `hybra`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain; Uniswap V4: dieselben; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain; Fables: Robinhood Chain; Nest, KittenSwap und Hybra: HyperEVM). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden), bei `fables` die Nummer der Range (dezimal oder `0x…`) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |
@@ -2285,6 +2316,17 @@ einem dritten, kleinen Kurs (`impliedFeePips`). Pool-Finder: DefiLlama-Projekt `
 `fablesGauge` (`GaugeAprs.flatApr`: jede Breite dieselbe APR). Nicht eingebaut: Pools mit nativem ETH (der Hook will
 ETH, der Bot rechnet mit WETH) und der Endpunkt der gemessenen APR (`fablesAprUrl`, `/api/staked-apr`).
 
+Hybra (ab 1.38.0, DEX `hybra`, `HYBRA_ADAPTER` in `src/dex-adapter.ts`, `src/hybra.ts`): Pools, Position-Manager und
+Router wie Aeros erstes Slipstream (`classicGauges`), Quote mit dem eigenen Quoter, Gauges von Blackhole
+(`hybraGauges`; Quelltext in code-423n4/2025-10-hybra-finance, `ve33/contracts/CLGauge/GaugeCL.sol`): `withdraw(id, 0)`
+zahlt die rHYBR beim Entstaken als HYBR aus (`RewardHYBR.redeemFor`, Typ 0), `claimRewards(gauge, ids, 0)` am
+GaugeManager (`DISTRIBUTION()`) ohne Entstaken, `earned(id)` nur mit dem Absender, der gestaked hat (`HybraGauges` liest
+es mit `from`, „Not Staked“ heißt: nicht diese Wallet). Für viele Positionen auf einmal legt `asOwnerCall` den Code von
+Multicall3 (`src/multicall3-code.ts`) für einen `eth_call` an die Adresse der Wallet (State-Override), so kommen die
+Aufrufe von ihr (`hybraStakedPositions` für die Suche der App, `stakedInGauge` für den Rechner-Bot). Reward-Rate und
+Ende der Periode liest `ClassicGaugeReader` bei Hybra am Pool (das Gauge hat kein `periodFinish()`), die Emissionen zählen
+mit dem Satz von rHYBR (`fixedConversionRate`); der Pool-Finder rechnet mit `HYBRA_REDEEM_SHARE` (0,8).
+
 KittenSwap (ab 1.37.0, DEX `kittenswap`, `KITTENSWAP_ADAPTER` in `src/dex-adapter.ts`): Algebra Integral 1.2 wie Thena
 (`algebraIntegralAdapter` mit den Standard-Pools, Deployer 0), Farm über `src/algebra-farming.ts` (Key aus
 `incentiveKeys(pool)`, KITTEN mit WHYPE als Bonus). Ohne Quoter an der Chain nimmt `quote` den eigenen Quoter
@@ -2488,6 +2530,12 @@ für Blackhole, `56` für Thena, `999` für KittenSwap): Eine Position kommt in 
 Verkauf schiebt den Preis aus der Range; der Bot holt sie aus der Farm, tauscht die Rewards, legt neu an und bringt sie
 wieder in die Farm. Danach ein Compound in der Farm (bei KittenSwap nach 12 Stunden, sonst lägen die KITTEN unter der
 Staubgrenze des Bots). Auf HyperEVM schicken die Test-Wallets höchstens 2,5 Mio. Gas (kleine Blöcke).
+
+**Test von Hybra auf einer Kopie von HyperEVM** (`npm run e2e:hybra-fork`, Port 8562): Eine Position im echten Pool
+WHYPE/USDC CL50 wird gestaked wie in der App, die Suche findet sie als die der Wallet, nach einer Stunde zahlt der
+GaugeManager die HYBR aus (80 % der rHYBR); ein Verkauf schiebt den Preis aus der Range, der Bot holt die Position aus
+dem Gauge (mit den HYBR), tauscht sie, legt neu an und staked wieder. Danach die APR-Zeile und ein Compound nach 12
+Stunden.
 
 **Test der App** (`npm run test:app`, braucht zusätzlich Playwright mit Chromium): Die gebaute Oberfläche
 läuft in Chromium, der Java-Teil wird durch einen Platzhalter ersetzt, die Chain ist dieselbe lokale wie oben.

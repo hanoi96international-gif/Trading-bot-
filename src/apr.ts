@@ -279,25 +279,35 @@ export interface GaugeRatesReader {
 export class ClassicGaugeReader implements GaugeRatesReader {
   private readonly feeGrowth: FeeGrowthReader;
 
+  /**
+   * `hybra`: Hybra's gauges (src/hybra.ts) keep the reward period to the pool (rewardRate and periodFinish of the
+   * pool, synced by the gauge) and pay rHYBR, worth `redeemShare` HYBR each when redeemed: the emissions count at that.
+   */
   constructor(
     private readonly provider: Provider,
     private readonly clock: () => number = () => Date.now(),
+    private readonly hybra?: { redeemShare(gauge: string): Promise<number> },
   ) {
     this.feeGrowth = new FeeGrowthReader(provider, clock);
   }
 
   async rates(poolAddress: string, gaugeAddress: string): Promise<PoolRates> {
     const pool = new Contract(poolAddress, APR_POOL_ABI, this.provider);
-    const gauge = gaugeAddress === ZeroAddress ? undefined : new Contract(gaugeAddress, CLASSIC_RATE_ABI, this.provider);
-    const [fees, stakedLiquidity, emission] = await Promise.all([
-      this.feeGrowth.rates(poolAddress),
+    const source = gaugeAddress === ZeroAddress ? undefined : new Contract(this.hybra ? poolAddress : gaugeAddress, CLASSIC_RATE_ABI, this.provider);
+    // Hybra's pools give unstaked liquidity none of the fees (unstakedFee 100 %, the rest goes to the voters with the
+    // staked part): known at once, without measuring the fee growth (which then stands still)
+    const noFees = this.hybra ? ((pool.unstakedFee() as Promise<bigint>).then((fee) => fee >= 1_000_000n).catch(() => false)) : false;
+    const [stakedLiquidity, emission, share, none] = await Promise.all([
       (pool.stakedLiquidity() as Promise<bigint>).catch(zeroIfMissing),
-      gauge ? (Promise.all([gauge.rewardRate(), gauge.periodFinish()]) as Promise<[bigint, bigint]>) : undefined,
+      source ? (Promise.all([source.rewardRate(), source.periodFinish()]) as Promise<[bigint, bigint]>) : undefined,
+      this.hybra && gaugeAddress !== ZeroAddress ? this.hybra.redeemShare(gaugeAddress) : 1,
+      noFees,
     ]);
+    const fees = none ? { liquidity: Number(await pool.liquidity()), fees0PerSecond: 0, fees1PerSecond: 0 } : await this.feeGrowth.rates(poolAddress);
     const rates: PoolRates = { ...fees, stakedLiquidity: Number(stakedLiquidity), unstakedFee: 0 };
     if (emission) {
       const [rate, finish] = emission;
-      rates.emissionsPerSecond = Number(finish) * 1000 > this.clock() ? Number(rate) : 0;
+      rates.emissionsPerSecond = Number(finish) * 1000 > this.clock() ? Number(rate) * share : 0;
     }
     return rates;
   }

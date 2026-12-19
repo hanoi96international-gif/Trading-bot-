@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { type DexId, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
 import { MasterChef } from '../src/masterchef.ts';
+import { HybraGauges } from '../src/hybra.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
@@ -160,6 +161,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'nest-cl', keys: [0] },
       // KittenSwap: the farm pools (default deployer, one per pair); the app farms the new position for KITTEN
       { dex: 'kittenswap', keys: [0] },
+      // Hybra: the first Slipstream with a gauge per pool (WHYPE/USDC CL50); the app stakes the new position for HYBR
+      { dex: 'hybra', keys: [50] },
     ],
     swaps: [{ token: '0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463', symbol: 'UBTC', amount: '50' }],
   },
@@ -297,7 +300,7 @@ for (const { dex, keys, other } of targets) {
         amount0: stableIs0 ? '300' : '',
         amount1: stableIs0 ? '' : '300',
         rangePercent: 5,
-        stake: dex === 'aero' || farmingDex(dex) || masterChefDex(dex),
+        stake: dex === 'aero' || dex === 'hybra' || farmingDex(dex) || masterChefDex(dex),
       });
       info = found;
       break;
@@ -322,6 +325,12 @@ for (const { dex, keys, other } of targets) {
   );
   const owner = getAddress(await npm.ownerOf(BigInt(result.tokenId)));
   if (dex === 'aero') assert.equal(owner, getAddress(info.gauge!), 'Aero: im Gauge gestaked');
+  else if (dex === 'hybra') {
+    // Hybra: the NFT lies in the gauge, staked for the wallet (earned() answers only the depositor)
+    assert.ok(result.staked, 'Hybra: gestaked');
+    assert.equal(owner, getAddress(info.gauge!), 'Hybra: im Gauge');
+    assert.ok(await new HybraGauges(provider).stakedFor(info.gauge!, BigInt(result.tokenId), me), 'Hybra: für die Wallet gestaked');
+  }
   else if (masterChefDex(dex) && info.gauge) {
     // PancakeSwap with a CAKE farm (BNB Chain): the NFT lies in the MasterChef, booked for the wallet
     assert.ok(result.staked, `${dex}: in die Farm gebracht`);

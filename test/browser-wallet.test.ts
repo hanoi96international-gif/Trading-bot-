@@ -205,6 +205,9 @@ test('app.uniswap.org gets the wallet too; a sign-in counts for the site that as
   assert.equal(isWalletOrigin('https://app.kittenswap.finance'), true);
   assert.equal(isWalletOrigin('https://kittenswap.finance'), true);
   assert.equal(isWalletOrigin('https://app.kittenswap.finance.evil.com'), false);
+  assert.equal(isWalletOrigin('https://www.hybra.finance'), true);
+  assert.equal(isWalletOrigin('https://hybra.finance'), true);
+  assert.equal(isWalletOrigin('https://hybra.finance.evil.com'), false);
   assert.equal(isWalletOrigin('https://www.ramses.xyz'), true);
   assert.equal(isWalletOrigin('https://ramses.xyz'), true);
   assert.equal(isWalletOrigin('https://ramses.xyz.evil.com'), false);

@@ -104,6 +104,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'blackhole-clmm',
     'thena-integral',
     'kittenswap',
+    'hybra',
     'nest-cl',
     'up',
     'fables',

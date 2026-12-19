@@ -575,6 +575,7 @@ const DEX_PROJECTS: Record<DexId, string> = {
   'thena-integral': 'thena-integral',
   kittenswap: 'kittenswap-algebra',
   'nest-cl': 'nest-cl',
+  hybra: 'hybra-v4',
   up: 'up',
   fables: 'fables',
 };

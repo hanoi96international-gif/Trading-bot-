@@ -29,7 +29,56 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 vormittags, released ist 1.37.0)
+## Stand und offene Punkte (19.12.2026 vormittags, released ist 1.37.0; 1.38.0 fertig getestet, nicht released)
+
+### 1.38.0 (19.12.2026 vormittags, Branch `claude/ecstatic-clarke-tgemht`, versionCode 66): Hybra, **noch nicht released**
+
+Auftrag nach 1.37.0: „Was ist noch offen?“, dann **„Alles umsetzen der Reihe nach was offen ist“** (je Farm ein Release, eins
+nach dem anderen), zuletzt **„Wir müssen alles sichern und die Übergabe vorbereiten mit den noch offenen Punkten“**: Stand
+auf dem Branch gesichert, **nicht auf main**. Befunde an der Chain: `notes/farming-analyse.md` Abschnitt „Hybra“
+(Skripte `notes/farming-skripte/hybra/`, Quelltext aus dem öffentlichen Audit-Repo code-423n4/2025-10-hybra-finance).
+
+- **DEX `hybra`** (`dexes.ts`: Position-Manager `0xcc9E…2568`, SwapRouter `0xbEc2…6426`, Quoter = `SWAP_QUOTER_ADDRESS`,
+  HYBR `0x067b…a9C8`, `gaugeReward` 'HYBR', in `keyedByTickSpacing`). `HYBRA_ADAPTER` = Aero-Adapter mit
+  `classicGauges` und neuem Feld `hybraGauges`, Quote über `quoteWithCode`. Pools des ersten Aerodrome Slipstream,
+  Gauges von Blackhole: `withdraw(id, 0)` zahlt die Rewards beim Entstaken als HYBR aus (rHYBR zu 80 % eingelöst,
+  `fixedConversionRate`), Abholen ohne Entstaken über den GaugeManager (`claimRewards(gauge, ids, 0)`), `deposit` wie Aero,
+  keine Mindest-Stakezeit, `unstakedFee` 100 % (ungestakt keine Gebühren).
+- **`src/hybra.ts`:** `HybraGauges` (`earned` nur als Einzahler lesbar → `asOwnerCall`: Code von Multicall3 per
+  State-Override an die Adresse der Wallet, ein `eth_call`; `stakedFor`, `redeemShare`, `manager`), `stakedInGauge`
+  (Rechner-Bot), `hybraStakedPositions` (Engine: alle Pools der Factory, NFTs je Gauge, `earned` als Wallet, je 300,
+  halbiert bei Ablehnung). Neu `src/multicall3-code.ts` (vorher `e2e/multicall3.runtime.hex`).
+- **APR:** `ClassicGaugeReader(provider, clock, hybra)`: Rate und Periode am Pool, Emissionen × 80 %; Gebühren
+  ungestakt sofort 0 % (liest `unstakedFee`, misst dann nicht). Pool-Finder: DefiLlama `hybra-v4` (`BOT_SLUGS`,
+  `DEX_PROJECTS`), `apyReward` × `HYBRA_REDEEM_SHARE` 0,8, „APR je Range“ mit `plain: 'gauge'`.
+- **Oberfläche:** Kachel/Karte im Reiter DEXe (Logo `hybra-v4` eingebaut, HYBR mit dem Logo des DEX), Trader-Text beim
+  Staken, Browser mit Wallet für www.hybra.finance und hybra.finance (TS und `BrowserPane.java`), Wallet-Preise,
+  Rechner-Bot `DEX=hybra`, README „Hybra auf HyperEVM“.
+- **Tests (alle grün):** `npm test` 442 (neu `test/hybra.test.ts` mit 7 Tests), `tsc`, **`npm run e2e:hybra-fork`** (neu,
+  Port 8562, Kopie über rpc.hypurrscan.io; die Liste `allPools` der Factory (Speicherplatz 11) wird im Test auf den
+  Pool gekürzt, sonst lädt anvil tausende Werte einzeln; Suche findet genau die Position, nach 1 h 3.517 HYBR angezeigt
+  und 3.518 abgeholt, Rebalance aus dem Gauge mit HYBR-Tausch, neue Position gestaked, HYBR-APR 342 %, Gebühren 0 %,
+  Compound nach 12 h: 21.000 HYBR, Liquidität +0,47 %), `FORK_CHAIN=999 FORK_DEXES=hybra FORK_DEAL=1 npm run
+  fork:anlegen` (300 USDC ±5 %, gestaked, Rest ≈ 0,03 USDC), `npm run test:app` ganz grün 176 ✔ („24156 in 1421
+  Multicall3-Anfragen, 584 einzeln“; 21 DEX-Kacheln, 20 Browser-Seiten, Hybra-Karte, Screenshot `23g-dexe-hybra`),
+  `npm run test:web` 14 ✔, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0
+  javac-Warnungen (APK gebaut, Zertifikat noch nicht geprüft, `release/` noch nicht geschrieben). Nicht am Gerät, nicht mit
+  echtem Geld. HYBR ist sehr billig (DexScreener 19.12.2026: 0,00018 $; 3.500 HYBR ≈ 0,64 $).
+- **Release 1.38.0 (nächster Schritt, nur noch das):** Keystore vom Nutzer (lag im Scratchpad dieser Session), `npm run
+  build:web`, Gradle wie unten, `node scripts/release.mjs "Hybra auf HyperEVM: …" …`, `apksigner verify --print-certs`
+  (SHA-256 unten), Commit, `git fetch origin main && git merge-base --is-ancestor origin/main HEAD`, Push Branch und main.
+  Danach in dieser Datei „released ist 1.38.0“ und die Zeile unter „Releases und Branches“.
+
+**Offen danach, der Reihe nach** (Auftrag „Alles umsetzen der Reihe nach“):
+1. **Supernova** (Ethereum, `supernova-cl`): APR bei DefiLlama unplausibel (bis 85.000 %), an der Chain prüfen, dann
+   einbauen oder begründet weglassen.
+2. **Alandale** (Robinhood Chain, `alandale-v3`, Reward `0xD1e8…AEeA`).
+3. **Hydrex** (Base, Algebra mit Voter, bei DefiLlama nicht gefunden; Skripte `notes/farming-skripte/t1/t2`).
+4. **Alien Base / Arrowfarm** nur, wenn eigene NFT-Positionen Rewards bekommen (Hinweis: wohl nur ALM-/LP-Token).
+5. **Lücken:** Zeitplan des Fables-Spiegels (siehe unten, bis 08:20 UTC nur ein geplanter Lauf um 02:32), Fables-Pools mit
+   nativem ETH, Uniswap V4 ETH/WETH-Pools und Permit2-Signaturen, Fork-Test X Layer/Ink, HyperCore-Token außer HYPE,
+   Fables-Positionssuche in der Web-App, Meteora (Solana).
+
 
 ### 1.37.0 (19.12.2026 vormittags, Branch `claude/ecstatic-clarke-tgemht`, versionCode 65): KittenSwap
 
@@ -936,8 +985,13 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** Zeitplan des Fables-Spiegels weiter prüfen (siehe 1.37.0), dann die weiteren Farmen
-   der Reihe (Hybra, Supernova, Alandale, Hydrex, Alien Base/Arrowfarm; unter 1.31.0).
+AAA. **Als Nächstes (Session):** Release 1.38.0 (Hybra, fertig getestet, siehe dort; braucht den Keystore), dann
+   Zeitplan des Fables-Spiegels prüfen, dann die weiteren Farmen der Reihe (Supernova, Alandale, Hydrex, Alien
+   Base/Arrowfarm) und die Lücken (Liste unter 1.38.0).
+
+AAA000000. **Nach 1.38.0 (nur der Nutzer, sobald released):** Reiter DEXe → Hybra; Pool-Finder, Chain „HyperEVM“,
+   Protokoll Hybra („APR je Range“, HYBR zu 80 %); eine kleine Position WHYPE/USDC anlegen und staken, Rebalance/Compound
+   beobachten (HYBR im Protokoll). Gas in HYPE.
 
 AAA00000. **Nach 1.37.0 (nur der Nutzer):** Reiter DEXe → KittenSwap; Pool-Finder, Chain „HyperEVM“, Protokoll
    KittenSwap („APR je Range“); eine kleine Position WHYPE/USDC mit „In die Farm“ anlegen, Rebalance/Compound beobachten
@@ -3146,7 +3200,7 @@ schneller. Funktion und Oberfläche sind unverändert.
 
   Im App-Test: „Lesende Aufrufe gebündelt: 2300 in 415 Multicall3-Anfragen, 363 einzeln“.
 - **Tests:** `test/multicall.test.ts` (6) und `test/prices.test.ts` (3). `e2e/app-test.ts` setzt Multicall3 per
-  `anvil_setCode` (`e2e/multicall3.runtime.hex`, Code von Base) und prüft, dass gebündelt wird.
+  `anvil_setCode` (`MULTICALL3_CODE` aus `src/multicall3-code.ts`, Code von Base) und prüft, dass gebündelt wird.
 
 Tests für 1.9.1 (alle grün, auf dem endgültigen Stand): `npm test` (141), `tsc`, `npm run e2e` (A–I, S, T),
 `e2e:uniswap`, `e2e:pancake`, `e2e:sushi`, `e2e:uniswap-v4` (V1–V5), `e2e:uniswap-v4-fork`, `npm run test:app`
@@ -3648,7 +3702,7 @@ Release:
   öffentlichen RPCs ist begrenzt (siehe 1.9.0); mainnet.base.org antwortet darauf mit 429.
 - **Multicall3 im App-Provider:** Einfache `eth_call` laufen über Multicall3, dort ist `msg.sender` Multicall3.
   Aufrufe, die vom Absender abhängen (Quotes, Simulationen, `staticCall` im Namen der Wallet), brauchen ein `from`,
-  dann gehen sie einzeln. Neue lokale App-Tests brauchen Multicall3 per `anvil_setCode` (`e2e/multicall3.runtime.hex`).
+  dann gehen sie einzeln. Neue lokale App-Tests brauchen Multicall3 per `anvil_setCode` (`MULTICALL3_CODE` aus `src/multicall3-code.ts`).
   Ohne Multicall3 fragt der Provider einzeln: Das funktioniert, prüft die Bündelung aber nicht.
 - **Lesen nach eigenen Transaktionen:** Was die letzte Transaktion zeigen muss (Guthaben, Besitz, Liquidität), am
   `chain.readTag` lesen; vor Schätzen/Senden `caughtUp()` bzw. `waitForBlock(lock.minBlock)`; Nonce nur über

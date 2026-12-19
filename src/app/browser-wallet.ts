@@ -169,6 +169,9 @@ export function isWalletOrigin(origin: string): boolean {
     host === 'app.usenest.xyz' ||
     host === 'app.kittenswap.finance' ||
     host === 'kittenswap.finance' ||
+    // Hybra (HyperEVM)
+    host === 'www.hybra.finance' ||
+    host === 'hybra.finance' ||
     // Solana DEXes (their Solana wallet: solana-dapp-wallet.ts)
     host === 'www.orca.so' ||
     host === 'orca.so' ||

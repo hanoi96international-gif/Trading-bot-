@@ -118,6 +118,12 @@ export interface DexAdapter {
    */
   readonly classicGauges?: boolean;
   /**
+   * Hybra (HyperEVM, with classicGauges): Blackhole's gauges on first-Slipstream pools (src/hybra.ts). withdraw pays
+   * the rewards as rHYBR redeemed for HYBR, getReward goes through the GaugeManager, earned() answers only the
+   * depositor, the reward period lies at the pool.
+   */
+  readonly hybraGauges?: boolean;
+  /**
    * PancakeSwap V3: the farms of the MasterChef V3 (src/masterchef.ts). gaugeOf names the MasterChef of a pool whose
    * farm pays CAKE; a farmed position's NFT lies there (like in Aero's gauges) and keeps earning fees.
    */
@@ -267,6 +273,22 @@ export const UP_ADAPTER: DexAdapter = {
     );
     return { amountOut: result.amountOut as bigint, sqrtPriceX96After: result.sqrtPriceX96After as bigint };
   },
+};
+
+/**
+ * Hybra (HyperEVM): position manager, factory, router and pools of the first Aerodrome Slipstream (pools by tick
+ * spacing, mint with a start price, a gauge per pool), Blackhole's gauges (hybraGauges) and no quoter on the chain:
+ * the app's own (src/swap-quoter.ts; the pools call uniswapV3SwapCallback).
+ */
+export const HYBRA_ADAPTER: DexAdapter = {
+  ...AERO_ADAPTER,
+  id: 'hybra',
+  name: 'Hybra',
+  quoterAbi: SLIPSTREAM_QUOTER_ABI,
+  classicGauges: true,
+  hybraGauges: true,
+  quote: async (quoter, input, from) =>
+    quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from),
 };
 
 function uniMintParams(input: MintInput) {
@@ -888,6 +910,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return NEST_CL_ADAPTER;
     case 'kittenswap':
       return KITTENSWAP_ADAPTER;
+    case 'hybra':
+      return HYBRA_ADAPTER;
     default:
       throw new Error(`Unbekannter DEX ${String(id)}`);
   }

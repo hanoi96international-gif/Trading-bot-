@@ -127,6 +127,9 @@ import {
   withdrawCall as fablesWithdrawCall,
 } from './fables.ts';
 import { type ApiGet, NEST_REWARDER, NestRewards, claimCall as nestClaimCall } from './nest.ts';
+import { MULTICALL3 } from './multicall.ts';
+import type { RawCaller } from './swap-quoter.ts';
+import { HybraGauges, stakedInGauge, claimData as hybraClaimData, depositData as hybraDepositData, withdrawData as hybraWithdrawData } from './hybra.ts';
 
 /** A fee APR still being measured: the first reading looks back at the pool's fee growth of the past (src/apr.ts). */
 const FEE_APR_PENDING =
@@ -546,6 +549,8 @@ export class Rebalancer {
    * gauges, but it keeps earning fees and has no minimum stake time. Unset where the chain has none.
    */
   private chef?: MasterChef;
+  /** Hybra: its gauges answer earned() only to the depositor and pay rHYBR, redeemed for HYBR (src/hybra.ts). */
+  private hybra?: HybraGauges;
   /** Farm key of each position found farmed (fixed while it stays in that farm). */
   private readonly farmedKeys = new Map<bigint, IncentiveKey>();
   private readonly dex: DexAdapter;
@@ -700,7 +705,10 @@ export class Rebalancer {
     }
     if (this.aprReader) {
       // the MasterChef's reader, set above
-    } else if (this.dex.gauges) this.aprReader = this.dex.classicGauges ? new ClassicGaugeReader(provider) : new AprReader(provider, factoryAddress);
+    } else if (this.dex.gauges) {
+      if (this.dex.hybraGauges) this.hybra = new HybraGauges(provider);
+      this.aprReader = this.dex.classicGauges ? new ClassicGaugeReader(provider, undefined, this.hybra) : new AprReader(provider, factoryAddress);
+    }
     else {
       const dex = this.dex;
       this.feeReader = new FeeGrowthReader(provider, undefined, (address, blockTag) => {
@@ -1904,15 +1912,19 @@ export class Rebalancer {
         return;
       }
       // the MasterChef pays the CAKE and, through it, the position's fees in one transaction
+      // Hybra: only its GaugeManager pays the rewards of a staked position (as HYBR, the rHYBR redeemed)
+      const to = this.hybra ? await this.hybra.manager(rb.gauge) : rb.gauge;
       const data = this.chef
         ? harvestAndCollectData(tokenId, this.account)
-        : this.dex.classicGauges
-          ? classicGaugeIface.encodeFunctionData('getReward', [tokenId])
-          : gaugeIface.encodeFunctionData('claimEmissions', [this.account, this.account, [tokenId]]);
+        : this.hybra
+          ? hybraClaimData(rb.gauge, [tokenId])
+          : this.dex.classicGauges
+            ? classicGaugeIface.encodeFunctionData('getReward', [tokenId])
+            : gaugeIface.encodeFunctionData('claimEmissions', [this.account, this.account, [tokenId]]);
       const label = this.chef
         ? `${this.rewardSymbol()}-Rewards und Gebühren abholen (die Position bleibt in der Farm)`
         : `${this.rewardSymbol()}-Rewards abholen (die Position bleibt gestaked)`;
-      const receipt = await this.send(rb, 'claim', label, { to: rb.gauge, data });
+      const receipt = await this.send(rb, 'claim', label, { to, data });
       await this.complete(rb, 'claim', receipt);
       return;
     }
@@ -2312,7 +2324,8 @@ export class Rebalancer {
     }
     const receipt = await this.send(rb, 'unstake', `Position aus dem Gauge holen (${this.rewardSymbol()}-Rewards gehen an dein Wallet)`, {
       to: rb.gauge,
-      data: gaugeIface.encodeFunctionData('withdraw', [tokenId]),
+      // Hybra: the rewards come as rHYBR, redeemed for HYBR in the same call
+      data: this.hybra ? hybraWithdrawData(tokenId) : gaugeIface.encodeFunctionData('withdraw', [tokenId]),
     });
     await this.complete(rb, 'unstake', receipt);
   }
@@ -3044,7 +3057,7 @@ export class Rebalancer {
     }
     const receipt = await this.send(rb, 'stake', 'Position im Gauge staken', {
       to: rb.gauge,
-      data: gaugeIface.encodeFunctionData('deposit', [tokenId]),
+      data: this.hybra ? hybraDepositData(tokenId) : gaugeIface.encodeFunctionData('deposit', [tokenId]),
     });
     await this.complete(rb, 'stake', receipt);
   }
@@ -4451,9 +4464,15 @@ export class Rebalancer {
           return { reward, unknown: true }; // shown as 0, but the compound must not take it for "nothing to do"
         }
       }
-      const earning = this.dex.classicGauges
-        ? new Contract(position.gauge, CLASSIC_GAUGE_ABI, this.chain.provider).earned(this.account, position.tokenId)
-        : new Contract(position.gauge, GAUGE_ABI, this.chain.provider).earned(this.account, [position.tokenId]);
+      // Hybra: what the wallet gets, the rHYBR at the conversion rate (earned() answers only the depositor)
+      const earning = this.hybra
+        ? this.hybra.earned(position.gauge, position.tokenId, this.account).then((value) => {
+            if (value === undefined) throw new Error('nicht für diese Wallet gestaked');
+            return value;
+          })
+        : this.dex.classicGauges
+          ? new Contract(position.gauge, CLASSIC_GAUGE_ABI, this.chain.provider).earned(this.account, position.tokenId)
+          : new Contract(position.gauge, GAUGE_ABI, this.chain.provider).earned(this.account, [position.tokenId]);
       const [earned, window] = await Promise.all([
         earning.then(
           (value: bigint) => value,
@@ -4787,6 +4806,9 @@ export class Rebalancer {
       else if (rates.emissionsPerSecond === undefined) notes.push(`${symbol}-APR: das Gauge-Tape liefert für diesen Pool noch keine Daten.`);
       else if (rates.emissionsPerSecond === 0 && this.dex.classicGauges) notes.push(`Das Gauge verteilt gerade keine ${symbol}.`);
       else if (rewardUsd === undefined) notes.push(`${symbol}-APR: kein Dollarpreis für ${view.rewardSymbol} auf dieser Chain.`);
+      if (this.hybra && position.gauge !== ZeroAddress) {
+        notes.push('Hybra: Die Handelsgebühren gehen an die Voter (auch ungestakt verdient die Position keine). Die HYBR zählen, wie der Bot die rHYBR einlöst (gerade 80 %).');
+      }
       if (rates.fees0PerSecond === undefined) {
         notes.push(
           this.dex.classicGauges
@@ -4983,7 +5005,10 @@ export class Rebalancer {
     } else if (this.cfg.poolAddress) {
       const gauge = await this.dex.gaugeOf(this.cfg.poolAddress, this.chain.provider);
       if (gauge !== ZeroAddress) {
-        const staked: bigint[] = await new Contract(gauge, GAUGE_ABI, this.chain.provider).stakedValues(this.account);
+        // Hybra's gauges keep their depositors to themselves: the NFTs in the gauge, asked as this wallet
+        const staked: bigint[] = this.hybra
+          ? await stakedInGauge((data) => this.chain.provider.call({ to: MULTICALL3, data }), this.chain.provider as unknown as RawCaller, gauge, this.cfg.positionManager, this.account)
+          : await new Contract(gauge, GAUGE_ABI, this.chain.provider).stakedValues(this.account);
         candidates.push(...staked);
       }
     }
@@ -5572,6 +5597,7 @@ export class Rebalancer {
 
   private async stakedForMe(gauge: string, tokenId: bigint): Promise<boolean> {
     if (this.chef && gauge === this.chef.address) return (await this.chef.userOf(tokenId)) === this.account;
+    if (this.hybra) return this.hybra.stakedFor(gauge, tokenId, this.account);
     return new Contract(gauge, GAUGE_ABI, this.chain.provider).stakedContains(this.account, tokenId);
   }
 

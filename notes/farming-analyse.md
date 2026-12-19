@@ -21,7 +21,7 @@ aus ihrem Ordner (nicht im Repo, `curl -o notes/farming-skripte/pools.json https
 | kittenswap-algebra | HyperEVM | 4 | 0,45 Mio. $ | 0,62 Mio. $ | KITTEN `0x6182…9364` | drin (1.37.0, siehe unten) |
 | blackhole-clmm | Avalanche | 13 | 1,1 Mio. $ | 0,47 Mio. $ | BLACK | drin (1.13.0) |
 | supernova-cl | Ethereum | 5 | 0,36 Mio. $ | 163 Mio. $ (APR bis 85.000 %, unplausibel, prüfen) | SUPER `0x00Da…0c78` | offen |
-| hybra-v4 | HyperEVM | 13 | 0,37 Mio. $ | 0,28 Mio. $ | `0x067b…a9C8` | offen |
+| hybra-v4 | HyperEVM | 13 | 0,37 Mio. $ | 0,28 Mio. $ | HYBR `0x067b…a9C8` (als rHYBR) | drin (1.38.0, siehe unten) |
 | thena-integral | BNB Chain | 10 | 0,5 Mio. $ | 0,20 Mio. $ | THE | drin (1.13.0) |
 | alien-base-v3 | Base | 8 | 0,34 Mio. $ | 0,06 Mio. $ | ALB | offen (Hinweis: Rewards evtl. nur für ALM-/LP-Token) |
 | alandale-v3 | Robinhood | 4 | 0,12 Mio. $ | 0,04 Mio. $ | `0xD1e8…AEeA` | offen |
@@ -179,3 +179,37 @@ e2e:integral-fork`). Alles an der Chain geprüft (nur lesen; Skripte `notes/farm
   heutigen Stand als den von vor einer Stunde, die Gebühren-APR von Project X, HyperSwap und Ramses dort war in den
   ersten Stunden viel zu niedrig; seit 1.37.0 prüft er mit `getBlockNumber()`, an welchem Block der Aufruf lief.
 
+
+## Hybra (HyperEVM), geprüft am 19.12.2026
+
+Eingebaut in 1.38.0 (DEX `hybra`, `HYBRA_ADAPTER` in `src/dex-adapter.ts`, Gauges in `src/hybra.ts`, Fork-Test `npm run
+e2e:hybra-fork`). Quelltext: öffentliches Repo des Audits code-423n4/2025-10-hybra-finance (`ve33/contracts/CLGauge/
+GaugeCL.sol`, `GaugeManager.sol`, `RewardHYBR.sol`), alles an der Chain geprüft (nur lesen; Skripte
+`notes/farming-skripte/hybra/h1.cjs` bis `h11.cjs`, `NODE_USE_ENV_PROXY=1 node h1.cjs`, RPC über `HYPER_RPC`).
+
+- **Aufbau:** Pools des ersten Aerodrome Slipstream (Pool mit `gauge()`, `stakedLiquidity`, `rewardRate`,
+  `rewardReserve`, `periodFinish`, `unstakedFee`), Gauges von Blackholes ve(3,3). CL-Factory
+  `0x32b9dA73215255d50D84FeB51540B75acC1324c2` (215 Pools, Tick-Spacings 1, 5, 10, 50, 100, 150, 200, 2000, dynamische
+  Gebühr), Position-Manager `0xcc9E3991360229Fd13694022b9456D371f1a2568` („Hybra Position NFT“, `mint` mit 12 Feldern
+  wie Aero), SwapRouter `0xbEc2Bf10B7172C8E5621569bD285E9adB1806426` (aus den Absendern der Swap-Events, `factory()` =
+  CL-Factory, `exactInputSingle` wie Slipstream). Kein Quoter gefunden: der eigene Quoter der App rechnet richtig (die
+  Pools rufen `uniswapV3SwapCallback`; live 1 WHYPE → 65,94 USDC).
+- **Gebühren:** `unstakedFee` 1e6 (100 %): ungestakt verdient eine Position keine Gebühren; die Gebühren gestakter
+  Liquidität gehen an die Voter. Eine Position verdient also nur gestakt, und nur HYBR.
+- **Gauge (GaugeCL):** `deposit(tokenId)` (Freigabe des NFT an den Gauge, sammelt offene Gebühren an den Absender),
+  `withdraw(tokenId, redeemType)` zahlt die Rewards beim Verlassen aus; `getReward` nur über den GaugeManager
+  `0x742CAA5bA7C92ca6CFeBfD0e73c21739b3b65d5e` (`DISTRIBUTION()` des Gauges, `claimRewards(gauge, ids, redeemType)`
+  durch den Besitzer). `earned(tokenId)` nur für den Einzahler (`_stakes[msg.sender]`, sonst „Not Staked“); kein
+  `stakedValues`/`stakedContains`, kein Getter `periodFinish()`; Getter `rHYBR()`, `poolAddress()`, `VE()`,
+  `DISTRIBUTION()`, Dauer 604800 s. Keine Mindest-Stakezeit. 67 Gauges mit 1053 gestakten NFTs (19.12.2026).
+- **Rewards als rHYBR** (`0x6879db7E84C38E5F580B464D2F19E91E09f4bc98`), beim Abholen eingelöst: Typ 0 = HYBR
+  (`0x067b0C72aa4C6Bd3BFEFfF443c536DCd6a25a9C8`) zum `fixedConversionRate` (8000 = 80 %, der Rest geht an gHYBR),
+  Typ 1 = veHYBR mit längster Sperre, Typ 2 = gHYBR (`0x348b11cBb801fAB12834E66691b7f25fe72B8aa5`, 24 h
+  Transfersperre, Abheben nur als gesperrte veNFT mit 1 % Gebühr). Der Bot nimmt Typ 0 und tauscht die HYBR; die APR
+  rechnet die App deshalb mit 80 % der Emissionen (auch im Pool-Finder: DefiLlamas `apyReward` von `hybra-v4` mal 0,8).
+- **Gestakte Positionen eines Wallets finden:** Die NFTs eines Gauges über `NPM.balanceOf(gauge)` und
+  `tokenOfOwnerByIndex`; ob eins dem Wallet gehört, verrät nur `earned` mit dem Wallet als Absender. Dafür legt die App
+  für einen `eth_call` den Code von Multicall3 an die Adresse des Wallets (State-Override): dessen Aufrufe kommen dann
+  vom Wallet. Live auf beiden RPCs von HyperEVM geprüft (alle 1053 NFTs in einem Aufruf, gut 6,8 Mio. Gas; die App fragt
+  je 300, ≈ 2 Mio. Gas, halbiert bei einer Ablehnung).
+- **DefiLlama:** Projekt `hybra-v4`, 13 Pools mit HYBR am 18.12.2026. Logo-Slug `hybra-v4`.

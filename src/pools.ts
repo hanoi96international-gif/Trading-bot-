@@ -124,9 +124,10 @@ export interface GaugeAprs {
   /**
    * No gauge read from the chain (Uniswap, SushiSwap, Algebra, Pharaoh …, src/gauge-pools.ts poolDepthGauge): the fees
    * of the last day and the rewards a source counts, shared by the liquidity at the price. "farm": the rewards go to
-   * positions in a farm (Blackhole, Thena); "position": to every position in range (Pharaoh, Merkl campaigns).
+   * positions in a farm (Blackhole, Thena); "position": to every position in range (Pharaoh, Merkl campaigns);
+   * "gauge": to positions staked in a gauge whose rewards the app does not read from the chain here (Hybra).
    */
-  plain?: 'farm' | 'position';
+  plain?: 'farm' | 'position' | 'gauge';
 }
 
 /** Widths of the finder's table "APR je Range" (± percent around the price), as src/gauge-pools.ts reads them. */
@@ -395,6 +396,7 @@ const DEX_NAMES: Record<string, string> = {
   'ramses-cl-v2': 'Ramses V3',
   'nest-cl': 'Nest CL',
   'kittenswap-algebra': 'KittenSwap',
+  'hybra-v4': 'Hybra',
 };
 
 /** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
@@ -417,6 +419,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'thena-integral': 'thena-integral',
   'kittenswap-algebra': 'kittenswap',
   'nest-cl': 'nest-cl',
+  'hybra-v4': 'hybra',
   up: 'up',
   fables: 'fables',
 };
@@ -513,6 +516,8 @@ export function poolKeyOf(poolMeta: string | null | undefined): { fee?: number; 
 const finite = (value: number | null | undefined): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
+const scaled = (value: number | undefined, factor: number): number | undefined => (value === undefined ? undefined : value * factor);
+
 /** How the kind of a pool names a token of the catalog of tokenized assets. */
 const RWA_LABELS: Record<RwaKind, string> = {
   gold: 'Gold',
@@ -604,8 +609,14 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     const tvl = finite(pool.tvlUsd);
     if (tvl === undefined || tvl < MIN_TVL_USD) continue;
     const apyBase = finite(pool.apyBase);
-    const apyReward = finite(pool.apyReward);
-    const apy = finite(pool.apy) ?? (apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined);
+    // Hybra: the rewards at what redeeming the rHYBR gives (HYBRA_REDEEM_SHARE)
+    const hybra = pool.project.toLowerCase() === 'hybra-v4';
+    const share = hybra ? HYBRA_REDEEM_SHARE : 1;
+    const llamaReward = finite(pool.apyReward);
+    const apyReward = llamaReward === undefined ? undefined : llamaReward * share;
+    const apy = hybra
+      ? apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined
+      : (finite(pool.apy) ?? (apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined));
     if (apy === undefined || apy < 0 || apy > MAX_APY) continue;
     const address = onSolana ? SOLANA_ADDRESS : EVM_ADDRESS;
     const tokens = Array.isArray(pool.underlyingTokens) && pool.underlyingTokens.every((t) => typeof t === 'string' && address.test(t))
@@ -632,7 +643,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       apy,
       apyBase,
       apyReward,
-      apyMean30d: finite(pool.apyMean30d),
+      apyMean30d: hybra ? scaled(finite(pool.apyMean30d), share) : finite(pool.apyMean30d),
       apyBase7d: finite(pool.apyBase7d),
       apyPct7D: finite(pool.apyPct7D),
       volumeUsd1d: finite(pool.volumeUsd1d),
@@ -650,6 +661,13 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
   }
   return result;
 }
+
+/**
+ * Hybra pays rHYBR, which the bot redeems for HYBR at rHYBR's conversion rate (fixedConversionRate, 80 % since the
+ * start, read on-chain 19.12.2026; the bot reads it at every APR of a position). DefiLlama counts every rHYBR as one
+ * HYBR: the finder shows what the bot gets.
+ */
+export const HYBRA_REDEEM_SHARE = 0.8;
 
 /** The entry comes from DefiLlama's list (it has DefiLlama's id: history, page, pool details). */
 export function fromLlama(pool: FinderPool): boolean {

@@ -223,6 +223,9 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
               ? ''
               : plain === 'farm'
                 ? ` Die ${gauge.reward} laut DefiLlama bekommen Positionen in der Farm; gerechnet, als wäre die ganze Liquidität am Preis in der Farm (ist es weniger, gibt es mehr).`
+                : plain === 'gauge'
+                ? ` Die ${gauge.reward} laut DefiLlama bekommen gestakte Positionen; gerechnet, als wäre die ganze Liquidität am Preis gestaked (ist es weniger, gibt es mehr)` +
+                  (gauge.reward === 'HYBR' ? ', und mit 80 % je rHYBR, wie der Bot sie in HYBR einlöst.' : '.')
                 : ` Die Rewards${gauge.reward ? ` (${gauge.reward})` : ''} laut ${gauge.reward === 'Merkl' ? 'Merkl' : 'DefiLlama'} auf die Liquidität am Preis verteilt (geschätzt).`)
         : fables
         ? 'Fables verteilt die FABLES einer Stunde nach dem Wert der gestakten Liquidität in der Range: jede Breite bekommt dieselbe APR, ' +
@@ -1727,7 +1730,7 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
-            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral und KittenSwap (Pools mit Farm) auf den Chains der App. Gebühren ' +
+            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral, KittenSwap (Pools mit Farm) und Hybra auf den Chains der App. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
             'solange der Preis in ihrer Range ist.',
         ),
@@ -3948,6 +3951,8 @@ export class AppUi {
         return [`${info.farming ?? 'Reward'}-Rewards in der Farm`, 'Gebühren an die Voter', 'Dynamische Gebühr', 'Algebra Integral'];
       case 'kittenswap':
         return ['KITTEN-Rewards in der Farm', 'Gebühren an die Voter', 'Dynamische Gebühr', 'HyperEVM'];
+      case 'hybra':
+        return ['HYBR-Rewards beim Staken', 'Gebühren an die Voter', 'Pools nach Tick-Spacing', 'Keine Mindest-Stakezeit'];
       case 'pancake-v3':
         return ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'Keine Mindest-Stakezeit'];
       case 'fables':
@@ -3992,6 +3997,15 @@ export class AppUi {
         return 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot verwaltet nur die Standard-Pools von Thena (die mit Farm); Pools mit eigenem Deployer (ALM-Pools) nicht.';
       case 'kittenswap':
         return 'KittenSwap ist ein ve(3,3)-DEX auf HyperEVM (der EVM von Hyperliquid) auf Algebra Integral, wie Thena: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: KITTEN-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die KITTEN ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm. Er verwaltet nur die Standard-Pools (die mit Farm); KittenSwaps Gebühren-Pools ohne Farm (eigener Deployer) nicht. Einen Quoter hat KittenSwap nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. Gas bezahlst du in HYPE.';
+      case 'hybra':
+        return (
+          'Hybra (hybra.finance) ist ein ve(3,3)-DEX auf HyperEVM (der EVM von Hyperliquid), ein Ableger von Blackhole mit Pools wie das erste ' +
+          'Aerodrome Slipstream: Pools nach Tick-Spacing, Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter (auch ungestakt bekommt eine ' +
+          'Position keine), gestaked verdient sie HYBR. Das Gauge zahlt sie als rHYBR aus; der Bot löst sie beim Abholen gleich in HYBR ein (gerade zu ' +
+          '80 %, der Rest geht an die gHYBR-Halter; 1:1 gäbe es nur als gesperrtes veHYBR oder gHYBR) und zahlt sie getauscht wieder ein. Eine ' +
+          'Mindest-Stakezeit gibt es nicht. Einen Quoter hat Hybra nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt ' +
+          'am Pool vor. Gas bezahlst du in HYPE.'
+        );
       case 'fables':
         return (
           'Fables (fables.fi) ist ein DEX auf der Robinhood Chain aus Uniswap-V4-Pools mit eigenem Hook: Gebühr wechselt (bei Aktien nach Handelszeiten), ' +

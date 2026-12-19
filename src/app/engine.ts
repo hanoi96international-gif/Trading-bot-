@@ -13,6 +13,7 @@ import { type CoreRequest, HyperBigBlocks } from '../hypercore-blocks.ts';
 import { MULTICALL3 } from '../multicall.ts';
 import { farmedPositions } from '../masterchef.ts';
 import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
+import { hybraStakedPositions } from '../hybra.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
@@ -1054,9 +1055,12 @@ export class Engine {
       // farmed one lies in the MasterChef, which lists them per wallet
       adapter.masterChef && contracts.masterChef
         ? farmedPositions(contracts.masterChef, provider, this.address).then((ids) => ids.map((tokenId) => ({ tokenId })))
-        : adapter.gauges
-          ? stakedPositions((data) => provider.call({ to: MULTICALL3, data }), getAddress(factoryAddress), this.address, this.poolLists)
-          : Promise.resolve([]),
+        : adapter.hybraGauges
+          ? // Hybra: the gauges do not list their depositors; the NFTs they hold, asked as this wallet (src/hybra.ts)
+            hybraStakedPositions((data) => provider.call({ to: MULTICALL3, data }), provider, getAddress(factoryAddress), npmAddress, this.address, this.poolLists)
+          : adapter.gauges
+            ? stakedPositions((data) => provider.call({ to: MULTICALL3, data }), getAddress(factoryAddress), this.address, this.poolLists)
+            : Promise.resolve([]),
     ]);
     const entries = [...ids.map((tokenId) => ({ tokenId, staked: false })), ...staked.map(({ tokenId }) => ({ tokenId, staked: true }))];
     const open = entries.filter(

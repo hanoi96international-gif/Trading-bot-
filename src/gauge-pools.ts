@@ -749,8 +749,11 @@ export interface PoolDepth {
   usd1?: number;
 }
 
-/** Who gets the rewards a source counts for a pool without a gauge: positions in a farm, or every position in range. */
-export type PlainRewards = { symbol?: string; farm: boolean };
+/**
+ * Who gets the rewards a source counts for a pool without a gauge read from the chain: positions in a farm, staked
+ * positions (`gauge`, Hybra), or every position in range.
+ */
+export type PlainRewards = { symbol?: string; farm: boolean; gauge?: boolean };
 
 /**
  * The APR by the width of a new position in a pool whose rewards the app does not read from the chain (Uniswap,
@@ -780,6 +783,6 @@ export function poolDepthGauge(depth: PoolDepth, pool: FinderPool, rewards: Plai
     }),
     stakedShare: 1,
     reward: rewards.symbol ?? '',
-    plain: rewards.farm ? 'farm' : 'position',
+    plain: rewards.gauge ? 'gauge' : rewards.farm ? 'farm' : 'position',
   };
 }

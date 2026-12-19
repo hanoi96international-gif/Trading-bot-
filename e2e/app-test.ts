@@ -42,6 +42,7 @@ import {
   setComputeUnitPrice,
 } from '../src/solana/programs.ts';
 import { SOLANA_RPCS } from '../src/solana/rpc.ts';
+import { MULTICALL3_CODE } from '../src/multicall3-code.ts';
 import { AGENT_TYPES, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, actionHash } from '../src/hypercore.ts';
 import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
@@ -93,7 +94,7 @@ for (let i = 0; ; i++) {
 // Multicall3 at its address on every real chain (the app batches its reads through it)
 await new JsonRpcProvider(RPC, 8453, { staticNetwork: true }).send('anvil_setCode', [
   '0xcA11bde05977b3631167028862bE2a173976CA11',
-  readFileSync(fileURLToPath(new URL('./multicall3.runtime.hex', import.meta.url)), 'utf8').trim(),
+  MULTICALL3_CODE,
 ]);
 
 // a second chain stands in for HyperEVM (chain 999): the app reaches it under HyperEVM's real RPC addresses (see
@@ -114,7 +115,7 @@ for (let i = 0; ; i++) {
 }
 await hyperProvider.send('anvil_setCode', [
   '0xcA11bde05977b3631167028862bE2a173976CA11',
-  readFileSync(fileURLToPath(new URL('./multicall3.runtime.hex', import.meta.url)), 'utf8').trim(),
+  MULTICALL3_CODE,
 ]);
 const HYPEREVM_RPCS = ['https://rpc.hyperliquid.xyz/evm', 'https://rpc.hypurrscan.io'];
 
@@ -1438,8 +1439,8 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 19, 'siebzehn DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables, Nest und KittenSwap), DefiLlama und LlamaSwap');
-  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'KittenSwap', 'LlamaSwap']) {
+  assert.equal(await sites.locator('button.browser-site').count(), 20, 'achtzehn DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap und Hybra), DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'KittenSwap', 'Hybra', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
   await shot('5a-browser');
@@ -1456,14 +1457,14 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 20, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Orca und Raydium)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 21, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Orca und Raydium)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 // every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
 // over the network and stayed grey when that failed)
 {
   const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
-  assert.equal(logos.length, 20, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.equal(logos.length, 21, `ein Logo je Kachel (${JSON.stringify(logos)})`);
   assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
 }
 await shot('22-dexe');
@@ -2568,6 +2569,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
     assert.ok((await text()).includes(part), `KittenSwap-Karte nennt „${part}“`);
   }
   await shot('23f-dexe-kittenswap');
+  // Hybra (1.38.0): Slipstream pools with Blackhole's gauges on HyperEVM, HYBR (as rHYBR, redeemed) when staked
+  await page.locator('.dex-picker').getByRole('button', { name: 'Hybra', exact: true }).click();
+  await until('Hybra', async () => (await text()).includes('www.hybra.finance'), 10);
+  for (const part of ['HYBR-Rewards beim Staken', 'Gebühren an die Voter', 'Pools nach Tick-Spacing', 'HyperEVM', 'rHYBR', '80 %']) {
+    assert.ok((await text()).includes(part), `Hybra-Karte nennt „${part}“`);
+  }
+  await shot('23g-dexe-hybra');
   // Algebra DEXes (one pool per pair, dynamic fee)
   await page.locator('.dex-picker').getByRole('button', { name: 'Camelot V3' }).click();
   await until('Camelot', async () => (await text()).includes('app.camelot.exchange') && (await text()).includes('Algebra'), 10);

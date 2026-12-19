@@ -60,6 +60,7 @@ export type DexId =
   | 'hyperswap-v3'
   | 'nest-cl'
   | 'kittenswap'
+  | 'hybra'
   | 'fables';
 
 export const DEX_IDS: readonly DexId[] = [
@@ -80,6 +81,7 @@ export const DEX_IDS: readonly DexId[] = [
   'hyperswap-v3',
   'nest-cl',
   'kittenswap',
+  'hybra',
   'fables',
 ];
 
@@ -600,6 +602,27 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  hybra: {
+    id: 'hybra',
+    name: 'Hybra',
+    url: 'https://www.hybra.finance',
+    gauges: true,
+    gaugeReward: 'HYBR',
+    chains: {
+      // Hybra (a fork of Blackhole's ve(3,3) with pools of the first Aerodrome Slipstream): CL factory 0x32b9…24c2 (tick
+      // spacings 1, 5, 10, 50, 100, 150, 200, 2000; dynamic swap fee, unstakedFee 100 %: the fees go to the voters), a
+      // gauge per pool (pool.gauge(), src/hybra.ts) paying rHYBR that the bot redeems for HYBR at once
+      // (fixedConversionRate, 80 % in December 2026); router from the senders of the pools' swaps (factory() = the CL
+      // factory), no quoter found (the app's own, the pools call uniswapV3SwapCallback). Checked on-chain 19.12.2026
+      // against the sources of code-423n4/2025-10-hybra-finance
+      '999': {
+        positionManager: '0xcc9E3991360229Fd13694022b9456D371f1a2568',
+        swapRouter: '0xbEc2Bf10B7172C8E5621569bD285E9adB1806426',
+        quoter: SWAP_QUOTER_ADDRESS,
+        rewardToken: '0x067b0C72aa4C6Bd3BFEFfF443c536DCd6a25a9C8', // HYBR
+      },
+    },
+  },
   kittenswap: {
     id: 'kittenswap',
     name: 'KittenSwap',
@@ -627,9 +650,9 @@ export function onePoolPerPair(id: DexId | undefined): boolean {
   return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral' || id === 'nest-cl' || id === 'kittenswap';
 }
 
-/** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh, Ramses, Blackhole), not by fee tier. */
+/** Pools of the DEX are keyed by tick spacing (Aero, up., Hybra, Pharaoh, Ramses, Blackhole), not by fee tier. */
 export function keyedByTickSpacing(id: DexId | undefined): boolean {
-  return (id ?? 'aero') === 'aero' || id === 'up' || id === 'pharaoh-v3' || id === 'ramses-v3' || id === 'blackhole-clmm';
+  return (id ?? 'aero') === 'aero' || id === 'up' || id === 'hybra' || id === 'pharaoh-v3' || id === 'ramses-v3' || id === 'blackhole-clmm';
 }
 
 /** Staking is Algebra farming (Blackhole, Thena): the position stays in the wallet, see src/algebra-farming.ts. */
