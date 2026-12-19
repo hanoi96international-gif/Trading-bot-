@@ -1557,6 +1557,11 @@ Gebühren und Rewards.
   geht höchstens ab, was der Schritt braucht (dazu Gebühren und Miete, zusammen höchstens 0,1 SOL). Beim Abziehen
   gelten Mindestbeträge (was bei ±0,5 % Preis herauskäme), beim Einzahlen Höchstbeträge. Token mit einem Programm
   im Transfer-Hook oder mit einer Transfergebühr nimmt die App nicht (die xStocks haben den Hook ohne Programm).
+- **Token mit Faktor (ab 1.47.0):** Die xStocks sind Token-2022 mit „Scaled UI Amount“: Die angezeigte Menge ist die
+  Menge an der Chain mal einem Faktor, den der Emittent setzt (etwa für Dividenden; SPYx am 19.12.2026 ≈ 1,0098).
+  Positionen (Mengen, Preis und Range), Rewards und der Tausch zeigen seit 1.47.0 die angezeigte Menge wie Phantom
+  und Jupiter; vorher wichen sie um diesen Faktor ab (knapp 1 %). Dollarwerte rechnet die App mit Jupiters Preis je
+  angezeigtem Token. Plant der Emittent einen neuen Faktor, gilt er ab dem Zeitpunkt, den der Token nennt.
 - **Abstürze:** Jeder Schritt (Abziehen, Tauschen, Einzahlen) wird vor dem Senden gespeichert. Nach einem Neustart
   prüft die App an der Chain, ob die letzte Transaktion angekommen ist, und macht dort weiter, ohne etwas doppelt zu
   senden. Scheitert ein Schritt, versucht sie es nach 5, 15, 30 und 60 Minuten wieder. „Abbrechen“ an der Karte
@@ -2340,7 +2345,8 @@ DEX dazukommt (braucht icons.llamao.fi).
 Solana (ab 1.21.0), ohne `@solana/web3.js` (nur `@noble/curves` und `@noble/hashes`):
 - `src/solana/`: `base.ts` (Base58, Base64, compact-u16), `keys.ts` (ed25519, Ableitung wie Phantom über SLIP-0010
   m/44'/501'/n'/0', Import als Base58 oder Zahlenliste), `programs.ts` (System, Token, Token-2022, Token-Konten
-  (ATA, PDA), Compute-Budget, Memo), `tx.ts` (Nachrichten legacy und v0 mit Lookup-Tables, lesen und bauen),
+  (ATA, PDA), Compute-Budget, Memo; `mintUiMultiplier` liest die Extension `ScaledUiAmount`, Typ 25, aus dem
+  Mint-Konto, ab 1.47.0), `tx.ts` (Nachrichten legacy und v0 mit Lookup-Tables, lesen und bauen),
   `rpc.ts` (`SolanaRpc` über mehrere Knoten: publicnode lehnt `getTokenAccountsByOwner` ab und gibt höchstens 10
   Konten je `getMultipleAccounts`; `sendAndConfirm`), `guard.ts` (`checkMessage`: Gebühr zahlt die Wallet, sie
   unterschreibt allein, nur erlaubte Programme; `checkSimulation`: Konten der Wallet nach der Simulation).
