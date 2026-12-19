@@ -1730,7 +1730,8 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
-            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral, KittenSwap und Supernova (Pools mit Farm) und Hybra auf den Chains der App. Gebühren ' +
+            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral, KittenSwap und Supernova (Pools mit Farm), Hybra, Nest, Fables und ' +
+            'Alandale auf den Chains der App. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
             'solange der Preis in ihrer Range ist.',
         ),

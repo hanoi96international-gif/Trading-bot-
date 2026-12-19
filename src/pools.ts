@@ -309,7 +309,7 @@ const DEX_PREFIXES = [
   'maverick', 'fluid-dex', 'ekubo', 'solidly', 'equalizer', 'lynex', 'nile', 'nuri', 'etherex', 'blackhole',
   'hyperswap', 'project-x', 'swapx', 'beets-dex', 'wagmi', 'baseswap', 'alienbase', 'alien-base', 'swapbased',
   'kim-', 'syncswap', 'izumi', 'iziswap', 'dackieswap', 'spookyswap', 'zyberswap', 'hydrex', 'katana', 'woofi',
-  'vvs-', 'fluxion', 'sparkdex', 'hybra', 'supernova', 'kittenswap', 'hercules', 'icarus', 'shapeswap', 'smardex',
+  'vvs-', 'fluxion', 'sparkdex', 'hybra', 'supernova', 'alandale', 'kittenswap', 'hercules', 'icarus', 'shapeswap', 'smardex',
   'oswap', 'zkswap', 'pangolin', 'mdex', 'kyberswap', 'nest-', 'satsuma', 'metropolis', 'sovryn', 'clipper',
   'velocore', 'swapr', 'honeyswap', 'spiritswap', 'beamswap', 'stellaswap', 'ubeswap', 'mento', 'fables',
 ];

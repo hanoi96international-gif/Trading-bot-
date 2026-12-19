@@ -10,6 +10,7 @@ import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, k
 import { type DexId, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
 import { MasterChef } from '../src/masterchef.ts';
 import { HybraGauges } from '../src/hybra.ts';
+import { rewardServer } from '../src/nest.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
@@ -122,6 +123,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'uniswap-v3', keys: [500, 3000], other: '0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec' },
       // Ramses V3: no quoter on the chain (the app's own in eth_call); USDG/SPY CL1, its largest pool (December 2026)
       { dex: 'ramses-v3', keys: [1], other: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c' },
+      // Alandale: built like Nest (one pool per pair, LUTE for the wallet), WETH/USDG; no quoter on the chain either
+      { dex: 'alandale', keys: [0] },
     ],
     // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
     swaps: [{ token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' }],
@@ -348,9 +351,11 @@ for (const { dex, keys, other } of targets) {
     assert.equal(await new MasterChef(info.gauge, provider).userOf(BigInt(result.tokenId)), me, `${dex}: für die Wallet gebucht`);
   } else assert.equal(owner, me, `${dex}: Position in der Wallet`);
   if (dexInfo(dex).walletRewards) {
-    // Nest counts NEST from its own index: the app tells the server about the mint
+    // Nest counts NEST from its own index: the app tells the server about the mint; Alandale's site reports nothing
     await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.ok(notices.some((url) => url.includes('/v3-liquidity?') && url.includes(result.hash)), `${dex}: Meldung an den Server`);
+    const told = notices.some((url) => url.includes('/v3-liquidity?') && url.includes(result.hash));
+    if (rewardServer(dex)?.notices) assert.ok(told, `${dex}: Meldung an den Server`);
+    else assert.ok(!told, `${dex}: keine Meldung an den Server`);
   }
   if (farmingDex(dex)) {
     // farmed: the NFT stays in the wallet, the position manager names the farming center

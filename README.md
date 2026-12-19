@@ -3,7 +3,7 @@
 <img src="src/assets/logo.webp" width="96" alt="Logo von Conan Money">
 
 **Conan Money** (bis 1.4.0 „Aero-Bot“) ist ein Bot für deine Liquiditätspositionen auf
-**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0), **Ramses V3** (ab 1.21.0), **Fables** (ab 1.34.0), **Nest** auf HyperEVM (ab 1.36.0), **KittenSwap** mit Farming auf HyperEVM (ab 1.37.0), **Hybra** auf HyperEVM (ab 1.38.0) und **Supernova** mit Farming auf Ethereum (ab 1.39.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
+**[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0), **Ramses V3** (ab 1.21.0), **Fables** (ab 1.34.0), **Nest** auf HyperEVM (ab 1.36.0), **KittenSwap** mit Farming auf HyperEVM (ab 1.37.0), **Hybra** auf HyperEVM (ab 1.38.0), **Supernova** mit Farming auf Ethereum (ab 1.39.0) und **Alandale** auf der Robinhood Chain (ab 1.40.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
@@ -19,7 +19,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), up., Ramses V3 und Fables (Robinhood Chain), Project X, HyperSwap V3, Ramses V3, Nest, KittenSwap und Hybra (HyperEVM) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up., Ramses V3, Fables, Nest, KittenSwap oder Hybra über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), Supernova (Ethereum), up., Ramses V3, Fables und Alandale (Robinhood Chain), Project X, HyperSwap V3, Ramses V3, Nest, KittenSwap und Hybra (HyperEVM) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up., Ramses V3, Fables, Nest, KittenSwap, Hybra, Supernova oder Alandale über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
@@ -1249,6 +1249,35 @@ Position und mit echtem Geld noch nicht.
 **USDT auf Ethereum** nimmt eine neue Freigabe nur an, wenn die alte auf 0 steht. Der Bot konnte das schon; ab 1.39.0
 setzen auch „Tauschen“, „Position anlegen“ und die Vaults eine übrig gebliebene Freigabe erst auf 0.
 
+### Alandale auf der Robinhood Chain (Reiter „DEXe“, ab 1.40.0)
+
+**Alandale** (app.alandale.xyz) ist ein ve(3,3)-DEX auf der **Robinhood Chain**, gebaut wie Nest: Pools von
+**Algebra Integral** (ein Pool je Paar, die Gebühr setzt ein Plugin je Tausch neu), viele Aktien- und Meme-Token gegen
+WETH oder USDG. Am 19.12.2026 hatten 67 Pools ein Gauge; bei DefiLlama (Projekt „alandale-v3“) stehen fünf, zusammen
+gut 136 Tsd. $ und gut 45 Tsd. $ LUTE im Jahr (z. B. WETH/SPY mit etwa 31 %). Der Bot kann Rebalance, Compound,
+Nachlegen, Erhöhen, Verringern, Abholen, „Position anlegen“ (auch aus dem Pool-Finder) und Tauschen, alles wie bei Nest:
+
+- **Kein Staken:** Die Position bleibt in deinem Wallet und verdient **LUTE**, solange der Preis in ihrer Range liegt.
+  In den Pools mit Gauge gehen die **Handelsgebühren ganz an die Voter**.
+- **LUTE zählt der Server von Alandale** für die **ganze Wallet**. Die App fragt ihn (`app.alandale.xyz`, nur mit der
+  Adresse der Wallet) nach dem Stand und einer Unterschrift (gilt etwa 30 Tage) und holt die LUTE damit am Vertrag von
+  Alandale ab (`GaugeRewarder`, wie bei Nest). Der Bot holt sie bei jedem Rebalance und Compound ab, tauscht sie und
+  zahlt sie mit ein; eine Abholung gilt für alle Alandale-Positionen der Wallet. Anders als bei Nest meldet die App dem
+  Server nichts (die Seite von Alandale tut das auch nicht).
+- **Web-App (iPhone):** Der Server von Alandale erlaubt keine Abfragen aus dem Browser. In der Web-App zeigt die Karte
+  deshalb keine LUTE, und der Bot holt keine ab (Rebalance und Compound laufen ohne sie); die LUTE bleiben auf
+  app.alandale.xyz abholbar. Die Android-App und der Rechner-Bot holen sie ab.
+- **Karte:** „x LUTE (ganze Wallet) · Stand hh:mm“, „APR live“ aus dem Pool-Finder (DefiLlama, Durchschnitt des Pools).
+- **Klein und schwankend:** Die Pools sind klein, LUTE kann schnell fallen. Einen Quoter hat Alandale nicht auf der
+  Chain: Die App rechnet jeden Tausch mit ihrem eigenen Quoter vor. Gas bezahlst du in ETH.
+
+Oben im Reiter „DEXe“ Alandale wählen: anlegen auf app.alandale.xyz im Browser der App (mit der Wallet), hinzufügen per
+Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=alandale`. Geprüft auf einer Kopie der
+Robinhood Chain mit den echten Verträgen und Pools von Alandale (`npm run e2e:alandale-fork`, „Position anlegen“ mit
+`FORK_CHAIN=4663 FORK_DEXES=alandale FORK_DEAL=1 npm run fork:anlegen`); die Abholung dort mit einer eigenen
+Unterschrift (der Schlüssel von Alandale ist auf der Kopie ersetzt). Mit dem echten Server nur gelesen; an einer
+echten Position und mit echtem Geld noch nicht.
+
 ### Weitere Chains (ab 1.8.0)
 
 Neben den Aero-Chains kennt die App jetzt **BNB Chain, Polygon, Avalanche und Unichain** (Guthaben, Senden,
@@ -1264,7 +1293,7 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 | Ethereum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Supernova (neu in 1.39.0, NOVA in der Farm) |
 | Arbitrum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (neu in 1.11.0) |
 | OP Mainnet | Aero, Uniswap V3 und V4, SushiSwap V3 |
-| Robinhood Chain | Aero, Uniswap V3 und V4 (neu in 1.10.0), up. (neu in 1.18.0), Ramses V3 (neu in 1.21.0) |
+| Robinhood Chain | Aero, Uniswap V3 und V4 (neu in 1.10.0), up. (neu in 1.18.0), Ramses V3 (neu in 1.21.0), Fables (neu in 1.34.0), Alandale (neu in 1.40.0, LUTE für die Wallet) |
 | BNB Chain | Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Thena Integral (neu in 1.13.0) |
 | Polygon | Uniswap V3 und V4, SushiSwap V3, QuickSwap V3 (neu in 1.11.0) |
 | Avalanche | Uniswap V3 und V4, Pharaoh V3 (neu in 1.12.0), Blackhole CLMM (neu in 1.13.0) |
@@ -1277,8 +1306,8 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
 BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
-Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3, seit 1.36.0 auch Nest, seit 1.37.0 KittenSwap, seit 1.38.0 Hybra, seit 1.39.0 Supernova auf Ethereum), ohne
-echtes Geld. Project X, HyperSwap, KittenSwap, Hybra und Supernova haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
+Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3, seit 1.36.0 auch Nest, seit 1.37.0 KittenSwap, seit 1.38.0 Hybra, seit 1.39.0 Supernova auf Ethereum, seit 1.40.0 Alandale), ohne
+echtes Geld. Project X, HyperSwap, KittenSwap, Hybra, Supernova und Alandale haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
 Quoter (siehe Ramses V3 auf der Robinhood Chain).
 
 Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe
@@ -2402,6 +2431,14 @@ Auflösen und Abholen; scheitert es, geht der Ablauf ohne weiter) und tauscht si
 Nach Mint, Erhöhen, Verringern und Abholen meldet er den Hash an `/api/listener/api/transaction-notification/`
 (`notifyNest`, wie die Seite von Nest; ohne Fehler bei keiner Antwort). Der Trader meldet eine neue Position ebenso.
 
+Alandale (ab 1.40.0, DEX `alandale`, `ALANDALE_ADAPTER` in `src/dex-adapter.ts`) ist wie Nest gebaut (Algebra-1.x-
+Position-Manager und Router auf Pools von Algebra Integral), hat aber keinen Quoter an der Chain (`quoteWithCode`).
+`src/nest.ts` kennt dafür je DEX einen `RewardServer` (`rewardServer(dex)`: Seite, Rewarder, URL der Abfrage, Parser,
+ob Meldungen erwartet werden, ob der Server CORS erlaubt). Alandale: `GET app.alandale.xyz/api/claim?address=` gibt
+`{totalAmount, deadline, signature}` oder `null` (`parseAlandaleClaim`), Rewarder `0x8A76…799D`, keine Meldungen, kein
+CORS. Ohne CORS legt der Rebalancer in der Web-App (`RebalancerOptions.inBrowser`, von der Engine zusammen mit
+`fablesDirect` false gesetzt) keine `NestRewards` an: Rebalance und Compound laufen ohne LUTE, die Karte nennt den Grund.
+
 Uniswap V4 (`src/uniswap-v4.ts`) ist anders gebaut: ein PoolManager für alle Pools (Pool = Schlüssel aus Token,
 Gebühr, Tick-Spacing und Hook, die Id ist dessen Hash), Positionen im PositionManager, der `modifyLiquidities` mit
 einer Liste von Aktionen nimmt (DECREASE, MINT, INCREASE, SETTLE, TAKE, CLOSE_CURRENCY, WRAP, UNWRAP, SWEEP), Lesen
@@ -2564,6 +2601,12 @@ gezählt). Eine Position im Pool WHYPE/USDC, ein großer Verkauf aus der Range, 
 (abgeholt, getauscht, neu angelegt; Meldungen für Abholen, Abziehen und Anlegen), die Karte mit den offenen NEST, ein
 Compound mit 500 NEST und „Abholen“ von 200 NEST ins Wallet. „Position anlegen“ prüft `FORK_CHAIN=999
 FORK_DEXES=nest-cl npm run fork:anlegen` (300 USDC ±5 %, Meldung an den Server).
+
+**Test von Alandale** (`npm run e2e:alandale-fork`, ab 1.40.0): Fork der Robinhood Chain (Port 8563) mit den echten
+Verträgen und Pools von Alandale, gebaut wie der Test von Nest: eigener Unterzeichner im `GaugeRewarder`
+(Speicherplatz 0x100), nachgespielter Server (`/api/claim?address=`), eine Position im Pool WETH/USDG, Rebalance mit
+1.000 LUTE, Compound mit 500 LUTE, „Abholen“ von 200 LUTE; geprüft wird auch, dass die App dem Server nichts meldet.
+„Position anlegen“: `FORK_CHAIN=4663 FORK_DEXES=alandale FORK_DEAL=1 npm run fork:anlegen` (300 USDG ±5 %).
 
 **Test gegen SushiSwap V3** (`npm run e2e:sushi`): dieselben Szenarien mit `DEX=sushi-v3`, mit den Uniswap-Verträgen
 und dem ersten V3-SwapRouter aus `@uniswap/v3-periphery` (wie SushiSwap ihn auf den echten Chains nutzt).
