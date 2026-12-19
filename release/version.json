@@ -1,14 +1,13 @@
 {
-  "versionCode": 67,
-  "versionName": "1.39.0",
-  "apk": "aero-bot-1.39.0.apk",
-  "size": 2774331,
-  "sha256": "8033025f6b0b98a7c86859458e6bc9784d9e1ddf9361a4f26ce54731d0083049",
+  "versionCode": 68,
+  "versionName": "1.40.0",
+  "apk": "aero-bot-1.40.0.apk",
+  "size": 2785831,
+  "sha256": "0e64eca72379a0588439b50238a65e60691d4e50aa266bc518bac75ebf3e7fbc",
   "minSdk": 26,
   "notes": [
-    "Supernova auf Ethereum: Farm mit NOVA-Rewards im Bot, im Trader und im Pool-Finder (APR je Range statt DefiLlamas Wert über eine Tick-Spanne)",
-    "Rewards beim Rebalance und Compound auch über KyberSwap oder Velora getauscht, wenn das mindestens 1 % mehr bringt als der Pool des DEX",
-    "USDT auf Ethereum: Tauschen, Position anlegen und Vaults setzen eine alte Freigabe erst auf 0",
-    "Browser mit Wallet für supernova.xyz"
+    "Alandale auf der Robinhood Chain: Rebalance, Compound, Erhöhen, Verringern, Abholen und Position anlegen, LUTE für die ganze Wallet vom Server von Alandale abgeholt und mit eingezahlt",
+    "Pool-Finder und Reiter DEXe mit Alandale (APR laut DefiLlama), Browser mit Wallet für app.alandale.xyz",
+    "Web-App: Alandales Server erlaubt keine Abfragen aus dem Browser, die LUTE bleiben dort auf app.alandale.xyz abholbar"
   ]
 }

@@ -1,11 +1,10 @@
 {
-  "versionCode": 67,
-  "versionName": "1.39.0-web",
-  "sw": "67-e4ca656d7c27",
+  "versionCode": 68,
+  "versionName": "1.40.0-web",
+  "sw": "68-c49746b438a1",
   "notes": [
-    "Supernova auf Ethereum: Farm mit NOVA-Rewards im Bot, im Trader und im Pool-Finder (APR je Range statt DefiLlamas Wert über eine Tick-Spanne)",
-    "Rewards beim Rebalance und Compound auch über KyberSwap oder Velora getauscht, wenn das mindestens 1 % mehr bringt als der Pool des DEX",
-    "USDT auf Ethereum: Tauschen, Position anlegen und Vaults setzen eine alte Freigabe erst auf 0",
-    "Browser mit Wallet für supernova.xyz"
+    "Alandale auf der Robinhood Chain: Rebalance, Compound, Erhöhen, Verringern, Abholen und Position anlegen, LUTE für die ganze Wallet vom Server von Alandale abgeholt und mit eingezahlt",
+    "Pool-Finder und Reiter DEXe mit Alandale (APR laut DefiLlama), Browser mit Wallet für app.alandale.xyz",
+    "Web-App: Alandales Server erlaubt keine Abfragen aus dem Browser, die LUTE bleiben dort auf app.alandale.xyz abholbar"
   ]
 }

@@ -252,7 +252,7 @@ e2e:integral-fork`). Alles an der Chain geprüft (nur lesen; Skripte `notes/farm
   Rewards im Jahr zurück (APR × Wert einer Tick-Stufe) und zeigt die APR je Range wie bei den anderen Farmen.
 - **Gas:** am 19.12.2026 ≈ 0,06 gwei auf Ethereum, ein Rebalance mit Farm (≈ 1,5 Mio. Gas) also wenige Cent.
 
-## Alandale (Robinhood Chain), an der Chain geprüft am 19.12.2026 (Einbau offen)
+## Alandale (Robinhood Chain), an der Chain geprüft am 19.12.2026 (eingebaut in 1.40.0)
 
 Skripte: `notes/farming-skripte/alandale/` (`s1` Voter, Minter und alle Pools mit Gauge, `s2` Implementierung hinter
 einem Proxy und Selektoren, `s3` was ein Gauge nimmt, `s4` Factory und Plugin, `s5` wohin die LUTE eines Gauges gehen,
@@ -286,5 +286,5 @@ Repository DefiLlama/yield-server (Subgraph bei Goldsky, Voter, Minter).
   **kein CORS-Header** (die Web-App kann ihn nicht lesen). Die Wallets aus dem Ereignis `0x34fc…` des Rewarders (nicht
   indiziert: Wallet, Betrag, bisher abgeholt): `eth_call` der Abholung als Wallet geht durch (90.721 Gas), von einer
   anderen Adresse `InvalidSignature()` (0x8baa579f). Die Seite meldet ihrem Server keine Transaktionen (anders als Nest).
-- **Einbau (in Arbeit, WIP auf `claude/sleepy-davinci-sfkgpw`):** DEX `alandale` wie Nest (`walletRewards`,
+- **Einbau (released in 1.40.0):** DEX `alandale` wie Nest (`walletRewards`,
   `ALANDALE_ADAPTER`, `RewardServer` in `src/nest.ts`: `NEST_SERVER`, `ALANDALE_SERVER`).
