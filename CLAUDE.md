@@ -59,6 +59,24 @@ Perps-Konto), Abschnitte unten.
 0. **Supernova: „nur wenige Verträge angezeigt“** (Meldung oben). Prüfen: an der Chain gab es 52 Farmen
    (`notes/farming-analyse.md` „Supernova CL“); wie viele zeigt der Pool-Finder (DefiLlama `supernova-cl` plus
    Chain-Quelle?), die Karte im Reiter DEXe und die Positionssuche? Den Nutzer nach der Ansicht fragen, falls unklar.
+0a. **Alle Pools aller Anbieter finden** (Auftrag des Nutzers 19.12.2026: „Es müssen von allen Anbietern alle Pools
+   gefunden werden, habe das Gefühl, das ist unvollständig“; gehört mit Punkt 0 zusammen). Vorgehen: je DEX des Bots
+   und je Chain die Zahl der Pools an der Chain (Factory: `allPools`/Events, Voter/Gauges, Farmen) gegen das zählen,
+   was der Pool-Finder zeigt, die Lücken mit Grund auflisten und schließen. Bekannte Stellen, an denen heute Pools
+   wegfallen (am Code nachgesehen, noch nicht gemessen):
+   - Pool-Finder-Quellen: DefiLlama (ab `MIN_TVL_USD` 1.000 $, auch `Yields.java`; viele DEXe dort nur teilweise oder
+     gar nicht, z. B. PancakeSwap V3 auf BNB Chain, QuickSwap V3), KyberSwap Earn (nur seine Listen), Merkl (nur Pools
+     mit Kampagne), GeckoTerminal (nur Trend-Pools). Eine eigene Chain-Quelle (`src/gauge-pools.ts`,
+     `src/app/chain-pools.ts` `FINDER_NAMES`) gibt es nur für Aero, up. und die CAKE-Farmen; für Supernova, Blackhole,
+     Thena, KittenSwap, Hybra, Nest, Alandale, Pharaoh, Ramses, Uniswap V3/V4, Sushi, Camelot, Project X, HyperSwap,
+     Fluxion, Fables fehlt sie.
+   - Filter: `botDex` (z. B. Thena und KittenSwap nur mit `apyReward`, V4 ohne Hook bzw. ohne Delta-Rechte),
+     `depositable`, `MAX_FEE` 3 %, `keepBest` (gespeichert werden je Gruppe und Sortierung nur die besten 100, bis die
+     Liste neu gelesen ist).
+   - Positionssuche der Wallet: je DEX eigene Wege (Aero/up. über Gauges, V4 über Transfer-Logs nur der letzten
+     Blöcke, Fables über den Indexer bzw. bald die Logs, Hybra über `hybraStakedPositions`); prüfen, ob gestakte bzw.
+     gefarmte Positionen aller DEXe gefunden werden.
+   Ergebnis je DEX in `notes/` festhalten (Zahl an der Chain, Zahl im Pool-Finder, Grund für jede Lücke).
 1. **Release 1.43.0 abschließen** (siehe Stand oben). Danach: ~~HyperCore-Token außer HYPE und Perps-Konto~~.
 2. **Fables-Positionssuche in der Web-App** (Idee unter 1.35.0). **Neuer Befund (19.12.2026), einfacher als der
    Spiegel-Job:** Der Robinhood-RPC erlaubt `eth_getLogs` mit **einer** Adresse und Einzelwerten je Topic über
@@ -1253,7 +1271,8 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 ### Als Nächstes (Reihenfolge)
 
 AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026, 12:40 UTC)“ ganz oben: die Lücken der Reihe nach
-   (zuerst Punkt 0: Supernova zeigt laut Nutzer „nur wenige Verträge“, dann Release 1.43.0 abschließen, dann die
+   (zuerst Punkt 0 und 0a: Supernova zeigt laut Nutzer „nur wenige Verträge“, alle Pools aller Anbieter finden, dann
+   Release 1.43.0 abschließen, dann die
    Fables-Positionssuche in der Web-App); Zeitplan des Fables-Spiegels mit dem Nutzer besprechen.
 
 AAA00000000000. **Nach 1.43.0, sobald released (nur der Nutzer):** Reiter Swap → Bridge: in der HyperCore-Karte „Token“ wählen (z. B.
