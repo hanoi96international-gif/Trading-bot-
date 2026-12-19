@@ -4,10 +4,19 @@
 // FORK_DEAL=1 puts 2000 USDC into the wallet instead of swapping (fewer requests to the public RPC).
 // FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 5000 (Mantle), 999 (HyperEVM), 57073 (Ink), 4663
 // (Robinhood Chain) or 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
+// FORK_REBALANCE=1 then also rebalances with the computer bot (src/index.ts): a position of 300 of the stablecoin just
+// outside the price in the pool of the first plain V3 DEX (no gauge, farm or wallet rewards) is out of range at once;
+// the bot withdraws it, swaps about half and mints a new position around the price (X Layer and Ink, December 2026).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
+import { dexAdapter, isV3Style } from '../src/dex-adapter.ts';
 import { type DexId, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
+import type { BotState } from '../src/state.ts';
 import { MasterChef } from '../src/masterchef.ts';
 import { HybraGauges } from '../src/hybra.ts';
 import { rewardServer } from '../src/nest.ts';
@@ -297,6 +306,8 @@ for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
 
 // ------------------------------------------------------------------ positions: 300 of the stablecoin each, ±5 %
 const targets = (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
+/** Pools the app put a position into (for FORK_REBALANCE). */
+const created: PoolInfo[] = [];
 for (const { dex, keys, other } of targets) {
   // the first pool of the list that exists and takes 300 of the stablecoin (the app refuses a pool too thin for it)
   let info: PoolInfo | undefined;
@@ -369,8 +380,128 @@ for (const { dex, keys, other } of targets) {
   const rest1 = Number(formatUnits(result.rest1, t1.decimals));
   const restValue = getAddress(t0.address) === getAddress(STABLE) ? rest0 + rest1 / plan.info.price : rest1 + rest0 * plan.info.price;
   assert.ok(restValue < 9, `${dex}: Rest ${restValue.toFixed(2)} ${chain.stableSymbol} (über 3 %)`);
+  created.push(info);
   results.push(
     `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit 300 ${chain.stableSymbol}, ±5 %${result.staked ? (info.farm || masterChefDex(dex) ? ', in der Farm' : ', gestaked') : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
+  );
+}
+
+// ------------------------------------------------------------------ rebalance with the computer bot (FORK_REBALANCE=1)
+const plainV3 = (dex: DexId) =>
+  isV3Style(dex) && !dexInfo(dex).gauges && !farmingDex(dex) && !masterChefDex(dex) && !dexInfo(dex).positionRewards && !dexInfo(dex).walletRewards;
+if (process.env.FORK_REBALANCE) {
+  const info = created.find((c) => plainV3(c.dex));
+  assert.ok(info, 'FORK_REBALANCE: ein Pool eines einfachen V3-DEX');
+  const adapter = dexAdapter(info.dex);
+  const npmAddress = dexContracts(info.dex, CHAIN_ID)!.positionManager;
+  const signer = key.connect(provider);
+  const npm = new Contract(npmAddress, adapter.positionManagerAbi, signer);
+  const pool = adapter.pool(info.pool, provider);
+  const token = (address: string) =>
+    new Contract(address, ['function balanceOf(address) view returns (uint256)', 'function approve(address,uint256) returns (bool)'], signer);
+  const t0 = getAddress(info.token0.address);
+  const t1 = getAddress(info.token1.address);
+  const stableIs0 = t0 === getAddress(STABLE);
+  // only the stablecoin: above the price if it is token0, below it if it is token1
+  const [{ tick }, spacingRead] = await Promise.all([pool.slot0(), pool.tickSpacing()]);
+  const spacing = Number(spacingRead);
+  const current = Number(tick);
+  const lower = stableIs0 ? Math.ceil((current + spacing) / spacing) * spacing : Math.floor((current - spacing) / spacing) * spacing - 10 * spacing;
+  const upper = lower + 10 * spacing;
+  const amount = stableUnits('300');
+  const send = async (tx: Promise<{ hash: string; wait: () => Promise<{ status: number | null; logs: readonly { address: string; topics: readonly string[] }[] } | null> }>) => {
+    const receipt = await (await tx).wait();
+    assert.equal(receipt?.status, 1, 'Transaktion gescheitert');
+    return receipt!;
+  };
+  await send(token(STABLE).approve(npmAddress, amount));
+  const receipt = await send(
+    signer.sendTransaction({
+      to: npmAddress,
+      data: adapter.mintData({
+        token0: t0,
+        token1: t1,
+        key: info.key,
+        tickLower: lower,
+        tickUpper: upper,
+        amount0Desired: stableIs0 ? amount : 0n,
+        amount1Desired: stableIs0 ? 0n : amount,
+        amount0Min: 0n,
+        amount1Min: 0n,
+        recipient: me,
+        deadline: 2n ** 40n,
+      }),
+    }),
+  );
+  const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+  const minted = receipt.logs.find((l) => getAddress(l.address) === getAddress(npmAddress) && l.topics[0] === TRANSFER);
+  const id = BigInt(minted!.topics[3]!);
+  console.log(`\n=== Rebalance ${info.dex}: Position #${id}, Tick ${current}, Bereich ${lower}..${upper} (nur ${chain.stableSymbol}) ===`);
+  const before = [await token(t0).balanceOf(me), await token(t1).balanceOf(me)] as bigint[];
+
+  const work = mkdtempSync(join(tmpdir(), 'fork-rebalance-'));
+  const stateFile = join(work, 'fork.json');
+  const bot = fileURLToPath(new URL('..', import.meta.url));
+  const child = spawn(join(bot, 'node_modules', '.bin', 'tsx'), ['src/index.ts'], {
+    cwd: bot,
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: process.env.HOME ?? '',
+      RPC_URL: RPC,
+      DEX: info.dex,
+      TESTMODUS: 'nein',
+      WARTEZEIT_SEKUNDEN: '0',
+      PRUEF_INTERVALL_SEKUNDEN: '5',
+      RANGE_BREITE_PROZENT: '3',
+      PRIVATE_KEY: key.privateKey,
+      POSITION_ID: id.toString(),
+      ZUSTAND_DATEI: stateFile,
+      ENV_DATEI: join(work, 'keine.env'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  const onData = (chunk: Buffer) => {
+    output += chunk.toString();
+    for (const line of chunk.toString().split('\n')) if (line.trim()) console.log(`  [Bot] ${line}`);
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  const started = Date.now();
+  const readState = () => (existsSync(stateFile) ? (JSON.parse(readFileSync(stateFile, 'utf8')) as BotState) : undefined);
+  while (!(readState()?.history.length === 1 && !readState()?.rebalance) && child.exitCode === null) {
+    if (Date.now() - started > 600_000) {
+      child.kill('SIGKILL');
+      throw new Error('Rebalance: Zeitüberschreitung');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  child.kill('SIGINT');
+  assert.equal(await exited, 0, 'Bot beendet sauber');
+  const state = readState()!;
+  const next = BigInt(state.tokenId!);
+  assert.notEqual(next, id, 'neue Position');
+  const position = await npm.positions(next);
+  const now = Number((await pool.slot0()).tick);
+  assert.ok(Number(position.tickLower) <= now && now < Number(position.tickUpper), 'neuer Bereich enthält den Preis');
+  assert.equal(getAddress(await npm.ownerOf(next)), me, 'neue Position in der Wallet');
+  assert.equal((await npm.positions(id)).liquidity, 0n, 'alte Position leer');
+  const after = [await token(t0).balanceOf(me), await token(t1).balanceOf(me)] as bigint[];
+  assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest token0 = Wallet-Änderung');
+  assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest token1 = Wallet-Änderung');
+  // what stayed outside the position, in the stablecoin at the pool price: under 1 % of the 300
+  const sqrt = Number((await pool.slot0()).sqrtPriceX96) / 2 ** 96;
+  const raw1Per0 = sqrt * sqrt;
+  const rest0 = Number(BigInt(state.leftover0));
+  const rest1 = Number(BigInt(state.leftover1));
+  const restRaw = stableIs0 ? rest0 + rest1 / raw1Per0 : rest1 + rest0 * raw1Per0;
+  const rest = restRaw / 10 ** stableDecimals;
+  assert.ok(rest < 3, `Rest ${rest.toFixed(2)} ${chain.stableSymbol} von 300`);
+  assert.ok(!output.includes('Quoter nicht verfügbar'), 'Quotes mit dem Quoter');
+  assert.ok(/Getauscht: /.test(output), 'getauscht');
+  results.push(
+    `${NAME} ${info.dex}: Rebalance mit dem Rechner-Bot, Position #${id} → #${next} um den Preis (±3 %), Rest ≈ ${rest.toFixed(2)} ${chain.stableSymbol}`,
   );
 }
 
