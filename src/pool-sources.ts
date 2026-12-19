@@ -577,6 +577,7 @@ const DEX_PROJECTS: Record<DexId, string> = {
   'nest-cl': 'nest-cl',
   hybra: 'hybra-v4',
   'supernova-cl': 'supernova-cl',
+  alandale: 'alandale-v3',
   up: 'up',
   fables: 'fables',
 };

@@ -107,6 +107,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'hybra',
     'supernova-cl',
     'nest-cl',
+    'alandale',
     'up',
     'fables',
   ];

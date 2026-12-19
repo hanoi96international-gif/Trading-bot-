@@ -72,7 +72,12 @@ Auftrag (mit Keystore): **„Weiter mit Übergabe“**, also die Reihe unter 1.3
    `claim(uint256,uint256,bytes)` gegen die Signatur eines Servers). Einbau wie Nest: `src/nest.ts` auf mehrere
    Server/Rewarder verallgemeinern. Vorher den Server von Alandale finden (vermutlich
    `app.alandale.xyz/api/blaze/claim/claim-data?publicAddress=`, Host in der Umgebung freigeben, CORS prüfen).
-   Klein: gut 45 Tsd. $ LUTE im Jahr auf fünf Pools.
+   Klein: gut 45 Tsd. $ LUTE im Jahr auf fünf Pools. **Stand (WIP-Commit nach 1.39.0):** Server gefunden
+   (`app.alandale.xyz/api/claim?address=`, ohne CORS: Web-App holt keine LUTE ab), DEX `alandale`, Adapter,
+   `RewardServer` (Nest verallgemeinert), Pool-Finder, Texte, Logo, Browser, Hosts (Http.java) eingebaut; `npm test`
+   445 grün, `tsc` grün. Offen: Unit-Tests für `parseAlandaleClaim`/`ALANDALE_ADAPTER`, Fork-Test auf der Robinhood
+   Chain (Rebalance mit LUTE-Abholung, Server nachgespielt wie in `e2e/nest-fork.ts`), `fork:anlegen` 4663 mit
+   `alandale`, App-Test (23 Kacheln, 22 Browser-Seiten, Karte), README, Release 1.40.0.
 2. **Hydrex** (Base), 3. **Alien Base / Arrowfarm**, 4. die Lücken (Liste unter 1.38.0).
 
 ### 1.38.0 (released 19.12.2026 vormittags, Branch `claude/ecstatic-clarke-tgemht`, versionCode 66): Hybra

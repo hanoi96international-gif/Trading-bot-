@@ -39,7 +39,11 @@
 // quoter was found on the chain: quotes run the code of src/swap-quoter.ts, which answers Algebra's callback (December
 // 2026). Supernova CL (Ethereum) runs on Algebra Integral 1.2 like Blackhole: no default pools, one custom deployer per
 // tick spacing (found from all positions of its position manager), farms pay NOVA by eternal farming, the SwapRouter from
-// the senders of the pools' Swap events; no quoter on the chain either (December 2026).
+// the senders of the pools' Swap events; no quoter on the chain either (December 2026). Alandale (Robinhood Chain) is
+// built like Nest: Algebra Integral pools (one per pair) with the position manager and router of Algebra 1.x (found
+// from the Mint and Swap events of its pools; both report the factory), all swap fees of the pools with a gauge go to
+// the voters, LUTE is paid for the whole wallet by a GaugeRewarder against the signature of Alandale's server
+// (src/nest.ts); no quoter on the chain (December 2026).
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 import { SWAP_QUOTER_ADDRESS } from './swap-quoter.ts';
@@ -64,6 +68,7 @@ export type DexId =
   | 'kittenswap'
   | 'hybra'
   | 'supernova-cl'
+  | 'alandale'
   | 'fables';
 
 export const DEX_IDS: readonly DexId[] = [
@@ -86,6 +91,7 @@ export const DEX_IDS: readonly DexId[] = [
   'kittenswap',
   'hybra',
   'supernova-cl',
+  'alandale',
   'fables',
 ];
 
@@ -570,6 +576,27 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  alandale: {
+    id: 'alandale',
+    name: 'Alandale',
+    url: 'https://app.alandale.xyz',
+    gauges: false,
+    positionRewards: 'LUTE',
+    walletRewards: true,
+    chains: {
+      // Alandale: factory 0x1649…82F8 (pool deployer 0x2FAd…FC5F, one pool per pair), WNativeToken WETH, voter
+      // 0x4cF1…971C (pools, poolToGauge); the gauges hand their LUTE to the GaugeRewarder 0x8A76…799D, which pays the
+      // wallets against a signature of Alandale's server (src/nest.ts). Position manager ("Alandale Positions
+      // NFT-V2") from the Mint events, SwapRouter from the Swap events of its pools; both report the factory (checked
+      // on-chain 19.12.2026). No quoter on the chain: the app's own (src/swap-quoter.ts, Algebra's callback).
+      '4663': {
+        positionManager: '0xe62a5F67516dBDBA2Aa28b1512C8Ff44E42cB5c3',
+        swapRouter: '0x8971d5A8F950F021e97583855925B021bfaE2b35',
+        quoter: SWAP_QUOTER_ADDRESS,
+        rewardToken: '0xD1e861CC5Eee7eA88649206b74504D78CCD7AEeA', // LUTE
+      },
+    },
+  },
   'blackhole-clmm': {
     id: 'blackhole-clmm',
     name: 'Blackhole',
@@ -670,7 +697,7 @@ export const DEXES: Record<DexId, DexInfo> = {
 
 /** Algebra DEXes: one pool per pair (no fee tier or tick spacing), its fee changes with the volatility. */
 export function onePoolPerPair(id: DexId | undefined): boolean {
-  return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral' || id === 'nest-cl' || id === 'kittenswap';
+  return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral' || id === 'nest-cl' || id === 'kittenswap' || id === 'alandale';
 }
 
 /** Pools of the DEX are keyed by tick spacing (Aero, up., Hybra, Pharaoh, Ramses, Blackhole, Supernova), not by fee tier. */

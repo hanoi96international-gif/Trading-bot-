@@ -281,6 +281,10 @@ Repository DefiLlama/yield-server (Subgraph bei Goldsky, Voter, Minter).
 - **Größe:** DefiLlama 19.12.2026: fünf Pools, zusammen etwa 136 Tsd. $ TVL und gut 45 Tsd. $ LUTE im Jahr (USDG/NET
   76 Tsd. $ bei 11 %, WETH/SPY 23 Tsd. $ bei 31 %, WETH/LUTE 16 Tsd. $ bei 172 %, WETH/USDG und USDe/USDG je etwa
   11 Tsd. $ bei 8 bzw. 14 %). DefiLlama rechnet die APR über den ganzen TVL (nicht über eine Tick-Spanne).
-- **Einbau:** wie Nest (`walletRewards`), dafür `src/nest.ts` auf mehrere Server und Rewarder verallgemeinern. Offen:
-  der Server von Alandale (vermutlich `app.alandale.xyz/api/blaze/claim/claim-data?publicAddress=` wie bei Nest) und
-  ob er CORS erlaubt; dafür muss app.alandale.xyz in der Umgebung freigegeben werden.
+- **Server (geprüft 19.12.2026, `s7`, `s8`):** Die Seite (Next.js) fragt `GET app.alandale.xyz/api/claim?address=<wallet>`:
+  `{totalAmount, deadline, signature}` (Strings, Frist etwa 30 Tage) oder `null` ohne LUTE; kein Feld mit der Wallet,
+  **kein CORS-Header** (die Web-App kann ihn nicht lesen). Die Wallets aus dem Ereignis `0x34fc…` des Rewarders (nicht
+  indiziert: Wallet, Betrag, bisher abgeholt): `eth_call` der Abholung als Wallet geht durch (90.721 Gas), von einer
+  anderen Adresse `InvalidSignature()` (0x8baa579f). Die Seite meldet ihrem Server keine Transaktionen (anders als Nest).
+- **Einbau (in Arbeit, WIP auf `claude/sleepy-davinci-sfkgpw`):** DEX `alandale` wie Nest (`walletRewards`,
+  `ALANDALE_ADAPTER`, `RewardServer` in `src/nest.ts`: `NEST_SERVER`, `ALANDALE_SERVER`).

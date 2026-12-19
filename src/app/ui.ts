@@ -3968,6 +3968,8 @@ export class AppUi {
         return ['FABLES-Rewards beim Staken', 'Keine NFTs (Anteile)', 'Dynamische Gebühr', 'Keine Mindest-Stakezeit'];
       case 'nest-cl':
         return ['NEST-Rewards ohne Staken', 'Gebühren an die Voter', 'Dynamische Gebühr', 'HyperEVM'];
+      case 'alandale':
+        return ['LUTE-Rewards ohne Staken', 'Gebühren an die Voter', 'Dynamische Gebühr', 'Robinhood Chain'];
       default:
         return ['Gebühren', 'Kein Gauge'];
     }
@@ -4043,6 +4045,19 @@ export class AppUi {
           '(sie bleibt in deinem Wallet). Die NEST zählt der Server von Nest für die ganze Wallet und zahlt sie mit seiner Unterschrift aus; der Bot ' +
           'holt sie bei jedem Rebalance und Compound ab (eine Abholung gilt für alle Nest-Positionen der Wallet) und zahlt sie getauscht wieder ein. ' +
           'Antwortet der Server nicht, bleiben die NEST auf app.usenest.xyz abholbar. Gas bezahlst du in HYPE.'
+        );
+      case 'alandale':
+        return (
+          'Alandale (app.alandale.xyz) ist ein ve(3,3)-DEX auf der Robinhood Chain, gebaut wie Nest: Algebra-Integral-Pools (ein Pool je Paar, ' +
+          'Gebühr wechselt), viele Aktien-Token gegen WETH oder USDG. In den Pools mit Gauge gehen die Handelsgebühren ganz an die Voter; die ' +
+          'Position verdient LUTE, solange der Preis in ihrer Range liegt, ohne Staken (sie bleibt in deinem Wallet). Die LUTE zählt der Server von ' +
+          'Alandale für die ganze Wallet und zahlt sie mit seiner Unterschrift aus; der Bot holt sie bei jedem Rebalance und Compound ab (eine ' +
+          'Abholung gilt für alle Alandale-Positionen der Wallet) und zahlt sie getauscht wieder ein. Die Pools sind klein, LUTE kann schnell ' +
+          'fallen. Einen Quoter hat Alandale nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. ' +
+          'Gas bezahlst du in ETH. ' +
+          (this.isWeb()
+            ? 'In der Web-App erreicht die App den Server von Alandale nicht (er erlaubt keine Abfragen aus dem Browser): Die LUTE bleiben auf app.alandale.xyz abholbar.'
+            : 'Antwortet der Server nicht, bleiben die LUTE auf app.alandale.xyz abholbar.')
         );
       default:
         return 'Kein Gauge: Uniswap-Positionen verdienen Handelsgebühren.';
@@ -5124,10 +5139,11 @@ export class AppUi {
     const current = view.apr?.current;
     if (!current) return {};
     const perDay = (apr: number) => (current.valueUsd !== undefined ? (apr / 100 / 365) * current.valueUsd : undefined);
-    if (slotDex(slot.settings) === 'nest-cl' && current.earning === 'gebuehren') {
-      // Nest: the NEST are counted off-chain for the wallet; the finder has the pool's NEST APR from DefiLlama
+    const walletDex = slotDex(slot.settings);
+    if (dexInfo(walletDex).walletRewards && current.earning === 'gebuehren') {
+      // Nest and Alandale: the NEST or LUTE are counted off-chain for the wallet; the finder has the pool's APR from DefiLlama
       const tokens = view.tokenAddresses?.slice(0, 2);
-      const nest = tokens && tokens.length === 2 ? nestPoolApr(this.hooks.poolFinder.state().pools, slot.chainId, tokens) : undefined;
+      const nest = tokens && tokens.length === 2 ? nestPoolApr(this.hooks.poolFinder.state().pools, slot.chainId, tokens, walletDex) : undefined;
       if (nest !== undefined) {
         const apr = (current.fees ?? 0) + nest;
         return { apr, perDayUsd: perDay(apr), finder: `${view.rewardSymbol ?? 'NEST'} laut DefiLlama (Ø des Pools)` };

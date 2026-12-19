@@ -61,6 +61,7 @@ const ADDRESS_LOGOS: Record<string, string> = {
   '999:0x618275f8efe54c2afa87bfb9f210a52f0ff89364': DEX_EXTRA_LOGOS.kittenswap!, // KITTEN
   '999:0x067b0c72aa4c6bd3bfefff443c536dcd6a25a9c8': DEX_EXTRA_LOGOS.hybra!, // HYBR
   '1:0x00da8466b296e382e5da2bf20962d0cb87200c78': DEX_EXTRA_LOGOS['supernova-cl']!, // NOVA
+  '4663:0xd1e861cc5eee7ea88649206b74504d78ccd7aeea': DEX_EXTRA_LOGOS.alandale!, // LUTE
 };
 
 /** Trust Wallet's folder names of the chains (github.com/trustwallet/assets/blockchains). */
@@ -192,6 +193,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('hybra')) return DEX_EXTRA_LOGOS.hybra;
   // Supernova (Ethereum): DefiLlama's protocol "supernova-cl"
   if (lower.startsWith('supernova')) return DEX_EXTRA_LOGOS['supernova-cl'];
+  // Alandale (Robinhood Chain): DefiLlama's protocol "alandale-v3"
+  if (lower.startsWith('alandale')) return DEX_EXTRA_LOGOS.alandale;
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

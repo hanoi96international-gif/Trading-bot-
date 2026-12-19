@@ -126,7 +126,7 @@ import {
   unstakeCall as fablesUnstakeCall,
   withdrawCall as fablesWithdrawCall,
 } from './fables.ts';
-import { type ApiGet, NEST_REWARDER, NestRewards, claimCall as nestClaimCall } from './nest.ts';
+import { type ApiGet, NestRewards, claimCall as nestClaimCall, rewardServer } from './nest.ts';
 import { MULTICALL3 } from './multicall.ts';
 import type { RawCaller } from './swap-quoter.ts';
 import type { AggregatorRoute, SwapAggregator } from './app/aggregator.ts';
@@ -275,10 +275,16 @@ export interface RebalancerOptions {
   /** Fables: where the proofs come from (the web app reaches only the copy on GitHub). Default: fables-proofs, then the copy. */
   fablesSources?: readonly StreamSource[];
   /**
-   * Nest: GET with status and body (the server's signed claim of the wallet's NEST, and the reports of the bot's
-   * liquidity transactions). Without it the bot cannot claim NEST (they stay claimable on app.usenest.xyz).
+   * Nest and Alandale: GET with status and body (the server's signed claim of the wallet's NEST or LUTE, and Nest's
+   * reports of the bot's liquidity transactions). Without it the bot cannot claim them (they stay claimable on the
+   * DEX's site).
    */
   apiGet?: ApiGet;
+  /**
+   * True in the web app: apiGet reaches only servers that allow other sites (CORS); Alandale's does not, its LUTE stay
+   * claimable on app.alandale.xyz there.
+   */
+  inBrowser?: boolean;
   /**
    * Aggregators (KyberSwap, Velora) that may swap the reward token when they bring clearly more than the DEX's own
    * pool, or when the DEX has no pool from the reward token to the pair (e.g. NOVA, whose liquidity is in Supernova's
@@ -587,6 +593,8 @@ export class Rebalancer {
    * (src/nest.ts). `nestWallet` marks the DEX, `nest` the way to the server (missing where it cannot be reached).
    */
   private readonly nestWallet: boolean;
+  /** The web app (servers without CORS are out of reach). */
+  private readonly inBrowser: boolean;
   private readonly nest?: NestRewards;
   private readonly tokens = new Map<string, TokenInfo>();
   private readonly pendingTokens = new Map<string, Promise<TokenInfo>>();
@@ -670,7 +678,11 @@ export class Rebalancer {
       if (options.fetchJson) this.fablesStream = new FablesStream(chain.provider, options.fetchJson, undefined, undefined, options.fablesSources);
     }
     this.nestWallet = dexInfo(cfg.dex).walletRewards === true && (cfg.rewardToken ?? dexContracts(adapter.id, chain.chainId.toString())?.rewardToken) !== undefined;
-    if (this.nestWallet && options.apiGet) this.nest = new NestRewards(chain.provider, options.apiGet);
+    const server = rewardServer(adapter.id);
+    if (this.nestWallet && server && options.apiGet && (server.cors || !options.inBrowser)) {
+      this.nest = new NestRewards(chain.provider, options.apiGet, Date.now, server);
+    }
+    this.inBrowser = options.inBrowser === true;
     this.npm = new Contract(cfg.positionManager, this.dex.positionManagerAbi, chain.provider);
     this.router = new Contract(cfg.swapRouter, this.dex.routerAbi, chain.provider);
     this.quoter = new Contract(cfg.quoter, this.dex.quoterAbi, chain.provider);
@@ -3173,7 +3185,7 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         break;
       case 'unstake': {
-        if (this.nest && getAddress(receipt.to ?? ZeroAddress) === NEST_REWARDER) {
+        if (this.nest && getAddress(receipt.to ?? ZeroAddress) === getAddress(this.nest.rewarder)) {
           // the rewarder pays the NEST to the wallet: into the budget where NEST is a token of the pool, else swapped
           // next (swapReward); the operation's next step follows
           rb.pendingTx = undefined;
@@ -3316,7 +3328,7 @@ export class Rebalancer {
           this.out.log(`${info.symbol}-Rewards erhalten: ${this.fmt(amount, info)}`);
         }
         if (got0 > 0n || got1 > 0n) this.out.log(`Erhalten: ${this.fmt(got0, meta.token0)} und ${this.fmt(got1, meta.token1)}`);
-        if (this.nest && getAddress(receipt.to ?? ZeroAddress) === NEST_REWARDER) this.afterNestClaim(receipt);
+        if (this.nest && getAddress(receipt.to ?? ZeroAddress) === getAddress(this.nest.rewarder)) this.afterNestClaim(receipt);
         if ((this.farming || this.fables || this.nest) && !rb.claimedFarm) {
           // the farm (Fables: the stream, Nest: its rewarder) paid: the fees come next
           rb.claimedFarm = true;
@@ -4492,17 +4504,21 @@ export class Rebalancer {
         }
       }
       if (this.nestWallet) {
-        // Nest: the NEST of the whole wallet (all its Nest positions), as Nest's server counts them
+        // Nest and Alandale: the NEST or LUTE of the whole wallet (all its positions on the DEX), as the server counts them
         const rewardSymbol = reward?.symbol ?? this.rewardSymbol();
         if (!this.nest) {
-          return { reward, rewardSymbol, rewardsNote: 'Den Server von Nest erreicht der Bot hier nicht; die NEST stehen auf app.usenest.xyz.', unknown: false };
+          const site = rewardServer(this.dex.id)?.site ?? 'der Seite des DEX';
+          const where = this.inBrowser
+            ? `In der Web-App erreicht der Bot den Server von ${this.dex.name} nicht (er erlaubt keine Abfragen aus dem Browser); die ${rewardSymbol} stehen auf ${site}, die Android-App und der Rechner-Bot holen sie ab.`
+            : `Den Server von ${this.dex.name} erreicht der Bot hier nicht; die ${rewardSymbol} stehen auf ${site}.`;
+          return { reward, rewardSymbol, rewardsNote: where, unknown: false };
         }
         try {
           const owed = await this.nest.owed(this.account);
           return { reward, rewards: Number(formatUnits(owed.amount, reward?.decimals ?? 18)), rewardSymbol, rewardsAsOf: owed.asOf, unknown: false };
         } catch (error) {
           // shown as unknown, but the compound must not take it for "nothing to do"
-          return { reward, rewardSymbol, rewardsNote: `Server von Nest gerade nicht lesbar (${describeError(error)}).`, unknown: true };
+          return { reward, rewardSymbol, rewardsNote: `Server von ${this.dex.name} gerade nicht lesbar (${describeError(error)}).`, unknown: true };
         }
       }
       if (this.dex.positionRewards) {
@@ -4726,7 +4742,7 @@ export class Rebalancer {
     return this.cfg.rewardToken ?? this.state.rewardToken ?? REWARD_TOKENS[chainId];
   }
 
-  /** Symbol of the token the position earns: AERO in the gauge, the farm's reward (BLACK, THE), Pharaoh's PHAR, NEST. */
+  /** Symbol of the token the position earns: AERO in the gauge, the farm's reward (BLACK, THE), Pharaoh's PHAR, NEST, LUTE. */
   private rewardSymbol(): string {
     const info = dexInfo(this.dex.id);
     return info.farming ?? this.dex.positionRewards?.symbol ?? (this.nestWallet ? info.positionRewards : undefined) ?? info.gaugeReward ?? 'AERO';
@@ -4885,9 +4901,9 @@ export class Rebalancer {
       }
       if (this.nestWallet) {
         notes.push(
-          'In den Pools mit Emissionen gehen die Handelsgebühren an die Voter. Die Position verdient NEST, solange der Preis in ihrer ' +
-            'Range liegt; die zählt der Server von Nest für die ganze Wallet (hier nicht messbar). Ihren APR zeigt der Pool-Finder ' +
-            '(DefiLlama, Ø des Pools); der Bot holt die NEST bei jedem Rebalance und Compound ab.',
+          `In den Pools mit Emissionen gehen die Handelsgebühren an die Voter. Die Position verdient ${this.rewardSymbol()}, solange der Preis in ihrer ` +
+            `Range liegt; die zählt der Server von ${this.dex.name} für die ganze Wallet (hier nicht messbar). Ihren APR zeigt der Pool-Finder ` +
+            `(DefiLlama, Ø des Pools); der Bot holt die ${this.rewardSymbol()} bei jedem Rebalance und Compound ab.`,
         );
       }
     } else {
@@ -5261,16 +5277,16 @@ export class Rebalancer {
       owed = await nest.owed(this.account, true, this.chain.readTag);
     } catch (error) {
       if (isNoAnswer(error)) throw error;
-      this.throttledLog(`NEST-Rewards lassen sich gerade nicht abholen (${describeError(error)}). Sie bleiben abholbar.`, 'nest-claim');
+      this.throttledLog(`${this.rewardSymbol()}-Rewards lassen sich gerade nicht abholen (${describeError(error)}). Sie bleiben abholbar.`, 'nest-claim');
       return false;
     }
     if (!owed.claim) return false;
-    const request = { to: NEST_REWARDER, data: nestClaimCall(owed.claim) };
+    const request = { to: nest.rewarder, data: nestClaimCall(owed.claim) };
     try {
       await this.simulate(() => this.chain.provider.call({ ...request, from: this.account }), request);
     } catch (error) {
       if (isNoAnswer(error) || error instanceof LaggingNodeError) throw error;
-      this.out.warn(`Die NEST-Rewards ließen sich nicht abholen (${describeError(error)}). Sie bleiben auf app.usenest.xyz abholbar.`);
+      this.out.warn(`Die ${this.rewardSymbol()}-Rewards ließen sich nicht abholen (${describeError(error)}). Sie bleiben auf ${nest.server.site} abholbar.`);
       return false;
     }
     const reward = await this.tokenInfo(getAddress(this.rewardTokenAddress()!));

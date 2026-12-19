@@ -27,14 +27,16 @@ final class Http {
      * details), KyberSwap Earn, Merkl and GeckoTerminal (pool lists), DexScreener (pools of the ETF tokens), GoPlus
      * (token check before a new position), Jupiter and Raydium (Solana: tokens, holdings, swap routes), Raydium and Orca
      * (Solana: pools of a token), Hyperliquid, Fables (proofs on S3, indexer) and the copy of Fables' proofs on GitHub
-     * (raw.githubusercontent.com, when S3 does not answer), and Nest's server (app.usenest.xyz: the signed claim of a
-     * wallet's NEST, reports of liquidity transactions).
+     * (raw.githubusercontent.com, when S3 does not answer), Nest's server (app.usenest.xyz: the signed claim of a
+     * wallet's NEST, reports of liquidity transactions) and Alandale's (app.alandale.xyz: the signed claim of a wallet's
+     * LUTE).
      */
     private static final Set<String> API_HOSTS = new HashSet<>(Arrays.asList(
             "api.relay.link", "aggregator-api.kyberswap.com", "yields.llama.fi", "earn-service.kyberswap.com",
             "api.merkl.xyz", "api.geckoterminal.com", "api.dexscreener.com", "api.paraswap.io", "api.gopluslabs.io",
             "lite-api.jup.ag", "transaction-v1.raydium.io", "api-v3.raydium.io", "api.orca.so", "api.hyperliquid.xyz",
-            "fables-proofs.s3.amazonaws.com", "www.fables.fi", "raw.githubusercontent.com", "app.usenest.xyz"));
+            "fables-proofs.s3.amazonaws.com", "www.fables.fi", "raw.githubusercontent.com", "app.usenest.xyz",
+            "app.alandale.xyz"));
 
     private static final int MAX_BODY = 32 * 1024 * 1024;
 

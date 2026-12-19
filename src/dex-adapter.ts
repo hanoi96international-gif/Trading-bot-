@@ -859,6 +859,20 @@ export const NEST_CL_ADAPTER: DexAdapter = {
   },
 };
 
+/**
+ * Alandale (Robinhood Chain): built like Nest (position manager and router of Algebra 1.x, pools of Algebra Integral,
+ * all swap fees of the pools with a gauge to the voters, LUTE for the whole wallet by its GaugeRewarder, src/nest.ts).
+ * No quoter on the chain: quotes run the app's own quoter in eth_call (it answers Algebra's callback).
+ */
+const ALANDALE_BASE: DexAdapter = { ...algebraAdapter('alandale', 'Alandale'), pool: integralPool };
+export const ALANDALE_ADAPTER: DexAdapter = {
+  ...ALANDALE_BASE,
+  quote: async (quoter, input, from) =>
+    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
+      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+      : ALANDALE_BASE.quote(quoter, input, from),
+};
+
 function v4Only(what: string): never {
   throw new Error(`Uniswap V4: ${what} läuft über src/uniswap-v4.ts, nicht über den V3-Adapter.`);
 }
@@ -937,6 +951,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return HYBRA_ADAPTER;
     case 'supernova-cl':
       return SUPERNOVA_ADAPTER;
+    case 'alandale':
+      return ALANDALE_ADAPTER;
     default:
       throw new Error(`Unbekannter DEX ${String(id)}`);
   }

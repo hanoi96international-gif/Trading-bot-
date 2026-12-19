@@ -8,7 +8,7 @@ import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingD
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
-import { type ApiGet, notifyNest } from '../nest.ts';
+import { type ApiGet, notifyNest, rewardServer } from '../nest.ts';
 import { stakeData as chefStakeData } from '../masterchef.ts';
 import {
   FABLES_HOOK_ABI,
@@ -1369,7 +1369,8 @@ export class Trader {
       const ids = info.dex === 'fables' ? fablesDeposited(receipt.logs, info, plan, me) : mintedPositions(receipt.logs, contracts.positionManager, me);
       if (!ids.length) throw new TradeError('Die neue Position ist in der Transaktion nicht zu finden. Suche sie im Reiter unter „Positionen der Wallet suchen“.');
       const tokenId = ids[0]!;
-      if (dexInfo(info.dex).walletRewards && this.options.apiGet) void notifyNest(this.options.apiGet, 'add', receipt.hash, chainId);
+      // Nest's server counts the NEST from the reports of its app; Alandale's counts the positions itself
+      if (rewardServer(info.dex)?.notices && this.options.apiGet) void notifyNest(this.options.apiGet, 'add', receipt.hash, chainId);
       let staked = false;
       if (plan.stake && info.farm) {
         try {

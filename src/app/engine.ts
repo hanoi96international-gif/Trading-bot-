@@ -279,7 +279,8 @@ export interface EngineOptions {
   apiRequest?: (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
   /**
    * False: the app cannot reach fables.fi and its proofs on S3 (they allow no other site; the web app): FABLES come from
-   * the copy of the proofs on GitHub, and the search does not ask fables.fi's indexer.
+   * the copy of the proofs on GitHub, and the search does not ask fables.fi's indexer. Alandale's server (no CORS
+   * either) is not asked then: its LUTE stay claimable on app.alandale.xyz.
    */
   fablesDirect?: boolean;
 }
@@ -1453,7 +1454,7 @@ export class Engine {
       fetchJson: this.fetchJson(),
       apiGet: this.apiGet(),
       aggregators: this.aggregators(),
-      ...(this.opts.fablesDirect === false ? { fablesSources: ['mirror'] as const } : {}),
+      ...(this.opts.fablesDirect === false ? { fablesSources: ['mirror'] as const, inBrowser: true } : {}),
     });
   }
 

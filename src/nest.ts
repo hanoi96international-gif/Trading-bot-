@@ -13,6 +13,13 @@
 // Nest's app reports every liquidity transaction to its server (GET …/api/listener/api/transaction-notification/…,
 // v3-liquidity after a mint or an increase, v3-decrease-liquidity and v3-burn with the pool), and the claim
 // (…/claim?claimTransaction=). The bot does the same, best effort: the server's count is what pays the NEST.
+//
+// Alandale (app.alandale.xyz, Robinhood Chain) runs the same GaugeRewarder for LUTE (proxy 0x8A76…799D, EIP-712 name
+// "GaugeRewarder", claim(uint256,uint256,bytes)). Checked 19.12.2026: GET app.alandale.xyz/api/claim?address=<wallet>
+// answers {totalAmount, deadline, signature} (no wallet in the answer, no CORS header: the web app cannot read it) or
+// null for a wallet without LUTE; the deadline is about 30 days ahead. An eth_call of the claim from a wallet that
+// claimed before went through (90,721 gas), from another address it reverts with InvalidSignature(). Alandale's app
+// reports nothing to its server (the server counts the positions itself).
 import { Contract, Interface, type Provider, ZeroHash, getAddress, isHexString } from 'ethers';
 import { NEST_REWARDER_ABI } from './abis.ts';
 
@@ -23,6 +30,49 @@ export const NEST_TOKEN = '0x07c57E32a3C29D5659bda1d3EFC2E7BF004E3035';
 
 /** A GET that gives status and body (Nest answers 400 for a wallet without NEST). */
 export type ApiGet = (url: string) => Promise<{ status: number; body: string }>;
+
+/** A server that counts a DEX's rewards for whole wallets and signs the claims at its GaugeRewarder. */
+export interface RewardServer {
+  /** Host of the server and the site (texts: "… stehen auf <site>"). */
+  site: string;
+  /** The GaugeRewarder that pays against the server's signature. */
+  rewarder: string;
+  /** URL of the wallet's signed claim. */
+  claimUrl(account: string): string;
+  /** The claim in the answer; undefined: nothing to claim. Throws on anything else (no transaction then). */
+  parse(status: number, body: string, account: string): NestClaim | undefined;
+  /** Nest: the server learns of each liquidity transaction and claim from the app (and from the bot). */
+  notices: boolean;
+  /** The server answers other sites (CORS): the web app can read it. */
+  cors: boolean;
+}
+
+export const NEST_SERVER: RewardServer = {
+  site: 'app.usenest.xyz',
+  rewarder: NEST_REWARDER,
+  claimUrl: (account) => claimDataUrl(account),
+  parse: (status, body, account) => parseClaimData(status, body, account),
+  notices: true,
+  cors: true,
+};
+
+export const ALANDALE_API = 'https://app.alandale.xyz/api';
+/** Alandale's GaugeRewarder on the Robinhood Chain (LUTE). */
+export const ALANDALE_REWARDER = '0x8A76f49e091F21C896122B4879541930322b799D';
+
+export const ALANDALE_SERVER: RewardServer = {
+  site: 'app.alandale.xyz',
+  rewarder: ALANDALE_REWARDER,
+  claimUrl: (account) => `${ALANDALE_API}/claim?address=${getAddress(account).toLowerCase()}`,
+  parse: (status, body) => parseAlandaleClaim(status, body),
+  notices: false,
+  cors: false,
+};
+
+/** The reward server of a DEX that pays for whole wallets (walletRewards). */
+export function rewardServer(dex: string): RewardServer | undefined {
+  return dex === 'nest-cl' ? NEST_SERVER : dex === 'alandale' ? ALANDALE_SERVER : undefined;
+}
 
 /** A claim the server signed for a wallet. */
 export interface NestClaim {
@@ -93,6 +143,30 @@ export function parseClaimData(status: number, body: string, account: string): N
   };
 }
 
+/**
+ * Alandale's claim: {totalAmount, deadline, signature} or null (nothing to claim). The answer names no wallet: a claim
+ * signed for another one would revert (InvalidSignature), and the bot simulates every claim before sending it.
+ */
+export function parseAlandaleClaim(status: number, body: string): NestClaim | undefined {
+  // 200 with null is "nothing to claim"; anything but 200 (a moved API too) is no answer
+  if (status !== 200) throw new Error(`app.alandale.xyz antwortet mit HTTP ${status}`);
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    throw new Error('app.alandale.xyz antwortet ohne lesbare Daten.');
+  }
+  if (data === null) return undefined;
+  const record = (data ?? {}) as Record<string, unknown>;
+  const amount = typeof record.totalAmount === 'string' || typeof record.totalAmount === 'number' ? String(record.totalAmount) : '';
+  const deadline = Number(record.deadline);
+  const signature = typeof record.signature === 'string' ? record.signature : '';
+  if (!/^\d+$/.test(amount) || !Number.isSafeInteger(deadline) || deadline <= 0 || !isHexString(signature) || signature.length < 132) {
+    throw new Error('app.alandale.xyz antwortet mit einer unvollständigen Abholung.');
+  }
+  return { total: BigInt(amount), deadline, signature };
+}
+
 /** Calldata of the claim at the GaugeRewarder. */
 export function claimCall(claim: NestClaim): string {
   return claim.identifier
@@ -121,7 +195,10 @@ export async function notifyNest(get: ApiGet, kind: NestNotice, txHash: string, 
   }
 }
 
-/** Answers of the server by the GET that asked and the wallet: the bots of all Nest positions of a wallet share them. */
+/**
+ * Answers of the server by the GET that asked, the server and the wallet: the bots of all positions of a wallet on that
+ * DEX share them.
+ */
 const ANSWERS = new WeakMap<ApiGet, Map<string, { at: number; claim: Promise<NestClaim | undefined> }>>();
 
 export class NestRewards {
@@ -131,19 +208,26 @@ export class NestRewards {
     private readonly provider: Provider,
     private readonly get: ApiGet,
     private readonly now: () => number = Date.now,
+    readonly server: RewardServer = NEST_SERVER,
   ) {
-    this.contract = new Contract(NEST_REWARDER, NEST_REWARDER_ABI, provider);
+    this.contract = new Contract(server.rewarder, NEST_REWARDER_ABI, provider);
+  }
+
+  /** The GaugeRewarder that pays the claims. */
+  get rewarder(): string {
+    return this.server.rewarder;
   }
 
   /** The server's claim for the wallet: a fresh one for a claim, one of the last minutes for the card. */
   async claimData(account: string, fresh = false): Promise<{ claim?: NestClaim; asOf: number }> {
     let answers = ANSWERS.get(this.get);
     if (!answers) ANSWERS.set(this.get, (answers = new Map()));
-    const key = getAddress(account);
+    const wallet = getAddress(account);
+    const key = `${this.server.site}:${wallet}`;
     const known = answers.get(key);
     if (known && !fresh && this.now() - known.at < OWED_KEEP_MS) return { claim: await known.claim, asOf: known.at };
     const at = this.now();
-    const claim = this.get(claimDataUrl(key)).then((response) => parseClaimData(response.status, response.body, key));
+    const claim = this.get(this.server.claimUrl(wallet)).then((response) => this.server.parse(response.status, response.body, wallet));
     answers.set(key, { at, claim });
     try {
       return { claim: await claim, asOf: at };
@@ -171,13 +255,14 @@ export class NestRewards {
     return { amount, ...(usable ? { claim } : {}), asOf };
   }
 
-  /** Reports a transaction to Nest's server like its app does; never fails (best effort). */
-  notify(kind: NestNotice, txHash: string, chainId: string, pool?: string): Promise<boolean> {
+  /** Reports a transaction to Nest's server like its app does; never fails (best effort). Other servers: nothing. */
+  async notify(kind: NestNotice, txHash: string, chainId: string, pool?: string): Promise<boolean> {
+    if (!this.server.notices) return false;
     return notifyNest(this.get, kind, txHash, chainId, pool);
   }
 
   /** Forgets the server's answer for the wallet (after a claim: the next card asks again). */
   forget(account: string): void {
-    ANSWERS.get(this.get)?.delete(getAddress(account));
+    ANSWERS.get(this.get)?.delete(`${this.server.site}:${getAddress(account)}`);
   }
 }
