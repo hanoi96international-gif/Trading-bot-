@@ -1500,14 +1500,14 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 23, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, Orca und Raydium)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 24, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, Orca, Raydium und Meteora)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 // every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
 // over the network and stayed grey when that failed)
 {
   const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
-  assert.equal(logos.length, 23, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.equal(logos.length, 24, `ein Logo je Kachel (${JSON.stringify(logos)})`);
   assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
 }
 await shot('22-dexe');
@@ -1521,11 +1521,17 @@ await page.locator('.dex-tile.solana-dex-tile', { hasText: 'Orca' }).click();
   assert.equal(await card.getByRole('button', { name: 'Pools im Finder' }).count(), 1);
   assert.equal(await page.locator('section.solana-add').count(), 1, 'Hinzufügen bzw. Solana-Wallet einrichten');
   await shot('22b-dexe-orca');
+  // Meteora: bins instead of ticks, a position at most 69 bins, added by its address (the search does not find them)
+  await page.locator('.dex-tile.solana-dex-tile', { hasText: 'Meteora' }).click();
+  await page.locator('section.solana-dex', { hasText: 'app.meteora.ag' }).waitFor();
+  const meteora = await page.locator('section.solana-dex').innerText();
+  assert.ok(meteora.includes('DLMM') && meteora.includes('69 Bins') && meteora.includes('Adresse der Position'), meteora);
+  await shot('22c-dexe-meteora');
   // (not clicked here: it would leave the finder's filter on Solana for the checks of the finder below)
   await page.locator('.dex-tile', { hasText: 'Aero' }).first().click();
   await page.locator('section.aero').waitFor();
 }
-ok('DEXe: Orca und Raydium als Kacheln (Solana), Karte mit Seite, Merkmalen und „Pools im Finder“');
+ok('DEXe: Orca, Raydium und Meteora als Kacheln (Solana), Karte mit Seite, Merkmalen und „Pools im Finder“');
 await page.locator('section.aero').getByRole('button', { name: 'Öffnen' }).click();
 assert.equal(await page.evaluate(() => (window as any).__browser), AERO);
 const aero = await context.newPage();

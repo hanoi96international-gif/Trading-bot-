@@ -409,7 +409,10 @@ if (process.env.FORK_REBALANCE) {
   const current = Number(tick);
   const lower = stableIs0 ? Math.ceil((current + spacing) / spacing) * spacing : Math.floor((current - spacing) / spacing) * spacing - 10 * spacing;
   const upper = lower + 10 * spacing;
-  const amount = stableUnits('300');
+  // what is left of the stablecoin after the creates, at most 300
+  const left = (await token(STABLE).balanceOf(me)) as bigint;
+  const amount = left < stableUnits('300') ? (left * 9n) / 10n : stableUnits('300');
+  assert.ok(amount >= stableUnits('20'), `FORK_REBALANCE: nur ${formatUnits(left, stableDecimals)} ${chain.stableSymbol} übrig`);
   const send = async (tx: Promise<{ hash: string; wait: () => Promise<{ status: number | null; logs: readonly { address: string; topics: readonly string[] }[] } | null> }>) => {
     const receipt = await (await tx).wait();
     assert.equal(receipt?.status, 1, 'Transaktion gescheitert');
@@ -494,18 +497,19 @@ if (process.env.FORK_REBALANCE) {
   const after = [await token(t0).balanceOf(me), await token(t1).balanceOf(me)] as bigint[];
   assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest token0 = Wallet-Änderung');
   assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest token1 = Wallet-Änderung');
-  // what stayed outside the position, in the stablecoin at the pool price: under 1 % of the 300
+  // what stayed outside the position, in the stablecoin at the pool price: under 1 % of what went in
   const sqrt = Number((await pool.slot0()).sqrtPriceX96) / 2 ** 96;
   const raw1Per0 = sqrt * sqrt;
   const rest0 = Number(BigInt(state.leftover0));
   const rest1 = Number(BigInt(state.leftover1));
   const restRaw = stableIs0 ? rest0 + rest1 / raw1Per0 : rest1 + rest0 * raw1Per0;
   const rest = restRaw / 10 ** stableDecimals;
-  assert.ok(rest < 3, `Rest ${rest.toFixed(2)} ${chain.stableSymbol} von 300`);
+  const put = Number(formatUnits(amount, stableDecimals));
+  assert.ok(rest < put / 100, `Rest ${rest.toFixed(2)} ${chain.stableSymbol} von ${put.toFixed(2)}`);
   assert.ok(!output.includes('Quoter nicht verfügbar'), 'Quotes mit dem Quoter');
   assert.ok(/Getauscht: /.test(output), 'getauscht');
   results.push(
-    `${NAME} ${info.dex}: Rebalance mit dem Rechner-Bot, Position #${id} → #${next} um den Preis (±3 %), Rest ≈ ${rest.toFixed(2)} ${chain.stableSymbol}`,
+    `${NAME} ${info.dex}: Rebalance mit dem Rechner-Bot, Position #${id} (${put.toFixed(2)} ${chain.stableSymbol}) → #${next} um den Preis (±3 %), Rest ≈ ${rest.toFixed(2)} ${chain.stableSymbol}`,
   );
 }
 
