@@ -259,6 +259,7 @@ export const ACTIONS = {
 /** Commands of the UniversalRouter (Commands.sol). */
 export const COMMANDS = {
   PERMIT2_TRANSFER_FROM: 0x02,
+  PERMIT2_PERMIT: 0x0a,
   WRAP_ETH: 0x0b,
   UNWRAP_WETH: 0x0c,
   V4_SWAP: 0x10,
@@ -389,6 +390,8 @@ export interface V4SwapInput {
    * only its own layout: the other one reverts without a reason.
    */
   hopPrice?: boolean;
+  /** A signed Permit2 allowance for the router (PERMIT2_PERMIT before the swap) instead of an approval transaction. */
+  permit?: SignedPermit;
 }
 
 const SWAP_SINGLE_TYPE = `tuple(${KEY_TYPE} poolKey, bool zeroForOne, uint128 amountIn, uint128 amountOutMinimum, bytes hookData)`;
@@ -449,6 +452,11 @@ export function swapData(input: V4SwapInput): string {
       .add(ACTIONS.TAKE_ALL, ['address', 'uint256'], [currencyOut, input.amountOutMinimum]);
     commands.push(COMMANDS.V4_SWAP);
     inputs.push(swap.encode());
+  }
+  if (input.permit) {
+    // the allowance first: the swap pulls the tokens through Permit2 right after it
+    commands.unshift(COMMANDS.PERMIT2_PERMIT);
+    inputs.unshift(coder.encode([PERMIT_SINGLE_TYPE, 'bytes'], [permitSingleTuple(input.permit), input.permit.signature]));
   }
   return routerIface.encodeFunctionData('execute', [Uint8Array.from(commands), inputs, input.deadline]);
 }
@@ -646,9 +654,9 @@ export class UniswapV4 {
     token: string,
     spender: string,
     blockTag: number | 'latest' = 'latest',
-  ): Promise<{ amount: bigint; expiration: number }> {
+  ): Promise<{ amount: bigint; expiration: number; nonce: number }> {
     const result = await this.permit2.allowance(owner, token, spender, { blockTag });
-    return { amount: result.amount as bigint, expiration: Number(result.expiration) };
+    return { amount: result.amount as bigint, expiration: Number(result.expiration), nonce: Number(result.nonce) };
   }
 }
 
@@ -797,11 +805,89 @@ export function keysForPair(a: string, b: string, weth: string | undefined, fee?
 
 /** Permit2 allowances for Uniswap V4 last this long (only the amount of the step, used up by it). */
 export const PERMIT2_EXPIRY_SECONDS = 7 * 24 * 3600;
+/**
+ * A signed Permit2 allowance goes with the transaction that uses it: an hour is plenty (what a step left of it, like
+ * the rest a native pool hands back, is gone after that; a new signature costs nothing).
+ */
+export const PERMIT2_SIGNATURE_SECONDS = 3600;
 const permit2Iface = new Contract(ZeroAddress, PERMIT2_ABI).interface;
 
 /** Permit2.approve: `spender` may take `amount` of `token` from the caller until `expiration` (unix seconds). */
 export function permit2ApproveData(token: string, spender: string, amount: bigint, expiration: number): string {
   return permit2Iface.encodeFunctionData('approve', [token, spender, amount, expiration]);
+}
+
+/**
+ * A Permit2 allowance as a signature (EIP-712, IAllowanceTransfer.PermitSingle): `spender` may take `amount` of
+ * `token` until `expiration`; it uses up the nonce of (owner, token, spender) and is valid until `sigDeadline`. It goes
+ * with the transaction that uses it (no approval transaction of its own).
+ */
+export interface SignedPermit {
+  token: string;
+  amount: bigint;
+  /** Unix seconds. */
+  expiration: number;
+  nonce: number;
+  spender: string;
+  sigDeadline: bigint;
+  signature: string;
+}
+
+const PERMIT_SINGLE_TYPE = 'tuple(tuple(address token, uint160 amount, uint48 expiration, uint48 nonce) details, address spender, uint256 sigDeadline)';
+
+function permitSingleTuple(permit: SignedPermit) {
+  return [[permit.token, permit.amount, permit.expiration, permit.nonce], permit.spender, permit.sigDeadline];
+}
+
+/** The EIP-712 data a wallet signs for a Permit2 allowance (domain without version, as Permit2 defines it). */
+export function permit2TypedData(chainId: bigint, permit: Omit<SignedPermit, 'signature'>) {
+  return {
+    domain: { name: 'Permit2', chainId, verifyingContract: PERMIT2 },
+    types: {
+      PermitSingle: [
+        { name: 'details', type: 'PermitDetails' },
+        { name: 'spender', type: 'address' },
+        { name: 'sigDeadline', type: 'uint256' },
+      ],
+      PermitDetails: [
+        { name: 'token', type: 'address' },
+        { name: 'amount', type: 'uint160' },
+        { name: 'expiration', type: 'uint48' },
+        { name: 'nonce', type: 'uint48' },
+      ],
+    },
+    value: {
+      details: { token: permit.token, amount: permit.amount, expiration: permit.expiration, nonce: permit.nonce },
+      spender: permit.spender,
+      sigDeadline: permit.sigDeadline,
+    },
+  };
+}
+
+/** Something that signs EIP-712 data (an ethers Wallet). */
+export interface TypedDataSigner {
+  signTypedData(
+    domain: Record<string, unknown>,
+    types: Record<string, { name: string; type: string }[]>,
+    value: Record<string, unknown>,
+  ): Promise<string>;
+}
+
+export async function signPermit(signer: TypedDataSigner, chainId: bigint, permit: Omit<SignedPermit, 'signature'>): Promise<SignedPermit> {
+  const { domain, types, value } = permit2TypedData(chainId, permit);
+  return { ...permit, signature: await signer.signTypedData(domain, types, value) };
+}
+
+/**
+ * A call of the PositionManager with Permit2 allowances from signatures: multicall(permit…, call). Its
+ * Permit2Forwarder returns a failed permit instead of reverting (someone sent the signature first): the call still
+ * runs and fails only if the allowance is really missing. Without permits the call as it is.
+ */
+export function withPositionManagerPermits(owner: string, permits: readonly (SignedPermit | undefined)[], data: string): string {
+  const signed = permits.filter((permit): permit is SignedPermit => !!permit);
+  if (signed.length === 0) return data;
+  const calls = signed.map((permit) => npmIface.encodeFunctionData('permit', [owner, permitSingleTuple(permit), permit.signature]));
+  return npmIface.encodeFunctionData('multicall', [[...calls, data]]);
 }
 
 // ---------------------------------------------------------------- finding positions

@@ -3,6 +3,9 @@
 // the contract addresses of dexes.ts (the start command takes them from there), the deployed bytecode and real
 // liquidity. A position just above the price (only ETH) is out of range at once: the bot withdraws it, swaps
 // about half through the UniversalRouter and mints a new position around the price.
+// Permit2 allowances: by signatures in the bot's swap and mint (a plain wallet, as the app's); with FORK_7702=1 the
+// test key keeps its EIP-7702 delegation of the real chain and the bot falls back to approval transactions (Permit2
+// would check a signature with the delegate's code).
 // Usage: npm run e2e:uniswap-v4-fork (E2E_FORK_URL sets the RPC to fork, default mainnet.base.org)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -10,7 +13,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AbiCoder, Contract, JsonRpcProvider, ZeroAddress, getAddress, parseUnits } from 'ethers';
+import { AbiCoder, Contract, JsonRpcProvider, ZeroAddress, getAddress, id as eventTopic, parseUnits, zeroPadValue } from 'ethers';
 import { dexContracts } from '../src/dexes.ts';
 import type { BotState } from '../src/state.ts';
 import { ACTIONS, UniswapV4, liquidityForAmounts, pairKey, poolIdOf, sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
@@ -54,6 +57,9 @@ const v4 = new UniswapV4(
 assert.equal(await v4.init(), undefined, 'Verträge aus dexes.ts passen zusammen');
 const key = pairKey(ZeroAddress, USDC, 500, 10);
 const bot = new TestWallet(KEYS[5]!, provider);
+const delegated = process.env.FORK_7702 === '1';
+if (!delegated) await provider.send('anvil_setCode', [bot.address, '0x']);
+assert.equal((await provider.getCode(bot.address)) !== '0x', delegated, delegated ? 'Testschlüssel mit EIP-7702-Delegation' : 'Wallet ohne Code');
 const usdc = new Contract(USDC, ['function balanceOf(address) view returns (uint256)'], provider);
 const weth = new Contract(v4.weth, ['function balanceOf(address) view returns (uint256)'], provider);
 
@@ -79,6 +85,7 @@ const data = coder.encode(
 );
 const receipt = await (await (v4.npm.connect(bot) as Contract).getFunction('modifyLiquidities')(data, 2n ** 40n, { value: amount0 })).wait();
 const id = BigInt(receipt.logs.find((l: { topics: string[] }) => l.topics[0] === TRANSFER && BigInt(l.topics[1]!) === 0n).topics[3]);
+const mintBlock = receipt.blockNumber + 1;
 console.log(`Position #${id} im echten ETH/USDC-Pool (0,05 %), Tick ${tick}, Bereich ${lower}..${upper}`);
 const before = [await weth.balanceOf(bot.address), await usdc.balanceOf(bot.address)] as bigint[];
 const ethBefore = await provider.getBalance(bot.address);
@@ -144,5 +151,16 @@ if (usdcSwapped.length === 2) assert.ok(usdcSwapped[1]! < usdcSwapped[0]! * 0.02
 const topUp = output.indexOf('Nicht alles hat gepasst');
 assert.ok(topUp < 0 || !output.slice(topUp).includes('für den Position-Manager freigeben'), 'Nachlegen ohne neue Freigabe für den Position-Manager');
 assert.ok(!output.includes('Quoter nicht verfügbar'));
-console.log(`\n✔ Base-Fork: Position #${id} -> #${next} im echten ETH/USDC-Pool, Adressen aus dexes.ts, Gas ${gas} wei`);
+// Permit2 events of the bot's wallet since the position was minted by the test: signatures or approvals
+const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+const permit2Logs = (event: string) =>
+  provider.getLogs({ address: PERMIT2, fromBlock: mintBlock, toBlock: 'latest', topics: [eventTopic(event), zeroPadValue(bot.address, 32)] });
+const [permits, approvals] = await Promise.all([
+  permit2Logs('Permit(address,address,address,uint160,uint48,uint48)'),
+  permit2Logs('Approval(address,address,address,uint160,uint48)'),
+]);
+if (delegated) assert.ok(permits.length === 0 && approvals.length > 0, `mit Delegation Freigabe-Transaktionen (${permits.length}/${approvals.length})`);
+else assert.ok(permits.length > 0 && approvals.length === 0, `ohne Code nur Signaturen (${permits.length}/${approvals.length})`);
+const how = delegated ? `${approvals.length} Permit2-Freigaben als Transaktion (EIP-7702-Wallet)` : `${permits.length} Permit2-Signaturen, keine Freigabe-Transaktion`;
+console.log(`\n✔ Base-Fork: Position #${id} -> #${next} im echten ETH/USDC-Pool, Adressen aus dexes.ts, Gas ${gas} wei, ${how}`);
 process.exit(0);

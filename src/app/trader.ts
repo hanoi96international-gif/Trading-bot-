@@ -34,6 +34,11 @@ import {
 import { knownStables, knownWeth } from '../prices.ts';
 import {
   PERMIT2_EXPIRY_SECONDS,
+  PERMIT2_SIGNATURE_SECONDS,
+  permit2ApproveData,
+  type SignedPermit,
+  signPermit,
+  withPositionManagerPermits,
   type PoolKey,
   UniswapV4,
   candidateKeys,
@@ -43,7 +48,6 @@ import {
   pairKey,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
   liquidityWithinBand,
-  permit2ApproveData,
   poolIdOf,
   sqrtPriceX96AtTick,
   swapData as v4SwapData,
@@ -70,9 +74,10 @@ const DUST_FRACTION = 0.001;
 const GAS = { wrap: 60_000n, approve: 70_000n, swap: 260_000n, unwrap: 60_000n, mint: 600_000n, stake: 450_000n };
 /**
  * Gas a swap usually takes, to compare the ways (an aggregator names the gas of its route): one pool through the
- * DEX's router, at Uniswap V4 through the UniversalRouter; an approval, wrapping and unwrapping the gas coin.
+ * DEX's router, at Uniswap V4 through the UniversalRouter; an approval, a signed Permit2 allowance in the swap,
+ * wrapping and unwrapping the gas coin.
  */
-const TYPICAL_GAS = { direct: 150_000n, directV4: 180_000n, aggregator: 250_000n, approve: 46_000n, wrap: 45_000n, unwrap: 40_000n };
+const TYPICAL_GAS = { direct: 150_000n, directV4: 180_000n, aggregator: 250_000n, approve: 46_000n, permit: 35_000n, wrap: 45_000n, unwrap: 40_000n };
 /** Tokens tried between two direct pools (the wrapped gas coin and stablecoins): each costs the quotes of two pools. */
 const MAX_BETWEEN = 5;
 /** Gas coin kept back when ETH is used for a trade: the following steps still need gas. */
@@ -392,9 +397,10 @@ export class Trader {
     };
     type Way = SwapQuote & { route?: AggregatorRoute; units?: bigint; twoStep?: TwoStep };
     const ways: Way[] = [];
-    // each pool through its router (Uniswap V4: two approvals over Permit2), the gas coin wrapped before, unwrapped after
+    // each pool through its router (Uniswap V4: the approval for Permit2 and the signed Permit2 allowance in the swap),
+    // the gas coin wrapped before, unwrapped after
     const directUnits = (legs: readonly PoolLeg[]) =>
-      legs.reduce((sum, leg) => sum + (leg.v4Key ? TYPICAL_GAS.directV4 + 2n * TYPICAL_GAS.approve : TYPICAL_GAS.direct + TYPICAL_GAS.approve), 0n) +
+      legs.reduce((sum, leg) => sum + (leg.v4Key ? TYPICAL_GAS.directV4 + TYPICAL_GAS.approve + TYPICAL_GAS.permit : TYPICAL_GAS.direct + TYPICAL_GAS.approve), 0n) +
       (inRef ? 0n : TYPICAL_GAS.wrap) +
       (outRef ? 0n : TYPICAL_GAS.unwrap);
     if (direct) {
@@ -588,8 +594,12 @@ export class Trader {
   ): Promise<{ hash: string; received: bigint }> {
     const engine = this.wallet.requireEngine();
     const contracts = dexContractsOn(leg.dex, chainId, this.contracts);
-    if (leg.v4Key) hashes.push(...(await this.approveV4(chainId, tokenIn, contracts.swapRouter, amountIn, progress)));
-    else {
+    let permit: SignedPermit | undefined;
+    if (leg.v4Key) {
+      const approved = await this.approveV4(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
+      hashes.push(...approved.hashes);
+      permit = approved.permit;
+    } else {
       const approve = await this.approve(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
       if (approve) hashes.push(approve);
     }
@@ -597,7 +607,7 @@ export class Trader {
     progress(`Tausche ${formatAmount(amountIn, tokenIn.decimals)} ${tokenIn.symbol} …`);
     const deadline = await this.deadline(chainId);
     const data = leg.v4Key
-      ? await this.v4SwapCall(chainId, leg.v4Key, tokenIn.address, amountIn, minOut, deadline)
+      ? await this.v4SwapCall(chainId, leg.v4Key, tokenIn.address, amountIn, minOut, deadline, permit)
       : dexAdapter(leg.dex).swapData({
           tokenIn: tokenIn.address,
           tokenOut: tokenOut.address,
@@ -1332,8 +1342,8 @@ export class Trader {
       if (plan.swap) {
         const { zeroForOne, amountIn, minOut } = plan.swap;
         const [tokenIn, tokenOut] = zeroForOne ? [info.token0, info.token1] : [info.token1, info.token0];
-        if (info.v4Key) await this.approveV4(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
-        else await this.approve(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
+        const permit = info.v4Key ? (await this.approveV4(chainId, tokenIn, contracts.swapRouter, amountIn, progress)).permit : undefined;
+        if (!info.v4Key) await this.approve(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
         const before = await this.balanceOf(chainId, tokenOut.address, me);
         progress(`Ins Verhältnis tauschen: ${formatAmount(amountIn, tokenIn.decimals)} ${tokenIn.symbol} …`);
         const deadline = await this.deadline(chainId);
@@ -1341,7 +1351,7 @@ export class Trader {
           chainId,
           contracts.swapRouter,
           info.v4Key
-            ? await this.v4SwapCall(chainId, info.v4Key, tokenIn.address, amountIn, minOut, deadline)
+            ? await this.v4SwapCall(chainId, info.v4Key, tokenIn.address, amountIn, minOut, deadline, permit)
             : adapter!.swapData({
                 tokenIn: tokenIn.address,
                 tokenOut: tokenOut.address,
@@ -1498,8 +1508,8 @@ export class Trader {
     const me = this.wallet.requireEngine().address;
     const v4 = await this.v4(chainId);
     if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
-    await this.approveV4(chainId, info.token0, contracts.positionManager, amount0, progress);
-    await this.approveV4(chainId, info.token1, contracts.positionManager, amount1, progress);
+    const permit0 = (await this.approveV4(chainId, info.token0, contracts.positionManager, amount0, progress)).permit;
+    const permit1 = (await this.approveV4(chainId, info.token1, contracts.positionManager, amount1, progress)).permit;
     const { sqrtPriceX96 } = await v4.slot0(info.pool);
     // fits the amounts within a small price band (see liquidityWithinBand); beyond it the mint fails
     const liquidity = liquidityWithinBand(
@@ -1511,15 +1521,19 @@ export class Trader {
       Math.min(plan.slippagePercent, DEPOSIT_PRICE_TOLERANCE_PERCENT),
     );
     if (liquidity === 0n) throw new TradeError('Die Beträge reichen für diese Range nicht.');
-    const data = depositData({
-      key,
-      liquidity,
-      amount0Max: amount0,
-      amount1Max: amount1,
-      weth: v4.weth,
-      deadline: await this.deadline(chainId),
-      mint: { tickLower: plan.tickLower, tickUpper: plan.tickUpper, owner: me },
-    });
+    const data = withPositionManagerPermits(
+      me,
+      [permit0, permit1],
+      depositData({
+        key,
+        liquidity,
+        amount0Max: amount0,
+        amount1Max: amount1,
+        weth: v4.weth,
+        deadline: await this.deadline(chainId),
+        mint: { tickLower: plan.tickLower, tickUpper: plan.tickUpper, owner: me },
+      }),
+    );
     try {
       await this.wallet.provider(chainId).call({ to: contracts.positionManager, data, from: me });
     } catch (error) {
@@ -1606,31 +1620,66 @@ export class Trader {
   }
 
   /** The UniversalRouter call of a swap in a V4 pool; `tokenIn` is a wallet token (WETH for the native coin). */
-  private async v4SwapCall(chainId: string, key: PoolKey, tokenIn: string, amountIn: bigint, minOut: bigint, deadline: bigint): Promise<string> {
+  private async v4SwapCall(
+    chainId: string,
+    key: PoolKey,
+    tokenIn: string,
+    amountIn: bigint,
+    minOut: bigint,
+    deadline: bigint,
+    permit?: SignedPermit,
+  ): Promise<string> {
     const v4 = await this.v4(chainId);
     if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
     const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
-    return v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum: minOut, weth: v4.weth, deadline, hopPrice: v4.hopPrice });
+    return v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum: minOut, weth: v4.weth, deadline, hopPrice: v4.hopPrice, permit });
   }
 
   /**
-   * Uniswap V4 takes tokens through Permit2: the token allows Permit2 and Permit2 allows the spender, both for
-   * this amount only (the Permit2 allowance also runs out after a week).
+   * Uniswap V4 takes tokens through Permit2: the token allows Permit2 (a transaction, this amount only) and Permit2
+   * allows the spender by a signature that goes with the swap or mint (`permit`, none if the allowance is there).
    */
-  private async approveV4(chainId: string, token: TokenRef, spender: string, amount: bigint, progress: Progress): Promise<string[]> {
-    if (amount === 0n) return [];
+  private async approveV4(
+    chainId: string,
+    token: TokenRef,
+    spender: string,
+    amount: bigint,
+    progress: Progress,
+  ): Promise<{ hashes: string[]; permit?: SignedPermit }> {
+    if (amount === 0n) return { hashes: [] };
     const hashes: string[] = [];
     const first = await this.approve(chainId, token, PERMIT2, amount, progress);
     if (first) hashes.push(first);
     const v4 = await this.v4(chainId);
     if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
-    const me = this.wallet.requireEngine().address;
-    const now = Number(await this.deadline(chainId)) - 600;
-    const current = await v4.permit2Allowance(me, token.address, spender);
-    if (current.amount >= amount && current.expiration > now + 600) return hashes;
-    progress(`${token.symbol} über Permit2 freigeben …`);
-    hashes.push(await this.send(chainId, PERMIT2, permit2ApproveData(token.address, spender, amount, now + PERMIT2_EXPIRY_SECONDS)));
-    return hashes;
+    const engine = this.wallet.requireEngine();
+    const deadline = await this.deadline(chainId);
+    const now = Number(deadline) - 600;
+    // the nonce only grows: the higher of the block of the last own transaction (a lagging node) and the newest
+    const readTag = engine.sendLock(chainId).readTag;
+    const [atTx, newest] = await Promise.all([
+      readTag === 'latest' ? undefined : v4.permit2Allowance(engine.address, token.address, spender, readTag),
+      v4.permit2Allowance(engine.address, token.address, spender),
+    ]);
+    const current = atTx && atTx.nonce > newest.nonce ? atTx : newest;
+    if (current.amount >= amount && current.expiration > now + 600) return { hashes };
+    if ((await this.wallet.provider(chainId).getCode(engine.address)) !== '0x') {
+      // a wallet with code (an EIP-7702 delegation): Permit2 would check a signature with that code (ERC-1271), which
+      // may refuse it; the approval transaction works for every wallet
+      progress(`${token.symbol} über Permit2 freigeben …`);
+      hashes.push(await this.send(chainId, PERMIT2, permit2ApproveData(token.address, spender, amount, now + PERMIT2_EXPIRY_SECONDS)));
+      return { hashes };
+    }
+    progress(`${token.symbol} über Permit2 freigeben (Signatur, keine Transaktion) …`);
+    const permit = await signPermit(engine.signerOn(this.wallet.provider(chainId)), BigInt(chainId), {
+      token: token.address,
+      amount,
+      expiration: now + PERMIT2_SIGNATURE_SECONDS,
+      nonce: current.nonce,
+      spender,
+      sigDeadline: deadline,
+    });
+    return { hashes, permit };
   }
 
   /**

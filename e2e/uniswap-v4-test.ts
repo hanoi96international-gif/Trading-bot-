@@ -28,6 +28,8 @@ import {
   getAddress,
   parseUnits,
   type Signer,
+  id,
+  zeroPadValue,
 } from 'ethers';
 import { ERC20_ABI, PERMIT2_ABI } from '../src/abis.ts';
 import { Trader } from '../src/app/trader.ts';
@@ -344,6 +346,18 @@ async function assertNoStandingAllowances(owner: string, tokens: string[]): Prom
   }
 }
 
+const PERMIT_TOPIC = id('Permit(address,address,address,uint160,uint48,uint48)');
+const APPROVAL_TOPIC = id('Approval(address,address,address,uint160,uint48)');
+
+/** Since `fromBlock` the owner allowed the V4 contracts only by signatures (Permit events), no Permit2.approve. */
+async function assertSignedPermits(owner: string, fromBlock: number): Promise<number> {
+  const logs = (topic: string) => provider.getLogs({ address: PERMIT2, fromBlock, toBlock: 'latest', topics: [topic, zeroPadValue(owner, 32)] });
+  const [permits, approvals] = await Promise.all([logs(PERMIT_TOPIC), logs(APPROVAL_TOPIC)]);
+  assert.equal(approvals.length, 0, 'keine Permit2.approve-Transaktion');
+  assert.ok(permits.length > 0, 'Freigaben über signierte Permits');
+  return permits.length;
+}
+
 const results: string[] = [];
 function ok(message: string): void {
   results.push(`✔ ${message}`);
@@ -375,6 +389,7 @@ let current: bigint;
   }
   await moveTo(keyA, base + 600 + 300);
   const ethBefore = await provider.getBalance(botA.address);
+  const v1Start = (await provider.getBlockNumber()) + 1;
 
   const extra = { ZUSTAND_DATEI: stateFile, POSITION_ID: id.toString() };
   const run = await runCli('V1-start', [], { ...extra, PRIVATE_KEY: KEYS[2]! }, () => {
@@ -408,7 +423,9 @@ let current: bigint;
   assert.ok(rest / total < 0.01, 'Rest unter 1 %');
   assert.ok(run.output.includes('Uniswap V4'), 'Meldungen nennen Uniswap V4');
   await assertNoStandingAllowances(botA.address, [wethAddress, usdcAddress]);
+  const v1Permits = await assertSignedPermits(botA.address, v1Start);
   ok(`V1: abziehen (ETH als WETH), über den UniversalRouter tauschen, neu anlegen: #${id} -> #${current}, Rest unter 1 %`);
+  ok(`V1: Permit2-Freigaben als Signatur in der Transaktion (${v1Permits} Permits, keine Permit2.approve-Transaktion)`);
   ok('V1: Startkommando mit DEX=uniswap-v4, Gas-ETH und fremdes Guthaben unangetastet, Freigaben begrenzt, sauberes Beenden');
 }
 
@@ -507,6 +524,7 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
 {
   const user = new Wallet(KEYS[6]!, provider);
   await (await usdcToken.mint(user.address, usdc('10000'))).wait();
+  const v5Start = (await provider.getBlockNumber()) + 1;
   // the parts of the app's wallet the trades use: this chain, its keys (with the engine's send lock), WETH, token data
   const lock = new SendLock();
   const wallet = {
@@ -566,6 +584,7 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
   const posValue = await value(keyA, BigInt(created.tokenId), 0n, 0n);
   assert.ok(restValue / (restValue + posValue) < 0.02, `Rest klein (${((restValue / (restValue + posValue)) * 100).toFixed(2)} %)`);
   await assertNoStandingAllowances(user.address, [wethAddress, usdcAddress]);
+  await assertSignedPermits(user.address, v5Start);
 
   // ERC-20 pool by the finder's fee tier
   const infoB = await trader.poolInfo({ chainId: '8453', dex: 'uniswap-v4', tokens: [usdcAddress, otherAddress], fee: 500 });

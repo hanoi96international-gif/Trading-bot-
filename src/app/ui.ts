@@ -3991,7 +3991,7 @@ export class AppUi {
       case 'fluxion':
         return 'Fluxion ist der DEX auf Mantle für tokenisierte Aktien und ETFs (gewrappte xStocks wie wSPYx und wQQQx), eine Kopie von Uniswap V3. Kein Gauge: Positionen verdienen Handelsgebühren (Stufen 0,05 %, 0,3 % und 1 %). Gas bezahlst du in MNT.';
       case 'uniswap-v4':
-        return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und mit Hooks, die keine Beträge verändern dürfen (ab 1.11.0; Hooks mit solchen Rechten lehnt er ab). Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts.';
+        return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und mit Hooks, die keine Beträge verändern dürfen (ab 1.11.0; Hooks mit solchen Rechten lehnt er ab). Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts; ab 1.42.0 die an Router und Position-Manager als Signatur in derselben Transaktion (eine Transaktion weniger je Token).';
       case 'quickswap-v3':
       case 'camelot-v3':
         return `Kein Gauge: ${info.name}-Positionen verdienen Handelsgebühren. ${info.name} läuft auf Algebra: ein Pool je Paar mit wechselnder Gebühr, die sich nach der Schwankung richtet. Farming-Belohnungen (Incentives) holt der Bot nicht ab.`;

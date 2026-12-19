@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AbiCoder, Interface, ZeroAddress, keccak256, toBeHex, zeroPadValue } from 'ethers';
+import { AbiCoder, Interface, Wallet, ZeroAddress, keccak256, toBeHex, verifyTypedData, zeroPadValue } from 'ethers';
 import { UNIVERSAL_ROUTER_ABI, V4_POSITION_MANAGER_ABI } from '../src/abis.ts';
 import { UNISWAP_V4_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
 import { sqrtPriceAtTick } from '../src/math.ts';
@@ -32,8 +32,12 @@ import {
   swapFeePips,
   swapData,
   routerChecksHopPrice,
+  permit2TypedData,
+  signPermit,
+  withPositionManagerPermits,
   withdrawData,
 } from '../src/uniswap-v4.ts';
+import { PERMIT2 } from '../src/dexes.ts';
 
 const coder = AbiCoder.defaultAbiCoder();
 const npm = new Interface(V4_POSITION_MANAGER_ABI);
@@ -380,4 +384,38 @@ test('impliedFeePips: the fee a quote paid, from price and liquidity in range (d
   assert.ok(Math.abs(impliedFeePips(sqrtP, L, false, amountIn, out1)! - 3000) <= 2);
   assert.equal(impliedFeePips(sqrtP, L, true, amountIn, 10n), undefined, 'too little output to tell');
   assert.equal(impliedFeePips(sqrtP, 0n, true, amountIn, out0), undefined, 'no liquidity');
+});
+
+test('Permit2 signature: signed for Permit2 of the chain, sent with the swap (PERMIT2_PERMIT first) and the mint (multicall)', async () => {
+  const wallet = new Wallet('0x' + '11'.repeat(32));
+  const token = '0x' + '22'.repeat(20);
+  const spender = '0x' + '33'.repeat(20);
+  const permit = await signPermit(wallet, 8453n, { token, amount: 123_456n, expiration: 1_800_000_000, nonce: 7, spender, sigDeadline: 1_799_999_000n });
+  const { domain, types, value } = permit2TypedData(8453n, permit);
+  assert.deepEqual(domain, { name: 'Permit2', chainId: 8453n, verifyingContract: PERMIT2 });
+  assert.equal(verifyTypedData(domain, types, value, permit.signature), wallet.address, 'the wallet signed it');
+  // another chain or a changed amount: not this signature
+  const other = permit2TypedData(1n, permit);
+  assert.notEqual(verifyTypedData(other.domain, other.types, other.value, permit.signature), wallet.address);
+
+  const key = { currency0: ZeroAddress, currency1: token, fee: 500, tickSpacing: 10, hooks: ZeroAddress };
+  const data = swapData({ key, zeroForOne: false, amountIn: 123_456n, amountOutMinimum: 1n, weth: '0x' + '44'.repeat(20), deadline: 99n, permit });
+  const [commands, inputs] = router.decodeFunctionData('execute', data) as unknown as [string, string[]];
+  assert.equal(commands.slice(0, 4), '0x' + COMMANDS.PERMIT2_PERMIT.toString(16).padStart(2, '0'), 'the permit comes first');
+  const [single, signature] = coder.decode(['tuple(tuple(address,uint160,uint48,uint48),address,uint256)', 'bytes'], inputs[0]!);
+  assert.deepEqual(
+    [single[0][0].toLowerCase(), single[0][1], single[0][2], single[0][3], single[1].toLowerCase(), single[2]],
+    [token, 123_456n, 1_800_000_000n, 7n, spender, 1_799_999_000n],
+  );
+  assert.equal(signature, permit.signature);
+  assert.equal(swapData({ key, zeroForOne: false, amountIn: 1n, amountOutMinimum: 1n, weth: ZeroAddress, deadline: 99n }).includes('0a10'), false);
+
+  const mint = '0xdd46508f';
+  assert.equal(withPositionManagerPermits(wallet.address, [undefined, undefined], mint), mint, 'nothing to permit: the call as it is');
+  const [calls] = npm.decodeFunctionData('multicall', withPositionManagerPermits(wallet.address, [permit, undefined], mint)) as unknown as [string[]];
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], mint, 'the call last');
+  const decoded = npm.decodeFunctionData('permit', calls[0]!);
+  assert.equal(decoded[0], wallet.address);
+  assert.equal(decoded[2], permit.signature);
 });

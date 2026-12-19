@@ -387,6 +387,9 @@ export const V4_POSITION_MANAGER_ABI = [
   'function getPositionLiquidity(uint256 tokenId) view returns (uint128 liquidity)',
   `function poolKeys(bytes25 poolId) view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)`,
   'function modifyLiquidities(bytes unlockData, uint256 deadline) payable',
+  'function multicall(bytes[] data) payable returns (bytes[] results)',
+  // Permit2Forwarder: sets the Permit2 allowance from a signature (a failure is returned, not thrown)
+  'function permit(address owner, ((address token, uint160 amount, uint48 expiration, uint48 nonce) details, address spender, uint256 sigDeadline) permitSingle, bytes signature) payable returns (bytes err)',
 ] as const;
 
 export const V4_STATE_VIEW_ABI = [

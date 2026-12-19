@@ -100,6 +100,10 @@ import {
   depositData,
   hookProblem,
   PERMIT2_EXPIRY_SECONDS,
+  PERMIT2_SIGNATURE_SECONDS,
+  type SignedPermit,
+  signPermit,
+  withPositionManagerPermits,
   isNativeCurrency,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
   liquidityWithinBand,
@@ -2181,7 +2185,7 @@ export class Rebalancer {
       await this.afterPayoutSwap(rb);
       return;
     }
-    await this.ensureSpender(rb, tokenIn, this.cfg.swapRouter, amountIn, 'Router');
+    const permit = await this.ensureSpender(rb, tokenIn, this.cfg.swapRouter, amountIn, 'Router');
     params.amountOutMinimum = applySlippage(expectedOut, this.cfg.slippagePercent);
     const label = `Tausche ${this.fmt(amountIn, tokenIn)} gegen mindestens ${this.fmt(params.amountOutMinimum, tokenOut)}`;
     const request = {
@@ -2195,6 +2199,7 @@ export class Rebalancer {
             weth: this.v4.weth,
             deadline: params.deadline,
             hopPrice: this.v4.hopPrice,
+            permit,
           })
         : this.dex.swapData(params),
     };
@@ -2789,7 +2794,7 @@ export class Rebalancer {
     }
     const tokenIn = swap.zeroForOne ? meta.token0 : meta.token1;
     const tokenOut = swap.zeroForOne ? meta.token1 : meta.token0;
-    await this.ensureSpender(rb, tokenIn, this.cfg.swapRouter, swap.amountIn, 'Router');
+    const permit = await this.ensureSpender(rb, tokenIn, this.cfg.swapRouter, swap.amountIn, 'Router');
     const params = {
       tokenIn: tokenIn.address,
       tokenOut: tokenOut.address,
@@ -2820,6 +2825,7 @@ export class Rebalancer {
             weth: this.v4.weth,
             deadline: params.deadline,
             hopPrice: this.v4.hopPrice,
+            permit,
           })
         : this.dex.swapData(params),
     };
@@ -3053,11 +3059,11 @@ export class Rebalancer {
     // (the price tolerance leaves some): allowing that rest (and a quarter more) now saves the top-up right after it
     // two approvals. ERC-20 tokens are only taken as needed, their allowance stays for the rest anyway.
     const spare0 = kind === 'mint' && isNativeCurrency(meta.v4!.currency0) && amount0 > expected.amount0 ? amount0 - expected.amount0 : 0n;
-    await this.ensureSpender(rb, meta.token0, this.cfg.positionManager, amount0 + spare0 + spare0 / 4n, 'Position-Manager');
-    await this.ensureSpender(rb, meta.token1, this.cfg.positionManager, amount1, 'Position-Manager');
+    const permit0 = await this.ensureSpender(rb, meta.token0, this.cfg.positionManager, amount0 + spare0 + spare0 / 4n, 'Position-Manager');
+    const permit1 = await this.ensureSpender(rb, meta.token1, this.cfg.positionManager, amount1, 'Position-Manager');
     const request = {
       to: this.cfg.positionManager,
-      data: depositData({
+      data: withPositionManagerPermits(this.account, [permit0, permit1], depositData({
         key: meta.v4!,
         liquidity,
         amount0Max: amount0,
@@ -3065,7 +3071,7 @@ export class Rebalancer {
         weth: v4.weth,
         deadline: await this.deadline(),
         ...(kind === 'mint' ? { mint: { tickLower: rb.tickLower!, tickUpper: rb.tickUpper!, owner: this.account } } : { tokenId }),
-      }),
+      })),
     };
     if (kind === 'increase') {
       try {
@@ -3923,8 +3929,9 @@ export class Rebalancer {
   }
 
   /**
-   * Lets `spender` take `amount` of the token. Uniswap V4 takes tokens through Permit2: the token allows Permit2,
-   * Permit2 allows the spender (both only for this amount).
+   * Lets `spender` take `amount` of the token. Uniswap V4 takes tokens through Permit2: the token allows Permit2
+   * (a transaction, only this amount), Permit2 allows the spender by a signature that goes with the step's
+   * transaction (returned here; no transaction of its own). Undefined: the allowance is there already.
    */
   private async ensureSpender(
     rb: RebalanceState,
@@ -3932,21 +3939,42 @@ export class Rebalancer {
     spender: string,
     amount: bigint,
     spenderName: string,
-  ): Promise<void> {
+  ): Promise<SignedPermit | undefined> {
     if (!this.v4) {
       await this.ensureAllowance(rb, token, spender, amount, spenderName);
-      return;
+      return undefined;
     }
-    if (amount === 0n) return;
+    if (amount === 0n) return undefined;
     await this.ensureAllowance(rb, token, PERMIT2, amount, 'Permit2-Vertrag');
-    const now = Number(await this.deadline()) - DEADLINE_SECONDS;
+    const deadline = await this.deadline();
+    const now = Number(deadline) - DEADLINE_SECONDS;
     const current = await this.v4.permit2Allowance(this.account, token.address, spender, this.chain.readTag);
-    if (current.amount >= amount && current.expiration > now + DEADLINE_SECONDS) return;
+    if (current.amount >= amount && current.expiration > now + DEADLINE_SECONDS) return undefined;
+    const permit = { token: token.address, amount, expiration: now + PERMIT2_SIGNATURE_SECONDS, nonce: current.nonce, spender, sigDeadline: deadline };
+    if (this.chain.wallet && !(await this.accountHasCode())) return signPermit(this.chain.wallet, this.chain.chainId, permit);
+    // A wallet with code (an EIP-7702 delegation): Permit2 checks the signature with that code (ERC-1271), which may
+    // refuse it. The approval transaction works for every wallet.
     const receipt = await this.send(rb, 'approve', `${token.symbol} über Permit2 für den ${spenderName} freigeben`, {
       to: PERMIT2,
       data: permit2ApproveData(token.address, spender, amount, now + PERMIT2_EXPIRY_SECONDS),
     });
     await this.complete(rb, 'approve', receipt);
+    return undefined;
+  }
+
+  private codeCheck?: { at: number; hasCode: Promise<boolean> };
+
+  /** Whether the wallet has code (an EIP-7702 delegation), looked up every 10 minutes. */
+  private accountHasCode(): Promise<boolean> {
+    const now = Date.now();
+    if (!this.codeCheck || now - this.codeCheck.at > 600_000) {
+      const hasCode = this.chain.provider.getCode(this.account).then((code) => code !== '0x');
+      hasCode.catch(() => {
+        if (this.codeCheck?.hasCode === hasCode) this.codeCheck = undefined;
+      });
+      this.codeCheck = { at: now, hasCode };
+    }
+    return this.codeCheck.hasCode;
   }
 
   /**
@@ -5789,7 +5817,7 @@ export class Rebalancer {
       return;
     }
     const v4 = this.v4!;
-    await this.ensureSpender(rb, reward, this.cfg.swapRouter, amount, 'Router');
+    const permit = await this.ensureSpender(rb, reward, this.cfg.swapRouter, amount, 'Router');
     const amountOutMinimum = applySlippage(route.amountOut, this.cfg.slippagePercent);
     const data = v4SwapData({
       key: route.key,
@@ -5799,6 +5827,7 @@ export class Rebalancer {
       weth: v4.weth,
       deadline: await this.deadline(),
       hopPrice: v4.hopPrice,
+      permit,
     });
     const label = `Tausche ${this.fmt(amount, reward)} gegen mindestens ${this.fmt(amountOutMinimum, route.tokenOut)}`;
     const receipt = await this.sendSwap(rb, 'swapReward', label, { to: this.cfg.swapRouter, data });

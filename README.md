@@ -896,13 +896,17 @@ wählen.
   App nur in Pools ohne Hook an.
 - **Natives ETH:** Viele V4-Pools enthalten ETH direkt statt WETH. Der Bot bucht es als **WETH**: Beim Auszahlen
   wird das ETH in derselben Transaktion in WETH umgewandelt, beim Einzahlen aus WETH. Dein ETH für Gas bleibt
-  unberührt, der Rest liegt als WETH im Wallet und zählt beim nächsten Rebalance mit. Pools ETH/WETH nimmt er nicht.
+  unberührt, der Rest liegt als WETH im Wallet und zählt beim nächsten Rebalance mit. Pools ETH/WETH nimmt er nicht
+  (am 19.12.2026 führt DefiLlama genau einen: Ethereum, 64 Tsd. $ TVL, 0,15 % APY; der Kurs ist fest 1:1).
 - **Freigaben über Permit2:** V4 nimmt Token über den Permit2-Vertrag von Uniswap. Der Bot gibt dem Permit2-Vertrag
-  und darüber dem Position-Manager bzw. dem Universal Router nur den Betrag des jeweiligen Schritts frei, die
-  Permit2-Freigabe läuft außerdem nach einer Woche ab. Dafür braucht ein Schritt manchmal zwei kleine
-  Freigabe-Transaktionen mehr als bei V3. Ausnahme ab 1.9.3: Beim Anlegen in einem Pool mit ETH gibt er den Rest,
-  der dabei voraussichtlich übrig bleibt, gleich mit frei (etwas mehr als den Betrag), damit das Nachlegen danach
-  ohne neue Freigaben auskommt.
+  nur den Betrag des jeweiligen Schritts frei (eine Transaktion). **Neu in 1.42.0:** Die Freigabe von Permit2 an den
+  Position-Manager bzw. den Universal Router ist keine eigene Transaktion mehr, sondern eine Signatur, die in der
+  Transaktion des Schritts mitgeht (gilt eine Stunde und nur für den Betrag). Das spart bei einem Rebalance bis zu
+  drei Transaktionen. Hat deine Wallet Code (eine EIP-7702-Delegation, z. B. ein „Smart Account“ von MetaMask mit
+  demselben Schlüssel), prüft Permit2 die Signatur über diesen Code; dann nimmt der Bot wie bisher eine
+  Freigabe-Transaktion (gilt eine Woche, nur der Betrag). Beim Anlegen in einem Pool mit ETH gibt er den Rest, der
+  dabei voraussichtlich übrig bleibt, gleich mit frei (etwas mehr als den Betrag), damit das Nachlegen danach ohne
+  neue Freigaben auskommt.
 - **Anlegen:** aus dem Pool-Finder („Im Bot anlegen“, auch mit ETH) oder auf app.uniswap.org im Browser der App; die
   neue Position erscheint von selbst in der App.
 - **Hinzufügen:** mit Nummer und Chain (die Nummer steht auf app.uniswap.org bei der Position). V4-Positionen lassen
@@ -2456,7 +2460,9 @@ einer Liste von Aktionen nimmt (DECREASE, MINT, INCREASE, SETTLE, TAKE, CLOSE_CU
 über StateView statt `slot0()`/`positions()`, Tausch über den UniversalRouter (`V4_SWAP`), Token über Permit2. Das
 Modul rechnet die Liquidität mit denselben Ganzzahl-Formeln wie die Verträge (TickMath, LiquidityAmounts) und baut
 alle Aufrufe; der Rebalancer hat für V4 eigene Zweige (Abziehen, Einsammeln mit DECREASE 0, Einzahlen über
-Liquidität statt Beträge, Freigaben über Permit2). Natives ETH läuft im Wallet als WETH, damit jeder Fluss eine
+Liquidität statt Beträge, Freigaben über Permit2; ab 1.42.0 als Signatur in der Transaktion: `signPermit`,
+`permit2TypedData`, Befehl `PERMIT2_PERMIT` vor dem Tausch (`swapData` mit `permit`), `withPositionManagerPermits`
+für `multicall(permit…, modifyLiquidities)`; eine Wallet mit Code bekommt weiter `Permit2.approve`). Natives ETH läuft im Wallet als WETH, damit jeder Fluss eine
 ERC-20-Überweisung im Beleg ist (Reste und Erträge exakt wie bei V3). `dexAdapter()` wirft bei einem unbekannten DEX,
 statt still auf Aero zu fallen. Der V4-Quoter nennt keinen Preis nach dem Tausch: `UniswapV4.quote` bestimmt ihn aus
 dem Grenzpreis einer zweiten Quote für 0,1 % mehr (stimmt auch, wenn der Tausch Ticks kreuzt), und die Gebühr eines
@@ -2632,12 +2638,14 @@ Verträge aus den npm-Paketen `@uniswap/v4-core` 1.0.2, `v4-periphery` 1.0.3 und
 UniversalRouter, WETH9 und Permit2 (dessen Laufzeit-Code an der echten Adresse). Durchgespielt werden: V1 Rebalance
 einer ETH/USDC-Position mit nativem ETH über das echte Startkommando (`DEX=uniswap-v4`; Gas-ETH unberührt, Freigaben
 begrenzt), V2 Compound, V3 ein reiner Token-Pool, V4 Statusabfrage und die Meldung ohne `POSITION_ID`, V5 die App:
-Tauschen ETH↔USDC direkt im V4-Pool und „Im Bot anlegen“ (Trader).
+Tauschen ETH↔USDC direkt im V4-Pool und „Im Bot anlegen“ (Trader). Seit 1.42.0 prüft er an den Events von Permit2,
+dass Bot und App nur signierte Permits nutzen (keine `Permit2.approve`-Transaktion).
 
 **Test auf einer Kopie von Base** (`npm run e2e:uniswap-v4-fork`, braucht Internet): anvil kopiert den Stand von Base
 (`E2E_FORK_URL`, Standard `https://mainnet.base.org`), der Bot arbeitet mit den echten V4-Verträgen aus
 `src/dexes.ts` im echten ETH/USDC-Pool (0,05 %): eine Position knapp über dem Preis wird abgezogen, zur Hälfte
-getauscht und neu angelegt. Alles bleibt lokal.
+getauscht und neu angelegt. Alles bleibt lokal. Standard: Wallet ohne Code, Permit2-Freigaben als Signatur; mit
+`FORK_7702=1` behält der Testschlüssel seine EIP-7702-Delegation der echten Chain, dann Freigabe-Transaktionen.
 
 **Test mit Farming auf einer Kopie von Avalanche, BNB Chain bzw. HyperEVM** (`npm run e2e:integral-fork`, `FORK_CHAIN=43114`
 für Blackhole, `56` für Thena, `999` für KittenSwap, `1` für Supernova auf Ethereum): Eine Position kommt in die echte Farm, verdient eine Stunde, ein
