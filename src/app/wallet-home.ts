@@ -17,7 +17,7 @@ import { type AppSettings, type ContractSettings, publicRpcsOnly, rpcFallbacksOf
 
 /**
  * Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap, Pharaoh,
- * Blackhole, Thena and up. (their reward tokens BLACK, THE and UP trade mostly there).
+ * Blackhole, Thena, KittenSwap and up. (their reward tokens BLACK, THE, KITTEN and UP trade mostly there).
  */
 const AERO_MARKETS = new Set(['8453', '10']);
 const PRICE_DEX_IDS: readonly DexId[] = [
@@ -32,6 +32,7 @@ const PRICE_DEX_IDS: readonly DexId[] = [
   'hyperswap-v3',
   'ramses-v3',
   'nest-cl',
+  'kittenswap',
 ];
 const aeroKeys = async (factory: Contract): Promise<number[]> => ((await factory.tickSpacings()) as bigint[]).map(Number);
 /**

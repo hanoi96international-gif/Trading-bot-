@@ -58,6 +58,7 @@ const ADDRESS_LOGOS: Record<string, string> = {
   '999:0x555570a286f15ebdfe42b66ede2f724aa1ab5555': DEX_EXTRA_LOGOS['ramses-v3']!, // RAM
   '4663:0xb63d07cef74be747231d601bb2faa6b252c68106': DEX_EXTRA_LOGOS.fables!, // FABLES
   '999:0x07c57e32a3c29d5659bda1d3efc2e7bf004e3035': DEX_EXTRA_LOGOS['nest-cl']!, // NEST
+  '999:0x618275f8efe54c2afa87bfb9f210a52f0ff89364': DEX_EXTRA_LOGOS.kittenswap!, // KITTEN
 };
 
 /** Trust Wallet's folder names of the chains (github.com/trustwallet/assets/blockchains). */
@@ -183,6 +184,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('fables')) return DEX_EXTRA_LOGOS.fables;
   // Nest (HyperEVM): DefiLlama's protocol "nest-cl"
   if (lower === 'nest' || lower.startsWith('nest cl') || lower.startsWith('nest-cl')) return DEX_EXTRA_LOGOS['nest-cl'];
+  // KittenSwap (HyperEVM): DefiLlama's protocol "kittenswap-algebra"
+  if (lower.startsWith('kittenswap') || lower.startsWith('kitten swap')) return DEX_EXTRA_LOGOS.kittenswap;
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

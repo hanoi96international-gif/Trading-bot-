@@ -103,6 +103,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'ramses-v3',
     'blackhole-clmm',
     'thena-integral',
+    'kittenswap',
     'nest-cl',
     'up',
     'fables',

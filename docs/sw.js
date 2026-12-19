@@ -3,7 +3,7 @@
 // logo service that Logos.java is on Android (logo?src=…&src=…: the first source with a picture wins).
 'use strict';
 
-const VERSION = '64-f13edc2c5abf';
+const VERSION = '65-21adeaf5ae42';
 const SHELL = `shell-${VERSION}`;
 const LOGOS = 'logos-1';
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'check.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];

@@ -394,6 +394,7 @@ const DEX_NAMES: Record<string, string> = {
   'hyperswap-v3': 'HyperSwap V3',
   'ramses-cl-v2': 'Ramses V3',
   'nest-cl': 'Nest CL',
+  'kittenswap-algebra': 'KittenSwap',
 };
 
 /** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
@@ -414,6 +415,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'hyperswap-v3': 'hyperswap-v3',
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
+  'kittenswap-algebra': 'kittenswap',
   'nest-cl': 'nest-cl',
   up: 'up',
   fables: 'fables',
@@ -463,8 +465,8 @@ const CHAIN_SEARCH_WORDS: Record<string, string> = {
  * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
  * Uniswap V3 and V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (Algebra), Pharaoh V3, Blackhole CLMM and Thena Integral
  * (Algebra Integral), each on the chains the app has its contracts for. Uniswap V4 pools with a hook (DefiLlama:
- * "Dynamic fee (hook)", "… (hook)") are not for the bot, nor Thena's pools without farm rewards: those come from
- * other deployers (ALM pools with their own fees) that the bot does not know.
+ * "Dynamic fee (hook)", "… (hook)") are not for the bot, nor the pools of Thena and KittenSwap without farm rewards:
+ * those come from other deployers (pools with their own fees, often managed by vaults) that the bot does not know.
  */
 export function botDex(
   pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?: string | null; apyReward?: number | null; symbol?: string },
@@ -474,7 +476,7 @@ export function botDex(
   const dex = BOT_SLUGS[pool.project.toLowerCase()];
   // a fee of 0 at DefiLlama is a pool whose hook sets the fee
   if (dex === 'uniswap-v4' && (/hook|dynamic/i.test(pool.poolMeta ?? '') || poolKeyOf(pool.poolMeta).fee === 0)) return undefined;
-  if (dex === 'thena-integral' && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) return undefined;
+  if ((dex === 'thena-integral' || dex === 'kittenswap') && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) return undefined;
   // Fables' pools with native ETH (DefiLlama names them "ETH-…" with WETH as the token) take ETH as value: not yet for the bot
   if (dex === 'fables' && pool.symbol !== undefined && tokensOf(pool.symbol).includes('ETH')) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;

@@ -780,6 +780,21 @@ export const BLACKHOLE_ADAPTER: DexAdapter = algebraIntegralAdapter('blackhole-c
  */
 export const THENA_ADAPTER: DexAdapter = algebraIntegralAdapter('thena-integral', 'Thena', { deployers: {}, defaultPools: true });
 
+const KITTEN_BASE = algebraIntegralAdapter('kittenswap', 'KittenSwap', { deployers: {}, defaultPools: true });
+
+/**
+ * KittenSwap (HyperEVM): Algebra Integral 1.2 like Thena, farms on the default pools (rewards in KITTEN). Without a
+ * quoter on the chain the quote runs the code of src/swap-quoter.ts at an empty address inside eth_call (it answers
+ * the pool's algebraSwapCallback and reads the price from globalState).
+ */
+export const KITTENSWAP_ADAPTER: DexAdapter = {
+  ...KITTEN_BASE,
+  quote: async (quoter, input, from) =>
+    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
+      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+      : KITTEN_BASE.quote(quoter, input, from),
+};
+
 /**
  * Nest CL (HyperEVM): position manager and router of Algebra 1.x (no deployer), pools of Algebra Integral (fee() is the
  * plugin's dynamic fee; at the pools with emissions the community fee is 1000, so all swap fees go to the voters), its
@@ -871,6 +886,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return THENA_ADAPTER;
     case 'nest-cl':
       return NEST_CL_ADAPTER;
+    case 'kittenswap':
+      return KITTENSWAP_ADAPTER;
     default:
       throw new Error(`Unbekannter DEX ${String(id)}`);
   }

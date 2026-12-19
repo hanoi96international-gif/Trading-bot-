@@ -573,6 +573,7 @@ const DEX_PROJECTS: Record<DexId, string> = {
   'ramses-v3': 'ramses-v3',
   'blackhole-clmm': 'blackhole-clmm',
   'thena-integral': 'thena-integral',
+  kittenswap: 'kittenswap-algebra',
   'nest-cl': 'nest-cl',
   up: 'up',
   fables: 'fables',

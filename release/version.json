@@ -1,12 +1,13 @@
 {
-  "versionCode": 64,
-  "versionName": "1.36.1",
-  "apk": "aero-bot-1.36.1.apk",
-  "size": 2753131,
-  "sha256": "95f70266a2beefdc8602bdebf95d6b5c67c3ee8ee5ab354b8c4dd2f7c7163fa3",
+  "versionCode": 65,
+  "versionName": "1.37.0",
+  "apk": "aero-bot-1.37.0.apk",
+  "size": 2756267,
+  "sha256": "3cb4585f69b1f78374f4e2e63a38293bad684012b6421a4bac2fb995f769d7e4",
   "minSdk": 26,
   "notes": [
-    "Web-App (iPhone): Reiter-Leiste bleibt unten, auch nach dem Tippen und beim Scrollen; nur der Inhalt scrollt",
-    "Web-App: oben bleibt der Streifen hinter der Uhr, kein Text mehr unter der Statusleiste"
+    "KittenSwap auf HyperEVM: Rebalance, Compound, Erhöhen, Verringern und Abholen mit der KITTEN-Farm (die Position bleibt im Wallet), Position anlegen auch aus dem Pool-Finder mit APR je Range",
+    "KittenSwap im Reiter DEXe und im Browser der App (app.kittenswap.finance)",
+    "HyperEVM: Gebühren-APR von Project X, HyperSwap und Ramses gleich nach dem Start richtig (vorher in den ersten Stunden fast 0)"
   ]
 }

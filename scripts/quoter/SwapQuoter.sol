@@ -2,10 +2,12 @@
 pragma solidity 0.7.6;
 
 /// Quotes an exact-input swap in one concentrated-liquidity pool with Uniswap V3's swap interface, for DEXes without
-/// a quoter of their own (Ramses V3 on Robinhood Chain, Project X and HyperSwap V3 on HyperEVM). The pool swaps and
+/// a quoter of their own (Ramses V3 on Robinhood Chain, Project X, HyperSwap V3 and KittenSwap on HyperEVM). The pool swaps and
 /// calls back; the callback reverts with what would come out and the pool's price after the swap, so nothing changes.
-/// HyperSwap's pools call `hyperswapV3SwapCallback` instead of `uniswapV3SwapCallback`; both answer the same. The app
-/// places this code at an empty address only inside eth_call (a state override): it is never deployed.
+/// HyperSwap's pools call `hyperswapV3SwapCallback` instead of `uniswapV3SwapCallback`; both answer the same. Pools of
+/// Algebra (KittenSwap on HyperEVM) have the same swap function, call `algebraSwapCallback` and keep their price in
+/// `globalState()` instead of `slot0()` (first word in both). The app places this code at an empty address only inside
+/// eth_call (a state override): it is never deployed.
 contract SwapQuoter {
     uint160 internal constant MIN_SQRT_RATIO = 4295128739;
     uint160 internal constant MAX_SQRT_RATIO = 1461446703485210103287273052203988822378723970342;
@@ -33,17 +35,21 @@ contract SwapQuoter {
     }
 
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external view {
-        answer(amount0Delta, amount1Delta);
+        answer(amount0Delta, amount1Delta, 'slot0()');
     }
 
     function hyperswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external view {
-        answer(amount0Delta, amount1Delta);
+        answer(amount0Delta, amount1Delta, 'slot0()');
     }
 
-    function answer(int256 amount0Delta, int256 amount1Delta) internal view {
+    function algebraSwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external view {
+        answer(amount0Delta, amount1Delta, 'globalState()');
+    }
+
+    function answer(int256 amount0Delta, int256 amount1Delta, string memory priceGetter) internal view {
         require(amount0Delta > 0 || amount1Delta > 0, 'no liquidity');
         uint256 out = uint256(-(amount0Delta > 0 ? amount1Delta : amount0Delta));
-        (bool ok, bytes memory state) = msg.sender.staticcall(abi.encodeWithSignature('slot0()'));
+        (bool ok, bytes memory state) = msg.sender.staticcall(abi.encodeWithSignature(priceGetter));
         require(ok && state.length >= 32, 'slot0');
         uint256 price;
         assembly {

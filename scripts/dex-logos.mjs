@@ -20,6 +20,7 @@ const DEXES = {
   'hyperswap-v3': 'hyperswap-v3',
   fables: 'fables',
   'nest-cl': 'nest-cl',
+  kittenswap: 'kittenswap-algebra',
   // the Solana DEXes of the app
   orca: 'orca',
   raydium: 'raydium',

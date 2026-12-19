@@ -22,6 +22,7 @@ import {
   AERO_ADAPTER,
   BLACKHOLE_ADAPTER,
   HYPERSWAP_V3_ADAPTER,
+  KITTENSWAP_ADAPTER,
   NEST_CL_ADAPTER,
   PROJECT_X_ADAPTER,
   CAMELOT_V3_ADAPTER,
@@ -241,6 +242,8 @@ test('fee APR of pools without tapes: a sample of the past, so the rate comes wi
       asked.push(tag === 'latest' ? 'latest' : `${(LATEST - number) * 2} s`);
       if (LATEST - number > 900) return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, error: { code: -32000, message: 'missing trie node' } }) };
       const data = (params[0] as { data: string }).data.slice(0, 10);
+      // Multicall3's getBlockNumber(): the block the call ran at
+      if (data === id('getBlockNumber()').slice(0, 10)) return reply(coder.encode(['uint256'], [number]));
       const value = data === id('liquidity()').slice(0, 10) ? coder.encode(['uint128'], [1000n]) : coder.encode(['uint256'], [growthAt(number)]);
       return reply(value);
     },
@@ -268,6 +271,36 @@ test('fee APR of pools without tapes: a sample of the past, so the rate comes wi
     assert.equal(asked.length - before, 3, 'liquidity and the fee growth of now');
   } finally {
     provider.destroy();
+  }
+
+  // a node that answers every block with its newest state (HyperEVM's RPCs): no past, the measuring starts now
+  const newest = new PostRpcProvider(
+    'https://rpc.example',
+    async (_url, body) => {
+      const { id: requestId, method, params } = JSON.parse(body) as { id: number; method: string; params: unknown[] };
+      const reply = (result: unknown) => ({ status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, result }) });
+      if (method === 'eth_getBlockByNumber') {
+        const tag = params[0] as string;
+        return reply(block(tag === 'latest' ? LATEST : Number(tag)));
+      }
+      const data = (params[0] as { data: string }).data.slice(0, 10);
+      if (data === id('getBlockNumber()').slice(0, 10)) return reply(coder.encode(['uint256'], [LATEST]));
+      return reply(data === id('liquidity()').slice(0, 10) ? coder.encode(['uint128'], [1000n]) : coder.encode(['uint256'], [growthAt(LATEST)]));
+    },
+    1n,
+    { batchCalls: false },
+  );
+  now = timeOf(LATEST) * 1000;
+  const fooled = new FeeGrowthReader(newest, () => now);
+  try {
+    await fooled.rates(A);
+    await fooled.settled();
+    now += 15_000;
+    const rates = await fooled.rates(A);
+    assert.equal(rates.fees0PerSecond, undefined, 'the newest state as the past would give a fee APR of almost 0');
+    assert.equal(rates.feeWindow, undefined);
+  } finally {
+    newest.destroy();
   }
 });
 
@@ -737,6 +770,58 @@ test('Nest CL (HyperEVM): mint and swap of Algebra 1.x, pools of Algebra Integra
   }
   // the finder: DefiLlama's project nest-cl on HyperEVM
   assert.equal(botDex({ project: 'nest-cl', chain: 'Hyperliquid L1', poolMeta: '0.3%' }), 'nest-cl');
+});
+
+test('KittenSwap (HyperEVM): Algebra Integral with farms on the default pools, quotes through the own quoter', async () => {
+  assert.equal(dexAdapter('kittenswap'), KITTENSWAP_ADAPTER);
+  assert.ok(BOT_DEX_IDS.includes('kittenswap'));
+  assert.deepEqual(dexChainIds('kittenswap'), ['999']);
+  assert.ok(farmingDex('kittenswap') && onePoolPerPair('kittenswap') && !keyedByTickSpacing('kittenswap'));
+  assert.equal(dexInfo('kittenswap').farming, 'KITTEN');
+  const contracts = dexContracts('kittenswap', '999')!;
+  assert.equal(contracts.rewardToken, '0x618275F8EFE54c2afa87bfB9F210A52F0fF89364');
+  assert.equal(contracts.bonusRewardToken, '0x5555555555555555555555555555555555555555', 'WHYPE');
+  assert.equal(contracts.quoter, SWAP_QUOTER_ADDRESS, 'no quoter on the chain');
+  assert.ok(!KITTENSWAP_ADAPTER.gauges && KITTENSWAP_ADAPTER.dynamicFee && KITTENSWAP_ADAPTER.onePoolPerPair);
+  assert.deepEqual(await KITTENSWAP_ADAPTER.keys({} as never), [0]);
+  assert.equal(KITTENSWAP_ADAPTER.positionKey({ deployer: ZeroAddress } as never), 0);
+  assert.equal(KITTENSWAP_ADAPTER.positionKey({ deployer: A } as never), UNKNOWN_KEY, "KittenSwap's pools of other deployers");
+  assert.equal(keyLabel('kittenswap', 0), 'dyn. Gebühr');
+  // mint and swap of Algebra Integral 1.2 with deployer 0 (selectors seen in the deployed position manager and router)
+  const mintInput = { token0: A, token1: B, key: 0, tickLower: -60, tickUpper: 60, amount0Desired: 5n, amount1Desired: 6n, amount0Min: 1n, amount1Min: 2n, recipient: ME, deadline: 7n };
+  const mint = new Interface(INTEGRAL_POSITION_MANAGER_ABI).parseTransaction({ data: KITTENSWAP_ADAPTER.mintData(mintInput) })!;
+  assert.equal(mint.selector, '0xfe3f3be7');
+  assert.equal(mint.args[0].deployer, ZeroAddress);
+  assert.equal(KITTENSWAP_ADAPTER.mintData(mintInput), THENA_ADAPTER.mintData(mintInput));
+  const swap = new Interface(INTEGRAL_ROUTER_ABI).parseTransaction({
+    data: KITTENSWAP_ADAPTER.swapData({ tokenIn: A, tokenOut: B, key: 0, recipient: ME, deadline: 9n, amountIn: 10n, amountOutMinimum: 9n }),
+  })!;
+  assert.equal(swap.selector, '0x1679c792');
+  assert.equal(swap.args[0].deployer, ZeroAddress);
+  // the own quoter answers Algebra's callback and reads the price from globalState()
+  assert.ok(SWAP_QUOTER_CODE.includes('2c8958f6'), 'algebraSwapCallback');
+  assert.ok(SWAP_QUOTER_CODE.includes('676c6f62616c53746174652829'), 'globalState()');
+  const iface = new Interface(['function quote(address pool, bool zeroForOne, uint256 amountIn) returns (uint256 amountOut, uint160 sqrtPriceX96After)']);
+  const calls: unknown[][] = [];
+  const runner = {
+    send: async (method: string, params: unknown[]) => {
+      assert.equal(method, 'eth_call');
+      calls.push(params);
+      return iface.encodeFunctionResult('quote', [66_064_027n, 644061096335511901987527n]);
+    },
+  };
+  const POOL = '0x12Df9913E9E08453440e3C4B1aE73819160b513E';
+  const WHYPE = '0x5555555555555555555555555555555555555555';
+  const USDC = '0xb88339CB7199b77E23DB6E890353E22632Ba630f';
+  const result = await KITTENSWAP_ADAPTER.quote(new Contract(contracts.quoter, [], runner as never), { pool: POOL, tokenIn: WHYPE, tokenOut: USDC, key: 0, amountIn: 10n ** 18n }, ME);
+  assert.deepEqual(result, { amountOut: 66_064_027n, sqrtPriceX96After: 644061096335511901987527n });
+  const [tx, , override] = calls[0] as [{ to: string; data: string }, string, Record<string, { code: string }>];
+  assert.equal(tx.to, SWAP_QUOTER_ADDRESS);
+  assert.equal(override[SWAP_QUOTER_ADDRESS]!.code, SWAP_QUOTER_CODE);
+  assert.deepEqual([...iface.decodeFunctionData('quote', tx.data)], [POOL, true, 10n ** 18n]);
+  // the finder: only KittenSwap's farms (pools of other deployers have fees but no farm)
+  assert.equal(botDex({ project: 'kittenswap-algebra', chain: 'Hyperliquid L1', poolMeta: 'Dynamic Fees, gauged', apyReward: 245 }), 'kittenswap');
+  assert.equal(botDex({ project: 'kittenswap-algebra', chain: 'Hyperliquid L1', poolMeta: 'Dynamic Fees', apyReward: null }), undefined);
 });
 
 test('up. (Robinhood Chain): the first Slipstream of Aero, tick spacing as key, quoter with the tick spacing, UP from the gauge', async () => {

@@ -32,7 +32,12 @@
 // senders of their pools' Swap events (both report their factory and WHYPE), neither has a quoter on the chain
 // (HyperSwap's app quotes through its own server), so quotes run the code of src/swap-quoter.ts (December 2026). Nest CL
 // (HyperEVM) is a ve(3,3) DEX on Algebra Integral pools with the position manager and router of Algebra 1.x; all swap
-// fees of its pools with emissions go to the voters, NEST is paid for the whole wallet (src/nest.ts).
+// fees of its pools with emissions go to the voters, NEST is paid for the whole wallet (src/nest.ts). KittenSwap
+// (HyperEVM) runs on Algebra Integral 1.2 like Thena: its farms run on the default pools (one per pair, all swap fees
+// to the voters) and pay KITTEN by eternal farming; position manager and farming center from the farm of a pool, the
+// SwapRouter from the senders of the pools' Swap events (it reports the factory, the pool deployer and WHYPE). No
+// quoter was found on the chain: quotes run the code of src/swap-quoter.ts, which answers Algebra's callback (December
+// 2026).
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 import { SWAP_QUOTER_ADDRESS } from './swap-quoter.ts';
@@ -54,6 +59,7 @@ export type DexId =
   | 'project-x'
   | 'hyperswap-v3'
   | 'nest-cl'
+  | 'kittenswap'
   | 'fables';
 
 export const DEX_IDS: readonly DexId[] = [
@@ -73,6 +79,7 @@ export const DEX_IDS: readonly DexId[] = [
   'project-x',
   'hyperswap-v3',
   'nest-cl',
+  'kittenswap',
   'fables',
 ];
 
@@ -98,7 +105,10 @@ export interface DexContracts {
    * (Blackhole: BLACK, Thena: THE).
    */
   rewardToken?: string;
-  /** Algebra farming: the bonus token of the farms (Blackhole: BLACK again, Thena: WBNB), to find a farm's key. */
+  /**
+   * Algebra farming: the bonus token of the farms (Blackhole: BLACK again, Thena and KittenSwap: the wrapped gas coin),
+   * to find a farm's key.
+   */
   bonusRewardToken?: string;
   /**
    * PancakeSwap V3: the MasterChef V3 that farms positions for CAKE (the NFT lies in it while farmed, see
@@ -590,11 +600,31 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  kittenswap: {
+    id: 'kittenswap',
+    name: 'KittenSwap',
+    url: 'https://app.kittenswap.finance',
+    gauges: true,
+    farming: 'KITTEN',
+    chains: {
+      // factory 0x5f95…61A7, pool deployer 0x8881…0303, WNativeToken WHYPE; farms on the default pools (one per pair,
+      // communityFee 1000), farming center 0x211B…e479 and eternal farming 0xf3b5…2D62 (incentiveKeys(pool) gives the
+      // key: KITTEN, WHYPE, pool, nonce). KittenSwap's pools of other deployers (fees for the LPs, without farm) are
+      // not known to the bot. Checked on-chain 19.12.2026
+      '999': {
+        positionManager: '0x9ea4459c8DefBF561495d95414b9CF1E2242a3E2',
+        swapRouter: '0x4e73E421480a7E0C24fB3c11019254edE194f736',
+        quoter: SWAP_QUOTER_ADDRESS,
+        rewardToken: '0x618275F8EFE54c2afa87bfB9F210A52F0fF89364', // KITTEN
+        bonusRewardToken: '0x5555555555555555555555555555555555555555', // WHYPE
+      },
+    },
+  },
 };
 
 /** Algebra DEXes: one pool per pair (no fee tier or tick spacing), its fee changes with the volatility. */
 export function onePoolPerPair(id: DexId | undefined): boolean {
-  return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral' || id === 'nest-cl';
+  return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral' || id === 'nest-cl' || id === 'kittenswap';
 }
 
 /** Pools of the DEX are keyed by tick spacing (Aero, Pharaoh, Ramses, Blackhole), not by fee tier. */

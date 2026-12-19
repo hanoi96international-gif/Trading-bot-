@@ -158,6 +158,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'hyperswap-v3', keys: [3000, 500] },
       { dex: 'ramses-v3', keys: [5, 100] },
       { dex: 'nest-cl', keys: [0] },
+      // KittenSwap: the farm pools (default deployer, one per pair); the app farms the new position for KITTEN
+      { dex: 'kittenswap', keys: [0] },
     ],
     swaps: [{ token: '0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463', symbol: 'UBTC', amount: '50' }],
   },

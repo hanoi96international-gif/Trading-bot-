@@ -1727,7 +1727,7 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
-            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM und Thena Integral (Pools mit Farm) auf den Chains der App. Gebühren ' +
+            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral und KittenSwap (Pools mit Farm) auf den Chains der App. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
             'solange der Preis in ihrer Range ist.',
         ),
@@ -3946,6 +3946,8 @@ export class AppUi {
       case 'blackhole-clmm':
       case 'thena-integral':
         return [`${info.farming ?? 'Reward'}-Rewards in der Farm`, 'Gebühren an die Voter', 'Dynamische Gebühr', 'Algebra Integral'];
+      case 'kittenswap':
+        return ['KITTEN-Rewards in der Farm', 'Gebühren an die Voter', 'Dynamische Gebühr', 'HyperEVM'];
       case 'pancake-v3':
         return ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'Keine Mindest-Stakezeit'];
       case 'fables':
@@ -3988,6 +3990,8 @@ export class AppUi {
         return 'Blackhole läuft auf Algebra Integral: Pools nach Tick-Spacing (CL1, CL50, CL200), Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter, die Position verdient nur in der Farm: BLACK-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die BLACK ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm.';
       case 'thena-integral':
         return 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot verwaltet nur die Standard-Pools von Thena (die mit Farm); Pools mit eigenem Deployer (ALM-Pools) nicht.';
+      case 'kittenswap':
+        return 'KittenSwap ist ein ve(3,3)-DEX auf HyperEVM (der EVM von Hyperliquid) auf Algebra Integral, wie Thena: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: KITTEN-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die KITTEN ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm. Er verwaltet nur die Standard-Pools (die mit Farm); KittenSwaps Gebühren-Pools ohne Farm (eigener Deployer) nicht. Einen Quoter hat KittenSwap nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. Gas bezahlst du in HYPE.';
       case 'fables':
         return (
           'Fables (fables.fi) ist ein DEX auf der Robinhood Chain aus Uniswap-V4-Pools mit eigenem Hook: Gebühr wechselt (bei Aktien nach Handelszeiten), ' +

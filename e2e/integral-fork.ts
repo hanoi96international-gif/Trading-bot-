@@ -1,19 +1,20 @@
 // The bot with Algebra Integral and its eternal farming on a local fork of the chain (no real money: anvil copies the
-// chain state, every transaction stays local): Blackhole CLMM on Avalanche (default) or Thena Integral on BNB Chain.
+// chain state, every transaction stays local): Blackhole CLMM on Avalanche (default), Thena Integral on BNB Chain or
+// KittenSwap on HyperEVM (no quoter on the chain there: the bot's quotes run the own quoter of src/swap-quoter.ts).
 // Checks the addresses of dexes.ts and the deployers of dex-adapter.ts (the start command takes them from there), the
 // Integral calls (positions and mint with deployer, router and QuoterV2 with deployer) and the farming: a position in
 // a real farm pool enters the real farm (approveForFarming, enterFarming as the app does it), earns the reward token
 // while the fork's clock runs an hour, a large swap moves the price out of its range, the bot leaves the farm and
 // takes the rewards in one transaction, withdraws, swaps the rewards, mints a new position around the price and
 // brings it into the farm again.
-// Usage: npm run e2e:integral-fork (FORK_CHAIN=43114 Blackhole, 56 Thena; FORK_URL overrides the RPC)
+// Usage: npm run e2e:integral-fork (FORK_CHAIN=43114 Blackhole, 56 Thena, 999 KittenSwap; FORK_URL overrides the RPC)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, MaxUint256, Network, ZeroAddress, getAddress, parseEther } from 'ethers';
+import { Contract, JsonRpcProvider, MaxUint256, Network, ZeroAddress, getAddress, parseEther, type TransactionRequest } from 'ethers';
 import { INTEGRAL_POSITION_MANAGER_ABI, INTEGRAL_ROUTER_ABI } from '../src/abis.ts';
 import { AlgebraFarming, approveForFarmingData, enterFarmingData, feesToVoters } from '../src/algebra-farming.ts';
 import { dexAdapter, factoryOf } from '../src/dex-adapter.ts';
@@ -28,7 +29,7 @@ interface ForkSetup {
   /** The wrapped gas coin (one token of the pool) and the other token. */
   wrapped: string;
   other: string;
-  /** Pool key: tick spacing (Blackhole, one deployer each) or 0 (Thena: one pool per pair). */
+  /** Pool key: tick spacing (Blackhole, one deployer each) or 0 (Thena, KittenSwap: one pool per pair). */
   key: number;
   /** The pool's deployer for the router (Blackhole: per tick spacing; Thena: the standard pools, 0). */
   deployer: string;
@@ -36,6 +37,18 @@ interface ForkSetup {
   amount: string;
   /** Gas coin the whale sells to push the price out of the range (the swap stops at the limit price). */
   whale: string;
+  /**
+   * Hours in the farm before the compound (default 1): the rewards have to be worth more than the bot's dust share of
+   * the position (0.1 %), else it keeps them as rest (KITTEN: about 1 $ an hour for this position).
+   */
+  compoundHours?: number;
+  /**
+   * Storage slot of the position manager's next token id (uint176 _nextId, below uint80 _nextPoolId). HyperEVM's RPCs
+   * answer every block with the newest state (checked 19.12.2026: a pool's price 3000 blocks ago equals the price
+   * now), so the fork mixes in what the chain does meanwhile: positions minted there get the fork's next ids and are
+   * farmed there ("Token already farmed"). The fork's counter moves far ahead of the chain's.
+   */
+  nextIdSlot?: number;
 }
 
 const SETUPS: Record<string, ForkSetup> = {
@@ -58,6 +71,20 @@ const SETUPS: Record<string, ForkSetup> = {
     deployer: ZeroAddress,
     amount: '0.6',
     whale: '20000',
+  },
+  '999': {
+    dex: 'kittenswap',
+    // rpc.hyperliquid.xyz answers state at the fork's block with newer state now and then (positions minted on the
+    // chain since then collide with the fork's): rpc.hypurrscan.io keeps the old blocks
+    rpc: 'https://rpc.hypurrscan.io',
+    wrapped: '0x5555555555555555555555555555555555555555', // WHYPE
+    other: '0xb88339CB7199b77E23DB6E890353E22632Ba630f', // USDC
+    key: 0,
+    deployer: ZeroAddress,
+    amount: '15',
+    whale: '200000',
+    compoundHours: 12,
+    nextIdSlot: 16,
   },
 };
 
@@ -112,6 +139,17 @@ async function mined(sent: Promise<{ hash: string }>) {
   for (let i = 0; i < 300; i++) {
     const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
     if (receipt) {
+      if (receipt.status !== 1) {
+        // where it failed: the calls of the transaction with their errors (anvil's call tracer)
+        const trace = await provider.send('debug_traceTransaction', [hash, { tracer: 'callTracer' }]).catch(() => undefined);
+        const failed = (call: { to?: string; error?: string; gasUsed?: string; output?: string; input?: string; calls?: unknown[] }, depth = 0): string[] => [
+          ...(call.error
+            ? [`${'  '.repeat(depth)}${call.to} ${call.error} (Gas ${Number(call.gasUsed ?? 0)}, Aufruf ${call.input?.slice(0, 10)}, Antwort ${call.output ?? '–'})`]
+            : []),
+          ...((call.calls ?? []) as (typeof call)[]).flatMap((inner) => failed(inner, depth + 1)),
+        ];
+        if (trace) console.log(failed(trace).join('\n'));
+      }
       assert.equal(receipt.status, 1, `Transaktion ${hash} gescheitert`);
       return receipt;
     }
@@ -124,9 +162,25 @@ const adapter = dexAdapter(setup.dex);
 const info = dexInfo(setup.dex);
 const symbol = info.farming!;
 const contracts = dexContracts(setup.dex, CHAIN_ID)!;
-const bot = new TestWallet(KEYS[5]!, provider);
-const whale = new TestWallet(KEYS[6]!, provider);
+/** Test wallets; on HyperEVM with a gas limit that fits its small blocks (3 million gas). */
+class ForkWallet extends TestWallet {
+  override sendTransaction(tx: TransactionRequest) {
+    return super.sendTransaction(CHAIN_ID === '999' ? { ...tx, gasLimit: tx.gasLimit ?? 2_500_000n } : tx);
+  }
+}
+const bot = new ForkWallet(KEYS[5]!, provider);
+const whale = new ForkWallet(KEYS[6]!, provider);
+// the anvil keys carry an EIP-7702 delegation on some chains (HyperEVM, BNB Chain): plain accounts here
+for (const account of [bot.address, whale.address]) await provider.send('anvil_setCode', [account, '0x']);
 const npm = new Contract(contracts.positionManager, INTEGRAL_POSITION_MANAGER_ABI, bot);
+if (setup.nextIdSlot !== undefined) {
+  const slot = `0x${setup.nextIdSlot.toString(16)}`;
+  const word = BigInt(await provider.send('eth_getStorageAt', [contracts.positionManager, slot, 'latest']));
+  const low = (1n << 176n) - 1n;
+  const nextId = word & low;
+  assert.ok(nextId > 100_000n && nextId < 100_000_000n, `nächste Positionsnummer im Speicherplatz ${slot} (${nextId})`);
+  await provider.send('anvil_setStorageAt', [contracts.positionManager, slot, `0x${((word & ~low) | (nextId + 50_000_000n)).toString(16).padStart(64, '0')}`]);
+}
 const factoryAddress = await factoryOf(adapter, contracts.positionManager, provider);
 assert.equal(await factoryOf(adapter, contracts.swapRouter, provider), factoryAddress, 'Router gehört zur selben Factory');
 const factory = new Contract(factoryAddress, adapter.factoryAbi, provider);
@@ -319,7 +373,7 @@ assert.match(run.output, /aus der Farm/, 'Schritt „aus der Farm holen“');
 assert.match(run.output, /in die Farm/, 'Schritt „in die Farm bringen“');
 const rewardAfter = (await erc20(reward).balanceOf(bot.address)) as bigint;
 assert.equal(rewardAfter, rewardBefore, `${symbol} getauscht, nichts bleibt im Wallet`);
-assert.ok(!run.output.includes('Quoter nicht verfügbar'), 'Quotes mit dem QuoterV2 von Algebra Integral');
+assert.ok(!run.output.includes('Quoter nicht verfügbar'), 'Quotes mit dem QuoterV2 von Algebra Integral bzw. dem eigenen Quoter');
 const after = [await erc20(token0).balanceOf(bot.address), await erc20(token1).balanceOf(bot.address)] as bigint[];
 assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest token0 = Wallet-Änderung');
 assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest token1 = Wallet-Änderung');
@@ -339,12 +393,12 @@ assert.ok(aprMatch, `APR-Zeile lesbar: ${aprLine}`);
 const rewardApr = Number(aprMatch[1]!.replace(/\./g, '').replace(',', '.'));
 assert.ok(rewardApr > 0, `${symbol}-APR der neuen Position über 0 (${aprMatch[1]} %)`);
 if (await feesToVoters(poolAddress, provider)) assert.equal(aprMatch[2], '0', 'Gebühren gehen an die Voter: 0 %');
-// another hour in the farm, then the auto-compound: the rewards are collected without leaving the farm, swapped and
-// paid into the same position, which stays farmed (its liquidity changes inside the farm)
-await provider.send('evm_increaseTime', [3600]);
+// more time in the farm (an hour, KittenSwap 12), then the auto-compound: the rewards are collected without leaving the
+// farm, swapped and paid into the same position, which stays farmed (its liquidity changes inside the farm)
+await provider.send('evm_increaseTime', [3600 * (setup.compoundHours ?? 1)]);
 await provider.send('evm_mine', []);
 const owed = await farming.earned(farm.key, next, bot.address);
-assert.ok(owed.reward > 0n, `${symbol} der neuen Position nach einer Stunde`);
+assert.ok(owed.reward > 0n, `${symbol} der neuen Position nach ${setup.compoundHours ?? 1} h`);
 const liquidityBefore = (await npm.positions(next)).liquidity as bigint;
 const compound = startBot(id, 'nein', { AUTO_COMPOUND_STUNDEN: '0.001' });
 const compounded = Date.now();

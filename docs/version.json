@@ -1,9 +1,10 @@
 {
-  "versionCode": 64,
-  "versionName": "1.36.1-web",
-  "sw": "64-f13edc2c5abf",
+  "versionCode": 65,
+  "versionName": "1.37.0-web",
+  "sw": "65-21adeaf5ae42",
   "notes": [
-    "Web-App (iPhone): Reiter-Leiste bleibt unten, auch nach dem Tippen und beim Scrollen; nur der Inhalt scrollt",
-    "Web-App: oben bleibt der Streifen hinter der Uhr, kein Text mehr unter der Statusleiste"
+    "KittenSwap auf HyperEVM: Rebalance, Compound, Erhöhen, Verringern und Abholen mit der KITTEN-Farm (die Position bleibt im Wallet), Position anlegen auch aus dem Pool-Finder mit APR je Range",
+    "KittenSwap im Reiter DEXe und im Browser der App (app.kittenswap.finance)",
+    "HyperEVM: Gebühren-APR von Project X, HyperSwap und Ramses gleich nach dem Start richtig (vorher in den ersten Stunden fast 0)"
   ]
 }

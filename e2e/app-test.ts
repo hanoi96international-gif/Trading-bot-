@@ -1438,8 +1438,8 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 18, 'sechzehn DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables und Nest), DefiLlama und LlamaSwap');
-  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'LlamaSwap']) {
+  assert.equal(await sites.locator('button.browser-site').count(), 19, 'siebzehn DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables, Nest und KittenSwap), DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'KittenSwap', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
   await shot('5a-browser');
@@ -1456,14 +1456,14 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 19, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, Orca und Raydium)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 20, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Orca und Raydium)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 // every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
 // over the network and stayed grey when that failed)
 {
   const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
-  assert.equal(logos.length, 19, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.equal(logos.length, 20, `ein Logo je Kachel (${JSON.stringify(logos)})`);
   assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
 }
 await shot('22-dexe');
@@ -2561,6 +2561,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
     assert.ok((await text()).includes(part), `Nest-Karte nennt „${part}“`);
   }
   await shot('23e-dexe-nest');
+  // KittenSwap (1.37.0): Algebra Integral on HyperEVM like Thena, KITTEN in the farm, quotes through the own quoter
+  await page.locator('.dex-picker').getByRole('button', { name: 'KittenSwap', exact: true }).click();
+  await until('KittenSwap', async () => (await text()).includes('app.kittenswap.finance'), 10);
+  for (const part of ['KITTEN-Rewards in der Farm', 'Gebühren an die Voter', 'HyperEVM', 'Standard-Pools', 'simulierten Aufruf']) {
+    assert.ok((await text()).includes(part), `KittenSwap-Karte nennt „${part}“`);
+  }
+  await shot('23f-dexe-kittenswap');
   // Algebra DEXes (one pool per pair, dynamic fee)
   await page.locator('.dex-picker').getByRole('button', { name: 'Camelot V3' }).click();
   await until('Camelot', async () => (await text()).includes('app.camelot.exchange') && (await text()).includes('Algebra'), 10);

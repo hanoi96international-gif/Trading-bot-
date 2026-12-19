@@ -18,7 +18,7 @@ aus ihrem Ordner (nicht im Repo, `curl -o notes/farming-skripte/pools.json https
 | nest-cl | HyperEVM | 31 | 20,4 Mio. $ | 6,6 Mio. $ | NEST `0x07c5…3035` | drin (1.36.0, siehe unten) |
 | ramses-cl-v2 | HyperEVM | 19 | 1,8 Mio. $ | 2,9 Mio. $ | RAM | drin (Ramses V3, 1.25.0) |
 | CAKE-Farmen (MasterChef V3) | BNB Chain | 54 (an der Chain, DefiLlama führt PancakeSwap auf BNB Chain nicht) | – | ~3.100 CAKE am Tag | CAKE | **in 1.31.0 released** (Bot, Trader, Pool-Finder mit APR je Range; Fork-Test grün) |
-| kittenswap-algebra | HyperEVM | 4 | 0,45 Mio. $ | 0,62 Mio. $ | KITTEN `0x6182…9364` | offen |
+| kittenswap-algebra | HyperEVM | 4 | 0,45 Mio. $ | 0,62 Mio. $ | KITTEN `0x6182…9364` | drin (1.37.0, siehe unten) |
 | blackhole-clmm | Avalanche | 13 | 1,1 Mio. $ | 0,47 Mio. $ | BLACK | drin (1.13.0) |
 | supernova-cl | Ethereum | 5 | 0,36 Mio. $ | 163 Mio. $ (APR bis 85.000 %, unplausibel, prüfen) | SUPER `0x00Da…0c78` | offen |
 | hybra-v4 | HyperEVM | 13 | 0,37 Mio. $ | 0,28 Mio. $ | `0x067b…a9C8` | offen |
@@ -142,3 +142,40 @@ Server von Nest geprüft (nur lesen; Unterschriften und Abholung nur auf einem F
 - **Grenzen:** NEST gelten je Wallet für alle Nest-Positionen (ein Compound zieht alles in eine Position); ohne
   Antwort des Servers keine Abholung (die NEST bleiben auf app.usenest.xyz abholbar); Gebühren verdient eine Position
   in Pools mit NEST nicht.
+
+## KittenSwap (HyperEVM), geprüft am 19.12.2026
+
+Eingebaut in 1.37.0 (DEX `kittenswap`, `KITTENSWAP_ADAPTER` in `src/dex-adapter.ts`, Fork-Test `FORK_CHAIN=999 npm run
+e2e:integral-fork`). Alles an der Chain geprüft (nur lesen; Skripte `notes/farming-skripte/kitten/k1.cjs` bis `k7.cjs`,
+`NODE_USE_ENV_PROXY=1 node k1.cjs <pool>`):
+
+- **Aufbau:** Algebra Integral 1.2 wie Thena. Factory `0x5f95E92c338e6453111Fc55ee66D4AafccE661A7` (Pool-Deployer
+  `0x88813b47D2687ceA50DBfd644EeFE17294E10303`, `defaultCommunityFee` 75, Init-Code-Hash `0x6244…f15c`), Position-Manager
+  `0x9ea4459c8DefBF561495d95414b9CF1E2242a3E2` („Algebra Positions NFT-V2“, meldet Factory, Deployer, WHYPE und das
+  Farming-Center), SwapRouter `0x4e73E421480a7E0C24fB3c11019254edE194f736` (gefunden über die Absender der Swap-Events
+  der Pools; meldet Factory, Deployer und WHYPE). Selektoren gegen den Bytecode: `mint` mit Deployer 0xfe3f3be7,
+  `exactInputSingle` mit Deployer 0x1679c792, `approveForFarming`, `farmingApprovals`, `tokenFarmedIn`.
+- **Kein Quoter** gefunden (der Besitzer der Factory ist ein Vertrag mit Nonce 1; kein Explorer erreichbar). Die App
+  rechnet Kurse mit ihrem eigenen Quoter (`scripts/quoter/SwapQuoter.sol`, jetzt mit `algebraSwapCallback` und dem
+  Preis aus `globalState()`); live per `eth_call` mit State-Override: 1 WHYPE → 66,06 USDC, 1 USDC → 0,01513 WHYPE.
+- **Farmen:** auf den Standard-Pools (`poolByPair`, Deployer 0), `communityFee` 1000 (alle Gebühren an die Voter).
+  Farming-Center `0x211BD8917d433B7cC1F4497AbA906554Ab6ee479`, Eternal Farming `0xf3b57fE4d5D0927C3A5e549CB6aF1866687e2D62`
+  (`incentiveKeys(pool)` wie bei Blackhole, 65 Incentives). Key = (KITTEN, WHYPE, Pool, Nonce), z. B. WHYPE/USDC
+  `0x12Df9913E9E08453440e3C4B1aE73819160b513E` Nonce 43, `minimalPositionWidth` 0, 4,66 KITTEN/s; WHYPE/KITTEN
+  `0x71d1FDE797e1810711E4C9abcFcA6Ef04C266196` Nonce 33 (Pool für den Tausch der KITTEN). KITTEN
+  `0x618275F8EFE54c2afa87bfB9F210A52F0fF89364` (18 Stellen).
+- **Pools ohne Farm:** Für manche Paare gibt es einen zweiten Pool eines anderen Deployers, z. B. WHYPE/USDC
+  `0x65818645F86F5019680Ad79Ba7606943D672A5e9` (`communityFee` 75, DefiLlama „Dynamic Fees“, gut 1 Mio. $ TVL). In
+  30.000 Blöcken kam dort keine Liquidität über den Position-Manager dazu (vermutlich von einem Liquiditäts-Manager);
+  wie bei Thena nicht für den Bot. Der Pool-Finder zeigt nur Pools mit `apyReward` als Bot-fähig.
+- **DefiLlama:** Projekt `kittenswap-algebra` (Adapter liest den Subgraph von KittenSwap: Farmen über
+  `eternalFarmings.rewardRate`, Gebühren aus `poolHourData` mal Anteil der LPs), 6 Pools am 19.12.2026, 4 mit KITTEN
+  (WHYPE/USDC 245 %, WHYPE/KITTEN 48 %, WHYPE/USD₮0 41 %, WHYPE/KHYPE 0,4 %). Logo-Slug `kittenswap-algebra`.
+- **Stolperstein HyperEVM:** rpc.hyperliquid.xyz und rpc.hypurrscan.io beantworten jeden Block mit dem neuesten Zustand
+  (Preis eines Pools 3000 Blöcke zurück = jetzt; Multicall3 `getBlockNumber()` an einem alten Block gibt den neuesten).
+  Folgen: (1) Eine Kopie mit anvil mischt Live-Zustand ein (im Fork-Test kollidierten neue echte Positionen mit den
+  Nummern der Kopie: „Token already farmed“; der Test setzt deshalb `_nextId` des Position-Managers, Speicherplatz 16,
+  50 Mio. weiter). (2) Der Rückblick der Gebühren-APR (`FeeGrowthReader.pastSample`, seit 1.33.0) bekam auf HyperEVM den
+  heutigen Stand als den von vor einer Stunde, die Gebühren-APR von Project X, HyperSwap und Ramses dort war in den
+  ersten Stunden viel zu niedrig; seit 1.37.0 prüft er mit `getBlockNumber()`, an welchem Block der Aufruf lief.
+

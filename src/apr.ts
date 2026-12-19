@@ -4,6 +4,7 @@
 // emission and fee rate of the last 24 hours) and assume the price stays inside the range.
 import { Contract, type Provider, ZeroAddress, getAddress, isError } from 'ethers';
 import { sqrtPriceAtTick } from './math.ts';
+import { MULTICALL3 } from './multicall.ts';
 
 const YEAR_SECONDS = 365 * 24 * 3600;
 /** Look-back windows tried in this order (seconds). */
@@ -334,8 +335,9 @@ export type FeeGrowthRead = (pool: string, blockTag?: number) => Promise<[bigint
  * sampled at every reading; the rate is the growth between the oldest sample of the last 24 hours and now, times
  * the active liquidity. The first reading of a pool also asks, in the background, for its fee growth at a block of the
  * past (an hour ago, else less), so the fee APR is there from the next reading on; a node without that state leaves it
- * to the measuring, whose first rate comes after FEE_GROWTH_MIN_WINDOW. Samples live in memory (a restart of the app
- * looks back again).
+ * to the measuring, whose first rate comes after FEE_GROWTH_MIN_WINDOW. So does a node that answers an old block with
+ * the newest state (HyperEVM's RPCs, December 2026): Multicall3's getBlockNumber() at that block tells. Samples live in
+ * memory (a restart of the app looks back again).
  */
 export class FeeGrowthReader {
   private readonly samples = new Map<string, FeeGrowthSample[]>();
@@ -423,8 +425,14 @@ export class FeeGrowthReader {
       for (const age of PAST_SAMPLE_AGES) {
         const number = Math.max(1, latest.number - Math.ceil(age / blockTime));
         try {
-          const [block, [, growth0, growth1]] = await Promise.all([this.provider.getBlock(number), this.readAt(poolAddress, number)]);
+          const [block, [, growth0, growth1], ranAt] = await Promise.all([
+            this.provider.getBlock(number),
+            this.readAt(poolAddress, number),
+            this.blockOfCall(number),
+          ]);
           if (!block) continue;
+          // the node answered with the state of another block (its newest): no past to look back to
+          if (ranAt !== undefined && ranAt !== number) return undefined;
           const seconds = latest.timestamp - block.timestamp;
           // the chain is younger than that (a test chain), or its blocks came slower: measuring needs it this old
           if (seconds < FEE_GROWTH_MIN_WINDOW) return undefined;
@@ -438,7 +446,23 @@ export class FeeGrowthReader {
     }
     return undefined;
   }
+
+  /**
+   * The block an eth_call at this block ran at, by Multicall3's getBlockNumber(); undefined if that cannot be told (no
+   * Multicall3 on the chain, a node that refuses the call).
+   */
+  private async blockOfCall(number: number): Promise<number | undefined> {
+    try {
+      const answer = await this.provider.call({ to: MULTICALL3, data: GET_BLOCK_NUMBER, blockTag: number });
+      return answer.length === 66 ? Number(BigInt(answer)) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 }
+
+/** Multicall3's getBlockNumber(): the number of the block the call runs in. */
+const GET_BLOCK_NUMBER = '0x42cbb15c';
 
 /**
  * A pool without the function counts as 0. A network error is passed on: with 0 staked liquidity in its place, the
