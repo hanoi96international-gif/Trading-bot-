@@ -1252,8 +1252,9 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026, 12:15 UTC)“ ganz oben: die Lücken der Reihe nach
-   (als Nächstes die Fables-Positionssuche in der Web-App); Zeitplan des Fables-Spiegels mit dem Nutzer besprechen.
+AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026, 12:40 UTC)“ ganz oben: die Lücken der Reihe nach
+   (zuerst Punkt 0: Supernova zeigt laut Nutzer „nur wenige Verträge“, dann Release 1.43.0 abschließen, dann die
+   Fables-Positionssuche in der Web-App); Zeitplan des Fables-Spiegels mit dem Nutzer besprechen.
 
 AAA00000000000. **Nach 1.43.0, sobald released (nur der Nutzer):** Reiter Swap → Bridge: in der HyperCore-Karte „Token“ wählen (z. B.
    USDC oder USDT0), eine kleine Menge nach HyperCore und zurück; die Karte „USDC zwischen Spot und Perps“ mit einem
