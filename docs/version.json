@@ -1,9 +1,9 @@
 {
-  "versionCode": 72,
-  "versionName": "1.44.0-web",
-  "sw": "72-89df863dfccc",
+  "versionCode": 73,
+  "versionName": "1.45.0-web",
+  "sw": "73-4aba0551991f",
   "notes": [
-    "Pool-Finder: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses direkt von der Chain (vorher nur, was DefiLlama führt, z. B. 5 von 52 Supernova-Farmen)",
-    "APR je Range mit „In der Farm“ und „Zusammen“ auch für Algebra-Farmen, Karte der Farmen im Reiter DEXe für Supernova, Blackhole, Thena und KittenSwap"
+    "Neues Design mit mehr Farben: jeder Bereich und jeder Reiter hat seine Farbe, die Karten sind leicht getönt",
+    "Farbige Schnellknöpfe (Empfangen, Senden, Tauschen, Bridge, Browser), Hauptknöpfe und APR mit Farbverlauf, jeder Bot in der Farbe seines Symbols"
   ]
 }

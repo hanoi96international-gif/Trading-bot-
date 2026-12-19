@@ -1,12 +1,12 @@
 {
-  "versionCode": 72,
-  "versionName": "1.44.0",
-  "apk": "aero-bot-1.44.0.apk",
-  "size": 2793843,
-  "sha256": "fdb861b7cd9737e2389404389aae083f78ef3783094e9caca9ca15ff99ccd505",
+  "versionCode": 73,
+  "versionName": "1.45.0",
+  "apk": "aero-bot-1.45.0.apk",
+  "size": 2796695,
+  "sha256": "ea7ae42917a738d0cc91344de77f6a18140d046d16f7503f7030113a471ce070",
   "minSdk": 26,
   "notes": [
-    "Pool-Finder: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses direkt von der Chain (vorher nur, was DefiLlama führt, z. B. 5 von 52 Supernova-Farmen)",
-    "APR je Range mit „In der Farm“ und „Zusammen“ auch für Algebra-Farmen, Karte der Farmen im Reiter DEXe für Supernova, Blackhole, Thena und KittenSwap"
+    "Neues Design mit mehr Farben: jeder Bereich und jeder Reiter hat seine Farbe, die Karten sind leicht getönt",
+    "Farbige Schnellknöpfe (Empfangen, Senden, Tauschen, Bridge, Browser), Hauptknöpfe und APR mit Farbverlauf, jeder Bot in der Farbe seines Symbols"
   ]
 }
