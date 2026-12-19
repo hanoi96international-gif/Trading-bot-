@@ -111,9 +111,11 @@ export interface GaugeAprs {
    * PancakeSwap's MasterChef: farmed ("staked") positions keep their fees, `stakedShare` is the farmed share (with the
    * veCAKE boosts of others: a position without a boost gets the APR shown). Fables: staked shares earn FABLES instead
    * of their fees, the same per dollar in range whatever the width (`flatApr`), capped by the Fee Credits of the
-   * wallet's own staked fees. Unset: an Aero-like gauge.
+   * wallet's own staked fees. "algebra": an eternal farm of Algebra Integral (Supernova, Blackhole, Thena, KittenSwap)
+   * read from the chain, a farmed position keeps its fees less the community fee (`lpFeeShare`, at most farms 0: all
+   * fees go to the voters). Unset: an Aero-like gauge.
    */
-  farm?: 'masterchef' | 'fables';
+  farm?: 'masterchef' | 'algebra' | 'fables';
   /**
    * PancakeSwap: the share of the swap fee the liquidity keeps (read at the pool), the rest goes to the protocol.
    * `feesUsdYear` is already after it.
@@ -128,6 +130,13 @@ export interface GaugeAprs {
    * "gauge": to positions staked in a gauge whose rewards the app does not read from the chain here (Hybra).
    */
   plain?: 'farm' | 'position' | 'gauge';
+  /** The rewards are the gauge's rate read from the chain (Pharaoh, Ramses), not a source's estimate. */
+  rewardsFromChain?: boolean;
+}
+
+/** A farm whose positions keep their fees (PancakeSwap's MasterChef, Algebra's eternal farms), unlike Aero's gauges. */
+export function farmKeepsFees(gauge: GaugeAprs | undefined): boolean {
+  return gauge?.farm === 'masterchef' || gauge?.farm === 'algebra';
 }
 
 /** Widths of the finder's table "APR je Range" (± percent around the price), as src/gauge-pools.ts reads them. */

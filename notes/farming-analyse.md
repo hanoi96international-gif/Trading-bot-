@@ -336,3 +336,34 @@ Skripte `notes/farming-skripte/arrowfarm/` (`f1`–`f4`); Quelle DefiLlama-Adapt
   keine NFT-Positionen.
 - **Entscheidung:** nicht einbauen.
 
+
+## Alle Pools aller Anbieter: Zählung je DEX (19.12.2026, Auftrag „Es müssen von allen Anbietern alle Pools gefunden werden“)
+
+Anlass: Meldung „Supernova werden nur wenige Verträge angezeigt“. DefiLlama (`yields.llama.fi/pools`, 19.12.2026)
+führt je DEX nur einen Teil der Pools mit Rewards. Gezählt an der Chain (nur lesen, Skripte im Scratchpad, Ergebnis mit
+dem Code der App `ChainPools.read` und dem Preis-Orakel der Wallet):
+
+| DEX | Liste an der Chain | Pools mit Farm/Gauge | DefiLlama | Pool-Finder ab 1.44.0 (ab 100 $ TVL, mit Preis) |
+|---|---|---|---|---|
+| Supernova (Ethereum) | GaugeManager `0x19a4…7AE2`, `pools(i)`: 66 | 52 | 5 | 37 |
+| Blackhole (Avalanche) | GaugeManager `0x59aa177312Ff6Bdf39C8Af6F46dAe217bf76CBf6` (aus `BLACK.minter()._gaugeManager()`): 148 | 58 | 13 | 42 |
+| Thena (BNB Chain) | Voter `0x8FBB1ECEbb9E9839bC0dE00b9c4C585CabDD0462` (`voter()` des Community-Vaults eines Farm-Pools), `poolsLength` 198 | 96 | 9 | 31 |
+| KittenSwap (HyperEVM) | Voter `0xb7F7053F7e6c210e6777D5BA758E4b3ECa6C88A0` (aus `KITTEN.minter().voter()`), Funktion `0xd41dcbea` → `address[]` | 65 | 4 | 9 |
+| Hybra (HyperEVM) | Factory `0x32b9…24c2`, `allPools`: 215 | 67 (mit Gauge und Rate) | 13 | 21 |
+| Pharaoh (Avalanche) | Voter `0x922b…2Aa7`, `getAllPools`: 56 | 30 (Gauge zahlt PHAR) | 6 | 13 |
+| Ramses (HyperEVM) | Voter `0x9aab8C415aF5936b09C595B09B1ff15cbaDCD843` (`factory.voter()`): 52 | 45 | 19 | 19 |
+
+Gründe für die Lücke zwischen „mit Farm“ und „Pool-Finder“: TVL unter 100 $ (viele Farmen sind fast leer) oder kein
+Preis für einen Token (weder die Pools des DEX noch das Orakel der Wallet kennen ihn). Die Zahlen der Algebra-Farmen:
+`rewardRates` des virtuellen Pools (bei Blackhole und Supernova Reward und Bonus derselbe Token), 0 wenn `deactivated`
+oder der Vorrat (`rewardReserves`) leer ist; `currentLiquidity` = Liquidität in der Farm am Preis; `communityFee` 1000
+heißt: alle Gebühren an die Voter (bei allen Farmen von Supernova, Blackhole, KittenSwap; Thena teils weniger).
+
+Noch nicht von der Chain gelesen (Grund):
+- **Nest CL** (DefiLlama 36): NEST zahlt der Server von Nest je Wallet, keine Rate je Pool an der Chain.
+- **Alandale** (DefiLlama 5): LUTE über den Server, an der Chain bekommen nur diese fünf Pools LUTE (siehe oben).
+- **Fables** (DefiLlama 23 von 88 Pools der Registry): FABLES je Stunde über Merkle-Roots, keine Rate je Pool; die
+  übrigen Pools der Registry hätten nur Gebühren (nicht eingebaut).
+- **Uniswap V3/V4, SushiSwap, PancakeSwap ohne Farm, QuickSwap, Camelot, Project X, HyperSwap, Fluxion:** keine Rewards
+  an der Chain; DefiLlama, KyberSwap Earn, GeckoTerminal (Trends) und Merkl liefern die Pools mit nennenswertem TVL.
+  Lücke: PancakeSwap V3 auf der BNB Chain ohne Farm führt DefiLlama gar nicht (nur KyberSwap/GeckoTerminal).

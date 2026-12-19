@@ -787,14 +787,12 @@ function algebraIntegralAdapter(
  * Blackhole CLMM (Avalanche): no default pools, a custom deployer per tick spacing (CustomPoolDeployer, found from
  * the pools of the factory and checked on-chain, December 2026). Rewards in BLACK by farming.
  */
-export const BLACKHOLE_ADAPTER: DexAdapter = algebraIntegralAdapter('blackhole-clmm', 'Blackhole', {
-  deployers: {
-    1: '0xDcFccf2e8c4EfBba9127B80eAc76c5A122125d29',
-    50: '0x58b05074D52D1a84D8FfDAddA3c1b652e8C56994',
-    200: '0x5D433A94A4a2aA8f9AA34D8D15692Dc2E9960584',
-  },
-  defaultPools: false,
-});
+export const BLACKHOLE_DEPLOYERS: Readonly<Record<number, string>> = {
+  1: '0xDcFccf2e8c4EfBba9127B80eAc76c5A122125d29',
+  50: '0x58b05074D52D1a84D8FfDAddA3c1b652e8C56994',
+  200: '0x5D433A94A4a2aA8f9AA34D8D15692Dc2E9960584',
+};
+export const BLACKHOLE_ADAPTER: DexAdapter = algebraIntegralAdapter('blackhole-clmm', 'Blackhole', { deployers: BLACKHOLE_DEPLOYERS, defaultPools: false });
 
 /**
  * Thena Integral (BSC): its farms run on the default pools (one per pair). Thena's own pools with a custom deployer
@@ -817,15 +815,14 @@ export const KITTENSWAP_ADAPTER: DexAdapter = {
       : KITTEN_BASE.quote(quoter, input, from),
 };
 
-const SUPERNOVA_BASE = algebraIntegralAdapter('supernova-cl', 'Supernova', {
-  deployers: {
-    1: '0xC815B4E0aBAe3155F8f4F9E404f17c9Fa6928eB8',
-    10: '0x1C798614ef4C6A8F8a1aaB25785714933E59E963',
-    50: '0x44Acd9579650D300EbBEAc2E483b97FdCACdDDC0',
-    200: '0x42F5Ecd6497d42E093dE05BEC73E33CeB82493Da',
-  },
-  defaultPools: false,
-});
+/** Supernova's custom deployers by tick spacing. */
+export const SUPERNOVA_DEPLOYERS: Readonly<Record<number, string>> = {
+  1: '0xC815B4E0aBAe3155F8f4F9E404f17c9Fa6928eB8',
+  10: '0x1C798614ef4C6A8F8a1aaB25785714933E59E963',
+  50: '0x44Acd9579650D300EbBEAc2E483b97FdCACdDDC0',
+  200: '0x42F5Ecd6497d42E093dE05BEC73E33CeB82493Da',
+};
+const SUPERNOVA_BASE = algebraIntegralAdapter('supernova-cl', 'Supernova', { deployers: SUPERNOVA_DEPLOYERS, defaultPools: false });
 
 /**
  * Supernova CL (Ethereum): Algebra Integral 1.2 like Blackhole, a custom deployer per tick spacing (found from all

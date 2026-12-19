@@ -490,7 +490,21 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0 und 1.35.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0 und 1.44.0)
+
+**Neu in 1.44.0: alle Farmen der kleineren DEXe.** DefiLlama führt von vielen DEXen nur einen Teil der Pools mit
+Rewards (am 19.12.2026 z. B. Supernova 5 von 52 Farmen, Blackhole 13 von 58, Thena 9 von 96, KittenSwap 4 von 65). Der
+Pool-Finder liest diese DEXe deshalb wie Aero und die CAKE-Farmen direkt von der Chain (Quelle „Chain“):
+- **Supernova, Blackhole, Thena, KittenSwap** (Algebra-Farmen): alle Pools aus der Liste des Gauge-Managers bzw. Voters,
+  die zur Factory des DEX gehören und deren Plugin eine laufende Farm hat; Rewards aus der Rate der Farm (mit dem
+  Bonus-Token, solange ihr Vorrat reicht), geteilt mit der Liquidität in der Farm am Preis. Die Gebühren gehen bei den
+  meisten dieser Pools an die Voter (die Tabelle zeigt dann nur die Rewards), sonst bleibt der Anteil der LPs.
+- **Hybra:** alle Pools der Factory mit Gauge (Rate am Pool, HYBR zu 80 % wie beim Einlösen der rHYBR).
+- **Pharaoh und Ramses:** alle Pools des Voters; der Gauge zahlt seine Rate dieser Woche jeder Position in der Range.
+Gezeigt werden alle Farmen ab 100 $ TVL. Preise kommen aus den Pools selbst, für dünne Pools aus dem Preis-Orakel der
+Wallet (Uniswap und die anderen DEXe der Chain). Ein Eintrag von DefiLlama für denselben Pool bekommt die Zahlen der
+Chain dazu (zugeordnet über die Adresse, den Tick-Abstand oder ein ähnliches TVL). Im Reiter DEXe zeigen Supernova,
+Blackhole, Thena und KittenSwap eine Karte ihrer Farmen mit den drei besten Pools.
 
 **Neu in 1.35.0:** Jede Pool-Karte zeigt „APR je Range“ wie die Karten von Aero, auch bei Uniswap V3 und V4,
 SushiSwap, PancakeSwap ohne Farm, QuickSwap, Camelot, Pharaoh, Blackhole, Thena, Ramses, Fluxion, Project X und
@@ -2373,7 +2387,15 @@ für token0 und token1 in Zehntausendsteln, `PancakeV3Pool.swap` zieht `feeAmoun
 dem Lesen der Chain DexScreener nach den Farmen (`farmScreenerPools`, `dexscreenerPoolUrls`, `parseDexscreenerPools`
 in `src/pool-sources.ts`); `mergePools` nimmt dann die Gebühren eines Tages über den TVL der Chain als `apyBase`.
 GeckoTerminal und DexScreener (Pools des ETF-Katalogs) rechnen PancakeSwap-Gebühren mit dem Startwert des Pools
-(`lpShare`). Gebühren-APR ohne Tapes (`FeeGrowthReader` in `src/apr.ts`, Uniswap, PancakeSwap, SushiSwap, up. …): Beim
+(`lpShare`). Ab 1.44.0 liest dieselbe Quelle die Farmen der Algebra-DEXe (`scanAlgebraFarms`: `GaugeDexTarget.algebraFarms`
+mit der Pool-Liste `pools(i)` bzw. einem Aufruf, der `address[]` gibt; Prüfung über `poolByPair`/`customPoolByPair` mit
+dem Deployer des Tick-Abstands, `plugin().incentive()` = virtueller Pool, `rewardRates`/`rewardReserves`/
+`currentLiquidity`/`deactivated`, `communityFee` aus `globalState` → `lpFeeShare`, `GaugeAprs.farm` `'algebra'`,
+`farmKeepsFees`), Hybra (`classic` mit `rewardAtPool` und `rewardShare`) und die Voter von Ramses V3 (`voter`:
+`getAllPools`, `gaugeForPool`, `rewardRate(token)`, `plain` `'position'` mit `rewardsFromChain`); Adressen in
+`src/app/chain-pools.ts` (`ALGEBRA_FARMS`, `RAMSES_VOTERS`). `ChainPools.addPrices` fragt das Orakel der Wallet
+(`AppUi.tokenUsd`) nach Token, die die Pools nicht bewerten. `matchLlama` ordnet Pools mit Tick-Abstand ohne Gegenstück
+bei DefiLlama über ein ähnliches TVL zu (±50 %). Gebühren-APR ohne Tapes (`FeeGrowthReader` in `src/apr.ts`, Uniswap, PancakeSwap, SushiSwap, up. …): Beim
 ersten Lesen eines Pools sucht er im Hintergrund `feeGrowthGlobal` von vor einer Stunde (sonst 20 bzw. 11 Minuten;
 Blockzeit aus zwei Block-Köpfen), die nächste Prüfung hat dann schon eine Rate; ein Knoten ohne den alten Zustand lässt
 es beim Messen. Ab 1.37.0 fragt er dabei Multicall3 `getBlockNumber()` am alten Block (`blockOfCall`): Die RPCs von

@@ -33,6 +33,7 @@ import {
   WINDOW_NAMES,
   betterPool,
   betterPoolElsewhere,
+  farmKeepsFees,
   fablesPoolApr,
   nestPoolApr,
   comparableApy,
@@ -160,8 +161,10 @@ function bigPercent(value: number | undefined): string {
  */
 function rangeAprBox(gauge: GaugeAprs): HTMLElement {
   const widths = gauge.ranges.map((range) => range.percent);
-  // PancakeSwap's MasterChef: "in the farm", and a farmed position keeps its fees
+  // PancakeSwap's MasterChef and Algebra's farms: "in the farm", and a farmed position keeps its fees
   const chef = gauge.farm === 'masterchef';
+  const algebra = gauge.farm === 'algebra';
+  const keeps = chef || algebra;
   const fables = gauge.farm === 'fables';
   // no gauge read from the chain (Uniswap, Algebra, Pharaoh …): the fees and a source's rewards on the liquidity at the price
   const plain = gauge.plain;
@@ -174,7 +177,7 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
     );
   // a farmed PancakeSwap position gets both: the CAKE and its fees; so does a position in a pool without a gauge
   const both =
-    (chef || plain !== undefined) && gauge.rewardsUsdYear !== undefined && gauge.feesUsdYear !== undefined
+    (keeps || plain !== undefined) && gauge.rewardsUsdYear !== undefined && gauge.feesUsdYear !== undefined
       ? h(
           'tr',
           { class: 'range-apr-total' },
@@ -204,18 +207,18 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
                 ? gauge.reward
                   ? `Rewards (${gauge.reward})`
                   : 'Rewards'
-                : `${chef || plain === 'farm' ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`,
+                : `${keeps || plain === 'farm' ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`,
               true,
             )
           : null,
-        gauge.feesUsdYear !== undefined ? row(chef || plain ? 'Gebühren' : 'Ohne Staken', false) : null,
+        gauge.feesUsdYear !== undefined ? row(keeps || plain ? 'Gebühren' : 'Ohne Staken', false) : null,
         both,
       ),
     ),
     h(
       'p',
       { class: 'small muted range-aprs-note' },
-      gauge.tick !== undefined && !chef ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
+      gauge.tick !== undefined && !keeps ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
       plain
         ? 'Gilt nur, solange der Preis in der Range bleibt: die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
             '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).' +
@@ -226,6 +229,8 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
                 : plain === 'gauge'
                 ? ` Die ${gauge.reward} laut DefiLlama bekommen gestakte Positionen; gerechnet, als wäre die ganze Liquidität am Preis gestaked (ist es weniger, gibt es mehr)` +
                   (gauge.reward === 'HYBR' ? ', und mit 80 % je rHYBR, wie der Bot sie in HYBR einlöst.' : '.')
+                : gauge.rewardsFromChain
+                ? ` Die ${gauge.reward} des Gauges (Rate dieser Woche, von der Chain gelesen) bekommt jede Position in der Range, auch ohne Staken.`
                 : ` Die Rewards${gauge.reward ? ` (${gauge.reward})` : ''} laut ${gauge.reward === 'Merkl' ? 'Merkl' : 'DefiLlama'} auf die Liquidität am Preis verteilt (geschätzt).`)
         : fables
         ? 'Fables verteilt die FABLES einer Stunde nach dem Wert der gestakten Liquidität in der Range: jede Breite bekommt dieselbe APR, ' +
@@ -238,10 +243,21 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
             (gauge.feesUsdYear !== undefined
               ? ` Gebühren aus dem Volumen der letzten 24 Stunden${protocol !== undefined ? `, ohne den Anteil des Protokolls (${protocol} %)` : ''}.`
               : '')
+        : algebra
+        ? `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm ` +
+            `(von der Chain gelesen). ${algebraFeeNote(gauge.lpFeeShare)}`
         : `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
-      gauge.feesUsdYear === undefined && !fables && !plain ? (chef ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.') : '',
+      gauge.feesUsdYear === undefined && !fables && !plain && gauge.lpFeeShare !== 0
+        ? (keeps ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.')
+        : '',
     ),
   );
+}
+/** Where the fees of an Algebra farm pool go: the share the liquidity keeps (the rest to the voters). */
+function algebraFeeNote(share: number | undefined): string {
+  if (share === undefined) return '';
+  if (share <= 0) return 'Alle Gebühren des Pools gehen an die Voter: Positionen verdienen nur die Rewards der Farm.';
+  return `In der Farm behält eine Position ihre Gebühren bis auf den Anteil der Voter (${num((1 - share) * 100, 0)} %).`;
 }
 const AERO_URL = 'https://aero.xyz';
 
@@ -3286,9 +3302,9 @@ export class AppUi {
       const apr = rangeApr(gauge, range, size, stake.checked);
       if (apr === undefined) return;
       expected.textContent =
-        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${gauge.farm === 'masterchef' ? 'in der Farm' : 'gestaked'} (${gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
+        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${farmKeepsFees(gauge) ? 'in der Farm' : 'gestaked'} (${gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
         `für ${money(size)}, solange der Preis in der Range bleibt (Ertrag und Liquidität von jetzt)` +
-        (stake.checked && gauge.farm === 'masterchef'
+        (stake.checked && farmKeepsFees(gauge) && gauge.lpFeeShare !== 0
           ? '; dazu kommen die Gebühren.'
           : stake.checked && gauge.farm === 'fables'
             ? '; Durchschnitt der Epoch laut DefiLlama, gedeckelt durch die Fee Credits der eigenen Gebühren (kann weniger sein, auch 0).'
@@ -4135,11 +4151,13 @@ export class AppUi {
    * in Aero's gauge the rewards), with "Im Bot anlegen". Null for DEXes without such pools.
    */
   private farmsCard(dex: DexId): HTMLElement | null {
-    if (dex !== 'aero' && dex !== 'up' && dex !== 'pancake-v3') return null;
+    // Algebra's eternal farms (Supernova, Blackhole, Thena, KittenSwap) are read like PancakeSwap's
+    const algebra = dex === 'supernova-cl' || dex === 'blackhole-clmm' || dex === 'thena-integral' || dex === 'kittenswap';
+    if (dex !== 'aero' && dex !== 'up' && dex !== 'pancake-v3' && !algebra) return null;
     const state = this.hooks.poolFinder.state();
     const pools = state.pools.filter((pool) => pool.bot === dex && pool.gauge && pool.sources?.includes('chain'));
-    const chef = dex === 'pancake-v3';
-    const reward = pools[0]?.gauge?.reward ?? (chef ? 'CAKE' : dex === 'up' ? 'UP' : 'AERO');
+    const chef = dex === 'pancake-v3' || algebra;
+    const reward = pools[0]?.gauge?.reward ?? (dexInfo(dex).farming ?? (dex === 'pancake-v3' ? 'CAKE' : dex === 'up' ? 'UP' : 'AERO'));
     const title = chef ? `${reward}-Farmen` : `Pools mit Gauge (${reward})`;
     if (!pools.length) {
       return h(
@@ -4161,11 +4179,12 @@ export class AppUi {
       const staked = rangeApr(gauge, WIDTH, RANGE_APR_USD, true);
       if (staked === undefined) return undefined;
       // a farmed position keeps its fees, a position in Aero's gauge gives them up
-      return gauge.farm === 'masterchef' ? staked + (rangeApr(gauge, WIDTH, RANGE_APR_USD, false) ?? 0) : staked;
+      return farmKeepsFees(gauge) ? staked + (rangeApr(gauge, WIDTH, RANGE_APR_USD, false) ?? 0) : staked;
     };
     const perDay = pools.reduce((sum, pool) => sum + (pool.gauge!.rewardsUsdYear ?? 0) / 365, 0);
     const chains = [...new Set(pools.map((pool) => pool.chainId!).filter(Boolean))];
-    const MIN_TVL = 100_000;
+    // the farms of the Algebra DEXes are small: from 10,000 $ on
+    const MIN_TVL = algebra ? 10_000 : 100_000;
     const best = pools
       .filter((pool) => pool.tvlUsd >= MIN_TVL && (pool.gauge!.rewardsUsdYear ?? 0) > 0)
       .map((pool) => ({ pool, apr: aprOf(pool) }))
@@ -4193,7 +4212,7 @@ export class AppUi {
             h(
               'p',
               { class: 'small muted' },
-              `Beste APR einer neuen Position (${money(RANGE_APR_USD)}, ±${num(WIDTH)} %, ab ${compactUsd(MIN_TVL)} TVL)${chef ? ': CAKE in der Farm und die Gebühren' : `: ${reward} gestaked`}`,
+              `Beste APR einer neuen Position (${money(RANGE_APR_USD)}, ±${num(WIDTH)} %, ab ${compactUsd(MIN_TVL)} TVL)${chef ? `: ${reward} in der Farm und die Gebühren` : `: ${reward} gestaked`}`,
             ),
             h(
               'ol',
@@ -4225,7 +4244,11 @@ export class AppUi {
         'p',
         { class: 'small muted' },
         'Gilt nur, solange der Preis in der Range bleibt. ',
-        chef
+        algebra
+          ? `Alle Farmen des DEX von der Chain gelesen (Liste des Gauge-Managers bzw. Voters). ${
+              pools.every((pool) => pool.gauge!.lpFeeShare === 0) ? 'Die Gebühren dieser Pools gehen an die Voter. ' : `Gebühren aus dem Volumen der letzten 24 Stunden (${withFees} von ${pools.length} Farmen), ohne den Anteil der Voter. `
+            }`
+          : chef
           ? `Gebühren aus dem Volumen der letzten 24 Stunden (${withFees} von ${pools.length} Farmen), ohne den Anteil des Protokolls; CAKE ohne veCAKE-Boost. `
           : '',
         state.updatedAt ? `Stand ${clock(state.updatedAt)}.` : '',
@@ -4336,6 +4359,11 @@ export class AppUi {
     }
     if (isWalletOrigin(origin)) this.openBrowser(url);
     else this.hooks.platform.openUrl(url);
+  }
+
+  /** Dollar price of a token from the wallet's price oracle of its chain (undefined if it has none). */
+  async tokenUsd(chainId: string, token: string): Promise<number | undefined> {
+    return (await this.wallet.oracle(chainId))?.usd(token);
   }
 
   /** The Solana wallet of the app (the Solana pages of the browser sign with it). */

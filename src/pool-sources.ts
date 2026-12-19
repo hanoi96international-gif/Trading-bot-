@@ -6,7 +6,7 @@
 // of them are read without a key; only pools the bot can deposit into are kept.
 import { getAddress, isAddress } from 'ethers';
 import { chainInfo } from './chains.ts';
-import { type DexId, dexContracts, onePoolPerPair } from './dexes.ts';
+import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import {
   type FinderPool,
   type MerklRewards,
@@ -15,6 +15,7 @@ import {
   classify,
   depositable,
   dexName,
+  farmKeepsFees,
 } from './pools.ts';
 import { knownWeth } from './prices.ts';
 import type { RwaPool } from './rwa.ts';
@@ -616,7 +617,7 @@ export type ScreenerPool = RwaPool & { lpFeeShare?: number };
 export function farmScreenerPools(pools: readonly FinderPool[]): Map<string, ScreenerPool> {
   const known = new Map<string, ScreenerPool>();
   for (const pool of pools) {
-    if (pool.gauge?.farm !== 'masterchef' || !pool.chainId || !pool.address || pool.fee === undefined || pool.tokens?.length !== 2) continue;
+    if (!farmKeepsFees(pool.gauge) || !pool.chainId || !pool.address || pool.fee === undefined || pool.tokens?.length !== 2) continue;
     if (!pool.bot || DEXSCREENER_CHAINS[pool.chainId] === undefined) continue;
     const address = pool.address.toLowerCase();
     known.set(`${pool.chainId}:${address}`, {
@@ -625,7 +626,7 @@ export function farmScreenerPools(pools: readonly FinderPool[]): Map<string, Scr
       dex: pool.bot,
       fee: pool.fee,
       tokens: [pool.tokens[0]!.toLowerCase(), pool.tokens[1]!.toLowerCase()],
-      ...(pool.gauge.lpFeeShare !== undefined ? { lpFeeShare: pool.gauge.lpFeeShare } : {}),
+      ...(pool.gauge?.lpFeeShare !== undefined ? { lpFeeShare: pool.gauge.lpFeeShare } : {}),
     });
   }
   return known;
@@ -709,7 +710,19 @@ function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): Fin
   if (!candidates?.length || !pool.bot) return undefined;
   if (onePoolPerPair(pool.bot)) return candidates.length === 1 ? candidates[0] : undefined;
   // pools read from the chain know their tick spacing, DefiLlama names it ("CL100 - dynamic fee")
-  if (pool.bot === 'aero' && pool.tickSpacing !== undefined) return candidates.find((candidate) => candidate.tickSpacing === pool.tickSpacing);
+  if (keyedByTickSpacing(pool.bot) && pool.tickSpacing !== undefined) {
+    const same = candidates.find((candidate) => candidate.tickSpacing === pool.tickSpacing);
+    if (same || pool.sources?.[0] !== 'chain') return same;
+    // a pool read from the chain whose DefiLlama entry names no tick spacing (Pharaoh, Ramses: "CL 0.05%", Hybra:
+    // "Dynamic-fee CL"): the entry of the pair with about the same TVL
+    let best: FinderPool | undefined;
+    for (const candidate of candidates) {
+      if (candidate.tickSpacing !== undefined || !(candidate.tvlUsd > 0) || !(pool.tvlUsd > 0)) continue;
+      const off = Math.abs(Math.log(candidate.tvlUsd / pool.tvlUsd));
+      if (off <= Math.log(1.5) && (!best || off < Math.abs(Math.log(best.tvlUsd / pool.tvlUsd)))) best = candidate;
+    }
+    return best;
+  }
   if (pool.fee === undefined || pool.bot === 'aero' || pool.bot === 'pharaoh-v3' || pool.bot === 'ramses-v3') return undefined;
   if (pool.bot === 'uniswap-v4') {
     let best: FinderPool | undefined;
@@ -745,7 +758,7 @@ function enrich(target: FinderPool, other: FinderPool): void {
       target.apy += target.apyBase;
     }
   }
-  if (target.gauge && target.gauge.feesUsdYear === undefined && target.gauge.farm === 'masterchef' && other.feesUsd1d !== undefined) {
+  if (target.gauge && target.gauge.feesUsdYear === undefined && farmKeepsFees(target.gauge) && other.feesUsd1d !== undefined) {
     target.gauge = { ...target.gauge, feesUsdYear: other.feesUsd1d * 365 };
   }
   if (other.trending) target.trending = true;

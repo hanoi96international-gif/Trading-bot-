@@ -15,7 +15,11 @@
 // way: the pools of the MasterChef with allocation points, CAKE per second of each pool's current period and the farmed
 // liquidity at the price (the pool's liquidity mining pool); a farmed position keeps its fees, which are not measured
 // here (DexScreener's volume of the last day and the other sources of the finder bring them; the protocol's share of
-// the fee, read from slot0, is taken off).
+// the fee, read from slot0, is taken off). The eternal farms of Algebra Integral (Supernova, Blackhole, Thena,
+// KittenSwap) come from the pool list of their gauge manager or voter: every listed pool of the DEX's factory whose plugin
+// has an active farm (virtual pool), its reward rates and the farmed liquidity at the price (currentLiquidity of the
+// virtual pool); the share of the fee the community vault takes (globalState's communityFee, at most pools all of it)
+// is taken off the fees, which DexScreener brings like those of the CAKE farms.
 import { Interface, ZeroAddress, getAddress } from 'ethers';
 import type { DexId } from './dexes.ts';
 import { FINDER_RANGES, type FinderPool, type GaugeAprs, MAX_APY, classify, dexName, feesPerDay } from './pools.ts';
@@ -65,6 +69,30 @@ const PANCAKE_POOL_ABI = new Interface([
  * token1 high), in ten-thousandths ("feeAmount * feeProtocol / PROTOCOL_FEE_DENOMINATOR" in swap).
  */
 const PROTOCOL_FEE_DENOMINATOR = 10_000;
+/** Algebra Integral: the pool, its plugin's farm (virtual pool) and the factory's pool of a pair. */
+const ALGEBRA_POOL_ABI = new Interface([
+  'function globalState() view returns (uint160 price, int24 tick, uint16 lastFee, uint8 pluginConfig, uint16 communityFee, bool unlocked)',
+  'function plugin() view returns (address)',
+  'function fee() view returns (uint16)',
+]);
+const ALGEBRA_PLUGIN_ABI = new Interface(['function incentive() view returns (address)']);
+const VIRTUAL_POOL_ABI = new Interface([
+  'function rewardRates() view returns (uint128 rate0, uint128 rate1)',
+  'function rewardReserves() view returns (uint128 reserve0, uint128 reserve1)',
+  'function currentLiquidity() view returns (uint128)',
+  'function deactivated() view returns (bool)',
+]);
+const ALGEBRA_FACTORY_ABI = new Interface([
+  'function poolByPair(address, address) view returns (address)',
+  'function customPoolByPair(address deployer, address, address) view returns (address)',
+]);
+const LIST_ABI = new Interface(['function pools(uint256) view returns (address)', 'function list() view returns (address[])']);
+const VOTER_ABI = new Interface(['function getAllPools() view returns (address[])', 'function gaugeForPool(address) view returns (address)']);
+const RAMSES_GAUGE_ABI = new Interface(['function rewardRate(address token) view returns (uint256)']);
+/** communityFee of an Algebra pool is in thousandths of the swap fee. */
+const COMMUNITY_FEE_DENOMINATOR = 1000;
+/** Pools read from an indexed list at a time (pools(i) until it reverts). */
+const LIST_STEP = 100;
 /** cakePerSecond of the MasterChef carries 12 more decimals. */
 const CHEF_RATE_PRECISION = 1e12;
 const ERC20 = new Interface([
@@ -92,8 +120,14 @@ export type MulticallFn = (data: string) => Promise<string>;
 /** Where to look: the position manager of the DEX on a chain (its factory knows the pools). */
 export interface GaugeDexTarget {
   chainId: string;
-  dex: Extract<DexId, 'aero' | 'up' | 'pancake-v3'>;
+  dex: Extract<DexId, 'aero' | 'up' | 'pancake-v3' | 'supernova-cl' | 'blackhole-clmm' | 'thena-integral' | 'kittenswap' | 'hybra' | 'pharaoh-v3' | 'ramses-v3'>;
   positionManager: string;
+  /**
+   * Algebra Integral with eternal farming: where the DEX lists the pools of its farms, and which pools of its factory
+   * the bot can use (the default pool of a pair, or the pool of the custom deployer of a tick spacing). A farmed
+   * position keeps its fees, less the community fee.
+   */
+  algebraFarms?: AlgebraFarmList;
   /**
    * PancakeSwap V3: the MasterChef V3 whose farms pay CAKE (the pools come from it, not from the factory). A farmed
    * position keeps its fees.
@@ -105,10 +139,33 @@ export interface GaugeDexTarget {
   rewardUsd?: number;
   /** The first Slipstream (up.): reward rate and period at the gauge, no tapes. */
   classic?: boolean;
+  /** Hybra: the reward rate and period are kept at the pool (not at its gauge). */
+  rewardAtPool?: boolean;
+  /** Share of the reward token's price a reward is worth (Hybra: rHYBR redeemed for 80 % in HYBR). */
+  rewardShare?: number;
+  /**
+   * Pharaoh, Ramses (Ramses V3): the pools come from the voter (getAllPools, gaugeForPool), the gauge pays its reward
+   * (rewardRate(token) of the current week) to every position in range, staked or not.
+   */
+  voter?: string;
   /** Dollar stablecoins of the chain (the starting points of the prices). */
   stables: readonly string[];
   /** A local test chain: its stablecoins are the tokens with the symbol of one (anyone can name a token USDC). */
   stablesBySymbol?: boolean;
+}
+
+/** The pool list of an Algebra DEX's gauge manager or voter. */
+export interface AlgebraFarmList {
+  /** The contract that lists the pools. */
+  address: string;
+  /** "indexed": pools(i) from 0 until it reverts (only grows); "array": one call that gives all of them (`selector`). */
+  kind: 'indexed' | 'array';
+  /** Calldata of the call that gives an address[] (KittenSwap's voter has its own names). */
+  selector?: string;
+  /** Custom deployers by tick spacing (Supernova, Blackhole); none: the default pools (one per pair). */
+  deployers?: Readonly<Record<number, string>>;
+  /** Second reward of the farms (Thena: WBNB, KittenSwap: WHYPE), if it is not the reward token itself. */
+  bonusToken?: string;
 }
 
 export interface TokenMeta {
@@ -135,6 +192,8 @@ export interface GaugePoolRead {
   balance1: bigint;
   /** Reward token (smallest unit) per second; undefined: not known. */
   emissionsPerSecond?: number;
+  /** Algebra farms: the bonus reward (`target.algebraFarms.bonusToken`, smallest unit) per second. */
+  bonusPerSecond?: number;
   /** Fees (smallest units) and volume of the last day, from the pool tape (Metadex). */
   fees0PerDay?: number;
   fees1PerDay?: number;
@@ -167,10 +226,12 @@ export interface ScanMemory {
   factories: Map<string, string>;
   /** PancakeSwap: the liquidity mining pool of each farmed pool. */
   lmPools?: Map<string, string>;
+  /** Algebra farms: listed pools the bot cannot use (not a concentrated pool of the DEX's factory). */
+  skip?: Set<string>;
 }
 
 export function newScanMemory(): ScanMemory {
-  return { pools: new Map(), static: new Map(), tokens: new Map(), factories: new Map(), lmPools: new Map() };
+  return { pools: new Map(), static: new Map(), tokens: new Map(), factories: new Map(), lmPools: new Map(), skip: new Set() };
 }
 
 /** Results of many calls in batches; undefined where a call failed. */
@@ -241,18 +302,23 @@ function clean(text: string): string {
 export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, memory: ScanMemory, now = Date.now()): Promise<GaugeScan> {
   if (target.masterChef) return scanChefPools(call, target, target.masterChef, memory, now);
   const key = `${target.chainId}:${target.dex}`;
-  let factory = memory.factories.get(key);
-  if (!factory) {
-    const [answer] = await readMany(call, [{ to: target.positionManager, data: NPM_ABI.encodeFunctionData('factory') }]);
-    factory = address(answer);
-    if (!factory || factory === ZeroAddress) throw new Error('Factory nicht gefunden');
-    memory.factories.set(key, factory);
+  // Ramses V3 has no factory() at its position manager: its pools come from the voter
+  const factory = target.voter ? ZeroAddress : await factoryOf(call, target, memory);
+  if (target.algebraFarms) return scanAlgebraFarms(call, target, target.algebraFarms, factory, memory);
+  if (target.voter) {
+    // Ramses V3: the voter lists its pools (one call)
+    const [answer] = await readMany(call, [{ to: target.voter, data: VOTER_ABI.encodeFunctionData('getAllPools') }]);
+    const listed = decode(VOTER_ABI, 'getAllPools', answer)?.[0];
+    if (!Array.isArray(listed)) throw new Error('Pools des Voters nicht lesbar');
+    memory.pools.set(key, listed.map((each) => getAddress(String(each))));
   }
-  const [lengthAnswer, poolTapeAnswer] = await readMany(call, [
-    { to: factory, data: FACTORY_ABI.encodeFunctionData('allPoolsLength') },
-    ...(target.classic ? [] : [{ to: factory, data: FACTORY_ABI.encodeFunctionData('clPoolTape') }]),
-  ]);
-  const length = Number(uint(FACTORY_ABI, 'allPoolsLength', lengthAnswer) ?? -1n);
+  const [lengthAnswer, poolTapeAnswer] = target.voter
+    ? [undefined, undefined]
+    : await readMany(call, [
+        { to: factory, data: FACTORY_ABI.encodeFunctionData('allPoolsLength') },
+        ...(target.classic ? [] : [{ to: factory, data: FACTORY_ABI.encodeFunctionData('clPoolTape') }]),
+      ]);
+  const length = target.voter ? memory.pools.get(key)!.length : Number(uint(FACTORY_ABI, 'allPoolsLength', lengthAnswer) ?? -1n);
   if (length < 0) throw new Error('Pools der Factory nicht lesbar');
   // the factory only ever adds pools: read the new ones
   const known = memory.pools.get(key) ?? [];
@@ -268,7 +334,16 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
   }
   const all = memory.pools.get(key)!;
   // a gauge can come later (or go): asked every time
-  const gauges = (await readMany(call, all.map((pool) => ({ to: pool, data: POOL_ABI.encodeFunctionData('gauge') })))).map(address);
+  const gauges = (
+    await readMany(
+      call,
+      all.map((pool) =>
+        target.voter
+          ? { to: target.voter, data: VOTER_ABI.encodeFunctionData('gaugeForPool', [pool]) }
+          : { to: pool, data: POOL_ABI.encodeFunctionData('gauge') },
+      ),
+    )
+  ).map(address);
   const withGauge = all
     .map((pool, index) => ({ pool, gauge: gauges[index] }))
     .filter((entry): entry is { pool: string; gauge: string } => entry.gauge !== undefined && entry.gauge !== ZeroAddress);
@@ -307,7 +382,7 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
   });
   // the gauge tapes of Metadex: one per gauge factory (all gauges of a chain have the same today)
   let gaugeTapes = new Map<string, string>();
-  if (!target.classic && pools.length) {
+  if (!target.classic && !target.voter && pools.length) {
     const factories = (await readMany(call, pools.map(({ gauge }) => ({ to: gauge, data: GAUGE_ABI.encodeFunctionData('gaugeFactory') })))).map(address);
     const distinct = [...new Set(factories.filter((each): each is string => each !== undefined))];
     const tapes = (await readMany(call, distinct.map((each) => ({ to: each, data: GAUGE_FACTORY_ABI.encodeFunctionData('clGaugeTape') })))).map(address);
@@ -333,13 +408,15 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
       { to: pool, data: POOL_ABI.encodeFunctionData('unstakedFee') },
       { to: known.token0, data: ERC20.encodeFunctionData('balanceOf', [pool]) },
       { to: known.token1, data: ERC20.encodeFunctionData('balanceOf', [pool]) },
-      target.classic
-        ? { to: gauge, data: GAUGE_ABI.encodeFunctionData('rewardRate') }
+      target.voter
+        ? { to: gauge, data: RAMSES_GAUGE_ABI.encodeFunctionData('rewardRate', [target.rewardToken]) }
+        : target.classic
+        ? { to: target.rewardAtPool ? pool : gauge, data: GAUGE_ABI.encodeFunctionData('rewardRate') }
         : gaugeTape
           ? { to: gaugeTape, data: GAUGE_TAPE_ABI.encodeFunctionData('observe', [gauge, [0, DAY_SECONDS]]) }
           : { to: gauge, data: GAUGE_ABI.encodeFunctionData('gaugeFactory') },
       target.classic
-        ? { to: gauge, data: GAUGE_ABI.encodeFunctionData('periodFinish') }
+        ? { to: target.rewardAtPool ? pool : gauge, data: GAUGE_ABI.encodeFunctionData('periodFinish') }
         : gaugeTape
           ? { to: gaugeTape, data: GAUGE_TAPE_ABI.encodeFunctionData('observe', [gauge, [0, DAY_SECONDS / 4]]) }
           : { to: gauge, data: GAUGE_ABI.encodeFunctionData('gaugeFactory') },
@@ -373,17 +450,192 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
       balance0: uint(ERC20, 'balanceOf', at(5)) ?? 0n,
       balance1: uint(ERC20, 'balanceOf', at(6)) ?? 0n,
     };
-    if (target.classic) {
+    if (target.voter) {
+      // every position in range earns (no staking): all the liquidity at the price shares the reward
+      const rate = uint(RAMSES_GAUGE_ABI, 'rewardRate', at(7));
+      if (rate !== undefined) read.emissionsPerSecond = Number(rate);
+      read.stakedLiquidity = liquidity;
+    } else if (target.classic) {
       const rate = uint(GAUGE_ABI, 'rewardRate', at(7));
       const finish = uint(GAUGE_ABI, 'periodFinish', at(8));
       if (rate !== undefined && finish !== undefined) read.emissionsPerSecond = Number(finish) * 1000 > now ? Number(rate) : 0;
     } else if (gaugeTapes.has(gauge)) {
       read.emissionsPerSecond = tapeEmissions(at(7)) ?? tapeEmissions(at(8));
     }
+    if (read.emissionsPerSecond !== undefined && target.rewardShare !== undefined) read.emissionsPerSecond *= target.rewardShare;
     if (poolTape) Object.assign(read, tapeFees(at(9)) ?? tapeFees(at(10)) ?? {});
     reads.push(read);
   });
   return finishScan(target, memory, tokenSet, reads, all.length);
+}
+
+/** The factory of the DEX's position manager (once). */
+async function factoryOf(call: MulticallFn, target: GaugeDexTarget, memory: ScanMemory): Promise<string> {
+  const key = `${target.chainId}:${target.dex}`;
+  let factory = memory.factories.get(key);
+  if (!factory) {
+    const [answer] = await readMany(call, [{ to: target.positionManager, data: NPM_ABI.encodeFunctionData('factory') }]);
+    factory = address(answer);
+    if (!factory || factory === ZeroAddress) throw new Error('Factory nicht gefunden');
+    memory.factories.set(key, factory);
+  }
+  return factory;
+}
+
+/** The pools an Algebra DEX lists for its farms (an indexed list only grows: the new ones). */
+async function farmListPools(call: MulticallFn, key: string, list: AlgebraFarmList, memory: ScanMemory): Promise<string[]> {
+  if (list.kind === 'array') {
+    const [answer] = await readMany(call, [{ to: list.address, data: list.selector ?? LIST_ABI.encodeFunctionData('list') }]);
+    const value = decode(LIST_ABI, 'list', answer)?.[0];
+    if (!Array.isArray(value)) throw new Error('Pools der Farmen nicht lesbar');
+    return value.map((each) => getAddress(String(each)));
+  }
+  const known = [...(memory.pools.get(key) ?? [])];
+  for (;;) {
+    const answers = await readMany(
+      call,
+      Array.from({ length: LIST_STEP }, (_, index) => ({ to: list.address, data: LIST_ABI.encodeFunctionData('pools', [known.length + index]) })),
+    );
+    let added = 0;
+    for (const answer of answers) {
+      const pool = address(answer);
+      if (!pool) break;
+      known.push(pool);
+      added++;
+    }
+    if (added < LIST_STEP) break;
+  }
+  memory.pools.set(key, known);
+  return known;
+}
+
+/**
+ * Algebra Integral's eternal farms: the listed pools of the DEX's factory whose plugin runs a farm. A farm pays its
+ * reward rates (reward and bonus token per second, while its reserves last) to the farmed liquidity at the price
+ * (currentLiquidity of the virtual pool). A position in the farm keeps its fees less the community fee
+ * (`unstakedFee` here: the share any position loses, farmed or not).
+ */
+async function scanAlgebraFarms(call: MulticallFn, target: GaugeDexTarget, farms: AlgebraFarmList, factory: string, memory: ScanMemory): Promise<GaugeScan> {
+  const key = `${target.chainId}:${target.dex}`;
+  const listed = await farmListPools(call, key, farms, memory);
+  const skip = (memory.skip ??= new Set());
+  // tokens and tick spacing once per pool, then whether the factory knows it as the pool the bot would use
+  const fresh = [...new Set(listed)].filter((pool) => !memory.static.has(pool) && !skip.has(pool));
+  if (fresh.length) {
+    const answers = await readMany(
+      call,
+      fresh.flatMap((pool) => [
+        { to: pool, data: POOL_ABI.encodeFunctionData('token0') },
+        { to: pool, data: POOL_ABI.encodeFunctionData('token1') },
+        { to: pool, data: POOL_ABI.encodeFunctionData('tickSpacing') },
+      ]),
+    );
+    const candidates: { pool: string; token0: string; token1: string; tickSpacing: number; deployer?: string }[] = [];
+    fresh.forEach((pool, index) => {
+      const token0 = address(answers[index * 3]);
+      const token1 = address(answers[index * 3 + 1]);
+      const spacing = decode(POOL_ABI, 'tickSpacing', answers[index * 3 + 2])?.[0];
+      // a classic pair of the same voter has no tick spacing
+      if (!token0 || !token1 || typeof spacing !== 'bigint' || !(spacing > 0n)) {
+        if (token0 && token1) skip.add(pool);
+        return;
+      }
+      const deployer = farms.deployers ? farms.deployers[Number(spacing)] : undefined;
+      if (farms.deployers && !deployer) {
+        skip.add(pool);
+        return;
+      }
+      candidates.push({ pool, token0, token1, tickSpacing: Number(spacing), ...(deployer ? { deployer } : {}) });
+    });
+    const checks = await readMany(
+      call,
+      candidates.map(({ token0, token1, deployer }) => ({
+        to: factory,
+        data: deployer
+          ? ALGEBRA_FACTORY_ABI.encodeFunctionData('customPoolByPair', [deployer, token0, token1])
+          : ALGEBRA_FACTORY_ABI.encodeFunctionData('poolByPair', [token0, token1]),
+      })),
+    );
+    candidates.forEach(({ pool, token0, token1, tickSpacing }, index) => {
+      const known = address(checks[index]);
+      if (known === undefined) return;
+      if (known !== pool) skip.add(pool);
+      else memory.static.set(pool, { token0, token1, tickSpacing });
+    });
+  }
+  const pools = [...new Set(listed)].filter((pool) => memory.static.has(pool));
+  // the farm can end or start: plugin and its incentive every time
+  const plugins = (await readMany(call, pools.map((pool) => ({ to: pool, data: ALGEBRA_POOL_ABI.encodeFunctionData('plugin') })))).map(address);
+  const withPlugin = pools.map((pool, index) => ({ pool, plugin: plugins[index] })).filter((entry): entry is { pool: string; plugin: string } => !!entry.plugin && entry.plugin !== ZeroAddress);
+  const incentives = (await readMany(call, withPlugin.map(({ plugin }) => ({ to: plugin, data: ALGEBRA_PLUGIN_ABI.encodeFunctionData('incentive') })))).map(address);
+  const farmed = withPlugin
+    .map(({ pool }, index) => ({ pool, farm: incentives[index] }))
+    .filter((entry): entry is { pool: string; farm: string } => !!entry.farm && entry.farm !== ZeroAddress);
+  const tokenSet = new Set<string>([getAddress(target.rewardToken)]);
+  if (farms.bonusToken) tokenSet.add(getAddress(farms.bonusToken));
+  for (const { pool } of farmed) {
+    const known = memory.static.get(pool)!;
+    tokenSet.add(known.token0);
+    tokenSet.add(known.token1);
+  }
+  await readTokens(call, memory, tokenSet);
+  const readable = farmed.filter(({ pool }) => {
+    const known = memory.static.get(pool)!;
+    return memory.tokens.has(known.token0) && memory.tokens.has(known.token1);
+  });
+  const PER_POOL = 9;
+  const answers = await readMany(
+    call,
+    readable.flatMap(({ pool, farm }) => {
+      const known = memory.static.get(pool)!;
+      return [
+        { to: pool, data: ALGEBRA_POOL_ABI.encodeFunctionData('globalState') },
+        { to: pool, data: POOL_ABI.encodeFunctionData('liquidity') },
+        { to: pool, data: ALGEBRA_POOL_ABI.encodeFunctionData('fee') },
+        { to: known.token0, data: ERC20.encodeFunctionData('balanceOf', [pool]) },
+        { to: known.token1, data: ERC20.encodeFunctionData('balanceOf', [pool]) },
+        { to: farm, data: VIRTUAL_POOL_ABI.encodeFunctionData('rewardRates') },
+        { to: farm, data: VIRTUAL_POOL_ABI.encodeFunctionData('rewardReserves') },
+        { to: farm, data: VIRTUAL_POOL_ABI.encodeFunctionData('currentLiquidity') },
+        { to: farm, data: VIRTUAL_POOL_ABI.encodeFunctionData('deactivated') },
+      ];
+    }),
+  );
+  const sameReward = farms.bonusToken !== undefined && getAddress(farms.bonusToken) === getAddress(target.rewardToken);
+  const reads: GaugePoolRead[] = [];
+  readable.forEach(({ pool, farm }, index) => {
+    const at = (offset: number) => answers[index * PER_POOL + offset];
+    const state = decode(ALGEBRA_POOL_ABI, 'globalState', at(0));
+    const liquidity = uint(POOL_ABI, 'liquidity', at(1));
+    if (!state || liquidity === undefined) return;
+    const rates = decode(VIRTUAL_POOL_ABI, 'rewardRates', at(5));
+    const reserves = decode(VIRTUAL_POOL_ABI, 'rewardReserves', at(6));
+    const off = decode(VIRTUAL_POOL_ABI, 'deactivated', at(8))?.[0] === true;
+    // a farm pays while it runs and its reserve lasts
+    const rate = (which: 0 | 1) =>
+      !rates ? undefined : off || (reserves !== undefined && (reserves[which] as bigint) === 0n) ? 0 : Number(rates[which] as bigint);
+    const community = Math.min(Number(state[4] as bigint), COMMUNITY_FEE_DENOMINATOR) / COMMUNITY_FEE_DENOMINATOR;
+    const main = rate(0);
+    const bonus = rate(1);
+    reads.push({
+      address: pool,
+      gauge: getAddress(farm),
+      ...memory.static.get(pool)!,
+      sqrtPriceX96: state[0] as bigint,
+      tick: Number(state[1] as bigint),
+      liquidity,
+      stakedLiquidity: uint(VIRTUAL_POOL_ABI, 'currentLiquidity', at(7)) ?? 0n,
+      fee: Number(uint(ALGEBRA_POOL_ABI, 'fee', at(2)) ?? (state[2] as bigint)),
+      unstakedFee: community,
+      balance0: uint(ERC20, 'balanceOf', at(3)) ?? 0n,
+      balance1: uint(ERC20, 'balanceOf', at(4)) ?? 0n,
+      // Blackhole and Supernova pay their own token twice (reward and bonus): both count as the reward
+      emissionsPerSecond: main === undefined ? undefined : main + (sameReward ? (bonus ?? 0) : 0),
+      ...(!sameReward && farms.bonusToken && bonus !== undefined ? { bonusPerSecond: bonus } : {}),
+      lpFeeShare: 1 - community,
+    });
+  });
+  return finishScan(target, memory, tokenSet, reads, listed.length);
 }
 
 /** Symbols and decimals of the tokens not known yet (once per token). */
@@ -614,10 +866,17 @@ export function gaugePoolNumbers(read: GaugePoolRead, scan: Pick<GaugeScan, 'tok
   const sqrtP = sqrtPriceX96ToNumber(read.sqrtPriceX96);
   const tvlUsd = (Number(read.balance0) / 10 ** meta0.decimals) * usd0 + (Number(read.balance1) / 10 ** meta1.decimals) * usd1;
   const rewardUsd = scan.prices.get(scan.target.rewardToken.toLowerCase());
-  const rewardsUsdYear =
+  const mainUsdYear =
     read.emissionsPerSecond !== undefined && rewardUsd !== undefined
       ? (read.emissionsPerSecond / 10 ** scan.rewardDecimals) * rewardUsd * YEAR_SECONDS
       : undefined;
+  // an Algebra farm's second reward (WBNB, WHYPE), where it has a price
+  const bonus = scan.target.algebraFarms?.bonusToken;
+  const bonusMeta = bonus ? scan.tokens.get(getAddress(bonus)) : undefined;
+  const bonusUsd = bonus ? scan.prices.get(bonus.toLowerCase()) : undefined;
+  const bonusUsdYear =
+    read.bonusPerSecond && bonusMeta && bonusUsd !== undefined ? (read.bonusPerSecond / 10 ** bonusMeta.decimals) * bonusUsd * YEAR_SECONDS : 0;
+  const rewardsUsdYear = mainUsdYear === undefined ? undefined : mainUsdYear + bonusUsdYear;
   const feesUsdDay =
     read.fees0PerDay !== undefined && read.fees1PerDay !== undefined
       ? (read.fees0PerDay / 10 ** meta0.decimals) * usd0 + (read.fees1PerDay / 10 ** meta1.decimals) * usd1
@@ -687,8 +946,9 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
     const stakedShare = active > 0 ? Math.min(Number(read.stakedLiquidity) / active, 1) : 0;
     const apyReward = numbers.rewardsUsdYear !== undefined ? (numbers.rewardsUsdYear / numbers.tvlUsd) * 100 : undefined;
     // Aero, up.: the fees only unstaked liquidity keeps, staked liquidity's share goes to the voters. A MasterChef farm
-    // leaves every position its fees
-    const feesKept = scan.target.masterChef ? 1 : 1 - stakedShare;
+    // or an Algebra farm leaves every position its fees (an Algebra pool's community fee off, farmed or not)
+    const keepsFees = scan.target.masterChef !== undefined || scan.target.algebraFarms !== undefined;
+    const feesKept = keepsFees ? 1 : 1 - stakedShare;
     const apyBase = numbers.lpFeesUsdYear !== undefined ? ((numbers.lpFeesUsdYear * feesKept) / numbers.tvlUsd) * 100 : undefined;
     const apy = (apyReward ?? 0) + (apyBase ?? 0);
     if (!Number.isFinite(apy) || apy > MAX_APY) continue;
@@ -703,7 +963,7 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
       tokens,
       tickSpacing: read.tickSpacing,
       // PancakeSwap's pools are told apart by their fee tier (the pill shows "0,05 %", not the tick spacing)
-      ...(scan.target.masterChef ? { fee: read.fee } : {}),
+      ...(keepsFees ? { fee: read.fee } : {}),
       categories: kind.categories,
       kind: kind.kind,
       tvlUsd: numbers.tvlUsd,
@@ -727,7 +987,9 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
         }),
         stakedShare: Math.round(stakedShare * 1000) / 1000,
         reward: names.reward,
-        ...(scan.target.masterChef ? { farm: 'masterchef' as const } : {}),
+        ...(scan.target.masterChef ? { farm: 'masterchef' as const } : scan.target.algebraFarms ? { farm: 'algebra' as const } : {}),
+        // Ramses V3: the gauge pays every position in range, read from the chain
+        ...(scan.target.voter ? { plain: 'position' as const, rewardsFromChain: true } : {}),
         ...(read.lpFeeShare !== undefined ? { lpFeeShare: read.lpFeeShare } : {}),
       },
     });

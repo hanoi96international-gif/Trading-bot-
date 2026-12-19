@@ -634,3 +634,131 @@ test('a pool without a gauge: fees and rewards of a source shared by the liquidi
   assert.equal(poolDepthGauge(depth, { ...pool, apyReward: 0 }, { symbol: 'BLACK', farm: true })!.rewardsUsdYear, undefined);
   assert.equal(poolDepthGauge(depth, pool, { symbol: 'BLACK', farm: true })!.plain, 'farm');
 });
+
+test('Algebra farms: the listed pools of the factory with a running farm, rates while the reserve lasts, community fee off', async () => {
+  const algebra = new Interface([
+    'function pools(uint256) view returns (address)',
+    'function poolByPair(address, address) view returns (address)',
+    'function customPoolByPair(address deployer, address, address) view returns (address)',
+    'function globalState() view returns (uint160 price, int24 tick, uint16 lastFee, uint8 pluginConfig, uint16 communityFee, bool unlocked)',
+    'function plugin() view returns (address)',
+    'function fee() view returns (uint16)',
+    'function incentive() view returns (address)',
+    'function rewardRates() view returns (uint128 rate0, uint128 rate1)',
+    'function rewardReserves() view returns (uint128 reserve0, uint128 reserve1)',
+    'function currentLiquidity() view returns (uint128)',
+    'function deactivated() view returns (bool)',
+  ]);
+  const MANAGER = at(70);
+  const ALGEBRA_FACTORY = at(71);
+  const DEPLOYER = at(72);
+  const USDT = at(73);
+  const WAVAX = at(74);
+  const BLACK = at(75);
+  const meta: Record<string, { symbol: string; decimals: number }> = {
+    [USDT]: { symbol: 'USDT', decimals: 6 },
+    [WAVAX]: { symbol: 'WAVAX', decimals: 18 },
+    [BLACK]: { symbol: 'BLACK', decimals: 18 },
+  };
+  // pool 80: WAVAX/USDT CL200 with a farm paying 1 BLACK a second plus 1 as bonus (the same token); 81: a farm without
+  // reserve left; 82: no farm; 83: a classic pair (no tick spacing); 84: a pool of another deployer (not the factory's)
+  const pools = [
+    { address: at(80), plugin: at(90), farm: at(100), token0: WAVAX, token1: USDT, spacing: 200, price: 20, b0: 10_000n * E18, b1: 200_000n * E6, rates: [E18, E18], reserves: [E18, E18], community: 1000, farmed: 9n * 10n ** 15n },
+    { address: at(81), plugin: at(91), farm: at(101), token0: BLACK, token1: USDT, spacing: 200, price: 0.01, b0: 1_000_000n * E18, b1: 10_000n * E6, rates: [E18, 0n], reserves: [0n, 0n], community: 500, farmed: 10n ** 15n },
+    { address: at(82), plugin: at(92), farm: undefined, token0: WAVAX, token1: BLACK, spacing: 200, price: 2000, b0: 0n, b1: 0n, rates: [0n, 0n], reserves: [0n, 0n], community: 1000, farmed: 0n },
+    { address: at(83), plugin: undefined, farm: undefined, token0: WAVAX, token1: USDT, spacing: 0, price: 20, b0: 0n, b1: 0n, rates: [0n, 0n], reserves: [0n, 0n], community: 0, farmed: 0n },
+    { address: at(84), plugin: at(94), farm: at(104), token0: WAVAX, token1: USDT, spacing: 200, price: 20, b0: E18, b1: E6, rates: [E18, 0n], reserves: [E18, 0n], community: 0, farmed: 1n },
+  ];
+  const byAddress = new Map(pools.map((pool) => [pool.address, pool]));
+  const byPlugin = new Map(pools.filter((pool) => pool.plugin).map((pool) => [pool.plugin!, pool]));
+  const byFarm = new Map(pools.filter((pool) => pool.farm).map((pool) => [pool.farm!, pool]));
+  let requests = 0;
+  const call: MulticallFn = async (data) => {
+    requests++;
+    const [list] = multicall.decodeFunctionData('aggregate3', data) as unknown as [[string, boolean, string][]];
+    const rows = list.map(([rawTo, , callData]) => {
+      const to = getAddress(rawTo);
+      const parsed = algebra.parseTransaction({ data: callData }) ?? abi.parseTransaction({ data: callData });
+      if (!parsed) return [false, '0x'];
+      const answer = (iface: Interface, values: unknown[]) => [true, iface.encodeFunctionResult(parsed.name, values)];
+      if (to === NPM && parsed.name === 'factory') return answer(abi, [ALGEBRA_FACTORY]);
+      if (to === MANAGER && parsed.name === 'pools') {
+        const index = Number(parsed.args[0]);
+        return index < pools.length ? answer(algebra, [pools[index]!.address]) : [false, '0x'];
+      }
+      if (to === ALGEBRA_FACTORY && parsed.name === 'customPoolByPair') {
+        assert.equal(getAddress(parsed.args[0] as string), DEPLOYER);
+        const [a, b] = [getAddress(parsed.args[1] as string), getAddress(parsed.args[2] as string)];
+        // the factory's pool of WAVAX/USDT is 80 (84 is someone else's), of BLACK/USDT 81, of WAVAX/BLACK 82
+        const pool = a === BLACK || b === BLACK ? (a === WAVAX || b === WAVAX ? at(82) : at(81)) : at(80);
+        return answer(algebra, [pool]);
+      }
+      const pool = byAddress.get(to);
+      if (pool && parsed.name === 'token0') return answer(abi, [pool.token0]);
+      if (pool && parsed.name === 'token1') return answer(abi, [pool.token1]);
+      if (pool && parsed.name === 'tickSpacing') return pool.spacing ? answer(abi, [pool.spacing]) : [false, '0x'];
+      if (pool && parsed.name === 'plugin') return answer(algebra, [pool.plugin ?? at(0)]);
+      if (pool && parsed.name === 'globalState') {
+        const tick = tickOf(pool.price, meta[pool.token0]!.decimals, meta[pool.token1]!.decimals);
+        return answer(algebra, [sqrtPriceX96AtTick(tick), tick, 500, 0, pool.community, true]);
+      }
+      if (pool && parsed.name === 'fee') return answer(algebra, [500]);
+      if (pool && parsed.name === 'liquidity') return answer(abi, [10n ** 16n]);
+      const plugged = byPlugin.get(to);
+      if (plugged && parsed.name === 'incentive') return answer(algebra, [plugged.farm ?? at(0)]);
+      const farmed = byFarm.get(to);
+      if (farmed && parsed.name === 'rewardRates') return answer(algebra, farmed.rates);
+      if (farmed && parsed.name === 'rewardReserves') return answer(algebra, farmed.reserves);
+      if (farmed && parsed.name === 'currentLiquidity') return answer(algebra, [farmed.farmed]);
+      if (farmed && parsed.name === 'deactivated') return answer(algebra, [false]);
+      if (meta[to] && parsed.name === 'symbol') return answer(abi, [meta[to]!.symbol]);
+      if (meta[to] && parsed.name === 'decimals') return answer(abi, [meta[to]!.decimals]);
+      if (meta[to] && parsed.name === 'balanceOf') {
+        const each = byAddress.get(getAddress(parsed.args[0] as string))!;
+        return answer(abi, [to === each.token0 ? each.b0 : each.b1]);
+      }
+      return [false, '0x'];
+    });
+    return multicall.encodeFunctionResult('aggregate3', [rows]);
+  };
+  const target: GaugeDexTarget = {
+    chainId: '43114',
+    dex: 'blackhole-clmm',
+    positionManager: NPM,
+    rewardToken: BLACK,
+    algebraFarms: { address: MANAGER, kind: 'indexed', deployers: { 200: DEPLOYER }, bonusToken: BLACK },
+    stables: [USDT],
+  };
+  const memory = newScanMemory();
+  const scan = await scanGaugePools(call, target, memory, NOW * 1000);
+  assert.equal(scan.poolCount, 5, 'all listed pools');
+  assert.deepEqual(scan.pools.map((pool) => pool.address), [at(80), at(81)], 'only pools of the factory with a farm');
+  const [first, second] = scan.pools;
+  assert.equal(first!.emissionsPerSecond, 2e18, 'reward and bonus of the same token');
+  assert.equal(first!.bonusPerSecond, undefined);
+  assert.equal(first!.stakedLiquidity, 9n * 10n ** 15n, 'the farmed liquidity of the virtual pool');
+  assert.equal(first!.lpFeeShare, 0, 'all fees to the voters');
+  assert.equal(first!.unstakedFee, 1);
+  assert.equal(second!.emissionsPerSecond, 0, 'no reserve left');
+  assert.equal(second!.lpFeeShare, 0.5);
+  assert.ok(Math.abs(scan.prices.get(WAVAX.toLowerCase())! - 20) < 0.1);
+  const entries = gaugeFinderPools(scan, { chain: 'Avalanche', project: 'blackhole-clmm', reward: 'BLACK', url: (address) => address }, 1000);
+  const entry = entries.find((pool) => pool.address === at(80))!;
+  assert.equal(entry.gauge!.farm, 'algebra');
+  assert.equal(entry.tickSpacing, 200);
+  assert.equal(entry.fee, 500);
+  assert.equal(entry.gauge!.stakedShare, 0.9);
+  // 2 BLACK a second at the price of the second pool (0.01 $) over 400,000 $
+  assert.ok(Math.abs(entry.apyReward! - ((365 * 86400 * 2 * 0.01) / 400_000) * 100) < 1, `apyReward ${entry.apyReward}`);
+  assert.ok(rangeApr(entry.gauge!, 1.5, 1000, true)! > rangeApr(entry.gauge!, 10, 1000, true)!, 'narrower pays more');
+  // DefiLlama's entry of the pool (by tick spacing: "CL - 200") gets the chain's farm, a pool it lacks comes on its own
+  const llama = { ...entry, id: 'llama', sources: ['defillama'], address: undefined, gauge: undefined, fee: undefined } as FinderPool;
+  const merged = mergePools([llama], [entries]);
+  assert.equal(merged.length, entries.length);
+  assert.equal(merged.find((pool) => pool.id === 'llama')!.gauge!.farm, 'algebra');
+  assert.equal(merged.find((pool) => pool.id === 'llama')!.address, at(80));
+  // the second reading: the list from where it ended, nothing static again
+  requests = 0;
+  await scanGaugePools(call, target, memory, NOW * 1000);
+  assert.equal(requests, 4, 'next index of the list, plugins, farms, the numbers');
+});
