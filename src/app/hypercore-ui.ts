@@ -39,6 +39,8 @@ import {
   SPOT_TAKER_FEE,
   bigBlocksAction,
   exchangeBody,
+  coreErrorText,
+  coreNonce,
   exchangeRequest,
   findPair,
   infoRequest,
@@ -117,17 +119,6 @@ export interface CoreHolding {
 
 export class HyperCoreError extends Error {}
 
-/** Hyperliquid's answers in German where the app knows them. */
-export function coreErrorText(error: string): string {
-  if (/must deposit before performing actions|does not exist/i.test(error)) {
-    return 'HyperCore kennt diese Wallet noch nicht: erst HYPE nach HyperCore bringen (Swap → Bridge).';
-  }
-  if (/insufficient (spot )?balance/i.test(error)) return 'Zu wenig Guthaben auf HyperCore.';
-  if (/could not immediately match/i.test(error)) return 'Kein Angebot im Orderbuch innerhalb der Slippage: nichts getauscht.';
-  if (/minimum value of \$?10/i.test(error)) return `HyperCore nimmt Orders erst ab ${MIN_ORDER_USD} $.`;
-  return `HyperCore: ${error}`;
-}
-
 const SPACE = /\s/g;
 
 /** "0,5" or "0.5" as a number; undefined if it is none. */
@@ -158,7 +149,6 @@ export class HyperCoreView {
   private evmHype?: bigint;
   /** The wallet's HyperEVM transactions go to the big blocks; undefined: not known. */
   private bigBlocks?: boolean;
-  private lastNonce = 0;
   private readonly bridgeForm = { token: HYPE_BRIDGE.index as number, toCore: true, amount: '' };
   /** HyperEVM balances of the linked tokens the bridge card offers (HYPE: evmHype). */
   private readonly evmBalances = new Map<number, bigint>();
@@ -426,8 +416,7 @@ export class HyperCoreView {
 
   /** Nonces of HyperCore: the time in ms, never twice. */
   private nonce(): number {
-    this.lastNonce = Math.max(Date.now(), this.lastNonce + 1);
-    return this.lastNonce;
+    return coreNonce();
   }
 
   private signer() {
@@ -1056,3 +1045,5 @@ export class HyperCoreView {
     this.bump();
   }
 }
+
+export { coreErrorText };

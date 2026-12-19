@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.49.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.49.0.apk).
+   [Conan Money herunterladen (aero-bot-1.50.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.50.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1813,6 +1813,41 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
 - **Schutz:** Limits wie bei allen Bots, Not-Stopp (Standard: 35 % unter dem Höchststand verkauft er alles und nimmt
   kein echtes Geld mehr, bis du es erlaubst), was er gekauft hat, fassen andere Bots nicht an. Im Testmodus kauft er
   nur auf dem Papier.
+- **Mit Hebel auf Hyperliquid (ab 1.50.0):** Unter „Handelt auf“ wählst du „Hyperliquid Perps (Hebel, Short)“. Dann
+  hält er dieselben Coins nach derselben Regel als Perps auf Hyperliquid, mit dem USDC im **Perps-Konto** (erst über
+  „USDC zwischen Spot und Perps“ im Reiter Swap → Bridge einzahlen), Marge über das ganze Konto (Cross):
+  - **Hebel** 1×, 1,5×, 2× oder 3×: die Positionen zusammen höchstens so viel mal das Kapital. Über 1× nur mit dem
+    Risiko „Ruhig“ (mit „Normal“ hat der Hebel im Rückblick verloren, siehe unten).
+  - **Short im Abwärtstrend** (Schalter): 3/3 Durchschnitte darunter voll long, 2/3 ein Drittel long, 1/3 ein Drittel
+    short, 0/3 voll short. Gemessen besser als ein Short nur unter allen Durchschnitten.
+  - **Stop an der Börse** für jede Position, so groß wie sie, auf 80 % des Wegs zur Liquidation durch den Hebel
+    (3× 27 %, 2× 40 %, sonst 50 % vom Kurs). Er wirkt auch, wenn die App schläft; zieht der Kurs mit, setzt der Bot ihn
+    nach. Löst er aus, bucht der Bot den Verlust und öffnet den Coin erst nach der nächsten Tageskerze wieder.
+  - Orders gehen sofort oder gar nicht (IOC), höchstens 1 % vom Kurs; neue Positionen innerhalb der Limits, Schließen
+    und Verkleinern immer. Funding (stündlich) und Gebühren (0,045 % je Order) zählt er im Kapital mit; die Karte
+    zeigt Positionen, Einstieg, Gewinn, Stop, Liquidationspreis, Funding und das Perps-Konto.
+  - Positionen im Konto, die nicht von ihm sind, fasst er nicht an (der Coin wird ausgelassen). Not-Stopp wie auf
+    DEXen: er schließt alle Positionen. Im Testmodus rechnet er auf dem Papier mit den Kursen und dem Funding von
+    Hyperliquid.
+  - **Gemessen** (19.12.2026, Tageskerzen und stündliches Funding von Hyperliquid, Kosten 0,1 % je Order; vor Mai 2023
+    kennt Hyperliquid kein Funding, dort mit seinem Grundsatz von 0,01 % je 8 Stunden gerechnet), 9 Coins, ab Juni 2021,
+    Gesamtergebnis (größter Rückgang):
+
+    | | Ruhig | Normal |
+    |---|---|---|
+    | DEXen ohne Hebel | +77 % (28 %) | +75 % (43 %) |
+    | Perps 1× | +51 % (29 %) | +41 % (43 %) |
+    | Perps 2× | +88 % (53 %) | +30 % (71 %) |
+    | Perps 3× | +97 % (68 %) | −2 % (86 %) |
+    | Perps 1× mit Shorts | +66 % (35 %) | +14 % (56 %) |
+    | Perps 2× mit Shorts | +98 % (61 %) | −45 % (84 %) |
+
+    Ab 2025 (fallender Markt, Ruhig): DEXen +10 % (15 %), Perps 1× mit Shorts +55 % (14 %), 2× mit Shorts +121 %
+    (26 %). Das Funding allein kostete die Longs über die Jahre gut 30 % des Startkapitals. Engere Stops kosteten in
+    jeder Messung mehr, als sie brachten; eine Liquidation gab es bei höchstens 3× und mehreren Coins nie. **Ehrlich
+    gesagt:** Hebel macht die Rückgänge zwei- bis dreimal so tief, und was vorher gut ging, sagt wenig über die Zukunft.
+    Nicht am Gerät und nicht mit echtem Geld geprüft (Orders, Hebel und Stops nur gegen Hyperliquids eigene
+    Signatur-Beispiele und eine nachgespielte Börse).
 
 #### Lern-Trader: Road to Glory (ab 1.25.0)
 
@@ -2374,6 +2409,17 @@ Die Logos der DEXe, Chains und Reward-Token ohne Logo in `@web3icons/core` schre
 DEX dazukommt (braucht icons.llamao.fi).
 
 Solana (ab 1.21.0), ohne `@solana/web3.js` (nur `@noble/curves` und `@noble/hashes`):
+- **Portfolio-Trader mit Hebel (ab 1.50.0):** `src/hyperliquid-perps.ts` (Markt aus `metaAndAssetCtxs`, Konto aus
+  `clearinghouseState`, `frontendOpenOrders`; Orders wie hyperliquid-python-sdk: `perpOrderWire` mit den Schlüsseln
+  `a, b, p, s, r, t`, Stop als `trigger` mit `isMarket, triggerPx, tpsl`, `updateLeverageAction`, `cancelAction`;
+  Preise 5 signifikante Stellen und höchstens 6 − szDecimals Nachkommastellen; getestet mit den Signaturen aus
+  `tests/signing_test.py` des SDK). `src/trading/portfolio-perps.ts`: `perpsMoves` (Ziel = `signedWeight` × Hebel ×
+  Kapital, Band wie auf Spot, Wechsel long/short schließt zuerst), `perpsStopDistance`, `stopIsStale`. Rückblick:
+  `reviewPortfolio(…, { perps })` mit Hebel, Shorts (`PERPS_SHORT_RULE` 'net'), Funding je Tag, Stop und Liquidation
+  (alle Coins am Tagestief gegen 3 % Erhaltungsmarge). `bot-runner.ts` `stepPortfolioPerps`: Papier
+  (`paperPerpsLook`/`paperPerpsFill`) oder echt (`syncPerps` gleicht Buch und Konto ab, `perpsTrade` über `act`,
+  `perpsStops`), signiert mit `signL1Action` wie die HyperCore-Karte (`coreNonce` geteilt).
+
 - `src/solana/`: `base.ts` (Base58, Base64, compact-u16), `keys.ts` (ed25519, Ableitung wie Phantom über SLIP-0010
   m/44'/501'/n'/0', Import als Base58 oder Zahlenliste), `programs.ts` (System, Token, Token-2022, Token-Konten
   (ATA, PDA), Compute-Budget, Memo; `mintUiMultiplier` liest die Extension `ScaledUiAmount`, Typ 25, aus dem

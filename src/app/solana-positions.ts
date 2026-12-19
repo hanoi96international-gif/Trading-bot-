@@ -1282,13 +1282,18 @@ export class SolanaPositions {
    * Asks Jupiter once for the prices of the Solana pools the finder shows (it allows only a few calls in a row);
    * the APR by range then finds them kept.
    */
-  warmPrices(mints: string[]): void {
+  warmPrices(mints: string[], done?: () => void): void {
     const tokens = this.wallet?.tokens ?? this.hooks.tokens;
     const fresh = mints.filter((mint) => !this.warmed.has(mint));
     if (!tokens || !fresh.length || this.now() - this.warmedAt < WARM_PRICES_MS) return;
     this.warmedAt = this.now();
     for (const mint of mints) this.warmed.add(mint);
-    void tokens.info(mints).catch(() => undefined);
+    void tokens.info(mints).then(() => done?.(), () => undefined);
+  }
+
+  /** Jupiter's logo of a mint, if it is known already (warmPrices asks for the mints of the finder). */
+  logoOf(mint: string): string | undefined {
+    return (this.wallet?.tokens ?? this.hooks.tokens)?.known(mint)?.logoUrl;
   }
 
   /** Meteora's preset parameters (v2), from the store if not older than a week. */

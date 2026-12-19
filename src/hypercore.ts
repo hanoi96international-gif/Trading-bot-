@@ -192,6 +192,27 @@ export function bigBlocksAction(on: boolean) {
   return { type: 'evmUserModify', usingBigBlocks: on };
 }
 
+/** Hyperliquid's answers in German where the app knows them. */
+export function coreErrorText(error: string): string {
+  if (/must deposit before performing actions|does not exist/i.test(error)) {
+    return 'HyperCore kennt diese Wallet noch nicht: erst HYPE nach HyperCore bringen (Swap → Bridge).';
+  }
+  if (/insufficient (spot )?balance/i.test(error)) return 'Zu wenig Guthaben auf HyperCore.';
+  if (/could not immediately match/i.test(error)) return 'Kein Angebot im Orderbuch innerhalb der Slippage: nichts getauscht.';
+  if (/minimum value of \$?10/i.test(error)) return `HyperCore nimmt Orders erst ab ${MIN_ORDER_USD} $.`;
+  if (/insufficient margin/i.test(error)) return 'Zu wenig freie Marge im Perps-Konto.';
+  if (/reduce only order would increase position/i.test(error)) return 'Die Position ist schon kleiner oder geschlossen.';
+  return `HyperCore: ${error}`;
+}
+
+let lastNonce = 0;
+
+/** Nonces of HyperCore: the time in ms, never twice (the Bridge card and the bots sign with the same wallet). */
+export function coreNonce(): number {
+  lastNonce = Math.max(Date.now(), lastNonce + 1);
+  return lastNonce;
+}
+
 /** The request to /exchange. */
 export function exchangeBody(action: Record<string, unknown>, nonce: number, signature: HlSignature): string {
   return JSON.stringify({ action, nonce, signature, vaultAddress: null, expiresAfter: null });

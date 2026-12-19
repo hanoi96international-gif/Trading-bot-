@@ -3,7 +3,8 @@
 // chart analysis (Fibonacci, support and resistance, RSI, MACD, ADX, Bollinger), the review of the rule over the past
 // with what the chart tools would have changed, and some honest words. The rule is in src/trading/portfolio.ts, the
 // analysis in src/trading/analysis.ts, the trading in bot-runner.ts.
-import { type BotState, type PortfolioBot, dollarText, portfolioCapital, priceUsdText } from '../bots.ts';
+import { type BotState, type PortfolioBot, dollarText, perpsLeverage, portfolioCapital, priceUsdText } from '../bots.ts';
+import { PERPS_COST_PER_SIDE, perpsStopDistance } from '../trading/portfolio-perps.ts';
 import { chainLabel } from '../chains.ts';
 import { type CoinAnalysis, analysisLines } from '../trading/analysis.ts';
 import {
@@ -21,7 +22,7 @@ import {
   trendText,
 } from '../trading/portfolio.ts';
 import { PORTFOLIO_CASH_MIN_USD, signedPercent, whenText } from './bot-runner.ts';
-import { type Child, h, numInput, parseNumber } from './dom.ts';
+import { type Child, h, num, numInput, parseNumber } from './dom.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { TraderViewHooks } from './trader-ui.ts';
@@ -37,10 +38,14 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
     );
   }
   parts.push(capitalBox(bot, state, hooks));
-  const small = budgetWarning(bot, state);
+  const perps = bot.venue === 'perps';
+  const small = perps ? null : budgetWarning(bot, state);
   if (small) parts.push(small);
-  parts.push(walletBox(bot, state, hooks));
-  parts.push(cashLine(bot, state, hooks));
+  if (perps) parts.push(perpsBox(bot, state));
+  else {
+    parts.push(walletBox(bot, state, hooks));
+    parts.push(cashLine(bot, state, hooks));
+  }
   if (book?.market) parts.push(marketLine(book.market));
   if (book?.bridge && Date.now() - book.bridge.at < 30 * 60_000) {
     parts.push(
@@ -52,7 +57,7 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
       ),
     );
   }
-  parts.push(coinTable(bot, state, hooks));
+  if (!perps) parts.push(coinTable(bot, state, hooks));
   if (book?.review) parts.push(reviewBox(bot, book.review));
   else {
     parts.push(
@@ -63,8 +68,67 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
       ),
     );
   }
-  parts.push(hooks.folded(`portfolio-honest-${bot.id}`, 'Ehrlich gesagt', honestList()));
+  parts.push(hooks.folded(`portfolio-honest-${bot.id}`, 'Ehrlich gesagt', honestList(perps)));
   return h('div', { class: 'trader-block portfolio-block' }, ...parts);
+}
+
+// ------------------------------------------------------------------ perps
+
+/** The positions on Hyperliquid's perpetuals: side, value, entry, profit, stop and liquidation, funding and fees. */
+function perpsBox(bot: PortfolioBot, state: BotState): HTMLElement {
+  const book = state.portfolio;
+  const leverage = perpsLeverage(bot);
+  const signals = new Map((book?.signals ?? []).map((signal) => [signal.coin, signal]));
+  const rows = bot.coins.map((coin) => {
+    const position = book?.perps?.[coin];
+    const signal = signals.get(coin);
+    const mark = position?.markPx ?? position?.entryPx ?? 0;
+    const value = position ? position.size * mark : 0;
+    const profit = position ? position.size * (mark - position.entryPx) : 0;
+    const blocked = book?.blocked?.[coin];
+    return h(
+      'li',
+      { class: `portfolio-perp${position ? (position.size > 0 ? ' long' : ' short') : ''}` },
+      h(
+        'div',
+        { class: 'row space' },
+        h('strong', {}, coin),
+        h('span', { class: `small ${position ? (position.size > 0 ? 'good' : 'bad') : 'muted'}` }, position ? `${position.size > 0 ? 'Long' : 'Short'} ${dollarText(Math.abs(value))}` : 'keine Position'),
+      ),
+      h(
+        'p',
+        { class: 'small muted' },
+        [
+          signal ? `Trend ${signal.up}/${signal.of}` : undefined,
+          position ? `Einstieg ${priceUsdText(position.entryPx)}, jetzt ${priceUsdText(mark)} · ${signedDollars(profit)}` : undefined,
+          position?.stopPx ? `Stop ${priceUsdText(position.stopPx)}` : undefined,
+          position?.liquidationPx ? `Liquidation ${priceUsdText(position.liquidationPx)}` : undefined,
+          position && Math.abs(position.fundingUsd) >= 0.01 ? `Funding ${signedDollars(-position.fundingUsd)}` : undefined,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      ),
+      blocked ? h('p', { class: 'small warn' }, blocked) : null,
+    );
+  });
+  const account = book?.account;
+  const lines: string[] = [];
+  if (account && !book?.paper) lines.push(`Perps-Konto: ${dollarText(account.valueUsd)}, frei ${dollarText(account.freeUsd)}, Marge bis zur Liquidation ${dollarText(account.maintenanceUsd)}.`);
+  if (book?.fundingUsd || book?.feesUsd) lines.push(`Bisher Funding ${signedDollars(-(book.fundingUsd ?? 0))}, Gebühren ${signedDollars(-(book.feesUsd ?? 0))}.`);
+  const all = book?.blocked?.['*'];
+  return h(
+    'div',
+    { class: 'portfolio-perps' },
+    h('span', { class: 'bots-label' }, `Hyperliquid Perps · Hebel ${num(leverage, 1)}×${bot.shorts ? ' · Short im Abwärtstrend' : ''}`),
+    all ? h('p', { class: 'small alert warn' }, icon('info'), all) : null,
+    h('ul', { class: 'portfolio-perp-list' }, ...rows),
+    ...lines.map((line) => h('p', { class: 'small muted' }, line)),
+    h(
+      'p',
+      { class: 'small muted' },
+      `Jede Position hat einen Stop an der Börse ${percentText(perpsStopDistance(leverage))} vom Kurs (er wirkt auch, wenn die App schläft); löst er aus, öffnet der Bot den Coin erst nach der nächsten Tageskerze wieder.`,
+    ),
+  );
 }
 
 // ------------------------------------------------------------------ capital
@@ -95,13 +159,19 @@ function capitalBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
       { class: 'bots-stats trader-stats' },
       stat('Zugewiesen', dollarText(bot.budgetUsd)),
       stat('Wert jetzt', dollarText(equity)),
-      stat('In Coins', invested > 0 ? `${dollarText(invested)} (${percentText(equity > 0 ? invested / equity : 0)})` : '–'),
+      bot.venue === 'perps'
+        ? stat('In Positionen', invested > 0 ? `${dollarText(invested)} (${num(equity > 0 ? invested / equity : 0, 2)}×)` : '–')
+        : stat('In Coins', invested > 0 ? `${dollarText(invested)} (${percentText(equity > 0 ? invested / equity : 0)})` : '–'),
       stat(paper ? 'Ergebnis Papier' : 'Ergebnis', signedDollars(result)),
     ),
     h(
       'p',
       { class: 'small muted' },
-      paper
+      bot.venue === 'perps'
+        ? paper
+          ? 'Im Testmodus hält der Bot die Positionen nur auf dem Papier, zu den Kursen von Hyperliquid, mit Gebühren, Funding und seinem Stop.'
+          : 'Der Bot handelt mit dem USDC im Perps-Konto auf Hyperliquid (Marge über das ganze Konto). Positionen im Konto, die nicht von ihm sind, fasst er nicht an.'
+        : paper
         ? 'Im Testmodus kauft und verkauft der Bot nur auf dem Papier, zu den Tagesschlusskursen und mit den Kosten eines Tauschs.'
         : bot.source
           ? `Der Bot kauft mit seinem Geld aus ${sourceText(bot)} (und was er selbst woanders hingebracht hat); was er gekauft hat, fassen andere Bots nicht an. Gibt es einen Coin dort nicht, bringt er sein Geld über Relay auf dessen Chain.`
@@ -591,13 +661,24 @@ function reviewBox(bot: PortfolioBot, review: NonNullable<NonNullable<BotState['
     h(
       'p',
       { class: 'small muted' },
-      `${review.coins} ${review.coins === 1 ? 'Coin' : 'Coins'}, ${review.trades} ${review.trades === 1 ? 'Kauf oder Verkauf' : 'Käufe und Verkäufe'}, im Schnitt ${percentText(review.exposure)} in Coins; nach Kosten von ${percentText(PORTFOLIO_COST_PER_SIDE)} je Tausch. ` +
+      (review.perps
+        ? `${review.coins} ${review.coins === 1 ? 'Coin' : 'Coins'}, ${review.trades} ${review.trades === 1 ? 'Order' : 'Orders'}, im Schnitt Positionen für das ${num(review.exposure, 2)}-Fache des Kapitals; nach Kosten von ${percentText(PERPS_COST_PER_SIDE)} je Order. `
+        : `${review.coins} ${review.coins === 1 ? 'Coin' : 'Coins'}, ${review.trades} ${review.trades === 1 ? 'Kauf oder Verkauf' : 'Käufe und Verkäufe'}, im Schnitt ${percentText(review.exposure)} in Coins; nach Kosten von ${percentText(PORTFOLIO_COST_PER_SIDE)} je Tausch. `) +
         (better
           ? 'Die Regel lag über dem Halten der Coins.'
           : 'Halten lag diesmal vorn (in starken Anstiegen ist die Regel nicht immer ganz dabei); sie fiel dafür deutlich weniger tief.'),
     ),
     review.years.length
       ? h('p', { class: 'small portfolio-years' }, ...review.years.map(([year, change]) => h('span', { class: change >= 0 ? 'good' : 'bad' }, `${year}: ${signedPercent(change)}`)))
+      : null,
+    review.perps
+      ? h(
+          'p',
+          { class: 'small portfolio-perps-review' },
+          `Auf Hyperliquid mit Hebel ${num(review.perps.leverage, 1)}×${review.perps.shorts ? ' und Shorts' : ''}: Funding ${signedPercent(-review.perps.fundingPaid)} des Startkapitals (mit Hyperliquids Grundsatz gerechnet), Stop an der Börse ${percentText(perpsStopDistance(review.perps.leverage))} vom Kurs.` +
+            (review.perps.spot ? ` Dieselben Coins ohne Hebel auf DEXen: ${signedPercent(review.perps.spot.total)} (größter Rückgang −${percentText(review.perps.spot.maxDrawdown)}).` : '') +
+            (review.perps.liquidatedAt ? ` Liquidiert am ${dateText(review.perps.liquidatedAt)}.` : ' Keine Liquidation in diesen Tagen.'),
+        )
       : null,
     review.tools?.length ? toolsBox(review) : null,
     review.cash
@@ -649,13 +730,20 @@ function toolsBox(review: NonNullable<NonNullable<BotState['portfolio']>['review
   );
 }
 
-function honestList(): HTMLElement {
+function honestList(perps = false): HTMLElement {
   return h(
     'ul',
     { class: 'bots-lines small' },
     h('li', {}, 'Die Regel sagt keine Kurse voraus. Sie hält Coins, die über ihren Durchschnitten von 50, 100 und 200 Tagen liegen, und verkauft, wenn sie darunter fallen. So verpasst sie den Anfang eines Anstiegs und verkauft nach dem ersten Teil eines Absturzes.'),
     h('li', {}, 'Gemessen an echten Tageskursen (Hyperliquid, Juni 2021 bis Dezember 2026, nach Kosten): weniger tiefe Rückgänge als Halten und über die ganze Zeit mehr; in einem starken, ruhigen Anstieg liegt Halten vorn.'),
-    h('li', {}, 'Ohne Hebel, ohne Leerverkauf, nur mit dem Budget, das du zuweist. Der Not-Stopp verkauft alles, wenn das Kapital zu weit fällt; ein Kurssturz zwischen zwei Prüfungen trifft ihn trotzdem.'),
+    perps
+      ? h(
+          'li',
+          {},
+          'Mit Hebel: Gewinne und Verluste wachsen mit ihm, die Rückgänge waren im Rückblick zwei- bis dreimal so tief, und Funding kostet die Longs Geld (seit 2021 gut 30 % des Kapitals). Ein Stop an der Börse kann bei einem Sturz schlechter ausgeführt werden als sein Preis.',
+        )
+      : null,
+    h('li', {}, perps ? 'Nur mit dem Budget, das du zuweist. Der Not-Stopp verkauft alles, wenn das Kapital zu weit fällt; ein Kurssturz zwischen zwei Prüfungen trifft ihn trotzdem.' : 'Ohne Hebel, ohne Leerverkauf, nur mit dem Budget, das du zuweist. Der Not-Stopp verkauft alles, wenn das Kapital zu weit fällt; ein Kurssturz zwischen zwei Prüfungen trifft ihn trotzdem.'),
     h('li', {}, 'Er handelt höchstens einmal am Tag je Coin nennenswert; zwischen zwei Tagesschlüssen bleibt alles, wie es ist.'),
     h(
       'li',

@@ -1,12 +1,13 @@
 {
-  "versionCode": 77,
-  "versionName": "1.49.0",
-  "apk": "aero-bot-1.49.0.apk",
-  "size": 2812667,
-  "sha256": "d8329ff638ad6d44a9dcd118b59181a09037ef17cd83c8281adf600c76f4c5ba",
+  "versionCode": 78,
+  "versionName": "1.50.0",
+  "apk": "aero-bot-1.50.0.apk",
+  "size": 2822211,
+  "sha256": "dba89209258ff08dda00316690803e8f6eb6dcac714b575e2428feb706eed3df",
   "minSdk": 26,
   "notes": [
-    "APR je Range auch für Meteora, Orca und Raydium im Pool-Finder (Meteora mit der Zeile „Bins“: so viele Bins legt der Bot für die Breite an)",
-    "„Im Bot anlegen“ auf Solana nennt die erwartete APR der gewählten Range"
+    "Portfolio-Trader auf Hyperliquid Perps: Hebel bis 3× (über 1× nur mit „Ruhig“), Short im Abwärtstrend und ein Stop an der Börse je Position",
+    "Rückblick mit Hebel, Funding und Vergleich zu DEXen; Karte mit Positionen, Stop, Liquidation und Perps-Konto",
+    "Solana-Pools im Pool-Finder mit den Logos von Jupiter"
   ]
 }

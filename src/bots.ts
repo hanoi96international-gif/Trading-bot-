@@ -209,6 +209,23 @@ export interface PortfolioBot extends BotCommon {
    * and bridges only from it. Undefined: the stablecoins of its chains, the largest first (as before 1.32.0).
    */
   source?: PortfolioSource;
+  /**
+   * Where it trades (since 1.50.0): `spot` buys the coins on the DEXes of its chains (as before), `perps` holds them as
+   * perpetuals on Hyperliquid (HyperCore) with the USDC of the perps account, with leverage and a stop at the
+   * exchange for each position. Undefined: spot.
+   */
+  venue?: PortfolioVenue;
+  /** Perps: the capital times this is the most its positions are worth together (1 … 3). */
+  leverage?: number;
+  /** Perps: a coin below all its averages is held short (its slot), not only sold. */
+  shorts?: boolean;
+}
+
+export type PortfolioVenue = 'spot' | 'perps';
+
+/** The perps trader: leverage between 1 and 3 (src/trading/portfolio-perps.ts, PERPS_MAX_LEVERAGE). */
+export function perpsLeverage(bot: Pick<PortfolioBot, 'venue' | 'leverage'>): number {
+  return bot.venue === 'perps' ? Math.min(3, Math.max(1, bot.leverage ?? 1)) : 1;
 }
 
 /** The stablecoin the portfolio trader's money comes from. */
@@ -369,6 +386,38 @@ export interface PortfolioBook {
   spots?: Record<string, number>;
   /** Bitcoin against its 200-day average after the last daily close (the market on the card). */
   market?: MarketRegime;
+  /** Perps (`venue` perps): its positions on Hyperliquid by coin, on paper in the test mode. */
+  perps?: Record<string, PerpsHolding>;
+  /** Perps: the whole-number leverage set at the exchange per coin (cross margin). */
+  leverageSet?: Record<string, number>;
+  /** Perps: funding paid so far (dollars; negative: received), and the fees of its orders. */
+  fundingUsd?: number;
+  feesUsd?: number;
+  /** Perps: the perps account at the last look (real money), for the card. */
+  account?: { at: number; valueUsd: number; freeUsd: number; maintenanceUsd: number };
+  /** Perps: the stops at the exchange the bot placed (it cancels only these). */
+  stopOids?: number[];
+  /** Perps: a coin whose stop fired opens again only after this time (the next daily close), by coin. */
+  stopped?: Record<string, number>;
+}
+
+/** A position of the portfolio trader on Hyperliquid's perpetuals. */
+export interface PerpsHolding {
+  /** Coins, signed (negative: short). */
+  size: number;
+  entryPx: number;
+  /** Mark price at the last look. */
+  markPx?: number;
+  at: number;
+  /** Funding of this position booked so far (dollars; real: Hyperliquid's own count since it opened). */
+  fundingUsd: number;
+  /** Real money: Hyperliquid's funding since the position opened at the last look (the next look books the change). */
+  fundingSeen?: number;
+  /** Liquidation price the exchange gives (real money). */
+  liquidationPx?: number;
+  /** The stop at the exchange (on paper: worked out at each look): its trigger price and order. */
+  stopPx?: number;
+  stopOid?: number;
 }
 
 /** The vault the portfolio trader parks its free money in. */
@@ -623,6 +672,17 @@ export function checkBot(bot: BotSettings): void {
       if (!Array.isArray(bot.coins) || !bot.coins.length) fail('Bitte mindestens einen Coin wählen.');
       if (bot.coins.some((coin) => !PORTFOLIO_COINS.some((known) => known.id === coin))) fail('Ein gewählter Coin ist der App nicht bekannt.');
       if (new Set(bot.coins).size !== bot.coins.length) fail('Ein Coin ist doppelt gewählt.');
+      if (bot.venue !== undefined && bot.venue !== 'spot' && bot.venue !== 'perps') fail('Bitte wählen, wo der Bot handelt.');
+      if (bot.venue === 'perps') {
+        if (!(typeof bot.leverage === 'number' && bot.leverage >= 1 && bot.leverage <= 3)) fail('Der Hebel muss zwischen 1 und 3 liegen.');
+        // measured: with "Normal" the leverage lost (2021 to 2026: 2× −45 %, 3× −85 % with shorts)
+        if ((bot.leverage ?? 1) > 1 && bot.risk !== 'calm') fail('Hebel über 1× nur mit dem Risiko „Ruhig“: mit „Normal“ hat der Hebel im Rückblick seit 2021 verloren.');
+        if (bot.shorts !== undefined && typeof bot.shorts !== 'boolean') fail('Die Einstellung „Short im Abwärtstrend“ ist ungültig.');
+        if (!positive(bot.budgetUsd)) fail('Bitte dem Bot ein Budget über 0 $ zuweisen.');
+        if (bot.risk !== 'calm' && bot.risk !== 'normal') fail('Bitte das Risiko wählen.');
+        if (!(bot.maxDrawdownPercent >= 10 && bot.maxDrawdownPercent <= 60)) fail('Der Not-Stopp muss zwischen 10 und 60 % Rückgang liegen.');
+        return;
+      }
       if (!Array.isArray(bot.chains) || !bot.chains.length || bot.chains.some((chain) => !/^\d+$/.test(chain))) fail('Bitte mindestens eine Chain wählen.');
       if (!bot.coins.some((coin) => PORTFOLIO_COINS.find((known) => known.id === coin)!.venues.some((venue) => bot.chains.includes(venue.chainId)))) {
         fail('Keiner der Coins ist auf den gewählten Chains zu haben.');
@@ -1012,6 +1072,7 @@ export function botSummary(bot: BotSettings): string {
     case 'trader':
       return `${tokenLabel(bot, bot.token)}/${tokenLabel(bot, bot.quote)} mit ${candleText(bot.timeframe)}, Budget ${dollarText(bot.budgetUsd)}`;
     case 'portfolio':
+      if (bot.venue === 'perps') return `${bot.coins.join(', ')} auf Hyperliquid, Hebel ${String(perpsLeverage(bot)).replace('.', ',')}×${bot.shorts ? ' mit Shorts' : ''}, Budget ${dollarText(bot.budgetUsd)}`;
       return `${bot.coins.join(', ')} über ${bot.chains.length} ${bot.chains.length === 1 ? 'Chain' : 'Chains'}, Budget ${dollarText(bot.budgetUsd)}`;
   }
   return BOT_KIND_NAMES[(bot as BotSettings).kind];
@@ -1036,9 +1097,9 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     when:
       'Rechnet einmal am Tag nach dem Tagesschluss (UTC) mit den Tageskerzen von Hyperliquid. Danach kauft oder verkauft er einen Coin je Durchlauf (im Hintergrund etwa jede Minute), bis alles stimmt.',
     what:
-      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Was nicht in Coins steckt, parkt er auf Wunsch in einem großen Stablecoin-Vault und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX, Bollinger und dem Funding auf Hyperliquid, dazu die Bitcoin-Marktlage; sie entscheiden nicht mit.',
+      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Was nicht in Coins steckt, parkt er auf Wunsch in einem großen Stablecoin-Vault und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Wahlweise hält er die Coins als Perps auf Hyperliquid, mit Hebel (1 bis 3×) und auf Wunsch short im Abwärtstrend. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX, Bollinger und dem Funding auf Hyperliquid, dazu die Bitcoin-Marktlage; sie entscheiden nicht mit.',
     safety:
-      'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Sein Geld kommt aus dem Stablecoin, den du unter „Geld aus“ wählst (etwa USDC auf Base); die Karte zeigt, was im Wallet für ihn zurückgelegt ist. Er ändert einen Coin erst, wenn das Ziel ein Viertel des gleichen Anteils entfernt ist (weniger Tausche), und nie unter 10 $: Mit weniger als 10 $ je Coin kauft er also kaum etwas. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf.',
+      'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Sein Geld kommt aus dem Stablecoin, den du unter „Geld aus“ wählst (etwa USDC auf Base); die Karte zeigt, was im Wallet für ihn zurückgelegt ist. Er ändert einen Coin erst, wenn das Ziel ein Viertel des gleichen Anteils entfernt ist (weniger Tausche), und nie unter 10 $: Mit weniger als 10 $ je Coin kauft er also kaum etwas. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Auf DEXen nur Kaufen und Verkaufen; Hebel und Short nur, wenn du „Hyperliquid Perps“ wählst (Hebel bis 3×, über 1× nur mit „Ruhig“, mit einem Stop an der Börse je Position).',
     example:
       '1.000 $ auf 9 Coins: gleich verteilt wären es 111 $ je Coin; nach der Schwankung bekam Gold (PAXG) im Dezember 2026 222 $, BTC 111 $ und UNI 73 $. Steht BTC über allen drei Durchschnitten, hält er BTC für seinen ganzen Anteil; fällt der Kurs unter den 50-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von Juni 2021 bis Dezember 2026 (Ruhig): +77 % bei höchstens 28 % Rückgang, mit 4 % Zinsen auf das freie Geld etwa +100 %; die Coins nur zu halten +16 % bei 79 % Rückgang.',
     fits:
@@ -1224,8 +1285,12 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         bot.risk === 'calm'
           ? 'Ruhig: schwankt ein Coin mehr als 50 % im Jahr, nimmt er entsprechend weniger davon.'
           : 'Normal: der Anteil hängt nur vom Trend ab.',
-        `Kauft auf ${list(bot.chains)}, wo das Wallet Stablecoins und Gas hat; fehlen sie, schickt er Stablecoins über Relay auf die Chain des Coins.`,
-        bot.parkCash
+        bot.venue === 'perps'
+          ? `Hält die Coins als Perps auf Hyperliquid mit dem USDC im Perps-Konto: Hebel ${String(perpsLeverage(bot)).replace('.', ',')}× (die Positionen zusammen höchstens so viel mal das Kapital)${bot.shorts ? ', unter den Durchschnitten short (3/3 long … 0/3 short)' : ', ohne Shorts'}. Jede Position bekommt einen Stop an der Börse; Funding und Gebühren zählt er mit.`
+          : `Kauft auf ${list(bot.chains)}, wo das Wallet Stablecoins und Gas hat; fehlen sie, schickt er Stablecoins über Relay auf die Chain des Coins.`,
+        bot.venue === 'perps'
+          ? 'Gemessen seit 2021: der Hebel macht die Rückgänge zwei- bis dreimal so tief; mit „Normal“ verlor er. Deshalb Hebel über 1× nur mit „Ruhig“.'
+          : bot.parkCash
           ? 'Mit deiner Zustimmung parkt er, was nicht in Coins steckt, in einem großen Stablecoin-Vault (ab 5 Mio. $, ohne Sperrfrist) und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Er zählt und holt nur seine eigenen Anteile am Vault.'
           : 'Was nicht in Coins steckt, bleibt als Stablecoin im Wallet (ohne Zinsen); Zinsen nur, wenn du „Freies Geld verzinsen“ erlaubst.',
         'Sein freies Geld fassen andere Bots nicht an (auch der Zins-Optimierer nicht): für sie ist es im Wallet gesperrt.',

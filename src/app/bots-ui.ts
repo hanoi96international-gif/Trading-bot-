@@ -49,7 +49,8 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { whenText } from './bot-runner.ts';
-import { type Child, append, h, money, numInput, parseNumber, relative } from './dom.ts';
+import { type Child, append, h, money, num, numInput, parseNumber, relative } from './dom.ts';
+import { PERPS_LEVERAGES } from '../trading/portfolio-perps.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
@@ -1237,7 +1238,56 @@ export class BotsView {
       const capital = portfolio ? portfolioCapital(portfolio, this.hooks.runner.state(portfolio.id)) : undefined;
       // interest on free money only with the user's consent: off until the box is ticked
       const park = h('input', { type: 'checkbox', checked: portfolio ? Boolean(portfolio.parkCash) : false, 'aria-label': 'Freies Geld verzinsen' });
+      // where it trades: the DEXes of its chains (spot), or Hyperliquid's perpetuals with leverage (since 1.50.0)
+      const venue = h(
+        'select',
+        { 'aria-label': 'Handelt auf' },
+        h('option', { value: 'spot', selected: portfolio?.venue !== 'perps' }, 'DEXen (Spot, ohne Hebel)'),
+        h('option', { value: 'perps', selected: portfolio?.venue === 'perps' }, 'Hyperliquid Perps (Hebel, Short)'),
+      );
+      const leverage = h(
+        'select',
+        { 'aria-label': 'Hebel' },
+        ...PERPS_LEVERAGES.map((value) => h('option', { value: String(value), selected: value === (portfolio?.leverage ?? 1) }, `${num(value, 1)}×`)),
+      );
+      const shorts = h('input', { type: 'checkbox', checked: Boolean(portfolio?.shorts), 'aria-label': 'Short im Abwärtstrend' });
+      const perpsHint = h('p', { class: 'small portfolio-perps-hint', role: 'status' });
+      const perpsBox = h(
+        'div',
+        { class: 'portfolio-perps-fields' },
+        h('div', { class: 'bots-two' }, field('Hebel', leverage), h('div', {})),
+        switchLine(
+          'Short im Abwärtstrend',
+          shorts,
+          'Ein Coin unter seinen Durchschnitten wird nicht nur verkauft, sondern short gehalten: 3/3 voll long, 2/3 ein Drittel long, 1/3 ein Drittel short, 0/3 voll short (gemessen besser als ein Short nur unter allen Durchschnitten).',
+        ),
+        perpsHint,
+        h(
+          'p',
+          { class: 'small muted' },
+          'Gemessen mit Hyperliquids Kerzen und Funding seit Juni 2021, 9 Coins, „Ruhig“, nach Kosten: DEXen +77 % (höchstens −28 %); Perps 1× +51 % (−29 %, das Funding kostete gut 30 % des Kapitals), 2× +88 % (−53 %), 3× +97 % (−68 %); mit Shorts 1× +66 % (−35 %), 2× +98 % (−61 %). ' +
+            'Seit 2025 (fallender Markt): DEXen +10 %, mit Shorts 1× +55 %, 2× +121 % (−26 %). Mit „Normal“ verlor der Hebel (2× mit Shorts −45 %, höchstens −84 %): Hebel über 1× deshalb nur mit „Ruhig“. Keine Liquidation in diesen Jahren bei höchstens 3×.',
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Er handelt mit dem USDC im Perps-Konto auf Hyperliquid (Marge über das ganze Konto, Cross): erst über „USDC zwischen Spot und Perps“ (Reiter Swap → Bridge, HyperCore) einzahlen. Jede Position bekommt einen Stop an der Börse (80 % des Wegs zur Liquidation durch den Hebel: 3× 27 %, 2× 40 %, sonst 50 % vom Kurs); er wirkt auch, wenn die App schläft. Positionen im Konto, die nicht vom Bot sind, fasst er nicht an.',
+        ),
+      );
+      const spotFields = h('div', { class: 'portfolio-spot-fields' });
+      const showVenue = () => {
+        const perps = venue.value === 'perps';
+        perpsBox.classList.toggle('hidden', !perps);
+        spotFields.classList.toggle('hidden', perps);
+        const lev = Number(leverage.value);
+        perpsHint.textContent = perps && lev > 1 && risk.value !== 'calm' ? 'Hebel über 1× nur mit dem Risiko „Ruhig“: mit „Normal“ hat der Hebel im Rückblick verloren.' : '';
+        perpsHint.classList.toggle('warn', Boolean(perpsHint.textContent));
+      };
+      venue.addEventListener('change', showVenue);
+      leverage.addEventListener('change', showVenue);
+      risk.addEventListener('change', showVenue);
       append(body, [
+        field('Handelt auf', venue),
         h('div', { class: 'field' }, h('span', {}, 'Coins'), coinChips),
         h(
           'p',
@@ -1246,9 +1296,8 @@ export class BotsView {
             'Vorgewählt sind die 9 Coins, mit denen die Regel gemessen ist; mit mehr Coins (etwa XRP, SOL, DOGE) war der Rückblick seit 2021 meist schlechter. ' +
             'XRP, SOL, DOGE, ADA, LTC, TRX, DOT und NEAR kauft er als Binance-Peg-Token auf der BNB Chain (XRP auch als cbXRP auf Base).',
         ),
-        h('div', { class: 'field' }, h('span', {}, 'Chains, auf denen er kauft'), chainChips.element),
-        missing,
-        h('p', { class: 'small muted' }, 'Er kauft jeden Coin auf einer dieser Chains, wo Stablecoins und Gas im Wallet liegen; fehlen dort Stablecoins, bringt er welche über Relay von einer anderen hin.'),
+        perpsBox,
+        spotFields,
         h('label', { class: 'field' }, h('span', {}, 'Budget in $'), budget),
         h(
           'p',
@@ -1257,9 +1306,14 @@ export class BotsView {
             ? `Kapital jetzt ${dollarText(capital.capital)}. Ein neues Budget setzt das Kapital auf diesen Betrag.`
             : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Ändern geht jederzeit („Budget ändern“ an seiner Karte).',
         ),
+        h('div', { class: 'bots-two' }, field('Risiko', risk), field('Not-Stopp ab Rückgang (%)', drawdown)),
+      ]);
+      append(spotFields, [
+        h('div', { class: 'field' }, h('span', {}, 'Chains, auf denen er kauft'), chainChips.element),
+        missing,
+        h('p', { class: 'small muted' }, 'Er kauft jeden Coin auf einer dieser Chains, wo Stablecoins und Gas im Wallet liegen; fehlen dort Stablecoins, bringt er welche über Relay von einer anderen hin.'),
         field('Geld aus', source),
         budgetHint,
-        h('div', { class: 'bots-two' }, field('Risiko', risk), field('Not-Stopp ab Rückgang (%)', drawdown)),
         switchLine(
           'Freies Geld verzinsen',
           park,
@@ -1268,12 +1322,14 @@ export class BotsView {
             'Im Rückblick seit 2021 machte das aus +73 % etwa +100 %. Risiko: Ein Vault ist ein Vertrag und kann wie jeder Vertrag Fehler haben.',
         ),
       ]);
+      showVenue();
       build = () => ({
         ...common(chainChips.value()[0] ?? chainSelect.value),
         kind: 'portfolio',
-        parkCash: park.checked,
+        parkCash: venue.value === 'perps' ? false : park.checked,
         coins: PORTFOLIO_COINS.map((coin) => coin.id).filter((id) => picked.has(id)),
-        chains: chainChips.value(),
+        chains: venue.value === 'perps' ? [] : chainChips.value(),
+        ...(venue.value === 'perps' ? { venue: 'perps' as const, leverage: Number(leverage.value), shorts: shorts.checked } : { venue: 'spot' as const }),
         source: (() => {
           const chosen = sourceChoices.find((choice) => keyOf(choice) === source.value);
           return chosen ? { chainId: chosen.chainId, token: chosen.token, symbol: chosen.symbol } : undefined;
@@ -1431,7 +1487,7 @@ export class BotsView {
       if (twin) throw new Error('Diese Position hat schon einen Positions-Schutz. Bearbeite ihn, statt einen zweiten anzulegen.');
     }
     if (bot.kind === 'yield' && !bot.token) throw new Error('Auf dieser Chain gibt es keinen Token mit einem Vault, in den die App einzahlen kann.');
-    if (bot.kind === 'portfolio' && !bot.chains.length) throw new Error('Bitte mindestens eine Chain wählen.');
+    if (bot.kind === 'portfolio' && bot.venue !== 'perps' && !bot.chains.length) throw new Error('Bitte mindestens eine Chain wählen.');
     if (bot.kind === 'trader') {
       if (!bot.quote) throw new Error('Auf dieser Chain kennt die App keinen Stablecoin im Wallet. Wähle eine andere Chain.');
       if (!bot.token) throw new Error('Bitte den Token wählen, den der Bot handelt.');

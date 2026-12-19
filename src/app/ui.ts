@@ -375,6 +375,8 @@ export class AppUi {
   private readonly trader: Trader;
   /** APR by range of the shown pools without a gauge (their liquidity read in the background). */
   private readonly rangeReader: RangeReader;
+  /** Counts Jupiter's answers with the logos of the Solana pools in the finder (they redraw the list). */
+  private solanaLogos = 0;
   /** The wallet's own transactions (transfers, swaps, bridges, new positions). */
   private readonly history: WalletHistory;
   /** The tab "Bridge" (Relay). */
@@ -1279,6 +1281,7 @@ export class AppUi {
       this.vaultView.version,
       this.etfView.version,
       this.rangeReader.version,
+      this.solanaLogos,
       ...(this.finderMode === 'etfs' ? [...rwaSignature(this.hooks.rwaMarket.state()), this.hooks.hlFunds.version] : []),
     ];
   }
@@ -1803,7 +1806,11 @@ export class AppUi {
     // the APR by range of the cards on screen that have no gauge: their liquidity at the price, read in the background
     // (Solana's pools need no EVM wallet: the chain and Jupiter answer without one; their prices asked for together)
     const solanaMints = shownPools.flatMap((pool) => (pool.solana ? (pool.tokens ?? []) : []));
-    if (solanaMints.length) this.solanaView.positions.warmPrices(solanaMints);
+    if (solanaMints.length)
+      this.solanaView.positions.warmPrices(solanaMints, () => {
+        this.solanaLogos++;
+        this.update();
+      });
     this.rangeReader.want(this.engine ? shownPools : shownPools.filter((pool) => pool.solana));
     shownPools.forEach((pool) => list.appendChild(this.poolRow(pool)));
     box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`));
@@ -1930,7 +1937,14 @@ export class AppUi {
         h(
           'span',
           { class: 'pool-logos' },
-          pairLogos(pairSymbols(pool.pair), 'normal', pool.networkId, pool.tokens),
+          pairLogos(
+            pairSymbols(pool.pair),
+            'normal',
+            pool.networkId,
+            pool.tokens,
+            // Solana's mints have no logo by address: Jupiter's, once warmPrices has asked for them
+            pool.solana ? pool.tokens?.map((mint) => this.solanaView.positions.logoOf(mint)) : undefined,
+          ),
           chainLogo ? inlineLogo(chainLogo, 'pool-chain') : null,
         ),
         h(

@@ -638,7 +638,19 @@ solana.setLamports(SOL_PAIR.address, 2_000_000_000n);
 const SOL_POOL = newSolanaKeypair().address;
 solana.setLamports(SOL_POOL, 1_000_000_000_000n);
 /** HyperCore as the test plays it: the wallet's spot account, the big blocks, the signed actions it got. */
-const core = { usdc: 0, perp: 0, hypeSent: 0, usdt0Sent: 0, bigBlocks: false, actions: [] as { type: string; signer: string; action: Record<string, unknown> }[] };
+const core = {
+  usdc: 0,
+  perp: 0,
+  hypeSent: 0,
+  usdt0Sent: 0,
+  bigBlocks: false,
+  actions: [] as { type: string; signer: string; action: Record<string, unknown> }[],
+  // perps of the portfolio trader with leverage: positions by coin, stops at the exchange, asset numbers of BTC and ETH
+  positions: new Map<string, { size: number; entry: number }>(),
+  stops: [] as { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[],
+  perpAssets: new Map<number, string>(),
+  nextOid: 1000,
+};
 /** USDT0 on HyperEVM (a test token is put at its real address) and its system address for HyperCore (token 268). */
 const USDT0_EVM = '0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb';
 const USDT0_SYSTEM = systemAddress(268);
@@ -699,6 +711,35 @@ async function hyperCoreExchange(body: string): Promise<{ status: number; body: 
     const token = new Contract(USDT0_EVM, ['function mint(address,uint256)'], hyperDeployer);
     await (await token.mint(bot.address, parseUnits(String(action.amount), 6))).wait();
     return done();
+  }
+  // perps (the portfolio trader with leverage): the coin's leverage, IOC orders filled at the mark, stops kept, cancels
+  if (action.type === 'updateLeverage') return done();
+  if (action.type === 'cancel') {
+    for (const cancel of action.cancels as { o: number }[]) core.stops = core.stops.filter((stop) => stop.oid !== cancel.o);
+    return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'cancel', data: { statuses: ['success'] } } }) };
+  }
+  if (action.type === 'order' && core.perpAssets.has((action.orders as { a: number }[])[0]!.a)) {
+    const marks: Record<string, number> = { BTC: 45000, ETH: 3000 };
+    const statuses = (action.orders as { a: number; b: boolean; p: string; s: string; r: boolean; t: { trigger?: { triggerPx: string } } }[]).map((order) => {
+      const coin = core.perpAssets.get(order.a)!;
+      if (order.t.trigger) {
+        assert.equal(order.r, true, 'Stop nur reduzierend');
+        const oid = core.nextOid++;
+        core.stops.push({ coin, oid, size: Number(order.s), triggerPx: Number(order.t.trigger.triggerPx), isBuy: order.b });
+        return { resting: { oid } };
+      }
+      const mark = marks[coin]!;
+      assert.ok(order.b ? Number(order.p) >= mark : Number(order.p) <= mark, 'IOC-Grenze auf der richtigen Seite');
+      const size = Number(order.s) * (order.b ? 1 : -1);
+      if (!order.r && Math.abs(size) * mark > core.perp * 3 + 1) return { error: 'Insufficient margin to place order.' };
+      const before = core.positions.get(coin) ?? { size: 0, entry: mark };
+      const next = before.size + size;
+      if (Math.abs(next) < 1e-9) core.positions.delete(coin);
+      else core.positions.set(coin, { size: next, entry: Math.abs(next) > Math.abs(before.size) && Math.sign(next) === Math.sign(before.size || next) ? (before.size * before.entry + size * mark) / next : before.entry });
+      core.perp -= Math.abs(size) * mark * 0.00045;
+      return { filled: { totalSz: order.s, avgPx: String(mark), oid: core.nextOid++ } };
+    });
+    return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses } } }) };
   }
   if (action.type === 'usdClassTransfer') {
     const amount = Number(action.amount);
@@ -854,7 +895,27 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: das eigene Perps-Konto');
       const value = core.perp.toFixed(6);
       const summary = { accountValue: value, totalNtlPos: '0.0', totalRawUsd: value, totalMarginUsed: '0.0' };
-      return { status: 200, body: JSON.stringify({ marginSummary: summary, crossMarginSummary: summary, crossMaintenanceMarginUsed: '0.0', withdrawable: value, assetPositions: [], time: Date.now() }) };
+      const marks: Record<string, number> = { BTC: 45000, ETH: 3000 };
+      const assetPositions = [...core.positions].map(([coin, position]) => ({
+        type: 'oneWay',
+        position: {
+          coin,
+          szi: String(position.size),
+          entryPx: String(position.entry),
+          positionValue: String(Math.abs(position.size) * marks[coin]!),
+          unrealizedPnl: String(position.size * (marks[coin]! - position.entry)),
+          liquidationPx: String(position.size > 0 ? position.entry * 0.4 : position.entry * 1.6),
+          marginUsed: String((Math.abs(position.size) * marks[coin]!) / 2),
+          leverage: { type: 'cross', value: 2 },
+          maxLeverage: 25,
+          cumFunding: { allTime: '0', sinceOpen: '0', sinceChange: '0' },
+        },
+      }));
+      return { status: 200, body: JSON.stringify({ marginSummary: summary, crossMarginSummary: summary, crossMaintenanceMarginUsed: '0.0', withdrawable: value, assetPositions, time: Date.now() }) };
+    }
+    if (info.type === 'frontendOpenOrders') {
+      const orders = core.stops.map((stop) => ({ coin: stop.coin, side: stop.isBuy ? 'B' : 'A', sz: String(stop.size), oid: stop.oid, isTrigger: true, triggerPx: String(stop.triggerPx), reduceOnly: true, orderType: 'Stop Market', isPositionTpsl: false }));
+      return { status: 200, body: JSON.stringify(orders) };
     }
     if (info.type === 'userRole') {
       assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: die eigene Rolle');
@@ -870,6 +931,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         // Hyperliquid's own perps with ETH and BTC (the portfolio trader reads their funding; the ETF tab skips them)
         const [meta, contexts] = JSON.parse(fixture(name!)) as [{ universe: unknown[] }, unknown[]];
         meta.universe.push({ name: 'BTC', szDecimals: 5, maxLeverage: 40 }, { name: 'ETH', szDecimals: 4, maxLeverage: 25 });
+        core.perpAssets.set(meta.universe.length - 2, 'BTC').set(meta.universe.length - 1, 'ETH');
         contexts.push(
           { funding: '0.0000125', openInterest: '48000', markPx: '45000', oraclePx: '45000', prevDayPx: '45500', dayNtlVlm: '3000000000', premium: '0.0' },
           { funding: '0.0000412', openInterest: '700000', markPx: '3000', oraclePx: '3000', prevDayPx: '2990', dayNtlVlm: '1000000000', premium: '0.0' },
@@ -1069,6 +1131,13 @@ async function settled(check: () => Promise<boolean>): Promise<boolean> {
 /** Scrolls an element into view; the page draws cards anew now and then, so a replaced element is looked up again. */
 async function scrollTo(locator: { scrollIntoViewIfNeeded: (options?: { timeout?: number }) => Promise<void> }, what = 'Element im Bild'): Promise<void> {
   await until(what, () => locator.scrollIntoViewIfNeeded({ timeout: 5_000 }).then(() => true, () => false), 30);
+}
+
+/** The pool finder's "Aktualisieren": it may still read the chains (slow RPCs answer late), so first until it is free again. */
+async function refreshFinder(finder: import('playwright').Locator): Promise<void> {
+  const button = finder.getByRole('button', { name: 'Aktualisieren' });
+  await until('Pool-Finder fertig geladen', async () => button.isEnabled(), 180);
+  await button.click();
 }
 
 async function until(what: string, check: () => Promise<boolean>, seconds = 120): Promise<void> {
@@ -1825,7 +1894,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   // pools of the chain
   {
     const before = await yieldCalls();
-    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await refreshFinder(finder);
     await until('neu gelesen, mit der Chain', async () => (await yieldCalls()) === before + 1 && (await rows.count()) === ALL_POOLS, 30);
   }
   const callsAtStart = await yieldCalls();
@@ -1979,7 +2048,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await shot('13-pool-finder');
   await finder.getByLabel('Pools suchen').fill('cbbtc');
   await until('nur cbBTC/USDC', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('cbBTC/USDC'), 10);
-  await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+  await refreshFinder(finder);
   await until('neu gelesen', async () => (await yieldCalls()) === callsAtStart + 1, 10);
   await until('neue Werte', async () => (await rows.first().locator('.pool-apr strong').innerText()) === `${41 + callsAtStart} %`, 10);
   finderText = await finder.innerText();
@@ -2026,7 +2095,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   {
     await page.evaluate(() => localStorage.setItem('__uniPool', '1'));
     const before = await yieldCalls();
-    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await refreshFinder(finder);
     await until('mit dem Uniswap-Pool neu gelesen', async () => (await yieldCalls()) === before + 1, 10);
     const uni = rows.filter({ hasText: 'WETH/USDC' }).filter({ hasText: 'Uniswap' });
     await until('Uniswap-Pool im Finder', async () => (await uni.count()) === 1, 20);
@@ -2048,7 +2117,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     await until('erwartete APR', async () => /Erwartete APR bei ±\d/.test(await create.locator('.create-apr').innerText()), 10);
     await create.getByRole('button', { name: 'Abbrechen' }).click();
     await page.evaluate(() => localStorage.removeItem('__uniPool'));
-    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await refreshFinder(finder);
     await until('ohne den Uniswap-Pool', async () => (await yieldCalls()) === before + 2 && (await uni.count()) === 0, 20);
   }
   ok(`Pool-Finder: beim Start geladen, „APR je Range“ auch für einen Pool ohne Gauge (Uniswap V3: Gebühren auf die Liquidität am Preis) und als erwartete APR beim Anlegen, „Aktualisieren“ liest neu, Gruppen Alle/Krypto/Stables/Aktien/…, Auswahl „Hervorgehoben“, Favoriten, APR über 24 h/30 T, Suche, nur EVM-DEX-Pools, nur Pools, in die der Bot einzahlen kann (altes Aerodrome und Curve nicht), Sortierung nach TVL und APR auf/ab (auch über den Knopf „Hoch zuerst“/„Niedrig zuerst“), Gambles, Quellen; die seitlich geschobene Leiste und ein aufgeklappter Abschnitt bleiben beim Neuzeichnen, unter dem Finger wird nicht neu gezeichnet, eine Abfrage der Positionen baut die Seite nicht neu auf`);
@@ -3430,7 +3499,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await finder.waitFor();
     await page.evaluate(() => localStorage.setItem('__solanaPools', '1'));
     const before = await yieldCalls();
-    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await refreshFinder(finder);
     await until('mit den Solana-Pools neu gelesen', async () => (await yieldCalls()) === before + 1, 10);
     const rows = finder.locator('li.pool');
     const cellsOf = async (box: ReturnType<typeof page.locator>) =>
@@ -3465,7 +3534,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
 
     await finder.getByLabel('Pools suchen').fill('');
     await page.evaluate(() => localStorage.removeItem('__solanaPools'));
-    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await refreshFinder(finder);
     await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 2, 20);
   }
   ok('Pool-Finder auf Solana: „APR je Range“ für Orca (GLDx/USDC, Ticks wie Uniswap) und Meteora (SPYx/SOL, Bins, das Paar an der Adresse seines Presets), echte Konten von Mainnet');
@@ -4232,6 +4301,62 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     }
     cheapTips = false;
     ok(`Portfolio-Trader: im Testmodus angelegt (ETH, Base, Budget 300 $; 37 Coins zur Wahl, Hinweis bei SOL ohne BNB Chain), Rückblick mit sechs Zusatz-Werkzeugen und Zinsen über die Tageskerzen von Hyperliquid, Marktlage, Analyse mit Fibonacci, RSI, MACD, ADX, Funding; Papier-Kauf; Zinsen erst nach Zustimmung auf der Karte (Dialog nennt Vault und APR), Papier-Zinsen; Geld aus USDC auf Base vorgewählt, Warnung bei 20 $ auf 9 Coins; automatisch Kauf von WETH für ${formatUnits(spent, 6)} USDC („Ruhig“ bei starker Schwankung), den Rest in Steakhouse USDC geparkt (${formatUnits(parkedShares, 6)} eigene Anteile, Karte mit Eingezahlt, Wert, APR, Zinsen), „Im Wallet für den Bot“ und Zeile in der Wallet`);
+
+    // the portfolio trader on Hyperliquid's perps with leverage: on paper first, then automatic with the perps account
+    const beforePerps = (await savedBots()).length;
+    dialog = await newBot('Portfolio-Trader');
+    await dialog.getByLabel('Handelt auf', { exact: true }).selectOption('perps');
+    assert.ok(await dialog.locator('.portfolio-spot-fields').evaluate((element) => element.classList.contains('hidden')), 'ohne Chains und „Geld aus“');
+    for (const chip of await dialog.locator('.portfolio-coin-chips .chip').all()) {
+      const name = await chip.getAttribute('aria-label');
+      if (((await chip.getAttribute('aria-pressed')) === 'true') !== (name === 'ETH')) await chip.click();
+    }
+    await dialog.getByLabel('Hebel', { exact: true }).selectOption('2');
+    await dialog.getByLabel('Risiko', { exact: true }).selectOption('normal');
+    await until('Hinweis: Hebel nur mit „Ruhig“', async () => /nur mit dem Risiko „Ruhig“/.test(await dialog.locator('.portfolio-perps-hint').innerText().catch(() => '')), 5);
+    await dialog.getByLabel('Risiko', { exact: true }).selectOption('calm');
+    await dialog.locator('label.switch', { hasText: 'Short im Abwärtstrend' }).click();
+    await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('400');
+    await scrollTo(dialog.locator('.portfolio-perps-fields'));
+    await shot('38h-portfolio-perps-formular');
+    await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    const perpsBot = (await added(beforePerps + 1)) as SavedBot & { venue?: string; leverage?: number; shorts?: boolean; chains?: string[] };
+    assert.equal(perpsBot.venue, 'perps');
+    assert.equal(perpsBot.leverage, 2);
+    assert.equal(perpsBot.shorts, true);
+    assert.deepEqual(perpsBot.chains, []);
+    await until('Rückblick auf Hyperliquid', async () => (await history(perpsBot.id)).some((line) => /\|Rückblick über \d+ Tage .* auf Hyperliquid mit Hebel 2× und Shorts/.test(line)), 120);
+    await until('Papier-Position ETH', async () => (await history(perpsBot.id)).some((line) => /^Test\|ok\|Papier: ETH-Perp kaufen/.test(line)), 60);
+    const perpsCard = card(perpsBot.id);
+    await until('Karte: ETH long', async () => (await perpsCard.locator('li.portfolio-perp.long').count()) === 1, 30);
+    const perpsText = (await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    // labels are written in capitals by the style sheet: compared without case
+    for (const part of ['Hyperliquid Perps · Hebel 2× · Short im Abwärtstrend', 'In Positionen', 'Stop 1.800', 'Dieselben Coins ohne Hebel auf DEXen', 'je Order']) assert.ok(perpsText.toLowerCase().includes(part.toLowerCase()), `${part}: ${perpsText}`);
+    assert.match(perpsText, /In Positionen\s+4\d\d \$ \(1,0\d×\)/i, 'Positionen gleich nach dem Papier-Kauf');
+    await scrollTo(perpsCard.locator('.portfolio-perps'));
+    await shot('38i-portfolio-perps-papier');
+    // automatic: the perps account holds 600 USDC; the bot sets the leverage, buys at once, then places its stop
+    core.perp = 600;
+    await perpsCard.getByRole('button', { name: 'Bearbeiten' }).click();
+    dialog = page.locator('.dialog', { hasText: 'Portfolio-Trader bearbeiten' });
+    await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+    await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+    await until('Order auf Hyperliquid', async () => core.positions.has('ETH'), 120);
+    const leverageSet = core.actions.find((entry) => entry.type === 'updateLeverage');
+    assert.equal(leverageSet?.action.leverage, 2, 'Hebel 2× an der Börse');
+    assert.equal(leverageSet?.action.isCross, true, 'Cross-Marge');
+    assert.equal(leverageSet?.signer, bot.address, 'vom Wallet signiert');
+    const perpsPosition = core.positions.get('ETH')!;
+    assert.ok(perpsPosition.size > 0 && perpsPosition.size * 3000 <= 800 + 1, `Position ${perpsPosition.size * 3000} $ (höchstens 2 × 400 $)`);
+    await until('Stop an der Börse', async () => core.stops.some((stop) => stop.coin === 'ETH'), 120);
+    const perpsStop = core.stops.find((stop) => stop.coin === 'ETH')!;
+    assert.equal(perpsStop.isBuy, false);
+    assert.ok(Math.abs(perpsStop.size - perpsPosition.size) < 1e-4, 'Stop so groß wie die Position');
+    assert.ok(Math.abs(perpsStop.triggerPx - 1800) < 1, `Stop 40 % unter 3.000 $: ${perpsStop.triggerPx}`);
+    await until('Karte: Perps-Konto und Stop', async () => /Perps-Konto: [\d.,]+\s\$/.test((await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ')) && /Stop 1\.800/.test((await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ')), 60);
+    await scrollTo(perpsCard.locator('.portfolio-perps'));
+    await shot('38j-portfolio-perps');
+    ok(`Portfolio-Trader auf Hyperliquid Perps: Formular mit „Handelt auf“, Hebel 2×, Short im Abwärtstrend (Hebel nur mit „Ruhig“), Rückblick mit Hebel und Vergleich zu DEXen, Papier-Position ETH long; automatisch Hebel 2× (Cross) gesetzt, ETH-Perp für ${Math.round(perpsPosition.size * 3000)} $ gekauft, Stop an der Börse bei ${perpsStop.triggerPx} $, Karte mit Perps-Konto und Stop`);
   }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN
@@ -4244,7 +4369,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
-  assert.ok((await status.innerText()).includes('12 von 12 Bots an'), await status.innerText());
+  assert.ok((await status.innerText()).includes('13 von 13 Bots an'), await status.innerText());
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');

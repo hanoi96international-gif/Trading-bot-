@@ -1,9 +1,10 @@
 {
-  "versionCode": 77,
-  "versionName": "1.49.0-web",
-  "sw": "77-2b973b02d975",
+  "versionCode": 78,
+  "versionName": "1.50.0-web",
+  "sw": "78-cc4c4de16aa8",
   "notes": [
-    "APR je Range auch für Meteora, Orca und Raydium im Pool-Finder (Meteora mit der Zeile „Bins“: so viele Bins legt der Bot für die Breite an)",
-    "„Im Bot anlegen“ auf Solana nennt die erwartete APR der gewählten Range"
+    "Portfolio-Trader auf Hyperliquid Perps: Hebel bis 3× (über 1× nur mit „Ruhig“), Short im Abwärtstrend und ein Stop an der Börse je Position",
+    "Rückblick mit Hebel, Funding und Vergleich zu DEXen; Karte mit Positionen, Stop, Liquidation und Perps-Konto",
+    "Solana-Pools im Pool-Finder mit den Logos von Jupiter"
   ]
 }

@@ -575,6 +575,8 @@ export interface PortfolioReview {
   tools?: { tool: PortfolioTool; total: number; maxDrawdown: number; trades: number }[];
   /** The rule with interest on the money not in coins (percent a year, the vault's or assumed). */
   cash?: { apy: number; total: number; maxDrawdown: number };
+  /** Worked out on perpetuals (with leverage, shorts and funding): funding paid as a share of the start capital, a liquidation. */
+  perps?: { leverage: number; shorts: boolean; fundingPaid: number; liquidatedAt?: number; spot?: { total: number; maxDrawdown: number } };
 }
 
 interface ReviewCoin {
@@ -595,10 +597,15 @@ function runRule(
   risk: PortfolioRisk,
   costPerSide: number,
   tool?: PortfolioTool,
-  extra: { btc?: ReviewCoin; cashApy?: number } = {},
-): { curve: [number, number][]; maxDrawdown: number; trades: number; exposure: number } {
+  extra: { btc?: ReviewCoin; cashApy?: number; perps?: PerpsRun } = {},
+): { curve: [number, number][]; maxDrawdown: number; trades: number; exposure: number; liquidatedAt?: number; fundingPaid: number } {
   const cashDaily = (extra.cashApy ?? 0) / 100 / 365;
   const share = all ? 1 / all : 0;
+  const perps = extra.perps;
+  const leverage = perps ? Math.max(1, perps.leverage) : 1;
+  const maintenance = perps?.maintenance ?? PERPS_MAINTENANCE;
+  let liquidatedAt: number | undefined;
+  let fundingPaid = 0;
   const held = new Map<string, number>();
   let equity = 1;
   let peak = 1;
@@ -622,12 +629,15 @@ function runRule(
         for (const [coin, trend] of trends) if (!MARKET_FREE_COINS.includes(coin)) trend.factor = (trend.factor ?? 1) * 0.5;
       }
     }
-    for (const [coin, { weight: target }] of weigh(trends, all, risk)) {
-      let weight = target;
+    for (const [coin, { weight: target, slot }] of weigh(trends, all, risk)) {
+      const trend = trends.get(coin)!;
+      let weight = (perps?.shorts ? withShort(target, trend, slot, risk, perps.shortRule) : target) * leverage;
       const old = held.get(coin) ?? 0;
-      if (weight > 0 && old > 0 && Math.abs(weight - old) < REBALANCE_BAND * share) weight = old;
-      if (weight > 0) want.set(coin, weight);
+      // the band as live: a change smaller than a quarter of the equal share (times the leverage) waits
+      if (weight !== 0 && Math.sign(weight) === Math.sign(old) && Math.abs(weight - old) < REBALANCE_BAND * share * leverage) weight = old;
+      if (weight !== 0) want.set(coin, weight);
     }
+    if (liquidatedAt !== undefined) want.clear();
     let turnover = 0;
     for (const coin of new Set([...held.keys(), ...want.keys()])) {
       const change = Math.abs((want.get(coin) ?? 0) - (held.get(coin) ?? 0));
@@ -639,28 +649,105 @@ function runRule(
     for (const [coin, weight] of want) held.set(coin, weight);
     let ret = 0;
     let invested = 0;
+    // perpetuals: the worst of the day (each position at its low, a short at its high) against the exchange's margin
+    let worst = 0;
+    let gross = 0;
+    const stopped = new Set<string>();
     for (const entry of data) {
       const i = entry.index.get(t);
       if (i === undefined || i < 1) continue;
       const weight = held.get(entry.coin) ?? 0;
-      ret += weight * (entry.rows[i]![1] / entry.rows[i - 1]![1] - 1);
-      invested += weight;
+      if (!weight) continue;
+      const before = entry.rows[i - 1]![1];
+      let move = entry.rows[i]![1] / before - 1;
+      invested += Math.abs(weight);
+      if (perps) {
+        const row = entry.rows[i]!;
+        let extreme = (weight > 0 ? (row[3] ?? row[1]) : (row[2] ?? row[1])) / before - 1;
+        // the stop at the exchange (placed at the close before): out at its price, a little worse
+        const stop = perps.stop;
+        if (stop && Math.sign(weight) * extreme <= -stop) {
+          move = -Math.sign(weight) * (stop + PERPS_STOP_SLIPPAGE);
+          extreme = move;
+          stopped.add(entry.coin);
+        }
+        worst += weight * extreme;
+        gross += Math.abs(weight);
+        // funding of the day: longs pay a positive rate, shorts get it
+        const rate = perps.funding?.get(entry.coin)?.get(t) ?? 0;
+        ret -= weight * rate;
+        fundingPaid += weight * rate * equity;
+      }
+      ret += weight * move;
     }
-    // the money not in coins earns the vault's interest
-    equity *= 1 + ret + Math.max(0, 1 - invested) * cashDaily;
+    if (perps && liquidatedAt === undefined && 1 + worst <= maintenance * gross) {
+      // the account is liquidated: what is left is lost to the liquidation (cross margin)
+      liquidatedAt = t;
+      equity *= Math.max(0, maintenance * gross * 0.5);
+      held.clear();
+      peak = Math.max(peak, equity);
+      maxDrawdown = 1;
+      curve.push([t, equity]);
+      continue;
+    }
+    // the money not in coins earns the vault's interest (not with perpetuals: their margin earns nothing)
+    equity *= 1 + ret + (perps ? 0 : Math.max(0, 1 - invested) * cashDaily);
     exposureSum += invested;
     // the holdings drift with their prices until the band says otherwise (as in the wallet)
     for (const entry of data) {
       const i = entry.index.get(t);
       const weight = held.get(entry.coin);
       if (i === undefined || i < 1 || weight === undefined) continue;
-      held.set(entry.coin, (weight * (entry.rows[i]![1] / entry.rows[i - 1]![1])) / (1 + ret));
+      if (stopped.has(entry.coin)) held.delete(entry.coin);
+      else held.set(entry.coin, (weight * (entry.rows[i]![1] / entry.rows[i - 1]![1])) / (1 + ret));
     }
     peak = Math.max(peak, equity);
     maxDrawdown = Math.max(maxDrawdown, 1 - equity / peak);
     curve.push([t, equity]);
   }
-  return { curve, maxDrawdown, trades, exposure: timeline.length ? exposureSum / timeline.length : 0 };
+  return { curve, maxDrawdown, trades, exposure: timeline.length ? exposureSum / timeline.length : 0, liquidatedAt, fundingPaid };
+}
+
+/** Perpetuals instead of spot (Hyperliquid): the weights times the leverage, a short in a downtrend, funding paid or got. */
+export interface PerpsRun {
+  leverage: number;
+  shorts: boolean;
+  /** Which downtrend is shorted: below all averages (`below`), or the trend's balance (`net`: 3/3 long … 0/3 short). */
+  shortRule?: 'below' | 'net';
+  /** Funding per coin and day (the hourly rates of that UTC day added up; positive: longs pay). */
+  funding?: ReadonlyMap<string, ReadonlyMap<number, number>>;
+  /** Margin the exchange keeps (share of the positions' value): below it the account is liquidated. */
+  maintenance?: number;
+  /** A stop at the exchange this far from the close before (0.15 = 15 %); the position is out at its price. */
+  stop?: number;
+}
+
+/** A stop at the exchange fills a little worse than its price (a market order into a falling book). */
+export const PERPS_STOP_SLIPPAGE = 0.01;
+
+/** Hyperliquid's maintenance margin is half the initial margin at the coin's highest leverage (40×: 1,25 %, 10×: 5 %). */
+export const PERPS_MAINTENANCE = 0.03;
+
+/**
+ * A coin's weight on perpetuals (without the leverage): the spot rule's, and with `shorts` its slot short below all
+ * averages (signed: negative is short).
+ */
+export function signedWeight(signal: Pick<CoinSignal, 'weight' | 'up' | 'of' | 'vol' | 'slot'>, risk: PortfolioRisk, shorts: boolean, rule: PerpsRun['shortRule'] = PERPS_SHORT_RULE): number {
+  if (!shorts || signal.slot === undefined) return signal.weight;
+  return withShort(signal.weight, { up: signal.up, of: signal.of, vol: signal.vol }, signal.slot, risk, rule);
+}
+
+/**
+ * The short the bot takes (measured 19.12.2026 on Hyperliquid's candles and funding since 2021): the trend's balance
+ * (3/3 long, 2/3 a third long, 1/3 a third short, 0/3 short) did better than a short only below all averages.
+ */
+export const PERPS_SHORT_RULE: NonNullable<PerpsRun['shortRule']> = 'net';
+
+/** The weight of a coin with a short in a downtrend: long as the spot rule, short its slot below all averages. */
+function withShort(long: number, trend: Trend, slot: number, risk: PortfolioRisk, rule: PerpsRun['shortRule'] = PERPS_SHORT_RULE): number {
+  const full = weightOf(trend.of, trend.of, trend.vol, slot, risk) * (trend.factor ?? 1);
+  if (rule === 'net') return full * ((2 * trend.up) / trend.of - 1);
+  return trend.up === 0 ? -full : long;
 }
 
 /**
@@ -677,7 +764,7 @@ export function reviewPortfolio(
   startAt?: number,
   curvePoints = 120,
   tools: readonly PortfolioTool[] = [],
-  options: { btc?: DailyCloses; cashApy?: number } = {},
+  options: { btc?: DailyCloses; cashApy?: number; perps?: PerpsRun } = {},
 ): PortfolioReview | undefined {
   const data: ReviewCoin[] = coins
     .map((coin) => {
@@ -694,7 +781,7 @@ export function reviewPortfolio(
   const start = Math.max(firstReady, startAt ?? 0);
   const timeline = days.filter((t) => t > start);
   if (timeline.length < 30) return undefined;
-  const rule = runRule(data, timeline, coins.length, risk, costPerSide);
+  const rule = runRule(data, timeline, coins.length, risk, costPerSide, undefined, { perps: options.perps });
   // holding: equal dollars in each coin that has a price at the start, coins that start later join with equal money
   let holdValue = 1;
   let holdPeak = 1;
@@ -729,11 +816,11 @@ export function reviewPortfolio(
   const compared = tools
     .filter((tool) => tool !== 'market' || btc)
     .map((tool) => {
-      const run = runRule(data, timeline, coins.length, risk, costPerSide, tool, { btc });
+      const run = runRule(data, timeline, coins.length, risk, costPerSide, tool, { btc, perps: options.perps });
       return { tool, total: round(run.curve[run.curve.length - 1]![1] - 1), maxDrawdown: round(run.maxDrawdown), trades: run.trades };
     });
   const cashApy = options.cashApy;
-  const cashRun = cashApy !== undefined && cashApy > 0 ? runRule(data, timeline, coins.length, risk, costPerSide, undefined, { cashApy }) : undefined;
+  const cashRun = !options.perps && cashApy !== undefined && cashApy > 0 ? runRule(data, timeline, coins.length, risk, costPerSide, undefined, { cashApy }) : undefined;
   return {
     from: timeline[0]!,
     to: timeline[timeline.length - 1]!,
@@ -748,6 +835,9 @@ export function reviewPortfolio(
     coins: data.length,
     curve: thin,
     ...(compared.length ? { tools: compared } : {}),
+    ...(options.perps
+      ? { perps: { leverage: options.perps.leverage, shorts: options.perps.shorts, fundingPaid: round(rule.fundingPaid), ...(rule.liquidatedAt !== undefined ? { liquidatedAt: rule.liquidatedAt } : {}) } }
+      : {}),
     ...(cashRun ? { cash: { apy: cashApy!, total: round(cashRun.curve[cashRun.curve.length - 1]![1] - 1), maxDrawdown: round(cashRun.maxDrawdown) } } : {}),
   };
 }

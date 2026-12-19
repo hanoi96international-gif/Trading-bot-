@@ -157,6 +157,11 @@ export class SolanaTokens {
 
   constructor(private readonly requester: Requester | undefined) {}
 
+  /** What is already known of a mint (no request): for logos while a list is drawn. */
+  known(mint: string): SolanaTokenInfo | undefined {
+    return this.cache.get(mint)?.info ?? undefined;
+  }
+
   get available(): boolean {
     return this.requester !== undefined;
   }
