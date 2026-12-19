@@ -2551,7 +2551,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   // Fables (1.34.0): Uniswap V4 pools with its hook on the Robinhood Chain, FABLES when staked
   await page.locator('.dex-picker').getByRole('button', { name: 'Fables', exact: true }).click();
   await until('Fables', async () => (await text()).includes('www.fables.fi'), 10);
-  for (const part of ['FABLES-Rewards beim Staken', 'Keine NFTs (Anteile)', 'Robinhood Chain', 'Fee Credits', 'Pools mit ETH verwaltet der Bot noch nicht']) {
+  for (const part of ['FABLES-Rewards beim Staken', 'Keine NFTs (Anteile)', 'Robinhood Chain', 'Fee Credits', 'Pools mit ETH (z. B. ETH/USDG) gehen ab 1.41.0']) {
     assert.ok((await text()).includes(part), `Fables-Karte nennt „${part}“`);
   }
   await shot('23d-dexe-fables');

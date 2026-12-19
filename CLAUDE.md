@@ -29,60 +29,104 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 vormittags, released ist 1.40.0)
+## Stand und offene Punkte (19.12.2026 mittags, released ist 1.41.0)
 
-### Übergabe (19.12.2026, 09:55 UTC): hier anfangen
+### Übergabe (19.12.2026, 11:00 UTC): hier anfangen
 
-**Letzter Auftrag:** „Erstmal alles sichern und Übergabe und offene Punkte updaten“. Erledigt: Nichts ist in Arbeit,
-alles ist committet und gepusht; `main` und `claude/sleepy-davinci-sfkgpw` stehen auf dem Release 1.40.0 (danach nur
-diese Übergabe). Es gilt weiter der Auftrag aus 1.38.0 „Alles umsetzen der Reihe nach was offen ist“: je Farm eine
-Prüfung an der Chain (Adressen, Selektoren gegen den Bytecode, Zahlen mit Quelle und Datum), Einbau, Fork-Test,
-Pool-Finder, eigenes Release. Mit dem nächsten „Weiter“ kommt Punkt 1.
+**Letzter Auftrag** (mit Keystore): „Weiter Mit Übergabe / Alles der Reihe nach abarbeiten“, also die Liste unten
+eins nach dem anderen, je Punkt Prüfung an der Chain (Adressen, Selektoren gegen den Bytecode, Zahlen mit Quelle und
+Datum), Einbau, Fork-Test, eigenes Release. Erledigt in dieser Session (Branch `claude/tender-franklin-0um5ex`):
+Hydrex, Alien Base und Arrowfarm geprüft und begründet weggelassen (`notes/farming-analyse.md`, Skripte
+`notes/farming-skripte/hydrex|alienbase|arrowfarm/`), dann **1.41.0** (Fables-Pools mit nativem ETH, Abschnitt unten).
 
-**Offen für die nächste Session, der Reihe nach:**
-1. **Hydrex** (Base 8453, bei DefiLlama nicht gefunden). Bekannt aus `notes/farming-skripte/t1.js`/`t2.js` (noch nicht
-   ausgewertet, Abschnitt in `notes/farming-analyse.md` fehlt): Position-Manager `0xC63E9672f8e93234C73cE954a1d1292e4103Ab86`
-   (Algebra, `poolDeployer()`/`farmingCenter()` abfragen), Voter `0xc69E3eF39E3fFBcE2A1c570f8d3ADF76909ef17b`,
-   Farming-Center `0xB781A7afCf46dEC1Fa16a722eFD25433D1B9F261` (`eternalFarming()`, `numOfIncentives()`). Zu klären:
-   bekommen NFT-Positionen Rewards (Algebra-Farm wie Blackhole/KittenSwap oder Gauge wie Hybra), welcher Token, wie
-   viel am Tag, Router/Quoter, Seite des DEX. Base-RPC ist in der Umgebung erlaubt; die Seite von Hydrex (und deren
-   Hosts) nicht, bei Bedarf über `update_environment` vorschlagen. Lohnt es sich nicht oder geht es nicht, begründet
-   weglassen und in `notes/farming-analyse.md` festhalten.
-2. **Alien Base** (Base, DefiLlama `alien-base-v3`, 8 Pools, 0,34 Mio. $ TVL, gut 60 Tsd. $ ALB im Jahr) und
-   **Arrowfarm** (Robinhood Chain, Farm für LP-Token anderer DEXe, Reward `0x416D…7148`): nur einbauen, wenn eigene
-   NFT-Positionen Rewards bekommen (erster Hinweis: wohl nur ALM-/LP-Token). Sonst begründet weglassen.
-3. **Lücken** (aus 1.38.0): Fables-Pools mit nativem ETH; Uniswap V4 ETH/WETH-Pools und Permit2-Signaturen statt
-   Freigabe-Transaktionen; HyperCore-Token außer HYPE (und Perps-Konto); Fables-Positionssuche in der Web-App (Idee unter
-   1.35.0); Meteora (Solana, DLMM); xStocks auf Solana mit „Scaled UI Amount“; Rebalance-Fork-Test auf X Layer und Ink
-   („Position anlegen“ dort lief in 1.23.0 grün); graue Token-Logos (AAA1, ohne Foto ungeklärt).
-4. **Zeitplan des Fables-Spiegels mit dem Nutzer besprechen** (in dieser Session angesprochen, noch keine Antwort): bis
-   09:54 UTC nur drei Läufe (00:01 von Hand, 02:32 und 08:30 Zeitplan), erwartet wären gut 40. Die Web-App zeigt FABLES
-   dann als „mindestens … Stand hh:mm“. Möglichkeiten: so lassen, oder ein externer Zeitgeber startet den Workflow über
-   `workflow_dispatch` (braucht einen GitHub-Schlüssel mit Actions-Rechten, den nur der Nutzer anlegt und dort
-   speichert, nie im Repo). Keine Schleifen im Job (die Actions-Regeln verbieten den Missbrauch als Server).
+**Offen, der Reihe nach** (die Lücken aus 1.38.0):
+1. **Uniswap V4: Permit2-Signaturen statt Freigabe-Transaktionen** (als Nächstes, noch kein Code). Plan: Die
+   ERC-20-Freigabe an Permit2 bleibt eine Transaktion (nur der Betrag), die Freigabe von Permit2 an Position-Manager
+   bzw. UniversalRouter wird eine Signatur (EIP-712 `PermitSingle`/`PermitBatch`, Domain `Permit2`, Chain-Id,
+   Vertrag `PERMIT2`; Nonce aus `allowance(owner, token, spender)`), die in derselben Transaktion mitgeht:
+   Position-Manager `multicall([permitBatch(owner, batch, sig), modifyLiquidities(…)])` (v4-periphery
+   `Permit2Forwarder`, Fehler des Permits werden dort abgefangen), UniversalRouter Befehl `PERMIT2_PERMIT` (0x0a,
+   Eingabe `abi.encode(PermitSingle, bytes)`) vor dem Tausch. Stellen: `ensureSpender` und `depositV4`/`stepSwap`/
+   Reward-Tausch im Rebalancer, `approveV4`/`mintV4`/`swapInPool`/`create` im Trader, Gas-Schätzung von `planCreate`.
+   Test: `npm run e2e:uniswap-v4` (echte Artefakte) und `e2e:uniswap-v4-fork`. **ETH/WETH-Pools begründet
+   weggelassen:** DefiLlama führt am 19.12.2026 genau einen (Ethereum, 64 Tsd. $ TVL, 0,15 % APY).
+2. **HyperCore-Token außer HYPE** (Systemadresse `0x20…<Index>`, USDC mit eigenem Weg) und das Perps-Konto (USDC).
+3. **Fables-Positionssuche in der Web-App** (Idee unter 1.35.0, Punkt 2 von „Nach dem Release offen“).
+4. **Meteora** (Solana, DLMM, Bins).
+5. **xStocks auf Solana mit „Scaled UI Amount“** (Token-2022, Multiplikator ≈ 1).
+6. **Rebalance-Fork-Test auf X Layer und Ink** („Position anlegen“ dort lief in 1.23.0 grün).
+7. **Graue Token-Logos** (AAA1, ohne Foto ungeklärt).
+8. **Zeitplan des Fables-Spiegels mit dem Nutzer besprechen:** bis 10:50 UTC weiter nur drei Läufe (00:01 von Hand,
+   02:32 und 08:30 Zeitplan), erwartet wären gut 40. Die Web-App zeigt FABLES dann als „mindestens … Stand hh:mm“.
+   Möglichkeiten: so lassen, oder ein externer Zeitgeber startet den Workflow über `workflow_dispatch` (braucht einen
+   GitHub-Schlüssel mit Actions-Rechten, den nur der Nutzer anlegt und dort speichert, nie im Repo). Keine Schleifen im
+   Job (die Actions-Regeln verbieten den Missbrauch als Server).
 
 **Fristen (nur der Nutzer):** Relay drosselt `/quote/v2` ab 9.1.2027 und schaltet es am 23.2.2027 ab: vorher bei
 relay.link einen Schlüssel beantragen und unter Optionen → „Bridge (Relay)“ eintragen (sonst geht die Bridge nicht
 mehr). Play Protect: Konto in der Android Developer Console, Paketname `de.aerobot.rebalancer` und Zertifikat
 registrieren (siehe „Play-Protect-Warnung beim Installieren“ in der README).
 
-**Am Gerät prüfen (nur der Nutzer):** die Liste unter „Als Nächstes (Reihenfolge)“ (AAA00000000 für 1.40.0 und
+**Am Gerät prüfen (nur der Nutzer):** die Liste unter „Als Nächstes (Reihenfolge)“ (AAA000000000 für 1.41.0 und
 abwärts). Keins der Releases ab 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
-**Umgebung dieser Session:** persönliche Umgebung „Trading-bot-“ (`env_017UvjgaNP1eUXaP1VAJ9LDp`) mit Setup-Skript
+**Umgebung dieser Session:** persönliche Umgebung „Trading-bot-“ (`env_01HpbdDU33BWccBuRtRC5nJt`) mit Setup-Skript
 (Werkzeuge unter `/opt/conan-tools`: Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, `maven-mirror.gradle`,
 `xlint.gradle`; danach `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); beim Start waren die Werkzeuge da.
-In dieser Session ergänzt: supernova.xyz, www.supernova.xyz, app.supernova.xyz, app.alandale.xyz, alandale.xyz,
-www.alandale.xyz, docs.alandale.xyz. **Keystore** kam als Upload dieser Session (`android/keystore.properties`, gitignored,
-zeigt dorthin); in einer neuen Session ist er weg, für ein Release braucht es ihn wieder vom Nutzer (Zertifikat vor dem
-Release prüfen, SHA-256 unten).
+Keine Hosts ergänzt (Base- und Robinhood-RPC, raw.githubusercontent.com reichten; codeload.github.com ist gesperrt,
+einzelne Dateien über raw.githubusercontent.com). **Keystore** kam als Upload dieser Session (`android/keystore.properties`,
+gitignored, zeigt ins Scratchpad); in einer neuen Session ist er weg, für ein Release braucht es ihn wieder vom Nutzer
+(Zertifikat vor dem Release prüfen, SHA-256 unten).
 
-**Ablauf eines Releases (wie 1.39.0/1.40.0):** `npm test`, `npx tsc --noEmit -p .`, Fork-Tests des neuen DEX, `npm run
-build:web`, `npm run test:app`, `npm run test:web`, `versionCode`/`versionName` in `android/app/build.gradle`, erneut
-`npm run build:web` (die Web-App trägt den versionCode), `gradle … -I /opt/conan-tools/maven-mirror.gradle -I
-/opt/conan-tools/xlint.gradle assembleRelease lintRelease --rerun-tasks`, `node scripts/release.mjs "…"`, `apksigner
-verify --print-certs`, CLAUDE.md, Commit, Push des Branches, `git fetch origin main && git merge-base --is-ancestor
-origin/main HEAD`, `git push origin <branch>:main`, `release/version.json` auf main prüfen.
+**Ablauf eines Releases (wie 1.39.0 bis 1.41.0):** `npm test`, `npx tsc --noEmit -p .`, Fork-Tests des neuen DEX, `npm run
+build:web`, `npm run test:app`, `npm run test:web`, `versionCode`/`versionName` in `android/app/build.gradle` (dort mit
+einfachen Anführungszeichen: `versionName '1.41.0'`), erneut `npm run build:web` (die Web-App trägt den versionCode),
+`gradle … -I /opt/conan-tools/maven-mirror.gradle -I /opt/conan-tools/xlint.gradle assembleRelease lintRelease
+--rerun-tasks` (Lint: `grep -c "<issue " …/lint-results-release.xml` muss 0 sein), `node scripts/release.mjs "…"`,
+`apksigner verify --print-certs`, CLAUDE.md, Commit, Push des Branches, `git fetch origin main && git merge-base
+--is-ancestor origin/main HEAD`, `git push origin <branch>:main`, `release/version.json` auf main prüfen.
+
+### 1.41.0 (released 19.12.2026 mittags, Branch `claude/tender-franklin-0um5ex`, versionCode 69): Fables mit nativem ETH
+
+Auftrag (mit Keystore): „Weiter Mit Übergabe / Alles der Reihe nach abarbeiten“. Zuerst die Farmen der Liste:
+- **Hydrex** (Base): Algebra Integral (Position-Manager `0xC63E…Ab86`, Farming-Center `0xB781…F261`, Eternal Farming
+  `0xdFEB…38D3` mit `numOfIncentives` 0). Der Voter `0xc69E…f17b` führt 440 Pools; oHYDX `0xA113…cB78` (Option, 30 %
+  Rabatt gegen USDC) geht nur an ICHI-Vaults und andere ERC-20-Token, die Gauges der 252 Algebra-Pools haben Rate 0.
+  250 davon geben alle Gebühren an die Voter (`communityFee` 1000). **Weggelassen.**
+- **Alien Base** (Base): Verteiler `0xe98a…7fc4` mit 13 Farmen, alles Bunni-LP-Token (ERC-20). **Weggelassen.**
+- **Arrowfarm** (Robinhood Chain): ArrowChef `0x0591…eC55` mit 37 Pools (36 CLM-Vault-Anteile von Arrowfarm, dazu
+  „Arrow Steakhouse USDG“). **Weggelassen.**
+- Einzelheiten und Zahlen: `notes/farming-analyse.md` (eigene Abschnitte), Skripte `notes/farming-skripte/…/*.cjs`
+  (`.cjs`, weil `package.json` `"type": "module"` hat).
+
+Dann die erste Lücke, **Fables-Pools mit nativem ETH** (13 der 88 Pools der Registry, darunter ETH/USDG, der größte
+Fables-Pool mit gut 0,5 Mio. $). Befund am Quelltext (github FablesFi/fables, `FablesLedgerV2.sol`,
+`FablesNativeETHV2.sol`, über raw.githubusercontent.com): `deposit` ist payable, verlangt `msg.value >= amount0Max` und
+gibt das Übrige an den Aufrufer zurück; `withdraw`/`claimFees` zahlen ETH an `to`; `Withdrawn` nennt keine Beträge,
+`FeesClaimed` schon. An der Chain: WETH der Robinhood Chain ist aeWETH (Transfer-Events bei deposit/withdraw), die
+Gebühr einer Transaktion ist `receipt.fee`, der RPC liefert Guthaben älterer Blöcke.
+- **Rebalancer:** Token0 ist WETH (`bookToken`). Neue TxKinds `wrap`/`unwrap`, `RebalanceState.wrapNative` (ETH der
+  Operation, noch nicht umgewandelt) und `unwrapped` (für eine Einzahlung umgewandelt). Abziehen/Gebühren bringen ETH
+  (gebucht im Budget), die Einzahlung zahlt es als `value` (`depositFables`, `unwrapFor` wandelt nur das Fehlende
+  um), der Rest des Hooks wird zurückgewandelt. Umgewandelt wird vor jedem Schritt außer collect, swapReward, mint,
+  increase (`KEEP_NATIVE_STEPS`, `keepsNative`), der Tausch eines Rebalance/Compounds nur, wenn er WETH verkauft
+  (`stepSwap`); so geht ein Compound der Gebühren in ETH ohne Umweg in die Einzahlung. Beträge: `nativeFlow`
+  (Abziehen/Einzahlen über `nativeBalanceChange` in `src/chain.ts`: Guthaben am Block minus am Block davor plus
+  Gebühr, nur wenn die Wallet im Block genau diese Transaktion hat; sonst geschätzt mit Warnung; Gebühren aus
+  `FeesClaimed`). `finish` geht mit offenem ETH über den Schritt stake (ohne `stakeAfter` beendet er dort nur).
+- **Trader** („Position anlegen“): `locateFables` bucht ETH als WETH, `mintFables` wandelt token0 um, zahlt mit
+  `value`, wandelt den Rest zurück (genau nach `nativeBalanceChange`); Gas-Schätzung mit `GAS.unwrap + GAS.wrap`.
+  Engine-Suche und Pool-Finder lassen ETH-Pools zu, Texte (DEX-Karte, Startzeile des Bots, README) angepasst.
+- **Tests (alle grün):** `npm test` 450 (neu `nativeBalanceChange` in `test/chain.test.ts`, Pool-Finder in
+  `test/fables.test.ts`), `tsc`, **`npm run e2e:fables-fork`** ganz grün mit neuem Teil (4) (allein mit
+  `FABLES_TEIL=eth`): ETH/USDG (alter Hook) aus USDG angelegt, Compound der Gebühren in ETH, Rebalance mit Staken,
+  Verringern 50 % und Erhöhen 100 USDG über die Aufträge der App; ETH/PONS (neuer Hook `0x594e…a080`) aus 0,05 ETH
+  angelegt und rebalanced; nach jedem Teil änderte sich das ETH der Wallet genau um das Gas ihrer Transaktionen,
+  WETH und der andere Token um den gebuchten Rest. Stolperstein des Tests: `anvil_setBalance` auf den PoolManager
+  (für Gas beim Impersonieren) überschrieb das ETH der Pools; jetzt wird nur aufgestockt. `npm run test:app` ganz
+  grün 176 ✔ („23172 in 1606 Multicall3-Anfragen, 647 einzeln“), `npm run test:web` 14 ✔,
+  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert,
+  Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.40.0 (released 19.12.2026 vormittags, Branch `claude/sleepy-davinci-sfkgpw`, versionCode 68): Alandale
 
@@ -1118,8 +1162,13 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026, 09:55 UTC)“ ganz oben: Hydrex, dann Alien
-   Base/Arrowfarm und die Lücken; Zeitplan des Fables-Spiegels mit dem Nutzer besprechen.
+AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026, 11:00 UTC)“ ganz oben: die Lücken der Reihe nach
+   (zuerst Permit2-Signaturen bei Uniswap V4); Zeitplan des Fables-Spiegels mit dem Nutzer besprechen.
+
+AAA000000000. **Nach 1.41.0 (nur der Nutzer):** Pool-Finder, Chain „Robinhood Chain“, Protokoll Fables: Pools mit ETH
+   (z. B. ETH/USDG) haben „Im Bot anlegen“; eine kleine Position aus USDG oder WETH anlegen (die App wandelt WETH für
+   die Einzahlung um und den Rest zurück), Rebalance/Compound beobachten (Protokoll „… in ETH umwandeln (für die
+   Einzahlung)“, „… aus ETH zurück in WETH umgewandelt“). Das ETH für Gas bleibt unberührt.
 
 AAA00000000. **Nach 1.40.0 (nur der Nutzer):** Reiter DEXe → Alandale; Pool-Finder, Chain „Robinhood Chain“, Protokoll
    Alandale; in der Android-App eine kleine Position (z. B. WETH/USDG) anlegen, auf der Karte die LUTE der Wallet
@@ -1723,7 +1772,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.40.0** (versionCode 68: Alandale auf der Robinhood Chain im Bot, im Trader und im Pool-Finder, LUTE für die ganze Wallet vom Server von Alandale); davor **1.39.0** (versionCode 67: Supernova auf Ethereum mit NOVA in der Farm, Rewards auch über KyberSwap/Velora getauscht, USDT-Freigaben auf Ethereum); davor **1.38.0** (versionCode 66: Hybra auf HyperEVM mit Staken im Gauge, HYBR als rHYBR zu 80 % eingelöst, im Bot, im Trader und im Pool-Finder, Suche gestakter Positionen der Wallet); davor **1.37.0** (versionCode 65: KittenSwap auf HyperEVM mit KITTEN-Farm im Bot, im Trader und im Pool-Finder, Gebühren-APR auf HyperEVM ohne falschen Rückblick); davor **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.41.0** (versionCode 69: Fables-Pools mit nativem ETH im Bot, beim Anlegen, in der Suche und im Pool-Finder, gebucht als WETH; Hydrex, Alien Base und Arrowfarm begründet weggelassen); davor **1.40.0** (versionCode 68: Alandale auf der Robinhood Chain im Bot, im Trader und im Pool-Finder, LUTE für die ganze Wallet vom Server von Alandale); davor **1.39.0** (versionCode 67: Supernova auf Ethereum mit NOVA in der Farm, Rewards auch über KyberSwap/Velora getauscht, USDT-Freigaben auf Ethereum); davor **1.38.0** (versionCode 66: Hybra auf HyperEVM mit Staken im Gauge, HYBR als rHYBR zu 80 % eingelöst, im Bot, im Trader und im Pool-Finder, Suche gestakter Positionen der Wallet); davor **1.37.0** (versionCode 65: KittenSwap auf HyperEVM mit KITTEN-Farm im Bot, im Trader und im Pool-Finder, Gebühren-APR auf HyperEVM ohne falschen Rückblick); davor **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -1757,7 +1806,7 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
 f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0, 1.30.0 und der WIP-Commit 673b18d) ist
-ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0), `claude/funny-cerf-k015h3` (1.33.0, 1.34.0, WIP von 1.35.0), `claude/wizardly-maxwell-lyk1it` (Fables, in 1.34.0) und `claude/ecstatic-clarke-tgemht` (1.35.0 bis 1.38.0), `claude/sleepy-davinci-sfkgpw` (1.39.0, 1.40.0).
+ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0), `claude/funny-cerf-k015h3` (1.33.0, 1.34.0, WIP von 1.35.0), `claude/wizardly-maxwell-lyk1it` (Fables, in 1.34.0) und `claude/ecstatic-clarke-tgemht` (1.35.0 bis 1.38.0), `claude/sleepy-davinci-sfkgpw` (1.39.0, 1.40.0), `claude/tender-franklin-0um5ex` (1.41.0).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

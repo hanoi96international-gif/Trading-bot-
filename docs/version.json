@@ -1,10 +1,9 @@
 {
-  "versionCode": 68,
-  "versionName": "1.40.0-web",
-  "sw": "68-c49746b438a1",
+  "versionCode": 69,
+  "versionName": "1.41.0-web",
+  "sw": "69-84fbe2db1370",
   "notes": [
-    "Alandale auf der Robinhood Chain: Rebalance, Compound, Erhöhen, Verringern, Abholen und Position anlegen, LUTE für die ganze Wallet vom Server von Alandale abgeholt und mit eingezahlt",
-    "Pool-Finder und Reiter DEXe mit Alandale (APR laut DefiLlama), Browser mit Wallet für app.alandale.xyz",
-    "Web-App: Alandales Server erlaubt keine Abfragen aus dem Browser, die LUTE bleiben dort auf app.alandale.xyz abholbar"
+    "Fables: Pools mit nativem ETH (z. B. ETH/USDG, der größte Fables-Pool) im Bot, beim Anlegen, in der Suche und im Pool-Finder; der Bot rechnet mit WETH und wandelt genau die Beträge des Pools um",
+    "Hydrex, Alien Base und Arrowfarm geprüft: eigene Positionen bekommen dort keine Rewards (nur LP-Token von Vaults), deshalb nicht eingebaut"
   ]
 }
