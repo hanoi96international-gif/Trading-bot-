@@ -1,10 +1,10 @@
 {
-  "versionCode": 75,
-  "versionName": "1.47.0-web",
-  "sw": "75-2d4bfba02b29",
+  "versionCode": 76,
+  "versionName": "1.48.0-web",
+  "sw": "76-58add6737ede",
   "notes": [
-    "Solana: Mengen der xStocks (Token-2022 mit „Scaled UI Amount“) mit ihrem Faktor angezeigt und bewertet, wie bei Phantom und Jupiter",
-    "Solana-Positionen mit xStocks: Preis, Range, Mengen und Dollarwerte mit dem Faktor gerechnet",
-    "Tausch auf Solana: angezeigte Beträge von xStocks mit dem Faktor"
+    "Meteora (Solana, DLMM): Positionen anzeigen, anlegen, rebalancen, Compound, Erhöhen, Verringern, Auflösen",
+    "Meteora-Pools im Pool-Finder (Chain Solana) und als Kachel im Reiter DEXe",
+    "Vorhandene Meteora-Positionen über die Adresse der Position hinzufügen"
   ]
 }

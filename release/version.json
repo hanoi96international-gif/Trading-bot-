@@ -1,13 +1,13 @@
 {
-  "versionCode": 75,
-  "versionName": "1.47.0",
-  "apk": "aero-bot-1.47.0.apk",
-  "size": 2798523,
-  "sha256": "59c9e377b264361a92013d089a8e9c7902edf217ae42812c56679773f7f9d449",
+  "versionCode": 76,
+  "versionName": "1.48.0",
+  "apk": "aero-bot-1.48.0.apk",
+  "size": 2808443,
+  "sha256": "7c86cc6747924cf886ba95f02ac19f398de9eb60a03dee802e57b1029d347169",
   "minSdk": 26,
   "notes": [
-    "Solana: Mengen der xStocks (Token-2022 mit „Scaled UI Amount“) mit ihrem Faktor angezeigt und bewertet, wie bei Phantom und Jupiter",
-    "Solana-Positionen mit xStocks: Preis, Range, Mengen und Dollarwerte mit dem Faktor gerechnet",
-    "Tausch auf Solana: angezeigte Beträge von xStocks mit dem Faktor"
+    "Meteora (Solana, DLMM): Positionen anzeigen, anlegen, rebalancen, Compound, Erhöhen, Verringern, Auflösen",
+    "Meteora-Pools im Pool-Finder (Chain Solana) und als Kachel im Reiter DEXe",
+    "Vorhandene Meteora-Positionen über die Adresse der Position hinzufügen"
   ]
 }
