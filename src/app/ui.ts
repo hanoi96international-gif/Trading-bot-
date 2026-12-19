@@ -1069,7 +1069,7 @@ export class AppUi {
           ),
           this.swapModes(),
           ...(this.swapMode === 'bridge'
-            ? [this.hyperCore.bridgeCard(), ...this.bridgeView.page()]
+            ? [this.hyperCore.bridgeCard(), this.hyperCore.perpsCard(), ...this.bridgeView.page()]
             : this.swapMode === 'solana'
               ? [this.solanaView.swapCard()]
               : this.swapMode === 'hypercore'

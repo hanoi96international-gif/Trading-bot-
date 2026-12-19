@@ -1,14 +1,34 @@
-// HyperCore in the app: the wallet's spot account on Hyperliquid's own chain (balances in the wallet card), HYPE
-// between HyperEVM and HyperCore (tab Swap → Bridge), swapping on HyperCore's spot market (tab Swap → HyperCore) and
-// the switch between HyperEVM's small and big blocks. What is sent is shown in full and confirmed (fingerprint or
+// HyperCore in the app: the wallet's spot and perps accounts on Hyperliquid's own chain (balances in the wallet card),
+// HYPE, USDC and the other tokens linked to an ERC-20 between HyperEVM and HyperCore (tab Swap → Bridge), USDC between
+// spot and perps, swapping on HyperCore's spot market (tab Swap → HyperCore) and the switch between HyperEVM's small
+// and big blocks. What is sent is shown in full and confirmed (fingerprint or
 // PIN with the app lock) before it is signed; the signatures are made in the app (src/hypercore.ts).
-import { formatUnits, parseUnits } from 'ethers';
+import { Contract, formatUnits, parseUnits } from 'ethers';
+import { ERC20_ABI } from '../abis.ts';
 import { forgetBigBlocks } from '../chain.ts';
 import { HYPERCORE_ID } from '../chains.ts';
 import type { HttpResponse } from '../http.ts';
 import {
+  type BridgeToken,
   type CoreBalance,
   type CoreMarket,
+  CORE_DEPOSIT_WALLET,
+  EVM_TRANSFER_FEE_HYPE,
+  HYPE_BRIDGE,
+  type PerpAccount,
+  USDC_CORE_INDEX,
+  USD_CLASS_TRANSFER_FIELDS,
+  bridgeToken,
+  coreAmountOf,
+  coreAmountToEvm,
+  crossingWei,
+  floorTo,
+  parsePerpAccount,
+  systemAddress,
+  toCoreTransferData,
+  usdClassTransferAction,
+  usdcDepositData,
+  wireNumber,
   type CoreSwapPlan,
   CoreSwapError,
   HYPEREVM_ID,
@@ -21,7 +41,6 @@ import {
   exchangeBody,
   exchangeRequest,
   findPair,
-  hypeCoreAmount,
   infoRequest,
   orderAction,
   parseBook,
@@ -41,7 +60,7 @@ import type { ApiRequest } from './device.ts';
 import { type Child, h, money } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { tokenAvatar } from './logos.ts';
-import { sendAndWait } from './tx.ts';
+import { approveCalls, sendAndWait } from './tx.ts';
 import type { WalletHistory } from './wallet-history.ts';
 import { type WalletHome, formatAmount } from './wallet-home.ts';
 
@@ -57,6 +76,8 @@ const GAS_RESERVE = parseUnits('0.02', 18);
 /** How long the app waits to see a transfer arrive on the other side. */
 const ARRIVAL_WAIT_MS = 90_000;
 const SLIPPAGES = [0.5, 1, 2, 3];
+/** Linked tokens the bridge card always offers (USDT0, UBTC, UETH, USOL, XAUT0: the most traded on 19.12.2026). */
+const COMMON_BRIDGE_TOKENS = [268, 197, 221, 254, 297];
 
 type Request = (call: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
 
@@ -138,7 +159,15 @@ export class HyperCoreView {
   /** The wallet's HyperEVM transactions go to the big blocks; undefined: not known. */
   private bigBlocks?: boolean;
   private lastNonce = 0;
-  private readonly bridgeForm = { toCore: true, amount: '' };
+  private readonly bridgeForm = { token: HYPE_BRIDGE.index as number, toCore: true, amount: '' };
+  /** HyperEVM balances of the linked tokens the bridge card offers (HYPE: evmHype). */
+  private readonly evmBalances = new Map<number, bigint>();
+  private evmBalancesRead = false;
+  /** The bridge card was shown: the market (tokens, links to HyperEVM) is needed even without a balance on HyperCore. */
+  private wantMarket = false;
+  private perp?: PerpAccount;
+  private readonly perpForm = { toPerp: true, amount: '' };
+  private perpMessage = '';
   private readonly swapForm: { pay: number; receive: number; amount: string; slippage: number } = { pay: HYPE_CORE.index, receive: 0, amount: '', slippage: 1 };
   private plan?: { plan: CoreSwapPlan; payAmount: number; at: number };
   private quoting = false;
@@ -219,12 +248,26 @@ export class HyperCoreView {
       this.balances = undefined;
       this.evmHype = undefined;
       this.bigBlocks = undefined;
+      this.perp = undefined;
+      this.evmBalances.clear();
+      this.evmBalancesRead = false;
     }
     this.address = address;
     try {
-      const balances = parseSpotBalances(await this.info({ type: 'spotClearinghouseState', user: address }));
-      if (balances.some((balance) => Number(balance.total) > 0)) await this.loadMarket();
+      const [spot, perps] = await Promise.all([
+        this.info({ type: 'spotClearinghouseState', user: address }),
+        this.info({ type: 'clearinghouseState', user: address }).catch(() => undefined),
+      ]);
+      const balances = parseSpotBalances(spot);
+      if (this.wantMarket || balances.some((balance) => Number(balance.total) > 0)) await this.loadMarket();
       this.balances = balances;
+      if (perps !== undefined) {
+        try {
+          this.perp = parsePerpAccount(perps);
+        } catch {
+          // an answer the app does not read: the perps account stays as it was
+        }
+      }
       this.balancesAt = Date.now();
       this.error = undefined;
       this.failedAt = undefined;
@@ -237,6 +280,10 @@ export class HyperCoreView {
     const [hype, big] = await Promise.allSettled([provider.getBalance(address), provider.send('eth_usingBigBlocks', [address])]);
     if (hype.status === 'fulfilled') this.evmHype = hype.value;
     if (big.status === 'fulfilled') this.bigBlocks = big.value === true;
+    if (this.wantMarket && this.market) {
+      await this.readEvmBalances(address).catch(() => undefined);
+      this.evmBalancesRead = true;
+    }
   }
 
   /** The balances with something in them, the most valuable first. */
@@ -270,11 +317,7 @@ export class HyperCoreView {
   /** Dollar value of everything on HyperCore (undefined before the first reading). */
   totalUsd(): number | undefined {
     if (!this.balances) return undefined;
-    return this.holdings().reduce((sum, holding) => sum + (holding.usd ?? 0), 0);
-  }
-
-  private coreHype(): CoreHolding | undefined {
-    return this.holdings().find((holding) => holding.token === HYPE_CORE.index);
+    return this.holdings().reduce((sum, holding) => sum + (holding.usd ?? 0), 0) + (this.perp?.accountValue ?? 0);
   }
 
   // ------------------------------------------------------------------ wallet card
@@ -282,6 +325,25 @@ export class HyperCoreView {
   /** Rows of the wallet card's token list: the tokens on HyperCore (a tap opens the swap on HyperCore). */
   walletItems(): { usd?: number; element: HTMLElement }[] {
     this.refresh();
+    const perp = this.perp && this.perp.accountValue > 0 ? this.perp : undefined;
+    const perpRow = perp
+      ? [
+          {
+            usd: perp.accountValue,
+            element: h(
+              'li',
+              { class: 'wallet-token wallet-core wallet-perps', onclick: () => this.hooks.openBridge() },
+              tokenAvatar('USDC', HYPERCORE_ID),
+              h('span', { class: 'wallet-symbol' }, h('strong', {}, 'USDC'), h('span', { class: 'small muted' }, 'HyperCore Perps')),
+              h('span', { class: 'wallet-values' }, h('span', { class: 'wallet-usd' }, money(perp.accountValue)), h('span', { class: 'wallet-amount small muted' }, num(perp.accountValue, 6))),
+            ),
+          },
+        ]
+      : [];
+    return [...this.coreItems(), ...perpRow];
+  }
+
+  private coreItems(): { usd?: number; element: HTMLElement }[] {
     return this.holdings().map((holding) => ({
       usd: holding.usd,
       element: h(
@@ -379,50 +441,125 @@ export class HyperCoreView {
     return answer.data;
   }
 
-  /** HYPE from HyperEVM to HyperCore: a transfer to 0x2222…2222 on HyperEVM. */
-  async toCore(wei: bigint, progress: (text: string) => void = () => undefined): Promise<void> {
+  /** Tokens the bridge card offers: HYPE, USDC, the usual linked ones and every linked token the wallet holds. */
+  private bridgeTokens(): BridgeToken[] {
+    const out = new Map<number, BridgeToken>([[HYPE_BRIDGE.index, HYPE_BRIDGE]]);
+    const market = this.market;
+    if (market) {
+      const wanted = [USDC_CORE_INDEX, ...COMMON_BRIDGE_TOKENS, ...this.holdings().map((holding) => holding.token), ...this.evmBalances.keys()];
+      for (const index of wanted) {
+        const token = market.tokens.get(index);
+        const bridge = token ? bridgeToken(token) : undefined;
+        if (bridge) out.set(index, bridge);
+      }
+    }
+    return [...out.values()];
+  }
+
+  private selectedBridgeToken(): BridgeToken {
+    return this.bridgeTokens().find((token) => token.index === this.bridgeForm.token) ?? HYPE_BRIDGE;
+  }
+
+  private coreHolding(index: number): CoreHolding | undefined {
+    return this.holdings().find((holding) => holding.token === index);
+  }
+
+  /** Balances on HyperEVM of the tokens the bridge card offers (ERC-20 reads go through Multicall3 together). */
+  private async readEvmBalances(address: string): Promise<void> {
+    const provider = this.hooks.wallet.provider(HYPEREVM_ID);
+    const tokens = this.bridgeTokens().filter((token) => token.evm);
+    const read = await Promise.allSettled(tokens.map((token) => new Contract(token.evm!, ERC20_ABI, provider).balanceOf(address) as Promise<bigint>));
+    read.forEach((result, i) => {
+      if (result.status !== 'fulfilled') return;
+      if (result.value > 0n) this.evmBalances.set(tokens[i]!.index, result.value);
+      else this.evmBalances.delete(tokens[i]!.index);
+    });
+  }
+
+  private evmBalance(token: BridgeToken): bigint | undefined {
+    if (token.index === HYPE_BRIDGE.index) return this.evmHype;
+    return this.evmBalancesRead ? (this.evmBalances.get(token.index) ?? 0n) : undefined;
+  }
+
+  /**
+   * A token from HyperEVM to HyperCore: HYPE to 0x2222…2222, USDC through Circle's CoreDepositWallet (approval of the
+   * amount, then deposit into the spot account), any other linked token as an ERC-20 transfer to its system address.
+   */
+  async toCore(token: BridgeToken, wei: bigint, progress: (text: string) => void = () => undefined): Promise<void> {
     const wallet = this.hooks.wallet;
     const engine = wallet.requireEngine();
-    // HyperCore keeps 8 decimals: the rest stays on HyperEVM
-    const value = (wei / 10n ** 10n) * 10n ** 10n;
-    if (value <= 0n) throw new HyperCoreError('Zu wenig: HyperCore rechnet mit 8 Nachkommastellen.');
-    const before = this.coreHype()?.amount ?? 0;
-    progress('Sende HYPE nach HyperCore …');
-    const receipt = await engine
-      .sendLock(HYPEREVM_ID)
-      .run(() => sendAndWait(wallet, HYPEREVM_ID, { to: HYPE_SYSTEM_ADDRESS, data: '0x', value }, (message) => new HyperCoreError(message)));
-    const shown = `${num(Number(formatUnits(value, 18)), 8)} HYPE`;
-    this.hooks.history.add({ at: Date.now(), chainId: HYPEREVM_ID, kind: 'bridge', title: `${shown} nach HyperCore`, detail: 'HyperEVM → HyperCore', hash: receipt.hash, status: 'ok' });
-    this.hooks.log.push('info', undefined, `${shown} von HyperEVM nach HyperCore gesendet (${receipt.hash}).`);
-    progress('Warte, bis die HYPE auf HyperCore sind …');
+    // HyperCore keeps its own decimals: what is finer stays on HyperEVM
+    const value = crossingWei(token, wei);
+    if (value <= 0n) throw new HyperCoreError(`Zu wenig: HyperCore rechnet ${token.name} mit ${token.coreDecimals} Nachkommastellen.`);
+    const before = this.coreHolding(token.index)?.amount ?? 0;
+    const send = (request: { to: string; data: string; value?: bigint }) =>
+      engine.sendLock(HYPEREVM_ID).run(() => sendAndWait(wallet, HYPEREVM_ID, { value: 0n, ...request }, (message) => new HyperCoreError(message)));
+    progress(`Sende ${token.name} nach HyperCore …`);
+    let hash: string;
+    if (token.index === HYPE_BRIDGE.index) {
+      hash = (await send({ to: HYPE_SYSTEM_ADDRESS, data: '0x', value })).hash;
+    } else if (token.index === USDC_CORE_INDEX) {
+      for (const data of await approveCalls(wallet.provider(HYPEREVM_ID), engine.address, token.evm!, CORE_DEPOSIT_WALLET, value)) {
+        progress('USDC für die CoreDepositWallet von Circle freigeben …');
+        await send({ to: token.evm!, data });
+      }
+      progress('USDC nach HyperCore einzahlen …');
+      hash = (await send({ to: CORE_DEPOSIT_WALLET, data: usdcDepositData(value) })).hash;
+    } else {
+      hash = (await send({ to: token.evm!, data: toCoreTransferData(token, value) })).hash;
+    }
+    const shown = `${num(Number(formatUnits(value, token.evmDecimals)), 8)} ${token.name}`;
+    this.hooks.history.add({ at: Date.now(), chainId: HYPEREVM_ID, kind: 'bridge', title: `${shown} nach HyperCore`, detail: 'HyperEVM → HyperCore', hash, status: 'ok' });
+    this.hooks.log.push('info', undefined, `${shown} von HyperEVM nach HyperCore gesendet (${hash}).`);
+    progress(`Warte, bis die ${token.name} auf HyperCore sind …`);
     const arrived = await this.waitFor(async () => {
       await this.read(engine.address);
-      return (this.coreHype()?.amount ?? 0) > before;
+      return (this.coreHolding(token.index)?.amount ?? 0) > before;
     });
     this.hooks.reloadBalances([HYPEREVM_ID]);
+    this.bridgeForm.amount = '';
     this.hooks.toast(arrived ? `${shown} sind auf HyperCore.` : `${shown} gesendet; HyperCore zeigt sie noch nicht (gleich noch einmal schauen).`);
     this.bump();
   }
 
-  /** HYPE from HyperCore to HyperEVM: spotSend to 0x2222…2222 on HyperCore, signed by the wallet. */
-  async toEvm(amount: string, progress: (text: string) => void = () => undefined): Promise<void> {
+  /** A token from HyperCore to HyperEVM: spotSend to its system address on HyperCore, signed by the wallet. */
+  async toEvm(token: BridgeToken, amount: string, progress: (text: string) => void = () => undefined): Promise<void> {
     const engine = this.hooks.wallet.requireEngine();
     const time = this.nonce();
-    const action = spotSendAction(HYPE_SYSTEM_ADDRESS, HYPE_CORE, amount, time);
+    const action = spotSendAction(systemAddress(token.index), token, amount, time);
     const signature = await signUserAction(this.signer(), action, 'HyperliquidTransaction:SpotSend', SPOT_SEND_FIELDS);
-    const before = this.evmHype ?? 0n;
-    progress('Sende HYPE nach HyperEVM …');
+    const before = this.evmBalance(token) ?? 0n;
+    progress(`Sende ${token.name} nach HyperEVM …`);
     await this.exchange(exchangeBody(action, time, signature));
-    const shown = `${num(Number(amount), 8)} HYPE`;
+    const shown = `${num(Number(amount), 8)} ${token.name}`;
     this.hooks.history.add({ at: Date.now(), chainId: HYPERCORE_ID, kind: 'bridge', title: `${shown} nach HyperEVM`, detail: 'HyperCore → HyperEVM', hash: `core-${time}`, status: 'ok' });
     this.hooks.log.push('info', undefined, `${shown} von HyperCore nach HyperEVM gesendet.`);
-    progress('Warte, bis die HYPE auf HyperEVM sind …');
+    progress(`Warte, bis die ${token.name} auf HyperEVM sind …`);
     const arrived = await this.waitFor(async () => {
       await this.read(engine.address);
-      return (this.evmHype ?? 0n) > before;
+      return (this.evmBalance(token) ?? 0n) > before;
     });
     this.hooks.reloadBalances([HYPEREVM_ID]);
+    this.bridgeForm.amount = '';
     this.hooks.toast(arrived ? `${shown} sind auf HyperEVM.` : `${shown} gesendet; HyperEVM zeigt sie noch nicht (gleich noch einmal schauen).`);
+    this.bump();
+  }
+
+  /** USDC between the spot account and the perps account on HyperCore (usdClassTransfer, signed by the wallet). */
+  async movePerps(amount: string, toPerp: boolean, progress: (text: string) => void = () => undefined): Promise<void> {
+    const engine = this.hooks.wallet.requireEngine();
+    const nonce = this.nonce();
+    const action = usdClassTransferAction(amount, toPerp, nonce);
+    const signature = await signUserAction(this.signer(), action, 'HyperliquidTransaction:UsdClassTransfer', USD_CLASS_TRANSFER_FIELDS);
+    progress(toPerp ? 'USDC ins Perps-Konto …' : 'USDC ins Spot-Konto …');
+    await this.exchange(exchangeBody(action, nonce, signature));
+    const shown = `${num(Number(amount), 6)} USDC`;
+    const where = toPerp ? 'Spot → Perps' : 'Perps → Spot';
+    this.hooks.history.add({ at: Date.now(), chainId: HYPERCORE_ID, kind: 'bridge', title: `${shown} ${toPerp ? 'ins Perps-Konto' : 'ins Spot-Konto'}`, detail: `HyperCore ${where}`, hash: `core-${nonce}`, status: 'ok' });
+    this.hooks.log.push('info', undefined, `${shown} auf HyperCore ${where} übertragen.`);
+    await this.read(engine.address).catch(() => undefined);
+    this.perpForm.amount = '';
+    this.hooks.toast(`${shown} ${toPerp ? 'im Perps-Konto' : 'im Spot-Konto'}.`);
     this.bump();
   }
 
@@ -437,18 +574,23 @@ export class HyperCoreView {
 
   // ------------------------------------------------------------------ tab Swap → Bridge
 
-  /** The card of the bridge tab: HYPE between HyperEVM and HyperCore. */
+  /** The card of the bridge tab: a token between HyperEVM and HyperCore. */
   bridgeCard(): HTMLElement {
+    this.wantMarket = true;
     this.refresh();
-    const key = JSON.stringify([this.version, this.bridgeMessage, this.evmHype?.toString(), this.balancesAt]);
+    if (this.supported && !this.market && !this.marketLoading) void this.loadMarket().then(() => this.refresh(0), () => undefined);
+    const evm = [...this.evmBalances.entries()].map(([index, wei]) => `${index}:${wei}`).join(',');
+    const key = JSON.stringify([this.version, this.bridgeMessage, this.evmHype?.toString(), evm, this.balancesAt, this.marketAt]);
     if (this.bridgeElement?.key !== key) this.bridgeElement = { key, element: this.buildBridgeCard() };
     return this.bridgeElement.element;
   }
 
   private buildBridgeCard(): HTMLElement {
     const form = this.bridgeForm;
-    const coreHype = this.coreHype();
-    const evm = this.evmHype;
+    const token = this.selectedBridgeToken();
+    const isHype = token.index === HYPE_BRIDGE.index;
+    const core = this.coreHolding(token.index);
+    const evm = this.evmBalance(token);
     const direction = (toCore: boolean, label: string) =>
       h(
         'button',
@@ -464,7 +606,21 @@ export class HyperCoreView {
         },
         label,
       );
-    const input = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'HYPE-Betrag', autocomplete: 'off', value: form.amount });
+    const tokens = this.bridgeTokens();
+    const picker = h(
+      'select',
+      {
+        'aria-label': 'Token',
+        onchange: (event: Event) => {
+          form.token = Number((event.target as HTMLSelectElement).value);
+          form.amount = '';
+          this.bridgeMessage = '';
+          this.bump();
+        },
+      },
+      ...tokens.map((entry) => h('option', { value: String(entry.index), selected: entry.index === token.index }, entry.name)),
+    );
+    const input = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': `${token.name}-Betrag`, autocomplete: 'off', value: form.amount });
     input.addEventListener('input', () => {
       form.amount = input.value;
     });
@@ -475,10 +631,11 @@ export class HyperCoreView {
         class: 'link small',
         onclick: () => {
           if (form.toCore) {
-            const rest = evm !== undefined && evm > GAS_RESERVE ? evm - GAS_RESERVE : 0n;
-            form.amount = hypeCoreAmount(rest).replace('.', ',');
+            const held = evm ?? 0n;
+            const rest = isHype ? (held > GAS_RESERVE ? held - GAS_RESERVE : 0n) : held;
+            form.amount = coreAmountOf(token, crossingWei(token, rest)).replace('.', ',');
           } else {
-            form.amount = coreHype ? String(coreHype.available).replace('.', ',') : '';
+            form.amount = core ? coreAmountToEvm(token, core.available).replace('.', ',') : '';
           }
           this.bump();
         },
@@ -486,15 +643,23 @@ export class HyperCoreView {
       'Max',
     );
     const side = (label: string, value: string) => h('span', { class: 'split-part' }, h('span', { class: 'muted' }, `${label} `), h('strong', {}, value));
+    const explain = form.toCore
+      ? isHype
+        ? `Die App sendet die HYPE auf HyperEVM an ${HYPE_SYSTEM_ADDRESS.slice(0, 6)}…2222, die Adresse für HyperCore; sie kommen nach wenigen Sekunden auf HyperCore an deine Adresse. „Max“ lässt 0,02 HYPE für Gas auf HyperEVM. Beim ersten Mal zieht HyperCore eine kleine einmalige Gebühr für das Konto ab.`
+        : token.index === USDC_CORE_INDEX
+          ? 'USDC geht über die CoreDepositWallet von Circle: erst eine Freigabe genau des Betrags, dann die Einzahlung in dein Spot-Konto auf HyperCore. Gas in HYPE auf HyperEVM.'
+          : `Die App sendet die ${token.name} auf HyperEVM an ${systemAddress(token.index).slice(0, 6)}…${systemAddress(token.index).slice(-4)}, die Adresse dieses Tokens für HyperCore; sie kommen nach wenigen Sekunden auf HyperCore an deine Adresse. Gas in HYPE auf HyperEVM.`
+      : `HyperCore sendet die ${token.name} an deine Adresse auf HyperEVM (ohne Gas; HyperCore nimmt dafür eine kleine Gebühr in HYPE, gesehen ${num(EVM_TRANSFER_FEE_HYPE, 5)} HYPE). Die App signiert die Überweisung, du siehst sie vorher.`;
     return h(
       'section',
       { class: 'card hypercore-bridge' },
-      h('h3', { class: 'logo-line' }, tokenAvatar('HYPE', HYPERCORE_ID), ' HYPE zwischen HyperEVM und HyperCore'),
+      h('h3', { class: 'logo-line' }, tokenAvatar(token.name, HYPERCORE_ID), ` ${token.name} zwischen HyperEVM und HyperCore`),
+      h('label', { class: 'field' }, h('span', {}, 'Token'), picker),
       h(
         'p',
         { class: 'wallet-split' },
-        side('HyperEVM', evm === undefined ? '…' : `${num(Number(formatUnits(evm, 18)), 6)} HYPE`),
-        side('HyperCore', this.balances ? `${num(coreHype?.amount ?? 0, 8)} HYPE` : this.error ? '–' : '…'),
+        side('HyperEVM', evm === undefined ? '…' : `${num(Number(formatUnits(evm, token.evmDecimals)), 6)} ${token.name}`),
+        side('HyperCore', this.balances ? `${num(core?.amount ?? 0, 8)} ${token.name}` : this.error ? '–' : '…'),
       ),
       h(
         'div',
@@ -502,7 +667,7 @@ export class HyperCoreView {
         direction(true, 'Nach HyperCore'),
         direction(false, 'Nach HyperEVM'),
       ),
-      h('label', { class: 'field' }, h('span', {}, 'Betrag in HYPE'), h('div', { class: 'row' }, input, max)),
+      h('label', { class: 'field' }, h('span', {}, `Betrag in ${token.name}`), h('div', { class: 'row' }, input, max)),
       h(
         'button',
         { type: 'button', class: 'primary wide core-transfer', onclick: () => this.confirmTransfer() },
@@ -510,13 +675,7 @@ export class HyperCoreView {
       ),
       this.bridgeMessage ? h('p', { class: 'small warning', role: 'alert' }, this.bridgeMessage) : null,
       this.error ? h('p', { class: 'small warning' }, this.error) : null,
-      h(
-        'p',
-        { class: 'small muted' },
-        form.toCore
-          ? `Die App sendet die HYPE auf HyperEVM an ${HYPE_SYSTEM_ADDRESS.slice(0, 6)}…2222, die Adresse für HyperCore; sie kommen nach wenigen Sekunden auf HyperCore an deine Adresse. „Max“ lässt 0,02 HYPE für Gas auf HyperEVM. Beim ersten Mal zieht HyperCore eine kleine einmalige Gebühr für das Konto ab.`
-          : 'HyperCore sendet die HYPE an deine Adresse auf HyperEVM (ohne Gas). Die App signiert die Überweisung, du siehst sie vorher.',
-      ),
+      h('p', { class: 'small muted' }, explain),
       h(
         'div',
         { class: 'actions' },
@@ -529,6 +688,7 @@ export class HyperCoreView {
 
   private confirmTransfer(): void {
     const form = this.bridgeForm;
+    const token = this.selectedBridgeToken();
     this.bridgeMessage = '';
     const value = typedNumber(form.amount);
     if (value === undefined) {
@@ -539,48 +699,137 @@ export class HyperCoreView {
     if (form.toCore) {
       let wei: bigint;
       try {
-        wei = parseUnits(value.toFixed(8), 18);
+        wei = crossingWei(token, parseUnits(value.toFixed(Math.min(token.evmDecimals, 18)), token.evmDecimals));
       } catch {
         this.bridgeMessage = 'Ungültiger Betrag.';
         this.bump();
         return;
       }
-      if (this.evmHype !== undefined && wei > this.evmHype) {
-        this.bridgeMessage = `So viel HYPE hat die Wallet auf HyperEVM nicht (${num(Number(formatUnits(this.evmHype, 18)))}).`;
+      const held = this.evmBalance(token);
+      if (held !== undefined && wei > held) {
+        this.bridgeMessage = `So viel ${token.name} hat die Wallet auf HyperEVM nicht (${num(Number(formatUnits(held, token.evmDecimals)))}).`;
         this.bump();
         return;
       }
-      const text = `${num(value, 8)} HYPE`;
-      this.hooks.openDialog(
-        'Nach HyperCore übertragen?',
-        [
-          h('p', {}, `${text} von HyperEVM nach HyperCore`),
-          h('p', { class: 'small muted' }, `An ${HYPE_SYSTEM_ADDRESS} auf HyperEVM (die Adresse für HyperCore). Gas in HYPE auf HyperEVM.`),
-        ],
-        'Übertragen',
-        () => {
-          void this.hooks.runTrade('HYPE nach HyperCore', (progress) => this.toCore(wei, progress));
-          return true;
-        },
-      );
+      if (wei <= 0n) {
+        this.bridgeMessage = `Zu wenig: HyperCore rechnet ${token.name} mit ${token.coreDecimals} Nachkommastellen.`;
+        this.bump();
+        return;
+      }
+      const text = `${num(Number(formatUnits(wei, token.evmDecimals)), 8)} ${token.name}`;
+      const target =
+        token.index === USDC_CORE_INDEX
+          ? `Über die CoreDepositWallet von Circle (${CORE_DEPOSIT_WALLET.slice(0, 6)}…${CORE_DEPOSIT_WALLET.slice(-4)}) ins Spot-Konto: Freigabe genau des Betrags, dann die Einzahlung. Gas in HYPE auf HyperEVM.`
+          : `An ${systemAddress(token.index)} auf HyperEVM (die Adresse für HyperCore). Gas in HYPE auf HyperEVM.`;
+      this.hooks.openDialog('Nach HyperCore übertragen?', [h('p', {}, `${text} von HyperEVM nach HyperCore`), h('p', { class: 'small muted' }, target)], 'Übertragen', () => {
+        void this.hooks.runTrade(`${token.name} nach HyperCore`, (progress) => this.toCore(token, wei, progress));
+        return true;
+      });
       return;
     }
-    const holding = this.coreHype();
+    const holding = this.coreHolding(token.index);
     if (!holding || value > holding.available + 1e-12) {
-      this.bridgeMessage = `So viel HYPE hat die Wallet auf HyperCore nicht (${num(holding?.available ?? 0, 8)}).`;
+      this.bridgeMessage = `So viel ${token.name} hat die Wallet auf HyperCore nicht (${num(holding?.available ?? 0, 8)}).`;
       this.bump();
       return;
     }
-    const amount = hypeCoreAmount(parseUnits(value.toFixed(8), 18));
+    const amount = coreAmountToEvm(token, value);
+    if (!(Number(amount) > 0)) {
+      this.bridgeMessage = 'Zu wenig für HyperEVM.';
+      this.bump();
+      return;
+    }
     this.hooks.openDialog(
       'Nach HyperEVM übertragen?',
       [
-        h('p', {}, `${num(Number(amount), 8)} HYPE von HyperCore nach HyperEVM`),
-        h('p', { class: 'small muted' }, 'Die App signiert eine Überweisung auf HyperCore (spotSend an 0x2222…2222): sie geht an deine eigene Adresse auf HyperEVM.'),
+        h('p', {}, `${num(Number(amount), 8)} ${token.name} von HyperCore nach HyperEVM`),
+        h(
+          'p',
+          { class: 'small muted' },
+          `Die App signiert eine Überweisung auf HyperCore (spotSend an ${systemAddress(token.index)}): sie geht an deine eigene Adresse auf HyperEVM. HyperCore nimmt dafür eine kleine Gebühr in HYPE.`,
+        ),
       ],
       'Übertragen',
       () => {
-        void this.hooks.runTrade('HYPE nach HyperEVM', (progress) => this.toEvm(amount, progress));
+        void this.hooks.runTrade(`${token.name} nach HyperEVM`, (progress) => this.toEvm(token, amount, progress));
+        return true;
+      },
+    );
+  }
+
+  /** The perps account on HyperCore: USDC between spot and perps (shown while either holds USDC). */
+  perpsCard(): HTMLElement | null {
+    const spot = this.coreHolding(USDC_CORE_INDEX);
+    const perp = this.perp;
+    if (!perp || (!(perp.accountValue > 0) && !spot)) return null;
+    const form = this.perpForm;
+    const direction = (toPerp: boolean, label: string) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: form.toPerp === toPerp ? 'active' : '',
+          onclick: () => {
+            form.toPerp = toPerp;
+            form.amount = '';
+            this.perpMessage = '';
+            this.bump();
+          },
+        },
+        label,
+      );
+    const input = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'USDC-Betrag (Perps)', autocomplete: 'off', value: form.amount });
+    input.addEventListener('input', () => {
+      form.amount = input.value;
+    });
+    const max = h(
+      'button',
+      {
+        type: 'button',
+        class: 'link small',
+        onclick: () => {
+          form.amount = wireNumber(floorTo(form.toPerp ? (spot?.available ?? 0) : perp.withdrawable, 6), 6).replace('.', ',');
+          this.bump();
+        },
+      },
+      'Max',
+    );
+    const side = (label: string, value: string) => h('span', { class: 'split-part' }, h('span', { class: 'muted' }, `${label} `), h('strong', {}, value));
+    return h(
+      'section',
+      { class: 'card hypercore-perps' },
+      h('h3', { class: 'logo-line' }, tokenAvatar('USDC', HYPERCORE_ID), ' USDC zwischen Spot und Perps (HyperCore)'),
+      h('p', { class: 'wallet-split' }, side('Spot', `${num(spot?.amount ?? 0, 6)} USDC`), side('Perps', `${num(perp.accountValue, 6)} USDC`)),
+      perp.positions > 0
+        ? h('p', { class: 'small warning' }, `Im Perps-Konto ${perp.positions === 1 ? 'ist eine Position' : `sind ${perp.positions} Positionen`} offen; abziehbar sind ${num(perp.withdrawable, 2)} USDC. Die App handelt keine Perps.`)
+        : null,
+      h('div', { class: 'segmented core-perp-direction', role: 'group', 'aria-label': 'Richtung (Perps)' }, direction(true, 'Ins Perps-Konto'), direction(false, 'Ins Spot-Konto')),
+      h('label', { class: 'field' }, h('span', {}, 'Betrag in USDC'), h('div', { class: 'row' }, input, max)),
+      h('button', { type: 'button', class: 'primary wide core-perp-transfer', onclick: () => this.confirmPerps() }, form.toPerp ? 'Ins Perps-Konto übertragen' : 'Ins Spot-Konto übertragen'),
+      this.perpMessage ? h('p', { class: 'small warning', role: 'alert' }, this.perpMessage) : null,
+      h('p', { class: 'small muted' }, 'Spot und Perps sind zwei Konten deiner Adresse auf HyperCore. Die Überweisung dazwischen kostet nichts; die App signiert sie (usdClassTransfer), du siehst sie vorher.'),
+    );
+  }
+
+  private confirmPerps(): void {
+    const form = this.perpForm;
+    this.perpMessage = '';
+    const value = typedNumber(form.amount);
+    const room = form.toPerp ? (this.coreHolding(USDC_CORE_INDEX)?.available ?? 0) : (this.perp?.withdrawable ?? 0);
+    if (value === undefined) this.perpMessage = 'Bitte einen Betrag eingeben.';
+    else if (value > room + 1e-9) this.perpMessage = `So viel USDC ${form.toPerp ? 'liegt nicht im Spot-Konto' : 'ist im Perps-Konto nicht abziehbar'} (${num(room, 6)}).`;
+    if (this.perpMessage || value === undefined) {
+      this.bump();
+      return;
+    }
+    const amount = wireNumber(floorTo(value, 6), 6);
+    const toPerp = form.toPerp;
+    this.hooks.openDialog(
+      toPerp ? 'Ins Perps-Konto übertragen?' : 'Ins Spot-Konto übertragen?',
+      [h('p', {}, `${num(Number(amount), 6)} USDC ${toPerp ? 'vom Spot- ins Perps-Konto' : 'vom Perps- ins Spot-Konto'} (HyperCore)`)],
+      'Übertragen',
+      () => {
+        void this.hooks.runTrade(toPerp ? 'USDC ins Perps-Konto' : 'USDC ins Spot-Konto', (progress) => this.movePerps(amount, toPerp, progress));
         return true;
       },
     );

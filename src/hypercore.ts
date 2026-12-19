@@ -5,10 +5,16 @@
 //   - evmUserModify: the wallet's transactions on HyperEVM in the small blocks (3 million gas, one a second) or the
 //     big ones (30 million, one a minute).
 // HYPE goes the other way, from HyperEVM to HyperCore, as a plain transfer to 0x2222…2222 on HyperEVM.
+// Other tokens linked to an ERC-20 on HyperEVM (spotMeta: evmContract) go the same ways through their system address
+// 0x20…<index>: an ERC-20 transfer to it on HyperEVM lands on HyperCore, a spotSend to it on HyperCore pays the ERC-20
+// out on HyperEVM (seen on chain 19.12.2026: UBTC to 0x20…c5, ledger "spotTransfer" from the system address). USDC is
+// Circle's: on HyperEVM it goes in through the CoreDepositWallet (approve, deposit(amount, dex)); a spotSend to
+// 0x2000…0000 pays it out (a system transaction calls the CoreDepositWallet's transfer(user, amount)).
+// usdClassTransfer moves USDC between the spot account and the perps account (user-signed, like spotSend).
 // Two kinds of signature, as in Hyperliquid's Python SDK (hyperliquid/utils/signing.py), tested against its vectors:
 // a transfer is EIP-712 data anyone can read in the wallet ("HyperliquidSignTransaction"); an order or the block
 // switch ("L1 action") is signed as a hash of its MessagePack form (domain "Exchange", chain id 1337).
-import { Signature, ZeroAddress, getAddress, keccak256, toUtf8Bytes } from 'ethers';
+import { Interface, Signature, ZeroAddress, getAddress, keccak256, toUtf8Bytes } from 'ethers';
 import { HL_INFO_URL } from './hyperliquid-funds.ts';
 
 export const HL_EXCHANGE_URL = 'https://api.hyperliquid.xyz/exchange';
@@ -19,6 +25,13 @@ export const HYPEREVM_ID = '999';
 export const HYPE_CORE = { name: 'HYPE', index: 150, tokenId: '0x0d01dc56dcaaca66ad901c959b4011ec', szDecimals: 2, weiDecimals: 8 } as const;
 /** USDC, the quote token of most spot pairs. */
 export const USDC_CORE_INDEX = 0;
+/** Circle's USDC on HyperEVM (6 decimals) and its CoreDepositWallet (proxy; token() is this USDC). */
+export const USDC_HYPEREVM = '0xb88339CB7199b77E23DB6E890353E22632Ba630f';
+export const CORE_DEPOSIT_WALLET = '0x6B9E773128f453f5c2C60935Ee2DE2CBc5390A24';
+/** destinationDex of CoreDepositWallet.deposit: the spot account (0 would be the perps account). */
+export const SPOT_DEX = 4_294_967_295;
+/** Fee HyperCore took for a transfer to HyperEVM (ledger of 19.12.2026: nativeTokenFee 0.00002 HYPE). */
+export const EVM_TRANSFER_FEE_HYPE = 0.00002;
 /** Spot pair n is asset 10000 + n in an order. */
 export const SPOT_ASSET_OFFSET = 10_000;
 /** HyperCore refuses orders worth less than 10 USDC. */
@@ -251,6 +264,8 @@ export interface CoreToken {
   fullName?: string;
   /** The linked token on HyperEVM, if any. */
   evmAddress?: string;
+  /** Its decimals on HyperEVM are weiDecimals plus this (evm_extra_wei_decimals; USDC −2, UETH 9). */
+  evmExtraDecimals?: number;
 }
 
 export interface CorePair {
@@ -281,7 +296,7 @@ export function parseSpotMarket(body: unknown): CoreMarket {
   for (const raw of meta.tokens ?? []) {
     const token = raw as Record<string, unknown>;
     if (typeof token.name !== 'string' || typeof token.index !== 'number' || typeof token.tokenId !== 'string') continue;
-    const evm = token.evmContract as { address?: string } | null | undefined;
+    const evm = token.evmContract as { address?: string; evm_extra_wei_decimals?: unknown } | null | undefined;
     tokens.set(token.index, {
       name: token.name,
       index: token.index,
@@ -290,6 +305,7 @@ export function parseSpotMarket(body: unknown): CoreMarket {
       weiDecimals: Number(token.weiDecimals ?? 8),
       fullName: typeof token.fullName === 'string' ? token.fullName : undefined,
       evmAddress: typeof evm?.address === 'string' ? evm.address : undefined,
+      evmExtraDecimals: typeof evm?.evm_extra_wei_decimals === 'number' ? evm.evm_extra_wei_decimals : undefined,
     });
   }
   const pairs: CorePair[] = [];
@@ -493,4 +509,114 @@ export function hypeCoreAmount(wei: bigint): string {
   const whole = units / 10n ** 8n;
   const fraction = (units % 10n ** 8n).toString().padStart(8, '0').replace(/0+$/, '');
   return fraction ? `${whole}.${fraction}` : whole.toString();
+}
+
+// ------------------------------------------------------------------ tokens between HyperEVM and HyperCore
+
+/** Where a token crosses between HyperEVM and HyperCore: 0x2222…2222 for HYPE, else 0x20 followed by its index. */
+export function systemAddress(index: number): string {
+  if (index === HYPE_CORE.index) return HYPE_SYSTEM_ADDRESS;
+  return getAddress(`0x20${index.toString(16).padStart(38, '0')}`);
+}
+
+/** A token that can cross: on HyperEVM at `evm` with `evmDecimals`, on HyperCore with `coreDecimals`. */
+export interface BridgeToken {
+  index: number;
+  name: string;
+  tokenId: string;
+  /** The ERC-20 on HyperEVM; undefined for HYPE (the gas coin). */
+  evm?: string;
+  evmDecimals: number;
+  coreDecimals: number;
+}
+
+export const HYPE_BRIDGE: BridgeToken = { index: HYPE_CORE.index, name: 'HYPE', tokenId: HYPE_CORE.tokenId, evmDecimals: 18, coreDecimals: HYPE_CORE.weiDecimals };
+
+/** The token as it crosses; undefined for a HyperCore token without an ERC-20 on HyperEVM. USDC is Circle's. */
+export function bridgeToken(token: CoreToken): BridgeToken | undefined {
+  if (token.index === HYPE_CORE.index) return HYPE_BRIDGE;
+  if (token.index === USDC_CORE_INDEX) return { index: 0, name: 'USDC', tokenId: token.tokenId, evm: getAddress(USDC_HYPEREVM), evmDecimals: 6, coreDecimals: token.weiDecimals };
+  if (!token.evmAddress || token.evmExtraDecimals === undefined) return undefined;
+  const evmDecimals = token.weiDecimals + token.evmExtraDecimals;
+  if (evmDecimals < 0 || evmDecimals > 36) return undefined;
+  return { index: token.index, name: token.name, tokenId: token.tokenId, evm: getAddress(token.evmAddress), evmDecimals, coreDecimals: token.weiDecimals };
+}
+
+/**
+ * What of `wei` (HyperEVM units) arrives on HyperCore without a remainder: HyperCore keeps coreDecimals, a token with
+ * more decimals on HyperEVM crosses only in whole HyperCore units (the rest stays on HyperEVM).
+ */
+export function crossingWei(token: BridgeToken, wei: bigint): bigint {
+  const extra = token.evmDecimals - token.coreDecimals;
+  if (extra <= 0) return wei;
+  const unit = 10n ** BigInt(extra);
+  return (wei / unit) * unit;
+}
+
+/** HyperEVM units as HyperCore writes the amount ("0.0225", "12"): at most the decimals both sides keep. */
+export function coreAmountOf(token: BridgeToken, wei: bigint): string {
+  const decimals = Math.min(token.evmDecimals, token.coreDecimals);
+  const cut = 10n ** BigInt(token.evmDecimals - decimals);
+  const units = wei / cut;
+  const scale = 10n ** BigInt(decimals);
+  const whole = units / scale;
+  const fraction = decimals > 0 ? (units % scale).toString().padStart(decimals, '0').replace(/0+$/, '') : '';
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
+
+/** A HyperCore amount (whole tokens) as it lands on HyperEVM: cut to the decimals both sides keep. */
+export function coreAmountToEvm(token: BridgeToken, amount: number): string {
+  return wireNumber(floorTo(amount, Math.min(token.evmDecimals, token.coreDecimals, 8)), Math.min(token.evmDecimals, token.coreDecimals, 8));
+}
+
+const erc20Iface = new Interface(['function transfer(address to, uint256 amount) returns (bool)']);
+const depositIface = new Interface(['function deposit(uint256 amount, uint32 destinationDex)']);
+
+/** HyperEVM → HyperCore: the ERC-20 transfer to the token's system address. */
+export function toCoreTransferData(token: BridgeToken, wei: bigint): string {
+  return erc20Iface.encodeFunctionData('transfer', [systemAddress(token.index), wei]);
+}
+
+/** HyperEVM → HyperCore for USDC: CoreDepositWallet.deposit into the spot account (after an approval of the amount). */
+export function usdcDepositData(wei: bigint, destinationDex = SPOT_DEX): string {
+  return depositIface.encodeFunctionData('deposit', [wei, destinationDex]);
+}
+
+// ------------------------------------------------------------------ the perps account
+
+export const USD_CLASS_TRANSFER_FIELDS = [
+  { name: 'hyperliquidChain', type: 'string' },
+  { name: 'amount', type: 'string' },
+  { name: 'toPerp', type: 'bool' },
+  { name: 'nonce', type: 'uint64' },
+];
+
+/** USDC between the spot account and the perps account (toPerp: spot → perps). */
+export function usdClassTransferAction(amount: string, toPerp: boolean, nonce: number) {
+  return { type: 'usdClassTransfer', signatureChainId: SIGNATURE_CHAIN_ID, hyperliquidChain: 'Mainnet', amount, toPerp, nonce };
+}
+
+export interface PerpAccount {
+  /** Value of the perps account in USDC (with the open positions' profit or loss). */
+  accountValue: number;
+  /** USDC that can leave it now. */
+  withdrawable: number;
+  /** Open positions (the app trades none; shown so that nothing is moved blindly). */
+  positions: number;
+}
+
+/** The perps account (answer of clearinghouseState); zero for an account HyperCore does not know. */
+export function parsePerpAccount(body: unknown): PerpAccount {
+  if (body === null) return { accountValue: 0, withdrawable: 0, positions: 0 };
+  const state = body as { marginSummary?: { accountValue?: unknown }; withdrawable?: unknown; assetPositions?: unknown };
+  if (!state || typeof state !== 'object' || !state.marginSummary) throw new Error('HyperCore: unerwartete Antwort (clearinghouseState)');
+  const number = (value: unknown) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  return {
+    accountValue: number(state.marginSummary.accountValue),
+    withdrawable: number(state.withdrawable),
+    positions: Array.isArray(state.assetPositions) ? state.assetPositions.length : 0,
+  };
 }

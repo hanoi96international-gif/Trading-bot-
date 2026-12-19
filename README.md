@@ -1583,14 +1583,15 @@ Auswahl.
   ohne Schlüssel keine Angebote mehr. „Schlüssel eintragen“ führt direkt zur Einstellung. Antwortet Relay mit
   „gedrosselt“ (429) oder „abgeschaltet“ (410), sagt die App, dass der Schlüssel hilft.
 
-### HyperCore: HYPE in der Wallet, Bridge, Tauschen, große Blöcke (ab 1.27.0)
+### HyperCore: Token in der Wallet, Bridge, Perps-Konto, Tauschen, große Blöcke (ab 1.27.0)
 
 HyperCore ist Hyperliquids eigene Chain unter HyperEVM: Dort liegen die Konten der Börse Hyperliquid (Spot und
 Perps). Deine Adresse (0x…) gilt auf beiden; das Guthaben auf HyperCore sieht man auf HyperEVM aber nicht.
 
 - **In der Wallet:** Die Token deines Spot-Kontos auf HyperCore (z. B. HYPE, USDC) stehen in der Token-Liste mit dem
   Zusatz „HyperCore“ und ihrem Dollarwert (Kurs aus HyperCores Orderbuch) und zählen im Gesamtguthaben mit. Ein
-  Tipp auf die Zeile öffnet den Tausch auf HyperCore.
+  Tipp auf die Zeile öffnet den Tausch auf HyperCore. Ab 1.43.0 steht dort auch dein Perps-Konto („USDC · HyperCore
+  Perps“ mit seinem Kontowert, offene Positionen eingerechnet).
 - **Bridge (Reiter „Swap“ → „Bridge“, oberste Karte):** HYPE zwischen HyperEVM und HyperCore, in beide Richtungen.
   Nach HyperCore sendet die App die HYPE auf HyperEVM an `0x2222…2222`, die Adresse, die HyperEVM an HyperCore
   weiterreicht; sie kommen nach wenigen Sekunden an derselben Adresse auf HyperCore an („Max“ lässt 0,02 HYPE für Gas
@@ -1598,6 +1599,18 @@ Perps). Deine Adresse (0x…) gilt auf beiden; das Guthaben auf HyperCore sieht 
   Beim ersten Mal zieht HyperCore eine kleine einmalige Gebühr für das neue Konto ab. Von einer anderen Chain:
   „HYPE von einer anderen Chain holen“ stellt das Relay-Formular darunter auf HYPE auf HyperEVM, danach weiter mit der
   Karte oben (Relay bringt HYPE nicht direkt auf HyperCore).
+- **Andere Token und USDC (ab 1.43.0):** In der Bridge-Karte wählt „Token“ neben HYPE auch USDC und jeden Token, den
+  HyperCore mit einem ERC-20 auf HyperEVM verknüpft hat (z. B. USDT0, UBTC, UETH, USOL, XAUT0, und jeder solche, den
+  du auf einer der beiden Seiten hast). Nach HyperCore überweist die App den ERC-20 an die Adresse dieses Tokens für
+  HyperCore (`0x20…` und die Nummer des Tokens, z. B. `0x2000…010c` für USDT0); zurück signiert sie ein `spotSend` an
+  dieselbe Adresse, HyperCore schickt den ERC-20 dann an deine Adresse auf HyperEVM (HyperCore nimmt dafür eine kleine
+  Gebühr in HYPE, gesehen 0,00002 HYPE). USDC geht über die CoreDepositWallet von Circle (`0x6B9E…0A24`): eine
+  Freigabe genau des Betrags, dann die Einzahlung in dein Spot-Konto. Hat ein Token auf HyperEVM mehr Nachkommastellen
+  als auf HyperCore, geht nur der Teil hinüber, den HyperCore kennt; der Rest bleibt auf HyperEVM.
+- **Perps-Konto (ab 1.43.0):** Die Karte „USDC zwischen Spot und Perps“ (unter der Bridge-Karte, sobald eines der
+  beiden Konten USDC hat) überträgt USDC zwischen deinem Spot- und deinem Perps-Konto auf HyperCore (`usdClassTransfer`,
+  von der App signiert, ohne Gebühr). Aus dem Perps-Konto geht nur, was Hyperliquid als abziehbar meldet. Die App
+  handelt keine Perps; offene Positionen zeigt die Karte nur an.
 - **Tauschen (Reiter „Swap“ → „HyperCore“):** auf HyperCores Orderbuch, z. B. HYPE gegen USDC. „Kurs holen“ liest
   das Orderbuch und zeigt, was etwa und mindestens ankommt. Die App sendet eine Order „sofort oder gar nicht“ (IOC)
   mit Preisgrenze (die gewählte Slippage hinter der letzten Stufe des Buchs, die der Betrag braucht): Was bis zur
@@ -1622,7 +1635,10 @@ Perps). Deine Adresse (0x…) gilt auf beiden; das Guthaben auf HyperCore sieht 
   geht die Position ohne das Abholen der Rewards (wie in 1.26.2), und die Meldung sagt, warum.
 - **Geprüft:** Die Signaturen sind gegen die Prüfwerte aus Hyperliquids SDK getestet und gegen Hyperliquids Server
   (mit einem leeren Wegwerf-Schlüssel: der Server erkannte bei Überweisung, Order und Block-Schalter genau dessen
-  Adresse). Im App-Test spielt eine zweite lokale Chain HyperEVM, HyperCore prüft dort jede Signatur.
+  Adresse). Im App-Test spielt eine zweite lokale Chain HyperEVM, HyperCore prüft dort jede Signatur. Die Wege für
+  andere Token und USDC (ab 1.43.0) sind an der Chain nachgelesen (Überweisungen an die Systemadressen, die
+  CoreDepositWallet von Circle, die Rückwege von HyperCore); im App-Test geht USDT0 hin und zurück und USDC ins
+  Perps-Konto. Mit echtem Geld nicht geprüft.
 
 ### Bots (Reiter „Bots“, ab 1.15.0)
 
@@ -2231,7 +2247,10 @@ HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Ak
 `hyperliquid/utils/signing.py`: Überweisungen als lesbare EIP-712-Daten „HyperliquidSignTransaction“, Orders und
 `evmUserModify` als „L1-Aktion“ mit Domain „Exchange“ und Chain-Id 1337; Spot-Markt, Guthaben und Orderbuch lesen,
 `planCoreSwap`), Oberfläche in `src/app/hypercore-ui.ts` (`HyperCoreView`: Zeilen der Wallet, Bridge-Karte,
-Tausch-Karte, Schalter der Blöcke). Gaslimit auf HyperEVM: `fitGasLimit` und `usesBigBlocks` in `src/chain.ts`
+Tausch-Karte, Schalter der Blöcke). Ab 1.43.0 `systemAddress`, `bridgeToken` (Dezimalstellen auf HyperEVM =
+`weiDecimals + evm_extra_wei_decimals` aus `spotMeta`), `crossingWei`, `toCoreTransferData`, `usdcDepositData`
+(`deposit(amount, destinationDex)` der CoreDepositWallet, 4294967295 = Spot), `usdClassTransferAction` und
+`parsePerpAccount` (`clearinghouseState`). Gaslimit auf HyperEVM: `fitGasLimit` und `usesBigBlocks` in `src/chain.ts`
 (`eth_usingBigBlocks`, zwei Minuten gemerkt). Im Verlauf hat HyperCore die Id 1337 (wie bei Relay). Ab 1.28.0
 schaltet `Chain.send` bei einem `BlockGasError`, der in einen großen Block passt, über `Chain.bigBlocks` um
 (`BigBlockSwitch` in `src/chain.ts`, umgesetzt von `HyperBigBlocks` in `src/hypercore-blocks.ts`: `userRole` auf

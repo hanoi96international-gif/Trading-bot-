@@ -17,6 +17,7 @@ import {
   Mnemonic,
   type Signer,
   Transaction,
+  NonceManager,
   Wallet,
   formatUnits,
   getAddress,
@@ -43,7 +44,7 @@ import {
 } from '../src/solana/programs.ts';
 import { SOLANA_RPCS } from '../src/solana/rpc.ts';
 import { MULTICALL3_CODE } from '../src/multicall3-code.ts';
-import { AGENT_TYPES, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, actionHash } from '../src/hypercore.ts';
+import { AGENT_TYPES, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, USD_CLASS_TRANSFER_FIELDS, actionHash, systemAddress } from '../src/hypercore.ts';
 import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
@@ -618,7 +619,19 @@ solana.setLamports(SOL_PAIR.address, 2_000_000_000n);
 const SOL_POOL = newSolanaKeypair().address;
 solana.setLamports(SOL_POOL, 1_000_000_000_000n);
 /** HyperCore as the test plays it: the wallet's spot account, the big blocks, the signed actions it got. */
-const core = { usdc: 0, hypeSent: 0, bigBlocks: false, actions: [] as { type: string; signer: string; action: Record<string, unknown> }[] };
+const core = { usdc: 0, perp: 0, hypeSent: 0, usdt0Sent: 0, bigBlocks: false, actions: [] as { type: string; signer: string; action: Record<string, unknown> }[] };
+/** USDT0 on HyperEVM (a test token is put at its real address) and its system address for HyperCore (token 268). */
+const USDT0_EVM = '0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb';
+const USDT0_SYSTEM = systemAddress(268);
+const USDT0_ID = 'USDT0:0x25faedc3f054130dbb4e4203aca63567';
+/** Deploys and mints on the HyperEVM chain (one nonce counter: ethers answers nonces asked within 250 ms from its cache). */
+const hyperDeployer = new NonceManager(new Wallet(KEYS[0]!, hyperProvider));
+/** USDT0 of the wallet on HyperCore: what it sent to the system address on HyperEVM, less what went back. */
+async function coreUsdt0(): Promise<number> {
+  if ((await hyperProvider.getCode(USDT0_EVM)) === '0x') return 0;
+  const token = new Contract(USDT0_EVM, ['function balanceOf(address) view returns (uint256)'], hyperProvider);
+  return Number(formatUnits((await token.balanceOf(USDT0_SYSTEM)) as bigint, 6)) - core.usdt0Sent;
+}
 /** HYPE of the wallet on HyperCore: what it sent to 0x2222…2222 on HyperEVM, less what went back and was sold. */
 async function coreHype(): Promise<number> {
   return Number(formatUnits(await hyperProvider.getBalance(HYPE_SYSTEM_ADDRESS), 18)) - core.hypeSent;
@@ -645,21 +658,37 @@ async function hyperEvmPost(body: string): Promise<{ status: number; body: strin
 /** HyperCore's /exchange: checks every signature (it must be the wallet's) and plays transfer, order and block switch. */
 async function hyperCoreExchange(body: string): Promise<{ status: number; body: string }> {
   const { action, nonce, signature } = JSON.parse(body) as { action: Record<string, unknown> & { type: string }; nonce: number; signature: { r: string; s: string; v: number } };
+  const userDomain = { name: 'HyperliquidSignTransaction', version: '1', chainId: Number(action.signatureChainId), verifyingContract: ZeroAddress };
   const signer =
     action.type === 'spotSend'
-      ? verifyTypedData(
-          { name: 'HyperliquidSignTransaction', version: '1', chainId: Number(action.signatureChainId), verifyingContract: ZeroAddress },
-          { 'HyperliquidTransaction:SpotSend': SPOT_SEND_FIELDS },
-          action,
-          signature,
-        )
-      : verifyTypedData(L1_DOMAIN, AGENT_TYPES, { source: 'a', connectionId: actionHash(action, nonce) }, signature);
+      ? verifyTypedData(userDomain, { 'HyperliquidTransaction:SpotSend': SPOT_SEND_FIELDS }, action, signature)
+      : action.type === 'usdClassTransfer'
+        ? verifyTypedData(userDomain, { 'HyperliquidTransaction:UsdClassTransfer': USD_CLASS_TRANSFER_FIELDS }, action, signature)
+        : verifyTypedData(L1_DOMAIN, AGENT_TYPES, { source: 'a', connectionId: actionHash(action, nonce) }, signature);
   core.actions.push({ type: action.type, signer, action });
   const err = (response: string) => ({ status: 200, body: JSON.stringify({ status: 'err', response }) });
   const done = (data?: unknown) => ({ status: 200, body: JSON.stringify({ status: 'ok', response: data === undefined ? { type: 'default' } : { type: 'order', data } }) });
   if (signer !== bot.address) return err(`User or API Wallet ${signer.toLowerCase()} does not exist.`);
   const hype = await coreHype();
   if (hype <= 0 && core.usdc <= 0) return err(`Must deposit before performing actions. User: ${signer.toLowerCase()}`);
+  if (action.type === 'spotSend' && action.token === USDT0_ID) {
+    // USDT0 back to HyperEVM: to its system address, HyperCore then sends the ERC-20 to the wallet
+    assert.equal(action.destination, USDT0_SYSTEM.toLowerCase(), 'USDT0 an seine Systemadresse');
+    const amount = Number(action.amount);
+    if (amount > (await coreUsdt0()) + 1e-9) return err('Insufficient balance for token transfer');
+    core.usdt0Sent += amount;
+    const token = new Contract(USDT0_EVM, ['function mint(address,uint256)'], hyperDeployer);
+    await (await token.mint(bot.address, parseUnits(String(action.amount), 6))).wait();
+    return done();
+  }
+  if (action.type === 'usdClassTransfer') {
+    const amount = Number(action.amount);
+    const room = action.toPerp ? core.usdc : core.perp;
+    if (amount > room + 1e-9) return err('Insufficient balance for transfer');
+    core.usdc += action.toPerp ? -amount : amount;
+    core.perp += action.toPerp ? amount : -amount;
+    return done();
+  }
   if (action.type === 'spotSend') {
     assert.equal(action.destination, HYPE_SYSTEM_ADDRESS, 'HYPE an die Systemadresse');
     assert.equal(action.token, 'HYPE:0x0d01dc56dcaaca66ad901c959b4011ec');
@@ -793,11 +822,20 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     if (info.type === 'spotClearinghouseState') {
       assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: das eigene Konto');
       const hype = await coreHype();
+      const usdt0 = await coreUsdt0();
       const balances = [
         ...(core.usdc > 0 ? [{ coin: 'USDC', token: 0, total: core.usdc.toFixed(8), hold: '0.0', entryNtl: '0.0' }] : []),
         ...(hype > 0 ? [{ coin: 'HYPE', token: 150, total: hype.toFixed(8), hold: '0.0', entryNtl: '0.0' }] : []),
+        ...(usdt0 > 0 ? [{ coin: 'USDT0', token: 268, total: usdt0.toFixed(8), hold: '0.0', entryNtl: '0.0' }] : []),
       ];
       return { status: 200, body: JSON.stringify({ balances }) };
+    }
+    // the perps account (USDC moved there from spot), without positions
+    if (info.type === 'clearinghouseState') {
+      assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: das eigene Perps-Konto');
+      const value = core.perp.toFixed(6);
+      const summary = { accountValue: value, totalNtlPos: '0.0', totalRawUsd: value, totalMarginUsed: '0.0' };
+      return { status: 200, body: JSON.stringify({ marginSummary: summary, crossMarginSummary: summary, crossMaintenanceMarginUsed: '0.0', withdrawable: value, assetPositions: [], time: Date.now() }) };
     }
     if (info.type === 'userRole') {
       assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: die eigene Rolle');
@@ -1006,6 +1044,11 @@ async function settled(check: () => Promise<boolean>): Promise<boolean> {
     if (/Execution context was destroyed|navigation|Target closed|frame was detached/i.test(String(error))) return false;
     throw error;
   }
+}
+
+/** Scrolls an element into view; the page draws cards anew now and then, so a replaced element is looked up again. */
+async function scrollTo(locator: { scrollIntoViewIfNeeded: (options?: { timeout?: number }) => Promise<void> }, what = 'Element im Bild'): Promise<void> {
+  await until(what, () => locator.scrollIntoViewIfNeeded({ timeout: 5_000 }).then(() => true, () => false), 30);
 }
 
 async function until(what: string, check: () => Promise<boolean>, seconds = 120): Promise<void> {
@@ -1865,7 +1908,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), '12 % APR 24 h');
   assert.equal(await xrpCard.locator('.pool-stat.mean-off s').innerText(), '80 %');
   assert.equal(await xrpCard.locator('.pool-stat.mean-off strong').getAttribute('aria-label'), '80 %, verzerrt, zählt nicht');
-  await xrpCard.scrollIntoViewIfNeeded();
+  await scrollTo(xrpCard);
   await shot('13b-pool-mittel-verzerrt');
   await finder.locator('.segmented.windows').getByRole('button', { name: '24 h' }).click();
   await finder.getByRole('button', { name: 'Stables' }).click();
@@ -1970,7 +2013,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     assert.equal(cells.length, 4, boxText);
     assert.ok(cells.every((value, index) => value > 0 && (index === 0 || value <= cells[index - 1]!)), `enger = mehr: ${cells.join(', ')}`);
     assert.equal(await uni.locator('.pool-stat').count(), 6, 'die sechs Zahlen wie bei Aero');
-    await uni.scrollIntoViewIfNeeded();
+    await scrollTo(uni);
     await shot('13j-pool-uniswap-range');
     // "Im Bot anlegen" names the APR it expects for the range
     await uni.getByRole('button', { name: 'Im Bot anlegen' }).click();
@@ -2714,6 +2757,71 @@ console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore,
   assert.ok(Number(wire.p) < 63.778 && Number(wire.p) > 62, `Preisgrenze ${wire.p}`);
   assert.ok((await auths()).includes('HYPE → USDC auf HyperCore'));
   ok('Tauschen auf HyperCore: Mindestwert 10 $, 0,5 HYPE → USDC als IOC-Order mit Preisgrenze, von der Wallet signiert');
+
+  // USDT0 (a token linked to an ERC-20 on HyperEVM): a test token at its real address, with the name, symbol and
+  // decimals of one deployed on this chain (storage slots 3 to 5 of OpenZeppelin's ERC20)
+  {
+    const model = await deploy(hyperDeployer, 'Mocks', ['USDT0', 'USDT0', 6], {}, 'TestToken');
+    const modelAddress = await model.getAddress();
+    await hyperProvider.send('anvil_setCode', [USDT0_EVM, await hyperProvider.getCode(modelAddress)]);
+    for (const slot of [3, 4, 5]) {
+      await hyperProvider.send('anvil_setStorageAt', [USDT0_EVM, toBeHex(slot, 32), await hyperProvider.getStorage(modelAddress, slot)]);
+    }
+    const usdt0 = new Contract(USDT0_EVM, ['function mint(address,uint256)'], hyperDeployer);
+    await (await usdt0.mint(bot.address, parseUnits('50', 6))).wait();
+  }
+
+  // USDC between spot and perps on HyperCore (usdClassTransfer, signed by the wallet)
+  await gotoTab('Swap');
+  await page.locator('.swap-modes').getByRole('button', { name: 'Bridge' }).click();
+  const perps = page.locator('section.hypercore-perps');
+  await perps.waitFor({ timeout: 60_000 });
+  assert.match(await perps.innerText(), /Spot\s+31,8\d* USDC[\s\S]*Perps\s+0 USDC/);
+  await perps.getByLabel('USDC-Betrag (Perps)').fill('20');
+  await perps.getByRole('button', { name: 'Ins Perps-Konto übertragen' }).click();
+  assert.match(await page.locator('.dialog').innerText(), /20 USDC vom Spot- ins Perps-Konto/);
+  await page.locator('.dialog').getByRole('button', { name: 'Übertragen' }).click();
+  await until('USDC im Perps-Konto', async () => core.perp === 20 && /Perps\s+20 USDC/.test(await page.locator('section.hypercore-perps').innerText()), 60);
+  const classTransfer = core.actions.find((entry) => entry.type === 'usdClassTransfer')!;
+  assert.equal(classTransfer.signer, bot.address, 'von der Wallet signiert');
+  assert.deepEqual([classTransfer.action.amount, classTransfer.action.toPerp], ['20', true]);
+  assert.ok((await auths()).includes('USDC ins Perps-Konto'));
+  await shot('26d-hypercore-perps');
+  ok('HyperCore Perps: 20 USDC vom Spot- ins Perps-Konto (usdClassTransfer, von der Wallet signiert)');
+
+  // USDT0 to HyperCore: an ERC-20 transfer to its system address 0x20…010c, back with spotSend to the same address
+  const usdt0Bridge = () => page.locator('section.hypercore-bridge');
+  await usdt0Bridge().getByLabel('Token', { exact: true }).selectOption('268');
+  await until('USDT0 auf HyperEVM gelesen', async () => {
+    await usdt0Bridge().getByRole('button', { name: 'Nach HyperCore', exact: true }).click();
+    return /HyperEVM\s+50 USDT0/.test(await usdt0Bridge().innerText());
+  }, 120);
+  await usdt0Bridge().getByLabel('USDT0-Betrag').fill('25');
+  await usdt0Bridge().getByRole('button', { name: 'Nach HyperCore übertragen' }).click();
+  const usdt0Confirm = await page.locator('.dialog').innerText();
+  assert.match(usdt0Confirm, /25 USDT0 von HyperEVM nach HyperCore/);
+  assert.ok(usdt0Confirm.includes(USDT0_SYSTEM), 'Ziel ist die Systemadresse von USDT0');
+  await page.locator('.dialog').getByRole('button', { name: 'Übertragen' }).click();
+  await until('USDT0 auf HyperCore', async () => /HyperCore\s+25 USDT0/.test(await usdt0Bridge().innerText()), 90);
+  const usdt0Read = new Contract(USDT0_EVM, ['function balanceOf(address) view returns (uint256)'], hyperProvider);
+  assert.equal(await usdt0Read.balanceOf(USDT0_SYSTEM), parseUnits('25', 6), 'an 0x20…010c auf HyperEVM');
+  await usdt0Bridge().getByRole('button', { name: 'Nach HyperEVM', exact: true }).click();
+  await usdt0Bridge().getByLabel('USDT0-Betrag').fill('10');
+  await usdt0Bridge().getByRole('button', { name: 'Nach HyperEVM übertragen' }).click();
+  await page.locator('.dialog').getByRole('button', { name: 'Übertragen' }).click();
+  await until('USDT0 zurück auf HyperEVM', async () => /HyperCore\s+15 USDT0/.test(await usdt0Bridge().innerText()), 90);
+  assert.equal(await usdt0Read.balanceOf(bot.address), parseUnits('35', 6));
+  const usdt0Send = core.actions.filter((entry) => entry.type === 'spotSend').at(-1)!;
+  assert.deepEqual([usdt0Send.signer, usdt0Send.action.token, usdt0Send.action.amount], [bot.address, USDT0_ID, '10']);
+  await shot('26e-hypercore-usdt0');
+  ok('HyperCore-Bridge: 25 USDT0 an 0x20…010c (ERC-20), 10 USDT0 zurück per spotSend an dieselbe Adresse');
+
+  // the wallet card: USDT0 on HyperCore and the perps account
+  await gotoTab('Übersicht');
+  await until('Perps-Konto in der Wallet', async () => (await page.locator('li.wallet-perps').count()) === 1, 60);
+  assert.match(await page.locator('li.wallet-perps').innerText(), /USDC\s+HyperCore Perps[\s\S]*20,00 \$/);
+  assert.match(await page.locator('li.wallet-core').filter({ hasText: 'USDT0' }).innerText(), /USDT0\s+HyperCore[\s\S]*\b15\b/);
+  ok('Wallet: USDT0 auf HyperCore und das Perps-Konto (20 USDC) in der Token-Liste');
 
   // HyperEVM's big blocks: switched on HyperCore, seen by eth_usingBigBlocks
   await gotoTab('Übersicht');
@@ -3582,7 +3690,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.equal(getAddress(parkedVault.address), getAddress(vaultAddress));
   assert.ok((parkedVault.inUsd ?? 0) > 0 && (parkedVault.apy ?? 0) > 0, `Buch des Vaults: ${JSON.stringify(parkedVault)}`);
   assert.equal(BigInt(parkedVault.shares ?? '0'), ((await vault.balanceOf(bot.address)) as bigint) - sharesBefore, 'nur seine eigenen Anteile');
-  await card(yieldBot.id).scrollIntoViewIfNeeded();
+  await scrollTo(card(yieldBot.id));
   await shot('35b-zins-optimierer-vault');
   assert.ok((await notes()).some((note) => /^Zins-Optimierer · Base: [\d.,]+ USDC in Steakhouse USDC geparkt \(Morpho, [\d,]+ %\)$/.test(note)), 'Meldung nach dem Parken');
   assert.ok(/geparkt/.test((await storage()).walletHistory ?? ''), 'im Verlauf der Wallet');
@@ -3787,7 +3895,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(await authCount('Budget erhöhen'), 0, 'im Testmodus ohne Fingerabdruck/PIN');
     // a protected space between the number and "$" (glueUnits)
     await until('neues Budget auf der Karte', async () => /750\s\$/.test(await traderCard.innerText()), 10);
-    await traderCard.scrollIntoViewIfNeeded();
+    await scrollTo(traderCard);
     await shot('38b-lern-trader');
   }
   ok('Lern-Trader: im Testmodus angelegt (WETH/USDC, 4-Stunden-Kerzen, Budget 500 $), Rückblick über die Kerzen von Hyperliquid, Karte mit Road to Glory und Kurve; Budget über „Budget ändern“ auf 750 $');
@@ -3853,7 +3961,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.ok(bought.position!.stop < bought.position!.entry, 'Stopp unter dem Kaufkurs');
     await gotoTab('Bots');
     await until('Karte mit offener Position', async () => /WETH/.test(await card(learnBot.id).innerText()), 30);
-    await card(learnBot.id).scrollIntoViewIfNeeded();
+    await scrollTo(card(learnBot.id));
     await shot('38c-lern-trader-kauf');
 
     // WETH 1 % cheaper in the pool: below the stop (0,5 % under the buy), the bot sells all it bought
@@ -3897,7 +4005,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('20');
     await until('Hinweis: zu kleines Budget', async () => /^So kauft er nie: Mit 20,00 \$ auf 9 Coins ist ein Anteil etwa 2,22 \$, höchstens 4,44 \$\. Käufe unter 10,00 \$ lässt er aus/.test((await budgetHint.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 5);
     assert.ok(await budgetHint.evaluate((element) => element.classList.contains('warn')), 'als Warnung');
-    await budgetHint.scrollIntoViewIfNeeded();
+    await scrollTo(budgetHint);
     await shot('38a-portfolio-budget-klein');
     for (const chip of await coinChips.all()) {
       const name = await chip.getAttribute('aria-label');
@@ -3955,7 +4063,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     // without consent: the free money stays in the wallet; the card names the vault it could use
     await until('Karte ohne Zinsen', async () => /ohne Zinsen; andere Bots fassen es nicht an\. Möglich wären gerade [\d,]+ % in Steakhouse USDC/.test((await pfCard.locator('.portfolio-cash').innerText()).replace(/[\u00a0\u202f]/g, ' ')), 30);
     assert.equal(await pfCard.locator('.portfolio-parked').count(), 0);
-    await pfCard.scrollIntoViewIfNeeded();
+    await scrollTo(pfCard);
     await pfCard.getByRole('button', { name: 'Zinsen erlauben …' }).click();
     const consent = page.locator('.dialog', { hasText: 'Zinsen auf freies Geld erlauben?' });
     const consentText = (await consent.innerText()).replace(/[\u00a0\u202f]/g, ' ');
@@ -3970,7 +4078,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     for (const part of ['auf dem Papier', 'Gerechnet mit', 'Wert jetzt', 'APR', 'Zinsen bisher']) assert.ok(paperBox.toLowerCase().includes(part.toLowerCase()), `${part}: ${paperBox}`);
     assert.equal(await pfCard.getByRole('button', { name: 'Zinsen ausschalten' }).count(), 1);
     assert.match((await pfCard.locator('.portfolio-cash-review').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Zinsen auf das freie Geld: [+−][\d.,]+ % statt/);
-    await pfCard.scrollIntoViewIfNeeded();
+    await scrollTo(pfCard);
     await shot('38d-portfolio-trader');
     // the coin's chart analysis, folded under its row
     const analysis = pfCard.locator('details.portfolio-analysis');
@@ -3983,7 +4091,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     // funding of ETH's perpetual: 0,00412 % an hour is 36,1 % a year
     assert.match(analysisText, /Funding\s*\+36,1 % im Jahr, hoch: .* offene Kontrakte 2,1 Mrd\. \$/);
     assert.match(analysisText, /Unterstützung|Widerstand/);
-    await analysis.scrollIntoViewIfNeeded();
+    await scrollTo(analysis);
     await shot('38e-portfolio-analyse');
 
     await pfCard.getByRole('button', { name: 'Bearbeiten' }).click();
@@ -4020,21 +4128,22 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
       assert.match(liveText, /APR\s*[\d,]+ %/);
       const liveCash = ((await botState(pfBot.id)) as { portfolio?: { cash?: { shares?: string; inUsd?: number } } }).portfolio?.cash;
       assert.equal(BigInt(liveCash?.shares ?? '0'), parkedShares, 'der Bot kennt seine eigenen Anteile');
-      await card(pfBot.id).locator('.portfolio-cash-box').scrollIntoViewIfNeeded();
+      // the card is drawn anew now and then: scroll again if it was replaced under the scroll
+      await scrollTo(card(pfBot.id).locator('.portfolio-cash-box'));
       await shot('38f-portfolio-zinsen');
       // which money of the wallet is the bot's: its vault and its coins (the rest of its budget), locked for other bots
       const walletBox = card(pfBot.id).locator('.portfolio-wallet');
       await until('Im Wallet für den Bot', async () => /Steakhouse USDC[\s\S]*in Coins/.test((await walletBox.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 60);
       const walletText = (await walletBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
       for (const part of ['Geld aus USDC auf Base', 'für die anderen Bots gesperrt']) assert.ok(walletText.includes(part), `${part}: ${walletText}`);
-      await walletBox.scrollIntoViewIfNeeded();
+      await scrollTo(walletBox);
       await shot('38g-portfolio-wallet');
       // the wallet's list on the overview names what the bot holds
       await gotoTab('Übersicht');
       const reserved = page.locator('.wallet-token .wallet-reserved', { hasText: 'für Portfolio-Trader' });
       await until('Wallet: WETH für den Portfolio-Trader', async () => (await reserved.count()) > 0, 60);
       assert.match((await reserved.first().innerText()).replace(/[\u00a0\u202f]/g, ' '), /^[\d.,]+ für .*Portfolio-Trader/);
-      await reserved.first().scrollIntoViewIfNeeded();
+      await scrollTo(reserved.first());
       await shot('8b-wallet-fuer-bots');
       await gotoTab('Bots');
     }

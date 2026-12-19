@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Wallet } from 'ethers';
+import { Interface, Wallet, ZeroAddress, verifyTypedData } from 'ethers';
 import {
   HYPE_CORE,
   HYPE_SYSTEM_ADDRESS,
@@ -25,6 +25,19 @@ import {
   swapTargets,
   tokenUsd,
   wireNumber,
+  CORE_DEPOSIT_WALLET,
+  SPOT_DEX,
+  USDC_HYPEREVM,
+  USD_CLASS_TRANSFER_FIELDS,
+  bridgeToken,
+  coreAmountOf,
+  coreAmountToEvm,
+  crossingWei,
+  parsePerpAccount,
+  systemAddress,
+  toCoreTransferData,
+  usdClassTransferAction,
+  usdcDepositData,
 } from '../src/hypercore.ts';
 
 // the key of the tests in Hyperliquid's Python SDK (tests/signing_test.py)
@@ -183,4 +196,55 @@ test('answers of /exchange', () => {
     error: 'Order could not immediately match against any resting orders.',
   });
   assert.deepEqual(parseExchange({ status: 'ok', response: { type: 'default' } }), { ok: true, data: undefined });
+});
+
+test('system addresses: HYPE 0x2222…2222, other tokens 0x20 and their index (UBTC 197 = 0x20…c5, seen on chain)', () => {
+  assert.equal(systemAddress(150), HYPE_SYSTEM_ADDRESS);
+  assert.equal(systemAddress(197).toLowerCase(), '0x20000000000000000000000000000000000000c5');
+  assert.equal(systemAddress(268).toLowerCase(), '0x200000000000000000000000000000000000010c');
+  assert.equal(systemAddress(0).toLowerCase(), '0x2000000000000000000000000000000000000000', 'USDC goes out through 0x2000…0000');
+});
+
+test('bridge tokens: decimals on both sides from evm_extra_wei_decimals; USDC is Circle\'s USDC on HyperEVM', () => {
+  const ubtc = bridgeToken(market.tokens.get(197)!)!;
+  assert.deepEqual([ubtc.name, ubtc.evmDecimals, ubtc.coreDecimals], ['UBTC', 8, 10]);
+  assert.equal(ubtc.evm?.toLowerCase(), '0x9fdbda0a5e284c32744d2f17ee5c74b284993463');
+  const usdt0 = bridgeToken(market.tokens.get(268)!)!;
+  assert.deepEqual([usdt0.evmDecimals, usdt0.coreDecimals], [6, 8]);
+  const usdc = bridgeToken(market.tokens.get(0)!)!;
+  assert.deepEqual([usdc.evm, usdc.evmDecimals, usdc.coreDecimals], [USDC_HYPEREVM, 6, 8]);
+  const hype = bridgeToken(market.tokens.get(150)!)!;
+  assert.deepEqual([hype.evm, hype.evmDecimals], [undefined, 18], 'HYPE is the gas coin');
+  // UETH: 9 decimals on HyperCore, 18 on HyperEVM; only whole HyperCore units cross
+  const ueth = { index: 221, name: 'UETH', tokenId: '0x', evm: ZeroAddress, evmDecimals: 18, coreDecimals: 9 };
+  assert.equal(crossingWei(ueth, 1_234_567_891_234n), 1_234_000_000_000n);
+  assert.equal(coreAmountOf(ueth, 1_234_000_000_000n), '0.000001234');
+  assert.equal(crossingWei(usdt0, 1_234_567n), 1_234_567n, 'fewer decimals on HyperEVM: everything crosses');
+  assert.equal(coreAmountOf(usdt0, 1_234_567n), '1.234567');
+  assert.equal(coreAmountToEvm(usdt0, 1.23456789), '1.234567', 'to HyperEVM: what both sides keep');
+  assert.equal(coreAmountToEvm(ubtc, 0.0225551699), '0.02255516');
+});
+
+test('HyperEVM → HyperCore calls: ERC-20 transfer to the system address; USDC deposit into the spot account', () => {
+  const ubtc = bridgeToken(market.tokens.get(197)!)!;
+  const transfer = new Interface(['function transfer(address,uint256)']).decodeFunctionData('transfer', toCoreTransferData(ubtc, 2_255_516n));
+  assert.equal(String(transfer[0]).toLowerCase(), '0x20000000000000000000000000000000000000c5');
+  assert.equal(transfer[1], 2_255_516n);
+  const deposit = new Interface(['function deposit(uint256,uint32)']).decodeFunctionData('deposit', usdcDepositData(5_000_000n));
+  assert.deepEqual([deposit[0], Number(deposit[1])], [5_000_000n, SPOT_DEX]);
+  assert.equal(SPOT_DEX, 2 ** 32 - 1);
+  assert.equal(CORE_DEPOSIT_WALLET.toLowerCase(), '0x6b9e773128f453f5c2c60935ee2de2cbc5390a24');
+});
+
+test('perps: usdClassTransfer signed like the SDK (HyperliquidTransaction:UsdClassTransfer), the account read from a real answer', async () => {
+  const wallet = new Wallet('0x' + '22'.repeat(32));
+  const action = usdClassTransferAction('12.5', true, 1_797_679_000_000);
+  assert.deepEqual(Object.keys(action), ['type', 'signatureChainId', 'hyperliquidChain', 'amount', 'toPerp', 'nonce']);
+  const signature = await signUserAction(wallet, action, 'HyperliquidTransaction:UsdClassTransfer', USD_CLASS_TRANSFER_FIELDS);
+  const domain = { name: 'HyperliquidSignTransaction', version: '1', chainId: 42161, verifyingContract: ZeroAddress };
+  assert.equal(verifyTypedData(domain, { 'HyperliquidTransaction:UsdClassTransfer': USD_CLASS_TRANSFER_FIELDS }, action, signature), wallet.address);
+  const account = parsePerpAccount(JSON.parse(readFileSync(new URL('./fixtures/hl-clearinghouse.json', import.meta.url), 'utf8')));
+  assert.ok(account.accountValue > 1_000_000 && account.withdrawable > 0 && account.withdrawable <= account.accountValue);
+  assert.deepEqual(parsePerpAccount(null), { accountValue: 0, withdrawable: 0, positions: 0 });
+  assert.throws(() => parsePerpAccount({ balances: [] }));
 });
