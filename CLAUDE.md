@@ -29,13 +29,13 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 vormittags, released ist 1.37.0; 1.38.0 fertig getestet, nicht released)
+## Stand und offene Punkte (19.12.2026 vormittags, released ist 1.38.0)
 
-### 1.38.0 (19.12.2026 vormittags, Branch `claude/ecstatic-clarke-tgemht`, versionCode 66): Hybra, **noch nicht released**
+### 1.38.0 (released 19.12.2026 vormittags, Branch `claude/ecstatic-clarke-tgemht`, versionCode 66): Hybra
 
 Auftrag nach 1.37.0: „Was ist noch offen?“, dann **„Alles umsetzen der Reihe nach was offen ist“** (je Farm ein Release, eins
 nach dem anderen), zuletzt **„Wir müssen alles sichern und die Übergabe vorbereiten mit den noch offenen Punkten“**: Stand
-auf dem Branch gesichert, **nicht auf main**. Befunde an der Chain: `notes/farming-analyse.md` Abschnitt „Hybra“
+auf dem Branch gesichert; danach kam der Keystore noch einmal (gleiche Prüfsumme wie der dieser Session): released. Befunde an der Chain: `notes/farming-analyse.md` Abschnitt „Hybra“
 (Skripte `notes/farming-skripte/hybra/`, Quelltext aus dem öffentlichen Audit-Repo code-423n4/2025-10-hybra-finance).
 
 - **DEX `hybra`** (`dexes.ts`: Position-Manager `0xcc9E…2568`, SwapRouter `0xbEc2…6426`, Quoter = `SWAP_QUOTER_ADDRESS`,
@@ -62,12 +62,8 @@ auf dem Branch gesichert, **nicht auf main**. Befunde an der Chain: `notes/farmi
   fork:anlegen` (300 USDC ±5 %, gestaked, Rest ≈ 0,03 USDC), `npm run test:app` ganz grün 176 ✔ („24156 in 1421
   Multicall3-Anfragen, 584 einzeln“; 21 DEX-Kacheln, 20 Browser-Seiten, Hybra-Karte, Screenshot `23g-dexe-hybra`),
   `npm run test:web` 14 ✔, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0
-  javac-Warnungen (APK gebaut, Zertifikat noch nicht geprüft, `release/` noch nicht geschrieben). Nicht am Gerät, nicht mit
+  javac-Warnungen, signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit
   echtem Geld. HYBR ist sehr billig (DexScreener 19.12.2026: 0,00018 $; 3.500 HYBR ≈ 0,64 $).
-- **Release 1.38.0 (nächster Schritt, nur noch das):** Keystore vom Nutzer (lag im Scratchpad dieser Session), `npm run
-  build:web`, Gradle wie unten, `node scripts/release.mjs "Hybra auf HyperEVM: …" …`, `apksigner verify --print-certs`
-  (SHA-256 unten), Commit, `git fetch origin main && git merge-base --is-ancestor origin/main HEAD`, Push Branch und main.
-  Danach in dieser Datei „released ist 1.38.0“ und die Zeile unter „Releases und Branches“.
 
 **Offen danach, der Reihe nach** (Auftrag „Alles umsetzen der Reihe nach“):
 1. **Supernova** (Ethereum, `supernova-cl`): APR bei DefiLlama unplausibel (bis 85.000 %), an der Chain prüfen, dann
@@ -985,11 +981,10 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** Release 1.38.0 (Hybra, fertig getestet, siehe dort; braucht den Keystore), dann
-   Zeitplan des Fables-Spiegels prüfen, dann die weiteren Farmen der Reihe (Supernova, Alandale, Hydrex, Alien
+AAA. **Als Nächstes (Session):** Zeitplan des Fables-Spiegels prüfen (siehe 1.37.0), dann die weiteren Farmen der Reihe (Supernova, Alandale, Hydrex, Alien
    Base/Arrowfarm) und die Lücken (Liste unter 1.38.0).
 
-AAA000000. **Nach 1.38.0 (nur der Nutzer, sobald released):** Reiter DEXe → Hybra; Pool-Finder, Chain „HyperEVM“,
+AAA000000. **Nach 1.38.0 (nur der Nutzer):** Reiter DEXe → Hybra; Pool-Finder, Chain „HyperEVM“,
    Protokoll Hybra („APR je Range“, HYBR zu 80 %); eine kleine Position WHYPE/USDC anlegen und staken, Rebalance/Compound
    beobachten (HYBR im Protokoll). Gas in HYPE.
 
@@ -1583,7 +1578,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.37.0** (versionCode 65: KittenSwap auf HyperEVM mit KITTEN-Farm im Bot, im Trader und im Pool-Finder, Gebühren-APR auf HyperEVM ohne falschen Rückblick); davor **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.38.0** (versionCode 66: Hybra auf HyperEVM mit Staken im Gauge, HYBR als rHYBR zu 80 % eingelöst, im Bot, im Trader und im Pool-Finder, Suche gestakter Positionen der Wallet); davor **1.37.0** (versionCode 65: KittenSwap auf HyperEVM mit KITTEN-Farm im Bot, im Trader und im Pool-Finder, Gebühren-APR auf HyperEVM ohne falschen Rückblick); davor **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

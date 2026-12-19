@@ -1,10 +1,9 @@
 {
-  "versionCode": 65,
-  "versionName": "1.37.0-web",
-  "sw": "65-21adeaf5ae42",
+  "versionCode": 66,
+  "versionName": "1.38.0-web",
+  "sw": "66-2f4ef8325a8d",
   "notes": [
-    "KittenSwap auf HyperEVM: Rebalance, Compound, Erhöhen, Verringern und Abholen mit der KITTEN-Farm (die Position bleibt im Wallet), Position anlegen auch aus dem Pool-Finder mit APR je Range",
-    "KittenSwap im Reiter DEXe und im Browser der App (app.kittenswap.finance)",
-    "HyperEVM: Gebühren-APR von Project X, HyperSwap und Ramses gleich nach dem Start richtig (vorher in den ersten Stunden fast 0)"
+    "Hybra auf HyperEVM: Rebalance, Compound, Erhöhen, Verringern und Abholen mit Staken im Gauge (HYBR, als rHYBR zu 80 % eingelöst), Position anlegen auch aus dem Pool-Finder mit APR je Range",
+    "Hybra im Reiter DEXe und im Browser der App (www.hybra.finance); gestakte Hybra-Positionen der Wallet werden gefunden"
   ]
 }

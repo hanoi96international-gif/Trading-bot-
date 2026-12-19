@@ -1,13 +1,12 @@
 {
-  "versionCode": 65,
-  "versionName": "1.37.0",
-  "apk": "aero-bot-1.37.0.apk",
-  "size": 2756267,
-  "sha256": "3cb4585f69b1f78374f4e2e63a38293bad684012b6421a4bac2fb995f769d7e4",
+  "versionCode": 66,
+  "versionName": "1.38.0",
+  "apk": "aero-bot-1.38.0.apk",
+  "size": 2767939,
+  "sha256": "257761cf8df58cc2ae9ec89295c8c3876c82f57f24a0f62e7bb10219e5e3e7e9",
   "minSdk": 26,
   "notes": [
-    "KittenSwap auf HyperEVM: Rebalance, Compound, Erhöhen, Verringern und Abholen mit der KITTEN-Farm (die Position bleibt im Wallet), Position anlegen auch aus dem Pool-Finder mit APR je Range",
-    "KittenSwap im Reiter DEXe und im Browser der App (app.kittenswap.finance)",
-    "HyperEVM: Gebühren-APR von Project X, HyperSwap und Ramses gleich nach dem Start richtig (vorher in den ersten Stunden fast 0)"
+    "Hybra auf HyperEVM: Rebalance, Compound, Erhöhen, Verringern und Abholen mit Staken im Gauge (HYBR, als rHYBR zu 80 % eingelöst), Position anlegen auch aus dem Pool-Finder mit APR je Range",
+    "Hybra im Reiter DEXe und im Browser der App (www.hybra.finance); gestakte Hybra-Positionen der Wallet werden gefunden"
   ]
 }
