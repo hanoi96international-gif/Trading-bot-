@@ -24,9 +24,9 @@ aus ihrem Ordner (nicht im Repo, `curl -o notes/farming-skripte/pools.json https
 | hybra-v4 | HyperEVM | 13 | 0,37 Mio. $ | 0,28 Mio. $ | HYBR `0x067b…a9C8` (als rHYBR) | drin (1.38.0, siehe unten) |
 | thena-integral | BNB Chain | 10 | 0,5 Mio. $ | 0,20 Mio. $ | THE | drin (1.13.0) |
 | alien-base-v3 | Base | 8 | 0,34 Mio. $ | 0,06 Mio. $ | ALB | offen (Hinweis: Rewards evtl. nur für ALM-/LP-Token) |
-| alandale-v3 | Robinhood | 5 | 0,14 Mio. $ | 0,045 Mio. $ | LUTE `0xD1e8…AEeA` | an der Chain geprüft: wie Nest (LUTE für die Wallet über einen Server), Einbau offen (siehe unten) |
+| alandale-v3 | Robinhood | 5 | 0,14 Mio. $ | 0,045 Mio. $ | LUTE `0xD1e8…AEeA` | drin (1.40.0, wie Nest: LUTE für die Wallet über den Server von Alandale, siehe unten) |
 | arrowfarm | Robinhood | 2 | 0,05 Mio. $ | 0,26 Mio. $ | `0x416D…7148` | offen (fremde Farm für LP anderer DEXe) |
-| Hydrex | Base | nicht bei DefiLlama gefunden | – | – | – | offen (Algebra mit Voter, Skripte t1/t2) |
+| Hydrex | Base | nicht bei DefiLlama gefunden | – | – | – | **als Nächstes** (Algebra mit Voter und Farming-Center, Adressen in den Skripten t1/t2, noch nicht ausgewertet) |
 
 Nicht als Farm gezählt: Merkl-Kampagnen an einzelnen Uniswap-/SushiSwap-Pools (holt der Ernte-Bot ab), Curve, Convex,
 Lending, Vaults. Project X und HyperSwap (HyperEVM) haben laut DefiLlama keine Rewards.

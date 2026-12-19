@@ -31,6 +31,59 @@ aktualisieren.
 
 ## Stand und offene Punkte (19.12.2026 vormittags, released ist 1.40.0)
 
+### Übergabe (19.12.2026, 09:55 UTC): hier anfangen
+
+**Letzter Auftrag:** „Erstmal alles sichern und Übergabe und offene Punkte updaten“. Erledigt: Nichts ist in Arbeit,
+alles ist committet und gepusht; `main` und `claude/sleepy-davinci-sfkgpw` stehen auf dem Release 1.40.0 (danach nur
+diese Übergabe). Es gilt weiter der Auftrag aus 1.38.0 „Alles umsetzen der Reihe nach was offen ist“: je Farm eine
+Prüfung an der Chain (Adressen, Selektoren gegen den Bytecode, Zahlen mit Quelle und Datum), Einbau, Fork-Test,
+Pool-Finder, eigenes Release. Mit dem nächsten „Weiter“ kommt Punkt 1.
+
+**Offen für die nächste Session, der Reihe nach:**
+1. **Hydrex** (Base 8453, bei DefiLlama nicht gefunden). Bekannt aus `notes/farming-skripte/t1.js`/`t2.js` (noch nicht
+   ausgewertet, Abschnitt in `notes/farming-analyse.md` fehlt): Position-Manager `0xC63E9672f8e93234C73cE954a1d1292e4103Ab86`
+   (Algebra, `poolDeployer()`/`farmingCenter()` abfragen), Voter `0xc69E3eF39E3fFBcE2A1c570f8d3ADF76909ef17b`,
+   Farming-Center `0xB781A7afCf46dEC1Fa16a722eFD25433D1B9F261` (`eternalFarming()`, `numOfIncentives()`). Zu klären:
+   bekommen NFT-Positionen Rewards (Algebra-Farm wie Blackhole/KittenSwap oder Gauge wie Hybra), welcher Token, wie
+   viel am Tag, Router/Quoter, Seite des DEX. Base-RPC ist in der Umgebung erlaubt; die Seite von Hydrex (und deren
+   Hosts) nicht, bei Bedarf über `update_environment` vorschlagen. Lohnt es sich nicht oder geht es nicht, begründet
+   weglassen und in `notes/farming-analyse.md` festhalten.
+2. **Alien Base** (Base, DefiLlama `alien-base-v3`, 8 Pools, 0,34 Mio. $ TVL, gut 60 Tsd. $ ALB im Jahr) und
+   **Arrowfarm** (Robinhood Chain, Farm für LP-Token anderer DEXe, Reward `0x416D…7148`): nur einbauen, wenn eigene
+   NFT-Positionen Rewards bekommen (erster Hinweis: wohl nur ALM-/LP-Token). Sonst begründet weglassen.
+3. **Lücken** (aus 1.38.0): Fables-Pools mit nativem ETH; Uniswap V4 ETH/WETH-Pools und Permit2-Signaturen statt
+   Freigabe-Transaktionen; HyperCore-Token außer HYPE (und Perps-Konto); Fables-Positionssuche in der Web-App (Idee unter
+   1.35.0); Meteora (Solana, DLMM); xStocks auf Solana mit „Scaled UI Amount“; Rebalance-Fork-Test auf X Layer und Ink
+   („Position anlegen“ dort lief in 1.23.0 grün); graue Token-Logos (AAA1, ohne Foto ungeklärt).
+4. **Zeitplan des Fables-Spiegels mit dem Nutzer besprechen** (in dieser Session angesprochen, noch keine Antwort): bis
+   09:54 UTC nur drei Läufe (00:01 von Hand, 02:32 und 08:30 Zeitplan), erwartet wären gut 40. Die Web-App zeigt FABLES
+   dann als „mindestens … Stand hh:mm“. Möglichkeiten: so lassen, oder ein externer Zeitgeber startet den Workflow über
+   `workflow_dispatch` (braucht einen GitHub-Schlüssel mit Actions-Rechten, den nur der Nutzer anlegt und dort
+   speichert, nie im Repo). Keine Schleifen im Job (die Actions-Regeln verbieten den Missbrauch als Server).
+
+**Fristen (nur der Nutzer):** Relay drosselt `/quote/v2` ab 9.1.2027 und schaltet es am 23.2.2027 ab: vorher bei
+relay.link einen Schlüssel beantragen und unter Optionen → „Bridge (Relay)“ eintragen (sonst geht die Bridge nicht
+mehr). Play Protect: Konto in der Android Developer Console, Paketname `de.aerobot.rebalancer` und Zertifikat
+registrieren (siehe „Play-Protect-Warnung beim Installieren“ in der README).
+
+**Am Gerät prüfen (nur der Nutzer):** die Liste unter „Als Nächstes (Reihenfolge)“ (AAA00000000 für 1.40.0 und
+abwärts). Keins der Releases ab 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
+
+**Umgebung dieser Session:** persönliche Umgebung „Trading-bot-“ (`env_017UvjgaNP1eUXaP1VAJ9LDp`) mit Setup-Skript
+(Werkzeuge unter `/opt/conan-tools`: Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, `maven-mirror.gradle`,
+`xlint.gradle`; danach `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); beim Start waren die Werkzeuge da.
+In dieser Session ergänzt: supernova.xyz, www.supernova.xyz, app.supernova.xyz, app.alandale.xyz, alandale.xyz,
+www.alandale.xyz, docs.alandale.xyz. **Keystore** kam als Upload dieser Session (`android/keystore.properties`, gitignored,
+zeigt dorthin); in einer neuen Session ist er weg, für ein Release braucht es ihn wieder vom Nutzer (Zertifikat vor dem
+Release prüfen, SHA-256 unten).
+
+**Ablauf eines Releases (wie 1.39.0/1.40.0):** `npm test`, `npx tsc --noEmit -p .`, Fork-Tests des neuen DEX, `npm run
+build:web`, `npm run test:app`, `npm run test:web`, `versionCode`/`versionName` in `android/app/build.gradle`, erneut
+`npm run build:web` (die Web-App trägt den versionCode), `gradle … -I /opt/conan-tools/maven-mirror.gradle -I
+/opt/conan-tools/xlint.gradle assembleRelease lintRelease --rerun-tasks`, `node scripts/release.mjs "…"`, `apksigner
+verify --print-certs`, CLAUDE.md, Commit, Push des Branches, `git fetch origin main && git merge-base --is-ancestor
+origin/main HEAD`, `git push origin <branch>:main`, `release/version.json` auf main prüfen.
+
 ### 1.40.0 (released 19.12.2026 vormittags, Branch `claude/sleepy-davinci-sfkgpw`, versionCode 68): Alandale
 
 Auftrag: nach 1.39.0 „Was ist noch offen?“ (beantwortet), dann **„Weiter“** → die nächste Farm der Reihe, Alandale.
@@ -101,7 +154,7 @@ Auftrag (mit Keystore): **„Weiter mit Übergabe“**, also die Reihe unter 1.3
   GitHub lässt geplante Läufe aus; mit dem Nutzer einen anderen Weg besprechen (siehe 1.37.0).
 
 **Offen danach, der Reihe nach:**
-1. **Alandale** (Robinhood Chain): an der Chain geprüft (`notes/farming-analyse.md` Abschnitt „Alandale“, Skripte
+1. ~~**Alandale**~~ (erledigt in 1.40.0) (Robinhood Chain): an der Chain geprüft (`notes/farming-analyse.md` Abschnitt „Alandale“, Skripte
    `notes/farming-skripte/alandale/`): ein Ableger von **Nest** (Algebra-Integral-Pools, Position-Manager
    `0xe62a…B5c3` und Router `0x8971…2b35` ohne Deployer, LUTE über einen „GaugeRewarder“ `0x8A76…799D` mit
    `claim(uint256,uint256,bytes)` gegen die Signatur eines Servers). Einbau wie Nest: `src/nest.ts` auf mehrere
@@ -150,9 +203,9 @@ auf dem Branch gesichert; danach kam der Keystore noch einmal (gleiche Prüfsumm
   echtem Geld. HYBR ist sehr billig (DexScreener 19.12.2026: 0,00018 $; 3.500 HYBR ≈ 0,64 $).
 
 **Offen danach, der Reihe nach** (Auftrag „Alles umsetzen der Reihe nach“):
-1. **Supernova** (Ethereum, `supernova-cl`): APR bei DefiLlama unplausibel (bis 85.000 %), an der Chain prüfen, dann
+1. ~~**Supernova**~~ (erledigt in 1.39.0) (Ethereum, `supernova-cl`): APR bei DefiLlama unplausibel (bis 85.000 %), an der Chain prüfen, dann
    einbauen oder begründet weglassen.
-2. **Alandale** (Robinhood Chain, `alandale-v3`, Reward `0xD1e8…AEeA`).
+2. ~~**Alandale**~~ (erledigt in 1.40.0) (Robinhood Chain, `alandale-v3`, Reward `0xD1e8…AEeA`).
 3. **Hydrex** (Base, Algebra mit Voter, bei DefiLlama nicht gefunden; Skripte `notes/farming-skripte/t1/t2`).
 4. **Alien Base / Arrowfarm** nur, wenn eigene NFT-Positionen Rewards bekommen (Hinweis: wohl nur ALM-/LP-Token).
 5. **Lücken:** Zeitplan des Fables-Spiegels (siehe unten, bis 08:20 UTC nur ein geplanter Lauf um 02:32), Fables-Pools mit
@@ -1065,8 +1118,8 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** Hydrex, dann Alien Base/Arrowfarm und die Lücken (Liste unter 1.38.0); Zeitplan des
-   Fables-Spiegels mit dem Nutzer besprechen.
+AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026, 09:55 UTC)“ ganz oben: Hydrex, dann Alien
+   Base/Arrowfarm und die Lücken; Zeitplan des Fables-Spiegels mit dem Nutzer besprechen.
 
 AAA00000000. **Nach 1.40.0 (nur der Nutzer):** Reiter DEXe → Alandale; Pool-Finder, Chain „Robinhood Chain“, Protokoll
    Alandale; in der Android-App eine kleine Position (z. B. WETH/USDG) anlegen, auf der Karte die LUTE der Wallet
