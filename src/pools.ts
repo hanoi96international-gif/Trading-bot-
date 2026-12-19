@@ -492,8 +492,6 @@ export function botDex(
   if ((dex === 'thena-integral' || dex === 'kittenswap' || dex === 'supernova-cl') && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) {
     return undefined;
   }
-  // Fables' pools with native ETH (DefiLlama names them "ETH-…" with WETH as the token) take ETH as value: not yet for the bot
-  if (dex === 'fables' && pool.symbol !== undefined && tokensOf(pool.symbol).includes('ETH')) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;
 }
 

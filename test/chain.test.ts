@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type TransactionReceipt, zeroPadValue, toBeHex } from 'ethers';
 import { PostRpcProvider } from '../src/app/platform.ts';
-import { BlockGasError, TRANSFER_TOPIC, describeError, fitGasLimit, forgetBigBlocks, isDefiniteRejection, isNoAnswer, mintedTokenId, netTokenFlow, usesBigBlocks } from '../src/chain.ts';
+import { BlockGasError, TRANSFER_TOPIC, describeError, fitGasLimit, forgetBigBlocks, isDefiniteRejection, isNoAnswer, mintedTokenId, nativeBalanceChange, netTokenFlow, usesBigBlocks } from '../src/chain.ts';
 
 const WALLET = '0x1111111111111111111111111111111111111111';
 const POOL = '0x2222222222222222222222222222222222222222';
@@ -148,4 +148,29 @@ test('usesBigBlocks asks HyperEVM once in a while; other chains never', async ()
   forgetBigBlocks('999', OTHER);
   answer = new Error('method not found');
   assert.equal(await usesBigBlocks(provider, '999', OTHER), false);
+});
+
+test('nativeBalanceChange: ETH a transaction moved without its gas, only when the block holds just this transaction of the wallet', async () => {
+  const balances: Record<number, bigint> = { 99: 10_000n, 100: 10_500n };
+  let txs = [{ from: WALLET, hash: '0xaa' }, { from: OTHER, hash: '0xbb' }];
+  const provider = {
+    getBalance: async (_address: string, block?: number) => balances[block!]!,
+    getBlock: async () => ({ prefetchedTransactions: txs }),
+  };
+  const tx = { blockNumber: 100, hash: '0xaa', fee: 30n };
+  // received 530 wei, paid 30 for gas: the wallet holds 500 more
+  assert.equal(await nativeBalanceChange(provider, WALLET, tx), 530n);
+  balances[100] = 9_000n;
+  assert.equal(await nativeBalanceChange(provider, WALLET, tx), -970n, 'a deposit with value: 970 went to the hook');
+  // a second transaction of the wallet in the block: the change is not this one's alone
+  txs = [{ from: WALLET, hash: '0xaa' }, { from: WALLET.toUpperCase().replace('0X', '0x'), hash: '0xcc' }];
+  assert.equal(await nativeBalanceChange(provider, WALLET, tx), undefined);
+  txs = [{ from: WALLET, hash: '0xcc' }];
+  assert.equal(await nativeBalanceChange(provider, WALLET, tx), undefined, 'another transaction of the wallet');
+  // a node without old balances: undefined, a node that does not answer: the error
+  const old = { ...provider, getBalance: async () => { throw Object.assign(new Error('missing trie node'), { code: 'CALL_EXCEPTION' }); } };
+  txs = [{ from: WALLET, hash: '0xaa' }];
+  assert.equal(await nativeBalanceChange(old, WALLET, tx), undefined);
+  const silent = { ...provider, getBalance: async () => { throw Object.assign(new Error('timeout'), { code: 'TIMEOUT' }); } };
+  await assert.rejects(nativeBalanceChange(silent, WALLET, tx));
 });

@@ -1,7 +1,8 @@
 import type { KeptStreamLeaf } from './fables.ts';
 
 export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake' | 'claim';
-export type TxKind = Step | 'approve';
+/** Besides the steps: approvals, and (Fables pools with native ETH) wrapping ETH into WETH and back. */
+export type TxKind = Step | 'approve' | 'wrap' | 'unwrap';
 
 /** A signed transaction whose outcome is not processed yet. Stored before it is broadcast. */
 export interface PendingTx {
@@ -61,6 +62,13 @@ export interface RebalanceState {
   /** Seconds the old position was in range while staked in a gauge with a minimum stake time (see HistoryEntry). */
   inRange?: number;
   step: Step;
+  /**
+   * Fables pools with native ETH (token0 is booked as WETH): ETH the operation received (withdraw, fees, the refund of a
+   * deposit) and still wraps into WETH before its next step. It counts in the budget or the leftovers already.
+   */
+  wrapNative?: string;
+  /** Fables pools with native ETH: WETH of the budget unwrapped into ETH for a deposit (still counted in the budget). */
+  unwrapped?: string;
   /** Tokens the bot may use for the new position (raw units, as decimal strings). */
   budget0: string;
   budget1: string;

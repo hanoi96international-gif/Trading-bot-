@@ -4034,7 +4034,7 @@ export class AppUi {
           'eine Position ist kein NFT, sondern Anteile an einer Range im Hook (die App zeigt die Nummer der Range gekürzt). Gestaked verdient sie FABLES ' +
           'statt der Gebühren (die gehen an die Voter); verteilt wird stündlich nach dem Wert der gestakten Liquidität in der Range, höchstens so viel, ' +
           'wie die eigenen Gebühren an Fee Credits bringen. Die FABLES holt der Bot mit dem Beweis von fables.fi bei jedem Rebalance und Compound ab ' +
-          '(eine Abholung gilt für alle Fables-Positionen der Wallet) und zahlt sie getauscht wieder ein. Pools mit ETH verwaltet der Bot noch nicht. ' +
+          '(eine Abholung gilt für alle Fables-Positionen der Wallet) und zahlt sie getauscht wieder ein. Pools mit ETH (z. B. ETH/USDG) gehen ab 1.41.0: Der Bot rechnet mit WETH, wandelt es für die Einzahlung um und das ausgezahlte ETH gleich zurück. ' +
           (this.isWeb()
             ? 'In der Web-App erreicht die App fables.fi nicht: Die FABLES liest sie aus einer Kopie der Beweise auf GitHub (alle 15 min neu, jeder Beweis an der Chain geprüft); Positionen sucht sie hier nicht.'
             : '')

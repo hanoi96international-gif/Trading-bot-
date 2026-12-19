@@ -1097,8 +1097,12 @@ Pool-Finder) und Tauschen. Die Unterschiede:
   einen der letzten Roots des Stream-Vertrags; nicht abgeholte FABLES verfallen nicht.
 - **Gebühren** einer ungestakten Position bucht der Hook beim Abziehen; der Bot holt sie danach mit `claimFees` ab
   (abzüglich der Claim-Fee von Fables).
-- **Pools mit ETH** (z. B. ETH/USDG) verwaltet der Bot **noch nicht**: Ihr Hook will natives ETH, der Bot rechnet mit
-  WETH. Pools aus zwei Token (USDG/cbBTC, USDG/GLD, MCD/USDG …) gehen.
+- **Pools mit ETH** (z. B. ETH/USDG, der größte Fables-Pool; neu in 1.41.0): Ihr Hook will natives ETH, der Bot
+  rechnet wie bei Uniswap V4 mit WETH. Vor dem Einzahlen wandelt er genau den nötigen Betrag WETH in ETH um (der Hook
+  erstattet, was die Liquidität nicht braucht), und alles, was als ETH zurückkommt (Abziehen, Gebühren, die
+  Erstattung), wandelt er gleich wieder in WETH um. Den Betrag liest er aus dem Guthaben der Wallet vor und nach der
+  Transaktion plus deren Gebühr; dein ETH für Gas fasst er nicht an. Das kostet zwei bis drei kleine Transaktionen mehr
+  je Rebalance (auf der Robinhood Chain Bruchteile eines Cents). „Position anlegen“ geht dort auch mit ETH.
 - **Pool-Finder:** Die Fables-Pools kommen von DefiLlama (Projekt „fables“) mit „APR je Range“: gestaked überall
   dieselbe Zahl (DefiLlamas Durchschnitt der Epoch für gestakte Liquidität in der Range). Die echte APR kann darunter
   liegen, auch 0 (Fee Credits). Die Gebühren ungestakter Positionen misst die App dort nicht.
@@ -2379,8 +2383,15 @@ Stream dessen Root in der letzten Woche gebucht hat (`posted`: Index aus den Stu
 fables.fi (`FABLES_INDEXER_URL`, nur wenn die Wallet auf 4663 schon Transaktionen hat), jede Range an der Chain
 geprüft. Uniswap V4 allgemein: Die dynamische Gebühr eines Hooks meldet StateView als 0; `UniswapV4.quote` liest sie aus
 einem dritten, kleinen Kurs (`impliedFeePips`). Pool-Finder: DefiLlama-Projekt `fables`, „APR je Range“ aus
-`fablesGauge` (`GaugeAprs.flatApr`: jede Breite dieselbe APR). Nicht eingebaut: Pools mit nativem ETH (der Hook will
-ETH, der Bot rechnet mit WETH) und der Endpunkt der gemessenen APR (`fablesAprUrl`, `/api/staked-apr`).
+`fablesGauge` (`GaugeAprs.flatApr`: jede Breite dieselbe APR). Pools mit nativem ETH (ab 1.41.0): `meta.token0` ist WETH
+(`bookToken`), Schritte `wrap`/`unwrap` (TxKind) mit `RebalanceState.wrapNative` (ETH der Operation, noch nicht
+umgewandelt) und `unwrapped` (für eine Einzahlung umgewandelt). Die Schleife wandelt vor jedem Schritt außer collect,
+swapReward, mint und increase um (`KEEP_NATIVE_STEPS`, `keepsNative`); der Tausch eines Rebalance oder Compounds nur,
+wenn er WETH verkauft (`stepSwap`), so geht ETH ohne Umweg in die Einzahlung. `depositFables` zahlt mit `value`, `finish` geht mit offenem ETH über den
+Schritt stake (der dann ohne `stakeAfter` nur beendet). Beträge: `nativeFlow` (Abziehen und Einzahlen über
+`nativeBalanceChange` in `src/chain.ts`: Guthaben am Block minus am Block davor plus Gebühr, nur wenn die Wallet im Block
+genau diese Transaktion hat; Gebühren aus `FeesClaimed`). Nicht eingebaut: der Endpunkt der gemessenen APR
+(`fablesAprUrl`, `/api/staked-apr`).
 
 Hybra (ab 1.38.0, DEX `hybra`, `HYBRA_ADAPTER` in `src/dex-adapter.ts`, `src/hybra.ts`): Pools, Position-Manager und
 Router wie Aeros erstes Slipstream (`classicGauges`), Quote mit dem eigenen Quoter, Gauges von Blackhole
@@ -2592,7 +2603,11 @@ PoolManager. (1) USDG/cbBTC mit einem Hook des neuen Baus: „Position anlegen�
 großer Tausch aus der Range, Rebalance über das Startkommando mit Tausch, Nachlegen und Staken, Beobachten-Lauf;
 (2) USDG/GLD mit einem Hook des ersten Baus: ungestakt, Compound der Gebühren (`claimFees`, dann Einzahlen in dieselbe
 Range), Rebalance mit Staken, dann im Prozess Abholen, Verringern um 50 % und Erhöhen um 100 USDG; (3) FABLES-Claim
-einer echten Wallet aus der Beweis-Datei, Betrag wie von der App gerechnet.
+einer echten Wallet aus der Beweis-Datei, Betrag wie von der App gerechnet; (4, ab 1.41.0, allein mit
+`FABLES_TEIL=eth`) Pools mit nativem ETH: ETH/USDG (alter Hook) aus USDG angelegt, Compound der Gebühren in ETH,
+Rebalance mit Staken, Verringern um 50 % und Erhöhen um 100 USDG; ETH/PONS (neuer Hook) aus ETH angelegt und
+rebalanced. Nach jedem Teil hat sich das ETH der Wallet genau um das Gas ihrer Transaktionen geändert (alles ETH des
+Pools exakt umgewandelt), WETH und der andere Token um den gebuchten Rest.
 
 **Test von Nest** (`npm run e2e:nest-fork`, ab 1.36.0): Fork von HyperEVM (Port 8561, `FORK_URL` ändert das RPC)
 mit den echten Verträgen und Pools von Nest. Der Test ersetzt den Unterzeichner des `GaugeRewarder` (Speicherplatz

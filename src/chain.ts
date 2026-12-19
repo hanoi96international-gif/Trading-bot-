@@ -502,6 +502,32 @@ function topicToAddress(topic: string): string {
   return getAddress(`0x${topic.slice(26)}`);
 }
 
+/**
+ * Change of `account`'s native coin through a transaction, without its gas: the balance at the transaction's block
+ * minus the balance at the block before, plus the fee (on Robinhood Chain the fee is gas used × gas price, checked
+ * 19.12.2026). Undefined where that is not certain: another transaction of the account in the same block, or a node
+ * without balances of older blocks. No answer from the network is thrown.
+ */
+export async function nativeBalanceChange(
+  provider: { getBalance(address: string, blockTag?: number): Promise<bigint>; getBlock(block: number, prefetch?: boolean): Promise<{ prefetchedTransactions: readonly { from: string; hash: string }[] } | null> },
+  account: string,
+  receipt: Pick<TransactionReceipt, 'blockNumber' | 'hash' | 'fee'>,
+): Promise<bigint | undefined> {
+  try {
+    const [before, after, block] = await Promise.all([
+      provider.getBalance(account, receipt.blockNumber - 1),
+      provider.getBalance(account, receipt.blockNumber),
+      provider.getBlock(receipt.blockNumber, true),
+    ]);
+    const mine = (block?.prefetchedTransactions ?? []).filter((tx) => getAddress(tx.from) === getAddress(account));
+    if (!block || mine.length !== 1 || mine[0]!.hash !== receipt.hash) return undefined;
+    return after - before + receipt.fee;
+  } catch (error) {
+    if (isNoAnswer(error)) throw error;
+    return undefined;
+  }
+}
+
 /** Net change of `token` for `account` in this transaction (ERC-20 Transfer events). */
 export function netTokenFlow(
   receipt: TransactionReceipt,

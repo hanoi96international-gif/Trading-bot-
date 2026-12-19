@@ -31,6 +31,7 @@ import {
   incomingTransfers,
   isNoAnswer,
   mintedTokenId,
+  nativeBalanceChange,
   netTokenFlow,
 } from './chain.ts';
 import {
@@ -141,6 +142,14 @@ const npmIface = new Interface(POSITION_MANAGER_ABI);
 const gaugeIface = new Interface(GAUGE_ABI);
 const classicGaugeIface = new Interface(CLASSIC_GAUGE_ABI);
 const erc20Iface = new Interface(ERC20_ABI);
+/** WETH of a chain (Robinhood Chain: aeWETH, Transfer events on deposit and withdraw like a mint and a burn). */
+const wethIface = new Interface(['function deposit() payable', 'function withdraw(uint256 amount)']);
+/**
+ * Steps that take native ETH as it is (a Fables deposit pays it as value), bring more of it (the fees of a range) or do
+ * not touch WETH (the reward swap sells the reward). The swap of a rebalance or compound wraps only before it sells
+ * WETH (stepSwap): what it buys, and the ETH it leaves, go into the deposit without a wrap and an unwrap in between.
+ */
+const KEEP_NATIVE_STEPS: ReadonlySet<string> = new Set(['collect', 'swapReward', 'mint', 'increase']);
 
 const MAX_UINT128 = (1n << 128n) - 1n;
 const DEADLINE_SECONDS = 600;
@@ -924,8 +933,12 @@ export class Rebalancer {
     }
     if (meta.v4 && isNativeCurrency(meta.v4.currency0)) {
       this.out.log(
-        `Der Pool enthält natives ${nativeSymbol(meta.token0.symbol)}: der Bot zahlt es aus ${meta.token0.symbol} ein und bekommt es als ` +
-          `${meta.token0.symbol} zurück (dein ${nativeSymbol(meta.token0.symbol)} für Gas bleibt unberührt).`,
+        this.fables
+          ? `Der Pool enthält natives ${nativeSymbol(meta.token0.symbol)}: der Bot wandelt dafür ${meta.token0.symbol} um und das ausgezahlte ` +
+              `${nativeSymbol(meta.token0.symbol)} gleich wieder in ${meta.token0.symbol}, genau die Beträge des Pools (dein ` +
+              `${nativeSymbol(meta.token0.symbol)} für Gas bleibt unberührt).`
+          : `Der Pool enthält natives ${nativeSymbol(meta.token0.symbol)}: der Bot zahlt es aus ${meta.token0.symbol} ein und bekommt es als ` +
+            `${meta.token0.symbol} zurück (dein ${nativeSymbol(meta.token0.symbol)} für Gas bleibt unberührt).`,
       );
     }
     this.out.log(`Range beim Rebalance: ${this.describeRangeSetting()}`);
@@ -2266,6 +2279,11 @@ export class Rebalancer {
         if (!this.userOperation(rb) && !(await this.gasAcceptable())) return;
         // the next step reads what the last transaction changed: an RPC that lags behind is waited for first
         await this.chain.caughtUp();
+        // Fables pools with native ETH: what came in as ETH is WETH again before a step that works with WETH
+        if (this.holdsNative(rb) && !this.keepsNative(rb)) {
+          await this.wrapNative(rb);
+          continue;
+        }
         switch (rb.step) {
           case 'unstake':
             await this.stepUnstake(rb);
@@ -2764,6 +2782,11 @@ export class Rebalancer {
       this.save();
       return;
     }
+    if (swap.zeroForOne && this.holdsNative(rb)) {
+      // Fables with native ETH: the swap sells WETH, the ETH of the operation is WETH again first (then planned anew)
+      await this.wrapNative(rb);
+      return;
+    }
     const tokenIn = swap.zeroForOne ? meta.token0 : meta.token1;
     const tokenOut = swap.zeroForOne ? meta.token1 : meta.token0;
     await this.ensureSpender(rb, tokenIn, this.cfg.swapRouter, swap.amountIn, 'Router');
@@ -3179,11 +3202,28 @@ export class Rebalancer {
     const meta = await this.poolMeta(rb.pool);
     const token0 = meta.token0.address;
     const token1 = meta.token1.address;
+    // Fables pools with native ETH: token0 moves as ETH (no Transfer); what moved is read before anything is booked
+    const native = this.nativeFables(meta) ? await this.nativeFlow(rb, kind, receipt, meta) : undefined;
     await this.recordGas(receipt);
     switch (kind) {
       case 'approve':
         rb.pendingTx = undefined;
         break;
+      case 'wrap': {
+        rb.pendingTx = undefined;
+        const wrapped = netTokenFlow(receipt, token0, this.account);
+        rb.wrapNative = undefined;
+        rb.unwrapped = undefined;
+        this.out.log(`${this.fmt(wrapped, meta.token0)} aus ${nativeSymbol(meta.token0.symbol)} zurück in ${meta.token0.symbol} umgewandelt`);
+        break;
+      }
+      case 'unwrap': {
+        rb.pendingTx = undefined;
+        const unwrapped = max0(-netTokenFlow(receipt, token0, this.account));
+        rb.unwrapped = (BigInt(rb.unwrapped ?? '0') + unwrapped).toString();
+        this.out.log(`${this.fmt(unwrapped, meta.token0)} in ${nativeSymbol(meta.token0.symbol)} umgewandelt (für die Einzahlung)`);
+        break;
+      }
       case 'unstake': {
         if (this.nest && getAddress(receipt.to ?? ZeroAddress) === getAddress(this.nest.rewarder)) {
           // the rewarder pays the NEST to the wallet: into the budget where NEST is a token of the pool, else swapped
@@ -3216,8 +3256,10 @@ export class Rebalancer {
         break;
       }
       case 'withdraw': {
-        const got0 = netTokenFlow(receipt, token0, this.account, this.flowSource(rb));
+        const got0 = native?.amount ?? netTokenFlow(receipt, token0, this.account, this.flowSource(rb));
         const got1 = netTokenFlow(receipt, token1, this.account, this.flowSource(rb));
+        // the ETH is the operation's until it is wrapped (before the next step that works with WETH)
+        if (native) this.addNative(rb, native.amount);
         const balances = await this.balances(meta);
         rb.pendingTx = undefined;
         this.reportToNest('decrease', receipt, rb.pool);
@@ -3241,8 +3283,9 @@ export class Rebalancer {
         return;
       }
       case 'collect': {
-        const got0 = netTokenFlow(receipt, token0, this.account, this.flowSource(rb));
+        const got0 = native?.amount ?? netTokenFlow(receipt, token0, this.account, this.flowSource(rb));
         const got1 = netTokenFlow(receipt, token1, this.account, this.flowSource(rb));
+        if (native) this.addNative(rb, native.amount);
         rb.pendingTx = undefined;
         rb.budget0 = (BigInt(rb.budget0) + got0).toString();
         rb.budget1 = (BigInt(rb.budget1) + got1).toString();
@@ -3281,10 +3324,11 @@ export class Rebalancer {
       case 'mint': {
         const tokenId = this.fables ? this.depositedRange(receipt, meta, rb) : mintedTokenId(receipt, this.cfg.positionManager, this.account);
         if (tokenId === undefined) throw new Error(`Neue Positions-ID nicht im Beleg ${receipt.hash} gefunden.`);
-        const used0 = -netTokenFlow(receipt, token0, this.account);
+        const used0 = native?.amount ?? -netTokenFlow(receipt, token0, this.account);
         const used1 = -netTokenFlow(receipt, token1, this.account);
         rb.pendingTx = undefined;
         rb.newTokenId = tokenId.toString();
+        if (native) this.afterNativeDeposit(rb, native.rest);
         this.reportToNest('add', receipt);
         this.state.leftover0 = max0(BigInt(rb.budget0) - used0).toString();
         this.state.leftover1 = max0(BigInt(rb.budget1) - used1).toString();
@@ -3295,9 +3339,10 @@ export class Rebalancer {
         return;
       }
       case 'increase': {
-        const used0 = -netTokenFlow(receipt, token0, this.account);
+        const used0 = native?.amount ?? -netTokenFlow(receipt, token0, this.account);
         const used1 = -netTokenFlow(receipt, token1, this.account);
         rb.pendingTx = undefined;
+        if (native) this.afterNativeDeposit(rb, native.rest);
         this.reportToNest('add', receipt);
         this.state.leftover0 = (BigInt(this.state.leftover0) + max0(BigInt(rb.budget0) - used0)).toString();
         this.state.leftover1 = (BigInt(this.state.leftover1) + max0(BigInt(rb.budget1) - used1)).toString();
@@ -3314,7 +3359,8 @@ export class Rebalancer {
       case 'claim': {
         rb.pendingTx = undefined;
         // the claim spends none of the pool's tokens: all that came in is paid out (fees, a reward in a pool token)
-        const got0 = max0(netTokenFlow(receipt, token0, this.account));
+        const got0 = native?.amount ?? max0(netTokenFlow(receipt, token0, this.account));
+        if (native) this.addNative(rb, native.amount);
         const got1 = max0(netTokenFlow(receipt, token1, this.account));
         rb.budget0 = (BigInt(rb.budget0) + got0).toString();
         rb.budget1 = (BigInt(rb.budget1) + got1).toString();
@@ -3334,6 +3380,8 @@ export class Rebalancer {
           rb.claimedFarm = true;
           break;
         }
+        // fees paid as ETH: wrapped first, then the claim step finds nothing more to claim and ends the operation
+        if (this.holdsNative(rb)) break;
         await this.finishPayout(rb, rb.stakeAfter);
         return;
       }
@@ -3458,6 +3506,12 @@ export class Rebalancer {
   private async finish(rb: RebalanceState, staked: boolean): Promise<void> {
     if (rb.kind === 'decrease' || rb.kind === 'claim') {
       await this.finishPayout(rb, staked);
+      return;
+    }
+    if (this.holdsNative(rb)) {
+      // Fables with native ETH: the leftovers are WETH again before the operation ends (the stake step ends it then)
+      rb.step = 'stake';
+      this.save();
       return;
     }
     const meta = await this.poolMeta(rb.pool);
@@ -5338,12 +5392,6 @@ export class Rebalancer {
   private async readPositionFables(tokenId: bigint): Promise<PositionData> {
     const fables = this.fables!;
     const range = await this.fablesRange(tokenId);
-    if (isNativeCurrency(range.key.currency0)) {
-      throw new ConfigError(
-        `Position #${this.idText(tokenId)} liegt in einem Fables-Pool mit nativem ETH: den verwaltet der Bot noch nicht ` +
-          '(nur Pools aus zwei ERC-20-Token, z. B. mit USDG).',
-      );
-    }
     const [holding, earning] = await Promise.all([fables.holding(range, this.account), fables.earning(range.poolId)]);
     this.positionPools.set(tokenId, range.poolId);
     return {
@@ -5359,6 +5407,135 @@ export class Rebalancer {
       staked: holding.staked > 0n,
       mine: true,
     };
+  }
+
+  /** Fables pool whose currency0 is native ETH (the bot books it as WETH, like Uniswap V4). */
+  private nativeFables(meta: PoolMeta): boolean {
+    return !!this.fables && !!meta.v4 && isNativeCurrency(meta.v4.currency0);
+  }
+
+  /** ETH the operation holds as ETH (received and not wrapped yet, or unwrapped for a deposit). */
+  private nativeHeld(rb: RebalanceState): bigint {
+    return BigInt(rb.wrapNative ?? '0') + BigInt(rb.unwrapped ?? '0');
+  }
+
+  private holdsNative(rb: RebalanceState): boolean {
+    return this.nativeHeld(rb) > 0n;
+  }
+
+  /** The step works with the operation's ETH as it is (see KEEP_NATIVE_STEPS); an exit's or decrease's swap does not. */
+  private keepsNative(rb: RebalanceState): boolean {
+    return KEEP_NATIVE_STEPS.has(rb.step) || (rb.step === 'swap' && rb.kind !== 'exit' && rb.kind !== 'decrease');
+  }
+
+  private addNative(rb: RebalanceState, amount: bigint): void {
+    if (amount > 0n) rb.wrapNative = (BigInt(rb.wrapNative ?? '0') + amount).toString();
+  }
+
+  /** After a deposit with ETH as value: all ETH went with it; the hook's refund is wrapped before the next WETH step. */
+  private afterNativeDeposit(rb: RebalanceState, refund: bigint): void {
+    rb.unwrapped = undefined;
+    rb.wrapNative = refund > 0n ? refund.toString() : undefined;
+  }
+
+  /**
+   * Change of the wallet's ETH through a transaction, without its gas: the balance at its block minus the balance at
+   * the block before, plus the fee. Undefined where that is not certain: another transaction of the wallet in the same
+   * block, or a node that has no balances of older blocks.
+   */
+  private nativeDelta(receipt: TransactionReceipt): Promise<bigint | undefined> {
+    return nativeBalanceChange(this.chain.provider, this.account, receipt);
+  }
+
+  /**
+   * Fables pools with native ETH: how much token0 a transaction moved as ETH. Withdraw: the ETH received (the hook
+   * reports no amounts; at most the range's liquidity all in token0). Fees: the hook's FeesClaimed. Deposit: the ETH the
+   * hook kept of the value (it refunds the rest) and that rest. Undefined for transactions without ETH of the pool.
+   */
+  private async nativeFlow(
+    rb: RebalanceState,
+    kind: TxKind,
+    receipt: TransactionReceipt,
+    meta: PoolMeta,
+  ): Promise<{ amount: bigint; rest: bigint } | undefined> {
+    if (!['withdraw', 'collect', 'claim', 'mint', 'increase'].includes(kind)) return undefined;
+    const hook = getAddress(meta.v4!.hooks);
+    if (getAddress(receipt.to ?? ZeroAddress) !== hook) return undefined;
+    const events = receipt.logs
+      .filter((log) => getAddress(log.address) === hook)
+      .map((log) => {
+        try {
+          return FABLES_HOOK_ABI.parseLog(log);
+        } catch {
+          return undefined;
+        }
+      });
+    if (kind === 'collect' || kind === 'claim') {
+      let amount = 0n;
+      for (const event of events) if (event?.name === 'FeesClaimed' && getAddress(event.args.owner as string) === this.account) amount += event.args.amount0 as bigint;
+      return { amount, rest: 0n };
+    }
+    const delta = await this.nativeDelta(receipt);
+    if (kind === 'withdraw') {
+      const range = await this.fablesRange(BigInt(rb.oldTokenId));
+      let liquidity = 0n;
+      for (const event of events) if (event?.name === 'Withdrawn' && getAddress(event.args.owner as string) === this.account) liquidity += event.args.liquidity as bigint;
+      const sqrtA = sqrtPriceX96AtTick(range.tickLower);
+      const most = amountsForLiquidityExact(liquidity, sqrtA, sqrtA, sqrtPriceX96AtTick(range.tickUpper), false).amount0;
+      let amount = delta;
+      if (amount === undefined) {
+        // estimated from the price now (the exact amount is not readable): the wrap takes no more than the wallet holds
+        const pool = await this.readPool(rb.pool);
+        amount = amountsForLiquidityExact(liquidity, pool.sqrtPriceX96, sqrtA, sqrtPriceX96AtTick(range.tickUpper), false).amount0;
+        this.out.warn(`Das abgezogene ${nativeSymbol(meta.token0.symbol)} ließ sich nicht genau lesen, ich rechne mit ${this.fmt(amount, meta.token0)}.`);
+      }
+      return { amount: amount < 0n ? 0n : amount > most ? most : amount, rest: 0n };
+    }
+    // a deposit: the value went to the hook, the unspent part came back
+    const value = (await this.chain.provider.getTransaction(receipt.hash))?.value ?? this.nativeHeld(rb);
+    let used = delta === undefined ? undefined : -delta;
+    if (used === undefined) {
+      const pool = await this.readPool(rb.pool);
+      let liquidity = 0n;
+      for (const event of events) if (event?.name === 'Deposited' && getAddress(event.args.owner as string) === this.account) liquidity += event.args.liquidity as bigint;
+      used = amountsForLiquidityExact(liquidity, pool.sqrtPriceX96, sqrtPriceX96AtTick(rb.tickLower!), sqrtPriceX96AtTick(rb.tickUpper!), true).amount0;
+      this.out.warn(`Das eingezahlte ${nativeSymbol(meta.token0.symbol)} ließ sich nicht genau lesen, ich rechne mit ${this.fmt(used, meta.token0)}.`);
+    }
+    if (used < 0n) used = 0n;
+    if (used > value) used = value;
+    return { amount: used, rest: value - used };
+  }
+
+  /**
+   * Fables pools with native ETH: wraps the operation's ETH (what came out of the pool, a deposit's refund, ETH
+   * unwrapped for a deposit that did not happen) into WETH. Never more than that: the wallet's own ETH for gas stays.
+   */
+  private async wrapNative(rb: RebalanceState): Promise<void> {
+    const meta = await this.poolMeta(rb.pool);
+    let amount = this.nativeHeld(rb);
+    const balance = await this.chain.provider.getBalance(this.account, this.chain.readTag);
+    if (amount > balance) {
+      this.out.warn(`Im Wallet liegen nur ${this.fmt(balance, meta.token0)} ${nativeSymbol(meta.token0.symbol)}, ich wandle diese um.`);
+      amount = balance;
+    }
+    if (amount === 0n) {
+      rb.wrapNative = undefined;
+      rb.unwrapped = undefined;
+      this.save();
+      return;
+    }
+    const request = { to: meta.token0.address, data: wethIface.encodeFunctionData('deposit'), value: amount };
+    const receipt = await this.send(rb, 'wrap', `${this.fmt(amount, meta.token0)} aus ${nativeSymbol(meta.token0.symbol)} in ${meta.token0.symbol} umwandeln`, request);
+    await this.complete(rb, 'wrap', receipt);
+  }
+
+  /** Fables pools with native ETH: unwraps WETH of the budget until the operation holds `amount` as ETH. */
+  private async unwrapFor(rb: RebalanceState, meta: PoolMeta, amount: bigint): Promise<void> {
+    const missing = amount - this.nativeHeld(rb);
+    if (missing <= 0n) return;
+    const request = { to: meta.token0.address, data: wethIface.encodeFunctionData('withdraw', [missing]) };
+    const receipt = await this.send(rb, 'unwrap', `${this.fmt(missing, meta.token0)} in ${nativeSymbol(meta.token0.symbol)} umwandeln (für die Einzahlung)`, request);
+    await this.complete(rb, 'unwrap', receipt);
   }
 
   /** Fables: the wallet holds the position while it has shares of the range (undefined: withdrawn, by hand or by the bot). */
@@ -5532,9 +5709,17 @@ export class Rebalancer {
       return false;
     }
     const expected = amountsForLiquidityExact(liquidity, pool.sqrtPriceX96, sqrtA, sqrtB, true);
-    await this.ensureAllowance(rb, meta.token0, range.hook, amount0, 'Fables-Hook');
+    // a pool with native ETH takes token0 as value (the most it may take; the hook refunds the rest), WETH unwrapped for it
+    const native = this.nativeFables(meta);
+    if (native) await this.unwrapFor(rb, meta, amount0);
+    else await this.ensureAllowance(rb, meta.token0, range.hook, amount0, 'Fables-Hook');
     await this.ensureAllowance(rb, meta.token1, range.hook, amount1, 'Fables-Hook');
-    const request = { to: range.hook, data: fablesDepositCall(range, liquidity, amount0, amount1, await this.deadline()) };
+    const value = native ? this.nativeHeld(rb) : 0n;
+    const request = {
+      to: range.hook,
+      data: fablesDepositCall(range, liquidity, amount0, amount1, await this.deadline()),
+      ...(native ? { value } : {}),
+    };
     try {
       await this.simulate(() => this.chain.provider.call({ ...request, from: this.account }), request);
     } catch (error) {
@@ -5627,6 +5812,11 @@ export class Rebalancer {
     const fables = this.fables!;
     const [holding, earning] = await Promise.all([fables.holding(range, this.account, this.chain.readTag), fables.earning(range.poolId)]);
     const unstaked = holding.shares - holding.staked;
+    if (!rb.stakeAfter) {
+      // the operation ends unstaked (a pool with native ETH comes here after wrapping its leftovers)
+      await this.finish(rb, holding.staked > 0n);
+      return;
+    }
     if (unstaked <= 0n) {
       await this.finish(rb, holding.shares > 0n);
       return;
@@ -5688,7 +5878,6 @@ export class Rebalancer {
     ).flat();
     const routes = await Promise.all(
       candidates.map(async ({ tokenOut, key }) => {
-        if (isNativeCurrency(key.currency0)) return undefined;
         const zeroForOne = getAddress(key.currency0) === reward.address;
         const quote = await this.quoteIn({ pool: meta.address, tokenIn: reward.address, tokenOut: tokenOut.address, key: 0, amountIn: amount }, { key, zeroForOne }, true);
         if (!quote || quote.amountOut === 0n) return undefined;
@@ -5795,7 +5984,10 @@ export class Rebalancer {
     const blockTag = this.chain.readTag;
     const read = (token: TokenInfo) =>
       new Contract(token.address, ERC20_ABI, this.chain.provider).balanceOf(this.account, { blockTag }) as Promise<bigint>;
-    return Promise.all([read(meta.token0), read(meta.token1)]);
+    const [balance0, balance1] = await Promise.all([read(meta.token0), read(meta.token1)]);
+    // Fables with native ETH: the operation's ETH (not wrapped yet, or unwrapped for a deposit) is token0 as well
+    const rb = this.state.rebalance;
+    return [balance0 + (rb && this.nativeFables(meta) ? this.nativeHeld(rb) : 0n), balance1];
   }
 
   /** Minimum stake time of the gauge (unstaking earlier forfeits the AERO earned since staking). */

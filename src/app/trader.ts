@@ -5,6 +5,7 @@
 import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
+import { nativeBalanceChange } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
@@ -37,6 +38,7 @@ import {
   UniswapV4,
   candidateKeys,
   depositData,
+  isNativeCurrency,
   keysForPair,
   pairKey,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
@@ -1021,8 +1023,8 @@ export class Trader {
   }
 
   /**
-   * A Fables pool of the pair from Fables' registry (the one named, else the one with the most liquidity). Pools with
-   * native ETH are not for the bot yet: their hook takes ETH as value, the bot keeps WETH.
+   * A Fables pool of the pair from Fables' registry (the one named, else the one with the most liquidity). In a pool
+   * with native ETH the wallet's WETH stands for it (unwrapped for the deposit, see mintFables).
    */
   private async locateFables(target: PoolTarget): Promise<LocatedPool> {
     const v4 = await this.v4(target.chainId);
@@ -1039,9 +1041,6 @@ export class Trader {
     let found: NonNullable<(typeof pools)[number]> | undefined;
     for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
     if (!found) throw new TradeError('Diesen Pool gibt es bei Fables nicht (oder er ist nicht mehr aktiv).');
-    if (found.key.currency0 === ZeroAddress) {
-      throw new TradeError('Fables-Pools mit ETH nimmt der Bot noch nicht: Ihr Hook will ETH statt WETH. Pools mit zwei Token (z. B. USDG) gehen.');
-    }
     const { key, poolId, slot0 } = found;
     v4.rememberKey(key);
     return {
@@ -1053,8 +1052,9 @@ export class Trader {
       fee: slot0.fee,
       sqrtPriceX96: slot0.sqrtPriceX96,
       tick: slot0.tick,
-      address0: getAddress(key.currency0),
-      address1: getAddress(key.currency1),
+      // native ETH as WETH, as the wallet holds it
+      address0: v4.bookToken(key.currency0),
+      address1: v4.bookToken(key.currency1),
     };
   }
 
@@ -1185,7 +1185,15 @@ export class Trader {
     const { maxFee } = await this.wallet.fees(provider);
     // Uniswap V4 takes tokens through Permit2: two approvals per token
     const approve = fresh.v4Key ? 2n * GAS.approve : GAS.approve;
-    const gas = (wrap > 0n ? GAS.wrap : 0n) + (swap ? approve + GAS.swap : 0n) + 2n * approve + GAS.mint + (stake ? GAS.stake : 0n);
+    // Fables with native ETH: WETH is unwrapped for the deposit and the hook's refund wrapped back
+    const nativeFables = fresh.dex === 'fables' && !!fresh.v4Key && isNativeCurrency(fresh.v4Key.currency0);
+    const gas =
+      (wrap > 0n ? GAS.wrap : 0n) +
+      (swap ? approve + GAS.swap : 0n) +
+      2n * approve +
+      GAS.mint +
+      (stake ? GAS.stake : 0n) +
+      (nativeFables ? GAS.unwrap + GAS.wrap : 0n);
     const native = await provider.getBalance(engine.address);
     if (wrap + gas * maxFee > native) throw new TradeError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
     const decimalsShift = 10 ** (fresh.token0.decimals - fresh.token1.decimals);
@@ -1523,7 +1531,8 @@ export class Trader {
 
   /**
    * Deposit at Fables: the hook takes the tokens (approved to it, the amounts at most) for shares of the range, the
-   * liquidity the amounts pay for within a small price band.
+   * liquidity the amounts pay for within a small price band. A pool with native ETH takes token0 as value: the WETH is
+   * unwrapped for it, and the ETH the hook refunds is wrapped back (exactly that, read from the wallet's balance).
    */
   private async mintFables(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress) {
     const { info } = plan;
@@ -1532,7 +1541,8 @@ export class Trader {
     const me = this.wallet.requireEngine().address;
     const v4 = await this.v4(chainId);
     if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
-    await this.approve(chainId, info.token0, key.hooks, amount0, progress);
+    const native = isNativeCurrency(key.currency0);
+    if (!native) await this.approve(chainId, info.token0, key.hooks, amount0, progress);
     await this.approve(chainId, info.token1, key.hooks, amount1, progress);
     const { sqrtPriceX96 } = await v4.slot0(info.pool);
     const liquidity = liquidityWithinBand(
@@ -1545,13 +1555,30 @@ export class Trader {
     );
     if (liquidity === 0n) throw new TradeError('Die Beträge reichen für diese Range nicht.');
     const data = fablesDepositCall({ key, hook: key.hooks, tickLower: plan.tickLower, tickUpper: plan.tickUpper }, liquidity, amount0, amount1, await this.deadline(chainId));
+    const value = native ? amount0 : 0n;
+    if (native && amount0 > 0n) {
+      progress(`${formatAmount(amount0, info.token0.decimals)} ${info.token0.symbol} in ETH umwandeln …`);
+      await this.send(chainId, info.token0.address, weth9.encodeFunctionData('withdraw', [amount0]));
+    }
     try {
-      await this.wallet.provider(chainId).call({ to: key.hooks, data, from: me });
+      await this.wallet.provider(chainId).call({ to: key.hooks, data, from: me, value });
     } catch (error) {
+      if (value > 0n) await this.send(chainId, info.token0.address, weth9.encodeFunctionData('deposit'), value);
       throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
     }
     progress('Position anlegen …');
-    return this.sendForReceipt(chainId, key.hooks, data);
+    const receipt = await this.sendForReceipt(chainId, key.hooks, data, value);
+    if (value > 0n) {
+      // the hook refunds what the liquidity did not take: back into WETH, so it counts as the rest of the position
+      const change = await nativeBalanceChange(this.wallet.provider(chainId), me, receipt);
+      const refund = change === undefined ? 0n : change + value;
+      if (change === undefined) progress('Den Rest an ETH ließ sich nicht genau lesen, er bleibt als ETH im Wallet.');
+      else if (refund > 0n) {
+        progress(`Rest von ${formatAmount(refund, 18)} ETH zurück in ${info.token0.symbol} umwandeln …`);
+        await this.send(chainId, info.token0.address, weth9.encodeFunctionData('deposit'), refund < value ? refund : value);
+      }
+    }
+    return receipt;
   }
 
   /** Uniswap V4 of the chain (contracts checked once per provider), or undefined. */

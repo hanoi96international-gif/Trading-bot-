@@ -301,7 +301,7 @@ test('position labels: NFT ids as they are, a range id shortened', () => {
   assert.match(positionLabel(LAUNCH_RANGE_ID), /^[0-9a-f]{6}…[0-9a-f]{4}$/);
 });
 
-test('pool finder: Fables pools of two tokens are for the bot, those with native ETH not; the APR is the same for every width', () => {
+test('pool finder: Fables pools are for the bot, those with native ETH as well (booked as WETH); the APR is the same for every width', () => {
   const row = (symbol: string) => ({
     chain: 'Robinhood Chain',
     project: 'fables',
@@ -320,7 +320,8 @@ test('pool finder: Fables pools of two tokens are for the bot, those with native
   });
   const [cbbtc, eth] = finderPools([row('USDG-CBBTC'), row('ETH-USDG')] as never);
   assert.equal(cbbtc?.bot, 'fables');
-  assert.equal(eth?.bot, undefined, 'ETH pools take ETH as value');
+  assert.equal(eth?.bot, 'fables', 'ETH pools: the bot books the ETH as WETH (since 1.41.0)');
+  assert.equal(eth?.tokens?.[0]?.toLowerCase(), '0x0bd7d308f8e1639fab988df18a8011f41eacad73', 'WETH stands for the ETH');
   const gauge = cbbtc!.gauge!;
   assert.equal(gauge.farm, 'fables');
   assert.deepEqual(

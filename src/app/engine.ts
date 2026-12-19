@@ -1133,8 +1133,7 @@ export class Engine {
         const range = await ledger.range(rangeId);
         if (!range) return undefined;
         const holding = await ledger.holding(range, this.address);
-        // pools with native ETH take ETH as value: not for the bot (yet)
-        if (holding.shares === 0n || isNativeCurrency(range.key.currency0)) return undefined;
+        if (holding.shares === 0n) return undefined;
         const [slot0, symbol0, symbol1] = await Promise.all([
           v4.slot0(range.poolId),
           symbol(getAddress(range.key.currency0)),
