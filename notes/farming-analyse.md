@@ -1,4 +1,4 @@
-# Farming-Analyse (Stand 19.12.2026, nicht abgeschlossen)
+# Farming-Analyse (Stand 19.12.2026, alle Kandidaten der Liste geprüft)
 
 Frage des Nutzers: Welche DEXe auf den Chains der App zahlen konzentrierten Positionen einen eigenen Reward-Token (wie
 Aero)? Ziel: alle tragfähigen Farmen in den Bot einbauen, mit APR je Range im Pool-Finder. Regel: nichts Ungeprüftes
@@ -23,10 +23,10 @@ aus ihrem Ordner (nicht im Repo, `curl -o notes/farming-skripte/pools.json https
 | supernova-cl | Ethereum | 5 | 0,36 Mio. $ | DefiLlama 163 Mio. $ (Rechenweise, siehe unten), an der Chain ≈ 80 Tsd. $ (≈ 218 $ am Tag) | NOVA `0x00Da…0c78` | drin (1.39.0, siehe unten) |
 | hybra-v4 | HyperEVM | 13 | 0,37 Mio. $ | 0,28 Mio. $ | HYBR `0x067b…a9C8` (als rHYBR) | drin (1.38.0, siehe unten) |
 | thena-integral | BNB Chain | 10 | 0,5 Mio. $ | 0,20 Mio. $ | THE | drin (1.13.0) |
-| alien-base-v3 | Base | 8 | 0,34 Mio. $ | 0,06 Mio. $ | ALB | offen (Hinweis: Rewards evtl. nur für ALM-/LP-Token) |
+| alien-base-v3 | Base | 8 | 0,34 Mio. $ | 0,06 Mio. $ | ALB | **weggelassen:** ALB nur für Bunni-LP-Token (ERC-20), nicht für NFT-Positionen (siehe unten) |
 | alandale-v3 | Robinhood | 5 | 0,14 Mio. $ | 0,045 Mio. $ | LUTE `0xD1e8…AEeA` | drin (1.40.0, wie Nest: LUTE für die Wallet über den Server von Alandale, siehe unten) |
-| arrowfarm | Robinhood | 2 | 0,05 Mio. $ | 0,26 Mio. $ | `0x416D…7148` | offen (fremde Farm für LP anderer DEXe) |
-| Hydrex | Base | nicht bei DefiLlama gefunden | – | – | – | **als Nächstes** (Algebra mit Voter und Farming-Center, Adressen in den Skripten t1/t2, noch nicht ausgewertet) |
+| arrowfarm | Robinhood | 2 | 0,05 Mio. $ | 0,26 Mio. $ | `0x416D…7148` | **weggelassen:** ARROWFARM nur für Anteile der eigenen CLM-Vaults (siehe unten) |
+| Hydrex | Base | nicht bei DefiLlama gefunden | – | – | oHYDX | **weggelassen:** oHYDX nur für ICHI-Vault-Anteile, klassische LP-Token und Lending-Vaults; NFT-Positionen ohne Rewards und meist ohne Gebühren (siehe unten) |
 
 Nicht als Farm gezählt: Merkl-Kampagnen an einzelnen Uniswap-/SushiSwap-Pools (holt der Ernte-Bot ab), Curve, Convex,
 Lending, Vaults. Project X und HyperSwap (HyperEVM) haben laut DefiLlama keine Rewards.
@@ -288,3 +288,51 @@ Repository DefiLlama/yield-server (Subgraph bei Goldsky, Voter, Minter).
   anderen Adresse `InvalidSignature()` (0x8baa579f). Die Seite meldet ihrem Server keine Transaktionen (anders als Nest).
 - **Einbau (released in 1.40.0):** DEX `alandale` wie Nest (`walletRewards`,
   `ALANDALE_ADAPTER`, `RewardServer` in `src/nest.ts`: `NEST_SERVER`, `ALANDALE_SERVER`).
+
+## Hydrex (Base), an der Chain geprüft am 19.12.2026: weggelassen
+
+Skripte `notes/farming-skripte/hydrex/` (`x1`–`x5`, Multicall-Helfer `mc.cjs`).
+
+- **Aufbau:** Algebra Integral 1.2. Position-Manager `0xC63E9672f8e93234C73cE954a1d1292e4103Ab86` („Algebra Positions
+  NFT-V2“, 6.858 NFTs), Factory `0x36077D39cdC65E1e3FB65810430E5b2c4D5fA29E`, Pool-Deployer
+  `0x1595A5D101d69D2a2bAB2976839cC8eeEb13Ab94`, Farming-Center `0xB781A7afCf46dEC1Fa16a722eFD25433D1B9F261`, Eternal
+  Farming `0xdFEB2C88C32311792665b8626093193b959138D3`. Voter `0xc69E3eF39E3fFBcE2A1c570f8d3ADF76909ef17b` (Proxy,
+  Implementierung `0x9cb9…7233`), ve `0x25B2…d1e1`, HYDX `0x00000e7efa313F4E11Bfff432471eD9423AC6B30`.
+- **Eternal Farming leer:** `numOfIncentives()` 0; kein Plugin der 252 Algebra-Pools hat eine Farm (`incentive()` 0).
+- **Gauges sind ERC-20-Gauges** (`stakeToken()`, `deposit(uint256 amount)`, `earned(address,address)`, kein
+  `onERC721Received`). Reward ist **oHYDX** `0xA1136031150E50B015b41f1ca6B2e99e49D8cB78` („Option to buy HYDX w/
+  USDC“, `discount()` 30, Zahlung in USDC). Von den 440 Pools des Voters sind 152 ICHI-Vaults (z. B.
+  „IV-HYDX-0-WETH-USDC“), 36 andere ERC-20 (sAMM/vAMM-LP, steakUSDC, eUSDC) und 252 Algebra-Pools. Alle oHYDX gehen
+  an die ersten beiden Gruppen (am 19.12.2026 gut 58.700 bzw. 187.700 oHYDX am Tag, davon 181.500 an einen
+  Testpool „sAMM-SGT1/SGT2“); die Gauges der 252 Algebra-Pools haben `stakeToken` = Pool (kein ERC-20), Rate 0 und
+  nichts gestaked.
+- **Gebühren:** 250 der 252 Algebra-Pools haben `communityFee` 1000 (alle Gebühren an die Voter). Eine eigene
+  NFT-Position verdiente dort weder Rewards noch Gebühren.
+- **Entscheidung:** nicht einbauen. Der Bot verwaltet eigene Positionen; Anteile an ICHI-Vaults wären ein anderes
+  Produkt (der Vault rebalanced selbst).
+
+## Alien Base (Base), an der Chain geprüft am 19.12.2026: weggelassen
+
+Skript `notes/farming-skripte/alienbase/a1.cjs`; Quelle DefiLlama-Adapter `alien-base-v3` (`albReward.js`).
+
+- Die Rewards kommen vom Distributor `0xe98af15fdc6f64ef81e53e0ae8ac8da31c577fc4` (der alte MasterChef hat
+  allocPoint 0). Seine 13 Farmen (`poolInfo(pid).lpToken`) sind alle **Bunni-LP-Token** (ERC-20, z. B. „Bunni
+  ALB/WETH LP“ `0x45Aa…B017`, keine ERC-721-Schnittstelle); 11 zahlen, zusammen gut 69.000 ALB am Tag.
+- Die Zeilen mit `apyReward` bei DefiLlama („Ultra Narrow“, „Narrow“, „Wide“, „Infinite“) sind diese Bunni-Token; die
+  Pools selbst (Gebührenstufen) haben keine Rewards.
+- **Entscheidung:** nicht einbauen (eigene NFT-Positionen bekommen kein ALB).
+
+## Arrowfarm (Robinhood Chain), an der Chain geprüft am 19.12.2026: weggelassen
+
+Skripte `notes/farming-skripte/arrowfarm/` (`f1`–`f4`); Quelle DefiLlama-Adapter `arrowfarm`.
+
+- Arrowfarm ist ein Vault-Anbieter (CLM: „Arrowfarm UniV3 NVDA-USDG CLM“, „Arrowfarm Velo PONS-ETH CLM“, „Arrowfarm
+  Fables USDG-GLD CLM“ …; Vault-Factory `0x086d837E84A59aB0E91861A773c8130ce4265440`, Strategy-Factory
+  `0xd626504db63FBe10Ea98a99f52717c5315e9eD46`). ARROWFARM `0x416D0C4B431Cfa33b4A4974e3DfC9f5089137148` prägt nur
+  der ArrowChef `0x0591F89386eBfF9AA52903939774E218eA25eC55` (Proxy, Implementierung `0xd43f…e395`,
+  `deposit(address token, uint256 amount)`, `arrowPerSecond` 0,00267 ≈ 230 ARROWFARM am Tag, `emissionEnd`
+  1820155650).
+- Seine 37 Pools (`poolTokens(i)`) sind 36 Anteile eigener Arrowfarm-Vaults und „Arrow Steakhouse USDG“, alle ERC-20,
+  keine NFT-Positionen.
+- **Entscheidung:** nicht einbauen.
+
