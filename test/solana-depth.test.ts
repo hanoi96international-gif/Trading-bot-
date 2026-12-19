@@ -1,0 +1,232 @@
+// The finder's APR by range for Solana's pools: Orca's and Raydium's pools by their ticks, Meteora's pairs by their
+// bins; the pairs found at the addresses the program gives them. Accounts captured from mainnet on 19.12.2026.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { RangeReader, depthReadable } from '../src/app/range-reader.ts';
+import { SolanaPositions } from '../src/app/solana-positions.ts';
+import type { SolanaTokenInfo, SolanaTokens } from '../src/app/solana-wallet.ts';
+import { type BinDepth, type PoolDepth, binDepthGauge, poolDepthGauge } from '../src/gauge-pools.ts';
+import { type FinderPool, meteoraBinStep, rangeApr } from '../src/pools.ts';
+import { decodeBase64 } from '../src/solana/base.ts';
+import {
+  binLiquidity,
+  binsForPercent,
+  meteoraPairCandidates,
+  meteoraPresetAddress,
+  parseDlmmPair,
+  parseDlmmPreset,
+  presetBaseFee,
+} from '../src/solana/meteora-dlmm.ts';
+import { USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
+import type { RawAccount, SolanaRpc } from '../src/solana/rpc.ts';
+
+const fixture = JSON.parse(readFileSync(new URL('./fixtures/solana-depth.json', import.meta.url), 'utf8')) as {
+  meteora: { pair: string };
+  raydium: { pool: string; feeRate: number; tvlUsd: number; mintA: string; mintB: string; symbolA: string; symbolB: string };
+  accounts: Record<string, { owner: string; lamports: number; data: string }>;
+};
+const account = (address: string): RawAccount | undefined => {
+  const entry = fixture.accounts[address];
+  return entry ? { owner: entry.owner, lamports: BigInt(entry.lamports), data: decodeBase64(entry.data), executable: false } : undefined;
+};
+const SPYX_SOL = fixture.meteora.pair;
+const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+
+/** A node answering from the captured accounts, counting what it was asked. */
+function fakeRpc() {
+  const asked: string[] = [];
+  const rpc = {
+    accounts: async (addresses: string[]) => {
+      asked.push(...addresses);
+      return addresses.map(account);
+    },
+  } as unknown as SolanaRpc;
+  return { rpc, asked };
+}
+
+function fakeTokens(prices: Record<string, number>): SolanaTokens {
+  return {
+    info: async (mints: string[]) =>
+      new Map(mints.filter((mint) => prices[mint] !== undefined).map((mint) => [mint, { mint, symbol: '', usdPrice: prices[mint] } as SolanaTokenInfo])),
+  } as unknown as SolanaTokens;
+}
+
+function memoryStorage() {
+  const map = new Map<string, string>();
+  return { map, get: (key: string) => map.get(key), set: (key: string, value: string) => void map.set(key, value), remove: (key: string) => void map.delete(key) };
+}
+
+function positionsWith(options: { tokens?: SolanaTokens; storage?: ReturnType<typeof memoryStorage>; api?: (url: string) => unknown }) {
+  const { rpc, asked } = fakeRpc();
+  const urls: string[] = [];
+  const storage = options.storage ?? memoryStorage();
+  const positions = new SolanaPositions({
+    storage,
+    requester: async (request) => {
+      urls.push(request.url);
+      const body = options.api?.(request.url);
+      return body === undefined ? { status: 404, body: '' } : { status: 200, body: JSON.stringify(body) };
+    },
+    log: () => undefined,
+    changed: () => undefined,
+    rpc,
+    tokens: options.tokens,
+  });
+  return { positions, asked, urls, storage };
+}
+
+const finderPool = (extra: Partial<FinderPool>): FinderPool =>
+  ({
+    id: 'p',
+    chain: 'Solana',
+    project: 'meteora-dlmm',
+    dex: 'Meteora',
+    pair: 'SPYx/SOL',
+    tokens: [SPYX, WSOL_MINT],
+    categories: ['etf'],
+    kind: 'ETF',
+    tvlUsd: 200_000,
+    apy: 30,
+    apyBase: 30,
+    url: '',
+    solana: 'meteora',
+    ...extra,
+  }) as FinderPool;
+
+test('Meteora presets: bin step, base factor and index as the chain holds them', () => {
+  const at = (index: number) => parseDlmmPreset(account(meteoraPresetAddress(index))!.data)!;
+  assert.deepEqual(at(0), { index: 0, binStep: 1, baseFactor: 10_000, baseFeePowerFactor: 0 });
+  assert.deepEqual(at(71), { index: 71, binStep: 20, baseFactor: 10_000, baseFeePowerFactor: 0 });
+  assert.deepEqual(at(200), { index: 200, binStep: 400, baseFactor: 1_000, baseFeePowerFactor: 0 });
+  // 0.2 % for bin step 20 with base factor 10000: in billionths
+  assert.equal(presetBaseFee(at(71)), 2_000_000n);
+  // a pair is no preset
+  assert.equal(parseDlmmPreset(account(SPYX_SOL)!.data), undefined);
+});
+
+test('Meteora pairs at the addresses the program gives them: old pairs by bin step, newer ones by their preset', () => {
+  // SOL/USDC bin step 1 (the largest pair, made before presets v2)
+  assert.ok(meteoraPairCandidates(WSOL_MINT, USDC_MINT, 1, []).includes('HTvjzsfX3yU6BUodCjZ5vZkUrAxMDTrBs3CJaq43ashR'));
+  // SPYx/SOL from preset 71, in either order of the mints; a preset of another bin step adds nothing
+  const preset71 = { index: 71, binStep: 20, baseFactor: 10_000, baseFeePowerFactor: 0 };
+  const other = { index: 0, binStep: 1, baseFactor: 10_000, baseFeePowerFactor: 0 };
+  assert.ok(meteoraPairCandidates(SPYX, WSOL_MINT, 20, [preset71, other]).includes(SPYX_SOL));
+  assert.ok(meteoraPairCandidates(WSOL_MINT, SPYX, 20, [preset71]).includes(SPYX_SOL));
+  assert.equal(meteoraPairCandidates(SPYX, WSOL_MINT, 20, [other]).length, 1);
+  assert.ok(!meteoraPairCandidates(SPYX, WSOL_MINT, 10, [preset71]).includes(SPYX_SOL));
+  assert.equal(meteoraBinStep({ poolMeta: '0.2% - binStep 20' }), 20);
+  assert.equal(meteoraBinStep({ poolMeta: 'Concentrated - 0.05%' }), undefined);
+});
+
+test('a bin holds its liquidity at its own price: x · price + y', () => {
+  assert.equal(binLiquidity({ amountX: 0n, amountY: 500n, priceX64: 3n << 64n }), 500n);
+  assert.equal(binLiquidity({ amountX: 100n, amountY: 0n, priceX64: 3n << 64n }), 300n);
+  assert.equal(binLiquidity({ amountX: 100n, amountY: 50n, priceX64: 1n << 63n }), 100n);
+});
+
+test('APR by range of a Meteora pair: the bins the bot opens, at least 3 and at most 69', () => {
+  const pool = finderPool({ feesUsd1d: 100 });
+  const gauge = binDepthGauge({ binStep: 20, binUsd: 1_000 }, pool, { farm: false })!;
+  assert.deepEqual(gauge.bins, { step: 20, counts: [5, 15, 35, 69] });
+  assert.deepEqual(
+    gauge.bins!.counts,
+    [0.5, 1.5, 3.5, 10].map((percent) => 2 * binsForPercent(percent, 20).side + 1),
+  );
+  // the active bin and those below at full worth, each bin above a little less
+  assert.ok(gauge.ranges[0]!.activeUsd < 5_000 && gauge.ranges[0]!.activeUsd > 4_980);
+  const aprs = gauge.ranges.map((range) => rangeApr(gauge, range.percent, 1_000, false)!);
+  assert.ok(aprs[0]! > aprs[1]! && aprs[1]! > aprs[2]! && aprs[2]! > aprs[3]!);
+  // 36.500 $ fees a year next to 5 bins of 1.000 $ for 1.000 $
+  assert.ok(Math.abs(aprs[0]! - (36_500 / (gauge.ranges[0]!.activeUsd + 1_000)) * 100) < 1e-9);
+  assert.equal(gauge.plain, 'position');
+  // a wide bin step: the narrow widths are all one bin each side
+  const wide = binDepthGauge({ binStep: 400, binUsd: 1_000 }, pool, { farm: false })!;
+  assert.deepEqual(wide.bins!.counts, [3, 3, 3, 5]);
+  assert.equal(binDepthGauge({ binStep: 20, binUsd: 0 }, pool, { farm: false }), undefined);
+});
+
+test('a Meteora pair read for the finder: found by its preset, the median of the bins at the price in dollars', async () => {
+  const storage = memoryStorage();
+  storage.set('meteoraPresets', JSON.stringify({ at: Date.now(), list: [[71, 20, 10_000, 0], [0, 1, 10_000, 0]] }));
+  const { positions, asked, urls } = positionsWith({ storage, tokens: fakeTokens({ [WSOL_MINT]: 130 }) });
+  const depth = (await positions.poolDepth('meteora', SPYX, WSOL_MINT, { feeRate: 2_000, tvlUsd: 200_000, binStep: 20 })) as BinDepth;
+  assert.equal(depth.binStep, 20);
+  const pair = parseDlmmPair(SPYX_SOL, account(SPYX_SOL)!.data);
+  assert.ok(depth.binUsd > 0 && depth.binUsd < 2_000_000, `binUsd ${depth.binUsd}`);
+  assert.ok(asked.includes(SPYX_SOL));
+  assert.equal(urls.length, 0, 'found without Jupiter');
+  // the same dollars when only SPYx had a price (derived from the active bin's price)
+  const solPerSpyx = 130; // any price: SOL from SPYx at the bin's price
+  const price = Math.pow(1 + 20 / 10_000, pair.activeId) * 10 ** (8 - 9);
+  const viaX = positionsWith({ storage, tokens: fakeTokens({ [SPYX]: solPerSpyx * price }) });
+  const other = (await viaX.positions.poolDepth('meteora', WSOL_MINT, SPYX, { feeRate: 2_000, binStep: 20 })) as BinDepth;
+  assert.ok(Math.abs(other.binUsd / depth.binUsd - 1) < 0.02, `${other.binUsd} ≈ ${depth.binUsd}`);
+  // a bin step the pair does not have: not this pair
+  await assert.rejects(() => positions.poolDepth('meteora', SPYX, WSOL_MINT, { feeRate: 2_000, binStep: 25 }), /nicht zu finden/);
+});
+
+test('Meteora presets read from the chain once and kept', async () => {
+  const { positions, asked, storage } = positionsWith({ tokens: fakeTokens({ [WSOL_MINT]: 130 }) });
+  await positions.poolDepth('meteora', SPYX, WSOL_MINT, { feeRate: 2_000, binStep: 20 });
+  const kept = JSON.parse(storage.get('meteoraPresets')!) as { list: number[][] };
+  // pages of 50 until a page has none: 0 in the first, 71 in the second, the third empty
+  assert.deepEqual(kept.list, [[0, 1, 10_000, 0], [71, 20, 10_000, 0]]);
+  assert.equal(asked.filter((address) => address === meteoraPresetAddress(140)).length, 1);
+  assert.ok(!asked.includes(meteoraPresetAddress(200)));
+  const before = asked.length;
+  await positions.poolDepth('meteora', SPYX, WSOL_MINT, { feeRate: 2_000, binStep: 20 });
+  assert.ok(!asked.slice(before).includes(meteoraPresetAddress(0)), 'second time from the store');
+});
+
+test("a Raydium pool read for the finder: its API names the pool, ticks and liquidity like Uniswap's", async () => {
+  const r = fixture.raydium;
+  const api = (url: string) =>
+    url.startsWith('https://api-v3.raydium.io/pools/info/mint')
+      ? {
+          data: {
+            data: [
+              {
+                programId: 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK',
+                id: r.pool,
+                mintA: { address: r.mintA, symbol: r.symbolA },
+                mintB: { address: r.mintB, symbol: r.symbolB },
+                feeRate: r.feeRate / 1_000_000,
+                tvl: r.tvlUsd,
+              },
+            ],
+          },
+        }
+      : undefined;
+  // without Jupiter's prices: USDC counts as a dollar
+  const { positions } = positionsWith({ api });
+  const depth = (await positions.poolDepth('raydium', WSOL_MINT, USDC_MINT, { feeRate: r.feeRate, tvlUsd: r.tvlUsd })) as PoolDepth;
+  assert.equal(depth.decimals0, 9);
+  assert.equal(depth.decimals1, 6);
+  assert.equal(depth.usd1, 1);
+  const root = Number(depth.sqrtPriceX96) / 2 ** 96;
+  const solUsd = root * root * 10 ** (9 - 6);
+  assert.ok(solUsd > 50 && solUsd < 1_000, `SOL ${solUsd} $`);
+  // the tick and the price agree (Uniswap's ticks)
+  assert.ok(Math.abs(Math.log(1.0001 ** depth.tick * 1e3 / solUsd)) < 0.001);
+  const gauge = poolDepthGauge(depth, finderPool({ solana: 'raydium', pair: 'SOL/USDC', tokens: [WSOL_MINT, USDC_MINT], feesUsd1d: 1_000 }), { farm: false })!;
+  assert.ok(gauge.ranges.every((range, i) => i === 0 || range.activeUsd > gauge.ranges[i - 1]!.activeUsd));
+  // another fee than the finder's pool: no table for a pool that is not the card's
+  await assert.rejects(() => positions.poolDepth('raydium', WSOL_MINT, USDC_MINT, { feeRate: 500, tvlUsd: r.tvlUsd }), /Gebühr/);
+  // a TVL far from the card's: not the card's pool
+  await assert.rejects(() => positions.poolDepth('raydium', WSOL_MINT, USDC_MINT, { feeRate: r.feeRate, tvlUsd: r.tvlUsd / 100 }), /TVL/);
+});
+
+test('the range reader reads Solana pools too, Meteora with its bins', async () => {
+  const meteora = finderPool({ id: 'm', feesUsd1d: 50 });
+  const orca = finderPool({ id: 'o', solana: 'orca', project: 'orca-dex', pair: 'SOL/USDC', tokens: [WSOL_MINT, USDC_MINT] });
+  assert.ok(depthReadable(meteora) && depthReadable(orca));
+  assert.ok(!depthReadable(finderPool({ id: 'x', tokens: [SPYX] })));
+  const reader = new RangeReader(async (pool) => (pool.solana === 'meteora' ? { binStep: 20, binUsd: 2_000 } : Promise.reject(new Error('no'))), () => undefined);
+  reader.want([meteora, orca]);
+  await reader.settled();
+  assert.deepEqual(reader.gauge(meteora)?.bins?.counts, [5, 15, 35, 69]);
+  // the create dialog's width: ±5 % are 24 bins each side at a bin step of 0.2 %
+  assert.deepEqual(reader.gauge(meteora, [5])?.bins?.counts, [49]);
+  assert.equal(reader.gauge(orca), undefined);
+});

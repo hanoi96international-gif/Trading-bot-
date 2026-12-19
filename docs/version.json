@@ -1,10 +1,9 @@
 {
-  "versionCode": 76,
-  "versionName": "1.48.0-web",
-  "sw": "76-58add6737ede",
+  "versionCode": 77,
+  "versionName": "1.49.0-web",
+  "sw": "77-2b973b02d975",
   "notes": [
-    "Meteora (Solana, DLMM): Positionen anzeigen, anlegen, rebalancen, Compound, Erhöhen, Verringern, Auflösen",
-    "Meteora-Pools im Pool-Finder (Chain Solana) und als Kachel im Reiter DEXe",
-    "Vorhandene Meteora-Positionen über die Adresse der Position hinzufügen"
+    "APR je Range auch für Meteora, Orca und Raydium im Pool-Finder (Meteora mit der Zeile „Bins“: so viele Bins legt der Bot für die Breite an)",
+    "„Im Bot anlegen“ auf Solana nennt die erwartete APR der gewählten Range"
   ]
 }

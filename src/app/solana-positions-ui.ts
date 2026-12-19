@@ -397,7 +397,16 @@ export class SolanaPositionsView {
    * "Im Bot anlegen" at a Solana pool of the pool finder: the pools of the pair on its DEX, the one DefiLlama means
    * (same fee, closest TVL) first and marked.
    */
-  pairPoolsDialog(pair: { dex: SolanaDex; mintA: string; mintB: string; label: string; feeRate?: number; tvlUsd?: number }): void {
+  pairPoolsDialog(pair: {
+    dex: SolanaDex;
+    mintA: string;
+    mintB: string;
+    label: string;
+    feeRate?: number;
+    tvlUsd?: number;
+    /** The finder's expected APR of a range of its pool (the first offer), as a line for the form. */
+    expectedApr?: (percent: number) => string | undefined;
+  }): void {
     if (!this.hooks.hasWallet()) {
       this.hooks.setupWallet();
       return;
@@ -411,7 +420,7 @@ export class SolanaPositionsView {
           ...(pools.length
             ? [
                 h('p', { class: 'small muted' }, 'Der erste ist der Pool aus dem Pool-Finder; die anderen haben eine andere Gebühr.'),
-                ...pools.slice(0, 8).map((pool, index) => this.poolRow(pool, index === 0)),
+                ...pools.slice(0, 8).map((pool, index) => this.poolRow(pool, index === 0, index === 0 ? pair.expectedApr : undefined)),
               ]
             : [h('p', { class: 'small muted' }, `Kein Pool des Paars mit mindestens 1.000 $ Liquidität bei ${DEX_NAMES[pair.dex]}.`)]),
         );
@@ -421,7 +430,7 @@ export class SolanaPositionsView {
       });
   }
 
-  private poolRow(pool: SolanaPoolOffer, chosen = false): HTMLElement {
+  private poolRow(pool: SolanaPoolOffer, chosen = false, expectedApr?: (percent: number) => string | undefined): HTMLElement {
     return h(
       'div',
       { class: chosen ? 'solana-pool chosen' : 'solana-pool' },
@@ -432,7 +441,7 @@ export class SolanaPositionsView {
         h('span', { class: 'small muted' }, ` · ${DEX_NAMES[pool.dex]} · ${(pool.feeRate / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 3 })} %`),
         h('p', { class: 'small' }, `TVL ${money(pool.tvlUsd)}`, pool.apr !== undefined ? ` · APR 24 h ${pool.apr.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : ''),
       ),
-      h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool) }, 'Anlegen'),
+      h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool, expectedApr) }, 'Anlegen'),
     );
   }
 
@@ -534,7 +543,7 @@ export class SolanaPositionsView {
     );
   }
 
-  createDialog(pool: SolanaPoolOffer): void {
+  createDialog(pool: SolanaPoolOffer, expectedApr?: (percent: number) => string | undefined): void {
     const holdingOf = (mint: string) => this.hooks.holdings().find((holding) => holding.mint === (mint === WSOL_MINT ? NATIVE_SOL : mint) && holding.amount > 0n);
     const sides = [
       { side: 'A' as const, mint: pool.mintA, symbol: pool.symbolA, holding: holdingOf(pool.mintA) },
@@ -547,6 +556,10 @@ export class SolanaPositionsView {
     const token = h('select', { 'aria-label': 'Einzahlen mit' }, ...sides.map((entry, i) => h('option', { value: String(i) }, `${entry.symbol} (${amountText(entry.holding!.uiAmount)})`)));
     const value = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off' });
     let rangePercent = DEFAULT_RANGE_PERCENT;
+    // from the pool finder: what the range would earn (its APR by range, src/app/range-reader.ts)
+    const expected = h('p', { class: 'small create-apr' });
+    const showExpected = () => void (expected.textContent = expectedApr?.(rangePercent) ?? '');
+    showExpected();
     const chips = h(
       'div',
       { class: 'segmented solana-range-chips', role: 'group', 'aria-label': 'Range' },
@@ -559,6 +572,7 @@ export class SolanaPositionsView {
             onclick: (event: Event) => {
               rangePercent = percent;
               for (const button of chips.querySelectorAll('button')) button.classList.toggle('active', button === event.currentTarget);
+              showExpected();
             },
           },
           `±${percent} %`,
@@ -574,6 +588,7 @@ export class SolanaPositionsView {
         h('label', { class: 'field' }, h('span', {}, 'Betrag'), value),
         h('p', { class: 'small muted' }, 'Der Bot tauscht den passenden Teil in den anderen Token (über Jupiter, Raydium oder Relay) und legt die Position an.'),
         h('div', { class: 'field' }, h('span', {}, 'Range um den Preis'), chips),
+        expected,
         h('label', { class: 'switch-row' }, auto, h('span', {}, 'Automatisch rebalancen und Erträge einzahlen')),
         h('p', { class: 'small muted' }, pool.dex === 'meteora' ? 'Kosten: Gebühren und die Miete des Positionskontos (etwa 0,02 SOL, kommt beim Auflösen zurück); fehlt im Pool ein Bin-Array für die Range, kostet es einmalig etwa 0,026 SOL (kommt nicht zurück). Eine Meteora-Position umfasst höchstens 69 Bins; eine breitere Range kürzt der Bot darauf.' : `Kosten: Gebühren und die Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück)${pool.dex === 'raydium' ? '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwa 0,027 SOL (kommt nicht zurück)' : '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwas Miete (kommt nicht zurück)'}.`),
         message,

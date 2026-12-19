@@ -27,6 +27,7 @@ const ACCOUNT = {
   pair: Uint8Array.of(33, 11, 49, 98, 181, 101, 177, 13),
   binArray: Uint8Array.of(92, 142, 92, 220, 5, 148, 70, 181),
   position: Uint8Array.of(117, 176, 212, 199, 245, 180, 133, 182),
+  presetParameter2: Uint8Array.of(171, 236, 148, 115, 162, 113, 222, 174),
 };
 
 const IX = {
@@ -179,6 +180,71 @@ export function parseDlmmPair(address: string, data: Uint8Array): DlmmPair {
     programX: tokenProgram(l.u8(880)),
     programY: tokenProgram(l.u8(881)),
   };
+}
+
+/** A preset parameter (v2): the bin step and base fee a pair made from it starts with. */
+export interface DlmmPreset {
+  index: number;
+  binStep: number;
+  baseFactor: number;
+  baseFeePowerFactor: number;
+}
+
+export const PRESET2_BYTES = 192;
+
+/** Account of preset parameter (v2) number `index` (the program has a few hundred, numbered from 0). */
+export function meteoraPresetAddress(index: number): string {
+  const seed = new Uint8Array(2);
+  new DataView(seed.buffer).setUint16(0, index, true);
+  return findProgramAddress([encoder.encode('preset_parameter2'), seed], METEORA_DLMM_PROGRAM)[0];
+}
+
+/** Bin step @8, base factor @10, index @28, base fee power factor @30 (checked on mainnet 19.12.2026). */
+export function parseDlmmPreset(data: Uint8Array): DlmmPreset | undefined {
+  const l = new Layout(data);
+  if (!l.is(ACCOUNT.presetParameter2) || data.length < PRESET2_BYTES) return undefined;
+  return { binStep: l.u16(8), baseFactor: l.u16(10), index: l.u16(28), baseFeePowerFactor: l.u8(30) };
+}
+
+/** Base fee of pairs made from a preset, in billionths (as `baseFeeRate` of a pair). */
+export function presetBaseFee(preset: Pick<DlmmPreset, 'binStep' | 'baseFactor' | 'baseFeePowerFactor'>): bigint {
+  return BigInt(preset.baseFactor) * BigInt(preset.binStep) * 10n * 10n ** BigInt(preset.baseFeePowerFactor);
+}
+
+/** The two mints in the order the program sorts them for its addresses (by their bytes). */
+function sortedMints(mintA: string, mintB: string): [Uint8Array, Uint8Array] {
+  const a = publicKeyBytes(mintA);
+  const b = publicKeyBytes(mintB);
+  for (let i = 0; i < 32; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? [a, b] : [b, a];
+  return [a, b];
+}
+
+/**
+ * Addresses a pair of two mints with a bin step can have (Meteora's own API is gone, and the node refuses a search
+ * over the program): the old pairs [mints, bin step] (SOL/USDC bin step 1), [mints, bin step, base factor], and the
+ * pairs made from a preset (v2) [preset, mints] (SPYx/SOL from preset 71). The pair read there tells whether it is one.
+ */
+export function meteoraPairCandidates(mintA: string, mintB: string, binStep: number, presets: readonly DlmmPreset[], baseFactors: readonly number[] = []): string[] {
+  const [min, max] = sortedMints(mintA, mintB);
+  const u16 = (value: number) => {
+    const bytes = new Uint8Array(2);
+    new DataView(bytes.buffer).setUint16(0, value, true);
+    return bytes;
+  };
+  const out = new Set<string>();
+  out.add(findProgramAddress([min, max, u16(binStep)], METEORA_DLMM_PROGRAM)[0]);
+  for (const factor of new Set(baseFactors)) {
+    if (factor > 0 && factor < 65_536) out.add(findProgramAddress([min, max, u16(binStep), u16(factor)], METEORA_DLMM_PROGRAM)[0]);
+  }
+  for (const preset of presets) {
+    if (preset.binStep === binStep) out.add(findProgramAddress([publicKeyBytes(meteoraPresetAddress(preset.index)), min, max], METEORA_DLMM_PROGRAM)[0]);
+  }
+  return [...out];
+}
+
+/** A bin's liquidity in raw Y at its own price (x · price + y): it stays the same while swaps go through the bin. */
+export function binLiquidity(bin: Pick<DlmmBin, 'amountX' | 'amountY' | 'priceX64'>): bigint {
+  return ((bin.amountX * bin.priceX64) >> 64n) + bin.amountY;
 }
 
 /** Whether a bin's bytes 48…80 are limit-order fields (else the rewards per token), as the SDK decides it. */

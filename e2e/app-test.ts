@@ -441,6 +441,25 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
         ...(localStorage.getItem('__uniPool')
           ? [{ ...pool('uni-base', 'Base', 'uniswap-v3', 'WETH-USDC', 24, 20, 4_000_000), underlyingTokens: local, poolMeta: '0.3%', apyBase: 24, apyReward: 0 }]
           : []),
+        // Orca's GLDx/USDC and Meteora's SPYx/SOL with their real accounts (only where the test asks for them: the
+        // finder's APR by range of Solana's pools)
+        ...(localStorage.getItem('__solanaPools')
+          ? [
+              {
+                ...pool('orca-gldx', 'Solana', 'orca-dex', 'GLDx-USDC', 40, 35, 162_863),
+                underlyingTokens: ['Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+                apyBase: 40,
+                apyReward: 0,
+              },
+              {
+                ...pool('meteora-spyx', 'Solana', 'meteora-dlmm', 'SPYx-SOL', 30, 25, 200_000),
+                underlyingTokens: ['XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', 'So11111111111111111111111111111111111111112'],
+                poolMeta: '0.2% - binStep 20',
+                apyBase: 30,
+                apyReward: 0,
+              },
+            ]
+          : []),
         { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single' },
         // a vault of the local USDC, depositable in the app (Morpho is ERC-4626)
         {
@@ -926,9 +945,10 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return { status: 200, body: JSON.stringify({ id: 'test', success: true, data: { count: 0, data: [], hasNextPage: false } }) };
   }
   if (url.startsWith('https://api.orca.so/v2/solana/pools')) {
-    // Orca's real answer for GLDx (17.12.2026, the two largest pools)
-    const token = new URL(url).searchParams.get('token');
-    return { status: 200, body: token === GLDX_SOL ? fixture('orca-pools-gldx.json') : JSON.stringify({ data: [], meta: { cursor: { previous: null, next: null } } }) };
+    // Orca's real answer for GLDx (17.12.2026, the two largest pools); asked for a pair, the same list
+    const query = new URL(url).searchParams;
+    const gldx = query.get('token') === GLDX_SOL || (query.get('tokensBothOf') ?? '').split(',').includes(GLDX_SOL);
+    return { status: 200, body: gldx ? fixture('orca-pools-gldx.json') : JSON.stringify({ data: [], meta: { cursor: { previous: null, next: null } } }) };
   }
   if (url.startsWith('https://transaction-v1.raydium.io/')) {
     // Raydium's router has no way for this pair (the app shows it among the failed sources)
@@ -3392,6 +3412,63 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await until('über die Adresse hinzugefügt', async () => (await solPosition.count()) === 1 && (await savedSolana()).length === 1, 30);
   ok('Solana-Positionen: Orca-Position (GLDx/USDC, echte Konten) über die Suche der Wallet gefunden, Range, Beträge und Erträge gelesen, „Automatisch“ mit Rückfrage, das NFT nicht als Token; entfernt und über die Adresse wieder hinzugefügt (ein Pool wird abgelehnt)');
   await gotoTab('Pools');
+
+  // the finder's APR by range for Solana's pools: Orca's GLDx/USDC by its ticks (Orca's API names the pool), Meteora's
+  // SPYx/SOL by its bins (the pair at the address of preset 71); real accounts of mainnet (test/fixtures)
+  {
+    const depthFixture = JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'solana-depth.json'), 'utf8')) as {
+      accounts: Record<string, { owner: string; lamports: number; data: string }>;
+    };
+    for (const [address, entry] of Object.entries(depthFixture.accounts)) {
+      // the mock's own SOL and USDC stay (the swaps above use them)
+      if (address === WSOL_MINT || address === USDC_MINT) continue;
+      solana.setAccount(address, { lamports: BigInt(entry.lamports), owner: entry.owner, data: decodeBase64(entry.data) });
+    }
+    const yieldCalls = async () => Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0'));
+    await page.locator('.segmented.finder-modes').getByRole('button', { name: /^Pools/ }).click();
+    const finder = page.locator('section.pool-finder');
+    await finder.waitFor();
+    await page.evaluate(() => localStorage.setItem('__solanaPools', '1'));
+    const before = await yieldCalls();
+    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await until('mit den Solana-Pools neu gelesen', async () => (await yieldCalls()) === before + 1, 10);
+    const rows = finder.locator('li.pool');
+    const cellsOf = async (box: ReturnType<typeof page.locator>) =>
+      (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
+
+    await finder.getByLabel('Pools suchen').fill('gldx');
+    const orca = rows.filter({ hasText: 'GLDx/USDC' });
+    await until('Orca-Pool im Finder', async () => (await orca.count()) === 1, 20);
+    const orcaBox = orca.locator('.range-aprs:not(.pending)');
+    await until('APR je Range am Orca-Pool', async () => (await orcaBox.count()) === 1, 30);
+    const orcaText = (await orcaBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.ok(orcaText.includes('Gebühren') && orcaText.includes('±10 %') && orcaText.includes('Liquidität, die gerade am Preis liegt'), orcaText);
+    assert.ok(!orcaText.includes('Bins'), orcaText);
+    const orcaCells = await cellsOf(orcaBox);
+    assert.equal(orcaCells.length, 4, orcaText);
+    assert.ok(orcaCells.every((value, index) => value > 0 && (index === 0 || value <= orcaCells[index - 1]!)), `enger = mehr: ${orcaCells.join(', ')}`);
+    assert.ok(apiCalls.some((call) => call.url.includes(`tokensBothOf=${GLDX_SOL}`)), 'Orca nach dem Paar gefragt');
+
+    await finder.getByLabel('Pools suchen').fill('spyx');
+    const meteora = rows.filter({ hasText: 'SPYx/SOL' });
+    await until('Meteora-Pool im Finder', async () => (await meteora.count()) === 1, 20);
+    const meteoraBox = meteora.locator('.range-aprs:not(.pending)');
+    await until('APR je Range am Meteora-Pool', async () => (await meteoraBox.count()) === 1, 30);
+    const meteoraText = (await meteoraBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.ok(meteoraText.includes('Gebühren') && meteoraText.includes('Bins von je 0,2 %'), meteoraText);
+    assert.deepEqual(await meteoraBox.locator('tr.range-apr-bins td').allInnerTexts(), ['5', '15', '35', '69']);
+    const meteoraCells = await cellsOf(meteoraBox);
+    assert.equal(meteoraCells.length, 4, meteoraText);
+    assert.ok(meteoraCells.every((value, index) => value > 0 && (index === 0 || value < meteoraCells[index - 1]!)), `enger = mehr: ${meteoraCells.join(', ')}`);
+    await scrollTo(meteora);
+    await shot('13k-pool-meteora-range');
+
+    await finder.getByLabel('Pools suchen').fill('');
+    await page.evaluate(() => localStorage.removeItem('__solanaPools'));
+    await finder.getByRole('button', { name: 'Aktualisieren' }).click();
+    await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 2, 20);
+  }
+  ok('Pool-Finder auf Solana: „APR je Range“ für Orca (GLDx/USDC, Ticks wie Uniswap) und Meteora (SPYx/SOL, Bins, das Paar an der Adresse seines Presets), echte Konten von Mainnet');
 }
 
 // ================================================================== WalletConnect

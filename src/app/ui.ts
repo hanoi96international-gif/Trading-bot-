@@ -43,6 +43,7 @@ import {
   isGamble,
   isSpike,
   meanDistorted,
+  meteoraBinStep,
   poolTags,
   rangeApr,
   rankPools,
@@ -197,7 +198,15 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
     h(
       'table',
       { class: 'range-apr-table' },
-      h('thead', {}, h('tr', {}, h('th', {}, ''), ...widths.map((width) => h('th', {}, `±${num(width)} %`)))),
+      h(
+        'thead',
+        {},
+        h('tr', {}, h('th', {}, ''), ...widths.map((width) => h('th', {}, `±${num(width)} %`))),
+        // Meteora: the bins the bot opens for each width (one bin is at least the bin step wide)
+        gauge.bins
+          ? h('tr', { class: 'range-apr-bins' }, h('th', {}, 'Bins'), ...gauge.bins.counts.map((count) => h('td', {}, num(count, 0))))
+          : null,
+      ),
       h(
         'tbody',
         {},
@@ -222,6 +231,10 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       plain
         ? 'Gilt nur, solange der Preis in der Range bleibt: die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
             '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).' +
+            (gauge.bins
+              ? ` Meteora legt eine Position auf Bins von je ${num(gauge.bins.step / 100, 2)} %: die Zeile „Bins“ zeigt, wie viele der Bot für die Breite anlegt ` +
+                `(mindestens 3, höchstens 69), gerechnet ist mit genau diesen; die Liquidität am Preis ist der Median der fünf Bins um den Preis.`
+              : '') +
             (gauge.rewardsUsdYear === undefined
               ? ''
               : plain === 'farm'
@@ -437,7 +450,13 @@ export class AppUi {
     });
     this.rangeReader = new RangeReader(
       (pool) =>
-        this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, address: pool.address }),
+        pool.solana
+          ? this.solanaView.positions.poolDepth(pool.solana, pool.tokens![0]!, pool.tokens![1]!, {
+              feeRate: pool.fee,
+              tvlUsd: pool.tvlUsd,
+              binStep: meteoraBinStep(pool),
+            })
+          : this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, address: pool.address }),
       () => this.update(),
     );
     this.history = new WalletHistory(hooks.platform.storage);
@@ -1782,9 +1801,12 @@ export class AppUi {
     const list = h('ol', { class: 'pool-list' });
     const shownPools = ranked.slice(0, this.poolsShown);
     // the APR by range of the cards on screen that have no gauge: their liquidity at the price, read in the background
-    if (this.engine) this.rangeReader.want(shownPools);
+    // (Solana's pools need no EVM wallet: the chain and Jupiter answer without one; their prices asked for together)
+    const solanaMints = shownPools.flatMap((pool) => (pool.solana ? (pool.tokens ?? []) : []));
+    if (solanaMints.length) this.solanaView.positions.warmPrices(solanaMints);
+    this.rangeReader.want(this.engine ? shownPools : shownPools.filter((pool) => pool.solana));
     shownPools.forEach((pool) => list.appendChild(this.poolRow(pool)));
-    box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} Pools`));
+    box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`));
     box.appendChild(list);
     if (ranked.length > this.poolsShown) {
       box.appendChild(
@@ -4385,6 +4407,20 @@ export class AppUi {
       label: pool.pair,
       ...(pool.fee !== undefined ? { feeRate: pool.fee } : {}),
       tvlUsd: pool.tvlUsd,
+      expectedApr: (range) => {
+        // the finder's table for exactly this width (Meteora: the bins the bot opens for it)
+        const gauge = this.rangeReader.gauge(pool, [range]);
+        if (!gauge) return undefined;
+        const fees = rangeApr(gauge, range, RANGE_APR_USD, false);
+        const rewards = rangeApr(gauge, range, RANGE_APR_USD, true);
+        if (fees === undefined && rewards === undefined) return undefined;
+        const bins = gauge.bins ? ` (${num(gauge.bins.counts[0]!, 0)} Bins)` : '';
+        return (
+          `Erwartete APR bei ±${num(range)} %${bins}: ${bigPercent((fees ?? 0) + (rewards ?? 0))}` +
+          `${fees !== undefined && rewards !== undefined ? ` (Gebühren ${bigPercent(fees)} + Rewards ${bigPercent(rewards)})` : ''} für ${money(RANGE_APR_USD)}, ` +
+          'solange der Preis in der Range bleibt (Gebühren des letzten Tages und Liquidität am Preis von jetzt, wie im Pool-Finder).'
+        );
+      },
     });
   }
 

@@ -26,6 +26,7 @@ import { FINDER_RANGES, type FinderPool, type GaugeAprs, MAX_APY, classify, dexN
 import { type BatchCall, aggregate3Data, decodeAggregate3 } from './multicall.ts';
 import { rangeFromPercent, sqrtPriceAtTick, sqrtPriceX96ToNumber } from './math.ts';
 import { isStableSymbol } from './prices.ts';
+import { binsForPercent } from './solana/meteora-dlmm.ts';
 
 const YEAR_SECONDS = 365 * 24 * 3600;
 const DAY_SECONDS = 86_400;
@@ -1023,7 +1024,7 @@ export type PlainRewards = { symbol?: string; farm: boolean; gauge?: boolean };
  * and the rewards DefiLlama or Merkl count, shared by the liquidity at the price as it grows with the width, like
  * Aero's table. Undefined without a dollar price for either token.
  */
-export function poolDepthGauge(depth: PoolDepth, pool: FinderPool, rewards: PlainRewards): GaugeAprs | undefined {
+export function poolDepthGauge(depth: PoolDepth, pool: FinderPool, rewards: PlainRewards, widths: readonly number[] = FINDER_RANGES): GaugeAprs | undefined {
   const sqrtP = sqrtPriceX96ToNumber(depth.sqrtPriceX96);
   // price of token0 in token1 (whole tokens)
   const price = sqrtP * sqrtP * 10 ** (depth.decimals0 - depth.decimals1);
@@ -1043,7 +1044,7 @@ export function poolDepthGauge(depth: PoolDepth, pool: FinderPool, rewards: Plai
   return {
     feesUsdYear: Number.isFinite(fees) ? round(fees) : undefined,
     rewardsUsdYear: round(rewardsYear),
-    ranges: FINDER_RANGES.map((percent) => {
+    ranges: widths.map((percent) => {
       const { tickLower, tickUpper } = rangeFromPercent(depth.tick, depth.tickSpacing, percent, percent);
       const there = round(active * unitValue(sqrtP, tickLower, tickUpper, usd0, usd1, depth.decimals0, depth.decimals1)) ?? 0;
       // the rewards go to the liquidity in range (a farm: the farmed part, here taken as all of it)
@@ -1052,5 +1053,47 @@ export function poolDepthGauge(depth: PoolDepth, pool: FinderPool, rewards: Plai
     stakedShare: 1,
     reward: rewards.symbol ?? '',
     plain: rewards.gauge ? 'gauge' : rewards.farm ? 'farm' : 'position',
+  };
+}
+
+/**
+ * A Meteora DLMM pair, read for the finder's APR by range: its bin step and the dollar value of one bin's liquidity at
+ * the price (the median of the bins around the active one; one bin can be nearly empty or very full).
+ */
+export interface BinDepth {
+  binStep: number;
+  binUsd: number;
+}
+
+/**
+ * The APR by width of a new position in a Meteora pair, like poolDepthGauge with bins instead of ticks: the bot puts a
+ * position on the bins of ±percent (`binsForPercent`: at least one each side, at most 34), the fees of a bin go to the
+ * liquidity in it. A position worth A over n bins next to bins of B each gets A / (n · B + A) of the fees, as long as
+ * the price stays inside; the bins above the price hold token X, worth less at the price now than their liquidity.
+ */
+export function binDepthGauge(depth: BinDepth, pool: FinderPool, rewards: PlainRewards, widths: readonly number[] = FINDER_RANGES): GaugeAprs | undefined {
+  if (!(depth.binUsd > 0) || !(depth.binStep > 0)) return undefined;
+  const fees = feesPerDay(pool) * 365;
+  const rewardsYear = pool.apyReward !== undefined && pool.apyReward > 0 ? (pool.apyReward / 100) * pool.tvlUsd : undefined;
+  if (!Number.isFinite(fees) && rewardsYear === undefined) return undefined;
+  const step = 1 + depth.binStep / 10_000;
+  const counts: number[] = [];
+  const ranges = widths.map((percent) => {
+    const { side } = binsForPercent(percent, depth.binStep);
+    counts.push(2 * side + 1);
+    // the active bin and the bins below (token Y) are worth their liquidity, a bin k above (token X) 1/step^k of it
+    let bins = 1 + side;
+    for (let k = 1; k <= side; k++) bins += step ** -k;
+    const there = round(depth.binUsd * bins) ?? 0;
+    return { percent, stakedUsd: there, activeUsd: there };
+  });
+  return {
+    feesUsdYear: Number.isFinite(fees) ? round(fees) : undefined,
+    rewardsUsdYear: round(rewardsYear),
+    ranges,
+    stakedShare: 1,
+    reward: rewards.symbol ?? '',
+    plain: 'position',
+    bins: { step: depth.binStep, counts },
   };
 }

@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.48.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.48.0.apk).
+   [Conan Money herunterladen (aero-bot-1.49.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.49.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -521,8 +521,17 @@ Preis von der Chain (solange das läuft, steht „liest die Liquidität am Preis
 Gebühren der letzten 24 Stunden (wie „Gebühren/Tag“) mit der Liquidität, die bei dieser Breite mitverdient; zählt die
 Quelle Rewards, kommt eine Zeile **„Rewards (PHAR)“** bzw. **„In der Farm (BLACK/THE)“** dazu (auf die Liquidität am
 Preis verteilt, geschätzt) und **„Zusammen“**. „Im Bot anlegen“ nennt dann die erwartete APR für die gewählte Range.
-Ausgenommen: Solana-Pools und Aero/up. ohne Daten der Chain. „Gebühren/Tag“ zählt bei Pools ohne Gebühren-APR in der
-Quelle (Thena) die Rewards nicht mehr als Gebühren.
+Ausgenommen: Aero/up. ohne Daten der Chain. „Gebühren/Tag“ zählt bei Pools ohne Gebühren-APR in der Quelle (Thena)
+die Rewards nicht mehr als Gebühren.
+
+**Neu in 1.49.0 (Solana):** Auch die Pools von **Orca, Raydium und Meteora** zeigen „APR je Range“, ohne dass eine
+Solana-Wallet eingerichtet sein muss. Orca und Raydium rechnen mit Ticks wie Uniswap. Meteora verteilt eine Position auf
+**Bins**: Die Zeile **„Bins“** zeigt, wie viele der Bot für die Breite anlegt (mindestens einen je Seite, höchstens 69
+zusammen; bei einem Bin-Schritt von 4 % sind ±0,5 % und ±3,5 % deshalb beide 3 Bins), und die APR gilt für genau diese.
+Als Liquidität am Preis zählt bei Meteora der Median der fünf Bins um den Preis (ein einzelner Bin kann fast leer oder
+sehr voll sein). DefiLlama nennt keine Pool-Adresse: Raydiums Pool findet die App über die Gebühr, Orcas über das TVL
+(höchstens Faktor 4 daneben, sonst keine Tabelle), Meteoras Paar über Bin-Schritt und Gebühr an der Adresse, die das
+Programm solchen Paaren gibt (sonst über Jupiter). „Im Bot anlegen“ nennt die erwartete APR der gewählten Range.
 
 **Logos (1.35.0):** Die Logos von up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca und Raydium, der Chains
 X Layer, HyperEVM und Solana und der Reward-Token UP, RAM und FABLES sind jetzt in der App eingebaut. Vorher kamen sie
@@ -1584,6 +1593,8 @@ deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
 
 - **Wo:** Kachel und Karte „Meteora“ im Reiter DEXe, Pools im Pool-Finder (Chain Solana, Protokoll Meteora) und beim
   ETF-Token unter „Pools auf Solana“ (die App findet die Paare über Jupiter, mit Reserven, TVL und Gebühr).
+- **APR je Range (ab 1.49.0):** Die Karten im Pool-Finder zeigen wie bei allen anderen DEXen die Tabelle für ±0,5 %,
+  ±1,5 %, ±3,5 % und ±10 %, mit einer Zeile „Bins“: so viele Bins legt der Bot für die Breite an, und dafür gilt die APR.
 - **Anlegen und Einzahlen:** wie bei Orca und Raydium. Der Bot zahlt jeden Token gleichmäßig in seine Seite der Range
   ein („Spot“): den ersten Token in die Bins über dem Preis, den zweiten in die darunter, den Bin am Preis mit beiden.
   Eine Position umfasst höchstens **69 Bins** (bei Bin-Schritt 1 sind das ±0,34 %, bei 20 etwa ±7 %); eine breitere
@@ -2471,6 +2482,20 @@ gemerkt (`DEPTH_FRESH_MS`), die Seite über `version` in `poolSignature`. `poolD
 daraus wie `gaugePoolNumbers` die Liquidität je Breite (`unitValue`, `rangeFromPercent`) und ein `GaugeAprs` mit
 `plain: 'position' | 'farm'` (`plainRewards`: Algebra-Farm, Rewards an der Position, Merkl); `rangeAprBox` zeigt dann
 „Gebühren“, „Rewards (…)“ bzw. „In der Farm (…)“ und „Zusammen“.
+
+Solana (ab 1.49.0): `depthReadable` nimmt Pools mit `solana`; gelesen wird über `SolanaPositions.poolDepth`
+(`src/app/solana-positions.ts`, ohne Wallet über `hooks.rpc`/`hooks.tokens` der `SolanaView`). Orca/Raydium: Angebot
+aus `poolsForPair` (Gebühr muss stimmen, TVL höchstens Faktor 4 daneben, `DEPTH_TVL_FACTOR`), Pool von der Chain,
+`sqrtPrice` Q64.64 → Q64.96, dann `poolDepthGauge`. Meteora: `meteoraPresets` liest die Preset-Parameter v2
+(`meteoraPresetAddress`, Seeds `preset_parameter2` + Index u16; `parseDlmmPreset`: Bin-Schritt @8, Base-Faktor @10,
+Index @28, Potenz @30) seitenweise zu 50 bis zu einer leeren Seite und hält sie eine Woche (Speicher `meteoraPresets`);
+`meteoraPairCandidates` leitet die Paar-Adressen ab ([Mints, Bin-Schritt] für alte Paare wie SOL/USDC, [Mints,
+Bin-Schritt, Base-Faktor], [Preset, Mints] für neuere wie SPYx/SOL aus Preset 71; Mints nach Bytes sortiert), ohne
+Treffer `jupiterMeteoraKeys`. `meteoraDepth` nimmt den Median von `binLiquidity` (x · Preis + y) der Bins aktiv ±2
+(`DEPTH_BINS_EACH_SIDE`), `binDepthGauge` (`src/gauge-pools.ts`) die Bins je Breite (`binsForPercent`) mit
+`GaugeAprs.bins`. Dollarkurse: Jupiter (`warmPrices` fragt die Mints der gezeigten Karten in einem Aufruf, gleiche
+Anfragen teilt `SolanaTokens.info`), sonst Dollar-Stablecoins (`SOLANA_DOLLARS`), sonst TVL über die Bestände der
+Tresore (`usdFromTvl`). Test: `test/solana-depth.test.ts` mit echten Konten (`test/fixtures/solana-depth.json`).
 
 Fables (ab 1.34.0, `src/fables.ts`, DEX `fables`, `FABLES_ADAPTER` = der Adapter von Uniswap V4) sind V4-Pools, deren
 Hook die Liquidität selbst hält: Eine Position ist eine Range (`rangeId = keccak256(abi.encode(poolId, tickLower,

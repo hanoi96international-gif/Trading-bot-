@@ -29,9 +29,19 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 abends, released ist 1.48.0)
+## Stand und offene Punkte (19.12.2026 nachts, released ist 1.49.0)
 
-### Übergabe (19.12.2026 abends, dritter Stand): hier anfangen
+### Übergabe (19.12.2026 nachts, vierter Stand): hier anfangen
+
+**Letzter Auftrag** (mit Keystore, Session auf `claude/fervent-wright-o6okqu`, Foto des Pool-Finders: AGENC/SOL auf
+Meteora ohne Tabelle, USDT/GAIB auf Uniswap V4 mit „APR je Range“): **„Die Meteor Pools müssen genau so aufschlüsselt
+sein mit Intervallen wie alle anderen auch / Orca ebenso“**, dazu **„Raydium hat die Aufschlüsselung ebenso noch
+nicht“** und **„Sonst danach weiter alles was noch offen ist der Reihe nach abarbeiten“**. Released: **1.49.0**
+(Abschnitt unten). Offen bleiben die Punkte 6 und 7 der Liste unten (beide brauchen den Nutzer: Foto der grauen Logos,
+Entscheidung zum Zeitplan des Fables-Spiegels; bis 20:30 UTC lief er fünfmal: 00:01 von Hand, 02:32, 08:30, 14:33,
+18:47 Zeitplan, alle erfolgreich).
+
+### Übergabe (19.12.2026 abends, dritter Stand)
 
 **Letzter Auftrag** (mit Keystore, Session auf `claude/bold-dirac-3hmh3t`): „Weiter mit Übergabe und alle offenen
 Punkte abarbeiten / Die muss beim Design noch deutlich optimiert werden mehr mit Farben arbeiten etc / Alles der reihe
@@ -84,6 +94,35 @@ einfachen Anführungszeichen: `versionName '1.41.0'`), erneut `npm run build:web
 --rerun-tasks` (Lint: `grep -c "<issue " …/lint-results-release.xml` muss 0 sein), `node scripts/release.mjs "…"`,
 `apksigner verify --print-certs`, CLAUDE.md, Commit, Push des Branches, `git fetch origin main && git merge-base
 --is-ancestor origin/main HEAD`, `git push origin <branch>:main`, `release/version.json` auf main prüfen.
+
+### 1.49.0 (released 19.12.2026 nachts, Branch `claude/fervent-wright-o6okqu`, versionCode 77): APR je Range auf Solana
+
+- **Pool-Finder:** Karten von Orca, Raydium und Meteora zeigen „APR je Range“ wie die EVM-Pools, auch ohne
+  Solana-Wallet (`SolanaPositionsHooks.rpc/tokens` aus der `SolanaView`). `depthReadable` nimmt Pools mit `solana`, der
+  Leser der UI ruft `SolanaPositions.poolDepth(dex, mintA, mintB, { feeRate, tvlUsd, binStep })` (`meteoraBinStep` liest
+  „binStep 400“ aus `poolMeta`). Orca/Raydium: Angebot aus `poolsForPair` (Raydium über die Gebühr, Orca über das TVL,
+  höchstens Faktor 4 daneben, sonst keine Tabelle), Pool von der Chain, Q64.64 → Q64.96, `poolDepthGauge`.
+- **Meteora-Paare ohne API:** Adressen abgeleitet (live geprüft 19.12.2026): alte Paare `[Mints sortiert, Bin-Schritt
+  u16]` (SOL/USDC `HTvj…ashR`), neuere `[Preset-v2-Adresse, Mints]` (SPYx/SOL aus Preset 71). Presets v2 =
+  PDA `["preset_parameter2", Index u16]`, 192 Bytes (Bin-Schritt @8, Base-Faktor @10, Index @28, Potenz @30); am
+  19.12.2026 394 Stück (0…393), bis 60 je Bin-Schritt. `meteoraPresets` liest sie seitenweise zu 50 bis zu einer leeren
+  Seite und hält sie eine Woche (Speicher `meteoraPresets`, ohne Treffer nach einem Tag neu). Paare eigener Schlüssel
+  (MELANIA/USDC `9Diru…2ad`) nur über Jupiters Quote (`jupiterMeteoraKeys`).
+- **Bins:** `binDepthGauge` (`src/gauge-pools.ts`): Median von `binLiquidity` (x · Preis + y, roh in Y) der Bins
+  aktiv ±2, je Breite die Bins von `binsForPercent` (Bins darüber zu 1/step^k bewertet), `GaugeAprs.bins` → Zeile
+  „Bins“ in `rangeAprBox` und Hinweis. „Im Bot anlegen“ (Solana) nennt die erwartete APR der gewählten Range
+  (`pairPoolsDialog({ expectedApr })`, `RangeReader.gauge(pool, widths)`).
+- **Kurse:** Jupiter erlaubt nur wenige Abfragen in Folge (`x-ratelimit-remaining` 3, 2, 1). Deshalb `warmPrices`
+  (Mints der gezeigten Karten in einem Aufruf, höchstens alle 30 s), `SolanaTokens.info` teilt laufende Anfragen,
+  Rückfall Dollar-Stablecoins (`SOLANA_DOLLARS`: USDC, USDT, USDG, PYUSD, USD1), dann TVL über die Tresore
+  (`usdFromTvl`).
+- **Live (nur lesen, 32 Pools aus DefiLlama):** alle Orca- und Raydium-Pools mit Tabelle, Meteora bis auf Paare ohne
+  Liquidität am Preis (ARC/USDC, JUPUSD/USDC). Plausibel: Orca SOL/USDC 0,04 % ±1,5 % 782 %, Raydium SOL/USDC 0,04 %
+  712 %, Meteora SOL/USDC Bin-Schritt 4 411 % (69 Bins).
+- **Tests:** `npm test` 469 (neu `test/solana-depth.test.ts` mit echten Konten `test/fixtures/solana-depth.json`:
+  Presets, Ableitung, Bins, Meteora und Raydium über `poolDepth`, Leser), `tsc`, `npm run test:app` (neu: Orca
+  GLDx/USDC und Meteora SPYx/SOL im Pool-Finder mit „APR je Range“, Zeile „Bins“ 5/15/35/69, Screenshot
+  `13k-pool-meteora-range`), `npm run test:web`, `assembleRelease`/`lintRelease`. Nicht am Gerät.
 
 ### 1.48.0 (released 19.12.2026 abends, Branch `claude/bold-dirac-3hmh3t`, versionCode 76): Meteora DLMM
 
@@ -1381,6 +1420,10 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026 abends, dritter Stand)“ ganz oben: Zeitplan des
    Fables-Spiegels mit dem Nutzer besprechen, graue Token-Logos (Foto vom Nutzer).
 
+AAA00000000000000000. **Nach 1.49.0 (nur der Nutzer):** Pool-Finder, Chain „Solana“: Karten von Meteora, Orca und
+   Raydium zeigen nach ein paar Sekunden „APR je Range“ (Meteora mit der Zeile „Bins“). Fehlt sie an einer Karte: Foto
+   mit Paar und Gebühr (vermutlich ohne Liquidität am Preis oder ein Paar, das die App nicht findet).
+
 AAA0000000000000000. **Nach 1.48.0 (nur der Nutzer):** Reiter DEXe → Meteora; Pool-Finder, Chain „Solana“, Protokoll
    Meteora → „Im Bot anlegen“ mit einem kleinen Betrag (Bin-Array kostet ggf. 0,026 SOL), oder eine Position von
    app.meteora.ag über ihre Adresse hinzufügen: Wert, Range und offene Gebühren wie auf app.meteora.ag. Rebalance
@@ -2019,7 +2062,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.48.0** (versionCode 76: Positionen auf Meteora DLMM (Solana) im Bot, im Pool-Finder und im Reiter DEXe); davor **1.47.0** (versionCode 75: Mengen, Preise und Dollarwerte der xStocks auf Solana mit ihrem Faktor „Scaled UI Amount“); davor **1.46.0** (versionCode 74: Fables-Positionen über die Logs der Robinhood Chain gefunden, auch in der Web-App, die Suche setzt nach einem Abbruch fort); davor **1.45.0** (versionCode 73: mehr Farben, eine Farbe je Bereich und Reiter, farbige Schnellknöpfe, Verläufe); davor **1.44.0** (versionCode 72: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses von der Chain im Pool-Finder, Karte der Farmen im Reiter DEXe); davor **1.43.0** (versionCode 71: HyperCore-Bridge für USDC und alle mit einem ERC-20 verknüpften Token, USDC zwischen Spot- und Perps-Konto, Perps-Konto in der Wallet); davor **1.42.0** (versionCode 70: Permit2-Freigaben bei Uniswap V4 und Fables als Signatur in der Transaktion, Wallets mit EIP-7702-Code wie bisher per Transaktion); davor **1.41.0** (versionCode 69: Fables-Pools mit nativem ETH im Bot, beim Anlegen, in der Suche und im Pool-Finder, gebucht als WETH; Hydrex, Alien Base und Arrowfarm begründet weggelassen); davor **1.40.0** (versionCode 68: Alandale auf der Robinhood Chain im Bot, im Trader und im Pool-Finder, LUTE für die ganze Wallet vom Server von Alandale); davor **1.39.0** (versionCode 67: Supernova auf Ethereum mit NOVA in der Farm, Rewards auch über KyberSwap/Velora getauscht, USDT-Freigaben auf Ethereum); davor **1.38.0** (versionCode 66: Hybra auf HyperEVM mit Staken im Gauge, HYBR als rHYBR zu 80 % eingelöst, im Bot, im Trader und im Pool-Finder, Suche gestakter Positionen der Wallet); davor **1.37.0** (versionCode 65: KittenSwap auf HyperEVM mit KITTEN-Farm im Bot, im Trader und im Pool-Finder, Gebühren-APR auf HyperEVM ohne falschen Rückblick); davor **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.49.0** (versionCode 77: „APR je Range“ im Pool-Finder auch für Orca, Raydium und Meteora); davor **1.48.0** (versionCode 76: Positionen auf Meteora DLMM (Solana) im Bot, im Pool-Finder und im Reiter DEXe); davor **1.47.0** (versionCode 75: Mengen, Preise und Dollarwerte der xStocks auf Solana mit ihrem Faktor „Scaled UI Amount“); davor **1.46.0** (versionCode 74: Fables-Positionen über die Logs der Robinhood Chain gefunden, auch in der Web-App, die Suche setzt nach einem Abbruch fort); davor **1.45.0** (versionCode 73: mehr Farben, eine Farbe je Bereich und Reiter, farbige Schnellknöpfe, Verläufe); davor **1.44.0** (versionCode 72: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses von der Chain im Pool-Finder, Karte der Farmen im Reiter DEXe); davor **1.43.0** (versionCode 71: HyperCore-Bridge für USDC und alle mit einem ERC-20 verknüpften Token, USDC zwischen Spot- und Perps-Konto, Perps-Konto in der Wallet); davor **1.42.0** (versionCode 70: Permit2-Freigaben bei Uniswap V4 und Fables als Signatur in der Transaktion, Wallets mit EIP-7702-Code wie bisher per Transaktion); davor **1.41.0** (versionCode 69: Fables-Pools mit nativem ETH im Bot, beim Anlegen, in der Suche und im Pool-Finder, gebucht als WETH; Hydrex, Alien Base und Arrowfarm begründet weggelassen); davor **1.40.0** (versionCode 68: Alandale auf der Robinhood Chain im Bot, im Trader und im Pool-Finder, LUTE für die ganze Wallet vom Server von Alandale); davor **1.39.0** (versionCode 67: Supernova auf Ethereum mit NOVA in der Farm, Rewards auch über KyberSwap/Velora getauscht, USDT-Freigaben auf Ethereum); davor **1.38.0** (versionCode 66: Hybra auf HyperEVM mit Staken im Gauge, HYBR als rHYBR zu 80 % eingelöst, im Bot, im Trader und im Pool-Finder, Suche gestakter Positionen der Wallet); davor **1.37.0** (versionCode 65: KittenSwap auf HyperEVM mit KITTEN-Farm im Bot, im Trader und im Pool-Finder, Gebühren-APR auf HyperEVM ohne falschen Rückblick); davor **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -2053,7 +2096,7 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
 f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0, 1.30.0 und der WIP-Commit 673b18d) ist
-ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0), `claude/funny-cerf-k015h3` (1.33.0, 1.34.0, WIP von 1.35.0), `claude/wizardly-maxwell-lyk1it` (Fables, in 1.34.0) und `claude/ecstatic-clarke-tgemht` (1.35.0 bis 1.38.0), `claude/sleepy-davinci-sfkgpw` (1.39.0, 1.40.0), `claude/tender-franklin-0um5ex` (1.41.0, 1.42.0 und der WIP von 1.43.0, released über `claude/bold-dirac-3hmh3t`).
+ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0), `claude/funny-cerf-k015h3` (1.33.0, 1.34.0, WIP von 1.35.0), `claude/wizardly-maxwell-lyk1it` (Fables, in 1.34.0) und `claude/ecstatic-clarke-tgemht` (1.35.0 bis 1.38.0), `claude/sleepy-davinci-sfkgpw` (1.39.0, 1.40.0), `claude/tender-franklin-0um5ex` (1.41.0, 1.42.0 und der WIP von 1.43.0, released über `claude/bold-dirac-3hmh3t`), `claude/bold-dirac-3hmh3t` (1.43.0 bis 1.48.0), `claude/fervent-wright-o6okqu` (1.49.0).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

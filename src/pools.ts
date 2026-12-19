@@ -132,6 +132,11 @@ export interface GaugeAprs {
   plain?: 'farm' | 'position' | 'gauge';
   /** The rewards are the gauge's rate read from the chain (Pharaoh, Ramses), not a source's estimate. */
   rewardsFromChain?: boolean;
+  /**
+   * Meteora DLMM: a position lies on bins of `step` basis points; `counts` are the bins the bot opens for each width
+   * of `ranges` (at least 3, at most 69), the APR is for exactly those.
+   */
+  bins?: { step: number; counts: number[] };
 }
 
 /** A farm whose positions keep their fees (PancakeSwap's MasterChef, Algebra's eternal farms), unlike Aero's gauges. */
@@ -382,6 +387,13 @@ export function solanaDex(pool: Pick<YieldPool, 'chain' | 'project'> & { poolMet
   if (slug === 'raydium-amm' && /^concentrated\b/i.test(pool.poolMeta ?? '')) return 'raydium';
   if (slug === 'meteora-dlmm') return 'meteora';
   return undefined;
+}
+
+/** Bin step of a Meteora pair as DefiLlama names it in poolMeta ("1% - binStep 400"). */
+export function meteoraBinStep(pool: { poolMeta?: string | null }): number | undefined {
+  const found = /\bbinStep\s*(\d+)/i.exec(pool.poolMeta ?? '');
+  const step = found ? Number(found[1]) : undefined;
+  return step !== undefined && step > 0 && step < 65_536 ? step : undefined;
 }
 
 /** A pool on an EVM chain: known non-EVM chains and pools with other than 0x token addresses are left out. */
