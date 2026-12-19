@@ -51,7 +51,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         Notifications.createChannels(this);
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(0xFF0E1015);
+        frame.setBackgroundColor(0xFF080A13);
         if (Build.VERSION.SDK_INT >= 35) {
             // Android 15 draws apps behind the system bars: keep the page out of them and above the keyboard
             frame.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -86,7 +86,7 @@ public final class MainActivity extends Activity {
      */
     private void showIntro() {
         FrameLayout box = new FrameLayout(this);
-        box.setBackgroundColor(0xFF0E1015);
+        box.setBackgroundColor(0xFF080A13);
         box.setClickable(true);
         box.setElevation(2000f);
         ImageView photo = new ImageView(this);
@@ -98,7 +98,7 @@ public final class MainActivity extends Activity {
         // the bottom of the photo fades into the colour of the app, the name stands on it
         View shade = new View(this);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] {0x000E1015, 0xB30E1015, 0xFF0E1015}));
+                new int[] {0x00080A13, 0xB3080A13, 0xFF080A13}));
         box.addView(shade, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(280), Gravity.BOTTOM));
         TextView title = new TextView(this);
         title.setText(R.string.intro_title);
@@ -136,7 +136,7 @@ public final class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setBackgroundColor(0xFF0E1015);
+        box.setBackgroundColor(0xFF080A13);
         box.setClickable(true);
         box.setFocusable(true);
         box.setElevation(1000f);

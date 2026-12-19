@@ -107,7 +107,7 @@ final class EngineHost {
         settings.setSafeBrowsingEnabled(false);
         // keep the page working while it is not visible (screen off, app closed)
         view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        view.setBackgroundColor(0xFF0E1015);
+        view.setBackgroundColor(0xFF080A13);
         view.setWebViewClient(new Client());
         view.setWebChromeClient(new WebChromeClient() {
             @Override

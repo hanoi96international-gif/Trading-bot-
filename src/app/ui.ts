@@ -1179,7 +1179,8 @@ export class AppUi {
           {
             type: 'button',
             role: 'tab',
-            class: tab.id === this.tab ? 'active' : '',
+            // tab-<id>: each tab has its own color (web/style.css)
+            class: `tab-${tab.id}${tab.id === this.tab ? ' active' : ''}`,
             'aria-selected': String(tab.id === this.tab),
             'aria-label': tab.label,
             onclick: () => this.showTab(tab.id),
@@ -2130,7 +2131,7 @@ export class AppUi {
     const entries = this.historyEntries(status);
     return h(
       'section',
-      { class: 'card' },
+      { class: 'card history-card' },
       h('h2', {}, 'Rebalances und Compounds'),
       entries.length
         ? h('ul', { class: 'events' }, ...entries.slice(0, 100).map((item) => this.historyLine(item)))
@@ -2441,7 +2442,7 @@ export class AppUi {
     const coreUsd = this.hyperCore.totalUsd();
     const state = this.balancesLoading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : '';
     const quick = (name: IconName, label: string, onclick: () => void) =>
-      h('button', { type: 'button', class: 'quick', onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
+      h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     // the positions belong to the wallet too: their tokens, open fees and rewards, staked or not
     const holdings = walletHoldings(status);
     const vaults = this.vaultView.holdings();
@@ -6186,7 +6187,7 @@ export class AppUi {
     }
     return h(
       'section',
-      { class: 'card' },
+      { class: 'card log-card' },
       h('div', { class: 'card-head' }, h('h2', {}, 'Protokoll'), filter),
       h('p', { class: 'small muted' }, 'Jeder Schritt des Bots und des Browsers, das Neueste oben. Links öffnen die Transaktion im Block-Explorer.'),
       entries.length ? list : h('p', { class: 'small muted' }, 'Noch keine Einträge.'),

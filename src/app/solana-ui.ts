@@ -355,7 +355,7 @@ export class SolanaView {
     const address = this.wallet.address;
     const balances = this.balances;
     const quick = (name: Parameters<typeof icon>[0], label: string, onclick: () => void) =>
-      h('button', { type: 'button', class: 'quick', onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
+      h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     const rows = h('ul', { class: 'wallet-tokens solana-tokens' });
     const nfts = (balances?.holdings ?? []).filter(isNft).length;
     const inPositions = this.positions.totalUsd();

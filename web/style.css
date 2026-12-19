@@ -6210,3 +6210,429 @@ html.web-app body.modal #app {
   z-index: 20;
   pointer-events: none;
 }
+
+/* ------------------------------------------------------------------ color (1.45.0) */
+/*
+ * More color: every area has its own hue (overview blue/violet, positions green, DEXes pink, pools violet, swap cyan,
+ * bots teal, history orange), cards carry a faint tint of it, the main buttons and big numbers a gradient. Tints are
+ * "r, g, b" so that rgba() can use them (no color-mix: older Android WebViews lack it).
+ */
+:root {
+  --bg: #080a13;
+  --card: #111522;
+  --card2: #181d2d;
+  --card3: #222839;
+  --line: rgba(160, 180, 255, 0.08);
+  --line-strong: rgba(160, 180, 255, 0.16);
+  --violet: #a084ff;
+  --violet-soft: rgba(160, 132, 255, 0.16);
+  --pink: #ff6fb7;
+  --pink-soft: rgba(255, 111, 183, 0.15);
+  --cyan: #3fd4f7;
+  --cyan-soft: rgba(63, 212, 247, 0.15);
+  --orange: #ff9d4d;
+  --orange-soft: rgba(255, 157, 77, 0.15);
+  --teal: #2ee0c3;
+  --teal-soft: rgba(46, 224, 195, 0.15);
+  --grad-accent: linear-gradient(135deg, #4f8bff 0%, #8f6bff 100%);
+  --grad-good: linear-gradient(135deg, #2fd389 0%, #19b9b0 100%);
+  --grad-warm: linear-gradient(135deg, #ffa24a 0%, #ff6fb7 100%);
+  --grad-cool: linear-gradient(135deg, #3fd4f7 0%, #4f8bff 100%);
+  --grad-money: linear-gradient(120deg, #ffffff 0%, #c9d8ff 55%, #b9a8ff 100%);
+  --tint-blue: 91, 140, 255;
+  --tint-violet: 160, 132, 255;
+  --tint-green: 60, 207, 142;
+  --tint-pink: 255, 111, 183;
+  --tint-cyan: 63, 212, 247;
+  --tint-teal: 46, 224, 195;
+  --tint-orange: 255, 157, 77;
+  --tint-gold: 245, 197, 66;
+}
+
+body {
+  background:
+    radial-gradient(900px 520px at -10% -8%, rgba(79, 139, 255, 0.16), transparent 62%),
+    radial-gradient(760px 480px at 112% 6%, rgba(160, 132, 255, 0.13), transparent 60%),
+    radial-gradient(900px 640px at 50% 112%, rgba(46, 224, 195, 0.07), transparent 62%),
+    var(--bg);
+}
+
+/* every card carries a faint tint of its area */
+.card {
+  --tint: var(--tint-blue);
+  background:
+    linear-gradient(160deg, rgba(var(--tint), 0.11) 0%, rgba(var(--tint), 0.03) 42%, rgba(var(--tint), 0) 75%),
+    var(--card);
+  border-color: rgba(var(--tint), 0.18);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.card.position,
+.card.pnl-card,
+.card.my-vaults {
+  --tint: var(--tint-green);
+}
+.card.pool-finder,
+.card.notice-card {
+  --tint: var(--tint-violet);
+}
+.card.dex-detail,
+.card.dex-farms {
+  --tint: var(--tint-pink);
+}
+.card.swap-card,
+.card.bridge-card,
+.card.bridge-plan,
+.card.recent-swaps,
+.card.wc-card {
+  --tint: var(--tint-cyan);
+}
+.card.bots-templates,
+.card.bots-proposals,
+.card.hypercore-bridge,
+.card.hypercore-perps,
+.card.hl-card {
+  --tint: var(--tint-teal);
+}
+.card.security,
+.card.list-card {
+  --tint: var(--tint-orange);
+}
+.card.solana-card,
+.card.solana-add {
+  --tint: var(--tint-violet);
+  background:
+    linear-gradient(150deg, rgba(153, 69, 255, 0.16) 0%, rgba(20, 241, 149, 0.06) 55%, rgba(20, 241, 149, 0) 85%),
+    var(--card);
+}
+.card.muted-card {
+  --tint: 140, 150, 170;
+}
+.card.warn-card {
+  --tint: var(--tint-gold);
+}
+
+/* the wallet: the strongest color of the app */
+.card.wallet-card {
+  background:
+    radial-gradient(420px 220px at 100% 0%, rgba(160, 132, 255, 0.28), transparent 70%),
+    radial-gradient(380px 260px at 0% 100%, rgba(63, 212, 247, 0.14), transparent 70%),
+    linear-gradient(160deg, #1c2a5a 0%, #171d38 45%, #121628 100%);
+  border-color: rgba(143, 107, 255, 0.35);
+  box-shadow: 0 14px 34px rgba(40, 50, 140, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.wallet-total {
+  background: var(--grad-money);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* quick actions: one color each */
+.quick-icon {
+  background: var(--grad-accent);
+  box-shadow: 0 6px 16px rgba(79, 139, 255, 0.35);
+}
+.quick-down .quick-icon {
+  background: var(--grad-good);
+  box-shadow: 0 6px 16px rgba(47, 211, 137, 0.35);
+}
+.quick-up .quick-icon {
+  background: var(--grad-warm);
+  box-shadow: 0 6px 16px rgba(255, 140, 110, 0.35);
+}
+.quick-swap .quick-icon {
+  background: linear-gradient(135deg, #8f6bff 0%, #d66bff 100%);
+  box-shadow: 0 6px 16px rgba(160, 107, 255, 0.38);
+}
+.quick-bridge .quick-icon {
+  background: var(--grad-cool);
+  box-shadow: 0 6px 16px rgba(63, 180, 247, 0.35);
+}
+.quick-globe .quick-icon {
+  background: linear-gradient(135deg, #ff6fb7 0%, #ff4f7b 100%);
+  box-shadow: 0 6px 16px rgba(255, 90, 150, 0.35);
+}
+
+/* buttons: the main action with a gradient, "Im Bot anlegen" green */
+button.primary {
+  background: var(--grad-accent);
+  box-shadow: 0 6px 18px rgba(79, 139, 255, 0.28);
+}
+button.primary:disabled {
+  box-shadow: none;
+}
+button.primary.create-position,
+button.primary.good {
+  background: var(--grad-good);
+  color: #04231a;
+  box-shadow: 0 6px 18px rgba(47, 211, 137, 0.25);
+}
+button.secondary,
+button.small-button,
+.small-button {
+  background: rgba(var(--tint-blue), 0.08);
+  border-color: rgba(var(--tint-blue), 0.22);
+}
+button.link {
+  color: #7fa6ff;
+}
+
+/* switches and segmented controls in the accent's gradient */
+.switch input:checked + .slider {
+  background: var(--grad-good);
+}
+.segmented {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+}
+.segmented button.active {
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.42) 0%, rgba(143, 107, 255, 0.42) 100%);
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(79, 139, 255, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* badges */
+.badge {
+  background: rgba(255, 255, 255, 0.06);
+}
+.badge.tag-highlight {
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+.badge.tag-high {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+.badge.tag-solid,
+.badge.tag-steady {
+  background: var(--accent-soft);
+  color: #8fb2ff;
+}
+.badge.tag-farming {
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+.badge.tag-merkl,
+.badge.tag-trend {
+  background: var(--pink-soft);
+  color: var(--pink);
+}
+
+/* tabs at the bottom: every tab its own color, the chosen one filled */
+.tabbar {
+  background: rgba(10, 12, 22, 0.94);
+  border-top-color: rgba(143, 107, 255, 0.18);
+}
+.tabbar button {
+  --tab: var(--accent);
+  --tab-grad: var(--grad-accent);
+}
+.tabbar button.tab-start {
+  --tab: #6f9bff;
+  --tab-grad: var(--grad-accent);
+}
+.tabbar button.tab-positionen {
+  --tab: #3ccf8e;
+  --tab-grad: var(--grad-good);
+}
+.tabbar button.tab-dexe {
+  --tab: #ff6fb7;
+  --tab-grad: linear-gradient(135deg, #ff6fb7 0%, #ff4f7b 100%);
+}
+.tabbar button.tab-pools {
+  --tab: #a084ff;
+  --tab-grad: linear-gradient(135deg, #8f6bff 0%, #d66bff 100%);
+}
+.tabbar button.tab-swap {
+  --tab: #3fd4f7;
+  --tab-grad: var(--grad-cool);
+}
+.tabbar button.tab-bots {
+  --tab: #2ee0c3;
+  --tab-grad: linear-gradient(135deg, #2ee0c3 0%, #19a8d6 100%);
+}
+.tabbar button.tab-verlauf {
+  --tab: #ff9d4d;
+  --tab-grad: var(--grad-warm);
+}
+.tabbar button.tab-einstellungen {
+  --tab: #a9b4cc;
+  --tab-grad: linear-gradient(135deg, #8d98b3 0%, #5f6b88 100%);
+}
+.tabbar button .tab-icon {
+  color: var(--tab);
+  opacity: 0.72;
+}
+.tabbar button.active {
+  color: var(--tab);
+}
+.tabbar button.active .tab-icon {
+  opacity: 1;
+  background: var(--tab-grad);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+/* open rewards: green to teal */
+.rewards-hero {
+  background: linear-gradient(135deg, rgba(47, 211, 137, 0.2) 0%, rgba(25, 185, 176, 0.1) 100%);
+  border-color: rgba(47, 211, 137, 0.42);
+}
+.rewards-hero .rewards-icon {
+  background: var(--grad-good);
+}
+
+/* pools, vaults and ETFs: the APR in color, the bar fees blue/cyan and rewards violet/pink */
+.pool-list .pool,
+.vault-list .vault,
+.etf-list .etf {
+  background:
+    linear-gradient(165deg, rgba(var(--tint-violet), 0.08) 0%, rgba(var(--tint-violet), 0) 55%),
+    var(--card2);
+  border-color: rgba(var(--tint-violet), 0.16);
+}
+.pool-list .pool-apr strong,
+.vault-list .pool-apr strong,
+.etf-list .pool-apr strong {
+  background: linear-gradient(120deg, #3ccf8e 0%, #3fd4f7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.apr-bar .fees,
+.legend.fees::before {
+  background: var(--grad-cool);
+}
+.apr-bar .rewards,
+.legend.rewards::before {
+  background: linear-gradient(90deg, #a084ff 0%, #ff6fb7 100%);
+}
+.pool-list .pool-stats,
+.vault-list .pool-stats,
+.etf-list .pool-stats {
+  background: rgba(8, 10, 19, 0.55);
+  border: 1px solid var(--line);
+}
+.pool-stat.earn strong {
+  color: var(--teal);
+}
+.tag-chip.active {
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.35) 0%, rgba(143, 107, 255, 0.35) 100%);
+  border-color: rgba(143, 107, 255, 0.55);
+  color: #fff;
+}
+.tag-chip-gamble.active {
+  background: var(--grad-warm);
+  color: #2b0f00;
+}
+
+/* headings of the cards with a little color mark */
+.card > h2:first-child::before,
+.card > .card-head > h2::before {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 14px;
+  margin-right: 8px;
+  border-radius: 2px;
+  vertical-align: -1px;
+  background: rgb(var(--tint));
+}
+
+/* bots: teal for the area, each kind its own tint (as its icon) */
+.card.bots-status,
+.card.bots-card {
+  --tint: var(--tint-teal);
+}
+.card.bots-status.halted {
+  --tint: 255, 107, 107;
+}
+.card.bots-card.kind-dca {
+  --tint: var(--tint-green);
+}
+.card.bots-card.kind-order {
+  --tint: var(--tint-orange);
+}
+.card.bots-card.kind-gas {
+  --tint: var(--tint-cyan);
+}
+.card.bots-card.kind-yield {
+  --tint: var(--tint-violet);
+}
+.card.bots-card.kind-harvest {
+  --tint: var(--tint-gold);
+}
+.card.bots-card.kind-guard {
+  --tint: var(--tint-pink);
+}
+.card.bots-card.kind-trader,
+.card.bots-card.kind-portfolio {
+  --tint: var(--tint-blue);
+}
+.card.bots-card.off {
+  --tint: 140, 150, 170;
+}
+
+/* swap: the chosen mode in cyan */
+.segmented.swap-modes button.active {
+  background: linear-gradient(135deg, rgba(63, 212, 247, 0.4) 0%, rgba(79, 139, 255, 0.4) 100%);
+  box-shadow: 0 2px 10px rgba(63, 180, 247, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* DEX tiles: a touch of pink, the chosen one filled */
+.dex-grid .dex-tile {
+  background:
+    linear-gradient(150deg, rgba(var(--tint-pink), 0.07) 0%, rgba(var(--tint-pink), 0) 60%),
+    var(--card);
+  border-color: rgba(var(--tint-pink), 0.14);
+}
+.dex-grid .dex-tile.active {
+  border-color: rgba(var(--tint-pink), 0.7);
+  background:
+    linear-gradient(135deg, rgba(var(--tint-pink), 0.26) 0%, rgba(var(--tint-violet), 0.12) 70%),
+    var(--card);
+  box-shadow: 0 6px 18px rgba(255, 90, 160, 0.16);
+}
+
+/* history: orange; the card of the background bot: teal */
+.card.history-card,
+.card.log-card,
+.card#beendet {
+  --tint: var(--tint-orange);
+}
+.card.bot-card {
+  --tint: var(--tint-teal);
+}
+.card.update {
+  --tint: var(--tint-violet);
+}
+
+/* chips, sheets and the range bar */
+.chip.selected {
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.38) 0%, rgba(143, 107, 255, 0.38) 100%);
+  border-color: rgba(143, 107, 255, 0.7);
+}
+.dialog {
+  background:
+    radial-gradient(420px 180px at 100% 0%, rgba(160, 132, 255, 0.14), transparent 70%),
+    radial-gradient(380px 160px at 0% 0%, rgba(79, 139, 255, 0.12), transparent 70%),
+    var(--card);
+  border-color: rgba(143, 107, 255, 0.28);
+}
+.dialog::before {
+  background: linear-gradient(90deg, #4f8bff, #a084ff);
+  opacity: 0.7;
+}
+.range-box {
+  background:
+    linear-gradient(160deg, rgba(var(--tint-green), 0.07) 0%, rgba(var(--tint-green), 0) 60%),
+    var(--card2);
+  border: 1px solid rgba(var(--tint-green), 0.12);
+}
+.range-track {
+  background: linear-gradient(90deg, rgba(46, 224, 195, 0.35), rgba(60, 207, 142, 0.75), rgba(46, 224, 195, 0.35));
+}
+.range-track.out {
+  background: linear-gradient(90deg, rgba(255, 157, 77, 0.3), rgba(245, 185, 66, 0.7), rgba(255, 157, 77, 0.3));
+}

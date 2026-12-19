@@ -253,6 +253,14 @@ Infozeilen aus. Transaktionen erscheinen als kurzer Link („Tx 0x1234…abcd“
 lange Zahlen sind gerundet. Im **Pool-Finder** sind die Filter eingeklappt, oben stehen Suche, Gruppen und
 „Nur Pools, die der Bot verwalten kann“.
 
+Seit 1.45.0 ist die App **farbiger**: Jeder Bereich hat seine Farbe, die Reiter unten, die Karten und die Überschriften
+tragen sie (Übersicht blau/violett, Positionen grün, DEXe pink, Pools violett, Swap cyan, Bots türkis, Verlauf orange).
+Die Wallet-Karte ist ein Farbverlauf mit dem Gesamtguthaben in Verlaufsschrift, die Schnellknöpfe haben je eine Farbe
+(Empfangen grün, Senden orange, Tauschen violett, Bridge cyan, Browser pink), Hauptknöpfe einen Verlauf, „Im Bot
+anlegen“ grün. Im Pool-Finder steht die APR in Verlaufsschrift, der Balken zeigt Gebühren cyan und Rewards
+violett/pink. Jeder Bot hat die Farbe seines Symbols (Sparplan grün, Kurs-Order orange, Gas-Wächter cyan,
+Zins-Optimierer violett, Ernte-Bot gold, Positions-Schutz pink).
+
 Seit 1.7.0 stehen die **offenen Rewards** (gestaked, z. B. AERO) bzw. die **offenen Gebühren** (nicht gestaked) jeder
 Position groß und grün direkt unter Wert und APR, nie eingeklappt. Die Übersicht zeigt sie in jeder
 Positionszeile und als Summe über allen Positionen („Offene Rewards und Gebühren“).
@@ -2205,6 +2213,14 @@ npm run test:web    # Web-App für iPhone und iPad in Chromium prüfen (nach bui
 npm run e2e:walletconnect   # die WalletConnect-Wallet der App gegen den offiziellen Client von WalletConnect
 npm run release -- "Was neu ist" "Noch etwas"   # nach ./gradlew assembleRelease: release/ mit APK, Prüfsumme, version.json
 ```
+
+**Farben (ab 1.45.0):** Die Farbschicht steht am Ende von `web/style.css` (Abschnitt „color (1.45.0)“). Jede Karte
+nimmt ihre Tönung aus `--tint` (drei Zahlen „r, g, b“, damit `rgba(var(--tint), a)` geht; kein `color-mix`, ältere
+WebViews kennen es nicht); eine neue Karte bekommt eine eigene Klasse und die Farbe ihres Bereichs (`--tint-blue`,
+`--tint-green`, `--tint-pink`, `--tint-violet`, `--tint-cyan`, `--tint-teal`, `--tint-orange`, `--tint-gold`). Die
+Reiter tragen `tab-<id>`, die Schnellknöpfe `quick-<icon>`. `scripts/preview-css.mjs` zeigt gespeicherte Seiten des
+App-Tests mit dem aktuellen Stylesheet. Hintergrund `#080a13` auch in `colors.xml`, in den Java-Ansichten und im
+PWA-Manifest.
 
 Eine neue Version veröffentlichen: in `android/app/build.gradle` `versionCode` erhöhen und `versionName`
 setzen, in `android/` `./gradlew assembleRelease`, dann `npm run release -- "…"` mit den Neuerungen. Das

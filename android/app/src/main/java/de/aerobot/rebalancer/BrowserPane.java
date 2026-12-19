@@ -74,7 +74,7 @@ final class BrowserPane {
                     "https://www.orca.so", "https://orca.so",
                     "https://raydium.io", "https://jup.ag", "https://www.jup.ag", "https://defillama.com",
                     "https://swap.defillama.com")));
-    private static final int BACKGROUND = 0xFF0E1015;
+    private static final int BACKGROUND = 0xFF080A13;
     private static final int BAR = 0xFF161A22;
     private static final int TEXT = 0xFFE8EAF0;
     private static final int MUTED = 0xFF9AA3B2;
