@@ -29,6 +29,11 @@ export class Layout {
     return this.view.getInt32(offset, true);
   }
 
+  i64(offset: number): bigint {
+    this.need(offset, 8);
+    return this.view.getBigInt64(offset, true);
+  }
+
   u64(offset: number): bigint {
     this.need(offset, 8);
     return this.view.getBigUint64(offset, true);
@@ -77,6 +82,20 @@ export class Writer {
 
   bool(value: boolean): this {
     return this.u8(value ? 1 : 0);
+  }
+
+  u16(value: number): this {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffff) throw new RangeError('u16 außerhalb des Bereichs');
+    const out = new Uint8Array(2);
+    new DataView(out.buffer).setUint16(0, value, true);
+    return this.bytes(out);
+  }
+
+  i64(value: bigint): this {
+    if (value < -(1n << 63n) || value >= 1n << 63n) throw new RangeError('i64 außerhalb des Bereichs');
+    const out = new Uint8Array(8);
+    new DataView(out.buffer).setBigInt64(0, value, true);
+    return this.bytes(out);
   }
 
   i32(value: number): this {

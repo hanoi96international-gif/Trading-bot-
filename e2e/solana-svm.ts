@@ -1,7 +1,7 @@
 // Solana in the test process: LiteSVM runs the real programs (Raydium CLMM, Orca Whirlpool, Token-2022 of mainnet) on
 // accounts of a mainnet snapshot (e2e/solana-artefakte.ts). `post` answers the JSON-RPC calls of the app's SolanaRpc, so the app's
 // own code builds, simulates, signs and sends against it.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { decodeBase64, encodeBase58, encodeBase64, publicKeyBytes, u64Bytes } from '../src/solana/base.ts';
 import type { PostFn } from '../src/http.ts';
@@ -80,6 +80,14 @@ export const TEST_POOLS = {
   solUsdc: { dex: 'raydium', address: '3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv' },
 } as const;
 
+/** Meteora DLMM pairs of their snapshot. */
+export const METEORA_TEST_PAIRS = {
+  /** SOL/USDC, bin step 1 (0.01 %), the largest DLMM pair. */
+  solUsdc: 'HTvjzsfX3yU6BUodCjZ5vZkUrAxMDTrBs3CJaq43ashR',
+  /** SPYx/SOL, bin step 20: a Token-2022 xStock against wrapped SOL. */
+  spyxSol: 'Ad36eQiYRSJEKdTjCYR1UhFBKkWWr9MUf3iG4zM5pwHB',
+} as const;
+
 export const ARTEFACTS = new URL('./solana-artefakte/', import.meta.url).pathname;
 const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 
@@ -128,7 +136,10 @@ export class SvmChain {
       slot: number;
       accounts: Record<string, { lamports: number; owner: string; executable: boolean; data: string }>;
     };
-    for (const [address, account] of Object.entries(snapshot.accounts)) {
+    // Meteora's pairs come in a snapshot of their own (taken later, the other one stays as it is)
+    const meteora = `${ARTEFACTS}meteora-accounts.json`;
+    const extra = existsSync(meteora) ? (JSON.parse(readFileSync(meteora, 'utf8')) as typeof snapshot).accounts : {};
+    for (const [address, account] of Object.entries({ ...snapshot.accounts, ...extra })) {
       this.set(address, { lamports: BigInt(account.lamports), owner: account.owner, executable: account.executable, data: decodeBase64(account.data) });
     }
     this.snapshotTime = snapshot.time;
@@ -381,5 +392,6 @@ export class SvmChain {
 export const SOLANA_PROGRAMS = {
   CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: 'raydium-clmm.so',
   whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: 'whirlpool.so',
+  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: 'meteora-dlmm.so',
   [TOKEN_2022]: 'token-2022.so',
 };

@@ -13,7 +13,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AbiCoder, Contract, JsonRpcProvider, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
+import { AbiCoder, Contract, JsonRpcProvider, NonceManager, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { dexAdapter, isV3Style } from '../src/dex-adapter.ts';
 import { type DexId, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
 import type { BotState } from '../src/state.ts';
@@ -394,7 +394,8 @@ if (process.env.FORK_REBALANCE) {
   assert.ok(info, 'FORK_REBALANCE: ein Pool eines einfachen V3-DEX');
   const adapter = dexAdapter(info.dex);
   const npmAddress = dexContracts(info.dex, CHAIN_ID)!.positionManager;
-  const signer = key.connect(provider);
+  // ethers answers nonce queries from a short cache: two transactions in a row would get the same nonce
+  const signer = new NonceManager(key.connect(provider));
   const npm = new Contract(npmAddress, adapter.positionManagerAbi, signer);
   const pool = adapter.pool(info.pool, provider);
   const token = (address: string) =>

@@ -7,7 +7,8 @@ import { decodeBase64, encodeBase58, findProgramAddress, publicKeyBytes } from '
 import { tickArrayStart } from '../src/solana/clmm-math.ts';
 import { RAYDIUM_TICKS_PER_ARRAY, parseRaydiumPool, raydiumBitmapExtension, raydiumTickArrayAddress } from '../src/solana/raydium-clmm.ts';
 import { ORCA_TICKS_PER_ARRAY, WHIRLPOOL_PROGRAM, orcaTickArrayAddress, parseOrcaPool } from '../src/solana/whirlpool.ts';
-import { ARTEFACTS, SOLANA_PROGRAMS, TEST_POOLS } from './solana-svm.ts';
+import { binArrayIndex, meteoraBinArrayAddress, meteoraBitmapExtension, parseDlmmPair } from '../src/solana/meteora-dlmm.ts';
+import { ARTEFACTS, METEORA_TEST_PAIRS, SOLANA_PROGRAMS, TEST_POOLS } from './solana-svm.ts';
 
 const RPC = process.env.SOLANA_RPC ?? 'https://solana-rpc.publicnode.com';
 const UPGRADEABLE_LOADER = 'BPFLoaderUpgradeab1e11111111111111111111111';
@@ -62,6 +63,7 @@ async function main(): Promise<void> {
     writeFileSync(`${ARTEFACTS}${file}`, elf);
     console.log(`${file}: ${elf.length} Bytes`);
   }
+  await meteoraSnapshot();
   // the snapshot stays (the tests are repeatable); SOLANA_REFRESH=1 takes a new one of mainnet
   if (existsSync(`${ARTEFACTS}accounts.json`) && !process.env.SOLANA_REFRESH) {
     console.log('Schnappschuss vorhanden (neu mit SOLANA_REFRESH=1).');
@@ -95,6 +97,29 @@ async function main(): Promise<void> {
   const time = await call<number>('getBlockTime', [slot]);
   writeFileSync(`${ARTEFACTS}accounts.json`, JSON.stringify({ slot, time, accounts: snapshot }));
   console.log(`${Object.keys(snapshot).length} Konten, Slot ${slot}`);
+}
+
+/** Meteora's pairs: pair, reserves, mints, oracle, rewards, bitmap extension and the bin arrays around the price. */
+async function meteoraSnapshot(): Promise<void> {
+  const file = `${ARTEFACTS}meteora-accounts.json`;
+  if (existsSync(file) && !process.env.SOLANA_REFRESH && !process.env.METEORA_REFRESH) return;
+  const snapshot: Record<string, { lamports: number; owner: string; executable: boolean; data: string }> = {};
+  for (const [name, address] of Object.entries(METEORA_TEST_PAIRS)) {
+    const [raw] = await accounts([address]);
+    if (!raw) throw new Error(`${name}: Meteora-Paar ${address} fehlt`);
+    snapshot[address] = { lamports: raw.lamports, owner: raw.owner, executable: raw.executable, data: raw.data[0] };
+    const pair = parseDlmmPair(address, decodeBase64(raw.data[0]));
+    const active = binArrayIndex(pair.activeId);
+    const arrays = Array.from({ length: 2 * ARRAYS_EACH_SIDE + 1 }, (_, i) => meteoraBinArrayAddress(address, active + i - ARRAYS_EACH_SIDE));
+    const list = [pair.reserveX, pair.reserveY, pair.mintX, pair.mintY, pair.oracle, meteoraBitmapExtension(address), ...pair.rewards.flatMap((r) => [r.mint, r.vault]), ...arrays];
+    const found = await accounts(list);
+    list.forEach((entry, i) => {
+      const account = found[i];
+      if (account) snapshot[entry] = { lamports: account.lamports, owner: account.owner, executable: account.executable, data: account.data[0] };
+    });
+    console.log(`${name} (Meteora): Bin ${pair.activeId}, ${found.slice(list.length - arrays.length).filter(Boolean).length} Bin-Arrays`);
+  }
+  writeFileSync(file, JSON.stringify({ accounts: snapshot }));
 }
 
 await main();
