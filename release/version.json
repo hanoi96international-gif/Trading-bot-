@@ -1,12 +1,12 @@
 {
-  "versionCode": 71,
-  "versionName": "1.43.0",
-  "apk": "aero-bot-1.43.0.apk",
-  "size": 2790519,
-  "sha256": "1e780dc9ec86bcf69ef3323db2e9c988fe61f854c2773772480b9f31260235c6",
+  "versionCode": 72,
+  "versionName": "1.44.0",
+  "apk": "aero-bot-1.44.0.apk",
+  "size": 2793843,
+  "sha256": "fdb861b7cd9737e2389404389aae083f78ef3783094e9caca9ca15ff99ccd505",
   "minSdk": 26,
   "notes": [
-    "HyperCore: USDC und alle mit HyperEVM verknüpften Token (z. B. USDT0, UBTC, UETH) zwischen HyperEVM und HyperCore übertragen",
-    "USDC zwischen Spot- und Perps-Konto von Hyperliquid verschieben, Perps-Konto in der Wallet und im Gesamtguthaben"
+    "Pool-Finder: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses direkt von der Chain (vorher nur, was DefiLlama führt, z. B. 5 von 52 Supernova-Farmen)",
+    "APR je Range mit „In der Farm“ und „Zusammen“ auch für Algebra-Farmen, Karte der Farmen im Reiter DEXe für Supernova, Blackhole, Thena und KittenSwap"
   ]
 }

@@ -1,9 +1,9 @@
 {
-  "versionCode": 71,
-  "versionName": "1.43.0-web",
-  "sw": "71-65c6424422a5",
+  "versionCode": 72,
+  "versionName": "1.44.0-web",
+  "sw": "72-89df863dfccc",
   "notes": [
-    "HyperCore: USDC und alle mit HyperEVM verknüpften Token (z. B. USDT0, UBTC, UETH) zwischen HyperEVM und HyperCore übertragen",
-    "USDC zwischen Spot- und Perps-Konto von Hyperliquid verschieben, Perps-Konto in der Wallet und im Gesamtguthaben"
+    "Pool-Finder: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses direkt von der Chain (vorher nur, was DefiLlama führt, z. B. 5 von 52 Supernova-Farmen)",
+    "APR je Range mit „In der Farm“ und „Zusammen“ auch für Algebra-Farmen, Karte der Farmen im Reiter DEXe für Supernova, Blackhole, Thena und KittenSwap"
   ]
 }
