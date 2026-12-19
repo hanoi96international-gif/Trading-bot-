@@ -29,46 +29,56 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 abends, released ist 1.45.0)
+## Stand und offene Punkte (19.12.2026 abends, released ist 1.45.0, 1.46.0 vorbereitet)
 
-### Übergabe (19.12.2026 abends): hier anfangen
+### Übergabe (19.12.2026 abends, zweiter Stand): hier anfangen
 
 **Letzter Auftrag** (mit Keystore, Session auf `claude/bold-dirac-3hmh3t`): „Weiter mit Übergabe und alle offenen
 Punkte abarbeiten / Die muss beim Design noch deutlich optimiert werden mehr mit Farben arbeiten etc / Alles der reihe
-nach“. Erledigt: **1.43.0** (aus dem WIP von `claude/tender-franklin-0um5ex` released) und **1.44.0** (die Punkte 0
-und 0a der alten Liste: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses von der
-Chain im Pool-Finder) und **1.45.0** (Design mit mehr Farben), Abschnitte unten. Als Nächstes: die
-Fables-Positionssuche über die Logs (Punkt 2; in Arbeit, Stand im Branch).
+nach“, zuletzt **„Alles sichern und Übergabe und alles was noch offen ist aktualisieren“** (dieser Stand). Released:
+**1.43.0** (aus dem WIP von `claude/tender-franklin-0um5ex`), **1.44.0** (alle Farmen von Supernova, Blackhole, Thena,
+KittenSwap, Hybra, Pharaoh und Ramses von der Chain im Pool-Finder), **1.45.0** (Design mit mehr Farben). Gebaut und
+gesichert, **nicht released:** Commit `ec9c309` (Fables-Suche über die Logs, als 1.46.0 vorbereitet) und darüber der
+WIP-Commit `37a57ef` (xStocks mit „Scaled UI Amount“). Abschnitt „1.46.0 (vorbereitet)“ unten.
 
 **Offen, der Reihe nach:**
 1. ~~**Design „deutlich optimiert, mehr mit Farben“**~~ (released in 1.45.0).
-2. **Fables-Positionssuche in der Web-App** (Idee unter 1.35.0). **Neuer Befund (19.12.2026), einfacher als der
-   Spiegel-Job:** Der Robinhood-RPC erlaubt `eth_getLogs` mit **einer** Adresse und Einzelwerten je Topic über
-   **10 Mio. Blöcke** (mit Adress-Liste nur 100.000, ohne Adresse 30.000; die Fehlermeldung nennt die Grenze: „only N
-   are allowed“). Ein Einzahlen prägt `Transfer(caller, 0, owner, rangeId, amount)` (ERC-6909, topic2 = owner, topic3
-   = rangeId; an einer Einzahlung geprüft). Erste Prägung je Hook (= frühester möglicher Block): neue Hooks
-   `0x5Eb8…e080` 54592934, `0x08E5…A080` 54592992, `0xcA89…e080` 54593032, `0x594e…a080` 54593074; alte `0x6662…6080`
-   37277340, `0xA0E8…e080` 37277395, `0x7957…2080` 41265062, `0x70a9…2080` 41265104, `0x67D8…e080` 41265151,
-   `0x06a8…6080` 41265183, `0xB608…a080` 44872063, `0xA457…2080` 44872109, `0x8AF9…2080` 44872153 (neuester Block
-   damals ≈ 141,9 Mio.). Suche einer Wallet: je Hook Fenster zu 10 Mio. Blöcken mit `topics [Transfer, null, owner]`
-   → 135 Abfragen, mit 250 ms Abstand 41 s ohne 429 (mit 150 ms zwei 429, der RPC meldet `code 429` im JSON); für
-   eine öffentliche Wallet genau dieselben 4 Ranges wie der Indexer von fables.fi. Plan: in der Engine (auch Android,
-   dann ohne Adresse an fables.fi; der Indexer bleibt als Ergänzung) gesuchte Ranges und den letzten Block je Wallet
-   speichern, danach nur 13 Abfragen ab dort; jede Range wie bisher an der Chain prüfen (`ledger.holding`). Skripte:
-   `notes/fables-suche/first.cjs` (Startblöcke), `scan.cjs` (Suche und Vergleich mit dem Indexer), `dep.cjs`
-   (Ereignisse einer Einzahlung).
-3. **Meteora** (Solana, DLMM, Bins).
-4. **xStocks auf Solana mit „Scaled UI Amount“** (Token-2022, Multiplikator ≈ 1).
+2. **Release 1.46.0: Fables-Positionssuche über die Logs** (Code fertig in `ec9c309`, `versionCode 74`,
+   `versionName '1.46.0'` steht schon in `android/app/build.gradle`). Geprüft auf `ec9c309`: `npm test`, `tsc`,
+   `npm run test:app` **ganz grün 182 ✔** („25897 in 1686 Multicall3-Anfragen, 627 einzeln“), live (nur lesen) gegen
+   den Robinhood-RPC. **Es fehlen nur noch:** aus einer sauberen `git worktree` von `ec9c309` `npm run build:web`,
+   `npm run test:web`, Gradle (`assembleRelease lintRelease --rerun-tasks`, 0 Lint-Hinweise),
+   `node scripts/release.mjs "Fables-Positionen werden jetzt über die Logs der Robinhood Chain gefunden, auch in der
+   iPhone-Web-App" "Die Suche merkt sich ihren Stand: danach nur Sekunden; bricht das RPC ab, macht sie beim nächsten
+   Mal weiter"`, Zertifikat, CLAUDE.md, Push Branch und main. **Achtung:** Der Release-Commit liegt dann neben
+   `37a57ef`; entweder den Release-Commit der Worktree auf den Branch holen (cherry-pick des Release-Commits auf
+   `37a57ef`) oder 1.46.0 und den Solana-Teil zusammen als 1.46.0 bauen (dann `test:app` neu, gut 40 min).
+   Keystore ist in einer neuen Session weg (vom Nutzer neu hochladen lassen).
+3. **xStocks auf Solana mit „Scaled UI Amount“** (WIP `37a57ef`, getestet, nicht released; danach 1.47.0). Token-2022
+   Extension Typ 25 (`ScaledUiAmount`, 56 Bytes: authority, `multiplier` f64 @32, `newMultiplierEffectiveTimestamp`
+   i64 @40, `newMultiplier` f64 @48; TLV ab Byte 166): `mintUiMultiplier` in `src/solana/programs.ts`, `mintInfo`
+   (`src/solana/rpc.ts`) und `mintInfoOf` (`solana-positions.ts`) geben `uiMultiplier`; Positionen rechnen Preis und
+   Range mit `uiMultiplier(B)/uiMultiplier(A)`, Mengen und Dollarwerte × Faktor (`solana-positions-ui.ts`,
+   `solana-ui.ts` `units(raw, decimals, multiplier)`), Tausch (`solana-swap.ts`: `input/output.uiMultiplier`).
+   **Gegenprobe Jupiter (19.12.2026):** `price/v3` für SPYx liefert `usdPrice` 729,41 je **angezeigtem** Token und
+   `scaledUiConfig.usdPricePrescaled` 736,53 je Rohmenge (Verhältnis = Faktor 1,00977); Quote 100 USDC → 13.571.691
+   Roheinheiten ≈ 99,96 $. Die Annahme des Codes (angezeigt = roh × Faktor, Wert = angezeigt × `usdPrice`) stimmt.
+   Geprüft: `npm test` 458 (neuer Test mit echten Mint-Bytes `test/fixtures/solana-spyx-mint.json`), `tsc`,
+   `npm run e2e:solana` ganz grün (der Test-Helfer `e2e/solana-swaps.ts` gibt Raydium jetzt bis zu 10 Tick-Arrays;
+   mit dem frischen Mainnet-Schnappschuss scheiterte er sonst mit `NotEnoughTickArrayAccount`, auch ohne diese
+   Änderung). **Offen:** `npm run build:web` + `npm run test:app` (Solana-Teil), README (Solana-Abschnitt: Mengen mit
+   Faktor), Release.
+4. **Meteora** (Solana, DLMM, Bins).
 5. **Rebalance-Fork-Test auf X Layer und Ink** („Position anlegen“ dort lief in 1.23.0 grün).
 6. **Graue Token-Logos** (AAA1, ohne Foto ungeklärt).
-7. **Zeitplan des Fables-Spiegels mit dem Nutzer besprechen:** bis 12:10 UTC weiter nur drei Läufe (00:01 von Hand,
-   02:32 und 08:30 Zeitplan), erwartet wären gut 40. Die Web-App zeigt FABLES dann als „mindestens … Stand hh:mm“.
+7. **Zeitplan des Fables-Spiegels mit dem Nutzer besprechen:** bis 12:10 UTC nur drei Läufe (00:01 von Hand, 02:32
+   und 08:30 Zeitplan), erwartet wären gut 40. Die Web-App zeigt FABLES dann als „mindestens … Stand hh:mm“.
    Möglichkeiten: so lassen, oder ein externer Zeitgeber startet den Workflow über `workflow_dispatch` (braucht einen
    GitHub-Schlüssel mit Actions-Rechten, den nur der Nutzer anlegt und dort speichert, nie im Repo). Keine Schleifen im
-   Job (die Actions-Regeln verbieten den Missbrauch als Server).
+   Job (die Actions-Regeln verbieten den Missbrauch als Server). Die Positionssuche (Punkt 2) braucht den Spiegel nicht.
 
 **Erledigt aus der alten Liste:** 0 (Supernova „nur wenige Verträge“) und 0a (alle Pools aller Anbieter) in 1.44.0,
-1 (Release 1.43.0); dazu das Design in 1.45.0.
+1 (Release 1.43.0); dazu das Design in 1.45.0; die Fables-Suche (alter Punkt 2) ist gebaut, aber noch nicht released.
 
 **Fristen (nur der Nutzer):** Relay drosselt `/quote/v2` ab 9.1.2027 und schaltet es am 23.2.2027 ab: vorher bei
 relay.link einen Schlüssel beantragen und unter Optionen → „Bridge (Relay)“ eintragen (sonst geht die Bridge nicht
@@ -81,7 +91,7 @@ abwärts). Keins der Releases ab 1.31.0 ist am Gerät oder mit echtem Geld gepr�
 **Umgebung dieser Session:** persönliche Umgebung „Trading-bot-“ (`env_01GqHDCoghTmmiFiPFwmzr1Y`) mit Setup-Skript
 (Werkzeuge unter `/opt/conan-tools` waren da). Ergänzt (vom Nutzer bestätigt): ethereum-rpc.publicnode.com,
 bsc-rpc.publicnode.com, avalanche-c-chain-rpc.publicnode.com, rpc.xlayer.tech, rpc-gel.inkonchain.com,
-solana-rpc.publicnode.com, dlmm-api.meteora.ag. rpc.hyperliquid.xyz drosselt Skripte schnell („rate limited“), dann
+solana-rpc.publicnode.com, dlmm-api.meteora.ag, lite-api.jup.ag. rpc.hyperliquid.xyz drosselt Skripte schnell („rate limited“), dann
 rpc.hypurrscan.io. **Keystore** kam als Upload dieser Session (`android/keystore.properties`, gitignored, zeigt ins
 Scratchpad); in einer neuen Session ist er weg, für ein Release braucht es ihn wieder vom Nutzer (Zertifikat vor dem
 Release prüfen, SHA-256 unten). Released wird aus einer sauberen `git worktree` des Release-Commits (Symlink
@@ -95,6 +105,28 @@ einfachen Anführungszeichen: `versionName '1.41.0'`), erneut `npm run build:web
 --rerun-tasks` (Lint: `grep -c "<issue " …/lint-results-release.xml` muss 0 sein), `node scripts/release.mjs "…"`,
 `apksigner verify --print-certs`, CLAUDE.md, Commit, Push des Branches, `git fetch origin main && git merge-base
 --is-ancestor origin/main HEAD`, `git push origin <branch>:main`, `release/version.json` auf main prüfen.
+
+### 1.46.0 (vorbereitet, nicht released; Commit `ec9c309` auf `claude/bold-dirac-3hmh3t`, versionCode 74): Fables-Suche über die Logs
+
+Punkt 2 der Übergabe (Fables-Positionssuche in der Web-App), gebaut nach dem Befund dort.
+
+- `src/fables.ts`: `FABLES_HOOK_FIRST_BLOCK` (erste Prägung je Hook), `FABLES_LOG_SPAN` 10 Mio. Blöcke,
+  `FABLES_LOG_GAP_MS` 500, `scanFablesRanges(getLogs, owner, latest, kept?, { span, gapMs, retryMs, keep })`: je Hook
+  `eth_getLogs` mit `topics [Transfer, null, owner]` in Fenstern; nennt der RPC eine kleinere Grenze
+  (`namedLogLimit`), wird das Fenster kleiner; `code 429` im JSON → bis 4-mal nach 4 s neu; jeder andere Fehler
+  speichert den Stand (`keep`: `block`, `next` je Hook, gefundene Ranges) und wirft. `parseLogScan` liest ihn.
+- `src/app/engine.ts` `findFables`: nur wenn die Wallet auf 4663 Transaktionen hat; Logs (`fablesFromLogs`, eigener
+  `PostRpcProvider` ohne Multicall3-Bündelung) und Indexer (`fablesFromIndexer`, nur ohne `fablesDirect: false`, also
+  nicht in der Web-App) parallel, jede Range wie bisher an der Chain geprüft. Stand je Wallet im Speicher
+  `fablesSuche:<adresse>` (gelöscht mit „Wallet entfernen“). Erste Suche gut 130 Abfragen (≈ 45 s), danach 13.
+- Texte (`ui.ts`: Fables-Karte der Web-App, Hinweis der Suche), README (Fables „Positionen finden (ab 1.46.0 auch in
+  der Web-App)“, Für Entwickler).
+- **Tests:** `npm test` (neu in `test/fables.test.ts`: Fenster, genannte Grenze, JSON-429, Fortsetzung, Abbruch mit
+  HTTP 429 und `keep`), `tsc`, `npm run test:app` ganz grün 182 ✔ („25897 in 1686 Multicall3-Anfragen, 627
+  einzeln“). Live (nur lesen): öffentliche Wallet 132 Abfragen in 43 s, genau die 9 Ranges des Indexers, zweite Suche
+  13 Abfragen in 4 s; Engine im Modus der Web-App fand für einen Halter zwei gestakte Positionen, nach zwei Abbrüchen
+  durch HTTP 429 setzte sie fort und war im dritten Lauf fertig. Noch nicht: `test:web`, Gradle, Release. Nicht am
+  Gerät.
 
 ### 1.45.0 (released 19.12.2026 abends, Branch `claude/bold-dirac-3hmh3t`, versionCode 73): mehr Farben
 
@@ -1308,9 +1340,9 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026 abends)“ ganz oben: die Fables-Positionssuche über
-   `eth_getLogs`, dann die übrigen Lücken; Zeitplan des Fables-Spiegels mit dem Nutzer
-   besprechen.
+AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026 abends, zweiter Stand)“ ganz oben: zuerst Release
+   1.46.0 (Fables-Suche, nur noch `test:web`, Gradle, Release), dann der Solana-Teil (xStocks-Faktor) als 1.47.0,
+   dann Meteora, Fork-Test X Layer/Ink; Zeitplan des Fables-Spiegels mit dem Nutzer besprechen.
 
 AAA0000000000000. **Nach 1.45.0 (nur der Nutzer):** App aktualisieren und durchsehen: jeder Reiter mit eigener Farbe,
    farbige Schnellknöpfe, getönte Karten. Falls etwas schlecht lesbar ist oder ruckelt: Foto mit Version.
