@@ -1547,8 +1547,11 @@ Gebühren und Rewards.
   Gebühren und Rewards), tauscht ins Verhältnis einer neuen Range um den Preis (Breite wie unter „Range“
   eingestellt) und zahlt wieder ein. Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
   verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Alle 12, 24 oder 72 Stunden (oder
-  nie) zahlt er die Erträge wieder ein (Compound, ab 1 $). Rewards in anderen Token als denen des Paars bleiben im
-  Wallet.
+  nie) zahlt er die Erträge wieder ein (Compound, ab 1 $). Rewards in anderen Token als denen des Paars (z. B. ORCA,
+  RAY oder ein Token des Projekts) tauscht er ab 1.49.0 bei Rebalance und Compound in den Token des Paars, von dem
+  gerade weniger da ist (über Jupiter, Raydium oder Relay wie beim Tauschen), und zahlt sie mit ein. Ein Reward unter
+  1 $, ohne Preis bei Jupiter oder ohne Weg zum Tauschen bleibt im Wallet; der Verlauf der Position nennt den Grund.
+  „Abholen“ und „Auflösen“ lassen die Rewards wie bisher im Wallet.
 - **Knöpfe an der Karte:** „Abholen“ (Gebühren und Rewards ins Wallet), „Rebalance“ (sofort, auch in „Nur
   beobachten“), „Auflösen“ (alles abziehen und die Position schließen; Token und Miete kommen ins Wallet), dazu „Auf
   Orca“ bzw. „Auf Raydium“, „Solscan“ und „Entfernen“ (nur aus der App).
@@ -1599,7 +1602,6 @@ deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
   Abziehen kennt bei Meteora keine Mindestbeträge an der Chain; die App simuliert es vorher und zeigt, was
   herauskommt.
 
-Noch nicht dabei: Tausch der Rewards in die Token des Paars.
 
 ### Bridge (Reiter „Swap“ → „Bridge“, ab 1.8.0)
 
@@ -2385,8 +2387,10 @@ Solana-Positionen (ab 1.22.0): `src/solana/clmm-math.ts` (Q64.64, Ticks, Liquidi
 `layout.ts` (Anchor-Konten und Instruktionen), `whirlpool.ts` und `raydium-clmm.ts` (Pools, Positionen, Tick-Arrays,
 PDAs, Instruktionen), `clmm.ts` (`pendingEarnings`), `clmm-plan.ts` (Abholen, Abziehen, Anlegen, bei Orca Verschieben
 über `reset_position_range`, Einzahlen; `rangeAround`, `swapForRange`, `depositAmounts`). `src/app/solana-positions.ts`
-(`SolanaPositions`: Lesen, Suchen, Knöpfe und der Bot als Ablauf withdraw → swap → deposit; jeder Schritt im `job`
-gespeichert, die Transaktion vor dem Senden in `job.pending`; `checkOwnSimulation`), `src/app/solana-positions-ui.ts`
+(`SolanaPositions`: Lesen, Suchen, Knöpfe und der Bot als Ablauf withdraw → reward → swap → deposit; jeder Schritt im
+`job` gespeichert, die Transaktion vor dem Senden in `job.out`; `checkOwnSimulation`; ab 1.49.0 merkt `send` andere
+Token, die eine Transaktion laut Simulation bringt, in `out.gained`, und `rewardStep` tauscht sie ab
+`REWARD_SWAP_MIN_USD` über den `SolanaTrader`), `src/app/solana-positions-ui.ts`
 (Karten, Dialoge), Speicher `solanaPositions`. Tests: `test/solana-positions.test.ts` (echte Konten eines Orca- und
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind

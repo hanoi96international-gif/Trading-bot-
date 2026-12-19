@@ -20,7 +20,7 @@ import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
 const SOLSCAN = 'https://solscan.io';
 const RANGES = [1, 2, 5, 10, 20];
 const COMPOUND_HOURS = [0, 12, 24, 72];
-const STEP_TEXT: Record<string, string> = { withdraw: 'Abziehen', swap: 'Tauschen ins Verhältnis', deposit: 'Einzahlen' };
+const STEP_TEXT: Record<string, string> = { withdraw: 'Abziehen', reward: 'Rewards tauschen', swap: 'Tauschen ins Verhältnis', deposit: 'Einzahlen' };
 
 export interface SolanaPositionsUiHooks {
   positions: SolanaPositions;
