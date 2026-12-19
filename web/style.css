@@ -6528,16 +6528,23 @@ button.link {
   color: #2b0f00;
 }
 
-/* headings of the cards with a little color mark */
+/* headings of the cards with a little color mark; placed absolutely, so the heading keeps its height (an inline mark
+   made lines taller and the web app's document scroll) */
+.card > h2:first-child,
+.card > .card-head > h2 {
+  position: relative;
+  padding-left: 12px;
+}
 .card > h2:first-child::before,
 .card > .card-head > h2::before {
   content: '';
-  display: inline-block;
+  position: absolute;
+  left: 0;
+  top: 50%;
   width: 4px;
   height: 14px;
-  margin-right: 8px;
+  margin-top: -7px;
   border-radius: 2px;
-  vertical-align: -1px;
   background: rgb(var(--tint));
 }
 
