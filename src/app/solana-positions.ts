@@ -32,6 +32,7 @@ import {
   WSOL_MINT,
   associatedTokenAddress,
   isTokenProgram,
+  mintUiMultiplier,
   parseTokenAccount,
 } from '../solana/programs.ts';
 import { type RawAccount, type SolanaRpc, SolanaSendError, sendAndConfirm } from '../solana/rpc.ts';
@@ -200,6 +201,8 @@ export interface TokenSide {
   symbol: string;
   decimals: number;
   program: string;
+  /** Shown amount = amount × this (Token-2022 `ScaledUiAmount`); prices are per shown token. */
+  uiMultiplier?: number;
   usdPrice?: number;
   logoUrl?: string;
 }
@@ -215,7 +218,7 @@ export interface SolanaPositionView {
   amountB: bigint;
   feeA: bigint;
   feeB: bigint;
-  rewards: { mint: string; symbol: string; decimals: number; amount: bigint; usd?: number }[];
+  rewards: { mint: string; symbol: string; decimals: number; uiMultiplier?: number; amount: bigint; usd?: number }[];
   /** Price of A in B, and the range's ends. */
   price: number;
   lower?: number;
@@ -262,15 +265,19 @@ export class SolanaPositionError extends Error {}
 interface MintInfo {
   program: string;
   decimals: number;
+  /** Factor of the amounts wallets show (Token-2022 `ScaledUiAmount`, e.g. xStocks after dividends). */
+  uiMultiplier?: number;
   /** Why the app does not put this token into a position (transfer hook, transfer fee). */
   blocked?: string;
 }
 
-/** Reads what a Token-2022 mint needs from its extensions: an active transfer hook or a transfer fee. */
-export function mintInfoOf(account: RawAccount): MintInfo | undefined {
+/** Reads what a Token-2022 mint needs from its extensions: an active transfer hook, a transfer fee, a scaled amount. */
+export function mintInfoOf(account: RawAccount, nowMs = Date.now()): MintInfo | undefined {
   if (!isTokenProgram(account.owner) || account.data.length < 82) return undefined;
   const data = account.data;
   const info: MintInfo = { program: account.owner, decimals: data[44]! };
+  const uiMultiplier = mintUiMultiplier(account.owner, data, Math.floor(nowMs / 1000));
+  if (uiMultiplier !== undefined) info.uiMultiplier = uiMultiplier;
   if (account.owner !== TOKEN_2022_PROGRAM || data.length <= 166) return info;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   // after the base mint and its padding: the account type (1 = mint), then type-length-value extensions
@@ -570,7 +577,15 @@ export class SolanaPositions {
     const side = (mint: string): TokenSide => {
       const info = infos.get(mint);
       const known = mints.get(mint)!;
-      return { mint, symbol: mint === WSOL_MINT ? 'SOL' : (info?.symbol ?? mint.slice(0, 4)), decimals: known.decimals, program: known.program, usdPrice: info?.usdPrice, logoUrl: info?.logoUrl };
+      return {
+        mint,
+        symbol: mint === WSOL_MINT ? 'SOL' : (info?.symbol ?? mint.slice(0, 4)),
+        decimals: known.decimals,
+        program: known.program,
+        ...(known.uiMultiplier !== undefined ? { uiMultiplier: known.uiMultiplier } : {}),
+        usdPrice: info?.usdPrice,
+        logoUrl: info?.logoUrl,
+      };
     };
     const tokenA = side(pool.mintA);
     const tokenB = side(pool.mintB);
@@ -587,11 +602,14 @@ export class SolanaPositions {
         }
       }
     }
-    const price = priceOfSqrt(pool.sqrtPrice, tokenA.decimals, tokenB.decimals);
+    // prices per shown token: a scaled token (xStocks) shows more than the account holds
+    const scale = (tokenB.uiMultiplier ?? 1) / (tokenA.uiMultiplier ?? 1);
+    const price = priceOfSqrt(pool.sqrtPrice, tokenA.decimals, tokenB.decimals) * scale;
     // a price of one side from the other (Jupiter may not know a token)
     if (tokenA.usdPrice === undefined && tokenB.usdPrice !== undefined) tokenA.usdPrice = tokenB.usdPrice * price;
     if (tokenB.usdPrice === undefined && tokenA.usdPrice !== undefined && price > 0) tokenB.usdPrice = tokenA.usdPrice / price;
-    const usd = (token: TokenSide, amount: bigint) => (token.usdPrice === undefined ? undefined : Number(formatUnits(amount, token.decimals)) * token.usdPrice);
+    const usd = (token: TokenSide, amount: bigint) =>
+      token.usdPrice === undefined ? undefined : Number(formatUnits(amount, token.decimals)) * (token.uiMultiplier ?? 1) * token.usdPrice;
     let amountA = 0n;
     let amountB = 0n;
     let feeA = 0n;
@@ -615,13 +633,15 @@ export class SolanaPositions {
         .map((reward) => {
           const info = infos.get(reward.mint);
           const decimals = mints.get(reward.mint)?.decimals ?? 0;
+          const uiMultiplier = mints.get(reward.mint)?.uiMultiplier;
           const price = info?.usdPrice ?? (reward.mint === pool.mintA ? tokenA.usdPrice : reward.mint === pool.mintB ? tokenB.usdPrice : undefined);
           return {
             mint: reward.mint,
             symbol: info?.symbol ?? reward.mint.slice(0, 4),
             decimals,
+            ...(uiMultiplier !== undefined ? { uiMultiplier } : {}),
             amount: reward.amount,
-            usd: price === undefined ? undefined : Number(formatUnits(reward.amount, decimals)) * price,
+            usd: price === undefined ? undefined : Number(formatUnits(reward.amount, decimals)) * (uiMultiplier ?? 1) * price,
           };
         });
       const nft = nftAccount ? second[2] : undefined;
@@ -655,8 +675,8 @@ export class SolanaPositions {
       feeB,
       rewards,
       price,
-      lower: position ? priceOfSqrt(sqrtPriceAtTick(position.tickLower, pool.dex), tokenA.decimals, tokenB.decimals) : undefined,
-      upper: position ? priceOfSqrt(sqrtPriceAtTick(position.tickUpper, pool.dex), tokenA.decimals, tokenB.decimals) : undefined,
+      lower: position ? priceOfSqrt(sqrtPriceAtTick(position.tickLower, pool.dex), tokenA.decimals, tokenB.decimals) * scale : undefined,
+      upper: position ? priceOfSqrt(sqrtPriceAtTick(position.tickUpper, pool.dex), tokenA.decimals, tokenB.decimals) * scale : undefined,
       inRange: position ? position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper : false,
       valueUsd: valueA === undefined || valueB === undefined ? undefined : valueA + valueB,
       earnedUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + rewardUsd(false),

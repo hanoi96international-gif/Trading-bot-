@@ -3,7 +3,7 @@ import type { PostFn } from '../http.ts';
 import { hostOf } from '../http.ts';
 import { sleep } from '../timers.ts';
 import { decodeBase64, encodeBase64 } from './base.ts';
-import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from './programs.ts';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, mintUiMultiplier } from './programs.ts';
 import { transactionId } from './tx.ts';
 
 /** Public nodes without a key; in a browser (web app) only publicnode answers, see NODE_REFUSES. */
@@ -182,11 +182,12 @@ export class SolanaRpc {
     });
   }
 
-  /** Program (Token or Token-2022) and decimals of a mint. */
-  async mintInfo(mint: string): Promise<{ program: string; decimals: number } | undefined> {
+  /** Program (Token or Token-2022), decimals and the factor of shown amounts (`mintUiMultiplier`) of a mint. */
+  async mintInfo(mint: string): Promise<{ program: string; decimals: number; uiMultiplier?: number } | undefined> {
     const [account] = await this.accounts([mint]);
     if (!account || (account.owner !== TOKEN_PROGRAM && account.owner !== TOKEN_2022_PROGRAM) || account.data.length < 82) return undefined;
-    return { program: account.owner, decimals: account.data[44] };
+    const uiMultiplier = mintUiMultiplier(account.owner, account.data, Math.floor(Date.now() / 1000));
+    return { program: account.owner, decimals: account.data[44], ...(uiMultiplier !== undefined ? { uiMultiplier } : {}) };
   }
 
   /** Runs the transaction without sending it (no signature needed) and returns the given accounts afterwards. */

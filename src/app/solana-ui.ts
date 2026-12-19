@@ -115,8 +115,9 @@ function solanaAvatar(symbol: string, logoUrl?: string): HTMLElement {
   return avatar;
 }
 
-function units(raw: bigint, decimals: number): string {
-  return amountText(Number(formatUnits(raw, decimals)));
+/** An amount as wallets show it: `multiplier` is the factor of a scaled Token-2022 mint (xStocks), else 1. */
+function units(raw: bigint, decimals: number, multiplier = 1): string {
+  return amountText(Number(formatUnits(raw, decimals)) * multiplier);
 }
 
 export class SolanaView {
@@ -911,7 +912,7 @@ export class SolanaView {
     if (!plan) return null;
     const best = plan.quotes[0];
     const out = plan.output;
-    const usdOut = out.usdPrice !== undefined ? Number(formatUnits(best.outAmount, out.decimals)) * out.usdPrice : undefined;
+    const usdOut = out.usdPrice !== undefined ? Number(formatUnits(best.outAmount, out.decimals)) * (out.uiMultiplier ?? 1) * out.usdPrice : undefined;
     const choice = this.choices().find((entry) => entry.mint === out.mint);
     return h(
       'div',
@@ -920,10 +921,10 @@ export class SolanaView {
         'p',
         { class: 'swap-out' },
         'Du bekommst ',
-        h('strong', {}, `${units(best.outAmount, out.decimals)} ${out.symbol}`),
+        h('strong', {}, `${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`),
         usdOut !== undefined ? h('span', { class: 'small muted' }, ` ≈ ${money(usdOut)}`) : null,
       ),
-      h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
+      h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
       best.priceImpactPct !== undefined && best.priceImpactPct > 1
         ? h('p', { class: 'small warning' }, `Preiswirkung ${best.priceImpactPct.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %: der Pool ist für diesen Betrag dünn.`)
         : null,
@@ -936,7 +937,7 @@ export class SolanaView {
           'tbody',
           {},
           ...plan.quotes.map((quote, i) =>
-            h('tr', { class: i === 0 ? 'swap-quote best' : 'swap-quote' }, h('td', {}, i === 0 ? icon('check') : '', ` ${SOURCE_NAMES[quote.source]}`), h('td', {}, units(quote.outAmount, out.decimals))),
+            h('tr', { class: i === 0 ? 'swap-quote best' : 'swap-quote' }, h('td', {}, i === 0 ? icon('check') : '', ` ${SOURCE_NAMES[quote.source]}`), h('td', {}, units(quote.outAmount, out.decimals, out.uiMultiplier))),
           ),
           ...plan.failed.map((failure) => h('tr', { class: 'swap-quote failed' }, h('td', {}, SOURCE_NAMES[failure.source]), h('td', { class: 'small muted' }, failure.reason))),
         ),
@@ -959,25 +960,25 @@ export class SolanaView {
     this.hooks.openDialog(
       'Tauschen auf Solana',
       [
-        h('p', {}, `${units(plan.input.amount, plan.input.decimals)} ${plan.input.symbol}${plan.input.usd !== undefined ? ` (≈ ${money(plan.input.usd)})` : ''}`),
-        h('p', {}, '→ ', h('strong', {}, `${units(best.outAmount, out.decimals)} ${out.symbol}`), ` (mindestens ${units(best.minOut, out.decimals)})`),
+        h('p', {}, `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol}${plan.input.usd !== undefined ? ` (≈ ${money(plan.input.usd)})` : ''}`),
+        h('p', {}, '→ ', h('strong', {}, `${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`), ` (mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)})`),
         h('p', { class: 'small muted' }, `Über ${SOURCE_NAMES[best.source]}. Vor dem Senden simuliert die App die Transaktion auf der Chain und prüft, dass nicht mehr abgeht und mindestens das Minimum ankommt. Gebühr meist unter 0,001 SOL; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.`),
       ],
       'Tauschen',
       () => {
         void this.hooks.runTrade('Tauschen auf Solana', async (progress) => {
           const result = await trader.swap(plan, progress);
-          const got = `${units(result.received, out.decimals)} ${out.symbol}`;
+          const got = `${units(result.received, out.decimals, out.uiMultiplier)} ${out.symbol}`;
           this.hooks.record({
             kind: 'swap',
-            title: `${units(plan.input.amount, plan.input.decimals)} ${plan.input.symbol} → ${got}`,
+            title: `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol} → ${got}`,
             detail: `über ${SOURCE_NAMES[result.source]}`,
             signature: result.signature,
           });
           this.hooks.log.push(
             'meldung',
             undefined,
-            `Solana: ${units(plan.input.amount, plan.input.decimals)} ${plan.input.symbol} → ${got} über ${SOURCE_NAMES[result.source]}: ${SOLSCAN}/tx/${result.signature}`,
+            `Solana: ${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol} → ${got} über ${SOURCE_NAMES[result.source]}: ${SOLSCAN}/tx/${result.signature}`,
           );
           this.hooks.toast(`Getauscht über ${SOURCE_NAMES[result.source]}: ${got}.`);
           this.plan = undefined;

@@ -2,6 +2,7 @@
 // are asked at once, the most tokens win. Before signing, every transaction is checked (it pays from this wallet,
 // needs no other signer, calls only the known programs of its source) and simulated on the chain: the wallet's
 // accounts afterwards must show at most the amount spent, at least the minimum received, no new delegate or owner.
+import { formatUnits } from 'ethers';
 import { decodeBase64 } from '../solana/base.ts';
 import { SolanaGuardError, checkMessage, checkSimulation, messageFee } from '../solana/guard.ts';
 import {
@@ -69,8 +70,9 @@ export interface SolanaSwapQuote {
 }
 
 export interface SolanaSwapPlan {
-  input: { mint: string; symbol: string; decimals: number; amount: bigint; usd?: number };
-  output: { mint: string; symbol: string; decimals: number; program: string; usdPrice?: number };
+  input: { mint: string; symbol: string; decimals: number; amount: bigint; uiMultiplier?: number; usd?: number };
+  /** `uiMultiplier`: shown amount = amount × this (scaled Token-2022 mint, xStocks); the price is per shown token. */
+  output: { mint: string; symbol: string; decimals: number; program: string; uiMultiplier?: number; usdPrice?: number };
   slippageBps: number;
   /** Successful quotes, the most tokens first. */
   quotes: SolanaSwapQuote[];
@@ -168,11 +170,15 @@ export class SolanaTrader {
     if (outputMint === NATIVE_SOL) {
       outProgram = TOKEN_PROGRAM;
       outDecimals = 9;
-    } else if (outProgram === undefined || outDecimals === undefined) {
+    }
+    let uiMultiplier: number | undefined;
+    if (outputMint !== NATIVE_SOL && (outProgram === undefined || outDecimals === undefined || outProgram === TOKEN_2022_PROGRAM)) {
+      // Token-2022 (xStocks): the mint also says by what factor wallets show its amounts
       const mint = await this.wallet.rpc.mintInfo(outputMint);
       if (!mint) throw new SolanaSwapError('Diesen Token gibt es auf Solana nicht.');
       outProgram = mint.program;
       outDecimals = mint.decimals;
+      uiMultiplier = mint.uiMultiplier;
     }
     const inPrice = infos.get(apiMint(input.mint))?.usdPrice;
     const sources: [SolanaSwapSource, () => Promise<SolanaSwapQuote>][] = [
@@ -190,9 +196,26 @@ export class SolanaTrader {
     if (!quotes.length) throw new SolanaSwapError(`Kein Angebot: ${failed.map((f) => `${SOURCE_NAMES[f.source]} ${f.reason}`).join('; ')}`);
     quotes.sort((a, b) => (a.outAmount === b.outAmount ? 0 : a.outAmount > b.outAmount ? -1 : 1));
     const uiIn = input.amount > 0n ? (input.uiAmount * Number(amount)) / Number(input.amount) : 0;
+    // a scaled token (xStocks) shows more than the account holds: the factor from the holding itself
+    const plainIn = input.amount > 0n ? Number(formatUnits(input.amount, input.decimals)) : 0;
+    const inMultiplier = plainIn > 0 && input.uiAmount > 0 && Math.abs(input.uiAmount / plainIn - 1) > 1e-9 ? input.uiAmount / plainIn : undefined;
     return {
-      input: { mint: input.mint, symbol: input.symbol, decimals: input.decimals, amount, usd: inPrice !== undefined ? uiIn * inPrice : undefined },
-      output: { mint: outputMint, symbol: outputMint === NATIVE_SOL ? 'SOL' : (outInfo?.symbol ?? outputMint.slice(0, 4)), decimals: outDecimals, program: outProgram, usdPrice: outInfo?.usdPrice },
+      input: {
+        mint: input.mint,
+        symbol: input.symbol,
+        decimals: input.decimals,
+        amount,
+        ...(inMultiplier !== undefined ? { uiMultiplier: inMultiplier } : {}),
+        usd: inPrice !== undefined ? uiIn * inPrice : undefined,
+      },
+      output: {
+        mint: outputMint,
+        symbol: outputMint === NATIVE_SOL ? 'SOL' : (outInfo?.symbol ?? outputMint.slice(0, 4)),
+        decimals: outDecimals!,
+        program: outProgram!,
+        ...(uiMultiplier !== undefined ? { uiMultiplier } : {}),
+        usdPrice: outInfo?.usdPrice,
+      },
       slippageBps,
       quotes,
       failed,

@@ -113,6 +113,34 @@ export function setComputeUnitPrice(microLamports: bigint): Instruction {
   return { programId: COMPUTE_BUDGET_PROGRAM, keys: [], data: concatBytes(Uint8Array.of(3), u64Bytes(microLamports)) };
 }
 
+/**
+ * The factor between a Token-2022 mint's amounts and those wallets show (extension `ScaledUiAmount`, type 25: authority
+ * 32 bytes, multiplier f64, the time a new multiplier takes over i64, new multiplier f64; read on SPYx on 19.12.2026).
+ * xStocks use it for splits and dividends (SPYx then 1.00977: 1 token in the account shows as 1.00977). Undefined for
+ * every other mint (also Token-2022 without the extension).
+ */
+export function mintUiMultiplier(owner: string, data: Uint8Array, nowSec: number): number | undefined {
+  if (owner !== TOKEN_2022_PROGRAM || data.length <= 166 || data[165] !== 1) return undefined;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  // after the base mint and its padding: the account type (1 = mint), then type-length-value extensions
+  let at = 166;
+  while (at + 4 <= data.length) {
+    const type = view.getUint16(at, true);
+    const length = view.getUint16(at + 2, true);
+    const body = at + 4;
+    if (body + length > data.length || (type === 0 && length === 0)) break;
+    if (type === 25 && length >= 56) {
+      const multiplier = view.getFloat64(body + 32, true);
+      const switchAt = Number(view.getBigInt64(body + 40, true));
+      const next = view.getFloat64(body + 48, true);
+      const value = nowSec >= switchAt ? next : multiplier;
+      return Number.isFinite(value) && value > 0 ? value : undefined;
+    }
+    at = body + length;
+  }
+  return undefined;
+}
+
 /** Fields of a token account (165 bytes, also the base of a Token-2022 account). */
 export interface TokenAccountData {
   mint: string;

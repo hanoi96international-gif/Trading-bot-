@@ -70,7 +70,8 @@ export function raydiumSwap(input: SwapInput): Instruction {
   const { pool, aToB, owner } = input;
   const step = RAYDIUM_TICKS_PER_ARRAY * pool.tickSpacing;
   const first = tickArrayStart(pool.tickCurrent, pool.tickSpacing, RAYDIUM_TICKS_PER_ARRAY);
-  const arrays = Array.from({ length: 12 }, (_, i) => raydiumTickArrayAddress(pool.address, first + (aToB ? -i : i) * step)).filter(input.exists).slice(0, 6);
+  // all existing arrays of the snapshot in the direction (it has 8 each side; a thin stretch of the pool can need them all)
+  const arrays = Array.from({ length: 20 }, (_, i) => raydiumTickArrayAddress(pool.address, first + (aToB ? -i : i) * step)).filter(input.exists).slice(0, 10);
   const accountA = associatedTokenAddress(owner, pool.mintA, input.programA);
   const accountB = associatedTokenAddress(owner, pool.mintB, input.programB);
   const extension = raydiumBitmapExtension(pool.address);

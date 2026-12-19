@@ -39,8 +39,9 @@ export interface SolanaPositionsUiHooks {
   errorText(error: unknown): string;
 }
 
-function units(value: bigint, decimals: number): string {
-  return amountText(Number(formatUnits(value, decimals)));
+/** An amount as wallets show it: `multiplier` is the factor of a scaled Token-2022 mint (xStocks), else 1. */
+function units(value: bigint, decimals: number, multiplier = 1): string {
+  return amountText(Number(formatUnits(value, decimals)) * multiplier);
 }
 
 function priceText(value: number | undefined): string {
@@ -114,7 +115,7 @@ export class SolanaPositionsView {
           view.inRange ? 'Im Bereich' : 'Außerhalb der Range',
           ` · Preis ${priceText(view.price)} ${view.tokenB.symbol} je ${view.tokenA.symbol} · Range ${priceText(view.lower)} bis ${priceText(view.upper)}`,
         ),
-        h('p', { class: 'small' }, `${units(view.amountA, view.tokenA.decimals)} ${view.tokenA.symbol} + ${units(view.amountB, view.tokenB.decimals)} ${view.tokenB.symbol}`),
+        h('p', { class: 'small' }, `${units(view.amountA, view.tokenA.decimals, view.tokenA.uiMultiplier)} ${view.tokenA.symbol} + ${units(view.amountB, view.tokenB.decimals, view.tokenB.uiMultiplier)} ${view.tokenB.symbol}`),
         this.earnings(view),
       );
       if (view.notOwned) lines.push(h('p', { class: 'small warning' }, 'Das NFT der Position liegt nicht mehr in dieser Wallet; die App kann sie nur noch anzeigen.'));
@@ -151,9 +152,9 @@ export class SolanaPositionsView {
 
   private earnings(view: SolanaPositionView): HTMLElement {
     const parts = [
-      view.feeA > 0n ? `${units(view.feeA, view.tokenA.decimals)} ${view.tokenA.symbol}` : '',
-      view.feeB > 0n ? `${units(view.feeB, view.tokenB.decimals)} ${view.tokenB.symbol}` : '',
-      ...view.rewards.map((reward) => `${units(reward.amount, reward.decimals)} ${reward.symbol}`),
+      view.feeA > 0n ? `${units(view.feeA, view.tokenA.decimals, view.tokenA.uiMultiplier)} ${view.tokenA.symbol}` : '',
+      view.feeB > 0n ? `${units(view.feeB, view.tokenB.decimals, view.tokenB.uiMultiplier)} ${view.tokenB.symbol}` : '',
+      ...view.rewards.map((reward) => `${units(reward.amount, reward.decimals, reward.uiMultiplier)} ${reward.symbol}`),
     ].filter(Boolean);
     return h(
       'p',
@@ -489,7 +490,7 @@ export class SolanaPositionsView {
     const describe = () => {
       const part = (amount: bigint) => (amount * BigInt(share)) / 100n;
       note.textContent =
-        `Etwa ${units(part(view.amountA), view.tokenA.decimals)} ${view.tokenA.symbol} + ${units(part(view.amountB), view.tokenB.decimals)} ${view.tokenB.symbol} kommen ins Wallet, dazu alle offenen Gebühren und Rewards.` +
+        `Etwa ${units(part(view.amountA), view.tokenA.decimals, view.tokenA.uiMultiplier)} ${view.tokenA.symbol} + ${units(part(view.amountB), view.tokenB.decimals, view.tokenB.uiMultiplier)} ${view.tokenB.symbol} kommen ins Wallet, dazu alle offenen Gebühren und Rewards.` +
         (share === 100 ? ' Die Position wird geschlossen (die Miete kommt zurück), die App vergisst sie.' : '');
     };
     const chips = h(

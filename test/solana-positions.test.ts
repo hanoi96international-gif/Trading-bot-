@@ -9,7 +9,7 @@ import { amountsForLiquidity, sqrtPriceAtTick, tickAtSqrtPrice } from '../src/so
 import { depositAmounts, openPlan, rangeAround, swapForRange, withdrawPlan, collectPlan } from '../src/solana/clmm-plan.ts';
 import { newSolanaKeypair } from '../src/solana/keys.ts';
 import { anchorDiscriminator } from '../src/solana/layout.ts';
-import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, associatedTokenAddress } from '../src/solana/programs.ts';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, associatedTokenAddress, mintUiMultiplier } from '../src/solana/programs.ts';
 import type { RawAccount } from '../src/solana/rpc.ts';
 import { MAX_TRANSACTION_BYTES, compileLegacyMessage, unsignedTransaction, type Instruction } from '../src/solana/tx.ts';
 import { WHIRLPOOL_PROGRAM, orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
@@ -510,4 +510,27 @@ test('Anlegen nur mit USDC: der Bot tauscht ins Verhältnis und legt eine neue O
   );
   assert.equal(second.positions.list.length, 0, 'kein leerer Eintrag');
   assert.ok(!small.state.sent.includes('open'));
+});
+
+test('Mints: der Faktor der angezeigten Menge (Scaled UI Amount) aus dem echten SPYx-Mint, ein neuer Faktor ab seiner Zeit', () => {
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/solana-spyx-mint.json', import.meta.url), 'utf8')) as { owner: string; data: string };
+  const data = decodeBase64(fixture.data);
+  const now = 1_798_000_000;
+  assert.equal(mintUiMultiplier(fixture.owner, data, now), 1.0097654634480615);
+  const info = mintInfoOf({ lamports: 1n, owner: fixture.owner, data, executable: false }, now * 1000)!;
+  assert.equal(info.decimals, 8);
+  assert.equal(info.uiMultiplier, 1.0097654634480615);
+  assert.equal(info.blocked, undefined);
+  // a new multiplier (after a split) counts from its time on: find the extension (type 25) and change it
+  const changed = data.slice();
+  const view = new DataView(changed.buffer);
+  let at = 166;
+  while (view.getUint16(at, true) !== 25) at += 4 + view.getUint16(at + 2, true);
+  view.setBigInt64(at + 4 + 40, BigInt(now + 3600), true);
+  view.setFloat64(at + 4 + 48, 2.0194, true);
+  assert.equal(mintUiMultiplier(fixture.owner, changed, now), 1.0097654634480615);
+  assert.equal(mintUiMultiplier(fixture.owner, changed, now + 3600), 2.0194);
+  // the classic token program and Token-2022 without the extension: no factor
+  assert.equal(mintUiMultiplier(TOKEN_PROGRAM, data, now), undefined);
+  assert.equal(mintUiMultiplier(TOKEN_2022_PROGRAM, data.slice(0, 166), now), undefined);
 });
