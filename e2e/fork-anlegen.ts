@@ -416,24 +416,27 @@ if (process.env.FORK_REBALANCE) {
     return receipt!;
   };
   await send(token(STABLE).approve(npmAddress, amount));
-  const receipt = await send(
-    signer.sendTransaction({
-      to: npmAddress,
-      data: adapter.mintData({
-        token0: t0,
-        token1: t1,
-        key: info.key,
-        tickLower: lower,
-        tickUpper: upper,
-        amount0Desired: stableIs0 ? amount : 0n,
-        amount1Desired: stableIs0 ? 0n : amount,
-        amount0Min: 0n,
-        amount1Min: 0n,
-        recipient: me,
-        deadline: 2n ** 40n,
-      }),
+  const mintTx = {
+    to: npmAddress,
+    from: me,
+    data: adapter.mintData({
+      token0: t0,
+      token1: t1,
+      key: info.key,
+      tickLower: lower,
+      tickUpper: upper,
+      amount0Desired: stableIs0 ? amount : 0n,
+      amount1Desired: stableIs0 ? 0n : amount,
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: me,
+      deadline: 2n ** 40n,
     }),
-  );
+  };
+  // the reason, should it fail (a receipt does not carry it), and room above the estimate (cold slots of the fork)
+  await provider.call(mintTx);
+  const gasLimit = ((await provider.estimateGas(mintTx)) * 3n) / 2n;
+  const receipt = await send(signer.sendTransaction({ ...mintTx, gasLimit }));
   const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
   const minted = receipt.logs.find((l) => getAddress(l.address) === getAddress(npmAddress) && l.topics[0] === TRANSFER);
   const id = BigInt(minted!.topics[3]!);

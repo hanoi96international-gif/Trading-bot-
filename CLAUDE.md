@@ -46,8 +46,22 @@ KittenSwap, Hybra, Pharaoh und Ramses von der Chain im Pool-Finder), **1.45.0** 
 1. ~~**Design „deutlich optimiert, mehr mit Farben“**~~ (released in 1.45.0).
 2. ~~**Fables-Positionssuche über die Logs**~~ (released in 1.46.0, Abschnitt unten).
 3. ~~**xStocks auf Solana mit „Scaled UI Amount“**~~ (released in 1.47.0, Abschnitt unten).
-4. **Meteora** (Solana, DLMM, Bins): Befund und Plan in `notes/meteora.md` (Layouts an der Chain geprüft, Wege der
-   Positionssuche, Anweisungen). Noch kein Code in `src/`.
+4. **Meteora** (Solana, DLMM, Bins). **Stand (Commit `1c25a69`):** `src/solana/meteora-dlmm.ts` liest Paar (904
+   Bytes), Bin-Array (10.136 Bytes; Bytes 48…80 eines Bins sind Rewards je Token nur in Paaren ohne Limit-Orders,
+   `supportsLimitOrders` wie das SDK) und Position (8.120 Bytes plus 112 je Bin über 70), rechnet Mengen, offene
+   Gebühren und Rewards (`positionHoldings`, wie das SDK), Gebühr (`feeRate`), Bins je Prozent (`binsForPercent`,
+   eine Position höchstens 70 Bins), und baut `initialize_bin_array`, `initialize_position2`,
+   `add_liquidity_by_strategy2` (SpotImBalanced: jede Seite bekommt ihren ganzen Token), `remove_liquidity_by_range2`,
+   `claim_fee2`, `claim_reward2`, `close_position2`, `swap2`. Geprüft: `test/meteora-dlmm.test.ts` (echte Konten
+   `test/fixtures/meteora-sol-usdc.json`), **`e2e/solana-meteora-test.ts` gegen das echte Programm** (LiteSVM,
+   Schnappschuss `e2e/solana-artefakte/meteora-accounts.json` von SOL/USDC Bin-Schritt 1 und SPYx/SOL Bin-Schritt 20,
+   Token-2022): 9 ✔ (Einzahlen, Tausche, Gebühren wie gerechnet, Abziehen, Schließen, Bin-Array anlegen braucht
+   ≈ 261.000 Compute Units, Miete 0,0264 SOL). Teil von `npm run e2e:solana`. **Offen:** Einbau in
+   `src/app/solana-positions.ts` (Typen sind auf Orca/Raydium mit NFT und Ticks zugeschnitten: `ClmmDex` um
+   'meteora' erweitern, Ansicht, Hinzufügen per Positionsadresse, Rebalance/Compound/Anlegen/Erhöhen,
+   Oberfläche), Positionssuche (publicnode lehnt `getProgramAccounts` ab; Weg über die Signaturen der Wallet oder nur
+   per Adresse), Pools je Paar (die alte API dlmm-api.meteora.ag antwortet 404, andere Hosts von Meteora sind in der
+   Umgebung nicht freigegeben; Paare über Jupiters Quote mit `dexes=Meteora+DLMM` gefunden), README, App-Test.
 5. **Rebalance-Fork-Test auf X Layer und Ink** („Position anlegen“ dort lief in 1.23.0 grün).
 6. **Graue Token-Logos** (AAA1, ohne Foto ungeklärt).
 7. **Zeitplan des Fables-Spiegels mit dem Nutzer besprechen:** bis 12:10 UTC nur drei Läufe (00:01 von Hand, 02:32
