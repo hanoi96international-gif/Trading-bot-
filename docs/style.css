@@ -6169,6 +6169,31 @@ li.dex-farm .create-position .icon-svg {
   }
 }
 
+/* the web app (iPhone, iPad): the document never scrolls, the page scrolls inside #app (pageScroller in dom.ts).
+   Seen on an iPhone after the keyboard: iOS left the fixed elements (tab bar, strip behind the clock) where the
+   document stood and moved them with it when scrolling (bar in the middle of the screen, then gone). With a document
+   that stays at the top they have nothing to follow; web-viewport.ts puts the document back if iOS scrolled it to
+   show a field. */
+html.web-app,
+html.web-app body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+html.web-app #app {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* a dialog is open: the page behind it stays (on Android the document's overflow, body.modal above) */
+html.web-app body.modal #app {
+  overflow-y: hidden;
+}
+
 /* the web app draws under the iPhone's status bar: room at the top, and a strip in the page colour behind the clock */
 .web-app .screen {
   padding-top: calc(12px + env(safe-area-inset-top));

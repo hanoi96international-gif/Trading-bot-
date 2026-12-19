@@ -31,7 +31,7 @@ import {
 import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { HL_FUND_TYPE_NAMES, type HlMarket, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
 import { ETF_POOL_MIN_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, shownWindow, tokensOf } from '../pools.ts';
-import { h, num, percent } from './dom.ts';
+import { h, num, percent, scrollPage } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { HlFundsState } from './hl-funds.ts';
@@ -540,7 +540,7 @@ export class EtfView {
                 onclick: () => {
                   this.search(market.evmAddress!);
                   this.hooks.changed();
-                  window.scrollTo(0, 0);
+                  scrollPage();
                 },
               },
               'HyperEVM',

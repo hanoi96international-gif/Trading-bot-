@@ -1,11 +1,9 @@
 {
-  "versionCode": 63,
-  "versionName": "1.36.0-web",
-  "sw": "63-4ae38d4c3708",
+  "versionCode": 64,
+  "versionName": "1.36.1-web",
+  "sw": "64-f13edc2c5abf",
   "notes": [
-    "Neuer DEX Nest auf HyperEVM: Positionen anlegen, rebalancen, Compound, Erhöhen, Verringern, Abholen",
-    "NEST-Rewards: die App holt sie bei jedem Rebalance und Compound für die ganze Wallet ab und zahlt sie getauscht wieder ein",
-    "Karte zeigt die offenen NEST der Wallet mit Stand, APR live aus dem Pool-Finder",
-    "Pool-Finder mit den Nest-Pools und APR je Range, Browser mit Wallet für app.usenest.xyz"
+    "Web-App (iPhone): Reiter-Leiste bleibt unten, auch nach dem Tippen und beim Scrollen; nur der Inhalt scrollt",
+    "Web-App: oben bleibt der Streifen hinter der Uhr, kein Text mehr unter der Statusleiste"
   ]
 }

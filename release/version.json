@@ -1,14 +1,12 @@
 {
-  "versionCode": 63,
-  "versionName": "1.36.0",
-  "apk": "aero-bot-1.36.0.apk",
-  "size": 2752699,
-  "sha256": "c8da0bb24ae54369c46a76be61dd1b878eed3135ebc6338e54ac7010135081d6",
+  "versionCode": 64,
+  "versionName": "1.36.1",
+  "apk": "aero-bot-1.36.1.apk",
+  "size": 2753131,
+  "sha256": "95f70266a2beefdc8602bdebf95d6b5c67c3ee8ee5ab354b8c4dd2f7c7163fa3",
   "minSdk": 26,
   "notes": [
-    "Neuer DEX Nest auf HyperEVM: Positionen anlegen, rebalancen, Compound, Erhöhen, Verringern, Abholen",
-    "NEST-Rewards: die App holt sie bei jedem Rebalance und Compound für die ganze Wallet ab und zahlt sie getauscht wieder ein",
-    "Karte zeigt die offenen NEST der Wallet mit Stand, APR live aus dem Pool-Finder",
-    "Pool-Finder mit den Nest-Pools und APR je Range, Browser mit Wallet für app.usenest.xyz"
+    "Web-App (iPhone): Reiter-Leiste bleibt unten, auch nach dem Tippen und beim Scrollen; nur der Inhalt scrollt",
+    "Web-App: oben bleibt der Streifen hinter der Uhr, kein Text mehr unter der Statusleiste"
   ]
 }

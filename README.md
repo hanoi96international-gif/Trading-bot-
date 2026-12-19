@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.36.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.36.0.apk).
+   [Conan Money herunterladen (aero-bot-1.36.1.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.36.1.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1855,6 +1855,11 @@ Face ID / Touch ID bzw. das Passwort braucht die App beim Öffnen, nach der eing
   16 px, die Web-App zoomt beim Tippen nicht mehr, die Leiste verschwindet, solange die Tastatur offen ist, und
   rückt an die Unterkante zurück, falls iOS sie woanders lässt. Oben hält ein Streifen in der Farbe der App Text
   von der Uhr und der Statusleiste fern.
+- **Reiter-Leiste (ab 1.36.1):** Auch mit 1.35.0 hing die Leiste nach dem Tippen noch mitten im Bild, und beim
+  Scrollen wanderte sie mit der Seite aus dem Bild (der Streifen hinter der Uhr ebenso): iOS ließ sie an der Stelle
+  des Dokuments hängen. Jetzt scrollt in der Web-App nur noch der Inhalt, das Dokument selbst nie; Leiste und
+  Streifen haben so nichts mehr, dem sie folgen könnten. Schiebt iOS das Dokument für ein Feld über der Tastatur
+  hoch, setzt die App es zurück, sobald kein Feld mehr gewählt ist.
 - Dienste, die keine Anfragen aus dem Browser zulassen, fehlen in der Web-App; das Tauschen nimmt dann die direkten
   Pools.
 - **Positionen (ab 1.22.0, bei jedem Start ab 1.25.0):** Bei jedem Start (und nach mehr als einer halben Stunde im
@@ -2142,6 +2147,10 @@ nie nach oben, nicht bei Zoom); bei offener Tastatur (`keyboardOpen`) trägt bod
 dann weg. Dazu `maximum-scale=1` in `web/pwa/index.html` und 16 px in Feldern auf iOS (`@supports
 (-webkit-touch-callout: none)` in `web/style.css`), damit iOS beim Tippen nicht zoomt; `html.web-app` gibt oben
 Platz für die Statusleiste. `npm run test:web` spielt den Fehler mit einem verschobenen `visualViewport` nach.
+Ab 1.36.1 scrollt in der Web-App das Dokument nicht mehr (`html.web-app`: html und body 100 % hoch, `overflow:
+hidden`), die Seite scrollt in `#app`. Code, der die Seite scrollt, nimmt `pageScroller()`/`scrollPage()` aus
+`src/app/dom.ts` (in der Android-App das Dokument), nicht `window.scrollTo`. `watchViewport` setzt ein von iOS
+verschobenes Dokument auf 0 zurück, sobald kein Feld den Fokus hat.
 Die Logos der DEXe, Chains und Reward-Token ohne Logo in `@web3icons/core` schreibt `scripts/dex-logos.mjs` nach
 `src/app/dex-logo-data.ts` (`DEX_EXTRA_LOGOS`, `PROTOCOL_LOGOS`, `CHAIN_EXTRA_LOGOS`); neu laufen lassen, wenn ein
 DEX dazukommt (braucht icons.llamao.fi).

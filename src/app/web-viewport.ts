@@ -12,6 +12,11 @@
 //   bar down by the difference (CSS variables --bar-shift-x/-y, used by .tabbar); only down, the one way it went
 //   wrong. While the keyboard is open the bar is hidden (class `typing` on body): it would stand in the middle of the
 //   page, and showing it again places it anew.
+// - Seen again with 1.35.0: after the keyboard iOS kept the fixed elements (bar, strip behind the clock) where the
+//   document stood and moved them with it when scrolling; what JavaScript measures was fine. Since 1.36.1 the document
+//   of the web app does not scroll at all (the page scrolls inside #app, web/style.css), so the fixed elements have
+//   nothing to follow. iOS may still scroll the document to show a field above the keyboard: once no field has the
+//   focus, this file puts it back to the top.
 // Only in the web app (web-main.ts); Android resizes its WebView for the keyboard and needs none of this.
 
 /** Where the visible area is, in CSS pixels of the layout viewport (window.visualViewport). */
@@ -94,8 +99,11 @@ export function watchViewport(win: Window = window, doc: Document = document): (
     const vv = win.visualViewport;
     if (!vv) return;
     const area = { offsetTop: vv.offsetTop, offsetLeft: vv.offsetLeft, height: vv.height, width: vv.width, scale: vv.scale };
-    const typing = keyboardOpen(opensKeyboard(doc.activeElement), root.clientHeight, area);
+    const field = opensKeyboard(doc.activeElement);
+    const typing = keyboardOpen(field, root.clientHeight, area);
     doc.body?.classList.toggle('typing', typing);
+    // the document of the web app stays at the top (iOS scrolls it to show a field: left alone while one has the focus)
+    if (!field && (win.scrollY !== 0 || win.scrollX !== 0)) win.scrollTo(0, 0);
     const bar = doc.querySelector('.tabbar');
     if (!bar || typing) return;
     const rect = bar.getBoundingClientRect();

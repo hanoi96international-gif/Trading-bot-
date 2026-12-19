@@ -84,6 +84,20 @@ export function clear(element: Element): void {
   while (element.firstChild) element.removeChild(element.firstChild);
 }
 
+/**
+ * The element the page scrolls in: in the web app the app's own box (#app; the document itself never scrolls there,
+ * web/style.css "html.web-app" and web-viewport.ts), else the document.
+ */
+export function pageScroller(): Element {
+  const app = document.documentElement.classList.contains('web-app') ? document.getElementById('app') : null;
+  return app ?? document.scrollingElement ?? document.documentElement;
+}
+
+/** Scrolls the page to `top` (the top by default). */
+export function scrollPage(top = 0): void {
+  pageScroller().scrollTop = top;
+}
+
 // ------------------------------------------------------------------ formatting (German)
 
 export function num(value: number | undefined, digits = 2): string {

@@ -29,7 +29,25 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 früh, released ist 1.36.0)
+## Stand und offene Punkte (19.12.2026 früh, released ist 1.36.1)
+
+### 1.36.1 (released 19.12.2026 früh, Branch `claude/ecstatic-clarke-tgemht`, versionCode 64): Leiste der Web-App
+
+Meldung nach 1.36.0 mit zwei Fotos der Web-App (iPhone, Version ≥ 1.35.0): **„Das mit der Leiste ist nicht ganz
+gelöst“** („es geht nur um die Leiste“). Foto 1: Leiste etwa 150 CSS-px über der Unterkante, Seite läuft darunter
+weiter, oben Text hinter der Uhr (der feste Streifen `body::before` fehlte also auch). Foto 2, weiter gescrollt: keine
+Leiste mehr im Bild. **Befund (hergeleitet, nicht am Gerät):** iOS ließ nach der Tastatur alle `position: fixed`-
+Elemente an der Stelle des Dokuments hängen und verschob sie beim Scrollen mit; was JavaScript misst, war stimmig, die
+Korrektur aus 1.35.0 (`barShift`) griff deshalb nicht. **Lösung:** In der Web-App scrollt das Dokument nicht mehr
+(`html.web-app`, html/body 100 %, `overflow: hidden`, `overscroll-behavior: none`), die Seite scrollt in `#app`
+(`overflow-y: auto`; `body.modal` sperrt es). `pageScroller()`/`scrollPage()` in `src/app/dom.ts` statt
+`window.scrollTo`/`scrollY` (ui.ts `render`, `showTab`, Pool-Finder; rwa-ui.ts); in Android unverändert das Dokument.
+`watchViewport` setzt das Dokument auf 0 zurück, sobald kein Feld den Fokus hat (iOS schiebt es für ein Feld über der
+Tastatur hoch). Leiste und Streifen bleiben `position: fixed` (bei einem Dokument, das oben steht, landen sie richtig,
+auch wenn iOS sie wie `absolute` behandelt). `test:web`: nur `#app` scrollt, Leiste nach 600 px Scrollen unten
+(Screenshot `web-7-gescrollt`), Streifen oben, verschobenes Dokument kommt zurück, Neuzeichnen hält die Stelle, neuer
+Reiter beginnt oben. Nicht auf einem echten iPhone geprüft. Falls die Leiste weiter wandert: Foto mit Version (Optionen
+→ App) und was davor getippt wurde.
 
 ### 1.36.0 (released 19.12.2026 früh, Branch `claude/ecstatic-clarke-tgemht`, versionCode 63): Nest CL
 
@@ -877,6 +895,9 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 AAA. **Als Nächstes (Session):** Zeitplan des Fables-Spiegels prüfen (siehe 1.36.0), dann die weiteren Farmen der
    Reihe (KittenSwap, Hybra, Supernova, Alandale, Hydrex, Alien Base/Arrowfarm; unter 1.31.0).
 
+AAA0000. **Nach 1.36.1 (nur der Nutzer):** Web-App aktualisieren, in ein Feld tippen, Tastatur schließen, dann
+   scrollen: Leiste unten, oben kein Text hinter der Uhr. Falls nicht: Foto mit Version.
+
 AAA000. **Nach 1.36.0 (nur der Nutzer):** Reiter DEXe → Nest; Pool-Finder, Chain „HyperEVM“, Protokoll Nest CL
    („APR je Range“); eine kleine Nest-Position (z. B. WHYPE/USDC) anlegen, auf der Karte die NEST der Wallet ansehen,
    Rebalance/Compound beobachten (NEST im Protokoll). Gas in HYPE.
@@ -1460,7 +1481,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -3537,6 +3558,8 @@ Release:
   (braucht die Aero-Kompilate und die Uniswap-Artefakte aus `e2e/vorbereiten.sh`).
 - **Eigene CSS-Klassen für neue Listen im App-Test** (zum Beispiel `.best-pool`), sonst zählen Selektoren falsch.
 - **Nur `gh api` (REST) funktioniert.** GraphQL, `gh pr` und `gh issue` gehen nicht.
+- **Seite scrollen (seit 1.36.1):** nie `window.scrollTo`/`window.scrollY`, sondern `pageScroller()`/`scrollPage()`
+  aus `src/app/dom.ts`: In der Web-App scrollt `#app`, das Dokument steht immer oben.
 - **Web-App (seit 1.19.0):** Neue Methoden an `AeroNativeBridge` (`device.ts`) brauchen eine Umsetzung in
   `web-platform.ts` (`makeBridge`), sonst fehlt die Funktion auf dem iPhone; Texte, die Android nennen
   (Fingerabdruck, Keystore, Installer, Hintergrund), über `isWeb()` in `ui.ts` unterscheiden. Neue Hosts für

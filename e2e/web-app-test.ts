@@ -294,6 +294,47 @@ ok('Optionen: Karte „Bot und Benachrichtigungen“ mit „Bildschirm anlassen�
   await page.evaluate(() => document.getElementById('tastatur-test')?.remove());
   assert.ok(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bar-shift-y').trim() === '0px'));
   ok('Reiter-Leiste: bleibt unten, wenn iOS den sichtbaren Bereich verschiebt; während der Tastatur ausgeblendet');
+
+  // 1.36.1: the document never scrolls, the page scrolls inside #app (iOS moved the fixed bar and the strip behind the
+  // clock with the document after the keyboard); scrolled far down, both stay where they belong
+  const scroll = () =>
+    page.evaluate(() => {
+      const doc = document.scrollingElement!;
+      const app = document.getElementById('app')!;
+      return { doc: doc.scrollHeight - doc.clientHeight, docTop: window.scrollY, app: app.scrollHeight - app.clientHeight, appTop: app.scrollTop };
+    });
+  const before = await scroll();
+  assert.ok(before.doc <= 0 && before.app > 300, `nur #app scrollt (${JSON.stringify(before)})`);
+  await page.evaluate(() => (document.getElementById('app')!.scrollTop = 600));
+  assert.equal((await scroll()).appTop, 600, 'Seite in #app gescrollt');
+  assert.ok(Math.abs((await bottom()) - 844) < 2, `Leiste nach dem Scrollen unten (${await bottom()})`);
+  const strip = await page.evaluate(() => {
+    const style = getComputedStyle(document.body, '::before');
+    return { position: style.position, top: style.top };
+  });
+  assert.deepEqual(strip, { position: 'fixed', top: '0px' }, 'Streifen hinter der Uhr oben');
+  await page.screenshot({ path: join(SHOTS, 'web-7-gescrollt.png') });
+  // iOS scrolled the document to show a field above the keyboard and left it there: once no field has the focus, the
+  // app puts it back to the top (played here with a body taller than the screen)
+  const reset = await page.evaluate(async () => {
+    document.body.style.height = '3000px';
+    window.scrollTo(0, 300);
+    const moved = window.scrollY;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const after = window.scrollY;
+    document.body.style.height = '';
+    return { moved, after };
+  });
+  assert.deepEqual(reset, { moved: 300, after: 0 }, 'Dokument wieder oben');
+  // a re-drawing of the page keeps where #app stands (the tab of the page tapped again draws it anew)
+  await page.evaluate(() => (document.getElementById('app')!.scrollTop = 400));
+  await page.locator('nav.tabbar').getByRole('tab', { name: 'Einstellungen', exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal((await scroll()).appTop, 400, 'Stelle nach dem Neuzeichnen');
+  // switching the tab starts at the top
+  await page.locator('nav.tabbar').getByRole('tab', { name: 'Übersicht', exact: true }).click();
+  await until('neuer Reiter oben', async () => (await scroll()).appTop === 0, 5);
+  ok('Web-App: nur der Inhalt scrollt (#app), das Dokument bleibt oben; Leiste und Streifen hinter der Uhr bleiben beim Scrollen an ihrem Platz, ein von iOS verschobenes Dokument kommt zurück');
 }
 
 // ------------------------------------------------------------------ an operation of the bot runs: the screen stays on

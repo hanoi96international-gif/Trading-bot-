@@ -82,10 +82,12 @@ import {
   money,
   num,
   numInput,
+  pageScroller,
   parseNumber,
   percent,
   price,
   relative,
+  scrollPage,
   shortAddress,
   time,
 } from './dom.ts';
@@ -485,7 +487,7 @@ export class AppUi {
         this.finderMode = 'pools';
         this.toast(`Pool-Finder: Pools mit ${token.symbol} auf ${chainLabel(market.chainId)}`);
         this.render(true);
-        window.scrollTo(0, 0);
+        scrollPage();
       },
       openUrl: (url) => platform.openUrl(url),
       chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
@@ -1009,7 +1011,7 @@ export class AppUi {
     const signature = JSON.stringify(this.pageSignature(status, background, update));
     if (!force && signature === this.signature) return;
     this.signature = signature;
-    const scroll = window.scrollY;
+    const scroll = pageScroller().scrollTop;
     this.memory.save();
     clear(this.main);
     this.main.classList.add('with-tabs');
@@ -1109,7 +1111,7 @@ export class AppUi {
     const target = this.scrollTarget ? document.getElementById(this.scrollTarget) : null;
     this.scrollTarget = undefined;
     if (target) target.scrollIntoView();
-    else window.scrollTo(0, scroll);
+    else scrollPage(scroll);
   }
 
   /** Switches to a tab (from its button, the overview or after a new position). */
@@ -1117,9 +1119,9 @@ export class AppUi {
     const changed = tab !== this.tab;
     this.tab = tab;
     this.scrollTarget = scrollTo;
-    if (changed && !scrollTo) window.scrollTo(0, 0);
+    if (changed && !scrollTo) scrollPage();
     this.render(true);
-    if (changed && !scrollTo) window.scrollTo(0, 0);
+    if (changed && !scrollTo) scrollPage();
   }
 
   /** The web app (iPhone, iPad, src/app/web-platform.ts) rather than the Android app. */
@@ -1399,7 +1401,7 @@ export class AppUi {
             // the live prices of the tokenized ETFs and metals: read when the list is shown (kept for an hour)
             if (id === 'etfs') void this.hooks.rwaMarket.refresh();
             this.render(true);
-            window.scrollTo(0, 0);
+            scrollPage();
           },
         },
         h('strong', {}, label),
