@@ -22,6 +22,7 @@ const DEXES = {
   'nest-cl': 'nest-cl',
   kittenswap: 'kittenswap-algebra',
   hybra: 'hybra-v4',
+  'supernova-cl': 'supernova-cl',
   // the Solana DEXes of the app
   orca: 'orca',
   raydium: 'raydium',

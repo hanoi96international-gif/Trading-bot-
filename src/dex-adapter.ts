@@ -817,6 +817,29 @@ export const KITTENSWAP_ADAPTER: DexAdapter = {
       : KITTEN_BASE.quote(quoter, input, from),
 };
 
+const SUPERNOVA_BASE = algebraIntegralAdapter('supernova-cl', 'Supernova', {
+  deployers: {
+    1: '0xC815B4E0aBAe3155F8f4F9E404f17c9Fa6928eB8',
+    10: '0x1C798614ef4C6A8F8a1aaB25785714933E59E963',
+    50: '0x44Acd9579650D300EbBEAc2E483b97FdCACdDDC0',
+    200: '0x42F5Ecd6497d42E093dE05BEC73E33CeB82493Da',
+  },
+  defaultPools: false,
+});
+
+/**
+ * Supernova CL (Ethereum): Algebra Integral 1.2 like Blackhole, a custom deployer per tick spacing (found from all
+ * positions of its position manager, every pool of a deployer has the same tick spacing; checked on-chain 19.12.2026),
+ * rewards in NOVA by farming. No quoter on the chain: quotes run the code of src/swap-quoter.ts like KittenSwap's.
+ */
+export const SUPERNOVA_ADAPTER: DexAdapter = {
+  ...SUPERNOVA_BASE,
+  quote: async (quoter, input, from) =>
+    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
+      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+      : SUPERNOVA_BASE.quote(quoter, input, from),
+};
+
 /**
  * Nest CL (HyperEVM): position manager and router of Algebra 1.x (no deployer), pools of Algebra Integral (fee() is the
  * plugin's dynamic fee; at the pools with emissions the community fee is 1000, so all swap fees go to the voters), its
@@ -912,6 +935,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return KITTENSWAP_ADAPTER;
     case 'hybra':
       return HYBRA_ADAPTER;
+    case 'supernova-cl':
+      return SUPERNOVA_ADAPTER;
     default:
       throw new Error(`Unbekannter DEX ${String(id)}`);
   }

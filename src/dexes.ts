@@ -37,7 +37,9 @@
 // to the voters) and pay KITTEN by eternal farming; position manager and farming center from the farm of a pool, the
 // SwapRouter from the senders of the pools' Swap events (it reports the factory, the pool deployer and WHYPE). No
 // quoter was found on the chain: quotes run the code of src/swap-quoter.ts, which answers Algebra's callback (December
-// 2026).
+// 2026). Supernova CL (Ethereum) runs on Algebra Integral 1.2 like Blackhole: no default pools, one custom deployer per
+// tick spacing (found from all positions of its position manager), farms pay NOVA by eternal farming, the SwapRouter from
+// the senders of the pools' Swap events; no quoter on the chain either (December 2026).
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 import { SWAP_QUOTER_ADDRESS } from './swap-quoter.ts';
@@ -61,6 +63,7 @@ export type DexId =
   | 'nest-cl'
   | 'kittenswap'
   | 'hybra'
+  | 'supernova-cl'
   | 'fables';
 
 export const DEX_IDS: readonly DexId[] = [
@@ -82,6 +85,7 @@ export const DEX_IDS: readonly DexId[] = [
   'nest-cl',
   'kittenswap',
   'hybra',
+  'supernova-cl',
   'fables',
 ];
 
@@ -643,6 +647,25 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  'supernova-cl': {
+    id: 'supernova-cl',
+    name: 'Supernova',
+    url: 'https://supernova.xyz',
+    gauges: true,
+    farming: 'NOVA',
+    chains: {
+      // factory 0x44B7…9c55, pool deployer 0x45bC…bA45, WNativeToken WETH; pools of custom deployers per tick spacing
+      // (src/dex-adapter.ts), all swap fees of the farm pools to the voters; farming center 0x428E…91AF and eternal
+      // farming 0x1e86…A337 (incentiveKeys(pool) gives the key: NOVA, NOVA, pool, nonce). Checked on-chain 19.12.2026
+      '1': {
+        positionManager: '0x00d5BbD0Fe275EFEE371a2B34d0a4b95B0C8aaaa',
+        swapRouter: '0x72D63A5B080e1B89cC93F9B9F50cbfA5e291c8ac',
+        quoter: SWAP_QUOTER_ADDRESS,
+        rewardToken: '0x00Da8466B296E382E5Da2Bf20962D0cB87200c78', // NOVA
+        bonusRewardToken: '0x00Da8466B296E382E5Da2Bf20962D0cB87200c78',
+      },
+    },
+  },
 };
 
 /** Algebra DEXes: one pool per pair (no fee tier or tick spacing), its fee changes with the volatility. */
@@ -650,9 +673,17 @@ export function onePoolPerPair(id: DexId | undefined): boolean {
   return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral' || id === 'nest-cl' || id === 'kittenswap';
 }
 
-/** Pools of the DEX are keyed by tick spacing (Aero, up., Hybra, Pharaoh, Ramses, Blackhole), not by fee tier. */
+/** Pools of the DEX are keyed by tick spacing (Aero, up., Hybra, Pharaoh, Ramses, Blackhole, Supernova), not by fee tier. */
 export function keyedByTickSpacing(id: DexId | undefined): boolean {
-  return (id ?? 'aero') === 'aero' || id === 'up' || id === 'hybra' || id === 'pharaoh-v3' || id === 'ramses-v3' || id === 'blackhole-clmm';
+  return (
+    (id ?? 'aero') === 'aero' ||
+    id === 'up' ||
+    id === 'hybra' ||
+    id === 'pharaoh-v3' ||
+    id === 'ramses-v3' ||
+    id === 'blackhole-clmm' ||
+    id === 'supernova-cl'
+  );
 }
 
 /** Staking is Algebra farming (Blackhole, Thena): the position stays in the wallet, see src/algebra-farming.ts. */

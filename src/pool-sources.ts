@@ -576,6 +576,7 @@ const DEX_PROJECTS: Record<DexId, string> = {
   kittenswap: 'kittenswap-algebra',
   'nest-cl': 'nest-cl',
   hybra: 'hybra-v4',
+  'supernova-cl': 'supernova-cl',
   up: 'up',
   fables: 'fables',
 };

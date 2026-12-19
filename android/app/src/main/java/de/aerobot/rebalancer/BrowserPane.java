@@ -51,7 +51,7 @@ import java.util.Set;
 /**
  * The app's browser for aero.xyz, app.uniswap.org, PancakeSwap (pancake.xyz, before pancakeswap.finance),
  * www.sushi.com, quickswap.exchange, app.camelot.exchange, www.phar.gg, www.ramses.xyz, blackhole.xyz, thena.fi, up33.io,
- * app.fluxion.network, www.prjx.com, app.hyperswap.exchange, app.usenest.xyz, app.kittenswap.finance, www.hybra.finance, the Solana DEXes www.orca.so, raydium.io and jup.ag
+ * app.fluxion.network, www.prjx.com, app.hyperswap.exchange, app.usenest.xyz, app.kittenswap.finance, www.hybra.finance, supernova.xyz, the Solana DEXes www.orca.so, raydium.io and jup.ag
  * and DefiLlama
  * (defillama.com, swap.defillama.com), drawn over the app. Pages of these sites get a wallet provider (inpage.js) that
  * passes their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn
@@ -69,7 +69,8 @@ final class BrowserPane {
                     "https://thena.fi", "https://www.thena.fi", "https://up33.io", "https://www.up33.io",
                     "https://app.up33.io", "https://up33.xyz", "https://www.up33.xyz", "https://www.fables.fi", "https://app.fluxion.network", "https://www.prjx.com", "https://prjx.com",
                     "https://app.hyperswap.exchange", "https://app.usenest.xyz", "https://app.kittenswap.finance",
-                    "https://kittenswap.finance", "https://www.hybra.finance", "https://hybra.finance", "https://www.orca.so", "https://orca.so",
+                    "https://kittenswap.finance", "https://www.hybra.finance", "https://hybra.finance", "https://supernova.xyz",
+                    "https://www.supernova.xyz", "https://www.orca.so", "https://orca.so",
                     "https://raydium.io", "https://jup.ag", "https://www.jup.ag", "https://defillama.com",
                     "https://swap.defillama.com")));
     private static final int BACKGROUND = 0xFF0E1015;
@@ -122,6 +123,7 @@ final class BrowserPane {
             {"Nest (HyperEVM)", "https://app.usenest.xyz"},
             {"KittenSwap (HyperEVM)", "https://app.kittenswap.finance"},
             {"Hybra (HyperEVM)", "https://www.hybra.finance"},
+            {"Supernova (Ethereum)", "https://supernova.xyz"},
             {"Orca (Solana)", "https://www.orca.so"},
             {"Raydium (Solana)", "https://raydium.io"},
             {"Jupiter (Solana)", "https://jup.ag"},
@@ -147,6 +149,7 @@ final class BrowserPane {
                 || host.equals("app.hyperswap.exchange") || host.equals("app.usenest.xyz")
                 || host.equals("app.kittenswap.finance") || host.equals("kittenswap.finance")
                 || host.equals("www.hybra.finance") || host.equals("hybra.finance")
+                || host.equals("supernova.xyz") || host.equals("www.supernova.xyz")
                 || host.equals("www.orca.so") || host.equals("orca.so")
                 || host.equals("raydium.io") || host.equals("jup.ag") || host.equals("www.jup.ag")
                 || host.equals("defillama.com") || host.equals("swap.defillama.com");
@@ -297,7 +300,7 @@ final class BrowserPane {
         String data = message.getData();
         if (data == null || view != web) return;
         if (!mainFrame || !isWalletSite(origin)) {
-            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, QuickSwap, Camelot, Pharaoh, Ramses, Blackhole, Thena, up., Fables, Fluxion, Project X, HyperSwap, Nest, KittenSwap, Hybra, Orca, Raydium, Jupiter und DefiLlama selbst."));
+            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, QuickSwap, Camelot, Pharaoh, Ramses, Blackhole, Thena, up., Fables, Fluxion, Project X, HyperSwap, Nest, KittenSwap, Hybra, Supernova, Orca, Raydium, Jupiter und DefiLlama selbst."));
             return;
         }
         int id = nextRequest++;

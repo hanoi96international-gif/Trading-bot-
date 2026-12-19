@@ -105,6 +105,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'thena-integral',
     'kittenswap',
     'hybra',
+    'supernova-cl',
     'nest-cl',
     'up',
     'fables',

@@ -20,7 +20,7 @@ aus ihrem Ordner (nicht im Repo, `curl -o notes/farming-skripte/pools.json https
 | CAKE-Farmen (MasterChef V3) | BNB Chain | 54 (an der Chain, DefiLlama führt PancakeSwap auf BNB Chain nicht) | – | ~3.100 CAKE am Tag | CAKE | **in 1.31.0 released** (Bot, Trader, Pool-Finder mit APR je Range; Fork-Test grün) |
 | kittenswap-algebra | HyperEVM | 4 | 0,45 Mio. $ | 0,62 Mio. $ | KITTEN `0x6182…9364` | drin (1.37.0, siehe unten) |
 | blackhole-clmm | Avalanche | 13 | 1,1 Mio. $ | 0,47 Mio. $ | BLACK | drin (1.13.0) |
-| supernova-cl | Ethereum | 5 | 0,36 Mio. $ | 163 Mio. $ (APR bis 85.000 %, unplausibel, prüfen) | SUPER `0x00Da…0c78` | offen |
+| supernova-cl | Ethereum | 5 | 0,36 Mio. $ | DefiLlama 163 Mio. $ (Rechenweise, siehe unten), an der Chain ≈ 80 Tsd. $ (≈ 218 $ am Tag) | NOVA `0x00Da…0c78` | drin (1.39.0, siehe unten) |
 | hybra-v4 | HyperEVM | 13 | 0,37 Mio. $ | 0,28 Mio. $ | HYBR `0x067b…a9C8` (als rHYBR) | drin (1.38.0, siehe unten) |
 | thena-integral | BNB Chain | 10 | 0,5 Mio. $ | 0,20 Mio. $ | THE | drin (1.13.0) |
 | alien-base-v3 | Base | 8 | 0,34 Mio. $ | 0,06 Mio. $ | ALB | offen (Hinweis: Rewards evtl. nur für ALM-/LP-Token) |
@@ -213,3 +213,41 @@ GaugeCL.sol`, `GaugeManager.sol`, `RewardHYBR.sol`), alles an der Chain geprüft
   vom Wallet. Live auf beiden RPCs von HyperEVM geprüft (alle 1053 NFTs in einem Aufruf, gut 6,8 Mio. Gas; die App fragt
   je 300, ≈ 2 Mio. Gas, halbiert bei einer Ablehnung).
 - **DefiLlama:** Projekt `hybra-v4`, 13 Pools mit HYBR am 18.12.2026. Logo-Slug `hybra-v4`.
+
+## Supernova CL (Ethereum), geprüft am 19.12.2026
+
+Eingebaut in 1.39.0 (DEX `supernova-cl`, `SUPERNOVA_ADAPTER` in `src/dex-adapter.ts`, Fork-Test `FORK_CHAIN=1 npm run
+e2e:integral-fork`). Alles an der Chain geprüft (nur lesen; Skripte `notes/farming-skripte/supernova/s1.cjs` bis
+`s7.cjs`, `NODE_USE_ENV_PROXY=1 node s1.cjs`), dazu DefiLlamas Adapter `src/adaptors/supernova-cl/index.js`.
+
+- **Aufbau wie Blackhole:** Algebra Integral 1.2 mit Eternal Farming. Factory `0x44B7fBd4D87149eFa5347c451E74B9FD18E89c55`
+  (Pool-Deployer `0x45bC0f9855A626743d57D37D989F3B9462dEbA45`), keine Standard-Pools (`poolByPair` 0), je Tick-Spacing ein
+  eigener Deployer (alle Positionen des Position-Managers über Multicall3 gelesen, je Deployer alle Pools mit demselben
+  Tick-Spacing): CL1 `0xC815B4E0aBAe3155F8f4F9E404f17c9Fa6928eB8`, CL10 `0x1C798614ef4C6A8F8a1aaB25785714933E59E963`, CL50
+  `0x44Acd9579650D300EbBEAc2E483b97FdCACdDDC0`, CL200 `0x42F5Ecd6497d42E093dE05BEC73E33CeB82493Da`. Position-Manager
+  `0x00d5BbD0Fe275EFEE371a2B34d0a4b95B0C8aaaa` („Supernova Positions NFT-V1“, meldet Factory, Deployer, WETH und das
+  Farming-Center; `mint` mit Deployer 0xfe3f3be7), SwapRouter `0x72D63A5B080e1B89cC93F9B9F50cbfA5e291c8ac` (aus den Absendern
+  der Swap-Events, meldet Factory, Deployer und WETH, `exactInputSingle` mit Deployer 0x1679c792). Kein Quoter gefunden: der
+  eigene Quoter der App rechnet über `algebraSwapCallback` (live auf ethereum-rpc.publicnode.com mit State-Override:
+  1 WETH → 1.566,75 USDT im Pool WETH/USDT CL10).
+- **Farmen:** Farming-Center `0x428EA5b4ac84aB687851E6A2688411BDbd6C91AF`, Eternal Farming
+  `0x1e862624EdA92B8Fe532c16253356d17dd70A337` (`incentiveKeys(pool)` wie bei Blackhole, 52 Incentives), Key = (NOVA, NOVA,
+  Pool, Nonce). Die Gauges (`GaugeManager 0x19a4…7AE2`.`gauges(pool)`, z. B. `0xf699…5f3a` für WETH/USDT) melden dasselbe
+  Farming-Center, `rewardRate()` = Rate des virtuellen Pools. Alle Farm-Pools: `communityFee` 1000 (alle Gebühren an die
+  Voter). Von 11.742 Positionen haben 328 Liquidität, 280 davon sind in einer Farm (NFT im Wallet, wie bei Blackhole).
+- **NOVA:** `0x00Da8466B296E382E5Da2Bf20962D0cB87200c78` (18 Stellen), Kurs ≈ 0,00047 $, voll verwässert ≈ 82 Tsd. $
+  (DexScreener). Liquidität fast nur in Supernovas einfachen Pools (NOVA/SUPER 46 Tsd. $, NOVA/WETH 16 Tsd. $, NOVA/USDC
+  5,5 Tsd. $); der einzige CL-Pool ist NOVA/USDT CL200 `0x233AB72c3a6e03Aa3A2E896AB9ec1866dc0A9448` (623 $). Verkauf von
+  57.000 NOVA (≈ 27 $): im CL-Pool 26,51 USDT, über KyberSwap 26,81 $ (einfache Pools von Supernova, dann Uniswap), Velora
+  26,51 $. Deshalb tauscht der Bot Rewards seit 1.39.0 auch über die Aggregatoren, wenn das mehr bringt.
+- **Warum DefiLlama bis 42.000 % zeigt:** Der Adapter teilt die Rewards eines Jahres durch den Wert der Liquidität in
+  **einer** Tick-Stufe um den Preis (`getActiveAmounts`: von `floor(tick/ts)·ts` bis `+ts`, mit der ganzen Liquidität des
+  Pools), wie aero.xyz für die engste Range. Bei CL10 (0,1 %) ist das sehr wenig Geld. Rechnet man mit dem TVL, kommen die
+  163 Mio. $ „Rewards im Jahr“ der Rangliste heraus. An der Chain (Rate × NOVA-Kurs): WETH/USDT 112 $ am Tag, XAUt/USDT
+  54 $, USDT/SUPER 28 $, WBTC/WETH 16 $, USDC/USDT 8 $.
+- **APR einer neuen Position mit 1.000 $** (Anteil an der Liquidität des virtuellen Pools, 19.12.2026): WETH/USDT ±0,5 %
+  2.009 %, ±1,5 % 999 %, ±3,5 % 500 %, ±10 % 193 %; XAUt/USDT ±1,5 % 75 %; WBTC/WETH ±1,5 % 305 %; USDT/SUPER ±1,5 %
+  811 %; USDC/USDT 0,5 %. Die Farmen sind sehr klein: Jede größere Einzahlung senkt die APR stark (10.000 $ in WETH/USDT
+  ±1,5 % ≈ 310 %), und der NOVA-Kurs hängt an wenig Liquidität. Der Pool-Finder rechnet DefiLlamas Zahl deshalb auf die
+  Rewards im Jahr zurück (APR × Wert einer Tick-Stufe) und zeigt die APR je Range wie bei den anderen Farmen.
+- **Gas:** am 19.12.2026 ≈ 0,06 gwei auf Ethereum, ein Rebalance mit Farm (≈ 1,5 Mio. Gas) also wenige Cent.

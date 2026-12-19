@@ -770,7 +770,13 @@ export function poolDepthGauge(depth: PoolDepth, pool: FinderPool, rewards: Plai
   if (usd0 === undefined || usd1 === undefined || !(usd0 > 0) || !(usd1 > 0) || !(depth.tickSpacing > 0)) return undefined;
   const active = Number(depth.liquidity);
   const fees = feesPerDay(pool) * 365;
-  const rewardsYear = pool.apyReward !== undefined && pool.apyReward > 0 ? (pool.apyReward / 100) * pool.tvlUsd : undefined;
+  let rewardsYear = pool.apyReward !== undefined && pool.apyReward > 0 ? (pool.apyReward / 100) * pool.tvlUsd : undefined;
+  if (pool.narrowReward !== undefined && pool.narrowReward > 0) {
+    // Supernova: DefiLlama's APR is over the value of the liquidity in the one tick spacing around the price
+    const lower = Math.floor(depth.tick / depth.tickSpacing) * depth.tickSpacing;
+    const step = active * unitValue(sqrtP, lower, lower + depth.tickSpacing, usd0, usd1, depth.decimals0, depth.decimals1);
+    rewardsYear = step > 0 ? (pool.narrowReward / 100) * step : undefined;
+  }
   if (!Number.isFinite(fees) && rewardsYear === undefined) return undefined;
   return {
     feesUsdYear: Number.isFinite(fees) ? round(fees) : undefined,

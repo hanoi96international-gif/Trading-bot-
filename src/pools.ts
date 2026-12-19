@@ -260,6 +260,12 @@ export interface FinderPool {
   trending?: boolean;
   /** APR by the width of the range, for pools with a gauge read from the chain (Aero, up.). */
   gauge?: GaugeAprs;
+  /**
+   * Supernova: DefiLlama's reward APR divides the rewards of a year by the value of the pool's liquidity in one tick
+   * spacing at the price (like aero.xyz's narrowest range), not by the TVL. Kept here and not in apy and apyReward: the
+   * app turns it into the rewards of a year once it read the pool's liquidity (src/gauge-pools.ts poolDepthGauge).
+   */
+  narrowReward?: number;
 }
 
 /** Chains that are surely no EVM chains (their token addresses are no 0x addresses, or no EVM wallet works). */
@@ -397,6 +403,7 @@ const DEX_NAMES: Record<string, string> = {
   'nest-cl': 'Nest CL',
   'kittenswap-algebra': 'KittenSwap',
   'hybra-v4': 'Hybra',
+  'supernova-cl': 'Supernova',
 };
 
 /** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
@@ -420,6 +427,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'kittenswap-algebra': 'kittenswap',
   'nest-cl': 'nest-cl',
   'hybra-v4': 'hybra',
+  'supernova-cl': 'supernova-cl',
   up: 'up',
   fables: 'fables',
 };
@@ -479,7 +487,9 @@ export function botDex(
   const dex = BOT_SLUGS[pool.project.toLowerCase()];
   // a fee of 0 at DefiLlama is a pool whose hook sets the fee
   if (dex === 'uniswap-v4' && (/hook|dynamic/i.test(pool.poolMeta ?? '') || poolKeyOf(pool.poolMeta).fee === 0)) return undefined;
-  if ((dex === 'thena-integral' || dex === 'kittenswap') && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) return undefined;
+  if ((dex === 'thena-integral' || dex === 'kittenswap' || dex === 'supernova-cl') && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) {
+    return undefined;
+  }
   // Fables' pools with native ETH (DefiLlama names them "ETH-…" with WETH as the token) take ETH as value: not yet for the bot
   if (dex === 'fables' && pool.symbol !== undefined && tokensOf(pool.symbol).includes('ETH')) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;
@@ -613,9 +623,11 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     const hybra = pool.project.toLowerCase() === 'hybra-v4';
     const share = hybra ? HYBRA_REDEEM_SHARE : 1;
     const llamaReward = finite(pool.apyReward);
-    const apyReward = llamaReward === undefined ? undefined : llamaReward * share;
-    const apy = hybra
-      ? apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined
+    // Supernova: DefiLlama's reward APR is over one tick spacing (narrowReward), the app counts it once it read the pool
+    const narrow = pool.project.toLowerCase() === 'supernova-cl';
+    const apyReward = llamaReward === undefined || narrow ? undefined : llamaReward * share;
+    const apy = hybra || narrow
+      ? apyBase !== undefined || apyReward !== undefined || narrow ? (apyBase ?? 0) + (apyReward ?? 0) : undefined
       : (finite(pool.apy) ?? (apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined));
     if (apy === undefined || apy < 0 || apy > MAX_APY) continue;
     const address = onSolana ? SOLANA_ADDRESS : EVM_ADDRESS;
@@ -643,7 +655,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       apy,
       apyBase,
       apyReward,
-      apyMean30d: hybra ? scaled(finite(pool.apyMean30d), share) : finite(pool.apyMean30d),
+      apyMean30d: narrow ? undefined : hybra ? scaled(finite(pool.apyMean30d), share) : finite(pool.apyMean30d),
       apyBase7d: finite(pool.apyBase7d),
       apyPct7D: finite(pool.apyPct7D),
       volumeUsd1d: finite(pool.volumeUsd1d),
@@ -655,6 +667,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       bot: onSolana ? undefined : botDex(pool),
       ...(onSolana ? { solana: onSolana } : {}),
       ...(pool.project.toLowerCase() === 'fables' && apyReward !== undefined ? { gauge: fablesGauge(apyReward) } : {}),
+      ...(narrow && llamaReward !== undefined && llamaReward > 0 ? { narrowReward: llamaReward } : {}),
       url: `https://defillama.com/yields/pool/${encodeURIComponent(pool.pool)}`,
       sources: ['defillama'],
     });

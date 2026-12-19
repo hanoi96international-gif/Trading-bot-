@@ -34,6 +34,7 @@ const PRICE_DEX_IDS: readonly DexId[] = [
   'nest-cl',
   'kittenswap',
   'hybra',
+  'supernova-cl',
 ];
 const aeroKeys = async (factory: Contract): Promise<number[]> => ((await factory.tickSpacings()) as bigint[]).map(Number);
 /**

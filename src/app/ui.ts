@@ -1730,7 +1730,7 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
-            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral, KittenSwap (Pools mit Farm) und Hybra auf den Chains der App. Gebühren ' +
+            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral, KittenSwap und Supernova (Pools mit Farm) und Hybra auf den Chains der App. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
             'solange der Preis in ihrer Range ist.',
         ),
@@ -1794,7 +1794,13 @@ export class AppUi {
     const dex = pool.bot ? dexInfo(pool.bot) : undefined;
     const favorite = this.hooks.poolFinder.isFavorite(pool.id);
     const tags = poolTags(pool);
-    const apr = windowApy(pool, window);
+    // the APR by the width of a new position: read from the chain with the pool (gauges), else from the liquidity at
+    // the price the app reads for the cards on screen
+    const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
+    // Supernova: the rewards count once the liquidity is read (pool.narrowReward)
+    const narrow =
+      pool.narrowReward !== undefined && gauge?.rewardsUsdYear !== undefined && pool.tvlUsd > 0 ? (gauge.rewardsUsdYear / pool.tvlUsd) * 100 : 0;
+    const apr = windowApy(pool, window) + narrow;
     // the card names the window of the number it shows: without a 30-day mean that counts, the 7 days or the day
     const shown = shownWindow(pool, window);
     // Aero, Pharaoh …: the tick spacing tells the pools apart; the others by their fee tier
@@ -1820,7 +1826,7 @@ export class AppUi {
     );
     // the APR in its parts: fees for all liquidity, rewards (AERO, Merkl …) on top
     const base = pool.apyBase ?? 0;
-    const reward = pool.apyReward ?? 0;
+    const reward = (pool.apyReward ?? 0) + narrow;
     let split: HTMLElement | null = null;
     if (pool.apyBase !== undefined || reward > 0) {
       const bar = h('div', { class: 'apr-bar', 'aria-hidden': 'true' });
@@ -1845,9 +1851,6 @@ export class AppUi {
     }
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
-    // the APR by the width of a new position: read from the chain with the pool (gauges), else from the liquidity at
-    // the price the app reads for the cards on screen
-    const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
     const rangeBox = gauge
       ? rangeAprBox(gauge)
       : this.rangeReader.pending(pool)
@@ -1905,7 +1908,11 @@ export class AppUi {
           'div',
           { class: 'pool-apr' },
           h('strong', { class: 'good' }, percent(apr)),
-          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shown]}`),
+          h(
+            'span',
+            { class: 'small muted' },
+            pool.narrowReward !== undefined && !gauge ? `APR ${WINDOW_NAMES[shown]} ohne ${dex?.farming ?? 'Rewards'}` : `APR ${WINDOW_NAMES[shown]}`,
+          ),
         ),
       ),
       split,
@@ -3953,6 +3960,8 @@ export class AppUi {
         return ['KITTEN-Rewards in der Farm', 'Gebühren an die Voter', 'Dynamische Gebühr', 'HyperEVM'];
       case 'hybra':
         return ['HYBR-Rewards beim Staken', 'Gebühren an die Voter', 'Pools nach Tick-Spacing', 'Keine Mindest-Stakezeit'];
+      case 'supernova-cl':
+        return ['NOVA-Rewards in der Farm', 'Gebühren an die Voter', 'Pools nach Tick-Spacing', 'Ethereum'];
       case 'pancake-v3':
         return ['CAKE-Rewards in der Farm', 'Gebühren auch in der Farm', 'Farmen auf BNB Chain', 'Keine Mindest-Stakezeit'];
       case 'fables':
@@ -3997,6 +4006,16 @@ export class AppUi {
         return 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot verwaltet nur die Standard-Pools von Thena (die mit Farm); Pools mit eigenem Deployer (ALM-Pools) nicht.';
       case 'kittenswap':
         return 'KittenSwap ist ein ve(3,3)-DEX auf HyperEVM (der EVM von Hyperliquid) auf Algebra Integral, wie Thena: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: KITTEN-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die KITTEN ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm. Er verwaltet nur die Standard-Pools (die mit Farm); KittenSwaps Gebühren-Pools ohne Farm (eigener Deployer) nicht. Einen Quoter hat KittenSwap nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. Gas bezahlst du in HYPE.';
+      case 'supernova-cl':
+        return (
+          'Supernova (supernova.xyz) ist ein ve(3,3)-DEX auf Ethereum auf Algebra Integral, gebaut wie Blackhole: Pools nach Tick-Spacing (CL1, CL10, ' +
+          'CL50, CL200), Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: ' +
+          'NOVA-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, ' +
+          'holt die NOVA ab, tauscht sie (über einen Pool von Supernova oder, wenn das mehr bringt, über KyberSwap bzw. Velora), legt neu an und ' +
+          'bringt die neue Position wieder in die Farm. Die Farmen sind klein und NOVA hat wenig Liquidität: Schon eine Einzahlung von einigen ' +
+          'tausend Dollar senkt die APR deutlich, und der Kurs von NOVA kann schnell fallen. Einen Quoter hat Supernova nicht auf der Chain; die ' +
+          'App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. Gas bezahlst du in ETH.'
+        );
       case 'hybra':
         return (
           'Hybra (hybra.finance) ist ein ve(3,3)-DEX auf HyperEVM (der EVM von Hyperliquid), ein Ableger von Blackhole mit Pools wie das erste ' +
