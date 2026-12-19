@@ -5,6 +5,34 @@
 import { formatUnits } from 'ethers';
 import { isSolanaAddress } from '../solana/base.ts';
 import type { ClmmDex, ClmmPool, ClmmPosition, TickGrowth } from '../solana/clmm.ts';
+import {
+  BIN_ARRAY_BYTES,
+  type DlmmBin,
+  type DlmmPair,
+  type DlmmPosition,
+  METEORA_DLMM_PROGRAM,
+  POSITION_BYTES,
+  binArraysFor,
+  binPrice,
+  binsForPercent,
+  feeRate as dlmmFeeRate,
+  parseDlmmBinArray,
+  parseDlmmPair,
+  parseDlmmPosition,
+  positionHoldings,
+  supportsLimitOrders,
+} from '../solana/meteora-dlmm.ts';
+import {
+  type MeteoraKeys,
+  meteoraCollectPlan,
+  meteoraIncreasePlan,
+  meteoraOpenPlan,
+  meteoraSwapForRange,
+  meteoraWithdrawPlan,
+  missingBinArrays,
+} from '../solana/meteora-plan.ts';
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
 import { pendingEarnings } from '../solana/clmm.ts';
 import { amountsForLiquidity, priceOfSqrt, sqrtPriceAtTick, tickArrayStart } from '../solana/clmm-math.ts';
 import {
@@ -77,7 +105,49 @@ export const SOLANA_POSITIONS_KEY = 'solanaPositions';
 /** Position NFTs (mints) removed from the app by hand: the search for the wallet's positions leaves them out. */
 export const SOLANA_REMOVED_KEY = 'solanaRemoved';
 const MAX_REMOVED = 300;
-export const DEX_NAMES: Record<ClmmDex, string> = { orca: 'Orca', raydium: 'Raydium' };
+export const DEX_NAMES: Record<SolanaDex, string> = { orca: 'Orca', raydium: 'Raydium', meteora: 'Meteora' };
+
+/** Orca and Raydium (concentrated liquidity with an NFT) and Meteora DLMM (bins, the position is an account). */
+export type SolanaDex = ClmmDex | 'meteora';
+
+/** A Meteora pair in the shape the app reads the others' pools in (bins as ticks of spacing 1). */
+export interface MeteoraPool {
+  dex: 'meteora';
+  address: string;
+  /** Token X and Y of the pair. */
+  mintA: string;
+  mintB: string;
+  vaultA: string;
+  vaultB: string;
+  tickSpacing: 1;
+  /** Swap fee now in millionths (base fee and the variable part). */
+  feeRate: number;
+  /** Square root of the active bin's price (raw B per raw A), Q64.64. */
+  sqrtPrice: bigint;
+  /** The active bin. */
+  tickCurrent: number;
+  rewards: { index: number; mint: string; vault: string }[];
+  decimalsA?: number;
+  decimalsB?: number;
+  pair: DlmmPair;
+}
+
+/** A Meteora position: an account of its own (no NFT); its range in bins, the upper end exclusive like a tick. */
+export interface MeteoraPosition {
+  dex: 'meteora';
+  address: string;
+  /** The position account (Meteora has no NFT; the slot keeps this address as its `mint`). */
+  mint: string;
+  pool: string;
+  tickLower: number;
+  tickUpper: number;
+  /** Sum of its shares (0: empty). */
+  liquidity: bigint;
+  dlmm: DlmmPosition;
+}
+
+export type SolanaPool = ClmmPool | MeteoraPool;
+export type SolanaPosition = ClmmPosition | MeteoraPosition;
 /** Rebalance only after the price stayed outside the range this long (no ping-pong at the edge). */
 export const OUT_OF_RANGE_MS = 10 * 60_000;
 export const DEFAULT_RANGE_PERCENT = 5;
@@ -171,7 +241,7 @@ export interface SolanaJob {
 
 export interface SolanaSlot {
   id: string;
-  dex: ClmmDex;
+  dex: SolanaDex;
   pool: string;
   /** NFT mint of the position ('' while a new one is being opened). */
   mint: string;
@@ -209,9 +279,9 @@ export interface TokenSide {
 
 export interface SolanaPositionView {
   slot: SolanaSlot;
-  pool: ClmmPool;
+  pool: SolanaPool;
   /** Undefined: the position no longer exists (closed elsewhere) or is being opened. */
-  position?: ClmmPosition;
+  position?: SolanaPosition;
   tokenA: TokenSide;
   tokenB: TokenSide;
   amountA: bigint;
@@ -234,18 +304,20 @@ export interface SolanaPositionView {
   /** The wallet does not hold the position's NFT (sent away). */
   notOwned: boolean;
   keys?: PositionKeys;
+  /** Meteora: what its transactions need (instead of `keys`). */
+  meteora?: MeteoraKeys;
   readAt: number;
 }
 
 export interface FoundSolanaPosition {
-  dex: ClmmDex;
+  dex: SolanaDex;
   mint: string;
   pool: string;
   nftAccount?: string;
 }
 
 export interface SolanaPoolOffer {
-  dex: ClmmDex;
+  dex: SolanaDex;
   address: string;
   mintA: string;
   mintB: string;
@@ -330,7 +402,7 @@ export function loadSlots(text: string | undefined): SolanaSlot[] {
   try {
     const list = JSON.parse(text) as SolanaSlot[];
     return Array.isArray(list)
-      ? list.filter((slot) => slot && typeof slot.id === 'string' && (slot.dex === 'orca' || slot.dex === 'raydium') && isSolanaAddress(slot.pool))
+      ? list.filter((slot) => slot && typeof slot.id === 'string' && (slot.dex === 'orca' || slot.dex === 'raydium' || slot.dex === 'meteora') && isSolanaAddress(slot.pool))
       : [];
   } catch {
     return [];
@@ -535,7 +607,11 @@ export class SolanaPositions {
     return out;
   }
 
-  private async readPool(rpc: SolanaRpc, dex: ClmmDex, address: string): Promise<ClmmPool> {
+  private async readPool(rpc: SolanaRpc, dex: SolanaDex, address: string): Promise<SolanaPool> {
+    return dex === 'meteora' ? this.readMeteoraPair(rpc, address) : this.readClmmPool(rpc, dex, address);
+  }
+
+  private async readClmmPool(rpc: SolanaRpc, dex: ClmmDex, address: string): Promise<ClmmPool> {
     const [account] = await rpc.accounts([address]);
     if (!account) throw new SolanaPositionError('Den Pool gibt es nicht.');
     const program = dex === 'orca' ? WHIRLPOOL_PROGRAM : RAYDIUM_CLMM_PROGRAM;
@@ -543,8 +619,16 @@ export class SolanaPositions {
     return dex === 'orca' ? parseOrcaPool(address, account.data) : parseRaydiumPool(address, account.data);
   }
 
+  private async readMeteoraPair(rpc: SolanaRpc, address: string): Promise<MeteoraPool> {
+    const [account] = await rpc.accounts([address]);
+    if (!account) throw new SolanaPositionError('Den Pool gibt es nicht.');
+    if (account.owner !== METEORA_DLMM_PROGRAM) throw new SolanaPositionError('Das ist kein Pool von Meteora (DLMM).');
+    return meteoraPoolOf(parseDlmmPair(address, account.data));
+  }
+
   /** Reads a position with its pool, tokens, earnings and value. */
   async read(slot: SolanaSlot): Promise<SolanaPositionView> {
+    if (slot.dex === 'meteora') return this.readMeteora(slot);
     const { wallet, rpc } = this.need();
     const owner = wallet.address;
     const positionAddress = slot.mint ? (slot.dex === 'orca' ? orcaPositionAddress(slot.mint) : raydiumPositionAddress(slot.mint)) : undefined;
@@ -684,6 +768,124 @@ export class SolanaPositions {
       feeRate,
       notOwned,
       keys,
+      readAt: this.now(),
+    };
+    this.views.set(slot.id, view);
+    this.errors.delete(slot.id);
+    return view;
+  }
+
+  /** A Meteora position: the pair, the position account and the bin arrays of its range. */
+  private async readMeteora(slot: SolanaSlot): Promise<SolanaPositionView> {
+    const { wallet, rpc } = this.need();
+    const owner = wallet.address;
+    const first = await rpc.accounts([slot.pool, ...(slot.mint ? [slot.mint] : [])]);
+    if (!first[0]) throw new SolanaPositionError('Den Pool gibt es nicht mehr.');
+    if (first[0].owner !== METEORA_DLMM_PROGRAM) throw new SolanaPositionError('Das ist kein Pool von Meteora (DLMM).');
+    const pool = meteoraPoolOf(parseDlmmPair(slot.pool, first[0].data));
+    const pair = pool.pair;
+    const dlmm = first[1] && first[1].owner === METEORA_DLMM_PROGRAM ? parseDlmmPosition(slot.mint, first[1].data) : undefined;
+    const arrays = dlmm ? binArraysFor(pair.address, dlmm.lowerBinId, dlmm.upperBinId) : [];
+    const rewardMints = pair.rewards.map((reward) => reward.mint);
+    const [arrayAccounts, mints, infos] = await Promise.all([
+      arrays.length ? rpc.accounts(arrays.map((array) => array.address)) : Promise.resolve([] as (RawAccount | undefined)[]),
+      this.mintInfos(rpc, [pool.mintA, pool.mintB, ...rewardMints]),
+      wallet.tokens.info([pool.mintA, pool.mintB, ...rewardMints]).catch(() => new Map<string, SolanaTokenInfo>()),
+    ]);
+    const side = (mint: string): TokenSide => {
+      const info = infos.get(mint);
+      const known = mints.get(mint)!;
+      return {
+        mint,
+        symbol: mint === WSOL_MINT ? 'SOL' : (info?.symbol ?? mint.slice(0, 4)),
+        decimals: known.decimals,
+        program: known.program,
+        ...(known.uiMultiplier !== undefined ? { uiMultiplier: known.uiMultiplier } : {}),
+        usdPrice: info?.usdPrice,
+        logoUrl: info?.logoUrl,
+      };
+    };
+    const tokenA = side(pool.mintA);
+    const tokenB = side(pool.mintB);
+    pool.decimalsA = tokenA.decimals;
+    pool.decimalsB = tokenB.decimals;
+    const scale = ((tokenB.uiMultiplier ?? 1) / (tokenA.uiMultiplier ?? 1)) * 10 ** (tokenA.decimals - tokenB.decimals);
+    const priceOfBin = (bin: number) => binPrice(bin, pair.binStep) * scale;
+    const price = priceOfBin(pair.activeId);
+    if (tokenA.usdPrice === undefined && tokenB.usdPrice !== undefined) tokenA.usdPrice = tokenB.usdPrice * price;
+    if (tokenB.usdPrice === undefined && tokenA.usdPrice !== undefined && price > 0) tokenB.usdPrice = tokenA.usdPrice / price;
+    const usd = (token: TokenSide, amount: bigint) =>
+      token.usdPrice === undefined ? undefined : Number(formatUnits(amount, token.decimals)) * (token.uiMultiplier ?? 1) * token.usdPrice;
+    let amountA = 0n;
+    let amountB = 0n;
+    let feeA = 0n;
+    let feeB = 0n;
+    let rewards: SolanaPositionView['rewards'] = [];
+    let position: MeteoraPosition | undefined;
+    let meteora: MeteoraKeys | undefined;
+    if (dlmm) {
+      const bins = new Map<number, DlmmBin>();
+      arrayAccounts.forEach((account, i) => {
+        if (!account) return;
+        for (const bin of parseDlmmBinArray(arrays[i]!.address, account.data, supportsLimitOrders(pair)).bins) bins.set(bin.id, bin);
+      });
+      const held = positionHoldings(pair, dlmm, bins, BigInt(Math.floor(this.now() / 1000)));
+      amountA = held.x;
+      amountB = held.y;
+      feeA = held.feeX;
+      feeB = held.feeY;
+      rewards = held.rewards
+        .filter((reward) => reward.amount > 0n)
+        .map((reward) => {
+          const info = infos.get(reward.mint);
+          const decimals = mints.get(reward.mint)?.decimals ?? 0;
+          const uiMultiplier = mints.get(reward.mint)?.uiMultiplier;
+          const rewardPrice = info?.usdPrice ?? (reward.mint === pool.mintA ? tokenA.usdPrice : reward.mint === pool.mintB ? tokenB.usdPrice : undefined);
+          return {
+            mint: reward.mint,
+            symbol: info?.symbol ?? reward.mint.slice(0, 4),
+            decimals,
+            ...(uiMultiplier !== undefined ? { uiMultiplier } : {}),
+            amount: reward.amount,
+            usd: rewardPrice === undefined ? undefined : Number(formatUnits(reward.amount, decimals)) * (uiMultiplier ?? 1) * rewardPrice,
+          };
+        });
+      position = meteoraPositionOf(dlmm);
+      meteora = {
+        owner,
+        pair,
+        position: dlmm,
+        programA: tokenA.program,
+        programB: tokenB.program,
+        rewardPrograms: new Map(pair.rewards.map((reward) => [reward.mint, mints.get(reward.mint)?.program ?? TOKEN_PROGRAM])),
+      };
+    }
+    const valueA = usd(tokenA, amountA);
+    const valueB = usd(tokenB, amountB);
+    const feeUsd = usd(tokenA, feeA) !== undefined && usd(tokenB, feeB) !== undefined ? usd(tokenA, feeA)! + usd(tokenB, feeB)! : undefined;
+    const rewardUsd = (own: boolean) =>
+      rewards.filter((reward) => (reward.mint === pool.mintA || reward.mint === pool.mintB) === own).reduce((sum, reward) => sum + (reward.usd ?? 0), 0);
+    const view: SolanaPositionView = {
+      slot,
+      pool,
+      position,
+      tokenA,
+      tokenB,
+      amountA,
+      amountB,
+      feeA,
+      feeB,
+      rewards,
+      price,
+      lower: dlmm ? priceOfBin(dlmm.lowerBinId) : undefined,
+      upper: dlmm ? priceOfBin(dlmm.upperBinId) : undefined,
+      inRange: dlmm ? dlmm.lowerBinId <= pair.activeId && pair.activeId <= dlmm.upperBinId : false,
+      valueUsd: valueA === undefined || valueB === undefined ? undefined : valueA + valueB,
+      earnedUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + rewardUsd(false),
+      compoundUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true),
+      feeRate: pool.feeRate,
+      notOwned: dlmm ? dlmm.owner !== owner : false,
+      meteora,
       readAt: this.now(),
     };
     this.views.set(slot.id, view);
@@ -890,7 +1092,7 @@ export class SolanaPositions {
   // ---------------------------------------------------------------- transactions
 
   /** Balances of the pool's tokens in the wallet; SOL counts the wallet's lamports and its wrapped SOL. */
-  private async snapshot(pool: ClmmPool, programA: string, programB: string): Promise<{ a: bigint; b: bigint; sol: bigint }> {
+  private async snapshot(pool: SolanaPool, programA: string, programB: string): Promise<{ a: bigint; b: bigint; sol: bigint }> {
     const { wallet, rpc } = this.need();
     const owner = wallet.address;
     const wsol = associatedTokenAddress(owner, WSOL_MINT, TOKEN_PROGRAM);
@@ -905,7 +1107,7 @@ export class SolanaPositions {
    * The wallet's balances for a step. Right after a transaction a node may still show the balances before it: while a
    * token (not SOL) shows less than the budget, the balances are read again after a short pause (up to three times).
    */
-  private async held(pool: ClmmPool, programA: string, programB: string, job: SolanaJob): Promise<{ a: bigint; b: bigint; sol: bigint }> {
+  private async held(pool: SolanaPool, programA: string, programB: string, job: SolanaJob): Promise<{ a: bigint; b: bigint; sol: bigint }> {
     let held = await this.snapshot(pool, programA, programB);
     const short = () => (pool.mintA !== WSOL_MINT && held.a < big(job.budgetA)) || (pool.mintB !== WSOL_MINT && held.b < big(job.budgetB));
     for (let look = 0; look < 3 && job.progressed && short(); look++) {
@@ -919,7 +1121,7 @@ export class SolanaPositions {
    * What a deposit or swap may use: the budget, but never more than the wallet holds (and SOL keeps its reserve and
    * the rent of tick arrays the range still needs).
    */
-  private available(pool: ClmmPool, held: { a: bigint; b: bigint }, budgetA: bigint, budgetB: bigint, rent = 0n): { a: bigint; b: bigint } {
+  private available(pool: SolanaPool, held: { a: bigint; b: bigint }, budgetA: bigint, budgetB: bigint, rent = 0n): { a: bigint; b: bigint } {
     const room = (mint: string, amount: bigint) => (mint === WSOL_MINT ? positive(amount - SOL_RESERVE - rent) : amount);
     return { a: min(budgetA, room(pool.mintA, held.a)), b: min(budgetB, room(pool.mintB, held.b)) };
   }
@@ -934,7 +1136,7 @@ export class SolanaPositions {
     instructions: Instruction[],
     spend: Map<string, bigint>,
     progress: (text: string) => void,
-    options: { pool: ClmmPool; watch: string[]; job?: SolanaJob; mark?: string; signer?: SolanaKeypair; rent?: bigint },
+    options: { pool: SolanaPool; watch: string[]; job?: SolanaJob; mark?: string; signer?: SolanaKeypair; rent?: bigint },
   ): Promise<{ signature: string; changeA: bigint; changeB: bigint }> {
     const { wallet, rpc } = this.need();
     const owner = wallet.address;
@@ -947,7 +1149,7 @@ export class SolanaPositions {
     if (message.staticKeys[0] !== owner || message.staticKeys.slice(0, message.numRequiredSignatures).some((key) => !signers.has(key))) {
       throw new SolanaPositionError('Die Transaktion bräuchte eine fremde Unterschrift.');
     }
-    const allowed = new Set([WHIRLPOOL_PROGRAM, RAYDIUM_CLMM_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM]);
+    const allowed = new Set([WHIRLPOOL_PROGRAM, RAYDIUM_CLMM_PROGRAM, METEORA_DLMM_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM]);
     if (instructionPrograms(message).some((program) => !allowed.has(program))) throw new SolanaPositionError('Die Transaktion ruft ein unbekanntes Programm auf.');
     const watched = await wallet.watchList(message, options.watch);
     const before = await rpc.accounts(watched);
@@ -991,7 +1193,7 @@ export class SolanaPositions {
   }
 
   /** Token accounts the checks of a transaction look at: the pool's tokens, wrapped SOL and the rewards. */
-  private watch(keys: { owner: string; pool: ClmmPool; programA: string; programB: string; rewardPrograms?: Map<string, string> }): string[] {
+  private watch(keys: { owner: string; pool: SolanaPool; programA: string; programB: string; rewardPrograms?: Map<string, string> }): string[] {
     const { owner, pool } = keys;
     return [
       associatedTokenAddress(owner, pool.mintA, keys.programA),
@@ -1010,9 +1212,13 @@ export class SolanaPositions {
       if (slot.job) throw new SolanaPositionError('Gerade läuft ein Vorgang dieser Position.');
       const { signature } = await this.unsent(async () => {
         const view = await this.read(slot);
-        const keys = this.keysOf(view);
         const blocked = poolBlocked(view.pool, ['collectFee', 'collectReward']);
         if (blocked) throw new SolanaPositionError(blocked);
+        if (view.meteora || slot.dex === 'meteora') {
+          const keys = this.meteoraKeysOf(view);
+          return this.send(meteoraCollectPlan(keys), new Map(), progress, { pool: view.pool, watch: this.meteoraWatch(view.pool, keys) });
+        }
+        const keys = this.keysOf(view);
         return this.send(collectPlan(keys), new Map(), progress, { pool: keys.pool, watch: this.watch(keys) });
       });
       this.note(slot, 'Gebühren und Rewards abgeholt.', signature);
@@ -1036,12 +1242,17 @@ export class SolanaPositions {
       const all = shareBps === 10_000;
       const { signature } = await this.unsent(async () => {
         const view = await this.read(slot);
-        const keys = this.keysOf(view);
         const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward']);
         if (blocked) throw new SolanaPositionError(blocked);
+        if (slot.dex === 'meteora') {
+          // Meteora takes the share of every bin; its instruction has no minimum amounts, the simulation shows them
+          const keys = this.meteoraKeysOf(view);
+          return this.send(meteoraWithdrawPlan(keys, shareBps, all), new Map(), progress, { pool: view.pool, watch: this.meteoraWatch(view.pool, keys) });
+        }
+        const keys = this.keysOf(view);
         const liquidity = all ? keys.position.liquidity : (keys.position.liquidity * BigInt(shareBps)) / 10_000n;
         if (!all && liquidity === 0n) throw new SolanaPositionError('Der Anteil ist zu klein für die Position.');
-        const minimum = withdrawMinimums(view.pool, { ...keys.position, liquidity });
+        const minimum = withdrawMinimums(keys.pool, { ...keys.position, liquidity });
         return this.send(withdrawPlan(keys, minimum.a, minimum.b, all, liquidity), new Map(), progress, { pool: keys.pool, watch: this.watch(keys) });
       });
       if (all) {
@@ -1066,7 +1277,7 @@ export class SolanaPositions {
 
   /** Opens a new position with the amounts (the bot swaps into the ratio first); it starts in `mode`. */
   create(
-    input: { dex: ClmmDex; pool: string; amountA: bigint; amountB: bigint; rangePercent: number; mode: SolanaPositionMode },
+    input: { dex: SolanaDex; pool: string; amountA: bigint; amountB: bigint; rangePercent: number; mode: SolanaPositionMode },
     progress: (text: string) => void,
   ): Promise<SolanaSlot> {
     return this.exclusive(async () => {
@@ -1117,7 +1328,8 @@ export class SolanaPositions {
       if (slot.job) throw new SolanaPositionError('Gerade läuft ein Vorgang dieser Position.');
       if (amountA <= 0n && amountB <= 0n) throw new SolanaPositionError('Der Betrag muss größer als 0 sein.');
       const view = await this.read(slot);
-      this.keysOf(view);
+      if (slot.dex === 'meteora') this.meteoraKeysOf(view);
+      else this.keysOf(view);
       const blocked = poolBlocked(view.pool, ['open']);
       if (blocked) throw new SolanaPositionError(blocked);
       slot.job = { kind: 'increase', step: 'swap', startedAt: this.now(), budgetA: amountA.toString(), budgetB: amountB.toString() };
@@ -1192,6 +1404,16 @@ export class SolanaPositions {
     const slot = this.slots.find((entry) => entry.id === id);
     if (!slot) throw new SolanaPositionError('Die Position ist nicht mehr in der App.');
     return slot;
+  }
+
+  private meteoraKeysOf(view: SolanaPositionView): MeteoraKeys {
+    if (!view.position || !view.meteora) throw new SolanaPositionError('Die Position gibt es nicht mehr.');
+    if (view.notOwned) throw new SolanaPositionError('Die Position gehört nicht der Solana-Wallet der App.');
+    return view.meteora;
+  }
+
+  private meteoraWatch(pool: SolanaPool, keys: Pick<MeteoraKeys, 'owner' | 'programA' | 'programB'> & { rewardPrograms?: Map<string, string> }): string[] {
+    return this.watch({ owner: keys.owner, pool, programA: keys.programA, programB: keys.programB, rewardPrograms: keys.rewardPrograms });
   }
 
   private keysOf(view: SolanaPositionView): PositionKeys {
@@ -1334,11 +1556,12 @@ export class SolanaPositions {
   }
 
   /** The position account of the slot as it is on the chain (undefined: closed). */
-  private async positionOf(slot: SolanaSlot): Promise<ClmmPosition | undefined> {
+  private async positionOf(slot: SolanaSlot): Promise<SolanaPosition | undefined> {
     if (!slot.mint) return undefined;
     const address = positionAddressOf(slot.dex, slot.mint);
     const [account] = await this.need().rpc.accounts([address]);
     if (!account) return undefined;
+    if (slot.dex === 'meteora') return account.owner === METEORA_DLMM_PROGRAM ? meteoraPositionOf(parseDlmmPosition(address, account.data)) : undefined;
     return slot.dex === 'orca' ? parseOrcaPosition(address, account.data) : parseRaydiumPosition(address, account.data);
   }
 
@@ -1384,12 +1607,13 @@ export class SolanaPositions {
         return false;
       }
     }
+    if (slot.dex === 'meteora') return this.meteoraStep(slot, job, progress);
     if (job.step === 'withdraw') {
       await this.withdrawStep(slot, job, progress);
       return false;
     }
     const { rpc } = this.need();
-    const pool = await this.readPool(rpc, slot.dex, slot.pool);
+    const pool = await this.readClmmPool(rpc, slot.dex, slot.pool);
     const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
     const programA = mints.get(pool.mintA)!.program;
     const programB = mints.get(pool.mintB)!.program;
@@ -1478,6 +1702,135 @@ export class SolanaPositions {
     return false;
   }
 
+  /** Rent of the bin arrays of a range that do not exist yet, and their indexes. */
+  private async binArrayRent(pair: string, lowerBinId: number, upperBinId: number): Promise<{ rent: bigint; missing: number[] }> {
+    const arrays = binArraysFor(pair, lowerBinId, upperBinId);
+    const accounts = await this.need().rpc.accounts(arrays.map((array) => array.address));
+    const there = new Set(arrays.filter((_, i) => accounts[i]).map((array) => array.address));
+    const missing = missingBinArrays(pair, lowerBinId, upperBinId, (address) => there.has(address));
+    if (!missing.length) return { rent: 0n, missing };
+    return { rent: BigInt(missing.length) * (await this.need().rpc.rentExempt(BIN_ARRAY_BYTES)), missing };
+  }
+
+  /**
+   * One step of a Meteora job. Bins stand in for ticks: the job's range is `tickLower` … `tickUpper − 1` (bin ids). A
+   * rebalance closes the position (its rent comes back) and opens a new account around the price; the deposit spreads
+   * each side's token evenly over its bins ("Spot"), so only a little is left that a top-up would take.
+   */
+  private async meteoraStep(slot: SolanaSlot, job: SolanaJob, progress: (text: string) => void): Promise<boolean> {
+    const { rpc, wallet } = this.need();
+    if (job.step === 'withdraw') {
+      const view = await this.read(slot);
+      if (!view.position) {
+        if (job.kind !== 'rebalance') throw new SolanaPositionError('Die Position gibt es nicht mehr.');
+        job.closed = true;
+        job.step = 'swap';
+        return false;
+      }
+      const keys = this.meteoraKeysOf(view);
+      const watch = this.meteoraWatch(view.pool, keys);
+      const mark = positionMark(view.position);
+      if (job.kind === 'rebalance') {
+        const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', 'open']);
+        if (blocked) throw new SolanaPositionError(blocked);
+        progress('Ziehe die Liquidität ab und schließe die Position …');
+        await this.send(meteoraWithdrawPlan(keys, 10_000, true), new Map(), progress, { pool: view.pool, watch, job, mark });
+        job.closed = true;
+      } else {
+        const blocked = poolBlocked(view.pool, ['collectFee', 'collectReward']);
+        if (blocked) throw new SolanaPositionError(blocked);
+        progress('Hole Gebühren und Rewards ab …');
+        await this.send(meteoraCollectPlan(keys), new Map(), progress, { pool: view.pool, watch, job, mark });
+      }
+      this.landed(slot, job, job.out!);
+      return false;
+    }
+    const pool = await this.readMeteoraPair(rpc, slot.pool);
+    const pair = pool.pair;
+    const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
+    const programA = mints.get(pool.mintA)!.program;
+    const programB = mints.get(pool.mintB)!.program;
+    const ownRange = job.kind === 'compound' || job.kind === 'increase' || (job.deposits ?? 0) > 0;
+    if (ownRange && (job.tickLower === undefined || job.tickUpper === undefined)) {
+      const position = await this.positionOf(slot);
+      if (!position) throw new SolanaPositionError('Die Position gibt es nicht mehr.');
+      job.tickLower = position.tickLower;
+      job.tickUpper = position.tickUpper;
+    }
+    if (job.tickLower === undefined || job.tickUpper === undefined) {
+      const { side } = binsForPercent(slot.rangePercent, pair.binStep);
+      job.tickLower = pair.activeId - side;
+      job.tickUpper = pair.activeId + side + 1;
+    }
+    const lowerBin = job.tickLower;
+    const upperBin = job.tickUpper - 1;
+    const arrays = await this.binArrayRent(pair.address, lowerBin, upperBin);
+    const opens = !ownRange;
+    const rent = arrays.rent + (opens ? await rpc.rentExempt(POSITION_BYTES) : 0n);
+
+    if (job.step === 'swap') {
+      if (job.deposits && !this.worthTopUp(pool, job)) {
+        this.finish(slot, job, undefined, job.lastSignature);
+        return false;
+      }
+      const held = await this.held(pool, programA, programB, job);
+      const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
+      const swap = meteoraSwapForRange(pair.activeId, lowerBin, upperBin, use.a, use.b, binPrice(pair.activeId, pair.binStep));
+      if (swap) await this.swapStep(slot, job, pool, swap, held, progress);
+      else job.step = 'deposit';
+      return false;
+    }
+
+    // deposit
+    if ((pair.activeId < lowerBin || pair.activeId > upperBin) && !ownRange && (job.rounds ?? 0) < 3) {
+      job.rounds = (job.rounds ?? 0) + 1;
+      job.tickLower = undefined;
+      job.tickUpper = undefined;
+      job.step = 'swap';
+      return false;
+    }
+    const held = await this.held(pool, programA, programB, job);
+    if (pool.mintA !== WSOL_MINT && pool.mintB !== WSOL_MINT && held.sol < SOL_NEEDED + rent) {
+      throw new SolanaPositionError(`Zu wenig SOL in der Wallet für Gebühren und Miete (mindestens ${formatSol(SOL_NEEDED + rent)} SOL).`);
+    }
+    const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
+    // X goes into the bins above the price, Y into those below: outside the range only one side takes anything
+    const amountX = pair.activeId > upperBin ? 0n : use.a;
+    const amountY = pair.activeId < lowerBin ? 0n : use.b;
+    if (amountX <= 0n && amountY <= 0n) {
+      this.finish(slot, job, job.deposits ? undefined : 'Nichts einzuzahlen; die Beträge bleiben im Wallet.', job.lastSignature);
+      return false;
+    }
+    const spend = new Map<string, bigint>();
+    if (pool.mintA !== WSOL_MINT) spend.set(pool.mintA, amountX);
+    if (pool.mintB !== WSOL_MINT) spend.set(pool.mintB, amountY);
+    const solIn = (pool.mintA === WSOL_MINT ? amountX : 0n) + (pool.mintB === WSOL_MINT ? amountY : 0n);
+    if (solIn > 0n) spend.set(NATIVE_SOL, solIn);
+    const owner = wallet.address;
+    const input = { owner, pair, programA, programB, amountX, amountY, missingArrays: arrays.missing };
+    const watch = this.watch({ owner, pool, programA, programB });
+    if (ownRange) {
+      const view = await this.read(slot);
+      const keys = this.meteoraKeysOf(view);
+      progress('Zahle in die Position ein …');
+      await this.send(meteoraIncreasePlan(keys, input), spend, progress, { pool, watch, job, mark: positionMark(view.position), rent });
+    } else {
+      const account = newSolanaKeypair();
+      job.newMint = account.address;
+      this.save();
+      progress('Lege die Position an …');
+      await this.send(meteoraOpenPlan({ ...input, position: account.address, lowerBinId: lowerBin, upperBinId: upperBin }), spend, progress, {
+        pool,
+        watch,
+        job,
+        signer: account,
+        rent,
+      });
+    }
+    this.landed(slot, job, job.out!);
+    return false;
+  }
+
   /** Takes the liquidity out (rebalance) or collects the earnings (compound). */
   private async withdrawStep(slot: SolanaSlot, job: SolanaJob, progress: (text: string) => void): Promise<void> {
     const view = await this.read(slot);
@@ -1512,7 +1865,7 @@ export class SolanaPositions {
   private async swapStep(
     slot: SolanaSlot,
     job: SolanaJob,
-    pool: ClmmPool,
+    pool: SolanaPool,
     swap: { sell: 'A' | 'B'; amount: bigint },
     held: { a: bigint; b: bigint },
     progress: (text: string) => void,
@@ -1552,7 +1905,7 @@ export class SolanaPositions {
   }
 
   /** Whether the rest after a deposit is worth another swap and deposit (the price moved with the swap). */
-  private worthTopUp(pool: ClmmPool, job: SolanaJob): boolean {
+  private worthTopUp(pool: SolanaPool, job: SolanaJob): boolean {
     if ((job.deposits ?? 0) > MAX_TOP_UPS) return false;
     const price = Number(pool.sqrtPrice) / 2 ** 64;
     const inB = (a: bigint, b: bigint) => Number(a) * price * price + Number(b);
@@ -1568,7 +1921,7 @@ export class SolanaPositions {
       slot.leftoverA = job.budgetA;
       slot.leftoverB = job.budgetB;
     }
-    const moved = job.kind === 'rebalance' && slot.dex === 'raydium';
+    const moved = job.kind === 'rebalance' && (slot.dex === 'raydium' || slot.dex === 'meteora');
     const done =
       text ??
       (job.kind === 'create'
@@ -1601,13 +1954,50 @@ function dropOut(job: SolanaJob): void {
   job.newMint = undefined;
 }
 
-function positionAddressOf(dex: ClmmDex, mint: string): string {
+function positionAddressOf(dex: SolanaDex, mint: string): string {
+  // a Meteora position is its own account (the slot keeps its address as the mint)
+  if (dex === 'meteora') return mint;
   return dex === 'orca' ? orcaPositionAddress(mint) : raydiumPositionAddress(mint);
 }
 
+/** A Meteora pair in the pools' shape. */
+export function meteoraPoolOf(pair: DlmmPair): MeteoraPool {
+  return {
+    dex: 'meteora',
+    address: pair.address,
+    mintA: pair.mintX,
+    mintB: pair.mintY,
+    vaultA: pair.reserveX,
+    vaultB: pair.reserveY,
+    tickSpacing: 1,
+    feeRate: Number(dlmmFeeRate(pair)) / 1000,
+    sqrtPrice: BigInt(Math.round(Math.sqrt(binPrice(pair.activeId, pair.binStep)) * 2 ** 64)),
+    tickCurrent: pair.activeId,
+    rewards: pair.rewards.map((reward) => ({ index: reward.index, mint: reward.mint, vault: reward.vault })),
+    pair,
+  };
+}
+
+export function meteoraPositionOf(position: DlmmPosition): MeteoraPosition {
+  return {
+    dex: 'meteora',
+    address: position.address,
+    mint: position.address,
+    pool: position.pair,
+    tickLower: position.lowerBinId,
+    tickUpper: position.upperBinId + 1,
+    liquidity: position.bins.reduce((sum, bin) => sum + bin.share, 0n),
+    dlmm: position,
+  };
+}
+
 /** Everything a transaction of the bot changes in a position (to tell later whether it landed). */
-export function positionMark(position: ClmmPosition | undefined): string {
+export function positionMark(position: SolanaPosition | undefined): string {
   if (!position) return 'geschlossen';
+  if (position.dex === 'meteora') {
+    const bins = position.dlmm.bins.map((bin) => [bin.share, bin.feeXComplete, bin.feeYComplete, bin.feeXPending, bin.feeYPending, ...bin.rewardPendings].join(','));
+    return `m:${position.tickLower}:${position.tickUpper}:${bytesToHex(sha256(new TextEncoder().encode(bins.join(';')))).slice(0, 32)}`;
+  }
   return [
     position.liquidity,
     position.tickLower,
@@ -1621,7 +2011,8 @@ export function positionMark(position: ClmmPosition | undefined): string {
 }
 
 /** Why the pool does not allow the actions now (Raydium can switch them off), or undefined. */
-export function poolBlocked(pool: ClmmPool, actions: RaydiumPoolAction[]): string | undefined {
+export function poolBlocked(pool: SolanaPool, actions: RaydiumPoolAction[]): string | undefined {
+  if (pool.dex === 'meteora') return pool.pair.status === 0 ? undefined : 'Meteora hat diesen Pool gerade gesperrt.';
   const off = actions.filter((action) => !raydiumAllows(pool, action));
   if (!off.length) return undefined;
   const names: Record<RaydiumPoolAction, string> = { open: 'Einzahlen', decrease: 'Abziehen', collectFee: 'Gebühren abholen', collectReward: 'Rewards abholen', swap: 'Tauschen' };

@@ -189,8 +189,18 @@ test('Eigene Simulation: mehr Token als geplant, ein fremder Besitzer oder zu vi
 test('Gespeicherte Positionen: kaputte Einträge fallen weg', () => {
   assert.deepEqual(loadSlots(undefined), []);
   assert.deepEqual(loadSlots('{kaputt'), []);
-  const slots = loadSlots(JSON.stringify([{ id: 'sol-orca-x', dex: 'orca', pool: orcaPool.address, mint: '', history: [] }, { id: 'b', dex: 'meteora', pool: orcaPool.address }, null]));
-  assert.equal(slots.length, 1);
+  const slots = loadSlots(
+    JSON.stringify([
+      { id: 'sol-orca-x', dex: 'orca', pool: orcaPool.address, mint: '', history: [] },
+      { id: 'sol-meteora-y', dex: 'meteora', pool: orcaPool.address, mint: '', history: [] },
+      { id: 'b', dex: 'phoenix', pool: orcaPool.address },
+      null,
+    ]),
+  );
+  assert.deepEqual(
+    slots.map((slot) => slot.dex),
+    ['orca', 'meteora'],
+  );
 });
 
 // ---------------------------------------------------------------- the bot on a fake chain
