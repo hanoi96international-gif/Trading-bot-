@@ -27,6 +27,7 @@ const DEXES = {
   // the Solana DEXes of the app
   orca: 'orca',
   raydium: 'raydium',
+  meteora: 'meteora-dlmm',
 };
 
 // chains without a logo in @web3icons/core, by the name chainLogoUrl gives DefiLlama (src/app/logos.ts)

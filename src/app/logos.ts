@@ -173,6 +173,7 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   // the Solana DEXes of the app: DefiLlama's protocols "orca" and "raydium"
   if (lower.startsWith('orca')) return DEX_EXTRA_LOGOS.orca;
   if (lower.startsWith('raydium')) return DEX_EXTRA_LOGOS.raydium;
+  if (lower.startsWith('meteora')) return DEX_EXTRA_LOGOS.meteora;
   if (lower.startsWith('curve')) return TOKEN_LOGOS.CRV;
   if (lower.startsWith('quickswap')) return DEX_EXTRA_LOGOS['quickswap-v3'];
   if (lower.startsWith('camelot')) return DEX_EXTRA_LOGOS['camelot-v3'];

@@ -5,10 +5,10 @@ import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
 import { type Child, amount as amountText, h, money, shortAddress, time } from './dom.ts';
 import { chainLogoUrl, inlineLogo, pairLogos } from './logos.ts';
-import type { ClmmDex } from '../solana/clmm.ts';
 import {
   DEFAULT_RANGE_PERCENT,
   DEX_NAMES,
+  type SolanaDex,
   type SolanaPoolOffer,
   type SolanaPositionMode,
   type SolanaPositionView,
@@ -50,7 +50,7 @@ function priceText(value: number | undefined): string {
 }
 
 /** The Solana DEXes of the app in the tab "DEXe": their site and what positions there do. */
-export const SOLANA_DEXES: Record<ClmmDex, { url: string; features: string[]; text: string }> = {
+export const SOLANA_DEXES: Record<SolanaDex, { url: string; features: string[]; text: string }> = {
   orca: {
     url: 'https://www.orca.so',
     features: ['Gebühren', 'Whirlpools', 'Rewards des Pools', 'Position behält ihr NFT'],
@@ -61,9 +61,15 @@ export const SOLANA_DEXES: Record<ClmmDex, { url: string; features: string[]; te
     features: ['Gebühren', 'CLMM', 'Rewards des Pools', 'Neue Position beim Rebalance'],
     text: 'Raydium CLMM sind die konzentrierten Pools von Raydium (die klassischen Pools kann der Bot nicht); dort liegt QQQx/USDC mit der größten Liquidität der xStocks. Positionen verdienen die Gebühren und die Rewards des Pools. Beim Rebalance schließt der Bot die Position und öffnet eine neue. Fehlt für eine Range ein Tick-Array, kostet es einmalig etwa 0,027 SOL. Auf Android öffnet sich die Seite im Browser der App mit ihrer Solana-Wallet, auf dem iPhone in Safari ohne sie.',
   },
+  meteora: {
+    url: 'https://app.meteora.ag/dlmm',
+    features: ['Gebühren', 'DLMM (Bins)', 'Dynamische Gebühr', 'Neues Konto beim Rebalance'],
+    text: 'Meteora DLMM verteilt die Liquidität auf Bins mit festem Preisschritt statt auf Ticks; die Gebühr steigt, wenn der Kurs stark schwankt. Der Bot zahlt jeden Token gleichmäßig in seine Seite der Range ein („Spot“): Token X in die Bins über dem Preis, Token Y in die darunter. Eine Position umfasst höchstens 69 Bins (bei einem Bin-Schritt von 1 sind das ±0,34 %, bei 20 etwa ±7 %); breitere Ranges kürzt der Bot darauf. Beim Rebalance schließt er das Konto der Position (die Miete kommt zurück) und öffnet ein neues um den Preis. Fehlt ein Bin-Array, kostet es einmalig etwa 0,026 SOL. Positionen findet die Suche der Wallet nicht; füge sie über die Adresse der Position hinzu (auf app.meteora.ag unter der Position).',
+  },
 };
 
 function poolUrl(slot: Pick<SolanaSlot, 'dex' | 'pool'>): string {
+  if (slot.dex === 'meteora') return `https://app.meteora.ag/dlmm/${slot.pool}`;
   return slot.dex === 'orca' ? `https://www.orca.so/pools/${slot.pool}` : `https://raydium.io/clmm/create-position/?pool_id=${slot.pool}`;
 }
 
@@ -391,7 +397,7 @@ export class SolanaPositionsView {
    * "Im Bot anlegen" at a Solana pool of the pool finder: the pools of the pair on its DEX, the one DefiLlama means
    * (same fee, closest TVL) first and marked.
    */
-  pairPoolsDialog(pair: { dex: ClmmDex; mintA: string; mintB: string; label: string; feeRate?: number; tvlUsd?: number }): void {
+  pairPoolsDialog(pair: { dex: SolanaDex; mintA: string; mintB: string; label: string; feeRate?: number; tvlUsd?: number }): void {
     if (!this.hooks.hasWallet()) {
       this.hooks.setupWallet();
       return;
@@ -569,7 +575,7 @@ export class SolanaPositionsView {
         h('p', { class: 'small muted' }, 'Der Bot tauscht den passenden Teil in den anderen Token (über Jupiter, Raydium oder Relay) und legt die Position an.'),
         h('div', { class: 'field' }, h('span', {}, 'Range um den Preis'), chips),
         h('label', { class: 'switch-row' }, auto, h('span', {}, 'Automatisch rebalancen und Erträge einzahlen')),
-        h('p', { class: 'small muted' }, `Kosten: Gebühren und die Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück)${pool.dex === 'raydium' ? '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwa 0,027 SOL (kommt nicht zurück)' : '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwas Miete (kommt nicht zurück)'}.`),
+        h('p', { class: 'small muted' }, pool.dex === 'meteora' ? 'Kosten: Gebühren und die Miete des Positionskontos (etwa 0,02 SOL, kommt beim Auflösen zurück); fehlt im Pool ein Bin-Array für die Range, kostet es einmalig etwa 0,026 SOL (kommt nicht zurück). Eine Meteora-Position umfasst höchstens 69 Bins; eine breitere Range kürzt der Bot darauf.' : `Kosten: Gebühren und die Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück)${pool.dex === 'raydium' ? '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwa 0,027 SOL (kommt nicht zurück)' : '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwas Miete (kommt nicht zurück)'}.`),
         message,
       ],
       'Anlegen',

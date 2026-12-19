@@ -352,15 +352,16 @@ test('Solana in the finder: Orca whirlpools and Raydium concentrated pools, fund
   const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
   const solana = (overrides: Partial<YieldPool>): YieldPool =>
     base({ chain: 'Solana', project: 'orca-dex', symbol: 'SOL-USDC', underlyingTokens: [SOL, USDC], apyReward: 0, ...overrides });
-  const [orca, raydium, spy] = finderPools([
+  const [orca, raydium, spy, meteora] = finderPools([
     solana({ pool: 'orca' }),
     solana({ pool: 'raydium', project: 'raydium-amm', poolMeta: 'Concentrated - 0.05%' }),
     solana({ pool: 'spy', symbol: 'SPYx-USDC', underlyingTokens: [SPYX, USDC] }),
-    // the constant-product AMM of Raydium, Meteora's bins and EVM-style addresses are not for the app
+    solana({ pool: 'meteora', project: 'meteora-dlmm', poolMeta: '0.1% - binStep 10' }),
+    // the constant-product AMM of Raydium and EVM-style addresses are not for the app
     solana({ pool: 'standard', project: 'raydium-amm', poolMeta: 'Standard - 0.25%' }),
-    solana({ pool: 'meteora', project: 'meteora-dlmm' }),
     solana({ pool: 'bad', underlyingTokens: ['0x0000000000000000000000000000000000000001', USDC] }),
   ]);
+  assert.equal(meteora?.solana, 'meteora');
   assert.equal(orca?.solana, 'orca');
   assert.equal(orca?.chain, 'Solana');
   assert.equal(orca?.chainId, undefined);
@@ -372,7 +373,6 @@ test('Solana in the finder: Orca whirlpools and Raydium concentrated pools, fund
   assert.ok(spy?.categories.includes('etf'));
   assert.equal(spy?.kind, 'ETF/Stable');
   assert.equal(finderPools([solana({ pool: 'x', project: 'raydium-amm', poolMeta: 'Standard - 0.25%' })]).length, 0);
-  assert.equal(finderPools([solana({ pool: 'x', project: 'meteora-dlmm' })]).length, 0);
   // "Nur Bot-fähige" keeps them: the app can open a position there
   assert.equal(rankPools([orca!], { group: 'all', botOnly: true }).length, 1);
 });

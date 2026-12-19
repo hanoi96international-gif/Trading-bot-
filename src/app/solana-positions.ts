@@ -12,6 +12,7 @@ import {
   type DlmmPosition,
   METEORA_DLMM_PROGRAM,
   POSITION_BYTES,
+  baseFeeRate,
   binArraysFor,
   binPrice,
   binsForPercent,
@@ -1073,7 +1074,7 @@ export class SolanaPositions {
    * Pools of a pair on one DEX (or both), the one most like `like` first: the same fee tier, then the closest TVL
    * (DefiLlama names Raydium's fee but not Orca's, and no pool address).
    */
-  async poolsForPair(mintA: string, mintB: string, dex?: ClmmDex, like?: { feeRate?: number; tvlUsd?: number }): Promise<SolanaPoolOffer[]> {
+  async poolsForPair(mintA: string, mintB: string, dex?: SolanaDex, like?: { feeRate?: number; tvlUsd?: number }): Promise<SolanaPoolOffer[]> {
     const requester = this.hooks.requester;
     if (!requester) throw new SolanaPositionError('Diese App-Version kann keine Pools abfragen. Bitte die App aktualisieren.');
     const get = async (url: string) => {
@@ -1082,14 +1083,15 @@ export class SolanaPositions {
       return JSON.parse(response.body) as unknown;
     };
     const asks: Promise<SolanaPoolOffer[]>[] = [];
-    if (dex !== 'orca') {
+    if (dex === undefined || dex === 'raydium') {
       asks.push(
         get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mintA}&mint2=${mintB}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=20&page=1`).then(parseRaydiumPools),
       );
     }
-    if (dex !== 'raydium') {
+    if (dex === undefined || dex === 'orca') {
       asks.push(get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools));
     }
+    if (dex === 'meteora') asks.push(this.meteoraOffers(get, mintA, mintB));
     const answers = await Promise.allSettled(asks);
     if (answers.every((answer) => answer.status === 'rejected')) {
       throw new SolanaPositionError(dex ? `${DEX_NAMES[dex]} antwortet gerade nicht.` : 'Weder Raydium noch Orca antworten gerade.');
@@ -1102,6 +1104,50 @@ export class SolanaPositions {
       (like?.feeRate !== undefined && pool.feeRate !== like.feeRate ? 1e6 : 0) +
       (like?.tvlUsd ? Math.abs(Math.log((pool.tvlUsd + 1) / (like.tvlUsd + 1))) : 0);
     return pools.sort((a, b) => (like ? distance(a) - distance(b) : 0) || b.tvlUsd - a.tvlUsd);
+  }
+
+  /**
+   * Meteora's pairs of two tokens. Meteora's own API is gone (dlmm-api.meteora.ag answers 404): Jupiter's quote over
+   * Meteora DLMM alone names the pair it routes through, its account on the chain gives fee, reserves and tokens.
+   */
+  private async meteoraOffers(get: (url: string) => Promise<unknown>, mintA: string, mintB: string): Promise<SolanaPoolOffer[]> {
+    const quote = (await get(
+      `https://lite-api.jup.ag/swap/v1/quote?inputMint=${mintA}&outputMint=${mintB}&amount=1000000&dexes=Meteora+DLMM&onlyDirectRoutes=true&slippageBps=100`,
+    )) as { routePlan?: { swapInfo?: { ammKey?: unknown } }[] };
+    const keys = [...new Set((quote.routePlan ?? []).map((step) => step.swapInfo?.ammKey).filter((key): key is string => typeof key === 'string' && isSolanaAddress(key)))];
+    if (!keys.length) return [];
+    const { rpc, wallet } = this.need();
+    const accounts = await rpc.accounts(keys);
+    const pairs = keys.flatMap((key, i) => (accounts[i]?.owner === METEORA_DLMM_PROGRAM ? [parseDlmmPair(key, accounts[i]!.data)] : []));
+    if (!pairs.length) return [];
+    const mintList = [...new Set(pairs.flatMap((pair) => [pair.mintX, pair.mintY]))];
+    const [reserves, mints, infos] = await Promise.all([
+      rpc.accounts(pairs.flatMap((pair) => [pair.reserveX, pair.reserveY])),
+      this.mintInfos(rpc, mintList),
+      wallet.tokens.info(mintList).catch(() => new Map<string, SolanaTokenInfo>()),
+    ]);
+    return pairs.map((pair, i) => {
+      const amount = (account: RawAccount | undefined) => (account && isTokenProgram(account.owner) ? (parseTokenAccount(account.data)?.amount ?? 0n) : 0n);
+      const usd = (mint: string, raw: bigint) => {
+        const price = infos.get(mint)?.usdPrice;
+        const known = mints.get(mint);
+        return price === undefined || !known ? 0 : Number(formatUnits(raw, known.decimals)) * (known.uiMultiplier ?? 1) * price;
+      };
+      const symbol = (mint: string) => (mint === WSOL_MINT ? 'SOL' : (infos.get(mint)?.symbol ?? mint.slice(0, 4)));
+      return {
+        dex: 'meteora' as const,
+        address: pair.address,
+        mintA: pair.mintX,
+        mintB: pair.mintY,
+        symbolA: symbol(pair.mintX),
+        symbolB: symbol(pair.mintY),
+        // the base fee (the pair adds a part that grows with the volatility)
+        feeRate: Number(baseFeeRate(pair)) / 1000,
+        tvlUsd: usd(pair.mintX, amount(reserves[2 * i])) + usd(pair.mintY, amount(reserves[2 * i + 1])),
+        logoA: infos.get(pair.mintX)?.logoUrl,
+        logoB: infos.get(pair.mintY)?.logoUrl,
+      };
+    });
   }
 
   // ---------------------------------------------------------------- transactions

@@ -51,7 +51,7 @@ import {
   windowApy,
 } from '../pools.ts';
 import type { ClmmDex } from '../solana/clmm.ts';
-import { DEX_NAMES as SOLANA_DEX_NAMES } from './solana-positions.ts';
+import { DEX_NAMES as SOLANA_DEX_NAMES, type SolanaDex } from './solana-positions.ts';
 import { SOLANA_DEXES } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, OperationKind, PositionView } from '../rebalancer.ts';
@@ -344,7 +344,7 @@ export class AppUi {
   private tab: Tab = 'start';
   /** DEX shown in the tab "DEXe" (its browser card and the form to add a position). */
   /** The DEX shown in the tab "DEXe": one of the bot's EVM DEXes or a Solana DEX. */
-  private otherDex: DexId | ClmmDex = 'aero';
+  private otherDex: DexId | SolanaDex = 'aero';
   /** Tab "Swap": swapping on a chain or bridging to another. */
   private swapMode: SwapMode = 'swap';
   /** The swap card of the tab, kept across redraws while the balances stay the same (else the inputs were lost). */
@@ -1049,7 +1049,7 @@ export class AppUi {
       }
       case 'dexe': {
         const shown = this.otherDex;
-        if (shown === 'orca' || shown === 'raydium') {
+        if (shown === 'orca' || shown === 'raydium' || shown === 'meteora') {
           content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, this.solanaView.addSection()];
           break;
         }
@@ -3876,7 +3876,7 @@ export class AppUi {
       );
     }
     // the Solana DEXes (their own bot, src/app/solana-positions.ts)
-    for (const dex of ['orca', 'raydium'] as ClmmDex[]) {
+    for (const dex of ['orca', 'raydium', 'meteora'] as SolanaDex[]) {
       const count = this.solanaView.positions.list.filter((slot) => slot.dex === dex).length;
       const logo = dexLogoUrl(dex);
       grid.appendChild(
@@ -3903,7 +3903,7 @@ export class AppUi {
   }
 
   /** The card of a Solana DEX in the tab "DEXe": its site, what positions there do, its pools and the own ones. */
-  private solanaDexCard(dex: ClmmDex): HTMLElement {
+  private solanaDexCard(dex: SolanaDex): HTMLElement {
     const info = SOLANA_DEXES[dex];
     const name = SOLANA_DEX_NAMES[dex];
     const logo = dexLogoUrl(dex);

@@ -252,9 +252,14 @@ export function binAtPrice(price: number, binStep: number): number {
   return Math.round(Math.log(price) / Math.log(1 + binStep / 10_000));
 }
 
+/** The pair's base fee in billionths (without the part that grows with the volatility). */
+export function baseFeeRate(pair: DlmmPair): bigint {
+  return BigInt(pair.baseFactor) * BigInt(pair.binStep) * 10n * 10n ** BigInt(pair.baseFeePowerFactor);
+}
+
 /** Swap fee of the pair now, in billionths (base fee and the variable part from the volatility). */
 export function feeRate(pair: DlmmPair): bigint {
-  const base = BigInt(pair.baseFactor) * BigInt(pair.binStep) * 10n * 10n ** BigInt(pair.baseFeePowerFactor);
+  const base = baseFeeRate(pair);
   let variable = 0n;
   if (pair.variableFeeControl > 0) {
     const square = (BigInt(pair.volatilityAccumulator) * BigInt(pair.binStep)) ** 2n;

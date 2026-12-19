@@ -368,18 +368,19 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /** The DEXes on Solana the app has positions for. */
-export type SolanaClmmDex = 'orca' | 'raydium';
+export type SolanaClmmDex = 'orca' | 'raydium' | 'meteora';
 
 /**
- * DefiLlama's Solana pools the app can open a position in: Orca's whirlpools ("orca-dex" lists only those) and
+ * DefiLlama's Solana pools the app can open a position in: Orca's whirlpools ("orca-dex" lists only those),
  * Raydium's concentrated pools ("raydium-amm" with poolMeta "Concentrated - 0.05%"; "Standard" and "Legacy" are
- * the constant-product AMMs). Meteora (DLMM, bins) is not for the app yet.
+ * the constant-product AMMs) and Meteora's DLMM pairs ("meteora-dlmm", poolMeta "0.1% - binStep 10").
  */
 export function solanaDex(pool: Pick<YieldPool, 'chain' | 'project'> & { poolMeta?: string | null }): SolanaClmmDex | undefined {
   if (pool.chain !== 'Solana') return undefined;
   const slug = pool.project.toLowerCase();
   if (slug === 'orca-dex') return 'orca';
   if (slug === 'raydium-amm' && /^concentrated\b/i.test(pool.poolMeta ?? '')) return 'raydium';
+  if (slug === 'meteora-dlmm') return 'meteora';
   return undefined;
 }
 
@@ -404,6 +405,7 @@ const DEX_NAMES: Record<string, string> = {
   'quickswap-v3': 'QuickSwap V3',
   'quickswap-dex': 'QuickSwap',
   'orca-dex': 'Orca',
+  'meteora-dlmm': 'Meteora',
   'fluxion-network': 'Fluxion',
   'raydium-amm': 'Raydium',
   'project-x': 'Project X',
