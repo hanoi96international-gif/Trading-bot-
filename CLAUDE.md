@@ -29,7 +29,50 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 früh, released ist 1.35.0; danach Nest CL in Arbeit)
+## Stand und offene Punkte (19.12.2026 früh, released ist 1.36.0)
+
+### 1.36.0 (released 19.12.2026 früh, Branch `claude/ecstatic-clarke-tgemht`, versionCode 63): Nest CL
+
+Auftrag nach 1.35.0: **„Bau achonmal an weiteren Punkten weiter“** → die nächste Farm der Reihe (Nest CL auf HyperEVM),
+eigenes Release. Befunde an der Chain und am Server von Nest: `notes/farming-analyse.md` Abschnitt „Nest CL“.
+
+- **DEX `nest-cl`** (`dexes.ts`: Position-Manager `0xEAF5…6250`, SwapRouter `0xaA26…81e9`, QuoterV2 `0xBea2…DFAd`,
+  NEST `0x07c5…3035`; `onePoolPerPair`, `positionRewards` 'NEST', neues Feld `DexInfo.walletRewards`).
+  `NEST_CL_ADAPTER` = `algebraAdapter` (Algebra 1.x: Mint/Router ohne Deployer) mit `integralPool` (globalState mit 6
+  Feldern) und eigenem Quoter (`NEST_QUOTER_ABI`, Struct ohne Deployer, gibt den Preis danach).
+- **NEST für die ganze Wallet** (`src/nest.ts`): `NestRewards.owed` = `amount` aus
+  `app.usenest.xyz/api/blaze/claim/claim-data?publicAddress=` minus `claimed(user)` am `GaugeRewarder`
+  (`0xfF01…22eA`), Antwort 2 min gemerkt, für die Abholung frisch und nur mit ≥ 5 min Frist; `claimCall` ohne
+  identifier → `claim(uint256,uint256,bytes)`. Rebalancer: Schritt `unstake` ist bei Nest `claimNest` (Rebalance,
+  Compound, Auflösen; „Abholen“ in `stepClaim`), scheitert er, geht der Ablauf ohne weiter; NEST über `swapReward`
+  getauscht (`takeWalletRewards`, vorher `takeFablesRewards`). `notifyNest`/`reportToNest`: Hash nach Mint, Erhöhen,
+  Verringern und Abholen an `/api/listener/api/transaction-notification/` (wie die Seite von Nest), auch der Trader
+  nach „Position anlegen“. `apiGet` aus `EngineOptions.apiRequest` (Android `Http.java`, Web `API_HOSTS`, beide mit
+  `app.usenest.xyz`), Rechner-Bot über `fetch`.
+- **Oberfläche:** Karte „x NEST (ganze Wallet) · Stand hh:mm“, in den Summen einmal; „APR live“ aus `nestPoolApr`
+  (DefiLlama `nest-cl`, „NEST laut DefiLlama (Ø des Pools)“); Text beim Anlegen nennt, ob der Pool seine Gebühren an
+  die Voter gibt (`feesToVoters` jetzt auch für Nest); Reiter DEXe mit Kachel und Karte (Logo eingebaut, Slug
+  `nest-cl`); Browser mit Wallet für app.usenest.xyz; Pool-Finder `BOT_SLUGS`/`DEX_PROJECTS`; Wallet-Preise auch aus
+  Nest-Pools; Rechner-Bot `DEX=nest-cl`.
+- **Tests:** `npm test` 434 (neu `test/nest.test.ts` mit echter Antwort des Servers, Nest im `dex-adapter.test.ts`),
+  `tsc`, **`npm run e2e:nest-fork`** (neu, Port 8561, HyperEVM-Fork über rpc.hypurrscan.io; Unterzeichner des Rewarders
+  im Speicherplatz 0x100 ersetzt, Server nachgespielt): Rebalance mit 1.000 NEST (abgeholt, NEST→WHYPE getauscht,
+  neu angelegt, 6 Meldungen), Karte, Compound mit 500 NEST, Abholen 200 NEST ins Wallet; `FORK_CHAIN=999
+  FORK_DEXES=nest-cl FORK_DEAL=1 npm run fork:anlegen` (300 USDC ±5 %, Rest 0,10 USDC, Meldung „v3-liquidity“);
+  `npm run test:app` ganz grün 176 ✔ („13097 in 1519 Multicall3-Anfragen, 602 einzeln“; 19 DEX-Kacheln, 18
+  Browser-Seiten, Nest-Karte, Screenshot `23e-dexe-nest`), `npm run test:web` 13 ✔, `assembleRelease`/`lintRelease`
+  mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 javac-Warnungen, signiert, Zertifikat geprüft. Nicht am Gerät,
+  nicht mit echtem Geld, nicht mit dem echten Unterzeichner von Nest (nur Lesen am echten Server und `eth_call` des
+  Claims aus einer echten Wallet).
+- **Grenzen** (README „Nest auf HyperEVM“): NEST gelten je Wallet (ein Compound zieht alle NEST der Wallet in eine
+  Position); ohne Antwort des Servers keine Abholung; Gebühren gehen in Pools mit NEST an die Voter.
+- **Fables-Spiegel:** Die Actions-API ging in dieser Session (`gh api …/actions/workflows`). Bis 00:01 UTC hatte der
+  Zeitplan nie ausgelöst (0 Läufe, Workflow seit 23:25 auf main); einmal von Hand gestartet (`workflow_dispatch`):
+  Erfolg, Branch `fables-daten` angelegt (`stream/index.json`: 1509 Wallets). Ob der Zeitplan selbst läuft, in der
+  nächsten Session prüfen (`gh api "repos/hanoi96international-gif/Trading-bot-/actions/workflows/459858030/runs"`).
+
+**Als Nächstes:** die übrigen Farmen der Reihe (unter 1.31.0): KittenSwap (HyperEVM), Hybra, Supernova (APR prüfen),
+Alandale, Hydrex, Alien Base/Arrowfarm; je Farm Prüfung an der Chain, Fork-Test, Pool-Finder, eigenes Release.
 
 ### 1.35.0 (released 19.12.2026 früh, Branch `claude/ecstatic-clarke-tgemht`, versionCode 62)
 
@@ -103,7 +146,7 @@ S3 (Session davor). Nicht am Gerät, nicht mit echtem Geld; die Korrektur der Re
 iPhone (nur Chromium mit nachgespieltem `visualViewport`).
 
 **Nach dem Release offen:**
-1. **Branch `fables-daten` prüfen.** Der Workflow läuft erst von main aus (Zeitplan nur auf dem Standard-Branch):
+1. **Branch `fables-daten` prüfen** (seit 1.36.0 da, siehe dort). Der Workflow läuft erst von main aus (Zeitplan nur auf dem Standard-Branch):
    `git ls-remote origin fables-daten` und
    `https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/fables-daten/stream/index.json`. Die
    Actions-API ist für diese Sessions gesperrt („not permitted through this proxy“): Läufe sieht nur der Nutzer
@@ -116,7 +159,7 @@ iPhone (nur Chromium mit nachgespieltem `visualViewport`).
    Robinhood Chain ≈ 0,106 s je Block, Stream seit 2026-10-20 (erster Root), also ≈ 48 Mio. Blöcke ≈ 480 Abfragen
    `eth_getLogs` zu 100.000 Blöcken für den ersten Lauf, danach eine je Lauf. Die Messung des ganzen Laufs hat der
    Nutzer abgebrochen (dauerte zu lange); nicht weiter verfolgt.
-3. Nest CL (nächste Farm), dann die übrigen der Reihe (unter 1.31.0).
+3. ~~Nest CL~~ (in 1.36.0), dann die übrigen der Reihe (unter 1.31.0).
 
 **Umgebung (neu in dieser Session):** Die Session lief zuerst in der Umgebung „Default“ ohne freigegebene Hosts (die
 früheren Umgebungen „Trading-bot-“ gab es nicht mehr). Neu angelegt: persönliche Umgebung **„Trading-bot-“**
@@ -831,8 +874,12 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** Branch `fables-daten` prüfen (siehe 1.35.0 „Nach dem Release offen“), dann Nest CL
-   und die weiteren Farmen der Reihe (unter 1.31.0).
+AAA. **Als Nächstes (Session):** Zeitplan des Fables-Spiegels prüfen (siehe 1.36.0), dann die weiteren Farmen der
+   Reihe (KittenSwap, Hybra, Supernova, Alandale, Hydrex, Alien Base/Arrowfarm; unter 1.31.0).
+
+AAA000. **Nach 1.36.0 (nur der Nutzer):** Reiter DEXe → Nest; Pool-Finder, Chain „HyperEVM“, Protokoll Nest CL
+   („APR je Range“); eine kleine Nest-Position (z. B. WHYPE/USDC) anlegen, auf der Karte die NEST der Wallet ansehen,
+   Rebalance/Compound beobachten (NEST im Protokoll). Gas in HYPE.
 
 AAA00. **Nach 1.35.0 (nur der Nutzer):** Web-App aktualisieren (Update-Karte bzw. Optionen → „Nach Updates suchen“),
    in ein Feld tippen (z. B. „Erhöhen“), Tastatur schließen: Die Reiter-Leiste muss unten bleiben. Falls nicht: Foto.
@@ -1413,7 +1460,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über

@@ -1,11 +1,11 @@
 {
-  "versionCode": 62,
-  "versionName": "1.35.0-web",
-  "sw": "62-83750c80a3bd",
+  "versionCode": 63,
+  "versionName": "1.36.0-web",
+  "sw": "63-4ae38d4c3708",
   "notes": [
-    "Reiter-Leiste der Web-App: bleibt auf dem iPhone unten (kein Zoom beim Tippen, Leiste weg bei offener Tastatur)",
-    "APR je Range für alle Pools im Pool-Finder (Uniswap, SushiSwap, PancakeSwap, Pharaoh, Ramses, Blackhole, Thena …)",
-    "FABLES immer lesbar, auch in der Web-App (Kopie der Beweise auf GitHub), Fables-Karte mit Stand",
-    "Logos von up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca, Raydium, X Layer, HyperEVM und Solana eingebaut"
+    "Neuer DEX Nest auf HyperEVM: Positionen anlegen, rebalancen, Compound, Erhöhen, Verringern, Abholen",
+    "NEST-Rewards: die App holt sie bei jedem Rebalance und Compound für die ganze Wallet ab und zahlt sie getauscht wieder ein",
+    "Karte zeigt die offenen NEST der Wallet mit Stand, APR live aus dem Pool-Finder",
+    "Pool-Finder mit den Nest-Pools und APR je Range, Browser mit Wallet für app.usenest.xyz"
   ]
 }

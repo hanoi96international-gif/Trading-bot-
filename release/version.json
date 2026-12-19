@@ -1,14 +1,14 @@
 {
-  "versionCode": 62,
-  "versionName": "1.35.0",
-  "apk": "aero-bot-1.35.0.apk",
-  "size": 2748395,
-  "sha256": "9f2ff04b99caa005c1f36ba1f183610fd500f24e4e358fb43c611dedc19a1b00",
+  "versionCode": 63,
+  "versionName": "1.36.0",
+  "apk": "aero-bot-1.36.0.apk",
+  "size": 2752699,
+  "sha256": "c8da0bb24ae54369c46a76be61dd1b878eed3135ebc6338e54ac7010135081d6",
   "minSdk": 26,
   "notes": [
-    "Reiter-Leiste der Web-App: bleibt auf dem iPhone unten (kein Zoom beim Tippen, Leiste weg bei offener Tastatur)",
-    "APR je Range für alle Pools im Pool-Finder (Uniswap, SushiSwap, PancakeSwap, Pharaoh, Ramses, Blackhole, Thena …)",
-    "FABLES immer lesbar, auch in der Web-App (Kopie der Beweise auf GitHub), Fables-Karte mit Stand",
-    "Logos von up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca, Raydium, X Layer, HyperEVM und Solana eingebaut"
+    "Neuer DEX Nest auf HyperEVM: Positionen anlegen, rebalancen, Compound, Erhöhen, Verringern, Abholen",
+    "NEST-Rewards: die App holt sie bei jedem Rebalance und Compound für die ganze Wallet ab und zahlt sie getauscht wieder ein",
+    "Karte zeigt die offenen NEST der Wallet mit Stand, APR live aus dem Pool-Finder",
+    "Pool-Finder mit den Nest-Pools und APR je Range, Browser mit Wallet für app.usenest.xyz"
   ]
 }
