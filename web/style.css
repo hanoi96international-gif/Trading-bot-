@@ -6382,9 +6382,10 @@ button.link {
 .switch input:checked + .slider {
   background: var(--grad-good);
 }
+/* an inset shadow, not a border: the controls keep their size (a border made the web app's document scroll) */
 .segmented {
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .segmented button.active {
   background: linear-gradient(135deg, rgba(79, 139, 255, 0.42) 0%, rgba(143, 107, 255, 0.42) 100%);
@@ -6512,7 +6513,7 @@ button.link {
 .vault-list .pool-stats,
 .etf-list .pool-stats {
   background: rgba(8, 10, 19, 0.55);
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .pool-stat.earn strong {
   color: var(--teal);
@@ -6628,7 +6629,7 @@ button.link {
   background:
     linear-gradient(160deg, rgba(var(--tint-green), 0.07) 0%, rgba(var(--tint-green), 0) 60%),
     var(--card2);
-  border: 1px solid rgba(var(--tint-green), 0.12);
+  box-shadow: inset 0 0 0 1px rgba(var(--tint-green), 0.12);
 }
 .range-track {
   background: linear-gradient(90deg, rgba(46, 224, 195, 0.35), rgba(60, 207, 142, 0.75), rgba(46, 224, 195, 0.35));
