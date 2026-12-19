@@ -1,12 +1,12 @@
 {
-  "versionCode": 73,
-  "versionName": "1.45.0",
-  "apk": "aero-bot-1.45.0.apk",
-  "size": 2796695,
-  "sha256": "ea7ae42917a738d0cc91344de77f6a18140d046d16f7503f7030113a471ce070",
+  "versionCode": 74,
+  "versionName": "1.46.0",
+  "apk": "aero-bot-1.46.0.apk",
+  "size": 2797991,
+  "sha256": "87073b39a208eb89ecffec9350a9b1552fc391c843eeecd661f943702fef9fd8",
   "minSdk": 26,
   "notes": [
-    "Neues Design mit mehr Farben: jeder Bereich und jeder Reiter hat seine Farbe, die Karten sind leicht getönt",
-    "Farbige Schnellknöpfe (Empfangen, Senden, Tauschen, Bridge, Browser), Hauptknöpfe und APR mit Farbverlauf, jeder Bot in der Farbe seines Symbols"
+    "Fables-Positionen werden jetzt über die Logs der Robinhood Chain gefunden, auch in der iPhone-Web-App",
+    "Die Suche merkt sich ihren Stand: danach nur Sekunden; bricht das RPC ab, macht sie beim nächsten Mal weiter"
   ]
 }

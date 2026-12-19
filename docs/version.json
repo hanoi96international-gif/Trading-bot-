@@ -1,9 +1,9 @@
 {
-  "versionCode": 73,
-  "versionName": "1.45.0-web",
-  "sw": "73-4aba0551991f",
+  "versionCode": 74,
+  "versionName": "1.46.0-web",
+  "sw": "74-0b183f37251a",
   "notes": [
-    "Neues Design mit mehr Farben: jeder Bereich und jeder Reiter hat seine Farbe, die Karten sind leicht getönt",
-    "Farbige Schnellknöpfe (Empfangen, Senden, Tauschen, Bridge, Browser), Hauptknöpfe und APR mit Farbverlauf, jeder Bot in der Farbe seines Symbols"
+    "Fables-Positionen werden jetzt über die Logs der Robinhood Chain gefunden, auch in der iPhone-Web-App",
+    "Die Suche merkt sich ihren Stand: danach nur Sekunden; bricht das RPC ab, macht sie beim nächsten Mal weiter"
   ]
 }
