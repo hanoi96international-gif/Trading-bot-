@@ -23,7 +23,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
-| Solana-Positionen auf Orca und Raydium: anzeigen, anlegen, rebalancen, Compound | ja (ab 1.22.0) | nein |
+| Solana-Positionen auf Orca, Raydium und Meteora (DLMM): anzeigen, anlegen, rebalancen, Compound | ja (ab 1.22.0, Meteora ab 1.48.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
 | Bots: Sparplan, Kurs-Orders, Gas-Wächter, Zins-Optimierer, Ernte-Bot (Merkl) | ja (ab 1.15.0) | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
@@ -548,8 +548,8 @@ gerechnet). Mehr unter „CAKE-Farm“ im Abschnitt PancakeSwap V3.
 Pools von **Raydium** (CLMM) aus DefiLlama, beim Test am 17.12.2026 gut 1.300 Pools, darunter die xStocks (QQQx,
 SPYx, GLDx) und Gold (XAUt0, PAXG, VNXAU) in den Gruppen ETFs und Edelmetalle (erkannt an ihrer Solana-Adresse aus
 dem ETF-Katalog). „Im Bot anlegen“ öffnet die Pools des Paars bei Orca bzw. Raydium mit „Anlegen“ (siehe
-„Solana-Positionen“); dafür braucht es die Solana-Wallet. Meteora (DLMM) und Raydiums klassische Pools fehlen: Dort
-kann die App keine Position verwalten.
+„Solana-Positionen“); dafür braucht es die Solana-Wallet. Raydiums klassische Pools fehlen: Dort kann die App keine
+Position verwalten. Ab 1.48.0 stehen auch die Pools von **Meteora** (DLMM) im Finder, mit „Im Bot anlegen“.
 
 **Neu in 1.18.0 (alle Pools mit Gauge, APR je Range):**
 
@@ -1345,7 +1345,7 @@ Quoter (siehe Ramses V3 auf der Robinhood Chain).
 
 Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe
 „Solana“ unter „Wallet“). Positionen auf Orca und Raydium verwaltet ab 1.22.0 ein eigener Bot (siehe
-„Solana-Positionen“); Meteora noch nicht.
+„Solana-Positionen“), ab 1.48.0 auch auf Meteora (DLMM).
 
 ### Range und APR
 
@@ -1512,12 +1512,12 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
 - **ETF auf Solana kaufen:** Im Reiter „Pools“ → „ETF“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
   Solana kaufen“**; er öffnet den Tausch mit dem Token als Ziel.
 
-Positionen auf Orca und Raydium: siehe nächsten Abschnitt (ab 1.22.0). Noch nicht dabei: Meteora, Staking von SOL.
+Positionen auf Orca, Raydium und (ab 1.48.0) Meteora: siehe nächsten Abschnitt. Noch nicht dabei: Staking von SOL.
 Die NFTs der Positionen stehen nicht in der Token-Liste der Karte (ab 1.22.0); sie zeigt „In Positionen“. Gelesen wird über
 solana-rpc.publicnode.com (in der Android-App als Ausweich auch api.mainnet-beta.solana.com, das Anfragen aus dem
 Browser ablehnt); Namen, Preise und Logos kommen von Jupiter. Die Web-App für das iPhone kann dasselbe.
 
-### Solana-Positionen: Orca und Raydium (ab 1.22.0)
+### Solana-Positionen: Orca, Raydium und Meteora (ab 1.22.0, Meteora ab 1.48.0)
 
 Positionen mit konzentrierter Liquidität auf Solana, in den Pools von **Orca** (Whirlpools) und **Raydium** (CLMM).
 Dort liegt ein großer Teil der Liquidität der xStocks: QQQx/USDC bei Raydium mit rund 2,3 Mio. $, GLDx und SPYx bei
@@ -1578,8 +1578,28 @@ Gebühren und Rewards.
   und legt ihn nach (höchstens zweimal). Sperrt Raydium an einem Pool Abziehen oder Einzahlen, wartet der Bot und sagt
   warum.
 
-Noch nicht dabei: Meteora (DLMM, Bins statt Ticks), Tausch der
-Rewards in die Token des Paars.
+**Meteora (DLMM, ab 1.48.0):** Meteora verteilt die Liquidität nicht auf Ticks, sondern auf **Bins** mit festem
+Preisschritt (Bin-Schritt 1 = 0,01 %, 20 = 0,2 %); die Gebühr steigt, wenn der Kurs stark schwankt. Ein Tausch in
+deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
+
+- **Wo:** Kachel und Karte „Meteora“ im Reiter DEXe, Pools im Pool-Finder (Chain Solana, Protokoll Meteora) und beim
+  ETF-Token unter „Pools auf Solana“ (die App findet die Paare über Jupiter, mit Reserven, TVL und Gebühr).
+- **Anlegen und Einzahlen:** wie bei Orca und Raydium. Der Bot zahlt jeden Token gleichmäßig in seine Seite der Range
+  ein („Spot“): den ersten Token in die Bins über dem Preis, den zweiten in die darunter, den Bin am Preis mit beiden.
+  Eine Position umfasst höchstens **69 Bins** (bei Bin-Schritt 1 sind das ±0,34 %, bei 20 etwa ±7 %); eine breitere
+  Range kürzt der Bot darauf. Kosten: die Miete des Positionskontos (etwa 0,02 SOL, kommt beim Auflösen zurück) und,
+  wenn im Pool ein Bin-Array für die Range fehlt, einmalig etwa 0,026 SOL (kommt nicht zurück).
+- **Rebalance:** Der Bot zieht alles ab, holt Gebühren und Rewards, schließt das Konto der Position (die Miete kommt
+  zurück), tauscht ins Verhältnis und öffnet ein neues Konto um den Preis. Die Position bekommt dabei eine neue
+  Adresse; die App führt sie unter der neuen weiter. Compound, Abholen, Erhöhen, Verringern und Auflösen wie oben.
+- **Vorhandene Positionen:** Die Suche der Wallet findet Meteora-Positionen nicht (sie sind kein NFT, und der
+  Solana-Knoten der App beantwortet die Suche nach Konten eines Programms nicht). Hinzufügen über die **Adresse der
+  Position** (auf app.meteora.ag bei der Position) im Reiter DEXe → Meteora oder unter „Solana-Positionen“.
+- **Geprüft vor dem Signieren:** wie oben, zusätzlich darf jede Transaktion das Programm von Meteora aufrufen. Das
+  Abziehen kennt bei Meteora keine Mindestbeträge an der Chain; die App simuliert es vorher und zeigt, was
+  herauskommt.
+
+Noch nicht dabei: Tausch der Rewards in die Token des Paars.
 
 ### Bridge (Reiter „Swap“ → „Bridge“, ab 1.8.0)
 
@@ -2371,6 +2391,23 @@ gespeichert, die Transaktion vor dem Senden in `job.pending`; `checkOwnSimulatio
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Meteora DLMM (ab 1.48.0): `src/solana/meteora-dlmm.ts` (Konten nach IDL 0.13.1, an der Chain geprüft: Paar 904 Bytes,
+Bin-Array 10.136 Bytes mit 70 Bins zu 144 Bytes ab Byte 56, Position 8.120 Bytes plus 112 je Bin über 70; PDAs
+`bin_array`, `bitmap`, `__event_authority`; Preis je Bin, Gebühr `feeRate`, offene Gebühren und Rewards
+`positionHoldings` wie das SDK; Instruktionen `initialize_bin_array`, `initialize_position2`,
+`add_liquidity_by_strategy2` mit SpotImBalanced, `remove_liquidity_by_range2`, `claim_fee2`, `claim_reward2`,
+`close_position2`, `swap2`; optionale Konten als Programm-Id, Bin-Arrays als weitere Konten). `meteora-plan.ts`
+(Abholen, Abziehen mit oder ohne Schließen, Anlegen, Erhöhen; Token-Konten, WSOL, fehlende Bin-Arrays;
+`meteoraSwapForRange`). In `src/app/solana-positions.ts` sind `SolanaDex`, `SolanaPool` und `SolanaPosition` Vereinigungen aus
+CL-Pools und Meteora (`MeteoraPool`, `MeteoraPosition`: Bins als „Ticks“, die Adresse des Kontos als `mint`);
+`meteoraStep` ist der Bot (Rebalance schließt das Konto, `job.newMint` ist das neue). Paare je Token-Paar über
+Jupiters Quote (`dexes=Meteora+DLMM`, `onlyDirectRoutes`), weil die Schnittstelle von Meteora (dlmm-api.meteora.ag)
+nicht mehr antwortet und publicnode `getProgramAccounts` ablehnt. Tests: `test/meteora-dlmm.test.ts` (echte Konten
+`test/fixtures/meteora-sol-usdc.json`), `e2e/solana-meteora-test.ts` (das echte Programm in LiteSVM mit einem
+Schnappschuss von SOL/USDC Bin-Schritt 1 und SPYx/SOL Bin-Schritt 20: Einzahlen, Tausche, Gebühren, Abziehen,
+Schließen, Bin-Array anlegen) und `e2e/solana-meteora-positions-test.ts` (der Bot der App gegen das echte Programm:
+Anlegen, Rebalance mit neuem Konto, Compound, Erhöhen, Verringern, Auflösen, Hinzufügen per Adresse), beide Teil von `npm run e2e:solana`.
 
 Positionen der Wallet finden (ab 1.22.0): `Engine.findAllPositions` sucht auf allen Chains und DEXen; gestakte
 Positionen von Aero und up. über `src/staked-positions.ts` (alle Pools der Factory → `gauge()` → `stakedValues(owner)`,
