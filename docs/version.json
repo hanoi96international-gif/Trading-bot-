@@ -1,9 +1,9 @@
 {
-  "versionCode": 69,
-  "versionName": "1.41.0-web",
-  "sw": "69-84fbe2db1370",
+  "versionCode": 70,
+  "versionName": "1.42.0-web",
+  "sw": "70-74e784d05636",
   "notes": [
-    "Fables: Pools mit nativem ETH (z. B. ETH/USDG, der größte Fables-Pool) im Bot, beim Anlegen, in der Suche und im Pool-Finder; der Bot rechnet mit WETH und wandelt genau die Beträge des Pools um",
-    "Hydrex, Alien Base und Arrowfarm geprüft: eigene Positionen bekommen dort keine Rewards (nur LP-Token von Vaults), deshalb nicht eingebaut"
+    "Uniswap V4 und Fables: Die Freigabe von Permit2 an Router und Position-Manager geht als Signatur in derselben Transaktion mit (bis zu drei Transaktionen weniger je Rebalance); Wallets mit EIP-7702-Delegation bekommen weiter eine Freigabe-Transaktion",
+    "Pools ETH/WETH bei Uniswap V4 bleiben draußen: es gibt nur einen kleinen (64 Tsd. $, 0,15 % APY)"
   ]
 }
