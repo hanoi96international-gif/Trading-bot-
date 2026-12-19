@@ -19,7 +19,16 @@ import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, type Payout, StateStore, type Stats } from '../state.ts';
 import { UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
-import { FABLES_INDEXER_URL, FablesLedger, positionLabel, type FetchJson, parseIndexerRanges } from '../fables.ts';
+import {
+  FABLES_INDEXER_URL,
+  FablesLedger,
+  type FablesLogScan,
+  positionLabel,
+  type FetchJson,
+  parseIndexerRanges,
+  parseLogScan,
+  scanFablesRanges,
+} from '../fables.ts';
 import type { ApiGet } from '../nest.ts';
 import type { HttpResponse } from '../http.ts';
 import type { ApiRequest } from './device.ts';
@@ -222,6 +231,8 @@ const MAX_ENDED = 100;
 const REMOVED_KEY = 'entfernt';
 /** Storage key prefix: the app moved the wallet to a chain's big blocks and moves it back. */
 const BIG_BLOCKS_KEY = 'grosseBloecke';
+/** Where the search for the wallet's Fables ranges in the logs ended, and what it found (per wallet). */
+const FABLES_SCAN_KEY = 'fablesSuche';
 const MAX_REMOVED = 300;
 
 interface RemovedPosition {
@@ -573,6 +584,11 @@ export class Engine {
     this.removed = [];
     this.opts.platform.storage.remove(this.removedKey());
     for (const chainId of this.bigBlockSwitches.keys()) this.opts.platform.storage.remove(this.bigBlocksKey(chainId));
+    this.opts.platform.storage.remove(this.fablesScanKey());
+  }
+
+  private fablesScanKey(): string {
+    return `${FABLES_SCAN_KEY}:${this.address.toLowerCase()}`;
   }
 
   private bigBlocksKey(chainId: string): string {
@@ -1096,28 +1112,22 @@ export class Engine {
   }
 
   /**
-   * Fables keeps positions as shares of a range in its hooks, not as NFTs: fables.fi's indexer lists the ranges of a
-   * wallet (the only call with the wallet's address, and only for a wallet that sent transactions on the chain: a
-   * deposit is one). Every range it names is read on-chain: the hook that knows it and the shares the wallet holds.
+   * Fables keeps positions as shares of a range in its hooks, not as NFTs. The ranges of the wallet come from the
+   * hooks' share transfers in the logs (every app, also the web app; the search goes on from where the last one ended)
+   * and, where the app may ask fables.fi (Android, the bot on a computer), from its indexer too. Every range is read
+   * on-chain: the hook that knows it and the shares the wallet holds. A wallet that never sent a transaction on the
+   * chain cannot have deposited: then nothing is searched.
    */
   private async findFables(chainId: string, provider: JsonRpcApiProvider, symbol: (address: string) => Promise<string>): Promise<FoundPosition[]> {
-    const request = this.opts.apiRequest;
-    if (!request || this.opts.fablesDirect === false || (await provider.getTransactionCount(this.address)) === 0) return [];
-    const candidates: { rangeId: bigint; poolId: string }[] = [];
-    for (let page = 0; page < 5; page++) {
-      const response = await request(
-        {
-          method: 'POST',
-          url: FABLES_INDEXER_URL,
-          body: JSON.stringify({ op: 'ranges', address: this.address.toLowerCase(), off: String(page * 1000) }),
-          headers: { 'content-type': 'application/json' },
-        },
-        30_000,
-      );
-      if (response.status !== 200) throw new Error(`fables.fi antwortet mit HTTP ${response.status}`);
-      const ranges = parseIndexerRanges(JSON.parse(response.body));
-      candidates.push(...ranges);
-      if (ranges.length < 1000) break;
+    if ((await provider.getTransactionCount(this.address)) === 0) return [];
+    const candidates = new Map<string, { rangeId: bigint; hooks?: string[] }>();
+    const [logs, indexer] = await Promise.allSettled([this.fablesFromLogs(chainId), this.fablesFromIndexer()]);
+    if (logs.status === 'rejected' && (indexer.status === 'rejected' || this.opts.fablesDirect === false || !this.opts.apiRequest)) {
+      throw logs.reason;
+    }
+    if (indexer.status === 'fulfilled') for (const { rangeId } of indexer.value) candidates.set(rangeId.toString(), { rangeId });
+    if (logs.status === 'fulfilled') {
+      for (const { id, hook } of logs.value.ranges) candidates.set(id, { rangeId: BigInt(id), hooks: [hook] });
     }
     const ledger = new FablesLedger(provider);
     const contracts = dexContractsOn('fables', chainId, this.opts.contracts);
@@ -1125,12 +1135,12 @@ export class Engine {
       { positionManager: contracts.positionManager, stateView: contracts.stateView!, quoter: contracts.quoter, swapRouter: contracts.swapRouter },
       provider,
     );
-    const open = [...new Map(candidates.map((candidate) => [candidate.rangeId.toString(), candidate])).values()].filter(
+    const open = [...candidates.values()].filter(
       ({ rangeId }) => !this.manages(chainId, rangeId.toString(), 'fables') && !this.removedByHand(chainId, rangeId.toString(), 'fables'),
     );
     const found = await Promise.all(
-      open.map(async ({ rangeId }): Promise<FoundPosition | undefined> => {
-        const range = await ledger.range(rangeId);
+      open.map(async ({ rangeId, hooks }): Promise<FoundPosition | undefined> => {
+        const range = (hooks && (await ledger.range(rangeId, hooks))) || (await ledger.range(rangeId));
         if (!range) return undefined;
         const holding = await ledger.holding(range, this.address);
         if (holding.shares === 0n) return undefined;
@@ -1151,6 +1161,60 @@ export class Engine {
       }),
     );
     return found.filter((position): position is FoundPosition => position !== undefined);
+  }
+
+  /**
+   * The wallet's ranges from the hooks' logs; the search is kept, so the next one only reads the new blocks. The
+   * requests go through a provider of their own: if the RPC limits them, it pauses only the search, not the bots on
+   * the chain (the next search goes on where this one stopped).
+   */
+  private async fablesFromLogs(chainId: string): Promise<FablesLogScan> {
+    const provider = new PostRpcProvider(rpcUrlOf(this.opts.settings, chainId), this.opts.platform.post, BigInt(chainId), {
+      fallbacks: rpcFallbacksOf(this.opts.settings, chainId),
+      batchCalls: false,
+    });
+    const storage = this.opts.platform.storage;
+    const key = this.fablesScanKey();
+    let kept: FablesLogScan | undefined;
+    try {
+      kept = parseLogScan(JSON.parse(storage.get(key) ?? 'null'));
+    } catch {
+      kept = undefined;
+    }
+    const latest = await provider.getBlockNumber();
+    const scan = await scanFablesRanges(
+      async (filter) => provider.getLogs({ address: filter.address, topics: filter.topics, fromBlock: filter.fromBlock, toBlock: filter.toBlock }),
+      this.address,
+      latest,
+      kept,
+      // a search the RPC stopped keeps what it read: the next one goes on from there
+      { keep: (partial) => storage.set(key, JSON.stringify(partial)) },
+    );
+    storage.set(key, JSON.stringify(scan));
+    return scan;
+  }
+
+  /** The wallet's ranges as fables.fi's indexer lists them (only where the app may ask fables.fi). */
+  private async fablesFromIndexer(): Promise<{ rangeId: bigint; poolId: string }[]> {
+    const request = this.opts.apiRequest;
+    if (!request || this.opts.fablesDirect === false) return [];
+    const candidates: { rangeId: bigint; poolId: string }[] = [];
+    for (let page = 0; page < 5; page++) {
+      const response = await request(
+        {
+          method: 'POST',
+          url: FABLES_INDEXER_URL,
+          body: JSON.stringify({ op: 'ranges', address: this.address.toLowerCase(), off: String(page * 1000) }),
+          headers: { 'content-type': 'application/json' },
+        },
+        30_000,
+      );
+      if (response.status !== 200) throw new Error(`fables.fi antwortet mit HTTP ${response.status}`);
+      const ranges = parseIndexerRanges(JSON.parse(response.body));
+      candidates.push(...ranges);
+      if (ranges.length < 1000) break;
+    }
+    return candidates;
   }
 
   /** Fetches JSON over apiRequest; one function for all bots, so they share Fables' proofs file. */

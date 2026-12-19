@@ -8,6 +8,8 @@ import { AbiCoder, Interface, ZeroAddress, getAddress } from 'ethers';
 import { PostRpcProvider } from '../src/app/platform.ts';
 import {
   FABLES_HOOK_ABI,
+  FABLES_HOOK_FIRST_BLOCK,
+  FABLES_HOOKS,
   FABLES_LAUNCH_POOL,
   FABLES_STREAM,
   FABLES_STREAM_ABI,
@@ -18,10 +20,12 @@ import {
   depositCall,
   fablesEpoch,
   parseIndexerRanges,
+  parseLogScan,
   parseStakedApr,
   parseStreamFile,
   positionLabel,
   rangeIdOf,
+  scanFablesRanges,
   shortRangeId,
   stakeCall,
   streamClaimCall,
@@ -331,4 +335,100 @@ test('pool finder: Fables pools are for the bot, those with native ETH as well (
   assert.equal(rangeApr(gauge, 1.5, 1000, false), undefined, 'unstaked fees are not measured');
   assert.equal(botDex({ project: 'fables', chain: 'Base' }), undefined, 'only Robinhood Chain');
   assert.equal(dexPoolUrl({ bot: 'fables', chainId: '4663', address: LAUNCH_POOL_ID }), `https://www.fables.fi/deposit/${LAUNCH_POOL_ID}`);
+});
+
+test('ranges of a wallet from the share transfers: windows of 10 million blocks per hook, a smaller limit the RPC names, a limited request again, the next search from where the last ended', async () => {
+  const owner = getAddress('0x1111111111111111111111111111111111111111');
+  const other = getAddress('0x2222222222222222222222222222222222222222');
+  const topic = FABLES_HOOK_ABI.getEvent('Transfer')!.topicHash;
+  const hook = FABLES_HOOKS[0];
+  const legacy = FABLES_HOOKS[FABLES_HOOKS.length - 1];
+  assert.equal(Object.keys(FABLES_HOOK_FIRST_BLOCK).length, FABLES_HOOKS.length);
+  assert.ok(FABLES_HOOKS.every((address) => FABLES_HOOK_FIRST_BLOCK[address] > 0));
+  // minted shares: (hook, block, owner, range id)
+  const mints: [string, number, string, bigint][] = [
+    [hook, FABLES_HOOK_FIRST_BLOCK[hook] + 5, owner, 7n],
+    [hook, 70_000_000, other, 8n],
+    [legacy, 100_000_000, owner, 2n ** 255n + 9n],
+    [hook, 120_000_000, owner, 7n],
+  ];
+  const asks: { address: string; from: number; to: number }[] = [];
+  let refuseWide = true;
+  let limitOnce = true;
+  const getLogs = async (filter: { address: string; topics: (string | null)[]; fromBlock: number; toBlock: number }) => {
+    asks.push({ address: filter.address, from: filter.fromBlock, to: filter.toBlock });
+    assert.equal(filter.topics[0], topic);
+    assert.equal(filter.topics[1], null);
+    const span = filter.toBlock - filter.fromBlock + 1;
+    if (refuseWide && span > 5_000_000) {
+      // as Robinhood's RPC words it
+      throw Object.assign(new Error('could not coalesce error'), {
+        error: { code: -32602, message: `query spans ${span} blocks (${filter.fromBlock} to ${filter.toBlock}), but only 5000000 are allowed for this request; narrow the block range` },
+      });
+    }
+    if (limitOnce && filter.address === legacy) {
+      limitOnce = false;
+      throw Object.assign(new Error('could not coalesce error'), { error: { code: 429, message: 'Too Many Requests' } });
+    }
+    return mints
+      .filter(([address, block, to]) => address === filter.address && block >= filter.fromBlock && block <= filter.toBlock && zeroPad(to) === filter.topics[2])
+      .map(([, , to, id]) => ({ topics: [topic, zeroPad(ZeroAddress), zeroPad(to), '0x' + id.toString(16).padStart(64, '0')] }));
+  };
+  const zeroPad = (address: string) => '0x' + address.slice(2).toLowerCase().padStart(64, '0');
+  const first = await scanFablesRanges(getLogs, owner, 130_000_000, undefined, { gapMs: 0, retryMs: 0 });
+  assert.deepEqual(
+    first.ranges.map((range) => range.id).sort(),
+    ['7', (2n ** 255n + 9n).toString()].sort(),
+  );
+  assert.equal(first.ranges.find((range) => range.id === '7')!.hook, hook);
+  assert.equal(first.block, 130_000_000);
+  // after the refusal every window is 5 million blocks wide and ends at the latest block
+  const answered = asks.filter((ask, index) => index > 0);
+  assert.ok(answered.every((ask) => ask.to - ask.from + 1 <= 5_000_000));
+  for (const address of FABLES_HOOKS) {
+    const mine = asks.filter((ask) => ask.address === address && ask.to - ask.from + 1 <= 5_000_000);
+    assert.equal(mine[0].from, FABLES_HOOK_FIRST_BLOCK[address]);
+    assert.equal(mine.at(-1)!.to, 130_000_000);
+  }
+  // the kept search survives the storage; the next one asks once per hook for the new blocks only
+  const kept = parseLogScan(JSON.parse(JSON.stringify(first)));
+  assert.deepEqual(kept, first);
+  assert.equal(parseLogScan({ block: 1, ranges: [{ id: 'x', hook }] }), undefined);
+  assert.equal(parseLogScan({ block: 1, ranges: [{ id: '1', hook: other }] }), undefined);
+  refuseWide = false;
+  asks.length = 0;
+  mints.push([FABLES_HOOKS[2], 130_500_000, owner, 11n]);
+  const next = await scanFablesRanges(getLogs, owner, 131_000_000, kept, { gapMs: 0, retryMs: 0 });
+  assert.equal(asks.length, FABLES_HOOKS.length);
+  assert.ok(asks.every((ask) => ask.from === 130_000_001 && ask.to === 131_000_000));
+  assert.deepEqual(next.ranges.map((range) => range.id).sort(), ['11', '7', (2n ** 255n + 9n).toString()].sort());
+  // the RPC stops answering (the app pauses it after HTTP 429): what was read is kept, the next search goes on there
+  let stopAt = FABLES_HOOKS[5];
+  const failing = async (filter: Parameters<typeof getLogs>[0]) => {
+    if (filter.address === stopAt) throw Object.assign(new Error('RPC antwortet mit HTTP 429'), { info: { status: 429 } });
+    return getLogs(filter);
+  };
+  mints.push([FABLES_HOOKS[1], 131_500_000, owner, 12n], [FABLES_HOOKS[7], 131_600_000, owner, 13n]);
+  let saved: ReturnType<typeof parseLogScan>;
+  asks.length = 0;
+  await assert.rejects(
+    scanFablesRanges(failing, owner, 132_000_000, next, { gapMs: 0, retryMs: 0, keep: (scan) => (saved = parseLogScan(JSON.parse(JSON.stringify(scan)))) }),
+    /HTTP 429/,
+  );
+  assert.equal(saved!.block, 131_000_000);
+  assert.deepEqual(saved!.ranges.map((range) => range.id).sort(), ['11', '12', '7', (2n ** 255n + 9n).toString()].sort());
+  assert.equal(saved!.next![FABLES_HOOKS[1]], 132_000_001);
+  assert.equal(saved!.next![FABLES_HOOKS[5]], 131_000_001);
+  assert.equal(saved!.next![FABLES_HOOKS[7]], undefined);
+  stopAt = '';
+  asks.length = 0;
+  const resumed = await scanFablesRanges(failing, owner, 132_100_000, saved, { gapMs: 0, retryMs: 0 });
+  // hooks 0 to 4 only the new blocks, hooks 5 to 12 from where the search stopped
+  for (const [index, address] of FABLES_HOOKS.entries()) {
+    const ask = asks.find((entry) => entry.address === address)!;
+    assert.equal(ask.from, index < 5 ? 132_000_001 : 131_000_001, address);
+  }
+  assert.equal(resumed.block, 132_100_000);
+  assert.equal(resumed.next, undefined);
+  assert.ok(resumed.ranges.some((range) => range.id === '13'));
 });

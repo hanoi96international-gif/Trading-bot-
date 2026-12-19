@@ -4053,7 +4053,7 @@ export class AppUi {
           'wie die eigenen Gebühren an Fee Credits bringen. Die FABLES holt der Bot mit dem Beweis von fables.fi bei jedem Rebalance und Compound ab ' +
           '(eine Abholung gilt für alle Fables-Positionen der Wallet) und zahlt sie getauscht wieder ein. Pools mit ETH (z. B. ETH/USDG) gehen ab 1.41.0: Der Bot rechnet mit WETH, wandelt es für die Einzahlung um und das ausgezahlte ETH gleich zurück. ' +
           (this.isWeb()
-            ? 'In der Web-App erreicht die App fables.fi nicht: Die FABLES liest sie aus einer Kopie der Beweise auf GitHub (alle 15 min neu, jeder Beweis an der Chain geprüft); Positionen sucht sie hier nicht.'
+            ? 'In der Web-App erreicht die App fables.fi nicht: Die FABLES liest sie aus einer Kopie der Beweise auf GitHub (alle 15 min neu, jeder Beweis an der Chain geprüft); Positionen findet sie über die Logs der Chain.'
             : '')
         );
       case 'nest-cl':
@@ -5313,7 +5313,7 @@ export class AppUi {
         dex === 'aero'
           ? 'Für Positionen, die du nicht im Browser der App angelegt hast. Die Nummer steht auf aero.xyz bei der Position. Die Suche findet auch gestakte Positionen.'
           : dex === 'fables'
-            ? 'Fables-Positionen haben keine Nummer auf fables.fi: Die Suche fragt fables.fi nach den Ranges dieser Wallet (nur in der Android-App) und prüft jede an der Chain. Die Nummer einer Range (Zahl oder 0x…) kannst du auch eintragen.'
+            ? 'Fables-Positionen haben keine Nummer auf fables.fi: Die Suche liest die Ranges dieser Wallet aus den Logs der Chain (beim ersten Mal gut eine Minute, danach Sekunden; in der Android-App fragt sie auch fables.fi) und prüft jede an der Chain. Die Nummer einer Range (Zahl oder 0x…) kannst du auch eintragen.'
             : dex === 'uniswap-v4'
             ? `Für V4-Positionen dieser Wallet, die du nicht in der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse). Die Suche reicht nur einige Tage zurück, V4-Positionen lassen sich nicht auflisten.`
             : `Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse).`,

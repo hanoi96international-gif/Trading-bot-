@@ -13,8 +13,9 @@
 // github.com/FablesFi/fables (BUSL-1.1, audited by Sherlock); the hook flags are beforeInitialize and beforeSwap (0x2080),
 // no return-delta, so swaps through the UniversalRouter work as in any V4 pool.
 
-import { AbiCoder, Contract, Interface, getAddress, keccak256, type Provider } from 'ethers';
-import { isNativeCurrency, keyFromResult, poolIdOf, type PoolKey } from './uniswap-v4.ts';
+import { AbiCoder, Contract, Interface, getAddress, keccak256, zeroPadValue, type Provider } from 'ethers';
+import { sleep } from './timers.ts';
+import { isNativeCurrency, keyFromResult, namedLogLimit, poolIdOf, type PoolKey } from './uniswap-v4.ts';
 
 export const FABLES_CHAIN_ID = '4663';
 /** The FABLES token (18 decimals): emissions, minted to the wallet on a claim. */
@@ -627,6 +628,155 @@ export function parseStakedApr(json: unknown): Map<string, number> {
     if (Number.isFinite(apr) && apr >= 0) result.set(id.toLowerCase(), apr);
   }
   return result;
+}
+
+// ------------------------------------------------------------------ finding a wallet's ranges in the logs
+
+/**
+ * The block in which each hook minted its first shares (read on-chain on 19.12.2026): no wallet holds shares of a
+ * hook from before. The search for a wallet's ranges starts there.
+ */
+export const FABLES_HOOK_FIRST_BLOCK: Readonly<Record<string, number>> = Object.fromEntries(
+  (
+    [
+      ['0x5Eb87F69bE00Df39981622Fd60A8De4b7837e080', 54592934],
+      ['0x08E52564Bad99E05a694b4809F397edcA417A080', 54592992],
+      ['0xcA89f079AF00f752bfD3C345358Dc38d4d73e080', 54593032],
+      ['0x594e8e6281eDf2d363a0293a50004Cf868E7a080', 54593074],
+      ['0x66622f77B797D506e5376F7798b67ab288966080', 37277340],
+      ['0xA0E8fBFf13E24Af2b5e61A72800E08a161bDe080', 37277395],
+      ['0x79576FBAD6e83915630BBB5D5658483F05532080', 41265062],
+      ['0x70a9A88402989226847Ec122043CE5e7FF462080', 41265104],
+      ['0x67D86050d22D574Df046F3D90F722045F714e080', 41265151],
+      ['0x06a889870C8f83640D6816319f72e2aA579b6080', 41265183],
+      ['0xB608a78761f179f7C56f15E7D13921B92F00a080', 44872063],
+      ['0xA4570C37590E45f0b06898123D4de16307A32080', 44872109],
+      ['0x8AF95932eC4484fb10C641a4cBcf19a798cB2080', 44872153],
+    ] as const
+  ).map(([hook, block]) => [getAddress(hook), block]),
+);
+/** Robinhood's RPC answers the logs of one address with single topic values for up to 10 million blocks. */
+export const FABLES_LOG_SPAN = 10_000_000;
+/**
+ * Pause between two log requests: with 250 ms the RPC never limited a search of its own, with 150 ms it did; 500 ms
+ * leaves room for the bots on the chain (the first search of a wallet takes a little over a minute).
+ */
+export const FABLES_LOG_GAP_MS = 500;
+/** How often a request the RPC limited in its answer (code 429) is sent again, after `FABLES_LOG_RETRY_MS`. */
+const FABLES_LOG_RETRIES = 4;
+const FABLES_LOG_RETRY_MS = 4000;
+const SHARE_TRANSFER = FABLES_HOOK_ABI.getEvent('Transfer')!.topicHash;
+
+/**
+ * Ranges of a wallet found in the hooks' share transfers. `block`: every hook is searched up to there. `next`: a search
+ * that stopped (the RPC limited it) searched some hooks further; per hook the first block it still has to read.
+ */
+export interface FablesLogScan {
+  block: number;
+  next?: Record<string, number>;
+  ranges: { id: string; hook: string }[];
+}
+
+export interface FablesLogFilter {
+  address: string;
+  topics: (string | null)[];
+  fromBlock: number;
+  toBlock: number;
+}
+export type FablesGetLogs = (filter: FablesLogFilter) => Promise<readonly { topics: readonly string[] }[]>;
+
+/** A search kept in the storage, or undefined if it is not one (then the search starts again). */
+export function parseLogScan(json: unknown): FablesLogScan | undefined {
+  const value = json as { block?: unknown; next?: unknown; ranges?: unknown } | undefined;
+  if (!value || !Number.isSafeInteger(value.block) || !Array.isArray(value.ranges)) return undefined;
+  const ranges: FablesLogScan['ranges'] = [];
+  for (const entry of value.ranges as { id?: unknown; hook?: unknown }[]) {
+    if (typeof entry?.id !== 'string' || !/^\d{1,80}$/.test(entry.id) || typeof entry.hook !== 'string') return undefined;
+    if (!(getAddress(entry.hook) in FABLES_HOOK_FIRST_BLOCK)) return undefined;
+    ranges.push({ id: entry.id, hook: getAddress(entry.hook) });
+  }
+  const scan: FablesLogScan = { block: value.block as number, ranges };
+  if (value.next !== undefined) {
+    if (!value.next || typeof value.next !== 'object') return undefined;
+    const next: Record<string, number> = {};
+    for (const [hook, block] of Object.entries(value.next as Record<string, unknown>)) {
+      if (!(getAddress(hook) in FABLES_HOOK_FIRST_BLOCK) || !Number.isSafeInteger(block)) return undefined;
+      next[getAddress(hook)] = block as number;
+    }
+    scan.next = next;
+  }
+  return scan;
+}
+
+/** The RPC limited the request in its answer (JSON-RPC code 429): worth asking again after a few seconds. */
+function limitedInAnswer(error: unknown): boolean {
+  const inner = error as { error?: { code?: unknown; message?: unknown }; info?: { error?: { code?: unknown; message?: unknown } } };
+  const code = inner?.error?.code ?? inner?.info?.error?.code;
+  const message = String(inner?.error?.message ?? inner?.info?.error?.message ?? '');
+  return code === 429 || /too many requests|rate limit/i.test(message);
+}
+
+/**
+ * The ranges a wallet ever received shares of: a deposit mints them (ERC-6909 `Transfer` from 0 to the owner, topic2 =
+ * owner, topic3 = range id), and so does a transfer from another wallet. One request per hook and 10 million blocks
+ * (a smaller limit the RPC names in its refusal is taken), one after the other with a pause: the first search of a
+ * wallet takes about 135 requests (a little over a minute), a later one starts where the kept search ended (one request per
+ * hook). If the RPC stops answering, `keep` gets what was searched so far before the error is thrown: the next search
+ * goes on from there. The ranges are candidates: the app reads every one on-chain.
+ */
+export async function scanFablesRanges(
+  getLogs: FablesGetLogs,
+  owner: string,
+  latest: number,
+  kept?: FablesLogScan,
+  options: { span?: number; gapMs?: number; retryMs?: number; keep?: (scan: FablesLogScan) => void } = {},
+): Promise<FablesLogScan> {
+  const topics = [SHARE_TRANSFER, null, zeroPadValue(getAddress(owner), 32)];
+  const ranges = new Map((kept?.ranges ?? []).map((range) => [range.id, range]));
+  const block = kept?.block ?? 0;
+  const next: Record<string, number> = {};
+  const gap = options.gapMs ?? FABLES_LOG_GAP_MS;
+  let span = options.span ?? FABLES_LOG_SPAN;
+  let first = true;
+  for (const [hook, start] of Object.entries(FABLES_HOOK_FIRST_BLOCK)) {
+    let from = Math.max(start, kept?.next?.[hook] ?? block + 1);
+    let limited = 0;
+    while (from <= latest) {
+      const to = Math.min(latest, from + span - 1);
+      if (!first) await sleep(gap);
+      first = false;
+      let logs: readonly { topics: readonly string[] }[];
+      try {
+        logs = await getLogs({ address: hook, topics, fromBlock: from, toBlock: to });
+      } catch (error) {
+        const limit = namedLogLimit(error, to - from + 1);
+        if (limit !== undefined) {
+          span = limit;
+          continue;
+        }
+        if (limitedInAnswer(error) && limited < FABLES_LOG_RETRIES) {
+          limited++;
+          await sleep(options.retryMs ?? FABLES_LOG_RETRY_MS);
+          continue;
+        }
+        next[hook] = from;
+        // hooks not reached keep where the kept search had them
+        for (const [other, at] of Object.entries(kept?.next ?? {})) if (!(other in next) && at > block + 1) next[other] = at;
+        options.keep?.({ block, next, ranges: [...ranges.values()] });
+        throw error;
+      }
+      for (const log of logs) {
+        const id = log.topics[3];
+        if (typeof id === 'string') ranges.set(BigInt(id).toString(), { id: BigInt(id).toString(), hook });
+      }
+      from = to + 1;
+    }
+    next[hook] = Math.max(from, latest + 1);
+  }
+  // every hook is searched up to the lowest of them; a node that lags behind the kept search leaves some further on
+  const reached = Object.values(next);
+  const done = Math.min(...reached) - 1;
+  return reached.every((at) => at === done + 1) ? { block: done, ranges: [...ranges.values()] } : { block: done, next, ranges: [...ranges.values()] };
 }
 
 /** Range ids of a wallet as fables.fi's indexer lists them (candidates only: the app reads every one on-chain). */

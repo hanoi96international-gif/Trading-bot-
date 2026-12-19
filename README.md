@@ -1132,15 +1132,18 @@ Pool-Finder) und Tauschen. Die Unterschiede:
 - **Pool-Finder:** Die Fables-Pools kommen von DefiLlama (Projekt „fables“) mit „APR je Range“: gestaked überall
   dieselbe Zahl (DefiLlamas Durchschnitt der Epoch für gestakte Liquidität in der Range). Die echte APR kann darunter
   liegen, auch 0 (Fee Credits). Die Gebühren ungestakter Positionen misst die App dort nicht.
-- **Positionen finden:** Die Suche fragt den Indexer von fables.fi nach den Ranges der Wallet (das ist die einzige
-  Anfrage mit der Adresse der Wallet, und nur, wenn die Wallet auf der Robinhood Chain schon Transaktionen hat) und
-  prüft jede Range an der Chain.
+- **Positionen finden (ab 1.46.0 auch in der Web-App):** Jede Einzahlung prägt Anteile der Range an die Wallet; die
+  Suche liest diese Ereignisse aus den Logs der Robinhood Chain (je Hook in Abschnitten von 10 Mio. Blöcken: beim ersten
+  Mal etwa 130 Anfragen, gut eine Minute; danach merkt sich die App, wie weit sie gesucht hat, und braucht 13
+  Anfragen, wenige Sekunden). Drosselt das RPC die Suche, macht die nächste dort weiter, wo sie stand; der Bot auf der
+  Chain merkt davon nichts (die Suche hat eine eigene Verbindung). Die Android-App fragt zusätzlich den Indexer von fables.fi (die einzige Anfrage mit der
+  Adresse der Wallet). Gesucht wird nur, wenn die Wallet auf der Robinhood Chain schon Transaktionen hat; jede Range
+  wird an der Chain geprüft. Live verglichen (19.12.2026): dieselben Ranges wie der Indexer.
 - **Web-App (iPhone/iPad, ab 1.35.0):** fables.fi und die Beweis-Datei auf S3 erlauben keine Anfragen aus anderen
   Seiten (kein CORS). Ein GitHub-Job kopiert die Beweis-Datei alle 15 min auf den Branch `fables-daten`, aufgeteilt
   nach dem ersten Byte der Adresse; die Web-App liest dort nur ihren Teil (wenige KB) und prüft jeden Beweis gegen die
   Roots des Stream-Vertrags. So zeigt und holt sie die FABLES wie die Android-App. Die Android-App nimmt die Kopie,
-  wenn S3 nicht antwortet. Fables-Positionen sucht die Web-App weiter nicht (der Indexer von fables.fi ist nicht
-  erreichbar): anlegen in der App oder die Nummer der Range eintragen.
+  wenn S3 nicht antwortet. Fables-Positionen findet die Web-App seit 1.46.0 über die Logs der Chain (siehe oben).
 - **Immer lesbar (ab 1.35.0):** Der Bot merkt sich den zuletzt geprüften Beweis der Wallet. Kommt keine Datei der
   neuesten Abrechnung (kein Netz, Kopie verspätet), zeigt die Karte die FABLES einer früheren Abrechnung, die der
   Stream in der letzten Woche gebucht hat, als „mindestens …“ mit ihrer Uhrzeit (abgeholt wird nur mit einem der drei
@@ -2440,9 +2443,13 @@ von `scripts/fables-spiegel.mjs` im Workflow `.github/workflows/fables-spiegel.y
 Commit, mit `-f` ersetzt); die Web-App nur die Kopie (`EngineOptions.fablesDirect` false). Ohne Datei der neuesten
 Roots nimmt `owed` den höchsten Stand einer älteren Datei oder des gemerkten Blatts (`BotState.fablesProof`), wenn der
 Stream dessen Root in der letzten Woche gebucht hat (`posted`: Index aus den Stunden seit der Abrechnung ± 2), als
-`atLeast` ohne Claim. Positionssuche (`Engine.findFables`): Indexer von
-fables.fi (`FABLES_INDEXER_URL`, nur wenn die Wallet auf 4663 schon Transaktionen hat), jede Range an der Chain
-geprüft. Uniswap V4 allgemein: Die dynamische Gebühr eines Hooks meldet StateView als 0; `UniswapV4.quote` liest sie aus
+`atLeast` ohne Claim. Positionssuche (`Engine.findFables`, nur wenn die Wallet auf 4663 schon
+Transaktionen hat): `scanFablesRanges` liest die ERC-6909-`Transfer` der 13 Hooks mit `to` = Wallet (ab
+`FABLES_HOOK_FIRST_BLOCK`, Fenster `FABLES_LOG_SPAN` 10 Mio. Blöcke oder die Grenze, die das RPC nennt, 500 ms Abstand,
+Code 429 bis viermal nach 4 s, eigener `PostRpcProvider`; bricht das RPC ab, speichert `keep` den Stand mit `next` je
+Hook), der Stand je Wallet liegt unter `fablesSuche:<adresse>` (`parseLogScan`; gelöscht mit
+der Wallet); dazu, wo erlaubt, der Indexer von fables.fi (`FABLES_INDEXER_URL`). Jede Range an der Chain geprüft
+(`ledger.range` zuerst am Hook aus dem Log). Uniswap V4 allgemein: Die dynamische Gebühr eines Hooks meldet StateView als 0; `UniswapV4.quote` liest sie aus
 einem dritten, kleinen Kurs (`impliedFeePips`). Pool-Finder: DefiLlama-Projekt `fables`, „APR je Range“ aus
 `fablesGauge` (`GaugeAprs.flatApr`: jede Breite dieselbe APR). Pools mit nativem ETH (ab 1.41.0): `meta.token0` ist WETH
 (`bookToken`), Schritte `wrap`/`unwrap` (TxKind) mit `RebalanceState.wrapNative` (ETH der Operation, noch nicht
