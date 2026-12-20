@@ -296,6 +296,13 @@ export interface BotState {
   failures: number;
   retryAt?: number;
   lastError?: string;
+  /**
+   * Since when the bot got no answer from the network (no connection, the node down, a rate limit): such looks do not
+   * count as failures and never switch it off; it tries again every few minutes (since 1.52.0).
+   */
+  offlineSince?: number;
+  offlineTries?: number;
+  offlineTold?: boolean;
   /** A limit was hit today: told once a day. */
   limitToldDay?: string;
   /** One price a day (dollars) of the token the bot watches, for the mean of 30 days: [time, price]. */

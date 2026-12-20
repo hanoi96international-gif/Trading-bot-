@@ -65,6 +65,8 @@ interface World {
   quoteFactor: number;
   /** Error of the next prepareSwap calls. */
   failWith?: Error;
+  /** The chain gives no answer (a phone without network). */
+  offline?: boolean;
   /** Positions of the engine (status().slots), exits asked for and rebalance holds by slot. */
   slots: unknown[];
   exits: { id: string; to?: string; reason?: string }[];
@@ -149,6 +151,10 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     getBlock: async () => ({ baseFeePerGas: parseUnits('0.01', 'gwei') }),
     // the wallet's nonce: mined, and with the transactions still open
     getTransactionCount: async (_address: string, tag: string) => world.nonce + (tag === 'pending' ? world.openTx : 0),
+    send: async (method: string) => {
+      if (world.offline) throw Object.assign(new Error('RPC base nicht erreichbar'), { code: 'NETWORK_ERROR' });
+      return method === 'eth_blockNumber' ? '0x10' : null;
+    },
   };
   const oracle = {
     gasWethAddress: WETH,
@@ -620,6 +626,33 @@ test('bot runner: five failures in a row switch a bot off and say so', async () 
   // switched on again by the user: the count starts anew
   world.runner.setEnabled('bot-dca-1', true);
   assert.equal(world.runner.state('bot-dca-1').failures, 0);
+});
+
+test('bot runner: looks without an answer of the network never switch a bot off, and it says when it lasts', async () => {
+  const world = makeWorld([dca()]);
+  world.failWith = new Error('Kein Kurs für WETH auf Base.');
+  world.offline = true;
+  for (let attempt = 1; attempt <= 12; attempt++) {
+    await world.runner.checkNow('bot-dca-1');
+    now += 10 * 60_000;
+  }
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(world.runner.find('bot-dca-1')!.enabled, true);
+  assert.equal(state.failures, 0);
+  assert.match(state.note!, /^Keine Verbindung \(seit /);
+  assert.ok(state.retryAt! - now <= 10 * 60_000);
+  assert.equal(world.messages.filter((message) => /keine Verbindung/.test(message)).length, 1);
+  // the network is back: it works again and says so
+  world.offline = false;
+  world.failWith = undefined;
+  await world.runner.checkNow('bot-dca-1');
+  assert.equal(world.runner.state('bot-dca-1').offlineSince, undefined);
+  assert.match(world.messages.at(-1)!, /Verbindung wieder da/);
+  // an error while the chain answers is a failure as before
+  const other = makeWorld([dca()]);
+  other.failWith = new Error('Kein Kurs für WETH auf Base.');
+  await other.runner.checkNow('bot-dca-1');
+  assert.equal(other.runner.state('bot-dca-1').failures, 1);
 });
 
 test('bot runner: a take-profit order arms, fires at the second check and sells its share of the wallet', async () => {

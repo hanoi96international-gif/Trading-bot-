@@ -39,7 +39,47 @@ Hebel) und 1.51.0 (Schwachstellen der Bots) released. Die Arbeit dieses Branches
 in `bots.ts`, `bot-runner.ts`, `portfolio-ui.ts`, `solana-positions.ts`, README, CLAUDE.md gelöst; `act` nimmt die Regel
 von 1.51.0: nur `limited` gegen `limitProblem`). Sie kommt als **1.52.0** (versionCode 80).
 
-**Letzter Auftrag:** „Weiter geht's / Die bots müssen weiter verbessert werden / Die App hat noch zu viele Fehler“.
+**Letzter Auftrag:** „Weiter geht's / Die bots müssen weiter verbessert werden / Die App hat noch zu viele Fehler“
+(ohne Einzelheiten; welche Fehler der Nutzer am Gerät sieht, ist unbekannt: Fotos erbitten), danach **„Alles sichern
+und Übergabe mit offen Punkten aktualisieren“** (dieser Stand). Nichts released.
+
+**Gebaut in dieser Session (nach dem Merge, Commit nach `3833669`):**
+- **Ohne Netz kein Abschalten mehr:** Vorher schaltete sich jeder Bot nach 5 Fehlern in Folge ab (5/15/60/240 min,
+  also nach gut 5 h ohne Netz, z. B. nachts im Flugmodus), auch der Positions-Schutz. Jetzt prüft `runBot` bei einem
+  Fehler `noConnection` (`BotNoAnswer`, `isNoAnswer` aus `src/chain.ts`, sonst `eth_blockNumber` der Chain des Bots mit
+  15 s Frist): ohne Antwort `offline()` statt `failed()`: zählt nicht als Fehler, neuer Versuch nach 2/5/10 min
+  (`OFFLINE_RETRY_MS`), Karte „Keine Verbindung (seit …)“, nach 1 h eine Meldung (`OFFLINE_TELL_MS`), „Verbindung
+  wieder da“ (`online()`). `BotState.offlineSince/offlineTries/offlineTold`. `apiJson` (Hyperliquid, Kerzen) wirft bei
+  HTTP 0/429/5xx `BotNoAnswer`. Test „looks without an answer of the network never switch a bot off …“.
+- **Lange Listen:** Bots, die ein Durchlauf wegen `RUN_BUDGET_MS` nicht mehr erreichte, kommen im nächsten zuerst
+  (`leftOut`).
+- **Gas-Wächter und Ernte-Bot je Chain getrennt:** Ein Fehler auf einer Chain (kein Weg, Knoten weg, Merkl antwortet
+  nicht) hielt vorher alle Chains an und zählte zum Abschalten. Jetzt Notiz je Chain, Fehler nur, wenn keine Chain
+  ging; wurde schon etwas gesendet (`planRuns`), wie bisher. Merkl: HTTP 0/429/5xx und unlesbares JSON sind
+  `BotNoAnswer`.
+- Geprüft: `tsc`, `npm test` 493. **Nicht geprüft:** Unit-Tests für die Trennung je Chain (Gas, Ernte) fehlen noch;
+  `npm run test:app` lief auf dem Stand des Merges (vor diesen Änderungen) im Hintergrund, beim Sichern 65 ✔ bis
+  „Pools auf Solana“, Ende unbekannt (Log nur im Scratchpad).
+
+**Offen, der Reihe nach:**
+1. Unit-Tests: Gas-Wächter mit zwei Chains (eine ohne Weg, die andere kauft nach), Ernte-Bot mit Merkl-Fehler auf
+   einer Chain.
+2. `npm run build:web` und `npm run test:app` auf dem Endstand ganz grün; `npm run test:web`.
+3. Weitere Fehlersuche in den Bots (gelesen: Lauf, Sparplan, Kurs-Order, Positions-Schutz, Gas, Zins-Optimierer,
+   Ernte, Perps-Schritt; noch nicht: `swapRewards`, Lern-Trader `stepTrader`/`traderTrade`, `perpsTrade`/`perpsStops`,
+   `settleInFlight`). Ideen, nicht gebaut: Sparplan mit „Mehr bei Rücksetzern“ lässt den ganzen Kauf aus, wenn das
+   Wallet nur den normalen Betrag hat (könnte dann den normalen kaufen); Stop-Loss/Trailing der Kurs-Order warten auf
+   das Tageslimit (`limited: true`), ein großer Stop kann so Tage brauchen; Wechsel des Zins-Optimierers scheitert
+   dauerhaft am „Höchstbetrag je Aktion“, wenn mehr geparkt ist (Karte sagt es, er wechselt nie).
+4. Fehlersuche in der Oberfläche: Screenshots des App-Tests (`dist/screenshots`) auf Fehler durchsehen; den Nutzer
+   um Fotos der Fehler bitten, die er sieht.
+5. Release **1.52.0** (versionCode 80; `android/app/build.gradle` steht noch auf 79/1.51.0 von main) nach dem Ablauf
+   unten, README „Ab 1.52.0“ um die Punkte dieser Session ergänzen.
+6. Weiter offen aus den Abschnitten unten: graue Token-Logos (Foto), Zeitplan des Fables-Spiegels, Prüfung am Gerät,
+   Fristen (Relay-Schlüssel vor dem 23.2.2027, Play Protect).
+
+**Umgebung:** Keystore dieser Session im Scratchpad (`keys/`), in einer neuen Session weg (für ein Release wieder vom
+Nutzer). `/opt/conan-tools` war da.
 
 ### Übergabe (20.12.2026, fünfter Stand)
 
