@@ -355,6 +355,7 @@ export const PHARAOH_VOTER_ABI = ['function gaugeForPool(address pool) view retu
 export const PHARAOH_GAUGE_ABI = [
   'function earned(address token, uint256 tokenId) view returns (uint256)',
   'function getRewardTokens() view returns (address[])',
+  'function rewardRate(address token) view returns (uint256)',
 ] as const;
 
 export const PHARAOH_ROUTER_ABI = [

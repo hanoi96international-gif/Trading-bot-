@@ -115,7 +115,7 @@ test('pools the bot can manage: the new Aero, Uniswap V3/V4 and PancakeSwap V3 o
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Polygon' }), 'uniswap-v3');
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Celo' }), undefined, 'Chain nicht in der App');
   assert.equal(botDex({ project: 'uniswap-v3', chain: 'Robinhood Chain' }), 'uniswap-v3', 'Uniswap V3 auf Robinhood Chain');
-  assert.equal(botDex({ project: 'pancakeswap-amm-v3', chain: 'Robinhood Chain' }), undefined, 'kein PancakeSwap dort');
+  assert.equal(botDex({ project: 'pancakeswap-amm-v3', chain: 'Robinhood Chain' }), 'pancake-v3', 'PancakeSwap dort ab 1.54.0 (eigener Quoter)');
   assert.equal(botDex({ project: 'uniswap-v4', chain: 'Base', poolMeta: '0.05%' }), 'uniswap-v4');
   assert.equal(botDex({ project: 'uniswap-v4', chain: 'Unichain', poolMeta: '0.30%' }), 'uniswap-v4');
   assert.equal(botDex({ project: 'uniswap-v4', chain: 'Ethereum', poolMeta: 'Dynamic fee (hook)' }), undefined, 'Pool mit Hook');

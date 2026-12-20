@@ -4428,7 +4428,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     const carryCard = card(carryBot.id);
     await until('Karte: Funding der Coins', async () => (await carryCard.locator('table.carry-yields tr.chosen').count()) === 1, 30);
     const carryText = (await carryCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
-    assert.match(await carryCard.locator('table.carry-yields tr.chosen').innerText(), /ETH ✓\s+36,09 % im Jahr\s+24,06 %/);
+    assert.match((await carryCard.locator('table.carry-yields tr.chosen').innerText()).replace(/[\u00a0\u202f]/g, ' '), /ETH ✓\s+36,09 % im Jahr\s+24,06 %/);
     for (const part of ['UETH im Spot-Konto', 'ETH short', 'Funding bisher', 'Wechsel erst ab 4 Punkten']) assert.ok(carryText.includes(part), `${part}: ${carryText}`);
     assert.equal(core.actions.filter((entry) => entry.type === 'order').length, ordersBeforeCarry, 'im Testmodus nichts an die Börse');
     await scrollTo(carryCard.locator('.carry-box'));

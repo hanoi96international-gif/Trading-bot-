@@ -417,7 +417,10 @@ export const DEXES: Record<DexId, DexInfo> = {
     gauges: true,
     farming: 'CAKE',
     masterChef: true,
-    chains: { '8453': pancake('8453'), '1': pancake('1'), '42161': pancake('42161'), '56': pancake('56') },
+    // Robinhood Chain (checked on-chain 20.12.2026: the same factory, deployer, position manager and SwapRouter, 920
+    // positions, WETH/USDG pools with liquidity): no QuoterV2 there, the app's own quoter answers PancakeSwap's
+    // callback; no MasterChef (no CAKE farms)
+    chains: { '8453': pancake('8453'), '1': pancake('1'), '42161': pancake('42161'), '56': pancake('56'), '4663': { ...PANCAKE_V3, quoter: SWAP_QUOTER_ADDRESS } },
   },
   // Fluxion (fluxion.network, Mantle): a copy of Uniswap V3 with the first SwapRouter (deadline in the parameters,
   // no factoryV2) like SushiSwap V3, fee tiers 0.05/0.3/1 %. Addresses from its docs

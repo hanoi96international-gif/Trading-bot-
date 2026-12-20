@@ -360,6 +360,11 @@ export interface BotInFlight {
   limited: boolean;
   /** The wallet's nonce on the chain before the action (its transactions get this one and the next). */
   nonce: number;
+  /**
+   * A buy of the portfolio trader: the coin's balance before it. A buy that went out unconfirmed is taken into the book
+   * from what came in since (else the bot would buy the coin a second time).
+   */
+  buy?: { coin: string; token: string; symbol: string; decimals: number; before: string; usd: number; price?: number; stable: string };
 }
 
 export interface BotState {

@@ -969,8 +969,8 @@ export class Rebalancer {
     const apr = this.view?.apr;
     if (apr && (apr.current.aero !== undefined || apr.current.fees !== undefined)) {
       this.out.log(
-        `APR jetzt: ${apr.rewardSymbol}-Rewards (${this.farms ? 'in der Farm' : 'gestaked'}) ${formatApr(apr.current.aero)}, ` +
-          `Handelsgebühren${this.farms ? '' : ' (ungestaked)'} ${formatApr(apr.current.fees)}`,
+        `APR jetzt: ${apr.rewardSymbol}-Rewards (${this.farms ? 'in der Farm' : this.dex.positionRewards ? 'an der Position' : 'gestaked'}) ${formatApr(apr.current.aero)}, ` +
+          `Handelsgebühren${this.farms || this.dex.positionRewards ? '' : ' (ungestaked)'} ${formatApr(apr.current.fees)}`,
       );
     }
     if (this.state.rebalance) {
@@ -5089,7 +5089,7 @@ export class Rebalancer {
     const rewardAddress = this.rewardTokenAddress();
     const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
     const [rates, usd0, usd1, rewardUsd] = await Promise.all([
-      this.farming ? this.farmRates(position) : this.poolRates(position),
+      this.farming ? this.farmRates(position) : this.dex.positionRewards ? this.positionRewardRates(position) : this.poolRates(position),
       oracle.usd(meta.token0.address),
       oracle.usd(meta.token1.address),
       reward ? oracle.usd(reward.address).catch(() => undefined) : Promise.resolve(undefined),
@@ -5140,9 +5140,16 @@ export class Rebalancer {
         );
       }
       if (this.dex.positionRewards) {
+        const symbol = this.dex.positionRewards.symbol;
         notes.push(
-          `Dazu kommen ${this.dex.positionRewards.symbol}-Rewards des Gauges (oft der größte Teil des Ertrags), hier nicht im APR; ` +
-            'ihren APR zeigt der Pool-Finder (DefiLlama). Der Bot holt sie bei jedem Rebalance und Compound ab.',
+          rates.emissionsPerSecond === undefined
+            ? `Dazu kommen ${symbol}-Rewards des Gauges (oft der größte Teil des Ertrags); ihre Rate ließ sich gerade nicht lesen, hier nicht im APR. Der Bot holt sie bei jedem Rebalance und Compound ab.`
+            : rates.emissionsPerSecond === 0
+              ? `Das Gauge des Pools zahlt diese Woche keine ${symbol}.`
+              : rewardUsd === undefined
+                ? `${symbol}-APR: kein Dollarpreis für ${symbol} auf dieser Chain.`
+                : `${symbol}-Rewards des Gauges (Rate dieser Woche, von der Chain gelesen) bekommt jede Position in der Range, auch ohne Staken, ` +
+                  'geteilt mit der Liquidität am Preis; sie stehen im APR mit den Gebühren. Der Bot holt sie bei jedem Rebalance und Compound ab.',
         );
       }
       if (this.nestWallet) {
@@ -5189,12 +5196,14 @@ export class Rebalancer {
     const ownValue = liquidity * liquidityUnitValue(sqrtP, position.tickLower, position.tickUpper, prices);
     // the pool's liquidity at the current tick without this position (a new range replaces it)
     const otherActive = rates.liquidity - (inRange ? liquidity : 0);
-    const otherStaked = rates.stakedLiquidity - (inRange && position.staked ? liquidity : 0);
+    // Pharaoh, Ramses: the gauge pays every position in range, so the rewards are shared like the fees
+    const otherStaked = this.dex.positionRewards ? otherActive : rates.stakedLiquidity - (inRange && position.staked ? liquidity : 0);
     const current = aprOf(liquidity, ownValue, inRange, otherActive, otherStaked, rates, prices);
     const earning = liquidity === 0 || !inRange ? 'nichts' : position.staked ? 'aero' : 'gebuehren';
     // a farmed position keeps its swap fees besides the rewards (a position staked in Aero's gauge gives them up)
     const stakedApr = this.farms && current.aero !== undefined ? current.aero + (current.fees ?? 0) : current.aero;
-    const earnedApr = earning === 'aero' ? stakedApr : earning === 'gebuehren' ? current.fees : 0;
+    const feesApr = this.dex.positionRewards && current.fees !== undefined ? current.fees + (current.aero ?? 0) : current.fees;
+    const earnedApr = earning === 'aero' ? stakedApr : earning === 'gebuehren' ? feesApr : 0;
     view.current = {
       ...current,
       earning,
@@ -5260,6 +5269,28 @@ export class Rebalancer {
       farmEmpty: rates.empty || rates.rewardPerSecond === 0n || undefined,
       bonus,
     };
+  }
+
+  /**
+   * Pharaoh, Ramses: the measured fees, and what the pool's gauge pays this week (rewardRate of the reward token) in the
+   * terms of Aero's gauge, to all the liquidity at the price (every position in range earns, staked or not). A failed
+   * read leaves the rewards out of the APR (the note says so).
+   */
+  private async positionRewardRates(position: PositionData): Promise<PoolRates> {
+    const rewards = this.dex.positionRewards!;
+    const token = this.rewardTokenAddress();
+    const [measured, rate] = await Promise.all([
+      this.poolRates(position),
+      (async () => {
+        if (!token) return undefined;
+        const gauge = await this.rewardGaugeOf(position.pool);
+        return gauge === ZeroAddress ? 0n : rewards.rewardRate(gauge, getAddress(token), this.chain.provider);
+      })().catch((error: unknown) => {
+        if (isNoAnswer(error)) throw error;
+        return undefined;
+      }),
+    ]);
+    return rate === undefined ? measured : { ...measured, emissionsPerSecond: Number(rate), stakedLiquidity: measured.liquidity };
   }
 
   /** Emission and fee rates of the position's pool: Aero's tapes, or measured fee growth at Uniswap. */

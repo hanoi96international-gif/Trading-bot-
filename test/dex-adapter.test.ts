@@ -99,9 +99,15 @@ test('Uniswap V3: mint by fee tier without start price, swap inside a multicall 
   assert.equal(UNISWAP_V3_ADAPTER.gauges, false);
 });
 
-test('PancakeSwap V3: same contracts on Base, Ethereum, Arbitrum and BNB Chain, swap with the deadline in its parameters', async () => {
+test('PancakeSwap V3: same contracts on Base, Ethereum, Arbitrum, BNB Chain and Robinhood Chain, swap with the deadline in its parameters', async () => {
   assert.equal(dexAdapter('pancake-v3'), PANCAKE_V3_ADAPTER);
-  assert.deepEqual(dexChainIds('pancake-v3').sort(), ['1', '42161', '56', '8453']);
+  assert.deepEqual(dexChainIds('pancake-v3').sort(), ['1', '42161', '4663', '56', '8453']);
+  // Robinhood Chain: the same contracts without a QuoterV2 (the app's own quoter) and without a MasterChef
+  assert.deepEqual(dexContracts('pancake-v3', '4663'), {
+    positionManager: '0x46A15B0b27311cedF172AB29E4f4766fbE7F4364',
+    swapRouter: '0x1b81D678ffb9C0263b24A97847620C99d213eB14',
+    quoter: SWAP_QUOTER_ADDRESS,
+  });
   // the MasterChef V3 and CAKE of each chain (checked on-chain 18.12.2026)
   const chefs: Record<string, [string, string]> = {
     '56': ['0x556B9306565093C855AEA9AE92A594704c2Cd59e', '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82'],

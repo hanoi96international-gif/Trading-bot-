@@ -319,10 +319,10 @@ function ok(message: string): void {
   await mintPosition(lp, lower, upper, amounts('2000', '6000000'));
 }
 
-// ================================================================== the app's own quoter (Ramses V3) against QuoterV2
-if (!PANCAKE_DEX) {
+// ================================================================== the app's own quoter (Ramses V3, PancakeSwap on Robinhood Chain) against QuoterV2
+{
   // the code of src/swap-quoter.ts placed in eth_call (a state override) quotes like the DEX's QuoterV2: same
-  // amount out and price after, in both directions (PancakeSwap's pools call another callback)
+  // amount out and price after, in both directions (PancakeSwap's pools call pancakeV3SwapCallback, answered too)
   const quoterV2 = new Contract(quoterAddress, ['function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96)) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)'], provider);
   for (const [tokenIn, tokenOut, amount] of [
     [wethAddress, await usdcToken.getAddress(), weth('3')],
@@ -333,7 +333,7 @@ if (!PANCAKE_DEX) {
     assert.equal(own.amountOut, expected.amountOut as bigint, 'Betrag wie QuoterV2');
     assert.equal(own.sqrtPriceX96After, expected.sqrtPriceX96After as bigint, 'Preis danach wie QuoterV2');
   }
-  ok(`Eigener Quoter (State-Override, für Ramses V3) rechnet wie der QuoterV2 von ${DEX_NAME}: Betrag und Preis danach, beide Richtungen`);
+  ok(`Eigener Quoter (State-Override, für Ramses V3 und PancakeSwap auf der Robinhood Chain) rechnet wie der QuoterV2 von ${DEX_NAME}: Betrag und Preis danach, beide Richtungen`);
 }
 
 // ================================================================== U1: rebalance with the real start command

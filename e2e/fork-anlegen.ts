@@ -41,7 +41,7 @@ interface ForkChain {
    * block with the newest state, so positions minted on the chain meanwhile get the fork's next ids and may be farmed
    * there already; the fork's counter moves far ahead.
    */
-  targets: { dex: DexId; keys: number[]; other?: string; nextIdSlot?: number }[];
+  targets: { dex: DexId; keys: number[]; other?: string; nextIdSlot?: number; amount?: string }[];
   /**
    * Swaps from the stablecoin the app must make on this chain (best way, then sent): `dex` is the DEX the best way
    * must take, if given (Robinhood Chain: Uniswap V4, whose newer UniversalRouter decodes swaps differently).
@@ -139,6 +139,9 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'ramses-v3', keys: [1], other: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c' },
       // Alandale: built like Nest (one pool per pair, LUTE for the wallet), WETH/USDG; no quoter on the chain either
       { dex: 'alandale', keys: [0] },
+      // PancakeSwap V3: no QuoterV2 on the chain (the app's own, pancakeV3SwapCallback); WETH/USDG 0.05 %, a thin pool
+      // (December 2026): 10 USDG
+      { dex: 'pancake-v3', keys: [500, 100], amount: '10' },
     ],
     // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
     swaps: [{ token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' }],
@@ -313,7 +316,7 @@ for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
 const targets = (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
 /** Pools the app put a position into (for FORK_REBALANCE). */
 const created: PoolInfo[] = [];
-for (const { dex, keys, other, nextIdSlot } of targets) {
+for (const { dex, keys, other, nextIdSlot, amount: put = '300' } of targets) {
   if (nextIdSlot !== undefined) {
     const manager = dexContracts(dex, CHAIN_ID)!.positionManager;
     const slot = `0x${nextIdSlot.toString(16)}`;
@@ -335,8 +338,8 @@ for (const { dex, keys, other, nextIdSlot } of targets) {
       const stableIs0 = getAddress(found.token0.address) === getAddress(STABLE);
       plan = await trader.planCreate({
         info: found,
-        amount0: stableIs0 ? '300' : '',
-        amount1: stableIs0 ? '' : '300',
+        amount0: stableIs0 ? put : '',
+        amount1: stableIs0 ? '' : put,
         rangePercent: 5,
         stake: dex === 'aero' || dex === 'hybra' || farmingDex(dex) || masterChefDex(dex),
       });
@@ -355,7 +358,7 @@ for (const { dex, keys, other, nextIdSlot } of targets) {
   const stableBefore = (await erc20(STABLE).balanceOf(me)) as bigint;
   const result = await trader.create(plan, log);
   const used = stableBefore - ((await erc20(STABLE).balanceOf(me)) as bigint);
-  assert.ok(used > stableUnits('299') && used <= stableUnits('300'), `${dex}: ${chain.stableSymbol} eingesetzt ${used}`);
+  assert.ok(used > (stableUnits(put) * 997n) / 1000n && used <= stableUnits(put), `${dex}: ${chain.stableSymbol} eingesetzt ${used}`);
   const npm = new Contract(
     info.dex === 'aero' ? DEFAULT_CONTRACTS.positionManager : dexContracts(info.dex, CHAIN_ID)!.positionManager,
     ['function ownerOf(uint256) view returns (address)', 'function tokenFarmedIn(uint256) view returns (address)'],
@@ -396,7 +399,7 @@ for (const { dex, keys, other, nextIdSlot } of targets) {
   assert.ok(restValue < 9, `${dex}: Rest ${restValue.toFixed(2)} ${chain.stableSymbol} (über 3 %)`);
   created.push(info);
   results.push(
-    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit 300 ${chain.stableSymbol}, ±5 %${result.staked ? (info.farm || masterChefDex(dex) ? ', in der Farm' : ', gestaked') : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
+    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit ${put} ${chain.stableSymbol}, ±5 %${result.staked ? (info.farm || masterChefDex(dex) ? ', in der Farm' : ', gestaked') : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
   );
 }
 

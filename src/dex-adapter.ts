@@ -172,6 +172,8 @@ export interface PositionRewards {
   tokens(gauge: string, provider: Provider): Promise<string[]>;
   /** Open rewards of a position in one token. */
   earned(gauge: string, token: string, tokenId: bigint, provider: Provider): Promise<bigint>;
+  /** What the gauge pays in a token per second this week, to all liquidity in range (raw units). */
+  rewardRate(gauge: string, token: string, provider: Provider): Promise<bigint>;
   /** Calldata at the position manager that pays the rewards of a position in these tokens to its owner. */
   claimData(tokenId: bigint, tokens: string[]): string;
 }
@@ -387,15 +389,22 @@ function pancakeSwapParams(input: SwapInput) {
   return { ...uniSwapParams(input), deadline: input.deadline };
 }
 
+const PANCAKE_V3_BASE = feeKeyedAdapter('pancake-v3', 'PancakeSwap V3', PANCAKE_FEE_TIERS, {
+  abi: PANCAKE_ROUTER_ABI,
+  data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
+  staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
+});
+
 export const PANCAKE_V3_ADAPTER: DexAdapter = {
-  ...feeKeyedAdapter('pancake-v3', 'PancakeSwap V3', PANCAKE_FEE_TIERS, {
-    abi: PANCAKE_ROUTER_ABI,
-    data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
-    staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
-  }),
+  ...PANCAKE_V3_BASE,
   masterChef: true,
   // the "gauge" of a pool is the MasterChef while its farm pays CAKE
   gaugeOf: chefGaugeOf,
+  // Robinhood Chain has no QuoterV2 of PancakeSwap: the app's own quoter (pancakeV3SwapCallback) inside eth_call
+  quote: async (quoter, input, from) =>
+    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
+      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+      : PANCAKE_V3_BASE.quote(quoter, input, from),
 };
 
 /** SushiSwap V3: Uniswap V3's fee tiers, the first SwapRouter (deadline in the parameters, like PancakeSwap's). */
@@ -594,6 +603,7 @@ export const PHARAOH_V3_ADAPTER: DexAdapter = {
       ((await new Contract(gauge, PHARAOH_GAUGE_ABI, provider).getRewardTokens()) as string[]).map((token) => getAddress(token)),
     earned: async (gauge, token, tokenId, provider) =>
       (await new Contract(gauge, PHARAOH_GAUGE_ABI, provider).earned(token, tokenId)) as bigint,
+    rewardRate: async (gauge, token, provider) => (await new Contract(gauge, PHARAOH_GAUGE_ABI, provider).rewardRate(token)) as bigint,
     claimData: (tokenId, tokens) => pharaohNpm.encodeFunctionData('getReward', [tokenId, tokens]),
   },
   mintData: (input) => pharaohNpm.encodeFunctionData('mint', [pharaohMintParams(input)]),

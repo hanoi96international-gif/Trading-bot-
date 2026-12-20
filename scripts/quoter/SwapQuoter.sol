@@ -6,7 +6,8 @@ pragma solidity 0.7.6;
 /// calls back; the callback reverts with what would come out and the pool's price after the swap, so nothing changes.
 /// HyperSwap's pools call `hyperswapV3SwapCallback` instead of `uniswapV3SwapCallback`; both answer the same. Pools of
 /// Algebra (KittenSwap on HyperEVM) have the same swap function, call `algebraSwapCallback` and keep their price in
-/// `globalState()` instead of `slot0()` (first word in both). The app places this code at an empty address only inside
+/// `globalState()` instead of `slot0()` (first word in both). PancakeSwap V3's pools (Robinhood Chain, no QuoterV2
+/// there) call `pancakeV3SwapCallback`. The app places this code at an empty address only inside
 /// eth_call (a state override): it is never deployed.
 contract SwapQuoter {
     uint160 internal constant MIN_SQRT_RATIO = 4295128739;
@@ -39,6 +40,10 @@ contract SwapQuoter {
     }
 
     function hyperswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external view {
+        answer(amount0Delta, amount1Delta, 'slot0()');
+    }
+
+    function pancakeV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata) external view {
         answer(amount0Delta, amount1Delta, 'slot0()');
     }
 

@@ -5082,7 +5082,8 @@ export class AppUi {
     const notes = (apr?.notes ?? []).map((note) => h('p', { class: 'small muted' }, note));
     const gauges = dexInfo(slotDex(slot.settings)).gauges;
     if (!gauges || apr?.feesOnly) {
-      return h('div', { class: 'position-section' }, h('span', { class: 'label' }, 'Erträge: Handelsgebühren'), foot, ...notes);
+      const extra = dexInfo(slotDex(slot.settings)).positionRewards;
+      return h('div', { class: 'position-section' }, h('span', { class: 'label' }, extra ? `Erträge: Handelsgebühren und ${view.rewardSymbol ?? extra}` : 'Erträge: Handelsgebühren'), foot, ...notes);
     }
     const farming = view.farming === true;
     const reward = view.rewardSymbol ?? dexInfo(slotDex(slot.settings)).farming ?? dexInfo(slotDex(slot.settings)).gaugeReward ?? 'AERO';
@@ -6363,7 +6364,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          `Schätzung für ${money(apr.referenceUsd)} Einsatz mit der Liquidität und den Kursen von jetzt, solange der Preis in der Range bleibt. ${dexInfo(slotDex(slot.settings)).farming ? `${apr.rewardSymbol}-Rewards gibt es nur in der Farm; Gebühren bekommt die Position (in oder außerhalb der Farm) nur, wo der Pool sie nicht den Votern gibt.` : `${apr.rewardSymbol}-Rewards gibt es nur gestaked, Gebühren nur ungestaked.`} Je enger die Range, desto höher die APR, aber desto öfter wird rebalanced.`,
+          `Schätzung für ${money(apr.referenceUsd)} Einsatz mit der Liquidität und den Kursen von jetzt, solange der Preis in der Range bleibt. ${dexInfo(slotDex(slot.settings)).farming ? `${apr.rewardSymbol}-Rewards gibt es nur in der Farm; Gebühren bekommt die Position (in oder außerhalb der Farm) nur, wo der Pool sie nicht den Votern gibt.` : dexInfo(slotDex(slot.settings)).positionRewards ? `${apr.rewardSymbol}-Rewards und Gebühren bekommt jede Position in der Range, ohne Staken.` : `${apr.rewardSymbol}-Rewards gibt es nur gestaked, Gebühren nur ungestaked.`} Je enger die Range, desto höher die APR, aber desto öfter wird rebalanced.`,
         ),
       );
       for (const note of apr.notes) table.appendChild(h('p', { class: 'small muted' }, note));
@@ -7331,7 +7332,10 @@ function stakedApr(current: NonNullable<NonNullable<PositionView['apr']>['curren
 
 /** The APR a position earns now: staked (in the gauge or farm) or the fees; 0 out of its range. */
 function earningApr(current: NonNullable<NonNullable<PositionView['apr']>['current']>, dex: DexId): number | undefined {
-  return current.earning === 'aero' ? stakedApr(current, dex) : current.earning === 'gebuehren' ? current.fees : 0;
+  if (current.earning === 'aero') return stakedApr(current, dex);
+  if (current.earning !== 'gebuehren') return 0;
+  // Pharaoh, Ramses: the gauge's rewards come to every position in range, besides its fees
+  return dexInfo(dex).positionRewards && current.fees !== undefined ? current.fees + (current.aero ?? 0) : current.fees;
 }
 
 function valueOf(view: PositionView): { total: number; unit: string } {

@@ -228,6 +228,43 @@ assert.ok(!output.includes('Quoter nicht verfügbar'), 'Quotes mit dem QuoterV2 
 const after = [await wavax.balanceOf(bot.address), await usdc.balanceOf(bot.address)] as bigint[];
 assert.equal(after[0]! - before[0]!, BigInt(state.leftover0), 'Rest WAVAX = Wallet-Änderung');
 assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest USDC = Wallet-Änderung');
+// the new position in range, observed: the gauge's PHAR of this week in its APR (every position in range earns them)
+const observeFile = join(WORK, 'beobachten.json');
+const observe = spawn(join(BOT, 'node_modules', '.bin', 'tsx'), ['src/index.ts'], {
+  cwd: BOT,
+  env: {
+    PATH: process.env.PATH ?? '',
+    HOME: process.env.HOME ?? '',
+    RPC_URL: RPC,
+    DEX: 'pharaoh-v3',
+    TESTMODUS: 'ja',
+    PRUEF_INTERVALL_SEKUNDEN: '5',
+    PRIVATE_KEY: KEYS[5]!,
+    POSITION_ID: next.toString(),
+    ZUSTAND_DATEI: observeFile,
+    ENV_DATEI: join(WORK, 'keine.env'),
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let observed = '';
+const onObserved = (chunk: Buffer) => {
+  observed += chunk.toString();
+  for (const line of chunk.toString().split('\n')) if (line.trim()) console.log(`  [Bot] ${line}`);
+};
+observe.stdout.on('data', onObserved);
+observe.stderr.on('data', onObserved);
+const observeExit = new Promise<number | null>((resolve) => observe.on('exit', (code) => resolve(code)));
+const watched = Date.now();
+while (!/APR jetzt/.test(observed) && observe.exitCode === null && Date.now() - watched < 120_000) await new Promise((resolve) => setTimeout(resolve, 250));
+observe.kill('SIGINT');
+assert.equal(await observeExit, 0, 'Bot (beobachten) beendet sauber');
+const aprLine = observed.split('\n').find((line) => line.includes('APR jetzt'));
+const aprMatch = aprLine ? /PHAR-Rewards \(an der Position\) ([\d.,]+) %/.exec(aprLine) : null;
+assert.ok(aprMatch, `APR-Zeile mit PHAR: ${aprLine}`);
+const pharApr = Number(aprMatch[1]!.replace(/\./g, '').replace(',', '.'));
+assert.ok(pharApr > 0, `PHAR-APR der neuen Position über 0 (${aprMatch[1]} %)`);
+console.log(`PHAR-APR der neuen Position: ${aprMatch[1]} % (Rate des Gauges dieser Woche)`);
+
 console.log(
   `\n✔ Pharaoh-Fork: Position #${id} -> #${next} im echten Pool, Adressen aus dexes.ts, PHAR abgeholt und getauscht, ` +
     `Rest ${state.leftover0} wei WAVAX und ${state.leftover1} USDC-Einheiten`,

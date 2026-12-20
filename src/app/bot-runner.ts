@@ -2571,7 +2571,7 @@ export class BotRunner {
         const rows = parseFundingHistory(await this.coreInfo({ type: 'fundingHistory', coin: info.perp, startTime: from }), from);
         rates.push(...rows.map((row) => row.rate));
         if (rows.length < FUNDING_PAGE) break;
-        from = rows.at(-1)!.time + 1;
+        from = rows[rows.length - 1]!.time + 1;
       }
       // at least two weeks of hours: a coin listed lately is not judged on a few days
       const apr = rates.length >= 14 * 24 ? fundingApr(rates) : undefined;
@@ -3702,6 +3702,12 @@ export class BotRunner {
       limited: true,
       run: async (progress) => {
         const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
+        // what the wallet holds of the coin before: an answer lost after the swap is taken into the book from it
+        if (state.inFlight) {
+          const before = await this.balance(chainId, meta.address!);
+          state.inFlight.buy = { coin: move.coin, token: meta.address!, symbol: meta.symbol, decimals: meta.decimals, before: before.toString(), usd, price, stable: stable.address! };
+          this.saveState(bot.id, state);
+        }
         const result = await this.swap(plan, BOT_KIND_NAMES.portfolio, progress);
         const holding: PortfolioHolding = book.holdings[move.coin] ?? { chainId, token: meta.address!, symbol: meta.symbol, amount: '0', decimals: meta.decimals, usd: 0, at: Date.now() };
         holding.amount = (BigInt(holding.amount) + result.received).toString();
@@ -4224,6 +4230,33 @@ export class BotRunner {
     if (latest <= flight.nonce) {
       this.log(bot, 'info', `„${flight.title}“ ging nicht raus (die App endete, bevor etwas gesendet war); der Bot macht normal weiter.`);
       return true;
+    }
+    const buy = flight.buy;
+    if (bot.kind === 'portfolio' && buy && state.portfolio && !state.portfolio.paper) {
+      // the coin that came in since is the buy's (at most a little more than it could bring): into the book, so the
+      // bot does not buy it a second time
+      const have = await this.balance(flight.chainId, buy.token).catch(() => undefined);
+      const expected = buy.price ? toUnits((buy.usd / buy.price) * 1.05, buy.decimals) : undefined;
+      let got = have === undefined ? 0n : have - BigInt(buy.before);
+      if (expected !== undefined && got > expected) got = expected;
+      if (got > 0n) {
+        const book = state.portfolio;
+        const holding: PortfolioHolding = book.holdings[buy.coin] ?? { chainId: flight.chainId, token: buy.token, symbol: buy.symbol, amount: '0', decimals: buy.decimals, usd: 0, at: flight.at };
+        holding.amount = (BigInt(holding.amount) + got).toString();
+        holding.usd += buy.usd;
+        if (buy.price !== undefined) holding.price = buy.price;
+        book.holdings[buy.coin] = holding;
+        this.debitSpot(book, flight.chainId, buy.stable, buy.usd);
+        const taken = `„${flight.title}“ ging durch, die Bestätigung kam nicht an: ${formatAmount(got, buy.decimals)} ${buy.symbol} sind neu im Wallet und im Buch des Bots.`;
+        recordAction(state, { at: now, test: false, ok: true, text: taken, usd: buy.usd, chainId: flight.chainId });
+        if (flight.limited) {
+          rollDay(state, now);
+          state.dayActions++;
+          state.dayUsd += flight.usd ?? 0;
+        }
+        this.tell(bot, taken);
+        return true;
+      }
     }
     const text = `Unklar, ob „${flight.title}“ ausgeführt wurde (die App wurde dabei beendet oder bekam keine Bestätigung). Bitte im Verlauf der Wallet nachsehen; es zählt fürs Tageslimit.`;
     recordAction(state, { at: now, test: false, ok: false, text, usd: flight.usd, chainId: flight.chainId });

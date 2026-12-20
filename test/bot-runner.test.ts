@@ -2474,3 +2474,31 @@ test('bot runner: the funding carry takes over its short when the answer to the 
   assert.ok(world.messages.some((text) => /Antwort auf das Öffnen des Carrys in ETH kam nicht an/.test(text)), world.messages.join('\n'));
   assert.equal(world.perps.positions.get('BTC'), undefined);
 });
+
+test('bot runner: a buy of the portfolio trader that went through without a confirmation is taken into its book, not bought again', async () => {
+  const world = makeWorld([portfolioBot()]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  world.noConfirm = 'mined';
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  const plan = world.sent[0]!;
+  assert.equal(world.runner.state('bot-portfolio-1').inFlight?.buy?.coin, 'ETH', 'the balance before is kept with the action');
+  // the swap went through: the WETH came in, the USDC went out
+  world.balances.set(WETH.toLowerCase(), (world.balances.get(WETH.toLowerCase()) ?? 0n) + plan.quoteOut);
+  world.balances.set(USDC.toLowerCase(), (world.balances.get(USDC.toLowerCase()) ?? 0n) - plan.amountIn);
+  now += 5 * 60_000;
+  world.runner.state('bot-portfolio-1').retryAt = undefined;
+  await world.runner.run();
+  let state = world.runner.state('bot-portfolio-1');
+  assert.equal(state.inFlight, undefined);
+  assert.equal(state.portfolio!.holdings.ETH!.amount, plan.quoteOut.toString(), 'in the book');
+  assert.ok(world.messages.some((text) => /ging durch, die Bestätigung kam nicht an/.test(text)), world.messages.join('\n'));
+  // later looks: the rule is content, nothing bought a second time
+  for (let i = 0; i < 2; i++) {
+    now += 31 * 60_000;
+    state.retryAt = undefined;
+    await world.runner.run();
+    state = world.runner.state('bot-portfolio-1');
+  }
+  assert.equal(world.sent.length, 1, 'not bought again');
+});
