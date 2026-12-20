@@ -1,11 +1,9 @@
 {
-  "versionCode": 82,
-  "versionName": "1.54.0-web",
-  "sw": "82-0f5cc3a8d1d3",
+  "versionCode": 83,
+  "versionName": "1.55.0-web",
+  "sw": "83-c3f7af4ea57e",
   "notes": [
-    "Ink und andere Chains: kein „execution error“ mehr nach einer Freigabe, wenn eine Node der RPC einen Block hinterher ist; Fehlermeldungen sagen, was los ist (Freigabe/Guthaben, Slippage, Frist), ein leerer Pool sagt es",
-    "Enge Ranges unter 1 %: der Kurs liegt nie mehr direkt am Rand der neuen Position, vor dem Anlegen wird der Bereich neu um den Kurs gelegt, wenn er gewandert ist; Kurse direkt nach dem eigenen Tausch kommen nie von einer Node von vorher",
-    "Schneller: Rebalance nach 30 statt 60 Sekunden außerhalb der Range, Quittungen anfangs alle 0,4 Sekunden, Gebühren und Nonce gleichzeitig",
-    "Neuer Bot „Funding-Carry“ (HyperCore Spot + Short), Reward-Tausch in zwei Schritten, PHAR/RAM in der APR, PancakeSwap auf der Robinhood Chain, Farm-Bonus in der APR, Solana-Transaktionen Version 1"
+    "Range automatisch: Bei jedem Rebalance nimmt der Bot die Breite mit der besten Netto-APR (nach dem Verlust gegenüber Halten, Tausch und Gas), aus der Schwankung des Paars der letzten 7 Tage.",
+    "Range & APR zeigt unter der Tabelle die Netto-APR jeder Breite und welche sich am meisten lohnt."
   ]
 }

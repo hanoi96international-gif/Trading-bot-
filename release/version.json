@@ -1,14 +1,12 @@
 {
-  "versionCode": 82,
-  "versionName": "1.54.0",
-  "apk": "aero-bot-1.54.0.apk",
-  "size": 2849287,
-  "sha256": "99df76ef8a8bbb092a760d77cdb41cd2ff046c109da147ea15f9c46425027853",
+  "versionCode": 83,
+  "versionName": "1.55.0",
+  "apk": "aero-bot-1.55.0.apk",
+  "size": 2851247,
+  "sha256": "b1cac8f4c4cc8f092d8c0aec3395a8a12069c9daa0bcb7ac56028a9434e19f32",
   "minSdk": 26,
   "notes": [
-    "Ink und andere Chains: kein „execution error“ mehr nach einer Freigabe, wenn eine Node der RPC einen Block hinterher ist; Fehlermeldungen sagen, was los ist (Freigabe/Guthaben, Slippage, Frist), ein leerer Pool sagt es",
-    "Enge Ranges unter 1 %: der Kurs liegt nie mehr direkt am Rand der neuen Position, vor dem Anlegen wird der Bereich neu um den Kurs gelegt, wenn er gewandert ist; Kurse direkt nach dem eigenen Tausch kommen nie von einer Node von vorher",
-    "Schneller: Rebalance nach 30 statt 60 Sekunden außerhalb der Range, Quittungen anfangs alle 0,4 Sekunden, Gebühren und Nonce gleichzeitig",
-    "Neuer Bot „Funding-Carry“ (HyperCore Spot + Short), Reward-Tausch in zwei Schritten, PHAR/RAM in der APR, PancakeSwap auf der Robinhood Chain, Farm-Bonus in der APR, Solana-Transaktionen Version 1"
+    "Range automatisch: Bei jedem Rebalance nimmt der Bot die Breite mit der besten Netto-APR (nach dem Verlust gegenüber Halten, Tausch und Gas), aus der Schwankung des Paars der letzten 7 Tage.",
+    "Range & APR zeigt unter der Tabelle die Netto-APR jeder Breite und welche sich am meisten lohnt."
   ]
 }
