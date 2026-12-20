@@ -34,7 +34,8 @@ aktualisieren.
 ### Übergabe (20.12.2026 nachmittags, neunter Stand): hier anfangen
 
 **Letzter Auftrag** (Session auf `claude/magical-bell-4kg8ix`, Keystore im Scratchpad dieser Session): **„Weiter mit
-Übergabe und alle offenen Punkte weiter abarbeiten“**. Released: **1.53.0** (Abschnitt unten).
+Übergabe und alle offenen Punkte weiter abarbeiten“**, danach **„Übergabe aktualisieren und Auflistung aller offenen
+Punkte“** (dieser Stand, nur Text). Released: **1.53.0** (Abschnitt unten).
 
 **Wichtig, gefunden zu Beginn:** Die Session auf `claude/bold-dirac-3hmh3t` hatte parallel 13 Commits (bis 12:32 UTC,
 als „1.52.0“ geplant), die nicht in 1.52.0 waren. Vor jeder Arbeit deshalb mit vollem Klon (`git fetch --unshallow`,
@@ -43,23 +44,73 @@ n=$(git rev-list --count HEAD..$b); [ "$n" -gt 0 ] && echo "$b $n"; done`. Stand
 die bekannten alten (`festive-ramanujan` 3, `hopeful-euler` 1, `lucid-hawking` 1, `wip-mehrere-chains` 1, alle
 bewusst nicht übernommen) und `fables-daten` (Spiegel).
 
-**Offen, nur mit dem Nutzer** (unverändert): graue Token-Logos (Foto), Zeitplan des Fables-Spiegels (Entscheidung;
-Läufe bis 20.12.2026 10:54 UTC weiter etwa alle 3–6 h: 00:09, 05:14, 10:54, alle erfolgreich), am Gerät prüfen (Liste
-„Als Nächstes“, zuerst 1.53.0), Fristen (Relay-Schlüssel vor dem 23.2.2027, Play Protect).
+**Alle offenen Punkte:** die Liste direkt darunter. Sie ersetzt die „Offen“-Listen der älteren Abschnitte (die
+stehen dort nur noch als Geschichte; was davon erledigt ist, ist hier nicht mehr aufgeführt).
 
-**Offen, ohne Auftrag (der Reihe nach möglich):**
-1. Reward-Tausch auf Chains ohne Aggregator (Robinhood Chain, HyperEVM, Ink, X Layer, Mantle): Rewards ohne direkten
-   Pool zu token0/token1 bleiben im Wallet (mit KyberSwap/Velora gehen sie über mehrere Schritte). Bräuchte je DEX
-   einen Mehrschritt-Pfad (`exactInput` mit Pfad, Quoter `quoteExactInput`) und Fork-Tests.
-2. Solana-Transaktionen der Version 1 (Punkt 6a unten): In dieser Umgebung ist lite-api.jup.ag gesperrt, deshalb nicht
-   geprüft, ob Jupiter inzwischen Version 1 liefert.
-3. Meteora-Abziehen ohne Mindestbeträge an der Chain; Pharaoh: APR der PHAR-Rewards an der Position; Uniswap V4:
-   Positionssuche über einen Indexer; Vaults: Fork-Prüfung auf Ethereum/OP; PancakeSwap auf der Robinhood Chain.
-4. `e2e:solana` lief in dieser Session nicht (die Schnappschüsse brauchen Solana-RPCs, die diese Umgebung nicht
-   erlaubt); der Solana-Code ist bis auf die Meteora-Suche (Unit-Test) der, den `bold-dirac` damit geprüft hat.
+### Alle offenen Punkte (Stand 20.12.2026 nachmittags, nach 1.53.0)
 
-**Weitere Ideen für mehr Gewinn** (gemessen, nicht gebaut; unverändert aus dem achten Stand): Zinsen auf freies Geld
-(Zustimmung des Nutzers), Hebel und Shorts, „Normal“ statt „Ruhig“.
+**A. Entscheidungen und Material, nur der Nutzer:**
+1. **Zeitplan des Fables-Spiegels** (seit 1.47.0 gefragt, keine Antwort): Läufe seit 19.12.2026 00:01 (von Hand),
+   dann 02:32, 08:30, 14:33, 18:47, 21:45, 00:09, 05:14, 10:54 (Zeitplan), alle erfolgreich, also etwa alle 3–6 h statt
+   alle 15 min. Möglichkeiten: so lassen, oder ein externer Zeitgeber startet `workflow_dispatch` (braucht einen
+   GitHub-Schlüssel mit Actions-Rechten, den nur der Nutzer anlegt, nie im Repo). Keine Schleifen im Job. Achtung:
+   Zeitpläne öffentlicher Repos stoppen nach 60 Tagen ohne Aktivität im Repo.
+2. **Graue Token-Logos** (AAA1): ohne Foto ungeklärt (DEX-, Chain- und Reward-Logos sind seit 1.35.0 eingebaut).
+3. **Fehler, die der Nutzer am Gerät sieht** („Die App hat noch zu viele Fehler“, Auftrag an `bold-dirac` ohne
+   Einzelheiten): Fotos erbitten. Ebenso ein Protokoll, falls der automatische Rebalance noch hängt (1.28.1).
+4. **„Die App soll wie meine neue Wallet-App werden“** (alt): Screenshots der Wallet-App fehlen.
+5. **Mehr Gewinn, gemessen, nicht gebaut** (nur mit Zustimmung): Zinsen auf freies Geld je Portfolio-Trader („Zinsen
+   erlauben …“, im Rückblick ab 2021 etwa +30 Punkte), Risiko „Normal“ statt „Ruhig“ (mehr Ertrag, Rückgang 42 statt
+   29 %), Hebel/Shorts auf Perps (Rückgänge um 60 %), RSI-Stimme nur für „Ruhig“ (1.29.0).
+
+**B. Fristen, nur der Nutzer:**
+1. **Relay-Schlüssel vor dem 23.2.2027** (Drosselung von `/quote/v2` ab 9.1.2027): bei relay.link beantragen, unter
+   Optionen → „Bridge (Relay)“ eintragen. `/quote/v3` ist nur mit dem Fixture-Format getestet.
+2. **Play Protect:** Konto in der Android Developer Console, Paketname `de.aerobot.rebalancer` und Zertifikat
+   registrieren (README „Play-Protect-Warnung beim Installieren“).
+
+**C. Am Gerät prüfen, nur der Nutzer** (keins der Releases ab 1.31.0 ist am Gerät oder mit echtem Geld geprüft; die
+Schritte je Release stehen unter „Als Nächstes (Reihenfolge)“, AAA… = neueste zuerst). Nach Wichtigkeit:
+1. **Bots mit echtem Geld, klein:** Sparplan (Termin, Erinnerung, Warnung; 1.52.0), Portfolio-Trader Spot (Geld aus,
+   Parken, Bridge-Strecke über Relay; 1.32.0/1.53.0) und Perps (Stop auf app.hyperliquid.xyz, „Alle Positionen
+   schließen“; 1.50.0/1.51.0/1.53.0), Zins-Optimierer (Wechsel), Ernte-Bot (echte Merkl-Rewards), Positions-Schutz,
+   Verhalten ohne Netz (1.53.0).
+2. **Positionen der neueren DEXe:** Fables (auch mit ETH, Permit2-Signatur), Alandale, Supernova, Hybra, KittenSwap,
+   Nest, PancakeSwap-Farm, Pharaoh, Blackhole/Thena, QuickSwap/Camelot, Uniswap V4.
+3. **Solana:** Orca/Raydium/Meteora (Anlegen, Rebalance, Rewards-Tausch, Suche), xStocks mit Faktor, Solana-Wallet für
+   Seiten (Android), Jupiter-Tausch.
+4. **HyperCore:** Bridge HYPE/USDC/USDT0, Spot ↔ Perps, große Blöcke.
+5. **iPhone-Web-App:** Updates von selbst, Leiste beim Scrollen, WalletConnect auf aero.xyz/jup.ag, Fables-Suche,
+   Bildschirm bleibt während eines Rebalance an.
+
+**D. Technisch offen, ohne eigenen Auftrag** (kann eine Session der Reihe nach angehen):
+1. **Reward-Tausch auf Chains ohne Aggregator** (Robinhood Chain, HyperEVM, Ink, X Layer, Mantle): ohne direkten Pool
+   zu token0/token1 bleiben Rewards im Wallet (mit KyberSwap/Velora gehen sie über mehrere Schritte). Braucht je DEX
+   einen Mehrschritt-Pfad (`exactInput` mit Pfad, `quoteExactInput`) und Fork-Tests.
+2. **Solana-Transaktionen der Version 1** (alter Punkt 6a): prüfen, ob Jupiter/Raydium oder Seiten im Browser sie
+   liefern; `parseMessage` (`src/solana/tx.ts`) kennt nur legacy und v0. In der Umgebung dieser Session war
+   lite-api.jup.ag gesperrt (mit `update_environment` freigeben lassen).
+3. **`e2e:solana`** lief für 1.53.0 nicht (Schnappschüsse brauchen solana-rpc.publicnode.com bzw.
+   api.mainnet-beta.solana.com in der Umgebung); nachholen.
+4. **Fables:** die echte APR gestakter Positionen über `/api/staked-apr` (`fablesAprUrl` in `src/fables.ts` ist
+   da, aber nirgends benutzt; heute DefiLlamas Wert).
+5. **Meteora:** Abziehen ohne Mindestbeträge an der Chain (nur die Simulation zeigt sie).
+6. **Farmen:** Bonus-Rewards im APR (Thena: WBNB), Thenas Pools ohne Farm (eigener Deployer), Farming-Rewards von
+   QuickSwap/Camelot (holt der Bot nicht ab), weitere Algebra-Integral-DEXe, Trader Joe (Liquidity Book).
+7. **Pharaoh:** APR der PHAR-Rewards an der Position (heute nur Gebühren, Hinweis auf den Pool-Finder), Pool im Finder
+   über die Adresse statt nur über das Paar.
+8. **Uniswap V4:** Positionssuche über einen Indexer (heute nur die letzten Blöcke), V4-Pools mit Hook im Pool-Finder.
+9. **PancakeSwap auf der Robinhood Chain** (QuoterV2 dort unbekannt).
+10. **Fork-Prüfungen:** Vaults auf Ethereum/OP (`FORK_CHAIN=1|10 npm run fork:vaults`); Merkl gegen den echten
+    Distributor (bräuchte eine Adresse mit offenen Rewards); Perps nur gegen eine nachgespielte Börse geprüft.
+11. **Browser:** ob die App `evmUserModify` für ramses.xyz signiert, ist ungeprüft (große Blöcke schaltet seit
+    1.27.0/1.28.0 die App selbst).
+12. **Portfolio-Trader:** Funding als Entscheidung erst mit Daten über mehr Jahre (Hyperliquid erst ab 2023-05).
+13. **Weitere Chains** (Linea, Scroll …): brauchen ihre RPCs in der Umgebung.
+
+**Bekannte Grenzen (bewusst so, kein Auftrag):** Web-App holt keine LUTE (Alandale-Server ohne CORS); Hydrex, Alien
+Base, Arrowfarm und Metric nicht eingebaut (Begründung in 1.41.0 bzw. 1.21.0); Arbitrage/MEV, Sniping, Copy-Trading
+nicht (README).
 
 ### 1.53.0 (released 20.12.2026 nachmittags, Branch `claude/magical-bell-4kg8ix`, versionCode 81): Bots ohne Hänger, paralleler Branch
 
@@ -1856,8 +1907,8 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026 abends, dritter Stand)“ ganz oben: Zeitplan des
-   Fables-Spiegels mit dem Nutzer besprechen, graue Token-Logos (Foto vom Nutzer).
+AAA. **Als Nächstes (Session):** siehe „Alle offenen Punkte (Stand 20.12.2026 nachmittags, nach 1.53.0)“ ganz oben;
+   die Punkte unten sind die Prüfungen am Gerät je Release (Teil C dort).
 
 AAA000000000000000000000. **Nach 1.53.0 (nur der Nutzer):** Bots: Karte eines Bots nach einer Weile ohne Netz
    (Flugmodus) zeigt „Keine Verbindung (seit …)“, der Bot bleibt an und meldet „Verbindung wieder da“. Zins-Optimierer
