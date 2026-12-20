@@ -103,6 +103,8 @@ import {
   type PerpsMove,
   perpsMoves,
   perpsStopDistance,
+  safeStopPx,
+  stopBeyondLiquidation,
   stopIsStale,
 } from '../trading/portfolio-perps.ts';
 import { num } from './dom.ts';
@@ -2479,12 +2481,16 @@ export class BotRunner {
       if (!asset) continue;
       const order = orders.find((entry) => entry.oid === position.stopOid);
       const sizeFits = order !== undefined && Math.abs(order.size - Math.abs(position.size)) < 10 ** -asset.szDecimals / 2;
-      if (order && sizeFits && !stopIsStale(asset.markPx, position.size, position.stopPx, distance)) {
+      const unsafe = stopBeyondLiquidation(position.size, position.stopPx, position.liquidationPx);
+      if (order && sizeFits && !unsafe && !stopIsStale(asset.markPx, position.size, position.stopPx, distance)) {
         mine.add(order.oid);
         continue;
       }
       if (order) cancels.push({ asset: asset.index, oid: order.oid });
-      const px = stopTrigger(asset.markPx, position.size, distance);
+      const px = safeStopPx(asset.markPx, position.size, distance, position.liquidationPx);
+      if (px !== stopTrigger(asset.markPx, position.size, distance)) {
+        this.log(bot, 'warnung', `Stop für ${coin} näher am Kurs als üblich (${priceUsdText(px)}): die Liquidation liegt bei ${priceUsdText(position.liquidationPx!)} (Marge über das ganze Perps-Konto).`);
+      }
       place.push({ coin, order: stopOrder(asset, position.size, px), px });
     }
     // stops the bot placed for positions that are gone
@@ -3315,7 +3321,9 @@ export class BotRunner {
       plan.after?.('tested');
       return;
     }
-    const limit = limitProblem(bot, state, plan.limited ? plan.usd : undefined, now);
+    // what protects or only brings money in (a stop, closing, an exit, a claim) is never held back by the limits, not
+    // even by the number of actions a day
+    const limit = plan.limited ? limitProblem(bot, state, plan.usd, now) : undefined;
     if (limit) {
       this.limitReached(bot, state, limit, now);
       return;

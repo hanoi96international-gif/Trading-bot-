@@ -18,6 +18,7 @@ import {
   stopTrigger,
   updateLeverageAction,
 } from '../src/hyperliquid-perps.ts';
+import { perpsStopDistance, safeStopPx, stopBeyondLiquidation, stopIsStale } from '../src/trading/portfolio-perps.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/hl-perps.json', import.meta.url), 'utf8'));
 const sdkKey = new Wallet('0x0123456789012345678901234567890123456789012345678901234567890123');
@@ -104,4 +105,24 @@ test('the perps account, its positions and open orders from real answers', () =>
     parseOrderStatuses({ statuses: [{ filled: { totalSz: '0.01', avgPx: '47200', oid: 5 } }, { resting: { oid: 6 } }, { error: 'Insufficient margin' }] }),
     [{ filled: { size: 0.01, avgPx: 47200, oid: 5 } }, { resting: { oid: 6 } }, { error: 'Insufficient margin' }],
   );
+});
+
+test('stops of the portfolio trader stay ahead of the liquidation price', () => {
+  // 2×: 40 % below the price; a liquidation far below does not change it
+  assert.equal(safeStopPx(3000, 1, perpsStopDistance(2), 1000), 1800);
+  // cross margin with other positions: the liquidation at 2.000 $, the stop 3 % above it
+  assert.ok(Math.abs(safeStopPx(3000, 1, perpsStopDistance(2), 2000) - 2060) < 1e-9);
+  // short: the stop below a liquidation above
+  assert.ok(Math.abs(safeStopPx(3000, -1, perpsStopDistance(2), 3800) - 3686) < 1e-9);
+  assert.equal(safeStopPx(3000, -1, perpsStopDistance(2), undefined), 4200);
+  // a stop the liquidation moved up to is not safe any more
+  assert.equal(stopBeyondLiquidation(1, 1800, 1000), false);
+  assert.equal(stopBeyondLiquidation(1, 1800, 1790), true);
+  assert.equal(stopBeyondLiquidation(-1, 4200, 4300), false);
+  assert.equal(stopBeyondLiquidation(-1, 4200, 4210), true);
+  assert.equal(stopBeyondLiquidation(1, undefined, 1790), false);
+  // the stop follows a rising price only by a third of its distance
+  assert.equal(stopIsStale(3000, 1, 1800, 0.4), false);
+  assert.equal(stopIsStale(3500, 1, 1800, 0.4), false);
+  assert.equal(stopIsStale(4000, 1, 1800, 0.4), true);
 });

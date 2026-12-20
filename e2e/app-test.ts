@@ -3501,6 +3501,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     const before = await yieldCalls();
     await refreshFinder(finder);
     await until('mit den Solana-Pools neu gelesen', async () => (await yieldCalls()) === before + 1, 10);
+    // the reading is shown once DefiLlama's list is in (11 entries and the two of Solana)
+    await until('Liste mit den Solana-Pools gezeigt', async () => /13 Einträge von DefiLlama/.test(await finder.innerText()), 120);
     const rows = finder.locator('li.pool');
     const cellsOf = async (box: ReturnType<typeof page.locator>) =>
       (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
@@ -4356,7 +4358,16 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await until('Karte: Perps-Konto und Stop', async () => /Perps-Konto: [\d.,]+\s\$/.test((await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ')) && /Stop 1\.800/.test((await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ')), 60);
     await scrollTo(perpsCard.locator('.portfolio-perps'));
     await shot('38j-portfolio-perps');
-    ok(`Portfolio-Trader auf Hyperliquid Perps: Formular mit „Handelt auf“, Hebel 2×, Short im Abwärtstrend (Hebel nur mit „Ruhig“), Rückblick mit Hebel und Vergleich zu DEXen, Papier-Position ETH long; automatisch Hebel 2× (Cross) gesetzt, ETH-Perp für ${Math.round(perpsPosition.size * 3000)} $ gekauft, Stop an der Börse bei ${perpsStop.triggerPx} $, Karte mit Perps-Konto und Stop`);
+    // "Alle Positionen schließen": reduce-only at the exchange, its stop cancelled, then no real money until allowed again
+    const authsBefore = await authCount('Alle Positionen schließen');
+    await perpsCard.getByRole('button', { name: 'Alle Positionen schließen' }).click();
+    await page.locator('.dialog', { hasText: 'Alle Positionen schließen?' }).getByRole('button', { name: 'Alle schließen', exact: true }).click();
+    await until('Positionen geschlossen', async () => !core.positions.has('ETH') && !core.stops.some((stop) => stop.coin === 'ETH'), 120);
+    const closing = core.actions.filter((entry) => entry.type === 'order').at(-1)!;
+    assert.equal((closing.action.orders as { r: boolean }[])[0]!.r, true, 'nur reduzierend');
+    assert.equal(await authCount('Alle Positionen schließen'), authsBefore + 1, 'mit Fingerabdruck/PIN');
+    await until('Karte: von dir ausgelöst', async () => /Von dir ausgelöst/.test(await perpsCard.innerText()) && (await perpsCard.locator('li.portfolio-perp.long').count()) === 0, 60);
+    ok(`Portfolio-Trader auf Hyperliquid Perps: Formular mit „Handelt auf“, Hebel 2×, Short im Abwärtstrend (Hebel nur mit „Ruhig“), Rückblick mit Hebel und Vergleich zu DEXen, Papier-Position ETH long; automatisch Hebel 2× (Cross) gesetzt, ETH-Perp für ${Math.round(perpsPosition.size * 3000)} $ gekauft, Stop an der Börse bei ${perpsStop.triggerPx} $, Karte mit Perps-Konto und Stop; „Alle Positionen schließen“ schließt nur reduzierend und löscht den Stop`);
   }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN

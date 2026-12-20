@@ -1,13 +1,16 @@
 {
-  "versionCode": 78,
-  "versionName": "1.50.0",
-  "apk": "aero-bot-1.50.0.apk",
-  "size": 2822211,
-  "sha256": "dba89209258ff08dda00316690803e8f6eb6dcac714b575e2428feb706eed3df",
+  "versionCode": 79,
+  "versionName": "1.51.0",
+  "apk": "aero-bot-1.51.0.apk",
+  "size": 2824103,
+  "sha256": "c6c626db8977a00809051ef32386261f243b787ffc714dc9bf6b01b4ea1ec0d7",
   "minSdk": 26,
   "notes": [
-    "Portfolio-Trader auf Hyperliquid Perps: Hebel bis 3× (über 1× nur mit „Ruhig“), Short im Abwärtstrend und ein Stop an der Börse je Position",
-    "Rückblick mit Hebel, Funding und Vergleich zu DEXen; Karte mit Positionen, Stop, Liquidation und Perps-Konto",
-    "Solana-Pools im Pool-Finder mit den Logos von Jupiter"
+    "Portfolio-Trader mit Hebel: Kommt die Antwort auf eine Order nicht an (Netz weg), übernimmt der Bot die Position beim nächsten Blick und schützt sie mit ihrem Stop",
+    "Stop an der Börse gleich nach der Order und immer 3 % vor der Liquidation, auch wenn andere Positionen im Konto die Liquidation näher rücken",
+    "Neu: „Alle Positionen schließen“ auf der Karte des Perps-Traders; der Löschen-Dialog sagt, dass offene Positionen auf Hyperliquid bleiben",
+    "Bots kaufen oder verkaufen nach einer Transaktion ohne Bestätigung (oder wenn die App mittendrin beendet wurde) nicht blind ein zweites Mal",
+    "Schützende Aktionen (Positionen schließen, Positions-Schutz, Verkäufe) hält das Limit von 24 Aktionen am Tag nicht mehr auf",
+    "Klarere Texte: Akku-Optimierung, Puffer bis zur Liquidation"
   ]
 }

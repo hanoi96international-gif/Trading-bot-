@@ -29,25 +29,73 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (20.12.2026 morgens, released ist 1.50.0)
+## Stand und offene Punkte (20.12.2026 vormittags, released ist 1.51.0)
 
-### Übergabe (20.12.2026 morgens, sechster Stand): hier anfangen
+### Übergabe (20.12.2026 vormittags, siebter Stand): hier anfangen
 
-**Auftrag** (Session auf `claude/fervent-wright-o6okqu`, Keystore im Scratchpad dieser Session): **„Sichere erstmal
+**Letzter Auftrag** (Session auf `claude/fervent-wright-o6okqu`, Keystore im Scratchpad dieser Session): **„Sichere erstmal
 alles was noch offen ist in der Übergabe / Danach vollständige Analyse der App / Suche nach allen Schwachstellen und
-alle Verbesserungen / Mach die App weiterhin besser“**. Released ist **1.50.0**; dieser Stand sichert nur die offenen
-Punkte, die Analyse folgt danach (Ergebnis im nächsten Stand bzw. Release).
+alle Verbesserungen / Mach die App weiterhin besser“**. Gesichert in `024a9f8`, dann Analyse und Release **1.51.0**
+(Abschnitt unten).
+
+**Analyse (20.12.2026), Ergebnis:**
+- **Sicherheit solide, nichts Kritisches gefunden:** Java-Brücke nur für die eigene Seite (`addJavascriptInterface` nur
+  an der Engine-WebView, Assets mit CSP `connect-src 'none'`, fremde Seiten nur über `addWebMessageListener` mit
+  Ursprungsliste), kein `innerHTML`/`eval`, Updater prüft SHA-256, Versionscode und Zertifikat, http-RPC nur im
+  Heimnetz, Telegram-Token wird aus Fehlern entfernt, Permit-Signaturen im Browser mit Warnung. `npm audit`: `ws` in
+  ethers (nur Node, nicht in der App) per `overrides` auf 8.23.4, jetzt 0 Lücken.
+- **Gefunden und behoben (1.51.0):** (1) Perps: Brach die Antwort auf eine ausgeführte Order ab (Handy-Netz), hielt
+  der Bot die eigene Hebel-Position für fremd, sperrte den Coin und ließ sie **ohne Stop**. (2) Perps: der Stop kam
+  erst beim nächsten Blick (im Hintergrund bis zu einer Minute ohne Schutz). (3) Perps: mit Cross-Marge (andere
+  Positionen, weniger USDC) konnte die Liquidation vor dem Stop liegen. (4) Bots: eine Transaktion ohne Bestätigung
+  oder ein Ende der App mitten in einer Aktion führte zum zweiten Kauf. (5) Das Limit „24 Aktionen am Tag“ blockierte
+  auch Schützendes (Positionen schließen, Positions-Schutz, Verkäufe des Lern-Traders, Abholen). (6) Löschen eines
+  Perps-Traders sagte „Coins bleiben im Wallet“ (falsch: Positionen bleiben offen), es gab keinen Weg, alles zu
+  schließen. (7) Texte: „Akku-Optimierung aus“ mit Warnzeichen las sich wie erledigt; „Marge bis zur Liquidation“
+  zeigte die Erhaltungsmarge. Dazu toter Code (unbenutzte Importe, `RESERVE_STEPS`).
+- **Nicht geändert, nur notiert:** Perps buchen Stop-Ausführungen zum Stop- bzw. Kurs, nicht zum echten Preis
+  (`userFills` von Hyperliquid wäre genauer); Übersicht zeigt Positionen in der Wallet-Karte und als eigene Karte
+  (doppelt); Bundle 3,6 MB (Kompilieren am Rechner ≈ 35 ms, am Handy geschätzt 0,2–0,4 s); App-Test-Schritt
+  „Orca-Pool im Finder“ wartete nicht auf die neue Liste (Test jetzt robuster).
 
 **Offen, nur mit dem Nutzer:**
-1. **Graue Token-Logos** (AAA1): ohne Foto ungeklärt; in 1.50.0 nur die Solana-Pools des Pool-Finders verbessert.
-2. **Zeitplan des Fables-Spiegels**: Frage aus 1.47.0 und 1.50.0 noch ohne Antwort. Läufe bis 20.12.2026 05:14 UTC:
-   00:01 (von Hand), 02:32, 08:30, 14:33, 18:47, 21:45, 00:09, 05:14 (Zeitplan), alle erfolgreich; also etwa alle
-   3–6 h statt alle 15 min. Möglichkeiten wie unter Punkt 7 unten.
-3. **Am Gerät prüfen** (nur der Nutzer): Liste „Als Nächstes (Reihenfolge)“, zuerst 1.50.0 (Perps im Testmodus, dann
-   klein mit echtem Geld, Position und Stop auf app.hyperliquid.xyz vergleichen).
+1. **Graue Token-Logos** (AAA1): ohne Foto ungeklärt (der Logo-Dienst antwortet bei Fehlschlag mit 404, dann zeigt die
+   App farbige Buchstaben; grau ist also nicht der Ersatz).
+2. **Zeitplan des Fables-Spiegels**: Frage aus 1.47.0 und 1.50.0 ohne Antwort. Läufe bis 20.12.2026 05:14 UTC: 00:01
+   (von Hand), 02:32, 08:30, 14:33, 18:47, 21:45, 00:09, 05:14 (Zeitplan), alle erfolgreich; etwa alle 3–6 h statt alle
+   15 min. Möglichkeiten wie unter Punkt 7 weiter unten.
+3. **Am Gerät prüfen:** Liste „Als Nächstes (Reihenfolge)“, zuerst 1.51.0/1.50.0 (Perps im Testmodus, dann klein mit
+   echtem Geld; Position und Stop auf app.hyperliquid.xyz vergleichen; „Alle Positionen schließen“).
 4. **Fristen:** Relay-Schlüssel vor dem 23.2.2027 (Drosselung ab 9.1.2027), Play Protect (siehe unten).
 
-**Offen, ohne den Nutzer:** die Analyse (Schwachstellen, Verbesserungen), dann Umsetzung der Reihe nach.
+### 1.51.0 (released 20.12.2026 vormittags, Branch `claude/fervent-wright-o6okqu`, versionCode 79): Schwachstellen der Bots
+
+- **Perps, verlorene Antwort:** `PortfolioBook.perpsOrder` (`PerpsOrderSent` in `src/bots.ts`) wird vor dem Senden
+  gespeichert (`saveState`), nach dem Buchen gelöscht; eine Ablehnung der Börse ist `CoreRefusal` (Unterklasse von
+  `BotError`, aus `coreAction`) und löscht sie auch. `takeOverLostOrder` (zu Beginn von `syncPerps`): Position im
+  Konto in Richtung der Order um höchstens ihre Größe (+1 %) gewachsen → übernommen zum Einstieg der Börse (Gebühr
+  gebucht); reduce-only geschrumpft → Gewinn zum Kurs gebucht, kein „Stop ausgelöst“-Sperren.
+- **Perps-Stops:** `perpsStops` läuft auch gleich nach einer Order im selben Blick; `safeStopPx`/
+  `stopBeyondLiquidation` (`src/trading/portfolio-perps.ts`, `STOP_LIQUIDATION_MARGIN` 3 %) halten den Stop vor der
+  Liquidation und setzen ihn neu, wenn die Liquidation näher kommt (Warnung im Protokoll).
+- **„Alle Positionen schließen“:** `BotRunner.closePerps(id, progress)` setzt `book.halted` („Von dir ausgelöst …“) und
+  ruft `stepPortfolioPerps` mit `confirmed` bis alles zu ist (nur reduzierend, auch mit Not-Aus); Knopf
+  `.portfolio-perps-close` auf der Karte (Dialog „Alle schließen“, `runTrade` mit Fingerabdruck/PIN; `runTrade` jetzt in
+  `TraderViewHooks`). Löschen-Dialog nennt offene Perps-Positionen. `portfolioModeChanged` löscht auch `stopped` und
+  `perpsOrder`.
+- **Keine doppelte Aktion:** `BotState.inFlight` (`BotInFlight`: Titel, Dollar, Chain, `limited`, Nonce `latest` vor der
+  Aktion) in `act` vor `plan.run` gespeichert (nicht für `HYPERCORE_ID`), gelöscht nach Erfolg oder klarem Fehler, nur
+  „Keine Bestätigung“ lässt ihn stehen. `step` ruft zuerst `settleInFlight`: Nonce gleich → weiter; offene
+  Transaktion (pending > latest) → warten bis 30 min; neue Nonce → „Unklar, ob … ausgeführt wurde“, zählt fürs
+  Tageslimit, Sparplan nimmt den nächsten Termin, andere warten 30 min.
+- **Limits:** `act` prüft `limitProblem` nur noch für `limited` Aktionen (vorher hielt `MAX_ACTIONS_PER_DAY` auch
+  Schützendes auf).
+- **Texte:** Akku-Optimierung („aus: läuft auch im Standby“ bzw. „an: im Standby kann der Bot aussetzen“), Perps-Konto
+  „Puffer bis zur Liquidation … (Erhaltungsmarge …)“.
+- **Tests:** `npm test` 483 (neu in `test/bot-runner.test.ts`: verlorene Antwort übernommen, Ablehnung nicht
+  übernommen, „Alle Positionen schließen“ auch nach 24 Aktionen, Stop vor einer näheren Liquidation, Kauf ohne
+  Bestätigung nicht wiederholt, offene Transaktion wartet; `test/hyperliquid-perps.test.ts` sichere Stops), `tsc`,
+  `npm run test:app` ganz grün 186 ✔ („23857 in 1701 Multicall3-Anfragen, 653 einzeln“; neu: „Alle Positionen schließen“ schließt nur reduzierend, löscht den Stop, mit Fingerabdruck/PIN; der Schritt „Pool-Finder auf Solana“ wartet jetzt auf die Liste mit den Solana-Pools, ein Lauf davor scheiterte dort an der Zeit), `npm run test:web` 14 ✔, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft (APK 2.824.103 Bytes). Nicht am Gerät, nicht mit echtem Geld, nicht gegen die echte Börse.
 
 ### Übergabe (19.12.2026 nachts, fünfter Stand): hier anfangen
 
@@ -1483,6 +1531,10 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026 abends, dritter Stand)“ ganz oben: Zeitplan des
    Fables-Spiegels mit dem Nutzer besprechen, graue Token-Logos (Foto vom Nutzer).
 
+AAA0000000000000000000. **Nach 1.51.0 (nur der Nutzer):** Perps-Trader mit echtem Geld: Stop steht auf
+   app.hyperliquid.xyz gleich nach der Order; „Alle Positionen schließen“ auf der Karte schließt alles (danach „Echtes
+   Geld wieder erlauben“). Optionen → Bot: Zeile Akku-Optimierung liest sich richtig.
+
 AAA000000000000000000. **Nach 1.50.0 (nur der Nutzer):** Reiter Bots → Portfolio-Trader anlegen, „Handelt auf“ =
    „Hyperliquid Perps“, erst im Testmodus (Karte mit Positionen, Stop, Rückblick mit Vergleich zu DEXen). Für echtes
    Geld vorher USDC ins Perps-Konto (Reiter Swap → Bridge, HyperCore-Karte), dann klein (z. B. 50 $, 1×) automatisch;
@@ -2130,7 +2182,7 @@ Tests für 1.19.0:
 
 ### Releases und Branches
 
-Das aktuelle Release ist **1.50.0** (versionCode 78: Portfolio-Trader auf Hyperliquid Perps mit Hebel bis 3×, Shorts und Stop an der Börse; Logos der Solana-Pools); davor **1.49.0** (versionCode 77: „APR je Range“ im Pool-Finder auch für Orca, Raydium und Meteora); davor **1.48.0** (versionCode 76: Positionen auf Meteora DLMM (Solana) im Bot, im Pool-Finder und im Reiter DEXe); davor **1.47.0** (versionCode 75: Mengen, Preise und Dollarwerte der xStocks auf Solana mit ihrem Faktor „Scaled UI Amount“); davor **1.46.0** (versionCode 74: Fables-Positionen über die Logs der Robinhood Chain gefunden, auch in der Web-App, die Suche setzt nach einem Abbruch fort); davor **1.45.0** (versionCode 73: mehr Farben, eine Farbe je Bereich und Reiter, farbige Schnellknöpfe, Verläufe); davor **1.44.0** (versionCode 72: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses von der Chain im Pool-Finder, Karte der Farmen im Reiter DEXe); davor **1.43.0** (versionCode 71: HyperCore-Bridge für USDC und alle mit einem ERC-20 verknüpften Token, USDC zwischen Spot- und Perps-Konto, Perps-Konto in der Wallet); davor **1.42.0** (versionCode 70: Permit2-Freigaben bei Uniswap V4 und Fables als Signatur in der Transaktion, Wallets mit EIP-7702-Code wie bisher per Transaktion); davor **1.41.0** (versionCode 69: Fables-Pools mit nativem ETH im Bot, beim Anlegen, in der Suche und im Pool-Finder, gebucht als WETH; Hydrex, Alien Base und Arrowfarm begründet weggelassen); davor **1.40.0** (versionCode 68: Alandale auf der Robinhood Chain im Bot, im Trader und im Pool-Finder, LUTE für die ganze Wallet vom Server von Alandale); davor **1.39.0** (versionCode 67: Supernova auf Ethereum mit NOVA in der Farm, Rewards auch über KyberSwap/Velora getauscht, USDT-Freigaben auf Ethereum); davor **1.38.0** (versionCode 66: Hybra auf HyperEVM mit Staken im Gauge, HYBR als rHYBR zu 80 % eingelöst, im Bot, im Trader und im Pool-Finder, Suche gestakter Positionen der Wallet); davor **1.37.0** (versionCode 65: KittenSwap auf HyperEVM mit KITTEN-Farm im Bot, im Trader und im Pool-Finder, Gebühren-APR auf HyperEVM ohne falschen Rückblick); davor **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
+Das aktuelle Release ist **1.51.0** (versionCode 79: Schwachstellen der Bots behoben: verlorene Perps-Antwort übernommen, Stop sofort und vor der Liquidation, „Alle Positionen schließen“, keine doppelte Aktion nach einer Transaktion ohne Bestätigung, Schützendes ohne Tageslimit); davor **1.50.0** (versionCode 78: Portfolio-Trader auf Hyperliquid Perps mit Hebel bis 3×, Shorts und Stop an der Börse; Logos der Solana-Pools); davor **1.49.0** (versionCode 77: „APR je Range“ im Pool-Finder auch für Orca, Raydium und Meteora); davor **1.48.0** (versionCode 76: Positionen auf Meteora DLMM (Solana) im Bot, im Pool-Finder und im Reiter DEXe); davor **1.47.0** (versionCode 75: Mengen, Preise und Dollarwerte der xStocks auf Solana mit ihrem Faktor „Scaled UI Amount“); davor **1.46.0** (versionCode 74: Fables-Positionen über die Logs der Robinhood Chain gefunden, auch in der Web-App, die Suche setzt nach einem Abbruch fort); davor **1.45.0** (versionCode 73: mehr Farben, eine Farbe je Bereich und Reiter, farbige Schnellknöpfe, Verläufe); davor **1.44.0** (versionCode 72: alle Farmen von Supernova, Blackhole, Thena, KittenSwap, Hybra, Pharaoh und Ramses von der Chain im Pool-Finder, Karte der Farmen im Reiter DEXe); davor **1.43.0** (versionCode 71: HyperCore-Bridge für USDC und alle mit einem ERC-20 verknüpften Token, USDC zwischen Spot- und Perps-Konto, Perps-Konto in der Wallet); davor **1.42.0** (versionCode 70: Permit2-Freigaben bei Uniswap V4 und Fables als Signatur in der Transaktion, Wallets mit EIP-7702-Code wie bisher per Transaktion); davor **1.41.0** (versionCode 69: Fables-Pools mit nativem ETH im Bot, beim Anlegen, in der Suche und im Pool-Finder, gebucht als WETH; Hydrex, Alien Base und Arrowfarm begründet weggelassen); davor **1.40.0** (versionCode 68: Alandale auf der Robinhood Chain im Bot, im Trader und im Pool-Finder, LUTE für die ganze Wallet vom Server von Alandale); davor **1.39.0** (versionCode 67: Supernova auf Ethereum mit NOVA in der Farm, Rewards auch über KyberSwap/Velora getauscht, USDT-Freigaben auf Ethereum); davor **1.38.0** (versionCode 66: Hybra auf HyperEVM mit Staken im Gauge, HYBR als rHYBR zu 80 % eingelöst, im Bot, im Trader und im Pool-Finder, Suche gestakter Positionen der Wallet); davor **1.37.0** (versionCode 65: KittenSwap auf HyperEVM mit KITTEN-Farm im Bot, im Trader und im Pool-Finder, Gebühren-APR auf HyperEVM ohne falschen Rückblick); davor **1.36.1** (versionCode 64: in der Web-App scrollt nur der Inhalt, Leiste und Streifen hinter der Uhr bleiben an ihrem Platz); davor **1.36.0** (versionCode 63: Nest auf HyperEVM im Bot, im Trader und im Pool-Finder, NEST für die ganze Wallet abgeholt); davor **1.35.0** (versionCode 62: Reiter-Leiste der Web-App bleibt unten, APR je Range für alle Pools, FABLES immer lesbar auch in der Web-App, eingebaute Logos); davor **1.34.0** (versionCode 61: Fables auf der Robinhood Chain im Bot, im Trader und im Pool-Finder); davor **1.33.0** (versionCode 60: CAKE-Farmen im Pool-Finder mit Volumen, Gebühren netto und „Zusammen“, Gebühren-APR ohne Wartezeit, Karte der Farmen im Reiter DEXe); davor **1.32.0** (versionCode 59: Portfolio-Trader mit „Geld aus“, Anzeige des für ihn zurückgelegten Geldes auf der Karte und in der Wallet, Warnung bei zu kleinem Budget, Parken ab 10 $ mit Grund); davor **1.31.0** (versionCode 58: CAKE-Farm von PancakeSwap auf BNB Chain im Bot, im Trader und im Pool-Finder mit APR je Range); davor **1.30.1** (versionCode 57: Zinsen auf freies Geld nur mit Zustimmung, eigene Vault-Anteile je Bot, freies Geld des Portfolio-Traders für alle Bots gesperrt, Karten zeigen Vault, Eingezahlt, Wert, APR und Zinsen); davor **1.30.0** (versionCode 56: Portfolio-Trader verzinst freies Geld im Vault, Bitcoin-Marktlage und Funding als Wissen, 37 Coins mit XRP; Verlauf des Gesamtguthabens, Meldungen und Ersatz-Logos); davor **1.29.0** (versionCode 55: Portfolio-Trader mit Anteilen nach Schwankung, Analyse je Coin mit Fibonacci, RSI, MACD, ADX und Bollinger, Zusatz-Werkzeuge im Rückblick); davor **1.28.1** (versionCode 54: hängende Transaktionen mit höherer Gebühr neu, Rebalance wartet im Durchlauf, Web-App hält während eines Rebalance den Bildschirm an und meldet Pausen durch iOS); davor **1.28.0** (versionCode 53: große Blöcke von selbst für Transaktionen über 3 Mio. Gas, im Bot und im Browser); davor **1.27.0** (versionCode 52: HYPE auf HyperCore in Wallet, Bridge und Swap, Schalter für große Blöcke, Gaslimit mit großen Blöcken); davor **1.26.2** (versionCode 51: HyperEVM-Transaktionen höchstens 3 Mio. Gas, Ramses-Positionen dort wieder abziehbar); davor **1.26.1** (versionCode 50: Karte des Portfolio-Traders gleich nach einem Kauf richtig, App-Test ganz grün); davor **1.26.0** (versionCode 49: Portfolio-Trader über alle Chains, Gruppen Krypto/Aktien im Pool-Finder, Hyperliquid im ETF-Reiter); davor **1.25.0** (versionCode 48: WalletConnect für Seiten außerhalb des Browsers der App, Positionssuche bei jedem Start,
 Lern-Trader, HyperEVM); davor **1.24.2** (versionCode 47: „Schon geöffnet“ und Touch ID ohne
 PRF in der Web-App, Solana-Wallet im Browser der Android-App); davor **1.24.1** (versionCode 46: Orca und Raydium im Reiter DEXe); davor **1.24.0** (versionCode 45: Mantle mit Fluxion); davor **1.23.0** (versionCode 44: Web-App sucht Updates von selbst, Positionssuche je DEX, Solana im Pool-Finder, X Layer
 und Uniswap auf Ink mit den gewrappten xStocks); davor **1.22.0** (versionCode 43, Solana-Positionen); davor **1.21.1** (versionCode 42, CSS-Fix) bzw. **1.21.0** (versionCode 41) auf `main` (Abschnitt oben: Solana-Wallet, Tauschen über
@@ -2164,7 +2216,7 @@ in 1.14.0 enthalten, `claude/nice-bell-x1rnum` in 1.15.2, `claude/beautiful-gaus
 Historie bis 1.9.3 (angesehen am 16.12.2026 nachts), **bewusst nicht** übernommen. `claude/confident-gauss-qezdi3` ist
 ganz in 1.19.0 enthalten. `claude/optimistic-mayer-9eitxy` (1.26.0 bis 1.28.1 und der WIP-Commit
 f53bc14) ist ganz in 1.29.0 enthalten. `claude/sleepy-hypatia-raj8qc` (1.29.0, 1.30.0 und der WIP-Commit 673b18d) ist
-ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0), `claude/funny-cerf-k015h3` (1.33.0, 1.34.0, WIP von 1.35.0), `claude/wizardly-maxwell-lyk1it` (Fables, in 1.34.0) und `claude/ecstatic-clarke-tgemht` (1.35.0 bis 1.38.0), `claude/sleepy-davinci-sfkgpw` (1.39.0, 1.40.0), `claude/tender-franklin-0um5ex` (1.41.0, 1.42.0 und der WIP von 1.43.0, released über `claude/bold-dirac-3hmh3t`), `claude/bold-dirac-3hmh3t` (1.43.0 bis 1.48.0), `claude/fervent-wright-o6okqu` (1.49.0, 1.50.0).
+ganz auf main, ebenso `claude/ecstatic-knuth-3r4wah` (1.30.1 und der WIP der CAKE-Farm), `claude/festive-ritchie-lr7bct` (1.31.0), `claude/eager-newton-159yqj` (1.32.0), `claude/funny-cerf-k015h3` (1.33.0, 1.34.0, WIP von 1.35.0), `claude/wizardly-maxwell-lyk1it` (Fables, in 1.34.0) und `claude/ecstatic-clarke-tgemht` (1.35.0 bis 1.38.0), `claude/sleepy-davinci-sfkgpw` (1.39.0, 1.40.0), `claude/tender-franklin-0um5ex` (1.41.0, 1.42.0 und der WIP von 1.43.0, released über `claude/bold-dirac-3hmh3t`), `claude/bold-dirac-3hmh3t` (1.43.0 bis 1.48.0), `claude/fervent-wright-o6okqu` (1.49.0 bis 1.51.0).
 
 ### Als Nächstes: vollständige Analyse aller ETFs, Körbe, Metalle, Rohstoffe und Pools (Auftrag nach 1.18.0, in 1.20.0 umgesetzt)
 

@@ -154,7 +154,7 @@ function closePerpsDialog(bot: PortfolioBot, open: string[], hooks: TraderViewHo
       h('p', { class: 'small' }, `Der Bot schließt ${open.join(', ')} auf Hyperliquid zum Kurs von jetzt (Order sofort oder gar nicht, höchstens 1 % vom Kurs) und löscht ihre Stops.`),
       h('p', { class: 'small muted' }, 'Danach nimmt er kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst. Das USDC bleibt im Perps-Konto.'),
     ],
-    'Schließen',
+    'Alle schließen',
     () => {
       void hooks.runTrade('Alle Positionen schließen', async (progress) => {
         hooks.toast(await hooks.runner.closePerps(bot.id, progress));

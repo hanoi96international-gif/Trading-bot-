@@ -33,6 +33,25 @@ export function stopIsStale(markPx: number, size: number, stopPx: number | undef
   return Math.abs(wanted - stopPx) / markPx > distance / 3 && (size > 0 ? wanted > stopPx : wanted < stopPx);
 }
 
+/** Room kept between the stop and the liquidation price (share of that price): the stop must fire first. */
+export const STOP_LIQUIDATION_MARGIN = 0.03;
+
+/**
+ * The stop of a position: its distance from the price, but never beyond the liquidation price. With cross margin the
+ * account's other positions, or less USDC in it, move the liquidation closer than the leverage alone would.
+ */
+export function safeStopPx(markPx: number, size: number, distance: number, liquidationPx?: number): number {
+  const px = size > 0 ? markPx * (1 - distance) : markPx * (1 + distance);
+  if (!liquidationPx || !(liquidationPx > 0)) return px;
+  return size > 0 ? Math.max(px, liquidationPx * (1 + STOP_LIQUIDATION_MARGIN)) : Math.min(px, liquidationPx * (1 - STOP_LIQUIDATION_MARGIN));
+}
+
+/** A stop that would no longer fire before the liquidation (the liquidation price moved up to it or past it). */
+export function stopBeyondLiquidation(size: number, stopPx: number | undefined, liquidationPx: number | undefined): boolean {
+  if (stopPx === undefined || !liquidationPx || !(liquidationPx > 0)) return false;
+  return size > 0 ? stopPx < liquidationPx * (1 + STOP_LIQUIDATION_MARGIN / 2) : stopPx > liquidationPx * (1 - STOP_LIQUIDATION_MARGIN / 2);
+}
+
 /** A change of one coin's position on perpetuals. */
 export interface PerpsMove {
   coin: string;

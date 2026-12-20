@@ -198,7 +198,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.50.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.50.0.apk).
+   [Conan Money herunterladen (aero-bot-1.51.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.51.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -1717,6 +1717,13 @@ nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unt
 - **Automatisch:** Der Bot handelt allein, aber nur innerhalb seiner Limits. Das bestätigst du einmal mit
   Fingerabdruck/PIN.
 
+**Keine doppelte Aktion (ab 1.51.0):** Vor jeder Aktion mit echtem Geld merkt sich der Bot sie mit der Nonce der Wallet.
+Wird die App mittendrin beendet oder kommt keine Bestätigung, prüft er beim nächsten Blick zuerst die Nonce: unverändert
+heißt nichts gesendet (er macht normal weiter), eine offene Transaktion heißt warten (bis zu 30 Minuten), eine neue
+Nonce heißt wahrscheinlich ausgeführt. Dann meldet er „Unklar, ob … ausgeführt wurde“, zählt die Aktion fürs Tageslimit
+und macht sie nicht sofort noch einmal (ein Sparplan nimmt seinen nächsten Termin, die anderen warten 30 Minuten). Im
+Verlauf der Wallet siehst du, ob sie durchging.
+
 | Bot | Was er tut |
 |---|---|
 | **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins. Ab 1.30.1 zeigt die Karte Vault, Protokoll, TVL, Eingezahlt, Wert jetzt, APR und Zinsen bisher (auch über Wechsel hinweg); er zählt und bewegt nur seine eigenen Anteile am Vault und lässt das freie Geld eines Portfolio-Traders in Ruhe |
@@ -1829,6 +1836,13 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   - Positionen im Konto, die nicht von ihm sind, fasst er nicht an (der Coin wird ausgelassen). Not-Stopp wie auf
     DEXen: er schließt alle Positionen. Im Testmodus rechnet er auf dem Papier mit den Kursen und dem Funding von
     Hyperliquid.
+  - **Ab 1.51.0:** Der Stop steht gleich nach der Order an der Börse (nicht erst beim nächsten Blick). Liegt der
+    Liquidationspreis näher als der Stop (Marge über das ganze Konto: andere Positionen oder weniger USDC darin),
+    setzt der Bot den Stop 3 % vor die Liquidation. Kommt die Antwort auf eine Order nicht an (Netz weg), merkt er sich
+    die Order vorher und übernimmt beim nächsten Blick die Position, die sie im Konto gemacht hat, statt sie für fremd
+    zu halten. **„Alle Positionen schließen“** auf seiner Karte schließt alles sofort (nur reduzierend, mit
+    Fingerabdruck/PIN); danach nimmt er kein echtes Geld mehr, bis du es wieder erlaubst. Löschst du den Bot mit offenen
+    Positionen, bleiben sie auf Hyperliquid offen (mit ihren Stops); der Dialog sagt das.
   - **Gemessen** (19.12.2026, Tageskerzen und stündliches Funding von Hyperliquid, Kosten 0,1 % je Order; vor Mai 2023
     kennt Hyperliquid kein Funding, dort mit seinem Grundsatz von 0,01 % je 8 Stunden gerechnet), 9 Coins, ab Juni 2021,
     Gesamtergebnis (größter Rückgang):
@@ -2418,7 +2432,16 @@ Solana (ab 1.21.0), ohne `@solana/web3.js` (nur `@noble/curves` und `@noble/hash
   `reviewPortfolio(…, { perps })` mit Hebel, Shorts (`PERPS_SHORT_RULE` 'net'), Funding je Tag, Stop und Liquidation
   (alle Coins am Tagestief gegen 3 % Erhaltungsmarge). `bot-runner.ts` `stepPortfolioPerps`: Papier
   (`paperPerpsLook`/`paperPerpsFill`) oder echt (`syncPerps` gleicht Buch und Konto ab, `perpsTrade` über `act`,
-  `perpsStops`), signiert mit `signL1Action` wie die HyperCore-Karte (`coreNonce` geteilt).
+  `perpsStops`), signiert mit `signL1Action` wie die HyperCore-Karte (`coreNonce` geteilt). Ab 1.51.0:
+  `PortfolioBook.perpsOrder` vor dem Senden gespeichert, `takeOverLostOrder` übernimmt eine Position, die eine Order
+  ohne Antwort gemacht hat (eine Ablehnung der Börse ist `CoreRefusal` und lässt nichts offen); `perpsStops` läuft auch
+  gleich nach einer Order, `safeStopPx`/`stopBeyondLiquidation` halten den Stop 3 % vor der Liquidation;
+  `BotRunner.closePerps` („Alle Positionen schließen“) über den Not-Stopp-Weg.
+- **Keine doppelte Aktion (ab 1.51.0):** `BotRunner.act` speichert vor `plan.run` `state.inFlight` (Titel, Dollar, Chain,
+  Nonce `latest` der Wallet; nicht für Hyperliquid, dort `perpsOrder`), gelöscht nach dem Buchen oder bei einem klaren
+  Fehler; nur „Keine Bestätigung“ lässt ihn stehen. `step` ruft zuerst `settleInFlight` (Nonce gleich → weiter, offene
+  Transaktion → warten bis 30 min, neue Nonce → „Unklar, ob …“, zählt fürs Tageslimit, Sparplan nächster Termin, sonst
+  30 min Pause).
 
 - `src/solana/`: `base.ts` (Base58, Base64, compact-u16), `keys.ts` (ed25519, Ableitung wie Phantom über SLIP-0010
   m/44'/501'/n'/0', Import als Base58 oder Zahlenliste), `programs.ts` (System, Token, Token-2022, Token-Konten

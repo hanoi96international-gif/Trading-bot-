@@ -79,7 +79,7 @@ interface World {
   /** Withdrawals asked for: everything or a part, and the caller's own shares. */
   withdrawals: { all: boolean; own?: bigint }[];
   /** Hyperliquid's perps account of the world: value, positions, open stops, and the actions signed by the wallet. */
-  perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number>; dropAnswer?: boolean; refuse?: boolean };
+  perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number>; dropAnswer?: boolean; refuse?: boolean; liquidation?: Map<string, number> };
   nonce: number;
   openTx: number;
   /** The next swap gets no confirmation: its transaction was mined (the nonce moves on) or is still open. */
@@ -293,7 +293,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
         assert.equal(user, WALLET);
         const assetPositions = [...world.perps.positions].map(([coin, p]) => ({
           type: 'oneWay',
-          position: { coin, szi: String(p.size), entryPx: String(p.entry), positionValue: String(Math.abs(p.size) * (world.perps.marks.get(coin) ?? p.entry)), unrealizedPnl: '0', liquidationPx: null, marginUsed: '1', leverage: { type: 'cross', value: 2 }, cumFunding: { sinceOpen: '0' } },
+          position: { coin, szi: String(p.size), entryPx: String(p.entry), positionValue: String(Math.abs(p.size) * (world.perps.marks.get(coin) ?? p.entry)), unrealizedPnl: '0', liquidationPx: world.perps.liquidation?.has(coin) ? String(world.perps.liquidation.get(coin)) : null, marginUsed: '1', leverage: { type: 'cross', value: 2 }, cumFunding: { sinceOpen: '0' } },
         }));
         return { status: 200, body: JSON.stringify({ marginSummary: { accountValue: String(world.perps.value), totalMarginUsed: '0' }, crossMaintenanceMarginUsed: '0', withdrawable: String(world.perps.value), assetPositions }) };
       }
@@ -1751,6 +1751,8 @@ test('bot runner: "Alle Positionen schließen" closes the perps positions, remov
   assert.equal(world.perps.orders.length, 1, 'with its stop');
   world.perps.marks.set('ETH', 3100);
   now += 60_000;
+  // the actions of the day are used up: closing protects, it goes all the same
+  world.runner.state('bot-portfolio-1').dayActions = 24;
   const text = await world.runner.closePerps('bot-portfolio-1', () => undefined);
   assert.match(text, /Alle Positionen geschlossen/);
   assert.equal(world.perps.positions.size, 0, 'closed at the exchange');
@@ -1765,6 +1767,22 @@ test('bot runner: "Alle Positionen schließen" closes the perps positions, remov
   await world.runner.run();
   assert.equal(world.perps.positions.size, 0);
   await assert.rejects(world.runner.closePerps('bot-portfolio-1', () => undefined), /keine Position/);
+});
+
+test('bot runner: the stop at the exchange moves ahead of a liquidation price that came closer', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'auto', budgetUsd: 1000, risk: 'calm', venue: 'perps', leverage: 2, chains: [], maxTradeUsd: 5000 })]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  world.perps.marks.set('ETH', 3000);
+  world.perps.value = 1200;
+  await world.runner.run();
+  assert.ok(Math.abs(world.perps.orders[0]!.triggerPx - 1800) < 1, `40 % below: ${world.perps.orders[0]!.triggerPx}`);
+  // other positions in the account (cross margin): the liquidation of ETH is at 2.000 $ now
+  world.perps.liquidation = new Map([['ETH', 2000]]);
+  now += 6 * 60_000;
+  await world.runner.run();
+  assert.equal(world.perps.orders.length, 1, 'one stop');
+  assert.ok(Math.abs(world.perps.orders[0]!.triggerPx - 2060) < 1, `3 % above the liquidation: ${world.perps.orders[0]!.triggerPx}`);
+  assert.equal(world.runner.state('bot-portfolio-1').portfolio!.perps!.ETH!.stopPx, world.perps.orders[0]!.triggerPx);
 });
 
 test('bot runner: a refused perps order is not taken over later', async () => {
