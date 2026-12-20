@@ -6657,3 +6657,36 @@ button.link {
 .range-track.out {
   background: linear-gradient(90deg, rgba(255, 157, 77, 0.3), rgba(245, 185, 66, 0.7), rgba(255, 157, 77, 0.3));
 }
+
+/* savings plan: the next debit to the minute (1.52.0) */
+.bots-dca-next {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--good-soft);
+  overflow-wrap: anywhere;
+}
+
+.bots-dca-next.short {
+  background: var(--warn-soft);
+}
+
+.bots-dca-next.off {
+  background: var(--card2);
+}
+
+.bots-dca-when {
+  font-size: 17px;
+  line-height: 1.3;
+}
+
+.bots-dca-next .alert {
+  margin: 6px 0 0;
+}
+
+.summary-amounts {
+  overflow-wrap: anywhere;
+}

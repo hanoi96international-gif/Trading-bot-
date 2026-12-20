@@ -540,7 +540,7 @@ export class BotsView {
         ? h('strong', { class: 'bots-dca-when' }, exactWhenText(nextAt))
         : h('strong', { class: 'bots-dca-when' }, state.pending ? 'Wartet auf deine Bestätigung' : 'Bei der nächsten Prüfung'),
       h('span', { class: 'small' }, `${what}${nextAt !== undefined && nextAt > now ? ` · ${countdownText(nextAt, now)}` : ''}`),
-      later.length ? h('span', { class: 'small muted bots-dca-later' }, `Danach: ${later.map((at) => exactWhenText(at).replace(/\.\d{4},/, '.,')).join(' · ')}`) : null,
+      later.length ? h('span', { class: 'small muted bots-dca-later' }, `Danach: ${later.map((at) => exactWhenText(at).replace(/\.\d{4},/, '.,').replace(/ /g, '\u00a0')).join(' · ')}`) : null,
       funds
         ? short
           ? h('div', { class: 'alert warn small bots-dca-short', role: 'status' }, h('strong', {}, 'Guthaben reicht nicht. '), dcaFundsText(bot, funds, nextAt, exactWhenText), h('span', { class: 'muted' }, ` Stand ${relative(funds.at)}.`))
@@ -684,7 +684,7 @@ export class BotsView {
     const idle = tokens.filter((token) => token.address && /^(USDC|USDBC|USDT|USDT0|DAI|USDS|USDC\.E)$/i.test(token.symbol) && (token.usd ?? 0) >= IDLE_STABLE_USD);
     if (idle.length && !bots.some((bot) => bot.kind === 'yield')) {
       const best = idle.reduce((a, b) => ((b.usd ?? 0) > (a.usd ?? 0) ? b : a));
-      out.set('yield', `Passt zu dir: ${money(best.usd ?? 0)} ${best.symbol} liegen untätig auf ${chainLabel(best.chainId)}.`);
+      out.set('yield', `Passt zu dir: ${best.symbol} für ${money(best.usd ?? 0)} liegt ohne Zinsen auf ${chainLabel(best.chainId)}.`);
     }
     const low = this.hooks
       .positionChains()
@@ -921,7 +921,8 @@ export class BotsView {
             field('Wie oft', every),
           ),
           cover,
-          h('div', { class: 'bots-two' }, field(existing ? 'Nächster Kauf' : 'Erster Kauf', startMode), startField),
+          field(existing ? 'Nächster Kauf' : 'Erster Kauf', startMode),
+          startField,
           h('p', { class: 'small muted' }, 'Ab dem Termin kauft er im gewählten Abstand, immer zur selben Uhrzeit.'),
           field('Erinnerung vor dem Kauf', remind),
           h('p', { class: 'small muted' }, 'Eine Benachrichtigung vor jedem Kauf, mit dem freien Guthaben dafür. Fehlt Geld, meldet er sich auch ohne Erinnerung, bis zu einen Tag vorher.'),

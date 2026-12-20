@@ -1,13 +1,12 @@
 {
-  "versionCode": 79,
-  "versionName": "1.51.0-web",
-  "sw": "79-44b2d6d6d438",
+  "versionCode": 80,
+  "versionName": "1.52.0-web",
+  "sw": "80-13afab8ab0ce",
   "notes": [
-    "Portfolio-Trader mit Hebel: Kommt die Antwort auf eine Order nicht an (Netz weg), übernimmt der Bot die Position beim nächsten Blick und schützt sie mit ihrem Stop",
-    "Stop an der Börse gleich nach der Order und immer 3 % vor der Liquidation, auch wenn andere Positionen im Konto die Liquidation näher rücken",
-    "Neu: „Alle Positionen schließen“ auf der Karte des Perps-Traders; der Löschen-Dialog sagt, dass offene Positionen auf Hyperliquid bleiben",
-    "Bots kaufen oder verkaufen nach einer Transaktion ohne Bestätigung (oder wenn die App mittendrin beendet wurde) nicht blind ein zweites Mal",
-    "Schützende Aktionen (Positionen schließen, Positions-Schutz, Verkäufe) hält das Limit von 24 Aktionen am Tag nicht mehr auf",
-    "Klarere Texte: Akku-Optimierung, Puffer bis zur Liquidation"
+    "Sparplan: nächste Abbuchung auf die Minute (Datum, Uhrzeit, Countdown, die Termine danach) und ersten oder nächsten Kauf auf einen Termin legen",
+    "Sparplan: Erinnerung vor jedem Kauf mit dem freien Guthaben, Warnung bis zu einen Tag vorher, wenn das Geld nicht reicht",
+    "Portfolio-Trader: neue Regel (Durchschnitte 40/80/160 Tage, 2 % Schwelle), im Rückblick seit 2021 in allen 18 Vergleichen mehr Gewinn",
+    "Perps: geschlossene Positionen zum echten Ausführungspreis von Hyperliquid gebucht",
+    "Übersicht: Positionen nur noch einmal, mit den Token-Mengen"
   ]
 }

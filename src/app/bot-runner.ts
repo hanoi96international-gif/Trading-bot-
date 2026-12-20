@@ -324,6 +324,8 @@ export interface BotRunnerHooks {
   saveSettings(): void;
   /** A bot's state changed: the open app draws it again. */
   changed(): void;
+  /** A bot sent a transaction (or an order): the wallet reads its balances again. */
+  walletMoved?(): void;
 }
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
@@ -3492,6 +3494,7 @@ export class BotRunner {
       // the old one until then)
       this.reserve = undefined;
       if (this.reserveShown) this.reserveShown = { ...this.reserveShown, at: 0 };
+      this.hooks.walletMoved?.();
     }
     state.inFlight = undefined;
     recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash });

@@ -29,9 +29,72 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (20.12.2026 vormittags, released ist 1.51.0)
+## Stand und offene Punkte (20.12.2026 nachmittags, released ist 1.52.0)
 
-### Übergabe (20.12.2026 vormittags, siebter Stand): hier anfangen
+### Übergabe (20.12.2026 nachmittags, achter Stand): hier anfangen
+
+**Letzter Auftrag** (Session auf `claude/laughing-clarke-f301g2`, Keystore im Scratchpad dieser Session): **„Weiter mit
+Übergabe und alles offen ist der Reihe nach abarbeiten / Bei sparplan Erinnerungen vor der Ausführung und Hinweis auf
+nicht genug Guthaben / Die bots müssen optimiert werden besonders der Portfolio bot / Das goal ist die maximale
+Gewinnerzielung“**, mittendrin **„Genaue Datenanzeige auf die Minute wann die Lastschrift für den sparplan erfolgt /
+Jetzt beginnt der feinschliff für alles“**. Released: **1.52.0** (Abschnitt unten).
+
+**Offen, nur mit dem Nutzer** (unverändert aus dem siebten Stand): graue Token-Logos (Foto), Zeitplan des
+Fables-Spiegels (Entscheidung), am Gerät prüfen (Liste „Als Nächstes“, zuerst 1.52.0), Fristen (Relay-Schlüssel vor
+dem 23.2.2027, Play Protect).
+
+**Weitere Ideen für mehr Gewinn (gemessen, nicht gebaut):** Zinsen auf freies Geld bringen im Rückblick ab Juni 2021
+gut +30 Punkte (9 Coins „Ruhig“ +126 % statt +93 %), brauchen aber die Zustimmung des Nutzers („Zinsen erlauben …“ auf
+der Karte, so gewollt seit 1.30.1). Hebel und Shorts auf Perps bringen im Rückblick mehr, mit Rückgängen um 60 %.
+„Normal“ statt „Ruhig“ bringt seit Regel 3 meist mehr (9 Coins ab 2021 +117 % statt +93 %) bei 42 % statt 29 % Rückgang.
+
+### 1.52.0 (released 20.12.2026 nachmittags, Branch `claude/laughing-clarke-f301g2`, versionCode 80): Sparplan-Termine, Regel 3
+
+- **Sparplan, Termin auf die Minute:** Karte `.bots-dca-next` (`dcaPlanBlock` in `bots-ui.ts`): „Nächste Abbuchung“
+  (im Testmodus „Nächster Testkauf …“, mit „Vorher fragen“ „… nach deiner Bestätigung“) mit Wochentag, Datum, Uhrzeit
+  (`exactWhenText`: „Mo., 21.12.2026, 09:00 Uhr“), Betrag mit Dollar, `countdownText` („in 18 Std. 42 Min.“), die drei
+  Termine danach (`dcaTurns`), das freie Guthaben und die Erinnerung. Formular: „Erster Kauf“ (Sofort / Zu einem Termin)
+  bzw. „Nächster Kauf“ (Wie geplant / Zu einem Termin), `datetime-local` → `DcaBot.startAt` (`startAtOf`: nicht in der
+  Vergangenheit, höchstens ein Jahr voraus); `add`/`update` setzen `nextAt`. **Geändert:** Eine Änderung von Betrag,
+  Modus, Abstand, Erinnerung lässt den Termin stehen (vorher begann der Plan neu und kaufte beim nächsten Blick).
+  `nextSchedule` hält bei ganzen Tagen die Uhrzeit über die Sommerzeit (`addLocalDays`).
+- **Erinnerung und zu wenig Guthaben:** `DcaBot.remindHours` (Auswahl Keine/1/3/12 h/1/3 Tage, kürzer als der Abstand;
+  ohne Wahl `defaultRemindHours`: täglich und länger 12 h, 12 h → 3 h, 4 h → 1 h, stündlich keine, gilt auch für
+  ältere Sparpläne). `watchDcaFunds` liest beim Warten `spendable` (`BotState.funds`, `DcaFunds`: frei, je Kauf mit
+  Rücksetzer-Faktor und Limit je Aktion, `covers`), im Tag vor dem Kauf alle 3 h, bei Mangel alle 30 min
+  (`dcaNextLook` in `wanted()`). `dcaNotice`: Erinnerung zur Zeit (`remindedFor`), fehlendes Geld bis 24 h vorher, auch
+  ohne Erinnerung, höchstens alle 12 h (`shortToldFor`/`shortToldAt`); der ausgelassene Kauf meldet sich nur, wenn die
+  Warnung über 12 h her ist. Nicht im Testmodus. Übersicht: `.bots-short-notice` (`BotsView.shortPlans`), Punkt am
+  Reiter Bots. Formular: `.bots-dca-cover` („Im Wallet: … reicht für n Käufe“).
+- **Portfolio-Trader Regel 3** (`PORTFOLIO_RULE` 3): `TREND_DAYS` 40/80/160, `TREND_BAND` 0,02 (`trendSides`). Messung
+  (Skripte nur im Scratchpad, Simulator gegen `reviewPortfolio` auf die Stelle genau geprüft): Gitter über Band,
+  Prüfabstand, Schwelle, Längen, Vol-Ziel, Deckel, Anteile, Potenz, Steigung, Marktlage auf 3 Coin-Gruppen × 2 Hälften
+  × 2 Risiken, dann je Kalenderjahr und auf 24 zufälligen 8er-Gruppen aus 20 Coins, mit 0,1/0,3/0,5 % Kosten. Robust:
+  Schwelle 1,5–2,5 % und Längen um 35–45/70–90/140–180; gewählt die Mitte (in jedem Jahr und jeder Kostenstufe
+  positiv). Ergebnis mit dem App-Code: alle 18 Rückblicke besser (README). Zusatz-Werkzeuge schlagen auch die neue Regel
+  nicht beständig (bleiben Anzeige). Bestehende Bots: Notiz „Neue Regel: Durchschnitte von 40, 80 und 160 Tagen …“.
+- **Sparplan „Mehr bei Rücksetzern“ nachgerechnet:** im Mittel 1–2,5 % günstigerer Durchschnittskurs (BTC, ETH, SOL,
+  BNB, LINK, AVAX, 2021–2025, täglich/wöchentlich), nur in sehr steilen Anstiegen teurer; bleibt, Text nennt es.
+- **Perps:** verschwundene/kleinere Positionen zum echten Ausführungspreis gebucht (`userFillsByTime`, `closedByFills`,
+  `book.perpsSeenAt`), siehe README. **Übersicht:** Liste „In Positionen“ der Wallet-Karte entfernt (doppelt), dafür
+  Token-Mengen in der Positionskarte (`.summary-amounts`). Text „USDC für … liegt ohne Zinsen“ statt „… $ USDC liegen
+  untätig“.
+- **Tests:** `npm test` 489 (neu: Erinnerung, Warnung, `dcaNextLook`, Sommerzeit in `test/bots.test.ts`; Erinnerung,
+  Warnung, Termin bleibt in `test/bot-runner.test.ts`; Fills in `test/hyperliquid-perps.test.ts`), `tsc`, `npm run
+  test:app` ganz grün 186 ✔ („24287 in 1795 Multicall3-Anfragen, 668 einzeln“; neu: Karte „Nächste Abbuchung“ mit Datum,
+  Uhrzeit, Countdown, „Danach“, freiem Guthaben, Erinnerung; Termin im Formular auf die Minute, Screenshots
+  `33-sparplan-gekauft`, `33a-sparplan-termin`; die Seite läuft in Europe/Berlin, Node in UTC: Zeiten im Test über
+  `page.evaluate` rechnen), `npm run test:web` 14 ✔, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0
+  Lint-Hinweise, signiert, Zertifikat geprüft (APK 2.829.055 Bytes). Nicht am Gerät, nicht mit echtem Geld.
+- **Gemessen nach dem Release** (Auftrag „Portfolio bot und trader lern bot muss immer weiter dazulernen … von jeder
+  Marktsituation“; Skripte nur im Scratchpad): (1) Portfolio-Trader, Hedge/„Follow the leader“ über 8 Varianten der Regel
+  (Längen 20…50, Schwelle 2/4 %, Marktlage, Potenz, Steigung), auch je Marktlage (BTC-Trend × Schwankung): in 0–7 von 18
+  Rückblicken besser, im Mittel 2 bis 16 Punkte schlechter; nur mit Vorsprung ab 10 % Log-Rendite wechseln: fast nie
+  ausgelöst, gleich der Regel. (2) Lern-Trader mit Bewertung je Marktlage (Trend × Schwankung des Coins, 31 Coins,
+  Tageskerzen): Mittel −18,3 % bzw. −10,1 %, Median −14,8 % bzw. −22,7 % statt −16,9 %/−12,9 %; nichts Beständiges,
+  nicht eingebaut.
+
+### Übergabe (20.12.2026 vormittags, siebter Stand)
 
 **Letzter Auftrag** (Session auf `claude/fervent-wright-o6okqu`, Keystore im Scratchpad dieser Session): **„Sichere erstmal
 alles was noch offen ist in der Übergabe / Danach vollständige Analyse der App / Suche nach allen Schwachstellen und
@@ -1530,6 +1593,11 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 AAA. **Als Nächstes (Session):** siehe „Übergabe (19.12.2026 abends, dritter Stand)“ ganz oben: Zeitplan des
    Fables-Spiegels mit dem Nutzer besprechen, graue Token-Logos (Foto vom Nutzer).
+
+AAA00000000000000000000. **Nach 1.52.0 (nur der Nutzer):** Sparplan bearbeiten: Karte „Nächste Abbuchung“ mit Datum
+   und Uhrzeit, „Nächster Kauf → Zu einem Termin …“ auf eine Minute in der Zukunft stellen und prüfen, dass er dann
+   kauft; Erinnerung kommt zur gewählten Zeit vorher; mit zu wenig USDC kommt die Warnung bis zu einen Tag vorher (auch
+   auf der Übersicht). Portfolio-Trader: Notiz „Neue Regel …“ im Verlauf, Rückblick neu gerechnet.
 
 AAA0000000000000000000. **Nach 1.51.0 (nur der Nutzer):** Perps-Trader mit echtem Geld: Stop steht auf
    app.hyperliquid.xyz gleich nach der Order; „Alle Positionen schließen“ auf der Karte schließt alles (danach „Echtes

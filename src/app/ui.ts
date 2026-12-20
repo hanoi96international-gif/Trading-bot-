@@ -650,6 +650,8 @@ export class AppUi {
         // a bot ran in the background: drawn when no finger is on the page
         if (this.tab === 'bots' || this.tab === 'start' || this.tab === 'positionen') this.update();
       },
+      // the wallet's list (and what the forms say about it) shows the balances after a bot's purchase
+      walletMoved: () => this.loadBalances(0),
     });
     this.botsView = new BotsView({
       runner: this.bots,
