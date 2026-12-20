@@ -3,11 +3,12 @@
 // order fires, which vault is better, what fits the limits). src/app/bot-runner.ts reads the chain and carries the
 // decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
 import type { Timeframe } from './trading/candles.ts';
+import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from './trading/carry.ts';
 import type { EnterDecision } from './trading/learner.ts';
 import { PORTFOLIO_COINS, type CoinSignal, type MarketRegime, type PortfolioReview, type PortfolioRisk } from './trading/portfolio.ts';
 import { allVariants } from './trading/strategies.ts';
 
-export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'trader' | 'portfolio';
+export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'trader' | 'portfolio' | 'carry';
 
 /**
  * How a bot acts: "test" only works out what it would do (nothing is sent), "ask" proposes it and waits for the
@@ -24,6 +25,7 @@ export const BOT_KIND_NAMES: Record<BotKind, string> = {
   guard: 'Positions-Schutz',
   trader: 'Lern-Trader',
   portfolio: 'Portfolio-Trader',
+  carry: 'Funding-Carry',
 };
 
 export const BOT_MODE_NAMES: Record<BotMode, string> = { test: 'Testmodus', ask: 'Vorher fragen', auto: 'Automatisch' };
@@ -230,6 +232,68 @@ export interface PortfolioBot extends BotCommon {
 
 export type PortfolioVenue = 'spot' | 'perps';
 
+/**
+ * Funding carry on Hyperliquid (since 1.54.0): holds a coin as spot on HyperCore and shorts its perp by the same size,
+ * so the price cancels out and the funding the longs pay is earned; the capital goes into the coin whose funding paid
+ * best over the last three weeks (src/trading/carry.ts). Its chain is HyperCore (HYPERCORE_ID).
+ */
+export interface CarryBot extends BotCommon {
+  kind: 'carry';
+  budgetUsd: number;
+  /** Leverage of the short: 1 (half the capital as margin) or 2 (a third). */
+  leverage: number;
+  /** Coins it may use (CARRY_COINS). */
+  coins: string[];
+}
+
+/** What the funding carry holds and earned (in BotState.carry). */
+export interface CarryBook {
+  /** The book is only on paper (test mode). */
+  paper: boolean;
+  /** The coin the carry is in (undefined: the USDC waits). */
+  coin?: string;
+  /** Coins held as spot, and shorted as a perp (the same size). */
+  size?: number;
+  /** Price at the opening or the last balance of the legs. */
+  refPx?: number;
+  /** Paper: USDC not in the carry, and the short's margin with its funding. */
+  cash?: number;
+  margin?: number;
+  /** When the paper book booked its funding last. */
+  lookedAt?: number;
+  /** Funding received and fees paid since the start (dollars). */
+  fundingUsd: number;
+  feesUsd: number;
+  /** Funding of the last weeks per coin (percent a year), when it was read, and the choice made from it. */
+  yields?: Record<string, number>;
+  yieldsAt?: number;
+  why?: string;
+  /** Value of the carry now (dollars), and a point a day for the card's line. */
+  valueUsd?: number;
+  curve?: [number, number][];
+  /** Real money: the legs are being closed (a switch or the funding turned): the next look finishes it. */
+  closing?: boolean;
+  /** Real money: the coin a switch goes into once the old carry is closed. */
+  next?: string;
+  /** Funding Hyperliquid booked for the short at the last look (to count what came in since). */
+  fundingSeen?: number;
+  /** The stop of the short at the exchange (order id and trigger). */
+  stopOid?: number;
+  stopPx?: number;
+  /** Why it waits (no USDC on HyperCore, a leg too small …). */
+  blocked?: string;
+  /**
+   * Real money: an opening on its way (saved before the short is sent, cleared when both legs are booked). An answer
+   * lost to the network or an app that ended between the legs leaves it: the next look takes the short over as the
+   * carry's own (it is not a stranger's position) and evens out the spot leg. `spotBefore`: the coin's free spot
+   * before (coins of the user are not the carry's).
+   */
+  opening?: { coin: string; size: number; spotBefore: number; at: number };
+  /** Hyperliquid's account: USDC in the spot and the perps account at the last look. */
+  spotUsdc?: number;
+  perpUsdc?: number;
+}
+
 /** The perps trader: leverage between 1 and 3 (src/trading/portfolio-perps.ts, PERPS_MAX_LEVERAGE). */
 export function perpsLeverage(bot: Pick<PortfolioBot, 'venue' | 'leverage'>): number {
   return bot.venue === 'perps' ? Math.min(3, Math.max(1, bot.leverage ?? 1)) : 1;
@@ -243,7 +307,7 @@ export interface PortfolioSource {
   symbol?: string;
 }
 
-export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | TraderBot | PortfolioBot;
+export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | TraderBot | PortfolioBot | CarryBot;
 
 // ------------------------------------------------------------------ state
 
@@ -380,6 +444,8 @@ export interface BotState {
   curve?: [number, number, number][];
   /** Portfolio-Trader: its holdings, the rule's signals and its review. */
   portfolio?: PortfolioBook;
+  /** Funding carry: its legs, funding and fees. */
+  carry?: CarryBook;
   history: BotAction[];
 }
 
@@ -650,6 +716,8 @@ export const DEFAULT_LIMITS: Record<BotKind, { maxTradeUsd: number; maxDayUsd: n
   trader: { maxTradeUsd: 1000, maxDayUsd: 3000 },
   // building the portfolio up takes one swap per coin: a day must hold the whole budget
   portfolio: { maxTradeUsd: 1000, maxDayUsd: 5000 },
+  // opening the carry is one action with the whole budget
+  carry: { maxTradeUsd: 2000, maxDayUsd: 5000 },
 };
 
 /** Costs the learning trader counts per buy and per sell (pool fee, price impact and gas of a swap): 0,3 %. */
@@ -781,6 +849,13 @@ export function checkBot(bot: BotSettings): void {
       }
       if (!(bot.maxDrawdownPercent >= 10 && bot.maxDrawdownPercent <= 60)) fail('Der Not-Stopp muss zwischen 10 und 60 % Rückgang liegen.');
       if (bot.parkCash !== undefined && typeof bot.parkCash !== 'boolean') fail('Die Einstellung „Freies Geld verzinsen“ ist ungültig.');
+      return;
+    case 'carry':
+      if (!Array.isArray(bot.coins) || !bot.coins.length) fail('Bitte mindestens einen Coin wählen.');
+      if (bot.coins.some((coin) => !CARRY_COINS.some((known) => known.coin === coin))) fail('Ein gewählter Coin ist der App für den Carry nicht bekannt.');
+      if (new Set(bot.coins).size !== bot.coins.length) fail('Ein Coin ist doppelt gewählt.');
+      if (!CARRY_LEVERAGES.includes(bot.leverage)) fail('Der Hebel des Shorts muss 1 oder 2 sein.');
+      if (!(bot.budgetUsd >= CARRY_MIN_BUDGET_USD)) fail(`Bitte ein Budget ab ${CARRY_MIN_BUDGET_USD} $ (darunter wäre ein Teil kleiner als Hyperliquids kleinste Order).`);
       return;
   }
 }
@@ -1271,6 +1346,8 @@ export function botSummary(bot: BotSettings): string {
     case 'portfolio':
       if (bot.venue === 'perps') return `${bot.coins.join(', ')} auf Hyperliquid, Hebel ${String(perpsLeverage(bot)).replace('.', ',')}×${bot.shorts ? ' mit Shorts' : ''}, Budget ${dollarText(bot.budgetUsd)}`;
       return `${bot.coins.join(', ')} über ${bot.chains.length} ${bot.chains.length === 1 ? 'Chain' : 'Chains'}, Budget ${dollarText(bot.budgetUsd)}`;
+    case 'carry':
+      return `Funding von ${bot.coins.join(', ')} auf Hyperliquid, Short ${bot.leverage}×, Budget ${dollarText(bot.budgetUsd)}`;
   }
   return BOT_KIND_NAMES[(bot as BotSettings).kind];
 }
@@ -1288,6 +1365,20 @@ export interface BotGuide {
 }
 
 export const BOT_GUIDES: Record<BotKind, BotGuide> = {
+  carry: {
+    short:
+      'Verdient das Funding auf Hyperliquid, ohne auf den Kurs zu wetten: hält einen Coin und shortet ihn gleich groß. Gemessen seit 2023 etwa 13 % im Jahr, nie mehr als 1 % Rückgang.',
+    when:
+      'Liest einmal am Tag das Funding der letzten drei Wochen von BTC, ETH, HYPE und SOL. Bei jedem Durchlauf (im Hintergrund etwa jede Minute) prüft er Kurs, Marge und den Stop an der Börse.',
+    what:
+      'Wer auf Hyperliquid mit Perps long ist, zahlt den Shorts meist Funding: schon der Grundzins sind 0,01 % je 8 Stunden (11 % im Jahr), in Anstiegen oft viel mehr. Der Bot kauft den Coin im Spot-Konto von HyperCore und shortet den Perp gleich groß: Steigt der Kurs, verliert der Short, was der Coin gewinnt, und umgekehrt. Übrig bleibt das Funding. Er nimmt den Coin, der zuletzt am meisten zahlte, und wechselt nur, wenn ein anderer aufs Kapital mindestens 4 Punkte im Jahr mehr bringt (ein Wechsel kostet etwa 0,3 % des Kapitals). War das Funding seines Coins zuletzt nicht positiv und keins besser, schließt er und wartet mit USDC.',
+    safety:
+      'Er braucht dein USDC auf HyperCore (Reiter Swap → Bridge, HyperCore). Bei Hebel 2 liegt ein Drittel als Marge im Perps-Konto, zwei Drittel stecken im Coin; bei Hebel 1 je die Hälfte. Bewegt sich der Kurs 25 % (bei Hebel 1: 40 %), gleicht er Marge und Größe neu aus. Dazu hat der Short einen Stop an der Börse, der vor der Liquidation schließt, auch wenn die App schläft; danach verkauft er den Coin. Risiken, die er nicht wegnimmt: Hyperliquid selbst, die Token UBTC, UETH und USOL (von Unit verwahrt), und Zeiten mit niedrigem oder negativem Funding (2026 brachte er nur etwa 5 %).',
+    example:
+      '1.000 $ mit Hebel 2 in HYPE: 667 $ HYPE im Spot-Konto, 667 $ HYPE short, 333 $ Marge. Bei 15 % Funding im Jahr kommen etwa 100 $ im Jahr (27 Cent am Tag). Mit echten Daten von Juni 2023 bis Dezember 2026: 13,4 % im Jahr (2023 15 %, 2024 19,5 %, 2025 14,6 %, 2026 5,6 %), der größte Rückgang unter 1 %. Immer nur BTC hätte 9,8 % gebracht.',
+    fits:
+      'Für Geld, das in USDC Zinsen bringen soll, mehr als ein Stablecoin-Vault, ohne Kursrisiko. Nichts für Geld, das du bald brauchst: Ein Wechsel kostet Gebühren, und das Funding kann wochenlang niedrig sein. Kein Bot kann Gewinne versprechen.',
+  },
   portfolio: {
     short:
       'Budget freigeben, den Rest macht der Bot: hält Bitcoin, Ethereum und andere große Coins, solange ihr Trend steigt, und verkauft sie, wenn er dreht. Auf allen deinen Chains.',
@@ -1497,6 +1588,15 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         `Fällt sein Kapital ${percentText(bot.maxDrawdownPercent)} unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst.`,
       ];
     }
+    case 'carry': {
+      const share = bot.leverage / (bot.leverage + 1);
+      return [
+        `Legt ${dollarText(bot.budgetUsd)} auf Hyperliquid an: ${percentText(share * 100)} in den Coin im Spot-Konto und genauso viel short als Perp, ${percentText((1 - share) * 100)} als Marge im Perps-Konto. Der Kurs hebt sich auf, das Funding bleibt.`,
+        `Wählt aus ${bot.coins.join(', ')} einmal am Tag den Coin, dessen Funding in den letzten 3 Wochen am meisten zahlte; wechselt nur für mindestens 4 Punkte im Jahr mehr aufs Kapital.`,
+        `Gleicht Marge und Größe aus, wenn sich der Kurs ${percentText((bot.leverage === 1 ? 0.4 : 0.25) * 100)} bewegt hat; der Stop an der Börse schließt den Short vor der Liquidation, dann verkauft er auch den Coin.`,
+        'Neues Geld zählt für die Limits je Aktion und Tag; Schließen, Ausgleichen und der Stop nicht.',
+      ];
+    }
   }
 }
 
@@ -1511,6 +1611,16 @@ export function modeExplanation(bot: BotSettings): string {
         return 'Vorher fragen: schlägt jeden Kauf und Verkauf mit einer Benachrichtigung vor (gilt eine Stunde); du führst ihn im Reiter Bots aus.';
       case 'auto':
         return 'Automatisch: kauft und verkauft allein, innerhalb der Limits. Den Not-Stopp löst er auch über der Gasgrenze aus.';
+    }
+  }
+  if (bot.kind === 'carry') {
+    switch (bot.mode) {
+      case 'test':
+        return 'Testmodus: rechnet mit den echten Kursen und dem echten Funding von Hyperliquid auf dem Papier. Es wird nichts gesendet.';
+      case 'ask':
+        return 'Vorher fragen: schlägt jede Änderung der Seiten mit einer Benachrichtigung vor (gilt eine Stunde); den Stop des Shorts an der Börse setzt er selbst.';
+      case 'auto':
+        return 'Automatisch: öffnet, wechselt, gleicht aus und schließt allein, innerhalb der Limits.';
     }
   }
   if (bot.kind === 'trader') {

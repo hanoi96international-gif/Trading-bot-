@@ -5222,16 +5222,23 @@ export class AppUi {
     }
     const apr = earningApr(current, slotDex(slot.settings));
     if (apr !== undefined || current.earning !== 'aero') return { apr, perDayUsd: current.perDayUsd };
+    // what the stream paid staked liquidity of the pool last week (fables.fi), else DefiLlama's average
+    const settled = slotDex(slot.settings) === 'fables' && view.pool ? this.engine?.fablesStakedApr(view.pool) : undefined;
+    if (settled !== undefined) return { apr: settled, perDayUsd: perDay(settled), finder: 'FABLES laut fables.fi (letzte abgerechnete Woche)' };
     const finder = this.fablesApr(slot, view);
     if (finder === undefined) return {};
     return { apr: finder, perDayUsd: perDay(finder), finder: 'FABLES laut DefiLlama (Ø der Range)' };
   }
 
-  /** Fables: the APR of staked liquidity in range of the position's pool, from the pool finder (DefiLlama). */
+  /**
+   * Fables: the APR of staked liquidity in range of the position's pool: what fables.fi settled last week, else the
+   * pool finder's (DefiLlama).
+   */
   private fablesApr(slot: SlotStatus, view: PositionView): number | undefined {
     const tokens = view.tokenAddresses?.slice(0, 2);
     if (slotDex(slot.settings) !== 'fables' || !tokens || tokens.length < 2) return undefined;
-    return fablesPoolApr(this.hooks.poolFinder.state().pools, slot.chainId, tokens);
+    const settled = view.pool ? this.engine?.fablesStakedApr(view.pool) : undefined;
+    return settled ?? fablesPoolApr(this.hooks.poolFinder.state().pools, slot.chainId, tokens);
   }
 
   /**

@@ -940,6 +940,14 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       }
       return { status: 200, body: name ? fixture(name) : JSON.stringify([{ universe: [], marginTables: [], collateralToken: 0 }, []]) };
     }
+    if (info.type === 'fundingHistory') {
+      // hourly funding (the funding carry's choice): ETH paid more than BTC; at most 500 hours a page like Hyperliquid
+      const startTime = Number((info as { startTime?: number }).startTime ?? 0);
+      const rate = info.coin === 'ETH' ? '0.0000412' : '0.0000125';
+      const rows: { coin: string; fundingRate: string; premium: string; time: number }[] = [];
+      for (let time = Math.ceil(startTime / 3_600_000) * 3_600_000; time <= Date.now() && rows.length < 500; time += 3_600_000) rows.push({ coin: info.coin!, fundingRate: rate, premium: '0', time });
+      return { status: 200, body: JSON.stringify(rows) };
+    }
     return { status: 200, body: JSON.stringify(hyperliquidCandles(body)) };
   }
   if (url.startsWith('https://lite-api.jup.ag/')) {
@@ -3695,7 +3703,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await gotoTab('Bots');
   await status.waitFor();
   assert.ok((await status.innerText()).includes('Noch kein Bot angelegt'), await status.innerText());
-  assert.equal(await page.locator('button.bots-template').count(), 8, 'acht Vorlagen');
+  assert.equal(await page.locator('button.bots-template').count(), 9, 'neun Vorlagen');
   // each template says how it works (folded)
   const guide = page.locator('.bots-templates details', { hasText: 'So arbeitet er' }).first();
   await guide.locator('summary').click();
@@ -3704,7 +3712,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // the screenshot without the messages of the vault test
   await until('keine Meldungen mehr', async () => (await page.locator('.toasts > *').count()) === 0, 30);
   await shot('30-bots-leer');
-  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), acht Vorlagen mit „So arbeitet er“');
+  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), neun Vorlagen mit „So arbeitet er“');
 
   // savings plan 100 USDC -> WETH: new bots start in test mode, they work everything out and send nothing
   const usdcStart = await balance(d.usdc);
@@ -4399,6 +4407,35 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     ok(`Portfolio-Trader auf Hyperliquid Perps: Formular mit „Handelt auf“, Hebel 2×, Short im Abwärtstrend (Hebel nur mit „Ruhig“), Rückblick mit Hebel und Vergleich zu DEXen, Papier-Position ETH long; automatisch Hebel 2× (Cross) gesetzt, ETH-Perp für ${Math.round(perpsPosition.size * 3000)} $ gekauft, Stop an der Börse bei ${perpsStop.triggerPx} $, Karte mit Perps-Konto und Stop; „Alle Positionen schließen“ schließt nur reduzierend und löscht den Stop`);
   }
 
+  // the funding carry on paper: the coin that paid most over three weeks (ETH 36 % a year, BTC 11 %), both legs
+  {
+    const beforeCarry = (await savedBots()).length;
+    const ordersBeforeCarry = core.actions.filter((entry) => entry.type === 'order').length;
+    const dialog = await newBot('Funding-Carry');
+    for (const chip of await dialog.locator('.carry-coin-chips .chip').all()) {
+      const name = await chip.getAttribute('aria-label');
+      if (((await chip.getAttribute('aria-pressed')) === 'true') !== (name === 'BTC' || name === 'ETH')) await chip.click();
+    }
+    assert.equal(await dialog.getByLabel('Hebel des Shorts', { exact: true }).inputValue(), '2', 'Hebel 2× vorgewählt');
+    await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('600');
+    await shot('38k-carry-formular');
+    await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    const carryBot = (await added(beforeCarry + 1)) as SavedBot & { coins?: string[]; leverage?: number; budgetUsd?: number };
+    assert.deepEqual(carryBot.coins, ['BTC', 'ETH']);
+    assert.equal(carryBot.leverage, 2);
+    assert.equal(carryBot.mode, 'test');
+    await until('Papier-Carry in ETH', async () => (await history(carryBot.id)).some((line) => /^Test\|ok\|Papier: Carry in ETH/.test(line)), 120);
+    const carryCard = card(carryBot.id);
+    await until('Karte: Funding der Coins', async () => (await carryCard.locator('table.carry-yields tr.chosen').count()) === 1, 30);
+    const carryText = (await carryCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(await carryCard.locator('table.carry-yields tr.chosen').innerText(), /ETH ✓\s+36,09 % im Jahr\s+24,06 %/);
+    for (const part of ['UETH im Spot-Konto', 'ETH short', 'Funding bisher', 'Wechsel erst ab 4 Punkten']) assert.ok(carryText.includes(part), `${part}: ${carryText}`);
+    assert.equal(core.actions.filter((entry) => entry.type === 'order').length, ordersBeforeCarry, 'im Testmodus nichts an die Börse');
+    await scrollTo(carryCard.locator('.carry-box'));
+    await shot('38l-carry-papier');
+    ok('Funding-Carry: Formular (Coins, Budget, Hebel 2×), auf dem Papier ETH gewählt (36 % Funding im Jahr gegen 11 % bei BTC, aufs Kapital 24 %), Spot und Short gleich groß, Karte mit Tabelle der Coins; nichts an die Börse');
+  }
+
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN
   await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();
   await until('Not-Aus', async () => (await status.innerText()).includes('Not-Aus ist an'), 10);
@@ -4409,7 +4446,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
-  assert.ok((await status.innerText()).includes('13 von 13 Bots an'), await status.innerText());
+  assert.ok((await status.innerText()).includes('14 von 14 Bots an'), await status.innerText());
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');

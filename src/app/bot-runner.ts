@@ -84,9 +84,58 @@ import {
   traderCapital,
   traderTradeUsd,
   yieldStep,
+  type CarryBook,
+  type CarryBot,
 } from '../bots.ts';
 import { HYPERCORE_ID, chainInfo, chainLabel } from '../chains.ts';
-import { HYPEREVM_ID, coreErrorText, coreNonce, exchangeBody, exchangeRequest, floorTo, infoRequest, parseExchange, signL1Action } from '../hypercore.ts';
+import {
+  type CorePair,
+  type CoreToken,
+  HYPEREVM_ID,
+  MIN_ORDER_USD,
+  SPOT_ASSET_OFFSET,
+  USDC_CORE_INDEX,
+  USD_CLASS_TRANSFER_FIELDS,
+  coreErrorText,
+  coreNonce,
+  exchangeBody,
+  exchangeRequest,
+  findPair,
+  floorTo,
+  infoRequest,
+  orderAction,
+  parseExchange,
+  parseOrderResult,
+  parseSpotBalances,
+  parseSpotMarket,
+  signL1Action,
+  signUserAction,
+  spotPrice,
+  usdClassTransferAction,
+  wireNumber,
+} from '../hypercore.ts';
+import {
+  CARRY_LEG_TOLERANCE,
+  CARRY_LOOK_DAYS,
+  CARRY_MIN_BUDGET_USD,
+  CARRY_REBALANCE,
+  CARRY_SLIPPAGE,
+  CARRY_SPOT_COST,
+  type CarryCoin,
+  type CarryPaper,
+  carryCoin,
+  carryStopPx,
+  chooseCarry,
+  fundingApr,
+  needsRebalance,
+  paperClose,
+  paperFunding,
+  paperOpen,
+  paperRebalance,
+  paperValue,
+  parseFundingHistory, FUNDING_PAGE,
+  spotShare,
+} from '../trading/carry.ts';
 import {
   type PerpAsset,
   type PerpFill,
@@ -864,7 +913,7 @@ export class BotRunner {
     // an action of an earlier look that never got its result: first find out whether it went out
     if (state.inFlight && !(await this.settleInFlight(bot, state, now))) throw new BotSkip(state.note ?? 'Prüft die letzte Aktion.');
     // the portfolio trader leaves out on its own the chains the app does not know (and needs none on paper)
-    const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : bot.kind === 'portfolio' ? [] : [bot.chainId];
+    const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : bot.kind === 'portfolio' || bot.kind === 'carry' ? [] : [bot.chainId];
     const known = knownChainIds(this.hooks.settings);
     for (const chainId of chains) if (!known.includes(chainId)) throw new BotError(`${chainLabel(chainId)} ist in der App nicht eingerichtet.`);
     switch (bot.kind) {
@@ -884,6 +933,8 @@ export class BotRunner {
         return this.stepTrader(bot, state, now, ctx);
       case 'portfolio':
         return this.stepPortfolio(bot, state, now, ctx);
+      case 'carry':
+        return this.stepCarry(bot, state, now, ctx);
     }
   }
 
@@ -2472,6 +2523,407 @@ export class BotRunner {
     const later = book.paper ? PORTFOLIO_PAPER_LOOK_MS : PORTFOLIO_LOOK_MS;
     state.retryAt = Math.min(now + later, state.nextAt ?? Infinity);
     if (state.retryAt <= now) state.retryAt = undefined;
+  }
+
+  // ---------------------------------------------------------------- funding carry
+
+  /**
+   * Funding carry on Hyperliquid: on paper in the test mode, else with the USDC on HyperCore. Once a day it reads the
+   * funding of the last weeks and chooses the coin; at every look it books the funding, evens out the legs, brings
+   * the margin back after a large move, and keeps a stop at the exchange on the short. One change per look.
+   */
+  private async stepCarry(bot: CarryBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const paper = bot.mode === 'test';
+    let book = state.carry;
+    if (!book || book.paper !== paper) {
+      if (book && !book.paper && book.coin) {
+        // real legs stay at the exchange when the bot goes to the test mode: the user is told where they are
+        this.tell(bot, `Der Carry mit echtem Geld in ${book.coin} bleibt auf Hyperliquid offen (Spot und Short); der Testmodus rechnet nur auf dem Papier. Schließen: zurück auf „Automatisch“ oder auf app.hyperliquid.xyz.`);
+      }
+      book = state.carry = { paper, fundingUsd: 0, feesUsd: 0, ...(paper ? { cash: bot.budgetUsd, margin: 0, size: 0, refPx: 0 } : {}) };
+    }
+    if (!book.yields || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) {
+      book.yields = await this.carryYields(bot, now);
+      book.yieldsAt = now;
+      state.nextAt = now + DAY_MS;
+    }
+    const market = parsePerpMarket(await this.coreInfo({ type: 'metaAndAssetCtxs' }));
+    if (paper) this.paperCarry(bot, state, book, market, now);
+    else if (await this.realCarry(bot, state, book, market, now, ctx)) {
+      state.retryAt = now + 5_000;
+      return;
+    }
+    if (ctx.confirmed) throw new BotSkip(book.blocked ?? 'Es ist nichts mehr zu tun: der Vorschlag ist erledigt.');
+    if (!state.pending) state.note = carryNote(bot, book);
+    state.retryAt = now + (paper ? 15 * 60_000 : 5 * 60_000);
+  }
+
+  /** Funding of the last CARRY_LOOK_DAYS days per coin (percent a year); a coin Hyperliquid does not answer is left out. */
+  private async carryYields(bot: CarryBot, now: number): Promise<Record<string, number>> {
+    const since = now - CARRY_LOOK_DAYS * DAY_MS;
+    const out: Record<string, number> = {};
+    for (const coin of bot.coins) {
+      const info = carryCoin(coin);
+      if (!info) continue;
+      // Hyperliquid answers 500 hours a page: three weeks are two pages
+      const rates: number[] = [];
+      for (let from = since, page = 0; page < 3; page++) {
+        const rows = parseFundingHistory(await this.coreInfo({ type: 'fundingHistory', coin: info.perp, startTime: from }), from);
+        rates.push(...rows.map((row) => row.rate));
+        if (rows.length < FUNDING_PAGE) break;
+        from = rows.at(-1)!.time + 1;
+      }
+      // at least two weeks of hours: a coin listed lately is not judged on a few days
+      const apr = rates.length >= 14 * 24 ? fundingApr(rates) : undefined;
+      if (apr !== undefined) out[coin] = Math.round(apr * 100) / 100;
+    }
+    if (!Object.keys(out).length) throw new BotSkip('Hyperliquid nennt gerade kein Funding der Coins: der Bot versucht es in 5 Minuten wieder.');
+    return out;
+  }
+
+  private paperCarry(bot: CarryBot, state: BotState, book: CarryBook, market: Map<string, PerpAsset>, now: number): void {
+    const paper: CarryPaper = { cash: book.cash ?? bot.budgetUsd, margin: book.margin ?? 0, size: book.size ?? 0, refPx: book.refPx ?? 0 };
+    const assetOf = (coin: string | undefined) => (coin ? market.get(carryCoin(coin)?.perp ?? coin) : undefined);
+    const held = assetOf(book.coin);
+    const say = (text: string) => note(state, { at: now, test: true, paper: true, ok: true, text, chainId: HYPERCORE_ID });
+    if (book.coin && held && book.lookedAt) {
+      book.fundingUsd += paperFunding(paper, held.funding, Math.max(0, now - book.lookedAt) / 3_600_000, held.markPx);
+    }
+    if (book.coin && held && needsRebalance(paper.refPx, held.markPx, bot.leverage)) {
+      book.feesUsd += paperRebalance(paper, held.markPx, bot.leverage);
+      say(`Papier: ${book.coin} hat sich mehr als ${percentText((CARRY_REBALANCE[bot.leverage] ?? 0.25) * 100)} bewegt, Marge und Größe ausgeglichen (${num(paper.size, 6)} ${book.coin} je Seite).`);
+    }
+    const choice = chooseCarry(book.yields ?? {}, book.coin, bot.leverage);
+    book.why = choice.why;
+    if (choice.coin !== book.coin) {
+      if (book.coin && held) book.feesUsd += paperClose(paper, held.markPx);
+      const next = assetOf(choice.coin);
+      if (choice.coin && next) {
+        book.feesUsd += paperOpen(paper, next.markPx, bot.leverage);
+        say(`Papier: Carry in ${choice.coin} (${num(paper.size, 6)} ${choice.coin} gekauft und gleich groß short zu ${priceUsdText(next.markPx)}). ${choice.why}`);
+      } else say(`Papier: Carry geschlossen, USDC wartet. ${choice.why}`);
+      book.coin = choice.coin && next ? choice.coin : undefined;
+    }
+    Object.assign(book, paper);
+    book.lookedAt = now;
+    book.valueUsd = round2(paperValue(paper));
+    carryCurve(book, now);
+  }
+
+  /** Real money: one change of the legs per look (true: something was sent or proposed). */
+  private async realCarry(bot: CarryBot, state: BotState, book: CarryBook, market: Map<string, PerpAsset>, now: number, ctx: StepContext): Promise<boolean> {
+    const user = this.engine().address;
+    const [perpBody, spotBody, spotMeta, openBody] = await Promise.all([
+      this.coreInfo({ type: 'clearinghouseState', user }),
+      this.coreInfo({ type: 'spotClearinghouseState', user }),
+      this.coreInfo({ type: 'spotMetaAndAssetCtxs' }),
+      this.coreInfo({ type: 'frontendOpenOrders', user }),
+    ]);
+    const perps = parsePerpState(perpBody);
+    const spot = parseSpotMarket(spotMeta);
+    const balances = parseSpotBalances(spotBody);
+    const free = (name: string) => {
+      const entry = balances.find((balance) => balance.coin === name);
+      return entry ? Math.max(0, Number(entry.total) - Number(entry.hold)) : 0;
+    };
+    book.spotUsdc = round2(free('USDC'));
+    book.perpUsdc = round2(perps.withdrawable);
+    book.blocked = undefined;
+    const legs = (coin: string | undefined) => {
+      const info = coin ? carryCoin(coin) : undefined;
+      if (!info) return undefined;
+      const asset = market.get(info.perp);
+      const token = [...spot.tokens.values()].find((entry) => entry.name === info.spot);
+      const pair = token ? findPair(spot, token.index, USDC_CORE_INDEX) : undefined;
+      const position = perps.positions.find((entry) => entry.coin === info.perp);
+      // the carry's own coins: its book, at most what is free (coins of the user on HyperCore stay out of it)
+      const held = coin === book.coin ? Math.min(free(info.spot), book.size ?? 0) : 0;
+      return asset && token && pair ? { info, asset, token, pair, position, short: Math.max(0, -(position?.size ?? 0)), held, wallet: free(info.spot) } : undefined;
+    };
+    // an opening whose answer got lost (no network, the app ended between the legs): its short is the carry's own
+    if (book.opening && !book.coin) {
+      const { coin, spotBefore, size } = book.opening;
+      const info = carryCoin(coin);
+      const position = info ? perps.positions.find((entry) => entry.coin === info.perp) : undefined;
+      if (info && position && position.size < 0) {
+        book.coin = coin;
+        book.size = Math.min(size * 1.01, Math.max(0, free(info.spot) - spotBefore));
+        book.refPx = position.entryPx;
+        book.fundingSeen = 0;
+        this.tell(bot, `Die Antwort auf das Öffnen des Carrys in ${coin} kam nicht an: Der ${info.perp}-Short an der Börse ist der des Bots, er gleicht die Spot-Seite jetzt an.`);
+      }
+      book.opening = undefined;
+    }
+    const current = legs(book.coin);
+    // funding Hyperliquid booked for the short since the last look (negative fundingSinceOpen: received)
+    if (current?.position) {
+      const got = -current.position.fundingSinceOpen;
+      book.fundingUsd = round2(book.fundingUsd + got - (book.fundingSeen ?? 0));
+      book.fundingSeen = got;
+    } else book.fundingSeen = 0;
+    const capital = Math.max(0, bot.budgetUsd + book.fundingUsd - book.feesUsd);
+    book.valueUsd = round2(capital);
+    carryCurve(book, now);
+    const act = (title: string, lines: string[], usd: number, limited: boolean, run: (progress: Progress) => Promise<{ text: string; usd?: number }>) =>
+      this.act(bot, state, ctx, { chainId: HYPERCORE_ID, title, lines, usd, limited, urgent: !limited, run });
+
+    if (current) {
+      const { info, asset, held, short } = current;
+      const dust = (size: number) => size * asset.markPx < 1;
+      // the short is gone (its stop at the exchange, a liquidation or by hand) while the coin is still held: the
+      // coin is sold too, the carry is over (the choice of the next day may open it again)
+      if (short === 0 && !dust(held) && !book.closing) {
+        await act(`${info.spot} verkaufen (Short von ${info.perp} ist geschlossen)`, ['Der Short wurde an der Börse geschlossen (Stop, Liquidation oder von Hand): ohne ihn trägt der Coin das Kursrisiko.'], held * asset.markPx, false, async (progress) => {
+          const filled = await this.coreSpotOrder(current, false, held, progress);
+          book.feesUsd = round2(book.feesUsd + filled.size * filled.avgPx * CARRY_SPOT_COST);
+          this.endCarry(book);
+          return { text: `${num(filled.size, current.token.szDecimals)} ${info.spot} zu ${priceUsdText(filled.avgPx)} verkauft: Carry beendet.`, usd: filled.size * filled.avgPx };
+        });
+        return true;
+      }
+      if (book.closing) {
+        if (short > 0) {
+          await act(`${info.perp}-Short schließen`, [book.why ?? 'Der Carry wird geschlossen.'], short * asset.markPx, false, async (progress) => {
+            const filled = await this.corePerpOrder(asset, short, true, progress);
+            book.feesUsd = round2(book.feesUsd + filled.size * filled.avgPx * PERPS_TAKER_FEE);
+            return { text: `${info.perp}-Short geschlossen: ${num(filled.size, asset.szDecimals)} zu ${priceUsdText(filled.avgPx)}.`, usd: filled.size * filled.avgPx };
+          });
+          return true;
+        }
+        if (!dust(held)) {
+          await act(`${info.spot} verkaufen (Carry schließen)`, [book.why ?? 'Der Carry wird geschlossen.'], held * asset.markPx, false, async (progress) => {
+            const filled = await this.coreSpotOrder(current, false, held, progress);
+            book.size = Math.max(0, held - filled.size);
+            book.feesUsd = round2(book.feesUsd + filled.size * filled.avgPx * CARRY_SPOT_COST);
+            return { text: `${num(filled.size, current.token.szDecimals)} ${info.spot} zu ${priceUsdText(filled.avgPx)} verkauft.`, usd: filled.size * filled.avgPx };
+          });
+          return true;
+        }
+        const next = book.next;
+        this.endCarry(book);
+        book.next = next;
+      } else {
+        await this.carryStop(bot, book, current, openBody);
+        // the legs differ (a leg filled only in part, the app ended between them): the spot leg follows the short
+        const gap = short - held;
+        if (Math.abs(gap) > short * CARRY_LEG_TOLERANCE && Math.abs(gap) * asset.markPx >= MIN_ORDER_USD + 1) {
+          await act(`${info.spot} ${gap > 0 ? 'kaufen' : 'verkaufen'} (Spot und Short gleich groß)`, [`Spot ${num(held, 6)}, Short ${num(short, 6)}: die Seiten werden angeglichen.`], Math.abs(gap) * asset.markPx, false, async (progress) => {
+            const filled = await this.coreSpotOrder(current, gap > 0, Math.abs(gap), progress);
+            book.size = gap > 0 ? held + filled.size : Math.max(0, held - filled.size);
+            book.feesUsd = round2(book.feesUsd + filled.size * filled.avgPx * CARRY_SPOT_COST);
+            return { text: `${num(filled.size, current.token.szDecimals)} ${info.spot} ${gap > 0 ? 'gekauft' : 'verkauft'}: Spot und Short gleich groß.`, usd: filled.size * filled.avgPx };
+          });
+          return true;
+        }
+        if (book.refPx && needsRebalance(book.refPx, asset.markPx, bot.leverage)) {
+          await this.carryRebalance(bot, state, book, current, ctx);
+          return true;
+        }
+      }
+    }
+    // the choice: stay, switch (close first) or open; a coin with a perps position of the user or another bot is left
+    // out (Hyperliquid nets it with the carry's short in one position)
+    const yields = { ...(book.yields ?? {}) };
+    const foreign = Object.keys(yields).filter((coin) => coin !== book.coin && (legs(coin)?.position?.size ?? 0) !== 0);
+    for (const coin of foreign) delete yields[coin];
+    const choice = chooseCarry(yields, book.coin, bot.leverage);
+    book.why = foreign.length ? `${choice.why} Ohne ${foreign.join(', ')}: dort ist schon eine Perps-Position offen (von dir oder einem anderen Bot).` : choice.why;
+    if (book.coin && choice.coin !== book.coin) {
+      book.closing = true;
+      book.next = choice.coin;
+      this.saveState(bot.id, state);
+      return this.realCarry(bot, state, book, market, now, ctx);
+    }
+    const target = book.coin ? undefined : (book.next ?? choice.coin);
+    if (!target) return false;
+    const open = legs(target);
+    if (!open) {
+      book.blocked = `${target} ist auf Hyperliquid gerade nicht handelbar (Spot ${carryCoin(target)?.spot} oder Perp fehlt).`;
+      return false;
+    }
+    if (open.position && open.position.size !== 0) {
+      book.next = undefined;
+      book.blocked = `Auf Hyperliquid ist schon eine ${target}-Position offen (von dir oder einem anderen Bot): der Carry nimmt ${target} nicht.`;
+      return false;
+    }
+    const usdc = (book.spotUsdc ?? 0) + (book.perpUsdc ?? 0);
+    // the spot buy may cost up to the slippage and its fee more than the price: that is kept back from the USDC
+    let amount = Math.min(capital, (usdc - 1) / (1 + CARRY_SLIPPAGE + CARRY_SPOT_COST));
+    const room = roomUsd(bot, state, now);
+    amount = Math.min(amount, room);
+    if (amount < CARRY_MIN_BUDGET_USD * 0.9) {
+      book.blocked =
+        usdc < CARRY_MIN_BUDGET_USD
+          ? `Auf HyperCore liegen ${dollarText(usdc)} USDC (Spot und Perps); der Bot braucht etwa ${dollarText(capital)}. USDC über Reiter Swap → Bridge (HyperCore) hinbringen.`
+          : `Limit erreicht (heute noch ${dollarText(room)} frei).`;
+      return false;
+    }
+    await this.carryOpen(bot, state, book, open, amount, choice.why, ctx);
+    return true;
+  }
+
+  private endCarry(book: CarryBook): void {
+    book.coin = undefined;
+    book.size = undefined;
+    book.refPx = undefined;
+    book.closing = undefined;
+    book.next = undefined;
+    book.fundingSeen = 0;
+    book.stopOid = undefined;
+    book.stopPx = undefined;
+  }
+
+  /** Opens the carry: margin into the perps account, the short, then the spot leg (the short goes again if it fails). */
+  private async carryOpen(bot: CarryBot, state: BotState, book: CarryBook, legs: CarryLegs, amount: number, why: string, ctx: StepContext): Promise<void> {
+    const { info, asset } = legs;
+    const share = spotShare(bot.leverage);
+    const size = floorTo((amount * share) / asset.markPx, Math.min(asset.szDecimals, legs.token.szDecimals));
+    if (!(size * asset.markPx >= MIN_ORDER_USD)) {
+      book.blocked = `Zu klein für Hyperliquid: ein Teil wäre ${dollarText(size * asset.markPx)} (mindestens ${dollarText(MIN_ORDER_USD)}).`;
+      return;
+    }
+    const margin = amount - size * asset.markPx;
+    await this.act(bot, state, ctx, {
+      chainId: HYPERCORE_ID,
+      title: `Funding-Carry in ${info.coin}: ${num(size, legs.token.szDecimals)} ${info.spot} kaufen und ${info.perp} gleich groß shorten (${dollarText(amount)})`,
+      lines: [why, `Marge ${dollarText(margin)} im Perps-Konto (Hebel ${bot.leverage}×, Cross), Kurs ${priceUsdText(asset.markPx)}, Orders sofort oder gar nicht, höchstens ${percentText(CARRY_SLIPPAGE * 100)} vom Kurs.`],
+      usd: amount,
+      limited: true,
+      run: async (progress) => {
+        // the USDC where each leg needs it: the margin in the perps account, the rest for the spot buy
+        const perpFree = book.perpUsdc ?? 0;
+        const spotFree = book.spotUsdc ?? 0;
+        const needSpot = size * asset.markPx * (1 + CARRY_SLIPPAGE + CARRY_SPOT_COST);
+        if (perpFree < margin) await this.coreUsdTransfer(Math.min(margin - perpFree, Math.max(0, spotFree - needSpot)), true, progress);
+        else if (spotFree < needSpot) await this.coreUsdTransfer(Math.min(needSpot - spotFree, Math.max(0, perpFree - margin)), false, progress);
+        const want = Math.max(1, Math.min(asset.maxLeverage, Math.ceil(bot.leverage)));
+        await this.coreAction(updateLeverageAction(asset.index, want, true));
+        progress(`${info.perp} shorten …`);
+        // saved before the short goes out: a lost answer must not leave it as a stranger's position without a stop
+        book.opening = { coin: info.coin, size, spotBefore: legs.wallet, at: Date.now() };
+        this.saveState(bot.id, state);
+        const shortFill = await this.corePerpOrder(asset, size, false, progress);
+        let spotFill: { size: number; avgPx: number };
+        try {
+          spotFill = await this.coreSpotOrder(legs, true, shortFill.size, progress);
+        } catch (error) {
+          // without the spot leg the short would bet on falling prices: it goes again at once
+          const back = await this.corePerpOrder(asset, shortFill.size, true, progress).then(() => true, () => false);
+          // taken back: nothing is open; else the next look takes the short over and buys the spot leg
+          if (back) book.opening = undefined;
+          throw error;
+        }
+        book.opening = undefined;
+        book.coin = info.coin;
+        book.size = spotFill.size;
+        book.refPx = shortFill.avgPx;
+        book.next = undefined;
+        book.feesUsd = round2(book.feesUsd + shortFill.size * shortFill.avgPx * PERPS_TAKER_FEE + spotFill.size * spotFill.avgPx * CARRY_SPOT_COST);
+        book.fundingSeen = 0;
+        return {
+          text: `Carry in ${info.coin}: ${num(spotFill.size, legs.token.szDecimals)} ${info.spot} zu ${priceUsdText(spotFill.avgPx)} gekauft, ${info.perp} short zu ${priceUsdText(shortFill.avgPx)}.`,
+          usd: spotFill.size * spotFill.avgPx,
+        };
+      },
+    });
+  }
+
+  /** After a large move: the legs back to the share of the leverage (price up: spot sold into margin; down: the reverse). */
+  private async carryRebalance(bot: CarryBot, state: BotState, book: CarryBook, legs: CarryLegs, ctx: StepContext): Promise<void> {
+    const { info, asset, held } = legs;
+    // the value of the legs at the last balance stays: price up, the spot sold pays the short's loss into the margin;
+    // price down, the short's profit buys spot (the funding received stays as margin)
+    const target = floorTo((held * (book.refPx ?? asset.markPx)) / asset.markPx, Math.min(asset.szDecimals, legs.token.szDecimals));
+    const delta = target - held;
+    const up = asset.markPx > (book.refPx ?? 0);
+    if (Math.abs(delta) * asset.markPx < MIN_ORDER_USD) {
+      book.refPx = asset.markPx;
+      return;
+    }
+    await this.act(bot, state, ctx, {
+      chainId: HYPERCORE_ID,
+      title: `Carry ausgleichen: ${info.coin} ${up ? 'gestiegen' : 'gefallen'}, ${num(Math.abs(delta), legs.token.szDecimals)} ${info.spot} ${delta < 0 ? 'verkaufen' : 'kaufen'}`,
+      lines: [`Kurs ${priceUsdText(asset.markPx)} statt ${priceUsdText(book.refPx ?? 0)}: ${up ? 'der Short braucht Marge' : 'der Short hat Gewinn, der Spot wird nachgekauft'}.`],
+      usd: Math.abs(delta) * asset.markPx,
+      limited: false,
+      urgent: true,
+      run: async (progress) => {
+        if (delta < 0) {
+          const sold = await this.coreSpotOrder(legs, false, -delta, progress);
+          await this.coreUsdTransfer(sold.size * sold.avgPx * (1 - CARRY_SPOT_COST), true, progress);
+          await this.corePerpOrder(asset, sold.size, true, progress);
+          book.size = held - sold.size;
+          book.feesUsd = round2(book.feesUsd + sold.size * sold.avgPx * (CARRY_SPOT_COST + PERPS_TAKER_FEE));
+        } else {
+          await this.coreUsdTransfer(delta * asset.markPx * (1 + CARRY_SLIPPAGE + CARRY_SPOT_COST), false, progress);
+          const bought = await this.coreSpotOrder(legs, true, delta, progress);
+          await this.corePerpOrder(asset, bought.size, false, progress);
+          book.size = held + bought.size;
+          book.feesUsd = round2(book.feesUsd + bought.size * bought.avgPx * (CARRY_SPOT_COST + PERPS_TAKER_FEE));
+        }
+        book.refPx = asset.markPx;
+        return { text: `Carry in ${info.coin} ausgeglichen: ${num(book.size, legs.token.szDecimals)} ${info.spot} je Seite, Kurs ${priceUsdText(asset.markPx)}.`, usd: Math.abs(delta) * asset.markPx };
+      },
+    });
+  }
+
+  /** The short's stop at the exchange (no limits, no proposal: it only protects), placed again when the legs changed. */
+  private async carryStop(bot: CarryBot, book: CarryBook, legs: CarryLegs, openBody: unknown): Promise<void> {
+    const { asset, short, position } = legs;
+    if (!(short > 0) || !book.refPx) return;
+    const trigger = carryStopPx(book.refPx, bot.leverage, position?.liquidationPx);
+    const orders = parseOpenOrders(openBody).filter((order) => order.coin === asset.name && order.reduceOnly && order.isTrigger);
+    const mine = orders.find((order) => order.oid === book.stopOid);
+    if (mine && Math.abs(mine.size - short) <= short * 0.01 && Math.abs((mine.triggerPx ?? 0) / trigger - 1) < 0.01) return;
+    const answer = await this.coreAction(perpOrderAction([stopOrder(asset, -short, trigger)]));
+    const [status] = parseOrderStatuses(answer);
+    if (!status || status.error) {
+      this.log(bot, 'warnung', `Stop für den ${asset.name}-Short nicht gesetzt: ${coreErrorText(status?.error ?? 'keine Antwort')}`);
+      return;
+    }
+    // only its own stop goes (a stop of the user or another bot on the coin stays)
+    const old = mine;
+    book.stopOid = status.resting?.oid;
+    book.stopPx = trigger;
+    if (old?.oid !== undefined && old.oid !== book.stopOid) await this.coreAction(cancelAction([{ asset: asset.index, oid: old.oid }])).catch(() => undefined);
+  }
+
+  /** A perp order of the carry, at once or not at all; `close` only reduces the short. */
+  private async corePerpOrder(asset: PerpAsset, size: number, close: boolean, progress: Progress): Promise<{ size: number; avgPx: number }> {
+    progress(close ? `${asset.name}-Short verkleinern …` : `${asset.name} shorten …`);
+    const answer = await this.coreAction(perpOrderAction([marketOrder(asset, close ? size : -size, CARRY_SLIPPAGE, close)]));
+    const [status] = parseOrderStatuses(answer);
+    if (!status || status.error) throw new BotError(coreErrorText(status?.error ?? 'keine Antwort zur Order'));
+    if (!status.filled || !(status.filled.size > 0)) throw new BotError(`Hyperliquid hat die ${asset.name}-Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).`);
+    return status.filled;
+  }
+
+  /** A spot order of the carry on HyperCore (the coin against USDC), at once or not at all. */
+  private async coreSpotOrder(legs: CarryLegs, isBuy: boolean, size: number, progress: Progress): Promise<{ size: number; avgPx: number }> {
+    const { pair, token, asset } = legs;
+    const amount = floorTo(size, token.szDecimals);
+    if (!(amount > 0)) throw new BotError(`Zu klein für die Schritte von ${token.name} auf HyperCore.`);
+    const reference = pair.price ?? asset.markPx;
+    progress(`${token.name} ${isBuy ? 'kaufen' : 'verkaufen'} …`);
+    const answer = await this.coreAction(orderAction(SPOT_ASSET_OFFSET + pair.index, isBuy, spotPrice(reference * (isBuy ? 1 + CARRY_SLIPPAGE : 1 - CARRY_SLIPPAGE), token.szDecimals), wireNumber(amount, token.szDecimals)));
+    const result = parseOrderResult(answer);
+    if (result.error) throw new BotError(coreErrorText(result.error));
+    if (!result.filled || !(result.filled.size > 0)) throw new BotError(`HyperCore hat die ${token.name}-Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).`);
+    return result.filled;
+  }
+
+  /** USDC between the spot and the perps account on HyperCore (signed by the wallet like the HyperCore card does). */
+  private async coreUsdTransfer(amount: number, toPerp: boolean, progress: Progress): Promise<void> {
+    const value = floorTo(amount, 2);
+    if (!(value >= 0.01)) return;
+    progress(toPerp ? 'USDC ins Perps-Konto …' : 'USDC ins Spot-Konto …');
+    const wallet = this.hooks.wallet;
+    const signer = wallet.requireEngine().signerOn(wallet.provider(HYPEREVM_ID));
+    const nonce = coreNonce();
+    const action = usdClassTransferAction(wireNumber(value, 2), toPerp, nonce);
+    const signature = await signUserAction(signer, action, 'HyperliquidTransaction:UsdClassTransfer', USD_CLASS_TRANSFER_FIELDS);
+    const answer = parseExchange(await this.apiJson(exchangeRequest(exchangeBody(action, nonce, signature)), 'Hyperliquid'));
+    if (!answer.ok) throw new CoreRefusal(coreErrorText(answer.error));
   }
 
   private async coreInfo(body: Record<string, unknown>): Promise<unknown> {
@@ -4318,6 +4770,7 @@ export class BotRunner {
         this.engineOrUndefined()?.holdRebalance(bot.slotId, undefined);
         break;
       case 'portfolio':
+      case 'carry':
         // the rule still wants it: proposed again in a while
         state.retryAt = now + 15 * 60_000;
         break;
@@ -4535,6 +4988,40 @@ function sharesWorth(shares: bigint, info: VaultInfo): bigint {
 /** Shares that are worth `amount` of the vault's token at its price now (by the wallet's shares). */
 function sharesFor(amount: bigint, info: VaultInfo): bigint {
   return info.assets > 0n ? (amount * info.shares) / info.assets : 0n;
+}
+
+/** The legs of a carry on Hyperliquid as the account has them now. */
+interface CarryLegs {
+  info: CarryCoin;
+  asset: PerpAsset;
+  token: CoreToken;
+  pair: CorePair;
+  position?: PerpPosition;
+  /** Coins shorted (positive) and the carry's own spot coins (its book, at most what is free). */
+  short: number;
+  held: number;
+  /** The coin's free spot balance (the carry's and the user's). */
+  wallet: number;
+}
+
+/** A point a day for the card's line (value of the carry). */
+function carryCurve(book: CarryBook, now: number): void {
+  if (book.valueUsd === undefined) return;
+  const curve = (book.curve ??= []);
+  const last = curve[curve.length - 1];
+  if (last && now - last[0] < DAY_MS) last[1] = book.valueUsd;
+  else curve.push([now, book.valueUsd]);
+  if (curve.length > 400) curve.splice(0, curve.length - 400);
+}
+
+/** The card's status line of the carry. */
+function carryNote(bot: CarryBot, book: CarryBook): string {
+  const paper = book.paper ? 'Papier: ' : '';
+  if (book.blocked) return `${paper}${book.blocked}`;
+  const earned = `Funding bisher ${dollarText(book.fundingUsd)}, Gebühren ${dollarText(book.feesUsd)}.`;
+  if (!book.coin) return `${paper}Kein Carry offen. ${book.why ?? ''} ${earned}`.trim();
+  const apr = book.yields?.[book.coin];
+  return `${paper}Carry in ${book.coin}${book.closing ? ' wird geschlossen' : ''}${apr !== undefined ? ` (Funding zuletzt ${percentText(apr)} im Jahr, aufs Kapital etwa ${percentText(apr * spotShare(bot.leverage))})` : ''}. ${earned}`;
 }
 
 function round2(value: number): number {

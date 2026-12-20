@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, Wallet, formatUnits, parseUnits, verifyTypedData } from 'ethers';
 import { AGENT_TYPES, L1_DOMAIN, actionHash } from '../src/hypercore.ts';
-import { type BotSettings, type BotState, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type TraderBot, NATIVE, emptyState, traderCapital } from '../src/bots.ts';
+import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type TraderBot, NATIVE, emptyState, traderCapital } from '../src/bots.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey, candlesKey, learnerKey } from '../src/app/bot-runner.ts';
 import type { BridgeInput, BridgePlan } from '../src/app/bridge.ts';
 import type { ApiRequest } from '../src/app/device.ts';
@@ -85,6 +85,8 @@ interface World {
   withdrawals: { all: boolean; own?: bigint }[];
   /** Hyperliquid's perps account of the world: value, positions, open stops, and the actions signed by the wallet. */
   perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number>; dropAnswer?: boolean; refuse?: boolean; liquidation?: Map<string, number>; fills: Record<string, unknown>[] };
+  /** HyperCore's spot account (USDC, UBTC, UETH), funding per hour of the perps, and the transfers spot ↔ perps. */
+  core: { spot: Map<string, number>; funding: Map<string, number>; transfers: { amount: number; toPerp: boolean }[]; refuseSpot?: boolean; paid: Map<string, number> };
   nonce: number;
   openTx: number;
   /** The next swap gets no confirmation: its transaction was mined (the nonce moves on) or is still open. */
@@ -130,6 +132,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     vault: { shares: 0n, assets: 0n },
     withdrawals: [],
     perps: { value: 0, positions: new Map(), orders: [], actions: [], nextOid: 100, marks: new Map(), fills: [] },
+    core: { spot: new Map([['USDC', 0]]), funding: new Map([['BTC', 0.0000125], ['ETH', 0.00005]]), transfers: [], paid: new Map() },
     nonce: 0,
     openTx: 0,
     brokenChains: new Set<string>(),
@@ -300,7 +303,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     // Hyperliquid's candleSnapshot: the candles of the world in the asked time span
     requester: async (request) => {
       world.api.push(request);
-      if (request.url === 'https://api.hyperliquid.xyz/exchange') return perpsExchange(world, request.body ?? '');
+      if (request.url === 'https://api.hyperliquid.xyz/exchange') return coreExchange(world, request.body ?? '') ?? perpsExchange(world, request.body ?? '');
       if (request.url.startsWith('https://api.merkl.xyz/')) return world.merkl.get(new URL(request.url).searchParams.get('chainId') ?? '') ?? { status: 404, body: '' };
       if (request.url !== 'https://api.hyperliquid.xyz/info') return { status: 404, body: '' };
       const { req, type, user } = JSON.parse(request.body ?? '{}') as { type: string; user?: string; req: { coin: string; interval: string; startTime: number; endTime: number } };
@@ -308,8 +311,8 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       if (type === 'metaAndAssetCtxs') {
         const universe = [{ name: 'BTC', szDecimals: 5, maxLeverage: 40 }, { name: 'ETH', szDecimals: 4, maxLeverage: 25 }];
         const contexts = [
-          { funding: '0.0000125', openInterest: '100', markPx: String(world.perps.marks.get('BTC') ?? 45000) },
-          { funding: '0.00005', openInterest: '1000', markPx: String(world.perps.marks.get('ETH') ?? 3000) },
+          { funding: String(world.core.funding.get('BTC') ?? 0.0000125), openInterest: '100', markPx: String(world.perps.marks.get('BTC') ?? 45000) },
+          { funding: String(world.core.funding.get('ETH') ?? 0.00005), openInterest: '1000', markPx: String(world.perps.marks.get('ETH') ?? 3000) },
         ];
         return { status: 200, body: JSON.stringify([{ universe }, contexts]) };
       }
@@ -317,9 +320,37 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
         assert.equal(user, WALLET);
         const assetPositions = [...world.perps.positions].map(([coin, p]) => ({
           type: 'oneWay',
-          position: { coin, szi: String(p.size), entryPx: String(p.entry), positionValue: String(Math.abs(p.size) * (world.perps.marks.get(coin) ?? p.entry)), unrealizedPnl: '0', liquidationPx: world.perps.liquidation?.has(coin) ? String(world.perps.liquidation.get(coin)) : null, marginUsed: '1', leverage: { type: 'cross', value: 2 }, cumFunding: { sinceOpen: '0' } },
+          position: { coin, szi: String(p.size), entryPx: String(p.entry), positionValue: String(Math.abs(p.size) * (world.perps.marks.get(coin) ?? p.entry)), unrealizedPnl: '0', liquidationPx: world.perps.liquidation?.has(coin) ? String(world.perps.liquidation.get(coin)) : null, marginUsed: '1', leverage: { type: 'cross', value: 2 }, cumFunding: { sinceOpen: String(world.core.paid.get(coin) ?? 0) } },
         }));
         return { status: 200, body: JSON.stringify({ marginSummary: { accountValue: String(world.perps.value), totalMarginUsed: '0' }, crossMaintenanceMarginUsed: '0', withdrawable: String(world.perps.value), assetPositions }) };
+      }
+      // hourly funding of a perp since a time (the carry's choice)
+      if (type === 'fundingHistory') {
+        const { coin, startTime } = JSON.parse(request.body ?? '{}') as { coin: string; startTime: number };
+        const rate = world.core.funding.get(coin);
+        const rows: { coin: string; fundingRate: string; premium: string; time: number }[] = [];
+        for (let t = Math.ceil(startTime / 3_600_000) * 3_600_000; rate !== undefined && t <= now && rows.length < 500; t += 3_600_000) rows.push({ coin, fundingRate: String(rate), premium: '0', time: t });
+        return { status: 200, body: JSON.stringify(rows) };
+      }
+      // HyperCore's spot pairs: UBTC/USDC (@142) and UETH/USDC (@151) at the perps' marks
+      if (type === 'spotMetaAndAssetCtxs') {
+        const tokens = [
+          { name: 'USDC', index: 0, tokenId: `0x${'0'.repeat(32)}`, szDecimals: 8, weiDecimals: 8 },
+          { name: 'UBTC', index: 197, tokenId: `0x${'1'.repeat(32)}`, szDecimals: 5, weiDecimals: 10 },
+          { name: 'UETH', index: 221, tokenId: `0x${'2'.repeat(32)}`, szDecimals: 4, weiDecimals: 9 },
+        ];
+        const universe = [{ name: '@142', index: 142, tokens: [197, 0] }, { name: '@151', index: 151, tokens: [221, 0] }];
+        const contexts = [
+          { coin: '@142', markPx: String(world.perps.marks.get('BTC') ?? 45000), dayNtlVlm: '10000000' },
+          { coin: '@151', markPx: String(world.perps.marks.get('ETH') ?? 3000), dayNtlVlm: '10000000' },
+        ];
+        return { status: 200, body: JSON.stringify([{ tokens, universe }, contexts]) };
+      }
+      if (type === 'spotClearinghouseState') {
+        assert.equal(user, WALLET);
+        const index: Record<string, number> = { USDC: 0, UBTC: 197, UETH: 221 };
+        const balances = [...world.core.spot].map(([coin, total]) => ({ coin, token: index[coin] ?? 999, total: String(total), hold: '0' }));
+        return { status: 200, body: JSON.stringify({ balances }) };
       }
       // the account's fills since a time (the stop that fired)
       if (type === 'userFillsByTime') {
@@ -356,6 +387,45 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
 }
 
 const PERPS_SIGNER = new Wallet(`0x${'ab'.repeat(32)}`);
+
+/**
+ * HyperCore's side of the exchange for the carry: USDC between spot and perps (signed as a user action) and IOC spot
+ * orders (asset 10000 + pair) filled at the mark. Undefined: an action of the perps (perpsExchange).
+ */
+function coreExchange(world: World, body: string): { status: number; body: string } | undefined {
+  const { action, nonce, signature } = JSON.parse(body) as { action: Record<string, unknown>; nonce: number; signature: { r: string; s: string; v: number } };
+  if (action.type === 'usdClassTransfer') {
+    const domain = { name: 'HyperliquidSignTransaction', version: '1', chainId: Number(BigInt(action.signatureChainId as string)), verifyingContract: '0x0000000000000000000000000000000000000000' };
+    const types = { 'HyperliquidTransaction:UsdClassTransfer': [{ name: 'hyperliquidChain', type: 'string' }, { name: 'amount', type: 'string' }, { name: 'toPerp', type: 'bool' }, { name: 'nonce', type: 'uint64' }] };
+    assert.equal(verifyTypedData(domain, types, action, signature), PERPS_SIGNER.address, 'transfer signed by the wallet');
+    assert.equal(action.nonce, nonce);
+    const amount = Number(action.amount);
+    const toPerp = action.toPerp === true;
+    const from = toPerp ? (world.core.spot.get('USDC') ?? 0) : world.perps.value;
+    if (amount > from + 1e-9) return { status: 200, body: JSON.stringify({ status: 'err', response: 'Insufficient balance for transfer.' }) };
+    world.core.spot.set('USDC', (world.core.spot.get('USDC') ?? 0) + (toPerp ? -amount : amount));
+    world.perps.value += toPerp ? amount : -amount;
+    world.core.transfers.push({ amount, toPerp });
+    world.perps.actions.push(action);
+    return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'default' } }) };
+  }
+  const orders = action.orders as { a: number; b: boolean; p: string; s: string }[] | undefined;
+  if (action.type !== 'order' || !orders?.length || orders[0]!.a < 10_000) return undefined;
+  const signer = verifyTypedData(L1_DOMAIN, AGENT_TYPES, { source: 'a', connectionId: actionHash(action, nonce) }, signature);
+  assert.equal(signer, PERPS_SIGNER.address, 'signed by the wallet');
+  world.perps.actions.push(action);
+  if (world.core.refuseSpot) return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses: [{ error: 'Order could not immediately match against any resting orders.' }] } } }) };
+  const order = orders[0]!;
+  const [coin, perp] = order.a === 10_142 ? ['UBTC', 'BTC'] : ['UETH', 'ETH'];
+  const mark = world.perps.marks.get(perp) ?? 3000;
+  const size = Number(order.s);
+  const usdcLeft = (world.core.spot.get('USDC') ?? 0) + (order.b ? -size * mark * 1.0007 : size * mark * 0.9993);
+  const coinLeft = (world.core.spot.get(coin) ?? 0) + (order.b ? size : -size);
+  if (usdcLeft < -1e-9 || coinLeft < -1e-9) return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses: [{ error: 'Insufficient spot balance asset=10151' }] } } }) };
+  world.core.spot.set('USDC', usdcLeft);
+  world.core.spot.set(coin, coinLeft);
+  return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses: [{ filled: { totalSz: order.s, avgPx: String(mark), oid: world.perps.nextOid++ } }] } } }) };
+}
 
 /** Hyperliquid's /exchange of the world: checks the wallet's signature, fills IOC orders at the mark, keeps stops. */
 function perpsExchange(world: World, body: string): { status: number; body: string } {
@@ -2236,4 +2306,171 @@ test('bot runner: the perps trader leaves a coin alone that the account holds wi
   assert.match(book.blocked?.ETH ?? '', /nicht vom Bot/);
   assert.equal(world.perps.actions.filter((action) => action.type === 'order').length, 0, 'no order');
   assert.throws(() => world.runner.add({ ...portfolioBot({ venue: 'perps', leverage: 2, risk: 'normal', chains: [] }), id: 'bot-portfolio-2' } as PortfolioBot), /nur mit dem Risiko „Ruhig“/);
+});
+
+
+// ---------------------------------------------------------------- funding carry
+
+function carryBot(patch: Partial<CarryBot> = {}): CarryBot {
+  return {
+    id: 'bot-carry-1',
+    kind: 'carry',
+    enabled: true,
+    mode: 'test',
+    chainId: '1337',
+    maxTradeUsd: 5000,
+    maxDayUsd: 10_000,
+    slippagePercent: 0.5,
+    createdAt: START,
+    budgetUsd: 1000,
+    leverage: 2,
+    coins: ['BTC', 'ETH'],
+    ...patch,
+  };
+}
+
+test('bot runner: the funding carry on paper takes the coin that paid most, books its funding, evens out after a move and switches for more', async () => {
+  const world = makeWorld([carryBot()]);
+  world.core.funding.set('ETH', 0.00003); // 26 % a year, BTC 11 %
+  await world.runner.run();
+  let book = world.runner.state('bot-carry-1').carry!;
+  assert.equal(book.paper, true);
+  assert.equal(book.coin, 'ETH');
+  assert.ok(Math.abs(book.yields!.ETH! - 26.28) < 0.01, String(book.yields!.ETH));
+  // two thirds of 1.000 $ in ETH at 3.000 $, the same short; a third as margin less the fees
+  assert.ok(Math.abs(book.size! - 1000 * (2 / 3) / 3000) < 1e-9, String(book.size));
+  assert.ok(book.feesUsd > 1.2 && book.feesUsd < 1.4, String(book.feesUsd));
+  assert.equal(world.perps.actions.length, 0, 'nothing sent');
+  // a day later: the funding of 24 hours on the short
+  now += DAY;
+  await world.runner.run();
+  book = world.runner.state('bot-carry-1').carry!;
+  const day = book.size! * 3000 * 0.00003 * 24;
+  assert.ok(Math.abs(book.fundingUsd - day) < 0.01, `${book.fundingUsd} vs ${day}`);
+  // ETH rises 30 %: the margin is brought back (the size falls), the value stays
+  const before = book.valueUsd!;
+  world.perps.marks.set('ETH', 3900);
+  now += 15 * 60_000;
+  await world.runner.run();
+  book = world.runner.state('bot-carry-1').carry!;
+  assert.equal(book.refPx, 3900);
+  assert.ok(book.size! < 1000 * (2 / 3) / 3000, 'smaller after the rise');
+  assert.ok(Math.abs(book.valueUsd! - before) < 1, `${book.valueUsd} vs ${before}`);
+  assert.ok(world.runner.state('bot-carry-1').history.some((entry) => /ausgeglichen/.test(entry.text)));
+  // BTC pays far more now: the next day it switches (closes ETH, opens BTC)
+  world.core.funding.set('BTC', 0.0001);
+  now += DAY;
+  await world.runner.run();
+  book = world.runner.state('bot-carry-1').carry!;
+  assert.equal(book.coin, 'BTC');
+  assert.match(book.why ?? '', /BTC bringt aufs Kapital/);
+  assert.equal(world.perps.actions.length, 0, 'still nothing sent');
+});
+
+test('bot runner: the funding carry with real money moves the margin, shorts, buys the spot leg, sets a stop, books funding and evens out', async () => {
+  const world = makeWorld([carryBot({ mode: 'auto' })]);
+  world.core.funding.set('ETH', 0.00003);
+  world.core.spot.set('USDC', 1000);
+  world.core.spot.set('UETH', 0.5); // the user's own, not the carry's
+  await world.runner.run();
+  let state = world.runner.state('bot-carry-1');
+  assert.equal(state.lastError, undefined, state.lastError);
+  let book = state.carry!;
+  assert.equal(book.paper, false);
+  assert.equal(book.coin, 'ETH');
+  // a third to the perps account, then the short and the same size bought
+  assert.equal(world.core.transfers[0]!.toPerp, true);
+  assert.ok(world.core.transfers[0]!.amount > 320 && world.core.transfers[0]!.amount < 340, String(world.core.transfers[0]!.amount));
+  const short = -(world.perps.positions.get('ETH')?.size ?? 0);
+  assert.ok(short > 0.2 && short < 0.23, String(short));
+  assert.ok(Math.abs((world.core.spot.get('UETH') ?? 0) - 0.5 - short) < 1e-9, 'spot leg as large as the short');
+  assert.ok(world.perps.actions.some((action) => action.type === 'updateLeverage' && action.leverage === 2));
+  // the next look: the stop above the price (35 % at 2×)
+  now += 60_000;
+  await world.runner.run();
+  book = world.runner.state('bot-carry-1').carry!;
+  const stop = world.perps.orders.find((order) => order.coin === 'ETH');
+  assert.ok(stop && stop.isBuy, 'a buy stop on the short');
+  assert.ok(Math.abs(stop!.triggerPx - 4050) < 1, String(stop!.triggerPx));
+  assert.equal(book.stopOid, stop!.oid);
+  // Hyperliquid booked 1,50 $ funding for the short (negative: received)
+  world.core.paid.set('ETH', -1.5);
+  now += 60 * 60_000;
+  await world.runner.run();
+  book = world.runner.state('bot-carry-1').carry!;
+  assert.ok(Math.abs(book.fundingUsd - 1.5) < 1e-9, String(book.fundingUsd));
+  // ETH rises 30 %: spot sold into the margin, the short smaller by as much
+  world.perps.marks.set('ETH', 3900);
+  now += 5 * 60_000;
+  await world.runner.run();
+  state = world.runner.state('bot-carry-1');
+  assert.equal(state.lastError, undefined, state.lastError);
+  const after = -(world.perps.positions.get('ETH')?.size ?? 0);
+  assert.ok(after < short, `${after} < ${short}`);
+  assert.ok(Math.abs((world.core.spot.get('UETH') ?? 0) - 0.5 - after) < 1e-9, 'still as large as the short');
+  // what was sold paid the short's loss: the value of the spot leg is the same as at the start
+  assert.ok(Math.abs(after * 3900 - short * 3000) < 0.5, `${after * 3900} vs ${short * 3000}`);
+  assert.ok(world.core.transfers.at(-1)!.toPerp, 'the proceeds into the margin');
+  assert.equal(state.carry!.refPx, 3900);
+  // the stop fired while the app slept: the short is gone, the coin is sold too
+  world.perps.positions.delete('ETH');
+  now += 5 * 60_000;
+  await world.runner.run();
+  await world.runner.run();
+  book = world.runner.state('bot-carry-1').carry!;
+  assert.ok(Math.abs((world.core.spot.get('UETH') ?? 0) - 0.5) < 1e-9, 'the coins of the carry sold, those of the user stay');
+  assert.ok(world.runner.state('bot-carry-1').history.some((entry) => /Carry beendet/.test(entry.text)));
+});
+
+test('bot runner: a spot leg the exchange does not fill takes the short back at once', async () => {
+  const world = makeWorld([carryBot({ mode: 'auto' })]);
+  world.core.spot.set('USDC', 1000);
+  world.core.refuseSpot = true;
+  await world.runner.run();
+  const state = world.runner.state('bot-carry-1');
+  assert.match(state.lastError ?? '', /Kein Angebot im Orderbuch/);
+  assert.equal(world.perps.positions.get('BTC'), undefined, 'no short left alone');
+  assert.equal(world.perps.positions.get('ETH'), undefined, 'no short left alone');
+  assert.equal(state.carry!.coin, undefined);
+});
+
+test('bot runner: the funding carry leaves out a coin with a perps position of the user or another bot', async () => {
+  const world = makeWorld([carryBot({ mode: 'auto' })]);
+  world.core.funding.set('BTC', 0.0001);
+  world.core.funding.set('ETH', 0.00002);
+  world.core.spot.set('USDC', 1000);
+  world.perps.positions.set('BTC', { size: 0.01, entry: 45000 });
+  await world.runner.run();
+  const book = world.runner.state('bot-carry-1').carry!;
+  assert.equal(book.coin, 'ETH');
+  assert.match(book.why ?? '', /Ohne BTC: dort ist schon eine Perps-Position offen/);
+  assert.deepEqual(world.perps.positions.get('BTC'), { size: 0.01, entry: 45000 });
+});
+
+test('bot runner: the funding carry takes over its short when the answer to the opening got lost, then buys the spot leg', async () => {
+  const world = makeWorld([carryBot({ mode: 'auto' })]);
+  world.core.spot.set('USDC', 1000);
+  world.core.spot.set('UETH', 0.5); // the user's own
+  world.perps.dropAnswer = true;
+  await world.runner.run();
+  const short = -(world.perps.positions.get('ETH')?.size ?? 0);
+  assert.ok(short > 0, 'the exchange made the short');
+  assert.equal(world.core.spot.get('UETH'), 0.5, 'no spot leg yet');
+  let book = world.runner.state('bot-carry-1').carry!;
+  assert.equal(book.coin, undefined);
+  assert.equal(book.opening?.coin, 'ETH');
+  // the next looks: the short is the carry's (not a stranger's), the spot leg is bought, the stop placed
+  for (let i = 0; i < 3; i++) {
+    now += 3 * 60_000;
+    await world.runner.run();
+  }
+  book = world.runner.state('bot-carry-1').carry!;
+  assert.equal(world.runner.state('bot-carry-1').lastError, undefined, world.runner.state('bot-carry-1').lastError);
+  assert.equal(book.coin, 'ETH');
+  assert.equal(book.opening, undefined);
+  assert.ok(Math.abs((world.core.spot.get('UETH') ?? 0) - 0.5 - short) < 1e-9, `spot ${world.core.spot.get('UETH')}, short ${short}`);
+  assert.ok(Math.abs((book.size ?? 0) - short) < 1e-9);
+  assert.ok(world.perps.orders.some((order) => order.coin === 'ETH' && order.isBuy), 'a stop on the short');
+  assert.ok(world.messages.some((text) => /Antwort auf das Öffnen des Carrys in ETH kam nicht an/.test(text)), world.messages.join('\n'));
+  assert.equal(world.perps.positions.get('BTC'), undefined);
 });

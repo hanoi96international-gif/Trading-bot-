@@ -54,16 +54,18 @@ import {
   portfolioBuildDays,
   portfolioBuildText,
 } from '../trading/portfolio.ts';
-import { chainInfo, chainLabel } from '../chains.ts';
+import { HYPERCORE_ID, chainInfo, chainLabel } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
 import { type Child, append, h, money, num, numInput, parseNumber, relative } from './dom.ts';
 import { PERPS_LEVERAGES } from '../trading/portfolio-perps.ts';
+import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from '../trading/carry.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
+import { carryBlock } from './carry-ui.ts';
 import { parkedBox, portfolioBlock } from './portfolio-ui.ts';
 import { traderBlock } from './trader-ui.ts';
 import { DEFAULT_SLIPPAGE } from './trader.ts';
@@ -108,13 +110,13 @@ export interface BotPosition {
   stable?: number;
 }
 
-const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield', trader: 'medal', portfolio: 'trend' };
+const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield', trader: 'medal', portfolio: 'trend', carry: 'swap' };
 
 /**
  * Order of the templates: the portfolio trader first (budget in, it trades on all chains), the learning trader, then
  * the money in positions (most of it is there), then idle money, then trading by rules.
  */
-const TEMPLATE_ORDER: BotKind[] = ['portfolio', 'trader', 'guard', 'yield', 'harvest', 'dca', 'order', 'gas'];
+const TEMPLATE_ORDER: BotKind[] = ['portfolio', 'carry', 'trader', 'guard', 'yield', 'harvest', 'dca', 'order', 'gas'];
 
 /** Candle lengths of the learning trader in its form. */
 const TIMEFRAME_CHOICES: Record<Timeframe, string> = {
@@ -398,6 +400,7 @@ export class BotsView {
       error,
       bot.kind === 'trader' ? traderBlock(bot, state, runner.learner(bot.id), this.hooks) : null,
       bot.kind === 'portfolio' ? portfolioBlock(bot, state, this.hooks) : null,
+      bot.kind === 'carry' ? carryBlock(bot, state) : null,
       bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
       bot.kind === 'dca' ? this.dcaPlanBlock(bot, state, now) : null,
       h(
@@ -1479,6 +1482,51 @@ export class BotsView {
       });
     }
 
+    if (kind === 'carry') {
+      const carry = base.kind === 'carry' ? base : undefined;
+      const picked = new Set(carry?.coins ?? CARRY_COINS.map((coin) => coin.coin));
+      const coinChips = h(
+        'div',
+        { class: 'chips carry-coin-chips' },
+        ...CARRY_COINS.map((coin) => {
+          const chip = h(
+            'button',
+            { type: 'button', class: `chip${picked.has(coin.coin) ? ' selected' : ''}`, 'aria-pressed': String(picked.has(coin.coin)), 'aria-label': coin.coin, title: `Spot ${coin.spot}, Perp ${coin.perp}` },
+            coin.coin,
+          );
+          chip.addEventListener('click', () => {
+            if (picked.has(coin.coin)) picked.delete(coin.coin);
+            else picked.add(coin.coin);
+            chip.classList.toggle('selected', picked.has(coin.coin));
+            chip.setAttribute('aria-pressed', String(picked.has(coin.coin)));
+          });
+          return chip;
+        }),
+      );
+      const budget = moneyInput(carry?.budgetUsd ?? 1000, 'Budget in Dollar');
+      const leverage = h(
+        'select',
+        { 'aria-label': 'Hebel des Shorts' },
+        ...CARRY_LEVERAGES.map((value) =>
+          h('option', { value: String(value), selected: value === (carry?.leverage ?? 2) }, value === 1 ? '1× (Hälfte als Marge, ruhiger)' : '2× (ein Drittel als Marge, gemessen am besten)'),
+        ),
+      );
+      append(body, [
+        h('label', { class: 'field' }, h('span', {}, 'Budget in $'), budget),
+        h('p', { class: 'small muted' }, `Das USDC muss auf HyperCore liegen (Spot- oder Perps-Konto; Reiter Swap → Bridge, HyperCore). Ab ${CARRY_MIN_BUDGET_USD} $.`),
+        field('Hebel des Shorts', leverage),
+        h('div', { class: 'field' }, h('span', {}, 'Coins, zwischen denen er wählt'), coinChips),
+        h('p', { class: 'small muted' }, 'BTC, ETH und SOL hält er als UBTC, UETH und USOL (Token von Unit auf HyperCore), HYPE direkt.'),
+      ]);
+      build = () => ({
+        ...common(HYPERCORE_ID),
+        kind: 'carry',
+        coins: CARRY_COINS.map((coin) => coin.coin).filter((coin) => picked.has(coin)),
+        leverage: Number(leverage.value),
+        budgetUsd: parseNumber(budget.value),
+      });
+    }
+
     if (kind === 'trader') {
       const trader = base.kind === 'trader' ? base : undefined;
       const token = tokenSelect('Token, den der Bot handelt', trader?.token, true, undefined, 'native', 'none');
@@ -1559,7 +1607,7 @@ export class BotsView {
       h('div', { class: 'field' }, h('span', {}, 'Modus'), h('div', { class: 'segmented compact bots-modes' }, ...modeButtons)),
       modeHint,
     );
-    const multiChain = kind === 'gas' || kind === 'harvest' || kind === 'portfolio';
+    const multiChain = kind === 'gas' || kind === 'harvest' || kind === 'portfolio' || kind === 'carry';
     if (kind === 'guard') limitsBox.classList.add('hidden');
     this.hooks.openDialog(
       existing ? `${BOT_KIND_NAMES[kind]} bearbeiten` : `${BOT_KIND_NAMES[kind]} anlegen`,
@@ -1663,6 +1711,8 @@ export class BotsView {
         const usable = chains.filter((id) => PORTFOLIO_COINS.some((coin) => DEFAULT_PORTFOLIO_COINS.includes(coin.id) && coin.venues.some((venue) => venue.chainId === id)));
         return { ...common, kind, coins: [...DEFAULT_PORTFOLIO_COINS], chains: usable.length ? usable : [chainId], budgetUsd: 1000, risk: 'calm', maxDrawdownPercent: 35, parkCash: false };
       }
+      case 'carry':
+        return { ...common, kind, chainId: HYPERCORE_ID, coins: CARRY_COINS.map((coin) => coin.coin), leverage: 2, budgetUsd: 1000 };
       case 'guard': {
         // the position asked for, else the first one without a protection
         const positions = this.hooks.positions();

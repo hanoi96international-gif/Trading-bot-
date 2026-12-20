@@ -1733,7 +1733,7 @@ Perps). Deine Adresse (0x…) gilt auf beiden; das Guthaben auf HyperCore sieht 
 
 ### Bots (Reiter „Bots“, ab 1.15.0)
 
-Neben dem Bot für die Positionen hat die App sechs Bots (bis 1.15.2 fünf), die selbstständig handeln können. Ab 1.16.0
+Neben dem Bot für die Positionen hat die App neun Bots (ab 1.54.0; bis 1.15.2 fünf), die selbstständig handeln können. Ab 1.16.0
 steht bei jeder Vorlage zugeklappt „So arbeitet er“ (wann er handelt, was er tut, wie er sich schützt, ein Beispiel,
 für wen er passt), auf jeder Bot-Karte „Was er tut“ in Sätzen mit seinen Einstellungen und der Verbrauch der Limits
 von heute; „Passt zu dir“ empfiehlt Bots nach deinem Wallet (Position ohne Schutz, untätige Stablecoins, wenig Gas). **Jeder neue Bot startet im
@@ -1763,7 +1763,51 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
+| **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
 | **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
+
+#### Funding-Carry: Funding auf Hyperliquid (ab 1.54.0)
+
+Wer auf Hyperliquid mit Perps long ist, zahlt den Shorts jede Stunde Funding. Schon der Grundzins sind 0,01 % je
+8 Stunden (11 % im Jahr), in Anstiegen oft viel mehr. Der Bot verdient daran, ohne auf den Kurs zu setzen:
+
+- **Zwei Seiten, gleich groß:** Er kauft den Coin im Spot-Konto von HyperCore (BTC, ETH und SOL als UBTC, UETH und
+  USOL, die Token von Unit; HYPE direkt) und shortet den Perp in derselben Menge. Steigt der Kurs, verliert der
+  Short, was der Coin gewinnt, und umgekehrt. Mit Hebel 2× liegen zwei Drittel des Budgets im Coin und ein Drittel als
+  Marge des Shorts im Perps-Konto (mit 1× je die Hälfte).
+- **Wahl des Coins:** Einmal am Tag liest er das Funding der letzten drei Wochen (stündlich, von Hyperliquid) und nimmt
+  den Coin, der am meisten zahlte. Er wechselt nur, wenn ein anderer aufs Kapital mindestens 4 Punkte im Jahr mehr
+  bringt (ein Wechsel kostet etwa 0,3 % des Kapitals). Zahlte sein Coin zuletzt kein positives Funding und keiner
+  besser, schließt er und wartet mit USDC. Coins mit einer Perps-Position von dir oder einem anderen Bot lässt er aus
+  (Hyperliquid führt je Coin nur eine Position).
+- **Schutz:** Nach 25 % Kursbewegung (mit 1× 40 %) gleicht er aus: Bei einem Anstieg verkauft er so viel vom Coin, wie
+  der Short verloren hat, und bringt das USDC als Marge ins Perps-Konto, bei einem Fall kauft er vom Gewinn des Shorts
+  nach. Der Short hat an der Börse einen Stop 35 % über dem Kurs des letzten Ausgleichs (mit 1× 60 %), immer vor der
+  Liquidation. Löst er aus, verkauft der Bot beim nächsten Blick auch den Coin. Fehlt nach dem Short die Spot-Seite
+  (kein Gegenüber im Buch), schließt er den Short sofort wieder. Deine eigenen UBTC, UETH, USOL oder HYPE auf HyperCore
+  fasst er nicht an: Er führt Buch über seine Menge.
+- **Geld:** Das USDC muss auf HyperCore liegen (Spot- oder Perps-Konto; Reiter Swap → Bridge, Karte HyperCore). Ab
+  50 $. Er verschiebt es selbst zwischen Spot und Perps (vom Wallet signiert wie die HyperCore-Karte).
+- **Karte:** Wert, Funding bisher, Gebühren, die beiden Seiten mit Stop, warum er den Coin hält, und eine Tabelle mit
+  dem Funding jedes Coins der letzten drei Wochen und was es aufs Kapital bringt.
+
+**Gemessen** (Funding stündlich und Tageskerzen von Hyperliquid, Juni 2023 bis Dezember 2026, HYPE ab Dezember 2024;
+Gebühren 0,07 % Spot und 0,045 % Perp plus 0,04 % Slippage je Seite):
+
+| Variante (Hebel 2×) | im Jahr aufs Kapital | größter Rückgang |
+|---|---|---|
+| immer BTC | 9,8 % | unter 1,5 % |
+| immer ETH | 9,6 % | unter 1,5 % |
+| immer HYPE | 12,2 % | unter 1,5 % |
+| Wahl nach 3 Wochen (BTC, ETH, HYPE, SOL) | 13,4 % | unter 1 % |
+
+Je Jahr mit der Wahl: 2023 (ab Juni) 15,0 %, 2024 19,5 %, 2025 14,6 %, 2026 5,6 % (das Funding war 2026 meist nur der
+Grundzins oder darunter). Hebel 3× brachte nicht mehr und wurde einmal liquidiert (HYPE, 2025), deshalb höchstens 2×.
+Feste Ein- und Ausstiegsschwellen halfen in keiner Messung. **Ehrlich gesagt:** Das ist kein risikoloser Zins. Das
+Funding kann wochenlang null oder negativ sein, ein sehr schneller Anstieg kann den Stop vor dem Ausgleich auslösen,
+und es bleiben die Risiken von Hyperliquid selbst und der Token von Unit (UBTC, UETH, USOL sind gebrückt). Im Testmodus
+rechnet er auf dem Papier mit dem echten Funding. Nicht am Gerät und nicht mit echtem Geld geprüft, nur gegen eine
+nachgespielte Börse.
 
 #### Portfolio-Trader: alle Chains (ab 1.26.0)
 

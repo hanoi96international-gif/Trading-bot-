@@ -28,6 +28,9 @@ import {
   parseIndexerRanges,
   parseLogScan,
   scanFablesRanges,
+  fablesAprUrl,
+  fablesEpoch,
+  parseStakedApr,
 } from '../fables.ts';
 import type { ApiGet } from '../nest.ts';
 import type { HttpResponse } from '../http.ts';
@@ -1228,6 +1231,34 @@ export class Engine {
       return JSON.parse(response.body) as unknown;
     };
     return this.fablesFetch;
+  }
+
+  /** Fables: what staked liquidity in range earned per pool in the last settled week (fables.fi), once a week. */
+  private fablesAprs?: { epoch: number; markets: Map<string, number> };
+  private fablesAprAsked = 0;
+
+  /**
+   * Fables: the APR staked liquidity in range of a pool earned in the last settled week, from fables.fi (what the
+   * stream paid, not an estimate). Undefined until it is read (it is fetched in the background, the app redraws then),
+   * and always where the app may not ask fables.fi (the web app: no CORS).
+   */
+  fablesStakedApr(poolId: string): number | undefined {
+    const epoch = fablesEpoch() - 1;
+    const known = this.fablesAprs;
+    const request = this.opts.apiRequest;
+    if (known?.epoch !== epoch && request && this.opts.fablesDirect !== false && Date.now() - this.fablesAprAsked > 10 * 60_000) {
+      this.fablesAprAsked = Date.now();
+      void request({ method: 'GET', url: fablesAprUrl(epoch) }, 30_000)
+        .then((response) => {
+          if (response.status !== 200) return;
+          const markets = parseStakedApr(JSON.parse(response.body) as unknown);
+          if (!markets.size) return;
+          this.fablesAprs = { epoch, markets };
+          this.opts.onChange?.();
+        })
+        .catch(() => undefined);
+    }
+    return known?.markets.get(poolId.toLowerCase());
   }
 
   /** GET over apiRequest with status and body (Nest: the server answers 400 for a wallet without NEST); shared by all bots. */
