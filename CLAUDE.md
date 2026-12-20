@@ -29,88 +29,171 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (20.12.2026 nachmittags, released ist 1.53.0)
+## Stand und offene Punkte (20.12.2026 abends, released ist 1.53.0, auf dem Branch fertig: 1.54.0)
 
-### Übergabe (20.12.2026 nachmittags, neunter Stand): hier anfangen
+### Übergabe (20.12.2026 abends, zehnter Stand): hier anfangen
 
-**Letzter Auftrag** (Session auf `claude/magical-bell-4kg8ix`, Keystore im Scratchpad dieser Session): **„Weiter mit
-Übergabe und alle offenen Punkte weiter abarbeiten“**, danach **„Übergabe aktualisieren und Auflistung aller offenen
-Punkte“** (dieser Stand, nur Text). Released: **1.53.0** (Abschnitt unten).
+**Letzter Auftrag** (Session auf `claude/laughing-franklin-p5mzi5`, Keystore im Scratchpad dieser Session): **„Weiter mit
+Übergabe und alle offenen Punkte der Reihe nach abarbeiten / Schaue alle bots durch nach weiteren Verbesserungen und mach
+dir Gedanken um neue revolutionäre bots die bei der Maximierung des Gewinns etc weiterhelfen / Also Schritt für Schritt
+alles arbeiten und dann weiter“**, dann „Du hast alle Freigaben die du brauchst“, zuletzt (Wortlaut, **oberste
+Priorität**): **„Nochmal ich habe das Gefühl das das rebalancing manchmal nicht korrekt ist oder falsche Ausgangskurse
+genommen werden / Insbesondere bei rebalancing unter 1% / Das muss optimiert werden / Allgemein muss das rebalancen viel
+schneller erfolgen / Alles sichern und Übergabe sowie alle offenen Punkte aktualisieren“** (dieser Stand).
 
-**Wichtig, gefunden zu Beginn:** Die Session auf `claude/bold-dirac-3hmh3t` hatte parallel 13 Commits (bis 12:32 UTC,
-als „1.52.0“ geplant), die nicht in 1.52.0 waren. Vor jeder Arbeit deshalb mit vollem Klon (`git fetch --unshallow`,
-der Klon der Session ist flach und `rev-list` zählt sonst falsch) prüfen: `for b in $(git branch -r | grep -v HEAD); do
-n=$(git rev-list --count HEAD..$b); [ "$n" -gt 0 ] && echo "$b $n"; done`. Stand am Ende dieser Session: nur noch
-die bekannten alten (`festive-ramanujan` 3, `hopeful-euler` 1, `lucid-hawking` 1, `wip-mehrere-chains` 1, alle
-bewusst nicht übernommen) und `fables-daten` (Spiegel).
+**Gesichert, nicht released:** alles auf `claude/laughing-franklin-p5mzi5` (Commits `84613c8` … Endstand, Abschnitt
+„Stand des Branches … (als 1.54.0 geplant)“ unten). `android/app/build.gradle` steht noch auf 81/1.53.0. Release erst
+nach dem Punkt E1 unten (der Nutzer will das Rebalancing zuerst), dann Ablauf „Ablauf eines Releases“.
 
-**Alle offenen Punkte:** die Liste direkt darunter. Sie ersetzt die „Offen“-Listen der älteren Abschnitte (die
-stehen dort nur noch als Geschichte; was davon erledigt ist, ist hier nicht mehr aufgeführt).
+**Vor jeder Arbeit** (wie im neunten Stand): mit vollem Klon (`git fetch --unshallow`) prüfen, ob ein anderer Branch
+Commits hat, die nicht hier sind: `for b in $(git branch -r | grep -v HEAD); do n=$(git rev-list --count HEAD..$b);
+[ "$n" -gt 0 ] && echo "$b $n"; done`. Stand am Ende dieser Session: nur die bekannten alten (`festive-ramanujan` 3,
+`hopeful-euler` 1, `lucid-hawking` 1, `wip-mehrere-chains` 1, bewusst nicht übernommen) und `fables-daten` (Spiegel).
 
-### Alle offenen Punkte (Stand 20.12.2026 nachmittags, nach 1.53.0)
+**Umgebung dieser Session:** persönliche Umgebung „Trading-bot-“ `env_018QiqbEyVEaUDoa4b7ntUho` (neu angelegt, die
+früheren gab es nicht mehr) mit dl.google.com, api.hyperliquid.xyz, yields.llama.fi, mainnet.base.org,
+base-rpc.publicnode.com, ethereum-/bsc-/avalanche-c-chain-rpc.publicnode.com, arb1.arbitrum.io, mainnet.optimism.io,
+rpc.mainnet.chain.robinhood.com, rpc.hyperliquid.xyz, rpc.hypurrscan.io, rpc-gel.inkonchain.com, rpc.xlayer.tech,
+rpc.mantle.xyz, solana-rpc.publicnode.com, lite-api.jup.ag, api.dexscreener.com, api.coingecko.com, www.fables.fi.
+Werkzeuge von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, `maven-mirror.gradle`,
+`xlint.gradle`; Skript im Scratchpad `setup/tools.sh`, etwa 5 min), `npm ci`, `android/local.properties`,
+`e2e/vorbereiten.sh`. Ein Setup-Skript ist an dieser Umgebung **noch nicht** gespeichert.
+
+### Alle offenen Punkte (Stand 20.12.2026 abends)
+
+**E. Auftrag des Nutzers, als Nächstes (vor dem Release 1.54.0):**
+1. **Rebalancing unter 1 %: „nicht korrekt“, „falsche Ausgangskurse“, „viel schneller“.** Ohne Protokoll vom Gerät;
+   erste Befunde am Code (noch nichts geändert):
+   - `rangeFromPercent` (`src/math.ts`) rundet auf das Tick-Raster: unten auf höchstens `base` (= Tick des Preises
+     abgerundet aufs Spacing), oben auf mindestens `base + spacing`. Bei engen Ranges auf groben Pools (Aero CL100 ≈ 1 %,
+     CL200 ≈ 2 % je Spacing, Pharaoh/PancakeSwap ähnlich) wird aus ±0,5 % genau ein Spacing, und der Preis kann dabei an
+     den Rand fallen (z. B. Tick `base + 95` bei Spacing 100: 0,05 % bis zum oberen Rand). Die neue Position ist dann
+     fast sofort wieder draußen, das sieht wie ein falscher Ausgangskurs aus und löst Rebalance um Rebalance aus.
+     Vorschlag: bei Ranges ≤ 2 Spacings die Grenzen so wählen, dass der Preis möglichst mittig liegt (das Intervall
+     des Rasters mit dem größten Abstand zu beiden Rändern, notfalls 2 Spacings), und das im Protokoll und in der
+     APR-Tabelle zeigen („±0,5 % gewünscht, auf CL100 wird daraus …“); Unit-Tests für Ränder.
+   - Mitte der neuen Range ist der Preis nach dem eigenen Tausch (`sqrtPriceX96After` des Quoters). Zwischen Quote und
+     Mint können Sekunden bis Minuten liegen (Freigaben, Staken, im Hintergrund Wecker); bei ±0,5 % reicht dafür
+     wenig Bewegung. Prüfen: vor dem Mint den Preis neu lesen und die Range neu zentrieren, wenn er weiter als ein
+     Viertel der halben Breite gewandert ist (heute nur Nachlegen und Neuplanung bei „außerhalb“).
+   - Tempo: bis zum Rebalance vergehen `waitSeconds` (Standard 60 s, `DEFAULT_WAIT_SECONDS`), dazu das Prüfintervall
+     (im Hintergrund 60 s, offen 15 s) und bei Aero die Mindest-Stakezeit (`penaltyWait`/`penaltyWaitPaysOff`,
+     manche Gauges 1500 Blöcke ≈ 50 min). Ein Rebalance selbst sind 4–7 Transaktionen (entstaken, abziehen,
+     Reward-Tausch, Tausch, anlegen, nachlegen, staken), jede wartet auf ihre Quittung. Ideen: Abziehen und Einsammeln
+     sind bei Uniswap/PancakeSwap schon ein Multicall; bei Aero Entstaken+Abziehen bündeln geht nicht (Gauge hält das
+     NFT); Wartezeit für enge Ranges kürzer (z. B. 15 s) oder Prüfung im Hintergrund öfter, solange eine Position
+     knapp am Rand ist. Erst messen (Protokoll mit Zeiten je Schritt aus dem e2e-Test `npm run e2e` Szenario A/L),
+     dann ändern.
+   - Den Nutzer um ein Protokoll (Reiter Verlauf, Position aufklappen) eines Rebalance mit enger Range bitten: Pool,
+     Spacing, gewünschte Range, Preis vorher/nachher.
+2. **Release 1.54.0** (versionCode 82) mit allem unten, nach E1. Vorher auf dem Endstand: `npm test`, `tsc`,
+   `npm run build:web`, `npm run test:app` (auf dem Stand `ee9a704` ganz grün, 188 ✔, „16664 in 1771
+   Multicall3-Anfragen, 642 einzeln“, mit dem neuen Carry-Abschnitt und Screenshots `38k-carry-formular`,
+   `38l-carry-papier`; danach kamen nur Farm-Bonus, Carry-Empfehlung und Testskripte dazu), `npm run test:web`,
+   Build mit `-Xlint:all`, Zertifikat.
 
 **A. Entscheidungen und Material, nur der Nutzer:**
-1. **Zeitplan des Fables-Spiegels** (seit 1.47.0 gefragt, keine Antwort): Läufe seit 19.12.2026 00:01 (von Hand),
-   dann 02:32, 08:30, 14:33, 18:47, 21:45, 00:09, 05:14, 10:54 (Zeitplan), alle erfolgreich, also etwa alle 3–6 h statt
-   alle 15 min. Möglichkeiten: so lassen, oder ein externer Zeitgeber startet `workflow_dispatch` (braucht einen
-   GitHub-Schlüssel mit Actions-Rechten, den nur der Nutzer anlegt, nie im Repo). Keine Schleifen im Job. Achtung:
+1. **Zeitplan des Fables-Spiegels** (seit 1.47.0 gefragt, keine Antwort): Läufe etwa alle 3–6 h statt alle 15 min
+   (letzter gesehen 20.12.2026 10:55 UTC, alle erfolgreich). So lassen, oder ein externer Zeitgeber startet
+   `workflow_dispatch` (braucht einen GitHub-Schlüssel mit Actions-Rechten, den nur der Nutzer anlegt, nie im Repo).
    Zeitpläne öffentlicher Repos stoppen nach 60 Tagen ohne Aktivität im Repo.
-2. **Graue Token-Logos** (AAA1): ohne Foto ungeklärt (DEX-, Chain- und Reward-Logos sind seit 1.35.0 eingebaut).
-3. **Fehler, die der Nutzer am Gerät sieht** („Die App hat noch zu viele Fehler“, Auftrag an `bold-dirac` ohne
-   Einzelheiten): Fotos erbitten. Ebenso ein Protokoll, falls der automatische Rebalance noch hängt (1.28.1).
-4. **„Die App soll wie meine neue Wallet-App werden“** (alt): Screenshots der Wallet-App fehlen.
+2. **Graue Token-Logos** (AAA1): ohne Foto ungeklärt.
+3. **Fehler am Gerät** („Die App hat noch zu viele Fehler“): Fotos erbitten; ebenso ein Protokoll eines hängenden
+   oder falschen Rebalance (siehe E1).
+4. **„Die App soll wie meine neue Wallet-App werden“** (alt): Screenshots fehlen.
 5. **Mehr Gewinn, gemessen, nicht gebaut** (nur mit Zustimmung): Zinsen auf freies Geld je Portfolio-Trader („Zinsen
-   erlauben …“, im Rückblick ab 2021 etwa +30 Punkte), Risiko „Normal“ statt „Ruhig“ (mehr Ertrag, Rückgang 42 statt
-   29 %), Hebel/Shorts auf Perps (Rückgänge um 60 %), RSI-Stimme nur für „Ruhig“ (1.29.0).
+   erlauben …“, ab 2021 etwa +30 Punkte), Risiko „Normal“ statt „Ruhig“ (Rückgang 42 statt 29 %), Hebel/Shorts auf
+   Perps (Rückgänge um 60 %), RSI-Stimme nur für „Ruhig“.
 
 **B. Fristen, nur der Nutzer:**
 1. **Relay-Schlüssel vor dem 23.2.2027** (Drosselung von `/quote/v2` ab 9.1.2027): bei relay.link beantragen, unter
-   Optionen → „Bridge (Relay)“ eintragen. `/quote/v3` ist nur mit dem Fixture-Format getestet.
-2. **Play Protect:** Konto in der Android Developer Console, Paketname `de.aerobot.rebalancer` und Zertifikat
-   registrieren (README „Play-Protect-Warnung beim Installieren“).
+   Optionen → „Bridge (Relay)“ eintragen.
+2. **Play Protect:** Konto in der Android Developer Console, Paketname und Zertifikat registrieren (README).
 
-**C. Am Gerät prüfen, nur der Nutzer** (keins der Releases ab 1.31.0 ist am Gerät oder mit echtem Geld geprüft; die
-Schritte je Release stehen unter „Als Nächstes (Reihenfolge)“, AAA… = neueste zuerst). Nach Wichtigkeit:
-1. **Bots mit echtem Geld, klein:** Sparplan (Termin, Erinnerung, Warnung; 1.52.0), Portfolio-Trader Spot (Geld aus,
-   Parken, Bridge-Strecke über Relay; 1.32.0/1.53.0) und Perps (Stop auf app.hyperliquid.xyz, „Alle Positionen
-   schließen“; 1.50.0/1.51.0/1.53.0), Zins-Optimierer (Wechsel), Ernte-Bot (echte Merkl-Rewards), Positions-Schutz,
-   Verhalten ohne Netz (1.53.0).
-2. **Positionen der neueren DEXe:** Fables (auch mit ETH, Permit2-Signatur), Alandale, Supernova, Hybra, KittenSwap,
-   Nest, PancakeSwap-Farm, Pharaoh, Blackhole/Thena, QuickSwap/Camelot, Uniswap V4.
-3. **Solana:** Orca/Raydium/Meteora (Anlegen, Rebalance, Rewards-Tausch, Suche), xStocks mit Faktor, Solana-Wallet für
-   Seiten (Android), Jupiter-Tausch.
-4. **HyperCore:** Bridge HYPE/USDC/USDT0, Spot ↔ Perps, große Blöcke.
-5. **iPhone-Web-App:** Updates von selbst, Leiste beim Scrollen, WalletConnect auf aero.xyz/jup.ag, Fables-Suche,
-   Bildschirm bleibt während eines Rebalance an.
+**C. Am Gerät prüfen, nur der Nutzer** (kein Release ab 1.31.0 am Gerät oder mit echtem Geld geprüft):
+1. **Bots mit echtem Geld, klein:** neu **Funding-Carry** (erst Testmodus, dann z. B. 100 $ USDC auf HyperCore; auf
+   app.hyperliquid.xyz prüfen: Spot UBTC/UETH/HYPE und Short gleich groß, Stop über dem Kurs), Sparplan,
+   Portfolio-Trader Spot und Perps, Zins-Optimierer, Ernte-Bot, Positions-Schutz, Verhalten ohne Netz.
+2. **Positionen der neueren DEXe:** neu PancakeSwap auf der Robinhood Chain, Pharaoh mit PHAR-APR an der Karte;
+   Fables, Alandale, Supernova, Hybra, KittenSwap, Nest, PancakeSwap-Farm, Blackhole/Thena, QuickSwap/Camelot, V4.
+3. **Solana:** Orca/Raydium/Meteora, xStocks, Solana-Wallet für Seiten, Jupiter.
+4. **HyperCore:** Bridge, Spot ↔ Perps, große Blöcke.
+5. **iPhone-Web-App:** Updates, Leiste, WalletConnect, Fables-Suche, Bildschirm an.
 
-**D. Technisch offen, ohne eigenen Auftrag** (kann eine Session der Reihe nach angehen):
-1. **Reward-Tausch auf Chains ohne Aggregator** (Robinhood Chain, HyperEVM, Ink, X Layer, Mantle): ohne direkten Pool
-   zu token0/token1 bleiben Rewards im Wallet (mit KyberSwap/Velora gehen sie über mehrere Schritte). Braucht je DEX
-   einen Mehrschritt-Pfad (`exactInput` mit Pfad, `quoteExactInput`) und Fork-Tests.
-2. **Solana-Transaktionen der Version 1** (alter Punkt 6a): prüfen, ob Jupiter/Raydium oder Seiten im Browser sie
-   liefern; `parseMessage` (`src/solana/tx.ts`) kennt nur legacy und v0. In der Umgebung dieser Session war
-   lite-api.jup.ag gesperrt (mit `update_environment` freigeben lassen).
-3. **`e2e:solana`** lief für 1.53.0 nicht (Schnappschüsse brauchen solana-rpc.publicnode.com bzw.
-   api.mainnet-beta.solana.com in der Umgebung); nachholen.
-4. **Fables:** die echte APR gestakter Positionen über `/api/staked-apr` (`fablesAprUrl` in `src/fables.ts` ist
-   da, aber nirgends benutzt; heute DefiLlamas Wert).
-5. **Meteora:** Abziehen ohne Mindestbeträge an der Chain (nur die Simulation zeigt sie).
-6. **Farmen:** Bonus-Rewards im APR (Thena: WBNB), Thenas Pools ohne Farm (eigener Deployer), Farming-Rewards von
-   QuickSwap/Camelot (holt der Bot nicht ab), weitere Algebra-Integral-DEXe, Trader Joe (Liquidity Book).
-7. **Pharaoh:** APR der PHAR-Rewards an der Position (heute nur Gebühren, Hinweis auf den Pool-Finder), Pool im Finder
-   über die Adresse statt nur über das Paar.
-8. **Uniswap V4:** Positionssuche über einen Indexer (heute nur die letzten Blöcke), V4-Pools mit Hook im Pool-Finder.
-9. **PancakeSwap auf der Robinhood Chain** (QuoterV2 dort unbekannt).
-10. **Fork-Prüfungen:** Vaults auf Ethereum/OP (`FORK_CHAIN=1|10 npm run fork:vaults`); Merkl gegen den echten
-    Distributor (bräuchte eine Adresse mit offenen Rewards); Perps nur gegen eine nachgespielte Börse geprüft.
-11. **Browser:** ob die App `evmUserModify` für ramses.xyz signiert, ist ungeprüft (große Blöcke schaltet seit
-    1.27.0/1.28.0 die App selbst).
-12. **Portfolio-Trader:** Funding als Entscheidung erst mit Daten über mehr Jahre (Hyperliquid erst ab 2023-05).
-13. **Weitere Chains** (Linea, Scroll …): brauchen ihre RPCs in der Umgebung.
+**D. Technisch offen, ohne eigenen Auftrag:**
+1. **Farmen:** Thenas Pools ohne Farm (eigener Deployer), Farming-Rewards von QuickSwap/Camelot (holt der Bot nicht ab),
+   weitere Algebra-Integral-DEXe, Trader Joe (Liquidity Book). (Bonus-Rewards zählen seit dem Branch in der APR.)
+2. **Pharaoh:** Pool im Pool-Finder über die Adresse statt nur über das Paar (`findPool`).
+3. **Uniswap V4:** Positionssuche über einen Indexer, V4-Pools mit Hook im Pool-Finder.
+4. **Fork-Prüfungen:** Vaults auf Ethereum (`FORK_CHAIN=1 npm run fork:vaults` hing in dieser Session beim ersten
+   Tausch über publicnode, nach 7 min abgebrochen; erneut versuchen, ggf. mit `FORK_URL`); OP siehe unten; Merkl gegen
+   den echten Distributor; Perps und Carry nur gegen eine nachgespielte Börse.
+5. **Browser:** ob die App `evmUserModify` für ramses.xyz signiert, ist ungeprüft.
+6. **Portfolio-Trader:** Funding als Entscheidung erst mit Daten über mehr Jahre.
+7. **Weitere Chains** (Linea, Scroll …): brauchen ihre RPCs in der Umgebung.
+8. **Fables staked APR in der Web-App:** www.fables.fi erlaubt kein CORS; die Web-App zeigt weiter DefiLlamas Wert
+   (Android und Rechner-Bot nehmen `/api/staked-apr`).
+9. **Setup-Skript der Umgebung** speichern (Skript `setup/tools.sh` aus dem Scratchpad, vorher in einer frischen
+   Umgebung durchlaufen lassen).
 
-**Bekannte Grenzen (bewusst so, kein Auftrag):** Web-App holt keine LUTE (Alandale-Server ohne CORS); Hydrex, Alien
-Base, Arrowfarm und Metric nicht eingebaut (Begründung in 1.41.0 bzw. 1.21.0); Arbitrage/MEV, Sniping, Copy-Trading
-nicht (README).
+**Bewusst so (geprüft, kein Auftrag):** Meteora-Abziehen ohne Mindestbeträge an der Chain: `remove_liquidity_by_range2`
+kennt keine, ein Tausch durch die Bins zwischen Simulation und Ausführung wandelt zum Preis des Bins um (wertgleich,
+die Gebühr geht an die LPs), der folgende Tausch des Bots hat seine Slippage-Grenze; kein Zusatz nötig. Web-App ohne
+LUTE (Alandale ohne CORS); Hydrex, Alien Base, Arrowfarm, Metric nicht eingebaut; Arbitrage/MEV, Sniping,
+Copy-Trading nicht (README).
+
+### Stand des Branches `claude/laughing-franklin-p5mzi5` (20.12.2026, nicht released, als 1.54.0 geplant, versionCode 82)
+
+Erledigt aus der Liste „nach 1.53.0“: D1, D2, D3, D4, D5 (bewusst so), D6 teilweise (Bonus), D7, D9, D10 teilweise.
+- **Reward-Tausch in zwei Schritten** (D1, `src/rebalancer.ts`): Ohne direkten Pool vom Reward zu token0/token1 (oder
+  mit 5 % mehr, `REWARD_HUB_EDGE`) tauscht `stepSwapReward` über WETH oder einen Stablecoin der Chain
+  (`hubRewardRoute`, `RebalancerOptions.rewardHubs`, `RebalanceState.rewardHub/rewardHubAmount`, „(1. Schritt)“ /
+  „(2. Schritt)“ im Protokoll, nicht für V4). e2e Szenario **H** in `e2e/lokaler-test.ts` (AERO nur mit AERO/USDC-Pool,
+  Pool WETH/TKN: 36 AERO → USDC → WETH, Freigaben 0, Rest = Wallet-Änderung).
+- **Solana-Transaktionen Version 1** (D2, `src/solana/tx.ts`): Präfix 0x81, Kopf, u32-Konfigmaske (Priority-Fee u64,
+  CU-Limit, geladene Konten, Heap), Instruktionsköpfe, Signaturen hinter der Nachricht; `messageFee` zählt die
+  Priority-Fee. Test mit zwei echten Meteora-Transaktionen (`test/fixtures/solana-v1-tx.json`). Jupiter liefert am
+  20.12.2026 weiter Version 0.
+- **`e2e:solana`** (D3) grün: 69 ✔ und Meteora-Positionen 7 ✔ (`e2e/solana-meteora-positions-test.ts` schiebt den
+  Preis jetzt in einer Schleife aus der Range, der frische Schnappschuss hatte mehr Liquidität).
+- **Fables:** „APR live“ gestakter Positionen aus `www.fables.fi/api/staked-apr?week=<epoch−1>&v=3` (abgerechnete
+  Woche, `Engine.fablesStakedApr`, je Epoche gemerkt, nicht in der Web-App), sonst DefiLlama.
+- **Pharaoh/Ramses** (D7): APR an der Position zählt die PHAR/RAM (`PositionRewards.rewardRate`, `positionRewardRates`
+  im Rebalancer, geteilt durch die Liquidität am Preis wie die Gebühren); Startzeile „PHAR-Rewards (an der Position)“.
+  `npm run e2e:pharaoh-fork` prüft das jetzt: neue Position ±1,5 % WAVAX/USDC 197 % PHAR-APR.
+- **PancakeSwap V3 auf der Robinhood Chain** (D9): dieselben Verträge wie auf Base (an der Chain geprüft: Factory,
+  Deployer, Position-Manager, SwapRouter; 920 Positionen), kein QuoterV2: `scripts/quoter/SwapQuoter.sol` beantwortet
+  jetzt auch `pancakeV3SwapCallback` (Code in `src/swap-quoter.ts` neu, mit solc 0.7.6 reproduzierbar), `PANCAKE_V3_ADAPTER.quote`
+  nimmt ihn bei `SWAP_QUOTER_ADDRESS`. `e2e:pancake` und `e2e:uniswap`: eigener Quoter = QuoterV2 in beiden Richtungen.
+  `FORK_CHAIN=4663 FORK_DEXES=pancake-v3 FORK_DEAL=1 npm run fork:anlegen`: Position WETH/USDG 0,05 % mit 10 USDG (der
+  Pool ist dünn; `targets[].amount` neu), Rest 0,10 USDG.
+- **Farm-Bonus in der APR** (D6): `farmRates` rechnet den Bonus-Token (Thena: WBNB) mit seinem Dollarwert in die
+  Reward-Rate ein (`bonusCounted`); ohne Preis bleibt der Hinweis. Ungetestet mit Bonus > 0 (Thenas Bonus ist gerade 0).
+- **Neuer Bot „Funding-Carry“** (`src/trading/carry.ts`, `src/app/carry-ui.ts`, `stepCarry`/`realCarry`/`paperCarry`
+  in `bot-runner.ts`, `CarryBot`/`CarryBook` in `bots.ts`): Coin im Spot-Konto von HyperCore (UBTC, UETH, USOL, HYPE) und
+  der Perp gleich groß short; Wahl nach dem Funding der letzten 21 Tage (`fundingHistory`, Seiten zu 500 Stunden),
+  Wechsel ab 4 Punkten aufs Kapital, Hebel 1× oder 2× (2× gemessen am besten), Ausgleich nach 25 % (1×: 40 %) Bewegung,
+  Stop des Shorts 35 % (60 %) über dem Ausgleichskurs, vor der Liquidation; Short weg → Coin verkauft; Spot scheitert →
+  Short sofort zurück; eigene Coins des Nutzers bleiben außen vor (Buch über `book.size`); Coins mit fremder
+  Perps-Position ausgelassen; `book.opening` übernimmt einen Short, dessen Antwort verloren ging. Messung (Scratchpad,
+  nicht im Repo): Juni 2023 bis Dez. 2026 Wahl BTC/ETH/HYPE/SOL 2× 13,4 % im Jahr (2023 15,0, 2024 19,5, 2025 14,6, 2026
+  5,6), Rückgang unter 1 %; immer BTC 9,8 %, ETH 9,6 %, HYPE 12,2 %; 3× einmal liquidiert. README-Abschnitt
+  „Funding-Carry“. „Passt zu dir“ empfiehlt ihn bei untätigem USDC auf HyperCore (`HyperCoreView.usdcFree`).
+- **Bots durchgesehen, behoben:** Lern-Trader kaufte nach einem unklaren Kauf (App beendet, keine Bestätigung) in
+  derselben Kerze ein zweites Mal (`settleInFlight`); Portfolio-Trader ebenso: `BotInFlight.buy` merkt das Guthaben des
+  Coins vor dem Tausch, ein durchgegangener Kauf kommt ins Buch statt doppelt.
+- **Fork-Test Vaults:** `e2e/fork-vaults.ts` hatte für OP eine falsche Prüfsumme der USDC-Adresse; die Prüfung „als ETH
+  zurück“ las mit `provider.getBalance` den 250-ms-Cache von ethers (kein Fehler der App: `eth_getBalance` zeigte die
+  ausgezahlten ETH, nachgestellt mit einem eigenen Fork-Skript), jetzt roh. OP: Morpho Re7WETH Einzahlen, Teil- und
+  Komplett-Abheben samt Umwandeln in ETH gingen durch (Transaktionen bestätigt); ein ganzer Lauf mit der neuen Prüfung
+  steht aus (der letzte Versuch fand über mainnet.optimism.io keinen Weg ETH → USDC, wohl der RPC; erneut starten).
+  Auf OP fand der Test nur einen einzahlbaren Vault (Morpho Re7WETH); `mindestens drei Vaults gehen` gilt dort mit
+  `Math.min(3, chosen.length)`.
+- **Tests:** `npm test` 519 ✔ (neu `test/carry.test.ts`, `test/solana-v1.test.ts`, Carry- und Kauf-Tests in
+  `test/bot-runner.test.ts`), `tsc`, `npm run e2e` (Aero, mit H) ✔, `e2e:solana` ✔, `e2e:pancake`/`e2e:uniswap` ✔,
+  `e2e:pharaoh-fork` ✔, `fork:anlegen` Robinhood/PancakeSwap ✔, `npm run test:app` 188 ✔ (siehe E2; der Web-Bau lehnt
+  `.at()` ab, einmal hineingeraten, behoben). Nicht gelaufen: `test:web`, Android-Build. Nicht am Gerät, nicht mit
+  echtem Geld.
 
 ### 1.53.0 (released 20.12.2026 nachmittags, Branch `claude/magical-bell-4kg8ix`, versionCode 81): Bots ohne Hänger, paralleler Branch
 
@@ -1907,7 +1990,7 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** siehe „Alle offenen Punkte (Stand 20.12.2026 nachmittags, nach 1.53.0)“ ganz oben;
+AAA. **Als Nächstes (Session):** siehe „Alle offenen Punkte (Stand 20.12.2026 abends)“ ganz oben (zuerst E1);
    die Punkte unten sind die Prüfungen am Gerät je Release (Teil C dort).
 
 AAA000000000000000000000. **Nach 1.53.0 (nur der Nutzer):** Bots: Karte eines Bots nach einer Weile ohne Netz

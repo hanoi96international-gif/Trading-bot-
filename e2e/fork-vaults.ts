@@ -122,16 +122,16 @@ for (const vault of chosen) {
     const partResult = await vaultTrader.withdraw(part, log);
     assert.ok(partResult.received >= part.assets - 2n, 'Teil abgehoben');
     info = await vaultTrader.inspect(CHAIN, address, vault.asset);
-    const nativeBefore = await provider.getBalance(key.address);
+    // the raw call: ethers answers the same getBalance within 250 ms from its cache, and the local fork is faster
+    const nativeOf = async () => BigInt(await provider.send('eth_getBalance', [key.address, 'latest']));
+    const nativeBefore = await nativeOf();
     const all = await vaultTrader.planWithdraw(info, true, '', true);
     for (const warning of all.warnings) console.log(`⚠ ${warning}`);
     const allResult = await vaultTrader.withdraw(all, log);
     const after = await vaultTrader.inspect(CHAIN, address, vault.asset);
     const back = Number(partResult.received + allResult.received) / 10 ** info.asset.decimals;
     if (weth) {
-      const nativeAfter = await provider.getBalance(key.address);
-      console.log(`ETH vorher ${nativeBefore}, nachher ${nativeAfter}, ausgezahlt ${allResult.received} WETH-Einheiten, Transaktionen ${allResult.hashes.join(', ')}`);
-      assert.ok(nativeAfter > nativeBefore, 'als ETH zurück');
+      assert.ok((await nativeOf()) > nativeBefore, 'als ETH zurück');
     }
     worked++;
     results.push(
