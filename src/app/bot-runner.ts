@@ -3781,6 +3781,16 @@ export class BotRunner {
       state.dayActions++;
       state.dayUsd += flight.usd ?? 0;
     }
+    if (bot.kind === 'trader' && state.trade?.action === 'enter') {
+      // a buy of the learning trader is not sent again: its signal holds for a whole candle, so it would buy twice;
+      // what it may have bought lies in the wallet without the bot managing it
+      state.trade = undefined;
+      const kept = `${text} Der Lern-Trader kauft nicht noch einmal; falls der Kauf durchging, liegen die Token im Wallet und er verwaltet sie nicht.`;
+      this.tell(bot, kept);
+      state.retryAt = now + 30 * 60_000;
+      state.note = kept;
+      return false;
+    }
     this.tell(bot, text);
     if (bot.kind === 'dca') {
       state.nextAt = nextSchedule(state.nextAt ?? flight.at, bot.everyHours, now);

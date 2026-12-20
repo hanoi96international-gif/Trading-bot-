@@ -290,6 +290,8 @@ async function inProcessBot(
     speedUpMs?: number;
     /** Aggregators for the reward swap (scenario R). */
     aggregators?: readonly SwapAggregator[];
+    /** Hub tokens of the reward swap (scenario H). */
+    rewardHubs?: readonly string[];
   } = {},
 ): Promise<Rebalancer> {
   const cfg = readConfig(env({ PRIVATE_KEY: key, ...extraEnv }));
@@ -304,7 +306,7 @@ async function inProcessBot(
   const store = options.store ?? new StateStore(fileDocument(cfg.stateFile));
   const chain = new Chain(p, wallet, 8453n, out.log);
   chain.speedUpMs = options.speedUpMs;
-  const bot = new Rebalancer(cfg, chain, store, out, wallet.address, { aggregators: options.aggregators });
+  const bot = new Rebalancer(cfg, chain, store, out, wallet.address, { aggregators: options.aggregators, rewardHubs: options.rewardHubs });
   await bot.init();
   return bot;
 }
@@ -1341,6 +1343,98 @@ console.log('\n=== R: AERO über einen Aggregator getauscht, wenn er mehr bringt
   assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
   assert.ok(getAddress(await d.npm.ownerOf(BigInt(state.tokenId!))) === gaugeAddress, 'neue Position gestaked');
   ok(`R: AERO beim Rebalance über einen Aggregator getauscht (der mehr bot als der Pool AERO/USDC), Freigabe nur für den Betrag`);
+}
+
+// ================================================================== H: the reward over a hub token (two swaps)
+console.log('\n=== H: AERO ohne direkten Pool über USDC in die Token des Paars getauscht ===');
+{
+  // a pool WETH/TKN with a gauge: AERO has no pool to WETH or TKN, only AERO/USDC (scenario R), and USDC goes to
+  // WETH in the main pool
+  const tkn = await deploy(d.deployer, 'Mocks', ['Test Token', 'TKN', 18], {}, 'TestToken');
+  const hubPool = await createPool(d, d.weth, tkn, 100, 2);
+  const hubPoolAddress = await hubPool.pool.getAddress();
+  const hubGauge = await hubPool.gauge.getAddress();
+  const t0 = hubPool.token0;
+  const t1 = hubPool.token1;
+  const hubTick = async () => Number((await hubPool.pool.slot0()).tick);
+  const big = parseEther('1000000');
+  for (const token of [d.weth, tkn]) {
+    await (await token.mint(lp.address, big)).wait();
+    await (await token.mint(trader.address, big)).wait();
+    await approveMax(token, lp, npmAddress);
+    await approveMax(token, trader, routerAddress);
+  }
+  const mintIn = async (signer: Wallet, tickLower: number, tickUpper: number, amount: bigint) => {
+    await approveMax(t0, signer, npmAddress);
+    await approveMax(t1, signer, npmAddress);
+    const receipt = await (
+      await (d.npm.connect(signer) as Contract).mint({
+        token0: await t0.getAddress(),
+        token1: await t1.getAddress(),
+        tickSpacing: 100,
+        tickLower,
+        tickUpper,
+        amount0Desired: amount,
+        amount1Desired: amount * 2n,
+        amount0Min: 0n,
+        amount1Min: 0n,
+        recipient: signer.address,
+        deadline: 2n ** 40n,
+        sqrtPriceX96: 0n,
+      })
+    ).wait();
+    for (const log of receipt.logs) {
+      if (log.address === npmAddress && log.topics[0] === TRANSFER && log.topics.length === 4 && BigInt(log.topics[1]) === 0n) return BigInt(log.topics[3]);
+    }
+    throw new Error('keine Positions-ID');
+  };
+  const start = Math.floor((await hubTick()) / 100) * 100;
+  await mintIn(lp, start - 20_000, start + 20_000, parseEther('50000'));
+  const botH = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botH.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(botH.address, weth('10'))).wait();
+  await (await tkn.mint(botH.address, parseEther('20'))).wait();
+  const id = await mintIn(botH, start - 500, start + 500, parseEther('5'));
+  await (await (d.npm.connect(botH) as Contract).approve(hubGauge, id)).wait();
+  await (await (hubPool.gauge.connect(botH) as Contract).deposit(id)).wait();
+  const before = await Promise.all([t0.balanceOf(botH.address), t1.balanceOf(botH.address)]) as [bigint, bigint];
+  await mine(1, 3600); // AERO emissions accrue
+  await mine(10); // past the minimum stake time
+  // the price leaves the range: one big trade with a price limit
+  const target = start - 500 - 300;
+  await (
+    await (d.router.connect(trader) as Contract).exactInputSingle({
+      tokenIn: await t0.getAddress(),
+      tokenOut: await t1.getAddress(),
+      tickSpacing: 100,
+      recipient: trader.address,
+      deadline: 2n ** 40n,
+      amountIn: parseEther('500000'),
+      amountOutMinimum: 0n,
+      sqrtPriceLimitX96: sqrtAtTick(target),
+    })
+  ).wait();
+  assert.ok((await hubTick()) < start - 500, 'Preis außerhalb der Range');
+  const usdcAddress = getAddress(await d.usdc.getAddress());
+  const stateH = join(WORK, 'h.json');
+  const lines: string[] = [];
+  const bot = await inProcessBot('H', botH.privateKey, { ZUSTAND_DATEI: stateH, POSITION_ID: id.toString() }, lines, { rewardHubs: [usdcAddress] });
+  await bot.tick();
+  const state = readState(stateH);
+  assert.equal(state.rebalance, undefined, 'Rebalance fertig');
+  assert.ok(lines.some((line) => /Tausch in zwei Schritten über USDC/.test(line)), 'Umweg über USDC im Protokoll');
+  assert.ok(lines.some((line) => /AERO gegen mindestens [\d.,]+ USDC \(1\. Schritt\)/.test(line)), '1. Schritt');
+  assert.ok(lines.some((line) => /USDC gegen mindestens [\d.,]+ WETH \(2\. Schritt\)/.test(line)), '2. Schritt in WETH');
+  assert.equal((await d.aero.balanceOf(botH.address)) as bigint, 0n, 'alle AERO getauscht');
+  assert.equal((await d.usdc.balanceOf(botH.address)) as bigint, 0n, 'kein USDC übrig');
+  assert.equal((await d.aero.allowance(botH.address, routerAddress)) as bigint, 0n, 'Freigabe AERO aufgebraucht');
+  assert.equal((await d.usdc.allowance(botH.address, routerAddress)) as bigint, 0n, 'Freigabe USDC aufgebraucht');
+  const after = await Promise.all([t0.balanceOf(botH.address), t1.balanceOf(botH.address)]) as [bigint, bigint];
+  assert.equal(after[0] - before[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+  assert.equal(after[1] - before[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+  assert.equal(getAddress(await d.npm.ownerOf(BigInt(state.tokenId!))), getAddress(hubGauge), 'neue Position gestaked');
+  assert.equal(getAddress(state.pool ?? hubPoolAddress), getAddress(hubPoolAddress));
+  ok(`H: AERO ohne direkten Pool über USDC in WETH getauscht (zwei Tausche), neue Position gestaked`);
 }
 
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);

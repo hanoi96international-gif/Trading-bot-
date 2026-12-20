@@ -36,8 +36,21 @@ export interface LookupTableUse {
   readonly: number[];
 }
 
+/**
+ * Settings of a version 1 message (SIMD-0385): they replace the compute budget instructions. The priority fee is a
+ * total in lamports (not a price per unit).
+ */
+export interface V1Config {
+  priorityFee?: bigint;
+  computeUnitLimit?: number;
+  loadedAccountsDataSize?: number;
+  heapSize?: number;
+}
+
 export interface ParsedMessage {
-  version: 'legacy' | 0;
+  version: 'legacy' | 0 | 1;
+  /** Version 1 only. */
+  config?: V1Config;
   numRequiredSignatures: number;
   numReadonlySigned: number;
   numReadonlyUnsigned: number;
@@ -82,12 +95,62 @@ class Reader {
   }
 }
 
-export function parseMessage(bytes: Uint8Array): ParsedMessage {
-  const reader = new Reader(bytes);
+/** First byte of a version 1 message (and of a version 1 transaction, whose signatures follow the message). */
+export const V1_PREFIX = 0x81;
+/** Bits of the config mask of a version 1 message the app knows (priority fee takes bits 0 and 1). */
+const V1_PRIORITY_FEE = 0b11;
+const V1_COMPUTE_UNIT_LIMIT = 0b100;
+const V1_LOADED_ACCOUNTS = 0b1000;
+const V1_HEAP_SIZE = 0b10000;
+const V1_KNOWN_BITS = 0b11111;
+
+/** A version 1 message (SIMD-0385): no lookup tables, fixed-size counts, settings instead of compute budget calls. */
+function readV1Message(reader: Reader): ParsedMessage {
+  const numRequiredSignatures = reader.byte();
+  const numReadonlySigned = reader.byte();
+  const numReadonlyUnsigned = reader.byte();
+  const maskBytes = reader.take(4);
+  const mask = new DataView(maskBytes.buffer, maskBytes.byteOffset, 4).getUint32(0, true);
+  if (mask & ~V1_KNOWN_BITS) throw new SolanaFormatError('Die Transaktion nutzt Einstellungen, die die App nicht kennt.');
+  const fee = mask & V1_PRIORITY_FEE;
+  if (fee !== 0 && fee !== V1_PRIORITY_FEE) throw new SolanaFormatError('Die Gebühr der Transaktion ist ungültig angegeben.');
+  const recentBlockhash = reader.key();
+  const instructionCount = reader.byte();
+  const staticKeys = Array.from({ length: reader.byte() }, () => reader.key());
+  const u32 = () => {
+    const bytes = reader.take(4);
+    return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
+  };
+  const config: V1Config = {};
+  if (fee) {
+    const bytes = reader.take(8);
+    config.priorityFee = new DataView(bytes.buffer, bytes.byteOffset, 8).getBigUint64(0, true);
+  }
+  if (mask & V1_COMPUTE_UNIT_LIMIT) config.computeUnitLimit = u32();
+  if (mask & V1_LOADED_ACCOUNTS) config.loadedAccountsDataSize = u32();
+  if (mask & V1_HEAP_SIZE) config.heapSize = u32();
+  const headers = Array.from({ length: instructionCount }, () => {
+    const programIdIndex = reader.byte();
+    const accountCount = reader.byte();
+    const length = reader.take(2);
+    return { programIdIndex, accountCount, dataLength: length[0] | (length[1] << 8) };
+  });
+  const instructions = headers.map(
+    (header): CompiledInstruction => ({
+      programIdIndex: header.programIdIndex,
+      accounts: Array.from(reader.take(header.accountCount)),
+      data: reader.take(header.dataLength),
+    }),
+  );
+  return { version: 1, config, numRequiredSignatures, numReadonlySigned, numReadonlyUnsigned, staticKeys, recentBlockhash, instructions, lookups: [] };
+}
+
+function readMessage(reader: Reader): ParsedMessage {
   let version: ParsedMessage['version'] = 'legacy';
   let first = reader.byte();
   if (first & 0x80) {
     const number = first & 0x7f;
+    if (number === 1) return readV1Message(reader);
     if (number !== 0) throw new SolanaFormatError(`Transaktionsversion ${number} kennt die App nicht.`);
     version = 0;
     first = reader.byte();
@@ -113,17 +176,39 @@ export function parseMessage(bytes: Uint8Array): ParsedMessage {
       lookups.push({ table, writable, readonly });
     }
   }
-  if (reader.offset !== bytes.length) throw new SolanaFormatError('Unerwartete Daten am Ende der Transaktion.');
-  if (numRequiredSignatures === 0 || numRequiredSignatures > staticKeys.length) {
-    throw new SolanaFormatError('Die Transaktion nennt keinen gültigen Zahler.');
-  }
-  for (const instruction of instructions) {
-    if (instruction.programIdIndex >= staticKeys.length) throw new SolanaFormatError('Programm einer Anweisung fehlt.');
-  }
   return { version, numRequiredSignatures, numReadonlySigned, numReadonlyUnsigned, staticKeys, recentBlockhash, instructions, lookups };
 }
 
+function checkParsed(message: ParsedMessage): ParsedMessage {
+  if (message.numRequiredSignatures === 0 || message.numRequiredSignatures > message.staticKeys.length) {
+    throw new SolanaFormatError('Die Transaktion nennt keinen gültigen Zahler.');
+  }
+  for (const instruction of message.instructions) {
+    if (instruction.programIdIndex >= message.staticKeys.length) throw new SolanaFormatError('Programm einer Anweisung fehlt.');
+    if (message.version === 1 && instruction.accounts.some((index) => index >= message.staticKeys.length)) {
+      throw new SolanaFormatError('Konto einer Anweisung fehlt.');
+    }
+  }
+  return message;
+}
+
+export function parseMessage(bytes: Uint8Array): ParsedMessage {
+  const reader = new Reader(bytes);
+  const message = readMessage(reader);
+  if (reader.offset !== bytes.length) throw new SolanaFormatError('Unerwartete Daten am Ende der Transaktion.');
+  return checkParsed(message);
+}
+
 export function parseTransaction(bytes: Uint8Array): ParsedTransaction {
+  if (bytes[0] === V1_PREFIX) {
+    // version 1: the message first, then exactly one signature per required signer (no count in front)
+    const reader = new Reader(bytes);
+    const message = checkParsed(readMessage(reader));
+    const messageBytes = bytes.slice(0, reader.offset);
+    const signatures = Array.from({ length: message.numRequiredSignatures }, () => reader.take(SIGNATURE_BYTES));
+    if (reader.offset !== bytes.length) throw new SolanaFormatError('Unerwartete Daten am Ende der Transaktion.');
+    return { signatures, messageBytes, message };
+  }
   const [count, size] = decodeCompactU16(bytes, 0);
   const signatures: Uint8Array[] = [];
   let offset = size;
@@ -134,6 +219,7 @@ export function parseTransaction(bytes: Uint8Array): ParsedTransaction {
   }
   const messageBytes = bytes.slice(offset);
   const message = parseMessage(messageBytes);
+  if (message.version === 1) throw new SolanaFormatError('Transaktion der Version 1 im falschen Format.');
   if (signatures.length !== message.numRequiredSignatures) {
     throw new SolanaFormatError('Die Zahl der Unterschriften passt nicht zur Transaktion.');
   }
@@ -141,6 +227,8 @@ export function parseTransaction(bytes: Uint8Array): ParsedTransaction {
 }
 
 export function serializeTransaction(signatures: Uint8Array[], messageBytes: Uint8Array): Uint8Array {
+  // version 1 puts the signatures behind the message, without a count
+  if (messageBytes[0] === V1_PREFIX) return concatBytes(messageBytes, ...signatures);
   return concatBytes(encodeCompactU16(signatures.length), ...signatures, messageBytes);
 }
 

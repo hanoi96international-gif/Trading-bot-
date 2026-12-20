@@ -6,7 +6,10 @@ import { WSOL_MINT, parseTokenAccount } from './programs.ts';
 import { COMPUTE_BUDGET_PROGRAM, SIGNATURE_FEE, SYSTEM_PROGRAM as SYSTEM, isTokenProgram as isToken } from './programs.ts';
 import { instructionPrograms, type ParsedMessage } from './tx.ts';
 
-/** Fee the transaction pays: 5000 lamports per signature and the priority fee (unit price × unit limit). */
+/**
+ * Fee the transaction pays: 5000 lamports per signature and the priority fee (unit price × unit limit, or the total of a
+ * version 1 transaction).
+ */
 export function messageFee(message: ParsedMessage): bigint {
   let limit: bigint | undefined;
   let price = 0n;
@@ -22,7 +25,9 @@ export function messageFee(message: ParsedMessage): bigint {
     if (data[0] === 3 && data.length >= 9) price = view.getBigUint64(1, true);
   }
   const units = limit ?? BigInt(Math.min(1_400_000, 200_000 * others));
-  return SIGNATURE_FEE * BigInt(message.numRequiredSignatures) + (price * units + 999_999n) / 1_000_000n;
+  // version 1 names its priority fee as a total in lamports (counted on top of any compute budget price)
+  const v1Fee = message.config?.priorityFee ?? 0n;
+  return SIGNATURE_FEE * BigInt(message.numRequiredSignatures) + (price * units + 999_999n) / 1_000_000n + v1Fee;
 }
 
 /** The check refused the transaction (text for the user). */

@@ -95,6 +95,12 @@ export interface RebalanceState {
   /** Reward token (AERO) paid out on unstake that is still to be swapped into the pool's tokens. */
   rewardToken?: string;
   rewardAmount?: string;
+  /**
+   * The reward goes to the pair over this token (no direct pool): set before the first swap; `rewardHubAmount` is what
+   * the first swap brought, the second swaps it into the pool's tokens.
+   */
+  rewardHub?: string;
+  rewardHubAmount?: string;
   /** Compound started by the stake switch in the app: stakeAfter is the new choice, not the setting. */
   switchStake?: boolean;
   /** Rounds that swapped what did not fit into the new position and paid it in as well. */

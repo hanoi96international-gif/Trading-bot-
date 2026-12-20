@@ -1273,6 +1273,25 @@ test('bot runner: a learning trader at the level Trader buys with its budget, a 
   assert.equal(state.watchPrice, false);
 });
 
+test('bot runner: a buy of the learning trader that got no confirmation but was mined is not bought again within its candle', async () => {
+  const world = makeWorld([traderBot()]);
+  preset(world, liveLearner(), { trade: { action: 'enter', at: now, why: ENTER.why, decision: ENTER } });
+  world.noConfirm = 'mined';
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.ok(world.runner.state('bot-trader-1').inFlight, 'kept open');
+  // 31 minutes later, still within the hour of its signal
+  now += 31 * 60_000;
+  await world.runner.run();
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1, 'not bought again');
+  const state = world.runner.state('bot-trader-1');
+  assert.equal(state.trade, undefined);
+  assert.equal(state.holding, undefined);
+  assert.ok(world.messages.some((message) => /kauft nicht noch einmal/.test(message)), 'the user is told');
+});
+
 test('bot runner: a learning trader asks first in the mode "ask", trades on paper in the test mode and below 10 $', async () => {
   const world = makeWorld([traderBot({ mode: 'ask' })]);
   preset(world, liveLearner(), { trade: { action: 'enter', at: now, why: ENTER.why, decision: ENTER } });

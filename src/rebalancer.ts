@@ -304,7 +304,18 @@ export interface RebalancerOptions {
    * basic pools). Without them the rewards are swapped only in the DEX's own pools, as before.
    */
   aggregators?: readonly SwapAggregator[];
+  /**
+   * Tokens a reward may be swapped over when the DEX has no pool from it to the pair (two swaps in its own pools).
+   * Default: the wrapped gas coin and the dollar stablecoins of the chain (tests name their own).
+   */
+  rewardHubs?: readonly string[];
 }
+
+/**
+ * A reward is swapped over a hub token (two swaps) only when there is no direct pool to the pair or the way over the
+ * hub brings this much more (the second swap costs gas and a second pool fee).
+ */
+export const REWARD_HUB_EDGE = 0.05;
 
 /**
  * An aggregator swaps the reward token only if it brings this much more than the DEX's own pool (its transaction costs
@@ -662,6 +673,7 @@ export class Rebalancer {
   private readonly oneShot: boolean;
   private readonly hints: (typeof HINTS)['cli' | 'app'];
   private readonly aggregators: readonly SwapAggregator[];
+  private readonly rewardHubs?: readonly string[];
 
   constructor(
     private readonly cfg: Config,
@@ -674,6 +686,7 @@ export class Rebalancer {
     this.oneShot = options.oneShot ?? false;
     this.hints = HINTS[options.ui ?? 'cli'];
     this.aggregators = (options.aggregators ?? []).filter((aggregator) => aggregator.supports(chain.chainId.toString()));
+    this.rewardHubs = options.rewardHubs?.map((address) => getAddress(address));
     const adapter = dexAdapter(cfg.dex);
     // a DEX that pays rewards to the positions on some chains only (Ramses V3: on HyperEVM, not on Robinhood Chain)
     this.dex =
@@ -2668,6 +2681,12 @@ export class Rebalancer {
   /** Swaps the AERO paid out on unstake into one of the pool's tokens (best direct pool), so it is reinvested. */
   private async stepSwapReward(rb: RebalanceState): Promise<void> {
     const meta = await this.poolMeta(rb.pool);
+    if (rb.rewardHub && rb.rewardHubAmount !== undefined) {
+      await this.swapHubReward(rb, meta);
+      return;
+    }
+    // planned anew (a first swap over a hub that was planned but never sent is forgotten)
+    rb.rewardHub = undefined;
     const reward = await this.tokenInfo(getAddress(rb.rewardToken!));
     const balance: bigint = await new Contract(reward.address, ERC20_ABI, this.chain.provider).balanceOf(this.account, {
       blockTag: this.chain.readTag,
@@ -2686,15 +2705,42 @@ export class Rebalancer {
       await this.swapFablesReward(rb, reward, amount, meta);
       return;
     }
-    const route = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
-    const better = amount > 0n ? await this.aggregatorRewardRoute(reward, amount, meta, route) : undefined;
+    const direct = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
+    const hub = amount > 0n ? await this.hubRewardRoute(reward, amount, meta, direct) : undefined;
+    const better = amount > 0n ? await this.aggregatorRewardRoute(reward, amount, meta, hub ?? direct) : undefined;
     if (better && (await this.swapRewardWith(rb, reward, amount, better))) return;
+    if (hub) {
+      // first of two swaps: the reward into the hub token, the second follows in the same step
+      rb.rewardHub = hub.hub.address;
+      rb.rewardHubAmount = undefined;
+      this.save();
+      this.out.log(
+        `Kein direkter Pool von ${reward.symbol} zu ${meta.token0.symbol} oder ${meta.token1.symbol}` +
+          (direct ? ' mit gutem Kurs' : '') +
+          `: Tausch in zwei Schritten über ${hub.hub.symbol} (erwartet ${this.fmt(hub.amountOut, hub.tokenOut)}).`,
+      );
+      await this.ensureAllowance(rb, reward, this.cfg.swapRouter, amount, 'Router');
+      const params = {
+        tokenIn: reward.address,
+        tokenOut: hub.hub.address,
+        key: hub.key,
+        recipient: this.account,
+        deadline: await this.deadline(),
+        amountIn: amount,
+        amountOutMinimum: applySlippage(hub.hubAmount, this.cfg.slippagePercent),
+      };
+      const label = `Tausche ${this.fmt(amount, reward)} gegen mindestens ${this.fmt(params.amountOutMinimum, hub.hub)} (1. Schritt)`;
+      const receipt = await this.sendSwap(rb, 'swapReward', label, { to: this.cfg.swapRouter, data: this.dex.swapData(params) });
+      await this.complete(rb, 'swapReward', receipt);
+      return;
+    }
+    const route = direct;
     if (!route) {
       if (amount > 0n) {
         await this.recordPayout(reward, amount);
         this.out.warn(
-          `Für ${this.fmt(amount, reward)} gibt es keinen Pool zu ${meta.token0.symbol} oder ${meta.token1.symbol}. ` +
-            'Die Rewards bleiben in deinem Wallet.',
+          `Für ${this.fmt(amount, reward)} gibt es keinen Pool zu ${meta.token0.symbol} oder ${meta.token1.symbol}` +
+            ' (auch nicht über WETH oder einen Stablecoin). Die Rewards bleiben in deinem Wallet.',
         );
       }
       rb.rewardAmount = undefined;
@@ -2715,6 +2761,44 @@ export class Rebalancer {
     const label = `Tausche ${this.fmt(amount, reward)} gegen mindestens ${this.fmt(params.amountOutMinimum, route.tokenOut)}`;
     const request = { to: this.cfg.swapRouter, data: this.dex.swapData(params) };
     const receipt = await this.sendSwap(rb, 'swapReward', label, request);
+    await this.complete(rb, 'swapReward', receipt);
+  }
+
+  /**
+   * Second swap of a reward that went over a hub token: what the first swap brought into token0 or token1 (planned
+   * anew at today's price). Without a pool now the hub token stays in the wallet (booked as paid out).
+   */
+  private async swapHubReward(rb: RebalanceState, meta: PoolMeta): Promise<void> {
+    const hub = await this.tokenInfo(getAddress(rb.rewardHub!));
+    const balance: bigint = await new Contract(hub.address, ERC20_ABI, this.chain.provider).balanceOf(this.account, {
+      blockTag: this.chain.readTag,
+    });
+    const amount = min(BigInt(rb.rewardHubAmount!), balance);
+    const route = amount > 0n ? await this.rewardRoute(hub, amount, meta) : undefined;
+    if (!route) {
+      if (amount > 0n) {
+        await this.recordPayout(hub, amount);
+        this.out.warn(`Für ${this.fmt(amount, hub)} gibt es gerade keinen Pool zu ${meta.token0.symbol} oder ${meta.token1.symbol}. Sie bleiben in deinem Wallet.`);
+      }
+      rb.rewardHub = undefined;
+      rb.rewardHubAmount = undefined;
+      rb.rewardAmount = undefined;
+      rb.step = 'swap';
+      this.save();
+      return;
+    }
+    await this.ensureAllowance(rb, hub, this.cfg.swapRouter, amount, 'Router');
+    const params = {
+      tokenIn: hub.address,
+      tokenOut: route.tokenOut.address,
+      key: route.key,
+      recipient: this.account,
+      deadline: await this.deadline(),
+      amountIn: amount,
+      amountOutMinimum: applySlippage(route.amountOut, this.cfg.slippagePercent),
+    };
+    const label = `Tausche ${this.fmt(amount, hub)} gegen mindestens ${this.fmt(params.amountOutMinimum, route.tokenOut)} (2. Schritt)`;
+    const receipt = await this.sendSwap(rb, 'swapReward', label, { to: this.cfg.swapRouter, data: this.dex.swapData(params) });
     await this.complete(rb, 'swapReward', receipt);
   }
 
@@ -3301,6 +3385,19 @@ export class Rebalancer {
         break;
       }
       case 'swapReward': {
+        if (rb.rewardHub && rb.rewardHubAmount === undefined) {
+          // first of two swaps: what came in of the hub token is swapped into the pool's tokens next
+          const hub = await this.tokenInfo(getAddress(rb.rewardHub));
+          const got = max0(netTokenFlow(receipt, hub.address, this.account));
+          rb.pendingTx = undefined;
+          rb.rewardHubAmount = got.toString();
+          rb.rewardAmount = undefined;
+          rb.step = 'swapReward';
+          this.out.log(`${this.rewardSymbol()} in ${hub.symbol} getauscht: ${this.fmt(got, hub)} (1. Schritt)`);
+          break;
+        }
+        rb.rewardHub = undefined;
+        rb.rewardHubAmount = undefined;
         const delta0 = netTokenFlow(receipt, token0, this.account);
         const delta1 = netTokenFlow(receipt, token1, this.account);
         rb.pendingTx = undefined;
@@ -4312,6 +4409,57 @@ export class Rebalancer {
     const receipt = await this.sendSwap(rb, 'swapReward', label, { to: tx.to, data: tx.data });
     await this.complete(rb, 'swapReward', receipt);
     return true;
+  }
+
+  /**
+   * The reward over a hub token of the chain (WETH or a stablecoin) to token0 or token1, two swaps in the DEX's own
+   * pools, when there is no direct pool or this way brings REWARD_HUB_EDGE more (compared by value in token1).
+   */
+  private async hubRewardRoute(
+    reward: TokenInfo,
+    amount: bigint,
+    meta: PoolMeta,
+    direct: { tokenOut: TokenInfo; amountOut: bigint } | undefined,
+  ): Promise<{ hub: TokenInfo; key: number; hubAmount: bigint; tokenOut: TokenInfo; amountOut: bigint } | undefined> {
+    if (this.v4 || !this.factory) return undefined;
+    const skip = new Set([reward.address, meta.token0.address, meta.token1.address].map((address) => getAddress(address)));
+    const candidates = (this.rewardHubs ?? [this.oracle?.gasWethAddress, ...(this.oracle?.stableAddresses() ?? [])])
+      .filter((address): address is string => !!address)
+      .map((address) => getAddress(address))
+      .filter((address, index, list) => !skip.has(address) && list.indexOf(address) === index);
+    if (!candidates.length) return undefined;
+    const pool = await this.readPool(meta.address);
+    const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+    const valueOf = (tokenOut: TokenInfo, amountOut: bigint) => (tokenOut === meta.token1 ? Number(amountOut) : Number(amountOut) * sqrtP * sqrtP);
+    const keys = await this.poolKeys();
+    const found = await Promise.all(
+      candidates.map(async (address) => {
+        try {
+          // a hub without code (a test chain) or that is no token is left out
+          const hub = await this.tokenInfo(address).catch(() => undefined);
+          if (!hub) return undefined;
+          let first: { key: number; amountOut: bigint } | undefined;
+          for (const key of keys) {
+            const pair = await this.dex.poolOf(this.factory!, reward.address, hub.address, key);
+            if (pair === ZeroAddress || (await this.dex.pool(pair, this.chain.provider).liquidity()) === 0n) continue;
+            const quote = await this.quoteIn({ pool: pair, tokenIn: reward.address, tokenOut: hub.address, key, amountIn: amount }, undefined, true);
+            if (quote && quote.amountOut > 0n && (!first || quote.amountOut > first.amountOut)) first = { key, amountOut: quote.amountOut };
+          }
+          if (!first) return undefined;
+          const second = await this.rewardRoute(hub, first.amountOut, meta);
+          if (!second) return undefined;
+          return { hub, key: first.key, hubAmount: first.amountOut, tokenOut: second.tokenOut, amountOut: second.amountOut, value: valueOf(second.tokenOut, second.amountOut) };
+        } catch (error) {
+          if (isNoAnswer(error)) throw error;
+          return undefined;
+        }
+      }),
+    );
+    let best: ({ hub: TokenInfo; key: number; hubAmount: bigint; tokenOut: TokenInfo; amountOut: bigint } & { value: number }) | undefined;
+    for (const option of found) if (option && Number.isFinite(option.value) && (!best || option.value > best.value)) best = option;
+    if (!best) return undefined;
+    const directValue = direct ? valueOf(direct.tokenOut, direct.amountOut) : 0;
+    return best.value > directValue * (1 + REWARD_HUB_EDGE) ? best : undefined;
   }
 
   /** Best direct pool from the reward token to token0 or token1, compared by value in token1. */

@@ -169,7 +169,8 @@ async function scenario(): Promise<void> {
 
   // the price leaves the range: after 10 minutes the bot closes the account and opens a new one around the price
   const oldAddress = slot.mint;
-  strangerSwap(true, 120_000_000_000n);
+  // in steps until the price is below the range (how far 120 SOL move it depends on the liquidity of the snapshot)
+  for (let i = 0; i < 8 && pairOf().activeId >= position.lowerBinId; i++) strangerSwap(true, 120_000_000_000n);
   pair = pairOf();
   assert.ok(pair.activeId < position.lowerBinId, `Preis unter der Range (${pair.activeId} < ${position.lowerBinId})`);
   await bot.positions.run();
