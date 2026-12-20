@@ -49,5 +49,10 @@
     "esbuild": "0.28.2",
     "litesvm": "^1.6.4",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "ethers": {
+      "ws": "8.23.4"
+    }
   }
 }

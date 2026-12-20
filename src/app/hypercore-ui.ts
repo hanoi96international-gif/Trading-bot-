@@ -64,7 +64,7 @@ import type { LogBuffer } from './engine.ts';
 import { tokenAvatar } from './logos.ts';
 import { approveCalls, sendAndWait } from './tx.ts';
 import type { WalletHistory } from './wallet-history.ts';
-import { type WalletHome, formatAmount } from './wallet-home.ts';
+import type { WalletHome } from './wallet-home.ts';
 
 const TIMEOUT_MS = 15_000;
 /** Tokens, pairs and prices of HyperCore's spot market (370 KB): read again after this time. */

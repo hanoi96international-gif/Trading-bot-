@@ -51,7 +51,6 @@ import {
   steadyApy,
   windowApy,
 } from '../pools.ts';
-import type { ClmmDex } from '../solana/clmm.ts';
 import { DEX_NAMES as SOLANA_DEX_NAMES, type SolanaDex } from './solana-positions.ts';
 import { SOLANA_DEXES } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
@@ -4534,7 +4533,8 @@ export class AppUi {
       ? [
           { label: 'Benachrichtigungen', ok: background.notifications, action: 'Erlauben', run: () => this.hooks.platform.requestNotifications() },
           {
-            label: 'Akku-Optimierung aus (läuft auch im Standby)',
+            // the label tells the state: "aus" is what the bot needs, "an" with its button is what is missing
+            label: background.batteryOptimizationOff ? 'Akku-Optimierung aus: läuft auch im Standby' : 'Akku-Optimierung an: im Standby kann der Bot aussetzen',
             ok: background.batteryOptimizationOff,
             action: 'Ausschalten',
             run: () => this.hooks.platform.requestBatteryExemption(),

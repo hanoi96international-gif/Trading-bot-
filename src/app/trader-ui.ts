@@ -18,6 +18,8 @@ export interface TraderViewHooks {
   closeDialog(): void;
   authenticate(title: string): Promise<boolean>;
   toast(text: string, error?: boolean): void;
+  /** Fingerprint or PIN, then the run with its progress shown (an action with real money). */
+  runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void>;
 }
 
 const EXIT_NAMES: Record<string, string> = {

@@ -4,7 +4,7 @@
 // decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
 import type { Timeframe } from './trading/candles.ts';
 import type { EnterDecision } from './trading/learner.ts';
-import { DEFAULT_PORTFOLIO_COINS, PORTFOLIO_COINS, PORTFOLIO_RISK_NAMES, type CoinSignal, type MarketRegime, type PortfolioReview, type PortfolioRisk } from './trading/portfolio.ts';
+import { PORTFOLIO_COINS, type CoinSignal, type MarketRegime, type PortfolioReview, type PortfolioRisk } from './trading/portfolio.ts';
 import { allVariants } from './trading/strategies.ts';
 
 export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'trader' | 'portfolio';
@@ -265,9 +265,26 @@ export interface BotProposal {
   usd?: number;
 }
 
+/** A real action of a bot on its way: kept before it runs, gone once its result is booked. */
+export interface BotInFlight {
+  at: number;
+  chainId: string;
+  title: string;
+  usd?: number;
+  /** Counts for the limits. */
+  limited: boolean;
+  /** The wallet's nonce on the chain before the action (its transactions get this one and the next). */
+  nonce: number;
+}
+
 export interface BotState {
   /** Next time the bot looks (savings plan, gas, vaults, rewards). */
   nextAt?: number;
+  /**
+   * A real action that was running when the app ended (or got no confirmation): the next look finds out from the
+   * wallet's nonce whether something went out, instead of doing it again.
+   */
+  inFlight?: BotInFlight;
   lastCheckAt?: number;
   /** What the bot is waiting for, for its card ("Kurs 3.210 $, kauft unter 3.000 $"). */
   note?: string;
@@ -399,6 +416,22 @@ export interface PortfolioBook {
   stopOids?: number[];
   /** Perps: a coin whose stop fired opens again only after this time (the next daily close), by coin. */
   stopped?: Record<string, number>;
+  /**
+   * Perps: an order sent with real money whose answer has not been booked yet (kept before it goes out). If the answer
+   * got lost (the network dropped after the exchange filled it), the next look takes over the position it made.
+   */
+  perpsOrder?: PerpsOrderSent;
+}
+
+/** An order of the portfolio trader on its way to Hyperliquid. */
+export interface PerpsOrderSent {
+  coin: string;
+  /** Coins asked for, signed (negative: sell). */
+  size: number;
+  reduceOnly: boolean;
+  /** The book's position before (coins, signed; 0: none). */
+  before: number;
+  at: number;
 }
 
 /** A position of the portfolio trader on Hyperliquid's perpetuals. */

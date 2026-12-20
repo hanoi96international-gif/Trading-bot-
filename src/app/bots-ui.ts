@@ -426,6 +426,10 @@ export class BotsView {
                   ? 'Der Schutz und sein Verlauf werden aus der App entfernt. Die Position bleibt und wird weiter verwaltet, nur ohne Schutz.'
                   : bot.kind === 'trader'
                     ? 'Der Bot, sein Lernstand und sein Verlauf werden aus der App entfernt. Was er mit echtem Geld gekauft hat, bleibt im Wallet.'
+                    : bot.kind === 'portfolio' && bot.venue === 'perps'
+                      ? Object.keys(state.portfolio?.perps ?? {}).length && !state.portfolio?.paper
+                        ? `Der Bot und sein Verlauf werden aus der App entfernt. Seine Positionen (${Object.keys(state.portfolio!.perps!).join(', ')}) bleiben auf Hyperliquid offen, mit ihren Stops an der Börse, und niemand verwaltet sie mehr; Funding läuft weiter. Vorher schließen: „Alle Positionen schließen“ auf seiner Karte.`
+                        : 'Der Bot und sein Verlauf werden aus der App entfernt. Das USDC bleibt im Perps-Konto auf Hyperliquid.'
                     : bot.kind === 'portfolio'
                       ? 'Der Bot und sein Verlauf werden aus der App entfernt. Die Coins, die er mit echtem Geld gekauft hat, bleiben im Wallet (verkauft wird nichts).'
                     : 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft oder geparkt hat, bleibt im Wallet bzw. im Vault.',

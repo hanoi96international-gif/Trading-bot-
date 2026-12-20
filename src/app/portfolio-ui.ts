@@ -41,7 +41,7 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
   const perps = bot.venue === 'perps';
   const small = perps ? null : budgetWarning(bot, state);
   if (small) parts.push(small);
-  if (perps) parts.push(perpsBox(bot, state));
+  if (perps) parts.push(perpsBox(bot, state, hooks));
   else {
     parts.push(walletBox(bot, state, hooks));
     parts.push(cashLine(bot, state, hooks));
@@ -75,7 +75,7 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
 // ------------------------------------------------------------------ perps
 
 /** The positions on Hyperliquid's perpetuals: side, value, entry, profit, stop and liquidation, funding and fees. */
-function perpsBox(bot: PortfolioBot, state: BotState): HTMLElement {
+function perpsBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): HTMLElement {
   const book = state.portfolio;
   const leverage = perpsLeverage(bot);
   const signals = new Map((book?.signals ?? []).map((signal) => [signal.coin, signal]));
@@ -113,9 +113,16 @@ function perpsBox(bot: PortfolioBot, state: BotState): HTMLElement {
   });
   const account = book?.account;
   const lines: string[] = [];
-  if (account && !book?.paper) lines.push(`Perps-Konto: ${dollarText(account.valueUsd)}, frei ${dollarText(account.freeUsd)}, Marge bis zur Liquidation ${dollarText(account.maintenanceUsd)}.`);
+  // the account is liquidated when its value falls to the maintenance margin: the room above it is the buffer
+  if (account && !book?.paper) {
+    lines.push(
+      `Perps-Konto: ${dollarText(account.valueUsd)}, frei ${dollarText(account.freeUsd)} · Puffer bis zur Liquidation ${dollarText(Math.max(0, account.valueUsd - account.maintenanceUsd))}` +
+        (account.maintenanceUsd > 0 ? ` (Erhaltungsmarge ${dollarText(account.maintenanceUsd)}).` : '.'),
+    );
+  }
   if (book?.fundingUsd || book?.feesUsd) lines.push(`Bisher Funding ${signedDollars(-(book.fundingUsd ?? 0))}, Gebühren ${signedDollars(-(book.feesUsd ?? 0))}.`);
   const all = book?.blocked?.['*'];
+  const open = book && !book.paper ? Object.keys(book.perps ?? {}) : [];
   return h(
     'div',
     { class: 'portfolio-perps' },
@@ -128,6 +135,32 @@ function perpsBox(bot: PortfolioBot, state: BotState): HTMLElement {
       { class: 'small muted' },
       `Jede Position hat einen Stop an der Börse ${percentText(perpsStopDistance(leverage))} vom Kurs (er wirkt auch, wenn die App schläft); löst er aus, öffnet der Bot den Coin erst nach der nächsten Tageskerze wieder.`,
     ),
+    open.length
+      ? h(
+          'button',
+          { type: 'button', class: 'secondary small-button portfolio-perps-close', onclick: () => closePerpsDialog(bot, open, hooks) },
+          icon('shield'),
+          'Alle Positionen schließen',
+        )
+      : null,
+  );
+}
+
+/** Closes all positions of the perps trader with real money (before deleting it, or to get out at once). */
+function closePerpsDialog(bot: PortfolioBot, open: string[], hooks: TraderViewHooks): void {
+  hooks.openDialog(
+    'Alle Positionen schließen?',
+    [
+      h('p', { class: 'small' }, `Der Bot schließt ${open.join(', ')} auf Hyperliquid zum Kurs von jetzt (Order sofort oder gar nicht, höchstens 1 % vom Kurs) und löscht ihre Stops.`),
+      h('p', { class: 'small muted' }, 'Danach nimmt er kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst. Das USDC bleibt im Perps-Konto.'),
+    ],
+    'Schließen',
+    () => {
+      void hooks.runTrade('Alle Positionen schließen', async (progress) => {
+        hooks.toast(await hooks.runner.closePerps(bot.id, progress));
+      });
+      return true;
+    },
   );
 }
 

@@ -79,7 +79,11 @@ interface World {
   /** Withdrawals asked for: everything or a part, and the caller's own shares. */
   withdrawals: { all: boolean; own?: bigint }[];
   /** Hyperliquid's perps account of the world: value, positions, open stops, and the actions signed by the wallet. */
-  perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number> };
+  perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number>; dropAnswer?: boolean; refuse?: boolean };
+  nonce: number;
+  openTx: number;
+  /** The next swap gets no confirmation: its transaction was mined (the nonce moves on) or is still open. */
+  noConfirm?: 'mined' | 'open';
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -117,6 +121,8 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     vault: { shares: 0n, assets: 0n },
     withdrawals: [],
     perps: { value: 0, positions: new Map(), orders: [], actions: [], nextOid: 100, marks: new Map() },
+    nonce: 0,
+    openTx: 0,
   } as unknown as World;
   const engine = {
     address: WALLET,
@@ -138,6 +144,8 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     call: async (tx: { to: string }) => coder.encode(['uint256'], [world.balances.get(tx.to.toLowerCase()) ?? 0n]),
     getBalance: async () => world.balances.get('native') ?? 0n,
     getBlock: async () => ({ baseFeePerGas: parseUnits('0.01', 'gwei') }),
+    // the wallet's nonce: mined, and with the transactions still open
+    getTransactionCount: async (_address: string, tag: string) => world.nonce + (tag === 'pending' ? world.openTx : 0),
   };
   const oracle = {
     gasWethAddress: WETH,
@@ -189,6 +197,12 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     },
     swap: async (plan: SwapPlan) => {
       world.sent.push(plan);
+      if (world.noConfirm) {
+        if (world.noConfirm === 'mined') world.nonce++;
+        else world.openTx++;
+        world.noConfirm = undefined;
+        throw new Error(`Keine Bestätigung nach 10 Minuten: 0x${'4'.repeat(64)}`);
+      }
       // the wallet changes like after the swap
       const inKey = plan.nativeIn ? 'native' : plan.tokenIn.address.toLowerCase();
       const outKey = plan.nativeOut ? 'native' : plan.tokenOut.address.toLowerCase();
@@ -320,6 +334,7 @@ function perpsExchange(world: World, body: string): { status: number; body: stri
   assert.equal(signer, PERPS_SIGNER.address, 'signed by the wallet');
   world.perps.actions.push(action);
   const names = ['BTC', 'ETH'];
+  if (world.perps.refuse && action.type === 'order') return { status: 200, body: JSON.stringify({ status: 'err', response: 'Insufficient margin to place order.' }) };
   if (action.type === 'updateLeverage') return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'default' } }) };
   if (action.type === 'cancel') {
     for (const cancel of action.cancels as { o: number }[]) world.perps.orders = world.perps.orders.filter((o) => o.oid !== cancel.o);
@@ -340,6 +355,11 @@ function perpsExchange(world: World, body: string): { status: number; body: stri
     else world.perps.positions.set(coin, { size: next, entry: Math.sign(next) === Math.sign(position.size) && Math.abs(next) > Math.abs(position.size) ? (position.size * position.entry + size * mark) / next : Math.abs(next) > Math.abs(position.size) ? mark : position.entry });
     return { filled: { totalSz: order.s, avgPx: String(mark), oid: world.perps.nextOid++ } };
   });
+  // the network dropped after the exchange filled the order: the app gets no answer
+  if (world.perps.dropAnswer && statuses.some((status) => 'filled' in status)) {
+    world.perps.dropAnswer = false;
+    return { status: 0, body: '' };
+  }
   return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses } } }) };
 }
 
@@ -492,6 +512,40 @@ test('bot runner: "Automatisch" sends within the limits of an action and of the 
   now += 3_600_000;
   await world.runner.run();
   assert.equal(world.messages.filter((message) => /Limit/.test(message)).length, told);
+});
+
+test('bot runner: a buy that got no confirmation but was mined is not bought again, and counts for the day', async () => {
+  const world = makeWorld([dca({ amount: '50', everyHours: 24, maxTradeUsd: 100, maxDayUsd: 100 })]);
+  world.noConfirm = 'mined';
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.runner.state('bot-dca-1').inFlight?.nonce, 0, 'kept open with the nonce before');
+  now += 6 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1, 'not bought again');
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(state.inFlight, undefined);
+  assert.ok(state.history.some((entry) => /Unklar, ob/.test(entry.text)));
+  assert.ok(state.dayUsd >= 49, `counted for the day: ${state.dayUsd}`);
+  assert.ok(state.nextAt! > now + 20 * 3_600_000, 'the next turn of the plan');
+  assert.ok(world.messages.some((message) => /Unklar, ob/.test(message)), 'the user is told');
+});
+
+test('bot runner: a transaction still open makes the bot wait; a dropped one lets it buy again', async () => {
+  const world = makeWorld([dca({ amount: '50', everyHours: 24, maxTradeUsd: 100, maxDayUsd: 200 })]);
+  world.noConfirm = 'open';
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  now += 6 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1, 'waits for the open transaction');
+  assert.match(world.runner.state('bot-dca-1').note ?? '', /Wartet auf eine offene Transaktion/);
+  // the node dropped it: nothing was bought, the plan buys now
+  world.openTx = 0;
+  now += 2 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  assert.equal(world.runner.state('bot-dca-1').inFlight, undefined);
 });
 
 test('bot runner: emergency stop, a rebalance on the chain and the gas limit hold the bots back', async () => {
@@ -1635,9 +1689,12 @@ test('bot runner: the perps trader with real money sets the leverage, buys at on
   assert.equal(world.perps.actions[0]!.leverage, 2, 'whole-number leverage at the exchange');
   const position = world.perps.positions.get('ETH')!;
   assert.ok(Math.abs(position.size * 3000 - 1500) < 30, `1.500 $ long: ${position.size * 3000}`);
-  // the next look: the stop at the exchange, as large as the position, 53 % … capped at 50 % below
+  // in the same look: the stop at the exchange, as large as the position, 53 % … capped at 50 % below
+  assert.equal(world.perps.orders.length, 1, 'stop placed right after the order');
+  // the next look keeps it
   now += 10_000;
   await world.runner.run();
+  assert.equal(world.perps.orders.length, 1);
   const stop = world.perps.orders[0]!;
   assert.ok(stop, 'a stop at the exchange');
   assert.equal(stop.isBuy, false);
@@ -1655,6 +1712,75 @@ test('bot runner: the perps trader with real money sets the leverage, buys at on
   const after = world.runner.state('bot-portfolio-1');
   assert.ok(after.history.some((entry) => /ETH-Position ist nicht mehr im Perps-Konto/.test(entry.text)));
   assert.ok(after.capitalUsd! < 300, `the loss of the stop: ${after.capitalUsd}`);
+});
+
+test('bot runner: the perps trader takes over a position whose order answer got lost, and protects it with a stop', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'auto', budgetUsd: 1000, risk: 'calm', venue: 'perps', leverage: 1, chains: [], maxTradeUsd: 2000 })]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  world.perps.marks.set('ETH', 3000);
+  world.perps.value = 1200;
+  world.perps.dropAnswer = true;
+  await world.runner.run();
+  assert.ok(world.perps.positions.get('ETH'), 'filled at the exchange');
+  const first = world.runner.state('bot-portfolio-1').portfolio!;
+  assert.equal(first.perpsOrder?.coin, 'ETH', 'the order is kept until its answer is booked');
+  assert.equal(first.perps!.ETH, undefined, 'not booked without an answer');
+  now += 6 * 60_000;
+  await world.runner.run();
+  const state = world.runner.state('bot-portfolio-1');
+  const book = state.portfolio!;
+  assert.equal(book.perpsOrder, undefined);
+  const eth = book.perps!.ETH!;
+  assert.ok(eth, 'taken over');
+  assert.ok(Math.abs(eth.size - world.perps.positions.get('ETH')!.size) < 1e-9);
+  assert.equal(eth.entryPx, 3000);
+  assert.equal(book.blocked?.ETH, undefined, 'not left out as not its own');
+  assert.ok(state.history.some((entry) => /Antwort auf die Order kam nicht an/.test(entry.text)));
+  assert.equal(world.perps.orders.length, 1, 'its stop');
+  const buys = world.perps.actions.filter((action) => action.type === 'order' && (action.orders as { t: Record<string, unknown> }[]).some((order) => 'limit' in order.t));
+  assert.equal(buys.length, 1, 'no second buy');
+});
+
+test('bot runner: "Alle Positionen schließen" closes the perps positions, removes their stops and stops real money', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'auto', budgetUsd: 1000, risk: 'calm', venue: 'perps', leverage: 1, chains: [], maxTradeUsd: 2000 })]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  world.perps.marks.set('ETH', 3000);
+  world.perps.value = 1200;
+  await world.runner.run();
+  assert.ok(world.perps.positions.get('ETH'), 'a position');
+  assert.equal(world.perps.orders.length, 1, 'with its stop');
+  world.perps.marks.set('ETH', 3100);
+  now += 60_000;
+  const text = await world.runner.closePerps('bot-portfolio-1', () => undefined);
+  assert.match(text, /Alle Positionen geschlossen/);
+  assert.equal(world.perps.positions.size, 0, 'closed at the exchange');
+  assert.equal(world.perps.orders.length, 0, 'its stop cancelled');
+  const close = world.perps.actions.filter((action) => action.type === 'order').at(-1) as { orders: { r: boolean }[] };
+  assert.equal(close.orders[0]!.r, true, 'reduce-only');
+  const state = world.runner.state('bot-portfolio-1');
+  assert.ok(state.portfolio!.halted, 'no real money until allowed again');
+  assert.ok(state.capitalUsd! > 1000, `the profit booked: ${state.capitalUsd}`);
+  // later looks open nothing
+  now += 6 * 60_000;
+  await world.runner.run();
+  assert.equal(world.perps.positions.size, 0);
+  await assert.rejects(world.runner.closePerps('bot-portfolio-1', () => undefined), /keine Position/);
+});
+
+test('bot runner: a refused perps order is not taken over later', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'auto', budgetUsd: 1000, risk: 'calm', venue: 'perps', leverage: 1, chains: [], maxTradeUsd: 2000 })]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  world.perps.marks.set('ETH', 3000);
+  world.perps.value = 1200;
+  // the user opens the same coin by hand after a refusal: that stays the user's
+  world.perps.refuse = true;
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-portfolio-1').portfolio!.perpsOrder, undefined, 'a refusal leaves nothing open');
+  world.perps.refuse = false;
+  world.perps.positions.set('ETH', { size: 0.1, entry: 3000 });
+  now += 6 * 60_000;
+  await world.runner.run();
+  assert.match(world.runner.state('bot-portfolio-1').portfolio!.blocked?.ETH ?? '', /nicht vom Bot/);
 });
 
 test('bot runner: the perps trader leaves a coin alone that the account holds without it, and refuses leverage with risk normal', async () => {

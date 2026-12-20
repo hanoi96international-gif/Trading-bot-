@@ -81,6 +81,7 @@ import {
   type PerpAsset,
   type PerpOpenOrder,
   type PerpOrderWire,
+  type PerpPosition,
   type PerpState,
   cancelAction,
   marketOrder,
@@ -132,7 +133,6 @@ import {
   type Candle,
   GECKO_MAX_CANDLES,
   TIMEFRAME_MS,
-  type Timeframe,
   cleanCandles,
   geckoNetwork,
   geckoOhlcvUrl,
@@ -194,6 +194,9 @@ type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpRespons
 
 /** A failure of a bot, readable for the user: counts towards the failures in a row. */
 export class BotError extends Error {}
+
+/** Hyperliquid answered and refused an action: nothing of it happened (unlike an answer that never came). */
+class CoreRefusal extends BotError {}
 
 /** Nothing to do now, for a reason the bot tells once a day (too little in the wallet, a limit): no failure. */
 class BotSkip extends Error {}
@@ -664,6 +667,49 @@ export class BotRunner {
     }
   }
 
+  /**
+   * The user closes all positions of a perps trader with real money at once (before deleting it, or to get out): as
+   * the kill switch does, one order after another, and the bot takes no real money until it is allowed again on its
+   * card. Closing protects, so it runs also with the global kill switch on and without a proposal. Returns what it did.
+   */
+  async closePerps(id: string, progress: Progress): Promise<string> {
+    const bot = this.find(id);
+    if (!bot || bot.kind !== 'portfolio' || bot.venue !== 'perps') throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    const state = this.state(id);
+    const book = state.portfolio;
+    if (!book || book.paper || !Object.keys(book.perps ?? {}).length) throw new BotError('Der Bot hält gerade keine Position mit echtem Geld.');
+    await this.waitIdle();
+    this.busy = true;
+    try {
+      if (!book.halted) {
+        book.halted = 'Von dir ausgelöst: Der Bot schließt alle Positionen und nimmt kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst.';
+        note(state, { at: Date.now(), test: false, ok: true, text: 'Alle Positionen schließen (von dir ausgelöst).', chainId: HYPERCORE_ID });
+      }
+      state.pending = undefined;
+      for (let round = 0; round < 3 * bot.coins.length + 3 && Object.keys(book.perps ?? {}).length; round++) {
+        state.retryAt = undefined;
+        try {
+          await this.stepPortfolioPerps(bot, state, Date.now(), { mode: 'auto', force: true, confirmed: true, progress });
+        } catch (error) {
+          if (error instanceof BotSkip) break;
+          this.failed(bot, state, error, Date.now());
+          throw error;
+        }
+      }
+      const left = Object.keys(book.perps ?? {});
+      if (left.length) throw new BotError(`Noch offen: ${left.join(', ')}. ${state.note ?? ''} Der Bot versucht es beim nächsten Blick wieder.`.trim());
+      state.failures = 0;
+      state.lastError = undefined;
+      state.note = portfolioNote(bot, book, Date.now(), state.nextAt);
+      return 'Alle Positionen geschlossen. Der Bot nimmt kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst.';
+    } finally {
+      this.saveState(id, state);
+      this.busy = false;
+      this.hooks.log.flush();
+      this.touch();
+    }
+  }
+
   /** Waits (up to a minute) for a pass of the bots that runs now to end. */
   private async waitIdle(): Promise<void> {
     const until = Date.now() + 60_000;
@@ -743,6 +789,8 @@ export class BotRunner {
   }
 
   private async step(bot: BotSettings, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    // an action of an earlier look that never got its result: first find out whether it went out
+    if (state.inFlight && !(await this.settleInFlight(bot, state, now))) throw new BotSkip(state.note ?? 'Prüft die letzte Aktion.');
     // the portfolio trader leaves out on its own the chains the app does not know (and needs none on paper)
     const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : bot.kind === 'portfolio' ? [] : [bot.chainId];
     const known = knownChainIds(this.hooks.settings);
@@ -2183,8 +2231,9 @@ export class BotRunner {
       book.investedUsd = round2(value);
       book.equityUsd = round2(Math.max(0, portfolioCapital(bot, state).capital + open));
     }
-    // the stops at the exchange follow the positions (real money; they protect, so no limits and no proposal)
-    if (!book.paper && !acted && account) await this.perpsStops(bot, state, book, market, orders, leverage, now);
+    // the stops at the exchange follow the positions (real money; they protect, so no limits and no proposal), also
+    // right after an order: a new or larger position does not wait for the next look (in the background a minute) for it
+    if (!book.paper && account) await this.perpsStops(bot, state, book, market, orders, leverage, now);
     if (acted) {
       state.retryAt = now + 5_000;
       return;
@@ -2207,7 +2256,7 @@ export class BotRunner {
     const nonce = coreNonce();
     const signature = await signL1Action(signer, action, nonce);
     const answer = parseExchange(await this.apiJson(exchangeRequest(exchangeBody(action, nonce, signature)), 'Hyperliquid'));
-    if (!answer.ok) throw new BotError(coreErrorText(answer.error));
+    if (!answer.ok) throw new CoreRefusal(coreErrorText(answer.error));
     return answer.data;
   }
 
@@ -2219,6 +2268,7 @@ export class BotRunner {
   private syncPerps(bot: PortfolioBot, state: BotState, book: PortfolioBook, account: PerpState, market: Map<string, PerpAsset>, blocked: Record<string, string>, now: number): void {
     const held = book.perps!;
     const onExchange = new Map(account.positions.map((position) => [position.coin, position]));
+    this.takeOverLostOrder(bot, state, book, onExchange, market, now);
     for (const [coin, position] of Object.entries(held)) {
       const there = onExchange.get(coin);
       const step = 10 ** -(market.get(coin)?.szDecimals ?? 6);
@@ -2258,6 +2308,50 @@ export class BotRunner {
     for (const coin of onExchange.keys()) {
       if (bot.coins.includes(coin)) blocked[coin] = `Im Perps-Konto liegt schon eine ${coin}-Position, die nicht vom Bot ist: er lässt ${coin} aus.`;
     }
+  }
+
+  /**
+   * An order whose answer never came (the network dropped after it went out): what it filled is in the perps account.
+   * A position that grew in the order's direction (at most by the order) or shrank by a reduce-only order is taken over
+   * at the exchange's prices, so the bot keeps managing it (and sets its stop) instead of leaving it out as not its own.
+   */
+  private takeOverLostOrder(bot: PortfolioBot, state: BotState, book: PortfolioBook, onExchange: ReadonlyMap<string, PerpPosition>, market: Map<string, PerpAsset>, now: number): void {
+    const sent = book.perpsOrder;
+    if (!sent) return;
+    book.perpsOrder = undefined;
+    const held = book.perps!;
+    const there = onExchange.get(sent.coin);
+    const mine = held[sent.coin];
+    const step = 10 ** -(market.get(sent.coin)?.szDecimals ?? 6);
+    const bookSize = mine?.size ?? 0;
+    const thereSize = there?.size ?? 0;
+    const change = thereSize - bookSize;
+    // the book moved on since (or nothing was filled): nothing to take over
+    if (bookSize !== sent.before || Math.abs(change) < step / 2 || Math.sign(change) !== Math.sign(sent.size)) return;
+    if (Math.abs(change) > Math.abs(sent.size) * 1.01 + step) return;
+    const mark = market.get(sent.coin)?.markPx ?? there?.entryPx ?? mine?.entryPx ?? 0;
+    let text: string;
+    if (sent.reduceOnly) {
+      if (!mine || Math.abs(thereSize) > Math.abs(bookSize) || Math.sign(thereSize) === -Math.sign(bookSize)) return;
+      const profit = -change * (mark - mine.entryPx) - Math.abs(change) * mark * PERPS_TAKER_FEE;
+      book.feesUsd = round2((book.feesUsd ?? 0) + Math.abs(change) * mark * PERPS_TAKER_FEE);
+      this.addPortfolioProfit(bot, state, profit);
+      if (Math.abs(thereSize) < step / 2) delete held[sent.coin];
+      else mine.size = thereSize;
+      text = `${sent.coin}-Perp: Die Antwort auf die Order kam nicht an, sie war aber ausgeführt (${num(Math.abs(change), 4)} ${sent.coin} zu etwa ${priceUsdText(mark)} · ${signedDollars(profit)}).`;
+    } else {
+      if (!there) return;
+      const fee = Math.abs(change) * there.entryPx * PERPS_TAKER_FEE;
+      book.feesUsd = round2((book.feesUsd ?? 0) + fee);
+      this.addPortfolioProfit(bot, state, -fee);
+      if (mine) {
+        mine.size = thereSize;
+        mine.entryPx = there.entryPx;
+      } else held[sent.coin] = { size: thereSize, entryPx: there.entryPx, markPx: mark, at: now, fundingUsd: 0 };
+      text = `${sent.coin}-Perp: Die Antwort auf die Order kam nicht an, sie war aber ausgeführt: Position ${thereSize > 0 ? 'long' : 'short'} ${dollarText(Math.abs(thereSize) * mark)} übernommen (Einstieg ${priceUsdText(there.entryPx)}).`;
+    }
+    note(state, { at: now, test: false, ok: true, text, usd: Math.abs(change) * mark, chainId: HYPERCORE_ID });
+    this.log(bot, 'warnung', text);
   }
 
   /** Paper: funding since the last look at the exchange's rate, and a stop the price ran through (closed at its price, a little worse). */
@@ -2346,7 +2440,18 @@ export class BotRunner {
           await this.coreAction(updateLeverageAction(asset.index, want, true));
           book.leverageSet[move.coin] = want;
         }
-        const [status] = parseOrderStatuses(await this.coreAction(perpOrderAction([marketOrder(asset, size, PERPS_ORDER_SLIPPAGE, move.reduceOnly)])));
+        // kept before it goes out: if its answer gets lost, the next look takes over what it filled (syncPerps)
+        book.perpsOrder = { coin: move.coin, size, reduceOnly: move.reduceOnly, before: book.perps![move.coin]?.size ?? 0, at: Date.now() };
+        this.saveState(bot.id, state);
+        let answer: unknown;
+        try {
+          answer = await this.coreAction(perpOrderAction([marketOrder(asset, size, PERPS_ORDER_SLIPPAGE, move.reduceOnly)]));
+        } catch (error) {
+          if (error instanceof CoreRefusal) book.perpsOrder = undefined;
+          throw error;
+        }
+        book.perpsOrder = undefined;
+        const [status] = parseOrderStatuses(answer);
         if (!status || status.error) throw new BotError(coreErrorText(status?.error ?? 'keine Antwort zur Order'));
         if (!status.filled || !(status.filled.size > 0)) throw new BotError('Hyperliquid hat die Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).');
         const filled = Math.sign(size) * status.filled.size;
@@ -2458,6 +2563,8 @@ export class BotRunner {
     book.feesUsd = undefined;
     book.account = undefined;
     book.stopOids = undefined;
+    book.stopped = undefined;
+    book.perpsOrder = undefined;
     book.cash = undefined;
     book.interestUsd = undefined;
     book.parkLookAt = undefined;
@@ -3233,19 +3340,82 @@ export class BotRunner {
       this.tell(bot, `Vorschlag: ${plan.title}. Bestätige ihn in der App unter „Bots“ (gilt eine Stunde).`);
       return;
     }
+    // kept before it runs (Hyperliquid's orders keep their own record): if the app ends now, the next look does not
+    // send it again blindly (settleInFlight)
+    if (plan.chainId !== HYPERCORE_ID) {
+      const nonce = await (async () => this.hooks.wallet.provider(plan.chainId).getTransactionCount(engine.address, 'latest'))().catch(() => undefined);
+      if (nonce !== undefined) {
+        state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce };
+        this.saveState(bot.id, state);
+      }
+    }
     let done: Awaited<ReturnType<BotPlan['run']>>;
     try {
       done = await plan.run(ctx.progress ?? (() => undefined));
+    } catch (error) {
+      // a clear failure (refused, reverted, nothing sent) is booked as one; only "no confirmation" leaves it open
+      if (!/Keine Bestätigung/.test(errorText(error))) state.inFlight = undefined;
+      throw error;
     } finally {
       // the wallet (and a book) changed: the free money of the portfolio traders is worked out again (the cards show
       // the old one until then)
       this.reserve = undefined;
       if (this.reserveShown) this.reserveShown = { ...this.reserveShown, at: 0 };
     }
+    state.inFlight = undefined;
     recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash });
     state.note = done.text;
     plan.after?.('done');
     this.tell(bot, done.text);
+  }
+
+  /**
+   * An action of an earlier look whose result was never booked (the app ended while it ran, or it got no
+   * confirmation). The wallet's nonce tells: unchanged, nothing went out and the bot goes on; a transaction still
+   * open, it waits (up to half an hour); a newer nonce, something was mined, most likely the action: it counts for the
+   * limits, the user is told to look at the wallet's history, and the bot does not do it again at once (a savings plan
+   * takes its next turn, the others wait half an hour). Returns whether the bot may go on now.
+   */
+  private async settleInFlight(bot: BotSettings, state: BotState, now: number): Promise<boolean> {
+    const flight = state.inFlight!;
+    const provider = this.hooks.wallet.provider(flight.chainId);
+    const address = this.engine().address;
+    let latest: number;
+    let pending: number;
+    try {
+      [latest, pending] = await Promise.all([provider.getTransactionCount(address, 'latest'), provider.getTransactionCount(address, 'pending')]);
+    } catch {
+      state.note = `Prüft, ob „${flight.title}“ durchging: ${chainLabel(flight.chainId)} antwortet gerade nicht.`;
+      state.retryAt = now + 60_000;
+      return false;
+    }
+    if (pending > latest && now - flight.at < 30 * 60_000) {
+      state.note = `Wartet auf eine offene Transaktion der Wallet auf ${chainLabel(flight.chainId)} (von „${flight.title}“?).`;
+      state.retryAt = now + 60_000;
+      return false;
+    }
+    state.inFlight = undefined;
+    if (latest <= flight.nonce) {
+      this.log(bot, 'info', `„${flight.title}“ ging nicht raus (die App endete, bevor etwas gesendet war); der Bot macht normal weiter.`);
+      return true;
+    }
+    const text = `Unklar, ob „${flight.title}“ ausgeführt wurde (die App wurde dabei beendet oder bekam keine Bestätigung). Bitte im Verlauf der Wallet nachsehen; es zählt fürs Tageslimit.`;
+    recordAction(state, { at: now, test: false, ok: false, text, usd: flight.usd, chainId: flight.chainId });
+    // as if it went out: the limits of the day count it
+    if (flight.limited) {
+      rollDay(state, now);
+      state.dayActions++;
+      state.dayUsd += flight.usd ?? 0;
+    }
+    this.tell(bot, text);
+    if (bot.kind === 'dca') {
+      state.nextAt = nextSchedule(state.nextAt ?? flight.at, bot.everyHours, now);
+      state.note = `${text} Nächster Kauf ${whenText(state.nextAt, now)}.`;
+    } else {
+      state.retryAt = now + 30 * 60_000;
+      state.note = text;
+    }
+    return false;
   }
 
   /** Works out a swap; refuses one that loses clearly more value than the slippage allows. */

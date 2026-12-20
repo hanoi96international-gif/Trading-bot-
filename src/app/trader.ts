@@ -80,8 +80,6 @@ const GAS = { wrap: 60_000n, approve: 70_000n, swap: 260_000n, unwrap: 60_000n, 
 const TYPICAL_GAS = { direct: 150_000n, directV4: 180_000n, aggregator: 250_000n, approve: 46_000n, permit: 35_000n, wrap: 45_000n, unwrap: 40_000n };
 /** Tokens tried between two direct pools (the wrapped gas coin and stablecoins): each costs the quotes of two pools. */
 const MAX_BETWEEN = 5;
-/** Gas coin kept back when ETH is used for a trade: the following steps still need gas. */
-const RESERVE_STEPS = 6n;
 export const DEFAULT_SLIPPAGE = 0.5;
 
 export interface TokenRef {
