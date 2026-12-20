@@ -55,6 +55,8 @@ import { DEX_NAMES as SOLANA_DEX_NAMES, type SolanaDex } from './solana-position
 import { SOLANA_DEXES } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
 import type { AprRange, AprView, BotStatus, OperationKind, PositionView } from '../rebalancer.ts';
+import { bestNetRange, netRange } from '../range-economics.ts';
+import { PairVolatility } from './pair-volatility.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import { exportPrivateKey, solanaFromMnemonic } from '../solana/keys.ts';
 import type { ApiRequest, AppPlatform, BackgroundStatus, LockStatus, UpdateStatus } from './device.ts';
@@ -409,6 +411,8 @@ export class AppUi {
   private balancesKey = '';
   /** Chains whose balances the overview reads (those with positions, Base, and every chain a balance was found on). */
   private readonly walletChains = new Set<string>(['8453']);
+  /** Volatility of a pool's pair (Hyperliquid's hourly candles), for the net APR of the ranges. */
+  private pairVolatility?: PairVolatility;
   /** Width (±%) asked for when the app made a position, until the dialog "Neue Position" took it as the bot's range. */
   private readonly wantedRange = new Map<string, number>();
   /** Period of the profit/loss of all positions on the overview. */
@@ -6101,6 +6105,38 @@ export class AppUi {
     );
   }
 
+  /**
+   * The net APR of the table's ranges: their APR less what the rebalances cost (locked-in impermanent loss, swaps,
+   * gas), for the volatility of the pair over the last week. Undefined if it is not known.
+   */
+  private async netRangeText(slot: SlotStatus, apr: AprView): Promise<string | undefined> {
+    const view = slot.bot?.position;
+    const request = this.hooks.platform.request;
+    if (!view || !request) return undefined;
+    this.pairVolatility ??= new PairVolatility((req, ms) => request(req, ms));
+    const sigma = await this.pairVolatility.of(view.token0, view.token1).catch(() => undefined);
+    if (sigma === undefined) return undefined;
+    const reference = apr.referenceUsd ?? 1000;
+    // a rebalance swaps half the value (pool fee and price impact) and sends some seven transactions
+    const costs = {
+      swapCost: (view.feeTier ?? 500) / 1_000_000 + 0.0002,
+      gasShare: (slot.settings.chainId === '1' ? 8 : 0.35) / reference,
+    };
+    const rows = apr.ranges
+      .filter((range) => near(range.below, range.above))
+      .map((range) => netRange(range.below, Math.max(range.aero ?? 0, range.fees ?? 0), sigma, costs));
+    const best = bestNetRange(rows);
+    if (!best) return undefined;
+    const sign = (value: number) => `${value >= 0 ? '+' : '−'}${num(Math.abs(value), 0)} %`;
+    return (
+      `Netto nach den Verlusten durch Rebalances (Schwankung des Paars ${num(sigma * 100, 0)} % im Jahr, Kurse der letzten 7 Tage): ` +
+      rows.map((row) => `±${num(row.percent)} % ${sign(row.net)} (${num(row.rebalances, 0)} Rebalances im Jahr)`).join(', ') +
+      (best.net > 0
+        ? `. Am meisten bringt ±${num(best.percent)} %.`
+        : `. Keine dieser Breiten verdient nach den Rebalances mehr als Halten; am wenigsten verliert ±${num(best.percent)} %.`)
+    );
+  }
+
   private newPositionDialog(slot: SlotStatus): void {
     const engine = this.engine!;
     const view = slot.bot?.position;
@@ -6375,6 +6411,12 @@ export class AppUi {
         ),
       );
       for (const note of apr.notes) table.appendChild(h('p', { class: 'small muted' }, note));
+      // what each width keeps after the losses its rebalances lock in (read in the background)
+      const net = h('p', { class: 'small apr-net' });
+      table.appendChild(net);
+      void this.netRangeText(slot, apr).then((text) => {
+        net.textContent = text ?? '';
+      });
     };
 
     let loading = false;
