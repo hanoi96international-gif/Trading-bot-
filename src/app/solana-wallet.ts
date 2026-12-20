@@ -153,8 +153,14 @@ export function parseJupiterHoldings(json: unknown): TokenHolding[] {
 /** Names, logos and prices of Solana tokens from Jupiter (keyless), cached a few minutes. */
 export class SolanaTokens {
   private readonly cache = new Map<string, { at: number; info: SolanaTokenInfo | null }>();
+  private readonly pending = new Map<string, Promise<void>>();
 
   constructor(private readonly requester: Requester | undefined) {}
+
+  /** What is already known of a mint (no request): for logos while a list is drawn. */
+  known(mint: string): SolanaTokenInfo | undefined {
+    return this.cache.get(mint)?.info ?? undefined;
+  }
 
   get available(): boolean {
     return this.requester !== undefined;
@@ -176,27 +182,39 @@ export class SolanaTokens {
     return JSON.parse(response.body) as unknown;
   }
 
-  /** Info of the mints (those Jupiter does not know are missing in the map). */
+  /**
+   * Info of the mints (those Jupiter does not know are missing in the map). A mint already asked for waits for that
+   * answer (Jupiter allows only a few calls in a row without a key).
+   */
   async info(mints: string[], maxAgeMs = INFO_TTL_MS): Promise<Map<string, SolanaTokenInfo>> {
     const now = Date.now();
-    const out = new Map<string, SolanaTokenInfo>();
-    const missing: string[] = [];
-    for (const mint of new Set(mints)) {
+    const unique = [...new Set(mints)];
+    const waits = new Set<Promise<void>>();
+    const ask: string[] = [];
+    for (const mint of unique) {
       const known = this.cache.get(mint);
-      if (known && now - known.at <= maxAgeMs) {
-        if (known.info) out.set(mint, known.info);
-      } else {
-        missing.push(mint);
-      }
+      if (known && now - known.at <= maxAgeMs) continue;
+      const pending = this.pending.get(mint);
+      if (pending) waits.add(pending);
+      else ask.push(mint);
     }
-    for (let i = 0; i < missing.length; i += 100) {
-      const part = missing.slice(i, i + 100);
-      const found = new Map(parseJupiterTokens(await this.get(`/tokens/v2/search?query=${part.join(',')}`)).map((info) => [info.mint, info]));
-      for (const mint of part) {
-        const info = found.get(mint) ?? null;
-        this.cache.set(mint, { at: now, info });
-        if (info) out.set(mint, info);
-      }
+    for (let i = 0; i < ask.length; i += 100) {
+      const part = ask.slice(i, i + 100);
+      const job = (async () => {
+        const found = new Map(parseJupiterTokens(await this.get(`/tokens/v2/search?query=${part.join(',')}`)).map((info) => [info.mint, info]));
+        for (const mint of part) this.cache.set(mint, { at: Date.now(), info: found.get(mint) ?? null });
+      })();
+      const done = job.finally(() => {
+        for (const mint of part) if (this.pending.get(mint) === done) this.pending.delete(mint);
+      });
+      for (const mint of part) this.pending.set(mint, done);
+      waits.add(done);
+    }
+    await Promise.all(waits);
+    const out = new Map<string, SolanaTokenInfo>();
+    for (const mint of unique) {
+      const info = this.cache.get(mint)?.info;
+      if (info) out.set(mint, info);
     }
     return out;
   }

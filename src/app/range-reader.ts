@@ -1,8 +1,9 @@
 // The finder's APR by range for pools without a gauge read from the chain (Uniswap, SushiSwap, PancakeSwap without
 // farm, QuickSwap, Camelot, Pharaoh, Blackhole, Thena, Ramses …): for the cards on screen it reads in the background the
 // pool's price, tick spacing and the liquidity at the price (src/app/trader.ts poolDepth) and keeps them a while; the
-// table itself comes from src/gauge-pools.ts poolDepthGauge with the pool's numbers of the moment.
-import { type PlainRewards, type PoolDepth, poolDepthGauge } from '../gauge-pools.ts';
+// table itself comes from src/gauge-pools.ts poolDepthGauge with the pool's numbers of the moment. Orca's and Raydium's
+// pools on Solana the same way (their ticks are Uniswap's), Meteora's pairs by their bins (binDepthGauge).
+import { type BinDepth, type PlainRewards, type PoolDepth, binDepthGauge, poolDepthGauge } from '../gauge-pools.ts';
 import { dexInfo } from '../dexes.ts';
 import type { FinderPool, GaugeAprs } from '../pools.ts';
 
@@ -13,13 +14,15 @@ const PARALLEL = 4;
 /** Results of a few reads go to the screen together. */
 const NOTIFY_MS = 400;
 
-export type DepthRead = (pool: FinderPool) => Promise<PoolDepth>;
+export type DepthRead = (pool: FinderPool) => Promise<PoolDepth | BinDepth>;
 
 /**
- * A pool the reader can read: one the bot can open a position in, on an EVM chain, without a gauge of its own. Aero and
- * up. without the chain's numbers stay out (their rewards go only to staked liquidity, the fees only to the rest).
+ * A pool the reader can read: one the bot can open a position in, on an EVM chain without a gauge of its own, or on
+ * Solana (Orca, Raydium, Meteora). Aero and up. without the chain's numbers stay out (their rewards go only to staked
+ * liquidity, the fees only to the rest).
  */
 export function depthReadable(pool: FinderPool): boolean {
+  if (pool.solana) return !pool.gauge && pool.tokens?.length === 2;
   return (
     !pool.gauge &&
     pool.bot !== undefined &&
@@ -44,7 +47,7 @@ export function plainRewards(pool: FinderPool): PlainRewards {
 export class RangeReader {
   /** Goes up with every result (part of the page's signature). */
   version = 0;
-  private readonly depths = new Map<string, { at: number; depth?: PoolDepth }>();
+  private readonly depths = new Map<string, { at: number; depth?: PoolDepth | BinDepth }>();
   private readonly waiting = new Map<string, FinderPool>();
   private readonly reading = new Set<string>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
@@ -55,10 +58,11 @@ export class RangeReader {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** The table of a pool once its liquidity is read (with the pool's numbers of now). */
-  gauge(pool: FinderPool): GaugeAprs | undefined {
+  /** The table of a pool once its liquidity is read (with the pool's numbers of now), for the finder's widths or others. */
+  gauge(pool: FinderPool, widths?: readonly number[]): GaugeAprs | undefined {
     const depth = this.depths.get(pool.id)?.depth;
-    return depth ? poolDepthGauge(depth, pool, plainRewards(pool)) : undefined;
+    if (!depth) return undefined;
+    return 'binStep' in depth ? binDepthGauge(depth, pool, plainRewards(pool), widths) : poolDepthGauge(depth, pool, plainRewards(pool), widths);
   }
 
   /** The pool's liquidity is being read or waits for its turn. */

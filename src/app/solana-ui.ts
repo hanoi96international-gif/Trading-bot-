@@ -153,6 +153,8 @@ export class SolanaView {
     this.positions = new SolanaPositions({
       storage: hooks.storage,
       requester: hooks.requester,
+      rpc: this.rpc,
+      tokens: this.tokens,
       log: (level, text, label) => {
         hooks.log.push(level, undefined, text, label);
         hooks.log.flush();

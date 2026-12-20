@@ -58,7 +58,7 @@ gelesen …“, und der Bot schaut nach 15 Sekunden wieder.
 die Handelsgebühren ein und zahlt sie in dieselbe Position ein. Bei einer gestakten entstaked er sie,
 tauscht die AERO-Rewards in die Pool-Tokens, zahlt sie ein und staked sie wieder. Von selbst compoundet er
 nur, wenn die Erträge mindestens doppelt so viel wert sind wie das Gas dafür.
-Ab 1.49.0 tauscht er Rewards, die nur in einem der beiden Token ankommen, immer passend und zahlt sie ein. Bisher
+Ab 1.52.0 tauscht er Rewards, die nur in einem der beiden Token ankommen, immer passend und zahlt sie ein. Bisher
 blieben sie im Wallet, solange der Tausch unter 0,1 % des Werts der ganzen Position lag. Bei einer gestakten
 Position kostete das Entstaken und Staken trotzdem Gas. Geht doch einmal nichts hinein (z. B. weil der Preis die
 Range verlassen hat), sagt die Meldung das jetzt, statt „aufgestockt“.
@@ -202,7 +202,7 @@ Wallet. Sicherer ist es, nur den privaten Schlüssel des Bot-Kontos einzugeben.
 
 1. Die APK aufs Handy bringen und antippen. Am einfachsten im Handy-Browser diesen Link öffnen, dann lädt
    sie direkt herunter:
-   [Conan Money herunterladen (aero-bot-1.48.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.48.0.apk).
+   [Conan Money herunterladen (aero-bot-1.51.0.apk)](https://github.com/hanoi96international-gif/Trading-bot-/raw/main/release/aero-bot-1.51.0.apk).
    Die Version steht im Dateinamen, so verwechselt man sie nicht mit einer älteren Datei in den Downloads
    (dort alte `aero-bot…apk` am besten vorher löschen). Die Datei heißt weiter `aero-bot…`, auch nach der
    Umbenennung in Conan Money: Ältere Versionen der App laden Updates nur unter diesem Namen. Im Repository liegt sie unter `release/`, zusammen mit
@@ -543,8 +543,17 @@ Preis von der Chain (solange das läuft, steht „liest die Liquidität am Preis
 Gebühren der letzten 24 Stunden (wie „Gebühren/Tag“) mit der Liquidität, die bei dieser Breite mitverdient; zählt die
 Quelle Rewards, kommt eine Zeile **„Rewards (PHAR)“** bzw. **„In der Farm (BLACK/THE)“** dazu (auf die Liquidität am
 Preis verteilt, geschätzt) und **„Zusammen“**. „Im Bot anlegen“ nennt dann die erwartete APR für die gewählte Range.
-Ausgenommen: Solana-Pools und Aero/up. ohne Daten der Chain. „Gebühren/Tag“ zählt bei Pools ohne Gebühren-APR in der
-Quelle (Thena) die Rewards nicht mehr als Gebühren.
+Ausgenommen: Aero/up. ohne Daten der Chain. „Gebühren/Tag“ zählt bei Pools ohne Gebühren-APR in der Quelle (Thena)
+die Rewards nicht mehr als Gebühren.
+
+**Neu in 1.49.0 (Solana):** Auch die Pools von **Orca, Raydium und Meteora** zeigen „APR je Range“, ohne dass eine
+Solana-Wallet eingerichtet sein muss. Orca und Raydium rechnen mit Ticks wie Uniswap. Meteora verteilt eine Position auf
+**Bins**: Die Zeile **„Bins“** zeigt, wie viele der Bot für die Breite anlegt (mindestens einen je Seite, höchstens 69
+zusammen; bei einem Bin-Schritt von 4 % sind ±0,5 % und ±3,5 % deshalb beide 3 Bins), und die APR gilt für genau diese.
+Als Liquidität am Preis zählt bei Meteora der Median der fünf Bins um den Preis (ein einzelner Bin kann fast leer oder
+sehr voll sein). DefiLlama nennt keine Pool-Adresse: Raydiums Pool findet die App über die Gebühr, Orcas über das TVL
+(höchstens Faktor 4 daneben, sonst keine Tabelle), Meteoras Paar über Bin-Schritt und Gebühr an der Adresse, die das
+Programm solchen Paaren gibt (sonst über Jupiter). „Im Bot anlegen“ nennt die erwartete APR der gewählten Range.
 
 **Logos (1.35.0):** Die Logos von up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca und Raydium, der Chains
 X Layer, HyperEVM und Solana und der Reward-Token UP, RAM und FABLES sind jetzt in der App eingebaut. Vorher kamen sie
@@ -1560,7 +1569,7 @@ Gebühren und Rewards.
   kostet es einmalig etwa 0,027 SOL (bleibt im Pool, kommt nicht zurück; bei Orca weniger). Der Bot liest die Miete
   an der Chain und rechnet sie beim Tausch und Einzahlen mit ein.
 - **Vorhandene Positionen:** Beim ersten Start mit einer Solana-Wallet sucht die App in ihr die Positionen von Orca
-  und Raydium (deren NFTs) und ab 1.49.0 die von Meteora (siehe unten) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
+  und Raydium (deren NFTs) und ab 1.52.0 die von Meteora (siehe unten) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
   entfernte bleiben draußen). Später: **„Positionen der Solana-Wallet suchen“**, oder die Adresse der Position bzw.
   ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der Position) und **„Hinzufügen“**. In der Web-App
   liefert der Solana-Knoten die Token-Konten nicht; dort fragt die App ab 1.25.0 Jupiter nach den Token der Wallet.
@@ -1570,7 +1579,7 @@ Gebühren und Rewards.
   eingestellt) und zahlt wieder ein. Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
   verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Alle 12, 24 oder 72 Stunden (oder
   nie) zahlt er die Erträge wieder ein (Compound, ab 1 $). Rewards in anderen Token als denen des Paars (z. B. ORCA,
-  RAY oder ein Token des Projekts) tauscht er ab 1.49.0 bei Rebalance und Compound in den Token des Paars, von dem
+  RAY oder ein Token des Projekts) tauscht er ab 1.52.0 bei Rebalance und Compound in den Token des Paars, von dem
   gerade weniger da ist (über Jupiter, Raydium oder Relay wie beim Tauschen), und zahlt sie mit ein. Ein Reward unter
   1 $, ohne Preis bei Jupiter oder ohne Weg zum Tauschen bleibt im Wallet; der Verlauf der Position nennt den Grund.
   „Abholen“ und „Auflösen“ lassen die Rewards wie bisher im Wallet.
@@ -1609,6 +1618,8 @@ deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
 
 - **Wo:** Kachel und Karte „Meteora“ im Reiter DEXe, Pools im Pool-Finder (Chain Solana, Protokoll Meteora) und beim
   ETF-Token unter „Pools auf Solana“ (die App findet die Paare über Jupiter, mit Reserven, TVL und Gebühr).
+- **APR je Range (ab 1.49.0):** Die Karten im Pool-Finder zeigen wie bei allen anderen DEXen die Tabelle für ±0,5 %,
+  ±1,5 %, ±3,5 % und ±10 %, mit einer Zeile „Bins“: so viele Bins legt der Bot für die Breite an, und dafür gilt die APR.
 - **Anlegen und Einzahlen:** wie bei Orca und Raydium. Der Bot zahlt jeden Token gleichmäßig in seine Seite der Range
   ein („Spot“): den ersten Token in die Bins über dem Preis, den zweiten in die darunter, den Bin am Preis mit beiden.
   Eine Position umfasst höchstens **69 Bins** (bei Bin-Schritt 1 sind das ±0,34 %, bei 20 etwa ±7 %); eine breitere
@@ -1617,7 +1628,7 @@ deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
 - **Rebalance:** Der Bot zieht alles ab, holt Gebühren und Rewards, schließt das Konto der Position (die Miete kommt
   zurück), tauscht ins Verhältnis und öffnet ein neues Konto um den Preis. Die Position bekommt dabei eine neue
   Adresse; die App führt sie unter der neuen weiter. Compound, Abholen, Erhöhen, Verringern und Auflösen wie oben.
-- **Vorhandene Positionen (ab 1.49.0 auch über die Suche):** Meteora-Positionen sind kein NFT, und der Solana-Knoten
+- **Vorhandene Positionen (ab 1.52.0 auch über die Suche):** Meteora-Positionen sind kein NFT, und der Solana-Knoten
   der App nennt die Konten eines Programms nicht. Die Suche der Wallet liest deshalb ihre Transaktionen (die letzten
   1.000) einzeln und nimmt die Positionskonten von Meteora, die der Wallet gehören. Der Knoten gibt eine Transaktion
   je Anfrage: Beim ersten Mal liest die App 150 je Suche (etwa eine halbe Minute) und macht beim nächsten Start
@@ -1733,6 +1744,13 @@ nichts gesendet“), sendet aber nichts. Handeln lässt du ihn erst, wenn du unt
 - **Automatisch:** Der Bot handelt allein, aber nur innerhalb seiner Limits. Das bestätigst du einmal mit
   Fingerabdruck/PIN.
 
+**Keine doppelte Aktion (ab 1.51.0):** Vor jeder Aktion mit echtem Geld merkt sich der Bot sie mit der Nonce der Wallet.
+Wird die App mittendrin beendet oder kommt keine Bestätigung, prüft er beim nächsten Blick zuerst die Nonce: unverändert
+heißt nichts gesendet (er macht normal weiter), eine offene Transaktion heißt warten (bis zu 30 Minuten), eine neue
+Nonce heißt wahrscheinlich ausgeführt. Dann meldet er „Unklar, ob … ausgeführt wurde“, zählt die Aktion fürs Tageslimit
+und macht sie nicht sofort noch einmal (ein Sparplan nimmt seinen nächsten Termin, die anderen warten 30 Minuten). Im
+Verlauf der Wallet siehst du, ob sie durchging.
+
 | Bot | Was er tut |
 |---|---|
 | **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins. Ab 1.30.1 zeigt die Karte Vault, Protokoll, TVL, Eingezahlt, Wert jetzt, APR und Zinsen bisher (auch über Wechsel hinweg); er zählt und bewegt nur seine eigenen Anteile am Vault und lässt das freie Geld eines Portfolio-Traders in Ruhe |
@@ -1829,9 +1847,9 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
 - **Schutz:** Limits wie bei allen Bots, Not-Stopp (Standard: 35 % unter dem Höchststand verkauft er alles und nimmt
   kein echtes Geld mehr, bis du es erlaubst), was er gekauft hat, fassen andere Bots nicht an. Im Testmodus kauft er
   nur auf dem Papier.
-- **Überarbeitet in 1.49.0:**
-  - Der Not-Stopp verkauft auch dann, wenn die 24 Aktionen des Tages schon verbraucht sind. Das gilt auch für den
-    Stopp des Lern-Traders und den Positions-Schutz.
+- **Überarbeitet in 1.52.0:**
+  - Der Not-Stopp verkauft auch dann, wenn die 24 Aktionen des Tages schon verbraucht sind (seit 1.51.0 für alles,
+    was schützt).
   - Kann er einen Coin gerade nicht kaufen oder verkaufen (kein Weg zum Tauschen, eine Chain antwortet nicht, Gas zu
     teuer für den Betrag), steht der Grund an der Zeile des Coins. Die anderen Coins handelt er trotzdem. Vorher hielt
     ein einziger Coin den ganzen Bot an, und die Karte meldete dann manchmal fälschlich „fehlt Gas“.
@@ -1852,6 +1870,48 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
     alle Coins da sind.
   - Formular und Karte sagen, wenn der Kauf mit den Grenzen länger als einen Tag dauert, zum Beispiel 20.000 $ bei
     höchstens 5.000 $ am Tag.
+- **Mit Hebel auf Hyperliquid (ab 1.50.0):** Unter „Handelt auf“ wählst du „Hyperliquid Perps (Hebel, Short)“. Dann
+  hält er dieselben Coins nach derselben Regel als Perps auf Hyperliquid, mit dem USDC im **Perps-Konto** (erst über
+  „USDC zwischen Spot und Perps“ im Reiter Swap → Bridge einzahlen), Marge über das ganze Konto (Cross):
+  - **Hebel** 1×, 1,5×, 2× oder 3×: die Positionen zusammen höchstens so viel mal das Kapital. Über 1× nur mit dem
+    Risiko „Ruhig“ (mit „Normal“ hat der Hebel im Rückblick verloren, siehe unten).
+  - **Short im Abwärtstrend** (Schalter): 3/3 Durchschnitte darunter voll long, 2/3 ein Drittel long, 1/3 ein Drittel
+    short, 0/3 voll short. Gemessen besser als ein Short nur unter allen Durchschnitten.
+  - **Stop an der Börse** für jede Position, so groß wie sie, auf 80 % des Wegs zur Liquidation durch den Hebel
+    (3× 27 %, 2× 40 %, sonst 50 % vom Kurs). Er wirkt auch, wenn die App schläft; zieht der Kurs mit, setzt der Bot ihn
+    nach. Löst er aus, bucht der Bot den Verlust und öffnet den Coin erst nach der nächsten Tageskerze wieder.
+  - Orders gehen sofort oder gar nicht (IOC), höchstens 1 % vom Kurs; neue Positionen innerhalb der Limits, Schließen
+    und Verkleinern immer. Funding (stündlich) und Gebühren (0,045 % je Order) zählt er im Kapital mit; die Karte
+    zeigt Positionen, Einstieg, Gewinn, Stop, Liquidationspreis, Funding und das Perps-Konto.
+  - Positionen im Konto, die nicht von ihm sind, fasst er nicht an (der Coin wird ausgelassen). Not-Stopp wie auf
+    DEXen: er schließt alle Positionen. Im Testmodus rechnet er auf dem Papier mit den Kursen und dem Funding von
+    Hyperliquid.
+  - **Ab 1.51.0:** Der Stop steht gleich nach der Order an der Börse (nicht erst beim nächsten Blick). Liegt der
+    Liquidationspreis näher als der Stop (Marge über das ganze Konto: andere Positionen oder weniger USDC darin),
+    setzt der Bot den Stop 3 % vor die Liquidation. Kommt die Antwort auf eine Order nicht an (Netz weg), merkt er sich
+    die Order vorher und übernimmt beim nächsten Blick die Position, die sie im Konto gemacht hat, statt sie für fremd
+    zu halten. **„Alle Positionen schließen“** auf seiner Karte schließt alles sofort (nur reduzierend, mit
+    Fingerabdruck/PIN); danach nimmt er kein echtes Geld mehr, bis du es wieder erlaubst. Löschst du den Bot mit offenen
+    Positionen, bleiben sie auf Hyperliquid offen (mit ihren Stops); der Dialog sagt das.
+  - **Gemessen** (19.12.2026, Tageskerzen und stündliches Funding von Hyperliquid, Kosten 0,1 % je Order; vor Mai 2023
+    kennt Hyperliquid kein Funding, dort mit seinem Grundsatz von 0,01 % je 8 Stunden gerechnet), 9 Coins, ab Juni 2021,
+    Gesamtergebnis (größter Rückgang):
+
+    | | Ruhig | Normal |
+    |---|---|---|
+    | DEXen ohne Hebel | +77 % (28 %) | +75 % (43 %) |
+    | Perps 1× | +51 % (29 %) | +41 % (43 %) |
+    | Perps 2× | +88 % (53 %) | +30 % (71 %) |
+    | Perps 3× | +97 % (68 %) | −2 % (86 %) |
+    | Perps 1× mit Shorts | +66 % (35 %) | +14 % (56 %) |
+    | Perps 2× mit Shorts | +98 % (61 %) | −45 % (84 %) |
+
+    Ab 2025 (fallender Markt, Ruhig): DEXen +10 % (15 %), Perps 1× mit Shorts +55 % (14 %), 2× mit Shorts +121 %
+    (26 %). Das Funding allein kostete die Longs über die Jahre gut 30 % des Startkapitals. Engere Stops kosteten in
+    jeder Messung mehr, als sie brachten; eine Liquidation gab es bei höchstens 3× und mehreren Coins nie. **Ehrlich
+    gesagt:** Hebel macht die Rückgänge zwei- bis dreimal so tief, und was vorher gut ging, sagt wenig über die Zukunft.
+    Nicht am Gerät und nicht mit echtem Geld geprüft (Orders, Hebel und Stops nur gegen Hyperliquids eigene
+    Signatur-Beispiele und eine nachgespielte Börse).
 
 #### Lern-Trader: Road to Glory (ab 1.25.0)
 
@@ -2349,8 +2409,8 @@ gebucht von `creditSpot`/`debitSpot` bei Verkauf, Bridge, Kauf, Vault), `workOut
 und Parken auf das eigene Geld, `portfolioWallet`/`walletReserved` für Karte und Wallet-Liste (einmal je Minute neu,
 dann `touch`), `portfolioBudgetCheck`/`portfolioBudgetText` und `PORTFOLIO_MIN_TRADE_USD` in `src/trading/portfolio.ts`,
 `PortfolioBook.parkNote`, `PORTFOLIO_CASH_MIN_USD` 10.
-Ab 1.49.0:
-- `act` prüft dringende Pläne ohne Limits (`urgent && !limited`) nicht gegen `limitProblem`.
+Ab 1.52.0:
+- `act` prüft nur Pläne mit `limited` gegen `limitProblem` (seit 1.51.0).
 - `stepPortfolio` fängt die Fehler eines Coins ab (`book.blocked`). Ein Fehler, nachdem schon etwas gesendet war
   (`planRuns`), beendet den Durchlauf. Andere Fehler wirft er nur, wenn sonst nichts ging.
 - `unparkCash` holt die Summe aller Käufe auf einmal.
@@ -2430,6 +2490,26 @@ Die Logos der DEXe, Chains und Reward-Token ohne Logo in `@web3icons/core` schre
 DEX dazukommt (braucht icons.llamao.fi).
 
 Solana (ab 1.21.0), ohne `@solana/web3.js` (nur `@noble/curves` und `@noble/hashes`):
+- **Portfolio-Trader mit Hebel (ab 1.50.0):** `src/hyperliquid-perps.ts` (Markt aus `metaAndAssetCtxs`, Konto aus
+  `clearinghouseState`, `frontendOpenOrders`; Orders wie hyperliquid-python-sdk: `perpOrderWire` mit den Schlüsseln
+  `a, b, p, s, r, t`, Stop als `trigger` mit `isMarket, triggerPx, tpsl`, `updateLeverageAction`, `cancelAction`;
+  Preise 5 signifikante Stellen und höchstens 6 − szDecimals Nachkommastellen; getestet mit den Signaturen aus
+  `tests/signing_test.py` des SDK). `src/trading/portfolio-perps.ts`: `perpsMoves` (Ziel = `signedWeight` × Hebel ×
+  Kapital, Band wie auf Spot, Wechsel long/short schließt zuerst), `perpsStopDistance`, `stopIsStale`. Rückblick:
+  `reviewPortfolio(…, { perps })` mit Hebel, Shorts (`PERPS_SHORT_RULE` 'net'), Funding je Tag, Stop und Liquidation
+  (alle Coins am Tagestief gegen 3 % Erhaltungsmarge). `bot-runner.ts` `stepPortfolioPerps`: Papier
+  (`paperPerpsLook`/`paperPerpsFill`) oder echt (`syncPerps` gleicht Buch und Konto ab, `perpsTrade` über `act`,
+  `perpsStops`), signiert mit `signL1Action` wie die HyperCore-Karte (`coreNonce` geteilt). Ab 1.51.0:
+  `PortfolioBook.perpsOrder` vor dem Senden gespeichert, `takeOverLostOrder` übernimmt eine Position, die eine Order
+  ohne Antwort gemacht hat (eine Ablehnung der Börse ist `CoreRefusal` und lässt nichts offen); `perpsStops` läuft auch
+  gleich nach einer Order, `safeStopPx`/`stopBeyondLiquidation` halten den Stop 3 % vor der Liquidation;
+  `BotRunner.closePerps` („Alle Positionen schließen“) über den Not-Stopp-Weg.
+- **Keine doppelte Aktion (ab 1.51.0):** `BotRunner.act` speichert vor `plan.run` `state.inFlight` (Titel, Dollar, Chain,
+  Nonce `latest` der Wallet; nicht für Hyperliquid, dort `perpsOrder`), gelöscht nach dem Buchen oder bei einem klaren
+  Fehler; nur „Keine Bestätigung“ lässt ihn stehen. `step` ruft zuerst `settleInFlight` (Nonce gleich → weiter, offene
+  Transaktion → warten bis 30 min, neue Nonce → „Unklar, ob …“, zählt fürs Tageslimit, Sparplan nächster Termin, sonst
+  30 min Pause).
+
 - `src/solana/`: `base.ts` (Base58, Base64, compact-u16), `keys.ts` (ed25519, Ableitung wie Phantom über SLIP-0010
   m/44'/501'/n'/0', Import als Base58 oder Zahlenliste), `programs.ts` (System, Token, Token-2022, Token-Konten
   (ATA, PDA), Compute-Budget, Memo; `mintUiMultiplier` liest die Extension `ScaledUiAmount`, Typ 25, aus dem
@@ -2453,7 +2533,7 @@ Solana-Positionen (ab 1.22.0): `src/solana/clmm-math.ts` (Q64.64, Ticks, Liquidi
 PDAs, Instruktionen), `clmm.ts` (`pendingEarnings`), `clmm-plan.ts` (Abholen, Abziehen, Anlegen, bei Orca Verschieben
 über `reset_position_range`, Einzahlen; `rangeAround`, `swapForRange`, `depositAmounts`). `src/app/solana-positions.ts`
 (`SolanaPositions`: Lesen, Suchen, Knöpfe und der Bot als Ablauf withdraw → reward → swap → deposit; jeder Schritt im
-`job` gespeichert, die Transaktion vor dem Senden in `job.out`; `checkOwnSimulation`; ab 1.49.0 merkt `send` andere
+`job` gespeichert, die Transaktion vor dem Senden in `job.out`; `checkOwnSimulation`; ab 1.52.0 merkt `send` andere
 Token, die eine Transaktion laut Simulation bringt, in `out.gained`, und `rewardStep` tauscht sie ab
 `REWARD_SWAP_MIN_USD` über den `SolanaTrader`; `discoverMeteora` findet Meteora-Positionen über
 `getSignaturesForAddress` der Wallet, `getTransaction` einzeln mit `maxSupportedTransactionVersion` 1 (auf Mainnet
@@ -2543,6 +2623,20 @@ gemerkt (`DEPTH_FRESH_MS`), die Seite über `version` in `poolSignature`. `poolD
 daraus wie `gaugePoolNumbers` die Liquidität je Breite (`unitValue`, `rangeFromPercent`) und ein `GaugeAprs` mit
 `plain: 'position' | 'farm'` (`plainRewards`: Algebra-Farm, Rewards an der Position, Merkl); `rangeAprBox` zeigt dann
 „Gebühren“, „Rewards (…)“ bzw. „In der Farm (…)“ und „Zusammen“.
+
+Solana (ab 1.49.0): `depthReadable` nimmt Pools mit `solana`; gelesen wird über `SolanaPositions.poolDepth`
+(`src/app/solana-positions.ts`, ohne Wallet über `hooks.rpc`/`hooks.tokens` der `SolanaView`). Orca/Raydium: Angebot
+aus `poolsForPair` (Gebühr muss stimmen, TVL höchstens Faktor 4 daneben, `DEPTH_TVL_FACTOR`), Pool von der Chain,
+`sqrtPrice` Q64.64 → Q64.96, dann `poolDepthGauge`. Meteora: `meteoraPresets` liest die Preset-Parameter v2
+(`meteoraPresetAddress`, Seeds `preset_parameter2` + Index u16; `parseDlmmPreset`: Bin-Schritt @8, Base-Faktor @10,
+Index @28, Potenz @30) seitenweise zu 50 bis zu einer leeren Seite und hält sie eine Woche (Speicher `meteoraPresets`);
+`meteoraPairCandidates` leitet die Paar-Adressen ab ([Mints, Bin-Schritt] für alte Paare wie SOL/USDC, [Mints,
+Bin-Schritt, Base-Faktor], [Preset, Mints] für neuere wie SPYx/SOL aus Preset 71; Mints nach Bytes sortiert), ohne
+Treffer `jupiterMeteoraKeys`. `meteoraDepth` nimmt den Median von `binLiquidity` (x · Preis + y) der Bins aktiv ±2
+(`DEPTH_BINS_EACH_SIDE`), `binDepthGauge` (`src/gauge-pools.ts`) die Bins je Breite (`binsForPercent`) mit
+`GaugeAprs.bins`. Dollarkurse: Jupiter (`warmPrices` fragt die Mints der gezeigten Karten in einem Aufruf, gleiche
+Anfragen teilt `SolanaTokens.info`), sonst Dollar-Stablecoins (`SOLANA_DOLLARS`), sonst TVL über die Bestände der
+Tresore (`usdFromTvl`). Test: `test/solana-depth.test.ts` mit echten Konten (`test/fixtures/solana-depth.json`).
 
 Fables (ab 1.34.0, `src/fables.ts`, DEX `fables`, `FABLES_ADAPTER` = der Adapter von Uniswap V4) sind V4-Pools, deren
 Hook die Liquidität selbst hält: Eine Position ist eine Range (`rangeId = keccak256(abi.encode(poolId, tickLower,

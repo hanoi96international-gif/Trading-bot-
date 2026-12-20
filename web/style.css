@@ -3750,6 +3750,19 @@ table.range-apr-table tr.range-apr-total td strong {
   font-weight: 700;
 }
 
+/* Meteora: how many bins the bot opens for each width (muted, not an APR) */
+table.range-apr-table tr.range-apr-bins th,
+table.range-apr-table tr.range-apr-bins td {
+  padding: 0 0 4px 6px;
+  border-top: 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+table.range-apr-table tr.range-apr-bins th {
+  padding-left: 0;
+}
+
 .range-aprs-note {
   margin: 6px 0 0;
 }

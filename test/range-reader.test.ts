@@ -27,13 +27,15 @@ const pool = (id: string, extra: Partial<FinderPool> = {}): FinderPool =>
 
 const depth: PoolDepth = { tick: 0, sqrtPriceX96: sqrtPriceX96AtTick(0), tickSpacing: 10, liquidity: 10n ** 12n, decimals0: 6, decimals1: 6, usd0: 1 };
 
-test('which pools it reads: bot pools on an EVM chain without a gauge, not Aero or up. without the chain', () => {
+test('which pools it reads: bot pools on an EVM chain without a gauge, not Aero or up. without the chain; Solana too', () => {
   assert.equal(depthReadable(pool('a')), true);
   assert.equal(depthReadable(pool('b', { gauge: { ranges: [], stakedShare: 0, reward: 'AERO' } })), false);
   assert.equal(depthReadable(pool('c', { bot: 'aero' })), false);
   assert.equal(depthReadable(pool('d', { bot: undefined })), false);
   assert.equal(depthReadable(pool('e', { chainId: undefined })), false);
-  assert.equal(depthReadable(pool('f', { solana: 'orca' })), false);
+  // Orca, Raydium and Meteora on Solana (src/app/solana-positions.ts poolDepth), with both mints
+  assert.equal(depthReadable(pool('f', { solana: 'orca', bot: undefined, chainId: undefined })), true);
+  assert.equal(depthReadable(pool('f2', { solana: 'meteora', bot: undefined, chainId: undefined, tokens: ['x'] })), false);
   assert.deepEqual(plainRewards(pool('g', { bot: 'pharaoh-v3' })), { symbol: 'PHAR', farm: false });
   assert.deepEqual(plainRewards(pool('h', { bot: 'blackhole-clmm' })), { symbol: 'BLACK', farm: true });
   assert.deepEqual(plainRewards(pool('i', { merkl: { apr: 5 } })), { symbol: 'Merkl', farm: false });

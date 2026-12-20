@@ -272,11 +272,14 @@ export function pairLogos(
   size: 'small' | 'normal' = 'normal',
   chainId?: string,
   addresses?: readonly string[],
+  logoUrls?: readonly (string | undefined)[],
 ): HTMLElement {
   const box = h('span', { class: `pair-logos ${size}`, 'aria-hidden': 'true' });
   const sameCount = addresses?.length === symbols.length;
   // the chain's badge belongs to the pair, not to each token
-  symbols.slice(0, 3).forEach((symbol, index) => box.appendChild(tokenAvatar(symbol, chainId, sameCount ? addresses![index] : undefined, undefined, false)));
+  symbols.slice(0, 3).forEach((symbol, index) =>
+    box.appendChild(tokenAvatar(symbol, chainId, sameCount ? addresses![index] : undefined, logoUrls?.[index], false)),
+  );
   return box;
 }
 
