@@ -102,6 +102,9 @@ function capitalBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
       stat('In Coins', invested > 0 ? `${dollarText(invested)} (${percentText(equity > 0 ? invested / equity : 0)})` : '–'),
       stat(paper ? 'Ergebnis Papier' : 'Ergebnis', signedDollars(result)),
     ),
+    book?.withdrawnUsd
+      ? h('p', { class: 'small muted portfolio-withdrawn' }, `Von Hand aus dem Wallet genommen: Coins für ${dollarText(book.withdrawnUsd)} (zum Kurs von da). Sie gehören nicht mehr zum Bot; das Ergebnis zählt sie mit.`)
+      : null,
     h(
       'p',
       { class: 'small muted' },

@@ -514,6 +514,24 @@ Wallet (Uniswap und die anderen DEXe der Chain). Ein Eintrag von DefiLlama für 
 Chain dazu (zugeordnet über die Adresse, den Tick-Abstand oder ein ähnliches TVL). Im Reiter DEXe zeigen Supernova,
 Blackhole, Thena und KittenSwap eine Karte ihrer Farmen mit den drei besten Pools.
 
+**Nachgerechnet am 20.12.2026 (nur lesen):** Die Pools jeder Chain-Quelle wurden mit DefiLlama verglichen.
+- **Aero:** 140 Pools auf Base und der Robinhood Chain.
+  - TVL: Median 1,00.
+  - Rewards: Median 0,96. Die App liegt etwa 4 % darunter, weil sie die Rate aus einem anderen Zeitfenster misst; der
+    AERO-Preis weicht 0,6 % von DexScreener ab.
+  - Gebühren: niedriger als bei DefiLlama, und das ist richtig so. Gestakte Liquidität gibt ihre Gebühren an die Voter
+    ab, DefiLlama zählt sie trotzdem.
+  - Wo der TVL stark abweicht (z. B. AERO/cbBTC CL200: Chain 2,06 Mio. $, DefiLlama 0,31 Mio. $), sind die Rewards in
+    Dollar gleich: DefiLlama hatte einen älteren TVL.
+- **Thena, KittenSwap, Hybra, Blackhole:** stimmen mit DefiLlama (Median 1,01).
+- **Pharaoh und Ramses:** Die App liest die Rate dieser Woche am Gauge, wie der Vertrag sie zahlt: nur PHAR bzw. RAM,
+  alle anderen eingetragenen Reward-Token haben Rate 0. DefiLlama weicht dort bis zum Dreifachen in beide Richtungen
+  ab.
+- **„APR je Range“:** Die Rechnung ist gegen den Vertrag geprüft. Die Rewards einer Sekunde verteilen sich auf die
+  gestakte Liquidität am Preis. Eine neue Position mit Betrag B bekommt deshalb Rewards im Jahr ÷ (Wert der gestakten
+  Liquidität über ihre Breite + B), solange der Preis in ihrer Range bleibt. Bei den Gebühren ist es dasselbe mit der
+  ganzen Liquidität, abzüglich des Anteils für ungestakte Positionen.
+
 **Neu in 1.35.0:** Jede Pool-Karte zeigt „APR je Range“ wie die Karten von Aero, auch bei Uniswap V3 und V4,
 SushiSwap, PancakeSwap ohne Farm, QuickSwap, Camelot, Pharaoh, Blackhole, Thena, Ramses, Fluxion, Project X und
 HyperSwap. Für die Karten auf dem Bildschirm liest die App im Hintergrund Preis, Tick-Abstand und die Liquidität am
@@ -1807,6 +1825,29 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
 - **Schutz:** Limits wie bei allen Bots, Not-Stopp (Standard: 35 % unter dem Höchststand verkauft er alles und nimmt
   kein echtes Geld mehr, bis du es erlaubst), was er gekauft hat, fassen andere Bots nicht an. Im Testmodus kauft er
   nur auf dem Papier.
+- **Überarbeitet in 1.49.0:**
+  - Der Not-Stopp verkauft auch dann, wenn die 24 Aktionen des Tages schon verbraucht sind. Das gilt auch für den
+    Stopp des Lern-Traders und den Positions-Schutz.
+  - Kann er einen Coin gerade nicht kaufen oder verkaufen (kein Weg zum Tauschen, eine Chain antwortet nicht, Gas zu
+    teuer für den Betrag), steht der Grund an der Zeile des Coins. Die anderen Coins handelt er trotzdem. Vorher hielt
+    ein einziger Coin den ganzen Bot an, und die Karte meldete dann manchmal fälschlich „fehlt Gas“.
+  - Liegt sein freies Geld im Vault, holt er das Geld für alle Käufe des Tages in einer Transaktion heraus (vorher
+    eine je Coin).
+  - Er prüft, ob seine Coins noch im Wallet liegen. Hast du welche von Hand verkauft oder weggeschickt, zählt er sie
+    nach einer Minute nicht mehr. Sie gelten als Entnahme, nicht als Verlust: Das Kapital sinkt, aber der Not-Stopp
+    löst nicht aus, und das Ergebnis zählt sie mit. Vorher hielt er ihren Wert für freies Geld.
+  - Einen Coin, den er noch nicht hält, kauft er wie im Rückblick ab 10 $, auch wenn sein Ziel unter einem Viertel
+    des gleichen Anteils liegt. Vorher ließ er solche Käufe aus, der Rückblick nicht.
+  - Den Rückblick rechnet er jeden Monat neu.
+  - Im Testmodus rechnet er mit dem Kurs von jetzt, ohne Kurs mit dem Tagesschluss. So greift der Not-Stopp auch auf
+    dem Papier zwischen zwei Tagesschlüssen.
+  - Coins ohne Tageskerzen bei Hyperliquid und zu junge Coins (unter 101 Tagen) nennt die Karte mit Grund. Am
+    19.12.2026 hatten alle 37 Coins der Liste Tageskerzen.
+  - Hyperliquid drosselt große Abfragen: 37 Coins mit Kerzen über 1.300 Tage auf einmal endeten in HTTP 429. Für den
+    Rückblick fragt er deshalb alle 2,5 s und versucht es nach einer Drosselung noch einmal. Der Rückblick wartet, bis
+    alle Coins da sind.
+  - Formular und Karte sagen, wenn der Kauf mit den Grenzen länger als einen Tag dauert, zum Beispiel 20.000 $ bei
+    höchstens 5.000 $ am Tag.
 
 #### Lern-Trader: Road to Glory (ab 1.25.0)
 
@@ -2304,6 +2345,20 @@ gebucht von `creditSpot`/`debitSpot` bei Verkauf, Bridge, Kauf, Vault), `workOut
 und Parken auf das eigene Geld, `portfolioWallet`/`walletReserved` für Karte und Wallet-Liste (einmal je Minute neu,
 dann `touch`), `portfolioBudgetCheck`/`portfolioBudgetText` und `PORTFOLIO_MIN_TRADE_USD` in `src/trading/portfolio.ts`,
 `PortfolioBook.parkNote`, `PORTFOLIO_CASH_MIN_USD` 10.
+Ab 1.49.0:
+- `act` prüft dringende Pläne ohne Limits (`urgent && !limited`) nicht gegen `limitProblem`.
+- `stepPortfolio` fängt die Fehler eines Coins ab (`book.blocked`). Ein Fehler, nachdem schon etwas gesendet war
+  (`planRuns`), beendet den Durchlauf. Andere Fehler wirft er nur, wenn sonst nichts ging.
+- `unparkCash` holt die Summe aller Käufe auf einmal.
+- `checkHolding` vergleicht das Buch mit dem Wallet ohne die Coins anderer Bots (`traderReserved`); ein Fehlbetrag
+  zählt erst nach `PORTFOLIO_SHORT_MS`. `coinsGone` bucht ihn als Entnahme: `capitalUsd` minus Kosten, `peakUsd` minus
+  Wert, `PortfolioBook.withdrawnUsd` für das Ergebnis der Karte.
+- `PORTFOLIO_REVIEW_MS`: der Rückblick monatlich.
+- `coinPriceNow`/`paperPrice`: Papier zum Kurs von jetzt.
+- `PortfolioBook.noData`/`young` für die Karte.
+- `CANDLE_LARGE_PAUSE_MS`/`CANDLE_LIMIT_WAIT_MS` (`hooks.candlePauseMs` für Tests).
+- `portfolioMoves` kauft einen Coin, den er noch nicht hält, ab `minUsd` (wie `runRule`).
+- `portfolioBuildDays`/`portfolioBuildText` für Formular und Karte.
 Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
 
 HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK
