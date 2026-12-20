@@ -29,7 +29,25 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 nachts, released ist 1.50.0)
+## Stand und offene Punkte (20.12.2026 morgens, released ist 1.50.0)
+
+### Übergabe (20.12.2026 morgens, sechster Stand): hier anfangen
+
+**Auftrag** (Session auf `claude/fervent-wright-o6okqu`, Keystore im Scratchpad dieser Session): **„Sichere erstmal
+alles was noch offen ist in der Übergabe / Danach vollständige Analyse der App / Suche nach allen Schwachstellen und
+alle Verbesserungen / Mach die App weiterhin besser“**. Released ist **1.50.0**; dieser Stand sichert nur die offenen
+Punkte, die Analyse folgt danach (Ergebnis im nächsten Stand bzw. Release).
+
+**Offen, nur mit dem Nutzer:**
+1. **Graue Token-Logos** (AAA1): ohne Foto ungeklärt; in 1.50.0 nur die Solana-Pools des Pool-Finders verbessert.
+2. **Zeitplan des Fables-Spiegels**: Frage aus 1.47.0 und 1.50.0 noch ohne Antwort. Läufe bis 20.12.2026 05:14 UTC:
+   00:01 (von Hand), 02:32, 08:30, 14:33, 18:47, 21:45, 00:09, 05:14 (Zeitplan), alle erfolgreich; also etwa alle
+   3–6 h statt alle 15 min. Möglichkeiten wie unter Punkt 7 unten.
+3. **Am Gerät prüfen** (nur der Nutzer): Liste „Als Nächstes (Reihenfolge)“, zuerst 1.50.0 (Perps im Testmodus, dann
+   klein mit echtem Geld, Position und Stop auf app.hyperliquid.xyz vergleichen).
+4. **Fristen:** Relay-Schlüssel vor dem 23.2.2027 (Drosselung ab 9.1.2027), Play Protect (siehe unten).
+
+**Offen, ohne den Nutzer:** die Analyse (Schwachstellen, Verbesserungen), dann Umsetzung der Reihe nach.
 
 ### Übergabe (19.12.2026 nachts, fünfter Stand): hier anfangen
 
