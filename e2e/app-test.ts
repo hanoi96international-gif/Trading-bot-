@@ -1263,7 +1263,7 @@ await until('Wahl markiert', async () => (await dialog.locator('.apr-row.selecte
 assert.ok((await dialog.locator('.apr-row.selected').innerText()).includes(autoPick), `markiert: ${autoPick}`);
 await shot('3a-range-automatisch');
 ok(`Range automatisch im Dialog: ${autoPick} (${netLine.slice(0, 120)}…)`);
-await dialog.getByRole('button', { name: '±10 %' }).click();
+await dialog.locator('.chips').getByRole('button', { name: '±10 %', exact: true }).click();
 await until('Eingabe-Zeile', async () => (await dialog.innerText()).includes('Eingabe'), 60);
 await dialog.locator('.apr-row', { hasText: '±1,5 %' }).first().click();
 await dialog.locator('select').selectOption('ja');
