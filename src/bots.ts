@@ -327,6 +327,11 @@ export interface PortfolioHolding {
   at: number;
   /** Last price seen (dollars), for the card and the paper book. */
   price?: number;
+  /**
+   * Real money: since when the wallet holds less of the coin than the book (sold or sent by hand). A shortfall seen
+   * again a minute later lowers the book (a node that lags behind a swap must not).
+   */
+  shortSince?: number;
 }
 
 export interface PortfolioBook {
@@ -369,6 +374,14 @@ export interface PortfolioBook {
   spots?: Record<string, number>;
   /** Bitcoin against its 200-day average after the last daily close (the market on the card). */
   market?: MarketRegime;
+  /**
+   * Dollars of coins that left the wallet by hand (sold or sent elsewhere), at their price then: they are no longer
+   * the bot's, its capital and its peak are lower by them, its result counts them (since 1.49.0).
+   */
+  withdrawnUsd?: number;
+  /** Coins without daily candles at Hyperliquid (it cannot trade them), and coins with too few days yet (days). */
+  noData?: string[];
+  young?: Record<string, number>;
 }
 
 /** The vault the portfolio trader parks its free money in. */

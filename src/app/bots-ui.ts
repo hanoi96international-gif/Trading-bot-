@@ -44,6 +44,8 @@ import {
   type PortfolioRisk,
   portfolioBudgetCheck,
   portfolioBudgetText,
+  portfolioBuildDays,
+  portfolioBuildText,
 } from '../trading/portfolio.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
@@ -1173,6 +1175,10 @@ export class BotsView {
         const check = Number.isFinite(usd) && usd > 0 && coins ? portfolioBudgetCheck(usd, coins) : undefined;
         const small = check ? portfolioBudgetText(check, usd, coins, dollarText) : undefined;
         if (small) lines.push(small);
+        // the limits of the form: a large budget or many coins take more than a day to buy
+        const dayUsd = parseNumber(maxDay.value);
+        const build = check && Number.isFinite(dayUsd) ? portfolioBuildText(portfolioBuildDays(usd, coins, parseNumber(maxTrade.value), dayUsd, MAX_ACTIONS_PER_DAY), dayUsd, MAX_ACTIONS_PER_DAY, dollarText) : undefined;
+        if (build) lines.push(build);
         const chosen = sourceChoices.find((choice) => keyOf(choice) === source.value);
         if (chosen && Number.isFinite(usd) && usd > 0) {
           const amount = chosen.amount.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1189,6 +1195,8 @@ export class BotsView {
         budgetHint.classList.toggle('warn', Boolean(small && check && (check.level === 'never' || check.level === 'some')));
       };
       budget.addEventListener('input', showBudget);
+      maxTrade.addEventListener('input', showBudget);
+      maxDay.addEventListener('input', showBudget);
       source.addEventListener('change', () => {
         wantedSource = source.value;
         showBudget();
