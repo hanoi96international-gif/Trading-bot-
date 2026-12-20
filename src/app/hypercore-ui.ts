@@ -304,6 +304,13 @@ export class HyperCoreView {
     return out.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
   }
 
+  /** USDC on HyperCore not in use: free in the spot account and withdrawable from perps (undefined before a reading). */
+  usdcFree(): number | undefined {
+    if (!this.balances) return undefined;
+    const spot = this.holdings().find((holding) => holding.coin === 'USDC')?.available ?? 0;
+    return spot + (this.perp?.withdrawable ?? 0);
+  }
+
   /** Dollar value of everything on HyperCore (undefined before the first reading). */
   totalUsd(): number | undefined {
     if (!this.balances) return undefined;

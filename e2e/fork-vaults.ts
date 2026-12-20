@@ -20,7 +20,7 @@ const FORK_CHAINS: Record<string, { name: string; rpc: string; usdc: string; wet
   '8453': { name: 'Base', rpc: 'https://mainnet.base.org', usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', weth: '0x4200000000000000000000000000000000000006' },
   '42161': { name: 'Arbitrum', rpc: 'https://arb1.arbitrum.io/rpc', usdc: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', weth: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1' },
   '1': { name: 'Ethereum', rpc: 'https://ethereum-rpc.publicnode.com', usdc: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', weth: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2' },
-  '10': { name: 'OP Mainnet', rpc: 'https://mainnet.optimism.io', usdc: '0x0b2C639c533813f4Aa9D7837cAf62653d097Ff85', weth: '0x4200000000000000000000000000000000000006' },
+  '10': { name: 'OP Mainnet', rpc: 'https://mainnet.optimism.io', usdc: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', weth: '0x4200000000000000000000000000000000000006' },
 };
 const CHAIN = process.env.FORK_CHAIN ?? '8453';
 const FORK = FORK_CHAINS[CHAIN];
@@ -128,7 +128,11 @@ for (const vault of chosen) {
     const allResult = await vaultTrader.withdraw(all, log);
     const after = await vaultTrader.inspect(CHAIN, address, vault.asset);
     const back = Number(partResult.received + allResult.received) / 10 ** info.asset.decimals;
-    if (weth) assert.ok((await provider.getBalance(key.address)) > nativeBefore, 'als ETH zurück');
+    if (weth) {
+      const nativeAfter = await provider.getBalance(key.address);
+      console.log(`ETH vorher ${nativeBefore}, nachher ${nativeAfter}, ausgezahlt ${allResult.received} WETH-Einheiten, Transaktionen ${allResult.hashes.join(', ')}`);
+      assert.ok(nativeAfter > nativeBefore, 'als ETH zurück');
+    }
     worked++;
     results.push(
       `✔ ${vault.protocol} ${info.name}: ${weth ? '0,05 WETH (aus ETH)' : '100 USDC'} eingezahlt → ${Number(deposited.shares) / 10 ** info.decimals} ${info.symbol}, zurück ${back.toFixed(6)} ${info.asset.symbol}${after.shares > 0n ? `, Rest ${after.shares} Anteile` : ''}`,

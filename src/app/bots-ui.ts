@@ -80,6 +80,8 @@ export interface BotsViewHooks {
   walletTokens(): WalletToken[];
   /** Chains with positions (the first choices of the gas guard and the harvest). */
   positionChains(): string[];
+  /** USDC on HyperCore that nothing uses (spot and perps), for the funding carry's hint. */
+  coreUsdc?(): number | undefined;
   /** Positions of the app that a protection can watch (in the wallet, not empty). */
   positions(): BotPosition[];
   toast(text: string, error?: boolean): void;
@@ -698,6 +700,10 @@ export class BotsView {
         return native?.usd !== undefined && native.usd < LOW_GAS_USD;
       });
     if (low.length && !bots.some((bot) => bot.kind === 'gas')) out.set('gas', `Passt zu dir: wenig Gas auf ${low.map((chainId) => chainLabel(chainId)).join(', ')}.`);
+    const core = this.hooks.coreUsdc?.();
+    if (core !== undefined && core >= IDLE_STABLE_USD && !bots.some((bot) => bot.kind === 'carry')) {
+      out.set('carry', `Passt zu dir: ${money(core)} USDC liegen auf HyperCore; der Funding-Carry verdient dort das Funding der Longs.`);
+    }
     return out;
   }
 

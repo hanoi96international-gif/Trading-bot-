@@ -660,6 +660,7 @@ export class AppUi {
       finder: () => hooks.poolFinder.state(),
       walletTokens: () => this.balances?.tokens ?? [],
       positionChains: () => [...new Set(hooks.settings.slots.map((slot) => slot.chainId))],
+      coreUsdc: () => this.hyperCore?.usdcFree(),
       positions: () => this.guardPositions(),
       toast: (text, error) => this.toast(text, error),
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),

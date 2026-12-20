@@ -525,8 +525,9 @@ interface FarmPoolRates extends PoolRates {
   noFarm?: boolean;
   /** The farm pays nothing now (no rate, or nothing left to pay). */
   farmEmpty?: boolean;
-  /** Symbol of a bonus token the farm pays besides (not in the APR). */
+  /** Symbol of a bonus token the farm pays besides; `bonusCounted`: its value is in the APR (as the reward token). */
   bonus?: string;
+  bonusCounted?: boolean;
   /** The pool gives all swap fees to the voters: the fees of a position are 0, farmed or not. */
   feesToVoters?: boolean;
 }
@@ -5107,7 +5108,7 @@ export class Rebalancer {
       if (farm.noFarm) notes.push(`Der Pool hat gerade keine Farm: keine ${symbol}-Rewards.`);
       else if (farm.farmEmpty) notes.push(`Die Farm des Pools hat nichts mehr zu verteilen: gerade keine ${symbol}-Rewards.`);
       else if (rewardUsd === undefined) notes.push(`${symbol}-APR: kein Dollarpreis für ${symbol} auf dieser Chain.`);
-      if (farm.bonus) notes.push(`Dazu zahlt die Farm einen Bonus in ${farm.bonus} (nicht im APR).`);
+      if (farm.bonus) notes.push(farm.bonusCounted ? `Dazu zahlt die Farm einen Bonus in ${farm.bonus}; er steht mit seinem Dollarwert im ${symbol}-APR.` : `Dazu zahlt die Farm einen Bonus in ${farm.bonus} (nicht im APR: kein Dollarpreis).`);
       if (farm.feesToVoters) {
         notes.push(`Die Handelsgebühren des Pools gehen ganz an die Voter: Positionen verdienen nur ${symbol} in der Farm.`);
       } else if (rates.fees0PerSecond === undefined) {
@@ -5260,14 +5261,29 @@ export class Rebalancer {
       : measured;
     if (!farm) return { ...fees, noFarm: true };
     const rates = await farming.rates(farm);
-    const bonus =
-      rates.bonusPerSecond > 0n ? (await this.tokenInfo(farm.key.bonusRewardToken).catch(() => undefined))?.symbol ?? 'einem zweiten Token' : undefined;
+    const bonusInfo = rates.bonusPerSecond > 0n ? await this.tokenInfo(farm.key.bonusRewardToken).catch(() => undefined) : undefined;
+    const bonus = rates.bonusPerSecond > 0n ? (bonusInfo?.symbol ?? 'einem zweiten Token') : undefined;
+    let emissions = rates.empty ? 0 : Number(rates.rewardPerSecond);
+    let bonusCounted: boolean | undefined;
+    // the bonus (Thena: WBNB) in the APR at its value, counted as reward tokens of the same worth
+    if (!rates.empty && bonusInfo && this.oracle) {
+      const [bonusUsd, rewardUsd, reward] = await Promise.all([
+        this.oracle.usd(bonusInfo.address).catch(() => undefined),
+        this.oracle.usd(farm.key.rewardToken).catch(() => undefined),
+        this.tokenInfo(farm.key.rewardToken).catch(() => undefined),
+      ]);
+      if (bonusUsd !== undefined && rewardUsd !== undefined && rewardUsd > 0 && reward) {
+        emissions += (Number(rates.bonusPerSecond) / 10 ** bonusInfo.decimals) * (bonusUsd / rewardUsd) * 10 ** reward.decimals;
+        bonusCounted = true;
+      }
+    }
     return {
       ...fees,
       stakedLiquidity: Number(rates.liquidity),
-      emissionsPerSecond: rates.empty ? 0 : Number(rates.rewardPerSecond),
-      farmEmpty: rates.empty || rates.rewardPerSecond === 0n || undefined,
+      emissionsPerSecond: emissions,
+      farmEmpty: (rates.empty || (rates.rewardPerSecond === 0n && rates.bonusPerSecond === 0n)) || undefined,
       bonus,
+      bonusCounted,
     };
   }
 
