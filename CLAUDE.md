@@ -29,9 +29,42 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (19.12.2026 abends, released ist 1.48.0; 1.49.0 fertig auf dem Branch, nicht released)
+## Stand und offene Punkte (20.12.2026, released ist 1.48.0; 1.49.0 fertig auf dem Branch, nicht released)
 
-### Übergabe (19.12.2026 abends, vierter Stand): hier anfangen
+### Übergabe (20.12.2026, fünfter Stand): hier anfangen
+
+**Letzter Auftrag** (nach der Frage, ob 1.49.0 released werden soll; keine Antwort darauf): **„Sind wirklich alle apr
+etc richtig? / Bitte alles auf Funktionalität prüfen bevor neue Features dazukommen / Den Portfolio bot komplett auf
+Vordermann bringen“**. Umgesetzt (Commits `c3f8e7b`, `30bafcc`, `32f910b` und folgende, alles in 1.49.0, Abschnitt
+„1.49.0“ unten):
+- **Portfolio-Trader** überarbeitet. Gefundene Fehler: Der Not-Stopp war nach 24 Aktionen am Tag blockiert. Ein
+  einziger Coin mit Fehler hielt den ganzen Bot an. Die Karte meldete „fehlt Gas“, wenn eine Chain nicht prüfbar war.
+  Von Hand verkaufte Coins galten als freies Geld. Der Rückblick kaufte Coins mit kleinem Ziel, der Bot nicht.
+  Hyperliquid drosselt den ersten Rückblick bei vielen Coins (HTTP 429).
+- **APR geprüft** (nur lesen, gegen DefiLlama und die Verträge): Ergebnis in der README unter Pool-Finder,
+  „Nachgerechnet am 20.12.2026“. Kein Fehler in den Rechnungen gefunden.
+- **Compound-Fehler gefunden und behoben** (Commit `3c45f3a`, durch die Fork-Tests von Nest und Alandale): Rewards
+  kommen nach ihrem Tausch nur in einem Token an. War der halbe Betrag unter 0,1 % des Werts der Position
+  (`DUST_FRACTION` gegen `heldValue`, seit 1.9.3), tauschte der Bot nicht, zahlte nichts ein und meldete trotzdem
+  „Compound fertig … ist aufgestockt“. Bei gestakten Positionen kostete das Entstaken und Staken umsonst Gas (Aero mit
+  50 % APR und täglichem Compound: etwa jeder zweite Compound). Jetzt zählt die Position nur, wenn das Budget ohne
+  Tausch zum größten Teil passt (`fittingValue`); ohne Einzahlung sagt die Meldung das (`RebalanceState.deposited`).
+- **Funktionsprüfung (20.12.2026), alles grün:** `npm test` 470, `tsc`, `npm run e2e` 64 ✔, `e2e:uniswap` 18,
+  `e2e:pancake` 16, `e2e:sushi` 18, `e2e:uniswap-v4` 24, `e2e:walletconnect` 12, `e2e:solana` 76, `test:app` 182 ✔
+  („24580 in 1694 Multicall3-Anfragen, 661 einzeln“, nach dem Compound-Fix), `test:web` 14. Forks mit echten Verträgen:
+  Uniswap V4 Base (3 Permit2-Signaturen), Pharaoh, Blackhole, Thena, Supernova, KittenSwap (erst im zweiten Lauf:
+  `targetIsTooOld()` im Plugin, Live-Zustand von HyperEVM), PancakeSwap-Farm, Fables (alle 7 Teile; Test: Wal 1 Mio.
+  USDG, größere Tausche), Alandale und Nest (nach dem Fix), Hybra, Vaults Base (6 Vaults, IPOR mit Sperrfrist
+  abgelehnt wie gewollt; 20 min, mainnet.base.org langsam), „Anlegen“ auf Base, BNB Chain, Avalanche, Robinhood Chain
+  (12 min, RPC langsam; Aero dort ohne passenden Pool), Ethereum, X Layer, Ink und HyperEVM (alle sechs DEXe; Test:
+  KittenSwap mit verschobener Positionsnummer `nextIdSlot` wie in `integral-fork.ts`, sonst lehnt die Farm ab), dazu
+  der Rebalance auf X Layer (`FORK_REBALANCE=1`). Skripte und Logs der Prüfung lagen nur im Scratchpad.
+- Umgebung: `api.hyperliquid.xyz` auf Wunsch der Prüfung freigegeben (vom Nutzer bestätigt).
+
+**Danach:** dem Nutzer das Ergebnis berichten und fragen, ob 1.49.0 released werden soll (Ablauf unten). Neue
+Funktionen erst nach der Antwort darauf („bevor neue Features dazukommen“).
+
+### Übergabe (19.12.2026 abends, vierter Stand)
 
 **Letzter Auftrag** (mit Keystore, Session auf `claude/bold-dirac-3hmh3t`): „Weiter mit Übergabe und alle offenen
 Punkte abarbeiten / Die muss beim Design noch deutlich optimiert werden mehr mit Farben arbeiten etc / Alles der reihe
@@ -108,7 +141,7 @@ einfachen Anführungszeichen: `versionName '1.41.0'`), erneut `npm run build:web
 `apksigner verify --print-certs`, CLAUDE.md, Commit, Push des Branches, `git fetch origin main && git merge-base
 --is-ancestor origin/main HEAD`, `git push origin <branch>:main`, `release/version.json` auf main prüfen.
 
-### 1.49.0 (fertig auf dem Branch `claude/bold-dirac-3hmh3t`, Commits `59e3a77` und `b732ba9`, versionCode 77, NICHT released): Solana-Rewards, Meteora-Suche
+### 1.49.0 (fertig auf dem Branch `claude/bold-dirac-3hmh3t`, Commits `59e3a77` und `b732ba9`, dazu die Prüfung vom 20.12.2026 mit Portfolio-Trader und Compound-Fix, Übergabe oben; versionCode 77, NICHT released): Solana-Rewards, Meteora-Suche
 
 Die nächsten offenen Punkte unter Solana (README „Noch nicht dabei“, Meteora-Suche aus 1.48.0).
 - **Rewards in die Token des Paars** (`src/app/solana-positions.ts`): neuer Schritt `reward` im Job (withdraw →
