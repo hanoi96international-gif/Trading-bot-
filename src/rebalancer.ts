@@ -4686,7 +4686,8 @@ export class Rebalancer {
             : range.fees !== undefined;
       const rows = view.ranges
         .filter((range) => range.below === range.above && AUTO_RANGE_WIDTHS.includes(range.below) && known(range))
-        .map((range) => netRange(range.below, earningApr(range.aero, range.fees, way), sigma, costs));
+        .map((range) => netRange(range.below, earningApr(range.aero, range.fees, way), sigma, costs))
+        .sort((a, b) => a.percent - b.percent);
       const best = bestNetRange(rows);
       if (!best) {
         this.out.log('Range automatisch: die APR je Breite ist gerade nicht bekannt, ich nehme die Breite vom Start.');

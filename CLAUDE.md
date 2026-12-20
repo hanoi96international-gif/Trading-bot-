@@ -42,12 +42,9 @@ Also weiteren to do aufnehmen Ich habe gerade bei ink Probleme gehabt mit dem bo
 error / War bei eth einmal auch der Fall / Die App muss reibungslos funktionieren hier geht es um Geld / Und wie gesagt
 weiter an den bots arbeiten weitere revolutionäre Ideen“**, zuletzt **„Weiter, Release 1.54.0 bauen und dann die Bots“**.
 
-**Erledigt und released:** 1.54.0 (Abschnitt unten). **Als Nächstes:** Punkt G1 (Range-Optimierer), dann G2, G3.
-
-**Halb fertig (nicht committet beim Release, liegt als `git stash` „range optimizer wip“ auf dem Branch, sofort nach
-dem Release als Commit gesichert, siehe G1):** `src/range-economics.ts`, `src/app/pair-volatility.ts`,
-`test/range-economics.test.ts` (4 ✔), Netto-Zeile im Dialog „Range & APR“ (`netRangeText` in `ui.ts`). Noch nicht im
-App-Test.
+**Erledigt und released:** 1.54.0 (Abschnitt unten). **Danach auf dem Branch (Release 1.55.0 vorbereitet):** G1
+Range-Optimierer ganz (Commits `d9e8c53`, `38630d4` und folgende), G2 gemessen (lohnt sich nicht, siehe G2).
+**Als Nächstes:** Release 1.55.0 abschließen (Stand siehe G1), dann G3 Pool-Wechsler.
 
 **Vor jeder Arbeit** (wie im neunten Stand): mit vollem Klon (`git fetch --unshallow`) prüfen, ob ein anderer Branch
 Commits hat, die nicht hier sind: `for b in $(git branch -r | grep -v HEAD); do n=$(git rev-list --count HEAD..$b);
@@ -66,24 +63,37 @@ Werkzeuge von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry,
 ### Alle offenen Punkte (Stand 20.12.2026 nachts)
 
 **G. Bots, Auftrag des Nutzers („weitere revolutionäre Ideen“), der Reihe nach:**
-1. **Range-Optimierer** (begonnen). Messung (Skripte nur im Scratchpad `range-opt/`, Stundenkerzen von Hyperliquid
-   26.5.–20.12.2026; mehr gibt `candleSnapshot` für 1h nicht): Wer eine Range bei jedem Verlassen neu um den Preis legt,
-   verliert gegenüber Halten den festgeschriebenen Impermanent Loss (LVR), etwa σ² · `lvrPerVariance(w)` im Jahr
-   (Milionis et al.; ±1,5 %: 16,7 · σ²), dazu Tausch und Gas je Rebalance (≈ σ²/ln(1+w)² im Jahr). Nötige APR, nur um
-   gleichzuziehen (Simulation, ohne Aufzinsen): ETH ±0,5 % ≈ 1.640 %, ±1,5 % ≈ 610 %, ±3,5 % ≈ 270 %, ±10 % ≈ 110 %;
-   BTC ±1,5 % ≈ 410 %; SOL ±1,5 % ≈ 760 %; HYPE ±1,5 % ≈ 1.370 %. Formel und Simulation stimmen auf ±25 %
-   (`test/range-economics.test.ts`). Gebaut: `netRange`, `bestNetRange`, `annualVolatility`, `pairVolatility`
-   (`src/range-economics.ts`), `PairVolatility` (Kerzen von Hyperliquid, 7 Tage, je Coin 1 h gemerkt; Stablecoin-Paare
-   2 %), Netto-Zeile unter der Tabelle „Range & APR“ („Netto nach den Verlusten durch Rebalances …: ±0,5 % −380 %, …
-   Am meisten bringt ±3,5 %.“; Kosten: Gebühr des Pools + 0,02 %, Gas 0,35 $ bzw. 8 $ auf Ethereum). **Offen:**
-   App-Test für die Zeile (der Test hat einen Hyperliquid-Mock für Kerzen), dann die Range-Wahl „Automatisch (beste
-   netto)“ (`RangeSetting` `art: 'auto'`, der Rebalancer wählt beim Rebalance aus den Breiten der Tabelle, braucht die
-   Schwankung im Rebalancer: `RebalancerOptions.volatility`), Text und README, Release 1.55.0.
-2. **Delta-neutrale Position:** LP (z. B. WETH/USDC) plus gleich großer Short auf Hyperliquid (Perps-Code von
-   1.50.0/1.51.0, Carry-Bot als Vorlage), nachgezogen bei Abweichung; verdient Gebühren/AERO ohne Kursrisiko, zahlt oder
-   bekommt Funding. Vorher messen: Netto = APR − LVR − Funding − Kosten (LVR bleibt auch mit Absicherung!).
-3. **Pool-Wechsler:** zieht eine Position von selbst in einen klar besseren Pool desselben Paars (Hinweis „Besserer
-   Pool“ gibt es schon), wenn der Mehrertrag eines Monats die Kosten dreimal deckt.
+1. **Range-Optimierer** (gebaut, Release 1.55.0 offen). Messung (Skripte nur im Scratchpad `range-opt/`, Stundenkerzen
+   von Hyperliquid 26.5.–20.12.2026; mehr gibt `candleSnapshot` für 1h nicht): Wer eine Range bei jedem Verlassen neu um
+   den Preis legt, verliert gegenüber Halten den festgeschriebenen Impermanent Loss (LVR), etwa σ² · `lvrPerVariance(w)`
+   im Jahr (Milionis et al.; ±1,5 %: 16,7 · σ²; für kleine w ≈ σ²/(4w), also wie die APR etwa ∝ 1/Breite), dazu Tausch
+   und Gas je Rebalance (≈ σ²/ln(1+w)² im Jahr, ∝ 1/Breite²). Nötige APR, nur um gleichzuziehen (Simulation, ohne
+   Aufzinsen): ETH ±0,5 % ≈ 1.640 %, ±1,5 % ≈ 610 %, ±3,5 % ≈ 270 %, ±10 % ≈ 110 %; BTC ±1,5 % ≈ 410 %; SOL ±1,5 % ≈
+   760 %; HYPE ±1,5 % ≈ 1.370 %. Formel und Simulation stimmen auf ±25 %. Folge: Schlägt die APR den LVR, lohnt eng bis
+   zur Breite 2·Kosten/Vorsprung; sonst verliert jede Breite, eine breite am wenigsten. Gebaut: `src/range-economics.ts`
+   (`netRange`, `bestNetRange`, `earningApr`, `rebalanceCosts`, `annualVolatility`, `pairVolatility`),
+   `src/app/pair-volatility.ts` (`PairVolatility`, über `Engine.pairVolatility()` geteilt), Netto-Zeile unter „Range &
+   APR“ (`netRangeText`), Range-Wahl „Automatisch“ in den Dialogen „Range & APR“ und „Neue Position“ (`RangeSetting`
+   `{ art: 'auto' }` → `Config.autoRange`; Rechner-Bot `RANGE_BREITE_PROZENT=auto`): `Rebalancer.chooseAutoPercent` im
+   Schritt swap aus `AUTO_RANGE_WIDTHS` (0,5…20 %), `RebalanceState.autoPercent` (0 = keine Wahl), ohne Schwankung oder
+   APR die Breite vom Start. Geprüft: `npm test` 538, `tsc`, `npm run e2e` ganz grün mit neuem Szenario **O** (ruhig σ 5 %
+   → ±0,5 %, wild σ 300 % → ±1,5 %, ohne Schwankung → Start). **Offen für 1.55.0:** `npm run test:app` (neu: Dialog
+   „Automatisch“, Netto-Zeile nennt „jetzt wäre es ±x %“, Zeile markiert, Screenshot `3a-range-automatisch`; lief beim
+   Schreiben), `test:web`, Build, Release (versionCode 83).
+2. **Delta-neutrale Position: gemessen, nicht gebaut.** Simulation (Scratchpad `dn/sim.mjs`, `dn/*-funding.json`:
+   Stundenkerzen und Funding von Hyperliquid 26.5.–20.12.2026; LP ±w neu um den Preis bei jedem Verlassen, Short des
+   Basis-Tokens, nachgezogen ab 10 % Abweichung, Taker 0,045 % + 0,01 %, Marge 2× = 25 % mehr Kapital, ohne Aufzinsen):
+   Die Absicherung nimmt das Kursrisiko, nicht den LVR. Funding brachte dem Short nur +2…4 % im Jahr. Ergebnis je Jahr aufs
+   Kapital, abgesichert gegen ohne: ETH ±10 % APR 100 %: +8 % gegen +2 %; APR 300 %: +168 % gegen +200 %; ±1,5 % APR 600 %:
+   +23 % gegen +47 % (Nachziehen kostet 36 %/J); BTC ±20 % APR 100 %: +58 % gegen +27 %; HYPE (stieg) überall schlechter.
+   Nur bei breiten Ranges mit wenig APR etwas besser (weniger Schwankung), sonst kostet die Marge und das Nachziehen mehr
+   als es bringt. **Entscheidung:** nicht bauen; die Netto-Zeile und „Range automatisch“ decken den eigentlichen Hebel
+   (APR gegen LVR) ab. Dem Nutzer so berichten.
+3. **Pool-Wechsler (als Nächstes):** zieht eine Position von selbst in einen klar besseren Pool desselben Paars (Hinweis
+   „Besserer Pool“ gibt es schon: `betterPool` in `src/pools.ts`), wenn der Mehrertrag eines Monats die Kosten dreimal
+   deckt und der Vorsprung 24 h hält. Plan: Bot-Art in `bots.ts`/`bot-runner.ts` mit Testmodus/Vorher fragen/Automatisch,
+   Ablauf `engine.requestExit` (beide Token behalten) → warten → `Trader.planCreate`/`create` im neuen Pool mit den
+   Einstellungen des Slots → `engine.addPosition`; scheitert das Anlegen, bleiben die Token im Wallet (Meldung).
 
 **F. Am Gerät prüfen (nur der Nutzer), aus 1.54.0:** auf Ink einen Pool im Bot eröffnen (vorher „execution error“);
 eine enge Range (±0,5 %) beobachten: Protokoll „Gewünscht ±0,5 %, das Raster … ergibt …“ und „an den Rand des
