@@ -4,7 +4,7 @@
 import { Contract, Interface, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { isDefinite } from '../apr.ts';
-import { nextNonce } from '../chain.ts';
+import { nextNonce, revertMeaning } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -468,6 +468,7 @@ export class WalletHome {
     const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), {
       fallbacks: rpcFallbacksOf(this.hooks.settings, chainId),
       relayTransactions: publicRpcsOnly(this.hooks.settings, chainId),
+      ownTxBlock: () => this.hooks.engine()?.sendLock(chainId).readTag ?? 'latest',
     });
     this.providers.set(chainId, { url, provider });
     return provider;
@@ -493,5 +494,7 @@ export function formatAmount(value: bigint, decimals: number): string {
 
 export function shortError(error: unknown): string {
   const e = error as { shortMessage?: string; message?: string; info?: { error?: { message?: string } }; error?: { message?: string } };
-  return e?.info?.error?.message ?? e?.error?.message ?? e?.shortMessage ?? e?.message ?? String(error);
+  const text = e?.info?.error?.message ?? e?.error?.message ?? e?.shortMessage ?? e?.message ?? String(error);
+  const meaning = revertMeaning(error);
+  return meaning ? `${text} (${meaning})` : text;
 }

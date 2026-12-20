@@ -350,6 +350,7 @@ export class BrowserWallet {
     const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), {
       fallbacks: rpcFallbacksOf(this.hooks.settings, chainId),
       relayTransactions: publicRpcsOnly(this.hooks.settings, chainId),
+      ownTxBlock: () => this.hooks.engine()?.sendLock(chainId).readTag ?? 'latest',
     });
     this.providers.set(chainId, { url, provider });
     return provider;

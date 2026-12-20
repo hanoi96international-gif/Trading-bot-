@@ -5,7 +5,7 @@
 import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
-import { nativeBalanceChange } from '../chain.ts';
+import { isNoAnswer, nativeBalanceChange } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
@@ -1314,8 +1314,24 @@ export class Trader {
         this.wallet.requireEngine().address,
       );
     } catch (error) {
+      // an empty pool (no liquidity at the price): no swap goes through, the quoter only says "Unexpected error"
+      if (!isNoAnswer(error) && (await this.activeLiquidity(info).catch(() => undefined)) === 0n) {
+        throw new TradeError(
+          `Im Pool ${info.token0.symbol}/${info.token1.symbol} (${keyLabel(info.dex, info.key)}) von ${dexInfo(info.dex).name} liegt am aktuellen Kurs keine Liquidität: Ein Tausch dort geht nicht. Nimm eine andere Gebührenstufe oder einen anderen DEX mit Liquidität.`,
+        );
+      }
       throw new TradeError(`Der Quoter von ${dexInfo(info.dex).name} antwortet nicht: ${shortError(error)}`);
     }
+  }
+
+  /** The pool's liquidity in range at the current price (Uniswap V4: of the pool id). */
+  private async activeLiquidity(info: PoolInfo): Promise<bigint> {
+    if (info.v4Key) {
+      const v4 = await this.v4(info.chainId);
+      if (!v4) throw new Error('keine Antwort');
+      return (await v4.stateView.getLiquidity(info.pool)) as bigint;
+    }
+    return (await dexAdapter(info.dex).pool(info.pool, this.wallet.provider(info.chainId)).liquidity()) as bigint;
   }
 
   /**

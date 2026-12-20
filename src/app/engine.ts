@@ -1335,6 +1335,7 @@ export class Engine {
     conn.provider = new PostRpcProvider(url, this.opts.platform.post, conn.chainId, {
       fallbacks,
       relayTransactions: publicRpcsOnly(this.opts.settings, conn.id),
+      ownTxBlock: () => this.sendLock(conn.id).readTag,
       firstChecked: actual !== undefined,
       onSwitch: (message) => this.appLog('info', `${chain}: ${message}`),
     });

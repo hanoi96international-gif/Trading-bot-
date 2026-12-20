@@ -196,14 +196,21 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     ],
     swaps: [{ token: '0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463', symbol: 'UBTC', amount: '50' }],
   },
-  // Ink: Uniswap V3 with the wrapped SP500 xStock against USDG (December 2026)
+  // Ink: Uniswap V3 with the wrapped SP500 xStock against USDG (December 2026). Aero's WETH pools there hold USDC
+  // (CL100), USD₮0 (CL100) or USDC.e (CL50): FORK_STABLE=0x2D270e6886d130D724215A266106e6832161EAEd FORK_STABLE_SYMBOL=USDC
+  // for Aero and Uniswap V4 (ETH/USDC)
   '57073': {
     rpc: 'https://rpc-gel.inkonchain.com',
     wrapped: '0x4200000000000000000000000000000000000006',
     stable: '0xe343167631d89B6Ffc58B88d6b7fB0228795491D',
     stableSymbol: 'USDG',
     swapIn: '0.25',
-    targets: [{ dex: 'uniswap-v3', keys: [500], other: '0xe7e553cd128f0011777323a0b44a7b96ea1cb540' }],
+    targets: [
+      { dex: 'uniswap-v3', keys: [500], other: '0xe7e553cd128f0011777323a0b44a7b96ea1cb540' },
+      { dex: 'aero', keys: [100, 50] },
+      { dex: 'uniswap-v4', keys: [500, 3000, 100] },
+      { dex: 'uniswap-v3', keys: [500, 3000] },
+    ],
   },
 };
 
@@ -213,8 +220,49 @@ if (!chain) throw new Error(`FORK_CHAIN ${CHAIN_ID}: nur ${Object.keys(FORK_CHAI
 const FORK_URL = process.env.FORK_URL ?? chain.rpc;
 const ANVIL = process.env.ANVIL ?? 'anvil';
 const PORT = Number(process.env.E2E_PORT ?? 8601);
-const RPC = `http://127.0.0.1:${PORT}`;
+const ANVIL_RPC = `http://127.0.0.1:${PORT}`;
+// FORK_LAG=1: the app talks to a proxy that answers like a public RPC whose nodes lag a block now and then (Ink's
+// went back a block within 25 requests, December 2026): a third of the reads, simulations and estimates at the
+// newest block see the block before, one at a newer block gets "header not found", eth_blockNumber says one less
+const LAG = !!process.env.FORK_LAG;
+const RPC = LAG ? `http://127.0.0.1:${PORT + 1}` : ANVIL_RPC;
+let lagged = 0;
+if (LAG) {
+  const { createServer } = await import('node:http');
+  const forward = async (body: string) => (await fetch(ANVIL_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
+  const head = async () => Number(JSON.parse(await forward('{"jsonrpc":"2.0","id":0,"method":"eth_blockNumber","params":[]}')).result);
+  createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => (body += chunk));
+    request.on('end', async () => {
+      const send = (text: string) => response.writeHead(200, { 'content-type': 'application/json' }).end(text);
+      const payload = JSON.parse(body) as { id: number; method: string; params: unknown[] };
+      const lagging = Math.random() < 1 / 3;
+      const reads = ['eth_call', 'eth_estimateGas', 'eth_getBalance', 'eth_getTransactionCount'];
+      if (!lagging || (!reads.includes(payload.method) && payload.method !== 'eth_blockNumber')) return send(await forward(body));
+      const behind = (await head()) - 1;
+      if (payload.method === 'eth_blockNumber') return send(JSON.stringify({ jsonrpc: '2.0', id: payload.id, result: `0x${behind.toString(16)}` }));
+      const index = 1; // the block tag of all four reads
+      const tag = payload.params[index];
+      if (typeof tag === 'string' && tag.startsWith('0x') && Number(tag) > behind) {
+        return send(JSON.stringify({ jsonrpc: '2.0', id: payload.id, error: { code: -32000, message: 'header not found' } }));
+      }
+      if (tag !== undefined && tag !== 'latest' && tag !== 'pending') return send(await forward(body));
+      // the pending nonce stays (a node behind still counts the mempool of the sequencer)
+      if (tag === 'pending') return send(await forward(body));
+      const params = [...payload.params];
+      params[index] = `0x${behind.toString(16)}`;
+      lagged++;
+      send(await forward(JSON.stringify({ ...payload, params })));
+    });
+  }).listen(PORT + 1, '127.0.0.1');
+}
 const WRAPPED = chain.wrapped;
+// FORK_STABLE (with FORK_STABLE_SYMBOL) takes another stablecoin of the chain for the deal and the pools
+if (process.env.FORK_STABLE) {
+  chain.stable = getAddress(process.env.FORK_STABLE);
+  chain.stableSymbol = process.env.FORK_STABLE_SYMBOL ?? 'STABLE';
+}
 const STABLE = chain.stable;
 const NAME = chainLabel(CHAIN_ID);
 
@@ -223,7 +271,7 @@ const NAME = chainLabel(CHAIN_ID);
 const throttle = ['--retries', '20', '--fork-retry-backoff', '2000'];
 const anvil = spawn(ANVIL, ['--fork-url', FORK_URL, '--port', String(PORT), '--silent', ...throttle], { stdio: 'ignore' });
 process.on('exit', () => anvil.kill());
-const provider = new JsonRpcProvider(RPC, Number(CHAIN_ID), { staticNetwork: true });
+const provider = new JsonRpcProvider(ANVIL_RPC, Number(CHAIN_ID), { staticNetwork: true });
 for (let i = 0; ; i++) {
   try {
     await provider.getBlockNumber();
@@ -300,6 +348,10 @@ if (process.env.FORK_DEAL) {
   results.push(`${NAME}: Tausch ${chain.swapIn} Gas-Coin → ${formatUnits(received, stableDecimals)} ${chain.stableSymbol} (${plan.wayLabel})`);
 }
 
+// the gas coin and the deal came without a block (anvil_set…): a node "a block behind" would not show them yet,
+// unlike the real chain, where the wallet got them long before
+if (LAG) await provider.send('anvil_mine', ['0x3']);
+
 // ------------------------------------------------------------------ swaps from the stablecoin (the best way)
 for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
   const plan = await trader.prepareSwap({ chainId: CHAIN_ID, tokenIn: STABLE, tokenOut: swap.token, amount: swap.amount, slippagePercent: 0.5 });
@@ -358,7 +410,9 @@ for (const { dex, keys, other, nextIdSlot, amount: put = '300' } of targets) {
   const stableBefore = (await erc20(STABLE).balanceOf(me)) as bigint;
   const result = await trader.create(plan, log);
   const used = stableBefore - ((await erc20(STABLE).balanceOf(me)) as bigint);
-  assert.ok(used > (stableUnits(put) * 997n) / 1000n && used <= stableUnits(put), `${dex}: ${chain.stableSymbol} eingesetzt ${used}`);
+  // Uniswap V4 fits the liquidity within a small price band (liquidityWithinBand): up to 1 % stays
+  const share = dex === 'uniswap-v4' ? 990n : 997n;
+  assert.ok(used > (stableUnits(put) * share) / 1000n && used <= stableUnits(put), `${dex}: ${chain.stableSymbol} eingesetzt ${used}`);
   const npm = new Contract(
     info.dex === 'aero' ? DEFAULT_CONTRACTS.positionManager : dexContracts(info.dex, CHAIN_ID)!.positionManager,
     ['function ownerOf(uint256) view returns (address)', 'function tokenFarmedIn(uint256) view returns (address)'],
@@ -530,6 +584,7 @@ if (process.env.FORK_REBALANCE) {
   );
 }
 
+if (LAG) results.push(`${lagged} Antworten vom Stand des Blocks davor (Node hinterher), trotzdem durchgelaufen`);
 console.log(`\nFork-Prüfung bestanden:\n${results.map((line) => `✔ ${line}`).join('\n')}`);
 if (refused.length) console.log(`Abgelehnt (zu dünn):\n${refused.map((line) => `• ${line}`).join('\n')}`);
 process.exit(0);

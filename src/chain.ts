@@ -575,6 +575,61 @@ export function mintedTokenId(receipt: TransactionReceipt, positionManager: stri
   return undefined;
 }
 
+/** Custom errors of tokens, routers, Permit2 and position managers the app meets, by selector: what they mean. */
+const SLIPPAGE_TEXT = 'Der Kurs hat sich zwischen Angebot und Ausführung weiter bewegt, als die Slippage erlaubt.';
+const SHORT_TEXT =
+  'Laut der Node fehlt die Freigabe oder das Guthaben für diesen Schritt (oft kennt eine Node deine Transaktion von eben noch nicht: gleich noch einmal versuchen).';
+const KNOWN_ERRORS: Record<string, string> = {
+  '0xfb8f41b2': SHORT_TEXT, // ERC20InsufficientAllowance
+  '0xf96fb071': SHORT_TEXT, // Permit2 InsufficientAllowance
+  '0xe450d38c': 'Zu wenig Guthaben für diesen Schritt.', // ERC20InsufficientBalance
+  '0xf4d678b8': 'Zu wenig Guthaben für diesen Schritt.', // InsufficientBalance
+  '0xd81b2f2e': 'Die Freigabe über Permit2 ist abgelaufen.', // AllowanceExpired
+  '0x756688fe': 'Die Signatur für Permit2 passt nicht mehr (schon benutzt).', // InvalidNonce
+  '0xcd21db4f': 'Die Signatur für Permit2 ist abgelaufen.', // SignatureExpired
+  '0x815e1d64': 'Die Signatur für Permit2 wurde nicht angenommen.', // InvalidSigner
+  '0x39d35496': SLIPPAGE_TEXT, // V3TooLittleReceived
+  '0x739dbe52': SLIPPAGE_TEXT, // V3TooMuchRequested
+  '0x8b063d73': SLIPPAGE_TEXT, // V4TooLittleReceived
+  '0x12bacdd3': SLIPPAGE_TEXT, // V4TooMuchRequested
+  '0x31e30ad0': SLIPPAGE_TEXT, // MaximumAmountExceeded (V4 position manager)
+  '0x12816f22': SLIPPAGE_TEXT, // MinimumAmountInsufficient
+  '0xc9f52c71': SLIPPAGE_TEXT, // TooLittleReceived
+  '0x5bf6f916': 'Die Frist der Transaktion ist abgelaufen.', // TransactionDeadlinePassed
+  '0xbfb22adf': 'Die Frist der Transaktion ist abgelaufen.', // DeadlinePassed
+  '0x486aa307': 'Den Pool gibt es nicht (nicht angelegt).', // PoolNotInitialized
+  '0x2c4029e9': 'Ein Schritt im Router ist gescheitert.', // ExecutionFailed (UniversalRouter)
+  '0x90bfb865': 'Der Hook des Pools oder ein Token hat abgelehnt.', // WrappedError (Uniswap V4)
+};
+/** Revert texts (require messages) of the same kinds. */
+const KNOWN_REASONS: [RegExp, string][] = [
+  [/^(?:STF|TF|ST)$|insufficient allowance|transfer amount exceeds allowance|allowance/i, SHORT_TEXT],
+  [/exceeds balance|insufficient balance/i, 'Zu wenig Guthaben für diesen Schritt.'],
+  [/price slippage check|too little received|too much requested|slippage/i, SLIPPAGE_TEXT],
+  [/transaction too old|deadline|expired/i, 'Die Frist der Transaktion ist abgelaufen.'],
+];
+
+/** What a revert means, in words, if the app knows its error or message; else undefined. */
+export function revertMeaning(error: unknown): string | undefined {
+  const e = error as { data?: unknown; reason?: unknown; info?: { error?: { data?: unknown; message?: unknown } }; error?: { data?: unknown; message?: unknown } } | null;
+  if (!e || typeof e !== 'object') return undefined;
+  for (const data of [e.data, e.info?.error?.data, e.error?.data]) {
+    if (typeof data === 'string' && data.length >= 10) {
+      const known = KNOWN_ERRORS[data.slice(0, 10).toLowerCase()];
+      if (known) return known;
+    }
+  }
+  // the revert string: decoded by ethers (reason), or in the node's message after "execution reverted:"
+  const reasons = [e.reason, e.info?.error?.message, e.error?.message].flatMap((text) => {
+    if (typeof text !== 'string') return [];
+    if (text === e.reason) return [text.trim()];
+    const match = /^execution reverted:\s*(.+)$/i.exec(text.trim());
+    return match ? [match[1]!.trim()] : [];
+  });
+  for (const reason of reasons) for (const [pattern, meaning] of KNOWN_REASONS) if (pattern.test(reason)) return meaning;
+  return undefined;
+}
+
 export function describeError(error: unknown): string {
   if (error instanceof Error) {
     const e = error as Error & {
@@ -589,6 +644,8 @@ export function describeError(error: unknown): string {
     // error" says nothing without them, e.g. "exceeds block gas limit" of a sent transaction)
     const inner = e.info?.error?.message ?? (typeof e.error?.message === 'string' ? e.error.message : undefined);
     if (inner && !parts.some((part) => part.includes(inner))) parts.push(inner);
+    const meaning = revertMeaning(error);
+    if (meaning) parts.push(meaning);
     return parts.join(' – ');
   }
   return String(error);

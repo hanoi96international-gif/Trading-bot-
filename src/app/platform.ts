@@ -67,7 +67,40 @@ export interface RpcOptions {
    * that keeps transactions out of the public mempool).
    */
   relayTransactions?: boolean;
+  /**
+   * Block of the wallet's last mined transaction while it is recent (SendLock.readTag), else 'latest'. A simulation
+   * or gas estimate for the wallet that fails at the newest block is then checked at that block: public RPCs answer
+   * from several nodes, and one a block behind does not know the approval or swap just mined yet (Ink's RPC went
+   * back a block within 25 requests). Works there: the node lagged, the call is asked again until a node knows the
+   * block. Fails there too: a real revert.
+   */
+  ownTxBlock?: () => number | 'latest';
 }
+
+/** Where the block tag stands in the parameters of the reads the app makes at a fixed block. */
+const BLOCK_PARAM: Record<string, number> = {
+  eth_call: 1,
+  eth_estimateGas: 1,
+  eth_getBalance: 1,
+  eth_getTransactionCount: 1,
+  eth_getCode: 1,
+  eth_getStorageAt: 2,
+};
+
+/** The node's answer says it does not have the block (yet): a node behind the others. */
+function lacksBlock(error: unknown): boolean {
+  const e = error as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } } | null;
+  const message = e?.info?.error?.message ?? e?.error?.message;
+  return typeof message === 'string' && /header not found|block not found|unknown block|block .{0,40}not (?:found|available)|invalid block (?:height|number)/i.test(message);
+}
+
+/** A simulation that failed on a node behind the wallet's last transaction is asked again at most this often. */
+const LAG_RETRIES = 6;
+/**
+ * Pause before the first new try, growing by as much each time (1 + 2 + … + 6 s = 21 s at most: blocks of most chains
+ * of the app take 0.2 to 2 s, Ethereum's 12 s).
+ */
+const LAG_PAUSE_MS = 1000;
 
 /** At most this many calls in one Multicall3 call (the gas of an eth_call is limited by the RPC). */
 const MAX_BATCH = 50;
@@ -142,7 +175,79 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     }
     const call = method === 'eth_call' ? this.batchable(params) : undefined;
     if (call) return this.enqueue(call);
+    if (this.atOwnTxBlock(method, params)) return this.untilNodeKnows(method, params as unknown[]);
+    if ((method === 'eth_call' || method === 'eth_estimateGas') && this.forWallet(params)) return this.afterOwnTx(method, params as unknown[]);
     return this.sendNow(method, params);
+  }
+
+  /**
+   * A read at the block of the wallet's last transaction or a newer one (balances and owners after an own
+   * transaction are read there, SendLock.readTag): a node behind it does not have that block yet.
+   */
+  private atOwnTxBlock(method: string, params: unknown[] | Record<string, unknown>): boolean {
+    const index = BLOCK_PARAM[method];
+    if (index === undefined || !this.options.ownTxBlock || !Array.isArray(params)) return false;
+    const tag = params[index];
+    if (typeof tag !== 'string' || !/^0x[0-9a-f]+$/i.test(tag)) return false;
+    const pinned = this.options.ownTxBlock();
+    return pinned !== 'latest' && Number(tag) >= pinned;
+  }
+
+  /** Asks again while a node answers that it does not have the block yet (at most LAG_RETRIES times). */
+  private async untilNodeKnows(method: string, params: unknown[]): Promise<any> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.sendNow(method, params);
+      } catch (error) {
+        if (attempt >= LAG_RETRIES || !lacksBlock(error)) throw error;
+      }
+      await sleep(LAG_PAUSE_MS * (attempt + 1));
+    }
+  }
+
+  /**
+   * A simulation or estimate on behalf of an account (a sender) at the newest block, without a state override: what
+   * the wallet's own transactions just changed (an allowance, a balance) decides whether it goes through.
+   */
+  private forWallet(params: unknown[] | Record<string, unknown>): boolean {
+    if (!this.options.ownTxBlock || !Array.isArray(params) || params.length > 2) return false;
+    const [tx, block] = params as [unknown, unknown];
+    if (block !== undefined && block !== 'latest') return false;
+    return !!tx && typeof tx === 'object' && typeof (tx as { from?: unknown }).from === 'string';
+  }
+
+  /**
+   * Sends the simulation; if it fails shortly after a transaction of the wallet, the same call at the block of that
+   * transaction tells a node that lags behind (works there) from a real revert (fails there too, or the node does
+   * not have that block yet: asked again). A lagging node's answer is never used: the call is asked at the newest
+   * block again until a node knows the wallet's transaction, at most LAG_RETRIES times.
+   */
+  private async afterOwnTx(method: string, params: unknown[]): Promise<any> {
+    let first: unknown;
+    try {
+      return await this.sendNow(method, params);
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      first = error;
+    }
+    for (let attempt = 0; attempt < LAG_RETRIES; attempt++) {
+      const pinned = this.options.ownTxBlock!();
+      if (pinned === 'latest') throw first;
+      try {
+        await this.sendNow(method, [params[0], `0x${pinned.toString(16)}`]);
+      } catch (atTx) {
+        // reverts at the block of the wallet's transaction too: the call itself fails, not the node
+        if (!isNoAnswer(atTx)) throw first;
+      }
+      await sleep(LAG_PAUSE_MS * (attempt + 1));
+      try {
+        return await this.sendNow(method, params);
+      } catch (again) {
+        if (isNoAnswer(again)) throw again;
+        first = again;
+      }
+    }
+    throw first;
   }
 
   /** Reads the provider sends now (not batched). */
