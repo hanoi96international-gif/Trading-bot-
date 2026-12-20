@@ -124,6 +124,8 @@ export const METEORA_SEARCH_KEY = 'solanaMeteoraSearch';
 export const METEORA_SEARCH_PER_RUN = 150;
 /** At most this many of the wallet's transactions wait to be read (the oldest beyond fall out). */
 const METEORA_SEARCH_MAX_PENDING = 3000;
+/** Signatures of the wallet per request (the most the node gives). */
+const METEORA_SIGNATURE_PAGE = 1000;
 const METEORA_SEARCH_GAP_MS = 100;
 /** Errors after which the search stops for now and goes on next time (a limit of the node, no answer). */
 const SEARCH_LATER = /HTTP (?:0|429|5\d\d)|rate limit|too many|personal token|request blocked|access forbidden|timeout|zeit|abgebrochen|erreichbar|unlesbar|ohne Ergebnis|fetch|network|netz/i;
@@ -131,6 +133,10 @@ const SEARCH_LATER = /HTTP (?:0|429|5\d\d)|rate limit|too many|personal token|re
 interface MeteoraSearchState {
   address: string;
   newest?: string;
+  /** Older transactions still to be listed (a wallet with more than a page): the next page starts before this one. */
+  older?: string;
+  /** ... and ends at this one (a gap of more than a page between two searches); undefined: back to the first. */
+  olderUntil?: string;
   pending: string[];
   /** Positions found that are not in the app yet: looked at again each time (until they are in, closed or gone). */
   found?: string[];
@@ -1065,18 +1071,39 @@ export class SolanaPositions {
       const saved = JSON.parse(this.hooks.storage.get(METEORA_SEARCH_KEY) ?? 'null') as MeteoraSearchState | null;
       if (saved && saved.address === owner && Array.isArray(saved.pending)) {
         const strings = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : []);
-        state = { address: owner, newest: typeof saved.newest === 'string' ? saved.newest : undefined, pending: strings(saved.pending), found: strings(saved.found) };
+        const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+        state = { address: owner, newest: text(saved.newest), older: text(saved.older), olderUntil: text(saved.olderUntil), pending: strings(saved.pending), found: strings(saved.found) };
       }
     } catch {
       // unreadable: from the start
     }
     const keep = () => this.hooks.storage.set(METEORA_SEARCH_KEY, JSON.stringify(state));
-    const fresh = await rpc.signatures(owner, { until: state.newest, limit: 1000 });
+    const landed = (page: { signature: string; failed?: boolean }[]) => page.filter((entry) => !entry.failed).map((entry) => entry.signature);
+    const fresh = await rpc.signatures(owner, { until: state.newest, limit: METEORA_SIGNATURE_PAGE });
     if (fresh.length) {
+      // a full page: there is more behind it (the wallet's older history at the first search, or a gap of more than a
+      // page since the last one); it follows page by page once the newer ones are read (before 1.53.0 only the newest
+      // 1.000 transactions were ever read)
+      if (fresh.length >= METEORA_SIGNATURE_PAGE && state.older === undefined) {
+        state.older = fresh[fresh.length - 1]!.signature;
+        state.olderUntil = state.newest;
+      }
       state.newest = fresh[0]!.signature;
       const pending = new Set(state.pending);
-      state.pending = [...fresh.map((entry) => entry.signature).filter((signature) => !pending.has(signature)), ...state.pending].slice(0, METEORA_SEARCH_MAX_PENDING);
+      state.pending = [...landed(fresh).filter((signature) => !pending.has(signature)), ...state.pending].slice(0, METEORA_SEARCH_MAX_PENDING);
       keep();
+    }
+    if (state.older !== undefined && state.pending.length < METEORA_SEARCH_PER_RUN) {
+      try {
+        const page = await rpc.signatures(owner, { before: state.older, until: state.olderUntil, limit: METEORA_SIGNATURE_PAGE });
+        if (page.length >= METEORA_SIGNATURE_PAGE) state.older = page[page.length - 1]!.signature;
+        else state.older = state.olderUntil = undefined;
+        const pending = new Set(state.pending);
+        state.pending = [...state.pending, ...landed(page).filter((signature) => !pending.has(signature))].slice(0, METEORA_SEARCH_MAX_PENDING);
+        keep();
+      } catch {
+        // a limit of the node or no answer: the older page waits for the next search
+      }
     }
     const skip = new Set([owner, METEORA_DLMM_PROGRAM, SYSTEM_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM, ...known]);
     const candidates = new Set<string>((state.found ?? []).filter((address) => !known.has(address)));

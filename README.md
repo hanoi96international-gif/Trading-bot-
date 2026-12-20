@@ -58,7 +58,7 @@ gelesen …“, und der Bot schaut nach 15 Sekunden wieder.
 die Handelsgebühren ein und zahlt sie in dieselbe Position ein. Bei einer gestakten entstaked er sie,
 tauscht die AERO-Rewards in die Pool-Tokens, zahlt sie ein und staked sie wieder. Von selbst compoundet er
 nur, wenn die Erträge mindestens doppelt so viel wert sind wie das Gas dafür.
-Ab 1.52.0 tauscht er Rewards, die nur in einem der beiden Token ankommen, immer passend und zahlt sie ein. Bisher
+Ab 1.53.0 tauscht er Rewards, die nur in einem der beiden Token ankommen, immer passend und zahlt sie ein. Bisher
 blieben sie im Wallet, solange der Tausch unter 0,1 % des Werts der ganzen Position lag. Bei einer gestakten
 Position kostete das Entstaken und Staken trotzdem Gas. Geht doch einmal nichts hinein (z. B. weil der Preis die
 Range verlassen hat), sagt die Meldung das jetzt, statt „aufgestockt“.
@@ -1570,7 +1570,7 @@ Gebühren und Rewards.
   kostet es einmalig etwa 0,027 SOL (bleibt im Pool, kommt nicht zurück; bei Orca weniger). Der Bot liest die Miete
   an der Chain und rechnet sie beim Tausch und Einzahlen mit ein.
 - **Vorhandene Positionen:** Beim ersten Start mit einer Solana-Wallet sucht die App in ihr die Positionen von Orca
-  und Raydium (deren NFTs) und ab 1.52.0 die von Meteora (siehe unten) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
+  und Raydium (deren NFTs) und ab 1.53.0 die von Meteora (siehe unten) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
   entfernte bleiben draußen). Später: **„Positionen der Solana-Wallet suchen“**, oder die Adresse der Position bzw.
   ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der Position) und **„Hinzufügen“**. In der Web-App
   liefert der Solana-Knoten die Token-Konten nicht; dort fragt die App ab 1.25.0 Jupiter nach den Token der Wallet.
@@ -1580,7 +1580,7 @@ Gebühren und Rewards.
   eingestellt) und zahlt wieder ein. Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
   verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Alle 12, 24 oder 72 Stunden (oder
   nie) zahlt er die Erträge wieder ein (Compound, ab 1 $). Rewards in anderen Token als denen des Paars (z. B. ORCA,
-  RAY oder ein Token des Projekts) tauscht er ab 1.52.0 bei Rebalance und Compound in den Token des Paars, von dem
+  RAY oder ein Token des Projekts) tauscht er ab 1.53.0 bei Rebalance und Compound in den Token des Paars, von dem
   gerade weniger da ist (über Jupiter, Raydium oder Relay wie beim Tauschen), und zahlt sie mit ein. Ein Reward unter
   1 $, ohne Preis bei Jupiter oder ohne Weg zum Tauschen bleibt im Wallet; der Verlauf der Position nennt den Grund.
   „Abholen“ und „Auflösen“ lassen die Rewards wie bisher im Wallet.
@@ -1629,11 +1629,13 @@ deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
 - **Rebalance:** Der Bot zieht alles ab, holt Gebühren und Rewards, schließt das Konto der Position (die Miete kommt
   zurück), tauscht ins Verhältnis und öffnet ein neues Konto um den Preis. Die Position bekommt dabei eine neue
   Adresse; die App führt sie unter der neuen weiter. Compound, Abholen, Erhöhen, Verringern und Auflösen wie oben.
-- **Vorhandene Positionen (ab 1.52.0 auch über die Suche):** Meteora-Positionen sind kein NFT, und der Solana-Knoten
-  der App nennt die Konten eines Programms nicht. Die Suche der Wallet liest deshalb ihre Transaktionen (die letzten
-  1.000) einzeln und nimmt die Positionskonten von Meteora, die der Wallet gehören. Der Knoten gibt eine Transaktion
-  je Anfrage: Beim ersten Mal liest die App 150 je Suche (etwa eine halbe Minute) und macht beim nächsten Start
-  weiter; danach liest sie nur noch die neuen. Oder hinzufügen über die **Adresse der Position** (auf app.meteora.ag
+- **Vorhandene Positionen (ab 1.53.0 auch über die Suche):** Meteora-Positionen sind kein NFT, und der Solana-Knoten
+  der App nennt die Konten eines Programms nicht. Die Suche der Wallet liest deshalb ihre Transaktionen einzeln und
+  nimmt die Positionskonten von Meteora, die der Wallet gehören. Der Knoten gibt eine Transaktion je Anfrage: Beim
+  ersten Mal liest die App 150 je Suche (etwa eine halbe Minute) und macht beim nächsten Start weiter; danach liest
+  sie zuerst die neuen. Ab 1.53.0 blättert sie bei Wallets mit mehr als 1.000 Transaktionen Seite für Seite bis zur
+  ersten zurück (vorher nur die neuesten 1.000), und kamen zwischen zwei Suchen mehr als 1.000 neue dazu, liest sie
+  auch die Lücke. Oder hinzufügen über die **Adresse der Position** (auf app.meteora.ag
   bei der Position) im Reiter DEXe → Meteora oder unter „Solana-Positionen“.
 - **Geprüft vor dem Signieren:** wie oben, zusätzlich darf jede Transaktion das Programm von Meteora aufrufen. Das
   Abziehen kennt bei Meteora keine Mindestbeträge an der Chain; die App simuliert es vorher und zeigt, was
@@ -1754,10 +1756,10 @@ Verlauf der Wallet siehst du, ob sie durchging.
 
 | Bot | Was er tut |
 |---|---|
-| **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins. Ab 1.30.1 zeigt die Karte Vault, Protokoll, TVL, Eingezahlt, Wert jetzt, APR und Zinsen bisher (auch über Wechsel hinweg); er zählt und bewegt nur seine eigenen Anteile am Vault und lässt das freie Geld eines Portfolio-Traders in Ruhe |
-| **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat |
-| **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber (nachgerechnet: im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs). **Ab 1.52.0:** die Karte nennt die nächste Abbuchung auf die Minute (Wochentag, Datum, Uhrzeit, Betrag in Dollar, Zeit bis dahin) und die drei Termine danach; im Formular „Erster Kauf“ bzw. „Nächster Kauf“ sofort, wie geplant oder zu einem Termin (Datum und Uhrzeit), danach im gewählten Abstand zur selben Uhrzeit. „Erinnerung vor dem Kauf“ (keine, 1, 3, 12 Stunden, 1 oder 3 Tage; neu und für ältere Sparpläne 12 Stunden bei täglichen Käufen) meldet den Kauf vorher mit dem freien Guthaben. Reicht das Guthaben nicht, meldet er das bis zu einen Tag vorher (auch ohne Erinnerung, höchstens alle 12 Stunden), die Karte zeigt „Guthaben reicht nicht“ und wie viel fehlt, die Übersicht einen Hinweis; sonst „Frei im Wallet: …, reicht für n Käufe (der letzte: …)“. Eine Änderung von Betrag, Modus oder Abstand lässt den geplanten Termin stehen (vorher begann der Plan neu und kaufte sofort) |
-| **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen |
+| **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins. Ab 1.30.1 zeigt die Karte Vault, Protokoll, TVL, Eingezahlt, Wert jetzt, APR und Zinsen bisher (auch über Wechsel hinweg); er zählt und bewegt nur seine eigenen Anteile am Vault und lässt das freie Geld eines Portfolio-Traders in Ruhe. **Ab 1.53.0:** Ein Wechsel bewegt das schon Geparkte ganz, auch wenn es über „Höchstens je Aktion“ liegt (vorher wechselte er dann nie); freies Geld im Wallet kommt dabei nur im Rahmen der Limits mit. Eine Einzahlung in den bisherigen Vault startet die Wartezeit für einen besseren nicht mehr neu (vorher wechselte er nie, solange regelmäßig neues Geld kam) |
+| **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat. Scheitert ein Tausch mehrmals, bleibt der Reward im Wallet (ab 1.53.0; vorher scheiterte der Bot daran, bis er sich abschaltete) |
+| **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber (nachgerechnet: im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs); reicht das Guthaben bei einem Rücksetzer nur für den normalen Betrag, kauft er ab 1.53.0 den normalen (vorher ließ er den Kauf ganz aus). **Ab 1.52.0:** die Karte nennt die nächste Abbuchung auf die Minute (Wochentag, Datum, Uhrzeit, Betrag in Dollar, Zeit bis dahin) und die drei Termine danach; im Formular „Erster Kauf“ bzw. „Nächster Kauf“ sofort, wie geplant oder zu einem Termin (Datum und Uhrzeit), danach im gewählten Abstand zur selben Uhrzeit. „Erinnerung vor dem Kauf“ (keine, 1, 3, 12 Stunden, 1 oder 3 Tage; neu und für ältere Sparpläne 12 Stunden bei täglichen Käufen) meldet den Kauf vorher mit dem freien Guthaben. Reicht das Guthaben nicht, meldet er das bis zu einen Tag vorher (auch ohne Erinnerung, höchstens alle 12 Stunden), die Karte zeigt „Guthaben reicht nicht“ und wie viel fehlt, die Übersicht einen Hinweis; sonst „Frei im Wallet: …, reicht für n Käufe (der letzte: …)“. Eine Änderung von Betrag, Modus oder Abstand lässt den geplanten Termin stehen (vorher begann der Plan neu und kaufte sofort) |
+| **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen (Stop-Loss und Trailing-Stop ab 1.53.0 ohne auf das Limit des Tages zu warten) |
 | **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
@@ -1858,7 +1860,7 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
 - **Schutz:** Limits wie bei allen Bots, Not-Stopp (Standard: 35 % unter dem Höchststand verkauft er alles und nimmt
   kein echtes Geld mehr, bis du es erlaubst), was er gekauft hat, fassen andere Bots nicht an. Im Testmodus kauft er
   nur auf dem Papier.
-- **Überarbeitet in 1.52.0:**
+- **Überarbeitet in 1.53.0:**
   - Der Not-Stopp verkauft auch dann, wenn die 24 Aktionen des Tages schon verbraucht sind (seit 1.51.0 für alles,
     was schützt).
   - Kann er einen Coin gerade nicht kaufen oder verkaufen (kein Weg zum Tauschen, eine Chain antwortet nicht, Gas zu
@@ -1907,6 +1909,9 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
     zu halten. **„Alle Positionen schließen“** auf seiner Karte schließt alles sofort (nur reduzierend, mit
     Fingerabdruck/PIN); danach nimmt er kein echtes Geld mehr, bis du es wieder erlaubst. Löschst du den Bot mit offenen
     Positionen, bleiben sie auf Hyperliquid offen (mit ihren Stops); der Dialog sagt das.
+  - **Ab 1.53.0:** Muss ein Stop wandern (näher an den Kurs oder vor die Liquidation), setzt der Bot erst den neuen und
+    löscht den alten erst, wenn der neue an der Börse steht. Vorher löschte er zuerst: Scheiterte das Setzen (Netz,
+    Ablehnung), stand die Hebel-Position bis zum nächsten Blick ohne Stop da.
   - **Gemessen** (19.12.2026, Tageskerzen und stündliches Funding von Hyperliquid, Kosten 0,1 % je Order; vor Mai 2023
     kennt Hyperliquid kein Funding, dort mit seinem Grundsatz von 0,01 % je 8 Stunden gerechnet), 9 Coins, ab Juni 2021,
     Gesamtergebnis (größter Rückgang):
@@ -1966,7 +1971,12 @@ bleibt er auf dem Papier, und das ist gewollt. Geprüft im App-Test mit echten T
 So schützen sich die Bots:
 
 - **Limits je Bot:** höchstens je Aktion und je Tag in Dollar, dazu höchstens 24 Aktionen am Tag. Ist das Limit
-  erreicht, meldet sich der Bot einmal und macht am nächsten Tag weiter.
+  erreicht, meldet sich der Bot einmal und macht am nächsten Tag weiter. Was schützt oder nur Geld hereinholt
+  (Positionen schließen, Positions-Schutz, Not-Stopp, Abholen) hält kein Limit auf (seit 1.51.0), ab 1.53.0 auch
+  Stop-Loss und Trailing-Stop nicht: Sie verkaufen in Schritten von „Höchstens je Aktion“, aber ohne auf das Limit
+  des Tages zu warten (vorher konnte ein großer Stop bei fallendem Kurs bis zum nächsten Tag stehen bleiben). Bis
+  1.52.0 konnte eine Order, die größer war als das Limit des Tages, nach dem ersten Teil mit „Beendet: kein … mehr im
+  Wallet“ enden (der Rest von 0,1 % unter dem Limit galt als leeres Wallet); jetzt wartet sie auf den nächsten Tag.
 - **Tauschen** über denselben Weg wie im Reiter Swap (direkte Pools aller DEXe, KyberSwap, Velora; der beste nach
   Gas). Verlöre ein Tausch deutlich mehr Wert, als die Slippage erlaubt, tauscht der Bot nicht. Kostet das Gas mehr
   als 5 % des Betrags (beim Gas-Wächter 15 %), lässt der Sparplan den Kauf aus.
@@ -1974,7 +1984,16 @@ So schützen sich die Bots:
   Wallet halten, fassen sie nicht an, und vom Gas-Coin bleibt genug für etwa 20 weitere Tausche.
 - **Gasgrenze der Chain** (Optionen → Netzwerke): darüber warten die Bots, außer Stop-Loss, Trailing-Stop und
   Gas-Wächter, die nicht warten dürfen.
-- **Nach 5 Fehlern in Folge** schaltet sich ein Bot aus und meldet sich.
+- **Nach 5 Fehlern in Folge** schaltet sich ein Bot aus und meldet sich. **Ab 1.53.0 nicht ohne Netz:** Antwortet
+  die Chain des Bots nicht (Flugmodus, Funkloch) oder drosselt bzw. stört ein Dienst (Hyperliquid, Merkl: keine
+  Verbindung, HTTP 429 oder 5xx), zählt das nicht als Fehler. Der Bot versucht es nach 2, 5 und dann alle 10 Minuten
+  wieder, die Karte zeigt „Keine Verbindung (seit …)“, nach einer Stunde kommt eine Meldung und, sobald es wieder
+  geht, „Verbindung wieder da“. Vorher schaltete sich jeder Bot (auch der Positions-Schutz) nach gut 5 Stunden ohne
+  Netz ab, z. B. nachts im Flugmodus.
+- **Je Chain getrennt (ab 1.53.0):** Gas-Wächter und Ernte-Bot prüfen jede Chain für sich. Scheitert eine (kein Weg
+  zum Tauschen, ihr Knoten oder Merkl antwortet nicht), steht der Grund in der Karte und die anderen Chains kommen
+  trotzdem dran; ein Fehler des Bots ist es nur, wenn keine Chain ging. Vorher hielt eine Chain alle an.
+- **Lange Listen:** Bots, die ein Durchlauf wegen seiner Zeit nicht mehr erreichte, kommen im nächsten zuerst.
 - **Not-Aus:** Der Schalter „Bots aktiv“ oben im Reiter hält sofort alle Bots an, offene Vorschläge verfallen. Wieder
   einschalten geht nur mit Fingerabdruck/PIN.
 - Die Bots laufen zusammen mit dem **„Bot im Hintergrund“** (Übersicht): nach jeder Prüfung der Positionen, im
@@ -2433,7 +2452,7 @@ gebucht von `creditSpot`/`debitSpot` bei Verkauf, Bridge, Kauf, Vault), `workOut
 und Parken auf das eigene Geld, `portfolioWallet`/`walletReserved` für Karte und Wallet-Liste (einmal je Minute neu,
 dann `touch`), `portfolioBudgetCheck`/`portfolioBudgetText` und `PORTFOLIO_MIN_TRADE_USD` in `src/trading/portfolio.ts`,
 `PortfolioBook.parkNote`, `PORTFOLIO_CASH_MIN_USD` 10.
-Ab 1.52.0:
+Ab 1.53.0:
 - `act` prüft nur Pläne mit `limited` gegen `limitProblem` (seit 1.51.0).
 - `stepPortfolio` fängt die Fehler eines Coins ab (`book.blocked`). Ein Fehler, nachdem schon etwas gesendet war
   (`planRuns`), beendet den Durchlauf. Andere Fehler wirft er nur, wenn sonst nichts ging.
@@ -2450,6 +2469,21 @@ Ab 1.52.0:
 - Rebalancer: `planSwap` zählt den Wert der Position für die Tausch-Schwelle (`DUST_FRACTION`) nur, wenn das Budget
   ohne Tausch zum größten Teil passt (`fittingValue`). `RebalanceState.deposited` trennt in `finish` einen Compound
   bzw. eine Erhöhung ohne Einzahlung („ging diesmal nichts hinein“, „ist nicht erhöht“).
+- `runBot`: ein Fehler ohne Antwort des Netzes (`BotNoAnswer`, `isNoAnswer`, sonst `eth_blockNumber` der Chain mit
+  15 s Frist in `noConnection`) geht an `offline()` statt `failed()` (`OFFLINE_RETRY_MS`, `OFFLINE_TELL_MS`,
+  `BotState.offlineSince/offlineTries/offlineTold`, `online()`). `run` nimmt `leftOut` zuerst.
+- `stepGas`/`stepHarvest` fangen den Fehler einer Chain ab (Notiz je Chain); er gilt nur, wenn keine Chain ging oder
+  schon etwas gesendet war (`planRuns`).
+- `cutTo` (hinter `cutToRoom` und neu `cutToAction`): ein Rest des Tages unter `ROOM_STUB_SHARE` (1 %) des Limits je
+  Aktion oder ein Schnitt unter `MIN_ACTION_USD` ist `undefined` (wartet auf den nächsten Tag). Stop-Loss und
+  Trailing-Stop: `cutToAction`, `limited: false`.
+- Zins-Optimierer: Wechsel mit `limited: false`, freies Geld nur bis `cutToRoom` (`idleAlong`); `rememberVault`
+  löscht `betterId`/`betterSince` nur bei einem anderen Vault.
+- Sparplan: mit `dipBoost` und zu wenig für den 1,5-fachen Betrag der normale (`base`); `dcaFunds` zählt einen
+  Rücksetzer nur nach unten.
+- `perpsStops`: setzt neue Stops vor dem Löschen der alten (`place[].old`), nicht gelöschte bleiben in
+  `book.stopOids` und gehen beim nächsten Blick.
+- `swapRewards`: nach `MAX_SWAP_TRIES` gescheiterten Tauschen bleibt der Reward im Wallet.
 Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
 
 HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK
@@ -2557,10 +2591,11 @@ Solana-Positionen (ab 1.22.0): `src/solana/clmm-math.ts` (Q64.64, Ticks, Liquidi
 PDAs, Instruktionen), `clmm.ts` (`pendingEarnings`), `clmm-plan.ts` (Abholen, Abziehen, Anlegen, bei Orca Verschieben
 über `reset_position_range`, Einzahlen; `rangeAround`, `swapForRange`, `depositAmounts`). `src/app/solana-positions.ts`
 (`SolanaPositions`: Lesen, Suchen, Knöpfe und der Bot als Ablauf withdraw → reward → swap → deposit; jeder Schritt im
-`job` gespeichert, die Transaktion vor dem Senden in `job.out`; `checkOwnSimulation`; ab 1.52.0 merkt `send` andere
+`job` gespeichert, die Transaktion vor dem Senden in `job.out`; `checkOwnSimulation`; ab 1.53.0 merkt `send` andere
 Token, die eine Transaktion laut Simulation bringt, in `out.gained`, und `rewardStep` tauscht sie ab
 `REWARD_SWAP_MIN_USD` über den `SolanaTrader`; `discoverMeteora` findet Meteora-Positionen über
-`getSignaturesForAddress` der Wallet, `getTransaction` einzeln mit `maxSupportedTransactionVersion` 1 (auf Mainnet
+`getSignaturesForAddress` der Wallet (ab 1.53.0 seitenweise zurück: `older`/`olderUntil` im Stand, auch über eine
+Lücke von mehr als einer Seite), `getTransaction` einzeln mit `maxSupportedTransactionVersion` 1 (auf Mainnet
 gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) und den Kopf der Konten
 (`getMultipleAccounts` mit `dataSlice`, `positionHead`); Stand im Speicher `solanaMeteoraSearch`), `src/app/solana-positions-ui.ts`
 (Karten, Dialoge), Speicher `solanaPositions`. Tests: `test/solana-positions.test.ts` (echte Konten eines Orca- und

@@ -1334,7 +1334,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     what:
       'Wählt aus den Vaults des Vault-Finders, in die die App einzahlen kann: gleicher Token, TVL ab der Grenze, mindestens 14 Tage Daten. Er zählt den niedrigeren Wert aus Grundzins und Schnitt, Rewards nur, wenn eingeschaltet. Eingezahlt wird ab 20 $.',
     safety:
-      'Er wechselt erst, wenn ein anderer Vault 24 Stunden lang um den eingestellten Vorsprung besser ist und der Mehrertrag eines Monats mindestens das Dreifache des Gases ist. „Bleibt im Wallet“ und den Rest der Positionen rührt er nicht an.',
+      'Er wechselt erst, wenn ein anderer Vault 24 Stunden lang um den eingestellten Vorsprung besser ist und der Mehrertrag eines Monats mindestens das Dreifache des Gases ist. Ein Wechsel nimmt das schon Geparkte ganz mit, neues Geld aus dem Wallet nur im Rahmen der Limits. „Bleibt im Wallet“ und den Rest der Positionen rührt er nicht an.',
     example: '1.000 USDC zu 6 % statt untätig im Wallet: etwa 5 $ im Monat.',
     fits: 'Für Stablecoins, die länger untätig im Wallet liegen. Geld in Positionen betrifft er nicht.',
   },
@@ -1362,7 +1362,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     what:
       'Verkauft den gewählten Anteil eines Tokens im Wallet oder kauft für den eingetragenen Betrag. Große Orders gehen in Schritten innerhalb der Limits, danach ist die Order erledigt. Ein Preisalarm meldet sich einmal und handelt nicht.',
     safety:
-      'Token, die in deinen Positionen stecken, verkauft er nie, nur freie Token im Wallet. Stop-Loss und Trailing-Stop handeln auch über der Gasgrenze der Chain. Verlöre der Tausch mehr als die Slippage, tauscht er nicht.',
+      'Token, die in deinen Positionen stecken, verkauft er nie, nur freie Token im Wallet. Stop-Loss und Trailing-Stop handeln auch über der Gasgrenze der Chain und warten nicht auf das Limit des Tages (nur in Schritten von „Höchstens je Aktion“). Verlöre der Tausch mehr als die Slippage, tauscht er nicht.',
     example: 'Trailing-Stop 10 % auf ETH: steigt ETH von 3.000 $ auf 3.600 $, verkauft er bei 3.240 $.',
     fits: 'Für Token, die frei im Wallet liegen. Für Geld in einer Position nimm den Positions-Schutz.',
   },

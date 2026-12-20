@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { useDelay } from '../src/timers.ts';
 import { decodeBase58, decodeBase64, publicKeyBytes } from '../src/solana/base.ts';
 import { amountsForLiquidity, sqrtPriceAtTick, tickAtSqrtPrice } from '../src/solana/clmm-math.ts';
 import { depositAmounts, openPlan, rangeAround, swapForRange, withdrawPlan, collectPlan } from '../src/solana/clmm-plan.ts';
@@ -716,4 +717,65 @@ test('Suche nach Meteora-Positionen: über die Transaktionen der Wallet, merkt s
     [theirs],
     'eine andere Wallet findet nur ihre eigene',
   );
+});
+
+test('Suche nach Meteora-Positionen: eine Wallet mit mehr als 1.000 Transaktionen wird Seite für Seite bis zur ersten gelesen', async () => {
+  useDelay(async () => undefined);
+  try {
+    const owner = newSolanaKeypair().address;
+    const pair = newSolanaKeypair().address;
+    const old = newSolanaKeypair().address;
+    const recent = newSolanaKeypair().address;
+    const head = () => {
+      const data = new Uint8Array(72);
+      data.set([117, 176, 212, 199, 245, 180, 133, 182], 0);
+      data.set(decodeBase58(pair), 8);
+      data.set(decodeBase58(owner), 40);
+      return { lamports: 1n, owner: 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo', data, executable: false };
+    };
+    // 2.500 transactions, newest first; the position of tx-200 is old (the third page), every 100th failed
+    let history = Array.from({ length: 2500 }, (_, i) => `tx-${2500 - i}`);
+    const pages: { before?: string; until?: string }[] = [];
+    const rpc = {
+      signatures: async (_address: string, options: { before?: string; until?: string; limit?: number }) => {
+        pages.push({ before: options.before, until: options.until });
+        const from = options.before ? history.indexOf(options.before) + 1 : 0;
+        const to = options.until ? history.indexOf(options.until) : history.length;
+        return history.slice(from, Math.min(to, from + (options.limit ?? 1000))).map((signature) => ({ signature, slot: 1, ...(Number(signature.slice(3)) % 100 === 0 && signature !== 'tx-200' ? { failed: true } : {}) }));
+      },
+      transactionAccounts: async (signature: string) => {
+        if (signature === 'tx-200') return [owner, old, 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo'];
+        if (signature === 'tx-3001') return [owner, recent, 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo'];
+        return [owner];
+      },
+      accountHeads: async (addresses: string[]) => addresses.map((address) => (address === old || address === recent ? head() : undefined)),
+    };
+    const storage = memoryStorage();
+    const positions = new SolanaPositions({ storage, requester: undefined, log: () => undefined, changed: () => undefined, now: () => 1 });
+    positions.attach({ address: owner, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map() } } as never, undefined as never);
+    let found: string[] = [];
+    let searches = 0;
+    while (!found.includes(old) && searches < 40) {
+      found = (await positions.discover()).map((entry) => entry.mint);
+      searches++;
+    }
+    assert.deepEqual(found, [old], 'die Position aus der dritten Seite');
+    const state = JSON.parse(storage.map.get(METEORA_SEARCH_KEY)!);
+    assert.equal(state.newest, 'tx-2500');
+    // pages: the newest (later searches only ask for new ones), then two older ones before the last of each, up to the first
+    assert.deepEqual(pages[0], { before: undefined, until: undefined });
+    assert.deepEqual(pages.filter((page) => page.before), [{ before: 'tx-1501', until: undefined }, { before: 'tx-501', until: undefined }]);
+    assert.equal(state.older, undefined, 'bis zur ersten gelesen');
+    // 1.200 new ones since (more than a page): the gap is listed down to the newest of before, not further
+    history = [...Array.from({ length: 1200 }, (_, i) => `tx-${3700 - i}`), ...history];
+    pages.length = 0;
+    const olderLeft = () => JSON.parse(storage.map.get(METEORA_SEARCH_KEY)!).older !== undefined;
+    for (let i = 0; i < 20 && (!found.includes(recent) || olderLeft()); i++) found = (await positions.discover()).map((entry) => entry.mint);
+    assert.ok(found.includes(recent), 'die neue Position in der Lücke');
+    assert.deepEqual(pages[0], { before: undefined, until: 'tx-2500' });
+    assert.ok(pages.some((page) => page.before === 'tx-2701' && page.until === 'tx-2500'));
+    assert.equal(JSON.parse(storage.map.get(METEORA_SEARCH_KEY)!).older, undefined);
+  } finally {
+    useDelay(undefined);
+  }
 });

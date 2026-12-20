@@ -234,13 +234,14 @@ export class SolanaRpc {
    * Signatures of transactions that touched `address`, newest first (at most `limit`, 1…1000): older than `before`,
    * newer than `until`. Failed ones are left out.
    */
-  async signatures(address: string, options: { limit?: number; before?: string; until?: string } = {}): Promise<{ signature: string; slot: number }[]> {
+  async signatures(address: string, options: { limit?: number; before?: string; until?: string } = {}): Promise<{ signature: string; slot: number; failed?: boolean }[]> {
     const config: Record<string, unknown> = { limit: Math.min(1000, Math.max(1, options.limit ?? 1000)), commitment: 'confirmed' };
     if (options.before) config.before = options.before;
     if (options.until) config.until = options.until;
     const result = await this.call<{ signature: string; slot: number; err: unknown }[]>('getSignaturesForAddress', [address, config]);
     if (!Array.isArray(result)) throw new SolanaRpcError('Unerwartete Antwort (Signaturen).', 0);
-    return result.filter((entry) => entry && typeof entry.signature === 'string' && !entry.err).map((entry) => ({ signature: entry.signature, slot: entry.slot }));
+    // failed ones too (marked): a page is full only by the node's count, and the last one is where the next begins
+    return result.filter((entry) => entry && typeof entry.signature === 'string').map((entry) => ({ signature: entry.signature, slot: entry.slot, ...(entry.err ? { failed: true } : {}) }));
   }
 
   /**
