@@ -89,6 +89,10 @@ interface World {
   openTx: number;
   /** The next swap gets no confirmation: its transaction was mined (the nonce moves on) or is still open. */
   noConfirm?: 'mined' | 'open';
+  /** Chains whose node fails every read (a node down; the others answer). */
+  brokenChains: Set<string>;
+  /** Merkl's answers by chain (else 404). */
+  merkl: Map<string, { status: number; body: string }>;
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -128,6 +132,8 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     perps: { value: 0, positions: new Map(), orders: [], actions: [], nextOid: 100, marks: new Map(), fills: [] },
     nonce: 0,
     openTx: 0,
+    brokenChains: new Set<string>(),
+    merkl: new Map(),
   } as unknown as World;
   const engine = {
     address: WALLET,
@@ -162,9 +168,16 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     isStable: (address: string) => address.toLowerCase() === USDC.toLowerCase() || address.toLowerCase() === ARB_USDC.toLowerCase(),
     learn: () => undefined,
   };
+  // a chain whose node is down fails every read with an error of the node (it answers, but wrongly)
+  const brokenProvider = (chainId: string) => {
+    const fail = async () => {
+      throw new Error(`Knoten von ${chainId} meldet einen Fehler`);
+    };
+    return { ...provider, call: fail, getBalance: fail, getBlock: fail };
+  };
   const wallet = {
     requireEngine: () => engine,
-    provider: () => provider,
+    provider: (chainId: string) => (world.brokenChains.has(chainId) ? brokenProvider(chainId) : provider),
     token: async (_chainId: string, address: string) => TOKENS[address.toLowerCase()] ?? null,
     oracle: async () => oracle,
     fees: async () => ({ tip: parseUnits('0.001', 'gwei'), maxFee: parseUnits('0.02', 'gwei') }),
@@ -288,6 +301,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     requester: async (request) => {
       world.api.push(request);
       if (request.url === 'https://api.hyperliquid.xyz/exchange') return perpsExchange(world, request.body ?? '');
+      if (request.url.startsWith('https://api.merkl.xyz/')) return world.merkl.get(new URL(request.url).searchParams.get('chainId') ?? '') ?? { status: 404, body: '' };
       if (request.url !== 'https://api.hyperliquid.xyz/info') return { status: 404, body: '' };
       const { req, type, user } = JSON.parse(request.body ?? '{}') as { type: string; user?: string; req: { coin: string; interval: string; startTime: number; endTime: number } };
       // the perpetuals with funding (an hour's rate) and open interest
@@ -799,6 +813,56 @@ test('bot runner: a stop-loss sells even when gas is above the limit; an alarm o
   assert.ok(world.messages.some((message) => /Preisalarm unter: WETH kostet 2\.800,00 \$/.test(message)));
 });
 
+test('bot runner: a stop-loss sells in steps of an action but never waits for the limit of the day; a take-profit does', async () => {
+  // 2 WETH ≈ 5.600 $, 1.000 $ an action and 1.000 $ a day
+  const world = makeWorld([order({ type: 'stop-loss', priceUsd: 2900, sellPercent: 100, maxTradeUsd: 1000, maxDayUsd: 1000 })]);
+  world.prices.set(WETH.toLowerCase(), 2800);
+  await world.runner.run();
+  for (let pass = 0; pass < 10 && !world.runner.state('bot-order-1').done; pass++) {
+    now += 20_000;
+    await world.runner.run();
+  }
+  assert.equal(world.runner.state('bot-order-1').done, true);
+  assert.equal(world.sent.reduce((sum, plan) => sum + plan.amountIn, 0n), parseUnits('2', 18));
+  assert.ok(world.sent.every((plan) => Number(formatUnits(plan.amountIn, 18)) * 2800 <= 1000));
+  // a take-profit with the same limits stops at the limit of the day
+  const profit = makeWorld([order({ type: 'take-profit', priceUsd: 2700, sellPercent: 100, maxTradeUsd: 1000, maxDayUsd: 1000 })]);
+  profit.prices.set(WETH.toLowerCase(), 2800);
+  await profit.runner.run();
+  for (let pass = 0; pass < 5; pass++) {
+    now += 20_000;
+    await profit.runner.run();
+  }
+  // before 1.53.0 the stub of 1 $ left below the limit ended the order as if the wallet were empty
+  assert.equal(profit.sent.length, 1);
+  assert.match(profit.runner.state('bot-order-1').note!, /wartet auf das Limit von morgen/);
+  assert.equal(profit.runner.state('bot-order-1').done, undefined);
+  // the next day it goes on
+  now += DAY;
+  await profit.runner.run();
+  now += 20_000;
+  await profit.runner.run();
+  assert.equal(profit.sent.length, 2);
+});
+
+test('bot runner: a savings plan buys the usual amount in a dip when the wallet holds no more', async () => {
+  const world = makeWorld([dca({ dipBoost: true, amount: '100', maxTradeUsd: 500, maxDayUsd: 1000 })]);
+  // a month of prices at 3.000 $, now 2.500 $ (more than 10 % below the mean): 150 USDC wanted, 120 in the wallet
+  const state = world.runner.state('bot-dca-1');
+  state.prices = Array.from({ length: 29 }, (_, day): [number, number] => [now - (29 - day) * DAY, 3000]);
+  world.prices.set(WETH.toLowerCase(), 2500);
+  world.balances.set(USDC.toLowerCase(), parseUnits('120', 6));
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(usdc(world.sent[0]!.amountIn), 100);
+  // with enough in the wallet, 1,5 times
+  const more = makeWorld([dca({ dipBoost: true, amount: '100', maxTradeUsd: 500, maxDayUsd: 1000 })]);
+  more.runner.state('bot-dca-1').prices = Array.from({ length: 29 }, (_, day): [number, number] => [now - (29 - day) * DAY, 3000]);
+  more.prices.set(WETH.toLowerCase(), 2500);
+  await more.runner.run();
+  assert.equal(usdc(more.sent[0]!.amountIn), 150);
+});
+
 test('bot runner: a gas guard buys the gas coin with the stablecoin when it runs low', async () => {
   const world = makeWorld([
     { ...dca(), id: 'bot-gas-1', kind: 'gas', chains: ['8453'], minUsd: 5, targetUsd: 20, maxTradeUsd: 25, maxDayUsd: 60 } as BotSettings,
@@ -812,6 +876,66 @@ test('bot runner: a gas guard buys the gas coin with the stablecoin when it runs
   assert.equal(usdc(world.sent[0]!.amountIn), 17);
   assert.equal(world.asked[0]!.tokenOut, undefined);
   assert.notEqual(world.asked[0]!.tokenIn, NATIVE);
+});
+
+test('bot runner: a gas guard checks each chain on its own: a chain whose node fails leaves the others to their top-up', async () => {
+  const gasBot = { ...dca(), id: 'bot-gas-1', kind: 'gas', chains: ['42161', '8453'], minUsd: 5, targetUsd: 20, maxTradeUsd: 25, maxDayUsd: 60 } as BotSettings;
+  const world = makeWorld([gasBot]);
+  world.brokenChains.add('42161');
+  world.balances.set('native', parseUnits('0.001', 18));
+  await world.runner.run();
+  // Arbitrum fails first, Base still gets its gas
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.sent[0]!.nativeOut, true);
+  const state = world.runner.state('bot-gas-1');
+  assert.equal(state.failures, 0);
+  assert.ok(world.log.since(0).some((entry) => /Arbitrum.*Knoten von 42161 meldet einen Fehler/.test(entry.text)));
+  // enough gas on Base now: the note names both chains, Arbitrum with its error, and it looks again within 15 minutes
+  now += 11 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  const later = world.runner.state('bot-gas-1');
+  assert.equal(later.failures, 0);
+  assert.match(later.note!, /Arbitrum.*Knoten von 42161 meldet einen Fehler/);
+  assert.match(later.note!, /Base: 20,00 \$ ETH/);
+  assert.ok(later.nextAt! <= now + 15 * 60_000);
+  // every chain fails: a failure of the bot as before
+  const broken = makeWorld([gasBot]);
+  broken.brokenChains.add('42161');
+  broken.brokenChains.add('8453');
+  await broken.runner.run();
+  assert.equal(broken.runner.state('bot-gas-1').failures, 1);
+  assert.equal(broken.sent.length, 0);
+});
+
+test('bot runner: a harvest bot goes on with the other chains when Merkl fails for one; all of them without an answer is no failure', async () => {
+  const harvestBot = { ...dca(), id: 'bot-harvest-1', kind: 'harvest', chains: ['42161', '8453'], minUsd: 5, target: 'stable', everyHours: 24 } as BotSettings;
+  const world = makeWorld([harvestBot]);
+  world.merkl.set('42161', { status: 503, body: 'Service Unavailable' });
+  world.merkl.set('8453', { status: 200, body: '[]' });
+  await world.runner.run();
+  const state = world.runner.state('bot-harvest-1');
+  assert.equal(state.failures, 0);
+  assert.equal(state.offlineSince, undefined);
+  assert.match(state.note!, /Arbitrum.*Merkl antwortet nicht \(HTTP 503\)/);
+  assert.match(state.note!, /Base: keine Rewards/);
+  // a chain that failed is asked again soon, not only at the next turn a day later
+  assert.ok(state.nextAt! <= now + 5 * 60_000);
+  // Merkl gives no answer for any chain: no connection, never a failure that switches it off
+  const offline = makeWorld([harvestBot]);
+  offline.merkl.set('42161', { status: 0, body: '' });
+  offline.merkl.set('8453', { status: 429, body: '' });
+  await offline.runner.run();
+  const waiting = offline.runner.state('bot-harvest-1');
+  assert.equal(waiting.failures, 0);
+  assert.ok(waiting.offlineSince !== undefined);
+  assert.match(waiting.note!, /^Keine Verbindung/);
+  // a refusal of Merkl on every chain (not a missing answer) is a failure
+  const refused = makeWorld([harvestBot]);
+  refused.merkl.set('42161', { status: 400, body: '' });
+  refused.merkl.set('8453', { status: 400, body: '' });
+  await refused.runner.run();
+  assert.equal(refused.runner.state('bot-harvest-1').failures, 1);
 });
 
 test('bot runner: a dropped order proposal starts over; a confirmation that no longer holds is no failure', async () => {
@@ -1588,6 +1712,29 @@ test('bot runner: the yield optimizer books what it put in, the value and the ra
   assert.equal(known.inUsd, 504);
   assert.equal(known.valueUsd, 504);
   assert.equal(known.earnedUsd, undefined);
+});
+
+test('bot runner: the yield optimizer moves a parked sum above the limit of an action whole; idle money comes along only within the limits', async () => {
+  const world = makeWorld([yieldOptimizer({ maxTradeUsd: 300, maxDayUsd: 600 })]);
+  world.finderVaults = [STEAK_VAULT];
+  // 2.000 USDC parked over the days before, 1.000 USDC new in the wallet
+  world.vault = { shares: parseUnits('2000', 6), assets: parseUnits('2000', 6) };
+  world.balances.set(USDC.toLowerCase(), parseUnits('1000', 6));
+  world.runner.state('bot-yield-1').vault = { id: 'vault-steak', address: '0x00000000000000000000000000000000000057ea', name: 'Steak USDC', protocol: 'Morpho', shares: parseUnits('2000', 6).toString(), inUsd: 2000 };
+  world.runner.state('bot-yield-1').dayUsd = 0;
+  world.finderVaults = [STEAK_VAULT, { ...STEAK_VAULT, id: 'vault-better', name: 'Better USDC', protocol: 'Euler', apy: 9, apyBase: 9, apyMean30d: 9 }];
+  await world.runner.run();
+  // the idle money goes into the vault of now meanwhile, and the day of waiting for the better one goes on
+  assert.equal(world.runner.state('bot-yield-1').betterId, 'vault-better');
+  now += DAY + 60_000;
+  world.runner.state('bot-yield-1').nextAt = undefined;
+  await world.runner.run();
+  const moved = world.runner.state('bot-yield-1');
+  assert.equal(moved.vault!.id, 'vault-better', moved.note);
+  // all of the 2.299,7 parked by then moves whole; of the idle 700 only the 300 of an action (cut a little below it)
+  const inVault = usdc(world.vault.assets);
+  assert.ok(inVault > 2599 && inVault <= 2600, String(inVault));
+  assert.ok(usdc(world.balances.get(USDC.toLowerCase())!) >= 400);
 });
 
 test('bot runner: interest on free money is switched on and off by the user; the note says so', async () => {

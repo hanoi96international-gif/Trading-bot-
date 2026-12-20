@@ -229,6 +229,8 @@ const OFFLINE_TELL_MS = 60 * 60_000;
 const RUN_BUDGET_MS = 4 * 60_000;
 /** Actions worth less than this (dollars) are left out. */
 const MIN_ACTION_USD = 1;
+/** Room of the day below this share of an action's limit is a stub of an earlier cut: the bot waits for the next day. */
+const ROOM_STUB_SHARE = 0.01;
 /** A swap may lose this much more value than its slippage (fees of the pools, gas of the route) before the bot refuses. */
 const LOSS_ROOM_PERCENT = 1;
 /** Swaps of the savings plan and the rewards wait while their gas would cost more than this share of their value. */
@@ -920,8 +922,9 @@ export class BotRunner {
         return;
       }
     }
-    let amount = parseAmount(normalizeAmount(bot.amount), inMeta.decimals);
-    const factor = bot.dipBoost && priceOut !== undefined ? dipFactor(priceOut, meanPrice(state, now)) : 1;
+    const base = parseAmount(normalizeAmount(bot.amount), inMeta.decimals);
+    let amount = base;
+    let factor = bot.dipBoost && priceOut !== undefined ? dipFactor(priceOut, meanPrice(state, now)) : 1;
     if (factor !== 1) amount = (amount * BigInt(Math.round(factor * 100))) / 100n;
     if (priceIn !== undefined && ctx.mode !== 'test') {
       const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, priceIn, now);
@@ -933,6 +936,12 @@ export class BotRunner {
       amount = cut;
     }
     const available = await this.spendable(chainId, inMeta);
+    // more in a dip, but the wallet holds only the usual amount: then the usual amount (not nothing)
+    if (available < amount && factor > 1 && available >= base) {
+      this.log(bot, 'info', `Kurs unter dem Schnitt von 30 Tagen, aber für mehr reicht das ${inMeta.symbol} nicht: der normale Betrag.`);
+      amount = base;
+      factor = 1;
+    }
     if (available < amount) {
       const turn = state.nextAt;
       advance();
@@ -1019,7 +1028,8 @@ export class BotRunner {
     const [inMeta, priceIn, priceOut] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.usd(bot.chainId, bot.tokenIn), this.usd(bot.chainId, bot.tokenOut)]);
     const available = await this.spendable(bot.chainId, inMeta);
     let need = Number(normalizeAmount(bot.amount)) || 0;
-    if (bot.dipBoost && priceOut !== undefined) need *= dipFactor(priceOut, meanPrice(state, now));
+    // a buy in a dip takes more when there is more, else the usual amount: only less above the mean counts here
+    if (bot.dipBoost && priceOut !== undefined) need *= Math.min(1, dipFactor(priceOut, meanPrice(state, now)));
     if (priceIn !== undefined && priceIn > 0 && bot.mode !== 'test') need = Math.min(need, bot.maxTradeUsd / priceIn);
     const have = toNumber(available, inMeta.decimals);
     return { at: now, symbol: inMeta.symbol, have, need, covers: dcaCovers(have, need), usd: priceIn };
@@ -1072,9 +1082,12 @@ export class BotRunner {
       this.finishOrder(bot, state, left === 0n && !state.history.some((entry) => entry.ok && !entry.test) ? `Nichts zu tun: kein ${inMeta.symbol} im Wallet.` : 'Ausgeführt.');
       return;
     }
+    // a stop protects: it sells in steps of an action's limit, but never waits for the limit of the day (the price
+    // may fall on meanwhile); a buy and a take-profit keep both limits
+    const protective = bot.type === 'stop-loss' || bot.type === 'trailing';
     let amount = left;
     if (inPrice !== undefined && ctx.mode !== 'test') {
-      const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, inPrice, now);
+      const cut = protective ? this.cutToAction(bot, amount, inMeta.decimals, inPrice) : this.cutToRoom(bot, state, amount, inMeta.decimals, inPrice, now);
       if (cut === undefined) {
         this.limitReached(bot, state, `Die Order wartet auf das Limit von morgen (${formatAmount(left, inMeta.decimals)} ${inMeta.symbol} offen).`, now);
         return;
@@ -1096,8 +1109,8 @@ export class BotRunner {
       title: `${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol} → ${outMeta.symbol} ${verb} (${why})`,
       lines: swapLines(plan),
       usd: usdValue,
-      limited: true,
-      urgent: bot.type === 'stop-loss' || bot.type === 'trailing',
+      limited: !protective,
+      urgent: protective,
       run: async (progress) => {
         const result = await this.swap(plan, BOT_KIND_NAMES.order, progress);
         const rest = BigInt(state.orderLeft ?? '0') - plan.amountIn;
@@ -1387,10 +1400,14 @@ export class BotRunner {
         });
         return;
       }
-      // move everything to the better vault: out of the old one, then into the new one in the same pass
+      // move everything to the better vault: out of the old one, then into the new one in the same pass. The money
+      // parked already moves whole (it is the bot's own; split by the limit of an action, a large sum could never
+      // switch); what lies idle in the wallet comes along only within the limits, like a deposit
       const from = parked!;
       const fromName = state.vault?.name ?? from.name;
-      const total = sharesWorth(own, from) + idle;
+      let idleAlong = idle;
+      if (ctx.mode !== 'test' && idle > 0n) idleAlong = this.cutToRoom(bot, state, idle, meta.decimals, price, now) ?? 0n;
+      const total = sharesWorth(own, from) + idleAlong;
       const usdValue = toNumber(total, meta.decimals) * price;
       const out = await this.hooks.vaults.planWithdraw(from, true, '', false, own);
       await this.act(bot, state, ctx, {
@@ -1398,7 +1415,7 @@ export class BotRunner {
         title: `Von ${fromName} nach ${target.name} wechseln (${target.protocol}, ${percentText(target.apy)}, ≈ ${dollarText(step.gain)} mehr im Monat)`,
         lines: [...out.lines, `Danach in ${target.name} einzahlen (${target.protocol}, ${percentText(target.apy)})`, ...out.warnings.map((warning) => `⚠ ${warning}`)],
         usd: usdValue,
-        limited: true,
+        limited: false,
         run: async (progress) => {
           const withdrawn = await this.hooks.vaults.withdraw(out, progress);
           // what the vault did not give back (lent out) stays its own; the user sees it under "Meine Vaults"
@@ -1411,7 +1428,9 @@ export class BotRunner {
           this.reserve = undefined;
           const fresh = await this.hooks.vaults.inspect(chainId, info.address, meta.address);
           const available = await this.spendable(chainId, meta);
-          const amount = available > keep ? available - keep : 0n;
+          const free = available > keep ? available - keep : 0n;
+          // what came out of the old vault and what may come along from the wallet, never more
+          const amount = free < withdrawn.received + idleAlong ? free : withdrawn.received + idleAlong;
           const plan = await this.hooks.vaults.planDeposit(fresh, formatUnits(amount, meta.decimals));
           const result = await this.hooks.vaults.deposit(plan, progress);
           this.rememberVault(bot, state, target, fresh, result.shares, toNumber(amount, meta.decimals) * price);
@@ -1467,8 +1486,12 @@ export class BotRunner {
       apy: round2(target.apy),
       earnedUsd: same?.earnedUsd,
     };
-    state.betterId = undefined;
-    state.betterSince = undefined;
+    // a new vault ends the wait for a better one; more money into the same vault does not (before 1.53.0 every
+    // deposit started the day of waiting anew, and money coming in now and then kept the bot from ever switching)
+    if (!same || same.id !== target.id) {
+      state.betterId = undefined;
+      state.betterSince = undefined;
+    }
     // "Meine Vaults" shows it with its value
     this.hooks.vaultBook.add({
       chainId: bot.chainId,
@@ -3828,15 +3851,27 @@ export class BotRunner {
     return price === undefined ? undefined : toNumber(units * perGas, 18) * price;
   }
 
-  /** The amount cut to what is left of the limits today; undefined if less than a dollar is left. */
+  /**
+   * The amount cut to what is left of the limits today; undefined when only a stub is left (below a dollar or 1 % of
+   * an action's limit: the 0,1 % a cut leaves below the day's limit). Before 1.53.0 such a stub cut an order to less
+   * than a dollar, and the order ended as if the wallet were empty.
+   */
   private cutToRoom(bot: BotSettings, state: BotState, amount: bigint, decimals: number, price: number, now: number): bigint | undefined {
+    return this.cutTo(bot, roomUsd(bot, state, now), amount, decimals, price);
+  }
+
+  /** Cut to the limit of an action only (what protects never waits for the limit of the day). */
+  private cutToAction(bot: BotSettings, amount: bigint, decimals: number, price: number): bigint | undefined {
+    return this.cutTo(bot, bot.maxTradeUsd, amount, decimals, price);
+  }
+
+  private cutTo(bot: BotSettings, room: number, amount: bigint, decimals: number, price: number): bigint | undefined {
     const value = toNumber(amount, decimals) * price;
-    const room = roomUsd(bot, state, now);
     if (value <= room) return amount;
-    if (room < MIN_ACTION_USD || !(price > 0)) return undefined;
+    if (room < Math.max(MIN_ACTION_USD, bot.maxTradeUsd * ROOM_STUB_SHARE) || !(price > 0)) return undefined;
     // a little below the room: the value at the time of sending may differ by a rounding
     const cut = toUnits((room * 0.999) / price, decimals);
-    return cut > 0n ? cut : undefined;
+    return cut > 0n && toNumber(cut, decimals) * price >= MIN_ACTION_USD ? cut : undefined;
   }
 
   // ---------------------------------------------------------------- wallet, prices, tokens
