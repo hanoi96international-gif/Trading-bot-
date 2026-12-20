@@ -177,11 +177,11 @@ function optionalNumber(value: string | undefined, name: string): number | undef
   return parsed;
 }
 
-/** WARTEZEIT_SEKUNDEN (default 60); WARTEZEIT_MINUTEN of older .env files still counts. */
+/** WARTEZEIT_SEKUNDEN (default 30, before 1.54.0 60); WARTEZEIT_MINUTEN of older .env files still counts. */
 function waitSeconds(env: Record<string, string | undefined>): number {
-  if (env.WARTEZEIT_SEKUNDEN?.trim()) return nonNegative(env.WARTEZEIT_SEKUNDEN, 60, 'WARTEZEIT_SEKUNDEN');
+  if (env.WARTEZEIT_SEKUNDEN?.trim()) return nonNegative(env.WARTEZEIT_SEKUNDEN, 30, 'WARTEZEIT_SEKUNDEN');
   if (env.WARTEZEIT_MINUTEN?.trim()) return nonNegative(env.WARTEZEIT_MINUTEN, 1, 'WARTEZEIT_MINUTEN') * 60;
-  return 60;
+  return 30;
 }
 
 function number(value: string | undefined, fallback: number, name: string): number {

@@ -33,7 +33,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 Er prüft regelmäßig den Preis (Standard: alle 30 Sekunden auf dem Rechner, alle 60 Sekunden in der App). Liegt der
 Preis nah am Rand der Range (im äußeren Viertel, bei Ranges unter 0,5 % immer), prüft er alle 20 Sekunden, außerhalb
 der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrechung** außerhalb der Range
-(Standard: 60 Sekunden, bis 1.2.3: 5 Minuten; kommt der Preis vorher zurück, beginnt die Zeit neu), legt er los:
+(Standard: 30 Sekunden, bis 1.53.0: 60 Sekunden, bis 1.2.3: 5 Minuten; kommt der Preis vorher zurück, beginnt die Zeit neu), legt er los:
 
 1. **Aus dem Gauge holen**, falls gestaked. Die bis dahin verdienten AERO-Rewards gehen an dein Wallet.
 2. **Liquidität abziehen** und die angefallenen Handelsgebühren einsammeln.
@@ -2339,7 +2339,7 @@ Rebalance offen ist.
 | `POOL_ADRESSE` | leer | grenzt die automatische Suche auf einen Pool ein (findet dann auch gestakte Positionen) |
 | `RANGE_BREITE_PROZENT` | leer | Range beim Rebalance: ±x % um den Preis; leer = dieselbe ±-Spanne wie beim Start |
 | `AUTO_COMPOUND_STUNDEN` | `24` | spätestens so oft Erträge wieder einzahlen (`0` = aus) |
-| `WARTEZEIT_SEKUNDEN` | `60` | so lange muss die Position ohne Unterbrechung aus dem Bereich sein, bevor der Bot handelt (das alte `WARTEZEIT_MINUTEN` gilt weiter) |
+| `WARTEZEIT_SEKUNDEN` | `30` (bis 1.53.0 `60`) | so lange muss die Position ohne Unterbrechung aus dem Bereich sein, bevor der Bot handelt (das alte `WARTEZEIT_MINUTEN` gilt weiter) |
 | `SLIPPAGE_PROZENT` | `0,5` | erlaubte Preisabweichung beim Tauschen und Ein-/Auszahlen |
 | `PRUEF_INTERVALL_SEKUNDEN` | `30` | wie oft der Preis geprüft wird |
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |

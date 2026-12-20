@@ -66,6 +66,8 @@ export interface AppSettings {
   bots?: BotSettings[];
   /** Emergency stop: no bot of the tab "Bots" acts while it is set (their settings and state stay). */
   botsHalted?: boolean;
+  /** Positions with the old default waiting time (60 s) got the new one (30 s) once. */
+  waitDefault30?: boolean;
 }
 
 /** Contract addresses and swap fee; the defaults are Aero's, a local test chain overrides them. */
@@ -111,8 +113,13 @@ export class ValidationError extends Error {}
 /** A position the bot does not manage at all (e.g. a Uniswap V4 pool with a hook): trying again does not help. */
 export class UnmanageableError extends ValidationError {}
 
-/** A position must stay out of range this long without a break before the bot rebalances it. */
-export const DEFAULT_WAIT_SECONDS = 60;
+/**
+ * A position must stay out of range this long without a break before the bot rebalances it: 30 s since 1.54.0
+ * (60 s before; out of range a position earns nothing, and narrow ranges are left often).
+ */
+export const DEFAULT_WAIT_SECONDS = 30;
+/** The default of 1.2.4 to 1.53.0: positions that still have it get the new one once (waitDefault30). */
+const OLD_DEFAULT_WAIT_SECONDS = 60;
 
 export function defaultSettings(): AppSettings {
   return {
@@ -158,6 +165,11 @@ export function loadSettings(storage: KeyValueStorage): AppSettings {
   settings.slots = settings.slots.map((slot) =>
     upgradeSlot({ ...newSlot(slot.chainId, slot.positionId, isDexId(slot.dex) ? slot.dex : 'aero'), ...slot }),
   );
+  if (!settings.waitDefault30) {
+    // the old default becomes the new one (a waiting time chosen by hand stays)
+    for (const slot of settings.slots) if (slot.waitSeconds === OLD_DEFAULT_WAIT_SECONDS) slot.waitSeconds = DEFAULT_WAIT_SECONDS;
+    settings.waitDefault30 = true;
+  }
   return settings;
 }
 

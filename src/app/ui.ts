@@ -6524,7 +6524,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'So lange muss der Preis ohne Unterbrechung außerhalb der Range liegen. Kommt er vorher zurück, beginnt die Zeit neu. Standard: 60 s.',
+          'So lange muss der Preis ohne Unterbrechung außerhalb der Range liegen. Kommt er vorher zurück, beginnt die Zeit neu. Standard: 30 s.',
         ),
         h('label', { class: 'field' }, 'Slippage (%)', slippage),
         message,

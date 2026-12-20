@@ -8,7 +8,7 @@ test('defaults are safe: test mode on, 0.5 % slippage, 60 seconds waiting time',
   const cfg = readConfig({ RPC_URL: 'https://mainnet.base.org', PRIVATE_KEY: KEY });
   assert.equal(cfg.testMode, true);
   assert.equal(cfg.slippagePercent, 0.5);
-  assert.equal(cfg.waitSeconds, 60);
+  assert.equal(cfg.waitSeconds, 30);
   assert.equal(cfg.stake, 'auto');
   assert.equal(cfg.range, undefined, 'without a setting every rebalance keeps the start width');
   assert.equal(cfg.positionManager, AERO_POSITION_MANAGER);

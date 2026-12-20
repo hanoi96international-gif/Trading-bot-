@@ -263,6 +263,7 @@ const HINTS = {
     paused: 'Nach dem Beheben der Ursache neu starten.',
     resume: 'Behebe die Ursache und starte den Bot neu, er macht an derselben Stelle weiter.',
     widerRange: 'wähle eine größere RANGE_BREITE_PROZENT',
+    dailyLimit: 'MAX_REBALANCES_PRO_TAG',
     openInObserveMode: 'Im TESTMODUS wird er nicht fortgesetzt.',
     goOnNow: 'Ein Neustart des Bots macht sofort weiter.',
   },
@@ -274,6 +275,7 @@ const HINTS = {
     paused: 'Nach dem Beheben der Ursache in der App auf „Fortsetzen“ tippen.',
     resume: 'Behebe die Ursache und tippe in der App auf „Fortsetzen“, der Bot macht an derselben Stelle weiter.',
     widerRange: 'stelle eine breitere Range ein',
+    dailyLimit: '„Höchstens Rebalances in 24 h“ unter Optionen → Bot und Telegram',
     openInObserveMode: 'Er läuft nur im Modus „Automatisch“ weiter.',
     goOnNow: '„Jetzt weiter“ an der Position macht sofort weiter.',
   },
@@ -1112,7 +1114,11 @@ export class Rebalancer {
 
       const recent = this.state.history.filter((entry) => !entry.kind && now - entry.at < DAY_MS).length;
       if (this.cfg.maxRebalancesPerDay > 0 && recent >= this.cfg.maxRebalancesPerDay) {
-        const message = `Tageslimit erreicht: ${recent} Rebalances in 24 h. Ich warte.`;
+        // a narrow range is left many times a day: the limit then keeps the position out of range for hours
+        const narrow = symmetricPercent(position.tickLower, position.tickUpper) < 1.5;
+        const message =
+          `Tageslimit erreicht: ${recent} Rebalances in 24 h. Ich warte.` +
+          (narrow ? ` Bei einer so engen Range ist das schnell erreicht: Höher stellen lässt es sich mit ${this.hints.dailyLimit}.` : '');
         if (!this.limitNotified) {
           this.limitNotified = true;
           await this.out.notify(message);

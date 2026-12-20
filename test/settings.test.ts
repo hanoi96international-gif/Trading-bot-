@@ -151,8 +151,8 @@ test('settings of version 1 (one network for everything) are taken over', () => 
   assert.equal(loaded.slots[0]!.id, 'pos-77');
   assert.equal(loaded.slots[0]!.chainId, '10');
   assert.equal(loaded.slots[0]!.mode, 'automatisch');
-  // 5 minutes were the old default: now 60 s
-  assert.equal(loaded.slots[0]!.waitSeconds, 60);
+  // 5 minutes were the old default: now 30 s
+  assert.equal(loaded.slots[0]!.waitSeconds, 30);
   assert.equal('waitMinutes' in loaded.slots[0]!, false);
   assert.equal(loaded.legacyRpcUrl, undefined);
 
@@ -200,9 +200,19 @@ test('waiting time: minutes of 1.2.3 become seconds, the old default 5 min becom
   const loaded = loadSettings(memoryStorage({ einstellungen: JSON.stringify(stored) }));
   assert.deepEqual(
     loaded.slots.map((slot) => slot.waitSeconds),
-    [60, 600, 0],
+    [30, 600, 0],
   );
-  assert.equal(newSlot('8453', '8').waitSeconds, 60);
+  assert.equal(newSlot('8453', '8').waitSeconds, 30);
+  // 60 s, the default up to 1.53.0, becomes 30 s once; chosen by hand afterwards it stays
+  const old = JSON.parse(JSON.stringify(settings));
+  old.slots[0].waitSeconds = 60;
+  old.slots[1].waitSeconds = 90;
+  delete old.waitDefault30;
+  const moved = loadSettings(memoryStorage({ einstellungen: JSON.stringify(old) }));
+  assert.deepEqual([moved.slots[0]!.waitSeconds, moved.slots[1]!.waitSeconds], [30, 90]);
+  assert.equal(moved.waitDefault30, true);
+  const chosen = loadSettings(memoryStorage({ einstellungen: JSON.stringify({ ...old, waitDefault30: true }) }));
+  assert.equal(chosen.slots[0]!.waitSeconds, 60);
   assert.equal(slotConfig(loaded, loaded.slots[1]!, CONTRACTS).waitSeconds, 600);
   const slot = loaded.slots[0]!;
   applySlotPatch(slot, { waitSeconds: '45' });
