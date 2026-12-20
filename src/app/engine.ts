@@ -36,6 +36,7 @@ import type { ApiGet } from '../nest.ts';
 import type { HttpResponse } from '../http.ts';
 import type { ApiRequest } from './device.ts';
 import { KyberClient, type SwapAggregator } from './aggregator.ts';
+import { PairVolatility } from './pair-volatility.ts';
 import { VeloraClient } from './velora.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
@@ -696,7 +697,9 @@ export class Engine {
         'info',
         range.art === 'start'
           ? 'Range beim Rebalance: wie beim Start.'
-          : `Range beim Rebalance: −${formatNumber(range.unten)} % / +${formatNumber(range.oben)} % um den Preis.`,
+          : range.art === 'auto'
+            ? 'Range beim Rebalance: automatisch (die Breite mit der besten Netto-APR nach den Kosten der Rebalances).'
+            : `Range beim Rebalance: −${formatNumber(range.unten)} % / +${formatNumber(range.oben)} % um den Preis.`,
       );
     }
     if ('compoundHours' in patch) {
@@ -1549,8 +1552,18 @@ export class Engine {
       fetchJson: this.fetchJson(),
       apiGet: this.apiGet(),
       aggregators: this.aggregators(),
+      volatility: (symbol0, symbol1) => this.pairVolatility()?.of(symbol0, symbol1) ?? Promise.resolve(undefined),
       ...(this.opts.fablesDirect === false ? { fablesSources: ['mirror'] as const, inBrowser: true } : {}),
     });
+  }
+
+  /** Volatility of a pair from Hyperliquid's candles (range optimizer, table "Range & APR"); shared by all bots. */
+  private volatilities?: PairVolatility;
+  pairVolatility(): PairVolatility | undefined {
+    const request = this.opts.apiRequest;
+    if (!request) return undefined;
+    this.volatilities ??= new PairVolatility(request);
+    return this.volatilities;
   }
 
   /** KyberSwap and Velora for the reward swaps of the bots (over apiRequest); shared by all bots. */

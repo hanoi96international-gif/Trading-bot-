@@ -13,7 +13,7 @@ const CONTRACTS_KEY = 'vertraege';
 export type SlotMode = 'aus' | 'beobachten' | 'automatisch';
 
 /** "start": every rebalance keeps the width of the start position; "manuell": distances below and above the price. */
-export type RangeSetting = { art: 'start' } | { art: 'manuell'; unten: number; oben: number };
+export type RangeSetting = { art: 'start' } | { art: 'manuell'; unten: number; oben: number } | { art: 'auto' };
 
 export interface SlotSettings {
   id: string;
@@ -284,6 +284,7 @@ export function slotConfig(app: AppSettings, slot: SlotSettings, contracts: Cont
     rpcUrl: slot.chainId ? rpcUrlOrEmpty(app, slot.chainId) : app.legacyRpcUrl ?? '',
     positionId: BigInt(slot.positionId),
     range: slot.range.art === 'manuell' ? { below: slot.range.unten, above: slot.range.oben } : undefined,
+    autoRange: slot.range.art === 'auto' || undefined,
     compoundHours: slot.compoundHours,
     slippagePercent: slot.slippagePercent,
     waitSeconds: slot.waitSeconds,
@@ -438,6 +439,7 @@ export function applySlotPatch(slot: SlotSettings, patch: Record<string, unknown
 function parseRange(value: unknown): RangeSetting {
   const range = value as { art?: unknown; unten?: unknown; oben?: unknown } | null;
   if (range?.art === 'start') return { art: 'start' };
+  if (range?.art === 'auto') return { art: 'auto' };
   if (range?.art === 'manuell') {
     return {
       art: 'manuell',
@@ -445,7 +447,7 @@ function parseRange(value: unknown): RangeSetting {
       oben: numberIn(range.oben, 0.01, 1000, 'Der Abstand nach oben muss zwischen 0,01 und 1000 % liegen.'),
     };
   }
-  throw new ValidationError('Range: „wie beim Start“ oder „manuell“.');
+  throw new ValidationError('Range: „wie beim Start“, „automatisch“ oder „manuell“.');
 }
 
 /** Own RPC URL and gas limit of one chain; an empty value goes back to the chain's default. */

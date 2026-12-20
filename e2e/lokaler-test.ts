@@ -292,6 +292,8 @@ async function inProcessBot(
     aggregators?: readonly SwapAggregator[];
     /** Hub tokens of the reward swap (scenario H). */
     rewardHubs?: readonly string[];
+    /** Volatility of the pair for the range optimizer (scenario O). */
+    volatility?: (symbol0: string, symbol1: string) => Promise<number | undefined>;
   } = {},
 ): Promise<Rebalancer> {
   const cfg = readConfig(env({ PRIVATE_KEY: key, ...extraEnv }));
@@ -306,7 +308,11 @@ async function inProcessBot(
   const store = options.store ?? new StateStore(fileDocument(cfg.stateFile));
   const chain = new Chain(p, wallet, 8453n, out.log);
   chain.speedUpMs = options.speedUpMs;
-  const bot = new Rebalancer(cfg, chain, store, out, wallet.address, { aggregators: options.aggregators, rewardHubs: options.rewardHubs });
+  const bot = new Rebalancer(cfg, chain, store, out, wallet.address, {
+    aggregators: options.aggregators,
+    rewardHubs: options.rewardHubs,
+    volatility: options.volatility,
+  });
   await bot.init();
   return bot;
 }
@@ -1479,6 +1485,74 @@ console.log('\n=== N: ±0,5 % auf CL100, fremder Trade schiebt den Preis zwische
   assert.ok(room >= 20, `Preis mindestens 20 Ticks (0,2 %) vom Rand, ist ${room} in [${position.tickLower}, ${position.tickUpper}) bei ${now}`);
   assert.ok(Number(position.tickUpper) - Number(position.tickLower) <= 200, 'höchstens zwei Schritte breit');
   ok(`N: ±0,5 % auf CL100, Preis nach dem Tausch an den Rand geschoben: Bereich neu um den Preis gelegt (#${id} -> #${next}, ${room} Ticks Abstand zum Rand)`);
+}
+
+// ================================================================== O: range optimizer (RANGE_BREITE_PROZENT=auto)
+console.log('\n=== O: Range automatisch: ruhiges Paar eng, wildes Paar breit, ohne Schwankung die Breite vom Start ===');
+{
+  const botO = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botO.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(botO.address, weth('10'))).wait();
+  await (await d.usdc.mint(botO.address, usdc('50000'))).wait();
+  // the pool earns fees (as the pool tape tells them): an unstaked position earns them
+  const [fee0, fee1] = amounts('0.0002', '0.6');
+  await (await d.poolTape.setFeeRate(poolAddress, fee0, fee1)).wait();
+  await mine(5, 3600); // the tape tells a rate over at least 10 minutes
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botO, base - 100, base + 100, amounts('0.5', '1500'));
+  const stateO = join(WORK, 'o.json');
+  const lines: string[] = [];
+  let sigma: number | undefined = 0.05;
+  const bot = await inProcessBot(
+    'O',
+    botO.privateKey,
+    { ZUSTAND_DATEI: stateO, POSITION_ID: id.toString(), STAKEN: 'nein', RANGE_BREITE_PROZENT: 'auto' },
+    lines,
+    { volatility: async () => sigma },
+  );
+  const sign = (text: string) => Number(text.replace('−', '-').replace(/\./g, '').replace(',', '.'));
+  /** The width the bot chose at the rebalance and the net APR it listed for each candidate. */
+  const choice = (from: number) => {
+    const line = lines.slice(from).find((l) => l.startsWith('Range automatisch: ±'));
+    assert.ok(line, `Wahl im Protokoll: ${lines.slice(from).join(' | ')}`);
+    const chosen = sign(/^Range automatisch: ±([\d,]+) %/.exec(line)![1]!);
+    const nets = [...line.matchAll(/±([\d,]+) % ([+−][\d.]+) %/g)].map((m) => ({ percent: sign(m[1]!), net: sign(m[2]!) }));
+    return { chosen, nets };
+  };
+  const rebalanceOut = async () => {
+    const before = BigInt(readState(stateO).tokenId!);
+    const position = await positionOf(before);
+    await moveTo(Number(position.tickUpper) + 150);
+    const from = lines.length;
+    await bot.tick();
+    const state = readState(stateO);
+    assert.equal(state.rebalance, undefined, 'Rebalance fertig');
+    const next = BigInt(state.tokenId!);
+    assert.notEqual(next, before, 'neue Position');
+    return { from, position: await positionOf(next) };
+  };
+  const widthOf = (position: { tickLower: bigint | number; tickUpper: bigint | number }) => Number(position.tickUpper) - Number(position.tickLower);
+  const ticksFor = (percent: number) => 2 * Math.log(1 + percent / 100) / Math.log(1.0001);
+
+  const calm = await rebalanceOut();
+  const first = choice(calm.from);
+  assert.ok(first.nets.length >= 6, `Netto je Breite (${first.nets.length})`);
+  const best1 = first.nets.reduce((a, b) => (b.net > a.net ? b : a));
+  assert.equal(first.chosen, best1.percent, 'die Breite mit der besten Netto-APR');
+  assert.ok(Math.abs(widthOf(calm.position) - ticksFor(first.chosen)) <= 200, `Breite passt zu ±${first.chosen} % (${widthOf(calm.position)} Ticks)`);
+
+  sigma = 3;
+  const wild = await rebalanceOut();
+  const second = choice(wild.from);
+  assert.ok(second.chosen > first.chosen, `wildes Paar breiter (±${second.chosen} % statt ±${first.chosen} %)`);
+  assert.ok(Math.abs(widthOf(wild.position) - ticksFor(second.chosen)) <= 200, `Breite passt zu ±${second.chosen} % (${widthOf(wild.position)} Ticks)`);
+
+  sigma = undefined;
+  const unknown = await rebalanceOut();
+  assert.ok(lines.slice(unknown.from).some((l) => l.includes('Schwankung des Paars ist nicht bekannt')), 'ohne Schwankung: Hinweis');
+  assert.ok(widthOf(unknown.position) <= 200, `Breite vom Start (±1 %: ${widthOf(unknown.position)} Ticks)`);
+  await (await d.poolTape.setFeeRate(poolAddress, 0, 0)).wait();
+  ok(`O: Range automatisch: ruhig ±${first.chosen} %, wild ±${second.chosen} %, ohne Schwankung die Breite vom Start`);
 }
 
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);

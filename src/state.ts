@@ -80,6 +80,8 @@ export interface RebalanceState {
   replans?: number;
   /** Times the planned range was placed again around a price that had moved next to its bound before the mint. */
   recentres?: number;
+  /** Range optimizer (Config.autoRange): the ±percent chosen for this rebalance's new position; 0: none (the start's). */
+  autoPercent?: number;
   /** No further step before this time (ms): after too many replans or failures in a row. */
   retryAt?: number;
   /** Why the operation waits until retryAt (for the log). */

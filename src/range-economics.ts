@@ -83,3 +83,30 @@ export function bestNetRange(ranges: readonly NetRange[]): NetRange | undefined 
   for (const range of ranges) if (!best || range.net > best.net) best = range;
   return best;
 }
+
+/** How a position earns: staked in a gauge or farm, a farm keeping the fees, rewards paid to every position in range. */
+export interface EarningWay {
+  staked: boolean;
+  /** Algebra farms (Blackhole, Thena): a farmed position keeps its fees besides the rewards. */
+  farms?: boolean;
+  /** Pharaoh, Ramses: the gauge pays every position in range, staking or not. */
+  positionRewards?: boolean;
+}
+
+/** APR (percent) a range earns while in range, from the reward APR and the fee APR of the table "Range & APR". */
+export function earningApr(rewards: number | undefined, fees: number | undefined, way: EarningWay): number {
+  const r = rewards ?? 0;
+  const f = fees ?? 0;
+  if (way.positionRewards) return r + f;
+  if (way.staked) return way.farms ? r + f : r;
+  return f;
+}
+
+/**
+ * What a rebalance costs: half the value is swapped (pool fee plus some price impact) and about seven transactions
+ * are sent (some 0.35 $ on the L2s, 8 $ on Ethereum).
+ */
+export function rebalanceCosts(feePips: number, chainId: number | bigint | string, valueUsd: number): RangeCosts {
+  const gasUsd = String(chainId) === '1' ? 8 : 0.35;
+  return { swapCost: feePips / 1_000_000 + 0.0002, gasShare: gasUsd / (valueUsd > 1 ? valueUsd : 1000) };
+}

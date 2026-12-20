@@ -1253,6 +1253,16 @@ assert.ok(
   narrowAero! > wideAero! && narrowFees! > wideFees!,
   `enge Range: höhere APR (±0,5 %: ${narrowAero} / ${narrowFees}, ±3,5 %: ${wideAero} / ${wideFees})`,
 );
+// the range optimizer: the table shows its candidates, the net line the width it would take now
+await dialog.getByLabel(/^Automatisch: die Breite mit der besten Netto-APR/).check();
+await until('Netto-Zeile mit der Wahl', async () => /jetzt wäre es ±[\d,]+ %/.test(await dialog.locator('.apr-net').innerText()), 60);
+const netLine = await dialog.locator('.apr-net').innerText();
+const autoPick = /jetzt wäre es (±[\d,]+ %)/.exec(netLine)![1]!;
+assert.ok(netLine.includes('±20 %') && netLine.includes('±5 %'), `alle Breiten der Wahl (${netLine})`);
+await until('Wahl markiert', async () => (await dialog.locator('.apr-row.selected').count()) === 1, 10);
+assert.ok((await dialog.locator('.apr-row.selected').innerText()).includes(autoPick), `markiert: ${autoPick}`);
+await shot('3a-range-automatisch');
+ok(`Range automatisch im Dialog: ${autoPick} (${netLine.slice(0, 120)}…)`);
 await dialog.getByRole('button', { name: '±10 %' }).click();
 await until('Eingabe-Zeile', async () => (await dialog.innerText()).includes('Eingabe'), 60);
 await dialog.locator('.apr-row', { hasText: '±1,5 %' }).first().click();

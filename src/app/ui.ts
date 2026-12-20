@@ -54,8 +54,8 @@ import {
 import { DEX_NAMES as SOLANA_DEX_NAMES, type SolanaDex } from './solana-positions.ts';
 import { SOLANA_DEXES } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
-import type { AprRange, AprView, BotStatus, OperationKind, PositionView } from '../rebalancer.ts';
-import { bestNetRange, netRange } from '../range-economics.ts';
+import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
+import { bestNetRange, earningApr as rangeEarningApr, netRange, rebalanceCosts } from '../range-economics.ts';
 import { PairVolatility } from './pair-volatility.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import { exportPrivateKey, solanaFromMnemonic } from '../solana/keys.ts';
@@ -148,6 +148,8 @@ const LIVE_MS = 15_000;
 const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
 const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
+/** The range optimizer's choice in the range dialogs. */
+const AUTO_RANGE_LABEL = 'Automatisch: die Breite mit der besten Netto-APR nach den Kosten der Rebalances';
 
 /** A percent that can be very large (the APR of the narrowest range of a pool): thousands and millions in words. */
 function bigPercent(value: number | undefined): string {
@@ -5032,7 +5034,9 @@ export class AppUi {
     const next =
       range.art === 'manuell'
         ? `manuell: −${num(range.unten)} % / +${num(range.oben)} % um den Preis`
-        : `wie beim Start: ±${num(view.start?.percent ?? view.next.below)} % um den Preis`;
+        : range.art === 'auto'
+          ? 'automatisch: die Breite mit der besten Netto-APR'
+          : `wie beim Start: ±${num(view.start?.percent ?? view.next.below)} % um den Preis`;
     return h(
       'div',
       { class: 'range-box' },
@@ -6109,32 +6113,43 @@ export class AppUi {
    * The net APR of the table's ranges: their APR less what the rebalances cost (locked-in impermanent loss, swaps,
    * gas), for the volatility of the pair over the last week. Undefined if it is not known.
    */
-  private async netRangeText(slot: SlotStatus, apr: AprView): Promise<string | undefined> {
+  private async netRangeText(slot: SlotStatus, apr: AprView): Promise<{ text: string; best: number } | undefined> {
     const view = slot.bot?.position;
     const request = this.hooks.platform.request;
-    if (!view || !request) return undefined;
-    this.pairVolatility ??= new PairVolatility((req, ms) => request(req, ms));
-    const sigma = await this.pairVolatility.of(view.token0, view.token1).catch(() => undefined);
+    if (!view) return undefined;
+    const volatility = this.engine?.pairVolatility() ?? (request ? (this.pairVolatility ??= new PairVolatility((req, ms) => request(req, ms))) : undefined);
+    if (!volatility) return undefined;
+    const sigma = await volatility.of(view.token0, view.token1).catch(() => undefined);
     if (sigma === undefined) return undefined;
-    const reference = apr.referenceUsd ?? 1000;
-    // a rebalance swaps half the value (pool fee and price impact) and sends some seven transactions
-    const costs = {
-      swapCost: (view.feeTier ?? 500) / 1_000_000 + 0.0002,
-      gasShare: (slot.settings.chainId === '1' ? 8 : 0.35) / reference,
+    // as the bot reckons at a rebalance (Rebalancer.chooseAutoPercent)
+    const stake = slot.settings.stake;
+    const way = {
+      staked: view.hasGauge && (stake === 'ja' || (stake === 'auto' && view.staked)),
+      farms: view.farming === true,
+      positionRewards: view.positionRewards === true,
     };
+    const costs = rebalanceCosts(view.feeTier ?? 500, slot.settings.chainId, apr.referenceUsd ?? 1000);
+    const seen = new Set<string>();
     const rows = apr.ranges
       .filter((range) => near(range.below, range.above))
-      .map((range) => netRange(range.below, Math.max(range.aero ?? 0, range.fees ?? 0), sigma, costs));
+      .filter((range) => {
+        const key = range.below.toFixed(4);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort((a, b) => a.below - b.below)
+      .map((range) => netRange(range.below, rangeEarningApr(range.aero, range.fees, way), sigma, costs));
     const best = bestNetRange(rows);
     if (!best) return undefined;
     const sign = (value: number) => `${value >= 0 ? '+' : '−'}${num(Math.abs(value), 0)} %`;
-    return (
+    const text =
       `Netto nach den Verlusten durch Rebalances (Schwankung des Paars ${num(sigma * 100, 0)} % im Jahr, Kurse der letzten 7 Tage): ` +
       rows.map((row) => `±${num(row.percent)} % ${sign(row.net)} (${num(row.rebalances, 0)} Rebalances im Jahr)`).join(', ') +
       (best.net > 0
         ? `. Am meisten bringt ±${num(best.percent)} %.`
-        : `. Keine dieser Breiten verdient nach den Rebalances mehr als Halten; am wenigsten verliert ±${num(best.percent)} %.`)
-    );
+        : `. Keine dieser Breiten verdient nach den Rebalances mehr als Halten; am wenigsten verliert ±${num(best.percent)} %.`);
+    return { text, best: best.percent };
   }
 
   private newPositionDialog(slot: SlotStatus): void {
@@ -6145,12 +6160,13 @@ export class AppUi {
     // a position the app just made: the width asked for, as the bot's range (the grid may have made it wider)
     const wanted = this.wantedRange.get(slot.id);
     const startRadio = h('input', { type: 'radio', name: 'range', checked: wanted === undefined });
+    const autoRangeRadio = h('input', { type: 'radio', name: 'range' });
     const manualRadio = h('input', { type: 'radio', name: 'range', checked: wanted !== undefined });
     const below = h('input', { type: 'text', inputmode: 'decimal', value: wanted === undefined ? '' : numInput(wanted), 'aria-label': 'Abstand nach unten in Prozent' });
     const above = h('input', { type: 'text', inputmode: 'decimal', value: wanted === undefined ? '' : numInput(wanted), 'aria-label': 'Abstand nach oben in Prozent' });
     const manualFields = h('div', { class: 'row' }, h('label', { class: 'field' }, 'unten −%', below), h('label', { class: 'field' }, 'oben +%', above));
     const syncFields = () => manualFields.classList.toggle('disabled', !manualRadio.checked);
-    for (const input of [startRadio, manualRadio]) input.addEventListener('change', syncFields);
+    for (const input of [startRadio, autoRangeRadio, manualRadio]) input.addEventListener('change', syncFields);
     for (const input of [below, above]) {
       input.addEventListener('input', () => {
         manualRadio.checked = true;
@@ -6197,6 +6213,7 @@ export class AppUi {
         h('label', { class: 'option' }, watch, h('span', {}, 'Nur beobachten: zeigt im Protokoll, was er tun würde')),
         h('h3', {}, 'Range beim Rebalance'),
         h('label', { class: 'option' }, startRadio, h('span', {}, `Wie jetzt: ${start ? `±${num(start.percent)} %` : 'gleiche Breite wie die Position'}`)),
+        h('label', { class: 'option' }, autoRangeRadio, h('span', {}, AUTO_RANGE_LABEL)),
         h('label', { class: 'option' }, manualRadio, h('span', {}, 'Andere Breite um den Preis')),
         manualFields,
         chips,
@@ -6212,7 +6229,7 @@ export class AppUi {
       'Übernehmen',
       () => {
         try {
-          let range: RangeSetting = { art: 'start' };
+          let range: RangeSetting = autoRangeRadio.checked ? { art: 'auto' } : { art: 'start' };
           if (manualRadio.checked) {
             const b = parseNumber(below.value);
             const a = parseNumber(above.value);
@@ -6335,6 +6352,7 @@ export class AppUi {
       'aria-label': 'Abstand nach oben in Prozent',
     });
     const startRadio = h('input', { type: 'radio', name: 'range', checked: current.art === 'start' });
+    const autoRangeRadio = h('input', { type: 'radio', name: 'range', checked: current.art === 'auto' });
     const manualRadio = h('input', { type: 'radio', name: 'range', checked: current.art === 'manuell' });
     const manualFields = h('div', { class: 'row' }, h('label', { class: 'field' }, 'unten −%', below), h('label', { class: 'field' }, 'oben +%', above));
     const stake = stakeSelect(slotDex(slot.settings), slot.settings.stake, slot.bot?.position?.rewardSymbol, 'bisher');
@@ -6349,6 +6367,7 @@ export class AppUi {
     };
     const choice = (): RangeSetting => {
       if (startRadio.checked) return { art: 'start' };
+      if (autoRangeRadio.checked) return { art: 'auto' };
       const manual = readManual();
       if (!manual) throw new ValidationError('Trag unten und oben den Abstand vom Preis in % ein, z. B. 0,5 und 0,5.');
       return { art: 'manuell', unten: manual.below, oben: manual.above };
@@ -6356,11 +6375,14 @@ export class AppUi {
     const syncFields = () => manualFields.classList.toggle('disabled', !manualRadio.checked);
 
     const rows: { range: AprRange; row: HTMLElement }[] = [];
+    // the width the range optimizer would take now (from the net line)
+    let autoBest: number | undefined;
     const highlight = () => {
       const manual = readManual();
       for (const { range, row } of rows) {
-        const selected =
-          range.source === 'start'
+        const selected = autoRangeRadio.checked
+          ? autoBest !== undefined && near(range.below, autoBest) && near(range.above, autoBest)
+          : range.source === 'start'
             ? startRadio.checked
             : manualRadio.checked && manual !== undefined && near(range.below, manual.below) && near(range.above, manual.above);
         row.classList.toggle('selected', selected);
@@ -6391,7 +6413,7 @@ export class AppUi {
       );
       for (const range of apr.ranges) {
         const label = near(range.below, range.above) ? `±${num(range.below)} %` : `−${num(range.below)} / +${num(range.above)} %`;
-        const tag = { start: 'Start', manuell: 'eingestellt', eingabe: 'Eingabe', vorschlag: '' }[range.source];
+        const tag = { start: 'Start', manuell: 'eingestellt', eingabe: autoRangeRadio.checked ? '' : 'Eingabe', vorschlag: '' }[range.source];
         const row = h(
           'button',
           { type: 'button', class: 'apr-row', onclick: () => pick(range) },
@@ -6414,8 +6436,16 @@ export class AppUi {
       // what each width keeps after the losses its rebalances lock in (read in the background)
       const net = h('p', { class: 'small apr-net' });
       table.appendChild(net);
-      void this.netRangeText(slot, apr).then((text) => {
-        net.textContent = text ?? '';
+      void this.netRangeText(slot, apr).then((result) => {
+        autoBest = result?.best;
+        net.textContent = !result
+          ? autoRangeRadio.checked
+            ? 'Range automatisch: die Schwankung des Paars ist gerade nicht bekannt; dann nimmt der Bot die Breite vom Start.'
+            : ''
+          : autoRangeRadio.checked
+            ? `${result.text} Automatisch nimmt der Bot beim nächsten Rebalance die beste Breite mit den Zahlen von dann (jetzt wäre es ±${num(result.best)} %).`
+            : result.text;
+        highlight();
       });
     };
 
@@ -6433,7 +6463,12 @@ export class AppUi {
       stamp.textContent = 'liest …';
       try {
         const manual = readManual();
-        renderTable(await engine.refreshApr(slot.id, manualRadio.checked && manual ? [manual] : []));
+        const extra = autoRangeRadio.checked
+          ? AUTO_RANGE_WIDTHS.map((p) => ({ below: p, above: p }))
+          : manualRadio.checked && manual
+            ? [manual]
+            : [];
+        renderTable(await engine.refreshApr(slot.id, extra));
         message.textContent = '';
       } catch (error) {
         message.textContent = errorText(error);
@@ -6446,11 +6481,11 @@ export class AppUi {
         void loadApr();
       }
     };
-    for (const input of [startRadio, manualRadio]) {
+    for (const input of [startRadio, autoRangeRadio, manualRadio]) {
       input.addEventListener('change', () => {
         syncFields();
         highlight();
-        if (manualRadio.checked && readManual()) void loadApr();
+        if ((manualRadio.checked && readManual()) || autoRangeRadio.checked) void loadApr();
       });
     }
     for (const input of [below, above]) {
@@ -6490,6 +6525,7 @@ export class AppUi {
       `Range & APR · ${slot.label}`,
       [
         h('label', { class: 'option' }, startRadio, h('span', {}, `Wie beim Start: ${start ? `±${num(start.percent)} %` : 'Breite der ersten Position'}`)),
+        h('label', { class: 'option' }, autoRangeRadio, h('span', {}, AUTO_RANGE_LABEL)),
         h('label', { class: 'option' }, manualRadio, h('span', {}, 'Manuell')),
         manualFields,
         chips,

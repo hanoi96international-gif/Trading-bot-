@@ -12,6 +12,7 @@ import { Rebalancer, watchDelay } from './rebalancer.ts';
 import { StateStore } from './state.ts';
 import { KyberClient, type Requester } from './app/aggregator.ts';
 import { VeloraClient } from './app/velora.ts';
+import { PairVolatility } from './app/pair-volatility.ts';
 
 function loadEnvFile(path = process.env.ENV_DATEI ?? '.env'): void {
   if (existsSync(path)) process.loadEnvFile(path);
@@ -73,6 +74,15 @@ async function main(): Promise<void> {
     });
   }
   if (!oneShot) acquireLock(`${cfg.stateFile}.lock`, 'Der Bot');
+  const volatilities = new PairVolatility(async (request, timeoutMs) => {
+    const response = await fetch(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return { status: response.status, body: await response.text() };
+  });
   const bot = new Rebalancer(cfg, chain, new StateStore(fileDocument(cfg.stateFile), oneShot), out, account, {
     oneShot,
     // Fables: the proofs of the FABLES rewards (one file for all wallets)
@@ -81,6 +91,8 @@ async function main(): Promise<void> {
       if (!response.ok) throw new Error(`${new URL(url).host} antwortet mit HTTP ${response.status}`);
       return response.json();
     },
+    // range optimizer (RANGE_BREITE_PROZENT=auto): the pair's volatility from Hyperliquid's hourly candles
+    ...(cfg.autoRange ? { volatility: (symbol0: string, symbol1: string) => volatilities.of(symbol0, symbol1) } : {}),
     // Nest: the signed claim of the wallet's NEST and the reports of the bot's liquidity transactions
     apiGet: async (url) => {
       const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });

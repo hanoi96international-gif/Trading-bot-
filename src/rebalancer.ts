@@ -48,6 +48,7 @@ import {
   liquidityUnitValue,
 } from './apr.ts';
 import { type Config, ConfigError } from './config.ts';
+import { bestNetRange, earningApr, netRange, rebalanceCosts } from './range-economics.ts';
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
 import { PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
@@ -315,7 +316,15 @@ export interface RebalancerOptions {
    * Default: the wrapped gas coin and the dollar stablecoins of the chain (tests name their own).
    */
   rewardHubs?: readonly string[];
+  /**
+   * Annual volatility of the price of token0 in token1, by their symbols (the app: Hyperliquid's hourly candles of a
+   * week, src/app/pair-volatility.ts): the range optimizer (Config.autoRange) needs it; undefined: unknown.
+   */
+  volatility?: (symbol0: string, symbol1: string) => Promise<number | undefined>;
 }
+
+/** Widths (±%) the range optimizer chooses from at a rebalance. */
+export const AUTO_RANGE_WIDTHS = [0.5, 1, 1.5, 2.5, 3.5, 5, 10, 20];
 
 /**
  * A reward is swapped over a hub token (two swaps) only when there is no direct pool to the pair or the way over the
@@ -681,6 +690,7 @@ export class Rebalancer {
   private readonly hints: (typeof HINTS)['cli' | 'app'];
   private readonly aggregators: readonly SwapAggregator[];
   private readonly rewardHubs?: readonly string[];
+  private readonly volatility?: (symbol0: string, symbol1: string) => Promise<number | undefined>;
 
   constructor(
     private readonly cfg: Config,
@@ -694,6 +704,7 @@ export class Rebalancer {
     this.hints = HINTS[options.ui ?? 'cli'];
     this.aggregators = (options.aggregators ?? []).filter((aggregator) => aggregator.supports(chain.chainId.toString()));
     this.rewardHubs = options.rewardHubs?.map((address) => getAddress(address));
+    this.volatility = options.volatility;
     const adapter = dexAdapter(cfg.dex);
     // a DEX that pays rewards to the positions on some chains only (Ramses V3: on HyperEVM, not on Robinhood Chain)
     this.dex =
@@ -2832,6 +2843,10 @@ export class Rebalancer {
       if (!this.cfg.range && this.state.start?.percent === undefined) {
         old = await this.positionTicks(BigInt(rb.oldTokenId));
       }
+      if (this.cfg.autoRange && rb.autoPercent === undefined) {
+        rb.autoPercent = (await this.chooseAutoPercent(rb, meta, pool)) ?? 0;
+        this.save();
+      }
       range = this.targetRange(pool.tick, meta, old.tickLower, old.tickUpper);
       rb.tickLower = range.tickLower;
       rb.tickUpper = range.tickUpper;
@@ -4647,6 +4662,49 @@ export class Rebalancer {
   }
 
   /**
+   * Range optimizer: the width of AUTO_RANGE_WIDTHS with the best net APR for the new position (its APR from the
+   * pool's rates as in the table "Range & APR", less what its rebalances cost at the pair's volatility). Undefined
+   * (the start's width) when the volatility or the rates are not known.
+   */
+  private async chooseAutoPercent(rb: RebalanceState, meta: PoolMeta, pool: PoolView): Promise<number | undefined> {
+    try {
+      const sigma = this.volatility ? await this.volatility(meta.token0.symbol, meta.token1.symbol) : undefined;
+      if (sigma === undefined || !this.oracle) {
+        this.out.log('Range automatisch: die Schwankung des Paars ist nicht bekannt, ich nehme die Breite vom Start.');
+        return undefined;
+      }
+      const position = await this.readPosition(BigInt(rb.oldTokenId));
+      const view = await this.aprView(position, meta, pool, AUTO_RANGE_WIDTHS.map((p) => ({ below: p, above: p })));
+      const way = { staked: rb.stakeAfter === true, farms: this.farms, positionRewards: this.dex.positionRewards !== undefined };
+      const costs = rebalanceCosts(pool.fee, this.chain.chainId, view.referenceUsd ?? 1000);
+      // a width whose APR is not known (no price, fees not measured yet) cannot be compared
+      const known = (range: AprRange) =>
+        way.positionRewards || (way.staked && way.farms)
+          ? range.aero !== undefined || range.fees !== undefined
+          : way.staked
+            ? range.aero !== undefined
+            : range.fees !== undefined;
+      const rows = view.ranges
+        .filter((range) => range.below === range.above && AUTO_RANGE_WIDTHS.includes(range.below) && known(range))
+        .map((range) => netRange(range.below, earningApr(range.aero, range.fees, way), sigma, costs));
+      const best = bestNetRange(rows);
+      if (!best) {
+        this.out.log('Range automatisch: die APR je Breite ist gerade nicht bekannt, ich nehme die Breite vom Start.');
+        return undefined;
+      }
+      const sign = (value: number) => `${value >= 0 ? '+' : '−'}${Math.round(Math.abs(value)).toLocaleString('de-DE')} %`;
+      this.out.log(
+        `Range automatisch: ±${formatNumber(best.percent)} % (netto ${sign(best.net)} im Jahr nach den Kosten der Rebalances; ` +
+          `Schwankung des Paars ${Math.round(sigma * 100).toLocaleString('de-DE')} % im Jahr; ${rows.map((row) => `±${formatNumber(row.percent)} % ${sign(row.net)}`).join(', ')}).`,
+      );
+      return best.percent;
+    } catch (error) {
+      this.out.log(`Range automatisch: ${describeError(error)}. Ich nehme die Breite vom Start.`);
+      return undefined;
+    }
+  }
+
+  /**
    * The price sits next to a bound of the range planned for the new position (closer than RANGE_EDGE_SHARE of a
    * step, or of a fifth of a wider range), and a range planned now would be another one: worth placing it again
    * (at most MAX_RECENTRES times a rebalance, then it is minted as planned while the price is inside).
@@ -4662,6 +4720,9 @@ export class Rebalancer {
   }
 
   private rangePercents(fallbackLower: number, fallbackUpper: number): { below: number; above: number } {
+    // the range optimizer's choice of this rebalance (0: none, the start's width)
+    const auto = this.cfg.autoRange ? this.state.rebalance?.autoPercent : undefined;
+    if (auto) return { below: auto, above: auto };
     const manual = this.cfg.range;
     if (manual) return manual;
     const percent = this.state.start?.percent ?? symmetricPercent(fallbackLower, fallbackUpper);
@@ -4669,6 +4730,10 @@ export class Rebalancer {
   }
 
   private describeRangeSetting(): string {
+    if (this.cfg.autoRange) {
+      const percent = this.state.start?.percent;
+      return `automatisch, die Breite mit der besten Netto-APR${percent === undefined ? '' : ` (ohne Daten ±${formatNumber(percent)} % wie beim Start)`}`;
+    }
     const manual = this.cfg.range;
     if (manual) return `manuell, −${formatNumber(manual.below)} % / +${formatNumber(manual.above)} % um den Preis`;
     const percent = this.state.start?.percent;

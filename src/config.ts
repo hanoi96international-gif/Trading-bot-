@@ -24,6 +24,11 @@ export interface Config {
   poolAddress?: string;
   /** Unset: every rebalance keeps the ±percent of the start position (the one the bot took over). */
   range?: ManualRange;
+  /**
+   * Each rebalance takes the width with the best net APR after what its rebalances cost (range optimizer,
+   * src/range-economics.ts); without the pair's volatility the start's width. RANGE_BREITE_PROZENT=auto.
+   */
+  autoRange?: boolean;
   /** Fees and rewards go back into the position at least this often (hours); 0 switches it off. */
   compoundHours: number;
   slippagePercent: number;
@@ -73,7 +78,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     positionId = BigInt(positionIdText);
   }
 
-  const rangePercent = optionalNumber(env.RANGE_BREITE_PROZENT, 'RANGE_BREITE_PROZENT');
+  const autoRange = env.RANGE_BREITE_PROZENT?.trim().toLowerCase() === 'auto';
+  const rangePercent = autoRange ? undefined : optionalNumber(env.RANGE_BREITE_PROZENT, 'RANGE_BREITE_PROZENT');
   if (rangePercent !== undefined && !(rangePercent > 0 && rangePercent < 100)) {
     throw new ConfigError('RANGE_BREITE_PROZENT muss zwischen 0 und 100 liegen (z. B. 5 für 5 % unter bis 5 % über dem Preis).');
   }
@@ -125,6 +131,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     positionId,
     poolAddress: optionalAddress(env.POOL_ADRESSE, 'POOL_ADRESSE'),
     range: rangePercent === undefined ? undefined : { below: rangePercent, above: rangePercent },
+    autoRange: autoRange || undefined,
     compoundHours,
     slippagePercent,
     waitSeconds: waitSeconds(env),

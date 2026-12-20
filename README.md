@@ -1400,6 +1400,8 @@ Hintergrund prüft nur der Bot, im eingestellten Intervall. Bis 1.2.3 las die of
   Die APR dazu erscheint als Zeile „Eingabe“.
 - **Wie beim Start** (Standard): Jeder Rebalance nimmt dieselbe ±-Spanne wie die Position beim Hinzufügen.
   **Manuell:** Ab dem nächsten Rebalance gilt die gewählte Spanne.
+  **Automatisch (ab 1.55.0):** Jeder Rebalance nimmt die Breite mit der besten Netto-APR (siehe unten „Welche Breite
+  lohnt sich?“).
 - **Erträge:** staken (AERO-Rewards), nicht staken (Handelsgebühren) oder automatisch so wie bisher.
 
 Die APR ist eine Schätzung: Sie rechnet mit den Emissionen und Gebühren der letzten 24 Stunden und mit der
@@ -1419,6 +1421,21 @@ den Rand des geplanten Bereichs (fremde Trades, Freigaben, eine langsame Node), 
 Anlegen neu um den Preis (höchstens zweimal je Rebalance). Direkt nach einer eigenen Transaktion prüfen alle
 Leseanfragen, ob die Node den Block schon kennt, sonst fragt die App eine andere: Vorher konnte eine Node, die
 einen Block hinterher war, den Kurs von vor dem eigenen Tausch liefern.
+
+**Welche Breite lohnt sich? (ab 1.55.0)** Unter der Tabelle steht die **Netto-APR** jeder Breite: die APR, solange der
+Preis in der Range ist, abzüglich dessen, was die Rebalances kosten. Jeder Rebalance schreibt den Verlust gegenüber
+Halten fest (Impermanent Loss: Arbitrageure handeln gegen die Position, „loss versus rebalancing“ nach Milionis et
+al.), tauscht etwa die Hälfte des Werts (Gebühr des Pools) und zahlt Gas. Wie oft das passiert, hängt an der
+Schwankung des Paars: Die App liest sie aus den Stundenkursen der letzten 7 Tage von Hyperliquid (zwei Stablecoins:
+2 % im Jahr; ein Token ohne Markt dort: keine Netto-Zeile). Nachgerechnet mit den Stundenkursen von Mai bis Dezember
+2026: Um mit ±1,5 % nur gleichzuziehen, braucht ETH etwa 600 % APR, BTC 410 %, SOL 760 %, HYPE 1.370 %; mit ±0,5 %
+braucht ETH 1.640 %, mit ±10 % 110 %. Eine Folge: APR und dieser Verlust wachsen beide etwa mit 1/Breite. Verdient ein
+Pool mehr, als das Paar schwankt, lohnt eine enge Range bis zu der Breite, ab der die Kosten der vielen Rebalances
+überwiegen; verdient er weniger, verliert jede Breite gegenüber Halten, eine breite am wenigsten.
+**Automatisch** rechnet das bei jedem Rebalance mit den Zahlen von dann für ±0,5, 1, 1,5, 2,5, 3,5, 5, 10 und 20 % und
+nimmt die beste (Protokoll: „Range automatisch: ±2,5 % (netto +40 % im Jahr …)“). Ohne Schwankung oder APR nimmt er die
+Breite vom Start. Rechner-Bot: `RANGE_BREITE_PROZENT=auto`. Eine Schätzung: Die Schwankung der letzten Woche ist nicht
+die der nächsten.
 
 **Schneller (ab 1.54.0):** Der Bot rebalanced nach 30 statt 60 Sekunden außerhalb der Range (Positionen mit dem alten
 Standard von 60 Sekunden bekommen den neuen einmal, eine selbst gewählte Wartezeit bleibt). Jede Transaktion liest
@@ -2357,7 +2374,7 @@ Rebalance offen ist.
 | `TESTMODUS` | `ja` | `ja` = nur beobachten und Pläne zeigen, `nein` = wirklich handeln |
 | `POSITION_ID` | leer | Nummer der Position; leer = automatisch suchen |
 | `POOL_ADRESSE` | leer | grenzt die automatische Suche auf einen Pool ein (findet dann auch gestakte Positionen) |
-| `RANGE_BREITE_PROZENT` | leer | Range beim Rebalance: ±x % um den Preis; leer = dieselbe ±-Spanne wie beim Start |
+| `RANGE_BREITE_PROZENT` | leer | Range beim Rebalance: ±x % um den Preis; leer = dieselbe ±-Spanne wie beim Start; `auto` = die Breite mit der besten Netto-APR (Kurse von Hyperliquid) |
 | `AUTO_COMPOUND_STUNDEN` | `24` | spätestens so oft Erträge wieder einzahlen (`0` = aus) |
 | `WARTEZEIT_SEKUNDEN` | `30` (bis 1.53.0 `60`) | so lange muss die Position ohne Unterbrechung aus dem Bereich sein, bevor der Bot handelt (das alte `WARTEZEIT_MINUTEN` gilt weiter) |
 | `SLIPPAGE_PROZENT` | `0,5` | erlaubte Preisabweichung beim Tauschen und Ein-/Auszahlen |
@@ -2898,6 +2915,14 @@ den Preis; `gridRangeNote` nennt die Abweichung von der gewünschten Breite. Der
 neu (`driftedToEdge`, `RebalanceState.recentres`, `MAX_RECENTRES` 2), wenn der Preis näher als ein Fünftel eines
 Schritts (oder ein Zehntel der Range) an einer Grenze liegt. `CreatePlan.rangePercent` geht an den Dialog „Neue
 Position“ (`wantedRange` in `ui.ts`). e2e-Szenario N (`e2e/lokaler-test.ts`).
+
+Range-Optimierer (ab 1.55.0): `src/range-economics.ts` (`netRange`: APR × Zeit in der Range − LVR − Rebalances ×
+(halber Tausch + Gas); `lvrPerVariance`, `rebalancesPerYear`, `earningApr`, `rebalanceCosts`, `bestNetRange`),
+`src/app/pair-volatility.ts` (`PairVolatility`: Stundenkerzen von Hyperliquid, je Coin 1 h gemerkt, geteilt über
+`Engine.pairVolatility()`). `Config.autoRange` (`RangeSetting` `{ art: 'auto' }`, `RANGE_BREITE_PROZENT=auto`): der
+Rebalancer wählt im Schritt swap (`chooseAutoPercent`, `RebalanceState.autoPercent`, 0 = keine Wahl) aus
+`AUTO_RANGE_WIDTHS` mit `RebalancerOptions.volatility`. Tests: `test/range-economics.test.ts` (Formel gegen eine
+Simulation), e2e-Szenario O.
 
 Ein weiterer V3-artiger DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der Signaturen in
 `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.

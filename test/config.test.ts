@@ -30,6 +30,13 @@ test('accepts German number formats and position ids with #', () => {
   assert.equal(cfg.stake, 'nein');
 });
 
+test('RANGE_BREITE_PROZENT=auto: the range optimizer', () => {
+  const cfg = readConfig({ RPC_URL: 'x', PRIVATE_KEY: KEY, RANGE_BREITE_PROZENT: 'Auto' });
+  assert.equal(cfg.autoRange, true);
+  assert.equal(cfg.range, undefined);
+  assert.equal(readConfig({ RPC_URL: 'x', PRIVATE_KEY: KEY, RANGE_BREITE_PROZENT: '2' }).autoRange, undefined);
+});
+
 test('refuses live mode without key and broken values', () => {
   assert.throws(() => readConfig({}), ConfigError);
   assert.throws(

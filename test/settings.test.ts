@@ -54,8 +54,18 @@ test('slot changes are checked and applied all or nothing', () => {
   assert.deepEqual(cfg.range, { below: 0.5, above: 0.5 });
   assert.equal(cfg.testMode, false);
 
+  // the range optimizer
+  const auto = newSlot('8453', '8');
+  applySlotPatch(auto, { range: { art: 'auto' } });
+  assert.deepEqual(auto.range, { art: 'auto' });
+  const autoCfg = slotConfig(defaultSettings(), auto, CONTRACTS);
+  assert.equal(autoCfg.autoRange, true);
+  assert.equal(autoCfg.range, undefined);
+  assert.equal(cfg.autoRange, undefined, 'a manual range is not the optimizer');
+
   const before = structuredClone(slot);
   assert.throws(() => applySlotPatch(slot, { mode: 'beobachten', range: { art: 'manuell', unten: 95, oben: 1 } }), ValidationError);
+  assert.throws(() => applySlotPatch(slot, { range: { art: 'irgendwie' } }), ValidationError);
   assert.throws(() => applySlotPatch(slot, { compoundHours: 200 }), ValidationError);
   assert.throws(() => applySlotPatch(slot, { mode: 'turbo' }), ValidationError);
   assert.throws(() => applySlotPatch(slot, { geheim: 1 }), ValidationError);

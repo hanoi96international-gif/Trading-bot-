@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { annualVolatility, bestNetRange, lvrPerVariance, netRange, pairVolatility, rebalancesPerYear } from '../src/range-economics.ts';
+import {
+  annualVolatility,
+  bestNetRange,
+  earningApr,
+  lvrPerVariance,
+  netRange,
+  pairVolatility,
+  rebalanceCosts,
+  rebalancesPerYear,
+} from '../src/range-economics.ts';
 
 /** A price path with annual volatility σ, `stepsPerHour` steps an hour (seeded, normal steps by Box–Muller). */
 function path(sigma: number, hours: number, stepsPerHour: number, seed = 11): number[] {
@@ -104,4 +113,37 @@ test('volatility of a pool pair from Hyperliquid: one request per coin an hour, 
   assert.equal(await vol.of('USDC', 'USDT'), STABLE_PAIR_VOLATILITY);
   assert.equal(await vol.of('WETH', 'UNKNOWNX'), undefined);
   assert.equal(await vol.of('WETH', 'ETH'), 0);
+});
+
+test('what a range earns depends on how the position earns', () => {
+  // Aero: staked the rewards, unstaked the fees
+  assert.equal(earningApr(300, 40, { staked: true }), 300);
+  assert.equal(earningApr(300, 40, { staked: false }), 40);
+  // a farm keeps the fees besides the rewards; Pharaoh pays every position in range, staking or not
+  assert.equal(earningApr(300, 40, { staked: true, farms: true }), 340);
+  assert.equal(earningApr(300, 40, { staked: false, positionRewards: true }), 340);
+  assert.equal(earningApr(undefined, undefined, { staked: true }), 0);
+});
+
+test('the costs of a rebalance: half the value swapped, gas by chain', () => {
+  const base = rebalanceCosts(500, 8453n, 1000);
+  assert.ok(Math.abs(base.swapCost - 0.0007) < 1e-12);
+  assert.ok(Math.abs(base.gasShare - 0.00035) < 1e-12);
+  assert.ok(Math.abs(rebalanceCosts(500, '1', 2000).gasShare - 0.004) < 1e-12, 'Ethereum: 8 $');
+  assert.ok(Math.abs(rebalanceCosts(100, 1, 0.5).gasShare - 0.008) < 1e-12, 'an empty position counts as 1,000 $');
+});
+
+test('a calm pair is best narrow, a wild one wide', () => {
+  // APR falls about with the width (the same liquidity spread wider)
+  const widths = [0.5, 1, 1.5, 2.5, 3.5, 5, 10, 20];
+  const costs = rebalanceCosts(500, 8453n, 1000);
+  const best = (sigma: number) => bestNetRange(widths.map((w) => netRange(w, 600 / w, sigma, costs)))!.percent;
+  // APR and LVR both fall with 1/w: the fees beat the LVR at any width or at none, and the rebalances (1/w²) push
+  // the best width out from the narrowest the closer the LVR comes to the fees
+  const calm = best(0.1);
+  const usual = best(0.45);
+  const wild = best(0.6);
+  assert.equal(calm, 0.5);
+  assert.ok(usual > calm && usual < wild, `${calm} < ${usual} < ${wild}`);
+  assert.equal(wild, 20, 'the LVR beats the fees: the widest loses least');
 });
