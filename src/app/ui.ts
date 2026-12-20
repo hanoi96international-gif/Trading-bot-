@@ -409,6 +409,8 @@ export class AppUi {
   private balancesKey = '';
   /** Chains whose balances the overview reads (those with positions, Base, and every chain a balance was found on). */
   private readonly walletChains = new Set<string>(['8453']);
+  /** Width (±%) asked for when the app made a position, until the dialog "Neue Position" took it as the bot's range. */
+  private readonly wantedRange = new Map<string, number>();
   /** Period of the profit/loss of all positions on the overview. */
   private pnlPeriod = 'Gesamt';
   /** The wallet's total over time (overview), the span shown, and when it was last written to the storage. */
@@ -3629,6 +3631,8 @@ export class AppUi {
     ].filter(Boolean);
     this.toast(`Position #${positionLabel(result.tokenId)} angelegt${result.staked ? ` und ${stakedText}` : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
     const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex);
+    // the dialog "Neue Position" offers the width asked for (the grid may have made this position wider)
+    this.wantedRange.set(slot.id, plan.rangePercent);
     void this.refreshAprAll();
     this.walletChains.add(info.chainId);
     this.newPosition(slot.id);
@@ -6102,10 +6106,12 @@ export class AppUi {
     const view = slot.bot?.position;
     const auto = h('input', { type: 'radio', name: 'modus', checked: true });
     const watch = h('input', { type: 'radio', name: 'modus' });
-    const startRadio = h('input', { type: 'radio', name: 'range', checked: true });
-    const manualRadio = h('input', { type: 'radio', name: 'range' });
-    const below = h('input', { type: 'text', inputmode: 'decimal', value: '', 'aria-label': 'Abstand nach unten in Prozent' });
-    const above = h('input', { type: 'text', inputmode: 'decimal', value: '', 'aria-label': 'Abstand nach oben in Prozent' });
+    // a position the app just made: the width asked for, as the bot's range (the grid may have made it wider)
+    const wanted = this.wantedRange.get(slot.id);
+    const startRadio = h('input', { type: 'radio', name: 'range', checked: wanted === undefined });
+    const manualRadio = h('input', { type: 'radio', name: 'range', checked: wanted !== undefined });
+    const below = h('input', { type: 'text', inputmode: 'decimal', value: wanted === undefined ? '' : numInput(wanted), 'aria-label': 'Abstand nach unten in Prozent' });
+    const above = h('input', { type: 'text', inputmode: 'decimal', value: wanted === undefined ? '' : numInput(wanted), 'aria-label': 'Abstand nach oben in Prozent' });
     const manualFields = h('div', { class: 'row' }, h('label', { class: 'field' }, 'unten −%', below), h('label', { class: 'field' }, 'oben +%', above));
     const syncFields = () => manualFields.classList.toggle('disabled', !manualRadio.checked);
     for (const input of [startRadio, manualRadio]) input.addEventListener('change', syncFields);

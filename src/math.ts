@@ -20,8 +20,19 @@ export function isInRange(tick: number, tickLower: number, tickUpper: number): b
 }
 
 /**
+ * Least distance of the price to a bound of a new range, as a share of the tick spacing. Rounding a narrow range to
+ * the pool's grid (Aero CL100 ≈ 1 % a step, CL200 ≈ 2 %) can put the price right next to a bound: the position
+ * would leave its range at the slightest move and be rebalanced again at once (with ±0.5 % on CL100 the price could
+ * sit 0.05 % below the upper bound). Closer than this, the range is placed around the price instead.
+ */
+export const RANGE_EDGE_SHARE = 0.2;
+
+/**
  * Range set by distances from the current price: lower bound at price × (1 − below/100), upper bound at
- * price × (1 + above/100), both rounded to the tick spacing. The current tick is always inside the result.
+ * price × (1 + above/100), both rounded to the tick spacing. The current tick is always inside the result, at least
+ * a fifth of a spacing from either bound (RANGE_EDGE_SHARE): rounding that puts it closer places the range around
+ * it, with as many grid steps as the distances span (a range of one step that cannot hold the price so far from its
+ * bounds takes two, centred on it).
  */
 export function rangeFromPercent(
   currentTick: number,
@@ -38,11 +49,57 @@ export function rangeFromPercent(
   const minTick = Math.ceil(MIN_TICK / tickSpacing) * tickSpacing;
   const maxTick = Math.floor(MAX_TICK / tickSpacing) * tickSpacing;
   const base = Math.floor(currentTick / tickSpacing) * tickSpacing;
-  // `+ 0` turns -0 into 0
-  let tickLower = Math.max(Math.min(Math.round(lowerExact / tickSpacing) * tickSpacing, base), minTick) + 0;
-  let tickUpper = Math.min(Math.max(Math.round(upperExact / tickSpacing) * tickSpacing, base + tickSpacing), maxTick) + 0;
-  if (tickUpper - tickLower < tickSpacing) tickLower = tickUpper - tickSpacing;
-  return { tickLower, tickUpper };
+  const clamp = (lower: number, upper: number) => {
+    // `+ 0` turns -0 into 0
+    let tickLower = Math.max(lower, minTick) + 0;
+    const tickUpper = Math.min(upper, maxTick) + 0;
+    if (tickUpper - tickLower < tickSpacing) tickLower = tickUpper - tickSpacing;
+    return { tickLower, tickUpper };
+  };
+  // each bound to the nearest grid tick, the price kept inside
+  const rounded = clamp(
+    Math.min(Math.round(lowerExact / tickSpacing) * tickSpacing, base),
+    Math.max(Math.round(upperExact / tickSpacing) * tickSpacing, base + tickSpacing),
+  );
+  const margin = RANGE_EDGE_SHARE * tickSpacing;
+  const room = (range: { tickLower: number; tickUpper: number }) => Math.min(currentTick - range.tickLower, range.tickUpper - currentTick);
+  if (room(rounded) >= margin) return rounded;
+  // the price came too close to a bound: as many steps as the distances span, placed around their middle, the price
+  // at least `margin` inside
+  const steps = Math.max(1, Math.round((upperExact - lowerExact) / tickSpacing));
+  const middle = (lowerExact + upperExact) / 2;
+  const place = (count: number) => {
+    let lower = Math.round((middle - (count * tickSpacing) / 2) / tickSpacing) * tickSpacing;
+    if (currentTick - lower < margin) lower = Math.floor((currentTick - margin) / tickSpacing) * tickSpacing;
+    if (lower + count * tickSpacing - currentTick < margin) lower = Math.ceil((currentTick + margin) / tickSpacing) * tickSpacing - count * tickSpacing;
+    return { tickLower: lower, tickUpper: lower + count * tickSpacing };
+  };
+  let placed = place(steps);
+  if (room(placed) < margin) {
+    // one step cannot keep the price that far from both bounds: two, centred on the price (at least half a step
+    // to either bound)
+    const lower = Math.round(currentTick / tickSpacing) * tickSpacing - tickSpacing;
+    placed = { tickLower: lower, tickUpper: lower + 2 * tickSpacing };
+  }
+  const result = clamp(placed.tickLower, placed.tickUpper);
+  // at the limits of the tick range the price may not fit with the margin: the rounded range keeps it inside
+  return isInRange(currentTick, result.tickLower, result.tickUpper) ? result : rounded;
+}
+
+/**
+ * The range the pool's grid allows differs much from the one wanted (a narrow range on a coarse grid): a sentence
+ * that says so, for the log and the plan. Undefined when it is about the wanted width.
+ */
+export function gridRangeNote(below: number, above: number, tickLower: number, tickUpper: number, tickSpacing: number): string | undefined {
+  const wanted = (below + above) / 2;
+  const got = symmetricPercent(tickLower, tickUpper);
+  if (tickSpacing <= 1 || !(wanted > 0) || Math.abs(got - wanted) <= wanted * 0.25) return undefined;
+  const step = (Math.pow(1.0001, tickSpacing) - 1) * 100;
+  const text = (value: number) => value.toLocaleString('de-DE', { maximumFractionDigits: value < 1 ? 2 : 1 });
+  return (
+    `Gewünscht ±${text(wanted)} %, das Raster des Pools (${tickSpacing} Ticks ≈ ${text(step)} % je Schritt) ergibt ±${text(got)} %` +
+    (got > wanted ? ', so liegt der Preis nicht am Rand der neuen Position.' : '.')
+  );
 }
 
 /**

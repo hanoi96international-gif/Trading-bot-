@@ -288,10 +288,11 @@ test('the numbers of a pool: TVL, rewards and fees of a year, volume, APR of the
   const unit = ((sqrtB - sqrtP) / (sqrtP * sqrtB) / 1e18) * 2000 + ((sqrtP - sqrtA) / 1e6) * 1;
   const expected = (numbers.rewardsUsdYear! / (6e14 * unit)) * 100;
   assert.ok(Math.abs(numbers.tickApr! / expected - 1) < 0.01, `tick ${numbers.tickApr} vs ${expected}`);
-  // wider ranges need more money for the same liquidity
+  // wider ranges need more money for the same liquidity (±0.5 % on CL100 with the price near a step's bound is
+  // two steps around it, as the bot would make it: rangeFromPercent)
   const narrow = numbers.liquidityUsd(0.5);
   const wide = numbers.liquidityUsd(10);
-  assert.ok(wide.staked > narrow.staked * 10);
+  assert.ok(wide.staked > narrow.staked * 5, `${wide.staked} vs ${narrow.staked}`);
   assert.ok(Math.abs(narrow.active / narrow.staked - 1e15 / 6e14) < 1e-9);
 });
 

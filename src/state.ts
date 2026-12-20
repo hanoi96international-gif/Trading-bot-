@@ -78,6 +78,8 @@ export interface RebalanceState {
   tickUpper?: number;
   /** How often the range had to be planned again because the price moved between swap and mint. */
   replans?: number;
+  /** Times the planned range was placed again around a price that had moved next to its bound before the mint. */
+  recentres?: number;
   /** No further step before this time (ms): after too many replans or failures in a row. */
   retryAt?: number;
   /** Why the operation waits until retryAt (for the log). */

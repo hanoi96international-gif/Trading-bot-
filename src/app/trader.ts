@@ -23,6 +23,7 @@ import {
   depositMinimums,
   estimateSwap,
   minimumAmounts,
+  gridRangeNote,
   rangeFromPercent,
   refineSwap,
   sqrtPriceAtTick,
@@ -267,6 +268,11 @@ export interface CreatePlan {
   swap?: { zeroForOne: boolean; amountIn: bigint; quoteOut: bigint; minOut: bigint };
   stake: boolean;
   slippagePercent: number;
+  /**
+   * The ±percent asked for. The pool's grid may give a wider range (a narrow one on a coarse grid with the price
+   * near a step's bound); the bot keeps the wanted width for its rebalances, not the one this position got.
+   */
+  rangePercent: number;
   lines: string[];
   warnings: string[];
 }
@@ -1152,6 +1158,7 @@ export class Trader {
     const wrap = fresh.ethFor === undefined ? 0n : max0((fresh.ethFor === 0 ? budget0 : budget1) - raw[fresh.ethFor]!);
 
     const range = rangeFromPercent(fresh.tick, fresh.tickSpacing, request.rangePercent, request.rangePercent);
+    const gridNote = gridRangeNote(request.rangePercent, request.rangePercent, range.tickLower, range.tickUpper, fresh.tickSpacing);
     const sqrtP = sqrtPriceX96ToNumber(fresh.sqrtPriceX96);
     const sqrtA = sqrtPriceAtTick(range.tickLower);
     const sqrtB = sqrtPriceAtTick(range.tickUpper);
@@ -1217,6 +1224,7 @@ export class Trader {
       `${dexInfo(fresh.dex).name} ${t0.symbol}/${t1.symbol} ${keyLabel(fresh.dex, fresh.key)} auf ${chainLabel(chainId)}`,
       `Einsatz: ${formatAmount(budget0, t0.decimals)} ${t0.symbol} + ${formatAmount(budget1, t1.decimals)} ${t1.symbol}${valueUsd !== undefined ? ` (≈ ${valueUsd.toLocaleString('de-DE', { style: 'currency', currency: 'USD' })})` : ''}`,
       `Range ±${request.rangePercent.toLocaleString('de-DE')} %: ${formatPrice(priceLower)} – ${formatPrice(priceUpper)} ${t1.symbol} je ${t0.symbol} (jetzt ${formatPrice(fresh.price)})`,
+      ...(gridNote ? [gridNote] : []),
     ];
     if (wrap > 0n) lines.push(`Erst ${formatAmount(wrap, 18)} ${gasSymbol} in W${gasSymbol} umwandeln`);
     if (swap) {
@@ -1245,6 +1253,7 @@ export class Trader {
       swap,
       stake,
       slippagePercent: slippage,
+      rangePercent: request.rangePercent,
       lines,
       warnings,
     };

@@ -8,6 +8,7 @@ import {
   estimateSwap,
   humanPrice,
   isInRange,
+  RANGE_EDGE_SHARE,
   rangeFromPercent,
   rangeWidthPercent,
   refineSwap,
@@ -47,17 +48,37 @@ test('rangeFromPercent keeps the current tick inside and stays on the tick grid'
       assert.equal(Math.abs(tickLower % tickSpacing), 0);
       assert.equal(Math.abs(tickUpper % tickSpacing), 0);
       assert.ok(tickLower >= MIN_TICK && tickUpper <= MAX_TICK);
-      // away from the limits, each bound is the nearest grid tick to the exact one (or moved to keep the tick inside)
+      // away from the limits, each bound is the nearest grid tick to the exact one, or one step further where the
+      // price came too close to a bound (then placed around it); the price is a fifth of a step inside at least
       const exactLower = tick + Math.log(1 - below / 100) / logBase;
       const exactUpper = tick + Math.log(1 + above / 100) / logBase;
-      if (tickLower > MIN_TICK + tickSpacing && exactLower < tick - tickSpacing) {
-        assert.ok(Math.abs(tickLower - exactLower) <= tickSpacing / 2 + 1e-6);
-      }
-      if (tickUpper < MAX_TICK - tickSpacing && exactUpper > tick + 2 * tickSpacing) {
-        assert.ok(Math.abs(tickUpper - exactUpper) <= tickSpacing / 2 + 1e-6);
-      }
+      const away = tickLower > MIN_TICK + 2 * tickSpacing && tickUpper < MAX_TICK - 2 * tickSpacing;
+      if (!away) continue;
+      assert.ok(Math.min(tick - tickLower, tickUpper - tick) >= RANGE_EDGE_SHARE * tickSpacing - 1e-9, `${tick} near a bound of [${tickLower}, ${tickUpper})`);
+      if (exactLower < tick - tickSpacing) assert.ok(Math.abs(tickLower - exactLower) <= tickSpacing * 1.5 + 1e-6);
+      if (exactUpper > tick + 2 * tickSpacing) assert.ok(Math.abs(tickUpper - exactUpper) <= tickSpacing * 1.5 + 1e-6);
     }
   }
+});
+
+test('a narrow range on a coarse grid is placed around the price, never right at a bound', () => {
+  // ±0.5 % on Aero CL100 (≈ 1 % a step): rounding alone gave [1000, 1100] with the price 5 ticks (0.05 %) below
+  // the upper bound; now two steps around it
+  assert.deepEqual(rangeFromPercent(1095, 100, 0.5, 0.5), { tickLower: 1000, tickUpper: 1200 });
+  assert.deepEqual(rangeFromPercent(1005, 100, 0.5, 0.5), { tickLower: 900, tickUpper: 1100 });
+  // the price in the middle of a step: one step, as wanted
+  assert.deepEqual(rangeFromPercent(1050, 100, 0.5, 0.5), { tickLower: 1000, tickUpper: 1100 });
+  assert.deepEqual(rangeFromPercent(1030, 100, 0.5, 0.5), { tickLower: 1000, tickUpper: 1100 });
+  // negative ticks the same
+  assert.deepEqual(rangeFromPercent(-1095, 100, 0.5, 0.5), { tickLower: -1200, tickUpper: -1000 });
+  // ±1 % on CL100 (two steps): the price always at least a fifth of a step inside
+  for (let tick = 1000; tick < 1100; tick++) {
+    const { tickLower, tickUpper } = rangeFromPercent(tick, 100, 1, 1);
+    assert.ok(Math.min(tick - tickLower, tickUpper - tick) >= 20, `${tick}: [${tickLower}, ${tickUpper})`);
+    assert.ok(tickUpper - tickLower <= 300);
+  }
+  // ±0.25 % on CL1 (fine grid): unchanged, ±25 ticks
+  assert.deepEqual(rangeFromPercent(1095, 1, 0.25, 0.25), { tickLower: 1070, tickUpper: 1120 });
 });
 
 test('symmetricPercent gives back the ± distance a range was made with', () => {

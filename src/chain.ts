@@ -65,6 +65,15 @@ export class SendLock {
   }
 }
 
+/**
+ * Pause before the next look for a receipt: short at first (most chains of the app make a block every 0.2 to 2 s, a
+ * rebalance waits for up to nine receipts in a row), then growing to `pollMs` (Ethereum: 12 s blocks).
+ */
+export function receiptPause(polls: number, pollMs: number): number {
+  return Math.min(pollMs, RECEIPT_FIRST_POLL_MS * 2 ** polls);
+}
+const RECEIPT_FIRST_POLL_MS = 400;
+
 /** Nonce for the next transaction: the node's count, but never one that a mined transaction used already. */
 export async function nextNonce(provider: JsonRpcApiProvider, address: string, lock: SendLock): Promise<number> {
   const count = await provider.getTransactionCount(address, 'pending');
@@ -263,9 +272,13 @@ export class Chain {
     const hash = await this.sendLock.run(async () => {
       // an estimate on a node that has not seen the last transaction yet would fail (tokens not there yet)
       await this.caughtUp();
-      const baseFee = await this.baseFee();
-      const tip = options.priorityFeeWei ?? (await this.suggestedPriorityFee());
-      nonce = await nextNonce(this.provider, wallet.address, this.sendLock);
+      // independent reads at once: each round trip from a phone costs a few hundred ms, a rebalance sends up to nine
+      const [baseFee, tip, next] = await Promise.all([
+        this.baseFee(),
+        options.priorityFeeWei ?? this.suggestedPriorityFee(),
+        nextNonce(this.provider, wallet.address, this.sendLock),
+      ]);
+      nonce = next;
       const tx: TransactionRequest = {
         ...request,
         from: wallet.address,
@@ -372,13 +385,13 @@ export class Chain {
   /** Polls for the receipt of any of these transactions (versions of one with the same nonce). */
   async waitForAnyReceipt(hashes: string[], timeoutMs: number): Promise<TransactionReceipt | null> {
     const end = Date.now() + timeoutMs;
-    for (;;) {
+    for (let polls = 0; ; polls++) {
       const receipts = await Promise.all(hashes.map((hash) => this.provider.getTransactionReceipt(hash)));
       const receipt = receipts.find((each) => each !== null);
       if (receipt) return receipt;
       const left = end - Date.now();
       if (left <= 0) return null;
-      await sleep(Math.min(this.pollMs, left));
+      await sleep(Math.min(receiptPause(polls, this.pollMs), left));
     }
   }
 

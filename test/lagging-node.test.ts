@@ -129,3 +129,51 @@ test('a read at the block of the wallet’s transaction waits while a node does 
   behind = 1;
   await assert.rejects(provider.getBalance(WALLET, 50));
 });
+
+test('a batch of reads right after the wallet’s transaction is asked again while the node answers from a block before it', async () => {
+  const { AbiCoder, Interface } = await import('ethers');
+  const { MULTICALL3 } = await import('../src/multicall.ts');
+  const coder = AbiCoder.defaultAbiCoder();
+  const multicall = new Interface([
+    'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)',
+  ]);
+  // the pool's tick: 7 at block 99 (before the bot's swap), 9 at block 100
+  let lagging = 2;
+  let batches = 0;
+  const post = async (_url: string, body: string) => {
+    const { id, params } = JSON.parse(body) as { id: number; params: [{ to: string; data: string }] };
+    assert.equal(params[0].to.toLowerCase(), MULTICALL3.toLowerCase());
+    const [calls] = multicall.decodeFunctionData('aggregate3', params[0].data) as unknown as [[string, boolean, string][]];
+    batches++;
+    const block = lagging-- > 0 ? 99n : 100n;
+    const rows = calls.map(([, , data]) =>
+      data === '0x42cbb15c' ? [true, coder.encode(['uint256'], [block])] : [true, coder.encode(['uint256'], [block === 100n ? 9n : 7n])],
+    );
+    return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, result: multicall.encodeFunctionResult('aggregate3', [rows]) }) };
+  };
+  const provider = new PostRpcProvider('https://rpc.example', post, 8453n, { retryPauseMs: 1, ownTxBlock: () => 100 });
+  const read = (to: string) => provider.call({ to, data: '0x3850c7bd' });
+  const [a, b] = await Promise.all([read(TOKEN), read('0x00000000000000000000000000000000000000b2')]);
+  assert.equal(BigInt(a), 9n);
+  assert.equal(BigInt(b), 9n);
+  assert.equal(batches, 3);
+});
+
+test('block numbers inside calls that count other blocks (Arbitrum) switch the check off', async () => {
+  const { AbiCoder, Interface } = await import('ethers');
+  const coder = AbiCoder.defaultAbiCoder();
+  const multicall = new Interface([
+    'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)',
+  ]);
+  let batches = 0;
+  const post = async (_url: string, body: string) => {
+    const { id, params } = JSON.parse(body) as { id: number; params: [{ to: string; data: string }] };
+    const [calls] = multicall.decodeFunctionData('aggregate3', params[0].data) as unknown as [[string, boolean, string][]];
+    batches++;
+    const rows = calls.map(([, , data]) => [true, coder.encode(['uint256'], [data === '0x42cbb15c' ? 21_000_000n : 5n])]);
+    return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, result: multicall.encodeFunctionResult('aggregate3', [rows]) }) };
+  };
+  const provider = new PostRpcProvider('https://rpc.example', post, 10n, { retryPauseMs: 1, ownTxBlock: () => 400_000_000 });
+  assert.equal(BigInt(await provider.call({ to: TOKEN, data: '0x3850c7bd' })), 5n);
+  assert.equal(batches, 1);
+});

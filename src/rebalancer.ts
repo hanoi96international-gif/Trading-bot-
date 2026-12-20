@@ -68,6 +68,8 @@ import {
   isInRange,
   liquidityForAmountsNumber,
   minimumAmounts,
+  RANGE_EDGE_SHARE,
+  gridRangeNote,
   rangeFromPercent,
   rangeWidthPercent,
   refineSwap,
@@ -183,6 +185,8 @@ const FAILURE_PAUSES_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
 /** After so many tries in a row without an answer from the network the user hears that an operation hangs. */
 const NO_ANSWER_NOTIFY = 15;
 const MAX_REPLANS = 3;
+/** A rebalance places its new range again around the price before the mint at most this often (see driftedToEdge). */
+const MAX_RECENTRES = 2;
 /**
  * Pause after the price left the planned range several times in a row (avoids swapping back and forth); a short
  * one first, longer ones if the price stays this jumpy.
@@ -2826,6 +2830,9 @@ export class Rebalancer {
       rb.tickLower = range.tickLower;
       rb.tickUpper = range.tickUpper;
       this.save();
+      const percents = this.rangePercents(old.tickLower, old.tickUpper);
+      const note = gridRangeNote(percents.below, percents.above, range.tickLower, range.tickUpper, meta.tickSpacing);
+      if (note) this.out.log(note);
     }
     const next: Step = fixed ? 'increase' : 'mint';
     if (BigInt(rb.budget0) === 0n && BigInt(rb.budget1) === 0n) {
@@ -2941,6 +2948,17 @@ export class Rebalancer {
     }
     const meta = await this.poolMeta(rb.pool);
     const pool = await this.readPool(rb.pool);
+    if (this.driftedToEdge(rb, meta, pool.tick)) {
+      // between the swap and now the price moved next to a bound of the planned range (approvals, a slow node, the
+      // move itself): a position there would leave its range at once. Range and swap anew around the price.
+      rb.recentres = (rb.recentres ?? 0) + 1;
+      rb.step = 'swap';
+      this.out.log(
+        `Der Preis ist seit dem Tausch an den Rand des geplanten Bereichs gewandert (${this.describeTicks(meta, rb.tickLower!, rb.tickUpper!)}): ich lege den Bereich neu um den Preis.`,
+      );
+      this.save();
+      return;
+    }
     if (rb.tickLower === undefined || rb.tickUpper === undefined || !isInRange(pool.tick, rb.tickLower, rb.tickUpper)) {
       rb.replans = (rb.replans ?? 0) + 1;
       rb.step = 'swap';
@@ -4620,6 +4638,21 @@ export class Rebalancer {
   ): { tickLower: number; tickUpper: number } {
     const { below, above } = this.rangePercents(fallbackLower, fallbackUpper);
     return rangeFromPercent(tick, meta.tickSpacing, below, above);
+  }
+
+  /**
+   * The price sits next to a bound of the range planned for the new position (closer than RANGE_EDGE_SHARE of a
+   * step, or of a fifth of a wider range), and a range planned now would be another one: worth placing it again
+   * (at most MAX_RECENTRES times a rebalance, then it is minted as planned while the price is inside).
+   */
+  private driftedToEdge(rb: RebalanceState, meta: PoolMeta, tick: number): boolean {
+    if (rb.kind !== undefined || rb.topUps !== undefined || rb.tickLower === undefined || rb.tickUpper === undefined) return false;
+    if ((rb.recentres ?? 0) >= MAX_RECENTRES || !isInRange(tick, rb.tickLower, rb.tickUpper)) return false;
+    const width = rb.tickUpper - rb.tickLower;
+    const margin = Math.max(RANGE_EDGE_SHARE * meta.tickSpacing, width / 10);
+    if (Math.min(tick - rb.tickLower, rb.tickUpper - tick) >= margin) return false;
+    const fresh = this.targetRange(tick, meta, rb.tickLower, rb.tickUpper);
+    return fresh.tickLower !== rb.tickLower || fresh.tickUpper !== rb.tickUpper;
   }
 
   private rangePercents(fallbackLower: number, fallbackUpper: number): { below: number; above: number } {

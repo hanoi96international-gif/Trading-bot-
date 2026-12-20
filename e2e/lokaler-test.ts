@@ -1437,5 +1437,49 @@ console.log('\n=== H: AERO ohne direkten Pool über USDC in die Token des Paars 
   ok(`H: AERO ohne direkten Pool über USDC in WETH getauscht (zwei Tausche), neue Position gestaked`);
 }
 
+// ================================================================== N: narrow range on a coarse grid (±0.5 % on CL100)
+console.log('\n=== N: ±0,5 % auf CL100, fremder Trade schiebt den Preis zwischen Tausch und Anlegen an den Rand ===');
+{
+  const botN = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botN.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(botN.address, weth('10'))).wait();
+  await (await d.usdc.mint(botN.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botN, base - 100, base + 100, amounts('0.5', '1500'));
+  await moveTo(base - 100 - 250);
+  const stateN = join(WORK, 'n.json');
+  const lines: string[] = [];
+  let moved: number | undefined;
+  const bot = await inProcessBot(
+    'N',
+    botN.privateKey,
+    { ZUSTAND_DATEI: stateN, POSITION_ID: id.toString(), STAKEN: 'nein', RANGE_BREITE_PROZENT: '0.5' },
+    lines,
+    {
+      everyBroadcast: async () => {
+        const rb = readState(stateN).rebalance;
+        if (moved !== undefined || rb?.pendingTx?.kind !== 'swap' || rb.tickUpper === undefined) return;
+        // right after the bot's swap another trader takes the price 5 ticks below the planned upper bound
+        moved = rb.tickUpper - 5;
+        await moveTo(moved);
+      },
+    },
+  );
+  await bot.tick();
+  const state = readState(stateN);
+  assert.ok(moved !== undefined, 'fremder Trade nach dem Tausch');
+  assert.equal(state.rebalance, undefined, 'Rebalance fertig');
+  assert.ok(lines.some((line) => line.includes('an den Rand des geplanten Bereichs gewandert')), 'Bereich neu um den Preis gelegt');
+  const minted = lines.filter((line) => /^Neue Position #\d+:/.test(line));
+  assert.equal(minted.length, 1, `genau eine neue Position, nicht: ${minted.join(' | ')}`);
+  const next = BigInt(state.tokenId!);
+  const position = await positionOf(next);
+  const now = await tick();
+  const room = Math.min(now - Number(position.tickLower), Number(position.tickUpper) - now);
+  assert.ok(room >= 20, `Preis mindestens 20 Ticks (0,2 %) vom Rand, ist ${room} in [${position.tickLower}, ${position.tickUpper}) bei ${now}`);
+  assert.ok(Number(position.tickUpper) - Number(position.tickLower) <= 200, 'höchstens zwei Schritte breit');
+  ok(`N: ±0,5 % auf CL100, Preis nach dem Tausch an den Rand geschoben: Bereich neu um den Preis gelegt (#${id} -> #${next}, ${room} Ticks Abstand zum Rand)`);
+}
+
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);
 process.exit(0);

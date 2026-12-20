@@ -77,6 +77,11 @@ export interface RpcOptions {
   ownTxBlock?: () => number | 'latest';
 }
 
+/** Multicall3.getBlockNumber(): the block a batch was answered at. */
+const GET_BLOCK_NUMBER = '0x42cbb15c';
+/** A node is never this many blocks behind; a block number further back counts other blocks (Arbitrum: Ethereum's). */
+const MAX_NODE_LAG_BLOCKS = 1000n;
+
 /** Where the block tag stands in the parameters of the reads the app makes at a fixed block. */
 const BLOCK_PARAM: Record<string, number> = {
   eth_call: 1,
@@ -146,6 +151,11 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   private readonly timeoutMs: number;
   /** Multicall3 answers on this chain: unknown until the first batch, false (no contract) for good. */
   private multicall: boolean | undefined;
+  /**
+   * block.number inside a call is the chain's block number (false: it counts other blocks, as on Arbitrum and the
+   * chains built on it, where it is Ethereum's).
+   */
+  private blockNumberInCalls: boolean | undefined;
   private queue: QueuedCall[] = [];
 
   constructor(
@@ -158,6 +168,8 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     // cacheTimeout -1: no 250 ms answer cache (nonce and pool price must be fresh)
     super(network, { staticNetwork: network, cacheTimeout: -1, batchMaxCount: 1 });
     this.timeoutMs = options.timeoutMs ?? 30_000;
+    // Arbitrum and Robinhood Chain (built on it): block.number inside a call is Ethereum's block
+    if (chainIdValue === 42161n || chainIdValue === 4663n) this.blockNumberInCalls = false;
     const urls = [url, ...(options.fallbacks ?? []).filter((other) => !sameRpc(other, url))];
     const firstChecked = options.firstChecked ?? true;
     this.endpoints = urls.map((each, index) => ({ url: each, checked: index === 0 && firstChecked, pausedUntil: 0 }));
@@ -301,24 +313,45 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   }
 
   private async sendBatch(calls: QueuedCall[]): Promise<void> {
-    if (calls.length === 1 || this.multicall === false) {
+    // shortly after a transaction of the wallet the batch also asks the block it is answered at: a node behind that
+    // transaction would show the state before it (the pool's price before the bot's own swap, the balance before
+    // it), and the batch is asked again until a node knows the block
+    const pinned = this.options.ownTxBlock?.();
+    const checkBlock = typeof pinned === 'number' && this.multicall !== false && this.blockNumberInCalls !== false;
+    if ((calls.length === 1 && !checkBlock) || this.multicall === false) {
       await Promise.all(calls.map((call) => this.sendAlone(call)));
       return;
     }
-    let answer: unknown;
-    try {
-      answer = await this.sendNow('eth_call', [{ to: MULTICALL3, data: aggregate3Data(calls) }, 'latest']);
-    } catch (error) {
-      // no answer from the network: the calls one by one would fail the same way
-      if (isNoAnswer(error)) {
-        for (const call of calls) call.reject(error);
+    const sent: BatchCall[] = checkBlock ? [...calls, { to: MULTICALL3, data: GET_BLOCK_NUMBER }] : calls;
+    let results: ReturnType<typeof decodeAggregate3>;
+    for (let attempt = 0; ; attempt++) {
+      let answer: unknown;
+      try {
+        answer = await this.sendNow('eth_call', [{ to: MULTICALL3, data: aggregate3Data(sent) }, 'latest']);
+      } catch (error) {
+        // no answer from the network: the calls one by one would fail the same way
+        if (isNoAnswer(error)) {
+          for (const call of calls) call.reject(error);
+          return;
+        }
+        // the node refused the batch (too much gas, too large): one by one
+        await Promise.all(calls.map((call) => this.sendAlone(call)));
         return;
       }
-      // the node refused the batch (too much gas, too large): one by one
-      await Promise.all(calls.map((call) => this.sendAlone(call)));
-      return;
+      results = decodeAggregate3(answer as string, sent.length);
+      if (!results) break;
+      if (!checkBlock) break;
+      const block = results[results.length - 1]!;
+      const answered = block.success && block.returnData.length === 66 ? BigInt(block.returnData) : undefined;
+      if (answered !== undefined && BigInt(pinned!) - answered > MAX_NODE_LAG_BLOCKS) {
+        // block.number inside a call counts other blocks here (Arbitrum and its chains: Ethereum's): no use
+        this.blockNumberInCalls = false;
+        break;
+      }
+      const behind = answered !== undefined && answered < BigInt(pinned!);
+      if (!behind || attempt >= LAG_RETRIES) break;
+      await sleep(LAG_PAUSE_MS * (attempt + 1));
     }
-    const results = decodeAggregate3(answer as string, calls.length);
     if (!results) {
       // no Multicall3 on this chain
       this.multicall = false;

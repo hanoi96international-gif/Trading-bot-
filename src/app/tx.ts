@@ -11,6 +11,7 @@ import {
   fitGasLimit,
   isNoAnswer,
   nextNonce,
+  receiptPause,
   usesBigBlocks,
   waitForBlock,
 } from '../chain.ts';
@@ -79,8 +80,7 @@ export async function sendAndWait(
     if (error instanceof BlockGasError) throw fail(error.message);
     throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
   }
-  let fees = await wallet.fees(provider);
-  const nonce = await nextNonce(provider, engine.address, lock);
+  let [fees, nonce] = await Promise.all([wallet.fees(provider), nextNonce(provider, engine.address, lock)]);
   const sign = (tip: bigint, maxFee: bigint) =>
     engine.signerOn(provider).signTransaction({
       type: 2,
@@ -105,7 +105,7 @@ export async function sendAndWait(
   const speedUpMs = speedUpAfterMs ?? ((await usesBigBlocks(provider, chainId, engine.address)) ? SPEED_UP_BIG_BLOCKS_MS : SPEED_UP_MS);
   let lastSent = Date.now();
   const end = lastSent + timeoutMs;
-  while (Date.now() < end) {
+  for (let polls = 0; Date.now() < end; polls++) {
     const receipts = await Promise.all(hashes.map((each) => provider.getTransactionReceipt(each).catch(() => null)));
     const receipt = receipts.find((each) => each !== null);
     if (receipt) {
@@ -126,7 +126,7 @@ export async function sendAndWait(
         // refused (fee still too low, an older version mined meanwhile) or no answer: the versions sent go on
       }
     }
-    await sleep(1500);
+    await sleep(receiptPause(polls, 1500));
   }
   throw fail(`Keine Bestätigung nach ${Math.round(timeoutMs / 60_000)} Minuten: ${hash}`);
 }
