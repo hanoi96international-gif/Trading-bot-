@@ -1,15 +1,18 @@
 {
-  "versionCode": 80,
-  "versionName": "1.52.0",
-  "apk": "aero-bot-1.52.0.apk",
-  "size": 2829055,
-  "sha256": "5417e8311a095d0efb8dcef55926ec86f8fff66786b66eb3d654c3de1a28fd17",
+  "versionCode": 81,
+  "versionName": "1.53.0",
+  "apk": "aero-bot-1.53.0.apk",
+  "size": 2835139,
+  "sha256": "d662d2df490645ea238dae1cbf1176549bebe7a64dfbb799ca02dd8bc63895ab",
   "minSdk": 26,
   "notes": [
-    "Sparplan: nächste Abbuchung auf die Minute (Datum, Uhrzeit, Countdown, die Termine danach) und ersten oder nächsten Kauf auf einen Termin legen",
-    "Sparplan: Erinnerung vor jedem Kauf mit dem freien Guthaben, Warnung bis zu einen Tag vorher, wenn das Geld nicht reicht",
-    "Portfolio-Trader: neue Regel (Durchschnitte 40/80/160 Tage, 2 % Schwelle), im Rückblick seit 2021 in allen 18 Vergleichen mehr Gewinn",
-    "Perps: geschlossene Positionen zum echten Ausführungspreis von Hyperliquid gebucht",
-    "Übersicht: Positionen nur noch einmal, mit den Token-Mengen"
+    "Bots: Stop-Loss und Trailing-Stop warten nie auf das Tageslimit; eine Order größer als das Tageslimit endet nicht mehr vorzeitig",
+    "Zins-Optimierer wechselt auch große geparkte Summen und vergisst den besseren Vault nicht mehr bei jeder Einzahlung",
+    "Sparplan kauft bei Rücksetzern den normalen Betrag, wenn für mehr das Guthaben fehlt",
+    "Perps: ein Stop wird erst neu gesetzt, dann der alte gelöscht (nie ohne Stop)",
+    "Ohne Netz schaltet sich kein Bot mehr ab; Gas-Wächter und Ernte-Bot prüfen jede Chain für sich",
+    "Portfolio-Trader überarbeitet (Not-Stopp, ein Coin hält die anderen nicht an, von Hand verkaufte Coins, monatlicher Rückblick)",
+    "Solana: Rewards werden in die Token des Paars getauscht, Meteora-Positionen der Wallet werden gefunden (auch in älteren Transaktionen)",
+    "Compound: Rewards in nur einem Token werden immer passend getauscht und eingezahlt"
   ]
 }
