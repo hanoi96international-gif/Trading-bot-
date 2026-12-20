@@ -767,7 +767,7 @@ function honestList(perps = false): HTMLElement {
   return h(
     'ul',
     { class: 'bots-lines small' },
-    h('li', {}, 'Die Regel sagt keine Kurse voraus. Sie hält Coins, die über ihren Durchschnitten von 50, 100 und 200 Tagen liegen, und verkauft, wenn sie darunter fallen. So verpasst sie den Anfang eines Anstiegs und verkauft nach dem ersten Teil eines Absturzes.'),
+    h('li', {}, 'Die Regel sagt keine Kurse voraus. Sie hält Coins, die über ihren Durchschnitten von 40, 80 und 160 Tagen liegen, und verkauft, wenn sie darunter fallen. So verpasst sie den Anfang eines Anstiegs und verkauft nach dem ersten Teil eines Absturzes.'),
     h('li', {}, 'Gemessen an echten Tageskursen (Hyperliquid, Juni 2021 bis Dezember 2026, nach Kosten): weniger tiefe Rückgänge als Halten und über die ganze Zeit mehr; in einem starken, ruhigen Anstieg liegt Halten vorn.'),
     perps
       ? h(

@@ -24,7 +24,13 @@ import {
   checkOrder,
   claimSelection,
   dayKey,
+  dcaCovers,
+  dcaFundsText,
+  dcaNextLook,
+  dcaNotice,
+  defaultRemindHours,
   dipFactor,
+  remindHoursOf,
   emptyState,
   everyText,
   gasTopUpUsd,
@@ -414,7 +420,7 @@ test('bots: explanations name the settings in whole sentences', () => {
     'Kauft täglich WETH für 100 USDC auf Base.',
     'Kostet WETH mehr als 3.500,00 $, lässt er den Kauf aus.',
     'Liegt der Kurs mindestens 10 % unter dem Schnitt von 30 Tagen, kauft er das 1,5-Fache, 20 % darüber die Hälfte.',
-    'Fehlt USDC im Wallet, lässt er den Kauf aus; das Gas darf höchstens 5 % des Betrags kosten.',
+    'Fehlt USDC im Wallet, meldet er das bis zu einen Tag vorher (nicht im Testmodus) und lässt den Kauf aus, wenn bis dahin nichts kommt; das Gas darf höchstens 5 % des Betrags kosten.',
   ]);
   assert.deepEqual(botExplanation(order({ type: 'trailing', trailPercent: 10, sellPercent: 100 }), CTX).slice(0, 2), [
     'Merkt sich den Höchstkurs von WETH seit dem Start und verkauft alle freien WETH im Wallet in USDC, sobald der Kurs 10 % darunter liegt (Base).',
@@ -483,4 +489,43 @@ test('bots: the learning trader is checked, explained and counts its capital in 
   const again = parseState(JSON.stringify(state));
   assert.deepEqual(again.holding, state.holding);
   assert.equal(again.capitalUsd, 540);
+});
+
+test('bots: a savings plan reminds before its buys and counts how far its money reaches', () => {
+  assert.equal(defaultRemindHours(24), 12);
+  assert.equal(defaultRemindHours(12), 3);
+  assert.equal(defaultRemindHours(4), 1);
+  assert.equal(defaultRemindHours(1), 0);
+  // a plan from before 1.52.0 reminds as a new one; 0 is off; never at or before the buy before
+  assert.equal(remindHoursOf(dca()), 12);
+  assert.equal(remindHoursOf(dca({ remindHours: 0 })), 0);
+  assert.throws(() => checkBot(dca({ remindHours: 24 })), /kürzer als den Abstand/);
+  checkBot(dca({ remindHours: 3 }));
+  assert.equal(dcaCovers(150, 50), 3);
+  assert.equal(dcaCovers(149.99, 50), 2);
+  assert.equal(dcaCovers(49.99999999999, 50), 1, 'a rounding rest does not miss a buy');
+  assert.equal(dcaCovers(10, 0), 0);
+  const when = (at: number) => (at === NOON + DAY ? 'morgen 12:00' : 'am 23.12. 12:00');
+  const funds = { at: NOON, symbol: 'USDC', have: 150, need: 50, covers: 3, usd: 1 };
+  assert.equal(dcaFundsText(dca(), funds, NOON + DAY, when), 'Frei im Wallet: 150 USDC, reicht für 3 Käufe (der letzte: am 23.12. 12:00).');
+  assert.equal(dcaFundsText(dca(), { ...funds, have: 60, covers: 1 }, NOON + DAY, when), 'Frei im Wallet: 60 USDC, reicht nur noch für den nächsten Kauf.');
+  assert.equal(
+    dcaFundsText(dca(), { ...funds, have: 12.5, covers: 0 }, NOON + DAY, when),
+    'Zu wenig USDC für den nächsten Kauf (morgen 12:00): frei sind 12,5 USDC, ein Kauf braucht 50 USDC. Es fehlen 37,5 USDC; ohne Nachschub lässt er den Kauf aus.',
+  );
+  // what it tells: the reminder 12 hours before, missing money a day before, nothing in the test mode
+  const state = { ...emptyState(), nextAt: NOON + 2 * DAY };
+  const auto = dca({ mode: 'auto' });
+  assert.equal(dcaNotice(auto, state, funds, NOON), undefined);
+  assert.equal(dcaNotice(auto, state, funds, NOON + 2 * DAY - 12 * HOUR), 'remind');
+  assert.equal(dcaNotice(auto, { ...state, remindedFor: NOON + 2 * DAY }, funds, NOON + 2 * DAY - 6 * HOUR), undefined);
+  const short = { ...funds, have: 10, covers: 0 };
+  assert.equal(dcaNotice(auto, state, short, NOON + DAY - HOUR), undefined, 'more than a day before the buy');
+  assert.equal(dcaNotice(auto, state, short, NOON + DAY + HOUR), 'short');
+  assert.equal(dcaNotice(auto, { ...state, shortToldFor: NOON + 2 * DAY, shortToldAt: NOON + DAY }, short, NOON + DAY + 2 * HOUR), undefined);
+  assert.equal(dcaNotice(dca(), state, short, NOON + DAY + HOUR), undefined, 'test mode');
+  // when it looks: at the reminder, and inside the day before the buy
+  assert.equal(dcaNextLook(auto, { ...state, funds }, NOON), NOON + DAY);
+  assert.equal(dcaNextLook(auto, { ...state, funds: { ...funds, at: NOON + DAY } }, NOON + DAY + 1000), NOON + DAY + 3 * HOUR);
+  assert.equal(dcaNextLook(dca(), state, NOON), NOON + 2 * DAY, 'the test mode waits for its turn');
 });

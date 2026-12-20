@@ -68,7 +68,7 @@ import { VaultBook } from './my-vaults.ts';
 import { VaultTrader } from './vault-trader.ts';
 import { VaultView } from './vault-ui.ts';
 import { EtfView } from './rwa-ui.ts';
-import { BotRunner } from './bot-runner.ts';
+import { BotRunner, exactWhenText } from './bot-runner.ts';
 import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, botSummary } from '../bots.ts';
 import { sendTelegram } from '../notify.ts';
@@ -1137,6 +1137,7 @@ export class AppUi {
           this.notificationCard(),
           this.operationNotice(status),
           this.botProposalsNotice(),
+          this.botShortNotice(),
           this.zapNotice(),
           this.backgroundCard(status, true),
           this.positionsSummary(status),
@@ -2224,6 +2225,27 @@ export class AppUi {
             'weiter, wenn du sie wieder öffnest. Der Bildschirm bleibt an, bis alles fertig ist (meist 1–2 Minuten).',
         ),
       ),
+    );
+  }
+
+  /** Overview: savings plans whose free money does not reach their next buy. */
+  private botShortNotice(): HTMLElement | null {
+    const short = this.botsView.shortPlans();
+    if (!short.length) return null;
+    const first = short[0]!;
+    const symbol = first.state.funds!.symbol;
+    return h(
+      'section',
+      { class: 'card notice-card bots-short-notice' },
+      h('span', { class: 'tx-icon', 'aria-hidden': 'true' }, icon('sprout')),
+      h(
+        'span',
+        {},
+        short.length === 1
+          ? `Sparplan: zu wenig ${symbol} für den nächsten Kauf${first.state.nextAt ? ` am ${exactWhenText(first.state.nextAt)}` : ''}. Fülle nach, sonst lässt er ihn aus.`
+          : `${short.length} Sparpläne haben zu wenig Guthaben für ihren nächsten Kauf.`,
+      ),
+      h('button', { type: 'button', class: 'small-button', onclick: () => this.showTab('bots') }, 'Ansehen'),
     );
   }
 

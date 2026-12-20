@@ -61,6 +61,13 @@ export interface DcaBot extends BotCommon {
   maxPriceUsd: number;
   /** More when the price is well below its mean of the last 30 days, less when well above. */
   dipBoost: boolean;
+  /**
+   * A message this many hours before each buy (0: none; missing: `defaultRemindHours`), with what the wallet holds for
+   * it (since 1.52.0). Missing money is told without it too, a day before the buy at the latest.
+   */
+  remindHours?: number;
+  /** Time of the first buy chosen by the user (since 1.52.0); without it the first buy comes at the first look. */
+  startAt?: number;
 }
 
 /**
@@ -257,6 +264,20 @@ export interface BotAction {
 }
 
 /** What a bot in the mode "ask" proposes; the app works it out again when the user confirms. */
+/** What the wallet holds for a savings plan's next buys (read while it waits). */
+export interface DcaFunds {
+  at: number;
+  symbol: string;
+  /** Whole tokens of `tokenIn` the bot may spend now (the wallet less what positions and other bots keep). */
+  have: number;
+  /** Whole tokens one buy takes now (with the factor of a dip and cut to the limit per action). */
+  need: number;
+  /** Buys the money covers. */
+  covers: number;
+  /** Dollars of one whole token of `tokenIn`, if known. */
+  usd?: number;
+}
+
 export interface BotProposal {
   at: number;
   expiresAt: number;
@@ -318,6 +339,13 @@ export interface BotState {
   skip?: Record<string, number>;
   /** Savings plan: spent (whole tokens of tokenIn) and bought (whole tokens of tokenOut), and the dollars spent. */
   spent?: number;
+  /** Savings plan: what the wallet holds for the next buys, read while it waits (since 1.52.0). */
+  funds?: DcaFunds;
+  /** Savings plan: the buy (its planned time) it reminded of. */
+  remindedFor?: number;
+  /** Savings plan: the buy whose missing money it told of, and when (at most one message in 12 hours). */
+  shortToldFor?: number;
+  shortToldAt?: number;
   bought?: number;
   spentUsd?: number;
   pending?: BotProposal;
@@ -657,6 +685,9 @@ export function checkBot(bot: BotSettings): void {
       if (!amountText(bot.amount)) fail('Bitte einen Betrag je Kauf eingeben.');
       if (!(bot.everyHours >= 1 && bot.everyHours <= 24 * 31)) fail('Der Abstand muss zwischen 1 Stunde und 31 Tagen liegen.');
       if (!nonNegative(bot.maxPriceUsd)) fail('Die Kaufgrenze muss 0 (keine) oder ein Preis sein.');
+      if (bot.remindHours !== undefined && !(Number.isFinite(bot.remindHours) && bot.remindHours >= 0 && bot.remindHours <= 24 * 7)) fail('Die Erinnerung muss zwischen 0 und 7 Tagen vor dem Kauf liegen.');
+      if ((bot.remindHours ?? 0) >= bot.everyHours) fail('Die Erinnerung muss nach dem Kauf davor kommen: bitte kürzer als den Abstand der Käufe wählen.');
+      if (bot.startAt !== undefined && !(Number.isFinite(bot.startAt) && bot.startAt > 0)) fail('Bitte eine gültige Zeit für den ersten Kauf wählen.');
       return;
     case 'order':
       if (!isToken(bot.token) || !isToken(bot.quote)) fail('Bitte beide Token wählen.');
@@ -852,6 +883,97 @@ export function dipFactor(price: number, mean: number | undefined): number {
   if (price <= mean * 0.9) return 1.5;
   if (price >= mean * 1.2) return 0.5;
   return 1;
+}
+
+/** "12 Stunden", "1 Tag", "1 Stunde". */
+export function remindText(hours: number): string {
+  if (hours >= 24 && hours % 24 === 0) return hours === 24 ? '1 Tag' : `${hours / 24} Tage`;
+  return hours === 1 ? '1 Stunde' : `${hours} Stunden`;
+}
+
+/** Hours before a buy a new savings plan reminds of it: half a day, or less with buys close together. */
+export function defaultRemindHours(everyHours: number): number {
+  return everyHours >= 24 ? 12 : everyHours >= 12 ? 3 : everyHours >= 4 ? 1 : 0;
+}
+
+/** Hours before a buy the plan reminds of it (plans from before 1.52.0, without a choice, remind as a new one would). */
+export function remindHoursOf(bot: DcaBot): number {
+  const hours = bot.remindHours ?? defaultRemindHours(bot.everyHours);
+  return hours < bot.everyHours ? hours : 0;
+}
+
+/** The next `count` buys of a savings plan from its next turn (for the card: the exact dates). */
+export function dcaTurns(bot: DcaBot, nextAt: number, count: number): number[] {
+  return Array.from({ length: Math.max(0, count) }, (_, k) => nextAt + k * bot.everyHours * 3_600_000);
+}
+
+/** Missing money is told this long before a buy at the latest (with a reminder further ahead, from then). */
+export const DCA_SHORT_WARN_MS = 24 * 3_600_000;
+/** A savings plan reads its money at most this often while it waits. */
+export const DCA_FUNDS_LOOK_MS = 30 * 60_000;
+/** Missing money is told at most once in this time (a plan that buys every hour would else tell every hour). */
+export const DCA_SHORT_REPEAT_MS = 12 * 3_600_000;
+
+/** Buys that `have` covers at `need` a buy (a tiny rest under a thousandth does not make a buy miss). */
+export function dcaCovers(have: number, need: number): number {
+  if (!(need > 0)) return 0;
+  return Math.max(0, Math.floor(have / need + 1e-9));
+}
+
+/** When a savings plan looks at its money and reminds: the reminder's time and the start of the warning of missing money. */
+export function dcaWatchTimes(bot: DcaBot, nextAt: number): { remindAt?: number; warnFrom: number } {
+  const hours = remindHoursOf(bot);
+  const remindAt = hours > 0 ? nextAt - hours * 3_600_000 : undefined;
+  return { remindAt, warnFrom: Math.min(nextAt - DCA_SHORT_WARN_MS, remindAt ?? Infinity) };
+}
+
+/** What a savings plan tells before a buy: nothing, the reminder, or that money is missing. */
+export function dcaNotice(bot: DcaBot, state: BotState, funds: DcaFunds | undefined, now: number): 'remind' | 'short' | undefined {
+  const nextAt = state.nextAt;
+  if (nextAt === undefined || nextAt <= now || bot.mode === 'test' || !bot.enabled) return undefined;
+  const { remindAt, warnFrom } = dcaWatchTimes(bot, nextAt);
+  const short = funds !== undefined && funds.covers < 1;
+  if (short && now >= warnFrom && state.shortToldFor !== nextAt && (state.shortToldAt === undefined || now - state.shortToldAt >= DCA_SHORT_REPEAT_MS)) return 'short';
+  if (remindAt !== undefined && now >= remindAt && state.remindedFor !== nextAt && !short) return 'remind';
+  return undefined;
+}
+
+/**
+ * When a savings plan wants to look next: at its buy, at the reminder before it, and inside the day before the buy
+ * every half hour while money is missing (every three hours while it reaches), to see a top-up in time.
+ */
+export function dcaNextLook(bot: DcaBot, state: BotState, now: number): number {
+  const nextAt = state.nextAt ?? now;
+  // the test mode tells nothing ahead: it looks at its turn (its card reads the money at the looks of the other bots)
+  if (nextAt <= now || bot.mode === 'test') return nextAt;
+  const { remindAt, warnFrom } = dcaWatchTimes(bot, nextAt);
+  let at = nextAt;
+  if (remindAt !== undefined && state.remindedFor !== nextAt) at = Math.min(at, Math.max(remindAt, now));
+  const funds = state.funds;
+  const every = funds && funds.covers < 1 ? DCA_FUNDS_LOOK_MS : DCA_FUNDS_LOOK_MS * 6;
+  const fundsAt = !funds ? now : funds.at < warnFrom ? warnFrom : funds.at + every;
+  at = Math.min(at, Math.max(fundsAt, now));
+  return at;
+}
+
+/** "Frei im Wallet: 250 USDC, reicht für 2 Käufe (der letzte morgen 14:00)." / "Zu wenig USDC …". `when(at)`: a time in words. */
+export function dcaFundsText(bot: DcaBot, funds: DcaFunds, nextAt: number | undefined, when: (at: number) => string): string {
+  const have = `${amountLabel(trimNumber(funds.have))} ${funds.symbol}`;
+  const need = `${amountLabel(trimNumber(funds.need))} ${funds.symbol}`;
+  if (funds.covers < 1) {
+    const missing = `${amountLabel(trimNumber(Math.max(0, funds.need - funds.have)))} ${funds.symbol}`;
+    return `Zu wenig ${funds.symbol} für den nächsten Kauf${nextAt !== undefined ? ` (${when(nextAt)})` : ''}: frei sind ${have}, ein Kauf braucht ${need}. Es fehlen ${missing}; ohne Nachschub lässt er den Kauf aus.`;
+  }
+  const last = nextAt !== undefined ? nextAt + (funds.covers - 1) * bot.everyHours * 3_600_000 : undefined;
+  const reach = funds.covers === 1 ? 'reicht nur noch für den nächsten Kauf' : `reicht für ${funds.covers} Käufe${last !== undefined ? ` (der letzte: ${when(last)})` : ''}`;
+  return `Frei im Wallet: ${have}, ${reach}.`;
+}
+
+/** A number of whole tokens for the texts, with at most 6 significant digits after the point ("12.5", "0.000123"). */
+function trimNumber(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0';
+  const digits = value >= 1 ? 4 : Math.min(8, 3 - Math.floor(Math.log10(value)));
+  return value.toFixed(digits).replace(/\.?0+$/, '');
 }
 
 export interface OrderCheck {
@@ -1130,7 +1252,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     when:
       'Rechnet einmal am Tag nach dem Tagesschluss (UTC) mit den Tageskerzen von Hyperliquid. Danach kauft oder verkauft er einen Coin je Durchlauf (im Hintergrund etwa jede Minute), bis alles stimmt.',
     what:
-      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Was nicht in Coins steckt, parkt er auf Wunsch in einem großen Stablecoin-Vault und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Wahlweise hält er die Coins als Perps auf Hyperliquid, mit Hebel (1 bis 3×) und auf Wunsch short im Abwärtstrend. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX, Bollinger und dem Funding auf Hyperliquid, dazu die Bitcoin-Marktlage; sie entscheiden nicht mit.',
+      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 40, 80 und 160 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Die Seite eines Durchschnitts wechselt erst, wenn der Kurs 2 % darüber oder darunter schließt; so kauft und verkauft er nicht bei jedem Wackeln. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Was nicht in Coins steckt, parkt er auf Wunsch in einem großen Stablecoin-Vault und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Wahlweise hält er die Coins als Perps auf Hyperliquid, mit Hebel (1 bis 3×) und auf Wunsch short im Abwärtstrend. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX, Bollinger und dem Funding auf Hyperliquid, dazu die Bitcoin-Marktlage; sie entscheiden nicht mit.',
     safety:
       'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Sein Geld kommt aus dem Stablecoin, den du unter „Geld aus“ wählst (etwa USDC auf Base); die Karte zeigt, was im Wallet für ihn zurückgelegt ist. Er ändert einen Coin erst, wenn das Ziel ein Viertel des gleichen Anteils entfernt ist (weniger Tausche), und nie unter 10 $: Mit weniger als 10 $ je Coin kauft er also kaum etwas. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Auf DEXen nur Kaufen und Verkaufen; Hebel und Short nur, wenn du „Hyperliquid Perps“ wählst (Hebel bis 3×, über 1× nur mit „Ruhig“, mit einem Stop an der Börse je Position).',
     example:
@@ -1185,10 +1307,10 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
   },
   dca: {
     short: 'Kauft in festen Abständen für einen festen Betrag, auf Wunsch mehr bei Rücksetzern.',
-    when: 'Der erste Kauf kommt bei der ersten Prüfung nach dem Anlegen, danach im gewählten Abstand. Verpasste Termine (Handy aus) holt er nicht nach.',
+    when: 'Der erste Kauf kommt bei der ersten Prüfung nach dem Anlegen, danach im gewählten Abstand. Verpasste Termine (Handy aus) holt er nicht nach. Auf Wunsch erinnert er vorher (z. B. 12 Stunden vor dem Kauf) und sagt, ob das Guthaben reicht.',
     what:
       'Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt).',
-    safety: 'Über der Kaufgrenze und bei zu wenig Guthaben lässt er den Kauf aus. Das Gas darf höchstens 5 % des Betrags kosten. Der Betrag wird auf die Limits je Aktion und je Tag gekürzt.',
+    safety: 'Über der Kaufgrenze und bei zu wenig Guthaben lässt er den Kauf aus. Fehlt Geld, meldet er das schon bis zu einen Tag vor dem Kauf, damit du nachfüllen kannst. Das Gas darf höchstens 5 % des Betrags kosten. Der Betrag wird auf die Limits je Aktion und je Tag gekürzt.',
     example: '50 USDC wöchentlich in ETH: nach einem Jahr 2.600 USDC, verteilt auf 52 Kurse statt alles an einem Tag.',
     fits: 'Für langfristiges Ansparen in einen Token, an den du glaubst. Er macht keinen Gewinn aus Schwankungen, er glättet nur den Einstiegskurs.',
   },
@@ -1232,7 +1354,9 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
       const out = [`Kauft ${everyText(bot.everyHours)} ${tokenOut} für ${amountLabel(bot.amount)} ${tokenIn} auf ${chain}.`];
       if (bot.maxPriceUsd > 0) out.push(`Kostet ${tokenOut} mehr als ${priceUsdText(bot.maxPriceUsd)}, lässt er den Kauf aus.`);
       if (bot.dipBoost) out.push('Liegt der Kurs mindestens 10 % unter dem Schnitt von 30 Tagen, kauft er das 1,5-Fache, 20 % darüber die Hälfte.');
-      out.push(`Fehlt ${tokenIn} im Wallet, lässt er den Kauf aus; das Gas darf höchstens 5 % des Betrags kosten.`);
+      const remind = remindHoursOf(bot);
+      if (remind > 0 && bot.mode !== 'test') out.push(`${remindText(remind)} vor jedem Kauf erinnert er dich und sagt, ob das freie ${tokenIn} dafür reicht.`);
+      out.push(`Fehlt ${tokenIn} im Wallet, meldet er das bis zu einen Tag vorher${bot.mode === 'test' ? ' (nicht im Testmodus)' : ''} und lässt den Kauf aus, wenn bis dahin nichts kommt; das Gas darf höchstens 5 % des Betrags kosten.`);
       return out;
     }
     case 'order': {
@@ -1313,7 +1437,7 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         coins === 1
           ? `Hält ${bot.coins[0]}: höchstens das ganze Kapital von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient).`
           : `Hält ${bot.coins.join(', ')}: jeder Coin bekommt einen Anteil des Kapitals von ${dollarText(bot.budgetUsd)} (Budget und was er damit verdient), ruhige mehr und stark schwankende weniger, höchstens ${percentText(Math.min(100, 200 / coins))} (gleich verteilt wären es ${percentText(100 / coins)}).`,
-        'Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 50, 100 und 200 Tagen liegt (0, ein, zwei oder drei Drittel). Er rechnet einmal am Tag nach dem Tagesschluss.',
+        'Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 40, 80 und 160 Tagen liegt (0, ein, zwei oder drei Drittel); die Seite wechselt erst 2 % darüber oder darunter. Er rechnet einmal am Tag nach dem Tagesschluss.',
         'Fibonacci, Unterstützung und Widerstand, RSI, MACD, ADX und Bollinger zeigt er je Coin als Analyse; sie entscheiden nicht mit (gemessen hat keins die Regel verlässlich verbessert).',
         bot.risk === 'calm'
           ? 'Ruhig: schwankt ein Coin mehr als 50 % im Jahr, nimmt er entsprechend weniger davon.'

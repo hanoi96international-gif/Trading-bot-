@@ -17,6 +17,9 @@ import {
   type BotState,
   type BotToken,
   type DcaBot,
+  type DcaFunds,
+  DCA_FUNDS_LOOK_MS,
+  DCA_SHORT_REPEAT_MS,
   GAS_CHECK_MS,
   type GasBot,
   type HarvestBot,
@@ -50,7 +53,13 @@ import {
   checkGuard,
   checkOrder,
   claimSelection,
+  amountLabel,
   dayKey,
+  dcaCovers,
+  dcaFundsText,
+  dcaNextLook,
+  dcaNotice,
+  dcaWatchTimes,
   dipFactor,
   dollarText,
   gasTopUpUsd,
@@ -456,6 +465,12 @@ export class BotRunner {
     this.states.delete(bot.id);
     this.hooks.storage.remove(botStateKey(bot.id));
     this.forgetLearner(bot.id);
+    // a savings plan with a chosen first buy waits for it
+    if (bot.kind === 'dca' && bot.startAt !== undefined && bot.startAt > Date.now()) {
+      const state = this.state(bot.id);
+      state.nextAt = bot.startAt;
+      this.saveState(bot.id, state);
+    }
     this.hooks.saveSettings();
     this.log(bot, 'info', `angelegt (${modeText(bot)}).`);
     this.forgetReserve();
@@ -518,7 +533,16 @@ export class BotRunner {
     }
     if (bot.kind === 'portfolio') this.portfolioChanged(bot, before, state);
     // a new schedule starts now
-    if ((bot.kind === 'dca' || bot.kind === 'harvest') && JSON.stringify(bot) !== JSON.stringify(before)) state.nextAt = undefined;
+    if (bot.kind === 'harvest' && JSON.stringify(bot) !== JSON.stringify(before)) state.nextAt = undefined;
+    // a savings plan keeps its turn (the new interval counts from it) unless the user chose another time to the minute
+    if (bot.kind === 'dca' && before.kind === 'dca') {
+      if (bot.startAt !== undefined && bot.startAt !== before.startAt && bot.startAt > Date.now()) {
+        state.nextAt = bot.startAt;
+        state.remindedFor = undefined;
+      }
+      // what a buy takes may have changed: the money is read again at the next look
+      state.funds = undefined;
+    }
     this.saveState(bot.id, state);
     this.hooks.saveSettings();
     this.log(bot, 'info', `geändert (${modeText(bot)}).`);
@@ -751,6 +775,8 @@ export class BotRunner {
       else if (bot.kind === 'trader') at = state.watchPrice || state.trade ? now + ORDER_CHECK_MS : (state.nextAt ?? now);
       // the portfolio trader makes one change of real money a pass while the rule wants more
       else if (bot.kind === 'portfolio') at = state.portfolio?.todo && !state.portfolio.paper ? now + ORDER_CHECK_MS : (state.nextAt ?? now);
+      // the savings plan also looks before a buy: its reminder and the money for it
+      else if (bot.kind === 'dca') at = dcaNextLook(bot, state, now);
       else at = state.nextAt ?? now;
       if (bot.kind === 'harvest' && state.toSwap?.length) at = Math.min(at, now + 60_000);
       next = Math.min(next, at);
@@ -821,7 +847,8 @@ export class BotRunner {
 
   private async stepDca(bot: DcaBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
     if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) {
-      state.note = `Nächster Kauf ${whenText(state.nextAt, now)}.`;
+      state.note = 'Wartet auf den nächsten Kauf (Termin darunter).';
+      await this.watchDcaFunds(bot, state, now);
       return;
     }
     // "Jetzt prüfen" before the planned turn is an extra run: the turn stays where it is
@@ -846,7 +873,7 @@ export class BotRunner {
       if (priceOut === undefined) throw new BotError(`Kein Kurs für ${outMeta.symbol}: die Kaufgrenze lässt sich nicht prüfen.`);
       if (priceOut > bot.maxPriceUsd) {
         advance();
-        state.note = `${outMeta.symbol} kostet ${priceUsdText(priceOut)}, mehr als die Kaufgrenze ${priceUsdText(bot.maxPriceUsd)}: Kauf ausgelassen, nächster ${whenText(state.nextAt!, now)}.`;
+        state.note = `${outMeta.symbol} kostet ${priceUsdText(priceOut)}, mehr als die Kaufgrenze ${priceUsdText(bot.maxPriceUsd)}: Kauf ausgelassen, nächster am ${exactWhenText(state.nextAt!)}.`;
         this.log(bot, 'info', state.note);
         return;
       }
@@ -858,17 +885,28 @@ export class BotRunner {
       const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, priceIn, now);
       if (cut === undefined) {
         advance();
-        this.limitReached(bot, state, `Heute ist das Limit des Sparplans erreicht: Kauf ausgelassen, nächster ${whenText(state.nextAt!, now)}.`, now);
+        this.limitReached(bot, state, `Heute ist das Limit des Sparplans erreicht: Kauf ausgelassen, nächster am ${exactWhenText(state.nextAt!)}.`, now);
         return;
       }
       amount = cut;
     }
     const available = await this.spendable(chainId, inMeta);
     if (available < amount) {
+      const turn = state.nextAt;
       advance();
-      throw new BotSkip(
-        `Zu wenig ${inMeta.symbol} für den Kauf (${formatAmount(available, inMeta.decimals)} von ${formatAmount(amount, inMeta.decimals)}): ausgelassen, nächster ${whenText(state.nextAt!, now)}.`,
-      );
+      const have = toNumber(available, inMeta.decimals);
+      const need = toNumber(amount, inMeta.decimals);
+      state.funds = { at: now, symbol: inMeta.symbol, have, need, covers: dcaCovers(have, need), usd: priceIn };
+      state.note = `Zu wenig ${inMeta.symbol} für den Kauf (${formatAmount(available, inMeta.decimals)} von ${formatAmount(amount, inMeta.decimals)}): ausgelassen, nächster am ${exactWhenText(state.nextAt!)}.`;
+      this.log(bot, 'warnung', state.note);
+      // told once in 12 hours (an hourly plan would else tell every hour); the warning before the buy counts
+      const told = state.shortToldAt !== undefined && now - state.shortToldAt < DCA_SHORT_REPEAT_MS;
+      if (!told && ctx.mode !== 'test') {
+        state.shortToldFor = turn;
+        state.shortToldAt = now;
+        this.tell(bot, `${state.note} Fülle ${inMeta.symbol} auf ${chainLabel(chainId)} nach, damit der nächste Kauf klappt.`);
+      }
+      return;
     }
     const usdValue = priceIn !== undefined ? toNumber(amount, inMeta.decimals) * priceIn : undefined;
     const plan = await this.planSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, () => advance());
@@ -889,6 +927,60 @@ export class BotRunner {
       },
       after: () => advance(),
     });
+    // what is left for the next buys, for the card (and a warning a day ahead if it does not reach)
+    if (ctx.mode !== 'test') state.funds = undefined;
+    await this.watchDcaFunds(bot, state, Date.now()).catch(() => undefined);
+  }
+
+  /**
+   * While a savings plan waits: reads now and then what the wallet holds for its next buys, reminds of a buy
+   * `remindHours` before it and tells of missing money a day ahead (once a buy, at most once in 12 hours).
+   */
+  private async watchDcaFunds(bot: DcaBot, state: BotState, now: number): Promise<void> {
+    const nextAt = state.nextAt;
+    if (nextAt === undefined) return;
+    const { remindAt, warnFrom } = dcaWatchTimes(bot, nextAt);
+    const short = state.funds !== undefined && state.funds.covers < 1;
+    const every = short ? DCA_FUNDS_LOOK_MS : DCA_FUNDS_LOOK_MS * 6;
+    const stale = !state.funds || now - state.funds.at >= every || (now >= warnFrom && state.funds.at < warnFrom) || (remindAt !== undefined && now >= remindAt && state.funds.at < remindAt);
+    if (stale) {
+      try {
+        state.funds = await this.dcaFunds(bot, state, now);
+      } catch {
+        // no answer: the card keeps the last numbers, the next look tries again
+        if (state.funds) state.funds.at = now;
+      }
+    }
+    const funds = state.funds;
+    const notice = dcaNotice(bot, state, funds, now);
+    if (notice === 'short' && funds) {
+      state.shortToldFor = nextAt;
+      state.shortToldAt = now;
+      if (remindAt !== undefined && now >= remindAt) state.remindedFor = nextAt;
+      this.tell(bot, `${dcaFundsText(bot, funds, nextAt, exactWhenText)} Fülle ${funds.symbol} auf ${chainLabel(bot.chainId)} nach.`);
+    } else if (notice === 'remind') {
+      state.remindedFor = nextAt;
+      const tokenOut = bot.labels?.[bot.tokenOut.toLowerCase()] ?? 'den Token';
+      const amount = funds ? `${amountLabelOf(funds.need)} ${funds.symbol}` : `${amountLabel(bot.amount)} ${bot.labels?.[bot.tokenIn.toLowerCase()] ?? ''}`.trim();
+      const dollars = funds?.usd !== undefined ? ` (≈ ${dollarText(funds.need * funds.usd)})` : '';
+      const confirm = bot.mode === 'ask' ? ' Du bekommst dann einen Vorschlag zum Bestätigen.' : '';
+      const cap = bot.maxPriceUsd > 0 && state.lastPrice !== undefined && state.lastPrice > bot.maxPriceUsd ? ` ${tokenOut} kostet gerade ${priceUsdText(state.lastPrice)}, mehr als die Kaufgrenze: so bleibt der Kauf aus.` : '';
+      this.tell(bot, `Am ${exactWhenText(nextAt)} (${countdownText(nextAt, now)}) kauft der Sparplan ${tokenOut} für ${amount}${dollars}.${confirm}${cap}${funds ? ` ${dcaFundsText(bot, funds, nextAt, exactWhenText)}` : ''}`);
+    } else if (remindAt !== undefined && now >= remindAt && state.remindedFor !== nextAt) {
+      // the window opened without a message (test mode, missing money told just before): no reminder later on
+      state.remindedFor = nextAt;
+    }
+  }
+
+  /** What the wallet holds for a savings plan's buys now, and what one buy takes (the factor of a dip and the limit per action). */
+  private async dcaFunds(bot: DcaBot, state: BotState, now: number): Promise<DcaFunds> {
+    const [inMeta, priceIn, priceOut] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.usd(bot.chainId, bot.tokenIn), this.usd(bot.chainId, bot.tokenOut)]);
+    const available = await this.spendable(bot.chainId, inMeta);
+    let need = Number(normalizeAmount(bot.amount)) || 0;
+    if (bot.dipBoost && priceOut !== undefined) need *= dipFactor(priceOut, meanPrice(state, now));
+    if (priceIn !== undefined && priceIn > 0 && bot.mode !== 'test') need = Math.min(need, bot.maxTradeUsd / priceIn);
+    const have = toNumber(available, inMeta.decimals);
+    return { at: now, symbol: inMeta.symbol, have, need, covers: dcaCovers(have, need), usd: priceIn };
   }
 
   // ---------------------------------------------------------------- price orders
@@ -2534,8 +2626,8 @@ export class BotRunner {
     // a bot that never had signals (created a moment ago with an older app) needs no word about it
     if (old === undefined && !Object.keys(book.holdings).length && !book.curve) return;
     const text =
-      'Neue Regel: Ruhige Coins bekommen jetzt mehr vom Kapital, stark schwankende weniger (höchstens das Doppelte des gleichen Anteils); ' +
-      'dazu zeigt die Karte je Coin eine Analyse mit Fibonacci, RSI, MACD und ADX. Der Bot rechnet den Rückblick neu, was er hält, folgt den neuen Zielen.';
+      'Neue Regel: Durchschnitte von 40, 80 und 160 Tagen statt 50, 100 und 200, und ein Coin wechselt die Seite eines Durchschnitts erst 2 % darüber oder darunter ' +
+      '(weniger Hin und Her). Im Rückblick seit Juni 2021 brachte das mehr bei fast gleichem Rückgang. Der Bot rechnet den Rückblick neu, was er hält, folgt den neuen Zielen.';
     note(state, { at: now, test: false, ok: true, text, chainId: bot.chainId });
     this.log(bot, 'info', text);
   }
@@ -4033,6 +4125,12 @@ function swapLines(plan: SwapPlan): string[] {
   return [...plan.lines, ...plan.warnings.map((warning) => `⚠ ${warning}`)];
 }
 
+/** Whole tokens for a message ("1.250", "0,0125"). */
+function amountLabelOf(value: number): string {
+  const digits = value >= 1 ? 2 : Math.min(8, 3 - Math.floor(Math.log10(Math.max(value, 1e-12))));
+  return amountLabel(value.toFixed(digits).replace(/\.?0+$/, ''));
+}
+
 function toNumber(amount: bigint, decimals: number): number {
   return Number(formatUnits(amount, decimals));
 }
@@ -4041,6 +4139,26 @@ function toNumber(amount: bigint, decimals: number): number {
 function toUnits(value: number, decimals: number): bigint {
   if (!Number.isFinite(value) || value <= 0 || value >= 1e20) return 0n;
   return parseUnits(value.toFixed(Math.min(decimals, 18)), decimals);
+}
+
+/** "Mo., 21.12.2026, 09:00 Uhr": a buy's exact time, to the minute. */
+export function exactWhenText(at: number): string {
+  const date = new Date(at);
+  const day = date.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+  const time = date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  return `${day}, ${time} Uhr`;
+}
+
+/** "in 18 Std. 42 Min.", "in 3 Tagen 4 Std.", "in 5 Min.". */
+export function countdownText(at: number, now = Date.now()): string {
+  const minutes = Math.max(0, Math.round((at - now) / 60_000));
+  if (minutes < 1) return 'jetzt';
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const rest = minutes % 60;
+  if (days > 0) return `in ${days} ${days === 1 ? 'Tag' : 'Tagen'}${hours ? ` ${hours} Std.` : ''}`;
+  if (hours > 0) return `in ${hours} Std.${rest ? ` ${rest} Min.` : ''}`;
+  return `in ${rest} Min.`;
 }
 
 /** "um 14:35", "morgen 09:00", "am 20.12. 09:00". */

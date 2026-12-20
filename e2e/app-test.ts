@@ -3668,7 +3668,7 @@ console.log('\n=== WalletConnect: eine Seite außerhalb des Browsers der App (wi
 // ================================================================== bots
 console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernte-Bot, Not-Aus ===');
 {
-  type SavedBot = { id: string; kind: string; mode: string; type?: string; enabled: boolean };
+  type SavedBot = { id: string; kind: string; mode: string; type?: string; enabled: boolean; startAt?: number };
   type SavedState = { history?: { text: string; test?: boolean; ok: boolean }[]; done?: boolean; note?: string; pending?: unknown; vault?: { address: string } };
   const authCount = async (title: string) => ((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === title).length;
   const notes = async () => (await page.evaluate(() => (window as any).__notifications)) as string[];
@@ -3748,6 +3748,10 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
   await until('Automatik gespeichert', async () => (await savedBots())[0]?.mode === 'auto', 10);
   assert.equal(await authCount('Bot automatisch handeln lassen'), 1, 'Automatik mit Fingerabdruck/PIN bestätigt');
+  // a new mode keeps the planned turn (tomorrow, the time of the test run): "Jetzt prüfen" buys once more at once
+  await sleep(3000);
+  assert.equal(await balance(d.weth), wethStart, 'kein Kauf vor dem Termin');
+  await dcaCard.getByRole('button', { name: 'Jetzt prüfen' }).click();
   await until('Sparplan kauft', async () => (await balance(d.weth)) > wethStart, 90);
   assert.equal(usdcStart - (await balance(d.usdc)), usdc('100'), 'genau 100 USDC ausgegeben');
   const bought = Number(formatUnits((await balance(d.weth)) - wethStart, 18));
@@ -3757,9 +3761,29 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.ok(/Sparplan/.test((await storage()).walletHistory ?? ''), 'Kauf im Verlauf der Wallet');
   await sleep(6000); // a few more passes: no second purchase today
   assert.equal(usdcStart - (await balance(d.usdc)), usdc('100'), 'nur ein Kauf');
-  await until('nächster Kauf auf der Karte', async () => /Nächster Kauf morgen \d\d:\d\d/.test(await dcaCard.innerText()), 10);
+  // the next debit to the minute, with the weekday, the turns after it and how far the money reaches
+  const dcaNext = dcaCard.locator('.bots-dca-next');
+  await until('nächste Abbuchung auf der Karte', async () => /^Nächste Abbuchung\n\w\w\., \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr\n100 USDC → WETH \(≈\s100,00\s\$\) · in \d+ Std\./.test(await dcaNext.innerText()), 30);
+  assert.ok(/Danach: \w\w\., \d\d\.\d\d\., \d\d:\d\d Uhr · /.test(await dcaNext.innerText()), await dcaNext.innerText());
+  assert.ok(/Frei im Wallet: [\d.,]+ USDC, reicht für \d+ Käufe/.test(await dcaNext.innerText()), await dcaNext.innerText());
+  assert.ok(/Erinnerung 12 Stunden vorher/.test(await dcaNext.innerText()), await dcaNext.innerText());
   assert.ok(!/nächste Prüfung/.test(await dcaCard.innerText()), `Zeitpunkt nur einmal: ${await dcaCard.innerText()}`);
   await shot('33-sparplan-gekauft');
+  // a time to the minute chosen in the form: the card shows exactly it
+  await dcaCard.getByRole('button', { name: 'Bearbeiten' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Sparplan bearbeiten' });
+  assert.ok(/^Wie geplant: \w\w\., /.test(await dialog.getByLabel('Nächster Kauf', { exact: true }).evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent ?? '')));
+  await dialog.getByLabel('Nächster Kauf', { exact: true }).selectOption('at');
+  const termin = new Date(Date.now() + 3 * 86_400_000);
+  termin.setHours(8, 17, 0, 0);
+  const two = (value: number) => String(value).padStart(2, '0');
+  await dialog.getByLabel('Termin des Kaufs').fill(`${termin.getFullYear()}-${two(termin.getMonth() + 1)}-${two(termin.getDate())}T08:17`);
+  await shot('33a-sparplan-termin');
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await until('Termin gespeichert', async () => (await savedBots())[0]?.startAt === termin.getTime(), 10);
+  const terminText = `${termin.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}, 08:17 Uhr`;
+  await until('Termin auf der Karte', async () => (await dcaNext.innerText()).includes(terminText), 10);
+  assert.equal(usdcStart - (await balance(d.usdc)), usdc('100'), 'kein Kauf durch das Speichern');
   ok(`Sparplan automatisch (einmal mit Fingerabdruck/PIN bestätigt): 100 USDC → ${bought.toFixed(5)} WETH im Pool, Meldung, Verlauf der Wallet, der nächste Kauf erst morgen`);
 
   // price alarm: reports once when the condition held twice in a row (at least 10 s apart)

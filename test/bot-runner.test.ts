@@ -478,7 +478,11 @@ test('bot runner: "Jetzt prüfen" before the planned turn is an extra run and ke
   // in the mode "ask" such a proposal may lapse: the turn stays as well
   const bot = world.runner.find('bot-dca-1')!;
   world.runner.update({ ...bot, mode: 'ask' });
-  await world.runner.run(); // a changed bot plans anew from now: it proposes
+  await world.runner.run(); // a new mode keeps the turn (since 1.52.0): nothing before it
+  assert.equal(world.runner.state('bot-dca-1').pending, undefined);
+  assert.equal(world.runner.state('bot-dca-1').nextAt, planned);
+  now = planned;
+  await world.runner.run();
   const state = world.runner.state('bot-dca-1');
   assert.ok(state.pending);
   const turn = state.nextAt!;
@@ -489,6 +493,93 @@ test('bot runner: "Jetzt prüfen" before the planned turn is an extra run and ke
   assert.ok(world.runner.state('bot-dca-1').pending);
   world.runner.dismiss('bot-dca-1');
   assert.equal(world.runner.state('bot-dca-1').nextAt, turn + 24 * 3_600_000, 'an early proposal leaves the turn');
+});
+
+test('bot runner: a savings plan reminds before its buy and says how far the money reaches', async () => {
+  const world = makeWorld([dca({ amount: '50', remindHours: 12, labels: { [WETH.toLowerCase()]: 'WETH', [USDC.toLowerCase()]: 'USDC' } })]);
+  world.balances.set(USDC.toLowerCase(), parseUnits('120', 6));
+  await world.runner.run(); // the first buy at once
+  assert.equal(world.sent.length, 1);
+  let state = world.runner.state('bot-dca-1');
+  const turn = START + 24 * 3_600_000;
+  assert.equal(state.nextAt, turn);
+  // after the buy: 70 USDC left, enough for one more buy
+  assert.equal(state.funds?.covers, 1);
+  assert.ok(Math.abs(state.funds!.have - 70) < 1e-9);
+  // inside the day before the buy it reads the money every three hours while it reaches
+  const messages = world.messages.length;
+  assert.equal(world.runner.wanted(now), 3 * 3600);
+  now = turn - 12 * 3_600_000 + 60_000;
+  await world.runner.run();
+  state = world.runner.state('bot-dca-1');
+  assert.equal(state.remindedFor, turn);
+  assert.equal(world.messages.length, messages + 1);
+  assert.equal(world.messages.at(-1)!, 'Sparplan · Base: Am Do., 17.12.2026, 09:00 Uhr (in 11 Std. 59 Min.) kauft der Sparplan WETH für 50 USDC (≈ 50,00 $). Frei im Wallet: 70 USDC, reicht nur noch für den nächsten Kauf.');
+  // only once for the same buy
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(world.messages.length, messages + 1);
+  assert.equal(world.sent.length, 1);
+});
+
+test('bot runner: a savings plan tells a day ahead that money is missing, and once in 12 hours when it skips', async () => {
+  const world = makeWorld([dca({ amount: '50', remindHours: 0 })]);
+  world.balances.set(USDC.toLowerCase(), parseUnits('80', 6));
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  const turn = START + 24 * 3_600_000;
+  let state = world.runner.state('bot-dca-1');
+  assert.equal(state.funds?.covers, 0, '30 USDC left for a buy of 50');
+  // without a reminder the plan still warns a day before the buy (here: right after the buy)
+  assert.equal(state.shortToldFor, turn);
+  const before = world.messages.length;
+  assert.match(world.messages.at(-1)!, /Zu wenig USDC für den nächsten Kauf \(Do\., 17\.12\.2026, 09:00 Uhr\): frei sind 30 USDC, ein Kauf braucht 50 USDC\. Es fehlen 20 USDC; ohne Nachschub lässt er den Kauf aus\. Fülle USDC auf Base nach\./);
+  // the overview and the tab see it (shortPlans reads the same state)
+  assert.equal(state.funds!.covers < 1, true);
+  // while money is missing it reads every half hour, but tells no more
+  assert.equal(world.runner.wanted(now), 1800);
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.equal(world.messages.length, before);
+  // the buy is skipped: told within 12 hours already, so only the card and the protocol say it
+  now = turn + 1000;
+  await world.runner.run();
+  state = world.runner.state('bot-dca-1');
+  assert.equal(world.sent.length, 1);
+  assert.match(state.note!, /Zu wenig USDC für den Kauf \(30 von 50\): ausgelassen/);
+  assert.equal(world.messages.length, before + 1, 'more than 12 hours after the warning: the skip is told');
+  // topped up: the next look sees it and the plan buys at its turn
+  world.balances.set(USDC.toLowerCase(), parseUnits('500', 6));
+  now = turn + 24 * 3_600_000 + 1000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  assert.equal(world.runner.state('bot-dca-1').funds?.covers, 9);
+});
+
+test('bot runner: a savings plan keeps its turn when changed, and buys at a time to the minute the user chose', async () => {
+  const world = makeWorld([dca()]);
+  await world.runner.run();
+  const turn = START + 24 * 3_600_000;
+  const bot = world.runner.find('bot-dca-1') as DcaBot;
+  world.runner.update({ ...bot, amount: '60', remindHours: 3, everyHours: 168 });
+  assert.equal(world.runner.state('bot-dca-1').nextAt, turn, 'the new interval counts from the planned turn');
+  // a time chosen in the form: the buy waits for it, then the interval counts from there
+  const chosen = START + 3 * 24 * 3_600_000 + 7 * 60_000; // 19.12. 09:07
+  world.runner.update({ ...(world.runner.find('bot-dca-1') as DcaBot), startAt: chosen });
+  assert.equal(world.runner.state('bot-dca-1').nextAt, chosen);
+  now = chosen - 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  now = chosen + 5000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  assert.equal(world.runner.state('bot-dca-1').nextAt, chosen + 168 * 3_600_000);
+  // a new plan with a first buy in the future: nothing at once
+  const later = makeWorld([]);
+  later.runner.add(dca({ id: 'bot-dca-2', startAt: now + 2 * 3_600_000 }));
+  await later.runner.run();
+  assert.equal(later.sent.length, 0);
+  assert.equal(later.runner.state('bot-dca-2').nextAt, now + 2 * 3_600_000);
 });
 
 test('bot runner: "Automatisch" sends within the limits of an action and of the day', async () => {
@@ -1186,7 +1277,7 @@ test('bot runner: the portfolio trader keeps highs and lows, reviews the chart t
   await world.runner.run();
   const after = world.runner.state('bot-portfolio-1');
   assert.equal(after.portfolio!.rule, PORTFOLIO_RULE);
-  assert.ok(after.history.some((entry) => /^Neue Regel: Ruhige Coins bekommen jetzt mehr/.test(entry.text)));
+  assert.ok(after.history.some((entry) => /^Neue Regel: Durchschnitte von 40, 80 und 160 Tagen statt 50, 100 und 200/.test(entry.text)));
   assert.ok(after.portfolio!.review!.tools?.length, 'reviewed anew');
   assert.equal(world.api.length, asked + 3, 'the candles of ETH and BTC once more, and the funding');
   assert.equal(after.portfolio!.holdings.ETH!.amount, held);

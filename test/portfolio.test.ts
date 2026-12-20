@@ -256,11 +256,11 @@ test('portfolio: the review puts each chart tool on top of the rule, over the sa
 });
 
 test('portfolio: the market tool halves the altcoins while Bitcoin is below its 200-day average; the review counts interest on free money', () => {
-  // Bitcoin rises for 400 days, then falls for 300; X follows it, gold (PAXG) does not
+  // Bitcoin rises for 400 days, then falls for 300; X rises longer (its trend holds while Bitcoin falls) and then falls; gold (PAXG) rises
   const btcPrices = [...wobbly(400, 100, 0.004, 0.02), ...wobbly(300, 100 * 1.004 ** 400, -0.004, 0.02)];
   const btc = series(btcPrices);
   const closes = new Map([
-    ['X', series(btcPrices.map((price, i) => price * (1 + 0.1 * Math.sin(i / 30))))],
+    ['X', series([...wobbly(560, 50, 0.002, 0.003), ...wobbly(140, 50 * 1.002 ** 560, -0.004, 0.003)])],
     ['PAXG', series(btcPrices.map((_, i) => 1000 * 1.0005 ** i))],
   ]);
   const plain = reviewPortfolio(closes, ['X', 'PAXG'], 'normal')!;

@@ -1,16 +1,18 @@
 // The portfolio trader (bot kind "portfolio"): holds the large coins while their trend points up and sells them when
 // it turns, across the app's chains. One rule, measured on real daily candles of Hyperliquid (December 2026, 0,3 %
-// costs per swap): of its slot each coin holds as much as the number of its moving averages (50, 100 and 200 days)
-// the close lies above, so 0, 1/3, 2/3 or all of it. The average of three lengths, not the best one: choosing the
-// best length afterwards looked better on the past and worse after it. The slots follow the coins' calm (since 1.29.0):
-// in proportion to 1/volatility of 60 days, at most twice the equal share, so gold or Bitcoin hold more than a coin
-// that swings three times as hard; on 8, 9 and 16 coins and in each part of the years this gained a few points and
-// cut the falls (9 coins from June 2021, calm risk: +73 % at most 28 % below instead of +71 % and 31 %; 16 coins +62 %
-// instead of +55 %). On BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI and PAXG from June 2021 on the review gives +77 %
-// at most 28 % below (calm, volatility capped at 50 % a year; normal +74 % at most 43 % below), holding the same
-// coins +16 % at most 79 % below; from 2023 on +106 % (holding +195 %), from 2025 on +12 % (holding -40 %). It does
-// not beat holding in a strong rise; it cuts the falls. Fibonacci, RSI, MACD and ADX on top of it did not hold up
-// (src/trading/analysis.ts, PORTFOLIO_TOOLS): they inform. The learning trader's library (344 entries, chosen per
+// costs per swap): of its slot each coin holds as much as the number of its moving averages (40, 80 and 160 days)
+// the close lies above, so 0, 1/3, 2/3 or all of it; a close changes its side of an average only 2 % beyond it
+// (TREND_BAND). The average of three lengths, not the best one: choosing the best length afterwards looked better on
+// the past and worse after it. The slots follow the coins' calm: in proportion to 1/volatility of 60 days, at most twice
+// the equal share, so gold or Bitcoin hold more than a coin that swings three times as hard.
+// Rule 3 (1.52.0) against rule 2 (50, 100 and 200 days without the band), measured 20.12.2026: better in each of the
+// 18 reviews (9, 8 and 16 coins, from June 2021, 2023 and 2025, calm and normal), e.g. 9 coins from June 2021 calm
+// +93 % at most 29 % below instead of +77 % and 28 %, normal +117 % instead of +74 %, from 2025 +21 % instead of +12 %;
+// in each calendar year from 2021 to 2026 on these sets and on 233 of 288 random sets of 8 coins (each year, both
+// risks), with 0,1 and 0,5 % costs as well, and with about 40 % fewer swaps. The band alone (1 to 3 %) and the faster
+// lengths alone helped too; 5 % and 100/200 days cost. Holding the same 9 coins from June 2021: +23 % at most 79 % below.
+// It does not beat holding in a strong rise; it cuts the falls. Fibonacci, RSI, MACD and ADX on top of it did not hold
+// up (src/trading/analysis.ts, PORTFOLIO_TOOLS): they inform. The learning trader's library (344 entries, chosen per
 // coin) lost on 29 of 33 coins over the same candles.
 // Pure: no network; src/app/bot-runner.ts reads the candles and trades.
 import { type CoinAnalysis, type DailyRow, analyseCoin, fibSwing, highsLows } from './analysis.ts';
@@ -182,14 +184,20 @@ export function isWrappedGas(venue: CoinVenue): boolean {
   return venue.token === WETH;
 }
 
-/** Lengths of the moving averages (days). */
-export const TREND_DAYS: readonly number[] = [50, 100, 200];
+/** Lengths of the moving averages (days); since rule 3 (1.52.0) 40, 80 and 160 instead of 50, 100 and 200. */
+export const TREND_DAYS: readonly number[] = [40, 80, 160];
+/**
+ * A close counts as above an average once it lies this far above it, and as below once it lies this far below it;
+ * in between the side stays as it was (since rule 3). Without it a coin that wavers around an average bought and sold
+ * a third of its slot again and again.
+ */
+export const TREND_BAND = 0.02;
 /** A coin needs this many daily closes before it counts (the shortest average and some more). */
 export const MIN_DAYS = 101;
 /** Days of the volatility (annualised spread of the daily log returns) for the calm risk. */
 export const VOL_DAYS = 30;
 /** Version of the rule: a bot whose book was worked out with an older one reviews and signals again. */
-export const PORTFOLIO_RULE = 2;
+export const PORTFOLIO_RULE = 3;
 /** Days of the volatility that sets a coin's slot (calmer coins get more of the capital). */
 export const SLOT_VOL_DAYS = 60;
 /** No slot is larger than this many equal shares (gold, the calmest coin, would else take a third of everything). */
@@ -300,12 +308,19 @@ class Series {
   readonly low: Float64Array;
   private readonly memo = new Map<string, Float64Array>();
   private times?: number[];
+  /** Side of the close against each average with the band (1 above, 0 below, -1 no average yet). */
+  readonly sides: Int8Array[];
   constructor(readonly rows: readonly DailyRow[]) {
     const { high, low, close } = highsLows(rows);
     this.closes = close;
     this.high = high;
     this.low = low;
     this.averages = TREND_DAYS.map((n) => sma(close, n));
+    this.sides = this.averages.map((average) => trendSides(close, average, TREND_BAND));
+  }
+  /** A simple moving average of `n` days (the market tool's 200 days). */
+  average(n: number): Float64Array {
+    return this.series(`sma${n}`, () => sma(this.closes, n));
   }
   private series(key: string, make: () => Float64Array): Float64Array {
     let out = this.memo.get(key);
@@ -317,11 +332,10 @@ class Series {
     if (i + 1 < MIN_DAYS) return undefined;
     let up = 0;
     let of = 0;
-    for (const avg of this.averages) {
-      const value = avg[i]!;
-      if (!Number.isFinite(value)) continue;
+    for (const side of this.sides) {
+      if (side[i]! < 0) continue;
       of++;
-      if (this.closes[i]! > value) up++;
+      if (side[i] === 1) up++;
     }
     if (!of) return undefined;
     let factor = 1;
@@ -353,6 +367,25 @@ class Series {
     }
     return { up, of, factor, vol: annualVol(this.closes, i), vol60: annualVol(this.closes, i, SLOT_VOL_DAYS) };
   }
+}
+
+/**
+ * The side of each close against its average: above once it lies `band` above, below once it lies `band` below, as
+ * the day before in between (the first day with an average: plain above or below).
+ */
+export function trendSides(closes: ArrayLike<number>, average: ArrayLike<number>, band: number): Int8Array {
+  const out = new Int8Array(closes.length).fill(-1);
+  let side = -1;
+  for (let i = 0; i < closes.length; i++) {
+    const value = average[i]!;
+    if (!Number.isFinite(value)) continue;
+    const close = closes[i]!;
+    if (side < 0) side = close > value ? 1 : 0;
+    else if (close > value * (1 + band)) side = 1;
+    else if (close < value * (1 - band)) side = 0;
+    out[i] = side;
+  }
+  return out;
 }
 
 /** The Fibonacci tool counts a coin as up while it holds above this retracement of its 200-day rise (61,8 %). */
@@ -624,7 +657,7 @@ function runRule(
     }
     if (tool === 'market' && extra.btc) {
       const j = extra.btc.index.get(t);
-      const average = j !== undefined && j >= 1 ? extra.btc.series.averages[TREND_DAYS.indexOf(200)]![j - 1]! : NaN;
+      const average = j !== undefined && j >= 1 ? extra.btc.series.average(200)[j - 1]! : NaN;
       if (Number.isFinite(average) && extra.btc.series.closes[j! - 1]! < average) {
         for (const [coin, trend] of trends) if (!MARKET_FREE_COINS.includes(coin)) trend.factor = (trend.factor ?? 1) * 0.5;
       }

@@ -1,11 +1,12 @@
 // The tab "Bots": the app's bots next to the position bots — savings plan, price orders, gas guard, yield optimizer
 // and the harvest of Merkl rewards — with a test mode, limits per bot and an emergency stop. The rules are in
 // src/bots.ts, the work on chain in src/app/bot-runner.ts.
-import { getAddress } from 'ethers';
+import { formatUnits, getAddress } from 'ethers';
 import {
   BOT_GUIDES,
   BOT_KIND_NAMES,
   BOT_MODE_NAMES,
+  BotSettingsError,
   GUARD_TRIGGER_NAMES,
   type GuardTrigger,
   MAX_ACTIONS_PER_DAY,
@@ -22,6 +23,12 @@ import {
   TRADER_TIMEFRAMES,
   amountInput,
   botExplanation,
+  type DcaBot,
+  dcaCovers,
+  dcaFundsText,
+  dcaTurns,
+  defaultRemindHours,
+  remindHoursOf,
   botSummary,
   dollarText,
   everyText,
@@ -48,7 +55,7 @@ import {
 import { chainInfo, chainLabel } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { BotRunner } from './bot-runner.ts';
-import { whenText } from './bot-runner.ts';
+import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
 import { type Child, append, h, money, num, numInput, parseNumber, relative } from './dom.ts';
 import { PERPS_LEVERAGES } from '../trading/portfolio-perps.ts';
 import { type IconName, icon } from './icons.ts';
@@ -125,6 +132,16 @@ const IDLE_STABLE_USD = 100;
 /** Gas coin below this (dollars) on a chain with positions: the gas guard is recommended. */
 const LOW_GAS_USD = 1;
 
+/** Choices of the savings plan's reminder (hours before a buy). */
+const REMIND_CHOICES: [number, string][] = [
+  [0, 'Keine'],
+  [1, '1 Stunde vorher'],
+  [3, '3 Stunden vorher'],
+  [12, '12 Stunden vorher'],
+  [24, '1 Tag vorher'],
+  [72, '3 Tage vorher'],
+];
+
 const INTERVALS: [number, string][] = [
   [1, 'stündlich'],
   [4, 'alle 4 Stunden'],
@@ -165,7 +182,7 @@ export class BotsView {
   /** Something on the tab needs a look (a proposal waits, a bot stopped with an error). */
   attention(): boolean {
     const runner = this.hooks.runner;
-    if (runner.proposals().length) return true;
+    if (runner.proposals().length || this.shortPlans().length) return true;
     return runner.list().some((bot) => runner.state(bot.id).failures > 0);
   }
 
@@ -355,7 +372,7 @@ export class BotsView {
         : null;
     const nextText = state.nextAt !== undefined ? whenText(state.nextAt, now) : '';
     const next =
-      bot.enabled && !state.done && !state.pending && state.nextAt !== undefined && state.nextAt > now && bot.kind !== 'order' && bot.kind !== 'guard' && !state.note?.includes(nextText)
+      bot.enabled && !state.done && !state.pending && state.nextAt !== undefined && state.nextAt > now && bot.kind !== 'order' && bot.kind !== 'guard' && bot.kind !== 'dca' && !state.note?.includes(nextText)
         ? h('span', { class: 'small muted' }, `nächste Prüfung ${nextText}`)
         : null;
     const explanation = botExplanation(bot, { chainName: chainLabel, gasSymbol: (chainId) => chainInfo(chainId)?.gasSymbol ?? 'ETH' });
@@ -380,6 +397,7 @@ export class BotsView {
       bot.kind === 'trader' ? traderBlock(bot, state, runner.learner(bot.id), this.hooks) : null,
       bot.kind === 'portfolio' ? portfolioBlock(bot, state, this.hooks) : null,
       bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
+      bot.kind === 'dca' ? this.dcaPlanBlock(bot, state, now) : null,
       h(
         'div',
         { class: 'bots-explain' },
@@ -494,6 +512,56 @@ export class BotsView {
       },
       'yield-parked',
     );
+  }
+
+  /**
+   * Savings plan: the next debit to the minute (weekday, date, time), what it takes, the turns after it, how far the
+   * free money reaches and the reminder; a warning when the money is too little.
+   */
+  private dcaPlanBlock(bot: DcaBot, state: BotState, now: number): HTMLElement | null {
+    if (state.done) return null;
+    const tokenIn = tokenLabel(bot, bot.tokenIn);
+    const tokenOut = tokenLabel(bot, bot.tokenOut);
+    if (!bot.enabled) return h('div', { class: 'bots-dca-next off' }, h('span', { class: 'bots-label' }, 'Nächste Abbuchung'), h('span', { class: 'small muted' }, 'Keine: der Sparplan ist aus.'));
+    const nextAt = state.nextAt;
+    const label = bot.mode === 'test' ? 'Nächster Testkauf (nichts wird abgebucht)' : bot.mode === 'ask' ? 'Nächste Abbuchung (nach deiner Bestätigung)' : 'Nächste Abbuchung';
+    const funds = state.funds;
+    const need = funds?.need ?? (Number(normalizeAmount(bot.amount)) || 0);
+    const dollars = funds?.usd !== undefined ? ` (≈ ${dollarText(need * funds.usd)})` : '';
+    const what = `${amountText(need)} ${tokenIn} → ${tokenOut}${dollars}`;
+    const later = nextAt !== undefined && nextAt > now ? dcaTurns(bot, nextAt, 4).slice(1) : [];
+    const remind = remindHoursOf(bot);
+    const short = funds !== undefined && funds.covers < 1;
+    return h(
+      'div',
+      { class: `bots-dca-next${short ? ' short' : ''}` },
+      h('span', { class: 'bots-label' }, label),
+      nextAt !== undefined && nextAt > now
+        ? h('strong', { class: 'bots-dca-when' }, exactWhenText(nextAt))
+        : h('strong', { class: 'bots-dca-when' }, state.pending ? 'Wartet auf deine Bestätigung' : 'Bei der nächsten Prüfung'),
+      h('span', { class: 'small' }, `${what}${nextAt !== undefined && nextAt > now ? ` · ${countdownText(nextAt, now)}` : ''}`),
+      later.length ? h('span', { class: 'small muted bots-dca-later' }, `Danach: ${later.map((at) => exactWhenText(at).replace(/\d{4}, /, '')).join(' · ')}`) : null,
+      funds
+        ? short
+          ? h('div', { class: 'alert warn small bots-dca-short', role: 'status' }, h('strong', {}, 'Guthaben reicht nicht. '), dcaFundsText(bot, funds, nextAt, exactWhenText), h('span', { class: 'muted' }, ` Stand ${relative(funds.at)}.`))
+          : h('span', { class: 'small muted bots-dca-funds' }, `${dcaFundsText(bot, funds, nextAt, exactWhenText)} Stand ${relative(funds.at)}.`)
+        : null,
+      h(
+        'span',
+        { class: 'small muted' },
+        `${remind > 0 && bot.mode !== 'test' ? `Erinnerung ${remindLabel(remind)} vorher. ` : ''}Geplant auf die Minute; im Tiefschlaf des Handys kann der Kauf bis zu ein paar Minuten später kommen${this.hooks.backgroundOn() ? '' : ' (der Bot im Hintergrund ist aus: gekauft wird erst, wenn die App läuft)'}.`,
+      ),
+    );
+  }
+
+  /** Savings plans with real money whose free money is too little for their next buy (overview and tab dot). */
+  shortPlans(): { bot: DcaBot; state: BotState }[] {
+    const runner = this.hooks.runner;
+    return runner
+      .list()
+      .filter((bot): bot is DcaBot => bot.kind === 'dca' && bot.enabled && bot.mode !== 'test')
+      .map((bot) => ({ bot, state: runner.state(bot.id) }))
+      .filter(({ state }) => !state.done && state.funds !== undefined && state.funds.covers < 1);
   }
 
   /** What the bot did so far, by its kind. */
@@ -793,6 +861,57 @@ export class BotsView {
         const every = h('select', { 'aria-label': 'Wie oft' }, ...INTERVALS.map(([hours, text]) => h('option', { value: String(hours), selected: hours === (dca?.everyHours ?? 24) }, text)));
         const maxPrice = h('input', { type: 'text', inputmode: 'decimal', value: dca?.maxPriceUsd ? numInput(dca.maxPriceUsd) : '', placeholder: 'keine', 'aria-label': 'Kaufgrenze in Dollar', autocomplete: 'off' });
         const dip = h('input', { type: 'checkbox', checked: dca?.dipBoost ?? false, 'aria-label': 'Mehr bei Rücksetzern' });
+        // the reminder: shorter than the time between two buys (a plan from before 1.52.0 shows the one it has)
+        const remind = h('select', { 'aria-label': 'Erinnerung vor dem Kauf' });
+        let remindChosen = dca ? remindHoursOf(dca) : undefined;
+        const fillRemind = () => {
+          const hours = Number(every.value);
+          const allowed = REMIND_CHOICES.filter(([value]) => value < hours);
+          const wanted = remindChosen ?? defaultRemindHours(hours);
+          const pick = allowed.some(([value]) => value === wanted) ? wanted : (allowed.filter(([value]) => value <= wanted).pop()?.[0] ?? 0);
+          remind.replaceChildren(...allowed.map(([value, text]) => h('option', { value: String(value), selected: value === pick }, text)));
+        };
+        remind.addEventListener('change', () => (remindChosen = Number(remind.value)));
+        every.addEventListener('change', fillRemind);
+        fillRemind();
+        // when the first (or, for a plan that runs, the next) buy comes: at once, as planned, or at a time to the minute
+        const planned = existing ? this.hooks.runner.state(existing.id).nextAt : undefined;
+        const keepPlan = planned !== undefined && planned > Date.now();
+        const startMode = h(
+          'select',
+          { 'aria-label': existing ? 'Nächster Kauf' : 'Erster Kauf' },
+          keepPlan ? h('option', { value: 'keep', selected: true }, `Wie geplant: ${exactWhenText(planned!)}`) : h('option', { value: 'now', selected: true }, 'Sofort'),
+          h('option', { value: 'at' }, 'Zu einem Termin …'),
+        );
+        const tomorrowNine = new Date();
+        tomorrowNine.setDate(tomorrowNine.getDate() + 1);
+        tomorrowNine.setHours(9, 0, 0, 0);
+        const startInput = h('input', { type: 'datetime-local', value: localDateTime(keepPlan ? planned! : tomorrowNine.getTime()), 'aria-label': 'Termin des Kaufs', step: '60' });
+        const startField = field('Termin (Datum und Uhrzeit)', startInput);
+        const showStart = () => (startField.hidden = startMode.value !== 'at');
+        startMode.addEventListener('change', showStart);
+        showStart();
+        // how far the free money of the wallet reaches (the bot itself also leaves what positions and other bots keep)
+        const cover = h('p', { class: 'small muted bots-dca-cover', role: 'status' });
+        const showCover = () => {
+          const held = this.hooks.walletTokens().find((token) => token.chainId === chainSelect.value && (tokenIn.value === NATIVE ? token.address === undefined : token.address !== undefined && sameToken(tokenIn.value, token.address)));
+          const per = Number(normalizeAmount(amount.value));
+          if (!tokenIn.value || !(per > 0)) {
+            cover.textContent = '';
+            return;
+          }
+          const symbol = tokenIn.selectedOptions[0]?.textContent ?? '';
+          const have = held ? Number(formatUnits(held.amount, held.decimals)) : 0;
+          const covers = dcaCovers(have, per);
+          cover.textContent = glue(
+            covers < 1
+              ? `Im Wallet: ${amountText(have)} ${symbol}, zu wenig für einen Kauf. Fülle ${symbol} nach, sonst lässt er die Käufe aus (er meldet sich vorher).`
+              : `Im Wallet: ${amountText(have)} ${symbol}, reicht für ${covers === 1 ? '1 Kauf' : `${covers} Käufe`}.`,
+          );
+          cover.classList.toggle('warning', covers < 1);
+        };
+        amount.addEventListener('input', showCover);
+        tokenIn.addEventListener('change', showCover);
         append(body, [
           h('div', { class: 'bots-two' }, field('Zahlen mit', tokenIn), field('Kaufen', tokenOut)),
           h(
@@ -801,6 +920,11 @@ export class BotsView {
             tokenAmount('Betrag je Kauf', amount, tokenIn, (_usd, limit) => `über „Höchstens je Aktion“: gekauft wird je Kauf für höchstens ${dollarText(limit)}`),
             field('Wie oft', every),
           ),
+          cover,
+          h('div', { class: 'bots-two' }, field(existing ? 'Nächster Kauf' : 'Erster Kauf', startMode), startField),
+          h('p', { class: 'small muted' }, 'Ab dem Termin kauft er im gewählten Abstand, immer zur selben Uhrzeit.'),
+          field('Erinnerung vor dem Kauf', remind),
+          h('p', { class: 'small muted' }, 'Eine Benachrichtigung vor jedem Kauf, mit dem freien Guthaben dafür. Fehlt Geld, meldet er sich auch ohne Erinnerung, bis zu einen Tag vorher.'),
           field('Kaufgrenze (Preis in $, leer = immer)', maxPrice),
           switchLine('Mehr bei Rücksetzern', dip, '1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber.'),
         ]);
@@ -813,6 +937,8 @@ export class BotsView {
           everyHours: Number(every.value),
           maxPriceUsd: maxPrice.value.trim() ? parseNumber(maxPrice.value) : 0,
           dipBoost: dip.checked,
+          remindHours: Number(remind.value) || 0,
+          startAt: startAtOf(startMode.value, startInput.value, dca?.startAt),
         });
         break;
       }
@@ -1702,6 +1828,28 @@ function glueUnits(root: Node): void {
     const glued = glue(text);
     if (glued !== text) node.nodeValue = glued;
   }
+}
+
+/** A time for a datetime-local field ("2026-12-21T09:00", local time). */
+function localDateTime(at: number): string {
+  const date = new Date(at);
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+/** The savings plan's chosen first (or next) buy: a time in the future, or what it had (`keep`/`now`). */
+function startAtOf(mode: string, value: string, before: number | undefined): number | undefined {
+  if (mode !== 'at') return mode === 'keep' ? before : undefined;
+  const at = new Date(value).getTime();
+  if (!value || !Number.isFinite(at)) throw new BotSettingsError('Bitte Datum und Uhrzeit des Kaufs wählen.');
+  if (at < Date.now() + 30_000) throw new BotSettingsError('Der Termin liegt in der Vergangenheit: bitte eine spätere Zeit wählen.');
+  if (at > Date.now() + 366 * 86_400_000) throw new BotSettingsError('Der Termin liegt mehr als ein Jahr voraus.');
+  return at;
+}
+
+/** "12 Stunden", "1 Tag". */
+function remindLabel(hours: number): string {
+  return REMIND_CHOICES.find(([value]) => value === hours)?.[1].replace(' vorher', '') ?? `${hours} Stunden`;
 }
 
 function amountText(value: number): string {
