@@ -163,3 +163,20 @@ test('V4 deposit liquidity fits the amounts at every price of the band, and a na
   const wideFull = liquidityForAmounts(sqrtP, wideA, wideB, wide.amount0, wide.amount1);
   assert.ok(liquidityWithinBand(sqrtP, wideA, wideB, wide.amount0, wide.amount1, 0.05) > (wideFull * 9990n) / 10000n);
 });
+
+test('fittingValue: a budget in the ratio fits whole, one token alone in range hardly at all', async () => {
+  const { fittingValue } = await import('../src/rebalancer.js');
+  const sqrtA = Math.sqrt(0.95);
+  const sqrtB = Math.sqrt(1.05);
+  const sqrtP = 1;
+  // in the middle of the range both tokens are needed about equally: almost all of an even budget fits
+  const even = fittingValue(100, 100, sqrtP, sqrtA, sqrtB);
+  assert.ok(even > 190 && even <= 200, `${even}`);
+  // one token only (rewards swapped into one of the pool's tokens): nothing fits without a swap
+  assert.equal(fittingValue(0, 50, sqrtP, sqrtA, sqrtB), 0);
+  // mostly one token: only the part in the ratio fits
+  const some = fittingValue(10, 100, sqrtP, sqrtA, sqrtB);
+  assert.ok(some > 15 && some < 25, `${some}`);
+  // below the range only token0 is needed, and all of it fits
+  assert.ok(Math.abs(fittingValue(40, 0, Math.sqrt(0.9), sqrtA, sqrtB) - 40 * 0.9) < 1e-9); // value in token1
+});

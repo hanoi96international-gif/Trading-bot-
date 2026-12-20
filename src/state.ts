@@ -61,6 +61,8 @@ export interface RebalanceState {
   stakeAfter: boolean;
   /** Seconds the old position was in range while staked in a gauge with a minimum stake time (see HistoryEntry). */
   inRange?: number;
+  /** Compound or increase: an increase went through (else the budget stayed as leftovers, the message says so). */
+  deposited?: boolean;
   step: Step;
   /**
    * Fables pools with native ETH (token0 is booked as WETH): ETH the operation received (withdraw, fees, the refund of a

@@ -200,7 +200,7 @@ const DAY_MS = 24 * HOUR_MS;
 const HEARTBEAT_MS = 10 * 60_000;
 /**
  * Swaps smaller than this share of the position value are skipped (the rest stays in the wallet). For a compound or
- * top-up the value of the position it adds to counts too.
+ * top-up the value of the position it adds to counts too, as long as most of the budget fits without the swap.
  */
 const DUST_FRACTION = 0.001;
 /**
@@ -3348,6 +3348,7 @@ export class Rebalancer {
         const used0 = native?.amount ?? -netTokenFlow(receipt, token0, this.account);
         const used1 = -netTokenFlow(receipt, token1, this.account);
         rb.pendingTx = undefined;
+        rb.deposited = true;
         if (native) this.afterNativeDeposit(rb, native.rest);
         this.reportToNest('add', receipt);
         this.state.leftover0 = (BigInt(this.state.leftover0) + max0(BigInt(rb.budget0) - used0)).toString();
@@ -3564,8 +3565,19 @@ export class Rebalancer {
       );
       return;
     }
+    // nothing went in (a swap too small, one token missing, the price left the range): the budget waits as leftovers
+    const stayed =
+      'die Beträge bleiben als Rest im Wallet und gehen mit dem nächsten Compound oder Rebalance hinein. ' + `Rest im Wallet: ${rest}.`;
+    if (increase && !rb.deposited) {
+      await this.out.notify(`⚠️ Position #${this.idText(newTokenId)} ist nicht erhöht: Nichts passte hinein, ${stayed}`);
+      return;
+    }
     if (increase) {
       await this.out.notify(`✅ Position #${this.idText(newTokenId)}${staked ? (this.farms ? ' (in der Farm)' : ' (gestaked)') : ''} ist erhöht. Rest im Wallet: ${rest}.`);
+      return;
+    }
+    if (rb.kind === 'compound' && !rb.deposited) {
+      await this.out.notify(`✅ Compound fertig: In Position #${this.idText(newTokenId)} ging diesmal nichts hinein, ${stayed}`);
       return;
     }
     if (rb.kind === 'compound') {
@@ -4087,7 +4099,11 @@ export class Rebalancer {
 
     const plan = estimateSwap(x0, x1, sqrtP, sqrtA, sqrtB, pool.fee / 1_000_000);
     const available = plan.zeroForOne ? budget0 : budget1;
-    const dust = (total + (held > 0 ? held : 0)) * DUST_FRACTION;
+    // the position's value only spares small swaps of a budget that mostly fits as it is (the rest waits as a
+    // leftover); a budget that hardly fits without the swap (rewards swapped into one token, an increase with one
+    // token) needs it whatever the position holds, or nothing would go in at all
+    const fits = held > 0 ? fittingValue(x0, x1, sqrtP, sqrtA, sqrtB) : total;
+    const dust = (fits * 2 >= total ? total + Math.max(held, 0) : total) * DUST_FRACTION;
     const isDust = (amount: bigint) =>
       amount === 0n || (plan.zeroForOne ? Number(amount) * sqrtP * sqrtP : Number(amount)) < dust;
 
@@ -6355,4 +6371,12 @@ export function watchDelay(status: BotStatus, waitSeconds: number, now: number):
   // a narrow range (stable pairs) can be left within seconds from anywhere in it
   if (width < NARROW_RANGE || margin < width * NEAR_EDGE_SHARE) return NEAR_EDGE_CHECK_SECONDS;
   return Number.POSITIVE_INFINITY;
+}
+
+/** Value (in token1 units) of the part of a budget that fits into the range at this price without a swap. */
+export function fittingValue(amount0: number, amount1: number, sqrtP: number, sqrtA: number, sqrtB: number): number {
+  const liquidity = liquidityForAmountsNumber(amount0, amount1, sqrtP, sqrtA, sqrtB);
+  if (!(liquidity > 0)) return 0;
+  const fit = amountsForLiquidity(liquidity, sqrtP, sqrtA, sqrtB);
+  return valueInToken1(Math.min(fit.amount0, amount0), Math.min(fit.amount1, amount1), sqrtP);
 }

@@ -58,6 +58,10 @@ gelesen …“, und der Bot schaut nach 15 Sekunden wieder.
 die Handelsgebühren ein und zahlt sie in dieselbe Position ein. Bei einer gestakten entstaked er sie,
 tauscht die AERO-Rewards in die Pool-Tokens, zahlt sie ein und staked sie wieder. Von selbst compoundet er
 nur, wenn die Erträge mindestens doppelt so viel wert sind wie das Gas dafür.
+Ab 1.49.0 tauscht er Rewards, die nur in einem der beiden Token ankommen, immer passend und zahlt sie ein. Bisher
+blieben sie im Wallet, solange der Tausch unter 0,1 % des Werts der ganzen Position lag. Bei einer gestakten
+Position kostete das Entstaken und Staken trotzdem Gas. Geht doch einmal nichts hinein (z. B. weil der Preis die
+Range verlassen hat), sagt die Meldung das jetzt, statt „aufgestockt“.
 
 **Rest im Wallet (ab 1.3.0):** Liegt vom Bot noch ein Rest im Wallet, der mindestens 3 % des Werts ausmacht
 (z. B. aus einem Rebalance mit Version 1.2.5 oder älter), zahlt er ihn ohne Rebalance in die Position ein, auch
@@ -2359,6 +2363,9 @@ Ab 1.49.0:
 - `CANDLE_LARGE_PAUSE_MS`/`CANDLE_LIMIT_WAIT_MS` (`hooks.candlePauseMs` für Tests).
 - `portfolioMoves` kauft einen Coin, den er noch nicht hält, ab `minUsd` (wie `runRule`).
 - `portfolioBuildDays`/`portfolioBuildText` für Formular und Karte.
+- Rebalancer: `planSwap` zählt den Wert der Position für die Tausch-Schwelle (`DUST_FRACTION`) nur, wenn das Budget
+  ohne Tausch zum größten Teil passt (`fittingValue`). `RebalanceState.deposited` trennt in `finish` einen Compound
+  bzw. eine Erhöhung ohne Einzahlung („ging diesmal nichts hinein“, „ist nicht erhöht“).
 Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
 
 HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK
