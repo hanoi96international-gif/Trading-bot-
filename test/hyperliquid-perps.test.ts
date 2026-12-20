@@ -4,6 +4,9 @@ import { test } from 'node:test';
 import { Wallet } from 'ethers';
 import { signL1Action } from '../src/hypercore.ts';
 import {
+  closedByFills,
+  parseFills,
+  userFillsRequest,
   cancelAction,
   marketOrder,
   parseOpenOrders,
@@ -125,4 +128,27 @@ test('stops of the portfolio trader stay ahead of the liquidation price', () => 
   assert.equal(stopIsStale(3000, 1, 1800, 0.4), false);
   assert.equal(stopIsStale(3500, 1, 1800, 0.4), false);
   assert.equal(stopIsStale(4000, 1, 1800, 0.4), true);
+});
+
+test('hyperliquid perps: fills of a stop book the closed part at the exchange price, after fees', () => {
+  const fills = parseFills([
+    { coin: 'ETH', px: '3000', sz: '0.5', side: 'B', time: 1000, closedPnl: '0', fee: '0.6', oid: 7 },
+    { coin: 'ETH', px: '2400', sz: '0.3', side: 'A', time: 5000, closedPnl: '-180', fee: '0.32', oid: 9 },
+    { coin: 'ETH', px: '2390', sz: '0.2', side: 'A', time: 5000, closedPnl: '-122', fee: '0.21', oid: 9 },
+    { coin: 'BTC', px: '1', sz: '1', side: 'A', time: 5000, closedPnl: '0', fee: '0', oid: 9 },
+    { coin: 'ETH', px: 'x', sz: '1', side: 'A', time: 5000 },
+  ]);
+  assert.equal(fills.length, 4);
+  // a long of 0.5 ETH closed by its stop (order 9): the sells only, at their average price
+  const byStop = closedByFills(fills, 'ETH', 0.5, 0, 9)!;
+  assert.ok(Math.abs(byStop.size - 0.5) < 1e-12);
+  assert.ok(Math.abs(byStop.px - 2396) < 1e-9);
+  assert.ok(Math.abs(byStop.profit - (-180 - 0.32 - 122 - 0.21)) < 1e-9);
+  // by time: the buy before is no close of a long; a short of 0.5 is closed by buys only
+  assert.ok(Math.abs(closedByFills(fills, 'ETH', 0.5, 2000)!.size - 0.5) < 1e-12);
+  assert.equal(closedByFills(fills, 'ETH', 0.5, 6000), undefined);
+  assert.ok(Math.abs(closedByFills(fills, 'ETH', -0.5, 0)!.px - 3000) < 1e-9);
+  // never more than the position
+  assert.ok(Math.abs(closedByFills(fills, 'ETH', 0.4, 0, 9)!.size - 0.4) < 1e-12);
+  assert.deepEqual(userFillsRequest('0xabc', 1234.7), { type: 'userFillsByTime', user: '0xabc', startTime: 1234, aggregateByTime: true });
 });

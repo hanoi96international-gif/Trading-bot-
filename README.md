@@ -1435,8 +1435,9 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Positionen, auf Base und allen Chains mit Positionen. „Alle Chains lesen“ schaut einmal auf allen Chains der App
   nach. Die Dollarwerte kommen aus den Pools der Chain (Aero, auf anderen Chains Uniswap und PancakeSwap); ohne
   Preis steht „–“. Ab 1.8.0 zählt das **Gesamtguthaben** auch die Positionen mit: darunter steht die Aufteilung
-  Wallet / Positionen / davon gestaked, und „In Positionen“ listet jede Position mit Wert und Token (antippen öffnet
-  sie). So sieht man auch, was gestaked im Gauge liegt.
+  Wallet / Positionen / davon gestaked; die Positionen selbst stehen ab 1.52.0 nur noch in der Karte „Positionen“
+  darunter (mit Wert, Token-Mengen, APR und offenen Erträgen; vorher zusätzlich als Liste „In Positionen“ in der
+  Wallet-Karte, also doppelt). So sieht man auch, was gestaked im Gauge liegt.
 - **Empfangen:** Adresse als **QR-Code** und in Vierergruppen zum Vergleichen, „Adresse kopieren“. Dieselbe Adresse
   gilt auf allen EVM-Chains.
 - **Senden:** Token und Chain wählen, Empfänger und Betrag eintragen („Max“ lässt beim Gas-Token das Gas übrig),
@@ -1728,7 +1729,7 @@ Verlauf der Wallet siehst du, ob sie durchging.
 |---|---|
 | **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins. Ab 1.30.1 zeigt die Karte Vault, Protokoll, TVL, Eingezahlt, Wert jetzt, APR und Zinsen bisher (auch über Wechsel hinweg); er zählt und bewegt nur seine eigenen Anteile am Vault und lässt das freie Geld eines Portfolio-Traders in Ruhe |
 | **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat |
-| **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber |
+| **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber (nachgerechnet: im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs). **Ab 1.52.0:** die Karte nennt die nächste Abbuchung auf die Minute (Wochentag, Datum, Uhrzeit, Betrag in Dollar, Zeit bis dahin) und die drei Termine danach; im Formular „Erster Kauf“ bzw. „Nächster Kauf“ sofort, wie geplant oder zu einem Termin (Datum und Uhrzeit), danach im gewählten Abstand zur selben Uhrzeit. „Erinnerung vor dem Kauf“ (keine, 1, 3, 12 Stunden, 1 oder 3 Tage; neu und für ältere Sparpläne 12 Stunden bei täglichen Käufen) meldet den Kauf vorher mit dem freien Guthaben. Reicht das Guthaben nicht, meldet er das bis zu einen Tag vorher (auch ohne Erinnerung, höchstens alle 12 Stunden), die Karte zeigt „Guthaben reicht nicht“ und wie viel fehlt, die Übersicht einen Hinweis; sonst „Frei im Wallet: …, reicht für n Käufe (der letzte: …)“. Eine Änderung von Betrag, Modus oder Abstand lässt den geplanten Termin stehen (vorher begann der Plan neu und kaufte sofort) |
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen |
 | **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
@@ -1740,9 +1741,19 @@ Verlauf der Wallet siehst du, ob sie durchging.
 Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und Chains:
 
 - **Regel** (`src/trading/portfolio.ts`): Jeder Coin bekommt einen Anteil des Budgets und hält davon so viel, wie
-  sein Tagesschluss über seinen Durchschnitten von 50, 100 und 200 Tagen liegt (über allen dreien: der ganze Anteil,
+  sein Tagesschluss über seinen Durchschnitten von 40, 80 und 160 Tagen liegt (über allen dreien: der ganze Anteil,
   über zweien: zwei Drittel, unter allen: nichts, das Geld bleibt in Stablecoins). „Ruhig“ nimmt weniger von Coins,
   die stark schwanken. Kleine Abweichungen (unter einem Viertel des gleichen Anteils) lässt er, das spart Gebühren.
+- **Regel 3 (ab 1.52.0):** Durchschnitte von 40, 80 und 160 statt 50, 100 und 200 Tagen, und ein Coin wechselt die
+  Seite eines Durchschnitts erst, wenn er 2 % darüber bzw. darunter schließt (vorher bei jedem Wackeln um den
+  Durchschnitt: kaufen, verkaufen, kaufen). Gemessen am 20.12.2026 mit 0,3 % Kosten je Tausch: in allen 18
+  Rückblicken besser (9, 8 und 16 Coins, ab Juni 2021, 2023 und 2025, „Ruhig“ und „Normal“), z. B. 9 Coins ab
+  Juni 2021 „Ruhig“ +93 % statt +77 % (größter Rückgang 29 % statt 28 %), „Normal“ +117 % statt +74 %, ab 2025
+  +21 % statt +12 %; in jedem Kalenderjahr 2021 bis 2026 und bei 233 von 288 zufälligen Mischungen aus 8 Coins
+  besser, auch mit 0,1 und 0,5 % Kosten, mit etwa 40 % weniger Tauschen. Die Schwelle allein (1 bis 3 %) und die
+  schnelleren Durchschnitte allein halfen auch; 5 % Schwelle oder nur 100/200 Tage kosteten. Mit Zinsen auf das
+  freie Geld (4 % im Jahr angenommen) ab Juni 2021 „Ruhig“ +126 %. Bestehende Portfolio-Trader rechnen ihren
+  Rückblick beim ersten Blick nach dem Update neu (Notiz „Neue Regel …“), was sie halten, folgt den neuen Zielen.
 - **Anteile nach Schwankung (ab 1.29.0):** Ruhige Coins bekommen mehr vom Kapital, stark schwankende weniger
   (im Verhältnis 1 / Schwankung der letzten 60 Tage), keiner mehr als das Doppelte des gleichen Anteils; ohne diesen
   Deckel bekäme Gold gut ein Drittel. Beispiel Dezember 2026 mit 9 Coins: Gold 22 %, BTC 11 %, UNI 7 % (gleich
@@ -1829,7 +1840,10 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
     short, 0/3 voll short. Gemessen besser als ein Short nur unter allen Durchschnitten.
   - **Stop an der Börse** für jede Position, so groß wie sie, auf 80 % des Wegs zur Liquidation durch den Hebel
     (3× 27 %, 2× 40 %, sonst 50 % vom Kurs). Er wirkt auch, wenn die App schläft; zieht der Kurs mit, setzt der Bot ihn
-    nach. Löst er aus, bucht der Bot den Verlust und öffnet den Coin erst nach der nächsten Tageskerze wieder.
+    nach. Löst er aus, bucht der Bot den Verlust und öffnet den Coin erst nach der nächsten Tageskerze wieder. Ab
+    1.52.0 bucht er dabei den echten Ausführungspreis und Gewinn/Verlust nach Gebühren aus Hyperliquids Ausführungen
+    (`userFillsByTime`, erst die des Stops, sonst alle nach seinem letzten Blick); nur ohne Antwort wie vorher zum
+    Stop- bzw. Kurs. Ebenso, wenn eine Position von Hand verkleinert wurde.
   - Orders gehen sofort oder gar nicht (IOC), höchstens 1 % vom Kurs; neue Positionen innerhalb der Limits, Schließen
     und Verkleinern immer. Funding (stündlich) und Gebühren (0,045 % je Order) zählt er im Kapital mit; die Karte
     zeigt Positionen, Einstieg, Gewinn, Stop, Liquidationspreis, Funding und das Perps-Konto.
@@ -2341,8 +2355,18 @@ Portfolio-Trader (ab 1.26.0): Regel und Rückblick in `src/trading/portfolio.ts`
 `src/app/portfolio-ui.ts`. Ab 1.29.0: Anteile nach Schwankung (`portfolioSlots`, `SLOT_VOL_DAYS` 60, `SLOT_CAP` 2,
 `CoinSignal.slot`), Analyse je Coin in `src/trading/analysis.ts` (`analyseCoin`, `fibSwing`, `analysisLines`), die
 Werkzeuge des Rückblicks `PORTFOLIO_TOOLS` (`reviewPortfolio(…, tools)` → `review.tools`). Gespeicherte Tageskerzen
-sind `[Zeit, Schluss, Hoch, Tief]` (vorher `[Zeit, Schluss]`); `PORTFOLIO_RULE` (2) steht im Buch (`book.rule`), ein
-Bot mit älterer Regel liest die Kerzen neu und rechnet den Rückblick neu. Ab 1.30.0: freies Geld im Vault
+sind `[Zeit, Schluss, Hoch, Tief]` (vorher `[Zeit, Schluss]`); `PORTFOLIO_RULE` steht im Buch (`book.rule`), ein
+Bot mit älterer Regel liest die Kerzen neu und rechnet den Rückblick neu. Ab 1.52.0 Regel 3: `TREND_DAYS` 40/80/160,
+`TREND_BAND` 0,02 (`trendSides` läuft einmal über die Kerzen und hält die Seite je Durchschnitt; `Series.sides`), das
+Marktlage-Werkzeug nimmt `Series.average(200)`. Perps: `syncPerps` (jetzt async) liest bei verschwundenen oder
+kleineren Positionen `userFillsByTime` (`userFillsRequest`, `parseFills`, `closedByFills` in
+`src/hyperliquid-perps.ts`; zuerst die Ausführungen der Stop-Order `stopOid`, sonst alle nach `book.perpsSeenAt`, dem
+Ende des letzten Blicks). Sparplan ab 1.52.0: `DcaBot.remindHours` (`remindHoursOf`, ohne Wahl `defaultRemindHours`),
+`DcaBot.startAt` (Termin aus dem Formular, `add`/`update` setzen `nextAt`), `BotState.funds` (`DcaFunds`, gelesen von
+`watchDcaFunds`/`dcaFunds` im Runner), `remindedFor`, `shortToldFor`/`shortToldAt`; Regeln rein in `src/bots.ts`
+(`dcaCovers`, `dcaWatchTimes`, `dcaNotice`, `dcaNextLook` für `wanted()`, `dcaFundsText`, `dcaTurns`), Termine als
+`exactWhenText`/`countdownText` (`bot-runner.ts`), Karte `.bots-dca-next` (`dcaPlanBlock`), Hinweis der Übersicht
+`.bots-short-notice` (`shortPlans`). Ab 1.30.0: freies Geld im Vault
 (`PortfolioBot.parkCash`, `PortfolioBook.cash`/`interestUsd`, `parkCash`/`unparkCash`/`paperInterest`/`readCash` im
 Bot-Runner, Vaults über `cashVaults` aus dem Vault-Finder), Rückblick mit Zinsen (`reviewPortfolio(…, { cashApy })` →
 `review.cash`), Bitcoin immer mitgeladen (`marketRegime` → `book.market`, Werkzeug `market`), Funding aus

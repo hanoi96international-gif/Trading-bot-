@@ -88,12 +88,15 @@ import { HYPERCORE_ID, chainInfo, chainLabel } from '../chains.ts';
 import { HYPEREVM_ID, coreErrorText, coreNonce, exchangeBody, exchangeRequest, floorTo, infoRequest, parseExchange, signL1Action } from '../hypercore.ts';
 import {
   type PerpAsset,
+  type PerpFill,
   type PerpOpenOrder,
   type PerpOrderWire,
   type PerpPosition,
   type PerpState,
   cancelAction,
+  closedByFills,
   marketOrder,
+  parseFills,
   parseOpenOrders,
   parseOrderStatuses,
   parsePerpMarket,
@@ -102,6 +105,7 @@ import {
   stopOrder,
   stopTrigger,
   updateLeverageAction,
+  userFillsRequest,
 } from '../hyperliquid-perps.ts';
 import {
   PERPS_BASE_FUNDING_DAY,
@@ -2242,7 +2246,7 @@ export class BotRunner {
       const [answer, open] = await Promise.all([this.coreInfo({ type: 'clearinghouseState', user }), this.coreInfo({ type: 'frontendOpenOrders', user })]);
       account = parsePerpState(answer);
       orders = parseOpenOrders(open);
-      this.syncPerps(bot, state, book, account, market, blocked, now);
+      await this.syncPerps(bot, state, book, account, market, blocked, now);
       book.account = { at: now, valueUsd: round2(account.accountValue), freeUsd: round2(account.withdrawable), maintenanceUsd: round2(account.maintenanceUsed) };
     }
     // what the positions are worth now, and the capital with their profit or loss
@@ -2327,7 +2331,10 @@ export class BotRunner {
     }
     // the stops at the exchange follow the positions (real money; they protect, so no limits and no proposal), also
     // right after an order: a new or larger position does not wait for the next look (in the background a minute) for it
-    if (!book.paper && account) await this.perpsStops(bot, state, book, market, orders, leverage, now);
+    if (!book.paper && account) {
+      await this.perpsStops(bot, state, book, market, orders, leverage, now);
+      book.perpsSeenAt = Date.now();
+    }
     if (acted) {
       state.retryAt = now + 5_000;
       return;
@@ -2359,29 +2366,53 @@ export class BotRunner {
    * price of now), a smaller one was partly closed; a coin with a position the bot did not open is left out. Funding
    * Hyperliquid booked since the last look counts against the capital.
    */
-  private syncPerps(bot: PortfolioBot, state: BotState, book: PortfolioBook, account: PerpState, market: Map<string, PerpAsset>, blocked: Record<string, string>, now: number): void {
+  private async syncPerps(bot: PortfolioBot, state: BotState, book: PortfolioBook, account: PerpState, market: Map<string, PerpAsset>, blocked: Record<string, string>, now: number): Promise<void> {
     const held = book.perps!;
     const onExchange = new Map(account.positions.map((position) => [position.coin, position]));
     this.takeOverLostOrder(bot, state, book, onExchange, market, now);
+    // a position that went or shrank without the bot (its stop fired, closed by hand): booked at the exchange's fills;
+    // fills after the last look are new (its own orders filled before its end; 5 s for the clocks)
+    const seen = (book.perpsSeenAt ?? book.account?.at ?? now - DAY_MS) + 5_000;
+    const gone = Object.entries(held).some(([coin, position]) => {
+      const there = onExchange.get(coin);
+      return !there || Math.sign(there.size) !== Math.sign(position.size) || Math.abs(there.size) < Math.abs(position.size) - 10 ** -(market.get(coin)?.szDecimals ?? 6) / 2;
+    });
+    let fills: PerpFill[] | undefined;
+    if (gone) {
+      try {
+        fills = parseFills(await this.coreInfo(userFillsRequest(this.engine().address, seen - 65_000)));
+      } catch {
+        fills = undefined; // without them: booked at the stop or the mark, as before
+      }
+    }
     for (const [coin, position] of Object.entries(held)) {
       const there = onExchange.get(coin);
       const step = 10 ** -(market.get(coin)?.szDecimals ?? 6);
       if (!there || Math.sign(there.size) !== Math.sign(position.size)) {
-        const price = position.stopPx && market.get(coin) && (position.size > 0 ? market.get(coin)!.markPx <= position.stopPx * 1.02 : market.get(coin)!.markPx >= position.stopPx * 0.98) ? position.stopPx : (market.get(coin)?.markPx ?? position.markPx ?? position.entryPx);
-        const profit = position.size * (price - position.entryPx) - Math.abs(position.size) * price * PERPS_TAKER_FEE;
+        const byStop = fills && position.stopOid !== undefined ? closedByFills(fills, coin, position.size, 0, position.stopOid) : undefined;
+        const filled = byStop && byStop.size >= Math.abs(position.size) - step / 2 ? byStop : fills ? closedByFills(fills, coin, position.size, seen) : undefined;
+        const exact = filled !== undefined && filled.size >= Math.abs(position.size) - step / 2;
+        const price = exact
+          ? filled.px
+          : position.stopPx && market.get(coin) && (position.size > 0 ? market.get(coin)!.markPx <= position.stopPx * 1.02 : market.get(coin)!.markPx >= position.stopPx * 0.98)
+            ? position.stopPx
+            : (market.get(coin)?.markPx ?? position.markPx ?? position.entryPx);
+        const profit = exact ? filled.profit : position.size * (price - position.entryPx) - Math.abs(position.size) * price * PERPS_TAKER_FEE;
         this.addPortfolioProfit(bot, state, profit);
         delete held[coin];
         // the coin opens again only after the next daily close (else the rule of yesterday would buy it at once)
         (book.stopped ??= {})[coin] = state.nextAt ?? now + DAY_MS;
-        const text = `${coin}-Position ist nicht mehr im Perps-Konto (Stop an der Börse ausgelöst oder von Hand geschlossen): gebucht zu etwa ${priceUsdText(price)} · ${signedDollars(profit)}.`;
+        const text = `${coin}-Position ist nicht mehr im Perps-Konto (Stop an der Börse ausgelöst oder von Hand geschlossen): gebucht ${exact ? `zum Ausführungspreis ${priceUsdText(price)} laut Hyperliquid (nach Gebühren)` : `zu etwa ${priceUsdText(price)}`} · ${signedDollars(profit)}.`;
         note(state, { at: now, test: false, ok: profit >= 0, text, chainId: HYPERCORE_ID });
         this.tell(bot, text);
         continue;
       }
       if (Math.abs(there.size) < Math.abs(position.size) - step / 2) {
         const closed = position.size - there.size;
+        const filled = fills ? closedByFills(fills, coin, position.size, seen) : undefined;
+        const exact = filled !== undefined && Math.abs(filled.size - Math.abs(closed)) <= step;
         const price = market.get(coin)?.markPx ?? position.entryPx;
-        this.addPortfolioProfit(bot, state, closed * (price - position.entryPx));
+        this.addPortfolioProfit(bot, state, exact ? filled.profit : closed * (price - position.entryPx));
         position.size = there.size;
       } else if (Math.abs(there.size) > Math.abs(position.size) + step / 2) {
         blocked[coin] = `Im Perps-Konto ist die ${coin}-Position größer als die des Bots (von Hand dazugekauft?): er lässt ${coin} aus, bis es wieder passt.`;

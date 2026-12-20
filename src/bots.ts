@@ -444,6 +444,8 @@ export interface PortfolioBook {
   stopOids?: number[];
   /** Perps: a coin whose stop fired opens again only after this time (the next daily close), by coin. */
   stopped?: Record<string, number>;
+  /** Perps: end of the last look with real money (its own orders filled before it); later fills are new to the bot. */
+  perpsSeenAt?: number;
   /**
    * Perps: an order sent with real money whose answer has not been booked yet (kept before it goes out). If the answer
    * got lost (the network dropped after the exchange filled it), the next look takes over the position it made.
@@ -850,9 +852,28 @@ export function backoffMs(failures: number): number {
 export function nextSchedule(planned: number | undefined, everyHours: number, now: number): number {
   const period = everyHours * 3_600_000;
   if (planned === undefined || !Number.isFinite(planned)) return now + period;
+  // whole days keep the time of day on the clock, also across a change to or from summer time (since 1.52.0)
+  if (everyHours % 24 === 0) {
+    const days = everyHours / 24;
+    let next = addLocalDays(planned, days);
+    if (next <= now) {
+      // a long gap (the phone was off): jump to just before now (one turn short, for an hour of summer time), then on
+      const jump = Math.max(0, Math.floor((now - next) / period) - 1);
+      if (jump) next = addLocalDays(next, days * jump);
+      while (next <= now) next = addLocalDays(next, days);
+    }
+    return next;
+  }
   let next = planned + period;
   if (next <= now) next += Math.ceil((now - next) / period + 1e-9) * period;
   return next;
+}
+
+/** The same time of day `days` calendar days later (local time: 09:00 stays 09:00 across summer time). */
+export function addLocalDays(at: number, days: number): number {
+  const date = new Date(at);
+  date.setDate(date.getDate() + days);
+  return date.getTime();
 }
 
 /** Keeps one price a day (the newest of the day), at most 45 days. */
@@ -904,7 +925,8 @@ export function remindHoursOf(bot: DcaBot): number {
 
 /** The next `count` buys of a savings plan from its next turn (for the card: the exact dates). */
 export function dcaTurns(bot: DcaBot, nextAt: number, count: number): number[] {
-  return Array.from({ length: Math.max(0, count) }, (_, k) => nextAt + k * bot.everyHours * 3_600_000);
+  const days = bot.everyHours % 24 === 0 ? bot.everyHours / 24 : 0;
+  return Array.from({ length: Math.max(0, count) }, (_, k) => (days ? addLocalDays(nextAt, k * days) : nextAt + k * bot.everyHours * 3_600_000));
 }
 
 /** Missing money is told this long before a buy at the latest (with a reminder further ahead, from then). */
@@ -964,15 +986,15 @@ export function dcaFundsText(bot: DcaBot, funds: DcaFunds, nextAt: number | unde
     const missing = `${amountLabel(trimNumber(Math.max(0, funds.need - funds.have)))} ${funds.symbol}`;
     return `Zu wenig ${funds.symbol} für den nächsten Kauf${nextAt !== undefined ? ` (${when(nextAt)})` : ''}: frei sind ${have}, ein Kauf braucht ${need}. Es fehlen ${missing}; ohne Nachschub lässt er den Kauf aus.`;
   }
-  const last = nextAt !== undefined ? nextAt + (funds.covers - 1) * bot.everyHours * 3_600_000 : undefined;
+  const last = nextAt !== undefined ? dcaTurns(bot, nextAt, funds.covers).pop() : undefined;
   const reach = funds.covers === 1 ? 'reicht nur noch für den nächsten Kauf' : `reicht für ${funds.covers} Käufe${last !== undefined ? ` (der letzte: ${when(last)})` : ''}`;
   return `Frei im Wallet: ${have}, ${reach}.`;
 }
 
-/** A number of whole tokens for the texts, with at most 6 significant digits after the point ("12.5", "0.000123"). */
+/** A number of whole tokens for the texts: 2 decimals from 100 on, 4 from 1, else 4 significant digits ("12.5", "0.000123"). */
 function trimNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0';
-  const digits = value >= 1 ? 4 : Math.min(8, 3 - Math.floor(Math.log10(value)));
+  const digits = value >= 100 ? 2 : value >= 1 ? 4 : Math.min(8, 3 - Math.floor(Math.log10(value)));
   return value.toFixed(digits).replace(/\.?0+$/, '');
 }
 
@@ -1309,7 +1331,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     short: 'Kauft in festen Abständen für einen festen Betrag, auf Wunsch mehr bei Rücksetzern.',
     when: 'Der erste Kauf kommt bei der ersten Prüfung nach dem Anlegen, danach im gewählten Abstand. Verpasste Termine (Handy aus) holt er nicht nach. Auf Wunsch erinnert er vorher (z. B. 12 Stunden vor dem Kauf) und sagt, ob das Guthaben reicht.',
     what:
-      'Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt).',
+      'Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt). Nachgerechnet (Dezember 2026, BTC, ETH, SOL, BNB, LINK, AVAX ab 2021 bis 2025, täglich und wöchentlich): im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs, nur in sehr steilen Anstiegen teurer (SOL 2021).',
     safety: 'Über der Kaufgrenze und bei zu wenig Guthaben lässt er den Kauf aus. Fehlt Geld, meldet er das schon bis zu einen Tag vor dem Kauf, damit du nachfüllen kannst. Das Gas darf höchstens 5 % des Betrags kosten. Der Betrag wird auf die Limits je Aktion und je Tag gekürzt.',
     example: '50 USDC wöchentlich in ETH: nach einem Jahr 2.600 USDC, verteilt auf 52 Kurse statt alles an einem Tag.',
     fits: 'Für langfristiges Ansparen in einen Token, an den du glaubst. Er macht keinen Gewinn aus Schwankungen, er glättet nur den Einstiegskurs.',

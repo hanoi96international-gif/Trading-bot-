@@ -232,6 +232,64 @@ export function parseOpenOrders(body: unknown): PerpOpenOrder[] {
   return out;
 }
 
+/** One fill of the account (Hyperliquid's userFillsByTime): price, size, side and what it closed. */
+export interface PerpFill {
+  coin: string;
+  px: number;
+  sz: number;
+  isBuy: boolean;
+  time: number;
+  /** Profit of the part it closed, without the fee (Hyperliquid's closedPnl). */
+  closedPnl: number;
+  /** Fee paid (USDC). */
+  fee: number;
+  oid: number;
+}
+
+/** The account's fills since `startTime` (several parts of one order at one time as one fill). */
+export function userFillsRequest(user: string, startTime: number): Record<string, unknown> {
+  return { type: 'userFillsByTime', user, startTime: Math.max(0, Math.floor(startTime)), aggregateByTime: true };
+}
+
+/** Fills of the account (answer of userFillsByTime). */
+export function parseFills(body: unknown): PerpFill[] {
+  if (body === null) return [];
+  if (!Array.isArray(body)) throw new Error('Hyperliquid: unerwartete Antwort (userFillsByTime)');
+  const out: PerpFill[] = [];
+  for (const entry of body as Record<string, unknown>[]) {
+    const px = Number(entry?.px);
+    const sz = Number(entry?.sz);
+    const time = Number(entry?.time);
+    if (typeof entry?.coin !== 'string' || !(px > 0) || !(sz > 0) || !Number.isFinite(time)) continue;
+    out.push({ coin: entry.coin, px, sz, isBuy: entry.side === 'B', time, closedPnl: Number(entry.closedPnl) || 0, fee: Number(entry.fee) || 0, oid: Number(entry.oid) || 0 });
+  }
+  return out;
+}
+
+/**
+ * What the fills of a coin since `since` (or of the order `oid`, a stop) closed of a position of `size` coins (signed):
+ * the closing side only (sells of a long, buys of a short), at most the position. Its average price and its profit after fees as the exchange
+ * counts it; undefined without such fills.
+ */
+export function closedByFills(fills: readonly PerpFill[], coin: string, size: number, since: number, oid?: number): { size: number; px: number; profit: number } | undefined {
+  let left = Math.abs(size);
+  let closed = 0;
+  let value = 0;
+  let profit = 0;
+  for (const fill of [...fills].sort((a, b) => a.time - b.time)) {
+    if (fill.coin !== coin || fill.isBuy !== size < 0 || left <= 1e-12) continue;
+    // the stop's own fills (by its order), else what filled after `since`
+    if (oid !== undefined ? fill.oid !== oid : fill.time < since) continue;
+    const part = Math.min(fill.sz, left);
+    const share = part / fill.sz;
+    closed += part;
+    value += part * fill.px;
+    profit += (fill.closedPnl - fill.fee) * share;
+    left -= part;
+  }
+  return closed > 0 ? { size: closed, px: value / closed, profit } : undefined;
+}
+
 /** What happened to each order of an order action: filled, resting (a stop waits), or the reason it was refused. */
 export function parseOrderStatuses(data: unknown): { filled?: { size: number; avgPx: number; oid?: number }; resting?: { oid?: number }; error?: string }[] {
   const statuses = (data as { statuses?: unknown[] } | undefined)?.statuses;

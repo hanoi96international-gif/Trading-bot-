@@ -28,6 +28,7 @@ import {
   dcaFundsText,
   dcaNextLook,
   dcaNotice,
+  dcaTurns,
   defaultRemindHours,
   dipFactor,
   remindHoursOf,
@@ -528,4 +529,27 @@ test('bots: a savings plan reminds before its buys and counts how far its money 
   assert.equal(dcaNextLook(auto, { ...state, funds }, NOON), NOON + DAY);
   assert.equal(dcaNextLook(auto, { ...state, funds: { ...funds, at: NOON + DAY } }, NOON + DAY + 1000), NOON + DAY + 3 * HOUR);
   assert.equal(dcaNextLook(dca(), state, NOON), NOON + 2 * DAY, 'the test mode waits for its turn');
+});
+
+test('bots: a savings plan of whole days keeps its time on the clock across summer time', () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'Europe/Berlin';
+  try {
+    // 09:00 on 27.03.2027 (winter time), daily: the turn after the change on 28.03. is 09:00 summer time again
+    const start = new Date(2027, 2, 27, 9, 0).getTime();
+    const next = nextSchedule(start, 24, start + 1000);
+    assert.equal(new Date(next).getHours(), 9);
+    assert.equal(next - start, 23 * HOUR, 'the night of the change has 23 hours');
+    // a long gap: still 09:00, the first turn after now
+    const late = nextSchedule(start, 24, start + 40 * DAY + 5 * HOUR);
+    assert.equal(new Date(late).getHours(), 9);
+    assert.ok(late > start + 40 * DAY + 5 * HOUR && late <= start + 41 * DAY + 5 * HOUR);
+    const weekly = dcaTurns(dca({ everyHours: 168 }), start, 3).map((at) => new Date(at).getHours());
+    assert.deepEqual(weekly, [9, 9, 9]);
+    // hours stay hours
+    assert.equal(nextSchedule(start, 4, start + 1000), start + 4 * HOUR);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

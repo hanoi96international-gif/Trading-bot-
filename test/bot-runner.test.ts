@@ -79,7 +79,7 @@ interface World {
   /** Withdrawals asked for: everything or a part, and the caller's own shares. */
   withdrawals: { all: boolean; own?: bigint }[];
   /** Hyperliquid's perps account of the world: value, positions, open stops, and the actions signed by the wallet. */
-  perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number>; dropAnswer?: boolean; refuse?: boolean; liquidation?: Map<string, number> };
+  perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number>; dropAnswer?: boolean; refuse?: boolean; liquidation?: Map<string, number>; fills: Record<string, unknown>[] };
   nonce: number;
   openTx: number;
   /** The next swap gets no confirmation: its transaction was mined (the nonce moves on) or is still open. */
@@ -120,7 +120,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     finderVaults: [],
     vault: { shares: 0n, assets: 0n },
     withdrawals: [],
-    perps: { value: 0, positions: new Map(), orders: [], actions: [], nextOid: 100, marks: new Map() },
+    perps: { value: 0, positions: new Map(), orders: [], actions: [], nextOid: 100, marks: new Map(), fills: [] },
     nonce: 0,
     openTx: 0,
   } as unknown as World;
@@ -296,6 +296,12 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
           position: { coin, szi: String(p.size), entryPx: String(p.entry), positionValue: String(Math.abs(p.size) * (world.perps.marks.get(coin) ?? p.entry)), unrealizedPnl: '0', liquidationPx: world.perps.liquidation?.has(coin) ? String(world.perps.liquidation.get(coin)) : null, marginUsed: '1', leverage: { type: 'cross', value: 2 }, cumFunding: { sinceOpen: '0' } },
         }));
         return { status: 200, body: JSON.stringify({ marginSummary: { accountValue: String(world.perps.value), totalMarginUsed: '0' }, crossMaintenanceMarginUsed: '0', withdrawable: String(world.perps.value), assetPositions }) };
+      }
+      // the account's fills since a time (the stop that fired)
+      if (type === 'userFillsByTime') {
+        assert.equal(user, WALLET);
+        const { startTime } = JSON.parse(request.body ?? '{}') as { startTime: number };
+        return { status: 200, body: JSON.stringify(world.perps.fills.filter((fill) => (fill.time as number) >= startTime)) };
       }
       if (type === 'frontendOpenOrders') {
         const orders = world.perps.orders.map((o) => ({ coin: o.coin, side: o.isBuy ? 'B' : 'A', sz: String(o.size), oid: o.oid, isTrigger: true, triggerPx: String(o.triggerPx), reduceOnly: true, orderType: 'Stop Market', isPositionTpsl: false }));
@@ -1794,15 +1800,26 @@ test('bot runner: the perps trader with real money sets the leverage, buys at on
   const book = world.runner.state('bot-portfolio-1').portfolio!;
   assert.equal(book.perps!.ETH!.stopOid, stop.oid);
   assert.equal(book.account?.valueUsd, 1200);
-  // the stop fired while the app slept: the position is gone at the exchange, the bot books it and its stop goes
+  // the stop fired while the app slept: the position is gone at the exchange, the bot books it at the stop's fill
+  // (Hyperliquid's price, profit and fee) and its stop goes
+  const entry = position.entry;
   world.perps.positions.delete('ETH');
   world.perps.orders = [];
   world.perps.marks.set('ETH', 1480);
+  world.perps.fills.push(
+    // an old fill of the bot's own order before the last look: not counted again
+    { coin: 'ETH', px: '3000', sz: String(position.size), side: 'B', time: now - 60_000, closedPnl: '0', fee: '0.6', oid: 101 },
+    { coin: 'ETH', px: '1495.5', sz: String(position.size), side: 'A', time: now + 60_000, closedPnl: String(position.size * (1495.5 - entry)), fee: '0.34', oid: stop.oid },
+  );
   now += 6 * 60_000;
   await world.runner.run();
   const after = world.runner.state('bot-portfolio-1');
-  assert.ok(after.history.some((entry) => /ETH-Position ist nicht mehr im Perps-Konto/.test(entry.text)));
+  const text = after.history.find((line) => /ETH-Position ist nicht mehr im Perps-Konto/.test(line.text))!.text;
+  assert.match(text, /gebucht zum Ausführungspreis 1\.495,50 \$ laut Hyperliquid \(nach Gebühren\)/);
+  const expected = position.size * (1495.5 - entry) - 0.34;
+  assert.ok(text.endsWith(`· −${Math.round(Math.abs(expected))} $.`), `${text} (${expected})`);
   assert.ok(after.capitalUsd! < 300, `the loss of the stop: ${after.capitalUsd}`);
+  assert.ok(world.api.some((request) => /userFillsByTime/.test(request.body ?? '')), 'the fills were read');
 });
 
 test('bot runner: the perps trader takes over a position whose order answer got lost, and protects it with a stop', async () => {

@@ -2092,6 +2092,7 @@ export class AppUi {
             { class: 'summary-main' },
             h('strong', {}, view ? `${view.token0}/${view.token1}` : slot.label),
             h('span', { class: 'small muted' }, [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`, MODE_LABELS[slot.settings.mode]].filter(Boolean).join(' · ')),
+            view ? h('span', { class: 'small muted summary-amounts' }, `${amount(view.amount0)} ${view.token0} + ${amount(view.amount1)} ${view.token1}`) : null,
             open
               ? h(
                   'span',
@@ -2562,41 +2563,8 @@ export class AppUi {
           ),
         )
       : null;
-    const positionRows = holdings.rows.length
-      ? h(
-          'div',
-          { class: 'wallet-positions' },
-          h('h3', {}, `In Positionen (${holdings.rows.length})`),
-          h(
-            'ul',
-            { class: 'wallet-tokens' },
-            ...holdings.rows.map(({ slot, view, usd }) =>
-              h(
-                'li',
-                { class: 'wallet-token wallet-position', onclick: () => this.showTab(tabOf(slot), `slot-${slot.id}`) },
-                pairLogos([view.token0, view.token1], 'small', slot.chainId, view.tokenAddresses?.slice(0, 2)),
-                h(
-                  'span',
-                  { class: 'wallet-symbol' },
-                  h('strong', {}, `${view.token0}/${view.token1}`),
-                  h(
-                    'span',
-                    { class: 'small muted logo-line' },
-                    view.staked ? h('span', { class: 'badge ok' }, view.farming ? 'in der Farm' : 'gestaked') : null,
-                    `#${positionLabel(view.tokenId)} · ${dexLabel(slot)}${slot.chainName}`,
-                  ),
-                ),
-                h(
-                  'span',
-                  { class: 'wallet-values' },
-                  h('span', { class: 'wallet-usd' }, usd === undefined ? '–' : money(usd)),
-                  h('span', { class: 'wallet-amount small muted' }, `${amount(view.amount0)} ${view.token0} + ${amount(view.amount1)} ${view.token1}`),
-                ),
-              ),
-            ),
-          ),
-        )
-      : null;
+    // the positions themselves stand in their own card below (with value, APR and open rewards): here only their sum
+    // in the split above, not a second list
     return h(
       'section',
       { class: 'card wallet-card' },
@@ -2613,7 +2581,6 @@ export class AppUi {
         quick('bridge', 'Bridge', () => this.openSwapTab('bridge')),
         quick('globe', 'Browser', () => this.browserDialog()),
       ),
-      positionRows,
       vaultRows,
       (holdings.rows.length || vaults.length) && items.length ? h('h3', { class: 'wallet-section' }, 'Im Wallet') : null,
       balances && !items.length && !this.balancesLoading

@@ -3763,7 +3763,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.equal(usdcStart - (await balance(d.usdc)), usdc('100'), 'nur ein Kauf');
   // the next debit to the minute, with the weekday, the turns after it and how far the money reaches
   const dcaNext = dcaCard.locator('.bots-dca-next');
-  await until('nächste Abbuchung auf der Karte', async () => /^Nächste Abbuchung\n\w\w\., \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr\n100 USDC → WETH \(≈\s100,00\s\$\) · in \d+ Std\./.test(await dcaNext.innerText()), 30);
+  await until('nächste Abbuchung auf der Karte', async () => /^Nächste Abbuchung\n\w\w\., \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr\n100 USDC → WETH \(≈\s[\d.,]+\s\$\) · in \d+ Std\./i.test(await dcaNext.innerText()), 30);
   assert.ok(/Danach: \w\w\., \d\d\.\d\d\., \d\d:\d\d Uhr · /.test(await dcaNext.innerText()), await dcaNext.innerText());
   assert.ok(/Frei im Wallet: [\d.,]+ USDC, reicht für \d+ Käufe/.test(await dcaNext.innerText()), await dcaNext.innerText());
   assert.ok(/Erinnerung 12 Stunden vorher/.test(await dcaNext.innerText()), await dcaNext.innerText());

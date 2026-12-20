@@ -540,7 +540,7 @@ export class BotsView {
         ? h('strong', { class: 'bots-dca-when' }, exactWhenText(nextAt))
         : h('strong', { class: 'bots-dca-when' }, state.pending ? 'Wartet auf deine Bestätigung' : 'Bei der nächsten Prüfung'),
       h('span', { class: 'small' }, `${what}${nextAt !== undefined && nextAt > now ? ` · ${countdownText(nextAt, now)}` : ''}`),
-      later.length ? h('span', { class: 'small muted bots-dca-later' }, `Danach: ${later.map((at) => exactWhenText(at).replace(/\d{4}, /, '')).join(' · ')}`) : null,
+      later.length ? h('span', { class: 'small muted bots-dca-later' }, `Danach: ${later.map((at) => exactWhenText(at).replace(/\.\d{4},/, '.,')).join(' · ')}`) : null,
       funds
         ? short
           ? h('div', { class: 'alert warn small bots-dca-short', role: 'status' }, h('strong', {}, 'Guthaben reicht nicht. '), dcaFundsText(bot, funds, nextAt, exactWhenText), h('span', { class: 'muted' }, ` Stand ${relative(funds.at)}.`))
@@ -926,7 +926,7 @@ export class BotsView {
           field('Erinnerung vor dem Kauf', remind),
           h('p', { class: 'small muted' }, 'Eine Benachrichtigung vor jedem Kauf, mit dem freien Guthaben dafür. Fehlt Geld, meldet er sich auch ohne Erinnerung, bis zu einen Tag vorher.'),
           field('Kaufgrenze (Preis in $, leer = immer)', maxPrice),
-          switchLine('Mehr bei Rücksetzern', dip, '1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber.'),
+          switchLine('Mehr bei Rücksetzern', dip, '1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber. Im Rückblick meist 1 bis 2,5 % günstiger; der Betrag je Kauf schwankt dann zwischen der Hälfte und dem 1,5-Fachen.'),
         ]);
         build = () => ({
           ...common(),
