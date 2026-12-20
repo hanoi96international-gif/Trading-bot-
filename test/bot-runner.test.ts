@@ -26,7 +26,10 @@ const WETH = '0x4200000000000000000000000000000000000006';
 const ARB = '0x912CE59144191C1204E64559FE8253a0e49E6548';
 /** USDC on Arbitrum: known to the app, none of it in the wallet. */
 const ARB_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+/** AERO on Base: a second coin of the portfolio trader on the same chain. */
+const AERO = '0x940181a94A35A4569E4529A3CDfB74e38FD98631';
 const TOKENS: Record<string, { symbol: string; decimals: number }> = {
+  [AERO.toLowerCase()]: { symbol: 'AERO', decimals: 18 },
   [USDC.toLowerCase()]: { symbol: 'USDC', decimals: 6 },
   [WETH.toLowerCase()]: { symbol: 'WETH', decimals: 18 },
   [ARB.toLowerCase()]: { symbol: 'ARB', decimals: 18 },
@@ -62,6 +65,8 @@ interface World {
   quoteFactor: number;
   /** Error of the next prepareSwap calls. */
   failWith?: Error;
+  /** The chain gives no answer (a phone without network). */
+  offline?: boolean;
   /** Positions of the engine (status().slots), exits asked for and rebalance holds by slot. */
   slots: unknown[];
   exits: { id: string; to?: string; reason?: string }[];
@@ -146,6 +151,10 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     getBlock: async () => ({ baseFeePerGas: parseUnits('0.01', 'gwei') }),
     // the wallet's nonce: mined, and with the transactions still open
     getTransactionCount: async (_address: string, tag: string) => world.nonce + (tag === 'pending' ? world.openTx : 0),
+    send: async (method: string) => {
+      if (world.offline) throw Object.assign(new Error('RPC base nicht erreichbar'), { code: 'NETWORK_ERROR' });
+      return method === 'eth_blockNumber' ? '0x10' : null;
+    },
   };
   const oracle = {
     gasWethAddress: WETH,
@@ -269,6 +278,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     vaultBook: { add: () => undefined } as unknown as BotRunnerHooks['vaultBook'],
     poolDetails: { details: async () => ({ address: '0x00000000000000000000000000000000000057ea' }) } as unknown as BotRunnerHooks['poolDetails'],
     history,
+    candlePauseMs: 0,
     finder: () => ({ pools: [], vaults: world.finderVaults, updatedAt: Date.now() }) as unknown as ReturnType<BotRunnerHooks['finder']>,
     refreshFinder: () => undefined,
     notify: (title, text) => world.messages.push(`${title}: ${text}`),
@@ -713,6 +723,33 @@ test('bot runner: five failures in a row switch a bot off and say so', async () 
   // switched on again by the user: the count starts anew
   world.runner.setEnabled('bot-dca-1', true);
   assert.equal(world.runner.state('bot-dca-1').failures, 0);
+});
+
+test('bot runner: looks without an answer of the network never switch a bot off, and it says when it lasts', async () => {
+  const world = makeWorld([dca()]);
+  world.failWith = new Error('Kein Kurs für WETH auf Base.');
+  world.offline = true;
+  for (let attempt = 1; attempt <= 12; attempt++) {
+    await world.runner.checkNow('bot-dca-1');
+    now += 10 * 60_000;
+  }
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(world.runner.find('bot-dca-1')!.enabled, true);
+  assert.equal(state.failures, 0);
+  assert.match(state.note!, /^Keine Verbindung \(seit /);
+  assert.ok(state.retryAt! - now <= 10 * 60_000);
+  assert.equal(world.messages.filter((message) => /keine Verbindung/.test(message)).length, 1);
+  // the network is back: it works again and says so
+  world.offline = false;
+  world.failWith = undefined;
+  await world.runner.checkNow('bot-dca-1');
+  assert.equal(world.runner.state('bot-dca-1').offlineSince, undefined);
+  assert.match(world.messages.at(-1)!, /Verbindung wieder da/);
+  // an error while the chain answers is a failure as before
+  const other = makeWorld([dca()]);
+  other.failWith = new Error('Kein Kurs für WETH auf Base.');
+  await other.runner.checkNow('bot-dca-1');
+  assert.equal(other.runner.state('bot-dca-1').failures, 1);
 });
 
 test('bot runner: a take-profit order arms, fires at the second check and sells its share of the wallet', async () => {
@@ -1228,9 +1265,10 @@ test('bot runner: the portfolio trader reviews the rule, then buys on paper in t
   // the card shows the book after the buy at once: all in ETH, less the cost of the swap
   assert.equal(book.investedUsd, 997);
   assert.equal(book.equityUsd, 997);
-  // a day later ETH fell far below its averages: the paper sells, with the loss in the capital
+  // a day later ETH fell far below its averages: the paper sells (at the price of now), with the loss in the capital
   now = START + DAY;
   world.daily.set('ETH', [...dailyTo(500, 3000, 0.003), ...dailyTo(1, 1500, 0).map((c) => ({ ...c, t: c.t + DAY }))]);
+  world.prices.set(WETH.toLowerCase(), 1500);
   await world.runner.run();
   const after = world.runner.state('bot-portfolio-1');
   assert.equal(after.portfolio!.signals?.[0]?.up, 0);
@@ -1625,6 +1663,111 @@ test('bot runner: the portfolio trader brings stablecoins over Relay to a coin\'
   await world.runner.run();
   assert.equal(world.bridged.length, 1);
   assert.match(world.runner.state('bot-portfolio-1').portfolio!.blocked?.ARB ?? '', /unterwegs/);
+});
+
+test('bot runner: the portfolio trader\'s kill switch sells even after the actions of the day', async () => {
+  const world = makeWorld([portfolioBot()]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  await world.runner.run();
+  assert.equal(world.sent.length, 1, 'bought ETH');
+  const state = world.runner.state('bot-portfolio-1');
+  // a busy day: all its actions are used up; then ETH halves
+  state.dayActions = 24;
+  world.prices.set(WETH.toLowerCase(), 1500);
+  state.retryAt = undefined;
+  await world.runner.run();
+  const after = world.runner.state('bot-portfolio-1');
+  assert.ok(after.portfolio!.halted, 'kill switch');
+  assert.equal(world.sent.length, 2, 'sold despite the 24 actions of the day');
+  assert.equal(world.sent[1]!.symbolIn, 'WETH');
+  assert.equal(after.portfolio!.holdings.ETH, undefined);
+});
+
+test('bot runner: a coin the portfolio trader cannot buy leaves the others, and the card says why', async () => {
+  // cbBTC is no token of this world: the bot cannot even look at it; ETH is bought all the same
+  const world = makeWorld([portfolioBot({ coins: ['BTC', 'ETH'], budgetUsd: 600 })]);
+  world.daily.set('BTC', dailyTo(500, 90000, 0.003));
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  await world.runner.run();
+  const book = world.runner.state('bot-portfolio-1').portfolio!;
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.sent[0]!.symbolOut, 'WETH');
+  assert.match(book.blocked?.BTC ?? '', /kein Token/);
+  assert.ok(book.holdings.ETH);
+  assert.equal(world.runner.state('bot-portfolio-1').failures ?? 0, 0, 'no failure while another coin could be bought');
+});
+
+test('bot runner: the portfolio trader takes the money for all buys out of its vault at once', async () => {
+  const world = makeWorld([portfolioBot({ parkCash: true, coins: ['ETH', 'AERO'] })]);
+  world.prices.set(AERO.toLowerCase(), 1);
+  world.balances.set(AERO.toLowerCase(), 0n);
+  world.finderVaults = [
+    { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', project: 'morpho-blue', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true },
+  ];
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  world.daily.set('AERO', dailyTo(500, 1, -0.003));
+  await world.runner.run();
+  assert.equal(world.vault.assets, parseUnits('500', 6), 'parked');
+  // both jump above their averages: one withdrawal for both buys, then the two buys
+  now = START + DAY;
+  world.daily.set('ETH', [...dailyTo(500, 3000, -0.003), ...dailyTo(1, 30000, 0).map((c) => ({ ...c, t: c.t + DAY }))]);
+  world.daily.set('AERO', [...dailyTo(500, 1, -0.003), ...dailyTo(1, 10, 0).map((c) => ({ ...c, t: c.t + DAY }))]);
+  for (let pass = 0; pass < 4; pass++) {
+    world.runner.state('bot-portfolio-1').retryAt = undefined;
+    await world.runner.run();
+  }
+  assert.equal(world.withdrawals.length, 1, 'out of the vault once');
+  assert.ok(world.runner.state('bot-portfolio-1').history.some((entry) => /\(für den Kauf von (ETH, AERO|AERO, ETH)\)/.test(entry.text)));
+  assert.equal(world.sent.length, 2);
+  assert.deepEqual(world.sent.map((plan) => plan.symbolOut).sort(), ['AERO', 'WETH']);
+});
+
+test('bot runner: coins sold by hand leave the portfolio trader\'s book as a withdrawal, not as a loss', async () => {
+  const world = makeWorld([portfolioBot()]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  // only the bot's WETH in the wallet
+  world.balances.set(WETH.toLowerCase(), 0n);
+  await world.runner.run();
+  const state = world.runner.state('bot-portfolio-1');
+  const held = BigInt(state.portfolio!.holdings.ETH!.amount);
+  assert.ok(held > 0n);
+  const capital = state.capitalUsd ?? 500;
+  // the user sells half of it by hand; a node that lags would show the same once: the book waits a minute
+  world.balances.set(WETH.toLowerCase(), held / 2n);
+  state.retryAt = undefined;
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-portfolio-1').portfolio!.holdings.ETH!.amount, held.toString(), 'not at the first look');
+  now += 61_000;
+  world.runner.state('bot-portfolio-1').retryAt = undefined;
+  await world.runner.run();
+  const after = world.runner.state('bot-portfolio-1');
+  const book = after.portfolio!;
+  assert.equal(book.holdings.ETH!.amount, (held / 2n).toString(), 'what the wallet still holds');
+  assert.ok(Math.abs(book.withdrawnUsd! - 250) < 2, `withdrawn ${book.withdrawnUsd}`);
+  assert.equal(book.halted, undefined, 'no kill switch for coins taken out');
+  // the capital is lower by the cost of the half, the free money is as it was
+  assert.ok(Math.abs(after.capitalUsd! - (capital - 250)) < 2, `capital ${after.capitalUsd}`);
+  assert.ok(after.history.some((entry) => /liegen nur noch .* im Wallet/.test(entry.text)));
+  assert.equal(world.sent.length, 1, 'no buy for the half that went');
+});
+
+test('bot runner: the portfolio trader names coins Hyperliquid has no candles of and reviews again after a month', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'test', coins: ['ETH', 'WLFI'], budgetUsd: 1000 })]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  await world.runner.run();
+  const state = world.runner.state('bot-portfolio-1');
+  const book = state.portfolio!;
+  assert.deepEqual(book.noData, ['WLFI']);
+  assert.ok(state.history.some((entry) => /Hyperliquid liefert für WLFI keine Tageskerzen/.test(entry.text)));
+  // it does not ask again every few minutes: the next look is after the next daily close
+  assert.ok(state.nextAt! > START + 12 * 3_600_000, 'next daily close');
+  const firstReview = book.review!.to;
+  // a month later the review is worked out again over the newer days
+  now = START + 31 * DAY;
+  world.daily.set('ETH', dailyTo(531, 3000 * 1.003 ** 31, 0.003).map((c) => ({ ...c, t: c.t + 31 * DAY })));
+  state.retryAt = undefined;
+  await world.runner.run();
+  assert.ok(world.runner.state('bot-portfolio-1').portfolio!.review!.to > firstReview);
 });
 
 /** The card's view of a portfolio trader's money in the wallet, once worked out anew. */

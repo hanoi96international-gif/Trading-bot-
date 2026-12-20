@@ -14,6 +14,8 @@ import {
   isWrappedGas,
   portfolioBudgetCheck,
   portfolioBudgetText,
+  portfolioBuildDays,
+  portfolioBuildText,
   portfolioMoves,
   portfolioSignals,
   portfolioSlots,
@@ -91,6 +93,24 @@ test('portfolio: moves sell first, leave small gaps alone and sell all at the ki
   assert.deepEqual(all.map((move) => [move.coin, move.action, move.share, move.why]), [['A', 'sell', 1, 'Not-Stopp']]);
   // a coin taken out of the list is sold
   assert.equal(portfolioMoves({ signals: [signal('A', 0.5)], coins: ['A'], held: new Map([['C', 50]]), equityUsd: 1000, minUsd: 10 })[0]!.coin, 'C');
+  // a coin not held yet is bought from the smallest buy on, as in the review (a wild coin's third of a small slot is
+  // below the band of a quarter of the equal share); a held coin keeps the band
+  const small = portfolioMoves({ signals: [signal('A', 0.1, 1)], coins: ['A', 'B'], held: new Map(), equityUsd: 1000, minUsd: 10 });
+  assert.deepEqual(small.map((move) => [move.coin, move.action, Math.round(move.usd)]), [['A', 'buy', 100]]);
+  assert.equal(portfolioMoves({ signals: [signal('A', 0.2, 2)], coins: ['A', 'B'], held: new Map([['A', 100]]), equityUsd: 1000, minUsd: 10 }).length, 0);
+});
+
+test('portfolio: how many days the limits need to buy the coins the first time', () => {
+  // 1000 $ on 9 coins within 1000 $ per action and 5000 $ a day: one day
+  assert.equal(portfolioBuildDays(1000, 9, 1000, 5000, 24), 1);
+  // 20000 $: four days of 5000 $
+  assert.equal(portfolioBuildDays(20_000, 9, 1000, 5000, 24), 4);
+  // 30 coins: more buys than the 24 actions of a day
+  assert.equal(portfolioBuildDays(3000, 30, 1000, 5000, 24), 2);
+  // 9000 $ in pieces of 100 $: 90 actions, four days
+  assert.equal(portfolioBuildDays(9000, 9, 100, 100_000, 24), 4);
+  assert.equal(portfolioBuildText(1, 5000, 24, (usd) => `${usd} $`), undefined);
+  assert.match(portfolioBuildText(4, 5000, 24, (usd) => `${usd} $`)!, /etwa 4 Tage: höchstens 5000 \$ und 24 Aktionen am Tag/);
 });
 
 test('portfolio: the review follows a rise, steps aside in a crash and counts the costs', () => {

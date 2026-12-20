@@ -94,6 +94,203 @@ der Karte, so gewollt seit 1.30.1). Hebel und Shorts auf Perps bringen im Rückb
   Tageskerzen): Mittel −18,3 % bzw. −10,1 %, Median −14,8 % bzw. −22,7 % statt −16,9 %/−12,9 %; nichts Beständiges,
   nicht eingebaut.
 
+### Parallel: Branch `claude/bold-dirac-3hmh3t` (20.12.2026 mittags, in 1.53.0 zusammengeführt)
+
+### Übergabe (20.12.2026 mittags, achter Stand): hier anfangen
+
+**Zwei Sessions parallel:** `claude/fervent-wright-o6okqu` hat 1.49.0 (APR je Range auf Solana), 1.50.0 (Perps mit
+Hebel) und 1.51.0 (Schwachstellen der Bots) released. Die Arbeit dieses Branches (unten „fünfter Stand“, vorher als
+1.49.0 geplant: Solana-Rewards, Meteora-Suche, Portfolio-Fixes, Compound-Fix) ist mit main zusammengeführt (Konflikte
+in `bots.ts`, `bot-runner.ts`, `portfolio-ui.ts`, `solana-positions.ts`, README, CLAUDE.md gelöst; `act` nimmt die Regel
+von 1.51.0: nur `limited` gegen `limitProblem`). Sie kommt als **1.52.0** (versionCode 80).
+
+**Letzter Auftrag:** „Weiter geht's / Die bots müssen weiter verbessert werden / Die App hat noch zu viele Fehler“
+(ohne Einzelheiten; welche Fehler der Nutzer am Gerät sieht, ist unbekannt: Fotos erbitten), danach **„Alles sichern
+und Übergabe mit offen Punkten aktualisieren“** (dieser Stand). Nichts released.
+
+**Gebaut in dieser Session (nach dem Merge, Commit nach `3833669`):**
+- **Ohne Netz kein Abschalten mehr:** Vorher schaltete sich jeder Bot nach 5 Fehlern in Folge ab (5/15/60/240 min,
+  also nach gut 5 h ohne Netz, z. B. nachts im Flugmodus), auch der Positions-Schutz. Jetzt prüft `runBot` bei einem
+  Fehler `noConnection` (`BotNoAnswer`, `isNoAnswer` aus `src/chain.ts`, sonst `eth_blockNumber` der Chain des Bots mit
+  15 s Frist): ohne Antwort `offline()` statt `failed()`: zählt nicht als Fehler, neuer Versuch nach 2/5/10 min
+  (`OFFLINE_RETRY_MS`), Karte „Keine Verbindung (seit …)“, nach 1 h eine Meldung (`OFFLINE_TELL_MS`), „Verbindung
+  wieder da“ (`online()`). `BotState.offlineSince/offlineTries/offlineTold`. `apiJson` (Hyperliquid, Kerzen) wirft bei
+  HTTP 0/429/5xx `BotNoAnswer`. Test „looks without an answer of the network never switch a bot off …“.
+- **Lange Listen:** Bots, die ein Durchlauf wegen `RUN_BUDGET_MS` nicht mehr erreichte, kommen im nächsten zuerst
+  (`leftOut`).
+- **Gas-Wächter und Ernte-Bot je Chain getrennt:** Ein Fehler auf einer Chain (kein Weg, Knoten weg, Merkl antwortet
+  nicht) hielt vorher alle Chains an und zählte zum Abschalten. Jetzt Notiz je Chain, Fehler nur, wenn keine Chain
+  ging; wurde schon etwas gesendet (`planRuns`), wie bisher. Merkl: HTTP 0/429/5xx und unlesbares JSON sind
+  `BotNoAnswer`.
+- Geprüft: `tsc`, `npm test` 493. **Nicht geprüft:** Unit-Tests für die Trennung je Chain (Gas, Ernte) fehlen noch;
+  `npm run test:app` auf dem Stand des Merges (`3833669`, vor diesen Änderungen) ganz grün 186 ✔ („24625 in 1700
+  Multicall3-Anfragen, 662 einzeln“).
+
+**Offen, der Reihe nach:**
+1. Unit-Tests: Gas-Wächter mit zwei Chains (eine ohne Weg, die andere kauft nach), Ernte-Bot mit Merkl-Fehler auf
+   einer Chain.
+2. `npm run build:web` und `npm run test:app` auf dem Endstand (mit den Änderungen dieser Session) ganz grün; `npm run test:web`.
+3. Weitere Fehlersuche in den Bots (gelesen: Lauf, Sparplan, Kurs-Order, Positions-Schutz, Gas, Zins-Optimierer,
+   Ernte, Perps-Schritt; noch nicht: `swapRewards`, Lern-Trader `stepTrader`/`traderTrade`, `perpsTrade`/`perpsStops`,
+   `settleInFlight`). Ideen, nicht gebaut: Sparplan mit „Mehr bei Rücksetzern“ lässt den ganzen Kauf aus, wenn das
+   Wallet nur den normalen Betrag hat (könnte dann den normalen kaufen); Stop-Loss/Trailing der Kurs-Order warten auf
+   das Tageslimit (`limited: true`), ein großer Stop kann so Tage brauchen; Wechsel des Zins-Optimierers scheitert
+   dauerhaft am „Höchstbetrag je Aktion“, wenn mehr geparkt ist (Karte sagt es, er wechselt nie).
+4. Fehlersuche in der Oberfläche: Screenshots des App-Tests (`dist/screenshots`) auf Fehler durchsehen; den Nutzer
+   um Fotos der Fehler bitten, die er sieht.
+5. Release **1.52.0** (versionCode 80; `android/app/build.gradle` steht noch auf 79/1.51.0 von main) nach dem Ablauf
+   unten, README „Ab 1.52.0“ um die Punkte dieser Session ergänzen.
+6. Weiter offen aus den Abschnitten unten: graue Token-Logos (Foto), Zeitplan des Fables-Spiegels, Prüfung am Gerät,
+   Fristen (Relay-Schlüssel vor dem 23.2.2027, Play Protect).
+
+**Umgebung:** Keystore dieser Session im Scratchpad (`keys/`), in einer neuen Session weg (für ein Release wieder vom
+Nutzer). `/opt/conan-tools` war da.
+
+### Übergabe (20.12.2026, fünfter Stand)
+
+**Letzter Auftrag** (nach der Frage, ob 1.49.0 released werden soll; keine Antwort darauf): **„Sind wirklich alle apr
+etc richtig? / Bitte alles auf Funktionalität prüfen bevor neue Features dazukommen / Den Portfolio bot komplett auf
+Vordermann bringen“**. Umgesetzt (Commits `c3f8e7b`, `30bafcc`, `32f910b` und folgende, alles in 1.49.0, Abschnitt
+„1.49.0“ unten):
+- **Portfolio-Trader** überarbeitet. Gefundene Fehler: Der Not-Stopp war nach 24 Aktionen am Tag blockiert. Ein
+  einziger Coin mit Fehler hielt den ganzen Bot an. Die Karte meldete „fehlt Gas“, wenn eine Chain nicht prüfbar war.
+  Von Hand verkaufte Coins galten als freies Geld. Der Rückblick kaufte Coins mit kleinem Ziel, der Bot nicht.
+  Hyperliquid drosselt den ersten Rückblick bei vielen Coins (HTTP 429).
+- **APR geprüft** (nur lesen, gegen DefiLlama und die Verträge): Ergebnis in der README unter Pool-Finder,
+  „Nachgerechnet am 20.12.2026“. Kein Fehler in den Rechnungen gefunden.
+- **Compound-Fehler gefunden und behoben** (Commit `3c45f3a`, durch die Fork-Tests von Nest und Alandale): Rewards
+  kommen nach ihrem Tausch nur in einem Token an. War der halbe Betrag unter 0,1 % des Werts der Position
+  (`DUST_FRACTION` gegen `heldValue`, seit 1.9.3), tauschte der Bot nicht, zahlte nichts ein und meldete trotzdem
+  „Compound fertig … ist aufgestockt“. Bei gestakten Positionen kostete das Entstaken und Staken umsonst Gas (Aero mit
+  50 % APR und täglichem Compound: etwa jeder zweite Compound). Jetzt zählt die Position nur, wenn das Budget ohne
+  Tausch zum größten Teil passt (`fittingValue`); ohne Einzahlung sagt die Meldung das (`RebalanceState.deposited`).
+- **Funktionsprüfung (20.12.2026), alles grün:** `npm test` 470, `tsc`, `npm run e2e` 64 ✔, `e2e:uniswap` 18,
+  `e2e:pancake` 16, `e2e:sushi` 18, `e2e:uniswap-v4` 24, `e2e:walletconnect` 12, `e2e:solana` 76, `test:app` 182 ✔
+  („24580 in 1694 Multicall3-Anfragen, 661 einzeln“, nach dem Compound-Fix), `test:web` 14. Forks mit echten Verträgen:
+  Uniswap V4 Base (3 Permit2-Signaturen), Pharaoh, Blackhole, Thena, Supernova, KittenSwap (erst im zweiten Lauf:
+  `targetIsTooOld()` im Plugin, Live-Zustand von HyperEVM), PancakeSwap-Farm, Fables (alle 7 Teile; Test: Wal 1 Mio.
+  USDG, größere Tausche), Alandale und Nest (nach dem Fix), Hybra, Vaults Base (6 Vaults, IPOR mit Sperrfrist
+  abgelehnt wie gewollt; 20 min, mainnet.base.org langsam), „Anlegen“ auf Base, BNB Chain, Avalanche, Robinhood Chain
+  (12 min, RPC langsam; Aero dort ohne passenden Pool), Ethereum, X Layer, Ink und HyperEVM (alle sechs DEXe; Test:
+  KittenSwap mit verschobener Positionsnummer `nextIdSlot` wie in `integral-fork.ts`, sonst lehnt die Farm ab), dazu
+  der Rebalance auf X Layer (`FORK_REBALANCE=1`). Skripte und Logs der Prüfung lagen nur im Scratchpad.
+- Umgebung: `api.hyperliquid.xyz` auf Wunsch der Prüfung freigegeben (vom Nutzer bestätigt).
+
+**Danach:** dem Nutzer das Ergebnis berichten und fragen, ob 1.49.0 released werden soll (Ablauf unten). Neue
+Funktionen erst nach der Antwort darauf („bevor neue Features dazukommen“).
+
+### Übergabe (19.12.2026 abends, vierter Stand)
+
+**Letzter Auftrag** (mit Keystore, Session auf `claude/bold-dirac-3hmh3t`): „Weiter mit Übergabe und alle offenen
+Punkte abarbeiten / Die muss beim Design noch deutlich optimiert werden mehr mit Farben arbeiten etc / Alles der reihe
+nach“, zuletzt **„Alles sichern und Übergabe und alles was noch offen ist aktualisieren“** (dieser Stand). Released:
+**1.43.0** (aus dem WIP von `claude/tender-franklin-0um5ex`), **1.44.0** (alle Farmen von Supernova, Blackhole, Thena,
+KittenSwap, Hybra, Pharaoh und Ramses von der Chain im Pool-Finder), **1.45.0** (Design mit mehr Farben), danach
+(„Weiter“) **1.46.0** (Fables-Suche über die Logs, aus einer sauberen Kopie von `ec9c309` gebaut) und **1.47.0**
+(xStocks auf Solana mit ihrem Faktor, Abschnitt unten), dann („Weiter“) **1.48.0** (Meteora DLMM auf Solana und
+der Rebalance-Fork-Test auf X Layer und Ink, Abschnitt unten). Danach kam der Keystore noch einmal ohne Text (gleiche
+Prüfsumme): als „Weiter“ genommen und **1.49.0** gebaut (Solana: Rewards in die Token des Paars getauscht,
+Meteora-Positionen der Wallet gefunden, Abschnitt unten). Zuletzt **„Alles sichern sofort und Übergabe mit allem was
+offen ist updaten“** (dieser Stand): Code von 1.49.0 committet und auf den Branch gepusht, **nicht released**.
+
+**Zuerst: Release 1.49.0 abschließen** (versionCode 77 und `versionName '1.49.0'` stehen schon in
+`android/app/build.gradle` auf dem Branch, `main` ist auf 1.48.0). Auf dem Endstand (`b732ba9`) sind `npm test`,
+`tsc`, `npm run e2e:solana` und `npm run test:app` ganz grün (Abschnitt 1.49.0). Offen ist nur der übliche Ablauf aus
+einer sauberen `git worktree` (unten „Ablauf eines Releases“): `npm test`, `tsc`, `npm run test:web`,
+`assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks` (0 Lint-Hinweise), `node scripts/release.mjs …`,
+Zertifikat, Commit, Branch nach vorn, Push Branch, Vorfahren-Prüfung, Push nach `main`, `version.json` prüfen. Der
+Keystore dieser Session liegt im Scratchpad (`keys/`); in einer neuen Session braucht es ihn wieder vom Nutzer.
+
+**Offen, der Reihe nach:**
+1. ~~**Design „deutlich optimiert, mehr mit Farben“**~~ (released in 1.45.0).
+2. ~~**Fables-Positionssuche über die Logs**~~ (released in 1.46.0, Abschnitt unten).
+3. ~~**xStocks auf Solana mit „Scaled UI Amount“**~~ (released in 1.47.0, Abschnitt unten).
+4. ~~**Meteora** (Solana, DLMM, Bins)~~ (released in 1.48.0, Abschnitt unten).
+5. ~~**Rebalance-Fork-Test auf X Layer und Ink**~~ (grün, in 1.48.0 committet, Abschnitt unten).
+6. **Graue Token-Logos** (AAA1, ohne Foto ungeklärt).
+6a. **Solana-Transaktionen der Version 1 beobachten:** Auf Mainnet sind sie seit 2026 da (am 19.12.2026 waren 23 der
+   letzten 27 Transaktionen des Paars SOL/USDC von Meteora Version 1). Die App baut ihre eigenen legacy, Jupiter
+   (`/swap/v1/swap`) und Raydium (`txVersion: 'V0'`) liefern ihr am 19.12.2026 noch Version 0. `parseMessage` in
+   `src/solana/tx.ts` kennt nur legacy und v0: Liefert ein Tausch-Dienst oder eine Seite im Browser (Solana-Wallet
+   für Seiten) Version 1, lehnt die App ab. Dann das Format von Version 1 an echten Bytes lesen und einbauen (die
+   JSON-Antwort von `getTransaction` mit `maxSupportedTransactionVersion: 1` hat `message.transactionConfig`).
+7. **Zeitplan des Fables-Spiegels mit dem Nutzer besprechen** (in der Antwort zu 1.47.0 gefragt, noch keine Antwort):
+   bis 18:30 UTC nur vier Läufe (00:01 von Hand, 02:32, 08:30 und 14:33 Zeitplan, alle erfolgreich), erwartet wären
+   gut 70. Die Web-App zeigt FABLES dann als „mindestens … Stand hh:mm“.
+   Möglichkeiten: so lassen, oder ein externer Zeitgeber startet den Workflow über `workflow_dispatch` (braucht einen
+   GitHub-Schlüssel mit Actions-Rechten, den nur der Nutzer anlegt und dort speichert, nie im Repo). Keine Schleifen im
+   Job (die Actions-Regeln verbieten den Missbrauch als Server). Die Positionssuche (Punkt 2) braucht den Spiegel nicht.
+8. **Danach mögliche Punkte (ohne eigenen Auftrag, aus älteren Abschnitten), der Reihe nach:** Meteora-Suche liest nur
+   die letzten 1.000 Transaktionen der Wallet (ältere bräuchten `before`-Seiten); Meteora-Abziehen ohne Mindestbeträge
+   an der Chain (nur die Simulation zeigt sie); Reward-Tausch der EVM-Farmen nur über direkte Pools (Zwei-Schritt-Routen,
+   Bonus-Rewards im APR, Thenas Pools ohne Farm); Pharaoh: APR der PHAR-Rewards an der Position und weitere Reward-Token
+   des Gauges; Uniswap V4: Positionssuche über einen Indexer (heute nur die letzten Blöcke); Vaults: Fork-Prüfung auf
+   Ethereum/OP (`FORK_CHAIN=1|10 npm run fork:vaults`); PancakeSwap auf der Robinhood Chain (QuoterV2 unbekannt).
+
+**Erledigt aus der alten Liste:** 0 (Supernova „nur wenige Verträge“) und 0a (alle Pools aller Anbieter) in 1.44.0,
+1 (Release 1.43.0); dazu das Design in 1.45.0 und die Fables-Suche (alter Punkt 2) in 1.46.0.
+
+**Fristen (nur der Nutzer):** Relay drosselt `/quote/v2` ab 9.1.2027 und schaltet es am 23.2.2027 ab: vorher bei
+relay.link einen Schlüssel beantragen und unter Optionen → „Bridge (Relay)“ eintragen (sonst geht die Bridge nicht
+mehr). Play Protect: Konto in der Android Developer Console, Paketname `de.aerobot.rebalancer` und Zertifikat
+registrieren (siehe „Play-Protect-Warnung beim Installieren“ in der README).
+
+**Am Gerät prüfen (nur der Nutzer):** die Liste unter „Als Nächstes (Reihenfolge)“ (AAA00000000000000 für 1.46.0 und
+abwärts). Keins der Releases ab 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
+
+**Umgebung dieser Session:** persönliche Umgebung „Trading-bot-“ (`env_01GqHDCoghTmmiFiPFwmzr1Y`) mit Setup-Skript
+(Werkzeuge unter `/opt/conan-tools` waren da). Ergänzt (vom Nutzer bestätigt): ethereum-rpc.publicnode.com,
+bsc-rpc.publicnode.com, avalanche-c-chain-rpc.publicnode.com, rpc.xlayer.tech, rpc-gel.inkonchain.com,
+solana-rpc.publicnode.com, dlmm-api.meteora.ag, lite-api.jup.ag. rpc.hyperliquid.xyz drosselt Skripte schnell („rate limited“), dann
+rpc.hypurrscan.io. **Keystore** kam als Upload dieser Session (`android/keystore.properties`, gitignored, zeigt ins
+Scratchpad); in einer neuen Session ist er weg, für ein Release braucht es ihn wieder vom Nutzer (Zertifikat vor dem
+Release prüfen, SHA-256 unten). Released wird aus einer sauberen `git worktree` des Release-Commits (Symlink
+`node_modules`, Kopie von `android/local.properties` und `android/keystore.properties`), damit unfertige Arbeit nicht
+ins APK kommt.
+
+**Ablauf eines Releases (wie 1.39.0 bis 1.46.0):** `npm test`, `npx tsc --noEmit -p .`, Fork-Tests des neuen DEX, `npm run
+build:web`, `npm run test:app`, `npm run test:web`, `versionCode`/`versionName` in `android/app/build.gradle` (dort mit
+einfachen Anführungszeichen: `versionName '1.41.0'`), erneut `npm run build:web` (die Web-App trägt den versionCode),
+`gradle … -I /opt/conan-tools/maven-mirror.gradle -I /opt/conan-tools/xlint.gradle assembleRelease lintRelease
+--rerun-tasks` (Lint: `grep -c "<issue " …/lint-results-release.xml` muss 0 sein), `node scripts/release.mjs "…"`,
+`apksigner verify --print-certs`, CLAUDE.md, Commit, Push des Branches, `git fetch origin main && git merge-base
+--is-ancestor origin/main HEAD`, `git push origin <branch>:main`, `release/version.json` auf main prüfen.
+
+### Stand dieses Branches für 1.52.0 (Commits `59e3a77`, `b732ba9`, dazu Portfolio-Trader und Compound-Fix vom 20.12.2026; vorher als 1.49.0 geplant): Solana-Rewards, Meteora-Suche
+
+Die nächsten offenen Punkte unter Solana (README „Noch nicht dabei“, Meteora-Suche aus 1.48.0).
+- **Rewards in die Token des Paars** (`src/app/solana-positions.ts`): neuer Schritt `reward` im Job (withdraw →
+  reward → swap → deposit, `STEP_TEXT` „Rewards tauschen“). `send` merkt andere Token, die eine Transaktion laut
+  Simulation bringt, in `out.gained`; nach dem Abziehen (Rebalance, Compound) landen sie in `job.rewards`.
+  `rewardStep` tauscht je Reward ab `REWARD_SWAP_MIN_USD` (1 $, Preis von Jupiter) über den `SolanaTrader` in den
+  Token des Paars, von dem das Budget in Dollar weniger hat; ohne Preis, unter 1 $, ohne Weg oder bei gescheitertem
+  Tausch bleibt er im Wallet (Eintrag im Verlauf der Position). `out.sold.mint` lässt `outLanded` nach einem Neustart
+  am Guthaben des Rewards prüfen. `compoundUsd` zählt solche Rewards mit. „Abholen“ und „Auflösen“ unverändert.
+- **Meteora-Positionen der Wallet finden** (`discoverMeteora`, Teil von `discover`, das jetzt NFT- und
+  Meteora-Teil getrennt versucht): `SolanaRpc.signatures` (`getSignaturesForAddress`, bis 1.000 neue je Suche),
+  `transactionAccounts` (`getTransaction` einzeln, publicnode erlaubt nur eine je Anfrage, mit
+  `maxSupportedTransactionVersion: 1`), Konten der Transaktionen mit dem Programm von Meteora, davon der Kopf
+  (`accountHeads` mit `dataSlice` 72 Bytes, `positionHead`: Diskriminator, Paar, Besitzer). Stand im Speicher
+  `solanaMeteoraSearch` (Wallet, neueste Signatur, noch zu lesende bis 3.000, gefundene, die noch nicht in der App
+  sind); je Suche höchstens 150 Transaktionen (`METEORA_SEARCH_PER_RUN`), an einer Grenze des Knotens (429 usw.)
+  hält sie an und macht beim nächsten Mal weiter, eine einzelne unlesbare Transaktion überspringt sie. Gelöscht mit
+  der Wallet (`clear`).
+- **Live geprüft (nur lesen, 19.12.2026):** an einer öffentlichen LP-Wallet von SOL/USDC (Unterzeichner einer
+  `RebalanceLiquidity`): 1 offene Position in 27 s (150 Transaktionen), zweite Suche die nächsten 150. Dabei
+  gefunden: Transaktionen der Version 1 (siehe Punkt 6a), mit `maxSupportedTransactionVersion: 0` lehnt publicnode
+  sie ab. Jupiter liefert der App noch Version 0 (geprüft).
+- **Tests:** `npm test` 463 (neu in `test/solana-positions.test.ts`: Rebalance tauscht RWD (5 × 2 $) in USDC und lässt
+  DUST (0,50 $) im Wallet; Suche über die Transaktionen mit unlesbarer Transaktion, Grenze des Knotens, Fortsetzung,
+  gemerkten Funden und fremder Wallet), `tsc`, `npm run e2e:solana` ganz grün 76 ✔ (neu in
+  `e2e/solana-meteora-positions-test.ts`: ein neuer Bot findet die offene Position aus den Transaktionen der Wallet,
+  geschlossene nicht, eine fremde Wallet nichts; `e2e/solana-svm.ts` beantwortet dafür `getSignaturesForAddress`,
+  `getTransaction` und `dataSlice`; der Raydium-Compound mit echtem Reward läuft durch den neuen Schritt, der Reward hat
+  dort keinen Preis und bleibt), `npm run test:app` mit dem Reward-Tausch (`59e3a77`) ganz grün 182 ✔ („24558 in 1689
+  Multicall3-Anfragen, 646 einzeln“) und auf dem Endstand mit der Suche (`b732ba9`) ganz grün 182 ✔ („24537 in 1688
+  Multicall3-Anfragen, 647 einzeln“; `e2e/solana-mock.ts` antwortet auf `getSignaturesForAddress` mit []). Noch
+  nicht: `test:web`, Build, Lint, Release.
+  Nicht am Gerät, nicht mit echtem Geld, nicht mit einem echten Reward eines Pools mit Preis.
+
 ### Übergabe (20.12.2026 vormittags, siebter Stand)
 
 **Letzter Auftrag** (Session auf `claude/fervent-wright-o6okqu`, Keystore im Scratchpad dieser Session): **„Sichere erstmal
@@ -160,7 +357,7 @@ alle Verbesserungen / Mach die App weiterhin besser“**. Gesichert in `024a9f8`
   Bestätigung nicht wiederholt, offene Transaktion wartet; `test/hyperliquid-perps.test.ts` sichere Stops), `tsc`,
   `npm run test:app` ganz grün 186 ✔ („23857 in 1701 Multicall3-Anfragen, 653 einzeln“; neu: „Alle Positionen schließen“ schließt nur reduzierend, löscht den Stop, mit Fingerabdruck/PIN; der Schritt „Pool-Finder auf Solana“ wartet jetzt auf die Liste mit den Solana-Pools, ein Lauf davor scheiterte dort an der Zeit), `npm run test:web` 14 ✔, `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft (APK 2.824.103 Bytes). Nicht am Gerät, nicht mit echtem Geld, nicht gegen die echte Börse.
 
-### Übergabe (19.12.2026 nachts, fünfter Stand): hier anfangen
+### Übergabe (19.12.2026 nachts, fünfter Stand)
 
 **Letzter Auftrag** (Session auf `claude/fervent-wright-o6okqu`, Keystore aus dem Upload davor): **„Alles was offen ist
 weiter abarbeiten / Kümmere dich danach um die bots / Insbesondere Portfolio bot / Umfass da auch leverage trading“**.

@@ -35,8 +35,13 @@ interface ForkChain {
   stableSymbol: string;
   /** Gas coins swapped to the stablecoin at the start (worth well over 300 $ per DEX). */
   swapIn: string;
-  /** Pools of each DEX to try in turn; `other` is the second token (default: the wrapped gas coin). */
-  targets: { dex: DexId; keys: number[]; other?: string }[];
+  /**
+   * Pools of each DEX to try in turn; `other` is the second token (default: the wrapped gas coin). `nextIdSlot`: storage
+   * slot of the position manager's next token id (uint176 _nextId, as in integral-fork.ts). HyperEVM's RPCs answer every
+   * block with the newest state, so positions minted on the chain meanwhile get the fork's next ids and may be farmed
+   * there already; the fork's counter moves far ahead.
+   */
+  targets: { dex: DexId; keys: number[]; other?: string; nextIdSlot?: number }[];
   /**
    * Swaps from the stablecoin the app must make on this chain (best way, then sent): `dex` is the DEX the best way
    * must take, if given (Robinhood Chain: Uniswap V4, whose newer UniversalRouter decodes swaps differently).
@@ -182,7 +187,7 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'ramses-v3', keys: [5, 100] },
       { dex: 'nest-cl', keys: [0] },
       // KittenSwap: the farm pools (default deployer, one per pair); the app farms the new position for KITTEN
-      { dex: 'kittenswap', keys: [0] },
+      { dex: 'kittenswap', keys: [0], nextIdSlot: 16 },
       // Hybra: the first Slipstream with a gauge per pool (WHYPE/USDC CL50); the app stakes the new position for HYBR
       { dex: 'hybra', keys: [50] },
     ],
@@ -308,7 +313,16 @@ for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
 const targets = (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
 /** Pools the app put a position into (for FORK_REBALANCE). */
 const created: PoolInfo[] = [];
-for (const { dex, keys, other } of targets) {
+for (const { dex, keys, other, nextIdSlot } of targets) {
+  if (nextIdSlot !== undefined) {
+    const manager = dexContracts(dex, CHAIN_ID)!.positionManager;
+    const slot = `0x${nextIdSlot.toString(16)}`;
+    const word = BigInt(await provider.send('eth_getStorageAt', [manager, slot, 'latest']));
+    const low = (1n << 176n) - 1n;
+    const nextId = word & low;
+    assert.ok(nextId > 100_000n && nextId < 100_000_000n, `${dex}: nächste Positionsnummer im Speicherplatz ${slot} (${nextId})`);
+    await provider.send('anvil_setStorageAt', [manager, slot, `0x${((word & ~low) | (nextId + 50_000_000n)).toString(16).padStart(64, '0')}`]);
+  }
   // the first pool of the list that exists and takes 300 of the stablecoin (the app refuses a pool too thin for it)
   let info: PoolInfo | undefined;
   let plan: CreatePlan | undefined;

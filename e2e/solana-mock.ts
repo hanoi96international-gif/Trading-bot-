@@ -190,6 +190,9 @@ export class SolanaMock {
           }),
         };
       }
+      case 'getSignaturesForAddress':
+        // the search for Meteora positions: the wallet of the test has none
+        return [];
       default:
         throw new SolanaMockError(`Method not found: ${method}`);
     }

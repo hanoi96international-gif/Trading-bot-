@@ -527,6 +527,25 @@ export function portfolioBudgetText(check: PortfolioBudgetCheck, budgetUsd: numb
   }
 }
 
+/**
+ * How long the bot needs to buy its coins the first time within its limits: at most `maxDayUsd` a day and
+ * `actionsPerDay` actions (one buy per coin, cut into pieces of `maxTradeUsd`). Days (1: within the first day).
+ */
+export function portfolioBuildDays(budgetUsd: number, coins: number, maxTradeUsd: number, maxDayUsd: number, actionsPerDay: number): number {
+  if (!(budgetUsd > 0) || !(coins > 0)) return 1;
+  const share = budgetUsd / coins;
+  const actions = coins * Math.max(1, maxTradeUsd > 0 ? Math.ceil(share / maxTradeUsd - 1e-9) : 1);
+  const byMoney = maxDayUsd > 0 ? Math.ceil(budgetUsd / maxDayUsd - 1e-9) : 1;
+  const byActions = actionsPerDay > 0 ? Math.ceil(actions / actionsPerDay - 1e-9) : 1;
+  return Math.max(1, byMoney, byActions);
+}
+
+/** The words for a build-up that takes more than a day (undefined: within a day). */
+export function portfolioBuildText(days: number, maxDayUsd: number, actionsPerDay: number, money: (usd: number) => string): string | undefined {
+  if (days <= 1) return undefined;
+  return `Bis alles gekauft ist, braucht er etwa ${days} Tage: höchstens ${money(maxDayUsd)} und ${actionsPerDay} Aktionen am Tag (unter „Grenzen“ änderbar).`;
+}
+
 export function portfolioBudgetCheck(budgetUsd: number, coins: number, minUsd = PORTFOLIO_MIN_TRADE_USD): PortfolioBudgetCheck {
   const n = Math.max(1, coins);
   const equalUsd = budgetUsd / n;
@@ -538,9 +557,10 @@ export function portfolioBudgetCheck(budgetUsd: number, coins: number, minUsd = 
 }
 
 /**
- * What to buy and sell now: each coin's target (weight × capital) against what it holds. A coin changes only once
- * the gap is a quarter of an equal share (fewer swaps for the same result), and never for less than `minUsd`; a coin whose
- * target is 0 is sold whole. Sells come first (their money pays the buys).
+ * What to buy and sell now: each coin's target (weight × capital) against what it holds. A held coin changes only
+ * once the gap is a quarter of an equal share (fewer swaps for the same result), a coin not held yet from `minUsd` on
+ * (as in the review), never for less than `minUsd`; a coin whose target is 0 is sold whole. Sells come first (their
+ * money pays the buys).
  */
 export function portfolioMoves(args: {
   signals: readonly CoinSignal[];
@@ -572,8 +592,10 @@ export function portfolioMoves(args: {
       continue;
     }
     const gap = target - value;
-    // the band is a quarter of the equal share (as measured), whatever the coin's own slot
-    if (Math.abs(gap) < Math.max(minUsd, REBALANCE_BAND * slot)) continue;
+    // the band is a quarter of the equal share (as measured), whatever the coin's own slot; a coin not held yet is
+    // bought from the smallest buy on, as the review does (a wild coin's third of a small slot is below the band)
+    const opening = value < minUsd;
+    if (Math.abs(gap) < (opening ? minUsd : Math.max(minUsd, REBALANCE_BAND * slot))) continue;
     const own = (signal?.slot ?? share) * equityUsd;
     const why = `${trend}: Ziel ${Math.round((target / Math.max(own, 1e-9)) * 100)} % seines Anteils`;
     if (gap > 0) buys.push({ coin, action: 'buy', usd: gap, share: 0, why });

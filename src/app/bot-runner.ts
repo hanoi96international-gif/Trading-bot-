@@ -8,6 +8,7 @@
 // that loses clearly more value than the slippage allows, and after five failures in a row the bot stops.
 import { Contract, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
+import { isNoAnswer } from '../chain.ts';
 import {
   BOT_KIND_NAMES,
   BotSettingsError,
@@ -216,6 +217,14 @@ class CoreRefusal extends BotError {}
 /** Nothing to do now, for a reason the bot tells once a day (too little in the wallet, a limit): no failure. */
 class BotSkip extends Error {}
 
+/** A service gave no usable answer (no connection, rate limit, a server error): the next look may work. */
+class BotNoAnswer extends BotError {}
+
+/** Waiting after looks without an answer of the network: 2, 5, then every 10 minutes (it never switches off). */
+const OFFLINE_RETRY_MS = [2 * 60_000, 5 * 60_000, 10 * 60_000];
+/** After this long without an answer, the bot tells it once (a guard or a stop cannot watch meanwhile). */
+const OFFLINE_TELL_MS = 60 * 60_000;
+
 /** A pass over all bots stops starting new ones after this (the next pass goes on). */
 const RUN_BUDGET_MS = 4 * 60_000;
 /** Actions worth less than this (dollars) are left out. */
@@ -268,6 +277,13 @@ const CURVE_POINTS = 120;
 const DAY_MS = 86_400_000;
 /** Between the coins' candle requests of the portfolio trader (Hyperliquid's limits). */
 const CANDLE_PAUSE_MS = 250;
+/**
+ * Between its large requests (the review's years of days): Hyperliquid weighs a request of 1300 daily candles about
+ * 40 of the 1200 an address may use a minute, so 37 coins at once ran into "429" on 19.12.2026; one every 2,5 s stays
+ * below it. After a 429 it waits this long and asks once more.
+ */
+const CANDLE_LARGE_PAUSE_MS = 2_500;
+const CANDLE_LIMIT_WAIT_MS = 15_000;
 /** The portfolio trader's stored daily closes. */
 const PORTFOLIO_CANDLES_KEY = 'portfolio-1d';
 export { PORTFOLIO_MIN_TRADE_USD };
@@ -290,6 +306,10 @@ const YEAR_MS = 365 * 24 * 3_600_000;
 const PORTFOLIO_PAPER_LOOK_MS = 30 * 60_000;
 /** A coin it cannot buy now (no stablecoin, no gas): it looks again after this. */
 const PORTFOLIO_BLOCKED_MS = 15 * 60_000;
+/** The review of the rule is worked out again after this (a month of new days). */
+const PORTFOLIO_REVIEW_MS = 30 * DAY_MS;
+/** A coin the wallet holds less of than the book counts as gone only when it is still short this much later. */
+const PORTFOLIO_SHORT_MS = 60_000;
 
 /** Why a position of the learning trader was closed, for its history. */
 const EXIT_TEXTS: Record<string, string> = {
@@ -313,6 +333,8 @@ export interface BotRunnerHooks {
   poolDetails: PoolDetailsClient;
   history: WalletHistory;
   requester?: Requester;
+  /** Pause between the portfolio trader's large candle requests (ms; tests set 0): Hyperliquid's limits. */
+  candlePauseMs?: number;
   /** Relay, for the portfolio trader's stablecoins to another chain. */
   bridge?: BotBridge;
   /** Vaults of the vault finder (DefiLlama). */
@@ -415,6 +437,8 @@ export function candlesKey(id: string): string {
 
 export class BotRunner {
   private busy = false;
+  /** Bots the last pass did not reach within its time (they go first in the next one). */
+  private leftOut = new Set<string>();
   private readonly states = new Map<string, BotState>();
   /** The portfolio traders' free money in the wallet (`workOutReserve`), until the next pass or transaction. */
   private reserve?: Promise<Map<string, BotReserve>>;
@@ -422,6 +446,8 @@ export class BotRunner {
   private reserveShown?: { at: number; data: Map<string, BotReserve> };
   private reserveLoading = false;
   private readonly learners = new Map<string, LearnerState | null>();
+  /** Plans that started to run (sent something): a failure after it is no longer a coin that could not be tried. */
+  private planRuns = 0;
   /** Raised at every change of a bot or its state (the page's redraw). */
   version = 0;
 
@@ -626,15 +652,22 @@ export class BotRunner {
    */
   async run(): Promise<number | undefined> {
     if (this.busy || this.halted) return undefined;
-    const bots = this.list().filter((bot) => bot.enabled);
-    if (!bots.length || !this.engineOrUndefined()) return undefined;
+    const enabled = this.list().filter((bot) => bot.enabled);
+    if (!enabled.length || !this.engineOrUndefined()) return undefined;
+    // the bots a pass left out for its time go first in the next one (else the last ones of a long list never ran)
+    const late = this.leftOut;
+    const bots = [...enabled.filter((bot) => late.has(bot.id)), ...enabled.filter((bot) => !late.has(bot.id))];
+    this.leftOut = new Set();
     this.busy = true;
     const started = Date.now();
     try {
-      for (const bot of bots) {
+      for (const [index, bot] of bots.entries()) {
         // stopped or changed meanwhile (the user acts while a pass runs)
         if (this.halted || !bot.enabled || !this.list().includes(bot)) continue;
-        if (Date.now() - started > RUN_BUDGET_MS) break;
+        if (Date.now() - started > RUN_BUDGET_MS) {
+          for (const rest of bots.slice(index)) this.leftOut.add(rest.id);
+          break;
+        }
         await this.runBot(bot, { mode: bot.mode, force: false });
       }
     } finally {
@@ -813,11 +846,14 @@ export class BotRunner {
       await this.step(bot, state, now, ctx);
       state.failures = 0;
       state.lastError = undefined;
+      this.online(bot, state);
     } catch (error) {
       if (error instanceof BotSkip) {
         state.note = error.message;
         this.tellOnce(bot, state, error.message, now);
-      } else this.failed(bot, state, error, now);
+        this.online(bot, state);
+      } else if (await this.noConnection(bot, error)) this.offline(bot, state, error, now);
+      else this.failed(bot, state, error, now);
     }
     this.saveState(bot.id, state);
   }
@@ -1185,56 +1221,70 @@ export class BotRunner {
     state.nextAt = now + GAS_CHECK_MS;
     const engine = this.engine();
     const notes: string[] = [];
+    // a chain that fails (no route, its node down) leaves the others to their check: the bot protects all of them
+    const failures: unknown[] = [];
     for (const chainId of bot.chains) {
       const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
-      if (engine.chainBusy(chainId)) {
-        notes.push(`${chainLabel(chainId)}: wartet auf einen Rebalance`);
-        state.nextAt = Math.min(state.nextAt, now + 60_000);
-        continue;
-      }
-      const [native, price] = await Promise.all([this.balance(chainId, NATIVE), this.usd(chainId, NATIVE)]);
-      if (price === undefined) {
-        notes.push(`${chainLabel(chainId)}: kein Kurs für ${gasSymbol}`);
-        continue;
-      }
-      const haveUsd = toNumber(native, 18) * price;
-      const wantUsd = gasTopUpUsd(haveUsd, bot);
-      if (wantUsd === 0) {
-        notes.push(`${chainLabel(chainId)}: ${dollarText(haveUsd)} ${gasSymbol}`);
-        continue;
-      }
-      const buyUsd = ctx.mode === 'test' ? wantUsd : Math.min(wantUsd, roomUsd(bot, state, now));
-      if (buyUsd < MIN_ACTION_USD) {
-        this.limitReached(bot, state, `Wenig ${gasSymbol} auf ${chainLabel(chainId)} (${dollarText(haveUsd)}), aber das Limit des Tages ist erreicht.`, now);
+      const runs = this.planRuns;
+      try {
+        if (engine.chainBusy(chainId)) {
+          notes.push(`${chainLabel(chainId)}: wartet auf einen Rebalance`);
+          state.nextAt = Math.min(state.nextAt, now + 60_000);
+          continue;
+        }
+        const [native, price] = await Promise.all([this.balance(chainId, NATIVE), this.usd(chainId, NATIVE)]);
+        if (price === undefined) {
+          notes.push(`${chainLabel(chainId)}: kein Kurs für ${gasSymbol}`);
+          continue;
+        }
+        const haveUsd = toNumber(native, 18) * price;
+        const wantUsd = gasTopUpUsd(haveUsd, bot);
+        if (wantUsd === 0) {
+          notes.push(`${chainLabel(chainId)}: ${dollarText(haveUsd)} ${gasSymbol}`);
+          continue;
+        }
+        const buyUsd = ctx.mode === 'test' ? wantUsd : Math.min(wantUsd, roomUsd(bot, state, now));
+        if (buyUsd < MIN_ACTION_USD) {
+          this.limitReached(bot, state, `Wenig ${gasSymbol} auf ${chainLabel(chainId)} (${dollarText(haveUsd)}), aber das Limit des Tages ist erreicht.`, now);
+          return;
+        }
+        // the stablecoin with the most in the wallet pays
+        const stable = await this.richestStable(chainId, buyUsd);
+        if (!stable) {
+          throw new BotSkip(`Wenig ${gasSymbol} auf ${chainLabel(chainId)} (${dollarText(haveUsd)}) und kein Stablecoin mit ${dollarText(buyUsd)} im Wallet zum Nachkaufen.`);
+        }
+        const amount = toUnits(buyUsd, stable.decimals);
+        const nativeMeta: TokenMeta = { token: NATIVE, symbol: gasSymbol, decimals: 18 };
+        const plan = await this.planSwap(chainId, stable, nativeMeta, amount, bot.slippagePercent, 1, price);
+        await this.weighGas(chainId, buyUsd, MAX_GAS_SHARE_GAS_BOT);
+        await this.act(bot, state, ctx, {
+          chainId,
+          title: `${formatAmount(amount, stable.decimals)} ${stable.symbol} → ${gasSymbol} auf ${chainLabel(chainId)} (Gas ${dollarText(haveUsd)}, unter ${dollarText(bot.minUsd)})`,
+          lines: swapLines(plan),
+          usd: buyUsd,
+          limited: true,
+          urgent: true,
+          run: async (progress) => {
+            const result = await this.swap(plan, BOT_KIND_NAMES.gas, progress);
+            return { text: result.text, usd: buyUsd, hash: result.hash };
+          },
+          // one chain per pass: after a top-up the next chain comes soon
+          after: (outcome) => {
+            if (outcome === 'done') state.nextAt = Math.min(state.nextAt ?? now, Date.now() + 60_000);
+          },
+        });
         return;
+      } catch (error) {
+        // something went out (or a limit or proposal ends the pass): as before
+        if (this.planRuns !== runs || error instanceof BotSkip) throw error;
+        failures.push(error);
+        notes.push(`${chainLabel(chainId)}: ${errorText(error)}`);
+        this.log(bot, 'warnung', `${chainLabel(chainId)}: ${errorText(error)}`);
       }
-      // the stablecoin with the most in the wallet pays
-      const stable = await this.richestStable(chainId, buyUsd);
-      if (!stable) {
-        throw new BotSkip(`Wenig ${gasSymbol} auf ${chainLabel(chainId)} (${dollarText(haveUsd)}) und kein Stablecoin mit ${dollarText(buyUsd)} im Wallet zum Nachkaufen.`);
-      }
-      const amount = toUnits(buyUsd, stable.decimals);
-      const nativeMeta: TokenMeta = { token: NATIVE, symbol: gasSymbol, decimals: 18 };
-      const plan = await this.planSwap(chainId, stable, nativeMeta, amount, bot.slippagePercent, 1, price);
-      await this.weighGas(chainId, buyUsd, MAX_GAS_SHARE_GAS_BOT);
-      await this.act(bot, state, ctx, {
-        chainId,
-        title: `${formatAmount(amount, stable.decimals)} ${stable.symbol} → ${gasSymbol} auf ${chainLabel(chainId)} (Gas ${dollarText(haveUsd)}, unter ${dollarText(bot.minUsd)})`,
-        lines: swapLines(plan),
-        usd: buyUsd,
-        limited: true,
-        urgent: true,
-        run: async (progress) => {
-          const result = await this.swap(plan, BOT_KIND_NAMES.gas, progress);
-          return { text: result.text, usd: buyUsd, hash: result.hash };
-        },
-        // one chain per pass: after a top-up the next chain comes soon
-        after: (outcome) => {
-          if (outcome === 'done') state.nextAt = Math.min(state.nextAt ?? now, Date.now() + 60_000);
-        },
-      });
-      return;
     }
+    // only when no chain could be checked it is a failure of the bot; else the card names the chain
+    if (failures.length && failures.length === bot.chains.length) throw failures[0];
+    if (failures.length) state.nextAt = Math.min(state.nextAt ?? Infinity, now + 15 * 60_000);
     state.note = notes.join(' · ');
   }
 
@@ -1454,6 +1504,7 @@ export class BotRunner {
     if (!requester) throw new BotError('Diese Version der App kann Merkl nicht abfragen. Bitte die App aktualisieren.');
     const engine = this.engine();
     const notes: string[] = [];
+    const failures: unknown[] = [];
     let busy = false;
     for (const chainId of bot.chains) {
       if (engine.chainBusy(chainId)) {
@@ -1461,36 +1512,45 @@ export class BotRunner {
         busy = true;
         continue;
       }
-      const response = await requester({ method: 'GET', url: merklRewardsUrl(engine.address, chainId), headers: { accept: 'application/json' } }, 20_000);
-      if (response.status !== 200) throw new BotError(`Merkl antwortet nicht (HTTP ${response.status}).`);
-      const { root, rewards } = parseMerklRewards(JSON.parse(response.body) as unknown, chainId, engine.address);
-      if (!rewards.length) {
-        notes.push(`${chainLabel(chainId)}: keine Rewards`);
-        continue;
-      }
-      const distributor = this.hooks.contracts.merklDistributor ?? MERKL_DISTRIBUTOR;
-      const provider = this.hooks.wallet.provider(chainId);
-      // what the Distributor counts as claimed (Merkl's API may lag behind a claim) and its root now
-      const [onChainRoot, claimed] = await Promise.all([
-        provider.call({ to: distributor, data: merklRootData() }).then(decodeMerklRoot),
-        Promise.all(rewards.map((reward) => provider.call({ to: distributor, data: merklClaimedData(engine.address, reward.token) }).then(decodeMerklClaimed))),
-      ]);
-      const open: MerklClaimable[] = rewards.map((reward, index) => ({ ...reward, claimable: reward.amount > claimed[index]! ? reward.amount - claimed[index]! : 0n }));
-      for (const reward of open) if (reward.price === undefined) reward.price = await this.usdOfAddress(chainId, reward.token);
-      const { take, usd } = claimSelection(open, bot.minUsd);
-      if (!take.length) {
-        notes.push(`${chainLabel(chainId)}: ${dollarText(usd)} offen, holt ab ${dollarText(bot.minUsd)}`);
-        continue;
-      }
-      // the proofs belong to Merkl's tree of now: when Merkl just updated its root, the claim waits a little
-      if (root && onChainRoot.toLowerCase() !== root.toLowerCase()) {
-        notes.push(`${chainLabel(chainId)}: Merkl aktualisiert gerade, gleich noch einmal`);
-        busy = true;
-        continue;
-      }
-      const data = merklClaimData(engine.address, take);
+      const runs = this.planRuns;
       try {
-        await provider.call({ from: engine.address, to: distributor, data });
+        const response = await requester({ method: 'GET', url: merklRewardsUrl(engine.address, chainId), headers: { accept: 'application/json' } }, 20_000);
+        if (response.status === 429 || !response.status || response.status >= 500) throw new BotNoAnswer(`Merkl antwortet nicht (${response.status ? `HTTP ${response.status}` : 'keine Verbindung'}).`);
+        if (response.status !== 200) throw new BotError(`Merkl antwortet mit HTTP ${response.status}.`);
+        let body: unknown;
+        try {
+          body = JSON.parse(response.body) as unknown;
+        } catch {
+          throw new BotNoAnswer('Merkl: unlesbare Antwort.');
+        }
+        const { root, rewards } = parseMerklRewards(body, chainId, engine.address);
+        if (!rewards.length) {
+          notes.push(`${chainLabel(chainId)}: keine Rewards`);
+          continue;
+        }
+        const distributor = this.hooks.contracts.merklDistributor ?? MERKL_DISTRIBUTOR;
+        const provider = this.hooks.wallet.provider(chainId);
+        // what the Distributor counts as claimed (Merkl's API may lag behind a claim) and its root now
+        const [onChainRoot, claimed] = await Promise.all([
+          provider.call({ to: distributor, data: merklRootData() }).then(decodeMerklRoot),
+          Promise.all(rewards.map((reward) => provider.call({ to: distributor, data: merklClaimedData(engine.address, reward.token) }).then(decodeMerklClaimed))),
+        ]);
+        const open: MerklClaimable[] = rewards.map((reward, index) => ({ ...reward, claimable: reward.amount > claimed[index]! ? reward.amount - claimed[index]! : 0n }));
+        for (const reward of open) if (reward.price === undefined) reward.price = await this.usdOfAddress(chainId, reward.token);
+        const { take, usd } = claimSelection(open, bot.minUsd);
+        if (!take.length) {
+          notes.push(`${chainLabel(chainId)}: ${dollarText(usd)} offen, holt ab ${dollarText(bot.minUsd)}`);
+          continue;
+        }
+        // the proofs belong to Merkl's tree of now: when Merkl just updated its root, the claim waits a little
+        if (root && onChainRoot.toLowerCase() !== root.toLowerCase()) {
+          notes.push(`${chainLabel(chainId)}: Merkl aktualisiert gerade, gleich noch einmal`);
+          busy = true;
+          continue;
+        }
+        const data = merklClaimData(engine.address, take);
+        try {
+          await provider.call({ from: engine.address, to: distributor, data });
       } catch (error) {
         throw new BotError(`Merkl nimmt das Abholen nicht an: ${shortError(error)}`);
       }
@@ -1524,7 +1584,16 @@ export class BotRunner {
       if (state.toSwap?.length && ctx.mode !== 'test') await this.swapRewards(bot, state, ctx.progress ?? (() => undefined), Date.now());
       // a confirmed proposal was for this chain only: the others get their own at the next pass
       if (ctx.confirmed) return;
+      } catch (error) {
+        // a chain that fails (Merkl or its node) leaves the others to their turn
+        if (this.planRuns !== runs || error instanceof BotSkip || ctx.confirmed) throw error;
+        failures.push(error);
+        notes.push(`${chainLabel(chainId)}: ${errorText(error)}`);
+        this.log(bot, 'warnung', `${chainLabel(chainId)}: ${errorText(error)}`);
+        busy = true;
+      }
     }
+    if (failures.length && failures.length === bot.chains.length) throw failures[0];
     if (notes.length) state.note = notes.join(' · ');
     // a chain that waits (rebalance, Merkl's update) is asked again soon, else at the next turn
     state.nextAt = busy ? now + 5 * 60_000 : early ? state.nextAt : nextSchedule(state.nextAt ?? now, bot.everyHours, now);
@@ -1708,6 +1777,7 @@ export class BotRunner {
     if (bot.kind === 'portfolio' && state.portfolio) {
       // the kill switch measures from the new budget (and what the coins are worth on top of it)
       state.portfolio.peakUsd = usd + Math.max(0, (state.portfolio.investedUsd ?? 0) - portfolioCapital(bot, state).inCoins);
+      state.portfolio.withdrawnUsd = undefined;
       state.retryAt = undefined;
     }
     note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(usd)} (Kapital vorher ${dollarText(before)}).`, chainId: bot.chainId });
@@ -2090,8 +2160,9 @@ export class BotRunner {
     const requester = this.hooks.requester;
     if (!requester) throw new BotError('Diese Version der App kann keine Kursdaten laden. Bitte die App aktualisieren.');
     const response = await requester(request, CANDLE_TIMEOUT_MS);
-    if (response.status === 429) throw new BotError(`${source}: gerade zu viele Anfragen.`);
-    if (response.status < 200 || response.status >= 300) throw new BotError(`${source} antwortet mit ${response.status || 'keiner Verbindung'}.`);
+    if (response.status === 429) throw new BotNoAnswer(`${source}: gerade zu viele Anfragen.`);
+    if (!response.status || response.status >= 500) throw new BotNoAnswer(`${source} antwortet mit ${response.status || 'keiner Verbindung'}.`);
+    if (response.status < 200 || response.status >= 300) throw new BotError(`${source} antwortet mit ${response.status}.`);
     try {
       return JSON.parse(response.body) as unknown;
     } catch {
@@ -2118,16 +2189,26 @@ export class BotRunner {
       book.review = undefined;
       state.nextAt = undefined;
     }
+    // the review is worked out again once a month (the card shows the rule over the newest days)
+    if (book.review && now - book.review.to > PORTFOLIO_REVIEW_MS) {
+      book.review = undefined;
+      state.nextAt = undefined;
+    }
     if (!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) await this.portfolioDay(bot, state, book, now);
     const signals = book.signals ?? [];
-    if (!signals.length) throw new BotSkip('Noch keine Kursdaten der Coins: der Bot versucht es in 5 Minuten wieder.');
+    if (!signals.length) {
+      if (book.noData?.length === bot.coins.length) throw new BotSkip(`Hyperliquid liefert für ${book.noData.join(', ')} keine Tageskerzen: der Bot kann ${book.noData.length === 1 ? 'ihn' : 'sie'} nicht handeln.`);
+      throw new BotSkip('Noch keine Kursdaten der Coins: der Bot versucht es in 5 Minuten wieder.');
+    }
     const closeOf = new Map(signals.map((signal) => [signal.coin, signal.close]));
-    // what each holding is worth now
+    // what each holding is worth now (on paper too: the price of now where it holds the coin, else the day's close)
     const values = new Map<string, number>();
     for (const [coin, holding] of Object.entries(book.holdings)) {
-      const price = (!book.paper ? await this.usdOfAddress(holding.chainId, holding.token) : undefined) ?? closeOf.get(coin) ?? holding.price;
+      const price = (await this.coinPriceNow(holding.chainId, holding.token)) ?? closeOf.get(coin) ?? holding.price;
       if (price !== undefined) holding.price = price;
-      values.set(coin, toNumber(BigInt(holding.amount), holding.decimals) * (holding.price ?? 0));
+      if (!book.paper) await this.checkHolding(bot, state, book, coin, holding, now);
+      const kept = book.holdings[coin];
+      if (kept) values.set(coin, toNumber(BigInt(kept.amount), kept.decimals) * (kept.price ?? 0));
     }
     if (book.paper) this.paperInterest(bot, state, book, now);
     else if (book.cash) await this.readCash(bot, state, book, now);
@@ -2152,45 +2233,58 @@ export class BotRunner {
     book.todo = moves.length;
     const blocked: Record<string, string> = {};
     let acted = false;
+    // the first failure of a coin that could not even be tried (the others go on; it counts when nothing else could)
+    let failure: unknown;
+    const buys = moves.filter((move) => move.action === 'buy');
     for (const move of moves) {
       const signal = signals.find((entry) => entry.coin === move.coin);
       if (book.paper) {
-        this.paperMove(bot, state, book, move, signal?.close ?? book.holdings[move.coin]?.price, now);
+        this.paperMove(bot, state, book, move, (await this.paperPrice(bot, book, move.coin)) ?? signal?.close ?? book.holdings[move.coin]?.price, now);
         continue;
       }
-      if (move.action === 'sell') {
-        await this.portfolioSell(bot, state, book, move, book.holdings[move.coin]?.price, now, ctx);
-        acted = true;
-        break;
-      }
-      const free = portfolioCapital(bot, state).free;
-      if (free < PORTFOLIO_MIN_TRADE_USD) {
-        blocked[move.coin] = `Das Budget ist im Einsatz (frei ${dollarText(free)}).`;
-        continue;
-      }
-      // the free money lies in the vault: first out with what the buy needs
-      const parked = book.cash && !book.cash.paper ? (book.cash.inUsd ?? 0) : 0;
-      const outside = free - parked;
-      if (parked > 0 && outside < Math.min(move.usd, free) - 1) {
-        await this.unparkCash(bot, state, book, Math.min(move.usd, free) - Math.max(0, outside), `für den Kauf von ${move.coin}`, now, ctx);
-        acted = true;
-        break;
-      }
-      let result: true | string;
+      const runs = this.planRuns;
       try {
-        result = await this.portfolioBuy(bot, state, book, move, Math.min(move.usd, free), signal?.close, now, ctx);
+          if (move.action === 'sell') {
+            await this.portfolioSell(bot, state, book, move, book.holdings[move.coin]?.price, now, ctx);
+            acted = true;
+            break;
+          }
+          const free = portfolioCapital(bot, state).free;
+          if (free < PORTFOLIO_MIN_TRADE_USD) {
+            blocked[move.coin] = `Das Budget ist im Einsatz (frei ${dollarText(free)}).`;
+            continue;
+          }
+          // the free money lies in the vault: out with what all the buys of now need, in one go (one transaction and
+          // its gas, not one per coin)
+          const parked = book.cash && !book.cash.paper ? (book.cash.inUsd ?? 0) : 0;
+          const outside = free - parked;
+          if (parked > 0 && outside < Math.min(move.usd, free) - 1) {
+            const wanted = buys.filter((buy) => !blocked[buy.coin]);
+            const need = Math.min(wanted.reduce((sum, buy) => sum + buy.usd, 0), free) - Math.max(0, outside);
+            await this.unparkCash(bot, state, book, need, `für den Kauf von ${wanted.map((buy) => buy.coin).join(', ')}`, now, ctx);
+            acted = true;
+            break;
+          }
+          const result = await this.portfolioBuy(bot, state, book, move, Math.min(move.usd, free), signal?.close, now, ctx);
+          if (result === true) {
+            acted = true;
+            break;
+          }
+          blocked[move.coin] = result;
       } catch (error) {
-        // a coin that cannot be bought now (gas too dear for the amount, too little in the wallet) leaves the others
-        if (!(error instanceof BotSkip)) throw error;
-        result = error.message;
+        // something sent and then failed: the pass ends with it (the wallet changed)
+        if (this.planRuns !== runs) throw error;
+        // a coin that cannot be bought or sold now (gas too dear for the amount, no way to swap, a chain that does
+        // not answer) leaves the others
+        blocked[move.coin] = error instanceof BotSkip ? error.message : errorText(error);
+        if (!(error instanceof BotSkip)) {
+          failure ??= error;
+          this.log(bot, 'warnung', `${move.coin} ${move.action === 'sell' ? 'verkaufen' : 'kaufen'}: ${errorText(error)}`);
+        }
       }
-      if (result === true) {
-        acted = true;
-        break;
-      }
-      blocked[move.coin] = result;
     }
     book.blocked = Object.keys(blocked).length ? blocked : undefined;
+    if (failure && !acted) throw failure;
     // the card shows the book as it is after the changes (paper ones at once, a real one until the next look)
     if (moves.length && (book.paper || acted)) {
       const inCoins = Object.values(book.holdings).reduce((sum, holding) => sum + toNumber(BigInt(holding.amount), holding.decimals) * (holding.price ?? 0), 0);
@@ -2707,6 +2801,7 @@ export class BotRunner {
     book.halted = undefined;
     book.peakUsd = bot.budgetUsd;
     book.curve = undefined;
+    book.withdrawnUsd = undefined;
     state.capitalUsd = bot.budgetUsd;
     state.budgetSetUsd = bot.budgetUsd;
   }
@@ -2741,7 +2836,10 @@ export class BotRunner {
       const capital = portfolioCapital(old, state).capital;
       state.capitalUsd = bot.budgetUsd;
       state.budgetSetUsd = bot.budgetUsd;
-      if (book) book.peakUsd = undefined;
+      if (book) {
+        book.peakUsd = undefined;
+        book.withdrawnUsd = undefined;
+      }
       note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(bot.budgetUsd)} (Kapital vorher ${dollarText(capital)}).`, chainId: bot.chainId });
     }
     // another source: its free money is kept (and parked) from there now; what it brought elsewhere stays its
@@ -2771,6 +2869,7 @@ export class BotRunner {
     const full = !book.review;
     const closes = new Map<string, DailyRow[]>();
     const failed: string[] = [];
+    const noData: string[] = [];
     // Bitcoin always: its 200-day average tells the market (the card, the review's market tool)
     const load = bot.coins.includes('BTC') ? bot.coins : [...bot.coins, 'BTC'];
     for (const coin of load) {
@@ -2783,16 +2882,25 @@ export class BotRunner {
       }
       const count = full || last === undefined ? REVIEW_DAYS : Math.min(REVIEW_DAYS, Math.ceil((now - last) / DAY_MS) + 3);
       try {
-        const body = await this.apiJson(hyperliquidCandleRequest(coin, '1d', count, now), 'Hyperliquid');
+        let body: unknown;
+        try {
+          body = await this.apiJson(hyperliquidCandleRequest(coin, '1d', count, now), 'Hyperliquid');
+        } catch (error) {
+          if (!(error instanceof BotError && /zu viele Anfragen/.test(error.message))) throw error;
+          await sleep(this.hooks.candlePauseMs ?? CANDLE_LIMIT_WAIT_MS);
+          body = await this.apiJson(hyperliquidCandleRequest(coin, '1d', count, now), 'Hyperliquid');
+        }
         const merged = new Map(have.map((row) => [row[0], row]));
         for (const candle of parseHyperliquidCandles(body, '1d', now)) merged.set(candle.t, [candle.t, candle.c, candle.h, candle.l]);
         closes.set(coin, [...merged.values()].sort((a, b) => a[0] - b[0]));
+        // Hyperliquid answered without a single day: it has no market of this coin
+        if (!merged.size && bot.coins.includes(coin)) noData.push(coin);
       } catch (error) {
         if (bot.coins.includes(coin)) failed.push(coin);
         if (have.length) closes.set(coin, have);
         this.log(bot, 'info', `Tageskerzen von ${coin} gerade nicht abrufbar (${errorText(error)}).`);
       }
-      if (this.hooks.requester) await sleep(CANDLE_PAUSE_MS);
+      if (this.hooks.requester) await sleep(this.hooks.candlePauseMs ?? (count > 200 ? CANDLE_LARGE_PAUSE_MS : CANDLE_PAUSE_MS));
     }
     this.hooks.storage.set(
       candlesKey(bot.id),
@@ -2809,7 +2917,9 @@ export class BotRunner {
       const review = perps
         ? reviewPortfolio(closes, bot.coins, bot.risk, PERPS_COST_PER_SIDE, undefined, 120, [], { perps })
         : reviewPortfolio(closes, bot.coins, bot.risk, PORTFOLIO_COST_PER_SIDE, undefined, 120, Object.keys(PORTFOLIO_TOOLS) as PortfolioTool[], { cashApy: round2(cashApy) });
-      if (review && perps) {
+      // a review without some of the coins would say something else than the rule does: it waits for all of them
+      if (review && failed.length) this.log(bot, 'info', `Rückblick folgt, sobald die Tageskerzen von ${failed.join(', ')} da sind.`);
+      else if (review && perps) {
         // the same coins on spot, for the comparison on the card
         const spot = reviewPortfolio(closes, bot.coins, bot.risk, PORTFOLIO_COST_PER_SIDE, review.from - DAY_MS, 0);
         if (spot && review.perps) review.perps.spot = { total: spot.total, maxDrawdown: spot.maxDrawdown };
@@ -2858,7 +2968,18 @@ export class BotRunner {
     // the newest closed day must be yesterday's; else (the source lags, a coin did not answer) it asks again soon
     const fresh = signals.length === bot.coins.length && signals.every((signal) => signal.t >= dayStart - DAY_MS);
     const young = bot.coins.filter((coin) => (closes.get(coin)?.length ?? 0) > 0 && !signals.some((signal) => signal.coin === coin));
-    state.nextAt = fresh || (!failed.length && young.length + signals.length === bot.coins.length) ? dayStart + DAY_MS + CANDLE_SETTLE_MS : now + CANDLE_FAIL_MS;
+    // coins Hyperliquid has no market of, and coins too young for the averages: the card says so, the bot does not ask
+    // for them again and again (a coin without a market is asked for again at the next daily close)
+    const before = book.noData?.join() ?? '';
+    book.noData = noData.length ? noData : undefined;
+    book.young = young.length ? Object.fromEntries(young.map((coin) => [coin, closes.get(coin)!.length])) : undefined;
+    if (noData.length && noData.join() !== before) {
+      const text = `Hyperliquid liefert für ${noData.join(', ')} keine Tageskerzen: der Bot kann ${noData.length === 1 ? 'diesen Coin' : 'diese Coins'} nicht handeln und lässt ${noData.length === 1 ? 'ihn' : 'sie'} aus.`;
+      note(state, { at: now, test: book.paper, paper: book.paper, ok: false, text, chainId: bot.chainId });
+      this.log(bot, 'warnung', text);
+    }
+    const settled = !failed.length && young.length + signals.length + noData.length === bot.coins.length;
+    state.nextAt = fresh || settled ? dayStart + DAY_MS + CANDLE_SETTLE_MS : now + CANDLE_FAIL_MS;
   }
 
   /** The stored daily candles: [time, close] (before 1.29.0) or [time, close, high, low]. */
@@ -2920,6 +3041,85 @@ export class BotRunner {
     this.log(bot, 'info', text);
   }
 
+  /** A coin's dollar price of now on a chain where the bot holds or buys it (undefined: the chain is not set up, no price). */
+  private async coinPriceNow(chainId: string, token: string): Promise<number | undefined> {
+    if (!knownChainIds(this.hooks.settings).includes(chainId)) return undefined;
+    const address = isWrappedGas({ chainId, token, symbol: '' })
+      ? (this.hooks.contracts.wrappedGas ?? (await this.hooks.wallet.oracle(chainId).catch(() => undefined))?.gasWethAddress)
+      : token;
+    if (!address) return undefined;
+    const price = await this.usdOfAddress(chainId, address);
+    return price !== undefined && Number.isFinite(price) && price > 0 ? price : undefined;
+  }
+
+  /** On paper: the price of now where the bot holds the coin, else on the first of its chains that has it. */
+  private paperPrice(bot: PortfolioBot, book: PortfolioBook, coin: string): Promise<number | undefined> {
+    const held = book.holdings[coin];
+    const venue = held ?? portfolioCoin(coin)?.venues.find((entry) => bot.chains.includes(entry.chainId));
+    return venue ? this.coinPriceNow(venue.chainId, venue.token) : Promise.resolve(undefined);
+  }
+
+  /**
+   * Real money: the wallet still holds what the book says (other bots' coins of the same token aside). A shortfall
+   * seen again a minute later (not during a rebalance on the chain) lowers the book: the coins were sold or sent away
+   * by hand and are no longer the bot's.
+   */
+  private async checkHolding(bot: PortfolioBot, state: BotState, book: PortfolioBook, coin: string, holding: PortfolioHolding, now: number): Promise<void> {
+    if (this.engine().chainBusy(holding.chainId)) return;
+    let have: bigint;
+    try {
+      const meta = await this.meta(holding.chainId, holding.token);
+      const balance = await this.balance(holding.chainId, meta.token);
+      const others = this.traderReserved(holding.chainId, meta, bot.id);
+      have = balance > others ? balance - others : 0n;
+    } catch {
+      return;
+    }
+    const held = BigInt(holding.amount);
+    // dust of rounding and a value under half a dollar do not count
+    const missing = held > have ? held - have : 0n;
+    const dust = held / 200n;
+    if (missing <= dust || (holding.price !== undefined && toNumber(missing, holding.decimals) * holding.price < 0.5)) {
+      holding.shortSince = undefined;
+      return;
+    }
+    if (holding.shortSince === undefined) {
+      holding.shortSince = now;
+      return;
+    }
+    if (now - holding.shortSince < PORTFOLIO_SHORT_MS) return;
+    holding.shortSince = undefined;
+    const where = `${holding.symbol} (${coin}) auf ${chainLabel(holding.chainId)}`;
+    const text = have === 0n ? `${where} ist nicht mehr im Wallet` : `Von ${where} liegen nur noch ${formatAmount(have, holding.decimals)} im Wallet (der Bot zählte ${formatAmount(held, holding.decimals)})`;
+    this.coinsGone(bot, state, book, coin, missing, holding.price, now, text);
+  }
+
+  /**
+   * Coins of the bot left the wallet by hand: they are no longer its. Its result counts them as if sold at the price
+   * of now; its capital is lower by their cost and its peak by their value (a withdrawal, not a loss: the kill switch
+   * must not fire for it, and its free money in stablecoins stays as it is).
+   */
+  private coinsGone(bot: PortfolioBot, state: BotState, book: PortfolioBook, coin: string, amount: bigint, price: number | undefined, now: number, what: string): void {
+    const holding = book.holdings[coin];
+    if (!holding) return;
+    const held = BigInt(holding.amount);
+    const part = held > 0n && amount < held ? Number(amount) / Number(held) : 1;
+    const cost = holding.usd * part;
+    const value = price !== undefined ? toNumber(amount < held ? amount : held, holding.decimals) * price : cost;
+    const { capital } = portfolioCapital(bot, state);
+    state.capitalUsd = Math.max(0, capital - cost);
+    state.budgetSetUsd = bot.budgetUsd;
+    state.profitUsd = (state.profitUsd ?? 0) + (value - cost);
+    book.withdrawnUsd = round2((book.withdrawnUsd ?? 0) + value);
+    if (book.peakUsd !== undefined) book.peakUsd = Math.max(0, book.peakUsd - value);
+    if (part >= 1) delete book.holdings[coin];
+    else this.takeOut(book, coin, amount, cost);
+    const text = `${what}: der Bot zählt ${part >= 1 ? 'es' : 'den Rest'} nicht mehr (Wert ${dollarText(value)}, gekauft für ${dollarText(cost)}). Sein Kapital sinkt um diesen Teil, sein Ergebnis zählt ihn mit.`;
+    note(state, { at: now, test: false, ok: false, text, chainId: holding.chainId });
+    this.log(bot, 'warnung', text);
+    this.tell(bot, text);
+  }
+
   /** Lowers a holding by what was sold (and its cost); an emptied holding goes. */
   private takeOut(book: PortfolioBook, coin: string, amount: bigint, cost: number): void {
     const holding = book.holdings[coin];
@@ -2949,13 +3149,8 @@ export class BotRunner {
     const free = await this.spendable(chainId, meta, bot.id);
     const amount = want < free ? want : free;
     if (amount === 0n || (price !== undefined && toNumber(amount, meta.decimals) * price < 0.5)) {
-      // the coins left the wallet (sent away, sold by hand): the bot stops counting them at the price of now
-      const value = price !== undefined ? toNumber(held, meta.decimals) * price : 0;
-      this.addPortfolioProfit(bot, state, value - holding.usd);
-      delete book.holdings[move.coin];
-      const text = `${meta.symbol} (${move.coin}) ist nicht mehr im Wallet auf ${chainLabel(chainId)}: der Bot zählt es nicht mehr.`;
-      note(state, { at: now, test: false, ok: false, text, chainId });
-      this.tell(bot, text);
+      // the coins left the wallet (sent away, sold by hand): no longer the bot's
+      this.coinsGone(bot, state, book, move.coin, held, price, now, `${meta.symbol} (${move.coin}) ist nicht mehr im Wallet auf ${chainLabel(chainId)}`);
       return;
     }
     const stable = await this.mainStable(chainId);
@@ -3043,6 +3238,7 @@ export class BotRunner {
     const venues = (portfolioCoin(coin)?.venues ?? []).filter((venue) => bot.chains.includes(venue.chainId) && known.includes(venue.chainId) && (!held || held.chainId === venue.chainId));
     if (!venues.length) return { problem: held ? `${coin} liegt auf ${chainLabel(held.chainId)}, die der Bot nicht mehr nutzen soll.` : `${coin} gibt es auf keiner der gewählten Chains.` };
     const options: { chainId: string; meta: TokenMeta; stable?: TokenMeta & { balance: bigint }; usd: number; gas: boolean }[] = [];
+    const problems: string[] = [];
     for (const venue of venues) {
       try {
         const token = isWrappedGas(venue) ? (this.hooks.contracts.wrappedGas ?? (await this.hooks.wallet.oracle(venue.chainId))?.gasWethAddress) : venue.token;
@@ -3052,9 +3248,12 @@ export class BotRunner {
         const stable = pool.sort((a, b) => toNumber(b.balance, b.decimals) - toNumber(a.balance, a.decimals))[0];
         options.push({ chainId: venue.chainId, meta, stable, usd: stable ? toNumber(stable.balance, stable.decimals) : 0, gas });
       } catch (error) {
+        problems.push(`${chainLabel(venue.chainId)}: ${errorText(error)}`);
         this.log(bot, 'info', `${coin} auf ${chainLabel(venue.chainId)} gerade nicht prüfbar (${errorText(error)}).`);
       }
     }
+    // no chain of the coin could be looked at: say why (not "no gas", which nobody checked)
+    if (!options.length && problems.length) return { problem: `${coin} gerade nicht prüfbar (${problems.join('; ')}).` };
     const usable = options.filter((option) => option.gas && option.stable && option.usd >= PORTFOLIO_MIN_TRADE_USD);
     // enough for the whole buy first, then the most
     const best = usable.find((option) => option.usd >= usd) ?? usable.sort((a, b) => b.usd - a.usd)[0];
@@ -3483,6 +3682,7 @@ export class BotRunner {
       }
     }
     let done: Awaited<ReturnType<BotPlan['run']>>;
+    this.planRuns++;
     try {
       done = await plan.run(ctx.progress ?? (() => undefined));
     } catch (error) {
@@ -3978,6 +4178,52 @@ export class BotRunner {
       this.hooks.saveSettings();
       this.tell(bot, `Nach ${MAX_FAILURES} Fehlern in Folge ausgeschaltet: ${text}`);
     }
+  }
+
+  /**
+   * True if the look failed because the network gave no answer: the error says so, or the bot's chain does not answer
+   * either (a missing price or reply of a phone without network). Refusals and reverts are real failures.
+   */
+  private async noConnection(bot: BotSettings, error: unknown): Promise<boolean> {
+    if (error instanceof BotSettingsError || error instanceof CoreRefusal) return false;
+    if (error instanceof BotNoAnswer || isNoAnswer(error)) return true;
+    const known = knownChainIds(this.hooks.settings);
+    const chainId = known.includes(bot.chainId) ? bot.chainId : known[0];
+    if (!chainId) return false;
+    try {
+      const answer = this.hooks.wallet.provider(chainId).send('eth_blockNumber', []);
+      answer.catch(() => undefined);
+      await Promise.race([answer, sleep(15_000).then(() => Promise.reject(new Error('timeout')))]);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  /** A look without an answer of the network: no failure, the bot tries again in a few minutes. */
+  private offline(bot: BotSettings, state: BotState, error: unknown, now: number): void {
+    const text = errorText(error);
+    state.offlineSince ??= now;
+    state.offlineTries = (state.offlineTries ?? 0) + 1;
+    state.lastError = text;
+    state.retryAt = now + OFFLINE_RETRY_MS[Math.min(state.offlineTries, OFFLINE_RETRY_MS.length) - 1]!;
+    state.note = `Keine Verbindung (seit ${whenText(state.offlineSince, now)}): ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`;
+    if (state.offlineTries === 1) this.log(bot, 'info', `keine Antwort aus dem Netz: ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`);
+    if (now - state.offlineSince >= OFFLINE_TELL_MS && !state.offlineTold) {
+      state.offlineTold = true;
+      this.tell(bot, `Seit ${whenText(state.offlineSince, now)} keine Verbindung: Der Bot kann gerade nichts prüfen und versucht es alle paar Minuten wieder. Letzte Meldung: ${text}`);
+    }
+  }
+
+  /** The network answers again after looks without an answer. */
+  private online(bot: BotSettings, state: BotState): void {
+    if (state.offlineSince === undefined) return;
+    if (state.offlineTold) this.tell(bot, 'Verbindung wieder da: Der Bot prüft wieder wie gewohnt.');
+    else this.log(bot, 'info', 'Verbindung wieder da.');
+    state.offlineSince = undefined;
+    state.offlineTries = undefined;
+    state.offlineTold = undefined;
+    if (state.failures === 0) state.lastError = undefined;
   }
 
   /** A proposal was dropped or not answered: the bot waits for its next turn. */

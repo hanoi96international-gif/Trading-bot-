@@ -26,7 +26,9 @@ import {
   percentOfBins,
   parseDlmmBinArray,
   parseDlmmPair,
+  POSITION_HEAD_BYTES,
   parseDlmmPosition,
+  positionHead,
   parseDlmmPreset,
   positionHoldings,
   presetBaseFee,
@@ -74,7 +76,7 @@ import {
   mintUiMultiplier,
   parseTokenAccount,
 } from '../solana/programs.ts';
-import { type RawAccount, type SolanaRpc, SolanaSendError, sendAndConfirm } from '../solana/rpc.ts';
+import { type RawAccount, type SolanaRpc, SolanaRpcError, SolanaSendError, sendAndConfirm } from '../solana/rpc.ts';
 import {
   type Instruction,
   MAX_TRANSACTION_BYTES,
@@ -116,6 +118,23 @@ export const SOLANA_POSITIONS_KEY = 'solanaPositions';
 /** Position NFTs (mints) removed from the app by hand: the search for the wallet's positions leaves them out. */
 export const SOLANA_REMOVED_KEY = 'solanaRemoved';
 const MAX_REMOVED = 300;
+/** Where the search for Meteora positions stands: the wallet, its newest transaction seen, those still to read. */
+export const METEORA_SEARCH_KEY = 'solanaMeteoraSearch';
+/** Transactions of the wallet one search reads (the node gives one per request); the next search goes on. */
+export const METEORA_SEARCH_PER_RUN = 150;
+/** At most this many of the wallet's transactions wait to be read (the oldest beyond fall out). */
+const METEORA_SEARCH_MAX_PENDING = 3000;
+const METEORA_SEARCH_GAP_MS = 100;
+/** Errors after which the search stops for now and goes on next time (a limit of the node, no answer). */
+const SEARCH_LATER = /HTTP (?:0|429|5\d\d)|rate limit|too many|personal token|request blocked|access forbidden|timeout|zeit|abgebrochen|erreichbar|unlesbar|ohne Ergebnis|fetch|network|netz/i;
+
+interface MeteoraSearchState {
+  address: string;
+  newest?: string;
+  pending: string[];
+  /** Positions found that are not in the app yet: looked at again each time (until they are in, closed or gone). */
+  found?: string[];
+}
 export const DEX_NAMES: Record<SolanaDex, string> = { orca: 'Orca', raydium: 'Raydium', meteora: 'Meteora' };
 
 /** Orca and Raydium (concentrated liquidity with an NFT) and Meteora DLMM (bins, the position is an account). */
@@ -165,6 +184,8 @@ export const DEFAULT_RANGE_PERCENT = 5;
 export const DEFAULT_COMPOUND_HOURS = 24;
 /** Earnings below this are not worth a compound (swap costs, rounding). */
 const MIN_COMPOUND_USD = 1;
+/** A reward in another token than the pair's is swapped into the pair only from this value on (else it stays). */
+export const REWARD_SWAP_MIN_USD = 1;
 /** SOL the wallet keeps for fees and new accounts when SOL is one of the pool's tokens. */
 const SOL_RESERVE = 30_000_000n;
 /** SOL the wallet needs for one of the bot's transactions (fee and a new position; missing tick arrays come on top). */
@@ -237,15 +258,20 @@ export interface SolanaOutgoing {
   changeB: string;
   /** The position before (see `positionMark`): after a restart, a changed position shows that it landed. */
   mark?: string;
-  /** A swap: the side it sold, how much, and the wallet's balance of it before. */
-  sold?: { side: 'A' | 'B'; amount: string; balance: string };
+  /** A swap: the side it sold (or the reward token, `mint`), how much, and the wallet's balance of it before. */
+  sold?: { side: 'A' | 'B'; amount: string; balance: string; mint?: string };
+  /** Other tokens the transaction brings into the wallet (rewards not in the pair; raw, as text). */
+  gained?: Record<string, string>;
   at: number;
 }
 
 export interface SolanaJob {
   kind: 'rebalance' | 'compound' | 'create' | 'increase';
-  /** withdraw: take out (rebalance) or collect (compound); swap: into the ratio of the range; deposit: put in. */
-  step: 'withdraw' | 'swap' | 'deposit';
+  /**
+   * withdraw: take out (rebalance) or collect (compound); reward: rewards in other tokens than the pair's into one of
+   * them; swap: into the ratio of the range; deposit: put in.
+   */
+  step: 'withdraw' | 'reward' | 'swap' | 'deposit';
   startedAt: number;
   /** Raw amounts of token A and B the job may put into the position (bigint as text). */
   budgetA: string;
@@ -270,6 +296,8 @@ export interface SolanaJob {
   usedB?: string;
   /** Signature of the last deposit. */
   lastSignature?: string;
+  /** Rewards in other tokens than the pair's the withdraw brought, still to be swapped (raw, as text). */
+  rewards?: Record<string, string>;
 }
 
 export interface SolanaSlot {
@@ -330,7 +358,10 @@ export interface SolanaPositionView {
   valueUsd?: number;
   /** Open fees and rewards in dollars (rewards without a known price are left out; undefined: fees not priced). */
   earnedUsd?: number;
-  /** What a compound would put back in: the fees and rewards paid in the pool's own tokens, in dollars. */
+  /**
+   * What a compound would put back in, in dollars: the fees, the rewards in the pool's own tokens and the other rewards
+   * worth swapping (from `REWARD_SWAP_MIN_USD` on).
+   */
   compoundUsd?: number;
   /** Fee of the pool in millionths. */
   feeRate?: number;
@@ -581,6 +612,7 @@ export class SolanaPositions {
     this.errors.clear();
     this.hooks.storage.remove(SOLANA_POSITIONS_KEY);
     this.hooks.storage.remove(SOLANA_REMOVED_KEY);
+    this.hooks.storage.remove(METEORA_SEARCH_KEY);
     this.bump();
   }
 
@@ -801,6 +833,11 @@ export class SolanaPositions {
     const feeUsd = usd(tokenA, feeA) !== undefined && usd(tokenB, feeB) !== undefined ? usd(tokenA, feeA)! + usd(tokenB, feeB)! : undefined;
     const rewardUsd = (own: boolean) =>
       rewards.filter((reward) => (reward.mint === pool.mintA || reward.mint === pool.mintB) === own).reduce((sum, reward) => sum + (reward.usd ?? 0), 0);
+    // a compound swaps other rewards into the pair when they are worth it (see `rewardStep`)
+    const swappedRewardUsd = () =>
+      rewards
+        .filter((reward) => reward.mint !== pool.mintA && reward.mint !== pool.mintB && (reward.usd ?? 0) >= REWARD_SWAP_MIN_USD)
+        .reduce((sum, reward) => sum + (reward.usd ?? 0), 0);
     const view: SolanaPositionView = {
       slot,
       pool,
@@ -818,7 +855,7 @@ export class SolanaPositions {
       inRange: position ? position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper : false,
       valueUsd: valueA === undefined || valueB === undefined ? undefined : valueA + valueB,
       earnedUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + rewardUsd(false),
-      compoundUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true),
+      compoundUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + swappedRewardUsd(),
       feeRate,
       notOwned,
       keys,
@@ -919,6 +956,11 @@ export class SolanaPositions {
     const feeUsd = usd(tokenA, feeA) !== undefined && usd(tokenB, feeB) !== undefined ? usd(tokenA, feeA)! + usd(tokenB, feeB)! : undefined;
     const rewardUsd = (own: boolean) =>
       rewards.filter((reward) => (reward.mint === pool.mintA || reward.mint === pool.mintB) === own).reduce((sum, reward) => sum + (reward.usd ?? 0), 0);
+    // a compound swaps other rewards into the pair when they are worth it (see `rewardStep`)
+    const swappedRewardUsd = () =>
+      rewards
+        .filter((reward) => reward.mint !== pool.mintA && reward.mint !== pool.mintB && (reward.usd ?? 0) >= REWARD_SWAP_MIN_USD)
+        .reduce((sum, reward) => sum + (reward.usd ?? 0), 0);
     const view: SolanaPositionView = {
       slot,
       pool,
@@ -936,7 +978,7 @@ export class SolanaPositions {
       inRange: dlmm ? dlmm.lowerBinId <= pair.activeId && pair.activeId <= dlmm.upperBinId : false,
       valueUsd: valueA === undefined || valueB === undefined ? undefined : valueA + valueB,
       earnedUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + rewardUsd(false),
-      compoundUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true),
+      compoundUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + swappedRewardUsd(),
       feeRate: pool.feeRate,
       notOwned: dlmm ? dlmm.owner !== owner : false,
       meteora,
@@ -972,21 +1014,25 @@ export class SolanaPositions {
 
   /**
    * Positions of the wallet that are not in the app: NFTs in its token accounts whose position account exists on
-   * Orca or Raydium. Needs a node that lists the token accounts (Jupiter's list leaves NFTs out).
+   * Orca or Raydium (needs a node that lists the token accounts; Jupiter's list leaves NFTs out), and Meteora
+   * positions from the wallet's transactions (`discoverMeteora`). Fails only if neither part could be read.
    */
   async discover(): Promise<FoundSolanaPosition[]> {
-    const { wallet, rpc } = this.need();
-    let holdings: Awaited<ReturnType<SolanaRpc['tokenHoldings']>>;
-    try {
-      // the node, else Jupiter's list of the wallet's token accounts (the web app has no node that lists them)
-      holdings = await wallet.tokenAccounts();
-    } catch {
-      throw new SolanaPositionError(
-        'Weder ein Solana-Knoten noch Jupiter liefern gerade die Token-Konten der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so bzw. raydium.io unter der Position) oder such später noch einmal.',
-      );
-    }
     // positions in the app and those removed by hand
     const known = new Set([...this.slots.map((slot) => slot.mint), ...this.removedMints]);
+    const [nfts, meteora] = await Promise.allSettled([this.discoverNfts(known), this.discoverMeteora(known)]);
+    if (nfts.status === 'rejected' && meteora.status === 'rejected') {
+      throw new SolanaPositionError(
+        'Weder ein Solana-Knoten noch Jupiter liefern gerade die Token-Konten oder Transaktionen der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so, raydium.io bzw. app.meteora.ag unter der Position) oder such später noch einmal.',
+      );
+    }
+    return [...(nfts.status === 'fulfilled' ? nfts.value : []), ...(meteora.status === 'fulfilled' ? meteora.value : [])];
+  }
+
+  private async discoverNfts(known: Set<string>): Promise<FoundSolanaPosition[]> {
+    const { wallet, rpc } = this.need();
+    // the node, else Jupiter's list of the wallet's token accounts (the web app has no node that lists them)
+    const holdings = await wallet.tokenAccounts();
     const nfts = holdings.filter((holding) => holding.amount === 1n && holding.decimals === 0 && !known.has(holding.mint));
     if (!nfts.length) return [];
     const addresses = nfts.flatMap((nft) => [orcaPositionAddress(nft.mint), raydiumPositionAddress(nft.mint)]);
@@ -1001,6 +1047,72 @@ export class SolanaPositions {
         found.push({ dex: 'raydium', mint: nft.mint, pool: parseRaydiumPosition(addresses[2 * i + 1]!, raydium.data).pool, nftAccount: nft.account });
       }
     });
+    return found;
+  }
+
+  /**
+   * Meteora positions of the wallet. They are plain accounts (no NFT), and the public node does not list a program's
+   * accounts: the search reads the wallet's transactions one by one (the node gives one per request), takes the
+   * accounts of those that called Meteora and keeps the ones whose head says "position of this wallet". Where it
+   * stands is saved: the next search reads only what is new, and goes on with what is left (`METEORA_SEARCH_PER_RUN`
+   * at a time).
+   */
+  private async discoverMeteora(known: Set<string>): Promise<FoundSolanaPosition[]> {
+    const { wallet, rpc } = this.need();
+    const owner = wallet.address;
+    let state: MeteoraSearchState = { address: owner, pending: [] };
+    try {
+      const saved = JSON.parse(this.hooks.storage.get(METEORA_SEARCH_KEY) ?? 'null') as MeteoraSearchState | null;
+      if (saved && saved.address === owner && Array.isArray(saved.pending)) {
+        const strings = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : []);
+        state = { address: owner, newest: typeof saved.newest === 'string' ? saved.newest : undefined, pending: strings(saved.pending), found: strings(saved.found) };
+      }
+    } catch {
+      // unreadable: from the start
+    }
+    const keep = () => this.hooks.storage.set(METEORA_SEARCH_KEY, JSON.stringify(state));
+    const fresh = await rpc.signatures(owner, { until: state.newest, limit: 1000 });
+    if (fresh.length) {
+      state.newest = fresh[0]!.signature;
+      const pending = new Set(state.pending);
+      state.pending = [...fresh.map((entry) => entry.signature).filter((signature) => !pending.has(signature)), ...state.pending].slice(0, METEORA_SEARCH_MAX_PENDING);
+      keep();
+    }
+    const skip = new Set([owner, METEORA_DLMM_PROGRAM, SYSTEM_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM, ...known]);
+    const candidates = new Set<string>((state.found ?? []).filter((address) => !known.has(address)));
+    for (let read = 0; state.pending.length && read < METEORA_SEARCH_PER_RUN; read++) {
+      let keys: string[] | undefined;
+      try {
+        keys = await rpc.transactionAccounts(state.pending[0]!);
+      } catch (error) {
+        // a limit of the node or no answer: the rest waits for the next search
+        if (!(error instanceof SolanaRpcError) && SEARCH_LATER.test(String((error as Error)?.message))) {
+          if (!read && !candidates.size) throw error;
+          break;
+        }
+        // anything else about this one transaction (a format the node will not give): it is skipped
+      }
+      state.pending.shift();
+      if (keys?.includes(METEORA_DLMM_PROGRAM)) for (const key of keys) if (!skip.has(key) && !key.startsWith('Sysvar')) candidates.add(key);
+      if (read % 20 === 19) keep();
+      if (state.pending.length) await sleep(METEORA_SEARCH_GAP_MS);
+    }
+    keep();
+    if (!candidates.size) {
+      state.found = undefined;
+      keep();
+      return [];
+    }
+    const addresses = [...candidates];
+    const heads = await rpc.accountHeads(addresses, POSITION_HEAD_BYTES);
+    const found: FoundSolanaPosition[] = [];
+    heads.forEach((account, i) => {
+      if (account?.owner !== METEORA_DLMM_PROGRAM) return;
+      const head = positionHead(account.data);
+      if (head?.owner === owner) found.push({ dex: 'meteora', mint: addresses[i]!, pool: head.pair });
+    });
+    state.found = found.length ? found.map((entry) => entry.mint).slice(0, 50) : undefined;
+    keep();
     return found;
   }
 
@@ -1487,12 +1599,24 @@ export class SolanaPositions {
     const changeOf = (mint: string) => (mint === WSOL_MINT ? changes.sol : (changes.tokens.get(mint) ?? 0n));
     const changeA = changeOf(options.pool.mintA);
     const changeB = changeOf(options.pool.mintB);
+    const gained: Record<string, string> = {};
+    for (const [mint, change] of changes.tokens) {
+      if (change > 0n && mint !== options.pool.mintA && mint !== options.pool.mintB) gained[mint] = change.toString();
+    }
     let transaction = parseTransaction(unsigned);
     if (options.signer) transaction = addSignature(transaction, options.signer);
     const signed = wallet.sign(transaction);
     const signature = transactionId(signed);
     if (options.job) {
-      options.job.out = { signature, lastValid: lastValidBlockHeight, changeA: changeA.toString(), changeB: changeB.toString(), mark: options.mark, at: this.now() };
+      options.job.out = {
+        signature,
+        lastValid: lastValidBlockHeight,
+        changeA: changeA.toString(),
+        changeB: changeB.toString(),
+        mark: options.mark,
+        ...(Object.keys(gained).length ? { gained } : {}),
+        at: this.now(),
+      };
       this.save();
     }
     progress('Sende …');
@@ -1868,6 +1992,13 @@ export class SolanaPositions {
   /** Did an expired transaction land? A new position exists, the position changed, or the sold token left. */
   private async outLanded(slot: SolanaSlot, job: SolanaJob, out: SolanaOutgoing): Promise<boolean> {
     const { rpc } = this.need();
+    if (out.sold?.mint) {
+      const mint = out.sold.mint;
+      const program = (await this.mintInfos(rpc, [mint])).get(mint)?.program ?? TOKEN_PROGRAM;
+      const [account] = await rpc.accounts([associatedTokenAddress(this.need().wallet.address, mint, program)]);
+      const now = account && isTokenProgram(account.owner) ? (parseTokenAccount(account.data)?.amount ?? 0n) : 0n;
+      return big(out.sold.balance) - now >= (big(out.sold.amount) * 99n) / 100n;
+    }
     if (out.sold) {
       const pool = await this.readPool(rpc, slot.dex, slot.pool);
       const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
@@ -1917,7 +2048,21 @@ export class SolanaPositions {
     }
     if (job.step === 'withdraw') {
       this.note(slot, job.kind === 'rebalance' ? 'Liquidität, Gebühren und Rewards abgezogen.' : 'Gebühren und Rewards abgeholt.', out.signature);
-      job.step = 'swap';
+      // rewards in other tokens go into the pair before the swap into the ratio
+      if (out.gained && (job.kind === 'rebalance' || job.kind === 'compound')) {
+        const rewards = { ...(job.rewards ?? {}) };
+        for (const [mint, amount] of Object.entries(out.gained)) rewards[mint] = (big(rewards[mint]) + big(amount)).toString();
+        job.rewards = rewards;
+      }
+      job.step = job.rewards && Object.keys(job.rewards).length ? 'reward' : 'swap';
+    } else if (job.step === 'reward') {
+      const mint = out.sold?.mint;
+      if (mint && job.rewards) delete job.rewards[mint];
+      this.note(slot, 'Reward in einen Token des Paars getauscht.', out.signature);
+      if (!job.rewards || !Object.keys(job.rewards).length) {
+        job.rewards = undefined;
+        job.step = 'swap';
+      }
     } else {
       this.note(slot, 'Getauscht ins Verhältnis der Range.', out.signature);
       job.step = 'deposit';
@@ -1933,6 +2078,10 @@ export class SolanaPositions {
         this.landed(slot, job, job.out!);
         return false;
       }
+    }
+    if (job.step === 'reward') {
+      await this.rewardStep(slot, job, progress);
+      return false;
     }
     if (slot.dex === 'meteora') return this.meteoraStep(slot, job, progress);
     if (job.step === 'withdraw') {
@@ -2226,6 +2375,86 @@ export class SolanaPositions {
       if (!(error instanceof SolanaSendError && error.expired)) dropOut(job);
       this.save();
       throw error;
+    }
+    if (!job.out) throw new SolanaPositionError('Der Tausch hat keine Transaktion gemeldet.');
+    this.landed(slot, job, job.out);
+  }
+
+  /**
+   * Swaps one reward in another token than the pair's (from the withdraw) into the token of the pair the budget has
+   * less of in dollars, over the best source like the swap tab. A reward worth less than `REWARD_SWAP_MIN_USD`,
+   * without a price or without a way stays in the wallet (with a note); the job goes on either way.
+   */
+  private async rewardStep(slot: SolanaSlot, job: SolanaJob, progress: (text: string) => void): Promise<void> {
+    const { rpc, wallet } = this.need();
+    const rewards = job.rewards ?? {};
+    const mint = Object.keys(rewards).find((entry) => big(rewards[entry]) > 0n);
+    if (!mint) {
+      job.rewards = undefined;
+      job.step = 'swap';
+      return;
+    }
+    const pool = await this.readPool(rpc, slot.dex, slot.pool);
+    const [mints, infos] = await Promise.all([
+      this.mintInfos(rpc, [mint, pool.mintA, pool.mintB]),
+      wallet.tokens.info([mint, pool.mintA, pool.mintB]).catch(() => new Map<string, SolanaTokenInfo>()),
+    ]);
+    const symbol = infos.get(mint)?.symbol ?? mint.slice(0, 4);
+    const stays = (why: string) => {
+      delete rewards[mint];
+      if (!Object.keys(rewards).length) {
+        job.rewards = undefined;
+        job.step = 'swap';
+      }
+      this.note(slot, `${symbol}-Reward: ${why}; er bleibt im Wallet.`);
+      this.save();
+    };
+    const usdOf = (token: string, raw: bigint) => {
+      const price = infos.get(token)?.usdPrice;
+      const info = mints.get(token);
+      return price === undefined || !info ? undefined : Number(formatUnits(raw, info.decimals)) * (info.uiMultiplier ?? 1) * price;
+    };
+    const worth = usdOf(mint, big(rewards[mint]));
+    if (worth === undefined) return stays('ohne Preis, nicht getauscht');
+    if (worth < REWARD_SWAP_MIN_USD) return stays(`weniger als ${REWARD_SWAP_MIN_USD} $ wert, nicht getauscht`);
+    if (!this.trader) return stays('Tauschen geht in dieser App-Version nicht');
+    const holding = (await wallet.balances()).holdings.find((entry) => entry.mint === mint);
+    // right after the withdraw a node may not show the reward yet: the job tries again
+    if (!holding || holding.amount <= 0n) throw new SolanaPositionError(`Den ${symbol}-Reward zeigt die Wallet noch nicht.`);
+    const amount = min(big(rewards[mint]), holding.amount);
+    // into the side the budget has less of (in dollars); the swap into the ratio evens out the rest
+    const valueA = usdOf(pool.mintA, big(job.budgetA));
+    const valueB = usdOf(pool.mintB, big(job.budgetB));
+    const side: 'A' | 'B' = valueA !== undefined && valueB !== undefined && valueA < valueB ? 'A' : 'B';
+    const target = side === 'A' ? pool.mintA : pool.mintB;
+    progress(`Hole Angebote für den ${symbol}-Reward …`);
+    let plan: Awaited<ReturnType<SolanaTrader['prepare']>>;
+    try {
+      plan = await this.trader.prepare(holding, target === WSOL_MINT ? NATIVE_SOL : target, amount, SLIPPAGE_BPS);
+    } catch (error) {
+      return stays(`kein Weg zum Tauschen (${error instanceof Error ? error.message : String(error)})`);
+    }
+    try {
+      await this.trader.swap(plan, progress, (sent) => {
+        const got = sent.received.toString();
+        job.out = {
+          signature: sent.signature,
+          lastValid: sent.lastValidBlockHeight,
+          changeA: side === 'A' ? got : '0',
+          changeB: side === 'B' ? got : '0',
+          sold: { side, amount: amount.toString(), balance: holding.amount.toString(), mint },
+          at: this.now(),
+        };
+        this.save();
+      });
+    } catch (error) {
+      // expired: the chain decides next round; otherwise nothing was swapped and the reward stays
+      if (error instanceof SolanaSendError && error.expired) {
+        this.save();
+        throw error;
+      }
+      dropOut(job);
+      return stays(`Tausch gescheitert (${error instanceof Error ? error.message : String(error)})`);
     }
     if (!job.out) throw new SolanaPositionError('Der Tausch hat keine Transaktion gemeldet.');
     this.landed(slot, job, job.out);

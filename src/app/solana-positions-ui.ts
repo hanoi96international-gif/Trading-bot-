@@ -20,7 +20,7 @@ import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
 const SOLSCAN = 'https://solscan.io';
 const RANGES = [1, 2, 5, 10, 20];
 const COMPOUND_HOURS = [0, 12, 24, 72];
-const STEP_TEXT: Record<string, string> = { withdraw: 'Abziehen', swap: 'Tauschen ins Verhältnis', deposit: 'Einzahlen' };
+const STEP_TEXT: Record<string, string> = { withdraw: 'Abziehen', reward: 'Rewards tauschen', swap: 'Tauschen ins Verhältnis', deposit: 'Einzahlen' };
 
 export interface SolanaPositionsUiHooks {
   positions: SolanaPositions;
@@ -64,7 +64,7 @@ export const SOLANA_DEXES: Record<SolanaDex, { url: string; features: string[]; 
   meteora: {
     url: 'https://app.meteora.ag/dlmm',
     features: ['Gebühren', 'DLMM (Bins)', 'Dynamische Gebühr', 'Neues Konto beim Rebalance'],
-    text: 'Meteora DLMM verteilt die Liquidität auf Bins mit festem Preisschritt statt auf Ticks; die Gebühr steigt, wenn der Kurs stark schwankt. Der Bot zahlt jeden Token gleichmäßig in seine Seite der Range ein („Spot“): Token X in die Bins über dem Preis, Token Y in die darunter. Eine Position umfasst höchstens 69 Bins (bei einem Bin-Schritt von 1 sind das ±0,34 %, bei 20 etwa ±7 %); breitere Ranges kürzt der Bot darauf. Beim Rebalance schließt er das Konto der Position (die Miete kommt zurück) und öffnet ein neues um den Preis. Fehlt ein Bin-Array, kostet es einmalig etwa 0,026 SOL. Positionen findet die Suche der Wallet nicht; füge sie über die Adresse der Position hinzu (auf app.meteora.ag unter der Position).',
+    text: 'Meteora DLMM verteilt die Liquidität auf Bins mit festem Preisschritt statt auf Ticks; die Gebühr steigt, wenn der Kurs stark schwankt. Der Bot zahlt jeden Token gleichmäßig in seine Seite der Range ein („Spot“): Token X in die Bins über dem Preis, Token Y in die darunter. Eine Position umfasst höchstens 69 Bins (bei einem Bin-Schritt von 1 sind das ±0,34 %, bei 20 etwa ±7 %); breitere Ranges kürzt der Bot darauf. Beim Rebalance schließt er das Konto der Position (die Miete kommt zurück) und öffnet ein neues um den Preis. Fehlt ein Bin-Array, kostet es einmalig etwa 0,026 SOL. Die Suche der Wallet findet Meteora-Positionen über die Transaktionen der Wallet (beim ersten Mal kann das etwas dauern); sonst füge sie über die Adresse der Position hinzu (auf app.meteora.ag unter der Position).',
   },
 };
 
@@ -353,7 +353,7 @@ export class SolanaPositionsView {
             this.hooks.toast(this.hooks.errorText(error), true);
           }
         }
-        this.hooks.toast(added.length ? `Gefunden und hinzugefügt (Nur beobachten): ${added.join(', ')}.` : 'Keine weitere Position von Orca oder Raydium in der Wallet.');
+        this.hooks.toast(added.length ? `Gefunden und hinzugefügt (Nur beobachten): ${added.join(', ')}.` : 'Keine weitere Position von Orca, Raydium oder Meteora in der Wallet.');
       } catch (error) {
         this.hooks.toast(this.hooks.errorText(error), true);
       } finally {
@@ -363,7 +363,7 @@ export class SolanaPositionsView {
     return h(
       'section',
       { class: 'card solana-add' },
-      h('p', { class: 'small muted' }, 'Positionen auf Orca (Whirlpools) und Raydium (CLMM). Neue legst du im Reiter Pools → ETF an („Pools auf Solana“) oder hier über die Adresse einer bestehenden.'),
+      h('p', { class: 'small muted' }, 'Positionen auf Orca (Whirlpools), Raydium (CLMM) und Meteora (DLMM). Neue legst du im Reiter Pools → ETF an („Pools auf Solana“) oder hier über die Adresse einer bestehenden.'),
       h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'secondary', onclick: () => void add() }, 'Hinzufügen')),
       h('button', { type: 'button', class: 'link search-solana-positions', onclick: () => void search() }, 'Positionen der Solana-Wallet suchen'),
     );

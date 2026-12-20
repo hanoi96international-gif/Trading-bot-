@@ -3,7 +3,7 @@
 // chart analysis (Fibonacci, support and resistance, RSI, MACD, ADX, Bollinger), the review of the rule over the past
 // with what the chart tools would have changed, and some honest words. The rule is in src/trading/portfolio.ts, the
 // analysis in src/trading/analysis.ts, the trading in bot-runner.ts.
-import { type BotState, type PortfolioBot, dollarText, perpsLeverage, portfolioCapital, priceUsdText } from '../bots.ts';
+import { type BotState, type PortfolioBot, MAX_ACTIONS_PER_DAY, dollarText, perpsLeverage, portfolioCapital, priceUsdText } from '../bots.ts';
 import { PERPS_COST_PER_SIDE, perpsStopDistance } from '../trading/portfolio-perps.ts';
 import { chainLabel } from '../chains.ts';
 import { type CoinAnalysis, analysisLines } from '../trading/analysis.ts';
@@ -14,7 +14,10 @@ import {
   PORTFOLIO_RISK_NAMES,
   portfolioBudgetCheck,
   portfolioBudgetText,
+  portfolioBuildDays,
+  portfolioBuildText,
   PORTFOLIO_TOOLS,
+  MIN_DAYS,
   SLOT_CAP,
   fundingText,
   marketText,
@@ -171,7 +174,8 @@ function capitalBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
   const capital = portfolioCapital(bot, state);
   const equity = book?.equityUsd ?? capital.capital;
   const invested = book?.investedUsd ?? capital.inCoins;
-  const result = equity - bot.budgetUsd;
+  // coins taken out of the bot by hand count as what they were worth then (a withdrawal, not a loss)
+  const result = equity + (book?.withdrawnUsd ?? 0) - bot.budgetUsd;
   const paper = bot.mode === 'test';
   return h(
     'div',
@@ -197,6 +201,9 @@ function capitalBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
         : stat('In Coins', invested > 0 ? `${dollarText(invested)} (${percentText(equity > 0 ? invested / equity : 0)})` : '–'),
       stat(paper ? 'Ergebnis Papier' : 'Ergebnis', signedDollars(result)),
     ),
+    book?.withdrawnUsd
+      ? h('p', { class: 'small muted portfolio-withdrawn' }, `Von Hand aus dem Wallet genommen: Coins für ${dollarText(book.withdrawnUsd)} (zum Kurs von da). Sie gehören nicht mehr zum Bot; das Ergebnis zählt sie mit.`)
+      : null,
     h(
       'p',
       { class: 'small muted' },
@@ -205,7 +212,7 @@ function capitalBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
           ? 'Im Testmodus hält der Bot die Positionen nur auf dem Papier, zu den Kursen von Hyperliquid, mit Gebühren, Funding und seinem Stop.'
           : 'Der Bot handelt mit dem USDC im Perps-Konto auf Hyperliquid (Marge über das ganze Konto). Positionen im Konto, die nicht von ihm sind, fasst er nicht an.'
         : paper
-        ? 'Im Testmodus kauft und verkauft der Bot nur auf dem Papier, zu den Tagesschlusskursen und mit den Kosten eines Tauschs.'
+        ? 'Im Testmodus kauft und verkauft der Bot nur auf dem Papier: zum Kurs von jetzt (ohne Kurs zum letzten Tagesschluss) und mit den Kosten eines Tauschs.'
         : bot.source
           ? `Der Bot kauft mit seinem Geld aus ${sourceText(bot)} (und was er selbst woanders hingebracht hat); was er gekauft hat, fassen andere Bots nicht an. Gibt es einen Coin dort nicht, bringt er sein Geld über Relay auf dessen Chain.`
           : `Der Bot kauft mit Stablecoins aus dem Wallet auf ${bot.chains.map(chainLabel).join(', ')}; was er gekauft hat, fassen andere Bots nicht an. Fehlt auf der Chain eines Coins ein Stablecoin, bringt er welche über Relay hin.`,
@@ -227,10 +234,18 @@ function tokenAmountText(amount: number): string {
 function budgetWarning(bot: PortfolioBot, state: BotState): HTMLElement | null {
   const book = state.portfolio;
   const equity = book?.equityUsd ?? portfolioCapital(bot, state).capital;
-  const text = portfolioBudgetText(portfolioBudgetCheck(equity, bot.coins.length), equity, bot.coins.length, dollarText);
-  if (!text) return null;
-  const level = portfolioBudgetCheck(equity, bot.coins.length).level;
-  return h('p', { class: `small alert ${level === 'never' || level === 'some' ? 'warn' : 'info'} portfolio-small` }, icon('info'), text);
+  const check = portfolioBudgetCheck(equity, bot.coins.length);
+  const text = portfolioBudgetText(check, equity, bot.coins.length, dollarText);
+  // while most of the money is still to be bought: whether the limits let it buy within a day
+  const building = !book?.paper && (book?.investedUsd ?? 0) < equity / 2;
+  const build = building ? portfolioBuildText(portfolioBuildDays(equity, bot.coins.length, bot.maxTradeUsd, bot.maxDayUsd, MAX_ACTIONS_PER_DAY), bot.maxDayUsd, MAX_ACTIONS_PER_DAY, dollarText) : undefined;
+  if (!text && !build) return null;
+  return h(
+    'p',
+    { class: `small alert ${check.level === 'never' || check.level === 'some' ? 'warn' : 'info'} portfolio-small` },
+    icon('info'),
+    [text, build].filter(Boolean).join(' '),
+  );
 }
 
 /**
@@ -593,7 +608,16 @@ function coinTable(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): 
     const signal = signals.get(coin);
     const holding = book?.holdings[coin];
     const value = holding ? (Number(holding.amount) / 10 ** holding.decimals) * (holding.price ?? 0) : 0;
-    const blocked = book?.blocked?.[coin];
+    // why a coin has no signal: no market at Hyperliquid, or too few days for the averages yet
+    const days = book?.young?.[coin];
+    const why = signal
+      ? undefined
+      : book?.noData?.includes(coin)
+        ? 'Hyperliquid hat für diesen Coin keine Tageskerzen: der Bot kann ihn nicht handeln. Am besten aus der Liste nehmen.'
+        : days !== undefined
+          ? `Erst ${days} Tage Kursdaten: er zählt ab ${MIN_DAYS} Tagen (für den 50-Tage-Schnitt und etwas Vorlauf).`
+          : undefined;
+    const blocked = book?.blocked?.[coin] ?? why;
     const trend = signal ? `${signal.up}/${signal.of}` : '–';
     const dots = h(
       'span',
@@ -613,7 +637,7 @@ function coinTable(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): 
       h(
         'div',
         { class: 'portfolio-coin-facts small' },
-        h('span', {}, h('span', { class: 'muted' }, 'Kurs '), signal ? priceUsdText(signal.close) : '–'),
+        h('span', {}, h('span', { class: 'muted' }, holding?.price !== undefined ? 'Kurs ' : 'Schluss '), holding?.price !== undefined ? priceUsdText(holding.price) : signal ? priceUsdText(signal.close) : '–'),
         h('span', { class: 'portfolio-slot' }, h('span', { class: 'muted' }, 'Anteil '), signal?.slot !== undefined ? percentText(signal.slot) : '–'),
         h('span', {}, h('span', { class: 'muted' }, 'Ziel '), signal ? (signal.weight > 0 ? `${percentText(signal.weight)} · ${dollarText(signal.weight * equity)}` : '0 (abwarten)') : '–'),
         h(

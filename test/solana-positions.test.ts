@@ -19,6 +19,7 @@ import {
   SOLANA_POSITIONS_KEY,
   SolanaPositionError,
   SolanaPositions,
+  METEORA_SEARCH_KEY,
   checkOwnSimulation,
   loadSlots,
   mintInfoOf,
@@ -233,7 +234,17 @@ function fakeOrca() {
   const setLiquidity = (data: Uint8Array, value: bigint) => {
     for (let i = 0; i < 16; i++) data[72 + i] = Number((value >> BigInt(8 * i)) & 0xffn);
   };
-  const state = { a: 0n, b: 0n, sol: 2_000_000_000n, sent: [] as string[], crashAfter: '', crashed: false, signers: [] as (string | undefined)[] };
+  const state = {
+    a: 0n,
+    b: 0n,
+    sol: 2_000_000_000n,
+    /** Other tokens in the wallet (rewards not in the pair). */
+    rewards: new Map<string, bigint>(),
+    sent: [] as string[],
+    crashAfter: '',
+    crashed: false,
+    signers: [] as (string | undefined)[],
+  };
   const decimals = (mint: string) => (mint === USDC_MINT ? 6 : 8);
   const mintAccount = (mint: string): RawAccount => {
     const data = new Uint8Array(82);
@@ -387,7 +398,7 @@ function botOn(fake: ReturnType<typeof fakeOrca>, storage: ReturnType<typeof mem
     quickRetryMs: [1, 1],
   });
   positions.attach(fake.wallet as never, fake.trader as never);
-  type Out = { signature: string; lastValid: number; changeA: string; changeB: string; mark?: string; at: number };
+  type Out = { signature: string; lastValid: number; changeA: string; changeB: string; mark?: string; gained?: Record<string, string>; at: number };
   const internal = positions as unknown as {
     send: (
       instructions: Instruction[],
@@ -401,14 +412,27 @@ function botOn(fake: ReturnType<typeof fakeOrca>, storage: ReturnType<typeof mem
   internal.snapshot = async () => ({ a: fake.state.a, b: fake.state.b, sol: fake.state.sol });
   internal.send = async (instructions, _spend, _progress, options) => {
     // the changes the simulation would show: the effects on a copy of the balances
-    const before = { a: fake.state.a, b: fake.state.b };
+    const before = { a: fake.state.a, b: fake.state.b, rewards: new Map(fake.state.rewards) };
     fake.state.signers.push(options.signer?.address);
     fake.effects(instructions);
     const signature = `sig-${fake.state.sent.length}`;
     const changeA = fake.state.a - before.a;
     const changeB = fake.state.b - before.b;
+    const gained = Object.fromEntries(
+      [...fake.state.rewards]
+        .filter(([mint, amount]) => amount > (before.rewards.get(mint) ?? 0n))
+        .map(([mint, amount]) => [mint, (amount - (before.rewards.get(mint) ?? 0n)).toString()]),
+    );
     if (options.job) {
-      options.job.out = { signature, lastValid: 100, changeA: changeA.toString(), changeB: changeB.toString(), mark: options.mark, at: clock.now };
+      options.job.out = {
+        signature,
+        lastValid: 100,
+        changeA: changeA.toString(),
+        changeB: changeB.toString(),
+        mark: options.mark,
+        ...(Object.keys(gained).length ? { gained } : {}),
+        at: clock.now,
+      };
       internal.save();
     }
     if (fake.state.crashAfter && fake.state.sent.includes(fake.state.crashAfter)) {
@@ -452,6 +476,86 @@ test('Bot: Orca-Position außerhalb der Range wird nach 10 Minuten rebalanced (g
   assert.equal(left, Number(fake.state.a) * price + Number(fake.state.b), 'der Rest ist genau, was im Wallet liegt');
   assert.ok(logs.some((text) => /Neue Range um den Preis/.test(text)));
   assert.ok(JSON.parse(storage.map.get(SOLANA_POSITIONS_KEY)!)[0].history.length >= 4, 'Verlauf gespeichert');
+});
+
+test('Bot: Rewards in einem anderen Token tauscht der Rebalance in den Token des Paars; kleine bleiben im Wallet', async () => {
+  const fake = fakeOrca();
+  const storage = memoryStorage();
+  const clock = { now: 1_800_000_000_000 };
+  // two reward tokens the withdraw brings: 5 RWD at 2 $ and 50 DUST at 0.01 $ (both 6 decimals)
+  const rwd = newSolanaKeypair().address;
+  const dust = newSolanaKeypair().address;
+  const prices = new Map([
+    [rwd, { symbol: 'RWD', usdPrice: 2 }],
+    [dust, { symbol: 'DUST', usdPrice: 0.01 }],
+  ]);
+  const mintOf = (): RawAccount => {
+    const data = new Uint8Array(82);
+    data[44] = 6;
+    data[45] = 1;
+    return { lamports: 1_000_000n, owner: TOKEN_PROGRAM, data, executable: false };
+  };
+  const accounts = fake.wallet.rpc.accounts;
+  fake.wallet.rpc.accounts = async (addresses: string[]) =>
+    (await accounts(addresses)).map((account, i) => account ?? (prices.has(addresses[i]!) ? mintOf() : undefined));
+  const info = fake.wallet.tokens.info;
+  fake.wallet.tokens.info = async () => {
+    const map = await info();
+    for (const [mint, entry] of prices) map.set(mint, { mint, symbol: entry.symbol, decimals: 6, program: TOKEN_PROGRAM, usdPrice: entry.usdPrice, verified: true } as never);
+    return map;
+  };
+  const balances = fake.wallet.balances;
+  fake.wallet.balances = async () => {
+    const shown = await balances();
+    for (const [mint, amount] of fake.state.rewards) {
+      shown.holdings.push({ mint, symbol: prices.get(mint)!.symbol, decimals: 6, amount, uiAmount: Number(amount) / 1e6, accounts: [], verified: true });
+    }
+    return shown;
+  };
+  const effects = fake.effects;
+  fake.effects = (instructions: Instruction[]) => {
+    const count = fake.state.sent.length;
+    effects(instructions);
+    if (fake.state.sent.slice(count).includes('decrease')) {
+      fake.state.rewards.set(rwd, (fake.state.rewards.get(rwd) ?? 0n) + 5_000_000n);
+      fake.state.rewards.set(dust, (fake.state.rewards.get(dust) ?? 0n) + 50_000_000n);
+    }
+  };
+  const swapped: { mint: string; out: string; amount: bigint }[] = [];
+  const prepare = fake.trader.prepare;
+  const swap = fake.trader.swap;
+  fake.trader.prepare = (async (holding: { mint: string }, out: string, amount: bigint) =>
+    prices.has(holding.mint) ? { amount, reward: holding.mint, out } : prepare(holding, out, amount)) as typeof prepare;
+  fake.trader.swap = (async (plan: { amount: bigint; sellA: boolean; reward?: string; out?: string }, status: unknown, onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void) => {
+    if (!plan.reward) return swap(plan, status, onSigned);
+    // 2 $ a token into USDC (6 decimals) less 0.3 %
+    assert.equal(plan.out, USDC_MINT, 'in den Token des Paars, von dem das Budget weniger hat (USDC)');
+    const received = (plan.amount * 2n * 997n) / 1000n;
+    onSigned?.({ signature: 'reward-sig', lastValidBlockHeight: 100, received });
+    fake.state.rewards.set(plan.reward, fake.state.rewards.get(plan.reward)! - plan.amount);
+    fake.state.b += received;
+    fake.state.sent.push('reward-swap');
+    swapped.push({ mint: plan.reward, out: plan.out!, amount: plan.amount });
+    return { signature: 'reward-sig', source: 'jupiter', received, costLamports: 0n };
+  }) as typeof swap;
+  const { positions } = botOn(fake, storage, clock);
+  const slot = await positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
+  positions.update(slot.id, { mode: 'automatisch', rangePercent: 5 });
+  await positions.run();
+  clock.now += OUT_OF_RANGE_MS + 1_000;
+  await positions.run();
+  assert.equal(slot.job, undefined, `fertig (${slot.lastError ?? ''})`);
+  assertSent(fake.state.sent, ['decrease', 'reward-swap', 'swap', 'reset', 'increase']);
+  assert.deepEqual(swapped, [{ mint: rwd, out: USDC_MINT, amount: 5_000_000n }], 'nur RWD getauscht, ganz');
+  assert.equal(fake.state.rewards.get(rwd), 0n);
+  assert.equal(fake.state.rewards.get(dust), 50_000_000n, 'DUST (0,50 $) bleibt im Wallet');
+  const texts = slot.history.map((entry) => entry.text);
+  assert.ok(texts.some((text) => /Reward in einen Token des Paars getauscht/.test(text)));
+  assert.ok(texts.some((text) => /DUST-Reward: weniger als 1 \$ wert, nicht getauscht; er bleibt im Wallet/.test(text)));
+  // the reward's USDC went into the position: what stays is the bot's small rest
+  const price = (Number(fake.pool.sqrtPrice) / 2 ** 64) ** 2;
+  const left = Number(BigInt(slot.leftoverA ?? '0')) * price + Number(BigInt(slot.leftoverB ?? '0'));
+  assert.equal(left, Number(fake.state.a) * price + Number(fake.state.b), 'der Rest ist genau, was im Wallet liegt');
 });
 
 test('Bot: nach einem Absturz mitten im Rebalance macht er beim nächsten Start dort weiter (ohne doppelte Transaktion)', async () => {
@@ -543,4 +647,73 @@ test('Mints: der Faktor der angezeigten Menge (Scaled UI Amount) aus dem echten 
   // the classic token program and Token-2022 without the extension: no factor
   assert.equal(mintUiMultiplier(TOKEN_PROGRAM, data, now), undefined);
   assert.equal(mintUiMultiplier(TOKEN_2022_PROGRAM, data.slice(0, 166), now), undefined);
+});
+
+test('Suche nach Meteora-Positionen: über die Transaktionen der Wallet, merkt sich den Stand, überspringt unlesbare, hält an einer Grenze an', async () => {
+  const owner = newSolanaKeypair().address;
+  const stranger = newSolanaKeypair().address;
+  const pair = newSolanaKeypair().address;
+  const mine = newSolanaKeypair().address;
+  const theirs = newSolanaKeypair().address;
+  const other = newSolanaKeypair().address;
+  const head = (who: string) => {
+    const data = new Uint8Array(72);
+    data.set([117, 176, 212, 199, 245, 180, 133, 182], 0);
+    data.set(decodeBase58(pair), 8);
+    data.set(decodeBase58(who), 40);
+    return { lamports: 1n, owner: 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo', data, executable: false };
+  };
+  // the wallet's transactions, newest first; tx-2 is in a format the node will not give, tx-4 hits a limit once
+  let history = ['tx-3', 'tx-2', 'tx-1'];
+  let limited = false;
+  const reads: string[] = [];
+  const rpc = {
+    signatures: async (_address: string, options: { until?: string }) => {
+      const to = options.until ? history.indexOf(options.until) : -1;
+      return history.slice(0, to < 0 ? undefined : to).map((signature) => ({ signature, slot: 1 }));
+    },
+    transactionAccounts: async (signature: string) => {
+      reads.push(signature);
+      if (signature === 'tx-2') throw new Error('solana-rpc.publicnode.com: Transaction version (2) is not supported by the requesting client');
+      if (signature === 'tx-4' && !limited) {
+        limited = true;
+        throw new Error('solana-rpc.publicnode.com antwortet mit HTTP 429');
+      }
+      if (signature === 'tx-1') return [owner, mine, theirs, 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo', 'SysvarRent111111111111111111111111111111111'];
+      if (signature === 'tx-4') return [owner, other, 'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo'];
+      return [owner, newSolanaKeypair().address];
+    },
+    accountHeads: async (addresses: string[]) => addresses.map((address) => (address === mine || address === other ? head(owner) : address === theirs ? head(stranger) : undefined)),
+  };
+  const storage = memoryStorage();
+  const positions = new SolanaPositions({ storage, requester: undefined, log: () => undefined, changed: () => undefined, now: () => 1 });
+  positions.attach({ address: owner, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map() } } as never, undefined as never);
+
+  assert.deepEqual(await positions.discover(), [{ dex: 'meteora', mint: mine, pool: pair }], 'nur die eigene Position');
+  assert.deepEqual(reads, ['tx-3', 'tx-2', 'tx-1'], 'jede Transaktion einmal, die unlesbare übersprungen');
+  const state = JSON.parse(storage.map.get(METEORA_SEARCH_KEY)!);
+  assert.equal(state.newest, 'tx-3');
+  assert.deepEqual(state.pending, []);
+
+  // later: the found one is looked at again (it was not added), new transactions only; a limit stops for now
+  history = ['tx-5', 'tx-4', ...history];
+  reads.length = 0;
+  assert.deepEqual(await positions.discover(), [{ dex: 'meteora', mint: mine, pool: pair }], 'gemerkte Position wieder dabei');
+  assert.deepEqual(reads, ['tx-5', 'tx-4'], 'nur die neuen, an der Grenze angehalten');
+  assert.deepEqual(JSON.parse(storage.map.get(METEORA_SEARCH_KEY)!).pending, ['tx-4'], 'tx-4 wartet auf die nächste Suche');
+  reads.length = 0;
+  const third = await positions.discover();
+  assert.deepEqual(reads, ['tx-4']);
+  assert.deepEqual(
+    third.map((entry) => entry.mint).sort(),
+    [mine, other].sort(),
+    'beide Positionen der Wallet',
+  );
+  // another wallet starts from the beginning and finds only its own (in the same transaction)
+  positions.attach({ address: stranger, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map() } } as never, undefined as never);
+  assert.deepEqual(
+    (await positions.discover()).map((entry) => entry.mint),
+    [theirs],
+    'eine andere Wallet findet nur ihre eigene',
+  );
 });

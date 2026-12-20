@@ -146,7 +146,8 @@ const manager = await provider.getSigner(POOL_MANAGER);
 const give = async (token: string, to: string, amount: bigint) => mined(erc20(token, manager).transfer(to, amount));
 
 await give(USDG, bot.address, parseUnits('1000', 6));
-await give(USDG, whale.address, parseUnits('200000', 6));
+// the pools grew: pushing the price of ETH/USDG out of ±3 % takes a few hundred thousand USDG
+await give(USDG, whale.address, parseUnits('1000000', 6));
 
 // the whale swaps through the UniversalRouter (Permit2, as the app does); WETH from its own ETH
 await provider.send('anvil_setBalance', [whale.address, `0x${parseEther('5000').toString(16)}`]);
@@ -483,9 +484,10 @@ let ethFirstId: string | undefined;
   // „Position anlegen“: the USDG swapped into WETH, unwrapped for the deposit, the refund wrapped back
   await onlyGas(start, 'Anlegen ETH/USDG');
   const tokens = [info.token0.address, info.token1.address];
+  // enough fees that a compound is worth twice its gas (the bot waits below that); the pool's dynamic fee varies
   for (let i = 0; i < 10; i++) {
-    await swap(range.key, USDG, parseUnits('5000', 6));
-    await swap(range.key, v4.weth, parseEther('1.5'));
+    await swap(range.key, USDG, parseUnits('12000', 6));
+    await swap(range.key, v4.weth, parseEther('3.6'));
   }
   const fees = await ledger.holding(range, bot.address);
   const sharesBefore = fees.shares;
