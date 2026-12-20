@@ -217,6 +217,13 @@ const CURVE_POINTS = 120;
 const DAY_MS = 86_400_000;
 /** Between the coins' candle requests of the portfolio trader (Hyperliquid's limits). */
 const CANDLE_PAUSE_MS = 250;
+/**
+ * Between its large requests (the review's years of days): Hyperliquid weighs a request of 1300 daily candles about
+ * 40 of the 1200 an address may use a minute, so 37 coins at once ran into "429" on 19.12.2026; one every 2,5 s stays
+ * below it. After a 429 it waits this long and asks once more.
+ */
+const CANDLE_LARGE_PAUSE_MS = 2_500;
+const CANDLE_LIMIT_WAIT_MS = 15_000;
 /** The portfolio trader's stored daily closes. */
 const PORTFOLIO_CANDLES_KEY = 'portfolio-1d';
 export { PORTFOLIO_MIN_TRADE_USD };
@@ -266,6 +273,8 @@ export interface BotRunnerHooks {
   poolDetails: PoolDetailsClient;
   history: WalletHistory;
   requester?: Requester;
+  /** Pause between the portfolio trader's large candle requests (ms; tests set 0): Hyperliquid's limits. */
+  candlePauseMs?: number;
   /** Relay, for the portfolio trader's stablecoins to another chain. */
   bridge?: BotBridge;
   /** Vaults of the vault finder (DefiLlama). */
@@ -2186,7 +2195,14 @@ export class BotRunner {
       }
       const count = full || last === undefined ? REVIEW_DAYS : Math.min(REVIEW_DAYS, Math.ceil((now - last) / DAY_MS) + 3);
       try {
-        const body = await this.apiJson(hyperliquidCandleRequest(coin, '1d', count, now), 'Hyperliquid');
+        let body: unknown;
+        try {
+          body = await this.apiJson(hyperliquidCandleRequest(coin, '1d', count, now), 'Hyperliquid');
+        } catch (error) {
+          if (!(error instanceof BotError && /zu viele Anfragen/.test(error.message))) throw error;
+          await sleep(this.hooks.candlePauseMs ?? CANDLE_LIMIT_WAIT_MS);
+          body = await this.apiJson(hyperliquidCandleRequest(coin, '1d', count, now), 'Hyperliquid');
+        }
         const merged = new Map(have.map((row) => [row[0], row]));
         for (const candle of parseHyperliquidCandles(body, '1d', now)) merged.set(candle.t, [candle.t, candle.c, candle.h, candle.l]);
         closes.set(coin, [...merged.values()].sort((a, b) => a[0] - b[0]));
@@ -2197,7 +2213,7 @@ export class BotRunner {
         if (have.length) closes.set(coin, have);
         this.log(bot, 'info', `Tageskerzen von ${coin} gerade nicht abrufbar (${errorText(error)}).`);
       }
-      if (this.hooks.requester) await sleep(CANDLE_PAUSE_MS);
+      if (this.hooks.requester) await sleep(this.hooks.candlePauseMs ?? (count > 200 ? CANDLE_LARGE_PAUSE_MS : CANDLE_PAUSE_MS));
     }
     this.hooks.storage.set(
       candlesKey(bot.id),
@@ -2211,7 +2227,9 @@ export class BotRunner {
       this.freshFinder(now);
       const cashApy = book.cash?.apy ?? this.cashVaults(bot, state)[0]?.counted ?? PORTFOLIO_CASH_ASSUMED_APY;
       const review = reviewPortfolio(closes, bot.coins, bot.risk, PORTFOLIO_COST_PER_SIDE, undefined, 120, Object.keys(PORTFOLIO_TOOLS) as PortfolioTool[], { cashApy: round2(cashApy) });
-      if (review) {
+      // a review without some of the coins would say something else than the rule does: it waits for all of them
+      if (review && failed.length) this.log(bot, 'info', `Rückblick folgt, sobald die Tageskerzen von ${failed.join(', ')} da sind.`);
+      else if (review) {
         book.review = review;
         const text =
           `Rückblick über ${review.days} Tage (${dateText(review.from)} bis ${dateText(review.to)}): die Regel ${signedPercent(review.total)} (höchstens ${percentText(review.maxDrawdown * 100)} unter dem Höchststand), ` +

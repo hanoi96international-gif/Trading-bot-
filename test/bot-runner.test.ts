@@ -253,6 +253,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     vaultBook: { add: () => undefined } as unknown as BotRunnerHooks['vaultBook'],
     poolDetails: { details: async () => ({ address: '0x00000000000000000000000000000000000057ea' }) } as unknown as BotRunnerHooks['poolDetails'],
     history,
+    candlePauseMs: 0,
     finder: () => ({ pools: [], vaults: world.finderVaults, updatedAt: Date.now() }) as unknown as ReturnType<BotRunnerHooks['finder']>,
     refreshFinder: () => undefined,
     notify: (title, text) => world.messages.push(`${title}: ${text}`),
