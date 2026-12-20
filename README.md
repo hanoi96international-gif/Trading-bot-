@@ -1406,6 +1406,26 @@ Die APR ist eine Schätzung: Sie rechnet mit den Emissionen und Gebühren der le
 Liquidität und den Kursen von jetzt. Sie gilt nur, solange der Preis in der Range bleibt. Je enger die
 Range, desto höher die APR, aber desto öfter wird rebalanced, und jeder Rebalance kostet (siehe unten).
 
+**Enge Ranges (unter 1 %, überarbeitet in 1.54.0):** Ein Pool kennt nur Grenzen auf seinem Raster (Aero CL100: etwa
+1 % je Schritt, CL200: 2 %, CL50: 0,5 %). Bis 1.53.0 rundete der Bot jede Grenze für sich aufs Raster; bei ±0,5 % auf
+CL100 lag der Preis dann manchmal direkt am Rand der neuen Position (z. B. 0,05 % unter der oberen Grenze), die
+Position war fast sofort wieder draußen, und das sah aus wie ein falscher Ausgangskurs. Jetzt hält der Bot den Preis
+mindestens ein Fünftel eines Schritts von beiden Grenzen fern: Er legt die Schritte um den Preis, und wo ein Schritt
+das nicht schafft, nimmt er zwei, mittig um den Preis. Das Protokoll und der Dialog „Position anlegen“ sagen, was das
+Raster aus der gewünschten Breite macht („Gewünscht ±0,5 %, das Raster des Pools (100 Ticks ≈ 1 % je Schritt)
+ergibt ±1 %“). Spätere Rebalances behalten die gewünschte Breite (bei einer Position aus „Im Bot anlegen“ übernimmt
+der Dialog „Neue Position“ sie als manuelle Range). Wandert der Preis zwischen dem eigenen Tausch und dem Anlegen an
+den Rand des geplanten Bereichs (fremde Trades, Freigaben, eine langsame Node), legt der Bot den Bereich vor dem
+Anlegen neu um den Preis (höchstens zweimal je Rebalance). Direkt nach einer eigenen Transaktion prüfen alle
+Leseanfragen, ob die Node den Block schon kennt, sonst fragt die App eine andere: Vorher konnte eine Node, die
+einen Block hinterher war, den Kurs von vor dem eigenen Tausch liefern.
+
+**Schneller (ab 1.54.0):** Der Bot rebalanced nach 30 statt 60 Sekunden außerhalb der Range (Positionen mit dem alten
+Standard von 60 Sekunden bekommen den neuen einmal, eine selbst gewählte Wartezeit bleibt). Jede Transaktion liest
+Gebühren und Nonce gleichzeitig und fragt anfangs alle 0,4 Sekunden nach der Quittung (vorher alle 2 Sekunden).
+Das Tageslimit (Standard 6 Rebalances in 24 h) ist bei sehr engen Ranges schnell erreicht; die Meldung sagt dann,
+wo es sich höher stellen lässt (Optionen → Bot und Telegram).
+
 ### Auto-Compound
 
 In den „Einstellungen“ der Position: **spätestens alle 24 h** (oder alle 1 bis 12 h, oder aus). Von selbst
@@ -2401,11 +2421,12 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „gehört nicht zur Wallet“ | Der Schlüssel gehört zu einem anderen Konto als die Position. |
 | „Gas gerade zu teuer“ | Der Bot wartet. Ist das dauerhaft so, die Gas-Grenze erhöhen (`MAX_GASPREIS_GWEI` bzw. in der App unter Optionen → Netzwerke, je Chain). |
 | aero.xyz zeigt die Wallet nicht an | Auf aero.xyz „Connect“ antippen und „Conan Money“ oder „Browser Wallet“ wählen. Fehlt beides, den Browser mit ✕ schließen und neu öffnen. |
-| „Die Transaktion würde fehlschlagen“ | Die Chain lehnt sie ab, meist fehlt Gas-Guthaben auf dieser Chain oder ein Token. Es wurde nichts gesendet. |
+| „Die Transaktion würde fehlschlagen“ / „execution reverted“ | Die Chain lehnt sie ab, meist fehlt Gas-Guthaben auf dieser Chain oder ein Token. Es wurde nichts gesendet. Ab 1.54.0 steht dahinter, was es bedeutet (Freigabe oder Guthaben fehlt, Kurs weiter bewegt als die Slippage, Frist abgelaufen). Bis 1.53.0 kam die Meldung auf Ink oft direkt nach einer Freigabe: Die öffentliche RPC von Ink verteilt die Anfragen auf mehrere Nodes, und eine war einen Block hinterher und kannte die Freigabe noch nicht. Ab 1.54.0 prüft die App das am Block der eigenen Transaktion und fragt neu. |
+| „Im Pool … liegt am aktuellen Kurs keine Liquidität“ | Der Pool ist leer (z. B. Uniswap V3 WETH/USDC auf Ink im Dezember 2026): Ein Tausch dort geht nicht. Eine andere Gebührenstufe oder einen anderen DEX wählen. |
 | Keine Benachrichtigung nach einem Rebalance | Auf der Übersicht steht dann „Benachrichtigungen sind aus“: „Benachrichtigungen erlauben“ tippen. Sonst in den Android-Einstellungen der App unter Benachrichtigungen „Meldungen“ einschalten. |
 | „Update fehlgeschlagen“ / Prüfsumme passt nicht | GitHub liefert kurz nach einer neuen Version manchmal noch die alte Datei aus. Ein paar Minuten warten und noch einmal „Jetzt aktualisieren“. |
 | Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, die App einmal ganz schließen und neu öffnen (sie prüft dann die Browser-Transaktionen nochmal), sonst unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. Bis Version 1.2.2 erkannte die App Positionen nicht, die aero.xyz beim Anlegen gleich stakt; ab 1.2.3 holt sie die der letzten 7 Tage nach. |
-| „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten oder eine breitere Range wählen. |
+| „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten, eine breitere Range wählen oder das Limit unter Optionen → Bot und Telegram höher stellen (bei Ranges unter 1 % schnell erreicht). |
 | „Rebalance pausiert: 5 Fehler …“ | Nach 5 Fehlern in Folge (fehlgeschlagene Transaktionen, Ablehnungen der Chain) pausiert der Bot 5 min, bei Wiederholung länger (bis 60 min), und macht dann von selbst an derselben Stelle weiter. Häufigste Ursache: kein ETH mehr für Gas. Nach dem Beheben in der App „Jetzt weiter“ tippen bzw. am Rechner neu starten. Bis 1.9.2 hieß das „angehalten“ und blieb stehen. |
 | „Mindest-Stakezeit … Warten kostet weniger“ | Kein Fehler: Ein Rebalance jetzt ließe die AERO-Rewards seit dem Staken verfallen. Der Bot fängt an, sobald die Frist vorbei ist (die Uhrzeit steht dabei). |
 | „Offene AERO-Rewards … frei ab …“ / bis 1.11.1 „0 AERO“ direkt nach dem Staken | Kein Fehler: Der Gauge zahlt AERO erst nach seiner Mindest-Stakezeit aus (bei manchen Pools auf Base 1.500 Blöcke, etwa 50 min) und meldet bis dahin 0. Ab 1.11.2 zeigt die App den gesperrten Betrag mit der Uhrzeit. Entstaken oder ein Rebalance vorher lässt ihn verfallen. |
@@ -2857,6 +2878,26 @@ Vertrag ist `msg.sender` dann Multicall3: Aufrufe, die davon abhängen (Quotes, 
 gehen einzeln. Der Rechner-Bot nutzt den `JsonRpcProvider` von ethers, der Anfragen selbst als JSON-RPC-Liste bündelt.
 Damit Bündel entstehen, stellen Preise (`src/prices.ts`), Wallet, Rebalancer (Lesen der Position, Ansicht) und
 Positionssuche ihre Aufrufe parallel.
+
+Nodes, die hinterherhängen (ab 1.54.0): Öffentliche RPCs verteilen Anfragen auf mehrere Nodes, die von Ink ging in
+25 Anfragen einmal einen Block zurück. `RpcOptions.ownTxBlock` (Wallet, Browser, Engine: `SendLock.readTag`, der
+Block der letzten eigenen Transaktion für 60 s) schaltet drei Dinge ein: Ein Bündel fragt Multicall3
+`getBlockNumber()` mit und geht neu, solange die Antwort vor diesem Block liegt (aus auf Arbitrum und der Robinhood
+Chain, dort ist `block.number` im Vertrag der Block von Ethereum; eine Antwort mehr als 1.000 Blöcke zurück schaltet
+es ebenso ab). Eine Simulation oder Schätzung mit `from` am neuesten Block, die scheitert, wird am Block der eigenen
+Transaktion geprüft (`afterOwnTx`): scheitert sie dort auch, ist es ein echter Revert, sonst fragt der Provider neu
+(höchstens 6-mal, Pausen 1, 2, … 6 s), die Antwort einer Node von vorher wird nie genommen. Lesen an diesem oder
+einem neueren Block wartet, solange eine Node „header not found“ meldet (`untilNodeKnows`). `revertMeaning`
+(`src/chain.ts`) übersetzt bekannte Reverts (ERC-20, Permit2, Router, Position-Manager) in Worte. Test:
+`test/lagging-node.test.ts`; `FORK_LAG=1 npm run fork:anlegen` schaltet einen Proxy vor den Fork, der ein Drittel der
+Antworten vom Block davor gibt (mit dem Code von 1.53.0: „execution reverted: STF“ beim Tausch nach der Freigabe).
+
+Enge Ranges (ab 1.54.0): `rangeFromPercent` (`src/math.ts`) hält den Preis mindestens `RANGE_EDGE_SHARE` (0,2) eines
+Schritts von den Grenzen fern, sonst legt es die Schritte um die Mitte der gewünschten Grenzen bzw. zwei Schritte um
+den Preis; `gridRangeNote` nennt die Abweichung von der gewünschten Breite. Der Rebalancer legt vor dem Anlegen
+neu (`driftedToEdge`, `RebalanceState.recentres`, `MAX_RECENTRES` 2), wenn der Preis näher als ein Fünftel eines
+Schritts (oder ein Zehntel der Range) an einer Grenze liegt. `CreatePlan.rangePercent` geht an den Dialog „Neue
+Position“ (`wantedRange` in `ui.ts`). e2e-Szenario N (`e2e/lokaler-test.ts`).
 
 Ein weiterer V3-artiger DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der Signaturen in
 `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
