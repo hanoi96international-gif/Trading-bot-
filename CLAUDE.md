@@ -58,13 +58,13 @@ und Übergabe mit offen Punkten aktualisieren“** (dieser Stand). Nichts releas
   ging; wurde schon etwas gesendet (`planRuns`), wie bisher. Merkl: HTTP 0/429/5xx und unlesbares JSON sind
   `BotNoAnswer`.
 - Geprüft: `tsc`, `npm test` 493. **Nicht geprüft:** Unit-Tests für die Trennung je Chain (Gas, Ernte) fehlen noch;
-  `npm run test:app` lief auf dem Stand des Merges (vor diesen Änderungen) im Hintergrund, beim Sichern 65 ✔ bis
-  „Pools auf Solana“, Ende unbekannt (Log nur im Scratchpad).
+  `npm run test:app` auf dem Stand des Merges (`3833669`, vor diesen Änderungen) ganz grün 186 ✔ („24625 in 1700
+  Multicall3-Anfragen, 662 einzeln“).
 
 **Offen, der Reihe nach:**
 1. Unit-Tests: Gas-Wächter mit zwei Chains (eine ohne Weg, die andere kauft nach), Ernte-Bot mit Merkl-Fehler auf
    einer Chain.
-2. `npm run build:web` und `npm run test:app` auf dem Endstand ganz grün; `npm run test:web`.
+2. `npm run build:web` und `npm run test:app` auf dem Endstand (mit den Änderungen dieser Session) ganz grün; `npm run test:web`.
 3. Weitere Fehlersuche in den Bots (gelesen: Lauf, Sparplan, Kurs-Order, Positions-Schutz, Gas, Zins-Optimierer,
    Ernte, Perps-Schritt; noch nicht: `swapRewards`, Lern-Trader `stepTrader`/`traderTrade`, `perpsTrade`/`perpsStops`,
    `settleInFlight`). Ideen, nicht gebaut: Sparplan mit „Mehr bei Rücksetzern“ lässt den ganzen Kauf aus, wenn das
