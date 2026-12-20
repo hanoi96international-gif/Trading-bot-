@@ -1,15 +1,11 @@
 {
-  "versionCode": 81,
-  "versionName": "1.53.0-web",
-  "sw": "81-cd0ae64030e7",
+  "versionCode": 82,
+  "versionName": "1.54.0-web",
+  "sw": "82-0f5cc3a8d1d3",
   "notes": [
-    "Bots: Stop-Loss und Trailing-Stop warten nie auf das Tageslimit; eine Order größer als das Tageslimit endet nicht mehr vorzeitig",
-    "Zins-Optimierer wechselt auch große geparkte Summen und vergisst den besseren Vault nicht mehr bei jeder Einzahlung",
-    "Sparplan kauft bei Rücksetzern den normalen Betrag, wenn für mehr das Guthaben fehlt",
-    "Perps: ein Stop wird erst neu gesetzt, dann der alte gelöscht (nie ohne Stop)",
-    "Ohne Netz schaltet sich kein Bot mehr ab; Gas-Wächter und Ernte-Bot prüfen jede Chain für sich",
-    "Portfolio-Trader überarbeitet (Not-Stopp, ein Coin hält die anderen nicht an, von Hand verkaufte Coins, monatlicher Rückblick)",
-    "Solana: Rewards werden in die Token des Paars getauscht, Meteora-Positionen der Wallet werden gefunden (auch in älteren Transaktionen)",
-    "Compound: Rewards in nur einem Token werden immer passend getauscht und eingezahlt"
+    "Ink und andere Chains: kein „execution error“ mehr nach einer Freigabe, wenn eine Node der RPC einen Block hinterher ist; Fehlermeldungen sagen, was los ist (Freigabe/Guthaben, Slippage, Frist), ein leerer Pool sagt es",
+    "Enge Ranges unter 1 %: der Kurs liegt nie mehr direkt am Rand der neuen Position, vor dem Anlegen wird der Bereich neu um den Kurs gelegt, wenn er gewandert ist; Kurse direkt nach dem eigenen Tausch kommen nie von einer Node von vorher",
+    "Schneller: Rebalance nach 30 statt 60 Sekunden außerhalb der Range, Quittungen anfangs alle 0,4 Sekunden, Gebühren und Nonce gleichzeitig",
+    "Neuer Bot „Funding-Carry“ (HyperCore Spot + Short), Reward-Tausch in zwei Schritten, PHAR/RAM in der APR, PancakeSwap auf der Robinhood Chain, Farm-Bonus in der APR, Solana-Transaktionen Version 1"
   ]
 }
