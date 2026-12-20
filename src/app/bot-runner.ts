@@ -1679,7 +1679,16 @@ export class BotRunner {
         if (reward.tries >= MAX_SWAP_TRIES) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
         throw error;
       }
-      const result = await this.swap(plan, BOT_KIND_NAMES.harvest, progress);
+      let result: Awaited<ReturnType<BotRunner['swap']>>;
+      try {
+        result = await this.swap(plan, BOT_KIND_NAMES.harvest, progress);
+      } catch (error) {
+        // a swap that keeps failing (reverts, no route at the moment of sending) leaves the reward in the wallet after
+        // a few tries, like one without a route (else the bot fails on it until it switches off); one without a
+        // confirmation may have gone through: the balance at the next try tells
+        if (reward.tries >= MAX_SWAP_TRIES && !/Keine Bestätigung/.test(errorText(error))) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
+        throw error;
+      }
       const usdValue = price !== undefined ? toNumber(plan.amountIn, reward.decimals) * price : undefined;
       recordAction(state, { at: Date.now(), test: false, ok: true, text: result.text, usd: usdValue, chainId, hash: result.hash });
       this.tell(bot, result.text);
@@ -2716,7 +2725,9 @@ export class BotRunner {
     const held = book.perps!;
     const distance = perpsStopDistance(leverage);
     const cancels: { asset: number; oid: number }[] = [];
-    const place: { coin: string; order: PerpOrderWire; px: number }[] = [];
+    // a stop that moves is placed anew first and the old one cancelled only once the new one rests (cancelled first, a
+    // failed placing on a weak network left the position without any stop until the next look)
+    const place: { coin: string; order: PerpOrderWire; px: number; old?: { asset: number; oid: number } }[] = [];
     const mine = new Set<number>();
     for (const [coin, position] of Object.entries(held)) {
       const asset = market.get(coin);
@@ -2728,12 +2739,11 @@ export class BotRunner {
         mine.add(order.oid);
         continue;
       }
-      if (order) cancels.push({ asset: asset.index, oid: order.oid });
       const px = safeStopPx(asset.markPx, position.size, distance, position.liquidationPx);
       if (px !== stopTrigger(asset.markPx, position.size, distance)) {
         this.log(bot, 'warnung', `Stop für ${coin} näher am Kurs als üblich (${priceUsdText(px)}): die Liquidation liegt bei ${priceUsdText(position.liquidationPx!)} (Marge über das ganze Perps-Konto).`);
       }
-      place.push({ coin, order: stopOrder(asset, position.size, px), px });
+      place.push({ coin, order: stopOrder(asset, position.size, px), px, old: order ? { asset: asset.index, oid: order.oid } : undefined });
     }
     // stops the bot placed for positions that are gone
     for (const order of orders) {
@@ -2741,7 +2751,6 @@ export class BotRunner {
       if (!own && order.isTrigger && order.reduceOnly && book.stopOids?.includes(order.oid) && market.get(order.coin)) cancels.push({ asset: market.get(order.coin)!.index, oid: order.oid });
     }
     try {
-      if (cancels.length) await this.coreAction(cancelAction(cancels));
       if (place.length) {
         const statuses = parseOrderStatuses(await this.coreAction(perpOrderAction(place.map((entry) => entry.order))));
         place.forEach((entry, i) => {
@@ -2750,13 +2759,21 @@ export class BotRunner {
           if (status?.resting?.oid !== undefined) {
             position.stopOid = status.resting.oid;
             position.stopPx = Number(entry.order.t && 'trigger' in entry.order.t ? entry.order.t.trigger.triggerPx : entry.px);
-          } else this.log(bot, 'warnung', `Stop für ${entry.coin} an der Börse nicht gesetzt: ${coreErrorText(status?.error ?? 'keine Antwort')}.`);
+            if (entry.old) cancels.push(entry.old);
+          } else {
+            // the old stop (if any) keeps guarding the position until a new one rests
+            if (entry.old) mine.add(entry.old.oid);
+            this.log(bot, 'warnung', `Stop für ${entry.coin} an der Börse nicht gesetzt: ${coreErrorText(status?.error ?? 'keine Antwort')}${entry.old ? '; der bisherige bleibt' : ''}.`);
+          }
         });
       }
+      if (cancels.length) await this.coreAction(cancelAction(cancels));
+      cancels.length = 0;
     } catch (error) {
       this.log(bot, 'warnung', `Stops an der Börse gerade nicht gesetzt (${errorText(error)}); der Bot versucht es beim nächsten Blick.`);
     }
-    book.stopOids = Object.values(held).flatMap((position) => (position.stopOid !== undefined ? [position.stopOid] : []));
+    // stops it could not cancel stay its own: the next look cancels them (they belong to no position any more)
+    book.stopOids = [...Object.values(held).flatMap((position) => (position.stopOid !== undefined ? [position.stopOid] : [])), ...cancels.map((cancel) => cancel.oid)];
     void now;
     void state;
   }

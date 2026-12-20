@@ -2176,6 +2176,13 @@ test('bot runner: the stop at the exchange moves ahead of a liquidation price th
   assert.ok(Math.abs(world.perps.orders[0]!.triggerPx - 1800) < 1, `40 % below: ${world.perps.orders[0]!.triggerPx}`);
   // other positions in the account (cross margin): the liquidation of ETH is at 2.000 $ now
   world.perps.liquidation = new Map([['ETH', 2000]]);
+  // the exchange refuses the new stop first: the old one keeps guarding the position (it is cancelled only after)
+  world.perps.refuse = true;
+  now += 6 * 60_000;
+  await world.runner.run();
+  assert.equal(world.perps.orders.length, 1, 'the old stop stays');
+  assert.ok(Math.abs(world.perps.orders[0]!.triggerPx - 1800) < 1);
+  world.perps.refuse = false;
   now += 6 * 60_000;
   await world.runner.run();
   assert.equal(world.perps.orders.length, 1, 'one stop');
