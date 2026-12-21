@@ -1055,22 +1055,28 @@ const SAME_ASSET: Record<string, string> = {
 export function assetPair(pool: FinderPool): string {
   return pool.pair
     .split(/[/-]/)
-    .map((symbol) => {
-      const upper = symbol.trim().toUpperCase();
-      return SAME_ASSET[upper] ?? upper;
-    })
+    .map(sameAssetOf)
     .sort()
     .join('/');
 }
 
+/** The asset a token symbol stands for across chains ("WETH" → "ETH", "cbBTC" → "BTC", "USDC.e" → "USDC"). */
+export function sameAssetOf(symbol: string): string {
+  const upper = symbol.trim().toUpperCase();
+  return SAME_ASSET[upper] ?? upper;
+}
+
 /**
  * The same pair of assets on another chain of the app, in a pool the bot can manage, that paid much more: at least
- * half again and 10 points more APR (30-day mean; bridging costs and takes time), with at least `minTvlUsd`.
+ * half again and `minPoints` (10) points more APR (30-day mean; bridging costs and takes time), with at least
+ * `minTvlUsd`; only on `chains` if given.
  */
 export function betterPoolElsewhere(
   pools: readonly FinderPool[],
   ref: PoolRef,
   minTvlUsd = 1_000_000,
+  minPoints = 10,
+  chains?: readonly string[],
 ): { current: FinderPool; better: FinderPool } | undefined {
   const current = findPool(pools, ref);
   if (!current) return undefined;
@@ -1079,9 +1085,10 @@ export function betterPoolElsewhere(
   let best: FinderPool | undefined;
   for (const pool of pools) {
     if (!pool.chainId || pool.chainId === ref.chainId || pool.bot === undefined || pool.tvlUsd < minTvlUsd) continue;
+    if (chains && !chains.includes(pool.chainId)) continue;
     if (pool.tokens?.length !== 2 || assetPair(pool) !== pair) continue;
     const apy = comparableApy(pool);
-    if (apy < base * 1.5 || apy < base + 10) continue;
+    if (apy < base * 1.5 || apy < base + minPoints) continue;
     if (!best || apy > comparableApy(best)) best = pool;
   }
   return best ? { current, better: best } : undefined;

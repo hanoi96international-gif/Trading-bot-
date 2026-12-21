@@ -46,8 +46,11 @@ export interface BridgeViewHooks {
   openKeySettings(): void;
 }
 
-/** Relay throttles requests without an API key from this day and switches them off on the second (UTC). */
-export const RELAY_THROTTLE_AT = Date.UTC(2027, 0, 9);
+/**
+ * Relay throttles requests without an API key from this day and switches them off on the second (UTC). The first was
+ * announced for 9.1.2027; Relay's answers say since 11.12.2026 (seen 21.12.2026: "throttles … from December 11, 2026").
+ */
+export const RELAY_THROTTLE_AT = Date.UTC(2026, 11, 11);
 export const RELAY_SHUTDOWN_AT = Date.UTC(2027, 1, 23);
 
 /** The notice about Relay's API key: undefined with a key; otherwise the text for the day `now`. */
@@ -61,12 +64,12 @@ export function relayKeyNotice(hasKey: boolean, now: number): { text: string; ur
   }
   if (now >= RELAY_THROTTLE_AT) {
     return {
-      text: 'Relay drosselt die Bridge ohne API-Schlüssel seit dem 9. Januar 2027 und schaltet sie am 23. Februar 2027 ab. Bitte einen kostenlosen Schlüssel von relay.link eintragen.',
+      text: 'Relay drosselt die Bridge ohne API-Schlüssel seit dem 11. Dezember 2026 (nach wenigen Angeboten kommt „zu viele Anfragen“) und schaltet sie am 23. Februar 2027 ab. Bitte einen kostenlosen Schlüssel von relay.link eintragen.',
       urgent: true,
     };
   }
   return {
-    text: 'Ab 9. Januar 2027 drosselt Relay die Bridge ohne API-Schlüssel, am 23. Februar 2027 schaltet Relay sie ab. Ein kostenloser Schlüssel von relay.link (für Entwickler) hält sie am Laufen.',
+    text: 'Ab 11. Dezember 2026 drosselt Relay die Bridge ohne API-Schlüssel, am 23. Februar 2027 schaltet Relay sie ab. Ein kostenloser Schlüssel von relay.link (für Entwickler) hält sie am Laufen.',
     urgent: false,
   };
 }

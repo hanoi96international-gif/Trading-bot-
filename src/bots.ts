@@ -181,12 +181,49 @@ export interface SwitchBot extends BotCommon {
   pair: string;
   /** Points of APR another pool must pay more. */
   minAdvantage: number;
+  /**
+   * Also pools of the same pair of assets on other chains of the app: the tokens go there with Relay (bridge). Off
+   * unless the user turns it on.
+   */
+  crossChain?: boolean;
+}
+
+/** One token of a move to another chain on its way with Relay (kept across restarts, so nothing is sent twice). */
+export interface MoveBridge {
+  /** The token the exit paid, on the old chain (raw amount: what is to be bridged). */
+  from: { address: string; symbol: string; decimals: number; amount: string };
+  /** The same asset on the new chain (a token of the new pool). */
+  to: { address: string; symbol: string; decimals: number };
+  /**
+   * "sending": the deposit may be out (its answer not saved yet); "sent": Relay has it; "arrived": on the new chain;
+   * "refund": Relay gave it back on the old chain; "skipped": too little to bridge.
+   */
+  state?: 'sending' | 'sent' | 'arrived' | 'refund' | 'skipped';
+  /** Balance of the token on the old chain right before the deposit, and of `to` on the new chain (raw). */
+  sentBefore?: string;
+  before?: string;
+  /** Raw amount sent and the amount Relay said would arrive. */
+  sent?: string;
+  expectedOut?: string;
+  /** What arrived (raw, `to`). */
+  arrived?: string;
+  depositHash?: string;
+  requestId?: string;
+  statusPath?: string;
+  /** When it was sent (after an hour on its way it tells once). */
+  at?: number;
+  told?: boolean;
+  /** Sends that failed (after a few it stays on the old chain). */
+  tries?: number;
 }
 
 /** A move of the pool switcher, from the exit until the new position is in the app (kept across restarts). */
 export interface PoolMove {
-  /** "exit": the old position is being closed; "create": the new one is opened with what the exit paid. */
-  phase: 'exit' | 'create';
+  /**
+   * "exit": the old position is being closed; "bridge": its tokens go to the new chain (a move to another chain);
+   * "create": the new one is opened with what the exit paid (on another chain: what arrived).
+   */
+  phase: 'exit' | 'bridge' | 'create';
   /** When the exit was asked for. */
   at: number;
   /** Slot of the old position. */
@@ -204,6 +241,14 @@ export interface PoolMove {
   paid?: { address: string; symbol: string; decimals: number; amount: string }[];
   /** Value of the old position when the move started (dollars). */
   usd?: number;
+  /**
+   * A move to another chain: the old chain, the old position's tokens (on it), the tokens on their way, and the old
+   * pool (if nothing gets over, the position goes back in there).
+   */
+  fromChainId?: string;
+  fromTokens?: string[];
+  bridges?: MoveBridge[];
+  back?: MoveTarget;
 }
 
 /** The pool a move goes to (what the trader needs to find it again). */
@@ -1411,7 +1456,7 @@ export function botSummary(bot: BotSettings): string {
       return `Löst ${bot.pair} auf, wenn ${when}${bot.sell ? `, und tauscht in ${tokenLabel(bot, bot.other)}` : ''}`;
     }
     case 'switch':
-      return `Zieht ${bot.pair} in einen besseren Pool um (ab ${String(bot.minAdvantage).replace('.', ',')} Punkten mehr APR)`;
+      return `Zieht ${bot.pair} in einen besseren Pool um${bot.crossChain ? ', auch auf andere Chains' : ''} (ab ${String(bot.minAdvantage).replace('.', ',')} Punkten mehr APR)`;
     case 'trader':
       return `${tokenLabel(bot, bot.token)}/${tokenLabel(bot, bot.quote)} mit ${candleText(bot.timeframe)}, Budget ${dollarText(bot.budgetUsd)}`;
     case 'portfolio':
@@ -1501,7 +1546,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     example:
       'WETH/USDC mit 5.000 $ in einem Pool mit 20 % APR, ein anderer zahlt seit Wochen 32 %: ein Monat bringt dort 50 $ mehr, der Umzug kostet auf Base etwa 8 $ (Gas und Tausch). 50 $ sind mehr als dreimal 8 $: nach 24 Stunden zieht er um.',
     fits:
-      'Für Positionen, die länger laufen sollen. Für kleine Positionen oder auf Ethereum (teures Gas) lohnt sich ein Umzug selten; dann wartet er einfach.',
+      'Für Positionen, die länger laufen sollen. Für kleine Positionen oder auf Ethereum (teures Gas) lohnt sich ein Umzug selten; dann wartet er einfach. Mit „Auch auf anderen Chains“ bringt er die Position auch auf eine andere Chain, wenn dasselbe Paar dort lange klar mehr zahlt (oft Aero auf Base, gemessen über 14 Monate): mit Relay, die Gebühren der Bridge zählen mit.',
   },
   yield: {
     short: 'Parkt freie Stablecoins im Vault mit dem besten Zins und wechselt, wenn ein anderer klar mehr bringt.',
@@ -1642,6 +1687,9 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         `Vergleicht ${bot.pair} auf ${chain} alle 30 Minuten mit den anderen Pools desselben Paars im Pool-Finder (ab 250 Tsd. $ TVL).`,
         `Zahlt einer im Schnitt von 30 Tagen ein Viertel und mindestens ${String(bot.minAdvantage).replace('.', ',')} Punkte mehr APR, und das 24 Stunden lang, rechnet er Mehrertrag eines Monats gegen die Kosten des Umzugs.`,
         'Deckt der Mehrertrag die Kosten dreimal, löst er die Position auf und legt sie mit denselben Token im besseren Pool neu an (gleiche Breite, Staken und Einstellungen).',
+        ...(bot.crossChain
+          ? ['Auch andere Chains: zahlt dasselbe Paar dort anderthalbmal und mindestens 10 Punkte mehr (ab 1 Mio. $ TVL), bringt er die Token mit Relay hin; die Gebühren der Bridge zählen zu den Kosten. Auf der neuen Chain braucht die Wallet etwas Gas.']
+          : []),
         'Danach beobachtet er die neue Position weiter.',
       ];
     case 'trader': {

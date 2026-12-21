@@ -1709,8 +1709,9 @@ Auswahl.
 - **Schlüssel:** Ohne Schlüssel nutzt die App die freie Schnittstelle von Relay (`/quote/v2`). Relay stellt sie
   im Februar 2027 ab; dann braucht es einen eigenen API-Schlüssel von Relay (bei relay.link zu beantragen),
   den du unter **Optionen → Bridge (Relay)** einträgst. Er bleibt auf dem Handy. **Ab 1.11.0** erinnert der Reiter
-  „Bridge“ daran, solange kein Schlüssel eingetragen ist: ab dem 9. Januar 2027 gedrosselt, ab dem 23. Februar 2027
-  ohne Schlüssel keine Angebote mehr. „Schlüssel eintragen“ führt direkt zur Einstellung. Antwortet Relay mit
+  „Bridge“ daran, solange kein Schlüssel eingetragen ist: gedrosselt seit dem 11. Dezember 2026 (angekündigt war der
+  9. Januar 2027; nach wenigen Angeboten antwortet Relay „zu viele Anfragen“), ab dem 23. Februar 2027 ohne Schlüssel
+  keine Angebote mehr. „Schlüssel eintragen“ führt direkt zur Einstellung. Antwortet Relay mit
   „gedrosselt“ (429) oder „abgeschaltet“ (410), sagt die App, dass der Schlüssel hilft.
 
 ### HyperCore: Token in der Wallet, Bridge, Perps-Konto, Tauschen, große Blöcke (ab 1.27.0)

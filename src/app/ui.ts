@@ -2367,7 +2367,7 @@ export class AppUi {
         navRow(
           'bridge',
           'Bridge (Relay)',
-          settings.relayApiKey ? 'API-Schlüssel gespeichert' : 'Ohne API-Schlüssel (Relay verlangt ihn ab Februar 2027)',
+          settings.relayApiKey ? 'API-Schlüssel gespeichert' : 'Ohne API-Schlüssel (gedrosselt, ab Februar 2027 nötig)',
           'Bridge einstellen',
           () => this.relayDialog(),
         ),
@@ -5304,7 +5304,7 @@ export class AppUi {
           { class: 'small' },
           `${name} auf ${better.chain}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} ` +
             `in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). Durchschnitt aller Positionen im Pool, nicht deine Range.` +
-            (elsewhere ? ' Auf einer anderen Chain: erst mit der Bridge hinbringen (kostet Gebühren und etwas Zeit).' : ''),
+            (elsewhere ? ' Auf einer anderen Chain: mit der Bridge hinbringen (kostet Gebühren und etwas Zeit), selbst oder mit dem Pool-Wechsler.' : ''),
         ),
         h(
           'div',
@@ -5313,18 +5313,16 @@ export class AppUi {
             ? h('button', { type: 'button', class: 'small-button pool-hint-bridge', onclick: () => this.openSwapTab('bridge') }, 'Zur Bridge')
             : null,
           h('button', { type: 'button', class: `${elsewhere ? 'secondary ' : ''}small-button`, onclick: () => this.createDialog(better) }, 'Dort anlegen'),
-          // the same chain: the pool switcher can move the position on its own (exit, then a new one there)
-          elsewhere
-            ? null
-            : h(
-                'button',
-                {
-                  type: 'button',
-                  class: 'secondary small-button pool-hint-switch',
-                  onclick: () => this.botsView.editDialog('switch', this.switcherOf(slot.id), { slotId: slot.id }),
-                },
-                this.switcherOf(slot.id) ? 'Pool-Wechsler' : 'Von selbst umziehen',
-              ),
+          // the pool switcher can move the position on its own (exit, the bridge for another chain, a new one there)
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'secondary small-button pool-hint-switch',
+              onclick: () => this.botsView.editDialog('switch', this.switcherOf(slot.id), { slotId: slot.id, ...(elsewhere ? { crossChain: true } : {}) }),
+            },
+            this.switcherOf(slot.id) ? 'Pool-Wechsler' : 'Von selbst umziehen',
+          ),
           h(
             'button',
             {
@@ -6728,7 +6726,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Die Bridge fragt Relay (relay.link) nach dem besten Weg. Ohne Schlüssel nimmt die App die ältere Schnittstelle, die Relay im Februar 2027 abschaltet. Einen kostenlosen Schlüssel gibt es bei relay.link (für Entwickler).',
+          'Die Bridge fragt Relay (relay.link) nach dem besten Weg. Ohne Schlüssel nimmt die App die ältere Schnittstelle: Relay drosselt sie seit dem 11. Dezember 2026 und schaltet sie im Februar 2027 ab. Einen kostenlosen Schlüssel gibt es bei relay.link (für Entwickler).',
         ),
         h('label', { class: 'field' }, 'Relay-API-Schlüssel', key),
         settings.relayApiKey ? h('div', { class: 'actions' }, remove) : null,
