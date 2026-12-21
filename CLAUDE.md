@@ -45,8 +45,9 @@ halb fertig) hier zusammengeführt (Konflikt nur in CLAUDE.md), Compound nach Ga
 
 **Dem Nutzer gesagt:** sofort etwas ETH auf Arbitrum ins Wallet (Bridge), dann „Jetzt weiter“; die Tokens liegen bis
 dahin im Wallet. Am Gerät nicht geprüft. Danach **„Weiter“**: neue Bot-Ideen gemessen (G5 unten, Skripte und Zahlen in
-`notes/bot-ideen/`). **Als Nächstes:** Antwort des Nutzers auf die Frage zu G5 (Standard-Wartezeit 15 min bzw.
-„Wartezeit automatisch“), dann bauen; am Gerät prüfen (Liste F, neu 1.57.0 unten).
+`notes/bot-ideen/`). Antwort auf die Frage zu G5 (Standard-Wartezeit 15 min bzw. „Wartezeit automatisch“):
+**„Nein daran Nix ändern“**: Wartezeit bleibt 30 s, nichts gebaut, nicht wieder vorschlagen. **Als Nächstes:** am
+Gerät prüfen (Liste F, neu 1.57.0 unten); weitere Bot-Ideen nur mit Auftrag.
 
 **Werkzeuge dieser Session** von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6,
 `maven-mirror.gradle`, `xlint.gradle`); Keystore im Scratchpad dieser Session (`keys/`), in einer neuen Session weg.
@@ -187,10 +188,10 @@ Werkzeuge von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry,
      ±0,5 % um 31–39 %, bei ±1,5 % um 23–29 % (Zufallsweg nur −2…−17 %: der Rest ist echte Rückkehr des Preises nach
      dem Verlassen). Netto nahe der Gewinnschwelle in allen vier Coins und beiden Gebühren-Modellen besser als 30 s
      (auch mit Tageslimit 6); erst weit über der Gewinnschwelle (2× BE, Gebühren nach Volumen) gleich oder leicht
-     schlechter. Länger als 15 min verliert dann zu viel Gebühren. **Dem Nutzer berichtet und gefragt** (er wollte in
-     der Session davor schnelleres Rebalancen): Standard 15 min für Ranges bis ±3,5 % oder „Wartezeit automatisch“
-     (15 min nahe der Gewinnschwelle, 30 s weit darüber, mit σ und APR wie „Range automatisch“). Beim Bau die Meldungen
-     „aus dem Bereich“/„wieder im Bereich“ seltener machen (bei enger Range und Warten kämen sonst viele).
+     schlechter. Länger als 15 min verliert dann zu viel Gebühren. **Dem Nutzer berichtet und gefragt** (Standard
+     15 min für Ranges bis ±3,5 % oder „Wartezeit automatisch“). **Entscheidung (21.12.2026): „Nein daran Nix
+     ändern“**: `DEFAULT_WAIT_SECONDS` bleibt 30, keine automatische Wartezeit, nicht wieder vorschlagen (er will
+     schnelles Rebalancen). Je Position lässt sich die Wartezeit weiter von Hand einstellen.
    - **Enge Ranges brauchen enorme APR:** letzte 52 Tage Break-even ±0,5 % 3.700–7.100 %, ±1,5 % 1.100–2.000 %.
    - **Volatilitäts-Pause** (Position auflösen, solange die Schwankung weit über dem Mittel liegt): hängt am
      Gebühren-Modell, kein beständiges Plus, nicht gebaut.

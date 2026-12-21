@@ -68,9 +68,9 @@ Ergebnis:
 - **Enge Ranges brauchen enorme APR:** in den letzten 52 Tagen BE ±0,5 % 3.700–7.100 %, ±1,5 % 1.100–2.000 %,
   ±3,5 % 510–840 % (über 208 Tage ±0,5 % 1.500–4.400 %, ±1,5 % 500–1.570 %).
 
-Nicht gebaut (Entscheidung des Nutzers offen, er wollte schnelleres Rebalancen): Standard-Wartezeit 15 min für Ranges
-bis ±3,5 % oder „Wartezeit automatisch“ (15 min nahe der Gewinnschwelle, 30 s weit darüber; braucht σ und APR wie
-„Range automatisch“). Die Einstellung „Wartezeit“ gibt es schon je Position (0 bis 86.400 s). Bei engen Ranges und
+Nicht gebaut, **Entscheidung des Nutzers (21.12.2026): die Wartezeit bleibt bei 30 s** (er will schnelles
+Rebalancen). Gefragt war: Standard-Wartezeit 15 min für Ranges bis ±3,5 % oder „Wartezeit automatisch“ (15 min nahe
+der Gewinnschwelle, 30 s weit darüber; bräuchte σ und APR wie „Range automatisch“). Die Einstellung „Wartezeit“ gibt es schon je Position (0 bis 86.400 s). Bei engen Ranges und
 langer Wartezeit kämen viele Meldungen „aus dem Bereich“/„wieder im Bereich“ (`notify` in `tick`); die müssten dann
 seltener werden.
 
