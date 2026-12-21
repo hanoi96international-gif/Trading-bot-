@@ -1801,7 +1801,7 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber (nachgerechnet: im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs); reicht das Guthaben bei einem Rücksetzer nur für den normalen Betrag, kauft er ab 1.53.0 den normalen (vorher ließ er den Kauf ganz aus). **Ab 1.52.0:** die Karte nennt die nächste Abbuchung auf die Minute (Wochentag, Datum, Uhrzeit, Betrag in Dollar, Zeit bis dahin) und die drei Termine danach; im Formular „Erster Kauf“ bzw. „Nächster Kauf“ sofort, wie geplant oder zu einem Termin (Datum und Uhrzeit), danach im gewählten Abstand zur selben Uhrzeit. „Erinnerung vor dem Kauf“ (keine, 1, 3, 12 Stunden, 1 oder 3 Tage; neu und für ältere Sparpläne 12 Stunden bei täglichen Käufen) meldet den Kauf vorher mit dem freien Guthaben. Reicht das Guthaben nicht, meldet er das bis zu einen Tag vorher (auch ohne Erinnerung, höchstens alle 12 Stunden), die Karte zeigt „Guthaben reicht nicht“ und wie viel fehlt, die Übersicht einen Hinweis; sonst „Frei im Wallet: …, reicht für n Käufe (der letzte: …)“. Eine Änderung von Betrag, Modus oder Abstand lässt den geplanten Termin stehen (vorher begann der Plan neu und kaufte sofort) |
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen (Stop-Loss und Trailing-Stop ab 1.53.0 ohne auf das Limit des Tages zu warten) |
 | **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
-| **Pool-Wechsler** (ab 1.56.0) | zieht eine Position von selbst in einen klar besseren Pool desselben Paars auf derselben Chain um (andere Gebührenstufe oder anderer DEX), wenn der andere 24 Stunden lang klar mehr bringt und sich der Umzug nach Kosten deutlich lohnt; siehe unten |
+| **Pool-Wechsler** (ab 1.56.0) | zieht eine Position von selbst in einen klar besseren Pool desselben Paars auf derselben Chain um (andere Gebührenstufe oder anderer DEX), wenn der andere 24 Stunden lang klar mehr bringt und sich der Umzug nach Kosten deutlich lohnt; ab 1.57.0 auf Wunsch auch auf eine andere Chain (mit Relay); siehe unten |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
 | **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
@@ -1832,6 +1832,20 @@ sobald sich das klar lohnt:
   zweite an, sondern sagt es (die Suche „Positionen der Wallet suchen“ findet sie).
 - **Wo:** im Reiter Bots als Vorlage, oder am Hinweis „Besserer Pool“ einer Position mit „Von selbst umziehen“.
   Testmodus meldet nur, wann und wohin er umgezogen wäre; „Vorher fragen“ schlägt den Umzug vor.
+- **Auch auf anderen Chains (ab 1.57.0, Schalter im Formular, aus bis du ihn einschaltest):** Dasselbe Paar zahlt auf
+  einer anderen Chain oft viel mehr, meist Aero auf Base mit seinen AERO. Gemessen an der Geschichte von DefiLlama
+  (Aug. 2025 bis Okt. 2026): Wo Aero auf Base für ETH/USDC, BTC/ETH und BTC/USDC klar mehr zahlte als Uniswap auf
+  Arbitrum oder Ethereum, hielt der Vorsprung meist über Monate (an 73–100 % der Tage, Strecken von 60 bis 216 Tagen);
+  gegen OP wechselte es öfter. Deshalb verlangt er für eine andere Chain mehr: anderthalbmal und mindestens 10 Punkte
+  mehr als der beste Pool, den die Position auf ihrer eigenen Chain haben könnte, und mindestens 1 Mio. $ TVL. Die
+  Bridge ist billig (echte Angebote von Relay am 21.12.2026: USDC 0,01 %, ETH 0,08 %, WBTC → cbBTC 0,29 %); ihre
+  Gebühren zählen zu den Kosten. **Vor dem Auflösen** prüft er den Weg: Jeder Token der Position findet seinen Gegenpart
+  im neuen Pool (WETH → WETH, WBTC → cbBTC, USDC.e → USDC), die Wallet hat dort Gas für die neue Position, und Relay
+  nennt für beide Token einen Weg mit seinen Gebühren. Dann löst er auf und schickt jeden Token einzeln mit Relay
+  hinüber (nur, was das Auflösen ausgezahlt hat); erst wenn beide angekommen sind, legt er die neue Position an.
+  Endet die App mitten im Senden, sieht er am Guthaben, ob es rausging, und schickt nichts doppelt. Gibt Relay einen
+  Token zurück oder nimmt ihn nach fünf Versuchen nicht, bleibt er auf der alten Chain im Wallet (du bekommst eine
+  Meldung); kommt gar nichts hinüber, legt er die Position wieder im alten Pool an.
 
 Die APR des Pool-Finders ist der Durchschnitt aller Positionen eines Pools, nicht die deiner Range: Ein Umzug bringt im
 Schnitt mehr, nicht in jeder Woche.
@@ -2966,6 +2980,17 @@ Pool-Wechsler (ab 1.56.0): `src/pool-switch.ts` (rein: `switchCandidate` über `
 `test/pool-switch.test.ts`, drei Abläufe in `test/bot-runner.test.ts`, e2e-Szenario X (Auszahlung = Änderung des
 Wallets), im App-Test ein echter Umzug Aero CL100 → CL50 auf der lokalen Chain (`ContractSettings.switchHoldSeconds`
 statt eines Tages).
+
+Über Chains (ab 1.57.0, `SwitchBot.crossChain`): `chooseSwitch` nimmt `betterPoolElsewhere` (mit `minPoints` und den
+Chains aus `knownChainIds`) nur, wenn es den besten Pool der eigenen Chain um die Hälfte und `CROSS_MIN_POINTS`
+übertrifft; `moveTokenPairs` ordnet die Token über `sameAssetOf` zu. `crossRoute` liest vor dem Auflösen den neuen Pool
+(`Trader.poolInfo`), prüft das Gas dort und holt für beide Token ein Angebot ohne Guthaben (`BotBridge.relay.quote`);
+dessen Gebühren gehen als `bridgeUsd` in `switchEconomics`. Der Umzug bekommt die Phase `bridge` (`PoolMove.bridges`,
+`MoveBridge`, `back` = alter Pool): `sendMoveBridge` schickt je Durchlauf einen Token über `Bridge.prepare`/`execute`
+und speichert vorher `sending` mit den Guthaben davor; `settleMoveSend` entscheidet nach einem Neustart am Guthaben der
+alten Chain, `followMoveBridge` an dem der neuen (höchstens, was Relay nannte) oder an Relays Status (`refund`).
+Tests: zwei in `test/pool-switch.test.ts`, drei Abläufe in `test/bot-runner.test.ts` (Umzug nach Arbitrum, Rückfall in
+den alten Pool, verlorene Antwort und Erstattung).
 
 Ein weiterer V3-artiger DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der Signaturen in
 `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.

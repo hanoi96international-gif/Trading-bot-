@@ -4098,6 +4098,13 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     const formText = (await dialog.innerText()).replace(/[\u00a0\u202f]/g, ' ');
     assert.match(formText, /Jetzt besser: .* mit Ø 30 Tage 75 % statt 48 %/, formText);
     assert.equal(await dialog.getByLabel('Position', { exact: true }).inputValue(), moving!.id, 'die Position des Hinweises gewählt');
+    // other chains only when asked for: on, the same pool is still the better one (the test's other chains pay less)
+    const crossSwitch = dialog.locator('label.switch', { hasText: 'Auch auf anderen Chains' });
+    assert.equal(await crossSwitch.locator('input').isChecked(), false, 'andere Chains erst auf Wunsch');
+    await crossSwitch.click();
+    assert.equal(await crossSwitch.locator('input').isChecked(), true);
+    assert.match((await dialog.locator('.bots-switch-now').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Jetzt besser: .* mit Ø 30 Tage 75 % statt 48 %/);
+    await crossSwitch.click();
     await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
     await shot('38m-pool-wechsler');
     const switchCount = (await savedBots()).length;
