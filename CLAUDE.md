@@ -46,8 +46,10 @@ halb fertig) hier zusammengeführt (Konflikt nur in CLAUDE.md), Compound nach Ga
 **Dem Nutzer gesagt:** sofort etwas ETH auf Arbitrum ins Wallet (Bridge), dann „Jetzt weiter“; die Tokens liegen bis
 dahin im Wallet. Am Gerät nicht geprüft. Danach **„Weiter“**: neue Bot-Ideen gemessen (G5 unten, Skripte und Zahlen in
 `notes/bot-ideen/`). Antwort auf die Frage zu G5 (Standard-Wartezeit 15 min bzw. „Wartezeit automatisch“):
-**„Nein daran Nix ändern“**: Wartezeit bleibt 30 s, nichts gebaut, nicht wieder vorschlagen. **Als Nächstes:** am
-Gerät prüfen (Liste F, neu 1.57.0 unten); weitere Bot-Ideen nur mit Auftrag.
+**„Nein daran Nix ändern“**: Wartezeit bleibt 30 s, nichts gebaut, nicht wieder vorschlagen. Dann „Was ist noch
+offen?“ und **„Nochmal vollständige Analyse was noch zu tun ist / Das klingt unvollständig“**: alle offenen Punkte
+aus Übergaben, README, Notizen und Code geprüft und in **`notes/offene-punkte.md`** zusammengeführt (die gilt jetzt
+statt der verstreuten Listen weiter unten). **Als Nächstes:** Antwort des Nutzers, welcher Punkt aus Teil 4 zuerst.
 
 **Werkzeuge dieser Session** von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6,
 `maven-mirror.gradle`, `xlint.gradle`); Keystore im Scratchpad dieser Session (`keys/`), in einer neuen Session weg.
