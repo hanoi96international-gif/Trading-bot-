@@ -189,7 +189,7 @@ function gasShortText(chainId: bigint | string, have?: bigint, want?: bigint): s
 }
 
 /** What nodes answer when the balance does not cover gas limit × fee cap + value. */
-const GAS_SHORT = /insufficient funds for (?:gas|intrinsic transaction cost)|insufficient funds for transfer|gas required exceeds allowance|max fee per gas .{0,40}higher than|insufficient balance for transfer/i;
+const GAS_SHORT = /insufficient funds for (?:gas|intrinsic transaction cost)|gas required exceeds allowance/i;
 
 /**
  * The node refused a transaction or an estimate because the wallet has too little of the gas coin: a GasShortError

@@ -58,7 +58,13 @@ zwei Commits „Pool-Wechsler über Chains“, nicht released; wer zuerst releas
 - Tests: `test/gas-short.test.ts` (6, mit der Antwort der Node vom Foto), Gas-Wächter in `test/bot-runner.test.ts`,
   e2e **Q** (WETH9 an der Adresse von Base mit Pool zu USDC; ETH nach dem Abziehen gekürzt → USDC → WETH → ETH;
   ohne ETH: wartet, eine Meldung, nach „Jetzt weiter“ fertig) und **K** (teures Gas: AERO behalten, beim nächsten
-  Rebalance mitgetauscht). Stand der Läufe: siehe Ende dieses Abschnitts.
+  Rebalance mitgetauscht).
+- **Tests (alle grün, Stand `e3524bc` + Toleranz in Q + engeres Muster in `gasShortOf`):** `npm test` 552, `tsc`,
+  `npm run e2e` ganz grün 76 ✔ (Q: 0,0048 ETH aus 19 USDC des Budgets, nach dem Haupttausch, weil das Budget vorher nur
+  WETH war; Q2: „⛽ Rebalance wartet …“ einmal, nach `resume` fertig; K: 14,5 AERO behalten, im nächsten Rebalance
+  mitgetauscht), `npm run test:app` ganz grün 192 ✔ („26023 in 2101 Multicall3-Anfragen, 455 einzeln“),
+  `npm run test:web` 14 ✔. Nicht gelaufen: Android-Build (Werkzeuge ohne Android-SDK eingerichtet, kein Keystore),
+  Forks. Werkzeuge dieser Session: Foundry und solc unter `/opt/conan-tools/tools` (ohne Android-SDK und Gradle).
 - **Dem Nutzer gesagt:** sofort etwas ETH auf Arbitrum ins Wallet (Bridge), dann „Jetzt weiter“; die Tokens liegen
   bis dahin im Wallet. Am Gerät nicht geprüft.
 

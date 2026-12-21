@@ -1599,6 +1599,15 @@ console.log('\n=== Q: wenig ETH für Gas: Gas aus dem Budget nachgekauft; ohne W
     })
   ).wait();
 
+  /** Wallet change = leftovers, up to the fees staking pays out (a few millionths). */
+  const stakeDust = (after: [bigint, bigint], before: [bigint, bigint], state: BotState, what: string) => {
+    const dust = amounts('0.000001', '0.01');
+    for (const index of [0, 1] as const) {
+      const extra = after[index] - before[index] - BigInt(index === 0 ? state.leftover0 : state.leftover1);
+      assert.ok(extra >= 0n && extra <= dust[index], `Wallet-Änderung = Rest (token${index}, ${what}): ${extra} darüber`);
+    }
+  };
+
   /** A staked position out of range, rebalanced by a bot whose ETH is cut right after the withdraw. */
   const gasRun = async (name: string, keepFees: bigint) => {
     const wallet = new TestWallet(Wallet.createRandom().privateKey, provider);
@@ -1642,9 +1651,8 @@ console.log('\n=== Q: wenig ETH für Gas: Gas aus dem Budget nachgekauft; ohne W
     assert.ok(eth > run.cutAt()!, `mehr ETH als nach dem Kürzen (${formatUnits(eth, 18)} ETH)`);
     assert.equal((await gasWeth.balanceOf(run.wallet.address)) as bigint, 0n, 'das WETH für Gas ist ganz umgewandelt');
     assert.equal((await d.usdc.allowance(run.wallet.address, routerAddress)) as bigint, 0n, 'Freigabe USDC aufgebraucht');
-    const after = await balances(run.wallet.address);
-    assert.equal(after[0] - run.foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0): das Gas kam aus dem Budget');
-    assert.equal(after[1] - run.foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+    // staking pays the new position's fees to the wallet (its top-up swap ran in its own pool): dust on top
+    stakeDust(await balances(run.wallet.address), run.foreign, state, 'das Gas kam aus dem Budget');
     assert.equal(getAddress(await d.npm.ownerOf(BigInt(state.tokenId!))), getAddress(gaugeAddress), 'neue Position gestaked');
     assert.ok(state.txFeeWei !== undefined && BigInt(state.txFeeWei) > 0n, 'Gaskosten je Transaktion gemerkt');
     ok(`Q: zu wenig ETH für den Rest des Rebalance: ${formatUnits(eth - run.cutAt()!, 18)} ETH aus dem Budget (USDC) nachgekauft, Rebalance fertig`);
@@ -1667,9 +1675,7 @@ console.log('\n=== Q: wenig ETH für Gas: Gas aus dem Budget nachgekauft; ohne W
     state = readState(run.stateFile);
     assert.equal(state.rebalance, undefined, `Rebalance fertig: ${run.lines.slice(-5).join(' | ')}`);
     assert.ok(!run.lines.some((line) => /Gas aus dem Budget nachgekauft/.test(line)), 'mit genug ETH kein Nachkauf');
-    const after = await balances(run.wallet.address);
-    assert.equal(after[0] - run.foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
-    assert.equal(after[1] - run.foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+    stakeDust(await balances(run.wallet.address), run.foreign, state, 'nach dem Warten');
     ok('Q: ohne ETH für Gas wartet der Rebalance (einmal gemeldet, kein Fehler gezählt) und läuft weiter, sobald ETH da ist');
   }
 }
