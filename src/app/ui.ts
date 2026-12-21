@@ -4778,10 +4778,26 @@ export class AppUi {
           'p',
           { class: 'progress' },
           `${runningLabel(rb)} läuft seit ${time(rb.startedAt)}: ${rb.stepName}`,
-          rb.retryAt ? ` (Pause bis ${time(rb.retryAt)})` : '',
+          rb.retryAt ? ` (Pause bis ${time(rb.retryAt)}${rb.retryReason ? `: ${rb.retryReason}` : ''})` : '',
           rb.pendingTx?.startsWith('https://') ? this.linkButton(rb.pendingTx, 'Transaktion ansehen') : null,
         ),
       );
+      if (rb.gasShort) {
+        const { symbol, chain } = rb.gasShort;
+        card.appendChild(
+          h(
+            'div',
+            { class: 'alert warn gas-short' },
+            h(
+              'p',
+              {},
+              `⛽ Im Wallet ist zu wenig ${symbol} für Gas auf ${chain}. Bring etwas ${symbol} auf ${chain} in dein Wallet (ein paar Dollar ` +
+                'reichen auf einer L2 für viele Rebalances), dann geht es von selbst weiter. Ein Gas-Wächter im Reiter Bots kauft es künftig nach.',
+            ),
+            h('button', { type: 'button', class: 'small-button gas-short-bridge', onclick: () => this.openSwapTab('bridge') }, 'Zur Bridge'),
+          ),
+        );
+      }
       if (this.isWeb()) {
         card.appendChild(h('p', { class: 'small muted operation-hint' }, 'Lass die App offen, bis alles fertig ist: Im Hintergrund hält das iPhone sie an.'));
       }

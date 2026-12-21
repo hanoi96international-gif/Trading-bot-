@@ -24,10 +24,12 @@ import {
 import {
   BlockGasError,
   type Chain,
+  GasShortError,
   LaggingNodeError,
   PendingError,
   RevertedError,
   describeError,
+  gasAmountText,
   incomingTransfers,
   isNoAnswer,
   mintedTokenId,
@@ -86,6 +88,7 @@ import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import {
   type BotState,
+  type GasTopUp,
   type PaidToken,
   type Payout,
   type PendingTx,
@@ -137,6 +140,7 @@ import {
 } from './fables.ts';
 import { type ApiGet, NestRewards, claimCall as nestClaimCall, rewardServer } from './nest.ts';
 import { MULTICALL3 } from './multicall.ts';
+import { chainInfo } from './chains.ts';
 import type { RawCaller } from './swap-quoter.ts';
 import type { AggregatorRoute, SwapAggregator } from './app/aggregator.ts';
 import { HybraGauges, stakedInGauge, claimData as hybraClaimData, depositData as hybraDepositData, withdrawData as hybraWithdrawData } from './hybra.ts';
@@ -160,6 +164,30 @@ const wethIface = new Interface(['function deposit() payable', 'function withdra
 const KEEP_NATIVE_STEPS: ReadonlySet<string> = new Set(['collect', 'swapReward', 'mint', 'increase']);
 
 const MAX_UINT128 = (1n << 128n) - 1n;
+/**
+ * A reward is swapped into the pool's tokens only when it is worth at least this many times the gas of its approval and
+ * swap; below that it stays in the wallet and goes with the next rewards (a narrow range rebalances often, each
+ * time with a few cents of rewards).
+ */
+const REWARD_SWAP_GAS_FACTOR = 3;
+/**
+ * Gas a rebalance keeps in the wallet, in transactions of the bot: the rest of it (approvals, swaps, mint, a top-up,
+ * the stake) and the first steps of the next one (unstake, withdraw), which run before there is a budget to buy gas.
+ */
+const GAS_REST_TXS = 9n;
+/** A top-up from the budget buys gas for about this many transactions (a few rebalances). */
+const GAS_TOP_UP_TXS = 30n;
+/** At most this share of the budget, and at most so many dollars, go into one top-up. */
+const GAS_TOP_UP_MAX_SHARE = 0.03;
+const GAS_TOP_UP_MAX_USD = 25;
+/** A top-up smaller than this is not worth its own transactions. */
+const GAS_TOP_UP_MIN_USD = 0.05;
+/** Top-ups after a step found too little gas, per operation. */
+const GAS_TOP_UP_TRIES = 2;
+/** Without gas (and no top-up possible) the operation looks again after this long. */
+const GAS_WAIT_MS = 5 * 60_000;
+/** Gas of a transaction of the bot before the receipts tell what one costs on the chain (between approval and mint). */
+const TYPICAL_TX_GAS = 400_000n;
 const DEADLINE_SECONDS = 600;
 const MAX_FAILURES = 5;
 /**
@@ -268,6 +296,7 @@ const HINTS = {
     dailyLimit: 'MAX_REBALANCES_PRO_TAG',
     openInObserveMode: 'Im TESTMODUS wird er nicht fortgesetzt.',
     goOnNow: 'Ein Neustart des Bots macht sofort weiter.',
+    sendGas: 'Sende etwas davon an die Wallet des Bots',
   },
   app: {
     observeMode: 'Nur beobachten',
@@ -280,6 +309,7 @@ const HINTS = {
     dailyLimit: '„Höchstens Rebalances in 24 h“ unter Optionen → Bot und Telegram',
     openInObserveMode: 'Er läuft nur im Modus „Automatisch“ weiter.',
     goOnNow: '„Jetzt weiter“ an der Position macht sofort weiter.',
+    sendGas: 'Bring etwas davon in dein Wallet (Reiter Swap → Bridge; ein Gas-Wächter im Reiter Bots kauft es künftig von selbst nach)',
   },
 } as const;
 
@@ -480,6 +510,10 @@ export interface BotStatus {
     manual: boolean;
     pendingTx?: string;
     retryAt?: number;
+    /** Why it waits until retryAt ("zu wenig ETH für Gas", "5 Fehler beim Schritt …"). */
+    retryReason?: string;
+    /** It waits for the chain's gas coin: the user sends some (or a gas bot buys it). */
+    gasShort?: { symbol: string; chain: string };
   };
   paused?: string;
   manualRequested: boolean;
@@ -1409,10 +1443,15 @@ export class Rebalancer {
   walletTokens(): { token: string; reserved: bigint }[] {
     const meta = this.state.pool ? this.pools.get(this.state.pool) : undefined;
     if (!meta) return [];
-    return [
-      { token: meta.token0.address, reserved: BigInt(this.state.leftover0) },
-      { token: meta.token1.address, reserved: BigInt(this.state.leftover1) },
+    // the budget of an open operation lies in the wallet as well (a gas bot may act while it waits for gas)
+    const rb = this.state.rebalance;
+    const tokens = [
+      { token: meta.token0.address, reserved: BigInt(this.state.leftover0) + (rb ? BigInt(rb.budget0) : 0n) },
+      { token: meta.token1.address, reserved: BigInt(this.state.leftover1) + (rb ? BigInt(rb.budget1) : 0n) },
     ];
+    const carry = this.state.rewardCarry;
+    if (carry) tokens.push({ token: carry.token, reserved: BigInt(carry.amount) });
+    return tokens;
   }
 
   /**
@@ -1451,6 +1490,8 @@ export class Rebalancer {
         manual: rb.manual ?? false,
         pendingTx: rb.pendingTx && this.chain.txLink(rb.pendingTx.hash),
         retryAt: rb.retryAt,
+        retryReason: rb.retryAt ? rb.retryReason : undefined,
+        gasShort: rb.gasShort ? { symbol: this.gasSymbol(), chain: this.chain.chainName } : undefined,
       },
       paused: this.paused,
       manualRequested: this.manualRequested,
@@ -2317,7 +2358,10 @@ export class Rebalancer {
           await this.wrapNative(rb);
           continue;
         }
-        switch (rb.step) {
+        // gas for the rest of the operation: bought from the budget once it is in the wallet (see topUpNeeded)
+        if (rb.gasTopUp) await this.stepGasTopUp(rb);
+        else if (!rb.gasChecked && rb.gasCheckedStep !== rb.step && this.mayBuyGas(rb, false)) await this.checkGasForRest(rb);
+        else switch (rb.step) {
           case 'unstake':
             await this.stepUnstake(rb);
             break;
@@ -2350,7 +2394,19 @@ export class Rebalancer {
         this.noAnswer = 0;
         retries = 0;
         rb.failurePauses = undefined;
+        if (rb.gasShort) {
+          rb.gasShort = undefined;
+          rb.gasShortTold = undefined;
+          this.save();
+        }
       } catch (error) {
+        if (error instanceof GasShortError) {
+          // too little of the gas coin is no failure of the step: the rewards wait, gas comes from the budget, or the
+          // operation waits for the user to send some (asking costs nothing: the transaction is not sent)
+          await this.onGasShort(rb, error);
+          if (this.paused || this.state.rebalance !== rb || rb.retryAt) return;
+          continue;
+        }
         if (error instanceof PendingError) {
           // sent, but no receipt yet (or no clear answer when sending): settlePending finds out what happened
           this.out.log('Transaktion noch nicht bestätigt, ich prüfe gleich weiter.');
@@ -2703,15 +2759,14 @@ export class Rebalancer {
     // planned anew (a first swap over a hub that was planned but never sent is forgotten)
     rb.rewardHub = undefined;
     const reward = await this.tokenInfo(getAddress(rb.rewardToken!));
-    const balance: bigint = await new Contract(reward.address, ERC20_ABI, this.chain.provider).balanceOf(this.account, {
-      blockTag: this.chain.readTag,
-    });
-    const amount = min(BigInt(rb.rewardAmount ?? '0'), balance);
+    // with the rewards of earlier operations that were not worth their swap yet
+    const amount = await this.rewardAmountOf(rb, reward);
     if (rb.zapTo && amount > 0n) {
       // the app swaps the whole payout into the chosen token: a swap into the pool's tokens first would be one too many
       await this.recordPayout(reward, amount);
       rb.rewardKept = (BigInt(rb.rewardKept ?? '0') + amount).toString();
       rb.rewardAmount = undefined;
+      this.dropCarry(reward.address);
       rb.step = 'swap';
       this.save();
       return;
@@ -2720,6 +2775,9 @@ export class Rebalancer {
       await this.swapFablesReward(rb, reward, amount, meta);
       return;
     }
+    // a few cents of rewards (a narrow range rebalances often) are not worth the gas of their swap: kept for the next
+    // rebalance (a compound, an exit or a decrease is there for the rewards: they go now)
+    if (amount > 0n && rb.kind === undefined && !(await this.rewardWorthSwapping(rb, reward, amount))) return;
     const direct = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
     const hub = amount > 0n ? await this.hubRewardRoute(reward, amount, meta, direct) : undefined;
     const better = amount > 0n ? await this.aggregatorRewardRoute(reward, amount, meta, hub ?? direct) : undefined;
@@ -2751,6 +2809,7 @@ export class Rebalancer {
     }
     const route = direct;
     if (!route) {
+      this.dropCarry(reward.address);
       if (amount > 0n) {
         await this.recordPayout(reward, amount);
         this.out.warn(
@@ -3332,6 +3391,34 @@ export class Rebalancer {
       case 'approve':
         rb.pendingTx = undefined;
         break;
+      case 'gasSwap': {
+        rb.pendingTx = undefined;
+        const top = rb.gasTopUp;
+        if (!top?.token) break;
+        const spent = max0(-netTokenFlow(receipt, top.token, this.account));
+        const got = max0(netTokenFlow(receipt, top.weth, this.account));
+        if (getAddress(top.token) === getAddress(token0)) rb.budget0 = max0(BigInt(rb.budget0) - spent).toString();
+        else if (getAddress(top.token) === getAddress(token1)) rb.budget1 = max0(BigInt(rb.budget1) - spent).toString();
+        rb.gasTopUp = { phase: 'unwrap', weth: top.weth, amount: got.toString() };
+        const tokenIn = await this.tokenInfo(getAddress(top.token));
+        this.out.log(`Für Gas getauscht: ${this.fmt(spent, tokenIn)} gegen ${this.fmt(got, await this.tokenInfo(top.weth))}`);
+        break;
+      }
+      case 'gasUnwrap': {
+        rb.pendingTx = undefined;
+        const top = rb.gasTopUp;
+        if (!top?.amount) break;
+        const amount = BigInt(top.amount);
+        if (top.fromBudget === 0) rb.budget0 = max0(BigInt(rb.budget0) - amount).toString();
+        if (top.fromBudget === 1) rb.budget1 = max0(BigInt(rb.budget1) - amount).toString();
+        rb.gasTopUp = undefined;
+        rb.gasChecked = true;
+        // the gas leaves the position (what it pays is booked as gas when it is used)
+        const wethInfo = await this.tokenInfo(top.weth);
+        await this.recordPayout(wethInfo, amount);
+        this.out.log(`⛽ Gas aus dem Budget nachgekauft: ${gasAmountText(amount, this.gasSymbol())} sind jetzt im Wallet.`);
+        break;
+      }
       case 'wrap': {
         rb.pendingTx = undefined;
         const wrapped = netTokenFlow(receipt, token0, this.account);
@@ -3425,6 +3512,7 @@ export class Rebalancer {
           rb.pendingTx = undefined;
           rb.rewardHubAmount = got.toString();
           rb.rewardAmount = undefined;
+          if (rb.rewardToken) this.dropCarry(rb.rewardToken);
           rb.step = 'swapReward';
           this.out.log(`${this.rewardSymbol()} in ${hub.symbol} getauscht: ${this.fmt(got, hub)} (1. Schritt)`);
           break;
@@ -3437,6 +3525,7 @@ export class Rebalancer {
         rb.budget0 = (BigInt(rb.budget0) + max0(delta0)).toString();
         rb.budget1 = (BigInt(rb.budget1) + max0(delta1)).toString();
         rb.rewardAmount = undefined;
+        if (rb.rewardToken) this.dropCarry(rb.rewardToken);
         rb.step = 'swap';
         this.out.log(`${this.rewardSymbol()} getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
         break;
@@ -4996,6 +5085,12 @@ export class Rebalancer {
           const allRewards = (rewards ?? 0) + (rewardsLocked ?? 0);
           rewardUsd = allRewards && reward ? prices[2] : undefined;
           if (allRewards && rewardUsd !== undefined) totalValue += allRewards * rewardUsd;
+          // rewards kept in the wallet for a later swap are the position's as well
+          const carry = this.state.rewardCarry;
+          if (carry && rewardAddress && prices[2] !== undefined && getAddress(carry.token) === getAddress(rewardAddress)) {
+            const info = await this.tokenInfo(getAddress(carry.token)).catch(() => undefined);
+            if (info) totalValue += Number(formatUnits(BigInt(carry.amount), info.decimals)) * prices[2];
+          }
         }
       } else {
         totalValue = total0 * price + total1;
@@ -5427,7 +5522,7 @@ export class Rebalancer {
   private async recordGas(receipt: TransactionReceipt): Promise<void> {
     const stats = this.state.stats;
     // a step that failed after its transaction was confirmed processes the same receipt again
-    if (!stats || this.gasRecorded.has(receipt.hash)) return;
+    if (this.gasRecorded.has(receipt.hash)) return;
     this.gasRecorded.add(receipt.hash);
     if (this.gasRecorded.size > 50) this.gasRecorded.delete(this.gasRecorded.values().next().value!);
     let wei = receipt.gasUsed * receipt.gasPrice;
@@ -5437,6 +5532,10 @@ export class Rebalancer {
     } catch {
       // the L1 fee is small; without it the gas is a little too low
     }
+    // what a transaction costs on this chain lately (how much gas the wallet must keep, see planGasTopUp)
+    const last = this.state.txFeeWei === undefined ? undefined : BigInt(this.state.txFeeWei);
+    this.state.txFeeWei = (last === undefined ? wei : (last * 3n + wei) / 4n).toString();
+    if (!stats) return;
     const eth = Number(formatEther(wei));
     stats.gasEth += eth;
     const ethInUnit = await this.ethInUnit();
@@ -5847,6 +5946,285 @@ export class Rebalancer {
    * Fables pools with native ETH: wraps the operation's ETH (what came out of the pool, a deposit's refund, ETH
    * unwrapped for a deposit that did not happen) into WETH. Never more than that: the wallet's own ETH for gas stays.
    */
+
+  // ---------------------------------------------------------------- gas from the budget
+
+  /** Symbol of the chain's gas coin (ETH, BNB, POL, ...). */
+  private gasSymbol(): string {
+    return chainInfo(this.chain.chainId)?.gasSymbol ?? 'ETH';
+  }
+
+  /** What a transaction of the bot costs on this chain: the average of the last receipts, else a typical one. */
+  private async txFee(): Promise<bigint> {
+    if (this.state.txFeeWei) return BigInt(this.state.txFeeWei);
+    const [baseFee, tip] = await Promise.all([this.chain.baseFee(), this.chain.suggestedPriorityFee()]);
+    return TYPICAL_TX_GAS * (baseFee + tip);
+  }
+
+  /**
+   * Whether gas may be bought from the budget now: a rebalance (or, when a step found too little gas, a compound)
+   * whose budget is in the wallet and not paid in yet. `reactive`: a step found too little gas (then also during the
+   * mint and the top-ups of the new position). Not for Fables (the operation's ETH is part of the budget there) and not
+   * for exits, decreases and claims (what they pay out is the user's).
+   */
+  private mayBuyGas(rb: RebalanceState, reactive: boolean): boolean {
+    if (!this.oracle?.gasWethAddress || this.fables) return false;
+    if (rb.kind !== undefined && (rb.kind !== 'compound' || !reactive)) return false;
+    if (!reactive && rb.topUps !== undefined) return false;
+    const steps: readonly Step[] = reactive ? ['swapReward', 'swap', 'mint', 'increase'] : ['swapReward', 'swap', 'mint'];
+    if (!steps.includes(rb.step)) return false;
+    return BigInt(rb.budget0) > 0n || BigInt(rb.budget1) > 0n;
+  }
+
+  /**
+   * Once per rebalance, when its budget is in the wallet: does the gas coin in the wallet cover the rest of it and the
+   * first steps of the next one (which come before a budget is there to buy gas from)? If not, a part of the budget
+   * becomes gas (see planGasTopUp).
+   */
+  private async checkGasForRest(rb: RebalanceState): Promise<void> {
+    // the budget may be one token only before the swap (the price left the range): without a pool from it to WETH the
+    // check comes again after the swap (at the latest before the mint)
+    const { plan, later } = await this.planGasTopUp(rb, false, rb.step !== 'mint');
+    if (later) rb.gasCheckedStep = rb.step;
+    else rb.gasChecked = true;
+    if (plan) rb.gasTopUp = plan;
+    this.save();
+  }
+
+  /**
+   * Gas to buy from the budget: enough for about GAS_TOP_UP_TXS transactions, at most GAS_TOP_UP_MAX_SHARE of the
+   * budget and GAS_TOP_UP_MAX_USD. WETH of the pair is unwrapped (one transaction); else the token with more of the
+   * budget is swapped into WETH in a pool of the DEX and that is unwrapped. Undefined: nothing to buy (enough gas, or
+   * `force` not set) or no way to (logged).
+   */
+  private async planGasTopUp(rb: RebalanceState, force: boolean, mayWait = false): Promise<{ plan?: GasTopUp; later?: boolean }> {
+    const oracle = this.oracle!;
+    const weth = getAddress(oracle.gasWethAddress!);
+    const meta = await this.poolMeta(rb.pool);
+    const symbol = this.gasSymbol();
+    const [balance, fee] = await Promise.all([this.chain.provider.getBalance(this.account, this.chain.readTag), this.txFee()]);
+    // twice the fee of a transaction: nodes check gas limit × fee cap, not what is paid
+    const need = GAS_REST_TXS * fee * 2n;
+    if (!force && balance >= need) return {};
+    let buy = GAS_TOP_UP_TXS * fee * 2n - balance;
+    if (buy < need) buy = need;
+    const tokens = [meta.token0, meta.token1] as const;
+    const budget = [BigInt(rb.budget0), BigInt(rb.budget1)];
+    const [ethUsd, usd0, usd1] = await Promise.all([weth, meta.token0.address, meta.token1.address].map((address) => oracle.usd(address).catch(() => undefined)));
+    const usd = [usd0, usd1];
+    const wethIndex = tokens.findIndex((token) => getAddress(token.address) === weth);
+    const priced = ethUsd !== undefined && usd0 !== undefined && usd1 !== undefined;
+    const worth = (index: number) => Number(formatUnits(budget[index]!, tokens[index]!.decimals)) * (usd[index] ?? 0);
+    const why = `Wenig ${symbol} für Gas (${gasAmountText(balance, symbol)}, der Rest des Ablaufs braucht bis zu ${gasAmountText(need, symbol)})`;
+    if (priced) {
+      const capUsd = Math.min(GAS_TOP_UP_MAX_USD, (worth(0) + worth(1)) * GAS_TOP_UP_MAX_SHARE);
+      const cap = toBigIntFloor((capUsd / ethUsd) * 1e18, buy);
+      if (cap < buy) buy = cap;
+      if (Number(formatEther(buy)) * ethUsd < GAS_TOP_UP_MIN_USD) {
+        this.out.log(`${why}, aber das Budget ist zu klein, um davon Gas zu kaufen.`);
+        return {};
+      }
+    } else if (wethIndex >= 0) {
+      const cap = (budget[wethIndex]! * BigInt(Math.round(GAS_TOP_UP_MAX_SHARE * 1000))) / 1000n;
+      if (cap < buy) buy = cap;
+    } else {
+      this.out.log(`${why}, ohne Dollarpreise kann ich davon kein Gas aus dem Budget kaufen.`);
+      return {};
+    }
+    if (buy <= 0n) return {};
+    if (wethIndex >= 0 && budget[wethIndex]! >= buy) {
+      this.out.log(`⛽ ${why}: ich wandle ${this.fmt(buy, tokens[wethIndex]!)} des Budgets in ${symbol} um.`);
+      return { plan: { phase: 'unwrap', weth, amount: buy.toString(), fromBudget: wethIndex as 0 | 1 } };
+    }
+    if (!priced || this.v4) {
+      if (mayWait && wethIndex >= 0) return { later: true };
+      this.out.log(`${why}, einen Tausch in ${symbol} kann ich bei diesem Pool nicht planen.`);
+      return {};
+    }
+    const wethInfo = await this.tokenInfo(weth);
+    const order = [0, 1].filter((index) => index !== wethIndex).sort((a, b) => worth(b) - worth(a));
+    for (const index of order) {
+      const token = tokens[index]!;
+      // a little more in for the pool's fee and the price impact
+      const amountIn = toBigIntFloor(((Number(formatEther(buy)) * ethUsd! * 1.03) / usd[index]!) * 10 ** token.decimals, budget[index]!);
+      if (amountIn === 0n || amountIn >= budget[index]!) continue;
+      const route = await this.gasRoute(token, amountIn, weth);
+      // a pool that gives far less than the prices say is too thin (or its price is off): not that one
+      if (!route || route.amountOut * 100n < buy * 90n) continue;
+      this.out.log(
+        `⛽ ${why}: ich tausche ${this.fmt(amountIn, token)} des Budgets in ${this.fmt(route.amountOut, wethInfo)} und wandle sie in ${symbol} um ` +
+          `(etwa ${formatUsd(Number(formatEther(route.amountOut)) * ethUsd!)}).`,
+      );
+      return { plan: { phase: 'swap', weth, token: token.address, amountIn: amountIn.toString(), key: route.key, expected: route.amountOut.toString() } };
+    }
+    if (mayWait) return { later: true };
+    this.out.log(`${why}, es gibt keinen Pool von ${tokens.map((token) => token.symbol).join(' oder ')} zu ${wethInfo.symbol} für das Nachkaufen.`);
+    return {};
+  }
+
+  /** Best pool of the DEX from `tokenIn` to the wrapped gas coin for `amountIn`. */
+  private async gasRoute(tokenIn: TokenInfo, amountIn: bigint, weth: string): Promise<{ key: number; amountOut: bigint } | undefined> {
+    const keys = await this.poolKeys();
+    const routes = await Promise.all(
+      keys.map(async (key) => {
+        const address = await this.dex.poolOf(this.factory!, tokenIn.address, weth, key);
+        if (address === ZeroAddress) return undefined;
+        if ((await this.dex.pool(address, this.chain.provider).liquidity()) === 0n) return undefined;
+        const quote = await this.quoteIn({ pool: address, tokenIn: tokenIn.address, tokenOut: weth, key, amountIn }, undefined, true);
+        return quote && quote.amountOut > 0n ? { key, amountOut: quote.amountOut } : undefined;
+      }),
+    );
+    let best: { key: number; amountOut: bigint } | undefined;
+    for (const route of routes) if (route && (!best || route.amountOut > best.amountOut)) best = route;
+    return best;
+  }
+
+  /** The open top-up: the swap into WETH, then the unwrap into the gas coin. */
+  private async stepGasTopUp(rb: RebalanceState): Promise<void> {
+    const top = rb.gasTopUp!;
+    const symbol = this.gasSymbol();
+    const weth = await this.tokenInfo(top.weth);
+    const held = async (token: TokenInfo): Promise<bigint> =>
+      new Contract(token.address, ERC20_ABI, this.chain.provider).balanceOf(this.account, { blockTag: this.chain.readTag });
+    if (top.phase === 'swap') {
+      const token = await this.tokenInfo(getAddress(top.token!));
+      const amountIn = min(BigInt(top.amountIn!), await held(token));
+      if (amountIn === 0n) {
+        rb.gasTopUp = undefined;
+        this.save();
+        return;
+      }
+      await this.ensureAllowance(rb, token, this.cfg.swapRouter, amountIn, 'Router');
+      const params = {
+        tokenIn: token.address,
+        tokenOut: weth.address,
+        key: top.key!,
+        recipient: this.account,
+        deadline: await this.deadline(),
+        amountIn,
+        amountOutMinimum: applySlippage(BigInt(top.expected!), this.cfg.slippagePercent),
+      };
+      const label = `Für Gas: ${this.fmt(amountIn, token)} gegen mindestens ${this.fmt(params.amountOutMinimum, weth)} tauschen`;
+      const receipt = await this.sendSwap(rb, 'gasSwap', label, { to: this.cfg.swapRouter, data: this.dex.swapData(params) });
+      await this.complete(rb, 'gasSwap', receipt);
+      return;
+    }
+    const amount = min(BigInt(top.amount!), await held(weth));
+    if (amount === 0n) {
+      rb.gasTopUp = undefined;
+      this.save();
+      return;
+    }
+    // WETH9 emits no Transfer on withdraw: the amount booked is the one sent
+    top.amount = amount.toString();
+    this.save();
+    const request = { to: weth.address, data: wethIface.encodeFunctionData('withdraw', [amount]) };
+    const receipt = await this.send(rb, 'gasUnwrap', `${this.fmt(amount, weth)} in ${symbol} umwandeln (Gas)`, request);
+    await this.complete(rb, 'gasUnwrap', receipt);
+  }
+
+  /**
+   * A step found too little of the gas coin (nothing sent). The reward swap waits (the rewards stay in the wallet and go
+   * with the next ones), else gas is bought from the budget once more, else the operation waits for the user to send
+   * some: told once, looked at again every few minutes, no failure (the five failures would only pause it longer).
+   */
+  private async onGasShort(rb: RebalanceState, error: GasShortError): Promise<void> {
+    const symbol = this.gasSymbol();
+    if (rb.step === 'swapReward' && !rb.gasTopUp && rb.rewardToken && rb.rewardHub === undefined) {
+      const reward = await this.tokenInfo(getAddress(rb.rewardToken));
+      const amount = await this.rewardAmountOf(rb, reward);
+      this.keepReward(rb, reward, amount, `${error.message} Die ${reward.symbol}-Rewards bleiben vorerst im Wallet, ich tausche sie beim nächsten Mal mit.`);
+      return;
+    }
+    if (!rb.gasTopUp && (rb.gasTopUpTries ?? 0) < GAS_TOP_UP_TRIES && this.mayBuyGas(rb, true)) {
+      rb.gasTopUpTries = (rb.gasTopUpTries ?? 0) + 1;
+      this.save();
+      const { plan } = await this.planGasTopUp(rb, true);
+      if (plan) {
+        rb.gasTopUp = plan;
+        rb.gasChecked = true;
+        this.save();
+        return;
+      }
+    }
+    // a top-up that bought nothing yet is planned anew after the pause (the user may send gas meanwhile)
+    if (rb.gasTopUp?.phase === 'swap') {
+      rb.gasTopUp = undefined;
+      rb.gasChecked = undefined;
+    }
+    rb.gasShort = true;
+    rb.retryAt = Date.now() + GAS_WAIT_MS;
+    rb.retryReason = `zu wenig ${symbol} für Gas`;
+    const told = rb.gasShortTold;
+    rb.gasShortTold = true;
+    this.save();
+    const text =
+      `⛽ ${this.operationName(rb)} wartet: ${error.message} Die Tokens liegen in deinem Wallet bzw. noch in der Position. ` +
+      `${this.hints.sendGas}, dann geht es von selbst weiter; ich schaue alle ${GAS_WAIT_MS / 60_000} Minuten nach. ${this.hints.goOnNow}`;
+    if (told) this.throttledLog(text, 'gas-short');
+    else await this.out.notify(text);
+  }
+
+  /** True while the open operation waits for the gas coin (a gas bot may buy it then, see Engine.chainWaitsForGas). */
+  waitsForGas(): boolean {
+    return this.state.rebalance?.gasShort === true;
+  }
+
+  /** The reward of the operation and the one kept from earlier ones (rewardCarry), at most what the wallet holds. */
+  private async rewardAmountOf(rb: RebalanceState, reward: TokenInfo): Promise<bigint> {
+    const balance: bigint = await new Contract(reward.address, ERC20_ABI, this.chain.provider).balanceOf(this.account, {
+      blockTag: this.chain.readTag,
+    });
+    return min(BigInt(rb.rewardAmount ?? '0') + this.carriedReward(reward.address), balance);
+  }
+
+  /** Rewards of earlier operations kept in the wallet (rewardCarry) of this token; 0 for another one. */
+  private carriedReward(token: string): bigint {
+    const carry = this.state.rewardCarry;
+    return carry && getAddress(carry.token) === getAddress(token) ? BigInt(carry.amount) : 0n;
+  }
+
+  /** The kept rewards of this token went into a swap or a payout. */
+  private dropCarry(token: string): void {
+    if (this.carriedReward(token) > 0n) this.state.rewardCarry = undefined;
+  }
+
+  /** The reward stays in the wallet, the operation goes on with its swap; the next reward swap takes it along. */
+  private keepReward(rb: RebalanceState, reward: TokenInfo, amount: bigint, message: string): void {
+    if (amount > 0n) this.state.rewardCarry = { token: reward.address, amount: amount.toString() };
+    rb.rewardAmount = undefined;
+    rb.step = 'swap';
+    this.save();
+    this.out.log(message);
+  }
+
+  /**
+   * False, and the reward kept for the next time, when its swap (an approval and the swap) costs more than a third
+   * of what it is worth. Without prices it is swapped as before.
+   */
+  private async rewardWorthSwapping(rb: RebalanceState, reward: TokenInfo, amount: bigint): Promise<boolean> {
+    const oracle = this.oracle;
+    const weth = oracle?.gasWethAddress;
+    if (!oracle || !weth) return true;
+    const [rewardUsd, ethUsd, fee] = await Promise.all([
+      oracle.usd(reward.address).catch(() => undefined),
+      oracle.usd(weth).catch(() => undefined),
+      this.txFee(),
+    ]);
+    if (rewardUsd === undefined || ethUsd === undefined) return true;
+    const value = Number(formatUnits(amount, reward.decimals)) * rewardUsd;
+    const gas = Number(formatEther(fee * 2n)) * ethUsd;
+    if (value >= REWARD_SWAP_GAS_FACTOR * gas) return true;
+    this.keepReward(
+      rb,
+      reward,
+      amount,
+      `${this.fmt(amount, reward)} (etwa ${formatUsd(value)}) lohnen den Tausch noch nicht, er kostet etwa ${formatUsd(gas)} Gas. ` +
+        'Ich behalte sie im Wallet und tausche sie mit den nächsten Rewards.',
+    );
+    return false;
+  }
+
   private async wrapNative(rb: RebalanceState): Promise<void> {
     const meta = await this.poolMeta(rb.pool);
     let amount = this.nativeHeld(rb);

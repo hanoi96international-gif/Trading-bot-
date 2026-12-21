@@ -39,6 +39,18 @@ der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrec
 2. **Liquidität abziehen** und die angefallenen Handelsgebühren einsammeln.
 3. **AERO tauschen:** Die eben ausgezahlten AERO-Rewards tauscht er in die Pool-Tokens, damit sie in die
    neue Position fließen. Findet er keinen Pool zum Tauschen, bleiben sie im Wallet, und er sagt Bescheid.
+   **Ab 1.57.0** tauscht er sie nur, wenn sie mindestens dreimal so viel wert sind wie das Gas für Freigabe und
+   Tausch. Sonst (bei engen Ranges mit häufigen Rebalances oft nur wenige Cent) bleiben sie im Wallet, gehören
+   weiter zur Position und gehen beim nächsten Rebalance mit den neuen Rewards in einem Tausch.
+   **Gas (ab 1.57.0):** Sobald die Tokens im Wallet sind, prüft er, ob das ETH (bzw. BNB, POL …) für den Rest des
+   Rebalance und die ersten Schritte des nächsten reicht. Wenn nicht, kauft er Gas aus dem Budget nach: WETH des
+   Paars wandelt er um, sonst tauscht er einen Teil des Tokens mit dem größeren Anteil im Pool des DEX gegen WETH
+   und wandelt das um (Gas für etwa 30 Transaktionen, höchstens 3 % des Budgets und 25 $; im Verlauf „Gas aus dem
+   Budget nachgekauft“). Ist zu wenig ETH da, um eine Transaktion zu senden, senkt er zuerst die
+   Gebühren-Obergrenze auf das, was das Guthaben deckt (bezahlt wird ohnehin nur der Grundpreis), und lässt den
+   Reward-Tausch aus. Geht es trotzdem nicht, wartet der Rebalance, meldet einmal „⛽ Rebalance wartet: Zu wenig
+   ETH für Gas …“ und schaut alle 5 Minuten nach (zählt nicht als Fehler). Bis 1.56.0 pausierte er nach 5 Fehlern
+   „insufficient funds for intrinsic transaction cost“ eine Stunde lang.
 4. **Tauschen**, sodass das Verhältnis der beiden Tokens zur neuen Range passt. Getauscht wird im selben Pool.
 5. **Neue Position anlegen** um den aktuellen Preis: mit derselben ±-Spanne wie die Position, mit der du
    angefangen hast (z. B. −10 % / +10 %), oder mit der Spanne, die du von Hand eingestellt hast.
@@ -2475,6 +2487,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „Update fehlgeschlagen“ / Prüfsumme passt nicht | GitHub liefert kurz nach einer neuen Version manchmal noch die alte Datei aus. Ein paar Minuten warten und noch einmal „Jetzt aktualisieren“. |
 | Neue Position erscheint nicht in der App | Die App wartet auf die Bestätigung der Transaktion. Kommt nach ein paar Minuten nichts, die App einmal ganz schließen und neu öffnen (sie prüft dann die Browser-Transaktionen nochmal), sonst unter „Vorhandene Position hinzufügen“ Netzwerk und Nummer eintragen. Bis Version 1.2.2 erkannte die App Positionen nicht, die aero.xyz beim Anlegen gleich stakt; ab 1.2.3 holt sie die der letzten 7 Tage nach. |
 | „Tageslimit erreicht“ | Der Preis schwankt stark. Abwarten, eine breitere Range wählen oder das Limit unter Optionen → Bot und Telegram höher stellen (bei Ranges unter 1 % schnell erreicht). |
+| „⛽ Rebalance wartet: Zu wenig ETH für Gas …“ (bis 1.56.0: „insufficient funds for intrinsic transaction cost“) | Im Wallet ist zu wenig vom Gas-Coin der Chain (ETH auf Arbitrum, Base …), und der Bot konnte keins aus dem Budget nachkaufen (dafür reichte es schon nicht mehr). Etwas ETH auf diese Chain bringen (Reiter Swap → Bridge, ein paar Dollar reichen auf L2s für viele Rebalances), dann geht es von selbst weiter (er schaut alle 5 Minuten) oder sofort mit „Jetzt weiter“. Ein Gas-Wächter (Reiter Bots) kauft ab 1.57.0 auch nach, während der Rebalance auf Gas wartet. |
 | „Rebalance pausiert: 5 Fehler …“ | Nach 5 Fehlern in Folge (fehlgeschlagene Transaktionen, Ablehnungen der Chain) pausiert der Bot 5 min, bei Wiederholung länger (bis 60 min), und macht dann von selbst an derselben Stelle weiter. Häufigste Ursache: kein ETH mehr für Gas. Nach dem Beheben in der App „Jetzt weiter“ tippen bzw. am Rechner neu starten. Bis 1.9.2 hieß das „angehalten“ und blieb stehen. |
 | „Mindest-Stakezeit … Warten kostet weniger“ | Kein Fehler: Ein Rebalance jetzt ließe die AERO-Rewards seit dem Staken verfallen. Der Bot fängt an, sobald die Frist vorbei ist (die Uhrzeit steht dabei). |
 | „Offene AERO-Rewards … frei ab …“ / bis 1.11.1 „0 AERO“ direkt nach dem Staken | Kein Fehler: Der Gauge zahlt AERO erst nach seiner Mindest-Stakezeit aus (bei manchen Pools auf Base 1.500 Blöcke, etwa 50 min) und meldet bis dahin 0. Ab 1.11.2 zeigt die App den gesperrten Betrag mit der Uhrzeit. Entstaken oder ein Rebalance vorher lässt ihn verfallen. |
@@ -2926,6 +2939,31 @@ Vertrag ist `msg.sender` dann Multicall3: Aufrufe, die davon abhängen (Quotes, 
 gehen einzeln. Der Rechner-Bot nutzt den `JsonRpcProvider` von ethers, der Anfragen selbst als JSON-RPC-Liste bündelt.
 Damit Bündel entstehen, stellen Preise (`src/prices.ts`), Wallet, Rebalancer (Lesen der Position, Ansicht) und
 Positionssuche ihre Aufrufe parallel.
+
+Wenig Gas (ab 1.57.0): `Chain.send` liest das Guthaben des Gas-Coins mit (am `readTag`). Deckt es Gaslimit ×
+Gebühren-Obergrenze (2 × Grundpreis + Tip) + `value` nicht, senkt `fitFeeCap` die Obergrenze auf das, was es deckt,
+solange sie mindestens `minFeeCap` (1,25 × Grundpreis + Tip) bleibt; sonst wirft `send` vor dem Signieren einen
+`GasShortError` (`have`, `want`). Schlägt schon die Schätzung fehl, weil die Node sie auf Guthaben / Obergrenze
+begrenzt, fragt `estimateWithLittleGas` mit `minFeeCap` und zuletzt ohne Gebühren: klappt nur das, fehlt Gas, sonst
+ist es ein echter Revert. Eine Ablehnung der Node („insufficient funds for gas * price + value: … have … want …“)
+wird über `gasShortOf` ebenfalls zum `GasShortError`; `sendAndWait` (`src/app/tx.ts`) senkt die Obergrenze genauso.
+Im Rebalancer zählt `GasShortError` nicht als Fehler (`onGasShort`): Der Reward-Tausch wird ausgelassen
+(`keepReward`, `BotState.rewardCarry`), sonst Gas aus dem Budget gekauft, sonst wartet der Vorgang
+(`RebalanceState.gasShort`, `retryAt` + 5 min, eine Meldung). Vorbeugend prüft `checkGasForRest` einmal je
+Rebalance, sobald das Budget im Wallet ist (Schritt `swapReward` bzw. `swap`), ob das Guthaben `GAS_REST_TXS` (9)
+Transaktionen zur doppelten Gebühr deckt; die Gebühr einer Transaktion ist der gleitende Mittelwert der Belege
+(`BotState.txFeeWei`, aus `recordGas`, vorher 400.000 Gas zum Grundpreis). `planGasTopUp` kauft Gas für
+`GAS_TOP_UP_TXS` (30) Transaktionen, höchstens 3 % des Budgets und 25 $: WETH des Paars wird umgewandelt
+(`gasUnwrap`), sonst der Token mit dem größeren Anteil im Pool des DEX gegen das WETH der Chain getauscht
+(`gasSwap`, `gasRoute`, ein Pool mit weniger als 90 % des erwarteten Ertrags gilt als zu dünn) und umgewandelt.
+WETH9 meldet beim Umwandeln kein Transfer-Event: gebucht wird der gesendete Betrag. Das Gas verlässt die Position
+(`recordPayout`), was es kostet, bucht `recordGas`. `RebalanceState.gasTopUp` speichert den Stand vor jeder
+Transaktion. Der Reward-Tausch läuft nur, wenn der Reward mindestens `REWARD_SWAP_GAS_FACTOR` (3) × das Gas von
+Freigabe und Tausch wert ist (`rewardWorthSwapping`); behaltene Rewards zählen im Wert der Position und in
+`walletTokens` (wie das Budget eines offenen Vorgangs), damit andere Bots sie nicht ausgeben. Der Gas-Wächter darf
+auf einer Chain handeln, deren offene Vorgänge alle auf Gas warten (`Engine.chainWaitsForGas`). e2e-Szenarien **Q**
+(ETH nach dem Abziehen gekürzt: USDC → WETH9 an der Adresse von Base, umgewandelt; ohne ETH: wartet, eine Meldung,
+läuft nach „Jetzt weiter“) und **K** (teures Gas: AERO behalten, beim nächsten Rebalance mitgetauscht).
 
 Nodes, die hinterherhängen (ab 1.54.0): Öffentliche RPCs verteilen Anfragen auf mehrere Nodes, die von Ink ging in
 25 Anfragen einmal einen Block zurück. `RpcOptions.ownTxBlock` (Wallet, Browser, Engine: `SendLock.readTag`, der

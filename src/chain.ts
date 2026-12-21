@@ -7,6 +7,7 @@ import {
   ZeroAddress,
   getAddress,
   id,
+  formatEther,
   isError,
   parseUnits,
   toQuantity,
@@ -151,6 +152,78 @@ export interface SendOptions {
   onBroadcastFailed: () => void;
 }
 
+/**
+ * The wallet has too little of the chain's gas coin for a transaction. Nodes check gas limit × fee cap + value
+ * against the balance before they take it ("insufficient funds for gas * price + value"); the fee cap is already
+ * as low as it can safely be (see fitFeeCap). Nothing was sent.
+ */
+export class GasShortError extends Error {
+  constructor(
+    readonly chainId: bigint | string,
+    /** Balance of the gas coin (wei); undefined: not known. */
+    readonly have?: bigint,
+    /** What the transaction needs at most (wei); undefined: not known (the node refused without saying). */
+    readonly want?: bigint,
+  ) {
+    super(gasShortText(chainId, have, want));
+    this.name = 'GasShortError';
+  }
+}
+
+/** Gas coin amount for messages: 0,0000300 ETH (enough digits to see what is missing). */
+export function gasAmountText(wei: bigint, symbol: string): string {
+  const eth = Number(formatEther(wei));
+  const digits = eth === 0 ? 0 : Math.min(9, Math.max(2, 3 - Math.floor(Math.log10(Math.abs(eth)))));
+  return `${eth.toLocaleString('de-DE', { minimumFractionDigits: Math.min(digits, 4), maximumFractionDigits: digits })} ${symbol}`;
+}
+
+function gasShortText(chainId: bigint | string, have?: bigint, want?: bigint): string {
+  const symbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+  const chain = chainLabel(chainId);
+  if (have === undefined) return `Zu wenig ${symbol} für Gas auf ${chain}.`;
+  if (want === undefined) return `Zu wenig ${symbol} für Gas auf ${chain}: im Wallet ${gasAmountText(have, symbol)}, das reicht für diese Transaktion nicht.`;
+  return (
+    `Zu wenig ${symbol} für Gas auf ${chain}: im Wallet ${gasAmountText(have, symbol)}, die Transaktion braucht bis zu ` +
+    `${gasAmountText(want, symbol)} (bezahlt wird meist weniger).`
+  );
+}
+
+/** What nodes answer when the balance does not cover gas limit × fee cap + value. */
+const GAS_SHORT = /insufficient funds for (?:gas|intrinsic transaction cost)|insufficient funds for transfer|gas required exceeds allowance|max fee per gas .{0,40}higher than|insufficient balance for transfer/i;
+
+/**
+ * The node refused a transaction or an estimate because the wallet has too little of the gas coin: a GasShortError
+ * with what the node named ("have … want …"); undefined for any other error.
+ */
+export function gasShortOf(error: unknown, chainId: bigint | string, balance?: bigint): GasShortError | undefined {
+  if (error instanceof GasShortError) return error;
+  const text = describeError(error);
+  if (!isError(error, 'INSUFFICIENT_FUNDS') && !GAS_SHORT.test(text)) return undefined;
+  const named = /have (\d+) want (\d+)/i.exec(text);
+  if (named) return new GasShortError(chainId, BigInt(named[1]!), BigInt(named[2]!));
+  return new GasShortError(chainId, balance);
+}
+
+/**
+ * Lowest fee cap the app sends with: the base fee may rise by a quarter before the transaction is in a block (on
+ * Ethereum about two full blocks in a row; L2 base fees barely move).
+ */
+export function minFeeCap(baseFee: bigint, tip: bigint): bigint {
+  return (baseFee * 5n) / 4n + tip;
+}
+
+/**
+ * The fee cap a transaction can go out with: the usual one (twice the base fee plus the tip) when the balance covers
+ * gas limit × cap + value; else as much as the balance covers, if that is still at least minFeeCap (what is paid is
+ * the base fee plus the tip, the cap is only the most). Undefined: the balance is too low even for that.
+ */
+export function fitFeeCap(balance: bigint, gasLimit: bigint, value: bigint, baseFee: bigint, tip: bigint, maxFee: bigint): bigint | undefined {
+  if (gasLimit <= 0n || balance >= gasLimit * maxFee + value) return maxFee;
+  if (balance <= value) return undefined;
+  const affordable = (balance - value) / gasLimit;
+  return affordable >= minFeeCap(baseFee, tip) ? affordable : undefined;
+}
+
 export class PendingError extends Error {
   constructor(readonly hash: string) {
     super(`Transaktion ${hash} ist noch nicht bestätigt.`);
@@ -273,10 +346,11 @@ export class Chain {
       // an estimate on a node that has not seen the last transaction yet would fail (tokens not there yet)
       await this.caughtUp();
       // independent reads at once: each round trip from a phone costs a few hundred ms, a rebalance sends up to nine
-      const [baseFee, tip, next] = await Promise.all([
+      const [baseFee, tip, next, balance] = await Promise.all([
         this.baseFee(),
         options.priorityFeeWei ?? this.suggestedPriorityFee(),
         nextNonce(this.provider, wallet.address, this.sendLock),
+        this.provider.getBalance(wallet.address, this.sendLock.readTag),
       ]);
       nonce = next;
       const tx: TransactionRequest = {
@@ -288,9 +362,22 @@ export class Chain {
         maxPriorityFeePerGas: tip,
         maxFeePerGas: baseFee * 2n + tip,
       };
-      const estimate = await this.estimateAfterLastTx(tx);
+      const estimate = await this.estimateAfterLastTx(tx, baseFee, tip, balance);
       const bigBlocks = await usesBigBlocks(this.provider, this.chainId, wallet.address);
       tx.gasLimit = fitGasLimit(this.chainId, estimate, (estimate * 13n) / 10n + 20_000n + (options.extraGas ?? 0n), bigBlocks);
+      // Nodes take a transaction only if the balance covers gas limit × fee cap + value. With little of the gas coin
+      // left, the cap comes down to what the balance covers (what is paid is the base fee plus the tip anyway).
+      const value = request.value === undefined || request.value === null ? 0n : BigInt(request.value);
+      const usual = baseFee * 2n + tip;
+      const cap = fitFeeCap(balance, tx.gasLimit, value, baseFee, tip, usual);
+      if (cap === undefined) throw new GasShortError(this.chainId, balance, tx.gasLimit * minFeeCap(baseFee, tip) + value);
+      if (cap < usual) {
+        tx.maxFeePerGas = cap;
+        this.log(
+          `${options.label}: wenig ${chainInfo(this.chainId)?.gasSymbol ?? 'ETH'} im Wallet, Gebühren-Obergrenze auf ` +
+            `${formatGwei(cap)} statt ${formatGwei(usual)} gwei gesenkt (der Grundpreis ist ${formatGwei(baseFee)} gwei).`,
+        );
+      }
       const raw = await wallet.signTransaction(tx);
       const signedHash = Transaction.from(raw).hash;
       if (!signedHash) throw new Error('Signierte Transaktion hat keinen Hash.');
@@ -298,7 +385,7 @@ export class Chain {
         hash: signedHash,
         raw,
         nonce,
-        maxFeePerGas: (baseFee * 2n + tip).toString(),
+        maxFeePerGas: cap.toString(),
         maxPriorityFeePerGas: tip.toString(),
       });
       try {
@@ -307,7 +394,7 @@ export class Chain {
         if (!isAlreadyKnown(error)) {
           if (isDefiniteRejection(error)) {
             options.onBroadcastFailed();
-            throw error;
+            throw gasShortOf(error, this.chainId, balance) ?? error;
           }
           // No clear answer (timeout, connection lost, gateway error): the transaction may have reached the node.
           // It stays recorded; the next round looks for its receipt and nonce and sends it again if it is unknown.
@@ -343,13 +430,36 @@ export class Chain {
    * estimate fail. Then it is asked again at the block of that transaction: works there → the node lagged and the
    * step is tried again shortly (LaggingNodeError, no failure); fails there too → a real revert.
    */
-  private async estimateAfterLastTx(tx: TransactionRequest): Promise<bigint> {
+  private async estimateAfterLastTx(tx: TransactionRequest, baseFee: bigint, tip: bigint, balance: bigint): Promise<bigint> {
     try {
       return await this.provider.estimateGas(tx);
     } catch (error) {
+      if (isNoAnswer(error)) throw error;
       await this.lagOrThrow(error, () => this.provider.send('eth_estimateGas', [this.provider.getRpcTransaction(tx), toQuantity(this.sendLock.readTag as number)]));
-      throw error;
+      return await this.estimateWithLittleGas(tx, baseFee, tip, balance, error);
     }
+  }
+
+  /**
+   * The estimate failed. Nodes estimate with at most the gas the balance pays at the request's fee cap: with little
+   * of the gas coin the estimate then fails for lack of funds, or the transaction runs out of gas inside a contract
+   * and reverts there (Aero's gauge guard "GL"). Asked once more without fees, which no balance limits: fails as well
+   * → the transaction itself would fail (the first error); works → the estimate, if the balance pays it at the lowest
+   * fee cap the app sends with, else a GasShortError with what it needs.
+   */
+  private async estimateWithLittleGas(tx: TransactionRequest, baseFee: bigint, tip: bigint, balance: bigint, first: unknown): Promise<bigint> {
+    const { maxFeePerGas: _cap, maxPriorityFeePerGas: _tip, ...free } = tx;
+    let estimate: bigint;
+    try {
+      estimate = await this.provider.estimateGas(free);
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      throw first;
+    }
+    const value = tx.value === undefined || tx.value === null ? 0n : BigInt(tx.value);
+    const needs = ((estimate * 13n) / 10n + 20_000n) * minFeeCap(baseFee, tip) + value;
+    if (balance < needs) throw new GasShortError(this.chainId, balance, needs);
+    return estimate;
   }
 
   /**
@@ -788,6 +898,11 @@ export function isNoAnswer(error: unknown): boolean {
   // connection errors of Node.js on the command line: ECONNREFUSED, ENOTFOUND, ECONNRESET, EAI_AGAIN, ...
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' && /^E[A-Z_]+$/.test(code);
+}
+
+function formatGwei(wei: bigint): string {
+  const gwei = Number(wei) / 1e9;
+  return gwei.toLocaleString('de-DE', { maximumSignificantDigits: 4 });
 }
 
 function isAlreadyKnown(error: unknown): boolean {

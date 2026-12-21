@@ -124,6 +124,7 @@ test('a sent transaction not mined in time is handed back as pending (the caller
     getBlock: async () => ({ baseFeePerGas: 1_000_000n }),
     send: async (method: string) => (method === 'eth_maxPriorityFeePerGas' ? '0x1' : null),
     getTransactionCount: async () => 3,
+    getBalance: async () => 10n ** 18n,
     estimateGas: async () => 100_000n,
     broadcastTransaction: async (raw: string) => ({ hash: Transaction.from(raw).hash }),
     getTransactionReceipt: async () => null,
@@ -182,6 +183,7 @@ test('sendAndWait (swaps, bots, bridge) sends a waiting transaction again with h
         throw new Error(method);
       },
       getTransactionCount: async () => 9,
+      getBalance: async () => 10n ** 18n,
       // only the faster version gets into a block (the first one waits with too low a fee)
       getTransactionReceipt: async (hash: string) => (raws.length > 1 && hash === Transaction.from(raws[1]!).hash ? receiptOf(hash, 55) : null),
     };

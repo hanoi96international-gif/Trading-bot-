@@ -56,6 +56,8 @@ interface World {
   prices: Map<string, number>;
   balances: Map<string, bigint>;
   busy: Set<string>;
+  /** Chains whose open rebalances all wait for the gas coin (Engine.chainWaitsForGas). */
+  waitsForGas: Set<string>;
   reserved: Map<string, bigint>;
   /** Swaps asked for (prepareSwap) and sent (swap). */
   asked: { tokenIn?: string; tokenOut?: string; amount: string }[];
@@ -125,6 +127,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       [WETH.toLowerCase(), parseUnits('2', 18)],
     ]),
     busy: new Set<string>(),
+    waitsForGas: new Set<string>(),
     reserved: new Map<string, bigint>(),
     asked: [],
     sent: [],
@@ -159,6 +162,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     signerOn: () => PERPS_SIGNER,
     sendLock: () => ({ readTag: 'latest', run: <T>(work: () => Promise<T>) => work() }),
     chainBusy: (chainId: string) => world.busy.has(chainId),
+    chainWaitsForGas: (chainId: string) => world.waitsForGas.has(chainId),
     positionTokensOn: () => world.reserved,
     status: () => ({ slots: world.slots, ended: world.ended }),
     addPosition: async (chainId: string, id: string, dex: string) => {
@@ -1001,6 +1005,23 @@ test('bot runner: a gas guard buys the gas coin with the stablecoin when it runs
   assert.equal(usdc(world.sent[0]!.amountIn), 17);
   assert.equal(world.asked[0]!.tokenOut, undefined);
   assert.notEqual(world.asked[0]!.tokenIn, NATIVE);
+});
+
+test('bot runner: a gas guard waits for a rebalance on the chain, unless that rebalance waits for gas itself', async () => {
+  const world = makeWorld([
+    { ...dca(), id: 'bot-gas-1', kind: 'gas', chains: ['8453'], minUsd: 5, targetUsd: 20, maxTradeUsd: 25, maxDayUsd: 60 } as BotSettings,
+  ]);
+  world.balances.set('native', parseUnits('0.001', 18));
+  world.busy.add('8453');
+  await world.runner.run();
+  assert.equal(world.sent.length, 0, 'wartet auf den Rebalance');
+  assert.match(world.runner.state('bot-gas-1').note!, /wartet auf einen Rebalance/);
+  // the rebalance cannot go on without gas: the guard is what it waits for
+  world.waitsForGas.add('8453');
+  now += 2 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.sent[0]!.nativeOut, true);
 });
 
 test('bot runner: a gas guard checks each chain on its own: a chain whose node fails leaves the others to their top-up', async () => {

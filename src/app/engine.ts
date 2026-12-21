@@ -518,6 +518,15 @@ export class Engine {
     return this.slotsOn(chainId).some((slot) => this.slotRebalanceOpen(slot));
   }
 
+  /**
+   * True if every open operation on the chain waits for its gas coin (too little in the wallet, no top-up from the
+   * budget possible): a gas bot may buy it then, though the chain is busy (its budget is reserved, see walletTokens).
+   */
+  chainWaitsForGas(chainId: string): boolean {
+    const open = this.slotsOn(chainId).filter((slot) => this.slotRebalanceOpen(slot));
+    return open.length > 0 && open.every((slot) => slot.bot?.waitsForGas() === true);
+  }
+
   /** Tokens of the positions on a chain (lower-case address) and what the position bots keep of each in the wallet. */
   positionTokensOn(chainId: string): Map<string, bigint> {
     const out = new Map<string, bigint>();

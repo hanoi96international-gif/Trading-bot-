@@ -5,6 +5,10 @@ import { Contract, Interface, Transaction, type Provider, type TransactionReceip
 import { ERC20_ABI } from '../abis.ts';
 import {
   BlockGasError,
+  GasShortError,
+  fitFeeCap,
+  gasShortOf,
+  minFeeCap,
   SPEED_UP_BIG_BLOCKS_MS,
   SPEED_UP_MS,
   fasterFees,
@@ -80,7 +84,16 @@ export async function sendAndWait(
     if (error instanceof BlockGasError) throw fail(error.message);
     throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
   }
-  let [fees, nonce] = await Promise.all([wallet.fees(provider), nextNonce(provider, engine.address, lock)]);
+  let [fees, nonce, balance] = await Promise.all([
+    wallet.fees(provider),
+    nextNonce(provider, engine.address, lock),
+    provider.getBalance(engine.address, lock.readTag),
+  ]);
+  // little of the gas coin left: the fee cap down to what the balance covers (paid is the base fee plus the tip)
+  const baseFee = (fees.maxFee - fees.tip) / 2n;
+  const cap = fitFeeCap(balance, gasLimit, value, baseFee, fees.tip, fees.maxFee);
+  if (cap === undefined) throw fail(new GasShortError(chainId, balance, gasLimit * minFeeCap(baseFee, fees.tip) + value).message);
+  fees = { tip: fees.tip, maxFee: cap };
   const sign = (tip: bigint, maxFee: bigint) =>
     engine.signerOn(provider).signTransaction({
       type: 2,
@@ -98,6 +111,8 @@ export async function sendAndWait(
   try {
     await provider.send('eth_sendRawTransaction', [raw]);
   } catch (error) {
+    const short = gasShortOf(error, chainId, balance);
+    if (short) throw fail(short.message);
     if (!/already known|known transaction/i.test(shortError(error))) throw fail(`Senden fehlgeschlagen: ${shortError(error)}`);
   }
   // every version of it (same nonce and content): whichever is mined

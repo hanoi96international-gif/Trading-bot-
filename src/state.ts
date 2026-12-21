@@ -1,8 +1,29 @@
 import type { KeptStreamLeaf } from './fables.ts';
 
 export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake' | 'claim';
-/** Besides the steps: approvals, and (Fables pools with native ETH) wrapping ETH into WETH and back. */
-export type TxKind = Step | 'approve' | 'wrap' | 'unwrap';
+/**
+ * Besides the steps: approvals, (Fables pools with native ETH) wrapping ETH into WETH and back, and buying gas from the
+ * budget (a part of it swapped into the wrapped gas coin, which is unwrapped then; see GasTopUp).
+ */
+export type TxKind = Step | 'approve' | 'wrap' | 'unwrap' | 'gasSwap' | 'gasUnwrap';
+
+/**
+ * Gas bought from the budget of a rebalance, when the wallet has too little of the chain's gas coin for the rest of it:
+ * a part of the budget swapped into the wrapped gas coin (WETH) and unwrapped, or WETH of the budget unwrapped.
+ */
+export interface GasTopUp {
+  phase: 'swap' | 'unwrap';
+  /** Wrapped gas coin of the chain (WETH, WBNB, ...). */
+  weth: string;
+  /** Swap: the token of the pool that pays and how much of it (raw units), the pool's key and what it should bring. */
+  token?: string;
+  amountIn?: string;
+  key?: number;
+  expected?: string;
+  /** Unwrap: how much WETH (raw units); `fromBudget`: index of the pool token it is taken from (WETH of the pair). */
+  amount?: string;
+  fromBudget?: 0 | 1;
+}
 
 /** A signed transaction whose outcome is not processed yet. Stored before it is broadcast. */
 export interface PendingTx {
@@ -111,6 +132,16 @@ export interface RebalanceState {
   topUps?: number;
   /** The pool was too thin for the whole swap to the ratio once already (the user has been told). */
   thinPool?: boolean;
+  /** The gas for the rest of the operation was checked (once, before the swaps); a top-up from the budget is open. */
+  gasChecked?: boolean;
+  /** The step at which the check found no token of the budget to pay for gas (looked at again at a later step). */
+  gasCheckedStep?: Step;
+  gasTopUp?: GasTopUp;
+  /** Top-ups planned because a step found too little gas (at most two per operation). */
+  gasTopUpTries?: number;
+  /** The operation waits for the gas coin (too little in the wallet, no top-up possible); the user has been told. */
+  gasShort?: boolean;
+  gasShortTold?: boolean;
 }
 
 export interface HistoryEntry {
@@ -168,6 +199,13 @@ export interface BotState {
   lastCompoundAt?: number;
   /** Reward token of the gauge (AERO), known after the first payout. */
   rewardToken?: string;
+  /**
+   * Rewards kept in the wallet because their swap was not worth its gas yet (or the gas coin ran short): they belong to
+   * the position and are swapped with the next rewards (raw amount).
+   */
+  rewardCarry?: { token: string; amount: string };
+  /** What a transaction of the bot cost on this chain lately (wei, a running average of the receipts). */
+  txFeeWei?: string;
   stats?: Stats;
   /** Leftovers of earlier rebalances that are still in the wallet and belong to the position. */
   leftover0: string;

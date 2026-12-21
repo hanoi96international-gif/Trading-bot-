@@ -29,9 +29,40 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (21.12.2026 morgens, released ist 1.56.0)
+## Stand und offene Punkte (21.12.2026 nachmittags, released ist 1.56.0)
 
-### Übergabe (20.12.2026 nachts, elfter Stand): hier anfangen
+### Übergabe (21.12.2026 nachmittags, zwölfter Stand): hier anfangen
+
+**Auftrag dieser Session** (Branch `claude/funny-darwin-aopvyd`, **ohne Keystore**): nur ein Foto einer Meldung
+(Arbitrum, Aero WBTC/USDC, ±0,5 %): „Rebalance pausiert: 5 Fehler beim Schritt „Rewards tauschen“. Letzter Fehler:
+insufficient funds for intrinsic transaction cost – insufficient funds for gas * price + value: … have 29980921885289
+want 40176741769614“. Ursache: das ETH auf Arbitrum ging aus (0,00003 ETH), jede Transaktion dort kostet etwa
+0,000015 ETH, die Node verlangt aber Gaslimit × Obergrenze (2 × Grundpreis); bei engen Ranges viele Rebalances.
+Gebaut (**1.57.0, nicht released**, Abschnitt unten). **Als Nächstes:** Release 1.57.0 (Keystore vom Nutzer nötig),
+vorher prüfen, ob `claude/laughing-franklin-p5mzi5` inzwischen etwas released hat (dort lagen am 21.12.2026 14:52 UTC
+zwei Commits „Pool-Wechsler über Chains“, nicht released; wer zuerst released, nimmt 1.57.0, der andere mergt).
+
+### 1.57.0 (nicht released, Branch `claude/funny-darwin-aopvyd`): wenig Gas
+
+- `src/chain.ts`: `GasShortError` (`have`, `want`, Text „Zu wenig ETH für Gas auf …“), `gasShortOf` (Antwort der Node
+  „have … want …“), `fitFeeCap`/`minFeeCap` (Obergrenze runter auf das Guthaben, mindestens 1,25 × Grundpreis + Tip),
+  `Chain.sendOnce` liest das Guthaben mit, `estimateWithLittleGas` (gescheiterte Schätzung noch einmal ohne Gebühren:
+  Nodes schätzen nur bis Guthaben / Obergrenze; so kam im e2e auch Aeros „GL“ beim Staken). `sendAndWait` ebenso.
+- Rebalancer: `GasShortError` zählt nicht als Fehler (`onGasShort`): Reward-Tausch auslassen (`keepReward`,
+  `BotState.rewardCarry`), sonst Gas aus dem Budget (`planGasTopUp`, `stepGasTopUp`, TxKinds `gasSwap`/`gasUnwrap`,
+  `RebalanceState.gasTopUp`), sonst warten (`gasShort`, 5 min, eine Meldung, Karte mit „Zur Bridge“). Vorbeugend
+  `checkGasForRest` einmal je Rebalance (vor `swapReward`/`swap`, ohne passenden Token noch einmal bis `mint`,
+  `gasCheckedStep`). `BotState.txFeeWei` (Mittel der Belege). Reward-Tausch nur ab 3 × Gas (`rewardWorthSwapping`,
+  nur Rebalances). `walletTokens` reserviert Budget und behaltene Rewards. Gas-Wächter handelt, wenn alle offenen
+  Vorgänge der Chain auf Gas warten (`Engine.chainWaitsForGas`, `BotPlan.buysGas`).
+- Tests: `test/gas-short.test.ts` (6, mit der Antwort der Node vom Foto), Gas-Wächter in `test/bot-runner.test.ts`,
+  e2e **Q** (WETH9 an der Adresse von Base mit Pool zu USDC; ETH nach dem Abziehen gekürzt → USDC → WETH → ETH;
+  ohne ETH: wartet, eine Meldung, nach „Jetzt weiter“ fertig) und **K** (teures Gas: AERO behalten, beim nächsten
+  Rebalance mitgetauscht). Stand der Läufe: siehe Ende dieses Abschnitts.
+- **Dem Nutzer gesagt:** sofort etwas ETH auf Arbitrum ins Wallet (Bridge), dann „Jetzt weiter“; die Tokens liegen
+  bis dahin im Wallet. Am Gerät nicht geprüft.
+
+### Übergabe (20.12.2026 nachts, elfter Stand)
 
 **Aufträge dieser Session** (Branch `claude/laughing-franklin-p5mzi5`, Keystore im Scratchpad dieser Session), der Reihe
 nach: „Weiter mit Übergabe und alle offenen Punkte der Reihe nach abarbeiten / … neue revolutionäre bots …“, „Du hast

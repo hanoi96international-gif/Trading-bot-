@@ -462,6 +462,8 @@ interface BotPlan {
   limited: boolean;
   /** Protects the wallet (a stop-loss): it runs even when gas is above the chain's limit. */
   urgent?: boolean;
+  /** Buys the gas coin: it may run while the open rebalances of the chain wait for exactly that. */
+  buysGas?: boolean;
   run(progress: Progress): Promise<{ text: string; usd?: number; hash?: string }>;
   /** After it ran (or was only worked out in the mode "test"): the bot's schedule and counters move on. */
   after?(outcome: 'done' | 'tested'): void;
@@ -1616,7 +1618,8 @@ export class BotRunner {
       const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
       const runs = this.planRuns;
       try {
-        if (engine.chainBusy(chainId)) {
+        // a rebalance that waits for the gas coin is what this bot is for: it buys with money the positions do not hold
+        if (engine.chainBusy(chainId) && !engine.chainWaitsForGas(chainId)) {
           notes.push(`${chainLabel(chainId)}: wartet auf einen Rebalance`);
           state.nextAt = Math.min(state.nextAt, now + 60_000);
           continue;
@@ -1653,6 +1656,7 @@ export class BotRunner {
           usd: buyUsd,
           limited: true,
           urgent: true,
+          buysGas: true,
           run: async (progress) => {
             const result = await this.swap(plan, BOT_KIND_NAMES.gas, progress);
             return { text: result.text, usd: buyUsd, hash: result.hash };
@@ -4476,7 +4480,7 @@ export class BotRunner {
       return;
     }
     const engine = this.engine();
-    if (engine.chainBusy(plan.chainId)) {
+    if (engine.chainBusy(plan.chainId) && !(plan.buysGas && engine.chainWaitsForGas(plan.chainId))) {
       state.note = 'Wartet, bis der Rebalance einer Position auf der Chain fertig ist.';
       state.retryAt = now + 60_000;
       if (ctx.confirmed) throw new BotSkip(state.note);

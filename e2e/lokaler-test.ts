@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Contract, JsonRpcProvider, MaxUint256, Transaction, Wallet, formatUnits, getAddress, parseEther, parseUnits, toQuantity, type Signer } from 'ethers';
+import { Contract, ContractFactory, JsonRpcProvider, MaxUint256, Transaction, Wallet, formatUnits, getAddress, parseEther, parseUnits, toQuantity, type Signer } from 'ethers';
 import { Chain } from '../src/chain.ts';
 import { readConfig } from '../src/config.ts';
 import { fileDocument } from '../src/files.ts';
@@ -246,14 +246,14 @@ class CrashProvider extends JsonRpcProvider {
   /** Runs once, right after the next transaction reached the chain: something the user does by hand meanwhile. */
   afterBroadcast?: () => Promise<void>;
   /** Runs after every transaction that reached the chain: other traders in the same blocks. */
-  everyBroadcast?: () => Promise<void>;
+  everyBroadcast?: (tx: Transaction) => Promise<void>;
   override async broadcastTransaction(signedTx: string) {
     if (this.blockBroadcast) throw new Error('simulierter Absturz vor dem Senden');
     const response = await super.broadcastTransaction(signedTx);
     const hook = this.afterBroadcast;
     this.afterBroadcast = undefined;
     await hook?.();
-    await this.everyBroadcast?.();
+    await this.everyBroadcast?.(Transaction.from(signedTx));
     return response;
   }
 }
@@ -283,7 +283,7 @@ async function inProcessBot(
     store?: StateStore;
     blockBroadcast?: boolean;
     afterBroadcast?: () => Promise<void>;
-    everyBroadcast?: () => Promise<void>;
+    everyBroadcast?: (tx: Transaction) => Promise<void>;
     lagMs?: number;
     onProvider?: (provider: CrashProvider) => void;
     /** Wait this long (ms) for a block before a transaction goes out again with higher fees. */
@@ -1559,6 +1559,170 @@ console.log('\n=== O: Range automatisch: ruhiges Paar eng, wildes Paar breit, oh
   assert.ok(widthOf(unknown.position) <= 200, `Breite vom Start (±1 %: ${widthOf(unknown.position)} Ticks)`);
   await (await d.poolTape.setFeeRate(poolAddress, 0, 0)).wait();
   ok(`O: Range automatisch: ruhig ±${first.chosen} %, wild ±${second.chosen} %, ohne Schwankung die Breite vom Start`);
+}
+
+// ================================================================== Q: too little ETH for gas
+console.log('\n=== Q: wenig ETH für Gas: Gas aus dem Budget nachgekauft; ohne Weg dazu wartet der Rebalance ===');
+{
+  // the chain's WETH at Base's address (the real WETH9 code, its name, symbol and decimals copied), with a pool to
+  // USDC: the oracle prices gas there and the bot swaps a part of its budget into it
+  const BASE_WETH = '0x4200000000000000000000000000000000000006';
+  const weth9 = JSON.parse(readFileSync(fileURLToPath(new URL('uniswap-v4-artefakte/WETH9.json', import.meta.url)), 'utf8')) as { abi: unknown[]; bytecode: string };
+  const template = (await (await new ContractFactory(weth9.abi as never, weth9.bytecode, d.deployer).deploy()).waitForDeployment()) as unknown as Contract;
+  await provider.send('anvil_setCode', [BASE_WETH, await provider.getCode(await template.getAddress())]);
+  for (let slot = 0; slot < 3; slot++) {
+    await provider.send('anvil_setStorageAt', [BASE_WETH, toQuantity(slot), await provider.getStorage(await template.getAddress(), slot)]);
+  }
+  const gasWeth = template.attach(BASE_WETH) as Contract;
+  assert.equal(await gasWeth.symbol(), 'WETH');
+  const gasPool = await createPool(d, gasWeth, d.usdc, 100, 3000);
+  await (await (gasWeth.connect(lp) as Contract).deposit({ value: parseEther('100') })).wait();
+  await approveMax(gasWeth, lp, npmAddress);
+  await approveMax(d.usdc, lp, npmAddress);
+  const gasTick = Number((await gasPool.pool.slot0()).tick);
+  const wethIs0 = getAddress(await gasPool.token0.getAddress()) === getAddress(BASE_WETH);
+  const lpAmounts = [parseEther('100'), usdc('300000')];
+  await (
+    await (d.npm.connect(lp) as Contract).mint({
+      token0: await gasPool.token0.getAddress(),
+      token1: await gasPool.token1.getAddress(),
+      tickSpacing: 100,
+      tickLower: Math.floor(gasTick / 100) * 100 - 10_000,
+      tickUpper: Math.floor(gasTick / 100) * 100 + 10_000,
+      amount0Desired: wethIs0 ? lpAmounts[0] : lpAmounts[1],
+      amount1Desired: wethIs0 ? lpAmounts[1] : lpAmounts[0],
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: lp.address,
+      deadline: 2n ** 40n,
+      sqrtPriceX96: 0n,
+    })
+  ).wait();
+
+  /** A staked position out of range, rebalanced by a bot whose ETH is cut right after the withdraw. */
+  const gasRun = async (name: string, keepFees: bigint) => {
+    const wallet = new TestWallet(Wallet.createRandom().privateKey, provider);
+    await provider.send('anvil_setBalance', [wallet.address, toQuantity(parseEther('100'))]);
+    await (await d.weth.mint(wallet.address, weth('10'))).wait();
+    await (await d.usdc.mint(wallet.address, usdc('50000'))).wait();
+    const base = Math.floor((await tick()) / 100) * 100;
+    const id = await mintPosition(wallet, base - 500, base + 500, amounts('1', '3000'));
+    await (await (d.npm.connect(wallet) as Contract).approve(gaugeAddress, id)).wait();
+    await (await (gauge.connect(wallet) as Contract).deposit(id)).wait();
+    const foreign = await balances(wallet.address);
+    await mine(1, 3600);
+    await mine(35);
+    await moveTo(base - 500 - 300);
+    const stateFile = join(WORK, `${name.toLowerCase()}.json`);
+    const lines: string[] = [];
+    let cut: bigint | undefined;
+    const bot = await inProcessBot(name, wallet.privateKey, { ZUSTAND_DATEI: stateFile, POSITION_ID: id.toString() }, lines, {
+      everyBroadcast: async (tx) => {
+        // right after the withdraw (the tokens are in the wallet now): as much ETH as `keepFees` withdraws cost
+        if (cut !== undefined || getAddress(tx.to!) !== getAddress(npmAddress)) return;
+        const receipt = await provider.getTransactionReceipt(tx.hash!);
+        cut = receipt!.gasUsed * receipt!.gasPrice * keepFees;
+        await provider.send('anvil_setBalance', [wallet.address, toQuantity(cut)]);
+      },
+    });
+    return { wallet, id, foreign, stateFile, lines, bot, cutAt: () => cut };
+  };
+
+  // 1. a few withdraws worth of ETH: the rest of the rebalance would need more, the budget pays for gas
+  {
+    const run = await gasRun('Q', 6n);
+    await run.bot.tick();
+    const state = readState(run.stateFile);
+    assert.ok(run.cutAt() !== undefined, 'ETH nach dem Abziehen gekürzt');
+    assert.equal(state.rebalance, undefined, `Rebalance fertig: ${run.lines.slice(-5).join(' | ')}`);
+    assert.ok(run.lines.some((line) => /Für Gas: [\d.,]+ USDC gegen mindestens [\d.,]+ WETH tauschen/.test(line)), 'Tausch USDC → WETH für Gas');
+    assert.ok(run.lines.some((line) => /Gas aus dem Budget nachgekauft: [\d,]+ ETH/.test(line)), 'Gas nachgekauft');
+    assert.ok(!run.lines.some((line) => /fehlgeschlagen \(\d\/5\)/.test(line)), 'kein Fehler gezählt');
+    const eth = await provider.getBalance(run.wallet.address);
+    assert.ok(eth > run.cutAt()!, `mehr ETH als nach dem Kürzen (${formatUnits(eth, 18)} ETH)`);
+    assert.equal((await gasWeth.balanceOf(run.wallet.address)) as bigint, 0n, 'das WETH für Gas ist ganz umgewandelt');
+    assert.equal((await d.usdc.allowance(run.wallet.address, routerAddress)) as bigint, 0n, 'Freigabe USDC aufgebraucht');
+    const after = await balances(run.wallet.address);
+    assert.equal(after[0] - run.foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0): das Gas kam aus dem Budget');
+    assert.equal(after[1] - run.foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+    assert.equal(getAddress(await d.npm.ownerOf(BigInt(state.tokenId!))), getAddress(gaugeAddress), 'neue Position gestaked');
+    assert.ok(state.txFeeWei !== undefined && BigInt(state.txFeeWei) > 0n, 'Gaskosten je Transaktion gemerkt');
+    ok(`Q: zu wenig ETH für den Rest des Rebalance: ${formatUnits(eth - run.cutAt()!, 18)} ETH aus dem Budget (USDC) nachgekauft, Rebalance fertig`);
+  }
+
+  // 2. not even the gas for the top-up: the rebalance waits (told once, no failures), and goes on once ETH is there
+  {
+    const run = await gasRun('Q2', 0n);
+    await run.bot.tick();
+    let state = readState(run.stateFile);
+    assert.ok(state.rebalance, 'Rebalance offen');
+    assert.equal(state.rebalance.gasShort, true, 'wartet auf Gas');
+    assert.ok(state.rebalance.retryAt !== undefined, 'pausiert');
+    assert.equal(state.rebalance.gasTopUp, undefined, 'kein halber Nachkauf offen');
+    assert.equal(run.lines.filter((line) => /⛽ Rebalance wartet: Zu wenig ETH für Gas auf Base/.test(line)).length, 1, 'einmal gemeldet');
+    assert.ok(!run.lines.some((line) => /fehlgeschlagen \(\d\/5\)/.test(line)), 'kein Fehler gezählt');
+    await provider.send('anvil_setBalance', [run.wallet.address, toQuantity(parseEther('1'))]);
+    run.bot.resume();
+    await run.bot.tick();
+    state = readState(run.stateFile);
+    assert.equal(state.rebalance, undefined, `Rebalance fertig: ${run.lines.slice(-5).join(' | ')}`);
+    assert.ok(!run.lines.some((line) => /Gas aus dem Budget nachgekauft/.test(line)), 'mit genug ETH kein Nachkauf');
+    const after = await balances(run.wallet.address);
+    assert.equal(after[0] - run.foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+    assert.equal(after[1] - run.foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+    ok('Q: ohne ETH für Gas wartet der Rebalance (einmal gemeldet, kein Fehler gezählt) und läuft weiter, sobald ETH da ist');
+  }
+}
+
+// ================================================================== K: rewards not worth their swap yet
+console.log('\n=== K: Rewards, die den Tausch nicht lohnen, bleiben im Wallet und gehen mit den nächsten ===');
+{
+  const botK = new TestWallet(Wallet.createRandom().privateKey, provider);
+  // much ETH: a transaction may "cost" a lot in this test without a top-up of gas
+  await provider.send('anvil_setBalance', [botK.address, toQuantity(10n ** 26n)]);
+  await (await d.weth.mint(botK.address, weth('10'))).wait();
+  await (await d.usdc.mint(botK.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botK, base - 500, base + 500, amounts('1', '3000'));
+  await (await (d.npm.connect(botK) as Contract).approve(gaugeAddress, id)).wait();
+  await (await (gauge.connect(botK) as Contract).deposit(id)).wait();
+  const foreign = await balances(botK.address);
+  await mine(1, 3600);
+  await mine(35);
+  await moveTo(base - 500 - 300);
+  const stateK = join(WORK, 'k.json');
+  // what a transaction cost lately, as if gas were dear: the AERO are worth less than three times their swap
+  writeFileSync(stateK, JSON.stringify({ version: 1, configuredPositionId: id.toString(), tokenId: id.toString(), leftover0: '0', leftover1: '0', history: [], txFeeWei: (10n ** 21n).toString() }));
+  const lines: string[] = [];
+  let bot = await inProcessBot('K', botK.privateKey, { ZUSTAND_DATEI: stateK, POSITION_ID: id.toString() }, lines);
+  await bot.tick();
+  let state = readState(stateK);
+  assert.equal(state.rebalance, undefined, 'Rebalance fertig');
+  const kept = (await d.aero.balanceOf(botK.address)) as bigint;
+  assert.ok(kept > 0n, 'AERO im Wallet behalten');
+  assert.equal(state.rewardCarry?.amount, kept.toString(), 'als Rewards der Position gemerkt');
+  assert.ok(lines.some((line) => /AERO \(etwa [\d.,]+ \$\) lohnen den Tausch noch nicht/.test(line)), 'Grund im Protokoll');
+  assert.ok(!lines.some((line) => /^Tausche [\d.,]+ AERO/.test(line)), 'kein Tausch der AERO');
+  // gas is cheap again: the next rebalance swaps the new AERO and the kept ones
+  delete state.txFeeWei;
+  writeFileSync(stateK, JSON.stringify(state));
+  const second = BigInt(state.tokenId!);
+  await mine(1, 3600);
+  await mine(35);
+  await moveTo((await positionOf(second)).tickUpper + 300);
+  bot = await inProcessBot('K', botK.privateKey, { ZUSTAND_DATEI: stateK, POSITION_ID: id.toString() }, lines);
+  await bot.tick();
+  state = readState(stateK);
+  assert.equal(state.rebalance, undefined, 'zweiter Rebalance fertig');
+  assert.equal(state.rewardCarry, undefined, 'nichts mehr gemerkt');
+  assert.equal((await d.aero.balanceOf(botK.address)) as bigint, 0n, 'alle AERO getauscht, die behaltenen mit');
+  const swapped = lines.map((line) => /^Tausche ([\d.,]+) AERO/.exec(line)?.[1]).filter((amount): amount is string => amount !== undefined);
+  assert.equal(swapped.length, 1, 'ein Tausch');
+  assert.ok(Number(swapped[0]!.replace(/\./g, '').replace(',', '.')) > Number(formatUnits(kept, 18)), 'mehr als die neuen AERO allein');
+  const after = await balances(botK.address);
+  assert.equal(after[0] - foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+  assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+  ok(`K: ${formatUnits(kept, 18)} AERO lohnten den Tausch nicht (teures Gas), blieben im Wallet und gingen mit dem nächsten Rebalance`);
 }
 
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);
