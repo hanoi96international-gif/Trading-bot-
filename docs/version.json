@@ -1,9 +1,10 @@
 {
-  "versionCode": 83,
-  "versionName": "1.55.0-web",
-  "sw": "83-c3f7af4ea57e",
+  "versionCode": 84,
+  "versionName": "1.56.0-web",
+  "sw": "84-77d0b6681089",
   "notes": [
-    "Range automatisch: Bei jedem Rebalance nimmt der Bot die Breite mit der besten Netto-APR (nach dem Verlust gegenüber Halten, Tausch und Gas), aus der Schwankung des Paars der letzten 7 Tage.",
-    "Range & APR zeigt unter der Tabelle die Netto-APR jeder Breite und welche sich am meisten lohnt."
+    "Neuer Bot Pool-Wechsler: zieht eine Position von selbst in einen klar besseren Pool desselben Paars um (24 Stunden besser, Mehrertrag eines Monats deckt die Kosten dreimal)",
+    "Umzug mit genau den Token der alten Position, gleicher Breite, Staken und Einstellungen; Positions-Schutz folgt der neuen Position",
+    "Am Hinweis „Besserer Pool“: Knopf „Von selbst umziehen“"
   ]
 }

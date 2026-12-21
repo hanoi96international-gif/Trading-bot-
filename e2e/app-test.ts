@@ -1294,7 +1294,8 @@ assert.ok((await page.locator('header').innerText()).includes('Base'), 'Chain mi
 await gotoTab('Positionen');
 const old = await positionOf(firstId);
 await moveTo(old.tickUpper + 300);
-const stateKey = `position/pos-8453-${firstId}`;
+// the first position's saved state (after the pool switcher's move further down: the new position's)
+let stateKey = `position/pos-8453-${firstId}`;
 await until(
   'Rebalance fertig',
   async () => {
@@ -4126,6 +4127,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(newSlot.stake, moving!.stake);
     assert.equal(newSlot.compoundHours, moving!.compoundHours);
     assert.ok(JSON.stringify(newSlot.range) === JSON.stringify(moving!.range) || (newSlot.range as { art: string }).art === 'manuell', `Range wie die alte: ${JSON.stringify(newSlot.range)}`);
+    // the first position of this test moved: the checks of the key vault and of removing the wallet look at the new one
+    if (`position/${moving!.id}` === stateKey) stateKey = `position/${newSlot.id}`;
     // the steps after this one move the pools' prices: the new position only watched, like the CL50 one before 1.56.0
     await until('kein Rebalance offen', async () => !JSON.parse((await storage())[`position/${newSlot.id}`] ?? '{}').rebalance, 120);
     await gotoTab('Positionen');
