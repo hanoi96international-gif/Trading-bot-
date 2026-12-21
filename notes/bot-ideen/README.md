@@ -1,0 +1,89 @@
+# Neue Bot-Ideen, gemessen (21.12.2026)
+
+Auftrag: „weiter an den Bots arbeiten, weitere revolutionäre Ideen“. Gemessen mit einem eigenen LP-Simulator auf
+Kerzen von Hyperliquid (Perps, BTC, ETH, SOL, HYPE). `candleSnapshot` gibt höchstens 5.000 Kerzen:
+
+| Auflösung | Zeitraum | σ im Jahr (BTC / ETH / SOL / HYPE) |
+|---|---|---|
+| 5 min | 04.12.–21.12.2026 (17 Tage) | 93 / 87 / 100 / 104 % |
+| 15 min | 30.10.–21.12.2026 (52 Tage) | 73 / 75 / 79 / 97 % |
+| 1 h | 27.05.–21.12.2026 (208 Tage) | 49 / 59 / 65 / 86 % |
+
+## Simulator (`lp.mjs`)
+
+- Range ±w um den Preis (`[p(1−w), p(1+w)]`), Mathe einer konzentrierten Position (token0 = Coin, token1 = USD).
+- Weg in einer Kerze: Eröffnung → nähere Spitze → andere Spitze → Schluss, gleiche Zeit je Teilstück, in Schritten
+  von w/8 (so werden Verlassen der Range und Wartezeiten erkannt).
+- Fester Einsatz je Abschnitt (nichts aufgezinst). Verlust eines Abschnitts = Wert beim Halten der Token vom Anfang des
+  Abschnitts minus Wert der Position (der festgeschriebene Impermanent Loss); dazu je Rebalance Tausch (0,07 % des
+  getauschten Werts: Gebühr des Pools und Slippage) und Gas (0,03 % des Einsatzes, etwa Arbitrum/Base bei 1.000 $).
+- Gebühren nur im Bereich, entweder gleichmäßig oder „nach Volumen“ (APR × Volumen der Kerze / mittleres Volumen; das
+  Volumen der Perps steht für das Volumen des Pools, Volumen und Schwankung hängen zusammen).
+- Ergebnis linear in der APR: Netto = APR × F − Verlust. Break-even (BE) = Verlust / F = die APR, die eine Position
+  braucht, um nur mit dem Halten gleichzuziehen.
+- `compare.mjs` rechnet dasselbe auf einem Zufallsweg (ohne Rückkehr zum Mittel) mit gleicher Schwankung und
+  Auflösung (feiner Weg in 30-s-Schritten, daraus Kerzen): Was dort an Vorteil herauskommt, liegt am Modell oder an
+  gesparten Kosten; was in den echten Daten darüber hinausgeht, ist echte Rückkehr des Preises.
+
+Aufrufe (Kerzen zuerst laden, `NODE_USE_ENV_PROXY=1` in der Sandbox):
+`node fetch.mjs BTC,ETH,SOL,HYPE data`, dann `node compare.mjs BTC 15m`, `node table.mjs 15m`, `node run-cap.mjs`,
+`node run-pause.mjs 1h`, `node run-res.mjs BTC` (die Skripte lesen `data/<COIN>-<int>.json`).
+
+## 1. Wartezeit nach dem Verlassen der Range: lohnt sich bei engen Ranges
+
+Die App rebalanced, wenn die Position `waitSeconds` (Standard 30 s) ohne Unterbrechung außerhalb war; kommt der Preis
+vorher zurück, passiert nichts (`outOfRangeSince` in `src/rebalancer.ts`). Gemessen: Wartezeiten 30 s bis 4 h und
+„erst k·w hinter dem Rand“.
+
+**Break-even-APR, echte Daten gegen Zufallsweg** (Veränderung gegenüber sofort):
+
+| | ±0,5 % | ±1,5 % | ±3,5 % |
+|---|---|---|---|
+| 15 min, 15-min-Kerzen | echt −31…−39 %, Zufall −14…−17 % | echt −23…−29 %, Zufall −2…−8 % | echt −23…+2 %, Zufall −7…+7 % |
+| 1 h, 15-min-Kerzen | echt −42…−53 %, Zufall −17…−23 % | echt −25…−35 %, Zufall −6…−11 % | echt −24…+1 %, Zufall −1…+2 % |
+| 1 h, 5-min-Kerzen | echt −48…−53 % | echt −36…−53 % | |
+| 1 h, 1-h-Kerzen (208 Tage) | echt −25…−41 % | echt −26…−31 % | echt −10…−28 % |
+
+Auf dem Zufallsweg spart Warten nur die Kosten der Rebalances (BE sinkt etwa um deren Anteil). In den echten Daten
+sinkt der Break-even bei ±0,5–1,5 % zwei- bis viermal so stark: Nach dem Verlassen kehrt der Preis oft bald zurück
+(Dochte, kurze Ausschläge), ein sofortiger Rebalance schreibt den Verlust dann fest und zahlt den Tausch.
+
+**Netto bei realistischer APR** (15-min-Kerzen, % im Jahr; APR = 1×/1,5×/2× BE von 30 s; Auszug ±1,5 %):
+
+| | 30 s | 30 s, 6 je Tag (Standard) | 15 min | 1 h |
+|---|---|---|---|---|
+| BTC, gleichmäßig | 0 / 551 / 1102 | 272 / 798 / 1323 | 323 / 851 / 1379 | 273 / 756 / 1239 |
+| BTC, nach Volumen | 0 / 551 / 1102 | 211 / 706 / 1202 | 222 / 699 / 1176 | 115 / 520 / 925 |
+| HYPE, nach Volumen | 0 / 1005 / 2011 | 190 / 928 / 1665 | 332 / 1160 / 1987 | 257 / 916 / 1575 |
+
+Ergebnis:
+- **15 min** ist in beiden Gebühren-Modellen und allen vier Coins nahe der Gewinnschwelle klar besser als 30 s. Gegen
+  30 s mit dem Tageslimit 6 (das Limit wirkt bei ±0,5 % schon wie ein grobes Warten: etwa 6 Rebalances am Tag statt
+  36) gewinnt 15 min bei ±0,5 % immer, bei ±1,5 % nahe der Gewinnschwelle; bei 1,5–2× BE mit Gebühren nach Volumen
+  liegen beide gleichauf. Erst wenn die APR weit über der Gewinnschwelle liegt (2× BE) und die Gebühren mit dem
+  Volumen schwanken, ist 30 s gleich gut oder leicht besser (Gebühren während der Wartezeit fehlen).
+- Länger als 15 min (1–4 h) senkt den Break-even noch mehr, verliert aber bei Gebühren „nach Volumen“ zu viel
+  Einnahme, sobald die Position gut verdient.
+- Bei ±10 % kaum Unterschied (wenige Rebalances), dort uneinheitlich.
+- **Enge Ranges brauchen enorme APR:** in den letzten 52 Tagen BE ±0,5 % 3.700–7.100 %, ±1,5 % 1.100–2.000 %,
+  ±3,5 % 510–840 % (über 208 Tage ±0,5 % 1.500–4.400 %, ±1,5 % 500–1.570 %).
+
+Nicht gebaut (Entscheidung des Nutzers offen, er wollte schnelleres Rebalancen): Standard-Wartezeit 15 min für Ranges
+bis ±3,5 % oder „Wartezeit automatisch“ (15 min nahe der Gewinnschwelle, 30 s weit darüber; braucht σ und APR wie
+„Range automatisch“). Die Einstellung „Wartezeit“ gibt es schon je Position (0 bis 86.400 s). Bei engen Ranges und
+langer Wartezeit kämen viele Meldungen „aus dem Bereich“/„wieder im Bereich“ (`notify` in `tick`); die müssten dann
+seltener werden.
+
+## 2. Volatilitäts-Pause: nicht eindeutig, nicht gebaut
+
+Regel: Position auflösen und die Token halten, solange die Schwankung der letzten 6 bzw. 24 h über dem 1,5- bzw.
+2-Fachen der letzten 7 bzw. 30 Tage liegt; wieder anlegen unter dem 1,1- bis 1,3-Fachen (`run-pause.mjs`, 1-h-Kerzen,
+208 Tage). Mit gleichmäßigen Gebühren bei ±1,5 % an der Gewinnschwelle +30 bis +170 Punkte im Jahr; mit Gebühren nach
+Volumen (die Gebühren sind gerade dann hoch, wenn es schwankt) −20 bis +125 und ab 1,5× BE meist schlechter als ohne
+Pause; bei ±10 % auch mit gleichmäßigen Gebühren teils schlechter.
+Hängt am Gebühren-Modell, kein beständiges Plus.
+
+## Bekannt aus früheren Messungen (CLAUDE.md, Liste G)
+
+Delta-neutral (Short auf Hyperliquid): nicht gebaut. Asymmetrische Range nach Trend: nicht gebaut. Range-Optimierer,
+Pool-Wechsler (auch über Chains), Compound nach Gas: gebaut.

@@ -44,8 +44,9 @@ halb fertig) hier zusammengeführt (Konflikt nur in CLAUDE.md), Compound nach Ga
 (versionCode 85, alles aus beiden Branches).
 
 **Dem Nutzer gesagt:** sofort etwas ETH auf Arbitrum ins Wallet (Bridge), dann „Jetzt weiter“; die Tokens liegen bis
-dahin im Wallet. Am Gerät nicht geprüft. **Als Nächstes:** neue Bot-Ideen sammeln und messen (Auftrag „weitere
-revolutionäre Ideen“, Liste G); am Gerät prüfen (Liste F, neu 1.57.0 unten).
+dahin im Wallet. Am Gerät nicht geprüft. Danach **„Weiter“**: neue Bot-Ideen gemessen (G5 unten, Skripte und Zahlen in
+`notes/bot-ideen/`). **Als Nächstes:** Antwort des Nutzers auf die Frage zu G5 (Standard-Wartezeit 15 min bzw.
+„Wartezeit automatisch“), dann bauen; am Gerät prüfen (Liste F, neu 1.57.0 unten).
 
 **Werkzeuge dieser Session** von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6,
 `maven-mirror.gradle`, `xlint.gradle`); Keystore im Scratchpad dieser Session (`keys/`), in einer neuen Session weg.
@@ -178,6 +179,21 @@ Werkzeuge von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry,
      erreichen. Ein Jahr simuliert: Ethereum 10.000 $ / 50 % / 7 $ Gas: täglich +32 %, nie +50 %, optimal +62 %;
      Base 300 $ / 100 %: täglich +157 %, optimal +167 %; Base 50.000 $ / 300 %: optimal (alle 5 h) +1.902 % statt
      +1.882 %.
+
+5. **Gemessen am 21.12.2026 abends** (`notes/bot-ideen/README.md`, eigener LP-Simulator auf Kerzen von Hyperliquid
+   5 min/15 min/1 h, gegen einen Zufallsweg gleicher Schwankung geprüft):
+   - **Wartezeit nach dem Verlassen der Range lohnt sich bei engen Ranges.** Die App wartet `waitSeconds` (Standard
+     30 s) und rebalanced nicht, wenn der Preis vorher zurückkommt. 15 min statt 30 s senkt die Break-even-APR bei
+     ±0,5 % um 31–39 %, bei ±1,5 % um 23–29 % (Zufallsweg nur −2…−17 %: der Rest ist echte Rückkehr des Preises nach
+     dem Verlassen). Netto nahe der Gewinnschwelle in allen vier Coins und beiden Gebühren-Modellen besser als 30 s
+     (auch mit Tageslimit 6); erst weit über der Gewinnschwelle (2× BE, Gebühren nach Volumen) gleich oder leicht
+     schlechter. Länger als 15 min verliert dann zu viel Gebühren. **Dem Nutzer berichtet und gefragt** (er wollte in
+     der Session davor schnelleres Rebalancen): Standard 15 min für Ranges bis ±3,5 % oder „Wartezeit automatisch“
+     (15 min nahe der Gewinnschwelle, 30 s weit darüber, mit σ und APR wie „Range automatisch“). Beim Bau die Meldungen
+     „aus dem Bereich“/„wieder im Bereich“ seltener machen (bei enger Range und Warten kämen sonst viele).
+   - **Enge Ranges brauchen enorme APR:** letzte 52 Tage Break-even ±0,5 % 3.700–7.100 %, ±1,5 % 1.100–2.000 %.
+   - **Volatilitäts-Pause** (Position auflösen, solange die Schwankung weit über dem Mittel liegt): hängt am
+     Gebühren-Modell, kein beständiges Plus, nicht gebaut.
 
 ### Auf dem Branch für 1.57.0 (21.12.2026 nachmittags, released in 1.57.0)
 
