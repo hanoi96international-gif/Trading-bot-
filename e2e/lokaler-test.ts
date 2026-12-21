@@ -1098,6 +1098,12 @@ console.log('\n=== X: Position auflösen: gestaked, alles in USDC; ungestaked, b
   const got0 = Number(after2[0] - before2[0]);
   const got1 = Number(after2[1] - before2[1]);
   assert.ok(Math.abs(got0 / expected0 - 1) < 0.001 && Math.abs(got1 / expected1 - 1) < 0.001, 'beide Token wie in der Position, ohne Tausch');
+  // what the exit paid is kept for the pool switcher: exactly what came into the wallet
+  const token0Address = await token0.getAddress();
+  const token1Address = await token1.getAddress();
+  const paidOf = (address: string) => BigInt(state2.exited?.paid?.find((token) => token.address.toLowerCase() === address.toLowerCase())?.amount ?? '0');
+  assert.equal(paidOf(token0Address), after2[0] - before2[0], 'ausgezahlt token0 wie im Wallet');
+  assert.equal(paidOf(token1Address), after2[1] - before2[1], 'ausgezahlt token1 wie im Wallet');
   ok(`X: ungestakte Position #${id2} aufgelöst, beide Token im Wallet (kein Tausch)`);
 }
 

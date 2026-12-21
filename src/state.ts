@@ -174,13 +174,24 @@ export interface BotState {
   leftover1: string;
   outOfRangeSince?: number;
   rebalance?: RebalanceState;
-  /** The position was closed by the bot (exit): it stays empty, the app takes it out of its list. */
-  exited?: { at: number; reason?: string };
+  /**
+   * The position was closed by the bot (exit): it stays empty, the app takes it out of its list. `paid`: the tokens the
+   * exit brought to the wallet (raw amounts), for a bot that goes on with them (the pool switcher).
+   */
+  exited?: { at: number; reason?: string; paid?: PaidToken[] };
   /** What the last exit, decrease or claim paid out, kept until the app took it (to swap it into zapTo). */
   payout?: Payout;
   /** Fables: the wallet's last checked leaf of the stream (shown as the least it earned when no proofs file comes). */
   fablesProof?: KeptStreamLeaf;
   history: HistoryEntry[];
+}
+
+/** A token paid out to the wallet: raw amount as a decimal string. */
+export interface PaidToken {
+  address: string;
+  symbol: string;
+  decimals: number;
+  amount: string;
 }
 
 /** Tokens an exit, decrease or claim paid out to the wallet, for the swap into another token (zap out). */
@@ -190,7 +201,7 @@ export interface Payout {
   /** Token address, or "native" for the gas coin; absent: nothing to swap, the payout is only reported. */
   zapTo?: string;
   /** Raw amounts as decimal strings, only tokens with something paid out. */
-  tokens: { address: string; symbol: string; decimals: number; amount: string }[];
+  tokens: PaidToken[];
 }
 
 export function emptyState(): BotState {

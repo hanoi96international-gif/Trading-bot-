@@ -339,6 +339,8 @@ const contracts = JSON.stringify({
   wrappedGas: await d.weth.getAddress(),
   // a position that looks gone leaves the app after a few seconds here (3 minutes in the app)
   endingConfirmSeconds: 4,
+  // the pool switcher moves once another pool stayed better this long (a day in the app)
+  switchHoldSeconds: 5,
 });
 
 /** Stand-in for the Java side (NativeBridge.java); runs in the page before the app. */
@@ -3713,7 +3715,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await gotoTab('Bots');
   await status.waitFor();
   assert.ok((await status.innerText()).includes('Noch kein Bot angelegt'), await status.innerText());
-  assert.equal(await page.locator('button.bots-template').count(), 9, 'neun Vorlagen');
+  assert.equal(await page.locator('button.bots-template').count(), 10, 'zehn Vorlagen');
   // each template says how it works (folded)
   const guide = page.locator('.bots-templates details', { hasText: 'So arbeitet er' }).first();
   await guide.locator('summary').click();
@@ -3722,7 +3724,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // the screenshot without the messages of the vault test
   await until('keine Meldungen mehr', async () => (await page.locator('.toasts > *').count()) === 0, 30);
   await shot('30-bots-leer');
-  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), neun Vorlagen mit „So arbeitet er“');
+  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), zehn Vorlagen mit „So arbeitet er“');
 
   // savings plan 100 USDC -> WETH: new bots start in test mode, they work everything out and send nothing
   const usdcStart = await balance(d.usdc);
@@ -4063,6 +4065,73 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.ok((await ended.innerText()).includes(`#${guardedId}`), await ended.innerText());
   await gotoTab('Bots');
   ok(`Positions-Schutz: im Testmodus nur gerechnet, automatisch #${guardedId} aufgelöst (aus dem Gauge, Liquidität 0, aus der App, unter „Beendete Positionen“)`);
+
+  // pool switcher (1.56.0): the automatic CL100 position moves on its own into the CL50 pool, which the finder shows
+  // with Ø 30 days 75 % instead of 48 % (the test waits 5 seconds instead of a day): exit, then the same tokens there
+  {
+    type Slot = { id: string; positionId: string; mode: string; range: unknown; stake: string; compoundHours: number };
+    const slotsNow = JSON.parse((await storage()).einstellungen!).slots as Slot[];
+    const currentId = async (slot: Slot) => BigInt((JSON.parse((await storage())[`position/${slot.id}`] ?? '{}') as { tokenId?: string }).tokenId ?? slot.positionId);
+    let moving: Slot | undefined;
+    let oldId = 0n;
+    for (const slot of slotsNow.filter((entry) => entry.mode === 'automatisch')) {
+      const id = await currentId(slot);
+      const position = await d.npm.positions(id);
+      if (Number(position.tickSpacing) === 100 && (position.liquidity as bigint) > 0n) {
+        moving = slot;
+        oldId = id;
+        break;
+      }
+    }
+    assert.ok(moving, 'automatische Position im CL100-Pool');
+    const oldLiquidity = (await d.npm.positions(oldId)).liquidity as bigint;
+    const wasStaked = getAddress(await d.npm.ownerOf(oldId)) !== getAddress(bot.address);
+    // past a minimum stake time of the gauge (20 blocks here): inside it the switcher waits, or the AERO were lost
+    await mine(25, 2);
+    await gotoTab('Positionen');
+    const movingCard = page.locator('section.position', { hasText: `#${oldId}` });
+    await until('Hinweis an der Position', async () => (await movingCard.locator('.pool-hint-switch').count()) === 1, 60);
+    await movingCard.locator('.pool-hint-switch').click();
+    dialog = page.locator('.dialog', { hasText: 'Pool-Wechsler anlegen' });
+    await dialog.waitFor();
+    const formText = (await dialog.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(formText, /Jetzt besser: .* mit Ø 30 Tage 75 % statt 48 %/, formText);
+    assert.equal(await dialog.getByLabel('Position', { exact: true }).inputValue(), moving!.id, 'die Position des Hinweises gewählt');
+    await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
+    await shot('38m-pool-wechsler');
+    const switchCount = (await savedBots()).length;
+    await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    const switcher = await added(switchCount + 1);
+    assert.equal(switcher.kind, 'switch');
+    // first look: better since now; after 5 seconds the move (exit, then the new position in the CL50 pool)
+    await until('Umzug fertig', async () => (await history(switcher.id)).some((line) => /^ok\|WETH\/USDC ist umgezogen: neue Position #\d+ in Aero CL50/.test(line)), 240).catch(async (error: Error) => {
+      console.log((await history(switcher.id)).join('\n'), (await botState(switcher.id)).note);
+      throw error;
+    });
+    assert.ok((await history(switcher.id)).some((line) => /^ok\|WETH\/USDC zieht um \(Aero CL100 → Aero CL50\)/.test(line)), (await history(switcher.id)).join('\n'));
+    // the old position: empty, back in the wallet, out of the app (under the ended ones)
+    assert.equal((await d.npm.positions(oldId)).liquidity, 0n, 'alte Position leer');
+    assert.equal(getAddress(await d.npm.ownerOf(oldId)), getAddress(bot.address), 'alte Position aus dem Gauge');
+    const after = JSON.parse((await storage()).einstellungen!) as { slots: Slot[]; bots: { id: string; slotId?: string }[] };
+    assert.ok(!after.slots.some((slot) => slot.id === moving!.id), 'alte Position aus der App');
+    // the new one: the CL50 pool, staked like the old one, with its settings, watched by the switcher
+    const newSlot = after.slots.find((slot) => slot.id === after.bots.find((entry) => entry.id === switcher.id)!.slotId)!;
+    assert.ok(newSlot, 'der Pool-Wechsler folgt der neuen Position');
+    const newId = BigInt(newSlot.positionId);
+    const newPosition = await d.npm.positions(newId);
+    assert.equal(Number(newPosition.tickSpacing), 50, 'neue Position im CL50-Pool');
+    assert.ok((newPosition.liquidity as bigint) > 0n);
+    if (wasStaked) assert.equal(getAddress(await d.npm.ownerOf(newId)), getAddress(await pool50.gauge.getAddress()), 'gestaked wie die alte');
+    assert.equal(newSlot.mode, 'automatisch');
+    assert.equal(newSlot.stake, moving!.stake);
+    assert.equal(newSlot.compoundHours, moving!.compoundHours);
+    assert.ok(JSON.stringify(newSlot.range) === JSON.stringify(moving!.range) || (newSlot.range as { art: string }).art === 'manuell', `Range wie die alte: ${JSON.stringify(newSlot.range)}`);
+    await gotoTab('Bots');
+    await until('Karte des Pool-Wechslers', async () => /ist umgezogen/.test(await card(switcher.id).innerText()), 20);
+    await scrollTo(card(switcher.id));
+    await shot('38n-pool-wechsler-umgezogen');
+    ok(`Pool-Wechsler: Position #${oldId} (Aero CL100, Liquidität ${oldLiquidity}) von selbst in Aero CL50 umgezogen: aufgelöst, mit denselben Token als #${newId}${wasStaked ? ' gestaked' : ''} neu angelegt, mit den alten Einstellungen; der Bot folgt der neuen Position`);
+  }
 
   // learning trader: replays the past on Hyperliquid's candles (played by the test), learns on paper; a new budget
   const botsBefore = (await savedBots()).length;
@@ -4456,7 +4525,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
-  assert.ok((await status.innerText()).includes('14 von 14 Bots an'), await status.innerText());
+  assert.ok((await status.innerText()).includes('15 von 15 Bots an'), await status.innerText());
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');

@@ -86,6 +86,7 @@ import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import {
   type BotState,
+  type PaidToken,
   type Payout,
   type PendingTx,
   type RebalanceState,
@@ -491,8 +492,8 @@ export interface BotStatus {
    * the minimum stake time, say).
    */
   request?: { kind: 'increase' | 'decrease' | 'claim'; note?: string };
-  /** The bot closed the position (exit): it is empty and leaves the app. */
-  exited?: { at: number; reason?: string };
+  /** The bot closed the position (exit): it is empty and leaves the app; `paid`: what it brought to the wallet. */
+  exited?: { at: number; reason?: string; paid?: PaidToken[] };
   compound: { hours: number; last?: number; next?: number; requested: boolean };
   leftover0?: number;
   leftover1?: number;
@@ -2128,16 +2129,7 @@ export class Rebalancer {
     reward: TokenInfo | undefined,
   ): Payout | undefined {
     if (!rb.zapTo) return undefined;
-    const tokens: Payout['tokens'] = [];
-    const add = (token: TokenInfo, amount: bigint) => {
-      if (amount <= 0n) return;
-      const known = tokens.find((entry) => entry.address === token.address);
-      if (known) known.amount = (BigInt(known.amount) + amount).toString();
-      else tokens.push({ address: token.address, symbol: token.symbol, decimals: token.decimals, amount: amount.toString() });
-    };
-    add(meta.token0, got0);
-    add(meta.token1, got1);
-    if (reward && rb.rewardKept) add(reward, BigInt(rb.rewardKept));
+    const tokens = paidTokens(meta, got0, got1, reward, rb.rewardKept);
     return tokens.length ? { at: Date.now(), kind, zapTo: rb.zapTo, tokens } : undefined;
   }
 
@@ -2266,7 +2258,8 @@ export class Rebalancer {
     this.state.leftover0 = '0';
     this.state.leftover1 = '0';
     this.state.outOfRangeSince = undefined;
-    this.state.exited = { at: now, reason: rb.exitReason };
+    const paid = paidTokens(meta, got0, got1, reward, rb.rewardKept);
+    this.state.exited = { at: now, reason: rb.exitReason, ...(paid.length ? { paid } : {}) };
     this.state.payout = this.payoutOf(rb, 'exit', meta, got0, got1, reward);
     this.save();
     const parts = [
@@ -6674,6 +6667,21 @@ export function watchDelay(status: BotStatus, waitSeconds: number, now: number):
 }
 
 /** Value (in token1 units) of the part of a budget that fits into the range at this price without a swap. */
+/** The tokens an exit, decrease or claim brought to the wallet (only those with something), the same token added up. */
+function paidTokens(meta: PoolMeta, got0: bigint, got1: bigint, reward: TokenInfo | undefined, rewardKept: string | undefined): PaidToken[] {
+  const tokens: PaidToken[] = [];
+  const add = (token: TokenInfo, amount: bigint) => {
+    if (amount <= 0n) return;
+    const known = tokens.find((entry) => entry.address === token.address);
+    if (known) known.amount = (BigInt(known.amount) + amount).toString();
+    else tokens.push({ address: token.address, symbol: token.symbol, decimals: token.decimals, amount: amount.toString() });
+  };
+  add(meta.token0, got0);
+  add(meta.token1, got1);
+  if (reward && rewardKept) add(reward, BigInt(rewardKept));
+  return tokens;
+}
+
 export function fittingValue(amount0: number, amount1: number, sqrtP: number, sqrtA: number, sqrtB: number): number {
   const liquidity = liquidityForAmountsNumber(amount0, amount1, sqrtP, sqrtA, sqrtB);
   if (!(liquidity > 0)) return 0;

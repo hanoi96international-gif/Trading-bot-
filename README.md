@@ -1800,10 +1800,40 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber (nachgerechnet: im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs); reicht das Guthaben bei einem Rücksetzer nur für den normalen Betrag, kauft er ab 1.53.0 den normalen (vorher ließ er den Kauf ganz aus). **Ab 1.52.0:** die Karte nennt die nächste Abbuchung auf die Minute (Wochentag, Datum, Uhrzeit, Betrag in Dollar, Zeit bis dahin) und die drei Termine danach; im Formular „Erster Kauf“ bzw. „Nächster Kauf“ sofort, wie geplant oder zu einem Termin (Datum und Uhrzeit), danach im gewählten Abstand zur selben Uhrzeit. „Erinnerung vor dem Kauf“ (keine, 1, 3, 12 Stunden, 1 oder 3 Tage; neu und für ältere Sparpläne 12 Stunden bei täglichen Käufen) meldet den Kauf vorher mit dem freien Guthaben. Reicht das Guthaben nicht, meldet er das bis zu einen Tag vorher (auch ohne Erinnerung, höchstens alle 12 Stunden), die Karte zeigt „Guthaben reicht nicht“ und wie viel fehlt, die Übersicht einen Hinweis; sonst „Frei im Wallet: …, reicht für n Käufe (der letzte: …)“. Eine Änderung von Betrag, Modus oder Abstand lässt den geplanten Termin stehen (vorher begann der Plan neu und kaufte sofort) |
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen (Stop-Loss und Trailing-Stop ab 1.53.0 ohne auf das Limit des Tages zu warten) |
 | **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
+| **Pool-Wechsler** (ab 1.56.0) | zieht eine Position von selbst in einen klar besseren Pool desselben Paars auf derselben Chain um (andere Gebührenstufe oder anderer DEX), wenn der andere 24 Stunden lang klar mehr bringt und sich der Umzug nach Kosten deutlich lohnt; siehe unten |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
 | **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
 | **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
+
+#### Pool-Wechsler: der bessere Pool desselben Paars (ab 1.56.0)
+
+Dasselbe Paar liegt oft in mehreren Pools: WETH/USDC etwa in Uniswap V3 mit 0,05 % und 0,3 % Gebühr, in Aero CL50 und
+CL100. Welcher mehr bringt, ändert sich mit der Zeit. Der Pool-Wechsler beobachtet eine Position und zieht sie um,
+sobald sich das klar lohnt:
+
+- **Vergleich:** Alle 30 Minuten vergleicht er den Pool der Position mit den Pools desselben Paars auf derselben Chain
+  im Pool-Finder, die die App verwalten kann (ab 250 Tsd. $ TVL). Ein anderer gilt als besser, wenn er im Schnitt von
+  30 Tagen mindestens ein Viertel und die eingestellten Prozentpunkte (Standard 5) mehr APR bringt.
+- **Erst nach einem Tag:** Bleibt derselbe Pool 24 Stunden am Stück besser, rechnet er: Was bringt ein Monat dort mehr
+  (bei gleichem Wert der Position), und was kostet der Umzug (Gas für Auflösen und Anlegen, dazu der Tausch ins
+  Verhältnis des neuen Pools, höchstens die Hälfte des Werts)? Erst wenn der Mehrertrag eines Monats die Kosten
+  dreimal deckt, zieht er um. Für kleine Positionen oder auf Ethereum (teures Gas) lohnt sich das selten; dann wartet er.
+- **Umzug:** Er löst die Position auf (aus Gauge oder Farm, Liquidität ab, Gebühren und Rewards abgeholt; beide Token
+  bleiben im Wallet) und legt genau diese Token im besseren Pool neu an: gleiche Breite der Range, gestaked wie
+  vorher, dieselben Einstellungen (Modus, Range, Compound, Wartezeit, Slippage). War die Range „wie beim Start“, bekommt
+  die neue Position die Breite der alten als feste Range. Ein Positions-Schutz und der Wechsler selbst folgen der neuen
+  Position.
+- **Sicher:** Er nimmt nur, was das Auflösen ausgezahlt hat, nie anderes Geld des Wallets; bis zum Anlegen fassen die
+  anderen Bots diese Token nicht an. In der Mindest-Stakezeit eines Aero-Gauges wartet er (sonst verfielen die AERO).
+  Scheitert das Anlegen, versucht er es wieder (die Token liegen solange im Wallet, du bekommst eine Meldung); fehlen
+  die Token danach (ein früherer Versuch hat die Position doch angelegt, die Antwort ging verloren), legt er keine
+  zweite an, sondern sagt es (die Suche „Positionen der Wallet suchen“ findet sie).
+- **Wo:** im Reiter Bots als Vorlage, oder am Hinweis „Besserer Pool“ einer Position mit „Von selbst umziehen“.
+  Testmodus meldet nur, wann und wohin er umgezogen wäre; „Vorher fragen“ schlägt den Umzug vor.
+
+Die APR des Pool-Finders ist der Durchschnitt aller Positionen eines Pools, nicht die deiner Range: Ein Umzug bringt im
+Schnitt mehr, nicht in jeder Woche.
 
 #### Funding-Carry: Funding auf Hyperliquid (ab 1.54.0)
 
@@ -2099,6 +2129,7 @@ und **Copy-Trading** (die Tausche fremder Wallets kämen später und teurer an a
 | Kurs-Order | Kauf-Limit, Gewinnmitnahme und Preisalarm sinnvoll; Stop-Loss und Trailing-Stop sind kein Stop an einer Börse (Prüfung etwa jede Minute) |
 | Gas-Wächter | sinnvoll: Bot und Positionen stehen nie ohne Gas da |
 | Positions-Schutz | die wichtigste Ergänzung: Das meiste Geld liegt in den Positionen, und bei einem Kurssturz kauft der Rebalancer sonst immer wieder den fallenden Token nach |
+| Pool-Wechsler (1.56.0) | sinnvoll für Positionen, die länger laufen: Der größte Hebel einer Position ist ihre APR, und die unterscheidet sich zwischen Pools desselben Paars oft um Dutzende Prozentpunkte |
 
 Geprüft und nicht gebaut: Grid-Trading (eine konzentrierte Position ist schon ein Raster aus Kauf- und
 Verkaufskursen), Hebel und Kredit-Schleifen (Liquidation bei einem Kurssturz), Funding-Arbitrage (braucht Perps oder
@@ -2923,6 +2954,17 @@ Range-Optimierer (ab 1.55.0): `src/range-economics.ts` (`netRange`: APR × Zeit 
 Rebalancer wählt im Schritt swap (`chooseAutoPercent`, `RebalanceState.autoPercent`, 0 = keine Wahl) aus
 `AUTO_RANGE_WIDTHS` mit `RebalancerOptions.volatility`. Tests: `test/range-economics.test.ts` (Formel gegen eine
 Simulation), e2e-Szenario O.
+
+Pool-Wechsler (ab 1.56.0): `src/pool-switch.ts` (rein: `switchCandidate` über `betterPool` mit `minPoints`,
+`switchEconomics` Mehrertrag eines Monats gegen Gas `SWITCH_GAS` und halben Tausch, `switchHeld` 24 Stunden,
+`moveAmounts`), `SwitchBot`/`PoolMove` in `src/bots.ts`, `stepSwitch`/`continueMove`/`createMoved`/`retarget` in
+`src/app/bot-runner.ts`. Das Auflösen merkt sich, was es ins Wallet brachte (`BotState.exited.paid`, in der Engine
+`EndedPosition.paid` unter „Beendete Positionen“); der Wechsler nimmt davon höchstens, was das Wallet hält
+(`moveAmounts`), legt über `Trader.poolInfo`/`planCreate`/`create` an und übernimmt die Position mit
+`Engine.addPosition` und `updatePosition`. Während des Umzugs reserviert `traderReserved` die Token. Tests:
+`test/pool-switch.test.ts`, drei Abläufe in `test/bot-runner.test.ts`, e2e-Szenario X (Auszahlung = Änderung des
+Wallets), im App-Test ein echter Umzug Aero CL100 → CL50 auf der lokalen Chain (`ContractSettings.switchHoldSeconds`
+statt eines Tages).
 
 Ein weiterer V3-artiger DEX braucht einen Eintrag in beiden Dateien, eine Prüfung der Signaturen in
 `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.

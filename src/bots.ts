@@ -8,7 +8,7 @@ import type { EnterDecision } from './trading/learner.ts';
 import { PORTFOLIO_COINS, type CoinSignal, type MarketRegime, type PortfolioReview, type PortfolioRisk } from './trading/portfolio.ts';
 import { allVariants } from './trading/strategies.ts';
 
-export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'trader' | 'portfolio' | 'carry';
+export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'switch' | 'trader' | 'portfolio' | 'carry';
 
 /**
  * How a bot acts: "test" only works out what it would do (nothing is sent), "ask" proposes it and waits for the
@@ -23,6 +23,7 @@ export const BOT_KIND_NAMES: Record<BotKind, string> = {
   yield: 'Zins-Optimierer',
   harvest: 'Ernte-Bot',
   guard: 'Positions-Schutz',
+  switch: 'Pool-Wechsler',
   trader: 'Lern-Trader',
   portfolio: 'Portfolio-Trader',
   carry: 'Funding-Carry',
@@ -166,6 +167,61 @@ export interface GuardBot extends BotCommon {
 
 export type GuardTrigger = 'price' | 'trailing';
 
+/**
+ * Pool switcher: watches a position of the app and moves it into a clearly better pool of the same two tokens on the
+ * same chain (another fee tier or DEX): the other pool must pay at least a quarter and `minAdvantage` points more APR
+ * (30-day mean of the pool finder), for 24 hours, and a month's gain must pay the move three times. The move closes
+ * the position (both tokens stay), then opens a new one with them in the other pool, with the old one's settings.
+ */
+export interface SwitchBot extends BotCommon {
+  kind: 'switch';
+  /** The position (slot id of the app); after a move the new position's. */
+  slotId: string;
+  /** "WETH/USDC", saved with it for its card. */
+  pair: string;
+  /** Points of APR another pool must pay more. */
+  minAdvantage: number;
+}
+
+/** A move of the pool switcher, from the exit until the new position is in the app (kept across restarts). */
+export interface PoolMove {
+  /** "exit": the old position is being closed; "create": the new one is opened with what the exit paid. */
+  phase: 'exit' | 'create';
+  /** When the exit was asked for. */
+  at: number;
+  /** Slot of the old position. */
+  slotId: string;
+  /** "Aero CL100 → Uniswap V3 0,05 %". */
+  title: string;
+  target: MoveTarget;
+  /** ±percent of the new position (the old one's width). */
+  rangePercent: number;
+  /** Stake the new position (gauge or farm) right after the mint. */
+  stake: boolean;
+  /** Settings of the old position, for the new one (mode, range, stake, compound, wait, slippage). */
+  settings: Record<string, unknown>;
+  /** What the exit brought to the wallet (raw amounts), once it is done. */
+  paid?: { address: string; symbol: string; decimals: number; amount: string }[];
+  /** Value of the old position when the move started (dollars). */
+  usd?: number;
+}
+
+/** The pool a move goes to (what the trader needs to find it again). */
+export interface MoveTarget {
+  chainId: string;
+  dex: string;
+  tokens: string[];
+  fee?: number;
+  tickSpacing?: number;
+  address?: string;
+  /** Id of the pool in the finder. */
+  poolId: string;
+  /** "Uniswap V3 0,05 %". */
+  name: string;
+  /** APR (30-day mean) it was chosen with. */
+  apr: number;
+}
+
 export const GUARD_TRIGGER_NAMES: Record<GuardTrigger, string> = { price: 'Kurs-Grenze', trailing: 'Nachlaufender Schutz' };
 
 /**
@@ -307,7 +363,7 @@ export interface PortfolioSource {
   symbol?: string;
 }
 
-export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | TraderBot | PortfolioBot | CarryBot;
+export type BotSettings = DcaBot | OrderBot | GasBot | YieldBot | HarvestBot | GuardBot | SwitchBot | TraderBot | PortfolioBot | CarryBot;
 
 // ------------------------------------------------------------------ state
 
@@ -451,6 +507,8 @@ export interface BotState {
   portfolio?: PortfolioBook;
   /** Funding carry: its legs, funding and fees. */
   carry?: CarryBook;
+  /** Pool-Wechsler: the move it is in the middle of. */
+  move?: PoolMove;
   history: BotAction[];
 }
 
@@ -718,6 +776,8 @@ export const DEFAULT_LIMITS: Record<BotKind, { maxTradeUsd: number; maxDayUsd: n
   harvest: { maxTradeUsd: 1000, maxDayUsd: 2500 },
   // the protection closes the whole position, whatever its value: no limits of its own (kept for the type)
   guard: { maxTradeUsd: 1_000_000_000, maxDayUsd: 1_000_000_000 },
+  // the switcher moves the whole position (its own money, not the wallet's): no limits of its own either
+  switch: { maxTradeUsd: 1_000_000_000, maxDayUsd: 1_000_000_000 },
   trader: { maxTradeUsd: 1000, maxDayUsd: 3000 },
   // building the portfolio up takes one swap per coin: a day must hold the whole budget
   portfolio: { maxTradeUsd: 1000, maxDayUsd: 5000 },
@@ -818,6 +878,10 @@ export function checkBot(bot: BotSettings): void {
       } else if (bot.trigger === 'trailing') {
         if (!(bot.trailPercent >= 1 && bot.trailPercent <= 90)) fail('Der Abstand zum Höchststand muss zwischen 1 und 90 % liegen.');
       } else fail('Bitte wählen, wann der Schutz auslöst.');
+      return;
+    case 'switch':
+      if (!bot.slotId) fail('Bitte eine Position wählen.');
+      if (!(Number.isFinite(bot.minAdvantage) && bot.minAdvantage >= 1 && bot.minAdvantage <= 100)) fail('Der Vorsprung muss zwischen 1 und 100 Prozentpunkten liegen.');
       return;
     case 'trader':
       if (!isToken(bot.token)) fail('Bitte den Token wählen, den der Bot handelt.');
@@ -1346,6 +1410,8 @@ export function botSummary(bot: BotSettings): string {
         bot.trigger === 'trailing' ? `${token} ${percentText(bot.trailPercent)} unter seinen Höchstkurs fällt` : `${token} auf ${priceUsdText(bot.priceUsd)} fällt`;
       return `Löst ${bot.pair} auf, wenn ${when}${bot.sell ? `, und tauscht in ${tokenLabel(bot, bot.other)}` : ''}`;
     }
+    case 'switch':
+      return `Zieht ${bot.pair} in einen besseren Pool um (ab ${String(bot.minAdvantage).replace('.', ',')} Punkten mehr APR)`;
     case 'trader':
       return `${tokenLabel(bot, bot.token)}/${tokenLabel(bot, bot.quote)} mit ${candleText(bot.timeframe)}, Budget ${dollarText(bot.budgetUsd)}`;
     case 'portfolio':
@@ -1423,6 +1489,19 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     example: 'O/USDC mit Grenze 0,80 $ für O: fällt O darauf, liegt danach alles als USDC im Wallet, statt dass jeder Rebalance weiteres USDC in O tauscht.',
     fits:
       'Für Positionen mit einem schwankenden Token gegen einen Stablecoin. Ein Rebalance in einem fallenden Markt kauft jedes Mal mehr vom fallenden Token: der Schutz begrenzt diesen Verlust.',
+  },
+  switch: {
+    short: 'Zieht eine Position von selbst in einen klar besseren Pool desselben Paars um (andere Gebührenstufe oder DEX), wenn sich der Umzug nach Kosten deutlich lohnt.',
+    when:
+      'Prüft alle 30 Minuten die Liste des Pool-Finders. Ein anderer Pool muss 24 Stunden am Stück klar besser sein, bevor er umzieht.',
+    what:
+      'Vergleicht den Pool der Position mit allen Pools desselben Paars auf derselben Chain, die die App verwalten kann (ab 250 Tsd. $ TVL): Zählt ein anderer im Schnitt von 30 Tagen mindestens ein Viertel und die eingestellten Punkte mehr APR, rechnet er, was ein Monat dort mehr bringt. Deckt das die Kosten des Umzugs (Gas für Auflösen und Anlegen, Tausch ins neue Verhältnis) dreimal, löst er die Position auf (beide Token bleiben) und legt sie mit genau diesen Token im anderen Pool neu an, mit derselben Breite, Staken und denselben Einstellungen. Ein Positions-Schutz der alten Position gilt danach für die neue.',
+    safety:
+      'Er nimmt nur, was das Auflösen ausgezahlt hat, nie anderes Geld des Wallets; andere Bots fassen diese Token bis zum Anlegen nicht an. In der Mindest-Stakezeit eines Aero-Gauges wartet er (sonst verfielen die AERO). Klappt das Anlegen nicht, versucht er es wieder; die Token liegen solange im Wallet, du bekommst eine Meldung. Die APR des Pool-Finders ist der Schnitt aller Positionen eines Pools, nicht deine Range: Ein Umzug bringt im Schnitt mehr, nicht in jeder Woche.',
+    example:
+      'WETH/USDC mit 5.000 $ in einem Pool mit 20 % APR, ein anderer zahlt seit Wochen 32 %: ein Monat bringt dort 50 $ mehr, der Umzug kostet auf Base etwa 8 $ (Gas und Tausch). 50 $ sind mehr als dreimal 8 $: nach 24 Stunden zieht er um.',
+    fits:
+      'Für Positionen, die länger laufen sollen. Für kleine Positionen oder auf Ethereum (teures Gas) lohnt sich ein Umzug selten; dann wartet er einfach.',
   },
   yield: {
     short: 'Parkt freie Stablecoins im Vault mit dem besten Zins und wechselt, wenn ein anderer klar mehr bringt.',
@@ -1558,6 +1637,13 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         'Damit ist der Schutz erledigt: die App verwaltet die Position nicht mehr.',
       ];
     }
+    case 'switch':
+      return [
+        `Vergleicht ${bot.pair} auf ${chain} alle 30 Minuten mit den anderen Pools desselben Paars im Pool-Finder (ab 250 Tsd. $ TVL).`,
+        `Zahlt einer im Schnitt von 30 Tagen ein Viertel und mindestens ${String(bot.minAdvantage).replace('.', ',')} Punkte mehr APR, und das 24 Stunden lang, rechnet er Mehrertrag eines Monats gegen die Kosten des Umzugs.`,
+        'Deckt der Mehrertrag die Kosten dreimal, löst er die Position auf und legt sie mit denselben Token im besseren Pool neu an (gleiche Breite, Staken und Einstellungen).',
+        'Danach beobachtet er die neue Position weiter.',
+      ];
     case 'trader': {
       const token = tokenLabel(bot, bot.token);
       const quote = tokenLabel(bot, bot.quote);
@@ -1642,11 +1728,17 @@ export function modeExplanation(bot: BotSettings): string {
     case 'test':
       return bot.kind === 'guard'
         ? 'Testmodus: meldet, wann er die Position aufgelöst hätte. Die Position bleibt.'
+        : bot.kind === 'switch'
+          ? 'Testmodus: meldet, wann und wohin er umgezogen wäre. Die Position bleibt.'
         : 'Testmodus: rechnet mit echten Kursen und schreibt in den Verlauf, was er getan hätte. Es wird nichts gesendet.';
     case 'ask':
       return 'Vorher fragen: schlägt jede Aktion mit einer Benachrichtigung vor. Du führst sie im Reiter Bots mit Fingerabdruck oder PIN aus; ein Vorschlag gilt eine Stunde.';
     case 'auto':
-      return bot.kind === 'guard' ? 'Automatisch: löst die Position allein auf, sobald die Grenze erreicht ist.' : 'Automatisch: handelt allein, innerhalb der Limits.';
+      return bot.kind === 'guard'
+        ? 'Automatisch: löst die Position allein auf, sobald die Grenze erreicht ist.'
+        : bot.kind === 'switch'
+          ? 'Automatisch: zieht allein um, sobald sich der Umzug lohnt.'
+          : 'Automatisch: handelt allein, innerhalb der Limits.';
   }
 }
 

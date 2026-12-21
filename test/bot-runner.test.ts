@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, Wallet, formatUnits, parseUnits, verifyTypedData } from 'ethers';
 import { AGENT_TYPES, L1_DOMAIN, actionHash } from '../src/hypercore.ts';
-import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type TraderBot, NATIVE, emptyState, traderCapital } from '../src/bots.ts';
+import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type SwitchBot, type TraderBot, NATIVE, emptyState, traderCapital } from '../src/bots.ts';
+import { type YieldPool, finderPools } from '../src/pools.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey, candlesKey, learnerKey } from '../src/app/bot-runner.ts';
 import type { BridgeInput, BridgePlan } from '../src/app/bridge.ts';
 import type { ApiRequest } from '../src/app/device.ts';
@@ -95,6 +96,15 @@ interface World {
   brokenChains: Set<string>;
   /** Merkl's answers by chain (else 404). */
   merkl: Map<string, { status: number; body: string }>;
+  /** Positions that left the engine (status().ended), the pools of the finder, positions added and their settings. */
+  ended: unknown[];
+  finderPools: unknown[];
+  added: { chainId: string; id: string; dex: string }[];
+  updated: { id: string; patch: Record<string, unknown> }[];
+  /** New positions planned and opened by the trader (the pool switcher); `createFails`: the next open fails. */
+  planned: { amount0: string; amount1: string; rangePercent: number; stake: boolean }[];
+  created: number;
+  createFails?: Error;
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -137,6 +147,12 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     openTx: 0,
     brokenChains: new Set<string>(),
     merkl: new Map(),
+    ended: [],
+    finderPools: [],
+    added: [],
+    updated: [],
+    planned: [],
+    created: 0,
   } as unknown as World;
   const engine = {
     address: WALLET,
@@ -144,7 +160,12 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     sendLock: () => ({ readTag: 'latest', run: <T>(work: () => Promise<T>) => work() }),
     chainBusy: (chainId: string) => world.busy.has(chainId),
     positionTokensOn: () => world.reserved,
-    status: () => ({ slots: world.slots }),
+    status: () => ({ slots: world.slots, ended: world.ended }),
+    addPosition: async (chainId: string, id: string, dex: string) => {
+      world.added.push({ chainId, id, dex });
+      return { id: `pos-${dex}-${chainId}-${id}` };
+    },
+    updatePosition: (id: string, patch: Record<string, unknown>) => world.updated.push({ id, patch }),
     exitPending: (id: string) => world.exits.some((exit) => exit.id === id),
     holdRebalance: (id: string, until: number | undefined) => world.holds.set(id, until),
     requestExit: (id: string, to?: string, reason?: string) => {
@@ -190,6 +211,40 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     return { address, ...TOKENS[address.toLowerCase()]! };
   };
   const trader = {
+    // a WETH/USDC pool of Uniswap V3 at 3.000 $ (the pool switcher's new position)
+    poolInfo: async (target: { chainId: string; dex: string }) => ({
+      chainId: target.chainId,
+      dex: target.dex,
+      pool: '0x00000000000000000000000000000000000000b0',
+      key: 500,
+      tickSpacing: 10,
+      fee: 500,
+      token0: { address: WETH, symbol: 'WETH', decimals: 18 },
+      token1: { address: USDC, symbol: 'USDC', decimals: 6 },
+      balance0: world.balances.get(WETH.toLowerCase()) ?? 0n,
+      balance1: world.balances.get(USDC.toLowerCase()) ?? 0n,
+      ethAvailable: 0n,
+      price: 3000,
+      tick: 0,
+      sqrtPriceX96: BigInt(Math.round(Math.sqrt(3000 * 1e6 / 1e18) * 2 ** 96)),
+      usd0: 3000,
+      usd1: 1,
+    }),
+    planCreate: async (request: { info: unknown; amount0: string; amount1: string; rangePercent: number; stake: boolean }) => {
+      world.planned.push({ amount0: request.amount0, amount1: request.amount1, rangePercent: request.rangePercent, stake: request.stake });
+      return { ...request, budget0: request.amount0 ? parseUnits(request.amount0, 18) : 0n, budget1: request.amount1 ? parseUnits(request.amount1, 6) : 0n };
+    },
+    create: async (plan: { budget0: bigint; budget1: bigint; stake: boolean }) => {
+      if (world.createFails) {
+        const error = world.createFails;
+        world.createFails = undefined;
+        throw error;
+      }
+      world.created++;
+      world.balances.set(WETH.toLowerCase(), world.balances.get(WETH.toLowerCase())! - plan.budget0);
+      world.balances.set(USDC.toLowerCase(), world.balances.get(USDC.toLowerCase())! - plan.budget1);
+      return { tokenId: '99', hash: `0x${'6'.repeat(64)}`, staked: plan.stake, rest0: 0n, rest1: 12n * 10n ** 6n };
+    },
     prepareSwap: async (request: { tokenIn?: string; tokenOut?: string; amount: string; slippagePercent: number }): Promise<SwapPlan> => {
       world.asked.push(request);
       if (world.failWith) throw world.failWith;
@@ -295,7 +350,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     poolDetails: { details: async () => ({ address: '0x00000000000000000000000000000000000057ea' }) } as unknown as BotRunnerHooks['poolDetails'],
     history,
     candlePauseMs: 0,
-    finder: () => ({ pools: [], vaults: world.finderVaults, updatedAt: Date.now() }) as unknown as ReturnType<BotRunnerHooks['finder']>,
+    finder: () => ({ pools: world.finderPools, vaults: world.finderVaults, updatedAt: Date.now() }) as unknown as ReturnType<BotRunnerHooks['finder']>,
     refreshFinder: () => undefined,
     notify: (title, text) => world.messages.push(`${title}: ${text}`),
     saveSettings: () => undefined,
@@ -1170,6 +1225,175 @@ const H4 = 14_400_000;
 const DAY = 86_400_000;
 /** Open time of the newest closed 4-hour candle at START. */
 const LAST_T = Math.floor(START / H4) * H4 - H4;
+
+function switchBot(patch: Partial<SwitchBot> = {}): SwitchBot {
+  return {
+    id: 'bot-switch-1',
+    kind: 'switch',
+    enabled: true,
+    mode: 'auto',
+    chainId: '8453',
+    maxTradeUsd: 1e9,
+    maxDayUsd: 1e9,
+    slippagePercent: 0.5,
+    createdAt: START,
+    slotId: 'pos-uniswap-v3-8453-7',
+    pair: 'WETH/USDC',
+    minAdvantage: 5,
+    ...patch,
+  };
+}
+
+/** A WETH/USDC position in Uniswap V3 0,3 % (0,5 WETH + 1.500 USDC = 3.000 $), its next range ±3,5 %. */
+function switchSlot(patch: Record<string, unknown> = {}) {
+  const slot = positionSlot({ feeTier: 3000, tickSpacing: 60, staked: false, next: { below: 3.5, above: 3.5 }, ...patch });
+  return {
+    ...slot,
+    id: 'pos-uniswap-v3-8453-7',
+    settings: { id: 'pos-uniswap-v3-8453-7', dex: 'uniswap-v3', chainId: '8453', positionId: '7', mode: 'automatisch', range: { art: 'start' }, stake: 'nein', compoundHours: 24, waitSeconds: 30, slippagePercent: 0.5, addedAt: START },
+  };
+}
+
+/** The finder knows the position's pool (Ø 30 days 20 %) and one of 0,05 % that paid 32 %. */
+function switchPools(better = 32): unknown[] {
+  const entry = (overrides: Partial<YieldPool>): YieldPool => ({
+    pool: 'id',
+    chain: 'Base',
+    project: 'uniswap-v3',
+    symbol: 'WETH-USDC',
+    tvlUsd: 2_000_000,
+    apy: 20,
+    apyBase: 20,
+    exposure: 'multi',
+    count: 100,
+    underlyingTokens: [WETH, USDC],
+    ...overrides,
+  });
+  return finderPools([entry({ pool: 'uni30', poolMeta: '0.3%', apy: 19, apyMean30d: 20 }), entry({ pool: 'uni05', poolMeta: '0.05%', apy: better, apyMean30d: better })]);
+}
+
+test('bot runner: the pool switcher moves a position into a pool that stayed clearly better for a day', async () => {
+  const world = makeWorld([switchBot(), guardBot({ slotId: 'pos-uniswap-v3-8453-7', priceUsd: 1000 })]);
+  world.slots = [switchSlot()];
+  world.finderPools = switchPools();
+  await world.runner.run();
+  const state = world.runner.state('bot-switch-1');
+  assert.match(state.note ?? '', /^Uniswap V3 0,05 % bringt Ø 30 Tage 32 % statt 20 % in Uniswap V3 0,3 %\. Besser seit /);
+  assert.equal(world.exits.length, 0, 'erst nach 24 Stunden');
+  // a day later, still better: a month brings 30 $ more, the move costs about 1,55 $ → closed, both tokens kept
+  now += 24 * 3_600_000;
+  await world.runner.run();
+  assert.deepEqual(world.exits, [{ id: 'pos-uniswap-v3-8453-7', to: undefined, reason: 'Pool-Wechsler: Umzug nach Uniswap V3 0,05 %' }]);
+  assert.equal(state.move?.phase, 'exit');
+  assert.equal(state.move?.rangePercent, 3.5);
+  assert.match(state.history[0]!.text, /^WETH\/USDC zieht um \(Uniswap V3 0,3 % → Uniswap V3 0,05 %\)/);
+  // while the exit runs: the switcher waits, the protection does not end (it follows the position)
+  now += 20_000;
+  await world.runner.run();
+  assert.match(state.note ?? '', /die Position wird aufgelöst/);
+  assert.equal(world.runner.state('bot-guard-1').done, undefined);
+  assert.match(world.runner.state('bot-guard-1').note ?? '', /zieht gerade in einen anderen Pool um/);
+  // the exit is done: the position left the app with 0,5 WETH and 1.500 USDC; other money of the wallet stays out
+  world.exits = [];
+  world.slots = [];
+  world.ended = [{ id: 'pos-uniswap-v3-8453-7', endedAt: now, paid: [{ address: WETH, symbol: 'WETH', decimals: 18, amount: String(5n * 10n ** 17n) }, { address: USDC, symbol: 'USDC', decimals: 6, amount: String(1500n * 10n ** 6n) }] }];
+  world.balances.set(USDC.toLowerCase(), parseUnits('2500', 6));
+  now += 20_000;
+  await world.runner.run();
+  assert.deepEqual(world.planned, [{ amount0: '0.5', amount1: '1500.0', rangePercent: 3.5, stake: false }]);
+  assert.equal(world.created, 1);
+  assert.deepEqual(world.added, [{ chainId: '8453', id: '99', dex: 'uniswap-v3' }]);
+  // the old settings, with the width of the old position (not the new start's)
+  assert.deepEqual(world.updated, [{ id: 'pos-uniswap-v3-8453-99', patch: { mode: 'automatisch', range: { art: 'manuell', unten: 3.5, oben: 3.5 }, stake: 'nein', compoundHours: 24, waitSeconds: 30, slippagePercent: 0.5 } }]);
+  assert.equal(state.move, undefined);
+  assert.equal(state.history[0]!.text, 'WETH/USDC ist umgezogen: neue Position #99 in Uniswap V3 0,05 %; Rest im Wallet 12 USDC.');
+  assert.equal(world.history[0]!.kind, 'position');
+  // the switcher and the protection follow the new position
+  assert.equal((world.runner.find('bot-switch-1') as SwitchBot).slotId, 'pos-uniswap-v3-8453-99');
+  assert.equal((world.runner.find('bot-guard-1') as GuardBot).slotId, 'pos-uniswap-v3-8453-99');
+  assert.ok(world.messages.some((message) => message.startsWith('Pool-Wechsler · Base: WETH/USDC ist umgezogen')));
+});
+
+test('bot runner: the pool switcher only moves when it pays, waits for the minimum stake time and tests without sending', async () => {
+  // 3 points more are below the advantage: nothing to do
+  const world = makeWorld([switchBot({ mode: 'test' })]);
+  world.slots = [switchSlot()];
+  world.finderPools = switchPools(23);
+  await world.runner.run();
+  const state = world.runner.state('bot-switch-1');
+  assert.equal(state.note, 'Kein klar besserer Pool für WETH/USDC: Uniswap V3 0,3 % bringt Ø 30 Tage 20 %.');
+  // better, but 5 $ bring 5 cents a month: the gas of the move alone costs about as much
+  world.finderPools = switchPools();
+  world.slots = [switchSlot({ amount0: 0.001, amount1: 2 })];
+  now += 31 * 60_000;
+  await world.runner.run();
+  now += 24 * 3_600_000;
+  await world.runner.run();
+  assert.match(state.note ?? '', /Ein Monat brächte dort etwa 0,05 \$ mehr, der Umzug kostet etwa 0,05 \$ \(Gas und Tausch\): lohnt sich erst ab dem Dreifachen\.$/);
+  // a big position inside the minimum stake time: it waits (closing would forfeit the rewards)
+  world.slots = [switchSlot({ rewardsLocked: 12, penaltyEndAt: now + 40 * 60_000, rewardSymbol: 'AERO' })];
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note ?? '', /Wartet auf das Ende der Mindest-Stakezeit .* sonst verfielen 12 AERO\.$/);
+  // after it, the test mode only tells it: nothing closed, told again after a day
+  world.slots = [switchSlot()];
+  now += 41 * 60_000;
+  await world.runner.run();
+  assert.equal(world.exits.length, 0);
+  assert.match(state.history[0]!.text, /^Test: WETH\/USDC umziehen: Uniswap V3 0,3 % → Uniswap V3 0,05 %$/);
+  assert.equal(state.betterSince, now);
+  assert.equal(state.move, undefined);
+});
+
+test('bot runner: a move whose new position fails tries again with the same tokens, and never opens a second one', async () => {
+  const world = makeWorld([switchBot()]);
+  const paid = [{ address: WETH, symbol: 'WETH', decimals: 18, amount: String(5n * 10n ** 17n) }, { address: USDC, symbol: 'USDC', decimals: 6, amount: String(1500n * 10n ** 6n) }];
+  const state = world.runner.state('bot-switch-1');
+  state.move = {
+    phase: 'exit',
+    at: now - 60_000,
+    slotId: 'pos-uniswap-v3-8453-7',
+    title: 'Uniswap V3 0,3 % → Uniswap V3 0,05 %',
+    target: { chainId: '8453', dex: 'uniswap-v3', tokens: [WETH, USDC], fee: 500, poolId: 'uni05', name: 'Uniswap V3 0,05 %', apr: 32 },
+    rangePercent: 3.5,
+    stake: false,
+    settings: { mode: 'automatisch' },
+    usd: 3000,
+  };
+  world.ended = [{ id: 'pos-uniswap-v3-8453-7', endedAt: now - 30_000, paid }];
+  world.balances.set(USDC.toLowerCase(), parseUnits('2500', 6));
+  world.createFails = new TradeError('Der Preis lief weg.');
+  await world.runner.run();
+  assert.equal(world.created, 0);
+  assert.equal(state.move?.phase, 'create');
+  assert.equal(state.failures, 1);
+  assert.match(state.lastError ?? '', /^Anlegen in Uniswap V3 0,05 % hat nicht geklappt \(Der Preis lief weg\.\)\. Die Token liegen im Wallet; der Bot versucht es wieder\.$/);
+  // the next try: the same amounts
+  now += 10 * 60_000;
+  await world.runner.run();
+  assert.equal(world.created, 1);
+  assert.deepEqual(world.planned.map((entry) => [entry.amount0, entry.amount1]), [['0.5', '1500.0'], ['0.5', '1500.0']]);
+  assert.equal(state.move, undefined);
+  // a move whose tokens are gone (an earlier try opened the position, its answer got lost): no second position
+  state.move = {
+    phase: 'create',
+    at: now,
+    slotId: 'pos-uniswap-v3-8453-7',
+    title: 'Uniswap V3 0,3 % → Uniswap V3 0,05 %',
+    target: { chainId: '8453', dex: 'uniswap-v3', tokens: [WETH, USDC], fee: 500, poolId: 'uni05', name: 'Uniswap V3 0,05 %', apr: 32 },
+    rangePercent: 3.5,
+    stake: false,
+    settings: {},
+    paid,
+  };
+  world.balances.set(WETH.toLowerCase(), parseUnits('0.1', 18));
+  world.balances.set(USDC.toLowerCase(), parseUnits('100', 6));
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(world.created, 1);
+  assert.equal(state.move, undefined);
+  assert.match(state.note ?? '', /Die neue Position wurde wohl schon angelegt; „Positionen der Wallet suchen“ im Reiter Positionen findet sie\.$/);
+});
 
 function traderBot(patch: Partial<TraderBot> = {}): TraderBot {
   return {

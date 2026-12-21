@@ -15,6 +15,9 @@ import {
   type BotSettings,
   GUARD_TRIGGER_NAMES,
   type GuardBot,
+  type MoveTarget,
+  type PoolMove,
+  type SwitchBot,
   type BotState,
   type BotToken,
   type DcaBot,
@@ -183,6 +186,11 @@ import {
   parseMerklRewards,
 } from '../merkl.ts';
 import { knownTokens } from '../prices.ts';
+import { dexInfo, isDexId, keyedByTickSpacing } from '../dexes.ts';
+import { positionLabel } from '../fables.ts';
+import { type FinderPool, comparableApy as comparableApyOf, findPool } from '../pools.ts';
+import type { PositionView } from '../rebalancer.ts';
+import { SWITCH_GAS, SWITCH_HOLD_MS, moveAmounts, switchCandidate, switchEconomics, switchHeld } from '../pool-switch.ts';
 import { type FinderVault, vaultSteadyApy } from '../vaults.ts';
 import type { ApiRequest } from './device.ts';
 import type { Engine, LogBuffer } from './engine.ts';
@@ -190,8 +198,8 @@ import type { VaultBook } from './my-vaults.ts';
 import type { KeyValueStorage } from './platform.ts';
 import type { PoolDetailsClient } from './pool-details.ts';
 import type { PoolFinderState } from './pool-finder.ts';
-import { type AppSettings, type ContractSettings, knownChainIds, maxGasOf } from './settings.ts';
-import { type Progress, type SwapPlan, TradeError, type Trader, parseAmount } from './trader.ts';
+import { type AppSettings, type ContractSettings, knownChainIds, maxGasOf, slotDex } from './settings.ts';
+import { type Progress, type SwapPlan, TradeError, type Trader, keyLabel, parseAmount } from './trader.ts';
 import { sleep } from '../timers.ts';
 import { sendAndWait } from './tx.ts';
 import {
@@ -265,6 +273,24 @@ class CoreRefusal extends BotError {}
 
 /** Nothing to do now, for a reason the bot tells once a day (too little in the wallet, a limit): no failure. */
 class BotSkip extends Error {}
+/** The tokens of a move are no longer in the wallet: most likely an earlier try opened the position already. */
+class MoveGone extends Error {}
+
+/** "Uniswap V3 0,05 %" for a pool of the finder (its own name where the app does not know its fee or spacing). */
+function finderPoolName(pool: FinderPool): string {
+  const dex = pool.bot;
+  if (dex) {
+    const key = keyedByTickSpacing(dex) ? pool.tickSpacing : pool.fee;
+    if (key !== undefined) return `${dexInfo(dex).name} ${keyLabel(dex, key)}`;
+  }
+  return `${pool.dex}${pool.poolMeta ? ` ${pool.poolMeta.replace(/\s*-\s*dynamic fee$/i, '')}` : ''}`;
+}
+
+/** Value of a position in dollars: its tokens, open fees and rewards (undefined without prices). */
+function positionUsd(view: PositionView): number | undefined {
+  if (view.usd0 === undefined || view.usd1 === undefined) return undefined;
+  return (view.amount0 + view.fees0) * view.usd0 + (view.amount1 + view.fees1) * view.usd1 + (view.rewards ?? 0) * (view.rewardUsd ?? 0);
+}
 
 /** A service gave no usable answer (no connection, rate limit, a server error): the next look may work. */
 class BotNoAnswer extends BotError {}
@@ -290,6 +316,11 @@ const MAX_GAS_SHARE_GAS_BOT = 0.15;
 const SWAP_GAS = 300_000n;
 /** Gas of moving between vaults (withdraw, approve, deposit). */
 const MOVE_GAS = 1_000_000n;
+/** The pool switcher looks at the finder's list this often, and reads it again when it is older than an hour. */
+const SWITCH_CHECK_MS = 30 * 60_000;
+const SWITCH_FINDER_MAX_AGE_MS = 60 * 60_000;
+/** While its exit runs, a move looks again this soon. */
+const MOVE_LOOK_MS = 15_000;
 /** The gas coin a bot never sells: this many typical transactions stay in the wallet (for the positions too). */
 const NATIVE_RESERVE_TXS = 20n;
 /** Vaults with fewer days of data at DefiLlama are left out by the yield bot. */
@@ -929,6 +960,8 @@ export class BotRunner {
         return this.stepHarvest(bot, state, now, ctx);
       case 'guard':
         return this.stepGuard(bot, state, now, ctx);
+      case 'switch':
+        return this.stepSwitch(bot, state, now, ctx);
       case 'trader':
         return this.stepTrader(bot, state, now, ctx);
       case 'portfolio':
@@ -1197,6 +1230,13 @@ export class BotRunner {
 
   private async stepGuard(bot: GuardBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
     const engine = this.engine();
+    // the pool switcher moves the position: the protection follows it into its new slot
+    if (this.moving(bot.slotId)) {
+      engine.holdRebalance(bot.slotId, undefined);
+      state.note = 'Die Position zieht gerade in einen anderen Pool um (Pool-Wechsler); danach schützt er die neue.';
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
     const slot = engine.status().slots.find((entry) => entry.id === bot.slotId);
     const status = slot?.bot;
     if (!slot || status?.exited || status?.position?.empty) {
@@ -1276,6 +1316,291 @@ export class BotRunner {
     });
     // a proposal waits for the user: the position is not rebalanced meanwhile
     if (state.pending) engine.holdRebalance(bot.slotId, state.pending.expiresAt);
+  }
+
+  // ---------------------------------------------------------------- pool switcher
+
+  private async stepSwitch(bot: SwitchBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (state.move) return this.continueMove(bot, state, state.move, now, ctx);
+    if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) return;
+    state.nextAt = now + SWITCH_CHECK_MS;
+    const engine = this.engine();
+    const slot = engine.status().slots.find((entry) => entry.id === bot.slotId);
+    const status = slot?.bot;
+    if (!slot || status?.exited || status?.position?.empty) {
+      state.done = true;
+      state.note = 'Die Position ist nicht mehr in der App. Der Pool-Wechsler ist beendet.';
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    if (slot.error) throw new BotSkip(`Die Position ist angehalten: ${slot.error}`);
+    const view = status?.position;
+    const tokens = view?.tokenAddresses?.slice(0, 2);
+    if (!view || !tokens || tokens.length < 2) throw new BotSkip('Die Position ist noch nicht gelesen.');
+    const dex = slotDex(slot.settings);
+    const ref = { chainId: slot.chainId, tokens, dex, fee: view.feeTier, tickSpacing: view.tickSpacing };
+    this.hooks.refreshFinder(SWITCH_FINDER_MAX_AGE_MS);
+    const pools = this.hooks.finder().pools;
+    const fromName = `${dexInfo(dex).name} ${keyLabel(dex, keyedByTickSpacing(dex) ? view.tickSpacing : (view.feeTier ?? 0))}`;
+    if (!findPool(pools, ref)) {
+      Object.assign(state, switchHeld(state, undefined, now));
+      state.note = pools.length
+        ? `Der Pool-Finder kennt den Pool der Position (${fromName}) nicht (unter 1.000 $ TVL oder nicht in seinen Quellen): nichts zu vergleichen.`
+        : 'Wartet auf die Liste des Pool-Finders.';
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    const candidate = switchCandidate(pools, ref, bot.minAdvantage);
+    const holdMs = this.hooks.contracts.switchHoldSeconds !== undefined ? this.hooks.contracts.switchHoldSeconds * 1000 : SWITCH_HOLD_MS;
+    const held = switchHeld(state, candidate?.better.id, now, holdMs);
+    state.betterId = held.betterId;
+    state.betterSince = held.betterSince;
+    const current = findPool(pools, ref)!;
+    if (!candidate || !candidate.better.bot || !candidate.better.chainId || candidate.better.tokens?.length !== 2) {
+      state.note = `Kein klar besserer Pool für ${bot.pair}: ${fromName} bringt Ø 30 Tage ${percentText(comparableApyOf(current))}.`;
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    const better = candidate.better;
+    const targetDex = better.bot!;
+    const toName = finderPoolName(better);
+    const compare = `${toName} bringt Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)} in ${fromName}`;
+    if (!held.held) {
+      state.note = `${compare}. Besser seit ${whenText(held.betterSince!, now)}; bleibt es ${holdMs === SWITCH_HOLD_MS ? '24 Stunden' : `${Math.round(holdMs / 1000)} Sekunden`} so, rechnet er den Umzug.`;
+      state.nextAt = Math.min(state.nextAt ?? Infinity, held.betterSince! + holdMs);
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    const valueUsd = positionUsd(view);
+    if (valueUsd === undefined) throw new BotSkip(`Kein Kurs für ${bot.pair}: der Wert der Position ist nicht bekannt.`);
+    let gasUsd = await this.gasUsd(slot.chainId, SWITCH_GAS);
+    // the test chain's gas coin has no price of its own: its WETH stands in (as for the portfolio trader)
+    if (gasUsd === undefined && this.hooks.contracts.wrappedGas) gasUsd = await this.gasUsd(slot.chainId, SWITCH_GAS, this.hooks.contracts.wrappedGas);
+    if (gasUsd === undefined) throw new BotSkip(`Kein Kurs für ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}: die Kosten des Umzugs sind nicht bekannt.`);
+    const economics = switchEconomics(valueUsd, candidate.currentApr, candidate.betterApr, gasUsd, better.fee);
+    const money = `Ein Monat brächte dort etwa ${dollarText(economics.gainMonthUsd)} mehr, der Umzug kostet etwa ${dollarText(economics.costUsd)} (Gas und Tausch)`;
+    if (!economics.pays) {
+      state.note = `${compare}. ${money}: lohnt sich erst ab dem Dreifachen.`;
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    if (engine.exitPending(bot.slotId) || status?.rebalance || status?.request || status?.stakeRequested !== undefined) {
+      state.note = `${compare}. Wartet, bis der laufende Auftrag der Position fertig ist.`;
+      state.nextAt = now + 60_000;
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    if (view.rewardsLocked && view.rewardsLocked > 0) {
+      // closing now would forfeit the rewards since the stake
+      state.note = `${compare}. Wartet auf das Ende der Mindest-Stakezeit${view.penaltyEndAt ? ` (${whenText(view.penaltyEndAt, now)})` : ''}, sonst verfielen ${view.rewardsLocked.toLocaleString('de-DE', { maximumSignificantDigits: 4 })} ${view.rewardSymbol ?? 'AERO'}.`;
+      state.nextAt = Math.max(now + 60_000, view.penaltyEndAt ?? now + 5 * 60_000);
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    const rangePercent = Math.round(Math.max(view.next.below, view.next.above) * 100) / 100;
+    const stake = slot.settings.stake === 'ja' || (slot.settings.stake === 'auto' && view.staked);
+    // the new position keeps the old one's width: "like at the start" would be the new start's (the grid may widen it)
+    const range = slot.settings.range.art === 'start' ? { art: 'manuell', unten: rangePercent, oben: rangePercent } : slot.settings.range;
+    const settings = {
+      mode: slot.settings.mode,
+      range,
+      stake: slot.settings.stake,
+      compoundHours: slot.settings.compoundHours,
+      waitSeconds: slot.settings.waitSeconds,
+      slippagePercent: slot.settings.slippagePercent,
+    };
+    const title = `${fromName} → ${toName}`;
+    const target: MoveTarget = {
+      chainId: better.chainId!,
+      dex: targetDex,
+      tokens: [...better.tokens!],
+      ...(better.fee !== undefined ? { fee: better.fee } : {}),
+      ...(better.tickSpacing !== undefined ? { tickSpacing: better.tickSpacing } : {}),
+      ...(better.address ? { address: better.address } : {}),
+      poolId: better.id,
+      name: toName,
+      apr: candidate.betterApr,
+    };
+    await this.act(bot, state, ctx, {
+      chainId: slot.chainId,
+      title: `${bot.pair} umziehen: ${title}`,
+      lines: [
+        `${compare} (TVL ${dollarText(better.tvlUsd)}, seit ${whenText(held.betterSince!, now)} klar besser).`,
+        `${money}.`,
+        `Löst die Position auf (beide Token bleiben im Wallet) und legt genau diese Token in ${toName} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestaked' : ''}, mit denselben Einstellungen.`,
+        'Die APR des Pool-Finders ist der Schnitt aller Positionen eines Pools, nicht deine Range.',
+      ],
+      usd: valueUsd,
+      // it moves the position's own money (not the wallet's): no limits
+      limited: false,
+      run: async () => {
+        state.move = { phase: 'exit', at: Date.now(), slotId: bot.slotId, title, target, rangePercent, stake, settings, usd: valueUsd };
+        try {
+          engine.requestExit(bot.slotId, undefined, `Pool-Wechsler: Umzug nach ${toName}`);
+        } catch (error) {
+          state.move = undefined;
+          throw new BotError(`Auflösen ging nicht: ${errorText(error)}`);
+        }
+        this.saveState(bot.id, state);
+        return { text: `${bot.pair} zieht um (${title}): erst wird aufgelöst, dann neu angelegt (Fortschritt im Protokoll).`, usd: valueUsd };
+      },
+      after: (outcome) => {
+        // the test tells it once a day, not at every look
+        if (outcome === 'tested') state.betterSince = now;
+      },
+    });
+  }
+
+  /** A move under way: the exit finishes, then the new position is opened with what it paid. */
+  private async continueMove(bot: SwitchBot, state: BotState, move: PoolMove, now: number, ctx: StepContext): Promise<void> {
+    const engine = this.engine();
+    if (move.phase === 'exit') {
+      const slot = engine.status().slots.find((entry) => entry.id === move.slotId);
+      if (slot) {
+        if (slot.bot?.exited || engine.exitPending(move.slotId)) {
+          state.note = `Umzug ${move.title}: die Position wird aufgelöst (Fortschritt im Protokoll der Position).`;
+          state.nextAt = now + MOVE_LOOK_MS;
+          if (ctx.confirmed) throw new BotSkip(state.note);
+          return;
+        }
+        // the exit is not asked for any more and did not happen (the position stopped with an error): nothing moved
+        state.move = undefined;
+        state.betterSince = now;
+        state.note = `Umzug ${move.title} abgebrochen: die Position wurde nicht aufgelöst${slot.error ? ` (${slot.error})` : ''}. Sie bleibt, wie sie ist.`;
+        this.tell(bot, state.note);
+        return;
+      }
+      const ended = engine.status().ended.find((entry) => entry.id === move.slotId && entry.endedAt >= move.at);
+      const paid = ended?.paid?.filter((token) => move.target.tokens.some((address) => address.toLowerCase() === token.address.toLowerCase()));
+      if (!paid?.length) {
+        state.move = undefined;
+        state.done = true;
+        state.note = `Umzug ${move.title} abgebrochen: die Position ist nicht mehr in der App, ohne dass das Auflösen Token des Paars meldete. Was sie hatte, liegt im Wallet.`;
+        this.tell(bot, state.note);
+        return;
+      }
+      move.paid = paid;
+      move.phase = 'create';
+      this.saveState(bot.id, state);
+      this.log(bot, 'info', `Umzug ${move.title}: aufgelöst, ${paid.map((token) => `${formatAmount(BigInt(token.amount), token.decimals)} ${token.symbol}`).join(' + ')} im Wallet. Jetzt die neue Position.`);
+    }
+    await this.createMoved(bot, state, move, now, ctx);
+  }
+
+  /** Opens the new position of a move with what the exit paid, then takes it into the app with the old settings. */
+  private async createMoved(bot: SwitchBot, state: BotState, move: PoolMove, now: number, ctx: StepContext): Promise<void> {
+    const engine = this.engine();
+    const target = move.target;
+    const finish = (note: string) => {
+      state.move = undefined;
+      state.betterId = undefined;
+      state.betterSince = undefined;
+      state.nextAt = now + SWITCH_CHECK_MS;
+      state.note = note;
+    };
+    if (!isDexId(target.dex)) {
+      finish(`Umzug ${move.title} abgebrochen: ${target.dex} kennt diese App nicht. Die Token liegen im Wallet.`);
+      this.tell(bot, state.note!);
+      return;
+    }
+    const dex = target.dex;
+    const paidOf = (address: string) => BigInt(move.paid?.find((token) => token.address.toLowerCase() === address.toLowerCase())?.amount ?? '0');
+    const trader = this.hooks.trader;
+    const label = (amount: bigint, token: { decimals: number; symbol: string }) => `${formatAmount(amount, token.decimals)} ${token.symbol}`;
+    // the second step of a move the user already confirmed (or that runs on its own): no new proposal
+    await this.act(bot, state, { ...ctx, mode: ctx.mode === 'test' ? 'test' : 'auto' }, {
+      chainId: target.chainId,
+      title: `${bot.pair} in ${target.name} anlegen`,
+      lines: [],
+      usd: move.usd,
+      limited: false,
+      // the tokens lie unused in the wallet: the new position does not wait for the gas limit
+      urgent: true,
+      run: async (progress) => {
+        const info = await trader.poolInfo({
+          chainId: target.chainId,
+          dex,
+          tokens: target.tokens,
+          ...(target.fee !== undefined ? { fee: target.fee } : {}),
+          ...(target.tickSpacing !== undefined ? { tickSpacing: target.tickSpacing } : {}),
+          ...(target.address ? { address: target.address } : {}),
+        });
+        const paid0 = paidOf(info.token0.address);
+        const paid1 = paidOf(info.token1.address);
+        const [balance0, balance1] = await Promise.all([this.balance(target.chainId, info.token0.address), this.balance(target.chainId, info.token1.address)]);
+        const sqrt = Number(info.sqrtPriceX96) / 2 ** 96;
+        const price1Per0 = sqrt * sqrt;
+        const { amount0, amount1 } = moveAmounts(paid0, paid1, balance0, balance1, price1Per0);
+        // a try before may have opened the position already (its answer got lost): then the tokens are gone
+        const paidValue = Number(paid0) * price1Per0 + Number(paid1);
+        const haveValue = Number(amount0) * price1Per0 + Number(amount1);
+        if (paidValue > 0 && haveValue < paidValue * 0.5) {
+          throw new MoveGone(`Im Wallet ist nur noch ${label(amount0, info.token0)} + ${label(amount1, info.token1)} von ${label(paid0, info.token0)} + ${label(paid1, info.token1)}`);
+        }
+        const plan = await trader.planCreate({
+          info,
+          amount0: amount0 > 0n ? formatUnits(amount0, info.token0.decimals) : '',
+          amount1: amount1 > 0n ? formatUnits(amount1, info.token1.decimals) : '',
+          rangePercent: move.rangePercent,
+          stake: move.stake,
+          ...(typeof move.settings.slippagePercent === 'number' ? { slippagePercent: move.settings.slippagePercent } : {}),
+        });
+        let result: Awaited<ReturnType<Trader['create']>>;
+        try {
+          result = await trader.create(plan, progress);
+        } catch (error) {
+          throw new BotError(`Anlegen in ${target.name} hat nicht geklappt (${errorText(error)}). Die Token liegen im Wallet; der Bot versucht es wieder.`);
+        }
+        // from here on nothing may throw: the position exists, a second try would open another one
+        const id = positionLabel(result.tokenId);
+        this.hooks.history.add({ at: Date.now(), chainId: target.chainId, kind: 'position', title: `Position #${id} ${bot.pair} angelegt`, detail: `${BOT_KIND_NAMES.switch} · ${target.name}`, hash: result.hash, status: 'ok' });
+        const rest = [result.rest0 > 0n ? label(result.rest0, info.token0) : '', result.rest1 > 0n ? label(result.rest1, info.token1) : ''].filter(Boolean);
+        let into = '';
+        try {
+          const added = await engine.addPosition(target.chainId, result.tokenId, dex);
+          try {
+            engine.updatePosition(added.id, move.settings);
+          } catch (error) {
+            this.log(bot, 'warnung', `Einstellungen der alten Position nicht übernommen (${errorText(error)}): bitte in der Positionskarte prüfen.`);
+          }
+          this.retarget(move.slotId, added.id);
+        } catch (error) {
+          into = ` Sie ist nicht in der App (${errorText(error)}): füge sie im Reiter Positionen mit der Nummer hinzu.`;
+        }
+        return {
+          text:
+            `${bot.pair} ist umgezogen: neue Position #${id} in ${target.name}${result.staked ? ', gestaked' : ''}` +
+            `${rest.length ? `; Rest im Wallet ${rest.join(' + ')}` : ''}.${into}`,
+          usd: move.usd,
+          hash: result.hash,
+        };
+      },
+      after: (outcome) => {
+        if (outcome === 'done') finish(state.note ?? `${bot.pair} ist umgezogen.`);
+      },
+    }).catch((error: unknown) => {
+      if (!(error instanceof MoveGone)) throw error;
+      finish(`Umzug ${move.title}: ${error.message}. Die neue Position wurde wohl schon angelegt; „Positionen der Wallet suchen“ im Reiter Positionen findet sie.`);
+      this.tell(bot, state.note!);
+    });
+  }
+
+  /** A pool switcher is moving this position (its exit runs or its new position is not open yet). */
+  private moving(slotId: string): boolean {
+    return this.list().some((other) => other.kind === 'switch' && other.enabled && this.state(other.id).move?.slotId === slotId);
+  }
+
+  /** Bots of a position (protection, switcher) follow it into its new slot after a move. */
+  private retarget(from: string, to: string): void {
+    let changed = false;
+    for (const other of this.list()) {
+      if ((other.kind === 'guard' || other.kind === 'switch') && other.slotId === from) {
+        other.slotId = to;
+        changed = true;
+        if (other.kind === 'guard') this.engineOrUndefined()?.holdRebalance(from, undefined);
+      }
+    }
+    if (changed) this.hooks.saveSettings();
   }
 
   // ---------------------------------------------------------------- gas
@@ -4355,10 +4680,13 @@ export class BotRunner {
     return `Gas gerade zu teuer auf ${chainLabel(chainId)} (${Number(formatUnits(baseFee, 'gwei')).toLocaleString('de-DE', { maximumSignificantDigits: 3 })} gwei, Grenze ${max} gwei).`;
   }
 
-  /** Dollars a transaction of `units` gas costs on the chain now (half the highest fee, as usually paid). */
-  private async gasUsd(chainId: string, units: bigint): Promise<number | undefined> {
+  /**
+   * Dollars a transaction of `units` gas costs on the chain now (half the highest fee, as usually paid). `priced`: the
+   * token whose price stands for the gas coin's (the test chain's WETH, whose gas coin has no price of its own).
+   */
+  private async gasUsd(chainId: string, units: bigint, priced: BotToken = NATIVE): Promise<number | undefined> {
     const provider = this.hooks.wallet.provider(chainId);
-    const [{ tip, maxFee }, price] = await Promise.all([this.hooks.wallet.fees(provider), this.usd(chainId, NATIVE)]);
+    const [{ tip, maxFee }, price] = await Promise.all([this.hooks.wallet.fees(provider), this.usd(chainId, priced)]);
     const perGas = maxFee > tip ? (maxFee - tip) / 2n + tip : maxFee;
     return price === undefined ? undefined : toNumber(units * perGas, 18) * price;
   }
@@ -4614,6 +4942,13 @@ export class BotRunner {
       if (bot.quote.toLowerCase() === token) kept += toUnits(traderCapital(bot, state).free, meta.decimals);
       if (state.holding && bot.token.toLowerCase() === token) kept += BigInt(state.holding.amount);
     }
+    // what a move of the pool switcher took out of the old position is for its new one
+    for (const bot of this.list()) {
+      if (bot.kind !== 'switch' || bot.id === self) continue;
+      const move = this.state(bot.id).move;
+      if (move?.phase !== 'create' || move.target.chainId !== chainId) continue;
+      for (const paid of move.paid ?? []) if (paid.address.toLowerCase() === token) kept += BigInt(paid.amount);
+    }
     // the coins the portfolio traders bought with real money are theirs to sell
     for (const bot of this.list()) {
       if (bot.kind !== 'portfolio' || bot.id === self || !bot.enabled) continue;
@@ -4801,6 +5136,10 @@ export class BotRunner {
         state.armedAt = undefined;
         state.retryAt = now + 3_600_000;
         this.engineOrUndefined()?.holdRebalance(bot.slotId, undefined);
+        break;
+      case 'switch':
+        // dropped: proposed again after a day if the other pool stays better
+        state.betterSince = now;
         break;
       case 'portfolio':
       case 'carry':

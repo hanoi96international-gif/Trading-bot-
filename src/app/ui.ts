@@ -72,7 +72,7 @@ import { VaultView } from './vault-ui.ts';
 import { EtfView } from './rwa-ui.ts';
 import { BotRunner, exactWhenText } from './bot-runner.ts';
 import { type BotPosition, BotsView } from './bots-ui.ts';
-import { type GuardBot, botSummary } from '../bots.ts';
+import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { sendTelegram } from '../notify.ts';
 import {
   type Child,
@@ -5010,9 +5010,23 @@ export class AppUi {
         { address: addresses[0]!, symbol: view.token0 },
         { address: addresses[1]!, symbol: view.token1 },
       ];
-      out.push({ slotId: slot.id, chainId: slot.chainId, pair: `${view.token0}/${view.token1}`, label: slot.label, tokens, stable: poolStableIndex(slot.chainId, tokens) });
+      out.push({
+        slotId: slot.id,
+        chainId: slot.chainId,
+        pair: `${view.token0}/${view.token1}`,
+        label: slot.label,
+        tokens,
+        stable: poolStableIndex(slot.chainId, tokens),
+        ref: { dex: slotDex(slot.settings), fee: view.feeTier, tickSpacing: view.tickSpacing },
+      });
     }
     return out;
+  }
+
+  /** The pool switcher of a position, if it has one (the newest). */
+  private switcherOf(slotId: string): SwitchBot | undefined {
+    const switchers = this.bots.list().filter((bot): bot is SwitchBot => bot.kind === 'switch' && bot.slotId === slotId);
+    return switchers[switchers.length - 1];
   }
 
   /** The protection bot of a position, if it has one (the newest). */
@@ -5299,6 +5313,18 @@ export class AppUi {
             ? h('button', { type: 'button', class: 'small-button pool-hint-bridge', onclick: () => this.openSwapTab('bridge') }, 'Zur Bridge')
             : null,
           h('button', { type: 'button', class: `${elsewhere ? 'secondary ' : ''}small-button`, onclick: () => this.createDialog(better) }, 'Dort anlegen'),
+          // the same chain: the pool switcher can move the position on its own (exit, then a new one there)
+          elsewhere
+            ? null
+            : h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'secondary small-button pool-hint-switch',
+                  onclick: () => this.botsView.editDialog('switch', this.switcherOf(slot.id), { slotId: slot.id }),
+                },
+                this.switcherOf(slot.id) ? 'Pool-Wechsler' : 'Von selbst umziehen',
+              ),
           h(
             'button',
             {

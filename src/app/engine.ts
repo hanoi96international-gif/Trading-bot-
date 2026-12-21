@@ -17,7 +17,7 @@ import { hybraStakedPositions } from '../hybra.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
-import { type HistoryEntry, type Payout, StateStore, type Stats } from '../state.ts';
+import { type HistoryEntry, type PaidToken, type Payout, StateStore, type Stats } from '../state.ts';
 import { UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
 import {
   FABLES_INDEXER_URL,
@@ -219,6 +219,8 @@ export interface EndedPosition {
   /** Value samples up to the last value read with liquidity in the position. */
   stats?: Stats;
   history: BotStatus['history'];
+  /** Closed by the bot (exit): the tokens it brought to the wallet (raw), for the pool switcher. */
+  paid?: PaidToken[];
 }
 
 export interface EndedStatus extends Omit<EndedPosition, 'stats'> {
@@ -1486,7 +1488,8 @@ export class Engine {
         // unreadable: nothing to keep
       }
     }
-    if (!stats && !history.length) return;
+    const paid = bot?.status().exited?.paid;
+    if (!stats && !history.length && !paid) return;
     const pair = bot?.status().pair;
     this.ended.unshift({
       id: slot.settings.id,
@@ -1498,6 +1501,7 @@ export class Engine {
       reason,
       stats,
       history,
+      ...(paid ? { paid } : {}),
     });
     this.ended = this.ended.slice(0, MAX_ENDED);
     this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));

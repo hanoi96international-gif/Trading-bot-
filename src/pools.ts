@@ -1089,13 +1089,14 @@ export function betterPoolElsewhere(
 
 /**
  * A pool of the same two tokens on the same chain that the bot can manage too, and that paid clearly more:
- * at least a quarter and 5 points more APR (30-day mean), with at least `minTvlUsd` in it. Undefined when the
+ * at least a quarter and `minPoints` (5) points more APR (30-day mean), with at least `minTvlUsd` in it. Undefined when the
  * finder does not know the position's own pool (nothing to compare with) or none is better.
  */
 export function betterPool(
   pools: readonly FinderPool[],
   ref: PoolRef,
   minTvlUsd = 250_000,
+  minPoints = 5,
 ): { current: FinderPool; better: FinderPool } | undefined {
   const current = findPool(pools, ref);
   if (!current) return undefined;
@@ -1105,7 +1106,7 @@ export function betterPool(
     if (pool.id === current.id || pool.bot === undefined || pool.tvlUsd < minTvlUsd) continue;
     if (!samePair(pool, ref.chainId, ref.tokens)) continue;
     const apy = comparableApy(pool);
-    if (apy < base * 1.25 || apy < base + 5) continue;
+    if (apy < base * 1.25 || apy < base + minPoints) continue;
     if (!best || apy > comparableApy(best)) best = pool;
   }
   return best ? { current, better: best } : undefined;

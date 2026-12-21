@@ -92,6 +92,8 @@ export interface ContractSettings {
   merklDistributor?: string;
   /** Only for tests: the local chain's WETH, which the portfolio trader buys for ETH (the chain's own has no code there). */
   wrappedGas?: string;
+  /** Only for tests: how long another pool must stay better before the pool switcher moves (a day in the app). */
+  switchHoldSeconds?: number;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {

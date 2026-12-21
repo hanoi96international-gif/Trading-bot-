@@ -38,6 +38,7 @@ import {
   newBotId,
   normalizeAmount,
   portfolioCapital,
+  percentText,
   priceUsdText,
   tokenLabel,
   traderCapital,
@@ -56,6 +57,8 @@ import {
 } from '../trading/portfolio.ts';
 import { HYPERCORE_ID, chainInfo, chainLabel } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
+import type { DexId } from '../dexes.ts';
+import { SWITCH_DEFAULT_ADVANTAGE, switchCandidate } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
 import { type Child, append, h, money, num, numInput, parseNumber, relative } from './dom.ts';
@@ -110,15 +113,17 @@ export interface BotPosition {
   tokens: { address: string; symbol: string }[];
   /** Index of the pair's stablecoin, if it has one. */
   stable?: number;
+  /** Its pool (DEX and fee tier or tick spacing), to compare it with the pool finder's (the pool switcher). */
+  ref?: { dex: DexId; fee?: number; tickSpacing?: number };
 }
 
-const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield', trader: 'medal', portfolio: 'trend', carry: 'swap' };
+const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield', switch: 'rebalance', trader: 'medal', portfolio: 'trend', carry: 'swap' };
 
 /**
  * Order of the templates: the portfolio trader first (budget in, it trades on all chains), the learning trader, then
  * the money in positions (most of it is there), then idle money, then trading by rules.
  */
-const TEMPLATE_ORDER: BotKind[] = ['portfolio', 'carry', 'trader', 'guard', 'yield', 'harvest', 'dca', 'order', 'gas'];
+const TEMPLATE_ORDER: BotKind[] = ['portfolio', 'carry', 'trader', 'guard', 'switch', 'yield', 'harvest', 'dca', 'order', 'gas'];
 
 /** Candle lengths of the learning trader in its form. */
 const TIMEFRAME_CHOICES: Record<Timeframe, string> = {
@@ -449,6 +454,10 @@ export class BotsView {
                 `${title} löschen?`,
                 bot.kind === 'guard'
                   ? 'Der Schutz und sein Verlauf werden aus der App entfernt. Die Position bleibt und wird weiter verwaltet, nur ohne Schutz.'
+                  : bot.kind === 'switch'
+                    ? state.move
+                      ? 'Er zieht gerade um: ohne ihn bleiben die Token des Umzugs im Wallet, bis du sie selbst anlegst. Der Bot und sein Verlauf werden aus der App entfernt.'
+                      : 'Der Pool-Wechsler und sein Verlauf werden aus der App entfernt. Die Position bleibt und wird weiter verwaltet.'
                   : bot.kind === 'trader'
                     ? 'Der Bot, sein Lernstand und sein Verlauf werden aus der App entfernt. Was er mit echtem Geld gekauft hat, bleibt im Wallet.'
                     : bot.kind === 'portfolio' && bot.venue === 'perps'
@@ -478,6 +487,15 @@ export class BotsView {
     if (isAlarmBot(bot)) return null;
     if (bot.kind === 'guard') {
       return h('p', { class: 'small muted bots-limits-text' }, 'Ohne Limits: er löst die ganze Position auf, auch wenn Gas gerade teuer ist.');
+    }
+    if (bot.kind === 'switch') {
+      return h(
+        'p',
+        { class: 'small muted bots-limits-text' },
+        state.move
+          ? `Umzug ${state.move.title}: ${state.move.phase === 'exit' ? 'die Position wird aufgelöst' : 'die neue Position wird angelegt'} (seit ${whenText(state.move.at, now)}).`
+          : 'Ohne Limits: er zieht die ganze Position um, nur mit ihren eigenen Token; das Gas zahlt das Wallet.',
+      );
     }
     const used = usedToday(state, now);
     const share = bot.maxDayUsd > 0 ? Math.min(1, used.usd / bot.maxDayUsd) : 0;
@@ -686,6 +704,18 @@ export class BotsView {
     if (unguarded.length) {
       const names = unguarded.slice(0, 2).map((position) => position.pair);
       out.set('guard', `Passt zu dir: ${unguarded.length === 1 ? `deine Position ${names[0]} hat` : `${unguarded.length} Positionen (${names.join(', ')}${unguarded.length > 2 ? ' …' : ''}) haben`} noch keinen Schutz.`);
+    }
+    // a position whose pair has a clearly better pool (the finder's 30-day mean) and no switcher yet
+    const pools = this.hooks.finder().pools;
+    for (const position of this.hooks.positions()) {
+      if (!position.ref || bots.some((bot) => bot.kind === 'switch' && bot.slotId === position.slotId)) continue;
+      const candidate = switchCandidate(pools, { chainId: position.chainId, tokens: position.tokens.map((token) => token.address), ...position.ref });
+      if (!candidate) continue;
+      out.set(
+        'switch',
+        `Passt zu dir: für ${position.pair} gibt es einen klar besseren Pool (${candidate.better.dex}${candidate.better.poolMeta ? ` ${candidate.better.poolMeta}` : ''}: Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)}).`,
+      );
+      break;
     }
     const tokens = this.hooks.walletTokens();
     const idle = tokens.filter((token) => token.address && /^(USDC|USDBC|USDT|USDT0|DAI|USDS|USDC\.E)$/i.test(token.symbol) && (token.usd ?? 0) >= IDLE_STABLE_USD);
@@ -1255,6 +1285,56 @@ export class BotsView {
         };
         break;
       }
+      case 'switch': {
+        const switcher = base.kind === 'switch' ? base : undefined;
+        const positions = this.hooks.positions();
+        if (existing && switcher && !positions.some((position) => position.slotId === switcher.slotId)) {
+          positions.push({ slotId: switcher.slotId, chainId: switcher.chainId, pair: switcher.pair, label: '(nicht mehr in der App)', tokens: [] });
+        }
+        const positionSelect = h(
+          'select',
+          { 'aria-label': 'Position' },
+          ...positions.map((position) =>
+            h('option', { value: position.slotId, selected: position.slotId === (switcher?.slotId ?? '') }, `${position.pair} ${position.label} · ${chainLabel(position.chainId)}`),
+          ),
+        );
+        const current = () => positions.find((position) => position.slotId === positionSelect.value);
+        const advantage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(switcher?.minAdvantage ?? SWITCH_DEFAULT_ADVANTAGE), 'aria-label': 'Vorsprung in Prozentpunkten', autocomplete: 'off' });
+        const now = h('p', { class: 'small muted bots-switch-now' });
+        const showNow = () => {
+          const position = current();
+          now.textContent = '';
+          if (!position?.ref) return;
+          const points = parseNumber(advantage.value);
+          const candidate = switchCandidate(this.hooks.finder().pools, { chainId: position.chainId, tokens: position.tokens.map((token) => token.address), ...position.ref }, Number.isFinite(points) && points > 0 ? points : SWITCH_DEFAULT_ADVANTAGE);
+          now.textContent = glue(
+            candidate
+              ? `Jetzt besser: ${candidate.better.dex}${candidate.better.poolMeta ? ` ${candidate.better.poolMeta}` : ''} mit Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)}. Bleibt das 24 Stunden so und lohnt es nach Kosten, zieht er um.`
+              : 'Gerade ist kein Pool desselben Paars klar besser (oder der Pool-Finder kennt den Pool der Position nicht).',
+          );
+        };
+        positionSelect.addEventListener('change', showNow);
+        advantage.addEventListener('input', showNow);
+        append(body, [
+          positions.length
+            ? field('Position', positionSelect)
+            : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (Reiter Pools oder Positionen).'),
+          field('Vorsprung (Prozentpunkte APR, Ø 30 Tage)', advantage),
+          now,
+          h(
+            'p',
+            { class: 'small muted' },
+            'Ein anderer Pool muss außerdem ein Viertel mehr bringen und mindestens 250 Tsd. $ TVL haben. Beim Umzug löst die App die Position auf und legt genau diese Token im anderen Pool neu an, mit gleicher Breite, Staken und denselben Einstellungen.',
+          ),
+        ]);
+        showNow();
+        build = () => {
+          const position = current();
+          if (!position) throw new Error('Bitte eine Position wählen.');
+          return { ...common(position.chainId), kind: 'switch', slotId: position.slotId, pair: position.pair, minAdvantage: parseNumber(advantage.value) };
+        };
+        break;
+      }
     }
 
     if (kind === 'portfolio') {
@@ -1594,7 +1674,7 @@ export class BotsView {
       kind === 'yield' ? null : field('Slippage (%)', slippage),
     );
     // alarms and the protection have no limits of their own: the saved ones stay
-    const noLimits = () => alarmOnly() || kind === 'guard';
+    const noLimits = () => alarmOnly() || kind === 'guard' || kind === 'switch';
     const common = (chainId = chainSelect.value) => ({
       id: base.id,
       enabled: existing?.enabled ?? true,
@@ -1614,12 +1694,12 @@ export class BotsView {
       modeHint,
     );
     const multiChain = kind === 'gas' || kind === 'harvest' || kind === 'portfolio' || kind === 'carry';
-    if (kind === 'guard') limitsBox.classList.add('hidden');
+    if (kind === 'guard' || kind === 'switch') limitsBox.classList.add('hidden');
     this.hooks.openDialog(
       existing ? `${BOT_KIND_NAMES[kind]} bearbeiten` : `${BOT_KIND_NAMES[kind]} anlegen`,
       [
         guideBox(kind, !existing),
-        multiChain || kind === 'guard' ? null : field('Chain', chainSelect),
+        multiChain || kind === 'guard' || kind === 'switch' ? null : field('Chain', chainSelect),
         body,
         modeBox,
         limitsBox,
@@ -1679,6 +1759,11 @@ export class BotsView {
       const twin = this.hooks.runner.list().find((other) => other.kind === 'guard' && other.slotId === bot.slotId && other.id !== bot.id && !this.hooks.runner.state(other.id).done);
       if (twin) throw new Error('Diese Position hat schon einen Positions-Schutz. Bearbeite ihn, statt einen zweiten anzulegen.');
     }
+    if (bot.kind === 'switch') {
+      if (!this.hooks.positions().some((position) => position.slotId === bot.slotId)) throw new Error('Die Position ist nicht mehr in der App.');
+      const twin = this.hooks.runner.list().find((other) => other.kind === 'switch' && other.slotId === bot.slotId && other.id !== bot.id && !this.hooks.runner.state(other.id).done);
+      if (twin) throw new Error('Diese Position hat schon einen Pool-Wechsler. Bearbeite ihn, statt einen zweiten anzulegen.');
+    }
     if (bot.kind === 'yield' && !bot.token) throw new Error('Auf dieser Chain gibt es keinen Token mit einem Vault, in den die App einzahlen kann.');
     if (bot.kind === 'portfolio' && bot.venue !== 'perps' && !bot.chains.length) throw new Error('Bitte mindestens eine Chain wählen.');
     if (bot.kind === 'trader') {
@@ -1737,6 +1822,13 @@ export class BotsView {
           trailPercent: 15,
           sell: true,
         };
+      }
+      case 'switch': {
+        // the position asked for, else the first one without a switcher
+        const positions = this.hooks.positions();
+        const watched = new Set(this.hooks.runner.list().flatMap((bot) => (bot.kind === 'switch' ? [bot.slotId] : [])));
+        const position = positions.find((entry) => entry.slotId === preset?.slotId) ?? positions.find((entry) => !watched.has(entry.slotId)) ?? positions[0];
+        return { ...common, kind, chainId: position?.chainId ?? chainId, slotId: position?.slotId ?? '', pair: position?.pair ?? '', minAdvantage: SWITCH_DEFAULT_ADVANTAGE };
       }
     }
   }
