@@ -7,7 +7,8 @@
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
 ±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
-er die Erträge spätestens alle 24 Stunden wieder ein (**Auto-Compound**).
+er die Erträge wieder ein (**Auto-Compound**): ab 1.57.0 standardmäßig dann, wenn es sich nach dem Gas am meisten
+lohnt, vorher spätestens alle 24 Stunden.
 
 Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich:
 
@@ -66,7 +67,7 @@ mit der Benachrichtigung „✅ Rebalanced“ (ab 1.2.5; bis 1.2.4 standen unter
 Prüfung noch die Zahlen der alten Position). Kennt die Node die neue Position noch nicht, steht kurz „Daten werden
 gelesen …“, und der Bot schaut nach 15 Sekunden wieder.
 
-**Auto-Compound** (spätestens alle 24 Stunden, einstellbar): Bei einer ungestakten Position sammelt der Bot
+**Auto-Compound** (ab 1.57.0 „automatisch (nach Gas)“, sonst spätestens alle 1 bis 24 Stunden): Bei einer ungestakten Position sammelt der Bot
 die Handelsgebühren ein und zahlt sie in dieselbe Position ein. Bei einer gestakten entstaked er sie,
 tauscht die AERO-Rewards in die Pool-Tokens, zahlt sie ein und staked sie wieder. Von selbst compoundet er
 nur, wenn die Erträge mindestens doppelt so viel wert sind wie das Gas dafür.
@@ -1457,9 +1458,21 @@ wo es sich höher stellen lässt (Optionen → Bot und Telegram).
 
 ### Auto-Compound
 
-In den „Einstellungen“ der Position: **spätestens alle 24 h** (oder alle 1 bis 12 h, oder aus). Von selbst
-compoundet der Bot nur, wenn es sich lohnt (Erträge mindestens doppelt so viel wert wie das Gas). Gibt es für
-die Tokens keinen Dollarkurs, compoundet er nach Plan. „Jetzt compounden“ macht es sofort, auch bei kleinen
+In den „Einstellungen“ der Position: **automatisch (nach Gas)** (ab 1.57.0 der Standard), **spätestens alle 24 h**
+(oder alle 1 bis 12 h), oder aus.
+
+**Automatisch (nach Gas, ab 1.57.0):** Jeder Compound kostet Gas, jedes Warten kostet die Zinsen auf die Zinsen.
+Am meisten bleibt übrig, wenn der Bot compoundet, sobald die offenen Erträge etwa √(2 × Gas × Wert der Position)
+erreichen, unabhängig von der APR. Beispiele (ein Jahr nachgerechnet): 10.000 $ auf Ethereum mit 50 % APR und 7 $
+Gas: täglich compounden ergibt +32 %, gar nicht +50 %, nach dieser Regel +62 %. 300 $ auf Base mit 100 %: täglich
++157 %, nach der Regel +167 %. Große Positionen auf günstigen Chains compounden so öfter (frühestens alle 4 Stunden,
+weil das Staken die Mindest-Stakezeit neu beginnt), kleine auf teuren Chains seltener. Die Karte zeigt „automatisch bei
+etwa X $ Erträgen (gerade Y $)“ und ungefähr, wann es so weit ist. Fehlt ein Dollarkurs, compoundet er nach 24 Stunden.
+Positionen, die auf dem alten Standard „spätestens alle 24 h“ standen, sind mit 1.57.0 einmal auf „automatisch“
+umgestellt; eine andere Stundenzahl oder „aus“ bleibt, wie du sie gewählt hast.
+
+Mit festen Stunden compoundet der Bot von selbst nur, wenn es sich lohnt (Erträge mindestens doppelt so viel wert
+wie das Gas). Gibt es für die Tokens keinen Dollarkurs, compoundet er nach Plan. „Jetzt compounden“ macht es sofort, auch bei kleinen
 Beträgen. Verlässt der Preis während des Compounds die Range, zahlt der Bot ohne Tausch ein, was passt; der
 Rest bleibt im Wallet und fließt in den nächsten Rebalance.
 Bei gestakten Positionen wartet er das Ende der Mindest-Stakezeit ab, sonst würden die Rewards verfallen.
@@ -2433,7 +2446,7 @@ Rebalance offen ist.
 | `POSITION_ID` | leer | Nummer der Position; leer = automatisch suchen |
 | `POOL_ADRESSE` | leer | grenzt die automatische Suche auf einen Pool ein (findet dann auch gestakte Positionen) |
 | `RANGE_BREITE_PROZENT` | leer | Range beim Rebalance: ±x % um den Preis; leer = dieselbe ±-Spanne wie beim Start; `auto` = die Breite mit der besten Netto-APR (Kurse von Hyperliquid) |
-| `AUTO_COMPOUND_STUNDEN` | `24` | spätestens so oft Erträge wieder einzahlen (`0` = aus) |
+| `AUTO_COMPOUND_STUNDEN` | `24` | spätestens so oft Erträge wieder einzahlen (`0` = aus); `auto` (ab 1.57.0): sobald die Erträge den besten Punkt für das Gas erreichen (√(2 × Gas × Wert), frühestens alle 4 h) |
 | `WARTEZEIT_SEKUNDEN` | `30` (bis 1.53.0 `60`) | so lange muss die Position ohne Unterbrechung aus dem Bereich sein, bevor der Bot handelt (das alte `WARTEZEIT_MINUTEN` gilt weiter) |
 | `SLIPPAGE_PROZENT` | `0,5` | erlaubte Preisabweichung beim Tauschen und Ein-/Auszahlen |
 | `PRUEF_INTERVALL_SEKUNDEN` | `30` | wie oft der Preis geprüft wird |
@@ -2954,6 +2967,14 @@ Vertrag ist `msg.sender` dann Multicall3: Aufrufe, die davon abhängen (Quotes, 
 gehen einzeln. Der Rechner-Bot nutzt den `JsonRpcProvider` von ethers, der Anfragen selbst als JSON-RPC-Liste bündelt.
 Damit Bündel entstehen, stellen Preise (`src/prices.ts`), Wallet, Rebalancer (Lesen der Position, Ansicht) und
 Positionssuche ihre Aufrufe parallel.
+
+Compound nach Gas (ab 1.57.0): `src/compound-timing.ts` (`compoundTarget` = √(2 · Gas · Wert), `hoursToTarget`,
+`COMPOUND_AUTO_MIN_HOURS` 4). `Config.compoundAuto` (Rechner-Bot `AUTO_COMPOUND_STUNDEN=auto`, App `SlotSettings.compoundAuto`,
+Patch `compoundHours: 'auto'`, `newSlot` an, `AppSettings.compoundAutoDefault`: Positionen mit dem alten Standard 24 h
+einmal umgestellt). `Rebalancer.compoundDue`: mit `compoundAuto` alle 5 min ein Blick (`COMPOUND_AUTO_LOOK_MS`),
+frühestens 4 h nach dem letzten Compound/Rebalance, fällig ab max(Ziel, 2 × Gas); `compoundWorth` zählt Reste und
+behaltene Rewards (`rewardCarry`) mit; ohne Preise der Plan aus `compoundHours`. `BotStatus.compound.auto/targetUsd/
+earnedUsd/next` für die Karte (`compoundRow`). Der Pool-Wechsler übernimmt die Einstellung. e2e-Szenario **Y**.
 
 Wenig Gas (ab 1.57.0): `Chain.send` liest das Guthaben des Gas-Coins mit (am `readTag`). Deckt es Gaslimit ×
 Gebühren-Obergrenze (2 × Grundpreis + Tip) + `value` nicht, senkt `fitFeeCap` die Obergrenze auf das, was es deckt,

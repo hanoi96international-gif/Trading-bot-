@@ -1731,5 +1731,63 @@ console.log('\n=== K: Rewards, die den Tausch nicht lohnen, bleiben im Wallet un
   ok(`K: ${formatUnits(kept, 18)} AERO lohnten den Tausch nicht (teures Gas), blieben im Wallet und gingen mit dem nächsten Rebalance`);
 }
 
+console.log('\n=== Y: Compound automatisch nach Gas: erst wenn die Erträge den besten Punkt erreichen ===');
+{
+  const botY = new TestWallet(Wallet.createRandom().privateKey, provider);
+  await provider.send('anvil_setBalance', [botY.address, toQuantity(parseEther('10'))]);
+  await (await d.weth.mint(botY.address, weth('10'))).wait();
+  await (await d.usdc.mint(botY.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(botY, base - 500, base + 500, amounts('1', '3000'));
+  const foreign = await balances(botY.address);
+  const before = await positionOf(id);
+  const stateY = join(WORK, 'y.json');
+  // the last compound five hours ago: the earliest point of "automatisch" (4 h) has passed
+  writeFileSync(stateY, JSON.stringify({ version: 1, configuredPositionId: id.toString(), tokenId: id.toString(), leftover0: '0', leftover1: '0', history: [], lastCompoundAt: Date.now() - 5 * 3_600_000 }));
+  const lines: string[] = [];
+  const look = async () => {
+    const bot = await inProcessBot('Y', botY.privateKey, { ZUSTAND_DATEI: stateY, POSITION_ID: id.toString(), AUTO_COMPOUND_STUNDEN: 'auto' }, lines);
+    await bot.tick();
+    return { bot, state: readState(stateY) };
+  };
+  // a few fees: not yet worth a compound
+  await moveTo(base + 60);
+  await moveTo(base);
+  let { bot, state } = await look();
+  let compound = bot.status().compound;
+  assert.equal(compound.auto, true, 'Auto-Compound nach Gas');
+  assert.ok((compound.earnedUsd ?? 0) > 0, 'Erträge in Dollar bekannt');
+  assert.ok(compound.targetUsd !== undefined && compound.targetUsd > compound.earnedUsd!, 'Ziel über den Erträgen');
+  assert.equal(state.history.length, 0, 'noch kein Compound');
+  const target = compound.targetUsd!;
+  console.log(`  Erträge ${compound.earnedUsd!.toFixed(4)} $, Ziel ${target.toFixed(4)} $: kein Compound`);
+  // trading fees until they reach the point
+  let rounds = 0;
+  while (state.history.length === 0) {
+    assert.ok(++rounds <= 12, 'Ziel erreicht nach höchstens 12 Runden mit Gebühren');
+    for (let i = 0; i < 2; i++) {
+      await moveTo(base + 450);
+      await moveTo(base - 450);
+    }
+    await moveTo(base);
+    ({ bot, state } = await look());
+    compound = bot.status().compound;
+    if (state.history.length === 0) console.log(`  Runde ${rounds}: Erträge ${(compound.earnedUsd ?? 0).toFixed(4)} $ von ${(compound.targetUsd ?? 0).toFixed(4)} $`);
+  }
+  assert.equal(state.rebalance, undefined, 'Compound in einem Durchlauf fertig');
+  assert.equal(state.history.at(-1)?.kind, 'compound', 'ein Compound');
+  assert.equal(state.tokenId, id.toString(), 'Compound behält die Position');
+  assert.ok(lines.some((line) => /Compound: Erträge ca\. [\d.,]+ \$ erreichen den besten Punkt für das Gas/.test(line)), 'Grund im Protokoll');
+  const after = await positionOf(id);
+  assert.ok(after.liquidity > before.liquidity, 'Liquidität gestiegen');
+  const wallet = await balances(botY.address);
+  assert.equal(wallet[0] - foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+  assert.equal(wallet[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+  // right after it: the earliest point of the next one lies four hours ahead
+  ({ bot, state } = await look());
+  assert.equal(state.history.length, 1, 'kein zweiter Compound gleich danach');
+  ok(`Y: Compound nach Gas erst ab ${target.toFixed(2)} $ Erträgen (nach ${rounds} Runden mit Gebühren), dann in einem Durchlauf`);
+}
+
 console.log(`\nAlle Szenarien bestanden:\n${results.join('\n')}`);
 process.exit(0);

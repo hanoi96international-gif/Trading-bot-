@@ -1437,7 +1437,8 @@ export class BotRunner {
       mode: slot.settings.mode,
       range,
       stake: slot.settings.stake,
-      compoundHours: slot.settings.compoundHours,
+      // "automatisch" moves along (the patch takes 'auto')
+      compoundHours: slot.settings.compoundAuto ? 'auto' : slot.settings.compoundHours,
       waitSeconds: slot.settings.waitSeconds,
       slippagePercent: slot.settings.slippagePercent,
     };

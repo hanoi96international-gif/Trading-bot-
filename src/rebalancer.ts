@@ -1704,6 +1704,13 @@ export class Rebalancer {
         value += view.rewards! * usd;
       }
     }
+    // rewards kept in the wallet by an earlier rebalance (not worth their swap alone) go in with this compound
+    const carry = this.state.rewardCarry;
+    if (carry && BigInt(carry.amount) > 0n) {
+      const decimals = await this.tokenInfo(carry.token).then((info) => info.decimals).catch(() => undefined);
+      const usd = decimals === undefined ? undefined : await oracle.usd(getAddress(carry.token)).catch(() => undefined);
+      if (decimals !== undefined && usd !== undefined) value += Number(formatUnits(BigInt(carry.amount), decimals)) * usd;
+    }
     const baseFee = await this.chain.baseFee();
     const units = position.staked ? COMPOUND_GAS_STAKED : COMPOUND_GAS_UNSTAKED;
     const gas = Number(formatEther(units * (baseFee * 2n + parseUnits('0.01', 'gwei')))) * ethUsd;

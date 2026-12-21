@@ -715,7 +715,15 @@ export class Engine {
     }
     if ('compoundHours' in patch) {
       const hours = slot.settings.compoundHours;
-      this.slotLog(slot, 'info', hours > 0 ? `Auto-Compound spätestens alle ${hours} h.` : 'Auto-Compound aus.');
+      this.slotLog(
+        slot,
+        'info',
+        slot.settings.compoundAuto
+          ? 'Auto-Compound automatisch: sobald die Erträge den besten Punkt für das Gas erreichen (frühestens alle 4 h).'
+          : hours > 0
+            ? `Auto-Compound spätestens alle ${hours} h.`
+            : 'Auto-Compound aus.',
+      );
     }
     slot.error = undefined;
     this.opts.log.flush();

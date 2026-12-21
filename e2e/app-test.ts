@@ -1220,10 +1220,14 @@ await page.getByRole('button', { name: 'Hinzufügen' }).click();
 await page.getByText('Position hinzugefügt').waitFor({ timeout: 60_000 });
 // asked right away how the bot should manage it; here: only watch for now
 await page.getByText(`Neue Position #${firstId}`).waitFor();
+// compound by the gas is the default of new positions (1.57.0)
+assert.equal(await page.locator('.dialog select[aria-label="Auto-Compound"]').inputValue(), 'auto', 'Auto-Compound automatisch (nach Gas)');
 await page.locator('.dialog label.option', { hasText: 'Nur beobachten' }).click();
 await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
 const card = page.locator('section.position').first();
 await until('Positionskarte', async () => (await card.innerText()).includes('Im Bereich'));
+await until('Auto-Compound nach Gas', async () => /Auto-Compound\s+automatisch/.test(await card.innerText()));
+assert.equal(JSON.parse((await storage()).einstellungen!).slots[0].compoundAuto, true, 'gespeichert: automatisch');
 await until('APR', async () => /APR live/i.test(await card.innerText()));
 assert.ok((await card.innerText()).includes('wie beim Start: ±'), 'Range wie beim Start');
 const cells = await card.locator('.apr-cell strong').allInnerTexts();

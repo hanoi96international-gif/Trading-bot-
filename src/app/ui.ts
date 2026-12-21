@@ -147,6 +147,29 @@ const LIVE_MS = 15_000;
 
 const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
+/** Option of "Automatisch (nach Gas)" in the compound choices (the default of new positions since 1.57.0). */
+const COMPOUND_AUTO_LABEL = 'automatisch (nach Gas)';
+
+/** The choice "Auto-Compound": automatically by the gas, off or at most every n hours. */
+function compoundSelect(auto: boolean, hours: number): HTMLSelectElement {
+  const select = h(
+    'select',
+    { 'aria-label': 'Auto-Compound' },
+    h('option', { value: 'auto', selected: auto }, COMPOUND_AUTO_LABEL),
+    ...COMPOUND_CHOICES.map((choice) =>
+      h('option', { value: String(choice), selected: !auto && hours === choice }, choice === 0 ? 'aus' : `spätestens alle ${choice} h`),
+    ),
+  ) as HTMLSelectElement;
+  if (!auto && !COMPOUND_CHOICES.includes(hours)) {
+    select.appendChild(h('option', { value: String(hours), selected: true }, `spätestens alle ${hours} h`));
+  }
+  return select;
+}
+
+/** The value of `compoundSelect` for the patch of a position ('auto' or hours). */
+function compoundValue(select: HTMLSelectElement): 'auto' | number {
+  return select.value === 'auto' ? 'auto' : Number(select.value);
+}
 const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
 /** The range optimizer's choice in the range dialogs. */
 const AUTO_RANGE_LABEL = 'Automatisch: die Breite mit der besten Netto-APR nach den Kosten der Rebalances';
@@ -5358,11 +5381,20 @@ export class AppUi {
 
   private compoundRow(slot: SlotStatus, bot: BotStatus): HTMLElement {
     const compound = bot.compound;
-    const next = compound.next && compound.next > Date.now() ? relative(compound.next) : 'fällig';
-    const text =
-      compound.hours > 0
-        ? `spätestens alle ${compound.hours} h · letzter ${compound.last ? relative(compound.last) : '–'} · nächster ${next}`
-        : 'aus';
+    const last = `letzter ${compound.last ? relative(compound.last) : '–'}`;
+    let text: string;
+    if (compound.auto) {
+      // by the gas: the earnings it waits for, those open now and roughly when they get there
+      const point =
+        compound.targetUsd !== undefined
+          ? `bei etwa ${money(compound.targetUsd)} Erträgen (gerade ${money(compound.earnedUsd ?? 0)})`
+          : 'sobald sich das Gas lohnt';
+      const next = compound.next && compound.next > Date.now() ? ` · nächster ca. ${relative(compound.next)}` : '';
+      text = `automatisch ${point} · ${last}${next}`;
+    } else {
+      const next = compound.next && compound.next > Date.now() ? relative(compound.next) : 'fällig';
+      text = compound.hours > 0 ? `spätestens alle ${compound.hours} h · ${last} · nächster ${next}` : 'aus';
+    }
     return h(
       'div',
       { class: 'info-row' },
@@ -6236,11 +6268,7 @@ export class AppUi {
     );
     // unfarmed positions of Algebra's farm pools earn nothing: farming is the default there
     const stake = stakeSelect(slotDex(slot.settings), dexInfo(slotDex(slot.settings)).farming ? 'ja' : 'auto', view?.rewardSymbol, 'jetzt');
-    const compound = h(
-      'select',
-      { 'aria-label': 'Auto-Compound' },
-      ...COMPOUND_CHOICES.map((hours) => h('option', { value: String(hours), selected: hours === 24 }, hours === 0 ? 'aus' : `spätestens alle ${hours} h`)),
-    );
+    const compound = compoundSelect(true, 24);
     const message = h('p', { class: 'error' });
     const start = view?.start;
     const pair = view ? ` · ${view.token0}/${view.token1}` : '';
@@ -6277,7 +6305,7 @@ export class AppUi {
             range = { art: 'manuell', unten: b, oben: a };
           }
           const mode = auto.checked ? 'automatisch' : 'beobachten';
-          engine.updatePosition(slot.id, { range, stake: stake.value, compoundHours: Number(compound.value), mode });
+          engine.updatePosition(slot.id, { range, stake: stake.value, compoundHours: compoundValue(compound), mode });
           this.tab = 'positionen';
           this.scrollTarget = `slot-${slot.id}`;
           if (mode === 'automatisch') this.askNotifications();
@@ -6607,14 +6635,7 @@ export class AppUi {
 
   private slotSettingsDialog(slot: SlotStatus): void {
     const s = slot.settings;
-    const compound = h(
-      'select',
-      { 'aria-label': 'Auto-Compound' },
-      ...COMPOUND_CHOICES.map((hours) => h('option', { value: String(hours), selected: s.compoundHours === hours }, hours === 0 ? 'aus' : `spätestens alle ${hours} h`)),
-    );
-    if (!COMPOUND_CHOICES.includes(s.compoundHours)) {
-      compound.appendChild(h('option', { value: String(s.compoundHours), selected: true }, `spätestens alle ${s.compoundHours} h`));
-    }
+    const compound = compoundSelect(s.compoundAuto === true, s.compoundHours);
     const wait = h('input', { type: 'number', min: '0', max: '86400', value: String(s.waitSeconds), inputmode: 'numeric' });
     const slippage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(s.slippagePercent, 2) });
     const message = h('p', { class: 'error' });
@@ -6651,7 +6672,7 @@ export class AppUi {
       () => {
         try {
           this.engine!.updatePosition(slot.id, {
-            compoundHours: Number(compound.value),
+            compoundHours: compoundValue(compound),
             waitSeconds: wait.value,
             slippagePercent: slippage.value,
           });

@@ -28,6 +28,11 @@ export interface SlotSettings {
   stake: StakeMode;
   /** Fees and rewards go back into the position at least this often (hours); 0: off. */
   compoundHours: number;
+  /**
+   * "Automatisch (nach Gas)" (since 1.57.0, the default of new positions): compound when the earnings reach the best
+   * point for the gas (src/compound-timing.ts); `compoundHours` is then only the schedule while a price is missing.
+   */
+  compoundAuto?: boolean;
   /** Seconds out of range without a break before a rebalance (up to 1.2.3: waitMinutes). */
   waitSeconds: number;
   slippagePercent: number;
@@ -68,6 +73,8 @@ export interface AppSettings {
   botsHalted?: boolean;
   /** Positions with the old default waiting time (60 s) got the new one (30 s) once. */
   waitDefault30?: boolean;
+  /** Positions with the old default compound (every 24 h) got "Automatisch (nach Gas)" once (1.57.0). */
+  compoundAutoDefault?: boolean;
 }
 
 /** Contract addresses and swap fee; the defaults are Aero's, a local test chain overrides them. */
@@ -122,6 +129,8 @@ export class UnmanageableError extends ValidationError {}
 export const DEFAULT_WAIT_SECONDS = 30;
 /** The default of 1.2.4 to 1.53.0: positions that still have it get the new one once (waitDefault30). */
 const OLD_DEFAULT_WAIT_SECONDS = 60;
+/** The compound default up to 1.56.0: positions that still have it compound by the gas from 1.57.0 (compoundAutoDefault). */
+const OLD_DEFAULT_COMPOUND_HOURS = 24;
 
 export function defaultSettings(): AppSettings {
   return {
@@ -146,7 +155,8 @@ export function newSlot(chainId: string, positionId: string, dex: DexId = 'aero'
     mode: 'beobachten',
     range: { art: 'start' },
     stake: 'auto',
-    compoundHours: 24,
+    compoundHours: OLD_DEFAULT_COMPOUND_HOURS,
+    compoundAuto: true,
     waitSeconds: DEFAULT_WAIT_SECONDS,
     slippagePercent: 0.5,
     addedAt: Date.now(),
@@ -163,14 +173,23 @@ export function loadSettings(storage: KeyValueStorage): AppSettings {
   const settings = { ...defaultSettings(), ...parsed } as AppSettings;
   // a bot this version does not know (or a broken entry) is left out, never a reason not to start
   settings.bots = loadBots(settings.bots);
-  // positions saved by an older version lack newer fields
+  // positions saved by an older version lack newer fields (a missing compoundAuto is not the new default: see below)
   settings.slots = settings.slots.map((slot) =>
-    upgradeSlot({ ...newSlot(slot.chainId, slot.positionId, isDexId(slot.dex) ? slot.dex : 'aero'), ...slot }),
+    upgradeSlot({
+      ...newSlot(slot.chainId, slot.positionId, isDexId(slot.dex) ? slot.dex : 'aero'),
+      ...slot,
+      compoundAuto: slot.compoundAuto === true,
+    }),
   );
   if (!settings.waitDefault30) {
     // the old default becomes the new one (a waiting time chosen by hand stays)
     for (const slot of settings.slots) if (slot.waitSeconds === OLD_DEFAULT_WAIT_SECONDS) slot.waitSeconds = DEFAULT_WAIT_SECONDS;
     settings.waitDefault30 = true;
+  }
+  if (!settings.compoundAutoDefault) {
+    // the old default (every 24 h) compounds by the gas from now on; other hours and "aus" were chosen by hand and stay
+    for (const slot of settings.slots) if (slot.compoundHours === OLD_DEFAULT_COMPOUND_HOURS) slot.compoundAuto = true;
+    settings.compoundAutoDefault = true;
   }
   return settings;
 }
@@ -287,7 +306,9 @@ export function slotConfig(app: AppSettings, slot: SlotSettings, contracts: Cont
     positionId: BigInt(slot.positionId),
     range: slot.range.art === 'manuell' ? { below: slot.range.unten, above: slot.range.oben } : undefined,
     autoRange: slot.range.art === 'auto' || undefined,
-    compoundHours: slot.compoundHours,
+    // "automatisch" keeps a schedule for the time without prices (24 h if the hours were off)
+    compoundHours: slot.compoundAuto && slot.compoundHours <= 0 ? OLD_DEFAULT_COMPOUND_HOURS : slot.compoundHours,
+    compoundAuto: slot.compoundAuto === true || undefined,
     slippagePercent: slot.slippagePercent,
     waitSeconds: slot.waitSeconds,
     intervalSeconds: app.intervalSeconds,
@@ -421,9 +442,16 @@ export function applySlotPatch(slot: SlotSettings, patch: Record<string, unknown
         next.stake = value;
         break;
       case 'compoundHours':
+        // 'auto': by the gas ("Automatisch (nach Gas)"), the hours stay the schedule while a price is missing
+        if (value === 'auto') {
+          next.compoundAuto = true;
+          if (next.compoundHours <= 0) next.compoundHours = OLD_DEFAULT_COMPOUND_HOURS;
+          break;
+        }
         next.compoundHours = Math.round(
-          numberIn(value, 0, 168, 'Auto-Compound: 0 (aus) oder 1 bis 168 Stunden.'),
+          numberIn(value, 0, 168, 'Auto-Compound: automatisch, 0 (aus) oder 1 bis 168 Stunden.'),
         );
+        next.compoundAuto = false;
         break;
       case 'waitSeconds':
         next.waitSeconds = Math.round(numberIn(value, 0, 86_400, 'Die Wartezeit muss zwischen 0 und 86400 Sekunden (1 Tag) liegen.'));

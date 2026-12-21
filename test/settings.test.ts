@@ -252,3 +252,43 @@ test('Uniswap positions: own slot id per DEX, the contracts of the DEX on the sl
   assert.equal(config.positionManager, '0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1');
   assert.equal(config.quoter, '0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a');
 });
+
+test('compound by the gas: default of new positions, once for the old default 24 h, a choice by hand stays', () => {
+  const contracts = CONTRACTS;
+  const fresh = newSlot('8453', '9');
+  assert.equal(fresh.compoundAuto, true);
+  assert.equal(slotConfig(defaultSettings(), fresh, contracts).compoundAuto, true);
+
+  // settings of 1.56.0: the old default (24 h), hours chosen by hand and "aus"
+  const storage = memoryStorage();
+  const old = defaultSettings();
+  for (const [id, hours] of [['1', 24], ['2', 6], ['3', 0]] as const) {
+    const slot = newSlot('8453', id);
+    delete slot.compoundAuto;
+    slot.compoundHours = hours;
+    old.slots.push(slot);
+  }
+  saveSettings(storage, old);
+  const loaded = loadSettings(storage);
+  assert.deepEqual(loaded.slots.map((slot) => slot.compoundAuto), [true, false, false]);
+  assert.equal(loaded.compoundAutoDefault, true);
+  assert.equal(slotConfig(loaded, loaded.slots[1]!, contracts).compoundAuto, undefined);
+  assert.equal(slotConfig(loaded, loaded.slots[1]!, contracts).compoundHours, 6);
+
+  // after the switch: 24 h set by hand stays 24 h
+  applySlotPatch(loaded.slots[0]!, { compoundHours: 24 });
+  assert.equal(loaded.slots[0]!.compoundAuto, false);
+  saveSettings(storage, loaded);
+  const again = loadSettings(storage);
+  assert.equal(again.slots[0]!.compoundAuto, false);
+  assert.equal(again.slots[0]!.compoundHours, 24);
+
+  // "automatisch" from "aus": the schedule without prices is 24 h
+  applySlotPatch(again.slots[2]!, { compoundHours: 'auto' });
+  assert.equal(again.slots[2]!.compoundAuto, true);
+  assert.equal(again.slots[2]!.compoundHours, 24);
+  const cfg = slotConfig(again, again.slots[2]!, contracts);
+  assert.equal(cfg.compoundAuto, true);
+  assert.equal(cfg.compoundHours, 24);
+  assert.throws(() => applySlotPatch(again.slots[2]!, { compoundHours: 'oft' }), ValidationError);
+});
