@@ -1,10 +1,12 @@
 {
-  "versionCode": 84,
-  "versionName": "1.56.0-web",
-  "sw": "84-77d0b6681089",
+  "versionCode": 85,
+  "versionName": "1.57.0-web",
+  "sw": "85-3a662aae47cb",
   "notes": [
-    "Neuer Bot Pool-Wechsler: zieht eine Position von selbst in einen klar besseren Pool desselben Paars um (24 Stunden besser, Mehrertrag eines Monats deckt die Kosten dreimal)",
-    "Umzug mit genau den Token der alten Position, gleicher Breite, Staken und Einstellungen; Positions-Schutz folgt der neuen Position",
-    "Am Hinweis „Besserer Pool“: Knopf „Von selbst umziehen“"
+    "Wenig Gas: Der Bot senkt die Gebühren-Obergrenze auf das Guthaben, kauft fehlendes ETH aus dem Budget der Position nach und wartet sonst mit einer klaren Meldung statt nach 5 Fehlern anzuhalten",
+    "Rewards wie AERO/xAERO werden nur getauscht, wenn sie mindestens dreimal so viel wert sind wie das Gas; sonst gehen sie mit dem nächsten Rebalance oder Compound mit",
+    "Compound automatisch nach Gas (neuer Standard): compoundet, sobald sich das Gas am meisten lohnt; Positionen mit dem alten Standard 24 h sind umgestellt",
+    "Gas-Wächter kauft auch nach, während ein Rebalance auf Gas wartet",
+    "Pool-Wechsler auf Wunsch auch über Chains (mit Relay)"
   ]
 }
