@@ -40,10 +40,12 @@ falsche Ausgangskurse genommen werden / Insbesondere bei rebalancing unter 1% / 
 das rebalancen viel schneller erfolgen“, dann (Wortlaut) **„Bitte weitermachen / Und alles der Reihe nach abarbeiten /
 Also weiteren to do aufnehmen Ich habe gerade bei ink Probleme gehabt mit dem bot Pool zu eröffnen / Dauernd execution
 error / War bei eth einmal auch der Fall / Die App muss reibungslos funktionieren hier geht es um Geld / Und wie gesagt
-weiter an den bots arbeiten weitere revolutionäre Ideen“**, zuletzt **„Weiter, Release 1.54.0 bauen und dann die Bots“**.
+weiter an den bots arbeiten weitere revolutionäre Ideen“**, dann **„Weiter, Release 1.54.0 bauen und dann die Bots“**,
+zuletzt (21.12.2026) **„Weiter“**.
 
 **Erledigt und released:** 1.54.0 und **1.55.0** (G1 Range-Optimierer, Abschnitt „1.55.0“ unten). G2 gemessen (lohnt
-sich nicht, siehe G2). **Als Nächstes:** G3 Pool-Wechsler.
+sich nicht, siehe G2). **G3 Pool-Wechsler gebaut** (Commit `a77d1e8` und folgende, Abschnitt „1.56.0“ unten), Tests
+siehe dort; **als Nächstes:** Release 1.56.0 (versionCode 84), dann weitere Bot-Ideen (Liste G).
 
 **Vor jeder Arbeit** (wie im neunten Stand): mit vollem Klon (`git fetch --unshallow`) prüfen, ob ein anderer Branch
 Commits hat, die nicht hier sind: `for b in $(git branch -r | grep -v HEAD); do n=$(git rev-list --count HEAD..$b);
@@ -85,13 +87,15 @@ Werkzeuge von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry,
    Nur bei breiten Ranges mit wenig APR etwas besser (weniger Schwankung), sonst kostet die Marge und das Nachziehen mehr
    als es bringt. **Entscheidung:** nicht bauen; die Netto-Zeile und „Range automatisch“ decken den eigentlichen Hebel
    (APR gegen LVR) ab. Dem Nutzer so berichten.
-3. **Pool-Wechsler (als Nächstes):** zieht eine Position von selbst in einen klar besseren Pool desselben Paars (Hinweis
-   „Besserer Pool“ gibt es schon: `betterPool` in `src/pools.ts`), wenn der Mehrertrag eines Monats die Kosten dreimal
-   deckt und der Vorsprung 24 h hält. Plan: Bot-Art in `bots.ts`/`bot-runner.ts` mit Testmodus/Vorher fragen/Automatisch,
-   Ablauf `engine.requestExit` (beide Token behalten) → warten → `Trader.planCreate`/`create` im neuen Pool mit den
-   Einstellungen des Slots → `engine.addPosition`; scheitert das Anlegen, bleiben die Token im Wallet (Meldung).
+3. **Pool-Wechsler** (gebaut, Release 1.56.0 steht aus): Abschnitt „1.56.0“ unten.
+4. **Weitere Ideen, noch nicht gemessen** (der Reihe nach prüfen, erst messen, dann bauen): Pool-Wechsler über Chains
+   (`betterPoolElsewhere` + Relay, Kosten der Bridge; heute nur Hinweis „Zur Bridge“); Range-Optimierer je Seite
+   (asymmetrische Range nach dem Trend: weniger Rebalances im Anstieg); Compound-Zeitpunkt nach Gas (Compound, wenn
+   Ertrag ≥ k × Gas statt fester Stunden; gemessen werden müsste, wie viel es bringt).
 
-**F. Am Gerät prüfen (nur der Nutzer), aus 1.55.0:** „Range & APR“ einer Position: Netto-Zeile unter der Tabelle; „Automatisch“
+**F. Am Gerät prüfen (nur der Nutzer), aus 1.56.0:** an einer Position mit Hinweis „Besserer Pool“ „Von selbst umziehen“
+(erst Testmodus: nach 24 h „Test: … umziehen“ im Verlauf des Bots), dann klein „Automatisch“: Auflösen und neue Position
+im anderen Pool im Protokoll, Karte des Bots „ist umgezogen: neue Position #…“. **Aus 1.55.0:** „Range & APR“ einer Position: Netto-Zeile unter der Tabelle; „Automatisch“
 wählen, beim nächsten Rebalance im Protokoll „Range automatisch: ±x % (netto …)“. **Aus 1.54.0:** auf Ink einen Pool im Bot eröffnen (vorher „execution error“);
 eine enge Range (±0,5 %) beobachten: Protokoll „Gewünscht ±0,5 %, das Raster … ergibt …“ und „an den Rand des
 geplanten Bereichs gewandert“; Tageslimit (Standard 6) bei engen Ranges höher stellen. Kommt der Fehler auf Ink wieder:
@@ -146,6 +150,28 @@ kennt keine, ein Tausch durch die Bins zwischen Simulation und Ausführung wande
 die Gebühr geht an die LPs), der folgende Tausch des Bots hat seine Slippage-Grenze; kein Zusatz nötig. Web-App ohne
 LUTE (Alandale ohne CORS); Hydrex, Alien Base, Arrowfarm, Metric nicht eingebaut; Arbitrage/MEV, Sniping,
 Copy-Trading nicht (README).
+
+### 1.56.0 (gebaut 21.12.2026, Branch `claude/laughing-franklin-p5mzi5`, versionCode 84, noch nicht released): Pool-Wechsler
+
+Inhalt: G3. Neue Bot-Art `switch` („Pool-Wechsler“): `src/pool-switch.ts` (`switchCandidate` über `betterPool` mit neuem
+Parameter `minPoints`, `switchEconomics`: Mehrertrag eines Monats ≥ 3 × (Gas `SWITCH_GAS` 1,5 Mio. + halber Wert ×
+(Gebühr + 0,05 %)), `switchHeld` 24 h, `moveAmounts`), `SwitchBot`/`PoolMove`/`MoveTarget` und `BotState.move` in
+`src/bots.ts`, im Bot-Runner `stepSwitch` (alle 30 min, wartet in der Mindest-Stakezeit und bei offenen Aufträgen),
+`continueMove` (Phase exit: wartet auf das Ende, liest `EngineStatus.ended[].paid`), `createMoved` (Phase create:
+`Trader.poolInfo`/`planCreate`/`create`, `Engine.addPosition`, `updatePosition` mit den Einstellungen der alten
+Position, Range „wie beim Start“ → manuell mit der alten Breite; nach dem Mint wirft nichts mehr; fehlen die Token
+(`MoveGone`), keine zweite Position), `retarget` (Schutz und Wechsler folgen der neuen Position), Reservierung in
+`traderReserved`, Positions-Schutz wartet während eines Umzugs (`moving`). Rebalancer: `exited.paid` (`paidTokens`),
+Engine: `EndedPosition.paid`. Oberfläche: Vorlage, Formular (Position, Vorsprung, „Jetzt besser: …“), Karte, „Passt zu
+dir“, am Hinweis „Besserer Pool“ Knopf „Von selbst umziehen“ (`.pool-hint-switch`; nicht „Automatisch …“, das stieß im
+App-Test mit dem Modus-Knopf „Automatisch“ zusammen). Nur für Tests: `ContractSettings.switchHoldSeconds`; auf der
+Test-Chain zählt das WETH der Chain als Preis des Gas-Coins (`gasUsd(…, priced)`). README („Pool-Wechsler“, Tabelle,
+Für Entwickler).
+**Tests:** `npm test` 545 (neu `test/pool-switch.test.ts` 4, drei Abläufe in `test/bot-runner.test.ts`), `tsc`,
+`npm run e2e` ganz grün (Szenario X prüft jetzt `exited.paid` = Änderung des Wallets), `npm run test:app`: der neue
+Schritt grün (Position #6 Aero CL100 → #11 Aero CL50, gestaked, alte Einstellungen); danach scheiterte der Lern-Trader an
+11 wei WETH, weil die umgezogene Position „Automatisch“ war und rebalancte: der Test stellt sie jetzt auf „Nur
+beobachten“; zweiter Lauf läuft. Offen für das Release: `test:app` ganz grün, `test:web`, Build mit Lint, Zertifikat.
 
 ### 1.55.0 (released 20.12.2026 nachts, Branch `claude/laughing-franklin-p5mzi5`, versionCode 83): Range-Optimierer
 

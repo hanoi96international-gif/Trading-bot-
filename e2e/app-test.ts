@@ -4126,6 +4126,11 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(newSlot.stake, moving!.stake);
     assert.equal(newSlot.compoundHours, moving!.compoundHours);
     assert.ok(JSON.stringify(newSlot.range) === JSON.stringify(moving!.range) || (newSlot.range as { art: string }).art === 'manuell', `Range wie die alte: ${JSON.stringify(newSlot.range)}`);
+    // the steps after this one move the pools' prices: the new position only watched, like the CL50 one before 1.56.0
+    await until('kein Rebalance offen', async () => !JSON.parse((await storage())[`position/${newSlot.id}`] ?? '{}').rebalance, 120);
+    await gotoTab('Positionen');
+    await page.locator('section.position', { hasText: `#${newId}` }).getByRole('button', { name: 'Nur beobachten', exact: true }).click();
+    await until('neue Position nur beobachtet', async () => (JSON.parse((await storage()).einstellungen!).slots as Slot[]).some((slot) => slot.id === newSlot.id && slot.mode === 'beobachten'), 20);
     await gotoTab('Bots');
     await until('Karte des Pool-Wechslers', async () => /ist umgezogen/.test(await card(switcher.id).innerText()), 20);
     await scrollTo(card(switcher.id));
