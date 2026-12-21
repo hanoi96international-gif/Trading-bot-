@@ -29,7 +29,7 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (21.12.2026 nachmittags, released ist 1.56.0)
+## Stand und offene Punkte (21.12.2026 nachmittags, released ist 1.56.0, auf dem Branch Arbeit für 1.57.0)
 
 ### Übergabe (21.12.2026 nachmittags, zwölfter Stand): hier anfangen
 
@@ -81,8 +81,14 @@ weiter an den bots arbeiten weitere revolutionäre Ideen“**, dann **„Weiter,
 zuletzt (21.12.2026) **„Weiter“**.
 
 **Erledigt und released:** 1.54.0 und **1.55.0** (G1 Range-Optimierer, Abschnitt „1.55.0“ unten). G2 gemessen (lohnt
-sich nicht, siehe G2). **1.56.0 released** (G3 Pool-Wechsler, Abschnitt „1.56.0“ unten). **Als Nächstes:** weitere
-Bot-Ideen (Liste G, Punkt 4), erst messen, dann bauen.
+sich nicht, siehe G2). **1.56.0 released** (G3 Pool-Wechsler, Abschnitt „1.56.0“ unten).
+
+**Stand 21.12.2026 nachmittags (Auftrag „Weiter“, dann „Alles sichern“), nicht released, alles auf dem Branch gepusht:**
+G4 abgearbeitet, Abschnitt „Auf dem Branch für 1.57.0“ unten. **Als Nächstes, der Reihe nach:**
+1. Compound „Automatisch (nach Gas)“ fertig bauen (Regel im Rebalancer ist drin, Commit `00aff33`; offen siehe unten).
+2. `npm test`, `tsc`, `npm run e2e`, `npm run test:app`, `npm run test:web`, Build mit `-Xlint:all`, Release 1.57.0
+   (versionCode 85) wie üblich, README „Ab 1.57.0“.
+3. Danach: neue Bot-Ideen sammeln und messen (der Nutzer will weiter „revolutionäre Ideen“).
 
 **Vor jeder Arbeit** (wie im neunten Stand): mit vollem Klon (`git fetch --unshallow`) prüfen, ob ein anderer Branch
 Commits hat, die nicht hier sind: `for b in $(git branch -r | grep -v HEAD); do n=$(git rev-list --count HEAD..$b);
@@ -125,10 +131,54 @@ Werkzeuge von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry,
    als es bringt. **Entscheidung:** nicht bauen; die Netto-Zeile und „Range automatisch“ decken den eigentlichen Hebel
    (APR gegen LVR) ab. Dem Nutzer so berichten.
 3. **Pool-Wechsler** (released in 1.56.0): Abschnitt „1.56.0“ unten.
-4. **Weitere Ideen, noch nicht gemessen** (der Reihe nach prüfen, erst messen, dann bauen): Pool-Wechsler über Chains
-   (`betterPoolElsewhere` + Relay, Kosten der Bridge; heute nur Hinweis „Zur Bridge“); Range-Optimierer je Seite
-   (asymmetrische Range nach dem Trend: weniger Rebalances im Anstieg); Compound-Zeitpunkt nach Gas (Compound, wenn
-   Ertrag ≥ k × Gas statt fester Stunden; gemessen werden müsste, wie viel es bringt).
+4. **Gemessen am 21.12.2026** (Skripte nur im Scratchpad `xchain/`, `range-opt/skew*.mjs`, `compound/sim.mjs`):
+   - **Pool-Wechsler über Chains: gebaut** (Branch, für 1.57.0). DefiLlama-Schnappschuss: bei 38 von 272 größeren
+     Pools zahlt dasselbe Paar anderswo klar mehr als der beste Pool der eigenen Chain (fast immer Aero auf Base).
+     Geschichte Aug. 2025–Okt. 2026 (alte Aerodrome-Serien, die neuen `aero-slipstream` haben erst 8 Tage): ETH/USDC
+     Arbitrum → Base Vorsprung an 77 % der Tage, BTC/ETH 73 %, BTC/USDC Ethereum → Base 100 %, gegen OP nur 34 %;
+     Strecken 60–216 Tage. Relay-Angebote (echte, v2): USDC 0,01 %, ETH 0,08 %, WBTC → cbBTC 0,29 %.
+   - **Asymmetrische Range nach Trend: nicht gebaut.** Stundenkerzen ETH/BTC/SOL/HYPE 26.5.–20.12.2026, Neigung ¼
+     bzw. ½ zur Seite der EMA (24/72/168 h) oder des letzten Ausstiegs: kein beständiges Plus über Coins und Breiten
+     (±1,5/3,5/10 %), aber fast immer **mehr** Rebalances (die enge Seite wird schneller verlassen). Dem Nutzer so
+     berichten.
+   - **Compound-Zeitpunkt nach Gas: lohnt sich, im Bau.** Optimum: compounden, wenn die Erträge √(2·Gas·Wert)
+     erreichen. Ein Jahr simuliert: Ethereum 10.000 $ / 50 % / 7 $ Gas: täglich +32 %, nie +50 %, optimal +62 %;
+     Base 300 $ / 100 %: täglich +157 %, optimal +167 %; Base 50.000 $ / 300 %: optimal (alle 5 h) +1.902 % statt
+     +1.882 %.
+
+### Auf dem Branch für 1.57.0 (21.12.2026 nachmittags, nicht released)
+
+- **Pool-Wechsler über Chains** (Commits `c9eaf30`, `410b3f6`): Schalter „Auch auf anderen Chains“ im Formular
+  (`SwitchBot.crossChain`, aus bis eingeschaltet; am Hinweis „Besserer Pool … auf einer anderen Chain“ jetzt auch „Von
+  selbst umziehen“, öffnet das Formular mit dem Schalter an). `src/pool-switch.ts`: `chooseSwitch` (anderswo nur mit
+  1,5× und `CROSS_MIN_POINTS` 10 über dem besten Pool der eigenen Chain, ab `CROSS_MIN_TVL_USD` 1 Mio. $, nur Chains
+  aus `knownChainIds`), `moveTokenPairs` (über `sameAssetOf` aus `pools.ts`), `switchEconomics(…, bridgeUsd)`,
+  `CROSS_BRIDGE_SHARE` 0,3 % als Schätzung. `betterPoolElsewhere(…, minPoints, chains)`. Bot-Runner: `crossRoute`
+  (vor dem Auflösen: `Trader.poolInfo` auf der neuen Chain, Gas dort, Angebot je Token über `BotBridge.relay.quote`
+  ohne Guthaben, dessen Gebühren in die Kosten), Phase `bridge` (`PoolMove.fromChainId/fromTokens/bridges/back`,
+  `MoveBridge` in `bots.ts`): `sendMoveBridge` (ein Token je Durchlauf, `sending` mit Guthaben davor gespeichert,
+  über `act` mit `urgent`, Fehler zählen nicht fürs Abschalten, nach `MOVE_BRIDGE_TRIES` 5 bleibt der Token auf der
+  alten Chain), `settleMoveSend` (nach Neustart am Guthaben), `followMoveBridge` (Guthaben der neuen Chain, höchstens
+  `expectedOut` × 1,02, sonst Relays Status, `refund`; nach 1 h eine Meldung), kommt nichts an: zurück in den alten
+  Pool (`back`). `traderReserved` reserviert in der Phase `bridge`. Karte zeigt „mit Relay unterwegs“. Tests:
+  `test/pool-switch.test.ts` +2, `test/bot-runner.test.ts` +3 (Umzug nach Arbitrum, Rückfall, verlorene Antwort und
+  Erstattung; Fakes: `world.relayMoves`, `relayHolds`, `relayState`, `quotes`, `ARB_WETH`), App-Test prüft den
+  Schalter im Formular (noch nicht gelaufen). README (Pool-Wechsler, Für Entwickler).
+- **Relay drosselt schon seit 11.12.2026** (Antwort der API: „throttles … from December 11, 2026“, nach wenigen
+  Angeboten HTTP 429): `RELAY_THROTTLE_AT` und Texte (Bridge-Hinweis, 429-Meldung, Optionen, README) korrigiert.
+  `api.relay.link` ist jetzt in der Umgebung freigegeben.
+- **Compound „Automatisch (nach Gas)“, halb fertig** (Commit `00aff33`): `src/compound-timing.ts`
+  (`compoundTarget` = √(2·Gas·Wert), `hoursToTarget`, `COMPOUND_AUTO_MIN_HOURS` 4), `Config.compoundAuto`
+  (Rechner-Bot `AUTO_COMPOUND_STUNDEN=auto`), Rebalancer `compoundDue`: mit `compoundAuto` alle 5 min ein Blick
+  (`COMPOUND_AUTO_LOOK_MS`), frühestens 4 h nach dem letzten Compound/Rebalance, fällig ab max(Ziel, 2 × Gas); ohne
+  Preise der Plan aus `compoundHours`; `BotStatus.compound.auto/targetUsd/earnedUsd/next`; `compoundWorth` gibt
+  `positionUsd`. **Offen:** `SlotSettings.compoundAuto` (settings.ts: `newSlot` an, einmalige Umstellung der
+  Positionen mit dem alten Standard 24 h, Flag wie `waitDefault30`; `applySlotPatch` 'compoundHours' mit Wert
+  'auto'; `slotConfig`), Engine-Log in `updatePosition`, Oberfläche (`COMPOUND_CHOICES` mit „automatisch (nach Gas)“
+  in den Dialogen „Neue Position“ und „Einstellungen“, `compoundRow`: „automatisch: bei etwa X $ Erträgen (gerade Y
+  $)“), Pool-Wechsler übernimmt `compoundAuto` (`settings` in `stepSwitch`), Unit-Tests (Regel im Rebalancer mit
+  Fakes, `compound-timing`, settings), README (Auto-Compound, Tabelle der Variablen `AUTO_COMPOUND_STUNDEN`,
+  `.env.example`). Feste Stunden bleiben wie bisher (Grenze 2 × Gas).
 
 **F. Am Gerät prüfen (nur der Nutzer), aus 1.56.0:** an einer Position mit Hinweis „Besserer Pool“ „Von selbst umziehen“
 (erst Testmodus: nach 24 h „Test: … umziehen“ im Verlauf des Bots), dann klein „Automatisch“: Auflösen und neue Position

@@ -1,3 +1,4 @@
+import { COMPOUND_AUTO_MIN_HOURS, compoundTarget, hoursToTarget } from './compound-timing.ts';
 import {
   Contract,
   Interface,
@@ -261,6 +262,8 @@ const EXIT_MAX_IMPACT_PERCENT = 5;
 /** Rough gas of a compound, to see whether the fees or rewards are worth it. */
 const COMPOUND_GAS_UNSTAKED = 900_000n;
 const COMPOUND_GAS_STAKED = 2_200_000n;
+/** "Automatisch (nach Gas)": prices and gas are looked at this often. */
+const COMPOUND_AUTO_LOOK_MS = 5 * 60_000;
 /**
  * Pools with a gauge settle emissions once per block (on stake, unstake and swaps that cross a tick) and relay
  * a report to the gauge tape with a 200k gas cap. An estimate made in a block in which the pool has already
@@ -528,7 +531,16 @@ export interface BotStatus {
   request?: { kind: 'increase' | 'decrease' | 'claim'; note?: string };
   /** The bot closed the position (exit): it is empty and leaves the app; `paid`: what it brought to the wallet. */
   exited?: { at: number; reason?: string; paid?: PaidToken[] };
-  compound: { hours: number; last?: number; next?: number; requested: boolean };
+  compound: {
+    hours: number;
+    last?: number;
+    next?: number;
+    requested: boolean;
+    /** "Automatisch (nach Gas)": the earnings it waits for and those open now (dollars, at the last look). */
+    auto?: boolean;
+    targetUsd?: number;
+    earnedUsd?: number;
+  };
   leftover0?: number;
   leftover1?: number;
   gasEth?: number;
@@ -698,6 +710,8 @@ export class Rebalancer {
   private throttled = new Map<string, number>();
   private manualRequested = false;
   private compoundRequested = false;
+  /** "Automatisch (nach Gas)": the last look at the earnings and the point they wait for (dollars). */
+  private compoundLook?: { at: number; targetUsd?: number; earnedUsd?: number; nextAt?: number };
   /** Last compound started to pay in leftovers of the wallet (see leftoversDue). */
   private lastLeftoverTry = 0;
   /** Stake switch from the app: true = into the gauge (rewards), false = out of it (fees). */
@@ -1013,9 +1027,11 @@ export class Rebalancer {
     }
     this.out.log(`Range beim Rebalance: ${this.describeRangeSetting()}`);
     this.out.log(
-      this.cfg.compoundHours > 0
-        ? `Auto-Compound: spätestens alle ${formatNumber(this.cfg.compoundHours)} h`
-        : 'Auto-Compound: aus',
+      this.cfg.compoundAuto
+        ? 'Auto-Compound: automatisch, sobald die Erträge den besten Punkt für das Gas erreichen (√(2 × Gas × Wert))'
+        : this.cfg.compoundHours > 0
+          ? `Auto-Compound: spätestens alle ${formatNumber(this.cfg.compoundHours)} h`
+          : 'Auto-Compound: aus',
     );
     this.out.log(`Guthaben für Gas: ${formatUnits(balance, 18)}`);
     await this.buildView(position, meta, pool);
@@ -1508,8 +1524,9 @@ export class Rebalancer {
       compound: {
         hours,
         last,
-        next: hours > 0 && last !== undefined ? last + hours * HOUR_MS : undefined,
+        next: this.cfg.compoundAuto ? this.compoundLook?.nextAt : hours > 0 && last !== undefined ? last + hours * HOUR_MS : undefined,
         requested: this.compoundRequested,
+        ...(this.cfg.compoundAuto ? { auto: true, targetUsd: this.compoundLook?.targetUsd, earnedUsd: this.compoundLook?.earnedUsd } : {}),
       },
       leftover0: meta && human(this.state.leftover0, meta.token0),
       leftover1: meta && human(this.state.leftover1, meta.token1),
@@ -1545,15 +1562,29 @@ export class Rebalancer {
 
   // ---------------------------------------------------------------- compound
 
+  /** What the position earns now, percent a year (from the APR view's dollars a day); undefined unknown. */
+  private aprPercent(): number | undefined {
+    const current = this.view?.apr?.current;
+    if (!current?.perDayUsd || !current.valueUsd) return undefined;
+    return ((current.perDayUsd * 365) / current.valueUsd) * 100;
+  }
+
   /** True if fees or rewards should go back into the position now. */
   private async compoundDue(position: PositionData, meta: PoolMeta): Promise<boolean> {
     const manual = this.compoundRequested;
     const now = Date.now();
     // leftovers belong into the position: they do not wait for the compound interval (nor need it switched on)
     const leftovers = !manual && this.leftoversDue(meta, now);
+    const auto = this.cfg.compoundAuto && !manual && !leftovers;
     if (!manual && !leftovers) {
-      if (this.cfg.compoundHours <= 0) return false;
-      if (now - (this.state.lastCompoundAt ?? 0) < this.cfg.compoundHours * HOUR_MS) return false;
+      if (auto) {
+        // at most every few hours, and a look at prices and gas every five minutes
+        if (now - (this.state.lastCompoundAt ?? 0) < COMPOUND_AUTO_MIN_HOURS * HOUR_MS) return false;
+        if (this.compoundLook && now - this.compoundLook.at < COMPOUND_AUTO_LOOK_MS) return false;
+      } else {
+        if (this.cfg.compoundHours <= 0) return false;
+        if (now - (this.state.lastCompoundAt ?? 0) < this.cfg.compoundHours * HOUR_MS) return false;
+      }
     }
     const view = this.view!;
     if (view.earningsUnknown) {
@@ -1565,6 +1596,10 @@ export class Rebalancer {
       (position.staked
         ? !((view.rewards ?? 0) + (view.rewardsLocked ?? 0) > 0 || ((this.farms || this.fables) && (view.fees0 > 0 || view.fees1 > 0)))
         : !(view.fees0 > 0 || view.fees1 > 0 || ((this.unstakedRewards || this.fables) && (view.rewards ?? 0) > 0)));
+    if (nothing && auto) {
+      this.compoundLook = { at: now, earnedUsd: 0 };
+      return false;
+    }
     if (nothing) {
       this.compoundRequested = false;
       this.state.lastCompoundAt = now;
@@ -1587,7 +1622,30 @@ export class Rebalancer {
         return false;
       }
     }
-    if (!manual) {
+    if (auto) {
+      const worth = await this.compoundWorth(position, meta);
+      if (!worth) {
+        // without prices the schedule decides (the hours set before "automatisch")
+        this.compoundLook = { at: now };
+        const hours = this.cfg.compoundHours > 0 ? this.cfg.compoundHours : 24;
+        if (now - (this.state.lastCompoundAt ?? 0) < hours * HOUR_MS) return false;
+        this.out.log(`Compound: Dollarwert von Erträgen oder Gas unbekannt, ich compounde nach ${formatNumber(hours)} h wie geplant.`);
+      } else {
+        const target = Math.max(compoundTarget(worth.positionUsd, worth.gas), 2 * worth.gas);
+        const hours = hoursToTarget(worth.positionUsd, worth.value, target, this.aprPercent());
+        this.compoundLook = {
+          at: now,
+          targetUsd: target,
+          earnedUsd: worth.value,
+          ...(hours !== undefined && worth.value < target ? { nextAt: now + Math.max(hours * HOUR_MS, COMPOUND_AUTO_LOOK_MS) } : {}),
+        };
+        if (worth.value < target) return false;
+        this.out.log(
+          `Compound: Erträge ca. ${formatUsd(worth.value)} erreichen den besten Punkt für das Gas (ca. ${formatUsd(target)} bei ` +
+            `${formatUsd(worth.gas)} Gas und ${formatUsd(worth.positionUsd)} in der Position).`,
+        );
+      }
+    } else if (!manual) {
       const worth = await this.compoundWorth(position, meta);
       if (!worth) this.out.log('Compound: Dollarwert von Erträgen oder Gas unbekannt, ich compounde trotzdem nach Plan.');
       if (worth && worth.value < 2 * worth.gas) {
@@ -1615,7 +1673,7 @@ export class Rebalancer {
   }
 
   /** Dollar value of the open fees or rewards and of the gas a compound needs; undefined without prices. */
-  private async compoundWorth(position: PositionData, meta: PoolMeta): Promise<{ value: number; gas: number } | undefined> {
+  private async compoundWorth(position: PositionData, meta: PoolMeta): Promise<{ value: number; gas: number; positionUsd: number } | undefined> {
     const oracle = this.oracle!;
     const view = this.view!;
     const weth = oracle.gasWethAddress;
@@ -1649,7 +1707,7 @@ export class Rebalancer {
     const baseFee = await this.chain.baseFee();
     const units = position.staked ? COMPOUND_GAS_STAKED : COMPOUND_GAS_UNSTAKED;
     const gas = Number(formatEther(units * (baseFee * 2n + parseUnits('0.01', 'gwei')))) * ethUsd;
-    return { value, gas };
+    return { value, gas, positionUsd: view.amount0 * usd0 + view.amount1 * usd1 };
   }
 
   private async compound(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {

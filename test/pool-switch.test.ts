@@ -3,7 +3,9 @@ import test from 'node:test';
 import { type YieldPool, finderPools } from '../src/pools.ts';
 import {
   SWITCH_HOLD_MS,
+  chooseSwitch,
   moveAmounts,
+  moveTokenPairs,
   switchCandidate,
   switchEconomics,
   switchHeld,
@@ -91,4 +93,40 @@ test('pool switch: the new position takes what the exit paid, never other money 
   const back = moveAmounts(0n, 3000n * 10n ** 6n, 2n * 10n ** 18n, 1500n * 10n ** 6n, price);
   assert.equal(back.amount1, 1500n * 10n ** 6n);
   assert.ok(back.amount0 > 4n * 10n ** 17n && back.amount0 < 6n * 10n ** 17n, String(back.amount0));
+});
+
+test('pool switch: another chain only with the switch, half again and 10 points over the best of the own chain', () => {
+  const ARB_WETH = '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1';
+  const ARB_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+  const withArbitrum = (apr: number, tvl = 5_000_000) =>
+    finderPools([
+      pool({ pool: 'uni30', poolMeta: '0.3%', apy: 18, apyMean30d: 20 }),
+      pool({ pool: 'uni05', poolMeta: '0.05%', apy: 30, apyMean30d: 32 }),
+      pool({ pool: 'arb', chain: 'Arbitrum', poolMeta: '0.05%', apy: apr, apyMean30d: apr, tvlUsd: tvl, underlyingTokens: [ARB_WETH, ARB_USDC] }),
+    ]);
+  // without other chains: the pool on the own chain
+  assert.equal(chooseSwitch(withArbitrum(80), ref)?.better.id, 'uni05');
+  // with them: 80 % beats 32 % on Base by half again and 10 points
+  const far = chooseSwitch(withArbitrum(80), ref, 5, ['42161']);
+  assert.equal(far?.better.id, 'arb');
+  assert.equal(far?.cross, true);
+  assert.equal(far?.currentApr, 20);
+  // 45 % is far over the position's 20 %, but not half again over the 32 % it can have on Base: it stays on Base
+  assert.equal(chooseSwitch(withArbitrum(45), ref, 5, ['42161'])?.better.id, 'uni05');
+  // a chain the app cannot reach, or too little in the pool: not counted
+  assert.equal(chooseSwitch(withArbitrum(80), ref, 5, ['10'])?.better.id, 'uni05');
+  assert.equal(chooseSwitch(withArbitrum(80, 500_000), ref, 5, ['42161'])?.better.id, 'uni05');
+  // Relay's fees are part of the costs
+  assert.ok(switchEconomics(3000, 20, 80, 1, 500, 40).costUsd > switchEconomics(3000, 20, 80, 1, 500).costUsd + 39);
+});
+
+test('pool switch: the tokens of the old chain find their asset on the new one', () => {
+  const from = [{ symbol: 'WETH' }, { symbol: 'WBTC' }];
+  assert.deepEqual(moveTokenPairs(from, [{ symbol: 'cbBTC' }, { symbol: 'WETH' }]), [
+    [{ symbol: 'WETH' }, { symbol: 'WETH' }],
+    [{ symbol: 'WBTC' }, { symbol: 'cbBTC' }],
+  ]);
+  assert.deepEqual(moveTokenPairs([{ symbol: 'USDC.e' }, { symbol: 'WETH' }], [{ symbol: 'WETH' }, { symbol: 'USDC' }])?.map(([a, b]) => `${a.symbol}>${b.symbol}`), ['USDC.e>USDC', 'WETH>WETH']);
+  assert.equal(moveTokenPairs(from, [{ symbol: 'WETH' }, { symbol: 'USDC' }]), undefined);
+  assert.equal(moveTokenPairs([{ symbol: 'USDC' }, { symbol: 'USDC' }], [{ symbol: 'USDC' }, { symbol: 'DAI' }]), undefined);
 });

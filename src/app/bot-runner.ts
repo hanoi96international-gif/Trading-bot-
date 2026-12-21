@@ -15,6 +15,7 @@ import {
   type BotSettings,
   GUARD_TRIGGER_NAMES,
   type GuardBot,
+  type MoveBridge,
   type MoveTarget,
   type PoolMove,
   type SwitchBot,
@@ -190,7 +191,7 @@ import { dexInfo, isDexId, keyedByTickSpacing } from '../dexes.ts';
 import { positionLabel } from '../fables.ts';
 import { type FinderPool, comparableApy as comparableApyOf, findPool } from '../pools.ts';
 import type { PositionView } from '../rebalancer.ts';
-import { SWITCH_GAS, SWITCH_HOLD_MS, moveAmounts, switchCandidate, switchEconomics, switchHeld } from '../pool-switch.ts';
+import { CROSS_BRIDGE_SHARE, SWITCH_GAS, SWITCH_HOLD_MS, chooseSwitch, moveAmounts, moveTokenPairs, switchEconomics, switchHeld } from '../pool-switch.ts';
 import { type FinderVault, vaultSteadyApy } from '../vaults.ts';
 import type { ApiRequest } from './device.ts';
 import type { Engine, LogBuffer } from './engine.ts';
@@ -259,6 +260,7 @@ import {
   reviewPortfolio,
 } from '../trading/portfolio.ts';
 import type { BridgeInput, BridgePlan } from './bridge.ts';
+import type { BridgeQuote, BridgeRequest, BridgeStatus } from './relay.ts';
 import type { VaultInfo, VaultTrader } from './vault-trader.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
@@ -321,6 +323,14 @@ const SWITCH_CHECK_MS = 30 * 60_000;
 const SWITCH_FINDER_MAX_AGE_MS = 60 * 60_000;
 /** While its exit runs, a move looks again this soon. */
 const MOVE_LOOK_MS = 15_000;
+/** Gas of one token's way with Relay (approval and deposit). */
+const BRIDGE_TX_GAS = 400_000n;
+/** A token on its way with Relay this long is told about (the bot keeps waiting). */
+const MOVE_BRIDGE_WAIT_MS = 60 * 60_000;
+/** After this many failed sends a token of a move stays on the old chain. */
+const MOVE_BRIDGE_TRIES = 5;
+/** Less than this is not worth Relay's fee: it stays in the wallet. */
+const MOVE_BRIDGE_MIN_USD = 1;
 /** The gas coin a bot never sells: this many typical transactions stay in the wallet (for the positions too). */
 const NATIVE_RESERVE_TXS = 20n;
 /** Vaults with fewer days of data at DefiLlama are left out by the yield bot. */
@@ -436,6 +446,11 @@ export interface BotRunnerHooks {
 export interface BotBridge {
   prepare(input: BridgeInput): Promise<BridgePlan>;
   execute(plan: BridgePlan, progress: (text: string) => void): Promise<{ depositHash: string }>;
+  /** Relay itself: a quote without the wallet's balance (the pool switcher asks before it closes) and the state of a transfer. */
+  relay?: {
+    quote(request: BridgeRequest): Promise<BridgeQuote>;
+    status(quote: Pick<BridgeQuote, 'statusPath' | 'requestId'>): Promise<BridgeStatus>;
+  };
 }
 
 /** How one step of a bot runs. */
@@ -1352,20 +1367,24 @@ export class BotRunner {
       if (ctx.confirmed) throw new BotSkip(state.note);
       return;
     }
-    const candidate = switchCandidate(pools, ref, bot.minAdvantage);
+    // other chains only where the app has a network and the bridge is there (and never HyperCore)
+    const crossChains = bot.crossChain && this.hooks.bridge?.relay ? knownChainIds(this.hooks.settings).filter((id) => id !== slot.chainId && id !== HYPERCORE_ID) : undefined;
+    const candidate = chooseSwitch(pools, ref, bot.minAdvantage, crossChains);
     const holdMs = this.hooks.contracts.switchHoldSeconds !== undefined ? this.hooks.contracts.switchHoldSeconds * 1000 : SWITCH_HOLD_MS;
     const held = switchHeld(state, candidate?.better.id, now, holdMs);
     state.betterId = held.betterId;
     state.betterSince = held.betterSince;
     const current = findPool(pools, ref)!;
     if (!candidate || !candidate.better.bot || !candidate.better.chainId || candidate.better.tokens?.length !== 2) {
-      state.note = `Kein klar besserer Pool für ${bot.pair}: ${fromName} bringt Ø 30 Tage ${percentText(comparableApyOf(current))}.`;
+      state.note = `Kein klar besserer Pool für ${bot.pair}${crossChains ? ' (auch auf den anderen Chains nicht)' : ''}: ${fromName} bringt Ø 30 Tage ${percentText(comparableApyOf(current))}.`;
       if (ctx.confirmed) throw new BotSkip(state.note);
       return;
     }
     const better = candidate.better;
     const targetDex = better.bot!;
-    const toName = finderPoolName(better);
+    const toChain = better.chainId!;
+    const cross = toChain !== slot.chainId;
+    const toName = `${finderPoolName(better)}${cross ? ` auf ${chainLabel(toChain)}` : ''}`;
     const compare = `${toName} bringt Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)} in ${fromName}`;
     if (!held.held) {
       state.note = `${compare}. Besser seit ${whenText(held.betterSince!, now)}; bleibt es ${holdMs === SWITCH_HOLD_MS ? '24 Stunden' : `${Math.round(holdMs / 1000)} Sekunden`} so, rechnet er den Umzug.`;
@@ -1375,12 +1394,23 @@ export class BotRunner {
     }
     const valueUsd = positionUsd(view);
     if (valueUsd === undefined) throw new BotSkip(`Kein Kurs für ${bot.pair}: der Wert der Position ist nicht bekannt.`);
-    let gasUsd = await this.gasUsd(slot.chainId, SWITCH_GAS);
     // the test chain's gas coin has no price of its own: its WETH stands in (as for the portfolio trader)
-    if (gasUsd === undefined && this.hooks.contracts.wrappedGas) gasUsd = await this.gasUsd(slot.chainId, SWITCH_GAS, this.hooks.contracts.wrappedGas);
-    if (gasUsd === undefined) throw new BotSkip(`Kein Kurs für ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}: die Kosten des Umzugs sind nicht bekannt.`);
-    const economics = switchEconomics(valueUsd, candidate.currentApr, candidate.betterApr, gasUsd, better.fee);
-    const money = `Ein Monat brächte dort etwa ${dollarText(economics.gainMonthUsd)} mehr, der Umzug kostet etwa ${dollarText(economics.costUsd)} (Gas und Tausch)`;
+    const gasOn = async (chainId: string, units: bigint) =>
+      (await this.gasUsd(chainId, units)) ?? (this.hooks.contracts.wrappedGas ? await this.gasUsd(chainId, units, this.hooks.contracts.wrappedGas) : undefined);
+    // another chain: out of the old position and two deposits at Relay there, the new position on the new chain
+    const gasHere = await gasOn(slot.chainId, cross ? SWITCH_GAS + 2n * BRIDGE_TX_GAS : SWITCH_GAS);
+    const gasThere = cross ? await gasOn(toChain, SWITCH_GAS) : 0;
+    if (gasHere === undefined || gasThere === undefined) {
+      throw new BotSkip(`Kein Kurs für ${chainInfo(gasHere === undefined ? slot.chainId : toChain)?.gasSymbol ?? 'ETH'}: die Kosten des Umzugs sind nicht bekannt.`);
+    }
+    const gasUsd = gasHere + gasThere;
+    const costText = cross ? 'Gas, Bridge und Tausch' : 'Gas und Tausch';
+    const economicsWith = (bridgeUsd: number) => {
+      const economics = switchEconomics(valueUsd, candidate.currentApr, candidate.betterApr, gasUsd, better.fee, bridgeUsd);
+      return { economics, money: `Ein Monat brächte dort etwa ${dollarText(economics.gainMonthUsd)} mehr, der Umzug kostet etwa ${dollarText(economics.costUsd)} (${costText})` };
+    };
+    // Relay's fees are guessed until a quote comes (asked only once the move looks worth it)
+    let { economics, money } = economicsWith(cross ? valueUsd * CROSS_BRIDGE_SHARE : 0);
     if (!economics.pays) {
       state.note = `${compare}. ${money}: lohnt sich erst ab dem Dreifachen.`;
       if (ctx.confirmed) throw new BotSkip(state.note);
@@ -1413,7 +1443,7 @@ export class BotRunner {
     };
     const title = `${fromName} → ${toName}`;
     const target: MoveTarget = {
-      chainId: better.chainId!,
+      chainId: toChain,
       dex: targetDex,
       tokens: [...better.tokens!],
       ...(better.fee !== undefined ? { fee: better.fee } : {}),
@@ -1423,20 +1453,59 @@ export class BotRunner {
       name: toName,
       apr: candidate.betterApr,
     };
+    let crossPart: Pick<PoolMove, 'fromChainId' | 'fromTokens' | 'bridges' | 'back'> | undefined;
+    const bridgeLines: string[] = [];
+    if (cross) {
+      // the way over is asked before anything is closed: tokens that match, gas there, Relay's route and fees
+      // (a confirmed proposal comes through here again: the way is asked anew right before the exit)
+      const route = await this.crossRoute(bot, slot.chainId, tokens, view, target);
+      if (typeof route === 'string') {
+        state.note = `${compare}. ${route}`;
+        if (ctx.confirmed) throw new BotSkip(state.note);
+        return;
+      }
+      {
+        ({ economics, money } = economicsWith(route.bridgeUsd));
+        if (!economics.pays) {
+          state.note = `${compare}. ${money}: lohnt sich erst ab dem Dreifachen.`;
+          if (ctx.confirmed) throw new BotSkip(state.note);
+          return;
+        }
+        bridgeLines.push(...route.lines);
+        crossPart = {
+          fromChainId: slot.chainId,
+          fromTokens: [...tokens],
+          bridges: route.bridges,
+          back: {
+            chainId: slot.chainId,
+            dex,
+            tokens: [...tokens],
+            ...(view.feeTier !== undefined ? { fee: view.feeTier } : {}),
+            tickSpacing: view.tickSpacing,
+            poolId: current.id,
+            name: fromName,
+            apr: candidate.currentApr,
+          },
+        };
+      }
+    }
     await this.act(bot, state, ctx, {
       chainId: slot.chainId,
       title: `${bot.pair} umziehen: ${title}`,
       lines: [
         `${compare} (TVL ${dollarText(better.tvlUsd)}, seit ${whenText(held.betterSince!, now)} klar besser).`,
         `${money}.`,
-        `Löst die Position auf (beide Token bleiben im Wallet) und legt genau diese Token in ${toName} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestaked' : ''}, mit denselben Einstellungen.`,
+        cross
+          ? `Löst die Position auf (beide Token bleiben im Wallet), bringt sie mit Relay nach ${chainLabel(toChain)} und legt sie in ${finderPoolName(better)} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestaked' : ''}, mit denselben Einstellungen.`
+          : `Löst die Position auf (beide Token bleiben im Wallet) und legt genau diese Token in ${toName} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestaked' : ''}, mit denselben Einstellungen.`,
+        ...bridgeLines,
         'Die APR des Pool-Finders ist der Schnitt aller Positionen eines Pools, nicht deine Range.',
       ],
       usd: valueUsd,
       // it moves the position's own money (not the wallet's): no limits
       limited: false,
       run: async () => {
-        state.move = { phase: 'exit', at: Date.now(), slotId: bot.slotId, title, target, rangePercent, stake, settings, usd: valueUsd };
+        state.move = { phase: 'exit', at: Date.now(), slotId: bot.slotId, title, target, rangePercent, stake, settings, usd: valueUsd, ...(crossPart ?? {}) };
         try {
           engine.requestExit(bot.slotId, undefined, `Pool-Wechsler: Umzug nach ${toName}`);
         } catch (error) {
@@ -1444,13 +1513,90 @@ export class BotRunner {
           throw new BotError(`Auflösen ging nicht: ${errorText(error)}`);
         }
         this.saveState(bot.id, state);
-        return { text: `${bot.pair} zieht um (${title}): erst wird aufgelöst, dann neu angelegt (Fortschritt im Protokoll).`, usd: valueUsd };
+        return {
+          text: `${bot.pair} zieht um (${title}): erst wird aufgelöst, ${cross ? `dann mit Relay nach ${chainLabel(toChain)} gebracht und dort` : 'dann'} neu angelegt (Fortschritt im Protokoll).`,
+          usd: valueUsd,
+        };
       },
       after: (outcome) => {
         // the test tells it once a day, not at every look
         if (outcome === 'tested') state.betterSince = now;
       },
     });
+  }
+
+  /**
+   * The way of a move to another chain, asked before the old position is closed: each token of the old pair has its
+   * own asset in the new pool (WETH → WETH, WBTC → cbBTC), the wallet has gas there, and Relay quotes a route for
+   * what the position holds now (its fees count to the costs). A text says why not.
+   */
+  private async crossRoute(
+    bot: SwitchBot,
+    fromChain: string,
+    tokens: readonly string[],
+    view: PositionView,
+    target: MoveTarget,
+  ): Promise<{ bridges: MoveBridge[]; bridgeUsd: number; lines: string[] } | string> {
+    const relay = this.hooks.bridge?.relay;
+    const toChain = target.chainId;
+    const where = chainLabel(toChain);
+    if (!relay) return 'Die Bridge ist in der App nicht da.';
+    if (!isDexId(target.dex)) return `${target.dex} kennt diese App nicht.`;
+    let info: Awaited<ReturnType<Trader['poolInfo']>>;
+    try {
+      info = await this.hooks.trader.poolInfo({
+        chainId: toChain,
+        dex: target.dex,
+        tokens: target.tokens,
+        ...(target.fee !== undefined ? { fee: target.fee } : {}),
+        ...(target.tickSpacing !== undefined ? { tickSpacing: target.tickSpacing } : {}),
+        ...(target.address ? { address: target.address } : {}),
+      });
+    } catch (error) {
+      return `Der Pool auf ${where} ist gerade nicht lesbar (${errorText(error)}).`;
+    }
+    const metas = await Promise.all(tokens.slice(0, 2).map((token) => this.meta(fromChain, token)));
+    const pairs = moveTokenPairs(
+      metas.map((meta) => ({ address: meta.address!, symbol: meta.symbol, decimals: meta.decimals })),
+      [info.token0, info.token1],
+    );
+    if (!pairs) return `${metas.map((meta) => meta.symbol).join('/')} passt nicht eins zu eins zu ${info.token0.symbol}/${info.token1.symbol} auf ${where}.`;
+    if (!(await this.hasGas(toChain).catch(() => false))) {
+      return `Auf ${where} fehlt ${chainInfo(toChain)?.gasSymbol ?? 'ETH'} für das Gas der neuen Position: der Gas-Wächter oder die Bridge bringt welches hin.`;
+    }
+    const engine = this.engine();
+    const held = [view.amount0 + view.fees0, view.amount1 + view.fees1];
+    const prices = [view.usd0, view.usd1];
+    const bridges: MoveBridge[] = [];
+    const lines: string[] = [];
+    let bridgeUsd = 0;
+    for (const [index, [from, to]] of pairs.entries()) {
+      bridges.push({ from: { ...from, amount: '0' }, to: { address: to.address, symbol: to.symbol, decimals: to.decimals } });
+      const amount = toUnits(held[index] ?? 0, from.decimals);
+      const value = (held[index] ?? 0) * (prices[index] ?? 0);
+      if (amount <= 0n || value < MOVE_BRIDGE_MIN_USD) continue;
+      let quote: BridgeQuote;
+      try {
+        quote = await relay.quote({
+          user: engine.address,
+          recipient: engine.address,
+          fromChainId: fromChain,
+          toChainId: toChain,
+          fromToken: from.address,
+          toToken: to.address,
+          amount,
+          slippagePercent: bot.slippagePercent,
+        });
+      } catch (error) {
+        return `Relay findet gerade keinen Weg für ${from.symbol} nach ${where} (${errorText(error)}).`;
+      }
+      const fee = quote.usdIn !== undefined && quote.usdOut !== undefined ? Math.max(0, quote.usdIn - quote.usdOut) : value * CROSS_BRIDGE_SHARE;
+      bridgeUsd += fee;
+      lines.push(
+        `Mit Relay: ${formatAmount(amount, from.decimals)} ${from.symbol} → ${formatAmount(quote.amountOut, to.decimals)} ${to.symbol} auf ${where}, Gebühren etwa ${dollarText(fee)}${quote.seconds ? `, etwa ${quote.seconds} s` : ''}.`,
+      );
+    }
+    return { bridges, bridgeUsd, lines };
   }
 
   /** A move under way: the exit finishes, then the new position is opened with what it paid. */
@@ -1473,7 +1619,9 @@ export class BotRunner {
         return;
       }
       const ended = engine.status().ended.find((entry) => entry.id === move.slotId && entry.endedAt >= move.at);
-      const paid = ended?.paid?.filter((token) => move.target.tokens.some((address) => address.toLowerCase() === token.address.toLowerCase()));
+      // the old position's own tokens (on another chain the new pool's tokens have other addresses)
+      const own = move.fromTokens ?? move.target.tokens;
+      const paid = ended?.paid?.filter((token) => own.some((address) => address.toLowerCase() === token.address.toLowerCase()));
       if (!paid?.length) {
         state.move = undefined;
         state.done = true;
@@ -1482,11 +1630,205 @@ export class BotRunner {
         return;
       }
       move.paid = paid;
-      move.phase = 'create';
-      this.saveState(bot.id, state);
-      this.log(bot, 'info', `Umzug ${move.title}: aufgelöst, ${paid.map((token) => `${formatAmount(BigInt(token.amount), token.decimals)} ${token.symbol}`).join(' + ')} im Wallet. Jetzt die neue Position.`);
+      const paidText = paid.map((token) => `${formatAmount(BigInt(token.amount), token.decimals)} ${token.symbol}`).join(' + ');
+      if (move.bridges && move.fromChainId && move.fromChainId !== move.target.chainId) {
+        for (const item of move.bridges) item.from.amount = paid.find((token) => token.address.toLowerCase() === item.from.address.toLowerCase())?.amount ?? '0';
+        move.phase = 'bridge';
+        this.saveState(bot.id, state);
+        this.log(bot, 'info', `Umzug ${move.title}: aufgelöst, ${paidText} im Wallet. Jetzt mit Relay nach ${chainLabel(move.target.chainId)}.`);
+      } else {
+        move.phase = 'create';
+        this.saveState(bot.id, state);
+        this.log(bot, 'info', `Umzug ${move.title}: aufgelöst, ${paidText} im Wallet. Jetzt die neue Position.`);
+      }
     }
+    if (move.phase === 'bridge') return this.bridgeMoved(bot, state, move, now, ctx);
     await this.createMoved(bot, state, move, now, ctx);
+  }
+
+  /**
+   * A move to another chain: each token of the pair goes over with Relay (one deposit per look, kept before it is
+   * sent), the bot waits until it arrived (by the wallet's balance there, or Relay's state), then opens the new
+   * position with what arrived. A token that cannot be sent stays on the old chain; if nothing gets over, the position
+   * goes back into its old pool.
+   */
+  private async bridgeMoved(bot: SwitchBot, state: BotState, move: PoolMove, now: number, ctx: StepContext): Promise<void> {
+    const fromChain = move.fromChainId!;
+    const toChain = move.target.chainId;
+    const where = chainLabel(toChain);
+    const items = move.bridges ?? [];
+    for (const item of items) {
+      if (item.state === 'sending') await this.settleMoveSend(fromChain, item);
+      if (item.state === 'sent') await this.followMoveBridge(bot, move, toChain, item, now);
+    }
+    this.saveState(bot.id, state);
+    const next = items.find((item) => item.state === undefined);
+    if (next) return this.sendMoveBridge(bot, state, move, next, now, ctx);
+    const open = items.filter((item) => item.state === 'sent' || item.state === 'sending');
+    if (open.length) {
+      state.note = `Umzug ${move.title}: ${open.map((item) => item.from.symbol).join(' und ')} ${open.length === 1 ? 'ist' : 'sind'} mit Relay unterwegs nach ${where}.`;
+      state.nextAt = now + MOVE_LOOK_MS;
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    const label = (amount: string, token: { decimals: number; symbol: string }) => `${formatAmount(BigInt(amount), token.decimals)} ${token.symbol}`;
+    const arrived = items.filter((item) => item.state === 'arrived' && BigInt(item.arrived ?? '0') > 0n);
+    // what Relay gave back or could not take (dust under a dollar is not worth telling)
+    const left = items.filter((item) => item.state === 'refund' || (item.state === 'skipped' && (item.tries ?? 0) >= MOVE_BRIDGE_TRIES));
+    const leftText = left.map((item) => label(item.from.amount, item.from)).join(' + ');
+    if (!arrived.length) {
+      if (move.back) {
+        // nothing went over: the tokens are on the old chain, the position goes back into its old pool
+        const back = move.back;
+        move.title = `${move.title} (zurück in ${back.name})`;
+        move.target = back;
+        move.fromChainId = undefined;
+        move.fromTokens = undefined;
+        move.bridges = undefined;
+        move.back = undefined;
+        move.phase = 'create';
+        this.saveState(bot.id, state);
+        this.log(bot, 'warnung', `Umzug nach ${where}: nichts kam mit Relay hinüber. Die Position kommt zurück in ${back.name} auf ${chainLabel(fromChain)}.`);
+        this.tell(bot, `Die Bridge nach ${where} ging nicht: ${bot.pair} kommt zurück in ${back.name} auf ${chainLabel(fromChain)}.`);
+        return this.createMoved(bot, state, move, now, ctx);
+      }
+      state.move = undefined;
+      state.nextAt = now + SWITCH_CHECK_MS;
+      state.note = `Umzug ${move.title} abgebrochen: nichts kam mit Relay nach ${where}. ${leftText || 'Die Token'} liegen auf ${chainLabel(fromChain)} im Wallet.`;
+      this.tell(bot, state.note);
+      return;
+    }
+    if (left.length) {
+      const text = `Umzug ${move.title}: ${leftText} blieb auf ${chainLabel(fromChain)} im Wallet (Relay hat es nicht hinübergebracht); die neue Position bekommt, was ankam.`;
+      this.log(bot, 'warnung', text);
+      this.tell(bot, text);
+    }
+    move.paid = arrived.map((item) => ({ address: item.to.address, symbol: item.to.symbol, decimals: item.to.decimals, amount: item.arrived! }));
+    move.phase = 'create';
+    this.saveState(bot.id, state);
+    this.log(bot, 'info', `Umzug ${move.title}: ${arrived.map((item) => label(item.arrived!, item.to)).join(' + ')} auf ${where} angekommen. Jetzt die neue Position.`);
+    await this.createMoved(bot, state, move, now, ctx);
+  }
+
+  /** A deposit whose answer was not saved (the app ended): went it out? The old chain's balance tells. */
+  private async settleMoveSend(fromChain: string, item: MoveBridge): Promise<void> {
+    const have = await this.balance(fromChain, item.from.address);
+    const before = BigInt(item.sentBefore ?? '0');
+    const sent = BigInt(item.sent ?? item.from.amount);
+    // most of it left the wallet: Relay has it (followed by its request and the balance on the new chain)
+    item.state = have <= before - (sent * 98n) / 100n ? 'sent' : undefined;
+  }
+
+  /** A token on its way: arrived once the new chain's balance grew by (almost) what Relay said; a refund goes back. */
+  private async followMoveBridge(bot: SwitchBot, move: PoolMove, toChain: string, item: MoveBridge, now: number): Promise<void> {
+    const have = await this.balance(toChain, item.to.address).catch(() => undefined);
+    const got = have === undefined ? 0n : have - BigInt(item.before ?? '0');
+    const expected = BigInt(item.expectedOut ?? '0');
+    // never more than Relay said (something else may have come in meanwhile)
+    const take = (amount: bigint) => {
+      const cap = expected > 0n ? (expected * 102n) / 100n : amount;
+      item.state = 'arrived';
+      item.arrived = (amount > cap ? cap : amount).toString();
+    };
+    if (expected > 0n && got >= (expected * 97n) / 100n) return take(got);
+    const relay = this.hooks.bridge?.relay;
+    if (relay && item.requestId) {
+      const status = await relay.status({ requestId: item.requestId, statusPath: item.statusPath }).catch(() => undefined);
+      if (status?.state === 'success' && got > 0n) return take(got);
+      if (status?.state === 'refund') {
+        item.state = 'refund';
+        return;
+      }
+    }
+    if (!item.told && item.at !== undefined && now - item.at > MOVE_BRIDGE_WAIT_MS) {
+      item.told = true;
+      this.tell(bot, `Umzug ${move.title}: ${item.from.symbol} ist seit über einer Stunde mit Relay unterwegs nach ${chainLabel(toChain)} und noch nicht da. Der Bot wartet weiter (Stand bei relay.link${item.depositHash ? `, Transaktion ${item.depositHash.slice(0, 10)}…` : ''}).`);
+    }
+  }
+
+  /** Sends one token of a move to the new chain with Relay: at most what the exit paid and what the wallet holds. */
+  private async sendMoveBridge(bot: SwitchBot, state: BotState, move: PoolMove, item: MoveBridge, now: number, ctx: StepContext): Promise<void> {
+    const bridge = this.hooks.bridge;
+    const fromChain = move.fromChainId!;
+    const toChain = move.target.chainId;
+    const where = chainLabel(toChain);
+    const paid = BigInt(item.from.amount);
+    const have = await this.balance(fromChain, item.from.address);
+    const amount = paid < have ? paid : have;
+    const price = await this.usd(fromChain, item.from.address).catch(() => undefined);
+    const value = price !== undefined ? toNumber(amount, item.from.decimals) * price : undefined;
+    if (!bridge || amount <= 0n || (value !== undefined && value < MOVE_BRIDGE_MIN_USD)) {
+      item.state = 'skipped';
+      this.saveState(bot.id, state);
+      state.nextAt = now;
+      return;
+    }
+    const label = `${formatAmount(amount, item.from.decimals)} ${item.from.symbol}`;
+    const failed = (error: unknown) => {
+      item.tries = (item.tries ?? 0) + 1;
+      const text = errorText(error);
+      if (item.tries >= MOVE_BRIDGE_TRIES && item.state !== 'sending') {
+        item.state = 'skipped';
+        this.log(bot, 'warnung', `Umzug ${move.title}: ${label} kommt nicht mit Relay nach ${where} (${text}); es bleibt auf ${chainLabel(fromChain)}.`);
+      } else {
+        state.note = `Umzug ${move.title}: ${label} nach ${where} ging nicht (${text}). Nächster Versuch ${whenText(now + backoffMs(item.tries), now)}.`;
+        state.nextAt = now + backoffMs(item.tries);
+        this.log(bot, 'warnung', state.note);
+      }
+      this.saveState(bot.id, state);
+    };
+    await this.act(bot, state, { ...ctx, mode: ctx.mode === 'test' ? 'test' : 'auto' }, {
+      chainId: fromChain,
+      title: `${label} mit Relay nach ${where} (Umzug ${move.title})`,
+      lines: [],
+      usd: value,
+      // the position's own tokens (not the wallet's), lying unused until they are over: no limits, no gas limit
+      limited: false,
+      urgent: true,
+      run: async (progress) => {
+        let plan: BridgePlan;
+        try {
+          plan = await bridge.prepare({
+            from: { chainId: fromChain, address: item.from.address, symbol: item.from.symbol, decimals: item.from.decimals },
+            to: { chainId: toChain, address: item.to.address, symbol: item.to.symbol, decimals: item.to.decimals },
+            amount: formatUnits(amount, item.from.decimals),
+            slippagePercent: bot.slippagePercent,
+          });
+        } catch (error) {
+          throw new BotError(`Bridge nach ${where}: ${errorText(error)}`);
+        }
+        const before = await this.balance(toChain, item.to.address);
+        // kept before the deposit: if the app ends now, the next look sees whether it went out and follows it
+        Object.assign(item, {
+          state: 'sending',
+          sentBefore: have.toString(),
+          before: before.toString(),
+          sent: amount.toString(),
+          ...(typeof plan.quote?.amountOut === 'bigint' ? { expectedOut: plan.quote.amountOut.toString() } : {}),
+          ...(plan.quote?.requestId ? { requestId: plan.quote.requestId } : {}),
+          ...(plan.quote?.statusPath ? { statusPath: plan.quote.statusPath } : {}),
+          at: Date.now(),
+        });
+        this.saveState(bot.id, state);
+        let result: { depositHash: string };
+        try {
+          result = await bridge.execute(plan, (text) => progress(text));
+        } catch (error) {
+          // a deposit that surely did not go out is sent again; else the next look checks the balance
+          if (!/Keine Bestätigung/.test(errorText(error))) await this.settleMoveSend(fromChain, item).catch(() => undefined);
+          throw error;
+        }
+        item.state = 'sent';
+        item.depositHash = result.depositHash;
+        this.saveState(bot.id, state);
+        this.hooks.history.add({ at: Date.now(), chainId: fromChain, kind: 'bridge', title: `${label} → ${where}`, detail: `${BOT_KIND_NAMES.switch} · Relay`, hash: result.depositHash, status: 'ok' });
+        state.nextAt = Date.now() + MOVE_LOOK_MS;
+        return { text: `Umzug ${move.title}: ${label} mit Relay nach ${where} geschickt.`, usd: value, hash: result.depositHash };
+      },
+    }).catch((error: unknown) => {
+      if (error instanceof BotSkip) throw error;
+      failed(error);
+    });
   }
 
   /** Opens the new position of a move with what the exit paid, then takes it into the app with the old settings. */
@@ -4946,10 +5288,19 @@ export class BotRunner {
       if (bot.quote.toLowerCase() === token) kept += toUnits(traderCapital(bot, state).free, meta.decimals);
       if (state.holding && bot.token.toLowerCase() === token) kept += BigInt(state.holding.amount);
     }
-    // what a move of the pool switcher took out of the old position is for its new one
+    // what a move of the pool switcher took out of the old position is for its new one (on another chain: what is still
+    // to be sent on the old chain, what arrived on the new one)
     for (const bot of this.list()) {
       if (bot.kind !== 'switch' || bot.id === self) continue;
       const move = this.state(bot.id).move;
+      if (move?.phase === 'bridge') {
+        for (const item of move.bridges ?? []) {
+          const waits = item.state === undefined || item.state === 'sending' || item.state === 'refund';
+          if (waits && move.fromChainId === chainId && item.from.address.toLowerCase() === token) kept += BigInt(item.from.amount);
+          if (item.state === 'arrived' && move.target.chainId === chainId && item.to.address.toLowerCase() === token) kept += BigInt(item.arrived ?? '0');
+        }
+        continue;
+      }
       if (move?.phase !== 'create' || move.target.chainId !== chainId) continue;
       for (const paid of move.paid ?? []) if (paid.address.toLowerCase() === token) kept += BigInt(paid.amount);
     }

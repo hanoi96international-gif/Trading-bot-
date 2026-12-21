@@ -1,7 +1,8 @@
-// Pool switcher: whether a position should move into a clearly better pool of the same pair on the same chain. Pure
-// decisions (no network): the bot runner (src/app/bot-runner.ts) reads the position, the pool finder's list and the
-// price of gas, and carries the move out (exit, then a new position in the other pool).
-import { type FinderPool, type PoolRef, betterPool, comparableApy } from './pools.ts';
+// Pool switcher: whether a position should move into a clearly better pool of the same pair on the same chain (or,
+// if the user allows it, of the same pair of assets on another chain). Pure decisions (no network): the bot runner
+// (src/app/bot-runner.ts) reads the position, the pool finder's list and the price of gas, and carries the move out
+// (exit, the bridge for another chain, then a new position in the other pool).
+import { type FinderPool, type PoolRef, betterPool, betterPoolElsewhere, comparableApy, sameAssetOf } from './pools.ts';
 
 /** Another pool must stay clearly better this long before the bot moves (a day of a high APR is often a spike). */
 export const SWITCH_HOLD_MS = 24 * 3_600_000;
@@ -13,6 +14,17 @@ export const SWITCH_MIN_TVL_USD = 250_000;
 export const SWITCH_GAS = 1_500_000n;
 /** Points of APR more another pool must pay by default (and a quarter more, see betterPool). */
 export const SWITCH_DEFAULT_ADVANTAGE = 5;
+/**
+ * Another chain: the pool must hold this much (its APR is steadier) and pay half again and this many points more
+ * than the best pool the position could move to on its own chain (bridging takes time and has its own risk). Measured
+ * on DefiLlama's history Aug. 2025 – Oct. 2026: where Aero on Base paid clearly more than Uniswap on Arbitrum or
+ * Ethereum for ETH/USDC, BTC/ETH and BTC/USDC, the lead mostly held for months (73–100 % of the days, runs of 60 to
+ * 216 days); against OP it changed sides more often.
+ */
+export const CROSS_MIN_TVL_USD = 1_000_000;
+export const CROSS_MIN_POINTS = 10;
+/** Relay's fees as a share of the value when no quote is at hand (21.12.2026: USDC 0,01 %, ETH 0,08 %, WBTC → cbBTC 0,29 %). */
+export const CROSS_BRIDGE_SHARE = 0.003;
 
 export interface SwitchCandidate {
   current: FinderPool;
@@ -20,6 +32,8 @@ export interface SwitchCandidate {
   /** APR (30-day mean where it counts) of both, in percent. */
   currentApr: number;
   betterApr: number;
+  /** The better pool is on another chain (the tokens go there with Relay). */
+  cross?: boolean;
 }
 
 /** The better pool for the position, if the finder knows its pool and another one pays clearly more. */
@@ -29,11 +43,47 @@ export function switchCandidate(pools: readonly FinderPool[], ref: PoolRef, minA
   return { ...found, currentApr: comparableApy(found.current), betterApr: comparableApy(found.better) };
 }
 
+/**
+ * The pool a position should move to: the better one on its own chain, or (with `crossChains`, the chains the app
+ * can reach) one of the same pair of assets on another chain that pays half again and CROSS_MIN_POINTS more than the
+ * best it could have on its own chain (the position's pool or the better one there).
+ */
+export function chooseSwitch(
+  pools: readonly FinderPool[],
+  ref: PoolRef,
+  minAdvantage = SWITCH_DEFAULT_ADVANTAGE,
+  crossChains?: readonly string[],
+): SwitchCandidate | undefined {
+  const same = switchCandidate(pools, ref, minAdvantage);
+  if (!crossChains?.length) return same;
+  const elsewhere = betterPoolElsewhere(pools, ref, CROSS_MIN_TVL_USD, Math.max(CROSS_MIN_POINTS, minAdvantage), crossChains);
+  if (!elsewhere) return same;
+  const betterApr = comparableApy(elsewhere.better);
+  if (same && (betterApr < same.betterApr * 1.5 || betterApr < same.betterApr + CROSS_MIN_POINTS)) return same;
+  return { ...elsewhere, currentApr: comparableApy(elsewhere.current), betterApr, cross: true };
+}
+
+/**
+ * Which token of the new chain each token of the old position becomes (by its asset: WETH → WETH, WBTC → cbBTC,
+ * USDC.e → USDC). Undefined when the two pairs do not match one to one.
+ */
+export function moveTokenPairs<A extends { symbol: string }, B extends { symbol: string }>(from: readonly A[], to: readonly B[]): [A, B][] | undefined {
+  if (from.length !== 2 || to.length !== 2) return undefined;
+  const asset = (token: { symbol: string }) => sameAssetOf(token.symbol);
+  const pairs: [A, B][] = [];
+  for (const token of from) {
+    const match = to.find((other) => asset(other) === asset(token));
+    if (!match || pairs.some(([, taken]) => taken === match)) return undefined;
+    pairs.push([token, match]);
+  }
+  return pairs;
+}
+
 /** What a move costs and brings, in dollars. */
 export interface SwitchEconomics {
   /** More earned in a month in the other pool (at the same value). */
   gainMonthUsd: number;
-  /** Gas of the move and the swap to the new pool's ratio (at most half the value, at its fee). */
+  /** Gas of the move, the bridge (another chain) and the swap to the new pool's ratio (at most half the value, at its fee). */
   costUsd: number;
   /** The gain pays the costs SWITCH_COST_COVER times. */
   pays: boolean;
@@ -42,12 +92,12 @@ export interface SwitchEconomics {
 /**
  * Gain and costs of moving `valueUsd` from a pool paying `currentApr` to one paying `betterApr` (percent a year).
  * `feePips`: the new pool's fee in millionths, if known (else 0,3 %): the swap to its ratio pays it on at most half
- * the value, with a little price impact on top.
+ * the value, with a little price impact on top. `bridgeUsd`: Relay's fees of a move to another chain.
  */
-export function switchEconomics(valueUsd: number, currentApr: number, betterApr: number, gasUsd: number, feePips?: number): SwitchEconomics {
+export function switchEconomics(valueUsd: number, currentApr: number, betterApr: number, gasUsd: number, feePips?: number, bridgeUsd = 0): SwitchEconomics {
   const gainMonthUsd = (valueUsd * Math.max(0, betterApr - currentApr)) / 100 / 12;
   const fee = feePips !== undefined && Number.isFinite(feePips) && feePips >= 0 ? feePips / 1e6 : 0.003;
-  const costUsd = gasUsd + (valueUsd / 2) * (fee + 0.0005);
+  const costUsd = gasUsd + Math.max(0, bridgeUsd) + (valueUsd / 2) * (fee + 0.0005);
   return { gainMonthUsd, costUsd, pays: gainMonthUsd >= SWITCH_COST_COVER * costUsd };
 }
 

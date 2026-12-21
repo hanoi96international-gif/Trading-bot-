@@ -241,7 +241,7 @@ export function relayMessage(status: number, json: unknown): string {
     return 'Relay hat die Bridge ohne API-Schlüssel abgeschaltet. Trag einen Schlüssel unter Optionen → Bridge ein (kostenlos bei relay.link).';
   }
   if (status === 429) {
-    return 'Relay bekommt gerade zu viele Anfragen (ohne API-Schlüssel drosselt Relay ab 9. Januar 2027). Bitte gleich noch einmal versuchen.';
+    return 'Relay bekommt gerade zu viele Anfragen (ohne API-Schlüssel drosselt Relay seit dem 11. Dezember 2026; ein kostenloser Schlüssel unter Optionen → Bridge hilft). Bitte gleich noch einmal versuchen.';
   }
   if (/AMOUNT_TOO_LOW|too low/i.test(code + message)) return 'Der Betrag ist zu klein für diesen Weg (die Gebühren wären höher).';
   if (/INSUFFICIENT_FUNDS|insufficient/i.test(code + message)) return 'Dafür reicht das Guthaben nicht (mit Gebühren).';

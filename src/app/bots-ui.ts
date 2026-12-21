@@ -58,7 +58,7 @@ import {
 import { HYPERCORE_ID, chainInfo, chainLabel } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { DexId } from '../dexes.ts';
-import { SWITCH_DEFAULT_ADVANTAGE, switchCandidate } from '../pool-switch.ts';
+import { SWITCH_DEFAULT_ADVANTAGE, chooseSwitch, switchCandidate } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
 import { type Child, append, h, money, num, numInput, parseNumber, relative } from './dom.ts';
@@ -493,7 +493,13 @@ export class BotsView {
         'p',
         { class: 'small muted bots-limits-text' },
         state.move
-          ? `Umzug ${state.move.title}: ${state.move.phase === 'exit' ? 'die Position wird aufgelöst' : 'die neue Position wird angelegt'} (seit ${whenText(state.move.at, now)}).`
+          ? `Umzug ${state.move.title}: ${
+              state.move.phase === 'exit'
+                ? 'die Position wird aufgelöst'
+                : state.move.phase === 'bridge'
+                  ? `die Token sind mit Relay unterwegs nach ${chainLabel(state.move.target.chainId)}`
+                  : 'die neue Position wird angelegt'
+            } (seit ${whenText(state.move.at, now)}).`
           : 'Ohne Limits: er zieht die ganze Position um, nur mit ihren eigenen Token; das Gas zahlt das Wallet.',
       );
     }
@@ -758,7 +764,7 @@ export class BotsView {
   }
 
   /** The form of a bot: new (from a template) or to change one. */
-  editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string }): void {
+  editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string; crossChain?: boolean }): void {
     const settings = this.hooks.settings;
     const chains = knownChainIds(settings);
     const base = existing ?? this.defaults(kind, chains, preset);
@@ -1300,26 +1306,35 @@ export class BotsView {
         );
         const current = () => positions.find((position) => position.slotId === positionSelect.value);
         const advantage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(switcher?.minAdvantage ?? SWITCH_DEFAULT_ADVANTAGE), 'aria-label': 'Vorsprung in Prozentpunkten', autocomplete: 'off' });
+        const cross = h('input', { type: 'checkbox', checked: switcher?.crossChain ?? false, 'aria-label': 'Auch auf anderen Chains' });
         const now = h('p', { class: 'small muted bots-switch-now' });
         const showNow = () => {
           const position = current();
           now.textContent = '';
           if (!position?.ref) return;
           const points = parseNumber(advantage.value);
-          const candidate = switchCandidate(this.hooks.finder().pools, { chainId: position.chainId, tokens: position.tokens.map((token) => token.address), ...position.ref }, Number.isFinite(points) && points > 0 ? points : SWITCH_DEFAULT_ADVANTAGE);
+          const chains = cross.checked ? knownChainIds(settings).filter((id) => id !== position.chainId) : undefined;
+          const ref = { chainId: position.chainId, tokens: position.tokens.map((token) => token.address), ...position.ref };
+          const candidate = chooseSwitch(this.hooks.finder().pools, ref, Number.isFinite(points) && points > 0 ? points : SWITCH_DEFAULT_ADVANTAGE, chains);
           now.textContent = glue(
             candidate
-              ? `Jetzt besser: ${candidate.better.dex}${candidate.better.poolMeta ? ` ${candidate.better.poolMeta}` : ''} mit Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)}. Bleibt das 24 Stunden so und lohnt es nach Kosten, zieht er um.`
-              : 'Gerade ist kein Pool desselben Paars klar besser (oder der Pool-Finder kennt den Pool der Position nicht).',
+              ? `Jetzt besser: ${candidate.better.dex}${candidate.better.poolMeta ? ` ${candidate.better.poolMeta}` : ''}${candidate.cross ? ` auf ${candidate.better.chain}` : ''} mit Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)}. Bleibt das 24 Stunden so und lohnt es nach Kosten, zieht er um.`
+              : `Gerade ist kein Pool desselben Paars klar besser${cross.checked ? ', auch auf den anderen Chains nicht' : ''} (oder der Pool-Finder kennt den Pool der Position nicht).`,
           );
         };
         positionSelect.addEventListener('change', showNow);
         advantage.addEventListener('input', showNow);
+        cross.addEventListener('change', showNow);
         append(body, [
           positions.length
             ? field('Position', positionSelect)
             : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (Reiter Pools oder Positionen).'),
           field('Vorsprung (Prozentpunkte APR, Ø 30 Tage)', advantage),
+          switchLine(
+            'Auch auf anderen Chains',
+            cross,
+            'Zahlt dasselbe Paar auf einer anderen Chain anderthalbmal und mindestens 10 Punkte mehr (ab 1 Mio. $ TVL), bringt er die Token mit Relay hin. Die Gebühren der Bridge zählen zu den Kosten; dort braucht die Wallet etwas Gas.',
+          ),
           now,
           h(
             'p',
@@ -1331,7 +1346,14 @@ export class BotsView {
         build = () => {
           const position = current();
           if (!position) throw new Error('Bitte eine Position wählen.');
-          return { ...common(position.chainId), kind: 'switch', slotId: position.slotId, pair: position.pair, minAdvantage: parseNumber(advantage.value) };
+          return {
+            ...common(position.chainId),
+            kind: 'switch',
+            slotId: position.slotId,
+            pair: position.pair,
+            minAdvantage: parseNumber(advantage.value),
+            ...(cross.checked ? { crossChain: true } : {}),
+          };
         };
         break;
       }
@@ -1772,7 +1794,7 @@ export class BotsView {
     }
   }
 
-  private defaults(kind: BotKind, chains: string[], preset?: { slotId?: string }): BotSettings {
+  private defaults(kind: BotKind, chains: string[], preset?: { slotId?: string; crossChain?: boolean }): BotSettings {
     const positionChains = this.hooks.positionChains().filter((chainId) => chains.includes(chainId));
     const chainId = positionChains[0] ?? (chains.includes('8453') ? '8453' : chains[0]!);
     const common = {
@@ -1828,7 +1850,15 @@ export class BotsView {
         const positions = this.hooks.positions();
         const watched = new Set(this.hooks.runner.list().flatMap((bot) => (bot.kind === 'switch' ? [bot.slotId] : [])));
         const position = positions.find((entry) => entry.slotId === preset?.slotId) ?? positions.find((entry) => !watched.has(entry.slotId)) ?? positions[0];
-        return { ...common, kind, chainId: position?.chainId ?? chainId, slotId: position?.slotId ?? '', pair: position?.pair ?? '', minAdvantage: SWITCH_DEFAULT_ADVANTAGE };
+        return {
+          ...common,
+          kind,
+          chainId: position?.chainId ?? chainId,
+          slotId: position?.slotId ?? '',
+          pair: position?.pair ?? '',
+          minAdvantage: SWITCH_DEFAULT_ADVANTAGE,
+          ...(preset?.crossChain ? { crossChain: true } : {}),
+        };
       }
     }
   }
