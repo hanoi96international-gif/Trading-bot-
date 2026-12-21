@@ -31,6 +31,11 @@ export interface Config {
   autoRange?: boolean;
   /** Fees and rewards go back into the position at least this often (hours); 0 switches it off. */
   compoundHours: number;
+  /**
+   * Compound when the earnings reach the best point for the gas (src/compound-timing.ts) instead of on a schedule;
+   * `compoundHours` stays the schedule while a price is missing. AUTO_COMPOUND_STUNDEN=auto.
+   */
+  compoundAuto?: boolean;
   slippagePercent: number;
   /** Seconds the position must stay out of range without a break before the bot acts. */
   waitSeconds: number;
@@ -84,7 +89,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError('RANGE_BREITE_PROZENT muss zwischen 0 und 100 liegen (z. B. 5 für 5 % unter bis 5 % über dem Preis).');
   }
 
-  const compoundHours = nonNegative(env.AUTO_COMPOUND_STUNDEN, 24, 'AUTO_COMPOUND_STUNDEN');
+  const compoundAuto = env.AUTO_COMPOUND_STUNDEN?.trim().toLowerCase() === 'auto';
+  const compoundHours = compoundAuto ? 24 : nonNegative(env.AUTO_COMPOUND_STUNDEN, 24, 'AUTO_COMPOUND_STUNDEN');
   if (compoundHours > 24 * 30) throw new ConfigError('AUTO_COMPOUND_STUNDEN darf höchstens 720 sein (0 schaltet es aus).');
 
   const slippagePercent = number(env.SLIPPAGE_PROZENT, 0.5, 'SLIPPAGE_PROZENT');
@@ -133,6 +139,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     range: rangePercent === undefined ? undefined : { below: rangePercent, above: rangePercent },
     autoRange: autoRange || undefined,
     compoundHours,
+    ...(compoundAuto ? { compoundAuto } : {}),
     slippagePercent,
     waitSeconds: waitSeconds(env),
     intervalSeconds: Math.max(5, nonNegative(env.PRUEF_INTERVALL_SEKUNDEN, 30, 'PRUEF_INTERVALL_SEKUNDEN')),
