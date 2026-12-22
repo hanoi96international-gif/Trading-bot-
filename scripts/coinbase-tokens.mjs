@@ -7,33 +7,15 @@
 import { pathToFileURL } from 'node:url';
 import { Interface } from 'ethers';
 import { COINBASE_CHAIN, COINBASE_LAST_NUMBER, coinbaseTokenAddress } from '../src/coinbase-tokens.ts';
+import { MULTICALL3 } from '../src/multicall.ts';
 import { dexscreenerTokens } from './dexscreener.mjs';
+import { ethCall } from './rpc.mjs';
 
-const RPC = 'https://mainnet.base.org';
-const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
 const AGGREGATE = new Interface(['function aggregate3((address target, bool allowFailure, bytes callData)[] calls) returns ((bool success, bytes returnData)[])']);
 const TOKEN = new Interface(['function name() view returns (string)', 'function symbol() view returns (string)', 'function decimals() view returns (uint8)', 'function totalSupply() view returns (uint256)']);
 const FIELDS = ['name', 'symbol', 'decimals', 'totalSupply'];
 /** Tokens read in one call. */
 const PER_CALL = 75;
-
-async function ethCall(data) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const response = await fetch(RPC, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: MULTICALL3, data }, 'latest'] }),
-      });
-      const body = await response.json();
-      if (typeof body.result !== 'string') throw new Error(body.error?.message ?? `HTTP ${response.status}`);
-      return body.result;
-    } catch (error) {
-      if (attempt >= 4) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
-    }
-  }
-}
 
 /**
  * The tokens by number: address (small letters), symbol, name, decimals and supply (0: made, but none issued yet).
@@ -44,7 +26,7 @@ export async function coinbaseTokens() {
   for (let from = 1; ; from += PER_CALL) {
     const part = Array.from({ length: PER_CALL }, (_, index) => ({ number: from + index, address: coinbaseTokenAddress(from + index) }));
     const calls = part.flatMap(({ address }) => FIELDS.map((name) => ({ target: address, allowFailure: true, callData: TOKEN.encodeFunctionData(name) })));
-    const [answers] = AGGREGATE.decodeFunctionResult('aggregate3', await ethCall(AGGREGATE.encodeFunctionData('aggregate3', [calls])));
+    const [answers] = AGGREGATE.decodeFunctionResult('aggregate3', await ethCall(COINBASE_CHAIN, MULTICALL3, AGGREGATE.encodeFunctionData('aggregate3', [calls])));
     let found = 0;
     part.forEach(({ number, address }, index) => {
       const read = (at) => {

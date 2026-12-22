@@ -259,7 +259,7 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 | **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar, ab 1.30.0 mit Verlauf als kleine Kurve und Änderung über 24 h, 7 T, 30 T oder alles; dazu Wallet, Positionen und gestakter Anteil, Empfangen, Senden, Tauschen, Bridge, Browser, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances (ab 1.16.0 ohne „Beste Pools“: der Pool-Finder ist einen Tipp entfernt) |
 | **Positionen** (ab 1.14.0, vorher „Aero“) | alle Positionen aller DEXe mit allen Daten und Einstellungen |
 | **DEXe** | ab 1.14.0 alle DEXe als Kacheln mit Logo, Zahl der Chains und deiner Positionen dort: Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral. Darunter der gewählte DEX: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), „Pools im Finder“, vorhandene Position hinzufügen, suchen (siehe unten) |
-| **Pools** | Umschalter **Pools | Vaults | ETF** (ETF ab 1.16.0: tokenisierte ETFs, Edelmetalle und Rohstoffe, siehe unten). Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus sechs Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal, Chain, DexScreener), ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
+| **Pools** | Umschalter **Pools | Vaults | ETF & Aktien** (ab 1.16.0: tokenisierte ETFs, Edelmetalle und Rohstoffe, ab 1.66.0 auch Aktien, siehe unten). Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus sechs Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal, Chain, DexScreener), ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
 | **Swap** (ab 1.14.0, vorher „Bridge“) | **Tauschen** wie bei KyberSwap („Du zahlst“, „Du bekommst“ mit Kurs schon beim Tippen, der beste Weg wird bei jedem Tausch automatisch gewählt, die letzten Tausche darunter) und **Bridge** zwischen Chains über Relay (siehe unten) |
 | **Bots** (ab 1.15.0) | Statuskarte „Automatik“ mit dem Not-Aus („Bots aktiv“), offene Vorschläge, eine Karte je Bot (Modus, Limits, was er zuletzt tat, „Jetzt prüfen“, „Bearbeiten“, Verlauf) und Vorlagen für neue Bots (siehe unten) |
 | **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
@@ -663,7 +663,7 @@ Position verwalten. Ab 1.48.0 stehen auch die Pools von **Meteora** (DLMM) im Fi
 **Neu in 1.20.0:** Alle Pools der Token des ETF-Katalogs, die der Bot verwalten kann (211 am 17.12.2026, auch
 Uniswap V4 ohne Hook-Rechte), mit den Zahlen von **DexScreener** (Quelle „DexScreener“ an der Karte). Damit stehen
 jetzt z. B. PAXG/XAUt und XAUt/USDT (Uniswap V4, Ethereum), SPY/USDG (Uniswap V4, Robinhood Chain) und die kleinen
-PancakeSwap-Pools mit XAUt auf BNB Chain in den Gruppen Edelmetalle, ETFs und Rohstoffe. Siehe „ETF“ unten.
+PancakeSwap-Pools mit XAUt auf BNB Chain in den Gruppen Edelmetalle, ETFs und Rohstoffe. Siehe „ETF & Aktien“ unten.
 
 **Neu in 1.16.0:** Gruppen **Edelmetalle**, **Rohstoffe** und **ETFs** neben BTC, ETH, XRP und Stables. Ein Pool
 kommt hinein, wenn einer seiner Token im Katalog des ETF-Reiters steht, erkannt an der Adresse, nie am Namen. Dazu
@@ -800,12 +800,45 @@ Balancer, Camelot …):
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
-### ETF: tokenisierte ETFs, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF“, ab 1.16.0, erweitert in 1.17.0, 1.18.0, 1.20.0, 1.23.0 und 1.26.0)
+### ETF & Aktien: tokenisierte ETFs, Aktien, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF & Aktien“, ab 1.16.0, erweitert in 1.17.0, 1.18.0, 1.20.0, 1.23.0, 1.26.0 und 1.66.0)
 
-Token, die einen ETF, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains der App.
+Token, die einen ETF, eine Aktie, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains
+der App und auf Solana.
 **Einen MSCI World mit nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind
 Fälschungen). Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne
 USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+
+**Neu in 1.66.0 (Aktien, Solana, alle Lücken der Listen):**
+
+- **Gruppe „Aktien“:** 361 tokenisierte Aktien von Robinhood, Backpack, xStocks, bStocks, Coinbase, Ondo und kleineren
+  Emittenten und 18 Token auf Firmen **vor dem Börsengang** (PreStocks, Tessera), auf Solana, der Robinhood Chain, BNB
+  Chain, Base, X Layer, Ethereum, Mantle, HyperEVM und Arbitrum. Eine Karte je Firma und Emittent, mit allen Chains.
+  Verpackte xStocks (wNVDAx auf X Layer) stehen beim xStock derselben Firma. Aufgenommen ist, was
+  an einem DEX gehandelt wird (ab 5.000 $ Liquidität, auf Solana ab 1.000 $); die Emittenten bieten Tausende weitere an,
+  die es nur bei ihnen selbst gibt. Der Swap findet jeden Token auch über seine Adresse.
+- **Solana zählt mit:** Kurs, Liquidität und Volumen auf Solana kommen live von Jupiter, „Solana“ steht in der Auswahl der
+  Chains, und Fonds, die es nur dort gibt (etwa die von Backpack), sind dabei. Die Karte zeigt Kurs und Zeichen der
+  Chain, auf der am meisten gehandelt wird.
+- **Nur echte Pools zählen.** Gegen viele Aktien-Token werden Meme-Coins gehandelt, und in manchen Pools liegt fast nichts
+  von der Aktie selbst. Ein Pool zählt deshalb nur gegen einen Token, den die App kennt, und höchstens mit dem Zehnfachen
+  dessen, was vom Aktien-Token darin liegt. Beispiel vom 22.12.2026: Der größte Pool von AMC (Robinhood Chain) war einer
+  gegen einen Meme-Coin; gezählt werden die 104 Tsd. $ gegen USDG. Auf Chains ohne Aggregator (Robinhood Chain, HyperEVM,
+  Mantle, Ink) zählen nur Pools, in denen die App selbst tauschen kann.
+- **Bestände auf Base direkt von der Chain:** Was in den Pools auf Base liegt, liest die App aus deren Verträgen, denn
+  DexScreener verzählt sich dort oft (Beispiel ADBEc am 22.12.2026: 939 $ laut DexScreener, 210 Tsd. $ im Pool). Antwortet
+  Base nicht, gelten die Zahlen von DexScreener.
+- **Neue Token von Coinbase findet die App selbst.** Coinbase gibt alle paar Tage neue Aktien- und Fonds-Token auf Base
+  aus (Symbol mit „c“ am Ende), schneller als jede Liste. Ihre Adressen folgen aus Coinbases Vertrag und einer laufenden
+  Nummer, eine Fälschung kann dort nicht liegen. Einmal am Tag sucht die App nach neuen Nummern und zeigt, was ab 1.000 $
+  gehandelt wird. Name und Symbol allein beweisen nichts: Die schreibt jeder in seinen Token.
+- **Gehebelte ETFs** (TQQQ, SOXL, SQQQ, KORU, SNXX … als Token, soweit gehandelt), jeder mit dem Hinweis, dass er bei
+  schwankenden Kursen über die Zeit Wert verliert. Bis 1.65.0 fehlten fast alle mit Absicht.
+- **Im Pool-Finder** stehen die Pools mit Aktien-Token auf Solana und X Layer jetzt unter „Aktien“ statt unter „Krypto“
+  (am 22.12.2026 auf Solana 303 Pools mit Aktien und 35 mit Fonds).
+- **Auf Hyperliquid** zeigt die Karte jetzt auch Aktien, vorbörsliche Firmen, Währungen und weitere ETFs: 224 Märkte statt
+  43 (22.12.2026). Neue Märkte erscheinen ohne Update, nach der Kategorie, die ihr Betreiber angibt.
+- **Weiter nicht dabei**, mit Absicht: Fonds nur für zugelassene Anleger (BUIDL, OUSG, USYC …), Chains, die die App nicht
+  hat (Sui, Celo, TON, Monad …), Pools von Metric und Fälschungen gleichen Namens.
 
 **Neu in 1.26.0 (Hyperliquid):** Die Karte „Auf Hyperliquid“ zeigt alle Indizes (S&P 500, Nasdaq 100, Russell 2000,
 Nikkei, KOSPI …), ETFs (auch gehebelte wie TQQQ), Branchenkörbe, Zinsen, Rohstoffe (Gold, Silber, Öl, Gas, Kupfer …)
@@ -915,14 +948,16 @@ HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
 - **ARKB heißt jetzt TBIT:** 21Shares hat den Bitcoin-ETF zum 15.12.2026 umbenannt („21Shares Bitcoin ETF“); die
   Suche findet beide Ticker.
 
-- **Quellen:** Der Katalog (482 Token und 221 Pools für den Bot, seit 1.61.0 Stand 22.12.2026) stammt aus CoinGecko (Kategorien tokenisierte ETFs, ETPs
-  und geschlossene Fonds, Gold, Silber, Rohstoffe, Uran, Index-Token; die Fonds der Emittenten Ondo, xStocks,
-  Robinhood, bStocks, Anchored, Reality, Dinari, Backpack, WisdomTree und Superstate; seit 1.20.0 auch die ganze Liste
-  der Coins) und der Fabrik von Robinhood an der Chain, mit Adressen je Chain; die Liquidität vom Stand des Katalogs
-  und alle Pools der Token von DexScreener. Kurse, Liquidität und der größte Pool jedes Tokens kommen in der App live
-  von **GeckoTerminal**, die Zahlen der Pools für den Bot von **DexScreener**. Die App fragt nacheinander mit Pausen (GeckoTerminal erlaubt ohne Schlüssel nur wenige Abfragen
-  in der Minute) und hält die Daten eine Stunde.
-- **Auswahl:** Gruppen Welt, USA, Europa, Länder, Branchen, Anleihen, Krypto-ETFs, Krypto-Körbe, Edelmetalle,
+- **Quellen:** Der Katalog der Fonds, Metalle und Körbe (521 Token und 252 Pools für den Bot, Stand 22.12.2026) stammt aus
+  CoinGecko (Kategorien tokenisierte ETFs, ETPs und geschlossene Fonds, Gold, Silber, Rohstoffe, Uran, Index-Token; die
+  Fonds der Emittenten Ondo, xStocks, Robinhood, bStocks, Anchored, Reality, Dinari, Backpack, WisdomTree und Superstate;
+  seit 1.20.0 auch die ganze Liste der Coins), der Fabrik von Robinhood und dem Vertrag von Coinbase an der Chain und
+  Jupiters geprüfter Liste (Solana), mit Adressen je Chain; die Liquidität vom Stand des Katalogs und alle Pools der Token
+  von DexScreener. Die Aktien kommen aus denselben Quellen. Live in der App: Fonds und Metalle von **GeckoTerminal**
+  (mit dem größten Pool jedes Tokens), Aktien von **DexScreener** (auf X Layer GeckoTerminal), alles auf Solana von
+  **Jupiter**, die Zahlen der Pools für den Bot von DexScreener. Die App fragt nacheinander mit Pausen (GeckoTerminal
+  erlaubt ohne Schlüssel nur wenige Abfragen in der Minute) und hält die Daten eine Stunde.
+- **Auswahl:** Gruppen Aktien, Welt, USA, Europa, Länder, Branchen, Anleihen, Krypto-ETFs, Krypto-Körbe, Edelmetalle,
   Rohstoffe; Chips „Handelbar“ (nur Token mit mindestens 10 Tsd. $ Liquidität auf einer Chain; seit 1.18.0 nicht mehr
   vorgewählt), „Mit Ertrag“,
   Krypto-Körbe, Edelmetalle, S&P 500; Chain, Fonds, Emittent, Suche (auch nach Ticker, Anbieter, Emittent,
@@ -937,8 +972,9 @@ HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
   SPYB, FXIon und CMC20 auf BNB Chain, LCAP auf Base.
 
 **Was du wissen solltest:** Ein tokenisierter ETF ist kein Anteil am ETF, sondern eine Forderung gegen den
-Emittenten (Emittentenrisiko). Am DEX kann der Kurs vom ETF abweichen, vor allem außerhalb der Börsenzeiten und bei
-wenig Liquidität. Viele Emittenten verkaufen nicht an Personen in den USA oder Großbritannien. Gold-Token wie PAXG und
+Emittenten (Emittentenrisiko). Für Aktien-Token gilt dasselbe: keine Aktie im Depot, kein Stimmrecht. Bei Firmen vor dem
+Börsengang gibt es keinen amtlichen Kurs, und die Firmen haben dem Token meist nicht zugestimmt. Am DEX kann der Kurs vom
+Vorbild abweichen, vor allem außerhalb der Börsenzeiten und bei wenig Liquidität. Viele Emittenten verkaufen nicht an Personen in den USA oder Großbritannien. Gold-Token wie PAXG und
 XAUt stehen für eine Feinunze im Tresor des Emittenten. Nur Token aus der Liste der App zählen, und zwar über ihre
 Adresse: Es gibt Fälschungen mit den Namen echter ETFs.
 
@@ -1749,7 +1785,7 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
   höchstens 0,001 SOL). Dann simuliert die App sie an der Chain: Danach dürfen die Konten der Wallet höchstens den
   Betrag (plus Gebühr und neue Token-Konten) weniger haben, beim Tausch mindestens das Minimum mehr, und kein
   Token-Konto darf einen neuen Bevollmächtigten oder Besitzer bekommen. Sonst lehnt sie ab.
-- **ETF auf Solana kaufen:** Im Reiter „Pools“ → „ETF“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
+- **ETF oder Aktie auf Solana kaufen:** Im Reiter „Pools“ → „ETF & Aktien“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
   Solana kaufen“**; er öffnet den Tausch mit dem Token als Ziel.
 
 - **Dollar verzinsen (ab 1.61.0):** Liegen mindestens 20 $ in USDC, USDT oder USDG in der Solana-Wallet, zeigt die Karte,
@@ -1782,7 +1818,7 @@ Gebühren und Rewards.
   (Chain Solana und der DEX vorgewählt) und Hinzufügen einer bestehenden Position über ihre Adresse.
 - **Anlegen:** Im **Pool-Finder** (Reiter „Pools“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca und die
   konzentrierten Pools von Raydium aus DefiLlama; **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
-  aus dem Finder zuerst, markiert). Oder Reiter „Pools“ → „ETF“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
+  aus dem Finder zuerst, markiert). Oder Reiter „Pools“ → „ETF & Aktien“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
   Pools des Tokens (ab 1.000 $ Liquidität, die größten zuerst, mit Gebühr, TVL und APR der letzten 24 Stunden). Bei
   einem Pool **„Anlegen“**: Token der Wallet und Betrag, Range um den Preis (±1 bis ±20 %, Standard ±5 %) und
   wahlweise „Automatisch rebalancen und Erträge einzahlen“. Der Bot tauscht den passenden Teil in den anderen Token
@@ -2900,7 +2936,8 @@ Ab 1.53.0:
 - `perpsStops`: setzt neue Stops vor dem Löschen der alten (`place[].old`), nicht gelöschte bleiben in
   `book.stopOids` und gehen beim nächsten Blick.
 - `swapRewards`: nach `MAX_SWAP_TRIES` gescheiterten Tauschen bleibt der Reward im Wallet.
-Hyperliquid im ETF-Reiter: `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
+Hyperliquid im Reiter „ETF & Aktien“: `src/hyperliquid-funds.ts` (Namen und Arten: erst die Tabelle nach Ticker, dann die
+Kategorie, die der Betreiber angibt: `perpConciseAnnotations`; Spot-Token nur über ihre Token-Id), `src/app/hl-funds.ts`.
 
 HyperCore (ab 1.27.0): `src/hypercore.ts` (MessagePack, Hash und Signatur der Aktionen wie Hyperliquids Python-SDK
 `hyperliquid/utils/signing.py`: Überweisungen als lesbare EIP-712-Daten „HyperliquidSignTransaction“, Orders und
@@ -3484,8 +3521,23 @@ gedrosselt, 1 h gespeichert; seine Pools gehen über `topPools()` in den Pool-Fi
 `test/rwa.test.ts` mit echten Antworten von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`) und DexScreener
 (`test/fixtures/dexscreener-pairs.json`).
 
+Aktien im selben Reiter (ab 1.66.0): `src/stock-tokens.ts` (`stockTokens`: ein Eintrag je Emittent und Firma, aus der
+Token-Liste und `src/solana-list-data.ts`; `stockTokenAt`, `solanaStock`, `stockName`), `src/app/stock-market.ts`
+(`StockMarket`: Live-Daten von DexScreener, Jupiter und für X Layer GeckoTerminal, einmal am Tag die Suche nach neuen Token
+von Coinbase), `src/screener.ts` (welcher Pool zählt: `poolSide`, `bestPools`; `tokens/v1` nennt je Token nur einen Pool,
+oft nicht den besten: zweifelhafte und solche mit weniger als der Hälfte der bekannten Liquidität fragt die App mit
+`token-pairs/v1` einzeln nach; `withReserves` liest auf Base, was die Pools wirklich halten; `appDex` und
+`DIRECT_ONLY_CHAINS`: wo die App selbst tauscht) und `src/coinbase-tokens.ts` (Adresse aus Coinbases Vertrag und der
+laufenden Nummer, `newestCoinbaseNumber` liest die höchste an der Chain). Dieselben Regeln gelten in den Skripten
+(`scripts/dexscreener.mjs`, `scripts/coinbase-tokens.mjs`, `scripts/robinhood-tokens.mjs`). Nur neue Token von Coinbase und
+Robinhood nachtragen und die Liquidität auffrischen, ohne CoinGecko (Minuten statt einer Stunde):
+`NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs --nur-neue <cache-ordner>`, danach dasselbe mit
+`scripts/rwa-katalog.mjs`; dabei `COINBASE_LAST_NUMBER` erhöhen. Die Liste für Solana schreibt
+`NODE_USE_ENV_PROXY=1 node scripts/solana-liste.mjs <cache-ordner>`. Tests: `test/stock-tokens.test.ts`,
+`test/stock-market.test.ts`, `test/screener.test.ts`, `test/coinbase-tokens.test.ts`, Block „Aktien“ im App-Test.
+
 Token-Liste des Swaps (ab 1.17.0): `src/token-list.ts` (`listedTokens`, `listedToken`, `searchListed`) und
-`src/token-list-data.ts`, erzeugt mit `NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs <cache-ordner>` aus CoinGecko
+`src/token-list-data.ts`, erzeugt mit `NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs <cache-ordner>` aus CoinGecko
 (Coins, Kategorien, Adressen, Logos), DexScreener (Liquidität, `scripts/dexscreener.mjs`, etwa 300 Abfragen in der
 Minute) und den Verträgen (Nachkommastellen über Multicall3, wo die Umgebung ein RPC hat; sonst liest die App sie).
 Token der letzten Liste, die CoinGecko nicht mehr nennt, bleiben, solange ihre Pools tief genug sind. Der Weg über einen

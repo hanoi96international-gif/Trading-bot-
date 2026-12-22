@@ -22,10 +22,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Interface } from 'ethers';
+import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../src/multicall.ts';
+import { DIRECT_ONLY_CHAINS, appDex } from '../src/screener.ts';
 import { stockTicker } from '../src/stock-tokens.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
-import { DEXSCREENER_CHAINS, appDex, dexscreenerTokens } from './dexscreener.mjs';
+import { DEXSCREENER_CHAINS, dexscreenerTokens } from './dexscreener.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
+import { RPCS, ethCall } from './rpc.mjs';
 import { FUND, isCompany, leverageOf } from './rwa-namen.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
@@ -52,9 +55,6 @@ const CHAINS = {
   mantle: { chainId: '5000', network: 'mantle' },
   hyperevm: { chainId: '999', network: 'hyperevm' },
 };
-
-/** Chains where the app swaps only in its own pools (no aggregator there): only their liquidity counts. */
-const DIRECT_ONLY_CHAINS = new Set(['4663', '57073', '5042', '999', '5000']);
 
 /** The largest coins by market value: 250 a page. */
 const MARKET_PAGES = 2;
@@ -231,39 +231,16 @@ console.log(`${coins.size} Coins, ${candidates.size} Verträge auf den Chains de
 
 // ------------------------------------------------------------------ liquidity on DEXes (DexScreener)
 
-/** Decimals from the token's contract, where the script has an RPC of the chain (else the app reads them itself). */
-const RPCS = {
-  8453: 'https://mainnet.base.org',
-  1: 'https://ethereum-rpc.publicnode.com',
-  56: 'https://bsc-rpc.publicnode.com',
-  42161: 'https://arb1.arbitrum.io/rpc',
-  10: 'https://mainnet.optimism.io',
-  137: 'https://polygon-bor-rpc.publicnode.com',
-  43114: 'https://avalanche-c-chain-rpc.publicnode.com',
-  4663: 'https://rpc.mainnet.chain.robinhood.com',
-  57073: 'https://rpc-gel.inkonchain.com',
-  196: 'https://rpc.xlayer.tech',
-  5000: 'https://rpc.mantle.xyz',
-  999: 'https://rpc.hypurrscan.io',
-};
 const ERC20 = new Interface(['function decimals() view returns (uint8)']);
-const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
-const AGGREGATE = new Interface(['function aggregate3((address target, bool allowFailure, bytes callData)[] calls) returns ((bool success, bytes returnData)[])']);
-/** Decimals of the chain's tokens, 100 in one call over Multicall3; missing where the RPC or the token does not answer. */
+/** Decimals from the contracts of the chain's tokens, 100 in one call; missing where the RPC or the token does not answer (the app reads them itself then). */
 async function decimalsOn(chainId, addresses) {
   const out = new Map();
   if (!RPCS[chainId]) return out;
   for (let i = 0; i < addresses.length; i += 100) {
     const part = addresses.slice(i, i + 100);
-    const calls = part.map((target) => ({ target, allowFailure: true, callData: ERC20.encodeFunctionData('decimals') }));
     try {
-      const response = await fetch(RPCS[chainId], {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: MULTICALL3, data: AGGREGATE.encodeFunctionData('aggregate3', [calls]) }, 'latest'] }),
-      });
-      const [results] = AGGREGATE.decodeFunctionResult('aggregate3', (await response.json()).result);
-      results.forEach(({ success, returnData }, index) => {
+      const data = aggregate3Data(part.map((to) => ({ to, data: ERC20.encodeFunctionData('decimals') })));
+      (decodeAggregate3(await ethCall(chainId, MULTICALL3, data), part.length) ?? []).forEach(({ success, returnData }, index) => {
         const value = success && returnData.length === 66 ? Number(BigInt(returnData)) : undefined;
         if (value !== undefined && value <= 36) out.set(part[index], value);
       });
@@ -301,17 +278,17 @@ for (const entry of candidates.values()) byChain.set(entry.chain.chainId, [...(b
 const market = new Map();
 for (const [address, liquidity] of ONLY_NEW ? [] : await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { liquidity });
 for (const [chainId, addresses] of byChain) {
-  const directOnly = DIRECT_ONLY_CHAINS.has(chainId);
-  const tokens = await dexscreenerTokens(
-    cached,
-    chainId,
-    addresses,
-    directOnly ? appDex : undefined,
-    Math.min(...Object.values(MIN_LIQUIDITY)) / 5,
-    Math.max(...Object.values(MIN_LIQUIDITY)),
-  );
+  const direct = DIRECT_ONLY_CHAINS.has(chainId) ? appDex : undefined;
+  // of a stock or fund every pool is looked at: the first pass names one of them, not always the best (AMZNc: 29,150 $
+  // instead of 1,794,075 $); a coin with enough in the named pool is listed anyway
+  const assets = new Set(addresses.filter((address) => isAsset(candidates.get(`${chainOf(chainId).network}:${address}`)?.kind)));
+  const coinsHere = addresses.filter((address) => !assets.has(address));
+  const tokens = [
+    ...(await dexscreenerTokens(cached, chainId, [...assets], direct)),
+    ...(await dexscreenerTokens(cached, chainId, coinsHere, direct, Math.min(...Object.values(MIN_LIQUIDITY)) / 5, Math.max(...Object.values(MIN_LIQUIDITY)))),
+  ];
   for (const [address, token] of tokens) {
-    market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: directOnly ? token.directLiquidity : token.liquidity, counted: token.counted });
+    market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: direct ? token.directLiquidity : token.liquidity, counted: token.counted });
   }
   process.stdout.write(`${chainId} `);
 }

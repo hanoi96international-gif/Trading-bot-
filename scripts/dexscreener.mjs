@@ -1,9 +1,12 @@
 // DexScreener for the scripts that write the catalogs (rwa-katalog.mjs, token-liste.mjs): liquidity, volume and
 // price of tokens on DEXes. Its API answers about 300 requests a minute (GeckoTerminal's few a minute made a run take
 // an hour). A first pass asks for 30 tokens at once and learns which have any pool; only those are asked for all of
-// their pools (the liquidity of a token is the sum over its pools, like GeckoTerminal's total reserve).
+// their pools (the liquidity of a token is the sum over its pools, like GeckoTerminal's total reserve). What the pools
+// on Base hold is read from the chain, as in the app: DexScreener often loses count there (src/screener.ts).
 import { createHash } from 'node:crypto';
-import { poolSide } from '../src/screener.ts';
+import { COINBASE_CHAIN } from '../src/coinbase-tokens.ts';
+import { poolSide, withReserves } from '../src/screener.ts';
+import { ethCall } from './rpc.mjs';
 
 /** DexScreener's names of the chains of the app. */
 export const DEXSCREENER_CHAINS = {
@@ -26,12 +29,15 @@ export const DEXSCREENER_CHAINS = {
 const PAUSE_MS = 250;
 const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12);
 
+/** The pools of an answer; on Base with what they hold on the chain. */
+const held = async (chainId, pairs) => (String(chainId) === COINBASE_CHAIN ? withReserves(pairs, (to, data) => ethCall(chainId, to, data)) : pairs);
+
 /**
  * Liquidity of tokens on one chain: per address (small letters) the sum over its pools, the volume of a day, the price
  * of a pool where it is the base token, its symbol and name as the contract writes them, and its pools (`pairs`:
- * address, DexScreener's DEX id and labels, liquidity). `known` is the sum over the pools against tokens the app knows
- * (src/screener.ts; hundreds of meme coins are launched against stocks, and some pools are bait), `counted` the liquidity
- * the app shows for a stock: the best of these pools, as far as it holds the token. `direct` keeps only pools of DEXes the app swaps in itself (chains without an aggregator): it gets
+ * address, DexScreener's DEX id and labels, liquidity). `known` is the sum over the pools that count (src/screener.ts),
+ * each as far as it holds the token (hundreds of meme coins are launched against stocks, some pools are bait, and one
+ * held 201,304 $ against 6 $ of the fund), `counted` the liquidity the app shows for a stock: the best of these pools. `direct` keeps only pools of DEXes the app swaps in itself (chains without an aggregator): it gets
  * DexScreener's DEX id and labels ("v3").
  * Tokens whose pool of the first pass has less than `minFirstUsd` are not asked for further; without `direct`, those
  * with `enoughUsd` in that pool neither (its numbers stand for the token). `cached(name, url, waitMs)` is the script's
@@ -46,7 +52,7 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
   const traded = new Map();
   for (let start = 0; start < unique.length; start += 30) {
     const part = unique.slice(start, start + 30);
-    const pairs = await cached(`ds-tokens-${chain}-${hashOf(part.join(','))}.json`, `https://api.dexscreener.com/tokens/v1/${chain}/${part.join(',')}`, PAUSE_MS);
+    const pairs = await held(chainId, await cached(`ds-tokens-${chain}-${hashOf(part.join(','))}.json`, `https://api.dexscreener.com/tokens/v1/${chain}/${part.join(',')}`, PAUSE_MS));
     for (const pair of Array.isArray(pairs) ? pairs : []) {
       for (const side of [pair.baseToken, pair.quoteToken]) {
         const address = side?.address?.toLowerCase();
@@ -54,7 +60,7 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
         const liquidity = Number(pair.liquidity?.usd) || 0;
         if (liquidity < (traded.get(address)?.liquidity ?? -1)) continue;
         const pool = poolSide(pair, String(chainId), address);
-        const sure = pool.known && !pool.lopsided;
+        const sure = pool.counts && !pool.lopsided;
         traded.set(address, { liquidity, sure, symbol: side.symbol, name: side.name, volume: Number(pair.volume?.h24) || 0, base: side === pair.baseToken, price: Number(pair.priceUsd) || undefined });
       }
     }
@@ -79,7 +85,7 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
       });
       continue;
     }
-    const pairs = await cached(`ds-pairs-${chain}-${address}.json`, `https://api.dexscreener.com/token-pairs/v1/${chain}/${address}`, PAUSE_MS);
+    const pairs = await held(chainId, await cached(`ds-pairs-${chain}-${address}.json`, `https://api.dexscreener.com/token-pairs/v1/${chain}/${address}`, PAUSE_MS));
     const token = { symbol: undefined, name: undefined, liquidity: 0, known: 0, counted: 0, directLiquidity: 0, volume: 0, price: undefined, top: undefined, pairs: [] };
     for (const pair of Array.isArray(pairs) ? pairs : []) {
       const base = pair.baseToken?.address?.toLowerCase() === address;
@@ -93,8 +99,10 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
       const inApp = direct?.(pair.dexId ?? '', pair.labels ?? []) ?? false;
       if (inApp) token.directLiquidity += liquidity;
       const pool = poolSide(pair, String(chainId), address);
-      if (pool.known) token.known += liquidity;
-      if (pool.known && (inApp || !direct)) token.counted = Math.max(token.counted, pool.liquidityUsd);
+      if (pool.counts) {
+        token.known += pool.liquidityUsd;
+        token.counted = Math.max(token.counted, pool.liquidityUsd);
+      }
       if (base && token.price === undefined && Number(pair.priceUsd) > 0) token.price = Number(pair.priceUsd);
       if (typeof pair.pairAddress === 'string') token.pairs.push({ address: pair.pairAddress, dexId: pair.dexId ?? '', labels: pair.labels ?? [], liquidityUsd: liquidity });
       if (!token.top || liquidity > token.top.liquidity) {
@@ -104,15 +112,4 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
     out.set(address, token);
   }
   return out;
-}
-
-/**
- * The DEXes the app swaps in itself, as DexScreener names them: Uniswap V3 and V4, Aero (Slipstream), HyperEVM's
- * (Project X, HyperSwap V3, Ramses, Nest, Hybra, KittenSwap) and Mantle's Fluxion (DexScreener names it by its factory).
- */
-export function appDex(dexId, labels) {
-  if (dexId === 'uniswap') return labels.includes('v3') || labels.includes('v4');
-  if (dexId === 'hyperswap') return labels.includes('v3');
-  if (/^(prjx|ramses|nest|hybra-finance|kittenswap|fluxion|0xf883162ed9c7e8ef604214c964c678e40c9b737c)$/i.test(dexId)) return true;
-  return /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream)$/.test(dexId);
 }

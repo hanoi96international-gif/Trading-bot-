@@ -1,8 +1,11 @@
 // What a pool in DexScreener's answers says about one of its two tokens. Anyone can make a pool: on 22.12.2026 seven of
 // 244 tokenized stocks had their "largest" pool against a token made just for it ("wUSDC", "DDD"), with 10,000 $ of
 // that token and next to nothing of the stock; one named a price of 18,895 $ for a share. So a pool counts only against
-// a token the app knows, and no more than ten times what it holds of the token itself.
+// a token the app knows, and no more than ten times what it holds of the token itself. Used by the app
+// (app/stock-market.ts) and by the scripts that write its lists (scripts/dexscreener.mjs).
 import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
+import { lazyInterface } from './lazy-interface.ts';
+import { MULTICALL3, aggregate3Data, decodeAggregate3 } from './multicall.ts';
 import { knownTokens } from './prices.ts';
 import { rwaTokenAt } from './rwa.ts';
 import { stockTokenAt } from './stock-tokens.ts';
@@ -10,6 +13,30 @@ import { listedToken } from './token-list.ts';
 
 /** A pool counts at most this many times the value of what it holds of the token. */
 const OWN_SIDE_TIMES = 10;
+
+/** Chains without an aggregator of the app: there it swaps only in pools of its own DEXes, and only these count. */
+export const DIRECT_ONLY_CHAINS: ReadonlySet<string> = new Set(['4663', '57073', '5042', '999', '5000']);
+
+/**
+ * The DEXes the app swaps in itself, as DexScreener names them: Uniswap V3 and V4, Aero (Slipstream), HyperEVM's
+ * (Project X, HyperSwap V3, Ramses, Nest, Hybra, KittenSwap) and Mantle's Fluxion (DexScreener names it by its factory).
+ */
+export function appDex(dexId: string, labels: readonly string[]): boolean {
+  if (dexId === 'uniswap') return labels.includes('v3') || labels.includes('v4');
+  if (dexId === 'hyperswap') return labels.includes('v3');
+  if (/^(prjx|ramses|nest|hybra-finance|kittenswap|fluxion|0xf883162ed9c7e8ef604214c964c678e40c9b737c)$/i.test(dexId)) return true;
+  return /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream)$/.test(dexId);
+}
+
+/**
+ * True if DexScreener does not know the price of the pool: a market maker sets the price of Metric's pools, and where
+ * DexScreener's is just the ratio of the two amounts in it, it is made up (22.12.2026: 7,875 $ for a share worth 136 $,
+ * so in 7 of 43 pools; all others fit the other pools of the share).
+ */
+function priceUnknown(pool: Record<string, any>): boolean {
+  const [first, second, inSecond] = [finite(pool.liquidity?.base), finite(pool.liquidity?.quote), finite(pool.priceNative)];
+  return pool.dexId === 'metric' && (!first || !second || !inSecond || Math.abs(second / first / inSecond - 1) < 0.01);
+}
 
 /** One token of a pool. */
 export interface PoolSide {
@@ -19,8 +46,11 @@ export interface PoolSide {
   liquidityUsd: number;
   volumeUsd?: number;
   priceUsd?: number;
-  /** The other token of the pool is one the app knows: only then liquidity and price mean something. */
-  known: boolean;
+  /**
+   * Liquidity and price mean something: the other token is one the app knows, DexScreener knows the price, and the app
+   * gets there (on a chain without an aggregator only in pools of its own DEXes).
+   */
+  counts: boolean;
   /** Nearly all of the money is in the other token: `liquidityUsd` is less than the pool has. */
   lopsided: boolean;
 }
@@ -29,6 +59,65 @@ const finite = (value: unknown): number | undefined => {
   const number = typeof value === 'string' && value.trim() ? Number(value) : typeof value === 'number' ? value : NaN;
   return Number.isFinite(number) ? number : undefined;
 };
+
+/**
+ * DEXes whose pools hold their two tokens themselves, as DexScreener names them. Elsewhere one contract holds the tokens
+ * of all pools (Uniswap V4, whose pools have an id instead of an address, Balancer, Fluid).
+ */
+const HOLDS_ITS_TOKENS = /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream|uniswap|pancakeswap|sushiswap)$/;
+const ADDRESS = /^0x[0-9a-f]{40}$/;
+const erc20 = lazyInterface(['function balanceOf(address owner) view returns (uint256)', 'function decimals() view returns (uint8)']);
+
+/** What a pool holds, in dollars and of each token. */
+interface Held {
+  usd: number;
+  base: number;
+  quote: number;
+}
+
+/**
+ * DexScreener's answer with the amounts the pools hold on the chain. DexScreener adds up deposits and withdrawals and
+ * sometimes loses count: on 22.12.2026 it named 939 $ for ADBEc's pool on Aero, which held 210,279 $ (its owner takes
+ * everything out and puts it back in every hour), and next to nothing for six more of Coinbase's tokens; it was right
+ * about all but one of 190 pools on other chains. `call` makes one eth_call on the chain of the pools; throws if the
+ * chain does not answer.
+ */
+export async function withReserves(raw: unknown, call: (to: string, data: string) => Promise<string>): Promise<unknown> {
+  if (!Array.isArray(raw)) return raw;
+  const pools = (raw as Record<string, any>[]).flatMap((pair) => {
+    const [pool, base, quote] = [pair?.pairAddress, pair?.baseToken?.address, pair?.quoteToken?.address].map((address) => String(address).toLowerCase()) as [string, string, string];
+    const price = finite(pair?.priceUsd);
+    const inSecond = finite(pair?.priceNative);
+    if (!HOLDS_ITS_TOKENS.test(pair?.dexId) || ![pool, base, quote].every((address) => ADDRESS.test(address)) || !price || !inSecond) return [];
+    const worth = (first: number, second: number): number => (first + second / inSecond) * price;
+    // a price that does not explain DexScreener's own sum is none (an empty pool at the end of its scale: 10^26 $)
+    const [usd, first, second] = [finite(pair.liquidity?.usd), finite(pair.liquidity?.base), finite(pair.liquidity?.quote)];
+    if (usd === undefined || first === undefined || second === undefined || Math.abs(worth(first, second) - usd) > 0.2 * usd + 1) return [];
+    return [{ pair, pool, base, quote, worth }];
+  });
+  if (!pools.length) return raw;
+  const tokens = [...new Set(pools.flatMap(({ base, quote }) => [base, quote]))];
+  const calls = [
+    ...tokens.map((to) => ({ to, data: erc20.encodeFunctionData('decimals') })),
+    ...pools.flatMap(({ pool, base, quote }) => [base, quote].map((to) => ({ to, data: erc20.encodeFunctionData('balanceOf', [pool]) }))),
+  ];
+  const answers = decodeAggregate3(await call(MULTICALL3, aggregate3Data(calls)), calls.length);
+  if (!answers) throw new Error('unerwartete Antwort der Chain');
+  const read = (index: number): number | undefined => {
+    const { success, returnData } = answers[index]!;
+    return success && /^0x[0-9a-f]{64}$/i.test(returnData) ? Number(BigInt(returnData)) : undefined;
+  };
+  const amount = (token: string, index: number): number | undefined => {
+    const [decimals, balance] = [read(tokens.indexOf(token)), read(tokens.length + index)];
+    return decimals !== undefined && decimals <= 36 && balance !== undefined ? balance / 10 ** decimals : undefined;
+  };
+  const held = new Map<unknown, Held>();
+  pools.forEach(({ pair, base, quote, worth }, index) => {
+    const [first, second] = [amount(base, 2 * index), amount(quote, 2 * index + 1)];
+    if (first !== undefined && second !== undefined) held.set(pair, { usd: worth(first, second), base: first, quote: second });
+  });
+  return raw.map((pair) => (held.has(pair) ? { ...pair, liquidity: held.get(pair) } : pair));
+}
 
 const common = new Map<string, ReadonlySet<string>>();
 
@@ -69,14 +158,18 @@ export function poolSide(pair: unknown, chainId: string, address: string): PoolS
     ...(volume ? { volumeUsd: volume } : {}),
     ...(price !== undefined && price > 0 ? { priceUsd: price } : {}),
     lopsided: most < total,
-    known: typeof other?.address === 'string' && knownToken(chainId, other.address.toLowerCase()),
+    counts:
+      typeof other?.address === 'string' &&
+      knownToken(chainId, other.address.toLowerCase()) &&
+      (!DIRECT_ONLY_CHAINS.has(chainId) || appDex(String(pool.dexId), Array.isArray(pool.labels) ? pool.labels : [])) &&
+      !priceUnknown(pool),
   };
 }
 
 /**
- * The best pool of each asked token in an answer of DexScreener ("tokens/v1": one pool per token; "token-pairs/v1": all
- * of one token). `unsure` are those that may have a better pool than the answer tells: theirs is against a token nobody
- * knows, or lopsided. A token in neither has no pool.
+ * The best pool of each asked token in an answer of DexScreener ("tokens/v1": one pool per token, not always the best;
+ * "token-pairs/v1": all of one token). `unsure` are those that may have a better pool than the answer tells: theirs
+ * does not count, or is lopsided. A token in neither has no pool.
  */
 export function bestPools(raw: unknown, chainId: string, asked: readonly string[]): { best: Map<string, PoolSide>; unsure: ReadonlySet<string> } {
   if (!Array.isArray(raw)) throw new Error('unerwartete Antwort');
@@ -86,8 +179,8 @@ export function bestPools(raw: unknown, chainId: string, asked: readonly string[
     for (const address of new Set([pair?.baseToken?.address, pair?.quoteToken?.address].map((each) => String(each).toLowerCase()))) {
       const side = asked.includes(address) ? poolSide(pair, chainId, address) : undefined;
       if (!side) continue;
-      if (!side.known || side.lopsided) unsure.add(address);
-      if (side.known && side.liquidityUsd >= (best.get(address)?.liquidityUsd ?? 0)) best.set(address, side);
+      if (!side.counts || side.lopsided) unsure.add(address);
+      if (side.counts && side.liquidityUsd >= (best.get(address)?.liquidityUsd ?? 0)) best.set(address, side);
     }
   }
   return { best, unsure };

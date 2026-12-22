@@ -80,6 +80,11 @@ export function stockTokens(): readonly RwaToken[] {
     if (token.solana && token.solana.liquidityUsd >= liquidityUsd) continue;
     token.solana = { address: mint, liquidityUsd };
     if (icon) token.solanaIcon = icon;
+    // the EVM chains trade the wrapped form of an xStock: the card goes by the plain name
+    if (token.symbol === `w${symbol}`) {
+      token.wrapped = token.symbol;
+      token.symbol = symbol;
+    }
   }
   for (const token of byStock.values()) token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
   tokens = [...byStock.values()];

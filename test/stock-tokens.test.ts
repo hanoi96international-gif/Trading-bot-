@@ -57,6 +57,9 @@ test('the tokenized stocks: one entry per issuer and company, with all of its ch
   assert.ok(nvidia.find((token) => token.issuer === 'ondo')!.chains.length >= 2);
   const xstock = nvidia.find((token) => token.issuer === 'xstocks')!;
   assert.ok(xstock.solana && xstock.chains.some((chain) => chain.chainId === '196'), 'Solana und X Layer');
+  // the EVM chains trade its wrapped form; the card goes by the plain name, as on Solana
+  assert.deepEqual([xstock.symbol, xstock.wrapped], ['NVDAx', 'wNVDAx']);
+  assert.deepEqual([tokens.find((token) => token.id === 'aktie-xstocks-tcent')!.symbol, tokens.find((token) => token.id === 'aktie-xstocks-coin')!.wrapped], ['wTCENTx', undefined]);
   assert.equal(stockTokenAt('4663', NVDA_ROBINHOOD)?.issuer, 'robinhood');
   assert.equal(stockTokenAt('8453', NVDAC)?.issuer, 'coinbase');
   assert.equal(stockTokenAt('1', NVDA_ROBINHOOD), undefined);
@@ -66,6 +69,7 @@ test('the tokenized stocks: one entry per issuer and company, with all of its ch
   // found with the rules of the tab: ticker, company, issuer, chain
   const found = (query: string) => rankRwa({ group: 'stocks', query }, new Map(), undefined, tokens).map((entry) => entry.token.id);
   assert.deepEqual(found('nvidia coinbase'), ['aktie-coinbase-nvda']);
+  assert.deepEqual(found('wnvdax'), ['aktie-xstocks-nvda']);
   assert.ok(found('spacex').length >= 3);
 });
 

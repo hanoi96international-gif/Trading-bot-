@@ -53,6 +53,10 @@ import { SignClient } from '@walletconnect/sign-client';
 import { ed25519 } from '@noble/curves/ed25519';
 import WebSocket from 'ws';
 import { type EnterDecision, LIVE_LEVEL, OWN_TRADES_FOR_LIVE, parseLearner, serializeLearner } from '../src/trading/learner.ts';
+import { unlistedCoinbase } from '../src/app/stock-market.ts';
+import { stockTokenAt } from '../src/stock-tokens.ts';
+import { DEXSCREENER_CHAINS } from '../scripts/dexscreener.mjs';
+import { COINBASE_LAST_NUMBER } from '../src/coinbase-tokens.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WEB = join(ROOT, 'dist', 'web');
@@ -944,6 +948,30 @@ let rwaLive = false;
 let pagesLive = false;
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
+/** NVIDIA's token of Coinbase on Base, and one of Coinbase's that no list of the app holds (the app finds it itself). */
+const NVDAC_BASE = '0xb20000000000000000000078ee7ce2fe4908108c';
+const FOUND_BASE = unlistedCoinbase(COINBASE_LAST_NUMBER)[0]!;
+/** A pool of a token on Base against USDC, as DexScreener writes it. */
+const screenerPair = (address: string, symbol: string, name: string, price: number, usd: number) => ({
+  chainId: 'base',
+  dexId: 'aero',
+  baseToken: { address, symbol, name },
+  quoteToken: { address: `0x${RELAY_USDC}`, symbol: 'USDC', name: 'USD Coin' },
+  priceNative: String(price),
+  priceUsd: String(price),
+  volume: { h24: 441.3 },
+  liquidity: { usd, base: usd / 2 / price, quote: usd / 2 },
+});
+/** The pools DexScreener names for the other stocks of the app's list: with the liquidity the list has, at 100 $ a share. */
+const listedPairs = (url: string): ReturnType<typeof screenerPair>[] => {
+  const [, chain, asked] = /\/tokens\/v1\/([a-z]+)\/([0-9a-fx,]+)$/.exec(url) ?? [];
+  const chainId = Object.entries(DEXSCREENER_CHAINS).find(([, name]) => name === chain)?.[0];
+  return (asked ?? '').split(',').flatMap((address) => {
+    const token = stockTokenAt(chainId, address);
+    const usd = token?.chains.find((place) => place.chainId === chainId)?.liquidityUsd;
+    return token && usd ? [{ ...screenerPair(address, token.symbol, token.name, 100, usd), dexId: 'uniswap', labels: ['v3'], quoteToken: { address: `0x${'0'.repeat(40)}`, symbol: 'ETH', name: 'Ether' } }] : [];
+  });
+};
 await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string) => {
   if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
   apiCalls.push({ method, url, body });
@@ -1012,8 +1040,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     if (info.type === 'l2Book' && info.coin === '@107') return { status: 200, body: fixture('hypercore-book.json') };
     if (info.type === 'spotMetaAndAssetCtxs') return { status: 200, body: fixture('hl-spot.json') };
     if (info.type === 'perpDexs') return { status: 200, body: fixture('hl-perp-dexs.json') };
+    if (info.type === 'perpConciseAnnotations') return { status: 200, body: fixture('hl-annotations.json') };
     if (info.type === 'metaAndAssetCtxs') {
-      const metas: Record<string, string> = { '': 'hl-meta-main.json', xyz: 'hl-meta-xyz.json', para: 'hl-meta-para.json', vntl: 'hl-meta-vntl.json' };
+      const metas: Record<string, string> = { '': 'hl-meta-main.json', xyz: 'hl-meta-xyz.json', para: 'hl-meta-para.json', vntl: 'hl-meta-vntl.json', io: 'hl-meta-io.json' };
       const name = metas[info.dex ?? ''];
       if (!info.dex) {
         // Hyperliquid's own perps with ETH and BTC (the portfolio trader reads their funding; the ETF tab skips them)
@@ -1046,8 +1075,10 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       const list = [
         { id: WSOL_MINT, symbol: 'SOL', name: 'Wrapped SOL', decimals: 9, tokenProgram: TOKEN_PROGRAM, usdPrice: SOL_PRICE, isVerified: true },
         { id: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 1, isVerified: true },
-        { id: PAXG_SOL, symbol: 'PAXG', name: 'Paxos Gold', decimals: 8, tokenProgram: TOKEN_PROGRAM, usdPrice: 3600, isVerified: true },
-        { id: GLDX_SOL, symbol: 'GLDx', name: 'Gold xStock', decimals: 8, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 336, isVerified: true },
+        { id: PAXG_SOL, symbol: 'PAXG', name: 'Paxos Gold', decimals: 8, tokenProgram: TOKEN_PROGRAM, usdPrice: 3600, liquidity: 120_000, isVerified: true },
+        { id: GLDX_SOL, symbol: 'GLDx', name: 'Gold xStock', decimals: 8, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 336, liquidity: 450_000, isVerified: true },
+        // NVDAx and SPYx (a real answer) for the tab "ETFs & Aktien"
+        ...(rwaLive ? (JSON.parse(fixture('jupiter-tokens.json')) as { id: string; symbol: string }[]) : []),
       ].filter((token) => terms.some((term) => term === token.id.toLowerCase() || term === token.symbol.toLowerCase()));
       return { status: 200, body: JSON.stringify(list) };
     }
@@ -1178,6 +1209,23 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       ? { status: 200, body: fixture('dexscreener-pairs.json') }
       : { status: 200, body: '{"schemaVersion":"1.0.0","pairs":null}' };
   }
+  if (rwaLive && url.startsWith('https://api.dexscreener.com/token')) {
+    // DexScreener's pools of the tokenized stocks ("tokens/v1": one pool for each asked token, "token-pairs/v1": all of
+    // one): NVDA, AMC and RGTI on Robinhood Chain (real answers), on Base NVDAc and the token the app finds itself
+    const stocks = JSON.parse(fixture('dexscreener-stocks.json')) as { tokens: any[]; amc: any[] };
+    const all = url.endsWith('/token-pairs/v1/robinhood/0x05a3d1cd21d0c88145e82600e62e7e496e0f222b')
+      ? stocks.amc
+      : url.includes('/robinhood/')
+        ? stocks.tokens
+        : url.includes('/base/')
+          ? [screenerPair(NVDAC_BASE, 'NVDAc', 'NVIDIA Corporation', 135.3, 4_300_000), screenerPair(FOUND_BASE, 'ZZTc', 'Zett Test, Inc.', 206.15, 211_116)]
+          : [];
+    const sides = (pair: any): string[] => [pair.baseToken.address.toLowerCase(), pair.quoteToken.address.toLowerCase()];
+    const real = all.filter((pair) => sides(pair).some((address) => url.includes(address)));
+    return { status: 200, body: JSON.stringify([...real, ...listedPairs(url).filter((pair) => !real.some((other) => sides(other).includes(pair.baseToken.address)))]) };
+  }
+  // not there at first: the app looks for Coinbase's new tokens again at the next reading, not a day later
+  if (url.startsWith('https://api.dexscreener.com/token')) return { status: 503, body: '' };
   if (url.startsWith('https://api.merkl.xyz/v4/users/')) {
     // Merkl's rewards of the wallet, in the format of Merkl's API (claimed stays 0: the API lags behind a claim)
     const reward = merklReward;
@@ -3432,15 +3480,15 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
 }
 
-// ================================================================== ETF finder
-console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
+// ================================================================== ETFs and stocks
+console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohstoffe ===');
 {
   await gotoTab('Pools');
   // the pool finder has groups for precious metals, commodities and ETFs
   const poolGroups = page.locator('.pool-finder .segmented.groups');
   for (const name of ['Edelmetalle', 'Rohstoffe', 'ETFs']) assert.equal(await poolGroups.getByRole('button', { name, exact: true }).count(), 1, `Gruppe ${name}`);
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
-  await page.getByRole('heading', { name: 'ETF-Finder' }).waitFor();
+  await page.getByRole('heading', { name: 'ETFs & Aktien' }).waitFor();
   const etfs = page.locator('ol.etf-list > li.etf');
   // Tether's gold and PAXG take turns at the top (by liquidity): the card is found by its name
   const paxGold = etfs.filter({ hasText: 'PAX Gold' }).first();
@@ -3458,8 +3506,9 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   const paxg = await paxGold.innerText();
   for (const part of ['PAXG', 'PAX Gold', 'Gold', 'Paxos', 'Ethereum', 'PAXG / XAUt']) assert.ok(paxg.includes(part), `PAXG-Karte: ${part}\n${paxg}`);
   // the pools that earn: GeckoTerminal's pool PAXG/XAUt (Uniswap V3 on Ethereum), with its APR and "Im Bot anlegen"
+  // (the pool finder gets GeckoTerminal's pools after the last of its calls, 2.5 s apart)
   const paxgPools = paxGold.locator('.etf-pool');
-  await until('Pool mit Ertrag bei PAXG', async () => (await paxgPools.count()) >= 1, 30);
+  await until('Pool mit Ertrag bei PAXG', async () => (await paxgPools.count()) >= 1, 60);
   const paxgPool = await paxgPools.first().innerText();
   assert.ok(paxgPool.includes('PAXG/XAUt') && /\d+,\d+\s%/.test(paxgPool) && paxgPool.includes('Im Bot anlegen'), paxgPool);
   // "Mit Ertrag": only tokens with such a pool (PAXG and XAUt share it)
@@ -3547,7 +3596,62 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   await until('wieder alle', async () => (await paxGold.count()) === 1);
-  ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
+  ok('ETFs & Aktien: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
+
+  // the tokenized stocks: DexScreener's numbers on the EVM chains, Jupiter's on Solana, and a token of Coinbase that is in
+  // no list and that the app found on Base
+  {
+    const search = page.getByLabel('ETFs suchen');
+    const stock = (name: string) => etfs.filter({ has: page.locator('.pool-pair strong', { hasText: new RegExp(`^${name}$`) }) });
+    await etfGroups.getByRole('button', { name: 'Aktien', exact: true }).click();
+    await until('nur Aktien', async () => {
+      const kinds = await etfs.locator('.fee-pill').allInnerTexts();
+      return kinds.length >= 20 && kinds.every((kind) => kind === 'Aktie' || kind === 'Vorbörslich');
+    });
+    await until('neuer Token von Coinbase gefunden', async () => /davon 1 neu auf Base gefunden/.test(await page.locator('.etf-finder .finder-state').innerText()), 60);
+    await shot('13k-aktien');
+    await search.fill('nvidia');
+    const nvda = stock('NVDA').filter({ hasText: 'Robinhood' });
+    await until('Kurs von NVDA', async () => (await nvda.count()) === 1 && (await nvda.innerText()).includes('135,30 $'), 30);
+    const nvdaText = await nvda.innerText();
+    for (const part of ['Aktie', 'NVIDIA', 'Robinhood Chain', '1,4 Mio. $', '5,7 Mio. $']) assert.ok(nvdaText.includes(part), `NVDA: ${part}\n${nvdaText}`);
+    assert.equal(await nvda.getByRole('button', { name: 'NVDA kaufen' }).count(), 1);
+    // xStocks' NVIDIA: on Solana (price of Jupiter) and on X Layer in one card
+    const nvdax = stock('NVDAx').filter({ hasText: 'xStocks' });
+    await until('NVDAx auf Solana', async () => /Solana: 2,2 Mio\. \$/.test(await nvdax.innerText()), 30);
+    assert.match(await nvdax.innerText(), /X Layer als wNVDAx/);
+    await shot('13l-aktien-nvidia');
+    // the found one: its card says who issues it, its logo is not the one of a coin
+    await search.fill('zett test');
+    await until('Karte des gefundenen Tokens', async () => (await etfs.count()) === 1 && (await etfs.first().innerText()).includes('ZZTc'));
+    const found = await etfs.first().innerText();
+    for (const part of ['Zett Test, Inc.', '206,15 $', '211 Tsd. $', 'Coinbase', 'Base']) assert.ok(found.includes(part), `gefundener Token: ${part}\n${found}`);
+    // AMC: the V3 pool against USDG counts, not the larger one against a meme coin; RGTI has only a pool in name
+    await search.fill('amc entertainment robinhood');
+    await until('AMC', async () => (await stock('AMC').count()) === 1 && (await stock('AMC').innerText()).includes('104 Tsd. $'), 30);
+    await search.fill('rigetti robinhood');
+    await until('RGTI', async () => (await stock('RGTI').count()) === 1 && /Noch kein DEX-Pool auf den Chains der App/.test(await stock('RGTI').innerText()), 30);
+    assert.equal(await stock('RGTI').getByRole('button', { name: 'RGTI kaufen' }).count(), 0, 'ohne echten Pool kein „Kaufen“');
+    // Hyperliquid's perps on shares and on companies before their listing, with the names the exchanges give them
+    await search.fill('');
+    await search.press('Enter');
+    const rows = page.locator('section.hl-card ol.hl-list > li.hl-market');
+    await until('Aktien auf Hyperliquid', async () => (await rows.count()) === 9, 30);
+    const names = await rows.locator('.pool-pair strong').allInnerTexts();
+    assert.deepEqual(names, ['TSLA', 'ANT', 'OPENAI', 'AMD', 'SKHYNIX', 'NVDAX', 'UNITY', 'AVGO', 'TENCENT'], 'am meisten gehandelt zuerst');
+    const openai = await rows.nth(2).innerText();
+    assert.ok(/Vorbörslich/.test(openai) && /Mrd\. \$/.test(openai) && /Noch an keiner Börse/.test(openai), openai);
+    await shot('13m-aktien-hyperliquid');
+    await rows.filter({ hasText: 'NVDAX' }).getByRole('button', { name: 'NVDAx auf HyperEVM im ETF-Katalog', exact: true }).click();
+    await until('NVDAx im Katalog', async () => (await etfs.count()) === 1 && (await etfs.first().innerText()).includes('xStocks'));
+    await search.fill('');
+    await search.press('Enter');
+    await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();
+    await until('wieder alle', async () => (await paxGold.count()) === 1);
+    const alone = apiCalls.slice(callsBefore).filter((call) => call.url.startsWith('https://api.dexscreener.com/token-pairs/v1/'));
+    assert.ok(alone.length >= 2 && alone.length <= 4, `einzeln gefragt nur AMC und RGTI: ${alone.map((call) => call.url).join(', ')}`);
+  }
+  ok('Aktien: Kurs und Liquidität von DexScreener und Jupiter, nur echte Pools zählen (AMC, RGTI), neuer Token von Coinbase selbst gefunden, Aktien und vorbörsliche Firmen auf Hyperliquid');
 
   // ETF: the markets of Hyperliquid (perps of the HIP-3 DEXes and of Hyperliquid's own, fund and gold tokens on
   // HyperCore) under the catalog, with the same group and search; only shown, the button "Hyperliquid" opens the market in the browser
@@ -3556,21 +3660,21 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
     const markets = hl.locator('ol.hl-list > li.hl-market');
     await until('Märkte von Hyperliquid', async () => (await markets.count()) === 10, 60);
     assert.ok(apiCalls.some((call) => call.url === 'https://api.hyperliquid.xyz/info' && /"type":"metaAndAssetCtxs","dex":"xyz"/.test(call.body)), 'Märkte von XYZ gefragt');
-    assert.match(await hl.locator('.hl-count').innerText(), /^20 Märkte auf Hyperliquid · 14 Perps, 6 Token auf HyperCore · 4 eingestellte ausgeblendet$/);
+    assert.match(await hl.locator('.hl-count').innerText(), /^31 Märkte auf Hyperliquid · 24 Perps, 7 Token auf HyperCore · 6 eingestellte ausgeblendet$/);
     const nasdaq = await markets.first().innerText();
     assert.ok(/XYZ100[\s\S]*Perp[\s\S]*Nasdaq 100 · XYZ/.test(nasdaq), nasdaq);
     assert.equal(await markets.first().locator('.pool-stat').count(), 6, 'Volumen, Open Interest, Funding, Hebel, Art, Sicherheit');
     assert.match(await hl.locator('.hl-state').innerText(), /^Kurse, Volumen und Funding von Hyperliquid, Stand /);
     await hl.getByRole('button', { name: /^Mehr von Hyperliquid/ }).click();
-    await until('alle 20', async () => (await markets.count()) === 20);
+    await until('alle 31', async () => (await markets.count()) === 31);
     // the search field above was left with Enter just before: its timer must not fold the list again
     await page.waitForTimeout(400);
-    assert.equal(await markets.count(), 20, 'die Liste bleibt offen');
+    assert.equal(await markets.count(), 31, 'die Liste bleibt offen');
     // the search of the tab finds them by German words, the group of the tab chooses them
     await page.getByLabel('ETFs suchen').fill('öl');
     await until('Öl auf Hyperliquid', async () => (await markets.count()) === 1 && (await markets.first().innerText()).includes('Rohöl WTI'));
     await page.getByLabel('ETFs suchen').fill('hyperliquid');
-    await until('alle Märkte, kein Token des Katalogs', async () => (await markets.count()) === 10 && (await page.locator('ol.etf-list').count()) === 0);
+    await until('alle Märkte, dazu die Aktie von Hyperliquid Strategies', async () => (await markets.count()) === 10 && (await etfs.count()) === 1 && (await etfs.first().innerText()).includes('Hyperliquid Strategies'));
     await shot('13j-etf-hyperliquid');
     // the doubt about HyperCore's "SPY"
     const spy = markets.filter({ has: page.locator('.pool-pair strong', { hasText: /^SPY$/ }) });
@@ -3601,7 +3705,7 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
     await page.locator('.segmented.etf-groups').getByRole('button', { name: 'Alle', exact: true }).click();
     await until('wieder alle', async () => (await paxGold.count()) === 1);
   }
-  ok('ETF: Märkte auf Hyperliquid (Perps von XYZ, Paragon und Hyperliquid, Token auf HyperCore mit Warnung), Gruppe und Suche des Reiters, XAUt0 auf HyperEVM im Katalog');
+  ok('ETFs & Aktien: Märkte auf Hyperliquid (Perps von XYZ, EntropyIO, Paragon und Hyperliquid, Token auf HyperCore mit Warnung), Gruppe und Suche des Reiters, XAUt0 auf HyperEVM im Katalog');
 
   // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
   await paxGold.getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
@@ -3752,7 +3856,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
   await page.getByLabel('ETFs suchen').fill('gldx');
   const gldxCard = page.locator('ol.etf-list > li.etf', { has: page.getByRole('button', { name: 'Pools mit GLDx auf Solana' }) });
-  await until('GLDx im ETF-Finder', async () => (await gldxCard.count()) === 1, 30);
+  await until('GLDx in der Liste', async () => (await gldxCard.count()) === 1, 30);
   await gldxCard.getByRole('button', { name: 'Pools mit GLDx auf Solana' }).click();
   const poolsDialog = page.getByRole('dialog', { name: 'GLDx: Pools auf Solana' });
   await until('Pools auf Solana', async () => (await poolsDialog.locator('.solana-pool').count()) === 2, 30);

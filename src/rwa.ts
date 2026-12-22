@@ -142,6 +142,8 @@ export interface RwaToken {
   leverage?: number;
   /** Ticker before a rename ("ARKB" of TBIT): the search still finds it. */
   formerly?: string;
+  /** Symbol of its wrapped form, where the EVM chains trade that ("wNVDAx" of NVDAx): the search finds it too. */
+  wrapped?: string;
   /**
    * What one token holds, by value, the largest first (share 0 … 1), read from the token's contract when the catalog
    * was made (index tokens: Reserve's folios, Index Coop's sets).
@@ -290,7 +292,9 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
     name: 'xStocks',
     note:
       'Tracker-Zertifikat von Backed Assets (Jersey), 1:1 mit den Aktien oder ETF-Anteilen gedeckt. Nicht für Personen in den USA. ' +
-      'Ausgabe und Rücknahme nur über Backed und Partner wie Kraken; gehandelt wird vor allem auf Solana.',
+      'Ausgabe und Rücknahme nur über Backed und Partner wie Kraken; gehandelt wird vor allem auf Solana. Auf X Layer, Mantle, ' +
+      'HyperEVM und Ink wird die verpackte Form gehandelt (etwa wNVDAx): Ausschüttungen stecken dort im Kurs statt in der ' +
+      'Stückzahl, ein Stück steht deshalb für etwas mehr als eines ohne „w“.',
     url: 'https://xstocks.fi',
     fund: true,
   },
@@ -305,8 +309,8 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
   coinbase: {
     name: 'Coinbase',
     note:
-      'Tokenisierte Aktien und ETFs von Coinbase auf Base (Symbol mit „c“ am Ende), 1:1 gedeckt. Ausgabe und Rücknahme ' +
-      'nur für Kunden von Coinbase; auf Base frei handelbar (Aero, Uniswap).',
+      'Tokenisierte Aktien und ETFs von Coinbase auf Base (Symbol mit „c“ am Ende), 1:1 mit verwahrten Anteilen gedeckt. ' +
+      'Nicht für Personen in den USA. Ausgabe und Rücknahme nur über Coinbase; auf Base frei handelbar (Aero, Uniswap).',
     url: 'https://www.coinbase.com',
     fund: true,
   },
@@ -568,6 +572,7 @@ function searchText(token: RwaToken, chainName: (chainId: string) => string): st
     token.name,
     token.ticker ?? '',
     token.formerly ?? '',
+    token.wrapped ?? '',
     token.provider ?? '',
     token.ucits ? 'ucits' : '',
     token.leverage !== undefined ? 'gehebelt hebel leverage' : '',

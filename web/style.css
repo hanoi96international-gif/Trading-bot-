@@ -4970,6 +4970,12 @@ button.bots-template .icon-svg {
   flex: none;
 }
 
+/* a long line breaks beside the logo, not under it */
+.etf-solana > span:not(.inline-logo) {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
 /* a token without any DEX pool on the chains of the app: where to get it instead */
 .etf-untraded {
   display: flex;

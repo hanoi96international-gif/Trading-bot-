@@ -1,77 +1,91 @@
 # Sind alle ETFs, Krypto-Körbe, Aktien, Wertpapiere und Edelmetalle erfasst? (22.12.2026)
 
 Frage des Nutzers vom 22.12.2026. Verglichen wurden die Listen der App (Stand 1.65.0) mit CoinGecko (4.012 Token der
-Emittenten), Jupiters geprüfter Liste, DexScreener, DefiLlamas Pools und allen Märkten von Hyperliquid.
+Emittenten), Jupiters geprüfter Liste, DexScreener, DefiLlamas Pools, allen Märkten von Hyperliquid und den Verträgen von
+Robinhood und Coinbase.
 
-**Ergebnis: nein.** Es fehlten vor allem Aktien und fast alles auf Solana. Die Lücken schließt 1.66.0 (in Arbeit).
+**Ergebnis: nein.** Es fehlten vor allem Aktien und fast alles auf Solana. Die Lücken schließt 1.66.0.
 
-## Was fehlte, und was davon gebaut ist
+## Was fehlte und was 1.66.0 daraus macht
 
-Gebaut heißt: im Code auf dem Branch, `tsc` sauber, aber noch ohne neue Tests und nicht released.
-
-| Lücke | Stand |
+| Lücke | Lösung |
 |---|---|
-| 353 Solana-Pools mit Aktien-Token (62,8 Mio. $) standen im Pool-Finder als „Krypto“ | gebaut (`stock-tokens.ts`, `pools.ts`), jetzt 303 Pools „Aktien“ und 35 „ETF“ |
-| Aktien gab es im Reiter „ETF“ gar nicht | gebaut: Gruppe „Aktien“, 376 Einträge (358 Aktien, 18 vorbörslich) |
-| Emittenten Backpack, PreStocks, Tessera; xStocks auf Solana | gebaut |
-| Fonds nur auf Solana (QQQ, SPY, DRAM, COPX, URA, USO …) | gebaut (Katalog hat 510 statt 483 Token) |
-| X Layer: 37 verpackte xStocks mit 16 Mio. $ in Pools (DexScreener kennt die Chain nicht, CoinGecko die Hüllen nicht) | gebaut (`scripts/wrapped-xstocks.mjs`: Hülle zählt nur, wenn ihr `asset()` ein xStock aus CoinGecko ist) |
-| Mantle (Fluxion): wTSLAx, wGOOGLx, wNVDAx …; HyperEVM: wNVDAx | gebaut |
-| deSPXA, deJAAA (Centrifuge), thBILL, USDY, CETES, TESOURO, WTIC | gebaut |
-| Gehebelte ETFs waren absichtlich weggelassen | gebaut, nur gehandelte (13), mit Warnung auf der Karte |
-| Hyperliquid-Karte: 158 von 201 laufenden Märkten verborgen (Aktien, vorbörslich, Währungen) | **offen**, siehe unten |
-| Coinbase auf Base: neun Token, die CoinGecko noch nicht führt | **offen**, siehe unten |
-| Robinhood MNST (`0x22d8e3b004288da6da60195a17031eba47d537e7`, 68 Tsd. $), Ondo MCDon auf BNB (`0x995add4ba29a628a57930a8a185c62ca044ec090`, 59 Tsd. $) | **offen** (Robinhood: `robinhoodTokens()` aus `rwa-katalog.mjs` auch in `token-liste.mjs` nutzen) |
+| 353 Solana-Pools mit Aktien-Token (62,8 Mio. $) standen im Pool-Finder als „Krypto“ | `stock-tokens.ts`, `pools.ts`: jetzt 303 Pools „Aktien“ und 35 „ETF“ |
+| Aktien gab es im Reiter „ETF“ gar nicht | Gruppe „Aktien“, 379 Einträge (361 Aktien, 18 vor dem Börsengang) |
+| Emittenten Backpack, PreStocks, Tessera; xStocks auf Solana | aus Jupiters geprüfter Liste (`scripts/jupiter.mjs`) |
+| Fonds nur auf Solana (QQQ, SPY, DRAM, COPX, URA, USO …) | Katalog hat 521 statt 483 Token |
+| X Layer: 37 verpackte xStocks mit 16 Mio. $ in Pools (DexScreener kennt die Chain nicht, CoinGecko die Hüllen nicht) | `scripts/wrapped-xstocks.mjs`: Hülle zählt nur, wenn ihr `asset()` ein xStock aus CoinGecko ist |
+| Mantle (Fluxion): wTSLAx, wGOOGLx, wNVDAx …; HyperEVM: wNVDAx | ebenso |
+| deSPXA, deJAAA (Centrifuge), thBILL, USDY, CETES, TESOURO, WTIC | aufgenommen |
+| Gehebelte ETFs waren absichtlich weggelassen | nur gehandelte (13), mit Warnung auf der Karte |
+| Hyperliquid-Karte: 158 von 201 laufenden Märkten verborgen | zeigt alle: 224 Märkte am Abend des 22.12.2026 (bis 1.65.0 waren es 43) |
+| Coinbase auf Base: Token, die CoinGecko noch nicht führt | an der Chain bewiesen (unten), aufgenommen; neue findet die App selbst |
+| Robinhood MNST | aus der Fabrik von Robinhood (`scripts/robinhood-tokens.mjs`) |
 
 **Bleibt mit Absicht draußen:** Fonds nur für zugelassene Anleger (BUIDL, OUSG, USYC, Spiko, JAAA, STAC …), Chains, die die
-App nicht hat (Sui, Celo, TON, Plasma, Monad: zusammen unter etwa 1 Mio. $), Pools von Metric, und Fälschungen gleichen
-Namens (auf der Robinhood Chain MCD „Meridian Capital“ und NET „NetNet“, auf Ethereum GME, MSTR, FXI).
+App nicht hat (Sui, Celo, TON, Plasma, Monad: zusammen unter etwa 1 Mio. $), Pools von Metric, Fälschungen gleichen
+Namens (auf der Robinhood Chain MCD „Meridian Capital“ und NET „NetNet“, auf Ethereum GME, MSTR, FXI) und Ondos MCDon auf BNB
+Chain (`0x995add4ba29a628a57930a8a185c62ca044ec090`): echt, aber die 59 Tsd. $ lagen in einem Pool gegen einen unbekannten
+Token, gegen bekannte sind es etwa 2.600 $.
 
-## Offen: Coinbase auf Base
+## Coinbase auf Base: Die Adresse beweist den Herausgeber
 
-SOXXc `0xb200000000000000000000efd976d1442314ec82` (440 Tsd. $), IQQc `0xb20000000000000000000054e32549296d805cb2`
-(367), NOWc `0xb20000000000000000000082cd2c7801305808df` (253), WDCc `0xb2000000000000000000008fde21a1f5c69fec0b` (214),
-ADBEc `0xb20000000000000000000034533ed3961f222cd4`, CRWVc `0xb200000000000000000000f111184a74720787e6`, UBERc
-`0xb200000000000000000000cae20cb1446462e24c`, SNOWc `0xb2000000000000000000004acdc9a922fcfbcc7f`, GMEc
-`0xb2000000000000000000007790ed6e48e06ed935` (je etwa 210). Alle in Pools von Aero (Slipstream).
+Coinbases Aktien sind B20-Token, Bases eigener Standard: Eine in die Chain eingebaute Fabrik (`0xb20f…0000`) legt sie an und
+leitet jede Adresse aus Variante, **aufrufendem Vertrag** und einem Salz ab. Coinbases Vertrag
+(`0x4ba3e29e254f25e94e61c4c9d67b37027331534d`) nimmt als Salz eine laufende Nummer:
 
-**Die Echtheit ist noch nicht bewiesen.** Name, Nachkommastellen und `contractURI` (api.coinbase.com) passen zu den bekannten,
-aber beides kann jeder in einen Token schreiben, auch die Adressform. Beweis wäre: dieselbe Adresse prägt bekannte und neue
-Token (Absender der Transfers von 0x0; ein Versuch über `eth_getLogs` an mainnet.base.org lief in die Zeitgrenze), oder
-Coinbases Metadaten nennen den Vertrag (api.coinbase.com ist in der Umgebung nicht frei), oder CoinGecko führt sie später.
+    Adresse = 0xb200000000000000000000 + erste 9 Bytes von keccak256(abi.encode(0x4ba3…534d, Nummer))
 
-## Offen: Hyperliquid
+Geprüft mit allen 573 Token bis Nummer 576 (18, 139 und 254 sind leer) und den 34, die CoinGecko als Coinbase führt. Name,
+Symbol und `contractURI` beweisen nichts, die schreibt jeder in seinen Token. `isB20Initialized(address)` der Fabrik sagt, ob
+es den Token schon gibt: Damit liest die App die höchste Nummer (`newestCoinbaseNumber`, zwei Aufrufe).
 
-- Eine Abfrage mehr: `POST /info {"type":"perpConciseAnnotations"}` → `[[id, {category, displayName?, keywords?}], …]` für alle
-  HIP-3-Märkte. Kategorien: `stocks`/`stock`, `preipo`, `fx`/`FX`, `commodities`, `indices`, `rates`, `crypto`. Ohne
-  Kategorie: `io:MSFT`, `io:AMD`, `mkts:BVIV`.
-- Plan: neue Arten `stock`, `preipo`, `fx` (Kind `stock`, `preipo`, `other`) in `src/hyperliquid-funds.ts`; Name aus einer
-  Tabelle, sonst `stockName(ticker)`, sonst Hyperliquids Name mit Hinweis; Coins bleiben draußen; `FORMAT` in
-  `src/app/hl-funds.ts` erhöhen.
-- Namen, die `stockName` nicht oder falsch kennt: SKHX SK hynix (Korea), SKHY SK hynix (ADS), SMSN Samsung Electronics, USAR USA
-  Rare Earth, SOFTBANK SoftBank Group, HYUNDAI Hyundai Motor, KIOXIA Kioxia, PURRDAT Hyperliquid Strategies, BIRD Smartbird,
-  MINIMAX MiniMax, QNT Quantinuum, WDC Western Digital, ZHIPU Zhipu AI, STRC Strategy (Vorzugsaktie „Stretch“), BOT
-  RoboStrategy, IBIDEN Ibiden, GIGADEV GigaDevice, SHAZ SharonAI, CXMT ChangXin Memory, UNITREE Unitree Robotics, SHEIN Shein,
-  UMC United Microelectronics, CAMBRICON Cambricon, TWST Twist Bioscience, AMEC AMEC, RELIANCE Reliance Industries, JIO Jio
-  Platforms, ICE Intercontinental Exchange, ADVANTEST Advantest, ANTH und ANT Anthropic, OAI OpenAI, OURA Oura, CIFR Cipher
-  Digital, TCNT und TENCENT Tencent, XIAOMI Xiaomi, PANW Palo Alto Networks, CRWD CrowdStrike, AMAT Applied Materials, BX
-  Blackstone, GEV GE Vernova, COHR Coherent, EBAY eBay, LRCX Lam Research, U Unity, CRDO Credo, NOW ServiceNow, STX Seagate,
-  GLW Corning, TER Teradyne, CVX Chevron, APP AppLovin, GPRO GoPro, MELI MercadoLibre, VST Vistra, CIEN Ciena, ACN Accenture,
-  NBIS Nebius, RTX RTX, SOFI SoFi.
-- ETFs, die in `HL_PERP_FUNDS` fehlen: KSTR KraneShares China STAR 50, LYTE Roundhill Photonics & Optics, NCLD Roundhill Neocloud;
-  gehebelt SNXX Tradr 2× Long SNDK, MUU Direxion 2× MU, NVDL 2× Nvidia; dazu VXX (VIX-Futures), VOL, BVIV
-  (Bitcoin-Schwankung), DXY (Dollar-Index); Währungen EUR, GBP, JPY, KRW.
-- Aktien am Spotmarkt (HyperCore) nach Token-Id: NVDAX `0x8e3a7531199e3f0d6e616a1f9edae9a3`, SKHYX
-  `0xd7721f1acc95fd05516bdc5138ded7bc`, MUX `0x6679db5a5be138456cf95b1fc7e870a5`, ANTX `0x62b49ad298b4b4e1a25724612f9da220`:
-  von derselben Adresse ausgegeben wie SPYX und QQQX, die die App schon als xStocks führt (geprüft mit `tokenDetails`).
-  EQNVDA `0xfcf10d9a2abb0db07aba1bedffb62508`, EQMU `0x61c8a247686d0e6e2589b0b3d8a54055`, EQSPCX
-  `0x112d84b7a42e962197fac264c83a982c`, EQANT `0x1247a62c5c066fe47b0ee8db7b1b9136` (EQX, wenig bekannt). SNDKX, SPCXX, TSLAX,
-  AAPLX und CRCLX derselben Adresse haben keinen Handel.
+Von den Kandidaten der ersten Suche sind alle echt. IVVc, IQQc, SOXXc, CRWVc, UBERc, SNOWc, GMEc, NOWc, WDCc und ADBEc
+stehen in den Listen. Alles Weitere sucht die App einmal am Tag selbst: alle ungelisteten Nummern bei DexScreener, ab 1.000 $
+in einem echten Pool erscheint der Token mit dem Hinweis „neu auf Base gefunden“ (am 22.12.2026 so gefunden: RDDTc, 1.900 $).
+(`coinbase-auf-base.mjs` in diesem Ordner ist der Versuch davor, ohne Beweis; ersetzt durch `scripts/coinbase-tokens.mjs`.)
+
+## Welche Pools zählen (DexScreener)
+
+Regeln in `src/screener.ts`, für App und Skripte gleich. Alle Zahlen vom 22.12.2026.
+
+1. **Nur Pools gegen einen Token, den die App kennt**, und höchstens mit dem Zehnfachen dessen, was vom gefragten Token
+   darin liegt. Gegen Aktien-Token werden hunderte Meme-Coins gehandelt (AMC auf der Robinhood Chain: 850 Tsd. $ gegen
+   „MEME“, 104 Tsd. $ gegen USDG), und in manchen Pools liegt fast nichts von der Aktie (deJAAA auf Base: 201 Tsd. $, davon
+   6 $ vom Fonds; MSTRon 8 Mio. $ „DDD“ gegen 1 $). An 87 Aktien-Token von Hand geprüft: Unbekannte Gegenseiten sind
+   durchweg Meme-Coins und Köder.
+2. **`tokens/v1/<chain>/<Adressen>` nennt je Token nur einen Pool, oft nicht den besten.** Bei 27 von 228 Aktien-Token hatte
+   der genannte weniger als die Hälfte des größten (AMZNc 29 Tsd. $ statt 1,8 Mio. $, BNCB 97 Tsd. $ statt 1,9 Mio. $). Die
+   App fragt deshalb zweifelhafte Token und solche mit weniger als der Hälfte der bekannten Liquidität einzeln nach
+   (`token-pairs/v1`, alle Pools; höchstens 60 je Lauf). Die Skripte lesen bei Aktien und Fonds immer alle Pools.
+3. **Auf Base verzählt sich DexScreener bei Pools von Aero:** ADBEc 939 $ statt 210 Tsd. $, CRWVc 156 $ statt 210 Tsd. $,
+   ebenso GMEc, UBERc, SNOWc, NOWc und WDCc (der Besitzer zieht dort etwa stündlich alles ab und legt es sofort wieder an).
+   `withReserves` liest deshalb die Bestände aus den Token-Verträgen (`balanceOf` des Pools, ein Aufruf über Multicall3) und
+   nimmt sie nur, wo DexScreeners Preise zu seiner eigenen Summe passen. Auf anderen Chains stimmten alle bis auf einen von
+   etwa 190 Pools; der öffentliche Knoten der Robinhood Chain drosselt bei so vielen Fragen (HTTP 429). Darum nur Base.
+4. **Metric nennt manchmal einen erfundenen Preis** (7 von 43 Pools: das Verhältnis der Bestände, NVDAB zu 7.875 $ statt
+   136 $). Solche Pools zählen nicht (`priceUnknown`).
+5. **Chains ohne Aggregator** (Robinhood Chain, HyperEVM, Mantle, Ink, Arc): Es zählen nur Pools der DEXe, in denen die App
+   selbst tauscht (`DIRECT_ONLY_CHAINS`, `appDex`). Sonst stünde „Kaufen“ an einem Token, den der Swap nicht kaufen kann.
+
+Folge für die Listen: SPYSHIELDon, YLD8on, XGLD, MAG7Xon, BNOon und XAUt0 auf Polygon stehen jetzt ohne Liquidität da, deJAAA auf
+Base mit 56 $. Zehn Aktien haben weniger als 1.000 $ in echten Pools (AAPLon und andere von Ondo auf BNB Chain, RGTI, SOUN …) und
+bleiben mit dem Hinweis „Noch kein DEX-Pool“ in der Liste.
+
+## Hyperliquid
+
+`POST /info {"type":"perpConciseAnnotations"}` nennt zu jedem HIP-3-Markt Kategorie, Anzeigename und Stichwörter. Die Karte
+nimmt zuerst die Tabelle in `src/hyperliquid-funds.ts` (Name, Einheit, Hinweis), sonst die Kategorie: So erscheinen neue
+Märkte ohne Update. Coins bleiben draußen. Gut zu wissen:
+- **ANT** (XYZ) ist der Kurs einer Aktie von Anthropic, **ANTH** (EntropyIO) der Wert der ganzen Firma in Mrd. $, ebenso OAI
+  (OpenAI, vor dem Börsengang). Indizes stehen in Punkten, Zinsen in Prozent.
+- Aktien am Spotmarkt (HyperCore) zählen nur über ihre Token-Id. NVDAX, SKHYX, MUX und ANTX kommen von derselben Adresse wie
+  SPYX und QQQX (xStocks); EQNVDA, EQMU, EQSPCX und EQANT von EQX, wenig bekannt.
 
 ## Listen neu erzeugen
 
-Reihenfolge, alle mit demselben Ordner als Zwischenspeicher (aus dem Speicher Sekunden, frisch deutlich länger:
-CoinGecko lässt nur wenige Abfragen in der Minute zu):
+Ganz neu, alle mit demselben Ordner als Zwischenspeicher (frisch gut eine Stunde: CoinGecko lässt nur wenige Abfragen in der
+Minute zu):
 
 ```bash
 NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs <ordner>
@@ -79,13 +93,32 @@ NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <ordner>
 NODE_USE_ENV_PROXY=1 node scripts/solana-liste.mjs <ordner>
 ```
 
-Danach `notes/aktien-etf/uebersehene-pools.ts` (Pools mit Aktien-Namen an unbekannten Adressen) und
-`notes/aktien-etf/coinbase-auf-base.mjs` ansehen.
+Nur neue Token von Coinbase und Robinhood nachtragen und die Liquidität auffrischen, ohne CoinGecko (Minuten):
+
+```bash
+NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs --nur-neue <neuer ordner>
+NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs --nur-neue <derselbe ordner>
+```
+
+Danach `COINBASE_LAST_NUMBER` in `src/coinbase-tokens.ts` auf die höchste Nummer setzen (`npx tsx scripts/coinbase-tokens.mjs`
+zeigt sie) und `notes/aktien-etf/uebersehene-pools.ts` ansehen (Pools mit Aktien-Namen an unbekannten Adressen).
 
 ## Quellen
 
-CoinGecko, Jupiter, DexScreener, DefiLlama, Hyperliquid (22.12.2026).
-Backpack: <https://learn.backpack.exchange/articles/what-is-backpack-securities>. PreStocks:
-<https://solanacompass.com/projects/prestocks>, <https://sacra.com/c/prestocks/>. Tessera:
-<https://www.coingecko.com/en/categories/tokenized-pre-ipo-stocks>. Der Hinweis zu Centrifuge (`RWA_ISSUERS.centrifuge`)
-ist nicht mit einer Quelle belegt.
+CoinGecko, Jupiter, DexScreener, DefiLlama, Hyperliquid, Base (22.12.2026).
+- B20 und die Fabrik: <https://raw.githubusercontent.com/base/base-std/main/src/interfaces/IB20Factory.sol>,
+  <https://docs.base.org/specifications/b20/tokenized-stocks-on-base>,
+  <https://docs.base.org/specifications/b20/launch-a-b20-token>, <https://docs.chainstack.com/docs/base-b20-token-standard>.
+- Coinbase: <https://crypto.news/coinbase-adds-six-tokenized-stocks-after-228m-debut/>; nicht für Personen in den USA:
+  <https://crypto.news/coinbase-tokenized-stocks-go-live-on-base-with-backing/>.
+- Backpack: <https://learn.backpack.exchange/articles/what-is-backpack-securities>. PreStocks:
+  <https://solanacompass.com/projects/prestocks>, <https://sacra.com/c/prestocks/>. Tessera:
+  <https://www.coingecko.com/en/categories/tokenized-pre-ipo-stocks>.
+- Centrifuge (frei handelbar, Ausgabe und Rücknahme zum Fondspreis nur für zugelassene Teilnehmer außerhalb der USA):
+  <https://centrifuge.io/blog/despxa-on-base> (nur über die Suche gelesen, der Host ist in der Umgebung nicht frei),
+  <https://docs.centrifuge.io/developer/protocol/features/token-compliance/>.
+- Verpackte xStocks: an der Chain gelesen (`convertToAssets`, X Layer, 22.12.2026: 1 wSPYx = 1,0098 SPYx, 1 wNVDAx = 1,0028
+  NVDAx), <https://defillama.com/rwa/asset/wNVDAx>.
+- Anthropic und OpenAI auf Hyperliquid: <https://entropyguides.com/guides/trading/anthropic-pre-ipo-perp>,
+  <https://perpys.com/learn/anthropic-on-hyperliquid/>, <https://bitquery.io/investigations/anthropic-pre-ipo-trading-hyperliquid>,
+  <https://fourweekmba.com/ai-openais-pre-ipo-perp-rose-8-4-since-astra-to-about-1-42t/>.

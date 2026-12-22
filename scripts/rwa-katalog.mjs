@@ -11,9 +11,9 @@
 //
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs [--nur-neue] [cache-folder]
 //
-// --nur-neue: only adds the funds the two issuers' chains have and the catalog has not, with their pools, and takes the
-// liquidity from those traded only against tokens nobody knows (bait, see src/screener.ts); everything
-// else stays as it is (quick, and needs no CoinGecko).
+// --nur-neue: only adds the funds the two issuers' chains have and the catalog has not, with their pools, and corrects
+// the liquidity of those whose pools do not count (against a token nobody knows, or with hardly any of the fund in them:
+// src/screener.ts); everything else stays as it is (quick, and needs no CoinGecko).
 // (tsx: the pool check uses the app's DEX code from src/.) Needs api.coingecko.com, api.dexscreener.com and the RPCs
 // below. CoinGecko allows only a few requests a minute: the
 // script waits between them and keeps every answer in the cache folder (default: a temporary folder), so a second run
@@ -555,7 +555,8 @@ const jupiterLiquidity = new Map();
 
 // ------------------------------------------------------------------ liquidity on DEXes (DexScreener)
 
-// only pools against tokens the app knows count: a fund with none but a pool against a made-up "DDD" is not traded
+// only pools against tokens the app knows count, as far as they hold the fund: one with none but a pool against a
+// made-up "DDD" is not traded
 const byChain = new Map();
 for (const entry of entries) for (const chain of entry.chains) byChain.set(chain.chainId, [...(byChain.get(chain.chainId) ?? []), chain.address]);
 const market = new Map();
@@ -580,7 +581,7 @@ if (ONLY_NEW) {
     for (const { token, chain } of here) {
       const live = tokens.get(chain.address);
       if (!live || live.known >= LIVE_MIN_USD || live.liquidity < LIVE_MIN_USD) continue;
-      console.log(`nur Köder-Pools auf ${chainId}: ${token.symbol} (${Math.round(live.liquidity)} $, ${live.pairs.length} Pools)`);
+      console.log(`kein echter Pool auf ${chainId}: ${token.symbol} (${Math.round(live.liquidity)} $, ${live.pairs.length} Pools)`);
       chain.liquidityUsd = Math.round(live.known);
       delete chain.volumeUsd;
       token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);

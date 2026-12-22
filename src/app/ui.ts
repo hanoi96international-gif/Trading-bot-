@@ -651,7 +651,7 @@ export class AppUi {
       // after the drawing that asks (a reading tells its start at once, which would draw the page within the drawing)
       loadStocks: () => void Promise.resolve().then(() => hooks.stockMarket.refresh()),
       loadHl: () => void Promise.resolve().then(() => hooks.hlFunds.refresh()),
-      buy: (token, market) => this.buyToken(token.symbol, market.chainId, market.address),
+      buy: (token, market) => this.buyToken(token.wrapped ?? token.symbol, market.chainId, market.address),
       solanaPools: (token, mint) => this.solanaView.poolsDialog(mint, token.symbol),
       buySolana: (token, mint) => {
         this.solanaView.preset({ mint, symbol: token.symbol });
@@ -665,7 +665,7 @@ export class AppUi {
         this.poolFilter.tag = undefined;
         this.poolsShown = 25;
         this.finderMode = 'pools';
-        this.toast(`Pool-Finder: Pools mit ${token.symbol} auf ${chainLabel(market.chainId)}`);
+        this.toast(`Pool-Finder: Pools mit ${token.wrapped ?? token.symbol} auf ${chainLabel(market.chainId)}`);
         this.render(true);
         scrollPage();
       },

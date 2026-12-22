@@ -6,6 +6,7 @@ import { COINBASE_LAST_NUMBER, coinbaseTokenAddress } from '../src/coinbase-toke
 import { RWA_SOLANA, RWA_TOKENS, rwaKey, rwaTokenAt } from '../src/rwa.ts';
 import { stockTokenAt, stockTokens } from '../src/stock-tokens.ts';
 import { useDelay } from '../src/timers.ts';
+import { tokenChain } from './helpers/token-chain.ts';
 
 const file = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 // answers of DexScreener and Jupiter on 22.12.2026
@@ -16,6 +17,8 @@ const AMC = '0x05a3d1cd21d0c88145e82600e62e7e496e0f222b';
 const RGTI = '0x284358abc07f9359f19f4b5b4ac91901be2597ba';
 const NVDAX = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+/** A chain without any of the tokens. */
+const EMPTY = { decimals: {}, balances: {} };
 
 test('the calls of one reading: Jupiter first, 100 mints and 30 addresses a call, every stock once', () => {
   const found = [coinbaseTokenAddress(COINBASE_LAST_NUMBER + 1)];
@@ -87,10 +90,12 @@ function phone(answer: (url: string) => { status: number; body: string } | undef
   return { platform: platform as never, store, calls };
 }
 
+const poolOf = (address: string): string => `0x${address.slice(-18)}${'0'.repeat(22)}`;
 /** A pool of one of Coinbase's tokens on Base against USDC. */
 const pairOf = (address: string, symbol: string, name: string, usd: number) => ({
   chainId: 'base',
   dexId: 'aero',
+  pairAddress: poolOf(address),
   baseToken: { address, symbol, name },
   quoteToken: { address: USDC, symbol: 'USDC', name: 'USD Coin' },
   priceNative: '206.15',
@@ -104,7 +109,8 @@ test('a reading: only pools that count, doubtful tokens asked alone, no liquidit
   try {
     const { platform, calls, store } = phone();
     let changes = 0;
-    const market = new StockMarket(platform, () => changes++, 0, async (known) => known);
+    const chain = tokenChain(EMPTY);
+    const market = new StockMarket(platform, () => changes++, 0, chain.call);
     await market.refresh();
     const { live, error, loading, updatedAt } = market.state();
     assert.equal(error, undefined);
@@ -114,8 +120,10 @@ test('a reading: only pools that count, doubtful tokens asked alone, no liquidit
     assert.deepEqual(live.get(rwaKey('4663', NVDA)), { liquidityUsd: 1_385_198.16, priceUsd: 135.3, volumeUsd: 5_692_255.99 });
     assert.equal(live.get(rwaKey('4663', AMC))?.liquidityUsd, 104_017.82, 'der V3-Pool, nicht der gegen MEME');
     assert.deepEqual(live.get(rwaKey('4663', RGTI)), { liquidityUsd: 0 }, 'nur ein Köder-Pool');
-    assert.equal(calls.filter((url) => url.includes('/token-pairs/v1/')).length, 2, 'AMC und RGTI');
-    // a listed stock of the same call without any pool: none is left
+    // asked alone: doubtful pools (AMC, RGTI) and listed stocks the answer has no pool of; there is none of those here
+    const alone = calls.filter((url) => url.includes('/token-pairs/v1/'));
+    assert.ok(alone.some((url) => url.endsWith(AMC)) && alone.some((url) => url.endsWith(RGTI)) && !alone.some((url) => url.endsWith(NVDA)));
+    assert.ok(alone.length <= 60, `${alone.length} einzeln gefragt`);
     const asked = stockCalls().find((call) => call.chainId === '4663' && call.addresses?.includes(NVDA))!.addresses!;
     const other = asked.find((address) => ![NVDA, AMC, RGTI].includes(address))!;
     assert.deepEqual(live.get(rwaKey('4663', other)), { liquidityUsd: 0 });
@@ -182,14 +190,10 @@ test('Coinbase\'s new tokens: found on Base, shown with live numbers, looked for
       const pairs = [pairOf(NEW, 'ZZZc', 'Zett, Inc.', liquidity), pairOf(TINY, 'YYYc', 'Ypsilon, Inc.', FOUND_MIN_USD - 1)];
       return { status: 200, body: JSON.stringify(pairs.filter((pair) => url.includes(pair.baseToken.address))) };
     });
-    const asked: number[] = [];
-    const market = new StockMarket(platform, () => undefined, 0, async (known) => {
-      asked.push(known);
-      return COINBASE_LAST_NUMBER + 3;
-    });
+    const base = tokenChain({ ...EMPTY, made: [1, 2, 3].map((more) => coinbaseTokenAddress(COINBASE_LAST_NUMBER + more)) });
+    const market = new StockMarket(platform, () => undefined, 0, base.call);
     await market.refresh();
     await market.search();
-    assert.deepEqual(asked, [COINBASE_LAST_NUMBER]);
     assert.deepEqual(market.state().found, [
       { id: 'aktie-coinbase-zzz', symbol: 'ZZZc', name: 'Zett, Inc.', issuer: 'coinbase', kind: 'stock', ticker: 'ZZZ', fromChain: true, chains: [{ chainId: '8453', address: NEW, liquidityUsd: 211_116 }] },
     ]);
@@ -201,17 +205,17 @@ test('Coinbase\'s new tokens: found on Base, shown with live numbers, looked for
     assert.equal(calls.filter((url) => url.includes(NEW)).length, 1);
     assert.equal(market.state().live.get(rwaKey('8453', NEW))?.liquidityUsd, 300_000);
     // kept between starts, and by a search a day later without an answer of DexScreener or of Base
-    const saved = JSON.parse(store.get('stockMarket')!) as { searchedAt: number };
+    const saved = JSON.parse(store.get('stockMarket')!) as { searchedAt: number; lastNumber: number };
+    assert.equal(saved.lastNumber, COINBASE_LAST_NUMBER + 3);
     store.set('stockMarket', JSON.stringify({ ...saved, searchedAt: saved.searchedAt - 25 * 60 * 60_000 }));
-    const again = new StockMarket(platform, () => undefined, 0, async (known) => {
-      asked.push(known);
+    const again = new StockMarket(platform, () => undefined, 0, async () => {
       throw new Error('kein Netz');
     });
     assert.deepEqual(again.state().found.map((token) => token.symbol), ['ZZZc']);
     down = true;
     await again.search();
-    assert.deepEqual(asked, [COINBASE_LAST_NUMBER, COINBASE_LAST_NUMBER + 3], 'von der zuletzt bekannten Nummer an');
     assert.deepEqual(again.state().found.map((token) => token.symbol), ['ZZZc']);
+    assert.equal((JSON.parse(store.get('stockMarket')!) as typeof saved).lastNumber, COINBASE_LAST_NUMBER + 3, 'die zuletzt bekannte Nummer bleibt');
     // the search was not complete: the next one does not wait a day
     down = false;
     liquidity = 500;
@@ -220,6 +224,73 @@ test('Coinbase\'s new tokens: found on Base, shown with live numbers, looked for
     calls.length = 0;
     await again.search();
     assert.equal(calls.length, 0);
+  } finally {
+    useDelay(undefined);
+  }
+});
+
+test('the answer for many tokens names one pool of each, not always the best: with far too little in it all are asked for', async () => {
+  useDelay(async () => undefined);
+  try {
+    // HOODc on 22.12.2026: 14,990 $ in the named pool, 312,319 $ in the one on Aero
+    const hood = stockTokens().find((token) => token.symbol === 'HOODc')!.chains.find((chain) => chain.chainId === '8453')!;
+    const nvda = stockTokens().find((token) => token.symbol === 'NVDAc')!.chains.find((chain) => chain.chainId === '8453')!;
+    let all = [pairOf(hood.address, 'HOODc', 'Robinhood Markets, Inc.', 14_990), pairOf(hood.address, 'HOODc', 'Robinhood Markets, Inc.', 312_319)];
+    let answers = true;
+    const { platform, calls } = phone((url) => {
+      if (!url.includes('/base/')) return url.includes('dexscreener') ? { status: 200, body: '[]' } : undefined;
+      if (url.includes('/token-pairs/')) return answers ? { status: 200, body: JSON.stringify(url.endsWith(hood.address) ? all : []) } : { status: 429, body: '' };
+      return { status: 200, body: JSON.stringify([all[0], pairOf(nvda.address, 'NVDAc', 'NVIDIA Corporation', nvda.liquidityUsd * 0.6)]) };
+    });
+    const market = new StockMarket(platform, () => undefined, 0);
+    await market.refresh();
+    const liquidity = () => market.state().live.get(rwaKey('8453', hood.address))?.liquidityUsd;
+    assert.equal(liquidity(), 312_319);
+    assert.equal(market.state().live.get(rwaKey('8453', nvda.address))?.liquidityUsd, nvda.liquidityUsd * 0.6);
+    assert.ok(!calls.some((url) => url.includes('/token-pairs/') && url.endsWith(nvda.address)), 'mehr als die Hälfte: nicht nachgefragt');
+    // no answer about all pools: the number of the last reading stays, not the one of the small pool
+    answers = false;
+    await market.refresh(0);
+    assert.equal(liquidity(), 312_319);
+    // the large pool is gone: so it is
+    answers = true;
+    all = all.slice(0, 1);
+    await market.refresh(0);
+    assert.equal(liquidity(), 14_990);
+  } finally {
+    useDelay(undefined);
+  }
+});
+
+test('what the pools on Base hold comes from the chain: a token DexScreener names too little for is found', async () => {
+  useDelay(async () => undefined);
+  try {
+    const NEW = coinbaseTokenAddress(COINBASE_LAST_NUMBER + 1);
+    // SNOWc's pool on 22.12.2026: 526 $ at DexScreener, 210,000 $ in the pool
+    const { platform } = phone((url) => (url.includes('/base/') ? { status: 200, body: JSON.stringify(url.includes(NEW) ? [pairOf(NEW, 'ZZZc', 'Zett, Inc.', 526)] : []) } : undefined));
+    const pool = poolOf(NEW);
+    const base = tokenChain({
+      decimals: { [NEW]: 8, [USDC.toLowerCase()]: 6 },
+      balances: { [`${NEW} ${pool}`]: 50_000_000_000n, [`${USDC.toLowerCase()} ${pool}`]: 107_000_000_000n },
+      made: [NEW],
+    });
+    const market = new StockMarket(platform, () => undefined, 0, base.call);
+    await market.refresh();
+    assert.equal(base.asked() > 0, true);
+    assert.equal(market.state().live.get(rwaKey('4663', NVDA))?.liquidityUsd, 1_385_198.16, 'nur auf Base');
+    await market.search();
+    const usd = 500 * 206.15 + 107_000;
+    assert.deepEqual(market.state().found.map(({ symbol, chains }) => [symbol, chains[0]!.liquidityUsd]), [['ZZZc', usd]]);
+    assert.equal(market.state().live.get(rwaKey('8453', NEW))?.liquidityUsd, usd);
+    // without the chain: too little to be listed; it is asked once, not again for every answer
+    let asked = 0;
+    const without = new StockMarket({ ...(platform as object), storage: { get: () => undefined, set: () => undefined, remove: () => undefined } } as never, () => undefined, 0, async () => {
+      asked++;
+      throw new Error('kein Netz');
+    });
+    await without.search();
+    assert.deepEqual(without.state().found, []);
+    assert.equal(asked, 1, 'nur nach der höchsten Nummer: der neue Token ist unbekannt');
   } finally {
     useDelay(undefined);
   }

@@ -746,18 +746,21 @@ export class EtfView {
     // a token only on Solana has no market here: its line "Solana" buys it and shows its pools
     const best: RwaMarketRow | undefined = markets[0];
     const issuer = RWA_ISSUERS[token.issuer];
-    const price = markets.find((market) => market.priceUsd !== undefined)?.priceUsd ?? solana?.priceUsd;
+    // the chain's sign, the price and the explorer are those of the place where it is traded most
+    const place = !best || (solana && solana.liquidityUsd > best.liquidityUsd) ? RWA_SOLANA : best.chainId;
+    const evmPrice = markets.find((market) => market.priceUsd !== undefined)?.priceUsd;
+    const price = place === RWA_SOLANA ? (solana?.priceUsd ?? evmPrice) : (evmPrice ?? solana?.priceUsd);
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
     const hasPool = entry.liquidityUsd >= MIN_POOL_USD;
     const tradable = best !== undefined && best.liquidityUsd >= MIN_POOL_USD && this.hooks.chainReady(best.chainId);
-    const explorer = best ? `${chainInfo(best.chainId)?.explorer ?? ''}/token/${best.address}` : `${SOLSCAN}/token/${solana?.address ?? ''}`;
+    const explorer = place === RWA_SOLANA ? `${SOLSCAN}/token/${solana?.address ?? ''}` : `${chainInfo(place)?.explorer ?? ''}/token/${best!.address}`;
     const chainRows = markets.slice(0, 4).map((market) =>
       h(
         'li',
         { class: 'etf-market' },
         inlineLogo(chainLogoUrl(market.chainId)) ?? '',
-        h('span', { class: 'etf-market-chain' }, chainLabel(market.chainId)),
+        h('span', { class: 'etf-market-chain' }, chainLabel(market.chainId), token.wrapped ? h('span', { class: 'muted' }, ` als ${token.wrapped}`) : null),
         h('span', { class: `etf-market-liq${market.liquidityUsd >= RWA_TRADABLE_USD ? ' good' : ''}` }, market.liquidityUsd > 0 ? compact(market.liquidityUsd) : 'keine Liquidität'),
         market.pool && geckoPoolUrl(market.chainId, market.pool.address)
           ? h(
@@ -780,7 +783,7 @@ export class EtfView {
       h(
         'div',
         { class: 'pool-head' },
-        h('span', { class: 'pool-logos' }, tokenAvatar(token.symbol, best?.chainId ?? RWA_SOLANA, best?.address, rwaLogoUrl(token) ?? assetLogoUrl(token.ticker), true, isShare(token))),
+        h('span', { class: 'pool-logos' }, tokenAvatar(token.symbol, place, place === RWA_SOLANA ? undefined : best?.address, rwaLogoUrl(token) ?? assetLogoUrl(token.ticker), true, isShare(token))),
         h(
           'div',
           { class: 'pool-name' },
@@ -862,7 +865,7 @@ export class EtfView {
             ? h(
                 'button',
                 { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(explorer) },
-                `${placeLabel(best?.chainId ?? RWA_SOLANA)} (Vertrag)`,
+                `${placeLabel(place)} (Vertrag)`,
               )
             : h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(`https://www.coingecko.com/de/munze/${token.id}`) }, 'CoinGecko'),
           issuer.url ? ' · ' : '',
@@ -884,9 +887,10 @@ const isShare = (token: RwaToken): boolean => token.ticker !== undefined || toke
 /** The logo of the share or fund a market follows, from a tokenized one. */
 const hlLogoUrl = (market: HlMarket): string | undefined => assetLogoUrl(market.asset) ?? assetLogoUrl(market.ticker) ?? assetLogoUrl(market.label);
 
-/** A price: cents for small, no cents for big values. */
+/** A price: always two decimals ("135,30 $"), four below a dollar, none for big values. */
 function usd(value: number): string {
-  return value >= 10_000 ? `${num(value, 0)} $` : value >= 1 ? `${num(value, 2)} $` : `${num(value, 4)} $`;
+  if (value >= 10_000) return `${num(value, 0)} $`;
+  return value >= 1 ? `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $` : `${num(value, 4)} $`;
 }
 
 /** The price of a market of Hyperliquid in what it counts: dollars, index points, percent, a company's value … */

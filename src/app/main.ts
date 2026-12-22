@@ -6,7 +6,7 @@ import { BrowserWallet } from './browser-wallet.ts';
 import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
 import { type CycleHost, CycleDriver, Engine, LogBuffer } from './engine.ts';
 import { chainLabel } from '../chains.ts';
-import { COINBASE_CHAIN, newestCoinbaseNumber } from '../coinbase-tokens.ts';
+import { COINBASE_CHAIN } from '../coinbase-tokens.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
 import { type PoolKey, UniswapV4 } from '../uniswap-v4.ts';
 import {
@@ -220,17 +220,18 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   // the pool finder reads its list at every start of the app (and when the app comes back after a while)
   // the live prices of the tokenized ETFs and metals (tab "Pools", switch "ETF"); their pools join the pool finder
   const rwaMarket = new RwaMarket(platform, () => ui.update());
-  // the tokenized stocks, and everything of the tab on Solana (read when the tab "ETF" is shown, kept an hour); once a
-  // day it asks Base how many tokens Coinbase has made (not in the tests, whose chains have none)
-  const stockMarket = new StockMarket(platform, () => ui.update(), contracts.pagePauseMs, async (known) => {
-    if (contracts.rewardToken) return known;
-    const base = new PostRpcProvider(rpcUrlOf(settings, COINBASE_CHAIN), platform.post, BigInt(COINBASE_CHAIN), { fallbacks: rpcFallbacksOf(settings, COINBASE_CHAIN) });
+  // the tokenized stocks, and everything of the tab on Solana (read when the tab "ETF" is shown, kept an hour); Base
+  // itself tells what the pools there hold and, once a day, how many tokens Coinbase has made (not in the tests, whose
+  // chains have none of these tokens)
+  const baseCall = async (to: string, data: string): Promise<string> => {
+    const base = new PostRpcProvider(rpcUrlOf(settings, COINBASE_CHAIN), platform.post, BigInt(COINBASE_CHAIN), { fallbacks: rpcFallbacksOf(settings, COINBASE_CHAIN), timeoutMs: 10_000 });
     try {
-      return await newestCoinbaseNumber((to, data) => base.call({ to, data }), known);
+      return await base.call({ to, data });
     } finally {
       base.destroy();
     }
-  });
+  };
+  const stockMarket = new StockMarket(platform, () => ui.update(), contracts.pagePauseMs, contracts.rewardToken ? undefined : baseCall);
   // Hyperliquid's stock, index, ETF, commodity, currency and interest-rate markets (read when the tab "ETF" is shown,
   // kept 15 minutes)
   const hlFunds = new HlFunds(platform, () => ui.update(), contracts.pagePauseMs);

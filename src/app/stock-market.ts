@@ -1,14 +1,15 @@
 // Live price, liquidity and volume for what the tab "ETF" shows besides the catalog's EVM tokens (rwa-market.ts):
-// the tokenized stocks on the EVM chains from DexScreener (30 tokens a call, one pool of each; a token whose pool is
-// against a token nobody knows is asked for alone, with all of its pools: src/screener.ts; X Layer, which DexScreener
-// does not know, from GeckoTerminal) and everything on Solana, stocks, funds and metals, from Jupiter (100 tokens a
-// call). Read when the tab is shown and kept for an hour, also between starts of the app; what did not answer keeps its
+// the tokenized stocks on the EVM chains from DexScreener (30 tokens a call, one pool of each; a token whose pool does
+// not count or holds far less than is known of the token is asked for alone, with all of its pools: src/screener.ts;
+// X Layer, which DexScreener does not know, from GeckoTerminal) and everything on Solana, stocks, funds and metals, from
+// Jupiter (100 tokens a call). What the pools on Base hold is read from the chain, where DexScreener often loses count.
+// Read when the tab is shown and kept for an hour, also between starts of the app; what did not answer keeps its
 // numbers of the last reading.
 // Once a day it also looks for new tokens of Coinbase: they come every few days, faster than the lists of the app, and
 // their addresses follow from a running number (src/coinbase-tokens.ts). Those a DEX trades join the tab.
-import { COINBASE_CHAIN, COINBASE_LAST_NUMBER, coinbaseTokenAddress } from '../coinbase-tokens.ts';
+import { COINBASE_CHAIN, COINBASE_LAST_NUMBER, coinbaseTokenAddress, newestCoinbaseNumber } from '../coinbase-tokens.ts';
 import { type RwaLive, type RwaToken, RWA_SOLANA, RWA_TOKENS, parseRwaLive, rwaKey, rwaLiveUrls, rwaTokenAt } from '../rwa.ts';
-import { type PoolSide, bestPools } from '../screener.ts';
+import { type PoolSide, bestPools, withReserves } from '../screener.ts';
 import { foundCoinbaseToken, stockTokenAt, stockTokens } from '../stock-tokens.ts';
 import { sleep } from '../timers.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
@@ -19,12 +20,12 @@ export const STOCKS_MAX_AGE_MS = 60 * 60_000;
 /** After a reading that brought nothing, the next one waits this long (the tab asks at every drawing). */
 const RETRY_AFTER_MS = 60_000;
 const TIMEOUT_MS = 30_000;
-/** Pause between two calls (both services allow at least 60 a minute). */
-const PAUSE_MS = 400;
+/** Pause between two calls (DexScreener allows 300 a minute, Jupiter gets three calls). */
+const PAUSE_MS = 250;
 const PER_SCREENER_CALL = 30;
 const PER_JUPITER_CALL = 100;
-/** Tokens asked for alone in one reading at most (18 of 244 on 22.12.2026). */
-const MOST_ALONE = 30;
+/** Tokens asked for alone in one reading at most (about 45 of 244 on 22.12.2026). */
+const MOST_ALONE = 60;
 /** Coinbase's new tokens are looked for this often … */
 const SEARCH_AFTER_MS = 24 * 60 * 60_000;
 /** … and listed from this liquidity on (below it a pool is one in name only). */
@@ -113,7 +114,7 @@ export function parseJupiterTokens(raw: unknown): Map<string, RwaLive> {
   return out;
 }
 
-const NO_POOL: PoolSide = { symbol: '', name: '', liquidityUsd: 0, known: false, lopsided: false };
+const NO_POOL: PoolSide = { symbol: '', name: '', liquidityUsd: 0, counts: false, lopsided: false };
 
 const liveOf = ({ liquidityUsd, priceUsd, volumeUsd }: PoolSide): RwaLive => ({
   liquidityUsd,
@@ -122,6 +123,16 @@ const liveOf = ({ liquidityUsd, priceUsd, volumeUsd }: PoolSide): RwaLive => ({
 });
 
 type Request = (call: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
+
+/** What one reading or search knows, and what it has done so far. */
+interface Pass {
+  /** Liquidity to expect of a token (its rwaKey); `named`: the answer has a pool of it. */
+  expected: (key: string, named: boolean) => number;
+  /** Tokens asked for alone. */
+  alone: number;
+  /** Base did not answer: not asked again. */
+  silent: boolean;
+}
 
 /** A token of Coinbase the app found itself: address (small letters), symbol, name, liquidity in dollars. */
 type FoundRow = [address: string, symbol: string, name: string, liquidityUsd: number];
@@ -162,8 +173,8 @@ export class StockMarket {
     private readonly platform: AppPlatform,
     private readonly onChange: () => void,
     private readonly pauseMs = PAUSE_MS,
-    /** The highest number of Coinbase's tokens on Base from a known one on, read from the chain. */
-    private readonly newestNumber?: (known: number) => Promise<number>,
+    /** One eth_call on Base. */
+    private readonly baseCall?: (to: string, data: string) => Promise<string>,
   ) {
     try {
       const saved = JSON.parse(platform.storage.get(STORAGE_KEY) ?? 'null') as Saved | null;
@@ -190,29 +201,44 @@ export class StockMarket {
     return JSON.parse(response.body) as unknown;
   }
 
+  /** One call to DexScreener; on Base with what the pools hold on the chain, where it answers. */
+  private async askPools(request: Request, chainId: string, url: string, pass: Pass): Promise<unknown> {
+    const raw = await this.ask(request, url);
+    if (chainId !== COINBASE_CHAIN || !this.baseCall || pass.silent) return raw;
+    try {
+      return await withReserves(raw, this.baseCall);
+    } catch {
+      pass.silent = true;
+      return raw;
+    }
+  }
+
   /**
    * One call to DexScreener: the best pool of each asked token, without liquidity where it has none that counts. Where
-   * the answer names a doubtful pool, all pools of that token are looked at (`alone` counts these calls); without an
-   * answer to that the token is missing in the result, if nothing is known of it.
+   * the answer names a doubtful pool, or one with less than half of the liquidity to expect, all pools of that token are
+   * looked at; without an answer to that the token is missing in the result, if nothing is sure about it.
    */
-  private async screen(request: Request, call: StockCall, alone: { calls: number }): Promise<Map<string, PoolSide>> {
+  private async screen(request: Request, call: StockCall, pass: Pass): Promise<Map<string, PoolSide>> {
     const asked = call.addresses!;
-    const { best, unsure } = bestPools(await this.ask(request, call.url), call.chainId, asked);
+    const { best, unsure } = bestPools(await this.askPools(request, call.chainId, call.url, pass), call.chainId, asked);
     // an answer without any token is no news about them
     if (!best.size && !unsure.size) return best;
     for (const address of asked) {
-      if (!unsure.has(address)) {
-        if (!best.has(address)) best.set(address, NO_POOL);
+      const pool = best.get(address);
+      const low = (pool?.liquidityUsd ?? 0) < pass.expected(rwaKey(call.chainId, address), pool !== undefined || unsure.has(address)) / 2;
+      if (!low && !unsure.has(address)) {
+        if (!pool) best.set(address, NO_POOL);
         continue;
       }
-      if (alone.calls >= MOST_ALONE) continue;
-      alone.calls++;
+      if (low) best.delete(address);
+      if (pass.alone >= MOST_ALONE) continue;
+      pass.alone++;
       await sleep(this.pauseMs);
       try {
-        const raw = await this.ask(request, `https://api.dexscreener.com/token-pairs/v1/${SCREENER_CHAINS[call.chainId]}/${address}`);
+        const raw = await this.askPools(request, call.chainId, `https://api.dexscreener.com/token-pairs/v1/${SCREENER_CHAINS[call.chainId]}/${address}`, pass);
         best.set(address, bestPools(raw, call.chainId, [address]).best.get(address) ?? NO_POOL);
       } catch {
-        // the numbers of the first answer or of the last reading stay
+        // the number of the last reading stays, or that of the first answer
       }
     }
     return best;
@@ -250,7 +276,8 @@ export class StockMarket {
     if (!request) return Promise.resolve();
     this.running = (async () => {
       const read = new Map<string, RwaLive>();
-      const alone = { calls: 0 };
+      const listed = new Map(stockTokens().flatMap((token) => token.chains.map((chain) => [rwaKey(chain.chainId, chain.address), chain.liquidityUsd] as const)));
+      const pass: Pass = { expected: (key) => Math.max(listed.get(key) ?? 0, this.live.get(key)?.liquidityUsd ?? 0), alone: 0, silent: false };
       let answered = 0;
       let failed: string | undefined;
       try {
@@ -258,7 +285,7 @@ export class StockMarket {
           if (index > 0) await sleep(this.pauseMs);
           try {
             if (call.addresses) {
-              for (const [address, pool] of await this.screen(request, call, alone)) read.set(rwaKey(call.chainId, address), liveOf(pool));
+              for (const [address, pool] of await this.screen(request, call, pass)) read.set(rwaKey(call.chainId, address), liveOf(pool));
             } else {
               const raw = await this.ask(request, call.url);
               for (const [key, value] of call.chainId === RWA_SOLANA ? parseJupiterTokens(raw) : parseRwaLive(raw, call.chainId)) read.set(key, value);
@@ -299,16 +326,17 @@ export class StockMarket {
     this.searching = (async () => {
       try {
         // without the chain's answer: the numbers known so far
-        const lastNumber = (await this.newestNumber?.(this.lastNumber).catch(() => undefined)) ?? this.lastNumber;
+        const lastNumber = this.baseCall ? await newestCoinbaseNumber(this.baseCall, this.lastNumber).catch(() => this.lastNumber) : this.lastNumber;
         const before = new Map(this.found.map((row) => [row[0], row]));
         const rows: FoundRow[] = [];
         const read = new Map<string, RwaLive>();
-        const alone = { calls: 0 };
+        // a token with too little in the named pool may have a better one
+        const pass: Pass = { expected: (key, named) => Math.max(this.live.get(key)?.liquidityUsd ?? 0, named ? 2 * FOUND_MIN_USD : 0), alone: 0, silent: false };
         let complete = true;
         for (const call of screenerCalls(COINBASE_CHAIN, unlistedCoinbase(lastNumber))) {
           await sleep(this.pauseMs);
           try {
-            for (const [address, pool] of await this.screen(request, call, alone)) {
+            for (const [address, pool] of await this.screen(request, call, pass)) {
               if (pool.liquidityUsd < FOUND_MIN_USD || !pool.symbol) continue;
               rows.push([address, pool.symbol, pool.name, pool.liquidityUsd]);
               read.set(rwaKey(COINBASE_CHAIN, address), liveOf(pool));
