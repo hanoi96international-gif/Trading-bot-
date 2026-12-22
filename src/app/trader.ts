@@ -1108,6 +1108,12 @@ export class Trader {
     };
   }
 
+  /** Hook of a Uniswap V4 pool as its PositionManager knows it (undefined: no position there yet, or no answer). */
+  async v4Hook(chainId: string, poolId: string): Promise<string | undefined> {
+    const v4 = await this.v4(chainId);
+    return v4 ? (await v4.poolKey(poolId.toLowerCase())).hooks : undefined;
+  }
+
   /**
    * Key of the Uniswap V4 pool a source named by its id: stored in the PositionManager for pools with positions,
    * else from the pool details of KyberSwap; checked against the id, and only without a hook.

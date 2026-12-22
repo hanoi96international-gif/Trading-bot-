@@ -38,7 +38,7 @@ const TIMEOUT_MS = 90_000;
 const SOURCE_TIMEOUT_MS = 30_000;
 /** Pools kept per category and sort order between starts. */
 const KEPT_PER_CATEGORY = 100;
-/** Uniswap V4 pools of Merkl whose hook is looked up at KyberSwap, at most. */
+/** Uniswap V4 pools of Merkl the chain does not know whose hook is looked up at KyberSwap, at most. */
 const MAX_HOOK_LOOKUPS = 25;
 const ZERO = '0x0000000000000000000000000000000000000000';
 /**
@@ -46,7 +46,7 @@ const ZERO = '0x0000000000000000000000000000000000000000';
  * list saved by an app with other rules is shown, but read again at once (an update that adds a chain shows its pools
  * at the next start, not only when the kept list is old).
  */
-export const FINDER_RULES = `2|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
+export const FINDER_RULES = `3|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
 
 export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
 
@@ -133,6 +133,8 @@ export class PoolFinder {
     private readonly rwa?: RwaMarket,
     /** The pools with a gauge read from the chains: all of Aero and up., with the APR by range. */
     private readonly chain?: ChainPoolReader,
+    /** Hook of a Uniswap V4 pool as its position manager knows it (undefined: unknown there). */
+    private readonly v4Hook?: (chainId: string, poolId: string) => Promise<string | undefined>,
   ) {
     for (const key of OLD_STORAGE_KEYS) {
       try {
@@ -450,7 +452,8 @@ export class PoolFinder {
 
   /**
    * Merkl's Uniswap V4 pools without a hook: those in KyberSwap's list (it lists V4 pools without hook only), the
-   * others looked up at KyberSwap; a pool that cannot be looked up is left out (the bot manages no pool with a hook).
+   * others by the key the chain has of them, or else looked up at KyberSwap. A pool nobody knows is left out (its hook
+   * could keep the bot out).
    */
   private async withoutHooks(request: Requester, pools: FinderPool[], kyber: readonly FinderPool[]): Promise<FinderPool[]> {
     const known = new Set(kyber.map((pool) => pool.id));
@@ -458,7 +461,10 @@ export class PoolFinder {
     const checked = await Promise.all(
       pools.map(async (pool) => {
         if (pool.bot !== 'uniswap-v4' || known.has(pool.id)) return pool;
-        if (!pool.chainId || !pool.address || ++lookups > MAX_HOOK_LOOKUPS) return undefined;
+        if (!pool.chainId || !pool.address) return undefined;
+        const hook = await this.v4Hook?.(pool.chainId, pool.address).catch(() => undefined);
+        if (hook !== undefined) return hook === ZERO ? pool : undefined;
+        if (++lookups > MAX_HOOK_LOOKUPS) return undefined;
         try {
           const key = parseKyberV4Key(await getJson(request, kyberPoolUrl(pool.chainId, pool.address)));
           return key && key.hooks === ZERO ? pool : undefined;

@@ -39,9 +39,10 @@ interface ForkChain {
    * Pools of each DEX to try in turn; `other` is the second token (default: the wrapped gas coin). `nextIdSlot`: storage
    * slot of the position manager's next token id (uint176 _nextId, as in integral-fork.ts). HyperEVM's RPCs answer every
    * block with the newest state, so positions minted on the chain meanwhile get the fork's next ids and may be farmed
-   * there already; the fork's counter moves far ahead.
+   * there already; the fork's counter moves far ahead. `address`: exactly this pool (a Uniswap V4 pool id), as the
+   * finder's "Im Bot anlegen" names it.
    */
-  targets: { dex: DexId; keys: number[]; other?: string; nextIdSlot?: number; amount?: string }[];
+  targets: { dex: DexId; keys: number[]; other?: string; nextIdSlot?: number; amount?: string; address?: string }[];
   /**
    * Swaps from the stablecoin the app must make on this chain (best way, then sent): `dex` is the DEX the best way
    * must take, if given (Robinhood Chain: Uniswap V4, whose newer UniversalRouter decodes swaps differently).
@@ -142,6 +143,13 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       // PancakeSwap V3: no QuoterV2 on the chain (the app's own, pancakeV3SwapCallback); WETH/USDG 0.05 %, a thin pool
       // (December 2026): 10 USDG
       { dex: 'pancake-v3', keys: [500, 100], amount: '10' },
+      // Uniswap V4: a pool of a Merkl campaign by its id, USDG/DKNG 0.05 % with tick spacing 5 (December 2026)
+      {
+        dex: 'uniswap-v4',
+        keys: [500],
+        other: '0x0ef754390ff70ee1f2326b3be86f3e51bd0e425c',
+        address: '0x3cff9094ae0ac58c18a3600aa13ba2668c5b6ab49f48037d49a5c5b55e9dd803',
+      },
     ],
     // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
     swaps: [{ token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' }],
@@ -368,7 +376,7 @@ for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
 const targets = (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
 /** Pools the app put a position into (for FORK_REBALANCE). */
 const created: PoolInfo[] = [];
-for (const { dex, keys, other, nextIdSlot, amount: put = '300' } of targets) {
+for (const { dex, keys, other, nextIdSlot, amount: put = '300', address } of targets) {
   if (nextIdSlot !== undefined) {
     const manager = dexContracts(dex, CHAIN_ID)!.positionManager;
     const slot = `0x${nextIdSlot.toString(16)}`;
@@ -385,7 +393,7 @@ for (const { dex, keys, other, nextIdSlot, amount: put = '300' } of targets) {
     try {
       const tokens: [string, string] = [getAddress(other ?? WRAPPED), STABLE];
       const found = await trader.poolInfo(
-        keyedByTickSpacing(dex) ? { chainId: CHAIN_ID, dex, tokens, tickSpacing: key } : { chainId: CHAIN_ID, dex, tokens, fee: key },
+        keyedByTickSpacing(dex) ? { chainId: CHAIN_ID, dex, tokens, tickSpacing: key } : { chainId: CHAIN_ID, dex, tokens, fee: key, address },
       );
       const stableIs0 = getAddress(found.token0.address) === getAddress(STABLE);
       plan = await trader.planCreate({

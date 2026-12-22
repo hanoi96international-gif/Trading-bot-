@@ -96,6 +96,10 @@ import {
 } from './dom.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, PositionPayout, SlotStatus } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
+import { MerklRewardsBook } from './merkl-rewards.ts';
+import { MerklView } from './merkl-ui.ts';
+import { MERKL_DISTRIBUTOR } from '../merkl.ts';
+import { sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, addWorth, parseWorth, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
 import { type IconName, icon } from './icons.ts';
@@ -426,6 +430,9 @@ export class AppUi {
   private readonly bots: BotRunner;
   /** Zap out: what a position paid out, swapped into the token the user chose (kept until done). */
   private readonly zaps: ZapQueue;
+  /** Rewards of Merkl's campaigns the wallet can claim, and their card on the overview. */
+  private readonly merkl: MerklRewardsBook;
+  private readonly merklView: MerklView;
   /** The tab "Bots". */
   private readonly botsView: BotsView;
   /** A swap or a new position is being sent (one at a time). */
@@ -693,6 +700,46 @@ export class AppUi {
       // the wallet's list (and what the forms say about it) shows the balances after a bot's purchase
       walletMoved: () => this.loadBalances(0),
     });
+    this.merkl = new MerklRewardsBook({
+      storage: platform.storage,
+      address: () => this.engine?.address,
+      chains: () => knownChainIds(hooks.settings),
+      requester,
+      node: (chainId) => this.wallet.provider(chainId),
+      distributor: hooks.contracts.merklDistributor ?? MERKL_DISTRIBUTOR,
+      priceOf: (chainId, token) => this.tokenUsd(chainId, token),
+      gasUsd: (chainId, units) => this.bots.gasUsd(chainId, units),
+      chainBusy: (chainId) => !this.engine || this.engine.chainBusy(chainId),
+      tokenMeta: async (chainId, token) => {
+        const meta = await this.wallet.token(chainId, token);
+        if (!meta) throw new TradeError(`${token} ist auf ${chainLabel(chainId)} kein Token.`);
+        return meta;
+      },
+      send: (chainId, tx) => {
+        if (!this.engine) throw new TradeError('Keine Wallet in der App.');
+        return this.engine.sendLock(chainId).run(() => sendAndWait(this.wallet, chainId, tx, (message) => new TradeError(message)));
+      },
+      changed: () => {
+        this.merklView.bump();
+        if (this.tab === 'start' || this.tab === 'bots') this.update();
+      },
+    });
+    this.merklView = new MerklView({
+      book: this.merkl,
+      harvest: (chainId) => {
+        const bot = this.bots.list().find((entry) => entry.kind === 'harvest' && entry.enabled && entry.mode !== 'test' && entry.chains.includes(chainId));
+        return bot?.kind === 'harvest' && hooks.settings.running && !this.bots.halted ? { minUsd: bot.minUsd } : undefined;
+      },
+      newHarvest: (chains) => this.botsView.editDialog('harvest', undefined, { chains }),
+      targets: (chainId) => this.payoutTokens(chainId),
+      toast: (text, error) => this.toast(text, error),
+      openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
+      runTrade: (title, run) => this.runTrade(title, run),
+      claimed: (chainId, title, hash) => this.history.add({ at: Date.now(), chainId, kind: 'claim', title, detail: 'Merkl', hash, status: 'ok' }),
+      payout: (payout) => this.takePayout(payout),
+      errorText: (error) => tradeErrorText(error),
+      changed: () => this.update(true),
+    });
     this.botsView = new BotsView({
       runner: this.bots,
       settings: hooks.settings,
@@ -701,6 +748,7 @@ export class AppUi {
       walletTokens: () => this.balances?.tokens ?? [],
       positionChains: () => [...new Set(hooks.settings.slots.map((slot) => slot.chainId))],
       coreUsdc: () => this.hyperCore?.usdcFree(),
+      merklRewards: () => this.merkl.state().chains,
       positions: () => this.guardPositions(),
       solanaPrice: (mint) => this.solanaView.priceOf(mint),
       toast: (text, error) => this.toast(text, error),
@@ -1187,6 +1235,7 @@ export class AppUi {
           this.botShortNotice(),
           this.zapNotice(),
           this.backgroundCard(status, true),
+          this.merklView.card(),
           this.positionsSummary(status),
           this.totalCard(status),
           this.recentCard(status),
@@ -1302,6 +1351,7 @@ export class AppUi {
       settings.walletConnectProjectId,
       this.bots.version,
       this.botsView.version,
+      this.merklView.version,
       this.zaps.list().map((job) => job.tokens.filter((token) => !token.done).length),
       this.poolSignature(),
       this.balancesSignature(),
@@ -1810,7 +1860,7 @@ export class AppUi {
             'Pools mit neuen Token: sehr hohes Risiko (der Kurs kann abstürzen, der Token kann wertlos oder nicht verkäuflich ' +
             'sein). Solide Erträge: mindestens 30 Tage Daten und Ø-APR ab 8 % ohne Ausreißer. Geringe Schwankung: die APR ' +
             'ändert sich von Tag zu Tag kaum. Farming: zahlt Rewards zusätzlich zu den Gebühren (Merkl: abholen auf ' +
-            'merkl.xyz). „gerade hoch“: die APR liegt weit über dem 30-Tage-Schnitt, oft nur kurz.',
+            'der Übersicht oder mit dem Ernte-Bot). „gerade hoch“: die APR liegt weit über dem 30-Tage-Schnitt, oft nur kurz.',
         ),
         h(
           'p',
@@ -1967,7 +2017,7 @@ export class AppUi {
         ? h(
             'span',
             { class: 'badge tag-merkl' },
-            `Merkl +${percent(pool.merkl.apr)}${pool.merkl.endsAt ? ` bis ${new Date(pool.merkl.endsAt).toLocaleDateString('de-DE')}` : ''}`,
+            `Merkl +${percent(pool.merkl.apr)}${pool.merkl.symbols?.length ? ` in ${pool.merkl.symbols.slice(0, 2).join(', ')}` : ''}${pool.merkl.endsAt ? ` bis ${new Date(pool.merkl.endsAt).toLocaleDateString('de-DE')}` : ''}`,
           )
         : null,
       pool.trending ? h('span', { class: 'badge tag-trend' }, 'Trend') : null,
@@ -2370,6 +2420,7 @@ export class AppUi {
             this.bots.clearAll();
             await this.walletConnect?.clear().catch(() => undefined);
             this.zaps.clear();
+            this.merkl.clear();
             this.solanaView.positions.clear();
             this.solanaView.reloadKey();
             this.toast('Wallet entfernt.');
@@ -4436,6 +4487,10 @@ export class AppUi {
   }
 
   /** Dollar price of a token from the wallet's price oracle of its chain (undefined if it has none). */
+  async v4Hook(chainId: string, poolId: string): Promise<string | undefined> {
+    return this.engine ? this.trader.v4Hook(chainId, poolId) : undefined;
+  }
+
   async tokenUsd(chainId: string, token: string): Promise<number | undefined> {
     return (await this.wallet.oracle(chainId))?.usd(token);
   }
@@ -4870,6 +4925,7 @@ export class AppUi {
           ),
         ),
         rewardsHero(view, slot.chainId),
+        this.merklLine(slot, view),
         this.rangeBox(slot, view),
         this.positionOps(slot, view, bot),
       ]);
@@ -5363,6 +5419,30 @@ export class AppUi {
   }
 
   /**
+   * A campaign of Merkl pays positions in exactly this pool on top of the fees: what, how much and until when. Its
+   * rewards are the wallet's, claimed on the overview (staked positions are the gauge's or farm's, not told here).
+   */
+  private merklLine(slot: SlotStatus, view: PositionView): HTMLElement | null {
+    if (view.staked || !view.inWallet || !view.pool) return null;
+    const address = view.pool.toLowerCase();
+    const campaign = this.hooks.poolFinder.state().pools.find((pool) => pool.merkl && pool.chainId === slot.chainId && pool.address === address)?.merkl;
+    if (!campaign || (campaign.endsAt !== undefined && campaign.endsAt < Date.now())) return null;
+    const open = this.merkl.state().chains.find((chain) => chain.chainId === slot.chainId);
+    return h(
+      'p',
+      { class: 'small merkl-line' },
+      icon('gift'),
+      h(
+        'span',
+        {},
+        `Merkl zahlt hier zusätzlich etwa ${percent(campaign.apr)} APR${campaign.symbols?.length ? ` in ${campaign.symbols.join(', ')}` : ''}` +
+          `${campaign.endsAt ? ` (bis ${new Date(campaign.endsAt).toLocaleDateString('de-DE')})` : ''}, meist nur, solange der Preis in der Range liegt. ` +
+          (open && open.usd > 0 ? `Abholbar auf ${chainLabel(slot.chainId)}: ${money(open.usd)}.` : 'Abholen auf der Übersicht, sobald Merkl sie freigibt.'),
+      ),
+    );
+  }
+
+  /**
    * A pool of the same two tokens on the same chain that paid clearly more over 30 days (pool finder), with the way
    * to it: the finder, or a new position there straight from the app.
    */
@@ -5646,6 +5726,17 @@ export class AppUi {
     return held?.symbol ?? listedToken(chainId, address)?.symbol ?? shortAddress(address);
   }
 
+  /** Tokens a payout can be swapped into without a search: the stablecoins of the chain and what the wallet holds. */
+  private payoutTokens(chainId: string): { address: string; symbol: string }[] {
+    const tokens = new Map(knownStables(chainId).map((address) => [address, this.symbolOn(chainId, address)]));
+    for (const token of this.balances?.tokens ?? []) {
+      if (token.chainId !== chainId || !token.address || token.amount <= 0n) continue;
+      const address = getAddress(token.address);
+      if (!tokens.has(address)) tokens.set(address, token.symbol);
+    }
+    return [...tokens].map(([address, symbol]) => ({ address, symbol }));
+  }
+
   /** The two tokens of a position (checksummed), or undefined while they are not read. */
   private pairOf(slot: SlotStatus, view: PositionView): [TokenChoice, TokenChoice] | undefined {
     const addresses = view.tokenAddresses ?? [];
@@ -5675,10 +5766,7 @@ export class AppUi {
     };
     for (const token of pair) add(token.value, token.symbol);
     add('native', gas);
-    for (const address of knownStables(chainId)) add(address, this.symbolOn(chainId, address));
-    for (const token of this.balances?.tokens ?? []) {
-      if (token.chainId === chainId && token.address && token.amount > 0n) add(getAddress(token.address), token.symbol);
-    }
+    for (const token of this.payoutTokens(chainId)) add(token.address, token.symbol);
     if (options.preset) add(options.preset.value, options.preset.symbol);
     const select = h('select', { 'aria-label': 'Auszahlen als' }) as HTMLSelectElement;
     select.appendChild(
@@ -7234,6 +7322,7 @@ export class AppUi {
     this.walletConnect?.wake();
     this.update(true);
     this.refreshLive(5000);
+    this.merkl.refreshIfOlder(5 * 60_000);
     void this.refreshAprAll();
     this.autoFindPositions(SEARCH_ON_RETURN_MS);
     this.solanaView.autoFindPositions(SEARCH_ON_RETURN_MS);

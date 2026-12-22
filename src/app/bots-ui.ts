@@ -85,6 +85,8 @@ export interface BotsViewHooks {
   positionChains(): string[];
   /** USDC on HyperCore that nothing uses (spot and perps), for the funding carry's hint. */
   coreUsdc?(): number | undefined;
+  /** Rewards the wallet can claim at Merkl, by chain (for the harvest bot's hint). */
+  merklRewards?(): readonly { chainId: string; usd: number }[];
   /** Positions of the app that a protection can watch (in the wallet, not empty). */
   positions(): BotPosition[];
   /** Dollar price of a token on Solana (Jupiter). */
@@ -146,6 +148,8 @@ const PORTFOLIO_RISK_TEXTS: Record<PortfolioRisk, string> = {
 const IDLE_STABLE_USD = 100;
 /** Gas coin below this (dollars) on a chain with positions: the gas guard is recommended. */
 const LOW_GAS_USD = 1;
+/** Rewards at Merkl from this value on suggest the harvest bot (it claims from 5 $ on by default). */
+const MERKL_FIT_USD = 1;
 
 /** Choices of the savings plan's reminder (hours before a buy). */
 const REMIND_CHOICES: [number, string][] = [
@@ -740,6 +744,10 @@ export class BotsView {
         return native?.usd !== undefined && native.usd < LOW_GAS_USD;
       });
     if (low.length && !bots.some((bot) => bot.kind === 'gas')) out.set('gas', `Passt zu dir: wenig Gas auf ${low.map((chainId) => chainLabel(chainId)).join(', ')}.`);
+    const lying = (this.hooks.merklRewards?.() ?? []).filter((chain) => chain.usd >= MERKL_FIT_USD && !bots.some((bot) => bot.kind === 'harvest' && bot.chains.includes(chain.chainId)));
+    if (lying.length) {
+      out.set('harvest', `Passt zu dir: ${money(lying.reduce((sum, chain) => sum + chain.usd, 0))} Rewards liegen bei Merkl (${lying.map((chain) => chainLabel(chain.chainId)).join(', ')}).`);
+    }
     const core = this.hooks.coreUsdc?.();
     if (core !== undefined && core >= IDLE_STABLE_USD && !bots.some((bot) => bot.kind === 'carry')) {
       out.set('carry', `Passt zu dir: ${money(core)} USDC liegen auf HyperCore; der Funding-Carry verdient dort das Funding der Longs.`);
@@ -768,7 +776,7 @@ export class BotsView {
   }
 
   /** The form of a bot: new (from a template) or to change one. */
-  editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string; crossChain?: boolean }): void {
+  editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string; crossChain?: boolean; chains?: string[] }): void {
     const settings = this.hooks.settings;
     const chains = knownChainIds(settings);
     const base = existing ?? this.defaults(kind, chains, preset);
@@ -1798,7 +1806,7 @@ export class BotsView {
     }
   }
 
-  private defaults(kind: BotKind, chains: string[], preset?: { slotId?: string; crossChain?: boolean }): BotSettings {
+  private defaults(kind: BotKind, chains: string[], preset?: { slotId?: string; crossChain?: boolean; chains?: string[] }): BotSettings {
     const positionChains = this.hooks.positionChains().filter((chainId) => chains.includes(chainId));
     const chainId = positionChains[0] ?? (chains.includes('8453') ? '8453' : chains[0]!);
     const common = {
@@ -1820,7 +1828,8 @@ export class BotsView {
       case 'yield':
         return { ...common, kind, token: '', keep: '', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false };
       case 'harvest':
-        return { ...common, kind, chains: positionChains.length ? positionChains : [chainId], minUsd: 5, target: 'stable', everyHours: 24 };
+        // the chains where rewards lie already, else those of the positions
+        return { ...common, kind, chains: preset?.chains?.length ? preset.chains.filter((id) => chains.includes(id)) : positionChains.length ? positionChains : [chainId], minUsd: 5, target: 'stable', everyHours: 24 };
       case 'trader':
         return { ...common, kind, token: '', quote: '', budgetUsd: 500, timeframe: '4h', maxDrawdownPercent: 25 };
       case 'portfolio': {

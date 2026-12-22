@@ -218,7 +218,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     // the wallet's oracle prices a farm's reward the farms themselves do not (called once the list is read)
     (chainId: string, token: string): Promise<number | undefined> => ui.tokenUsd(chainId, token),
   );
-  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools);
+  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, (chainId, poolId) => ui.v4Hook(chainId, poolId));
   const ui: AppUi = new AppUi(root, {
     poolFinder,
     rwaMarket,

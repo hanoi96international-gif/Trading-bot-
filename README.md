@@ -27,6 +27,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Solana-Positionen auf Orca, Raydium und Meteora (DLMM): anzeigen, anlegen, rebalancen, Compound, Schutz | ja (ab 1.22.0, Meteora ab 1.48.0, Schutz ab 1.58.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
 | Bots: Sparplan, Kurs-Orders, Gas-Wächter, Zins-Optimierer, Ernte-Bot (Merkl) | ja (ab 1.15.0) | nein |
+| Rewards bei Merkl (Kampagnen für Pools und Vaults): anzeigen und abholen | ja (ab 1.59.0) | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
 
 ## Was der Bot genau macht
@@ -517,6 +518,13 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 
 ### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0 und 1.44.0)
 
+**Neu in 1.59.0: alle Kampagnen-Pools von Merkl.** Ob ein Uniswap-V4-Pool einen Hook hat, fragte die App bisher bei
+KyberSwap nach; ohne dessen Antwort fielen solche Pools aus der Liste. Jetzt liest sie es direkt an der Chain. Am
+22.12.2026 kamen so alle 30 laufenden Kampagnen an, davon 16 auf der Robinhood Chain (bezahlt in USDG, viele nur für
+ein bis zwei Wochen). Das Abzeichen nennt jetzt auch den Token, in dem Merkl zahlt. Kampagnen, für die man eine
+Position erst bei einem Vertrag anmelden muss („Subscribed“), zeigt die App nicht: Der Bot meldet nichts an und
+bekäme dort keine Rewards.
+
 **Neu in 1.44.0: alle Farmen der kleineren DEXe.** DefiLlama führt von vielen DEXen nur einen Teil der Pools mit
 Rewards (am 19.12.2026 z. B. Supernova 5 von 52 Farmen, Blackhole 13 von 58, Thena 9 von 96, KittenSwap 4 von 65). Der
 Pool-Finder liest diese DEXe deshalb wie Aero und die CAKE-Farmen direkt von der Chain (Quelle „Chain“):
@@ -672,8 +680,9 @@ auf Uniswap, GLD/USDG und USO/USDG auf der Robinhood Chain), soweit der Bot sie 
   dasselbe, der Pfeil daneben zeigt die Richtung.
 
 - **Vier Quellen:** DefiLlama, **KyberSwap Earn** (auch kleine, junge Pools mit sehr hoher APR), **Merkl**
-  (Reward-Kampagnen auf Uniswap, PancakeSwap und SushiSwap; die Rewards bekommt eine Position in der Wallet, solange
-  der Preis in ihrer Range ist, abholen auf merkl.xyz) und **GeckoTerminal** (Trend-Pools). Nennt eine Quelle die
+  (Reward-Kampagnen auf Uniswap, PancakeSwap und SushiSwap, ab 1.59.0 auch HyperSwap, Project X, Pharaoh, Fluxion und
+  QuickSwap; die Rewards bekommt eine Position in der Wallet, solange der Preis in ihrer Range ist, abholen auf der
+  Übersicht oder mit dem Ernte-Bot) und **GeckoTerminal** (Trend-Pools). Nennt eine Quelle die
   Adresse des Pools, legt „Im Bot anlegen“ die Position genau in diesem Pool an (gegen die Factory des DEX geprüft,
   Uniswap V4 nur ohne Hook).
 - **Nur Pools, in die der Bot einzahlen kann** (der Schalter „Bot-fähig“ entfällt). Gebühren über 3 % und APR über
@@ -1048,7 +1057,9 @@ größte DEX dort nach Uniswap) und **Camelot V3** auf **Arbitrum**. Rebalance, 
 - Der Quoter nennt keinen Preis nach dem Tausch. Die App fragt deshalb zweimal (die Menge und 0,1 % mehr) und
   liest daraus den Preis am Ende des Tauschs, wie bei Uniswap V4. Das braucht der Schutz vor zu dünnen Pools.
 - Farming-Belohnungen (Incentives) von QuickSwap und Camelot holt der Bot nicht ab, die Position verdient die
-  Handelsgebühren.
+  Handelsgebühren. An der Chain nachgesehen am 22.12.2026: Es gibt dort zurzeit nichts zu holen. Camelot V3 hat kein
+  Farming, und von 178 geprüften QuickSwap-Pools haben zwar 30 noch eine Farm, aber keine zahlt mehr aus. Kampagnen
+  über Merkl zeigt die App (ab 1.59.0) wie bei den anderen DEXen.
 
 Oben im Reiter „DEXe“ QuickSwap V3 oder Camelot V3 wählen: anlegen auf quickswap.exchange bzw. app.camelot.exchange
 im Browser der App (mit der Wallet), hinzufügen per Nummer, suchen oder (Camelot) direkt aus dem Pool-Finder.
@@ -1512,6 +1523,33 @@ Dafür braucht die App die Erlaubnis für Benachrichtigungen. Sie fragt danach, 
 oder eine Position auf „Automatisch“ stellst. Fehlt die Erlaubnis, steht auf der Übersicht ein Hinweis mit
 dem Knopf „Benachrichtigungen erlauben“. Ob alles klappt, zeigt Einstellungen → „Test-Benachrichtigung
 senden“. Telegram brauchst du dafür nicht; wer es einrichtet, bekommt dieselben Meldungen zusätzlich dort.
+
+### Rewards bei Merkl: anzeigen und abholen (ab 1.59.0)
+
+Viele Pools und Vaults zahlen zusätzliche Rewards über **[Merkl](https://merkl.xyz)**, zum Beispiel Uniswap V4 auf der
+Robinhood Chain, PancakeSwap, SushiSwap, HyperSwap oder Vaults von Morpho. Diese Rewards kommen nicht von selbst: Sie
+liegen am Vertrag von Merkl, bis man sie abholt. Bis 1.58.0 tat das nur der Ernte-Bot, und wer keinen hatte, erfuhr
+nichts davon.
+
+- **Karte „Rewards bei Merkl“** auf der Übersicht, sobald etwas offen ist: Summe in Dollar, je Chain die Token und
+  der Knopf **„Abholen“**. Dazu, was verdient, aber von Merkl noch nicht freigegeben ist. Die App fragt Merkl beim
+  Öffnen für alle ihre Chains auf einmal (höchstens alle 30 Minuten).
+- **Abholen** ist eine Transaktion je Chain. Vorher liest die App am Vertrag, was wirklich noch offen ist, simuliert
+  das Abholen und nennt das Gas. Kostet es mindestens die Hälfte der Rewards, sagt sie das. Ein Token, der sich gerade
+  nicht übertragen lässt, bleibt liegen und hält die anderen nicht auf.
+- **„Auszahlen als“**: wie sie kommen, oder danach über den besten Weg in den Gas-Coin, einen Stablecoin oder einen
+  Token des Wallets getauscht.
+- Während eines Rebalance auf derselben Chain wartet das Abholen (die Token der Position liegen dann im Wallet).
+- **Von selbst:** der Link „Ernte-Bot anlegen“ öffnet das Formular mit den Chains, auf denen etwas liegt.
+- **An der Position** steht, wenn ihr Pool gerade eine Kampagne hat: „Merkl zahlt hier zusätzlich etwa … APR in …
+  (bis …)“. Diese APR ist der Durchschnitt aller Positionen im Pool und zählt nicht in „APR live“.
+
+**Behoben für den Ernte-Bot:** Merkl zahlt manche Rewards über eine Hülle aus (z. B. USDe auf Base): Genannt wird die
+Adresse der Hülle, ins Wallet kommt der echte Token. Der Bot holte sie ab, fand danach aber nichts zum Tauschen, und
+sie blieben im Wallet liegen. Jetzt zählt, was laut Beleg der Transaktion wirklich ankam.
+
+Geprüft am 22.12.2026 auf Kopien von Base und der Robinhood Chain mit Merkls echtem Vertrag, echten Beweisen und je
+drei Wallets mit offenen Rewards: Es kam genau an, was die App anzeigt.
 
 ### Wallet: Guthaben, Empfangen, Senden, Tauschen (ab 1.4.0)
 
@@ -2227,8 +2265,8 @@ Kurssturz verkauft er unter dem Auslösepreis.
 - Der Bot verbindet sich nur mit den RPC-Adressen der Chains deiner Positionen und, wenn eingerichtet, mit
   Telegram. Der Pool-Finder lädt die öffentliche Pool-Liste von DefiLlama (`yields.llama.fi`, ohne Wallet-Adresse
   oder andere Daten von dir). Tauschen fragt KyberSwap (`aggregator-api.kyberswap.com`) und Velora (`api.paraswap.io`),
-  die Bridge Relay (`api.relay.link`); sie bekommen dafür die Adresse der Wallet, Token und Betrag. Der Ernte-Bot fragt
-  Merkl (`api.merkl.xyz`) mit der Adresse der Wallet nach ihren Rewards. Fehlende Logos kommen von den
+  die Bridge Relay (`api.relay.link`); sie bekommen dafür die Adresse der Wallet, Token und Betrag. Ab 1.59.0 fragt die
+  App Merkl (`api.merkl.xyz`) mit der Adresse der Wallet nach ihren Rewards (vorher nur der Ernte-Bot). Fehlende Logos kommen von den
   oben genannten Logo-Seiten. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur die Seiten
   der DEXe (aero.xyz, app.uniswap.org, pancake.xyz, www.sushi.com und die übrigen im Reiter DEXe) und DefiLlama, der
   Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
@@ -3125,6 +3163,15 @@ sind (`PriceOracle.usd(address, maxAgeMs)`). `src/app/bots-ui.ts` ist der Reiter
 `test/bot-runner.test.ts` (der Ausführer mit nachgebauter Engine, Wallet und Trader). Der App-Test spielt Sparplan,
 Kurs-Orders, Zins-Optimierer, Ernte-Bot und Not-Aus gegen die lokale Chain durch, mit einem nachgebauten
 Merkl-Distributor (`MockMerklDistributor` in `e2e/Mocks.sol`, dieselbe Prüfung des Beweises wie das Original).
+
+Rewards bei Merkl (ab 1.59.0): `src/app/merkl-rewards.ts` (`MerklRewardsBook`) liest die offenen Rewards aller Chains
+in einer Anfrage, zählt mit `openMerklRewards` am Distributor nach (Merkls API hinkt nach einem Abholen nach), merkt
+sie sich (`merklOffen`) und holt sie ab (`prepare` prüft und simuliert, `claim` sendet). `src/app/merkl-ui.ts` ist die
+Karte der Übersicht, der Tausch danach läuft über die `ZapQueue`. `claimedTokens` in `src/merkl.ts` liest aus den
+Transfers der Transaktion, was ankam (Hüllen von Merkl verbrennen sich beim Abholen und zahlen den echten Token);
+Ernte-Bot und Karte teilen sich diese Prüfungen. Tests: `test/merkl-rewards.test.ts`, `test/pool-finder.test.ts`, der
+App-Test („Rewards bei Merkl“) und **`npm run fork:merkl`** (`FORK_CHAIN`, Standard Base): der echte Distributor auf
+einer Kopie der Chain mit Wallets, die gerade Rewards offen haben.
 Ab 1.16.0 spielt er auch Kauf-Limit, Stop-Loss, Trailing-Stop (Kurs per Tausch im lokalen Pool bewegt), Gas-Wächter
 und den Positions-Schutz (erst Testmodus, dann Auflösen) durch. Auflösen ist im Rebalancer der Ablauf `kind: 'exit'`
 (`src/state.ts`), der Schutz `GuardBot` in `src/bots.ts`; e2e-Szenario X in `e2e/lokaler-test.ts`.

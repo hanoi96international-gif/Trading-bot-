@@ -309,13 +309,22 @@ export function parseKyberV4Key(raw: unknown): V4KeyParts | undefined {
 
 // ------------------------------------------------------------------ Merkl
 
+/**
+ * Merkl's campaign types on pools of the bot's DEXes (their pools checked against the DEXes' factories on 22.12.2026).
+ * Not UNISWAP_V4_SUBSCRIPTION: it pays only positions that signed up at the campaign's own contract, the bot's do not.
+ */
 const MERKL_TYPES: Record<string, { dex: DexId; project: string }> = {
   UNISWAP_V3: { dex: 'uniswap-v3', project: 'uniswap-v3' },
   UNISWAP_V4: { dex: 'uniswap-v4', project: 'uniswap-v4' },
   PANCAKESWAP: { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
   SUSHI_SWAP: { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  HYPERSWAP: { dex: 'hyperswap-v3', project: 'hyperswap-v3' },
+  PROJECT_X: { dex: 'project-x', project: 'project-x' },
+  PHARAOH: { dex: 'pharaoh-v3', project: 'pharaoh-v3' },
+  FLUXION: { dex: 'fluxion', project: 'fluxion-network' },
+  QUICKSWAP_ALGEBRA: { dex: 'quickswap-v3', project: 'quickswap-v3' },
 };
-const MERKL_CHAINS = ['1', '10', '56', '130', '137', '4663', '8453', '42161', '43114'];
+const MERKL_CHAINS = ['1', '10', '56', '130', '137', '196', '999', '4663', '5000', '8453', '42161', '43114', '57073'];
 
 /** Merkl's running campaigns on pools of the DEXes the bot can manage. */
 export function merklUrl(): string {
@@ -353,7 +362,7 @@ export function parseMerklPools(raw: unknown): FinderPool[] {
     if (!tokens || tvl === undefined || tvl <= 0 || apr === undefined || apr <= 0) continue;
     const end = finite(item.latestCampaignEnd);
     const name = typeof item.name === 'string' ? item.name : '';
-    const merkl: MerklRewards = { apr, dailyUsd: finite(item.dailyRewards), endsAt: end !== undefined ? end * 1000 : undefined };
+    const merkl: MerklRewards = { apr, dailyUsd: finite(item.dailyRewards), endsAt: end !== undefined ? end * 1000 : undefined, symbols: rewardSymbols(item) };
     const pool = entry({
       source: 'merkl',
       chainId,
@@ -362,7 +371,8 @@ export function parseMerklPools(raw: unknown): FinderPool[] {
       address,
       symbols,
       tokens,
-      fee: feeInName(name),
+      // pools keyed by tick spacing have a changing fee: the number in the name is no key
+      fee: keyedByTickSpacing(type.dex) ? undefined : feeInName(name),
       tvlUsd: tvl,
       apy: apr,
       apyReward: apr,
@@ -372,6 +382,17 @@ export function parseMerklPools(raw: unknown): FinderPool[] {
     if (pool) result.push(pool);
   }
   return result;
+}
+
+/** Tokens a campaign pays in ("USDG"), from the day's rewards by token. */
+function rewardSymbols(item: Record<string, unknown>): string[] | undefined {
+  const parts = (item.rewardsRecord as { breakdowns?: unknown } | undefined)?.breakdowns;
+  const symbols = (Array.isArray(parts) ? parts : []).flatMap((part) => {
+    const token = (part as { token?: { symbol?: unknown; displaySymbol?: unknown } })?.token;
+    const symbol = token?.displaySymbol ?? token?.symbol;
+    return typeof symbol === 'string' && /^[\w.₮$+-]{1,20}$/.test(symbol) ? [symbol] : [];
+  });
+  return symbols.length ? [...new Set(symbols)] : undefined;
 }
 
 function chainSlug(chain: unknown): string | undefined {

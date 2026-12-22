@@ -1,0 +1,93 @@
+[
+ {
+  "chainId": 999,
+  "type": "HYPERSWAP",
+  "identifier": "0xe712D505572b3f84C1B4deB99E1BeAb9dd0E23c9",
+  "name": "Provide liquidity to Hyperswap WHYPE-USDC 0.3%",
+  "status": "LIVE",
+  "action": "POOL",
+  "tvl": 734785.5438354607,
+  "apr": 4.791171928330803,
+  "dailyRewards": 96.45161290322581,
+  "latestCampaignEnd": "1798887600",
+  "depositUrl": "https://hyperswap.exchange/",
+  "tokens": [
+   {
+    "address": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+    "symbol": "USDC",
+    "decimals": 6,
+    "isNative": false
+   },
+   {
+    "address": "0x5555555555555555555555555555555555555555",
+    "symbol": "WHYPE",
+    "decimals": 18,
+    "isNative": false,
+    "displaySymbol": "WHYPE"
+   }
+  ],
+  "chain": {
+   "id": 999,
+   "name": "HyperEVM"
+  },
+  "rewardsRecord": {
+   "total": 96.45161290322581,
+   "breakdowns": [
+    {
+     "value": 96.45161290322581,
+     "token": {
+      "address": "0xF535D7406BaF7322171142BB165643821cAb01Fe",
+      "symbol": "xSWAP",
+      "price": 0.01196
+     }
+    }
+   ]
+  }
+ },
+ {
+  "chainId": 137,
+  "type": "UNISWAP_V4_SUBSCRIPTION",
+  "identifier": "0x887E70F20a40a3cCd802c8d75B51b7fD4eB36982",
+  "name": "Provide liquidity to UniswapV4 eUSD-TEL 0.3% (Subscribed)",
+  "status": "LIVE",
+  "action": "POOL",
+  "tvl": 73766.59748130784,
+  "apr": 50.1197564222004,
+  "dailyRewards": 101.29216158514112,
+  "latestCampaignEnd": "1799971140",
+  "depositUrl": "https://www.telx.network/pool/0x1266df876a41a4f4250dbfa9887e70f20a40a3ccd802c8d75b51b7fd4eb36982?chain=polygon",
+  "tokens": [
+   {
+    "address": "0x7E13B43065380aCdeC1c2d138c579cbBbafA0731",
+    "symbol": "TEL",
+    "decimals": 18,
+    "isNative": false,
+    "displaySymbol": "TEL"
+   },
+   {
+    "address": "0x14913815bCFDE78BAeAd2111F463D038Ac9C2949",
+    "symbol": "eUSD",
+    "decimals": 6,
+    "isNative": false,
+    "displaySymbol": "eUSD"
+   }
+  ],
+  "chain": {
+   "id": 137,
+   "name": "Polygon"
+  },
+  "rewardsRecord": {
+   "total": 101.29216158514112,
+   "breakdowns": [
+    {
+     "value": 101.29216158514112,
+     "token": {
+      "address": "0x7E13B43065380aCdeC1c2d138c579cbBbafA0731",
+      "symbol": "TEL",
+      "price": 0.0014180323331727163
+     }
+    }
+   ]
+  }
+ }
+]

@@ -822,8 +822,22 @@ await context.exposeFunction('__nodePost', async (url: string, body: string) => 
 const apiCalls: { method: string; url: string; body: string }[] = [];
 const usdcAddress = await d.usdc.getAddress();
 const wethAddress = await d.weth.getAddress();
-/** Merkl's reward of the wallet (the harvest bot): set by the test with the root of the Distributor's tree. */
-let merklReward: { amount: bigint; proofs: string[]; root: string } | undefined;
+/**
+ * Merkl's reward of the wallet on Base (WETH), with the root of the Distributor's tree: 0.02 WETH from the start (claimed
+ * by hand on the overview), more of it later (the harvest bot). Merkl's amounts add up over time.
+ */
+const merklTree = async (amount: bigint) => {
+  const coder = AbiCoder.defaultAbiCoder();
+  const leaf = (user: string, value: bigint) => keccak256(coder.encode(['address', 'address', 'uint256'], [user, wethAddress, value]));
+  const own = leaf(bot.address, amount);
+  const other = leaf(trader.address, weth('1'));
+  const root = keccak256(coder.encode(['bytes32', 'bytes32'], BigInt(own) < BigInt(other) ? [own, other] : [other, own]));
+  await (await merkl.setRoot(root)).wait();
+  return { amount, proofs: [other], root };
+};
+const HAND_CLAIM = weth('0.02');
+await (await d.weth.mint(merklAddress, weth('2'))).wait();
+let merklReward: { amount: bigint; proofs: string[]; root: string } = await merklTree(HAND_CLAIM);
 const RELAY_USER = '03508bb71268bba25ecacc8f620e01866650532c';
 const RELAY_USDC = '833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const RELAY_DEPOSIT = '0x4cD00E387622C35bDDB9b4c962C136462338BC31';
@@ -1089,25 +1103,24 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   if (url.startsWith('https://api.merkl.xyz/v4/users/')) {
     // Merkl's rewards of the wallet, in the format of Merkl's API (claimed stays 0: the API lags behind a claim)
     const reward = merklReward;
-    const data = reward
-      ? [
+    const data = [
+      {
+        chain: { id: 8453, name: 'Base' },
+        rewards: [
           {
-            chain: { id: 8453, name: 'Base' },
-            rewards: [
-              {
-                root: reward.root,
-                recipient: bot.address,
-                amount: reward.amount.toString(),
-                claimed: '0',
-                pending: '0',
-                proofs: reward.proofs,
-                distributionChainId: 8453,
-                token: { chainId: 8453, address: wethAddress, decimals: 18, symbol: 'WETH', price: 3000 },
-              },
-            ],
+            root: reward.root,
+            recipient: bot.address,
+            amount: reward.amount.toString(),
+            claimed: '0',
+            // 3 $ earned, not in Merkl's tree yet
+            pending: weth('0.001').toString(),
+            proofs: reward.proofs,
+            distributionChainId: 8453,
+            token: { chainId: 8453, address: wethAddress, decimals: 18, symbol: 'WETH', price: 3000 },
           },
-        ]
-      : [];
+        ],
+      },
+    ];
     return { status: 200, body: JSON.stringify(data) };
   }
   return { status: 503, body: '{"message":"Test: kein Netz"}' };
@@ -1595,6 +1608,41 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   length++;
   await until('Auszahlung getauscht', async () => JSON.parse((await storage()).zapQueue ?? '[]').length === 0 && ((await d.aero.balanceOf(bot.address)) as bigint) > aeroBeforeZap, 120);
   ok(`Zap out: 20 % von #${id} ausgezahlt und von der App in ${formatUnits(((await d.aero.balanceOf(bot.address)) as bigint) - aeroBeforeZap, 18)} AERO getauscht`);
+}
+
+// ================================================================== Merkl: rewards of campaigns, claimed by hand
+console.log('\n=== Rewards bei Merkl ===');
+{
+  // read at the start of the app for all its chains in one question; valued with Merkl's price
+  await gotoTab('Übersicht');
+  const merklCard = page.locator('.merkl-card');
+  await merklCard.waitFor();
+  const cardText = (await merklCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.match(cardText, /Jetzt abholbar[\s\S]*60,00 \$/, cardText);
+  assert.match(cardText, /0,02 WETH[\s\S]*Base/);
+  assert.match(cardText, /Weitere 3,00 \$ sind verdient, aber von Merkl noch nicht freigegeben/);
+  assert.equal(await merklCard.locator('.merkl-bot').count(), 1, 'Ernte-Bot vorgeschlagen');
+  const asked = apiCalls.filter((call) => call.url.startsWith('https://api.merkl.xyz/v4/users/')).map((call) => decodeURIComponent(call.url));
+  assert.ok(asked.some((url) => /chainId=8453,1,4663/.test(url)), `alle Chains in einer Anfrage: ${asked.join(' ')}`);
+  await merklCard.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await shot('5m-merkl-rewards');
+  const wethBefore = (await d.weth.balanceOf(bot.address)) as bigint;
+  const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
+  await merklCard.getByRole('button', { name: 'Merkl-Rewards auf Base abholen' }).click();
+  const dialog = page.locator('.dialog', { hasText: 'Merkl-Rewards abholen' });
+  await dialog.waitFor();
+  assert.match((await dialog.innerText()).replace(/[\u00a0\u202f]/g, ' '), /0,02 WETH[\s\S]*60,00 \$[\s\S]*Gas/);
+  await dialog.getByLabel('Auszahlen als').selectOption(usdcAddress);
+  await shot('5n-merkl-abholen');
+  await dialog.getByRole('button', { name: 'Abholen', exact: true }).click();
+  await until('Merkl-Rewards abgeholt', async () => ((await merkl.claimed(bot.address, wethAddress)) as { amount: bigint }).amount === HAND_CLAIM, 60);
+  await until('Rewards in USDC getauscht', async () => JSON.parse((await storage()).zapQueue ?? '[]').length === 0 && ((await d.usdc.balanceOf(bot.address)) as bigint) > usdcBefore, 120);
+  assert.equal((await d.weth.balanceOf(bot.address)) as bigint, wethBefore, 'nur die abgeholten WETH getauscht');
+  assert.match((await storage()).walletHistory ?? '', /Merkl-Rewards abgeholt \(0,02 WETH\)/);
+  // Merkl's API still names the 0.02 WETH: the Distributor's count empties the list, the pending ones stay
+  await until('nichts mehr abholbar', async () => (await merklCard.locator('.merkl-claim').count()) === 0, 30);
+  assert.match((await merklCard.innerText()).replace(/[\u00a0\u202f]/g, ' '), /^[\s\S]*3,00 \$ sind verdient/);
+  ok(`Rewards bei Merkl: 0,02 WETH (60 $) auf der Übersicht, beim Distributor geprüft, abgeholt und in ${formatUnits(((await d.usdc.balanceOf(bot.address)) as bigint) - usdcBefore, 6)} USDC getauscht; danach nicht noch einmal angeboten`);
 }
 
 // ================================================================== browser: open a position on aero.xyz
@@ -3965,22 +4013,15 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   ok(`Zins-Optimierer automatisch: ${formatUnits(parked, 6)} USDC (was über „Bleibt im Wallet“ liegt) in den Morpho-Vault des Vault-Finders, Freigabe nur für den Betrag, Karte mit Eingezahlt, Wert, APR und Zinsen, nur eigene Anteile`);
 
   // harvest bot: Merkl's reward (0.05 WETH in the Distributor's tree) claimed with its proof, then swapped to USDC
-  const rewardAmount = weth('0.05');
-  const coder = AbiCoder.defaultAbiCoder();
-  const leaf = (user: string, token: string, amount: bigint) => keccak256(coder.encode(['address', 'address', 'uint256'], [user, token, amount]));
-  const ownLeaf = leaf(bot.address, wethAddress, rewardAmount);
-  const otherLeaf = leaf(trader.address, wethAddress, weth('1'));
-  const root = keccak256(coder.encode(['bytes32', 'bytes32'], BigInt(ownLeaf) < BigInt(otherLeaf) ? [ownLeaf, otherLeaf] : [otherLeaf, ownLeaf]));
-  await (await merkl.setRoot(root)).wait();
-  await (await d.weth.mint(merklAddress, weth('2'))).wait();
-  merklReward = { amount: rewardAmount, proofs: [otherLeaf], root };
+  const rewardAmount = HAND_CLAIM + weth('0.05');
+  merklReward = await merklTree(rewardAmount);
   dialog = await newBot('Ernte-Bot');
   assert.equal(await dialog.getByRole('button', { name: 'Base', exact: true }).getAttribute('aria-pressed'), 'true', 'Chain der Positionen vorgewählt');
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const harvest = await added(5);
   // test mode: Merkl is asked, the Distributor's root and the claim are checked, nothing is sent
   await until('Test der Ernte', async () => (await history(harvest.id)).some((line) => /^Test\|ok\|Test: Merkl-Rewards auf Base abholen \(0,05 WETH, ≈ 150 \$\) und in einen Stablecoin tauschen$/.test(line)), 60);
-  assert.equal(((await merkl.claimed(bot.address, wethAddress)) as { amount: bigint }).amount, 0n, 'im Testmodus nicht abgeholt');
+  assert.equal(((await merkl.claimed(bot.address, wethAddress)) as { amount: bigint }).amount, HAND_CLAIM, 'im Testmodus nicht abgeholt');
   assert.ok(apiCalls.some((call) => call.url === `https://api.merkl.xyz/v4/users/${bot.address}/rewards?chainId=8453`), 'Merkl gefragt');
   const wethBeforeHarvest = await balance(d.weth);
   const usdcBeforeHarvest = await balance(d.usdc);

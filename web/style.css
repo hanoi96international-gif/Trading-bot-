@@ -5176,6 +5176,57 @@ button.bots-template .icon-svg {
   overflow-wrap: anywhere;
 }
 
+/* rewards of Merkl's campaigns the wallet can claim: by chain, with the claim */
+.merkl-chains,
+.merkl-tokens {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.merkl-chains li,
+.merkl-tokens li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.merkl-chains li:first-child,
+.merkl-tokens li:first-child {
+  border-top: 0;
+}
+.merkl-chains .merkl-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.merkl-chains .inline-logo {
+  width: 34px;
+  height: 34px;
+  margin: 0;
+}
+.merkl-tokens li > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.merkl-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+.merkl-line .icon-svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--good);
+}
+
 /* web app, overview: an operation runs, the app has to stay in front */
 .operation-notice {
   display: flex;

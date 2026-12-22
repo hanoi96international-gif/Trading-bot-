@@ -183,7 +183,7 @@ export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, s
   return (income / (there + amountUsd)) * 100;
 }
 
-/** Reward campaign of Merkl on a pool: paid for positions in range held in the wallet, claimed on merkl.xyz. */
+/** Reward campaign of Merkl on a pool: paid for positions in range held in the wallet, claimed at Merkl (overview). */
 export interface MerklRewards {
   /** APR of the rewards in percent (on the liquidity Merkl counts). */
   apr: number;
@@ -191,6 +191,8 @@ export interface MerklRewards {
   dailyUsd?: number;
   /** End of the last campaign (ms). */
   endsAt?: number;
+  /** Tokens it pays in. */
+  symbols?: string[];
 }
 
 /**

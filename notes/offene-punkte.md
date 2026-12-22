@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 22.12.2026, released ist 1.58.0)
+# Offene Punkte (Stand 22.12.2026 abends, released ist 1.59.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -25,6 +25,7 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 - **Solana:** Orca, Raydium, Meteora (ab 1.58.0: „Range & APR“, Range automatisch, Wartezeit, Schutz, „Auszahlen als“,
   SOL-Nachkauf), xStocks, Jupiter, Solana-Wallet für Seiten.
 - **HyperCore:** Bridge, Spot ↔ Perps, große Blöcke.
+- **Merkl (ab 1.59.0):** Karte „Rewards bei Merkl“ auf der Übersicht, „Abholen“.
 - **iPhone-Web-App:** Reiter-Leiste, WalletConnect, Face ID / Touch ID, Fables-Suche, Bildschirm an.
 
 ## 3. Antworten und Material vom Nutzer
@@ -45,10 +46,9 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 1. **Solana, Rest:** Wartezeit, Tageslimit, Range und Compound „automatisch“, SOL nachkaufen, „Range & APR“ und
    Positions-Schutz gibt es seit 1.58.0. Die anderen Bots (Sparplan, Kurs-Order, Pool-Wechsler, Zins-Optimierer,
    Ernte-Bot, Gas-Wächter) kennen Solana weiter nicht.
-2. **Rewards, die liegen bleiben** (22.12.2026 an der Chain geprüft): **Camelot V3** hat kein eigenes Farming
-   (`farmingAddress()` der Factory ist 0). **Pharaoh** (12 aktive Gauges) zahlt nur PHAR, **Ramses** auf HyperEVM (19)
-   nur RAM; beides holt der Bot schon ab. Offen: QuickSwap V3 auf Polygon (Eternal Farming) und die Merkl-Kampagnen für
-   beide (die holt der Ernte-Bot für die ganze Wallet).
+2. ~~**Rewards, die liegen bleiben**~~ (erledigt in 1.59.0): Camelot, QuickSwap, Pharaoh und Ramses haben an der Chain
+   nichts, was der Bot nicht schon holt; offene Merkl-Rewards zeigt die Übersicht und holt sie ab. Übrig: Kampagnen auf
+   Uniswap-V4-Pools, bei denen man die Position anmelden muss („Subscribed“, sieben Pools mit TEL zu 100 $ am Tag).
 3. **Uniswap V4:** Positionssuche nur über die letzten Tage (Indexer fehlt); V4-Pools mit Hook nicht im Pool-Finder.
 4. **Lücken im Pool-Finder:** PancakeSwap V3 auf der BNB Chain ohne Farm (DefiLlama führt sie nicht), Fables-Pools ohne
    FABLES (65 von 88), Thenas Pools ohne Farm (eigener Deployer), weitere Algebra-Integral-DEXe, Trader Joe (Liquidity
@@ -68,7 +68,6 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
 - Vaults auf Ethereum (Fork hing beim ersten Tausch) und OP (ganzer Lauf fehlt).
-- Merkl gegen den echten Distributor.
 - Tausch über KyberSwap und Velora: nur Kurs und geprüfte Transaktion live, nie auf einem Fork ausgeführt.
 - Perps und Funding-Carry nur gegen eine nachgespielte Börse; Pool-Wechsler über Chains nur gegen nachgespieltes Relay.
 - Browser: ob die App `evmUserModify` für ramses.xyz signiert.

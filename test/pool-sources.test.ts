@@ -103,6 +103,21 @@ test('Merkl: running campaigns as reward APR, fee from the name, too small pools
   assert.match(bold!.url, /^https:\/\/app\.merkl\.xyz\/opportunities\//);
 });
 
+test('Merkl: HyperSwap on HyperEVM with its reward token; campaigns that need a subscription are left out', () => {
+  // a real answer of 22.12.2026: HyperSwap WHYPE/USDC 0.3 % and a Uniswap V4 pool "(Subscribed)" on Polygon
+  const pools = parseMerklPools(fixture('merkl-opportunities-2.json'));
+  assert.equal(pools.length, 1);
+  const [pool] = pools;
+  assert.equal(pool!.bot, 'hyperswap-v3');
+  assert.equal(pool!.chainId, '999');
+  assert.equal(pool!.fee, 3000);
+  assert.deepEqual(pool!.merkl?.symbols, ['xSWAP']);
+  const asked = new URL(merklUrl()).searchParams;
+  assert.ok(asked.get('chainId')!.split(',').includes('999'));
+  assert.ok(asked.get('type')!.split(',').includes('HYPERSWAP'));
+  assert.ok(!asked.get('type')!.includes('SUBSCRIPTION'));
+});
+
 test('GeckoTerminal: trending pools with the fee APR of the day, Aero and V4 only as marks', () => {
   const { pools, trending } = parseGeckoPools(fixture('gecko-trending-base.json'), 'base');
   assert.equal(trending.length, 4, 'jeder Pool der Liste ist ein Trend');

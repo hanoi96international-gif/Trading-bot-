@@ -43,7 +43,7 @@ test('merkl: other chains, other recipients and broken entries are left out', ()
   first!.proofs = ['0x1234']; // not a hash
   second!.amount = '-5';
   assert.deepEqual(parseMerklRewards(broken, '8453', USER).rewards, []);
-  assert.deepEqual(parseMerklRewards({ error: 'x' }, '8453', USER), { root: undefined, rewards: [] });
+  assert.deepEqual(parseMerklRewards({ error: 'x' }, '8453', USER), { root: undefined, rewards: [], pending: [] });
   assert.equal(merklRewardsUrl(USER, '8453'), `https://api.merkl.xyz/v4/users/${getAddress(USER)}/rewards?chainId=8453`);
 });
 

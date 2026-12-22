@@ -58,6 +58,7 @@ import {
   checkGuard,
   checkOrder,
   claimSelection,
+  valueUsd as rewardUsd,
   amountLabel,
   dayKey,
   dcaCovers,
@@ -179,13 +180,12 @@ import { num } from './dom.ts';
 import type { HttpResponse } from '../http.ts';
 import {
   MERKL_DISTRIBUTOR,
-  decodeMerklClaimed,
-  decodeMerklRoot,
+  claimedTokens,
   merklClaimData,
-  merklClaimedData,
   merklRewardsUrl,
-  merklRootData,
+  openMerklRewards,
   parseMerklRewards,
+  simulateMerklClaim,
 } from '../merkl.ts';
 import { knownTokens } from '../prices.ts';
 import { dexInfo, isDexId, keyedByTickSpacing } from '../dexes.ts';
@@ -2356,14 +2356,9 @@ export class BotRunner {
         }
         const distributor = this.hooks.contracts.merklDistributor ?? MERKL_DISTRIBUTOR;
         const provider = this.hooks.wallet.provider(chainId);
-        // what the Distributor counts as claimed (Merkl's API may lag behind a claim) and its root now
-        const [onChainRoot, claimed] = await Promise.all([
-          provider.call({ to: distributor, data: merklRootData() }).then(decodeMerklRoot),
-          Promise.all(rewards.map((reward) => provider.call({ to: distributor, data: merklClaimedData(engine.address, reward.token) }).then(decodeMerklClaimed))),
-        ]);
-        const open: MerklClaimable[] = rewards.map((reward, index) => ({ ...reward, claimable: reward.amount > claimed[index]! ? reward.amount - claimed[index]! : 0n }));
+        const { root: onChainRoot, open } = await openMerklRewards(provider, distributor, engine.address, rewards);
         for (const reward of open) if (reward.price === undefined) reward.price = await this.usdOfAddress(chainId, reward.token);
-        const { take, usd } = claimSelection(open, bot.minUsd);
+        let { take, usd } = claimSelection(open, bot.minUsd);
         if (!take.length) {
           notes.push(`${chainLabel(chainId)}: ${dollarText(usd)} offen, holt ab ${dollarText(bot.minUsd)}`);
           continue;
@@ -2374,12 +2369,22 @@ export class BotRunner {
           busy = true;
           continue;
         }
-        const data = merklClaimData(engine.address, take);
         try {
-          await provider.call({ from: engine.address, to: distributor, data });
-      } catch (error) {
-        throw new BotError(`Merkl nimmt das Abholen nicht an: ${shortError(error)}`);
-      }
+          // a token that refuses its transfer does not hold back the others
+          const passed = await simulateMerklClaim(provider, distributor, engine.address, take);
+          if (passed.refused.length) {
+            take = passed.take;
+            usd = take.reduce((sum, reward) => sum + rewardUsd(reward), 0);
+            this.log(bot, 'warnung', `${chainLabel(chainId)}: ${passed.refused.map((reward) => reward.symbol).join(', ')} lässt sich gerade nicht abholen, die übrigen Rewards schon.`);
+          }
+        } catch (error) {
+          throw new BotError(`Merkl nimmt das Abholen nicht an: ${shortError(error)}`);
+        }
+        if (usd < bot.minUsd) {
+          notes.push(`${chainLabel(chainId)}: ${dollarText(usd)} abholbar, holt ab ${dollarText(bot.minUsd)}`);
+          continue;
+        }
+        const data = merklClaimData(engine.address, take);
       const list = take.map((reward) => `${formatAmount(reward.claimable, reward.decimals)} ${reward.symbol}`).join(', ');
       const target = bot.target === 'stable' ? ' und in einen Stablecoin tauschen' : bot.target === 'native' ? ` und in ${chainInfo(chainId)?.gasSymbol ?? 'ETH'} tauschen` : '';
       await this.act(bot, state, ctx, {
@@ -2389,18 +2394,15 @@ export class BotRunner {
         usd,
         limited: false,
         run: async (progress) => {
-          const before = await Promise.all(take.map((reward) => this.balance(chainId, reward.token)));
           progress(`Hole die Merkl-Rewards auf ${chainLabel(chainId)} ab …`);
           const receipt = await engine.sendLock(chainId).run(() => sendAndWait(this.hooks.wallet, chainId, { to: distributor, data }, (message) => new BotError(message)));
-          const after = await Promise.all(take.map((reward) => this.balance(chainId, reward.token)));
           const text = `Merkl-Rewards abgeholt: ${list} (≈ ${dollarText(usd)}, ${chainLabel(chainId)})`;
           this.hooks.history.add({ at: Date.now(), chainId, kind: 'claim', title: `Merkl-Rewards abgeholt (${list})`, detail: BOT_KIND_NAMES.harvest, hash: receipt.hash, status: 'ok' });
           if (bot.target !== 'keep') {
-            // only what the claim brought is swapped, never more of the wallet's own
-            const swaps: RewardToSwap[] = take.flatMap((reward, index) => {
-              const got = after[index]! - before[index]!;
-              return got > 0n ? [{ chainId, token: reward.token, symbol: reward.symbol, decimals: reward.decimals, amount: got.toString(), price: reward.price, tries: 0 }] : [];
-            });
+            // only what the claim brought is swapped, never more of the wallet's own; the token that came in, not the
+            // wrapper Merkl may have named
+            const got = await claimedTokens(receipt.logs, engine.address, take, (token) => this.meta(chainId, token));
+            const swaps: RewardToSwap[] = got.map(({ token, symbol, decimals, amount, price }) => ({ chainId, token, symbol, decimals, amount: amount.toString(), price, tries: 0 }));
             state.toSwap = [...(state.toSwap ?? []), ...swaps];
           }
           return { text, usd, hash: receipt.hash };
@@ -5111,7 +5113,7 @@ export class BotRunner {
    * Dollars a transaction of `units` gas costs on the chain now (half the highest fee, as usually paid). `priced`: the
    * token whose price stands for the gas coin's (the test chain's WETH, whose gas coin has no price of its own).
    */
-  private async gasUsd(chainId: string, units: bigint, priced: BotToken = NATIVE): Promise<number | undefined> {
+  async gasUsd(chainId: string, units: bigint, priced: BotToken = NATIVE): Promise<number | undefined> {
     const provider = this.hooks.wallet.provider(chainId);
     const [{ tip, maxFee }, price] = await Promise.all([this.hooks.wallet.fees(provider), this.usd(chainId, priced)]);
     const perGas = maxFee > tip ? (maxFee - tip) / 2n + tip : maxFee;
