@@ -44,6 +44,7 @@ import {
   dailyPer1000,
   feesPerDay,
   fromLlama,
+  isEmptied,
   isGamble,
   isSpike,
   meanDistorted,
@@ -101,6 +102,7 @@ import {
 } from './dom.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, PositionPayout, SlotStatus } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
+import { emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
 import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
@@ -279,6 +281,9 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
         `${fables ? 'Die echte APR kann darunter liegen, auch 0' : 'Gilt nur, solange der Preis in der Range bleibt'}. ` +
           (gauge.tick !== undefined && !keeps ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : ''),
       ),
+      gauge.drained
+        ? `Aus dem Pool wurde Geld abgezogen (jetzt ${compactUsd(gauge.drained.heldUsd)} statt ${compactUsd(gauge.drained.countedUsd)}): Von den Gebühren des letzten Tages zählt nur der Teil, der dem Rest entspricht. `
+        : '',
       plain
         ? 'Die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
             '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).' +
@@ -2047,7 +2052,7 @@ export class AppUi {
   /** The ranked list of the pool finder (replaced on its own while the user types a search). */
   private poolResults(pools: readonly FinderPool[]): HTMLElement {
     const filter = this.poolFilter;
-    const ranked = rankPools(pools, { ...filter, favorites: this.hooks.poolFinder.favorites() });
+    const ranked = rankPools(pools, { ...filter, favorites: this.hooks.poolFinder.favorites(), emptied: this.rangeReader.emptied(pools) });
     const box = h('div', { class: 'pool-results' });
     if (!ranked.length) {
       box.appendChild(
@@ -2114,6 +2119,9 @@ export class AppUi {
     const narrow =
       pool.narrowReward !== undefined && gauge?.rewardsUsdYear !== undefined && pool.tvlUsd > 0 ? (gauge.rewardsUsdYear / pool.tvlUsd) * 100 : 0;
     const apr = windowApy(pool, window) + narrow;
+    // read from the chain: money was taken out since the source counted it; with less than half left the APR no longer holds
+    const drained = gauge?.drained;
+    const emptied = isEmptied(drained);
     // the card names the window of the number it shows: without a 30-day mean that counts, the 7 days or the day
     const shown = shownWindow(pool, window);
     // Aero, Pharaoh …: the tick spacing tells the pools apart; the others by their fee tier
@@ -2177,6 +2185,7 @@ export class AppUi {
     const sources = pool.sources ?? ['defillama'];
     const youngDays = pool.createdAt ? (Date.now() - pool.createdAt) / 86_400_000 : undefined;
     const badges = [
+      emptied ? h('span', { class: 'badge warn tag-emptied' }, 'Fast leer') : null,
       h('span', { class: 'badge' }, pool.kind),
       // DefiLlama's own words about the pool, where the fee pill does not say it already
       pool.poolMeta && fromLlama(pool) && !feeLabel ? h('span', { class: 'badge' }, pool.poolMeta) : null,
@@ -2227,22 +2236,35 @@ export class AppUi {
         h(
           'div',
           { class: 'pool-apr' },
-          h('strong', { class: 'good' }, percent(apr)),
+          h('strong', { class: emptied ? 'gone' : 'good' }, emptied ? h('s', { 'aria-label': `${percent(apr)}, gilt nicht mehr` }, percent(apr)) : percent(apr)),
           h(
             'span',
             { class: 'small muted' },
-            pool.narrowReward !== undefined && !gauge ? `APR ${WINDOW_NAMES[shown]} ohne ${dex?.farming ?? 'Rewards'}` : `APR ${WINDOW_NAMES[shown]}`,
+            emptied ? `APR ${WINDOW_NAMES[shown]}, gilt nicht mehr` : pool.narrowReward !== undefined && !gauge ? `APR ${WINDOW_NAMES[shown]} ohne ${dex?.farming ?? 'Rewards'}` : `APR ${WINDOW_NAMES[shown]}`,
           ),
         ),
       ),
       split,
+      drained
+        ? h(
+            'p',
+            { class: `small pool-drained${emptied ? ' warning' : ' muted'}` },
+            glue(
+              emptied
+                ? `Fast leer: Im Pool liegen nur noch ${money(drained.heldUsd)} statt ${money(drained.countedUsd)}. Das Geld, das die ${percent(apr)} verdient hat, ist abgezogen.`
+                : `Im Pool liegen jetzt ${money(drained.heldUsd)} statt ${money(drained.countedUsd)}; „APR je Range“ rechnet mit dem Rest.`,
+            ),
+          )
+        : null,
       rangeBox,
       h(
         'div',
         { class: 'pool-stats' },
-        stat('TVL', compactUsd(pool.tvlUsd)),
+        drained
+          ? h('div', { class: 'pool-stat' }, h('span', { class: 'pool-stat-label' }, 'TVL jetzt'), h('strong', {}, compactUsd(drained.heldUsd)))
+          : stat('TVL', compactUsd(pool.tvlUsd)),
         stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
-        stat('1.000 $ → /Tag', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
+        stat('1.000 $ → /Tag', `≈ ${money(dailyPer1000(pool, window, drained))}`, 'earn'),
         meanDistorted(pool)
           ? h(
               'div',
@@ -3675,6 +3697,8 @@ export class AppUi {
     // tokens the app does not know (gambles, new tokens): GoPlus is asked for traps; a honeypot is refused
     const safety = h('div', { class: 'token-safety' });
     let unsafe: string | undefined;
+    // what the pool holds now against what its source counted, and its price against the market's
+    const health = h('div', { class: 'pool-health' });
     this.openDialog(
       `Position anlegen · ${pool.pair}`,
       [
@@ -3685,6 +3709,7 @@ export class AppUi {
           `${pool.dex}${pool.poolMeta ? ` ${pool.poolMeta}` : ''} auf ${pool.chain}. APR ${percent(pool.apy)}${steady !== undefined ? `, Ø 30 Tage ${percent(steady)}` : ''} (Durchschnitt aller Positionen im Pool).`,
         ),
         status,
+        health,
         safety,
         body,
         message,
@@ -3725,6 +3750,15 @@ export class AppUi {
       .then((read) => {
         info = read;
         status.textContent = `Preis jetzt: ${price(read.price)} ${read.token1.symbol} je ${read.token0.symbol} · Pool ${keyLabel(read.dex, read.key)}`;
+        const gap = marketGap(read.price, read.usd0, read.usd1);
+        if (isOffMarket(gap, read.fee)) health.appendChild(h('p', { class: 'warning small' }, `⚠ ${offMarketWarning(gap!)}`));
+        void this.trader
+          .poolDepth({ chainId, dex, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address })
+          .then((depth) => {
+            const gone = emptiedWarning(poolLook(depth).heldUsd, pool.tvlUsd);
+            if (gone) health.prepend(h('p', { class: 'warning small' }, `⚠ ${gone}`));
+          })
+          .catch(() => undefined);
         const known = new Set(knownTokens(read.chainId));
         const request = this.hooks.platform.request;
         for (const token of [read.token0, read.token1]) {
@@ -4705,6 +4739,7 @@ export class AppUi {
       mintB: pool.tokens![1]!,
       label: pool.pair,
       ...(pool.fee !== undefined ? { feeRate: pool.fee } : {}),
+      ...(meteoraBinStep(pool) !== undefined ? { binStep: meteoraBinStep(pool) } : {}),
       tvlUsd: pool.tvlUsd,
       expectedApr: (range) => {
         // the finder's table for exactly this width (Meteora: the bins the bot opens for it)

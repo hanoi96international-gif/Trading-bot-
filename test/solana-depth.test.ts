@@ -57,7 +57,7 @@ function memoryStorage() {
   return { map, get: (key: string) => map.get(key), set: (key: string, value: string) => void map.set(key, value), remove: (key: string) => void map.delete(key) };
 }
 
-function positionsWith(options: { tokens?: SolanaTokens; storage?: ReturnType<typeof memoryStorage>; api?: (url: string) => unknown }) {
+function positionsWith(options: { tokens?: SolanaTokens; storage?: ReturnType<typeof memoryStorage>; api?: (url: string) => unknown; status?: number }) {
   const { rpc, asked } = fakeRpc();
   const urls: string[] = [];
   const storage = options.storage ?? memoryStorage();
@@ -66,7 +66,7 @@ function positionsWith(options: { tokens?: SolanaTokens; storage?: ReturnType<ty
     requester: async (request) => {
       urls.push(request.url);
       const body = options.api?.(request.url);
-      return body === undefined ? { status: 404, body: '' } : { status: 200, body: JSON.stringify(body) };
+      return body === undefined ? { status: options.status ?? 404, body: '' } : { status: 200, body: JSON.stringify(body) };
     },
     log: () => undefined,
     changed: () => undefined,
@@ -229,4 +229,81 @@ test('the range reader reads Solana pools too, Meteora with its bins', async () 
   // the create dialog's width: ±5 % are 24 bins each side at a bin step of 0.2 %
   assert.deepEqual(reader.gauge(meteora, [5])?.bins?.counts, [49]);
   assert.equal(reader.gauge(orca), undefined);
+});
+
+/** The presets of the captured pair, as the app keeps them. */
+function withPresets() {
+  const storage = memoryStorage();
+  storage.set('meteoraPresets', JSON.stringify({ at: Date.now(), list: [[71, 20, 10_000, 0], [0, 1, 10_000, 0]] }));
+  return storage;
+}
+
+test("Meteora's pools of a pair when Jupiter knows no route: the finder's pool comes from the chain", async () => {
+  // SQQQ/SOL on 22.12.2026: "NO_ROUTES_FOUND" (HTTP 400) was taken for "Meteora antwortet gerade nicht"
+  const card = { feeRate: 2_000, tvlUsd: 140_000, binStep: 20 };
+  const prices = fakeTokens({ [WSOL_MINT]: 130, [SPYX]: 1_600 });
+  for (const status of [400, 429, 500]) {
+    const { positions, urls } = positionsWith({ storage: withPresets(), tokens: prices, status });
+    const offers = await positions.poolsForPair(SPYX, WSOL_MINT, 'meteora', card);
+    assert.equal(offers.length, 1, `Jupiter antwortet ${status}`);
+    assert.equal(offers[0]!.address, SPYX_SOL);
+    assert.equal(offers[0]!.wanted, true);
+    assert.equal(offers[0]!.binStep, 20);
+    assert.equal(offers[0]!.feeRate, 2_000);
+    // 28,4 SPYx and 670,6 SOL
+    assert.ok(Math.abs(offers[0]!.tvlUsd / (28.397 * 1_600 + 670.57 * 130) - 1) < 0.01, String(offers[0]!.tvlUsd));
+    assert.equal(urls.filter((url) => url.includes('/swap/v1/quote')).length, 2, 'beide Richtungen gefragt');
+  }
+  // without a bin step only Jupiter can name the pairs: no route is an answer, no answer an error of Jupiter's
+  const none = positionsWith({ storage: withPresets(), tokens: prices, status: 400 });
+  assert.deepEqual(await none.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora', { tvlUsd: 140_000 }), []);
+  const down = positionsWith({ storage: withPresets(), tokens: prices, status: 500 });
+  await assert.rejects(() => down.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora'), /Jupiter antwortet gerade nicht/);
+  // a route in only one direction is enough
+  const one = positionsWith({
+    storage: withPresets(),
+    tokens: prices,
+    status: 400,
+    api: (url) => (url.includes(`inputMint=${WSOL_MINT}`) ? { routePlan: [{ swapInfo: { ammKey: SPYX_SOL } }] } : undefined),
+  });
+  const routed = await one.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora');
+  assert.deepEqual(routed.map((offer) => [offer.address, offer.wanted]), [[SPYX_SOL, undefined]]);
+});
+
+test('a Meteora pool that lost its money: shown with what is left, but no place to move to', async () => {
+  const { positions } = positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 0.13, [SPYX]: 1.6 }), status: 400 });
+  // the same accounts at a thousandth of the prices: about 132 $ of 200.000 $
+  const card = { feeRate: 2_000, tvlUsd: 200_000, binStep: 20 };
+  const [offer] = await positions.poolsForPair(SPYX, WSOL_MINT, 'meteora', card);
+  assert.ok(offer!.wanted && offer!.tvlUsd < 200, String(offer!.tvlUsd));
+  const depth = (await positions.poolDepth('meteora', SPYX, WSOL_MINT, card)) as BinDepth;
+  assert.ok(Math.abs(depth.heldUsd! / offer!.tvlUsd - 1) < 0.01, `${depth.heldUsd} ≈ ${offer!.tvlUsd}`);
+  const gauge = binDepthGauge(depth, finderPool({ feesUsd1d: 400 }), { farm: false })!;
+  assert.ok(gauge.drained && gauge.feesUsdYear! < 400 * 365 * 0.001, String(gauge.feesUsdYear));
+  await assert.rejects(() => positions.findPool('meteora', SPYX, WSOL_MINT, card), /Im Pool liegen nur noch 13\d,?\d* \$ statt 200\.000 \$/);
+  // Jupiter without prices: what DefiLlama counted would only be found again, so nothing is said of it
+  const blind = positionsWith({ storage: withPresets(), status: 400 });
+  assert.equal(((await blind.positions.poolDepth('meteora', SPYX, WSOL_MINT, card)) as BinDepth).heldUsd, undefined);
+});
+
+test("the price of a Solana pool against Jupiter's: the pool switcher stays out of one that is off", async () => {
+  const pair = parseDlmmPair(SPYX_SOL, account(SPYX_SOL)!.data);
+  const solPerSpyx = Math.pow(1 + 20 / 10_000, pair.activeId) * 10 ** (8 - 9);
+  const card = { feeRate: 2_000, tvlUsd: 140_000, binStep: 20 };
+  const at = (factor: number) => positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 130, [SPYX]: 130 * solPerSpyx * factor }), status: 400 }).positions;
+  assert.ok(Math.abs((await at(1).marketGap('meteora', SPYX_SOL))!) < 0.02);
+  assert.equal(await at(1).findPool('meteora', SPYX, WSOL_MINT, card), SPYX_SOL);
+  assert.ok(Math.abs((await at(0.8).marketGap('meteora', SPYX_SOL))! - 0.25) < 0.03);
+  await assert.rejects(() => at(0.8).findPool('meteora', SPYX, WSOL_MINT, card), /Der Preis im Pool liegt etwa 2\d % über dem Marktpreis\./);
+  // no price of a token: nothing to compare with, no reason to stay out
+  const { positions } = positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 130 }), status: 400 });
+  assert.equal(await positions.marketGap('meteora', SPYX_SOL), undefined);
+  assert.equal(await positions.findPool('meteora', SPYX, WSOL_MINT, card), SPYX_SOL);
+  // Raydium's by its square root price: SOL at the pool's own price fits, at half of it it does not
+  const r = fixture.raydium;
+  const solUsd = ((await positionsWith({ storage: withPresets(), api: () => ({ data: { data: [{ programId: 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK', id: r.pool, mintA: { address: r.mintA }, mintB: { address: r.mintB }, feeRate: r.feeRate / 1e6, tvl: r.tvlUsd }] } }) }).positions.poolDepth('raydium', WSOL_MINT, USDC_MINT, { feeRate: r.feeRate, tvlUsd: r.tvlUsd })) as PoolDepth);
+  const price = (Number(solUsd.sqrtPriceX96) / 2 ** 96) ** 2 * 1e3;
+  const ray = (usd: number) => positionsWith({ tokens: fakeTokens({ [WSOL_MINT]: usd }) }).positions.marketGap('raydium', r.pool);
+  assert.ok(Math.abs((await ray(price))!) < 1e-6);
+  assert.ok(Math.abs((await ray(price / 2))! - 1) < 1e-6);
 });

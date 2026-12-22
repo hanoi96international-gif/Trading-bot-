@@ -196,9 +196,10 @@ import {
   simulateMerklClaim,
 } from '../merkl.ts';
 import { knownTokens } from '../prices.ts';
-import { FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpacing } from '../dexes.ts';
+import { type DexId, FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpacing } from '../dexes.ts';
 import { positionLabel } from '../fables.ts';
 import { type FinderPool, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, solanaPoolName } from '../pools.ts';
+import { emptiedText, isOffMarket, offMarketText, poolLook } from '../pool-health.ts';
 import type { PositionView } from '../rebalancer.ts';
 import { CROSS_BRIDGE_SHARE, SWITCH_GAS, SWITCH_HOLD_MS, SWITCH_MIN_TVL_USD, chooseSwitch, moveAmounts, moveTokenPairs, switchEconomics, switchHeld } from '../pool-switch.ts';
 import { type FinderVault, vaultSteadyApy } from '../vaults.ts';
@@ -1583,6 +1584,12 @@ export class BotRunner {
       name: toName,
       apr: candidate.betterApr,
     };
+    const poor = await this.poorTarget(target, better.tvlUsd);
+    if (poor) {
+      state.note = `${compare}. Dorthin zieht er nicht um: ${poor}.`;
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
     let crossPart: Pick<PoolMove, 'fromChainId' | 'fromTokens' | 'bridges' | 'back'> | undefined;
     const bridgeLines: string[] = [];
     if (cross) {
@@ -1762,6 +1769,19 @@ export class BotRunner {
         }
       },
     });
+  }
+
+  /**
+   * Why a pool is no place to move to although its source counts more there: most of its money is gone, or its price is
+   * off the market. Asked right before the move; no answer is no reason (the source's numbers then stand).
+   */
+  private async poorTarget(target: MoveTarget, countedUsd: number): Promise<string | undefined> {
+    const depth = await this.hooks.trader
+      .poolDepth({ chainId: target.chainId, dex: target.dex as DexId, tokens: target.tokens, fee: target.fee, tickSpacing: target.tickSpacing, feePool: target.feePool, address: target.address })
+      .catch(() => undefined);
+    if (!depth) return undefined;
+    const look = poolLook(depth);
+    return emptiedText(look.heldUsd, countedUsd) ?? (isOffMarket(look.gap, target.fee) ? offMarketText(look.gap!) : undefined);
   }
 
   /** A read of a Solana position: gone or unreadable for good is a failure, no answer of a node is tried again. */

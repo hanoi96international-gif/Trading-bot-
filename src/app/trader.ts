@@ -55,6 +55,7 @@ import {
   swapData as v4SwapData,
 } from '../uniswap-v4.ts';
 import type { PoolDepth } from '../gauge-pools.ts';
+import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
 import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
 import { mintedPositions } from './browser-wallet.ts';
@@ -1250,6 +1251,8 @@ export class Trader {
     const positionReward = dexContractsOn(fresh.dex, chainId, this.contracts).rewardToken ? dexInfo(fresh.dex).positionRewards : undefined;
     lines.push(stakeLine(fresh, stake, positionReward));
     lines.push(`Gas: höchstens etwa ${formatAmount(gas * maxFee, 18)} ${gasSymbol}`);
+    const gap = marketGap(fresh.price, fresh.usd0, fresh.usd1);
+    if (isOffMarket(gap, fresh.fee)) warnings.push(offMarketWarning(gap!));
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
     if (impact >= 1) {
       warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool ${impactText(impact)}; das kostet entsprechend.`);

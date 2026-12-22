@@ -123,6 +123,8 @@ interface World {
   planned: { amount0: string; amount1: string; rangePercent: number; stake: boolean }[];
   created: number;
   createFails?: Error;
+  /** What the pool a switcher wants to move to holds and what its first token costs; an error: no answer. */
+  targetPool?: { heldUsd?: number; usd0?: number } | Error;
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -263,6 +265,23 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       sqrtPriceX96: BigInt(Math.round(Math.sqrt(3000 * 1e6 / 1e18) * 2 ** 96)),
       usd0: 3000,
       usd1: 1,
+      };
+    },
+    // the look at the pool before a move: 5 million $ at 3.000 $, at least what the finder says (a test may change it)
+    poolDepth: async () => {
+      if (world.targetPool instanceof Error) throw world.targetPool;
+      const { heldUsd, usd0 } = { heldUsd: 5_000_000, usd0: 3000, ...world.targetPool };
+      return {
+        tick: 0,
+        tickSpacing: 10,
+        liquidity: 1n,
+        sqrtPriceX96: BigInt(Math.round(Math.sqrt((3000 * 1e6) / 1e18) * 2 ** 96)),
+        decimals0: 18,
+        decimals1: 6,
+        usd0,
+        usd1: 1,
+        held0: 0n,
+        held1: parseUnits(String(heldUsd), 6),
       };
     },
     planCreate: async (request: { info: unknown; amount0: string; amount1: string; rangePercent: number; stake: boolean }) => {
@@ -1485,6 +1504,29 @@ test('bot runner: the pool switcher moves a position into a pool that stayed cle
   assert.equal((world.runner.find('bot-switch-1') as SwitchBot).slotId, 'pos-uniswap-v3-8453-99');
   assert.equal((world.runner.find('bot-guard-1') as GuardBot).slotId, 'pos-uniswap-v3-8453-99');
   assert.ok(world.messages.some((message) => message.startsWith('Pool-Wechsler · Base: WETH/USDC ist umgezogen')));
+});
+
+test('bot runner: the pool switcher stays where it is when the better pool was emptied or its price is off the market', async () => {
+  const world = makeWorld([switchBot()]);
+  world.slots = [switchSlot()];
+  world.finderPools = switchPools();
+  await world.runner.run();
+  const state = world.runner.state('bot-switch-1');
+  now += 24 * 3_600_000;
+  world.targetPool = { heldUsd: 40_000 };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Im Pool liegen nur noch 40\.000 \$ statt 2\.000\.000 \$\.$/);
+  now += 31 * 60_000;
+  world.targetPool = { usd0: 2_500 };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Der Preis im Pool liegt etwa 20 % über dem Marktpreis\.$/);
+  assert.equal(world.exits.length, 0);
+  assert.equal(state.failures ?? 0, 0);
+  // no answer is no reason to stay: the finder's numbers stand
+  now += 31 * 60_000;
+  world.targetPool = new Error('HTTP 429');
+  await world.runner.run();
+  assert.equal(world.exits.length, 1);
 });
 
 test('bot runner: the pool switcher moves a Solana position over its own bot, with the same rules and the rents counted', async () => {

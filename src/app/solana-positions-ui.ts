@@ -2,6 +2,7 @@
 // buttons; adding by address or by searching the wallet) and the dialogs to open a position in a pool of Orca or
 // Raydium (from the ETF tab: "Pools auf Solana").
 import type { SolanaPoolRef } from '../pools.ts';
+import { emptiedWarning, isOffMarket, offMarketWarning } from '../pool-health.ts';
 import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
 import { type Child, amount as amountText, h, money, num, relative, shortAddress, time } from './dom.ts';
@@ -28,6 +29,14 @@ const COMPOUND_HOURS = [0, 12, 24, 72];
 /** Seconds the price must stay outside the range (the default first, as on the EVM chains). */
 const WAITS = [30, 60, 300, 600, 1800, 3600];
 const STEP_TEXT: Record<string, string> = { withdraw: 'Abziehen', reward: 'Rewards tauschen', swap: 'Tauschen ins Verhältnis', deposit: 'Einzahlen' };
+
+const PRICE_CHECK = 'Vergleicht noch den Preis im Pool mit dem Markt, gleich noch einmal tippen.';
+
+/** What the pool finder's card says of a pool: its expected APR by range, and the money its source counted in it. */
+interface PoolCard {
+  expectedApr?: (percent: number) => string | undefined;
+  countedUsd?: number;
+}
 
 export interface SolanaPositionsUiHooks {
   positions: SolanaPositions;
@@ -600,6 +609,8 @@ export class SolanaPositionsView {
     mintB: string;
     label: string;
     feeRate?: number;
+    /** Meteora: tells its pool from the others of the pair (DefiLlama names no address). */
+    binStep?: number;
     tvlUsd?: number;
     /** The finder's expected APR of a range of its pool (the first offer), as a line for the form. */
     expectedApr?: (percent: number) => string | undefined;
@@ -611,13 +622,21 @@ export class SolanaPositionsView {
     const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, `Lese die Pools von ${DEX_NAMES[pair.dex]} …`));
     this.hooks.openDialog(`${pair.label} auf ${DEX_NAMES[pair.dex]}`, [list], 'Schließen', () => true);
     this.hooks.positions
-      .poolsForPair(pair.mintA, pair.mintB, pair.dex, { feeRate: pair.feeRate, tvlUsd: pair.tvlUsd })
+      .poolsForPair(pair.mintA, pair.mintB, pair.dex, { feeRate: pair.feeRate, tvlUsd: pair.tvlUsd, binStep: pair.binStep })
       .then((pools) => {
         list.replaceChildren(
           ...(pools.length
             ? [
-                h('p', { class: 'small muted' }, 'Der erste ist der Pool aus dem Pool-Finder; die anderen haben eine andere Gebühr.'),
-                ...pools.slice(0, 8).map((pool, index) => this.poolRow(pool, index === 0, index === 0 ? pair.expectedApr : undefined)),
+                h(
+                  'p',
+                  { class: 'small muted' },
+                  !pools[0]!.wanted
+                    ? 'Der Pool aus dem Pool-Finder ist hier nicht eindeutig zu finden. Das sind die Pools des Paars:'
+                    : pools.length === 1
+                      ? 'Das ist der Pool aus dem Pool-Finder.'
+                      : 'Der erste ist der Pool aus dem Pool-Finder; die anderen sind weitere Pools des Paars.',
+                ),
+                ...pools.slice(0, 8).map((pool) => this.poolRow(pool, pool.wanted ? { expectedApr: pair.expectedApr, countedUsd: pair.tvlUsd } : undefined)),
               ]
             : [h('p', { class: 'small muted' }, `Kein Pool des Paars mit mindestens 1.000 $ Liquidität bei ${DEX_NAMES[pair.dex]}.`)]),
         );
@@ -627,7 +646,9 @@ export class SolanaPositionsView {
       });
   }
 
-  private poolRow(pool: SolanaPoolOffer, chosen = false, expectedApr?: (percent: number) => string | undefined): HTMLElement {
+  /** `chosen`: the pool of the finder's card, with what the card says of it. */
+  private poolRow(pool: SolanaPoolOffer, chosen?: PoolCard): HTMLElement {
+    const emptied = emptiedWarning(pool.tvlUsd, chosen?.countedUsd);
     return h(
       'div',
       { class: chosen ? 'solana-pool chosen' : 'solana-pool' },
@@ -637,8 +658,9 @@ export class SolanaPositionsView {
         h('strong', {}, `${pool.symbolA}/${pool.symbolB}`),
         h('span', { class: 'small muted' }, ` · ${DEX_NAMES[pool.dex]} · ${(pool.feeRate / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 3 })} %`),
         h('p', { class: 'small' }, `TVL ${money(pool.tvlUsd)}`, pool.apr !== undefined ? ` · APR 24 h ${pool.apr.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : ''),
+        emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null,
       ),
-      h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool, expectedApr) }, 'Anlegen'),
+      h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool, chosen) }, 'Anlegen'),
     );
   }
 
@@ -740,7 +762,7 @@ export class SolanaPositionsView {
     );
   }
 
-  createDialog(pool: SolanaPoolOffer, expectedApr?: (percent: number) => string | undefined): void {
+  createDialog(pool: SolanaPoolOffer, card?: PoolCard): void {
     const holdingOf = (mint: string) => this.hooks.holdings().find((holding) => holding.mint === (mint === WSOL_MINT ? NATIVE_SOL : mint) && holding.amount > 0n);
     const sides = [
       { side: 'A' as const, mint: pool.mintA, symbol: pool.symbolA, holding: holdingOf(pool.mintA) },
@@ -758,7 +780,7 @@ export class SolanaPositionsView {
     const expected = h('p', { class: 'small create-apr' });
     const showExpected = () => {
       if (!autoRange) {
-        expected.textContent = expectedApr?.(rangePercent) ?? '';
+        expected.textContent = card?.expectedApr?.(rangePercent) ?? '';
         return;
       }
       expected.textContent = 'Rechnet die Netto-APR je Breite …';
@@ -807,9 +829,27 @@ export class SolanaPositionsView {
     );
     const auto = h('input', { type: 'checkbox', 'aria-label': 'Automatisch rebalancen' });
     const message = h('p', { class: 'error', role: 'alert' });
+    // the money goes in right after "Anlegen" (no second look as on the EVM chains): the pool's price is compared with
+    // the market's first, and one that is off needs a second tap
+    const emptied = emptiedWarning(pool.tvlUsd, card?.countedUsd);
+    const health = h('div', { class: 'pool-health' }, emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null);
+    let checking = true;
+    let offMarket: string | undefined;
+    let warned = false;
+    this.hooks.positions
+      .marketGap(pool.dex, pool.address)
+      .catch(() => undefined)
+      .then((gap) => {
+        checking = false;
+        if (message.textContent === PRICE_CHECK) message.textContent = '';
+        if (!isOffMarket(gap, pool.feeRate)) return;
+        offMarket = offMarketWarning(gap!);
+        health.appendChild(h('p', { class: 'small warning' }, `⚠ ${offMarket}`));
+      });
     this.hooks.openDialog(
       `${pool.symbolA}/${pool.symbolB} auf ${DEX_NAMES[pool.dex]} anlegen`,
       [
+        health,
         h('label', { class: 'field' }, h('span', {}, 'Einzahlen mit'), token),
         h('label', { class: 'field' }, h('span', {}, 'Betrag'), value),
         h('p', { class: 'small muted' }, 'Der Bot tauscht den passenden Teil in den anderen Token (über Jupiter, Raydium oder Relay) und legt die Position an.'),
@@ -828,6 +868,15 @@ export class SolanaPositionsView {
           if (raw > entry.holding!.amount) throw new Error('So viel hat die Wallet nicht.');
         } catch (error) {
           message.textContent = this.hooks.errorText(error);
+          return false;
+        }
+        if (checking) {
+          message.textContent = PRICE_CHECK;
+          return false;
+        }
+        if (offMarket && !warned) {
+          warned = true;
+          message.textContent = 'Der Preis dieses Pools liegt neben dem Markt (siehe oben). Willst du trotzdem anlegen, tippe noch einmal auf „Anlegen“.';
           return false;
         }
         void this.hooks.runTrade('Solana-Position anlegen', async (progress) => {
