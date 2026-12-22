@@ -1063,6 +1063,15 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     }));
     return { status: 200, body: JSON.stringify({ status: 'success', data }) };
   }
+  if (url.startsWith('https://api.geckoterminal.com/api/v2/networks/solana/pools/') && url.includes('/ohlcv/hour')) {
+    // hourly candles of a Solana pool: the price goes 0.2 % up and down each hour (some 19 % a year), 20,000 $ an hour
+    const hour = Math.floor(Date.now() / 3_600_000) * 3_600;
+    const list = Array.from({ length: 168 }, (_, i) => {
+      const close = i % 2 ? 336.7 : 336;
+      return [hour - i * 3_600, close, close * 1.001, close * 0.999, close, 20_000];
+    });
+    return { status: 200, body: JSON.stringify({ data: { attributes: { ohlcv_list: list } } }) };
+  }
   if (url.startsWith('https://api.geckoterminal.com/api/v2/networks/') && url.includes('/tokens/multi/')) {
     // GeckoTerminal's live data of the tokenized ETFs and metals: PAXG and XAUt on Ethereum (a real answer), the
     // others without data
@@ -3475,15 +3484,59 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.deepEqual((await savedSolana()).map((slot) => [slot.dex, slot.pool, slot.mint, slot.mode]), [['orca', ORCA_POOL, ORCA_NFT, 'beobachten']]);
   await shot('44-solana-position');
 
+  // "Range & APR": the APR of each width and what is left of it after the rebalances, the best one marked
+  await solPosition.locator('details.solana-ranges summary').click();
+  const aprRows = solPosition.locator('table.solana-apr-table tbody tr');
+  await until('Range & APR der Solana-Position', async () => (await aprRows.count()) === 9, 30);
+  const aprTable = (await aprRows.allInnerTexts()).map((row) => row.split('\t').map((cell) => cell.trim()));
+  const aprs = aprTable.map((row) => Number(row[1]!.replace(/[^\d,]/g, '').replace(',', '.')));
+  assert.ok(aprs.every((apr, i) => apr > 0 && (i === 0 || apr <= aprs[i - 1]!)), aprTable.map((row) => row.join(' | ')).join('\n'));
+  assert.ok(aprTable.every((row) => /^[+−]?[\d.]+(,\d+)? %$/.test(row[2]!) && /\/Jahr$/.test(row[3]!)), aprTable.map((row) => row.join(' | ')).join('\n'));
+  assert.equal(await solPosition.locator('table.solana-apr-table tr.best').count(), 1, 'die beste Breite ist markiert');
+  assert.match(await solPosition.locator('.solana-range-table').innerText(), /Schwankung des Paars \d+ % im Jahr/);
+  await shot('44b-solana-range-apr');
+
+  // the bot's settings on the card: width and compound "automatisch", the waiting time
+  const settingsOf = async () => (await savedSolana())[0] as unknown as { waitSeconds: number; autoRange?: boolean; compoundAuto?: boolean; rangePercent: number };
+  assert.deepEqual([(await settingsOf()).waitSeconds, (await settingsOf()).compoundAuto], [30, true], 'neue Position: 30 s Wartezeit, Compound automatisch');
+  await solPosition.getByLabel('Range beim Rebalance').selectOption('auto');
+  await solPosition.getByLabel('Wartezeit vor dem Rebalance').selectOption({ label: '5 min' });
+  await until('Einstellungen der Solana-Position', async () => (await settingsOf()).autoRange === true && (await settingsOf()).waitSeconds === 300, 10);
+  assert.ok(await solPosition.locator('details.solana-ranges').evaluate((element) => (element as HTMLDetailsElement).open), 'die Tabelle bleibt nach dem Neuzeichnen offen');
+
   // "Automatisch" asks first; the bot then reads it on its rounds (in range, nothing to do)
   await solPosition.locator('.solana-modes').getByRole('button', { name: 'Automatisch' }).click();
   const autoDialog = page.getByRole('dialog', { name: 'Automatisch rebalancen?' });
-  assert.match(await autoDialog.innerText(), /±\d+(,\d)? % um den Preis/);
+  assert.match(await autoDialog.innerText(), /Liegt der Preis 5 Minuten außerhalb der Range[\s\S]*sobald es sich lohnt/);
   await autoDialog.getByRole('button', { name: 'Einschalten' }).click();
   await until('Solana-Position automatisch', async () => (await savedSolana())[0]?.mode === 'automatisch', 10);
   await sleep(6_000);
   assert.equal((await savedSolana())[0]?.job, undefined, 'im Bereich: nichts zu tun');
   assert.equal((await savedSolana())[0]?.lastError, undefined);
+  await until('Compound automatisch an der Karte', async () => /Auto-Compound: automatisch bei etwa [\d.,]+\s\$ Erträgen \(gerade [\d.,]+\s\$\)/.test(await solPosition.locator('.solana-compound').innerText()), 30);
+
+  // "Auflösen" asks how to pay out; "Schutz" opens the protection's form with this position (Solana's DEXes swap)
+  await solPosition.getByRole('button', { name: 'Auflösen', exact: true }).click();
+  const solExit = page.locator('.dialog', { hasText: 'Auszahlen als' });
+  const payouts = await solExit.getByLabel('Auszahlen als').locator('option').allInnerTexts();
+  assert.ok(payouts.length === 3 && payouts.some((text) => text.includes('USDC')) && payouts.some((text) => text.includes('GLDx')), payouts.join(' | '));
+  await shot('44c-solana-aufloesen');
+  await solExit.getByRole('button', { name: 'Abbrechen' }).click();
+  await solPosition.getByRole('button', { name: 'Positions-Schutz anlegen' }).click();
+  const solGuard = page.locator('.dialog', { hasText: 'Positions-Schutz anlegen' });
+  await solGuard.waitFor();
+  assert.match(await solGuard.getByLabel('Position', { exact: true }).locator('option:checked').innerText(), /GLDx\/USDC/);
+  await solGuard.getByLabel('Token, dessen Kurs zählt').selectOption({ label: 'GLDx' });
+  const limitField = solGuard.getByLabel('Kurs-Grenze in Dollar');
+  await until('Kurs von GLDx im Formular', async () => /3\d\d(,\d+)?\s\$/.test(await solGuard.innerText()), 30);
+  await limitField.fill('100');
+  await solGuard.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  await until('Schutz der Solana-Position', async () => /Löst GLDx\/USDC auf, wenn GLDx auf 100/.test(await solPosition.locator('.position-guard').innerText().catch(() => '')), 30);
+  const solGuards = async () => (JSON.parse((await storage()).einstellungen!).bots as { id: string; kind: string; chainId: string; mode: string }[]).filter((bot) => bot.kind === 'guard' && bot.chainId === '792703809');
+  assert.deepEqual((await solGuards()).map((bot) => bot.mode), ['test']);
+  const solGuardId = (await solGuards())[0]!.id;
+  await until('Schutz der Solana-Position geprüft', async () => /GLDx 3\d\d,\d+ \$ · löst bei 100,00 \$ oder darunter aus/.test((JSON.parse((await storage())[`bot/${solGuardId}`] ?? '{}') as { note?: string }).note ?? ''), 60);
+  await shot('44d-solana-schutz');
   await solPosition.locator('.solana-modes').getByRole('button', { name: 'Nur beobachten' }).click();
   await until('wieder Nur beobachten', async () => (await savedSolana())[0]?.mode === 'beobachten', 10);
 
@@ -3497,6 +3550,13 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await solPosition.getByRole('button', { name: 'Entfernen', exact: true }).click();
   await page.getByRole('dialog', { name: 'Aus der App entfernen?' }).getByRole('button', { name: 'Entfernen' }).click();
   await until('Solana-Position entfernt', async () => (await solPosition.count()) === 0 && (await savedSolana()).length === 0, 10);
+  // its protection notices and is done; it goes again (the bots' own checks come later)
+  await gotoTab('Bots');
+  await until('Schutz ohne Position beendet', async () => /nicht mehr in der App/.test((JSON.parse((await storage())[`bot/${solGuardId}`] ?? '{}') as { note?: string }).note ?? ''), 60);
+  await page.locator(`section.bots-card[data-id="${solGuardId}"]`).getByRole('button', { name: 'Löschen' }).click();
+  await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
+  await until('Schutz gelöscht', async () => (await solGuards()).length === 0, 10);
+  await gotoTab('Positionen');
   await solPositions.getByLabel('Adresse der Solana-Position').fill(ORCA_POOL);
   await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();
   // the app's own notice (a toast in the page, not Android's)
@@ -3504,7 +3564,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await solPositions.getByLabel('Adresse der Solana-Position').fill(ORCA_POSITION);
   await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();
   await until('über die Adresse hinzugefügt', async () => (await solPosition.count()) === 1 && (await savedSolana()).length === 1, 30);
-  ok('Solana-Positionen: Orca-Position (GLDx/USDC, echte Konten) über die Suche der Wallet gefunden, Range, Beträge und Erträge gelesen, „Automatisch“ mit Rückfrage, das NFT nicht als Token; entfernt und über die Adresse wieder hinzugefügt (ein Pool wird abgelehnt)');
+  ok('Solana-Positionen: Orca-Position (GLDx/USDC, echte Konten) über die Suche der Wallet gefunden, Range, Beträge und Erträge gelesen, „Automatisch“ mit Rückfrage, das NFT nicht als Token; „Range & APR“ je Breite mit Netto-Werten, Range/Wartezeit/Compound an der Karte, „Auszahlen als“ und Positions-Schutz (Testmodus); entfernt und über die Adresse wieder hinzugefügt (ein Pool wird abgelehnt)');
   await gotoTab('Pools');
 
   // the finder's APR by range for Solana's pools: Orca's GLDx/USDC by its ticks (Orca's API names the pool), Meteora's

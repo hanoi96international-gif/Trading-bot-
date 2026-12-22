@@ -70,7 +70,8 @@ function waitText(seconds: number): string {
 }
 
 function netText(value: number): string {
-  return `${value >= 0 ? '+' : '−'}${num(Math.abs(value), 0)} %`;
+  const size = Math.abs(value);
+  return `${value >= 0 ? '+' : '−'}${num(size, size < 9.95 ? 1 : 0)} %`;
 }
 
 /** The Solana DEXes of the app in the tab "DEXe": their site and what positions there do. */
@@ -270,8 +271,8 @@ export class SolanaPositionsView {
               { class: best && near(row.percent, best.percent) ? 'best' : '' },
               h('th', {}, percentLabel(row.percent), !slot.autoRange && near(row.percent, slot.rangePercent) ? ' ●' : ''),
               h('td', {}, `${num(row.apr, 0)} %`),
-              h('td', {}, row.net ? netText(row.net.net) : '–'),
-              h('td', {}, row.net ? `${num(row.net.rebalances, 0)}/Jahr` : '–'),
+              h('td', { class: row.net && row.net.net < 0 ? 'bad' : '' }, row.net ? netText(row.net.net) : '–'),
+              h('td', { class: 'muted' }, row.net ? `${num(row.net.rebalances, 0)}/Jahr` : '–'),
             ),
           ),
         ),

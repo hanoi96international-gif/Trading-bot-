@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 21.12.2026 abends, released ist 1.57.0)
+# Offene Punkte (Stand 22.12.2026, released ist 1.58.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -22,7 +22,8 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
   Positions-Schutz, Portfolio-Trader (Spot und Perps), Funding-Carry, Pool-Wechsler (auch über Chains).
 - **Neuere DEXe:** Fables, Alandale, Supernova, Hybra, KittenSwap, Nest, CAKE-Farm, Blackhole/Thena, QuickSwap/Camelot,
   Pharaoh (PHAR in der APR), Uniswap V4, PancakeSwap auf der Robinhood Chain.
-- **Solana:** Orca, Raydium, Meteora, xStocks, Jupiter, Solana-Wallet für Seiten.
+- **Solana:** Orca, Raydium, Meteora (ab 1.58.0: „Range & APR“, Range automatisch, Wartezeit, Schutz, „Auszahlen als“,
+  SOL-Nachkauf), xStocks, Jupiter, Solana-Wallet für Seiten.
 - **HyperCore:** Bridge, Spot ↔ Perps, große Blöcke.
 - **iPhone-Web-App:** Reiter-Leiste, WalletConnect, Face ID / Touch ID, Fables-Suche, Bildschirm an.
 
@@ -41,8 +42,9 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 
 ## 4. Technisch offen (ohne Auftrag), nach Nutzen
 
-1. **Solana-Positionen hinken hinterher:** kein „Range automatisch“, kein „Compound automatisch“, Wartezeit fest
-   10 min ohne Einstellung, kein Tageslimit; die Bots (Positions-Schutz, Pool-Wechsler, Sparplan …) kennen Solana nicht.
+1. **Solana, Rest:** Wartezeit, Tageslimit, Range und Compound „automatisch“, SOL nachkaufen, „Range & APR“ und
+   Positions-Schutz gibt es seit 1.58.0. Die anderen Bots (Sparplan, Kurs-Order, Pool-Wechsler, Zins-Optimierer,
+   Ernte-Bot, Gas-Wächter) kennen Solana weiter nicht.
 2. **Rewards, die liegen bleiben:** Farming-Rewards von QuickSwap und Camelot; weitere Rewards der Pharaoh-Gauges
    (xPHAR, Anreize in anderen Token).
 3. **Uniswap V4:** Positionssuche nur über die letzten Tage (Indexer fehlt); V4-Pools mit Hook nicht im Pool-Finder.

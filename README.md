@@ -24,7 +24,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
-| Solana-Positionen auf Orca, Raydium und Meteora (DLMM): anzeigen, anlegen, rebalancen, Compound | ja (ab 1.22.0, Meteora ab 1.48.0) | nein |
+| Solana-Positionen auf Orca, Raydium und Meteora (DLMM): anzeigen, anlegen, rebalancen, Compound, Schutz | ja (ab 1.22.0, Meteora ab 1.48.0, Schutz ab 1.58.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
 | Bots: Sparplan, Kurs-Orders, Gas-Wächter, Zins-Optimierer, Ernte-Bot (Merkl) | ja (ab 1.15.0) | nein |
 | Schlüssel | privater Schlüssel oder Seed-Phrase, verschlüsselt im Android-Keystore | privater Schlüssel in der Datei `.env` |
@@ -1639,17 +1639,20 @@ Gebühren und Rewards.
   ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der Position) und **„Hinzufügen“**. In der Web-App
   liefert der Solana-Knoten die Token-Konten nicht; dort fragt die App ab 1.25.0 Jupiter nach den Token der Wallet.
 - **Modus:** „Nur beobachten“ (Standard) oder **„Automatisch“** (mit Rückfrage; nur auf einem Gerät einschalten).
-  Automatisch rebalanced der Bot, wenn der Preis 10 Minuten außerhalb der Range liegt: Er zieht alles ab (mit
+  Automatisch rebalanced der Bot, wenn der Preis länger als die **Wartezeit** außerhalb der Range liegt (ab 1.58.0 je
+  Position einstellbar, neue 30 Sekunden; vorher fest 10 Minuten, die bestehende automatische Positionen behalten):
+  Er zieht alles ab (mit
   Gebühren und Rewards), tauscht ins Verhältnis einer neuen Range um den Preis (Breite wie unter „Range“
   eingestellt) und zahlt wieder ein. Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
-  verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Alle 12, 24 oder 72 Stunden (oder
-  nie) zahlt er die Erträge wieder ein (Compound, ab 1 $). Rewards in anderen Token als denen des Paars (z. B. ORCA,
+  verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Die Erträge zahlt er automatisch
+  wieder ein, sobald es sich lohnt (siehe unten), oder alle 12, 24 bzw. 72 Stunden (ab 1 $), oder nie. Rewards in anderen Token als denen des Paars (z. B. ORCA,
   RAY oder ein Token des Projekts) tauscht er ab 1.53.0 bei Rebalance und Compound in den Token des Paars, von dem
   gerade weniger da ist (über Jupiter, Raydium oder Relay wie beim Tauschen), und zahlt sie mit ein. Ein Reward unter
   1 $, ohne Preis bei Jupiter oder ohne Weg zum Tauschen bleibt im Wallet; der Verlauf der Position nennt den Grund.
   „Abholen“ und „Auflösen“ lassen die Rewards wie bisher im Wallet.
 - **Knöpfe an der Karte:** „Abholen“ (Gebühren und Rewards ins Wallet), „Rebalance“ (sofort, auch in „Nur
-  beobachten“), „Auflösen“ (alles abziehen und die Position schließen; Token und Miete kommen ins Wallet), dazu „Auf
+  beobachten“), „Auflösen“ (alles abziehen und die Position schließen; Token und Miete kommen ins Wallet, ab 1.58.0
+  auf Wunsch gleich alles in einem der beiden Token), „Schutz“ (Positions-Schutz, ab 1.58.0), dazu „Auf
   Orca“ bzw. „Auf Raydium“, „Solscan“ und „Entfernen“ (nur aus der App).
 - **Geprüft vor dem Signieren:** Jede Transaktion ruft nur Orca bzw. Raydium, Token, Token-2022, Token-Konten,
   System, Compute-Budget und Memo auf, und die App simuliert sie vorher: Die Konten der Wallet bleiben ihre, und es
@@ -1676,6 +1679,33 @@ Gebühren und Rewards.
   ob sie angekommen ist; nichts geht doppelt raus. Bleibt nach dem Einzahlen mehr als 0,5 % übrig, tauscht er den Rest
   und legt ihn nach (höchstens zweimal). Sperrt Raydium an einem Pool Abziehen oder Einzahlen, wartet der Bot und sagt
   warum.
+
+**Neu in 1.58.0: Solana-Positionen können jetzt fast alles, was der Bot auf den EVM-Chains kann** (Orca, Raydium und
+Meteora):
+
+- **Wartezeit** je Position (30 Sekunden bis 1 Stunde). Kommt der Preis vorher zurück, passiert nichts.
+- **Tageslimit:** Das Limit für Rebalances in 24 Stunden (Optionen → „Bot und Telegram“, Standard 6) gilt je
+  Solana-Position. Ist es erreicht, wartet der Bot, meldet es einmal und nennt es an der Karte. „Rebalance“ von Hand
+  geht immer.
+- **„Range & APR“** (aufklappen an der Karte): je Breite die APR, solange der Preis in der Range liegt, und **Netto**,
+  was nach den Verlusten durch Rebalances bleibt (wie auf den EVM-Chains, siehe „Welche Breite lohnt sich?“), dazu die
+  Rebalances im Jahr. Die Gebühren des letzten Tages kommen von Orca bzw. Raydium **abzüglich des Anteils des
+  Protokolls** (Orca 13 %, Raydium 16 %), bei Meteora aus dem Volumen des Pools; die Schwankung aus den Stundenkursen
+  des Pools der letzten 7 Tage (GeckoTerminal, sonst Hyperliquid). Auch die „APR 24 h“ in der Auswahl der Pools zählt
+  seitdem nur, was die Positionen bekommen; vorher war sie bei Orca und Raydium zu hoch.
+- **Range „automatisch“:** Bei jedem Rebalance nimmt der Bot die Breite mit der besten Netto-APR (±0,5 bis ±20 %).
+  Sind die Zahlen gerade nicht bekannt, nimmt er die eingestellte.
+- **Compound „automatisch“** (Standard für neue Positionen; 24 Stunden sind einmalig darauf umgestellt, andere Stunden
+  und „aus“ bleiben): Er zahlt die Erträge ein, wenn sie √(2 · Kosten · Wert) erreichen, frühestens 4 Stunden nach dem
+  letzten Mal. Er rechnet mit 0,0005 SOL je Compound (wenige Cent), deshalb lohnt es sich oft früh.
+- **Wenig SOL:** Fehlt SOL für Gebühren oder die Miete eines Tick-Arrays, kauft der Bot es bei Rebalance und Compound
+  aus dem abgezogenen Geld nach (höchstens 10 % davon, etwa 0,035 SOL mehr als gerade nötig). Geht das nicht, **wartet**
+  er, statt Fehler zu zählen: eine Meldung, „Zur Bridge“ an der Karte, neuer Blick alle 5 Minuten.
+- **Positions-Schutz:** „Schutz“ an der Karte (oder im Reiter Bots) löst auch eine Solana-Position auf, wenn der Kurs
+  eines ihrer Token eine Grenze erreicht, und tauscht auf Wunsch alles in den anderen. Läuft gerade ein Rebalance, legt
+  der Bot keine neue Position mehr an. Der Tausch unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge.
+- **Noch nicht:** Die anderen Bots (Sparplan, Kurs-Order, Pool-Wechsler, Zins-Optimierer, Ernte-Bot, Gas-Wächter)
+  kennen Solana nicht.
 
 **Meteora (DLMM, ab 1.48.0):** Meteora verteilt die Liquidität nicht auf Ticks, sondern auf **Bins** mit festem
 Preisschritt (Bin-Schritt 1 = 0,01 %, 20 = 0,2 %); die Gebühr steigt, wenn der Kurs stark schwankt. Ein Tausch in
@@ -2758,6 +2788,16 @@ gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) un
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Einstellungen und Rechnung (ab 1.58.0): `decide` in `SolanaPositions` (Wartezeit, `holdOf`: `limit` bzw. `guard`,
+`compoundDue`), `src/app/solana-market.ts` (`SolanaCandles` über GeckoTerminal, `solanaRangeTable` aus Liquidität am
+Preis, Gebühren und `netRange`; `AUTO_RANGE_WIDTHS` liegt in `src/range-economics.ts`), `ranges`/`rangeTable`
+(`LP_FEE_SHARE`: Anteil der LPs an der Gebühr), `buySol`/`waitForSol` (`SolanaShortOfSol`, `shortOfSol` erkennt auch eine
+Simulation, der SOL fehlt), Auflösen als Ablauf `kind: 'exit'` (`requestExit` macht aus einem laufenden Rebalance ein
+Auflösen, `exitStep` tauscht). Der Positions-Schutz geht über `BotSolana` in `src/app/bot-runner.ts`
+(`stepSolanaGuard`; Chain `SOLANA_RELAY_ID`). Tests: `test/solana-bot.test.ts` mit `test/helpers/fake-orca.ts` (echte
+Konten, die Wirkung des Programms nachgespielt), Schutz in `test/bot-runner.test.ts`, in `npm run e2e:solana` ein
+Rebalance mit fast keinem SOL und der Schutz gegen das echte Programm von Raydium.
 
 Meteora DLMM (ab 1.48.0): `src/solana/meteora-dlmm.ts` (Konten nach IDL 0.13.1, an der Chain geprüft: Paar 904 Bytes,
 Bin-Array 10.136 Bytes mit 70 Bins zu 144 Bytes ab Byte 56, Position 8.120 Bytes plus 112 je Bin über 70; PDAs

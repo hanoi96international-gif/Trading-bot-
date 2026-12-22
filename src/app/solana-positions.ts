@@ -238,6 +238,8 @@ const SLIPPAGE_BPS = 50;
 const WITHDRAW_PRICE_BAND = 25n; // in 1/10000 of the square root price: ±0.25 % ≈ ±0.5 % price
 const HISTORY_MAX = 30;
 const RETRY_MINUTES = [5, 15, 30, 60];
+/** … and of an exit: the money should get out soon (a protection fired). */
+const EXIT_RETRY_MINUTES = [1, 2, 5, 15];
 /** A failed step is tried again after these pauses (a node that did not answer, a price that moved) before it pauses. */
 const QUICK_RETRY_MS = [3_000, 10_000];
 /**
@@ -2288,6 +2290,8 @@ export class SolanaPositions {
     const quick = this.hooks.quickRetryMs ?? QUICK_RETRY_MS;
     let retried = 0;
     for (let guard = 0; slot.job && guard < 16; guard++) {
+      // a protection fired meanwhile: no new position any more
+      if (slot.exitAsked) this.exitInstead(slot);
       try {
         const waiting = await this.step(slot, slot.job, progress);
         this.save();
@@ -2306,7 +2310,8 @@ export class SolanaPositions {
           throw error;
         }
         slot.failures = (slot.failures ?? 0) + 1;
-        const minutes = RETRY_MINUTES[Math.min(slot.failures - 1, RETRY_MINUTES.length - 1)]!;
+        const pauses = slot.job?.kind === 'exit' ? EXIT_RETRY_MINUTES : RETRY_MINUTES;
+        const minutes = pauses[Math.min(slot.failures - 1, pauses.length - 1)]!;
         slot.retryAt = this.now() + minutes * 60_000;
         slot.lastError = text;
         this.note(slot, `Fehler: ${text} Neuer Versuch in ${minutes} min.`, undefined, true);

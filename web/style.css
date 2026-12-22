@@ -5459,6 +5459,23 @@ button.link.web-reset {
   overflow-x: auto;
 }
 
+table.solana-apr-table td.bad {
+  color: var(--bad);
+}
+
+table.solana-apr-table td.muted {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.solana-earnings strong {
+  white-space: nowrap;
+}
+
+.solana-controls .position-ops button {
+  justify-content: center;
+}
+
 /* the width with the best net APR */
 table.solana-apr-table tr.best th,
 table.solana-apr-table tr.best td {

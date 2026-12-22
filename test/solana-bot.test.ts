@@ -262,6 +262,43 @@ test('Schutz löst mitten im Rebalance aus: keine neue Position mehr, alles wird
   assert.equal(bot.notes.length, 1, 'die Meldung kommt aufs Handy');
 });
 
+test('Schutz löst aus, während der Rebalance läuft: er hört nach der offenen Transaktion auf und löst auf', async () => {
+  const fake = fakeOrca();
+  const clock = { now: START };
+  const bot = botOn(fake, memoryStorage(), clock);
+  const slot = await autoSlot(fake, bot);
+  await bot.positions.run();
+  clock.now += 31_000;
+  const swap = fake.trader.swap;
+  let asked: Promise<void> | undefined;
+  fake.trader.swap = (async (...args: Parameters<typeof swap>) => {
+    asked ??= bot.positions.requestExit(slot.id, USDC_MINT, 'Positions-Schutz: Test');
+    return swap(...args);
+  }) as typeof swap;
+  await bot.positions.run();
+  await asked;
+  assert.ok(!fake.state.sent.includes('increase'), fake.state.sent.join(', '));
+  assert.deepEqual(fake.state.sent.slice(0, 3), ['decrease', 'swap', 'close']);
+  assert.equal(bot.positions.list.length, 0);
+  assert.equal(fake.state.a, 0n);
+});
+
+test('Auflösen scheitert: neuer Versuch schon nach einer, dann zwei Minuten', async () => {
+  const fake = fakeOrca();
+  const clock = { now: START };
+  const bot = botOn(fake, memoryStorage(), clock);
+  const slot = await bot.positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
+  fake.trader.swap = (async () => {
+    throw new Error('kein Angebot');
+  }) as unknown as typeof fake.trader.swap;
+  await bot.positions.requestExit(slot.id, USDC_MINT, 'Positions-Schutz: Test');
+  assert.equal(slot.retryAt, clock.now + 60_000);
+  assert.ok(bot.positions.exitPending(slot.id));
+  clock.now += 61_000;
+  await bot.positions.run();
+  assert.equal(slot.retryAt, clock.now + 120_000);
+});
+
 test('Wenig SOL: der Bot kauft es aus dem Budget; reicht es dafür nicht, wartet er (einmal gemeldet) und macht danach weiter', async () => {
   const rich = fakeOrca();
   rich.prices.set(WSOL_MINT, 100);
