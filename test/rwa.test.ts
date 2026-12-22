@@ -8,6 +8,7 @@ import {
   RWA_ISSUERS,
   RWA_KIND_NAMES,
   RWA_NETWORKS,
+  RWA_SOLANA,
   RWA_TRADABLE_USD,
   hiddenIlliquid,
   inRwaGroup,
@@ -17,6 +18,7 @@ import {
   rwaLiveUrls,
   rwaLogoUrl,
   rwaTokenAt,
+  rwaTokenOnSolana,
 } from '../src/rwa.ts';
 import { RWA_TOKENS } from '../src/rwa-data.ts';
 
@@ -32,7 +34,12 @@ test('the catalog: valid addresses on known chains, one token per address, most 
   for (const token of RWA_TOKENS) {
     assert.ok(RWA_KIND_NAMES[token.kind], `${token.id}: Art ${token.kind}`);
     assert.ok(RWA_ISSUERS[token.issuer], `${token.id}: Emittent ${token.issuer}`);
-    assert.ok(token.chains.length > 0, token.id);
+    assert.ok(token.chains.length > 0 || token.solana, `${token.id}: auf keiner Chain`);
+    if (token.solana) {
+      assert.match(token.solana.address, /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, `${token.id}: Adresse auf Solana`);
+      assert.ok(!seen.has(rwaKey(RWA_SOLANA, token.solana.address)), `${token.id}: Solana-Adresse doppelt`);
+      seen.add(rwaKey(RWA_SOLANA, token.solana.address));
+    }
     for (const [index, chain] of token.chains.entries()) {
       assert.match(chain.address, /^0x[0-9a-f]{40}$/, `${token.id}: Adresse klein geschrieben`);
       assert.ok(RWA_NETWORKS[chain.chainId], `${token.id}: Chain ${chain.chainId}`);
@@ -42,6 +49,8 @@ test('the catalog: valid addresses on known chains, one token per address, most 
       if (index > 0) assert.ok(token.chains[index - 1]!.liquidityUsd >= chain.liquidityUsd, `${token.id}: sortiert`);
     }
     if (token.image) assert.match(rwaLogoUrl(token)!, /^https:\/\/coin-images\.coingecko\.com\/coins\/images\/\d+\/small\//);
+    else if (token.solanaIcon) assert.match(rwaLogoUrl(token)!, /^https:\/\/static\.datapi\.jup\.ag\/token-icons\/[0-9a-f]{64}\.\w+$/, token.id);
+    else assert.equal(rwaLogoUrl(token), undefined);
   }
   // the big ones are in it
   assert.equal(rwaTokenAt('1', PAXG_ETH)?.symbol, 'PAXG');
@@ -149,6 +158,40 @@ test('the ETF list: groups, search, only tradable, order', () => {
   // by name, A first
   const byName = rankRwa({ group: 'metals', sort: 'name', ascending: true }, none).map((entry) => entry.token.symbol);
   assert.deepEqual(byName, [...byName].sort((a, b) => a.localeCompare(b)));
+});
+
+test('Solana in the ETF list: its liquidity counts, a token only there is listed too, the filter "Solana"', () => {
+  const none = new Map();
+  const MINT = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+  const token = (id: string, overrides: Partial<(typeof RWA_TOKENS)[number]>) => ({
+    id,
+    symbol: id.toUpperCase(),
+    name: id,
+    issuer: 'xstocks' as const,
+    kind: 'usa' as const,
+    chains: [{ chainId: '1', address: `0x${'ab'.repeat(20)}`, liquidityUsd: 50_000 }],
+    ...overrides,
+  });
+  const tokens = [
+    token('both', { solana: { address: MINT, liquidityUsd: 90_000 } }),
+    token('only', { chains: [], solana: { address: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh', liquidityUsd: 2_000_000 } }),
+    token('evm', { chains: [{ chainId: '8453', address: `0x${'cd'.repeat(20)}`, liquidityUsd: 60_000 }] }),
+  ];
+  const ids = (filter: Parameters<typeof rankRwa>[0], live = none) => rankRwa(filter, live, undefined, tokens).map((entry) => entry.token.id);
+  assert.deepEqual(ids({ group: 'all' }), ['only', 'both', 'evm']);
+  assert.deepEqual(ids({ group: 'all', chain: RWA_SOLANA }), ['only', 'both']);
+  assert.deepEqual(ids({ group: 'all', chain: '1' }), ['both']);
+  // only the chain of the filter: there the token has its 50,000 $, not those of Solana
+  assert.equal(rankRwa({ group: 'all', chain: '1' }, none, undefined, tokens)[0]!.liquidityUsd, 50_000);
+  assert.deepEqual(ids({ group: 'all', query: 'solana' }), ['only', 'both']);
+  assert.deepEqual(ids({ group: 'all', query: MINT }), ['both']);
+  // the live numbers replace the catalog's there too
+  const live = new Map([[rwaKey(RWA_SOLANA, MINT), { liquidityUsd: 3_000_000, priceUsd: 729, volumeUsd: 4_000 }]]);
+  const first = rankRwa({ group: 'all' }, live, undefined, tokens)[0]!;
+  assert.equal(first.token.id, 'both');
+  assert.deepEqual(first.solana, { address: MINT, liquidityUsd: 3_000_000, priceUsd: 729, volumeUsd: 4_000, live: true });
+  assert.equal(first.volumeUsd, 4_000);
+  assert.equal(rwaTokenOnSolana(MINT)?.symbol, 'SPYx');
 });
 
 test('the live data in the app: one call after the other, a refused one again, kept for an hour', async () => {

@@ -222,13 +222,18 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const rwaMarket = new RwaMarket(platform, () => ui.update());
   // the tokenized stocks, and everything of the tab on Solana (read when the tab "ETF" is shown, kept an hour); once a
   // day it asks Base how many tokens Coinbase has made (not in the tests, whose chains have none)
-  const stockMarket = new StockMarket(platform, () => ui.update(), contracts.pagePauseMs, (known) => {
-    if (contracts.rewardToken) return Promise.resolve(known);
+  const stockMarket = new StockMarket(platform, () => ui.update(), contracts.pagePauseMs, async (known) => {
+    if (contracts.rewardToken) return known;
     const base = new PostRpcProvider(rpcUrlOf(settings, COINBASE_CHAIN), platform.post, BigInt(COINBASE_CHAIN), { fallbacks: rpcFallbacksOf(settings, COINBASE_CHAIN) });
-    return newestCoinbaseNumber((to, data) => base.call({ to, data }), known);
+    try {
+      return await newestCoinbaseNumber((to, data) => base.call({ to, data }), known);
+    } finally {
+      base.destroy();
+    }
   });
-  // Hyperliquid's index, ETF, commodity and interest-rate markets (read when the tab "ETF" is shown, kept 15 minutes)
-  const hlFunds = new HlFunds(platform, () => ui.update());
+  // Hyperliquid's stock, index, ETF, commodity, currency and interest-rate markets (read when the tab "ETF" is shown,
+  // kept 15 minutes)
+  const hlFunds = new HlFunds(platform, () => ui.update(), contracts.pagePauseMs);
   // all pools with a gauge of Aero and up., straight from the chains (DefiLlama lists only the bigger ones)
   const chainPools = new ChainPools(
     () => gaugeTargets(settings, contracts),

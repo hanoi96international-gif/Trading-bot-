@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { FOUND_MIN_USD, StockMarket, parseJupiterTokens, stockCalls, unlistedCoinbase } from '../src/app/stock-market.ts';
+import { COINBASE_LAST_NUMBER, coinbaseTokenAddress } from '../src/coinbase-tokens.ts';
+import { RWA_SOLANA, RWA_TOKENS, rwaKey, rwaTokenAt } from '../src/rwa.ts';
+import { stockTokenAt, stockTokens } from '../src/stock-tokens.ts';
+import { useDelay } from '../src/timers.ts';
+
+const file = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+// answers of DexScreener and Jupiter on 22.12.2026
+const screener = JSON.parse(file('dexscreener-stocks.json')) as { tokens: any[]; amc: any[] };
+const jupiter = file('jupiter-tokens.json');
+const NVDA = '0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec';
+const AMC = '0x05a3d1cd21d0c88145e82600e62e7e496e0f222b';
+const RGTI = '0x284358abc07f9359f19f4b5b4ac91901be2597ba';
+const NVDAX = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
+const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+
+test('the calls of one reading: Jupiter first, 100 mints and 30 addresses a call, every stock once', () => {
+  const found = [coinbaseTokenAddress(COINBASE_LAST_NUMBER + 1)];
+  const calls = stockCalls(found);
+  assert.ok(calls.length <= 30, `${calls.length} Aufrufe`);
+  assert.equal(calls[0]!.chainId, RWA_SOLANA);
+  const mints: string[] = [];
+  const places: string[] = [];
+  for (const { chainId, url, addresses } of calls) {
+    if (chainId === RWA_SOLANA) {
+      const asked = /^https:\/\/lite-api\.jup\.ag\/tokens\/v2\/search\?query=(.+)$/.exec(url)![1]!.split(',');
+      assert.ok(asked.length <= 100);
+      mints.push(...asked);
+    } else if (addresses) {
+      assert.match(url, /^https:\/\/api\.dexscreener\.com\/tokens\/v1\/[a-z]+\/0x[0-9a-f]{40}(,0x[0-9a-f]{40})*$/);
+      assert.ok(url.endsWith(`/${addresses.join(',')}`) && addresses.length <= 30);
+      places.push(...addresses.map((address) => rwaKey(chainId, address)));
+    } else {
+      // X Layer: DexScreener does not know it
+      const match = /\/networks\/x-layer\/tokens\/multi\/([0-9a-fx,]+)\?include=top_pools$/.exec(url);
+      assert.ok(match && chainId === '196', url);
+      places.push(...match![1]!.split(',').map((address) => rwaKey(chainId, address)));
+    }
+  }
+  const expected = stockTokens().flatMap((token) => token.chains.map((chain) => rwaKey(chain.chainId, chain.address)));
+  assert.deepEqual([...places].sort(), [...expected, rwaKey('8453', found[0]!)].sort());
+  assert.deepEqual([...mints].sort(), [...new Set([...stockTokens(), ...RWA_TOKENS].flatMap((token) => (token.solana ? [token.solana.address] : [])))].sort());
+});
+
+test('Coinbase\'s numbers neither list holds', () => {
+  const unlisted = unlistedCoinbase(COINBASE_LAST_NUMBER);
+  assert.ok(unlisted.length > 400 && unlisted.length < COINBASE_LAST_NUMBER);
+  for (const address of unlisted) assert.ok(!rwaTokenAt('8453', address) && !stockTokenAt('8453', address));
+  assert.ok(!unlisted.includes(coinbaseTokenAddress(1)), 'NVDAc steht in der Liste');
+});
+
+test('Jupiter: price, liquidity over all pools, volume of both directions', () => {
+  const live = parseJupiterTokens(JSON.parse(jupiter));
+  assert.equal(live.size, 2);
+  assert.deepEqual(live.get(rwaKey(RWA_SOLANA, NVDAX)), {
+    liquidityUsd: 2228266.101205878,
+    priceUsd: 135.25226540852967,
+    volumeUsd: 4480789.514338046 + 4916081.235712185,
+  });
+  assert.deepEqual(parseJupiterTokens([{ id: 'x' }, { name: 'ohne Adresse' }]).get(rwaKey(RWA_SOLANA, 'x')), { liquidityUsd: 0 });
+  assert.throws(() => parseJupiterTokens({ error: 'x' }), /unerwartete Antwort/);
+});
+
+/** The phone with the services behind it; `answer` may replace an answer. */
+function phone(answer: (url: string) => { status: number; body: string } | undefined = () => undefined) {
+  const store = new Map<string, string>();
+  const calls: string[] = [];
+  const platform = {
+    storage: { get: (key: string) => store.get(key), set: (key: string, value: string) => void store.set(key, value), remove: (key: string) => void store.delete(key) },
+    request: async ({ url }: { url: string }) => {
+      calls.push(url);
+      const own = answer(url);
+      if (own) return own;
+      if (url.startsWith('https://lite-api.jup.ag/')) return { status: 200, body: url.includes(NVDAX) ? jupiter : '[]' };
+      if (url.includes('/tokens/v1/robinhood/')) {
+        const pairs = screener.tokens.filter((pair) => [pair.baseToken, pair.quoteToken].some((side) => url.includes(side.address.toLowerCase())));
+        return { status: 200, body: JSON.stringify(pairs) };
+      }
+      if (url.endsWith(`/token-pairs/v1/robinhood/${AMC}`)) return { status: 200, body: JSON.stringify(screener.amc) };
+      if (url.endsWith(`/token-pairs/v1/robinhood/${RGTI}`)) return { status: 200, body: JSON.stringify(screener.tokens.filter((pair) => pair.quoteToken.symbol === 'RGTI')) };
+      return { status: 200, body: url.includes('geckoterminal') ? '{"data":[]}' : '[]' };
+    },
+  };
+  return { platform: platform as never, store, calls };
+}
+
+/** A pool of one of Coinbase's tokens on Base against USDC. */
+const pairOf = (address: string, symbol: string, name: string, usd: number) => ({
+  chainId: 'base',
+  dexId: 'aero',
+  baseToken: { address, symbol, name },
+  quoteToken: { address: USDC, symbol: 'USDC', name: 'USD Coin' },
+  priceNative: '206.15',
+  priceUsd: '206.15',
+  liquidity: { usd, base: usd / 2 / 206.15, quote: usd / 2 },
+  volume: { h24: 441.3 },
+});
+
+test('a reading: only pools that count, doubtful tokens asked alone, no liquidity where none is left; kept for an hour', async () => {
+  useDelay(async () => undefined);
+  try {
+    const { platform, calls, store } = phone();
+    let changes = 0;
+    const market = new StockMarket(platform, () => changes++, 0, async (known) => known);
+    await market.refresh();
+    const { live, error, loading, updatedAt } = market.state();
+    assert.equal(error, undefined);
+    assert.equal(loading, false);
+    assert.ok(updatedAt && changes >= 2);
+    assert.equal(live.get(rwaKey(RWA_SOLANA, NVDAX))?.priceUsd, 135.25226540852967);
+    assert.deepEqual(live.get(rwaKey('4663', NVDA)), { liquidityUsd: 1_385_198.16, priceUsd: 135.3, volumeUsd: 5_692_255.99 });
+    assert.equal(live.get(rwaKey('4663', AMC))?.liquidityUsd, 104_017.82, 'der V3-Pool, nicht der gegen MEME');
+    assert.deepEqual(live.get(rwaKey('4663', RGTI)), { liquidityUsd: 0 }, 'nur ein Köder-Pool');
+    assert.equal(calls.filter((url) => url.includes('/token-pairs/v1/')).length, 2, 'AMC und RGTI');
+    // a listed stock of the same call without any pool: none is left
+    const asked = stockCalls().find((call) => call.chainId === '4663' && call.addresses?.includes(NVDA))!.addresses!;
+    const other = asked.find((address) => ![NVDA, AMC, RGTI].includes(address))!;
+    assert.deepEqual(live.get(rwaKey('4663', other)), { liquidityUsd: 0 });
+    // an answer without any token says nothing about them
+    const onBase = stockCalls().find((call) => call.chainId === '8453')!.addresses![0]!;
+    assert.equal(live.has(rwaKey('8453', onBase)), false);
+    await market.search();
+    const after = calls.length;
+    await market.refresh();
+    await market.search();
+    assert.equal(calls.length, after, 'jünger als eine Stunde, gesucht vor weniger als einem Tag');
+    const again = new StockMarket(platform, () => undefined, 0);
+    assert.deepEqual([...again.state().live], [...market.state().live]);
+    assert.equal(again.state().updatedAt, updatedAt);
+    assert.ok(store.get('stockMarket')!.length < 200_000);
+  } finally {
+    useDelay(undefined);
+  }
+});
+
+test('a service that does not answer: what is known stays, an error only without any answer', async () => {
+  useDelay(async () => undefined);
+  try {
+    let down = '';
+    const { platform } = phone((url) => (down && url.includes(down) ? { status: 503, body: '' } : undefined));
+    const market = new StockMarket(platform, () => undefined, 0);
+    await market.refresh();
+    // all pools of AMC cannot be read: the number of the first answer counts, and RGTI keeps the last one
+    down = '/token-pairs/';
+    await market.refresh(0);
+    assert.ok(Math.abs(market.state().live.get(rwaKey('4663', AMC))!.liquidityUsd - 1821.2043 * 3.65 * 10) < 1e-6);
+    assert.deepEqual(market.state().live.get(rwaKey('4663', RGTI)), { liquidityUsd: 0 });
+    assert.equal(market.state().error, undefined);
+    down = 'https://';
+    await market.refresh(0);
+    assert.match(market.state().error ?? '', /^Kurse der Aktien nicht geladen: HTTP 503\.$/);
+    assert.equal(market.state().live.get(rwaKey('4663', NVDA))?.priceUsd, 135.3);
+    // the tab asks at every drawing: not again within a minute
+    down = '';
+    await market.refresh(1);
+    assert.match(market.state().error ?? '', /HTTP 503/);
+    await market.refresh(0);
+    assert.equal(market.state().error, undefined);
+    // an app too old for the calls
+    const old = new StockMarket({ storage: (platform as { storage: unknown }).storage } as never, () => undefined, 0);
+    await old.refresh(0);
+    await old.search(0);
+    assert.equal(old.state().error, undefined);
+  } finally {
+    useDelay(undefined);
+  }
+});
+
+test('Coinbase\'s new tokens: found on Base, shown with live numbers, looked for once a day, kept without an answer', async () => {
+  useDelay(async () => undefined);
+  try {
+    const NEW = coinbaseTokenAddress(COINBASE_LAST_NUMBER + 2);
+    const TINY = coinbaseTokenAddress(COINBASE_LAST_NUMBER + 1);
+    let down = false;
+    let liquidity = 211_116;
+    const { platform, calls, store } = phone((url) => {
+      if (!url.includes('/base/')) return undefined;
+      if (down) return { status: 503, body: '' };
+      const pairs = [pairOf(NEW, 'ZZZc', 'Zett, Inc.', liquidity), pairOf(TINY, 'YYYc', 'Ypsilon, Inc.', FOUND_MIN_USD - 1)];
+      return { status: 200, body: JSON.stringify(pairs.filter((pair) => url.includes(pair.baseToken.address))) };
+    });
+    const asked: number[] = [];
+    const market = new StockMarket(platform, () => undefined, 0, async (known) => {
+      asked.push(known);
+      return COINBASE_LAST_NUMBER + 3;
+    });
+    await market.refresh();
+    await market.search();
+    assert.deepEqual(asked, [COINBASE_LAST_NUMBER]);
+    assert.deepEqual(market.state().found, [
+      { id: 'aktie-coinbase-zzz', symbol: 'ZZZc', name: 'Zett, Inc.', issuer: 'coinbase', kind: 'stock', ticker: 'ZZZ', fromChain: true, chains: [{ chainId: '8453', address: NEW, liquidityUsd: 211_116 }] },
+    ]);
+    assert.deepEqual(market.state().live.get(rwaKey('8453', NEW)), { liquidityUsd: 211_116, priceUsd: 206.15, volumeUsd: 441.3 });
+    // the next reading asks for it like for a listed stock; no new search within a day
+    liquidity = 300_000;
+    calls.length = 0;
+    await market.refresh(0);
+    assert.equal(calls.filter((url) => url.includes(NEW)).length, 1);
+    assert.equal(market.state().live.get(rwaKey('8453', NEW))?.liquidityUsd, 300_000);
+    // kept between starts, and by a search a day later without an answer of DexScreener or of Base
+    const saved = JSON.parse(store.get('stockMarket')!) as { searchedAt: number };
+    store.set('stockMarket', JSON.stringify({ ...saved, searchedAt: saved.searchedAt - 25 * 60 * 60_000 }));
+    const again = new StockMarket(platform, () => undefined, 0, async (known) => {
+      asked.push(known);
+      throw new Error('kein Netz');
+    });
+    assert.deepEqual(again.state().found.map((token) => token.symbol), ['ZZZc']);
+    down = true;
+    await again.search();
+    assert.deepEqual(asked, [COINBASE_LAST_NUMBER, COINBASE_LAST_NUMBER + 3], 'von der zuletzt bekannten Nummer an');
+    assert.deepEqual(again.state().found.map((token) => token.symbol), ['ZZZc']);
+    // the search was not complete: the next one does not wait a day
+    down = false;
+    liquidity = 500;
+    await again.search();
+    assert.deepEqual(again.state().found, [], 'nicht mehr gehandelt');
+    calls.length = 0;
+    await again.search();
+    assert.equal(calls.length, 0);
+  } finally {
+    useDelay(undefined);
+  }
+});
