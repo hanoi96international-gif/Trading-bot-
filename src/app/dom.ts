@@ -141,6 +141,13 @@ export function percent(value: number | undefined, signed = false): string {
   return `${sign}${abs.toLocaleString('de-DE', { maximumFractionDigits: digits })} %`;
 }
 
+const UNIT_GAP = /(\d) ([$%])/g;
+
+/** A number and its unit, "$" or "%", stay on one line ("3.001,95 $" broke before the "$" on narrow cards), "Ø" too. */
+export function glue(text: string): string {
+  return text.replace(UNIT_GAP, '$1\u00a0$2').replace(/Ø /g, 'Ø\u00a0');
+}
+
 /** Decimals for two significant digits of a value below 1 (0,0038), at least `min`, at most `max`. */
 function smallDigits(abs: number, min: number, max: number): number {
   if (abs >= 1 || abs === 0) return min;

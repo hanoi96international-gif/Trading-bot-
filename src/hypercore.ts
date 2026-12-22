@@ -193,6 +193,18 @@ export function bigBlocksAction(on: boolean) {
   return { type: 'evmUserModify', usingBigBlocks: on };
 }
 
+/**
+ * A page asks for the signature of an L1 action as a bare hash ("Agent", connectionId). Is it the block switch, signed
+ * within the last seconds? Then: on or off. Undefined: another action, whose content nobody can read from the hash.
+ */
+export function blockSwitchOf(connectionId: string, now = Date.now(), windowMs = 15_000): boolean | undefined {
+  const wanted = connectionId.toLowerCase();
+  for (let nonce = now + 1000; nonce >= now - windowMs; nonce--) {
+    for (const on of [true, false]) if (actionHash(bigBlocksAction(on), nonce) === wanted) return on;
+  }
+  return undefined;
+}
+
 /** Hyperliquid's answers in German where the app knows them. */
 export function coreErrorText(error: string): string {
   if (/must deposit before performing actions|does not exist/i.test(error)) {

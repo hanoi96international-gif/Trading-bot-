@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Wallet, toBeHex, verifyMessage, zeroPadValue } from 'ethers';
+import { Wallet, toBeHex, verifyMessage, verifyTypedData, zeroPadValue } from 'ethers';
+import { AGENT_TYPES, L1_DOMAIN, actionHash, bigBlocksAction } from '../src/hypercore.ts';
 import { TRANSFER_TOPIC } from '../src/chain.ts';
 import { DEXES } from '../src/dexes.ts';
 import {
@@ -240,4 +241,22 @@ test('app.uniswap.org gets the wallet too; a sign-in counts for the site that as
   const aero = 'aero.xyz wants you to sign in with your Ethereum account:\n' + signer.address;
   await wallet.handle(UNISWAP, 'personal_sign', [aero, signer.address]);
   assert.match(asked.at(-1)!.warning ?? '', /anderen Seite/);
+});
+
+test("Hyperliquid's actions from a page: the block switch is named, any other one is called unreadable", async () => {
+  const { wallet, asked } = setup();
+  const sign = async (action: Record<string, unknown>) => {
+    const message = { source: 'a', connectionId: actionHash(action, Date.now() - 800) };
+    const typed = { domain: L1_DOMAIN, types: { ...AGENT_TYPES, EIP712Domain: [] }, primaryType: 'Agent', message };
+    const answer = await wallet.handle('https://www.ramses.xyz', 'eth_signTypedData_v4', [signer.address, JSON.stringify(typed)]);
+    assert.equal(verifyTypedData(L1_DOMAIN, AGENT_TYPES, message, String(answer.result)), signer.address, JSON.stringify(answer.error));
+    return asked[asked.length - 1]!;
+  };
+  const on = await sign(bigBlocksAction(true));
+  assert.match(on.lines.join(' '), /Große Blöcke auf HyperEVM einschalten.*Netzwerk: Hyperliquid/);
+  assert.equal(on.warning, undefined);
+  assert.match((await sign(bigBlocksAction(false))).lines.join(' '), /ausschalten/);
+  const other = await sign({ type: 'order', orders: [] });
+  assert.match(other.lines.join(' '), /Aktion auf Hyperliquid/);
+  assert.match(other.warning ?? '', /jede Aktion auf deinem Hyperliquid-Konto/);
 });

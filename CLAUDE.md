@@ -33,7 +33,8 @@ aktualisieren.
 
 ### Übergabe (22.12.2026 nachts, zwanzigster Stand): hier anfangen
 
-**Stand:** 1.63.0 (versionCode 91) ist auf `main`, kein Code ist unveröffentlicht.
+**Stand:** 1.63.0 (versionCode 91) ist auf `main`. Auf dem Branch liegt unveröffentlicht: Hyperliquid-Signaturen im Browser
+beim Namen nennen (`blockSwitchOf`), Zeilenumbruch im Hinweis „Besserer Pool“, `npm run fork:relay`. Geht mit dem nächsten Release raus.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -41,13 +42,15 @@ aktualisieren.
 dann weiter mit den anderen offenen Punkten“ (1.60.0 bis 1.62.0), „Übergabe und die to do Liste aktualisieren“, „Weiter
 geht's“ (Antwort auf zwei Fragen: Kamino prüfen, CLAUDE.md kürzen; das zweite ist erledigt), zuletzt **„Nach dem Update
 wird der gewinn oder Verlust zurückgesetzt / Die einzelnen Positionen müssen das auch anzeigen auch wenn diese rebalanced
-wurden“** (1.63.0, Abschnitt unten).
+wurden“** (1.63.0, Abschnitt unten), danach „Was sollte man noch unbedingt in die App einbauen? Vollständig analysieren,
+nebenbei bei den offenen Punkten weitermachen“ (Vorschläge in `notes/offene-punkte.md`, Teil 4).
 
 **Als Nächstes:**
-1. **Offene Frage an den Nutzer: Kamino auf Solana einbauen?** Geprüft, es ginge, lohnt aber wenig: Der Vault mit 8 % lässt
+1. **Antwort des Nutzers auf die Vorschläge** (Verdienst je Position, Sicherung, Freigaben zuerst): `notes/offene-punkte.md`.
+2. **Offene Frage an den Nutzer: Kamino auf Solana einbauen?** Geprüft, es ginge, lohnt aber wenig: Der Vault mit 8 % lässt
    gerade nichts abheben, übrig bleibt Allez USDC mit 5,9 % gegen 4,3 % bei Jupiter Lend (16 $ im Jahr je 1.000 $), bei USDG
    nichts. Braucht eine eigene Anbindung. Empfehlung: nicht bauen. Zahlen, Adressen und Kontoaufbau: `notes/kamino/README.md`.
-2. Sonst wartet das Wichtigste auf den Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos.
+3. Sonst wartet das Wichtigste auf den Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos.
    Meldet er einen Fehler, geht der vor allem anderen.
 
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).

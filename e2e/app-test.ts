@@ -2806,7 +2806,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await gotoTab('Positionen');
   const hint = firstCard.locator('.pool-hint');
   await until('Hinweis besserer Pool', async () => (await hint.count()) === 1, 30);
-  const hintText = await hint.innerText();
+  const hintText = (await hint.innerText()).replace(/[\u00a0\u202f]/g, ' ');
   assert.ok(hintText.includes('Besserer Pool für WETH/USDC') && hintText.includes('75 %') && hintText.includes('48 %'), hintText);
   await hint.scrollIntoViewIfNeeded().catch(() => undefined); // the card may be redrawn meanwhile
   await shot('19-besserer-pool');

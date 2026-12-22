@@ -85,6 +85,7 @@ import {
   clear,
   clock,
   dateTime,
+  glue,
   h,
   money,
   num,
@@ -5499,8 +5500,10 @@ export class AppUi {
         h(
           'span',
           { class: 'small' },
-          `${solanaPoolName(better)}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). ` +
-            'Durchschnitt aller Positionen im Pool, nicht deine Range.',
+          glue(
+            `${solanaPoolName(better)}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). ` +
+              'Durchschnitt aller Positionen im Pool, nicht deine Range.',
+          ),
         ),
         h(
           'div',
@@ -5572,9 +5575,11 @@ export class AppUi {
         h(
           'span',
           { class: 'small' },
-          `${name} auf ${better.chain}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} ` +
-            `in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). Durchschnitt aller Positionen im Pool, nicht deine Range.` +
-            (elsewhere ? ' Auf einer anderen Chain: mit der Bridge hinbringen (kostet Gebühren und etwas Zeit), selbst oder mit dem Pool-Wechsler.' : ''),
+          glue(
+            `${name} auf ${better.chain}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} ` +
+              `in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). Durchschnitt aller Positionen im Pool, nicht deine Range.` +
+              (elsewhere ? ' Auf einer anderen Chain: mit der Bridge hinbringen (kostet Gebühren und etwas Zeit), selbst oder mit dem Pool-Wechsler.' : ''),
+          ),
         ),
         h(
           'div',

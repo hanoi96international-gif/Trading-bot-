@@ -335,6 +335,9 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
   ein Vertrag, den die App nicht kennt, Geld an eine andere Adresse, eine Anmeldung für eine andere Seite.
   Dieses Fenster zeichnet die App selbst, die Webseite kann es nicht nachmachen oder verdecken.
 - Transaktionen, die fehlschlagen würden, bietet die App gar nicht erst an.
+- **Signaturen für Hyperliquid (nach 1.63.0):** Seiten auf HyperEVM wie ramses.xyz lassen vor dem Anlegen einer Position
+  oft „große Blöcke“ einschalten und zeigen dafür nur eine Prüfsumme. Die App erkennt diese Aktion und nennt sie beim Namen.
+  Bei jeder anderen Hyperliquid-Aktion warnt sie, dass sich der Inhalt nicht lesen lässt.
 - **Neue Position:** Sobald die Transaktion bestätigt ist, nimmt die App die Position von selbst auf, auch
   wenn aero.xyz sie im selben Schritt stakt (dann liegt sie nie in der Wallet, sondern gleich im Gauge). War
   die App zu, bevor die Transaktion bestätigt war, schaut sie beim nächsten Start noch einmal nach (die
@@ -3334,6 +3337,10 @@ einer Kopie der Chain mit Wallets, die gerade Rewards offen haben.
 Ab 1.16.0 spielt er auch Kauf-Limit, Stop-Loss, Trailing-Stop (Kurs per Tausch im lokalen Pool bewegt), Gas-Wächter
 und den Positions-Schutz (erst Testmodus, dann Auflösen) durch. Auflösen ist im Rebalancer der Ablauf `kind: 'exit'`
 (`src/state.ts`), der Schutz `GuardBot` in `src/bots.ts`; e2e-Szenario X in `e2e/lokaler-test.ts`.
+
+Einzahlung bei Relay auf einem Fork (nach 1.63.0): **`npm run fork:relay`** (`e2e/fork-relay.ts`, `FORK_CHAIN=8453` oder
+`42161`): echte Angebote von api.relay.link für USDC und WETH auf die andere Chain, Freigabe und Einzahlung der App auf dem
+Fork; es geht genau der Betrag ab. Die Ankunft auf der anderen Chain ist Relays Teil und auf einem Fork nicht zu sehen.
 
 Tausch über KyberSwap und Velora auf einem Fork (ab 1.62.0): **`npm run fork:aggregator`** (`e2e/fork-aggregator.ts`,
 `FORK_CHAIN` 8453 oder 42161, `FORK_AGGREGATORS`): echte Angebote, von der App geprüft und ausgeführt (ETH → USDC →

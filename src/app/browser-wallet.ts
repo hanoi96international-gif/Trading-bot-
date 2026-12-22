@@ -23,6 +23,7 @@ import { BlockGasError, TRANSFER_TOPIC, fitGasLimit, nextNonce, usesBigBlocks } 
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
+import { L1_DOMAIN, blockSwitchOf } from '../hypercore.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import { sleep } from '../timers.ts';
 import type { Engine } from './engine.ts';
@@ -803,7 +804,9 @@ export class BrowserWallet {
     delete types.EIP712Domain;
     const lines: string[] = [];
     const warnings: string[] = [];
-    if (domain.chainId !== undefined && BigInt(String(domain.chainId)).toString() !== this.chainId) {
+    // Hyperliquid's own actions carry the id 1337 of HyperCore, wherever the wallet is
+    const core = typed.primaryType === 'Agent' && domain.name === L1_DOMAIN.name && Number(domain.chainId) === L1_DOMAIN.chainId;
+    if (!core && domain.chainId !== undefined && BigInt(String(domain.chainId)).toString() !== this.chainId) {
       warnings.push(`Die Signatur gilt für ${chainLabel(BigInt(String(domain.chainId)))}, nicht für ${chainLabel(this.chainId)}.`);
     }
     const provider = this.provider(this.chainId);
@@ -811,12 +814,21 @@ export class BrowserWallet {
     if (/^Permit(Single|Batch|TransferFrom|BatchTransferFrom)?$/.test(typed.primaryType)) {
       lines.push(...(await this.describePermit(provider, typed.primaryType, domain, message)));
       warnings.push('Eine Freigabe-Signatur erlaubt dem genannten Vertrag, Token aus der Wallet zu nehmen.');
+    } else if (core) {
+      // Ramses, Nest and the others on HyperEVM ask for it before they open a position (it needs a large block)
+      const on = blockSwitchOf(String(message.connectionId ?? ''));
+      if (on === undefined) {
+        lines.push('Aktion auf Hyperliquid (HyperCore)', `Kennung: ${String(message.connectionId ?? '')}`);
+        warnings.push('Die Seite zeigt nur eine Prüfsumme, nicht was sie auslöst: Es kann jede Aktion auf deinem Hyperliquid-Konto sein, auch eine Order. Nur bestätigen, wenn du sie dort gerade selbst angestoßen hast.');
+      } else {
+        lines.push(on ? 'Große Blöcke auf HyperEVM einschalten' : 'Große Blöcke auf HyperEVM ausschalten', on ? 'Nötig für große Transaktionen wie das Anlegen einer Position. Kostet nichts und bewegt kein Geld.' : 'Zurück auf die schnellen kleinen Blöcke. Kostet nichts und bewegt kein Geld.');
+      }
     } else {
       lines.push(`${typed.primaryType} für ${String(domain.name ?? 'unbekannt')}`);
       lines.push(...clip(JSON.stringify(message, null, 1), 900).split('\n'));
     }
-    lines.push(`Netzwerk: ${chainLabel(this.chainId)}`);
-    if (domain.verifyingContract) lines.push(`Vertrag: ${String(domain.verifyingContract)}`);
+    lines.push(`Netzwerk: ${core ? 'Hyperliquid' : chainLabel(this.chainId)}`);
+    if (domain.verifyingContract && !core) lines.push(`Vertrag: ${String(domain.verifyingContract)}`);
     await this.ask({ title: 'Daten signieren?', lines, warning: warnings.join(' ') || undefined, action: 'Signieren' });
     return engine.signerOn(provider).signTypedData(domain as never, types, message);
   }

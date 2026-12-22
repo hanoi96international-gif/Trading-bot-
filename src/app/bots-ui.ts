@@ -62,7 +62,7 @@ import { type SolanaPoolRef, betterSolanaPool, comparableApy, solanaPoolName } f
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
-import { type Child, append, h, money, num, numInput, parseNumber, relative } from './dom.ts';
+import { type Child, append, glue, h, money, num, numInput, parseNumber, relative } from './dom.ts';
 import { PERPS_LEVERAGES } from '../trading/portfolio-perps.ts';
 import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from '../trading/carry.ts';
 import { type IconName, icon } from './icons.ts';
@@ -2074,13 +2074,6 @@ function usesToken(bot: BotSettings, token: string): boolean {
 
 function isAlarmBot(bot: BotSettings): boolean {
   return bot.kind === 'order' && isAlarm(bot.type);
-}
-
-/** A number and its unit, "$" or "%", stay on one line ("3.001,95 $" broke before the "$" on narrow cards), "Ø" too. */
-const UNIT_GAP = /(\d) ([$%])/g;
-
-function glue(text: string): string {
-  return text.replace(UNIT_GAP, '$1\u00a0$2').replace(/Ø /g, 'Ø\u00a0');
 }
 
 /** glue() for every text of a card (notes, history, proposals, summaries), wherever it comes from. */
