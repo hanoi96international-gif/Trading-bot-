@@ -154,6 +154,8 @@ export interface PositionResult {
   value: number;
   /** Start of the record (first value). */
   since: number;
+  /** Rebalances the record went through (0 or unset: none, or not known). */
+  rebalances?: number;
   /**
    * The value is an older one, of this time: after a start of the app (also after an update) until the position is read,
    * while its chain does not answer, and during a rebalance (its tokens are on their way then). Gas and payouts since
@@ -176,6 +178,11 @@ export function positionResult(stats: Stats | undefined, now: number, current?: 
     since: first.t,
     ...(current === undefined ? { asOf: known.t } : {}),
   };
+}
+
+/** The result with the number of rebalances in the history of a position (entries of other kinds name theirs). */
+export function withRebalances(result: PositionResult | undefined, history: readonly { kind?: string }[] | undefined): PositionResult | undefined {
+  return result && { ...result, rebalances: (history ?? []).filter((entry) => entry.kind === undefined || entry.kind === 'rebalance').length };
 }
 
 /** A new position takes the place of an ended one in the same pool within this time … */

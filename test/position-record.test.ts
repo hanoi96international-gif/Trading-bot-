@@ -45,7 +45,7 @@ test('nach dem Start (auch nach einem Update) zählt jede Position mit ihrem let
   const settings = defaultSettings();
   settings.slots.push(newSlot('8453', '7'), newSlot('42161', '8', 'uniswap-v3'), newSlot('8453', '12'));
   const storage = memory({
-    [stateKey('pos-8453-7')]: { version: 1, tokenId: '11', stats: stats(START, [1000, 1040]) },
+    [stateKey('pos-8453-7')]: { version: 1, tokenId: '11', stats: stats(START, [1000, 1040]), history: [{ at: START, oldTokenId: '7', newTokenId: '11' }, { kind: 'compound', at: START, oldTokenId: '11', newTokenId: '11' }] },
     [stateKey('pos-uniswap-v3-42161-8')]: { version: 1, tokenId: '8', stats: stats(START, [500, 480]) },
     beendet: [ended({ id: 'pos-8453-3', stats: stats(START - 90 * HOUR, [200, 215]) })],
   });
@@ -54,6 +54,7 @@ test('nach dem Start (auch nach einem Update) zählt jede Position mit ihrem let
   const amount = (index: number) => status.slots[index]!.result?.pnl.find((entry) => entry.key === 'gesamt')?.amount;
   assert.deepEqual([amount(0), amount(1), amount(2)], [40, -20, undefined]);
   assert.equal(status.slots[0]!.result!.asOf, START + HOUR);
+  assert.deepEqual([status.slots[0]!.result!.rebalances, status.slots[1]!.result!.rebalances], [1, 0], 'ein Compound ist kein Rebalance');
   const { total } = status;
   assert.deepEqual([total!.positions, total!.older, total!.ended, total!.value], [2, 2, 1, 1520]);
   assert.equal(total!.pnl[total!.pnl.length - 1]!.amount, 40 - 20 + 15);

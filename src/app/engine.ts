@@ -15,7 +15,7 @@ import { farmedPositions } from '../masterchef.ts';
 import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { hybraStakedPositions } from '../hybra.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
-import { type PositionResult, type ResultSources, type ResultTotal, finalResult, positionResult, resultTotal, successorScore } from '../pnl.ts';
+import { type PositionResult, type ResultSources, type ResultTotal, finalResult, positionResult, resultTotal, successorScore, withRebalances } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, type PaidToken, type Payout, StateStore, type Stats } from '../state.ts';
 import { type OwnedPositions, UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
@@ -147,7 +147,7 @@ interface Slot {
   ending?: Ending;
   busy: boolean;
   /** Record saved before this start, for the result until the bot is loaded (read once). */
-  saved?: { stats?: Stats };
+  saved?: { stats?: Stats; history?: HistoryEntry[] };
 }
 
 /** A position that is no longer the wallet's to manage: burned, emptied or sent away (seen in `checks` checks). */
@@ -530,18 +530,23 @@ export class Engine {
   /** The bot's status, and the result also before the bot is loaded (from the record saved before this start). */
   private botAndResult(slot: Slot): Pick<SlotStatus, 'bot' | 'result'> {
     const bot = slot.bot?.status();
-    return { bot, result: bot ? bot.result : positionResult(this.savedStats(slot), Date.now()) };
+    if (bot) return { bot, result: bot.result };
+    const stats = this.savedStats(slot);
+    return { result: withRebalances(positionResult(stats, Date.now()), slot.saved?.history) };
   }
 
   private savedStats(slot: Slot): Stats | undefined {
     if (!slot.saved) {
-      let state: { stats?: Stats } | undefined;
+      let state: { stats?: Stats; history?: HistoryEntry[] } | undefined;
       try {
         state = this.storedState(slot.settings.id) as typeof state;
       } catch {
         // the storage does not answer: without a result until the bot is loaded
       }
-      slot.saved = { stats: Array.isArray(state?.stats?.samples) && state.stats.samples.length ? state.stats : undefined };
+      slot.saved = {
+        stats: Array.isArray(state?.stats?.samples) && state.stats.samples.length ? state.stats : undefined,
+        history: Array.isArray(state?.history) ? state.history : undefined,
+      };
     }
     return slot.saved.stats;
   }

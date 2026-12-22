@@ -4963,7 +4963,7 @@ export class AppUi {
             now.finder ? h('span', { class: 'small muted fables-apr' }, now.finder) : null,
           ),
         ),
-        resultBox(slot.result, { rebalances: rebalanceCount(bot.history), running: Boolean(bot.rebalance) }),
+        resultBox(slot.result, { running: Boolean(bot.rebalance) }),
         rewardsHero(view, slot.chainId),
         this.merklLine(slot, view),
         this.rangeBox(slot, view),
@@ -4971,7 +4971,7 @@ export class AppUi {
       ]);
     } else {
       // not read yet (right after a start of the app, a chain that does not answer): the result as last recorded
-      const box = resultBox(slot.result, { rebalances: rebalanceCount(bot?.history ?? []) });
+      const box = resultBox(slot.result, { running: Boolean(bot?.rebalance) });
       if (box) card.appendChild(box);
       if (!slot.error && !slot.ending) card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
     }
@@ -7938,11 +7938,6 @@ function walletHoldings(status: EngineStatus): {
 
 function kv(label: string, value: string): HTMLElement {
   return h('div', { class: 'kv' }, h('span', { class: 'label' }, label), h('span', {}, value));
-}
-
-/** Rebalances in the record of a position (compounds, increases and claims are none). */
-function rebalanceCount(history: readonly { kind: string }[]): number {
-  return history.filter((entry) => entry.kind === 'rebalance').length;
 }
 
 /** "Heute", "Gestern" or the date, above the entries of a day in the protocol. */

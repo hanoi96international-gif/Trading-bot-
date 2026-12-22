@@ -85,7 +85,7 @@ import {
   withdrawMinimums,
 } from './math.ts';
 import type { Notifier } from './notify.ts';
-import { type PnlValue, type PositionResult, addSample, emptyStats, joinStats, positionResult, profitAndLoss } from './pnl.ts';
+import { type PnlValue, type PositionResult, addSample, emptyStats, joinStats, positionResult, profitAndLoss, withRebalances } from './pnl.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import {
   type BotState,
@@ -1541,7 +1541,10 @@ export class Rebalancer {
       leftover1: meta && human(this.state.leftover1, meta.token1),
       gasEth: this.state.stats?.gasEth,
       stats: this.state.stats,
-      result: positionResult(this.state.stats, Date.now(), position?.pnl?.length ? position.totalValue : undefined, this.lastValue),
+      result: withRebalances(
+        positionResult(this.state.stats, Date.now(), position?.pnl?.length ? position.totalValue : undefined, this.lastValue),
+        this.state.history,
+      ),
       history: this.state.history
         .slice(-30)
         .reverse()

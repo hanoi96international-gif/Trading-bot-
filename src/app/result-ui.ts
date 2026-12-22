@@ -24,13 +24,13 @@ function asOfText(at: number): string {
 }
 
 /** Block on the position's card: the result since the beginning, large, and the periods the record covers. */
-export function resultBox(result: PositionResult | undefined, options: { rebalances?: number; running?: boolean } = {}): HTMLElement | null {
+export function resultBox(result: PositionResult | undefined, options: { running?: boolean } = {}): HTMLElement | null {
   const total = result?.pnl.find((entry) => entry.key === 'gesamt');
   if (!result || !total) return null;
   const cls = signClass(total.amount);
   // a period longer than the record would only show the total again
   const periods = result.pnl.filter((entry) => entry.key !== 'gesamt' && !entry.partial);
-  const count = options.rebalances ?? 0;
+  const count = result.rebalances ?? 0;
   const about = [`seit ${sinceText(result.since)}`, count ? `über ${count === 1 ? '1 Rebalance' : `${count} Rebalances`} hinweg` : ''].filter(Boolean).join(', ');
   return h(
     'div',
