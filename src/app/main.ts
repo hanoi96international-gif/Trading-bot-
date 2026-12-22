@@ -63,6 +63,8 @@ declare global {
 
 /** Coming back to the app after this long reads the pool list again. */
 const POOLS_ON_RESUME_MS = 5 * 60_000;
+/** Longest pause between two looks at transactions of the browser that could not be read (no network). */
+const RECHECK_MAX_MS = 5 * 60_000;
 
 /** Set by scripts/build-web.mjs for the web app: there web-main.ts starts the app once the vault is open. */
 declare const __AERO_WEB__: boolean | undefined;
@@ -179,6 +181,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       });
   };
 
+  let recheckTimer: ReturnType<typeof setTimeout> | undefined;
   const startEngine = (privateKey: string): Engine => {
     engine?.stop();
     engine = new Engine(privateKey, {
@@ -204,7 +207,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     syncBackground();
     if (settings.running) driver.trigger();
     // after the first check has the chains connected
-    setTimeout(() => void recheckBrowserTransactions(), 5000);
+    scheduleRecheck(5000);
     return engine;
   };
 
@@ -386,7 +389,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
    * while they were mined, or an older version missed positions staked in the same step): positions they created
    * come into the app now.
    */
-  const recheckBrowserTransactions = async () => {
+  const recheckBrowserTransactions = async (retryMs = 15_000) => {
+    let missed = false;
     const since = Date.now() - 7 * 24 * 60 * 60_000;
     for (const entry of log.since(0)) {
       if (entry.at < since) continue;
@@ -397,10 +401,16 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       try {
         await wallet.recheck(chainId, match[2]!);
       } catch {
-        // network: again at the next start
+        missed = true; // no network
       }
     }
+    // the app often starts before the phone has a network: not only at the next start again
+    if (missed) scheduleRecheck(retryMs, Math.min(retryMs * 2, RECHECK_MAX_MS));
   };
+  function scheduleRecheck(delayMs: number, retryMs?: number): void {
+    clearTimeout(recheckTimer);
+    recheckTimer = setTimeout(() => void recheckBrowserTransactions(retryMs), delayMs);
+  }
 
   const walletRequest = (id: number, origin: string, text: string) => {
     let request: { id?: unknown; method?: unknown; params?: unknown } = {};
