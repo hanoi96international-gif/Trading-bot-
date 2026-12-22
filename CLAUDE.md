@@ -29,41 +29,38 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (22.12.2026 nachts, released ist 1.65.0, 1.66.0 in Arbeit)
+## Stand und offene Punkte (22.12.2026 nachts, released ist 1.66.0)
 
-### Übergabe (22.12.2026 nachts, dreiundzwanzigster Stand): hier anfangen
+### Übergabe (22.12.2026 nachts, vierundzwanzigster Stand): hier anfangen
 
-**Stand:** 1.65.0 (versionCode 93) ist auf `main`. **1.66.0 ist im Code fertig, nur auf dem Branch
-`claude/great-rubin-x7gzs6`** (`tsc` sauber, 698 Unit-Tests grün; App-Test, ganze Testrunde und Build stehen aus). Der Nutzer
-hat den Lauf am 22.12.2026 angehalten: nicht nach `main` pushen ohne sein Ja und bevor Teil 0 der Liste erledigt ist.
+**Stand:** 1.66.0 (versionCode 94) ist auf `main`, veröffentlicht mit dem Ja des Nutzers. Es ist nichts angefangen.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzte Aufträge** (Branch `claude/funny-darwin-aopvyd`):
-- „Weiter mit den anderen offenen Punkten“: erledigt mit 1.65.0, Abschnitt unten.
-- „Parallel analysieren ob wirklich ALLE ETF, Krypto Bastlers, Aktien, Wertpapiere, Edelmetalle etc. Erfasst sind“ („Bastlers“
-  = Körbe): Analyse fertig, **Antwort nein**; Befunde, Adressen und Namen in `notes/aktien-etf/README.md`. Die Lücken werden
-  mit 1.66.0 (versionCode 94) geschlossen.
-- „Alles sofort sichern und offene Punkte aktualisieren“: erledigt.
+**Letzte Aufträge** (Branch `claude/great-rubin-x7gzs6`), alle erledigt:
+- 1.66.0 fertig bauen, testen, veröffentlichen (Aktien und fehlende Fonds; Befunde in `notes/aktien-etf/README.md`).
+- Risiko des Portfolio-Traders: „Man soll wählen können und auch immer wechseln können“ → Schalter auf der Karte.
+- Bridge mit Relay-Schlüssel ging nicht: Beim Nutzer war ein falscher Text eingefügt, danach lief sie („Ging“). Die App prüft
+  den Schlüssel jetzt beim Speichern.
 - „Was muss ich alles erledigen? Schreib mir für alles eine step by step Anleitung“: `notes/anleitung-nutzer.md` (gilt für alles,
   was beim Nutzer liegt; bei Änderungen dort nachziehen).
 
 **Als Nächstes:**
-0. **1.66.0 fertig bauen und veröffentlichen:** Teil 0 in `notes/offene-punkte.md`, in dieser Reihenfolge.
-1. Das Wichtigste danach liegt beim Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos. Meldet er einen
-   Fehler, geht der vor allem anderen.
+1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
+   allem anderen.
 2. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
    es verlangt (`notes/kamino/README.md`).
 
+**Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.65.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.66.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
 `test:web`, Gradle mit `-Xlint:all --rerun-tasks`, `scripts/release.mjs`, Zertifikat, Commit mit genannten Pfaden (nicht
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
-`build:web`.
+`build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
 **Umgebung:** „Trading-bot-“ (`env_018QiqbEyVEaUDoa4b7ntUho`), zuletzt um api.geckoterminal.com, api.orca.so,
 api-v3.raydium.io, polygon-bor-rpc.publicnode.com, api.merkl.xyz, aggregator-api.kyberswap.com, api.paraswap.io,
@@ -71,9 +68,30 @@ mainnet.unichain.org und die privaten Knoten (rpc.flashbots.net, rpc.mevblocker.
 rpc.48.club, rpc-bsc.48.club) ergänzt. Nicht frei: earn-service.kyberswap.com. **Ein Setup-Skript ist seit dem 22.12.2026
 gespeichert** (Werkzeuge nach `/opt/conan-tools`, `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); in einem
 leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session am 22.12.2026 bestätigt. Diese lief in
-`env_01GqHDCoghTmmiFiPFwmzr1Y` (heißt auch „Trading-bot-“) mit weniger freien Hosts (z. B. ohne CoinGecko, GeckoTerminal und
-Relays API; dazu kamen docs.relay.link und support.google.com).
+`env_01GqHDCoghTmmiFiPFwmzr1Y` (heißt auch „Trading-bot-“) mit weniger freien Hosts (z. B. ohne CoinGecko und GeckoTerminal;
+dazu kamen docs.relay.link, support.google.com und api.relay.link).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.66.0 (released 22.12.2026 nachts, Branch `claude/great-rubin-x7gzs6`, versionCode 94): Aktien, Risiko, Relay-Schlüssel
+
+Bedienung in der README („ETF & Aktien“, „Risiko jederzeit wechseln“, „Schlüssel geprüft“), Aufbau dort unter „Für
+Entwickler“. Was nicht im Code steht:
+- **Aktien und Fonds:** Befunde, Adressen, Echtheit und Regeln für echte Pools in `notes/aktien-etf/README.md`. Die Listen
+  sind vom 22.12.2026: Neue Token von Coinbase und Robinhood gehen ohne CoinGecko (`--nur-neue`), ganz neu nur mit.
+- **Relay mit Schlüssel:** Probe am 22.12.2026 ohne gültigen Schlüssel: `/quote/v3` antwortet ohne oder mit falschem
+  Schlüssel mit 401, prüft ihn also vor dem Inhalt (deshalb fragt `checkKey` mit `{}`); `/quote/v2`, Chains und Status gehen
+  auch mit falschem Schlüssel. Antworten mit gültigem Schlüssel sind aus Relays Doku nachgebaut
+  (`test/helpers/relay-v3.ts`), nicht aufgezeichnet. Bis 1.65.0 las die App sie auf Solana falsch.
+- **Risiko:** Neu gemessen mit 9 Coins seit Juli 2021: „Ruhig“ +107 % bei höchstens 29 % Rückgang, „Normal“ +142 % bei 42 %,
+  nur halten +58 % bei 79 %. „Normal“ liegt über dem Not-Stopp von 35 %, darum warnt die Frage vor dem Wechsel.
+- **Nebenbei gefunden:** Ein Bot, der während der Kursabfrage gestoppt, geändert oder gelöscht wurde, hätte noch gesendet
+  (jetzt Prüfung in `act`, `bot-runner.ts`).
+- **App-Test, Bilder:** `13l-aktien-nvidia` zeigt unten eine leere Fläche: Das Bild entsteht, während der Filter greift. Die
+  Seite selbst schrumpft (nachgemessen).
+- **Tests (alle grün):** `npm test` 707, `tsc`, `npm run test:app` 112 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔,
+  `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔; aus einer sauberen `git worktree`:
+  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
+  geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.65.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 93): echte Tauschkosten, Prüfungen
 
@@ -95,61 +113,9 @@ unter „Für Entwickler“. Was nicht im Code steht:
   `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
   geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
-### 1.64.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 92): Verdienst, Sicherung, Werkzeuge
-
-Bedienung in der README („Was die Position verdient“, „Tabelle aller Transaktionen“, „Tagesbericht und Wächter“, „Alle
-Positionen auflösen“, „Sicherheit“, „HLP-Vault“, Schritt 4 des Rebalance), Aufbau dort unter „Für Entwickler“. Was nicht im
-Code steht:
-- **Verdienst beginnt mit dem Update:** Für die Zeit davor gibt es keine Daten. Es zählen nur Blicke auf offene Gebühren
-  und Rewards; was zwischen dem letzten Blick und dem Abholen dazukommt (höchstens ein Prüfintervall), fehlt.
-- **Tausch über Aggregatoren** auf einem Fork von Base ausgeführt (`npm run fork:rebalance`, braucht `mainnet.base.org`,
-  publicnode verlangt für ältere Blöcke einen Token): WETH/USDC 0,3 %, 1 WETH, KyberSwap und Velora je gut 0,5 % mehr.
-- **Freigaben:** Eine Liste aller früheren Freigaben geben öffentliche RPCs nicht her; geprüft werden bekannte Verträge und
-  die seit 1.64.0 im Browser freigegebenen.
-- **HLP:** Die Signatur von `vaultTransfer` nahm Hyperliquids Server an (Wegwerf-Schlüssel ohne Konto: „User … does not
-  exist“ mit genau dessen Adresse). Nicht mit echtem Geld geprüft.
-- **Nebenbei gefunden:** Die Prozentzahl der Summe war viel zu hoch, solange erst ein Teil des Zeitraums aufgezeichnet war
-  („+348 %“ im Tagesbericht des App-Tests).
-- **Privat senden:** An den vier echten Knoten geprüft (`npm run check:privat`, 22.12.2026, Wegwerf-Schlüssel ohne Geld):
-  richtige Chain, drei lehnen wegen fehlenden Guthabens ab, Flashbots nimmt an, ohne das Guthaben zu prüfen (eine Annahme
-  dort heißt also nicht, dass sie in einen Block kommt; nach `waitMs` geht sie öffentlich raus). Noch kein echter Tausch.
-- **App-Test, Kassenbuch:** Transaktionen der nachgespielten Solana-Kette bleiben dort „offen“ (sie kennt kein
-  `getTransaction`). An der echten Kette gelesen (drei Tausche über Jupiter): Gebühr und Mengen stimmen.
-- **Tests (alle grün):** `npm test` 671, `tsc`, `npm run test:app` ganz grün 109 ✔ (218 Zeilen), `npm run test:web` 15 ✔, `npm run
-  e2e` 80 ✔, `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔, `fork:rebalance` 2 ✔; aus einer
-  sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen,
-  signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
-
-**H. Am Gerät prüfen (nur der Nutzer), aus 1.64.0:** siehe „Neu in 1.64.0“ in `notes/offene-punkte.md`, Teil 2
-
-### 1.63.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 91): Gewinn und Verlust bleiben
-
-Bedienung in der README („Gewinn und Verlust“), Aufbau dort unter „Für Entwickler“. Was nicht im Code steht:
-- **Woran es lag:** (a) Nach jedem Start zählte die Summe nur Positionen, die schon wieder gelesen waren; nicht erreichbare
-  Chains fielen heraus. (b) Während eines Rebalance (auch beim Warten auf Gas) verschwand das Ergebnis der Position. (c)
-  Ein Rebalance auf einem anderen Gerät oder auf der Seite des DEX ließ die App die neue Position bei null beginnen. (d)
-  Solana-Positionen zeichneten gar nichts auf. (e) Auf der Karte steckte der Wert in einem zugeklappten Abschnitt. Welcher
-  Fall es beim Nutzer war, ist nicht bekannt. Die Aufzeichnung selbst (`position/<slot>`) ging bei Updates nicht verloren.
-- **Solana beginnt mit 1.63.0:** Für die Zeit davor gibt es keine Daten.
-- **(c) beruht auf einer Annahme** (`succeeds` in `engine.ts`, `successorScore` in `pnl.ts`): gleicher Pool, höchstens 7
-  Tage später, Wert höchstens doppelt oder halb so groß. Unterschiede bis 20 % gelten als Ergebnis, mehr als Ein- oder Auszahlung.
-- **Nebenbei gefunden:** Ohne Netz zeichnete sich die Seite über 60-mal pro Sekunde neu, Tipper gingen ins Leere (jeder
-  Fehler beim Laden stieß das nächste Laden an). Laden, das das Zeichnen anstößt, braucht deshalb eine Pause nach
-  Fehlern (`LOAD_RETRY_MS`, `READ_RETRY_MS`). Der App-Test zählt Zeichnungen ohne Netz (`drawsWithin`).
-- **Start ohne Netz, zwei weitere Lücken (der App-Test startet jetzt so):** Die Suche nach Positionen, die die App beim
-  Anlegen im Browser verpasst hat, lief nur einmal, 5 s nach dem Start (jetzt `scheduleRecheck` in `main.ts`). Die
-  Pool-Listen kamen erst wieder, wenn man die App weglegte und neu öffnete (jetzt `retryLater` in `pool-finder.ts`).
-- **Tests (alle grün):** `npm test` 631, `tsc`, `npm run test:app` ganz grün 103 ✔ (das Protokoll listet sie am Ende noch einmal, also 206 Zeilen; „202“ bei 1.62.0 waren 101), `npm run test:web` 14 ✔, `npm run e2e`
-  78 ✔, `e2e:solana` 80 ✔; aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all
-  --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft (APK 2.906.999 Bytes). Nicht am Gerät, nicht mit
-  echtem Geld. `e2e` und `e2e:solana` liefen auf `749cc89`; danach änderten sich nur `src/app/main.ts` und `src/app/pool-finder.ts`.
-
-**G. Am Gerät prüfen (nur der Nutzer), aus 1.63.0:** Steht der Gewinn/Verlust direkt nach dem Update da, auf der Übersicht
-und auf jeder Karte? Bleibt er beim nächsten Rebalance stehen?
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.62.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.64.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.

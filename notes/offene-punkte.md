@@ -1,27 +1,14 @@
-# Offene Punkte (Stand 22.12.2026 spät, zu 1.65.0; 1.66.0 fertig im Code, nicht released)
+# Offene Punkte (Stand 22.12.2026 nachts, zu 1.66.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
-## 0. 1.66.0 (Aktien, fehlende Fonds): im Code fertig, nicht released
-
-Nur auf dem Branch `claude/great-rubin-x7gzs6`. Befunde in `notes/aktien-etf/README.md`. `tsc` sauber, 698 Unit-Tests grün,
-Listen vom 22.12.2026 abends. **Der Nutzer hat den Lauf am 22.12.2026 angehalten: erst nach seinem Ja releasen.**
-
-**Noch zu tun, in dieser Reihenfolge:**
-1. **App-Test:** Der Block „Aktien“ lief zuletzt, bevor die App zu kleine Pools einzeln nachfragte. Das Nachspiel von
-   DexScreener ist angepasst (`listedPairs` in `e2e/app-test.ts`), aber noch nicht gelaufen. Bilder 13d, 13g, 13k bis 13m ansehen.
-2. **Ganze Testrunde** aus einer sauberen `git worktree`, Build, Release (versionCode 94 steht schon in `build.gradle`).
-3. **Übergabe** in CLAUDE.md und „Neu in 1.66.0“ in Teil 2.
-
 ## 1. Sofort, nur der Nutzer (Geld und Fristen)
 
-Erledigt (Nutzer, 22.12.2026): Arbitrum-Position, ETH aufgefüllt.
+Erledigt (Nutzer, 22.12.2026): Arbitrum-Position, ETH aufgefüllt, Relay-Schlüssel eingetragen (die Bridge läuft damit; beim
+ersten Mal war ein falscher Text eingefügt, seit 1.66.0 prüft die App das).
 
-1. **Relay-Schlüssel:** Relay drosselt Anfragen ohne Schlüssel schon seit dem 11.12.2026 (HTTP 429 nach wenigen
-   Angeboten), stärker ab 9.1.2027, Abschaltung des alten Zugangs am 23.2.2027. Betroffen: Bridge, Portfolio-Trader
-   über Chains, Pool-Wechsler über Chains. Schlüssel bei relay.link beantragen, unter Optionen → „Bridge (Relay)“.
-2. **Google-Registrierung: jetzt nichts tun** (berichtigt am 22.12.2026): Das kostenlose Konto nimmt nur Paketnamen, die es
+1. **Google-Registrierung: jetzt nichts tun** (berichtigt am 22.12.2026): Das kostenlose Konto nimmt nur Paketnamen, die es
    auf Android noch nie gab, geht hier also nicht; das volle kostet 25 $ und verlangt den Ausweis. Pflicht wird es 2027, ohne
    Termin für Deutschland, und ein kostenloser Umweg am Handy bleibt.
 
@@ -31,6 +18,9 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.66.0:** Reiter Pools → „ETF & Aktien“ (Gruppe Aktien, Hyperliquid-Karte), eine Aktie klein kaufen und wieder
+  verkaufen; auf der Karte des Portfolio-Traders „Ruhig“ und „Normal“ wechseln; mit Relay-Schlüssel ein Angebot der
+  Bridge holen, auch von Solana aus (bis 1.65.0 ging das mit Schlüssel nicht).
 - **Neu in 1.65.0:** Bei „Range automatisch“ im Protokoll schauen, ob die gewählte Breite nach dem zweiten Rebalance
   passt (in Pools ab 0,3 % oft enger als bisher). Eine neue Sicherung speichern: Erst sie enthält die Verträge, die du im
   Browser freigegeben hast.
@@ -63,9 +53,8 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 2. **Graue Token-Logos:** Foto (DEX- und Chain-Logos sind seit 1.35.0 eingebaut).
 3. **„Die App hat noch zu viele Fehler“:** Fotos der Fehler.
 4. **„Wie meine neue Wallet-App“:** Screenshots.
-5. **Gemessen, nicht gebaut, nur mit Zustimmung:** Portfolio-Trader Risiko „Normal“ statt „Ruhig“ (mehr Ertrag,
-   Rückgang 42 statt 29 %), RSI-Stimme nur für „Ruhig“. Zinsen auf freies Geld gibt es, je Bot mit „Zinsen
-   erlauben …“.
+5. **Gemessen, nicht gebaut, nur mit Zustimmung:** RSI-Stimme nur für „Ruhig“. (Risiko „Ruhig“/„Normal“: seit 1.66.0 auf
+   der Karte jederzeit wählbar, wie vom Nutzer gewünscht. Zinsen auf freies Geld: je Bot mit „Zinsen erlauben …“.)
 
 ## 4. Technisch offen (ohne Auftrag), nach Nutzen
 
@@ -104,6 +93,9 @@ Sparplan nach Kurs, eigener Bot für Stablecoin-Paare, feste Zinsen über Pendle
 Erledigt in 1.65.0: echte Tauschkosten in „Range automatisch“, Rückerstattung der Bridge als ETH, Prüfung der
 Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei Fehler in der Sicherung behoben).
 
+Erledigt in 1.66.0: Aktien und fehlende Fonds (`notes/aktien-etf/README.md`), Risiko des Portfolio-Traders auf der Karte,
+Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
+
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
 - Perps und Funding-Carry: Signaturen und Lesen sind an der echten Börse geprüft (`npm run check:hyperliquid`,
@@ -114,8 +106,13 @@ Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei
 - Privat senden (Ethereum, BNB Chain): Die echten Knoten antworten wie erwartet (`npm run check:privat`), ein echter Tausch darüber steht aus.
 - HLP: Der Server nahm die Signatur an (Wegwerf-Schlüssel ohne Konto), nie mit echtem Geld eingezahlt.
 - Thena-Bonus in der APR (Bonus gerade 0).
-- Relays neue Abfrage `GET /intents/status/v3` braucht laut Doku (22.12.2026) keinen Schlüssel: Damit ließe sich der Status
-  echter Vorgänge doch prüfen.
+- Status echter Bridge-Vorgänge: `GET /intents/status/v3` antwortet zwar ohne Schlüssel, braucht aber die `requestId` aus dem
+  Angebot. Versucht am 22.12.2026: Die Nummer in den Einzahlungen auf der Chain ist eine andere (Antwort „unknown“), und eine
+  Liste der Vorgänge (`/requests/v3`) gibt es nur mit Schlüssel.
+- Relay mit Schlüssel (`/quote/v3`): Antworten mit gültigem Schlüssel sind nur aus Relays Doku nachgebaut
+  (`test/helpers/relay-v3.ts`), die Bridge des Nutzers lief damit schon in 1.65.0 (zwischen EVM-Chains). In der Cloud-Umgebung ist
+  `api.relay.link` seit dem 22.12.2026 frei; einen Schlüssel dafür wollte der Nutzer dort nicht hinterlegen: nicht noch
+  einmal danach fragen.
 
 ## 6. Entschieden, nicht bauen
 

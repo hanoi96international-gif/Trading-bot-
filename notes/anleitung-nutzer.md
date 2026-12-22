@@ -1,24 +1,24 @@
-# Was du selbst erledigen musst: Schritt für Schritt (Stand 22.12.2026)
+# Was du selbst erledigen musst: Schritt für Schritt (Stand 22.12.2026 nachts, zu 1.66.0)
 
 Diese Punkte kann nur der Nutzer erledigen. Knopf-Namen an der App geprüft, die Schritte bei Relay und Google an deren
 Anleitungen. Technische Punkte stehen in `offene-punkte.md`.
 
 ## A. Zuerst
 
-### 1. Relay-Schlüssel für die Bridge (spätestens 22.2.2027)
+### 1. Relay-Schlüssel für die Bridge: erledigt (22.12.2026, die Bridge läuft damit)
 
-Ohne Schlüssel drosselt Relay seit dem 11.12.2026, ab 9.1.2027 stärker, am 23.2.2027 ist Schluss. Betroffen: Bridge,
-Portfolio-Trader und Pool-Wechsler über Chains.
+Er bleibt bei jedem Update gespeichert: nichts löschen, nichts neu eintragen. Nur falls die App einmal sagt, dass Relay ihn
+nicht kennt, oder für ein zweites Gerät:
 
-1. `https://dashboard.relay.link` öffnen und anmelden.
-2. Im Menü **Apps** öffnen, **Create an App** tippen, als Namen `Conan Money` eingeben, **Create**.
-3. Unter **API keys** steht der Schlüssel: kopieren. Beschränkungen für IP und Webseite leer lassen.
-4. Conan Money: Optionen → „Bridge (Relay)“ → bei „Relay-API-Schlüssel“ einfügen → **Speichern**.
-5. Prüfen: Swap → Bridge → kleinen Betrag eintragen → **Angebot holen**. Kommt ein Angebot, passt der Schlüssel. Nichts senden.
+1. `https://dashboard.relay.link` öffnen und anmelden → **Apps** → deine App.
+2. Unter **API keys** auf das **Kopier-Symbol** neben dem Schlüssel tippen. Nicht abtippen: Angezeigt wird er gekürzt, und
+   `app_id_…` und `key_id_…` sind nur Kennungen. Beschränkungen für IP und Webseite leer lassen.
+3. Conan Money: Optionen → „Bridge (Relay)“ → einfügen → **Speichern**. Ab 1.66.0 fragt die App sofort Relay und sagt, ob er
+   stimmt.
 
 ### 2. Update und Sicherung
 
-1. Übersicht: Steht oben „Update verfügbar“, **Jetzt aktualisieren** und im Android-Fenster **Aktualisieren** tippen.
+1. Übersicht: Steht oben „Update verfügbar“ (1.66.0), **Jetzt aktualisieren** und im Android-Fenster **Aktualisieren** tippen.
 2. Nachsehen, ob der Gewinn/Verlust noch auf der Übersicht und auf jeder Karte steht.
 3. Optionen → „Sicherung“ → Passwort zweimal eingeben (mindestens 8 Zeichen) → **Datei speichern**.
 4. Die Datei zusätzlich an einen zweiten Ort legen (PC oder Cloud), nicht nur aufs Handy.
@@ -66,6 +66,13 @@ Portfolio-Trader und Pool-Wechsler über Chains.
 ### 9. Merkl
 
 Steht auf der Übersicht „Rewards bei Merkl“: **Abholen** und prüfen, ob es im Wallet ankommt.
+
+### 9a. Neu in 1.66.0
+
+1. Reiter Pools → **ETF & Aktien** → Gruppe **Aktien**: Suchen, sortieren, eine Karte öffnen. Stimmen Name und Kurs grob?
+2. Weiter unten die Karte „Auf Hyperliquid“: Aktien, Rohstoffe, Währungen und Firmen vor dem Börsengang.
+3. Portfolio-Trader: Auf seiner Karte unter **Risiko** „Ruhig“ oder „Normal“ antippen → **Wechseln**. Geht jederzeit, auch
+   zurück. Mit echtem Geld kostet jeder Wechsel Tauschgebühren, denn er kauft oder verkauft dann nach.
 
 ## D. Nur, wenn du es benutzen willst (mit etwa 20 $ anfangen)
 
@@ -123,7 +130,6 @@ Android noch nie gab. Ob eine Registrierung die heutige Play-Protect-Warnung bee
 |---|---|
 | Fables-Daten für die Web-App kommen 3- bis 6-mal am Tag statt alle 15 min | so lassen |
 | Kamino auf Solana einbauen (5,9 statt 4,3 % auf Dollar, eigene Anbindung nötig)? | nein |
-| Portfolio-Trader auf „Normal“ statt „Ruhig“ (mehr Ertrag, Rückgang 42 statt 29 %)? | „Ruhig“ lassen |
 
 Fotos: graue Token-Logos, jeder Fehler, den du siehst, und die Wallet-App, an der sich Conan Money orientieren soll. Nie ein
 Foto von Seed-Phrase oder privatem Schlüssel schicken.

@@ -1,7 +1,59 @@
-# Verlauf: Versionen, Befunde und alte Übergaben bis 1.62.0
+# Verlauf: Versionen, Befunde und alte Übergaben bis 1.64.0
 
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
+
+### 1.64.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 92): Verdienst, Sicherung, Werkzeuge
+
+Bedienung in der README („Was die Position verdient“, „Tabelle aller Transaktionen“, „Tagesbericht und Wächter“, „Alle
+Positionen auflösen“, „Sicherheit“, „HLP-Vault“, Schritt 4 des Rebalance), Aufbau dort unter „Für Entwickler“. Was nicht im
+Code steht:
+- **Verdienst beginnt mit dem Update:** Für die Zeit davor gibt es keine Daten. Es zählen nur Blicke auf offene Gebühren
+  und Rewards; was zwischen dem letzten Blick und dem Abholen dazukommt (höchstens ein Prüfintervall), fehlt.
+- **Tausch über Aggregatoren** auf einem Fork von Base ausgeführt (`npm run fork:rebalance`, braucht `mainnet.base.org`,
+  publicnode verlangt für ältere Blöcke einen Token): WETH/USDC 0,3 %, 1 WETH, KyberSwap und Velora je gut 0,5 % mehr.
+- **Freigaben:** Eine Liste aller früheren Freigaben geben öffentliche RPCs nicht her; geprüft werden bekannte Verträge und
+  die seit 1.64.0 im Browser freigegebenen.
+- **HLP:** Die Signatur von `vaultTransfer` nahm Hyperliquids Server an (Wegwerf-Schlüssel ohne Konto: „User … does not
+  exist“ mit genau dessen Adresse). Nicht mit echtem Geld geprüft.
+- **Nebenbei gefunden:** Die Prozentzahl der Summe war viel zu hoch, solange erst ein Teil des Zeitraums aufgezeichnet war
+  („+348 %“ im Tagesbericht des App-Tests).
+- **Privat senden:** An den vier echten Knoten geprüft (`npm run check:privat`, 22.12.2026, Wegwerf-Schlüssel ohne Geld):
+  richtige Chain, drei lehnen wegen fehlenden Guthabens ab, Flashbots nimmt an, ohne das Guthaben zu prüfen (eine Annahme
+  dort heißt also nicht, dass sie in einen Block kommt; nach `waitMs` geht sie öffentlich raus). Noch kein echter Tausch.
+- **App-Test, Kassenbuch:** Transaktionen der nachgespielten Solana-Kette bleiben dort „offen“ (sie kennt kein
+  `getTransaction`). An der echten Kette gelesen (drei Tausche über Jupiter): Gebühr und Mengen stimmen.
+- **Tests (alle grün):** `npm test` 671, `tsc`, `npm run test:app` ganz grün 109 ✔ (218 Zeilen), `npm run test:web` 15 ✔, `npm run
+  e2e` 80 ✔, `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔, `fork:rebalance` 2 ✔; aus einer
+  sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen,
+  signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
+
+**H. Am Gerät prüfen (nur der Nutzer), aus 1.64.0:** siehe „Neu in 1.64.0“ in `notes/offene-punkte.md`, Teil 2
+
+### 1.63.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 91): Gewinn und Verlust bleiben
+
+Bedienung in der README („Gewinn und Verlust“), Aufbau dort unter „Für Entwickler“. Was nicht im Code steht:
+- **Woran es lag:** (a) Nach jedem Start zählte die Summe nur Positionen, die schon wieder gelesen waren; nicht erreichbare
+  Chains fielen heraus. (b) Während eines Rebalance (auch beim Warten auf Gas) verschwand das Ergebnis der Position. (c)
+  Ein Rebalance auf einem anderen Gerät oder auf der Seite des DEX ließ die App die neue Position bei null beginnen. (d)
+  Solana-Positionen zeichneten gar nichts auf. (e) Auf der Karte steckte der Wert in einem zugeklappten Abschnitt. Welcher
+  Fall es beim Nutzer war, ist nicht bekannt. Die Aufzeichnung selbst (`position/<slot>`) ging bei Updates nicht verloren.
+- **Solana beginnt mit 1.63.0:** Für die Zeit davor gibt es keine Daten.
+- **(c) beruht auf einer Annahme** (`succeeds` in `engine.ts`, `successorScore` in `pnl.ts`): gleicher Pool, höchstens 7
+  Tage später, Wert höchstens doppelt oder halb so groß. Unterschiede bis 20 % gelten als Ergebnis, mehr als Ein- oder Auszahlung.
+- **Nebenbei gefunden:** Ohne Netz zeichnete sich die Seite über 60-mal pro Sekunde neu, Tipper gingen ins Leere (jeder
+  Fehler beim Laden stieß das nächste Laden an). Laden, das das Zeichnen anstößt, braucht deshalb eine Pause nach
+  Fehlern (`LOAD_RETRY_MS`, `READ_RETRY_MS`). Der App-Test zählt Zeichnungen ohne Netz (`drawsWithin`).
+- **Start ohne Netz, zwei weitere Lücken (der App-Test startet jetzt so):** Die Suche nach Positionen, die die App beim
+  Anlegen im Browser verpasst hat, lief nur einmal, 5 s nach dem Start (jetzt `scheduleRecheck` in `main.ts`). Die
+  Pool-Listen kamen erst wieder, wenn man die App weglegte und neu öffnete (jetzt `retryLater` in `pool-finder.ts`).
+- **Tests (alle grün):** `npm test` 631, `tsc`, `npm run test:app` ganz grün 103 ✔ (das Protokoll listet sie am Ende noch einmal, also 206 Zeilen; „202“ bei 1.62.0 waren 101), `npm run test:web` 14 ✔, `npm run e2e`
+  78 ✔, `e2e:solana` 80 ✔; aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all
+  --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft (APK 2.906.999 Bytes). Nicht am Gerät, nicht mit
+  echtem Geld. `e2e` und `e2e:solana` liefen auf `749cc89`; danach änderten sich nur `src/app/main.ts` und `src/app/pool-finder.ts`.
+
+**G. Am Gerät prüfen (nur der Nutzer), aus 1.63.0:** Steht der Gewinn/Verlust direkt nach dem Update da, auf der Übersicht
+und auf jeder Karte? Bleibt er beim nächsten Rebalance stehen?
 
 ### 1.62.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 90): Solana zieht um und verzinst
 
