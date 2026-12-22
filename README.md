@@ -810,7 +810,7 @@ USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World 
 
 **Neu in 1.66.0 (Aktien, Solana, alle Lücken der Listen):**
 
-- **Gruppe „Aktien“:** 361 tokenisierte Aktien von Robinhood, Backpack, xStocks, bStocks, Coinbase, Ondo und kleineren
+- **Gruppe „Aktien“:** 366 tokenisierte Aktien von Robinhood, Backpack, xStocks, bStocks, Coinbase, Ondo und kleineren
   Emittenten und 18 Token auf Firmen **vor dem Börsengang** (PreStocks, Tessera), auf Solana, der Robinhood Chain, BNB
   Chain, Base, X Layer, Ethereum, Mantle, HyperEVM und Arbitrum. Eine Karte je Firma und Emittent, mit allen Chains.
   Verpackte xStocks (wNVDAx auf X Layer) stehen beim xStock derselben Firma. Aufgenommen ist, was
@@ -948,7 +948,7 @@ HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
 - **ARKB heißt jetzt TBIT:** 21Shares hat den Bitcoin-ETF zum 15.12.2026 umbenannt („21Shares Bitcoin ETF“); die
   Suche findet beide Ticker.
 
-- **Quellen:** Der Katalog der Fonds, Metalle und Körbe (521 Token und 252 Pools für den Bot, Stand 22.12.2026) stammt aus
+- **Quellen:** Der Katalog der Fonds, Metalle und Körbe (521 Token und 251 Pools für den Bot, Stand 22.12.2026) stammt aus
   CoinGecko (Kategorien tokenisierte ETFs, ETPs und geschlossene Fonds, Gold, Silber, Rohstoffe, Uran, Index-Token; die
   Fonds der Emittenten Ondo, xStocks, Robinhood, bStocks, Anchored, Reality, Dinari, Backpack, WisdomTree und Superstate;
   seit 1.20.0 auch die ganze Liste der Coins), der Fabrik von Robinhood und dem Vertrag von Coinbase an der Chain und
@@ -2524,10 +2524,13 @@ Blockieren bringt: kein Zugriff auf SMS, keine Bedienungshilfen, kein Benachrich
 aktuell (API 36). Was hilft:
 
 1. Beim Installieren „App scannen“ bzw. „App zur Sicherheitsprüfung senden“ tippen, wenn der Dialog es anbietet.
-2. Der Entwickler kann die App bei Google bekannt machen: Ab 2026/2027 verlangt Android für Apps außerhalb des Play
-   Stores ohnehin eine **Entwickler-Verifizierung**. Für Hobby-Projekte gibt es ein kostenloses Konto „limited
-   distribution“ (bis 20 Geräte, ohne Ausweis) in der Android Developer Console; dort werden Paketname
-   `de.aerobot.rebalancer` und das Signaturzertifikat registriert.
+2. **Ab 2027** will Android weltweit nur noch Apps bestätigter Entwickler ohne Umweg installieren (für Deutschland nennt
+   Google am 22.12.2026 noch keinen Termin). Ohne Registrierung geht es dann über einen einmaligen Ablauf in den
+   Entwickleroptionen des Handys mit 24 Stunden Wartezeit. Mit Registrierung: Konto „Full distribution“ in der Android
+   Developer Console (einmal 25 $, Ausweis und Adressnachweis), dort Paketname `de.aerobot.rebalancer`, Zertifikat und
+   eine Nachweis-APK. Das kostenlose Konto „Limited distribution“ nimmt nur Paketnamen, die es auf Android noch nie gab,
+   und scheidet deshalb aus. Schritte in `notes/anleitung-nutzer.md`. Ob die Registrierung die Play-Protect-Warnung
+   beendet, sagt Google nicht.
 3. Wird die App fälschlich als schädlich eingestuft, kann man bei Google Einspruch einlegen (Formular „Play Protect
    appeal“); dafür braucht es die SHA-256 der APK, sie steht in `release/aero-bot.apk.sha256`.
 
@@ -3530,7 +3533,7 @@ oft nicht den besten: zweifelhafte und solche mit weniger als der Hälfte der be
 `DIRECT_ONLY_CHAINS`: wo die App selbst tauscht) und `src/coinbase-tokens.ts` (Adresse aus Coinbases Vertrag und der
 laufenden Nummer, `newestCoinbaseNumber` liest die höchste an der Chain). Dieselben Regeln gelten in den Skripten
 (`scripts/dexscreener.mjs`, `scripts/coinbase-tokens.mjs`, `scripts/robinhood-tokens.mjs`). Nur neue Token von Coinbase und
-Robinhood nachtragen und die Liquidität auffrischen, ohne CoinGecko (Minuten statt einer Stunde):
+Robinhood nachtragen, ohne CoinGecko (Minuten statt einer Stunde; die Token-Liste liest dabei auch die Liquidität neu):
 `NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs --nur-neue <cache-ordner>`, danach dasselbe mit
 `scripts/rwa-katalog.mjs`; dabei `COINBASE_LAST_NUMBER` erhöhen. Die Liste für Solana schreibt
 `NODE_USE_ENV_PROXY=1 node scripts/solana-liste.mjs <cache-ordner>`. Tests: `test/stock-tokens.test.ts`,

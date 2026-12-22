@@ -1,30 +1,18 @@
-# Offene Punkte (Stand 22.12.2026 nachts, zu 1.65.0; 1.66.0 in Arbeit)
+# Offene Punkte (Stand 22.12.2026 spät, zu 1.65.0; 1.66.0 fertig im Code, nicht released)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
-## 0. In Arbeit: 1.66.0, Aktien und fehlende Fonds (nur auf dem Branch, nicht released)
+## 0. 1.66.0 (Aktien, fehlende Fonds): im Code fertig, nicht released
 
-Auftrag vom 22.12.2026: prüfen, ob alle ETFs, Krypto-Körbe, Aktien, Wertpapiere und Edelmetalle erfasst sind. Sie waren es
-nicht; alle Befunde stehen in `notes/aktien-etf/README.md`.
-
-**Schon im Code** (`tsc` sauber, noch ohne eigene Tests, nie in der App angesehen):
-- Reiter „ETF & Aktien“ mit der Gruppe „Aktien“ (376 Einträge), Solana als vollwertige Chain, gehebelte ETFs mit Warnung.
-- Katalog mit 510 statt 483 Fonds, Metallen und Körben, Token-Liste neu, jetzt auch X Layer und Mantle.
-- Pool-Finder erkennt Aktien-Pools auf Solana und X Layer als „Aktien“ statt „Krypto“.
-- Live-Kurse der Aktien (`src/app/stock-market.ts`: Jupiter, DexScreener, für X Layer GeckoTerminal).
+Nur auf dem Branch `claude/great-rubin-x7gzs6`. Befunde in `notes/aktien-etf/README.md`. `tsc` sauber, 698 Unit-Tests grün,
+Listen vom 22.12.2026 abends. **Der Nutzer hat den Lauf am 22.12.2026 angehalten: erst nach seinem Ja releasen.**
 
 **Noch zu tun, in dieser Reihenfolge:**
-1. **Hyperliquid-Karte:** Aktien, vorbörsliche Firmen und Währungen zeigen (158 von 201 Märkten sind verborgen). Plan, Namen
-   und Token-Ids in `notes/aktien-etf/README.md`; Dateien `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
-2. **Neun neue Coinbase-Token auf Base** (UBERc, SOXXc, IQQc …): erst beweisen, dass sie von Coinbase sind, dann aufnehmen.
-   Dazu MNST von Robinhood (aus dessen Fabrik) und MCDon von Ondo auf BNB.
-3. **Unit-Tests:** Zwei scheitern gerade, weil sich die Daten geändert haben: `hyperliquid-funds.test.ts` (Symbol jetzt
-   `thBILL` statt `THBILL`) und `rwa.test.ts` („valid addresses …“, Token ohne EVM-Chain). Neue Tests für `stock-tokens.ts`,
-   `stock-market.ts`, `rwaSolana`/`rankRwa` mit Solana, Aktien in `pools.ts`, neue Arten bei Hyperliquid.
-4. **App-Test** (`e2e/app-test.ts`): Zahlen und erste Einträge im ETF-Teil ändern sich, Antworten für Jupiter
-   (`tokens/v2/search`) und DexScreener (`tokens/v1`) nachspielen, höchstens 15 Aufrufe an GeckoTerminal. Bilder ansehen.
-5. **README** (Abschnitt ETF, Pool-Finder, „Für Entwickler“), Version 1.66.0 / versionCode 94, ganze Testrunde, Release.
+1. **App-Test:** Der Block „Aktien“ lief zuletzt, bevor die App zu kleine Pools einzeln nachfragte. Das Nachspiel von
+   DexScreener ist angepasst (`listedPairs` in `e2e/app-test.ts`), aber noch nicht gelaufen. Bilder 13d, 13g, 13k bis 13m ansehen.
+2. **Ganze Testrunde** aus einer sauberen `git worktree`, Build, Release (versionCode 94 steht schon in `build.gradle`).
+3. **Übergabe** in CLAUDE.md und „Neu in 1.66.0“ in Teil 2.
 
 ## 1. Sofort, nur der Nutzer (Geld und Fristen)
 
@@ -33,7 +21,11 @@ Erledigt (Nutzer, 22.12.2026): Arbitrum-Position, ETH aufgefüllt.
 1. **Relay-Schlüssel:** Relay drosselt Anfragen ohne Schlüssel schon seit dem 11.12.2026 (HTTP 429 nach wenigen
    Angeboten), stärker ab 9.1.2027, Abschaltung des alten Zugangs am 23.2.2027. Betroffen: Bridge, Portfolio-Trader
    über Chains, Pool-Wechsler über Chains. Schlüssel bei relay.link beantragen, unter Optionen → „Bridge (Relay)“.
-2. **Play Protect:** Paketname `de.aerobot.rebalancer` und Zertifikat in der Android Developer Console registrieren.
+2. **Google-Registrierung: jetzt nichts tun** (berichtigt am 22.12.2026): Das kostenlose Konto nimmt nur Paketnamen, die es
+   auf Android noch nie gab, geht hier also nicht; das volle kostet 25 $ und verlangt den Ausweis. Pflicht wird es 2027, ohne
+   Termin für Deutschland, und ein kostenloser Umweg am Handy bleibt.
+
+Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 ## 2. Am Gerät prüfen, nur der Nutzer
 
@@ -74,7 +66,6 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 5. **Gemessen, nicht gebaut, nur mit Zustimmung:** Portfolio-Trader Risiko „Normal“ statt „Ruhig“ (mehr Ertrag,
    Rückgang 42 statt 29 %), RSI-Stimme nur für „Ruhig“. Zinsen auf freies Geld gibt es, je Bot mit „Zinsen
    erlauben …“.
-6. Optional **Demo-Schlüssel von CoinGecko**: dann lassen sich Token-Liste und ETF-Katalog schnell neu erzeugen.
 
 ## 4. Technisch offen (ohne Auftrag), nach Nutzen
 
@@ -123,7 +114,8 @@ Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei
 - Privat senden (Ethereum, BNB Chain): Die echten Knoten antworten wie erwartet (`npm run check:privat`), ein echter Tausch darüber steht aus.
 - HLP: Der Server nahm die Signatur an (Wegwerf-Schlüssel ohne Konto), nie mit echtem Geld eingezahlt.
 - Thena-Bonus in der APR (Bonus gerade 0).
-- Setup-Skript der Umgebung (gespeichert am 22.12.2026) in einer frischen Session: `ls /opt/conan-tools`.
+- Relays neue Abfrage `GET /intents/status/v3` braucht laut Doku (22.12.2026) keinen Schlüssel: Damit ließe sich der Status
+  echter Vorgänge doch prüfen.
 
 ## 6. Entschieden, nicht bauen
 

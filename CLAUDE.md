@@ -33,8 +33,9 @@ aktualisieren.
 
 ### Übergabe (22.12.2026 nachts, dreiundzwanzigster Stand): hier anfangen
 
-**Stand:** 1.65.0 (versionCode 93) ist auf `main`. **1.66.0 ist halb fertig und nur auf dem Branch** (`tsc` sauber, 672 von
-674 Unit-Tests grün, App-Test noch nicht gelaufen): nicht nach `main` pushen, bevor Teil 0 der Liste erledigt ist.
+**Stand:** 1.65.0 (versionCode 93) ist auf `main`. **1.66.0 ist im Code fertig, nur auf dem Branch
+`claude/great-rubin-x7gzs6`** (`tsc` sauber, 698 Unit-Tests grün; App-Test, ganze Testrunde und Build stehen aus). Der Nutzer
+hat den Lauf am 22.12.2026 angehalten: nicht nach `main` pushen ohne sein Ja und bevor Teil 0 der Liste erledigt ist.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -43,7 +44,9 @@ aktualisieren.
 - „Parallel analysieren ob wirklich ALLE ETF, Krypto Bastlers, Aktien, Wertpapiere, Edelmetalle etc. Erfasst sind“ („Bastlers“
   = Körbe): Analyse fertig, **Antwort nein**; Befunde, Adressen und Namen in `notes/aktien-etf/README.md`. Die Lücken werden
   mit 1.66.0 (versionCode 94) geschlossen.
-- „Alles sofort sichern und offene Punkte aktualisieren“: dieser Stand.
+- „Alles sofort sichern und offene Punkte aktualisieren“: erledigt.
+- „Was muss ich alles erledigen? Schreib mir für alles eine step by step Anleitung“: `notes/anleitung-nutzer.md` (gilt für alles,
+  was beim Nutzer liegt; bei Änderungen dort nachziehen).
 
 **Als Nächstes:**
 0. **1.66.0 fertig bauen und veröffentlichen:** Teil 0 in `notes/offene-punkte.md`, in dieser Reihenfolge.
@@ -67,7 +70,9 @@ api-v3.raydium.io, polygon-bor-rpc.publicnode.com, api.merkl.xyz, aggregator-api
 mainnet.unichain.org und die privaten Knoten (rpc.flashbots.net, rpc.mevblocker.io, bscrpc.pancakeswap.finance,
 rpc.48.club, rpc-bsc.48.club) ergänzt. Nicht frei: earn-service.kyberswap.com. **Ein Setup-Skript ist seit dem 22.12.2026
 gespeichert** (Werkzeuge nach `/opt/conan-tools`, `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); in einem
-leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session noch unbestätigt: zuerst `ls /opt/conan-tools`.
+leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session am 22.12.2026 bestätigt. Diese lief in
+`env_01GqHDCoghTmmiFiPFwmzr1Y` (heißt auch „Trading-bot-“) mit weniger freien Hosts (z. B. ohne CoinGecko, GeckoTerminal und
+Relays API; dazu kamen docs.relay.link und support.google.com).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
 
 ### 1.65.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 93): echte Tauschkosten, Prüfungen

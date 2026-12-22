@@ -11,7 +11,7 @@ Robinhood und Coinbase.
 | Lücke | Lösung |
 |---|---|
 | 353 Solana-Pools mit Aktien-Token (62,8 Mio. $) standen im Pool-Finder als „Krypto“ | `stock-tokens.ts`, `pools.ts`: jetzt 303 Pools „Aktien“ und 35 „ETF“ |
-| Aktien gab es im Reiter „ETF“ gar nicht | Gruppe „Aktien“, 379 Einträge (361 Aktien, 18 vor dem Börsengang) |
+| Aktien gab es im Reiter „ETF“ gar nicht | Gruppe „Aktien“, 384 Einträge (366 Aktien, 18 vor dem Börsengang) |
 | Emittenten Backpack, PreStocks, Tessera; xStocks auf Solana | aus Jupiters geprüfter Liste (`scripts/jupiter.mjs`) |
 | Fonds nur auf Solana (QQQ, SPY, DRAM, COPX, URA, USO …) | Katalog hat 521 statt 483 Token |
 | X Layer: 37 verpackte xStocks mit 16 Mio. $ in Pools (DexScreener kennt die Chain nicht, CoinGecko die Hüllen nicht) | `scripts/wrapped-xstocks.mjs`: Hülle zählt nur, wenn ihr `asset()` ein xStock aus CoinGecko ist |
@@ -93,7 +93,8 @@ NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <ordner>
 NODE_USE_ENV_PROXY=1 node scripts/solana-liste.mjs <ordner>
 ```
 
-Nur neue Token von Coinbase und Robinhood nachtragen und die Liquidität auffrischen, ohne CoinGecko (Minuten):
+Nur neue Token von Coinbase und Robinhood nachtragen, ohne CoinGecko (Minuten; die Token-Liste liest dabei auch die
+Liquidität neu, der Katalog der Fonds behält seine):
 
 ```bash
 NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs --nur-neue <neuer ordner>
