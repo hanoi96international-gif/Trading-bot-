@@ -187,6 +187,7 @@ export class ToolsView {
     const message = h('p', { class: 'error', role: 'alert' });
     const load = h('button', { type: 'button', class: 'secondary backup-load' }, 'Sicherung zurückholen …');
     load.addEventListener('click', () => void this.pickBackup());
+    for (const field of [first, second]) field.addEventListener('input', () => (message.textContent = ''));
     this.hooks.openDialog(
       'Sicherung',
       [

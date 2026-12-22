@@ -1178,6 +1178,8 @@ details[open] > summary::after {
 }
 
 .earnings {
+  /* the box around it is red or green as a whole; here only the amounts are */
+  color: var(--text);
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
