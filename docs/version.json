@@ -1,11 +1,13 @@
 {
-  "versionCode": 93,
-  "versionName": "1.65.0-web",
-  "sw": "93-da96204b7be0",
+  "versionCode": 94,
+  "versionName": "1.66.0-web",
+  "sw": "94-6774701244ab",
   "notes": [
-    "Range automatisch rechnet mit den echten Tauschkosten deiner Position und wählt in Pools ab 0,3 % oft eine bessere, engere Range",
-    "Pool-Wechsler über Chains: Gibt die Bridge WETH als ETH zurück, wandelt der Bot es um und legt die Position wieder an",
-    "Sicherung: Angefangene Umzüge und wartende Käufe der Bots laufen nach dem Zurückholen nicht weiter; die im Browser freigegebenen Verträge sind jetzt dabei",
-    "Hyperliquid: Mengen mit vielen Stellen werden genauer gerundet; alle Aktionen an der echten Börse geprüft (ohne Geld)"
+    "Neue Gruppe „Aktien“ unter „ETF & Aktien“: 366 Aktien-Token (Coinbase, Robinhood, xStocks, Ondo, Backpack und andere) und 18 von Firmen vor dem Börsengang, auch auf Solana und X Layer; neue von Coinbase findet die App selbst",
+    "38 weitere ETFs und Fonds, auch gehebelte wie TQQQ und SQQQ (mit Warnung); gezählt werden nur noch echte Pools",
+    "Hyperliquid-Karte: 224 Märkte statt 43, mit Aktien, Rohstoffen, Währungen und Firmen vor dem Börsengang",
+    "Portfolio-Trader: „Ruhig“ oder „Normal“ jederzeit direkt auf der Karte wechseln, mit dem Rückblick für beide",
+    "Bridge: Die App prüft den Relay-Schlüssel beim Speichern und sagt, wenn er falsch ist; mit Schlüssel geht die Bridge jetzt auch von Solana aus",
+    "Bots: Stoppst oder änderst du einen Bot, während er gerade prüft, sendet er nichts mehr"
   ]
 }
