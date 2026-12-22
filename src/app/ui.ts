@@ -133,7 +133,7 @@ import { SolanaView } from './solana-ui.ts';
 import type { SolanaWallet } from './solana-wallet.ts';
 import { packKeys, unpackKeys } from './vault-secret.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
-import { NATIVE, RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
+import { NATIVE, RELAY_KEY_HELP, RelayClient, type RelayKeyProblem, SOLANA_CHAIN_ID } from './relay.ts';
 import {
   DEFAULT_SLIPPAGE,
   type CreatePlan,
@@ -149,7 +149,7 @@ import {
 } from './trader.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount } from './wallet-home.ts';
 import { type WalletTx, WalletHistory } from './wallet-history.ts';
-import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
+import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, cleanRelayKey, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
 const STATUS_MS = 2000;
 /** Storage key (with the wallet address): when the search for the wallet's positions last ran on this device. */
@@ -459,6 +459,8 @@ export class AppUi {
   private walletConnect?: WalletConnectView;
   /** Links to the pages of pools and vaults (DefiLlama's details). */
   private readonly poolDetails: PoolDetailsClient;
+  /** Relay with the user's API key: bridge, pool switcher and Solana's swaps. */
+  private readonly relay: RelayClient;
   /** The vault finder and "Meine Vaults" (tab "Pools", switch "Vaults"). */
   private readonly vaultView: VaultView;
   /** What the tab "Pools" shows: liquidity pools, vaults or tokenized ETFs and metals. */
@@ -583,6 +585,7 @@ export class AppUi {
         this.history.add({ at: Date.now(), chainId: job.chainId, kind: 'swap', title, detail: `${way} · aus ${job.position}`, hash, status: 'ok' }),
     });
     const relay = new RelayClient(requester, () => hooks.settings.relayApiKey);
+    this.relay = relay;
     this.poolDetails = new PoolDetailsClient(requester);
     // one vault trader and one list of "Meine Vaults" for the vault finder and the yield bot
     const vaultTrader = new VaultTrader(this.wallet);
@@ -711,6 +714,7 @@ export class AppUi {
         this.loadBalances(0);
       },
       hasApiKey: () => Boolean(hooks.settings.relayApiKey),
+      keyProblem: () => relay.keyProblem,
       openKeySettings: () => this.relayDialog(),
       busy: () => this.trading,
       setBusy: (busy) => {
@@ -740,6 +744,7 @@ export class AppUi {
     });
     this.solanaView = new SolanaView({
       requester,
+      relay,
       post: platform.post,
       storage: platform.storage,
       landed: (signature, name) => this.tracked(SOLANA_CHAIN_ID, signature, name),
@@ -2609,7 +2614,7 @@ export class AppUi {
         navRow(
           'bot',
           'Bot und Telegram',
-          `Prüft alle ${num(settings.intervalSeconds, 0)} s · höchstens ${settings.maxRebalancesPerDay || 'beliebig viele'} Rebalances in 24 h · Telegram ${
+          `Prüft alle ${num(settings.intervalSeconds, 0)} s · ${settings.maxRebalancesPerDay ? `höchstens ${settings.maxRebalancesPerDay}` : 'beliebig viele'} Rebalances in 24 h · Telegram ${
             settings.telegramToken && settings.telegramChatId ? 'an' : 'aus'
           }`,
           'Bot und Telegram einstellen',
@@ -2625,7 +2630,11 @@ export class AppUi {
         navRow(
           'bridge',
           'Bridge (Relay)',
-          settings.relayApiKey ? 'API-Schlüssel gespeichert' : 'Ohne API-Schlüssel (gedrosselt, ab Februar 2027 nötig)',
+          !settings.relayApiKey
+            ? 'Ohne API-Schlüssel (gedrosselt, ab Februar 2027 nötig)'
+            : this.relay.keyProblem
+              ? 'Relay nimmt den gespeicherten API-Schlüssel nicht an'
+              : 'API-Schlüssel gespeichert',
           'Bridge einstellen',
           () => this.relayDialog(),
         ),
@@ -7229,11 +7238,14 @@ export class AppUi {
     );
   }
 
+  /** The Relay API key: asked of Relay before it is saved, so that a wrong text shows here and not in the bridge. */
   private relayDialog(): void {
     const settings = this.hooks.settings;
+    const saved = settings.relayApiKey;
+    // readable while it is pasted: a name or an id copied instead of the key is seen at once
     const key = h('input', {
-      type: 'password',
-      placeholder: settings.relayApiKey ? 'gespeichert (leer lassen = behalten)' : 'optional',
+      type: 'text',
+      placeholder: saved ? 'gespeichert (leer lassen = behalten)' : 'hier einfügen',
       autocomplete: 'off',
       spellcheck: false,
       autocapitalize: 'off',
@@ -7244,31 +7256,85 @@ export class AppUi {
       this.toast('Relay-Schlüssel gelöscht.');
       this.closeDialog(true);
     });
-    const message = h('p', { class: 'error' });
+    const state = h('p', { class: 'small relay-key-state', role: 'status' });
+    const show = (text: string, kind: '' | 'muted' | 'good' | 'error') => {
+      state.className = `small relay-key-state ${kind}`;
+      state.textContent = text;
+    };
+    const refusal = (problem: RelayKeyProblem, which: string) =>
+      problem === 'unknown' ? `Relay kennt ${which} nicht. ${RELAY_KEY_HELP.unknown}` : `Relay lässt ${which} hier nicht zu. ${RELAY_KEY_HELP.forbidden}`;
+    let checking = false;
+    const save = async (value: string) => {
+      checking = true;
+      show('Frage Relay, ob der Schlüssel stimmt …', 'muted');
+      let answer: 'ok' | RelayKeyProblem | undefined;
+      try {
+        answer = await this.relay.checkKey(value);
+      } catch {
+        answer = undefined; // Relay cannot be asked right now: the key is kept, the next offer tells
+      }
+      checking = false;
+      // closed meanwhile: nothing is saved behind the user's back
+      if (!state.isConnected) return;
+      if (answer === 'unknown' || answer === 'forbidden') {
+        show(`Nicht gespeichert: ${refusal(answer, 'diesen Schlüssel')}`, 'error');
+        return;
+      }
+      try {
+        this.hooks.updateAppSettings({ relayApiKey: value });
+      } catch (error) {
+        show(errorText(error), 'error');
+        return;
+      }
+      this.toast(answer ? 'Gespeichert: Relay nimmt den Schlüssel an.' : 'Gespeichert. Relay konnte den Schlüssel gerade nicht prüfen: Ob er stimmt, zeigt das nächste Angebot der Bridge.');
+      this.closeDialog(true);
+    };
     this.openDialog(
       'Bridge (Relay)',
       [
         h(
           'p',
           { class: 'small muted' },
-          'Die Bridge fragt Relay (relay.link) nach dem besten Weg. Ohne Schlüssel nimmt die App die ältere Schnittstelle: Relay drosselt sie seit dem 11. Dezember 2026 und schaltet sie im Februar 2027 ab. Einen kostenlosen Schlüssel gibt es bei relay.link (für Entwickler).',
+          'Die Bridge fragt Relay (relay.link) nach dem besten Weg. Ohne Schlüssel nimmt die App die ältere Schnittstelle: Relay drosselt sie seit dem 11. Dezember 2026 und schaltet sie am 23. Februar 2027 ab. Einen kostenlosen Schlüssel gibt es bei dashboard.relay.link (Apps → deine App → „API keys“).',
         ),
         h('label', { class: 'field' }, 'Relay-API-Schlüssel', key),
-        settings.relayApiKey ? h('div', { class: 'actions' }, remove) : null,
-        message,
+        state,
+        saved ? h('div', { class: 'actions' }, remove) : null,
       ],
       'Speichern',
       () => {
+        if (checking) return false;
+        let value: string;
         try {
-          if (key.value.trim()) this.hooks.updateAppSettings({ relayApiKey: key.value });
-          this.toast('Gespeichert.');
-          return true;
+          value = cleanRelayKey(key.value);
         } catch (error) {
-          message.textContent = errorText(error);
+          show(errorText(error), 'error');
           return false;
         }
+        if (!value) {
+          if (saved) return true;
+          show('Bitte erst den Schlüssel einfügen.', 'error');
+          return false;
+        }
+        void save(value);
+        return false;
       },
     );
+    // the saved key, named by its end: is it still the right one?
+    if (saved) {
+      const name = `Gespeichert: ein Schlüssel mit ${saved.length} Zeichen, Ende „${saved.slice(-4)}“.`;
+      show(`${name} Frage Relay …`, 'muted');
+      void this.relay
+        .checkKey(saved)
+        .then((answer) => {
+          if (checking || !key.isConnected || key.value) return;
+          if (answer === 'ok') show(`${name} Relay nimmt ihn an.`, 'good');
+          else show(`${name} ${refusal(answer, 'ihn')}`, 'error');
+        })
+        .catch(() => {
+          if (!checking && !key.value) show(`${name} Relay konnte ihn gerade nicht prüfen.`, 'muted');
+        });
+    }
   }
 
   private networksDialog(): void {

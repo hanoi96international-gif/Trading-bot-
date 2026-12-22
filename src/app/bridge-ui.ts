@@ -10,8 +10,10 @@ import { chainLogoUrl, remoteLogoUrl, tokenAvatar } from './logos.ts';
 import {
   type BridgeStatus,
   NATIVE,
+  RELAY_KEY_HELP,
   type RelayChain,
   RelayError,
+  type RelayKeyProblem,
   type RelayToken,
   SOLANA_CHAIN_ID,
   STATE_TEXT,
@@ -42,6 +44,8 @@ export interface BridgeViewHooks {
   setBusy(busy: boolean): void;
   /** A Relay API key is saved (the app then asks /quote/v3). */
   hasApiKey(): boolean;
+  /** Relay did not take the saved key when it was used last. */
+  keyProblem(): RelayKeyProblem | undefined;
   /** Opens the dialog for the Relay API key (Optionen → Bridge). */
   openKeySettings(): void;
 }
@@ -53,8 +57,13 @@ export interface BridgeViewHooks {
 export const RELAY_THROTTLE_AT = Date.UTC(2026, 11, 11);
 export const RELAY_SHUTDOWN_AT = Date.UTC(2027, 1, 23);
 
-/** The notice about Relay's API key: undefined with a key; otherwise the text for the day `now`. */
-export function relayKeyNotice(hasKey: boolean, now: number): { text: string; urgent: boolean } | undefined {
+/** The notice about Relay's API key: undefined with a key Relay takes; otherwise the text for the day `now`. */
+export function relayKeyNotice(hasKey: boolean, now: number, problem?: RelayKeyProblem): { text: string; urgent: boolean } | undefined {
+  if (hasKey && problem) {
+    const what = problem === 'unknown' ? 'Relay kennt deinen gespeicherten API-Schlüssel nicht.' : 'Relay lässt deinen gespeicherten API-Schlüssel hier nicht zu.';
+    const meanwhile = now >= RELAY_SHUTDOWN_AT ? 'Ohne gültigen Schlüssel geht die Bridge nicht.' : 'Bis dahin fragt die App ohne ihn (von Relay gedrosselt, bis 23. Februar 2027).';
+    return { text: `${what} ${RELAY_KEY_HELP[problem]} ${meanwhile}`, urgent: true };
+  }
   if (hasKey) return undefined;
   if (now >= RELAY_SHUTDOWN_AT) {
     return {
@@ -145,13 +154,13 @@ export class BridgeView {
   }
 
   private keyNoticeCard(): HTMLElement | null {
-    const notice = relayKeyNotice(this.hooks.hasApiKey(), Date.now());
+    const notice = relayKeyNotice(this.hooks.hasApiKey(), Date.now(), this.hooks.keyProblem());
     if (!notice) return null;
     return h(
       'section',
       { class: `card relay-key-notice${notice.urgent ? ' urgent' : ''}` },
       h('p', { class: notice.urgent ? 'alert warn small' : 'small muted' }, notice.text),
-      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'secondary small-button', onclick: () => this.hooks.openKeySettings() }, 'Schlüssel eintragen')),
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'secondary small-button', onclick: () => this.hooks.openKeySettings() }, this.hooks.hasApiKey() ? 'Schlüssel neu eintragen' : 'Schlüssel eintragen')),
     );
   }
 

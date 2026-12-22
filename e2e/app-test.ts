@@ -57,6 +57,7 @@ import { unlistedCoinbase } from '../src/app/stock-market.ts';
 import { stockTokenAt } from '../src/stock-tokens.ts';
 import { DEXSCREENER_CHAINS } from '../scripts/dexscreener.mjs';
 import { COINBASE_LAST_NUMBER } from '../src/coinbase-tokens.ts';
+import { asQuoteV3 } from '../test/helpers/relay-v3.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WEB = join(ROOT, 'dist', 'web');
@@ -404,8 +405,8 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
       );
     },
     // Http.request (NativeBridge.httpRequest): Relay and KyberSwap, played by the test (see __apiRequest)
-    httpRequest: (id: number, method: string, url: string, body: string) => {
-      w.__apiRequest(method, url, body).then(
+    httpRequest: (id: number, method: string, url: string, body: string, headersJson: string) => {
+      w.__apiRequest(method, url, body, headersJson).then(
         (response: { status: number; body: string }) => w.__aeroHttp(id, response.status, response.body, null),
         (error: Error) => w.__aeroHttp(id, 0, null, String(error?.message ?? error)),
       );
@@ -884,7 +885,7 @@ await context.exposeFunction('__nodePost', async (url: string, body: string) => 
 // the APIs the app reaches through Java (Http.request): KyberSwap does not answer (the app then swaps in a pool
 // directly), Relay answers with a recorded quote (USDC on Base to ETH on Arbitrum) made for the local chain: the
 // approval and the deposit really go out on anvil (the deposit contract has no code there), the status says arrived
-const apiCalls: { method: string; url: string; body: string }[] = [];
+const apiCalls: { method: string; url: string; body: string; headers: Record<string, string> }[] = [];
 const usdcAddress = await d.usdc.getAddress();
 const wethAddress = await d.weth.getAddress();
 /**
@@ -907,6 +908,8 @@ const RELAY_USER = '03508bb71268bba25ecacc8f620e01866650532c';
 const RELAY_USDC = '833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const RELAY_DEPOSIT = '0x4cD00E387622C35bDDB9b4c962C136462338BC31';
 let relayStatusCalls = 0;
+/** The API key the played Relay knows (/quote/v3 answers only with it). */
+let relayKey = '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0';
 /** Price of ETH the test's Hyperliquid candles end at (the learning trader compares them with the wallet's price). */
 let ethCandlePrice = 3000;
 
@@ -972,9 +975,10 @@ const listedPairs = (url: string): ReturnType<typeof screenerPair>[] => {
     return token && usd ? [{ ...screenerPair(address, token.symbol, token.name, 100, usd), dexId: 'uniswap', labels: ['v3'], quoteToken: { address: `0x${'0'.repeat(40)}`, symbol: 'ETH', name: 'Ether' } }] : [];
   });
 };
-await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string) => {
+await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string, headersJson: string) => {
   if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
-  apiCalls.push({ method, url, body });
+  const headers = JSON.parse(headersJson || '{}') as Record<string, string>;
+  apiCalls.push({ method, url, body, headers });
   const fixture = (name: string) => readFileSync(join(ROOT, 'test', 'fixtures', name), 'utf8');
   const local = (text: string) =>
     text
@@ -1145,13 +1149,21 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     // Raydium's router has no way for this pair (the app shows it among the failed sources)
     return { status: 200, body: JSON.stringify({ id: 'test', success: false, version: 'V1', msg: 'ROUTE_NOT_FOUND' }) };
   }
-  if (url.startsWith('https://api.relay.link/quote/v2') && body.includes('"originChainId":792703809')) {
+  if (url === 'https://api.relay.link/quote/v3' && headers['x-api-key'] !== relayKey) {
+    // looked at before the request itself (measured 22.12.2026)
+    return { status: 401, body: '{"message":"Unauthorized: Check API Key or API session","errorCode":"UNAUTHORIZED_QUOTE"}' };
+  }
+  if (url === 'https://api.relay.link/quote/v3' && body === '{}') {
+    return { status: 400, body: '{"message":"body must have required property \'user\'","errorCode":"INVALID_REQUEST_PARAMS"}' };
+  }
+  if (url.startsWith('https://api.relay.link/quote/') && body.includes('"originChainId":792703809')) {
     return { status: 400, body: '{"message":"No routes found","errorCode":"NO_SWAP_ROUTES_FOUND"}' };
   }
   if (url.startsWith('https://api.relay.link/')) {
     if (pathname === '/chains') return { status: 200, body: fixture('relay-chains.json') };
     if (pathname === '/currencies/v2') return { status: 200, body: '[]' };
     if (pathname === '/quote/v2') return { status: 200, body: local(fixture('relay-quote-v2.json')) };
+    if (pathname === '/quote/v3') return { status: 200, body: local(JSON.stringify(asQuoteV3(JSON.parse(fixture('relay-quote-v2.json'))))) };
     if (pathname.startsWith('/intents/status')) {
       relayStatusCalls++;
       const done = relayStatusCalls > 1;
@@ -3105,6 +3117,89 @@ console.log('\n=== Bridge (Relay, gespielt) ===');
   ok('Bridge: Angebot von Relay geprüft (Token, Betrag, Empfänger, Freigabe nur für den Einzahlungsvertrag), Freigabe genau 5 USDC und Einzahlung gesendet, Status „Angekommen“');
 }
 
+console.log('\n=== Bridge: Relay-API-Schlüssel wird beim Speichern geprüft ===');
+{
+  const savedKey = async () => (JSON.parse((await storage()).einstellungen!) as { relayApiKey?: string }).relayApiKey;
+  const openKey = async () => {
+    await gotoTab('Einstellungen');
+    await page.getByRole('button', { name: 'Bridge einstellen' }).click();
+    await page.locator('.dialog').waitFor();
+  };
+  const dialog = page.locator('.dialog');
+  const field = dialog.getByLabel('Relay-API-Schlüssel');
+  const state = dialog.locator('.relay-key-state');
+  const save = () => dialog.getByRole('button', { name: 'Speichern' }).click();
+  const toastsGone = () => until('Meldungen weg', async () => (await page.locator('.toasts > *').count()) === 0, 20);
+  assert.equal(await savedKey(), undefined);
+  await openKey();
+  // what is pasted can be read (an id or a name copied instead of the key shows at once)
+  assert.equal(await field.getAttribute('type'), 'text');
+  await save();
+  await state.getByText('Bitte erst den Schlüssel einfügen.').waitFor();
+  // the texts next to the key in Relay's dashboard are told apart without asking Relay
+  const before = apiCalls.length;
+  await field.fill('app_id_0123456789abcdef');
+  await save();
+  await state.getByText(/nur eine Kennung/).waitFor();
+  await field.fill('0b1c...e9f0');
+  await save();
+  await state.getByText(/nur die gekürzte Anzeige/).waitFor();
+  assert.equal(apiCalls.slice(before).filter((call) => call.url.includes('relay.link')).length, 0);
+  // a key Relay does not know is not saved
+  await field.fill('ein-falscher-schluessel');
+  await save();
+  await state.getByText(/^Nicht gespeichert: Relay kennt diesen Schlüssel nicht\. Kopier ihn/).waitFor({ timeout: 30_000 });
+  assert.equal(await savedKey(), undefined);
+  await toastsGone();
+  await shot('25a-relay-schluessel-falsch');
+  await field.fill(` ${relayKey}\n`);
+  await save();
+  await page.getByText('Gespeichert: Relay nimmt den Schlüssel an.').waitFor({ timeout: 30_000 });
+  assert.equal(await savedKey(), relayKey, 'ohne Leerzeichen');
+  assert.equal(await dialog.count(), 0);
+  assert.match(await page.getByRole('button', { name: 'Bridge einstellen' }).innerText(), /API-Schlüssel gespeichert/);
+  // opened again: the saved key by its end, and whether Relay still takes it
+  await openKey();
+  await state.getByText(`Gespeichert: ein Schlüssel mit ${relayKey.length} Zeichen, Ende „e9f0“. Relay nimmt ihn an.`).waitFor({ timeout: 30_000 });
+  assert.equal(await field.inputValue(), '', 'der Schlüssel selbst steht nirgends');
+  await toastsGone();
+  await shot('25b-relay-schluessel-gespeichert');
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+
+  // with the key the offers come from /quote/v3: read the same way, with Relay's fee in the details
+  const ask = async () => {
+    await gotoTab('Swap');
+    await page.locator('.swap-modes').getByRole('button', { name: 'Bridge' }).click();
+    await page.getByLabel('Betrag', { exact: true }).fill('5');
+    await page.getByRole('button', { name: 'Angebot holen' }).click();
+    await page.locator('section.bridge-plan').waitFor({ timeout: 30_000 });
+    return page.locator('section.bridge-plan').innerText();
+  };
+  let calls = apiCalls.length;
+  const offer = await ask();
+  assert.ok(/5 USDC auf Base/.test(offer) && /etwa 0,00349\d* ETH auf Arbitrum/.test(offer), offer);
+  assert.match(offer, /Relay-Gebühr: 0,0243/);
+  assert.deepEqual(apiCalls.slice(calls).filter((call) => call.url.includes('/quote/')).map((call) => [new URL(call.url).pathname, call.headers['x-api-key']]), [['/quote/v3', relayKey]]);
+  assert.equal(await page.locator('section.relay-key-notice').count(), 0, 'mit gültigem Schlüssel kein Hinweis');
+
+  // the key is switched off at Relay: the bridge goes on without it and says what is wrong
+  relayKey = 'ein-anderer-schluessel';
+  calls = apiCalls.length;
+  await page.getByLabel('Betrag', { exact: true }).fill('4');
+  const without = await ask();
+  assert.match(without, /5 USDC auf Base/);
+  assert.deepEqual(apiCalls.slice(calls).filter((call) => call.url.includes('/quote/')).map((call) => [new URL(call.url).pathname, 'x-api-key' in call.headers]), [['/quote/v3', true], ['/quote/v2', false]]);
+  const notice = page.locator('section.relay-key-notice');
+  assert.match(await notice.innerText(), /Relay kennt deinen gespeicherten API-Schlüssel nicht\. Kopier ihn[\s\S]*Bis dahin fragt die App ohne ihn/);
+  await shot('25c-relay-schluessel-abgelehnt');
+  await notice.getByRole('button', { name: 'Schlüssel neu eintragen' }).click();
+  await state.getByText(/Ende „e9f0“\. Relay kennt ihn nicht\./).waitFor({ timeout: 30_000 });
+  await dialog.getByRole('button', { name: 'Schlüssel löschen' }).click();
+  await page.getByText('Relay-Schlüssel gelöscht.').waitFor();
+  assert.equal(await savedKey(), undefined);
+  ok('Relay-Schlüssel: Kennung und gekürzte Anzeige erkannt, falscher Schlüssel nicht gespeichert, richtiger geprüft und gespeichert; Angebote damit aus /quote/v3 mit Gebühr; ein abgelehnter Schlüssel hält die Bridge nicht auf und steht als Hinweis da');
+}
+
 // ================================================================== HyperCore
 console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore, Tauschen, große Blöcke ===');
 {
@@ -3498,6 +3593,8 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   assert.ok(/PAXG|XAUt/.test(await etfs.first().innerText()), 'am meisten Liquidität zuerst');
   const etfError = await page.locator('.etf-finder .alert.warn').allInnerTexts();
   assert.deepEqual(etfError, [], `kein Fehler, nur keine Daten; Aufrufe: ${apiCalls.filter((call) => call.url.includes('/tokens/multi/')).length}`);
+  // the first reading of the stocks is over (it got no data either): a tap while it runs would only wait for it
+  await until('erste Abfrage der Aktien vorbei', async () => !/werden geladen/.test(await page.locator('.etf-finder .finder-state').innerText()), 180);
   // "Kurse aktualisieren": PAXG on Ethereum with price and its pool
   rwaLive = true;
   const callsBefore = apiCalls.length;
@@ -4964,6 +5061,38 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await scrollTo(analysis);
     await shot('38e-portfolio-analyse');
 
+    // the two risks side by side on the card: the other one is a tap and a question away, at any time, and back again
+    {
+      const nbsp = (value: string) => value.replace(/[\u00a0\u202f]/g, ' ');
+      const risks = pfCard.locator('.portfolio-risks');
+      const choice = (word: string) => risks.getByRole('button', { name: new RegExp(`^Risiko ${word}`) });
+      for (const word of ['Ruhig', 'Normal']) assert.match(nbsp(await choice(word).innerText()), /[+−][\d.,]+ %\s+Rückgang bis −[\d,]+ %/, word);
+      assert.deepEqual([await choice('Ruhig').getAttribute('aria-pressed'), await choice('Normal').getAttribute('aria-pressed')], ['true', 'false']);
+      await scrollTo(risks);
+      await shot('38o-portfolio-risiko');
+      await choice('Normal').click();
+      const question = page.locator('.dialog', { hasText: 'Auf „Normal“ wechseln?' });
+      const asked = nbsp(await question.innerText());
+      assert.match(asked, /Heute will er damit 100 % seines Kapitals in Coins halten, mit „Ruhig“ sind es \d+ %\./);
+      for (const part of ['Länger zurück, mit dem Absturz von 2022', '+142 % bei höchstens 42 % Rückgang', 'Sein Not-Stopp steht bei 35 % Rückgang', 'Testmodus', 'Zurückwechseln geht jederzeit']) assert.ok(asked.includes(part), `${part}: ${asked}`);
+      await shot('38p-portfolio-risiko-frage');
+      const riskOf = async () => ((await savedBots()).find((entry) => entry.id === pfBot.id) as { risk?: string } | undefined)?.risk;
+      const buys = async () => (await history(pfBot.id)).filter((line) => /^Test\|ok\|Papier-Kauf: ETH/.test(line)).length;
+      const buysBefore = await buys();
+      await question.getByRole('button', { name: 'Wechseln', exact: true }).click();
+      await until('Risiko „Normal“ gespeichert', async () => (await riskOf()) === 'normal', 10);
+      // the bot looks at once: it buys the rest of the coin's slot on paper and works out its review with the new risk
+      await until('Papier-Kauf mit „Normal“', async () => (await buys()) > buysBefore, 60);
+      await until('Karte: „Normal“ gewählt, Rückblick neu', async () => (await choice('Normal').getAttribute('aria-pressed')) === 'true' && /Regel „Normal“, so wie/.test(nbsp(await pfCard.locator('.portfolio-review').innerText().catch(() => ''))), 60);
+      assert.ok((await history(pfBot.id)).some((line) => /Risiko „Normal“ statt „Ruhig“/.test(line)), 'im Verlauf des Bots');
+      await choice('Ruhig').click();
+      await page.locator('.dialog', { hasText: 'Auf „Ruhig“ wechseln?' }).getByRole('button', { name: 'Wechseln', exact: true }).click();
+      await until('Risiko „Ruhig“ gespeichert', async () => (await riskOf()) === 'calm', 10);
+      // sold at the price it bought at: a small loss, the costs of the swaps
+      await until('Papier-Verkauf mit „Ruhig“', async () => (await history(pfBot.id)).some((line) => /^Test\|nein\|Papier-Verkauf: ETH .* · −0,\d+ \$/.test(line)), 60);
+      ok('Portfolio-Trader: Risiko „Ruhig“ und „Normal“ nebeneinander auf der Karte mit Rückblick, Wechsel mit Rückfrage (Anteil heute, Absturz 2022, Not-Stopp) und wieder zurück, der Bot passt gleich an, was er hält');
+    }
+
     await pfCard.getByRole('button', { name: 'Bearbeiten' }).click();
     dialog = page.locator('.dialog', { hasText: 'Portfolio-Trader bearbeiten' });
     await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
@@ -5030,9 +5159,16 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
       if (((await chip.getAttribute('aria-pressed')) === 'true') !== (name === 'ETH')) await chip.click();
     }
     await dialog.getByLabel('Hebel', { exact: true }).selectOption('2');
+    // "Normal" can always be picked: the leverage goes back to 1×; more leverage then says it needs the calm risk
+    const leverageSelect = dialog.getByLabel('Hebel', { exact: true });
+    const perpsHint = async () => (await dialog.locator('.portfolio-perps-hint').innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ');
     await dialog.getByLabel('Risiko', { exact: true }).selectOption('normal');
-    await until('Hinweis: Hebel nur mit „Ruhig“', async () => /nur mit dem Risiko „Ruhig“/.test(await dialog.locator('.portfolio-perps-hint').innerText().catch(() => '')), 5);
+    await until('Hinweis: Hebel jetzt 1×', async () => /^Der Hebel steht jetzt auf 1×/.test(await perpsHint()), 5);
+    assert.equal(await leverageSelect.inputValue(), '1');
+    await leverageSelect.selectOption('2');
+    await until('Hinweis: Hebel nur mit „Ruhig“', async () => /nur mit dem Risiko „Ruhig“/.test(await perpsHint()), 5);
     await dialog.getByLabel('Risiko', { exact: true }).selectOption('calm');
+    assert.equal(await perpsHint(), '');
     await dialog.locator('label.switch', { hasText: 'Short im Abwärtstrend' }).click();
     await dialog.getByLabel('Budget in Dollar', { exact: true }).fill('400');
     await scrollTo(dialog.locator('.portfolio-perps-fields'));

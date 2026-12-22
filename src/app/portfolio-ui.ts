@@ -1,9 +1,9 @@
 // The portfolio trader's part of its card in the tab "Bots": its capital (and the budget the user changes whenever
-// he likes), the coins with their trend, their slot and the share the rule wants, what it holds where, each coin's
-// chart analysis (Fibonacci, support and resistance, RSI, MACD, ADX, Bollinger), the review of the rule over the past
+// he likes), the switch between its two risks with what each would have brought, the coins with their trend, their slot
+// and the share the rule wants, what it holds where, each coin's chart analysis (Fibonacci, support and resistance, RSI, MACD, ADX, Bollinger), the review of the rule over the past
 // with what the chart tools would have changed, and some honest words. The rule is in src/trading/portfolio.ts, the
 // analysis in src/trading/analysis.ts, the trading in bot-runner.ts.
-import { type BotState, type PortfolioBot, MAX_ACTIONS_PER_DAY, dollarText, perpsLeverage, portfolioCapital, priceUsdText } from '../bots.ts';
+import { type BotState, type PortfolioBot, MAX_ACTIONS_PER_DAY, dollarText, perpsLeverage, portfolioCapital, priceUsdText, withRisk } from '../bots.ts';
 import { PERPS_COST_PER_SIDE, perpsStopDistance } from '../trading/portfolio-perps.ts';
 import { chainLabel } from '../chains.ts';
 import { type CoinAnalysis, analysisLines } from '../trading/analysis.ts';
@@ -11,7 +11,10 @@ import {
   type CoinSignal,
   type MarketRegime,
   PORTFOLIO_COST_PER_SIDE,
+  PORTFOLIO_RISK_LONG,
   PORTFOLIO_RISK_NAMES,
+  PORTFOLIO_RISK_WORDS,
+  type PortfolioRisk,
   portfolioBudgetCheck,
   portfolioBudgetText,
   portfolioBuildDays,
@@ -41,6 +44,7 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
     );
   }
   parts.push(capitalBox(bot, state, hooks));
+  parts.push(riskBox(bot, state, hooks));
   const perps = bot.venue === 'perps';
   const small = perps ? null : budgetWarning(bot, state);
   if (small) parts.push(small);
@@ -67,12 +71,152 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
       h(
         'p',
         { class: 'small muted trader-start' },
-        'Beim ersten Durchlauf lädt der Bot die Tageskerzen der Coins (Hyperliquid) und rechnet die Regel über die letzten Jahre durch (Rückblick). Danach steht hier, was sie gebracht hätte, und was sie heute will.',
+        book?.risks
+          ? `Den ganzen Rückblick mit „${PORTFOLIO_RISK_WORDS[bot.risk]}“ rechnet der Bot beim nächsten Durchlauf.`
+          : 'Beim ersten Durchlauf lädt der Bot die Tageskerzen der Coins (Hyperliquid) und rechnet die Regel über die letzten Jahre durch (Rückblick). Danach steht hier, was sie gebracht hätte, und was sie heute will.',
       ),
     );
   }
   parts.push(hooks.folded(`portfolio-honest-${bot.id}`, 'Ehrlich gesagt', honestList(perps)));
   return h('div', { class: 'trader-block portfolio-block' }, ...parts);
+}
+
+// ------------------------------------------------------------------ risk
+
+/** What each risk does, in a few words for its button. */
+const RISK_HINTS: Record<PortfolioRisk, string> = { calm: 'weniger von wilden Coins', normal: 'voller Anteil nach Trend' };
+
+/** The two risks side by side with what each would have brought: a tap on the other one switches, at any time. */
+function riskBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): HTMLElement {
+  const risks = state.portfolio?.risks;
+  const choice = (risk: PortfolioRisk): HTMLElement => {
+    const active = bot.risk === risk;
+    const result = risks?.[risk];
+    const word = PORTFOLIO_RISK_WORDS[risk];
+    const leverage = bot.venue === 'perps' ? ` · Hebel ${num(perpsLeverage(withRisk(bot, risk)), 1)}×` : '';
+    return h(
+      'button',
+      {
+        type: 'button',
+        class: `portfolio-risk${active ? ' active' : ''}`,
+        'aria-pressed': String(active),
+        'aria-label': `Risiko ${word}${result ? `: Rückblick ${signedPercent(result.total)}, größter Rückgang ${percentText(result.maxDrawdown)}` : ''}`,
+        onclick: () => {
+          if (!active) riskDialog(bot, state, risk, hooks);
+        },
+      },
+      h('strong', {}, active ? icon('check') : null, h('span', {}, `${word}${leverage}`)),
+      h('span', { class: 'small muted' }, RISK_HINTS[risk]),
+      result
+        ? h('span', { class: 'portfolio-risk-numbers' }, h('b', { class: result.total >= 0 ? 'good' : 'bad' }, signedPercent(result.total)), h('span', { class: 'small' }, `Rückgang bis −${percentText(result.maxDrawdown)}`))
+        : null,
+    );
+  };
+  return h(
+    'div',
+    { class: 'portfolio-risks' },
+    h('span', { class: 'bots-label' }, 'Risiko'),
+    h('div', { class: 'portfolio-risk-choices', role: 'group', 'aria-label': 'Risiko' }, choice('calm'), choice('normal')),
+    h(
+      'p',
+      { class: 'small muted' },
+      risks
+        ? `Rückblick mit seinen Coins vom ${shortDate(risks.from)} bis ${shortDate(risks.to)}, nach Kosten. Antippen wechselt, jederzeit.`
+        : 'Antippen wechselt, jederzeit. Was beide gebracht hätten, steht hier nach dem nächsten Durchlauf.',
+    ),
+  );
+}
+
+/** Before the risk changes: what the bot would hold today, what each brought, and what the emergency stop means then. */
+function riskDialog(bot: PortfolioBot, state: BotState, risk: PortfolioRisk, hooks: TraderViewHooks): void {
+  const word = PORTFOLIO_RISK_WORDS[risk];
+  const oldWord = PORTFOLIO_RISK_WORDS[bot.risk];
+  const perps = bot.venue === 'perps';
+  const shares = hooks.runner.riskShares(bot.id);
+  const risks = state.portfolio?.risks;
+  const leverage = perpsLeverage(bot);
+  const lowered = perpsLeverage(withRisk(bot, risk)) < leverage;
+  const compare = (results: Partial<Record<PortfolioRisk, { total: number; maxDrawdown: number }>>): string | undefined => {
+    const [next, now] = [results[risk], results[bot.risk]];
+    return next && now
+      ? `„${word}“ ${signedPercent(next.total)} bei höchstens ${percentText(next.maxDrawdown)} Rückgang, „${oldWord}“ ${signedPercent(now.total)} bei ${percentText(now.maxDrawdown)}`
+      : undefined;
+  };
+  const own = risks ? compare(risks) : undefined;
+  const invested = (share: number) => (perps ? `das ${num(share, 2)}-Fache seines Kapitals` : `${percentText(share)} seines Kapitals`);
+  // the deepest fall known of the new risk: on DEXes also over the crash of 2022, which the bot's own review starts after
+  const deepest = Math.max(risks?.[risk]?.maxDrawdown ?? 0, perps ? 0 : PORTFOLIO_RISK_LONG[risk].maxDrawdown);
+  const real = bot.mode !== 'test';
+  const message = h('p', { class: 'error small', role: 'alert' });
+  hooks.openDialog(
+    `Auf „${word}“ wechseln?`,
+    [
+      h(
+        'p',
+        { class: 'small' },
+        risk === 'calm'
+          ? '„Ruhig“ nimmt weniger von Coins, die mehr als 50 % im Jahr schwanken. Der Rest bleibt in Stablecoins.'
+          : '„Normal“ gibt jedem Coin seinen vollen Anteil nach dem Trend, auch wenn er stark schwankt.',
+      ),
+      h(
+        'ul',
+        { class: 'bots-lines small' },
+        shares ? h('li', { class: 'portfolio-risk-today' }, `Heute will er damit ${invested(shares[risk])} in Coins halten, mit „${oldWord}“ sind es ${percentOrTimes(shares[bot.risk], perps)}.`) : null,
+        own ? h('li', {}, `Rückblick mit seinen Coins seit ${shortDate(risks!.from)}: ${own}.`) : null,
+        perps ? null : h('li', {}, `Länger zurück, mit dem Absturz von 2022 (9 Coins seit Juli 2021): ${compare(PORTFOLIO_RISK_LONG)}.`),
+        lowered
+          ? h('li', { class: 'portfolio-risk-warn' }, `Sein Hebel geht von ${num(leverage, 1)}× auf 1×: Mit „Normal“ und Hebel fiel das Kapital im Rückblick um 60 bis 97 %. Wechselst du zurück, bleibt er bei 1×, bis du ihn unter „Bearbeiten“ höher stellst.`)
+          : null,
+        deepest * 100 > bot.maxDrawdownPercent
+          ? h(
+              'li',
+              { class: 'portfolio-risk-warn' },
+              `Sein Not-Stopp steht bei ${percentText(bot.maxDrawdownPercent / 100)} Rückgang. Bei einem Rückgang wie damals (${percentText(deepest)}) verkauft er alles und wartet auf dich. Höher stellen geht unter „Bearbeiten“.`,
+            )
+          : null,
+        h(
+          'li',
+          {},
+          bot.mode === 'auto' ? 'Er tauscht dafür gleich mit echtem Geld; jeder Tausch kostet Gebühren.' : bot.mode === 'ask' ? 'Er schlägt dir die nötigen Tausche vor.' : 'Im Testmodus rechnet er nur auf dem Papier um.',
+          ' Zurückwechseln geht jederzeit.',
+        ),
+      ),
+      message,
+    ],
+    'Wechseln',
+    () => {
+      message.textContent = '';
+      const apply = () => {
+        try {
+          hooks.runner.setRisk(bot.id, risk);
+        } catch (error) {
+          message.textContent = (error as Error).message;
+          return false;
+        }
+        hooks.toast(`Risiko „${word}“.${bot.enabled && !hooks.runner.halted ? ' Der Bot rechnet neu …' : ''}`);
+        // at once instead of at the next pass: the review of the new risk and what it wants to hold
+        if (bot.enabled && !hooks.runner.halted) void hooks.runner.checkNow(bot.id).catch((error: unknown) => hooks.toast((error as Error).message, true));
+        return true;
+      };
+      // more of the budget in coins with real money is confirmed like a larger budget
+      if (real && risk === 'normal') {
+        void hooks.authenticate('Mehr Risiko mit echtem Geld').then((ok) => {
+          if (!ok) {
+            message.textContent = `Nicht bestätigt: es bleibt bei „${oldWord}“.`;
+            return;
+          }
+          if (apply()) hooks.closeDialog();
+        });
+        return false;
+      }
+      return apply();
+    },
+  );
+}
+
+/** A share of the capital as "38 %", with leverage as "das 0,9-Fache". */
+function percentOrTimes(share: number, perps: boolean): string {
+  return perps ? `das ${num(share, 2)}-Fache` : percentText(share);
 }
 
 // ------------------------------------------------------------------ perps

@@ -83,6 +83,7 @@ import {
   percentText,
   perpsLeverage,
   portfolioCapital,
+  portfolioRuleKey,
   priceUsdText,
   recordAction,
   rollDay,
@@ -94,6 +95,7 @@ import {
   yieldStep,
   type CarryBook,
   type CarryBot,
+  withRisk,
 } from '../bots.ts';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
@@ -255,16 +257,22 @@ import {
   PORTFOLIO_RULE,
   type DailyCloses,
   type PerpsRun,
+  PORTFOLIO_RISK_WORDS,
   PORTFOLIO_TOOLS,
+  type CoinSignal,
   marketRegime,
   type PortfolioMove,
+  type PortfolioReview,
+  type PortfolioRisk,
   type PortfolioTool,
   REVIEW_DAYS,
+  type RiskComparison,
   isWrappedGas,
   portfolioCoin,
   portfolioMoves,
   portfolioSignals,
   reviewPortfolio,
+  signedWeight,
 } from '../trading/portfolio.ts';
 import type { BridgeInput, BridgePlan } from './bridge.ts';
 import { type BridgeQuote, type BridgeRequest, type BridgeStatus, isNativeToken } from './relay.ts';
@@ -690,7 +698,15 @@ export class BotRunner {
         note(state, { at: Date.now(), test: false, ok: true, text: `Budget zugewiesen: ${dollarText(bot.budgetUsd)} (Kapital vorher ${dollarText(capital)}).`, chainId: bot.chainId });
       }
     }
-    if (bot.kind === 'portfolio') this.portfolioChanged(bot, before, state);
+    if (bot.kind === 'portfolio') {
+      this.portfolioChanged(bot, before, state);
+      // saving again allows real money after the kill switch
+      const book = state.portfolio;
+      if (book?.halted) {
+        book.halted = undefined;
+        book.peakUsd = undefined;
+      }
+    }
     // a new schedule starts now
     if (bot.kind === 'harvest' && JSON.stringify(bot) !== JSON.stringify(before)) state.nextAt = undefined;
     // a savings plan keeps its turn (the new interval counts from it) unless the user chose another time to the minute
@@ -807,9 +823,11 @@ export class BotRunner {
 
   /** "Jetzt prüfen": the bot runs now, whatever its schedule says. */
   async checkNow(id: string): Promise<void> {
+    if (!this.find(id)) return;
+    await this.waitIdle();
+    // with its settings of now: they may have changed while a pass ran
     const bot = this.find(id);
     if (!bot) return;
-    await this.waitIdle();
     if (this.halted) throw new BotError('Der Not-Aus ist an.');
     this.busy = true;
     try {
@@ -2890,6 +2908,47 @@ export class BotRunner {
   }
 
   /**
+   * The portfolio trader's risk, changed on its card whenever the user likes: also while it holds coins, is paused or
+   * has stopped itself (the emergency stop stays on). The new targets show at once, it trades at its next look.
+   */
+  setRisk(id: string, risk: PortfolioRisk): void {
+    const before = this.find(id);
+    if (!before || before.kind !== 'portfolio') throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    if (before.risk === risk) return;
+    const bot = withRisk(before, risk);
+    this.hooks.settings.bots = this.list().map((other) => (other.id === id ? bot : other));
+    const state = this.state(id);
+    // a proposal worked out with the other risk is void
+    state.pending = undefined;
+    state.retryAt = undefined;
+    this.portfolioChanged(bot, before, state);
+    this.saveState(id, state);
+    this.hooks.saveSettings();
+    this.forgetReserve();
+    this.touch();
+  }
+
+  /**
+   * Share of its capital the portfolio trader wants in coins today with each risk (perps: all positions together), from
+   * the candles it has. Undefined before its first look.
+   */
+  riskShares(id: string): Record<PortfolioRisk, number> | undefined {
+    const bot = this.find(id);
+    if (!bot || bot.kind !== 'portfolio') return undefined;
+    const closes = this.storedCloses(id);
+    const share = (risk: PortfolioRisk): number | undefined => {
+      const twin = withRisk(bot, risk);
+      const signals = portfolioSignals(closes, twin.coins, risk);
+      if (!signals.length) return undefined;
+      if (twin.venue !== 'perps') return signals.reduce((sum, signal) => sum + signal.weight, 0);
+      return signals.reduce((sum, signal) => sum + Math.abs(signedWeight(signal, risk, Boolean(twin.shorts))), 0) * perpsLeverage(twin);
+    };
+    const calm = share('calm');
+    const normal = share('normal');
+    return calm === undefined || normal === undefined ? undefined : { calm, normal };
+  }
+
+  /**
    * Assigns the learning trader a budget (again): its capital is this from now on, also while a trade is open (the
    * trade's cost counts in it). The results so far stay in its history.
    */
@@ -3312,17 +3371,8 @@ export class BotRunner {
     const book = (state.portfolio ??= { paper, holdings: {}, rule: PORTFOLIO_RULE });
     if (book.paper !== paper) this.portfolioModeChanged(bot, state, book, paper, now);
     if (book.rule !== PORTFOLIO_RULE) this.portfolioRuleChanged(bot, state, book, now);
-    // a review of 1.29.0 lacks the interest on free money and the market tool: once more with them
-    if (book.review && !book.review.cash) {
-      book.review = undefined;
-      state.nextAt = undefined;
-    }
-    // the review is worked out again once a month (the card shows the rule over the newest days)
-    if (book.review && now - book.review.to > PORTFOLIO_REVIEW_MS) {
-      book.review = undefined;
-      state.nextAt = undefined;
-    }
-    if (!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) await this.portfolioDay(bot, state, book, now);
+    this.portfolioReviewDue(state, book, now);
+    if ((!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) && !(await this.portfolioDay(bot, state, book, now))) return;
     const signals = book.signals ?? [];
     if (!signals.length) {
       if (book.noData?.length === bot.coins.length) throw new BotSkip(`Hyperliquid liefert für ${book.noData.join(', ')} keine Tageskerzen: der Bot kann ${book.noData.length === 1 ? 'ihn' : 'sie'} nicht handeln.`);
@@ -3455,7 +3505,8 @@ export class BotRunner {
     const book = (state.portfolio ??= { paper, holdings: {}, rule: PORTFOLIO_RULE });
     if (book.paper !== paper) this.portfolioModeChanged(bot, state, book, paper, now);
     if (book.rule !== PORTFOLIO_RULE) this.portfolioRuleChanged(bot, state, book, now);
-    if (!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) await this.portfolioDay(bot, state, book, now);
+    this.portfolioReviewDue(state, book, now);
+    if ((!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) && !(await this.portfolioDay(bot, state, book, now))) return;
     const signals = book.signals ?? [];
     if (!signals.length) throw new BotSkip('Noch keine Kursdaten der Coins: der Bot versucht es in 5 Minuten wieder.');
     const market = parsePerpMarket(await this.coreInfo({ type: 'metaAndAssetCtxs' }));
@@ -4285,6 +4336,7 @@ export class BotRunner {
     book.rule = PORTFOLIO_RULE;
     book.signals = undefined;
     book.review = undefined;
+    book.risks = undefined;
     book.blocked = undefined;
     state.nextAt = undefined;
     // a bot that never had signals (created a moment ago with an older app) needs no word about it
@@ -4294,6 +4346,43 @@ export class BotRunner {
       '(weniger Hin und Her). Im Rückblick seit Juni 2021 brachte das mehr bei fast gleichem Rückgang. Der Bot rechnet den Rückblick neu, was er hält, folgt den neuen Zielen.';
     note(state, { at: now, test: false, ok: true, text, chainId: bot.chainId });
     this.log(bot, 'info', text);
+  }
+
+  /**
+   * The review is worked out again at this look: an older app made it without both risks, or it ends a month ago (the
+   * card shows the rule over the newest days).
+   */
+  private portfolioReviewDue(state: BotState, book: PortfolioBook, now: number): void {
+    if (!book.review || (book.risks && now - book.review.to <= PORTFOLIO_REVIEW_MS)) return;
+    book.review = undefined;
+    state.nextAt = undefined;
+  }
+
+  /** The targets with the bot's settings of now, from the candles it has (what the traders with leverage expect stays). */
+  private storedSignals(bot: PortfolioBot, book: PortfolioBook): CoinSignal[] | undefined {
+    if (!book.signals) return undefined;
+    const before = new Map(book.signals.map((signal) => [signal.coin, signal]));
+    const signals = portfolioSignals(this.storedCloses(bot.id), bot.coins, bot.risk);
+    for (const signal of signals) {
+      const { funding, openInterestUsd } = before.get(signal.coin) ?? {};
+      if (funding !== undefined) Object.assign(signal, { funding, openInterestUsd });
+    }
+    return signals.length ? signals : undefined;
+  }
+
+  /** The review with both risks, for the choice on the card (leverage above 1× only with the calm one). */
+  private riskComparison(bot: PortfolioBot, closes: ReadonlyMap<string, DailyCloses>, review: PortfolioReview): RiskComparison {
+    const other = withRisk(bot, bot.risk === 'calm' ? 'normal' : 'calm');
+    const run =
+      other.venue === 'perps'
+        ? reviewPortfolio(closes, other.coins, other.risk, PERPS_COST_PER_SIDE, undefined, 0, [], { perps: this.perpsReviewRun(other, closes) })
+        : reviewPortfolio(closes, other.coins, other.risk, PORTFOLIO_COST_PER_SIDE, undefined, 0);
+    return {
+      from: review.from,
+      to: review.to,
+      [bot.risk]: { total: review.total, maxDrawdown: review.maxDrawdown },
+      ...(run ? { [other.risk]: { total: run.total, maxDrawdown: run.maxDrawdown } } : {}),
+    };
   }
 
   /** The test mode was switched on or off: the paper and the real holdings are two separate books. */
@@ -4351,9 +4440,20 @@ export class BotRunner {
       // another place to trade: a new book (positions and coins it holds stay where they are)
       this.portfolioModeChanged(bot, state, book, bot.mode === 'test', Date.now(), bot.venue === 'perps' ? 'Ab jetzt auf Hyperliquid' : 'Ab jetzt auf DEXen');
     }
-    if (!old || old.risk !== bot.risk || old.coins.join() !== bot.coins.join() || perpsLeverage(old) !== perpsLeverage(bot) || Boolean(old.shorts) !== Boolean(bot.shorts)) {
+    if (old && old.risk !== bot.risk) {
+      const lowered = perpsLeverage(old) > 1 && perpsLeverage(bot) === 1;
+      const text =
+        `Risiko „${PORTFOLIO_RISK_WORDS[bot.risk]}“ statt „${PORTFOLIO_RISK_WORDS[old.risk]}“${lowered ? `, Hebel 1× statt ${num(perpsLeverage(old), 1)}×` : ''}: ` +
+        `der Bot passt beim nächsten Durchlauf an, was er hält.`;
+      note(state, { at: Date.now(), test: bot.mode === 'test', paper: bot.mode === 'test', ok: true, text, chainId: bot.chainId });
+      this.log(bot, 'info', text);
+    }
+    if (!old || portfolioRuleKey(old) !== portfolioRuleKey(bot)) {
       if (book) {
-        book.signals = undefined;
+        // only the risk is another one: the new targets come from the candles it has, and what both risks brought stays
+        const riskOnly = old !== undefined && portfolioRuleKey({ ...old, risk: bot.risk }) === portfolioRuleKey(bot);
+        book.signals = riskOnly ? this.storedSignals(bot, book) : undefined;
+        if (!riskOnly) book.risks = undefined;
         book.review = undefined;
         book.blocked = undefined;
       }
@@ -4392,15 +4492,14 @@ export class BotRunner {
         book.blocked = undefined;
       }
     }
-    // saving again allows real money after the kill switch
-    if (book?.halted) {
-      book.halted = undefined;
-      book.peakUsd = undefined;
-    }
   }
 
-  /** After a daily close: the coins' candles, the rule's signals (and the review of a new bot). */
-  private async portfolioDay(bot: PortfolioBot, state: BotState, book: PortfolioBook, now: number): Promise<void> {
+  /**
+   * After a daily close: the coins' candles, the rule's signals (and the review of a new bot). False: the user changed
+   * or deleted the bot while the candles came in, nothing was worked out (the next look does it with the new settings).
+   */
+  private async portfolioDay(bot: PortfolioBot, state: BotState, book: PortfolioBook, now: number): Promise<boolean> {
+    const ruleKey = portfolioRuleKey(bot);
     const dayStart = Math.floor(now / DAY_MS) * DAY_MS;
     const stored = this.storedCloses(bot.id);
     const full = !book.review;
@@ -4439,6 +4538,23 @@ export class BotRunner {
       }
       if (this.hooks.requester) await sleep(this.hooks.candlePauseMs ?? (count > 200 ? CANDLE_LARGE_PAUSE_MS : CANDLE_PAUSE_MS));
     }
+    const signals = portfolioSignals(closes, bot.coins, bot.risk);
+    // funding and open interest of the coins' perpetuals: what traders with leverage expect (information only)
+    if (signals.length) {
+      try {
+        const contexts = parseHyperliquidContexts(await this.apiJson(hyperliquidContextsRequest(), 'Hyperliquid'));
+        for (const signal of signals) {
+          const context = contexts.get(signal.coin);
+          if (!context) continue;
+          signal.funding = context.funding;
+          signal.openInterestUsd = Math.round(context.openInterestUsd);
+        }
+      } catch (error) {
+        this.log(bot, 'info', `Funding von Hyperliquid gerade nicht abrufbar (${errorText(error)}).`);
+      }
+    }
+    const current = this.find(bot.id);
+    if (!current) return false;
     this.hooks.storage.set(
       candlesKey(bot.id),
       JSON.stringify({
@@ -4446,6 +4562,11 @@ export class BotRunner {
         closes: Object.fromEntries([...closes].map(([coin, rows]) => [coin, rows.slice(-KEPT_DAYS).map(([t, c, h, l]) => (h !== undefined && l !== undefined ? [t, round8(c), round8(h), round8(l)] : [t, round8(c)]))])),
       }),
     );
+    // the risk switched on the card, other coins: the old settings would undo what the user just chose
+    if (current.kind !== 'portfolio' || portfolioRuleKey(current) !== ruleKey) {
+      state.note = 'Einstellungen geändert: der Bot rechnet gleich neu.';
+      return false;
+    }
     book.market = marketRegime(closes.get('BTC') ?? []) ?? book.market;
     if (full) {
       this.freshFinder(now);
@@ -4461,6 +4582,7 @@ export class BotRunner {
         const spot = reviewPortfolio(closes, bot.coins, bot.risk, PORTFOLIO_COST_PER_SIDE, review.from - DAY_MS, 0);
         if (spot && review.perps) review.perps.spot = { total: spot.total, maxDrawdown: spot.maxDrawdown };
         book.review = review;
+        book.risks = this.riskComparison(bot, closes, review);
         const text =
           `Rückblick über ${review.days} Tage (${dateText(review.from)} bis ${dateText(review.to)}) auf Hyperliquid mit Hebel ${num(perps.leverage, 1)}×${perps.shorts ? ' und Shorts' : ''}: ` +
           `${signedPercent(review.total)} (höchstens ${percentText(review.maxDrawdown * 100)} unter dem Höchststand), Funding ${signedPercent(-review.perps!.fundingPaid)} des Startkapitals` +
@@ -4470,6 +4592,7 @@ export class BotRunner {
         this.log(bot, 'info', text);
       } else if (review) {
         book.review = review;
+        book.risks = this.riskComparison(bot, closes, review);
         const text =
           `Rückblick über ${review.days} Tage (${dateText(review.from)} bis ${dateText(review.to)}): die Regel ${signedPercent(review.total)} (höchstens ${percentText(review.maxDrawdown * 100)} unter dem Höchststand), ` +
           `die Coins nur halten ${signedPercent(review.hold)} (höchstens ${percentText(review.holdDrawdown * 100)} darunter). Nach Kosten von ${percentText(PORTFOLIO_COST_PER_SIDE * 100)} je Tausch.`;
@@ -4480,21 +4603,6 @@ export class BotRunner {
           this.log(bot, 'info', `Zusatz-Werkzeuge im Rückblick (entscheiden nicht mit): ${tools}; die Regel allein ${signedPercent(review.total)}.`);
         }
         if (review.cash) this.log(bot, 'info', `Mit ${percentText(review.cash.apy)} Zinsen auf das freie Geld: ${signedPercent(review.cash.total)} statt ${signedPercent(review.total)}.`);
-      }
-    }
-    const signals = portfolioSignals(closes, bot.coins, bot.risk);
-    // funding and open interest of the coins' perpetuals: what traders with leverage expect (information only)
-    if (signals.length) {
-      try {
-        const contexts = parseHyperliquidContexts(await this.apiJson(hyperliquidContextsRequest(), 'Hyperliquid'));
-        for (const signal of signals) {
-          const context = contexts.get(signal.coin);
-          if (!context) continue;
-          signal.funding = context.funding;
-          signal.openInterestUsd = Math.round(context.openInterestUsd);
-        }
-      } catch (error) {
-        this.log(bot, 'info', `Funding von Hyperliquid gerade nicht abrufbar (${errorText(error)}).`);
       }
     }
     if (signals.length) {
@@ -4517,6 +4625,7 @@ export class BotRunner {
     }
     const settled = !failed.length && young.length + signals.length + noData.length === bot.coins.length;
     state.nextAt = fresh || settled ? dayStart + DAY_MS + CANDLE_SETTLE_MS : now + CANDLE_FAIL_MS;
+    return true;
   }
 
   /** The stored daily candles: [time, close] (before 1.29.0) or [time, close, high, low]. */
@@ -5213,6 +5322,12 @@ export class BotRunner {
       state.note = `${gas} Der Bot wartet.`;
       state.retryAt = now + 5 * 60_000;
       if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    // stopped, switched off, changed or deleted while the prices came in: nothing goes out with the settings of before
+    if (!ctx.confirmed && (this.halted || !this.list().includes(bot) || (!bot.enabled && !ctx.force))) {
+      state.note = 'Während der Prüfung geändert oder angehalten: nichts gesendet.';
+      state.retryAt = now + ORDER_CHECK_MS;
       return;
     }
     if (ctx.mode === 'ask' && !ctx.confirmed) {

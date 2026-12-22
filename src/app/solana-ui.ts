@@ -19,7 +19,7 @@ import { compactDollars } from './apy-chart.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
 import type { SolanaSide } from './bridge.ts';
-import type { Requester } from './relay.ts';
+import type { RelayClient, Requester } from './relay.ts';
 import type { KeyValueStorage } from './platform.ts';
 import { SolanaBotWallet } from './solana-bot.ts';
 import { SOLANA_DOLLARS, SolanaPositions } from './solana-positions.ts';
@@ -55,6 +55,8 @@ const SLIPPAGES = [10, 50, 100, 300];
 
 export interface SolanaViewHooks {
   requester: Requester | undefined;
+  /** Relay's client of the app (one of the sources of a swap), with the user's API key. */
+  relay: RelayClient;
   post: PostFn;
   /** The app's storage (the Solana positions live here). */
   storage: KeyValueStorage;
@@ -331,7 +333,7 @@ export class SolanaView {
         const pair = solanaFromPrivateKey(secret);
         if (pair.address !== old) {
           this.wallet = new SolanaWallet(this.rpc, this.tokens, pair);
-          this.trader = new SolanaTrader(this.wallet, this.hooks.requester);
+          this.trader = new SolanaTrader(this.wallet, this.hooks.requester, this.hooks.relay);
         }
       } catch (error) {
         this.wallet = undefined;

@@ -30,7 +30,21 @@ const CHAINS_TTL_MS = 6 * 3600_000;
 const approveIface = lazyInterface(['function approve(address spender, uint256 amount)']);
 const APPROVE_SELECTOR = '0x095ea7b3';
 
-export class RelayError extends Error {}
+/** Why Relay does not take the saved API key: it does not know it, or the key may not be used from here. */
+export type RelayKeyProblem = 'unknown' | 'forbidden';
+
+export class RelayError extends Error {
+  /** HTTP status of Relay's answer. */
+  readonly status?: number;
+  /** Relay refused the API key the request carried. */
+  readonly key?: RelayKeyProblem;
+
+  constructor(message: string, answer: { status?: number; key?: RelayKeyProblem } = {}) {
+    super(message);
+    this.status = answer.status;
+    this.key = answer.key;
+  }
+}
 
 export type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
 
@@ -137,6 +151,8 @@ export interface BridgeStatus {
 /** Talks to the Relay API through the device (the page itself may not connect anywhere). */
 export class RelayClient {
   private chainList?: { at: number; chains: Promise<RelayChain[]> };
+  /** The key Relay refused last, and why (another key saved starts anew). */
+  private refused?: { key: string; problem: RelayKeyProblem };
 
   constructor(
     private readonly requester: Requester | undefined,
@@ -145,6 +161,26 @@ export class RelayClient {
 
   get available(): boolean {
     return this.requester !== undefined;
+  }
+
+  /** Why Relay did not take the saved key when it was used last (undefined: it did, or there is none). */
+  get keyProblem(): RelayKeyProblem | undefined {
+    const key = this.apiKey();
+    return key !== undefined && this.refused?.key === key ? this.refused.problem : undefined;
+  }
+
+  /**
+   * Whether Relay takes an API key, without a quote: /quote/v3 looks at the key before the request, so an empty request
+   * comes back for its key (401; 403 for one that may not be used from here) or, with a good key, for what it lacks
+   * (400). Throws when there is no clear answer.
+   */
+  async checkKey(key: string): Promise<'ok' | RelayKeyProblem> {
+    const response = await this.send({ method: 'POST', url: `${RELAY_API}/quote/v3`, body: '{}' }, key);
+    const { status } = response;
+    const result = status === 401 ? 'unknown' : status === 403 ? 'forbidden' : (status >= 200 && status < 300) || status === 400 || status === 422 ? 'ok' : undefined;
+    if (!result) throw new RelayError(relayMessage(status, jsonOf(response.body), true), { status });
+    if (key === this.apiKey()) this.refused = result === 'ok' ? undefined : { key, problem: result };
+    return result;
   }
 
   /** EVM chains and Solana as Relay serves them (cached for hours). */
@@ -167,7 +203,7 @@ export class RelayClient {
     else if (chainId === SOLANA_CHAIN_ID && isSolanaAddress(text)) body.address = text;
     else if (text) body.term = text;
     else body.defaultList = true;
-    const raw = await this.post('/currencies/v2', body);
+    const raw = await this.post('/currencies/v2', body, this.apiKey());
     if (!Array.isArray(raw)) return [];
     return raw.flatMap((entry) => {
       const token = parseToken(entry);
@@ -177,7 +213,6 @@ export class RelayClient {
 
   /** A checked quote with the transactions to send. */
   async quote(request: BridgeRequest): Promise<BridgeQuote> {
-    const key = this.apiKey();
     const body: Record<string, unknown> = {
       user: request.user,
       recipient: request.recipient,
@@ -190,9 +225,31 @@ export class RelayClient {
       refundTo: request.user,
     };
     if (request.slippagePercent !== undefined) body.slippageTolerance = String(Math.round(request.slippagePercent * 100));
-    // v2 works without a key until Relay switches it off; v3 needs one
-    const raw = await this.post(key ? '/quote/v3' : '/quote/v2', body);
-    return parseQuote(raw, request);
+    return parseQuote(await this.rawQuote(body), request);
+  }
+
+  /**
+   * Relay's answer to a request for a quote: /quote/v3 with the saved key, else /quote/v2 (works without one until Relay
+   * switches it off on 23.2.2027). A key Relay does not take leaves the bridge working over the older interface for
+   * that long; `keyProblem` tells the page.
+   */
+  async rawQuote(body: Record<string, unknown>): Promise<unknown> {
+    const key = this.apiKey();
+    if (!key) return this.post('/quote/v2', body, undefined);
+    try {
+      const raw = await this.post('/quote/v3', body, key);
+      this.refused = undefined;
+      return raw;
+    } catch (error) {
+      if (!(error instanceof RelayError) || !error.key) throw error;
+      this.refused = { key, problem: error.key };
+      try {
+        return await this.post('/quote/v2', body, undefined);
+      } catch (old) {
+        // refused there as well (throttled, switched off): the key is what helps
+        throw old instanceof RelayError && [401, 403, 410, 429].includes(old.status ?? 0) ? error : old;
+      }
+    }
   }
 
   async status(quote: Pick<BridgeQuote, 'statusPath' | 'requestId'>): Promise<BridgeStatus> {
@@ -202,47 +259,64 @@ export class RelayClient {
   }
 
   private get(path: string): Promise<unknown> {
-    return this.call({ method: 'GET', url: RELAY_API + path });
+    return this.call({ method: 'GET', url: RELAY_API + path }, this.apiKey());
   }
 
-  private post(path: string, body: unknown): Promise<unknown> {
-    return this.call({ method: 'POST', url: RELAY_API + path, body: JSON.stringify(body) });
+  private post(path: string, body: unknown, key: string | undefined): Promise<unknown> {
+    return this.call({ method: 'POST', url: RELAY_API + path, body: JSON.stringify(body) }, key);
   }
 
-  private async call(request: ApiRequest): Promise<unknown> {
+  private async send(request: ApiRequest, key: string | undefined): Promise<HttpResponse> {
     if (!this.requester) throw new RelayError('Diese Version der App kann Relay nicht erreichen. Bitte die App aktualisieren.');
-    const key = this.apiKey();
     const headers: Record<string, string> = { accept: 'application/json' };
     if (key) headers['x-api-key'] = key;
-    let response: HttpResponse;
     try {
-      response = await this.requester({ ...request, headers }, TIMEOUT_MS);
+      return await this.requester({ ...request, headers }, TIMEOUT_MS);
     } catch (error) {
       throw new RelayError(`Relay ist gerade nicht erreichbar (${(error as Error).message ?? error}).`);
     }
-    let json: unknown;
-    try {
-      json = JSON.parse(response.body);
-    } catch {
-      json = undefined;
+  }
+
+  private async call(request: ApiRequest, key: string | undefined): Promise<unknown> {
+    const { status, body } = await this.send(request, key);
+    const json = jsonOf(body);
+    if (status < 200 || status >= 300) {
+      const problem = key && (status === 401 || status === 403) ? (status === 401 ? 'unknown' : 'forbidden') : undefined;
+      throw new RelayError(relayMessage(status, json, Boolean(key)), { status, key: problem });
     }
-    if (response.status < 200 || response.status >= 300) throw new RelayError(relayMessage(response.status, json));
     if (json === undefined) throw new RelayError('Relay hat keine lesbare Antwort geschickt.');
     return json;
   }
 }
 
-/** German text for an error answer of the API. */
-export function relayMessage(status: number, json: unknown): string {
+function jsonOf(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** What to do about a key Relay does not take, for the dialog and the bridge. */
+export const RELAY_KEY_HELP: Record<RelayKeyProblem, string> = {
+  unknown: 'Kopier ihn bei dashboard.relay.link noch einmal: Apps → deine App → „API keys“ → Kopier-Symbol neben dem Schlüssel.',
+  forbidden: 'In deiner App bei dashboard.relay.link dürfen keine Einschränkungen (IP-Adressen, Webseiten) eingetragen sein.',
+};
+
+/** German text for an error answer of the API; `withKey`: the request carried the user's API key. */
+export function relayMessage(status: number, json: unknown, withKey = false): string {
   const body = (json ?? {}) as { message?: unknown; errorCode?: unknown };
   const message = typeof body.message === 'string' ? body.message : '';
   const code = typeof body.errorCode === 'string' ? body.errorCode : '';
+  if (withKey && status === 401) return `Relay kennt deinen gespeicherten API-Schlüssel nicht. ${RELAY_KEY_HELP.unknown} Dann unter Optionen → Bridge neu eintragen.`;
+  if (withKey && status === 403) return `Relay lässt deinen gespeicherten API-Schlüssel hier nicht zu${message ? ` („${message}“)` : ''}. ${RELAY_KEY_HELP.forbidden}`;
   if (status === 401 || status === 403) {
     return 'Relay verlangt einen API-Schlüssel. Trag ihn unter Optionen → Bridge ein (kostenlos bei relay.link).';
   }
   if (status === 410) {
     return 'Relay hat die Bridge ohne API-Schlüssel abgeschaltet. Trag einen Schlüssel unter Optionen → Bridge ein (kostenlos bei relay.link).';
   }
+  if (withKey && status === 429) return 'Relay bekommt gerade zu viele Anfragen. Bitte gleich noch einmal versuchen.';
   if (status === 429) {
     return 'Relay bekommt gerade zu viele Anfragen (ohne API-Schlüssel drosselt Relay seit dem 11. Dezember 2026; ein kostenloser Schlüssel unter Optionen → Bridge hilft). Bitte gleich noch einmal versuchen.';
   }
@@ -328,11 +402,10 @@ interface RelayInstructionJson {
  * signer, so nobody else can add anything to what the app signs.
  */
 export function relaySolanaStep(steps: unknown, wallet: string): RelaySolanaStep {
-  const list = steps as { kind?: unknown; requestId?: unknown; items?: { data?: { instructions?: unknown; addressLookupTableAddresses?: unknown } }[] }[];
-  if (!Array.isArray(list) || list.length !== 1 || list[0]?.kind !== 'transaction' || list[0].items?.length !== 1) {
-    throw new RelayError('Relay schlägt auf Solana einen Ablauf vor, den die App nicht kennt.');
-  }
-  const data = list[0].items[0]?.data;
+  const list = steps as Record<string, unknown>[];
+  const items = Array.isArray(list) && list.length === 1 && list[0]?.kind === 'transaction' ? stepItems(list[0]) : [];
+  if (items.length !== 1) throw new RelayError('Relay schlägt auf Solana einen Ablauf vor, den die App nicht kennt.');
+  const data = items[0]!.data as { instructions?: unknown; addressLookupTableAddresses?: unknown } | undefined;
   const raw = Array.isArray(data?.instructions) ? (data.instructions as RelayInstructionJson[]) : [];
   if (!raw.length) throw new RelayError('Relay liefert keine Transaktion.');
   const instructions = raw.map((instruction) => {
@@ -350,7 +423,12 @@ export function relaySolanaStep(steps: unknown, wallet: string): RelaySolanaStep
   });
   const tables = Array.isArray(data?.addressLookupTableAddresses) ? (data.addressLookupTableAddresses as unknown[]) : [];
   if (!tables.every((table) => typeof table === 'string' && isSolanaAddress(table))) throw new RelayError('Relay nennt unlesbare Lookup-Tabellen.');
-  return { instructions, tables: tables as string[], requestId: typeof list[0].requestId === 'string' ? list[0].requestId : undefined };
+  return { instructions, tables: tables as string[], requestId: typeof list[0]!.requestId === 'string' ? list[0]!.requestId : undefined };
+}
+
+/** What a step wants signed: /quote/v2 lists it as items, in /quote/v3 each step is one (its data on the step itself). */
+function stepItems(step: Record<string, unknown>): Record<string, unknown>[] {
+  return Array.isArray(step.items) ? (step.items as Record<string, unknown>[]) : [{ data: step.data, check: step.check, status: step.status }];
 }
 
 function bigintOf(value: unknown, what: string): bigint {
@@ -407,6 +485,8 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
   const minOut = bigintOf(currencyOut.minimumAmount ?? currencyOut.amount, 'Mindestbetrag');
   const fees = parseFees(quote);
   const impact = (details.totalImpact ?? {}) as Record<string, unknown>;
+  // v3 names the transfer on the quote, v2 on its steps
+  const quoteId = typeof quote.requestId === 'string' ? quote.requestId : undefined;
   const refund = parseToken((details.refundCurrency as { currency?: unknown } | null | undefined)?.currency);
   const base = {
     request,
@@ -425,9 +505,9 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
   };
   if (request.fromChainId === SOLANA_CHAIN_ID) {
     // what leaves the wallet is checked by simulating the transaction before it is signed (SolanaTrader)
-    const solana = relaySolanaStep(steps, request.user);
-    const requestId = solana.requestId;
-    return { ...base, requestId, txs: [], solana, statusPath: requestId ? `/intents/status/v3?requestId=${encodeURIComponent(requestId)}` : undefined };
+    const step = relaySolanaStep(steps, request.user);
+    const requestId = step.requestId ?? quoteId;
+    return { ...base, requestId, txs: [], solana: { ...step, requestId }, statusPath: requestId ? `/intents/status/v3?requestId=${encodeURIComponent(requestId)}` : undefined };
   }
 
   const txs: BridgeTx[] = [];
@@ -438,8 +518,7 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
     if (step?.kind !== 'transaction') {
       throw new RelayError('Für diesen Weg verlangt Relay eine Signatur statt einer Transaktion. Das kann die App noch nicht; nimm einen anderen Token.');
     }
-    const items = Array.isArray(step.items) ? (step.items as Record<string, unknown>[]) : [{ data: step.data, check: step.check, status: 'incomplete' }];
-    for (const item of items) {
+    for (const item of stepItems(step)) {
       if (item?.status === 'complete') continue;
       const data = (item?.data ?? {}) as Record<string, unknown>;
       if (!sameAddress(data.from ?? request.user, request.user)) throw new RelayError('Relay hat eine Transaktion eines anderen Absenders geschickt.');
@@ -485,12 +564,35 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
   if (coin > (request.fromToken === NATIVE ? request.amount : 0n)) {
     throw new RelayError('Relay will mehr Coin senden lassen als den Betrag. Abgebrochen.');
   }
-  return { ...base, requestId, txs, statusPath };
+  return { ...base, requestId: requestId ?? quoteId, txs, statusPath };
+}
+
+/** The costs of /quote/v3 under the names of v2: the gas apart, the others in one currency (a cost has a negative dollar value). */
+function parseFeesV3(quote: Record<string, unknown>, rawFees: Record<string, Record<string, unknown> | undefined>, currency: RelayToken): BridgeFee[] {
+  const fees: BridgeFee[] = [];
+  const amountOf = (value: unknown) => (typeof value === 'string' && /^-?\d+$/.test(value) ? BigInt(value.replace('-', '')) : 0n);
+  const add = (key: string, token: RelayToken, amount: bigint, usd: number | undefined) => {
+    if (amount > 0n) fees.push({ label: FEE_LABELS[key]!, amount: formatUnits(amount, token.decimals), symbol: token.symbol, usd: usd === undefined ? undefined : Math.abs(usd) });
+  };
+  const gas = quote.originGas as Record<string, unknown> | null | undefined;
+  const gasToken = parseToken(gas?.currency);
+  if (gas && gasToken) add('gas', gasToken, amountOf(gas.amount), numberOf(gas.amountUsd));
+  const parts = (['execution', 'platform', 'app'] as const).map((key) => ({ amount: amountOf(rawFees[key]?.amount), usd: numberOf(rawFees[key]?.usd) }));
+  const [execution, platform, app] = parts as [(typeof parts)[0], (typeof parts)[0], (typeof parts)[0]];
+  const both = execution.usd !== undefined && platform.usd !== undefined ? execution.usd + platform.usd : undefined;
+  add('relayer', currency, execution.amount + platform.amount, both);
+  add('relayerGas', currency, execution.amount, execution.usd);
+  add('relayerService', currency, platform.amount, platform.usd);
+  add('app', currency, app.amount, app.usd);
+  return fees;
 }
 
 function parseFees(quote: Record<string, unknown>): BridgeFee[] {
   const fees: BridgeFee[] = [];
   const rawFees = (quote.fees ?? {}) as Record<string, Record<string, unknown>>;
+  // only v3 names one currency for all of them
+  const common = parseToken(rawFees.currency);
+  if (common) return parseFeesV3(quote, rawFees, common);
   for (const [key, label] of Object.entries(FEE_LABELS)) {
     const fee = rawFees[key];
     const currency = parseToken(fee?.currency);

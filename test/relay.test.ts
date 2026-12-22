@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Interface } from 'ethers';
 import {
+  type BridgeQuote,
   type BridgeRequest,
   NATIVE,
   RelayClient,
@@ -13,6 +14,7 @@ import {
   parseStatus,
   relayMessage,
 } from '../src/app/relay.ts';
+import { asQuoteV3 } from './helpers/relay-v3.ts';
 
 // a real answer of /quote/v2 (5 USDC on Base to ETH on Arbitrum, for Relay's example address)
 const QUOTE = JSON.parse(readFileSync(new URL('./fixtures/relay-quote-v2.json', import.meta.url), 'utf8'));
@@ -53,15 +55,43 @@ test('a real quote: approval of exactly the amount to the deposit contract, then
   assert.deepEqual([parseQuote(raw, request).refund?.chainId, parseQuote(raw, request).refund?.address, parseQuote(raw, request).refund?.symbol], ['8453', NATIVE, 'ETH']);
 });
 
-test('the v3 form (transaction data on the step) is read the same way', () => {
-  const raw = clone();
-  raw.steps = raw.steps.map((step: { items: { data: unknown; check: unknown }[] }) => {
-    const { items, ...rest } = step;
-    return { ...rest, data: items[0]!.data, check: items[0]!.check };
-  });
-  const quote = parseQuote(raw, request);
-  assert.equal(quote.txs.length, 2);
-  assert.equal(quote.txs[1]!.to, DEPOSIT);
+test('the v3 form gives the same quote: transactions, way to the status, fees', () => {
+  const v2 = parseQuote(QUOTE, request);
+  const raw = asQuoteV3(QUOTE);
+  assert.equal(raw.steps[0].items, undefined);
+  assert.equal(raw.steps[0].requestId, undefined);
+  const v3 = parseQuote(raw, request);
+  // the sum is Relay's own in v2 and added up here for v3: a millionth of a dollar apart
+  const rounded = (quote: BridgeQuote) => ({ ...quote, fees: quote.fees.map((fee) => ({ ...fee, usd: Number(fee.usd!.toFixed(5)) })) });
+  assert.deepEqual(rounded(v3), rounded(v2));
+  assert.equal(v3.txs.length, 2);
+  assert.equal(v3.txs[1]!.to, DEPOSIT);
+  assert.deepEqual(v3.fees.map((fee) => fee.label), ['Gas auf der Start-Chain', 'Relay (gesamt)', 'davon Gas am Ziel', 'davon Relay-Gebühr']);
+  // what the review before sending names as Relay's fee
+  assert.ok(Math.abs(v3.fees.find((fee) => fee.label.startsWith('Relay'))!.usd! - 0.024338) < 1e-5);
+  assert.ok(v3.fees.every((fee) => fee.usd! > 0), 'a cost is shown without a minus');
+
+  // what v3 may leave out or answer with null
+  const bare = asQuoteV3(QUOTE);
+  delete bare.originGas;
+  bare.details.currencyIn.amountUsd = null;
+  bare.details.totalImpact = null;
+  bare.fees.platform.usd = null;
+  bare.steps.forEach((step: { check?: unknown }) => delete step.check);
+  const read = parseQuote(bare, request);
+  assert.equal(read.usdIn, undefined);
+  assert.equal(read.impactPercent, undefined);
+  assert.equal(read.fees.some((fee) => fee.label.startsWith('Gas')), false);
+  assert.equal(read.fees.find((fee) => fee.label.startsWith('Relay'))!.usd, undefined, 'half a sum would be wrong');
+  assert.equal(read.requestId, v2.requestId);
+
+  // the checks are the same ones
+  const other = asQuoteV3(QUOTE);
+  other.steps[1].data.from = '0x000000000000000000000000000000000000dEaD';
+  assert.throws(() => parseQuote(other, request), /anderen Absenders/);
+  const more = asQuoteV3(QUOTE);
+  more.steps[0].data.data = approve.encodeFunctionData('approve', [DEPOSIT, 2n ** 256n - 1n]);
+  assert.throws(() => parseQuote(more, request), /mehr freigeben/);
 });
 
 test('a quote that does not match the request is refused', () => {
@@ -131,7 +161,12 @@ test('status and error texts', () => {
   // v3 names a reason always, "N/A" without one
   assert.equal(parseStatus({ status: 'refund', failReason: 'N/A' }).failReason, undefined);
   assert.equal(parseStatus({ status: 'refund', failReason: 'SLIPPAGE' }).failReason, 'SLIPPAGE');
-  assert.match(relayMessage(401, { message: 'Unauthorized' }), /API-Schlüssel/);
+  assert.match(relayMessage(401, { message: 'Unauthorized' }), /verlangt einen API-Schlüssel/);
+  // with a key saved the text must not ask for one: the user has it and it is the wrong one
+  assert.match(relayMessage(401, { message: 'Unauthorized' }, true), /kennt deinen gespeicherten API-Schlüssel nicht\. Kopier ihn/);
+  assert.match(relayMessage(403, { message: 'Forbidden' }, true), /lässt deinen gespeicherten API-Schlüssel hier nicht zu \(„Forbidden“\)/);
+  assert.match(relayMessage(429, {}), /ohne API-Schlüssel drosselt/);
+  assert.doesNotMatch(relayMessage(429, {}, true), /Schlüssel/);
   assert.match(relayMessage(400, { errorCode: 'AMOUNT_TOO_LOW', message: 'Amount too low' }), /zu klein/);
   assert.match(relayMessage(400, { message: 'Something else' }), /^Relay: Something else/);
 });
@@ -153,4 +188,105 @@ test('the client asks v2 without a key and v3 with one, with the key in the head
   const failing = new RelayClient(async () => ({ status: 401, body: '{"message":"Unauthorized"}' }), () => undefined);
   await assert.rejects(failing.quote(request), /API-Schlüssel/);
   await assert.rejects(new RelayClient(undefined, () => undefined).chains(), /aktualisieren/);
+});
+
+/** Relay as it answers since 11.12.2026: /quote/v3 only with a key it knows, /quote/v2 without looking at the key. */
+function playedRelay(good: string, v2: { status: number; body: string } = { status: 200, body: JSON.stringify(QUOTE) }) {
+  const calls: { path: string; key?: string; body?: string }[] = [];
+  const requester = async (call: { url: string; headers?: Record<string, string>; body?: string }) => {
+    const path = call.url.replace('https://api.relay.link', '');
+    const key = call.headers?.['x-api-key'];
+    calls.push({ path, key, body: call.body });
+    if (path !== '/quote/v3') return v2;
+    if (key === 'key-with-limits') return { status: 403, body: '{"message":"Origin not allowed","errorCode":"FORBIDDEN"}' };
+    if (key !== good) return { status: 401, body: '{"message":"Unauthorized: Check API Key or API session","errorCode":"UNAUTHORIZED_QUOTE"}' };
+    if (call.body === '{}') return { status: 400, body: '{"message":"body must have required property \'user\'","errorCode":"INVALID_REQUEST_PARAMS"}' };
+    return { status: 200, body: JSON.stringify(asQuoteV3(QUOTE)) };
+  };
+  return { calls, requester };
+}
+
+test('a saved key Relay does not know: the bridge asks the older interface without it and says so', async () => {
+  let key: string | undefined = 'wrong-key-1';
+  const { calls, requester } = playedRelay('good-key-1');
+  const client = new RelayClient(requester, () => key);
+  assert.equal(client.keyProblem, undefined, 'not asked yet');
+  const quote = await client.quote(request);
+  assert.equal(quote.txs.length, 2);
+  assert.deepEqual(calls.map(({ path, key: sent }) => [path, sent]), [['/quote/v3', 'wrong-key-1'], ['/quote/v2', undefined]]);
+  assert.equal(calls[0]!.body, calls[1]!.body, 'the same request');
+  assert.equal(client.keyProblem, 'unknown');
+  // a key that may not be used from here
+  key = 'key-with-limits';
+  assert.equal(client.keyProblem, undefined, 'another key: not known yet');
+  await client.quote(request);
+  assert.equal(client.keyProblem, 'forbidden');
+  // the right one: v3 alone, the hint is gone
+  key = 'good-key-1';
+  calls.length = 0;
+  assert.equal((await client.quote(request)).txs.length, 2);
+  assert.deepEqual(calls.map((call) => call.path), ['/quote/v3']);
+  assert.equal(client.keyProblem, undefined);
+  // without a key at all nothing changed
+  key = undefined;
+  calls.length = 0;
+  await client.quote(request);
+  assert.deepEqual(calls.map(({ path, key: sent }) => [path, sent]), [['/quote/v2', undefined]]);
+  assert.equal(client.keyProblem, undefined);
+});
+
+test('a wrong key and the older interface throttled or switched off: the message names the key', async () => {
+  for (const status of [429, 410, 401]) {
+    const client = new RelayClient(playedRelay('good-key-1', { status, body: '{"message":"no"}' }).requester, () => 'wrong-key-1');
+    await assert.rejects(client.quote(request), (error: unknown) => error instanceof RelayError && error.key === 'unknown' && /kennt deinen gespeicherten API-Schlüssel nicht/.test(error.message), String(status));
+  }
+  // what has nothing to do with the key is said as it is
+  const none = new RelayClient(playedRelay('good-key-1', { status: 400, body: '{"message":"No routes found","errorCode":"NO_SWAP_ROUTES_FOUND"}' }).requester, () => 'wrong-key-1');
+  await assert.rejects(none.quote(request), (error: unknown) => error instanceof RelayError && error.key === undefined && !/Schlüssel/.test(error.message));
+  // an error of v3 with a good key is not asked again elsewhere
+  let calls = 0;
+  const small = new RelayClient(
+    async () => {
+      calls++;
+      return { status: 400, body: '{"message":"Amount too low","errorCode":"AMOUNT_TOO_LOW"}' };
+    },
+    () => 'good-key-1',
+  );
+  await assert.rejects(small.quote(request), /zu klein/);
+  assert.equal(calls, 1);
+  assert.equal(small.keyProblem, undefined);
+});
+
+test('checkKey: asks with an empty request, so that no quote is made', async () => {
+  let saved: string | undefined;
+  const { calls, requester } = playedRelay('good-key-1');
+  const client = new RelayClient(requester, () => saved);
+  assert.equal(await client.checkKey('good-key-1'), 'ok');
+  assert.deepEqual(calls, [{ path: '/quote/v3', key: 'good-key-1', body: '{}' }]);
+  assert.equal(await client.checkKey('wrong-key-1'), 'unknown');
+  assert.equal(await client.checkKey('key-with-limits'), 'forbidden');
+  assert.equal(client.keyProblem, undefined, 'none of them is saved');
+  // the saved one: the page hears of it, and of a key that works again
+  saved = 'wrong-key-1';
+  await client.checkKey(saved);
+  assert.equal(client.keyProblem, 'unknown');
+  let status = 200;
+  const moody = new RelayClient(async () => ({ status, body: '{}' }), () => 'good-key-1');
+  assert.equal(await moody.checkKey('good-key-1'), 'ok');
+  status = 401;
+  assert.equal(await moody.checkKey('good-key-1'), 'unknown');
+  assert.equal(moody.keyProblem, 'unknown');
+  // no clear answer: neither good nor bad, and the last known state stays
+  for (status of [429, 500, 503]) await assert.rejects(moody.checkKey('good-key-1'), RelayError);
+  assert.equal(moody.keyProblem, 'unknown');
+  status = 400;
+  assert.equal(await moody.checkKey('good-key-1'), 'ok');
+  assert.equal(moody.keyProblem, undefined);
+  const offline = new RelayClient(
+    async () => {
+      throw new Error('Zeitüberschreitung');
+    },
+    () => undefined,
+  );
+  await assert.rejects(offline.checkKey('good-key-1'), /nicht erreichbar/);
 });

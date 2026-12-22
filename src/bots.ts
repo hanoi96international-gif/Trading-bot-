@@ -5,7 +5,7 @@
 import type { Timeframe } from './trading/candles.ts';
 import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from './trading/carry.ts';
 import type { EnterDecision } from './trading/learner.ts';
-import { PORTFOLIO_COINS, type CoinSignal, type MarketRegime, type PortfolioReview, type PortfolioRisk } from './trading/portfolio.ts';
+import { PORTFOLIO_COINS, type CoinSignal, type MarketRegime, type PortfolioReview, type PortfolioRisk, type RiskComparison } from './trading/portfolio.ts';
 import { allVariants } from './trading/strategies.ts';
 
 export type BotKind = 'dca' | 'order' | 'gas' | 'yield' | 'harvest' | 'guard' | 'switch' | 'trader' | 'portfolio' | 'carry';
@@ -408,6 +408,19 @@ export function perpsLeverage(bot: Pick<PortfolioBot, 'venue' | 'leverage'>): nu
   return bot.venue === 'perps' ? Math.min(3, Math.max(1, bot.leverage ?? 1)) : 1;
 }
 
+/**
+ * The portfolio trader's settings with another risk. More leverage than 1× needs the calm one (checkBot), so with the
+ * normal risk it goes back to 1×: the change itself always works.
+ */
+export function withRisk(bot: PortfolioBot, risk: PortfolioRisk): PortfolioBot {
+  return { ...bot, risk, ...(risk === 'normal' && perpsLeverage(bot) > 1 ? { leverage: 1 } : {}) };
+}
+
+/** What the portfolio trader's targets and its review depend on: once this changes, both are worked out anew. */
+export function portfolioRuleKey(bot: PortfolioBot): string {
+  return [bot.venue ?? 'spot', perpsLeverage(bot), Boolean(bot.shorts), bot.coins.join(), bot.risk].join('|');
+}
+
 /** The stablecoin the portfolio trader's money comes from. */
 export interface PortfolioSource {
   chainId: string;
@@ -604,6 +617,11 @@ export interface PortfolioBook {
   halted?: string;
   /** The rule over the past, worked out when the bot was created (and once a month). */
   review?: PortfolioReview;
+  /**
+   * The rule over the days of the review with each risk (since 1.66.0). It stays when only the risk changes, so the
+   * card compares both at once; other coins, another venue or leverage clear it with the review.
+   */
+  risks?: RiskComparison;
   /** Capital over time ([time, dollars]). */
   curve?: [number, number][];
   /** Money on its way to another chain over Relay. */
@@ -958,8 +976,8 @@ export function checkBot(bot: BotSettings): void {
       if (bot.venue !== undefined && bot.venue !== 'spot' && bot.venue !== 'perps') fail('Bitte wählen, wo der Bot handelt.');
       if (bot.venue === 'perps') {
         if (!(typeof bot.leverage === 'number' && bot.leverage >= 1 && bot.leverage <= 3)) fail('Der Hebel muss zwischen 1 und 3 liegen.');
-        // measured: with "Normal" the leverage lost (2021 to 2026: 2× −45 %, 3× −85 % with shorts)
-        if ((bot.leverage ?? 1) > 1 && bot.risk !== 'calm') fail('Hebel über 1× nur mit dem Risiko „Ruhig“: mit „Normal“ hat der Hebel im Rückblick seit 2021 verloren.');
+        // measured (July 2021 to December 2026): with "Normal" 1,5× fell by 59 to 73 %, 2× by 72 to 83 %, 3× by over 90 %
+        if ((bot.leverage ?? 1) > 1 && bot.risk !== 'calm') fail('Hebel über 1× nur mit dem Risiko „Ruhig“: mit „Normal“ und Hebel fiel das Kapital im Rückblick seit 2021 um 60 bis 97 %.');
         if (bot.shorts !== undefined && typeof bot.shorts !== 'boolean') fail('Die Einstellung „Short im Abwärtstrend“ ist ungültig.');
         if (!positive(bot.budgetUsd)) fail('Bitte dem Bot ein Budget über 0 $ zuweisen.');
         if (bot.risk !== 'calm' && bot.risk !== 'normal') fail('Bitte das Risiko wählen.');
@@ -1516,11 +1534,11 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     when:
       'Rechnet einmal am Tag nach dem Tagesschluss (UTC) mit den Tageskerzen von Hyperliquid. Danach kauft oder verkauft er einen Coin je Durchlauf (im Hintergrund etwa jede Minute), bis alles stimmt.',
     what:
-      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 40, 80 und 160 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Die Seite eines Durchschnitts wechselt erst, wenn der Kurs 2 % darüber oder darunter schließt; so kauft und verkauft er nicht bei jedem Wackeln. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Was nicht in Coins steckt, parkt er auf Wunsch in einem großen Stablecoin-Vault und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Wahlweise hält er die Coins als Perps auf Hyperliquid, mit Hebel (1 bis 3×) und auf Wunsch short im Abwärtstrend. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX, Bollinger und dem Funding auf Hyperliquid, dazu die Bitcoin-Marktlage; sie entscheiden nicht mit.',
+      'Jeder Coin bekommt einen Anteil des Kapitals: ruhige Coins (Gold, Bitcoin) mehr, stark schwankende weniger, nach der Schwankung der letzten 60 Tage und höchstens das Doppelte des gleichen Anteils. Davon hält er so viel, wie der Kurs über seinen Durchschnitten von 40, 80 und 160 Tagen liegt: über allen den ganzen Anteil, über zwei zwei Drittel, über einem ein Drittel, unter allen nichts. Die Seite eines Durchschnitts wechselt erst, wenn der Kurs 2 % darüber oder darunter schließt; so kauft und verkauft er nicht bei jedem Wackeln. Mit dem Risiko „Ruhig“ nimmt er weniger von Coins, die stark schwanken, mit „Normal“ den vollen Anteil; wechseln kannst du jederzeit auf seiner Karte. Gekauft wird auf der Chain, auf der dein Wallet Stablecoins und Gas hat; fehlen sie dort, wo es den Coin gibt, schickt er Stablecoins über Relay hin. Was nicht in Coins steckt, parkt er auf Wunsch in einem großen Stablecoin-Vault und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Wahlweise hält er die Coins als Perps auf Hyperliquid, mit Hebel (1 bis 3×) und auf Wunsch short im Abwärtstrend. Je Coin zeigt die Karte eine Analyse mit Fibonacci-Stufen, Unterstützung und Widerstand, RSI, MACD, ADX, Bollinger und dem Funding auf Hyperliquid, dazu die Bitcoin-Marktlage; sie entscheiden nicht mit.',
     safety:
       'Er handelt nur mit seinem Budget und dem, was er damit verdient; andere Bots fassen seine Coins nicht an. Sein Geld kommt aus dem Stablecoin, den du unter „Geld aus“ wählst (etwa USDC auf Base); die Karte zeigt, was im Wallet für ihn zurückgelegt ist. Er ändert einen Coin erst, wenn das Ziel ein Viertel des gleichen Anteils entfernt ist (weniger Tausche), und nie unter 10 $: Mit weniger als 10 $ je Coin kauft er also kaum etwas. Fällt sein Kapital um den eingestellten Rückgang unter den Höchststand, verkauft er alles und nimmt kein echtes Geld mehr, bis du es erlaubst. Auf DEXen nur Kaufen und Verkaufen; Hebel und Short nur, wenn du „Hyperliquid Perps“ wählst (Hebel bis 3×, über 1× nur mit „Ruhig“, mit einem Stop an der Börse je Position).',
     example:
-      '1.000 $ auf 9 Coins: gleich verteilt wären es 111 $ je Coin; nach der Schwankung bekam Gold (PAXG) im Dezember 2026 222 $, BTC 111 $ und UNI 73 $. Steht BTC über allen drei Durchschnitten, hält er BTC für seinen ganzen Anteil; fällt der Kurs unter den 50-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von Juni 2021 bis Dezember 2026 (Ruhig): +77 % bei höchstens 28 % Rückgang, mit 4 % Zinsen auf das freie Geld etwa +100 %; die Coins nur zu halten +16 % bei 79 % Rückgang.',
+      '1.000 $ auf 9 Coins: gleich verteilt wären es 111 $ je Coin; nach der Schwankung bekam Gold (PAXG) im Dezember 2026 222 $, BTC 111 $ und UNI 73 $. Steht BTC über allen drei Durchschnitten, hält er BTC für seinen ganzen Anteil; fällt der Kurs unter den 40-Tage-Schnitt, verkauft er ein Drittel davon. Mit echten Kursen von Juli 2021 bis Dezember 2026: „Ruhig“ +107 % bei höchstens 29 % Rückgang, „Normal“ +142 % bei 42 %; mit 4 % Zinsen auf das freie Geld +141 bzw. +177 %; die Coins nur zu halten +58 % bei 79 % Rückgang.',
     fits:
       'Für alle, die Geld in Krypto halten wollen, aber nicht jeden Absturz mitmachen. In einem starken Anstieg verdient er weniger als bloßes Halten, weil er erst kauft, wenn der Trend steht. Kein Bot kann Gewinne versprechen.',
   },
@@ -1740,7 +1758,7 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
           ? `Hält die Coins als Perps auf Hyperliquid mit dem USDC im Perps-Konto: Hebel ${String(perpsLeverage(bot)).replace('.', ',')}× (die Positionen zusammen höchstens so viel mal das Kapital)${bot.shorts ? ', unter den Durchschnitten short (3/3 long … 0/3 short)' : ', ohne Shorts'}. Jede Position bekommt einen Stop an der Börse; Funding und Gebühren zählt er mit.`
           : `Kauft auf ${list(bot.chains)}, wo das Wallet Stablecoins und Gas hat; fehlen sie, schickt er Stablecoins über Relay auf die Chain des Coins.`,
         bot.venue === 'perps'
-          ? 'Gemessen seit 2021: der Hebel macht die Rückgänge zwei- bis dreimal so tief; mit „Normal“ verlor er. Deshalb Hebel über 1× nur mit „Ruhig“.'
+          ? 'Gemessen seit 2021: der Hebel macht die Rückgänge zwei- bis dreimal so tief, mit „Normal“ 60 bis 97 %. Deshalb Hebel über 1× nur mit „Ruhig“.'
           : bot.parkCash
           ? 'Mit deiner Zustimmung parkt er, was nicht in Coins steckt, in einem großen Stablecoin-Vault (ab 5 Mio. $, ohne Sperrfrist) und verdient Zinsen; vor einem Kauf holt er das Nötige heraus. Er zählt und holt nur seine eigenen Anteile am Vault.'
           : 'Was nicht in Coins steckt, bleibt als Stablecoin im Wallet (ohne Zinsen); Zinsen nur, wenn du „Freies Geld verzinsen“ erlaubst.',

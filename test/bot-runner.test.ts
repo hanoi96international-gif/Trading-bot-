@@ -642,6 +642,41 @@ test('bot runner: the test mode works everything out and sends nothing', async (
   assert.equal(world.asked.length, 1);
 });
 
+test('bot runner: a bot stopped, changed or deleted while its prices come in sends nothing', async () => {
+  const changes: [string, (runner: BotRunner) => void][] = [
+    ['switched off', (runner) => runner.setEnabled('bot-dca-1', false)],
+    ['kill switch', (runner) => runner.setHalted(true)],
+    ['deleted', (runner) => runner.remove('bot-dca-1')],
+    ['smaller amount', (runner) => runner.update(dca({ amount: '20' }))],
+  ];
+  for (const [name, change] of changes) {
+    const world = makeWorld([dca()]);
+    const push = world.asked.push.bind(world.asked);
+    world.asked.push = (...items) => {
+      world.asked.push = push;
+      change(world.runner);
+      return push(...items);
+    };
+    await world.runner.run();
+    assert.equal(world.asked.length, 1, `${name}: the swap was being worked out`);
+    assert.equal(world.sent.length, 0, `${name}: nothing sent`);
+    if (name === 'deleted') {
+      assert.equal(world.storage.get(botStateKey('bot-dca-1')), undefined, 'nothing of it is saved again');
+      continue;
+    }
+    const state = world.runner.state('bot-dca-1');
+    assert.match(state.note!, /Während der Prüfung geändert oder angehalten/, name);
+    assert.equal(state.dayUsd ?? 0, 0, name);
+    // allowed again (or with the new settings): the turn is not lost
+    if (name === 'switched off') world.runner.setEnabled('bot-dca-1', true);
+    if (name === 'kill switch') world.runner.setHalted(false);
+    now += 5 * 60_000;
+    await world.runner.run();
+    assert.equal(world.sent.length, 1, `${name}: bought at the next look`);
+    assert.equal(Number(world.asked.at(-1)!.amount), name === 'smaller amount' ? 20 : 50, name);
+  }
+});
+
 test('bot runner: "Vorher fragen" proposes, waits, and sends only when confirmed', async () => {
   const world = makeWorld([dca({ mode: 'ask' })]);
   await world.runner.run();
@@ -2240,6 +2275,132 @@ test('bot runner: the portfolio trader keeps highs and lows, reviews the chart t
   assert.equal(after.portfolio!.holdings.ETH!.amount, held);
   const again = JSON.parse(world.storage.get(candlesKey('bot-portfolio-1'))!) as { closes: Record<string, number[][]> };
   assert.equal(again.closes.ETH!.at(-1)!.length, 4);
+});
+
+/** Daily candles that swing by a few percent a day around a rising price: about 95 % a year, too wild for the calm risk. */
+function wildTo(days: number, last: number, step = 0.003): Candle[] {
+  return dailyTo(days, last, step).map((candle, i) => {
+    if (i === days - 1) return candle;
+    const c = candle.c * (i % 2 ? 1.025 : 0.975);
+    return { ...candle, c, h: c * 1.01, l: c * 0.99 };
+  });
+}
+
+test('bot runner: the risk of the portfolio trader switches at any time, on its card', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 1000, risk: 'calm' })]);
+  world.daily.set('ETH', wildTo(1301, 3000));
+  await world.runner.run();
+  const id = 'bot-portfolio-1';
+  const bot = () => world.settings.bots!.find((entry) => entry.id === id) as PortfolioBot;
+  const book = () => world.runner.state(id).portfolio!;
+  // the review names both risks over the same days; the bot's own is the calm one
+  const { risks, review } = book();
+  assert.deepEqual([risks!.from, risks!.to], [review!.from, review!.to]);
+  assert.deepEqual(risks!.calm, { total: review!.total, maxDrawdown: review!.maxDrawdown });
+  assert.ok(risks!.normal!.total > risks!.calm!.total, 'a rising coin: the whole slot brings more');
+  const calmWeight = book().signals![0]!.weight;
+  assert.ok(calmWeight > 0.3 && calmWeight < 0.7, `calm holds a part: ${calmWeight}`);
+  const calmHeld = BigInt(book().holdings.ETH!.amount);
+  // what each risk would hold today, for the question before the switch
+  const shares = world.runner.riskShares(id)!;
+  assert.ok(Math.abs(shares.calm - calmWeight) < 1e-4, `${shares.calm} ${calmWeight}`);
+  assert.equal(shares.normal, 1);
+
+  // the switch: new targets at once from the candles it has, both results stay on the card, the review follows
+  const asked = world.api.length;
+  world.runner.setRisk(id, 'normal');
+  assert.equal(bot().risk, 'normal');
+  assert.equal(book().signals![0]!.weight, 1);
+  assert.ok(Math.abs(book().signals![0]!.funding! - 0.438) < 1e-9, 'the funding stays');
+  assert.deepEqual(book().risks, risks);
+  assert.equal(book().review, undefined);
+  assert.equal(world.api.length, asked, 'no request needed');
+  assert.match(world.runner.state(id).history[0]!.text, /^Risiko „Normal“ statt „Ruhig“: der Bot passt beim nächsten Durchlauf an, was er hält\.$/);
+  await world.runner.run();
+  assert.ok(BigInt(book().holdings.ETH!.amount) > calmHeld * 3n / 2n, 'buys the rest of its slot');
+  assert.deepEqual(book().risks!.normal, { total: book().review!.total, maxDrawdown: book().review!.maxDrawdown });
+  assert.deepEqual(book().risks!.calm, risks!.calm, 'the calm one brought the same');
+  // and back
+  world.runner.setRisk(id, 'calm');
+  await world.runner.run();
+  assert.ok(BigInt(book().holdings.ETH!.amount) < calmHeld * 6n / 5n, 'sells down to its part');
+  assert.match(world.runner.state(id).history[0]!.text, /^Papier-Verkauf: ETH/);
+  // the same risk again changes nothing
+  const entries = world.runner.state(id).history.length;
+  world.runner.setRisk(id, 'calm');
+  assert.equal(world.runner.state(id).history.length, entries);
+  assert.throws(() => world.runner.setRisk('gone', 'calm'), /gibt es nicht mehr/);
+});
+
+test('bot runner: a switched risk wins over a look that is still loading, and the emergency stop stays on', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 1000, risk: 'calm' })]);
+  world.daily.set('ETH', wildTo(1301, 3000));
+  const id = 'bot-portfolio-1';
+  // the user taps "Normal" while the candles come in: what was asked for with "Ruhig" is not used
+  const calls = world.api as unknown as { push(...items: unknown[]): number };
+  const push = calls.push.bind(calls);
+  let tapped = false;
+  calls.push = (...items) => {
+    if (!tapped && /metaAndAssetCtxs/.test(JSON.stringify(items))) {
+      tapped = true;
+      world.runner.setRisk(id, 'normal');
+    }
+    return push(...items);
+  };
+  await world.runner.run();
+  const state = world.runner.state(id);
+  assert.ok(tapped);
+  assert.equal(state.portfolio!.signals, undefined, 'nothing worked out with the old risk');
+  assert.deepEqual(state.portfolio!.holdings, {});
+  assert.equal(state.nextAt, undefined);
+  assert.equal(world.messages.length, 0, 'no message about it');
+  await world.runner.run();
+  assert.equal(world.runner.state(id).portfolio!.signals![0]!.weight, 1);
+  assert.ok(world.runner.state(id).portfolio!.holdings.ETH, 'the next look buys with the new one');
+  // stopped by the emergency stop: the risk changes, the stop stays until the user allows it again
+  world.runner.state(id).portfolio!.halted = 'Das Kapital liegt 36 % unter seinem Höchststand.';
+  world.runner.setRisk(id, 'calm');
+  assert.equal((world.settings.bots![0] as PortfolioBot).risk, 'calm');
+  assert.match(world.runner.state(id).portfolio!.halted!, /36 %/);
+  // saving in the form allows it again, as before
+  world.runner.update({ ...(world.settings.bots![0] as PortfolioBot) });
+  assert.equal(world.runner.state(id).portfolio!.halted, undefined);
+});
+
+test('bot runner: with leverage the normal risk goes back to 1×, and an older review gets both risks', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 1000, risk: 'calm', venue: 'perps', leverage: 2, shorts: true, chains: [], maxDrawdownPercent: 60 })]);
+  world.daily.set('ETH', wildTo(1301, 3000));
+  const id = 'bot-portfolio-1';
+  await world.runner.run();
+  const book = () => world.runner.state(id).portfolio!;
+  assert.ok(book().risks!.normal && book().risks!.calm);
+  assert.equal(book().review!.perps!.leverage, 2);
+  const shares = world.runner.riskShares(id)!;
+  assert.ok(Math.abs(shares.normal - 1) < 1e-9, `normal with 1×: ${shares.normal}`);
+  assert.ok(Math.abs(shares.calm - 2 * book().signals![0]!.weight) < 1e-4);
+  world.runner.setRisk(id, 'normal');
+  const bot = world.settings.bots![0] as PortfolioBot;
+  assert.deepEqual([bot.risk, bot.leverage], ['normal', 1]);
+  // calm was worked out with 2×: both are worked out again with 1×
+  assert.equal(book().risks, undefined);
+  assert.match(world.runner.state(id).history[0]!.text, /^Risiko „Normal“ statt „Ruhig“, Hebel 1× statt 2×: /);
+  await world.runner.run();
+  assert.equal(book().review!.perps!.leverage, 1);
+  assert.ok(book().risks!.calm);
+  world.runner.setRisk(id, 'calm');
+  assert.equal((world.settings.bots![0] as PortfolioBot).leverage, 1, 'more leverage only by hand');
+  await world.runner.run();
+  // a review of an older app: without both risks it is worked out once more, then not again
+  book().risks = undefined;
+  world.runner.state(id).retryAt = undefined;
+  const asked = world.api.length;
+  await world.runner.run();
+  assert.ok(book().risks?.normal);
+  const once = world.api.length;
+  assert.ok(once > asked);
+  world.runner.state(id).retryAt = undefined;
+  await world.runner.run();
+  assert.ok(world.api.slice(once).every((request) => !/candleSnapshot/.test(request.body ?? '')), 'no candles again');
 });
 
 test('bot runner: the portfolio trader parks its free money in a vault, takes it out for a buy and books the interest', async () => {

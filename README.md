@@ -1957,12 +1957,21 @@ Auswahl.
   Wallet auf der Start-Chain; eine Freigabe nur für den Token, höchstens für den Betrag und nur für den Vertrag, an
   den die Einzahlung geht; nicht mehr ETH als eingegeben. Signaturen ohne Transaktion lehnt die App ab.
 - **Schlüssel:** Ohne Schlüssel nutzt die App die freie Schnittstelle von Relay (`/quote/v2`). Relay stellt sie
-  im Februar 2027 ab; dann braucht es einen eigenen API-Schlüssel von Relay (bei relay.link zu beantragen),
-  den du unter **Optionen → Bridge (Relay)** einträgst. Er bleibt auf dem Handy. **Ab 1.11.0** erinnert der Reiter
+  im Februar 2027 ab; dann braucht es einen eigenen, kostenlosen API-Schlüssel (bei
+  [dashboard.relay.link](https://dashboard.relay.link): Apps → deine App → „API keys“ → Kopier-Symbol), den du unter
+  **Optionen → Bridge (Relay)** einträgst. Er bleibt auf dem Handy. **Ab 1.11.0** erinnert der Reiter
   „Bridge“ daran, solange kein Schlüssel eingetragen ist: gedrosselt seit dem 11. Dezember 2026 (angekündigt war der
   9. Januar 2027; nach wenigen Angeboten antwortet Relay „zu viele Anfragen“), ab dem 23. Februar 2027 ohne Schlüssel
   keine Angebote mehr. „Schlüssel eintragen“ führt direkt zur Einstellung. Antwortet Relay mit
   „gedrosselt“ (429) oder „abgeschaltet“ (410), sagt die App, dass der Schlüssel hilft.
+- **Schlüssel geprüft (ab 1.66.0):** „Speichern“ fragt erst Relay, ob es den Schlüssel kennt. Ein falscher wird nicht
+  gespeichert, und die App sagt, woran es liegt: eine Kennung (`app_id_…`, `key_id_…`) oder nur die gekürzte Anzeige
+  statt des Schlüssels, oder ein Text, den Relay nicht kennt. Vorher speicherte sie alles, und erst das nächste Angebot
+  scheiterte mit „Relay verlangt einen API-Schlüssel“. Beim Öffnen des Dialogs steht, ob Relay den gespeicherten
+  Schlüssel noch annimmt (er selbst steht dort nicht, nur seine letzten vier Zeichen). Lehnt Relay ihn später ab, holt
+  die App das Angebot ohne ihn, solange Relay das zulässt, und der Reiter „Bridge“ zeigt einen Hinweis. Mit Schlüssel
+  ging bis 1.65.0 die Bridge von Solana aus nicht, und die Gebühren fehlten im Angebot; beides geht jetzt. Auch der
+  Tausch auf Solana fragt Relay mit dem Schlüssel.
 
 ### HyperCore: Token in der Wallet, Bridge, Perps-Konto, Tauschen, große Blöcke (ab 1.27.0)
 
@@ -2197,6 +2206,17 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   sein Tagesschluss über seinen Durchschnitten von 40, 80 und 160 Tagen liegt (über allen dreien: der ganze Anteil,
   über zweien: zwei Drittel, unter allen: nichts, das Geld bleibt in Stablecoins). „Ruhig“ nimmt weniger von Coins,
   die stark schwanken. Kleine Abweichungen (unter einem Viertel des gleichen Anteils) lässt er, das spart Gebühren.
+- **Risiko jederzeit wechseln (ab 1.66.0):** „Ruhig“ und „Normal“ stehen nebeneinander auf seiner Karte, jedes mit
+  Ergebnis und größtem Rückgang im Rückblick deiner Coins. Antippen fragt nach und nennt dabei, wie viel er heute mit
+  jedem in Coins halten will, wie tief beide mit dem Absturz von 2022 fielen und ob dein Not-Stopp davor zuschlägt. Der
+  Wechsel geht immer, auch wenn er Coins hält, pausiert oder sein Not-Stopp ausgelöst hat (der bleibt dann an). Er
+  passt sich beim nächsten Durchlauf an, was er hält; das kostet Tauschgebühren. Mit Hebel über 1× geht nur „Ruhig“:
+  Der Wechsel auf „Normal“ stellt ihn auf 1×.
+- **Neu gemessen (22.12.2026,** Regel 3, 9 Coins, echte Tageskurse seit Juli 2021, 0,3 % je Tausch**):** „Ruhig“
+  +107 % bei höchstens 29 % Rückgang, „Normal“ +142 % bei 42 %, nur Halten +58 % bei 79 %; mit 4 % Zinsen auf das freie
+  Geld +141 % und +177 %. In Jahren „Ruhig“ 19, −21, 32, 37, 13 und 7 %, „Normal“ 28, −30, 45, 51, 12 und 11 %. Seit
+  2025 +20 % (13 %) und +22 % (17 %), Halten −41 %. Ein Not-Stopp bei 35 % hätte „Normal“ im November 2022 angehalten,
+  „Ruhig“ nie.
 - **Regel 3 (ab 1.52.0):** Durchschnitte von 40, 80 und 160 statt 50, 100 und 200 Tagen, und ein Coin wechselt die
   Seite eines Durchschnitts erst, wenn er 2 % darüber bzw. darunter schließt (vorher bei jedem Wackeln um den
   Durchschnitt: kaufen, verkaufen, kaufen). Gemessen am 20.12.2026 mit 0,3 % Kosten je Tausch: in allen 18
@@ -2311,7 +2331,8 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   hält er dieselben Coins nach derselben Regel als Perps auf Hyperliquid, mit dem USDC im **Perps-Konto** (erst über
   „USDC zwischen Spot und Perps“ im Reiter Swap → Bridge einzahlen), Marge über das ganze Konto (Cross):
   - **Hebel** 1×, 1,5×, 2× oder 3×: die Positionen zusammen höchstens so viel mal das Kapital. Über 1× nur mit dem
-    Risiko „Ruhig“ (mit „Normal“ hat der Hebel im Rückblick verloren, siehe unten).
+    Risiko „Ruhig“ (mit „Normal“ und Hebel fiel das Kapital im Rückblick um 60 bis 97 %, siehe unten). Wählst du im
+    Formular „Normal“, stellt es den Hebel auf 1× und sagt es (ab 1.66.0).
   - **Short im Abwärtstrend** (Schalter): 3/3 Durchschnitte darunter voll long, 2/3 ein Drittel long, 1/3 ein Drittel
     short, 0/3 voll short. Gemessen besser als ein Short nur unter allen Durchschnitten.
   - **Stop an der Börse** für jede Position, so groß wie sie, auf 80 % des Wegs zur Liquidation durch den Hebel
@@ -2336,25 +2357,26 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   - **Ab 1.53.0:** Muss ein Stop wandern (näher an den Kurs oder vor die Liquidation), setzt der Bot erst den neuen und
     löscht den alten erst, wenn der neue an der Börse steht. Vorher löschte er zuerst: Scheiterte das Setzen (Netz,
     Ablehnung), stand die Hebel-Position bis zum nächsten Blick ohne Stop da.
-  - **Gemessen** (19.12.2026, Tageskerzen und stündliches Funding von Hyperliquid, Kosten 0,1 % je Order; vor Mai 2023
-    kennt Hyperliquid kein Funding, dort mit seinem Grundsatz von 0,01 % je 8 Stunden gerechnet), 9 Coins, ab Juni 2021,
-    Gesamtergebnis (größter Rückgang):
+  - **Gemessen** (22.12.2026 mit Regel 3, Tageskerzen und stündliches Funding von Hyperliquid, Kosten 0,1 % je Order;
+    vor Mai 2023 kennt Hyperliquid kein Funding, dort mit seinem Grundsatz von 0,01 % je 8 Stunden gerechnet), 9 Coins,
+    ab Juli 2021, Gesamtergebnis (größter Rückgang):
 
     | | Ruhig | Normal |
     |---|---|---|
-    | DEXen ohne Hebel | +77 % (28 %) | +75 % (43 %) |
-    | Perps 1× | +51 % (29 %) | +41 % (43 %) |
-    | Perps 2× | +88 % (53 %) | +30 % (71 %) |
-    | Perps 3× | +97 % (68 %) | −2 % (86 %) |
-    | Perps 1× mit Shorts | +66 % (35 %) | +14 % (56 %) |
-    | Perps 2× mit Shorts | +98 % (61 %) | −45 % (84 %) |
+    | DEXen ohne Hebel | +107 % (29 %) | +142 % (42 %) |
+    | Perps 1× | +79 % (31 %) | +104 % (43 %) |
+    | Perps 2× | +158 % (53 %) | +143 % (72 %) |
+    | Perps 3× | +119 % (74 %) | +47 % (91 %) |
+    | Perps 1× mit Shorts | +136 % (35 %) | +106 % (55 %) |
+    | Perps 2× mit Shorts | +300 % (61 %) | +97 % (83 %) |
+    | Perps 3× mit Shorts | +327 % (79 %) | −57 % (97 %) |
 
-    Ab 2025 (fallender Markt, Ruhig): DEXen +10 % (15 %), Perps 1× mit Shorts +55 % (14 %), 2× mit Shorts +121 %
-    (26 %). Das Funding allein kostete die Longs über die Jahre gut 30 % des Startkapitals. Engere Stops kosteten in
-    jeder Messung mehr, als sie brachten; eine Liquidation gab es bei höchstens 3× und mehreren Coins nie. **Ehrlich
-    gesagt:** Hebel macht die Rückgänge zwei- bis dreimal so tief, und was vorher gut ging, sagt wenig über die Zukunft.
-    Nicht am Gerät und nicht mit echtem Geld geprüft (Orders, Hebel und Stops nur gegen Hyperliquids eigene
-    Signatur-Beispiele und eine nachgespielte Börse).
+    Ab 2025 (fallender Markt, Ruhig): DEXen +20 % (13 %), Perps 1× mit Shorts +74 % (13 %), 2× mit Shorts +184 %
+    (25 %). (Die Messung vom 19.12.2026 mit der alten Regel kam ab Juni 2021 auf +77 % ohne und +88 % mit 2× Hebel.)
+    Engere Stops kosteten in jeder Messung mehr, als sie brachten; eine Liquidation gab es bei höchstens 3× und
+    mehreren Coins nie. **Ehrlich gesagt:** Hebel macht die Rückgänge zwei- bis dreimal so tief, und was vorher gut
+    ging, sagt wenig über die Zukunft. Nicht am Gerät und nicht mit echtem Geld geprüft (Orders, Hebel und Stops nur
+    gegen Hyperliquids eigene Signatur-Beispiele und eine nachgespielte Börse).
 
 #### Lern-Trader: Road to Glory (ab 1.25.0)
 
@@ -2921,6 +2943,16 @@ Ab 1.53.0:
 - `CANDLE_LARGE_PAUSE_MS`/`CANDLE_LIMIT_WAIT_MS` (`hooks.candlePauseMs` für Tests).
 - `portfolioMoves` kauft einen Coin, den er noch nicht hält, ab `minUsd` (wie `runRule`).
 - `portfolioBuildDays`/`portfolioBuildText` für Formular und Karte.
+
+Ab 1.66.0 (Risiko auf der Karte): `BotRunner.setRisk` ersetzt die Einstellungen durch `withRisk(bot, risk)` (Hebel über
+1× nur mit `calm`), auch bei Pause und ausgelöstem Not-Stopp; den hebt nur `update` (das Formular) auf. Ist nur das
+Risiko anders (`portfolioRuleKey`), kommen die neuen Ziele sofort aus den gespeicherten Kerzen (`storedSignals`), und
+`PortfolioBook.risks` (`RiskComparison`: Ergebnis und Rückgang mit jedem Risiko über dieselben Tage, `riskComparison`)
+bleibt stehen. `riskShares` rechnet für die Rückfrage den Anteil in Coins heute mit beiden. `portfolioReviewDue` holt
+den Rückblick neu, wenn er älter als einen Monat ist oder die beiden Risiken fehlen. Ändert der Nutzer etwas, während
+die Kerzen laden, gibt `portfolioDay` `false` zurück und verwirft das Ergebnis; `checkNow` liest den Bot nach dem
+Warten neu. Für alle Bots: `act` sendet nichts, wenn der Bot während der Kursabfrage gestoppt, geändert oder gelöscht
+wurde. Karte: `riskBox`/`riskDialog` in `portfolio-ui.ts`, gemessene Zahlen seit 2021 in `PORTFOLIO_RISK_LONG`.
 - Rebalancer: `planSwap` zählt den Wert der Position für die Tausch-Schwelle (`DUST_FRACTION`) nur, wenn das Budget
   ohne Tausch zum größten Teil passt (`fittingValue`). `RebalanceState.deposited` trennt in `finish` einen Compound
   bzw. eine Erhöhung ohne Einzahlung („ging diesmal nichts hinein“, „ist nicht erhöht“).
@@ -3432,7 +3464,13 @@ von github.com/trustwallet/assets (beide MIT), als data:-URLs; fehlende Logos fr
 `/logo?src=…` an, `Logos.java` holt sie nur von festen Logo-Seiten und speichert sie im Cache der App.
 `src/app/aggregator.ts` (KyberSwap: Route, Build, Prüfung der Router-Daten), `src/app/relay.ts` und
 `src/app/bridge.ts` / `bridge-ui.ts` (Relay: Chains, Token, Angebot mit Prüfung, Senden, Status) erreichen ihre APIs
-über `Http.request` (nur diese beiden Hosts); `src/app/tx.ts` sendet eine Transaktion und wartet auf die Quittung.
+über `Http.request` (nur die Hosts der Liste dort). `RelayClient.rawQuote` fragt mit Schlüssel `/quote/v3` (flache
+Schritte, Gebühren `execution`/`platform`/`app`, `originGas`, `requestId` oben; `stepItems`, `parseFeesV3`), ohne
+`/quote/v2`; lehnt Relay den Schlüssel ab (401/403), folgt dieselbe Anfrage ohne ihn an `/quote/v2`, und `keyProblem`
+steht im Reiter „Bridge“. `checkKey` prüft einen Schlüssel mit leerer Anfrage: Relay sieht ihn sich vor der Anfrage an
+(401 unbekannt, 403 eingeschränkt, 400 gut; gemessen am 22.12.2026 ohne und mit falschem Schlüssel, die Antworten mit
+gültigem Schlüssel nur aus Relays Doku nachgebaut: `test/helpers/relay-v3.ts`). `cleanRelayKey` (`settings.ts`) erkennt
+Kennungen und die gekürzte Anzeige; `src/app/tx.ts` sendet eine Transaktion und wartet auf die Quittung.
 `AppLock.java` zeigt den Sperrbildschirm und fragt per `BiometricPrompt`
 (Fingerabdruck, Gesicht oder PIN; Android 8 und 9: PIN-Bildschirm des Systems).
 

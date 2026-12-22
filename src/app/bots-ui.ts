@@ -48,7 +48,9 @@ import type { Timeframe } from '../trading/candles.ts';
 import {
   DEFAULT_PORTFOLIO_COINS,
   PORTFOLIO_COINS,
+  PORTFOLIO_RISK_LONG,
   PORTFOLIO_RISK_NAMES,
+  PORTFOLIO_RISK_WORDS,
   type PortfolioRisk,
   portfolioBudgetCheck,
   portfolioBudgetText,
@@ -144,11 +146,17 @@ const TIMEFRAME_CHOICES: Record<Timeframe, string> = {
   '1d': 'Tages-Kerzen (ruhig, wenige Trades)',
 };
 
-/** Risk of the portfolio trader in its form. */
+/** Risk of the portfolio trader in its form (its card switches it at any time). */
 const PORTFOLIO_RISK_TEXTS: Record<PortfolioRisk, string> = {
   calm: 'Ruhig: weniger in stark schwankenden Coins (empfohlen)',
   normal: 'Normal: volle Anteile nach dem Trend',
 };
+
+/** "+107 % (höchstens 29 % Rückgang)": what a risk brought over the longest history. */
+function riskResult(risk: PortfolioRisk): string {
+  const { total, maxDrawdown } = PORTFOLIO_RISK_LONG[risk];
+  return `+${num(total * 100, 0)} % (höchstens ${num(maxDrawdown * 100, 0)} % Rückgang)`;
+}
 
 /** Idle stablecoins worth parking (dollars), for the recommendation of the yield optimizer. */
 const IDLE_STABLE_USD = 100;
@@ -1549,6 +1557,7 @@ export class BotsView {
       );
       const shorts = h('input', { type: 'checkbox', checked: Boolean(portfolio?.shorts), 'aria-label': 'Short im Abwärtstrend' });
       const perpsHint = h('p', { class: 'small portfolio-perps-hint', role: 'status' });
+      const riskHint = h('p', { class: 'small portfolio-risk-hint hidden', role: 'status' });
       const perpsBox = h(
         'div',
         { class: 'portfolio-perps-fields' },
@@ -1562,8 +1571,8 @@ export class BotsView {
         h(
           'p',
           { class: 'small muted' },
-          'Gemessen mit Hyperliquids Kerzen und Funding seit Juni 2021, 9 Coins, „Ruhig“, nach Kosten: DEXen +77 % (höchstens −28 %); Perps 1× +51 % (−29 %, das Funding kostete gut 30 % des Kapitals), 2× +88 % (−53 %), 3× +97 % (−68 %); mit Shorts 1× +66 % (−35 %), 2× +98 % (−61 %). ' +
-            'Seit 2025 (fallender Markt): DEXen +10 %, mit Shorts 1× +55 %, 2× +121 % (−26 %). Mit „Normal“ verlor der Hebel (2× mit Shorts −45 %, höchstens −84 %): Hebel über 1× deshalb nur mit „Ruhig“. Keine Liquidation in diesen Jahren bei höchstens 3×.',
+          'Gemessen mit Hyperliquids Kerzen seit Juli 2021, 9 Coins, „Ruhig“, nach Kosten und mit Hyperliquids Grundsatz als Funding (11 % im Jahr): DEXen +107 % (höchstens −29 %); Perps 1× +79 % (−31 %), 2× +158 % (−53 %), 3× +119 % (−74 %); mit Shorts 1× +136 % (−35 %), 2× +300 % (−61 %). ' +
+            'Seit 2025 (fallender Markt): DEXen +20 %, mit Shorts 1× +74 %, 2× +184 % (−25 %). Mit „Normal“ fiel das Kapital mit Hebel um 60 bis 97 %: Hebel über 1× deshalb nur mit „Ruhig“. Keine Liquidation in diesen Jahren bei höchstens 3×.',
         ),
         h(
           'p',
@@ -1572,17 +1581,30 @@ export class BotsView {
         ),
       );
       const spotFields = h('div', { class: 'portfolio-spot-fields' });
+      // the choice of the risk always works: more leverage than 1× needs the calm one, so it goes back to 1×
+      let lowered = false;
       const showVenue = () => {
         const perps = venue.value === 'perps';
         perpsBox.classList.toggle('hidden', !perps);
         spotFields.classList.toggle('hidden', perps);
         const lev = Number(leverage.value);
-        perpsHint.textContent = perps && lev > 1 && risk.value !== 'calm' ? 'Hebel über 1× nur mit dem Risiko „Ruhig“: mit „Normal“ hat der Hebel im Rückblick verloren.' : '';
+        const fall = 'mit „Normal“ und Hebel fiel das Kapital im Rückblick um 60 bis 97 %.';
+        perpsHint.textContent = perps && risk.value !== 'calm' ? (lev > 1 ? `Hebel über 1× nur mit dem Risiko „Ruhig“: ${fall}` : lowered ? `Der Hebel steht jetzt auf 1×: ${fall}` : '') : '';
         perpsHint.classList.toggle('warn', Boolean(perpsHint.textContent));
+        // the emergency stop would have sold everything in 2022; a bot's own review, from 2023 on, does not know that
+        const stop = parseNumber(drawdown.value);
+        const fell = PORTFOLIO_RISK_LONG[risk.value as PortfolioRisk].maxDrawdown * 100;
+        riskHint.textContent = !perps && stop < fell ? `Der Not-Stopp steht bei ${num(stop, 1)} %: Von 2021 bis 2023 fiel „${PORTFOLIO_RISK_WORDS[risk.value as PortfolioRisk]}“ um bis zu ${num(fell, 0)} %. Dann verkauft er alles und wartet auf dich. Höchstens 60 % sind möglich.` : '';
+        riskHint.classList.toggle('hidden', !riskHint.textContent);
       };
       venue.addEventListener('change', showVenue);
       leverage.addEventListener('change', showVenue);
-      risk.addEventListener('change', showVenue);
+      drawdown.addEventListener('input', showVenue);
+      risk.addEventListener('change', () => {
+        lowered = risk.value === 'normal' && Number(leverage.value) > 1;
+        if (lowered) leverage.value = '1';
+        showVenue();
+      });
       append(body, [
         field('Handelt auf', venue),
         h('div', { class: 'field' }, h('span', {}, 'Coins'), coinChips),
@@ -1604,6 +1626,12 @@ export class BotsView {
             : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Ändern geht jederzeit („Budget ändern“ an seiner Karte).',
         ),
         h('div', { class: 'bots-two' }, field('Risiko', risk), field('Not-Stopp ab Rückgang (%)', drawdown)),
+        riskHint,
+        h(
+          'p',
+          { class: 'small muted' },
+          `Auf DEXen seit Juli 2021 (9 Coins, nach Kosten): „Ruhig“ ${riskResult('calm')}, „Normal“ ${riskResult('normal')}. Wechseln kannst du jederzeit, direkt auf seiner Karte.`,
+        ),
       ]);
       append(spotFields, [
         h('div', { class: 'field' }, h('span', {}, 'Chains, auf denen er kauft'), chainChips.element),
@@ -1616,7 +1644,7 @@ export class BotsView {
           park,
           'Nur mit deiner Zustimmung: Was von seinem Budget gerade nicht in Coins steckt, legt er in einem großen Stablecoin-Vault des Vault-Finders an (ab 5 Mio. $, ohne Sperrfrist, gleicher Stablecoin) und holt es vor einem Kauf zurück. ' +
             'Er nimmt nur sein eigenes Budget und zählt nur seine eigenen Anteile; andere Bots (auch der Zins-Optimierer) fassen sein freies Geld nicht an. ' +
-            'Im Rückblick seit 2021 machte das aus +73 % etwa +100 %. Risiko: Ein Vault ist ein Vertrag und kann wie jeder Vertrag Fehler haben.',
+            'Im Rückblick seit Juli 2021 machten 4 % Zinsen im Jahr mit „Ruhig“ aus +107 % etwa +141 %. Risiko: Ein Vault ist ein Vertrag und kann wie jeder Vertrag Fehler haben.',
         ),
       ]);
       showVenue();

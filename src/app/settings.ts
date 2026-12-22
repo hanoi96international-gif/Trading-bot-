@@ -408,6 +408,23 @@ export function parsePositionId(value: unknown): string {
   return BigInt(text).toString();
 }
 
+/** A pasted Relay API key without line breaks, quotation marks or the header's name around it ('' for none). */
+export function cleanRelayKey(value: unknown): string {
+  const key = String(value ?? '')
+    .replace(/\s+/g, '')
+    .replace(/^x-api-key[:=]/i, '')
+    .replace(/^["'„“”]+|["'„“”]+$/g, '');
+  // what else the dashboard shows there: ids, and the key cut short
+  if (/^(?:app|key)_id_/i.test(key)) {
+    throw new ValidationError('Das ist nur eine Kennung („…_id_…“), nicht der Schlüssel. Im Relay-Dashboard unter „API keys“ auf das Kopier-Symbol neben dem Schlüssel tippen.');
+  }
+  if (/\.{2,}|[…•●*]/.test(key)) {
+    throw new ValidationError('Das ist nur die gekürzte Anzeige des Schlüssels. Im Relay-Dashboard auf das Kopier-Symbol daneben tippen und den ganzen Schlüssel einfügen.');
+  }
+  if (key && !/^[\w.-]{8,200}$/.test(key)) throw new ValidationError('Der Relay-API-Schlüssel enthält Zeichen, die nicht passen.');
+  return key;
+}
+
 export function parseRpcUrl(value: unknown): string {
   const text = String(value ?? '').trim();
   let url: URL;
@@ -551,9 +568,7 @@ export function applyGlobalPatch(settings: AppSettings, patch: Record<string, un
         break;
       }
       case 'relayApiKey': {
-        const key = String(value ?? '').trim();
-        if (key && !/^[\w.-]{8,200}$/.test(key)) throw new ValidationError('Der Relay-API-Schlüssel enthält Zeichen, die nicht passen.');
-        next.relayApiKey = key || undefined;
+        next.relayApiKey = cleanRelayKey(value) || undefined;
         break;
       }
       case 'reportHour': {

@@ -222,6 +222,20 @@ export const PORTFOLIO_RISK_NAMES: Record<PortfolioRisk, string> = {
   normal: 'Normal',
 };
 
+/** The two risks in one word, for the switch on the card. */
+export const PORTFOLIO_RISK_WORDS: Record<PortfolioRisk, string> = { calm: 'Ruhig', normal: 'Normal' };
+
+/**
+ * Both risks over the longest history (nine coins on DEXes, 1.7.2021 to 21.12.2026, after costs; measured on
+ * 22.12.2026). The review of a bot starts in the autumn of 2023: it does not know the two years before, when the
+ * normal risk fell much deeper (an emergency stop at 35 % would have fired in November 2022), so the card names these
+ * as well.
+ */
+export const PORTFOLIO_RISK_LONG: Record<PortfolioRisk, RiskResult> = {
+  calm: { total: 1.07, maxDrawdown: 0.29 },
+  normal: { total: 1.42, maxDrawdown: 0.42 },
+};
+
 /** What the rule says about one coin after the close of a day. */
 export interface CoinSignal {
   coin: string;
@@ -632,6 +646,20 @@ export interface PortfolioReview {
   cash?: { apy: number; total: number; maxDrawdown: number };
   /** Worked out on perpetuals (with leverage, shorts and funding): funding paid as a share of the start capital, a liquidation. */
   perps?: { leverage: number; shorts: boolean; fundingPaid: number; liquidatedAt?: number; spot?: { total: number; maxDrawdown: number } };
+}
+
+/** What the rule would have brought with one risk, and how deep it fell below its peak. */
+export interface RiskResult {
+  total: number;
+  maxDrawdown: number;
+}
+
+/** The rule over the same days, coins and costs with each risk: what the user chooses between on the card. */
+export interface RiskComparison {
+  from: number;
+  to: number;
+  calm?: RiskResult;
+  normal?: RiskResult;
 }
 
 interface ReviewCoin {

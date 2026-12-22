@@ -6,6 +6,7 @@ import {
   applyChainPatch,
   applyGlobalPatch,
   applySlotPatch,
+  cleanRelayKey,
   defaultSettings,
   dexChainIds,
   knownChainIds,
@@ -291,4 +292,28 @@ test('compound by the gas: default of new positions, once for the old default 24
   assert.equal(cfg.compoundAuto, true);
   assert.equal(cfg.compoundHours, 24);
   assert.throws(() => applySlotPatch(again.slots[2]!, { compoundHours: 'oft' }), ValidationError);
+});
+
+test('the Relay API key: pasted text is cleaned, an id or the shortened display is named for what it is', () => {
+  const key = '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0';
+  assert.equal(cleanRelayKey(key), key);
+  assert.equal(cleanRelayKey(`  ${key}\n`), key);
+  assert.equal(cleanRelayKey(`x-api-key: ${key}`), key);
+  assert.equal(cleanRelayKey(`„${key}“`), key);
+  assert.equal(cleanRelayKey(`"${key}"`), key);
+  assert.equal(cleanRelayKey(''), '');
+  assert.equal(cleanRelayKey(undefined), '');
+  assert.throws(() => cleanRelayKey('app_id_0123456789abcdef'), /nur eine Kennung/);
+  assert.throws(() => cleanRelayKey('key_id_0123456789abcdef'), /nur eine Kennung/);
+  for (const shown of ['0b1c...e9f0', '0b1c2d3e…e9f0', '••••••••e9f0', '********e9f0']) assert.throws(() => cleanRelayKey(shown), /gekürzte Anzeige/, shown);
+  assert.throws(() => cleanRelayKey('kurz'), ValidationError);
+  assert.throws(() => cleanRelayKey('Schlüssel für Relay'), ValidationError);
+
+  const app = defaultSettings();
+  applyGlobalPatch(app, { relayApiKey: ` ${key} ` });
+  assert.equal(app.relayApiKey, key);
+  assert.throws(() => applyGlobalPatch(app, { relayApiKey: 'app_id_0123456789abcdef' }), ValidationError);
+  assert.equal(app.relayApiKey, key, 'the saved one stays');
+  applyGlobalPatch(app, { relayApiKey: '' });
+  assert.equal(app.relayApiKey, undefined);
 });

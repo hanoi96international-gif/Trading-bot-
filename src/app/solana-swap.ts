@@ -31,7 +31,7 @@ import {
   MAX_TRANSACTION_BYTES,
 } from '../solana/tx.ts';
 import type { Requester } from './relay.ts';
-import { RELAY_API, type RelaySolanaStep, relaySolanaStep } from './relay.ts';
+import { type RelayClient, type RelaySolanaStep, relaySolanaStep } from './relay.ts';
 import { JUPITER_API, type SolanaHolding, type SolanaWallet, simulationText } from './solana-wallet.ts';
 
 export const RAYDIUM_TRADE_API = 'https://transaction-v1.raydium.io';
@@ -123,19 +123,20 @@ export function parseRelaySolanaQuote(
   json: unknown,
   wallet: string,
 ): { outAmount: bigint; minOut: bigint; instructions: Instruction[]; tables: string[]; requestId?: string } {
-  const quote = json as { message?: string; steps?: unknown; details?: { currencyOut?: { amount?: unknown; minimumAmount?: unknown } } };
+  const quote = json as { message?: string; requestId?: unknown; steps?: unknown; details?: { currencyOut?: { amount?: unknown; minimumAmount?: unknown } } };
   if (!Array.isArray(quote.steps)) throw new SolanaSwapError(quote.message ?? 'Relay liefert keinen Weg.');
   const step = relaySolanaStep(quote.steps, wallet);
   const outAmount = bigintOf(quote.details?.currencyOut?.amount);
   const minOut = bigintOf(quote.details?.currencyOut?.minimumAmount);
   if (outAmount === undefined || minOut === undefined) throw new SolanaSwapError('Relay nennt keinen Betrag.');
-  return { outAmount, minOut, ...step };
+  return { outAmount, minOut, ...step, requestId: step.requestId ?? (typeof quote.requestId === 'string' ? quote.requestId : undefined) };
 }
 
 export class SolanaTrader {
   constructor(
     private readonly wallet: SolanaWallet,
     private readonly requester: Requester | undefined,
+    private readonly relay: RelayClient,
   ) {}
 
   get available(): boolean {
@@ -257,7 +258,7 @@ export class SolanaTrader {
       amount: amount.toString(),
       slippageTolerance: String(slippageBps),
     };
-    const json = await this.api('POST', `${RELAY_API}/quote/v2`, body);
+    const json = await this.relay.rawQuote(body);
     const parsed = parseRelaySolanaQuote(json, this.wallet.address);
     return { source: 'relay', outAmount: parsed.outAmount, minOut: parsed.minOut, route: 'Relay', data: parsed };
   }

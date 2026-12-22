@@ -11,6 +11,7 @@ import { SolanaGuardError, checkMessage, checkSimulation } from '../src/solana/g
 import { newSolanaKeypair } from '../src/solana/keys.ts';
 import { SYSTEM_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT, transferSol } from '../src/solana/programs.ts';
 import type { RawAccount } from '../src/solana/rpc.ts';
+import { asQuoteV3 } from './helpers/relay-v3.ts';
 import { type LookupTable, compileV0Message, parseMessage, parseTransaction, writableAccounts } from '../src/solana/tx.ts';
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
@@ -79,6 +80,16 @@ test('Relay: a quote from Solana gives the instructions of one transaction, chec
   // the same step through the parser of the swap
   const parsed = parseRelaySolanaQuote(raw, WHALE);
   assert.equal(parsed.outAmount, quote.amountOut);
+
+  // with an API key Relay answers in the form of /quote/v3: the same instructions, the same way to the status
+  const v3 = asQuoteV3(raw);
+  assert.equal(v3.steps[0].items, undefined);
+  assert.deepEqual(parseQuote(v3, request), quote);
+  assert.deepEqual(parseRelaySolanaQuote(v3, WHALE), parsed);
+  assert.ok(parsed.requestId);
+  v3.steps[0].data.instructions[0].keys.push({ pubkey: other, isSigner: true });
+  assert.throws(() => relaySolanaStep(v3.steps, WHALE), /fremde Unterschrift/);
+  assert.throws(() => relaySolanaStep([...asQuoteV3(raw).steps, ...asQuoteV3(raw).steps], WHALE), /nicht kennt/);
 });
 
 test('Jupiter and Raydium quotes, Jupiter holdings', () => {
