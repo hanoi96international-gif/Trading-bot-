@@ -1,16 +1,26 @@
-// Live data of Hyperliquid's index, ETF, commodity and interest-rate markets for the tab "ETF" (see
-// src/hyperliquid-funds.ts): HyperCore's spot market (the fund and gold tokens, and the names of the margin tokens),
-// the list of perp DEXes, then the markets of Hyperliquid's own perp DEX and of each builder-deployed one, one call
-// after the other with a short pause. A DEX that did not answer keeps its markets of the last reading. Kept for 15
-// minutes (also between starts of the app).
-import { type HlMarket, hlInfoRequest, parsePerpDexs, parsePerpMarkets, parseSpotFunds, spotTokenNames } from '../hyperliquid-funds.ts';
+// Live data of Hyperliquid's stock, index, ETF, commodity, currency and interest-rate markets for the tab "ETF" (see
+// src/hyperliquid-funds.ts): HyperCore's spot market (the stock, fund and gold tokens, and the names of the margin
+// tokens), the list of perp DEXes, what they say about their markets (category and shown name), then the markets of
+// Hyperliquid's own perp DEX and of each builder-deployed one, one call after the other with a short pause. A DEX that
+// did not answer keeps its markets of the last reading. Kept for 15 minutes (also between starts of the app).
+import {
+  type HlAnnotation,
+  type HlMarket,
+  hlInfoRequest,
+  parseAnnotations,
+  parsePerpDexs,
+  parsePerpMarkets,
+  parseSpotFunds,
+  perpCoins,
+  spotTokenNames,
+} from '../hyperliquid-funds.ts';
 import { sleep } from '../timers.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
 
 const STORAGE_KEY = 'hlFunds';
 /** Format of the saved data: data of another format is read anew. */
-const FORMAT = 1;
+const FORMAT = 2;
 /** Data younger than this is not read again. */
 export const HL_FUNDS_MAX_AGE_MS = 15 * 60_000;
 /** After a reading that brought nothing, the next one waits this long (the tab asks at every drawing). */
@@ -120,6 +130,15 @@ export class HlFunds {
         await attempt(async () => {
           dexes = parsePerpDexs(await ask({ type: 'perpDexs' }));
         });
+        // without them the tables of src/hyperliquid-funds.ts still know most markets
+        let annotations: Map<string, HlAnnotation> | undefined;
+        let coins: Set<string> | undefined;
+        await sleep(this.pauseMs);
+        try {
+          annotations = parseAnnotations(await ask({ type: 'perpConciseAnnotations' }));
+        } catch {
+          // the next reading asks again
+        }
         // without the list: the DEXes of the last reading
         if (!dexes.length) {
           const known = new Map(before.filter((market) => market.venue === 'perp' && market.dex).map((market) => [market.dex, market.dexName]));
@@ -129,7 +148,9 @@ export class HlFunds {
           await sleep(this.pauseMs);
           await attempt(async () => {
             const body = await ask(dex.name ? { type: 'metaAndAssetCtxs', dex: dex.name } : { type: 'metaAndAssetCtxs' });
-            markets.push(...parsePerpMarkets(body, dex.name, dex.fullName, tokenNames));
+            // Hyperliquid's own comes first: its coins tell a stock from a coin with the same ticker
+            if (!dex.name) coins = perpCoins(body);
+            markets.push(...parsePerpMarkets(body, dex.name, dex.fullName, tokenNames, { annotations, coins }));
             answered.add(dex.name);
           });
         }

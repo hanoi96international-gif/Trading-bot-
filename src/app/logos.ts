@@ -232,13 +232,14 @@ function initial(avatar: HTMLElement, symbol: string): void {
 /**
  * Round sign of a token: its logo (bundled, else by its address on the chain), else its usual mark (Ξ, $, ₿ …) or
  * first letter; with the chain's logo small. A tokenized stock, fund or metal of the token list (src/token-list.ts)
- * shows its own logo first: a ticker like "COIN" or "META" may be a coin's symbol as well.
+ * shows its own logo first. `share` says that the symbol is the ticker of a share or fund: such a ticker may be a
+ * coin's symbol as well ("ANT", "NOW", "NEAR"), whose bundled logo it must not get.
  */
-export function tokenAvatar(symbol: string, chainId?: string, address?: string, logoUrl?: string, chainBadge = true): HTMLElement {
+export function tokenAvatar(symbol: string, chainId?: string, address?: string, logoUrl?: string, chainBadge = true, share = false): HTMLElement {
   const listed = listedToken(chainId, address);
   const asset = listed?.logoUrl && listed.kind !== 'crypto' && listed.kind !== 'stable' ? remoteLogoUrl(listed.logoUrl) : undefined;
-  const url =
-    asset ?? tokenLogoUrl(symbol, chainId, address) ?? remoteLogoUrl(logoUrl ?? listed?.logoUrl) ?? remoteTokenLogoUrl(chainId, address);
+  const bundled = share || listed?.kind === 'stock' || listed?.kind === 'fund' ? undefined : tokenLogoUrl(symbol, chainId, address);
+  const url = asset ?? bundled ?? remoteLogoUrl(logoUrl ?? listed?.logoUrl) ?? remoteTokenLogoUrl(chainId, address);
   const avatar = h('span', { class: `token-avatar${url ? ' has-logo' : ''}`, 'aria-hidden': 'true' });
   if (url) {
     const remote = isServiceLogo(url);

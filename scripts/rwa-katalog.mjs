@@ -1,15 +1,19 @@
 // Writes src/rwa-data.ts: tokenized ETFs, index tokens (baskets of coins or stocks), precious metals and commodities
 // on the chains of the app, with their contract addresses and a snapshot of their liquidity on DEXes. Sources:
 // CoinGecko's categories and its whole list of coins (with the addresses of each coin on every chain: the categories
-// miss many funds of the issuers), Robinhood's token factory on Robinhood Chain (its funds CoinGecko does not list yet),
+// miss many funds of the issuers), Robinhood's token factory on Robinhood Chain and Coinbase's contract on Base (their
+// funds CoinGecko does not list yet; scripts/robinhood-tokens.mjs, scripts/coinbase-tokens.mjs),
 // DexScreener (price, liquidity and volume of the tokens on DEXes, every pool of each token, the liquidity on Solana;
 // scripts/dexscreener.mjs), the pools' own contracts (which of them the bot can manage, scripts/rwa-pools.ts) and the
 // index tokens' own contracts (what their basket holds: Reserve's folios, Index Coop's sets), read over public RPCs, and
 // Jupiter's list of verified tokens (funds and metals that exist on Solana only; scripts/jupiter.mjs), and DefiLlama's
 // pools (the wrapped xStocks, and the liquidity on X Layer, which DexScreener does not know; scripts/wrapped-xstocks.mjs).
 //
-//   NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs [cache-folder]
+//   NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs [--nur-neue] [cache-folder]
 //
+// --nur-neue: only adds the funds the two issuers' chains have and the catalog has not, with their pools, and takes the
+// liquidity from those traded only against tokens nobody knows (bait, see src/screener.ts); everything
+// else stays as it is (quick, and needs no CoinGecko).
 // (tsx: the pool check uses the app's DEX code from src/.) Needs api.coingecko.com, api.dexscreener.com and the RPCs
 // below. CoinGecko allows only a few requests a minute: the
 // script waits between them and keeps every answer in the cache folder (default: a temporary folder), so a second run
@@ -18,14 +22,19 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AbiCoder, Interface } from 'ethers';
+import { Interface } from 'ethers';
+import { RWA_POOLS as LAST_POOLS, RWA_TOKENS as LAST_TOKENS } from '../src/rwa-data.ts';
+import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { dexscreenerTokens } from './dexscreener.mjs';
 import { jupiterAssets } from './jupiter.mjs';
+import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { FUND, PHYSICAL, isCompany, leverageOf } from './rwa-namen.mjs';
 import { checkPools } from './rwa-pools.ts';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
-const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
+/** Only the funds of Robinhood's and Coinbase's own chains the catalog does not have yet. */
+const ONLY_NEW = process.argv.includes('--nur-neue');
+const CACHE = process.argv.slice(2).find((argument) => !argument.startsWith('--')) ?? join(tmpdir(), 'rwa-katalog');
 mkdirSync(CACHE, { recursive: true });
 const OUT = new URL('../src/rwa-data.ts', import.meta.url);
 
@@ -192,12 +201,13 @@ async function cached(name, url, waitMs, init) {
 
 const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12);
 
-const coinList = await cached('cg-coins-list.json', 'https://api.coingecko.com/api/v3/coins/list?include_platform=true', 0);
+const coinList = ONLY_NEW ? [] : await cached('cg-coins-list.json', 'https://api.coingecko.com/api/v3/coins/list?include_platform=true', 0);
 const platforms = new Map(coinList.map((coin) => [coin.id, coin.platforms ?? {}]));
 
 /** All coins of a category (250 a page). */
 async function category(id) {
   const coins = [];
+  if (ONLY_NEW) return coins;
   for (let page = 1; page < 12; page++) {
     const list = await cached(`cg-${id}-${page}.json`, `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=${id}&per_page=250&page=${page}`, 25_000);
     if (!Array.isArray(list)) throw new Error(`${id}: ${JSON.stringify(list).slice(0, 200)}`);
@@ -232,7 +242,7 @@ const listed = coinList.filter((coin) => {
   return Object.entries(coin.platforms ?? {}).some(([platform, address]) => (CHAINS[platform] || platform === 'solana') && address);
 });
 console.log(`Aus der ganzen Liste: ${listed.length} Fonds ohne Kategorie`);
-const extraIds = [...new Set([...EXTRA_IDS, ...Object.keys(INDEX), ...listed.map((coin) => coin.id)])].filter((id) => !coins.has(id));
+const extraIds = ONLY_NEW ? [] : [...new Set([...EXTRA_IDS, ...Object.keys(INDEX), ...listed.map((coin) => coin.id)])].filter((id) => !coins.has(id));
 for (let start = 0; start < extraIds.length; start += 100) {
   const part = extraIds.slice(start, start + 100);
   const list = await cached(
@@ -434,7 +444,7 @@ const solanaAddress = (coin) => {
 
 /** The wrapped xStocks of a fund ('wSPYx'): what the pools on X Layer, Mantle and HyperEVM hold. */
 const wrappedOf = new Map();
-for (const wrapped of await wrappedXstocks(cached, coinList)) wrappedOf.set(wrapped.coin, [...(wrappedOf.get(wrapped.coin) ?? []), wrapped]);
+for (const wrapped of ONLY_NEW ? [] : await wrappedXstocks(cached, coinList)) wrappedOf.set(wrapped.coin, [...(wrappedOf.get(wrapped.coin) ?? []), wrapped]);
 
 const entries = [];
 for (const coin of coins.values()) {
@@ -469,83 +479,47 @@ for (const coin of coins.values()) {
   entries.push({ coin, issuer, kind, ticker, name, formerly, provider, ucits, leverage, chains });
 }
 
-// ------------------------------------------------------------------ Robinhood Chain: the funds of Robinhood's factory
+// ------------------------------------------------------------------ funds of Robinhood's factory and Coinbase's contract
 
 /**
- * Robinhood's stock tokens on Robinhood Chain all come from one factory, which announces each new token in an event
- * (address, name, symbol). CoinGecko lists new ones late (NASA, DRAM, JEPQ, BND and RVI were missing on 16.12.2026):
- * the funds among them join from the chain.
+ * Robinhood's tokens on Robinhood Chain all come from one factory, Coinbase's on Base from one contract, and both can
+ * be read there in full. CoinGecko lists new ones late (NASA, DRAM, JEPQ, BND and RVI were missing on 16.12.2026, all
+ * of Coinbase's funds on 22.12.2026): the funds among them join from the chains.
  */
-const ROBINHOOD_RPC = 'https://rpc.mainnet.chain.robinhood.com';
-const ROBINHOOD_FACTORY = '0x4783c67b63de2b358ac5951a7d41f47a38f3c046';
-const ROBINHOOD_TOKEN_CREATED = '0xd9b0c6a1c0de228715ad0fa09f3259686ee84f8cc675e03ef7e47a9cdafa76d6';
-
-async function robinhoodRpc(method, params) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const response = await fetch(ROBINHOOD_RPC, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      });
-      const body = await response.json();
-      if (body.error) throw new Error(body.error.message);
-      return body.result;
-    } catch (error) {
-      if (attempt >= 4) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    }
-  }
-}
-
-/** Every token of Robinhood's factory: address (small letters), name and symbol as the contract has them. */
-async function robinhoodTokens() {
-  const hex = (block) => `0x${block.toString(16)}`;
-  const latest = Number(await robinhoodRpc('eth_blockNumber', []));
-  // the RPC answers up to 10 million blocks a query for the logs of one contract
-  const STEP = 10_000_000;
-  const tokens = [];
-  for (let from = 0; from <= latest; from += STEP) {
-    const logs = await robinhoodRpc('eth_getLogs', [
-      { fromBlock: hex(from), toBlock: hex(Math.min(latest, from + STEP - 1)), address: ROBINHOOD_FACTORY, topics: [ROBINHOOD_TOKEN_CREATED] },
-    ]);
-    for (const log of logs) {
-      const [address, name, symbol] = AbiCoder.defaultAbiCoder().decode(['address', 'string', 'string'], log.data);
-      tokens.push({ address: address.toLowerCase(), name: name.replace(/\s+/g, ' ').trim(), symbol: symbol.trim() });
-    }
-  }
-  return tokens;
-}
-
-{
-  const listed = new Set(entries.flatMap((entry) => entry.chains.filter((chain) => chain.chainId === '4663').map((chain) => chain.address)));
+for (const { issuer, chain, name: place, read } of [
+  { issuer: 'robinhood', chain: CHAINS.robinhood, name: 'Robinhood Chain', read: () => cached('robinhood-factory.json', robinhoodTokens) },
+  // made, but none issued yet: nobody can hold one
+  { issuer: 'coinbase', chain: CHAINS.base, name: 'Base (Coinbase)', read: async () => (await cached('coinbase-tokens.json', coinbaseTokens)).filter((token) => token.supply > 0) },
+]) {
+  const known = [...(ONLY_NEW ? LAST_TOKENS : []), ...entries].flatMap((entry) => entry.chains.filter((row) => row.chainId === chain.chainId).map((row) => row.address));
+  const listed = new Set(known);
   let added = 0;
   try {
-    for (const token of await robinhoodTokens()) {
+    for (const token of await read()) {
       // "Tema Space Innovators ETF • Robinhood Token": the fund by its name (single stocks are left out)
       const fund = token.name.replace(/\s*•\s*Robinhood Token$/i, '');
       if (listed.has(token.address) || !(FUND.test(fund) || leverageOf(fund) !== undefined) || isCompany(fund)) continue;
-      const coin = { id: `robinhood-chain-${token.symbol.toLowerCase()}`, symbol: token.symbol, name: token.name };
-      const ticker = token.symbol.toUpperCase();
+      const coin = { id: `${issuer === 'robinhood' ? 'robinhood-chain' : issuer}-${token.symbol.toLowerCase()}`, symbol: token.symbol, name: token.name };
+      const ticker = tickerOf(coin, issuer);
       entries.push({
         coin,
-        issuer: 'robinhood',
+        issuer,
         kind: kindOf(coin, ticker),
         ticker,
         name: token.name,
-        provider: providerOf(coin, ticker, 'robinhood'),
+        provider: providerOf(coin, ticker, issuer),
         ucits: false,
         leverage: leverageOf(fund, ticker),
         fromChain: true,
-        chains: [{ ...CHAINS.robinhood, address: token.address }],
+        chains: [{ ...chain, address: token.address }],
       });
       listed.add(token.address);
       added++;
     }
-    console.log(`Robinhood Chain: ${added} Fonds aus der Fabrik dazu`);
+    console.log(`${place}: ${added} Fonds dazu`);
   } catch (error) {
-    // without the chain the catalog still has CoinGecko's tokens of Robinhood
-    console.error(`Robinhood Chain: ${error.message}`);
+    // without the chain the catalog still has CoinGecko's tokens of the issuer
+    console.error(`${place}: ${error.message}`);
   }
 }
 
@@ -555,7 +529,7 @@ const jupiterLiquidity = new Map();
 {
   const listed = new Set(entries.map((entry) => solanaAddress(entry.coin)).filter(Boolean));
   let added = 0;
-  for (const asset of await jupiterAssets(cached, POOL_MIN_USD)) {
+  for (const asset of ONLY_NEW ? [] : await jupiterAssets(cached, POOL_MIN_USD)) {
     if (asset.kind === 'stock' || asset.kind === 'preipo') continue;
     jupiterLiquidity.set(asset.mint, asset.liquidityUsd);
     if (listed.has(asset.mint)) continue;
@@ -581,16 +555,36 @@ const jupiterLiquidity = new Map();
 
 // ------------------------------------------------------------------ liquidity on DEXes (DexScreener)
 
+// only pools against tokens the app knows count: a fund with none but a pool against a made-up "DDD" is not traded
 const byChain = new Map();
 for (const entry of entries) for (const chain of entry.chains) byChain.set(chain.chainId, [...(byChain.get(chain.chainId) ?? []), chain.address]);
 const market = new Map();
-for (const [address, reserve] of await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { reserve });
+for (const [address, reserve] of ONLY_NEW ? [] : await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { reserve });
 /** Every pool of the tokens from POOL_MIN_USD on (checked below). */
 const screenedPairs = [];
 for (const [chainId, addresses] of byChain) {
   for (const [address, token] of await dexscreenerTokens(cached, chainId, addresses)) {
-    market.set(`${chainId}:${address}`, { symbol: token.symbol, reserve: token.liquidity, volume: token.volume, price: token.price });
+    market.set(`${chainId}:${address}`, { symbol: token.symbol, reserve: token.known, volume: token.volume, price: token.price });
     for (const pair of token.pairs ?? []) if (pair.liquidityUsd >= POOL_MIN_USD) screenedPairs.push({ chainId, ...pair });
+  }
+}
+
+/** The app reads the live numbers of tokens from this liquidity on (RWA_LIVE_MIN_USD in src/rwa.ts). */
+const LIVE_MIN_USD = 1_000;
+if (ONLY_NEW) {
+  const rows = LAST_TOKENS.flatMap((token) => token.chains.map((chain) => ({ token, chain }))).filter(({ chain }) => chain.liquidityUsd >= LIVE_MIN_USD);
+  for (const chainId of new Set(rows.map(({ chain }) => chain.chainId))) {
+    const here = rows.filter(({ chain }) => chain.chainId === chainId);
+    // only the tokens with a doubtful first pool cost a call of their own
+    const tokens = await dexscreenerTokens(cached, chainId, here.map(({ chain }) => chain.address), undefined, 0, 0);
+    for (const { token, chain } of here) {
+      const live = tokens.get(chain.address);
+      if (!live || live.known >= LIVE_MIN_USD || live.liquidity < LIVE_MIN_USD) continue;
+      console.log(`nur Köder-Pools auf ${chainId}: ${token.symbol} (${Math.round(live.liquidity)} $, ${live.pairs.length} Pools)`);
+      chain.liquidityUsd = Math.round(live.known);
+      delete chain.volumeUsd;
+      token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+    }
   }
 }
 
@@ -604,10 +598,13 @@ const cachedPool = async (name, read) => {
   return value;
 };
 // fees above 3 % (some V4 pools ask up to 50 %) are traps: the pool finder leaves them out too (MAX_FEE)
-const pools = (await checkPools(screenedPairs, RPCS, cachedPool)).filter((pool) => pool.fee <= 30_000).sort(
+const checked = (await checkPools(screenedPairs, RPCS, cachedPool)).filter((pool) => pool.fee <= 30_000);
+const poolKey = (pool) => `${pool.chainId}:${pool.address}`;
+const kept = ONLY_NEW ? LAST_POOLS.filter((pool) => !checked.some((other) => poolKey(other) === poolKey(pool))) : [];
+const pools = [...kept, ...checked].sort(
   (a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address),
 );
-console.log(`Pools: ${screenedPairs.length} ab ${POOL_MIN_USD} $ bei DexScreener, davon ${pools.length} für den Bot`);
+console.log(`Pools: ${screenedPairs.length} ab ${POOL_MIN_USD} $ bei DexScreener, davon ${checked.length} für den Bot`);
 
 // ------------------------------------------------------------------ Solana
 
@@ -727,13 +724,13 @@ function writtenSymbol(symbol, issuer) {
 /** The most liquidity of a token on one chain. */
 const most = (token) => Math.max(token.solana?.liquidityUsd ?? 0, ...token.chains.map((chain) => chain.liquidityUsd));
 const rounded = (value) => (value >= 1000 ? Math.round(value) : Math.round(value * 100) / 100);
-const out = entries
+const written = entries
   .map(({ coin, issuer, kind, ticker, name, formerly, provider, ucits, leverage, fromChain, chains }) => {
     const listed = chains.map((chain) => ({ chain, live: market.get(`${chain.chainId}:${chain.address}`) }));
     // GeckoTerminal mostly has the symbol as the contract writes it ("SPYon"), CoinGecko in small letters; all small
     // letters is upper case, Ondo's "on" stays small
-    const written = listed.map(({ live }) => live?.symbol).find((s) => s && s.toLowerCase() === coin.symbol.toLowerCase() && /[A-Z]/.test(s));
-    const symbol = written ?? writtenSymbol(coin.symbol, issuer);
+    const onChain = listed.map(({ live }) => live?.symbol).find((s) => s && s.toLowerCase() === coin.symbol.toLowerCase() && /[A-Z]/.test(s));
+    const symbol = onChain ?? writtenSymbol(coin.symbol, issuer);
     const image = /\/coins\/images\/(\d+\/)(?:thumb|small|large)\/([^?]+)/.exec(coin.image ?? '');
     const basket = baskets.get(coin.id);
     const onSolana = solanaAddress(coin);
@@ -778,8 +775,12 @@ const out = entries
     };
   })
   // a token only on Solana, and a leveraged fund (hundreds of them, almost none traded), only where it trades
-  .filter((token) => (token.chains.length || token.solana) && (token.leverage === undefined || most(token) >= POOL_MIN_USD))
-  .sort((a, b) => most(b) - most(a) || a.id.localeCompare(b.id));
+  .filter((token) => (token.chains.length || token.solana) && (token.leverage === undefined || most(token) >= POOL_MIN_USD));
+const out = [...(ONLY_NEW ? LAST_TOKENS : []), ...written].sort((a, b) => most(b) - most(a) || a.id.localeCompare(b.id));
+// a fund without a logo of its own gets that of another issuer's token on the same fund
+const logos = new Map();
+for (const token of out) if (token.ticker && token.image && !logos.has(token.ticker)) logos.set(token.ticker, token.image);
+for (const token of written) if (token.ticker && !token.image && !token.solanaIcon && logos.has(token.ticker)) token.image = logos.get(token.ticker);
 
 const today = new Date().toISOString().slice(0, 10);
 writeFileSync(

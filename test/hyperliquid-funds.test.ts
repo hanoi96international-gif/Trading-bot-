@@ -3,31 +3,41 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   HL_MAIN_FUNDS,
+  HL_NEW_MARKET,
   HL_PERP_FUNDS,
+  HL_SPOT_FUNDS,
+  HL_STOCK_NAMES,
   HL_UNKNOWN_ISSUER,
   hlChange,
   hlFundingYearly,
   hlInfoRequest,
   hlTradeUrl,
+  parseAnnotations,
   parsePerpDexs,
   parsePerpMarkets,
   parseSpotFunds,
+  perpCoins,
   rankHlMarkets,
   spotTokenNames,
 } from '../src/hyperliquid-funds.ts';
 import { classify } from '../src/pools.ts';
 import { RWA_KIND_NAMES, RWA_TOKENS, rwaKey, rwaLiveUrls, rwaTokenAt } from '../src/rwa.ts';
+import { assetLogoUrl } from '../src/stock-tokens.ts';
 
-// real answers of api.hyperliquid.xyz (17.12.2026), cut to a few markets
+// real answers of api.hyperliquid.xyz (17.12.2026; the descriptions and EntropyIO's markets of 22.12.2026), cut to a few
+// markets
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')) as unknown;
 const spot = fixture('hl-spot.json');
 const tokenNames = spotTokenNames(spot);
-const xyz = parsePerpMarkets(fixture('hl-meta-xyz.json'), 'xyz', 'XYZ', tokenNames);
-const para = parsePerpMarkets(fixture('hl-meta-para.json'), 'para', 'Paragon', tokenNames);
-const vntl = parsePerpMarkets(fixture('hl-meta-vntl.json'), 'vntl', 'Ventuals', tokenNames);
-const main = parsePerpMarkets(fixture('hl-meta-main.json'), '', 'Hyperliquid', tokenNames);
+const context = { annotations: parseAnnotations(fixture('hl-annotations.json')), coins: perpCoins(fixture('hl-meta-main.json')) };
+const xyz = parsePerpMarkets(fixture('hl-meta-xyz.json'), 'xyz', 'XYZ', tokenNames, context);
+const para = parsePerpMarkets(fixture('hl-meta-para.json'), 'para', 'Paragon', tokenNames, context);
+const vntl = parsePerpMarkets(fixture('hl-meta-vntl.json'), 'vntl', 'Ventuals', tokenNames, context);
+const io = parsePerpMarkets(fixture('hl-meta-io.json'), 'io', 'EntropyIO', tokenNames, context);
+const main = parsePerpMarkets(fixture('hl-meta-main.json'), '', 'Hyperliquid', tokenNames, context);
 const spotFunds = parseSpotFunds(spot);
-const all = [...xyz, ...para, ...vntl, ...main, ...spotFunds];
+const all = [...xyz, ...para, ...vntl, ...io, ...main, ...spotFunds];
+const market = (id: string) => all.find((each) => each.id === id)!;
 
 test('perp DEXes: the builder-deployed ones by name, without Hyperliquid’s own (null)', () => {
   const dexes = parsePerpDexs(fixture('hl-perp-dexs.json'));
@@ -41,12 +51,10 @@ test('perp DEXes: the builder-deployed ones by name, without Hyperliquid’s own
   assert.deepEqual(JSON.parse(hlInfoRequest({ type: 'metaAndAssetCtxs', dex: 'xyz' }).body), { type: 'metaAndAssetCtxs', dex: 'xyz' });
 });
 
-test('HIP-3 markets: indexes, ETFs, commodities; single stocks, currencies and pre-IPO stay out', () => {
-  assert.deepEqual(
-    xyz.map((market) => market.ticker).sort(),
-    ['CL', 'DRAM', 'EWY', 'GOLD', 'H100', 'SOXS', 'SP500', 'TLT', 'TQQQ', 'VIX', 'XYZ100'],
-    'ohne TSLA, EUR, OPENAI',
-  );
+test('HIP-3 markets: stocks, indexes, ETFs, commodities, currencies, rates and companies before the listing; coins stay out', () => {
+  assert.deepEqual(xyz.map((market) => market.ticker).sort(), [
+    'CL', 'DRAM', 'EUR', 'EWY', 'GOLD', 'H100', 'OPENAI', 'SOXS', 'SP500', 'TLT', 'TQQQ', 'TSLA', 'VIX', 'XYZ100',
+  ]);
   const sp500 = xyz.find((market) => market.ticker === 'SP500')!;
   assert.equal(sp500.id, 'xyz:SP500');
   assert.equal(sp500.name, 'S&P 500');
@@ -72,13 +80,16 @@ test('HIP-3 markets: indexes, ETFs, commodities; single stocks, currencies and p
   assert.equal(xyz.find((market) => market.ticker === 'GOLD')!.kind, 'gold');
   assert.equal(xyz.find((market) => market.ticker === 'CL')!.kind, 'energy');
   assert.equal(xyz.find((market) => market.ticker === 'TLT')!.kind, 'bonds');
-  // Paragon: the crypto market and the yield of US bonds; not AVGO, not HYPE2
-  assert.deepEqual(para.map((market) => market.ticker).sort(), ['10Y', 'BTCD', 'GDX', 'TOTAL2']);
+  // Paragon: a stock, the crypto market and the yield of US bonds; not the coin HYPE2
+  assert.deepEqual(para.map((market) => market.ticker).sort(), ['10Y', 'AVGO', 'BTCD', 'GDX', 'TOTAL2']);
   assert.equal(para.find((market) => market.ticker === 'TOTAL2')!.kind, 'index');
   assert.equal(para.find((market) => market.ticker === '10Y')!.type, 'rate');
-  // Ventuals pays in USDH; its markets are delisted, SPACEX is no fund
-  assert.deepEqual(vntl.map((market) => market.ticker).sort(), ['MAG7', 'SEMIS']);
+  // Ventuals pays in USDH; its markets are delisted
+  assert.deepEqual(vntl.map((market) => market.ticker).sort(), ['MAG7', 'SEMIS', 'SPACEX']);
   assert.ok(vntl.every((market) => market.collateral === 'USDH' && market.delisted));
+  assert.equal(market('vntl:SPACEX').type, 'preipo');
+  // EntropyIO: not the coin PRL ("PEARL"), not the SPAC nobody describes
+  assert.deepEqual(io.map((market) => market.ticker).sort(), ['AMD', 'ANTH', 'NVDL', 'OAI', 'SKHX', 'TCNT', 'U']);
   // Hyperliquid's own DEX: PAXG only (its "SPX" is a meme coin, not the S&P 500)
   assert.deepEqual(main.map((market) => market.id), ['PAXG']);
   assert.equal(main[0]!.dex, '');
@@ -90,8 +101,98 @@ test('HIP-3 markets: indexes, ETFs, commodities; single stocks, currencies and p
   for (const [ticker, info] of Object.entries({ ...HL_PERP_FUNDS, ...HL_MAIN_FUNDS })) assert.ok(RWA_KIND_NAMES[info.kind], ticker);
 });
 
+test('what a market is called and what its price counts: the shown name, dollars, points, percent, a company’s value', () => {
+  // the name of Hyperliquid's page only where it is another one
+  assert.equal(market('xyz:EUR').label, 'EURUSD');
+  assert.equal(market('io:SKHX').label, 'SKHYNIX');
+  assert.equal(market('xyz:TSLA').label, undefined);
+  assert.equal(market('xyz:TSLA').name, 'Tesla');
+  assert.equal(market('io:TCNT').name, HL_STOCK_NAMES.TCNT);
+  assert.equal(market('io:AMD').type, 'stock', 'ohne Beschreibung: eine bekannte Aktie');
+  assert.deepEqual(
+    Object.fromEntries(['xyz:TSLA', 'xyz:EWY', 'xyz:SP500', 'xyz:EUR', 'para:10Y', 'para:BTCD', 'para:TOTAL2', 'io:OAI', 'io:ANTH'].map((id) => [id, market(id).unit])),
+    {
+      'xyz:TSLA': undefined,
+      'xyz:EWY': undefined,
+      'xyz:SP500': 'points',
+      'xyz:EUR': 'currency',
+      'para:10Y': 'percent',
+      'para:BTCD': 'percent',
+      'para:TOTAL2': 'billions',
+      'io:OAI': 'billions',
+      'io:ANTH': 'billions',
+    },
+  );
+  // Anthropic at EntropyIO is the whole company, elsewhere a share
+  assert.match(market('io:ANTH').note!, /Wert der ganzen Firma/);
+  assert.equal(market('io:ANTH').kind, 'stock');
+  assert.equal(market('io:OAI').kind, 'preipo');
+  const elsewhere = parsePerpMarkets([{ universe: [{ name: 'xyz:ANTH' }] }, [{ markPx: '137' }]], 'xyz', 'XYZ', tokenNames, context);
+  assert.equal(elsewhere[0]!.unit, undefined);
+  assert.equal(elsewhere[0]!.note, undefined);
+  // logos of the tokenized shares, also where Hyperliquid has another ticker
+  assert.equal(market('io:SKHX').asset, 'SKHY');
+  assert.ok(assetLogoUrl('SKHY') && assetLogoUrl('tsla') === assetLogoUrl('TSLA') && assetLogoUrl('OPENAI'));
+  assert.equal(assetLogoUrl('NICHTS'), undefined);
+  assert.equal(assetLogoUrl(undefined), undefined);
+});
+
+test('markets the app does not know yet: by the category of their DEX, with a note; coins never', () => {
+  const universe = ['NEWCO', 'NEWETF', 'NEWIDX', 'NEWFX', 'NEWOIL', 'NEWIPO', 'NEWCOIN', 'NOTHING', 'GAS', 'NVDA', 'U', 'constructor', 'JPY'];
+  const about = (category: string, more = {}): unknown => ({ category, ...more });
+  const annotations = parseAnnotations([
+    ['xyz:NEWCO', about('stocks', { displayName: 'New Co', keywords: ['robots'] })],
+    ['xyz:NEWETF', about('stocks', { keywords: ['space', 'ETF'] })],
+    ['xyz:NEWIDX', about('indices')],
+    ['xyz:NEWFX', about('FX')],
+    ['xyz:NEWOIL', about('commodities')],
+    ['xyz:NEWIPO', about('preipo')],
+    ['xyz:NEWCOIN', about('crypto')],
+    ['xyz:GAS', about('crypto')],
+    ['xyz:JPY', about('fx', { displayName: 'USDJPY' })],
+    // junk of a DEX does not break the reading
+    ['xyz:NVDA', { category: 7, displayName: 'x'.repeat(400), keywords: 'nvidia' }],
+    'junk',
+    [5, {}],
+  ]);
+  assert.deepEqual(annotations.get('xyz:NVDA'), { category: '', keywords: [] });
+  const body = [{ universe: universe.map((name) => ({ name: `xyz:${name}` })) }, universe.map(() => ({ markPx: '2' }))];
+  const found = parsePerpMarkets(body, 'xyz', 'XYZ', tokenNames, { annotations, coins: new Set(['U', 'BTC']) });
+  assert.deepEqual(
+    found.map((each) => [each.ticker, each.type, each.kind, each.unit ?? 'usd', each.note === HL_NEW_MARKET]),
+    [
+      ['NEWCO', 'stock', 'stock', 'usd', true],
+      ['NEWETF', 'etf', 'other', 'usd', true],
+      ['NEWIDX', 'index', 'other', 'points', true],
+      ['NEWFX', 'fx', 'other', 'currency', true],
+      ['NEWOIL', 'commodity', 'commodities', 'usd', true],
+      ['NEWIPO', 'preipo', 'preipo', 'usd', true],
+      ['NVDA', 'stock', 'stock', 'usd', false],
+      ['JPY', 'fx', 'other', 'yen', false],
+    ],
+    'NEWCOIN und GAS sind Coins, NOTHING kennt niemand, U ist ohne Beschreibung auch ein Coin',
+  );
+  assert.equal(found[0]!.name, 'New Co');
+  assert.ok(rankHlMarkets(found, { group: 'all', query: 'robots' }).length === 1, 'die Stichworte der Börse findet die Suche');
+  // the DEXes described nothing (the call failed): the tables still know the usual ones
+  assert.deepEqual(parsePerpMarkets(body, 'xyz', 'XYZ', tokenNames).map((each) => each.ticker), ['GAS', 'NVDA', 'U', 'JPY']);
+  assert.throws(() => parseAnnotations({ error: 'x' }), /unerwartete Antwort/);
+  assert.deepEqual([...perpCoins({})], []);
+  assert.ok(context.coins.has('SPX'));
+});
+
 test('spot tokens on HyperCore: by token id, the pair with the most volume, with the doubt about the issuer', () => {
-  assert.deepEqual(spotFunds.map((market) => market.ticker).sort(), ['GLD', 'QQQ', 'SPY', 'SPYX', 'THBILL', 'XAUT0'], 'ohne NVDAX, PURR');
+  assert.deepEqual(spotFunds.map((market) => market.ticker).sort(), ['GLD', 'NVDAX', 'QQQ', 'SPY', 'SPYX', 'THBILL', 'XAUT0'], 'ohne PURR');
+  const nvda = spotFunds.find((market) => market.ticker === 'NVDAX')!;
+  assert.equal(nvda.kind, 'stock');
+  assert.equal(nvda.type, 'stock');
+  assert.equal(nvda.asset, 'NVDA', 'für das Logo');
+  assert.equal(nvda.warning, undefined);
+  for (const [id, fund] of Object.entries(HL_SPOT_FUNDS)) {
+    assert.match(id, /^0x[0-9a-f]{32}$/);
+    assert.ok(RWA_KIND_NAMES[fund.kind], id);
+    if (fund.kind === 'stock') assert.ok(assetLogoUrl(fund.asset), `${fund.name}: Logo`);
+  }
   const xaut = spotFunds.find((market) => market.ticker === 'XAUT0')!;
   assert.equal(xaut.id, '@182', 'USDC-Paar mit Volumen statt USDT0');
   assert.equal(xaut.quote, 'USDC');
@@ -125,6 +226,12 @@ test('order and choice of the tab: group and search of the ETF tab, delisted mar
   assert.ok(metals.some((market) => market.id === 'PAXG') && metals.some((market) => market.venue === 'spot'));
   assert.deepEqual(rankHlMarkets(all, { group: 'commodities' }).map((market) => market.ticker).sort(), ['CL', 'GDX'], 'H100 ist eingestellt');
   assert.deepEqual(rankHlMarkets(all, { group: 'bonds' }).map((market) => market.ticker).sort(), ['10Y', 'THBILL', 'TLT']);
+  // "Aktien": the stocks and the companies before their listing, as perps and as tokens
+  assert.deepEqual(
+    rankHlMarkets(all, { group: 'stocks' }).map((market) => market.id).sort(),
+    ['@702', 'io:AMD', 'io:ANTH', 'io:OAI', 'io:SKHX', 'io:TCNT', 'io:U', 'para:AVGO', 'xyz:TSLA'],
+    'ohne die eingestellten (OPENAI, SPACEX)',
+  );
   // the search: names, tickers, the DEX, German words
   const words = (query: string) => rankHlMarkets(all, { group: 'all', query }).map((market) => market.ticker);
   assert.ok(words('S&P 500').includes('SP500'));
@@ -132,7 +239,10 @@ test('order and choice of the tab: group and search of the ETF tab, delisted mar
   assert.ok(!words('S&P 500').includes('GOLD'));
   assert.deepEqual(words('öl'), ['CL']);
   assert.deepEqual(words('paragon zins'), ['10Y']);
-  assert.ok(words('korea').includes('EWY'));
+  assert.ok(words('korea').includes('EWY') && words('korea').includes('SKHX'));
+  assert.deepEqual(words('nvidia').sort(), ['NVDAX', 'NVDL']);
+  assert.deepEqual(words('währung'), ['EUR']);
+  assert.deepEqual(words('skhynix'), ['SKHX'], 'der Name auf der Seite von Hyperliquid');
   assert.ok(words('gehebelt').includes('TQQQ'));
   assert.deepEqual(words('nichts davon'), []);
 });
@@ -143,7 +253,7 @@ test('the catalog: Tether Gold, the S&P 500 and Nasdaq xStocks and THBILL on Hyp
   assert.equal(rwaTokenAt('999', '0xe7e553cd128f0011777323a0b44a7b96ea1cb540')?.id, 'sp500-xstock');
   assert.equal(rwaTokenAt('999', '0x4c1ae29c159838fc1b224636e28e086eb69101f7')?.id, 'nasdaq-xstock');
   const thbill = rwaTokenAt('999', '0xfdd22ce6d1f66bc0ec89b20bf16ccb6670f55a5a');
-  assert.equal(thbill?.symbol, 'THBILL');
+  assert.equal(thbill?.symbol, 'thBILL');
   assert.equal(thbill?.kind, 'bonds');
   // the chains stay sorted by liquidity, every address once
   const seen = new Set<string>();
@@ -179,10 +289,12 @@ test('the markets in the app: spot, the DEX list, each DEX one after the other; 
     let open = 0;
     let most = 0;
     let paraDown = false;
+    let nothingDescribed = false;
     let refused = false;
     const answer = (body: { type: string; dex?: string }): unknown => {
       if (body.type === 'spotMetaAndAssetCtxs') return spot;
       if (body.type === 'perpDexs') return [null, { name: 'xyz', fullName: 'XYZ' }, { name: 'para', fullName: 'Paragon' }];
+      if (body.type === 'perpConciseAnnotations') return nothingDescribed ? { error: 'x' } : fixture('hl-annotations.json');
       if (body.type === 'metaAndAssetCtxs' && body.dex === 'xyz') return fixture('hl-meta-xyz.json');
       if (body.type === 'metaAndAssetCtxs' && body.dex === 'para') return fixture('hl-meta-para.json');
       if (body.type === 'metaAndAssetCtxs' && body.dex === undefined) return fixture('hl-meta-main.json');
@@ -217,6 +329,7 @@ test('the markets in the app: spot, the DEX list, each DEX one after the other; 
         { type: 'spotMetaAndAssetCtxs' },
         { type: 'spotMetaAndAssetCtxs' },
         { type: 'perpDexs' },
+        { type: 'perpConciseAnnotations' },
         { type: 'metaAndAssetCtxs' },
         { type: 'metaAndAssetCtxs', dex: 'xyz' },
         { type: 'metaAndAssetCtxs', dex: 'para' },
@@ -224,13 +337,14 @@ test('the markets in the app: spot, the DEX list, each DEX one after the other; 
     );
     assert.equal(most, 1, 'nie zwei Aufrufe zugleich');
     assert.ok(waits.includes(5_000), 'nach „zu viele Anfragen“ länger warten');
-    assert.equal(waits.filter((ms) => ms === 300).length, 4, 'Pause zwischen den Aufrufen');
+    assert.equal(waits.filter((ms) => ms === 300).length, 5, 'Pause zwischen den Aufrufen');
     const state = funds.state();
     assert.equal(state.error, undefined);
     assert.equal(state.loading, false);
     assert.ok(state.markets.some((market) => market.id === 'xyz:SP500' && market.collateral === 'USDC'));
     assert.ok(state.markets.some((market) => market.id === 'para:10Y' && market.dexName === 'Paragon'));
     assert.ok(state.markets.some((market) => market.id === 'PAXG'));
+    assert.ok(state.markets.some((market) => market.id === 'xyz:EUR' && market.label === 'EURUSD'), 'mit dem Namen der Seite');
     assert.ok(state.markets.some((market) => market.venue === 'spot' && market.ticker === 'XAUT0'));
     assert.ok(changes >= 2 && funds.version >= 2);
     // younger than 15 minutes: not read again; a new start reads it from storage
@@ -245,11 +359,21 @@ test('the markets in the app: spot, the DEX list, each DEX one after the other; 
     assert.equal(again.state().error, undefined);
     assert.ok(again.state().markets.some((market) => market.id === 'para:10Y'));
     assert.equal(again.state().markets.length, state.markets.length);
+    // the descriptions do not come: no error, the tables know the markets
+    nothingDescribed = true;
+    await again.refresh(0);
+    assert.equal(again.state().error, undefined);
+    assert.ok(again.state().markets.some((market) => market.id === 'xyz:EUR' && market.type === 'fx' && market.label === undefined));
+    assert.ok(again.state().markets.some((market) => market.id === 'xyz:TSLA' && market.type === 'stock'));
+    // data an older app saved (another format) is not shown
+    const saved = JSON.parse(store.get('hlFunds')!) as { format: number };
+    const older = { get: () => JSON.stringify({ ...saved, format: saved.format - 1 }), set: () => undefined, remove: () => undefined };
+    assert.equal(new HlFunds({ ...platform, storage: older } as never, () => undefined, 300).state().markets.length, 0);
     // nothing answers: an error, the old data stays; asked again at once only with 0
     const broken = new HlFunds({ ...platform, request: async () => ({ status: 503, body: '' }) } as never, () => undefined, 300);
     await broken.refresh(0);
     assert.match(broken.state().error ?? '', /Märkte von Hyperliquid nicht geladen: HTTP 503/);
-    assert.equal(broken.state().markets.length, state.markets.length);
+    assert.equal(broken.state().markets.length, again.state().markets.length);
     let asked = 0;
     const empty = new HlFunds(
       { storage: { get: () => undefined, set: () => undefined, remove: () => undefined }, request: async () => (asked++, { status: 503, body: '' }) } as never,

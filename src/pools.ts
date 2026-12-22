@@ -3,6 +3,7 @@
 // filtered on the phone, together with the lists of more sources (KyberSwap, Merkl, GeckoTerminal; see
 // pool-sources.ts). The finder shows only pools the bot can deposit into.
 import { CHAINS } from './chains.ts';
+import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
 import { type DexId, dexContracts, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
@@ -584,7 +585,7 @@ export function classify(
   chainId?: string,
   addresses?: readonly string[],
   find: (address: string) => ReturnType<typeof rwaTokenAt> = (address) => rwaTokenAt(chainId, address),
-  isStock: (address: string) => boolean = (address) => listedToken(chainId, address)?.kind === 'stock',
+  isStock: (address: string) => boolean = (address) => isStockToken(chainId, address),
 ): { categories: PoolCategory[]; kind: string } | undefined {
   const tokens = tokensOf(symbol);
   if (tokens.length < 2) return undefined;
@@ -615,6 +616,12 @@ export function classify(
   };
   const labels = [...new Set(assets.map(label))].sort(kindOrder);
   return { categories, kind: labels.length === 1 ? `${labels[0]}/${labels[0]}` : labels.join('/') };
+}
+
+/** A tokenized stock on an EVM chain: one of the list, or a token of Coinbase the list does not have yet. */
+function isStockToken(chainId: string | undefined, address: string): boolean {
+  const listed = listedToken(chainId, address);
+  return listed ? listed.kind === 'stock' : chainId === COINBASE_CHAIN && coinbaseTokenNumber(address) !== undefined;
 }
 
 /** classify for a Solana pool: tokenized funds, metals and stocks by their mint. */

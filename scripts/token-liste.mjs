@@ -4,24 +4,34 @@
 // Anchored, Dinari, Reality …), each with its contract on the chain as CoinGecko names it (tokens with the same name
 // at other addresses are fakes and stay out). A token is kept where DexScreener finds liquidity for it on DEXes
 // (scripts/dexscreener.mjs), on X Layer, which DexScreener does not know, DefiLlama (scripts/wrapped-xstocks.mjs, also
-// the wrapped xStocks CoinGecko does not list); on chains without an aggregator of the app (Robinhood Chain, Ink, Arc) only the liquidity
-// in pools of DEXes the app swaps in directly counts (Uniswap V3 and V4, Aero).
+// the wrapped xStocks CoinGecko does not list); on chains without an aggregator of the app (Robinhood Chain, Ink, Arc)
+// only the liquidity in pools of DEXes the app swaps in directly counts (Uniswap V3 and V4, Aero). For a stock or fund
+// it is its best pool against a known token (src/screener.ts), as the app shows it: hundreds of meme coins are launched
+// against stocks, and some "pools" hold hardly any of the stock. CoinGecko lists new tokens late: those of Robinhood's
+// factory and of Coinbase's contract come from their chains too (scripts/robinhood-tokens.mjs,
+// scripts/coinbase-tokens.mjs).
 //
-//   NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs [cache-folder]
+//   NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs [--nur-neue] [cache-folder]
 //
-// Needs api.coingecko.com, api.dexscreener.com and the RPCs for the decimals. CoinGecko allows only a few requests a
-// minute: the script waits between them and keeps every answer in the cache folder (default: a temporary folder), so
-// a second run reads them from there (delete the folder for fresh data). It shares the folder with
-// scripts/rwa-katalog.mjs.
+// --nur-neue: only adds the tokens the two chains have and the list has not, and reads the liquidity of the listed
+// stocks and funds anew; all other rows stay as they are (quick, and needs no CoinGecko). Else it needs
+// api.coingecko.com, api.dexscreener.com and the RPCs for the decimals. CoinGecko allows only a few requests a minute:
+// the script waits between them and keeps every answer in the cache folder (default: a temporary folder), so a second
+// run reads them from there (delete the folder for fresh data). It shares the folder with scripts/rwa-katalog.mjs.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Interface } from 'ethers';
-import { appDex, dexscreenerTokens } from './dexscreener.mjs';
+import { stockTicker } from '../src/stock-tokens.ts';
+import { coinbaseTokens } from './coinbase-tokens.mjs';
+import { DEXSCREENER_CHAINS, appDex, dexscreenerTokens } from './dexscreener.mjs';
+import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { FUND, isCompany, leverageOf } from './rwa-namen.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
-const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
+/** Only the tokens of Robinhood's and Coinbase's own chains the list does not have yet. */
+const ONLY_NEW = process.argv.includes('--nur-neue');
+const CACHE = process.argv.slice(2).find((argument) => !argument.startsWith('--')) ?? join(tmpdir(), 'rwa-katalog');
 mkdirSync(CACHE, { recursive: true });
 const OUT = new URL('../src/token-list-data.ts', import.meta.url);
 
@@ -99,12 +109,13 @@ async function cached(name, url, waitMs) {
   throw new Error(`keine Antwort: ${url}`);
 }
 
-const coinList = await cached('cg-coins-list.json', 'https://api.coingecko.com/api/v3/coins/list?include_platform=true', 0);
+const coinList = ONLY_NEW ? [] : await cached('cg-coins-list.json', 'https://api.coingecko.com/api/v3/coins/list?include_platform=true', 0);
 const platforms = new Map(coinList.map((coin) => [coin.id, coin.platforms ?? {}]));
 
 /** All coins of a category (250 a page), as scripts/rwa-katalog.mjs reads them. */
 async function category(id) {
   const coins = [];
+  if (ONLY_NEW) return coins;
   for (let page = 1; page < 12; page++) {
     const list = await cached(`cg-${id}-${page}.json`, `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=${id}&per_page=250&page=${page}`, 25_000);
     if (!Array.isArray(list)) throw new Error(`${id}: ${JSON.stringify(list).slice(0, 200)}`);
@@ -127,7 +138,7 @@ for (const [id, kind] of Object.entries(METAL_CATEGORIES)) for (const coin of aw
 for (const id of FUND_CATEGORIES) for (const coin of await category(id)) found(coin, 'fund');
 for (const id of STOCK_CATEGORIES) for (const coin of await category(id)) found(coin, isFund(coin.name) ? 'fund' : 'stock');
 for (const id of WRAPPED_CATEGORIES) for (const coin of await category(id)) found(coin, 'crypto');
-for (let page = 1; page <= MARKET_PAGES; page++) {
+for (let page = 1; page <= (ONLY_NEW ? 0 : MARKET_PAGES); page++) {
   const list = await cached(
     `cg-markets-${page}.json`,
     `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=${page}`,
@@ -187,13 +198,34 @@ for (const coin of coins.values()) {
 }
 // the wrapped xStocks: what the pools on X Layer, Mantle and HyperEVM hold instead of the xStocks
 const chainOf = (chainId) => Object.values(CHAINS).find((entry) => entry.chainId === chainId);
-for (const wrapped of await wrappedXstocks(cached, coinList)) {
+for (const wrapped of ONLY_NEW ? [] : await wrappedXstocks(cached, coinList)) {
   const chain = chainOf(wrapped.chainId);
   const key = `${chain?.network}:${wrapped.address}`;
   if (!chain || !wrapped.symbol) continue;
   const coin = coins.get(wrapped.coin) ?? coinList.find((entry) => entry.id === wrapped.coin);
   const kind = coins.has(coin.id) ? kindOf(coin.id) : isFund(coin.name) ? 'fund' : 'stock';
   candidates.set(key, { coin, kind, chain, address: wrapped.address, symbol: wrapped.symbol });
+}
+// what the two issuers' own chains have and CoinGecko does not list (yet)
+const last = lastList();
+for (const [chainId, issuer, tokens] of [
+  ['4663', 'robinhood', await cached('robinhood-factory.json', robinhoodTokens)],
+  // made, but none issued yet: nobody can hold one
+  ['8453', 'coinbase', (await cached('coinbase-tokens.json', coinbaseTokens)).filter((token) => token.supply > 0)],
+]) {
+  const chain = chainOf(chainId);
+  const known = new Set(ONLY_NEW ? (last[chainId] ?? []).map((row) => row[0]) : []);
+  for (const { address, symbol, name } of tokens) {
+    const key = `${chain.network}:${address}`;
+    if (candidates.has(key) || known.has(address)) continue;
+    candidates.set(key, { coin: { symbol, name }, kind: isFund(name.replace(/\s*•.*$/, '')) ? 'fund' : 'stock', chain, address, symbol, issuer });
+  }
+}
+// the listed stocks and funds keep their rows and get the liquidity of today
+const isAsset = (kind) => kind === 'stock' || kind === 'fund';
+for (const [chainId, rows] of Object.entries(ONLY_NEW ? last : {})) {
+  const chain = chainOf(chainId);
+  for (const row of rows) if (isAsset(row[4])) candidates.set(`${chain.network}:${row[0]}`, { row, kind: row[4], chain, address: row[0] });
 }
 console.log(`${coins.size} Coins, ${candidates.size} Verträge auf den Chains der App`);
 
@@ -243,7 +275,7 @@ async function decimalsOn(chainId, addresses) {
 }
 
 // tokens of the last list that CoinGecko's ranking dropped meanwhile: they stay while their pools are deep enough
-for (const [chainId, rows] of Object.entries(lastList())) {
+for (const [chainId, rows] of Object.entries(ONLY_NEW ? {} : last)) {
   const chain = chainOf(chainId);
   for (const row of rows) {
     const key = `${chain?.network}:${row[0]}`;
@@ -267,7 +299,7 @@ function lastList() {
 const byChain = new Map();
 for (const entry of candidates.values()) byChain.set(entry.chain.chainId, [...(byChain.get(entry.chain.chainId) ?? []), entry.address]);
 const market = new Map();
-for (const [address, liquidity] of await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { liquidity });
+for (const [address, liquidity] of ONLY_NEW ? [] : await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { liquidity });
 for (const [chainId, addresses] of byChain) {
   const directOnly = DIRECT_ONLY_CHAINS.has(chainId);
   const tokens = await dexscreenerTokens(
@@ -279,7 +311,7 @@ for (const [chainId, addresses] of byChain) {
     Math.max(...Object.values(MIN_LIQUIDITY)),
   );
   for (const [address, token] of tokens) {
-    market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: directOnly ? token.directLiquidity : token.liquidity });
+    market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: directOnly ? token.directLiquidity : token.liquidity, counted: token.counted });
   }
   process.stdout.write(`${chainId} `);
 }
@@ -287,18 +319,28 @@ console.log('');
 
 // ------------------------------------------------------------------ write
 
-const rowsByChain = {};
-const listed = [...candidates.values()].filter(({ chain, address, kind }) => (market.get(`${chain.chainId}:${address}`)?.liquidity ?? 0) >= MIN_LIQUIDITY[kind]);
+const rowsByChain = ONLY_NEW ? last : {};
+/** What counts of a token's liquidity; undefined where nobody knows it (X Layer: DefiLlama tells only the sum). */
+const liquidityOf = ({ chain, address, kind }) => {
+  const live = market.get(`${chain.chainId}:${address}`);
+  return live && isAsset(kind) ? (live.counted ?? live.liquidity) : live?.liquidity;
+};
+for (const entry of candidates.values()) {
+  // DexScreener names no pool of it (it knows all of these chains): none is left
+  if (entry.row && DEXSCREENER_CHAINS[entry.chain.chainId]) entry.row[7] = Math.round(liquidityOf(entry) ?? 0);
+}
+const listed = [...candidates.values()].filter((entry) => !entry.row && (liquidityOf(entry) ?? 0) >= MIN_LIQUIDITY[entry.kind]);
 const decimalsByChain = {};
 for (const chainId of new Set(listed.map(({ chain }) => chain.chainId))) {
   decimalsByChain[chainId] = await decimalsOn(chainId, listed.filter(({ chain }) => chain.chainId === chainId).map(({ address }) => address));
 }
-for (const { coin, kind, chain, address, last, symbol: written } of listed) {
-  const live = market.get(`${chain.chainId}:${address}`);
+for (const entry of listed) {
+  const { coin, kind, chain, address, last: before, symbol: written, issuer } = entry;
+  const live = { symbol: market.get(`${chain.chainId}:${address}`).symbol, liquidity: liquidityOf(entry) };
   // -1: the app reads the decimals from the contract
   const decimals = decimalsByChain[chain.chainId].get(address) ?? -1;
-  if (last) {
-    (rowsByChain[chain.chainId] ??= []).push([...last.slice(0, 3), decimals, ...last.slice(4, 7), Math.round(live.liquidity)]);
+  if (before) {
+    (rowsByChain[chain.chainId] ??= []).push([...before.slice(0, 3), decimals, ...before.slice(4, 7), Math.round(live.liquidity)]);
     continue;
   }
   // the symbol as the contract writes it ("NVDAon"); CoinGecko has small letters
@@ -310,12 +352,18 @@ for (const { coin, kind, chain, address, last, symbol: written } of listed) {
     (kind === 'stock' ? shortName(coin.name).replace(/^wrapped\s+/i, '') : shortName(coin.name)) || symbol,
     decimals,
     kind,
-    issuerOf(coin, kind),
+    issuer ?? issuerOf(coin, kind),
     image ? `${image[1]}small/${image[2]}` : '',
     Math.round(live.liquidity),
   ];
   (rowsByChain[chain.chainId] ??= []).push(row);
+  if (ONLY_NEW) console.log(`neu auf ${chain.chainId}: ${row[1]} ${row[2]} (${kind}, ${row[7]} $)`);
 }
+// a stock or fund without a logo of its own gets that of another issuer's token on the same share
+const logos = new Map();
+const assetRows = Object.values(rowsByChain).flat().filter((row) => row[5] && (row[4] === 'stock' || row[4] === 'fund'));
+for (const row of [...assetRows].sort((a, b) => b[7] - a[7])) if (row[6] && !logos.has(stockTicker(row[1], row[5]))) logos.set(stockTicker(row[1], row[5]), row[6]);
+for (const row of assetRows) row[6] ||= logos.get(stockTicker(row[1], row[5])) ?? '';
 for (const rows of Object.values(rowsByChain)) rows.sort((a, b) => b[7] - a[7] || a[1].localeCompare(b[1]));
 
 const today = new Date().toISOString().slice(0, 10);

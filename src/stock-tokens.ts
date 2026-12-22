@@ -2,7 +2,8 @@
 // finder: on the EVM chains from the list of known tokens (src/token-list-data.ts), on Solana from Jupiter's verified
 // tokens (src/solana-list-data.ts). The stocks of one issuer count as one entry with all of its chains, like the funds
 // of the catalog (src/rwa.ts). Matched by address only: anyone can make a token with a company's name.
-import { type RwaIssuer, type RwaToken, RWA_ISSUERS, rwaTokenAt } from './rwa.ts';
+import { COINBASE_CHAIN } from './coinbase-tokens.ts';
+import { type RwaIssuer, type RwaToken, RWA_ISSUERS, RWA_TOKENS, rwaKey, rwaLogoUrl, rwaTokenAt } from './rwa.ts';
 import { SOLANA_STOCKS } from './solana-list-data.ts';
 import { TOKEN_LIST } from './token-list-data.ts';
 
@@ -108,4 +109,57 @@ export function stockName(ticker: string): string | undefined {
     }
   }
   return names.get(ticker.toUpperCase());
+}
+
+let byAddress: Map<string, RwaToken> | undefined;
+
+/** A tokenized stock of the lists at an address on an EVM chain. */
+export function stockTokenAt(chainId: string | undefined, address: string | undefined): RwaToken | undefined {
+  if (!chainId || !address) return undefined;
+  if (!byAddress) {
+    byAddress = new Map();
+    for (const token of stockTokens()) for (const chain of token.chains) byAddress.set(rwaKey(chain.chainId, chain.address), token);
+  }
+  return byAddress.get(rwaKey(chainId, address));
+}
+
+let logos: Map<string, string> | undefined;
+
+/**
+ * A logo for the share, fund or company with this ticker, from any issuer's token on it: for a token without a logo of
+ * its own and for Hyperliquid's markets.
+ */
+export function assetLogoUrl(ticker: string | undefined): string | undefined {
+  if (!ticker) return undefined;
+  if (!logos) {
+    logos = new Map();
+    for (const token of [...stockTokens(), ...RWA_TOKENS]) {
+      const key = token.ticker ?? (token.kind === 'preipo' ? stockTicker(token.symbol, token.issuer) : undefined);
+      const url = key ? rwaLogoUrl(token) : undefined;
+      if (url && !logos.has(key!)) logos.set(key!, url);
+    }
+  }
+  return logos.get(ticker.toUpperCase());
+}
+
+/**
+ * A token of Coinbase the lists do not have, found on Base by its number (src/app/stock-market.ts). What it follows
+ * says another issuer's token with the same ticker (TLTc: the fund of TLTon), else its name.
+ */
+export function foundCoinbaseToken(address: string, symbol: string, name: string, liquidityUsd: number): RwaToken {
+  const ticker = stockTicker(symbol, 'coinbase');
+  const fund = RWA_TOKENS.find((token) => token.ticker === ticker);
+  const provider = fund?.provider ?? (/^ishares\b/i.test(name) ? 'iShares' : undefined);
+  return {
+    id: `aktie-coinbase-${ticker.toLowerCase()}`,
+    symbol,
+    name,
+    issuer: 'coinbase',
+    kind: fund?.kind ?? (/\b(etf|fund)\b|^ishares\b/i.test(name) ? 'other' : 'stock'),
+    ticker,
+    ...(provider ? { provider } : {}),
+    ...(fund?.leverage !== undefined ? { leverage: fund.leverage } : {}),
+    fromChain: true,
+    chains: [{ chainId: COINBASE_CHAIN, address: address.toLowerCase(), liquidityUsd }],
+  };
 }

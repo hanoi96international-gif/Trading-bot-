@@ -1,11 +1,12 @@
-// The ETF finder in the tab "Pools" (switch "ETF & Aktien"): tokenized ETFs, index tokens (baskets of coins or
+// The ETF finder in the tab "Pools" (switch "ETFs & Aktien"): tokenized ETFs, index tokens (baskets of coins or
 // stocks), precious metals and commodities on the chains of the app, from the catalog (src/rwa-data.ts: CoinGecko's
 // lists, the tokens of the issuers and the baskets read from the index tokens' contracts) with the live price and
 // liquidity of GeckoTerminal, and the tokenized stocks (src/stock-tokens.ts; live from DexScreener, on Solana from
-// Jupiter). Each token shows its pools that earn (the pool finder's APR) with "Im Bot anlegen"; "Kaufen" opens
-// the swap with the token as the target, "Pools" the pool finder with the token's address. Below, the card "Auf
-// Hyperliquid": the stock, index, ETF, commodity and interest-rate markets of Hyperliquid (perps of the HIP-3 DEXes, fund
-// and gold tokens on HyperCore), only shown, with the same group and search.
+// Jupiter), with those of Coinbase the app finds itself. Each token shows its pools that earn (the pool finder's APR)
+// with "Im Bot anlegen"; "Kaufen" opens the swap with the token as the target, "Pools" the pool finder with the token's
+// address. Below, the card "Auf Hyperliquid": the stock, index, ETF, commodity, currency and interest-rate markets of
+// Hyperliquid (perps of the HIP-3 DEXes, stock, fund and gold tokens on HyperCore), only shown, with the same group and
+// search.
 import { chainInfo, chainLabel } from '../chains.ts';
 import {
   RWA_FUND_NOTE,
@@ -35,7 +36,7 @@ import {
   rwaTokenAt,
 } from '../rwa.ts';
 import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
-import { HL_FUND_TYPE_NAMES, type HlMarket, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
+import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
 import { ETF_POOL_MIN_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, shownWindow, tokensOf } from '../pools.ts';
 import { h, num, percent, scrollPage } from './dom.ts';
 import { FilterPanel, finderField, finderPick, sortBar, tagChip } from './finder-controls.ts';
@@ -43,7 +44,7 @@ import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { HlFundsState } from './hl-funds.ts';
 import type { RwaMarketState } from './rwa-market.ts';
-import { stockTokens } from '../stock-tokens.ts';
+import { assetLogoUrl, stockTokenAt, stockTokens } from '../stock-tokens.ts';
 import { TOKEN_LIST_DATE } from '../token-list.ts';
 import { SOLSCAN } from './solana-ui.ts';
 import type { StockMarketState } from './stock-market.ts';
@@ -74,7 +75,7 @@ export interface EtfViewHooks {
   poolsLoading(): boolean;
   /** Reads the pool finder's lists if they are old: the APR of the tokens' pools comes from there. */
   loadPools(): void;
-  /** Hyperliquid's stock, index, ETF, commodity and interest-rate markets. */
+  /** Hyperliquid's stock, index, ETF, commodity, currency and interest-rate markets. */
   hl(): HlFundsState;
   /** Reads Hyperliquid's markets if they are older than 15 minutes. */
   loadHl(): void;
@@ -88,13 +89,14 @@ export interface EtfViewHooks {
 const SHOWN_STEP = 25;
 /** Below this a token has a pool in name only: no buying, and the card says so. */
 const MIN_POOL_USD = 1_000;
-/** Everything the tab lists: the catalog's funds, metals and commodities, then the stocks. */
-const allTokens = (): readonly RwaToken[] => (listedTokens ??= [...RWA_TOKENS, ...stockTokens()]);
-let listedTokens: readonly RwaToken[] | undefined;
 /** "Solana" too, which is no chain of the EVM kind. */
 const placeLabel = (chainId: string): string => (chainId === RWA_SOLANA ? 'Solana' : chainLabel(chainId));
-/** Markets of Hyperliquid shown at first, and more with each tap. */
-const HL_STEP = 10;
+/** Markets of Hyperliquid shown at first … */
+const HL_FIRST = 10;
+/** … and more with each tap (there are over 200). */
+const HL_MORE = 25;
+/** Below this volume of a day the last price of a token on HyperCore can be days old (a perp follows its oracle). */
+const HL_QUIET_USD = 1_000;
 
 export class EtfView {
   /** Changes when the list should be drawn again (part of the tab's signature). */
@@ -104,7 +106,7 @@ export class EtfView {
   private readonly filter: RwaFilter = { group: 'all', tradableOnly: false, sort: 'liquidity' };
   private shown = SHOWN_STEP;
   private readonly panel = new FilterPanel();
-  private hlShown = HL_STEP;
+  private hlShown = HL_FIRST;
 
   constructor(private readonly hooks: EtfViewHooks) {}
 
@@ -120,6 +122,15 @@ export class EtfView {
     return this.merged.live;
   }
 
+  private listed?: { found: readonly RwaToken[]; tokens: readonly RwaToken[] };
+
+  /** Everything the tab lists: the catalog's funds, metals and commodities, the stocks, and what the app found itself. */
+  private tokens(): readonly RwaToken[] {
+    const { found } = this.hooks.stocks();
+    if (this.listed?.found !== found) this.listed = { found, tokens: [...RWA_TOKENS, ...stockTokens(), ...found] };
+    return this.listed.tokens;
+  }
+
   /** APR of a token's best pool (for the choice "Mit Ertrag" and the order by APR). */
   private readonly aprOf = (token: RwaToken): number | undefined => earningPools(this.hooks.pools(token))[0]?.apr;
 
@@ -128,7 +139,7 @@ export class EtfView {
     this.filter.query = query;
     this.filter.group = group;
     this.shown = SHOWN_STEP;
-    this.hlShown = HL_STEP;
+    this.hlShown = HL_FIRST;
     this.version++;
   }
 
@@ -142,7 +153,7 @@ export class EtfView {
     const set = (patch: Partial<RwaFilter>) => {
       Object.assign(filter, patch);
       this.shown = SHOWN_STEP;
-      this.hlShown = HL_STEP;
+      this.hlShown = HL_FIRST;
       this.version++;
       this.hooks.changed();
     };
@@ -174,7 +185,7 @@ export class EtfView {
       typing = setTimeout(() => {
         filter.query = search.value;
         this.shown = SHOWN_STEP;
-        this.hlShown = HL_STEP;
+        this.hlShown = HL_FIRST;
         this.refreshResults();
       }, 250);
     });
@@ -205,10 +216,11 @@ export class EtfView {
         set({ query: on ? '' : 'S&P 500', group: on ? filter.group : 'all' });
       }),
     );
-    const chains = [RWA_SOLANA, ...new Set(allTokens().flatMap((token) => token.chains.map((chain) => chain.chainId)))].sort((a, b) =>
+    const tokens = this.tokens();
+    const chains = [RWA_SOLANA, ...new Set(tokens.flatMap((token) => token.chains.map((chain) => chain.chainId)))].sort((a, b) =>
       placeLabel(a).localeCompare(placeLabel(b)),
     );
-    const issuers = [...new Set(allTokens().map((token) => token.issuer))].sort((a, b) => RWA_ISSUERS[a].name.localeCompare(RWA_ISSUERS[b].name));
+    const issuers = [...new Set(tokens.map((token) => token.issuer))].sort((a, b) => RWA_ISSUERS[a].name.localeCompare(RWA_ISSUERS[b].name));
     const providers = rwaProviders();
     const sortNames: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen 24 h', marketcap: 'Marktwert', name: 'Name' };
     const sortLabels: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen', marketcap: 'Marktwert', name: 'Name' };
@@ -228,7 +240,7 @@ export class EtfView {
     );
     const live = state.live.size > 0;
     const stocks = this.hooks.stocks();
-    const listedStocks = stockTokens();
+    const stockCount = stockTokens().length + stocks.found.length;
     return h(
       'section',
       { class: 'card pool-finder etf-finder' },
@@ -275,8 +287,9 @@ export class EtfView {
             ? `Kurse und Liquidität von GeckoTerminal, Stand ${new Date(state.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`
             : `Liquidität vom ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')} (Kurse noch nicht geladen)`,
         stocks.loading ? ' · Aktien und Solana werden geladen …' : stocks.updatedAt ? ' · Aktien von DexScreener, Solana von Jupiter' : '',
-        ` · ${num(RWA_TOKENS.length, 0)} Fonds, Metalle und Körbe und ${num(listedStocks.length, 0)} Aktien aus den Listen von CoinGecko, Jupiter und der Emittenten` +
-          ` (${TOKEN_LIST_DATE.split('-').reverse().join('.')})`,
+        ` · ${num(RWA_TOKENS.length, 0)} Fonds, Metalle und Körbe und ${num(stockCount, 0)} Aktien aus den Listen von CoinGecko, Jupiter und der Emittenten` +
+          ` (${TOKEN_LIST_DATE.split('-').reverse().join('.')})` +
+          (stocks.found.length ? `, davon ${num(stocks.found.length, 0)} neu auf Base gefunden` : ''),
       ),
       h(
         'details',
@@ -288,9 +301,10 @@ export class EtfView {
           'p',
           { class: 'small muted' },
           'Aktien stehen hier ab 5.000 $ Liquidität auf den EVM-Chains und ab 1.000 $ auf Solana. Die Emittenten bieten ' +
-            'Tausende weitere an, die an keinem DEX gehandelt werden. Neue kommen fast täglich dazu und stehen nach dem ' +
-            'nächsten Update hier; bis dahin findet der Swap sie über die Adresse. Fonds nur für zugelassene Anleger ' +
-            '(etwa BUIDL von BlackRock) fehlen mit Absicht: Du könntest sie nicht kaufen.',
+            'Tausende weitere an, die an keinem DEX gehandelt werden. Neue Token von Coinbase sucht die App einmal am Tag ' +
+            'selbst auf Base (ab 1.000 $ Liquidität); die der anderen Emittenten kommen mit dem nächsten Update, bis dahin ' +
+            'findet der Swap sie über die Adresse. Fonds nur für zugelassene Anleger (etwa BUIDL von BlackRock) fehlen mit ' +
+            'Absicht: Du könntest sie nicht kaufen.',
         ),
         h(
           'p',
@@ -334,9 +348,9 @@ export class EtfView {
 
   private results(): HTMLElement {
     const live = this.live();
-    const listed = rankRwa(this.filter, live, placeLabel, allTokens(), this.aprOf);
+    const listed = rankRwa(this.filter, live, placeLabel, this.tokens(), this.aprOf);
     const box = h('div', { class: 'etf-results' });
-    const hidden = hiddenIlliquid(this.filter, live, placeLabel, this.aprOf, allTokens());
+    const hidden = hiddenIlliquid(this.filter, live, placeLabel, this.aprOf, this.tokens());
     if (this.filter.withYield && this.hooks.poolsLoading() && !listed.length) {
       box.appendChild(h('p', { class: 'muted empty-list' }, 'Die Pool-Listen werden geladen …'));
       return box;
@@ -435,7 +449,7 @@ export class EtfView {
               type: 'button',
               class: 'secondary hl-more',
               onclick: () => {
-                this.hlShown += HL_STEP;
+                this.hlShown += HL_MORE;
                 this.version++;
                 this.hooks.changed();
               },
@@ -476,6 +490,14 @@ export class EtfView {
         h(
           'p',
           { class: 'small muted' },
+          'Auch der Perp auf eine Aktie ist keine Aktie: kein Stimmrecht, keine Einlösung, Dividenden höchstens nach den Regeln ' +
+            'des Betreibers. Aktien aus Japan, Korea, China und Indien rechnen die Betreiber in Dollar um: Der Kurs folgt also ' +
+            'auch der Währung. „Vorbörslich“ sind Firmen, die noch an keiner Börse notiert sind: Dort bildet vor allem der ' +
+            'Handel auf Hyperliquid selbst den Kurs.',
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
           'Die Token auf HyperCore sind echte Token, die man halten und auf HyperEVM bringen kann. Bei manchen ist unklar, wer ' +
             'sie ausgibt; die Zeile sagt es. Die App handelt auf Hyperliquid nicht: Der Knopf „Hyperliquid“ zeigt den Markt ' +
             'im Browser des Handys.',
@@ -489,7 +511,15 @@ export class EtfView {
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
     const change = hlChange(market);
     const funding = hlFundingYearly(market);
-    const catalog = market.evmAddress ? rwaTokenAt('999', market.evmAddress) : undefined;
+    const title = market.label ?? market.ticker;
+    // PAXG and XAUt are coins with a bundled logo; the others go by the ticker of a share or fund
+    const share = market.type !== 'commodity';
+    const catalog = market.evmAddress ? (rwaTokenAt('999', market.evmAddress) ?? stockTokenAt('999', market.evmAddress)) : undefined;
+    const notes = [
+      market.note,
+      market.type === 'preipo' ? 'Noch an keiner Börse: Es gibt keinen amtlichen Kurs, ihn bildet vor allem der Handel auf Hyperliquid selbst.' : undefined,
+      market.venue === 'spot' && market.volumeUsd < HL_QUIET_USD ? 'Zuletzt kaum gehandelt: Der Kurs kann alt sein.' : undefined,
+    ].filter(Boolean);
     const explorer = chainInfo('999')?.explorer;
     const stats =
       market.venue === 'perp'
@@ -514,15 +544,15 @@ export class EtfView {
       h(
         'div',
         { class: 'pool-head' },
-        h('span', { class: 'pool-logos' }, tokenAvatar(market.ticker, '999', market.evmAddress)),
+        h('span', { class: 'pool-logos' }, tokenAvatar(title, '999', market.evmAddress, share ? hlLogoUrl(market) : undefined, true, share)),
         h(
           'div',
           { class: 'pool-name' },
           h(
             'div',
             { class: 'pool-pair' },
-            h('strong', {}, market.ticker),
-            h('span', { class: 'fee-pill' }, RWA_KIND_NAMES[market.kind]),
+            h('strong', {}, title),
+            h('span', { class: 'fee-pill' }, market.kind === 'other' || market.type === 'cryptoIndex' ? HL_FUND_TYPE_NAMES[market.type] : RWA_KIND_NAMES[market.kind]),
             h('span', { class: `hl-venue ${market.venue}` }, market.venue === 'perp' ? 'Perp' : 'Spot'),
           ),
           h('div', { class: 'pool-venue small muted' }, h('span', { class: 'pool-venue-text' }, `${market.name} · ${market.dexName}`)),
@@ -530,7 +560,7 @@ export class EtfView {
         h(
           'div',
           { class: 'pool-apr' },
-          h('strong', {}, market.priceUsd !== undefined ? usd(market.priceUsd) : '–'),
+          h('strong', {}, market.priceUsd !== undefined ? hlPrice(market.priceUsd, market.unit) : '–'),
           h(
             'span',
             { class: `small ${change === undefined ? 'muted' : change >= 0 ? 'good' : 'bad'}` },
@@ -540,7 +570,7 @@ export class EtfView {
       ),
       h('div', { class: 'pool-stats' }, ...stats),
       lever ? h('p', { class: 'small hl-lever' }, icon('info'), lever) : null,
-      market.note ? h('p', { class: 'small muted hl-note' }, market.note) : null,
+      notes.length ? h('p', { class: 'small muted hl-note' }, notes.join(' ')) : null,
       market.warning ? h('p', { class: 'small hl-warning' }, icon('shield'), market.warning) : null,
       h(
         'div',
@@ -578,7 +608,7 @@ export class EtfView {
               {
                 type: 'button',
                 class: 'secondary small-button icon-only hl-explorer',
-                'aria-label': `${market.ticker} auf HyperEVM im Explorer`,
+                'aria-label': `${title} auf HyperEVM im Explorer`,
                 title: 'Vertrag auf HyperEVM im Explorer',
                 onclick: () => this.hooks.openUrl(`${explorer}/token/${market.evmAddress}`),
               },
@@ -750,7 +780,7 @@ export class EtfView {
       h(
         'div',
         { class: 'pool-head' },
-        h('span', { class: 'pool-logos' }, tokenAvatar(token.symbol, best?.chainId ?? RWA_SOLANA, best?.address, rwaLogoUrl(token))),
+        h('span', { class: 'pool-logos' }, tokenAvatar(token.symbol, best?.chainId ?? RWA_SOLANA, best?.address, rwaLogoUrl(token) ?? assetLogoUrl(token.ticker), true, isShare(token))),
         h(
           'div',
           { class: 'pool-name' },
@@ -848,9 +878,35 @@ function share(value: number): string {
   return `${num(value * 100, value < 0.1 ? 1 : 0)} %`;
 }
 
+/** The token goes by the ticker of a share or fund (not a metal, commodity or index token with a symbol of its own). */
+const isShare = (token: RwaToken): boolean => token.ticker !== undefined || token.kind === 'stock' || token.kind === 'preipo';
+
+/** The logo of the share or fund a market follows, from a tokenized one. */
+const hlLogoUrl = (market: HlMarket): string | undefined => assetLogoUrl(market.asset) ?? assetLogoUrl(market.ticker) ?? assetLogoUrl(market.label);
+
 /** A price: cents for small, no cents for big values. */
 function usd(value: number): string {
   return value >= 10_000 ? `${num(value, 0)} $` : value >= 1 ? `${num(value, 2)} $` : `${num(value, 4)} $`;
+}
+
+/** The price of a market of Hyperliquid in what it counts: dollars, index points, percent, a company's value … */
+function hlPrice(value: number, unit: HlUnit | undefined): string {
+  switch (unit) {
+    case 'points':
+      return `${num(value, value >= 1_000 ? 0 : 2)} Pkt.`;
+    case 'percent':
+      return `${num(value, 2)} %`;
+    case 'billions':
+      return `${num(value, value >= 1_000 ? 0 : 1)} Mrd. $`;
+    case 'currency':
+      return `${num(value, 4)} $`;
+    case 'yen':
+      return `${num(value, 2)} ¥`;
+    case 'won':
+      return `${num(value, 0)} ₩`;
+    default:
+      return usd(value);
+  }
 }
 
 /** 1.234.567 -> "1,2 Mio. $". */

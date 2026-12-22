@@ -1,11 +1,18 @@
 // Live price, liquidity and volume for what the tab "ETF" shows besides the catalog's EVM tokens (rwa-market.ts):
-// the tokenized stocks on the EVM chains from DexScreener (30 tokens a call, the pool with the most liquidity of each;
-// X Layer, which it does not know, from GeckoTerminal) and everything on Solana, stocks, funds and metals, from Jupiter (100 tokens a call). Read when the tab is shown and
-// kept for an hour, also between starts of the app; what did not answer keeps its numbers of the last reading.
-import { type RwaLive, RWA_SOLANA, RWA_TOKENS, parseRwaLive, rwaKey, rwaLiveUrls } from '../rwa.ts';
-import { stockTokens } from '../stock-tokens.ts';
+// the tokenized stocks on the EVM chains from DexScreener (30 tokens a call, one pool of each; a token whose pool is
+// against a token nobody knows is asked for alone, with all of its pools: src/screener.ts; X Layer, which DexScreener
+// does not know, from GeckoTerminal) and everything on Solana, stocks, funds and metals, from Jupiter (100 tokens a
+// call). Read when the tab is shown and kept for an hour, also between starts of the app; what did not answer keeps its
+// numbers of the last reading.
+// Once a day it also looks for new tokens of Coinbase: they come every few days, faster than the lists of the app, and
+// their addresses follow from a running number (src/coinbase-tokens.ts). Those a DEX trades join the tab.
+import { COINBASE_CHAIN, COINBASE_LAST_NUMBER, coinbaseTokenAddress } from '../coinbase-tokens.ts';
+import { type RwaLive, type RwaToken, RWA_SOLANA, RWA_TOKENS, parseRwaLive, rwaKey, rwaLiveUrls, rwaTokenAt } from '../rwa.ts';
+import { type PoolSide, bestPools } from '../screener.ts';
+import { foundCoinbaseToken, stockTokenAt, stockTokens } from '../stock-tokens.ts';
 import { sleep } from '../timers.ts';
-import type { AppPlatform } from './device.ts';
+import type { AppPlatform, ApiRequest } from './device.ts';
+import type { HttpResponse } from './platform.ts';
 
 const STORAGE_KEY = 'stockMarket';
 export const STOCKS_MAX_AGE_MS = 60 * 60_000;
@@ -16,6 +23,12 @@ const TIMEOUT_MS = 30_000;
 const PAUSE_MS = 400;
 const PER_SCREENER_CALL = 30;
 const PER_JUPITER_CALL = 100;
+/** Tokens asked for alone in one reading at most (18 of 244 on 22.12.2026). */
+const MOST_ALONE = 30;
+/** Coinbase's new tokens are looked for this often … */
+const SEARCH_AFTER_MS = 24 * 60 * 60_000;
+/** … and listed from this liquidity on (below it a pool is one in name only). */
+export const FOUND_MIN_USD = 1_000;
 
 /** DexScreener's names of the chains with tokenized stocks. */
 const SCREENER_CHAINS: Record<string, string> = {
@@ -42,13 +55,25 @@ const finite = (value: unknown): number | undefined => {
 export interface StockCall {
   chainId: string;
   url: string;
+  /** The tokens a call to DexScreener asks for (small letters). */
+  addresses?: readonly string[];
 }
 
 const chunks = <T>(list: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, index) => list.slice(index * size, (index + 1) * size));
 
-/** The calls of one reading: Jupiter's first (most of the trading in stocks is on Solana), then DexScreener's. */
-export function stockCalls(): StockCall[] {
+const screenerCalls = (chainId: string, addresses: readonly string[]): StockCall[] =>
+  chunks(addresses, PER_SCREENER_CALL).map((part) => ({
+    chainId,
+    url: `https://api.dexscreener.com/tokens/v1/${SCREENER_CHAINS[chainId]}/${part.join(',')}`,
+    addresses: part,
+  }));
+
+/**
+ * The calls of one reading: Jupiter's first (most of the trading in stocks is on Solana), then DexScreener's. `found`
+ * are the addresses of Coinbase's tokens on Base the app found itself.
+ */
+export function stockCalls(found: readonly string[] = []): StockCall[] {
   const mints = [...stockTokens(), ...RWA_TOKENS].flatMap((token) => (token.solana ? [token.solana.address] : []));
   const calls: StockCall[] = chunks([...new Set(mints)].sort(), PER_JUPITER_CALL).map((part) => ({
     chainId: RWA_SOLANA,
@@ -57,14 +82,17 @@ export function stockCalls(): StockCall[] {
   // the few on a chain without DexScreener: one call to GeckoTerminal, which allows only some a minute
   const others = stockTokens().map((token) => ({ ...token, chains: token.chains.filter(({ chainId }) => !SCREENER_CHAINS[chainId]) }));
   for (const { chainId, url } of rwaLiveUrls(others, 0)) calls.push({ chainId, url });
-  const byChain = new Map<string, string[]>();
+  const byChain = new Map<string, string[]>(found.length ? [[COINBASE_CHAIN, [...found]]] : []);
   for (const token of stockTokens()) for (const { chainId, address } of token.chains) byChain.set(chainId, [...(byChain.get(chainId) ?? []), address]);
-  for (const [chainId, addresses] of byChain) {
-    const chain = SCREENER_CHAINS[chainId];
-    if (!chain) continue;
-    for (const part of chunks(addresses.sort(), PER_SCREENER_CALL)) calls.push({ chainId, url: `https://api.dexscreener.com/tokens/v1/${chain}/${part.join(',')}` });
-  }
+  for (const [chainId, addresses] of byChain) if (SCREENER_CHAINS[chainId]) calls.push(...screenerCalls(chainId, addresses.sort()));
   return calls;
+}
+
+/** Addresses of Coinbase's tokens up to this number that neither the catalog nor the list of stocks holds. */
+export function unlistedCoinbase(lastNumber: number): string[] {
+  return Array.from({ length: lastNumber }, (_, index) => coinbaseTokenAddress(index + 1)).filter(
+    (address) => !rwaTokenAt(COINBASE_CHAIN, address) && !stockTokenAt(COINBASE_CHAIN, address),
+  );
 }
 
 /** Jupiter's answer: price, liquidity over all pools and the volume of a day by mint. */
@@ -85,25 +113,23 @@ export function parseJupiterTokens(raw: unknown): Map<string, RwaLive> {
   return out;
 }
 
-/** DexScreener's answer: each token's pool with the most liquidity (the price only where the token is its base). */
-export function parseScreenerTokens(raw: unknown, chainId: string): Map<string, RwaLive> {
-  if (!Array.isArray(raw)) throw new Error('unerwartete Antwort');
-  const out = new Map<string, RwaLive>();
-  for (const pair of raw as Record<string, any>[]) {
-    const address = pair?.baseToken?.address;
-    if (typeof address !== 'string') continue;
-    const key = rwaKey(chainId, address);
-    const liquidityUsd = finite(pair.liquidity?.usd) ?? 0;
-    if (liquidityUsd < (out.get(key)?.liquidityUsd ?? 0)) continue;
-    const price = finite(pair.priceUsd);
-    const volume = finite(pair.volume?.h24);
-    out.set(key, { liquidityUsd, ...(price !== undefined && price > 0 ? { priceUsd: price } : {}), ...(volume ? { volumeUsd: volume } : {}) });
-  }
-  return out;
-}
+const NO_POOL: PoolSide = { symbol: '', name: '', liquidityUsd: 0, known: false, lopsided: false };
+
+const liveOf = ({ liquidityUsd, priceUsd, volumeUsd }: PoolSide): RwaLive => ({
+  liquidityUsd,
+  ...(priceUsd !== undefined ? { priceUsd } : {}),
+  ...(volumeUsd !== undefined ? { volumeUsd } : {}),
+});
+
+type Request = (call: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
+
+/** A token of Coinbase the app found itself: address (small letters), symbol, name, liquidity in dollars. */
+type FoundRow = [address: string, symbol: string, name: string, liquidityUsd: number];
 
 export interface StockMarketState {
   live: ReadonlyMap<string, RwaLive>;
+  /** Coinbase's tokens on Base the lists of the app do not have. */
+  found: readonly RwaToken[];
   updatedAt?: number;
   loading: boolean;
   error?: string;
@@ -112,6 +138,10 @@ export interface StockMarketState {
 interface Saved {
   updatedAt: number;
   live: [string, RwaLive][];
+  found?: FoundRow[];
+  /** When Coinbase's new tokens were looked for, and the highest number then. */
+  searchedAt?: number;
+  lastNumber?: number;
 }
 
 export class StockMarket {
@@ -120,19 +150,29 @@ export class StockMarket {
   private live = new Map<string, RwaLive>();
   private updatedAt?: number;
   private running?: Promise<void>;
+  private searching?: Promise<void>;
   private error?: string;
   private failedAt?: number;
+  private found: FoundRow[] = [];
+  private foundTokens: readonly RwaToken[] = [];
+  private searchedAt?: number;
+  private lastNumber = COINBASE_LAST_NUMBER;
 
   constructor(
     private readonly platform: AppPlatform,
     private readonly onChange: () => void,
     private readonly pauseMs = PAUSE_MS,
+    /** The highest number of Coinbase's tokens on Base from a known one on, read from the chain. */
+    private readonly newestNumber?: (known: number) => Promise<number>,
   ) {
     try {
       const saved = JSON.parse(platform.storage.get(STORAGE_KEY) ?? 'null') as Saved | null;
       if (saved && Array.isArray(saved.live) && typeof saved.updatedAt === 'number') {
         this.live = new Map(saved.live);
         this.updatedAt = saved.updatedAt;
+        this.lastNumber = Math.max(COINBASE_LAST_NUMBER, saved.lastNumber ?? 0);
+        this.searchedAt = saved.searchedAt;
+        if (Array.isArray(saved.found)) this.setFound(saved.found);
       }
     } catch {
       // read again at the next refresh
@@ -140,7 +180,63 @@ export class StockMarket {
   }
 
   state(): StockMarketState {
-    return { live: this.live, updatedAt: this.updatedAt, loading: this.running !== undefined, error: this.error };
+    return { live: this.live, found: this.foundTokens, updatedAt: this.updatedAt, loading: this.running !== undefined, error: this.error };
+  }
+
+  /** One call: the body of the answer. */
+  private async ask(request: Request, url: string): Promise<unknown> {
+    const response = await request({ method: 'GET', url }, TIMEOUT_MS);
+    if (response.status !== 200) throw new Error(`HTTP ${response.status || 'ohne Antwort'}`);
+    return JSON.parse(response.body) as unknown;
+  }
+
+  /**
+   * One call to DexScreener: the best pool of each asked token, without liquidity where it has none that counts. Where
+   * the answer names a doubtful pool, all pools of that token are looked at (`alone` counts these calls); without an
+   * answer to that the token is missing in the result, if nothing is known of it.
+   */
+  private async screen(request: Request, call: StockCall, alone: { calls: number }): Promise<Map<string, PoolSide>> {
+    const asked = call.addresses!;
+    const { best, unsure } = bestPools(await this.ask(request, call.url), call.chainId, asked);
+    // an answer without any token is no news about them
+    if (!best.size && !unsure.size) return best;
+    for (const address of asked) {
+      if (!unsure.has(address)) {
+        if (!best.has(address)) best.set(address, NO_POOL);
+        continue;
+      }
+      if (alone.calls >= MOST_ALONE) continue;
+      alone.calls++;
+      await sleep(this.pauseMs);
+      try {
+        const raw = await this.ask(request, `https://api.dexscreener.com/token-pairs/v1/${SCREENER_CHAINS[call.chainId]}/${address}`);
+        best.set(address, bestPools(raw, call.chainId, [address]).best.get(address) ?? NO_POOL);
+      } catch {
+        // the numbers of the first answer or of the last reading stay
+      }
+    }
+    return best;
+  }
+
+  private setFound(rows: readonly FoundRow[]): void {
+    // an update of the app lists some of them itself
+    this.found = rows.filter(([address]) => !rwaTokenAt(COINBASE_CHAIN, address) && !stockTokenAt(COINBASE_CHAIN, address));
+    this.foundTokens = this.found.map((row) => foundCoinbaseToken(...row));
+  }
+
+  private save(): void {
+    if (this.updatedAt === undefined) return;
+    try {
+      const saved: Saved = {
+        updatedAt: this.updatedAt,
+        live: [...this.live],
+        ...(this.found.length ? { found: this.found } : {}),
+        ...(this.searchedAt !== undefined ? { searchedAt: this.searchedAt, lastNumber: this.lastNumber } : {}),
+      };
+      this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
+    } catch {
+      // shown now, read again at the next start
+    }
   }
 
   /** Reads the numbers unless they are younger than `maxAgeMs` or a reading failed a minute ago (0: now). */
@@ -153,23 +249,20 @@ export class StockMarket {
     // an app too old for the calls says so already (rwa-market.ts)
     if (!request) return Promise.resolve();
     this.running = (async () => {
-      const live = new Map(this.live);
+      const read = new Map<string, RwaLive>();
+      const alone = { calls: 0 };
       let answered = 0;
       let failed: string | undefined;
       try {
-        for (const [index, call] of stockCalls().entries()) {
+        for (const [index, call] of stockCalls(this.found.map(([address]) => address)).entries()) {
           if (index > 0) await sleep(this.pauseMs);
           try {
-            const response = await request({ method: 'GET', url: call.url }, TIMEOUT_MS);
-            if (response.status !== 200) throw new Error(`HTTP ${response.status || 'ohne Antwort'}`);
-            const raw = JSON.parse(response.body) as unknown;
-            const part =
-              call.chainId === RWA_SOLANA
-                ? parseJupiterTokens(raw)
-                : SCREENER_CHAINS[call.chainId]
-                  ? parseScreenerTokens(raw, call.chainId)
-                  : parseRwaLive(raw, call.chainId);
-            for (const [key, value] of part) live.set(key, value);
+            if (call.addresses) {
+              for (const [address, pool] of await this.screen(request, call, alone)) read.set(rwaKey(call.chainId, address), liveOf(pool));
+            } else {
+              const raw = await this.ask(request, call.url);
+              for (const [key, value] of call.chainId === RWA_SOLANA ? parseJupiterTokens(raw) : parseRwaLive(raw, call.chainId)) read.set(key, value);
+            }
             answered++;
           } catch (error) {
             failed = error instanceof Error ? error.message : String(error);
@@ -180,24 +273,63 @@ export class StockMarket {
           this.failedAt = Date.now();
           return;
         }
-        this.live = live;
+        this.live = new Map([...this.live, ...read]);
         this.error = undefined;
         this.failedAt = undefined;
         this.updatedAt = Date.now();
-        try {
-          const saved: Saved = { updatedAt: this.updatedAt, live: [...live] };
-          this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
-        } catch {
-          // shown now, read again at the next start
-        }
+        this.save();
       } finally {
         this.running = undefined;
         this.version++;
         this.onChange();
       }
+      // in the background: the numbers above are shown already
+      void this.search();
     })();
     this.version++;
     this.onChange();
     return this.running;
+  }
+
+  /** Looks for Coinbase's new tokens on Base unless it did so within a day; those a DEX trades join the state. */
+  search(maxAgeMs = SEARCH_AFTER_MS): Promise<void> {
+    if (this.searching) return this.searching;
+    const request = this.platform.request?.bind(this.platform);
+    if (!request || (this.searchedAt !== undefined && Date.now() - this.searchedAt < maxAgeMs)) return Promise.resolve();
+    this.searching = (async () => {
+      try {
+        // without the chain's answer: the numbers known so far
+        const lastNumber = (await this.newestNumber?.(this.lastNumber).catch(() => undefined)) ?? this.lastNumber;
+        const before = new Map(this.found.map((row) => [row[0], row]));
+        const rows: FoundRow[] = [];
+        const read = new Map<string, RwaLive>();
+        const alone = { calls: 0 };
+        let complete = true;
+        for (const call of screenerCalls(COINBASE_CHAIN, unlistedCoinbase(lastNumber))) {
+          await sleep(this.pauseMs);
+          try {
+            for (const [address, pool] of await this.screen(request, call, alone)) {
+              if (pool.liquidityUsd < FOUND_MIN_USD || !pool.symbol) continue;
+              rows.push([address, pool.symbol, pool.name, pool.liquidityUsd]);
+              read.set(rwaKey(COINBASE_CHAIN, address), liveOf(pool));
+            }
+          } catch {
+            // these keep what the last search found; the next reading looks again
+            complete = false;
+            for (const address of call.addresses!) if (before.has(address)) rows.push(before.get(address)!);
+          }
+        }
+        this.lastNumber = lastNumber;
+        if (complete) this.searchedAt = Date.now();
+        this.live = new Map([...this.live, ...read]);
+        this.setFound(rows);
+        this.save();
+      } finally {
+        this.searching = undefined;
+        this.version++;
+        this.onChange();
+      }
+    })();
+    return this.searching;
   }
 }
