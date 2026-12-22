@@ -2441,6 +2441,7 @@ for (const log of missedReceipt!.logs) {
 assert.equal(await gauge.stakedContains(bot.address, missedId), true);
 const slotsBeforeRestart = JSON.parse((await storage()).einstellungen!).slots.length;
 assert.ok((await storage()).protokoll, 'Protokoll im Speicher');
+await gotoTab('Positionen');
 const resultBefore = await resultText(page.locator('section.position').first());
 // the log line as the browser writes it, then the app process ends; the new one has no network at first
 rpcDown = true;

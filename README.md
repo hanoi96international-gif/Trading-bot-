@@ -265,7 +265,7 @@ fehlende Berechtigung, ein Vorschlag eines Bots). Die Zurück-Taste des Handys f
 Seit 1.6.0 ist die Oberfläche aufgeräumt. Jede **Position** zeigt oben das Wichtigste: Wert, APR (grün die, die
 gerade verdient) und ungefähr den Ertrag pro Tag. Darunter steht die Range als Balken mit dem aktuellen Preis,
 dann der Modus, die Wahl zwischen Staken und Gebühren mit beiden APRs und Auto-Compound. Alles Weitere ist
-zugeklappt: „Zusammensetzung des Werts“ (Preis, Status, Mindest-Stakezeit, Gas bisher), „Gewinn/Verlust“ und
+zugeklappt: „Zusammensetzung des Werts“ (Preis, Status, Mindest-Stakezeit, Gas bisher) und
 „Verlauf“. Das **Protokoll** im Reiter „Verlauf“ ist nach Tagen gegliedert. „Wichtiges“ blendet die reinen
 Infozeilen aus. Transaktionen erscheinen als kurzer Link („Tx 0x1234…abcd“, antippen öffnet den Block-Explorer),
 lange Zahlen sind gerundet. Im **Pool-Finder** sind die Filter eingeklappt, oben stehen Suche, Gruppen und
@@ -1524,8 +1524,26 @@ In den Einstellungen der Position stehen auch die Wartezeit vor dem Rebalance (i
 
 Für jede Position und für alle zusammen: **1 Tag, 1 Woche, 1 Monat, 1 Jahr und gesamt**, in Dollar und
 Prozent. Gerechnet wird die Wertänderung einschließlich Kursänderung, Gebühren und Rewards, abzüglich Gas.
-Ein Sternchen heißt: Die Aufzeichnung ist jünger als der Zeitraum, gezählt wird seit ihrem Beginn (also seit
-die Position in der App ist). Beträge unter 1 $ zeigt die App genauer (z. B. „+0,0038 $“ statt „+0,00 $“).
+Beträge unter 1 $ zeigt die App genauer (z. B. „+0,0038 $“ statt „+0,00 $“).
+
+**An jeder Position (ab 1.63.0 offen auf der Karte, vorher zugeklappt):** „Gewinn/Verlust gesamt“ mit Betrag, Prozent
+und seit wann, dazu 1 Tag, 1 Woche, 1 Monat und 1 Jahr, sobald die Aufzeichnung so weit zurückreicht. In der Kurzliste
+der Übersicht steht er unter dem Wert. Er zählt seit dem ersten Wert der Position in der App und läuft weiter:
+
+- **über jeden Rebalance** und Compound. Auch während ein Vorgang läuft oder auf Gas wartet, bleibt er stehen (mit
+  dem letzten Wert davor, abzüglich Gas bis jetzt); vorher verschwand er so lange, auch aus der Summe.
+- **nach einem Update oder Neustart.** Er ist sofort da, mit dem letzten bekannten Wert, bis die Position neu gelesen
+  ist, auch wenn eine Chain nicht antwortet. Vorher zählte die Summe nur Positionen, die schon wieder gelesen waren.
+- **wenn die Position außerhalb dieser App neu aufgestellt wurde**, z. B. vom Bot auf einem zweiten Gerät oder auf der
+  Seite des DEX. Hier sieht das wie eine geleerte und eine neue Position aus; die neue führt die alte fort, wenn sie
+  zum selben Pool gehört, höchstens 7 Tage später beginnt und höchstens doppelt oder halb so viel wert ist. Bis 20 %
+  Unterschied zählen als Ergebnis, mehr gilt als eingezahltes oder herausgenommenes Geld. Dasselbe gilt für eine
+  Position, die du aus der App genommen hast und wieder hinzufügst, und für einen Umzug mit dem Pool-Wechsler.
+- **auf Solana** (Orca, Raydium, Meteora), ab 1.63.0. Für Positionen, die schon in der App waren, beginnt die
+  Aufzeichnung mit dem Update. Erhöhen, Verringern und Abholen zählen als Geld hinein oder heraus, Gebühren und Mieten
+  der eigenen Transaktionen als Kosten (die der Tausche über Jupiter nicht).
+
+„Gewinn/Verlust aller Positionen“ auf der Übersicht zählt die Positionen auf Solana mit.
 
 **Beendete Positionen (ab 1.2.4):** Verlässt eine Position die App (auf aero.xyz geschlossen, geleert, an eine
 andere Wallet geschickt oder mit „Entfernen“ herausgenommen), bleibt ihr Ergebnis erhalten: Im Reiter „Verlauf“
@@ -3321,6 +3339,15 @@ Tausch über KyberSwap und Velora auf einem Fork (ab 1.62.0): **`npm run fork:ag
 `FORK_CHAIN` 8453 oder 42161, `FORK_AGGREGATORS`): echte Angebote, von der App geprüft und ausgeführt (ETH → USDC →
 cbBTC/WBTC → ETH). Velora nimmt gern Marktmacher, deren Preise nur für den nächsten Block gelten; auf einem Fork lehnen
 sie ab, deshalb fragt der Test dort nur nach Pools (auf der echten Chain simuliert geht auch dieser Weg).
+
+Gewinn/Verlust je Position (ab 1.63.0): Die Aufzeichnung (`Stats` im gespeicherten Zustand) rechnet `src/pnl.ts` aus:
+`positionResult` mit dem Wert von jetzt oder dem letzten bekannten (`asOf`), `joinStats` hängt zwei Aufzeichnungen
+aneinander, `resultTotal` bildet die Summe. `SlotStatus.result` gibt es damit schon, bevor der Bot einer Position geladen
+ist (`Engine.savedStats`). Welche Position eine beendete fortführt, entscheidet `succeeds` in `src/app/engine.ts`
+(`continueRecords` nach jedem Durchlauf; der Pool-Wechsler setzt `SlotSettings.follows`). Solana: `record`, `result`,
+`continueRecords` in `src/app/solana-positions.ts`; Geld hinein oder heraus merkt sich `flowFrom`, SOL für Gebühren und
+Mieten `costs`. Anzeige: `src/app/result-ui.ts`. Tests: `test/pnl.test.ts`, `test/position-record.test.ts`,
+`test/solana-pnl.test.ts`, App-Test (Neustart ohne Netz, Position außerhalb der App neu aufgestellt).
 
 Erhöhen, Verringern, Abholen (ab 1.19.0): `Rebalancer.requestIncrease`/`requestDecrease`/`requestClaim`/
 `cancelRequest` (über die gleichnamigen Methoden der Engine). Erhöhen ist ein Compound mit `added0/added1`

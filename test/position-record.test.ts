@@ -1,0 +1,81 @@
+// The record of a position's profit and loss in the engine (src/app/engine.ts): there right after a start of the app,
+// before any chain answered, and carried on by the position that takes the place of an ended one.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Engine, LogBuffer, type EndedPosition, succeeds } from '../src/app/engine.ts';
+import { defaultSettings, newSlot, stateKey } from '../src/app/settings.ts';
+
+const HOUR = 3_600_000;
+const START = Date.UTC(2026, 11, 1);
+const KEY = `0x${'11'.repeat(32)}`;
+
+const stats = (from: number, values: number[], unit = 'USD') => ({
+  unit,
+  since: from,
+  gas: 0,
+  gasEth: 0,
+  payout: 0,
+  samples: values.map((v, i) => ({ t: from + i * HOUR, v, g: 0, p: 0 })),
+});
+
+function memory(entries: Record<string, unknown>) {
+  const map = new Map(Object.entries(entries).map(([key, value]) => [key, JSON.stringify(value)]));
+  return { get: (key: string) => map.get(key), set: (key: string, value: string) => void map.set(key, value), remove: (key: string) => void map.delete(key) };
+}
+
+function ended(change: Partial<EndedPosition> = {}): EndedPosition {
+  return {
+    id: 'pos-8453-7',
+    chainId: '8453',
+    label: '#9',
+    dex: 'aero',
+    pool: '0xPool',
+    tokenId: '9',
+    pair: 'WETH/USDC',
+    addedAt: START,
+    endedAt: START + 3 * HOUR,
+    reason: 'Position #9 ist leer: ihre ganze Liquidität wurde abgezogen (z. B. auf aero.xyz geschlossen).',
+    stats: stats(START, [1000, 1050, 1100]),
+    history: [],
+    ...change,
+  };
+}
+
+test('nach dem Start (auch nach einem Update) zählt jede Position mit ihrem letzten Wert, bevor eine Chain antwortet', () => {
+  const settings = defaultSettings();
+  settings.slots.push(newSlot('8453', '7'), newSlot('42161', '8', 'uniswap-v3'), newSlot('8453', '12'));
+  const storage = memory({
+    [stateKey('pos-8453-7')]: { version: 1, tokenId: '11', stats: stats(START, [1000, 1040]) },
+    [stateKey('pos-uniswap-v3-42161-8')]: { version: 1, tokenId: '8', stats: stats(START, [500, 480]) },
+    beendet: [ended({ id: 'pos-8453-3', stats: stats(START - 90 * HOUR, [200, 215]) })],
+  });
+  const engine = new Engine(KEY, { platform: { storage }, settings, contracts: {}, log: new LogBuffer(storage as never) } as never);
+  const status = engine.status();
+  const amount = (index: number) => status.slots[index]!.result?.pnl.find((entry) => entry.key === 'gesamt')?.amount;
+  assert.deepEqual([amount(0), amount(1), amount(2)], [40, -20, undefined]);
+  assert.equal(status.slots[0]!.result!.asOf, START + HOUR);
+  const { total } = status;
+  assert.deepEqual([total!.positions, total!.older, total!.ended, total!.value], [2, 2, 1, 1520]);
+  assert.equal(total!.pnl[total!.pnl.length - 1]!.amount, 40 - 20 + 15);
+});
+
+test('welche Position eine beendete fortführt: dieselbe Nummer, oder derselbe Pool bald danach mit ähnlichem Wert', () => {
+  const slot = newSlot('8453', '20');
+  const status = { pair: 'WETH/USDC', position: { pool: '0xPool' } } as never;
+  const first = { t: START + 5 * HOUR, v: 1080 };
+  const score = (entry: EndedPosition, at = first, settings = slot, ids = ['20']) => succeeds(entry, settings, status, ids, at);
+  assert.ok(score(ended())! < 0.05, 'auf einem anderen Gerät neu aufgestellt');
+  assert.equal(score(ended({ pool: '0xOther' })), undefined, 'ein anderer Pool');
+  assert.equal(score(ended({ chainId: '10' })), undefined);
+  assert.equal(score(ended(), { t: START + HOUR, v: 1080 }), undefined, 'es gab sie schon vorher');
+  assert.equal(score(ended(), { t: START + 5 * HOUR, v: 5000 }), undefined, 'viel mehr Geld: eine andere Position');
+  assert.equal(score(ended({ reason: 'Position #9 ist aufgelöst (Positions-Schutz).' })), undefined, 'der Nutzer wollte heraus');
+  assert.equal(score(ended({ reason: 'von Hand aus der App entfernt' })), undefined);
+  assert.equal(score(ended({ reason: 'von Hand aus der App entfernt', tokenId: '20' }), { t: START + 900 * HOUR, v: 5000 }), 0, 'dieselbe Nummer wieder hinzugefügt');
+  // entries of older versions name neither DEX nor pool: the id and the pair tell
+  const old = { dex: undefined, pool: undefined, tokenId: undefined };
+  assert.ok(score(ended(old)) !== undefined);
+  assert.equal(score(ended({ ...old, pair: 'WETH/AERO' })), undefined);
+  assert.equal(score(ended({ ...old, id: 'pos-uniswap-v3-8453-7' })), undefined);
+  assert.ok(score(ended({ ...old, id: 'pos-uniswap-v3-8453-7' }), first, newSlot('8453', '20', 'uniswap-v3')) !== undefined);
+});
