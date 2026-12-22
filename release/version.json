@@ -1,14 +1,15 @@
 {
-  "versionCode": 90,
-  "versionName": "1.62.0",
-  "apk": "aero-bot-1.62.0.apk",
-  "size": 2903039,
-  "sha256": "b4d1300333673e7a6260c08f7b805e2bc31aaeba61053c78306c962e50ce917f",
+  "versionCode": 91,
+  "versionName": "1.63.0",
+  "apk": "aero-bot-1.63.0.apk",
+  "size": 2906999,
+  "sha256": "7e844fdf5f0a98c21993ca3b1dc43b1ab3f4c2f2640bc579d9d3c458c6e0132f",
   "minSdk": 26,
   "notes": [
-    "Pool-Wechsler auch auf Solana: zieht eine Orca-, Raydium- oder Meteora-Position in den besseren Pool desselben Paars um",
-    "Zins-Optimierer auch auf Solana: verleiht freie USDC, USDT oder USDG bei Jupiter Lend",
-    "Hinweis „Besserer Pool“ nur noch auf Pools, die deine Range auch fassen",
-    "Behoben: Uniswap-Pools auf Unichain zeigten zu wenig Gebühren-APR"
+    "Gewinn und Verlust bleiben nach Update und Neustart stehen: Die Summe zeigt sofort alle Positionen, auch wenn eine Chain gerade nicht antwortet",
+    "Jede Position zeigt Gewinn/Verlust gesamt groß auf der Karte, über alle Rebalances hinweg, auch während eines Rebalance",
+    "Position auf einem anderen Gerät oder auf der Seite des DEX neu aufgestellt: Gewinn/Verlust und Verlauf laufen weiter",
+    "Solana-Positionen (Orca, Raydium, Meteora) zeichnen Gewinn und Verlust jetzt auch auf, ab diesem Update",
+    "Start ohne Netz: Die App bleibt bedienbar und lädt alles von selbst nach, sobald das Netz da ist"
   ]
 }

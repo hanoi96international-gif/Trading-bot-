@@ -29,33 +29,30 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (22.12.2026 nachts, released ist 1.62.0)
+## Stand und offene Punkte (22.12.2026 nachts, released ist 1.63.0)
 
-### Übergabe (22.12.2026 nachts, neunzehnter Stand): hier anfangen
+### Übergabe (22.12.2026 nachts, zwanzigster Stand): hier anfangen
 
-**Stand:** 1.62.0 (versionCode 90) ist auf `main` (`081c8c8`), kein Code ist unveröffentlicht. Auf dem Branch
-`claude/funny-darwin-aopvyd` liegen danach nur Commits an dieser Datei und an `notes/offene-punkte.md`.
+**Stand:** 1.63.0 (versionCode 91) ist auf `main`, kein Code ist unveröffentlicht.
 
-**Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller Listen „Offen“, „Alle offenen Punkte“ und „Als
-Nächstes“ weiter unten in dieser Datei; die sind nur noch Geschichte.
+**Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Aufträge dieser Session, der Reihe nach** (Branch `claude/funny-darwin-aopvyd`): „Weiter“ (1.58.0, 1.59.0),
-**„Pushen und dann weiter mit den anderen offenen Punkten“** (1.59.0 auf main, dann 1.60.0, 1.61.0, 1.62.0, Abschnitte
-unten), **„Was ist noch alles offen? / Punkt 1 ist erledigt“** (Punkt 1 = ETH auf Arbitrum aufgefüllt; ob der Rebalance
-dort danach zu Ende lief, hat der Nutzer nicht gesagt), zuletzt **„Übergabe und die to do Liste aktualisieren“** (dieser
-Stand).
+**Aufträge dieser Session, der Reihe nach** (Branch `claude/funny-darwin-aopvyd`): „Weiter“ (1.58.0, 1.59.0), „Pushen und
+dann weiter mit den anderen offenen Punkten“ (1.60.0 bis 1.62.0), „Übergabe und die to do Liste aktualisieren“, „Weiter
+geht's“ (Antwort auf zwei Fragen: Kamino prüfen, CLAUDE.md kürzen; das zweite ist erledigt), zuletzt **„Nach dem Update
+wird der gewinn oder Verlust zurückgesetzt / Die einzelnen Positionen müssen das auch anzeigen auch wenn diese rebalanced
+wurden“** (1.63.0, Abschnitt unten).
 
 **Als Nächstes:**
-1. **Offene Frage an den Nutzer:** Soll geprüft werden, ob die App in Kaminos Vaults auf Solana einzahlen kann (5 bis 8 %
-   laut DefiLlama), und es eingebaut werden, wenn es geht? Noch keine Antwort, nichts begonnen. Ansatz: wie Jupiter Lend
-   (Anteil als Token über einen Tausch kaufen, `src/solana/lending.ts`, `src/app/solana-bot.ts` `lend()`); zuerst nachsehen, ob Jupiter die
-   Anteile der Kamino-Vaults handelt und zu welchem Kurs hin und zurück.
+1. **Offene Frage an den Nutzer: Kamino auf Solana einbauen?** Geprüft, es ginge, lohnt aber wenig: Der Vault mit 8 % lässt
+   gerade nichts abheben, übrig bleibt Allez USDC mit 5,9 % gegen 4,3 % bei Jupiter Lend (16 $ im Jahr je 1.000 $), bei USDG
+   nichts. Braucht eine eigene Anbindung. Empfehlung: nicht bauen. Zahlen, Adressen und Kontoaufbau: `notes/kamino/README.md`.
 2. Sonst wartet das Wichtigste auf den Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos.
    Meldet er einen Fehler, geht der vor allem anderen.
 
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.62.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.63.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -69,6 +66,31 @@ mainnet.unichain.org ergänzt. Nicht frei: earn-service.kyberswap.com. **Ein Set
 gespeichert** (Werkzeuge nach `/opt/conan-tools`, `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); in einem
 leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session noch unbestätigt: zuerst `ls /opt/conan-tools`.
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.63.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 91): Gewinn und Verlust bleiben
+
+Bedienung in der README („Gewinn und Verlust“), Aufbau dort unter „Für Entwickler“. Was nicht im Code steht:
+- **Woran es lag:** (a) Nach jedem Start zählte die Summe nur Positionen, die schon wieder gelesen waren; nicht erreichbare
+  Chains fielen heraus. (b) Während eines Rebalance (auch beim Warten auf Gas) verschwand das Ergebnis der Position. (c)
+  Ein Rebalance auf einem anderen Gerät oder auf der Seite des DEX ließ die App die neue Position bei null beginnen. (d)
+  Solana-Positionen zeichneten gar nichts auf. (e) Auf der Karte steckte der Wert in einem zugeklappten Abschnitt. Welcher
+  Fall es beim Nutzer war, ist nicht bekannt. Die Aufzeichnung selbst (`position/<slot>`) ging bei Updates nicht verloren.
+- **Solana beginnt mit 1.63.0:** Für die Zeit davor gibt es keine Daten.
+- **(c) beruht auf einer Annahme** (`succeeds` in `engine.ts`, `successorScore` in `pnl.ts`): gleicher Pool, höchstens 7
+  Tage später, Wert höchstens doppelt oder halb so groß. Unterschiede bis 20 % gelten als Ergebnis, mehr als Ein- oder Auszahlung.
+- **Nebenbei gefunden:** Ohne Netz zeichnete sich die Seite über 60-mal pro Sekunde neu, Tipper gingen ins Leere (jeder
+  Fehler beim Laden stieß das nächste Laden an). Laden, das das Zeichnen anstößt, braucht deshalb eine Pause nach
+  Fehlern (`LOAD_RETRY_MS`, `READ_RETRY_MS`). Der App-Test zählt Zeichnungen ohne Netz (`drawsWithin`).
+- **Start ohne Netz, zwei weitere Lücken (der App-Test startet jetzt so):** Die Suche nach Positionen, die die App beim
+  Anlegen im Browser verpasst hat, lief nur einmal, 5 s nach dem Start (jetzt `scheduleRecheck` in `main.ts`). Die
+  Pool-Listen kamen erst wieder, wenn man die App weglegte und neu öffnete (jetzt `retryLater` in `pool-finder.ts`).
+- **Tests (alle grün):** `npm test` 631, `tsc`, `npm run test:app` ganz grün 103 ✔ (das Protokoll listet sie am Ende noch einmal, also 206 Zeilen; „202“ bei 1.62.0 waren 101), `npm run test:web` 14 ✔, `npm run e2e`
+  78 ✔, `e2e:solana` 80 ✔; aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all
+  --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft (APK 2.906.999 Bytes). Nicht am Gerät, nicht mit
+  echtem Geld. `e2e` und `e2e:solana` liefen auf `749cc89`; danach änderten sich nur `src/app/main.ts` und `src/app/pool-finder.ts`.
+
+**G. Am Gerät prüfen (nur der Nutzer), aus 1.63.0:** Steht der Gewinn/Verlust direkt nach dem Update da, auf der Übersicht
+und auf jeder Karte? Bleibt er beim nächsten Rebalance stehen?
 
 ### 1.62.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 90): Solana zieht um und verzinst
 

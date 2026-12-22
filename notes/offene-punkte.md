@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 22.12.2026 nachts, zu 1.62.0)
+# Offene Punkte (Stand 22.12.2026 nachts, zu 1.63.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -16,6 +16,8 @@ Erledigt (Nutzer, 22.12.2026): Arbitrum-Position, ETH aufgefüllt.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Gewinn/Verlust (ab 1.63.0):** Steht er direkt nach dem Update auf der Übersicht und auf jeder Karte, und bleibt er beim
+  nächsten Rebalance stehen?
 - **Rebalance:** Arbitrum-Position nach dem Auffüllen von ETH: Läuft er bis zum Ende durch (Foto vom Protokoll)? Enge
   Range (±0,5 %), Pool auf Ink eröffnen (früher „execution error“), wenig Gas (Protokoll
   „Gebühren-Obergrenze … gesenkt“, „⛽ Gas aus dem Budget nachgekauft“).
@@ -55,10 +57,14 @@ auf bessere Solana-Pools, Token-Liste und ETF-Katalog vom 22.12.2026.
 Erledigt in 1.62.0: Pool-Wechsler und Zins-Optimierer auf Solana, Anteil des Protokolls auf Unichain gelesen (nichts),
 Tausche über KyberSwap und Velora auf Forks ausgeführt.
 
+Erledigt in 1.63.0: Gewinn/Verlust übersteht Neustart, Update und Rebalance, auch auf Solana; die Seite zeichnet sich ohne
+Netz nicht mehr ständig neu. CLAUDE.md gekürzt (31 statt 480 KB, Rest in `notes/verlauf.md`).
+
 Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der DEXe hängen an der Position).
 
-1. **Mehr Zinsen auf Solana:** Kamino zahlt laut DefiLlama in manchen Vaults 5 bis 8 %; ob die App deren Anteile wie die
-   von Jupiter Lend über einen Tausch kaufen kann, ist nicht geprüft. Dem Nutzer am 22.12.2026 vorgeschlagen, **Antwort steht aus**.
+1. **Kamino auf Solana:** geprüft am 22.12.2026, es ginge über eine eigene Anbindung (Jupiter handelt die Anteile nicht). Der
+   Vault mit 8 % lässt gerade nichts abheben; Allez USDC zahlt 5,9 % gegen 4,3 % bei Jupiter Lend (16 $ im Jahr je 1.000 $),
+   USDG bringt keinen Vorteil. Empfehlung: nicht bauen, **Antwort steht aus** (`notes/kamino/README.md`).
 2. **Weitere Chains:** Ertrag der Pools am Tag laut DefiLlama (22.12.2026, nur DEXe, die der Code ohne neues Modell
    könnte): Monad Uniswap V3 3,9 Tsd. $ (4,4 Mio. $ TVL), Sonic Shadow 1,7 Tsd. $, Linea Etherex 1,4 Tsd. $, Celo Uniswap
    V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
@@ -66,9 +72,6 @@ Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der
 4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
 5. **Kleinigkeit in der Oberfläche:** Im Hinweis „Besserer Pool“ bricht die Zeile zwischen Zahl und „%“ um („75 / %“);
    geschütztes Leerzeichen wie im Reiter Bots (`glue` in `bots-ui.ts`).
-6. **CLAUDE.md kürzen:** Die Datei hat rund 480 KB und wird in jeder neuen Session ganz geladen. Die Abschnitte bis etwa
-   1.56.0 könnten in eine eigene Datei (z. B. `notes/verlauf.md`), hier blieben Übergabe, Regeln, Umgebung, Release-Weg,
-   Code-Karte und Stolpersteine. Dem Nutzer vorschlagen.
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
