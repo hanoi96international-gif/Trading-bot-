@@ -104,6 +104,7 @@ import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
 import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
+import { sleep } from '../timers.ts';
 import { sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, addWorth, parseWorth, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
@@ -592,6 +593,10 @@ export class AppUi {
       busy: () => this.trading || Boolean(this.engine?.rebalanceOpen()) || this.solanaView.positions.busy(),
       halt: () => hooks.halt(),
       walletTokens: () => this.balances?.tokens ?? [],
+      balancesRead: async () => {
+        this.loadBalances();
+        for (const end = Date.now() + 30_000; this.balancesLoading && Date.now() < end; ) await sleep(250);
+      },
       walletChains: () => {
         const tokens = this.positionTokens();
         return new Map([...new Set([...this.walletChains, ...tokens.keys()])].map((chainId) => [chainId, tokens.get(chainId) ?? []]));
@@ -1393,7 +1398,7 @@ export class AppUi {
           ),
           this.swapModes(),
           ...(this.swapMode === 'bridge'
-            ? [this.hyperCore.bridgeCard(), this.hyperCore.perpsCard(), ...this.bridgeView.page()]
+            ? [this.hyperCore.bridgeCard(), this.hyperCore.perpsCard(), this.hyperCore.hlpCard(), ...this.bridgeView.page()]
             : this.swapMode === 'solana'
               ? [this.solanaView.swapCard()]
               : this.swapMode === 'hypercore'

@@ -99,6 +99,29 @@ test('the ledger reads a transaction after a moment, with its amounts and prices
   assert.equal(new Ledger({ storage, read: async () => undefined, token: async () => undefined, usd: async () => undefined }).entries(0, Number.MAX_SAFE_INTEGER).length, 1);
 });
 
+test('a price that is missing right now is asked for again; a token without one ends up without', async () => {
+  let usd: number | undefined;
+  const { ledger, clock } = ledgerWith({ usd: async () => usd });
+  ledger.track({ chainId: '8453', hash: HASH, kind: 'swap' });
+  clock.now += 10_000;
+  await ledger.work();
+  assert.deepEqual(ledger.months(), [], 'waits for the price');
+  usd = 7;
+  clock.now += 20_000;
+  await ledger.work();
+  assert.deepEqual(ledger.entries(0, Number.MAX_SAFE_INTEGER)[0]!.moves.map((move) => move.usd), [7, 7]);
+
+  usd = undefined;
+  const other = `0x${'cd'.repeat(32)}`;
+  ledger.track({ chainId: '8453', hash: other, kind: 'swap' });
+  for (let i = 0; i < 5; i++) {
+    clock.now += 20_000;
+    await ledger.work();
+  }
+  const entry = ledger.entries(0, Number.MAX_SAFE_INTEGER).find((each) => each.hash === other)!;
+  assert.deepEqual(entry.moves.map((move) => [move.symbol, move.usd]), [['USDC', undefined], ['ETH', undefined]]);
+});
+
 test('a name that comes after the transaction was read still lands at it', async () => {
   const { ledger, clock } = ledgerWith();
   ledger.track({ chainId: '8453', hash: HASH });

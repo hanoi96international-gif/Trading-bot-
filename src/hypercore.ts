@@ -654,3 +654,97 @@ export function parsePerpAccount(body: unknown): PerpAccount {
     positions: Array.isArray(state.assetPositions) ? state.assetPositions.length : 0,
   };
 }
+
+// ------------------------------------------------------------------ HLP, the vault of the exchange itself
+
+/** Hyperliquidity Provider: the exchange's own market maker, anyone can deposit USDC (4 days locked after a deposit). */
+export const HLP_VAULT = '0xdfc24b077bc1425ad1dea75bcb6f8158e10df303';
+export const HLP_LOCK_DAYS = 4;
+
+/** USDC between the perps account and a vault (an L1 action; `usd` in millionths). */
+export function vaultTransferAction(vaultAddress: string, isDeposit: boolean, usd: number) {
+  return { type: 'vaultTransfer', vaultAddress, isDeposit, usd: Math.floor(usd * 1e6 + 1e-6) };
+}
+
+export interface VaultEquity {
+  vault: string;
+  /** USDC the share is worth. */
+  equity: number;
+  /** Withdrawing works from then on (ms). */
+  lockedUntil?: number;
+}
+
+/** The account's vault deposits (answer of userVaultEquities). */
+export function parseVaultEquities(body: unknown): VaultEquity[] {
+  if (body === null) return [];
+  if (!Array.isArray(body)) throw new Error('HyperCore: unerwartete Antwort (userVaultEquities)');
+  const out: VaultEquity[] = [];
+  for (const entry of body as { vaultAddress?: unknown; equity?: unknown; lockedUntilTimestamp?: unknown }[]) {
+    const equity = Number(entry?.equity);
+    if (typeof entry?.vaultAddress !== 'string' || !(equity > 0)) continue;
+    const until = Number(entry.lockedUntilTimestamp);
+    out.push({ vault: entry.vaultAddress.toLowerCase(), equity, lockedUntil: until > 0 ? until : undefined });
+  }
+  return out;
+}
+
+export interface VaultRecord {
+  /** Dollars in the vault. */
+  tvl: number;
+  /** Return of the last 30 days as a yearly rate (0.08 = 8 %), and of the last 12 months. */
+  month?: number;
+  year?: number;
+  /** Deepest fall within the last 12 months (0.03 = 3 %), from the exchange's points about 12 days apart. */
+  fall?: number;
+  /** What the own deposit has earned so far. */
+  profit?: number;
+  open: boolean;
+}
+
+type Series = [number, number][];
+
+/** The index of a vault from its profit and its size, without deposits and withdrawals: one factor per step since `from`. */
+function vaultSteps(value: Series, pnl: Series, from: number): { days: number; factor: number }[] {
+  const out: { days: number; factor: number }[] = [];
+  for (let i = 1; i < value.length && i < pnl.length; i++) {
+    if (value[i]![0] < from) continue;
+    const base = (value[i - 1]![1] + value[i]![1]) / 2;
+    if (!(base > 0)) continue;
+    out.push({ days: (value[i]![0] - value[i - 1]![0]) / 86_400_000, factor: 1 + (pnl[i]![1] - pnl[i - 1]![1]) / base });
+  }
+  return out;
+}
+
+/** A vault's record (answer of vaultDetails, with `user` also the own profit). */
+export function parseVaultRecord(body: unknown, now = Date.now()): VaultRecord {
+  const vault = body as { portfolio?: unknown; allowDeposits?: unknown; isClosed?: unknown; followerState?: { allTimePnl?: unknown } | null };
+  if (!vault || typeof vault !== 'object' || !Array.isArray(vault.portfolio)) throw new Error('HyperCore: unerwartete Antwort (vaultDetails)');
+  const series = (name: string, key: 'accountValueHistory' | 'pnlHistory'): Series => {
+    const entry = (vault.portfolio as [string, Record<string, unknown>][]).find((row) => row?.[0] === name)?.[1]?.[key];
+    if (!Array.isArray(entry)) return [];
+    return (entry as [unknown, unknown][]).map(([t, v]): [number, number] => [Number(t), Number(v)]).filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
+  };
+  const rate = (steps: { days: number; factor: number }[]): number | undefined => {
+    const days = steps.reduce((sum, step) => sum + step.days, 0);
+    return days < 14 ? undefined : steps.reduce((all, step) => all * step.factor, 1) ** (365 / days) - 1;
+  };
+  const value = series('allTime', 'accountValueHistory');
+  const year = vaultSteps(value, series('allTime', 'pnlHistory'), now - 365 * 86_400_000);
+  let index = 1;
+  let peak = 1;
+  let fall = 0;
+  for (const step of year) {
+    index *= step.factor;
+    peak = Math.max(peak, index);
+    fall = Math.max(fall, 1 - index / peak);
+  }
+  const profit = Number(vault.followerState?.allTimePnl);
+  return {
+    tvl: value[value.length - 1]?.[1] ?? 0,
+    month: rate(vaultSteps(series('month', 'accountValueHistory'), series('month', 'pnlHistory'), 0)),
+    year: year.reduce((sum, step) => sum + step.days, 0) > 300 ? rate(year) : undefined,
+    fall: year.length > 0 ? fall : undefined,
+    profit: vault.followerState && Number.isFinite(profit) ? profit : undefined,
+    open: vault.allowDeposits !== false && vault.isClosed !== true,
+  };
+}

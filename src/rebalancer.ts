@@ -4343,7 +4343,7 @@ export class Rebalancer {
         await this.complete(rb, 'approve', reset);
       }
     }
-    const receipt = await this.send(rb, 'approve', `${token.symbol} für den ${spenderName} freigeben`, approve(amount));
+    const receipt = await this.send(rb, 'approve', `${token.symbol} für ${/^[A-Z][\w ]*(?:-Manager|-Hook|-Vertrag)$|^Router$/.test(spenderName) ? 'den ' : ''}${spenderName} freigeben`, approve(amount));
     await this.complete(rb, 'approve', receipt);
   }
 

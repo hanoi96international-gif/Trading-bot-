@@ -39,6 +39,8 @@ interface Waiting {
   kind: string;
   title: string;
   tries?: number;
+  /** Read, but a price was missing: how often it was asked for again. */
+  priceTries?: number;
   nextAt?: number;
 }
 
@@ -68,6 +70,9 @@ const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 3 * 60 * 60_000;
 /** A new transaction is read after a moment: its title often follows it, and other nodes see it then as well. */
 const FIRST_LOOK_MS = 8_000;
+/** A price nobody can tell right now (the app just started, no network) is asked for again; some tokens have none. */
+const PRICE_TRIES = 3;
+const PRICE_RETRY_MS = 15_000;
 const MAX_QUEUE = 500;
 const ARC_ID = CHAINS.find((chain) => chain.name === 'Arc')?.id;
 
@@ -162,6 +167,10 @@ export class Ledger {
           entry.tries = (entry.tries ?? 0) + 1;
           entry.nextAt = this.now() + Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (entry.tries - 1));
           if (entry.tries < MAX_TRIES) continue;
+        } else if (!done.priced && (entry.priceTries ?? 0) < PRICE_TRIES) {
+          entry.priceTries = (entry.priceTries ?? 0) + 1;
+          entry.nextAt = this.now() + PRICE_RETRY_MS;
+          continue;
         }
         // the name may have come while it was read; one its chain never knew was never mined
         if (!unknown) this.store({ at: entry.at, chainId: entry.chainId, hash: entry.hash, kind: entry.kind, title: entry.title, moves: done?.moves ?? [], ...(done?.gas ? { gas: done.gas } : {}) });
@@ -174,7 +183,7 @@ export class Ledger {
     }
   }
 
-  private async read(entry: Waiting): Promise<Pick<LedgerEntry, 'moves' | 'gas'> | undefined> {
+  private async read(entry: Waiting): Promise<(Pick<LedgerEntry, 'moves' | 'gas'> & { priced: boolean }) | undefined> {
     const content = await this.hooks.read(entry.chainId, entry.hash, entry.tries ?? 0);
     if (!content) return undefined;
     const moves: LedgerMove[] = [];
@@ -191,7 +200,8 @@ export class Ledger {
       moves.push({ token, symbol: meta.symbol, amount: Number(formatUnits(raw, meta.decimals)), ...(usd === undefined ? {} : { usd }) });
     }
     const gasUsd = await this.hooks.usd(entry.chainId, NATIVE_TOKEN).catch(() => undefined);
-    return { moves, gas: { symbol: gasSymbol, amount: Number(formatUnits(content.gas, gasDecimals)), ...(gasUsd === undefined ? {} : { usd: gasUsd }) } };
+    const priced = moves.every((move) => move.usd !== undefined) && (content.gas === 0n || gasUsd !== undefined);
+    return { priced, moves, gas: { symbol: gasSymbol, amount: Number(formatUnits(content.gas, gasDecimals)), ...(gasUsd === undefined ? {} : { usd: gasUsd }) } };
   }
 
   private store(entry: LedgerEntry): void {

@@ -1,4 +1,4 @@
-# Neue Bot-Ideen, gemessen (21.12.2026)
+# Neue Bot-Ideen, gemessen (21. und 22.12.2026)
 
 Auftrag: „weiter an den Bots arbeiten, weitere revolutionäre Ideen“. Gemessen mit einem eigenen LP-Simulator auf
 Kerzen von Hyperliquid (Perps, BTC, ETH, SOL, HYPE). `candleSnapshot` gibt höchstens 5.000 Kerzen:
@@ -82,6 +82,72 @@ Regel: Position auflösen und die Token halten, solange die Schwankung der letzt
 Volumen (die Gebühren sind gerade dann hoch, wenn es schwankt) −20 bis +125 und ab 1,5× BE meist schlechter als ohne
 Pause; bei ±10 % auch mit gleichmäßigen Gebühren teils schlechter.
 Hängt am Gebühren-Modell, kein beständiges Plus.
+
+## 3. Tausch beim Rebalance über den besten Weg: gebaut (1.64.0)
+
+Angebote vom 22.12.2026, eigener Pool gegen den besseren von KyberSwap und Velora, für 500 $ / 5.000 $ (mehr Ertrag in %):
+Base cbBTC/USDC 0,07 / 0,45, WETH/USDC 0,037 / 0,23, AERO/cbBTC 0,03 / 0,29, ZEN/WETH 0,06 / 0,27, VELVET/USDC 0,2 /
+0,98, USDT/USDC 0; BNB Chain ETH/USDT 0,03 / 0,18, USDC/WBNB (0,01 %) 0,09 / 1,0, USDT/WBNB 0,01 / 0,02; Polygon WBTC/USDC
+0,13 / 0,40, USDC/WETH 0,25 / 1,9, WBTC/WETH 0,13 / 0,32, WETH/USDT 0,66 / 1,9, WPOL/USDT 0,03 / 0,89, LINK/WETH 0. Eine
+enge Position tauscht je Rebalance etwa die Hälfte ihres Werts, bei bis zu 6 am Tag. Nicht gemessen: Arbitrum,
+Avalanche, Uniswap auf Base (Drosselung bei GeckoTerminal). Auf Solana lief der Tausch schon vorher über Jupiter.
+
+## 4. Ohne Tausch neu aufstellen (einseitige Range neben dem Preis): nicht gebaut
+
+Nach dem Verlassen liegt alles in einem Token. Statt die Hälfte zu tauschen, legt man die neue Range (gleich breit)
+direkt neben den Preis, sobald er ein Viertel der halben Breite weggelaufen ist. `reentry.mjs` (Hyperliquid),
+`reentry-random.mjs` (Zufallsweg), `years.mjs` (Binance-Spot, 15 min, 2021 bis 2026, sechs Coins, je Jahr); Ergebnis
+gegen konstant 50/50 Halten.
+
+- **Break-even:** ±1,5 % und ±3,5 % in fast jedem Coin und Jahr 10 bis 29 % tiefer, ±10 % meist 5 bis 30 % tiefer (in 3 von
+  36 Fällen höher), ±0,5 % 1 bis 25 % tiefer (AAVE 2021 höher). Auf dem Zufallsweg kein Unterschied: Der Vorteil ist
+  echte Rückkehr des Preises.
+- **Aber die Position ist seltener im Bereich** (±1,5 %: 75 statt 93 % der Zeit). Netto bei 1,5× BE, Gebühren **nach
+  Volumen**: ±0,5 % fast immer schlechter, ±1,5 % meist schlechter (−300 bis +46 Punkte im Jahr), ±3,5 % bei BTC und ETH
+  leicht besser (0 bis +57), bei AAVE und LINK meist schlechter, ±10 % meist leicht besser. Mit gleichmäßigen Gebühren ab
+  ±1,5 % fast überall besser.
+- Kein verlässliches Plus, gerade bei den engen Ranges, die der Nutzer fährt; ein gestakter Pool zahlt außerhalb der
+  Range gar nichts. Dazu kämen Eingriffe in den Ablauf des Rebalance (Position ist direkt nach dem Anlegen außerhalb).
+
+## 5. Portfolio-Trader: andere Regeln, nicht gebaut
+
+`portfolio-varianten.ts` mit Tageskerzen von Binance ab 2018 (8 Coins der Vorauswahl ohne HYPE und 13 Coins, 0,3 %
+Kosten, „Ruhig“; 2018 bis Mai 2021 hat die Regel nie gesehen, dort brachte sie 33 bzw. 37 % im Jahr bei 14 bzw. 16 %
+Rückgang). Jeweils Ertrag im Jahr / größter Rückgang / Sharpe ab Juni 2021:
+
+| Regel | 8 Coins | 13 Coins |
+|---|---|---|
+| heute (Schnitte 40/80/160, 2 %) | 10 / 24 / 0,72 | 11 / 26 / 0,71 |
+| Donchian 20/60/120 | 7 / 14 / 0,70 | 8 / 15 / 0,67 |
+| Donchian 5 bis 360 („Catching Crypto Trends“) | 4 / 16 / 0,49 | 6 / 15 / 0,56 |
+| nur die 3 stärksten (60 Tage) | 13 / 34 / 0,59 | 16 / 48 / 0,67 |
+| Depot auf 25 % Schwankung gesteuert | 15 / 25 / 0,86 | 16 / 23 / 0,85 |
+| einfach fest das 1,5-Fache | 17 / 29 / 0,80 | 15 / 36 / 0,70 |
+
+Die Steuerung auf eine Schwankung sah zuerst gut aus. Vorausschauend gerechnet (Schwankung der heutigen Ziele über
+die letzten 30 Tage) bleibt davon nichts: 13 / 28 / 0,76 und 12 / 28 / 0,69, ab 2025 sogar schlechter (9 statt 13, 2 statt
+6 % im Jahr). In 24 zufälligen Mischungen war die Sharpe nur 14-mal besser und nur 8-mal besser als mit dem festen
+1,5-Fachen. Mehr Ertrag kommt also vom höheren Einsatz, das wählt man schon mit „Normal“.
+
+## 6. Sparplan: mehr kaufen, wenn es billig ist: nicht gebaut
+
+Wöchentlich dieselbe Summe gegen „doppelt unter dem 200-Tage-Schnitt, halb darüber“, „nur darüber“ und „vierfach nach
+−15 % vom 30-Tage-Hoch“ (BTC, ETH, SOL, BNB, LINK; drei Zeiträume; liegen gebliebenes Geld zählt mit): Unterschiede ab 2021
+von −5 bis +3 Punkten, 2018 bis 2021 meist schlechter. „Nur darüber“ ist fast immer schlechter. Feste Käufe bleiben.
+
+## 7. HLP, der Vault von Hyperliquid: als Anlage gebaut (1.64.0)
+
+`hlp.mjs` aus `vaultDetails` (Gewinn je Schritt durch mittleren Wert, Schritte von etwa 12 Tagen): 2023 ab Mai +39,5 %, 2024
++61,2 %, 2025 +16,8 %, 2026 +9,8 % (9,9 % aufs Jahr), ein Minus-Quartal (Q2 2026 −0,4 %), größter Rückgang 6,0 %. Funding-Carry
+2026: 5,6 %, große Stablecoin-Vaults 4 bis 10 %. 4 Tage Sperre nach jeder Einzahlung, deshalb kein Bot, der hin und her
+schiebt, sondern eine Karte zum Anlegen und Zurückholen.
+
+## 8. Weitere geprüfte Ideen
+
+- **Stablecoin-Paare als eigener LP-Bot** (DefiLlama, 22.12.2026): Paare in den DEXen der App über 300.000 $ TVL bringen
+  im 30-Tage-Schnitt meist 5 bis 9 % (USDC/USDT Base 5,6 bis 15 %, Arbitrum 6,8 %, Polygon 8,9 %), also kaum mehr als
+  ein Vault ohne Arbeit; höhere Werte haben Token mit Kursrisiko (reUSDe, EURC). Der Pool-Finder zeigt sie schon.
+- **Arbitrage, Sniping, Copy-Trading, Grid:** wie früher abgelehnt.
 
 ## Bekannt aus früheren Messungen (CLAUDE.md, Liste G)
 

@@ -14,8 +14,12 @@ import {
   type CoreMarket,
   CORE_DEPOSIT_WALLET,
   EVM_TRANSFER_FEE_HYPE,
+  HLP_LOCK_DAYS,
+  HLP_VAULT,
   HYPE_BRIDGE,
   type PerpAccount,
+  type VaultEquity,
+  type VaultRecord,
   USDC_CORE_INDEX,
   USD_CLASS_TRANSFER_FIELDS,
   bridgeToken,
@@ -24,10 +28,13 @@ import {
   crossingWei,
   floorTo,
   parsePerpAccount,
+  parseVaultEquities,
+  parseVaultRecord,
   systemAddress,
   toCoreTransferData,
   usdClassTransferAction,
   usdcDepositData,
+  vaultTransferAction,
   wireNumber,
   type CoreSwapPlan,
   CoreSwapError,
@@ -59,7 +66,7 @@ import {
 } from '../hypercore.ts';
 import { sleep } from '../timers.ts';
 import type { ApiRequest } from './device.ts';
-import { type Child, h, money } from './dom.ts';
+import { type Child, dateTime, h, money } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { tokenAvatar } from './logos.ts';
 import { approveCalls, sendAndWait } from './tx.ts';
@@ -73,6 +80,8 @@ const MARKET_MAX_AGE_MS = 10 * 60_000;
 const BALANCES_MAX_AGE_MS = 60_000;
 /** A failed reading is not tried again before this. */
 const RETRY_AFTER_MS = 30_000;
+/** HLP's record (60 KB) is read again after this time. */
+const HLP_MAX_AGE_MS = 10 * 60_000;
 /** HYPE that stays on HyperEVM for gas when "Max" moves HYPE to HyperCore. */
 const GAS_RESERVE = parseUnits('0.02', 18);
 /** How long the app waits to see a transfer arrive on the other side. */
@@ -158,6 +167,13 @@ export class HyperCoreView {
   private perp?: PerpAccount;
   private readonly perpForm = { toPerp: true, amount: '' };
   private perpMessage = '';
+  /** Deposits in vaults of Hyperliquid (HLP and others). */
+  private vaults: VaultEquity[] = [];
+  private hlp?: VaultRecord;
+  private hlpAt?: number;
+  private hlpLoading = false;
+  private readonly hlpForm = { deposit: true, amount: '' };
+  private hlpMessage = '';
   private readonly swapForm: { pay: number; receive: number; amount: string; slippage: number } = { pay: HYPE_CORE.index, receive: 0, amount: '', slippage: 1 };
   private plan?: { plan: CoreSwapPlan; payAmount: number; at: number };
   private quoting = false;
@@ -239,14 +255,18 @@ export class HyperCoreView {
       this.evmHype = undefined;
       this.bigBlocks = undefined;
       this.perp = undefined;
+      this.vaults = [];
+      this.hlp = undefined;
+      this.hlpAt = undefined;
       this.evmBalances.clear();
       this.evmBalancesRead = false;
     }
     this.address = address;
     try {
-      const [spot, perps] = await Promise.all([
+      const [spot, perps, vaults] = await Promise.all([
         this.info({ type: 'spotClearinghouseState', user: address }),
         this.info({ type: 'clearinghouseState', user: address }).catch(() => undefined),
+        this.info({ type: 'userVaultEquities', user: address }).catch(() => undefined),
       ]);
       const balances = parseSpotBalances(spot);
       if (this.wantMarket || balances.some((balance) => Number(balance.total) > 0)) await this.loadMarket();
@@ -256,6 +276,13 @@ export class HyperCoreView {
           this.perp = parsePerpAccount(perps);
         } catch {
           // an answer the app does not read: the perps account stays as it was
+        }
+      }
+      if (vaults !== undefined) {
+        try {
+          this.vaults = parseVaultEquities(vaults);
+        } catch {
+          // the same: the last known deposits stay
         }
       }
       this.balancesAt = Date.now();
@@ -314,7 +341,7 @@ export class HyperCoreView {
   /** Dollar value of everything on HyperCore (undefined before the first reading). */
   totalUsd(): number | undefined {
     if (!this.balances) return undefined;
-    return this.holdings().reduce((sum, holding) => sum + (holding.usd ?? 0), 0) + (this.perp?.accountValue ?? 0);
+    return this.holdings().reduce((sum, holding) => sum + (holding.usd ?? 0), 0) + (this.perp?.accountValue ?? 0) + this.vaults.reduce((sum, vault) => sum + vault.equity, 0);
   }
 
   // ------------------------------------------------------------------ wallet card
@@ -337,7 +364,17 @@ export class HyperCoreView {
           },
         ]
       : [];
-    return [...this.coreItems(), ...perpRow];
+    const vaultRows = this.vaults.map((vault) => ({
+      usd: vault.equity,
+      element: h(
+        'li',
+        { class: 'wallet-token wallet-core wallet-hl-vault', onclick: () => this.hooks.openBridge() },
+        tokenAvatar('USDC', HYPERCORE_ID),
+        h('span', { class: 'wallet-symbol' }, h('strong', {}, 'USDC'), h('span', { class: 'small muted' }, vault.vault === HLP_VAULT ? 'Hyperliquid HLP' : 'Hyperliquid Vault')),
+        h('span', { class: 'wallet-values' }, h('span', { class: 'wallet-usd' }, money(vault.equity)), h('span', { class: 'wallet-amount small muted' }, num(vault.equity, 6))),
+      ),
+    }));
+    return [...this.coreItems(), ...perpRow, ...vaultRows];
   }
 
   private coreItems(): { usd?: number; element: HTMLElement }[] {
@@ -829,6 +866,162 @@ export class HyperCoreView {
         return true;
       },
     );
+  }
+
+  // ------------------------------------------------------------------ HLP: the exchange's own vault
+
+  private loadHlp(): void {
+    const address = this.address;
+    if (!address || !this.supported || this.hlpLoading) return;
+    const now = Date.now();
+    // after a failure too: the next try waits, drawing the page must not start it again at once
+    if (this.hlpAt !== undefined && now - this.hlpAt < (this.hlp ? HLP_MAX_AGE_MS : RETRY_AFTER_MS)) return;
+    this.hlpLoading = true;
+    void this.info({ type: 'vaultDetails', vaultAddress: HLP_VAULT, user: address })
+      .then((body) => {
+        if (address === this.address) this.hlp = parseVaultRecord(body);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.hlpAt = Date.now();
+        this.hlpLoading = false;
+        this.bump();
+      });
+  }
+
+  /** USDC the deposit form can use: free in perps, the rest comes over from the spot account first. */
+  private hlpRoom(): number {
+    return (this.perp?.withdrawable ?? 0) + (this.coreHolding(USDC_CORE_INDEX)?.available ?? 0);
+  }
+
+  /** USDC into HLP and back (vaultTransfer); shown while there is USDC on HyperCore or a deposit. */
+  hlpCard(): HTMLElement | null {
+    const mine = this.vaults.find((vault) => vault.vault === HLP_VAULT);
+    if (!mine && !(this.hlpRoom() > 0)) return null;
+    this.loadHlp();
+    const record = this.hlp;
+    const form = this.hlpForm;
+    const locked = mine?.lockedUntil !== undefined && mine.lockedUntil > Date.now() ? mine.lockedUntil : undefined;
+    const direction = (deposit: boolean, label: string) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: form.deposit === deposit ? 'active' : '',
+          onclick: () => {
+            form.deposit = deposit;
+            form.amount = '';
+            this.hlpMessage = '';
+            this.bump();
+          },
+        },
+        label,
+      );
+    const input = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'USDC-Betrag (HLP)', autocomplete: 'off', value: form.amount });
+    input.addEventListener('input', () => {
+      form.amount = input.value;
+    });
+    const max = h(
+      'button',
+      {
+        type: 'button',
+        class: 'link small',
+        onclick: () => {
+          form.amount = wireNumber(floorTo(form.deposit ? this.hlpRoom() : (mine?.equity ?? 0), 6), 6).replace('.', ',');
+          this.bump();
+        },
+      },
+      'Max',
+    );
+    const side = (label: string, value: string) => h('span', { class: 'split-part' }, h('span', { class: 'muted' }, `${label} `), h('strong', {}, value));
+    const percent = (value: number) => `${num(value * 100, 1)} %`;
+    return h(
+      'section',
+      { class: 'card hypercore-hlp' },
+      h('h3', { class: 'logo-line' }, tokenAvatar('USDC', HYPERCORE_ID), ' USDC im HLP-Vault von Hyperliquid'),
+      h(
+        'p',
+        { class: 'wallet-split' },
+        side('Angelegt', `${num(mine?.equity ?? 0, 2)} USDC`),
+        mine && record?.profit !== undefined ? side('Verdient', `${record.profit < 0 ? '−' : '+'}${num(Math.abs(record.profit), 2)} USDC`) : null,
+      ),
+      record
+        ? h(
+            'p',
+            { class: 'small hlp-record' },
+            [
+              record.year === undefined ? '' : `Letzte 12 Monate ${percent(record.year)}`,
+              record.month === undefined ? '' : `letzte 30 Tage aufs Jahr ${percent(record.month)}`,
+              record.fall === undefined ? '' : `größter Rückgang im Jahr ${percent(record.fall)}`,
+              `im Vault ${money(record.tvl)}`,
+            ]
+              .filter((part) => part !== '')
+              .join(' · '),
+          )
+        : h('p', { class: 'small muted' }, this.hlpAt === undefined || this.hlpLoading ? 'Lade die Rendite …' : 'Die Rendite ist gerade nicht lesbar.'),
+      h('div', { class: 'segmented hlp-direction', role: 'group', 'aria-label': 'Richtung (HLP)' }, direction(true, 'Anlegen'), direction(false, 'Zurückholen')),
+      h('label', { class: 'field' }, h('span', {}, 'Betrag in USDC'), h('div', { class: 'row' }, input, max)),
+      h('button', { type: 'button', class: 'primary wide hlp-transfer', disabled: !form.deposit && (!mine || locked !== undefined), onclick: () => this.confirmHlp() }, form.deposit ? 'In HLP anlegen' : 'Aus HLP zurückholen'),
+      this.hlpMessage ? h('p', { class: 'small warning', role: 'alert' }, this.hlpMessage) : null,
+      locked === undefined ? null : h('p', { class: 'small warning' }, `Gesperrt bis ${dateTime(locked)}: Nach jeder Einzahlung lässt Hyperliquid ${HLP_LOCK_DAYS} Tage nichts zurück.`),
+      h(
+        'p',
+        { class: 'small muted' },
+        `HLP ist der Market-Maker der Börse selbst: Er stellt Kauf- und Verkaufsorders und übernimmt Liquidationen, Gewinn und Verlust teilen sich die Einleger. Kein fester Zins, er kann auch verlieren. Nach jeder Einzahlung ${HLP_LOCK_DAYS} Tage gesperrt. Das Geld kommt aus dem Perps-Konto (fehlt dort etwas, aus dem Spot-Konto) und geht dorthin zurück; lass genug für Bots, die auf Hyperliquid handeln.`,
+      ),
+    );
+  }
+
+  private confirmHlp(): void {
+    const form = this.hlpForm;
+    const mine = this.vaults.find((vault) => vault.vault === HLP_VAULT);
+    this.hlpMessage = '';
+    const value = typedNumber(form.amount);
+    const room = form.deposit ? this.hlpRoom() : (mine?.equity ?? 0);
+    if (value === undefined) this.hlpMessage = 'Bitte einen Betrag eingeben.';
+    else if (value > room + 1e-9) this.hlpMessage = `So viel USDC ${form.deposit ? 'ist auf HyperCore nicht frei' : 'liegt nicht im HLP-Vault'} (${num(room, 6)}).`;
+    else if (form.deposit && this.hlp && !this.hlp.open) this.hlpMessage = 'HLP nimmt gerade keine Einzahlungen an.';
+    if (this.hlpMessage || value === undefined) {
+      this.bump();
+      return;
+    }
+    const amount = floorTo(value, 6);
+    const deposit = form.deposit;
+    this.hooks.openDialog(
+      deposit ? 'In HLP anlegen?' : 'Aus HLP zurückholen?',
+      [
+        h('p', {}, `${num(amount, 6)} USDC ${deposit ? 'in den HLP-Vault von Hyperliquid' : 'aus dem HLP-Vault ins Perps-Konto'}`),
+        deposit ? h('p', { class: 'small warning' }, `Danach sind alle deine USDC in HLP ${HLP_LOCK_DAYS} Tage gesperrt. HLP kann auch verlieren.`) : null,
+      ],
+      deposit ? 'Anlegen' : 'Zurückholen',
+      () => {
+        void this.hooks.runTrade(deposit ? 'USDC in HLP anlegen' : 'USDC aus HLP zurückholen', (progress) => this.moveHlp(amount, deposit, progress));
+        return true;
+      },
+    );
+  }
+
+  /** USDC from the perps account into HLP or back (vaultTransfer, an L1 action signed by the wallet). */
+  async moveHlp(amount: number, deposit: boolean, progress: (text: string) => void = () => undefined): Promise<void> {
+    const engine = this.hooks.wallet.requireEngine();
+    if (deposit) {
+      await this.read(engine.address);
+      const missing = Math.ceil((amount - (this.perp?.withdrawable ?? 0)) * 1e6 - 1e-6) / 1e6;
+      if (missing > 0) await this.movePerps(wireNumber(missing, 6), true, progress);
+    }
+    progress(deposit ? 'USDC in den HLP-Vault …' : 'USDC aus dem HLP-Vault …');
+    const nonce = this.nonce();
+    const action = vaultTransferAction(HLP_VAULT, deposit, amount);
+    const signature = await signL1Action(this.signer(), action, nonce);
+    await this.exchange(exchangeBody(action, nonce, signature));
+    const shown = `${num(amount, 6)} USDC`;
+    this.hooks.history.add({ at: Date.now(), chainId: HYPERCORE_ID, kind: 'vault', title: `${shown} ${deposit ? 'in HLP angelegt' : 'aus HLP zurück'}`, detail: 'Hyperliquid HLP-Vault', hash: `core-${nonce}`, status: 'ok' });
+    this.hooks.log.push('info', undefined, `${shown} ${deposit ? 'in den HLP-Vault von Hyperliquid eingezahlt' : 'aus dem HLP-Vault von Hyperliquid zurückgeholt'}.`);
+    this.hlpForm.amount = '';
+    this.hlpAt = undefined;
+    await this.read(engine.address).catch(() => undefined);
+    this.hooks.toast(deposit ? `${shown} liegen im HLP-Vault.` : `${shown} sind im Perps-Konto.`);
+    this.bump();
   }
 
   // ------------------------------------------------------------------ tab Swap → HyperCore

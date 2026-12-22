@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addSample, emptyStats, finalResult, joinStats, positionResult, profitAndLoss, resultTotal, successorScore, totalProfitAndLoss } from '../src/pnl.ts';
+import { type PnlSource, addSample, emptyStats, finalResult, joinStats, positionResult, profitAndLoss, resultTotal, successorScore, totalProfitAndLoss } from '../src/pnl.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -168,4 +168,15 @@ test('only a position that starts soon after the other one, with a similar value
   assert.equal(successorScore(last, { t: last.t + 8 * 24 * HOUR, v: 1000 }), undefined, 'eine Woche später');
   assert.equal(successorScore(last, { t: last.t + HOUR, v: 2100 }), undefined, 'mehr als doppelt so groß');
   assert.equal(successorScore(last, { t: last.t + HOUR, v: 450 }), undefined);
+});
+
+test('percentages of an interval that is only partly recorded relate to the money that was in, not to a sliver of it', () => {
+  const now = 100 * DAY;
+  const hour = DAY / 24;
+  // two positions of 1,000 $ recorded for an hour, +10 $ each: +1 % in the last 24 hours, not +24 %
+  const source = (): PnlSource => ({ stats: { ...emptyStats('USD', now - hour), samples: [{ t: now - hour, v: 1000, g: 0, p: 0 }] }, current: 1010 });
+  const day = totalProfitAndLoss([source(), source()], now).find((entry) => entry.key === 'tag')!;
+  assert.equal(day.amount, 20);
+  assert.ok(Math.abs(day.percent! - 1) < 1e-9, String(day.percent));
+  assert.equal(day.partial, true);
 });

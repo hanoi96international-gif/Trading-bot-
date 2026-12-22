@@ -115,7 +115,9 @@ export function totalProfitAndLoss(sources: PnlSource[], now: number): PnlValue[
   const firstAt = Math.min(...used.map((source) => source.stats.samples[0]!.t));
   const result: PnlValue[] = [];
   for (const { key, label, ms } of INTERVALS) {
-    const start = Number.isFinite(ms) ? now - ms : firstAt;
+    // before the first sample there is nothing to weigh: a day of which an hour is recorded counts as that hour, or the
+    // money of a new position would count for a twenty-fourth and its percentage show twenty-four times too much
+    const start = Math.max(firstAt, now - ms);
     const length = Math.max(1, now - start);
     let amount = 0;
     let base = 0;
@@ -149,7 +151,7 @@ export function totalProfitAndLoss(sources: PnlSource[], now: number): PnlValue[
       amount,
       base,
       percent: invested > 0 ? (amount / invested) * 100 : undefined,
-      partial: Number.isFinite(ms) && firstAt > start,
+      partial: Number.isFinite(ms) && firstAt > now - ms,
     });
   }
   return result;

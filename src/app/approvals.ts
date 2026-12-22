@@ -4,6 +4,7 @@
 // ones a page in the app's browser asked for (noted when they are signed), and one the user types.
 import { Contract, type Provider, getAddress, isAddress } from 'ethers';
 import { ERC20_ABI, PERMIT2_ABI } from '../abis.ts';
+import { isDefinite } from '../apr.ts';
 import { DEXES, PERMIT2 } from '../dexes.ts';
 import { lazyInterface } from '../lazy-interface.ts';
 import { KYBER_ROUTER } from './aggregator.ts';
@@ -116,7 +117,7 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
  * Open approvals of the wallet on a chain. Reads go out together (Multicall3 in the app's provider). `failed`: reads
- * that got no answer (a token without allowance(), an RPC that failed) — with none answered at all the scan throws.
+ * that got no answer (an RPC that failed) — with none answered at all the scan throws.
  */
 export async function scanApprovals(provider: Provider, scan: ApprovalScan, now = Date.now()): Promise<{ list: Approval[]; asked: number; failed: number }> {
   const notes = (scan.notes ?? []).filter((note) => note.chainId === scan.chainId);
@@ -132,6 +133,8 @@ export async function scanApprovals(provider: Provider, scan: ApprovalScan, now 
     try {
       use(await call);
     } catch (error) {
+      // the address answered: no such contract on this chain (Permit2 is not everywhere) or not such a function
+      if (isDefinite(error)) return;
       failed++;
       firstError ??= error;
     }

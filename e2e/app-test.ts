@@ -44,7 +44,7 @@ import {
 } from '../src/solana/programs.ts';
 import { SOLANA_RPCS } from '../src/solana/rpc.ts';
 import { MULTICALL3_CODE } from '../src/multicall3-code.ts';
-import { AGENT_TYPES, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, USD_CLASS_TRANSFER_FIELDS, actionHash, systemAddress } from '../src/hypercore.ts';
+import { AGENT_TYPES, HLP_VAULT, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, USD_CLASS_TRANSFER_FIELDS, actionHash, systemAddress } from '../src/hypercore.ts';
 import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
@@ -670,6 +670,9 @@ solana.setLamports(SOL_POOL, 1_000_000_000_000n);
 const core = {
   usdc: 0,
   perp: 0,
+  /** The deposit in HLP and until when it is locked. */
+  hlp: 0,
+  hlpLockedUntil: 0,
   hypeSent: 0,
   usdt0Sent: 0,
   bigBlocks: false,
@@ -769,6 +772,17 @@ async function hyperCoreExchange(body: string): Promise<{ status: number; body: 
       return { filled: { totalSz: order.s, avgPx: String(mark), oid: core.nextOid++ } };
     });
     return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses } } }) };
+  }
+  if (action.type === 'vaultTransfer') {
+    assert.equal(action.vaultAddress, HLP_VAULT);
+    const amount = Number(action.usd) / 1e6;
+    if (action.isDeposit) {
+      if (amount > core.perp + 1e-9) return err('Insufficient balance for vault deposit');
+      core.hlpLockedUntil = Date.now() + 4 * 86_400_000;
+    } else if (Date.now() < core.hlpLockedUntil || amount > core.hlp + 1e-9) return err('Cannot withdraw during lockup period after depositing.');
+    core.perp += action.isDeposit ? -amount : amount;
+    core.hlp += action.isDeposit ? amount : -amount;
+    return done();
   }
   if (action.type === 'usdClassTransfer') {
     const amount = Number(action.amount);
@@ -982,6 +996,14 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     if (info.type === 'frontendOpenOrders') {
       const orders = core.stops.map((stop) => ({ coin: stop.coin, side: stop.isBuy ? 'B' : 'A', sz: String(stop.size), oid: stop.oid, isTrigger: true, triggerPx: String(stop.triggerPx), reduceOnly: true, orderType: 'Stop Market', isPositionTpsl: false }));
       return { status: 200, body: JSON.stringify(orders) };
+    }
+    if (info.type === 'userVaultEquities') {
+      assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: die eigenen Vaults');
+      return { status: 200, body: JSON.stringify(core.hlp > 0 ? [{ vaultAddress: HLP_VAULT, equity: core.hlp.toFixed(6), lockedUntilTimestamp: core.hlpLockedUntil }] : []) };
+    }
+    if (info.type === 'vaultDetails') {
+      const vault = JSON.parse(fixture('hl-hlp.json')) as Record<string, unknown>;
+      return { status: 200, body: JSON.stringify({ ...vault, followerState: core.hlp > 0 ? { allTimePnl: '0.42' } : null }) };
     }
     if (info.type === 'userRole') {
       assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: die eigene Rolle');
@@ -3141,6 +3163,43 @@ console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore,
   await shot('26d-hypercore-perps');
   ok('HyperCore Perps: 20 USDC vom Spot- ins Perps-Konto (usdClassTransfer, von der Wallet signiert)');
 
+  // HLP: 25 USDC, 5 of them still in the spot account; locked for four days, then all back
+  const hlp = page.locator('section.hypercore-hlp');
+  await until('HLP-Karte', async () => /Letzte 12 Monate [\d,]+ %/.test((await hlp.innerText()).replace(/\u00a0/g, ' ')), 60);
+  await hlp.getByLabel('USDC-Betrag (HLP)').fill('9999');
+  await hlp.getByRole('button', { name: 'In HLP anlegen' }).click();
+  assert.match(await hlp.getByRole('alert').innerText(), /auf HyperCore nicht frei/);
+  await hlp.getByLabel('USDC-Betrag (HLP)').fill('25');
+  await hlp.getByRole('button', { name: 'In HLP anlegen' }).click();
+  assert.match(await page.locator('.dialog').innerText(), /25 USDC in den HLP-Vault[\s\S]*4 Tage gesperrt/);
+  await page.locator('.dialog').getByRole('button', { name: 'Anlegen', exact: true }).click();
+  await until('USDC in HLP', async () => core.hlp === 25 && /Angelegt\s+25 USDC/.test(await hlp.innerText()), 60);
+  assert.ok(core.perp < 1e-9, `aus Spot nur, was im Perps-Konto fehlte (${core.perp})`);
+  const vaultTransfer = core.actions.find((entry) => entry.type === 'vaultTransfer')!;
+  assert.equal(vaultTransfer.signer, bot.address, 'von der Wallet signiert');
+  assert.deepEqual([vaultTransfer.action.usd, vaultTransfer.action.isDeposit], [25_000_000, true]);
+  assert.ok((await auths()).includes('USDC in HLP anlegen'));
+  await hlp.getByRole('button', { name: 'Zurückholen', exact: true }).click();
+  assert.match(await hlp.innerText(), /Gesperrt bis /);
+  assert.ok(await hlp.getByRole('button', { name: 'Aus HLP zurückholen' }).isDisabled(), 'gesperrt: kein Knopf');
+  await scrollTo(hlp);
+  await shot('26e-hypercore-hlp');
+  await gotoTab('Übersicht');
+  await until('HLP in der Wallet', async () => /Hyperliquid HLP[\s\S]*25,00 \$/.test((await page.locator('.wallet-hl-vault').innerText()).replace(/\u00a0/g, ' ')), 30);
+  core.hlpLockedUntil = Date.now() - 1000;
+  await gotoTab('Swap');
+  await page.locator('.swap-modes').getByRole('button', { name: 'Bridge' }).click();
+  await page.evaluate(() => (window as any).aeroApp.onAlarm?.());
+  await until('Sperre vorbei', async () => !(await hlp.getByRole('button', { name: 'Aus HLP zurückholen' }).isDisabled()), 120);
+  await hlp.getByRole('button', { name: 'Max' }).click();
+  await hlp.getByRole('button', { name: 'Aus HLP zurückholen' }).click();
+  await page.locator('.dialog').getByRole('button', { name: 'Zurückholen', exact: true }).click();
+  await until('HLP leer', async () => core.hlp === 0 && Math.abs(core.perp - 25) < 1e-9 && /Angelegt\s+0 USDC/.test(await hlp.innerText()), 60);
+  // the rest of the test counts on 20 USDC in the perps account
+  core.usdc += 5;
+  core.perp = 20;
+  ok('HLP-Vault: 25 USDC angelegt (5 davon erst aus dem Spot-Konto), in der Wallet mitgezählt, 4 Tage gesperrt, danach alles zurück');
+
   // USDT0 to HyperCore: an ERC-20 transfer to its system address 0x20…010c, back with spotSend to the same address
   const usdt0Bridge = () => page.locator('section.hypercore-bridge');
   await usdt0Bridge().getByLabel('Token', { exact: true }).selectOption('268');
@@ -5021,7 +5080,8 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
   await page.getByRole('button', { name: 'Freigaben ansehen' }).click();
   await until('Suche fertig', async () => !(await dialog.locator('.approvals-state').innerText()).startsWith('Sucht'), 120);
   const rows = dialog.locator('.approval-chain li');
-  const unlimited = rows.filter({ hasText: 'Unbegrenzt USDC' }).filter({ hasText: 'Aero, Positionen' });
+  // (the position manager of the test chain is none the app knows by name)
+  const unlimited = rows.filter({ hasText: 'Unbegrenzt USDC' }).filter({ hasText: `${npmAddress.slice(0, 6)}…${npmAddress.slice(-4)}` });
   assert.equal(await unlimited.count(), 1, await dialog.innerText());
   assert.match(await plain(unlimited), /könnte jetzt [\d.]+,\d\d \$ nehmen/);
   assert.ok((await d.usdc.allowance(bot.address, npmAddress)) > 2n ** 127n);

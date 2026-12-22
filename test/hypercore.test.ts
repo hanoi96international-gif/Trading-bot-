@@ -38,6 +38,10 @@ import {
   toCoreTransferData,
   usdClassTransferAction,
   usdcDepositData,
+  HLP_VAULT,
+  parseVaultEquities,
+  parseVaultRecord,
+  vaultTransferAction,
 } from '../src/hypercore.ts';
 
 // the key of the tests in Hyperliquid's Python SDK (tests/signing_test.py)
@@ -247,4 +251,35 @@ test('perps: usdClassTransfer signed like the SDK (HyperliquidTransaction:UsdCla
   assert.ok(account.accountValue > 1_000_000 && account.withdrawable > 0 && account.withdrawable <= account.accountValue);
   assert.deepEqual(parsePerpAccount(null), { accountValue: 0, withdrawable: 0, positions: 0 });
   assert.throws(() => parsePerpAccount({ balances: [] }));
+});
+
+test('HLP: vaultTransfer in millionths of a dollar, signed as an L1 action', async () => {
+  const action = vaultTransferAction(HLP_VAULT, true, 12.345678);
+  assert.deepEqual(action, { type: 'vaultTransfer', vaultAddress: HLP_VAULT, isDeposit: true, usd: 12_345_678 });
+  assert.deepEqual(Object.keys(action), ['type', 'vaultAddress', 'isDeposit', 'usd'], 'order of the fields: they are hashed');
+  // 0.29 * 1e6 is 289999.99999999994 in floating point
+  assert.equal(vaultTransferAction(HLP_VAULT, false, 0.29).usd, 290_000);
+  const wallet = new Wallet('0x' + '22'.repeat(32));
+  const signature = await signL1Action(wallet, action, 1_797_679_000_000);
+  const domain = { name: 'Exchange', version: '1', chainId: 1337, verifyingContract: ZeroAddress };
+  const types = { Agent: [{ name: 'source', type: 'string' }, { name: 'connectionId', type: 'bytes32' }] };
+  assert.equal(verifyTypedData(domain, types, { source: 'a', connectionId: actionHash(action, 1_797_679_000_000) }, signature), wallet.address);
+});
+
+test('HLP: record of the exchange (22.12.2026) and the own deposit', () => {
+  const body = JSON.parse(readFileSync(new URL('./fixtures/hl-hlp.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  const now = Date.UTC(2026, 11, 22);
+  const record = parseVaultRecord(body, now);
+  assert.ok(record.tvl > 100e6 && record.open && record.profit === undefined);
+  assert.ok(record.year! > 0.07 && record.year! < 0.13, `Jahr ${record.year}`);
+  assert.ok(record.month! > 0.02 && record.month! < 0.2, `Monat ${record.month}`);
+  assert.ok(record.fall! >= 0 && record.fall! < 0.06, `Rückgang ${record.fall}`);
+  assert.equal(parseVaultRecord({ ...body, followerState: { allTimePnl: '-1.5' }, allowDeposits: false }, now).profit, -1.5);
+  assert.equal(parseVaultRecord({ ...body, allowDeposits: false }, now).open, false);
+  assert.throws(() => parseVaultRecord({ status: 'err' }));
+  assert.deepEqual(parseVaultEquities([{ vaultAddress: '0xDFc24b077bc1425ad1dea75bcb6f8158e10df303', equity: '100.5', lockedUntilTimestamp: 1_797_679_000_000 }, { vaultAddress: '0x1', equity: '0.0' }]), [
+    { vault: HLP_VAULT, equity: 100.5, lockedUntil: 1_797_679_000_000 },
+  ]);
+  assert.deepEqual(parseVaultEquities(null), []);
+  assert.throws(() => parseVaultEquities({}));
 });

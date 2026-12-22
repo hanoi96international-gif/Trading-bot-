@@ -49,6 +49,8 @@ export interface ToolsHooks {
   /** Stops the bot for good (the app starts again right after). */
   halt(): Promise<void>;
   walletTokens(): readonly WalletToken[];
+  /** Resolves once the wallet's balances are read (right after a start they are not), or could not be read. */
+  balancesRead(): Promise<void>;
   /** Chains the wallet is on, with the tokens of its positions there. */
   walletChains(): Map<string, string[]>;
   /** Vaults the app deposited into: they were allowed to take the deposit. */
@@ -356,13 +358,16 @@ export class ToolsView {
   private async scan(list: HTMLElement, extra: string[], closed: () => boolean): Promise<void> {
     const engine = this.hooks.engine();
     if (!engine) return;
+    clear(list);
+    const state = h('p', { class: 'small muted approvals-state' }, 'Sucht …');
+    list.appendChild(state);
+    // which tokens to ask about, and what a contract could take of them
+    await this.hooks.balancesRead();
+    if (closed()) return;
     const notes = this.hooks.notes.list();
     const chains = this.hooks.walletChains();
     for (const note of notes) if (!chains.has(note.chainId)) chains.set(note.chainId, []);
     const ids = [...chains.keys()].filter((id) => knownChainIds(this.hooks.settings).includes(id));
-    clear(list);
-    const state = h('p', { class: 'small muted approvals-state' }, 'Sucht …');
-    list.appendChild(state);
     let found = 0;
     const missed: string[] = [];
     for (const [index, chainId] of ids.entries()) {
@@ -374,8 +379,7 @@ export class ToolsView {
         if (closed()) return;
         found += result.list.length;
         if (result.list.length) list.insertBefore(await this.chainApprovals(chainId, result.list), state);
-        // a token without allowance() answers nothing: only many missing answers mean that the chain was not read
-        if (result.failed > result.asked / 4) missed.push(chainLabel(chainId));
+        if (result.failed > 0) missed.push(chainLabel(chainId));
       } catch {
         missed.push(chainLabel(chainId));
       }

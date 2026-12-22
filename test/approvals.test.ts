@@ -77,6 +77,25 @@ test('the scan finds approvals of tokens, of Permit2 and of all positions; unlim
   await assert.rejects(scanApprovals(node([], [], [], true), { chainId: '8453', owner: ME, tokens: [WETH] }, now), /no answer/);
 });
 
+test('a chain without Permit2 is still read in full', async () => {
+  const { AbstractProvider, Network } = await import('ethers');
+  // every address answers with nothing, like one without a contract; the token answers allowance()
+  class Empty extends AbstractProvider {
+    override async _detectNetwork() {
+      return Network.from(8453);
+    }
+    override async _perform(request: { method: string; transaction?: { to?: string } }): Promise<any> {
+      if (request.method === 'chainId') return 8453;
+      if (request.method === 'call') return request.transaction!.to!.toLowerCase() === WETH.toLowerCase() ? `0x${'0'.repeat(63)}9` : '0x';
+      throw new Error(request.method);
+    }
+  }
+  const { list, asked, failed } = await scanApprovals(new Empty(Network.from(8453), { cacheTimeout: -1 }), { chainId: '8453', owner: ME, tokens: [WETH] });
+  assert.ok(asked > list.length, 'auch Permit2 gefragt');
+  assert.equal(failed, 0);
+  assert.ok(list.length > 0 && list.every((entry) => entry.kind === 'token' && entry.amount === 9n));
+});
+
 test('revoking: 0 at the token, 0 at Permit2, false for all positions', () => {
   const token = revokeCall({ chainId: '8453', kind: 'token', token: USDC, spender: PAGE, amount: 1n });
   assert.deepEqual([token.to, ...iface.decodeFunctionData('approve', token.data)], [USDC, PAGE, 0n]);

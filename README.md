@@ -54,6 +54,12 @@ der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrec
    ETH für Gas …“ und schaut alle 5 Minuten nach (zählt nicht als Fehler). Bis 1.56.0 pausierte er nach 5 Fehlern
    „insufficient funds for intrinsic transaction cost“ eine Stunde lang.
 4. **Tauschen**, sodass das Verhältnis der beiden Tokens zur neuen Range passt. Getauscht wird im selben Pool.
+   **Ab 1.64.0** fragt er vorher auch KyberSwap und Velora und nimmt deren Weg, wenn er nach dem zusätzlichen Gas mehr
+   bringt (mindestens 0,01 %, und das Mehr muss das Gas anderthalbmal decken; ohne Dollar-Kurse erst ab 0,2 %). Er gibt
+   dafür nur genau den Betrag frei. Scheitert der Weg oder antwortet keiner in 6 Sekunden, tauscht er wie bisher im
+   eigenen Pool. Gilt auch für Compound und Auflösen. Gemessen am 22.12.2026 (15 Paare auf Base, BNB Chain und
+   Polygon): bei 500 $ meist 0,03 bis 0,2 % mehr, bei 5.000 $ 0,2 bis 1 %, in dünnen Pools bis 1,9 %, in den größten
+   Stablecoin- und WBNB-Pools nichts.
 5. **Neue Position anlegen** um den aktuellen Preis: mit derselben ±-Spanne wie die Position, mit der du
    angefangen hast (z. B. −10 % / +10 %), oder mit der Spanne, die du von Hand eingestellt hast.
 6. **Nachlegen (ab 1.3.0):** Was beim Anlegen nicht ins Verhältnis gepasst hat, tauscht er passend und zahlt es
@@ -1559,6 +1565,48 @@ auch ihre Aufzeichnung; was damals entfernt wurde, lässt sich aus der App herau
 Der Reiter „Verlauf“ listet alle Rebalances und Compounds, darunter das Protokoll mit jedem Schritt. Bei
 jeder Position gibt es zusätzlich ihren eigenen „Verlauf“.
 
+**Was die Position verdient (ab 1.64.0):** Der Gewinn/Verlust enthält den Kurs der Token. Darunter stehen deshalb zwei
+Zeilen ohne ihn:
+
+- **Verdient:** Gebühren und Rewards seit Beginn der Aufzeichnung, mit dem Wert zu der Zeit, als sie entstanden, und
+  aufs Jahr gerechnet.
+- **Gegen nur halten:** wie viel mehr oder weniger du hast, als wenn die Token vom Anfang einfach im Wallet geblieben
+  wären. Steht hier dauerhaft ein Minus, lohnt sich die Position nicht, auch wenn der Gewinn insgesamt grün ist.
+
+„Woraus es sich ergibt“ zeigt die Teile: Gebühren, Rewards, Gas, Tauschkosten beim Rebalance, Range (was das
+Verkaufen in steigende und Kaufen in fallende Kurse kostet) und die Kursänderung der Token. Auf der Übersicht steht die
+Summe aller Positionen. Aufgezeichnet wird ab dem Update; was vorher war, lässt sich nicht nachrechnen.
+
+**Prozent am ersten Tag (behoben in 1.64.0):** Solange erst ein Teil des Tages aufgezeichnet war, bezog sich die
+Prozentzahl der Summe nur auf einen Bruchteil des Geldes und war viel zu hoch.
+
+### Tabelle aller Transaktionen (ab 1.64.0)
+
+Reiter „Verlauf“ → „Alle Transaktionen als Tabelle“: Die App schreibt zu jeder Transaktion, die sie sendet, Datum,
+Chain, Vorgang, Token, Menge, Dollar-Kurs, Wert und Netzwerkgebühr auf, gelesen von der Chain, auch auf Solana und für
+Webseiten im Browser der App. „Als Tabelle speichern“ macht daraus eine CSV-Datei für Excel, LibreOffice oder ein
+Steuerprogramm, je Jahr oder alles. Trades auf Hyperliquid stehen nicht darin, und Transaktionen von vor 1.64.0 auch
+nicht. Die Tabelle ist keine Steuerberatung.
+
+### Tagesbericht und Wächter (ab 1.64.0)
+
+Optionen → „Tagesbericht und Wächter“:
+
+- **Tagesbericht:** einmal am Tag eine Meldung (auch über Telegram), ohne Wahl um 20 Uhr: Ergebnis der letzten 24 Stunden,
+  verdiente Gebühren und Rewards, wie viele Positionen in der Range sind, was der Bot getan hat und was auf dich
+  wartet. Nur bei eingeschaltetem Bot. Abschaltbar.
+- **Wächter (nur Android):** Ist das Handy aus, ohne Netz oder die App von Android beendet, kann sie dich nicht selbst
+  warnen. Ein Dienst wie healthchecks.io kann es: Dort kostenlos einen „Check“ anlegen (Period 30 Minuten, Grace 30
+  Minuten) und seine Adresse eintragen. Solange der Bot läuft, ruft die App sie regelmäßig auf; bleibt der Anruf aus,
+  schreibt dir der Dienst. Er erfährt nichts über Wallet oder Positionen, nur dass angerufen wurde. „Speichern und
+  Wächter testen“ prüft es sofort.
+
+### Alle Positionen auflösen (ab 1.64.0)
+
+Der Knopf „Alle Positionen auflösen“ holt jede Position auf jeder Chain ins Wallet, nach einer Bestätigung mit
+Fingerabdruck/PIN, wahlweise alles in Dollar getauscht oder die Token, wie sie kommen. Er ist für den Fall gedacht, dass du schnell raus willst.
+Er wirkt nur auf Liquiditätspositionen; der Not-Aus im Reiter „Bots“ hält nur die Bots an.
+
 ### Benachrichtigungen
 
 Die App meldet sich auf dem Handy, auch wenn sie geschlossen ist:
@@ -1903,6 +1951,15 @@ Perps). Deine Adresse (0x…) gilt auf beiden; das Guthaben auf HyperCore sieht 
   beiden Konten USDC hat) überträgt USDC zwischen deinem Spot- und deinem Perps-Konto auf HyperCore (`usdClassTransfer`,
   von der App signiert, ohne Gebühr). Aus dem Perps-Konto geht nur, was Hyperliquid als abziehbar meldet. Die App
   handelt keine Perps; offene Positionen zeigt die Karte nur an.
+- **HLP-Vault (ab 1.64.0):** Die Karte „USDC im HLP-Vault von Hyperliquid“ (Reiter „Swap“ → „Bridge“, sobald USDC auf
+  HyperCore liegt) legt USDC in HLP an und holt es zurück. HLP ist der Market-Maker der Börse: Er stellt Kauf- und
+  Verkaufsorders, übernimmt Liquidationen, und Gewinn wie Verlust teilen sich die Einleger. Nach jeder Einzahlung ist
+  das Geld **4 Tage gesperrt**. Es kommt aus dem Perps-Konto (fehlt dort etwas, vorher aus dem Spot-Konto) und geht
+  dorthin zurück. Die Karte zeigt, was angelegt ist, was es verdient hat, und die Rendite der letzten 12 Monate und 30
+  Tage, aus Hyperliquids Zahlen gerechnet; in der Wallet zählt es mit. **Gemessen am 22.12.2026:** 2023 (ab Mai)
+  +40 %, 2024 +61 %, 2025 +17 %, 2026 +9,9 %, größter Rückgang etwa 6 % (Punkte im Abstand von rund 12 Tagen, dazwischen
+  kann es tiefer gewesen sein). Kein fester Zins, und das Risiko von Hyperliquid selbst bleibt. Lass genug USDC im
+  Perps-Konto, wenn Bots auf Hyperliquid handeln.
 - **Tauschen (Reiter „Swap“ → „HyperCore“):** auf HyperCores Orderbuch, z. B. HYPE gegen USDC. „Kurs holen“ liest
   das Orderbuch und zeigt, was etwa und mindestens ankommt. Die App sendet eine Order „sofort oder gar nicht“ (IOC)
   mit Preisgrenze (die gewählte Slippage hinter der letzten Stufe des Buchs, die der Betrag braucht): Was bis zur
@@ -2372,6 +2429,23 @@ Kurssturz verkauft er unter dem Auslösepreis.
   Android-Keystore, der das Gerät nicht verlassen kann. Er ist von Backups ausgenommen und lässt sich in der
   App weder anzeigen noch exportieren. Die Seed-Phrase wird nie gespeichert.
 - Während der Eingabe sperrt die App Screenshots und Bildschirmaufnahmen.
+- **Sicherung (ab 1.64.0):** Optionen → „Sicherung“ speichert Positionen mit Gewinn und Verlust, Einstellungen, Bots,
+  Verlauf und die Tabelle in einer Datei, verschlüsselt mit deinem Passwort (AES-256, Schlüssel aus dem Passwort mit
+  PBKDF2). **Der private Schlüssel ist nicht dabei**: Auf einem neuen Gerät trägst du zuerst ihn oder die Seed-Phrase
+  ein, dann bringt „Sicherung zurückholen …“ den Rest zurück. Danach sind Bot und Bots aus, damit nichts doppelt
+  läuft; angefangene Vorgänge werden nicht wiederholt. Eine Sicherung passt nur zu ihrer Wallet. Ohne Passwort ist die
+  Datei wertlos, auch für dich.
+- **Freigaben (ab 1.64.0):** Optionen → „Freigaben“ zeigt, welche Verträge Token aus deiner Wallet nehmen dürfen, wie
+  viel, und was sie gerade nehmen könnten, auch über Permit2 und für ganze Positionen („Alle Positionen“). „Entziehen“
+  setzt die Freigabe mit einer Transaktion auf 0. Die App selbst gibt immer nur den Betrag frei, den sie braucht;
+  Webseiten verlangen oft unbegrenzt. Geprüft werden die Token deiner Wallet und Positionen bei allen Verträgen, die
+  die App kennt, und bei denen, die du seit 1.64.0 im Browser der App freigegeben hast. Öffentliche RPCs geben keine
+  Liste aller früheren Freigaben heraus: Für einen anderen Vertrag trägst du seine Adresse ein.
+- **Privat senden (ab 1.64.0):** Auf Ethereum und der BNB Chain warten Transaktionen öffentlich sichtbar auf ihren Block.
+  Andere können vor deinem Tausch kaufen und danach verkaufen („Sandwich“). Die App schickt Tausche dort zuerst direkt
+  an Block-Bauer (Ethereum: MEV Blocker, Flashbots; BNB Chain: PancakeSwap, 48 Club). Nimmt sie dort keiner oder ist
+  sie nach 40 bzw. 12 Sekunden in keinem Block, geht dieselbe Transaktion den normalen Weg. Abschaltbar unter Optionen
+  → „Privat senden“; eine eigene RPC-URL hat Vorrang.
 - Der Bot verbindet sich nur mit den RPC-Adressen der Chains deiner Positionen und, wenn eingerichtet, mit
   Telegram. Der Pool-Finder lädt die öffentliche Pool-Liste von DefiLlama (`yields.llama.fi`, ohne Wallet-Adresse
   oder andere Daten von dir). Tauschen fragt KyberSwap (`aggregator-api.kyberswap.com`) und Velora (`api.paraswap.io`),
@@ -2422,7 +2496,8 @@ aktuell (API 36). Was hilft:
 - Im Tiefschlaf (Doze) entscheidet Android, wann Apps aufwachen. Mit „Akku-Optimierung aus“ und „Genaue
   Weckzeiten“ klappt es meist im Intervall, im ungünstigsten Fall alle 10 bis 15 Minuten. Mit „Handy wach
   halten“ sofort.
-- Ist das Handy aus oder ohne Netz, passiert nichts. Wer es völlig ausfallsicher braucht, nimmt den Bot auf
+- Ist das Handy aus oder ohne Netz, passiert nichts (der Wächter kann dich dann warnen, siehe „Tagesbericht und
+  Wächter“). Wer es völlig ausfallsicher braucht, nimmt den Bot auf
   einem Server.
 - Der Browser der App braucht eine aktuelle „Android System WebView“ (über den Play Store). Ist sie zu alt,
   sagt die App das beim Öffnen.
@@ -3346,6 +3421,23 @@ Tausch über KyberSwap und Velora auf einem Fork (ab 1.62.0): **`npm run fork:ag
 `FORK_CHAIN` 8453 oder 42161, `FORK_AGGREGATORS`): echte Angebote, von der App geprüft und ausgeführt (ETH → USDC →
 cbBTC/WBTC → ETH). Velora nimmt gern Marktmacher, deren Preise nur für den nächsten Block gelten; auf einem Fork lehnen
 sie ab, deshalb fragt der Test dort nur nach Pools (auf der echten Chain simuliert geht auch dieser Weg).
+
+Verdienst, Sicherung, Freigaben, Tabelle, Bericht (ab 1.64.0): `src/earnings.ts` rechnet aus jedem Blick auf eine
+Position (offene Gebühren, Rewards, Mengen), was dazukam; ein Rückgang der offenen Beträge gilt als abgeholt. Kein
+Schritt des Bots muss etwas buchen, das gilt für jeden DEX und Solana (`Stats.earn`, Anzeige `src/app/result-ui.ts`).
+`src/app/tools-ui.ts` (`ToolsView`) hat die Dialoge, dahinter `backup.ts` (Datei wie der Tresor der Web-App
+verschlüsselt, `restoreBackup` lässt offene Vorgänge weg), `approvals.ts` (`scanApprovals`: `isDefinite` trennt „kein
+solcher Vertrag“ von „keine Antwort“), `ledger.ts` (Kassenbuch: Warteschlange `kassenbuch-offen`, je Monat ein
+Eintrag), `daily-report.ts`, `heartbeat.ts`. `src/private-rpc.ts` nennt die privaten RPCs; `platform.saveFile` und
+`openFile` öffnen auf Android den Dateidialog (`Documents.java`).
+
+Tausch beim Rebalance über einen Aggregator (ab 1.64.0): `pairRoute` in `src/rebalancer.ts` fragt den eigenen Quoter und
+alle `aggregators` zugleich, `routeWorthIt` entscheidet, `swapPairWith` sendet; `RebalanceState.routeTried` sorgt für
+genau einen Versuch je Tausch, danach gilt der eigene Pool. Szenario W in `e2e/lokaler-test.ts`.
+
+HLP (ab 1.64.0): `vaultTransferAction`, `parseVaultEquities`, `parseVaultRecord` in `src/hypercore.ts`, Karte `hlpCard`
+in `src/app/hypercore-ui.ts`. Die Rendite kommt aus `pnlHistory` und `accountValueHistory` (Gewinn je Schritt durch den
+mittleren Wert), nicht aus Hyperliquids Feld `apr`.
 
 Gewinn/Verlust je Position (ab 1.63.0): Die Aufzeichnung (`Stats` im gespeicherten Zustand) rechnet `src/pnl.ts` aus:
 `positionResult` mit dem Wert von jetzt oder dem letzten bekannten (`asOf`), `joinStats` hängt zwei Aufzeichnungen
