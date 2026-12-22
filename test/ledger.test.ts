@@ -107,7 +107,7 @@ test('a price that is missing right now is asked for again; a token without one 
   await ledger.work();
   assert.deepEqual(ledger.months(), [], 'waits for the price');
   usd = 7;
-  clock.now += 20_000;
+  clock.now += 30_000;
   await ledger.work();
   assert.deepEqual(ledger.entries(0, Number.MAX_SAFE_INTEGER)[0]!.moves.map((move) => move.usd), [7, 7]);
 
@@ -115,7 +115,7 @@ test('a price that is missing right now is asked for again; a token without one 
   const other = `0x${'cd'.repeat(32)}`;
   ledger.track({ chainId: '8453', hash: other, kind: 'swap' });
   for (let i = 0; i < 5; i++) {
-    clock.now += 20_000;
+    clock.now += 30_000;
     await ledger.work();
   }
   const entry = ledger.entries(0, Number.MAX_SAFE_INTEGER).find((each) => each.hash === other)!;

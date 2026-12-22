@@ -72,9 +72,12 @@ const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 3 * 60 * 60_000;
 /** A new transaction is read after a moment: its title often follows it, and other nodes see it then as well. */
 const FIRST_LOOK_MS = 8_000;
-/** A price nobody can tell right now (the app just started, no network) is asked for again; some tokens have none. */
+/**
+ * A price nobody can tell right now (the app just started, no network) is asked for again, longer than the oracle
+ * remembers none (a minute); some tokens have none.
+ */
 const PRICE_TRIES = 3;
-const PRICE_RETRY_MS = 15_000;
+const PRICE_RETRY_MS = 25_000;
 const MAX_QUEUE = 500;
 const ARC_ID = CHAINS.find((chain) => chain.name === 'Arc')?.id;
 
