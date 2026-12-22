@@ -2525,6 +2525,7 @@ ok('Nach dem Neustart: Schlüssel aus dem Tresor, Position und Einstellungen da,
   await gotoTab('Pools');
   await until('Pool-Listen nach dem Start ohne Netz', async () => !/nicht geladen/.test(await page.locator('section.pool-finder').innerText()), 90);
   assert.ok(Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0')) > 3, 'noch einmal gelesen');
+  await gotoTab('Positionen');
   ok('Pool-Finder: nach dem Neustart der App wieder gelesen, nach einem Start ohne Netz von selbst noch einmal');
 }
 
