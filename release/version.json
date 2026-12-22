@@ -1,15 +1,19 @@
 {
-  "versionCode": 91,
-  "versionName": "1.63.0",
-  "apk": "aero-bot-1.63.0.apk",
-  "size": 2906999,
-  "sha256": "7e844fdf5f0a98c21993ca3b1dc43b1ab3f4c2f2640bc579d9d3c458c6e0132f",
+  "versionCode": 92,
+  "versionName": "1.64.0",
+  "apk": "aero-bot-1.64.0.apk",
+  "size": 2931119,
+  "sha256": "229de17c5edf2bd576154e2105227b2584a17ce7f885ee32175b4d7d628f1ae8",
   "minSdk": 26,
   "notes": [
-    "Gewinn und Verlust bleiben nach Update und Neustart stehen: Die Summe zeigt sofort alle Positionen, auch wenn eine Chain gerade nicht antwortet",
-    "Jede Position zeigt Gewinn/Verlust gesamt groß auf der Karte, über alle Rebalances hinweg, auch während eines Rebalance",
-    "Position auf einem anderen Gerät oder auf der Seite des DEX neu aufgestellt: Gewinn/Verlust und Verlauf laufen weiter",
-    "Solana-Positionen (Orca, Raydium, Meteora) zeichnen Gewinn und Verlust jetzt auch auf, ab diesem Update",
-    "Start ohne Netz: Die App bleibt bedienbar und lädt alles von selbst nach, sobald das Netz da ist"
+    "Verdienst je Position: Gebühren und Rewards, Kosten und der Vergleich mit „nur halten“ stehen auf jeder Karte (zählt ab diesem Update)",
+    "Mehr beim Tauschen: Rebalance, Compound und Auflösen nehmen KyberSwap oder Velora, wenn der Weg mehr bringt als der eigene Pool",
+    "Sicherung: Gewinn/Verlust, Einstellungen, Bots und Verlauf als verschlüsselte Datei (Optionen → Sicherung)",
+    "Freigaben ansehen und entziehen (Optionen → Freigaben)",
+    "Tagesbericht als Meldung und ein Wächter, der dich warnt, wenn die App steht",
+    "Knopf „Alle Positionen auflösen“",
+    "Privat senden auf Ethereum und BNB Chain: Mitleser sehen deine Tausche nicht vorher",
+    "Alle Transaktionen als Tabelle speichern (Reiter Verlauf)",
+    "USDC im HLP-Vault von Hyperliquid anlegen und zurückholen (Reiter Swap → Bridge)"
   ]
 }
