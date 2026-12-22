@@ -85,11 +85,12 @@ import {
   withdrawMinimums,
 } from './math.ts';
 import type { Notifier } from './notify.ts';
-import { type PnlValue, addSample, emptyStats, profitAndLoss } from './pnl.ts';
+import { type PnlValue, type PositionResult, addSample, emptyStats, joinStats, positionResult, profitAndLoss } from './pnl.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import {
   type BotState,
   type GasTopUp,
+  type HistoryEntry,
   type PaidToken,
   type Payout,
   type PendingTx,
@@ -547,6 +548,8 @@ export interface BotStatus {
   gasEth?: number;
   /** Value samples for profit and loss (read only). */
   stats?: Readonly<Stats>;
+  /** Profit or loss since the record began, across all rebalances; also while the position cannot be valued (`asOf`). */
+  result?: PositionResult;
   history: {
     kind: OperationKind;
     at: number;
@@ -556,6 +559,8 @@ export interface BotStatus {
     priceUpper?: number;
     manual: boolean;
     staking?: 'gestaked' | 'entstaked';
+    /** Opened anew outside this app (another device, the DEX's page). */
+    elsewhere?: boolean;
   }[];
 }
 
@@ -1494,10 +1499,11 @@ export class Rebalancer {
       meta ? humanPrice(sqrtPriceAtTick(tick), meta.token0.decimals, meta.token1.decimals) : undefined;
     const hours = this.cfg.compoundHours;
     const last = this.state.lastCompoundAt;
+    // after a rebalance the view of the old position is never shown under the number of the new one
+    const position = this.view && (this.view.tokenId === this.state.tokenId || this.state.rebalance) ? this.view : undefined;
     return {
       tokenId: this.state.tokenId,
-      // after a rebalance the view of the old position is never shown under the number of the new one
-      position: this.view && (this.view.tokenId === this.state.tokenId || this.state.rebalance) ? this.view : undefined,
+      position,
       pair: this.view && `${this.view.token0}/${this.view.token1}`,
       outOfRangeSince: this.state.outOfRangeSince,
       rebalance: rb && {
@@ -1535,6 +1541,7 @@ export class Rebalancer {
       leftover1: meta && human(this.state.leftover1, meta.token1),
       gasEth: this.state.stats?.gasEth,
       stats: this.state.stats,
+      result: positionResult(this.state.stats, Date.now(), position?.pnl?.length ? position.totalValue : undefined, this.lastValue),
       history: this.state.history
         .slice(-30)
         .reverse()
@@ -1543,12 +1550,50 @@ export class Rebalancer {
           at: entry.at,
           oldTokenId: entry.oldTokenId,
           newTokenId: entry.newTokenId,
-          priceLower: price(entry.tickLower),
-          priceUpper: price(entry.tickUpper),
+          priceLower: entry.priceLower ?? price(entry.tickLower),
+          priceUpper: entry.priceUpper ?? price(entry.tickUpper),
           manual: entry.manual ?? false,
           staking: entry.staking,
+          ...(entry.elsewhere ? { elsewhere: true } : {}),
         })),
     };
+  }
+
+  /**
+   * Goes on with the record of the position this one took the place of (closed and opened anew outside this app, or
+   * moved to another pool): profit and loss keep their beginning, its rebalances stay in the history. False if the two
+   * records do not fit (another unit, overlapping times, no value yet).
+   */
+  continueRecord(before: { stats: Stats; history: BotStatus['history']; tokenId?: string }, moved: boolean): boolean {
+    const own = this.state.stats;
+    const joined = own && joinStats(before.stats, own, moved);
+    if (!joined) return false;
+    const at = own.samples[0]!.t;
+    const start = this.state.start;
+    this.state.stats = joined;
+    // the status lists the newest first, the state keeps the oldest first
+    const earlier: HistoryEntry[] = [...before.history].reverse().map((entry) => ({
+      ...(entry.kind === 'rebalance' ? {} : { kind: entry.kind }),
+      at: entry.at,
+      oldTokenId: entry.oldTokenId,
+      newTokenId: entry.newTokenId,
+      tickLower: 0,
+      tickUpper: 0,
+      priceLower: entry.priceLower ?? 0,
+      priceUpper: entry.priceUpper ?? 0,
+      manual: entry.manual,
+      ...(entry.staking ? { staking: entry.staking } : {}),
+      ...(entry.elsewhere ? { elsewhere: true } : {}),
+    }));
+    const tokenId = start?.tokenId ?? this.state.tokenId;
+    if (tokenId && before.tokenId && before.tokenId !== tokenId && start) {
+      earlier.push({ at, oldTokenId: before.tokenId, newTokenId: tokenId, tickLower: start.tickLower, tickUpper: start.tickUpper, elsewhere: true });
+    }
+    this.state.history = [...earlier, ...this.state.history];
+    if (this.view?.pnl?.length && this.view.totalValue !== undefined) this.view.pnl = profitAndLoss(joined, this.view.totalValue, Date.now());
+    if (this.lastValue) this.lastValue = { ...this.lastValue, g: joined.gas, p: joined.payout };
+    this.save();
+    return true;
   }
 
   /** Reads the APR again (button and timer in the app), also for ranges typed in the app. */
@@ -5112,7 +5157,7 @@ export class Rebalancer {
     })();
     // a price that cannot be read now only skips this sample: it must never stop the check of the range
     const pricesRead =
-      stats?.unit === 'USD'
+      stats
         ? Promise.all([usd(meta.token0.address), usd(meta.token1.address), rewardAddress ? usd(getAddress(rewardAddress)) : undefined])
         : Promise.resolve([undefined, undefined, undefined] as const);
     const aprRead = this.aprView(position, meta, pool).then(
@@ -5145,6 +5190,7 @@ export class Rebalancer {
     let usd1: number | undefined;
     let rewardUsd: number | undefined;
     if (stats) {
+      if (stats.unit !== 'USD' && prices[0] !== undefined && prices[1] !== undefined) this.toDollars(stats, prices[1], meta.token1.symbol);
       if (stats.unit === 'USD') {
         [usd0, usd1] = [prices[0], prices[1]];
         if (usd0 !== undefined && usd1 !== undefined) {
@@ -5609,6 +5655,20 @@ export class Rebalancer {
     stats.gasEth += eth;
     const ethInUnit = await this.ethInUnit();
     if (ethInUnit !== undefined) stats.gas += eth * ethInUnit;
+  }
+
+  /**
+   * The record began in token1 because no dollar price could be read then: with one it goes on in dollars (as recorded
+   * until now, at the price of now), so the position counts in the total again.
+   */
+  private toDollars(stats: Stats, usd: number, symbol: string): void {
+    stats.unit = 'USD';
+    stats.gas *= usd;
+    stats.payout *= usd;
+    stats.samples = stats.samples.map((sample) => ({ t: sample.t, v: sample.v * usd, g: sample.g * usd, p: sample.p * usd }));
+    if (this.lastValue) this.lastValue = { t: this.lastValue.t, v: this.lastValue.v * usd, g: this.lastValue.g * usd, p: this.lastValue.p * usd };
+    this.save();
+    this.out.log(`Gewinn/Verlust der Position jetzt in Dollar (bisher in ${symbol}, umgerechnet zum Kurs von jetzt).`);
   }
 
   /** Rewards that stay in the wallet count as paid out (they leave the position). */

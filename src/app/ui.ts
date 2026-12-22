@@ -17,7 +17,8 @@ import {
   listedTokens,
   searchListed,
 } from '../token-list.ts';
-import type { PnlValue } from '../pnl.ts';
+import { finalResult, resultTotal } from '../pnl.ts';
+import { pnlLine, resultBox, signClass } from './result-ui.ts';
 import {
   type ApyWindow,
   type FinderPool,
@@ -2168,7 +2169,9 @@ export class AppUi {
       const view = slot.bot?.position;
       const current = view?.apr?.current;
       const apr = view && current && current.earning !== 'nichts' ? this.earningNow(slot, view).apr : undefined;
-      const value = view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : '–';
+      // before the position is read again (after a start of the app): its last value known
+      const value =
+        view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : slot.result && !view ? money(slot.result.value, slot.result.unit) : '–';
       const open = view ? openEarnings(view) : undefined;
       card.appendChild(
         h(
@@ -2194,6 +2197,7 @@ export class AppUi {
             'span',
             { class: 'summary-side' },
             h('strong', {}, value),
+            pnlLine(slot.result, 'summary-pnl'),
             h('span', { class: 'summary-meta' }, apr !== undefined ? h('span', { class: 'small good' }, `APR ${percent(apr)}`) : null, badge(slot)),
           ),
         ),
@@ -2229,7 +2233,7 @@ export class AppUi {
         'span',
         { class: 'event-main' },
         h('strong', {}, `${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}`, pairName ? h('span', { class: 'muted' }, ` · ${pairName}`) : null),
-        h('span', { class: 'small muted' }, `${chainName} · ${ids}${range}${ended ? ' · beendet' : ''}`),
+        h('span', { class: 'small muted' }, `${chainName} · ${ids}${range}${entry.elsewhere ? ' · außerhalb dieser App' : ''}${ended ? ' · beendet' : ''}`),
       ),
       h('span', { class: 'event-when small muted' }, dateTime(entry.at)),
     );
@@ -4710,11 +4714,23 @@ export class AppUi {
   }
 
   private totalCard(status: EngineStatus): HTMLElement | null {
-    const total = status.total;
+    // with the positions on Solana (another part of the app reads them)
+    const [evm, solana] = [this.engine!.resultSources(status.slots), this.solanaView.positions.results()];
+    const total = resultTotal(
+      {
+        list: [...evm.list, ...solana.list],
+        value: evm.value + solana.value,
+        positions: evm.positions + solana.positions,
+        ended: evm.ended + solana.ended,
+        skipped: evm.skipped + solana.skipped,
+        older: evm.older + solana.older,
+      },
+      Date.now(),
+    );
     if (!total) return null;
     const list = total.pnl ?? [];
     const chosen = list.find((entry) => entry.label === this.pnlPeriod) ?? list[list.length - 1];
-    const cls = chosen ? (chosen.amount > 0 ? 'good' : chosen.amount < 0 ? 'bad' : '') : '';
+    const cls = signClass(chosen?.amount);
     const parts = [
       `Wert jetzt ${money(total.value)}`,
       `${total.positions} ${total.positions === 1 ? 'Position' : 'Positionen'}`,
@@ -4753,6 +4769,13 @@ export class AppUi {
       chosen?.partial ? h('p', { class: 'small muted' }, `${chosen.label}: die Aufzeichnung ist jünger, also seit ihrem Beginn.`) : null,
       list.length > 1 ? periods : null,
       h('p', { class: 'small muted' }, `${parts.join(' · ')}. Mit Kursänderung, Gebühren und Rewards, abzüglich Gas.`),
+      total.older
+        ? h(
+            'p',
+            { class: 'small muted pnl-older' },
+            `${total.older === 1 ? '1 Position zählt' : `${total.older} Positionen zählen`} mit dem letzten bekannten Wert (noch nicht neu gelesen oder gerade im Rebalance).`,
+          )
+        : null,
       total.ended
         ? h(
             'button',
@@ -4766,7 +4789,24 @@ export class AppUi {
 
   /** Positions that left the app, with their result: it stays in the total. */
   private endedCard(status: EngineStatus): HTMLElement | null {
-    if (!status.ended.length) return null;
+    const { positions } = this.solanaView;
+    const entries = [
+      ...status.ended.map((entry) => ({
+        ...entry,
+        title: `${entry.pair ? `${entry.pair} ` : ''}${entry.label}`,
+        remove: () => this.engine?.removeEnded(entry.id, entry.endedAt),
+      })),
+      ...positions.endedList.map((entry) => ({
+        title: entry.label.replace(', Solana)', ')'),
+        chainName: 'Solana',
+        endedAt: entry.endedAt,
+        reason: entry.reason,
+        unit: entry.stats.unit,
+        result: finalResult(entry.stats),
+        remove: () => positions.removeEnded(entry.id, entry.endedAt),
+      })),
+    ].sort((a, b) => b.endedAt - a.endedAt);
+    if (!entries.length) return null;
     return h(
       'section',
       { class: 'card', id: 'beendet' },
@@ -4779,13 +4819,13 @@ export class AppUi {
       h(
         'ul',
         { class: 'history' },
-        ...status.ended.map((entry) => {
+        ...entries.map((entry) => {
           const result = entry.result;
-          const cls = result ? (result.amount > 0 ? 'good' : result.amount < 0 ? 'bad' : '') : '';
+          const cls = signClass(result?.amount);
           return h(
             'li',
             {},
-            h('strong', {}, `${entry.pair ? `${entry.pair} ` : ''}${entry.label}`),
+            h('strong', {}, entry.title),
             ` · ${entry.chainName}`,
             h('br'),
             result
@@ -4803,10 +4843,10 @@ export class AppUi {
                 onclick: () =>
                   this.confirm(
                     'Aus der Liste löschen?',
-                    `${entry.pair ? `${entry.pair} ` : ''}${entry.label} verschwindet aus dieser Liste und zählt nicht mehr im Gewinn/Verlust aller Positionen.`,
+                    `${entry.title} verschwindet aus dieser Liste und zählt nicht mehr im Gewinn/Verlust aller Positionen.`,
                     'Löschen',
                     () => {
-                      this.engine?.removeEnded(entry.id, entry.endedAt);
+                      entry.remove();
                       this.update(true);
                     },
                   ),
@@ -4912,13 +4952,17 @@ export class AppUi {
             now.finder ? h('span', { class: 'small muted fables-apr' }, now.finder) : null,
           ),
         ),
+        resultBox(slot.result, { rebalances: rebalanceCount(bot.history), running: Boolean(bot.rebalance) }),
         rewardsHero(view, slot.chainId),
         this.merklLine(slot, view),
         this.rangeBox(slot, view),
         this.positionOps(slot, view, bot),
       ]);
-    } else if (!slot.error && !slot.ending) {
-      card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
+    } else {
+      // not read yet (right after a start of the app, a chain that does not answer): the result as last recorded
+      const box = resultBox(slot.result, { rebalances: rebalanceCount(bot?.history ?? []) });
+      if (box) card.appendChild(box);
+      if (!slot.error && !slot.ending) card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
     }
 
     const modes = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Modus' });
@@ -4996,9 +5040,6 @@ export class AppUi {
               bot.gasEth ? kv('Gas bisher', `${amount(bot.gasEth)} ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}`) : null,
             ),
           ),
-          view.pnl?.length
-            ? this.details(`pnl-${slot.id}`, `Gewinn/Verlust (${view.unit === 'USD' ? 'US-Dollar' : view.unit})`, pnlTable(view.pnl, view.unit))
-            : null,
           bot.history.length
             ? this.details(
                 `verlauf-${slot.id}`,
@@ -7888,31 +7929,9 @@ function kv(label: string, value: string): HTMLElement {
   return h('div', { class: 'kv' }, h('span', { class: 'label' }, label), h('span', {}, value));
 }
 
-function pnlTable(list: PnlValue[] | undefined, unit: string | undefined, withEnded = false): HTMLElement {
-  const table = h('div', { class: 'pnl' });
-  for (const entry of list ?? []) {
-    const cls = entry.amount > 0 ? 'good' : entry.amount < 0 ? 'bad' : '';
-    table.appendChild(
-      h(
-        'div',
-        { class: 'pnl-row' },
-        h('span', {}, entry.label, entry.partial ? h('sup', {}, '*') : null),
-        h('span', { class: cls }, money(entry.amount, unit ?? 'USD', true)),
-        h('span', { class: `${cls} small` }, percent(entry.percent, true)),
-      ),
-    );
-  }
-  if (list?.some((entry) => entry.partial)) {
-    table.appendChild(h('p', { class: 'small muted' }, '* Aufzeichnung ist jünger als der Zeitraum: seit Beginn der Aufzeichnung.'));
-  }
-  table.appendChild(
-    h(
-      'p',
-      { class: 'small muted' },
-      `Wertänderung inkl. Kursänderung, Gebühren und Rewards, abzüglich Gas${withEnded ? ', mit den beendeten Positionen' : ''}.`,
-    ),
-  );
-  return table;
+/** Rebalances in the record of a position (compounds, increases and claims are none). */
+function rebalanceCount(history: readonly { kind: string }[]): number {
+  return history.filter((entry) => entry.kind === 'rebalance').length;
 }
 
 /** "Heute", "Gestern" or the date, above the entries of a day in the protocol. */

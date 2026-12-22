@@ -2140,6 +2140,8 @@ export class BotRunner {
             this.log(bot, 'warnung', `Einstellungen der alten Position nicht übernommen (${errorText(error)}): bitte in der Positionskarte prüfen.`);
           }
           this.retarget(move.slotId, added.id);
+          // the position goes on in the other pool: its profit or loss too
+          engine.follow(added.id, move.slotId);
         } catch (error) {
           into = ` Sie ist nicht in der App (${errorText(error)}): füge sie im Reiter Positionen mit der Nummer hinzu.`;
         }

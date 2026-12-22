@@ -61,6 +61,8 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     a: 0n,
     b: 0n,
     sol: 2_000_000_000n,
+    /** What each transaction costs in SOL beside the pair (lamports). */
+    fee: 0n,
     /** Other tokens in the wallet (rewards not in the pair). */
     rewards: new Map<string, bigint>(),
     sent: [] as string[],
@@ -259,14 +261,14 @@ export function botOn(
     quickRetryMs: [1, 1],
   });
   positions.attach(fake.wallet as never, fake.trader as never);
-  type Out = { signature: string; lastValid: number; changeA: string; changeB: string; mark?: string; gained?: Record<string, string>; at: number };
+  type Out = { signature: string; lastValid: number; changeA: string; changeB: string; mark?: string; gained?: Record<string, string>; sol?: string; at: number };
   const internal = positions as unknown as {
     send: (
       instructions: Instruction[],
       spend: Map<string, bigint>,
       progress: unknown,
       options: { job?: { out?: Out }; mark?: string; signer?: { address: string } },
-    ) => Promise<{ signature: string; changeA: bigint; changeB: bigint }>;
+    ) => Promise<{ signature: string; changeA: bigint; changeB: bigint; sol: bigint }>;
     snapshot: () => Promise<{ a: bigint; b: bigint; sol: bigint }>;
     save: () => void;
   };
@@ -292,6 +294,7 @@ export function botOn(
         changeB: changeB.toString(),
         mark: options.mark,
         ...(Object.keys(gained).length ? { gained } : {}),
+        ...(fake.state.fee ? { sol: (-fake.state.fee).toString() } : {}),
         at: clock.now,
       };
       internal.save();
@@ -302,7 +305,7 @@ export function botOn(
       fake.state.crashed = true;
       return new Promise<never>(() => undefined);
     }
-    return { signature, changeA, changeB };
+    return { signature, changeA, changeB, sol: -fake.state.fee };
   };
   /** ± percent of the position's range now. */
   const width = () => {

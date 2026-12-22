@@ -799,7 +799,10 @@ async function hyperCoreExchange(body: string): Promise<{ status: number; body: 
  * a vault and out again would cost more than a month of interest, and the bot rightly leaves it.
  */
 let cheapTips = false;
+/** No answer of any RPC (the phone without a network). */
+let rpcDown = false;
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
+  if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
   if (SOLANA_RPCS.includes(url)) return { status: 200, body: solana.handle(body) };
   if (HYPEREVM_RPCS.includes(url)) return hyperEvmPost(body);
   try {
@@ -1383,6 +1386,11 @@ assert.ok(
   'ohne eine weitere Prüfung abzuwarten',
 );
 await page.locator('summary', { hasText: 'Verlauf' }).click();
+// profit or loss: open on the card, and it goes on across the rebalance
+const resultText = async (of = card) => (await of.locator('.position-pnl').first().innerText()).replace(/[\u00a0\u202f]/g, ' ');
+await until('Gewinn/Verlust über den Rebalance hinweg', async () => /über 1 Rebalance hinweg/.test(await resultText()), 30);
+assert.match(await resultText(), /gewinn\/verlust gesamt/i);
+assert.match(await resultText(), /[+−]?\d+,\d+ \$/);
 await shot('4-nach-rebalance');
 const notes: string[] = await page.evaluate(() => (window as any).__notifications);
 const done = notes.find((note) => note.startsWith('✅ Rebalanced · '));
@@ -2433,7 +2441,9 @@ for (const log of missedReceipt!.logs) {
 assert.equal(await gauge.stakedContains(bot.address, missedId), true);
 const slotsBeforeRestart = JSON.parse((await storage()).einstellungen!).slots.length;
 assert.ok((await storage()).protokoll, 'Protokoll im Speicher');
-// the log line as the browser writes it, then the app process ends
+const resultBefore = await resultText(page.locator('section.position').first());
+// the log line as the browser writes it, then the app process ends; the new one has no network at first
+rpcDown = true;
 await page
   .evaluate((hash) => {
     const fake = JSON.parse(localStorage.getItem('__fake') ?? '{}');
@@ -2450,6 +2460,26 @@ await page
   }, missedReceipt!.hash)
   .catch(() => undefined);
 await page.waitForLoadState();
+{
+  // an update starts the app the same way: the results are there at once, with the last values known
+  await gotoTab('Übersicht');
+  const older = page.locator('section.pnl-card .pnl-older');
+  await older.waitFor({ timeout: 20_000 });
+  const sum = (await page.locator('section.pnl-card').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.match(sum, /[+−]?\d+,\d+ \$/, sum);
+  assert.match(sum, /mit dem letzten bekannten Wert/);
+  assert.ok((await page.locator('.summary-pnl').count()) >= 1, 'auch in der Kurzliste');
+  await gotoTab('Positionen');
+  const kept = await resultText(page.locator('section.position').first());
+  assert.match(kept, /Mit dem Wert von \d\d:\d\d Uhr/);
+  const since = (text: string) => /seit [^\n,]+/.exec(text)?.[0];
+  assert.equal(since(kept), since(resultBefore), 'seit demselben Tag');
+  assert.match(kept, /über \d+ Rebalances? hinweg/);
+  await shot('5a-ergebnis-nach-neustart');
+  rpcDown = false;
+  await gotoTab('Übersicht');
+  ok('Gewinn/Verlust: offen auf der Positionskarte, läuft über den Rebalance weiter und ist nach einem Neustart (Update) auch ohne Netz sofort da, in Karte, Kurzliste und Summe');
+}
 await page.getByText(`Neue Position #${missedId}`).waitFor({ timeout: 60_000 });
 assert.equal(JSON.parse((await storage()).einstellungen!).slots.length, slotsBeforeRestart + 1, 'verpasste Position übernommen');
 await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
@@ -2568,6 +2598,62 @@ console.log('\n=== Positionen auf aero.xyz geschlossen, geleert, weggeschickt ==
       'Hinweis an der Position, nach der Bestätigung von selbst aus der App entfernt, mit Benachrichtigung; ' +
       'ihr Ergebnis bleibt unter „Beendete Positionen“ und im Gewinn/Verlust aller Positionen',
   );
+}
+
+// ================================================================== a rebalance outside this app
+console.log('\n=== Position außerhalb der App neu aufgestellt ===');
+{
+  // as a rebalance on another device does it: everything out, a new position of the same pool from it
+  const endedBefore = JSON.parse((await storage()).beendet ?? '[]') as { id: string; tokenId?: string; reason: string; stats?: { samples: { t: number }[] } }[];
+  const before = endedBefore.find((entry) => /ist leer/.test(entry.reason))!;
+  const old = await d.npm.positions(BigInt(before.tokenId!));
+  const at = Math.floor((await tick()) / 100) * 100;
+  // about the same value as before (the last one recorded of the old position), half in each token
+  const samples = before.stats!.samples as unknown as { t: number; v: number }[];
+  const worth = samples[samples.length - 1]!.v;
+  const half = amounts((worth / 2 / 3000).toFixed(6), (worth / 2).toFixed(2));
+  const receipt = await (
+    await (d.npm.connect(bot) as Contract).mint({
+      token0: old.token0,
+      token1: old.token1,
+      tickSpacing: old.tickSpacing,
+      tickLower: at - 1000,
+      tickUpper: at + 1000,
+      amount0Desired: half[0],
+      amount1Desired: half[1],
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: bot.address,
+      deadline: 2n ** 40n,
+      sqrtPriceX96: 0n,
+    })
+  ).wait();
+  let anew = 0n;
+  for (const log of receipt!.logs) {
+    if (log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n) anew = BigInt(log.topics[3]!);
+  }
+  console.log(`  alte Position #${before.tokenId}: ${worth.toFixed(2)} $, neue #${anew}`);
+  await gotoTab('DEXe');
+  await page.getByPlaceholder('Nummer, z. B. 12345').fill(anew.toString());
+  await page.getByRole('button', { name: 'Hinzufügen' }).click();
+  await page.locator('.dialog', { hasText: `#${anew}` }).getByRole('button', { name: 'Übernehmen' }).click();
+  await gotoTab('Positionen');
+  const anewCard = page.locator('section.position', { hasText: `#${anew}` });
+  await until(
+    'Aufzeichnung fortgeführt',
+    async () => !(JSON.parse((await storage()).beendet ?? '[]') as { tokenId?: string }[]).some((entry) => entry.tokenId === before.tokenId),
+    60,
+  );
+  const state = JSON.parse((await storage())[`position/pos-8453-${anew}`]!) as { stats: { samples: { t: number }[] }; history: { elsewhere?: boolean; newTokenId: string }[] };
+  assert.equal(state.stats.samples[0]!.t, before.stats!.samples[0]!.t, 'seit dem ersten Wert der alten Position');
+  assert.ok(state.history.some((entry) => entry.elsewhere && entry.newTokenId === anew.toString()));
+  await until('Ergebnis auf der Karte', async () => /über \d+ Rebalances? hinweg/.test(await resultText(anewCard)), 30);
+  await shot('11a-ergebnis-fortgefuehrt');
+  // taken out of the app again, it counts among the ended ones
+  await anewCard.getByRole('button', { name: 'Entfernen' }).click();
+  await page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click();
+  await until('entfernt', async () => (await anewCard.count()) === 0, 10);
+  ok(`Außerhalb der App neu aufgestellt (#${before.tokenId} geleert, #${anew} angelegt): die neue Position führt Gewinn/Verlust und Verlauf der alten fort, nichts doppelt`);
 }
 
 // ================================================================== the open app reads again by itself

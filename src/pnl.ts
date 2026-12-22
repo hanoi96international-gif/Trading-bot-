@@ -144,3 +144,104 @@ export function finalResult(stats: Stats): { amount: number; percent?: number; f
   const amount = last.v - first.v + (last.p - first.p) - (last.g - first.g);
   return { amount, percent: first.v > 0 ? (amount / first.v) * 100 : undefined, from: first.t, to: last.t };
 }
+
+/** A position's result for the page: live, or as last recorded while it cannot be valued (`asOf`). */
+export interface PositionResult {
+  /** 'USD', or the symbol of token1 without a dollar price. */
+  unit: string;
+  pnl: PnlValue[];
+  /** Value the result was reckoned with. */
+  value: number;
+  /** Start of the record (first value). */
+  since: number;
+  /**
+   * The value is an older one, of this time: after a start of the app (also after an update) until the position is read,
+   * while its chain does not answer, and during a rebalance (its tokens are on their way then). Gas and payouts since
+   * are in the result.
+   */
+  asOf?: number;
+}
+
+/** The result with the value now, or (without one) with the last one known: `last` or the newest sample. */
+export function positionResult(stats: Stats | undefined, now: number, current?: number, last?: { t: number; v: number }): PositionResult | undefined {
+  const first = stats?.samples[0];
+  if (!stats || !first) return undefined;
+  const sample = stats.samples[stats.samples.length - 1]!;
+  const known = last && last.t > sample.t ? last : sample;
+  const value = current ?? known.v;
+  return {
+    unit: stats.unit,
+    pnl: profitAndLoss(stats, value, now),
+    value,
+    since: first.t,
+    ...(current === undefined ? { asOf: known.t } : {}),
+  };
+}
+
+/** A new position takes the place of an ended one in the same pool within this time … */
+const SUCCESSOR_MAX_GAP_MS = 7 * DAY;
+/** … and with a value at most this many times larger or smaller. */
+const SUCCESSOR_MAX_RATIO = 2;
+
+/**
+ * How well a position whose record starts at `first` fits as the successor of one whose record ends at `last` (same
+ * pool): 0 is best, undefined does not fit (it started before, much later, or with quite another value).
+ */
+export function successorScore(last: { t: number; v: number }, first: { t: number; v: number }): number | undefined {
+  if (first.t < last.t || first.t - last.t > SUCCESSOR_MAX_GAP_MS || !(last.v > 0) || !(first.v > 0)) return undefined;
+  const ratio = Math.abs(Math.log(first.v / last.v));
+  return ratio <= Math.log(SUCCESSOR_MAX_RATIO) ? ratio : undefined;
+}
+
+/** Beyond this difference between two records' values, money was put in or taken out in between (no profit or loss). */
+const JOIN_FLOW_SHARE = 0.2;
+
+/**
+ * One record out of two: a position that was closed and opened again (a rebalance on another device or on the DEX's
+ * page, a move to another pool, taken out of the app and added again) goes on with its first value, not from zero. What
+ * the value changed in between is part of the result; a larger difference (`JOIN_FLOW_SHARE`) counts as money put in or
+ * taken out, unless the bot moved the position itself (`moved`: nothing else went in). Undefined if they do not fit.
+ */
+export function joinStats(before: Stats, after: Stats, moved = false): Stats | undefined {
+  const last = before.samples[before.samples.length - 1];
+  const first = after.samples[0];
+  if (!last || !first || before.unit !== after.unit || first.t < last.t) return undefined;
+  const change = first.v - last.v;
+  const flow = !moved && Math.abs(change) > JOIN_FLOW_SHARE * last.v ? change : 0;
+  // gas and payouts of the first record go on counting: the second one's start at its end
+  const gas = before.gas - first.g;
+  const payout = before.payout - flow - first.p;
+  return {
+    unit: before.unit,
+    since: before.since,
+    gas: after.gas + gas,
+    gasEth: after.gasEth + before.gasEth,
+    payout: after.payout + payout,
+    samples: [...before.samples, ...after.samples.map((sample) => ({ t: sample.t, v: sample.v, g: sample.g + gas, p: sample.p + payout }))],
+  };
+}
+
+/** The positions behind a total: their records with the value now, and how many of which kind. */
+export interface ResultSources {
+  list: PnlSource[];
+  value: number;
+  positions: number;
+  ended: number;
+  /** Positions without a dollar price or a value yet: not in it. */
+  skipped: number;
+  /** Positions in it with their last value known (not read yet since the start, or in the middle of a rebalance). */
+  older: number;
+}
+
+export interface ResultTotal extends Omit<ResultSources, 'list'> {
+  unit: string;
+  pnl: PnlValue[];
+}
+
+/** Profit and loss of all positions of `sources` together (only those valued in dollars). */
+export function resultTotal(sources: ResultSources, now: number): ResultTotal | undefined {
+  const pnl = totalProfitAndLoss(sources.list, now);
+  if (!pnl.length) return undefined;
+  const { value, positions, ended, skipped, older } = sources;
+  return { unit: 'USD', pnl, value, positions, ended, skipped, older };
+}

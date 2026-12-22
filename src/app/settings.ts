@@ -37,6 +37,8 @@ export interface SlotSettings {
   waitSeconds: number;
   slippagePercent: number;
   addedAt: number;
+  /** Id of the slot this position was moved out of (pool switcher): it goes on with that one's record once read. */
+  follows?: string;
 }
 
 /** Own settings for one chain; unset values are the chain's defaults (chains.ts). */

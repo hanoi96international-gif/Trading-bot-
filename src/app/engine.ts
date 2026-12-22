@@ -15,7 +15,7 @@ import { farmedPositions } from '../masterchef.ts';
 import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { hybraStakedPositions } from '../hybra.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
-import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
+import { type PositionResult, type ResultSources, type ResultTotal, finalResult, positionResult, resultTotal, successorScore } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, type PaidToken, type Payout, StateStore, type Stats } from '../state.ts';
 import { type OwnedPositions, UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
@@ -146,6 +146,8 @@ interface Slot {
   /** The position seems to be gone from the wallet; the slot is removed once that is confirmed. */
   ending?: Ending;
   busy: boolean;
+  /** Record saved before this start, for the result until the bot is loaded (read once). */
+  saved?: { stats?: Stats };
 }
 
 /** A position that is no longer the wallet's to manage: burned, emptied or sent away (seen in `checks` checks). */
@@ -174,6 +176,11 @@ export interface SlotStatus {
   /** The position seems to be gone (why, since when); the app removes it on its own once confirmed (not before `removeAfter`). */
   ending?: { reason: string; since: number; removeAfter: number };
   bot?: BotStatus;
+  /**
+   * Profit or loss since the record began, across all rebalances. Always there once a value was recorded: right after
+   * a start of the app, while the chain does not answer and during a rebalance with the last value known (`asOf`).
+   */
+  result?: PositionResult;
 }
 
 /** One chain with positions of the app. */
@@ -203,9 +210,10 @@ export interface EngineStatus {
   ended: EndedStatus[];
   /**
    * Profit and loss of all positions together, also of the ones that ended (only positions valued in dollars).
-   * `positions`: managed now, `ended`: ended positions in it.
+   * `positions`: managed now, `ended`: ended positions in it, `older`: positions in it with their last value known
+   * (not read yet since the start of the app, or in the middle of a rebalance).
    */
-  total?: { unit: string; pnl: PnlValue[]; value: number; positions: number; ended: number; skipped: number };
+  total?: ResultTotal;
 }
 
 /** A position that left the app, kept for profit and loss and the history ("beendet" in the storage). */
@@ -213,6 +221,10 @@ export interface EndedPosition {
   id: string;
   chainId: string;
   label: string;
+  /** DEX, pool and number at the end (since 1.63.0): a position that takes its place goes on with its record. */
+  dex?: DexId;
+  pool?: string;
+  tokenId?: string;
   /** "USDC/ORCLc", if the bot had read the position. */
   pair?: string;
   addedAt: number;
@@ -367,6 +379,7 @@ export class Engine {
           await this.check(slot, true);
         }
       }
+      this.continueRecords();
       this.lastReadAt = Date.now();
       this.opts.log.flush();
     });
@@ -386,6 +399,7 @@ export class Engine {
     for (const [chainId, blocks] of this.bigBlockSwitches) {
       if (blocks.movedByApp) await blocks.release(this.connections.get(chainId)?.provider);
     }
+    this.continueRecords();
     this.lastCycleAt = Date.now();
     this.lastReadAt = this.lastCycleAt;
     this.opts.log.flush();
@@ -483,7 +497,7 @@ export class Engine {
         since: slot.ending.since,
         removeAfter: slot.ending.since + this.endingConfirmMs,
       },
-      bot: slot.bot?.status(),
+      ...this.botAndResult(slot),
     }));
     const chains = this.chainsInUse().map((conn) => ({
       id: conn.id,
@@ -509,8 +523,51 @@ export class Engine {
         unit: stats?.unit,
         result: stats && finalResult(stats),
       })),
-      total: total(slots, this.ended, Date.now()),
+      total: resultTotal(this.resultSources(slots), Date.now()),
     };
+  }
+
+  /** The bot's status, and the result also before the bot is loaded (from the record saved before this start). */
+  private botAndResult(slot: Slot): Pick<SlotStatus, 'bot' | 'result'> {
+    const bot = slot.bot?.status();
+    return { bot, result: bot ? bot.result : positionResult(this.savedStats(slot), Date.now()) };
+  }
+
+  private savedStats(slot: Slot): Stats | undefined {
+    if (!slot.saved) {
+      let state: { stats?: Stats } | undefined;
+      try {
+        state = this.storedState(slot.settings.id) as typeof state;
+      } catch {
+        // the storage does not answer: without a result until the bot is loaded
+      }
+      slot.saved = { stats: Array.isArray(state?.stats?.samples) && state.stats.samples.length ? state.stats : undefined };
+    }
+    return slot.saved.stats;
+  }
+
+  /** What the total of all positions is made of, for a total with others (the positions on Solana). */
+  resultSources(slots: SlotStatus[] = this.status().slots): ResultSources {
+    const sources: ResultSources = { list: [], value: 0, positions: 0, ended: 0, skipped: 0, older: 0 };
+    for (const status of slots) {
+      const slot = this.slots.get(status.id);
+      const stats = status.bot?.stats ?? (slot && !slot.bot ? this.savedStats(slot) : undefined);
+      const { result } = status;
+      if (!stats || !result || result.unit !== 'USD') {
+        if (status.bot?.position) sources.skipped++;
+        continue;
+      }
+      sources.list.push({ stats, current: result.value });
+      sources.value += result.value;
+      sources.positions++;
+      if (result.asOf !== undefined) sources.older++;
+    }
+    for (const entry of this.ended) {
+      if (entry.stats?.unit !== 'USD' || !entry.stats.samples.length) continue;
+      sources.list.push({ stats: entry.stats });
+      sources.ended++;
+    }
+    return sources;
   }
 
   /**
@@ -1555,13 +1612,17 @@ export class Engine {
         // unreadable: nothing to keep
       }
     }
-    const paid = bot?.status().exited?.paid;
+    const status = bot?.status();
+    const paid = status?.exited?.paid;
     if (!stats && !history.length && !paid) return;
-    const pair = bot?.status().pair;
+    const pair = status?.pair;
     this.ended.unshift({
       id: slot.settings.id,
       chainId: slot.settings.chainId,
       label: this.label(slot),
+      dex: slotDex(slot.settings),
+      pool: status?.position?.pool,
+      tokenId: this.slotTokenIds(slot).pop(),
       pair,
       addedAt: slot.settings.addedAt,
       endedAt: Date.now(),
@@ -1572,6 +1633,47 @@ export class Engine {
     });
     this.ended = this.ended.slice(0, MAX_ENDED);
     this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));
+  }
+
+  /** The position `id` took the place of `before` (moved to another pool): it goes on with its profit or loss. */
+  follow(id: string, before: string): void {
+    this.slot(id).settings.follows = before;
+    this.saveSettings();
+  }
+
+  /**
+   * Positions that took the place of one that ended go on with its record, so their profit or loss does not start
+   * from zero: moved by the pool switcher, added again after they had left the app, or opened anew outside this app (a
+   * rebalance on another device or on the DEX's page shows here as an empty position and a new one).
+   */
+  private continueRecords(): void {
+    for (;;) {
+      if (!this.ended.length) return;
+      let best: { slot: Slot; entry: EndedPosition; score: number; moved: boolean } | undefined;
+      for (const slot of this.slots.values()) {
+        const status = slot.bot?.status();
+        const first = status?.stats?.samples[0];
+        if (!status?.position || !first) continue;
+        for (const entry of this.ended) {
+          const moved = slot.settings.follows === entry.id;
+          const score = moved ? -1 : succeeds(entry, slot.settings, status, this.slotTokenIds(slot), first);
+          if (score !== undefined && entry.stats?.unit === status.stats!.unit && (!best || score < best.score)) best = { slot, entry, score, moved };
+        }
+      }
+      if (!best) return;
+      const { slot, entry, moved } = best;
+      const joined = slot.bot!.continueRecord({ stats: entry.stats!, history: entry.history, tokenId: entry.tokenId }, moved);
+      if (moved) {
+        slot.settings.follows = undefined;
+        this.saveSettings();
+      }
+      // a move whose records do not fit: the old one stays in the list, nothing to look at again
+      if (!joined && !moved) return;
+      if (!joined) continue;
+      this.ended = this.ended.filter((other) => other !== entry);
+      this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));
+      this.slotLog(slot, 'info', `Führt ${entry.label} fort: Gewinn/Verlust und Verlauf laufen weiter seit ${new Date(entry.stats!.samples[0]!.t).toLocaleDateString('de-DE')}.`);
+    }
   }
 
   /** Takes an ended position out of the list (and out of the total). */
@@ -1805,31 +1907,25 @@ export class TimerHost implements CycleHost {
   }
 }
 
-function total(slots: SlotStatus[], ended: EndedPosition[], now: number): EngineStatus['total'] {
-  const sources: PnlSource[] = [];
-  let value = 0;
-  let positions = 0;
-  let skipped = 0;
-  for (const slot of slots) {
-    const position = slot.bot?.position;
-    const stats = slot.bot?.stats;
-    if (!position?.pnl?.length || position.unit !== 'USD' || position.totalValue === undefined || !stats) {
-      if (slot.bot?.position) skipped++;
-      continue;
-    }
-    sources.push({ stats, current: position.totalValue });
-    value += position.totalValue;
-    positions++;
-  }
-  let endedCount = 0;
-  for (const entry of ended) {
-    if (entry.stats?.unit !== 'USD' || !entry.stats.samples.length) continue;
-    sources.push({ stats: entry.stats });
-    endedCount++;
-  }
-  const pnl = totalProfitAndLoss(sources, now);
-  if (!pnl.length) return undefined;
-  return { unit: 'USD', pnl, value, positions, ended: endedCount, skipped };
+/**
+ * Whether the position of a slot is the ended one opened anew (undefined: no), the smaller the number the better: the
+ * same number (added again), or the same pool of the same DEX soon afterwards with a similar value. One the bot closed
+ * for good (exit) or the user took out of the app has no successor but itself.
+ */
+export function succeeds(
+  entry: EndedPosition,
+  settings: Pick<SlotSettings, 'chainId' | 'dex' | 'id'>,
+  status: Pick<BotStatus, 'pair' | 'position'>,
+  tokenIds: string[],
+  first: { t: number; v: number },
+): number | undefined {
+  const last = entry.stats?.samples[entry.stats.samples.length - 1];
+  const dex = entry.dex ?? /^pos-(?:([a-z0-9-]+)-)?\d+-[^-]+$/.exec(entry.id)?.[1] ?? 'aero';
+  if (!last || entry.chainId !== settings.chainId || dex !== slotDex(settings) || first.t < last.t) return undefined;
+  if (entry.id === settings.id || (entry.tokenId !== undefined && tokenIds.includes(entry.tokenId))) return 0;
+  if (entry.paid || /aufgelöst|von Hand|nicht mehr in deiner Wallet/.test(entry.reason)) return undefined;
+  if (entry.pool ? entry.pool !== status.position?.pool : !entry.pair || entry.pair !== status.pair) return undefined;
+  return successorScore(last, first);
 }
 
 function loadRemoved(storage: KeyValueStorage, key: string): RemovedPosition[] {

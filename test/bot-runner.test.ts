@@ -54,6 +54,7 @@ afterEach(() => {
 });
 
 interface World {
+  followed: [string, string][];
   runner: BotRunner;
   settings: AppSettings;
   storage: ReturnType<typeof memoryStorage>;
@@ -169,6 +170,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     updated: [],
     planned: [],
     created: 0,
+    followed: [],
   } as unknown as World;
   const engine = {
     address: WALLET,
@@ -178,6 +180,9 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     chainWaitsForGas: (chainId: string) => world.waitsForGas.has(chainId),
     positionTokensOn: () => world.reserved,
     status: () => ({ slots: world.slots, ended: world.ended }),
+    follow: (id: string, before: string) => {
+      world.followed.push([id, before]);
+    },
     addPosition: async (chainId: string, id: string, dex: string) => {
       world.added.push({ chainId, id, dex });
       return { id: `pos-${dex}-${chainId}-${id}` };
@@ -1428,6 +1433,8 @@ test('bot runner: the pool switcher moves a position into a pool that stayed cle
   assert.deepEqual(world.updated, [{ id: 'pos-uniswap-v3-8453-99', patch: { mode: 'automatisch', range: { art: 'manuell', unten: 3.5, oben: 3.5 }, stake: 'nein', compoundHours: 24, waitSeconds: 30, slippagePercent: 0.5 } }]);
   assert.equal(state.move, undefined);
   assert.equal(state.history[0]!.text, 'WETH/USDC ist umgezogen: neue Position #99 in Uniswap V3 0,05 %; Rest im Wallet 12 USDC.');
+  // its profit or loss goes on with the old position's record
+  assert.deepEqual(world.followed, [['pos-uniswap-v3-8453-99', 'pos-uniswap-v3-8453-7']]);
   assert.equal(world.history[0]!.kind, 'position');
   // the switcher and the protection follow the new position
   assert.equal((world.runner.find('bot-switch-1') as SwitchBot).slotId, 'pos-uniswap-v3-8453-99');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addSample, emptyStats, finalResult, profitAndLoss, totalProfitAndLoss } from '../src/pnl.ts';
+import { addSample, emptyStats, finalResult, joinStats, positionResult, profitAndLoss, resultTotal, successorScore, totalProfitAndLoss } from '../src/pnl.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -100,4 +100,72 @@ test('ended positions keep counting: their result stays in the intervals it fall
   assert.equal(total.monat!.partial, true);
   assert.deepEqual(finalResult(a), { amount: 8, percent: 8, from: 0, to: 10 * DAY });
   assert.equal(finalResult(emptyStats('USD', 0)), undefined);
+});
+
+test('the result stays while a position cannot be valued: the last value known, with gas and payouts since', () => {
+  const start = Date.UTC(2026, 11, 1);
+  const stats = emptyStats('USD', start);
+  addSample(stats, 1000, start);
+  addSample(stats, 1030, start + 5 * HOUR);
+  stats.gas += 2;
+  const now = start + 6 * HOUR;
+  const total = (result: ReturnType<typeof positionResult>) => result!.pnl.find((entry) => entry.key === 'gesamt')!.amount;
+  // right after a start of the app nothing is read yet: the newest sample
+  const kept = positionResult(stats, now);
+  assert.equal(total(kept), 28);
+  assert.equal(kept!.asOf, start + 5 * HOUR);
+  assert.equal(kept!.since, start);
+  // in the middle of a rebalance: the value just before it
+  const busy = positionResult(stats, now, undefined, { t: now - 60_000, v: 1040 });
+  assert.equal(total(busy), 38);
+  assert.equal(busy!.asOf, now - 60_000);
+  // read again: live
+  const live = positionResult(stats, now, 1050);
+  assert.equal(total(live), 48);
+  assert.equal(live!.asOf, undefined);
+  assert.equal(positionResult(emptyStats('USD', start), now, 5), undefined, 'ohne aufgezeichneten Wert kein Ergebnis');
+  // the total counts positions with an older value too
+  const sources = { list: [{ stats, current: kept!.value }], value: kept!.value, positions: 1, ended: 0, skipped: 0, older: 1 };
+  const sum = resultTotal(sources, now)!;
+  assert.equal(sum.pnl[sum.pnl.length - 1]!.amount, 28);
+  assert.deepEqual([sum.value, sum.positions, sum.older], [1030, 1, 1]);
+});
+
+test('a position opened anew goes on with the record of the one before it', () => {
+  const start = Date.UTC(2026, 11, 1);
+  const before = emptyStats('USD', start);
+  addSample(before, 1000, start);
+  addSample(before, 1100, start + 10 * HOUR);
+  before.gas = 3;
+  before.payout = 5;
+  const begin = start + 12 * HOUR;
+  const after = (value: number) => {
+    const stats = emptyStats('USD', begin);
+    addSample(stats, value, begin);
+    stats.gas = 1;
+    addSample(stats, value + 10, begin + 2 * HOUR);
+    return stats;
+  };
+  const amount = (stats: NonNullable<ReturnType<typeof joinStats>>, current: number) => profitAndLoss(stats, current, begin + 3 * HOUR).find((entry) => entry.key === 'gesamt')!.amount;
+  // rebalanced on another device: 1.100 $ became 1.080 $ on the way, that is part of the result
+  const same = joinStats(before, after(1080))!;
+  assert.equal(same.samples.length, 4);
+  assert.equal(same.since, start);
+  assert.equal(amount(same, 1095), 1095 - 1000 + 5 - 3 - 1);
+  // 800 $ more put in meanwhile: that is money, not a profit
+  const more = joinStats(before, after(1900))!;
+  assert.equal(amount(more, 1915), 1100 - 1000 + 5 - 3 + (1915 - 1900) - 1);
+  // unless the bot moved the position itself: then whatever it lost on the way counts
+  assert.equal(amount(joinStats(before, after(800), true)!, 815), 815 - 1000 + 5 - 3 - 1);
+  assert.equal(joinStats(before, { ...after(1080), unit: 'WETH' }), undefined);
+  assert.equal(joinStats(after(1080), before), undefined, 'die neue Aufzeichnung muss danach beginnen');
+});
+
+test('only a position that starts soon after the other one, with a similar value, takes its place', () => {
+  const last = { t: 1000 * HOUR, v: 1000 };
+  assert.ok(successorScore(last, { t: last.t + HOUR, v: 1010 })! < successorScore(last, { t: last.t + HOUR, v: 1300 })!);
+  assert.equal(successorScore(last, { t: last.t - HOUR, v: 1000 }), undefined, 'gab es schon vorher');
+  assert.equal(successorScore(last, { t: last.t + 8 * 24 * HOUR, v: 1000 }), undefined, 'eine Woche später');
+  assert.equal(successorScore(last, { t: last.t + HOUR, v: 2100 }), undefined, 'mehr als doppelt so groß');
+  assert.equal(successorScore(last, { t: last.t + HOUR, v: 450 }), undefined);
 });

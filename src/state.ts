@@ -159,6 +159,11 @@ export interface HistoryEntry {
    * time only): how long positions last, for the decision whether to wait for the end of the minimum stake time.
    */
   inRange?: number;
+  /** Ends of the range as prices, where the ticks are not known (an entry taken over from an ended position's record). */
+  priceLower?: number;
+  priceUpper?: number;
+  /** The position was opened anew outside this app (another device, the DEX's page); the record goes on with it. */
+  elsewhere?: boolean;
 }
 
 /** The position the bot took over. Rebalances keep its ±percent unless a manual range is set. */

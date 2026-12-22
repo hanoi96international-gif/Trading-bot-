@@ -18,6 +18,7 @@ import {
   type SolanaSlot,
   solanaPoolRef,
 } from './solana-positions.ts';
+import { resultBox } from './result-ui.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
 import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
 
@@ -141,7 +142,7 @@ export class SolanaPositionsView {
       ),
       view?.valueUsd !== undefined ? h('strong', { class: 'position-value' }, money(view.valueUsd)) : null,
     );
-    const lines: Child[] = [];
+    const lines: Child[] = [resultBox(positions.result(slot), { running: Boolean(job) })];
     if (view?.position) {
       lines.push(
         h(
