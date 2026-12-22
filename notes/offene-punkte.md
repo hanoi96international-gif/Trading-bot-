@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 22.12.2026 abends, released ist 1.59.0)
+# Offene Punkte (Stand 22.12.2026 abends, zu 1.60.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -43,32 +43,25 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 
 ## 4. Technisch offen (ohne Auftrag), nach Nutzen
 
-1. **Solana, Rest:** Wartezeit, Tageslimit, Range und Compound „automatisch“, SOL nachkaufen, „Range & APR“ und
-   Positions-Schutz gibt es seit 1.58.0. Die anderen Bots (Sparplan, Kurs-Order, Pool-Wechsler, Zins-Optimierer,
-   Ernte-Bot, Gas-Wächter) kennen Solana weiter nicht.
-2. ~~**Rewards, die liegen bleiben**~~ (erledigt in 1.59.0): Camelot, QuickSwap, Pharaoh und Ramses haben an der Chain
-   nichts, was der Bot nicht schon holt; offene Merkl-Rewards zeigt die Übersicht und holt sie ab. Übrig: Kampagnen auf
-   Uniswap-V4-Pools, bei denen man die Position anmelden muss („Subscribed“, sieben Pools mit TEL zu 100 $ am Tag).
-3. **Uniswap V4:** Positionssuche nur über die letzten Tage (Indexer fehlt); V4-Pools mit Hook nicht im Pool-Finder.
-4. **Lücken im Pool-Finder:** PancakeSwap V3 auf der BNB Chain ohne Farm (DefiLlama führt sie nicht), Fables-Pools ohne
-   FABLES (65 von 88), Thenas Pools ohne Farm (eigener Deployer), weitere Algebra-Integral-DEXe, Trader Joe (Liquidity
-   Book), Pharaoh-Pools nur über das Paar zugeordnet.
-5. **Daten veraltet:** Token-Liste des Swaps vom 16.12.2026, ohne WETH/WBTC/cbBTC und gebrückte Stablecoins (nur über
-   die eingebaute Ersatzliste); ETF-Katalog vom 17.12.2026.
-6. **Reiter Pools:** kompakteres gemeinsames Layout für Pools/Vaults/ETF (Suche mit Filter-Knopf, eine
-   Kategorie-Leiste, entfernbare Filter-Chips), geplant seit 1.17.0.
-7. **Leistung:** `app.js` 3,8 MB (Logos eingebettet), am Handy geschätzt 0,2–0,4 s Kompilieren beim Start.
-8. **Web-App:** Fables staked APR (www.fables.fi ohne CORS, zeigt DefiLlamas Wert); LUTE von Alandale nicht abholbar
-   (ohne CORS, ohne eigenen Server nicht lösbar).
-9. **SOL-Staking** fehlt.
-10. **Weitere Chains** (Linea, Scroll …): brauchen ihre RPCs in der Umgebung.
-11. **Lern-Trader:** in der Messung (33 Coins, Tageskerzen) je Coin im Mittel −15 bis −17 %; prüfen, ob die Karte das
-    deutlich genug sagt.
+Erledigt in 1.60.0: Uniswap-V4-Suche ohne Zeitgrenze, Lücken im Pool-Finder (Seiten der DEXe, Gebühren-Pools von
+Thena/KittenSwap, Fables ohne FABLES, Pool über die Adresse), Kopf des Reiters Pools, Startzeit, Fables-APR in der Web-App, SOL staken, gemessenes Ergebnis am Lern-Trader.
+
+0. **Daten:** Token-Liste (Stand 16.12.2026) und ETF-Katalog (17.12.2026) neu erzeugen; der Lauf vom 22.12.2026 hing an
+   CoinGeckos Grenze (etwa eine Abfrage je Minute), mit Demo-Schlüssel ginge es in Minuten.
+1. **Solana, Rest:** Sparplan, Kurs-Order, Pool-Wechsler, Zins-Optimierer, Ernte-Bot und Gas-Wächter kennen Solana nicht.
+   Positionen dort haben seit 1.58.0 alles Übrige.
+2. **Weitere Chains:** Ertrag der Pools am Tag laut DefiLlama (22.12.2026, nur DEXe, die der Code ohne neues Modell
+   könnte): Monad Uniswap V3 3,9 Tsd. $ (4,4 Mio. $ TVL), Sonic Shadow 1,7 Tsd. $, Linea Etherex 1,4 Tsd. $, Celo Uniswap
+   V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
+3. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
+4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
+5. **Unichain:** Anteil des Protokolls an den Gebühren angenommen wie auf den anderen Chains (RPC in der Umgebung nicht frei).
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
 - Vaults auf Ethereum (Fork hing beim ersten Tausch) und OP (ganzer Lauf fehlt).
-- Tausch über KyberSwap und Velora: nur Kurs und geprüfte Transaktion live, nie auf einem Fork ausgeführt.
+- Tausch über KyberSwap und Velora: nur Kurs und geprüfte Transaktion live, nie auf einem Fork ausgeführt (beide Hosts
+  in der Umgebung nicht frei).
 - Perps und Funding-Carry nur gegen eine nachgespielte Börse; Pool-Wechsler über Chains nur gegen nachgespieltes Relay.
 - Browser: ob die App `evmUserModify` für ramses.xyz signiert.
 - Thena-Bonus in der APR (Bonus gerade 0).
@@ -77,4 +70,6 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 
 Wartezeit bleibt 30 s (Nutzer, 21.12.2026); delta-neutrale Position, asymmetrische Range, Volatilitäts-Pause
 (gemessen, kein Plus); Arbitrage/MEV, Sniping, Copy-Trading, Grid-Trading; Hydrex, Alien Base, Arrowfarm, Metric;
-Uniswap-V4-Pools mit Hook-Rechten an den Beträgen; ETH/WETH-Pools.
+Uniswap-V4-Pools mit Hook-Rechten an den Beträgen; ETH/WETH-Pools. Seit 1.60.0 auch: V4-Pools mit Hook im Pool-Finder (die
+erlaubten zahlen fast alle 1 bis 6 %), Trader Joe (27 Pools, 3,7 Mio. $ TVL, eigenes Modell), Logos aus `app.js`
+auslagern (nur 40 ms).
