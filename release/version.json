@@ -1,15 +1,14 @@
 {
-  "versionCode": 89,
-  "versionName": "1.61.0",
-  "apk": "aero-bot-1.61.0.apk",
-  "size": 2900359,
-  "sha256": "5821ab912e93713f26d003c9b4638e3779a424defa9593a31b851fc8c6b21ce0",
+  "versionCode": 90,
+  "versionName": "1.62.0",
+  "apk": "aero-bot-1.62.0.apk",
+  "size": 2903039,
+  "sha256": "b4d1300333673e7a6260c08f7b805e2bc31aaeba61053c78306c962e50ce917f",
   "minSdk": 26,
   "notes": [
-    "Sparplan, Kurs-Order und Gas-Wächter laufen auch auf Solana",
-    "Dollar auf Solana verzinsen: USDC, USDT und USDG bei Jupiter Lend, an der Solana-Karte",
-    "Hinweis an Solana-Positionen, wenn ein anderer Pool desselben Paars klar mehr bringt",
-    "Neue Token-Liste (882 Token) und neuer ETF-Katalog (482 Token)",
-    "Behoben: „Auf Solana kaufen“ zeigte im Tausch manchmal noch den Token davor; geöffnete Listen klappten nach der Suche wieder zu"
+    "Pool-Wechsler auch auf Solana: zieht eine Orca-, Raydium- oder Meteora-Position in den besseren Pool desselben Paars um",
+    "Zins-Optimierer auch auf Solana: verleiht freie USDC, USDT oder USDG bei Jupiter Lend",
+    "Hinweis „Besserer Pool“ nur noch auf Pools, die deine Range auch fassen",
+    "Behoben: Uniswap-Pools auf Unichain zeigten zu wenig Gebühren-APR"
   ]
 }
