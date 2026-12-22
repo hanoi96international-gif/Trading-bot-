@@ -1130,3 +1130,36 @@ export function betterPool(
   }
   return best ? { current, better: best } : undefined;
 }
+
+/** A position's pool on Solana, for the comparison with the finder's: tokens as mints (SOL as WSOL). */
+export interface SolanaPoolRef {
+  dex: SolanaClmmDex;
+  mints: readonly [string, string];
+  /** Fee in millionths (Orca, Raydium). */
+  feeRate?: number;
+  /** Meteora: the step between two bins. */
+  binStep?: number;
+}
+
+/**
+ * Like `betterPool` on Solana: another pool of the pair on Orca, Raydium or Meteora that paid clearly more (30-day
+ * mean). DefiLlama names no fee for Orca's pools: with several of the pair the position's own is not known, and there
+ * is nothing to compare with.
+ */
+export function betterSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef, minTvlUsd = 250_000, minPoints = 5): { current: FinderPool; better: FinderPool } | undefined {
+  const want = [...ref.mints].sort().join();
+  const pair = pools.filter((pool) => pool.solana !== undefined && pool.tokens?.length === 2 && [...pool.tokens].sort().join() === want);
+  const same = pair.filter((pool) => pool.solana === ref.dex);
+  const own = same.filter((pool) =>
+    ref.dex === 'meteora' ? ref.binStep !== undefined && meteoraBinStep(pool) === ref.binStep : pool.fee !== undefined && ref.feeRate !== undefined && pool.fee === ref.feeRate,
+  );
+  const unnamed = same.length === 1 && same[0]!.fee === undefined && ref.dex !== 'meteora' ? same[0] : undefined;
+  // two entries of one kind (two pools with the same bin step) do not tell which one is the position's
+  const current = own.length === 1 ? own[0] : unnamed;
+  if (!current) return undefined;
+  const base = comparableApy(current);
+  const better = pair
+    .filter((pool) => pool.id !== current.id && pool.tvlUsd >= minTvlUsd && comparableApy(pool) >= Math.max(base * 1.25, base + minPoints))
+    .sort((a, b) => comparableApy(b) - comparableApy(a))[0];
+  return better ? { current, better } : undefined;
+}

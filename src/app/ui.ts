@@ -33,6 +33,8 @@ import {
   WINDOW_NAMES,
   betterPool,
   betterPoolElsewhere,
+  betterSolanaPool,
+  type SolanaPoolRef,
   farmKeepsFees,
   fablesPoolApr,
   nestPoolApr,
@@ -671,6 +673,7 @@ export class AppUi {
       qr: (text) => qrSvg(text),
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
       staking: () => this.hooks.poolFinder.state().solStaking,
+      poolHint: (ref) => this.solanaPoolHint(ref),
       openSwap: (preset) => {
         // also from a dialog (the staking tokens)
         this.closeDialog(false);
@@ -5418,6 +5421,47 @@ export class AppUi {
         `Merkl zahlt hier zusätzlich etwa ${percent(campaign.apr)} APR${campaign.symbols?.length ? ` in ${campaign.symbols.join(', ')}` : ''}` +
           `${campaign.endsAt ? ` (bis ${new Date(campaign.endsAt).toLocaleDateString('de-DE')})` : ''}, meist nur, solange der Preis in der Range liegt. ` +
           (open && open.usd > 0 ? `Abholbar auf ${chainLabel(slot.chainId)}: ${money(open.usd)}.` : 'Abholen auf der Übersicht, sobald Merkl sie freigibt.'),
+      ),
+    );
+  }
+
+  /** The same hint at a Solana position: another pool of its pair on Orca, Raydium or Meteora. */
+  private solanaPoolHint(ref: SolanaPoolRef): HTMLElement | null {
+    const found = betterSolanaPool(this.hooks.poolFinder.state().pools, ref);
+    if (!found) return null;
+    const { current, better } = found;
+    const meta = better.poolMeta?.replace(/^Concentrated - /i, '').replace(/binStep/i, 'Bin-Schritt');
+    return h(
+      'div',
+      { class: 'pool-hint' },
+      h('span', { class: 'pool-hint-icon', 'aria-hidden': 'true' }, icon('info')),
+      h(
+        'div',
+        { class: 'pool-hint-main' },
+        h('strong', {}, `Besserer Pool für ${better.pair}`),
+        h(
+          'span',
+          { class: 'small' },
+          `${better.dex}${meta ? ` ${meta}` : ''}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). ` +
+            'Durchschnitt aller Positionen im Pool, nicht deine Range. Umziehen: hier auflösen, dann dort anlegen.',
+        ),
+        h(
+          'div',
+          { class: 'pool-hint-actions' },
+          h('button', { type: 'button', class: 'small-button', onclick: () => this.createFromFinder(better) }, 'Dort anlegen'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'link small',
+              onclick: () => {
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.showTab('pools');
+              },
+            },
+            'Im Pool-Finder vergleichen',
+          ),
+        ),
       ),
     );
   }

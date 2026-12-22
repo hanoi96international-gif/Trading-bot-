@@ -1,6 +1,7 @@
 // Solana positions on the page: a section in the tab "Positionen" (cards with value, range, earnings and the
 // buttons; adding by address or by searching the wallet) and the dialogs to open a position in a pool of Orca or
 // Raydium (from the ETF tab: "Pools auf Solana").
+import type { SolanaPoolRef } from '../pools.ts';
 import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
 import { type Child, amount as amountText, h, money, num, relative, shortAddress, time } from './dom.ts';
@@ -47,6 +48,8 @@ export interface SolanaPositionsUiHooks {
   /** Opens the form of its protection. */
   editGuard?(slotId: string): void;
   errorText(error: unknown): string;
+  /** A pool of the same pair that paid clearly more, as a hint for the card. */
+  poolHint?(ref: SolanaPoolRef): HTMLElement | null;
 }
 
 /** An amount as wallets show it: `multiplier` is the factor of a scaled Token-2022 mint (xStocks), else 1. */
@@ -187,6 +190,10 @@ export class SolanaPositionsView {
       );
     }
     if (slot.mint && !job) lines.push(this.compoundLine(slot));
+    const { pool } = view ?? {};
+    if (view?.position && pool && !view.notOwned && !job) {
+      lines.push(this.hooks.poolHint?.({ dex: slot.dex, mints: [pool.mintA, pool.mintB], feeRate: view.feeRate, ...('pair' in pool ? { binStep: pool.pair.binStep } : {}) }) ?? null);
+    }
     const guard = this.hooks.guard?.(slot.id);
     if (guard) lines.push(h('p', { class: `small position-guard${guard.watching ? '' : ' off'}` }, icon('shield'), h('span', {}, guard.text)));
     return h(

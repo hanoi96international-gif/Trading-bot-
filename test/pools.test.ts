@@ -4,6 +4,7 @@ import {
   type YieldPool,
   assetPair,
   betterPool,
+  betterSolanaPool,
   betterPoolElsewhere,
   botDex,
   comparableApy,
@@ -375,6 +376,31 @@ test('Solana in the finder: Orca whirlpools and Raydium concentrated pools, fund
   assert.equal(finderPools([solana({ pool: 'x', project: 'raydium-amm', poolMeta: 'Standard - 0.25%' })]).length, 0);
   // "Nur Bot-fähige" keeps them: the app can open a position there
   assert.equal(rankPools([orca!], { group: 'all', botOnly: true }).length, 1);
+});
+
+test('a better pool on Solana: the same pair on another DEX, only against a pool that is surely the position\'s', () => {
+  const SOL = 'So11111111111111111111111111111111111111112';
+  const CBBTC = 'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij';
+  const pool = (id: string, project: string, poolMeta: string | null, apy: number, tvlUsd: number): YieldPool =>
+    base({ pool: id, chain: 'Solana', project, symbol: 'SOL-CBBTC', underlyingTokens: [SOL, CBBTC], poolMeta, apyBase: apy, apyReward: 0, apy, apyMean30d: apy, apyBase7d: apy, tvlUsd } as Partial<YieldPool>);
+  const orca = pool('orca', 'orca-dex', null, 49, 3_400_000);
+  const step2 = pool('m2', 'meteora-dlmm', '0.03% - binStep 2', 176, 300_000);
+  const tiny = pool('m9', 'meteora-dlmm', '0.1% - binStep 9', 900, 20_000);
+  const raydium = pool('ray', 'raydium-amm', 'Concentrated - 0.05%', 60, 900_000);
+  const pools = finderPools([orca, step2, tiny, raydium]);
+  const mints = [CBBTC, SOL] as const;
+  // Orca's only pool of the pair is the position's, whatever its fee; the tiny pool does not count
+  const found = betterSolanaPool(pools, { dex: 'orca', mints, feeRate: 400 });
+  assert.deepEqual([found?.current.id, found?.better.id], ['orca', 'm2']);
+  // Raydium by its fee, Meteora by its bin step; nothing is better than the best
+  assert.equal(betterSolanaPool(pools, { dex: 'raydium', mints, feeRate: 500 })?.better.id, 'm2');
+  assert.equal(betterSolanaPool(pools, { dex: 'raydium', mints, feeRate: 2500 }), undefined);
+  assert.equal(betterSolanaPool(pools, { dex: 'meteora', mints, binStep: 2 }), undefined);
+  // a second pool on Orca: which one is the position's is not known
+  const two = finderPools([orca, pool('orca2', 'orca-dex', null, 10, 500_000), step2]);
+  assert.equal(betterSolanaPool(two, { dex: 'orca', mints, feeRate: 400 }), undefined);
+  // another pair does not count
+  assert.equal(betterSolanaPool(pools, { dex: 'orca', mints: [SOL, SOL] }), undefined);
 });
 
 test('HyperEVM: DefiLlama\'s "Hyperliquid L1" shows by the app\'s name, the search finds it as Hyperliquid', () => {

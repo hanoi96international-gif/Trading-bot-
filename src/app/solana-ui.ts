@@ -3,6 +3,7 @@
 // app's vault next to the EVM key (see vault-secret.ts); only signed transactions leave the phone.
 import { formatUnits } from 'ethers';
 import type { PostFn } from '../http.ts';
+import type { SolanaPoolRef } from '../pools.ts';
 import { RWA_TOKENS } from '../rwa.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPrivateKey, type SolanaKeypair } from '../solana/keys.ts';
@@ -75,6 +76,8 @@ export interface SolanaViewHooks {
   qr(text: string): Element;
   secretField(rows: number, placeholder: string, label: string): HTMLTextAreaElement;
   /** Opens the tab Swap at "Solana", with a token to buy. */
+  /** The hint for a better pool of a position's pair (undefined pools or none better: null). */
+  poolHint(ref: SolanaPoolRef): HTMLElement | null;
   openSwap(preset?: { mint: string; symbol: string; pay?: string }): void;
   openBridge(): void;
   /** What staked SOL yields (the pool finder's list; empty until it is read). */
@@ -231,6 +234,7 @@ export class SolanaView {
       guard: (slotId) => hooks.guard(slotId),
       editGuard: (slotId) => hooks.editGuard(slotId),
       errorText: (error) => hooks.errorText(error),
+      poolHint: (ref) => hooks.poolHint(ref),
     });
     this.reloadKey();
   }

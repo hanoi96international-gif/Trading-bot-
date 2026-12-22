@@ -444,6 +444,16 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
         ...(localStorage.getItem('__uniPool')
           ? [{ ...pool('uni-base', 'Base', 'uniswap-v3', 'WETH-USDC', 24, 20, 4_000_000), underlyingTokens: local, poolMeta: '0.3%', apyBase: 24, apyReward: 0 }]
           : []),
+        // a pool of the Solana position's pair that pays more (the hint at its card)
+        ...(localStorage.getItem('__gldxMeteora')
+          ? [
+              {
+                ...pool('meteora-gldx', 'Solana', 'meteora-dlmm', 'GLDx-USDC', 95, 90, 600_000),
+                underlyingTokens: ['Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+                poolMeta: '0.1% - binStep 10',
+              },
+            ]
+          : []),
         // Orca's GLDx/USDC and Meteora's SPYx/SOL with their real accounts (only where the test asks for them: the
         // finder's APR by range of Solana's pools)
         ...(localStorage.getItem('__solanaPools')
@@ -3230,21 +3240,23 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
   await page.getByRole('heading', { name: 'ETF-Finder' }).waitFor();
   const etfs = page.locator('ol.etf-list > li.etf');
+  // Tether's gold and PAXG take turns at the top (by liquidity): the card is found by its name
+  const paxGold = etfs.filter({ hasText: 'PAX Gold' }).first();
   await until('ETF-Liste', async () => (await etfs.count()) > 5);
   // read at the start, but GeckoTerminal had no data yet: the catalog's liquidity, no prices
   await until('Stand des Katalogs', async () => /Liquidität vom \d\d\.\d\d\.\d{4} \(Kurse noch nicht geladen\)/.test(await page.locator('.etf-finder .finder-state').innerText()), 60);
-  assert.ok((await etfs.first().innerText()).includes('PAXG'), 'am meisten Liquidität zuerst');
+  assert.ok(/PAXG|XAUt/.test(await etfs.first().innerText()), 'am meisten Liquidität zuerst');
   const etfError = await page.locator('.etf-finder .alert.warn').allInnerTexts();
   assert.deepEqual(etfError, [], `kein Fehler, nur keine Daten; Aufrufe: ${apiCalls.filter((call) => call.url.includes('/tokens/multi/')).length}`);
   // "Kurse aktualisieren": PAXG on Ethereum with price and its pool
   rwaLive = true;
   const callsBefore = apiCalls.length;
   await page.getByRole('button', { name: 'Kurse aktualisieren' }).click();
-  await until('Kurs von PAXG', async () => (await etfs.first().innerText()).includes('3.628,56'), 60);
-  const paxg = await etfs.first().innerText();
+  await until('Kurs von PAXG', async () => (await paxGold.innerText()).includes('3.628,56'), 60);
+  const paxg = await paxGold.innerText();
   for (const part of ['PAXG', 'PAX Gold', 'Gold', 'Paxos', 'Ethereum', 'PAXG / XAUt']) assert.ok(paxg.includes(part), `PAXG-Karte: ${part}\n${paxg}`);
   // the pools that earn: GeckoTerminal's pool PAXG/XAUt (Uniswap V3 on Ethereum), with its APR and "Im Bot anlegen"
-  const paxgPools = etfs.first().locator('.etf-pool');
+  const paxgPools = paxGold.locator('.etf-pool');
   await until('Pool mit Ertrag bei PAXG', async () => (await paxgPools.count()) >= 1, 30);
   const paxgPool = await paxgPools.first().innerText();
   assert.ok(paxgPool.includes('PAXG/XAUt') && /\d+,\d+\s%/.test(paxgPool) && paxgPool.includes('Im Bot anlegen'), paxgPool);
@@ -3271,7 +3283,7 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
     await shot('13i-etf-dexscreener');
     await page.getByLabel('ETFs suchen').fill('');
     await page.getByLabel('ETFs suchen').press('Enter');
-    await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
+    await until('wieder alle', async () => (await paxGold.count()) === 1);
   }
   const multi = apiCalls.slice(callsBefore).filter((call) => call.url.includes('/tokens/multi/'));
   assert.ok(multi.length >= 1 && multi.length <= 15, `${multi.length} Abfragen bei GeckoTerminal`);
@@ -3332,7 +3344,7 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
   await shot('13d-etf-suche');
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
-  await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
+  await until('wieder alle', async () => (await paxGold.count()) === 1);
   ok('ETF-Finder: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
 
   // ETF: the markets of Hyperliquid (perps of the HIP-3 DEXes and of Hyperliquid's own, fund and gold tokens on
@@ -3382,12 +3394,12 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
     await hl.getByRole('button', { name: 'S&P 500 (xyz:SP500) auf Hyperliquid öffnen' }).click();
     await until('Seite von Hyperliquid', async () => (await page.evaluate(() => (window as any).__opened)) === 'https://app.hyperliquid.xyz/trade/xyz:SP500', 10);
     await page.locator('.segmented.etf-groups').getByRole('button', { name: 'Alle', exact: true }).click();
-    await until('wieder alle', async () => (await etfs.first().innerText()).includes('PAXG'));
+    await until('wieder alle', async () => (await paxGold.count()) === 1);
   }
   ok('ETF: Märkte auf Hyperliquid (Perps von XYZ, Paragon und Hyperliquid, Token auf HyperCore mit Warnung), Gruppe und Suche des Reiters, XAUt0 auf HyperEVM im Katalog');
 
   // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
-  await etfs.first().getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
+  await paxGold.getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
   await page.getByRole('heading', { name: 'Pool-Finder' }).waitFor();
   assert.equal(await page.getByLabel('Pools suchen').inputValue(), PAXG_ETH);
   const goldPool = page.locator('ol.pool-list > li.pool', { hasText: 'PAXG/XAUt' });
@@ -3404,7 +3416,7 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
 
   // "Kaufen": the swap with PAXG as the target; no balance on Ethereum here, so the way there (bridge)
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
-  await etfs.first().getByRole('button', { name: 'PAXG kaufen' }).click();
+  await paxGold.getByRole('button', { name: 'PAXG kaufen' }).click();
   const missing = page.locator('.swap-preset-missing');
   await missing.waitFor();
   assert.ok((await missing.innerText()).includes('PAXG kaufen auf Ethereum'));
@@ -3506,7 +3518,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   // the ETF tab buys PAXG on Solana: the swap opens in the Solana mode with PAXG as the target
   await gotoTab('Pools');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
-  const paxgCard = page.locator('ol.etf-list > li.etf').first();
+  const paxgCard = page.locator('ol.etf-list > li.etf', { hasText: 'PAX Gold' }).first();
   await paxgCard.getByRole('button', { name: 'PAXG auf Solana kaufen' }).click();
   await swap.getByLabel('Zu').waitFor();
   assert.equal(await page.locator('nav.tabbar [aria-selected="true"]').getAttribute('aria-label'), 'Swap');
@@ -3756,6 +3768,31 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await page.evaluate(() => localStorage.removeItem('__solanaPools'));
     await refreshFinder(finder);
     await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 2, 20);
+
+    // a Meteora pool of GLDx/USDC pays 90 % where the position's Orca pool pays 35 %: its card says so
+    await page.evaluate(() => {
+      localStorage.setItem('__solanaPools', '1');
+      localStorage.setItem('__gldxMeteora', '1');
+    });
+    await refreshFinder(finder);
+    await until('Liste mit dem Meteora-Pool', async () => /16 Einträge von DefiLlama/.test(await finder.innerText()), 120);
+    await gotoTab('Positionen');
+    const solHint = page.locator('section.solana-position .pool-hint');
+    await until('Hinweis auf den besseren Pool', async () => /Besserer Pool für GLDx\/USDC/.test(await solHint.innerText().catch(() => '')), 30);
+    assert.match((await solHint.innerText()).replace(/[\u00a0\u202f]/g, ' '), /Meteora 0\.1% - Bin-Schritt 10: Ø 30 Tage 90 % statt 35 % in diesem Pool/);
+    await scrollTo(solHint);
+    await shot('44g-solana-besserer-pool');
+    await solHint.getByRole('button', { name: 'Dort anlegen' }).click();
+    const meteoraDialog = page.getByRole('dialog', { name: 'GLDx/USDC auf Meteora' });
+    await meteoraDialog.waitFor();
+    await meteoraDialog.getByRole('button', { name: 'Schließen' }).last().click();
+    await page.evaluate(() => {
+      localStorage.removeItem('__solanaPools');
+      localStorage.removeItem('__gldxMeteora');
+    });
+    await gotoTab('Pools');
+    await refreshFinder(finder);
+    await until('wieder ohne die Solana-Pools', async () => /13 Einträge von DefiLlama/.test(await finder.innerText()), 120);
 
     // the pages of the DEXes DefiLlama does not list join the list on their own
     // (a reading that runs would take the first pages without them)

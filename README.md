@@ -768,7 +768,7 @@ Balancer, Camelot …):
   **Mit einem anderen Token bezahlen** (ab 1.8.0): Unter dem Abschnitt dieses Namens wählst du einen Token der
   Wallet, der nicht im Pool ist (z. B. USDT für einen WETH/USDC-Pool). Die App tauscht ihn zuerst (über KyberSwap oder
   einen Pool) in einen der beiden Pool-Token und legt dann die Position mit allem an, was du eingetragen hast.
-- **Hinweis „Besserer Pool“** (ab 1.7.0): Zahlt ein anderer Pool derselben zwei Token auf derselben Chain im
+- **Hinweis „Besserer Pool“** (ab 1.7.0, ab 1.61.0 auch an Solana-Positionen): Zahlt ein anderer Pool derselben zwei Token auf derselben Chain im
   30-Tage-Schnitt deutlich mehr (mindestens ein Viertel und 5 Prozentpunkte, ab 250 Tsd. $ TVL), steht das an der
   Position, mit „Dort anlegen“ und „Im Pool-Finder vergleichen“. Das ist der Schnitt aller Positionen im Pool, nicht
   deine Range. **Ab 1.11.0 auch auf anderen Chains:** Gibt es auf derselben Chain nichts Besseres, aber auf einer
@@ -906,7 +906,7 @@ HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
 - **ARKB heißt jetzt TBIT:** 21Shares hat den Bitcoin-ETF zum 15.12.2026 umbenannt („21Shares Bitcoin ETF“); die
   Suche findet beide Ticker.
 
-- **Quellen:** Der Katalog (480 Token, Stand 17.12.2026) stammt aus CoinGecko (Kategorien tokenisierte ETFs, ETPs
+- **Quellen:** Der Katalog (482 Token und 221 Pools für den Bot, seit 1.61.0 Stand 22.12.2026) stammt aus CoinGecko (Kategorien tokenisierte ETFs, ETPs
   und geschlossene Fonds, Gold, Silber, Rohstoffe, Uran, Index-Token; die Fonds der Emittenten Ondo, xStocks,
   Robinhood, bStocks, Anchored, Reality, Dinari, Backpack, WisdomTree und Superstate; seit 1.20.0 auch die ganze Liste
   der Coins) und der Fabrik von Robinhood an der Chain, mit Adressen je Chain; die Liquidität vom Stand des Katalogs
@@ -1608,7 +1608,8 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Coins, Dollar- und Euro-Stablecoins und die Aktien-, ETF- und Gold-Token der Emittenten, jeweils nur an der
   Adresse, die CoinGecko für sie nennt (Token gleichen Namens an anderen Adressen sind Fälschungen), und nur mit
   Liquidität an DEXen. Auf der Robinhood Chain sind das z. B. NVDA, AAPL, HOOD, TSLA, META, GOOGL, AMZN, MSFT, SPY und
-  QQQ. Eine eigene Adresse geht weiter über die Suche. Gekaufte Token zeigt die Wallet danach im Guthaben. Schon beim Tippen fragt die App den Kurs ab und zeigt, was
+  QQQ. **Ab 1.61.0** ist die Liste neu (22.12.2026, 882 statt 727 Token): WETH, WBTC, cbBTC, wstETH und gebrückte
+  Stablecoins stehen jetzt selbst darin, und HyperEVM ist dabei. Eine eigene Adresse geht weiter über die Suche. Gekaufte Token zeigt die Wallet danach im Guthaben. Schon beim Tippen fragt die App den Kurs ab und zeigt, was
   herauskommt (ab 1.15.1 auch in Dollar, dahinter der Unterschied zum Einsatz in Prozent: Poolgebühr und
   Preiswirkung), was mindestens herauskommt (auch in Dollar), den Kurs, das geschätzte Gas, den besten Weg und alle
   verglichenen Wege mit ihrem Gas. Gewählt wird der Weg, der **nach Abzug des Gases** am meisten bringt; bringt ein
@@ -3318,7 +3319,8 @@ gedrosselt, 1 h gespeichert; seine Pools gehen über `topPools()` in den Pool-Fi
 Token-Liste des Swaps (ab 1.17.0): `src/token-list.ts` (`listedTokens`, `listedToken`, `searchListed`) und
 `src/token-list-data.ts`, erzeugt mit `NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs <cache-ordner>` aus CoinGecko
 (Coins, Kategorien, Adressen, Logos), DexScreener (Liquidität, `scripts/dexscreener.mjs`, etwa 300 Abfragen in der
-Minute) und den Verträgen (Nachkommastellen, wo die Umgebung ein RPC hat; sonst liest die App sie). Der Weg über einen
+Minute) und den Verträgen (Nachkommastellen über Multicall3, wo die Umgebung ein RPC hat; sonst liest die App sie).
+Token der letzten Liste, die CoinGecko nicht mehr nennt, bleiben, solange ihre Pools tief genug sind. Der Weg über einen
 Zwischen-Token ist `bestTwoStep` im Trader (`SwapPlan.next`).
 
 Der Browser der App (`BrowserPane.java`) ist eine zweite WebView nur für die Seiten der DEXe (aero.xyz, app.uniswap.org,

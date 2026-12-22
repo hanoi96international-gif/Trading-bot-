@@ -125,7 +125,8 @@ test('the ETF list: groups, search, only tradable, order', () => {
   const metals = rankRwa({ group: 'metals', tradableOnly: true }, none);
   assert.ok(metals.length > 3);
   assert.ok(metals.every((entry) => inRwaGroup(entry.token, 'metals') && entry.liquidityUsd >= RWA_TRADABLE_USD));
-  assert.equal(metals[0]!.token.symbol, 'PAXG', 'am meisten Liquidität zuerst');
+  assert.ok(metals.every((entry, index) => index === 0 || entry.liquidityUsd <= metals[index - 1]!.liquidityUsd), 'am meisten Liquidität zuerst');
+  assert.ok(['PAXG', 'XAUt'].includes(metals[0]!.token.symbol), 'eines der beiden großen Gold-Token vorn');
   assert.ok(hiddenIlliquid({ group: 'metals', tradableOnly: true }, none) > 0);
   assert.equal(hiddenIlliquid({ group: 'metals' }, none), 0);
   // search: words of the kind, the ticker, the issuer, the address
