@@ -140,6 +140,11 @@ export interface GaugeAprs {
    * of `ranges` (at least 3, at most 69), the APR is for exactly those.
    */
   bins?: { step: number; counts: number[] };
+  /**
+   * The pool holds far less now (`heldUsd`, read from the chain) than its source counted: money was taken out since.
+   * `feesUsdYear` counts only the part of the last day's fees that the money still there earned.
+   */
+  drained?: { heldUsd: number; countedUsd: number };
 }
 
 /** A farm whose positions keep their fees (PancakeSwap's MasterChef, Algebra's eternal farms), unlike Aero's gauges. */
@@ -184,6 +189,17 @@ export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, s
   if (!nearest) return undefined;
   const there = (staked ? nearest.stakedUsd : nearest.activeUsd) * (percent / nearest.percent);
   return (income / (there + amountUsd)) * 100;
+}
+
+/**
+ * With less than this share left of what its source counted, a pool's numbers say little about now: they are shown
+ * struck through, and the pool ranks last.
+ */
+export const EMPTIED_SHARE = 0.5;
+
+/** The pool lost so much of its money since its source counted it that its APR no longer holds. */
+export function isEmptied(drained: GaugeAprs['drained']): boolean {
+  return drained !== undefined && drained.heldUsd < drained.countedUsd * EMPTIED_SHARE;
 }
 
 /** Reward campaign of Merkl on a pool: paid for positions in range held in the wallet, claimed at Merkl (overview). */
@@ -787,8 +803,9 @@ export function windowApy(pool: FinderPool, window: ApyWindow | undefined): numb
  * What 1,000 $ in the pool earn a day at the APR of the window (average of the whole pool). The 1,000 $ join the
  * pool's money and share its earnings: in a pool of 2,000 $ they get a third, not half of it more.
  */
-export function dailyPer1000(pool: FinderPool, window?: ApyWindow): number {
-  const tvl = Math.max(pool.tvlUsd, 0);
+export function dailyPer1000(pool: FinderPool, window?: ApyWindow, drained?: GaugeAprs['drained']): number {
+  // a pool that lost most of its money since (drained): the money still there earns its part, now with the 1,000 $
+  const tvl = Math.max(drained?.heldUsd ?? pool.tvlUsd, 0);
   return ((windowApy(pool, window) / 100) * 1000 / 365) * (tvl / (tvl + 1000));
 }
 
@@ -871,6 +888,8 @@ export interface PoolFilter {
   sort?: PoolSort;
   /** Smallest first (default: largest first). */
   ascending?: boolean;
+  /** Ids of pools that lost most of their money since they were counted (`isEmptied`, read from the chain): last. */
+  emptied?: ReadonlySet<string>;
 }
 
 function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindow): number {
@@ -924,6 +943,9 @@ export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): Fin
         matches(pool, words),
     )
     .sort((a, b) => {
+      // pools known to be emptied since their numbers were counted: last, whatever the order
+      const emptied = Number(Boolean(filter.emptied?.has(a.id))) - Number(Boolean(filter.emptied?.has(b.id)));
+      if (emptied) return emptied;
       const order = sortKey(b, filter.sort, filter.window) - sortKey(a, filter.sort, filter.window);
       return (filter.ascending ? -order : order) || b.tvlUsd - a.tvlUsd;
     });

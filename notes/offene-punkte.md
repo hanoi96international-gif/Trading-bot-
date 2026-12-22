@@ -1,7 +1,36 @@
-# Offene Punkte (Stand 22.12.2026 nachts, zu 1.66.0)
+# Offene Punkte (Stand Nacht zum 23.12.2026, nach 1.66.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
+
+## 0. Aufträge des Nutzers, die gerade laufen (zuerst)
+
+1. **„Meteora antwortet gerade nicht.“ beim Anlegen** (Foto vom 22.12.2026, SQQQ/SOL auf Meteora). Ursache gefunden und mit dem
+   echten Code nachgestellt: Jupiter findet durch diesen Pool nur in einer Richtung einen Weg (HTTP 400 `NO_ROUTES_FOUND`), die
+   App hielt das für einen Ausfall. Der Pool ist außerdem fast leer: etwa 60 $ um den Preis statt 12.857 $ laut DefiLlama. Die
+   14.383 % der Tabelle „APR je Range“ waren damit nicht erreichbar.
+   - **Fertig im Code (Branch, nicht released):** Der Pool wird über Bin-Schritt und Gebühr auf der Chain gefunden, Jupiter
+     ergänzt nur (`offersOf`, `meteoraOffers` in `solana-positions.ts`). Die App liest, was ein Pool jetzt noch hält
+     (`held0/held1`, `heldUsd`); fehlen mehr als 20 %, zählt nur der passende Teil der Gebühren (`leftShare`, `drained` in
+     `gauge-pools.ts`). Pools mit weniger als der Hälfte stehen hinten (`rankPools` mit `emptied`). Der Pool-Wechsler zieht nicht
+     in geleerte Pools um (`findPool`).
+   - **Fehlt noch, Oberfläche:** `ui.ts`: `binStep` in `createFromFinder` mitgeben, `emptied: this.rangeReader.emptied(pools)` in
+     `poolResults`, auf der Karte „Fast leer“ mit altem und neuem Betrag, APR durchgestrichen, `dailyPer1000` mit `drained`,
+     Hinweis in `rangeAprBox` und in beiden Dialogen zum Anlegen. `solana-positions-ui.ts`: `pairPoolsDialog` mit `binStep`,
+     „Der erste ist der Pool aus dem Pool-Finder“ nur bei `wanted`, Warnung bei geleertem Pool.
+   - **Fehlt noch, Prüfung:** neue Unit-Tests (Jupiter 400, beide Richtungen, geleerter Pool), Block im App-Test, README, dann
+     Release 1.66.1 (versionCode 95).
+   - **Dabei überlegen:** In fast leeren Pools kann der Preis neben dem Markt liegen, wer einzahlt, verliert die Differenz. Vor
+     dem Anlegen den Pool-Preis mit dem Marktpreis vergleichen (Solana und EVM; bisher prüft das nur der Tausch).
+2. **APR wirklich aller Pools auf den Prüfstand stellen** (Nutzer, 22.12.2026: „Für alle Pools die apr auf den Prüfstand stellen in
+   die to do“, „Für wirklich alle Pools“). Jeder DEX, jede Chain, jede Quelle: APR 24 h, Ø 30 Tage, APR je Range, Rewards, TVL
+   und Volumen gegen unabhängige Zahlen messen, Fehler beheben, Ergebnis nach `notes/apr-pruefung/`.
+   - **Gemessen bisher, nur Meteora** (22.12.2026, `notes/apr-pruefung/README.md`): Von den 100 Pools mit der höchsten APR ist
+     bei 41 mehr als die Hälfte des Geldes abgezogen, bei 24 mehr als 90 %.
+   - **Offen:** Orca, Raydium, alle EVM-DEXe und Chains, die Quellen KyberSwap, Merkl, GeckoTerminal, DexScreener.
+   - **In der Umgebung gesperrt (22.12.2026):** api.geckoterminal.com, api.orca.so, api-v3.raydium.io, earn-service.kyberswap.com
+     und die Knoten für Arbitrum, Optimism, Polygon und Unichain. Erst alles messen, was ohne sie geht (Base, Ethereum, BNB
+     Chain, Avalanche, Robinhood Chain, HyperEVM, Ink, X Layer), dann um die Freigabe bitten.
 
 ## 1. Sofort, nur der Nutzer (Geld und Fristen)
 

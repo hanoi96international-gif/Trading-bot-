@@ -5,10 +5,12 @@
 // pools on Solana the same way (their ticks are Uniswap's), Meteora's pairs by their bins (binDepthGauge).
 import { type BinDepth, type PlainRewards, type PoolDepth, binDepthGauge, poolDepthGauge } from '../gauge-pools.ts';
 import { dexInfo } from '../dexes.ts';
-import type { FinderPool, GaugeAprs } from '../pools.ts';
+import { type FinderPool, type GaugeAprs, isEmptied } from '../pools.ts';
 
 /** How long a pool's liquidity counts as read (a failure too: no new attempt before). */
 export const DEPTH_FRESH_MS = 10 * 60_000;
+/** How long a pool found to be emptied ranks last: after that it takes its place again and is read anew once shown. */
+export const EMPTIED_FRESH_MS = 30 * 60_000;
 /** Pools read at the same time (their calls go out together through Multicall3). */
 const PARALLEL = 4;
 /** Results of a few reads go to the screen together. */
@@ -63,6 +65,18 @@ export class RangeReader {
     const depth = this.depths.get(pool.id)?.depth;
     if (!depth) return undefined;
     return 'binStep' in depth ? binDepthGauge(depth, pool, plainRewards(pool), widths) : poolDepthGauge(depth, pool, plainRewards(pool), widths);
+  }
+
+  /** The pools among `pools` that a reading of the last half hour found emptied since their source counted them. */
+  emptied(pools: readonly FinderPool[]): ReadonlySet<string> {
+    const ids = new Set<string>();
+    if (!this.depths.size) return ids;
+    const since = this.now() - EMPTIED_FRESH_MS;
+    for (const pool of pools) {
+      const known = this.depths.get(pool.id);
+      if (known?.depth && known.at > since && isEmptied(this.gauge(pool)?.drained)) ids.add(pool.id);
+    }
+    return ids;
   }
 
   /** The pool's liquidity is being read or waits for its turn. */

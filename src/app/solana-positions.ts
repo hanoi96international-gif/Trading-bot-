@@ -37,7 +37,7 @@ import {
   supportsLimitOrders,
 } from '../solana/meteora-dlmm.ts';
 import { COMPOUND_AUTO_MIN_HOURS, compoundTarget } from '../compound-timing.ts';
-import type { BinDepth, PoolDepth } from '../gauge-pools.ts';
+import { type BinDepth, type PoolDepth, heldDollars } from '../gauge-pools.ts';
 import {
   type MeteoraKeys,
   meteoraCollectPlan,
@@ -271,8 +271,10 @@ const PRESETS_RETRY_MS = 86_400_000;
 /** The presets are numbered from 0 with few gaps (394 on 19.12.2026): read in pages until a page has none. */
 const PRESET_PAGE = 50;
 const PRESET_PAGES = 40;
-/** An offer of Orca's or Raydium's API counts as the finder's pool only within this factor of DefiLlama's TVL. */
+/** A pool with more than this many times DefiLlama's TVL is another one than the finder's (with less: emptied since). */
 const DEPTH_TVL_FACTOR = 4;
+/** Pools with less money in them are not offered (the one asked for is, with what is left in it). */
+const MIN_OFFER_USD = 1_000;
 /** Bins each side of the active one whose median liquidity counts as the liquidity at the price. */
 const DEPTH_BINS_EACH_SIDE = 2;
 /** Dollar stablecoins on Solana: worth a dollar when Jupiter names no price (USDC, USDT, USDG, PYUSD, USD1). */
@@ -530,7 +532,11 @@ export interface SolanaPoolOffer {
   symbolB: string;
   /** In millionths. */
   feeRate: number;
+  /** Meteora: width of a bin in hundredths of a percent. */
+  binStep?: number;
   tvlUsd: number;
+  /** The pool that was asked for (`SolanaPoolHint`): its fee and bin step, and no other pool closer to its TVL. */
+  wanted?: boolean;
   /** What the last day's fees (the LPs' part) and Raydium's rewards bring over the TVL, per year (%). */
   apr?: number;
   /** Fees of the last day for the LPs, in dollars (without what the protocol keeps). */
@@ -651,6 +657,25 @@ function loadEnded(text: string | undefined): SolanaEnded[] {
 
 function big(text: string | undefined): bigint {
   return text && /^-?\d+$/.test(text) ? BigInt(text) : 0n;
+}
+
+/** Raw amount a token account holds (0 for anything else). */
+function vaultAmount(account: RawAccount | undefined): bigint {
+  return account && isTokenProgram(account.owner) ? (parseTokenAccount(account.data)?.amount ?? 0n) : 0n;
+}
+
+/**
+ * Dollars per whole token B of a pool from its TVL: what it holds, A at the pool's price (whole B per whole A), makes
+ * up the TVL.
+ */
+function usdFromTvl(tvlUsd: number | undefined, held: readonly [bigint, bigint], decimalsA: number, decimalsB: number, priceAB: number): number | undefined {
+  if (!tvlUsd || !(tvlUsd > 0) || !(priceAB > 0)) return undefined;
+  const inB = (Number(held[0]) / 10 ** decimalsA) * priceAB + Number(held[1]) / 10 ** decimalsB;
+  return inB > 0 ? tvlUsd / inB : undefined;
+}
+
+function dollars(value: number): string {
+  return `${value.toLocaleString('de-DE', { maximumFractionDigits: value < 100 ? 2 : 0 })} $`;
 }
 
 function positive(value: bigint): bigint {
@@ -1657,16 +1682,22 @@ export class SolanaPositions {
     this.bump();
   }
 
-  /** The Meteora pairs Jupiter's quote over Meteora DLMM alone routes through (account addresses). */
-  private async jupiterMeteoraKeys(mintA: string, mintB: string, get?: (url: string) => Promise<unknown>): Promise<string[]> {
-    const ask = get ?? this.apiGet();
-    const quote = (await ask(
-      `https://lite-api.jup.ag/swap/v1/quote?inputMint=${mintA}&outputMint=${mintB}&amount=1000000&dexes=Meteora+DLMM&onlyDirectRoutes=true&slippageBps=100`,
-    )) as { routePlan?: { swapInfo?: { ammKey?: unknown } }[] };
+  /**
+   * The Meteora pairs Jupiter's quote over Meteora DLMM alone routes through (account addresses), one direction. "No
+   * route" is an answer, too (HTTP 400, NO_ROUTES_FOUND): a pool without liquidity on that side.
+   */
+  private async jupiterMeteoraKeys(from: string, to: string): Promise<string[]> {
+    const requester = this.hooks.requester;
+    if (!requester) return [];
+    const url = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${from}&outputMint=${to}&amount=1000000&dexes=Meteora+DLMM&onlyDirectRoutes=true&slippageBps=100`;
+    const response = await requester({ method: 'GET', url }, 20_000);
+    if (response.status === 400) return [];
+    if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+    const quote = JSON.parse(response.body) as { routePlan?: { swapInfo?: { ammKey?: unknown } }[] };
     return [...new Set((quote.routePlan ?? []).map((step) => step.swapInfo?.ammKey).filter((key): key is string => typeof key === 'string' && isSolanaAddress(key)))];
   }
 
-  /** GET of a JSON API through the app (Raydium, Orca, Jupiter). */
+  /** GET of a JSON API through the app (Raydium, Orca). */
   private apiGet(): (url: string) => Promise<unknown> {
     const requester = this.hooks.requester;
     if (!requester) throw new SolanaPositionError('Diese App-Version kann keine Pools abfragen. Bitte die App aktualisieren.');
@@ -1698,79 +1729,112 @@ export class SolanaPositions {
   }
 
   /**
-   * Pools of a pair on one DEX (or both), the one most like `like` first: the same fee tier, then the closest TVL
-   * (DefiLlama names Raydium's fee but not Orca's, and no pool address).
+   * Pools of a pair on one DEX (or both), the one most like `like` first: the same fee tier (and bin step), then the
+   * closest TVL (DefiLlama names Raydium's fee but not Orca's, and no pool address). Pools with less than MIN_OFFER_USD
+   * are left out, but never the one asked for: the finder shows it, so the app says what is left in it.
    */
-  async poolsForPair(mintA: string, mintB: string, dex?: SolanaDex, like?: { feeRate?: number; tvlUsd?: number }): Promise<SolanaPoolOffer[]> {
-    const requester = this.hooks.requester;
-    if (!requester) throw new SolanaPositionError('Diese App-Version kann keine Pools abfragen. Bitte die App aktualisieren.');
-    const get = async (url: string) => {
-      const response = await requester({ method: 'GET', url }, 20_000);
-      if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
-      return JSON.parse(response.body) as unknown;
-    };
-    const asks: Promise<SolanaPoolOffer[]>[] = [];
-    if (dex === undefined || dex === 'raydium') {
-      asks.push(
-        get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mintA}&mint2=${mintB}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=20&page=1`).then(parseRaydiumPools),
-      );
-    }
-    if (dex === undefined || dex === 'orca') {
-      asks.push(get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools));
-    }
-    if (dex === 'meteora') asks.push(this.meteoraOffers(get, mintA, mintB));
-    const answers = await Promise.allSettled(asks);
-    if (answers.every((answer) => answer.status === 'rejected')) {
-      throw new SolanaPositionError(dex ? `${DEX_NAMES[dex]} antwortet gerade nicht.` : 'Weder Raydium noch Orca antworten gerade.');
-    }
+  async poolsForPair(mintA: string, mintB: string, dex?: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
+    return (await this.offersOf(mintA, mintB, dex, like)).filter((pool) => pool.wanted || pool.tvlUsd >= MIN_OFFER_USD);
+  }
+
+  /** All pools of a pair the DEX names, also nearly empty ones, sorted and marked by `like`. */
+  private async offersOf(mintA: string, mintB: string, dex?: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
     const pair = new Set([mintA, mintB]);
-    const pools = answers
-      .flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : []))
-      .filter((pool) => pair.has(pool.mintA) && pair.has(pool.mintB) && pool.mintA !== pool.mintB && pool.tvlUsd >= 1_000);
-    const distance = (pool: SolanaPoolOffer) =>
-      (like?.feeRate !== undefined && pool.feeRate !== like.feeRate ? 1e6 : 0) +
-      (like?.tvlUsd ? Math.abs(Math.log((pool.tvlUsd + 1) / (like.tvlUsd + 1))) : 0);
-    return pools.sort((a, b) => (like ? distance(a) - distance(b) : 0) || b.tvlUsd - a.tvlUsd);
+    let offers: SolanaPoolOffer[];
+    if (dex === 'meteora') {
+      offers = await this.meteoraOffers(mintA, mintB, like);
+    } else {
+      const get = this.apiGet();
+      const asks: Promise<SolanaPoolOffer[]>[] = [];
+      if (dex === undefined || dex === 'raydium') {
+        asks.push(
+          get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mintA}&mint2=${mintB}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=20&page=1`).then(parseRaydiumPools),
+        );
+      }
+      if (dex === undefined || dex === 'orca') {
+        asks.push(get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools));
+      }
+      const answers = await Promise.allSettled(asks);
+      if (answers.every((answer) => answer.status === 'rejected')) {
+        throw new SolanaPositionError(dex ? `${DEX_NAMES[dex]} antwortet gerade nicht.` : 'Weder Raydium noch Orca antworten gerade.');
+      }
+      offers = answers.flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : []));
+    }
+    const pools = offers.filter((pool) => pair.has(pool.mintA) && pair.has(pool.mintB) && pool.mintA !== pool.mintB);
+    if (!like) return pools.sort((a, b) => b.tvlUsd - a.tvlUsd);
+    const fits = (pool: SolanaPoolOffer) =>
+      (like.feeRate === undefined || pool.feeRate === like.feeRate) && (like.binStep === undefined || pool.binStep === undefined || pool.binStep === like.binStep);
+    const distance = (pool: SolanaPoolOffer) => (fits(pool) ? 0 : 1e6) + (like.tvlUsd ? Math.abs(Math.log((pool.tvlUsd + 1) / (like.tvlUsd + 1))) : 0);
+    pools.sort((a, b) => distance(a) - distance(b) || b.tvlUsd - a.tvlUsd);
+    const first = pools[0];
+    // the closest one, unless it holds far more (with far less they all lost their money); a Meteora pair that is the
+    // only one of its bin step and fee is surely it
+    const only = like.binStep !== undefined && pools.filter(fits).length === 1;
+    if (first && fits(first) && (!like.tvlUsd || only || first.tvlUsd < like.tvlUsd * DEPTH_TVL_FACTOR)) first.wanted = true;
+    return pools;
   }
 
   /**
-   * Meteora's pairs of two tokens. Meteora's own API is gone (dlmm-api.meteora.ag answers 404): Jupiter's quote over
-   * Meteora DLMM alone names the pair it routes through, its account on the chain gives fee, reserves and tokens.
+   * Meteora's pairs of two tokens. Meteora's own API is gone (dlmm-api.meteora.ag answers 404): the pair asked for is
+   * found on the chain by its bin step and fee, further ones are those Jupiter's quotes over Meteora DLMM route through.
+   * Jupiter only adds: for a pool without liquidity on one side it answers "no route" (HTTP 400, SQQQ/SOL on
+   * 22.12.2026), and that is no failure of Meteora's.
    */
-  private async meteoraOffers(get: (url: string) => Promise<unknown>, mintA: string, mintB: string): Promise<SolanaPoolOffer[]> {
-    const keys = await this.jupiterMeteoraKeys(mintA, mintB, get);
-    if (!keys.length) return [];
+  private async meteoraOffers(mintA: string, mintB: string, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
     const { rpc, tokens } = this.reader();
-    const accounts = await rpc.accounts(keys);
-    const pairs = keys.flatMap((key, i) => (accounts[i]?.owner === METEORA_DLMM_PROGRAM ? [parseDlmmPair(key, accounts[i]!.data)] : []));
+    const routed = (from: string, to: string) => this.jupiterMeteoraKeys(from, to).catch(() => undefined);
+    let pairs: DlmmPair[];
+    try {
+      const [own, there, back] = await Promise.all([
+        like?.binStep ? this.meteoraPairsLike(rpc, mintA, mintB, like) : Promise.resolve<DlmmPair[]>([]),
+        routed(mintA, mintB),
+        routed(mintB, mintA),
+      ]);
+      // without a bin step Jupiter alone names the pairs
+      if (!like?.binStep && !there && !back) throw new SolanaPositionError('Jupiter antwortet gerade nicht: Die Meteora-Pools des Paars sind nicht zu finden.');
+      const keys = [...new Set([...(there ?? []), ...(back ?? [])])].filter((key) => !own.some((pair) => pair.address === key));
+      const accounts = keys.length ? await rpc.accounts(keys) : [];
+      pairs = [...own, ...keys.flatMap((key, i) => (accounts[i]?.owner === METEORA_DLMM_PROGRAM ? [parseDlmmPair(key, accounts[i]!.data)] : []))];
+    } catch (error) {
+      if (error instanceof SolanaPositionError) throw error;
+      throw new SolanaPositionError(`Solana antwortet gerade nicht (${error instanceof Error ? error.message : String(error)}). Bitte gleich noch einmal versuchen.`);
+    }
     if (!pairs.length) return [];
     const mintList = [...new Set(pairs.flatMap((pair) => [pair.mintX, pair.mintY]))];
-    const [reserves, mints, infos] = await Promise.all([
-      rpc.accounts(pairs.flatMap((pair) => [pair.reserveX, pair.reserveY])),
+    const [mints, infos] = await Promise.all([
       this.mintInfos(rpc, mintList),
       (tokens?.info(mintList) ?? Promise.resolve(new Map<string, SolanaTokenInfo>())).catch(() => new Map<string, SolanaTokenInfo>()),
     ]);
+    const held = await this.pairsHold(rpc, pairs, mints, await this.rawUsd(tokens, mints, mintList));
+    const symbol = (mint: string) => (mint === WSOL_MINT ? 'SOL' : (infos.get(mint)?.symbol ?? mint.slice(0, 4)));
+    return pairs.map((pair, i) => ({
+      dex: 'meteora' as const,
+      address: pair.address,
+      mintA: pair.mintX,
+      mintB: pair.mintY,
+      symbolA: symbol(pair.mintX),
+      symbolB: symbol(pair.mintY),
+      // the base fee (the pair adds a part that grows with the volatility)
+      feeRate: Number(baseFeeRate(pair)) / 1000,
+      binStep: pair.binStep,
+      tvlUsd: held[i] ?? 0,
+      logoA: infos.get(pair.mintX)?.logoUrl,
+      logoB: infos.get(pair.mintY)?.logoUrl,
+    }));
+  }
+
+  /** What Meteora's pairs hold in dollars (their reserves); undefined without a price for either token. */
+  private async pairsHold(rpc: SolanaRpc, pairs: readonly DlmmPair[], mints: Map<string, MintInfo>, usd: Map<string, number>): Promise<(number | undefined)[]> {
+    const reserves = await rpc.accounts(pairs.flatMap((pair) => [pair.reserveX, pair.reserveY]));
     return pairs.map((pair, i) => {
-      const amount = (account: RawAccount | undefined) => (account && isTokenProgram(account.owner) ? (parseTokenAccount(account.data)?.amount ?? 0n) : 0n);
-      const usd = (mint: string, raw: bigint) => {
-        const price = infos.get(mint)?.usdPrice;
-        const known = mints.get(mint);
-        return price === undefined || !known ? 0 : Number(formatUnits(raw, known.decimals)) * (known.uiMultiplier ?? 1) * price;
-      };
-      const symbol = (mint: string) => (mint === WSOL_MINT ? 'SOL' : (infos.get(mint)?.symbol ?? mint.slice(0, 4)));
-      return {
-        dex: 'meteora' as const,
-        address: pair.address,
-        mintA: pair.mintX,
-        mintB: pair.mintY,
-        symbolA: symbol(pair.mintX),
-        symbolB: symbol(pair.mintY),
-        // the base fee (the pair adds a part that grows with the volatility)
-        feeRate: Number(baseFeeRate(pair)) / 1000,
-        tvlUsd: usd(pair.mintX, amount(reserves[2 * i])) + usd(pair.mintY, amount(reserves[2 * i + 1])),
-        logoA: infos.get(pair.mintX)?.logoUrl,
-        logoB: infos.get(pair.mintY)?.logoUrl,
-      };
+      const decimalsX = mints.get(pair.mintX)!.decimals;
+      const decimalsY = mints.get(pair.mintY)!.decimals;
+      const price = binPrice(pair.activeId, pair.binStep) * 10 ** (decimalsX - decimalsY);
+      return heldDollars(
+        { amount: vaultAmount(reserves[2 * i]), decimals: decimalsX, usd: usd.get(pair.mintX) },
+        { amount: vaultAmount(reserves[2 * i + 1]), decimals: decimalsY, usd: usd.get(pair.mintY) },
+        price,
+      );
     });
   }
 
@@ -1785,11 +1849,12 @@ export class SolanaPositions {
     const offer = await this.offerLike(dex, mintA, mintB, hint);
     const pool = await this.readClmmPool(rpc, dex, offer.address);
     const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
-    const usd = await this.rawUsd(tokens, mints, [pool.mintA, pool.mintB]);
+    const [usd, vaults] = await Promise.all([this.rawUsd(tokens, mints, [pool.mintA, pool.mintB]), rpc.accounts([pool.vaultA, pool.vaultB])]);
+    const held = [vaultAmount(vaults[0]), vaultAmount(vaults[1])] as const;
     if (!usd.size) {
       // no price from Jupiter, no stablecoin: the TVL of the pool's API over what its vaults hold at the pool's price
       const priceAB = priceOfSqrt(pool.sqrtPrice, mints.get(pool.mintA)!.decimals, mints.get(pool.mintB)!.decimals);
-      const usdB = await this.usdFromTvl(rpc, offer.tvlUsd, [pool.vaultA, pool.vaultB], mints.get(pool.mintA)!.decimals, mints.get(pool.mintB)!.decimals, priceAB);
+      const usdB = usdFromTvl(offer.tvlUsd, held, mints.get(pool.mintA)!.decimals, mints.get(pool.mintB)!.decimals, priceAB);
       if (usdB !== undefined) usd.set(pool.mintB, usdB);
     }
     return {
@@ -1802,25 +1867,40 @@ export class SolanaPositions {
       decimals1: mints.get(pool.mintB)!.decimals,
       usd0: usd.get(pool.mintA),
       usd1: usd.get(pool.mintB),
+      held0: held[0],
+      held1: held[1],
     };
   }
 
-  /** Address of the finder's pool (DefiLlama names none): by its fee and TVL, on Meteora by its bin step. */
+  /**
+   * Address of the finder's pool (DefiLlama names none): by its fee and TVL, on Meteora by its bin step. Not for a pool
+   * that lost most of its money since: what the finder says of it is out of date.
+   */
   async findPool(dex: SolanaDex, mintA: string, mintB: string, hint: SolanaPoolHint): Promise<string> {
-    if (dex !== 'meteora') return (await this.offerLike(dex, mintA, mintB, hint)).address;
-    const { rpc, tokens } = this.reader();
-    const mints = await this.mintInfos(rpc, [mintA, mintB]);
-    return (await this.meteoraPairLike(rpc, mints, await this.rawUsd(tokens, mints, [mintA, mintB]), mintA, mintB, hint)).address;
+    let address: string;
+    let heldUsd: number | undefined;
+    if (dex === 'meteora') {
+      const { rpc, tokens } = this.reader();
+      const mints = await this.mintInfos(rpc, [mintA, mintB]);
+      const usd = await this.rawUsd(tokens, mints, [mintA, mintB]);
+      const pair = await this.meteoraPairLike(rpc, mints, usd, mintA, mintB, hint);
+      address = pair.address;
+      heldUsd = (await this.pairsHold(rpc, [pair], mints, usd))[0];
+    } else {
+      ({ address, tvlUsd: heldUsd } = await this.offerLike(dex, mintA, mintB, hint));
+    }
+    if (hint.tvlUsd && heldUsd !== undefined && heldUsd * DEPTH_TVL_FACTOR < hint.tvlUsd) {
+      throw new SolanaPositionError(`Im Pool liegen nur noch ${dollars(heldUsd)} statt ${dollars(hint.tvlUsd)}.`);
+    }
+    return address;
   }
 
-  /** Orca's or Raydium's pool of the pair with the fee and about the TVL of the finder's. */
+  /** Orca's or Raydium's pool of the pair with the fee and about the TVL of the finder's (or less: emptied since). */
   private async offerLike(dex: ClmmDex, mintA: string, mintB: string, hint: SolanaPoolHint): Promise<SolanaPoolOffer> {
-    const offer = (await this.poolsForPair(mintA, mintB, dex, hint))[0];
+    const offer = (await this.offersOf(mintA, mintB, dex, hint))[0];
     if (!offer) throw new SolanaPositionError(`Den Pool gibt es bei ${DEX_NAMES[dex]} nicht (mehr).`);
     if (hint.feeRate !== undefined && offer.feeRate !== hint.feeRate) throw new SolanaPositionError(`Kein Pool dieser Gebühr bei ${DEX_NAMES[dex]}.`);
-    if (hint.tvlUsd && offer.tvlUsd > 0 && Math.abs(Math.log(offer.tvlUsd / hint.tvlUsd)) > Math.log(DEPTH_TVL_FACTOR)) {
-      throw new SolanaPositionError(`Kein Pool mit ähnlichem TVL bei ${DEX_NAMES[dex]}.`);
-    }
+    if (!offer.wanted) throw new SolanaPositionError(`Kein Pool mit ähnlichem TVL bei ${DEX_NAMES[dex]}.`);
     return offer;
   }
 
@@ -1833,18 +1913,6 @@ export class SolanaPositions {
       if (price !== undefined && price > 0) out.set(mint, price * (mints.get(mint)?.uiMultiplier ?? 1));
     }
     return out;
-  }
-
-  /**
-   * Dollars per whole token B of a pool from its TVL: what the vaults hold, A at the pool's price (whole B per whole
-   * A), makes up the TVL.
-   */
-  private async usdFromTvl(rpc: SolanaRpc, tvlUsd: number | undefined, vaults: [string, string], decimalsA: number, decimalsB: number, priceAB: number): Promise<number | undefined> {
-    if (!tvlUsd || !(tvlUsd > 0) || !(priceAB > 0)) return undefined;
-    const accounts = await rpc.accounts(vaults);
-    const held = accounts.map((account) => (account && isTokenProgram(account.owner) ? (parseTokenAccount(account.data)?.amount ?? 0n) : 0n));
-    const inB = (Number(held[0]) / 10 ** decimalsA) * priceAB + Number(held[1]) / 10 ** decimalsB;
-    return inB > 0 ? tvlUsd / inB : undefined;
   }
 
   /**
@@ -1941,15 +2009,17 @@ export class SolanaPositions {
     // whole Y per whole X at the active bin
     const price = binPrice(pair.activeId, pair.binStep) * 10 ** (decimalsX - decimalsY);
     const usdX = usd.get(pair.mintX);
-    const usdY =
-      usd.get(pair.mintY) ??
-      (usdX !== undefined && price > 0 ? usdX / price : await this.usdFromTvl(rpc, hint.tvlUsd, [pair.reserveX, pair.reserveY], decimalsX, decimalsY, price));
+    const known = usd.get(pair.mintY) ?? (usdX !== undefined && price > 0 ? usdX / price : undefined);
+    const { binStep, liquidityY, held } = await this.binsAtPrice(rpc, pair, decimalsY);
+    const usdY = known ?? usdFromTvl(hint.tvlUsd, held, decimalsX, decimalsY, price);
     if (usdY === undefined || !(usdY > 0)) throw new SolanaPositionError('Für die Token des Paars gibt es keinen Dollarkurs.');
-    return this.binDepth(rpc, pair, usdY, decimalsY);
+    // from DefiLlama's own TVL what the pair holds would only be that TVL again
+    const heldUsd = known === undefined ? undefined : heldDollars({ amount: held[0], decimals: decimalsX, usd: usdX }, { amount: held[1], decimals: decimalsY, usd: usdY }, price);
+    return { binStep, binUsd: liquidityY * usdY, ...(heldUsd !== undefined ? { heldUsd } : {}) };
   }
 
-  /** Meteora's pair with the bin step (and base fee, if known) of the finder's pool; of several the one with its TVL. */
-  private async meteoraPairLike(rpc: SolanaRpc, mints: Map<string, MintInfo>, usd: Map<string, number>, mintA: string, mintB: string, hint: SolanaPoolHint): Promise<DlmmPair> {
+  /** The Meteora pairs with the bin step (and base fee, if known) of the finder's pool, straight from the chain. */
+  private async meteoraPairsLike(rpc: SolanaRpc, mintA: string, mintB: string, hint: SolanaPoolHint): Promise<DlmmPair[]> {
     const binStep = hint.binStep;
     if (!binStep) throw new SolanaPositionError('Der Bin-Schritt des Pools ist unbekannt.');
     const baseFee = hint.feeRate !== undefined ? BigInt(hint.feeRate) * 1000n : undefined;
@@ -1961,27 +2031,30 @@ export class SolanaPositions {
     }
     if (!pairs.length) {
       // pairs of a creator's own key (MELANIA/USDC): the one Jupiter routes through, if it has the bin step and fee
-      const keys = await this.jupiterMeteoraKeys(mintA, mintB).catch(() => [] as string[]);
-      pairs = await this.meteoraPairsAt(rpc, keys, mintA, mintB, binStep, baseFee);
+      const routed = await Promise.all([this.jupiterMeteoraKeys(mintA, mintB).catch(() => []), this.jupiterMeteoraKeys(mintB, mintA).catch(() => [])]);
+      pairs = await this.meteoraPairsAt(rpc, [...new Set(routed.flat())], mintA, mintB, binStep, baseFee);
     }
+    return pairs;
+  }
+
+  /** Meteora's pair with the bin step (and base fee, if known) of the finder's pool; of several the one with its TVL. */
+  private async meteoraPairLike(rpc: SolanaRpc, mints: Map<string, MintInfo>, usd: Map<string, number>, mintA: string, mintB: string, hint: SolanaPoolHint): Promise<DlmmPair> {
+    const pairs = await this.meteoraPairsLike(rpc, mintA, mintB, hint);
     if (!pairs.length) throw new SolanaPositionError('Das Meteora-Paar ist nicht zu finden.');
     if (pairs.length === 1 || !hint.tvlUsd) return pairs[0]!;
-    // more than one pair of the bin step and fee: the one with DefiLlama's TVL
-    const reserves = await rpc.accounts(pairs.flatMap((one) => [one.reserveX, one.reserveY]));
-    const worth = (mint: string, account: RawAccount | undefined) => {
-      const raw = account && isTokenProgram(account.owner) ? (parseTokenAccount(account.data)?.amount ?? 0n) : 0n;
-      return (Number(raw) / 10 ** mints.get(mint)!.decimals) * (usd.get(mint) ?? 0);
-    };
-    const tvl = pairs.map((one, i) => worth(one.mintX, reserves[2 * i]) + worth(one.mintY, reserves[2 * i + 1]));
-    const distance = (i: number) => Math.abs(Math.log((tvl[i]! + 1) / (hint.tvlUsd! + 1)));
+    const held = await this.pairsHold(rpc, pairs, mints, usd);
+    const distance = (i: number) => Math.abs(Math.log(((held[i] ?? 0) + 1) / (hint.tvlUsd! + 1)));
     return pairs[pairs.map((_, i) => i).sort((a, b) => distance(a) - distance(b))[0]!]!;
   }
 
-  /** The dollars of one bin's liquidity at a pair's price (median around the active bin), from the dollars of a whole Y. */
-  private async binDepth(rpc: SolanaRpc, pair: DlmmPair, usdY: number, decimalsY: number): Promise<BinDepth> {
+  /**
+   * One bin's liquidity at a pair's price, in whole Y (median around the active bin: one bin can be nearly empty or very
+   * full), and what the pair holds (raw X and Y).
+   */
+  private async binsAtPrice(rpc: SolanaRpc, pair: DlmmPair, decimalsY: number): Promise<{ binStep: number; liquidityY: number; held: readonly [bigint, bigint] }> {
     const ids = Array.from({ length: 2 * DEPTH_BINS_EACH_SIDE + 1 }, (_, i) => pair.activeId - DEPTH_BINS_EACH_SIDE + i);
     const arrayIndexes = [...new Set(ids.map(binArrayIndex))];
-    const arrays = await rpc.accounts(arrayIndexes.map((index) => meteoraBinArrayAddress(pair.address, index)));
+    const [reserveX, reserveY, ...arrays] = await rpc.accounts([pair.reserveX, pair.reserveY, ...arrayIndexes.map((index) => meteoraBinArrayAddress(pair.address, index))]);
     const bins = new Map<number, DlmmBin>();
     const limitOrders = supportsLimitOrders(pair);
     arrays.forEach((account, i) => {
@@ -1990,7 +2063,7 @@ export class SolanaPositions {
     });
     const liquidity = ids.map((id) => (bins.has(id) ? binLiquidity(bins.get(id)!) : 0n)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     const median = liquidity[Math.floor(liquidity.length / 2)]!;
-    return { binStep: pair.binStep, binUsd: (Number(median) / 10 ** decimalsY) * usdY };
+    return { binStep: pair.binStep, liquidityY: Number(median) / 10 ** decimalsY, held: [vaultAmount(reserveX), vaultAmount(reserveY)] };
   }
 
   // ---------------------------------------------------------------- transactions
@@ -3423,9 +3496,10 @@ export class SolanaPositions {
         .catch(() => undefined),
       this.rewardsOf(rpc, pool, (mint) => ({ decimals: decimals(mint), usd: mint === pool.mintA ? usdA : mint === pool.mintB ? usdB : usd.get(mint) })).catch(() => undefined),
       pool.dex === 'meteora'
-        ? this.binDepth(rpc, pool.pair, usdB, decimals(pool.mintB)).then((bins): BinDepth => {
+        ? this.binsAtPrice(rpc, pool.pair, decimals(pool.mintB)).then(({ binStep, liquidityY }): BinDepth => {
+            const binUsd = liquidityY * usdB;
             const own = of.own && of.valueUsd ? of.valueUsd / of.own.bins : 0;
-            return { binStep: bins.binStep, binUsd: Math.max(bins.binUsd - own, 0) || bins.binUsd };
+            return { binStep, binUsd: Math.max(binUsd - own, 0) || binUsd };
           })
         : Promise.resolve<PoolDepth>({
             tick: pool.tickCurrent,

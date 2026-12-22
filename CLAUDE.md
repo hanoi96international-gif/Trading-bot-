@@ -29,11 +29,13 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (22.12.2026 nachts, released ist 1.66.0)
+## Stand und offene Punkte (Nacht zum 23.12.2026, released ist 1.66.0)
 
-### Übergabe (22.12.2026 nachts, vierundzwanzigster Stand): hier anfangen
+### Übergabe (Nacht zum 23.12.2026, fünfundzwanzigster Stand): hier anfangen
 
-**Stand:** 1.66.0 (versionCode 94) ist auf `main`, veröffentlicht mit dem Ja des Nutzers. Es ist nichts angefangen.
+**Stand:** 1.66.0 (versionCode 94) ist auf `main`, veröffentlicht mit dem Ja des Nutzers. **Angefangen ist 1.66.1** (nur auf dem
+Branch `claude/great-rubin-x7gzs6`, nicht auf `main`): Fehler vom Foto „Meteora antwortet gerade nicht.“ und falsche APR in
+geleerten Pools. Der Kern ist fertig, die Oberfläche und die Tests dazu fehlen; was genau, steht in Teil 0 der Liste.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -46,6 +48,8 @@ aktualisieren.
   was beim Nutzer liegt; bei Änderungen dort nachziehen).
 
 **Als Nächstes:**
+0. Teil 0 der Liste: 1.66.1 fertig bauen, testen, veröffentlichen; dann die APR wirklich aller Pools prüfen
+   (`notes/apr-pruefung/README.md`, Auftrag des Nutzers vom 22.12.2026).
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
    allem anderen.
 2. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er

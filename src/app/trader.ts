@@ -904,17 +904,27 @@ export class Trader {
           if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
           return v4.stateView.getLiquidity(found.pool) as Promise<bigint>;
         });
-    const [held, token0, token1] = await Promise.all([liquidity, this.tokenRef(chainId, found.address0), this.tokenRef(chainId, found.address1)]);
+    // what the pool holds now (Uniswap V4 keeps the tokens of all its pools in one place: not known there)
+    const holds = (token: string) =>
+      isV3Style(dex) ? (new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(found.pool) as Promise<bigint>).catch(() => undefined) : undefined;
+    const [active, token0, token1, held0, held1] = await Promise.all([
+      liquidity,
+      this.tokenRef(chainId, found.address0),
+      this.tokenRef(chainId, found.address1),
+      holds(found.address0),
+      holds(found.address1),
+    ]);
     const [usd0, usd1] = await Promise.all([this.usd(chainId, token0.address), this.usd(chainId, token1.address)]);
     return {
       tick: found.tick,
       sqrtPriceX96: found.sqrtPriceX96,
       tickSpacing: found.tickSpacing,
-      liquidity: held,
+      liquidity: active,
       decimals0: token0.decimals,
       decimals1: token1.decimals,
       ...(usd0 !== undefined ? { usd0 } : {}),
       ...(usd1 !== undefined ? { usd1 } : {}),
+      ...(held0 !== undefined && held1 !== undefined ? { held0, held1 } : {}),
     };
   }
 
