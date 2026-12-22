@@ -55,7 +55,7 @@ import {
   portfolioBuildDays,
   portfolioBuildText,
 } from '../trading/portfolio.ts';
-import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
+import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { DexId } from '../dexes.ts';
 import { SWITCH_DEFAULT_ADVANTAGE, chooseSwitch, switchCandidate } from '../pool-switch.ts';
@@ -69,6 +69,7 @@ import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
 import { carryBlock } from './carry-ui.ts';
+import type { SolanaBotChoice } from './solana-ui.ts';
 import { parkedBox, portfolioBlock } from './portfolio-ui.ts';
 import { traderBlock } from './trader-ui.ts';
 import { DEFAULT_SLIPPAGE } from './trader.ts';
@@ -89,8 +90,10 @@ export interface BotsViewHooks {
   merklRewards?(): readonly { chainId: string; usd: number }[];
   /** Positions of the app that a protection can watch (in the wallet, not empty). */
   positions(): BotPosition[];
-  /** Dollar price of a token on Solana (Jupiter). */
-  solanaPrice?(mint: string): Promise<number | undefined>;
+  /** Dollar price of a token on Solana (Jupiter); `native` is SOL. */
+  solanaPrice?(token: string): Promise<number | undefined>;
+  /** Tokens on Solana for savings plans and price orders; undefined without a Solana wallet. */
+  solanaTokens?(): SolanaBotChoice[] | undefined;
   toast(text: string, error?: boolean): void;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
   closeDialog(): void;
@@ -394,7 +397,7 @@ export class BotsView {
       bot.enabled && !state.done && !state.pending && state.nextAt !== undefined && state.nextAt > now && bot.kind !== 'order' && bot.kind !== 'guard' && bot.kind !== 'dca' && !state.note?.includes(nextText)
         ? h('span', { class: 'small muted' }, `nächste Prüfung ${nextText}`)
         : null;
-    const explanation = botExplanation(bot, { chainName: chainLabel, gasSymbol: (chainId) => chainInfo(chainId)?.gasSymbol ?? 'ETH' });
+    const explanation = botExplanation(bot, { chainName: chainLabel, gasSymbol: (chainId) => (chainId === SOLANA_RELAY_ID ? 'SOL' : (chainInfo(chainId)?.gasSymbol ?? 'ETH')) });
     return h(
       'section',
       { class: `card bots-card kind-${bot.kind}${bot.enabled ? '' : ' off'}`, 'data-id': bot.id },
@@ -635,7 +638,7 @@ export class BotsView {
       'ul',
       { class: 'bots-history' },
       ...state.history.map((entry) => {
-        const explorer = entry.hash && entry.chainId ? chainInfo(entry.chainId)?.explorer : undefined;
+        const explorer = entry.hash && entry.chainId ? explorerOf(entry.chainId) : undefined;
         return h(
           'li',
           { class: entry.test ? 'test' : entry.ok ? 'ok' : 'failed' },
@@ -766,7 +769,7 @@ export class BotsView {
           'ul',
           { class: 'bots-lines small' },
           h('li', {}, 'Testmodus: der Bot rechnet alles mit echten Kursen durch, sendet aber nichts. „Vorher fragen“: er schlägt vor, du bestätigst mit Fingerabdruck oder PIN. „Automatisch“: er handelt allein, aber nur innerhalb seiner Limits je Aktion und je Tag (höchstens 24 Aktionen am Tag).'),
-          h('li', {}, 'Getauscht wird über denselben Weg wie im Reiter Swap: die direkten Pools aller DEXe und die Aggregatoren KyberSwap und Velora, der beste nach Gas. Verlöre ein Tausch deutlich mehr Wert als die Slippage, tauscht der Bot nicht.'),
+          h('li', {}, 'Getauscht wird über denselben Weg wie im Reiter Swap: die direkten Pools aller DEXe und die Aggregatoren KyberSwap und Velora, der beste nach Gas; auf Solana (Sparplan und Kurs-Order) Jupiter, Raydium und Relay. Verlöre ein Tausch deutlich mehr Wert als die Slippage, tauscht der Bot nicht.'),
           h('li', {}, 'Läuft gerade ein Rebalance auf der Chain, warten die Bots. Was die Positionen als Rest im Wallet halten, fassen sie nicht an, und vom Gas-Coin bleibt immer genug für weitere Transaktionen.'),
           h('li', {}, 'Nach 5 Fehlern in Folge schaltet sich ein Bot aus und meldet sich. Der Schalter „Bots aktiv“ ist der Not-Aus für alle.'),
           h('li', {}, 'Die Bots laufen mit dem Bot im Hintergrund (Übersicht). Preis-Orders prüfen bei jedem Durchlauf (im Hintergrund jede Minute) und lösen erst aus, wenn die Bedingung zweimal hintereinander gilt.'),
@@ -779,6 +782,8 @@ export class BotsView {
   editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string; crossChain?: boolean; chains?: string[] }): void {
     const settings = this.hooks.settings;
     const chains = knownChainIds(settings);
+    // savings plans and price orders also run on Solana, with the Solana wallet of the app
+    const onSolana = (kind === 'dca' || kind === 'order') && (this.hooks.solanaTokens?.() !== undefined || existing?.chainId === SOLANA_RELAY_ID);
     const base = existing ?? this.defaults(kind, chains, preset);
     const message = h('p', { class: 'error small', role: 'alert' });
     const labels: Record<string, string> = { ...(base.labels ?? {}) };
@@ -787,7 +792,7 @@ export class BotsView {
     const chainSelect = h(
       'select',
       { 'aria-label': 'Chain' },
-      ...chains.map((chainId) => h('option', { value: chainId, selected: chainId === base.chainId }, chainLabel(chainId))),
+      ...[...chains, ...(onSolana ? [SOLANA_RELAY_ID] : [])].map((chainId) => h('option', { value: chainId, selected: chainId === base.chainId }, chainLabel(chainId))),
     );
     let mode: BotMode = base.mode;
     const modeButtons = (['test', 'ask', 'auto'] as BotMode[]).map((value) =>
@@ -837,7 +842,7 @@ export class BotsView {
     const fillTokens = async () => {
       const chainId = chainSelect.value;
       const extra = tokenSelects.map((entry) => entry.value).filter((token): token is string => Boolean(token && token !== NATIVE));
-      const choices = await this.tokenChoices(chainId, extra);
+      const choices = await this.tokenChoices(chainId, extra, labels);
       const stable = tokenSelects.some((entry) => entry.prefer === 'stable') ? await this.preferredStable(chainId, choices) : undefined;
       const oracle = tokenSelects.some((entry) => entry.stables) ? await this.hooks.wallet.oracle(chainId).catch(() => undefined) : undefined;
       const isStable = (choice: TokenChoice) => choice.token !== NATIVE && Boolean(oracle?.isStable(choice.token));
@@ -953,14 +958,22 @@ export class BotsView {
         // how far the free money of the wallet reaches (the bot itself also leaves what positions and other bots keep)
         const cover = h('p', { class: 'small muted bots-dca-cover', role: 'status' });
         const showCover = () => {
-          const held = this.hooks.walletTokens().find((token) => token.chainId === chainSelect.value && (tokenIn.value === NATIVE ? token.address === undefined : token.address !== undefined && sameToken(tokenIn.value, token.address)));
+          const held =
+            chainSelect.value === SOLANA_RELAY_ID
+              ? undefined
+              : this.hooks.walletTokens().find((token) => token.chainId === chainSelect.value && (tokenIn.value === NATIVE ? token.address === undefined : token.address !== undefined && sameToken(tokenIn.value, token.address)));
           const per = Number(normalizeAmount(amount.value));
           if (!tokenIn.value || !(per > 0)) {
             cover.textContent = '';
             return;
           }
           const symbol = tokenIn.selectedOptions[0]?.textContent ?? '';
-          const have = held ? Number(formatUnits(held.amount, held.decimals)) : 0;
+          const have =
+            chainSelect.value === SOLANA_RELAY_ID
+              ? (this.hooks.solanaTokens?.()?.find((choice) => choice.token === tokenIn.value)?.amount ?? 0)
+              : held
+                ? Number(formatUnits(held.amount, held.decimals))
+                : 0;
           const covers = dcaCovers(have, per);
           cover.textContent = glue(
             covers < 1
@@ -1902,7 +1915,12 @@ export class BotsView {
   }
 
   /** The gas coin, the wallet's tokens on the chain and the ones the app knows there. */
-  private async tokenChoices(chainId: string, extra: string[]): Promise<TokenChoice[]> {
+  private async tokenChoices(chainId: string, extra: string[], labels: Record<string, string> = {}): Promise<TokenChoice[]> {
+    if (chainId === SOLANA_RELAY_ID) {
+      const known = (this.hooks.solanaTokens?.() ?? []).map(({ token, symbol }) => ({ token, symbol }));
+      // a token of the bot that is no longer in the wallet stays in its form
+      return [...known, ...extra.filter((token) => !known.some((choice) => choice.token === token)).map((token) => ({ token, symbol: labels[token.toLowerCase()] ?? `${token.slice(0, 4)}…` }))];
+    }
     const out: TokenChoice[] = [{ token: NATIVE, symbol: chainInfo(chainId)?.gasSymbol ?? 'ETH' }];
     const seen = new Set<string>([NATIVE]);
     const add = (token: string, symbol: string) => {
@@ -1923,6 +1941,10 @@ export class BotsView {
 
   /** The stablecoin a new bot pays with: the one with the most in the wallet on the chain, else the first one known. */
   private async preferredStable(chainId: string, choices: TokenChoice[]): Promise<BotToken | undefined> {
+    if (chainId === SOLANA_RELAY_ID) {
+      const dollars = (this.hooks.solanaTokens?.() ?? []).filter((choice) => choice.stable);
+      return [...dollars].sort((a, b) => (b.usd ?? 0) - (a.usd ?? 0))[0]?.token;
+    }
     const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
     const tokens = choices.filter((choice) => choice.token !== NATIVE);
     // the stablecoins the prices know; only without any of them one that is called like one (a test chain)

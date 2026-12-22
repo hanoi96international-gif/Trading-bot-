@@ -6,7 +6,8 @@ import type { PostFn } from '../http.ts';
 import { RWA_TOKENS } from '../rwa.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPrivateKey, type SolanaKeypair } from '../solana/keys.ts';
-import { NATIVE_SOL, SOL_DECIMALS, USDC_MINT, USDT_MINT } from '../solana/programs.ts';
+import { NATIVE } from '../bots.ts';
+import { NATIVE_SOL, SOL_DECIMALS, USDC_MINT, USDT_MINT, WSOL_MINT } from '../solana/programs.ts';
 import { SolanaRpc } from '../solana/rpc.ts';
 import { SOL_STAKE_TOKENS, type SolStaking } from '../solana/staking.ts';
 import { parseSeedPhrase } from '../wallet.ts';
@@ -18,7 +19,8 @@ import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
 import type { SolanaSide } from './bridge.ts';
 import type { Requester } from './relay.ts';
 import type { KeyValueStorage } from './platform.ts';
-import { SolanaPositions } from './solana-positions.ts';
+import { SolanaBotWallet } from './solana-bot.ts';
+import { SOLANA_DOLLARS, SolanaPositions } from './solana-positions.ts';
 import { SolanaPositionsView } from './solana-positions-ui.ts';
 import { SOURCE_NAMES, type SolanaSwapPlan, SolanaTrader } from './solana-swap.ts';
 import {
@@ -101,7 +103,20 @@ interface Choice {
   verified: boolean;
 }
 
-/** Tokens to buy without a search: SOL, the dollar stablecoins and the ETF tokens with a pool on Solana. */
+/** Large coins on Solana (mint, symbol, name), checked at Jupiter on 2026-12-22: verified, more than 100,000 $ liquidity. */
+const SOLANA_COINS: readonly [string, string, string][] = [
+  ['cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij', 'cbBTC', 'Coinbase Wrapped BTC'],
+  ['3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh', 'WBTC', 'Wrapped BTC (Portal)'],
+  ['7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs', 'ETH', 'Ether (Portal)'],
+  ['JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', 'JUP', 'Jupiter'],
+  ['4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R', 'RAY', 'Raydium'],
+  ['orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE', 'ORCA', 'Orca'],
+  ['jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL', 'JTO', 'Jito'],
+  ['HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3', 'PYTH', 'Pyth Network'],
+  ['rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof', 'RENDER', 'Render'],
+];
+
+/** Tokens to buy without a search: SOL, the dollar stablecoins, large coins, staked SOL and the ETF tokens with a pool. */
 function baseChoices(): Choice[] {
   const out: Choice[] = [
     { mint: NATIVE_SOL, symbol: 'SOL', name: 'Solana', verified: true },
@@ -111,6 +126,8 @@ function baseChoices(): Choice[] {
   const etfs = RWA_TOKENS.filter((token) => token.solana && token.solana.liquidityUsd >= 1_000).sort(
     (a, b) => b.solana!.liquidityUsd - a.solana!.liquidityUsd,
   );
+  for (const [mint, symbol, name] of SOLANA_COINS) out.push({ mint, symbol, name, verified: true });
+  for (const token of SOL_STAKE_TOKENS) out.push({ mint: token.mint, symbol: token.symbol, name: `Gestaktes SOL (${token.name})`, verified: true });
   for (const token of etfs) out.push({ mint: token.solana!.address, symbol: token.symbol, name: token.name, verified: true });
   return out;
 }
@@ -131,6 +148,17 @@ function solanaAvatar(symbol: string, logoUrl?: string): HTMLElement {
 /** An amount as wallets show it: `multiplier` is the factor of a scaled Token-2022 mint (xStocks), else 1. */
 function units(raw: bigint, decimals: number, multiplier = 1): string {
   return amountText(Number(formatUnits(raw, decimals)) * multiplier);
+}
+
+/** A token a bot can pay with or buy on Solana. */
+export interface SolanaBotChoice {
+  /** `native` or the mint. */
+  token: string;
+  symbol: string;
+  /** What the wallet holds, as wallets show it. */
+  amount: number;
+  usd?: number;
+  stable: boolean;
 }
 
 export class SolanaView {
@@ -158,6 +186,8 @@ export class SolanaView {
   private swapElement?: { key: string; element: HTMLElement };
   /** Positions on Orca and Raydium, with the bot that rebalances them. */
   readonly positions: SolanaPositions;
+  /** The wallet for savings plans and price orders (bot-runner.ts). */
+  readonly botWallet: SolanaBotWallet;
   private readonly positionsView: SolanaPositionsView;
 
   constructor(private readonly hooks: SolanaViewHooks) {
@@ -177,6 +207,7 @@ export class SolanaView {
       notify: (text) => hooks.notify(text),
       volatility: (a, b) => hooks.volatility(a, b),
     });
+    this.botWallet = new SolanaBotWallet(() => (this.wallet && this.trader ? { wallet: this.wallet, trader: this.trader } : undefined), this.positions);
     this.positionsView = new SolanaPositionsView({
       positions: this.positions,
       holdings: () => this.balances?.holdings ?? [],
@@ -223,9 +254,27 @@ export class SolanaView {
     if (this.wallet) await this.positions.run();
   }
 
-  /** Dollar price of a token from Jupiter (a protection's form). */
-  async priceOf(mint: string): Promise<number | undefined> {
+  /** Dollar price of a token from Jupiter (the bots' forms; `native` is SOL). */
+  async priceOf(token: string): Promise<number | undefined> {
+    const mint = token === NATIVE || token === NATIVE_SOL ? WSOL_MINT : token;
     return (await this.tokens.info([mint], 10_000)).get(mint)?.usdPrice;
+  }
+
+  /** Tokens for the bots' forms: what the wallet holds, and the coins of the swap's list; undefined without a wallet. */
+  botTokens(): SolanaBotChoice[] | undefined {
+    if (!this.wallet) return undefined;
+    setTimeout(() => this.refresh(), 0);
+    const holdings = this.balances?.holdings ?? [];
+    const held = new Map(holdings.map((holding) => [holding.mint, holding]));
+    const nfts = new Set(holdings.filter(isNft).map((holding) => holding.mint));
+    const own = this.choices().filter((choice) => !nfts.has(choice.mint)).sort((a, b) => Number(b.mint === NATIVE_SOL) - Number(a.mint === NATIVE_SOL) || (held.get(b.mint)?.usd ?? 0) - (held.get(a.mint)?.usd ?? 0));
+    return own.map((choice) => ({
+      token: choice.mint === NATIVE_SOL ? NATIVE : choice.mint,
+      symbol: choice.symbol,
+      amount: held.get(choice.mint)?.uiAmount ?? 0,
+      usd: held.get(choice.mint)?.usd,
+      stable: SOLANA_DOLLARS.has(choice.mint),
+    }));
   }
 
   private bump(): void {

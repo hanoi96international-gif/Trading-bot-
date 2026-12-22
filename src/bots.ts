@@ -34,6 +34,8 @@ export const BOT_MODE_NAMES: Record<BotMode, string> = { test: 'Testmodus', ask:
 /** A token of a bot: its contract, or "native" for the coin the chain pays gas in. */
 export type BotToken = string;
 export const NATIVE = 'native';
+/** Solana's id among the chains (SOLANA_RELAY_ID in chains.ts; this file imports nothing). */
+const SOLANA_CHAIN = '792703809';
 
 interface BotCommon {
   id: string;
@@ -468,6 +470,8 @@ export interface BotInFlight {
    * from what came in since (else the bot would buy the coin a second time).
    */
   buy?: { coin: string; token: string; symbol: string; decimals: number; before: string; usd: number; price?: number; stable: string };
+  /** A swap on Solana, once it was signed: its signature tells whether it went through, the amounts are booked then. */
+  solana?: { signature: string; lastValidBlockHeight: number; amountIn: string; received: string };
 }
 
 export interface BotState {
@@ -867,9 +871,12 @@ export function candleText(timeframe: Timeframe): string {
 
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const nonNegative = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-/** A token's mint on Solana (base58; only the protection of a Solana position names one). */
+/** A token's mint on Solana (base58: the protection of a Solana position, savings plans and price orders there). */
 const isMint = (value: unknown): value is string => typeof value === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
 const isToken = (value: unknown): value is string => value === NATIVE || (typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value));
+/** A token of the chain: the gas coin, an EVM contract, on Solana a mint. */
+const tokenOn = (chainId: string, value: unknown): value is string =>
+  value === NATIVE || (chainId === SOLANA_CHAIN ? isMint(value) : isToken(value));
 const amountText = (value: unknown): boolean => typeof value === 'string' && /^\d+(\.\d+)?$/.test(normalizeAmount(value)) && Number(normalizeAmount(value)) > 0;
 
 /** Checks a bot's settings before they are saved; throws with a sentence for the user. */
@@ -884,7 +891,7 @@ export function checkBot(bot: BotSettings): void {
   if (!(bot.slippagePercent >= 0.05 && bot.slippagePercent <= 5)) fail('Die Slippage muss zwischen 0,05 und 5 % liegen.');
   switch (bot.kind) {
     case 'dca':
-      if (!isToken(bot.tokenIn) || !isToken(bot.tokenOut)) fail('Bitte beide Token wählen.');
+      if (![bot.tokenIn, bot.tokenOut].every((token) => tokenOn(bot.chainId, token))) fail('Bitte beide Token wählen.');
       if (bot.tokenIn.toLowerCase() === bot.tokenOut.toLowerCase()) fail('Zahlen und Kaufen ist derselbe Token.');
       if (!amountText(bot.amount)) fail('Bitte einen Betrag je Kauf eingeben.');
       if (!(bot.everyHours >= 1 && bot.everyHours <= 24 * 31)) fail('Der Abstand muss zwischen 1 Stunde und 31 Tagen liegen.');
@@ -894,7 +901,7 @@ export function checkBot(bot: BotSettings): void {
       if (bot.startAt !== undefined && !(Number.isFinite(bot.startAt) && bot.startAt > 0)) fail('Bitte eine gültige Zeit für den ersten Kauf wählen.');
       return;
     case 'order':
-      if (!isToken(bot.token) || !isToken(bot.quote)) fail('Bitte beide Token wählen.');
+      if (![bot.token, bot.quote].every((token) => tokenOn(bot.chainId, token))) fail('Bitte beide Token wählen.');
       if (bot.token.toLowerCase() === bot.quote.toLowerCase()) fail('Der Token und der Gegen-Token sind derselbe.');
       if (bot.type === 'trailing') {
         if (!(bot.trailPercent >= 0.5 && bot.trailPercent <= 50)) fail('Der Abstand des Trailing-Stops muss zwischen 0,5 und 50 % liegen.');
@@ -1622,7 +1629,7 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
       if (bot.dipBoost) out.push('Liegt der Kurs mindestens 10 % unter dem Schnitt von 30 Tagen, kauft er das 1,5-Fache, 20 % darüber die Hälfte.');
       const remind = remindHoursOf(bot);
       if (remind > 0 && bot.mode !== 'test') out.push(`${remindText(remind)} vor jedem Kauf erinnert er dich und sagt, ob das freie ${tokenIn} dafür reicht.`);
-      out.push(`Fehlt ${tokenIn} im Wallet, meldet er das bis zu einen Tag vorher${bot.mode === 'test' ? ' (nicht im Testmodus)' : ''} und lässt den Kauf aus, wenn bis dahin nichts kommt; das Gas darf höchstens 5 % des Betrags kosten.`);
+      out.push(`Fehlt ${tokenIn} im Wallet, meldet er das bis zu einen Tag vorher${bot.mode === 'test' ? ' (nicht im Testmodus)' : ''} und lässt den Kauf aus, wenn bis dahin nichts kommt${bot.chainId === SOLANA_CHAIN ? '. 0,03 SOL bleiben immer für Gebühren im Wallet.' : '; das Gas darf höchstens 5 % des Betrags kosten.'}`);
       return out;
     }
     case 'order': {

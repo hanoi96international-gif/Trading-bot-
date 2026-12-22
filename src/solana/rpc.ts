@@ -260,6 +260,15 @@ export class SolanaRpc {
     return [...keys, ...(loaded?.writable ?? []), ...(loaded?.readonly ?? [])];
   }
 
+  /** A transaction of any age: undefined where the node does not know it, else whether it failed. */
+  async landed(signature: string): Promise<{ err: unknown } | undefined> {
+    const result = await this.call<{ meta?: { err?: unknown } | null } | null>('getTransaction', [
+      signature,
+      { encoding: 'json', maxSupportedTransactionVersion: 1, commitment: 'confirmed' },
+    ]);
+    return result ? { err: result.meta?.err ?? null } : undefined;
+  }
+
   async status(signature: string): Promise<{ confirmed: boolean; err: unknown } | undefined> {
     const result = await this.call<{ value: ({ err: unknown; confirmationStatus?: string } | null)[] }>('getSignatureStatuses', [
       [signature],
@@ -270,6 +279,9 @@ export class SolanaRpc {
     return { confirmed: entry.confirmationStatus === 'confirmed' || entry.confirmationStatus === 'finalized', err: entry.err };
   }
 }
+
+/** Without any answer of the nodes for this long, waiting for a confirmation ends (the caller looks again later). */
+const NO_ANSWER_MS = 10 * 60_000;
 
 /** The transaction failed on the chain or expired (text for the user). */
 export class SolanaSendError extends Error {
@@ -300,12 +312,18 @@ export async function sendAndConfirm(
     // no answer: it may have arrived; keep checking and sending below
   }
   onStatus?.('Wartet auf Bestätigung …');
+  let answeredAt = Date.now();
   for (let round = 0; ; round++) {
     await sleep(2_000);
     let state: Awaited<ReturnType<SolanaRpc['status']>>;
     try {
       state = await rpc.status(signature);
+      answeredAt = Date.now();
     } catch {
+      // one bot that waits for a dead network must not hold up all the others
+      if (Date.now() - answeredAt > NO_ANSWER_MS) {
+        throw new SolanaSendError(`Keine Bestätigung: Solana antwortet seit 10 Minuten nicht (Transaktion ${signature}). Sie kann noch durchgehen.`);
+      }
       continue;
     }
     if (state?.err) throw new SolanaSendError(`Die Transaktion ist gescheitert (${JSON.stringify(state.err)}).`);

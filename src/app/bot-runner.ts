@@ -19,6 +19,7 @@ import {
   type MoveTarget,
   type PoolMove,
   type SwitchBot,
+  type BotInFlight,
   type BotState,
   type BotToken,
   type DcaBot,
@@ -93,7 +94,10 @@ import {
   type CarryBot,
 } from '../bots.ts';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
+import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
+import { SolanaSendError } from '../solana/rpc.ts';
 import { SolanaPositionError, type SolanaPositions } from './solana-positions.ts';
+import { SOURCE_NAMES, SolanaSwapError, type SolanaSwapPlan } from './solana-swap.ts';
 import {
   type CorePair,
   type CoreToken,
@@ -432,6 +436,8 @@ export interface BotRunnerHooks {
   bridge?: BotBridge;
   /** The Solana positions, for their protection. */
   solana?: BotSolana;
+  /** The Solana wallet, for savings plans and price orders there. */
+  solanaWallet?: SolanaBotWallet;
   /** Vaults of the vault finder (DefiLlama). */
   finder(): PoolFinderState;
   /** Reads the finder's list again if it is older than this. */
@@ -485,7 +491,7 @@ interface BotPlan {
   urgent?: boolean;
   /** Buys the gas coin: it may run while the open rebalances of the chain wait for exactly that. */
   buysGas?: boolean;
-  run(progress: Progress): Promise<{ text: string; usd?: number; hash?: string }>;
+  run(progress: Progress, signed: (swap: SolanaSigned & { amountIn: bigint }) => void): Promise<{ text: string; usd?: number; hash?: string }>;
   /** After it ran (or was only worked out in the mode "test"): the bot's schedule and counters move on. */
   after?(outcome: 'done' | 'tested'): void;
 }
@@ -524,6 +530,15 @@ interface TokenMeta {
   address?: string;
   symbol: string;
   decimals: number;
+  /** Solana's scaled tokens (xStocks): shown amount = amount × this; prices are per shown token. */
+  multiplier?: number;
+}
+
+/** A swap of a savings plan or a price order, worked out: on an EVM chain over the trader, on Solana over its wallet. */
+interface BotSwap {
+  amountIn: bigint;
+  lines: string[];
+  run(progress: Progress, signed: (swap: SolanaSigned & { amountIn: bigint }) => void): Promise<{ text: string; hash: string; received: bigint }>;
 }
 
 export function botStateKey(id: string): string {
@@ -972,9 +987,9 @@ export class BotRunner {
     for (const chainId of chains) if (!known.includes(chainId)) throw new BotError(`${chainLabel(chainId)} ist in der App nicht eingerichtet.`);
     switch (bot.kind) {
       case 'dca':
-        return this.stepDca(bot, state, now, ctx);
+        return bot.chainId === SOLANA_RELAY_ID ? solanaStep(() => this.stepDca(bot, state, now, ctx)) : this.stepDca(bot, state, now, ctx);
       case 'order':
-        return this.stepOrder(bot, state, now, ctx);
+        return bot.chainId === SOLANA_RELAY_ID ? solanaStep(() => this.stepOrder(bot, state, now, ctx)) : this.stepOrder(bot, state, now, ctx);
       case 'gas':
         return this.stepGas(bot, state, now, ctx);
       case 'yield':
@@ -1029,12 +1044,12 @@ export class BotRunner {
         return;
       }
     }
-    const base = parseAmount(normalizeAmount(bot.amount), inMeta.decimals);
+    const base = rawAmount(bot.amount, inMeta);
     let amount = base;
     let factor = bot.dipBoost && priceOut !== undefined ? dipFactor(priceOut, meanPrice(state, now)) : 1;
     if (factor !== 1) amount = (amount * BigInt(Math.round(factor * 100))) / 100n;
     if (priceIn !== undefined && ctx.mode !== 'test') {
-      const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, priceIn, now);
+      const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, priceIn * (inMeta.multiplier ?? 1), now);
       if (cut === undefined) {
         advance();
         this.limitReached(bot, state, `Heute ist das Limit des Sparplans erreicht: Kauf ausgelassen, nächster am ${exactWhenText(state.nextAt!)}.`, now);
@@ -1052,10 +1067,10 @@ export class BotRunner {
     if (available < amount) {
       const turn = state.nextAt;
       advance();
-      const have = toNumber(available, inMeta.decimals);
-      const need = toNumber(amount, inMeta.decimals);
+      const have = shownAmount(available, inMeta);
+      const need = shownAmount(amount, inMeta);
       state.funds = { at: now, symbol: inMeta.symbol, have, need, covers: dcaCovers(have, need), usd: priceIn };
-      state.note = `Zu wenig ${inMeta.symbol} für den Kauf (${formatAmount(available, inMeta.decimals)} von ${formatAmount(amount, inMeta.decimals)}): ausgelassen, nächster am ${exactWhenText(state.nextAt!)}.`;
+      state.note = `Zu wenig ${inMeta.symbol} für den Kauf (${amountOf(available, inMeta)} von ${amountOf(amount, inMeta)}): ausgelassen, nächster am ${exactWhenText(state.nextAt!)}.`;
       this.log(bot, 'warnung', state.note);
       // told once in 12 hours (an hourly plan would else tell every hour); the warning before the buy counts
       const told = state.shortToldAt !== undefined && now - state.shortToldAt < DCA_SHORT_REPEAT_MS;
@@ -1066,21 +1081,19 @@ export class BotRunner {
       }
       return;
     }
-    const usdValue = priceIn !== undefined ? toNumber(amount, inMeta.decimals) * priceIn : undefined;
-    const plan = await this.planSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, () => advance());
+    const usdValue = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : undefined;
+    const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca, () => advance());
     await this.weighGas(chainId, usdValue, MAX_GAS_SHARE, () => advance());
     const extra = factor > 1 ? ' (mehr: Kurs unter dem Schnitt von 30 Tagen)' : factor < 1 ? ' (weniger: Kurs über dem Schnitt von 30 Tagen)' : '';
     await this.act(bot, state, ctx, {
       chainId,
-      title: `${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol} → ${outMeta.symbol}${extra}`,
-      lines: swapLines(plan),
+      title: `${amountOf(amount, inMeta)} ${inMeta.symbol} → ${outMeta.symbol}${extra}`,
+      lines: plan.lines,
       usd: usdValue,
       limited: true,
-      run: async (progress) => {
-        const result = await this.swap(plan, BOT_KIND_NAMES.dca, progress);
-        state.spent = (state.spent ?? 0) + toNumber(plan.amountIn, plan.tokenIn.decimals);
-        state.bought = (state.bought ?? 0) + toNumber(result.received, plan.tokenOut.decimals);
-        if (usdValue !== undefined) state.spentUsd = (state.spentUsd ?? 0) + usdValue;
+      run: async (progress, signed) => {
+        const result = await plan.run(progress, signed);
+        this.bookBuy(state, inMeta, outMeta, plan.amountIn, result.received, usdValue);
         return { text: result.text, usd: usdValue, hash: result.hash };
       },
       after: () => advance(),
@@ -1130,6 +1143,13 @@ export class BotRunner {
     }
   }
 
+  /** Adds a buy to what the savings plan spent and bought so far. */
+  private bookBuy(state: BotState, inMeta: TokenMeta, outMeta: TokenMeta, spent: bigint, bought: bigint, usd: number | undefined): void {
+    state.spent = (state.spent ?? 0) + shownAmount(spent, inMeta);
+    state.bought = (state.bought ?? 0) + shownAmount(bought, outMeta);
+    if (usd !== undefined) state.spentUsd = (state.spentUsd ?? 0) + usd;
+  }
+
   /** What the wallet holds for a savings plan's buys now, and what one buy takes (the factor of a dip and the limit per action). */
   private async dcaFunds(bot: DcaBot, state: BotState, now: number): Promise<DcaFunds> {
     const [inMeta, priceIn, priceOut] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.usd(bot.chainId, bot.tokenIn), this.usd(bot.chainId, bot.tokenOut)]);
@@ -1138,7 +1158,7 @@ export class BotRunner {
     // a buy in a dip takes more when there is more, else the usual amount: only less above the mean counts here
     if (bot.dipBoost && priceOut !== undefined) need *= Math.min(1, dipFactor(priceOut, meanPrice(state, now)));
     if (priceIn !== undefined && priceIn > 0 && bot.mode !== 'test') need = Math.min(need, bot.maxTradeUsd / priceIn);
-    const have = toNumber(available, inMeta.decimals);
+    const have = shownAmount(available, inMeta);
     return { at: now, symbol: inMeta.symbol, have, need, covers: dcaCovers(have, need), usd: priceIn };
   }
 
@@ -1152,7 +1172,11 @@ export class BotRunner {
       this.usd(chainId, bot.token, ORDER_PRICE_MAX_AGE_MS),
       this.usd(chainId, bot.quote, ORDER_PRICE_MAX_AGE_MS),
     ]);
-    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+    if (price === undefined) {
+      // Jupiter prices every token that trades: none is an answer that never came
+      if (chainId === SOLANA_RELAY_ID) throw new BotNoAnswer(`Kein Kurs für ${meta.symbol} auf Solana.`);
+      throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+    }
     state.lastPrice = price;
     samplePrice(state, price, now);
     const check = checkOrder(bot, state, price, now);
@@ -1178,13 +1202,14 @@ export class BotRunner {
     if (state.orderLeft === undefined) {
       const amount = sell
         ? ((await this.spendable(chainId, meta)) * BigInt(Math.round(bot.sellPercent * 100))) / 10_000n
-        : parseAmount(normalizeAmount(bot.buyAmount), quoteMeta.decimals);
+        : rawAmount(bot.buyAmount, quoteMeta);
       state.orderLeft = amount.toString();
       state.orderTotal = state.orderLeft;
-      this.log(bot, 'info', `ausgelöst (${why}): ${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol}.`);
+      this.log(bot, 'info', `ausgelöst (${why}): ${amountOf(amount, inMeta)} ${inMeta.symbol}.`);
     }
     const left = BigInt(state.orderLeft);
-    const leftUsd = inPrice !== undefined ? toNumber(left, inMeta.decimals) * inPrice : undefined;
+    const unitPrice = inPrice !== undefined ? inPrice * (inMeta.multiplier ?? 1) : undefined;
+    const leftUsd = unitPrice !== undefined ? toNumber(left, inMeta.decimals) * unitPrice : undefined;
     if (left === 0n || (leftUsd !== undefined && leftUsd < ORDER_DUST_USD)) {
       this.finishOrder(bot, state, left === 0n && !state.history.some((entry) => entry.ok && !entry.test) ? `Nichts zu tun: kein ${inMeta.symbol} im Wallet.` : 'Ausgeführt.');
       return;
@@ -1193,10 +1218,10 @@ export class BotRunner {
     // may fall on meanwhile); a buy and a take-profit keep both limits
     const protective = bot.type === 'stop-loss' || bot.type === 'trailing';
     let amount = left;
-    if (inPrice !== undefined && ctx.mode !== 'test') {
-      const cut = protective ? this.cutToAction(bot, amount, inMeta.decimals, inPrice) : this.cutToRoom(bot, state, amount, inMeta.decimals, inPrice, now);
+    if (unitPrice !== undefined && ctx.mode !== 'test') {
+      const cut = protective ? this.cutToAction(bot, amount, inMeta.decimals, unitPrice) : this.cutToRoom(bot, state, amount, inMeta.decimals, unitPrice, now);
       if (cut === undefined) {
-        this.limitReached(bot, state, `Die Order wartet auf das Limit von morgen (${formatAmount(left, inMeta.decimals)} ${inMeta.symbol} offen).`, now);
+        this.limitReached(bot, state, `Die Order wartet auf das Limit von morgen (${amountOf(left, inMeta)} ${inMeta.symbol} offen).`, now);
         return;
       }
       amount = cut;
@@ -1204,30 +1229,23 @@ export class BotRunner {
     // the wallet may hold less by now (sent away, a position took it)
     const spendable = await this.spendable(chainId, inMeta);
     if (amount > spendable) amount = spendable;
-    if (amount === 0n || (inPrice !== undefined && toNumber(amount, inMeta.decimals) * inPrice < MIN_ACTION_USD)) {
+    if (amount === 0n || (unitPrice !== undefined && toNumber(amount, inMeta.decimals) * unitPrice < MIN_ACTION_USD)) {
       this.finishOrder(bot, state, `Beendet: kein ${inMeta.symbol} mehr im Wallet.`);
       return;
     }
-    const usdValue = inPrice !== undefined ? toNumber(amount, inMeta.decimals) * inPrice : undefined;
-    const plan = await this.planSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, inPrice, sell ? quotePrice : price);
+    const usdValue = unitPrice !== undefined ? toNumber(amount, inMeta.decimals) * unitPrice : undefined;
+    const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, inPrice, sell ? quotePrice : price, BOT_KIND_NAMES.order);
     const verb = sell ? 'verkaufen' : 'kaufen';
     await this.act(bot, state, ctx, {
       chainId,
-      title: `${formatAmount(amount, inMeta.decimals)} ${inMeta.symbol} → ${outMeta.symbol} ${verb} (${why})`,
-      lines: swapLines(plan),
+      title: `${amountOf(amount, inMeta)} ${inMeta.symbol} → ${outMeta.symbol} ${verb} (${why})`,
+      lines: plan.lines,
       usd: usdValue,
       limited: !protective,
       urgent: protective,
-      run: async (progress) => {
-        const result = await this.swap(plan, BOT_KIND_NAMES.order, progress);
-        const rest = BigInt(state.orderLeft ?? '0') - plan.amountIn;
-        state.orderLeft = (rest > 0n ? rest : 0n).toString();
-        const restUsd = inPrice !== undefined ? toNumber(rest > 0n ? rest : 0n, inMeta.decimals) * inPrice : undefined;
-        if (rest <= 0n || (restUsd !== undefined && restUsd < ORDER_DUST_USD)) {
-          state.done = true;
-          state.orderLeft = undefined;
-          state.orderTotal = undefined;
-        }
+      run: async (progress, signed) => {
+        const result = await plan.run(progress, signed);
+        this.bookOrder(state, inMeta, plan.amountIn, unitPrice);
         return { text: result.text, usd: usdValue, hash: result.hash };
       },
       after: (outcome) => {
@@ -1239,6 +1257,17 @@ export class BotRunner {
         } else if (state.done) state.note = `Ausgeführt bei ${priceUsdText(price)}.`;
       },
     });
+  }
+
+  /** Takes a step off what the order still has to move; the order is done when only dust is left. */
+  private bookOrder(state: BotState, inMeta: TokenMeta, moved: bigint, unitPrice: number | undefined): void {
+    const rest = BigInt(state.orderLeft ?? '0') - moved;
+    state.orderLeft = (rest > 0n ? rest : 0n).toString();
+    const restUsd = unitPrice !== undefined ? toNumber(rest > 0n ? rest : 0n, inMeta.decimals) * unitPrice : undefined;
+    if (rest > 0n && (restUsd === undefined || restUsd >= ORDER_DUST_USD)) return;
+    state.done = true;
+    state.orderLeft = undefined;
+    state.orderTotal = undefined;
   }
 
   private finishOrder(bot: OrderBot, state: BotState, note: string): void {
@@ -4909,6 +4938,12 @@ export class BotRunner {
       return;
     }
     const engine = this.engine();
+    if (plan.chainId === SOLANA_RELAY_ID && bot.kind !== 'guard' && this.hooks.solanaWallet?.busy) {
+      state.note = 'Wartet, bis der Bot einer Solana-Position fertig ist.';
+      state.retryAt = now + 60_000;
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
     if (engine.chainBusy(plan.chainId) && !(plan.buysGas && engine.chainWaitsForGas(plan.chainId))) {
       state.note = 'Wartet, bis der Rebalance einer Position auf der Chain fertig ist.';
       state.retryAt = now + 60_000;
@@ -4940,7 +4975,19 @@ export class BotRunner {
     let done: Awaited<ReturnType<BotPlan['run']>>;
     this.planRuns++;
     try {
-      done = await plan.run(ctx.progress ?? (() => undefined));
+      done = await plan.run(ctx.progress ?? (() => undefined), (sent) => {
+        // Solana has no nonce: the signature is kept before the transaction goes out
+        state.inFlight = {
+          at: now,
+          chainId: plan.chainId,
+          title: plan.title,
+          usd: plan.usd,
+          limited: Boolean(plan.limited),
+          nonce: 0,
+          solana: { signature: sent.signature, lastValidBlockHeight: sent.lastValidBlockHeight, amountIn: sent.amountIn.toString(), received: sent.received.toString() },
+        };
+        this.saveState(bot.id, state);
+      });
     } catch (error) {
       // a clear failure (refused, reverted, nothing sent) is booked as one; only "no confirmation" leaves it open
       if (!/Keine Bestätigung/.test(errorText(error))) state.inFlight = undefined;
@@ -4968,6 +5015,7 @@ export class BotRunner {
    */
   private async settleInFlight(bot: BotSettings, state: BotState, now: number): Promise<boolean> {
     const flight = state.inFlight!;
+    if (flight.solana) return this.settleSolana(bot, state, flight, flight.solana, now);
     const provider = this.hooks.wallet.provider(flight.chainId);
     const address = this.engine().address;
     let latest: number;
@@ -5006,12 +5054,8 @@ export class BotRunner {
         book.holdings[buy.coin] = holding;
         this.debitSpot(book, flight.chainId, buy.stable, buy.usd);
         const taken = `„${flight.title}“ ging durch, die Bestätigung kam nicht an: ${formatAmount(got, buy.decimals)} ${buy.symbol} sind neu im Wallet und im Buch des Bots.`;
+        // (a successful action counts for the limits in recordAction)
         recordAction(state, { at: now, test: false, ok: true, text: taken, usd: buy.usd, chainId: flight.chainId });
-        if (flight.limited) {
-          rollDay(state, now);
-          state.dayActions++;
-          state.dayUsd += flight.usd ?? 0;
-        }
         this.tell(bot, taken);
         return true;
       }
@@ -5045,6 +5089,99 @@ export class BotRunner {
     return false;
   }
 
+  /**
+   * A swap on Solana that was signed when the app ended: its signature tells for certain what became of it. Through: it
+   * is booked like any other; failed or expired: nothing moved, the bot goes on.
+   */
+  private async settleSolana(bot: BotSettings, state: BotState, flight: BotInFlight, sent: NonNullable<BotInFlight['solana']>, now: number): Promise<boolean> {
+    const wait = (note: string) => {
+      state.note = note;
+      state.retryAt = now + 60_000;
+      return false;
+    };
+    let outcome: Awaited<ReturnType<SolanaBotWallet['outcome']>>;
+    try {
+      outcome = await this.solana().outcome(sent);
+    } catch {
+      return wait(`Prüft, ob „${flight.title}“ durchging: Solana antwortet gerade nicht.`);
+    }
+    if (outcome === 'open') return wait(`Wartet auf die Bestätigung von „${flight.title}“.`);
+    if (outcome === 'nothing') {
+      state.inFlight = undefined;
+      this.log(bot, 'info', `„${flight.title}“ wurde nicht ausgeführt (abgelaufen oder gescheitert); der Bot macht normal weiter.`);
+      return true;
+    }
+    if (bot.kind === 'dca') {
+      const [inMeta, outMeta] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.meta(bot.chainId, bot.tokenOut)]);
+      this.bookBuy(state, inMeta, outMeta, BigInt(sent.amountIn), BigInt(sent.received), flight.usd);
+      // an extra run ("Jetzt prüfen") left the planned turn where it is
+      if ((state.nextAt ?? 0) <= now) state.nextAt = nextSchedule(state.nextAt ?? flight.at, bot.everyHours, now);
+    } else if (bot.kind === 'order') {
+      const inMeta = await this.meta(bot.chainId, isSell(bot.type) ? bot.token : bot.quote);
+      const shown = shownAmount(BigInt(sent.amountIn), inMeta);
+      this.bookOrder(state, inMeta, BigInt(sent.amountIn), flight.usd !== undefined && shown > 0 ? (flight.usd / shown) * (inMeta.multiplier ?? 1) : undefined);
+    }
+    state.inFlight = undefined;
+    const text = `„${flight.title}“ ging durch (die App wurde vor der Bestätigung beendet).`;
+    recordAction(state, { at: now, test: false, ok: true, text, usd: flight.usd, chainId: flight.chainId, hash: sent.signature });
+    state.note = text;
+    this.tell(bot, text);
+    // booked: the next look is a new one
+    return false;
+  }
+
+  /** The Solana wallet for a savings plan or price order there. */
+  private solana(): SolanaBotWallet {
+    const wallet = this.hooks.solanaWallet;
+    if (!wallet?.ready) throw new BotError('In der App ist keine Solana-Wallet eingerichtet (Übersicht → Solana).');
+    return wallet;
+  }
+
+  /** Works out a swap of a savings plan or a price order, on an EVM chain or on Solana. */
+  private async botSwap(
+    chainId: string,
+    tokenIn: TokenMeta,
+    tokenOut: TokenMeta,
+    amount: bigint,
+    slippagePercent: number,
+    usdIn: number | undefined,
+    usdOut: number | undefined,
+    botName: string,
+    onShortage?: () => void,
+  ): Promise<BotSwap> {
+    if (chainId !== SOLANA_RELAY_ID) {
+      const plan = await this.planSwap(chainId, tokenIn, tokenOut, amount, slippagePercent, usdIn, usdOut, onShortage);
+      return { amountIn: plan.amountIn, lines: swapLines(plan), run: (progress) => this.swap(plan, botName, progress) };
+    }
+    const solana = this.solana();
+    let plan: SolanaSwapPlan;
+    try {
+      plan = await solana.plan(tokenIn.token, tokenOut.token, amount, slippagePercent);
+    } catch (error) {
+      if (error instanceof SolanaShort) {
+        onShortage?.();
+        throw new BotSkip(error.message);
+      }
+      throw error instanceof SolanaSwapError ? new BotError(error.message) : error;
+    }
+    const best = plan.quotes[0]!;
+    this.checkLoss(shownAmount(amount, tokenIn), shownAmount(best.outAmount, tokenOut), slippagePercent, usdIn, usdOut);
+    return {
+      amountIn: amount,
+      lines: [
+        `${amountOf(amount, tokenIn)} ${tokenIn.symbol} auf Solana tauschen`,
+        `Du bekommst etwa ${amountOf(best.outAmount, tokenOut)} ${tokenOut.symbol}, mindestens ${amountOf(best.minOut, tokenOut)}`,
+        `Über ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`,
+      ],
+      run: async (progress, signed) => {
+        const result = await solana.swap(plan, progress, (sent) => signed({ ...sent, amountIn: amount }));
+        const text = `${amountOf(amount, tokenIn)} ${tokenIn.symbol} → ${amountOf(result.received, tokenOut)} ${tokenOut.symbol} (${result.way})`;
+        this.hooks.history.add({ at: Date.now(), chainId: SOLANA_RELAY_ID, kind: 'swap', title: text, detail: `${botName} · ${result.way}`, hash: result.signature, status: 'ok' });
+        return { text, hash: result.signature, received: result.received };
+      },
+    };
+  }
+
   /** Works out a swap; refuses one that loses clearly more value than the slippage allows. */
   private async planSwap(
     chainId: string,
@@ -5073,17 +5210,21 @@ export class BotRunner {
       }
       throw error instanceof TradeError ? new BotError(error.message) : error;
     }
-    if (usdIn !== undefined && usdOut !== undefined) {
-      const valueIn = toNumber(plan.amountIn, plan.tokenIn.decimals) * usdIn;
-      const valueOut = toNumber(plan.quoteOut, plan.tokenOut.decimals) * usdOut;
-      const maxLoss = Math.max(2, slippagePercent + LOSS_ROOM_PERCENT);
-      if (valueIn > 0 && valueOut < valueIn * (1 - maxLoss / 100)) {
-        throw new BotError(
-          `Der Tausch brächte ${percentText((1 - valueOut / valueIn) * 100)} weniger Wert (${dollarText(valueIn)} → ${dollarText(valueOut)}; erlaubt sind ${percentText(maxLoss)}). Der Bot tauscht nicht.`,
-        );
-      }
-    }
+    this.checkLoss(toNumber(plan.amountIn, plan.tokenIn.decimals), toNumber(plan.quoteOut, plan.tokenOut.decimals), slippagePercent, usdIn, usdOut);
     return plan;
+  }
+
+  /** Refuses a swap that loses clearly more value than the slippage allows (whole tokens, dollars per token). */
+  private checkLoss(amountIn: number, amountOut: number, slippagePercent: number, usdIn: number | undefined, usdOut: number | undefined): void {
+    if (usdIn === undefined || usdOut === undefined) return;
+    const valueIn = amountIn * usdIn;
+    const valueOut = amountOut * usdOut;
+    const maxLoss = Math.max(2, slippagePercent + LOSS_ROOM_PERCENT);
+    if (valueIn > 0 && valueOut < valueIn * (1 - maxLoss / 100)) {
+      throw new BotError(
+        `Der Tausch brächte ${percentText((1 - valueOut / valueIn) * 100)} weniger Wert (${dollarText(valueIn)} → ${dollarText(valueOut)}; erlaubt sind ${percentText(maxLoss)}). Der Bot tauscht nicht.`,
+      );
+    }
   }
 
   /** Sends a swap and writes it into the wallet's history. */
@@ -5096,7 +5237,8 @@ export class BotRunner {
 
   /** Throws a skip while the gas of a swap would cost more than `share` of its value. */
   private async weighGas(chainId: string, valueUsd: number | undefined, share: number, onSkip?: () => void): Promise<void> {
-    if (valueUsd === undefined || !(valueUsd > 0)) return;
+    // a swap on Solana costs a few cents at most
+    if (valueUsd === undefined || !(valueUsd > 0) || chainId === SOLANA_RELAY_ID) return;
     const gas = await this.gasUsd(chainId, SWAP_GAS);
     if (gas === undefined || gas <= valueUsd * share) return;
     onSkip?.();
@@ -5105,6 +5247,7 @@ export class BotRunner {
 
   /** Base fee above the chain's gas limit (Optionen → Netzwerke): the text, else undefined. */
   private async gasCapProblem(chainId: string): Promise<string | undefined> {
+    if (chainId === SOLANA_RELAY_ID) return undefined;
     const max = maxGasOf(this.hooks.settings, chainId);
     if (!(max > 0)) return undefined;
     const block = await this.hooks.wallet.provider(chainId).getBlock('latest');
@@ -5156,6 +5299,7 @@ export class BotRunner {
    * that asks (its own share is its to use).
    */
   private async spendable(chainId: string, meta: TokenMeta, self?: string): Promise<bigint> {
+    if (chainId === SOLANA_RELAY_ID) return this.solana().free(meta.token);
     const kept = this.traderReserved(chainId, meta, self);
     if (meta.token === NATIVE) {
       const provider = this.hooks.wallet.provider(chainId);
@@ -5410,6 +5554,10 @@ export class BotRunner {
   }
 
   private async meta(chainId: string, token: BotToken): Promise<TokenMeta> {
+    if (chainId === SOLANA_RELAY_ID) {
+      const { symbol, decimals, multiplier } = await this.solana().token(token);
+      return { token, symbol, decimals, ...(multiplier !== 1 ? { multiplier } : {}) };
+    }
     if (token === NATIVE) return { token, symbol: chainInfo(chainId)?.gasSymbol ?? 'ETH', decimals: 18 };
     const address = getAddress(token);
     const meta = await this.hooks.wallet.token(chainId, address);
@@ -5422,6 +5570,8 @@ export class BotRunner {
 
   /** Dollar price of a token of the bot (the gas coin: its wrapped form). */
   private async usd(chainId: string, token: BotToken, maxAgeMs?: number): Promise<number | undefined> {
+    // (without an answer of Jupiter it throws: the bot tries again soon, solanaStep)
+    if (chainId === SOLANA_RELAY_ID) return this.solana().usd(token, maxAgeMs);
     if (token === NATIVE) {
       const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
       const weth = oracle?.gasWethAddress;
@@ -5511,6 +5661,7 @@ export class BotRunner {
   private async noConnection(bot: BotSettings, error: unknown): Promise<boolean> {
     if (error instanceof BotSettingsError || error instanceof CoreRefusal) return false;
     if (error instanceof BotNoAnswer || isNoAnswer(error)) return true;
+    if (bot.chainId === SOLANA_RELAY_ID && this.hooks.solanaWallet) return !(await this.hooks.solanaWallet.reachable());
     const known = knownChainIds(this.hooks.settings);
     const chainId = known.includes(bot.chainId) ? bot.chainId : known[0];
     if (!chainId) return false;
@@ -5739,6 +5890,34 @@ function swapLines(plan: SwapPlan): string[] {
 function amountLabelOf(value: number): string {
   const digits = value >= 1 ? 2 : Math.min(8, 3 - Math.floor(Math.log10(Math.max(value, 1e-12))));
   return amountLabel(value.toFixed(digits).replace(/\.?0+$/, ''));
+}
+
+/** An amount as text, as wallets show it. */
+function amountOf(amount: bigint, meta: TokenMeta): string {
+  return meta.multiplier === undefined ? formatAmount(amount, meta.decimals) : amountLabelOf(shownAmount(amount, meta));
+}
+
+/** A typed amount in the token's units (Solana's scaled tokens: people type what wallets show). */
+function rawAmount(text: string, meta: TokenMeta): bigint {
+  const amount = parseAmount(normalizeAmount(text), meta.decimals);
+  return meta.multiplier === undefined ? amount : BigInt(Math.floor(Number(amount) / meta.multiplier));
+}
+
+/** A look of a bot on Solana: what the wallet lacks is no failure, and neither are nodes or Jupiter without an answer. */
+async function solanaStep(step: () => Promise<void>): Promise<void> {
+  try {
+    await step();
+  } catch (error) {
+    if (error instanceof SolanaShort) throw new BotSkip(error.message);
+    if (error instanceof BotError || error instanceof BotSkip || error instanceof BotSettingsError || error instanceof SolanaSendError) throw error;
+    if (/antwortet|HTTP (?:0|429|5\d\d)|Kein Solana-Knoten/.test(errorText(error))) throw new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+    throw error;
+  }
+}
+
+/** Whole tokens as wallets show them (Solana's scaled tokens by their factor). */
+function shownAmount(amount: bigint, meta: TokenMeta): number {
+  return toNumber(amount, meta.decimals) * (meta.multiplier ?? 1);
 }
 
 function toNumber(amount: bigint, decimals: number): number {

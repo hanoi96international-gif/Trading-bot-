@@ -3636,6 +3636,42 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await page.locator(`section.bots-card[data-id="${solGuardId}"]`).getByRole('button', { name: 'Löschen' }).click();
   await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
   await until('Schutz gelöscht', async () => (await solGuards()).length === 0, 10);
+
+  // a price order on Solana: 10 % of the free SOL into USDC once SOL costs 100 $ or more (it costs 150 $); the bot swaps
+  // over the best of Jupiter, Raydium and Relay with the app's Solana wallet
+  type SolOrder = { id: string; kind: string; chainId: string };
+  const solOrders = async () => (JSON.parse((await storage()).einstellungen!).bots as SolOrder[]).filter((bot) => bot.kind === 'order' && bot.chainId === '792703809');
+  await page.getByRole('button', { name: 'Kurs-Order anlegen', exact: true }).click();
+  const solOrder = page.locator('.dialog', { hasText: 'Kurs-Order anlegen' });
+  await solOrder.getByLabel('Chain', { exact: true }).selectOption({ label: 'Solana' });
+  await until('Token auf Solana im Formular', async () => (await solOrder.getByLabel('Token', { exact: true }).locator('option').allInnerTexts()).includes('cbBTC'), 30);
+  const chosen = async (label: string) => solOrder.getByLabel(label, { exact: true }).evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent ?? '');
+  assert.deepEqual([await chosen('Token'), await chosen('Gegen-Token')], ['SOL', 'USDC'], 'Vorwahl: SOL gegen den Dollar');
+  await until('Kurs von SOL im Formular', async () => /Kurs jetzt: 150,00\s\$/.test(await solOrder.innerText()), 30);
+  await solOrder.getByLabel('Auslösepreis in Dollar').fill('100');
+  await solOrder.getByLabel('Anteil in Prozent').fill('10');
+  await solOrder.getByRole('button', { name: 'Modus Automatisch' }).click();
+  await shot('44e-solana-kurs-order');
+  const solBefore = solana.lamports(SOL_PAIR.address);
+  const usdcBefore = solana.tokenBalance(SOL_PAIR.address, USDC_MINT);
+  await solOrder.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  await until('Kurs-Order auf Solana ausgeführt', async () => solana.tokenBalance(SOL_PAIR.address, USDC_MINT) > usdcBefore, 90);
+  // a tenth of what is free: 0.03 SOL always stay for fees and rent
+  const solSold = (solBefore - 30_000_000n) / 10n;
+  assert.equal(solana.tokenBalance(SOL_PAIR.address, USDC_MINT) - usdcBefore, (solSold * BigInt(SOL_PRICE)) / 1000n, 'genau 10 % des freien SOL verkauft');
+  const solOrderId = (await solOrders())[0]!.id;
+  const orderCard = page.locator(`section.bots-card[data-id="${solOrderId}"]`);
+  const orderState = async () => JSON.parse((await storage())[`bot/${solOrderId}`] ?? '{}') as { done?: boolean; inFlight?: unknown; history?: { text: string; hash?: string }[] };
+  await until('Order erledigt', async () => (await orderState()).done === true, 30);
+  assert.equal((await orderState()).inFlight, undefined);
+  assert.match((await orderState()).history![0]!.text, /^0,1\d* SOL → 1\d,\d+ USDC \(Jupiter\)$/);
+  assert.equal((await orderState()).history![0]!.hash, solana.landed.at(-1), 'die Signatur steht im Verlauf');
+  await until('Order auf der Karte', async () => /Solana/.test(await orderCard.innerText()) && /SOL → /.test(await orderCard.innerText()), 30);
+  await shot('44f-solana-order-erledigt');
+  await orderCard.getByRole('button', { name: 'Löschen' }).click();
+  await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
+  await until('Order gelöscht', async () => (await solOrders()).length === 0, 10);
+  ok('Kurs-Order auf Solana: Chain „Solana“ im Formular mit den Token der Solana-Wallet, Gewinnmitnahme verkauft 10 % des freien SOL über Jupiter, Signatur im Verlauf');
   await gotoTab('Positionen');
   await solPositions.getByLabel('Adresse der Solana-Position').fill(ORCA_POOL);
   await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();

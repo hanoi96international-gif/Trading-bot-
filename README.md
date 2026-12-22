@@ -1780,8 +1780,8 @@ Meteora):
 - **Positions-Schutz:** „Schutz“ an der Karte (oder im Reiter Bots) löst auch eine Solana-Position auf, wenn der Kurs
   eines ihrer Token eine Grenze erreicht, und tauscht auf Wunsch alles in den anderen. Läuft gerade ein Rebalance, legt
   der Bot keine neue Position mehr an. Der Tausch unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge.
-- **Noch nicht:** Die anderen Bots (Sparplan, Kurs-Order, Pool-Wechsler, Zins-Optimierer, Ernte-Bot, Gas-Wächter)
-  kennen Solana nicht.
+- **Sparplan und Kurs-Order (ab 1.61.0)** laufen auch auf Solana, siehe „Sparplan und Kurs-Order auf Solana“ im
+  Abschnitt Bots. Pool-Wechsler, Zins-Optimierer, Ernte-Bot und Gas-Wächter kennen Solana noch nicht.
 
 **Meteora (DLMM, ab 1.48.0):** Meteora verteilt die Liquidität nicht auf Ticks, sondern auf **Bins** mit festem
 Preisschritt (Bin-Schritt 1 = 0,01 %, 20 = 0,2 %); die Gebühr steigt, wenn der Kurs stark schwankt. Ein Tausch in
@@ -1937,6 +1937,24 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
 | **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
 | **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
+
+#### Sparplan und Kurs-Order auf Solana (ab 1.61.0)
+
+Mit einer Solana-Wallet in der App (Übersicht → Solana) steht im Formular von Sparplan und Kurs-Order auch die Chain
+**Solana**. So kaufst du z. B. jede Woche SOL, gestaktes SOL (JitoSOL, JupSOL …), cbBTC oder einen xStock wie SPYx, oder
+setzt einen Stop-Loss auf dein SOL.
+
+- **Token:** alles, was in der Solana-Wallet liegt, dazu die Dollar-Token, gestaktes SOL, große Coins (cbBTC, WBTC, ETH,
+  JUP, RAY, ORCA, JTO, PYTH, RENDER) und die ETF- und Gold-Token mit Pools auf Solana. Bei xStocks gelten die Mengen, die
+  Wallets anzeigen.
+- **Tausch:** wie im Reiter Swap über das beste Angebot von Jupiter, Raydium und Relay; die Transaktion wird vor dem
+  Signieren geprüft und simuliert. Kurse kommen von Jupiter. Alle anderen Regeln (Testmodus, Vorher fragen, Limits,
+  Erinnerung, Verlustschutz) sind dieselben wie auf den anderen Chains.
+- **Was er nie anfasst:** 0,03 SOL für Gebühren und Miete, das Geld laufender Vorgänge deiner Solana-Positionen und deren
+  Rest für die nächste Einzahlung. Ist der Bot einer Position gerade am Zug, warten Sparplan und Kurs-Order.
+- **Keine doppelte Aktion:** Der Bot speichert die Signatur, bevor die Transaktion rausgeht. Endet die App mittendrin,
+  fragt er beim nächsten Start genau diese Transaktion ab: durchgegangen heißt gebucht, abgelaufen oder gescheitert
+  heißt neuer Versuch.
 
 #### Pool-Wechsler: der bessere Pool desselben Paars (ab 1.56.0)
 
@@ -3151,6 +3169,17 @@ Freigabe und Tausch wert ist (`rewardWorthSwapping`); behaltene Rewards zählen 
 auf einer Chain handeln, deren offene Vorgänge alle auf Gas warten (`Engine.chainWaitsForGas`). e2e-Szenarien **Q**
 (ETH nach dem Abziehen gekürzt: USDC → WETH9 an der Adresse von Base, umgewandelt; ohne ETH: wartet, eine Meldung,
 läuft nach „Jetzt weiter“) und **K** (teures Gas: AERO behalten, beim nächsten Rebalance mitgetauscht).
+
+Sparplan und Kurs-Order auf Solana (ab 1.61.0): Der Ausführer (`bot-runner.ts`) rechnet mit denselben Regeln; bei
+`chainId === SOLANA_RELAY_ID` kommen Token, Kurs, freies Guthaben, Tausch und Bestätigung aus `SolanaBotWallet`
+(`src/app/solana-bot.ts`, über `SolanaView.botWallet`). `botSwap` gibt für beide Welten einen `BotSwap` (Zeilen und
+`run`). `SolanaTrader.swap` meldet über `onSigned` Signatur, letzten gültigen Block und Beträge, `act` speichert sie in
+`BotInFlight.solana`, `settleSolana` fragt nach einem Neustart den Status, sonst `getTransaction` (`SolanaRpc.landed`).
+`SolanaPositions.reserved(mint)` und `working()` halten das Geld der Positionen heraus. `TokenMeta.multiplier` ist der
+Faktor der xStocks (`shownAmount`, `rawAmount`). Fehler ohne Antwort (Knoten, Jupiter mit 429) sind `BotNoAnswer`, zu
+wenig SOL ist `BotSkip` (`solanaStep`). Mints stehen in den Einstellungen so, wie sie sind (base58 unterscheidet Groß
+und Klein), nur die Schlüssel von `labels` sind klein geschrieben. Tests: `test/solana-orders.test.ts`, im App-Test eine
+Gewinnmitnahme SOL → USDC.
 
 Nodes, die hinterherhängen (ab 1.54.0): Öffentliche RPCs verteilen Anfragen auf mehrere Nodes, die von Ink ging in
 25 Anfragen einmal einen Block zurück. `RpcOptions.ownTxBlock` (Wallet, Browser, Engine: `SendLock.readTag`, der

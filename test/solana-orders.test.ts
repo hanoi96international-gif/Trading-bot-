@@ -1,0 +1,273 @@
+// Savings plans and price orders on Solana: the bot runner with the real SolanaBotWallet over a wallet and a trader
+// played by the test (balances, Jupiter's prices, swaps, what a node knows of a signature).
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+import { type BotSettings, type DcaBot, NATIVE, type OrderBot, checkBot } from '../src/bots.ts';
+import { SOLANA_RELAY_ID } from '../src/chains.ts';
+import { NATIVE_SOL, USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
+import { SolanaSendError } from '../src/solana/rpc.ts';
+import { BotRunner, type BotRunnerHooks, botStateKey } from '../src/app/bot-runner.ts';
+import { LogBuffer } from '../src/app/engine.ts';
+import { memoryStorage } from '../src/app/platform.ts';
+import type { AppSettings } from '../src/app/settings.ts';
+import { SolanaBotWallet } from '../src/app/solana-bot.ts';
+import type { SolanaSwapPlan, SolanaTrader } from '../src/app/solana-swap.ts';
+import type { SolanaWallet } from '../src/app/solana-wallet.ts';
+
+const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+const FACTOR = 1.01;
+const START = new Date(2026, 11, 22, 9, 0, 0).getTime();
+let now = START;
+const realNow = Date.now;
+beforeEach(() => {
+  now = START;
+  Date.now = () => now;
+});
+afterEach(() => {
+  Date.now = realNow;
+});
+
+const COINS: Record<string, { symbol: string; decimals: number; uiMultiplier?: number }> = {
+  [NATIVE_SOL]: { symbol: 'SOL', decimals: 9 },
+  [USDC_MINT]: { symbol: 'USDC', decimals: 6 },
+  [SPYX]: { symbol: 'SPYx', decimals: 8, uiMultiplier: FACTOR },
+};
+
+function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
+  const world = {
+    storage,
+    balances: new Map<string, bigint>([
+      [NATIVE_SOL, 1_000_000_000n],
+      [USDC_MINT, 500_000_000n],
+    ]),
+    prices: new Map<string, number>([
+      [WSOL_MINT, 100],
+      [USDC_MINT, 1],
+      [SPYX, 700],
+    ]),
+    reserved: new Map<string, bigint>(),
+    working: false,
+    offline: false,
+    plans: [] as SolanaSwapPlan[],
+    swaps: 0,
+    height: 1_000,
+    /** What the node says about signatures (status), and about old transactions. */
+    status: new Map<string, { confirmed: boolean; err: unknown }>(),
+    landed: new Map<string, { err: unknown }>(),
+    /** The next swap: "crash" ends the app after the transaction was signed, "expired" never gets into a block. */
+    next: undefined as 'crash' | 'expired' | undefined,
+    messages: [] as string[],
+    history: [] as { chainId: string; title: string; hash?: string }[],
+  };
+  const answer = async <T>(value: T): Promise<T> => {
+    if (world.offline) throw new Error('solana-rpc.publicnode.com antwortet mit HTTP 0');
+    return value;
+  };
+  const wallet = {
+    address: 'Wa11et',
+    rpc: {
+      mintInfo: (mint: string) => answer(COINS[mint] ? { program: 'p', decimals: COINS[mint]!.decimals, uiMultiplier: COINS[mint]!.uiMultiplier } : undefined),
+      blockHeight: () => answer(world.height),
+      status: (signature: string) => answer(world.status.get(signature)),
+      landed: (signature: string) => answer(world.landed.get(signature)),
+    },
+    tokens: {
+      info: (mints: string[]) => answer(new Map(mints.filter((mint) => world.prices.has(mint)).map((mint) => [mint, { mint, symbol: COINS[mint]?.symbol ?? 'SOL', usdPrice: world.prices.get(mint) }]))),
+    },
+    balances: () => answer({ holdings: [...world.balances].map(([mint, amount]) => ({ mint, amount, ...COINS[mint]! })) }),
+  } as unknown as SolanaWallet;
+  const priceOf = (mint: string) => world.prices.get(mint === NATIVE_SOL ? WSOL_MINT : mint)! * (COINS[mint]!.uiMultiplier ?? 1);
+  const trader = {
+    prepare: async (holding: { mint: string }, outMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapPlan> => {
+      const [a, b] = [COINS[holding.mint]!, COINS[outMint]!];
+      const out = BigInt(Math.floor(((Number(amount) / 10 ** a.decimals) * priceOf(holding.mint) * 10 ** b.decimals * 0.999) / priceOf(outMint)));
+      const plan = { input: { mint: holding.mint, ...a, amount }, output: { mint: outMint, ...b, program: 'p' }, slippageBps, quotes: [{ source: 'jupiter', outAmount: out, minOut: (out * 995n) / 1000n, route: 'Orca', data: 0 }], failed: [], at: now } as unknown as SolanaSwapPlan;
+      world.plans.push(plan);
+      return plan;
+    },
+    swap: async (plan: SolanaSwapPlan, _status: unknown, onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void) => {
+      const signature = `sig${++world.swaps}`;
+      const received = plan.quotes[0]!.outAmount;
+      onSigned?.({ signature, lastValidBlockHeight: world.height + 150, received });
+      const what = world.next;
+      world.next = undefined;
+      if (what === 'expired') throw new SolanaSendError('Die Transaktion kam nicht rechtzeitig in einen Block (abgelaufen). Es wurde nichts ausgeführt.', true);
+      world.balances.set(plan.input.mint, world.balances.get(plan.input.mint)! - plan.input.amount);
+      world.balances.set(plan.output.mint, (world.balances.get(plan.output.mint) ?? 0n) + received);
+      if (what === 'crash') await new Promise(() => undefined); // the app ends here
+      return { signature, source: 'jupiter', received, costLamports: 5000n };
+    },
+  } as unknown as SolanaTrader;
+  const solanaWallet = new SolanaBotWallet(() => ({ wallet, trader }), {
+    reserved: (mint: string) => world.reserved.get(mint) ?? 0n,
+    working: () => world.working,
+  });
+  const engine = { address: '0x00000000000000000000000000000000000000aa', chainBusy: () => false, chainWaitsForGas: () => false, status: () => ({ slots: [], ended: [] }) };
+  const hooks = {
+    settings: { bots, chains: {}, slots: [], running: true } as unknown as AppSettings,
+    contracts: {},
+    storage,
+    log: new LogBuffer(),
+    wallet: { requireEngine: () => engine, provider: () => ({ send: async () => '0x10' }), oracle: async () => undefined },
+    history: { add: (entry: { chainId: string; title: string; hash?: string }) => world.history.push(entry) },
+    solanaWallet,
+    finder: () => ({ pools: [], vaults: [] }),
+    refreshFinder: () => undefined,
+    notify: (title: string, text: string) => world.messages.push(`${title}: ${text}`),
+    saveSettings: () => undefined,
+    changed: () => undefined,
+  } as unknown as BotRunnerHooks;
+  return Object.assign(world, { runner: new BotRunner(hooks), hooks });
+}
+
+const common = { enabled: true, mode: 'auto' as const, chainId: SOLANA_RELAY_ID, maxTradeUsd: 100, maxDayUsd: 200, slippagePercent: 0.5, createdAt: START };
+const dca = (patch: Partial<DcaBot> = {}): DcaBot => ({ id: 'dca', kind: 'dca', ...common, tokenIn: USDC_MINT, tokenOut: NATIVE, amount: '50', everyHours: 24, maxPriceUsd: 0, dipBoost: false, ...patch });
+const order = (patch: Partial<OrderBot> = {}): OrderBot => ({ id: 'order', kind: 'order', ...common, type: 'stop-loss', token: NATIVE, quote: USDC_MINT, priceUsd: 90, trailPercent: 5, sellPercent: 100, buyAmount: '', ...patch });
+
+test('bots on Solana take mints, bots on an EVM chain take contracts', () => {
+  checkBot(dca());
+  checkBot(order({ token: SPYX }));
+  assert.throws(() => checkBot(dca({ chainId: '8453' })), /beide Token/);
+  assert.throws(() => checkBot(dca({ tokenIn: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' })), /beide Token/);
+});
+
+test('savings plan on Solana: buys SOL for USDC, books it, waits for the next turn', async () => {
+  const world = makeWorld([dca()]);
+  await world.runner.run();
+  const state = world.runner.state('dca');
+  assert.equal(world.swaps, 1, state.lastError);
+  assert.equal(world.balances.get(USDC_MINT), 450_000_000n);
+  assert.equal(state.spent, 50);
+  assert.ok(Math.abs(state.bought! - 0.4995) < 1e-9);
+  assert.equal(state.dayUsd, 50);
+  assert.equal(state.inFlight, undefined);
+  assert.equal(state.nextAt, START + 24 * 3_600_000);
+  assert.match(state.history[0]!.text, /^50 USDC → 0,4995 SOL \(Jupiter\)$/);
+  assert.equal(state.history[0]!.hash, 'sig1');
+  assert.deepEqual(world.history.map((entry) => [entry.chainId, entry.hash]), [[SOLANA_RELAY_ID, 'sig1']]);
+  // what is left for the next buys is shown on the card
+  assert.equal(state.funds?.covers, 9);
+  await world.runner.run();
+  assert.equal(world.swaps, 1);
+});
+
+test('savings plan on Solana: what the positions keep and the reserve of SOL stay', async () => {
+  const world = makeWorld([dca({ tokenIn: NATIVE, tokenOut: USDC_MINT, amount: '0.9' })]);
+  world.reserved.set(WSOL_MINT, 100_000_000n);
+  await world.runner.run();
+  // 1 SOL less 0.1 of a position less 0.03 kept: 0.87 free
+  assert.equal(world.swaps, 0);
+  assert.match(world.runner.state('dca').note!, /^Zu wenig SOL für den Kauf \(0,87 von 0,9\)/);
+});
+
+test('a buy the app ended in the middle of is booked once, not bought twice', async () => {
+  const world = makeWorld([dca()]);
+  world.next = 'crash';
+  void world.runner.run();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(world.swaps, 1);
+  // the app starts again: the node does not know the signature yet, then it does
+  const again = makeWorld([dca()], world.storage);
+  assert.ok(world.storage.get(botStateKey('dca'))!.includes('sig1'));
+  now += 60_000;
+  await again.runner.run();
+  assert.equal(again.swaps, 0);
+  assert.match(again.runner.state('dca').note!, /Wartet auf die Bestätigung/);
+  again.status.set('sig1', { confirmed: true, err: null });
+  now += 61_000;
+  await again.runner.run();
+  const state = again.runner.state('dca');
+  assert.equal(again.swaps, 0, 'kein zweiter Kauf');
+  assert.equal(state.inFlight, undefined);
+  assert.equal(state.spent, 50);
+  assert.ok(Math.abs(state.bought! - 0.4995) < 1e-9);
+  assert.equal(state.dayActions, 1);
+  assert.equal(state.dayUsd, 50);
+  assert.equal(state.nextAt, START + 24 * 3_600_000);
+  assert.equal(state.history[0]!.hash, 'sig1');
+});
+
+test('an old signature: found in the transaction, or expired and then bought anew', async () => {
+  for (const landed of [true, false]) {
+    now = START;
+    const world = makeWorld([dca()]);
+    world.next = 'crash';
+    void world.runner.run();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const again = makeWorld([dca()], world.storage);
+    again.height = 5_000;
+    if (landed) again.landed.set('sig1', { err: null });
+    now += 3_600_000;
+    await again.runner.run();
+    assert.equal(again.swaps, landed ? 0 : 1);
+    assert.equal(again.runner.state('dca').spent, 50);
+  }
+});
+
+test('an expired swap is a failure without a booking; the plan tries again', async () => {
+  const world = makeWorld([dca()]);
+  world.next = 'expired';
+  await world.runner.run();
+  const state = world.runner.state('dca');
+  assert.equal(state.inFlight, undefined);
+  assert.equal(state.spent, undefined);
+  assert.equal(state.failures, 1);
+  now += 6 * 60_000;
+  await world.runner.run();
+  assert.equal(state.spent ?? world.runner.state('dca').spent, 50);
+});
+
+test('stop-loss on Solana: sells in steps within the limit, never the reserve', async () => {
+  const world = makeWorld([order({ maxTradeUsd: 60, maxDayUsd: 60 })]);
+  world.prices.set(WSOL_MINT, 85);
+  await world.runner.run();
+  assert.equal(world.swaps, 0, 'erst beim zweiten Blick');
+  for (let i = 0; i < 4; i++) {
+    now += 60_000;
+    await world.runner.run();
+  }
+  const state = world.runner.state('order');
+  assert.equal(state.done, true, state.note);
+  // 0.97 SOL at 85 $ = 82.45 $: 60 $, then the rest, past the limit of the day (it protects)
+  assert.equal(world.swaps, 2);
+  assert.equal(world.balances.get(NATIVE_SOL), 30_000_000n);
+});
+
+test('a scaled token (xStock): amounts and values as wallets show them', async () => {
+  const world = makeWorld([dca({ tokenOut: SPYX, amount: '70' })]);
+  await world.runner.run();
+  const state = world.runner.state('dca');
+  // 70 $ at 700 $ per shown token, 0.1 % less by the quote
+  assert.ok(Math.abs(state.bought! - 0.0999) < 1e-6, String(state.bought));
+  assert.match(state.history[0]!.text, /→ 0,0999 SPYx/);
+  // paying with it: 0.05 shown are 0.05 / 1.01 raw
+  const sell = makeWorld([dca({ tokenIn: SPYX, tokenOut: USDC_MINT, amount: '0,05' })]);
+  sell.balances.set(SPYX, 100_000_000n);
+  await sell.runner.run();
+  assert.equal(sell.plans[0]!.input.amount, 4_950_495n);
+  assert.equal(sell.runner.state('dca').dayUsd.toFixed(2), '35.00');
+});
+
+test('without an answer of Solana a bot stays on; while a position is at work it waits', async () => {
+  const world = makeWorld([order({ type: 'take-profit', priceUsd: 95 })]);
+  world.offline = true;
+  for (let i = 0; i < 8; i++) {
+    await world.runner.run();
+    now += 11 * 60_000;
+  }
+  const state = world.runner.state('order');
+  assert.equal(state.failures, 0);
+  assert.ok(state.offlineSince);
+  assert.equal(world.runner.list()[0]!.enabled, true);
+  world.offline = false;
+  world.working = true;
+  for (let i = 0; i < 3; i++) {
+    await world.runner.run();
+    now += 11 * 60_000;
+  }
+  assert.equal(world.swaps, 0);
+  assert.match(world.runner.state('order').note!, /Solana-Position/);
+  world.working = false;
+  await world.runner.run();
+  assert.equal(world.swaps, 1);
+});

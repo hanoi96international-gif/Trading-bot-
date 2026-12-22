@@ -1,0 +1,129 @@
+// The Solana wallet for the savings plan and the price orders (bot-runner.ts): what it holds, prices from Jupiter, swaps
+// over the best of Jupiter, Raydium and Relay (solana-swap.ts, checked and simulated like every swap on Solana). A
+// swap is found again by its signature if the app ends while it runs.
+import { NATIVE as NATIVE_TOKEN } from '../bots.ts';
+import { NATIVE_SOL, SOL_DECIMALS, WSOL_MINT } from '../solana/programs.ts';
+import type { SolanaPositions } from './solana-positions.ts';
+import { SOURCE_NAMES, type SolanaSwapPlan, type SolanaTrader } from './solana-swap.ts';
+import type { SolanaHolding, SolanaWallet } from './solana-wallet.ts';
+
+/** SOL that always stays in the wallet: fees, and the rent of token accounts and of the positions' bot. */
+const SOL_KEPT = 30_000_000n;
+/** A swap needs this much SOL at least: its fee and the rent of the account of a new token (0.002 SOL). */
+const SOL_FOR_SWAP = 4_000_000n;
+
+/** Something the wallet lacks: the bot waits, it is no failure. */
+export class SolanaShort extends Error {}
+
+export interface SolanaBotToken {
+  mint: string;
+  symbol: string;
+  decimals: number;
+  /** Shown amount = amount × this (xStocks); prices are per shown token. */
+  multiplier: number;
+}
+
+/** A swap that was signed: its signature tells later whether it went through. */
+export interface SolanaSigned {
+  signature: string;
+  lastValidBlockHeight: number;
+  received: bigint;
+}
+
+export class SolanaBotWallet {
+  private readonly known = new Map<string, SolanaBotToken>();
+
+  constructor(
+    /** The wallet and its trader; undefined without a Solana key in the app. */
+    private readonly open: () => { wallet: SolanaWallet; trader: SolanaTrader } | undefined,
+    private readonly positions: Pick<SolanaPositions, 'reserved' | 'working'>,
+  ) {}
+
+  get ready(): boolean {
+    return this.open() !== undefined;
+  }
+
+  /** A position's bot is in the middle of its transactions: other bots wait. */
+  get busy(): boolean {
+    return this.positions.working();
+  }
+
+  private need(): { wallet: SolanaWallet; trader: SolanaTrader } {
+    const opened = this.open();
+    if (!opened) throw new SolanaShort('In der App ist keine Solana-Wallet eingerichtet.');
+    return opened;
+  }
+
+  async token(token: string): Promise<SolanaBotToken> {
+    if (token === NATIVE_TOKEN) return { mint: NATIVE_SOL, symbol: 'SOL', decimals: SOL_DECIMALS, multiplier: 1 };
+    const kept = this.known.get(token);
+    if (kept) return kept;
+    const { wallet } = this.need();
+    const [mint, infos] = await Promise.all([wallet.rpc.mintInfo(token), wallet.tokens.info([token])]);
+    if (!mint) throw new Error(`${token.slice(0, 6)}… ist auf Solana kein Token.`);
+    const meta = { mint: token, symbol: infos.get(token)?.symbol ?? `${token.slice(0, 4)}…`, decimals: mint.decimals, multiplier: mint.uiMultiplier ?? 1 };
+    // the factor of a scaled token changes with its dividends: read again after a start of the app
+    if (infos.has(token)) this.known.set(token, meta);
+    return meta;
+  }
+
+  /** Dollars per shown token, at most `maxAgeMs` old. */
+  async usd(token: string, maxAgeMs?: number): Promise<number | undefined> {
+    const mint = token === NATIVE_TOKEN ? WSOL_MINT : token;
+    return (await this.need().wallet.tokens.info([mint], maxAgeMs)).get(mint)?.usdPrice;
+  }
+
+  private async holding(token: string): Promise<{ holding: SolanaHolding | undefined; sol: bigint }> {
+    const { holdings } = await this.need().wallet.balances();
+    const mint = token === NATIVE_TOKEN ? NATIVE_SOL : token;
+    return { holding: holdings.find((entry) => entry.mint === mint), sol: holdings.find((entry) => entry.mint === NATIVE_SOL)?.amount ?? 0n };
+  }
+
+  /** What a bot may use: the balance less what the positions' bot keeps, for SOL also less the reserve for fees. */
+  async free(token: string): Promise<bigint> {
+    const { holding } = await this.holding(token);
+    if (!holding) return 0n;
+    const kept = this.positions.reserved(token === NATIVE_TOKEN ? WSOL_MINT : token) + (token === NATIVE_TOKEN ? SOL_KEPT : 0n);
+    return holding.amount > kept ? holding.amount - kept : 0n;
+  }
+
+  async plan(tokenIn: string, tokenOut: string, amount: bigint, slippagePercent: number): Promise<SolanaSwapPlan> {
+    const { holding, sol } = await this.holding(tokenIn);
+    if (!holding || holding.amount < amount) throw new SolanaShort('So viel hat die Solana-Wallet nicht.');
+    if (sol < SOL_FOR_SWAP + (tokenIn === NATIVE_TOKEN ? amount : 0n)) {
+      throw new SolanaShort('Zu wenig SOL für die Gebühren auf Solana (etwa 0,004 SOL müssen da sein).');
+    }
+    return this.need().trader.prepare(holding, tokenOut === NATIVE_TOKEN ? NATIVE_SOL : tokenOut, amount, Math.round(slippagePercent * 100));
+  }
+
+  /** Sends the swap; `signed` is called just before it goes out. */
+  async swap(plan: SolanaSwapPlan, progress: (text: string) => void, signed: (sent: SolanaSigned) => void): Promise<{ signature: string; received: bigint; way: string }> {
+    const result = await this.need().trader.swap(plan, progress, signed);
+    return { signature: result.signature, received: result.received, way: SOURCE_NAMES[result.source] };
+  }
+
+  /** Whether a node of Solana answers (to tell a failure from a phone without network). */
+  async reachable(): Promise<boolean> {
+    try {
+      await this.need().wallet.rpc.blockHeight();
+      return true;
+    } catch (error) {
+      return error instanceof SolanaShort;
+    }
+  }
+
+  /** What became of a signed swap: through, failed or expired (nothing moved), or still open. */
+  async outcome(sent: { signature: string; lastValidBlockHeight: number }): Promise<'done' | 'nothing' | 'open'> {
+    const { rpc } = this.need().wallet;
+    // the height first: a transaction not found after its last block will not come any more
+    const height = await rpc.blockHeight();
+    const status = await rpc.status(sent.signature);
+    if (status?.err) return 'nothing';
+    if (status?.confirmed) return 'done';
+    if (status) return 'open';
+    // nodes forget a status after a few minutes, the transaction itself stays
+    const landed = await rpc.landed(sent.signature);
+    if (landed) return landed.err ? 'nothing' : 'done';
+    return height > sent.lastValidBlockHeight + 30 ? 'nothing' : 'open';
+  }
+}

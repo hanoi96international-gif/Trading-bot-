@@ -262,7 +262,7 @@ const DEPTH_TVL_FACTOR = 4;
 /** Bins each side of the active one whose median liquidity counts as the liquidity at the price. */
 const DEPTH_BINS_EACH_SIDE = 2;
 /** Dollar stablecoins on Solana: worth a dollar when Jupiter names no price (USDC, USDT, USDG, PYUSD, USD1). */
-const SOLANA_DOLLARS = new Set([
+export const SOLANA_DOLLARS = new Set([
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
   '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
@@ -711,6 +711,29 @@ export class SolanaPositions {
   /** A rebalance, compound or opening is under way (the wallet should not be removed now). */
   busy(): boolean {
     return this.slots.some((slot) => slot.job);
+  }
+
+  /** The bot may send at any moment, or a position's tokens are not read yet: other bots wait. */
+  working(): boolean {
+    const now = this.now();
+    return this.slots.some((slot) => {
+      if (slot.job && !(slot.retryAt !== undefined && slot.retryAt > now)) return true;
+      const holds = slot.job ?? (big(slot.leftoverA) > 0n || big(slot.leftoverB) > 0n);
+      return Boolean(holds) && !this.views.has(slot.id);
+    });
+  }
+
+  /** What lies in the wallet for the positions (budgets of open jobs, rests for the next deposit), raw, by mint. */
+  reserved(mint: string): bigint {
+    let sum = 0n;
+    for (const slot of this.slots) {
+      const view = this.views.get(slot.id);
+      if (!view) continue;
+      if (view.tokenA.mint === mint) sum += big(slot.job ? slot.job.budgetA : slot.leftoverA);
+      if (view.tokenB.mint === mint) sum += big(slot.job ? slot.job.budgetB : slot.leftoverB);
+      sum += big(slot.job?.rewards?.[mint]);
+    }
+    return sum;
   }
 
   /** The wallet was removed: the app forgets its positions (they stay on the chain as they are). */
