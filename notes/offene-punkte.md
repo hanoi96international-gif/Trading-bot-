@@ -5,11 +5,12 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 1. Sofort, nur der Nutzer (Geld und Fristen)
 
-1. **Arbitrum-Position:** ETH ins Wallet (Bridge), dann „Jetzt weiter“. Bis dahin liegen die Tokens im Wallet.
-2. **Relay-Schlüssel:** Relay drosselt Anfragen ohne Schlüssel schon seit dem 11.12.2026 (HTTP 429 nach wenigen
+Erledigt (Nutzer, 22.12.2026): Arbitrum-Position, ETH aufgefüllt.
+
+1. **Relay-Schlüssel:** Relay drosselt Anfragen ohne Schlüssel schon seit dem 11.12.2026 (HTTP 429 nach wenigen
    Angeboten), stärker ab 9.1.2027, Abschaltung des alten Zugangs am 23.2.2027. Betroffen: Bridge, Portfolio-Trader
    über Chains, Pool-Wechsler über Chains. Schlüssel bei relay.link beantragen, unter Optionen → „Bridge (Relay)“.
-3. **Play Protect:** Paketname `de.aerobot.rebalancer` und Zertifikat in der Android Developer Console registrieren.
+2. **Play Protect:** Paketname `de.aerobot.rebalancer` und Zertifikat in der Android Developer Console registrieren.
 
 ## 2. Am Gerät prüfen, nur der Nutzer
 
@@ -40,8 +41,7 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 5. **Gemessen, nicht gebaut, nur mit Zustimmung:** Portfolio-Trader Risiko „Normal“ statt „Ruhig“ (mehr Ertrag,
    Rückgang 42 statt 29 %), RSI-Stimme nur für „Ruhig“. Zinsen auf freies Geld gibt es, je Bot mit „Zinsen
    erlauben …“.
-6. ~~Setup-Skript der Umgebung~~ (gespeichert am 22.12.2026, vom Nutzer bestätigt).
-7. Optional **Demo-Schlüssel von CoinGecko**: dann lassen sich Token-Liste und ETF-Katalog schnell neu erzeugen.
+6. Optional **Demo-Schlüssel von CoinGecko**: dann lassen sich Token-Liste und ETF-Katalog schnell neu erzeugen.
 
 ## 4. Technisch offen (ohne Auftrag), nach Nutzen
 
@@ -56,17 +56,20 @@ Tausche über KyberSwap und Velora auf Forks ausgeführt.
 
 Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der DEXe hängen an der Position).
 
-1. **Weitere Chains:** Ertrag der Pools am Tag laut DefiLlama (22.12.2026, nur DEXe, die der Code ohne neues Modell
+1. **Mehr Zinsen auf Solana:** Kamino zahlt laut DefiLlama in manchen Vaults 5 bis 8 %; ob die App deren Anteile wie die
+   von Jupiter Lend über einen Tausch kaufen kann, ist nicht geprüft.
+2. **Weitere Chains:** Ertrag der Pools am Tag laut DefiLlama (22.12.2026, nur DEXe, die der Code ohne neues Modell
    könnte): Monad Uniswap V3 3,9 Tsd. $ (4,4 Mio. $ TVL), Sonic Shadow 1,7 Tsd. $, Linea Etherex 1,4 Tsd. $, Celo Uniswap
    V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
-2. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
-3. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
+3. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
+4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
 - Perps und Funding-Carry nur gegen eine nachgespielte Börse; Pool-Wechsler über Chains nur gegen nachgespieltes Relay.
 - Browser: ob die App `evmUserModify` für ramses.xyz signiert.
 - Thena-Bonus in der APR (Bonus gerade 0).
+- Setup-Skript der Umgebung (gespeichert am 22.12.2026) in einer frischen Session: `ls /opt/conan-tools`.
 
 ## 6. Entschieden, nicht bauen
 
