@@ -58,8 +58,9 @@ die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-
 `build:web`.
 
 **Umgebung:** „Trading-bot-“ (`env_018QiqbEyVEaUDoa4b7ntUho`), zuletzt um api.geckoterminal.com, api.orca.so,
-api-v3.raydium.io, polygon-bor-rpc.publicnode.com, api.merkl.xyz, aggregator-api.kyberswap.com, api.paraswap.io und
-mainnet.unichain.org ergänzt. Nicht frei: earn-service.kyberswap.com. **Ein Setup-Skript ist seit dem 22.12.2026
+api-v3.raydium.io, polygon-bor-rpc.publicnode.com, api.merkl.xyz, aggregator-api.kyberswap.com, api.paraswap.io,
+mainnet.unichain.org und die privaten Knoten (rpc.flashbots.net, rpc.mevblocker.io, bscrpc.pancakeswap.finance,
+rpc.48.club, rpc-bsc.48.club) ergänzt. Nicht frei: earn-service.kyberswap.com. **Ein Setup-Skript ist seit dem 22.12.2026
 gespeichert** (Werkzeuge nach `/opt/conan-tools`, `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); in einem
 leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session noch unbestätigt: zuerst `ls /opt/conan-tools`.
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
@@ -79,8 +80,9 @@ Code steht:
   exist“ mit genau dessen Adresse). Nicht mit echtem Geld geprüft.
 - **Nebenbei gefunden:** Die Prozentzahl der Summe war viel zu hoch, solange erst ein Teil des Zeitraums aufgezeichnet war
   („+348 %“ im Tagesbericht des App-Tests).
-- **Privat senden:** nur gegen nachgespielte Knoten geprüft, die echten waren in der Sandbox gesperrt (rpc.mevblocker.io,
-  rpc.flashbots.net, bscrpc.pancakeswap.finance, rpc.48.club). `npm run check:privat` prüft sie ohne Geld, sobald sie frei sind.
+- **Privat senden:** An den vier echten Knoten geprüft (`npm run check:privat`, 22.12.2026, Wegwerf-Schlüssel ohne Geld):
+  richtige Chain, drei lehnen wegen fehlenden Guthabens ab, Flashbots nimmt an, ohne das Guthaben zu prüfen (eine Annahme
+  dort heißt also nicht, dass sie in einen Block kommt; nach `waitMs` geht sie öffentlich raus). Noch kein echter Tausch.
 - **App-Test, Kassenbuch:** Transaktionen der nachgespielten Solana-Kette bleiben dort „offen“ (sie kennt kein
   `getTransaction`). An der echten Kette gelesen (drei Tausche über Jupiter): Gebühr und Mengen stimmen.
 - **Tests (alle grün):** `npm test` 671, `tsc`, `npm run test:app` ganz grün 109 ✔ (218 Zeilen), `npm run test:web` 15 ✔, `npm run

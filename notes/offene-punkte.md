@@ -90,7 +90,7 @@ Tauschkosten in `src/range-economics.ts` könnte sinken, seit der Tausch über A
 - Perps und Funding-Carry nur gegen eine nachgespielte Börse.
 - Pool-Wechsler über Chains: Angebot und Einzahlung bei Relay sind mit echten Angeboten auf Forks geprüft (`npm run
   fork:relay`, 22.12.2026, Base ↔ Arbitrum, USDC und WETH, −0,01 bis −0,07 %); die Ankunft nur nachgespielt.
-- Privat senden (Ethereum, BNB Chain): nur gegen nachgespielte Knoten; `npm run check:privat`, sobald die Hosts frei sind.
+- Privat senden (Ethereum, BNB Chain): Die echten Knoten antworten wie erwartet (`npm run check:privat`), ein echter Tausch darüber steht aus.
 - HLP: Der Server nahm die Signatur an (Wegwerf-Schlüssel ohne Konto), nie mit echtem Geld eingezahlt.
 - Thena-Bonus in der APR (Bonus gerade 0).
 - Setup-Skript der Umgebung (gespeichert am 22.12.2026) in einer frischen Session: `ls /opt/conan-tools`.
