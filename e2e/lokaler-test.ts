@@ -115,7 +115,8 @@ function sqrtAtTick(t: number): bigint {
 }
 
 /** Moves the pool price to `target` with one big trade (the price limit stops it there). */
-async function moveTo(target: number): Promise<void> {
+async function moveTo(target: number, of: Contract = pool, tickSpacing = 100): Promise<void> {
+  const tick = async () => Number((await of.slot0()).tick);
   const current = await tick();
   const zeroForOne = target < current;
   const [tokenIn, tokenOut] = zeroForOne ? [token0, token1] : [token1, token0];
@@ -123,7 +124,7 @@ async function moveTo(target: number): Promise<void> {
   const params = {
     tokenIn: await tokenIn.getAddress(),
     tokenOut: await tokenOut.getAddress(),
-    tickSpacing: 100,
+    tickSpacing,
     recipient: trader.address,
     deadline: 2n ** 40n,
     amountIn: (await tokenIn.symbol()) === 'WETH' ? weth('50000') : usdc('150000000'),
@@ -1369,6 +1370,103 @@ console.log('\n=== R: AERO über einen Aggregator getauscht, wenn er mehr bringt
   assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
   assert.ok(getAddress(await d.npm.ownerOf(BigInt(state.tokenId!))) === gaugeAddress, 'neue Position gestaked');
   ok(`R: AERO beim Rebalance über einen Aggregator getauscht (der mehr bot als der Pool AERO/USDC), Freigabe nur für den Betrag`);
+}
+
+// ================================================================== W: the swap into the ratio over an aggregator
+console.log('\n=== W: Tausch beim Rebalance über einen Aggregator, wenn er mehr bringt als der eigene Pool ===');
+{
+  // a second pool of the pair with a lower fee: the best market, which only the aggregator knows
+  const cheap = await createPool(d, d.weth, d.usdc, 1, 3000);
+  const cheapTick = Number((await cheap.pool.slot0()).tick);
+  const [deep0, deep1] = amounts('3000', '9000000');
+  await (
+    await (d.npm.connect(lp) as Contract).mint({
+      token0: await token0.getAddress(),
+      token1: await token1.getAddress(),
+      tickSpacing: 1,
+      tickLower: cheapTick - 30_000,
+      tickUpper: cheapTick + 30_000,
+      amount0Desired: deep0,
+      amount1Desired: deep1,
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: lp.address,
+      deadline: 2n ** 40n,
+      sqrtPriceX96: 0n,
+    })
+  ).wait();
+  const wallet = new TestWallet(Wallet.createRandom().privateKey, provider);
+  let broken = false;
+  let built = 0;
+  const aggregator: SwapAggregator = {
+    id: 'kyberswap',
+    name: 'Test-Aggregator',
+    supports: (chainId) => chainId === '8453',
+    route: async (chainId, tokenIn, tokenOut, amountIn) => {
+      const quote = await AERO_ADAPTER.quote(new Contract(quoterAddress, AERO_ADAPTER.quoterAbi, provider), { pool: await cheap.pool.getAddress(), tokenIn: tokenIn!, tokenOut: tokenOut!, amountIn, key: 1 }, wallet.address);
+      return { aggregator: 'kyberswap', chainId, amountIn, amountOut: quote.amountOut, gas: 300_000n, sources: ['test'], summary: { tokenIn, tokenOut } } satisfies AggregatorRoute;
+    },
+    build: async (route, expect) => {
+      built++;
+      assert.equal(getAddress(expect.recipient), getAddress(wallet.address), 'an das eigene Wallet');
+      assert.ok(expect.minOut < route.amountOut && expect.minOut * 100n > route.amountOut * 90n, 'Mindestbetrag am Angebot');
+      // broken: a market maker's price that is gone (the swap reverts)
+      const amountOutMinimum = broken ? route.amountOut * 2n : expect.minOut;
+      const data = AERO_ADAPTER.swapData({ tokenIn: expect.tokenIn!, tokenOut: expect.tokenOut!, key: 1, recipient: expect.recipient, deadline: 2n ** 40n, amountIn: expect.amountIn, amountOutMinimum });
+      return { to: routerAddress, data, value: 0n, amountOut: route.amountOut, minOut: expect.minOut };
+    },
+  };
+  await provider.send('anvil_setBalance', [wallet.address, toQuantity(parseEther('100'))]);
+  await (await d.weth.mint(wallet.address, weth('10'))).wait();
+  await (await d.usdc.mint(wallet.address, usdc('50000'))).wait();
+  const base = Math.floor((await tick()) / 100) * 100;
+  const id = await mintPosition(wallet, base - 500, base + 500, amounts('1', '3000'));
+  const foreign = await balances(wallet.address);
+  const stateW = join(WORK, 'w.json');
+  const lines: string[] = [];
+  const bot = await inProcessBot('W', wallet.privateKey, { ZUSTAND_DATEI: stateW, POSITION_ID: id.toString() }, lines, { aggregators: [aggregator] });
+  // `edge`: ticks the other pool is ahead of the own one in the direction of the swap
+  const rebalance = async (target: number, edge: number) => {
+    const falls = target < (await tick());
+    await moveTo(target);
+    await moveTo(target + (falls ? edge : -edge), cheap.pool, 1);
+    const moved = await tick();
+    const from = lines.length;
+    await bot.tick();
+    const state = readState(stateW);
+    assert.equal(state.rebalance, undefined, `Rebalance fertig: ${lines.slice(from).join(' | ')}`);
+    const position = await positionOf(BigInt(state.tokenId!));
+    const now = await tick();
+    assert.ok(position.tickLower <= now && now < position.tickUpper, 'Range um den Preis');
+    const after = await balances(wallet.address);
+    assert.equal(after[0] - foreign[0], BigInt(state.leftover0), 'Wallet-Änderung = Rest (token0)');
+    assert.equal(after[1] - foreign[1], BigInt(state.leftover1), 'Wallet-Änderung = Rest (token1)');
+    const rest = (await value(undefined, BigInt(state.leftover0), BigInt(state.leftover1))) / (await value(BigInt(state.tokenId!), 0n, 0n));
+    assert.ok(rest < 0.01, `Rest unter 1 % (${rest})`);
+    return { state, said: lines.slice(from), untouched: now === moved };
+  };
+  await bot.tick();
+  // without dollar prices (this chain has none) 0.05 % more is not enough to be sure of the gas
+  await rebalance(base + 700, 0);
+  assert.equal(built, 0, 'nicht für einen kleinen Vorteil');
+  const first = await rebalance(base - 800, 40);
+  assert.equal(built, 1, 'über den Aggregator');
+  const line = first.said.find((text) => /Tausche [\d.,]+ (WETH|USDC) über Test-Aggregator gegen mindestens .* % mehr als im eigenen Pool/.test(text));
+  assert.ok(line, first.said.join(' | '));
+  assert.ok(first.untouched, 'der eigene Pool blieb unberührt');
+  assert.equal(first.state.stats?.earn !== undefined, true, 'Verdienst aufgezeichnet');
+  // the offer is gone when the transaction goes out: the own pool swaps in the same run
+  broken = true;
+  built = 0;
+  const second = await rebalance(base + 700, 40);
+  assert.equal(built, 1, 'der Aggregator bekommt einen Versuch');
+  assert.ok(second.said.some((text) => /Tausch über Test-Aggregator ging nicht .*Ich tausche im eigenen Pool/.test(text)), second.said.join(' | '));
+  assert.ok(second.said.some((text) => /Tausche [\d.,]+ (WETH|USDC) gegen mindestens/.test(text)), 'Tausch im eigenen Pool');
+  // and the next rebalance asks it again
+  broken = false;
+  const third = await rebalance(base - 800, 40);
+  assert.ok(third.said.some((text) => /über Test-Aggregator gegen mindestens/.test(text)), third.said.join(' | '));
+  ok(`W: Rebalance tauscht über den besseren Weg (${/\(([^)]*mehr als im eigenen Pool)\)/.exec(line!)?.[1]}), der eigene Pool bleibt unberührt; scheitert er, tauscht der Bot im selben Durchlauf im eigenen Pool`);
 }
 
 // ================================================================== H: the reward over a hub token (two swaps)

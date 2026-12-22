@@ -114,6 +114,8 @@ export interface RebalanceState {
   failurePauses?: number;
   /** Price of the pool (token1 per token0, whole tokens) right before the swap that is out: what it cost (see Earnings.swaps). */
   swapPrice?: number;
+  /** An aggregator was tried for the swap into the ratio (one try per swap): the next try goes through the own pool. */
+  routeTried?: boolean;
   /** The swap did not get in with the minimal priority fee, use the node's suggestion. */
   normalSwapTip?: boolean;
   newTokenId?: string;

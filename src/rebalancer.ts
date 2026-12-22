@@ -374,6 +374,37 @@ export const REWARD_HUB_EDGE = 0.05;
  */
 export const AGGREGATOR_REWARD_EDGE = 0.01;
 
+/**
+ * The swap into the new range's ratio goes over an aggregator (all pools of the chain, market makers) instead of the
+ * position's own pool when it brings more. Measured with live quotes for 500 and 5,000 $ (22.12.2026): cbBTC/USDC on
+ * Base +0.07 and +0.45 %, WETH/USDC on Base +0.04 and +0.23 %, WBTC/USDC on Polygon +0.13 and +0.40 %; nothing in
+ * pools that are the pair's best market. A narrow range swaps half the position several times a day.
+ */
+export const SWAP_ROUTE_EDGE = 0.0001;
+/** Without prices in dollars the gas is unknown: only for clearly more. */
+const SWAP_ROUTE_EDGE_BLIND = 0.002;
+/** What it brings must be worth this many times the gas it needs beyond a swap in one pool. */
+const SWAP_ROUTE_GAS_FACTOR = 1.5;
+/** Gas of a swap in the own pool. */
+const POOL_SWAP_GAS = 160_000n;
+/** A rebalance does not wait longer than this for the aggregators' offers. */
+const SWAP_ROUTE_TIMEOUT_MS = 6_000;
+
+/** An aggregator's offer for the pair's tokens that beats the own pool. */
+interface PairRoute {
+  aggregator: SwapAggregator;
+  route: AggregatorRoute;
+  zeroForOne: boolean;
+  amountIn: bigint;
+  /** What it brings more than the own pool (0.01 = 1 %). */
+  gain: number;
+}
+
+/** Whether an offer that brings the share `gain` more is taken: `worth` is what it brings and its extra gas (dollars). */
+export function routeWorthIt(gain: number, worth: { value: number; gas: number } | undefined): boolean {
+  return worth ? gain >= SWAP_ROUTE_EDGE && worth.value > worth.gas * SWAP_ROUTE_GAS_FACTOR : gain >= SWAP_ROUTE_EDGE_BLIND;
+}
+
 /** A way of an aggregator for the reward token. */
 interface RewardAggregatorRoute {
   aggregator: SwapAggregator;
@@ -2361,7 +2392,9 @@ export class Rebalancer {
     }
     const pool = await this.readPool(rb.pool);
     const spot = this.spotEstimate(pool, zeroForOne, amountIn);
-    const quote = await this.quote(meta, zeroForOne, amountIn);
+    const enough = (out: bigint) => out * 100n >= spot * BigInt(100 - EXIT_MAX_IMPACT_PERCENT);
+    const [quote, way] = await Promise.all([this.quote(meta, zeroForOne, amountIn), this.pairRoute(rb, meta, pool, zeroForOne, amountIn)]);
+    if (way && enough(way.route.amountOut) && (await this.swapPairWith(rb, meta, pool, way))) return;
     const params = {
       tokenIn: tokenIn.address,
       tokenOut: tokenOut.address,
@@ -2380,7 +2413,7 @@ export class Rebalancer {
       });
     }
     // the spot price less the fee: what is missing beyond it is the price impact in this pool
-    if (expectedOut === undefined || expectedOut * 100n < spot * BigInt(100 - EXIT_MAX_IMPACT_PERCENT)) {
+    if (expectedOut === undefined || !enough(expectedOut)) {
       const loss = expectedOut === undefined || spot === 0n ? undefined : Number(((spot - expectedOut) * 10_000n) / spot) / 100;
       this.out.warn(
         `Der Pool ${meta.token0.symbol}/${meta.token1.symbol} ist zu dünn, um ${this.fmt(amountIn, tokenIn)} zu tauschen` +
@@ -3063,7 +3096,20 @@ export class Rebalancer {
     // a compound or top-up adds a little to a position: a swap is worth its gas (and the approvals it needs) only
     // if it is noticeable against the whole position, not just against the little that is added
     const held = fixed ? await this.heldValue(rb, pool) : 0;
+    // offers of the aggregators for the amount without any price impact, asked while the own pool's swap is planned
+    const plain = estimateSwap(
+      Number(rb.budget0),
+      Number(rb.budget1),
+      sqrtPriceX96ToNumber(pool.sqrtPriceX96),
+      sqrtPriceAtTick(range.tickLower),
+      sqrtPriceAtTick(range.tickUpper),
+      pool.fee / 1_000_000,
+    );
+    const offered = this.pairRoute(rb, meta, pool, plain.zeroForOne, toBigIntFloor(plain.amountIn, BigInt(plain.zeroForOne ? rb.budget0 : rb.budget1)));
     let swap = await this.planSwap(meta, pool, range.tickLower, range.tickUpper, BigInt(rb.budget0), BigInt(rb.budget1), held);
+    const way = swap ? await offered : undefined;
+    // the own pool's price stays where it is: the range around the price now
+    if (way && (await this.swapPairWith(rb, meta, pool, way))) return;
     if (!fixed && swap?.sqrtPriceX96After) {
       // The swap itself moves the price (a lot in a thin pool). A range around the price before it would start
       // off centre, or even miss the price, and the mint would have to plan again: centred on the price after it.
@@ -3671,6 +3717,7 @@ export class Rebalancer {
         break;
       }
       case 'swap': {
+        rb.routeTried = undefined;
         const delta0 = netTokenFlow(receipt, token0, this.account);
         const delta1 = netTokenFlow(receipt, token1, this.account);
         rb.pendingTx = undefined;
@@ -4606,6 +4653,84 @@ export class Rebalancer {
       await this.out.notify(text);
     }
     return chosen;
+  }
+
+  /**
+   * The best offer of an aggregator for one of the pair's tokens against the other, if it brings more than the own pool
+   * after its extra gas. Undefined without one, after a failed try, or when the answers take too long.
+   */
+  private async pairRoute(rb: RebalanceState, meta: PoolMeta, pool: PoolView, zeroForOne: boolean, amountIn: bigint): Promise<PairRoute | undefined> {
+    if (!this.aggregators.length || rb.routeTried || amountIn <= 0n) return undefined;
+    const [tokenIn, tokenOut] = zeroForOne ? [meta.token0, meta.token1] : [meta.token1, meta.token0];
+    const ask = async (): Promise<PairRoute | undefined> => {
+      const chainId = this.chain.chainId.toString();
+      const [own, ...routes] = await Promise.all([
+        this.quote(meta, zeroForOne, amountIn).then((quote) => quote?.amountOut ?? this.spotEstimate(pool, zeroForOne, amountIn)),
+        ...this.aggregators.map(async (aggregator) => {
+          try {
+            const route = await aggregator.route(chainId, tokenIn.address, tokenOut.address, amountIn, { in: tokenIn.decimals, out: tokenOut.decimals });
+            return route && { aggregator, route };
+          } catch {
+            return undefined;
+          }
+        }),
+      ]);
+      const offers: PairRoute[] = [];
+      for (const offer of routes) {
+        if (!offer || offer.route.amountOut <= own) continue;
+        const more = offer.route.amountOut - own;
+        const gain = own > 0n ? Number(more) / Number(own) : Infinity;
+        const extraGas = offer.route.gas > POOL_SWAP_GAS ? offer.route.gas - POOL_SWAP_GAS : 0n;
+        const worth = await this.leftoverWorth(meta, zeroForOne ? 0n : more, zeroForOne ? more : 0n, extraGas).catch(() => undefined);
+        if (routeWorthIt(gain, worth)) offers.push({ ...offer, zeroForOne, amountIn, gain });
+      }
+      return offers.sort((a, b) => b.gain - a.gain)[0];
+    };
+    return Promise.race([ask().catch(() => undefined), sleep(SWAP_ROUTE_TIMEOUT_MS).then(() => undefined)]);
+  }
+
+  /**
+   * Swaps the pair's token over an aggregator; its transaction is checked (router, tokens, amount, this wallet as the
+   * receiver, the minimum) before it is signed. False if it did not go through: nothing was swapped then and the own
+   * pool does it (`routeTried` holds that over a restart).
+   */
+  private async swapPairWith(rb: RebalanceState, meta: PoolMeta, pool: PoolView, way: PairRoute): Promise<boolean> {
+    const { aggregator, route, zeroForOne, amountIn } = way;
+    if (zeroForOne && this.holdsNative(rb)) return false;
+    const [tokenIn, tokenOut] = zeroForOne ? [meta.token0, meta.token1] : [meta.token1, meta.token0];
+    rb.routeTried = true;
+    this.save();
+    let receipt: TransactionReceipt;
+    try {
+      const tx = await aggregator.build(
+        route,
+        {
+          tokenIn: tokenIn.address,
+          tokenOut: tokenOut.address,
+          amountIn,
+          recipient: this.account,
+          minOut: applySlippage(route.amountOut, this.cfg.slippagePercent),
+        },
+        this.cfg.slippagePercent,
+        await this.deadline(),
+      );
+      await this.ensureAllowance(rb, tokenIn, tx.to, amountIn, aggregator.name);
+      rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
+      const more = Number.isFinite(way.gain) ? ` (${formatNumber(Math.round(way.gain * 100_000) / 1000)} % mehr als im eigenen Pool)` : '';
+      receipt = await this.sendSwap(
+        rb,
+        'swap',
+        `Tausche ${this.fmt(amountIn, tokenIn)} über ${aggregator.name} gegen mindestens ${this.fmt(tx.minOut, tokenOut)}${more}`,
+        { to: tx.to, data: tx.data },
+      );
+    } catch (error) {
+      // a transaction that may still get in decides first
+      if (rb.pendingTx) throw error;
+      this.out.warn(`Tausch über ${aggregator.name} ging nicht (${describeError(error)}). Ich tausche im eigenen Pool.`);
+      return false;
+    }
+    await this.complete(rb, 'swap', receipt);
+    return true;
   }
 
   /**

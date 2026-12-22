@@ -277,7 +277,11 @@ async function orcaScenario(): Promise<void> {
   await earn(bot, slot, 2);
   const before = positionOf(slot)!.liquidity;
   // "Verdient" grows by exactly what is open in the position now
-  assert.ok(Math.abs(slot.stats!.earn!.fees - recordBefore.fees - ((await bot.positions.read(slot)).earnedUsd ?? 0)) < 0.05, JSON.stringify([recordBefore, slot.stats!.earn]));
+  // (less what was open at the look before: booked already)
+  const openNow = await bot.positions.read(slot);
+  const openBefore = recordBefore.open.fees0 * (openNow.tokenA.usdPrice ?? 0) + recordBefore.open.fees1 * (openNow.tokenB.usdPrice ?? 0);
+  const grown = slot.stats!.earn!.fees - recordBefore.fees;
+  assert.ok(Math.abs(grown - ((openNow.earnedUsd ?? 0) - openBefore)) < 0.05, `verdient ${grown}, offen ${openNow.earnedUsd}, vorher ${openBefore}`);
   advance(slot.compoundHours * 3_600_000 + 1_000);
   await bot.positions.run();
   const look = bot.positions.compoundLook(slot.id)!;
@@ -291,7 +295,7 @@ async function orcaScenario(): Promise<void> {
   assertBotRest(slot, owner.address, user, 'Compound');
   await bot.positions.read(slot);
   const recordAfter = structuredClone(slot.stats!.earn!);
-  assert.ok(recordAfter.fees >= recordBefore.fees + 1.99 && recordAfter.fees < recordBefore.fees + 3, `nach dem Compound nicht doppelt gezählt: ${recordAfter.fees}`);
+  assert.ok(recordAfter.fees >= recordBefore.fees + grown - 0.01 && recordAfter.fees < recordBefore.fees + grown + 1, `nach dem Compound nicht doppelt gezählt: ${recordAfter.fees}`);
   ok('Orca GLDx/USDC: Compound (Gebühren abgeholt, getauscht, in dieselbe Position)');
 
   // the user puts 300 USDC more in; the bot's rest stays the bot's
