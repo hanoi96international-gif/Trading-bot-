@@ -120,6 +120,9 @@ interface Got {
   trending?: TrendingMark[];
 }
 
+/** Longest pause between two readings while nothing answers. */
+const RETRY_MAX_MS = 5 * 60_000;
+
 type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
 
 export class PoolFinder {
@@ -137,6 +140,9 @@ export class PoolFinder {
   private lastPrevious: readonly FinderPool[] = [];
   /** DexScreener's numbers of the farms at the last reading that answered (kept when it does not answer). */
   private lastScreener?: FinderPool[];
+  /** After a reading nothing answered (no network): when the next one starts by itself, and how long it waits. */
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private retryMs: number;
 
   constructor(
     private readonly platform: AppPlatform,
@@ -151,7 +157,9 @@ export class PoolFinder {
     private readonly pages?: DexPages,
     /** The fees of Fables' pools (DefiLlama names only their FABLES). */
     private readonly fables?: FablesPools,
+    private readonly firstRetryMs = 15_000,
   ) {
+    this.retryMs = firstRetryMs;
     for (const key of OLD_STORAGE_KEYS) {
       try {
         if (platform.storage.get(key) !== undefined) platform.storage.remove(key);
@@ -277,9 +285,21 @@ export class PoolFinder {
     void this.refresh();
   }
 
+  /** The app often starts before the phone has a network: read again soon, not only when the app comes back. */
+  private retryLater(): void {
+    this.retryTimer = setTimeout(() => {
+      // in the background the lists wait for the app to come back (refreshIfOlder)
+      if (this.platform.backgroundStatus?.()?.appVisible !== false) void this.refresh();
+    }, this.retryMs);
+    this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS);
+    // Node (unit tests) must not stay alive for it; browsers have no unref
+    (this.retryTimer as { unref?: () => void }).unref?.();
+  }
+
   /** Reads all sources now; a second call while it runs waits for the same reading. */
   refresh(): Promise<void> {
     if (this.running) return this.running;
+    clearTimeout(this.retryTimer);
     const load = this.platform.yieldPools;
     const request = this.platform.request ? (call: ApiRequest, timeoutMs: number) => this.platform.request!(call, timeoutMs) : undefined;
     if (!load && !request && !this.chain) {
@@ -385,9 +405,11 @@ export class PoolFinder {
         const answered = POOL_SOURCES.filter((source) => !statuses.get(source)?.error);
         if (!answered.length) {
           this.error = `Pool-Listen nicht geladen: ${POOL_SOURCES.map((source) => `${SOURCE_NAMES[source]} ${statuses.get(source)?.error}`).join(', ')}.`;
+          this.retryLater();
           return;
         }
         this.error = undefined;
+        this.retryMs = this.firstRetryMs;
         this.updatedAt = Date.now();
         // the stars keep the newest data of their pools
         let changed = false;

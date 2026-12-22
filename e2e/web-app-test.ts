@@ -249,7 +249,8 @@ ok('Optionen: Karte „Bot und Benachrichtigungen“ mit „Bildschirm anlassen�
   // iOS left the bar in the middle after the keyboard: played here by a visible area that iOS reports elsewhere
   // (visualViewport.offsetTop/height); no named functions in the page (tsx's __name is missing there)
   const bar = page.locator('nav.tabbar');
-  const bottom = async () => (await bar.boundingBox())!.y + (await bar.boundingBox())!.height;
+  // measured in one step: a redraw between two calls leaves the old bar without a box
+  const bottom = () => page.evaluate(() => document.querySelector('nav.tabbar')!.getBoundingClientRect().bottom);
   assert.ok(await page.evaluate(() => document.documentElement.classList.contains('web-app')), 'Klasse web-app');
   assert.ok(Math.abs((await bottom()) - 844) < 2, `Leiste unten (${await bottom()})`);
   await page.evaluate(() => {

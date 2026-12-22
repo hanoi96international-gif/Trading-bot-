@@ -410,6 +410,10 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
     yieldPools: (id: number) => {
       const calls = Number(localStorage.getItem('__yieldCalls') ?? '0') + 1;
       localStorage.setItem('__yieldCalls', String(calls));
+      if (localStorage.getItem('__offline')) {
+        setTimeout(() => w.__aeroHttp(id, 0, '', 'Netzwerkfehler'), 50);
+        return;
+      }
       const pool = (id: string, chain: string, project: string, symbol: string, apy: number, apy30: number, tvl: number) => ({
         pool: id,
         chain,
@@ -2469,6 +2473,7 @@ await page
     });
     fake.protokoll = JSON.stringify(entries);
     localStorage.setItem('__fake', JSON.stringify(fake));
+    localStorage.setItem('__offline', '1');
     location.reload();
   }, missedReceipt!.hash)
   .catch(() => undefined);
@@ -2497,6 +2502,7 @@ await page.waitForLoadState();
   assert.match(kept, /über \d+ Rebalances? hinweg/);
   await shot('5a-ergebnis-nach-neustart');
   rpcDown = false;
+  await page.evaluate(() => localStorage.removeItem('__offline'));
   await gotoTab('Übersicht');
   ok('Gewinn/Verlust: offen auf der Positionskarte, läuft über den Rebalance weiter und ist nach einem Neustart (Update) auch ohne Netz sofort da, in Karte, Kurzliste und Summe; ohne Netz zeichnet sich die Seite nicht ständig neu');
 }
@@ -2515,7 +2521,11 @@ ok('Nach dem Neustart: Schlüssel aus dem Tresor, Position und Einstellungen da,
 {
   const calls = Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0'));
   assert.ok(calls >= 3, `Pool-Liste beim Neustart wieder gelesen (${calls})`);
-  ok('Pool-Finder: nach dem Neustart der App wieder gelesen');
+  // the start had no network: the lists come by themselves once there is one, without a tap
+  await gotoTab('Pools');
+  await until('Pool-Listen nach dem Start ohne Netz', async () => !/nicht geladen/.test(await page.locator('section.pool-finder').innerText()), 90);
+  assert.ok(Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0')) > 3, 'noch einmal gelesen');
+  ok('Pool-Finder: nach dem Neustart der App wieder gelesen, nach einem Start ohne Netz von selbst noch einmal');
 }
 
 // ================================================================== positions closed, emptied or sent away on aero.xyz

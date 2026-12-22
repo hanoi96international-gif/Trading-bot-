@@ -83,3 +83,21 @@ test('pool finder: the DEX pages join the list page by page and are kept between
   await next.refresh();
   assert.equal(asked.length, before);
 });
+
+test('pool finder: started without a network it reads the lists again by itself', async () => {
+  const asked: string[] = [];
+  const online = platform(asked);
+  let down = true;
+  const offline = { ...online, request: async (request: ApiRequest, timeoutMs: number) => (down ? { status: 0, body: '' } : online.request!(request, timeoutMs)) } as AppPlatform;
+  const finder = new PoolFinder(offline, () => undefined, undefined, undefined, async () => '0x0000000000000000000000000000000000000000', undefined, undefined, 20);
+  await finder.refresh();
+  assert.match(finder.state().error ?? '', /Pool-Listen nicht geladen/);
+  down = false;
+  for (let i = 0; i < 100 && finder.state().error; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(finder.state().error, undefined);
+  assert.ok(finder.state().pools.length >= 3);
+  // it answered: no more readings by itself
+  const count = asked.length;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(asked.length, count);
+});
