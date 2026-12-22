@@ -29,33 +29,27 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (22.12.2026 nachts, released ist 1.63.0)
+## Stand und offene Punkte (22.12.2026 nachts, released ist 1.64.0)
 
-### Übergabe (22.12.2026 nachts, zwanzigster Stand): hier anfangen
+### Übergabe (22.12.2026 nachts, einundzwanzigster Stand): hier anfangen
 
-**Stand:** 1.63.0 (versionCode 91) ist auf `main`. Auf dem Branch liegt unveröffentlicht: Hyperliquid-Signaturen im Browser
-beim Namen nennen (`blockSwitchOf`), Zeilenumbruch im Hinweis „Besserer Pool“, `npm run fork:relay`. Geht mit dem nächsten Release raus.
+**Stand:** 1.64.0 (versionCode 92) ist auf `main`.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Aufträge dieser Session, der Reihe nach** (Branch `claude/funny-darwin-aopvyd`): „Weiter“ (1.58.0, 1.59.0), „Pushen und
-dann weiter mit den anderen offenen Punkten“ (1.60.0 bis 1.62.0), „Übergabe und die to do Liste aktualisieren“, „Weiter
-geht's“ (Antwort auf zwei Fragen: Kamino prüfen, CLAUDE.md kürzen; das zweite ist erledigt), zuletzt **„Nach dem Update
-wird der gewinn oder Verlust zurückgesetzt / Die einzelnen Positionen müssen das auch anzeigen auch wenn diese rebalanced
-wurden“** (1.63.0, Abschnitt unten), danach „Was sollte man noch unbedingt in die App einbauen? Vollständig analysieren,
-nebenbei bei den offenen Punkten weitermachen“ (Vorschläge in `notes/offene-punkte.md`, Teil 4).
+**Letzter Auftrag** (Branch `claude/funny-darwin-aopvyd`): „Alles umsetzen / Ebenso recherchieren welche Bots man noch
+einbauen kann und wie man die aktuellen bzw. die bereits vorhandenen optimiert“ (Antwort auf die acht Vorschläge vom 22.12.2026).
+Erledigt mit 1.64.0, Abschnitt unten; die Messungen stehen in `notes/bot-ideen/README.md`.
 
 **Als Nächstes:**
-1. **Antwort des Nutzers auf die Vorschläge** (Verdienst je Position, Sicherung, Freigaben zuerst): `notes/offene-punkte.md`.
-2. **Offene Frage an den Nutzer: Kamino auf Solana einbauen?** Geprüft, es ginge, lohnt aber wenig: Der Vault mit 8 % lässt
-   gerade nichts abheben, übrig bleibt Allez USDC mit 5,9 % gegen 4,3 % bei Jupiter Lend (16 $ im Jahr je 1.000 $), bei USDG
-   nichts. Braucht eine eigene Anbindung. Empfehlung: nicht bauen. Zahlen, Adressen und Kontoaufbau: `notes/kamino/README.md`.
-3. Sonst wartet das Wichtigste auf den Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos.
-   Meldet er einen Fehler, geht der vor allem anderen.
+1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos. Meldet er einen
+   Fehler, geht der vor allem anderen.
+2. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
+   es verlangt (`notes/kamino/README.md`).
 
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.63.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.64.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -69,6 +63,24 @@ mainnet.unichain.org ergänzt. Nicht frei: earn-service.kyberswap.com. **Ein Set
 gespeichert** (Werkzeuge nach `/opt/conan-tools`, `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); in einem
 leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session noch unbestätigt: zuerst `ls /opt/conan-tools`.
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.64.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 92): Verdienst, Sicherung, Werkzeuge
+
+Bedienung in der README („Was die Position verdient“, „Tabelle aller Transaktionen“, „Tagesbericht und Wächter“, „Alle
+Positionen auflösen“, „Sicherheit“, „HLP-Vault“, Schritt 4 des Rebalance), Aufbau dort unter „Für Entwickler“. Was nicht im
+Code steht:
+- **Verdienst beginnt mit dem Update:** Für die Zeit davor gibt es keine Daten. Es zählen nur Blicke auf offene Gebühren
+  und Rewards; was zwischen dem letzten Blick und dem Abholen dazukommt (höchstens ein Prüfintervall), fehlt.
+- **Tausch über Aggregatoren** auf einem Fork von Base ausgeführt (`npm run fork:rebalance`, braucht `mainnet.base.org`,
+  publicnode verlangt für ältere Blöcke einen Token): WETH/USDC 0,3 %, 1 WETH, KyberSwap und Velora je gut 0,5 % mehr.
+- **Freigaben:** Eine Liste aller früheren Freigaben geben öffentliche RPCs nicht her; geprüft werden bekannte Verträge und
+  die seit 1.64.0 im Browser freigegebenen.
+- **HLP:** Die Signatur von `vaultTransfer` nahm Hyperliquids Server an (Wegwerf-Schlüssel ohne Konto: „User … does not
+  exist“ mit genau dessen Adresse). Nicht mit echtem Geld geprüft.
+- **Nebenbei gefunden:** Die Prozentzahl der Summe war viel zu hoch, solange erst ein Teil des Zeitraums aufgezeichnet war
+  („+348 %“ im Tagesbericht des App-Tests).
+- @@PRIVAT@@
+- **Tests (alle grün):** @@TESTS@@
 
 ### 1.63.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 91): Gewinn und Verlust bleiben
 
@@ -95,34 +107,9 @@ Bedienung in der README („Gewinn und Verlust“), Aufbau dort unter „Für En
 **G. Am Gerät prüfen (nur der Nutzer), aus 1.63.0:** Steht der Gewinn/Verlust direkt nach dem Update da, auf der Übersicht
 und auf jeder Karte? Bleibt er beim nächsten Rebalance stehen?
 
-### 1.62.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 90): Solana zieht um und verzinst
-
-Bedienung in der README („Pool-Wechsler → Auf Solana“, „Zins-Optimierer“ mit Chain „Solana“), Aufbau dort unter „Für
-Entwickler“. Was nicht im Code steht:
-- **Pool-Wechsler auf Solana, live geprüft (nur lesen, 22.12.2026):** für neun Paare aus DefiLlama den eigenen und den
-  besseren Pool an der Chain gefunden, Kosten je 0,001 SOL (die Arrays gab es schon), 3.000 $ brächten 47 bis 182 $ im
-  Monat mehr, z. B. SOL/USDC Raydium 0,04 % 49 % → Meteora Bin-Schritt 4 106 %. Dabei gefunden: Der beste Meteora-Pool
-  hat oft Bin-Schritt 4 und reicht nur ±1,4 %; solche Pools scheiden für breitere Positionen jetzt vorher aus
-  (`reachOfRange`, `SolanaPoolRef.rangePercent`), auch beim Hinweis an der Karte.
-- **Unichain:** Uniswap V3 und V4 behalten dort nichts von den Gebühren (`feeProtocol` 0 an 28 Pools gelesen); die App
-  rechnete mit einem Viertel bis Sechstel, die APR dort war also zu niedrig.
-- **KyberSwap und Velora auf Forks ausgeführt** (`npm run fork:aggregator`, neu): Base und Arbitrum, je drei Tausche
-  (ETH → USDC → cbBTC/WBTC → ETH), Ergebnis zwischen −0,24 % und 0 zum Angebot; KyberSwaps dritter Tausch auf Base kam
-  wegen des langsamen RPC nicht dran. Velora schickt gern über Marktmacher (`elfomo`, `metric-v1`), deren Preise auf einem
-  Fork nicht mehr gelten: dort Revert, mit `eth_call` an der echten Chain geht dieselbe Transaktion durch.
-- **Ernte-Bot auf Solana:** nicht nötig. Merkl hat kein Solana (72 Chains, 22.12.2026); Rewards von Orca, Raydium und
-  Meteora hängen an der Position und kommen mit „Abholen“ bzw. Compound.
-- **Tests (alle grün, Endstand `c6a49ce`):** `npm test` 621, `tsc`, `npm run test:app` ganz grün 202 ✔ („27003 in 2236
-  Multicall3-Anfragen, 438 einzeln“; Screenshots `44h`, `44i`), `npm run test:web` 15 ✔, `e2e:solana` 80 ✔ (neu: Umzug Raydium → Meteora → Raydium mit den echten Programmen, 593 → 593 → 587 $);
-  aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0
-  Warnungen, signiert, Zertifikat geprüft (APK 2.903.039 Bytes). Nicht am Gerät, nicht mit echtem Geld.
-
-**F. Am Gerät prüfen (nur der Nutzer), aus 1.62.0:** an einer Solana-Position mit Hinweis „Besserer Pool“ → „Von selbst
-umziehen“, erst Testmodus (nach 24 h „Test: … umziehen“), dann klein automatisch; Zins-Optimierer mit Chain „Solana“.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.61.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.62.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.

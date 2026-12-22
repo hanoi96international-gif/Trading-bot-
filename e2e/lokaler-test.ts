@@ -582,8 +582,10 @@ console.log('\n=== F: Compound einer ungestakten Position (Gebühren wieder einz
   await bot.tick();
   const stats = readState(stateB).stats!;
   assert.ok(stats.earn && earnedBefore, `Verdienst aufgezeichnet (${JSON.stringify(stats.earn)})`);
-  // (what was open at the last look before is booked already)
-  const booked = (await value(undefined, BigInt(Math.round(earnedBefore.open.fees0 * 10 ** (24 - dec1))), BigInt(Math.round(earnedBefore.open.fees1 * 10 ** dec1)))) / 10 ** dec1;
+  // what was open at the last look before is booked already; if that look was at the position before this one (the
+  // rebalance took its fees), nothing of this one is
+  const open = earnedBefore.open.id === stats.earn.open.id ? earnedBefore.open : { fees0: 0, fees1: 0 };
+  const booked = (await value(undefined, BigInt(Math.round(open.fees0 * 10 ** (24 - dec1))), BigInt(Math.round(open.fees1 * 10 ** dec1)))) / 10 ** dec1;
   const fees = stats.earn.fees - earnedBefore.fees + booked;
   console.log(`  verdient ${fees.toFixed(4)} ${stats.unit}, dem Pool nach ${owedValue.toFixed(4)}, Tauschkosten ${stats.earn.swaps.toFixed(4)}`);
   assert.ok(Math.abs(fees - owedValue) < owedValue * 0.02, `Verdienst ${fees} gegen ${owedValue}`);

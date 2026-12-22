@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 22.12.2026 nachts, zu 1.63.0 und Branch danach)
+# Offene Punkte (Stand 22.12.2026 nachts, zu 1.64.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -16,6 +16,10 @@ Erledigt (Nutzer, 22.12.2026): Arbitrum-Position, ETH aufgefüllt.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.64.0:** „Verdient“ und „Gegen nur halten“ auf jeder Karte (zählt ab dem Update); Sicherung speichern und die
+  Datei an einen anderen Ort legen; Freigaben ansehen; Tagesbericht um 20 Uhr; Wächter bei healthchecks.io einrichten;
+  Tabelle speichern; im Protokoll beim Rebalance „über KyberSwap/Velora … mehr als im eigenen Pool“; HLP klein (4 Tage
+  gesperrt!); „Alle Positionen auflösen“ nur, wenn du wirklich alles raus willst.
 - **Gewinn/Verlust (ab 1.63.0):** Steht er direkt nach dem Update auf der Übersicht und auf jeder Karte, und bleibt er beim
   nächsten Rebalance stehen?
 - **Rebalance:** Arbitrum-Position nach dem Auffüllen von ETH: Läuft er bis zum Ende durch (Foto vom Protokoll)? Enge
@@ -71,38 +75,29 @@ Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der
 3. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
 4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
 
-Erledigt auf dem Branch, noch nicht released: Zeilenumbruch im Hinweis „Besserer Pool“; Signatur von Hyperliquid-Aktionen im
-Browser (`evmUserModify` wird erkannt und benannt, andere Aktionen mit Warnung).
+Erledigt in 1.64.0: alle acht Vorschläge aus der Analyse vom 22.12.2026 („Alles umsetzen“): Verdienst je Position,
+Sicherung, Freigaben, Tagesbericht, „Alle Positionen auflösen“, Wächter, privat senden, Tabelle. Dazu Tausch beim
+Rebalance über KyberSwap/Velora, wenn er mehr bringt, und die Karte für den HLP-Vault. Zeilenumbruch im Hinweis „Besserer
+Pool“ und benannte Hyperliquid-Signaturen im Browser.
 
-### Vorschläge aus der Analyse vom 22.12.2026 (im Code nachgesehen: gibt es noch nicht), **Antwort steht aus**
-
-1. **Verdienst je Position:** Gebühren und Rewards seit Beginn, Kosten (Gas, Tausche) und Vergleich mit „nur halten“. Heute
-   zeichnet die App nur den Gesamtwert auf (`Stats.samples`), der Kurs steckt mit drin; keine Stelle zeigt, was eine
-   Position verdient hat. Geht nur ab dem Einbau (nicht nachträglich). Ohne das ist nicht zu sehen, ob eine Range sich lohnt.
-2. **Sicherung und Umzug:** Aufzeichnungen, Einstellungen, Bots, Verlauf als verschlüsselte Datei sichern und einlesen
-   (ohne Schlüssel). Heute liegt alles nur auf dem Gerät (`getNoBackupFilesDir`, `allowBackup=false`; Web-App: IndexedDB).
-3. **Freigaben ansehen und widerrufen:** Der Bot gibt nur den Betrag frei, Webseiten im Browser der App verlangen aber oft
-   unbegrenzte Freigaben (auch über Permit2); die App warnt beim Signieren, zeigt und widerruft sie danach nicht.
-4. **Zusammenfassung am Morgen:** eine Meldung mit Ergebnis, Verdienst, Rebalances, was hängt (braucht 1).
-5. **Alles auflösen:** ein Knopf für alle Positionen (heute je Position; der Not-Aus der Bots schließt keine).
-6. **Meldung, wenn die App steht:** Ist das Handy aus oder ohne Netz, merkt es niemand; geht nur über einen Dienst, der auf
-   ausbleibende Lebenszeichen achtet.
-7. **Privat senden auf Ethereum und BNB Chain:** Transaktionen gehen an alle öffentlichen RPCs, Tausche sind dort im Mempool
-   sichtbar (begrenzt durch die Slippage von 0,5 %). Mit eigener RPC-URL schon heute möglich, als Voreinstellung nicht.
-8. **Verlauf als Tabelle (CSV):** Export mit Kursen; `WalletHistory` behält nur 50 Einträge.
+Recherche zu Bots (22.12.2026, `notes/bot-ideen/README.md`, Abschnitte 3 bis 8): gemessen und **nicht** gebaut, weil kein
+verlässliches Plus: Neuaufstellen ohne Tausch, Donchian-, Momentum- und Schwankungs-Regeln für den Portfolio-Trader,
+Sparplan nach Kurs, eigener Bot für Stablecoin-Paare. Noch nicht untersucht: feste Zinsen über Pendle; die Annahme für
+Tauschkosten in `src/range-economics.ts` könnte sinken, seit der Tausch über Aggregatoren geht.
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
 - Perps und Funding-Carry nur gegen eine nachgespielte Börse.
 - Pool-Wechsler über Chains: Angebot und Einzahlung bei Relay sind mit echten Angeboten auf Forks geprüft (`npm run
   fork:relay`, 22.12.2026, Base ↔ Arbitrum, USDC und WETH, −0,01 bis −0,07 %); die Ankunft nur nachgespielt.
+- HLP: Der Server nahm die Signatur an (Wegwerf-Schlüssel ohne Konto), nie mit echtem Geld eingezahlt.
 - Thena-Bonus in der APR (Bonus gerade 0).
 - Setup-Skript der Umgebung (gespeichert am 22.12.2026) in einer frischen Session: `ls /opt/conan-tools`.
 
 ## 6. Entschieden, nicht bauen
 
 Wartezeit bleibt 30 s (Nutzer, 21.12.2026); delta-neutrale Position, asymmetrische Range, Volatilitäts-Pause
-(gemessen, kein Plus); Arbitrage/MEV, Sniping, Copy-Trading, Grid-Trading; Hydrex, Alien Base, Arrowfarm, Metric;
+(gemessen, kein Plus); Neuaufstellen ohne Tausch, andere Regeln für Portfolio-Trader und Sparplan (22.12.2026, kein Plus); Arbitrage/MEV, Sniping, Copy-Trading, Grid-Trading; Hydrex, Alien Base, Arrowfarm, Metric;
 Uniswap-V4-Pools mit Hook-Rechten an den Beträgen; ETH/WETH-Pools. Seit 1.60.0 auch: V4-Pools mit Hook im Pool-Finder (die
 erlaubten zahlen fast alle 1 bis 6 %), Trader Joe (27 Pools, 3,7 Mio. $ TVL, eigenes Modell), Logos aus `app.js`
 auslagern (nur 40 ms).

@@ -1,7 +1,32 @@
-# Verlauf: Versionen, Befunde und alte Übergaben bis 1.61.0
+# Verlauf: Versionen, Befunde und alte Übergaben bis 1.62.0
 
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
+
+### 1.62.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 90): Solana zieht um und verzinst
+
+Bedienung in der README („Pool-Wechsler → Auf Solana“, „Zins-Optimierer“ mit Chain „Solana“), Aufbau dort unter „Für
+Entwickler“. Was nicht im Code steht:
+- **Pool-Wechsler auf Solana, live geprüft (nur lesen, 22.12.2026):** für neun Paare aus DefiLlama den eigenen und den
+  besseren Pool an der Chain gefunden, Kosten je 0,001 SOL (die Arrays gab es schon), 3.000 $ brächten 47 bis 182 $ im
+  Monat mehr, z. B. SOL/USDC Raydium 0,04 % 49 % → Meteora Bin-Schritt 4 106 %. Dabei gefunden: Der beste Meteora-Pool
+  hat oft Bin-Schritt 4 und reicht nur ±1,4 %; solche Pools scheiden für breitere Positionen jetzt vorher aus
+  (`reachOfRange`, `SolanaPoolRef.rangePercent`), auch beim Hinweis an der Karte.
+- **Unichain:** Uniswap V3 und V4 behalten dort nichts von den Gebühren (`feeProtocol` 0 an 28 Pools gelesen); die App
+  rechnete mit einem Viertel bis Sechstel, die APR dort war also zu niedrig.
+- **KyberSwap und Velora auf Forks ausgeführt** (`npm run fork:aggregator`, neu): Base und Arbitrum, je drei Tausche
+  (ETH → USDC → cbBTC/WBTC → ETH), Ergebnis zwischen −0,24 % und 0 zum Angebot; KyberSwaps dritter Tausch auf Base kam
+  wegen des langsamen RPC nicht dran. Velora schickt gern über Marktmacher (`elfomo`, `metric-v1`), deren Preise auf einem
+  Fork nicht mehr gelten: dort Revert, mit `eth_call` an der echten Chain geht dieselbe Transaktion durch.
+- **Ernte-Bot auf Solana:** nicht nötig. Merkl hat kein Solana (72 Chains, 22.12.2026); Rewards von Orca, Raydium und
+  Meteora hängen an der Position und kommen mit „Abholen“ bzw. Compound.
+- **Tests (alle grün, Endstand `c6a49ce`):** `npm test` 621, `tsc`, `npm run test:app` ganz grün 202 ✔ („27003 in 2236
+  Multicall3-Anfragen, 438 einzeln“; Screenshots `44h`, `44i`), `npm run test:web` 15 ✔, `e2e:solana` 80 ✔ (neu: Umzug Raydium → Meteora → Raydium mit den echten Programmen, 593 → 593 → 587 $);
+  aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0
+  Warnungen, signiert, Zertifikat geprüft (APK 2.903.039 Bytes). Nicht am Gerät, nicht mit echtem Geld.
+
+**F. Am Gerät prüfen (nur der Nutzer), aus 1.62.0:** an einer Solana-Position mit Hinweis „Besserer Pool“ → „Von selbst
+umziehen“, erst Testmodus (nach 24 h „Test: … umziehen“), dann klein automatisch; Zins-Optimierer mit Chain „Solana“.
 
 ### 1.61.0 (released 22.12.2026 abends, Branch `claude/funny-darwin-aopvyd`, versionCode 89): Bots auf Solana
 

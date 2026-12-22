@@ -553,6 +553,9 @@ export class AppUi {
       },
       token: (chainId, token) => (chainId === SOLANA_CHAIN_ID ? this.solanaView.tokenMeta(token) : this.wallet.token(chainId, token)),
       usd: usdOf,
+      changed: () => {
+        if (this.tab === 'verlauf') this.update();
+      },
     });
     this.approvalNotes = new ApprovalNotes(platform.storage);
     this.heartbeat = new Heartbeat(platform.post);
@@ -1555,6 +1558,8 @@ export class AppUi {
       this.balancesSignature(),
       // the last swaps under the swap form
       this.tab === 'swap' ? this.history.list()[0]?.hash : null,
+      // the first transaction enables the table
+      this.tab === 'verlauf' ? this.ledger.months() : null,
       this.hooks.platform.lockStatus(),
       this.hooks.log.lastId(),
       Math.floor(Date.now() / 30_000), // relative times

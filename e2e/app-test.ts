@@ -5049,6 +5049,13 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
 {
   const plain = async (locator: import('playwright').Locator) => (await locator.innerText()).replace(/[\u00a0\u202f]/g, ' ');
   const dialog = page.locator('.dialog');
+  // the day's summary counts as sent until the test wants it: a pass while the hour is being changed sends none
+  const reportDay = (day?: string) =>
+    page.evaluate((text) => {
+      const now = new Date();
+      (window as any).AeroNative.storageSet('tagesbericht', text ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`);
+    }, day);
+  await reportDay();
   await gotoTab('Einstellungen');
   // the summary: from this hour on, none sent yet today
   await page.getByRole('button', { name: 'Tagesbericht und Wächter einstellen' }).click();
@@ -5064,14 +5071,15 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
   await until('Wächter angerufen', async () => pings.length > before, 20);
   assert.equal(pings.at(-1), 'https://hc-ping.com/test-1234|', 'nichts über die Wallet');
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
-  await page.evaluate(() => (window as any).AeroNative.storageSet('tagesbericht', '2020-01-01'));
   const reports = async () => ((await page.evaluate(() => (window as any).__notifications)) as string[]).filter((note) => note.startsWith('Tagesbericht'));
-  await until('Tagesbericht', async () => (await reports()).length === 1, 120);
-  const report = (await reports())[0]!;
+  const sent = (await reports()).length;
+  await reportDay('2020-01-01');
+  await until('Tagesbericht', async () => (await reports()).length > sent, 120);
+  const report = (await reports()).at(-1)!;
   assert.match(report, /24 h: [+−]?[\d.]+,\d\d \$/);
   assert.match(report, /\d+ Positionen?, [\d.]+,\d\d \$|Eine Position, /);
   await sleep(3000);
-  assert.equal((await reports()).length, 1, 'nur einmal am Tag');
+  assert.equal((await reports()).length, sent + 1, 'nur einmal am Tag');
   await until('Wächter aus dem Prüflauf', async () => pings.length > before + 1, 60);
   ok(`Tagesbericht um die eingestellte Stunde, einmal („${report.slice(0, 110)} …“); Wächter angerufen, ohne Daten der Wallet`);
 

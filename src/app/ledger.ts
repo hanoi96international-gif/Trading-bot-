@@ -61,6 +61,8 @@ export interface LedgerHooks {
   read(chainId: string, hash: string, tries: number): Promise<TransactionContent | undefined>;
   token(chainId: string, token: string): Promise<{ symbol: string; decimals: number } | null | undefined>;
   usd(chainId: string, token: string): Promise<number | undefined>;
+  /** A row was added or named. */
+  changed?(): void;
   now?(): number;
 }
 
@@ -247,6 +249,7 @@ export class Ledger {
     const months = this.months();
     if (!months.includes(month)) this.hooks.storage.set(LEDGER_KEY, JSON.stringify([...months, month].sort()));
     this.hooks.storage.set(`${LEDGER_KEY}/${month}`, JSON.stringify(list));
+    this.hooks.changed?.();
   }
 
   private saveQueue(): void {
