@@ -558,6 +558,10 @@ console.log('\n=== F: Compound einer ungestakten Position (Gebühren wieder einz
     await moveTo(mid - 400);
   }
   await moveTo(mid);
+  // what the pool owes the position now is what "Verdient" must grow by
+  const owed = await (d.npm.connect(botB) as Contract).collect!.staticCall({ tokenId: id, recipient: botB.address, amount0Max: 2n ** 128n - 1n, amount1Max: 2n ** 128n - 1n });
+  const owedValue = (await value(undefined, owed[0], owed[1])) / 10 ** dec1;
+  const earnedBefore = readState(stateB).stats?.earn;
   const lines: string[] = [];
   const bot = await inProcessBot('F', KEYS[4]!, { ZUSTAND_DATEI: stateB, RANGE_BREITE_PROZENT: '10' }, lines);
   bot.requestCompound();
@@ -573,6 +577,16 @@ console.log('\n=== F: Compound einer ungestakten Position (Gebühren wieder einz
   const wallet = await balances(botB.address);
   assert.equal(wallet[0] - foreignB[0], BigInt(state.leftover0), 'Reste stimmen (token0)');
   assert.equal(wallet[1] - foreignB[1], BigInt(state.leftover1), 'Reste stimmen (token1)');
+  // the record: the fees it earned, the compound's swap and gas as costs, nothing counted twice after the collect
+  await bot.tick();
+  const stats = readState(stateB).stats!;
+  assert.ok(stats.earn && earnedBefore, `Verdienst aufgezeichnet (${JSON.stringify(stats.earn)})`);
+  // (what was open at the last look before is booked already)
+  const booked = (await value(undefined, BigInt(Math.round(earnedBefore.open.fees0 * 10 ** dec0)), BigInt(Math.round(earnedBefore.open.fees1 * 10 ** dec1)))) / 10 ** dec1;
+  const fees = stats.earn.fees - earnedBefore.fees + booked;
+  console.log(`  verdient ${fees.toFixed(4)} ${stats.unit}, dem Pool nach ${owedValue.toFixed(4)}, Tauschkosten ${stats.earn.swaps.toFixed(4)}`);
+  assert.ok(Math.abs(fees - owedValue) < owedValue * 0.02, `Verdienst ${fees} gegen ${owedValue}`);
+  assert.ok(stats.earn.swaps >= 0 && stats.earn.swaps < owedValue, `Tauschkosten ${stats.earn.swaps}`);
   ok(`F: Gebühren eingesammelt, getauscht und in #${id} eingezahlt (Liquidität +${((Number(after.liquidity) / Number(before.liquidity) - 1) * 100).toFixed(3)} %)`);
   // out of range again for the next scenario
   await moveTo(after.tickLower - 200);

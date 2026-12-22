@@ -273,8 +273,11 @@ async function orcaScenario(): Promise<void> {
   ok(`Orca GLDx/USDC: Rebalance in die neue Range (gleiches NFT), Rest des Bots ${restUsd.toFixed(2)} $ und genau im Wallet`);
 
   // earnings: "automatisch" waits for the best point for the fees (some 11 $ here), then the compound by the hours
+  const recordBefore = structuredClone(slot.stats!.earn!);
   await earn(bot, slot, 2);
   const before = positionOf(slot)!.liquidity;
+  // "Verdient" grows by exactly what is open in the position now
+  assert.ok(Math.abs(slot.stats!.earn!.fees - recordBefore.fees - ((await bot.positions.read(slot)).earnedUsd ?? 0)) < 0.05, JSON.stringify([recordBefore, slot.stats!.earn]));
   advance(slot.compoundHours * 3_600_000 + 1_000);
   await bot.positions.run();
   const look = bot.positions.compoundLook(slot.id)!;
@@ -286,6 +289,9 @@ async function orcaScenario(): Promise<void> {
   assert.ok(positionOf(slot)!.liquidity > before, 'mehr Liquidität');
   assert.ok(slot.lastCompoundAt === clock.now, 'Compound vermerkt');
   assertBotRest(slot, owner.address, user, 'Compound');
+  await bot.positions.read(slot);
+  const recordAfter = structuredClone(slot.stats!.earn!);
+  assert.ok(recordAfter.fees >= recordBefore.fees + 1.99 && recordAfter.fees < recordBefore.fees + 3, `nach dem Compound nicht doppelt gezählt: ${recordAfter.fees}`);
   ok('Orca GLDx/USDC: Compound (Gebühren abgeholt, getauscht, in dieselbe Position)');
 
   // the user puts 300 USDC more in; the bot's rest stays the bot's
@@ -297,6 +303,10 @@ async function orcaScenario(): Promise<void> {
   assert.deepEqual({ a: slot.leftoverA, b: slot.leftoverB }, restBefore, 'Rest des Bots unverändert');
   const usedUsdc = usdcBefore - walletAmount(owner.address, USDC_MINT);
   assert.ok(usedUsdc <= 300_000_000n && usedUsdc > 290_000_000n, `USDC genommen: ${usedUsdc}`);
+  // money put in is no profit: holding would have it as well
+  await bot.positions.read(slot);
+  const putIn = slot.stats!.earn!.holding;
+  assert.ok(Math.abs(putIn.start - putIn.paid - (recordAfter.holding.start - recordAfter.holding.paid) - 300) < 8, `Halten samt Einzahlung: ${JSON.stringify([recordAfter.holding, putIn])}`);
   ok(`Orca GLDx/USDC: um 300 USDC erhöht (${(Number(usedUsdc) / 1e6).toFixed(2)} USDC genommen)`);
 
   // 50 % out, then the rest (closes the position)

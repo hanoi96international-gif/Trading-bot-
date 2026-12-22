@@ -546,6 +546,15 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
     copyText: (text: string) => {
       w.__copied = text;
     },
+    // Documents.java: the phone's file dialogs (saved files stay over a restart of the page)
+    saveFile: (id: number, name: string, mime: string, text: string) => {
+      localStorage.setItem('__saved', JSON.stringify({ name, mime, text }));
+      setTimeout(() => w.__aeroHttp(id, 200, '', null), 20);
+    },
+    openFile: (id: number) => {
+      const saved = localStorage.getItem('__saved');
+      setTimeout(() => w.__aeroHttp(id, saved ? 200 : 204, saved ? JSON.parse(saved).text : '', null), 20);
+    },
     appVersion: () => '1.0.0-test',
     // the browser (BrowserPane.java): the test drives a second page as aero.xyz
     openBrowser: (url: string) => {
@@ -803,6 +812,8 @@ async function hyperCoreExchange(body: string): Promise<{ status: number; body: 
  * a vault and out again would cost more than a month of interest, and the bot rightly leaves it.
  */
 let cheapTips = false;
+/** Calls of the watchdog service. */
+const pings: string[] = [];
 /** No answer of any RPC and API (the phone without a network). */
 let rpcDown = false;
 /** How often the page is drawn anew and how many RPC requests go out within `ms`. */
@@ -818,6 +829,10 @@ const drawsWithin = (ms: number): Promise<{ draws: number; posts: number }> =>
   }, ms);
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
   if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
+  if (url.startsWith('https://hc-ping.com/')) {
+    pings.push(`${url}|${body}`);
+    return { status: 200, body: 'OK' };
+  }
   if (SOLANA_RPCS.includes(url)) return { status: 200, body: solana.handle(body) };
   if (HYPEREVM_RPCS.includes(url)) return hyperEvmPost(body);
   try {
@@ -1407,6 +1422,17 @@ const resultText = async (of = card) => (await of.locator('.position-pnl').first
 await until('Gewinn/Verlust über den Rebalance hinweg', async () => /über 1 Rebalance hinweg/.test(await resultText()), 30);
 assert.match(await resultText(), /gewinn\/verlust gesamt/i);
 assert.match(await resultText(), /[+−]?\d+,\d+ \$/);
+// what it earned, apart from the price, and its parts folded away
+assert.match(await resultText(), /Verdient/);
+assert.match(await resultText(), /Gegen nur halten/);
+await card.locator('.earnings-details summary').click();
+{
+  const parts = (await card.locator('.earnings-parts').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  for (const part of ['Gebühren', 'Gas', 'Range', 'Kursänderung der Token', 'Gewinn/Verlust in dieser Zeit']) assert.ok(parts.includes(part), `${part}: ${parts}`);
+  const value = (label: string) => Number(new RegExp(`${label}\\s+([+−-]?)([\\d.]+,\\d+)`).exec(parts)!.slice(1).join('').replace(/\./g, '').replace(',', '.').replace('−', '-'));
+  // the lines add up to the result (each is rounded to a cent)
+  assert.ok(Math.abs(value('Gegen nur halten') + value('Kursänderung der Token') - value('Gewinn/Verlust in dieser Zeit')) < 0.03, parts);
+}
 await shot('4-nach-rebalance');
 const notes: string[] = await page.evaluate(() => (window as any).__notifications);
 const done = notes.find((note) => note.startsWith('✅ Rebalanced · '));
@@ -4959,6 +4985,127 @@ await gotoTab('Positionen');
 await until('Position nach Erholung', async () => /APR live/i.test(await page.locator('section.position').first().innerText()), 60);
 ok('Tresor beim Start nicht lesbar: Bot bleibt an, der nächste Weckruf lädt den Schlüssel und macht weiter');
 
+// ================================================================== daily summary, watchdog, approvals, table, backup
+console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
+{
+  const plain = async (locator: import('playwright').Locator) => (await locator.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  const dialog = page.locator('.dialog');
+  await gotoTab('Einstellungen');
+  // the summary: from this hour on, none sent yet today
+  await page.getByRole('button', { name: 'Tagesbericht und Wächter einstellen' }).click();
+  assert.equal(await dialog.getByLabel('Uhrzeit des Tagesberichts').inputValue(), '20', 'ohne Wahl um 20 Uhr');
+  await dialog.getByLabel('Adresse des Wächters').fill('http://hc-ping.com/abc');
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await until('nur https', async () => /https:\/\//.test(await dialog.locator('.error').innerText()), 10);
+  await dialog.getByLabel('Adresse des Wächters').fill('https://hc-ping.com/test-1234');
+  await dialog.getByLabel('Uhrzeit des Tagesberichts').selectOption('0');
+  await shot('50-tagesbericht');
+  const before = pings.length;
+  await dialog.getByRole('button', { name: 'Speichern und Wächter testen' }).click();
+  await until('Wächter angerufen', async () => pings.length > before, 20);
+  assert.equal(pings.at(-1), 'https://hc-ping.com/test-1234|', 'nichts über die Wallet');
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await page.evaluate(() => (window as any).AeroNative.storageSet('tagesbericht', '2020-01-01'));
+  const reports = async () => ((await page.evaluate(() => (window as any).__notifications)) as string[]).filter((note) => note.startsWith('Tagesbericht'));
+  await until('Tagesbericht', async () => (await reports()).length === 1, 120);
+  const report = (await reports())[0]!;
+  assert.match(report, /24 h: [+−]?[\d.]+,\d\d \$/);
+  assert.match(report, /\d+ Positionen?, [\d.]+,\d\d \$|Eine Position, /);
+  await sleep(3000);
+  assert.equal((await reports()).length, 1, 'nur einmal am Tag');
+  await until('Wächter aus dem Prüflauf', async () => pings.length > before + 1, 60);
+  ok(`Tagesbericht um die eingestellte Stunde, einmal („${report.slice(0, 110)} …“); Wächter angerufen, ohne Daten der Wallet`);
+
+  // approvals: what the "page" aero.xyz was allowed before, unlimited; taken back
+  await gotoTab('Einstellungen');
+  await page.getByRole('button', { name: 'Freigaben ansehen' }).click();
+  await until('Suche fertig', async () => !(await dialog.locator('.approvals-state').innerText()).startsWith('Sucht'), 120);
+  const rows = dialog.locator('.approval-chain li');
+  const unlimited = rows.filter({ hasText: 'Unbegrenzt USDC' }).filter({ hasText: 'Aero, Positionen' });
+  assert.equal(await unlimited.count(), 1, await dialog.innerText());
+  assert.match(await plain(unlimited), /könnte jetzt [\d.]+,\d\d \$ nehmen/);
+  assert.ok((await d.usdc.allowance(bot.address, npmAddress)) > 2n ** 127n);
+  await shot('51-freigaben');
+  await unlimited.getByRole('button', { name: /entziehen/ }).click();
+  await until('Freigabe entzogen', async () => (await d.usdc.allowance(bot.address, npmAddress)) === 0n && (await unlimited.count()) === 0, 90);
+  await dialog.getByRole('button', { name: 'Schließen' }).click();
+  ok('Freigaben: unbegrenzte Freigabe aus dem Browser gefunden (Vertrag, Betrag in Gefahr) und mit einer Transaktion entzogen');
+
+  // the history as a table
+  await until('Kassenbuch gelesen', async () => (JSON.parse((await storage())['kassenbuch-offen'] ?? '[]') as { at: number }[]).every((entry) => Date.now() - entry.at < 60_000), 90);
+  await gotoTab('Verlauf');
+  await page.locator('.ledger-card').getByRole('button', { name: 'Als Tabelle speichern' }).click();
+  const savedFile = async () => JSON.parse((await page.evaluate(() => localStorage.getItem('__saved'))) ?? '{}') as { name?: string; mime?: string; text?: string };
+  await until('Tabelle gespeichert', async () => (await savedFile()).mime === 'text/csv', 20);
+  const table = await savedFile();
+  assert.match(table.name!, /^Conan-Money-Verlauf-\d{4}\.csv$/);
+  const lines = table.text!.replace(/^\ufeff/, '').trimEnd().split('\r\n');
+  assert.ok(lines[0]!.startsWith('Datum;Uhrzeit;Chain;Art;Vorgang;Token;Menge;Kurs USD;Wert USD'), lines[0]);
+  assert.ok(lines.length > 60, `${lines.length} Zeilen`);
+  for (const part of [';Position angelegt;Rebalance ', ';Liquidität entnommen;', ';Rewards getauscht;', ';Netzwerkgebühr;', ';Im Browser;', ';Gestakt;', ';Freigabe entzogen;', ';Bridge;', ';Solana;']) {
+    assert.ok(lines.some((line) => line.includes(part)), `Zeile „${part}“ fehlt:\n${lines.slice(0, 40).join('\n')}`);
+  }
+  // the first rebalance: its deposit takes both tokens out of the wallet, with prices
+  const deposit = lines.filter((line) => line.includes(';Position angelegt;Rebalance ')).slice(0, 2).map((line) => line.split(';'));
+  assert.deepEqual(deposit.map((cells) => cells[5]).sort(), ['USDC', 'WETH'], JSON.stringify(deposit));
+  assert.ok(deposit.every((cells) => cells[6]!.startsWith('-') && cells[7] !== '' && cells[8]!.startsWith('-')), JSON.stringify(deposit));
+  await scrollTo(page.locator('.ledger-card'));
+  await shot('52-tabelle');
+  ok(`Verlauf als Tabelle: ${lines.length - 1} Zeilen mit Token, Menge, Kurs, Wert und Netzwerkgebühr, von EVM und Solana, benannt nach Vorgang`);
+
+  // the backup: encrypted, without the key; brought back after a change
+  await gotoTab('Einstellungen');
+  await page.getByRole('button', { name: 'Sicherung öffnen' }).click();
+  await dialog.getByLabel('Passwort der Sicherung').fill('kurz');
+  await dialog.getByRole('button', { name: 'Datei speichern' }).click();
+  await until('zu kurz', async () => /mindestens 8/.test(await dialog.locator('.error').innerText()), 10);
+  await dialog.getByLabel('Passwort der Sicherung').fill('ein gutes Passwort');
+  await dialog.getByLabel('Passwort wiederholen').fill('ein gutes Passwort');
+  await shot('53-sicherung');
+  await dialog.getByRole('button', { name: 'Datei speichern' }).click();
+  await until('Sicherung gespeichert', async () => /^Conan-Money-Sicherung-/.test((await savedFile()).name ?? ''), 60);
+  const file = (await savedFile()).text!;
+  const all = await storage();
+  assert.ok(!file.includes(bot.address) && !file.includes(all.__tresor!.slice(2, 40)) && !file.includes('einstellungen'), 'nur verschlüsselt');
+  const statsBefore = JSON.parse(all[stateKey]!).stats;
+  await until('Dialog zu', async () => (await dialog.count()) === 0, 10);
+  // the phone lost its record: the position's profit and loss is gone
+  await page.evaluate((key) => {
+    const native = (window as any).AeroNative;
+    const state = JSON.parse(native.storageGet(key));
+    delete state.stats;
+    native.storageSet(key, JSON.stringify(state));
+    native.storageRemove('kassenbuch');
+  }, stateKey);
+  await page.getByRole('button', { name: 'Sicherung öffnen' }).click();
+  await dialog.locator('.backup-load').click();
+  await until('Datei gewählt', async () => (await dialog.innerText()).includes('Sicherung öffnen'), 10);
+  await dialog.getByLabel('Passwort der Sicherung').fill('ein falsches Passwort');
+  await dialog.getByRole('button', { name: 'Öffnen', exact: true }).click();
+  await until('falsches Passwort', async () => /Passwort passt nicht/.test(await dialog.locator('.error').innerText()), 30);
+  await dialog.getByLabel('Passwort der Sicherung').fill('ein gutes Passwort');
+  await dialog.getByRole('button', { name: 'Öffnen', exact: true }).click();
+  await until('Nachfrage', async () => (await dialog.innerText()).includes('Sicherung zurückholen?'), 30);
+  assert.match(await plain(dialog), /\d+ Position(en)?, 15 Bots, [\d.]+ Transaktionen/);
+  await shot('54-sicherung-zurueck');
+  // it waits until nothing of the app is under way
+  for (let attempt = 0; attempt < 30 && (await dialog.count()); attempt++) {
+    await dialog.getByRole('button', { name: 'Zurückholen', exact: true }).click().catch(() => undefined);
+    await sleep(3000);
+  }
+  await page.waitForLoadState();
+  await until('App neu gestartet', async () => (await page.getByText('Bot im Hintergrund').count()) > 0, 60);
+  const back = await storage();
+  assert.deepEqual(JSON.parse(back[stateKey]!).stats.samples[0], statsBefore.samples[0], 'Gewinn/Verlust wieder da');
+  assert.ok(JSON.parse(back.kassenbuch!).length > 0, 'Kassenbuch wieder da');
+  const restored = JSON.parse(back.einstellungen!);
+  assert.equal(restored.running, false, 'Bot aus');
+  assert.equal(restored.botsHalted, true, 'Bots angehalten');
+  assert.ok(back.__tresor, 'der Schlüssel blieb');
+  assert.ok((JSON.parse(back.protokoll!) as { text?: string }[]).some((entry) => /^Sicherung vom .* zurückgeholt/.test(entry.text ?? '')), 'im Protokoll');
+  ok('Sicherung: verschlüsselte Datei ohne Schlüssel, falsches Passwort abgelehnt, zurückgeholt mit Gewinn/Verlust und Kassenbuch; Bot aus, Bots angehalten');
+}
+
 // ================================================================== remove the wallet
 console.log('\n=== Wallet entfernen ===');
 await gotoTab('Einstellungen');
@@ -4986,6 +5133,7 @@ assert.equal(saved.walletHistory, undefined, 'Verlauf der Wallet gelöscht');
 assert.equal(saved.myVaults, undefined, '„Meine Vaults“ gelöscht');
 assert.equal(saved.solanaPositions, undefined, 'Solana-Positionen gelöscht');
 assert.ok(!Object.keys(saved).some((key) => key.startsWith('bot/')), 'Zustände der Bots gelöscht');
+assert.ok(!Object.keys(saved).some((key) => key.startsWith('kassenbuch') || key === 'freigaben'), 'Kassenbuch und Freigaben gelöscht');
 assert.deepEqual(JSON.parse(saved.einstellungen ?? '{}').bots ?? [], [], 'Bots gelöscht');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), false, 'Hintergrunddienst aus');
 ok('Wallet entfernt: Schlüssel, Positionsdaten (auch die Solana-Positionen) und Bots gelöscht, Hintergrunddienst aus');
@@ -5033,6 +5181,32 @@ const foundCard = page.locator('section.position', { hasText: `#${stakedId}` });
 await until('gefundene Karte gestaked', async () => (await foundCard.count()) === 1 && (await foundCard.innerText()).includes('Gestaked · verdient AERO'), 90);
 await shot('41-positionen-gefunden');
 ok(`Neues Gerät (wie die Web-App auf dem iPhone): ${foundSlots.length} Position(en) der Wallet von selbst gefunden, auch die gestakte #${stakedId}, alle „Nur beobachten“`);
+
+// ================================================================== close all positions at once
+console.log('\n=== Alle Positionen auflösen ===');
+{
+  await gotoTab('Übersicht');
+  await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
+  await until('Bot an', async () => JSON.parse((await storage()).einstellungen!).running === true, 10);
+  await gotoTab('Positionen');
+  await until('alle gelesen', async () => (await page.locator('section.position').count()) === foundSlots.length, 90);
+  const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
+  const dialog = page.locator('.dialog');
+  await until('Dialog mit allen', async () => {
+    await page.getByRole('button', { name: 'Alle Positionen auflösen' }).click();
+    if ((await dialog.innerText()).includes(foundSlots.length === 1 ? 'Eine Position auflösen?' : `Alle ${foundSlots.length} Positionen auflösen?`)) return true;
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+    return false;
+  }, 90);
+  assert.equal(await dialog.locator('.close-all-list li').count(), foundSlots.length);
+  assert.equal(await dialog.getByLabel('Auszahlen als').inputValue(), 'dollar', 'in Dollar vorgewählt');
+  await shot('55-alle-aufloesen');
+  await dialog.getByRole('button', { name: 'Alle auflösen', exact: true }).click();
+  await until('alle Positionen aufgelöst', async () => (JSON.parse((await storage()).einstellungen!).slots as unknown[]).length === 0, 300);
+  assert.ok(((await d.usdc.balanceOf(bot.address)) as bigint) > usdcBefore, 'in Dollar ausgezahlt');
+  await until('keine Karte mehr', async () => (await page.locator('section.position').count()) === 0, 30);
+  ok(`Alle auflösen: ${foundSlots.length} Positionen mit einem Knopf (Liste, Fingerabdruck/PIN), in Dollar ausgezahlt`);
+}
 
 assert.ok(rpcCalls.batched > 0 && rpcCalls.inBatches > rpcCalls.batched * 2, `Multicall3 genutzt: ${JSON.stringify(rpcCalls)}`);
 ok(
