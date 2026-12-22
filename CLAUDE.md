@@ -29,19 +29,25 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (22.12.2026 nachts, released ist 1.65.0)
+## Stand und offene Punkte (22.12.2026 nachts, released ist 1.65.0, 1.66.0 in Arbeit)
 
-### Übergabe (22.12.2026 nachts, zweiundzwanzigster Stand): hier anfangen
+### Übergabe (22.12.2026 nachts, dreiundzwanzigster Stand): hier anfangen
 
-**Stand:** 1.65.0 (versionCode 93) ist auf `main`.
+**Stand:** 1.65.0 (versionCode 93) ist auf `main`. **1.66.0 ist halb fertig und nur auf dem Branch** (`tsc` sauber, 672 von
+674 Unit-Tests grün, App-Test noch nicht gelaufen): nicht nach `main` pushen, bevor Teil 0 der Liste erledigt ist.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/funny-darwin-aopvyd`): „Weiter mit den anderen offenen Punkten“. Erledigt mit 1.65.0,
-Abschnitt unten: Was ohne Handy und Geld des Nutzers zu prüfen oder zu bauen war, ist durch.
+**Letzte Aufträge** (Branch `claude/funny-darwin-aopvyd`):
+- „Weiter mit den anderen offenen Punkten“: erledigt mit 1.65.0, Abschnitt unten.
+- „Parallel analysieren ob wirklich ALLE ETF, Krypto Bastlers, Aktien, Wertpapiere, Edelmetalle etc. Erfasst sind“ („Bastlers“
+  = Körbe): Analyse fertig, **Antwort nein**; Befunde, Adressen und Namen in `notes/aktien-etf/README.md`. Die Lücken werden
+  mit 1.66.0 (versionCode 94) geschlossen.
+- „Alles sofort sichern und offene Punkte aktualisieren“: dieser Stand.
 
 **Als Nächstes:**
-1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos. Meldet er einen
+0. **1.66.0 fertig bauen und veröffentlichen:** Teil 0 in `notes/offene-punkte.md`, in dieser Reihenfolge.
+1. Das Wichtigste danach liegt beim Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos. Meldet er einen
    Fehler, geht der vor allem anderen.
 2. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
    es verlangt (`notes/kamino/README.md`).

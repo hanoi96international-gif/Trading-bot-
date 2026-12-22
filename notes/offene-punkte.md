@@ -1,7 +1,30 @@
-# Offene Punkte (Stand 22.12.2026 nachts, zu 1.65.0)
+# Offene Punkte (Stand 22.12.2026 nachts, zu 1.65.0; 1.66.0 in Arbeit)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
+
+## 0. In Arbeit: 1.66.0, Aktien und fehlende Fonds (nur auf dem Branch, nicht released)
+
+Auftrag vom 22.12.2026: prüfen, ob alle ETFs, Krypto-Körbe, Aktien, Wertpapiere und Edelmetalle erfasst sind. Sie waren es
+nicht; alle Befunde stehen in `notes/aktien-etf/README.md`.
+
+**Schon im Code** (`tsc` sauber, noch ohne eigene Tests, nie in der App angesehen):
+- Reiter „ETF & Aktien“ mit der Gruppe „Aktien“ (376 Einträge), Solana als vollwertige Chain, gehebelte ETFs mit Warnung.
+- Katalog mit 510 statt 483 Fonds, Metallen und Körben, Token-Liste neu, jetzt auch X Layer und Mantle.
+- Pool-Finder erkennt Aktien-Pools auf Solana und X Layer als „Aktien“ statt „Krypto“.
+- Live-Kurse der Aktien (`src/app/stock-market.ts`: Jupiter, DexScreener, für X Layer GeckoTerminal).
+
+**Noch zu tun, in dieser Reihenfolge:**
+1. **Hyperliquid-Karte:** Aktien, vorbörsliche Firmen und Währungen zeigen (158 von 201 Märkten sind verborgen). Plan, Namen
+   und Token-Ids in `notes/aktien-etf/README.md`; Dateien `src/hyperliquid-funds.ts`, `src/app/hl-funds.ts`.
+2. **Neun neue Coinbase-Token auf Base** (UBERc, SOXXc, IQQc …): erst beweisen, dass sie von Coinbase sind, dann aufnehmen.
+   Dazu MNST von Robinhood (aus dessen Fabrik) und MCDon von Ondo auf BNB.
+3. **Unit-Tests:** Zwei scheitern gerade, weil sich die Daten geändert haben: `hyperliquid-funds.test.ts` (Symbol jetzt
+   `thBILL` statt `THBILL`) und `rwa.test.ts` („valid addresses …“, Token ohne EVM-Chain). Neue Tests für `stock-tokens.ts`,
+   `stock-market.ts`, `rwaSolana`/`rankRwa` mit Solana, Aktien in `pools.ts`, neue Arten bei Hyperliquid.
+4. **App-Test** (`e2e/app-test.ts`): Zahlen und erste Einträge im ETF-Teil ändern sich, Antworten für Jupiter
+   (`tokens/v2/search`) und DexScreener (`tokens/v1`) nachspielen, höchstens 15 Aufrufe an GeckoTerminal. Bilder ansehen.
+5. **README** (Abschnitt ETF, Pool-Finder, „Für Entwickler“), Version 1.66.0 / versionCode 94, ganze Testrunde, Release.
 
 ## 1. Sofort, nur der Nutzer (Geld und Fristen)
 
