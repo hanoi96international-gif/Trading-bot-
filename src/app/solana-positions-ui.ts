@@ -3,7 +3,8 @@
 // Raydium (from the ETF tab: "Pools auf Solana").
 import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
-import { type Child, amount as amountText, h, money, shortAddress, time } from './dom.ts';
+import { type Child, amount as amountText, h, money, num, relative, shortAddress, time } from './dom.ts';
+import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos } from './logos.ts';
 import {
   DEFAULT_RANGE_PERCENT,
@@ -15,11 +16,14 @@ import {
   type SolanaPositions,
   type SolanaSlot,
 } from './solana-positions.ts';
+import type { SolanaRangeTable } from './solana-market.ts';
 import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
 
 const SOLSCAN = 'https://solscan.io';
 const RANGES = [1, 2, 5, 10, 20];
 const COMPOUND_HOURS = [0, 12, 24, 72];
+/** Seconds the price must stay outside the range (the default first, as on the EVM chains). */
+const WAITS = [30, 60, 300, 600, 1800, 3600];
 const STEP_TEXT: Record<string, string> = { withdraw: 'Abziehen', reward: 'Rewards tauschen', swap: 'Tauschen ins Verhältnis', deposit: 'Einzahlen' };
 
 export interface SolanaPositionsUiHooks {
@@ -36,6 +40,12 @@ export interface SolanaPositionsUiHooks {
   openPage(url: string): void;
   /** Balances changed: read them again. */
   reloadBalances(): void;
+  /** The bridge (SOL for the fees from another chain). */
+  openBridge(): void;
+  /** The protection of a position, as its card shows it (undefined: none). */
+  guard?(slotId: string): { text: string; watching: boolean } | undefined;
+  /** Opens the form of its protection. */
+  editGuard?(slotId: string): void;
   errorText(error: unknown): string;
 }
 
@@ -47,6 +57,20 @@ function units(value: bigint, decimals: number, multiplier = 1): string {
 function priceText(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) return '–';
   return value.toLocaleString('de-DE', { maximumSignificantDigits: value >= 1 ? 6 : 4 });
+}
+
+function percentLabel(value: number): string {
+  return `±${num(value)} %`;
+}
+
+function waitText(seconds: number): string {
+  if (seconds < 60) return `${seconds} Sekunden`;
+  const minutes = Math.round(seconds / 60);
+  return minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} ${minutes === 1 ? 'Minute' : 'Minuten'}`;
+}
+
+function netText(value: number): string {
+  return `${value >= 0 ? '+' : '−'}${num(Math.abs(value), 0)} %`;
 }
 
 /** The Solana DEXes of the app in the tab "DEXe": their site and what positions there do. */
@@ -132,26 +156,45 @@ export class SolanaPositionsView {
     }
     if (error) lines.push(h('p', { class: 'small warning' }, `Nicht lesbar: ${error}`));
     if (job) {
-      const kind = job.kind === 'create' ? 'Anlegen' : job.kind === 'increase' ? 'Erhöhen' : job.kind === 'compound' ? 'Compound' : 'Rebalance';
+      const kind = { create: 'Anlegen', increase: 'Erhöhen', compound: 'Compound', rebalance: 'Rebalance', exit: 'Auflösen' }[job.kind];
+      const step = job.kind === 'exit' && job.step === 'swap' ? 'Tauschen' : (STEP_TEXT[job.step] ?? job.step);
+      const short = slot.solShortSince !== undefined && slot.lastError;
       lines.push(
         h(
           'p',
-          { class: 'small solana-job' },
-          `${kind} läuft · Schritt: ${STEP_TEXT[job.step] ?? job.step}`,
-          slot.retryAt && slot.lastError ? ` · Fehler: ${slot.lastError} Neuer Versuch um ${time(slot.retryAt)}.` : '',
+          { class: `small solana-job${short ? ' warning' : ''}` },
+          short ? `${kind} wartet: ${slot.lastError} ` : `${kind} läuft · Schritt: ${step}`,
+          !short && slot.retryAt && slot.lastError ? ` · Fehler: ${slot.lastError} Neuer Versuch um ${time(slot.retryAt)}.` : '',
           ' ',
+          short ? h('button', { type: 'button', class: 'small-button', onclick: () => this.hooks.openBridge() }, 'Zur Bridge') : null,
+          short ? ' ' : null,
           h('button', { type: 'button', class: 'link small', onclick: () => void positions.cancelJob(slot.id) }, 'Abbrechen'),
         ),
       );
     } else if (slot.mode === 'automatisch' && slot.outSince !== undefined) {
-      lines.push(h('p', { class: 'small muted' }, `Außerhalb seit ${time(slot.outSince)}; nach 10 Minuten rebalanced der Bot.`));
+      const hold = positions.holdOf(slot.id);
+      lines.push(
+        h(
+          'p',
+          { class: `small ${hold ? 'warning' : 'muted'} solana-wait` },
+          hold === 'limit'
+            ? `Außerhalb seit ${time(slot.outSince)}. Tageslimit erreicht (${positions.rebalancesToday(slot)} Rebalances in 24 h): der Bot wartet. Höher stellen: Optionen → „Bot und Telegram“.`
+            : hold === 'guard'
+              ? `Außerhalb seit ${time(slot.outSince)}. Der Positions-Schutz prüft gerade, ob er die Position auflöst.`
+              : `Außerhalb seit ${time(slot.outSince)}; nach ${waitText(slot.waitSeconds)} rebalanced der Bot.`,
+        ),
+      );
     }
+    if (slot.mint && !job) lines.push(this.compoundLine(slot));
+    const guard = this.hooks.guard?.(slot.id);
+    if (guard) lines.push(h('p', { class: `small position-guard${guard.watching ? '' : ' off'}` }, icon('shield'), h('span', {}, guard.text)));
     return h(
       'section',
       { class: 'card position solana-position', 'data-key': slot.id },
       head,
       ...lines,
       slot.mint ? this.controls(slot, view) : null,
+      view?.position && !view.notOwned ? this.rangeDetails(slot) : null,
       slot.history.length ? this.history(slot) : null,
     );
   }
@@ -171,6 +214,85 @@ export class SolanaPositionsView {
     );
   }
 
+  /** When the earnings go back in: what "automatisch" waits for, or the hours. */
+  private compoundLine(slot: SolanaSlot): HTMLElement {
+    const look = this.hooks.positions.compoundLook(slot.id);
+    const last = slot.lastCompoundAt ? ` · letzter ${relative(slot.lastCompoundAt)}` : '';
+    const text =
+      slot.mode !== 'automatisch'
+        ? 'aus (nur im Modus „Automatisch“)'
+        : slot.compoundAuto
+          ? `automatisch ${look ? `bei etwa ${money(look.targetUsd)} Erträgen (gerade ${money(look.earnedUsd)})` : 'sobald es sich lohnt'}${last}`
+          : slot.compoundHours > 0
+            ? `alle ${slot.compoundHours} h (ab 1 $)${last}`
+            : 'aus';
+    return h('p', { class: 'small solana-compound' }, h('span', { class: 'muted' }, 'Auto-Compound: '), text);
+  }
+
+  /** "Range & APR": what each width earns while in range and after its rebalances (read when it is opened). */
+  private rangeDetails(slot: SolanaSlot): HTMLElement {
+    const { positions } = this.hooks;
+    const table = positions.rangeTable(slot.id);
+    const body = h('div', { class: 'solana-range-table' }, table ? this.rangeRows(slot, table) : h('p', { class: 'small muted' }, 'Liest Gebühren, Liquidität und Schwankung des Pools …'));
+    const load = () => {
+      positions
+        .ranges(slot.id)
+        .then((read) => {
+          if (!read) body.replaceChildren(h('p', { class: 'small muted' }, 'Die Gebühren dieses Pools sind gerade nicht bekannt.'));
+          else if (!table) body.replaceChildren(this.rangeRows(slot, read));
+        })
+        .catch((error: unknown) => body.replaceChildren(h('p', { class: 'small warning' }, this.hooks.errorText(error))));
+    };
+    const details = h('details', { class: 'solana-ranges' }, h('summary', {}, 'Range & APR'), body);
+    // also when the page is drawn again with it open
+    details.addEventListener('toggle', () => {
+      if (details.open) load();
+    });
+    return details;
+  }
+
+  private rangeRows(slot: SolanaSlot, table: SolanaRangeTable): HTMLElement {
+    const near = (a: number, b: number) => Math.abs(a / b - 1) < 0.02;
+    const best = table.best;
+    return h(
+      'div',
+      {},
+      h(
+        'table',
+        { class: 'range-apr-table solana-apr-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Range'), h('th', {}, 'APR'), h('th', {}, 'Netto'), h('th', {}, 'Rebalances'))),
+        h(
+          'tbody',
+          {},
+          ...table.rows.map((row) =>
+            h(
+              'tr',
+              { class: best && near(row.percent, best.percent) ? 'best' : '' },
+              h('th', {}, percentLabel(row.percent), !slot.autoRange && near(row.percent, slot.rangePercent) ? ' ●' : ''),
+              h('td', {}, `${num(row.apr, 0)} %`),
+              h('td', {}, row.net ? netText(row.net.net) : '–'),
+              h('td', {}, row.net ? `${num(row.net.rebalances, 0)}/Jahr` : '–'),
+            ),
+          ),
+        ),
+      ),
+      h(
+        'p',
+        { class: 'small muted' },
+        `APR, solange der Preis in der Range bleibt (Gebühren${table.rewardsUsdYear ? ' und Rewards' : ''} des letzten Tages, Liquidität am Preis von jetzt). `,
+        table.sigma !== undefined
+          ? `Netto nach den Verlusten durch Rebalances (Schwankung des Paars ${num(table.sigma * 100, 0)} % im Jahr, Kurse der letzten 7 Tage). ` +
+              (best
+                ? best.net > 0
+                  ? `Am meisten bringt ${percentLabel(best.percent)}.`
+                  : `Keine dieser Breiten verdient nach den Rebalances mehr als Halten; am wenigsten verliert ${percentLabel(best.percent)}.`
+                : '')
+          : 'Die Schwankung des Paars ist gerade nicht bekannt, deshalb ohne Netto-Werte.',
+        slot.autoRange ? ' „Automatisch“ nimmt beim nächsten Rebalance die beste Breite mit den Zahlen von dann.' : '',
+      ),
+    );
+  }
+
   private controls(slot: SolanaSlot, view: SolanaPositionView | undefined): HTMLElement {
     const { positions } = this.hooks;
     const busy = Boolean(slot.job);
@@ -186,7 +308,9 @@ export class SolanaPositionsView {
               this.hooks.openDialog(
                 'Automatisch rebalancen?',
                 [
-                  h('p', {}, `Liegt der Preis 10 Minuten außerhalb der Range, zieht der Bot alles ab, tauscht ins Verhältnis einer neuen Range (±${slot.rangePercent} % um den Preis) und zahlt wieder ein. Alle ${slot.compoundHours || 24} Stunden zahlt er die Erträge wieder ein (ab 1 $).`),
+                  h('p', {}, `Liegt der Preis ${waitText(slot.waitSeconds)} außerhalb der Range, zieht der Bot alles ab, tauscht ins Verhältnis einer neuen Range (${this.rangeText(slot)}) und zahlt wieder ein. ${
+                    slot.compoundAuto ? 'Die Erträge zahlt er wieder ein, sobald es sich lohnt.' : slot.compoundHours > 0 ? `Alle ${slot.compoundHours} Stunden zahlt er die Erträge wieder ein (ab 1 $).` : 'Die Erträge zahlt er erst beim nächsten Rebalance wieder ein.'
+                  }`),
                   h('p', { class: 'small muted' }, 'Nur auf einem Gerät einschalten. Jede Transaktion kostet ein wenig SOL; braucht eine neue Range ein Tick-Array, das es im Pool noch nicht gibt, kostet es einmalig Miete (Raydium etwa 0,027 SOL, Orca weniger; bleibt im Pool, kommt nicht zurück).'),
                 ],
                 'Einschalten',
@@ -204,13 +328,32 @@ export class SolanaPositionsView {
       );
     const range = h(
       'select',
-      { 'aria-label': 'Range beim Rebalance', onchange: (event: Event) => positions.update(slot.id, { rangePercent: Number((event.target as HTMLSelectElement).value) }) },
-      ...[...new Set([...RANGES, slot.rangePercent])].sort((a, b) => a - b).map((value) => h('option', { value: String(value), selected: value === slot.rangePercent }, `±${String(value).replace('.', ',')} %`)),
+      {
+        'aria-label': 'Range beim Rebalance',
+        onchange: (event: Event) => {
+          const value = (event.target as HTMLSelectElement).value;
+          positions.update(slot.id, value === 'auto' ? { autoRange: true } : { autoRange: false, rangePercent: Number(value) });
+        },
+      },
+      h('option', { value: 'auto', selected: slot.autoRange === true }, 'automatisch'),
+      ...[...new Set([...RANGES, slot.rangePercent])].sort((a, b) => a - b).map((value) => h('option', { value: String(value), selected: !slot.autoRange && value === slot.rangePercent }, percentLabel(value))),
     );
     const compound = h(
       'select',
-      { 'aria-label': 'Compound', onchange: (event: Event) => positions.update(slot.id, { compoundHours: Number((event.target as HTMLSelectElement).value) }) },
-      ...[...new Set([...COMPOUND_HOURS, slot.compoundHours])].sort((a, b) => a - b).map((value) => h('option', { value: String(value), selected: value === slot.compoundHours }, value ? `alle ${value} h` : 'aus')),
+      {
+        'aria-label': 'Compound',
+        onchange: (event: Event) => {
+          const value = (event.target as HTMLSelectElement).value;
+          positions.update(slot.id, value === 'auto' ? { compoundAuto: true } : { compoundAuto: false, compoundHours: Number(value) });
+        },
+      },
+      h('option', { value: 'auto', selected: slot.compoundAuto === true }, 'automatisch'),
+      ...[...new Set([...COMPOUND_HOURS, slot.compoundHours])].sort((a, b) => a - b).map((value) => h('option', { value: String(value), selected: !slot.compoundAuto && value === slot.compoundHours }, value ? `alle ${value} h` : 'aus')),
+    );
+    const wait = h(
+      'select',
+      { 'aria-label': 'Wartezeit vor dem Rebalance', onchange: (event: Event) => positions.update(slot.id, { waitSeconds: Number((event.target as HTMLSelectElement).value) }) },
+      ...[...new Set([...WAITS, slot.waitSeconds])].sort((a, b) => a - b).map((value) => h('option', { value: String(value), selected: value === slot.waitSeconds }, value < 60 ? `${value} s` : value % 3600 === 0 ? `${value / 3600} h` : `${num(value / 60, 0)} min`)),
     );
     const action = (label: string, title: string, run: (progress: (text: string) => void) => Promise<unknown>, confirm?: Child[]) =>
       h(
@@ -237,7 +380,7 @@ export class SolanaPositionsView {
       'div',
       { class: 'solana-controls' },
       h('div', { class: 'segmented solana-modes', role: 'group', 'aria-label': 'Modus' }, mode('beobachten', 'Nur beobachten'), mode('automatisch', 'Automatisch')),
-      h('div', { class: 'row small' }, h('label', { class: 'field inline' }, h('span', {}, 'Range'), range), h('label', { class: 'field inline' }, h('span', {}, 'Compound'), compound)),
+      h('div', { class: 'row small' }, h('label', { class: 'field inline' }, h('span', {}, 'Range'), range), h('label', { class: 'field inline' }, h('span', {}, 'Wartezeit'), wait), h('label', { class: 'field inline' }, h('span', {}, 'Compound'), compound)),
       h(
         'div',
         { class: 'position-ops' },
@@ -245,12 +388,22 @@ export class SolanaPositionsView {
         h('button', { type: 'button', class: 'secondary small-button', disabled: busy || !view?.position || view.notOwned, onclick: () => view && this.decreaseDialog(view) }, 'Verringern'),
         action('Abholen', 'Gebühren und Rewards abholen', (progress) => positions.collect(slot.id, progress)),
         action('Rebalance', 'Jetzt rebalancen', (progress) => positions.rebalanceNow(slot.id, progress), [
-          h('p', {}, `Der Bot zieht alles ab, tauscht ins Verhältnis einer neuen Range (±${slot.rangePercent} % um den Preis) und zahlt wieder ein.`),
-          h('p', { class: 'small muted' }, slot.dex === 'raydium' ? 'Bei Raydium entsteht dabei eine neue Position (neues NFT).' : 'Bei Orca bleibt die Position (dasselbe NFT), nur ihre Range ändert sich.'),
+          h('p', {}, `Der Bot zieht alles ab, tauscht ins Verhältnis einer neuen Range (${this.rangeText(slot)}) und zahlt wieder ein.`),
+          h('p', { class: 'small muted' }, slot.dex !== 'orca' ? `Bei ${DEX_NAMES[slot.dex]} entsteht dabei eine neue Position${slot.dex === 'raydium' ? ' (neues NFT)' : ''}.` : 'Bei Orca bleibt die Position (dasselbe NFT), nur ihre Range ändert sich.'),
         ]),
-        action('Auflösen', 'Position auflösen', (progress) => positions.exit(slot.id, progress), [
-          h('p', {}, 'Alles abziehen, Gebühren und Rewards abholen und die Position schließen. Die Token und die Miete der Position kommen ins Wallet.'),
-        ]),
+        h('button', { type: 'button', class: 'secondary small-button', disabled: busy || !view?.position || view.notOwned, onclick: () => view && this.exitDialog(view) }, 'Auflösen'),
+        this.hooks.editGuard && view?.position && !view.notOwned
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'secondary small-button guard-position',
+                'aria-label': this.hooks.guard?.(slot.id) ? 'Positions-Schutz bearbeiten' : 'Positions-Schutz anlegen',
+                onclick: () => this.hooks.editGuard!(slot.id),
+              },
+              'Schutz',
+            )
+          : null,
       ),
       h(
         'p',
@@ -273,6 +426,40 @@ export class SolanaPositionsView {
           'Entfernen',
         ),
       ),
+    );
+  }
+
+  private rangeText(slot: SolanaSlot): string {
+    return slot.autoRange ? 'automatisch die Breite mit der besten Netto-APR um den Preis' : `${percentLabel(slot.rangePercent)} um den Preis`;
+  }
+
+  /** Closes the position: both tokens stay, or one is swapped into the other. */
+  private exitDialog(view: SolanaPositionView): void {
+    const payout = h(
+      'select',
+      { 'aria-label': 'Auszahlen als' },
+      h('option', { value: '' }, `Beide Token (${view.tokenA.symbol} und ${view.tokenB.symbol})`),
+      h('option', { value: view.tokenA.mint }, `Alles in ${view.tokenA.symbol}`),
+      h('option', { value: view.tokenB.mint }, `Alles in ${view.tokenB.symbol}`),
+    );
+    this.hooks.openDialog(
+      'Position auflösen',
+      [
+        h('p', {}, 'Alles abziehen, Gebühren und Rewards abholen und die Position schließen. Die Token und die Miete der Position kommen ins Wallet.'),
+        h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), payout),
+        h('p', { class: 'small muted' }, 'Getauscht wird über das beste Angebot von Jupiter, Raydium und Relay; läge es mehr als 5 % unter dem Marktkurs, bleiben beide Token im Wallet.'),
+      ],
+      'Auflösen',
+      () => {
+        const to = payout.value || undefined;
+        void this.hooks.runTrade('Position auflösen', async (progress) => {
+          const label = this.hooks.positions.label(view.slot);
+          await this.hooks.positions.exit(view.slot.id, progress, to);
+          this.hooks.toast(`Position aufgelöst: ${label}.`);
+          this.hooks.reloadBalances();
+        });
+        return true;
+      },
     );
   }
 
@@ -556,9 +743,24 @@ export class SolanaPositionsView {
     const token = h('select', { 'aria-label': 'Einzahlen mit' }, ...sides.map((entry, i) => h('option', { value: String(i) }, `${entry.symbol} (${amountText(entry.holding!.uiAmount)})`)));
     const value = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off' });
     let rangePercent = DEFAULT_RANGE_PERCENT;
+    let autoRange = false;
     // from the pool finder: what the range would earn (its APR by range, src/app/range-reader.ts)
     const expected = h('p', { class: 'small create-apr' });
-    const showExpected = () => void (expected.textContent = expectedApr?.(rangePercent) ?? '');
+    const showExpected = () => {
+      if (!autoRange) {
+        expected.textContent = expectedApr?.(rangePercent) ?? '';
+        return;
+      }
+      expected.textContent = 'Rechnet die Netto-APR je Breite …';
+      const unknown = `Gebühren oder Schwankung des Pools sind gerade nicht bekannt; dann nimmt der Bot ${percentLabel(DEFAULT_RANGE_PERCENT)}.`;
+      this.hooks.positions
+        .rangesOf(pool.dex, pool.address)
+        .then((table) => table?.best)
+        .catch(() => undefined)
+        .then((best) => {
+          if (autoRange) expected.textContent = best ? `Jetzt wäre es ${percentLabel(best.percent)} (netto ${netText(best.net)} im Jahr nach den Kosten der Rebalances). Der Bot rechnet bei jedem Rebalance neu.` : unknown;
+        });
+    };
     showExpected();
     const chips = h(
       'div',
@@ -571,12 +773,26 @@ export class SolanaPositionsView {
             class: percent === rangePercent ? 'active' : '',
             onclick: (event: Event) => {
               rangePercent = percent;
+              autoRange = false;
               for (const button of chips.querySelectorAll('button')) button.classList.toggle('active', button === event.currentTarget);
               showExpected();
             },
           },
           `±${percent} %`,
         ),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          onclick: (event: Event) => {
+            rangePercent = DEFAULT_RANGE_PERCENT;
+            autoRange = true;
+            for (const button of chips.querySelectorAll('button')) button.classList.toggle('active', button === event.currentTarget);
+            showExpected();
+          },
+        },
+        'Auto',
       ),
     );
     const auto = h('input', { type: 'checkbox', 'aria-label': 'Automatisch rebalancen' });
@@ -612,6 +828,7 @@ export class SolanaPositionsView {
               amountA: entry.side === 'A' ? raw : 0n,
               amountB: entry.side === 'B' ? raw : 0n,
               rangePercent,
+              ...(autoRange ? { autoRange } : {}),
               mode: auto.checked ? 'automatisch' : 'beobachten',
             },
             progress,

@@ -16,7 +16,8 @@ import { MAX_TRANSACTION_BYTES, compileLegacyMessage, unsignedTransaction, type 
 import { WHIRLPOOL_PROGRAM, orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { RAYDIUM_CLMM_PROGRAM, parseRaydiumPool, parseRaydiumPosition } from '../src/solana/raydium-clmm.ts';
 import {
-  OUT_OF_RANGE_MS,
+  DEFAULT_WAIT_SECONDS,
+  OLD_WAIT_SECONDS,
   SOLANA_POSITIONS_KEY,
   SolanaPositionError,
   SolanaPositions,
@@ -28,6 +29,7 @@ import {
   parseRaydiumPools,
   withdrawMinimums,
 } from '../src/app/solana-positions.ts';
+import { assertSent, botOn, fakeOrca, memoryStorage } from './helpers/fake-orca.ts';
 
 interface Fixture {
   address: string;
@@ -51,12 +53,17 @@ test('Pool-Listen von Raydium und Orca (echte Antworten): Adresse, Paar, Gebühr
   assert.equal(`${qqq.symbolA}/${qqq.symbolB}`, 'QQQx/USDC');
   assert.equal(qqq.feeRate, 1000, '0,1 %');
   assert.ok(qqq.tvlUsd > 100_000 && qqq.apr !== undefined && qqq.apr >= 0);
+  // the protocol keeps 12 % and the fund 4 % of the fee: 84 % of 524.54 $ of the day (Raydium names an APR of 8.22 % on all of it)
+  assert.ok(Math.abs(qqq.apr - 8.22 * 0.84) < 1e-6, `${qqq.apr}`);
+  assert.ok(Math.abs(qqq.feesUsd1d! - 524.5399286292563 * 0.84) < 1e-6);
   const orca = parseOrcaPools(JSON.parse(readFileSync(new URL('./fixtures/orca-pools.json', import.meta.url), 'utf8')));
   assert.ok(orca.length >= 1);
   for (const pool of orca) {
     assert.equal(pool.dex, 'orca');
     assert.ok(pool.tvlUsd > 0 && pool.feeRate > 0 && pool.apr !== undefined);
     assert.ok([pool.mintA, pool.mintB].includes('Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ'));
+    // Orca keeps 13 % of the fee
+    assert.ok(Math.abs(pool.feesUsd1d! * 36_500 - pool.apr! * pool.tvlUsd) < 1e-3 * pool.tvlUsd);
   }
   assert.deepEqual(parseRaydiumPools({ data: { data: [{ programId: 'x', id: 'y' }] } }), [], 'fremde Programme fallen weg');
   assert.deepEqual(parseOrcaPools({}), []);
@@ -205,249 +212,7 @@ test('Gespeicherte Positionen: kaputte Einträge fallen weg', () => {
   );
 });
 
-// ---------------------------------------------------------------- the bot on a fake chain
-
-const DECREASE = anchorDiscriminator('global', 'decrease_liquidity_v2');
-const INCREASE = anchorDiscriminator('global', 'increase_liquidity_v2');
-const RESET = anchorDiscriminator('global', 'reset_position_range');
-const OPEN = anchorDiscriminator('global', 'open_position_with_token_extensions');
-
-function startsWith(data: Uint8Array, prefix: Uint8Array): boolean {
-  return prefix.every((byte, i) => data[i] === byte);
-}
-
-/** An Orca pool whose price fell below the fixture's position, a wallet holding its NFT, and the programs' effects. */
-function fakeOrca() {
-  const owner = newSolanaKeypair();
-  const poolData = new Uint8Array(raw(orcaPool).data);
-  const positionData = new Uint8Array(raw(orcaPosition).data);
-  const position = parseOrcaPosition(orcaPosition.address, positionData);
-  // the price falls 150 ticks below the position: all of it is token A now
-  const tick = position.tickLower - 150;
-  const sqrt = sqrtPriceAtTick(tick, 'orca');
-  const poolView = new DataView(poolData.buffer);
-  for (let i = 0; i < 16; i++) poolData[65 + i] = Number((sqrt >> BigInt(8 * i)) & 0xffn);
-  poolView.setInt32(81, tickAtSqrtPrice(sqrt, 'orca'), true);
-  const pool = parseOrcaPool(orcaPool.address, poolData);
-  /** Position accounts by address (the fixture's and the ones the bot opens) and the NFTs in the wallet. */
-  const positions = new Map<string, Uint8Array>([[orcaPosition.address, positionData]]);
-  const nfts = new Set([position.mint]);
-  const setLiquidity = (data: Uint8Array, value: bigint) => {
-    for (let i = 0; i < 16; i++) data[72 + i] = Number((value >> BigInt(8 * i)) & 0xffn);
-  };
-  const state = {
-    a: 0n,
-    b: 0n,
-    sol: 2_000_000_000n,
-    /** Other tokens in the wallet (rewards not in the pair). */
-    rewards: new Map<string, bigint>(),
-    sent: [] as string[],
-    crashAfter: '',
-    crashed: false,
-    signers: [] as (string | undefined)[],
-  };
-  const decimals = (mint: string) => (mint === USDC_MINT ? 6 : 8);
-  const mintAccount = (mint: string): RawAccount => {
-    const data = new Uint8Array(82);
-    data[44] = decimals(mint);
-    data[45] = 1;
-    return { lamports: 1_000_000n, owner: mint === USDC_MINT ? TOKEN_PROGRAM : TOKEN_2022_PROGRAM, data, executable: false };
-  };
-  const nftAccount = (mint: string): RawAccount => {
-    const data = new Uint8Array(165);
-    data.set(decodeBase58(mint), 0);
-    data.set(decodeBase58(owner.address), 32);
-    new DataView(data.buffer).setBigUint64(64, 1n, true);
-    data[108] = 1;
-    return { lamports: 2_074_080n, owner: TOKEN_2022_PROGRAM, data, executable: false };
-  };
-  const ticks = [fixture('solana-orca-tickarray-lower'), fixture('solana-orca-tickarray-upper')];
-  const accounts = async (addresses: string[]) =>
-    addresses.map((address): RawAccount | undefined => {
-      if (address === orcaPool.address) return { ...raw(orcaPool), data: new Uint8Array(poolData) };
-      const held = positions.get(address);
-      if (held) return { ...raw(orcaPosition), data: new Uint8Array(held) };
-      if (nfts.has(address)) return mintAccount('nft');
-      const nft = [...nfts].find((mint) => associatedTokenAddress(owner.address, mint, TOKEN_2022_PROGRAM) === address);
-      if (nft) return nftAccount(nft);
-      const array = ticks.find((entry) => entry.address === address);
-      if (array) return raw(array);
-      if ([pool.mintA, pool.mintB, ...pool.rewards.map((reward) => reward.mint)].includes(address)) return mintAccount(address);
-      return undefined;
-    });
-  const rpc = {
-    accounts,
-    status: async () => ({ confirmed: true, err: null }),
-    blockHeight: async () => 1,
-    rentExempt: async (bytes: number) => BigInt(bytes + 128) * 2575n,
-  };
-  const wallet = {
-    address: owner.address,
-    rpc,
-    tokens: { info: async () => new Map([[USDC_MINT, { mint: USDC_MINT, symbol: 'USDC', decimals: 6, program: TOKEN_PROGRAM, usdPrice: 1, verified: true }]]) },
-    balances: async () => ({
-      address: owner.address,
-      holdings: [
-        { mint: pool.mintA, symbol: 'A', decimals: 8, amount: state.a, uiAmount: Number(state.a) / 1e8, accounts: [], verified: true },
-        { mint: pool.mintB, symbol: 'B', decimals: 6, amount: state.b, uiAmount: Number(state.b) / 1e6, accounts: [], verified: true },
-      ],
-      totalUsd: 0,
-      updatedAt: Date.now(),
-    }),
-  };
-  const priceRaw = () => (Number(parseOrcaPool(orcaPool.address, poolData).sqrtPrice) / 2 ** 64) ** 2;
-  const trader = {
-    prepare: async (holding: { mint: string }, _out: string, amount: bigint) => ({ amount, sellA: holding.mint === pool.mintA }),
-    swap: async (
-      plan: { amount: bigint; sellA: boolean },
-      _status: unknown,
-      onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void,
-    ) => {
-      // at the pool's price less 0.3 %
-      const received = plan.sellA
-        ? BigInt(Math.floor(Number(plan.amount) * priceRaw() * 0.997))
-        : BigInt(Math.floor((Number(plan.amount) / priceRaw()) * 0.997));
-      onSigned?.({ signature: 'swap-sig', lastValidBlockHeight: 100, received });
-      if (plan.sellA) {
-        state.a -= plan.amount;
-        state.b += received;
-      } else {
-        state.b -= plan.amount;
-        state.a += received;
-      }
-      state.sent.push('swap');
-      return { signature: 'swap-sig', source: 'jupiter', received, costLamports: 0n };
-    },
-  };
-  /** Plays the Whirlpool program on the fake chain: what the bot's own transactions do. */
-  const effects = (instructions: Instruction[]) => {
-    const current = parseOrcaPool(orcaPool.address, poolData);
-    for (const instruction of instructions) {
-      if (instruction.programId !== WHIRLPOOL_PROGRAM) continue;
-      const data = instruction.data;
-      const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-      if (startsWith(data, OPEN)) {
-        // an empty position of a new NFT (the mint is a new keypair that signs)
-        const [address, mint] = [instruction.keys[2]!, instruction.keys[3]!];
-        assert.ok(mint.isSigner && !positions.has(address.pubkey) && !nfts.has(mint.pubkey), 'eine neue Position mit neuem NFT');
-        const opened = new Uint8Array(positionData.length);
-        opened.set(raw(orcaPosition).data.slice(0, 8), 0);
-        opened.set(decodeBase58(orcaPool.address), 8);
-        opened.set(decodeBase58(mint.pubkey), 40);
-        new DataView(opened.buffer).setInt32(88, view.getInt32(8, true), true);
-        new DataView(opened.buffer).setInt32(92, view.getInt32(12, true), true);
-        positions.set(address.pubkey, opened);
-        nfts.add(mint.pubkey);
-        state.sent.push('open');
-        continue;
-      }
-      const address = instruction.keys.map((key) => key.pubkey).find((key) => positions.has(key));
-      if (!address) continue;
-      const target = positions.get(address)!;
-      const now = parseOrcaPosition(address, target);
-      const u128 = (at: number) => view.getBigUint64(at, true) + (view.getBigUint64(at + 8, true) << 64n);
-      const sqrtLower = sqrtPriceAtTick(now.tickLower, 'orca');
-      const sqrtUpper = sqrtPriceAtTick(now.tickUpper, 'orca');
-      if (startsWith(data, DECREASE)) {
-        const liquidity = u128(8);
-        const out = amountsForLiquidity(current.sqrtPrice, sqrtLower, sqrtUpper, liquidity, false);
-        assert.ok(out.a >= view.getBigUint64(24, true) && out.b >= view.getBigUint64(32, true), 'Mindestbeträge erreicht');
-        state.a += out.a;
-        state.b += out.b;
-        setLiquidity(target, now.liquidity - liquidity);
-        state.sent.push('decrease');
-      } else if (startsWith(data, RESET)) {
-        assert.equal(now.liquidity, 0n, 'nur eine leere Position wird verschoben');
-        new DataView(target.buffer).setInt32(88, view.getInt32(8, true), true);
-        new DataView(target.buffer).setInt32(92, view.getInt32(12, true), true);
-        state.sent.push('reset');
-      } else if (startsWith(data, INCREASE)) {
-        const liquidity = u128(8);
-        const need = amountsForLiquidity(current.sqrtPrice, sqrtLower, sqrtUpper, liquidity, true);
-        assert.ok(need.a <= view.getBigUint64(24, true) && need.b <= view.getBigUint64(32, true), 'innerhalb der Höchstbeträge');
-        assert.ok(need.a <= state.a && need.b <= state.b, 'so viel hat die Wallet');
-        state.a -= need.a;
-        state.b -= need.b;
-        setLiquidity(target, now.liquidity + liquidity);
-        state.sent.push('increase');
-      }
-    }
-  };
-  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, priceRaw };
-}
-
-/** The transactions in order: `first`, then at most two top-ups (swap the rest into the ratio, put it in). */
-function assertSent(sent: string[], first: string[]): void {
-  assert.deepEqual(sent.slice(0, first.length), first);
-  const rest = sent.slice(first.length);
-  assert.ok(rest.length <= 4 && rest.every((entry, i) => entry === (i % 2 ? 'increase' : 'swap')), `danach nur Nachlegen: ${rest.join(', ')}`);
-}
-
-function memoryStorage() {
-  const map = new Map<string, string>();
-  return { map, get: (key: string) => map.get(key), set: (key: string, value: string) => void map.set(key, value), remove: (key: string) => void map.delete(key) };
-}
-
-function botOn(fake: ReturnType<typeof fakeOrca>, storage: ReturnType<typeof memoryStorage>, clock: { now: number }) {
-  const logs: string[] = [];
-  const positions = new SolanaPositions({
-    storage,
-    requester: undefined,
-    log: (_level, text) => logs.push(text),
-    changed: () => undefined,
-    now: () => clock.now,
-    quickRetryMs: [1, 1],
-  });
-  positions.attach(fake.wallet as never, fake.trader as never);
-  type Out = { signature: string; lastValid: number; changeA: string; changeB: string; mark?: string; gained?: Record<string, string>; at: number };
-  const internal = positions as unknown as {
-    send: (
-      instructions: Instruction[],
-      spend: Map<string, bigint>,
-      progress: unknown,
-      options: { job?: { out?: Out }; mark?: string; signer?: { address: string } },
-    ) => Promise<{ signature: string; changeA: bigint; changeB: bigint }>;
-    snapshot: () => Promise<{ a: bigint; b: bigint; sol: bigint }>;
-    save: () => void;
-  };
-  internal.snapshot = async () => ({ a: fake.state.a, b: fake.state.b, sol: fake.state.sol });
-  internal.send = async (instructions, _spend, _progress, options) => {
-    // the changes the simulation would show: the effects on a copy of the balances
-    const before = { a: fake.state.a, b: fake.state.b, rewards: new Map(fake.state.rewards) };
-    fake.state.signers.push(options.signer?.address);
-    fake.effects(instructions);
-    const signature = `sig-${fake.state.sent.length}`;
-    const changeA = fake.state.a - before.a;
-    const changeB = fake.state.b - before.b;
-    const gained = Object.fromEntries(
-      [...fake.state.rewards]
-        .filter(([mint, amount]) => amount > (before.rewards.get(mint) ?? 0n))
-        .map(([mint, amount]) => [mint, (amount - (before.rewards.get(mint) ?? 0n)).toString()]),
-    );
-    if (options.job) {
-      options.job.out = {
-        signature,
-        lastValid: 100,
-        changeA: changeA.toString(),
-        changeB: changeB.toString(),
-        mark: options.mark,
-        ...(Object.keys(gained).length ? { gained } : {}),
-        at: clock.now,
-      };
-      internal.save();
-    }
-    if (fake.state.crashAfter && fake.state.sent.includes(fake.state.crashAfter)) {
-      // the app dies here: this instance never goes on (a later one starts from the storage)
-      fake.state.crashAfter = '';
-      fake.state.crashed = true;
-      return new Promise<never>(() => undefined);
-    }
-    return { signature, changeA, changeB };
-  };
-  return { positions, logs };
-}
-
-test('Bot: Orca-Position außerhalb der Range wird nach 10 Minuten rebalanced (gleiches NFT, neue Range um den Preis)', async () => {
+test('Bot: Orca-Position außerhalb der Range wird nach der Wartezeit rebalanced (gleiches NFT, neue Range um den Preis)', async () => {
   const fake = fakeOrca();
   const storage = memoryStorage();
   const clock = { now: 1_800_000_000_000 };
@@ -459,9 +224,9 @@ test('Bot: Orca-Position außerhalb der Range wird nach 10 Minuten rebalanced (g
   assert.ok(view.amountA > 0n && view.amountB === 0n, 'unter der Range: alles Token A');
 
   await positions.run();
-  assert.equal(slot.job, undefined, 'noch nicht: erst 10 Minuten außerhalb');
+  assert.equal(slot.job, undefined, 'noch nicht: erst die Wartezeit außerhalb');
   assert.ok(slot.outSince);
-  clock.now += OUT_OF_RANGE_MS + 1_000;
+  clock.now += DEFAULT_WAIT_SECONDS * 1000 + 1_000;
   await positions.run();
   assert.equal(slot.job, undefined, `fertig (${slot.lastError ?? ''})`);
   assertSent(fake.state.sent, ['decrease', 'swap', 'reset', 'increase']);
@@ -543,7 +308,7 @@ test('Bot: Rewards in einem anderen Token tauscht der Rebalance in den Token des
   const slot = await positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
   positions.update(slot.id, { mode: 'automatisch', rangePercent: 5 });
   await positions.run();
-  clock.now += OUT_OF_RANGE_MS + 1_000;
+  clock.now += DEFAULT_WAIT_SECONDS * 1000 + 1_000;
   await positions.run();
   assert.equal(slot.job, undefined, `fertig (${slot.lastError ?? ''})`);
   assertSent(fake.state.sent, ['decrease', 'reward-swap', 'swap', 'reset', 'increase']);
@@ -567,7 +332,7 @@ test('Bot: nach einem Absturz mitten im Rebalance macht er beim nächsten Start 
   const slot = await first.positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
   first.positions.update(slot.id, { mode: 'automatisch' });
   await first.positions.run();
-  clock.now += OUT_OF_RANGE_MS + 1_000;
+  clock.now += DEFAULT_WAIT_SECONDS * 1000 + 1_000;
   // the app dies right after the deposit landed, before it noted the end of the job
   fake.state.crashAfter = 'increase';
   void first.positions.run();

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, Wallet, formatUnits, parseUnits, verifyTypedData } from 'ethers';
 import { AGENT_TYPES, L1_DOMAIN, actionHash } from '../src/hypercore.ts';
-import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type SwitchBot, type TraderBot, NATIVE, emptyState, traderCapital } from '../src/bots.ts';
+import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type SwitchBot, type TraderBot, NATIVE, checkBot, emptyState, traderCapital } from '../src/bots.ts';
 import { type YieldPool, finderPools } from '../src/pools.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey, candlesKey, learnerKey } from '../src/app/bot-runner.ts';
 import type { BridgeInput, BridgePlan } from '../src/app/bridge.ts';
@@ -1279,6 +1279,64 @@ test('bot runner: a proposal of the protection keeps the rebalance waiting; a dr
   assert.equal(world.holds.get('pos-8453-7'), undefined);
   assert.equal(world.runner.state('bot-guard-1').retryAt, now + 3_600_000);
   assert.equal(world.exits.length, 0);
+});
+
+test('bot runner: the protection of a Solana position closes it over the Solana bot; no answer of the node is no failure', async () => {
+  const MINT = 'So11111111111111111111111111111111111111112';
+  const SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const world = makeWorld([guardBot({ chainId: '792703809', slotId: 'sol-orca-1', pair: 'SOL/USDC', token: MINT, other: SOLANA_USDC, priceUsd: 150 })]);
+  const view = { position: {}, tokenA: { mint: MINT, symbol: 'SOL' }, tokenB: { mint: SOLANA_USDC, symbol: 'USDC' }, valueUsd: 990, earnedUsd: 10 };
+  const solana = {
+    list: [{ id: 'sol-orca-1' }] as { id: string }[],
+    price: 200 as number | undefined,
+    broken: '' as string,
+    exits: [] as unknown[],
+    holds: new Map<string, number | undefined>(),
+  };
+  (world.runner as unknown as { hooks: { solana: unknown } }).hooks.solana = {
+    get list() {
+      return solana.list;
+    },
+    guardLook: async (_id: string, mint: string) => {
+      assert.equal(mint, MINT);
+      if (solana.broken) throw new Error(solana.broken);
+      return { view, priceUsd: solana.price };
+    },
+    exitPending: () => false,
+    holdRebalance: (id: string, until: number | undefined) => void solana.holds.set(id, until),
+    requestExit: async (id: string, to: string | undefined, reason: string) => {
+      solana.exits.push({ id, to, reason });
+      solana.list = [];
+    },
+  };
+  await world.runner.run();
+  const state = world.runner.state('bot-guard-1');
+  assert.equal(state.note, 'SOL 200,00 $ · löst bei 150,00 $ oder darunter aus');
+  // the node does not answer: tried again soon, never counted as a failure (five would switch the protection off)
+  solana.broken = 'HTTP 429';
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(state.failures ?? 0, 0);
+  assert.match(state.note!, /^Keine Verbindung/);
+  solana.broken = '';
+  solana.price = 149;
+  now += 3 * 60_000;
+  await world.runner.run();
+  assert.equal(solana.exits.length, 0, 'erst beim zweiten Blick');
+  assert.equal(solana.holds.get('sol-orca-1'), now + 3 * 60_000);
+  now += 20_000;
+  await world.runner.run();
+  assert.deepEqual(solana.exits, [{ id: 'sol-orca-1', to: SOLANA_USDC, reason: 'Positions-Schutz: Kurs-Grenze, SOL 149,00 $' }]);
+  assert.equal(solana.holds.get('sol-orca-1'), undefined);
+  assert.equal(state.done, true);
+  assert.equal(state.history[0]!.usd, 1000);
+  assert.ok(world.messages.some((message) => message.startsWith('Positions-Schutz · Solana: SOL/USDC wird aufgelöst')), world.messages.join('\n'));
+  // started again without its position: done at once
+  world.runner.update(guardBot({ chainId: '792703809', slotId: 'sol-orca-1', pair: 'SOL/USDC', token: MINT, other: SOLANA_USDC, priceUsd: 140 }));
+  now += 60_000;
+  await world.runner.run();
+  assert.match(world.runner.state('bot-guard-1').note!, /nicht mehr in der App/);
+  assert.throws(() => checkBot(guardBot({ token: 'kein-mint' })), /Token wählen/);
 });
 
 // ---------------------------------------------------------------- the learning trader

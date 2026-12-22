@@ -11,6 +11,9 @@
 export const REBALANCE_OUT_SECONDS = 90;
 const YEAR_SECONDS = 365 * 86_400;
 
+/** Widths (±%) the range optimizer chooses from at a rebalance. */
+export const AUTO_RANGE_WIDTHS = [0.5, 1, 1.5, 2.5, 3.5, 5, 10, 20];
+
 /** LVR of a ±w range per unit of σ² (σ: annual volatility of the price of one token in the other), share of the value. */
 export function lvrPerVariance(w: number): number {
   return 1 / (4 * (2 - Math.sqrt(1 - w) - 1 / Math.sqrt(1 + w)));

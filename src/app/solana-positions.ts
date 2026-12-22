@@ -34,6 +34,7 @@ import {
   presetBaseFee,
   supportsLimitOrders,
 } from '../solana/meteora-dlmm.ts';
+import { COMPOUND_AUTO_MIN_HOURS, compoundTarget } from '../compound-timing.ts';
 import type { BinDepth, PoolDepth } from '../gauge-pools.ts';
 import {
   type MeteoraKeys,
@@ -111,6 +112,8 @@ import {
 } from '../solana/raydium-clmm.ts';
 import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
+import { AUTO_RANGE_WIDTHS } from '../range-economics.ts';
+import { SolanaCandles, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
 import type { SolanaTrader } from './solana-swap.ts';
 import { type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
 
@@ -184,9 +187,12 @@ export interface MeteoraPosition {
 
 export type SolanaPool = ClmmPool | MeteoraPool;
 export type SolanaPosition = ClmmPosition | MeteoraPosition;
-/** Rebalance only after the price stayed outside the range this long (no ping-pong at the edge). */
-export const OUT_OF_RANGE_MS = 10 * 60_000;
+/** Rebalance only after the price stayed outside the range this long (as on the EVM chains; each position's own setting). */
+export const DEFAULT_WAIT_SECONDS = 30;
+/** What automatic positions from before the setting (1.57.0) keep: the wait was fixed at ten minutes. */
+export const OLD_WAIT_SECONDS = 600;
 export const DEFAULT_RANGE_PERCENT = 5;
+/** Hours between compounds when "automatisch" has no prices to reckon with. */
 export const DEFAULT_COMPOUND_HOURS = 24;
 /** Earnings below this are not worth a compound (swap costs, rounding). */
 const MIN_COMPOUND_USD = 1;
@@ -196,6 +202,28 @@ export const REWARD_SWAP_MIN_USD = 1;
 const SOL_RESERVE = 30_000_000n;
 /** SOL the wallet needs for one of the bot's transactions (fee and a new position; missing tick arrays come on top). */
 const SOL_NEEDED = 15_000_000n;
+/** SOL it needs to put into a position that exists already (fees only; missing tick arrays come on top). */
+const SOL_FOR_INCREASE = 3_000_000n;
+/** SOL a swap into SOL needs itself (fee, the priority fee, an account for wrapped SOL that comes back). */
+const SOL_TO_SWAP = 3_500_000n;
+/** Short of SOL for the deposit, the bot buys this much beyond what it needs, from the job's budget … */
+const SOL_TOP_UP = 35_000_000n;
+/** … but never more than this share of the budget (in 1/10000): a small position waits for SOL of the user instead. */
+const SOL_TOP_UP_MAX_BPS = 1_000;
+/** A job that waits for SOL looks again after this. */
+const SOL_RETRY_MS = 5 * 60_000;
+/** What a compound costs in SOL (collect, swap, deposit with their priority fees), for its best moment. */
+const COMPOUND_LAMPORTS = 500_000;
+/** Part of the swap fee that goes to the liquidity when a pool's API does not say (Orca 87 %, Raydium 84 %). */
+const LP_FEE_SHARE: Record<ClmmDex, number> = { orca: 0.87, raydium: 0.84 };
+/** The tokens of an exit are only swapped if the offer is at most this far below the market price. */
+const EXIT_SWAP_MAX_LOSS = 0.05;
+/** A protection's price from Jupiter is at most this old. */
+const GUARD_PRICE_MAX_AGE_MS = 8_000;
+/** A range table (APR and net APR by width) counts this long. */
+const RANGE_TABLE_MS = 10 * 60_000;
+const DAY_MS = 86_400_000;
+const YEAR_SECONDS = 31_536_000;
 /** Most SOL a transaction of the bot may cost beyond SOL it puts into a position (fees and rents). */
 const MAX_SOL_COST = 100_000_000n;
 /**
@@ -266,13 +294,15 @@ export interface SolanaOutgoing {
   mark?: string;
   /** A swap: the side it sold (or the reward token, `mint`), how much, and the wallet's balance of it before. */
   sold?: { side: 'A' | 'B'; amount: string; balance: string; mint?: string };
+  /** The swap buys SOL for the job's fees and rents (what it brings does not go into the budget). */
+  forSol?: boolean;
   /** Other tokens the transaction brings into the wallet (rewards not in the pair; raw, as text). */
   gained?: Record<string, string>;
   at: number;
 }
 
 export interface SolanaJob {
-  kind: 'rebalance' | 'compound' | 'create' | 'increase';
+  kind: 'rebalance' | 'compound' | 'create' | 'increase' | 'exit';
   /**
    * withdraw: take out (rebalance) or collect (compound); reward: rewards in other tokens than the pair's into one of
    * them; swap: into the ratio of the range; deposit: put in.
@@ -304,6 +334,14 @@ export interface SolanaJob {
   lastSignature?: string;
   /** Rewards in other tokens than the pair's the withdraw brought, still to be swapped (raw, as text). */
   rewards?: Record<string, string>;
+  /** "Range automatisch": the width chosen for this job (0: none could be chosen, the slot's own counts). */
+  autoPercent?: number;
+  /** SOL for the fees was bought from the budget (at most once a job). */
+  solBought?: boolean;
+  /** Exit: the token of the pair (mint) everything is swapped into; undefined: both stay in the wallet. */
+  to?: string;
+  /** Exit: why (a protection fired), for the log. */
+  reason?: string;
 }
 
 export interface SolanaSlot {
@@ -317,8 +355,14 @@ export interface SolanaSlot {
   mode: SolanaPositionMode;
   /** ± percent around the price of a new range. */
   rangePercent: number;
+  /** The width with the best net APR at each rebalance (`rangePercent` when it cannot be reckoned). */
+  autoRange?: boolean;
+  /** Seconds the price must stay outside the range before a rebalance. */
+  waitSeconds: number;
   /** Hours between compounds (0: never). */
   compoundHours: number;
+  /** Compounds when the earnings reach the best point for the fees instead (`compoundHours` without prices). */
+  compoundAuto?: boolean;
   addedAt: number;
   lastCompoundAt?: number;
   /** Since when the price is outside the range. */
@@ -326,6 +370,14 @@ export interface SolanaSlot {
   /** Raw amounts the bot kept after its last deposit (they go into the next one). */
   leftoverA?: string;
   leftoverB?: string;
+  /** When rebalances of the last 24 hours were done (for the daily limit). */
+  rebalances?: number[];
+  /** When the user was told that the daily limit holds the bot back (once a day). */
+  limitToldAt?: number;
+  /** The job waits for SOL in the wallet since (told once). */
+  solShortSince?: number;
+  /** Closing the position was asked for while a job ran: it starts once that is done. */
+  exitAsked?: { to?: string; reason?: string };
   failures?: number;
   retryAt?: number;
   lastError?: string;
@@ -396,13 +448,27 @@ export interface SolanaPoolOffer {
   /** In millionths. */
   feeRate: number;
   tvlUsd: number;
-  /** Fees of the last day over the TVL, per year (%). */
+  /** What the last day's fees (the LPs' part) and Raydium's rewards bring over the TVL, per year (%). */
   apr?: number;
+  /** Fees of the last day for the LPs, in dollars (without what the protocol keeps). */
+  feesUsd1d?: number;
   logoA?: string;
   logoB?: string;
 }
 
+/** What the bot reckons for "Compound automatisch" at a position. */
+export interface SolanaCompoundLook {
+  targetUsd: number;
+  earnedUsd: number;
+}
+
+/** Why the bot does not rebalance a position that is out of range right now. */
+export type SolanaHold = 'limit' | 'guard';
+
 export class SolanaPositionError extends Error {}
+
+/** The wallet has too little SOL for the next transaction: no failure, the job waits until SOL is there. */
+export class SolanaShortOfSol extends SolanaPositionError {}
 
 interface MintInfo {
   program: string;
@@ -466,14 +532,25 @@ function loadMints(text: string | undefined): string[] {
   }
 }
 
-/** Parses the stored slots; broken entries are left out. */
+/**
+ * Parses the stored slots; broken entries are left out. Positions from before 1.58.0 have no waiting time: automatic
+ * ones keep the ten minutes the user switched them on with, the others get the default. Their compound of every 24
+ * hours (the default then) becomes "automatisch", as on the EVM chains; other hours and "aus" stay.
+ */
 export function loadSlots(text: string | undefined): SolanaSlot[] {
   if (!text) return [];
   try {
     const list = JSON.parse(text) as SolanaSlot[];
-    return Array.isArray(list)
-      ? list.filter((slot) => slot && typeof slot.id === 'string' && (slot.dex === 'orca' || slot.dex === 'raydium' || slot.dex === 'meteora') && isSolanaAddress(slot.pool))
-      : [];
+    if (!Array.isArray(list)) return [];
+    const slots = list.filter(
+      (slot) => slot && typeof slot.id === 'string' && (slot.dex === 'orca' || slot.dex === 'raydium' || slot.dex === 'meteora') && isSolanaAddress(slot.pool),
+    );
+    for (const slot of slots) {
+      if (Number.isFinite(slot.waitSeconds)) continue;
+      slot.waitSeconds = slot.mode === 'automatisch' ? OLD_WAIT_SECONDS : DEFAULT_WAIT_SECONDS;
+      if (slot.compoundAuto === undefined && slot.compoundHours === DEFAULT_COMPOUND_HOURS) slot.compoundAuto = true;
+    }
+    return slots;
   } catch {
     return [];
   }
@@ -501,6 +578,12 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
     const a = entry.mintA ?? {};
     const b = entry.mintB ?? {};
     if (!isSolanaAddress(a.address) || !isSolanaAddress(b.address)) continue;
+    // Raydium's numbers count the whole swap fee; the protocol and the fund keep a part of it (in millionths)
+    const kept = (Number(entry.config?.protocolFeeRate) + Number(entry.config?.fundFeeRate)) / 1_000_000;
+    const share = kept >= 0 && kept < 1 ? 1 - kept : LP_FEE_SHARE.raydium;
+    const feeApr = Number(entry.day?.feeApr ?? entry.day?.apr);
+    const rewardApr = Math.max(0, Number(entry.day?.apr) - feeApr) || 0;
+    const volumeFee = Number(entry.day?.volumeFee);
     out.push({
       dex: 'raydium',
       address: entry.id,
@@ -510,7 +593,8 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
       symbolB: String(b.symbol ?? b.address.slice(0, 4)),
       feeRate: Math.round(Number(entry.feeRate ?? 0) * 1_000_000),
       tvlUsd: Number(entry.tvl ?? 0),
-      apr: Number.isFinite(Number(entry.day?.apr)) ? Number(entry.day.apr) : undefined,
+      apr: Number.isFinite(feeApr) ? feeApr * share + rewardApr : undefined,
+      feesUsd1d: Number.isFinite(volumeFee) ? volumeFee * share : undefined,
       logoA: typeof a.logoURI === 'string' ? a.logoURI : undefined,
       logoB: typeof b.logoURI === 'string' ? b.logoURI : undefined,
     });
@@ -528,6 +612,9 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
     const a = entry.tokenA ?? {};
     const b = entry.tokenB ?? {};
     if (!isSolanaAddress(a.address) || !isSolanaAddress(b.address)) continue;
+    // Orca's numbers count the whole swap fee; the protocol keeps a part of it (in 1/10000)
+    const kept = Number(entry.protocolFeeRate) / 10_000;
+    const share = kept >= 0 && kept < 1 ? 1 - kept : LP_FEE_SHARE.orca;
     const yieldOverTvl = Number(entry.stats?.['24h']?.yieldOverTvl ?? entry.yieldOverTvl);
     out.push({
       dex: 'orca',
@@ -538,7 +625,8 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
       symbolB: String(b.symbol ?? b.address.slice(0, 4)),
       feeRate: Number(entry.feeRate ?? 0),
       tvlUsd: Number(entry.tvlUsdc ?? 0),
-      apr: Number.isFinite(yieldOverTvl) ? yieldOverTvl * 365 * 100 : undefined,
+      apr: Number.isFinite(yieldOverTvl) ? yieldOverTvl * 365 * 100 * share : undefined,
+      feesUsd1d: Number.isFinite(yieldOverTvl) ? yieldOverTvl * Number(entry.tvlUsdc ?? 0) * share : undefined,
       logoA: typeof a.imageUrl === 'string' ? a.imageUrl : undefined,
       logoB: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
     });
@@ -558,6 +646,12 @@ export interface SolanaPositionsHooks {
   /** Read the chain and Jupiter without a wallet (the finder's APR by range). */
   rpc?: SolanaRpc;
   tokens?: SolanaTokens;
+  /** Rebalances a position may have in 24 hours (the app's setting; 0: no limit). */
+  dailyLimit?(): number;
+  /** A message on the phone (a job waits for SOL, the daily limit is reached). */
+  notify?(text: string): void;
+  /** Annual volatility of a pair by its symbols (Hyperliquid), for pairs GeckoTerminal has no candles of. */
+  volatility?(symbolA: string, symbolB: string): Promise<number | undefined>;
 }
 
 /** What the finder knows of a Solana pool to find it again: Raydium's fee, Meteora's fee and bin step, the TVL. */
@@ -584,8 +678,15 @@ export class SolanaPositions {
   private presetsLoading?: Promise<DlmmPreset[]>;
   private warmedAt = 0;
   private warmed = new Set<string>();
+  private readonly candles: SolanaCandles;
+  private readonly tables = new Map<string, SolanaRangeTable>();
+  private readonly fees = new Map<string, { at: number; usd?: number }>();
+  private readonly looks = new Map<string, SolanaCompoundLook>();
+  private readonly guardHolds = new Map<string, number>();
+  private readonly holds = new Map<string, SolanaHold>();
 
   constructor(private readonly hooks: SolanaPositionsHooks) {
+    this.candles = new SolanaCandles(hooks.requester, () => this.now());
     this.slots = loadSlots(hooks.storage.get(SOLANA_POSITIONS_KEY));
     this.removedMints = loadMints(hooks.storage.get(SOLANA_REMOVED_KEY));
   }
@@ -616,6 +717,10 @@ export class SolanaPositions {
     this.removedMints = [];
     this.views.clear();
     this.errors.clear();
+    this.tables.clear();
+    this.looks.clear();
+    this.guardHolds.clear();
+    this.holds.clear();
     this.hooks.storage.remove(SOLANA_POSITIONS_KEY);
     this.hooks.storage.remove(SOLANA_REMOVED_KEY);
     this.hooks.storage.remove(METEORA_SEARCH_KEY);
@@ -1187,7 +1292,9 @@ export class SolanaPositions {
       nftAccount: found.nftAccount,
       mode: 'beobachten',
       rangePercent: DEFAULT_RANGE_PERCENT,
+      waitSeconds: DEFAULT_WAIT_SECONDS,
       compoundHours: DEFAULT_COMPOUND_HOURS,
+      compoundAuto: true,
       addedAt: this.now(),
       history: [],
     };
@@ -1224,12 +1331,22 @@ export class SolanaPositions {
       this.hooks.storage.set(SOLANA_REMOVED_KEY, JSON.stringify(this.removedMints));
     }
     this.slots = this.slots.filter((slot) => slot.id !== id);
-    this.views.delete(id);
+    this.forget(id);
     this.save();
     this.bump();
   }
 
-  update(id: string, change: Partial<Pick<SolanaSlot, 'mode' | 'rangePercent' | 'compoundHours'>>): void {
+  /** Everything kept in memory about a position that left the app. */
+  private forget(id: string): void {
+    this.views.delete(id);
+    this.errors.delete(id);
+    this.tables.delete(id);
+    this.looks.delete(id);
+    this.guardHolds.delete(id);
+    this.holds.delete(id);
+  }
+
+  update(id: string, change: Partial<Pick<SolanaSlot, 'mode' | 'rangePercent' | 'autoRange' | 'waitSeconds' | 'compoundHours' | 'compoundAuto'>>): void {
     const slot = this.slots.find((entry) => entry.id === id);
     if (!slot) return;
     Object.assign(slot, change);
@@ -1532,6 +1649,20 @@ export class SolanaPositions {
       const distance = (i: number) => Math.abs(Math.log((tvl[i]! + 1) / (hint.tvlUsd! + 1)));
       pair = pairs[pairs.map((_, i) => i).sort((a, b) => distance(a) - distance(b))[0]!]!;
     }
+    const decimalsX = mints.get(pair.mintX)!.decimals;
+    const decimalsY = mints.get(pair.mintY)!.decimals;
+    // whole Y per whole X at the active bin
+    const price = binPrice(pair.activeId, binStep) * 10 ** (decimalsX - decimalsY);
+    const usdX = usd.get(pair.mintX);
+    const usdY =
+      usd.get(pair.mintY) ??
+      (usdX !== undefined && price > 0 ? usdX / price : await this.usdFromTvl(rpc, hint.tvlUsd, [pair.reserveX, pair.reserveY], decimalsX, decimalsY, price));
+    if (usdY === undefined || !(usdY > 0)) throw new SolanaPositionError('Für die Token des Paars gibt es keinen Dollarkurs.');
+    return this.binDepth(rpc, pair, usdY, decimalsY);
+  }
+
+  /** The dollars of one bin's liquidity at a pair's price (median around the active bin), from the dollars of a whole Y. */
+  private async binDepth(rpc: SolanaRpc, pair: DlmmPair, usdY: number, decimalsY: number): Promise<BinDepth> {
     const ids = Array.from({ length: 2 * DEPTH_BINS_EACH_SIDE + 1 }, (_, i) => pair.activeId - DEPTH_BINS_EACH_SIDE + i);
     const arrayIndexes = [...new Set(ids.map(binArrayIndex))];
     const arrays = await rpc.accounts(arrayIndexes.map((index) => meteoraBinArrayAddress(pair.address, index)));
@@ -1543,16 +1674,7 @@ export class SolanaPositions {
     });
     const liquidity = ids.map((id) => (bins.has(id) ? binLiquidity(bins.get(id)!) : 0n)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     const median = liquidity[Math.floor(liquidity.length / 2)]!;
-    const decimalsX = mints.get(pair.mintX)!.decimals;
-    const decimalsY = mints.get(pair.mintY)!.decimals;
-    // whole Y per whole X at the active bin
-    const price = binPrice(pair.activeId, binStep) * 10 ** (decimalsX - decimalsY);
-    const usdX = usd.get(pair.mintX);
-    const usdY =
-      usd.get(pair.mintY) ??
-      (usdX !== undefined && price > 0 ? usdX / price : await this.usdFromTvl(rpc, hint.tvlUsd, [pair.reserveX, pair.reserveY], decimalsX, decimalsY, price));
-    if (usdY === undefined || !(usdY > 0)) throw new SolanaPositionError('Für die Token des Paars gibt es keinen Dollarkurs.');
-    return { binStep, binUsd: (Number(median) / 10 ** decimalsY) * usdY };
+    return { binStep: pair.binStep, binUsd: (Number(median) / 10 ** decimalsY) * usdY };
   }
 
   // ---------------------------------------------------------------- transactions
@@ -1621,7 +1743,10 @@ export class SolanaPositions {
     const before = await rpc.accounts(watched);
     progress('Simuliere die Transaktion …');
     const simulation = await rpc.simulate(unsigned, watched);
-    if (simulation.err) throw new SolanaPositionError(`Die Simulation scheitert: ${simulationText(simulation.err, simulation.logs)}`);
+    if (simulation.err) {
+      if (shortOfSol(simulation.err, simulation.logs)) throw new SolanaShortOfSol('Zu wenig SOL in der Wallet für die Gebühren der Transaktion.');
+      throw new SolanaPositionError(`Die Simulation scheitert: ${simulationText(simulation.err, simulation.logs)}`);
+    }
     const changes = checkOwnSimulation(owner, watched, before, simulation.accounts, spend, MAX_SOL_COST + (options.rent ?? 0n) + messageFee(message));
     const changeOf = (mint: string) => (mint === WSOL_MINT ? changes.sol : (changes.tokens.get(mint) ?? 0n));
     const changeA = changeOf(options.pool.mintA);
@@ -1748,14 +1873,115 @@ export class SolanaPositions {
     });
   }
 
-  /** Takes everything out, collects and closes the position (its rent comes back); the app forgets it. */
-  exit(id: string, progress: (text: string) => void): Promise<string> {
-    return this.decrease(id, 10_000, progress);
+  /**
+   * Takes everything out, collects and closes the position (its rent comes back); the app forgets it. With `to` (mint of
+   * one of its tokens) the other token is swapped into it afterwards; rewards in other tokens stay in the wallet.
+   */
+  exit(id: string, progress: (text: string) => void, to?: string): Promise<string | undefined> {
+    if (!to) return this.decrease(id, 10_000, progress);
+    return this.exclusive(async () => {
+      const slot = this.slotOf(id);
+      if (slot.job) throw new SolanaPositionError('Gerade läuft ein Vorgang dieser Position.');
+      const view = await this.read(slot);
+      if (slot.dex === 'meteora') this.meteoraKeysOf(view);
+      else this.keysOf(view);
+      if (to !== view.tokenA.mint && to !== view.tokenB.mint) throw new SolanaPositionError('Diesen Token hat die Position nicht.');
+      this.startExit(slot, { to });
+      try {
+        await this.runJob(slot, progress);
+      } catch (error) {
+        this.undoExit(slot);
+        throw error;
+      }
+      if (this.exitPending(id)) throw new SolanaPositionError(slot.lastError ?? 'Das Auflösen ist noch nicht fertig; der Bot macht weiter.');
+      return undefined;
+    });
+  }
+
+  /** An exit of the user that failed before anything went out: the position stays as it was. */
+  private undoExit(slot: SolanaSlot): void {
+    const job = slot.job;
+    if (!job || job.progressed || job.out) return;
+    slot.leftoverA = job.budgetA;
+    slot.leftoverB = job.budgetB;
+    slot.job = undefined;
+    slot.failures = 0;
+    slot.retryAt = undefined;
+    slot.lastError = undefined;
+    this.save();
+    this.bump();
+  }
+
+  /**
+   * Asks the bot to close the position (a protection fired): at once, or as soon as a transaction that is out has
+   * landed. A rebalance that has the tokens in the wallet already does not open a new position any more. Resolves after
+   * the bot's round (the exit may still go on later, see `exitPending`).
+   */
+  requestExit(id: string, to?: string, reason?: string): Promise<void> {
+    const slot = this.slotOf(id);
+    slot.exitAsked = { ...(to ? { to } : {}), ...(reason ? { reason } : {}) };
+    // a job that pauses after an error tries again now: the exit waits for it
+    slot.retryAt = undefined;
+    this.save();
+    this.bump();
+    return this.run();
+  }
+
+  /** Closing the position was asked for or runs. */
+  exitPending(id: string): boolean {
+    const slot = this.slots.find((entry) => entry.id === id);
+    return slot !== undefined && (slot.exitAsked !== undefined || slot.job?.kind === 'exit');
+  }
+
+  /** No automatic rebalance before `until` (a protection is about to close the position); undefined: go on. */
+  holdRebalance(id: string, until: number | undefined): void {
+    if (until === undefined) this.guardHolds.delete(id);
+    else this.guardHolds.set(id, until);
+  }
+
+  /** Why the bot leaves a position out of range alone right now (the daily limit, a protection). */
+  holdOf(id: string): SolanaHold | undefined {
+    return this.holds.get(id);
+  }
+
+  /** What "Compound automatisch" waits for at a position (as of the last look). */
+  compoundLook(id: string): SolanaCompoundLook | undefined {
+    return this.looks.get(id);
+  }
+
+  /** Rebalances of a position in the last 24 hours. */
+  rebalancesToday(slot: SolanaSlot): number {
+    return (slot.rebalances ?? []).filter((at) => this.now() - at < DAY_MS).length;
+  }
+
+  /** Seconds until the bot wants to look again (a wait at the edge of a range ends, a job goes on), if any. */
+  nextLook(): number | undefined {
+    const now = this.now();
+    let at = Infinity;
+    for (const slot of this.slots) {
+      if (slot.job || slot.exitAsked) at = Math.min(at, slot.retryAt ?? now + 15_000);
+      else if (slot.mode === 'automatisch' && slot.outSince !== undefined && !this.holds.has(slot.id)) at = Math.min(at, Math.max(slot.outSince + slot.waitSeconds * 1000, slot.retryAt ?? 0));
+    }
+    return at === Infinity ? undefined : Math.max(5, Math.ceil((at - now) / 1000));
+  }
+
+  /**
+   * The position as it is now and the dollar price of one of its tokens, for a protection: the pool's own price when the
+   * other token is a dollar stablecoin (it moves with every swap), else Jupiter's of the last seconds.
+   */
+  async guardLook(id: string, mint: string): Promise<{ view: SolanaPositionView; priceUsd?: number }> {
+    const slot = this.slotOf(id);
+    const view = await this.read(slot);
+    const { tokenA, tokenB, price } = view;
+    if (mint === tokenA.mint && SOLANA_DOLLARS.has(tokenB.mint) && price > 0) return { view, priceUsd: price };
+    if (mint === tokenB.mint && SOLANA_DOLLARS.has(tokenA.mint) && price > 0) return { view, priceUsd: 1 / price };
+    const info = await this.need().wallet.tokens.info([mint], GUARD_PRICE_MAX_AGE_MS);
+    return { view, priceUsd: info.get(mint)?.usdPrice };
   }
 
   /** Opens a new position with the amounts (the bot swaps into the ratio first); it starts in `mode`. */
   create(
-    input: { dex: SolanaDex; pool: string; amountA: bigint; amountB: bigint; rangePercent: number; mode: SolanaPositionMode },
+    input: { dex: SolanaDex; pool: string; amountA: bigint; amountB: bigint; rangePercent: number; autoRange?: boolean; mode: SolanaPositionMode },
     progress: (text: string) => void,
   ): Promise<SolanaSlot> {
     return this.exclusive(async () => {
@@ -1773,7 +1999,10 @@ export class SolanaPositions {
         mint: '',
         mode: input.mode,
         rangePercent: input.rangePercent,
+        ...(input.autoRange ? { autoRange: true } : {}),
+        waitSeconds: DEFAULT_WAIT_SECONDS,
         compoundHours: DEFAULT_COMPOUND_HOURS,
+        compoundAuto: true,
         addedAt: this.now(),
         history: [],
         job: { kind: 'create', step: 'swap', startedAt: this.now(), budgetA: input.amountA.toString(), budgetB: input.amountB.toString() },
@@ -1909,8 +2138,14 @@ export class SolanaPositions {
       for (const slot of [...this.slots]) {
         if (slot.retryAt && this.now() < slot.retryAt) continue;
         try {
-          if (!slot.job && slot.mode === 'automatisch') this.decide(slot, await this.read(slot));
+          if (slot.exitAsked) this.exitInstead(slot);
+          if (!slot.job && slot.mode === 'automatisch') await this.decide(slot, await this.read(slot));
           if (slot.job) await this.runJob(slot, () => undefined);
+          // asked for while the job had a transaction out
+          if (slot.exitAsked && !slot.job && this.slots.includes(slot)) {
+            this.exitInstead(slot);
+            if (slot.job) await this.runJob(slot, () => undefined);
+          }
         } catch (error) {
           this.errors.set(slot.id, error instanceof Error ? error.message : String(error));
         }
@@ -1919,8 +2154,50 @@ export class SolanaPositions {
     });
   }
 
+  /**
+   * Starts the exit that was asked for. A rebalance or compound that has nothing out turns into it: what it took out is
+   * in its budget, a position that still exists is closed.
+   */
+  private exitInstead(slot: SolanaSlot): void {
+    const asked = slot.exitAsked;
+    if (!asked || slot.job?.kind === 'exit') {
+      slot.exitAsked = undefined;
+      return;
+    }
+    const job = slot.job;
+    // a transaction that is out must be settled first; an opening or increase of the user ends first
+    if (job?.out || job?.kind === 'create' || job?.kind === 'increase') return;
+    if (job) {
+      slot.leftoverA = job.budgetA;
+      slot.leftoverB = job.budgetB;
+      slot.job = undefined;
+    }
+    this.startExit(slot, asked);
+    if (job?.closed && slot.job) Object.assign(slot.job, { closed: true, progressed: true, step: 'swap' });
+    this.save();
+  }
+
+  private startExit(slot: SolanaSlot, asked: { to?: string; reason?: string }): void {
+    slot.job = {
+      kind: 'exit',
+      step: 'withdraw',
+      startedAt: this.now(),
+      budgetA: slot.leftoverA ?? '0',
+      budgetB: slot.leftoverB ?? '0',
+      ...(asked.to ? { to: asked.to } : {}),
+      ...(asked.reason ? { reason: asked.reason } : {}),
+    };
+    slot.leftoverA = undefined;
+    slot.leftoverB = undefined;
+    slot.exitAsked = undefined;
+    slot.failures = 0;
+    this.note(slot, `Auflösen gestartet${asked.reason ? ` (${asked.reason})` : ''}.`);
+    this.save();
+    this.hooks.log('info', `Auflösen gestartet: ${this.label(slot)}${asked.reason ? ` (${asked.reason})` : ''}.`, this.label(slot));
+  }
+
   /** Starts a rebalance or compound if the position needs one (only in "Automatisch"). */
-  private decide(slot: SolanaSlot, view: SolanaPositionView): void {
+  private async decide(slot: SolanaSlot, view: SolanaPositionView): Promise<void> {
     if (slot.mode !== 'automatisch' || !view.position || view.notOwned) return;
     // an empty position (everything taken out by hand) has nothing to look after
     if (view.position.liquidity === 0n) return;
@@ -1928,23 +2205,70 @@ export class SolanaPositions {
       if (slot.outSince === undefined) {
         slot.outSince = this.now();
         this.save();
+        // the numbers of the pool are read while the bot waits: the money is out of the position for less time
+        if (slot.autoRange) void this.ranges(slot.id).catch(() => undefined);
       }
-      if (this.now() - slot.outSince < OUT_OF_RANGE_MS) return;
+      if (this.now() - slot.outSince < slot.waitSeconds * 1000) return;
       const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', 'open']);
       if (blocked) {
         // Raydium switched the pool off: the position stays as it is until it is on again
         this.errors.set(slot.id, `${blocked} Der Bot wartet.`);
         return;
       }
+      if ((this.guardHolds.get(slot.id) ?? 0) > this.now()) {
+        this.holds.set(slot.id, 'guard');
+        return;
+      }
+      if (this.limitReached(slot)) return;
+      this.holds.delete(slot.id);
       this.startJob(slot, 'rebalance');
       return;
     }
+    this.holds.delete(slot.id);
     if (slot.outSince !== undefined) {
       slot.outSince = undefined;
       this.save();
     }
-    const due = slot.compoundHours > 0 && this.now() - (slot.lastCompoundAt ?? slot.addedAt) >= slot.compoundHours * 3_600_000;
-    if (due && (view.compoundUsd ?? 0) >= MIN_COMPOUND_USD && !poolBlocked(view.pool, ['collectFee', 'collectReward', 'open'])) this.startJob(slot, 'compound');
+    if ((await this.compoundDue(slot, view)) && !poolBlocked(view.pool, ['collectFee', 'collectReward', 'open'])) this.startJob(slot, 'compound');
+  }
+
+  /** The position had as many rebalances in 24 hours as the app's setting allows (told once a day). */
+  private limitReached(slot: SolanaSlot): boolean {
+    const limit = this.hooks.dailyLimit?.() ?? 0;
+    if (limit <= 0 || this.rebalancesToday(slot) < limit) return false;
+    this.holds.set(slot.id, 'limit');
+    if (slot.limitToldAt === undefined || this.now() - slot.limitToldAt >= DAY_MS) {
+      slot.limitToldAt = this.now();
+      this.save();
+      const text = `${this.label(slot)}: Tageslimit erreicht (${limit} Rebalances in 24 h), der Bot wartet. Höher stellen lässt es sich unter Optionen → „Bot und Telegram“.`;
+      this.hooks.log('meldung', text, this.label(slot));
+      this.hooks.notify?.(text);
+    }
+    return true;
+  }
+
+  /** Whether the earnings should go back into the position now. */
+  private async compoundDue(slot: SolanaSlot, view: SolanaPositionView): Promise<boolean> {
+    const since = this.now() - (slot.lastCompoundAt ?? slot.addedAt);
+    const earned = view.compoundUsd ?? 0;
+    const planned = (hours: number) => hours > 0 && since >= hours * 3_600_000 && earned >= MIN_COMPOUND_USD;
+    if (!slot.compoundAuto) return planned(slot.compoundHours);
+    const cost = await this.compoundCostUsd(view);
+    if (cost === undefined || view.compoundUsd === undefined || !view.valueUsd) {
+      // without prices the schedule decides
+      this.looks.delete(slot.id);
+      return planned(slot.compoundHours > 0 ? slot.compoundHours : DEFAULT_COMPOUND_HOURS);
+    }
+    const targetUsd = Math.max(compoundTarget(view.valueUsd, cost), 2 * cost, MIN_COMPOUND_USD);
+    this.looks.set(slot.id, { targetUsd, earnedUsd: earned });
+    return earned >= targetUsd && since >= COMPOUND_AUTO_MIN_HOURS * 3_600_000;
+  }
+
+  /** What the transactions of a compound cost in dollars (undefined without a price of SOL). */
+  private async compoundCostUsd(view: SolanaPositionView): Promise<number | undefined> {
+    const own = view.tokenA.mint === WSOL_MINT ? view.tokenA.usdPrice : view.tokenB.mint === WSOL_MINT ? view.tokenB.usdPrice : undefined;
+    const usd = own ?? (await this.need().wallet.tokens.info([WSOL_MINT]).catch(() => new Map<string, SolanaTokenInfo>())).get(WSOL_MINT)?.usdPrice;
+    return usd === undefined ? undefined : (COMPOUND_LAMPORTS / 1e9) * usd;
   }
 
   private startJob(slot: SolanaSlot, kind: 'rebalance' | 'compound'): void {
@@ -1977,6 +2301,10 @@ export class SolanaPositions {
           retried++;
           continue;
         }
+        if (error instanceof SolanaShortOfSol) {
+          this.waitForSol(slot, text);
+          throw error;
+        }
         slot.failures = (slot.failures ?? 0) + 1;
         const minutes = RETRY_MINUTES[Math.min(slot.failures - 1, RETRY_MINUTES.length - 1)]!;
         slot.retryAt = this.now() + minutes * 60_000;
@@ -1992,8 +2320,26 @@ export class SolanaPositions {
       slot.failures = 0;
       slot.retryAt = undefined;
       slot.lastError = undefined;
+      slot.solShortSince = undefined;
       this.save();
     }
+  }
+
+  /** The wallet has too little SOL: the job waits (it looks every five minutes), the user is told once. */
+  private waitForSol(slot: SolanaSlot, text: string): void {
+    slot.retryAt = this.now() + SOL_RETRY_MS;
+    slot.lastError = text;
+    const kind = slot.job?.kind;
+    if (slot.solShortSince === undefined && kind !== 'create' && kind !== 'increase') {
+      slot.solShortSince = this.now();
+      const what = kind === 'exit' ? 'Auflösen' : kind === 'compound' ? 'Compound' : 'Rebalance';
+      const told = `${what} wartet: ${text}${slot.job?.progressed ? ' Die Tokens liegen bis dahin im Wallet.' : ''} Sobald SOL da ist, geht es weiter.`;
+      this.note(slot, told, undefined, true);
+      this.hooks.log('meldung', `${this.label(slot)}: ${told}`, this.label(slot));
+      this.hooks.notify?.(`${this.label(slot)}: ${told}`);
+    }
+    this.save();
+    this.bump();
   }
 
   /**
@@ -2074,7 +2420,14 @@ export class SolanaPositions {
       return;
     }
     if (job.step === 'withdraw') {
-      this.note(slot, job.kind === 'rebalance' ? 'Liquidität, Gebühren und Rewards abgezogen.' : 'Gebühren und Rewards abgeholt.', out.signature);
+      this.note(slot, job.kind === 'compound' ? 'Gebühren und Rewards abgeholt.' : 'Liquidität, Gebühren und Rewards abgezogen.', out.signature);
+      if (job.kind === 'exit') {
+        // the position is closed; rewards in other tokens stay in the wallet
+        job.closed = true;
+        job.lastSignature = out.signature;
+        job.step = 'swap';
+        return;
+      }
       // rewards in other tokens go into the pair before the swap into the ratio
       if (out.gained && (job.kind === 'rebalance' || job.kind === 'compound')) {
         const rewards = { ...(job.rewards ?? {}) };
@@ -2090,6 +2443,14 @@ export class SolanaPositions {
         job.rewards = undefined;
         job.step = 'swap';
       }
+    } else if (out.forSol) {
+      // the swap into the ratio of the range is still to come
+      job.solBought = true;
+      this.note(slot, 'Etwas SOL für die Gebühren gekauft.', out.signature);
+    } else if (job.kind === 'exit') {
+      this.note(slot, 'Getauscht.', out.signature);
+      job.lastSignature = out.signature;
+      job.step = 'deposit';
     } else {
       this.note(slot, 'Getauscht ins Verhältnis der Range.', out.signature);
       job.step = 'deposit';
@@ -2108,6 +2469,10 @@ export class SolanaPositions {
     }
     if (job.step === 'reward') {
       await this.rewardStep(slot, job, progress);
+      return false;
+    }
+    if (job.kind === 'exit' && job.step !== 'withdraw') {
+      await this.exitStep(slot, job, progress);
       return false;
     }
     if (slot.dex === 'meteora') return this.meteoraStep(slot, job, progress);
@@ -2129,12 +2494,16 @@ export class SolanaPositions {
       job.tickUpper = position.tickUpper;
     }
     if (job.tickLower === undefined || job.tickUpper === undefined) {
-      const range = rangeAround(pool, slot.rangePercent, slot.rangePercent);
+      const percent = await this.jobPercent(slot, job, pool);
+      const range = rangeAround(pool, percent, percent);
       job.tickLower = range.tickLower;
       job.tickUpper = range.tickUpper;
     }
     const sqrtLower = sqrtPriceAtTick(job.tickLower, pool.dex);
     const sqrtUpper = sqrtPriceAtTick(job.tickUpper, pool.dex);
+    // the position as it is: increase and moving the range keep the NFT (Orca), all else opens a new one
+    const keep = ownRange || (job.kind === 'rebalance' && slot.dex === 'orca' && !job.closed);
+    const feesNeeded = keep ? SOL_FOR_INCREASE : SOL_NEEDED;
 
     if (job.step === 'swap') {
       if (job.deposits && !this.worthTopUp(pool, job)) {
@@ -2143,6 +2512,7 @@ export class SolanaPositions {
       }
       const held = await this.held(pool, programA, programB, job);
       const rent = await this.tickArrayRent(pool, job.tickLower, job.tickUpper);
+      if (await this.buySol(slot, job, pool, held, feesNeeded + rent, progress)) return false;
       const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
       const swap = swapForRange(pool.sqrtPrice, sqrtLower, sqrtUpper, use.a, use.b);
       if (swap) await this.swapStep(slot, job, pool, swap, held, progress);
@@ -2161,9 +2531,8 @@ export class SolanaPositions {
     }
     const held = await this.held(pool, programA, programB, job);
     const rent = await this.tickArrayRent(pool, job.tickLower, job.tickUpper);
-    if (pool.mintA !== WSOL_MINT && pool.mintB !== WSOL_MINT && held.sol < SOL_NEEDED + rent) {
-      throw new SolanaPositionError(`Zu wenig SOL in der Wallet für Gebühren und Miete (mindestens ${formatSol(SOL_NEEDED + rent)} SOL).`);
-    }
+    if (await this.buySol(slot, job, pool, held, feesNeeded + rent, progress)) return false;
+    if (this.restWithoutSol(slot, job, pool, held, feesNeeded + rent)) return false;
     const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
     const amounts = depositAmounts(pool.dex, pool.sqrtPrice, job.tickLower, job.tickUpper, use.a, use.b);
     if (amounts.liquidity <= 0n) {
@@ -2178,8 +2547,6 @@ export class SolanaPositions {
     const owner = this.need().wallet.address;
     const input = { owner, pool, programA, programB, liquidity: amounts.liquidity, maxA: amounts.maxA, maxB: amounts.maxB };
     const watch = this.watch({ owner, pool, programA, programB });
-    // the position as it is: increase and moving the range keep the NFT (Orca), all else opens a new one
-    const keep = ownRange || (job.kind === 'rebalance' && slot.dex === 'orca' && !job.closed);
     if (keep) {
       const view = await this.read(slot);
       const keys = this.keysOf(view);
@@ -2225,7 +2592,7 @@ export class SolanaPositions {
     if (job.step === 'withdraw') {
       const view = await this.read(slot);
       if (!view.position) {
-        if (job.kind !== 'rebalance') throw new SolanaPositionError('Die Position gibt es nicht mehr.');
+        if (job.kind !== 'rebalance' && job.kind !== 'exit') throw new SolanaPositionError('Die Position gibt es nicht mehr.');
         job.closed = true;
         job.step = 'swap';
         return false;
@@ -2233,8 +2600,8 @@ export class SolanaPositions {
       const keys = this.meteoraKeysOf(view);
       const watch = this.meteoraWatch(view.pool, keys);
       const mark = positionMark(view.position);
-      if (job.kind === 'rebalance') {
-        const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', 'open']);
+      if (job.kind === 'rebalance' || job.kind === 'exit') {
+        const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', ...(job.kind === 'rebalance' ? (['open'] as const) : [])]);
         if (blocked) throw new SolanaPositionError(blocked);
         progress('Ziehe die Liquidität ab und schließe die Position …');
         await this.send(meteoraWithdrawPlan(keys, 10_000, true), new Map(), progress, { pool: view.pool, watch, job, mark });
@@ -2261,7 +2628,7 @@ export class SolanaPositions {
       job.tickUpper = position.tickUpper;
     }
     if (job.tickLower === undefined || job.tickUpper === undefined) {
-      const { side } = binsForPercent(slot.rangePercent, pair.binStep);
+      const { side } = binsForPercent(await this.jobPercent(slot, job, pool), pair.binStep);
       job.tickLower = pair.activeId - side;
       job.tickUpper = pair.activeId + side + 1;
     }
@@ -2270,6 +2637,7 @@ export class SolanaPositions {
     const arrays = await this.binArrayRent(pair.address, lowerBin, upperBin);
     const opens = !ownRange;
     const rent = arrays.rent + (opens ? await rpc.rentExempt(POSITION_BYTES) : 0n);
+    const feesNeeded = opens ? SOL_NEEDED : SOL_FOR_INCREASE;
 
     if (job.step === 'swap') {
       if (job.deposits && !this.worthTopUp(pool, job)) {
@@ -2277,6 +2645,7 @@ export class SolanaPositions {
         return false;
       }
       const held = await this.held(pool, programA, programB, job);
+      if (await this.buySol(slot, job, pool, held, feesNeeded + rent, progress)) return false;
       const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
       const swap = meteoraSwapForRange(pair.activeId, lowerBin, upperBin, use.a, use.b, binPrice(pair.activeId, pair.binStep));
       if (swap) await this.swapStep(slot, job, pool, swap, held, progress);
@@ -2293,9 +2662,8 @@ export class SolanaPositions {
       return false;
     }
     const held = await this.held(pool, programA, programB, job);
-    if (pool.mintA !== WSOL_MINT && pool.mintB !== WSOL_MINT && held.sol < SOL_NEEDED + rent) {
-      throw new SolanaPositionError(`Zu wenig SOL in der Wallet für Gebühren und Miete (mindestens ${formatSol(SOL_NEEDED + rent)} SOL).`);
-    }
+    if (await this.buySol(slot, job, pool, held, feesNeeded + rent, progress)) return false;
+    if (this.restWithoutSol(slot, job, pool, held, feesNeeded + rent)) return false;
     const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
     // X goes into the bins above the price, Y into those below: outside the range only one side takes anything
     const amountX = pair.activeId > upperBin ? 0n : use.a;
@@ -2338,8 +2706,8 @@ export class SolanaPositions {
   private async withdrawStep(slot: SolanaSlot, job: SolanaJob, progress: (text: string) => void): Promise<void> {
     const view = await this.read(slot);
     if (!view.position) {
-      if (job.kind !== 'rebalance') throw new SolanaPositionError('Die Position gibt es nicht mehr.');
-      // closed meanwhile (elsewhere): only the bot's leftovers go into a new one
+      if (job.kind !== 'rebalance' && job.kind !== 'exit') throw new SolanaPositionError('Die Position gibt es nicht mehr.');
+      // closed meanwhile (elsewhere): only the bot's leftovers go into a new one (an exit is done with them)
       job.closed = true;
       job.step = 'swap';
       return;
@@ -2347,13 +2715,13 @@ export class SolanaPositions {
     const keys = this.keysOf(view);
     const watch = this.watch(keys);
     const mark = positionMark(keys.position);
-    if (job.kind === 'rebalance') {
-      const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', 'open']);
+    if (job.kind === 'rebalance' || job.kind === 'exit') {
+      const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', ...(job.kind === 'rebalance' ? (['open'] as const) : [])]);
       if (blocked) throw new SolanaPositionError(blocked);
       progress('Ziehe die Liquidität ab …');
       const minimum = withdrawMinimums(keys.pool, keys.position);
       // Raydium: closed and opened again (new NFT); Orca keeps the empty position and moves its range
-      const close = slot.dex === 'raydium';
+      const close = slot.dex === 'raydium' || job.kind === 'exit';
       await this.send(withdrawPlan(keys, minimum.a, minimum.b, close), new Map(), progress, { pool: keys.pool, watch, job, mark });
       if (close) job.closed = true;
     } else {
@@ -2372,27 +2740,35 @@ export class SolanaPositions {
     swap: { sell: 'A' | 'B'; amount: bigint },
     held: { a: bigint; b: bigint },
     progress: (text: string) => void,
-  ): Promise<void> {
+    /** Buys SOL for the fees instead of the pool's other token. */
+    forSol = false,
+    /** Refuses an offer (its text says why: nothing is swapped and the job goes on without). */
+    refuse?: (plan: Awaited<ReturnType<SolanaTrader['prepare']>>) => string | undefined,
+  ): Promise<string | undefined> {
     const { wallet } = this.need();
     if (!this.trader) throw new SolanaPositionError('Tauschen geht in dieser App-Version nicht.');
     const sellMint = swap.sell === 'A' ? pool.mintA : pool.mintB;
-    const buyMint = swap.sell === 'A' ? pool.mintB : pool.mintA;
+    const buyMint = forSol ? WSOL_MINT : swap.sell === 'A' ? pool.mintB : pool.mintA;
     const balances = await wallet.balances();
     const holding = balances.holdings.find((entry) => entry.mint === (sellMint === WSOL_MINT ? NATIVE_SOL : sellMint));
     if (!holding) throw new SolanaPositionError('Den Token zum Tauschen hat die Wallet nicht.');
     progress('Hole Angebote zum Tauschen …');
     const plan = await this.trader.prepare(holding, buyMint === WSOL_MINT ? NATIVE_SOL : buyMint, swap.amount, SLIPPAGE_BPS);
+    const refused = refuse?.(plan);
+    if (refused) return refused;
     const balance = swap.sell === 'A' ? held.a : held.b;
     try {
       await this.trader.swap(plan, progress, (sent) => {
         const sold = (-swap.amount).toString();
-        const got = sent.received.toString();
+        // SOL for the fees is not the pool's: it stays in the wallet beside the budget
+        const got = forSol ? '0' : sent.received.toString();
         job.out = {
           signature: sent.signature,
           lastValid: sent.lastValidBlockHeight,
           changeA: swap.sell === 'A' ? sold : got,
           changeB: swap.sell === 'A' ? got : sold,
           sold: { side: swap.sell, amount: swap.amount.toString(), balance: balance.toString() },
+          ...(forSol ? { forSol: true } : {}),
           at: this.now(),
         };
         this.save();
@@ -2405,6 +2781,237 @@ export class SolanaPositions {
     }
     if (!job.out) throw new SolanaPositionError('Der Tausch hat keine Transaktion gemeldet.');
     this.landed(slot, job, job.out);
+    return undefined;
+  }
+
+  /**
+   * Enough SOL for fees and rents (a pool with SOL keeps its reserve from the budget instead, see `available`), else
+   * the job waits. True: the position is in already and only its small rest was left to add, the job is done.
+   */
+  private restWithoutSol(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool, held: { sol: bigint }, needed: bigint): boolean {
+    if (pool.mintA === WSOL_MINT || pool.mintB === WSOL_MINT || held.sol >= needed) return false;
+    if (job.deposits) {
+      this.finish(slot, job, undefined, job.lastSignature);
+      return true;
+    }
+    throw new SolanaShortOfSol(`Zu wenig SOL in der Wallet für Gebühren und Miete (mindestens ${formatSol(needed)} SOL, da sind ${formatSol(held.sol)}).`);
+  }
+
+  /**
+   * Short of SOL for the deposit of a rebalance or compound: a small part of the budget (at most a tenth) is swapped
+   * into SOL, enough for this deposit and the next ones. Returns whether it swapped (the step then looks again).
+   */
+  private async buySol(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool, held: { a: bigint; b: bigint; sol: bigint }, needed: bigint, progress: (text: string) => void): Promise<boolean> {
+    if (pool.mintA === WSOL_MINT || pool.mintB === WSOL_MINT || held.sol >= needed || job.solBought) return false;
+    if ((job.kind !== 'rebalance' && job.kind !== 'compound') || held.sol < SOL_TO_SWAP || !this.trader) return false;
+    const { rpc, wallet } = this.need();
+    const [mints, infos] = await Promise.all([
+      this.mintInfos(rpc, [pool.mintA, pool.mintB]),
+      wallet.tokens.info([WSOL_MINT, pool.mintA, pool.mintB]).catch(() => new Map<string, SolanaTokenInfo>()),
+    ]);
+    const solUsd = infos.get(WSOL_MINT)?.usdPrice;
+    if (solUsd === undefined) return false;
+    // dollars per raw unit; the price of one token gives the other's over the pool
+    const unit = (mint: string) => {
+      const price = infos.get(mint)?.usdPrice ?? (SOLANA_DOLLARS.has(mint) ? 1 : undefined);
+      const info = mints.get(mint)!;
+      return price === undefined ? undefined : (price * (info.uiMultiplier ?? 1)) / 10 ** info.decimals;
+    };
+    const ratio = (Number(pool.sqrtPrice) / 2 ** 64) ** 2;
+    const [unitA, unitB] = [unit(pool.mintA), unit(pool.mintB)];
+    const have = [
+      { sell: 'A' as const, amount: min(big(job.budgetA), held.a), unit: unitA ?? (unitB === undefined ? undefined : unitB * ratio) },
+      { sell: 'B' as const, amount: min(big(job.budgetB), held.b), unit: unitB ?? (unitA === undefined || !(ratio > 0) ? undefined : unitA / ratio) },
+    ].flatMap((side) => (side.unit === undefined ? [] : [{ ...side, unit: side.unit, usd: Number(side.amount) * side.unit }]));
+    const total = have.reduce((sum, side) => sum + side.usd, 0);
+    const usdOf = (lamports: bigint) => (Number(lamports) / 1e9) * solUsd;
+    const most = (total * SOL_TOP_UP_MAX_BPS) / 10_000;
+    // enough for the next ones too, else just for this one
+    const usd = [needed - held.sol + SOL_TOP_UP, needed - held.sol + SOL_FOR_INCREASE].map(usdOf).find((value) => value <= most);
+    const side = have.sort((a, b) => b.usd - a.usd)[0];
+    if (usd === undefined || !side || side.usd < usd) return false;
+    const amount = BigInt(Math.ceil((usd * 1.01) / side.unit));
+    progress('Kaufe etwas SOL für die Gebühren …');
+    // (also from the deposit) the swap into the ratio looks at what is left afterwards
+    job.step = 'swap';
+    await this.swapStep(slot, job, pool, { sell: side.sell, amount: min(amount, side.amount) }, held, progress, true);
+    return true;
+  }
+
+  /** An exit after the position is closed: the other token into the one asked for (if any), then the slot goes. */
+  private async exitStep(slot: SolanaSlot, job: SolanaJob, progress: (text: string) => void): Promise<void> {
+    const done = (extra = '') => {
+      job.closed = true;
+      this.finish(slot, job, `Position aufgelöst${job.reason ? ` (${job.reason})` : ''}. Alles liegt im Wallet.${extra}`, job.lastSignature);
+    };
+    if (job.step === 'deposit' || !job.to) return done();
+    const { rpc, wallet } = this.need();
+    const pool = await this.readPool(rpc, slot.dex, slot.pool);
+    const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
+    const held = await this.held(pool, mints.get(pool.mintA)!.program, mints.get(pool.mintB)!.program, job);
+    const use = this.available(pool, held, big(job.budgetA), big(job.budgetB));
+    const sell: 'A' | 'B' = job.to === pool.mintA ? 'B' : 'A';
+    const amount = sell === 'A' ? use.a : use.b;
+    if (amount <= 0n) return done();
+    const [from, into] = sell === 'A' ? [pool.mintA, pool.mintB] : [pool.mintB, pool.mintA];
+    const infos = await wallet.tokens.info([from, into], GUARD_PRICE_MAX_AGE_MS).catch(() => new Map<string, SolanaTokenInfo>());
+    const worth = (mint: string, raw: bigint) => {
+      const price = infos.get(mint)?.usdPrice;
+      const info = mints.get(mint)!;
+      return price === undefined ? undefined : Number(formatUnits(raw, info.decimals)) * (info.uiMultiplier ?? 1) * price;
+    };
+    const symbol = from === WSOL_MINT ? 'SOL' : (infos.get(from)?.symbol ?? from.slice(0, 4));
+    const refused = await this.swapStep(slot, job, pool, { sell, amount }, held, progress, false, (plan) => {
+      const pays = worth(from, amount);
+      const brings = worth(into, plan.quotes[0]?.outAmount ?? 0n);
+      if (pays === undefined || brings === undefined || pays <= 0 || brings >= pays * (1 - EXIT_SWAP_MAX_LOSS)) return undefined;
+      return ` Der Tausch von ${symbol} läge ${Math.round((1 - brings / pays) * 100)} % unter dem Marktkurs und unterblieb.`;
+    });
+    if (refused) done(refused);
+  }
+
+  // ---------------------------------------------------------------- the width of a new range
+
+  /** ± percent of a job's new range: with "Range automatisch" the best width by the numbers of now, else the slot's. */
+  private async jobPercent(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool): Promise<number> {
+    if (!slot.autoRange) return slot.rangePercent;
+    if (job.autoPercent === undefined) {
+      const chosen = await this.bestPercent(slot, job, pool).catch(() => undefined);
+      job.autoPercent = chosen?.percent ?? 0;
+      const own = percentText(slot.rangePercent);
+      this.note(
+        slot,
+        chosen
+          ? `Range automatisch: ±${percentText(chosen.percent)} % (netto ${signedText(chosen.net)} im Jahr nach den Kosten der Rebalances).`
+          : `Range automatisch: Gebühren oder Schwankung des Pools sind gerade nicht bekannt, der Bot nimmt ±${own} %.`,
+      );
+      this.save();
+    }
+    return job.autoPercent || slot.rangePercent;
+  }
+
+  private async bestPercent(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool): Promise<{ percent: number; net: number } | undefined> {
+    const table = await this.reckon(pool, { budget: { a: big(job.budgetA), b: big(job.budgetB) } });
+    if (table) this.tables.set(slot.id, table);
+    return table?.best;
+  }
+
+  /** The table of a position read last (see `ranges`), if there is one. */
+  rangeTable(id: string): SolanaRangeTable | undefined {
+    return this.tables.get(id);
+  }
+
+  /** What each width would earn for a position, before and after its rebalances (kept ten minutes). */
+  async ranges(id: string, maxAgeMs = RANGE_TABLE_MS): Promise<SolanaRangeTable | undefined> {
+    const kept = this.tables.get(id);
+    if (kept && this.now() - kept.at < maxAgeMs) return kept;
+    const slot = this.slotOf(id);
+    const view = this.views.get(id) ?? (await this.read(slot));
+    const own = view.inRange && view.position ? { liquidity: view.position.liquidity, bins: view.position.tickUpper - view.position.tickLower } : undefined;
+    const table = await this.reckon(view.pool, { valueUsd: view.valueUsd, own, widths: [slot.rangePercent], feeRate: view.feeRate });
+    if (table) {
+      this.tables.set(id, table);
+      this.bump();
+    }
+    return table;
+  }
+
+  /** What each width would earn in a pool of an offer (the dialog "Anlegen" with "Range automatisch"). */
+  async rangesOf(dex: SolanaDex, address: string, valueUsd?: number): Promise<SolanaRangeTable | undefined> {
+    return this.reckon(await this.readPool(this.reader().rpc, dex, address), { valueUsd });
+  }
+
+  /**
+   * APR and net APR by width in a pool: its fees of the last day, its rewards, the liquidity at the price without the
+   * position's `own`, and the pair's volatility. Undefined without dollar prices, or if the pool's fees and rewards
+   * are not known.
+   */
+  private async reckon(
+    pool: SolanaPool,
+    of: { valueUsd?: number; budget?: { a: bigint; b: bigint }; own?: { liquidity: bigint; bins: number }; widths?: number[]; feeRate?: number },
+  ): Promise<SolanaRangeTable | undefined> {
+    const { rpc, tokens } = this.reader();
+    const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB, ...pool.rewards.map((reward) => reward.mint)]);
+    const decimals = (mint: string) => mints.get(mint)!.decimals;
+    const usd = await this.rawUsd(tokens, mints, [pool.mintA, pool.mintB, ...pool.rewards.map((reward) => reward.mint)]);
+    const price = (pool.dex === 'meteora' ? binPrice(pool.pair.activeId, pool.pair.binStep) : (Number(pool.sqrtPrice) / 2 ** 64) ** 2) * 10 ** (decimals(pool.mintA) - decimals(pool.mintB));
+    const usdA = usd.get(pool.mintA) ?? (usd.has(pool.mintB) ? usd.get(pool.mintB)! * price : undefined);
+    const usdB = usd.get(pool.mintB) ?? (usdA !== undefined && price > 0 ? usdA / price : undefined);
+    if (usdA === undefined || usdB === undefined || !(usdB > 0)) return undefined;
+    const valueUsd = of.valueUsd ?? (of.budget ? Number(formatUnits(of.budget.a, decimals(pool.mintA))) * usdA + Number(formatUnits(of.budget.b, decimals(pool.mintB))) * usdB : 0);
+    const infos = await (tokens?.info([pool.mintA, pool.mintB]) ?? Promise.resolve(new Map<string, SolanaTokenInfo>())).catch(() => new Map<string, SolanaTokenInfo>());
+    const symbol = (mint: string) => (mint === WSOL_MINT ? 'SOL' : (infos.get(mint)?.symbol ?? ''));
+    const feePips = of.feeRate ?? (await this.feePips(rpc, pool));
+    const [feesUsdDay, sigma, rewardsUsdYear, depth] = await Promise.all([
+      this.feesOf(pool, feePips),
+      this.candles
+        .volatility(pool.address, pool.mintA, pool.mintB, SOLANA_DOLLARS.has(pool.mintA), SOLANA_DOLLARS.has(pool.mintB))
+        .then((value) => value ?? this.hooks.volatility?.(symbol(pool.mintA), symbol(pool.mintB)))
+        .catch(() => undefined),
+      this.rewardsOf(rpc, pool, (mint) => ({ decimals: decimals(mint), usd: mint === pool.mintA ? usdA : mint === pool.mintB ? usdB : usd.get(mint) })).catch(() => undefined),
+      pool.dex === 'meteora'
+        ? this.binDepth(rpc, pool.pair, usdB, decimals(pool.mintB)).then((bins): BinDepth => {
+            const own = of.own && of.valueUsd ? of.valueUsd / of.own.bins : 0;
+            return { binStep: bins.binStep, binUsd: Math.max(bins.binUsd - own, 0) || bins.binUsd };
+          })
+        : Promise.resolve<PoolDepth>({
+            tick: pool.tickCurrent,
+            sqrtPriceX96: pool.sqrtPrice << 32n,
+            tickSpacing: pool.tickSpacing,
+            liquidity: of.own && pool.liquidity > of.own.liquidity ? pool.liquidity - of.own.liquidity : pool.liquidity,
+            decimals0: decimals(pool.mintA),
+            decimals1: decimals(pool.mintB),
+            usd0: usdA,
+            usd1: usdB,
+          }),
+    ]);
+    const widths = of.widths ? [...new Set([...AUTO_RANGE_WIDTHS, ...of.widths])] : undefined;
+    return solanaRangeTable({ depth, feePips, feesUsdDay, rewardsUsdYear, sigma, valueUsd, widths, now: this.now() });
+  }
+
+  /** The pool's swap fee in millionths (Raydium keeps it in the pool's config). */
+  private async feePips(rpc: SolanaRpc, pool: SolanaPool): Promise<number> {
+    if (pool.dex !== 'raydium' || pool.feeRate !== undefined) return pool.feeRate ?? 2_500;
+    const [config] = await rpc.accounts([pool.config]);
+    return config ? parseRaydiumFeeRate(config.data) : 2_500;
+  }
+
+  /** Dollars a day the pool's fees bring its liquidity: from the DEX's API, else from GeckoTerminal's volume. */
+  private async feesOf(pool: SolanaPool, feePips: number): Promise<number | undefined> {
+    const kept = this.fees.get(pool.address);
+    if (kept && this.now() - kept.at < RANGE_TABLE_MS) return kept.usd;
+    let usd: number | undefined;
+    if (pool.dex !== 'meteora') {
+      const offers = await this.poolsForPair(pool.mintA, pool.mintB, pool.dex).catch(() => [] as SolanaPoolOffer[]);
+      usd = offers.find((offer) => offer.address === pool.address)?.feesUsd1d;
+    }
+    if (usd === undefined) {
+      const share = pool.dex === 'meteora' ? 1 - pool.pair.protocolShare / 10_000 : LP_FEE_SHARE[pool.dex];
+      const volume = await this.candles.volume(pool.address, SOLANA_DOLLARS.has(pool.mintA) ? pool.mintB : pool.mintA);
+      if (volume !== undefined) usd = (volume * feePips * share) / 1_000_000;
+    }
+    this.fees.set(pool.address, { at: this.now(), usd });
+    return usd;
+  }
+
+  /** Dollars a year the pool's rewards pay (those that still run and have a price; a vault that ran dry pays nothing). */
+  private async rewardsOf(rpc: SolanaRpc, pool: SolanaPool, of: (mint: string) => { decimals: number; usd?: number }): Promise<number | undefined> {
+    const now = BigInt(Math.floor(this.now() / 1000));
+    const running =
+      pool.dex === 'meteora'
+        ? pool.pair.rewards.filter((reward) => reward.durationEnd > now && reward.rate > 0n).map((reward) => ({ mint: reward.mint, vault: reward.vault, perSecondX64: reward.rate }))
+        : pool.rewards.filter((reward) => (reward.endsAt === undefined || reward.endsAt > now) && reward.emissionsPerSecondX64 > 0n).map((reward) => ({ mint: reward.mint, vault: reward.vault, perSecondX64: reward.emissionsPerSecondX64 }));
+    if (!running.length) return undefined;
+    const vaults = await rpc.accounts(running.map((reward) => reward.vault));
+    let total = 0;
+    running.forEach((reward, i) => {
+      const { decimals, usd } = of(reward.mint);
+      const perSecond = Number(reward.perSecondX64) / 2 ** 64;
+      const left = vaults[i] && isTokenProgram(vaults[i]!.owner) ? Number(parseTokenAccount(vaults[i]!.data)?.amount ?? 0n) : 0;
+      if (usd === undefined || left < perSecond * 86_400) return;
+      total += ((perSecond * YEAR_SECONDS) / 10 ** decimals) * usd;
+    });
+    return total > 0 ? total : undefined;
   }
 
   /**
@@ -2504,6 +3111,10 @@ export class SolanaPositions {
       slot.leftoverA = job.budgetA;
       slot.leftoverB = job.budgetB;
     }
+    if (job.kind === 'rebalance') {
+      const now = this.now();
+      slot.rebalances = [...(slot.rebalances ?? []).filter((at) => now - at < DAY_MS), now];
+    }
     const moved = job.kind === 'rebalance' && (slot.dex === 'raydium' || slot.dex === 'meteora');
     const done =
       text ??
@@ -2520,6 +3131,7 @@ export class SolanaPositions {
     const label = this.label(slot);
     slot.outSince = undefined;
     slot.job = undefined;
+    slot.solShortSince = undefined;
     this.views.delete(slot.id);
     this.note(slot, done, signature);
     this.save();
@@ -2527,9 +3139,25 @@ export class SolanaPositions {
     if (!slot.mint || job.closed) {
       // nothing was opened (create without a deposit, or the old position is closed and no new one): the slot goes
       this.slots = this.slots.filter((entry) => entry !== slot);
+      this.forget(slot.id);
       this.save();
+      if (job.kind === 'exit') this.hooks.notify?.(`${label}: ${done}`);
     }
   }
+}
+
+function percentText(value: number): string {
+  return value.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+}
+
+function signedText(value: number): string {
+  return `${value >= 0 ? '+' : '−'}${Math.round(Math.abs(value)).toLocaleString('de-DE')} %`;
+}
+
+/** The simulation failed because the wallet cannot pay fees or rents (not for lack of a token). */
+export function shortOfSol(err: unknown, logs: string[]): boolean {
+  const text = typeof err === 'string' ? err : JSON.stringify(err ?? '');
+  return /InsufficientFundsFor(?:Rent|Fee)|AccountNotFound/.test(text) || logs.some((line) => /insufficient lamports/.test(line));
 }
 
 function dropOut(job: SolanaJob): void {

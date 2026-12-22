@@ -51,7 +51,7 @@ import {
   liquidityUnitValue,
 } from './apr.ts';
 import { type Config, ConfigError } from './config.ts';
-import { bestNetRange, earningApr, netRange, rebalanceCosts } from './range-economics.ts';
+import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, netRange, rebalanceCosts } from './range-economics.ts';
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
 import { PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
@@ -357,8 +357,7 @@ export interface RebalancerOptions {
   volatility?: (symbol0: string, symbol1: string) => Promise<number | undefined>;
 }
 
-/** Widths (±%) the range optimizer chooses from at a rebalance. */
-export const AUTO_RANGE_WIDTHS = [0.5, 1, 1.5, 2.5, 3.5, 5, 10, 20];
+export { AUTO_RANGE_WIDTHS };
 
 /**
  * A reward is swapped over a hub token (two swaps) only when there is no direct pool to the pair or the way over the

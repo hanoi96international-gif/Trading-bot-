@@ -227,11 +227,14 @@ export function geckoTokenPoolsUrl(network: string, token: string): string {
   return `${GECKO_API}/networks/${network}/tokens/${token.toLowerCase()}/pools?page=1`;
 }
 
+/** EVM addresses in lower case; Solana's (base58) as they are, their case counts. */
+const geckoAddress = (address: string) => (address.startsWith('0x') ? address.toLowerCase() : address);
+
 /** Candles of a pool, priced in dollars for `token` (one of the pool's two tokens). */
 export function geckoOhlcvUrl(network: string, pool: string, timeframe: Timeframe, token: string, count = GECKO_MAX_CANDLES): string {
   const [period, aggregate] = timeframe === '1d' ? ['day', 1] : ['hour', timeframe === '4h' ? 4 : 1];
   const limit = Math.min(GECKO_MAX_CANDLES, Math.max(1, Math.floor(count)));
-  return `${GECKO_API}/networks/${network}/pools/${pool.toLowerCase()}/ohlcv/${period}?aggregate=${aggregate}&limit=${limit}&currency=usd&token=${token.toLowerCase()}`;
+  return `${GECKO_API}/networks/${network}/pools/${geckoAddress(pool)}/ohlcv/${period}?aggregate=${aggregate}&limit=${limit}&currency=usd&token=${geckoAddress(token)}`;
 }
 
 /** The pool with the most liquidity that holds `token` (address), from a token-pools answer. */

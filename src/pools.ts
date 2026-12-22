@@ -777,7 +777,7 @@ export function dailyPer1000(pool: FinderPool, window?: ApyWindow): number {
 }
 
 /** Fees the whole pool earned in a day (dollars): KyberSwap's number, else from the fee APR and the TVL. */
-export function feesPerDay(pool: FinderPool): number {
+export function feesPerDay(pool: Pick<FinderPool, 'feesUsd1d' | 'apyBase' | 'apyReward' | 'apy' | 'tvlUsd'>): number {
   if (pool.feesUsd1d !== undefined) return pool.feesUsd1d;
   // without a fee APR the total less the rewards (DefiLlama names only the rewards of some farms: Thena)
   const base = pool.apyBase ?? (pool.apyReward !== undefined ? Math.max(pool.apy - pool.apyReward, 0) : pool.apy);

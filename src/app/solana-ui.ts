@@ -72,6 +72,15 @@ export interface SolanaViewHooks {
   /** Opens the tab Swap at "Solana", with a token to buy. */
   openSwap(preset?: { mint: string; symbol: string }): void;
   openBridge(): void;
+  /** The app's limit of rebalances in 24 hours (0: none). */
+  dailyLimit(): number;
+  /** A message on the phone (a Solana position needs SOL, was closed …). */
+  notify(text: string): void;
+  /** Annual volatility of a pair by its symbols, where GeckoTerminal has no candles of the pool. */
+  volatility(symbolA: string, symbolB: string): Promise<number | undefined>;
+  /** The protection of a Solana position (tab "Bots") and its form. */
+  guard(slotId: string): { text: string; watching: boolean } | undefined;
+  editGuard(slotId: string): void;
   /** Draw the page again. */
   changed(): void;
   /** Keeps a sent transaction in the wallet's history (with a link to Solscan). */
@@ -160,6 +169,9 @@ export class SolanaView {
         hooks.log.flush();
       },
       changed: () => hooks.changed(),
+      dailyLimit: () => hooks.dailyLimit(),
+      notify: (text) => hooks.notify(text),
+      volatility: (a, b) => hooks.volatility(a, b),
     });
     this.positionsView = new SolanaPositionsView({
       positions: this.positions,
@@ -172,6 +184,9 @@ export class SolanaView {
       openUrl: (url) => hooks.openUrl(url),
       openPage: (url) => hooks.openPage(url),
       reloadBalances: () => this.reload(),
+      openBridge: () => hooks.openBridge(),
+      guard: (slotId) => hooks.guard(slotId),
+      editGuard: (slotId) => hooks.editGuard(slotId),
       errorText: (error) => hooks.errorText(error),
     });
     this.reloadKey();
@@ -202,6 +217,11 @@ export class SolanaView {
   /** The bot's round for the Solana positions (after each check of the EVM positions). */
   async runPositions(): Promise<void> {
     if (this.wallet) await this.positions.run();
+  }
+
+  /** Dollar price of a token from Jupiter (a protection's form). */
+  async priceOf(mint: string): Promise<number | undefined> {
+    return (await this.tokens.info([mint], 10_000)).get(mint)?.usdPrice;
   }
 
   private bump(): void {

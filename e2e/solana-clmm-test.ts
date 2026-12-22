@@ -142,9 +142,11 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
     send(trader, [setComputeUnitLimit(1_400_000), poolSwap({ owner: trader.address, pool, programA, programB, aToB, amount, exists, sqrtPriceLimit })]);
     pool = readPool(address, dex);
   };
+  // at most ±1 % from here: a pool can be thin on the day of the snapshot
+  const center = pool.sqrtPrice;
   for (let i = 0; i < 3; i++) {
-    swap(true, budgetA / 2n);
-    swap(false, budgetB / 2n);
+    swap(true, budgetA / 2n, (center * 9_950n) / 10_000n);
+    swap(false, budgetB / 2n, (center * 10_050n) / 10_000n);
   }
   assert.ok(pool.tickCurrent >= range.tickLower && pool.tickCurrent < range.tickUpper, 'Preis noch im Bereich');
 

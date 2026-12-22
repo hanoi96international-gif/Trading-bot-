@@ -55,7 +55,7 @@ import {
   portfolioBuildDays,
   portfolioBuildText,
 } from '../trading/portfolio.ts';
-import { HYPERCORE_ID, chainInfo, chainLabel } from '../chains.ts';
+import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { DexId } from '../dexes.ts';
 import { SWITCH_DEFAULT_ADVANTAGE, chooseSwitch, switchCandidate } from '../pool-switch.ts';
@@ -87,6 +87,8 @@ export interface BotsViewHooks {
   coreUsdc?(): number | undefined;
   /** Positions of the app that a protection can watch (in the wallet, not empty). */
   positions(): BotPosition[];
+  /** Dollar price of a token on Solana (Jupiter). */
+  solanaPrice?(mint: string): Promise<number | undefined>;
   toast(text: string, error?: boolean): void;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
   closeDialog(): void;
@@ -113,6 +115,8 @@ export interface BotPosition {
   tokens: { address: string; symbol: string }[];
   /** Index of the pair's stablecoin, if it has one. */
   stable?: number;
+  /** A position on Solana: a protection can watch it, the pool switcher does not know it. */
+  solana?: boolean;
   /** Its pool (DEX and fee tier or tick spacing), to compare it with the pool finder's (the pool switcher). */
   ref?: { dex: DexId; fee?: number; tickSpacing?: number };
 }
@@ -1264,7 +1268,7 @@ export class BotsView {
           h(
             'p',
             { class: 'small muted' },
-            'Beim Auslösen zieht die App die ganze Liquidität ab, holt Gebühren und Rewards und nimmt die Position aus der Liste. Der Tausch nutzt den Pool der Position und unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge.',
+            'Beim Auslösen zieht die App die ganze Liquidität ab, holt Gebühren und Rewards und nimmt die Position aus der Liste. Der Tausch nutzt den Pool der Position (auf Solana das beste Angebot von Jupiter, Raydium und Relay) und unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge.',
           ),
         ]);
         fillTokens();
@@ -1293,7 +1297,7 @@ export class BotsView {
       }
       case 'switch': {
         const switcher = base.kind === 'switch' ? base : undefined;
-        const positions = this.hooks.positions();
+        const positions = this.movable();
         if (existing && switcher && !positions.some((position) => position.slotId === switcher.slotId)) {
           positions.push({ slotId: switcher.slotId, chainId: switcher.chainId, pair: switcher.pair, label: '(nicht mehr in der App)', tokens: [] });
         }
@@ -1782,7 +1786,7 @@ export class BotsView {
       if (twin) throw new Error('Diese Position hat schon einen Positions-Schutz. Bearbeite ihn, statt einen zweiten anzulegen.');
     }
     if (bot.kind === 'switch') {
-      if (!this.hooks.positions().some((position) => position.slotId === bot.slotId)) throw new Error('Die Position ist nicht mehr in der App.');
+      if (!this.movable().some((position) => position.slotId === bot.slotId)) throw new Error('Die Position ist nicht mehr in der App.');
       const twin = this.hooks.runner.list().find((other) => other.kind === 'switch' && other.slotId === bot.slotId && other.id !== bot.id && !this.hooks.runner.state(other.id).done);
       if (twin) throw new Error('Diese Position hat schon einen Pool-Wechsler. Bearbeite ihn, statt einen zweiten anzulegen.');
     }
@@ -1847,7 +1851,7 @@ export class BotsView {
       }
       case 'switch': {
         // the position asked for, else the first one without a switcher
-        const positions = this.hooks.positions();
+        const positions = this.movable();
         const watched = new Set(this.hooks.runner.list().flatMap((bot) => (bot.kind === 'switch' ? [bot.slotId] : [])));
         const position = positions.find((entry) => entry.slotId === preset?.slotId) ?? positions.find((entry) => !watched.has(entry.slotId)) ?? positions[0];
         return {
@@ -1920,8 +1924,14 @@ export class BotsView {
     return [...stables].sort((a, b) => held(b) - held(a))[0]?.token;
   }
 
+  /** Positions the pool switcher can move (the EVM ones). */
+  private movable(): BotPosition[] {
+    return this.hooks.positions().filter((position) => !position.solana);
+  }
+
   private async priceOf(chainId: string, token: BotToken): Promise<number | undefined> {
     try {
+      if (chainId === SOLANA_RELAY_ID) return await this.hooks.solanaPrice?.(token);
       const oracle = await this.hooks.wallet.oracle(chainId);
       const address = token === NATIVE ? oracle?.gasWethAddress : token;
       return address ? await oracle?.usd(address) : undefined;

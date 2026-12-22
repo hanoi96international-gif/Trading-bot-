@@ -4,7 +4,7 @@
 // its address. The bot's own rest is checked to the unit against the wallet.
 // Before: NODE_USE_ENV_PROXY=1 npx tsx e2e/solana-artefakte.ts
 import assert from 'node:assert/strict';
-import { OUT_OF_RANGE_MS, SolanaPositions, type SolanaSlot } from '../src/app/solana-positions.ts';
+import { DEFAULT_WAIT_SECONDS, SolanaPositions, type SolanaSlot } from '../src/app/solana-positions.ts';
 import type { SolanaSwapPlan } from '../src/app/solana-swap.ts';
 import { type SolanaHolding, type SolanaTokenInfo, SolanaWallet } from '../src/app/solana-wallet.ts';
 import { type SolanaKeypair, newSolanaKeypair } from '../src/solana/keys.ts';
@@ -175,7 +175,7 @@ async function scenario(): Promise<void> {
   assert.ok(pair.activeId < position.lowerBinId, `Preis unter der Range (${pair.activeId} < ${position.lowerBinId})`);
   await bot.positions.run();
   assert.ok(slot.outSince, 'außerhalb bemerkt');
-  advance(OUT_OF_RANGE_MS + 1_000);
+  advance(DEFAULT_WAIT_SECONDS * 1000 + 1_000);
   await bot.positions.run();
   assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
   assert.notEqual(slot.mint, oldAddress, 'neues Positionskonto');
@@ -198,6 +198,7 @@ async function scenario(): Promise<void> {
   assert.ok((view.earnedUsd ?? 0) >= 1.5, `Gebühren ${view.earnedUsd}`);
   const shares = (p: ReturnType<typeof positionOf>) => p!.bins.reduce((sum, bin) => sum + bin.share, 0n);
   const before = shares(positionOf(slot));
+  bot.positions.update(slot.id, { compoundAuto: false });
   advance(slot.compoundHours * 3_600_000 + 1_000);
   await bot.positions.run();
   assert.equal(slot.job, undefined, `Compound fertig (${slot.lastError ?? ''})`);

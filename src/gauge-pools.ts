@@ -998,6 +998,9 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
   return pools;
 }
 
+/** What the APR by range takes of a pool's numbers: its fees a day and its rewards (an APR on its TVL). */
+export type EarningPool = Pick<FinderPool, 'feesUsd1d' | 'apyBase' | 'apyReward' | 'apy' | 'tvlUsd' | 'narrowReward'>;
+
 /** A pool's price and the liquidity at the price, read for the finder's APR by range (a pool without a gauge). */
 export interface PoolDepth {
   tick: number;
@@ -1024,7 +1027,7 @@ export type PlainRewards = { symbol?: string; farm: boolean; gauge?: boolean };
  * and the rewards DefiLlama or Merkl count, shared by the liquidity at the price as it grows with the width, like
  * Aero's table. Undefined without a dollar price for either token.
  */
-export function poolDepthGauge(depth: PoolDepth, pool: FinderPool, rewards: PlainRewards, widths: readonly number[] = FINDER_RANGES): GaugeAprs | undefined {
+export function poolDepthGauge(depth: PoolDepth, pool: EarningPool, rewards: PlainRewards, widths: readonly number[] = FINDER_RANGES): GaugeAprs | undefined {
   const sqrtP = sqrtPriceX96ToNumber(depth.sqrtPriceX96);
   // price of token0 in token1 (whole tokens)
   const price = sqrtP * sqrtP * 10 ** (depth.decimals0 - depth.decimals1);
@@ -1071,7 +1074,7 @@ export interface BinDepth {
  * liquidity in it. A position worth A over n bins next to bins of B each gets A / (n · B + A) of the fees, as long as
  * the price stays inside; the bins above the price hold token X, worth less at the price now than their liquidity.
  */
-export function binDepthGauge(depth: BinDepth, pool: FinderPool, rewards: PlainRewards, widths: readonly number[] = FINDER_RANGES): GaugeAprs | undefined {
+export function binDepthGauge(depth: BinDepth, pool: EarningPool, rewards: PlainRewards, widths: readonly number[] = FINDER_RANGES): GaugeAprs | undefined {
   if (!(depth.binUsd > 0) || !(depth.binStep > 0)) return undefined;
   const fees = feesPerDay(pool) * 365;
   const rewardsYear = pool.apyReward !== undefined && pool.apyReward > 0 ? (pool.apyReward / 100) * pool.tvlUsd : undefined;

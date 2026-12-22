@@ -5,7 +5,7 @@ import { getAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, chainInfo, chainLabel, explorerOf } from '../chains.ts';
-import { knownStables, knownTokens, poolStableIndex } from '../prices.ts';
+import { isStableSymbol, knownStables, knownTokens, poolStableIndex } from '../prices.ts';
 import {
   LISTED_KINDS,
   LISTED_KIND_NAMES,
@@ -655,6 +655,14 @@ export class AppUi {
         this.openSwapTab('solana');
       },
       openBridge: () => this.openSwapTab('bridge'),
+      dailyLimit: () => hooks.settings.maxRebalancesPerDay,
+      notify: (text) => this.botMessage('Solana-Position', text),
+      volatility: async (a, b) => this.volatilities()?.of(a, b),
+      guard: (slotId) => {
+        const guard = this.guardOf(slotId);
+        return guard && { ...this.guardLine(guard) };
+      },
+      editGuard: (slotId) => this.botsView.editDialog('guard', this.guardOf(slotId), { slotId }),
       changed: () => this.update(true),
       record: ({ kind, title, detail, signature }) => this.history.add({ at: Date.now(), chainId: SOLANA_CHAIN_ID, kind, title, detail, hash: signature, status: 'ok' }),
       log: hooks.log,
@@ -673,6 +681,7 @@ export class AppUi {
       history: this.history,
       requester,
       bridge,
+      solana: this.solanaView.positions,
       finder: () => hooks.poolFinder.state(),
       refreshFinder: (maxAgeMs) => hooks.poolFinder.refreshIfOlder(maxAgeMs),
       notify: (title, text) => this.botMessage(title, text),
@@ -693,6 +702,7 @@ export class AppUi {
       positionChains: () => [...new Set(hooks.settings.slots.map((slot) => slot.chainId))],
       coreUsdc: () => this.hyperCore?.usdcFree(),
       positions: () => this.guardPositions(),
+      solanaPrice: (mint) => this.solanaView.priceOf(mint),
       toast: (text, error) => this.toast(text, error),
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
       closeDialog: () => this.closeDialog(true),
@@ -721,7 +731,10 @@ export class AppUi {
     await this.runZaps();
     // the Solana positions: jobs go on, automatic ones are kept in range (errors stay at their cards)
     await this.solanaView.runPositions().catch(() => undefined);
-    return this.bots.run();
+    const wanted = await this.bots.run();
+    // a Solana position waits at the edge of its range (or a job goes on): the next pass comes in time for it
+    const solana = this.solanaView.positions.nextLook();
+    return solana === undefined ? wanted : Math.min(wanted ?? Infinity, solana);
   }
 
   /** What an exit, decrease or claim paid out, swapped into the token the user chose (zap out), right away. */
@@ -4427,6 +4440,14 @@ export class AppUi {
     return (await this.wallet.oracle(chainId))?.usd(token);
   }
 
+  /** Solana positions the bot has a transaction or tokens of under way ("Rebalance SOL/USDC (Orca, Solana)"). */
+  solanaOperations(): string[] {
+    const names = { rebalance: 'Rebalance', compound: 'Compound', exit: 'Auflösen', create: 'Anlegen', increase: 'Erhöhen' };
+    const { positions } = this.solanaView;
+    // a job that pauses after errors or waits for SOL does not keep the screen on
+    return positions.list.flatMap((slot) => (slot.job && !slot.retryAt ? [`${names[slot.job.kind]} ${positions.label(slot)}`] : []));
+  }
+
   /** The Solana wallet of the app (the Solana pages of the browser sign with it). */
   solanaWallet(): SolanaWallet | undefined {
     return this.solanaView.current;
@@ -5020,27 +5041,59 @@ export class AppUi {
       ),
     );
     if (guard && view && !view.empty) {
-      const state = this.bots.state(guard.id);
-      const watching = guard.enabled && !state.done;
-      // a protection that went off is done until "Bearbeiten" starts it again: in the test mode the position stays
-      const text = watching
-        ? `Geschützt: ${botSummary(guard)}${guard.mode !== 'auto' ? ` (${guard.mode === 'test' ? 'Testmodus' : 'fragt vorher'})` : ''}`
-        : !guard.enabled
-          ? `Schutz aus: ${botSummary(guard)}`
-          : guard.mode === 'test'
-            ? `Schutz im Testmodus ausgelöst: ${botSummary(guard)}. Die Position bleibt; „Bearbeiten“ im Reiter Bots startet ihn neu.`
-            : `Schutz ausgelöst: ${botSummary(guard)}. Die Position wird aufgelöst.`;
+      const { text, watching } = this.guardLine(guard);
       card.appendChild(h('p', { class: `small position-guard${watching ? '' : ' off'}` }, icon('shield'), h('span', {}, text)));
     }
     card.appendChild(actions);
     return card;
   }
 
-  /** Positions a protection can watch: read, in the wallet, not empty, with both token contracts. */
+  /** What the card of a position says about its protection. */
+  private guardLine(guard: GuardBot): { text: string; watching: boolean } {
+    const state = this.bots.state(guard.id);
+    const watching = guard.enabled && !state.done;
+    // a protection that went off is done until "Bearbeiten" starts it again: in the test mode the position stays
+    const text = watching
+      ? `Geschützt: ${botSummary(guard)}${guard.mode !== 'auto' ? ` (${guard.mode === 'test' ? 'Testmodus' : 'fragt vorher'})` : ''}`
+      : !guard.enabled
+        ? `Schutz aus: ${botSummary(guard)}`
+        : guard.mode === 'test'
+          ? `Schutz im Testmodus ausgelöst: ${botSummary(guard)}. Die Position bleibt; „Bearbeiten“ im Reiter Bots startet ihn neu.`
+          : `Schutz ausgelöst: ${botSummary(guard)}. Die Position wird aufgelöst.`;
+    return { text, watching };
+  }
+
+  /** Volatilities of pairs (Hyperliquid's candles), shared with the engine where it runs. */
+  private volatilities(): PairVolatility | undefined {
+    const request = this.hooks.platform.request;
+    return this.engine?.pairVolatility() ?? (request ? (this.pairVolatility ??= new PairVolatility((req, ms) => request(req, ms))) : undefined);
+  }
+
+  /**
+   * Positions a protection can watch: read, in the wallet, not empty, with both token contracts; those on Solana after
+   * the EVM ones.
+   */
   private guardPositions(): BotPosition[] {
     const engine = this.engine;
     if (!engine) return [];
     const out: BotPosition[] = [];
+    const solana: BotPosition[] = this.solanaView.positions.list.flatMap((slot) => {
+      const view = this.solanaView.positions.view(slot.id);
+      if (!view?.position || view.position.liquidity === 0n || view.notOwned) return [];
+      const tokens = [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol }));
+      const stable = tokens.findIndex((token) => isStableSymbol(token.symbol));
+      return [
+        {
+          slotId: slot.id,
+          chainId: SOLANA_CHAIN_ID,
+          pair: tokens.map((token) => token.symbol).join('/'),
+          label: SOLANA_DEX_NAMES[slot.dex],
+          tokens,
+          ...(stable >= 0 ? { stable } : {}),
+          solana: true,
+        },
+      ];
+    });
     for (const slot of engine.status().slots) {
       const view = slot.bot?.position;
       const addresses = view?.tokenAddresses ?? [];
@@ -5059,6 +5112,7 @@ export class AppUi {
         ref: { dex: slotDex(slot.settings), fee: view.feeTier, tickSpacing: view.tickSpacing },
       });
     }
+    out.push(...solana);
     return out;
   }
 
@@ -6187,9 +6241,8 @@ export class AppUi {
    */
   private async netRangeText(slot: SlotStatus, apr: AprView): Promise<{ text: string; best: number } | undefined> {
     const view = slot.bot?.position;
-    const request = this.hooks.platform.request;
     if (!view) return undefined;
-    const volatility = this.engine?.pairVolatility() ?? (request ? (this.pairVolatility ??= new PairVolatility((req, ms) => request(req, ms))) : undefined);
+    const volatility = this.volatilities();
     if (!volatility) return undefined;
     const sigma = await volatility.of(view.token0, view.token1).catch(() => undefined);
     if (sigma === undefined) return undefined;

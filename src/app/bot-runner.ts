@@ -91,7 +91,8 @@ import {
   type CarryBook,
   type CarryBot,
 } from '../bots.ts';
-import { HYPERCORE_ID, chainInfo, chainLabel } from '../chains.ts';
+import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
+import { SolanaPositionError, type SolanaPositions } from './solana-positions.ts';
 import {
   type CorePair,
   type CoreToken,
@@ -429,6 +430,8 @@ export interface BotRunnerHooks {
   candlePauseMs?: number;
   /** Relay, for the portfolio trader's stablecoins to another chain. */
   bridge?: BotBridge;
+  /** The Solana positions, for their protection. */
+  solana?: BotSolana;
   /** Vaults of the vault finder (DefiLlama). */
   finder(): PoolFinderState;
   /** Reads the finder's list again if it is older than this. */
@@ -441,6 +444,9 @@ export interface BotRunnerHooks {
   /** A bot sent a transaction (or an order): the wallet reads its balances again. */
   walletMoved?(): void;
 }
+
+/** What the protection of a position needs of the Solana positions (src/app/solana-positions.ts). */
+export type BotSolana = Pick<SolanaPositions, 'list' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance'>;
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
 export interface BotBridge {
@@ -961,7 +967,7 @@ export class BotRunner {
     // an action of an earlier look that never got its result: first find out whether it went out
     if (state.inFlight && !(await this.settleInFlight(bot, state, now))) throw new BotSkip(state.note ?? 'Prüft die letzte Aktion.');
     // the portfolio trader leaves out on its own the chains the app does not know (and needs none on paper)
-    const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : bot.kind === 'portfolio' || bot.kind === 'carry' ? [] : [bot.chainId];
+    const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : bot.kind === 'portfolio' || bot.kind === 'carry' || bot.chainId === SOLANA_RELAY_ID ? [] : [bot.chainId];
     const known = knownChainIds(this.hooks.settings);
     for (const chainId of chains) if (!known.includes(chainId)) throw new BotError(`${chainLabel(chainId)} ist in der App nicht eingerichtet.`);
     switch (bot.kind) {
@@ -1246,6 +1252,7 @@ export class BotRunner {
   // ---------------------------------------------------------------- protection of a position
 
   private async stepGuard(bot: GuardBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (bot.chainId === SOLANA_RELAY_ID) return this.stepSolanaGuard(bot, state, now, ctx);
     const engine = this.engine();
     // the pool switcher moves the position: the protection follows it into its new slot
     if (this.moving(bot.slotId)) {
@@ -1333,6 +1340,79 @@ export class BotRunner {
     });
     // a proposal waits for the user: the position is not rebalanced meanwhile
     if (state.pending) engine.holdRebalance(bot.slotId, state.pending.expiresAt);
+  }
+
+  /** The protection of a position on Solana: the same rules, with its own bot closing the position. */
+  private async stepSolanaGuard(bot: GuardBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const solana = this.hooks.solana;
+    if (!solana) throw new BotError('Diese App-Version kennt keine Solana-Positionen.');
+    const slot = solana.list.find((entry) => entry.id === bot.slotId);
+    if (!slot) {
+      state.done = true;
+      state.armedAt = undefined;
+      state.note = 'Die Position ist nicht mehr in der App (aufgelöst oder entfernt). Der Schutz ist beendet.';
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    if (solana.exitPending(bot.slotId)) {
+      state.note = 'Die Position wird gerade aufgelöst.';
+      if (ctx.confirmed) throw new BotSkip(state.note);
+      return;
+    }
+    let look: Awaited<ReturnType<BotSolana['guardLook']>>;
+    try {
+      look = await solana.guardLook(bot.slotId, bot.token);
+    } catch (error) {
+      // the position is gone or unreadable for good: a failure; no answer of the node or of Jupiter: tried again
+      throw error instanceof SolanaPositionError ? new BotError(error.message) : new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+    }
+    const { view, priceUsd: price } = look;
+    const [token, other] = view.tokenA.mint === bot.token ? [view.tokenA, view.tokenB] : [view.tokenB, view.tokenA];
+    if (token.mint !== bot.token || other.mint !== bot.other) throw new BotError('Die Position hat andere Token als beim Anlegen des Schutzes. Bitte den Schutz neu anlegen.');
+    if (!view.position && !slot.job) throw new BotError('Die Position gibt es auf Solana nicht mehr (dort geschlossen).');
+    if (price === undefined) throw new BotNoAnswer(`Kein Kurs für ${token.symbol} auf Solana.`);
+    state.lastPrice = price;
+    samplePrice(state, price, now);
+    const check = checkGuard(bot, state, price, now);
+    state.note = guardNote(bot, token.symbol, price, check, state.peakUsd);
+    solana.holdRebalance(bot.slotId, check.holds && ctx.mode !== 'test' ? now + GUARD_HOLD_MS : undefined);
+    if (!check.fire) {
+      if (ctx.confirmed) throw new BotSkip(`Die Bedingung gilt nicht mehr: ${state.note}`);
+      return;
+    }
+    const why = `${GUARD_TRIGGER_NAMES[bot.trigger]}, ${token.symbol} ${priceUsdText(price)}`;
+    const usd = view.valueUsd === undefined ? undefined : view.valueUsd + (view.earnedUsd ?? 0);
+    await this.act(bot, state, ctx, {
+      chainId: bot.chainId,
+      title: `${bot.pair} auflösen (${why})`,
+      lines: [
+        `Auslöser: ${state.note.replace(/ · erfüllt.*$/, '')}`,
+        bot.sell
+          ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht ${token.symbol} in ${other.symbol}.`
+          : `Zieht die Liquidität ab und holt Gebühren und Rewards; ${token.symbol} und ${other.symbol} bleiben im Wallet.`,
+        'Danach verwaltet der Bot die Position nicht mehr.',
+      ],
+      usd,
+      // it closes the whole position, whatever its value, and protects it: no limits
+      limited: false,
+      urgent: true,
+      run: async () => {
+        // the pass waits for it: the phone stays awake until the money is out
+        await solana.requestExit(bot.slotId, bot.sell ? bot.other : undefined, `Positions-Schutz: ${why}`);
+        return { text: `${bot.pair} wird aufgelöst (${why})${bot.sell ? `, ${token.symbol} wird in ${other.symbol} getauscht` : ''}.`, usd };
+      },
+      after: (outcome) => {
+        state.done = true;
+        state.armedAt = undefined;
+        solana.holdRebalance(bot.slotId, undefined);
+        state.note =
+          outcome === 'tested'
+            ? `Im Testmodus ausgelöst bei ${priceUsdText(price)}: die Position bleibt. „Bearbeiten“ startet den Schutz neu.`
+            : `Ausgelöst bei ${priceUsdText(price)}: die Position wird aufgelöst (Fortschritt im Protokoll).`;
+      },
+    });
+    // a proposal waits for the user: the position is not rebalanced meanwhile
+    if (state.pending) solana.holdRebalance(bot.slotId, state.pending.expiresAt);
   }
 
   // ---------------------------------------------------------------- pool switcher
@@ -4844,7 +4924,7 @@ export class BotRunner {
     }
     // kept before it runs (Hyperliquid's orders keep their own record): if the app ends now, the next look does not
     // send it again blindly (settleInFlight)
-    if (plan.chainId !== HYPERCORE_ID) {
+    if (plan.chainId !== HYPERCORE_ID && plan.chainId !== SOLANA_RELAY_ID) {
       const nonce = await (async () => this.hooks.wallet.provider(plan.chainId).getTransactionCount(engine.address, 'latest'))().catch(() => undefined);
       if (nonce !== undefined) {
         state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce };
@@ -5491,7 +5571,8 @@ export class BotRunner {
         // dropped: the position is managed as before, the protection looks again in an hour
         state.armedAt = undefined;
         state.retryAt = now + 3_600_000;
-        this.engineOrUndefined()?.holdRebalance(bot.slotId, undefined);
+        if (bot.chainId === SOLANA_RELAY_ID) this.hooks.solana?.holdRebalance(bot.slotId, undefined);
+        else this.engineOrUndefined()?.holdRebalance(bot.slotId, undefined);
         break;
       case 'switch':
         // dropped: proposed again after a day if the other pool stays better

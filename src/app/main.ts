@@ -123,8 +123,11 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   let operationKey = '';
   const syncOperation = () => {
     if (!platform.setOperation) return;
-    const open = engine?.rebalanceOpen() ? engine.openOperations() : [];
-    const text = open.map((op) => `${runningLabel(op.rebalance)} ${op.pair ?? op.label}`).join(' und ');
+    const open = [
+      ...(engine?.rebalanceOpen() ? engine.openOperations() : []).map((op) => `${runningLabel(op.rebalance)} ${op.pair ?? op.label}`),
+      ...ui.solanaOperations(),
+    ];
+    const text = open.join(' und ');
     const key = open.length ? `open:${text}` : '';
     if (key === operationKey) return;
     operationKey = key;

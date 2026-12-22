@@ -865,6 +865,8 @@ export function candleText(timeframe: Timeframe): string {
 
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const nonNegative = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+/** A token's mint on Solana (base58; only the protection of a Solana position names one). */
+const isMint = (value: unknown): value is string => typeof value === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
 const isToken = (value: unknown): value is string => value === NATIVE || (typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value));
 const amountText = (value: unknown): boolean => typeof value === 'string' && /^\d+(\.\d+)?$/.test(normalizeAmount(value)) && Number(normalizeAmount(value)) > 0;
 
@@ -916,7 +918,7 @@ export function checkBot(bot: BotSettings): void {
       return;
     case 'guard':
       if (!bot.slotId) fail('Bitte eine Position wählen.');
-      if (!isToken(bot.token) || bot.token === NATIVE || !isToken(bot.other) || bot.other === NATIVE) fail('Bitte den Token wählen, dessen Kurs zählt.');
+      if (![bot.token, bot.other].every((token) => (isToken(token) && token !== NATIVE) || isMint(token))) fail('Bitte den Token wählen, dessen Kurs zählt.');
       if (bot.token.toLowerCase() === bot.other.toLowerCase()) fail('Bitte den Token wählen, dessen Kurs zählt.');
       if (bot.trigger === 'price') {
         if (!positive(bot.priceUsd)) fail('Bitte eine Kurs-Grenze eingeben.');
