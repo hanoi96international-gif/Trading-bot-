@@ -31,19 +31,44 @@ aktualisieren.
 
 ## Stand und offene Punkte (22.12.2026 nachts, released ist 1.62.0)
 
-### Übergabe (22.12.2026 nachts, achtzehnter Stand): hier anfangen
+### Übergabe (22.12.2026 nachts, neunzehnter Stand): hier anfangen
 
-**Aufträge dieser Session** (Branch `claude/funny-darwin-aopvyd`): nach der vollständigen Liste `notes/offene-punkte.md`
-nur **„Weiter“** (1.58.0, 1.59.0), dann **„Pushen und dann weiter mit den anderen offenen Punkten“**: 1.59.0 auf main,
-Teil 4 der Liste in **1.60.0**, **1.61.0** und **1.62.0** (Abschnitte unten). **Als Nächstes:** In
-`notes/offene-punkte.md` stehen in Teil 4 und 5 nur noch Punkte mit wenig Ertrag oder solche, die echtes Geld bzw. das
-Gerät brauchen; das Wichtigste ist Teil 1 bis 3 (Nutzer: am Handy prüfen, Fristen, Fotos).
+**Stand:** 1.62.0 (versionCode 90) ist auf `main` (`081c8c8`), kein Code ist unveröffentlicht. Auf dem Branch
+`claude/funny-darwin-aopvyd` liegen danach nur Commits an dieser Datei und an `notes/offene-punkte.md`.
+
+**Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller Listen „Offen“, „Alle offenen Punkte“ und „Als
+Nächstes“ weiter unten in dieser Datei; die sind nur noch Geschichte.
+
+**Aufträge dieser Session, der Reihe nach** (Branch `claude/funny-darwin-aopvyd`): „Weiter“ (1.58.0, 1.59.0),
+**„Pushen und dann weiter mit den anderen offenen Punkten“** (1.59.0 auf main, dann 1.60.0, 1.61.0, 1.62.0, Abschnitte
+unten), **„Was ist noch alles offen? / Punkt 1 ist erledigt“** (Punkt 1 = ETH auf Arbitrum aufgefüllt; ob der Rebalance
+dort danach zu Ende lief, hat der Nutzer nicht gesagt), zuletzt **„Übergabe und die to do Liste aktualisieren“** (dieser
+Stand).
+
+**Als Nächstes:**
+1. **Offene Frage an den Nutzer:** Soll geprüft werden, ob die App in Kaminos Vaults auf Solana einzahlen kann (5 bis 8 %
+   laut DefiLlama), und es eingebaut werden, wenn es geht? Noch keine Antwort, nichts begonnen. Ansatz: wie Jupiter Lend
+   (Anteil als Token über einen Tausch kaufen, `src/solana/lending.ts`, `src/app/solana-bot.ts` `lend()`); zuerst nachsehen, ob Jupiter die
+   Anteile der Kamino-Vaults handelt und zu welchem Kurs hin und zurück.
+2. Sonst wartet das Wichtigste auf den Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos.
+   Meldet er einen Fehler, geht der vor allem anderen.
+
+**Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
+
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.62.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
+`pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`), `android/local.properties` und
+`android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
+`test:web`, Gradle mit `-Xlint:all --rerun-tasks`, `scripts/release.mjs`, Zertifikat, Commit mit genannten Pfaden (nicht
+die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
+`build:web`.
 
 **Umgebung:** „Trading-bot-“ (`env_018QiqbEyVEaUDoa4b7ntUho`), zuletzt um api.geckoterminal.com, api.orca.so,
 api-v3.raydium.io, polygon-bor-rpc.publicnode.com, api.merkl.xyz, aggregator-api.kyberswap.com, api.paraswap.io und
 mainnet.unichain.org ergänzt. Nicht frei: earn-service.kyberswap.com. **Ein Setup-Skript ist seit dem 22.12.2026
 gespeichert** (Werkzeuge nach `/opt/conan-tools`, `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); in einem
-leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session noch unbestätigt.
+leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session noch unbestätigt: zuerst `ls /opt/conan-tools`.
+Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
 
 ### 1.62.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 90): Solana zieht um und verzinst
 
@@ -289,9 +314,9 @@ rpc.hypurrscan.io, rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, sola
 api.dexscreener.com, api.coingecko.com, www.fables.fi (nicht: rpc-qnd.inkonchain.com, die zweite RPC von Ink).
 Werkzeuge von Hand nach `/opt/conan-tools` (Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6, `maven-mirror.gradle`,
 `xlint.gradle`; Skript im Scratchpad `setup/tools.sh`, etwa 5 min), `npm ci`, `android/local.properties`,
-`e2e/vorbereiten.sh`. Ein Setup-Skript ist an dieser Umgebung **noch nicht** gespeichert.
+`e2e/vorbereiten.sh`. (Ein Setup-Skript kam erst am 22.12.2026 dazu, siehe ganz oben.)
 
-### Alle offenen Punkte (Stand 20.12.2026 nachts)
+### Alte Liste der offenen Punkte (Stand 20.12.2026 nachts, überholt: es gilt `notes/offene-punkte.md`)
 
 **G. Bots, Auftrag des Nutzers („weitere revolutionäre Ideen“), der Reihe nach:**
 1. **Range-Optimierer** (released in 1.55.0). Messung (Skripte nur im Scratchpad `range-opt/`, Stundenkerzen
@@ -2346,8 +2371,8 @@ stables, Aktien, Edelmetalle, Rohstoffe, krypto-Körbe und ETFs“; „App schon
 
 ### Als Nächstes (Reihenfolge)
 
-AAA. **Als Nächstes (Session):** siehe „Alle offenen Punkte (Stand 20.12.2026 nachts)“ ganz oben (zuerst G1);
-   die Punkte unten sind die Prüfungen am Gerät je Release (Teil C dort).
+AAA. **Als Nächstes (Session):** siehe die Übergabe ganz oben und `notes/offene-punkte.md`; die Punkte unten sind nur
+   noch die Prüfungen am Gerät je Release bis 1.53.0 (für neuere steht „F. Am Gerät prüfen“ im Abschnitt des Releases).
 
 AAA000000000000000000000. **Nach 1.53.0 (nur der Nutzer):** Bots: Karte eines Bots nach einer Weile ohne Netz
    (Flugmodus) zeigt „Keine Verbindung (seit …)“, der Bot bleibt an und meldet „Verbindung wieder da“. Zins-Optimierer
@@ -4900,7 +4925,7 @@ tsx-Skripte, die `src/` importieren, müssen im Repo liegen (aus dem Scratchpad:
 und die Uniswap-V4-Artefakte (`npm pack` von v4-core, v4-periphery, universal-router; `e2e/uniswap-v4-artefakte.mjs`
 schreibt `e2e/uniswap-v4-artefakte/`, gitignored).
 
-**Setup-Skript der Umgebung (gespeichert am 16.12.2026 nach 1.16.1):** Es läuft, wenn ein Container frisch gebaut
+**Setup-Skript der Umgebung (an der heutigen Umgebung gespeichert am 22.12.2026, an einer früheren am 16.12.2026):** Es läuft, wenn ein Container frisch gebaut
 wird, und legt Android-SDK, Gradle 8.14.9, Foundry, solc 0.7.6 und die Init-Skripte `maven-mirror.gradle` und
 `xlint.gradle` nach **`/opt/conan-tools`**. Ist der Checkout `Trading-bot-` da, folgen `npm ci`,
 `android/local.properties` und `e2e/vorbereiten.sh`; scheitert dieser Teil, startet die Session trotzdem (Meldung

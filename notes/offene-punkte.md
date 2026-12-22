@@ -16,7 +16,8 @@ Erledigt (Nutzer, 22.12.2026): Arbitrum-Position, ETH aufgefüllt.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
-- **Rebalance:** enge Range (±0,5 %), Pool auf Ink eröffnen (früher „execution error“), wenig Gas (Protokoll
+- **Rebalance:** Arbitrum-Position nach dem Auffüllen von ETH: Läuft er bis zum Ende durch (Foto vom Protokoll)? Enge
+  Range (±0,5 %), Pool auf Ink eröffnen (früher „execution error“), wenig Gas (Protokoll
   „Gebühren-Obergrenze … gesenkt“, „⛽ Gas aus dem Budget nachgekauft“).
 - **Automatik:** „Compound automatisch (nach Gas)“, „Range automatisch“, Tageslimit bei engen Ranges.
 - **Bots klein mit echtem Geld (erst Testmodus):** Sparplan, Kurs-Order, Zins-Optimierer, Ernte-Bot, Gas-Wächter,
@@ -33,8 +34,8 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 
 ## 3. Antworten und Material vom Nutzer
 
-1. **Fables-Spiegel:** läuft etwa 4- bis 8-mal am Tag statt alle 15 min (21.12.2026: 02:33, 09:37, 19:30 UTC, alle
-   erfolgreich). So lassen oder externer Zeitgeber (braucht einen GitHub-Schlüssel des Nutzers)? Seit 1.47.0 gefragt.
+1. **Fables-Spiegel:** läuft etwa 3- bis 6-mal am Tag statt alle 15 min (21.12.2026: 02:33, 09:37, 19:30 UTC, 22.12.:
+   01:48, 08:03 UTC, alle erfolgreich). Empfehlung: so lassen; sonst externer Zeitgeber (braucht einen GitHub-Schlüssel des Nutzers). Seit 1.47.0 gefragt.
 2. **Graue Token-Logos:** Foto (DEX- und Chain-Logos sind seit 1.35.0 eingebaut).
 3. **„Die App hat noch zu viele Fehler“:** Fotos der Fehler.
 4. **„Wie meine neue Wallet-App“:** Screenshots.
@@ -57,18 +58,24 @@ Tausche über KyberSwap und Velora auf Forks ausgeführt.
 Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der DEXe hängen an der Position).
 
 1. **Mehr Zinsen auf Solana:** Kamino zahlt laut DefiLlama in manchen Vaults 5 bis 8 %; ob die App deren Anteile wie die
-   von Jupiter Lend über einen Tausch kaufen kann, ist nicht geprüft.
+   von Jupiter Lend über einen Tausch kaufen kann, ist nicht geprüft. Dem Nutzer am 22.12.2026 vorgeschlagen, **Antwort steht aus**.
 2. **Weitere Chains:** Ertrag der Pools am Tag laut DefiLlama (22.12.2026, nur DEXe, die der Code ohne neues Modell
    könnte): Monad Uniswap V3 3,9 Tsd. $ (4,4 Mio. $ TVL), Sonic Shadow 1,7 Tsd. $, Linea Etherex 1,4 Tsd. $, Celo Uniswap
    V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
 3. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
 4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
+5. **Kleinigkeit in der Oberfläche:** Im Hinweis „Besserer Pool“ bricht die Zeile zwischen Zahl und „%“ um („75 / %“);
+   geschütztes Leerzeichen wie im Reiter Bots (`glue` in `bots-ui.ts`).
+6. **CLAUDE.md kürzen:** Die Datei hat rund 480 KB und wird in jeder neuen Session ganz geladen. Die Abschnitte bis etwa
+   1.56.0 könnten in eine eigene Datei (z. B. `notes/verlauf.md`), hier blieben Übergabe, Regeln, Umgebung, Release-Weg,
+   Code-Karte und Stolpersteine. Dem Nutzer vorschlagen.
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
 - Perps und Funding-Carry nur gegen eine nachgespielte Börse; Pool-Wechsler über Chains nur gegen nachgespieltes Relay.
 - Browser: ob die App `evmUserModify` für ramses.xyz signiert.
 - Thena-Bonus in der APR (Bonus gerade 0).
+- KyberSwap auf dem Base-Fork: der dritte Tausch (cbBTC → ETH) kam wegen des langsamen RPC nicht dran.
 - Setup-Skript der Umgebung (gespeichert am 22.12.2026) in einer frischen Session: `ls /opt/conan-tools`.
 
 ## 6. Entschieden, nicht bauen
