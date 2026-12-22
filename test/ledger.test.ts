@@ -122,6 +122,31 @@ test('a price that is missing right now is asked for again; a token without one 
   assert.deepEqual(entry.moves.map((move) => [move.symbol, move.usd]), [['USDC', undefined], ['ETH', undefined]]);
 });
 
+test('a missing price does not read the transaction again; a resting app asks nothing', async () => {
+  let reads = 0;
+  let resting = false;
+  const { ledger, clock } = ledgerWith({
+    usd: async () => undefined,
+    resting: () => resting,
+    read: async () => {
+      reads++;
+      return { flows: new Map([[USDC, -100_000_000n]]), gas: 1n };
+    },
+  });
+  ledger.track({ chainId: '8453', hash: HASH, kind: 'swap' });
+  resting = true;
+  clock.now += 60_000;
+  await ledger.work();
+  assert.equal(reads, 0);
+  resting = false;
+  for (let i = 0; i < 5; i++) {
+    clock.now += 30_000;
+    await ledger.work();
+  }
+  assert.equal(reads, 1);
+  assert.equal(ledger.months().length, 1);
+});
+
 test('a name that comes after the transaction was read still lands at it', async () => {
   const { ledger, clock } = ledgerWith();
   ledger.track({ chainId: '8453', hash: HASH });

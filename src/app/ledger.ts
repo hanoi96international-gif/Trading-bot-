@@ -61,6 +61,8 @@ export interface LedgerHooks {
   read(chainId: string, hash: string, tries: number): Promise<TransactionContent | undefined>;
   token(chainId: string, token: string): Promise<{ symbol: string; decimals: number } | null | undefined>;
   usd(chainId: string, token: string): Promise<number | undefined>;
+  /** True while the app must ask nothing (closed, with the bot off): the ledger waits as well. */
+  resting?(): boolean;
   /** A row was added or named. */
   changed?(): void;
   now?(): number;
@@ -114,6 +116,8 @@ export class Ledger {
   private queue: Waiting[];
   private working = false;
   private timer?: ReturnType<typeof setTimeout>;
+  /** Read, but waiting for a price: only that is asked for again. */
+  private readonly contents = new WeakMap<Waiting, TransactionContent>();
 
   constructor(private readonly hooks: LedgerHooks) {
     this.queue = parse<Waiting>(hooks.storage.get(QUEUE_KEY)).filter((entry) => typeof entry.hash === 'string' && typeof entry.chainId === 'string');
@@ -159,6 +163,7 @@ export class Ledger {
     this.working = true;
     try {
       for (const entry of [...this.queue]) {
+        if (this.hooks.resting?.()) break;
         if ((entry.nextAt ?? 0) > this.now()) continue;
         let unknown = false;
         let done: Awaited<ReturnType<Ledger['read']>>;
@@ -184,13 +189,14 @@ export class Ledger {
     } finally {
       this.working = false;
       this.saveQueue();
-      if (this.queue.length) this.later(Math.max(1000, Math.min(...this.queue.map((entry) => entry.nextAt ?? 0)) - this.now() + 50));
+      if (this.queue.length) this.later(Math.max(this.hooks.resting?.() ? RETRY_MS : 1000, Math.min(...this.queue.map((entry) => entry.nextAt ?? 0)) - this.now() + 50));
     }
   }
 
   private async read(entry: Waiting): Promise<(Pick<LedgerEntry, 'moves' | 'gas'> & { priced: boolean }) | undefined> {
-    const content = await this.hooks.read(entry.chainId, entry.hash, entry.tries ?? 0);
+    const content = this.contents.get(entry) ?? (await this.hooks.read(entry.chainId, entry.hash, entry.tries ?? 0));
     if (!content) return undefined;
+    this.contents.set(entry, content);
     const moves: LedgerMove[] = [];
     const gasSymbol = entry.chainId === SOLANA_RELAY_ID ? 'SOL' : (chainInfo(entry.chainId)?.gasSymbol ?? 'ETH');
     const gasDecimals = entry.chainId === SOLANA_RELAY_ID ? 9 : 18;

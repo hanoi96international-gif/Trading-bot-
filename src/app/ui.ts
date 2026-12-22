@@ -553,6 +553,7 @@ export class AppUi {
       },
       token: (chainId, token) => (chainId === SOLANA_CHAIN_ID ? this.solanaView.tokenMeta(token) : this.wallet.token(chainId, token)),
       usd: usdOf,
+      resting: () => this.hidden() && !this.hooks.settings.running,
       changed: () => {
         if (this.tab === 'verlauf') this.update();
       },
