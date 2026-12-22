@@ -5100,15 +5100,13 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
   ok('Freigaben: unbegrenzte Freigabe aus dem Browser gefunden (Vertrag, Betrag in Gefahr) und mit einer Transaktion entzogen');
 
   // the history as a table
-  await until(
-    'Kassenbuch gelesen',
-    async () => {
-      const stored = await storage();
-      const open = JSON.parse(stored['kassenbuch-offen'] ?? '[]') as { at: number }[];
-      return JSON.parse(stored.kassenbuch ?? '[]').length > 0 && open.every((entry) => Date.now() - entry.at < 100_000);
-    },
-    150,
-  );
+  const overdue = async () => (JSON.parse((await storage())['kassenbuch-offen'] ?? '[]') as { at: number; chainId: string; hash: string; kind: string; title: string; tries?: number }[]).filter((entry) => Date.now() - entry.at >= 100_000);
+  await until('Kassenbuch gelesen', async () => JSON.parse((await storage()).kassenbuch ?? '[]').length > 0 && (await overdue()).every((entry) => entry.tries), 150);
+  // what is asked for again and again: only what the played services named and no chain ever had
+  for (const entry of await overdue()) {
+    console.log(`  noch offen: ${entry.kind} „${entry.title}“, Chain ${entry.chainId}, ${entry.hash}, ${entry.tries} Versuche`);
+    if (entry.chainId === '8453') assert.equal(await provider.getTransactionReceipt(entry.hash), null, `nicht gelesen, obwohl die Chain sie kennt: ${JSON.stringify(entry)}`);
+  }
   await gotoTab('Verlauf');
   await page.locator('.ledger-card').getByRole('button', { name: 'Als Tabelle speichern' }).click();
   const savedFile = async () => JSON.parse((await page.evaluate(() => localStorage.getItem('__saved'))) ?? '{}') as { name?: string; mime?: string; text?: string };

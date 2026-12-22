@@ -79,8 +79,16 @@ Code steht:
   exist“ mit genau dessen Adresse). Nicht mit echtem Geld geprüft.
 - **Nebenbei gefunden:** Die Prozentzahl der Summe war viel zu hoch, solange erst ein Teil des Zeitraums aufgezeichnet war
   („+348 %“ im Tagesbericht des App-Tests).
-- @@PRIVAT@@
-- **Tests (alle grün):** @@TESTS@@
+- **Privat senden:** nur gegen nachgespielte Knoten geprüft, die echten waren in der Sandbox gesperrt (rpc.mevblocker.io,
+  rpc.flashbots.net, bscrpc.pancakeswap.finance, rpc.48.club). `npm run check:privat` prüft sie ohne Geld, sobald sie frei sind.
+- **App-Test, Kassenbuch:** Transaktionen der nachgespielten Solana-Kette bleiben dort „offen“ (sie kennt kein
+  `getTransaction`). An der echten Kette gelesen (drei Tausche über Jupiter): Gebühr und Mengen stimmen.
+- **Tests (alle grün):** `npm test` 671, `tsc`, `npm run test:app` ganz grün 109 ✔ (218 Zeilen), `npm run test:web` 15 ✔, `npm run
+  e2e` 80 ✔, `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔, `fork:rebalance` 2 ✔; aus einer
+  sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen,
+  signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
+
+**H. Am Gerät prüfen (nur der Nutzer), aus 1.64.0:** siehe „Neu in 1.64.0“ in `notes/offene-punkte.md`, Teil 2
 
 ### 1.63.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 91): Gewinn und Verlust bleiben
 
