@@ -12,7 +12,6 @@
 // minute: the script waits between them and keeps every answer in the cache folder (default: a temporary folder), so
 // a second run reads them from there (delete the folder for fresh data). It shares the folder with
 // scripts/rwa-katalog.mjs.
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -197,19 +196,53 @@ const RPCS = {
   999: 'https://rpc.hypurrscan.io',
 };
 const ERC20 = new Interface(['function decimals() view returns (uint8)']);
-async function decimalsOf(chainId, address) {
-  if (!RPCS[chainId]) return undefined;
-  try {
-    const data = ERC20.encodeFunctionData('decimals');
-    const body = await cached(`rpc-${chainId}-${createHash('sha1').update(`${address}:${data}`).digest('hex').slice(0, 12)}.json`, RPCS[chainId], 100, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: address, data }, 'latest'] }),
-    });
-    return typeof body.result === 'string' && body.result.length > 2 ? Number(ERC20.decodeFunctionResult('decimals', body.result)[0]) : undefined;
-  } catch {
-    return undefined;
+const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
+const AGGREGATE = new Interface(['function aggregate3((address target, bool allowFailure, bytes callData)[] calls) returns ((bool success, bytes returnData)[])']);
+/** Decimals of the chain's tokens, 100 in one call over Multicall3; missing where the RPC or the token does not answer. */
+async function decimalsOn(chainId, addresses) {
+  const out = new Map();
+  if (!RPCS[chainId]) return out;
+  for (let i = 0; i < addresses.length; i += 100) {
+    const part = addresses.slice(i, i + 100);
+    const calls = part.map((target) => ({ target, allowFailure: true, callData: ERC20.encodeFunctionData('decimals') }));
+    try {
+      const response = await fetch(RPCS[chainId], {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: MULTICALL3, data: AGGREGATE.encodeFunctionData('aggregate3', [calls]) }, 'latest'] }),
+      });
+      const [results] = AGGREGATE.decodeFunctionResult('aggregate3', (await response.json()).result);
+      results.forEach(({ success, returnData }, index) => {
+        const value = success && returnData.length === 66 ? Number(BigInt(returnData)) : undefined;
+        if (value !== undefined && value <= 36) out.set(part[index], value);
+      });
+    } catch (error) {
+      console.warn(`Nachkommastellen auf ${chainId}: ${error.message}`);
+    }
   }
+  return out;
+}
+
+// tokens of the last list that CoinGecko's ranking dropped meanwhile: they stay while their pools are deep enough
+for (const [chainId, rows] of Object.entries(lastList())) {
+  const chain = Object.values(CHAINS).find((entry) => entry.chainId === chainId);
+  for (const row of rows) {
+    const key = `${chain?.network}:${row[0]}`;
+    if (chain && !candidates.has(key)) candidates.set(key, { last: row, coin: { symbol: row[1], name: row[2] }, kind: row[4], chain, address: row[0] });
+  }
+}
+
+/** The rows by chain as the last run wrote them (plain JSON arrays in the file). */
+function lastList() {
+  const out = {};
+  if (!existsSync(OUT)) return out;
+  let chainId;
+  for (const line of readFileSync(OUT, 'utf8').split('\n')) {
+    chainId = /^  '(\d+)': \[$/.exec(line)?.[1] ?? chainId;
+    const row = /^    (\[.*\]),$/.exec(line)?.[1];
+    if (chainId && row) (out[chainId] ??= []).push(JSON.parse(row));
+  }
+  return out;
 }
 
 const byChain = new Map();
@@ -235,11 +268,19 @@ console.log('');
 // ------------------------------------------------------------------ write
 
 const rowsByChain = {};
-for (const { coin, kind, chain, address } of candidates.values()) {
+const listed = [...candidates.values()].filter(({ chain, address, kind }) => (market.get(`${chain.chainId}:${address}`)?.liquidity ?? 0) >= MIN_LIQUIDITY[kind]);
+const decimalsByChain = {};
+for (const chainId of new Set(listed.map(({ chain }) => chain.chainId))) {
+  decimalsByChain[chainId] = await decimalsOn(chainId, listed.filter(({ chain }) => chain.chainId === chainId).map(({ address }) => address));
+}
+for (const { coin, kind, chain, address, last } of listed) {
   const live = market.get(`${chain.chainId}:${address}`);
-  if (!live || live.liquidity < MIN_LIQUIDITY[kind]) continue;
   // -1: the app reads the decimals from the contract
-  const decimals = (await decimalsOf(chain.chainId, address)) ?? -1;
+  const decimals = decimalsByChain[chain.chainId].get(address) ?? -1;
+  if (last) {
+    (rowsByChain[chain.chainId] ??= []).push([...last.slice(0, 3), decimals, ...last.slice(4, 7), Math.round(live.liquidity)]);
+    continue;
+  }
   // the symbol as the contract writes it ("NVDAon"); CoinGecko has small letters
   const symbol = live.symbol && live.symbol.toLowerCase() === coin.symbol.toLowerCase() ? live.symbol : coin.symbol.toUpperCase();
   const image = /\/coins\/images\/(\d+\/)(?:thumb|small|large)\/([^?]+)/.exec(coin.image ?? '');
