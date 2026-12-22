@@ -21,8 +21,8 @@ export interface ReportInput {
 }
 
 const dollars = (exact: number, signed = false) => {
-  // to the cent first: "−0,00 $" is no loss
-  const value = Math.round(exact * 100) / 100;
+  // "−0,00 $" is no loss
+  const value = Math.abs(exact) < 0.005 ? 0 : exact;
   return `${signed && value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 };
 
