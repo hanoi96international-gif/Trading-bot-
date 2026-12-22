@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 22.12.2026 nachts, zu 1.64.0)
+# Offene Punkte (Stand 22.12.2026 nachts, zu 1.65.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -16,6 +16,9 @@ Erledigt (Nutzer, 22.12.2026): Arbitrum-Position, ETH aufgefüllt.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.65.0:** Bei „Range automatisch“ im Protokoll schauen, ob die gewählte Breite nach dem zweiten Rebalance
+  passt (in Pools ab 0,3 % oft enger als bisher). Eine neue Sicherung speichern: Erst sie enthält die Verträge, die du im
+  Browser freigegeben hast.
 - **Neu in 1.64.0:** „Verdient“ und „Gegen nur halten“ auf jeder Karte (zählt ab dem Update); Sicherung speichern und die
   Datei an einen anderen Ort legen; Freigaben ansehen; Tagesbericht um 20 Uhr; Wächter bei healthchecks.io einrichten;
   Tabelle speichern; im Protokoll beim Rebalance „über KyberSwap/Velora … mehr als im eigenen Pool“; HLP klein (4 Tage
@@ -82,14 +85,18 @@ Pool“ und benannte Hyperliquid-Signaturen im Browser.
 
 Recherche zu Bots (22.12.2026, `notes/bot-ideen/README.md`, Abschnitte 3 bis 8): gemessen und **nicht** gebaut, weil kein
 verlässliches Plus: Neuaufstellen ohne Tausch, Donchian-, Momentum- und Schwankungs-Regeln für den Portfolio-Trader,
-Sparplan nach Kurs, eigener Bot für Stablecoin-Paare. Noch nicht untersucht: feste Zinsen über Pendle; die Annahme für
-Tauschkosten in `src/range-economics.ts` könnte sinken, seit der Tausch über Aggregatoren geht.
+Sparplan nach Kurs, eigener Bot für Stablecoin-Paare, feste Zinsen über Pendle (der Vault-Finder zeigt sie).
+
+Erledigt in 1.65.0: echte Tauschkosten in „Range automatisch“, Rückerstattung der Bridge als ETH, Prüfung der
+Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei Fehler in der Sicherung behoben).
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
-- Perps und Funding-Carry nur gegen eine nachgespielte Börse.
+- Perps und Funding-Carry: Signaturen und Lesen sind an der echten Börse geprüft (`npm run check:hyperliquid`,
+  22.12.2026), eine Order mit Geld nie. Der Ablauf der Bots nur gegen eine nachgespielte Börse.
 - Pool-Wechsler über Chains: Angebot und Einzahlung bei Relay sind mit echten Angeboten auf Forks geprüft (`npm run
-  fork:relay`, 22.12.2026, Base ↔ Arbitrum, USDC und WETH, −0,01 bis −0,07 %); die Ankunft nur nachgespielt.
+  fork:relay`, 22.12.2026, Base ↔ Arbitrum, USDC und WETH, −0,01 bis −0,07 %); Ankunft und Rückerstattung nur
+  nachgespielt (den Status echter Vorgänge gibt Relay nur mit Schlüssel heraus: mit dem Schlüssel des Nutzers prüfbar).
 - Privat senden (Ethereum, BNB Chain): Die echten Knoten antworten wie erwartet (`npm run check:privat`), ein echter Tausch darüber steht aus.
 - HLP: Der Server nahm die Signatur an (Wegwerf-Schlüssel ohne Konto), nie mit echtem Geld eingezahlt.
 - Thena-Bonus in der APR (Bonus gerade 0).

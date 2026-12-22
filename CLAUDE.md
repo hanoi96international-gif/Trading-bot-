@@ -29,17 +29,16 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (22.12.2026 nachts, released ist 1.64.0)
+## Stand und offene Punkte (22.12.2026 nachts, released ist 1.65.0)
 
-### Übergabe (22.12.2026 nachts, einundzwanzigster Stand): hier anfangen
+### Übergabe (22.12.2026 nachts, zweiundzwanzigster Stand): hier anfangen
 
-**Stand:** 1.64.0 (versionCode 92) ist auf `main`.
+**Stand:** 1.65.0 (versionCode 93) ist auf `main`.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/funny-darwin-aopvyd`): „Alles umsetzen / Ebenso recherchieren welche Bots man noch
-einbauen kann und wie man die aktuellen bzw. die bereits vorhandenen optimiert“ (Antwort auf die acht Vorschläge vom 22.12.2026).
-Erledigt mit 1.64.0, Abschnitt unten; die Messungen stehen in `notes/bot-ideen/README.md`.
+**Letzter Auftrag** (Branch `claude/funny-darwin-aopvyd`): „Weiter mit den anderen offenen Punkten“. Erledigt mit 1.65.0,
+Abschnitt unten: Was ohne Handy und Geld des Nutzers zu prüfen oder zu bauen war, ist durch.
 
 **Als Nächstes:**
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Relay-Schlüssel, Prüfung am Handy, Fotos. Meldet er einen
@@ -49,7 +48,7 @@ Erledigt mit 1.64.0, Abschnitt unten; die Messungen stehen in `notes/bot-ideen/R
 
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.64.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.65.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -64,6 +63,26 @@ rpc.48.club, rpc-bsc.48.club) ergänzt. Nicht frei: earn-service.kyberswap.com. 
 gespeichert** (Werkzeuge nach `/opt/conan-tools`, `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); in einem
 leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session noch unbestätigt: zuerst `ls /opt/conan-tools`.
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.65.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 93): echte Tauschkosten, Prüfungen
+
+Bedienung in der README („Welche Breite lohnt sich?“, „Sicherung“, Pool-Wechsler „Auch auf anderen Chains“), Aufbau dort
+unter „Für Entwickler“. Was nicht im Code steht:
+- **Range automatisch:** Messung der Tauschkosten in `notes/bot-ideen/README.md`, Abschnitt 10 (`tauschkosten.ts`). In
+  Pools ab 0,3 % wählt der Bot nach dem ersten Rebalance oft eine engere Range als bisher.
+- **Hyperliquid** (`npm run check:hyperliquid`, 22.12.2026): Alle 17 signierten Aktionen (Orders, Stops, Hebel, Storno,
+  Spot, große Blöcke, HLP, Überträge) erkennt die echte Börse, 16 Konten von Händlern liest die App richtig. Dabei
+  gefunden: `floorTo` verlor bei großen Zahlen die letzte Stelle. Nie eine Order mit Geld geschickt.
+- **Relay:** WETH kommt laut Angebot (`details.refundCurrency`) als ETH auf der Start-Chain zurück; vorher fand der
+  Pool-Wechsler dann kein WETH für den alten Pool. Den Status echter Bridge-Vorgänge gibt Relay nur mit Schlüssel heraus:
+  Die Ankunft bleibt nachgespielt.
+- **Durchsicht von 1.64.0:** Eine zurückgeholte Sicherung hätte einen angefangenen Umzug oder wartenden Kauf eines Bots
+  fortgesetzt (`settledBot`), und die im Browser freigegebenen Verträge fehlten darin.
+- **Pendle:** nicht gebaut, Abschnitt 9 in `notes/bot-ideen/README.md`.
+- **Tests (alle grün):** `npm test` 674, `tsc`, `npm run test:app` 109 ✔, `npm run test:web` 15 ✔, `npm run e2e`
+  80 ✔, `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔; aus einer sauberen `git worktree`:
+  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
+  geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.64.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 92): Verdienst, Sicherung, Werkzeuge
 
