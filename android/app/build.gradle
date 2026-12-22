@@ -17,8 +17,8 @@ android {
         applicationId 'de.aerobot.rebalancer'
         minSdk 26
         targetSdk 36
-        versionCode 90
-        versionName '1.62.0'
+        versionCode 91
+        versionName '1.63.0'
     }
 
     signingConfigs {
