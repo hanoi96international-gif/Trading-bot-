@@ -1,16 +1,11 @@
 {
-  "versionCode": 92,
-  "versionName": "1.64.0-web",
-  "sw": "92-1e632e8fe8d5",
+  "versionCode": 93,
+  "versionName": "1.65.0-web",
+  "sw": "93-da96204b7be0",
   "notes": [
-    "Verdienst je Position: Gebühren und Rewards, Kosten und der Vergleich mit „nur halten“ stehen auf jeder Karte (zählt ab diesem Update)",
-    "Mehr beim Tauschen: Rebalance, Compound und Auflösen nehmen KyberSwap oder Velora, wenn der Weg mehr bringt als der eigene Pool",
-    "Sicherung: Gewinn/Verlust, Einstellungen, Bots und Verlauf als verschlüsselte Datei (Optionen → Sicherung)",
-    "Freigaben ansehen und entziehen (Optionen → Freigaben)",
-    "Tagesbericht als Meldung und ein Wächter, der dich warnt, wenn die App steht",
-    "Knopf „Alle Positionen auflösen“",
-    "Privat senden auf Ethereum und BNB Chain: Mitleser sehen deine Tausche nicht vorher",
-    "Alle Transaktionen als Tabelle speichern (Reiter Verlauf)",
-    "USDC im HLP-Vault von Hyperliquid anlegen und zurückholen (Reiter Swap → Bridge)"
+    "Range automatisch rechnet mit den echten Tauschkosten deiner Position und wählt in Pools ab 0,3 % oft eine bessere, engere Range",
+    "Pool-Wechsler über Chains: Gibt die Bridge WETH als ETH zurück, wandelt der Bot es um und legt die Position wieder an",
+    "Sicherung: Angefangene Umzüge und wartende Käufe der Bots laufen nach dem Zurückholen nicht weiter; die im Browser freigegebenen Verträge sind jetzt dabei",
+    "Hyperliquid: Mengen mit vielen Stellen werden genauer gerundet; alle Aktionen an der echten Börse geprüft (ohne Geld)"
   ]
 }
