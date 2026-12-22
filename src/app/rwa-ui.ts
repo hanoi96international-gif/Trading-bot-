@@ -72,6 +72,8 @@ export interface EtfViewHooks {
 }
 
 const SHOWN_STEP = 25;
+/** Below this a token has a pool in name only: no buying, and the card says so. */
+const MIN_POOL_USD = 1_000;
 /** Markets of Hyperliquid shown at first, and more with each tap. */
 const HL_STEP = 10;
 
@@ -674,7 +676,8 @@ export class EtfView {
     const price = markets.find((market) => market.priceUsd !== undefined)?.priceUsd;
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
-    const tradable = best.liquidityUsd >= 1_000 && this.hooks.chainReady(best.chainId);
+    const hasPool = best.liquidityUsd >= MIN_POOL_USD;
+    const tradable = hasPool && this.hooks.chainReady(best.chainId);
     const chainRows = markets.slice(0, 4).map((market) =>
       h(
         'li',
@@ -731,13 +734,13 @@ export class EtfView {
       token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
       h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows),
       token.solana && token.solana.liquidityUsd > 0 ? this.solanaLine(token, token.solana) : null,
-      best.liquidityUsd > 0
+      hasPool
         ? this.yieldBox(token)
         : h(
             'p',
             { class: 'small etf-untraded' },
             icon('info'),
-            `Noch kein DEX-Pool auf den Chains der App: hier nicht zu kaufen. Ausgabe und Handel über ${issuer.name}` +
+            `Noch kein DEX-Pool ${best.liquidityUsd > 0 ? `mit nennenswerter Liquidität (der größte hat ${compact(best.liquidityUsd)})` : 'auf den Chains der App'}: hier nicht zu kaufen. Ausgabe und Handel über ${issuer.name}` +
               (issuer.url ? ` (${issuer.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')})` : '') +
               '; sobald es einen Pool gibt, zeigt die App ihn hier.',
           ),
