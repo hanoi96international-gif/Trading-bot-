@@ -3,7 +3,7 @@ import type { PostFn } from '../http.ts';
 import { hostOf } from '../http.ts';
 import { sleep } from '../timers.ts';
 import { decodeBase64, encodeBase64 } from './base.ts';
-import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, mintUiMultiplier } from './programs.ts';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, WSOL_MINT, mintUiMultiplier } from './programs.ts';
 import { transactionId } from './tx.ts';
 
 /** Public nodes without a key; in a browser (web app) only publicnode answers, see NODE_REFUSES. */
@@ -68,6 +68,8 @@ export class SolanaRpc {
   private next = 0;
   private readonly rents = new Map<number, bigint>();
   private id = 1;
+  /** The app's ledger (src/app/ledger.ts): a confirmed transaction of the wallet, and what it was once that is known. */
+  report?: (signature: string, name?: { kind: string; title?: string }) => void;
 
   constructor(
     private readonly post: PostFn,
@@ -260,6 +262,38 @@ export class SolanaRpc {
     return [...keys, ...(loaded?.writable ?? []), ...(loaded?.readonly ?? [])];
   }
 
+  /**
+   * What a landed transaction changed for `owner`: raw amounts by mint (wrapped SOL counted as SOL, which is
+   * 'native'), and the fee if the owner paid it. Undefined where the node does not know the transaction.
+   */
+  async transactionFlows(signature: string, owner: string): Promise<{ flows: Map<string, bigint>; fee: bigint } | undefined> {
+    interface TokenBalance {
+      mint?: string;
+      owner?: string;
+      uiTokenAmount?: { amount?: string };
+    }
+    const result = await this.call<{
+      transaction?: { message?: { accountKeys?: unknown[] } };
+      meta?: { err?: unknown; fee?: number; preBalances?: number[]; postBalances?: number[]; preTokenBalances?: TokenBalance[]; postTokenBalances?: TokenBalance[] } | null;
+    } | null>('getTransaction', [signature, { encoding: 'json', maxSupportedTransactionVersion: 1, commitment: 'confirmed' }]);
+    if (!result?.meta) return undefined;
+    const { meta } = result;
+    const keys = (result.transaction?.message?.accountKeys ?? []).map((key) => (typeof key === 'string' ? key : (key as { pubkey?: string })?.pubkey));
+    const paid = keys[0] === owner ? BigInt(meta.fee ?? 0) : 0n;
+    const flows = new Map<string, bigint>();
+    const add = (mint: string, amount: bigint) => flows.set(mint, (flows.get(mint) ?? 0n) + amount);
+    const index = keys.indexOf(owner);
+    if (index >= 0) add('native', BigInt(meta.postBalances?.[index] ?? 0) - BigInt(meta.preBalances?.[index] ?? 0) + paid);
+    for (const [list, sign] of [[meta.postTokenBalances, 1n], [meta.preTokenBalances, -1n]] as const) {
+      for (const entry of list ?? []) {
+        if (entry.owner !== owner || !entry.mint) continue;
+        add(entry.mint === WSOL_MINT ? 'native' : entry.mint, sign * BigInt(entry.uiTokenAmount?.amount ?? 0));
+      }
+    }
+    for (const [mint, amount] of flows) if (amount === 0n) flows.delete(mint);
+    return { flows, fee: paid };
+  }
+
   /** A transaction of any age: undefined where the node does not know it, else whether it failed. */
   async landed(signature: string): Promise<{ err: unknown } | undefined> {
     const result = await this.call<{ meta?: { err?: unknown } | null } | null>('getTransaction', [
@@ -327,7 +361,10 @@ export async function sendAndConfirm(
       continue;
     }
     if (state?.err) throw new SolanaSendError(`Die Transaktion ist gescheitert (${JSON.stringify(state.err)}).`);
-    if (state?.confirmed) return signature;
+    if (state?.confirmed) {
+      rpc.report?.(signature);
+      return signature;
+    }
     if (round % 2 === 1) {
       let height: number | undefined;
       try {
@@ -338,7 +375,10 @@ export async function sendAndConfirm(
       if (height !== undefined && height > lastValidBlockHeight) {
         // one last look: it may have landed in the last blocks
         const last = await rpc.status(signature).catch(() => undefined);
-        if (last?.confirmed && !last.err) return signature;
+        if (last?.confirmed && !last.err) {
+          rpc.report?.(signature);
+          return signature;
+        }
         throw new SolanaSendError('Die Transaktion kam nicht rechtzeitig in einen Block (abgelaufen). Es wurde nichts ausgeführt.', true);
       }
       rpc.send(signed).catch(() => undefined);

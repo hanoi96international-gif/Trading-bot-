@@ -142,6 +142,11 @@ class WebStore {
     this.enqueue(key, undefined);
   }
 
+  /** Everything written so far is in IndexedDB. */
+  flushed(): Promise<void> {
+    return this.queue;
+  }
+
   private enqueue(key: string, value: string | undefined): void {
     this.queue = this.queue
       .then(() => write(this.db, KV, key, value))
@@ -748,6 +753,9 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
     copyText: (text) => {
       void navigator.clipboard?.writeText(text).catch(() => toast('Kopieren ging nicht.'));
     },
+    saveFile: (id, name, mime, text) => answer(id, saveFile(name, mime, text)),
+    openFile: (id) => answer(id, openFile()),
+    restart: () => void state.store.flushed().finally(() => location.reload()),
     appVersion: () => version.name,
     openBrowser: (url) => {
       toast('Auf dem iPhone öffnet sich die Seite in Safari, ohne die Wallet der App.');
@@ -776,6 +784,49 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
       void confirmOwner(title, false).then((ok) => window.__aeroConfirm?.(id, ok));
     },
   };
+}
+
+/** iOS shows its share sheet ("In Dateien sichern"), other browsers download the file. 204: the user went back. */
+async function saveFile(name: string, mime: string, text: string): Promise<{ status: number; body: string }> {
+  const file = new File([text], name, { type: mime });
+  if (isIos() && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return { status: 200, body: '' };
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return { status: 204, body: '' };
+      // e.g. the tap is too long ago for the share sheet: download it
+    }
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  return { status: 200, body: '' };
+}
+
+/** The browser's own file dialog. */
+function openFile(): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.hidden = true;
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) resolve({ status: 204, body: '' });
+      else file.text().then((body) => resolve({ status: 200, body }), () => reject(new Error('Die Datei ließ sich nicht lesen.')));
+    });
+    input.addEventListener('cancel', () => {
+      input.remove();
+      resolve({ status: 204, body: '' });
+    });
+    document.body.appendChild(input);
+    input.click();
+  });
 }
 
 /** The new service worker takes over, then the page loads again with the new files. */

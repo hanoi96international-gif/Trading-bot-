@@ -23,7 +23,11 @@ const KEY = 'walletHistory';
 const MAX_ENTRIES = 50;
 
 export class WalletHistory {
-  constructor(private readonly storage: KeyValueStorage) {}
+  constructor(
+    private readonly storage: KeyValueStorage,
+    /** Each new entry (the ledger names its transaction after it). */
+    private readonly onAdd?: (tx: WalletTx) => void,
+  ) {}
 
   /** Newest first. */
   list(): WalletTx[] {
@@ -39,6 +43,7 @@ export class WalletHistory {
     const list = this.list().filter((entry) => entry.hash !== tx.hash || entry.chainId !== tx.chainId);
     list.unshift(tx);
     this.save(list);
+    this.onAdd?.(tx);
   }
 
   setStatus(chainId: string, hash: string, status: WalletTxStatus): void {

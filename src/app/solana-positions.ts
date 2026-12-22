@@ -114,7 +114,8 @@ import {
 } from '../solana/raydium-clmm.ts';
 import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
-import { type PositionResult, type ResultSources, addSample, emptyStats, joinStats, positionResult, successorScore } from '../pnl.ts';
+import { observe, takenOut } from '../earnings.ts';
+import { type PositionResult, type ResultSources, addSample, emptyStats, joinStats, positionResult, sampleOf, successorScore } from '../pnl.ts';
 import { AUTO_RANGE_WIDTHS } from '../range-economics.ts';
 import type { Stats } from '../state.ts';
 import { SolanaCandles, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
@@ -282,6 +283,8 @@ export const SOLANA_DOLLARS = new Set([
   '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
   'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB',
 ]);
+/** What a job is called in the ledger. */
+const JOB_NAMES: Record<SolanaJob['kind'], string> = { rebalance: 'Rebalance', compound: 'Compound', exit: 'Auflösen', create: 'Anlegen', increase: 'Erhöhen' };
 /** The prices of the finder's Solana pools are asked for together, at most this often. */
 const WARM_PRICES_MS = 30_000;
 
@@ -444,6 +447,8 @@ export interface SolanaSlot {
    * value is that money, no profit or loss.
    */
   flowFrom?: number;
+  /** That money was the position's earnings (collected): just holding would not have it. */
+  flowEarned?: boolean;
   /** Fees and rents paid in SOL beside the pair and not booked yet (lamports, + paid). */
   costs?: string;
 }
@@ -962,10 +967,16 @@ export class SolanaPositions {
     const now = this.now();
     const stats = (slot.stats ??= emptyStats('USD', now));
     const count = stats.samples.length;
+    const shown = (token: TokenSide, raw: bigint) => Number(formatUnits(raw, token.decimals)) * (token.uiMultiplier ?? 1);
+    const prices = { price0: view.tokenA.usdPrice ?? 0, price1: view.tokenB.usdPrice ?? 0 };
     let booked = false;
     if (slot.flowFrom !== undefined) {
-      if (count) stats.payout += slot.flowFrom - value;
+      if (count) {
+        stats.payout += slot.flowFrom - value;
+        if (stats.earn && !slot.flowEarned) takenOut(stats.earn, slot.flowFrom - value, prices);
+      }
       slot.flowFrom = undefined;
+      slot.flowEarned = undefined;
       booked = true;
     }
     if (slot.costs !== undefined && (this.solUsd !== undefined || !count)) {
@@ -978,7 +989,27 @@ export class SolanaPositions {
       slot.costs = undefined;
       booked = true;
     }
-    this.values.set(slot.id, { t: now, v: value });
+    stats.earn = observe(
+      stats.earn,
+      {
+        open: {
+          id: slot.mint ?? slot.id,
+          fees0: shown(view.tokenA, view.feeA),
+          fees1: shown(view.tokenB, view.feeB),
+          // several rewards: in dollars (those without a price are not in the value either)
+          rewards: view.rewards.reduce((sum, reward) => sum + (reward.usd ?? 0), 0),
+        },
+        total0: shown(view.tokenA, view.amountA + view.feeA + big(slot.leftoverA)),
+        total1: shown(view.tokenB, view.amountB + view.feeB + big(slot.leftoverB)),
+        ...prices,
+        priceReward: 1,
+        value,
+      },
+      now,
+      stats.gas,
+      stats.payout,
+    );
+    this.values.set(slot.id, sampleOf(stats, value, now));
     const newest = stats.samples[stats.samples.length - 1];
     addSample(stats, value, now);
     if (booked || stats.samples[stats.samples.length - 1] !== newest) this.save();
@@ -1030,7 +1061,7 @@ export class SolanaPositions {
     const last = stats?.samples[stats.samples.length - 1];
     if (!stats || !last) return;
     const known = this.values.get(slot.id);
-    if (known && known.t > last.t) stats.samples.push({ t: known.t, v: known.v, g: stats.gas, p: stats.payout });
+    if (known && known.t > last.t) stats.samples.push(sampleOf(stats, known.v, known.t));
     this.ended = [{ id: slot.id, dex: slot.dex, pool: slot.pool, mint: slot.mint, label: this.label(slot), endedAt: this.now(), reason, stats }, ...this.ended].slice(0, MAX_ENDED);
     this.saveEnded();
   }
@@ -2111,8 +2142,10 @@ export class SolanaPositions {
         return this.send(collectPlan(keys), new Map(), progress, { pool: keys.pool, watch: this.watch(keys) });
       });
       slot.flowFrom = this.values.get(slot.id)?.v;
+      slot.flowEarned = true;
       this.pay(slot, sol);
       this.note(slot, 'Gebühren und Rewards abgeholt.', signature);
+      this.need().rpc.report?.(signature, { kind: 'claim', title: this.label(slot) });
       this.save();
       this.hooks.log('info', `Gebühren und Rewards abgeholt: ${this.label(slot)}.`, this.label(slot));
       await this.read(slot).catch(() => undefined);
@@ -2147,6 +2180,7 @@ export class SolanaPositions {
         return this.send(withdrawPlan(keys, minimum.a, minimum.b, all, liquidity), new Map(), progress, { pool: keys.pool, watch: this.watch(keys) });
       });
       if (all) {
+        this.need().rpc.report?.(signature, { kind: 'withdraw', title: `Auflösen ${this.label(slot)}` });
         this.hooks.log('meldung', `Solana-Position aufgelöst: ${this.label(slot)}. Alles liegt im Wallet.`, this.label(slot));
         this.remove(id);
         return signature;
@@ -2155,6 +2189,7 @@ export class SolanaPositions {
       this.pay(slot, sol);
       const percent = (shareBps / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 });
       this.note(slot, `${percent} % abgezogen, mit Gebühren und Rewards; liegt im Wallet.`, signature);
+      this.need().rpc.report?.(signature, { kind: 'withdraw', title: this.label(slot) });
       this.save();
       this.hooks.log('info', `${this.label(slot)}: ${percent} % abgezogen.`, this.label(slot));
       await this.read(slot).catch(() => undefined);
@@ -2795,6 +2830,8 @@ export class SolanaPositions {
   private landed(slot: SolanaSlot, job: SolanaJob, out: SolanaOutgoing): void {
     const changeA = big(out.changeA);
     const changeB = big(out.changeB);
+    const what = { deposit: job.kind === 'create' || job.kind === 'rebalance' ? 'mint' : 'increase', withdraw: job.kind === 'compound' ? 'collect' : 'withdraw', reward: 'swapReward', swap: out.forSol ? 'gasSwap' : 'swap' }[job.step];
+    this.need().rpc.report?.(out.signature, { kind: what, title: `${JOB_NAMES[job.kind]} ${this.label(slot)}` });
     job.out = undefined;
     job.progressed = true;
     this.pay(slot, big(out.sol));

@@ -26,9 +26,10 @@ import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
 import { L1_DOMAIN, blockSwitchOf } from '../hypercore.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import { sleep } from '../timers.ts';
+import { type ApprovalNote, approvalIn } from './approvals.ts';
 import type { Engine } from './engine.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
-import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
 /** What the dialog of the app shows before a transaction or signature. */
 export interface ConfirmRequest {
@@ -52,6 +53,8 @@ export interface WalletHooks {
   /** The outcome of a transaction of the browser was looked at (it need not be looked at again). */
   checked?(hash: string): void;
   log(text: string, warning?: boolean): void;
+  /** The user allowed a contract to take tokens or positions (for the list of approvals, src/app/approvals.ts). */
+  approved?(note: ApprovalNote): void;
   /** The Solana side for Solana pages (Wallet Standard requests "solana_…"). */
   solana?: SolanaDappWallet;
   /**
@@ -352,6 +355,8 @@ export class BrowserWallet {
     const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), {
       fallbacks: rpcFallbacksOf(this.hooks.settings, chainId),
       relayTransactions: publicRpcsOnly(this.hooks.settings, chainId),
+      privateRoute: () => privateRouteFor(this.hooks.settings, chainId),
+      onPrivate: (nonce) => this.hooks.engine()?.sendLock(chainId).sentPrivately(nonce),
       ownTxBlock: () => this.hooks.engine()?.sendLock(chainId).readTag ?? 'latest',
     });
     this.providers.set(chainId, { url, provider });
@@ -478,6 +483,9 @@ export class BrowserWallet {
           throw new WalletError(INTERNAL, `Senden fehlgeschlagen: ${shortError(error)}`);
         }
       }
+      lock.report?.(signedHash, { kind: 'Im Browser', title: described.lines[0] });
+      const given = approvalIn(to, data);
+      if (given) this.hooks.approved?.({ chainId, ...given, at: Date.now() });
       return signedHash;
     });
     this.hooks.log(`Browser: Transaktion auf ${chainLabel(chainId)} gesendet (${described.lines[0] ?? 'Vertragsaufruf'}): ${hash}`);
@@ -830,7 +838,20 @@ export class BrowserWallet {
     lines.push(`Netzwerk: ${core ? 'Hyperliquid' : chainLabel(this.chainId)}`);
     if (domain.verifyingContract && !core) lines.push(`Vertrag: ${String(domain.verifyingContract)}`);
     await this.ask({ title: 'Daten signieren?', lines, warning: warnings.join(' ') || undefined, action: 'Signieren' });
+    this.notePermit(domain, message);
     return engine.signerOn(provider).signTypedData(domain as never, types, message);
+  }
+
+  /** A signed permit lets its spender take tokens like an approval: noted for the list of approvals. */
+  private notePermit(domain: Record<string, unknown>, message: Record<string, unknown>): void {
+    const spender = message.spender;
+    if (typeof spender !== 'string') return;
+    const chainId = domain.chainId === undefined ? this.chainId : BigInt(String(domain.chainId)).toString();
+    const details = [message.details as Record<string, unknown> | Record<string, unknown>[] | undefined].flat();
+    for (const item of details) if (typeof item?.token === 'string') this.hooks.approved?.({ chainId, kind: 'permit2', token: item.token, spender, at: Date.now() });
+    if (!details[0] && message.value !== undefined && typeof domain.verifyingContract === 'string') {
+      this.hooks.approved?.({ chainId, kind: 'token', token: domain.verifyingContract, spender, at: Date.now() });
+    }
   }
 
   private async describePermit(

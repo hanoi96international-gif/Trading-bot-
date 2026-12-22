@@ -125,7 +125,7 @@ export async function sendAndWait(
     const receipts = await Promise.all(hashes.map((each) => provider.getTransactionReceipt(each).catch(() => null)));
     const receipt = receipts.find((each) => each !== null);
     if (receipt) {
-      lock.settled(receipt.blockNumber, nonce);
+      lock.settled(receipt.blockNumber, nonce, receipt.hash);
       if (receipt.status !== 1) throw fail(`Transaktion fehlgeschlagen: ${receipt.hash}`);
       return receipt;
     }

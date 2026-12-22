@@ -30,6 +30,7 @@ import { DexPages } from './dex-pages.ts';
 import { RwaMarket } from './rwa-market.ts';
 import { HlFunds } from './hl-funds.ts';
 import { AppUi, errorText, runningLabel } from './ui.ts';
+import { RESTART_NOTE_KEY } from './tools-ui.ts';
 import { frozenNote } from './web-operation.ts';
 import { unpackKeys } from './vault-secret.ts';
 import { useDelay } from '../timers.ts';
@@ -150,6 +151,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     },
     end: (seconds, summary) => {
       platform.cycleEnd(seconds, summary);
+      if (settings.running) ui.beat();
       syncOperation();
       ui.update();
     },
@@ -196,6 +198,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       },
       // what an exit, decrease or claim paid out: swapped into the token the user chose (zap out)
       onPayout: (payout) => ui.takePayout(payout),
+      // every transaction the chain took, for the history as a table
+      onTransaction: (chainId, hash, name) => ui.tracked(chainId, hash, name),
       // HyperEVM: the wallet moves to the big blocks for a transaction larger than a small block holds
       coreRequest: platform.request ? (request, timeoutMs) => platform.request!(request, timeoutMs) : undefined,
       // Fables' proofs and indexer: Android reaches them; the web app not (no CORS), it reads the copy of the proofs on GitHub
@@ -273,6 +277,11 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       engine?.updateSettings(patch);
       syncBackground();
     },
+    halt: async () => {
+      await driver?.stop();
+      engine?.stop();
+      driver = undefined;
+    },
     removeWallet: async () => {
       settings.running = false;
       save();
@@ -349,6 +358,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     confirm: (request) => platform.walletConfirm(request),
     minted: (chainId, tokenId, dex) => void adoptMinted(chainId, tokenId, dex),
     checked: markChecked,
+    approved: (note) => ui.approvalNotes.add(note),
     log: (text, warning) => {
       log.push(warning ? 'warnung' : 'info', undefined, text);
       log.flush();
@@ -378,6 +388,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
         confirm,
         minted: (chainId, tokenId, dex) => void adoptMinted(chainId, tokenId, dex),
         checked: markChecked,
+        approved: (note) => ui.approvalNotes.add(note),
         log: logLine,
         anyPage: true,
       }),
@@ -482,6 +493,11 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   // not when an alarm starts the page in the background: the list is several megabytes
   if (platform.backgroundStatus()?.appVisible !== false) void poolFinder.refresh();
 
+  const restored = platform.storage.get(RESTART_NOTE_KEY);
+  if (restored) {
+    platform.storage.remove(RESTART_NOTE_KEY);
+    log.push('info', undefined, restored);
+  }
   const privateKey = loadKey();
   log.flush();
   if (privateKey) {
@@ -505,6 +521,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     ui.showSetup();
   }
   if (startProblem) ui.toast(startProblem, true);
+  else if (restored) ui.toast(restored);
 }
 
 if (typeof __AERO_WEB__ === 'undefined' || !__AERO_WEB__) start();

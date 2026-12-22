@@ -55,6 +55,7 @@ import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, netRange, rebalanceCosts }
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
 import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
+import { convertEarnings, observe, paidIn, takenOut } from './earnings.ts';
 import {
   ChefRatesReader,
   MasterChef,
@@ -85,7 +86,7 @@ import {
   withdrawMinimums,
 } from './math.ts';
 import type { Notifier } from './notify.ts';
-import { type PnlValue, type PositionResult, addSample, emptyStats, joinStats, positionResult, profitAndLoss, withRebalances } from './pnl.ts';
+import { type PnlValue, type PositionResult, addSample, emptyStats, joinStats, positionResult, profitAndLoss, sampleOf, withRebalances } from './pnl.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import {
   type BotState,
@@ -97,6 +98,7 @@ import {
   type RebalanceState,
   type StateStore,
   type Stats,
+  type StatsSample,
   type Step,
   type TxKind,
   emptyState,
@@ -1594,7 +1596,7 @@ export class Rebalancer {
     }
     this.state.history = [...earlier, ...this.state.history];
     if (this.view?.pnl?.length && this.view.totalValue !== undefined) this.view.pnl = profitAndLoss(joined, this.view.totalValue, Date.now());
-    if (this.lastValue) this.lastValue = { ...this.lastValue, g: joined.gas, p: joined.payout };
+    if (this.lastValue) this.lastValue = sampleOf(joined, this.lastValue.v, this.lastValue.t);
     this.save();
     return true;
   }
@@ -2005,7 +2007,7 @@ export class Rebalancer {
     }
     await this.beginCompound(position, meta, position.staked, { manual: true, added: [add0, add1] });
     // profit and loss: the tokens paid in are no gain of the position
-    await this.recordPoolPayout(meta, -add0, -add1, pool);
+    await this.recordPoolPayout(meta, -add0, -add1, 'in', pool);
     this.save();
     const inRange = isInRange(pool.tick, position.tickLower, position.tickUpper);
     const parts = [add0 > 0n ? this.fmt(add0, meta.token0) : undefined, add1 > 0n ? this.fmt(add1, meta.token1) : undefined].filter(Boolean);
@@ -2243,7 +2245,7 @@ export class Rebalancer {
     const got0 = min(BigInt(rb.budget0), balance0);
     const got1 = min(BigInt(rb.budget1), balance1);
     const kind = rb.kind === 'claim' ? ('claim' as const) : ('decrease' as const);
-    await this.recordPoolPayout(meta, got0, got1);
+    await this.recordPoolPayout(meta, got0, got1, kind);
     const reward = rb.rewardKept && rb.rewardToken ? await this.tokenInfo(getAddress(rb.rewardToken)).catch(() => undefined) : undefined;
     const now = Date.now();
     this.state.history = [
@@ -2292,24 +2294,43 @@ export class Rebalancer {
 
   /**
    * Profit and loss: tokens of the pool that leave the position for the wallet (positive amounts) or come into it from
-   * the wallet (negative), valued in the unit of the statistics. Without a price the value is not booked.
+   * the wallet (negative), valued in the unit of the statistics. Without a price the value is not booked. `kind`: paid in
+   * and taken out count for just holding as well, claimed earnings do not.
    */
-  private async recordPoolPayout(meta: PoolMeta, amount0: bigint, amount1: bigint, pool?: PoolView): Promise<void> {
+  private async recordPoolPayout(meta: PoolMeta, amount0: bigint, amount1: bigint, kind: 'in' | 'decrease' | 'claim', pool?: PoolView): Promise<void> {
     const stats = this.state.stats;
     if (!stats || (amount0 === 0n && amount1 === 0n)) return;
     const human0 = Number(formatUnits(amount0, meta.token0.decimals));
     const human1 = Number(formatUnits(amount1, meta.token1.decimals));
+    const book = (price0: number, price1: number) => {
+      const value = human0 * price0 + human1 * price1;
+      stats.payout += value;
+      if (!stats.earn) return;
+      if (kind === 'in') paidIn(stats.earn, -human0, -human1, -value);
+      else if (kind === 'decrease') takenOut(stats.earn, value, { price0, price1 });
+    };
     if (stats.unit === 'USD') {
       const [usd0, usd1] = await Promise.all([
         this.oracle!.usd(meta.token0.address).catch(() => undefined),
         this.oracle!.usd(meta.token1.address).catch(() => undefined),
       ]);
-      if (usd0 !== undefined && usd1 !== undefined) stats.payout += human0 * usd0 + human1 * usd1;
+      if (usd0 !== undefined && usd1 !== undefined) book(usd0, usd1);
       return;
     }
     const now = pool ?? (await this.readPool(meta.address).catch(() => undefined));
     if (!now) return;
-    stats.payout += human0 * humanPrice(sqrtPriceX96ToNumber(now.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals) + human1;
+    book(humanPrice(sqrtPriceX96ToNumber(now.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals), 1);
+  }
+
+  /** What a swap in the position's pool cost: what went in against what came out, at the pool's price right before it. */
+  private async recordSwapCost(rb: RebalanceState, meta: PoolMeta, delta0: bigint, delta1: bigint): Promise<void> {
+    const price = rb.swapPrice;
+    rb.swapPrice = undefined;
+    const earn = this.state.stats?.earn;
+    if (!earn || price === undefined) return;
+    const lost = -(Number(formatUnits(delta0, meta.token0.decimals)) * price + Number(formatUnits(delta1, meta.token1.decimals)));
+    const unit = this.state.stats!.unit === 'USD' ? await this.oracle!.usd(meta.token1.address).catch(() => undefined) : 1;
+    if (unit !== undefined && Number.isFinite(lost)) earn.swaps += lost * unit;
   }
 
   /**
@@ -2387,6 +2408,7 @@ export class Rebalancer {
           })
         : this.dex.swapData(params),
     };
+    rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
     const receipt = await this.sendSwap(rb, 'swap', label, request);
     await this.complete(rb, 'swap', receipt);
   }
@@ -3110,6 +3132,7 @@ export class Rebalancer {
           })
         : this.dex.swapData(params),
     };
+    rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
     const receipt = await this.sendSwap(rb, 'swap', label, request);
     await this.complete(rb, 'swap', receipt);
   }
@@ -3503,6 +3526,7 @@ export class Rebalancer {
     // Fables pools with native ETH: token0 moves as ETH (no Transfer); what moved is read before anything is booked
     const native = this.nativeFables(meta) ? await this.nativeFlow(rb, kind, receipt, meta) : undefined;
     await this.recordGas(receipt);
+    this.chain.sendLock.report?.(receipt.hash, { kind, title: `${OPERATION_NAMES[operationKind(rb)]} ${meta.token0.symbol}/${meta.token1.symbol}` });
     switch (kind) {
       case 'approve':
         rb.pendingTx = undefined;
@@ -3652,6 +3676,7 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         rb.budget0 = max0(BigInt(rb.budget0) + delta0).toString();
         rb.budget1 = max0(BigInt(rb.budget1) + delta1).toString();
+        await this.recordSwapCost(rb, meta, delta0, delta1);
         if (rb.kind === 'exit' || rb.kind === 'decrease') {
           this.out.log(`Getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
           await this.afterPayoutSwap(rb);
@@ -5216,7 +5241,23 @@ export class Rebalancer {
       if (totalValue !== undefined && !busy) {
         // a value without the fees or rewards that could not be read is too low: shown, but not recorded
         if (!earningsUnknown) {
-          this.lastValue = { t: now, v: totalValue, g: stats.gas, p: stats.payout };
+          const inUsd = stats.unit === 'USD';
+          stats.earn = observe(
+            stats.earn,
+            {
+              open: { id: position.tokenId.toString(), fees0, fees1, rewards: (rewards ?? 0) + (rewardsLocked ?? 0) },
+              total0,
+              total1,
+              price0: inUsd ? usd0! : price,
+              price1: inUsd ? usd1! : 1,
+              ...(inUsd && prices[2] !== undefined ? { priceReward: prices[2] } : {}),
+              value: totalValue,
+            },
+            now,
+            stats.gas,
+            stats.payout,
+          );
+          this.lastValue = sampleOf(stats, totalValue, now);
           const count = stats.samples.length;
           addSample(stats, totalValue, now);
           if (stats.samples.length !== count || stats.samples[stats.samples.length - 1]?.t === now) this.save();
@@ -5668,8 +5709,16 @@ export class Rebalancer {
     stats.unit = 'USD';
     stats.gas *= usd;
     stats.payout *= usd;
-    stats.samples = stats.samples.map((sample) => ({ t: sample.t, v: sample.v * usd, g: sample.g * usd, p: sample.p * usd }));
-    if (this.lastValue) this.lastValue = { t: this.lastValue.t, v: this.lastValue.v * usd, g: this.lastValue.g * usd, p: this.lastValue.p * usd };
+    const inDollars = (sample: StatsSample): StatsSample => ({
+      t: sample.t,
+      v: sample.v * usd,
+      g: sample.g * usd,
+      p: sample.p * usd,
+      ...(sample.e === undefined ? {} : { e: sample.e * usd, h: (sample.h ?? 0) * usd }),
+    });
+    stats.samples = stats.samples.map(inDollars);
+    if (stats.earn) convertEarnings(stats.earn, usd);
+    if (this.lastValue) this.lastValue = inDollars(this.lastValue);
     this.save();
     this.out.log(`Gewinn/Verlust der Position jetzt in Dollar (bisher in ${symbol}, umgerechnet zum Kurs von jetzt).`);
   }

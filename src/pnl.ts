@@ -1,5 +1,6 @@
 // Profit and loss of a position over time intervals, from value samples taken by the bot.
-import type { Stats } from './state.ts';
+import { type EarningsView, earningsView, joinEarnings, sumEarnings } from './earnings.ts';
+import type { Stats, StatsSample } from './state.ts';
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -35,8 +36,26 @@ export function emptyStats(unit: string, now: number): Stats {
 export function addSample(stats: Stats, value: number, now: number): void {
   const last = stats.samples[stats.samples.length - 1];
   if (last && now - last.t < HOUR) return;
-  stats.samples.push({ t: now, v: value, g: stats.gas, p: stats.payout });
+  stats.samples.push(sampleOf(stats, value, now));
   stats.samples = thin(stats.samples, now);
+}
+
+/** A sample of the record as it stands. */
+export function sampleOf(stats: Stats, value: number, now: number): StatsSample {
+  const { earn } = stats;
+  return { t: now, v: value, g: stats.gas, p: stats.payout, ...(earn ? { e: earn.fees + earn.rewards, h: earn.hold } : {}) };
+}
+
+/** Fees and rewards of the last `ms`; undefined without a record of them. A younger record: all it has. */
+export function earnedWithin(stats: Stats, ms: number, now: number): number | undefined {
+  const { earn } = stats;
+  if (!earn) return undefined;
+  let base = 0;
+  for (const sample of stats.samples) {
+    if (sample.t > now - ms) break;
+    if (sample.e !== undefined) base = sample.e;
+  }
+  return earn.fees + earn.rewards - base;
 }
 
 function thin(samples: Stats['samples'], now: number): Stats['samples'] {
@@ -137,12 +156,18 @@ export function totalProfitAndLoss(sources: PnlSource[], now: number): PnlValue[
 }
 
 /** Result of a position that ended: from its first to its last sample. */
-export function finalResult(stats: Stats): { amount: number; percent?: number; from: number; to: number } | undefined {
+export function finalResult(stats: Stats): { amount: number; percent?: number; from: number; to: number; earnings?: EarningsView } | undefined {
   const first = stats.samples[0];
   const last = stats.samples[stats.samples.length - 1];
   if (!first || !last) return undefined;
   const amount = last.v - first.v + (last.p - first.p) - (last.g - first.g);
-  return { amount, percent: first.v > 0 ? (amount / first.v) * 100 : undefined, from: first.t, to: last.t };
+  return {
+    amount,
+    percent: first.v > 0 ? (amount / first.v) * 100 : undefined,
+    from: first.t,
+    to: last.t,
+    ...(stats.earn ? { earnings: earningsView(stats.earn, last.v, stats.gas, stats.payout, last.t) } : {}),
+  };
 }
 
 /** A position's result for the page: live, or as last recorded while it cannot be valued (`asOf`). */
@@ -162,6 +187,8 @@ export interface PositionResult {
    * are in the result.
    */
   asOf?: number;
+  /** Taken apart: earned, paid, against just holding (its record may be younger than the result's). */
+  earnings?: EarningsView;
 }
 
 /** The result with the value now, or (without one) with the last one known: `last` or the newest sample. */
@@ -177,6 +204,7 @@ export function positionResult(stats: Stats | undefined, now: number, current?: 
     value,
     since: first.t,
     ...(current === undefined ? { asOf: known.t } : {}),
+    ...(stats.earn ? { earnings: earningsView(stats.earn, value, stats.gas, stats.payout, now) } : {}),
   };
 }
 
@@ -218,13 +246,25 @@ export function joinStats(before: Stats, after: Stats, moved = false): Stats | u
   // gas and payouts of the first record go on counting: the second one's start at its end
   const gas = before.gas - first.g;
   const payout = before.payout - flow - first.p;
+  const earn = joinEarnings(before.earn, after.earn, gas, payout);
+  const earned = before.earn && after.earn ? { e: before.earn.fees + before.earn.rewards, h: before.earn.hold } : { e: 0, h: 0 };
   return {
     unit: before.unit,
     since: before.since,
     gas: after.gas + gas,
     gasEth: after.gasEth + before.gasEth,
     payout: after.payout + payout,
-    samples: [...before.samples, ...after.samples.map((sample) => ({ t: sample.t, v: sample.v, g: sample.g + gas, p: sample.p + payout }))],
+    samples: [
+      ...before.samples,
+      ...after.samples.map((sample) => ({
+        t: sample.t,
+        v: sample.v,
+        g: sample.g + gas,
+        p: sample.p + payout,
+        ...(sample.e === undefined ? {} : { e: sample.e + earned.e, h: (sample.h ?? 0) + earned.h }),
+      })),
+    ],
+    ...(earn ? { earn } : {}),
   };
 }
 
@@ -243,12 +283,20 @@ export interface ResultSources {
 export interface ResultTotal extends Omit<ResultSources, 'list'> {
   unit: string;
   pnl: PnlValue[];
+  /** All positions' earnings and costs together, as far as they are recorded. */
+  earnings?: EarningsView;
 }
 
 /** Profit and loss of all positions of `sources` together (only those valued in dollars). */
 export function resultTotal(sources: ResultSources, now: number): ResultTotal | undefined {
   const pnl = totalProfitAndLoss(sources.list, now);
   if (!pnl.length) return undefined;
-  const { value, positions, ended, skipped, older } = sources;
-  return { unit: 'USD', pnl, value, positions, ended, skipped, older };
+  const { list, value, positions, ended, skipped, older } = sources;
+  const parts = list.flatMap(({ stats, current }) => {
+    const last = stats.samples[stats.samples.length - 1];
+    const view = earningsView(stats.earn, current ?? last?.v ?? 0, stats.gas, stats.payout, current === undefined ? (last?.t ?? now) : now);
+    return stats.earn && view ? [{ record: stats.earn, view }] : [];
+  });
+  const earnings = sumEarnings(parts);
+  return { unit: 'USD', pnl, value, positions, ended, skipped, older, ...(earnings ? { earnings } : {}) };
 }

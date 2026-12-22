@@ -5,7 +5,7 @@ import { getAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, chainInfo, chainLabel, explorerOf } from '../chains.ts';
-import { isStableSymbol, knownStables, knownTokens, poolStableIndex } from '../prices.ts';
+import { isStableSymbol, knownStables, knownTokens, knownWeth, poolStableIndex } from '../prices.ts';
 import {
   LISTED_KINDS,
   LISTED_KIND_NAMES,
@@ -17,8 +17,8 @@ import {
   listedTokens,
   searchListed,
 } from '../token-list.ts';
-import { finalResult, resultTotal } from '../pnl.ts';
-import { pnlLine, resultBox, signClass } from './result-ui.ts';
+import { type ResultSources, earnedWithin, finalResult, resultTotal } from '../pnl.ts';
+import { earningsBox, pnlLine, resultBox, signClass } from './result-ui.ts';
 import {
   type ApyWindow,
   type FinderPool,
@@ -55,7 +55,7 @@ import {
   steadyApy,
   windowApy,
 } from '../pools.ts';
-import { DEX_NAMES as SOLANA_DEX_NAMES, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
+import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { SOLANA_DEXES } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
@@ -110,6 +110,13 @@ import { historyView } from './apy-chart.ts';
 import { type ActiveFilter, FilterPanel, finderField, finderPick, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
+import { navRow, switchRow } from './rows.ts';
+import { ApprovalNotes } from './approvals.ts';
+import { BACKUP_AT_KEY } from './backup.ts';
+import { REPORT_HOUR, REPORT_KEY, type ReportInput, dayOf, firstDay, reportDue, reportText } from './daily-report.ts';
+import { Heartbeat } from './heartbeat.ts';
+import { Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
+import { ToolsView } from './tools-ui.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
@@ -353,6 +360,8 @@ export interface UiHooks {
   /** Applies changes of the app settings (throws ValidationError) and tells the background service. */
   updateAppSettings(patch: Record<string, unknown>): void;
   removeWallet(): Promise<void>;
+  /** Stops the bot for good: a backup is brought back and the app starts anew. */
+  halt(): Promise<void>;
   /** Pool finder: best pools for BTC, ETH, XRP and stables (reads at every start of the app). */
   poolFinder: PoolFinder;
   /** Live data of the tokenized ETFs, metals and commodities (the ETF finder). */
@@ -429,6 +438,13 @@ export class AppUi {
   private solanaLogos = 0;
   /** The wallet's own transactions (transfers, swaps, bridges, new positions). */
   private readonly history: WalletHistory;
+  /** Every transaction of the app with its amounts and prices (the history as a table). */
+  private readonly ledger: Ledger;
+  /** Contracts allowed in the app's browser, for the list of approvals. */
+  readonly approvalNotes: ApprovalNotes;
+  private readonly heartbeat: Heartbeat;
+  /** Backup, approvals, daily summary, watchdog, private sending, table. */
+  private readonly tools: ToolsView;
   /** The tab "Bridge" (Relay). */
   private readonly bridgeView: BridgeView;
   private readonly hyperCore: HyperCoreView;
@@ -520,7 +536,28 @@ export class AppUi {
           : this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address }),
       () => this.update(),
     );
-    this.history = new WalletHistory(hooks.platform.storage);
+    const usdOf = (chainId: string, token: string): Promise<number | undefined> => {
+      if (chainId === SOLANA_CHAIN_ID) return this.solanaView.priceOf(token);
+      if (token !== NATIVE_TOKEN) return this.tokenUsd(chainId, token);
+      const wrapped = knownWeth(chainId);
+      // Arc pays gas in USDC
+      return wrapped ? this.tokenUsd(chainId, wrapped) : Promise.resolve(chainInfo(chainId)?.gasSymbol === 'USDC' ? 1 : undefined);
+    };
+    this.ledger = new Ledger({
+      storage: platform.storage,
+      read: async (chainId, hash, tries) => {
+        if (chainId === SOLANA_CHAIN_ID) return this.solanaView.readTransaction(hash);
+        if (!this.engine) throw new Error('Keine Wallet in der App');
+        return readEvmTransaction(this.wallet.provider(chainId), this.engine.address, hash, tries);
+      },
+      token: (chainId, token) => (chainId === SOLANA_CHAIN_ID ? this.solanaView.tokenMeta(token) : this.wallet.token(chainId, token)),
+      usd: usdOf,
+    });
+    this.approvalNotes = new ApprovalNotes(platform.storage);
+    this.heartbeat = new Heartbeat(platform.post);
+    this.history = new WalletHistory(platform.storage, (tx) =>
+      this.ledger.track({ at: tx.at, chainId: tx.chainId, hash: tx.hash, kind: tx.kind, title: tx.detail ? `${tx.title} (${tx.detail})` : tx.title }),
+    );
     this.zaps = new ZapQueue({
       storage: platform.storage,
       prepareSwap: (request) => this.trader.prepareSwap(request),
@@ -541,6 +578,34 @@ export class AppUi {
     // one vault trader and one list of "Meine Vaults" for the vault finder and the yield bot
     const vaultTrader = new VaultTrader(this.wallet);
     const vaultBook = new VaultBook(hooks.platform.storage);
+    this.tools = new ToolsView({
+      platform,
+      settings: hooks.settings,
+      ledger: this.ledger,
+      notes: this.approvalNotes,
+      heartbeat: this.heartbeat,
+      wallet: this.wallet,
+      engine: () => this.engine,
+      solanaAddress: () => this.solanaView.address,
+      web: () => this.isWeb(),
+      updateSettings: (patch) => hooks.updateAppSettings(patch),
+      busy: () => this.trading || Boolean(this.engine?.rebalanceOpen()) || this.solanaView.positions.busy(),
+      halt: () => hooks.halt(),
+      walletTokens: () => this.balances?.tokens ?? [],
+      walletChains: () => {
+        const tokens = this.positionTokens();
+        return new Map([...new Set([...this.walletChains, ...tokens.keys()])].map((chainId) => [chainId, tokens.get(chainId) ?? []]));
+      },
+      vaults: (chainId) => vaultBook.list().filter((vault) => vault.chainId === chainId).map((vault) => vault.address),
+      toast: (text, error) => this.toast(text, error),
+      openDialog: (title, content, action, onAction, onClose, close) => this.openDialog(title, content, action, onAction, onClose, close),
+      closeDialog: () => this.closeDialog(true),
+      runTrade: (title, run) => this.runTrade(title, run),
+      authenticate: (title) => this.authenticate(title),
+      errorText: (error) => tradeErrorText(error),
+      fail: (message) => new TradeError(message),
+      changed: () => this.update(true),
+    });
     this.vaultView = new VaultView({
       finder: () => hooks.poolFinder.state(),
       refresh: () => void hooks.poolFinder.refresh(),
@@ -659,6 +724,7 @@ export class AppUi {
       requester,
       post: platform.post,
       storage: platform.storage,
+      landed: (signature, name) => this.tracked(SOLANA_CHAIN_ID, signature, name),
       loadSecret: () => {
         const secret = platform.vault.load();
         return secret ? unpackKeys(secret).solana : undefined;
@@ -808,9 +874,89 @@ export class AppUi {
     // the Solana positions: jobs go on, automatic ones are kept in range (errors stay at their cards)
     await this.solanaView.runPositions().catch(() => undefined);
     const wanted = await this.bots.run();
+    this.dailyReport();
     // a Solana position waits at the edge of its range (or a job goes on): the next pass comes in time for it
     const solana = this.solanaView.positions.nextLook();
     return solana === undefined ? wanted : Math.min(wanted ?? Infinity, solana);
+  }
+
+  /** A transaction of the wallet is in its chain (or a name for one): into the ledger. */
+  tracked(chainId: string, hash: string, name?: { kind?: string; title?: string }): void {
+    this.ledger.track({ chainId, hash, ...name });
+  }
+
+  /** After a check of the bot: a sign of life for the watchdog, unless no chain answered. */
+  beat(): void {
+    const chains = this.engine?.status().chains ?? [];
+    void this.heartbeat.beat(this.hooks.settings.heartbeatUrl, !chains.length || chains.some((chain) => chain.connected));
+  }
+
+  /** The daily summary, at the first pass of the bot after its hour. */
+  private dailyReport(): void {
+    const { settings, platform, log } = this.hooks;
+    const hour = settings.reportHour ?? REPORT_HOUR;
+    if (!this.engine || !settings.running || hour < 0) return;
+    const now = Date.now();
+    const last = platform.storage.get(REPORT_KEY);
+    if (last === undefined) platform.storage.set(REPORT_KEY, firstDay(hour, now));
+    if (!reportDue(hour, last, now)) return;
+    platform.storage.set(REPORT_KEY, dayOf(now));
+    const text = reportText(this.reportInput(now));
+    if (!text) return;
+    this.botMessage('Tagesbericht', text);
+    log.push('info', undefined, `Tagesbericht: ${text}`);
+    log.flush();
+  }
+
+  private reportInput(now: number): ReportInput {
+    const status = this.engine!.status();
+    const { positions } = this.solanaView;
+    const sources = this.allSources(status);
+    const since = now - 24 * 3_600_000;
+    const done = new Map<string, number>();
+    const count = (name: string, times = 1) => {
+      if (times) done.set(name, (done.get(name) ?? 0) + times);
+    };
+    const names: Record<OperationKind, string> = { rebalance: 'Rebalance', compound: 'Compound', exit: 'Auflösen', increase: 'Erhöhen', decrease: 'Verringern', claim: 'Abholen' };
+    const problems: string[] = [];
+    let [inRange, outOfRange] = [0, 0];
+    for (const slot of status.slots) {
+      for (const entry of slot.bot?.history ?? []) if (entry.at > since) count(names[entry.kind] ?? entry.kind);
+      const view = slot.bot?.position;
+      if (view) view.inRange ? inRange++ : outOfRange++;
+      const label = `${slot.bot?.pair ?? slot.label} (${slot.chainName})`;
+      const reason = slot.bot?.rebalance?.retryReason ?? slot.bot?.paused ?? slot.lastError;
+      if (reason) problems.push(`${label}: ${reason}`);
+    }
+    for (const slot of positions.list) {
+      count('Rebalance', (slot.rebalances ?? []).filter((at) => at > since).length);
+      const view = positions.view(slot.id);
+      if (view?.position) view.inRange ? inRange++ : outOfRange++;
+      if (slot.lastError) problems.push(`${positions.label(slot)}: ${slot.lastError}`);
+    }
+    const earned = sources.list.map(({ stats }) => earnedWithin(stats, 24 * 3_600_000, now)).filter((part) => part !== undefined);
+    return {
+      pnl: resultTotal(sources, now)?.pnl ?? [],
+      ...(earned.length ? { earned: earned.reduce((sum, part) => sum + part, 0) } : {}),
+      value: sources.value,
+      inRange,
+      outOfRange,
+      done,
+      problems: problems.slice(0, 5),
+    };
+  }
+
+  /** The records of all positions, with those on Solana (another part of the app reads them). */
+  private allSources(status: EngineStatus): ResultSources {
+    const [evm, solana] = [this.engine!.resultSources(status.slots), this.solanaView.positions.results()];
+    return {
+      list: [...evm.list, ...solana.list],
+      value: evm.value + solana.value,
+      positions: evm.positions + solana.positions,
+      ended: evm.ended + solana.ended,
+      skipped: evm.skipped + solana.skipped,
+      older: evm.older + solana.older,
+    };
   }
 
   /** What an exit, decrease or claim paid out, swapped into the token the user chose (zap out), right away. */
@@ -1205,6 +1351,7 @@ export class AppUi {
           ...status.slots.map((slot) => this.slotCard(slot)),
           status.slots.length ? null : this.noPositionsCard(),
           this.solanaView.positionsSection(),
+          this.closeAllRow(status),
         ];
         break;
       }
@@ -1258,7 +1405,7 @@ export class AppUi {
         content = [pageHeader('Bots'), ...this.botsView.page()];
         break;
       case 'verlauf':
-        content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.logCard(status)];
+        content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.tools.tableCard(), this.logCard(status)];
         break;
       case 'einstellungen':
         content = [
@@ -2414,6 +2561,10 @@ export class AppUi {
           try {
             await this.hooks.removeWallet();
             this.history.clear();
+            this.ledger.clear();
+            this.approvalNotes.clear();
+            this.hooks.platform.storage.remove(REPORT_KEY);
+            this.hooks.platform.storage.remove(BACKUP_AT_KEY);
             this.worth = undefined;
             this.hooks.platform.storage.remove(WORTH_KEY);
             this.vaultView.clear();
@@ -2458,6 +2609,7 @@ export class AppUi {
           'Bridge einstellen',
           () => this.relayDialog(),
         ),
+        ...this.tools.rows(),
       ),
       h(
         'section',
@@ -4726,19 +4878,7 @@ export class AppUi {
   }
 
   private totalCard(status: EngineStatus): HTMLElement | null {
-    // with the positions on Solana (another part of the app reads them)
-    const [evm, solana] = [this.engine!.resultSources(status.slots), this.solanaView.positions.results()];
-    const total = resultTotal(
-      {
-        list: [...evm.list, ...solana.list],
-        value: evm.value + solana.value,
-        positions: evm.positions + solana.positions,
-        ended: evm.ended + solana.ended,
-        skipped: evm.skipped + solana.skipped,
-        older: evm.older + solana.older,
-      },
-      Date.now(),
-    );
+    const total = resultTotal(this.allSources(status), Date.now());
     if (!total) return null;
     const list = total.pnl ?? [];
     const chosen = list.find((entry) => entry.label === this.pnlPeriod) ?? list[list.length - 1];
@@ -4781,6 +4921,7 @@ export class AppUi {
       chosen?.partial ? h('p', { class: 'small muted' }, `${chosen.label}: die Aufzeichnung ist jünger, also seit ihrem Beginn.`) : null,
       list.length > 1 ? periods : null,
       h('p', { class: 'small muted' }, `${parts.join(' · ')}. Mit Kursänderung, Gebühren und Rewards, abzüglich Gas.`),
+      earningsBox(total.earnings, 'USD'),
       total.older
         ? h(
             'p',
@@ -4844,6 +4985,14 @@ export class AppUi {
               ? h('span', { class: cls }, `${money(result.amount, entry.unit ?? 'USD', true)} (${percent(result.percent, true)})`)
               : h('span', { class: 'muted' }, 'kein Wert aufgezeichnet'),
             result ? ` · ${dateTime(result.from)} bis ${dateTime(result.to)}` : '',
+            result?.earnings
+              ? h(
+                  'span',
+                  { class: 'small muted ended-earnings' },
+                  h('br'),
+                  `Verdient ${money(result.earnings.earned, entry.unit ?? 'USD', true)}, gegen nur halten ${money(result.earnings.versusHold, entry.unit ?? 'USD', true)}`,
+                )
+              : null,
             h('br'),
             h('span', { class: 'small muted' }, `Beendet ${dateTime(entry.endedAt)}: ${entry.reason}`),
             ' ',
@@ -6425,6 +6574,82 @@ export class AppUi {
     );
   }
 
+  /** Under the positions: a button that closes them all (two or more). */
+  private closeAllRow(status: EngineStatus): HTMLElement | null {
+    if (status.slots.length + this.solanaView.positions.list.length < 2) return null;
+    return h(
+      'div',
+      { class: 'actions close-all-row' },
+      h('button', { type: 'button', class: 'danger close-all', onclick: () => this.closeAllDialog() }, icon('power'), 'Alle Positionen auflösen'),
+    );
+  }
+
+  /** Closes every position: each like its own button "Auflösen", all at once. */
+  private closeAllDialog(): void {
+    const { positions } = this.solanaView;
+    const slots = this.engine!.status().slots;
+    const open = slots.filter((slot) => slot.bot?.position && !slot.bot.exitRequested);
+    const unread = slots.filter((slot) => !slot.bot?.position && !slot.bot?.exitRequested);
+    const solana = positions.list.filter((slot) => slot.mint && !positions.exitPending(slot.id) && positions.view(slot.id)?.position && !positions.view(slot.id)?.notOwned);
+    if (!open.length && !solana.length) {
+      this.toast('Gerade ist keine Position gelesen, die sich auflösen lässt.', true);
+      return;
+    }
+    if (!this.botRunning()) return;
+    const value = open.reduce((sum, slot) => sum + (slot.bot!.position!.unit === 'USD' ? (slot.bot!.position!.totalValue ?? 0) : 0), 0) + solana.reduce((sum, slot) => sum + (positions.result(slot)?.value ?? 0), 0);
+    const locked = open.filter((slot) => (slot.bot!.position!.rewardsLocked ?? 0) > 0);
+    const payout = h('select', { 'aria-label': 'Auszahlen als' }, h('option', { value: 'dollar' }, 'Alles in Dollar (USDC, USDT … der Chain)'), h('option', { value: 'keep' }, 'Token behalten, wie sie kommen'));
+    const names = [...open.map((slot) => `${slot.bot!.pair ?? slot.label} (${dexInfo(slotDex(slot.settings)).name}, ${slot.chainName})`), ...solana.map((slot) => positions.label(slot))];
+    this.openDialog(
+      names.length === 1 ? 'Eine Position auflösen?' : `Alle ${names.length} Positionen auflösen?`,
+      [
+        h('p', {}, `${value ? `Zusammen gerade etwa ${money(value)}. ` : ''}Der Bot zieht jede Position ganz ab, holt Gebühren und Rewards ab und legt keine neue an.`),
+        h('ul', { class: 'small close-all-list' }, ...names.map((name) => h('li', {}, name))),
+        h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), payout),
+        h('p', { class: 'small muted' }, 'In Dollar: Der Bot tauscht im Pool der Position oder danach über den besten Weg. Was beim Tausch zu viel verlöre oder das Gas nicht wert ist, bleibt im Wallet. Auf Solana geht das nur bei Paaren mit einem Dollar-Token, die anderen kommen als beide Token.'),
+        locked.length ? h('p', { class: 'small warning' }, `Mindest-Stakezeit: Bei ${locked.length === 1 ? 'einer Position' : `${locked.length} Positionen`} verfallen dabei Rewards.`) : null,
+        unread.length ? h('p', { class: 'small warning' }, `Nicht dabei, weil gerade nicht gelesen: ${unread.map((slot) => `${slot.bot?.pair ?? slot.label} (${slot.chainName})`).join(', ')}.`) : null,
+      ],
+      'Alle auflösen',
+      () => {
+        const dollar = payout.value === 'dollar';
+        void this.closeAll(open, solana.map((slot) => slot.id), dollar);
+        return true;
+      },
+    );
+  }
+
+  private async closeAll(slots: SlotStatus[], solana: string[], dollar: boolean): Promise<void> {
+    if (!(await this.authenticate('Alle Positionen auflösen'))) {
+      this.toast('Nicht bestätigt, nichts passiert.', true);
+      return;
+    }
+    const failed: string[] = [];
+    let asked = 0;
+    for (const slot of slots) {
+      const view = slot.bot!.position!;
+      const pair = this.pairOf(slot, view);
+      const stable = pair && poolStableIndex(slot.chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
+      const zap = stable === undefined ? knownStables(slot.chainId)[0] : undefined;
+      try {
+        this.engine!.requestExit(slot.id, dollar && stable !== undefined ? pair![stable].value : undefined, 'Alle auflösen', dollar ? zap : undefined);
+        asked++;
+      } catch (error) {
+        failed.push(`${slot.bot?.pair ?? slot.label}: ${errorText(error)}`);
+      }
+    }
+    const { positions } = this.solanaView;
+    for (const id of solana) {
+      const view = positions.view(id);
+      const to = dollar ? [view?.tokenA, view?.tokenB].find((token) => token && SOLANA_DOLLARS.has(token.mint))?.mint : undefined;
+      asked++;
+      // one after the other; a step that fails stays at its card and goes on by itself
+      void positions.requestExit(id, to, 'Alle auflösen').catch(() => undefined);
+    }
+    this.toast(failed.length ? `Nicht alle: ${failed.join('; ')}` : `${asked === 1 ? 'Eine Position wird' : `${asked} Positionen werden`} aufgelöst. Den Fortschritt zeigen die Karten und das Protokoll.`, failed.length > 0);
+    this.render(true);
+  }
+
   /**
    * The net APR of the table's ranges: their APR less what the rebalances cost (locked-in impermanent loss, swaps,
    * gas), for the volatility of the pair over the last week. Undefined if it is not known.
@@ -7266,7 +7491,7 @@ export class AppUi {
     document.body.classList.add('modal');
   }
 
-  private openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void): void {
+  private openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void, close = 'Abbrechen'): void {
     this.closeDialog(false);
     const box = h(
       'div',
@@ -7279,7 +7504,7 @@ export class AppUi {
         h(
           'div',
           { class: 'actions end' },
-          h('button', { type: 'button', class: 'secondary', onclick: () => this.closeDialog(true) }, 'Abbrechen'),
+          h('button', { type: 'button', class: 'secondary', onclick: () => this.closeDialog(true) }, close),
           h(
             'button',
             {
@@ -7535,26 +7760,6 @@ function valueChange(share: number): HTMLElement {
 }
 
 /** A row of a settings list that opens a dialog: sign, name, a line about the current setting, arrow. */
-function navRow(name: IconName, title: string, sub: string, label: string, onclick: () => void): HTMLElement {
-  return h(
-    'button',
-    { type: 'button', class: 'nav-row', 'aria-label': label, onclick },
-    h('span', { class: 'nav-icon' }, icon(name)),
-    h('span', { class: 'nav-main' }, h('strong', {}, title), h('span', { class: 'small muted' }, sub)),
-    h('span', { class: 'nav-chevron' }, icon('chevron')),
-  );
-}
-
-function switchRow(label: string, input: HTMLInputElement, sub?: string): HTMLElement {
-  return h(
-    'label',
-    { class: 'switch' },
-    h('span', { class: 'big' }, label, sub ? h('span', { class: 'switch-sub' }, sub) : null),
-    input,
-    h('span', { class: 'slider' }),
-  );
-}
-
 function permissionRow(label: string, ok: boolean, action: string, onClick: () => void): HTMLElement {
   return h(
     'div',

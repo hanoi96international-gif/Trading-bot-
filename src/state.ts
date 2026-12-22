@@ -1,3 +1,4 @@
+import type { Earnings } from './earnings.ts';
 import type { KeptStreamLeaf } from './fables.ts';
 
 export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake' | 'claim';
@@ -111,6 +112,8 @@ export interface RebalanceState {
   replanPauses?: number;
   /** Pauses after repeated failures in a row (each one longer). */
   failurePauses?: number;
+  /** Price of the pool (token1 per token0, whole tokens) right before the swap that is out: what it cost (see Earnings.swaps). */
+  swapPrice?: number;
   /** The swap did not get in with the minimal priority fee, use the node's suggestion. */
   normalSwapTip?: boolean;
   newTokenId?: string;
@@ -186,8 +189,22 @@ export interface Stats {
   gasEth: number;
   /** Value paid out to the wallet and not reinvested (rewards without a swap route). */
   payout: number;
-  /** v: value of position, open fees and rewards and leftovers; g, p: gas and payout up to then. */
-  samples: { t: number; v: number; g: number; p: number }[];
+  /**
+   * v: value of position, open fees and rewards and leftovers; g, p: gas and payout up to then; e, h (since 1.64.0):
+   * fees and rewards earned and the result of just holding up to then, as in `earn`.
+   */
+  samples: StatsSample[];
+  /** What it earned, cost and would be worth held (since 1.64.0; it begins with the first look of that version). */
+  earn?: Earnings;
+}
+
+export interface StatsSample {
+  t: number;
+  v: number;
+  g: number;
+  p: number;
+  e?: number;
+  h?: number;
 }
 
 export interface BotState {

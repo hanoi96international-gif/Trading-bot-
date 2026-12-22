@@ -4,6 +4,7 @@ import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER, type Config, type StakeMode } from '../config.ts';
 import { type DexContracts, type DexId, dexContracts, dexInfo, isDexId } from '../dexes.ts';
 import { parseDecimal } from '../numbers.ts';
+import { type PrivateRoute, privateRouteOf } from '../private-rpc.ts';
 import type { KeyValueStorage } from './platform.ts';
 
 const SETTINGS_KEY = 'einstellungen';
@@ -71,6 +72,12 @@ export interface AppSettings {
   slots: SlotSettings[];
   /** The app's other bots (savings plan, price orders, gas, vaults, rewards): see src/bots.ts. */
   bots?: BotSettings[];
+  /** Hour of the daily summary (0 to 23, local time; −1: off, unset: REPORT_HOUR). */
+  reportHour?: number;
+  /** Address of a watchdog service (healthchecks.io and the like): the app calls it after each good check, src/app/heartbeat.ts. */
+  heartbeatUrl?: string;
+  /** False: swaps on Ethereum and the BNB Chain go to the public RPCs like everywhere else (src/private-rpc.ts). */
+  privateSend?: boolean;
   /** Emergency stop: no bot of the tab "Bots" acts while it is set (their settings and state stay). */
   botsHalted?: boolean;
   /** Positions with the old default waiting time (60 s) got the new one (30 s) once. */
@@ -278,6 +285,11 @@ export function rpcFallbacksOf(settings: AppSettings, chainId: string): string[]
 /** True if the app sends to the chain's public RPCs only (no own RPC URL): signed transactions may go to all of them. */
 export function publicRpcsOnly(settings: AppSettings, chainId: string): boolean {
   return !settings.chains[chainId]?.rpcUrl;
+}
+
+/** Where signed transactions go first on this chain; undefined: the usual way (an own RPC URL is the user's choice). */
+export function privateRouteFor(settings: AppSettings, chainId: string): PrivateRoute | undefined {
+  return settings.privateSend !== false && publicRpcsOnly(settings, chainId) ? privateRouteOf(chainId) : undefined;
 }
 
 export function maxGasOf(settings: AppSettings, chainId: string): number {
@@ -544,6 +556,24 @@ export function applyGlobalPatch(settings: AppSettings, patch: Record<string, un
         next.relayApiKey = key || undefined;
         break;
       }
+      case 'reportHour': {
+        const hour = Number(value);
+        if (!Number.isInteger(hour) || hour < -1 || hour > 23) throw new ValidationError('Die Uhrzeit muss zwischen 0 und 23 Uhr liegen.');
+        next.reportHour = hour;
+        break;
+      }
+      case 'heartbeatUrl': {
+        const url = String(value ?? '').trim();
+        if (url && !/^https:\/\/[\w.-]+\.[a-z]{2,}(?::\d+)?\/\S+$/i.test(url)) {
+          throw new ValidationError('Die Adresse beginnt mit https:// (Beispiel: https://hc-ping.com/…).');
+        }
+        next.heartbeatUrl = url || undefined;
+        break;
+      }
+      case 'privateSend':
+        if (typeof value !== 'boolean') throw new ValidationError('Privat senden: an oder aus?');
+        next.privateSend = value ? undefined : false;
+        break;
       case 'running':
         if (typeof value !== 'boolean') throw new ValidationError('An oder aus?');
         next.running = value;

@@ -58,6 +58,8 @@ export interface SolanaViewHooks {
   post: PostFn;
   /** The app's storage (the Solana positions live here). */
   storage: KeyValueStorage;
+  /** A transaction of the Solana wallet landed (for the ledger). */
+  landed?(signature: string, name?: { kind?: string; title?: string }): void;
   /** The Solana key from the vault (Phantom's format) or undefined. */
   loadSecret(): string | undefined;
   /** Stores (undefined: removes) the Solana key in the vault next to the EVM key; throws if that fails. */
@@ -207,6 +209,7 @@ export class SolanaView {
 
   constructor(private readonly hooks: SolanaViewHooks) {
     this.rpc = new SolanaRpc(hooks.post);
+    this.rpc.report = (signature, name) => hooks.landed?.(signature, name);
     this.tokens = new SolanaTokens(hooks.requester);
     this.positions = new SolanaPositions({
       storage: hooks.storage,
@@ -268,6 +271,18 @@ export class SolanaView {
   /** The bot's round for the Solana positions (after each check of the EVM positions). */
   async runPositions(): Promise<void> {
     if (this.wallet) await this.positions.run();
+  }
+
+  /** What a transaction of the wallet moved, for the ledger; undefined while the node does not know it. */
+  async readTransaction(signature: string): Promise<{ flows: Map<string, bigint>; gas: bigint } | undefined> {
+    if (!this.wallet) throw new Error('Keine Solana-Wallet');
+    const read = await this.rpc.transactionFlows(signature, this.wallet.address);
+    return read && { flows: read.flows, gas: read.fee };
+  }
+
+  async tokenMeta(mint: string): Promise<{ symbol: string; decimals: number } | undefined> {
+    const info = (await this.tokens.info([mint], 24 * 3_600_000)).get(mint);
+    return info && { symbol: info.symbol, decimals: info.decimals };
   }
 
   /** Dollar price of a token from Jupiter (the bots' forms; `native` is SOL). */

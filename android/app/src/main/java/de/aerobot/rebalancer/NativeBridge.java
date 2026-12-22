@@ -94,6 +94,18 @@ final class NativeBridge {
         HTTP.execute(() -> Yields.load(host, id, timeoutMs));
     }
 
+    /** Saves a text file where the user says (Android's file dialog); answers through window.__aeroHttp, see Documents. */
+    @JavascriptInterface
+    public void saveFile(int id, String name, String mime, String text) {
+        main.post(() -> Documents.save(host, id, name, mime, text));
+    }
+
+    /** Reads a text file the user chooses. */
+    @JavascriptInterface
+    public void openFile(int id) {
+        main.post(() -> Documents.open(host, id));
+    }
+
     /**
      * A timer of the page, answered through window.__aeroTimer(id). The WebView throttles the page's own timers
      * while it is not on the screen; this one runs on the phone's clock (the running check keeps it awake).

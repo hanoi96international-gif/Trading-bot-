@@ -11,6 +11,7 @@ import {
 import { isNoAnswer } from '../chain.ts';
 import { type HttpResponse, type PostFn, hostOf, redact } from '../http.ts';
 import { type BatchCall, MULTICALL3, aggregate3Data, decodeAggregate3 } from '../multicall.ts';
+import { type PrivateRoute, hideable } from '../private-rpc.ts';
 import { sleep } from '../timers.ts';
 
 export { type HttpResponse, type PostFn, fetchPost, hostOf } from '../http.ts';
@@ -67,6 +68,10 @@ export interface RpcOptions {
    * that keeps transactions out of the public mempool).
    */
   relayTransactions?: boolean;
+  /** Signed transactions go to these RPCs first (see src/private-rpc.ts); asked at each one, undefined: the public way. */
+  privateRoute?: () => PrivateRoute | undefined;
+  /** A transaction with this nonce went out privately: the public nodes do not count it yet. */
+  onPrivate?: (nonce: number) => void;
   /**
    * Block of the wallet's last mined transaction while it is recent (SendLock.readTag), else 'latest'. A simulation
    * or gas estimate for the wallet that fails at the newest block is then checked at that block: public RPCs answer
@@ -77,6 +82,8 @@ export interface RpcOptions {
   ownTxBlock?: () => number | 'latest';
 }
 
+/** A private RPC that does not answer in this time is skipped. */
+const PRIVATE_TIMEOUT_MS = 6_000;
 /** Multicall3.getBlockNumber(): the block a batch was answered at. */
 const GET_BLOCK_NUMBER = '0x42cbb15c';
 /** A node is never this many blocks behind; a block number further back counts other blocks (Arbitrum: Ethereum's). */
@@ -157,6 +164,8 @@ export class PostRpcProvider extends JsonRpcApiProvider {
    */
   private blockNumberInCalls: boolean | undefined;
   private queue: QueuedCall[] = [];
+  /** Nonces that went out privately: a second transaction with one of them (higher fees, sent again) goes the public way. */
+  private readonly hidden = new Set<number>();
 
   constructor(
     url: string,
@@ -381,6 +390,10 @@ export class PostRpcProvider extends JsonRpcApiProvider {
 
   override async _send(payload: JsonRpcPayload | JsonRpcPayload[]): Promise<(JsonRpcResult | JsonRpcError)[]> {
     const single = Array.isArray(payload) ? undefined : payload;
+    if (single?.method === 'eth_sendRawTransaction' && Array.isArray(single.params)) {
+      const hash = await this.sendPrivately(String(single.params[0]), JSON.stringify(payload));
+      if (hash) return [{ id: single.id, result: hash }];
+    }
     const response = await this.postRaw(JSON.stringify(payload), single?.method === 'eth_sendRawTransaction');
     if (response.status < 200 || response.status >= 300) throw httpError(response.url, response.status, rpcErrorMessage(response.body, response.url));
     let parsed: unknown;
@@ -390,6 +403,36 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       throw makeError(`RPC ${hostOf(response.url)} liefert kein JSON`, 'BAD_DATA', { value: response.body.slice(0, 200) });
     }
     return (Array.isArray(parsed) ? parsed : [parsed]) as (JsonRpcResult | JsonRpcError)[];
+  }
+
+  /**
+   * Gives a signed transaction to a private RPC: its hash, or undefined if it goes the public way (no private RPC here,
+   * none took it, nothing in it to hide, or it was sent privately before and is still not mined). Without a receipt
+   * after the route's time it goes to the public RPCs as well.
+   */
+  private async sendPrivately(raw: string, body: string): Promise<string | undefined> {
+    const route = this.options.privateRoute?.();
+    const tx = route && hideable(raw);
+    if (!route || !tx || this.hidden.has(tx.nonce)) return undefined;
+    for (const url of route.urls) {
+      try {
+        const response = await this.post(url, body, PRIVATE_TIMEOUT_MS);
+        const answer = JSON.parse(response.body) as { result?: unknown };
+        if (response.status !== 200 || typeof answer.result !== 'string') continue;
+      } catch {
+        continue; // no answer: the next one, or the public way
+      }
+      this.hidden.add(tx.nonce);
+      this.options.onPrivate?.(tx.nonce);
+      void (async () => {
+        await sleep(route.waitMs);
+        if (this.destroyed) return;
+        const receipt = await this.sendNow('eth_getTransactionReceipt', [tx.hash]).catch(() => null);
+        if (!receipt) await this.postRaw(body, true);
+      })().catch(() => undefined);
+      return tx.hash;
+    }
+    return undefined;
   }
 
   /**

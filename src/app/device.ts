@@ -106,6 +106,12 @@ export interface AppPlatform extends Platform {
   walletRespond(id: number, answer: string): void;
   /** Dialog of the app over the browser; resolves true if the user agreed. */
   walletConfirm(request: ConfirmRequest): Promise<boolean>;
+  /** Saves a text file where the user says; false: they went back. Unset in app versions without it. */
+  saveFile?(name: string, mime: string, text: string): Promise<boolean>;
+  /** Text of a file the user chooses; undefined: they went back. */
+  openFile?(): Promise<string | undefined>;
+  /** Starts the page again once everything stored is written (after a restore). */
+  restart(): void;
   /** Short message at the bottom of the screen (also over the browser). */
   toast(text: string): void;
   /** Update state, undefined where the app cannot update itself. */
@@ -155,6 +161,12 @@ export interface AeroNativeBridge {
   setSecure(secure: boolean): void;
   openUrl(url: string): void;
   copyText(text: string): void;
+  /** Answered like httpPost: 200 saved, 204 when the user went back (from version 1.64 on). */
+  saveFile?(id: number, name: string, mime: string, text: string): void;
+  /** Answered like httpPost: 200 with the text, 204 when the user went back. */
+  openFile?(id: number): void;
+  /** Web app: the page again, once IndexedDB has everything. */
+  restart?(): void;
   appVersion(): string;
   openBrowser(url: string): void;
   walletRespond(id: number, answer: string): void;
@@ -182,6 +194,9 @@ declare global {
 }
 
 export class StorageError extends Error {}
+
+/** How long the user may look for a place in the file dialog. */
+const FILE_DIALOG_MS = 15 * 60_000;
 
 /** The platform of the Android app, or undefined outside of it. */
 export function nativePlatform(bridge: AeroNativeBridge | undefined = window.AeroNative): AppPlatform | undefined {
@@ -313,6 +328,16 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
       if (/^https:\/\//.test(url)) bridge.openUrl(url);
     },
     copyText: (text) => bridge.copyText(text),
+    saveFile: bridge.saveFile
+      ? async (name, mime, text) => (await call((id) => bridge.saveFile!(id, name, mime, text), FILE_DIALOG_MS)).status === 200
+      : undefined,
+    openFile: bridge.openFile
+      ? async () => {
+          const answer = await call((id) => bridge.openFile!(id), FILE_DIALOG_MS);
+          return answer.status === 200 ? answer.body : undefined;
+        }
+      : undefined,
+    restart: () => (bridge.restart ? bridge.restart() : location.reload()),
     appVersion: () => bridge.appVersion(),
     openBrowser: (url) => {
       if (/^https:\/\//.test(url)) bridge.openBrowser(url);

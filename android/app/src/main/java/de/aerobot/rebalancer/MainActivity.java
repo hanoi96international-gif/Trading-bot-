@@ -214,7 +214,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        AppLock.onActivityResult(requestCode, resultCode);
+        if (!Documents.onActivityResult(host, requestCode, resultCode, data)) AppLock.onActivityResult(requestCode, resultCode);
     }
 
     @Override

@@ -1,5 +1,6 @@
 // Profit or loss of one position, always in sight on its card (EVM chains and Solana): since the record began, across
 // all rebalances, and by period.
+import type { EarningsView } from '../earnings.ts';
 import type { PositionResult } from '../pnl.ts';
 import { h, money, percent, time } from './dom.ts';
 
@@ -21,6 +22,54 @@ function sinceText(at: number): string {
 /** The time of an older value; the date too when it is not from the last hour. */
 function asOfText(at: number): string {
   return Date.now() - at < RECENT_MS ? time(at) : `${new Date(at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} ${time(at)}`;
+}
+
+/** Every part of the result, so that they add up to it. */
+function earningsParts(view: EarningsView, unit: string): HTMLElement {
+  const row = (label: string, amount: number, cls = '') =>
+    h('div', { class: `earnings-row ${cls}` }, h('span', {}, label), h('span', { class: signClass(amount) }, money(amount, unit, true)));
+  const noSwaps = Math.abs(view.swaps) < 0.005;
+  return h(
+    'div',
+    { class: 'earnings-parts' },
+    row('Gebühren', view.fees),
+    view.rewards ? row('Rewards', view.rewards) : null,
+    row('Gas', -view.gas),
+    noSwaps ? null : row('Tauschkosten beim Rebalance', -view.swaps),
+    row(noSwaps ? 'Range (und Tausche)' : 'Range', view.range),
+    row('Gegen nur halten', view.versusHold, 'earnings-sum'),
+    row('Kursänderung der Token', view.hold),
+    row('Gewinn/Verlust in dieser Zeit', view.result, 'earnings-sum'),
+    h(
+      'p',
+      { class: 'small muted' },
+      '„Range“: Eine Position verkauft in steigende Kurse und kauft in fallende. Das kostet gegenüber bloßem Halten fast immer etwas; Gebühren und Rewards müssen mehr bringen. ' +
+        '„Nur halten“ rechnet mit den Token, die zu Beginn in der Position lagen, samt späterer Ein- und Auszahlungen.',
+    ),
+  );
+}
+
+/** What was earned, and whether it beat holding: two lines in sight, the parts folded away. */
+export function earningsBox(view: EarningsView | undefined, unit: string, options: { sinceText?: boolean } = {}): HTMLElement | null {
+  if (!view) return null;
+  return h(
+    'div',
+    { class: 'earnings' },
+    h(
+      'div',
+      { class: 'earnings-line' },
+      h('span', {}, 'Verdient', view.apr !== undefined ? h('span', { class: 'small muted' }, ` ${percent(view.apr)} im Jahr`) : null),
+      h('strong', { class: signClass(view.earned) }, money(view.earned, unit, true)),
+    ),
+    h(
+      'div',
+      { class: 'earnings-line' },
+      h('span', {}, 'Gegen nur halten'),
+      h('strong', { class: signClass(view.versusHold) }, money(view.versusHold, unit, true)),
+    ),
+    options.sinceText === false ? null : h('p', { class: 'small muted earnings-since' }, `Aufgezeichnet seit ${sinceText(view.since)}.`),
+    h('details', { class: 'earnings-details' }, h('summary', {}, 'Woraus es sich ergibt'), earningsParts(view, unit)),
+  );
 }
 
 /** Block on the position's card: the result since the beginning, large, and the periods the record covers. */
@@ -55,6 +104,7 @@ export function resultBox(result: PositionResult | undefined, options: { running
           ),
         )
       : null,
+    earningsBox(result.earnings, result.unit),
     result.asOf !== undefined
       ? h(
           'p',

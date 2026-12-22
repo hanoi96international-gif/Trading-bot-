@@ -24,6 +24,9 @@ const READ_PIN_MS = 60_000;
 /** Name of each Aero chain by id. */
 export const CHAIN_NAMES: Record<string, string> = Object.fromEntries(CHAINS.map((chain) => [chain.id, chain.name]));
 
+/** By then a transaction sent privately is mined or went out publicly (private-rpc.ts), and the nodes count it. */
+const HIDDEN_NONCE_MS = 120_000;
+
 /**
  * One transaction at a time per wallet and chain from fetching the nonce until the node has it: the bot and the
  * browser of the app share the wallet, two senders must never take the same nonce.
@@ -56,8 +59,26 @@ export class SendLock {
     return this.minBlock > 0 && Date.now() - this.minBlockAt < READ_PIN_MS ? this.minBlock : 'latest';
   }
 
+  /** Nonce after the last transaction that went out privately (the public nodes do not count it), and when. */
+  private hiddenNonce?: { next: number; at: number };
+
+  /** A transaction with this nonce went to a private RPC (src/private-rpc.ts). */
+  sentPrivately(nonce: number): void {
+    this.hiddenNonce = { next: nonce + 1, at: Date.now() };
+  }
+
+  /** The least nonce the next transaction may have, as far as the app knows. */
+  get leastNonce(): number {
+    const hidden = this.hiddenNonce && Date.now() - this.hiddenNonce.at < HIDDEN_NONCE_MS ? this.hiddenNonce.next : 0;
+    return Math.max(this.minNonce, hidden);
+  }
+
+  /** The app's ledger (src/app/ledger.ts): a transaction of the wallet by its hash, and what it was once that is known. */
+  report?: (hash: string, name?: { kind: string; title?: string }) => void;
+
   /** A transaction of this wallet with this nonce was mined in this block. */
-  settled(blockNumber: number, nonce?: number): void {
+  settled(blockNumber: number, nonce?: number, hash?: string): void {
+    if (hash) this.report?.(hash);
     if (blockNumber >= this.minBlock) {
       this.minBlock = blockNumber;
       this.minBlockAt = Date.now();
@@ -78,7 +99,7 @@ const RECEIPT_FIRST_POLL_MS = 400;
 /** Nonce for the next transaction: the node's count, but never one that a mined transaction used already. */
 export async function nextNonce(provider: JsonRpcApiProvider, address: string, lock: SendLock): Promise<number> {
   const count = await provider.getTransactionCount(address, 'pending');
-  return Math.max(count, lock.minNonce);
+  return Math.max(count, lock.leastNonce);
 }
 
 /**
@@ -410,7 +431,7 @@ export class Chain {
     // not mined in time: the caller looks after it (checkPending, speedUp)
     const receipt = await this.waitForReceipt(hash, await this.speedUpAfterMs());
     if (!receipt) throw new PendingError(hash);
-    this.sendLock.settled(receipt.blockNumber, nonce);
+    this.sendLock.settled(receipt.blockNumber, nonce, receipt.hash);
     if (receipt.status !== 1) throw new RevertedError(hash, this.txLink(hash), receipt);
     return receipt;
   }
@@ -514,7 +535,7 @@ export class Chain {
     const wallet = this.requireWallet();
     const hashes = [tx.hash, ...(tx.replaced ?? []).filter((hash) => hash !== tx.hash)];
     const mined = (receipt: TransactionReceipt): PendingStatus => {
-      this.sendLock.settled(receipt.blockNumber, tx.nonce);
+      this.sendLock.settled(receipt.blockNumber, tx.nonce, receipt.hash);
       return { status: receipt.status === 1 ? 'success' : 'reverted', receipt };
     };
     let receipt = await this.waitForAnyReceipt(hashes, 0);

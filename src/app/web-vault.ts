@@ -60,7 +60,7 @@ export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-function random(length: number): Uint8Array<ArrayBuffer> {
+export function random(length: number): Uint8Array<ArrayBuffer> {
   return crypto.getRandomValues(new Uint8Array(length));
 }
 
@@ -69,13 +69,13 @@ async function aesKey(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
 }
 
 /** The purpose goes in as additional data: a sealed data key cannot be passed off as the secret and so on. */
-async function seal(key: CryptoKey, plain: Uint8Array<ArrayBuffer>, purpose: string): Promise<Sealed> {
+export async function seal(key: CryptoKey, plain: Uint8Array<ArrayBuffer>, purpose: string): Promise<Sealed> {
   const iv = random(12);
   const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(purpose) }, key, plain);
   return { iv: toBase64(iv), data: toBase64(new Uint8Array(data)) };
 }
 
-async function unseal(key: CryptoKey, sealed: Sealed, purpose: string): Promise<Uint8Array<ArrayBuffer>> {
+export async function unseal(key: CryptoKey, sealed: Sealed, purpose: string): Promise<Uint8Array<ArrayBuffer>> {
   const plain = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: fromBase64(sealed.iv), additionalData: enc.encode(purpose) },
     key,
@@ -84,7 +84,7 @@ async function unseal(key: CryptoKey, sealed: Sealed, purpose: string): Promise<
   return new Uint8Array(plain);
 }
 
-async function passwordKey(password: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<CryptoKey> {
+export async function passwordKey(password: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, base, { name: 'AES-GCM', length: 256 }, false, [
     'encrypt',

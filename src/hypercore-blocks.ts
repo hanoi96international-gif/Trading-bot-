@@ -241,7 +241,7 @@ export class HyperBigBlocks implements BigBlockSwitch {
       return receipt !== null;
     }, SEED_WAIT_MS);
     if (!receipt || (receipt as TransactionReceipt).status !== 1) throw new Error(`die Überweisung von ${amount(CORE_SEED)} nach HyperCore (${hash}) ist nicht bestätigt`);
-    lock.settled((receipt as TransactionReceipt).blockNumber, nonce);
+    lock.settled((receipt as TransactionReceipt).blockNumber, nonce, hash);
     this.opts.log(
       'notify',
       `${why}. Große Blöcke gibt es nur für eine Wallet mit Konto auf HyperCore: ${amount(CORE_SEED)} nach HyperCore gesendet ` +

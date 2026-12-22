@@ -14,7 +14,7 @@ import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
 import type { Engine } from './engine.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
-import { type AppSettings, type ContractSettings, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+import { type AppSettings, type ContractSettings, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
 /**
  * Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap, Pharaoh,
@@ -376,6 +376,7 @@ export class WalletHome {
       } catch (error) {
         if (!/already known|known transaction/i.test(shortError(error))) throw new SendError(`Senden fehlgeschlagen: ${shortError(error)}`);
       }
+      lock.report?.(hash);
       return hash;
     });
   }
@@ -469,6 +470,8 @@ export class WalletHome {
     const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), {
       fallbacks: rpcFallbacksOf(this.hooks.settings, chainId),
       relayTransactions: publicRpcsOnly(this.hooks.settings, chainId),
+      privateRoute: () => privateRouteFor(this.hooks.settings, chainId),
+      onPrivate: (nonce) => this.hooks.engine()?.sendLock(chainId).sentPrivately(nonce),
       ownTxBlock: () => this.hooks.engine()?.sendLock(chainId).readTag ?? 'latest',
     });
     this.providers.set(chainId, { url, provider });

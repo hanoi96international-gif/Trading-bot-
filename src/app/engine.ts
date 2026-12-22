@@ -56,6 +56,7 @@ import {
   parseChainId,
   parsePositionId,
   resolveLegacyChain,
+  privateRouteFor,
   publicRpcsOnly,
   rpcFallbacksOf,
   rpcUrlOf,
@@ -241,7 +242,7 @@ export interface EndedStatus extends Omit<EndedPosition, 'stats'> {
   chainName: string;
   unit?: string;
   /** From the first to the last value read (plus payouts, minus gas). */
-  result?: { amount: number; percent?: number; from: number; to: number };
+  result?: ReturnType<typeof finalResult>;
 }
 
 const ENDED_KEY = 'beendet';
@@ -302,6 +303,8 @@ export interface EngineOptions {
   onChange?: () => void;
   /** An exit, decrease or claim paid out tokens the user wants in another token (zap out): the app swaps them. */
   onPayout?: (payout: PositionPayout) => void;
+  /** A transaction of the wallet was mined (the ledger reads what it moved); `name`: what it was, once that is known. */
+  onTransaction?: (chainId: string, hash: string, name?: { kind: string; title?: string }) => void;
   /** HTTP to HyperCore (platform.request): lets the app move the wallet to HyperEVM's big blocks when needed. */
   coreRequest?: CoreRequest;
   /**
@@ -1431,6 +1434,7 @@ export class Engine {
     let conn = this.connections.get(chainId);
     if (!conn) {
       conn = { id: chainId, chainId: BigInt(chainId), lock: new SendLock(), lastError: '', lowBalanceWarned: false, reconnect: false };
+      conn.lock.report = (hash, name) => this.opts.onTransaction?.(chainId, hash, name);
       this.connections.set(chainId, conn);
     }
     return conn;
@@ -1469,6 +1473,8 @@ export class Engine {
     conn.provider = new PostRpcProvider(url, this.opts.platform.post, conn.chainId, {
       fallbacks,
       relayTransactions: publicRpcsOnly(this.opts.settings, conn.id),
+      privateRoute: () => privateRouteFor(this.opts.settings, conn.id),
+      onPrivate: (nonce) => conn.lock.sentPrivately(nonce),
       ownTxBlock: () => this.sendLock(conn.id).readTag,
       firstChecked: actual !== undefined,
       onSwitch: (message) => this.appLog('info', `${chain}: ${message}`),
