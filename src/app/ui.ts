@@ -6679,7 +6679,7 @@ export class AppUi {
       farms: view.farming === true,
       positionRewards: view.positionRewards === true,
     };
-    const costs = rebalanceCosts(view.feeTier ?? 500, slot.settings.chainId, apr.referenceUsd ?? 1000);
+    const costs = rebalanceCosts(view.feeTier ?? 500, slot.settings.chainId, apr.referenceUsd ?? 1000, view.swapShare);
     const seen = new Set<string>();
     const rows = apr.ranges
       .filter((range) => near(range.below, range.above))

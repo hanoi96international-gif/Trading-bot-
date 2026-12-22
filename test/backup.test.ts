@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backupName, backupSummary, collectBackup, openBackup, restoreBackup, sealBackup, settledSolana, settledState, summaryText } from '../src/app/backup.ts';
+import { backupName, backupSummary, collectBackup, openBackup, restoreBackup, sealBackup, settledBot, settledSolana, settledState, summaryText } from '../src/app/backup.ts';
 import { defaultSettings, stateKey, type AppSettings } from '../src/app/settings.ts';
 
 const ME = '0x1111111111111111111111111111111111111111';
@@ -65,7 +65,24 @@ test('restoring: another wallet is refused before anything is written, another S
   assert.throws(() => restoreBackup(memory(), content, ME), /keine lesbaren Einstellungen/);
 });
 
+test('restoring: a bot does not go on with what it was in the middle of', () => {
+  const { settings, storage } = filled();
+  storage.set('bot/bot-1', JSON.stringify({ move: { phase: 'create', title: 'Aero CL100 → Uniswap V3' }, pending: { title: 'x' }, toSwap: [{}], armedAt: 5, trade: { action: 'enter' }, note: 'zieht um', spent: 12, holding: { amount: '7' }, inFlight: { at: 1 }, history: [{ at: 1, text: 'alt' }] }));
+  storage.set('freigaben', '[{"chainId":"8453"}]');
+  const content = collectBackup(storage, settings, { address: ME }, [], '1.65.0', 1000);
+  const target = memory();
+  restoreBackup(target, content, ME);
+  const state = JSON.parse(target.get('bot/bot-1')!) as { history: { at: number; text: string }[] } & Record<string, unknown>;
+  assert.deepEqual(Object.keys(state).sort(), ['history', 'holding', 'inFlight', 'spent']);
+  assert.match(state.history[0]!.text, /^Umzug Aero CL100 → Uniswap V3 war beim Sichern noch nicht fertig/);
+  assert.equal(state.history[1]!.text, 'alt');
+  assert.equal(target.get('freigaben'), '[{"chainId":"8453"}]', 'Verträge, die im Browser freigegeben wurden');
+  // a sale that waited goes on, it only sells what the bot still holds
+  assert.deepEqual(JSON.parse(settledBot('{"trade":{"action":"exit"},"history":[]}', 1)), { history: [], trade: { action: 'exit' } });
+});
+
 test('states that cannot be read stay as they are', () => {
+  assert.equal(settledBot('kaputt', 1), 'kaputt');
   assert.equal(settledState('kaputt'), 'kaputt');
   assert.equal(settledSolana('kaputt'), 'kaputt');
   assert.equal(backupName(new Date(2026, 0, 3).getTime()), 'Conan-Money-Sicherung-2026-01-03.json');

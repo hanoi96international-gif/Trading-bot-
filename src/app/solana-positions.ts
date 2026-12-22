@@ -116,7 +116,7 @@ import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
 import { observe, takenOut } from '../earnings.ts';
 import { type PositionResult, type ResultSources, addSample, emptyStats, joinStats, positionResult, sampleOf, successorScore } from '../pnl.ts';
-import { AUTO_RANGE_WIDTHS } from '../range-economics.ts';
+import { AUTO_RANGE_WIDTHS, learnSwapShare } from '../range-economics.ts';
 import type { Stats } from '../state.ts';
 import { SolanaCandles, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
 import type { SolanaTrader } from './solana-swap.ts';
@@ -451,6 +451,8 @@ export interface SolanaSlot {
   flowEarned?: boolean;
   /** Fees and rents paid in SOL beside the pair and not booked yet (lamports, + paid). */
   costs?: string;
+  /** What the swaps of the last rebalances cost, as a share (running average, src/range-economics.ts). */
+  swapShare?: number;
 }
 
 /** A Solana position that left the app, with its record: its result stays in the total. */
@@ -3214,6 +3216,11 @@ export class SolanaPositions {
       throw error;
     }
     if (!job.out) throw new SolanaPositionError('Der Tausch hat keine Transaktion gemeldet.');
+    if (job.kind === 'rebalance' && !forSol) {
+      const price = pool.dex === 'meteora' ? binPrice(pool.pair.activeId, pool.pair.binStep) : (Number(pool.sqrtPrice) / 2 ** 64) ** 2;
+      const worth = swap.sell === 'A' ? Number(swap.amount) * price : Number(swap.amount) / price;
+      slot.swapShare = learnSwapShare(slot.swapShare, worth - Number(swap.sell === 'A' ? big(job.out.changeB) : big(job.out.changeA)), worth);
+    }
     this.landed(slot, job, job.out);
     return undefined;
   }
@@ -3357,7 +3364,7 @@ export class SolanaPositions {
   }
 
   private async bestPercent(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool): Promise<{ percent: number; net: number } | undefined> {
-    const table = await this.reckon(pool, { budget: { a: big(job.budgetA), b: big(job.budgetB) } });
+    const table = await this.reckon(pool, { budget: { a: big(job.budgetA), b: big(job.budgetB) }, swapShare: slot.swapShare });
     if (table) this.tables.set(slot.id, table);
     return table?.best;
   }
@@ -3374,7 +3381,7 @@ export class SolanaPositions {
     const slot = this.slotOf(id);
     const view = this.views.get(id) ?? (await this.read(slot));
     const own = view.inRange && view.position ? { liquidity: view.position.liquidity, bins: view.position.tickUpper - view.position.tickLower } : undefined;
-    const table = await this.reckon(view.pool, { valueUsd: view.valueUsd, own, widths: [slot.rangePercent], feeRate: view.feeRate });
+    const table = await this.reckon(view.pool, { valueUsd: view.valueUsd, own, widths: [slot.rangePercent], feeRate: view.feeRate, swapShare: slot.swapShare });
     if (table) {
       this.tables.set(id, table);
       this.bump();
@@ -3394,7 +3401,7 @@ export class SolanaPositions {
    */
   private async reckon(
     pool: SolanaPool,
-    of: { valueUsd?: number; budget?: { a: bigint; b: bigint }; own?: { liquidity: bigint; bins: number }; widths?: number[]; feeRate?: number },
+    of: { valueUsd?: number; budget?: { a: bigint; b: bigint }; own?: { liquidity: bigint; bins: number }; widths?: number[]; feeRate?: number; swapShare?: number },
   ): Promise<SolanaRangeTable | undefined> {
     const { rpc, tokens } = this.reader();
     const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB, ...pool.rewards.map((reward) => reward.mint)]);
@@ -3432,7 +3439,7 @@ export class SolanaPositions {
           }),
     ]);
     const widths = of.widths ? [...new Set([...AUTO_RANGE_WIDTHS, ...of.widths])] : undefined;
-    return solanaRangeTable({ depth, feePips, feesUsdDay, rewardsUsdYear, sigma, valueUsd, widths, now: this.now() });
+    return solanaRangeTable({ depth, feePips, swapShare: of.swapShare, feesUsdDay, rewardsUsdYear, sigma, valueUsd, widths, now: this.now() });
   }
 
   /** The pool's swap fee in millionths (Raydium keeps it in the pool's config). */

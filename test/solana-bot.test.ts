@@ -202,6 +202,8 @@ test('Range automatisch: der Rebalance nimmt die Breite mit der besten Netto-APR
     clock.now += 31_000;
     await bot.positions.run();
     assert.equal(slot.job, undefined, slot.lastError);
+    // what its swap cost is kept for the next reckoning (the played offers are fair but for a small fee)
+    assert.ok(slot.swapShare !== undefined && slot.swapShare >= 0 && slot.swapShare < 0.01, `Tauschkosten ${slot.swapShare}`);
     const width = bot.widthPercent();
     const text = slot.history.map((entry) => entry.text).join('\n');
     if (known) {

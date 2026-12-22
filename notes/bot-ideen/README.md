@@ -149,6 +149,24 @@ schiebt, sondern eine Karte zum Anlegen und Zurückholen.
   ein Vault ohne Arbeit; höhere Werte haben Token mit Kursrisiko (reUSDe, EURC). Der Pool-Finder zeigt sie schon.
 - **Arbitrage, Sniping, Copy-Trading, Grid:** wie früher abgelehnt.
 
+## 9. Feste Zinsen über Pendle: nicht gebaut (22.12.2026)
+
+Der Vault-Finder zeigt die Festzinsen (PT) schon („Festzins“) und öffnet Pendle im Browser. Kaufen in der App lohnt
+nicht: Nach DefiLlama liegen von 13 Dollar-PTs über 1 Mio. $ zwölf auf Ethereum (teures Gas), einer auf Arbitrum (sUSDai
+11,4 %), keiner auf Base oder der BNB Chain. Zinsen über 8 % zahlen nur PTs junger Herausgeber (sUSDfr 27,6 %, apyUSD
+16,3 %, sUSDx 13,0 %, reUSDe 12,9 %); der bekannte sUSDe bringt fest 4,6 %. Die Morpho-Vaults der App bringen 6 bis 8 %
+im 30-Tage-Schnitt, ohne Laufzeit. Nicht geprüft: Pendles eigene API (in der Umgebung nicht frei) und die Kosten eines
+Kaufs.
+
+## 10. Tauschkosten in „Range automatisch“: gebaut
+
+`tauschkosten.ts` (hin und zurück über den besseren von KyberSwap und Velora, halber Verlust; 250 / 1.500 / 7.500 $):
+WETH, cbBTC, WBTC, WBNB und WAVAX gegen Dollar 0 bis 0,014 %, ARB bis 0,08 %, AERO 0,05 bis 0,10 %, WETH auf Polygon 0,04
+bis 0,06 %, WPOL 0,07 bis 0,16 %, CAKE 0,04 bis 0,19 %, VIRTUAL 0,04 bis 0,22 %. Solana über Jupiter: SOL, cbBTC und WETH
+unter 0,03 %, JUP 0,06 bis 0,19 %. Angenommen hatte die Rechnung die Gebühr des eigenen Pools + 0,02 % (in einem
+0,3-%-Pool also 0,32 %), damit kamen die Ranges dort zu breit heraus. Seither rechnet der Bot mit dem, was die Tausche
+der Position bei ihren letzten Rebalances wirklich gekostet haben; vor dem ersten gilt die alte Annahme.
+
 ## Bekannt aus früheren Messungen (CLAUDE.md, Liste G)
 
 Delta-neutral (Short auf Hyperliquid): nicht gebaut. Asymmetrische Range nach Trend: nicht gebaut. Range-Optimierer,

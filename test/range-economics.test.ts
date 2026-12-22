@@ -4,6 +4,7 @@ import {
   annualVolatility,
   bestNetRange,
   earningApr,
+  learnSwapShare,
   lvrPerVariance,
   netRange,
   pairVolatility,
@@ -131,6 +132,24 @@ test('the costs of a rebalance: half the value swapped, gas by chain', () => {
   assert.ok(Math.abs(base.gasShare - 0.00035) < 1e-12);
   assert.ok(Math.abs(rebalanceCosts(500, '1', 2000).gasShare - 0.004) < 1e-12, 'Ethereum: 8 $');
   assert.ok(Math.abs(rebalanceCosts(100, 1, 0.5).gasShare - 0.008) < 1e-12, 'an empty position counts as 1,000 $');
+});
+
+test('what the position\'s own swaps cost replaces the pool fee in the reckoning', () => {
+  assert.equal(learnSwapShare(undefined, 0.5, 1000), 0.0005);
+  assert.ok(Math.abs(learnSwapShare(0.0005, 1.5, 1000)! - (0.0005 * 0.7 + 0.0015 * 0.3)) < 1e-12);
+  // got more than the pool's price said: no cost; a jump of the price counts at most 3 %; nothing traded: as before
+  assert.equal(learnSwapShare(undefined, -2, 1000), 0);
+  assert.equal(learnSwapShare(undefined, 500, 1000), 0.03);
+  assert.equal(learnSwapShare(0.001, 1, 0), 0.001);
+  assert.equal(learnSwapShare(0.001, NaN, 1000), 0.001);
+  assert.equal(rebalanceCosts(3000, 8453n, 1000).swapCost, 0.0032);
+  assert.equal(rebalanceCosts(3000, 8453n, 1000, 0.0004).swapCost, 0.0004);
+  assert.equal(rebalanceCosts(3000, 8453n, 1000, 0).swapCost, 0.0001, 'never free');
+  // ETH (σ 60 %) in a 0.3 % pool: with the real costs a narrower range earns most
+  const widths = [0.5, 1, 1.5, 2.5, 3.5, 5, 10, 20];
+  const best = (learned?: number) => bestNetRange(widths.map((w) => netRange(w, 1000 / w, 0.6, rebalanceCosts(3000, 8453n, 3000, learned))))!;
+  assert.ok(best(0.0004).percent < best().percent, `${best(0.0004).percent} gegen ${best().percent}`);
+  assert.ok(best(0.0004).net > best().net);
 });
 
 test('a calm pair is best narrow, a wild one wide', () => {

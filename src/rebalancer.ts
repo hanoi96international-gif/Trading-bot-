@@ -51,7 +51,7 @@ import {
   liquidityUnitValue,
 } from './apr.ts';
 import { type Config, ConfigError } from './config.ts';
-import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, netRange, rebalanceCosts } from './range-economics.ts';
+import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, learnSwapShare, netRange, rebalanceCosts } from './range-economics.ts';
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
 import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
@@ -471,6 +471,8 @@ export interface PositionView {
   feeTier?: number;
   /** The fee changes (Algebra): feeTier is the current one. */
   dynamicFee?: boolean;
+  /** What the swaps of the last rebalances cost (share), once there was one. */
+  swapShare?: number;
   /** The gauge pays the position itself, without staking (Pharaoh): open fees and rewards both count. */
   positionRewards?: boolean;
   /**
@@ -2357,9 +2359,13 @@ export class Rebalancer {
   private async recordSwapCost(rb: RebalanceState, meta: PoolMeta, delta0: bigint, delta1: bigint): Promise<void> {
     const price = rb.swapPrice;
     rb.swapPrice = undefined;
+    if (price === undefined) return;
+    const [value0, value1] = [Number(formatUnits(delta0, meta.token0.decimals)) * price, Number(formatUnits(delta1, meta.token1.decimals))];
+    const lost = -(value0 + value1);
+    // a compound swaps little and more often: the range's reckoning is about rebalances
+    if (rb.kind !== 'compound') this.state.swapShare = learnSwapShare(this.state.swapShare, lost, Math.max(-value0, -value1));
     const earn = this.state.stats?.earn;
-    if (!earn || price === undefined) return;
-    const lost = -(Number(formatUnits(delta0, meta.token0.decimals)) * price + Number(formatUnits(delta1, meta.token1.decimals)));
+    if (!earn) return;
     const unit = this.state.stats!.unit === 'USD' ? await this.oracle!.usd(meta.token1.address).catch(() => undefined) : 1;
     if (unit !== undefined && Number.isFinite(lost)) earn.swaps += lost * unit;
   }
@@ -5024,7 +5030,7 @@ export class Rebalancer {
       const position = await this.readPosition(BigInt(rb.oldTokenId));
       const view = await this.aprView(position, meta, pool, AUTO_RANGE_WIDTHS.map((p) => ({ below: p, above: p })));
       const way = { staked: rb.stakeAfter === true, farms: this.farms, positionRewards: this.dex.positionRewards !== undefined };
-      const costs = rebalanceCosts(pool.fee, this.chain.chainId, view.referenceUsd ?? 1000);
+      const costs = rebalanceCosts(pool.fee, this.chain.chainId, view.referenceUsd ?? 1000, this.state.swapShare);
       // a width whose APR is not known (no price, fees not measured yet) cannot be compared
       const known = (range: AprRange) =>
         way.positionRewards || (way.staked && way.farms)
@@ -5422,6 +5428,7 @@ export class Rebalancer {
       // Algebra and Pharaoh: the fee the pool takes right now (it follows the volatility)
       // Fables: its hook sets the fee at every swap (the pool stores none; its key holds V4's marker of a dynamic fee)
       feeTier: this.dex.gauges || this.fables ? undefined : this.dex.dynamicFee ? pool.fee : meta.key,
+      swapShare: this.state.swapShare,
       dynamicFee: this.dex.dynamicFee || this.fables ? true : undefined,
       positionRewards: this.unstakedRewards || undefined,
       farming: this.farms || undefined,

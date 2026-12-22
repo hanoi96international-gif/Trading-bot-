@@ -1500,6 +1500,11 @@ Pool mehr, als das Paar schwankt, lohnt eine enge Range bis zu der Breite, ab de
 nimmt die beste (Protokoll: „Range automatisch: ±2,5 % (netto +40 % im Jahr …)“). Ohne Schwankung oder APR nimmt er die
 Breite vom Start. Rechner-Bot: `RANGE_BREITE_PROZENT=auto`. Eine Schätzung: Die Schwankung der letzten Woche ist nicht
 die der nächsten.
+**Tauschkosten (ab 1.65.0):** Die Rechnung nimmt, was die Tausche der Position bei ihren letzten Rebalances wirklich
+gekostet haben, vor dem ersten die Gebühr des Pools + 0,02 %. Seit der Tausch den besten Weg über alle Pools nimmt, ist
+das bei großen Paaren viel weniger (gemessen am 22.12.2026 bis 7.500 $: WETH, BTC und BNB gegen Dollar höchstens 0,015 %,
+AERO 0,05 bis 0,10 %, VIRTUAL und CAKE bis 0,22 %). In einem 0,3-%-Pool kam „Automatisch“ dadurch bisher oft auf eine zu
+breite Range.
 
 **Schneller (ab 1.54.0):** Der Bot rebalanced nach 30 statt 60 Sekunden außerhalb der Range (Positionen mit dem alten
 Standard von 60 Sekunden bekommen den neuen einmal, eine selbst gewählte Wartezeit bleibt). Jede Transaktion liest
@@ -2099,7 +2104,8 @@ sobald sich das klar lohnt:
   hinüber (nur, was das Auflösen ausgezahlt hat); erst wenn beide angekommen sind, legt er die neue Position an.
   Endet die App mitten im Senden, sieht er am Guthaben, ob es rausging, und schickt nichts doppelt. Gibt Relay einen
   Token zurück oder nimmt ihn nach fünf Versuchen nicht, bleibt er auf der alten Chain im Wallet (du bekommst eine
-  Meldung); kommt gar nichts hinüber, legt er die Position wieder im alten Pool an.
+  Meldung); kommt gar nichts hinüber, legt er die Position wieder im alten Pool an. WETH gibt Relay als ETH zurück: Der
+  Bot wartet, bis es da ist, und wandelt es wieder in WETH um (ab 1.65.0).
 
 Die APR des Pool-Finders ist der Durchschnitt aller Positionen eines Pools, nicht die deiner Range: Ein Umzug bringt im
 Schnitt mehr, nicht in jeder Woche.
@@ -2433,8 +2439,9 @@ Kurssturz verkauft er unter dem Auslösepreis.
   Verlauf und die Tabelle in einer Datei, verschlüsselt mit deinem Passwort (AES-256, Schlüssel aus dem Passwort mit
   PBKDF2). **Der private Schlüssel ist nicht dabei**: Auf einem neuen Gerät trägst du zuerst ihn oder die Seed-Phrase
   ein, dann bringt „Sicherung zurückholen …“ den Rest zurück. Danach sind Bot und Bots aus, damit nichts doppelt
-  läuft; angefangene Vorgänge werden nicht wiederholt. Eine Sicherung passt nur zu ihrer Wallet. Ohne Passwort ist die
-  Datei wertlos, auch für dich.
+  läuft; angefangene Vorgänge werden nicht wiederholt (ab 1.65.0 auch die der Bots: Ein Umzug, der beim Sichern noch
+  lief, steht dann in der Liste des Bots, damit du nachsiehst). Eine Sicherung passt nur zu ihrer Wallet. Ohne Passwort
+  ist die Datei wertlos, auch für dich.
 - **Freigaben (ab 1.64.0):** Optionen → „Freigaben“ zeigt, welche Verträge Token aus deiner Wallet nehmen dürfen, wie
   viel, und was sie gerade nehmen könnten, auch über Permit2 und für ganze Positionen („Alle Positionen“). „Entziehen“
   setzt die Freigabe mit einer Transaktion auf 0. Die App selbst gibt immer nur den Betrag frei, den sie braucht;
@@ -3433,10 +3440,14 @@ Eintrag), `daily-report.ts`, `heartbeat.ts`. `src/private-rpc.ts` nennt die priv
 
 Tausch beim Rebalance über einen Aggregator (ab 1.64.0): `pairRoute` in `src/rebalancer.ts` fragt den eigenen Quoter und
 alle `aggregators` zugleich, `routeWorthIt` entscheidet, `swapPairWith` sendet; `RebalanceState.routeTried` sorgt für
-genau einen Versuch je Tausch, danach gilt der eigene Pool. Szenario W in `e2e/lokaler-test.ts`.
+genau einen Versuch je Tausch, danach gilt der eigene Pool. Szenario W in `e2e/lokaler-test.ts`. Was ein Tausch gegen
+den Kurs davor kostete, merkt sich `BotState.swapShare` (Solana: `SolanaSlot.swapShare`) als laufendes Mittel;
+`swapCostOf` in `src/range-economics.ts` rechnet damit.
 
 HLP (ab 1.64.0): `vaultTransferAction`, `parseVaultEquities`, `parseVaultRecord` in `src/hypercore.ts`, Karte `hlpCard`
-in `src/app/hypercore-ui.ts`. Die Rendite kommt aus `pnlHistory` und `accountValueHistory` (Gewinn je Schritt durch den
+in `src/app/hypercore-ui.ts`. **`npm run check:hyperliquid`** (`e2e/hyperliquid-live.ts`) schickt jede Aktion, die die App
+signieren kann, mit einem Wegwerf-Schlüssel ohne Konto an die echte Börse (sie nennt in der Absage die Adresse, die sie aus
+der Signatur liest) und liest Konten, die gerade handeln, mit den Lesern der App. Die Rendite kommt aus `pnlHistory` und `accountValueHistory` (Gewinn je Schritt durch den
 mittleren Wert), nicht aus Hyperliquids Feld `apr`.
 
 Gewinn/Verlust je Position (ab 1.63.0): Die Aufzeichnung (`Stats` im gespeicherten Zustand) rechnet `src/pnl.ts` aus:

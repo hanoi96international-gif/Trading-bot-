@@ -4,8 +4,10 @@
 // way back: the chain has moved on since, and an old step must never run again.
 import { PASSWORD_ITERATIONS, fromBase64, passwordKey, random, seal, toBase64, unseal, type Sealed } from './web-vault.ts';
 import { type AppSettings, stateKey } from './settings.ts';
+import { APPROVALS_KEY } from './approvals.ts';
 import { botStateKey, learnerKey } from './bot-runner.ts';
 import type { KeyValueStorage } from './platform.ts';
+import type { BotAction, PoolMove } from '../bots.ts';
 
 export const BACKUP_AT_KEY = 'letzteSicherung';
 export const MIN_BACKUP_PASSWORD = 8;
@@ -26,6 +28,7 @@ const FIXED_KEYS = [
   'myVaults',
   'poolfinder3',
   'poolFavorites',
+  APPROVALS_KEY,
 ];
 
 export class BackupError extends Error {}
@@ -169,6 +172,28 @@ export function settledSolana(text: string): string {
 }
 
 /**
+ * A bot's state without what it was in the middle of: a move of the pool switcher would open a position with money of
+ * the wallet, a buy that waited would be sent at the price of long ago. What it only looks up (a transaction that was
+ * out, a bridge on its way) and what it holds stays. A move left out is named in the bot's history.
+ */
+export function settledBot(text: string, savedAt: number): string {
+  const state = parse(text) as Record<string, unknown> | null;
+  if (!state || typeof state !== 'object') return text;
+  const { move, pending: _pending, toSwap: _swaps, armedAt: _armed, trade, note: _note, ...rest } = state;
+  const history = Array.isArray(rest.history) ? (rest.history as BotAction[]) : [];
+  const left = move as PoolMove | undefined;
+  const told: BotAction[] = left
+    ? [{ at: savedAt, test: false, ok: false, text: `Umzug ${left.title} war beim Sichern noch nicht fertig und wird nicht fortgesetzt. Sieh nach, ob die neue Position da ist oder die Token im Wallet liegen.` }]
+    : [];
+  return JSON.stringify({
+    ...rest,
+    // a sale that waited goes on: it only sells what the bot still holds
+    ...((trade as { action?: string } | undefined)?.action === 'exit' ? { trade } : {}),
+    history: [...told, ...history],
+  });
+}
+
+/**
  * Writes a backup into the storage in one go. The bot stays off and the other bots halted until the user looked: a
  * price order that has bought since the backup would buy again.
  */
@@ -181,9 +206,11 @@ export function restoreBackup(storage: KeyValueStorage, content: BackupContent, 
   const allowed = new Set(backupKeys(settings, address, Object.keys(content.data).filter((key) => /^kassenbuch(-offen|\/\d{4}-\d{2})?$/.test(key))));
   const entries = Object.entries(content.data).filter(([key, value]) => allowed.has(key) && typeof value === 'string');
   const states = new Set(settings.slots.map((slot) => stateKey(slot.id)));
+  const bots = new Set((settings.bots ?? []).map((bot) => botStateKey(bot.id)));
   for (const [key, value] of entries) {
     if (key === SETTINGS_KEY) continue;
     if (states.has(key)) storage.set(key, settledState(value));
+    else if (bots.has(key)) storage.set(key, settledBot(value, content.createdAt));
     else if (key === 'solanaPositions') {
       // without the same Solana wallet these are someone else's
       if (content.solana && content.solana === solana) storage.set(key, settledSolana(value));

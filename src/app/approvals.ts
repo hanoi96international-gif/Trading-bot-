@@ -13,7 +13,8 @@ import { VELORA_AUGUSTUS } from './velora.ts';
 
 /** From here on an allowance counts as unlimited (Permit2 has 160 bits, some pages ask for 2^128 or half of all). */
 export const UNLIMITED_FROM = 2n ** 127n;
-const NOTES_KEY = 'freigaben';
+/** Storage entry of the contracts approved in the browser (also in the backup: no RPC lists them). */
+export const APPROVALS_KEY = 'freigaben';
 const MAX_NOTES = 300;
 
 const erc20 = lazyInterface(ERC20_ABI);
@@ -47,7 +48,7 @@ export class ApprovalNotes {
 
   list(): ApprovalNote[] {
     try {
-      const list = JSON.parse(this.storage.get(NOTES_KEY) ?? '[]') as unknown;
+      const list = JSON.parse(this.storage.get(APPROVALS_KEY) ?? '[]') as unknown;
       return Array.isArray(list) ? (list as ApprovalNote[]).filter((note) => note && isAddress(note.token) && isAddress(note.spender)) : [];
     } catch {
       return [];
@@ -58,11 +59,11 @@ export class ApprovalNotes {
     if (!isAddress(note.token) || !isAddress(note.spender)) return;
     const entry = { ...note, token: getAddress(note.token), spender: getAddress(note.spender) };
     const rest = this.list().filter((other) => !(other.chainId === entry.chainId && other.token === entry.token && other.spender === entry.spender && other.kind === entry.kind));
-    this.storage.set(NOTES_KEY, JSON.stringify([entry, ...rest].slice(0, MAX_NOTES)));
+    this.storage.set(APPROVALS_KEY, JSON.stringify([entry, ...rest].slice(0, MAX_NOTES)));
   }
 
   clear(): void {
-    this.storage.remove(NOTES_KEY);
+    this.storage.remove(APPROVALS_KEY);
   }
 }
 

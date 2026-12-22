@@ -105,11 +105,33 @@ export function earningApr(rewards: number | undefined, fees: number | undefined
   return f;
 }
 
+/** A swap costs at least this much of the reckoning, whatever the last ones cost (0.0001 = 0.01 %). */
+const LEAST_SWAP_COST = 0.0001;
+/** A single swap counts at most as this much: a price that jumped between the look and the swap is no cost. */
+const MOST_SWAP_COST = 0.03;
+
 /**
- * What a rebalance costs: half the value is swapped (pool fee plus some price impact) and about seven transactions
- * are sent (some 0.35 $ on the L2s, 8 $ on Ethereum).
+ * Share of the value a swap costs: what the position's last rebalances paid (learnSwapShare) or, before the first one,
+ * the pool's own fee plus some price impact. Since the swap takes the best way over all pools it costs far less in the
+ * big pairs: 0 to 0.015 % for WETH, BTC and BNB against dollars, 0.04 to 0.2 % for AERO, CAKE or VIRTUAL (250 to
+ * 7,500 $, 22.12.2026, notes/bot-ideen/tauschkosten.ts).
  */
-export function rebalanceCosts(feePips: number, chainId: number | bigint | string, valueUsd: number): RangeCosts {
+export function swapCostOf(feePips: number, learned?: number): number {
+  return learned === undefined ? feePips / 1_000_000 + 0.0002 : Math.max(LEAST_SWAP_COST, learned);
+}
+
+/** The running average of what the swaps of a position cost, with one more: `lost` of `traded` (same unit). */
+export function learnSwapShare(before: number | undefined, lost: number, traded: number): number | undefined {
+  if (!(traded > 0) || !Number.isFinite(lost)) return before;
+  const share = Math.min(MOST_SWAP_COST, Math.max(0, lost / traded));
+  return before === undefined ? share : before * 0.7 + share * 0.3;
+}
+
+/**
+ * What a rebalance costs: half the value is swapped and about seven transactions are sent (some 0.35 $ on the L2s, 8 $
+ * on Ethereum). `learned`: what the position's own swaps cost lately.
+ */
+export function rebalanceCosts(feePips: number, chainId: number | bigint | string, valueUsd: number, learned?: number): RangeCosts {
   const gasUsd = String(chainId) === '1' ? 8 : 0.35;
-  return { swapCost: feePips / 1_000_000 + 0.0002, gasShare: gasUsd / (valueUsd > 1 ? valueUsd : 1000) };
+  return { swapCost: swapCostOf(feePips, learned), gasShare: gasUsd / (valueUsd > 1 ? valueUsd : 1000) };
 }

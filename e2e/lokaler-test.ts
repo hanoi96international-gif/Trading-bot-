@@ -590,6 +590,8 @@ console.log('\n=== F: Compound einer ungestakten Position (Gebühren wieder einz
   console.log(`  verdient ${fees.toFixed(4)} ${stats.unit}, dem Pool nach ${owedValue.toFixed(4)}, Tauschkosten ${stats.earn.swaps.toFixed(4)}`);
   assert.ok(Math.abs(fees - owedValue) < owedValue * 0.02, `Verdienst ${fees} gegen ${owedValue}`);
   assert.ok(stats.earn.swaps >= 0 && stats.earn.swaps < owedValue, `Tauschkosten ${stats.earn.swaps}`);
+  const share = readState(stateB).swapShare;
+  assert.ok(share !== undefined && share > 0 && share < 0.02, `Anteil der Tauschkosten ${share}`);
   ok(`F: Gebühren eingesammelt, getauscht und in #${id} eingezahlt (Liquidität +${((Number(after.liquidity) / Number(before.liquidity) - 1) * 100).toFixed(3)} %)`);
   // out of range again for the next scenario
   await moveTo(after.tickLower - 200);

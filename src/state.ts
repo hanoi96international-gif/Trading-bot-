@@ -230,6 +230,8 @@ export interface BotState {
   rewardCarry?: { token: string; amount: string };
   /** What a transaction of the bot cost on this chain lately (wei, a running average of the receipts). */
   txFeeWei?: string;
+  /** What the swaps of the last rebalances cost, as a share (running average, src/range-economics.ts). */
+  swapShare?: number;
   stats?: Stats;
   /** Leftovers of earlier rebalances that are still in the wallet and belong to the position. */
   leftover0: string;

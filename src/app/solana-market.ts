@@ -4,7 +4,7 @@
 // pool itself from GeckoTerminal). The reckoning is the one of the EVM positions (src/range-economics.ts).
 import { type BinDepth, type EarningPool, type PoolDepth, binDepthGauge, poolDepthGauge } from '../gauge-pools.ts';
 import { rangeApr } from '../pools.ts';
-import { AUTO_RANGE_WIDTHS, type NetRange, bestNetRange, netRange, pairVolatility } from '../range-economics.ts';
+import { AUTO_RANGE_WIDTHS, type NetRange, bestNetRange, netRange, pairVolatility, swapCostOf } from '../range-economics.ts';
 import { binsForPercent, percentOfBins } from '../solana/meteora-dlmm.ts';
 import { type Candle, geckoOhlcvUrl, parseGeckoOhlcv } from '../trading/candles.ts';
 import type { Requester } from './relay.ts';
@@ -99,8 +99,9 @@ export interface SolanaRangeTable {
 
 export interface SolanaRangeInput {
   depth: PoolDepth | BinDepth;
-  /** Fee of a swap in millionths. */
+  /** Fee of a swap in millionths; what the position's own swaps cost lately (share), if there was one. */
   feePips: number;
+  swapShare?: number;
   feesUsdDay?: number;
   rewardsUsdYear?: number;
   sigma?: number;
@@ -126,7 +127,7 @@ export function solanaRangeTable(input: SolanaRangeInput): SolanaRangeTable | un
   const plain = { symbol: 'Rewards', farm: false };
   const gauge = 'binStep' in depth ? binDepthGauge(depth, pool, plain, widths) : poolDepthGauge(depth, pool, plain, widths);
   if (!gauge) return undefined;
-  const costs = { swapCost: input.feePips / 1_000_000 + 0.0002, gasShare: SOLANA_REBALANCE_USD / value };
+  const costs = { swapCost: swapCostOf(input.feePips, input.swapShare), gasShare: SOLANA_REBALANCE_USD / value };
   const rows = widths.map((percent): SolanaRange => {
     const apr = (rangeApr(gauge, percent, value, false) ?? 0) + (rangeApr(gauge, percent, value, true) ?? 0);
     return { percent, apr, ...(sigma !== undefined ? { net: netRange(percent, apr, sigma, costs) } : {}) };

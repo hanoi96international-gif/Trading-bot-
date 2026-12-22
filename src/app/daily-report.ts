@@ -20,8 +20,11 @@ export interface ReportInput {
   problems: readonly string[];
 }
 
-const dollars = (value: number, signed = false) =>
-  `${signed && value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+const dollars = (exact: number, signed = false) => {
+  // to the cent first: "−0,00 $" is no loss
+  const value = Math.round(exact * 100) / 100;
+  return `${signed && value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+};
 
 /** The summary's text; undefined: there is nothing to tell (no positions, nothing done). */
 export function reportText({ pnl, earned, value, inRange, outOfRange, done, problems }: ReportInput): string | undefined {

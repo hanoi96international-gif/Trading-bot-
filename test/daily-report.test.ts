@@ -22,6 +22,8 @@ test('the summary: result, earnings, positions, what was done and what hangs', (
     '24 h: −12,35 $ (−1,2 %), gesamt +250,00 $. Gebühren und Rewards: 18,20 $. 3 Positionen, 1.500,00 $, 1 außerhalb der Range. 3 × Rebalance, 1 × Compound. Bitte ansehen: WETH/USDC (Base): zu wenig ETH für Gas.',
   );
   assert.equal(reportText({ pnl: [], value: 0, inRange: 0, outOfRange: 0, done: new Map(), problems: [] }), undefined);
+  // less than half a cent is no loss
+  assert.match(reportText({ pnl: [pnl('tag', -0.003)], value: 5, inRange: 1, outOfRange: 0, done: new Map(), problems: [] })!, /^24 h: 0,00 \$/);
   assert.equal(reportText({ pnl: [], value: 5, inRange: 1, outOfRange: 0, done: new Map(), problems: [] }), 'Eine Position, 5,00 $, in der Range.');
 });
 
