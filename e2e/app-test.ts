@@ -799,8 +799,19 @@ async function hyperCoreExchange(body: string): Promise<{ status: number; body: 
  * a vault and out again would cost more than a month of interest, and the bot rightly leaves it.
  */
 let cheapTips = false;
-/** No answer of any RPC (the phone without a network). */
+/** No answer of any RPC and API (the phone without a network). */
 let rpcDown = false;
+/** How often the page is drawn anew and how many RPC requests go out within `ms`. */
+const drawsWithin = (ms: number): Promise<{ draws: number; posts: number }> =>
+  page.evaluate(async (time) => {
+    const posts = (window as any).__posts as number;
+    let draws = 0;
+    const observer = new MutationObserver(() => void draws++);
+    observer.observe(document.querySelector('main')!, { childList: true });
+    await new Promise((resolve) => setTimeout(resolve, time));
+    observer.disconnect();
+    return { draws, posts: ((window as any).__posts as number) - posts };
+  }, ms);
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
   if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
   if (SOLANA_RPCS.includes(url)) return { status: 200, body: solana.handle(body) };
@@ -901,6 +912,7 @@ let pagesLive = false;
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
 await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string) => {
+  if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
   apiCalls.push({ method, url, body });
   const fixture = (name: string) => readFileSync(join(ROOT, 'test', 'fixtures', name), 'utf8');
   const local = (text: string) =>
@@ -2466,6 +2478,13 @@ await page.waitForLoadState();
   await gotoTab('Übersicht');
   const older = page.locator('section.pnl-card .pnl-older');
   await older.waitFor({ timeout: 20_000 });
+  // without a network the page must not draw itself over and over (each failed load once started the next one)
+  for (const tab of ['Übersicht', 'Positionen']) {
+    await gotoTab(tab);
+    const { draws, posts } = await drawsWithin(5_000);
+    assert.ok(draws <= 15 && posts <= 150, `${tab} ohne Netz: ${draws}-mal gezeichnet, ${posts} Anfragen in 5 s`);
+  }
+  await gotoTab('Übersicht');
   const sum = (await page.locator('section.pnl-card').innerText()).replace(/[\u00a0\u202f]/g, ' ');
   assert.match(sum, /[+−]?\d+,\d+ \$/, sum);
   assert.match(sum, /mit dem letzten bekannten Wert/);
@@ -2479,7 +2498,7 @@ await page.waitForLoadState();
   await shot('5a-ergebnis-nach-neustart');
   rpcDown = false;
   await gotoTab('Übersicht');
-  ok('Gewinn/Verlust: offen auf der Positionskarte, läuft über den Rebalance weiter und ist nach einem Neustart (Update) auch ohne Netz sofort da, in Karte, Kurzliste und Summe');
+  ok('Gewinn/Verlust: offen auf der Positionskarte, läuft über den Rebalance weiter und ist nach einem Neustart (Update) auch ohne Netz sofort da, in Karte, Kurzliste und Summe; ohne Netz zeichnet sich die Seite nicht ständig neu');
 }
 await page.getByText(`Neue Position #${missedId}`).waitFor({ timeout: 60_000 });
 assert.equal(JSON.parse((await storage()).einstellungen!).slots.length, slotsBeforeRestart + 1, 'verpasste Position übernommen');

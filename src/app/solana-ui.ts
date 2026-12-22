@@ -157,6 +157,8 @@ function units(raw: bigint, decimals: number, multiplier = 1): string {
 /** Interest on dollars is asked for again after this long, and offered from this many dollars in the wallet on. */
 const LEND_MAX_AGE_MS = 30 * 60_000;
 const LEND_MIN_USD = 20;
+/** Balances that could not be read are asked for again by the page after this time at the earliest. */
+const LOAD_RETRY_MS = 15_000;
 
 /** A token a bot can pay with or buy on Solana. */
 export interface SolanaBotChoice {
@@ -180,6 +182,8 @@ export class SolanaView {
   private balances?: SolanaBalances;
   private loading = false;
   private loadError = '';
+  /** When the balances could not be read last (0: they could). */
+  private failedAt = 0;
   private readonly form = { from: NATIVE_SOL, to: USDC_MINT, amount: '', slippageBps: 50 };
   private plan?: SolanaSwapPlan;
   private quoting = false;
@@ -400,6 +404,8 @@ export class SolanaView {
     const wallet = this.wallet;
     if (!wallet || this.loading) return;
     if (this.balances && Date.now() - this.balances.updatedAt < maxAgeMs) return;
+    // drawing the card asks for them: a failure must not draw it again at once (without a network: endlessly)
+    if (maxAgeMs > 0 && Date.now() - this.failedAt < LOAD_RETRY_MS) return;
     this.loading = true;
     wallet
       .balances()
@@ -407,11 +413,13 @@ export class SolanaView {
         if (this.wallet === wallet) {
           this.balances = balances;
           this.loadError = '';
+          this.failedAt = 0;
           this.loadLend();
         }
       })
       .catch((error: unknown) => {
         this.loadError = this.hooks.errorText(error);
+        this.failedAt = Date.now();
       })
       .finally(() => {
         this.loading = false;

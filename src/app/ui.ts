@@ -332,6 +332,8 @@ const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
   { id: 'einstellungen', label: 'Einstellungen', short: 'Optionen', icon: 'sliders' },
 ];
 /** Periods of the profit/loss, short for the switch (the engine names them "1 Tag" … "Gesamt"). */
+/** What drawing the page loads is tried again this long after a failure at the earliest. */
+const LOAD_RETRY_MS = 15_000;
 const PNL_SHORT: Record<string, string> = { '1 Tag': '1T', '1 Woche': '1W', '1 Monat': '1M', '1 Jahr': '1J', Gesamt: 'Gesamt' };
 /** Start of the warning before something stops an open rebalance or compound; the caller says until when. */
 const OPEN_OPERATION_WARNING =
@@ -466,6 +468,8 @@ export class AppUi {
   private readonly wantedRange = new Map<string, number>();
   /** Period of the profit/loss of all positions on the overview. */
   private pnlPeriod = 'Gesamt';
+  /** When the balances could not be read last (0: they could). */
+  private balancesFailedAt = 0;
   /** The wallet's total over time (overview), the span shown, and when it was last written to the storage. */
   private worth?: WorthHistory;
   private worthSpan = '24 h';
@@ -2537,6 +2541,8 @@ export class AppUi {
     const ids = (chains ?? [...this.walletChains]).filter((id) => knownChainIds(this.hooks.settings).includes(id));
     const key = JSON.stringify([ids, [...extra.entries()].map(([id, list]) => [id, [...new Set(list)].sort()]).sort()]);
     if (!chains && this.balances && key === this.balancesKey && Date.now() - this.balances.updatedAt < maxAgeMs) return;
+    // drawing the page asks for them: without a network every failure would draw it again at once, many times a second
+    if (!chains && maxAgeMs > 0 && Date.now() - this.balancesFailedAt < LOAD_RETRY_MS) return;
     this.balancesKey = key;
     this.balancesLoading = true;
     this.update();
@@ -2545,8 +2551,13 @@ export class AppUi {
       .then((balances) => {
         for (const token of balances.tokens) this.walletChains.add(token.chainId);
         this.balances = balances;
+        this.balancesFailedAt = 0;
       })
-      .catch((error) => this.toast(`Guthaben: ${errorText(error)}`, true))
+      .catch((error) => {
+        // told once, not at every try while the network is away
+        if (!this.balancesFailedAt) this.toast(`Guthaben: ${errorText(error)}`, true);
+        this.balancesFailedAt = Date.now();
+      })
       .finally(() => {
         this.balancesLoading = false;
         this.update(true);

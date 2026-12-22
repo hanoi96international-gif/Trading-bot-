@@ -260,6 +260,8 @@ const QUICK_RETRY_MS = [3_000, 10_000];
 const TOP_UP_SHARE_BPS = 50;
 const MAX_TOP_UPS = 2;
 const VIEW_MAX_AGE_MS = 60_000;
+/** A position that could not be read is read again for the page after this time at the earliest. */
+const READ_RETRY_MS = 15_000;
 /** Meteora's preset parameters (v2), kept a week: the bin steps and base fees pairs are made from. */
 const PRESETS_KEY = 'meteoraPresets';
 const PRESETS_MAX_AGE_MS = 7 * 86_400_000;
@@ -770,6 +772,7 @@ export class SolanaPositions {
   private readonly looks = new Map<string, SolanaCompoundLook>();
   private readonly guardHolds = new Map<string, number>();
   private readonly holds = new Map<string, SolanaHold>();
+  private readonly failedReads = new Map<string, number>();
   /** The last value booked per position, and the price of SOL (for fees and rents). */
   private readonly values = new Map<string, { t: number; v: number }>();
   private solUsd?: number;
@@ -1357,16 +1360,22 @@ export class SolanaPositions {
   /** Reads all positions (for the page); errors are kept per position. */
   async readAll(maxAgeMs = VIEW_MAX_AGE_MS): Promise<void> {
     if (!this.wallet || this.reading) return;
-    const due = this.slots.filter((slot) => slot.mint && this.now() - (this.views.get(slot.id)?.readAt ?? 0) >= maxAgeMs);
+    // the page asks at every drawing: one that could not be read waits a little (else a failure draws it again at once)
+    const waits = (id: string) => maxAgeMs > 0 && this.now() - (this.failedReads.get(id) ?? -Infinity) < READ_RETRY_MS;
+    const due = this.slots.filter((slot) => slot.mint && this.now() - (this.views.get(slot.id)?.readAt ?? 0) >= maxAgeMs && !waits(slot.id));
     if (!due.length) return;
     this.reading = true;
     this.bump();
     try {
       await Promise.all(
         due.map((slot) =>
-          this.read(slot).catch((error: unknown) => {
-            this.errors.set(slot.id, error instanceof Error ? error.message : String(error));
-          }),
+          this.read(slot).then(
+            () => void this.failedReads.delete(slot.id),
+            (error: unknown) => {
+              this.failedReads.set(slot.id, this.now());
+              this.errors.set(slot.id, error instanceof Error ? error.message : String(error));
+            },
+          ),
         ),
       );
       this.continueRecords();
