@@ -1,10 +1,12 @@
 {
-  "versionCode": 86,
-  "versionName": "1.58.0-web",
-  "sw": "86-8b26a735a42c",
+  "versionCode": 87,
+  "versionName": "1.59.0-web",
+  "sw": "87-8f1bd8565198",
   "notes": [
-    "Solana-Positionen (Orca, Raydium, Meteora): „Range & APR“ je Breite mit Netto-APR nach Rebalances, Range „automatisch“, Wartezeit je Position, Tageslimit",
-    "Solana: Compound „automatisch“, sobald es sich lohnt; fehlt SOL für Gebühren, kauft der Bot es aus der Position nach oder wartet mit klarer Meldung",
-    "Positions-Schutz auch für Solana-Positionen; „Auflösen“ zahlt auf Wunsch alles in einem Token aus"
+    "Neue Karte „Rewards bei Merkl“ auf der Übersicht: zeigt, was aus Kampagnen für Pools und Vaults auf allen Chains offen ist, und holt es mit einem Tipp ab, wahlweise gleich in einen Token getauscht",
+    "Ernte-Bot: Manche Rewards (z. B. USDe auf Base) holte er ab, tauschte sie aber nie; jetzt schon",
+    "Pool-Finder: alle Merkl-Kampagnen, auch die auf der Robinhood Chain und auf HyperSwap, mit dem Token, in dem gezahlt wird",
+    "Position: Hinweis, wenn ihr Pool gerade zusätzliche Merkl-Rewards zahlt",
+    "Ein Token, der sich gerade nicht abholen lässt, hält die anderen Rewards nicht mehr auf"
   ]
 }

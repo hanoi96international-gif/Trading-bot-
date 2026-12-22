@@ -58,7 +58,10 @@ Bedienung in der README („Rewards bei Merkl“, „Neu in 1.59.0“ im Pool-Fi
   QUICKSWAP_ALGEBRA_12 auf Base (QuickSwaps Algebra-Integral-DEX, 8 kleine Pools zu 6 $ am Tag, kennt die App nicht).
 - xSWAP (Rewards von HyperSwap) bewertet Merkl wie SWAP; ob man es 1:1 tauschen kann, ist nicht geprüft.
 - **Tests (alle grün, Endstand):** `npm test` 583 (neu `test/merkl-rewards.test.ts`, `test/pool-finder.test.ts`), `tsc`,
-  @@TESTS@@
+  `npm run test:app` ganz grün 194 ✔ („26291 in 2155 Multicall3-Anfragen, 462 einzeln“; neu „Rewards bei Merkl“,
+  Screenshots `5m-merkl-rewards`, `5n-merkl-abholen`), `npm run test:web` 14 ✔, aus einer sauberen `git worktree`:
+  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
+  geprüft (APK 2.877.179 Bytes),
   **neu `npm run fork:merkl`** auf Base und Robinhood Chain (echter Distributor, echte Beweise, je 3 Wallets),
   `FORK_DEAL=1 FORK_CHAIN=4663 FORK_DEXES=uniswap-v4 npm run fork:anlegen` (Kampagnen-Pool USDG/DKNG über seine Id,
   300 USDG, Rest 3,06), Finder live: alle 30 laufenden Kampagnen. `npm run e2e` nicht erneut (Rebalancer
