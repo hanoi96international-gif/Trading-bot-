@@ -915,7 +915,7 @@ export function checkBot(bot: BotSettings): void {
       if (!(bot.targetUsd > bot.minUsd)) fail('Das Ziel muss über der Untergrenze liegen.');
       return;
     case 'yield':
-      if (!isToken(bot.token) || bot.token === NATIVE) fail('Bitte den Token wählen, der geparkt wird.');
+      if (!tokenOn(bot.chainId, bot.token) || bot.token === NATIVE) fail('Bitte den Token wählen, der geparkt wird.');
       if (!(typeof bot.keep === 'string' && (bot.keep.trim() === '' || /^\d+(\.\d+)?$/.test(normalizeAmount(bot.keep))))) fail('Bitte eingeben, wie viel im Wallet bleibt (oder leer lassen).');
       if (!nonNegative(bot.minAdvantage)) fail('Der Vorsprung für einen Wechsel muss 0 oder mehr Prozentpunkte sein.');
       if (!nonNegative(bot.minTvlUsd)) fail('Die Mindest-TVL muss 0 oder mehr sein.');
@@ -1454,7 +1454,7 @@ export function botSummary(bot: BotSettings): string {
     case 'gas':
       return `Kauft Gas nach, sobald es unter ${dollarText(bot.minUsd)} fällt (bis ${dollarText(bot.targetUsd)})`;
     case 'yield':
-      return `Parkt ${tokenLabel(bot, bot.token)} im besten Vault${bot.keep.trim() ? `, ${amountLabel(bot.keep)} ${tokenLabel(bot, bot.token)} bleiben im Wallet` : ''}`;
+      return `Parkt ${tokenLabel(bot, bot.token)} ${bot.chainId === SOLANA_CHAIN ? 'bei Jupiter Lend' : 'im besten Vault'}${bot.keep.trim() ? `, ${amountLabel(bot.keep)} ${tokenLabel(bot, bot.token)} bleiben im Wallet` : ''}`;
     case 'harvest':
       return (
         `Holt Merkl-Rewards ab ${dollarText(bot.minUsd)} ab, ${everyText(bot.everyHours)}` +
@@ -1551,7 +1551,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     when:
       'Prüft alle 30 Minuten die Liste des Pool-Finders. Ein anderer Pool muss 24 Stunden am Stück klar besser sein, bevor er umzieht.',
     what:
-      'Vergleicht den Pool der Position mit allen Pools desselben Paars auf derselben Chain, die die App verwalten kann (ab 250 Tsd. $ TVL): Zählt ein anderer im Schnitt von 30 Tagen mindestens ein Viertel und die eingestellten Punkte mehr APR, rechnet er, was ein Monat dort mehr bringt. Deckt das die Kosten des Umzugs (Gas für Auflösen und Anlegen, Tausch ins neue Verhältnis) dreimal, löst er die Position auf (beide Token bleiben) und legt sie mit genau diesen Token im anderen Pool neu an, mit derselben Breite, Staken und denselben Einstellungen. Ein Positions-Schutz der alten Position gilt danach für die neue.',
+      'Vergleicht den Pool der Position mit allen Pools desselben Paars auf derselben Chain, die die App verwalten kann (ab 250 Tsd. $ TVL): Zählt ein anderer im Schnitt von 30 Tagen mindestens ein Viertel und die eingestellten Punkte mehr APR, rechnet er, was ein Monat dort mehr bringt. Auf Solana sind das die Pools von Orca, Raydium und Meteora. Deckt das die Kosten des Umzugs (Gas für Auflösen und Anlegen, Tausch ins neue Verhältnis) dreimal, löst er die Position auf (beide Token bleiben) und legt sie mit genau diesen Token im anderen Pool neu an, mit derselben Breite, Staken und denselben Einstellungen. Ein Positions-Schutz der alten Position gilt danach für die neue.',
     safety:
       'Er nimmt nur, was das Auflösen ausgezahlt hat, nie anderes Geld des Wallets; andere Bots fassen diese Token bis zum Anlegen nicht an. In der Mindest-Stakezeit eines Aero-Gauges wartet er (sonst verfielen die AERO). Klappt das Anlegen nicht, versucht er es wieder; die Token liegen solange im Wallet, du bekommst eine Meldung. Die APR des Pool-Finders ist der Schnitt aller Positionen eines Pools, nicht deine Range: Ein Umzug bringt im Schnitt mehr, nicht in jeder Woche.',
     example:
@@ -1563,7 +1563,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     short: 'Parkt freie Stablecoins im Vault mit dem besten Zins und wechselt, wenn ein anderer klar mehr bringt.',
     when: 'Prüft alle 6 Stunden.',
     what:
-      'Wählt aus den Vaults des Vault-Finders, in die die App einzahlen kann: gleicher Token, TVL ab der Grenze, mindestens 14 Tage Daten. Er zählt den niedrigeren Wert aus Grundzins und Schnitt, Rewards nur, wenn eingeschaltet. Eingezahlt wird ab 20 $.',
+      'Wählt aus den Vaults des Vault-Finders, in die die App einzahlen kann: gleicher Token, TVL ab der Grenze, mindestens 14 Tage Daten. Er zählt den niedrigeren Wert aus Grundzins und Schnitt, Rewards nur, wenn eingeschaltet. Eingezahlt wird ab 20 $. Auf Solana (Chain „Solana“) verleiht er die Dollar bei Jupiter Lend, dort gibt es je Token nur diesen einen Ort.',
     safety:
       'Er wechselt erst, wenn ein anderer Vault 24 Stunden lang um den eingestellten Vorsprung besser ist und der Mehrertrag eines Monats mindestens das Dreifache des Gases ist. Ein Wechsel nimmt das schon Geparkte ganz mit, neues Geld aus dem Wallet nur im Rahmen der Limits. „Bleibt im Wallet“ und den Rest der Positionen rührt er nicht an.',
     example: '1.000 USDC zu 6 % statt untätig im Wallet: etwa 5 $ im Monat.',
@@ -1671,6 +1671,13 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
     }
     case 'yield': {
       const token = tokenLabel(bot, bot.token);
+      if (bot.chainId === SOLANA_CHAIN) {
+        return [
+          `Schaut alle 6 Stunden, ob ${token} ab 20 $ frei in der Solana-Wallet liegt, und verleiht es bei Jupiter Lend${bot.keep.trim() ? `; ${amountLabel(bot.keep)} ${token} bleiben im Wallet` : ''}.`,
+          'Das ist ein Tausch in den Anteil (jlUSDC, jlUSDT, jlUSDG) genau zu dessen Wert; sein Wert wächst mit den Zinsen.',
+          'Zurück holst du es an der Solana-Karte der Übersicht („Zurück“). Was der Bot einer Position braucht, bleibt liegen.',
+        ];
+      }
       return [
         `Parkt ${token} auf ${chain} im Vault mit dem höchsten Zins${bot.keep.trim() ? `; ${amountLabel(bot.keep)} ${token} bleiben im Wallet` : ''}.`,
         `Nur Vaults ${bot.minTvlUsd > 0 ? `ab ${dollarText(bot.minTvlUsd)} TVL` : 'jeder Größe'}${bot.withRewards ? ', Rewards zählen mit' : ', nur der Grundzins zählt'}.`,

@@ -264,7 +264,7 @@ test('CAKE farms: their volume of the day from DexScreener, the fees the liquidi
   assert.ok(Math.abs(small.feesUsd1d! - small.volumeUsd1d! * 0.0001 * 0.67) < 1e-6, 'without the share read: as the pool starts');
   assert.equal(lpShare('pancake-v3', 100, '8453'), 0.88, 'the other chains: 12 % to the protocol');
   // Uniswap's fee switch: a quarter up to 0.05 %, a sixth above, nothing on Avalanche
-  assert.deepEqual([lpShare('uniswap-v3', 500, '1'), lpShare('uniswap-v3', 3000, '1'), lpShare('uniswap-v3', 500, '43114')], [0.75, 5 / 6, 1]);
+  assert.deepEqual([lpShare('uniswap-v3', 500, '1'), lpShare('uniswap-v3', 3000, '1'), lpShare('uniswap-v3', 500, '43114'), lpShare('uniswap-v3', 3000, '130')], [0.75, 5 / 6, 1, 1]);
   assert.deepEqual([lpShare('ramses-v3', 10_000, '4663'), lpShare('ramses-v3', 10_000, '999')], [0.75, 1]);
   assert.equal(lpShare('uniswap-v4', 500, '1'), 1, "V4: the protocol's fee comes on top");
   // joined: volume, fees, fee APR over the chain's TVL, the fees of the range table; the CAKE stay

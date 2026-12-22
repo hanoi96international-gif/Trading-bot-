@@ -33,6 +33,7 @@
     "release": "node scripts/release.mjs",
     "fork:vaults": "tsx e2e/fork-vaults.ts",
     "fork:merkl": "tsx e2e/fork-merkl.ts",
+    "fork:aggregator": "tsx e2e/fork-aggregator.ts",
     "test:web": "tsx e2e/web-app-test.ts",
     "e2e:walletconnect": "tsx e2e/walletconnect-test.ts"
   },

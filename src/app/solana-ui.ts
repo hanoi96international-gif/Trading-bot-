@@ -77,7 +77,7 @@ export interface SolanaViewHooks {
   secretField(rows: number, placeholder: string, label: string): HTMLTextAreaElement;
   /** Opens the tab Swap at "Solana", with a token to buy. */
   /** The hint for a better pool of a position's pair (undefined pools or none better: null). */
-  poolHint(ref: SolanaPoolRef): HTMLElement | null;
+  poolHint(ref: SolanaPoolRef, slotId: string): HTMLElement | null;
   openSwap(preset?: { mint: string; symbol: string; pay?: string }): void;
   openBridge(): void;
   /** What staked SOL yields (the pool finder's list; empty until it is read). */
@@ -234,7 +234,7 @@ export class SolanaView {
       guard: (slotId) => hooks.guard(slotId),
       editGuard: (slotId) => hooks.editGuard(slotId),
       errorText: (error) => hooks.errorText(error),
-      poolHint: (ref) => hooks.poolHint(ref),
+      poolHint: (ref, slotId) => hooks.poolHint(ref, slotId),
     });
     this.reloadKey();
   }

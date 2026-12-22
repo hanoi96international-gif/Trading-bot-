@@ -7,7 +7,8 @@ import { netRange } from '../src/range-economics.ts';
 import { USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
 import { DEFAULT_WAIT_SECONDS, OLD_WAIT_SECONDS, SolanaPositionError, SolanaShortOfSol, loadSlots, shortOfSol } from '../src/app/solana-positions.ts';
 import { SolanaCandles, solanaRangeTable } from '../src/app/solana-market.ts';
-import { botOn, fakeOrca, memoryStorage } from './helpers/fake-orca.ts';
+import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
+import { OTHER_POOL, botOn, fakeOrca, memoryStorage } from './helpers/fake-orca.ts';
 
 const START = 1_800_000_000_000;
 const HOUR = 3_600_000;
@@ -344,4 +345,125 @@ test('Simulation: zu wenig SOL ist kein Fehler des Programms', () => {
   assert.ok(shortOfSol({ InstructionError: [2, { Custom: 1 }] }, ['Transfer: insufficient lamports 100, need 2039280']));
   assert.ok(!shortOfSol({ InstructionError: [2, { Custom: 1 }] }, ['Program log: Error: insufficient funds']), 'Token, nicht SOL');
   assert.ok(new SolanaShortOfSol('x') instanceof SolanaPositionError);
+});
+
+// ---------------------------------------------------------------- moving to another pool (the pool switcher)
+
+test('Umzug in einen anderen Pool: auflösen, tauschen, dort neu anlegen; Einstellungen, Id und Verlauf bleiben', async () => {
+  const fake = fakeOrca({ inRange: true });
+  const clock = { now: START };
+  const bot = botOn(fake, memoryStorage(), clock);
+  const slot = await autoSlot(fake, bot);
+  bot.positions.update(slot.id, { waitSeconds: 300, compoundHours: 48, compoundAuto: false });
+  await bot.positions.run();
+  const before = { ...slot };
+  await assert.rejects(bot.positions.lookAtMove(slot.id, { dex: 'orca', pool: fake.pool.address }), /liegt schon in diesem Pool/);
+  const look = await bot.positions.lookAtMove(slot.id, { dex: 'orca', pool: OTHER_POOL });
+  assert.match(look.move.name, /^Orca \d+(,\d+)? %$/);
+  assert.equal(look.back.pool, fake.pool.address);
+  assert.ok(look.lamports > 1_000_000n, 'die Miete neuer Tick-Arrays zählt mit');
+  clock.now += 60_000;
+  await bot.positions.requestMove(slot.id, look, 'Pool-Wechsler');
+  assert.deepEqual(fake.state.sent.slice(0, 5), ['decrease', 'close', 'swap', 'open', 'increase']);
+  assert.ok(fake.state.sent.slice(5).every((entry) => entry === 'swap' || entry === 'increase'), 'danach nur Nachlegen');
+  assert.equal(bot.positions.list.length, 1);
+  assert.equal(bot.positions.list[0], slot, 'derselbe Eintrag: Schutz und Pool-Wechsler gelten weiter');
+  assert.equal(slot.pool, OTHER_POOL);
+  assert.notEqual(slot.mint, before.mint);
+  assert.deepEqual([slot.mode, slot.rangePercent, slot.waitSeconds, slot.compoundHours, slot.compoundAuto], ['automatisch', 5, 300, 48, false]);
+  assert.equal(slot.lastCompoundAt, clock.now);
+  assert.equal(slot.job, undefined);
+  assert.equal(bot.positions.moving(slot.id), undefined);
+  const [opened] = [...fake.positions].map(([address, data]) => parseOrcaPosition(address, data));
+  assert.ok(opened!.pool === OTHER_POOL && opened!.liquidity > 0n && opened!.mint === slot.mint);
+  assert.match(slot.history[0]!.text, /^Umgezogen: Die Position liegt jetzt in Orca .* %, mit denselben Einstellungen\.$/);
+  assert.ok(slot.history.some((entry) => /^Umzug nach Orca .* gestartet \(Pool-Wechsler\)\.$/.test(entry.text)));
+  assert.equal(bot.notes.length, 1, 'eine Meldung am Ende');
+  assert.match(bot.notes[0]!, /USDC \(Orca, Solana\): Umgezogen/, 'mit dem Paar, nicht der Adresse des Pools');
+});
+
+test('Umzug: die App endet mitten drin; die nächste macht mit dem weiter, was herauskam', async () => {
+  const fake = fakeOrca({ inRange: true });
+  const clock = { now: START };
+  const storage = memoryStorage();
+  const bot = botOn(fake, storage, clock);
+  const slot = await autoSlot(fake, bot);
+  await bot.positions.run();
+  const look = await bot.positions.lookAtMove(slot.id, { dex: 'orca', pool: OTHER_POOL });
+  fake.state.crashAfter = 'close';
+  void bot.positions.requestMove(slot.id, look);
+  for (let i = 0; i < 200 && !fake.state.crashed; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(fake.state.crashed);
+  const second = botOn(fake, storage, clock);
+  assert.ok(second.positions.moving(slot.id));
+  assert.ok(!second.positions.exitPending(slot.id), 'ein Umzug ist kein Auflösen');
+  await second.positions.run();
+  assert.deepEqual(fake.state.sent.slice(0, 5), ['decrease', 'close', 'swap', 'open', 'increase']);
+  assert.ok(fake.state.sent.slice(5).every((entry) => entry === 'swap' || entry === 'increase'), 'danach nur Nachlegen');
+  assert.equal(second.positions.list[0]!.pool, OTHER_POOL);
+  assert.equal(second.positions.list[0]!.job, undefined);
+});
+
+test('Umzug: nimmt der neue Pool sie dreimal nicht, geht sie zurück in den alten', async () => {
+  const fake = fakeOrca({ inRange: true });
+  const clock = { now: START };
+  const bot = botOn(fake, memoryStorage(), clock);
+  const slot = await autoSlot(fake, bot);
+  await bot.positions.run();
+  const effects = fake.effects;
+  fake.effects = (instructions) => {
+    if (instructions.some((entry) => entry.keys.some((key) => key.pubkey === OTHER_POOL))) throw new SolanaPositionError('Die Simulation scheitert: Pool gesperrt.');
+    effects(instructions);
+  };
+  await bot.positions.requestMove(slot.id, await bot.positions.lookAtMove(slot.id, { dex: 'orca', pool: OTHER_POOL }));
+  assert.equal(slot.pool, OTHER_POOL);
+  assert.equal(slot.failures, 1);
+  assert.equal(slot.retryAt, clock.now + 5 * 60_000);
+  for (const minutes of [6, 16]) {
+    clock.now += minutes * 60_000;
+    await bot.positions.run();
+  }
+  assert.equal(slot.pool, fake.pool.address);
+  assert.equal(slot.job, undefined);
+  assert.equal(slot.lastError, undefined);
+  assert.equal(slot.mode, 'automatisch');
+  assert.match(slot.history[0]!.text, /^Die Position liegt wieder in Orca /);
+  assert.ok(slot.history.some((entry) => /nimmt die Position nicht: .*gesperrt\. Sie geht zurück in Orca/.test(entry.text)));
+  const [opened] = [...fake.positions].map(([address, data]) => parseOrcaPosition(address, data));
+  assert.ok(opened!.pool === fake.pool.address && opened!.liquidity > 0n);
+});
+
+test('Umzug: löst der Schutz mitten drin aus, wird nichts mehr angelegt und alles getauscht', async () => {
+  const fake = fakeOrca({ inRange: true });
+  const clock = { now: START };
+  const bot = botOn(fake, memoryStorage(), clock);
+  const slot = await autoSlot(fake, bot);
+  await bot.positions.run();
+  const effects = fake.effects;
+  fake.effects = (instructions) => {
+    if (instructions.some((entry) => entry.keys.some((key) => key.pubkey === OTHER_POOL))) throw new SolanaPositionError('Die Simulation scheitert: Pool gesperrt.');
+    effects(instructions);
+  };
+  await bot.positions.requestMove(slot.id, await bot.positions.lookAtMove(slot.id, { dex: 'orca', pool: OTHER_POOL }));
+  assert.ok(slot.job && fake.state.a > 0n);
+  await bot.positions.requestExit(slot.id, USDC_MINT, 'Positions-Schutz: Kurs-Grenze');
+  assert.equal(bot.positions.list.length, 0);
+  assert.equal(fake.state.a, 0n);
+  assert.ok(!fake.state.sent.includes('open'));
+  assert.ok(bot.logs.some((text) => /Position aufgelöst \(Positions-Schutz: Kurs-Grenze\)/.test(text)));
+});
+
+test('Umzug zu einem DEX, der das Paar andersherum führt: die Beträge tauschen die Seiten', async () => {
+  const fake = fakeOrca({ inRange: true });
+  const bot = botOn(fake, memoryStorage(), { now: START });
+  const slot = await autoSlot(fake, bot);
+  const into = { dex: 'raydium' as const, pool: OTHER_POOL, mintA: USDC_MINT, name: 'Raydium 0,04 %' };
+  const back = { dex: 'orca' as const, pool: fake.pool.address, mintA: fake.pool.mintA, name: 'Orca 0,3 %' };
+  type MoveOn = (slot: unknown, job: unknown, into: unknown) => void;
+  const { moveOn } = bot.positions as unknown as { moveOn: MoveOn };
+  moveOn.call(bot.positions, slot, { kind: 'exit', move: into, back, budgetA: '11', budgetB: '22' }, into);
+  assert.deepEqual([slot.dex, slot.pool, slot.job!.budgetA, slot.job!.budgetB, slot.job!.back], ['raydium', OTHER_POOL, '22', '11', back]);
+  // and back again
+  moveOn.call(bot.positions, slot, slot.job, back);
+  assert.deepEqual([slot.dex, slot.pool, slot.job!.budgetA, slot.job!.budgetB, slot.job!.back], ['orca', fake.pool.address, '11', '22', undefined]);
 });

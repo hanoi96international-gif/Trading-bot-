@@ -6,6 +6,7 @@
 // Rules every bot keeps: no action while a rebalance or compound is open on the chain (its tokens lie in the wallet
 // then), never the rest a position bot keeps in the wallet, the limits of a day, the gas limit of the chain, no swap
 // that loses clearly more value than the slippage allows, and after five failures in a row the bot stops.
+import type { SolLend } from '../solana/lending.ts';
 import { Contract, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { isNoAnswer } from '../chain.ts';
@@ -89,6 +90,7 @@ import {
   samplePrice,
   traderCapital,
   traderTradeUsd,
+  YIELD_MIN_USD,
   yieldStep,
   type CarryBook,
   type CarryBot,
@@ -96,7 +98,7 @@ import {
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
 import { SolanaSendError } from '../solana/rpc.ts';
-import { SolanaPositionError, type SolanaPositions } from './solana-positions.ts';
+import { SolanaPositionError, type SolanaPositions, solanaPoolRef } from './solana-positions.ts';
 import { SOURCE_NAMES, SolanaSwapError, type SolanaSwapPlan } from './solana-swap.ts';
 import {
   type CorePair,
@@ -194,9 +196,9 @@ import {
 import { knownTokens } from '../prices.ts';
 import { FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpacing } from '../dexes.ts';
 import { positionLabel } from '../fables.ts';
-import { type FinderPool, comparableApy as comparableApyOf, findPool } from '../pools.ts';
+import { type FinderPool, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, solanaPoolName } from '../pools.ts';
 import type { PositionView } from '../rebalancer.ts';
-import { CROSS_BRIDGE_SHARE, SWITCH_GAS, SWITCH_HOLD_MS, chooseSwitch, moveAmounts, moveTokenPairs, switchEconomics, switchHeld } from '../pool-switch.ts';
+import { CROSS_BRIDGE_SHARE, SWITCH_GAS, SWITCH_HOLD_MS, SWITCH_MIN_TVL_USD, chooseSwitch, moveAmounts, moveTokenPairs, switchEconomics, switchHeld } from '../pool-switch.ts';
 import { type FinderVault, vaultSteadyApy } from '../vaults.ts';
 import type { ApiRequest } from './device.ts';
 import type { Engine, LogBuffer } from './engine.ts';
@@ -338,6 +340,8 @@ const MOVE_BRIDGE_TRIES = 5;
 const MOVE_BRIDGE_MIN_USD = 1;
 /** The gas coin a bot never sells: this many typical transactions stay in the wallet (for the positions too). */
 const NATIVE_RESERVE_TXS = 20n;
+/** Below this rate (percent a year) the yield bot puts nothing new into Jupiter Lend. */
+const SOLANA_LEND_MIN_APY = 0.5;
 /** Vaults with fewer days of data at DefiLlama are left out by the yield bot. */
 const YIELD_MIN_DAYS = 14;
 /** Test results that are the same as one of this age are not written again. */
@@ -452,7 +456,10 @@ export interface BotRunnerHooks {
 }
 
 /** What the protection of a position needs of the Solana positions (src/app/solana-positions.ts). */
-export type BotSolana = Pick<SolanaPositions, 'list' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance'>;
+export type BotSolana = Pick<
+  SolanaPositions,
+  'list' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove'
+>;
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
 export interface BotBridge {
@@ -1388,14 +1395,7 @@ export class BotRunner {
       if (ctx.confirmed) throw new BotSkip(state.note);
       return;
     }
-    let look: Awaited<ReturnType<BotSolana['guardLook']>>;
-    try {
-      look = await solana.guardLook(bot.slotId, bot.token);
-    } catch (error) {
-      // the position is gone or unreadable for good: a failure; no answer of the node or of Jupiter: tried again
-      throw error instanceof SolanaPositionError ? new BotError(error.message) : new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
-    }
-    const { view, priceUsd: price } = look;
+    const { view, priceUsd: price } = await this.solanaAnswer(() => solana.guardLook(bot.slotId, bot.token));
     const [token, other] = view.tokenA.mint === bot.token ? [view.tokenA, view.tokenB] : [view.tokenB, view.tokenA];
     if (token.mint !== bot.token || other.mint !== bot.other) throw new BotError('Die Position hat andere Token als beim Anlegen des Schutzes. Bitte den Schutz neu anlegen.');
     if (!view.position && !slot.job) throw new BotError('Die Position gibt es auf Solana nicht mehr (dort geschlossen).');
@@ -1447,6 +1447,7 @@ export class BotRunner {
   // ---------------------------------------------------------------- pool switcher
 
   private async stepSwitch(bot: SwitchBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (bot.chainId === SOLANA_RELAY_ID) return this.stepSolanaSwitch(bot, state, now, ctx);
     if (state.move) return this.continueMove(bot, state, state.move, now, ctx);
     if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) return;
     state.nextAt = now + SWITCH_CHECK_MS;
@@ -1635,6 +1636,123 @@ export class BotRunner {
         if (outcome === 'tested') state.betterSince = now;
       },
     });
+  }
+
+  /**
+   * The pool switcher of a position on Solana: the same rules over the finder's pools on Orca, Raydium and Meteora. The
+   * position's own bot moves it: its slot stays (with its settings, its protection and this switcher) and goes over to
+   * the other pool, or back if that one does not take it.
+   */
+  private async stepSolanaSwitch(bot: SwitchBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const solana = this.hooks.solana;
+    if (!solana) throw new BotError('Diese App-Version kennt keine Solana-Positionen.');
+    const skip = (note: string, nextAt?: number) => {
+      state.note = note;
+      if (nextAt !== undefined) state.nextAt = nextAt;
+      if (ctx.confirmed) throw new BotSkip(note);
+    };
+    const slot = solana.list.find((entry) => entry.id === bot.slotId);
+    if (!slot) {
+      state.done = true;
+      return skip('Die Position ist nicht mehr in der App. Der Pool-Wechsler ist beendet.');
+    }
+    const under = solana.moving(bot.slotId);
+    if (under) return skip(`Umzug nach ${under.name} läuft (Fortschritt an der Karte der Position).`, now + 60_000);
+    if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) return;
+    state.nextAt = now + SWITCH_CHECK_MS;
+    this.hooks.refreshFinder(SWITCH_FINDER_MAX_AGE_MS);
+    if (slot.job || solana.exitPending(bot.slotId)) return skip('Wartet, bis der laufende Vorgang der Position fertig ist.', now + 60_000);
+    const view = await this.solanaAnswer(() => solana.look(bot.slotId));
+    if (!view.position || view.position.liquidity === 0n) throw new BotError('Die Position gibt es auf Solana nicht mehr (dort geschlossen oder leer).');
+    if (view.notOwned) throw new BotError('Das NFT der Position liegt nicht mehr in der Wallet.');
+    const pools = this.hooks.finder().pools;
+    const ref = solanaPoolRef(slot, view);
+    const current = findSolanaPool(pools, ref);
+    if (!current) {
+      Object.assign(state, switchHeld(state, undefined, now));
+      return skip(
+        pools.length
+          ? 'Der Pool der Position ist im Pool-Finder nicht eindeutig zu finden (Orca nennt bei mehreren Pools des Paars keine Gebühr): nichts zu vergleichen.'
+          : 'Wartet auf die Liste des Pool-Finders.',
+      );
+    }
+    const better = betterSolanaPool(pools, ref, SWITCH_MIN_TVL_USD, bot.minAdvantage)?.better;
+    const holdMs = this.hooks.contracts.switchHoldSeconds !== undefined ? this.hooks.contracts.switchHoldSeconds * 1000 : SWITCH_HOLD_MS;
+    const held = switchHeld(state, better?.id, now, holdMs);
+    state.betterId = held.betterId;
+    state.betterSince = held.betterSince;
+    const currentApr = comparableApyOf(current);
+    if (!better?.solana || !better.tokens) {
+      // one that pays more but whose bins end before the range: said, so that nobody wonders about it
+      const narrow = betterSolanaPool(pools, { ...ref, rangePercent: undefined }, SWITCH_MIN_TVL_USD, bot.minAdvantage)?.better;
+      return skip(
+        `Kein klar besserer Pool für ${bot.pair}: ${solanaPoolName(current)} bringt Ø 30 Tage ${percentText(currentApr)}.` +
+          (narrow ? ` ${solanaPoolName(narrow)} brächte ${percentText(comparableApyOf(narrow))}, ist aber zu eng für die Range ±${String(slot.rangePercent).replace('.', ',')} %.` : ''),
+      );
+    }
+    const betterApr = comparableApyOf(better);
+    const compare = `${solanaPoolName(better)} bringt Ø 30 Tage ${percentText(betterApr)} statt ${percentText(currentApr)} in ${solanaPoolName(current)}`;
+    if (!held.held) {
+      return skip(
+        `${compare}. Besser seit ${whenText(held.betterSince!, now)}; bleibt es ${holdMs === SWITCH_HOLD_MS ? '24 Stunden' : `${Math.round(holdMs / 1000)} Sekunden`} so, rechnet er den Umzug.`,
+        Math.min(state.nextAt, held.betterSince! + holdMs),
+      );
+    }
+    const valueUsd = view.valueUsd === undefined ? undefined : view.valueUsd + (view.earnedUsd ?? 0);
+    if (valueUsd === undefined) throw new BotSkip(`Kein Kurs für ${bot.pair}: der Wert der Position ist nicht bekannt.`);
+    const [mintA, mintB] = ref.mints;
+    const hint = { feeRate: better.fee, tvlUsd: better.tvlUsd, binStep: meteoraBinStep(better) };
+    let look: Awaited<ReturnType<BotSolana['lookAtMove']>>;
+    try {
+      const pool = await solana.findPool(better.solana, mintA, mintB, hint);
+      look = await solana.lookAtMove(bot.slotId, { dex: better.solana, pool });
+    } catch (error) {
+      if (!(error instanceof SolanaPositionError)) throw new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+      // the pool does not take this position: looked at again with the next check
+      return skip(`${compare}. Umziehen geht dort nicht: ${error.message}`);
+    }
+    const sol = await this.usd(SOLANA_RELAY_ID, NATIVE);
+    if (sol === undefined) throw new BotSkip('Kein Kurs für SOL: die Kosten des Umzugs sind nicht bekannt.');
+    const economics = switchEconomics(valueUsd, currentApr, betterApr, (Number(look.lamports) / 1e9) * sol, look.feePips);
+    const money = `Ein Monat brächte dort etwa ${dollarText(economics.gainMonthUsd)} mehr, der Umzug kostet etwa ${dollarText(economics.costUsd)} (Gebühren, Miete und Tausch)`;
+    if (!economics.pays) return skip(`${compare}. ${money}: lohnt sich erst ab dem Dreifachen.`);
+    const width = slot.autoRange ? 'Range automatisch' : `±${String(slot.rangePercent).replace('.', ',')} %`;
+    await this.act(bot, state, ctx, {
+      chainId: bot.chainId,
+      title: `${bot.pair} umziehen: ${look.back.name} → ${look.move.name}`,
+      lines: [
+        `${compare} (TVL ${dollarText(better.tvlUsd)}, seit ${whenText(held.betterSince!, now)} klar besser).`,
+        `${money}.`,
+        `Löst die Position auf und legt genau diese Token in ${look.move.name} neu an: ${width}, mit denselben Einstellungen.`,
+        'Die APR des Pool-Finders ist der Schnitt aller Positionen eines Pools, nicht deine Range.',
+      ],
+      usd: valueUsd,
+      // it moves the position's own money (not the wallet's): no limits
+      limited: false,
+      run: async () => {
+        // the pass waits for it: the phone stays awake until the position is open again
+        await solana.requestMove(bot.slotId, look, 'Pool-Wechsler');
+        const done = !solana.moving(bot.slotId) && solana.list.some((entry) => entry.id === bot.slotId && entry.pool === look.move.pool);
+        return { text: done ? `${bot.pair} ist umgezogen: ${look.back.name} → ${look.move.name}.` : `${bot.pair} zieht um: ${look.back.name} → ${look.move.name} (Fortschritt an der Karte der Position).`, usd: valueUsd };
+      },
+      after: (outcome) => {
+        // the test tells it once a day, not at every look; the new pool starts its own comparison
+        if (outcome === 'tested') state.betterSince = now;
+        else {
+          state.betterId = undefined;
+          state.betterSince = undefined;
+        }
+      },
+    });
+  }
+
+  /** A read of a Solana position: gone or unreadable for good is a failure, no answer of a node is tried again. */
+  private async solanaAnswer<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (error) {
+      throw error instanceof SolanaPositionError ? new BotError(error.message) : new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+    }
   }
 
   /**
@@ -2148,6 +2266,7 @@ export class BotRunner {
 
   private async stepYield(bot: YieldBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
     if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) return;
+    if (bot.chainId === SOLANA_RELAY_ID) return this.stepSolanaYield(bot, state, now, ctx);
     const { chainId } = bot;
     if (this.engine().chainBusy(chainId)) {
       state.note = 'Wartet, bis der Rebalance einer Position auf der Chain fertig ist.';
@@ -2287,6 +2406,108 @@ export class BotRunner {
     }
     state.note = 'Die besten Vaults bestanden die Prüfung nicht; der Bot versucht es später wieder.';
     state.nextAt = now + 30 * 60_000;
+  }
+
+  /**
+   * The yield optimizer on Solana: idle dollars go into Jupiter Lend (src/solana/lending.ts), a swap into its share
+   * token at exactly its worth. There is one place per dollar token, so it never moves.
+   */
+  private async stepSolanaYield(bot: YieldBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const solana = this.solana();
+    if (solana.busy) {
+      state.note = 'Wartet, bis der Bot einer Solana-Position fertig ist.';
+      state.nextAt = now + 2 * 60_000;
+      return;
+    }
+    state.nextAt = now + YIELD_CHECK_MS;
+    const meta = await this.meta(bot.chainId, bot.token);
+    let lend: SolLend | undefined;
+    try {
+      lend = (await solana.lend()).find((entry) => entry.asset === bot.token);
+    } catch (error) {
+      throw new BotNoAnswer(`Jupiter antwortet gerade nicht (${errorText(error)}).`);
+    }
+    if (!lend) throw new BotSkip(`Jupiter Lend nimmt ${meta.symbol} gerade nicht.`);
+    const price = await this.usd(bot.chainId, bot.token);
+    if (price === undefined) throw new BotSkip(`Kein Kurs für ${meta.symbol} auf Solana.`);
+    const share = await this.meta(bot.chainId, lend.mint);
+    const shareUsd = lend.sharePrice * price;
+    if (state.vault) {
+      // only its own shares: the user may hold more of them, or have taken some out
+      const held = await solana.balance(lend.mint);
+      const own = BigInt(state.vault.shares ?? '0');
+      const left = held < own ? held : own;
+      if (left < own) this.leftSolanaVault(state, left);
+      if (state.vault) {
+        state.vault.valueUsd = round2(toNumber(left, share.decimals) * shareUsd);
+        state.vault.apy = round2(lend.apy);
+      }
+    }
+    const spendable = await this.spendable(bot.chainId, meta);
+    const keepText = normalizeAmount(bot.keep.trim());
+    const keep = keepText && Number(keepText) > 0 ? parseAmount(keepText, meta.decimals) : 0n;
+    const idle = spendable > keep ? spendable - keep : 0n;
+    const parked = state.vault ? `Geparkt bei Jupiter Lend (${percentText(lend.apy)}).` : 'Nichts zu parken.';
+    if (toNumber(idle, meta.decimals) * price < YIELD_MIN_USD) {
+      state.note = parked;
+      return;
+    }
+    if (lend.apy < SOLANA_LEND_MIN_APY) {
+      state.note = `${parked} Jupiter Lend zahlt gerade nur ${percentText(lend.apy)}: der Bot zahlt nichts Neues ein.`;
+      return;
+    }
+    let amount = idle;
+    if (ctx.mode !== 'test') {
+      const cut = this.cutToRoom(bot, state, amount, meta.decimals, price, now);
+      if (cut === undefined) {
+        this.limitReached(bot, state, 'Das Limit des Tages ist erreicht: der Bot parkt morgen weiter.', now);
+        return;
+      }
+      amount = cut;
+    }
+    const plan = await this.botSwap(bot.chainId, meta, share, amount, bot.slippagePercent, price, shareUsd, BOT_KIND_NAMES.yield);
+    const usd = toNumber(amount, meta.decimals) * price;
+    await this.act(bot, state, ctx, {
+      chainId: bot.chainId,
+      title: `${amountOf(amount, meta)} ${meta.symbol} bei Jupiter Lend parken (${percentText(lend.apy)})`,
+      lines: [...plan.lines, `${lend.symbol} ist dein Anteil: sein Wert in ${meta.symbol} wächst mit den Zinsen, „Zurück“ an der Solana-Karte tauscht ihn wieder.`],
+      usd,
+      limited: true,
+      run: async (progress, signed) => {
+        const result = await plan.run(progress, signed);
+        this.bookSolanaLend(state, lend, result.received, usd);
+        return { text: `${amountOf(amount, meta)} ${meta.symbol} bei Jupiter Lend geparkt (${percentText(lend.apy)})`, usd, hash: result.hash };
+      },
+    });
+  }
+
+  /** What went into Jupiter Lend joins the bot's own shares. */
+  private bookSolanaLend(state: BotState, lend: Pick<SolLend, 'mint' | 'apy'>, received: bigint, usd: number): void {
+    const before = state.vault?.address === lend.mint ? state.vault : undefined;
+    state.vault = {
+      id: `jupiter-lend-${lend.mint}`,
+      address: lend.mint,
+      name: 'Jupiter Lend',
+      protocol: 'Jupiter Lend',
+      shares: (BigInt(before?.shares ?? '0') + received).toString(),
+      inUsd: round2((before?.inUsd ?? 0) + usd),
+      valueUsd: round2((before?.valueUsd ?? 0) + usd),
+      apy: round2(lend.apy),
+      ...(before?.earnedUsd !== undefined ? { earnedUsd: before.earnedUsd } : {}),
+    };
+  }
+
+  /** The user took shares out: what went in counts down with them, all gone ends the bot's part. */
+  private leftSolanaVault(state: BotState, left: bigint): void {
+    const vault = state.vault!;
+    const own = BigInt(vault.shares ?? '0');
+    if (left === 0n || own === 0n) {
+      state.vault = undefined;
+      return;
+    }
+    const part = Number(left) / Number(own);
+    vault.shares = left.toString();
+    vault.inUsd = round2((vault.inUsd ?? 0) * part);
   }
 
   /** Vaults the yield bot may use: the app can deposit, the token and chain match, enough TVL and days of data. */
@@ -5127,6 +5348,10 @@ export class BotRunner {
       const inMeta = await this.meta(bot.chainId, isSell(bot.type) ? bot.token : bot.quote);
       const shown = shownAmount(BigInt(sent.amountIn), inMeta);
       this.bookOrder(state, inMeta, BigInt(sent.amountIn), flight.usd !== undefined && shown > 0 ? (flight.usd / shown) * (inMeta.multiplier ?? 1) : undefined);
+    } else if (bot.kind === 'yield') {
+      const lend = await this.solana().lend().then((list) => list.find((entry) => entry.asset === bot.token), () => undefined);
+      if (!lend) return wait(`„${flight.title}“ ging durch; der Bot wartet auf Jupiters Angaben, um es zu buchen.`);
+      this.bookSolanaLend(state, lend, BigInt(sent.received), flight.usd ?? 0);
     }
     state.inFlight = undefined;
     const text = `„${flight.title}“ ging durch (die App wurde vor der Bestätigung beendet).`;

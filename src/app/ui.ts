@@ -34,6 +34,7 @@ import {
   betterPool,
   betterPoolElsewhere,
   betterSolanaPool,
+  solanaPoolName,
   type SolanaPoolRef,
   farmKeepsFees,
   fablesPoolApr,
@@ -53,7 +54,7 @@ import {
   steadyApy,
   windowApy,
 } from '../pools.ts';
-import { DEX_NAMES as SOLANA_DEX_NAMES, type SolanaDex } from './solana-positions.ts';
+import { DEX_NAMES as SOLANA_DEX_NAMES, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { SOLANA_DEXES } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
@@ -673,7 +674,7 @@ export class AppUi {
       qr: (text) => qrSvg(text),
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
       staking: () => this.hooks.poolFinder.state().solStaking,
-      poolHint: (ref) => this.solanaPoolHint(ref),
+      poolHint: (ref, slotId) => this.solanaPoolHint(ref, slotId),
       openSwap: (preset) => {
         // also from a dialog (the staking tokens)
         this.closeDialog(false);
@@ -4487,7 +4488,7 @@ export class AppUi {
     const names = { rebalance: 'Rebalance', compound: 'Compound', exit: 'Auflösen', create: 'Anlegen', increase: 'Erhöhen' };
     const { positions } = this.solanaView;
     // a job that pauses after errors or waits for SOL does not keep the screen on
-    return positions.list.flatMap((slot) => (slot.job && !slot.retryAt ? [`${names[slot.job.kind]} ${positions.label(slot)}`] : []));
+    return positions.list.flatMap((slot) => (slot.job && !slot.retryAt ? [`${slot.job.move ? 'Umzug' : names[slot.job.kind]} ${positions.label(slot)}`] : []));
   }
 
   /** The Solana wallet of the app (the Solana pages of the browser sign with it). */
@@ -5134,6 +5135,7 @@ export class AppUi {
           tokens,
           ...(stable >= 0 ? { stable } : {}),
           solana: true,
+          solanaRef: solanaPoolRef(slot, view),
         },
       ];
     });
@@ -5430,11 +5432,10 @@ export class AppUi {
   }
 
   /** The same hint at a Solana position: another pool of its pair on Orca, Raydium or Meteora. */
-  private solanaPoolHint(ref: SolanaPoolRef): HTMLElement | null {
+  private solanaPoolHint(ref: SolanaPoolRef, slotId: string): HTMLElement | null {
     const found = betterSolanaPool(this.hooks.poolFinder.state().pools, ref);
     if (!found) return null;
     const { current, better } = found;
-    const meta = better.poolMeta?.replace(/^Concentrated - /i, '').replace(/binStep/i, 'Bin-Schritt');
     return h(
       'div',
       { class: 'pool-hint' },
@@ -5446,13 +5447,19 @@ export class AppUi {
         h(
           'span',
           { class: 'small' },
-          `${better.dex}${meta ? ` ${meta}` : ''}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). ` +
-            'Durchschnitt aller Positionen im Pool, nicht deine Range. Umziehen: hier auflösen, dann dort anlegen.',
+          `${solanaPoolName(better)}: Ø 30 Tage ${percent(comparableApy(better))} statt ${percent(comparableApy(current))} in diesem Pool (TVL ${compactUsd(better.tvlUsd)}). ` +
+            'Durchschnitt aller Positionen im Pool, nicht deine Range.',
         ),
         h(
           'div',
           { class: 'pool-hint-actions' },
           h('button', { type: 'button', class: 'small-button', onclick: () => this.createFromFinder(better) }, 'Dort anlegen'),
+          // the pool switcher moves the position on its own, now or when a later pool is better
+          h(
+            'button',
+            { type: 'button', class: 'secondary small-button pool-hint-switch', onclick: () => this.botsView.editDialog('switch', this.switcherOf(slotId), { slotId }) },
+            this.switcherOf(slotId) ? 'Pool-Wechsler' : 'Von selbst umziehen',
+          ),
           h(
             'button',
             {

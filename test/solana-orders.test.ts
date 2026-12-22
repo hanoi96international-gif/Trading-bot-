@@ -2,7 +2,7 @@
 // played by the test (balances, Jupiter's prices, swaps, what a node knows of a signature).
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { type BotSettings, type DcaBot, type GasBot, NATIVE, type OrderBot, checkBot } from '../src/bots.ts';
+import { type BotSettings, type DcaBot, type GasBot, NATIVE, type OrderBot, type YieldBot, checkBot } from '../src/bots.ts';
 import { SOLANA_RELAY_ID } from '../src/chains.ts';
 import { NATIVE_SOL, USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
 import { SolanaSendError } from '../src/solana/rpc.ts';
@@ -15,6 +15,7 @@ import type { SolanaSwapPlan, SolanaTrader } from '../src/app/solana-swap.ts';
 import type { SolanaWallet } from '../src/app/solana-wallet.ts';
 
 const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+const JLUSDC = '9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D';
 const FACTOR = 1.01;
 const START = new Date(2026, 11, 22, 9, 0, 0).getTime();
 let now = START;
@@ -31,6 +32,7 @@ const COINS: Record<string, { symbol: string; decimals: number; uiMultiplier?: n
   [NATIVE_SOL]: { symbol: 'SOL', decimals: 9 },
   [USDC_MINT]: { symbol: 'USDC', decimals: 6 },
   [SPYX]: { symbol: 'SPYx', decimals: 8, uiMultiplier: FACTOR },
+  [JLUSDC]: { symbol: 'jlUSDC', decimals: 6 },
 };
 
 function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
@@ -44,7 +46,10 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
       [WSOL_MINT, 100],
       [USDC_MINT, 1],
       [SPYX, 700],
+      [JLUSDC, 1.05],
     ]),
+    /** Percent a year Jupiter Lend pays for USDC (undefined: it does not take it). */
+    lend: 4 as number | undefined,
     reserved: new Map<string, bigint>(),
     working: false,
     offline: false,
@@ -72,6 +77,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
       landed: (signature: string) => answer(world.landed.get(signature)),
     },
     tokens: {
+      lend: () => answer(world.lend === undefined ? [] : [{ mint: JLUSDC, symbol: 'jlUSDC', asset: USDC_MINT, assetSymbol: 'USDC', apy: world.lend, rewardApy: 0, total: 3e8, withdrawable: 5e7, sharePrice: 1.05 }]),
       info: (mints: string[]) => answer(new Map(mints.filter((mint) => world.prices.has(mint)).map((mint) => [mint, { mint, symbol: COINS[mint]?.symbol ?? 'SOL', usdPrice: world.prices.get(mint) }]))),
     },
     balances: () => answer({ holdings: [...world.balances].map(([mint, amount]) => ({ mint, amount, ...COINS[mint]! })) }),
@@ -293,4 +299,83 @@ test('gas guard on Solana: buys SOL with the largest dollar token, tells what is
   assert.equal(poor.swaps, 0);
   assert.equal(poor.runner.state('gas').failures, 0);
   assert.match(poor.runner.state('gas').note!, /bitte SOL ins Wallet schicken/);
+});
+
+const parks = (patch: Partial<YieldBot> = {}): YieldBot => ({ id: 'yield', kind: 'yield', ...common, maxTradeUsd: 1000, maxDayUsd: 2000, token: USDC_MINT, keep: '100', minAdvantage: 1, minTvlUsd: 0, withRewards: false, ...patch });
+
+test('yield optimizer on Solana: idle dollars go to Jupiter Lend, its own shares and the interest are counted', async () => {
+  checkBot(parks());
+  assert.throws(() => checkBot(parks({ token: NATIVE })), /Token wählen/);
+  const world = makeWorld([parks()]);
+  world.reserved.set(USDC_MINT, 50_000_000n);
+  // the user holds shares of their own: not the bot's
+  world.balances.set(JLUSDC, 10_000_000n);
+  await world.runner.run();
+  const state = world.runner.state('yield');
+  // 500 less 50 of a position less 100 that stay
+  assert.equal(world.balances.get(USDC_MINT), 150_000_000n, state.lastError);
+  const shares = world.plans[0]!.quotes[0]!.outAmount;
+  assert.deepEqual([state.vault!.shares, state.vault!.inUsd, state.vault!.apy, state.vault!.protocol], [shares.toString(), 350, 4, 'Jupiter Lend']);
+  assert.match(state.history[0]!.text, /^350 USDC bei Jupiter Lend geparkt \(4 %\)$/);
+  assert.equal(state.dayUsd, 350);
+  assert.equal(world.messages.length <= 1, true);
+  // nothing new: it only looks, and counts the interest
+  world.prices.set(JLUSDC, 1.06);
+  now += 6 * 3_600_000 + 1_000;
+  await world.runner.run();
+  assert.equal(world.swaps, 1);
+  assert.match(state.note!, /^Geparkt bei Jupiter Lend \(4 %\)\.$/);
+  assert.equal(state.vault!.valueUsd, 349.65);
+  // the user took half of all out: the bot counts what is left of its own
+  world.balances.set(JLUSDC, shares / 2n);
+  now += 6 * 3_600_000 + 1_000;
+  await world.runner.run();
+  assert.equal(state.vault!.shares, (shares / 2n).toString());
+  assert.equal(state.vault!.inUsd, 175);
+  world.balances.set(JLUSDC, 0n);
+  now += 6 * 3_600_000 + 1_000;
+  await world.runner.run();
+  assert.equal(state.vault, undefined);
+  assert.match(state.note!, /^Nichts zu parken/);
+});
+
+test('yield optimizer on Solana: hardly any interest, no place for the token, the limit of the day', async () => {
+  const world = makeWorld([parks({ maxTradeUsd: 200, maxDayUsd: 300 })]);
+  world.lend = 0.2;
+  await world.runner.run();
+  const state = world.runner.state('yield');
+  assert.equal(world.swaps, 0);
+  assert.match(state.note!, /zahlt gerade nur 0,2 %/);
+  world.lend = undefined;
+  now += 6 * 3_600_000 + 1_000;
+  await world.runner.run();
+  assert.equal(world.swaps, 0);
+  assert.match(state.note!, /nimmt USDC gerade nicht/);
+  assert.equal(state.failures ?? 0, 0);
+  world.lend = 5;
+  for (let i = 0; i < 3; i++) {
+    now += 60_000;
+    await world.runner.checkNow('yield');
+  }
+  assert.equal(state.dayUsd <= 300 && state.dayUsd > 299, true, `${state.dayUsd}`);
+  assert.equal(world.swaps, 2);
+  assert.match(state.note!, /Limit des Tages/);
+});
+
+test('yield optimizer on Solana: a deposit the app ended in the middle of is booked once', async () => {
+  const world = makeWorld([parks()]);
+  world.next = 'crash';
+  void world.runner.run();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const again = makeWorld([parks()], world.storage);
+  again.balances.set(USDC_MINT, 100_000_000n);
+  again.balances.set(JLUSDC, world.plans[0]!.quotes[0]!.outAmount);
+  again.status.set('sig1', { confirmed: true, err: null });
+  now += 60_000;
+  await again.runner.run();
+  const state = again.runner.state('yield');
+  assert.equal(again.swaps, 0);
+  assert.equal(state.inFlight, undefined);
+  assert.equal(state.vault!.shares, world.plans[0]!.quotes[0]!.outAmount.toString());
+  assert.equal(state.vault!.inUsd, 400);
 });

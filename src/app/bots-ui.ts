@@ -58,7 +58,8 @@ import {
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { DexId } from '../dexes.ts';
-import { SWITCH_DEFAULT_ADVANTAGE, chooseSwitch, switchCandidate } from '../pool-switch.ts';
+import { type SolanaPoolRef, betterSolanaPool, comparableApy, solanaPoolName } from '../pools.ts';
+import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
 import { type Child, append, h, money, num, numInput, parseNumber, relative } from './dom.ts';
@@ -120,8 +121,10 @@ export interface BotPosition {
   tokens: { address: string; symbol: string }[];
   /** Index of the pair's stablecoin, if it has one. */
   stable?: number;
-  /** A position on Solana: a protection can watch it, the pool switcher does not know it. */
+  /** A position on Solana (its own bot keeps it). */
   solana?: boolean;
+  /** Its pool on Solana, to compare it with the pool finder's (the pool switcher). */
+  solanaRef?: SolanaPoolRef;
   /** Its pool (DEX and fee tier or tick spacing), to compare it with the pool finder's (the pool switcher). */
   ref?: { dex: DexId; fee?: number; tickSpacing?: number; feePool?: boolean; address?: string };
 }
@@ -723,14 +726,13 @@ export class BotsView {
       out.set('guard', `Passt zu dir: ${unguarded.length === 1 ? `deine Position ${names[0]} hat` : `${unguarded.length} Positionen (${names.join(', ')}${unguarded.length > 2 ? ' …' : ''}) haben`} noch keinen Schutz.`);
     }
     // a position whose pair has a clearly better pool (the finder's 30-day mean) and no switcher yet
-    const pools = this.hooks.finder().pools;
     for (const position of this.hooks.positions()) {
-      if (!position.ref || bots.some((bot) => bot.kind === 'switch' && bot.slotId === position.slotId)) continue;
-      const candidate = switchCandidate(pools, { chainId: position.chainId, tokens: position.tokens.map((token) => token.address), ...position.ref });
+      if (bots.some((bot) => bot.kind === 'switch' && bot.slotId === position.slotId)) continue;
+      const candidate = this.betterFor(position);
       if (!candidate) continue;
       out.set(
         'switch',
-        `Passt zu dir: für ${position.pair} gibt es einen klar besseren Pool (${candidate.better.dex}${candidate.better.poolMeta ? ` ${candidate.better.poolMeta}` : ''}: Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)}).`,
+        `Passt zu dir: für ${position.pair} gibt es einen klar besseren Pool (${candidate.name}: Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)}).`,
       );
       break;
     }
@@ -739,6 +741,9 @@ export class BotsView {
     if (idle.length && !bots.some((bot) => bot.kind === 'yield')) {
       const best = idle.reduce((a, b) => ((b.usd ?? 0) > (a.usd ?? 0) ? b : a));
       out.set('yield', `Passt zu dir: ${best.symbol} für ${money(best.usd ?? 0)} liegt ohne Zinsen auf ${chainLabel(best.chainId)}.`);
+    } else if (!bots.some((bot) => bot.kind === 'yield')) {
+      const best = (this.hooks.solanaTokens?.() ?? []).filter((choice) => choice.stable && (choice.usd ?? 0) >= IDLE_STABLE_USD).sort((a, b) => (b.usd ?? 0) - (a.usd ?? 0))[0];
+      if (best) out.set('yield', `Passt zu dir: ${best.symbol} für ${money(best.usd ?? 0)} liegt ohne Zinsen auf Solana.`);
     }
     const low = this.hooks
       .positionChains()
@@ -784,9 +789,9 @@ export class BotsView {
   editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string; crossChain?: boolean; chains?: string[] }): void {
     const settings = this.hooks.settings;
     const chains = knownChainIds(settings);
-    // savings plans, price orders and the gas guard also run on Solana, with the Solana wallet of the app
+    // savings plans, price orders, the gas guard and the yield optimizer also run on Solana, with the Solana wallet of the app
     const onSolana =
-      (kind === 'dca' || kind === 'order' || kind === 'gas') &&
+      (kind === 'dca' || kind === 'order' || kind === 'gas' || kind === 'yield') &&
       (this.hooks.solanaTokens?.() !== undefined || existing?.chainId === SOLANA_RELAY_ID || (existing?.kind === 'gas' && existing.chains.includes(SOLANA_RELAY_ID)));
     const base = existing ?? this.defaults(kind, chains, preset);
     const message = h('p', { class: 'error small', role: 'alert' });
@@ -1123,7 +1128,10 @@ export class BotsView {
         const yieldBot = base.kind === 'yield' ? base : undefined;
         const vaultCount = (choice: TokenChoice) =>
           this.hooks.finder().vaults.filter((vault) => vault.deposit && vault.chainId === chainSelect.value && vault.asset?.toLowerCase() === choice.token.toLowerCase()).length;
-        const token = tokenSelect('Token', yieldBot?.token, false, (choice) => vaultCount(choice) > 0);
+        // Solana: dollars go to Jupiter Lend, there is nothing to choose between
+        const lends = () => chainSelect.value === SOLANA_RELAY_ID;
+        const dollar = (choice: TokenChoice) => (this.hooks.solanaTokens?.() ?? []).some((entry) => entry.stable && entry.token === choice.token);
+        const token = tokenSelect('Token', yieldBot?.token, false, (choice) => (lends() ? dollar(choice) : vaultCount(choice) > 0), 'stable');
         const keep = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(yieldBot?.keep ?? ''), placeholder: '0', 'aria-label': 'Bleibt im Wallet', autocomplete: 'off' });
         const advantage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(yieldBot?.minAdvantage ?? 1), 'aria-label': 'Wechsel ab Prozentpunkten', autocomplete: 'off' });
         const tvl = h(
@@ -1135,9 +1143,17 @@ export class BotsView {
         );
         const rewards = h('input', { type: 'checkbox', checked: yieldBot?.withRewards ?? false, 'aria-label': 'Reward-APY mitzählen' });
         const count = h('p', { class: 'small muted' });
+        const evmOnly = [
+          field('Wechsel ab (Prozentpunkte)', advantage),
+          field('Nur Vaults mit TVL', tvl),
+          switchLine('Reward-APY mitzählen', rewards, 'Aus: nur der Grundzins zählt (Rewards in anderen Token schwanken und müssen abgeholt werden).'),
+        ];
         token.addEventListener('change', () => {
           const n = token.value ? vaultCount({ token: token.value, symbol: '' }) : 0;
-          count.textContent = token.value
+          for (const part of evmOnly) part.classList.toggle('hidden', lends());
+          count.textContent = lends()
+            ? 'Verleiht bei Jupiter Lend (jlUSDC, jlUSDT, jlUSDG), ein Tausch ohne Verlust; der Zins steht an der Solana-Karte der Übersicht.'
+            : token.value
             ? `${n} Vault${n === 1 ? '' : 's'} im Vault-Finder, in die die App einzahlen kann.`
             : this.hooks.finder().vaults.length
               ? 'Auf dieser Chain kennt der Vault-Finder keinen Vault, in den die App einzahlen kann.'
@@ -1146,9 +1162,8 @@ export class BotsView {
         append(body, [
           field('Token, der geparkt wird', token),
           count,
-          h('div', { class: 'bots-two' }, tokenAmount('Bleibt im Wallet', keep, token), field('Wechsel ab (Prozentpunkte)', advantage)),
-          field('Nur Vaults mit TVL', tvl),
-          switchLine('Reward-APY mitzählen', rewards, 'Aus: nur der Grundzins zählt (Rewards in anderen Token schwanken und müssen abgeholt werden).'),
+          h('div', { class: 'bots-two' }, tokenAmount('Bleibt im Wallet', keep, token), evmOnly[0]!),
+          ...evmOnly.slice(1),
         ]);
         build = () => ({
           ...common(),
@@ -1322,7 +1337,7 @@ export class BotsView {
       }
       case 'switch': {
         const switcher = base.kind === 'switch' ? base : undefined;
-        const positions = this.movable();
+        const positions = this.hooks.positions();
         if (existing && switcher && !positions.some((position) => position.slotId === switcher.slotId)) {
           positions.push({ slotId: switcher.slotId, chainId: switcher.chainId, pair: switcher.pair, label: '(nicht mehr in der App)', tokens: [] });
         }
@@ -1337,18 +1352,25 @@ export class BotsView {
         const advantage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(switcher?.minAdvantage ?? SWITCH_DEFAULT_ADVANTAGE), 'aria-label': 'Vorsprung in Prozentpunkten', autocomplete: 'off' });
         const cross = h('input', { type: 'checkbox', checked: switcher?.crossChain ?? false, 'aria-label': 'Auch auf anderen Chains' });
         const now = h('p', { class: 'small muted bots-switch-now' });
+        const crossLine = switchLine(
+          'Auch auf anderen Chains',
+          cross,
+          'Zahlt dasselbe Paar auf einer anderen Chain anderthalbmal und mindestens 10 Punkte mehr (ab 1 Mio. $ TVL), bringt er die Token mit Relay hin. Die Gebühren der Bridge zählen zu den Kosten; dort braucht die Wallet etwas Gas.',
+        );
         const showNow = () => {
           const position = current();
           now.textContent = '';
-          if (!position?.ref) return;
+          // Solana's bridge way is not the switcher's: there only pools on Solana count
+          crossLine.classList.toggle('hidden', Boolean(position?.solana));
+          if (!position?.ref && !position?.solanaRef) return;
           const points = parseNumber(advantage.value);
-          const chains = cross.checked ? knownChainIds(settings).filter((id) => id !== position.chainId) : undefined;
-          const ref = { chainId: position.chainId, tokens: position.tokens.map((token) => token.address), ...position.ref };
-          const candidate = chooseSwitch(this.hooks.finder().pools, ref, Number.isFinite(points) && points > 0 ? points : SWITCH_DEFAULT_ADVANTAGE, chains);
+          const abroad = cross.checked && !position.solana;
+          const chains = abroad ? knownChainIds(settings).filter((id) => id !== position.chainId) : undefined;
+          const candidate = this.betterFor(position, Number.isFinite(points) && points > 0 ? points : SWITCH_DEFAULT_ADVANTAGE, chains);
           now.textContent = glue(
             candidate
-              ? `Jetzt besser: ${candidate.better.dex}${candidate.better.poolMeta ? ` ${candidate.better.poolMeta}` : ''}${candidate.cross ? ` auf ${candidate.better.chain}` : ''} mit Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)}. Bleibt das 24 Stunden so und lohnt es nach Kosten, zieht er um.`
-              : `Gerade ist kein Pool desselben Paars klar besser${cross.checked ? ', auch auf den anderen Chains nicht' : ''} (oder der Pool-Finder kennt den Pool der Position nicht).`,
+              ? `Jetzt besser: ${candidate.name} mit Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)}. Bleibt das 24 Stunden so und lohnt es nach Kosten, zieht er um.`
+              : `Gerade ist kein Pool desselben Paars klar besser${abroad ? ', auch auf den anderen Chains nicht' : ''} (oder der Pool-Finder kennt den Pool der Position nicht).`,
           );
         };
         positionSelect.addEventListener('change', showNow);
@@ -1359,11 +1381,7 @@ export class BotsView {
             ? field('Position', positionSelect)
             : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (Reiter Pools oder Positionen).'),
           field('Vorsprung (Prozentpunkte APR, Ø 30 Tage)', advantage),
-          switchLine(
-            'Auch auf anderen Chains',
-            cross,
-            'Zahlt dasselbe Paar auf einer anderen Chain anderthalbmal und mindestens 10 Punkte mehr (ab 1 Mio. $ TVL), bringt er die Token mit Relay hin. Die Gebühren der Bridge zählen zu den Kosten; dort braucht die Wallet etwas Gas.',
-          ),
+          crossLine,
           now,
           h(
             'p',
@@ -1381,7 +1399,7 @@ export class BotsView {
             slotId: position.slotId,
             pair: position.pair,
             minAdvantage: parseNumber(advantage.value),
-            ...(cross.checked ? { crossChain: true } : {}),
+            ...(cross.checked && !position.solana ? { crossChain: true } : {}),
           };
         };
         break;
@@ -1811,7 +1829,7 @@ export class BotsView {
       if (twin) throw new Error('Diese Position hat schon einen Positions-Schutz. Bearbeite ihn, statt einen zweiten anzulegen.');
     }
     if (bot.kind === 'switch') {
-      if (!this.movable().some((position) => position.slotId === bot.slotId)) throw new Error('Die Position ist nicht mehr in der App.');
+      if (!this.hooks.positions().some((position) => position.slotId === bot.slotId)) throw new Error('Die Position ist nicht mehr in der App.');
       const twin = this.hooks.runner.list().find((other) => other.kind === 'switch' && other.slotId === bot.slotId && other.id !== bot.id && !this.hooks.runner.state(other.id).done);
       if (twin) throw new Error('Diese Position hat schon einen Pool-Wechsler. Bearbeite ihn, statt einen zweiten anzulegen.');
     }
@@ -1877,7 +1895,7 @@ export class BotsView {
       }
       case 'switch': {
         // the position asked for, else the first one without a switcher
-        const positions = this.movable();
+        const positions = this.hooks.positions();
         const watched = new Set(this.hooks.runner.list().flatMap((bot) => (bot.kind === 'switch' ? [bot.slotId] : [])));
         const position = positions.find((entry) => entry.slotId === preset?.slotId) ?? positions.find((entry) => !watched.has(entry.slotId)) ?? positions[0];
         return {
@@ -1959,9 +1977,23 @@ export class BotsView {
     return [...stables].sort((a, b) => held(b) - held(a))[0]?.token;
   }
 
-  /** Positions the pool switcher can move (the EVM ones). */
-  private movable(): BotPosition[] {
-    return this.hooks.positions().filter((position) => !position.solana);
+  /** A clearly better pool of the position's pair in the pool finder right now. */
+  private betterFor(position: BotPosition, minAdvantage?: number, crossChains?: string[]): { name: string; betterApr: number; currentApr: number } | undefined {
+    const { pools } = this.hooks.finder();
+    if (position.solanaRef) {
+      const found = betterSolanaPool(pools, position.solanaRef, SWITCH_MIN_TVL_USD, minAdvantage);
+      return found && { name: solanaPoolName(found.better), betterApr: comparableApy(found.better), currentApr: comparableApy(found.current) };
+    }
+    if (!position.ref) return undefined;
+    const ref = { chainId: position.chainId, tokens: position.tokens.map((token) => token.address), ...position.ref };
+    const found = chooseSwitch(pools, ref, minAdvantage, crossChains);
+    if (!found) return undefined;
+    const { better } = found;
+    return {
+      name: `${better.dex}${better.poolMeta ? ` ${better.poolMeta}` : ''}${found.cross ? ` auf ${better.chain}` : ''}`,
+      betterApr: found.betterApr,
+      currentApr: found.currentApr,
+    };
   }
 
   private async priceOf(chainId: string, token: BotToken): Promise<number | undefined> {

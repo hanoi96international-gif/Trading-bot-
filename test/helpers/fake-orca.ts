@@ -25,6 +25,9 @@ export const raw = (f: Fixture): RawAccount => ({ lamports: BigInt(f.lamports), 
 export const orcaPool = fixture('solana-orca-pool');
 export const orcaPosition = fixture('solana-orca-position');
 
+/** A second pool of the same two tokens at the same price (for a move). */
+export const OTHER_POOL = '7qbRF6YsyGuLUVs6Y1q64bdVrfe4ZcUUz1JRdoVNUJnm';
+
 const DECREASE = anchorDiscriminator('global', 'decrease_liquidity_v2');
 const INCREASE = anchorDiscriminator('global', 'increase_liquidity_v2');
 const RESET = anchorDiscriminator('global', 'reset_position_range');
@@ -85,7 +88,7 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
   const ticks = [fixture('solana-orca-tickarray-lower'), fixture('solana-orca-tickarray-upper')];
   const accounts = async (addresses: string[]) =>
     addresses.map((address): RawAccount | undefined => {
-      if (address === orcaPool.address) return { ...raw(orcaPool), data: new Uint8Array(poolData) };
+      if (address === orcaPool.address || address === OTHER_POOL) return { ...raw(orcaPool), data: new Uint8Array(poolData) };
       const held = positions.get(address);
       if (held) return { ...raw(orcaPosition), data: new Uint8Array(held) };
       if (nfts.has(address)) return mintAccount('nft');
@@ -173,7 +176,8 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
         assert.ok(mint.isSigner && !positions.has(address.pubkey) && !nfts.has(mint.pubkey), 'eine neue Position mit neuem NFT');
         const opened = new Uint8Array(positionData.length);
         opened.set(raw(orcaPosition).data.slice(0, 8), 0);
-        opened.set(decodeBase58(orcaPool.address), 8);
+        const into = instruction.keys.some((key) => key.pubkey === OTHER_POOL) ? OTHER_POOL : orcaPool.address;
+        opened.set(decodeBase58(into), 8);
         opened.set(decodeBase58(mint.pubkey), 40);
         new DataView(opened.buffer).setInt32(88, view.getInt32(8, true), true);
         new DataView(opened.buffer).setInt32(92, view.getInt32(12, true), true);

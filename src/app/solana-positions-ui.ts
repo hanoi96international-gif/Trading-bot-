@@ -16,6 +16,7 @@ import {
   type SolanaPositionView,
   type SolanaPositions,
   type SolanaSlot,
+  solanaPoolRef,
 } from './solana-positions.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
 import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
@@ -49,7 +50,7 @@ export interface SolanaPositionsUiHooks {
   editGuard?(slotId: string): void;
   errorText(error: unknown): string;
   /** A pool of the same pair that paid clearly more, as a hint for the card. */
-  poolHint?(ref: SolanaPoolRef): HTMLElement | null;
+  poolHint?(ref: SolanaPoolRef, slotId: string): HTMLElement | null;
 }
 
 /** An amount as wallets show it: `multiplier` is the factor of a scaled Token-2022 mint (xStocks), else 1. */
@@ -160,7 +161,7 @@ export class SolanaPositionsView {
     }
     if (error) lines.push(h('p', { class: 'small warning' }, `Nicht lesbar: ${error}`));
     if (job) {
-      const kind = { create: 'Anlegen', increase: 'Erhöhen', compound: 'Compound', rebalance: 'Rebalance', exit: 'Auflösen' }[job.kind];
+      const kind = job.move ? `Umzug nach ${job.move.name}` : { create: 'Anlegen', increase: 'Erhöhen', compound: 'Compound', rebalance: 'Rebalance', exit: 'Auflösen' }[job.kind];
       const step = job.kind === 'exit' && job.step === 'swap' ? 'Tauschen' : (STEP_TEXT[job.step] ?? job.step);
       const short = slot.solShortSince !== undefined && slot.lastError;
       lines.push(
@@ -192,7 +193,7 @@ export class SolanaPositionsView {
     if (slot.mint && !job) lines.push(this.compoundLine(slot));
     const { pool } = view ?? {};
     if (view?.position && pool && !view.notOwned && !job) {
-      lines.push(this.hooks.poolHint?.({ dex: slot.dex, mints: [pool.mintA, pool.mintB], feeRate: view.feeRate, ...('pair' in pool ? { binStep: pool.pair.binStep } : {}) }) ?? null);
+      lines.push(this.hooks.poolHint?.(solanaPoolRef(slot, view), slot.id) ?? null);
     }
     const guard = this.hooks.guard?.(slot.id);
     if (guard) lines.push(h('p', { class: `small position-guard${guard.watching ? '' : ' off'}` }, icon('shield'), h('span', {}, guard.text)));

@@ -3704,6 +3704,20 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
   await until('Order gelöscht', async () => (await solOrders()).length === 0, 10);
   ok('Kurs-Order auf Solana: Chain „Solana“ im Formular mit den Token der Solana-Wallet, Gewinnmitnahme verkauft 10 % des freien SOL über Jupiter, Signatur im Verlauf');
+
+  // the yield optimizer on Solana: only dollars, Jupiter Lend as the one place (nothing to choose between)
+  await page.getByRole('button', { name: 'Zins-Optimierer anlegen', exact: true }).click();
+  const solYield = page.locator('.dialog', { hasText: 'Zins-Optimierer anlegen' });
+  await solYield.getByLabel('Chain', { exact: true }).selectOption({ label: 'Solana' });
+  await until('Dollar auf Solana im Formular', async () => (await solYield.getByLabel('Token', { exact: true }).locator('option').allInnerTexts()).includes('USDC'), 30);
+  const lendable = await solYield.getByLabel('Token', { exact: true }).locator('option').allInnerTexts();
+  assert.ok(!lendable.includes('SOL') && !lendable.includes('cbBTC'), lendable.join(', '));
+  assert.match(await solYield.innerText(), /Verleiht bei Jupiter Lend/);
+  assert.equal(await solYield.getByLabel('Mindest-TVL').isVisible(), false);
+  assert.equal(await solYield.getByLabel('Wechsel ab Prozentpunkten').isVisible(), false);
+  await shot('44i-solana-zins-optimierer');
+  await solYield.getByRole('button', { name: 'Abbrechen' }).click();
+  ok('Zins-Optimierer auf Solana: nur Dollar, Jupiter Lend als Ort, ohne die Felder für Vaults');
   await gotoTab('Positionen');
   await solPositions.getByLabel('Adresse der Solana-Position').fill(ORCA_POOL);
   await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();
@@ -3785,6 +3799,17 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     assert.match((await solHint.innerText()).replace(/[\u00a0\u202f]/g, ' '), /Meteora 0\.1% - Bin-Schritt 10: Ø 30 Tage 90 % statt 35 % in diesem Pool/);
     await scrollTo(solHint);
     await shot('44g-solana-besserer-pool');
+    // the pool switcher takes the position from here: its form names the better pool, without the way over chains
+    await solHint.getByRole('button', { name: 'Von selbst umziehen' }).click();
+    const switchDialog = page.getByRole('dialog', { name: /Pool-Wechsler/ });
+    await switchDialog.waitFor();
+    assert.match(await switchDialog.getByLabel('Position').locator('option:checked').innerText(), /GLDx\/USDC Orca · Solana/);
+    const better = (await switchDialog.locator('.bots-switch-now').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(better, /^Jetzt besser: Meteora 0\.1% - Bin-Schritt 10 mit Ø 30 Tage 90 % statt 35 %\./);
+    assert.equal(await switchDialog.getByLabel('Auch auf anderen Chains').isVisible(), false, 'nur Pools auf Solana');
+    await scrollTo(switchDialog.locator('.bots-switch-now'));
+    await shot('44h-solana-pool-wechsler');
+    await switchDialog.getByRole('button', { name: 'Abbrechen' }).click();
     await solHint.getByRole('button', { name: 'Dort anlegen' }).click();
     const meteoraDialog = page.getByRole('dialog', { name: 'GLDx/USDC auf Meteora' });
     await meteoraDialog.waitFor();

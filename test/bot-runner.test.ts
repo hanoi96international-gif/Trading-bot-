@@ -14,6 +14,7 @@ import type { Engine } from '../src/app/engine.ts';
 import { LogBuffer } from '../src/app/engine.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import type { AppSettings } from '../src/app/settings.ts';
+import { SolanaPositionError } from '../src/app/solana-positions.ts';
 import { type SwapPlan, TradeError, type Trader } from '../src/app/trader.ts';
 import type { VaultInfo } from '../src/app/vault-trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
@@ -1432,6 +1433,123 @@ test('bot runner: the pool switcher moves a position into a pool that stayed cle
   assert.equal((world.runner.find('bot-switch-1') as SwitchBot).slotId, 'pos-uniswap-v3-8453-99');
   assert.equal((world.runner.find('bot-guard-1') as GuardBot).slotId, 'pos-uniswap-v3-8453-99');
   assert.ok(world.messages.some((message) => message.startsWith('Pool-Wechsler · Base: WETH/USDC ist umgezogen')));
+});
+
+test('bot runner: the pool switcher moves a Solana position over its own bot, with the same rules and the rents counted', async () => {
+  const SOL = 'So11111111111111111111111111111111111111112';
+  const DOLLAR = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const slotId = 'sol-raydium-1';
+  const world = makeWorld([switchBot({ chainId: '792703809', slotId, pair: 'SOL/USDC' })]);
+  const entry = (overrides: Partial<YieldPool>): YieldPool => ({
+    pool: 'id',
+    chain: 'Solana',
+    project: 'raydium-amm',
+    symbol: 'SOL-USDC',
+    tvlUsd: 3_000_000,
+    apy: 40,
+    apyBase: 40,
+    exposure: 'multi',
+    count: 100,
+    underlyingTokens: [SOL, DOLLAR],
+    ...overrides,
+  });
+  const pools = (better: number) => finderPools([entry({ pool: 'ray', poolMeta: 'Concentrated - 0.04%', apyMean30d: 40 }), entry({ pool: 'met', project: 'meteora-dlmm', poolMeta: '0.1% - binStep 10', apy: better, apyMean30d: better })]);
+  const slot = { id: slotId, dex: 'raydium', pool: 'old', rangePercent: 3.5, job: undefined as unknown };
+  const solana = {
+    list: [slot],
+    under: undefined as { name: string } | undefined,
+    lamports: 30_000_000n,
+    refused: '',
+    broken: '',
+    asked: [] as unknown[],
+    moves: [] as unknown[],
+  };
+  const view = { position: { liquidity: 5n }, pool: { mintA: SOL, mintB: DOLLAR }, feeRate: 400, valueUsd: 2_990, earnedUsd: 10 };
+  Object.assign((world.runner as unknown as { hooks: Record<string, unknown> }).hooks, {
+    solanaWallet: { usd: async () => 150, reachable: async () => true, ready: true, busy: false },
+    solana: {
+      get list() {
+        return solana.list;
+      },
+      exitPending: () => false,
+      holdRebalance: () => undefined,
+      moving: () => solana.under,
+      look: async () => {
+        if (solana.broken) throw new Error(solana.broken);
+        return view;
+      },
+      findPool: async (...args: unknown[]) => {
+        solana.asked.push(args);
+        return 'new';
+      },
+      lookAtMove: async (id: string, target: { dex: string; pool: string }) => {
+        assert.deepEqual([id, target], [slotId, { dex: 'meteora', pool: 'new' }]);
+        if (solana.refused) throw new SolanaPositionError(solana.refused);
+        return { move: { ...target, mintA: SOL, name: 'Meteora 0,1 %' }, back: { dex: 'raydium', pool: 'old', mintA: SOL, name: 'Raydium 0,04 %' }, lamports: solana.lamports, feePips: 1000 };
+      },
+      requestMove: async (id: string, look: { move: { dex: string; pool: string } }, reason: string) => {
+        solana.moves.push([id, look.move.pool, reason]);
+        Object.assign(slot, { dex: look.move.dex, pool: look.move.pool });
+      },
+    },
+  });
+  // not clearly better: the note names the own pool
+  world.finderPools = pools(43);
+  await world.runner.run();
+  const state = world.runner.state('bot-switch-1');
+  assert.match(state.note!, /^Kein klar besserer Pool für SOL\/USDC: .*0\.04% bringt Ø 30 Tage 40/);
+  // one that pays more, but whose bins end long before the range: named, not taken
+  const range = slot.rangePercent;
+  slot.rangePercent = 20;
+  world.finderPools = pools(90);
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /^Kein klar besserer Pool für SOL\/USDC: .*Bin-Schritt 10 brächte 90.*, ist aber zu eng für die Range ±20 %\.$/);
+  assert.equal(state.betterSince, undefined);
+  slot.rangePercent = range;
+  // clearly better: it must stay so for a day
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /Bin-Schritt 10 bringt Ø 30 Tage 90.* statt 40.*bleibt es 24 Stunden so/);
+  assert.equal(solana.asked.length, 0, 'der Pool wird erst gesucht, wenn es so bleibt');
+  // the node does not answer: no failure
+  solana.broken = 'HTTP 429';
+  now += 24 * 3_600_000;
+  await world.runner.run();
+  assert.equal(state.failures ?? 0, 0);
+  assert.match(state.note!, /^Keine Verbindung/);
+  solana.broken = '';
+  // the pool does not take the position: said, nothing closed
+  solana.refused = 'Meteora schafft in diesem Pool höchstens ±3,3 %, die Position hat ±10 %.';
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /Umziehen geht dort nicht: Meteora schafft/);
+  solana.refused = '';
+  // the rents of new arrays count: a month brings 125 $, it must cover the costs three times
+  solana.lamports = 400_000_000n;
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /125 \$ mehr, der Umzug kostet etwa 62,25 \$ \(Gebühren, Miete und Tausch\): lohnt sich erst ab dem Dreifachen/);
+  assert.equal(solana.moves.length, 0);
+  solana.lamports = 30_000_000n;
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.deepEqual(solana.asked.at(-1), ['meteora', SOL, DOLLAR, { feeRate: 1000, tvlUsd: 3_000_000, binStep: 10 }]);
+  assert.deepEqual(solana.moves, [[slotId, 'new', 'Pool-Wechsler']]);
+  assert.equal(state.history[0]!.usd, 3000);
+  assert.match(state.history[0]!.text, /^SOL\/USDC ist umgezogen: Raydium 0,04 % → Meteora 0,1 %\.$/);
+  assert.equal(state.betterSince, undefined, 'der neue Pool beginnt seinen eigenen Vergleich');
+  assert.equal(state.done ?? false, false);
+  // while a move is under way (the app died in it) nothing else is asked
+  solana.under = { name: 'Meteora 0,1 %' };
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /^Umzug nach Meteora 0,1 % läuft/);
+  solana.under = undefined;
+  solana.list = [];
+  now += 2 * 60_000;
+  await world.runner.run();
+  assert.equal(state.done, true);
 });
 
 test('bot runner: the pool switcher only moves when it pays, waits for the minimum stake time and tests without sending', async () => {

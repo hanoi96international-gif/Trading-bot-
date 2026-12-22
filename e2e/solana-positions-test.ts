@@ -31,7 +31,7 @@ import { compileLegacyMessage, parseTransaction, transactionId, unsignedTransact
 import { orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { useDelay } from '../src/timers.ts';
 import { poolSwap } from './solana-swaps.ts';
-import { SOLANA_PROGRAMS, SvmChain, TEST_POOLS } from './solana-svm.ts';
+import { METEORA_TEST_PAIRS, SOLANA_PROGRAMS, SvmChain, TEST_POOLS } from './solana-svm.ts';
 
 let passed = 0;
 function ok(name: string): void {
@@ -517,6 +517,58 @@ async function raydiumSolScenario(): Promise<void> {
   ok(`Raydium SOL/USDC: ±20 % mit zwei neuen Tick-Arrays angelegt (Miete je ${(Number(rent) / 1e9).toFixed(4)} SOL von der Chain, Wallet −${(Number(paid) / 1e9).toFixed(4)} SOL), aufgelöst`);
 }
 
+// ---------------------------------------------------------------- moving to another DEX (the pool switcher)
+
+async function moveScenario(): Promise<void> {
+  const { address } = TEST_POOLS.solUsdc;
+  const pair = METEORA_TEST_PAIRS.solUsdc;
+  const owner = newSolanaKeypair();
+  chain.airdrop(owner.address, 1_000_000_000n);
+  const pool = readPool(address, 'raydium');
+  const usdcSide = pool.mintA === USDC_MINT ? 'A' : 'B';
+  chain.fund(owner, USDC_MINT, chain.get(USDC_MINT)!.owner, 700_000_000n);
+  const bot = startBot(owner, address, 'raydium');
+  const slot = await bot.positions.create(
+    { dex: 'raydium', pool: address, amountA: usdcSide === 'A' ? 600_000_000n : 0n, amountB: usdcSide === 'B' ? 600_000_000n : 0n, rangePercent: 0.35, mode: 'automatisch' },
+    () => undefined,
+  );
+  bot.positions.update(slot.id, { waitSeconds: 300 });
+  const oldAddress = raydiumPositionAddress(slot.mint);
+  const before = (await bot.positions.read(slot)).valueUsd!;
+  // the user's own: 100 USDC and what the opening left
+  const own = walletAmount(owner.address, USDC_MINT);
+
+  // 69 bins of one hundredth of a percent reach ±0,34 %: a wider position is not taken there
+  bot.positions.update(slot.id, { rangePercent: 3 });
+  await assert.rejects(bot.positions.lookAtMove(slot.id, { dex: 'meteora', pool: pair }), /höchstens ±0,34 %, die Position hat ±3 %/);
+  bot.positions.update(slot.id, { rangePercent: 0.35 });
+
+  const solBefore = walletAmount(owner.address, WSOL_MINT);
+  const look = await bot.positions.lookAtMove(slot.id, { dex: 'meteora', pool: pair });
+  await bot.positions.requestMove(slot.id, look, 'Pool-Wechsler');
+  assert.equal(slot.job, undefined, `umgezogen (${slot.lastError ?? ''}): ${slot.history.map((entry) => entry.text).join(' | ')}`);
+  assert.deepEqual([slot.dex, slot.pool, slot.mode, slot.rangePercent, slot.waitSeconds], ['meteora', pair, 'automatisch', 0.35, 300]);
+  assert.equal(chain.get(oldAddress), undefined, 'die alte Position ist geschlossen');
+  const inPair = await bot.positions.read(slot);
+  assert.ok(inPair.inRange && inPair.valueUsd! > before * 0.985 && inPair.valueUsd! < before * 1.01, `Wert ${inPair.valueUsd} nach ${before}`);
+  assert.equal(walletAmount(owner.address, USDC_MINT) - BigInt((usdcSide === 'A' ? slot.leftoverA : slot.leftoverB) ?? '0'), own, 'das eigene USDC des Nutzers bleibt');
+  assert.equal(chain.get(associatedTokenAddress(owner.address, WSOL_MINT)), undefined, 'kein Wrapped-SOL-Konto übrig');
+  const sol = walletAmount(owner.address, WSOL_MINT);
+  assert.ok(sol > solBefore - 120_000_000n, `SOL ${solBefore} → ${sol}`);
+  ok(`Umzug Raydium → Meteora (SOL/USDC): ${before.toFixed(0)} $ → ${inPair.valueUsd!.toFixed(0)} $, Einstellungen bleiben, eigenes Geld unberührt`);
+
+  const account = slot.mint;
+  await bot.positions.requestMove(slot.id, await bot.positions.lookAtMove(slot.id, { dex: 'raydium', pool: address }), 'Pool-Wechsler');
+  assert.equal(slot.job, undefined, `zurück (${slot.lastError ?? ''}): ${slot.history.map((entry) => entry.text).join(' | ')}`);
+  assert.deepEqual([slot.dex, slot.pool], ['raydium', address]);
+  assert.equal(chain.get(account), undefined, 'das Konto bei Meteora ist geschlossen');
+  const back = await bot.positions.read(slot);
+  assert.ok(positionOf(slot)!.liquidity > 0n && back.inRange && back.valueUsd! > before * 0.97, `Wert ${back.valueUsd}`);
+  await bot.positions.exit(slot.id, () => undefined);
+  assert.equal(bot.positions.list.length, 0);
+  ok(`Umzug Meteora → Raydium (SOL/USDC): ${back.valueUsd!.toFixed(0)} $, danach aufgelöst`);
+}
+
 // ---------------------------------------------------------------- hardly any SOL, then a protection that fires
 
 async function lowSolScenario(): Promise<void> {
@@ -560,6 +612,8 @@ async function lowSolScenario(): Promise<void> {
   ok('Raydium QQQx/USDC: der Positions-Schutz löst auf und tauscht alles in USDC');
 }
 
+// first: the prices of the two pools are still those of the same moment
+await moveScenario();
 await orcaScenario();
 await lowSolScenario();
 await raydiumScenario();

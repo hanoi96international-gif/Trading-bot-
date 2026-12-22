@@ -2,6 +2,7 @@
 // over the best of Jupiter, Raydium and Relay (solana-swap.ts, checked and simulated like every swap on Solana). A
 // swap is found again by its signature if the app ends while it runs.
 import { NATIVE as NATIVE_TOKEN } from '../bots.ts';
+import type { SolLend } from '../solana/lending.ts';
 import { NATIVE_SOL, SOL_DECIMALS, WSOL_MINT } from '../solana/programs.ts';
 import { SOLANA_DOLLARS, type SolanaPositions } from './solana-positions.ts';
 import { SOURCE_NAMES, type SolanaSwapPlan, type SolanaTrader } from './solana-swap.ts';
@@ -84,6 +85,11 @@ export class SolanaBotWallet {
   /** All of a token in the wallet, raw. */
   async balance(token: string): Promise<bigint> {
     return (await this.holding(token)).holding?.amount ?? 0n;
+  }
+
+  /** Interest on dollars at Jupiter Lend, the best first. */
+  async lend(): Promise<SolLend[]> {
+    return this.need().wallet.tokens.lend(SOLANA_DOLLARS);
   }
 
   /** The dollar tokens in the wallet (mints). */

@@ -680,7 +680,7 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
  * The share of a swap's fee the pool leaves the liquidity, by DEX, chain and fee tier: read on 22.12.2026 at the two
  * largest pools of each tier (slot0.feeProtocol, Algebra's communityFee), and the same as in DefiLlama's fee APRs (its
  * fees over volume times fee). GeckoTerminal and DexScreener name the volume only.
- * - Uniswap V3: a quarter to the protocol up to 0.05 %, a sixth above (nothing on Avalanche).
+ * - Uniswap V3: a quarter to the protocol up to 0.05 %, a sixth above (nothing on Avalanche and Unichain).
  * - PancakeSwap V3: 12 %, on BNB Chain 33 % at 0.01 %, 34 % at 0.05 %, 32 % else (the CAKE farms read it at the pool).
  * - SushiSwap, Fluxion, Ramses on Robinhood Chain: a quarter. Project X: a seventh. HyperSwap: a sixth. QuickSwap,
  *   Camelot: 15 %.
@@ -688,7 +688,7 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
 export function lpShare(dex: DexId, fee: number, chainId: string): number {
   switch (dex) {
     case 'uniswap-v3':
-      return chainId === '43114' ? 1 : fee <= 500 ? 3 / 4 : 5 / 6;
+      return chainId === '43114' || chainId === '130' ? 1 : fee <= 500 ? 3 / 4 : 5 / 6;
     case 'pancake-v3':
       return chainId !== '56' ? 0.88 : fee === 100 ? 0.67 : fee === 500 ? 0.66 : 0.68;
     case 'sushi-v3':

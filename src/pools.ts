@@ -6,6 +6,7 @@ import { CHAINS } from './chains.ts';
 import { type DexId, dexContracts, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
+import { reachOfRange } from './solana/meteora-dlmm.ts';
 import { listedToken } from './token-list.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
@@ -1139,6 +1140,8 @@ export interface SolanaPoolRef {
   feeRate?: number;
   /** Meteora: the step between two bins. */
   binStep?: number;
+  /** The position's range each side (none: automatic): pairs of Meteora whose bins end long before it do not count. */
+  rangePercent?: number;
 }
 
 /**
@@ -1147,19 +1150,39 @@ export interface SolanaPoolRef {
  * is nothing to compare with.
  */
 export function betterSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef, minTvlUsd = 250_000, minPoints = 5): { current: FinderPool; better: FinderPool } | undefined {
+  const current = findSolanaPool(pools, ref);
+  if (!current) return undefined;
+  const base = comparableApy(current);
+  const better = solanaPairPools(pools, ref)
+    .filter((pool) => pool.id !== current.id && pool.tvlUsd >= minTvlUsd && takesRange(pool, ref.rangePercent) && comparableApy(pool) >= Math.max(base * 1.25, base + minPoints))
+    .sort((a, b) => comparableApy(b) - comparableApy(a))[0];
+  return better ? { current, better } : undefined;
+}
+
+/** Small bins (0.04 %) end at ±1.4 % with the 69 bins of a position: such a pool does not take a wide range. */
+function takesRange(pool: FinderPool, rangePercent: number | undefined): boolean {
+  const step = pool.solana === 'meteora' ? meteoraBinStep(pool) : undefined;
+  return rangePercent === undefined || step === undefined || reachOfRange(rangePercent, step).enough;
+}
+
+function solanaPairPools(pools: readonly FinderPool[], ref: SolanaPoolRef): FinderPool[] {
   const want = [...ref.mints].sort().join();
-  const pair = pools.filter((pool) => pool.solana !== undefined && pool.tokens?.length === 2 && [...pool.tokens].sort().join() === want);
-  const same = pair.filter((pool) => pool.solana === ref.dex);
+  return pools.filter((pool) => pool.solana !== undefined && pool.tokens?.length === 2 && [...pool.tokens].sort().join() === want);
+}
+
+/** The finder's entry of a position's pool on Solana, if it can be told from the others of the pair. */
+export function findSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef): FinderPool | undefined {
+  const same = solanaPairPools(pools, ref).filter((pool) => pool.solana === ref.dex);
   const own = same.filter((pool) =>
     ref.dex === 'meteora' ? ref.binStep !== undefined && meteoraBinStep(pool) === ref.binStep : pool.fee !== undefined && ref.feeRate !== undefined && pool.fee === ref.feeRate,
   );
   const unnamed = same.length === 1 && same[0]!.fee === undefined && ref.dex !== 'meteora' ? same[0] : undefined;
   // two entries of one kind (two pools with the same bin step) do not tell which one is the position's
-  const current = own.length === 1 ? own[0] : unnamed;
-  if (!current) return undefined;
-  const base = comparableApy(current);
-  const better = pair
-    .filter((pool) => pool.id !== current.id && pool.tvlUsd >= minTvlUsd && comparableApy(pool) >= Math.max(base * 1.25, base + minPoints))
-    .sort((a, b) => comparableApy(b) - comparableApy(a))[0];
-  return better ? { current, better } : undefined;
+  return own.length === 1 ? own[0] : unnamed;
+}
+
+/** "Meteora 1% - Bin-Schritt 400", "Raydium 0.04%", "Orca". */
+export function solanaPoolName(pool: Pick<FinderPool, 'dex' | 'poolMeta'>): string {
+  const meta = pool.poolMeta?.replace(/^Concentrated - /i, '').replace(/binStep/i, 'Bin-Schritt');
+  return `${pool.dex}${meta ? ` ${meta}` : ''}`;
 }

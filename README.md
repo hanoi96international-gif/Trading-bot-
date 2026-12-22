@@ -533,7 +533,7 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
   Pools mehr als die FABLES (z. B. USDG/cbBTC rund 370 % gegen 63 %). Gerechnet mit dem Volumen von DexScreener, der Gebühr
   der letzten Stunden und der Liquidität am Preis, abzüglich 10 % Claim-Gebühr.
 - **Ehrlichere Gebühren-APR:** Uniswap, PancakeSwap, SushiSwap und andere behalten einen Teil jeder Gebühr für das
-  Protokoll (Uniswap V3 z. B. ein Viertel bis 0,05 % und ein Sechstel darüber). Bei Pools, von denen die Quelle nur das
+  Protokoll (Uniswap V3 z. B. ein Viertel bis 0,05 % und ein Sechstel darüber, auf Avalanche und Unichain nichts). Bei Pools, von denen die Quelle nur das
   Volumen nennt (GeckoTerminal, DexScreener), zieht die App diesen Anteil jetzt ab; vorher stand dort zu viel. Bei
   DefiLlama ist er schon abgezogen.
 - **Weniger Platz für die Bedienung:** Pools, Vaults und ETF haben denselben kurzen Kopf. Was man selten braucht
@@ -1682,7 +1682,8 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
   was **Jupiter Lend** dafür zahlt (am 22.12.2026: USDG 6,3 %, USDC 4,2 %, USDT 3,3 % im Jahr). „Verzinsen“ öffnet den
   Tausch in den Anteil (jlUSDC …), der jeden Tag etwas mehr wert wird. Hinein und zurück geht es genau zum Wert des
   Anteils; live geprüft mit 100 und 20.000 $ in beide Richtungen. Die Übersicht nennt, wie viel gerade sofort abhebbar
-  ist. Es bleibt ein Kreditmarkt: Ein Fehler im Vertrag oder ein Ausfall von Schuldnern kann Geld kosten.
+  ist. Es bleibt ein Kreditmarkt: Ein Fehler im Vertrag oder ein Ausfall von Schuldnern kann Geld kosten. Ab 1.62.0
+  kann der **Zins-Optimierer** das von selbst (Reiter Bots, Chain „Solana“).
 - **SOL staken (ab 1.60.0):** Untätiges SOL kann die Staking-Rewards verdienen, etwa 5 % im Jahr. Die Solana-Karte zeigt
   den besten Ertrag und unter **„SOL staken“** die größten Staking-Token (JitoSOL, BNSOL, JupSOL, mSOL, PSOL, bSOL) mit
   Ertrag (Schnitt der letzten 30 Tage laut DefiLlama) und gestakter Summe. „Tauschen“ öffnet den Tausch SOL → Token.
@@ -1786,8 +1787,10 @@ Meteora):
 - **Positions-Schutz:** „Schutz“ an der Karte (oder im Reiter Bots) löst auch eine Solana-Position auf, wenn der Kurs
   eines ihrer Token eine Grenze erreicht, und tauscht auf Wunsch alles in den anderen. Läuft gerade ein Rebalance, legt
   der Bot keine neue Position mehr an. Der Tausch unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge.
-- **Sparplan, Kurs-Order und Gas-Wächter (ab 1.61.0)** laufen auch auf Solana, siehe „Sparplan, Kurs-Order und
-  Gas-Wächter auf Solana“ im Abschnitt Bots. Pool-Wechsler, Zins-Optimierer und Ernte-Bot kennen Solana noch nicht.
+- **Sparplan, Kurs-Order und Gas-Wächter (ab 1.61.0)** und **Zins-Optimierer (ab 1.62.0)** laufen auch auf Solana,
+  siehe den Abschnitt „… auf Solana“ unter Bots.
+- **Pool-Wechsler (ab 1.62.0):** zieht auch Solana-Positionen um, zwischen Orca, Raydium und Meteora, siehe
+  „Pool-Wechsler“ im Abschnitt Bots.
 
 **Meteora (DLMM, ab 1.48.0):** Meteora verteilt die Liquidität nicht auf Ticks, sondern auf **Bins** mit festem
 Preisschritt (Bin-Schritt 1 = 0,01 %, 20 = 0,2 %); die Gebühr steigt, wenn der Kurs stark schwankt. Ein Tausch in
@@ -1933,7 +1936,7 @@ Verlauf der Wallet siehst du, ob sie durchging.
 
 | Bot | Was er tut |
 |---|---|
-| **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins. Ab 1.30.1 zeigt die Karte Vault, Protokoll, TVL, Eingezahlt, Wert jetzt, APR und Zinsen bisher (auch über Wechsel hinweg); er zählt und bewegt nur seine eigenen Anteile am Vault und lässt das freie Geld eines Portfolio-Traders in Ruhe. **Ab 1.53.0:** Ein Wechsel bewegt das schon Geparkte ganz, auch wenn es über „Höchstens je Aktion“ liegt (vorher wechselte er dann nie); freies Geld im Wallet kommt dabei nur im Rahmen der Limits mit. Eine Einzahlung in den bisherigen Vault startet die Wartezeit für einen besseren nicht mehr neu (vorher wechselte er nie, solange regelmäßig neues Geld kam) |
+| **Zins-Optimierer** | parkt einen Token, der im Wallet herumliegt (z. B. USDC), im Vault mit dem besten Zins, in den die App einzahlen kann (Vault-Finder, mindestens 14 Tage Daten, wählbare Mindest-TVL, Standard 1 Mio. $). Er wechselt, wenn ein anderer Vault einen Tag lang klar mehr bringt (Standard 1 Prozentpunkt) und der Mehrertrag eines Monats das Gas des Wechsels mindestens dreimal deckt. „Bleibt im Wallet“ hält einen Betrag zurück. Ohne „Reward-APY mitzählen“ zählt nur der Grundzins. Ab 1.30.1 zeigt die Karte Vault, Protokoll, TVL, Eingezahlt, Wert jetzt, APR und Zinsen bisher (auch über Wechsel hinweg); er zählt und bewegt nur seine eigenen Anteile am Vault und lässt das freie Geld eines Portfolio-Traders in Ruhe. **Ab 1.53.0:** Ein Wechsel bewegt das schon Geparkte ganz, auch wenn es über „Höchstens je Aktion“ liegt (vorher wechselte er dann nie); freies Geld im Wallet kommt dabei nur im Rahmen der Limits mit. Eine Einzahlung in den bisherigen Vault startet die Wartezeit für einen besseren nicht mehr neu (vorher wechselte er nie, solange regelmäßig neues Geld kam). **Ab 1.62.0** auch auf Solana: Dollar zu Jupiter Lend, siehe unten |
 | **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat. Scheitert ein Tausch mehrmals, bleibt der Reward im Wallet (ab 1.53.0; vorher scheiterte der Bot daran, bis er sich abschaltete) |
 | **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber (nachgerechnet: im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs); reicht das Guthaben bei einem Rücksetzer nur für den normalen Betrag, kauft er ab 1.53.0 den normalen (vorher ließ er den Kauf ganz aus). **Ab 1.52.0:** die Karte nennt die nächste Abbuchung auf die Minute (Wochentag, Datum, Uhrzeit, Betrag in Dollar, Zeit bis dahin) und die drei Termine danach; im Formular „Erster Kauf“ bzw. „Nächster Kauf“ sofort, wie geplant oder zu einem Termin (Datum und Uhrzeit), danach im gewählten Abstand zur selben Uhrzeit. „Erinnerung vor dem Kauf“ (keine, 1, 3, 12 Stunden, 1 oder 3 Tage; neu und für ältere Sparpläne 12 Stunden bei täglichen Käufen) meldet den Kauf vorher mit dem freien Guthaben. Reicht das Guthaben nicht, meldet er das bis zu einen Tag vorher (auch ohne Erinnerung, höchstens alle 12 Stunden), die Karte zeigt „Guthaben reicht nicht“ und wie viel fehlt, die Übersicht einen Hinweis; sonst „Frei im Wallet: …, reicht für n Käufe (der letzte: …)“. Eine Änderung von Betrag, Modus oder Abstand lässt den geplanten Termin stehen (vorher begann der Plan neu und kaufte sofort) |
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen (Stop-Loss und Trailing-Stop ab 1.53.0 ohne auf das Limit des Tages zu warten) |
@@ -1944,7 +1947,7 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
 | **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
 
-#### Sparplan, Kurs-Order und Gas-Wächter auf Solana (ab 1.61.0)
+#### Sparplan, Kurs-Order, Gas-Wächter und Zins-Optimierer auf Solana (ab 1.61.0)
 
 Mit einer Solana-Wallet in der App (Übersicht → Solana) steht im Formular von Sparplan und Kurs-Order auch die Chain
 **Solana**. So kaufst du z. B. jede Woche SOL, gestaktes SOL (JitoSOL, JupSOL …), cbBTC oder einen xStock wie SPYx, oder
@@ -1961,6 +1964,12 @@ setzt einen Stop-Loss auf dein SOL.
 - **Gas-Wächter:** Unter „Chains“ gibt es auch „Solana“: Fällt dein SOL unter die Untergrenze, kauft er es mit dem
   Dollar-Token nach, von dem am meisten in der Solana-Wallet liegt. Der Tausch selbst braucht etwa 0,0023 SOL; ist nicht
   einmal das da, meldet er sich.
+- **Zins-Optimierer (ab 1.62.0):** Mit der Chain „Solana“ verleiht er freie USDC, USDT oder USDG ab 20 $ bei Jupiter Lend,
+  innerhalb seiner Limits; „Bleibt im Wallet“ hält einen Betrag zurück. Zu wechseln gibt es nichts, je Token gibt es
+  dort nur diesen einen Ort. Zahlt Jupiter Lend weniger als 0,5 % im Jahr, zahlt er nichts Neues ein. Die Karte zeigt
+  Eingezahlt, Wert jetzt, Zins und Zinsen bisher, nur für seine eigenen Anteile. Zurück holst du das Geld an der
+  Solana-Karte mit „Zurück“; liegt der Betrag danach wieder frei im Wallet, parkt er ihn beim nächsten Blick erneut,
+  solange er an ist.
 - **Keine doppelte Aktion:** Der Bot speichert die Signatur, bevor die Transaktion rausgeht. Endet die App mittendrin,
   fragt er beim nächsten Start genau diese Transaktion ab: durchgegangen heißt gebucht, abgelaufen oder gescheitert
   heißt neuer Versuch.
@@ -1990,6 +1999,15 @@ sobald sich das klar lohnt:
   zweite an, sondern sagt es (die Suche „Positionen der Wallet suchen“ findet sie).
 - **Wo:** im Reiter Bots als Vorlage, oder am Hinweis „Besserer Pool“ einer Position mit „Von selbst umziehen“.
   Testmodus meldet nur, wann und wohin er umgezogen wäre; „Vorher fragen“ schlägt den Umzug vor.
+- **Auf Solana (ab 1.62.0)** gelten dieselben Regeln für die Pools eines Paars auf Orca, Raydium und Meteora. Vor dem
+  Auflösen prüft er, ob der neue Pool die Position nimmt (offen für neue Positionen, dieselben Token), und was der Umzug kostet, samt der Miete für
+  Tick- oder Bin-Arrays, die es dort noch nicht gibt. Meteora-Pools, die für die Range zu eng sind, kommen nicht in Frage
+  (eine Position fasst 69 Bins: beim Bin-Schritt 4 reicht das bis ±1,4 %, bei 10 bis ±3,5 %); er nimmt dann den
+  nächstbesten Pool. Dasselbe gilt für den Hinweis „Besserer Pool“ an der Karte. Die Position behält ihren Eintrag in der App mit allen
+  Einstellungen, Schutz und Verlauf; Rewards in anderen Token tauscht er in das Paar. Nimmt der neue Pool sie dreimal
+  nicht, geht sie zurück in den alten. Löst der Positions-Schutz mitten im Umzug aus, wird nichts mehr angelegt, sondern
+  alles ausgezahlt. Hat ein Paar mehrere Orca-Pools, nennt DefiLlama deren Gebühr nicht: Dann weiß er nicht, welcher
+  der eigene ist, und vergleicht nicht.
 - **Auch auf anderen Chains (ab 1.57.0, Schalter im Formular, aus bis du ihn einschaltest):** Dasselbe Paar zahlt auf
   einer anderen Chain oft viel mehr, meist Aero auf Base mit seinen AERO. Gemessen an der Geschichte von DefiLlama
   (Aug. 2025 bis Okt. 2026): Wo Aero auf Base für ETH/USDC, BTC/ETH und BTC/USDC klar mehr zahlte als Uniswap auf
@@ -2904,9 +2922,13 @@ Preis, Gebühren und `netRange`; `AUTO_RANGE_WIDTHS` liegt in `src/range-economi
 (`LP_FEE_SHARE`: Anteil der LPs an der Gebühr), `buySol`/`waitForSol` (`SolanaShortOfSol`, `shortOfSol` erkennt auch eine
 Simulation, der SOL fehlt), Auflösen als Ablauf `kind: 'exit'` (`requestExit` macht aus einem laufenden Rebalance ein
 Auflösen, `exitStep` tauscht). Der Positions-Schutz geht über `BotSolana` in `src/app/bot-runner.ts`
-(`stepSolanaGuard`; Chain `SOLANA_RELAY_ID`). Tests: `test/solana-bot.test.ts` mit `test/helpers/fake-orca.ts` (echte
+(`stepSolanaGuard`; Chain `SOLANA_RELAY_ID`). Umzug in einen anderen Pool (ab 1.62.0, `stepSolanaSwitch`): `findPool` holt
+die Adresse zum Eintrag des Pool-Finders (Gebühr und TVL, bei Meteora der Bin-Schritt), `lookAtMove` prüft und rechnet,
+`requestMove` macht daraus ein Auflösen mit `SolanaJob.move`/`back`; `moveOn` hängt denselben Slot an den neuen Pool und
+geht als `create` weiter (Beträge getauscht, wenn der DEX das Paar andersherum führt), nach `MOVE_MAX_FAILURES` Runden
+zurück. Tests: `test/solana-bot.test.ts` mit `test/helpers/fake-orca.ts` (echte
 Konten, die Wirkung des Programms nachgespielt), Schutz in `test/bot-runner.test.ts`, in `npm run e2e:solana` ein
-Rebalance mit fast keinem SOL und der Schutz gegen das echte Programm von Raydium.
+Rebalance mit fast keinem SOL, der Schutz gegen das echte Programm von Raydium und ein Umzug Raydium → Meteora → Raydium.
 
 Meteora DLMM (ab 1.48.0): `src/solana/meteora-dlmm.ts` (Konten nach IDL 0.13.1, an der Chain geprüft: Paar 904 Bytes,
 Bin-Array 10.136 Bytes mit 70 Bins zu 144 Bytes ab Byte 56, Position 8.120 Bytes plus 112 je Bin über 70; PDAs
@@ -3059,6 +3081,10 @@ Start der App (ab 1.60.0): Die ABIs stehen als Text im Code; `lazyInterface` (`s
 der ersten Benutzung und gilt überall als `Interface` von ethers. Gemessen mit sechsfach gebremstem Prozessor: Ausführen
 des Skripts beim Start 185 statt 850 ms. Neue ABIs auf Modulebene immer über `lazyInterface`, nie `new Interface`. Die
 eingebetteten Logos (1,6 MB) kosten beim Start nur etwa 40 ms und bleiben deshalb im Skript.
+
+Zins-Optimierer auf Solana (ab 1.62.0): `stepSolanaYield` in `src/app/bot-runner.ts` (`SolanaBotWallet.lend`, Tausch über
+`botSwap`, eigene Anteile in `BotState.vault`, nach einem Absturz gebucht in `settleSolana`). Tests in
+`test/solana-orders.test.ts`.
 
 Dollar verzinsen (ab 1.61.0): `src/solana/lending.ts` (`parseLend`) liest `lite-api.jup.ag/lend/v1/earn/tokens` über
 `SolanaTokens.lend` (alle 30 min, nur mit Dollar in der Wallet), `SolanaView.lendingRow`/`lendingDialog`; getauscht wird wie
@@ -3290,6 +3316,11 @@ einer Kopie der Chain mit Wallets, die gerade Rewards offen haben.
 Ab 1.16.0 spielt er auch Kauf-Limit, Stop-Loss, Trailing-Stop (Kurs per Tausch im lokalen Pool bewegt), Gas-Wächter
 und den Positions-Schutz (erst Testmodus, dann Auflösen) durch. Auflösen ist im Rebalancer der Ablauf `kind: 'exit'`
 (`src/state.ts`), der Schutz `GuardBot` in `src/bots.ts`; e2e-Szenario X in `e2e/lokaler-test.ts`.
+
+Tausch über KyberSwap und Velora auf einem Fork (ab 1.62.0): **`npm run fork:aggregator`** (`e2e/fork-aggregator.ts`,
+`FORK_CHAIN` 8453 oder 42161, `FORK_AGGREGATORS`): echte Angebote, von der App geprüft und ausgeführt (ETH → USDC →
+cbBTC/WBTC → ETH). Velora nimmt gern Marktmacher, deren Preise nur für den nächsten Block gelten; auf einem Fork lehnen
+sie ab, deshalb fragt der Test dort nur nach Pools (auf der echten Chain simuliert geht auch dieser Weg).
 
 Erhöhen, Verringern, Abholen (ab 1.19.0): `Rebalancer.requestIncrease`/`requestDecrease`/`requestClaim`/
 `cancelRequest` (über die gleichnamigen Methoden der Engine). Erhöhen ist ein Compound mit `added0/added1`

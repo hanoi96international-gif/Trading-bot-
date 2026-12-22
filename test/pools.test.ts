@@ -401,6 +401,11 @@ test('a better pool on Solana: the same pair on another DEX, only against a pool
   assert.equal(betterSolanaPool(two, { dex: 'orca', mints, feeRate: 400 }), undefined);
   // another pair does not count
   assert.equal(betterSolanaPool(pools, { dex: 'orca', mints: [SOL, SOL] }), undefined);
+  // bins of 0.02 % end at ±0.7 %: a wide position takes the next best pool that holds its range, or none
+  assert.equal(betterSolanaPool(pools, { dex: 'orca', mints, feeRate: 400, rangePercent: 0.7 })?.better.id, 'm2');
+  assert.equal(betterSolanaPool(pools, { dex: 'orca', mints, feeRate: 400, rangePercent: 3 }), undefined);
+  const wide = finderPools([orca, step2, pool('m20', 'meteora-dlmm', '0.2% - binStep 20', 95, 500_000)]);
+  assert.equal(betterSolanaPool(wide, { dex: 'orca', mints, feeRate: 400, rangePercent: 3 })?.better.id, 'm20');
 });
 
 test('HyperEVM: DefiLlama\'s "Hyperliquid L1" shows by the app\'s name, the search finds it as Hyperliquid', () => {

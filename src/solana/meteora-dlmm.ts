@@ -430,6 +430,15 @@ export function percentOfBins(side: number, binStep: number): number {
   return (Math.pow(1 + binStep / 10_000, side) - 1) * 100;
 }
 
+/** A pair whose bins reach less than this share of the wanted range each side does not take the position. */
+const MIN_REACH = 0.8;
+
+/** Percent each side that a position of 70 bins reaches of the wanted range, and whether that is enough for it. */
+export function reachOfRange(percent: number, binStep: number): { percent: number; enough: boolean } {
+  const reach = percentOfBins(binsForPercent(percent, binStep).side, binStep);
+  return { percent: reach, enough: reach >= percent * MIN_REACH };
+}
+
 // ------------------------------------------------------------------ instructions
 
 const meta = (pubkey: string, isWritable = false, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable });

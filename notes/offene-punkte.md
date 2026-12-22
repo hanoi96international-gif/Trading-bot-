@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 22.12.2026 abends, zu 1.61.0)
+# Offene Punkte (Stand 22.12.2026 nachts, zu 1.62.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -50,20 +50,18 @@ Thena/KittenSwap, Fables ohne FABLES, Pool über die Adresse), Kopf des Reiters 
 Erledigt in 1.61.0: Sparplan, Kurs-Order und Gas-Wächter auf Solana, Dollar auf Solana verzinsen (Jupiter Lend), Hinweis
 auf bessere Solana-Pools, Token-Liste und ETF-Katalog vom 22.12.2026.
 
-1. **Solana, Rest:** Der Pool-Wechsler zieht Solana-Positionen nicht von selbst um (nur Hinweis mit „Dort anlegen“); der
-   Zins-Optimierer parkt dort nicht von selbst (nur „Verzinsen“ von Hand). Ernte-Bot: nicht geprüft, ob es dort
-   Rewards abzuholen gibt.
+Erledigt in 1.62.0: Pool-Wechsler und Zins-Optimierer auf Solana, Anteil des Protokolls auf Unichain gelesen (nichts),
+Tausche über KyberSwap und Velora auf Forks ausgeführt.
+
+1. **Solana, Rest:** Ernte-Bot: nicht geprüft, ob es dort Rewards abzuholen gibt.
 2. **Weitere Chains:** Ertrag der Pools am Tag laut DefiLlama (22.12.2026, nur DEXe, die der Code ohne neues Modell
    könnte): Monad Uniswap V3 3,9 Tsd. $ (4,4 Mio. $ TVL), Sonic Shadow 1,7 Tsd. $, Linea Etherex 1,4 Tsd. $, Celo Uniswap
    V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
 3. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
 4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
-5. **Unichain:** Anteil des Protokolls an den Gebühren angenommen wie auf den anderen Chains (RPC in der Umgebung nicht frei).
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
-- Tausch über KyberSwap und Velora: nur Kurs und geprüfte Transaktion live, nie auf einem Fork ausgeführt (beide Hosts
-  in der Umgebung nicht frei).
 - Perps und Funding-Carry nur gegen eine nachgespielte Börse; Pool-Wechsler über Chains nur gegen nachgespieltes Relay.
 - Browser: ob die App `evmUserModify` für ramses.xyz signiert.
 - Thena-Bonus in der APR (Bonus gerade 0).
