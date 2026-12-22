@@ -5334,7 +5334,8 @@ button.link.web-reset {
   width: 100%;
 }
 
-.solana-staking {
+.solana-staking,
+.solana-lending {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -5344,18 +5345,35 @@ button.link.web-reset {
   background: rgba(47, 208, 140, 0.1);
 }
 
-.solana-staking > svg {
+.solana-staking > svg,
+.solana-lending > svg {
   flex: none;
   color: var(--good);
 }
 
-.solana-staking > span {
+.solana-staking > span,
+.solana-lending > span {
   flex: 1;
 }
 
-.solana-staking > button {
+.solana-staking > button,
+.solana-lending > button {
   flex: none;
   width: auto;
+}
+
+.solana-lending {
+  background: rgba(63, 212, 247, 0.1);
+}
+
+.solana-lending > svg {
+  color: var(--cyan);
+}
+
+.staking-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .staking-list {

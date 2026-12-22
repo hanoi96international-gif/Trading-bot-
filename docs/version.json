@@ -1,15 +1,12 @@
 {
-  "versionCode": 88,
-  "versionName": "1.60.0-web",
-  "sw": "88-238ec449d72a",
+  "versionCode": 89,
+  "versionName": "1.61.0-web",
+  "sw": "89-5dcfdc93445b",
   "notes": [
-    "Uniswap-V4-Positionen der Wallet findet die App jetzt unabhängig vom Alter, nicht mehr nur die der letzten Tage",
-    "Pool-Finder: rund 100 Pools mehr, z. B. PancakeSwap auf BNB Chain ohne Farm, Ramses und PancakeSwap auf der Robinhood Chain, Uniswap auf Unichain",
-    "Fables: Karten zeigen auch, was eine Position ohne Staken an Gebühren verdient, das ist oft mehr als die FABLES",
-    "Gebühren-Pools von Thena und KittenSwap lassen sich im Bot anlegen und verwalten",
-    "Ehrlichere Gebühren-APR: der Anteil, den Uniswap, PancakeSwap und andere behalten, ist abgezogen",
-    "SOL staken: Karte auf der Übersicht mit JitoSOL, JupSOL und anderen samt Rendite",
-    "Reiter Pools übersichtlicher: seltene Filter hinter einem Knopf, gesetzte Filter als Chips",
-    "Die App startet schneller"
+    "Sparplan, Kurs-Order und Gas-Wächter laufen auch auf Solana",
+    "Dollar auf Solana verzinsen: USDC, USDT und USDG bei Jupiter Lend, an der Solana-Karte",
+    "Hinweis an Solana-Positionen, wenn ein anderer Pool desselben Paars klar mehr bringt",
+    "Neue Token-Liste (882 Token) und neuer ETF-Katalog (482 Token)",
+    "Behoben: „Auf Solana kaufen“ zeigte im Tausch manchmal noch den Token davor; geöffnete Listen klappten nach der Suche wieder zu"
   ]
 }

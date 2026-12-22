@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 22.12.2026 abends, zu 1.60.0)
+# Offene Punkte (Stand 22.12.2026 abends, zu 1.61.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -25,6 +25,7 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 - **Solana:** Orca, Raydium, Meteora (ab 1.58.0: „Range & APR“, Range automatisch, Wartezeit, Schutz, „Auszahlen als“,
   SOL-Nachkauf), xStocks, Jupiter, Solana-Wallet für Seiten.
 - **HyperCore:** Bridge, Spot ↔ Perps, große Blöcke.
+- **Solana-Bots (ab 1.61.0):** Sparplan auf Solana erst im Testmodus, „Verzinsen“ und „Zurück“ mit kleinem Betrag.
 - **Merkl (ab 1.59.0):** Karte „Rewards bei Merkl“ auf der Übersicht, „Abholen“.
 - **iPhone-Web-App:** Reiter-Leiste, WalletConnect, Face ID / Touch ID, Fables-Suche, Bildschirm an.
 
@@ -38,7 +39,7 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 5. **Gemessen, nicht gebaut, nur mit Zustimmung:** Portfolio-Trader Risiko „Normal“ statt „Ruhig“ (mehr Ertrag,
    Rückgang 42 statt 29 %), RSI-Stimme nur für „Ruhig“. Zinsen auf freies Geld gibt es, je Bot mit „Zinsen
    erlauben …“.
-6. **Setup-Skript der Umgebung** speichern (Vorschlag mit Bestätigung): spart jeder Session etwa 5 min Einrichtung.
+6. ~~Setup-Skript der Umgebung~~ (gespeichert am 22.12.2026, vom Nutzer bestätigt).
 7. Optional **Demo-Schlüssel von CoinGecko**: dann lassen sich Token-Liste und ETF-Katalog schnell neu erzeugen.
 
 ## 4. Technisch offen (ohne Auftrag), nach Nutzen
@@ -46,10 +47,12 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 Erledigt in 1.60.0: Uniswap-V4-Suche ohne Zeitgrenze, Lücken im Pool-Finder (Seiten der DEXe, Gebühren-Pools von
 Thena/KittenSwap, Fables ohne FABLES, Pool über die Adresse), Kopf des Reiters Pools, Startzeit, Fables-APR in der Web-App, SOL staken, gemessenes Ergebnis am Lern-Trader.
 
-0. **Daten:** Token-Liste (Stand 16.12.2026) und ETF-Katalog (17.12.2026) neu erzeugen; der Lauf vom 22.12.2026 hing an
-   CoinGeckos Grenze (etwa eine Abfrage je Minute), mit Demo-Schlüssel ginge es in Minuten.
-1. **Solana, Rest:** Sparplan, Kurs-Order, Pool-Wechsler, Zins-Optimierer, Ernte-Bot und Gas-Wächter kennen Solana nicht.
-   Positionen dort haben seit 1.58.0 alles Übrige.
+Erledigt in 1.61.0: Sparplan, Kurs-Order und Gas-Wächter auf Solana, Dollar auf Solana verzinsen (Jupiter Lend), Hinweis
+auf bessere Solana-Pools, Token-Liste und ETF-Katalog vom 22.12.2026.
+
+1. **Solana, Rest:** Der Pool-Wechsler zieht Solana-Positionen nicht von selbst um (nur Hinweis mit „Dort anlegen“); der
+   Zins-Optimierer parkt dort nicht von selbst (nur „Verzinsen“ von Hand). Ernte-Bot: nicht geprüft, ob es dort
+   Rewards abzuholen gibt.
 2. **Weitere Chains:** Ertrag der Pools am Tag laut DefiLlama (22.12.2026, nur DEXe, die der Code ohne neues Modell
    könnte): Monad Uniswap V3 3,9 Tsd. $ (4,4 Mio. $ TVL), Sonic Shadow 1,7 Tsd. $, Linea Etherex 1,4 Tsd. $, Celo Uniswap
    V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
