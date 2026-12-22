@@ -36,8 +36,10 @@ aktualisieren.
 **Aufträge dieser Session** (Branch `claude/funny-darwin-aopvyd`, Fortsetzung der Session unten): nach der vollständigen
 Liste `notes/offene-punkte.md` nur **„Weiter“**: Ich habe mit Teil 4.1 begonnen (dem Nutzer so angekündigt: erst die
 fehlenden Funktionen für Solana-Positionen, danach die liegengebliebenen Rewards). **1.58.0 released** (Abschnitt
-unten). **Als Nächstes:** Teil 4.2 (Farming-Rewards von QuickSwap/Camelot, weitere Rewards der Pharaoh-Gauges), mit
-Prüfung an der Chain und Fork-Test, eigenes Release.
+unten). **Danach Teil 4.2, an der Chain geprüft (22.12.2026, nur lesen):** Camelot V3 hat kein eigenes Farming
+(`farmingAddress()` = 0), Pharaoh (12 aktive Gauges) zahlt nur PHAR, Ramses auf HyperEVM (19) nur RAM: nichts zu bauen.
+**Als Nächstes:** QuickSwap V3 auf Polygon (Eternal Farming aktiv?) und Merkl-Kampagnen für beide; braucht
+polygon-bor-rpc.publicnode.com und api.merkl.xyz in der Umgebung. Danach die weiteren Punkte aus Teil 4.
 
 **Umgebung:** „Trading-bot-“ (`env_018QiqbEyVEaUDoa4b7ntUho`) um api.geckoterminal.com, api.orca.so und
 api-v3.raydium.io ergänzt (vom Nutzer bestätigt). Ein Setup-Skript ist weiter nicht gespeichert.
@@ -54,7 +56,14 @@ Rechnung (ab 1.58.0)“). Was nicht im Code steht:
 - **Beim Testen gefunden:** SOL-Kauf fiel aus, wenn Jupiter den Token des Pools nicht kennt (jetzt über den Pool-Kurs)
   und wurde vor dem Einzahlen nicht noch einmal versucht. Ein Schutz, der mitten im Rebalance auslöst, hält ihn jetzt
   nach der offenen Transaktion an (`runJob`); ein gescheitertes Auflösen wird nach 1, 2, 5, 15 min wiederholt.
-- **Tests:** TESTS_HERE
+- **Tests (alle grün, Endstand):** `npm test` 575 (neu `test/solana-bot.test.ts` mit `test/helpers/fake-orca.ts`, Schutz in
+  `test/bot-runner.test.ts`), `tsc`, `npm run e2e:solana` (Orca/Raydium 42, Meteora 9, Bot 18 mit „0,002 SOL im
+  Wallet“ und Schutz, Meteora-Bot 7; die Fremd-Tausche in `solana-clmm-test.ts` haben jetzt Grenzpreise, SPYx/SOL ist
+  dünn), `npm run e2e` 78 ✔, `npm run test:app` ganz grün 192 ✔ („26444 in 2177 Multicall3-Anfragen, 456 einzeln“;
+  Screenshots `44`…`44d`), `npm run test:web` ✔, aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit
+  `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft (APK 2.872.275 Bytes). Live
+  (nur lesen): Tabelle für SOL/USDC, GLDx/USDC (Orca), SOL/USDC, QQQx/USDC (Raydium), SOL/USDC (Meteora). Nicht am
+  Gerät, nicht mit echtem Geld.
 
 **F. Am Gerät prüfen (nur der Nutzer), aus 1.58.0:** Karte einer Solana-Position: „Range & APR“ aufklappen (Netto je
 Breite), Range „automatisch“, Wartezeit, „Schutz“ erst im Testmodus; „Auflösen“ mit „Auszahlen als USDC“ klein.

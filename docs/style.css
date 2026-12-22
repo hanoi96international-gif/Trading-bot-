@@ -5441,6 +5441,47 @@ button.link.web-reset {
   margin: 0;
 }
 
+.solana-position .solana-wait,
+.solana-position .solana-compound {
+  margin: 8px 0 0;
+}
+
+.solana-position .solana-job.warning {
+  background: var(--warn-soft);
+}
+
+.solana-ranges {
+  margin-top: 10px;
+}
+
+.solana-range-table {
+  margin-top: 6px;
+  overflow-x: auto;
+}
+
+table.solana-apr-table td.bad {
+  color: var(--bad);
+}
+
+table.solana-apr-table td.muted {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.solana-earnings strong {
+  white-space: nowrap;
+}
+
+.solana-controls .position-ops button {
+  justify-content: center;
+}
+
+/* the width with the best net APR */
+table.solana-apr-table tr.best th,
+table.solana-apr-table tr.best td {
+  background: var(--good-soft);
+}
+
 .solana-add .row {
   display: flex;
   gap: 8px;

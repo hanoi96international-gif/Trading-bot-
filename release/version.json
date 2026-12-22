@@ -1,15 +1,13 @@
 {
-  "versionCode": 85,
-  "versionName": "1.57.0",
-  "apk": "aero-bot-1.57.0.apk",
-  "size": 2863735,
-  "sha256": "d9cfd0c2286634458c1027aa6a970cb72808d52afc604a9c05d6a9dc19a0f5e2",
+  "versionCode": 86,
+  "versionName": "1.58.0",
+  "apk": "aero-bot-1.58.0.apk",
+  "size": 2872275,
+  "sha256": "ee1e0a153ec7f4d7846bd70698e501714b25f84c52e4ae02b53773b6ecf0f941",
   "minSdk": 26,
   "notes": [
-    "Wenig Gas: Der Bot senkt die Gebühren-Obergrenze auf das Guthaben, kauft fehlendes ETH aus dem Budget der Position nach und wartet sonst mit einer klaren Meldung statt nach 5 Fehlern anzuhalten",
-    "Rewards wie AERO/xAERO werden nur getauscht, wenn sie mindestens dreimal so viel wert sind wie das Gas; sonst gehen sie mit dem nächsten Rebalance oder Compound mit",
-    "Compound automatisch nach Gas (neuer Standard): compoundet, sobald sich das Gas am meisten lohnt; Positionen mit dem alten Standard 24 h sind umgestellt",
-    "Gas-Wächter kauft auch nach, während ein Rebalance auf Gas wartet",
-    "Pool-Wechsler auf Wunsch auch über Chains (mit Relay)"
+    "Solana-Positionen (Orca, Raydium, Meteora): „Range & APR“ je Breite mit Netto-APR nach Rebalances, Range „automatisch“, Wartezeit je Position, Tageslimit",
+    "Solana: Compound „automatisch“, sobald es sich lohnt; fehlt SOL für Gebühren, kauft der Bot es aus der Position nach oder wartet mit klarer Meldung",
+    "Positions-Schutz auch für Solana-Positionen; „Auflösen“ zahlt auf Wunsch alles in einem Token aus"
   ]
 }

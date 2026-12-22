@@ -45,8 +45,10 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 1. **Solana, Rest:** Wartezeit, Tageslimit, Range und Compound „automatisch“, SOL nachkaufen, „Range & APR“ und
    Positions-Schutz gibt es seit 1.58.0. Die anderen Bots (Sparplan, Kurs-Order, Pool-Wechsler, Zins-Optimierer,
    Ernte-Bot, Gas-Wächter) kennen Solana weiter nicht.
-2. **Rewards, die liegen bleiben:** Farming-Rewards von QuickSwap und Camelot; weitere Rewards der Pharaoh-Gauges
-   (xPHAR, Anreize in anderen Token).
+2. **Rewards, die liegen bleiben** (22.12.2026 an der Chain geprüft): **Camelot V3** hat kein eigenes Farming
+   (`farmingAddress()` der Factory ist 0). **Pharaoh** (12 aktive Gauges) zahlt nur PHAR, **Ramses** auf HyperEVM (19)
+   nur RAM; beides holt der Bot schon ab. Offen: QuickSwap V3 auf Polygon (Eternal Farming) und die Merkl-Kampagnen für
+   beide (die holt der Ernte-Bot für die ganze Wallet).
 3. **Uniswap V4:** Positionssuche nur über die letzten Tage (Indexer fehlt); V4-Pools mit Hook nicht im Pool-Finder.
 4. **Lücken im Pool-Finder:** PancakeSwap V3 auf der BNB Chain ohne Farm (DefiLlama führt sie nicht), Fables-Pools ohne
    FABLES (65 von 88), Thenas Pools ohne Farm (eigener Deployer), weitere Algebra-Integral-DEXe, Trader Joe (Liquidity
