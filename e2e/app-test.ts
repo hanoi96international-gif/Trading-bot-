@@ -3894,7 +3894,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   const planText = await plan.innerText();
   assert.ok(planText.includes('75 USDC') && planText.includes('Jupiter') && planText.includes('Orca Whirlpool'), planText);
   assert.equal(await plan.locator('tr.swap-quote.failed').count(), 2, 'Raydium und Relay ohne Weg');
-  assert.ok(planText.includes('ROUTE_NOT_FOUND') && planText.includes('No routes found'), planText);
+  assert.ok(planText.includes('ROUTE_NOT_FOUND') && planText.includes('Für dieses Paar hat Relay gerade keinen Weg.'), planText);
   await shot('40-solana-tauschen');
   await plan.getByRole('button', { name: 'Tauschen über Jupiter' }).click();
   await page.getByRole('dialog', { name: 'Tauschen auf Solana' }).getByRole('button', { name: 'Tauschen', exact: true }).click();
