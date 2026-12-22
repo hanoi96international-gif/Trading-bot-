@@ -3986,6 +3986,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await shot('30-bots-leer');
   ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), zehn Vorlagen mit „So arbeitet er“');
 
+  // (the price order on Solana was confirmed before)
+  const autoBefore = await authCount('Bot automatisch handeln lassen');
   // savings plan 100 USDC -> WETH: new bots start in test mode, they work everything out and send nothing
   const usdcStart = await balance(d.usdc);
   const wethStart = await balance(d.weth);
@@ -4027,7 +4029,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
   await until('Automatik gespeichert', async () => (await savedBots())[0]?.mode === 'auto', 10);
-  assert.equal(await authCount('Bot automatisch handeln lassen'), 1, 'Automatik mit Fingerabdruck/PIN bestätigt');
+  assert.equal(await authCount('Bot automatisch handeln lassen'), autoBefore + 1, 'Automatik mit Fingerabdruck/PIN bestätigt');
   // a new mode keeps the planned turn (tomorrow, the time of the test run): "Jetzt prüfen" buys once more at once
   await sleep(3000);
   assert.equal(await balance(d.weth), wethStart, 'kein Kauf vor dem Termin');
@@ -4138,7 +4140,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await shot('35-zins-optimierer');
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const yieldBot = await added(4);
-  assert.equal(await authCount('Bot automatisch handeln lassen'), 2, 'Automatik mit Fingerabdruck/PIN bestätigt');
+  assert.equal(await authCount('Bot automatisch handeln lassen'), autoBefore + 2, 'Automatik mit Fingerabdruck/PIN bestätigt');
   await until('Zins-Optimierer parkt', async () => ((await vault.balanceOf(bot.address)) as bigint) > sharesBefore, 90);
   const parked = usdcIdle - (await balance(d.usdc));
   assert.ok(parked > 0n && parked <= usdcIdle - keep * 1_000_000n, `höchstens 300 USDC geparkt: ${formatUnits(parked, 6)}`);
