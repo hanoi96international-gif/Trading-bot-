@@ -954,6 +954,8 @@ export class SolanaView {
     if (this.form.from === target.mint) this.form.from = NATIVE_SOL;
     this.plan = undefined;
     this.swapMessage = '';
+    // the kept form still names the token of before: it is built anew (see swapCard)
+    this.version++;
   }
 
   private choices(): Choice[] {
