@@ -59,7 +59,6 @@ Thena/KittenSwap, Fables ohne FABLES, Pool über die Adresse), Kopf des Reiters 
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
-- Vaults auf Ethereum (Fork hing beim ersten Tausch) und OP (ganzer Lauf fehlt).
 - Tausch über KyberSwap und Velora: nur Kurs und geprüfte Transaktion live, nie auf einem Fork ausgeführt (beide Hosts
   in der Umgebung nicht frei).
 - Perps und Funding-Carry nur gegen eine nachgespielte Börse; Pool-Wechsler über Chains nur gegen nachgespieltes Relay.

@@ -1,15 +1,18 @@
 {
-  "versionCode": 87,
-  "versionName": "1.59.0",
-  "apk": "aero-bot-1.59.0.apk",
-  "size": 2877179,
-  "sha256": "9074fabfe4f063002bf17c0f71cbb5651735a3aa6cbf4fe79f9c96bb53f33b1d",
+  "versionCode": 88,
+  "versionName": "1.60.0",
+  "apk": "aero-bot-1.60.0.apk",
+  "size": 2886523,
+  "sha256": "074c076736dd0a7052da1d12f3c1022767cde7002c2854cc7a1df0da9354d4a7",
   "minSdk": 26,
   "notes": [
-    "Neue Karte „Rewards bei Merkl“ auf der Übersicht: zeigt, was aus Kampagnen für Pools und Vaults auf allen Chains offen ist, und holt es mit einem Tipp ab, wahlweise gleich in einen Token getauscht",
-    "Ernte-Bot: Manche Rewards (z. B. USDe auf Base) holte er ab, tauschte sie aber nie; jetzt schon",
-    "Pool-Finder: alle Merkl-Kampagnen, auch die auf der Robinhood Chain und auf HyperSwap, mit dem Token, in dem gezahlt wird",
-    "Position: Hinweis, wenn ihr Pool gerade zusätzliche Merkl-Rewards zahlt",
-    "Ein Token, der sich gerade nicht abholen lässt, hält die anderen Rewards nicht mehr auf"
+    "Uniswap-V4-Positionen der Wallet findet die App jetzt unabhängig vom Alter, nicht mehr nur die der letzten Tage",
+    "Pool-Finder: rund 100 Pools mehr, z. B. PancakeSwap auf BNB Chain ohne Farm, Ramses und PancakeSwap auf der Robinhood Chain, Uniswap auf Unichain",
+    "Fables: Karten zeigen auch, was eine Position ohne Staken an Gebühren verdient, das ist oft mehr als die FABLES",
+    "Gebühren-Pools von Thena und KittenSwap lassen sich im Bot anlegen und verwalten",
+    "Ehrlichere Gebühren-APR: der Anteil, den Uniswap, PancakeSwap und andere behalten, ist abgezogen",
+    "SOL staken: Karte auf der Übersicht mit JitoSOL, JupSOL und anderen samt Rendite",
+    "Reiter Pools übersichtlicher: seltene Filter hinter einem Knopf, gesetzte Filter als Chips",
+    "Die App startet schneller"
   ]
 }

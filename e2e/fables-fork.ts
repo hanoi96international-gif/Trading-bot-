@@ -13,7 +13,8 @@
 //    (paid as ETH) compounded, a rebalance that stakes, then decrease and increase; ETH/PONS (current hook) created
 //    from ETH and rebalanced. After each part the wallet's ETH changed by exactly the gas of the bot's transactions
 //    (all ETH of the pool wrapped and unwrapped exactly), its WETH and the other token by the bot's booked rest.
-// Usage: NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost npm run e2e:fables-fork (FORK_URL, E2E_PORT)
+// Usage: NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost npm run e2e:fables-fork (FORK_URL, E2E_PORT,
+// FABLES_TEIL=cbbtc | gld | stream | eth for one part)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -210,14 +211,23 @@ async function create(other: string, stake: boolean, poolId?: string): Promise<{
   return { info, range };
 }
 
-/** Swaps `tokenIn` until the price leaves the range (each swap twice as big). */
-async function pushOut(range: FablesRange, tokenIn: string, start: bigint) {
-  let amount = start;
-  for (let i = 0; i < 8; i++) {
+/**
+ * Swaps `tokenIn` until the price leaves the range, in steps that grow slowly. Where no other range lies beyond that
+ * side, the price runs to the end of the scale and no bot could rebalance: then it goes to the other side (`back`).
+ */
+async function pushOut(range: FablesRange, tokenIn: string, start: bigint, back?: { token: string; start: bigint }): Promise<number> {
+  let amount = start / 8n;
+  for (let i = 0; i < 30; i++) {
     await swap(range.key, tokenIn, amount);
     const { tick } = await v4.slot0(range.poolId);
-    if (tick < range.tickLower - range.key.tickSpacing || tick >= range.tickUpper + range.key.tickSpacing) return tick;
-    amount *= 2n;
+    if (tick < range.tickLower - range.key.tickSpacing || tick >= range.tickUpper + range.key.tickSpacing) {
+      const [liquidity] = await v4.feeGrowth(range.poolId);
+      if (liquidity > 0n) return tick;
+      if (!back) throw new Error('Außerhalb der Range hat der Pool keine Liquidität');
+      console.log('  (auf dieser Seite hat der Pool keine Liquidität: der Preis geht auf die andere)');
+      return pushOut(range, back.token, back.start);
+    }
+    amount = (amount * 13n) / 10n;
   }
   throw new Error('Preis bleibt in der Range');
 }
@@ -310,13 +320,14 @@ async function checkRebalanced(
 }
 const balances = async (tokens: string[]) => Promise.all(tokens.map(async (token) => (await erc20(token).balanceOf(bot.address)) as bigint));
 const results: string[] = [];
-/** FABLES_TEIL=eth: only the pools with native ETH (part 4). */
-const ethOnly = process.env.FABLES_TEIL === 'eth';
+/** FABLES_TEIL=cbbtc | gld | stream | eth: only that part (each on its own fork, E2E_PORT: they can run side by side). */
+const part = process.env.FABLES_TEIL;
+const runs = (name: 'cbbtc' | 'gld' | 'stream' | 'eth') => !part || part === name;
 /** The first range of USDG/GLD: the start command keeps its POSITION_ID (its state names the current one). */
 let gldFirstId: string | undefined;
 
 // ------------------------------------------------------------------ 1. USDG/cbBTC: staked, rebalance
-if (!ethOnly) {
+if (runs('cbbtc')) {
   const { info, range } = await create(CBBTC, true);
   assert.ok(FABLES_CURRENT_HOOKS.map((hook) => getAddress(hook)).includes(getAddress(range.hook)), 'Hook des aktuellen Builds');
   const tokens = [info.token0.address, info.token1.address];
@@ -341,7 +352,7 @@ if (!ethOnly) {
 }
 
 // ------------------------------------------------------------------ 2. USDG/GLD: unstaked, compound, rebalance staked
-if (!ethOnly) {
+if (runs('gld')) {
   const { info, range } = await create(GLD, false);
   gldFirstId = range.id.toString();
   assert.ok(FABLES_LEGACY_HOOKS.map((hook) => getAddress(hook)).includes(getAddress(range.hook)), 'Hook des alten Builds');
@@ -364,7 +375,7 @@ if (!ethOnly) {
   assert.deepEqual([held.owed0, held.owed1], [0n, 0n], 'Gebühren abgeholt');
   assert.match(compound.output, /Gebühren abholen/);
   // out of the range, then a rebalance that stakes (the legacy hook's stake has 4 arguments)
-  const moved = await pushOut(range, GLD, parseUnits('5', gldDecimals));
+  const moved = await pushOut(range, GLD, parseUnits('5', gldDecimals), { token: USDG, start: parseUnits('1600', 6) });
   const before = await balances(tokens);
   const run = startBot('gld', range.id.toString(), 'nein', { STAKEN: 'ja' });
   await until(run, () => run.state()?.history.length === 2 && !run.state()?.rebalance, 600_000);
@@ -378,7 +389,7 @@ if (!ethOnly) {
   );
 }
 // ------------------------------------------------------------------ 2b. the same position: claim, decrease, increase
-if (!ethOnly) {
+if (runs('gld')) {
   const stateFile = stateFiles.get('gld')!;
   const first = JSON.parse(readFileSync(stateFile, 'utf8')) as BotState & { positionId?: string };
   const lines: string[] = [];
@@ -418,8 +429,12 @@ if (!ethOnly) {
     assert.equal(state.rebalance, undefined, `${kind} fertig`);
     assert.equal(state.history.at(-1)?.kind, kind, `${kind} im Verlauf`);
   };
+  // the bot's last top-up swapped inside its own new range: those few fees may be there, a first claim takes them
+  app.requestClaim();
+  await app.tick();
   const start = await ledger.holding(range, bot.address);
   assert.equal(start.staked, start.shares, 'gestaked vor den Aufträgen');
+  assert.deepEqual([start.owed0, start.owed1], [0n, 0n], 'nichts mehr offen');
   // staked shares earn no fees (they go to the voters) and the fork's wallet has no FABLES in the stream: nothing to claim
   const historyBefore = (JSON.parse(readFileSync(stateFile, 'utf8')) as BotState).history.length;
   app.requestClaim();
@@ -474,7 +489,7 @@ const ETH_PONS_POOL = '0xb59001413cb070e28433826f927b7265a0813213ba21f454d86896c
 const PONS = getAddress('0x39dBED3a2bd333467115dE45665cC57F813C4571');
 await give(USDG, bot.address, parseUnits('1000', 6));
 let ethFirstId: string | undefined;
-{
+if (runs('eth')) {
   const start = await mark();
   const { info, range } = await create(v4.weth, false, ETH_USDG_POOL);
   ethFirstId = range.id.toString();
@@ -528,7 +543,7 @@ let ethFirstId: string | undefined;
   );
 }
 // the same position through the app's requests: decrease 50 %, increase with 100 USDG
-{
+if (runs('eth')) {
   const stateFile = stateFiles.get('eth')!;
   const first = JSON.parse(readFileSync(stateFile, 'utf8')) as BotState;
   const lines: string[] = [];
@@ -589,7 +604,7 @@ let ethFirstId: string | undefined;
   results.push('ETH/USDG: Verringern um 50 % (WETH und USDG ins Wallet) und Erhöhen mit 100 USDG (wieder gestaked) über die Aufträge der App; ETH nur ums Gas geändert');
 }
 // ETH/PONS (a hook of the current build): created from ETH, rebalanced
-{
+if (runs('eth')) {
   const start = await mark();
   const info = await trader.poolInfo({ chainId: CHAIN_ID, dex: DEX, tokens: [v4.weth, PONS], address: ETH_PONS_POOL });
   assert.ok(info.v4Key && isNativeCurrency(info.v4Key.currency0), 'ETH/PONS mit nativem ETH');
@@ -626,7 +641,7 @@ function run2Done(run: ReturnType<typeof startBot>): boolean {
 }
 
 // ------------------------------------------------------------------ 3. FABLES from the stream, for a wallet of the file
-if (!ethOnly) {
+if (runs('stream')) {
   const fetchJson = async (url: string) => {
     const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
     assert.equal(response.status, 200, `${url}: HTTP ${response.status}`);

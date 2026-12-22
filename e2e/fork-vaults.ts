@@ -2,10 +2,10 @@
 // finder's best vaults on that chain that the app can
 // deposit into (ERC-4626), their addresses from DefiLlama's details, then deposit, part withdrawal and withdrawal of
 // everything with src/app/vault-trader.ts. USDC vaults get 100 USDC (swapped from ETH first), WETH vaults 0.05 ETH
-// (wrapped by the app). Needs anvil, an RPC of the chain (FORK_URL) and yields.llama.fi. npm run fork:vaults
+// (wrapped by the app); FORK_DEAL=1 puts the USDC into the wallet without a swap (slow RPCs). Needs anvil, an RPC of the chain (FORK_URL) and yields.llama.fi. npm run fork:vaults
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { JsonRpcProvider, Wallet, parseEther } from 'ethers';
+import { AbiCoder, JsonRpcProvider, Wallet, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import type { Engine } from '../src/app/engine.ts';
 import { PoolDetailsClient } from '../src/app/pool-details.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
@@ -90,7 +90,14 @@ const wallet = new WalletHome({
 const trader = new Trader(wallet, DEFAULT_CONTRACTS);
 const vaultTrader = new VaultTrader(wallet);
 const log = (text: string) => console.log(`  … ${text}`);
-{
+if (process.env.FORK_DEAL) {
+  // slow RPCs (Ethereum over publicnode): 5,000 USDC straight into the wallet instead of quotes over all pools (the
+  // mapping of balances is slot 9 of Circle's USDC on every chain here)
+  const slot = keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'uint256'], [key.address, 9]));
+  await provider.send('anvil_setStorageAt', [USDC, slot, zeroPadValue(toBeHex(parseUnits('5000', 6)), 32)]);
+  const usdc = (await wallet.token(CHAIN, USDC))!;
+  assert.equal(usdc.symbol, 'USDC');
+} else {
   const plan = await trader.prepareSwap({ chainId: CHAIN, tokenOut: USDC, amount: '1.5', slippagePercent: 0.5 });
   await trader.swap(plan, log);
 }

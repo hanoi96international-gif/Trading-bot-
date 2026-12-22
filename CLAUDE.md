@@ -58,7 +58,16 @@ dort unter „Für Entwickler“. Was nicht im Code steht:
 - **Start:** `new Interface` auf Modulebene ist tabu, immer `lazyInterface` (`src/lazy-interface.ts`).
 - **Beim Testen gefunden:** Solange das Suchfeld den Fokus hat, zeichnete die App die Liste nicht neu; nachgeladene Pools
   fehlten beim Tippen (`AppUi.refreshResults`).
-TESTS_HIER
+- **Tests (alle grün, Endstand `96dd897`):** `npm test` 599, `tsc`, `npm run test:app` ganz grün 196 ✔ („26640 in 2215
+  Multicall3-Anfragen, 439 einzeln“; neu: Filter-Knopf und Chips, „SOL staken“ `39a-sol-staken`, Liste beim Tippen),
+  `npm run test:web` 15 ✔, `npm run e2e` 78 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18, `e2e:uniswap-v4` 24, `e2e:solana` 78,
+  `e2e:walletconnect` 12; aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all
+  --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft (APK 2.886.523 Bytes).
+- **Forks:** Vaults auf **Ethereum** (`FORK_DEAL=1 FORK_CHAIN=1 VAULTS=4 npm run fork:vaults`, neu: `FORK_DEAL` legt die USDC
+  direkt ins Wallet, der Tausch über publicnode hing) und **OP Mainnet** (ganzer Lauf) grün; Fables in vier Teilen
+  nebeneinander (`FABLES_TEIL=cbbtc|gld|stream|eth`, je eigener `E2E_PORT`) grün. Stolpersteine des Tests: Der Pool
+  USDG/GLD hat auf einer Seite der Range keine Liquidität mehr (`pushOut` geht dann auf die andere), und das Nachlegen
+  des Bots bringt der eigenen Position ein paar Gebühren. Nicht am Gerät, nicht mit echtem Geld.
 
 **F. Am Gerät prüfen (nur der Nutzer), aus 1.60.0:** Reiter Pools: Filter-Knopf neben der Suche, Chips der gesetzten
 Filter; Chain „Unichain“ und „Robinhood Chain“ mit neuen Pools; Fables-Karte mit „Ohne Staken“; Positionen → „Uniswap
