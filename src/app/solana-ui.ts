@@ -9,6 +9,7 @@ import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPriva
 import { NATIVE } from '../bots.ts';
 import { NATIVE_SOL, SOL_DECIMALS, USDC_MINT, USDT_MINT, WSOL_MINT } from '../solana/programs.ts';
 import { SolanaRpc } from '../solana/rpc.ts';
+import type { SolLend } from '../solana/lending.ts';
 import { SOL_STAKE_TOKENS, type SolStaking } from '../solana/staking.ts';
 import { parseSeedPhrase } from '../wallet.ts';
 import { type Child, amount as amountText, h, money, percent, shortAddress, time } from './dom.ts';
@@ -74,7 +75,7 @@ export interface SolanaViewHooks {
   qr(text: string): Element;
   secretField(rows: number, placeholder: string, label: string): HTMLTextAreaElement;
   /** Opens the tab Swap at "Solana", with a token to buy. */
-  openSwap(preset?: { mint: string; symbol: string }): void;
+  openSwap(preset?: { mint: string; symbol: string; pay?: string }): void;
   openBridge(): void;
   /** What staked SOL yields (the pool finder's list; empty until it is read). */
   staking(): readonly SolStaking[];
@@ -150,6 +151,10 @@ function units(raw: bigint, decimals: number, multiplier = 1): string {
   return amountText(Number(formatUnits(raw, decimals)) * multiplier);
 }
 
+/** Interest on dollars is asked for again after this long, and offered from this many dollars in the wallet on. */
+const LEND_MAX_AGE_MS = 30 * 60_000;
+const LEND_MIN_USD = 20;
+
 /** A token a bot can pay with or buy on Solana. */
 export interface SolanaBotChoice {
   /** `native` or the mint. */
@@ -181,6 +186,9 @@ export class SolanaView {
   /** The search for the wallet's Solana positions is under way. */
   private findingPositions = false;
   private found: Choice[] = [];
+  /** Interest on dollars (Jupiter Lend), read again after half an hour. */
+  private lend: SolLend[] = [];
+  private lendAskedAt = 0;
   /** A token chosen in a search or from the ETF tab (kept in the list of targets). */
   private extra?: Choice;
   private swapElement?: { key: string; element: HTMLElement };
@@ -395,6 +403,7 @@ export class SolanaView {
         if (this.wallet === wallet) {
           this.balances = balances;
           this.loadError = '';
+          this.loadLend();
         }
       })
       .catch((error: unknown) => {
@@ -488,6 +497,7 @@ export class SolanaView {
       this.loadError ? h('p', { class: 'small warning' }, `Solana nicht erreichbar: ${this.loadError}`) : null,
       rows,
       this.stakingRow(),
+      this.lendingRow(),
       inPositions > 0 || nfts
         ? h(
             'p',
@@ -529,6 +539,106 @@ export class SolanaView {
           : `SOL staken: etwa ${percent(best.apy)} im Jahr, jederzeit zurücktauschbar`,
       ),
       h('button', { type: 'button', class: 'secondary small-button', onclick: () => this.stakingDialog() }, held.length ? 'Übersicht' : 'SOL staken'),
+    );
+  }
+
+  /** Asks Jupiter for the interest on dollars, once the wallet holds some (quietly: without an answer the row stays away). */
+  private loadLend(): void {
+    if (Date.now() - this.lendAskedAt < LEND_MAX_AGE_MS || !(this.balances?.holdings ?? []).some((holding) => SOLANA_DOLLARS.has(holding.mint))) return;
+    this.lendAskedAt = Date.now();
+    this.tokens
+      .lend(SOLANA_DOLLARS)
+      .then((lend) => {
+        this.lend = lend;
+        this.bump();
+      })
+      .catch(() => undefined);
+  }
+
+  /** Dollars that lie idle in the wallet can earn interest at Jupiter Lend, over the app's swap. */
+  private lendingRow(): HTMLElement | null {
+    const holdings = this.balances?.holdings ?? [];
+    const of = (mint: string) => holdings.find((holding) => holding.mint === mint && holding.amount > 0n);
+    const earning = this.lend.filter((entry) => of(entry.mint));
+    const idle = this.lend.filter((entry) => (of(entry.asset)?.uiAmount ?? 0) >= LEND_MIN_USD);
+    if (!earning.length && !idle.length) return null;
+    const best = idle[0];
+    return h(
+      'div',
+      { class: 'solana-lending' },
+      icon('vault'),
+      h(
+        'span',
+        { class: 'small' },
+        earning.length
+          ? `Verzinst: ${earning.map((entry) => `${amountText(of(entry.mint)!.uiAmount * entry.sharePrice)} ${entry.assetSymbol} zu ${percent(entry.apy)}`).join(', ')}`
+          : `${best!.assetSymbol} verzinsen: etwa ${percent(best!.apy)} im Jahr, zurück mit einem Tausch`,
+      ),
+      h('button', { type: 'button', class: 'secondary small-button', onclick: () => this.lendingDialog() }, earning.length ? 'Übersicht' : 'Verzinsen'),
+    );
+  }
+
+  private lendingDialog(): void {
+    const holdings = this.balances?.holdings ?? [];
+    const amountOf = (mint: string) => holdings.find((holding) => holding.mint === mint)?.uiAmount ?? 0;
+    this.hooks.openDialog(
+      'Dollar verzinsen',
+      [
+        h(
+          'p',
+          { class: 'small' },
+          'Jupiter Lend verleiht deine Dollar gegen Sicherheiten. Du tauschst sie gegen einen Anteil (z. B. jlUSDC), der jeden Tag etwas mehr wert wird. Hinein und zurück geht es über den Tausch der App genau zum Wert des Anteils, ohne Verlust und ohne Wartezeit.',
+        ),
+        h(
+          'ul',
+          { class: 'staking-list' },
+          ...this.lend.map((entry) => {
+            const [idle, shares] = [amountOf(entry.asset), amountOf(entry.mint)];
+            return h(
+              'li',
+              { class: 'staking-option', 'data-key': entry.mint },
+              solanaAvatar(entry.assetSymbol, holdings.find((holding) => holding.mint === entry.asset)?.logoUrl),
+              h(
+                'span',
+                { class: 'staking-name' },
+                h('strong', {}, entry.assetSymbol),
+                h(
+                  'span',
+                  { class: 'small muted' },
+                  `${compactDollars(entry.total)} verliehen, ${compactDollars(entry.withdrawable)} sofort abhebbar` +
+                    (shares > 0 ? ` · du hast ${amountText(shares * entry.sharePrice)}` : idle > 0 ? ` · frei ${amountText(idle)}` : ''),
+                ),
+              ),
+              h('span', { class: 'staking-apy' }, percent(entry.apy)),
+              h(
+                'span',
+                { class: 'staking-buttons' },
+                shares > 0
+                  ? h(
+                      'button',
+                      { type: 'button', class: 'secondary small-button', 'aria-label': `${entry.symbol} zurück in ${entry.assetSymbol} tauschen`, onclick: () => this.hooks.openSwap({ mint: entry.asset, symbol: entry.assetSymbol, pay: entry.mint }) },
+                      'Zurück',
+                    )
+                  : null,
+                idle > 0 || shares === 0
+                  ? h(
+                      'button',
+                      { type: 'button', class: 'primary small-button', disabled: !(idle > 0), 'aria-label': `${entry.assetSymbol} gegen ${entry.symbol} tauschen`, onclick: () => this.hooks.openSwap({ mint: entry.mint, symbol: entry.symbol, pay: entry.asset }) },
+                      'Verzinsen',
+                    )
+                  : null,
+              ),
+            );
+          }),
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Zinssatz von Jupiter, er ändert sich laufend; ein Teil kann eine befristete Zugabe von Jupiter sein. Risiken: Ein Fehler im Vertrag oder ein Ausfall von Schuldnern kann Geld kosten, und ist viel verliehen, geht das Zurücktauschen großer Beträge erst nach und nach. Sparplan und Kurs-Order nutzen nur Dollar, die frei im Wallet liegen.',
+        ),
+      ],
+      'Schließen',
+      () => true,
     );
   }
 
@@ -832,10 +942,11 @@ export class SolanaView {
 
   // ------------------------------------------------------------------ swap
 
-  /** Opens the swap form with a token to buy (ETF tab, "Auf Solana kaufen"). */
-  preset(target: { mint: string; symbol: string }): void {
+  /** Opens the swap form with a token to buy (ETF tab, "Auf Solana kaufen"), paid with `pay`. */
+  preset(target: { mint: string; symbol: string; pay?: string }): void {
     this.extra = { mint: target.mint, symbol: target.symbol, verified: true };
     this.form.to = target.mint;
+    if (target.pay) this.form.from = target.pay;
     if (this.form.from === target.mint) this.form.from = NATIVE_SOL;
     this.plan = undefined;
     this.swapMessage = '';

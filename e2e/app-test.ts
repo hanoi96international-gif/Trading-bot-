@@ -985,6 +985,8 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       ].filter((token) => terms.some((term) => term === token.id.toLowerCase() || term === token.symbol.toLowerCase()));
       return { status: 200, body: JSON.stringify(list) };
     }
+    // Jupiter Lend: a real answer (December 2026)
+    if (pathname === '/lend/v1/earn/tokens') return { status: 200, body: readFileSync(join(ROOT, 'test', 'fixtures', 'jupiter-lend.json'), 'utf8') };
     if (pathname === '/swap/v1/quote') {
       if (params.get('inputMint') !== WSOL_MINT || params.get('outputMint') !== USDC_MINT) return { status: 400, body: '{"error":"Could not find any route"}' };
       const amount = BigInt(params.get('amount')!);
@@ -3488,6 +3490,19 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.match(await solCard.locator('.solana-token', { hasText: 'USDC' }).innerText(), /75,00\s\$/);
   ok('Solana-Tausch: Jupiter, Raydium und Relay gefragt, Jupiters Transaktion vor dem Signieren geprüft und simuliert, 0,5 SOL → 75 USDC');
 
+  // idle dollars can earn interest: the row names Jupiter Lend's rate, the dialog leads into the swap USDC -> jlUSDC
+  const lending = solCard.locator('.solana-lending');
+  await until('Zinsangebot auf der Solana-Karte', async () => /USDC verzinsen: etwa 4,\d+\s% im Jahr/.test(await lending.innerText().catch(() => '')), 30);
+  await lending.getByRole('button', { name: 'Verzinsen' }).click();
+  const lendDialog = page.getByRole('dialog', { name: 'Dollar verzinsen' });
+  assert.deepEqual(await lendDialog.locator('.staking-option strong').allInnerTexts(), ['USDG', 'USDC', 'USDT'], 'nur Dollar, der beste Zins zuerst');
+  assert.match(await lendDialog.innerText(), /USDC\n3\d\d,\d+ Mio\. \$ verliehen, \d+,\d+ Mio\. \$ sofort abhebbar · frei 75/);
+  await shot('40a-solana-zinsen');
+  await lendDialog.getByRole('button', { name: 'USDC gegen jlUSDC tauschen' }).click();
+  await swap.getByLabel('Zu').waitFor();
+  assert.deepEqual([await swap.getByLabel('Von').inputValue(), await swap.getByLabel('Zu').inputValue()], [USDC_MINT, '9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D'], 'Tausch USDC in jlUSDC vorbereitet');
+  ok('Dollar auf Solana verzinsen: Zeile mit dem Zins von Jupiter Lend, Übersicht je Dollar-Token, „Verzinsen“ öffnet den Tausch in jlUSDC');
+
   // the ETF tab buys PAXG on Solana: the swap opens in the Solana mode with PAXG as the target
   await gotoTab('Pools');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
@@ -3666,7 +3681,9 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.equal((await orderState()).inFlight, undefined);
   assert.match((await orderState()).history![0]!.text, /^0,1\d* SOL → 1\d,\d+ USDC \(Jupiter\)$/);
   assert.equal((await orderState()).history![0]!.hash, solana.landed.at(-1), 'die Signatur steht im Verlauf');
-  await until('Order auf der Karte', async () => /Solana/.test(await orderCard.innerText()) && /SOL → /.test(await orderCard.innerText()), 30);
+  await until('Order auf der Karte', async () => /Solana[\s\S]*Ausgeführt bei 150,00\s\$/.test(await orderCard.innerText()), 30);
+  await orderCard.locator('summary', { hasText: 'Verlauf' }).click();
+  await until('Verkauf im Verlauf der Karte', async () => /SOL → 1\d,\d+ USDC/.test(await orderCard.innerText()), 10);
   await shot('44f-solana-order-erledigt');
   await orderCard.getByRole('button', { name: 'Löschen' }).click();
   await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();

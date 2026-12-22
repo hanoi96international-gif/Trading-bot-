@@ -746,6 +746,8 @@ export class BotsView {
         const native = tokens.find((token) => token.chainId === chainId && !token.address);
         return native?.usd !== undefined && native.usd < LOW_GAS_USD;
       });
+    const sol = this.hooks.positions().some((position) => position.solana) ? this.hooks.solanaTokens?.()?.find((choice) => choice.token === NATIVE) : undefined;
+    if (sol?.usd !== undefined && sol.usd < LOW_GAS_USD) low.push(SOLANA_RELAY_ID);
     if (low.length && !bots.some((bot) => bot.kind === 'gas')) out.set('gas', `Passt zu dir: wenig Gas auf ${low.map((chainId) => chainLabel(chainId)).join(', ')}.`);
     const lying = (this.hooks.merklRewards?.() ?? []).filter((chain) => chain.usd >= MERKL_FIT_USD && !bots.some((bot) => bot.kind === 'harvest' && bot.chains.includes(chain.chainId)));
     if (lying.length) {
@@ -782,8 +784,10 @@ export class BotsView {
   editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string; crossChain?: boolean; chains?: string[] }): void {
     const settings = this.hooks.settings;
     const chains = knownChainIds(settings);
-    // savings plans and price orders also run on Solana, with the Solana wallet of the app
-    const onSolana = (kind === 'dca' || kind === 'order') && (this.hooks.solanaTokens?.() !== undefined || existing?.chainId === SOLANA_RELAY_ID);
+    // savings plans, price orders and the gas guard also run on Solana, with the Solana wallet of the app
+    const onSolana =
+      (kind === 'dca' || kind === 'order' || kind === 'gas') &&
+      (this.hooks.solanaTokens?.() !== undefined || existing?.chainId === SOLANA_RELAY_ID || (existing?.kind === 'gas' && existing.chains.includes(SOLANA_RELAY_ID)));
     const base = existing ?? this.defaults(kind, chains, preset);
     const message = h('p', { class: 'error small', role: 'alert' });
     const labels: Record<string, string> = { ...(base.labels ?? {}) };
@@ -913,7 +917,7 @@ export class BotsView {
         h('option', { value: type, selected: base.kind === 'order' && base.type === type }, ORDER_TYPE_NAMES[type]),
       ),
     );
-    const chainChips = this.chainChips(base.kind === 'gas' || base.kind === 'harvest' || base.kind === 'portfolio' ? base.chains : [base.chainId], chains);
+    const chainChips = this.chainChips(base.kind === 'gas' || base.kind === 'harvest' || base.kind === 'portfolio' ? base.chains : [base.chainId], kind === 'gas' && onSolana ? [...chains, SOLANA_RELAY_ID] : chains);
     let build: () => BotSettings;
 
     switch (kind) {

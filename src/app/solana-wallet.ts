@@ -22,6 +22,7 @@ import {
   transferChecked,
   transferSol,
 } from '../solana/programs.ts';
+import { type SolLend, parseLend } from '../solana/lending.ts';
 import { type SolanaRpc, type TokenHolding, sendAndConfirm } from '../solana/rpc.ts';
 import {
   type Instruction,
@@ -173,6 +174,11 @@ export class SolanaTokens {
   async holdings(owner: string): Promise<TokenHolding[]> {
     const json = (await this.get(`/ultra/v1/holdings/${owner}`)) as { tokens?: Record<string, unknown> };
     return parseJupiterHoldings(json);
+  }
+
+  /** Interest on dollars at Jupiter Lend, the best first (src/solana/lending.ts). */
+  async lend(assets: ReadonlySet<string>): Promise<SolLend[]> {
+    return parseLend(await this.get('/lend/v1/earn/tokens'), assets);
   }
 
   private async get(path: string): Promise<unknown> {

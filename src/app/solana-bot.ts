@@ -3,7 +3,7 @@
 // swap is found again by its signature if the app ends while it runs.
 import { NATIVE as NATIVE_TOKEN } from '../bots.ts';
 import { NATIVE_SOL, SOL_DECIMALS, WSOL_MINT } from '../solana/programs.ts';
-import type { SolanaPositions } from './solana-positions.ts';
+import { SOLANA_DOLLARS, type SolanaPositions } from './solana-positions.ts';
 import { SOURCE_NAMES, type SolanaSwapPlan, type SolanaTrader } from './solana-swap.ts';
 import type { SolanaHolding, SolanaWallet } from './solana-wallet.ts';
 
@@ -11,6 +11,8 @@ import type { SolanaHolding, SolanaWallet } from './solana-wallet.ts';
 const SOL_KEPT = 30_000_000n;
 /** A swap needs this much SOL at least: its fee and the rent of the account of a new token (0.002 SOL). */
 const SOL_FOR_SWAP = 4_000_000n;
+/** Buying SOL needs less: the fee, and the rent of the account the SOL passes through (paid back at once). */
+const SOL_TO_BUY_SOL = 2_300_000n;
 
 /** Something the wallet lacks: the bot waits, it is no failure. */
 export class SolanaShort extends Error {}
@@ -79,6 +81,17 @@ export class SolanaBotWallet {
     return { holding: holdings.find((entry) => entry.mint === mint), sol: holdings.find((entry) => entry.mint === NATIVE_SOL)?.amount ?? 0n };
   }
 
+  /** All of a token in the wallet, raw. */
+  async balance(token: string): Promise<bigint> {
+    return (await this.holding(token)).holding?.amount ?? 0n;
+  }
+
+  /** The dollar tokens in the wallet (mints). */
+  async dollars(): Promise<string[]> {
+    const { holdings } = await this.need().wallet.balances();
+    return holdings.filter((holding) => SOLANA_DOLLARS.has(holding.mint) && holding.amount > 0n).map((holding) => holding.mint);
+  }
+
   /** What a bot may use: the balance less what the positions' bot keeps, for SOL also less the reserve for fees. */
   async free(token: string): Promise<bigint> {
     const { holding } = await this.holding(token);
@@ -90,8 +103,13 @@ export class SolanaBotWallet {
   async plan(tokenIn: string, tokenOut: string, amount: bigint, slippagePercent: number): Promise<SolanaSwapPlan> {
     const { holding, sol } = await this.holding(tokenIn);
     if (!holding || holding.amount < amount) throw new SolanaShort('So viel hat die Solana-Wallet nicht.');
-    if (sol < SOL_FOR_SWAP + (tokenIn === NATIVE_TOKEN ? amount : 0n)) {
-      throw new SolanaShort('Zu wenig SOL für die Gebühren auf Solana (etwa 0,004 SOL müssen da sein).');
+    const needed = tokenOut === NATIVE_TOKEN ? SOL_TO_BUY_SOL : SOL_FOR_SWAP;
+    if (sol < needed + (tokenIn === NATIVE_TOKEN ? amount : 0n)) {
+      throw new SolanaShort(
+        tokenOut === NATIVE_TOKEN
+          ? 'Zu wenig SOL auf Solana, um noch welches zu kaufen (etwa 0,0023 SOL braucht der Tausch selbst): bitte SOL ins Wallet schicken.'
+          : 'Zu wenig SOL für die Gebühren auf Solana (etwa 0,004 SOL müssen da sein).',
+      );
     }
     return this.need().trader.prepare(holding, tokenOut === NATIVE_TOKEN ? NATIVE_SOL : tokenOut, amount, Math.round(slippagePercent * 100));
   }

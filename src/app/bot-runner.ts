@@ -984,7 +984,7 @@ export class BotRunner {
     // the portfolio trader leaves out on its own the chains the app does not know (and needs none on paper)
     const chains = bot.kind === 'gas' || bot.kind === 'harvest' ? bot.chains : bot.kind === 'portfolio' || bot.kind === 'carry' || bot.chainId === SOLANA_RELAY_ID ? [] : [bot.chainId];
     const known = knownChainIds(this.hooks.settings);
-    for (const chainId of chains) if (!known.includes(chainId)) throw new BotError(`${chainLabel(chainId)} ist in der App nicht eingerichtet.`);
+    for (const chainId of chains) if (!known.includes(chainId) && !(chainId === SOLANA_RELAY_ID && bot.kind === 'gas')) throw new BotError(`${chainLabel(chainId)} ist in der App nicht eingerichtet.`);
     switch (bot.kind) {
       case 'dca':
         return bot.chainId === SOLANA_RELAY_ID ? solanaStep(() => this.stepDca(bot, state, now, ctx)) : this.stepDca(bot, state, now, ctx);
@@ -2071,9 +2071,15 @@ export class BotRunner {
     // a chain that fails (no route, its node down) leaves the others to their check: the bot protects all of them
     const failures: unknown[] = [];
     for (const chainId of bot.chains) {
-      const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+      const onSolana = chainId === SOLANA_RELAY_ID;
+      const gasSymbol = onSolana ? 'SOL' : (chainInfo(chainId)?.gasSymbol ?? 'ETH');
       const runs = this.planRuns;
       try {
+        if (onSolana && this.solana().busy) {
+          notes.push('Solana: wartet auf den Bot einer Position');
+          state.nextAt = Math.min(state.nextAt, now + 60_000);
+          continue;
+        }
         // a rebalance that waits for the gas coin is what this bot is for: it buys with money the positions do not hold
         if (engine.chainBusy(chainId) && !engine.chainWaitsForGas(chainId)) {
           notes.push(`${chainLabel(chainId)}: wartet auf einen Rebalance`);
@@ -2085,7 +2091,8 @@ export class BotRunner {
           notes.push(`${chainLabel(chainId)}: kein Kurs für ${gasSymbol}`);
           continue;
         }
-        const haveUsd = toNumber(native, 18) * price;
+        const nativeMeta: TokenMeta = { token: NATIVE, symbol: gasSymbol, decimals: onSolana ? 9 : 18 };
+        const haveUsd = toNumber(native, nativeMeta.decimals) * price;
         const wantUsd = gasTopUpUsd(haveUsd, bot);
         if (wantUsd === 0) {
           notes.push(`${chainLabel(chainId)}: ${dollarText(haveUsd)} ${gasSymbol}`);
@@ -2102,19 +2109,18 @@ export class BotRunner {
           throw new BotSkip(`Wenig ${gasSymbol} auf ${chainLabel(chainId)} (${dollarText(haveUsd)}) und kein Stablecoin mit ${dollarText(buyUsd)} im Wallet zum Nachkaufen.`);
         }
         const amount = toUnits(buyUsd, stable.decimals);
-        const nativeMeta: TokenMeta = { token: NATIVE, symbol: gasSymbol, decimals: 18 };
-        const plan = await this.planSwap(chainId, stable, nativeMeta, amount, bot.slippagePercent, 1, price);
+        const plan = await this.botSwap(chainId, stable, nativeMeta, amount, bot.slippagePercent, 1, price, BOT_KIND_NAMES.gas);
         await this.weighGas(chainId, buyUsd, MAX_GAS_SHARE_GAS_BOT);
         await this.act(bot, state, ctx, {
           chainId,
           title: `${formatAmount(amount, stable.decimals)} ${stable.symbol} → ${gasSymbol} auf ${chainLabel(chainId)} (Gas ${dollarText(haveUsd)}, unter ${dollarText(bot.minUsd)})`,
-          lines: swapLines(plan),
+          lines: plan.lines,
           usd: buyUsd,
           limited: true,
           urgent: true,
           buysGas: true,
-          run: async (progress) => {
-            const result = await this.swap(plan, BOT_KIND_NAMES.gas, progress);
+          run: async (progress, signed) => {
+            const result = await plan.run(progress, signed);
             return { text: result.text, usd: buyUsd, hash: result.hash };
           },
           // one chain per pass: after a top-up the next chain comes soon
@@ -2123,7 +2129,8 @@ export class BotRunner {
           },
         });
         return;
-      } catch (error) {
+      } catch (raw) {
+        const error = onSolana ? solanaError(raw) : raw;
         // something went out (or a limit or proposal ends the pass): as before
         if (this.planRuns !== runs || error instanceof BotSkip) throw error;
         failures.push(error);
@@ -5546,6 +5553,7 @@ export class BotRunner {
   }
 
   private async balance(chainId: string, token: BotToken): Promise<bigint> {
+    if (chainId === SOLANA_RELAY_ID) return this.solana().balance(token);
     const engine = this.engine();
     const provider = this.hooks.wallet.provider(chainId);
     const blockTag = engine.sendLock(chainId).readTag;
@@ -5590,6 +5598,7 @@ export class BotRunner {
 
   /** Stablecoins the app knows on the chain (and the positions' and bots' tokens that are stablecoins). */
   private async stableMetas(chainId: string): Promise<TokenMeta[]> {
+    if (chainId === SOLANA_RELAY_ID) return Promise.all((await this.solana().dollars()).map((mint) => this.meta(chainId, mint)));
     const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
     if (!oracle) return [];
     const candidates = new Set<string>(knownTokens(chainId).map((address) => address.toLowerCase()));
@@ -5908,11 +5917,15 @@ async function solanaStep(step: () => Promise<void>): Promise<void> {
   try {
     await step();
   } catch (error) {
-    if (error instanceof SolanaShort) throw new BotSkip(error.message);
-    if (error instanceof BotError || error instanceof BotSkip || error instanceof BotSettingsError || error instanceof SolanaSendError) throw error;
-    if (/antwortet|HTTP (?:0|429|5\d\d)|Kein Solana-Knoten/.test(errorText(error))) throw new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
-    throw error;
+    throw solanaError(error);
   }
+}
+
+function solanaError(error: unknown): unknown {
+  if (error instanceof SolanaShort) return new BotSkip(error.message);
+  if (error instanceof BotError || error instanceof BotSkip || error instanceof BotSettingsError || error instanceof SolanaSendError) return error;
+  if (/antwortet|HTTP (?:0|429|5\d\d)|Kein Solana-Knoten/.test(errorText(error))) return new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+  return error;
 }
 
 /** Whole tokens as wallets show them (Solana's scaled tokens by their factor). */

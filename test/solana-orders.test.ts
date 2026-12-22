@@ -2,7 +2,7 @@
 // played by the test (balances, Jupiter's prices, swaps, what a node knows of a signature).
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { type BotSettings, type DcaBot, NATIVE, type OrderBot, checkBot } from '../src/bots.ts';
+import { type BotSettings, type DcaBot, type GasBot, NATIVE, type OrderBot, checkBot } from '../src/bots.ts';
 import { SOLANA_RELAY_ID } from '../src/chains.ts';
 import { NATIVE_SOL, USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
 import { SolanaSendError } from '../src/solana/rpc.ts';
@@ -270,4 +270,27 @@ test('without an answer of Solana a bot stays on; while a position is at work it
   world.working = false;
   await world.runner.run();
   assert.equal(world.swaps, 1);
+});
+
+test('gas guard on Solana: buys SOL with the largest dollar token, tells what is missing', async () => {
+  const gas = (patch: Partial<GasBot> = {}): GasBot => ({ id: 'gas', kind: 'gas', ...common, chains: [SOLANA_RELAY_ID], minUsd: 3, targetUsd: 10, ...patch });
+  const world = makeWorld([gas()]);
+  await world.runner.run();
+  assert.equal(world.swaps, 0);
+  assert.match(world.runner.state('gas').note!, /^Solana: 100 \$ SOL$/);
+  // 0.02 SOL = 2 $: 8 $ of USDC become SOL
+  world.balances.set(NATIVE_SOL, 20_000_000n);
+  now += 11 * 60_000;
+  await world.runner.run();
+  assert.equal(world.swaps, 1, world.runner.state('gas').lastError);
+  assert.equal(world.balances.get(USDC_MINT), 492_000_000n);
+  assert.equal(world.balances.get(NATIVE_SOL), 20_000_000n + 79_920_000n);
+  assert.match(world.runner.state('gas').history[0]!.text, /^8 USDC → 0,0799\d* SOL \(Jupiter\)$/);
+  // not even the fee of the swap is there: said once, no failure
+  const poor = makeWorld([gas()]);
+  poor.balances.set(NATIVE_SOL, 1_000_000n);
+  await poor.runner.run();
+  assert.equal(poor.swaps, 0);
+  assert.equal(poor.runner.state('gas').failures, 0);
+  assert.match(poor.runner.state('gas').note!, /bitte SOL ins Wallet schicken/);
 });

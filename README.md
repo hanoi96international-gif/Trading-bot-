@@ -1677,6 +1677,11 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
 - **ETF auf Solana kaufen:** Im Reiter „Pools“ → „ETF“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
   Solana kaufen“**; er öffnet den Tausch mit dem Token als Ziel.
 
+- **Dollar verzinsen (ab 1.61.0):** Liegen mindestens 20 $ in USDC, USDT oder USDG in der Solana-Wallet, zeigt die Karte,
+  was **Jupiter Lend** dafür zahlt (am 22.12.2026: USDG 6,3 %, USDC 4,2 %, USDT 3,3 % im Jahr). „Verzinsen“ öffnet den
+  Tausch in den Anteil (jlUSDC …), der jeden Tag etwas mehr wert wird. Hinein und zurück geht es genau zum Wert des
+  Anteils; live geprüft mit 100 und 20.000 $ in beide Richtungen. Die Übersicht nennt, wie viel gerade sofort abhebbar
+  ist. Es bleibt ein Kreditmarkt: Ein Fehler im Vertrag oder ein Ausfall von Schuldnern kann Geld kosten.
 - **SOL staken (ab 1.60.0):** Untätiges SOL kann die Staking-Rewards verdienen, etwa 5 % im Jahr. Die Solana-Karte zeigt
   den besten Ertrag und unter **„SOL staken“** die größten Staking-Token (JitoSOL, BNSOL, JupSOL, mSOL, PSOL, bSOL) mit
   Ertrag (Schnitt der letzten 30 Tage laut DefiLlama) und gestakter Summe. „Tauschen“ öffnet den Tausch SOL → Token.
@@ -1780,8 +1785,8 @@ Meteora):
 - **Positions-Schutz:** „Schutz“ an der Karte (oder im Reiter Bots) löst auch eine Solana-Position auf, wenn der Kurs
   eines ihrer Token eine Grenze erreicht, und tauscht auf Wunsch alles in den anderen. Läuft gerade ein Rebalance, legt
   der Bot keine neue Position mehr an. Der Tausch unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge.
-- **Sparplan und Kurs-Order (ab 1.61.0)** laufen auch auf Solana, siehe „Sparplan und Kurs-Order auf Solana“ im
-  Abschnitt Bots. Pool-Wechsler, Zins-Optimierer, Ernte-Bot und Gas-Wächter kennen Solana noch nicht.
+- **Sparplan, Kurs-Order und Gas-Wächter (ab 1.61.0)** laufen auch auf Solana, siehe „Sparplan, Kurs-Order und
+  Gas-Wächter auf Solana“ im Abschnitt Bots. Pool-Wechsler, Zins-Optimierer und Ernte-Bot kennen Solana noch nicht.
 
 **Meteora (DLMM, ab 1.48.0):** Meteora verteilt die Liquidität nicht auf Ticks, sondern auf **Bins** mit festem
 Preisschritt (Bin-Schritt 1 = 0,01 %, 20 = 0,2 %); die Gebühr steigt, wenn der Kurs stark schwankt. Ein Tausch in
@@ -1933,12 +1938,12 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen (Stop-Loss und Trailing-Stop ab 1.53.0 ohne auf das Limit des Tages zu warten) |
 | **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
 | **Pool-Wechsler** (ab 1.56.0) | zieht eine Position von selbst in einen klar besseren Pool desselben Paars auf derselben Chain um (andere Gebührenstufe oder anderer DEX), wenn der andere 24 Stunden lang klar mehr bringt und sich der Umzug nach Kosten deutlich lohnt; ab 1.57.0 auf Wunsch auch auf eine andere Chain (mit Relay); siehe unten |
-| **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
+| **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …, ab 1.61.0 auch SOL) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
 | **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
 | **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
 
-#### Sparplan und Kurs-Order auf Solana (ab 1.61.0)
+#### Sparplan, Kurs-Order und Gas-Wächter auf Solana (ab 1.61.0)
 
 Mit einer Solana-Wallet in der App (Übersicht → Solana) steht im Formular von Sparplan und Kurs-Order auch die Chain
 **Solana**. So kaufst du z. B. jede Woche SOL, gestaktes SOL (JitoSOL, JupSOL …), cbBTC oder einen xStock wie SPYx, oder
@@ -1952,6 +1957,9 @@ setzt einen Stop-Loss auf dein SOL.
   Erinnerung, Verlustschutz) sind dieselben wie auf den anderen Chains.
 - **Was er nie anfasst:** 0,03 SOL für Gebühren und Miete, das Geld laufender Vorgänge deiner Solana-Positionen und deren
   Rest für die nächste Einzahlung. Ist der Bot einer Position gerade am Zug, warten Sparplan und Kurs-Order.
+- **Gas-Wächter:** Unter „Chains“ gibt es auch „Solana“: Fällt dein SOL unter die Untergrenze, kauft er es mit dem
+  Dollar-Token nach, von dem am meisten in der Solana-Wallet liegt. Der Tausch selbst braucht etwa 0,0023 SOL; ist nicht
+  einmal das da, meldet er sich.
 - **Keine doppelte Aktion:** Der Bot speichert die Signatur, bevor die Transaktion rausgeht. Endet die App mittendrin,
   fragt er beim nächsten Start genau diese Transaktion ab: durchgegangen heißt gebucht, abgelaufen oder gescheitert
   heißt neuer Versuch.
@@ -3051,6 +3059,10 @@ der ersten Benutzung und gilt überall als `Interface` von ethers. Gemessen mit 
 des Skripts beim Start 185 statt 850 ms. Neue ABIs auf Modulebene immer über `lazyInterface`, nie `new Interface`. Die
 eingebetteten Logos (1,6 MB) kosten beim Start nur etwa 40 ms und bleiben deshalb im Skript.
 
+Dollar verzinsen (ab 1.61.0): `src/solana/lending.ts` (`parseLend`) liest `lite-api.jup.ag/lend/v1/earn/tokens` über
+`SolanaTokens.lend` (alle 30 min, nur mit Dollar in der Wallet), `SolanaView.lendingRow`/`lendingDialog`; getauscht wird wie
+sonst über `SolanaTrader` (Jupiters Route „Jupiter Lend Earn“). Test: `test/solana-lending.test.ts` mit einer echten Antwort.
+
 SOL staken (ab 1.60.0): `src/solana/staking.ts` (`SOL_STAKE_TOKENS`, `solStaking` aus DefiLlamas Liste, die der
 Pool-Finder ohnehin lädt), Karte und Dialog in `src/app/solana-ui.ts`; getauscht wird wie jeder Token (`SolanaTrader`).
 
@@ -3170,7 +3182,7 @@ auf einer Chain handeln, deren offene Vorgänge alle auf Gas warten (`Engine.cha
 (ETH nach dem Abziehen gekürzt: USDC → WETH9 an der Adresse von Base, umgewandelt; ohne ETH: wartet, eine Meldung,
 läuft nach „Jetzt weiter“) und **K** (teures Gas: AERO behalten, beim nächsten Rebalance mitgetauscht).
 
-Sparplan und Kurs-Order auf Solana (ab 1.61.0): Der Ausführer (`bot-runner.ts`) rechnet mit denselben Regeln; bei
+Sparplan, Kurs-Order und Gas-Wächter auf Solana (ab 1.61.0): Der Ausführer (`bot-runner.ts`) rechnet mit denselben Regeln; bei
 `chainId === SOLANA_RELAY_ID` kommen Token, Kurs, freies Guthaben, Tausch und Bestätigung aus `SolanaBotWallet`
 (`src/app/solana-bot.ts`, über `SolanaView.botWallet`). `botSwap` gibt für beide Welten einen `BotSwap` (Zeilen und
 `run`). `SolanaTrader.swap` meldet über `onSigned` Signatur, letzten gültigen Block und Beträge, `act` speichert sie in

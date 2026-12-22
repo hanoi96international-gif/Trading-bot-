@@ -3,7 +3,7 @@
 // the Java side (Logos.java) fetches the picture from DefiLlama, SmolDapp or Trust Wallet and keeps it. The page
 // itself still loads nothing from the internet. Without any logo a token gets a round sign with its first letter.
 import { getAddress } from 'ethers';
-import { HYPERCORE_ID, chainInfo } from '../chains.ts';
+import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo } from '../chains.ts';
 import { listedToken } from '../token-list.ts';
 import { h } from './dom.ts';
 import { CHAIN_EXTRA_LOGOS, DEX_EXTRA_LOGOS, PROTOCOL_LOGOS } from './dex-logo-data.ts';
@@ -141,7 +141,7 @@ export function protocolLogoUrl(slug: string): string {
 
 /** Logo of a chain by its id ("8453") or its name ("Base", DefiLlama's "Optimism" …). */
 export function chainLogoUrl(chain: string): string | undefined {
-  const name = chain === HYPERCORE_ID ? 'HyperCore' : /^\d+$/.test(chain) ? chainInfo(chain)?.name : chain;
+  const name = chain === HYPERCORE_ID ? 'HyperCore' : chain === SOLANA_RELAY_ID ? 'Solana' : /^\d+$/.test(chain) ? chainInfo(chain)?.name : chain;
   if (!name) return undefined;
   const lower = name.toLowerCase();
   const bundled = CHAIN_BY_LOWER.get(lower) ?? CHAIN_LOGOS[CHAIN_ALIASES[lower] ?? ''];
