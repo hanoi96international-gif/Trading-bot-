@@ -1,0 +1,136 @@
+// The controls above the lists of the tab "Pools" (pools, vaults, ETF): one layout for all three. Search, the filter
+// button and refresh in one line, quick selections, categories, chain and protocol, the order. What is needed less often
+// sits in a panel behind the filter button; what is set there shows as a chip that a tap removes.
+import { type Child, h } from './dom.ts';
+import { type IconName, icon } from './icons.ts';
+
+/** A round choice with an icon ("Hervorgehoben", "Handelbar"). */
+export function tagChip(label: string, symbol: IconName, on: boolean, toggle: () => void, name = label, className = ''): HTMLElement {
+  return h(
+    'button',
+    { type: 'button', class: `tag-chip${className ? ` ${className}` : ''}${on ? ' active' : ''}`, 'aria-label': name, 'aria-pressed': String(on), onclick: toggle },
+    icon(symbol),
+    h('span', {}, label),
+  );
+}
+
+/** A choice as a pill: the logo of what is chosen, the select over the whole pill. */
+export function finderPick(label: string, logo: Child, value: string, options: [string, string][], onPick: (value: string) => void): HTMLElement {
+  return h(
+    'label',
+    { class: `finder-pick${value ? ' chosen' : ''}` },
+    logo,
+    h(
+      'select',
+      { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
+      ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
+    ),
+    icon('down'),
+  );
+}
+
+/** A choice of the filter panel with its label above it. */
+export function finderField(label: string, value: string, options: [string, string][], onPick: (value: string) => void): HTMLElement {
+  return h(
+    'label',
+    { class: 'field' },
+    label,
+    h(
+      'select',
+      { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
+      ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
+    ),
+  );
+}
+
+/** The order: the sorts at hand (a second tap turns the chosen one round) and a button for the direction. */
+export function sortBar<S extends string>(options: {
+  /** Sort, its short name on the button, its full name for screen readers. */
+  sorts: readonly [S, string, string][];
+  current: S;
+  ascending: boolean;
+  /** Sorts without an arrow (a ranking, not a number). */
+  plain?: S;
+  onSort: (sort: S) => void;
+  onTurn: () => void;
+}): HTMLElement {
+  const { current, ascending } = options;
+  const row = h('div', { class: 'segmented compact sorts', role: 'group', 'aria-label': 'Sortieren nach' });
+  for (const [sort, label, name] of options.sorts) {
+    const active = sort === current;
+    row.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: active ? 'active' : '',
+          'aria-label': `Sortieren nach ${name}`,
+          'aria-pressed': String(active),
+          onclick: () => (active ? options.onTurn() : options.onSort(sort)),
+        },
+        label,
+        active && sort !== options.plain ? h('span', { class: 'sort-arrow' }, ascending ? '↑' : '↓') : null,
+      ),
+    );
+  }
+  const direction = ascending ? 'niedrig → hoch' : 'hoch → niedrig';
+  return h(
+    'div',
+    { class: 'sort-bar' },
+    row,
+    h(
+      'button',
+      {
+        type: 'button',
+        class: `sort-direction${ascending ? ' up' : ''}`,
+        title: ascending ? 'Niedrig zuerst' : 'Hoch zuerst',
+        'aria-label': `Reihenfolge ${direction}, umdrehen`,
+        onclick: options.onTurn,
+      },
+      icon('sort'),
+    ),
+  );
+}
+
+/** A filter that is set in the panel: named on a chip, removed with a tap. */
+export interface ActiveFilter {
+  label: string;
+  clear: () => void;
+}
+
+/** The filter button and its panel; whether it is open stays across redraws of the page. */
+export class FilterPanel {
+  private open = false;
+
+  /** The button for the search line, the panel, and the chips of what is set in it. */
+  parts(active: readonly ActiveFilter[], ...fields: Child[]): { button: HTMLElement; panel: HTMLElement; chips: HTMLElement | null } {
+    const panel = h('div', { class: `finder-panel${this.open ? '' : ' hidden'}` }, ...fields);
+    const button = h(
+      'button',
+      {
+        type: 'button',
+        class: `icon-button finder-filter${active.length ? ' set' : ''}`,
+        title: 'Filter',
+        'aria-label': active.length ? `Filter (${active.length} gesetzt)` : 'Filter',
+        'aria-expanded': String(this.open),
+        onclick: () => {
+          this.open = !this.open;
+          panel.classList.toggle('hidden', !this.open);
+          button.setAttribute('aria-expanded', String(this.open));
+        },
+      },
+      icon('filter'),
+      active.length ? h('span', { class: 'finder-filter-count' }, String(active.length)) : null,
+    );
+    const chips = active.length
+      ? h(
+          'div',
+          { class: 'finder-active', role: 'group', 'aria-label': 'Gesetzte Filter' },
+          ...active.map((filter) =>
+            h('button', { type: 'button', class: 'finder-active-chip', 'aria-label': `Filter „${filter.label}“ entfernen`, onclick: filter.clear }, h('span', {}, filter.label), icon('close')),
+          ),
+        )
+      : null;
+    return { button, panel, chips };
+  }
+}

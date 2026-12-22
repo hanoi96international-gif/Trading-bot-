@@ -516,7 +516,32 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0 und 1.44.0)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0 und 1.60.0)
+
+**Neu in 1.60.0:**
+- **Pools, die bisher ganz fehlten.** DefiLlama führt manche DEXe auf einzelnen Chains gar nicht oder kaum. Der
+  Pool-Finder liest deshalb bei **GeckoTerminal** die Seiten dieser DEXe (die Pools mit dem größten Volumen):
+  PancakeSwap V3 auf BNB Chain auch ohne CAKE-Farm, Ramses und PancakeSwap auf der Robinhood Chain, Uniswap auf
+  Unichain, Uniswap V4 auf Ink und X Layer, QuickSwap und SushiSwap auf Polygon. Das sind 15 Abfragen mit Pausen, also
+  knapp eine Minute; die Liste steht vorher schon da und wächst dann. Beim Test am 22.12.2026 kamen gut 100 Pools dazu.
+  Uniswap-V4-Pools nur ohne Hook (an der Chain gelesen).
+- **Gebühren-Pools von Thena und KittenSwap:** Pools ohne Farm, in denen die Handelsgebühren an die Liquidität gehen
+  (z. B. BTCB/WBNB, WHYPE/USDC). Der Bot verwaltet sie jetzt auch; die Karte zeigt „Gebühren-Pool“.
+- **Fables: was ungestakte Positionen verdienen.** Bisher zeigte die Karte nur die FABLES fürs Staken. Jetzt steht in „APR
+  je Range“ auch die Zeile **„Ohne Staken“** mit den Handelsgebühren, und Fables-Pools ohne FABLES kommen dazu (am
+  22.12.2026 42 statt 22 Pools). Das lohnt den Vergleich: An dem Tag brachten die Gebühren bei ±1,5 % in mehreren großen
+  Pools mehr als die FABLES (z. B. USDG/cbBTC rund 370 % gegen 63 %). Gerechnet mit dem Volumen von DexScreener, der Gebühr
+  der letzten Stunden und der Liquidität am Preis, abzüglich 10 % Claim-Gebühr.
+- **Ehrlichere Gebühren-APR:** Uniswap, PancakeSwap, SushiSwap und andere behalten einen Teil jeder Gebühr für das
+  Protokoll (Uniswap V3 z. B. ein Viertel bis 0,05 % und ein Sechstel darüber). Bei Pools, von denen die Quelle nur das
+  Volumen nennt (GeckoTerminal, DexScreener), zieht die App diesen Anteil jetzt ab; vorher stand dort zu viel. Bei
+  DefiLlama ist er schon abgezogen.
+- **Weniger Platz für die Bedienung:** Pools, Vaults und ETF haben denselben kurzen Kopf. Was man selten braucht
+  (Zeitraum der APR, Mindest-TVL, weitere Sortierungen, bei ETF der Emittent), steht hinter dem **Filter-Knopf** neben der
+  Suche. Was dort gesetzt ist, zeigt ein Chip; Antippen entfernt ihn. Der Pfeil-Knopf neben der Sortierung dreht die
+  Reihenfolge um. Unter „APR je Range“ steht nur noch der wichtigste Satz, der Rest klappt auf.
+- **Nicht aufgenommen:** Uniswap-V4-Pools mit Hook (die, die der Bot verwalten darf, zahlen fast alle 1 bis 6 %; die
+  übrigen dürfen Beträge verändern) und Trader Joe (am 22.12.2026 27 Pools mit 3,7 Mio. $ TVL, ein ganz anderes Modell).
 
 **Neu in 1.59.0: alle Kampagnen-Pools von Merkl.** Ob ein Uniswap-V4-Pool einen Hook hat, fragte die App bisher bei
 KyberSwap nach; ohne dessen Antwort fielen solche Pools aus der Liste. Jetzt liest sie es direkt an der Chain. Am
@@ -674,15 +699,16 @@ auf Uniswap, GLD/USDG und USO/USDG auf der Robinhood Chain), soweit der Bot sie 
 - **Logos aller DEXe in der App:** QuickSwap, Camelot, Pharaoh, Blackhole und Thena kamen bisher erst aus dem Netz
   (bis dahin ein Platzhalter). Jetzt sind sie eingebaut, ebenso die Logos der Reward-Token PHAR, BLACK und THE.
 - **Kein Mindest-TVL mehr:** Vorher zeigte der Finder erst Pools ab 50 Tsd. $ (zuletzt 10 Tsd. $). Jetzt steht er
-  auf „alle“. Unter „Weitere Filter“ lässt sich weiter eine Grenze wählen.
-- **Sortierrichtung:** Der Knopf „Hoch zuerst“ bzw. „Niedrig zuerst“ neben der Sortierung dreht die Reihenfolge um,
+  auf „alle“. Im Filter neben der Suche lässt sich weiter eine Grenze wählen.
+- **Sortierrichtung:** Der Pfeil-Knopf neben der Sortierung dreht die Reihenfolge um,
   z. B. APR von hoch nach niedrig oder von niedrig nach hoch. Ein zweites Tippen auf die gewählte Sortierung tut
   dasselbe, der Pfeil daneben zeigt die Richtung.
 
 - **Vier Quellen:** DefiLlama, **KyberSwap Earn** (auch kleine, junge Pools mit sehr hoher APR), **Merkl**
   (Reward-Kampagnen auf Uniswap, PancakeSwap und SushiSwap, ab 1.59.0 auch HyperSwap, Project X, Pharaoh, Fluxion und
   QuickSwap; die Rewards bekommt eine Position in der Wallet, solange der Preis in ihrer Range ist, abholen auf der
-  Übersicht oder mit dem Ernte-Bot) und **GeckoTerminal** (Trend-Pools). Nennt eine Quelle die
+  Übersicht oder mit dem Ernte-Bot) und **GeckoTerminal** (Trend-Pools, ab 1.60.0 auch die Seiten der DEXe, die
+  DefiLlama nicht führt). Nennt eine Quelle die
   Adresse des Pools, legt „Im Bot anlegen“ die Position genau in diesem Pool an (gegen die Factory des DEX geprüft,
   Uniswap V4 nur ohne Hook).
 - **Nur Pools, in die der Bot einzahlen kann** (der Schalter „Bot-fähig“ entfällt). Gebühren über 3 % und APR über
@@ -714,8 +740,8 @@ Balancer, Camelot …):
   bleibt auf dem Handy gespeichert).
 - **APR über** 24 h, 7 Tage oder 30 Tage (ab 1.8.0); die Liste zeigt dann diese APR und „je 1.000 $ ≈ x $/Tag“.
 - **Suche** nach Token, Token-Adresse (ab 1.8.0), DEX oder Chain (z. B. „EURC“, „cbBTC“, „Uniswap“, „0x833589…“),
-  **Gruppen** Alle, BTC, ETH, XRP und Stables, **Chain** und **Protokoll** direkt sichtbar, unter „Weitere Filter“
-  Mindest-TVL (ab 1.14.0 standardmäßig „alle“, wählbar bis ab 10 Mio. $), **Sortierung**: „Empfohlen“ (APR mal
+  **Gruppen** Alle, Krypto, Stables, Aktien, Edelmetalle, Rohstoffe, Körbe und ETFs, **Chain** und **Protokoll** direkt
+  sichtbar, im Filter neben der Suche Mindest-TVL (ab 1.14.0 standardmäßig „alle“, wählbar bis ab 10 Mio. $), **Sortierung**: „Empfohlen“ (APR mal
   TVL, Standard), APR, **Ø 30 Tage** (beständige Pools statt kurzer Spitzen), Gebühren-APR, Gebühren in $ je Tag,
   TVL oder Volumen, und die **Reihenfolge** (hoch → niedrig oder niedrig → hoch).
 - **Jeder Pool:** Logos der Token mit Chain, Paar, DEX und Chain mit Logo, Gebührenstufe, APR, Ø 30 Tage (oder „erst
@@ -723,8 +749,8 @@ Balancer, Camelot …):
   passenden Auswahl-Abzeichen und die Quelle. **„gerade hoch“** heißt: die APR liegt gerade weit über dem 30-Tage-Schnitt.
   **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 ohne Hook (ab 1.9.0),
   PancakeSwap V3 (ab 1.7.0), SushiSwap V3 (ab 1.8.0), Camelot V3 (ab 1.11.0), Pharaoh V3 (ab 1.12.0), Blackhole CLMM oder
-  Thena Integral (ab 1.13.0; bei Thena nur Pools mit Farm) auf einer Chain der App
-  (QuickSwap V3 führt DefiLlama nicht in seiner Liste; seine Positionen findet „Suchen“ im Reiter „DEXe“). Alte Aerodrome- und
+  Thena Integral (ab 1.13.0; bei Thena ab 1.60.0 auch die Gebühren-Pools ohne Farm) auf einer Chain der App (dazu
+  die DEXe, die später kamen, siehe ihre Abschnitte; QuickSwap V3 kommt ab 1.60.0 über GeckoTerminal). Alte Aerodrome- und
   Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig. V4-Pools mit Hook („Dynamic fee (hook)“)
   zeigt der Pool-Finder nicht als Bot-fähig, weil DefiLlama die Adresse des Hooks nicht nennt; eine Position in einem
   solchen Pool kann der Bot trotzdem verwalten, wenn der Hook keine Beträge ändern darf (siehe Uniswap V4).
@@ -922,8 +948,7 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
   die App selbst einzahlen kann), Art (Verleihen, Vault, Festzins) und „Ohne Reward-Token“, Gruppen
   Alle/Stables/ETH/BTC/Andere, Chain und Protokoll mit Logo, Suche, Sortierung „Empfohlen“ (APY, gedeckelt auf den
   30-Tage-Schnitt, mal TVL und Dauer der Daten), APY, Ø 30 Tage, Basis-APY oder TVL, jeweils **hoch → niedrig oder
-  niedrig → hoch** (Knopf „Hoch zuerst“/„Niedrig zuerst“ oder zweites Tippen auf die Sortierung). Mindest-TVL unter
-  „Weitere Filter“ (ab 1.14.1 Standard „jede TVL“, wählbar ab 1, 10 oder 100 Mio. $).
+  niedrig → hoch** (Pfeil-Knopf oder zweites Tippen auf die Sortierung). Mindest-TVL im Filter neben der Suche (ab 1.14.1 Standard „jede TVL“, wählbar ab 1, 10 oder 100 Mio. $).
 - **Jeder Vault** als Karte: Token-Logo mit Chain, Name und Art, Protokoll mit Logo, APY groß, Balken Basis/Rewards,
   darunter TVL, Ø 30 Tage, „1.000 $ → /Tag“, Token, Art und Dauer der Daten.
 - **In der App einzahlen** (Knopf „Einzahlen“): bei Vaults nach dem Standard ERC-4626 von Fluid, Morpho, Euler,
@@ -984,10 +1009,12 @@ wählen.
   neue Freigaben auskommt.
 - **Anlegen:** aus dem Pool-Finder („Im Bot anlegen“, auch mit ETH) oder auf app.uniswap.org im Browser der App; die
   neue Position erscheint von selbst in der App.
-- **Hinzufügen:** mit Nummer und Chain (die Nummer steht auf app.uniswap.org bei der Position). V4-Positionen lassen
-  sich nicht auflisten; „Uniswap V4-Positionen der Wallet auf allen Chains suchen“ liest die Überweisungen der
-  Positionen, so weit das öffentliche RPC es erlaubt (auf Base, Arbitrum und Avalanche etwa zwei Wochen, auf OP,
-  Polygon und BNB Chain einige Tage, auf Unichain und Ethereum höchstens etwa einen Tag). Ältere mit Nummer hinzufügen.
+- **Finden (ab 1.60.0 alle, auch alte):** „Uniswap V4-Positionen der Wallet auf allen Chains suchen“ findet jede
+  Position, egal wie alt. Uniswap V4 führt keine Liste je Wallet; die App liest deshalb den Besitzer jeder Nummer, die
+  neueste zuerst, bis so viele gefunden sind, wie der Vertrag für die Wallet zählt (nur lesen, 20.000 Nummern je
+  Abfrage; beim Test Ethereum 13 s, BNB Chain 14 s, Base 19 s). Reicht die Zeit nicht (auf der Robinhood Chain gibt es
+  über 4 Millionen Nummern), sagt die App das, und die nächste Suche macht dort weiter. Bis 1.59.0 sah sie nur die
+  letzten Tage. Hinzufügen geht weiter auch mit Nummer und Chain (die Nummer steht auf app.uniswap.org).
 - **Pool mit Hook im Browser angelegt:** Hat der Hook keine Rechte an den Beträgen, übernimmt die App die Position
   wie jede andere; sonst nicht, und sie sagt gleich, warum.
 - **Verträge:** PositionManager, StateView, V4Quoter, UniversalRouter und Permit2 von Uniswap (Adressen in
@@ -1097,8 +1124,8 @@ Zwei DEXe auf **Algebra Integral** mit **Farming**: **Blackhole CLMM** auf **Ava
 anlegen“ wie bei Aero. Die Unterschiede:
 
 - **Staken heißt hier Farmen:** Die Position kommt in die Farm des Pools und **bleibt dabei in deinem Wallet**. Die
-  Farm zahlt BLACK bzw. THE. Die Handelsgebühren dieser Pools gehen ganz an die Voter; eine Position außerhalb der
-  Farm verdient deshalb nichts. Die App zeigt das an der Position (Gebühren 0 %).
+  Farm zahlt BLACK bzw. THE. Die Handelsgebühren der Farm-Pools gehen ganz an die Voter; eine Position außerhalb der
+  Farm verdient dort deshalb nichts. Die App zeigt das an der Position (Gebühren 0 %).
 - **Rebalance:** Der Bot holt die Position aus der Farm und die Rewards in **einer** Transaktion, zieht ab, tauscht
   die Rewards in einen der beiden Token, legt die neue Position an und bringt sie wieder in die Farm.
   **Compound:** Er holt nur die Rewards ab, die Position bleibt in der Farm. Eine Mindest-Stakezeit gibt es nicht.
@@ -1108,8 +1135,10 @@ anlegen“ wie bei Aero. Die Unterschiede:
   sich bei beiden. Eine Range muss mindestens so breit sein, wie die Farm verlangt (bei Blackhole CL200 eine
   Tick-Spacing-Stufe), sonst bleibt die Position mit Hinweis außerhalb der Farm.
 - Die Rewards tauscht der Bot über einen direkten Pool in einen der beiden Token. Gibt es keinen, bleiben sie im
-  Wallet. Pools von Thena ohne Farm (eigene Verträge, z. B. von Liquiditäts-Managern) zeigt der Pool-Finder nicht als
-  Bot-fähig.
+  Wallet.
+- **Gebühren-Pools von Thena (ab 1.60.0):** Für manche Paare gibt es neben dem Farm-Pool einen zweiten **ohne Farm** (z. B.
+  BTCB/WBNB). Dort bekommt die Liquidität die Handelsgebühren (Thena behält 12 %), THE gibt es keine. Der Bot
+  verwaltet beide; an der Karte und in der Position steht „ohne Farm“, einen Schalter „In die Farm“ gibt es dort nicht.
 
 Oben im Reiter „DEXe“ Blackhole CLMM oder Thena Integral wählen: anlegen auf blackhole.xyz bzw. thena.fi im Browser
 der App (mit der Wallet), hinzufügen per Nummer, suchen oder direkt aus dem Pool-Finder. Rechner-Bot:
@@ -1201,6 +1230,8 @@ Pool-Finder) und Tauschen. Die Unterschiede:
   nach dem ersten Byte der Adresse; die Web-App liest dort nur ihren Teil (wenige KB) und prüft jeden Beweis gegen die
   Roots des Stream-Vertrags. So zeigt und holt sie die FABLES wie die Android-App. Die Android-App nimmt die Kopie,
   wenn S3 nicht antwortet. Fables-Positionen findet die Web-App seit 1.46.0 über die Logs der Chain (siehe oben).
+  Ab 1.60.0 liegt dort auch die gemessene APR gestakter Positionen der letzten Woche: „APR live“ zeigt sie jetzt auch in
+  der Web-App.
 - **Immer lesbar (ab 1.35.0):** Der Bot merkt sich den zuletzt geprüften Beweis der Wallet. Kommt keine Datei der
   neuesten Abrechnung (kein Netz, Kopie verspätet), zeigt die Karte die FABLES einer früheren Abrechnung, die der
   Stream in der letzten Woche gebucht hat, als „mindestens …“ mit ihrer Uhrzeit (abgeholt wird nur mit einem der drei
@@ -1259,9 +1290,9 @@ Abholen, „Position anlegen“ (auch aus dem Pool-Finder) und Tauschen, alles w
 - **Rebalance:** aus der Farm holen und die KITTEN abholen (eine Transaktion), abziehen, KITTEN über den Pool
   WHYPE/KITTEN tauschen, neu anlegen, wieder in die Farm. **Compound:** nur die KITTEN abholen, die Position bleibt in
   der Farm. Eine Mindest-Stakezeit gibt es nicht.
-- **Nur die Farm-Pools:** KittenSwap hat für manche Paare zusätzlich Pools eines anderen Deployers ohne Farm (z. B.
-  WHYPE/USDC mit Gebühren für die Liquidität, gut 1 Mio. $). Die kennt der Bot nicht; der Pool-Finder zeigt sie nicht
-  als Bot-fähig.
+- **Gebühren-Pools (ab 1.60.0):** KittenSwap hat für manche Paare zusätzlich einen Pool **ohne Farm** (z. B. WHYPE/USDC,
+  gut 1 Mio. $). Dort gehen die Handelsgebühren an die Liquidität (KittenSwap behält 7,5 %), KITTEN gibt es keine. Der Bot
+  verwaltet beide Arten; der Pool-Finder nennt sie „Gebühren-Pool“.
 - **Kein Quoter an der Chain:** Die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (ihr eigener
   kleiner Quoter, nur in der Simulation; er versteht seit 1.37.0 auch Pools von Algebra). Gas bezahlst du in HYPE.
 
@@ -1646,7 +1677,14 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
 - **ETF auf Solana kaufen:** Im Reiter „Pools“ → „ETF“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
   Solana kaufen“**; er öffnet den Tausch mit dem Token als Ziel.
 
-Positionen auf Orca, Raydium und (ab 1.48.0) Meteora: siehe nächsten Abschnitt. Noch nicht dabei: Staking von SOL.
+- **SOL staken (ab 1.60.0):** Untätiges SOL kann die Staking-Rewards verdienen, etwa 5 % im Jahr. Die Solana-Karte zeigt
+  den besten Ertrag und unter **„SOL staken“** die größten Staking-Token (JitoSOL, BNSOL, JupSOL, mSOL, PSOL, bSOL) mit
+  Ertrag (Schnitt der letzten 30 Tage laut DefiLlama) und gestakter Summe. „Tauschen“ öffnet den Tausch SOL → Token.
+  Die Menge im Wallet bleibt gleich, der Token wird gegenüber SOL jeden Tag etwas mehr wert. Zurück geht es jederzeit mit
+  einem Tausch, ohne Wartezeit. Risiken: der Kurs von SOL, ein Fehler im Vertrag des Anbieters, und bei großem Andrang
+  kann der Token kurz unter seinem Wert handeln.
+
+Positionen auf Orca, Raydium und (ab 1.48.0) Meteora: siehe nächsten Abschnitt.
 Die NFTs der Positionen stehen nicht in der Token-Liste der Karte (ab 1.22.0); sie zeigt „In Positionen“. Gelesen wird über
 solana-rpc.publicnode.com (in der Android-App als Ausweich auch api.mainnet-beta.solana.com, das Anfragen aus dem
 Browser ablehnt); Namen, Preise und Logos kommen von Jupiter. Die Web-App für das iPhone kann dasselbe.
@@ -2156,7 +2194,13 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
 #### Lern-Trader: Road to Glory (ab 1.25.0)
 
 Der Lern-Trader handelt einen Token (z. B. ETH, cbBTC, AERO, HYPE) gegen einen Stablecoin, nur Kaufen und
-Verkaufen: kein Hebel, kein Leerverkauf. Er rät nicht, er misst:
+Verkaufen: kein Hebel, kein Leerverkauf. Er rät nicht, er misst.
+
+**Was er in der Messung brachte (steht ab 1.60.0 auch auf der Karte):** Im Rückblick über 33 Coins (Tageskerzen, 0,3 %
+Kosten je Tausch) lag er im Mittel 17 % im Minus, nur 4 Coins waren im Plus, und keiner erreichte das Level „Trader“ für
+echtes Geld. Er blieb also auf dem Papier, und so soll es dann sein. Für echte Gewinne ist der Portfolio-Trader die
+bessere Wahl.
+
 
 - **Bibliothek:** 344 Varianten bekannter Einstiege (Trendfolge wie EMA-Kreuz und Donchian-Ausbruch, Rückkehr zum
   Mittel wie RSI und Bollinger, Kerzenmuster, Fibonacci), je mit üblichen Parametern und Ausstiegen (Stopp unter dem
@@ -2893,8 +2937,8 @@ für token0 und token1 in Zehntausendsteln, `PancakeV3Pool.swap` zieht `feeAmoun
 `GaugePoolRead.lpFeeShare`, `GaugeAprs.lpFeeShare`). `PoolFinder.loadScreener` (`src/app/pool-finder.ts`) fragt nach
 dem Lesen der Chain DexScreener nach den Farmen (`farmScreenerPools`, `dexscreenerPoolUrls`, `parseDexscreenerPools`
 in `src/pool-sources.ts`); `mergePools` nimmt dann die Gebühren eines Tages über den TVL der Chain als `apyBase`.
-GeckoTerminal und DexScreener (Pools des ETF-Katalogs) rechnen PancakeSwap-Gebühren mit dem Startwert des Pools
-(`lpShare`). Ab 1.44.0 liest dieselbe Quelle die Farmen der Algebra-DEXe (`scanAlgebraFarms`: `GaugeDexTarget.algebraFarms`
+Pools von GeckoTerminal und DexScreener (nur Volumen) rechnen die Gebühren mit `lpShare(dex, fee, chainId)`: der Anteil
+der Liquidität je DEX, Chain und Stufe, am 22.12.2026 an den Pools gelesen. Ab 1.44.0 liest dieselbe Quelle die Farmen der Algebra-DEXe (`scanAlgebraFarms`: `GaugeDexTarget.algebraFarms`
 mit der Pool-Liste `pools(i)` bzw. einem Aufruf, der `address[]` gibt; Prüfung über `poolByPair`/`customPoolByPair` mit
 dem Deployer des Tick-Abstands, `plugin().incentive()` = virtueller Pool, `rewardRates`/`rewardReserves`/
 `currentLiquidity`/`deactivated`, `communityFee` aus `globalState` → `lpFeeShare`, `GaugeAprs.farm` `'algebra'`,
@@ -2960,8 +3004,32 @@ swapReward, mint und increase um (`KEEP_NATIVE_STEPS`, `keepsNative`); der Tausc
 wenn er WETH verkauft (`stepSwap`), so geht ETH ohne Umweg in die Einzahlung. `depositFables` zahlt mit `value`, `finish` geht mit offenem ETH über den
 Schritt stake (der dann ohne `stakeAfter` nur beendet). Beträge: `nativeFlow` (Abziehen und Einzahlen über
 `nativeBalanceChange` in `src/chain.ts`: Guthaben am Block minus am Block davor plus Gebühr, nur wenn die Wallet im Block
-genau diese Transaktion hat; Gebühren aus `FeesClaimed`). Nicht eingebaut: der Endpunkt der gemessenen APR
-(`fablesAprUrl`, `/api/staked-apr`).
+genau diese Transaktion hat; Gebühren aus `FeesClaimed`). Gemessene APR gestakter Anteile der letzten abgerechneten
+Woche: `Engine.fablesStakedApr` aus `/api/staked-apr` (`fablesAprUrl`), in der Web-App aus der Kopie `stream/apr.json`
+auf `fables-daten` (`FABLES_MIRROR_APR_URL`, `scripts/fables-spiegel.mjs`; nur, wenn sie von der letzten Woche ist).
+
+Gebühren ungestakter Fables-Positionen im Pool-Finder (ab 1.60.0): `src/fables-fees.ts` (`readFablesFees`: Volumen von
+DexScreener über die Pool-Id, mittlere Gebühr aus den `Swap`-Events der letzten 90.000 Blöcke am PoolManager, Preis und
+Liquidität aus der StateView; `FABLES_LP_SHARE` 0,9), gelesen von `src/app/fables-pools.ts` (30 min gemerkt, Speicher
+`fablesFees`), eingefügt mit `withFablesFees` am Ende von `compose`. Gegenprobe mit allen `Swap`-Events eines Tages
+(Gebühr je Liquidität): USDG/cbBTC 371 gegen 382 %, PONS/USDG 1.786 gegen 1.735 %, ETH/USDG vorsichtiger (359 gegen 530 %).
+
+Uniswap-V4-Positionen einer Wallet (ab 1.60.0): `src/owner-scan.ts` legt den Code von `scripts/owner-scan/OwnerScan.sol`
+für einen `eth_call` an die Adresse des PositionManagers (State-Override) und liest dessen Besitzer-Mapping
+(Speicherplatz 2, ERC-721 von solmate) für 20.000 Nummern auf einmal (gut 45 Mio. Gas; bei „out of gas“ halbiert), von
+der neuesten rückwärts, bis `balanceOf` erreicht ist oder 60 s um sind. Der Stand je Chain und Wallet liegt unter
+`v4Suche:<chain>:<adresse>` (`parseOwnerScan`; gelöscht mit der Wallet); die nächste Suche liest nur neue Nummern und den
+Rest. Ohne State-Overrides am RPC gilt die alte Suche über die Logs (`findOwnedPositions`).
+
+Seiten der DEXe (ab 1.60.0): `GECKO_PAGES` in `src/pool-sources.ts`, gelesen von `src/app/dex-pages.ts` (`DexPages`: eine
+Abfrage alle 2,5 s, nach HTTP 429 einmal nach 20 s neu, eine Stunde gültig, Speicher `dexPages`). Uniswap V4 nennt dort
+keine Gebühr: `v4Key` liest den Pool-Schlüssel am PositionManager, Pools mit Hook oder dynamischer Gebühr fallen weg.
+Gebühren-Pools von Thena und KittenSwap: `hasFeePools(dex)`, Schlüssel `FEE_POOL_KEY` (1) neben dem Farm-Pool (0), eigener
+Deployer in `src/dex-adapter.ts` (`THENA_FEE_DEPLOYER`, `KITTEN_FEE_DEPLOYER`, `feePools` am Adapter), `FinderPool.feePool`.
+Der Kopf der drei Listen im Reiter „Pools“ kommt aus `src/app/finder-controls.ts` (`FilterPanel`, `sortBar`, `finderPick`).
+
+SOL staken (ab 1.60.0): `src/solana/staking.ts` (`SOL_STAKE_TOKENS`, `solStaking` aus DefiLlamas Liste, die der
+Pool-Finder ohnehin lädt), Karte und Dialog in `src/app/solana-ui.ts`; getauscht wird wie jeder Token (`SolanaTrader`).
 
 Hybra (ab 1.38.0, DEX `hybra`, `HYBRA_ADAPTER` in `src/dex-adapter.ts`, `src/hybra.ts`): Pools, Position-Manager und
 Router wie Aeros erstes Slipstream (`classicGauges`), Quote mit dem eigenen Quoter, Gauges von Blackhole

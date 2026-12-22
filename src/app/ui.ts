@@ -102,6 +102,7 @@ import { MERKL_DISTRIBUTOR } from '../merkl.ts';
 import { sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, addWorth, parseWorth, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
+import { type ActiveFilter, FilterPanel, finderField, finderPick, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
@@ -255,11 +256,16 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
       ),
     ),
     h(
-      'p',
+      'details',
       { class: 'small muted range-aprs-note' },
-      gauge.tick !== undefined && !keeps ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : '',
+      h(
+        'summary',
+        {},
+        `${fables ? 'Die echte APR kann darunter liegen, auch 0' : 'Gilt nur, solange der Preis in der Range bleibt'}. ` +
+          (gauge.tick !== undefined && !keeps ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : ''),
+      ),
       plain
-        ? 'Gilt nur, solange der Preis in der Range bleibt: die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
+        ? 'Die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
             '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).' +
             (gauge.bins
               ? ` Meteora legt eine Position auf Bins von je ${num(gauge.bins.step / 100, 2)} %: die Zeile „Bins“ zeigt, wie viele der Bot für die Breite anlegt ` +
@@ -279,17 +285,21 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
         ? 'Fables verteilt die FABLES einer Stunde nach dem Wert der gestakten Liquidität in der Range: jede Breite bekommt dieselbe APR, ' +
             'solange der Preis in der Range bleibt (DefiLlama: Durchschnitt der Epoch). Höchstens so viel, wie die Gebühren der eigenen gestakten ' +
             'Liquidität an Fee Credits bringen (Faktor nicht veröffentlicht): Die echte APR kann darunter liegen, auch 0. Gestaked gehen die ' +
-            'Gebühren an die Voter; ungestakt behält die Position ihre Gebühren (misst die App hier nicht).'
+            'Gebühren an die Voter; ungestakt behält die Position ihre Gebühren.' +
+            (gauge.feesUsdYear !== undefined
+              ? ' „Ohne Staken“: Volumen der letzten 24 Stunden (DexScreener) mal der Gebühr der letzten Stunden, geteilt mit der ganzen Liquidität am Preis, ' +
+                'abzüglich 10 % Claim-Gebühr (bei neueren Pools oft 0 %).'
+              : ' Was sie gerade bringen, misst die App hier nicht.')
         : chef
-        ? `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm. ` +
+        ? `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm. ` +
             'In der Farm behält eine Position ihre Gebühren (sie kommen zu den CAKE dazu). Mit veCAKE-Boost gibt es bis zu doppelt so viel CAKE; die Zahlen rechnen ohne Boost.' +
             (gauge.feesUsdYear !== undefined
               ? ` Gebühren aus dem Volumen der letzten 24 Stunden${protocol !== undefined ? `, ohne den Anteil des Protokolls (${protocol} %)` : ''}.`
               : '')
         : algebra
-        ? `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm ` +
+        ? `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm ` +
             `(von der Chain gelesen). ${algebraFeeNote(gauge.lpFeeShare)}`
-        : `Gilt nur, solange der Preis in der Range bleibt; ${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
+        : `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
       gauge.feesUsdYear === undefined && !fables && !plain && gauge.lpFeeShare !== 0
         ? (keeps ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.')
         : '',
@@ -367,6 +377,9 @@ export class AppUi {
   private signature = '';
   private logShown = 40;
   private readonly openDetails = new Set<string>();
+  private readonly poolPanel = new FilterPanel();
+  /** What the list shows that was redrawn under the search field (refreshResults). */
+  private resultsSeen = '';
   private addValue = '';
   private addChain = CHAINS[0]!.id;
   private found?: FoundPosition[];
@@ -1139,9 +1152,27 @@ export class AppUi {
     this.hooks.checkNow();
   }
 
+  /**
+   * While the user types in the search of the tab "Pools" the page stays as it is (the field would lose its focus), but
+   * what is read meanwhile joins the list below it.
+   */
+  private refreshResults(): void {
+    if (this.tab !== 'pools' || !document.activeElement?.classList.contains('pool-search')) return;
+    const seen = JSON.stringify(this.poolSignature());
+    if (seen === this.resultsSeen) return;
+    this.resultsSeen = seen;
+    if (this.finderMode === 'pools') this.main.querySelector('.pool-results')?.replaceWith(this.poolResults(this.hooks.poolFinder.state().pools));
+    else if (this.finderMode === 'vaults') this.vaultView.refreshResults();
+    else this.etfView.refreshResults();
+  }
+
   private render(force = false): void {
     const engine = this.engine;
-    if (!engine || isEditing(document.activeElement, this.main)) return;
+    if (!engine) return;
+    if (isEditing(document.activeElement, this.main)) {
+      this.refreshResults();
+      return;
+    }
     const status = engine.status();
     const background = this.hooks.platform.backgroundStatus();
     const update = this.hooks.platform.updateStatus();
@@ -1531,7 +1562,7 @@ export class AppUi {
 
   /** Switch of the tab "Pools": liquidity pools (bot, fees) or vaults (one token, interest). */
   private finderModes(): HTMLElement {
-    const mode = (id: 'pools' | 'vaults' | 'etfs', label: string, sub: string) =>
+    const mode = (id: 'pools' | 'vaults' | 'etfs', label: string) =>
       h(
         'button',
         {
@@ -1547,14 +1578,13 @@ export class AppUi {
           },
         },
         h('strong', {}, label),
-        h('span', { class: 'small' }, sub),
       );
     return h(
       'div',
       { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Pools, Vaults oder ETFs' },
-      mode('pools', 'Pools', 'Liquidität, Bot'),
-      mode('vaults', 'Vaults', 'Zinsen'),
-      mode('etfs', 'ETF', 'Fonds, Gold'),
+      mode('pools', 'Pools'),
+      mode('vaults', 'Vaults'),
+      mode('etfs', 'ETF'),
     );
   }
 
@@ -1628,21 +1658,17 @@ export class AppUi {
     };
     const tags = h('div', { class: 'tag-chips', role: 'group', 'aria-label': 'Auswahl' });
     const tagButton = (tag: PoolTag | 'favorites', label: string, name: string, symbol: IconName) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          class: `tag-chip tag-chip-${tag}${filter.tag === tag ? ' active' : ''}`,
-          'aria-label': name,
-          'aria-pressed': String(filter.tag === tag),
-          onclick: () =>
-            // gambles: the highest APR first, small pools included (they are small by nature)
-            tag === 'gamble' && filter.tag !== tag
-              ? set({ tag, sort: 'apy', ascending: false, minTvlUsd: Math.min(filter.minTvlUsd ?? 0, 1_000) })
-              : set({ tag: filter.tag === tag ? undefined : tag }),
-        },
-        icon(symbol),
-        h('span', {}, label),
+      tagChip(
+        label,
+        symbol,
+        filter.tag === tag,
+        () =>
+          // gambles: the highest APR first, small pools included (they are small by nature)
+          tag === 'gamble' && filter.tag !== tag
+            ? set({ tag, sort: 'apy', ascending: false, minTvlUsd: Math.min(filter.minTvlUsd ?? 0, 1_000) })
+            : set({ tag: filter.tag === tag ? undefined : tag }),
+        name,
+        `tag-chip-${tag}`,
       );
     for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) tags.appendChild(tagButton(tag, TAG_NAMES[tag], TAG_NAMES[tag], tagIcons[tag]));
     tags.appendChild(tagButton('favorites', `Favoriten (${finder.favorites().size})`, 'Favoriten', 'star'));
@@ -1685,7 +1711,7 @@ export class AppUi {
         filter.query = search.value;
         this.poolsShown = 25;
         const list = this.main.querySelector('.pool-results');
-        if (list) list.replaceWith(this.poolResults(state.pools));
+        if (list) list.replaceWith(this.poolResults(finder.state().pools));
       }, 250);
     });
     // leaving the field fires change: redraw only if the typing has not been applied yet, else the button the user
@@ -1695,30 +1721,7 @@ export class AppUi {
     });
     const chains = [...new Set(state.pools.map((pool) => pool.chain))].sort((a, b) => a.localeCompare(b));
     const dexes = [...new Set(state.pools.map((pool) => pool.dex))].sort((a, b) => a.localeCompare(b));
-    const select = (label: string, value: string, options: [string, string][], onPick: (value: string) => void) =>
-      h(
-        'label',
-        { class: 'field' },
-        label,
-        h(
-          'select',
-          { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
-          ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
-        ),
-      );
-    // chain and DEX as pills like on KyberSwap: the logo of the choice, the select over the whole pill
-    const pick = (label: string, logo: string | undefined, value: string, options: [string, string][], onPick: (value: string) => void) =>
-      h(
-        'label',
-        { class: `finder-pick${value ? ' chosen' : ''}` },
-        logo ? inlineLogo(logo, label === 'Chain' ? undefined : 'dex') : icon(label === 'Chain' ? 'globe' : 'layers'),
-        h(
-          'select',
-          { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
-          ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
-        ),
-        icon('down'),
-      );
+    const pickLogo = (logo: string | undefined, kind: 'dex' | undefined, fallback: IconName) => (logo ? inlineLogo(logo, kind) : icon(fallback));
     const sortNames: Record<PoolSort, string> = {
       score: 'Empfohlen (APR × TVL)',
       apy: `APR (${WINDOW_NAMES[filter.window ?? '24h']})`,
@@ -1737,36 +1740,34 @@ export class AppUi {
       ['earn', '$/Tag'],
     ];
     const current = filter.sort ?? 'apy';
-    const sorts = h('div', { class: 'segmented compact sorts', role: 'group', 'aria-label': 'Sortieren nach' });
-    for (const [sort, label] of quickSorts) {
-      const active = current === sort;
-      sorts.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: active ? 'active' : '',
-            'aria-label': `Sortieren nach ${sortNames[sort]}`,
-            onclick: () => set(active ? { ascending: !filter.ascending } : { sort, ascending: false }),
-          },
-          label,
-          active && sort !== 'score' ? h('span', { class: 'sort-arrow' }, filter.ascending ? '↑' : '↓') : null,
+    // the sorts of the panel only (Ø 30 Tage, nur Gebühren) show in the bar while they are chosen
+    if (!quickSorts.some(([sort]) => sort === current)) quickSorts.push([current, current === 'apy30' ? 'Ø 30 T' : 'Gebühren-APR']);
+    const sorts = sortBar<PoolSort>({
+      sorts: quickSorts.map(([sort, label]): [PoolSort, string, string] => [sort, label, sortNames[sort]]),
+      current,
+      ascending: Boolean(filter.ascending),
+      plain: 'score',
+      onSort: (sort) => set({ sort, ascending: false }),
+      onTurn: () => set({ ascending: !filter.ascending }),
+    });
+    const active: ActiveFilter[] = [];
+    if (filter.window && filter.window !== '24h') active.push({ label: `APR über ${WINDOW_NAMES[filter.window]}`, clear: () => set({ window: '24h' }) });
+    if (filter.minTvlUsd) active.push({ label: `TVL ab ${compactUsd(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) });
+    const more = this.poolPanel.parts(
+      active,
+      h('div', { class: 'window-pick' }, h('span', { class: 'small muted' }, 'APR über'), windows),
+      h(
+        'div',
+        { class: 'pool-filters' },
+        finderField(
+          'TVL ab',
+          String(filter.minTvlUsd ?? 0),
+          [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'alle (kein Minimum)']),
+          (value) => set({ minTvlUsd: Number(value) }),
         ),
-      );
-    }
-    const directionName = filter.ascending ? 'niedrig → hoch' : 'hoch → niedrig';
-    const direction = h(
-      'button',
-      {
-        type: 'button',
-        class: `sort-direction${filter.ascending ? ' up' : ''}`,
-        'aria-label': `Reihenfolge ${directionName}, umdrehen`,
-        onclick: () => set({ ascending: !filter.ascending }),
-      },
-      icon('sort'),
-      h('span', {}, filter.ascending ? 'Niedrig zuerst' : 'Hoch zuerst'),
+        finderField('Sortieren', current, Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as PoolSort })),
+      ),
     );
-    const chosen = [filter.minTvlUsd ? `TVL ab ${compactUsd(filter.minTvlUsd)}` : 'jede TVL', `${sortNames[current]} ${directionName}`].join(' · ');
     const sourceLine = state.sources
       .map((source) =>
         source.loading
@@ -1779,54 +1780,31 @@ export class AppUi {
     return h(
       'section',
       { class: 'card pool-finder' },
-      h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), refresh),
+      h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), more.button, refresh),
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
+      more.panel,
       tags,
       groups,
       h(
         'div',
         { class: 'finder-picks' },
-        pick(
+        finderPick(
           'Chain',
-          filter.chain ? chainLogoUrl(filter.chain) : undefined,
+          pickLogo(filter.chain ? chainLogoUrl(filter.chain) : undefined, undefined, 'globe'),
           filter.chain ?? '',
           [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])],
           (chain) => set({ chain: chain || undefined }),
         ),
-        pick(
+        finderPick(
           'Protokoll',
-          filter.dex ? dexLogoUrl(filter.dex) : undefined,
+          pickLogo(filter.dex ? dexLogoUrl(filter.dex) : undefined, 'dex', 'layers'),
           filter.dex ?? '',
           [['', 'Alle DEXe'], ...dexes.map((dex): [string, string] => [dex, dex])],
           (dex) => set({ dex: dex || undefined }),
         ),
       ),
-      h('div', { class: 'sort-bar' }, sorts),
-      h('div', { class: 'list-head' }, h('div', { class: 'window-pick' }, h('span', { class: 'small muted' }, 'APR über'), windows), direction),
-      this.details(
-        'pool-filter',
-        `Weitere Filter: ${chosen}`,
-        h(
-          'div',
-          { class: 'pool-filters' },
-          select(
-            'TVL ab',
-            String(filter.minTvlUsd ?? 0),
-            [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'alle (kein Minimum)']),
-            (value) => set({ minTvlUsd: Number(value) }),
-          ),
-          select('Sortieren', current, Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as PoolSort })),
-          select(
-            'Reihenfolge',
-            filter.ascending ? 'up' : 'down',
-            [
-              ['down', 'hoch → niedrig'],
-              ['up', 'niedrig → hoch'],
-            ],
-            (value) => set({ ascending: value === 'up' }),
-          ),
-        ),
-      ),
+      sorts,
+      more.chips,
       this.poolResults(state.pools),
       h(
         'p',
@@ -1847,7 +1825,7 @@ export class AppUi {
           { class: 'small muted' },
           'Quellen: DefiLlama, KyberSwap Earn, Merkl (Reward-Kampagnen) und GeckoTerminal (Trend-Pools), neu geladen bei ' +
             'jedem Start der App. Gezeigt werden nur Pools, die der Bot verwalten kann (er kann in jeden davon einzahlen), ' +
-            'ohne Mindest-TVL (unter „Weitere Filter“ einstellbar). Die APR ist ein ' +
+            'ohne Mindest-TVL (im Filter neben der Suche einstellbar). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
             'gestakte. Eine enge Range verdient ein Vielfaches davon, solange der Preis drin bleibt; die Live-APR deiner ' +
             'eigenen Range siehst du in der Positionskarte. „1.000 $ → /Tag“: was 1.000 $ im Pool bei dieser APR am Tag verdienen. ' +
@@ -1991,7 +1969,7 @@ export class AppUi {
         h(
           'div',
           { class: 'apr-legend small' },
-          h('span', { class: 'legend fees' }, `Gebühren ${percent(base)}`),
+          pool.apyBase !== undefined ? h('span', { class: 'legend fees' }, `Gebühren ${percent(base)}`) : null,
           reward > 0 ? h('span', { class: 'legend rewards' }, `Rewards ${percent(reward)}`) : null,
         ),
       );

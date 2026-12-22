@@ -1016,7 +1016,7 @@ export function nestPoolApr(pools: readonly FinderPool[], chainId: string, token
   return same.length === 1 ? same[0]!.apyReward : undefined;
 }
 
-function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]): boolean {
+export function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]): boolean {
   if (pool.chainId !== chainId || pool.tokens?.length !== 2 || tokens.length < 2) return false;
   const weth = knownWeth(chainId)?.toLowerCase();
   const norm = (token: string) => {

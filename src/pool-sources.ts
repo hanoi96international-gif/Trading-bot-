@@ -75,7 +75,7 @@ export function feeInName(name: string): number | undefined {
 }
 
 /** The finder's entry of a pool a source names by its address. */
-function entry(fields: {
+export function sourceEntry(fields: {
   source: PoolSource;
   chainId: string;
   dex: DexId;
@@ -231,7 +231,7 @@ export function parseKyberPools(raw: unknown): FinderPool[] {
     const reward = lp !== undefined && all > lp + 0.005 ? all - lp : undefined;
     const week = finite(item.allApr7d);
     const fees = kyberFeeApr(item, tvl, lp ?? all, week !== undefined ? Math.max(0, week - (reward ?? 0)) : undefined);
-    const pool = entry({
+    const pool = sourceEntry({
       source: 'kyberswap',
       chainId,
       dex: exchange.dex,
@@ -365,7 +365,7 @@ export function parseMerklPools(raw: unknown): FinderPool[] {
     const end = finite(item.latestCampaignEnd);
     const name = typeof item.name === 'string' ? item.name : '';
     const merkl: MerklRewards = { apr, dailyUsd: finite(item.dailyRewards), endsAt: end !== undefined ? end * 1000 : undefined, symbols: rewardSymbols(item) };
-    const pool = entry({
+    const pool = sourceEntry({
       source: 'merkl',
       chainId,
       dex: type.dex,
@@ -603,7 +603,7 @@ export function geckoV4Entry(pool: GeckoV4Pool, key: { currency0: string; curren
   if (!tokens[0] || !tokens[1] || tokens[0] === tokens[1]) return undefined;
   const fees = (pool.volumeUsd1d * key.fee) / 1_000_000;
   const apy = (fees / pool.tvlUsd) * 365 * 100;
-  return entry({
+  return sourceEntry({
     source: 'geckoterminal',
     chainId: pool.chainId,
     dex: 'uniswap-v4',
@@ -656,7 +656,7 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
   const fees = ((volume * fee) / 1_000_000) * lpShare(dex.dex, fee, chainId);
   const apy = (fees / tvl) * 365 * 100;
   const created = typeof attributes.pool_created_at === 'string' ? Date.parse(attributes.pool_created_at) : NaN;
-  return entry({
+  return sourceEntry({
     source: 'geckoterminal',
     chainId,
     dex: dex.dex,
@@ -839,7 +839,7 @@ export function parseDexscreenerPools(raw: unknown, chainId: string, known: Read
     const fees = ((volume * pool.fee) / 1_000_000) * (pool.lpFeeShare ?? lpShare(pool.dex, pool.fee, chainId));
     const apy = (fees / tvl) * 365 * 100;
     const created = finite(pair.pairCreatedAt);
-    const entered = entry({
+    const entered = sourceEntry({
       source: 'dexscreener',
       chainId,
       dex: pool.dex,

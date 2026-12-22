@@ -22,6 +22,9 @@ import {
 } from './settings.ts';
 import { ChainPools, gaugeTargets } from './chain-pools.ts';
 import { PostRpcProvider } from './platform.ts';
+import { knownWeth } from '../prices.ts';
+import { FABLES_CHAIN_ID, FablesLedger } from '../fables.ts';
+import { FablesPools } from './fables-pools.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { DexPages } from './dex-pages.ts';
 import { RwaMarket } from './rwa-market.ts';
@@ -236,7 +239,17 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   };
   // GeckoTerminal's pages of the DEXes DefiLlama has no pools of
   const dexPages = new DexPages(platform, v4Key, contracts.pagePauseMs === undefined ? undefined : { between: contracts.pagePauseMs, retry: contracts.pagePauseMs });
-  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, async (chainId, poolId) => (await v4Key(chainId, poolId)).hooks, dexPages);
+  // what unstaked ranges of Fables' pools earn; not in the tests, whose chains have no Fables
+  const fablesPools = new FablesPools(
+    platform,
+    () =>
+      contracts.rewardToken || !knownChainIds(settings).includes(FABLES_CHAIN_ID)
+        ? undefined
+        : new PostRpcProvider(rpcUrlOf(settings, FABLES_CHAIN_ID), platform.post, BigInt(FABLES_CHAIN_ID), { fallbacks: rpcFallbacksOf(settings, FABLES_CHAIN_ID) }),
+    (provider) => new FablesLedger(provider).pools(),
+    knownWeth(FABLES_CHAIN_ID),
+  );
+  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, async (chainId, poolId) => (await v4Key(chainId, poolId)).hooks, dexPages, fablesPools);
   const ui: AppUi = new AppUi(root, {
     poolFinder,
     rwaMarket,

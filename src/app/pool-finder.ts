@@ -24,6 +24,8 @@ import type { AppPlatform, ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
 import type { RwaMarket } from './rwa-market.ts';
 import type { DexPages } from './dex-pages.ts';
+import type { FablesPools } from './fables-pools.ts';
+import { type FablesFees, withFablesFees } from '../fables-fees.ts';
 import { type SolStaking, solStaking } from '../solana/staking.ts';
 import { CHAINS } from '../chains.ts';
 import { BOT_DEX_IDS } from '../dexes.ts';
@@ -113,6 +115,8 @@ interface Got {
   rwa?: readonly FinderPool[];
   /** GeckoTerminal's pools by volume of the DEXes DefiLlama does not list (dex-pages.ts). */
   pages?: readonly FinderPool[];
+  /** What unstaked ranges of Fables' pools earn (fables-pools.ts). */
+  fables?: readonly FablesFees[];
   trending?: TrendingMark[];
 }
 
@@ -145,6 +149,8 @@ export class PoolFinder {
     private readonly v4Hook?: (chainId: string, poolId: string) => Promise<string | undefined>,
     /** The pools of the DEXes DefiLlama does not list, read page by page (they join the list as they come). */
     private readonly pages?: DexPages,
+    /** The fees of Fables' pools (DefiLlama names only their FABLES). */
+    private readonly fables?: FablesPools,
   ) {
     for (const key of OLD_STORAGE_KEYS) {
       try {
@@ -178,6 +184,7 @@ export class PoolFinder {
     }
     rwa?.onLoaded(() => this.takeLatePools());
     pages?.onLoaded(() => this.takeLatePools());
+    fables?.onLoaded(() => this.takeLatePools());
   }
 
   /** New pools of the sources that read slowly: they join the list at once (not only at the next reading). */
@@ -185,6 +192,7 @@ export class PoolFinder {
     if (!this.lastGot) return;
     this.lastGot.rwa = this.rwa?.topPools();
     this.lastGot.pages = this.pages?.pools();
+    this.lastGot.fables = this.fables?.fees();
     this.pools = compose(this.lastGot, this.lastPrevious);
     this.onChange();
   }
@@ -280,7 +288,7 @@ export class PoolFinder {
       return Promise.resolve();
     }
     const previous = this.pools;
-    const got: Got = { rwa: this.rwa?.topPools(), pages: this.pages?.pools() };
+    const got: Got = { rwa: this.rwa?.topPools(), pages: this.pages?.pools(), fables: this.fables?.fees() };
     this.lastGot = got;
     this.lastPrevious = previous;
     const statuses = new Map<PoolSource, SourceStatus>(POOL_SOURCES.map((source) => [source, { source, loading: true }]));
@@ -369,6 +377,7 @@ export class PoolFinder {
       : Promise.resolve(missing('chain', 'braucht eine neuere App-Version')).then(() => undefined);
     // after the trending pools (GeckoTerminal allows few calls a minute); not waited for, they read one call after the
     // other and their pools come in when they are there (takeLatePools)
+    if (request) void this.fables?.refresh();
     if (request) void gecko.then(() => this.pages?.refresh()).then(() => this.rwa?.refresh());
     this.running = (async () => {
       try {
@@ -505,7 +514,7 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   );
   const ids = new Set(merged.map((pool) => pool.id));
   const carried = previous.filter((pool) => !ids.has(pool.id) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
-  return carried.length ? [...merged, ...carried] : merged;
+  return withFablesFees([...merged, ...carried], got.fables ?? []);
 }
 
 async function getJson(request: Requester, url: string): Promise<unknown> {

@@ -2088,7 +2088,13 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await chip('Favoriten').click();
   await until('alle wieder', async () => (await rows.count()) === ALL_POOLS, 10);
   // APR over 30 days: the average instead of the last day
+  // what is needed less often sits behind the filter button: the panel stays open over a redraw, what is set shows as a
+  // chip that a tap removes
+  await finder.locator('.finder-filter').click();
   await finder.locator('.segmented.windows').getByRole('button', { name: '30 T' }).click();
+  await until('Chip des gesetzten Filters', async () => (await finder.locator('.finder-active-chip').allInnerTexts()).join() === 'APR über 30 T', 10);
+  assert.equal(await finder.locator('.finder-filter').getAttribute('aria-label'), 'Filter (1 gesetzt)');
+  assert.equal(await finder.locator('.finder-panel').isVisible(), true, 'das Filter-Feld bleibt offen');
   await until('Ø 30 Tage', async () => (await rows.first().locator('.pool-apr').innerText()).includes('APR 30 T'), 10);
   // a distorted mean: struck through, the card shows the APR of the day and says so
   const xrpCard = rows.filter({ hasText: 'XRP/USDT' });
@@ -2097,7 +2103,11 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await xrpCard.locator('.pool-stat.mean-off strong').getAttribute('aria-label'), '80 %, verzerrt, zählt nicht');
   await scrollTo(xrpCard);
   await shot('13b-pool-mittel-verzerrt');
-  await finder.locator('.segmented.windows').getByRole('button', { name: '24 h' }).click();
+  await finder.getByRole('button', { name: 'Filter „APR über 30 T“ entfernen' }).click();
+  await until('Filter entfernt', async () => (await finder.locator('.finder-active-chip').count()) === 0, 10);
+  assert.equal(await finder.locator('.segmented.windows button.active').innerText(), '24 h');
+  await finder.locator('.finder-filter').click();
+  assert.equal(await finder.locator('.finder-panel').isVisible(), false, 'ein zweiter Tipp schließt das Feld');
   await finder.getByRole('button', { name: 'Stables' }).click();
   await until('Stables', async () => (await finder.innerText()).includes('EURC/USDC') && (await rows.count()) === 1, 10);
   // one group for all crypto (BTC, ETH, XRP and the rest): every pool but the stable one
@@ -2193,7 +2203,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     await until('Uniswap-Pool im Finder', async () => (await uni.count()) === 1, 20);
     const box = uni.locator('.range-aprs:not(.pending)');
     await until('APR je Range am Uniswap-Pool', async () => (await box.count()) === 1, 30);
-    const boxText = (await box.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    const boxText = ((await box.textContent()) ?? '').replace(/[\u00a0\u202f]/g, ' ');
     assert.ok(boxText.includes('Gebühren') && boxText.includes('±10 %') && boxText.includes('Liquidität, die gerade am Preis liegt'), boxText);
     assert.ok(!boxText.includes('Gestaked') && !boxText.includes('aero.xyz zeigt'), boxText);
     const cells = (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
@@ -3667,7 +3677,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await until('Orca-Pool im Finder', async () => (await orca.count()) === 1, 20);
     const orcaBox = orca.locator('.range-aprs:not(.pending)');
     await until('APR je Range am Orca-Pool', async () => (await orcaBox.count()) === 1, 30);
-    const orcaText = (await orcaBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    const orcaText = ((await orcaBox.textContent()) ?? '').replace(/[\u00a0\u202f]/g, ' ');
     assert.ok(orcaText.includes('Gebühren') && orcaText.includes('±10 %') && orcaText.includes('Liquidität, die gerade am Preis liegt'), orcaText);
     assert.ok(!orcaText.includes('Bins'), orcaText);
     const orcaCells = await cellsOf(orcaBox);
@@ -3680,7 +3690,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await until('Meteora-Pool im Finder', async () => (await meteora.count()) === 1, 20);
     const meteoraBox = meteora.locator('.range-aprs:not(.pending)');
     await until('APR je Range am Meteora-Pool', async () => (await meteoraBox.count()) === 1, 30);
-    const meteoraText = (await meteoraBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    const meteoraText = ((await meteoraBox.textContent()) ?? '').replace(/[\u00a0\u202f]/g, ' ');
     assert.ok(meteoraText.includes('Gebühren') && meteoraText.includes('Bins von je 0,2 %'), meteoraText);
     assert.deepEqual(await meteoraBox.locator('tr.range-apr-bins td').allInnerTexts(), ['5', '15', '35', '69']);
     const meteoraCells = await cellsOf(meteoraBox);

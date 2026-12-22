@@ -32,6 +32,7 @@ import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { HL_FUND_TYPE_NAMES, type HlMarket, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
 import { ETF_POOL_MIN_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, shownWindow, tokensOf } from '../pools.ts';
 import { h, num, percent, scrollPage } from './dom.ts';
+import { FilterPanel, finderField, finderPick, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { HlFundsState } from './hl-funds.ts';
@@ -81,6 +82,7 @@ export class EtfView {
   // them looked as if they did not exist
   private readonly filter: RwaFilter = { group: 'all', tradableOnly: false, sort: 'liquidity' };
   private shown = SHOWN_STEP;
+  private readonly panel = new FilterPanel();
   private hlShown = HL_STEP;
 
   constructor(private readonly hooks: EtfViewHooks) {}
@@ -139,9 +141,7 @@ export class EtfView {
         filter.query = search.value;
         this.shown = SHOWN_STEP;
         this.hlShown = HL_STEP;
-        const list = document.querySelector('.etf-results');
-        if (list) list.replaceWith(this.results());
-        document.querySelector('.hl-card')?.replaceWith(this.hlCard());
+        this.refreshResults();
       }, 250);
     });
     search.addEventListener('change', () => {
@@ -157,21 +157,14 @@ export class EtfView {
         ),
       );
     }
-    const chip = (label: string, symbol: IconName, on: boolean, toggle: () => void, name = label) =>
-      h(
-        'button',
-        { type: 'button', class: `tag-chip${on ? ' active' : ''}`, 'aria-label': name, 'aria-pressed': String(on), onclick: toggle },
-        icon(symbol),
-        h('span', {}, label),
-      );
     const chips = h(
       'div',
       { class: 'tag-chips etf-chips', role: 'group', 'aria-label': 'Auswahl' },
-      chip('Handelbar', 'wave', Boolean(filter.tradableOnly), () => set({ tradableOnly: !filter.tradableOnly }), 'Nur handelbare'),
-      chip('Mit Ertrag', 'sprout', Boolean(filter.withYield), () => set({ withYield: !filter.withYield }), 'Nur mit Pool, der Ertrag bringt'),
-      chip('Krypto-Körbe', 'dice', filter.group === 'index', () => set({ group: filter.group === 'index' ? 'all' : 'index' })),
-      chip('Edelmetalle', 'medal', filter.group === 'metals', () => set({ group: filter.group === 'metals' ? 'all' : 'metals' })),
-      chip('S&P 500', 'trend', /s&p 500/i.test(filter.query ?? ''), () => {
+      tagChip('Handelbar', 'wave', Boolean(filter.tradableOnly), () => set({ tradableOnly: !filter.tradableOnly }), 'Nur handelbare'),
+      tagChip('Mit Ertrag', 'sprout', Boolean(filter.withYield), () => set({ withYield: !filter.withYield }), 'Nur mit Pool, der Ertrag bringt'),
+      tagChip('Krypto-Körbe', 'dice', filter.group === 'index', () => set({ group: filter.group === 'index' ? 'all' : 'index' })),
+      tagChip('Edelmetalle', 'medal', filter.group === 'metals', () => set({ group: filter.group === 'metals' ? 'all' : 'metals' })),
+      tagChip('S&P 500', 'trend', /s&p 500/i.test(filter.query ?? ''), () => {
         const on = /s&p 500/i.test(filter.query ?? '');
         set({ query: on ? '' : 'S&P 500', group: on ? filter.group : 'all' });
       }),
@@ -181,77 +174,58 @@ export class EtfView {
     );
     const issuers = [...new Set(RWA_TOKENS.map((token) => token.issuer))].sort((a, b) => RWA_ISSUERS[a].name.localeCompare(RWA_ISSUERS[b].name));
     const providers = rwaProviders();
-    const pick = (label: string, logo: string | undefined, fallback: IconName, value: string, options: [string, string][], onPick: (value: string) => void) =>
-      h(
-        'label',
-        { class: `finder-pick${value ? ' chosen' : ''}` },
-        logo ? inlineLogo(logo) : icon(fallback),
-        h(
-          'select',
-          { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
-          ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
-        ),
-        icon('down'),
-      );
     const sortNames: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen 24 h', marketcap: 'Marktwert', name: 'Name' };
     const sortLabels: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen', marketcap: 'Marktwert', name: 'Name' };
     const current = filter.sort ?? 'liquidity';
-    const sorts = h('div', { class: 'segmented compact sorts', role: 'group', 'aria-label': 'Sortierung' });
-    for (const sort of Object.keys(sortLabels) as RwaSort[]) {
-      const active = current === sort;
-      sorts.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: active ? 'active' : '',
-            'aria-label': `Sortieren nach ${sortNames[sort]}`,
-            'aria-pressed': String(active),
-            onclick: () => set(active ? { ascending: !filter.ascending } : { sort, ascending: sort === 'name' }),
-          },
-          sortLabels[sort],
-          active ? h('span', { class: 'sort-arrow' }, filter.ascending ? '↑' : '↓') : null,
+    const more = this.panel.parts(
+      filter.issuer ? [{ label: `Emittent ${RWA_ISSUERS[filter.issuer].name}`, clear: () => set({ issuer: undefined }) }] : [],
+      h(
+        'div',
+        { class: 'pool-filters' },
+        finderField(
+          'Emittent',
+          filter.issuer ?? '',
+          [['', 'Alle Emittenten'], ...issuers.map((issuer): [string, string] => [issuer, RWA_ISSUERS[issuer].name])],
+          (issuer) => set({ issuer: (issuer || undefined) as RwaIssuer | undefined }),
         ),
-      );
-    }
+      ),
+    );
     const live = state.live.size > 0;
     return h(
       'section',
       { class: 'card pool-finder etf-finder' },
-      h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), refresh),
+      h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), more.button, refresh),
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
+      more.panel,
       chips,
       groups,
       filter.group === 'world' ? h('p', { class: 'alert info small etf-world-note' }, RWA_WORLD_NOTE) : null,
       h(
         'div',
         { class: 'finder-picks' },
-        pick(
+        finderPick(
           'Chain',
-          filter.chain ? chainLogoUrl(filter.chain) : undefined,
-          'globe',
+          filter.chain && chainLogoUrl(filter.chain) ? inlineLogo(chainLogoUrl(filter.chain)) : icon('globe'),
           filter.chain ?? '',
           [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chainLabel(chain)])],
           (chain) => set({ chain: chain || undefined }),
         ),
-        pick(
+        finderPick(
           'Fonds',
-          undefined,
-          'layers',
+          icon('layers'),
           filter.provider ?? '',
           [['', 'Alle Fonds'], ...providers.map((provider): [string, string] => [provider, provider])],
           (provider) => set({ provider: provider || undefined }),
         ),
-        pick(
-          'Emittent',
-          undefined,
-          'shield',
-          filter.issuer ?? '',
-          [['', 'Alle Emittenten'], ...issuers.map((issuer): [string, string] => [issuer, RWA_ISSUERS[issuer].name])],
-          (issuer) => set({ issuer: (issuer || undefined) as RwaIssuer | undefined }),
-        ),
       ),
-      h('div', { class: 'sort-bar' }, sorts),
+      sortBar<RwaSort>({
+        sorts: (Object.keys(sortLabels) as RwaSort[]).map((sort): [RwaSort, string, string] => [sort, sortLabels[sort], sortNames[sort]]),
+        current,
+        ascending: Boolean(filter.ascending),
+        onSort: (sort) => set({ sort, ascending: sort === 'name' }),
+        onTurn: () => set({ ascending: !filter.ascending }),
+      }),
+      more.chips,
       this.results(),
       h(
         'p',
@@ -300,6 +274,12 @@ export class EtfView {
         ),
       ),
     );
+  }
+
+  /** The lists alone, drawn again (the search above them keeps its focus). */
+  refreshResults(): void {
+    document.querySelector('.etf-results')?.replaceWith(this.results());
+    document.querySelector('.hl-card')?.replaceWith(this.hlCard());
   }
 
   private results(): HTMLElement {

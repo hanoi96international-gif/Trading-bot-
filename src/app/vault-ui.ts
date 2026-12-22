@@ -17,6 +17,7 @@ import {
 } from '../vaults.ts';
 import { type Child, append, dateTime, h, money, num, percent } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
+import { FilterPanel, finderField, finderPick, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, protocolLogoUrl, tokenAvatar } from './logos.ts';
 import type { SavedVault, VaultBook } from './my-vaults.ts';
@@ -72,6 +73,7 @@ export class VaultView {
   version = 0;
   readonly filter: VaultFilter = { group: 'all', minTvlUsd: 0, sort: 'score', query: '' };
   private shown = 25;
+  private readonly panel = new FilterPanel();
   private holdingsList?: VaultHolding[];
   private holdingsAt = 0;
   private holdingsLoading = false;
@@ -205,22 +207,15 @@ export class VaultView {
       );
     }
     // quick selections like in the pool finder: the kind, without reward tokens, only what the app can deposit into
-    const chip = (label: string, symbol: IconName, on: boolean, toggle: () => void, name = label) =>
-      h(
-        'button',
-        { type: 'button', class: `tag-chip${on ? ' active' : ''}`, 'aria-label': name, 'aria-pressed': String(on), onclick: toggle },
-        icon(symbol),
-        h('span', {}, label),
-      );
     const kindIcons: Record<VaultKind, IconName> = { lending: 'wallet', vault: 'vault', fixed: 'lock' };
     const kinds = h('div', { class: 'tag-chips vault-kinds', role: 'group', 'aria-label': 'Art' });
     kinds.appendChild(
-      chip('In der App einzahlbar', 'plus', Boolean(filter.depositOnly), () => set({ depositOnly: !filter.depositOnly }), 'Nur in der App einzahlbar'),
+      tagChip('In der App einzahlbar', 'plus', Boolean(filter.depositOnly), () => set({ depositOnly: !filter.depositOnly }), 'Nur in der App einzahlbar'),
     );
     for (const kind of Object.keys(VAULT_KIND_NAMES) as VaultKind[]) {
-      kinds.appendChild(chip(VAULT_KIND_NAMES[kind], kindIcons[kind], filter.kind === kind, () => set({ kind: filter.kind === kind ? undefined : kind })));
+      kinds.appendChild(tagChip(VAULT_KIND_NAMES[kind], kindIcons[kind], filter.kind === kind, () => set({ kind: filter.kind === kind ? undefined : kind })));
     }
-    kinds.appendChild(chip('Ohne Reward-Token', 'shield', Boolean(filter.noRewards), () => set({ noRewards: !filter.noRewards })));
+    kinds.appendChild(tagChip('Ohne Reward-Token', 'shield', Boolean(filter.noRewards), () => set({ noRewards: !filter.noRewards })));
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
@@ -238,8 +233,7 @@ export class VaultView {
       typing = setTimeout(() => {
         filter.query = search.value;
         this.shown = 25;
-        const list = document.querySelector('.vault-results');
-        if (list) list.replaceWith(this.results(state.vaults));
+        this.refreshResults();
       }, 250);
     });
     search.addEventListener('change', () => {
@@ -247,31 +241,8 @@ export class VaultView {
     });
     const chains = [...new Set(state.vaults.map((vault) => vault.chain))].sort((a, b) => a.localeCompare(b));
     const protocols = [...new Set(state.vaults.map((vault) => vault.protocol))].sort((a, b) => a.localeCompare(b));
-    const select = (label: string, value: string, options: [string, string][], onPick: (value: string) => void) =>
-      h(
-        'label',
-        { class: 'field' },
-        label,
-        h(
-          'select',
-          { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
-          ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
-        ),
-      );
     // chain and protocol as pills with the logo of the choice, like in the pool finder
     const slugs = new Map(state.vaults.map((vault) => [vault.protocol, vault.project]));
-    const pick = (label: string, logo: string | undefined, fallback: IconName, value: string, options: [string, string][], onPick: (value: string) => void) =>
-      h(
-        'label',
-        { class: `finder-pick${value ? ' chosen' : ''}` },
-        logo ? inlineLogo(logo, label === 'Chain' ? undefined : 'dex') : icon(fallback),
-        h(
-          'select',
-          { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
-          ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
-        ),
-        icon('down'),
-      );
     const sortNames: Record<VaultSort, string> = {
       score: 'Empfohlen (APY × TVL)',
       apy: 'APY jetzt',
@@ -281,91 +252,54 @@ export class VaultView {
     };
     const sortLabels: Record<VaultSort, string> = { score: 'Empfohlen', apy: 'APY', apy30: 'Ø 30 T', base: 'Basis', tvl: 'TVL' };
     const current = filter.sort ?? 'score';
-    const sorts = h('div', { class: 'segmented compact sorts', role: 'group', 'aria-label': 'Sortierung' });
-    for (const sort of Object.keys(sortLabels) as VaultSort[]) {
-      const active = current === sort;
-      sorts.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: active ? 'active' : '',
-            'aria-label': `Sortieren nach ${sortNames[sort]}`,
-            'aria-pressed': String(active),
-            // a second tap on the chosen order turns it round
-            onclick: () => set(active ? { ascending: !filter.ascending } : { sort, ascending: false }),
-          },
-          sortLabels[sort],
-          active && sort !== 'score' ? h('span', { class: 'sort-arrow' }, filter.ascending ? '↑' : '↓') : null,
+    const more = this.panel.parts(
+      filter.minTvlUsd ? [{ label: `TVL ab ${compact(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) }] : [],
+      h(
+        'div',
+        { class: 'pool-filters' },
+        finderField(
+          'TVL ab',
+          String(filter.minTvlUsd ?? 0),
+          [0, 1_000_000, 10_000_000, 100_000_000].map((value): [string, string] => [String(value), value ? compact(value) : 'alle (ab 100 Tsd. $)']),
+          (value) => set({ minTvlUsd: Number(value) }),
         ),
-      );
-    }
-    const directionName = filter.ascending ? 'niedrig → hoch' : 'hoch → niedrig';
-    const direction = h(
-      'button',
-      {
-        type: 'button',
-        class: `sort-direction${filter.ascending ? ' up' : ''}`,
-        'aria-label': `Reihenfolge ${directionName}, umdrehen`,
-        onclick: () => set({ ascending: !filter.ascending }),
-      },
-      icon('sort'),
-      h('span', {}, filter.ascending ? 'Niedrig zuerst' : 'Hoch zuerst'),
+      ),
     );
-    const chosen = [filter.minTvlUsd ? `TVL ab ${compact(filter.minTvlUsd)}` : 'jede TVL', `${sortNames[current]} ${directionName}`].join(' · ');
     return h(
       'section',
       { class: 'card pool-finder vault-finder' },
-      h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), refresh),
+      h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), more.button, refresh),
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
+      more.panel,
       kinds,
       groups,
       h(
         'div',
         { class: 'finder-picks' },
-        pick(
+        finderPick(
           'Chain',
-          filter.chain ? chainLogoUrl(filter.chain) : undefined,
-          'globe',
+          filter.chain && chainLogoUrl(filter.chain) ? inlineLogo(chainLogoUrl(filter.chain)) : icon('globe'),
           filter.chain ?? '',
           [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])],
           (chain) => set({ chain: chain || undefined }),
         ),
-        pick(
+        finderPick(
           'Protokoll',
-          filter.protocol && slugs.get(filter.protocol) ? protocolLogoUrl(slugs.get(filter.protocol)!) : undefined,
-          'vault',
+          filter.protocol && slugs.get(filter.protocol) ? inlineLogo(protocolLogoUrl(slugs.get(filter.protocol)!), 'dex') : icon('vault'),
           filter.protocol ?? '',
           [['', 'Alle Protokolle'], ...protocols.map((name): [string, string] => [name, name])],
           (name) => set({ protocol: name || undefined }),
         ),
       ),
-      h('div', { class: 'sort-bar' }, sorts),
-      h('div', { class: 'list-head' }, h('span', { class: 'small muted' }, filter.depositOnly ? 'Nur Vaults, in die die App einzahlt' : 'Alle Vaults und Märkte'), direction),
-      this.hooks.folded(
-        'vault-filter',
-        `Weitere Filter: ${chosen}`,
-        h(
-          'div',
-          { class: 'pool-filters' },
-          select(
-            'TVL ab',
-            String(filter.minTvlUsd ?? 0),
-            [0, 1_000_000, 10_000_000, 100_000_000].map((value): [string, string] => [String(value), value ? compact(value) : 'alle (ab 100 Tsd. $)']),
-            (value) => set({ minTvlUsd: Number(value) }),
-          ),
-          select('Sortieren', current, Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as VaultSort })),
-          select(
-            'Reihenfolge',
-            filter.ascending ? 'up' : 'down',
-            [
-              ['down', 'hoch → niedrig'],
-              ['up', 'niedrig → hoch'],
-            ],
-            (value) => set({ ascending: value === 'up' }),
-          ),
-        ),
-      ),
+      sortBar<VaultSort>({
+        sorts: (Object.keys(sortLabels) as VaultSort[]).map((sort): [VaultSort, string, string] => [sort, sortLabels[sort], sortNames[sort]]),
+        current,
+        ascending: Boolean(filter.ascending),
+        plain: 'score',
+        onSort: (sort) => set({ sort, ascending: false }),
+        onTurn: () => set({ ascending: !filter.ascending }),
+      }),
+      more.chips,
       this.results(state.vaults),
       h(
         'p',
@@ -405,6 +339,11 @@ export class VaultView {
         ),
       ),
     );
+  }
+
+  /** The list alone, drawn again (the search above it keeps its focus). */
+  refreshResults(): void {
+    document.querySelector('.vault-results')?.replaceWith(this.results(this.hooks.finder().vaults));
   }
 
   private results(vaults: readonly FinderVault[]): HTMLElement {
