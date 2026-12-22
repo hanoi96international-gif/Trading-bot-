@@ -263,7 +263,9 @@ export function wireNumber(value: number, decimals: number): string {
 /** Rounded down to `decimals` decimals (an amount the wallet has, a size it can pay for). */
 export function floorTo(value: number, decimals: number): number {
   const factor = 10 ** decimals;
-  return Math.floor(value * factor + 1e-9) / factor;
+  const scaled = value * factor;
+  // the float error of the product grows with it: 269.20255 has 26920254.999999996 hundred-thousandths
+  return Math.floor(scaled + Math.min(0.01, Math.max(1e-9, Math.abs(scaled) * 4.5e-16))) / factor;
 }
 
 /** A limit price HyperCore takes: 5 significant figures (whole numbers always), at most 8 − size decimals. */
@@ -663,7 +665,7 @@ export const HLP_LOCK_DAYS = 4;
 
 /** USDC between the perps account and a vault (an L1 action; `usd` in millionths). */
 export function vaultTransferAction(vaultAddress: string, isDeposit: boolean, usd: number) {
-  return { type: 'vaultTransfer', vaultAddress, isDeposit, usd: Math.floor(usd * 1e6 + 1e-6) };
+  return { type: 'vaultTransfer', vaultAddress, isDeposit, usd: Math.floor(usd * 1e6 + Math.max(1e-6, usd * 1e-9)) };
 }
 
 export interface VaultEquity {

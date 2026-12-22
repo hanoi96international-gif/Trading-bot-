@@ -267,7 +267,7 @@ import {
   reviewPortfolio,
 } from '../trading/portfolio.ts';
 import type { BridgeInput, BridgePlan } from './bridge.ts';
-import type { BridgeQuote, BridgeRequest, BridgeStatus } from './relay.ts';
+import { type BridgeQuote, type BridgeRequest, type BridgeStatus, isNativeToken } from './relay.ts';
 import type { VaultInfo, VaultTrader } from './vault-trader.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
@@ -1966,15 +1966,39 @@ export class BotRunner {
     if (relay && item.requestId) {
       const status = await relay.status({ requestId: item.requestId, statusPath: item.statusPath }).catch(() => undefined);
       if (status?.state === 'success' && got > 0n) return take(got);
-      if (status?.state === 'refund') {
-        item.state = 'refund';
-        return;
+      if (status?.state === 'refund') return this.takeMoveRefund(bot, move, item, now);
+      if (status?.state === 'failure' && !item.told) {
+        item.told = true;
+        this.tell(bot, `Umzug ${move.title}: Relay meldet einen Fehler bei ${item.from.symbol} nach ${chainLabel(toChain)}${status.failReason ? ` (${status.failReason})` : ''}. Der Bot wartet auf die Rückerstattung${item.requestId ? `; Auftrag bei relay.link: ${item.requestId}` : ''}.`);
       }
     }
     if (!item.told && item.at !== undefined && now - item.at > MOVE_BRIDGE_WAIT_MS) {
       item.told = true;
       this.tell(bot, `Umzug ${move.title}: ${item.from.symbol} ist seit über einer Stunde mit Relay unterwegs nach ${chainLabel(toChain)} und noch nicht da. Der Bot wartet weiter (Stand bei relay.link${item.depositHash ? `, Transaktion ${item.depositHash.slice(0, 10)}…` : ''}).`);
     }
+  }
+
+  /**
+   * Relay could not deliver and gave the money back on the old chain: the move goes on once it is there. WETH comes back
+   * as ETH: it is wrapped again, for the old pool takes WETH. After an hour without a sign of it the move goes on too.
+   */
+  private async takeMoveRefund(bot: SwitchBot, move: PoolMove, item: MoveBridge, now: number): Promise<void> {
+    const fromChain = move.fromChainId!;
+    const sent = BigInt(item.sent ?? item.from.amount);
+    const most = (sent * 80n) / 100n;
+    item.refundedAt ??= now;
+    const have = await this.balance(fromChain, item.from.address);
+    const back = have - (BigInt(item.sentBefore ?? '0') - sent);
+    if (item.coinBefore !== undefined && back < most) {
+      const came = (await this.balance(fromChain, NATIVE)) - BigInt(item.coinBefore);
+      if (came >= most) {
+        await this.hooks.trader.wrapNative(fromChain, came < sent ? came : sent, () => undefined);
+        this.log(bot, 'info', `Umzug ${move.title}: Relay hat ${item.from.symbol} auf ${chainLabel(fromChain)} als ${chainInfo(fromChain)?.gasSymbol ?? 'ETH'} zurückgegeben, wieder in ${item.from.symbol} umgewandelt.`);
+        item.state = 'refund';
+        return;
+      }
+    }
+    if (back >= most || now - item.refundedAt > MOVE_BRIDGE_WAIT_MS) item.state = 'refund';
   }
 
   /** Sends one token of a move to the new chain with Relay: at most what the exit paid and what the wallet holds. */
@@ -2029,12 +2053,16 @@ export class BotRunner {
           throw new BotError(`Bridge nach ${where}: ${errorText(error)}`);
         }
         const before = await this.balance(toChain, item.to.address);
+        const asCoin = plan.quote?.refund !== undefined && plan.quote.refund.chainId === fromChain && isNativeToken(plan.quote.refund) && item.from.address !== NATIVE;
+        const coin = asCoin ? await this.balance(fromChain, NATIVE) : undefined;
         // kept before the deposit: if the app ends now, the next look sees whether it went out and follows it
         Object.assign(item, {
           state: 'sending',
           sentBefore: have.toString(),
           before: before.toString(),
           sent: amount.toString(),
+          coinBefore: coin?.toString(),
+          refundedAt: undefined,
           ...(typeof plan.quote?.amountOut === 'bigint' ? { expectedOut: plan.quote.amountOut.toString() } : {}),
           ...(plan.quote?.requestId ? { requestId: plan.quote.requestId } : {}),
           ...(plan.quote?.statusPath ? { statusPath: plan.quote.statusPath } : {}),

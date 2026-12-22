@@ -41,6 +41,7 @@ import {
   HLP_VAULT,
   parseVaultEquities,
   parseVaultRecord,
+  floorTo,
   vaultTransferAction,
 } from '../src/hypercore.ts';
 
@@ -254,6 +255,10 @@ test('perps: usdClassTransfer signed like the SDK (HyperliquidTransaction:UsdCla
 });
 
 test('HLP: vaultTransfer in millionths of a dollar, signed as an L1 action', async () => {
+  // the float error of a big number does not cost its last digit, and nothing is rounded up
+  assert.equal(floorTo(269.20255, 5), 269.20255);
+  assert.equal(floorTo(123456.78, 2), 123456.78);
+  assert.equal(floorTo(1.2399999, 2), 1.23);
   const action = vaultTransferAction(HLP_VAULT, true, 12.345678);
   assert.deepEqual(action, { type: 'vaultTransfer', vaultAddress: HLP_VAULT, isDeposit: true, usd: 12_345_678 });
   assert.deepEqual(Object.keys(action), ['type', 'vaultAddress', 'isDeposit', 'usd'], 'order of the fields: they are hashed');

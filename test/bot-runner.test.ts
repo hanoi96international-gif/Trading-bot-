@@ -87,6 +87,9 @@ interface World {
   daily: Map<string, Candle[]>;
   /** Bridges asked for (portfolio trader, pool switcher), Relay's quotes without a balance, and Relay's answers. */
   bridged: BridgeInput[];
+  /** ETH turned into WETH; what Relay's quote names as the currency of a refund. */
+  wrapped: bigint[];
+  relayRefund?: { chainId: string; address: string; symbol: string; decimals: number };
   quotes: BridgeRequest[];
   /** Relay refuses the next bridges with this; `relayHolds`: deposits are taken but nothing arrives; the state Relay tells. */
   relayRefuse?: string;
@@ -154,6 +157,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     api: [],
     daily: new Map(),
     bridged: [],
+    wrapped: [],
     quotes: [],
     finderVaults: [],
     vault: { shares: 0n, assets: 0n },
@@ -233,6 +237,12 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     return { address, ...TOKENS[address.toLowerCase()]! };
   };
   const trader = {
+    wrapNative: async (_chainId: string, amount: bigint) => {
+      world.wrapped.push(amount);
+      world.balances.set('native', world.balances.get('native')! - amount);
+      world.balances.set(WETH.toLowerCase(), (world.balances.get(WETH.toLowerCase()) ?? 0n) + amount);
+      return `0x${'7'.repeat(64)}`;
+    },
     // a WETH/USDC pool of Uniswap V3 at 3.000 $ (the pool switcher's new position), on Arbitrum with its tokens
     poolInfo: async (target: { chainId: string; dex: string }) => {
       const [weth, usdc] = target.chainId === '42161' ? [ARB_WETH, ARB_USDC] : [WETH, USDC];
@@ -465,7 +475,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       const amount = parseUnits(input.amount, input.from.decimals);
       const n = world.bridged.length;
       // (the portfolio trader's tests count what arrives without Relay's fee)
-      const quote = world.relayMoves ? { amountIn: amount, amountOut: relayOut(amount, input.from.decimals, input.to.decimals), requestId: `req-${n}`, statusPath: `/intents/status/v3?requestId=req-${n}` } : {};
+      const quote = world.relayMoves ? { amountIn: amount, amountOut: relayOut(amount, input.from.decimals, input.to.decimals), requestId: `req-${n}`, statusPath: `/intents/status/v3?requestId=req-${n}`, ...(world.relayRefund ? { refund: world.relayRefund } : {}) } : {};
       return { quote: quote as unknown as BridgePlan['quote'], input, at: Date.now(), lines: ['Über Relay'], warnings: [] };
     },
     execute: async (plan) => {
@@ -1814,6 +1824,51 @@ test('bot runner: a deposit whose answer got lost is not sent again, and a refun
   assert.equal(state.move, undefined, String(state.note));
   assert.deepEqual(world.planned, [{ amount0: '0.4995', amount1: '', rangePercent: 3.5, stake: false }]);
   assert.ok(world.messages.some((message) => /1\.500 USDC blieb auf Base im Wallet/.test(message)));
+});
+
+test('bot runner: WETH that Relay gives back as ETH is wrapped again, then the position goes back into its old pool', async () => {
+  const world = makeWorld([switchBot({ crossChain: true })]);
+  world.relayMoves = true;
+  world.relayHolds = true;
+  world.relayRefund = { chainId: '8453', address: '0x0000000000000000000000000000000000000000', symbol: 'ETH', decimals: 18 };
+  const state = world.runner.state('bot-switch-1');
+  world.balances.set(WETH.toLowerCase(), parseUnits('0.5', 18));
+  world.balances.set(USDC.toLowerCase(), 0n);
+  world.balances.set('native', parseUnits('0.1', 18));
+  state.move = {
+    phase: 'bridge',
+    at: now - 60_000,
+    slotId: 'pos-uniswap-v3-8453-7',
+    title: 'Uniswap V3 0,3 % → Uniswap V3 0,05 % auf Arbitrum',
+    target: { chainId: '42161', dex: 'uniswap-v3', tokens: [ARB_WETH, ARB_USDC], fee: 500, poolId: 'arb05', name: 'Uniswap V3 0,05 % auf Arbitrum', apr: 60 },
+    rangePercent: 3.5,
+    stake: false,
+    settings: {},
+    usd: 1500,
+    fromChainId: '8453',
+    fromTokens: [WETH, USDC],
+    paid: [PAID[0]!],
+    bridges: [{ from: { ...PAID[0]! }, to: { address: ARB_WETH, symbol: 'WETH', decimals: 18 } }],
+    back: { chainId: '8453', dex: 'uniswap-v3', tokens: [WETH, USDC], fee: 3000, tickSpacing: 60, poolId: 'uni30', name: 'Uniswap V3 0,3 %', apr: 20 },
+  };
+  await world.runner.run();
+  assert.equal(state.move?.bridges?.[0]?.state, 'sent');
+  assert.equal(world.balances.get(WETH.toLowerCase()), 0n);
+  // Relay calls it refunded, but the ETH is not in the wallet yet: the move waits for it
+  world.relayState = 'refund';
+  now += 20_000;
+  await world.runner.run();
+  assert.equal(state.move?.bridges?.[0]?.state, 'sent');
+  assert.equal(world.wrapped.length, 0);
+  // it came back as ETH, a little less for Relay's gas (the wallet's own 0.1 ETH stays ETH)
+  world.balances.set('native', parseUnits('0.5999', 18));
+  now += 20_000;
+  await world.runner.run();
+  assert.deepEqual(world.wrapped, [parseUnits('0.4999', 18)]);
+  assert.deepEqual(world.planned, [{ amount0: '0.4999', amount1: '', rangePercent: 3.5, stake: false }]);
+  assert.deepEqual(world.added, [{ chainId: '8453', id: '99', dex: 'uniswap-v3' }]);
+  assert.equal(world.balances.get('native'), parseUnits('0.1', 18));
+  assert.equal(state.move, undefined, String(state.note));
 });
 
 function traderBot(patch: Partial<TraderBot> = {}): TraderBot {

@@ -113,6 +113,8 @@ export interface BridgeQuote {
   statusPath?: string;
   /** From Solana: the instructions of the one transaction (`txs` is empty then). */
   solana?: RelaySolanaStep;
+  /** What Relay gives back if it cannot deliver: on the old chain, but WETH comes back as ETH (22.12.2026). */
+  refund?: RelayToken;
 }
 
 /** Relay's transaction on Solana: instructions and the lookup tables to compile them with. */
@@ -122,7 +124,7 @@ export interface RelaySolanaStep {
   requestId?: string;
 }
 
-export type BridgeState = 'waiting' | 'depositing' | 'pending' | 'submitted' | 'success' | 'failure' | 'refund' | 'unknown';
+export type BridgeState = 'waiting' | 'depositing' | 'pending' | 'submitted' | 'delayed' | 'success' | 'failure' | 'refund' | 'unknown';
 
 export interface BridgeStatus {
   state: BridgeState;
@@ -405,6 +407,7 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
   const minOut = bigintOf(currencyOut.minimumAmount ?? currencyOut.amount, 'Mindestbetrag');
   const fees = parseFees(quote);
   const impact = (details.totalImpact ?? {}) as Record<string, unknown>;
+  const refund = parseToken((details.refundCurrency as { currency?: unknown } | null | undefined)?.currency);
   const base = {
     request,
     operation: typeof details.operation === 'string' ? details.operation : 'bridge',
@@ -418,6 +421,7 @@ export function parseQuote(raw: unknown, request: BridgeRequest): BridgeQuote {
     impactPercent: numberOf(impact.percent),
     seconds: numberOf(details.timeEstimate),
     fees,
+    ...(refund ? { refund } : {}),
   };
   if (request.fromChainId === SOLANA_CHAIN_ID) {
     // what leaves the wallet is checked by simulating the transaction before it is signed (SolanaTrader)
@@ -500,7 +504,7 @@ function parseFees(quote: Record<string, unknown>): BridgeFee[] {
 
 export function parseStatus(raw: unknown): BridgeStatus {
   const status = (raw ?? {}) as Record<string, unknown>;
-  const known: BridgeState[] = ['waiting', 'depositing', 'pending', 'submitted', 'success', 'failure', 'refund'];
+  const known: BridgeState[] = ['waiting', 'depositing', 'pending', 'submitted', 'delayed', 'success', 'failure', 'refund'];
   const state = known.includes(status.status as BridgeState) ? (status.status as BridgeState) : 'unknown';
   const hashes = (value: unknown) => (Array.isArray(value) ? value.filter((hash): hash is string => typeof hash === 'string') : []);
   return {
@@ -508,7 +512,8 @@ export function parseStatus(raw: unknown): BridgeStatus {
     inTxHashes: hashes(status.inTxHashes),
     txHashes: hashes(status.txHashes),
     details: typeof status.details === 'string' ? status.details : undefined,
-    failReason: typeof status.failReason === 'string' ? status.failReason : undefined,
+    // "N/A" and "UNKNOWN" say nothing
+    failReason: typeof status.failReason === 'string' && !/^(?:N\/A|UNKNOWN)?$/i.test(status.failReason) ? status.failReason : undefined,
   };
 }
 
@@ -522,6 +527,7 @@ export const STATE_TEXT: Record<BridgeState, string> = {
   depositing: 'Einzahlung wird erkannt',
   pending: 'Relay zahlt am Ziel aus',
   submitted: 'Auszahlung gesendet',
+  delayed: 'Verzögert, Relay arbeitet weiter daran',
   success: 'Angekommen',
   failure: 'Fehlgeschlagen',
   refund: 'Zurückerstattet',

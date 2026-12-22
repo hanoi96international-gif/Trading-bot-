@@ -212,6 +212,10 @@ export interface MoveBridge {
   depositHash?: string;
   requestId?: string;
   statusPath?: string;
+  /** Relay gives this token back as the gas coin (WETH as ETH): the wallet's coin right before the deposit (raw). */
+  coinBefore?: string;
+  /** Since when Relay calls it refunded (until the money is seen on the old chain). */
+  refundedAt?: number;
   /** When it was sent (after an hour on its way it tells once). */
   at?: number;
   told?: boolean;

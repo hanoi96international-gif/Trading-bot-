@@ -9,6 +9,7 @@ import {
   RelayError,
   parseChains,
   parseQuote,
+  isFinal,
   parseStatus,
   relayMessage,
 } from '../src/app/relay.ts';
@@ -45,6 +46,11 @@ test('a real quote: approval of exactly the amount to the deposit contract, then
   assert.equal(quote.requestId?.startsWith('0x'), true);
   assert.ok(quote.fees.some((fee) => fee.label === 'Relay (gesamt)' && fee.symbol === 'USDC'));
   assert.equal(quote.seconds, 1);
+  // what comes back if Relay cannot deliver: WETH as ETH, on the chain it left (live answer of 22.12.2026)
+  assert.equal(quote.refund, undefined);
+  const raw = clone();
+  raw.details.refundCurrency = { currency: { chainId: 8453, address: NATIVE, symbol: 'ETH', name: 'Ether', decimals: 18 }, amount: '10000000000000000' };
+  assert.deepEqual([parseQuote(raw, request).refund?.chainId, parseQuote(raw, request).refund?.address, parseQuote(raw, request).refund?.symbol], ['8453', NATIVE, 'ETH']);
 });
 
 test('the v3 form (transaction data on the step) is read the same way', () => {
@@ -120,6 +126,11 @@ test('status and error texts', () => {
     failReason: undefined,
   });
   assert.equal(parseStatus({ status: 'something new' }).state, 'unknown');
+  assert.equal(parseStatus({ status: 'delayed' }).state, 'delayed');
+  assert.equal(isFinal('delayed'), false);
+  // v3 names a reason always, "N/A" without one
+  assert.equal(parseStatus({ status: 'refund', failReason: 'N/A' }).failReason, undefined);
+  assert.equal(parseStatus({ status: 'refund', failReason: 'SLIPPAGE' }).failReason, 'SLIPPAGE');
   assert.match(relayMessage(401, { message: 'Unauthorized' }), /API-Schlüssel/);
   assert.match(relayMessage(400, { errorCode: 'AMOUNT_TOO_LOW', message: 'Amount too low' }), /zu klein/);
   assert.match(relayMessage(400, { message: 'Something else' }), /^Relay: Something else/);

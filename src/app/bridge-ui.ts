@@ -640,7 +640,7 @@ export class BridgeView {
       const text = ok
         ? `Bridge angekommen: ${formatAmount(quote.amountOut, quote.tokenOut.decimals)} ${quote.tokenOut.symbol} auf ${chainName(quote.request.toChainId, this.chain(quote.request.toChainId)?.name)}.`
         : status.state === 'refund'
-          ? `Bridge zurückerstattet${status.failReason ? ` (${status.failReason})` : ''}: das Geld ist wieder auf ${chainName(fromChain)}.`
+          ? `Bridge zurückerstattet${status.failReason ? ` (${status.failReason})` : ''}: ${quote.refund?.symbol ?? quote.tokenIn.symbol} ${quote.refund && quote.refund.chainId !== fromChain ? `kommt auf ${chainName(quote.refund.chainId, this.chain(quote.refund.chainId)?.name)} an` : `ist wieder auf ${chainName(fromChain)}`}.`
           : `Bridge fehlgeschlagen${status.failReason ? ` (${status.failReason})` : ''}.`;
       this.hooks.toast(text, !ok);
       this.hooks.log.push(ok ? 'meldung' : 'warnung', undefined, `${text} ${transfer.depositHash}`);

@@ -36,6 +36,7 @@
     "fork:aggregator": "tsx e2e/fork-aggregator.ts",
     "fork:rebalance": "tsx e2e/fork-rebalance.ts",
     "check:privat": "tsx e2e/privat-senden.ts",
+    "check:hyperliquid": "tsx e2e/hyperliquid-live.ts",
     "fork:relay": "tsx e2e/fork-relay.ts",
     "test:web": "tsx e2e/web-app-test.ts",
     "e2e:walletconnect": "tsx e2e/walletconnect-test.ts"
